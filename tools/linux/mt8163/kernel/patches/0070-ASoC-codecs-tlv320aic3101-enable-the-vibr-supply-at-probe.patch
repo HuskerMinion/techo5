@@ -1,0 +1,51 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 70/70] ASoC: codecs: tlv320aic3101: enable the vibr supply at probe
+
+On the Echo Show 5 2nd gen (cronos) the microphone ADC's analog side is
+powered by the MT6323 VIBR LDO at 3.0 V. Amazon's 4.9 driver takes it as
+"vibr" and enables it at probe on every normal boot
+(CONFIG_MTK_KERNEL_POWER_OFF_CHARGING=y in cronos_defconfig); nothing else
+turns it on. The 6.18 driver never asked for it: in trial 14 the FPGA
+loaded and the codec answered on I2C, but all four channels captured
+silence, and this supply is the power difference left from Amazon's driver.
+
+Take the supply as optional and enable it before the codec's registers are
+written, with Amazon's 5 ms settle time. Boards without vibr-supply (Echo
+Spot) are left as they were.
+
+Origin: TECHO5 cronos 6.18 audio trial 14 follow-up (2026-12-12)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/codecs/tlv320aic3101.c
++++ b/sound/soc/codecs/tlv320aic3101.c
+@@ -17,6 +17,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/pm.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/slab.h>
+ #include <sound/core.h>
+ #include <sound/initval.h>
+@@ -1234,6 +1235,21 @@
+ 	unsigned int idx;
+ 	int ret = 0;
+ 
++	/*
++	 * Echo Show 5 2nd gen (cronos) powers the ADC from the MT6323 VIBR
++	 * LDO at 3.0 V, and Amazon's 4.9 driver enables it at probe on every
++	 * normal boot; nothing else turns it on. Boards without vibr-supply
++	 * (Echo Spot) are left as they were.
++	 */
++	ret = devm_regulator_get_enable_optional(&client->dev, "vibr");
++	if (ret == -ENODEV)
++		ret = 0;
++	else if (ret)
++		return dev_err_probe(&client->dev, ret,
++				     "failed to enable vibr supply\n");
++	else
++		msleep(5);
++
+ 	mutex_lock(&aic3101_probe_lock);
+ 
+ 	if (aic3101_probed_count >= NUM_ADC3101 ||

@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# On-device step of the 6.18 switch-over: store the mic FPGA program in /data/techo5-linux/fw/.
+#
+#   sh install-fpga-fw.sh /path/to/i2s_to_spi_4ch_v208.bin
+#
+# Run on the unit while it still boots 4.9, BEFORE any write to the boot slot. The file comes from
+# extract_fpga.py on the host (cut from this unit's own boot image backup); nothing Amazon's is in
+# any TECHO5 image or repository. The script refuses unless the file has the pinned length and
+# SHA-256, writes it next to a .sha256 file through a temporary name, syncs, and reads it back.
+# Exit status 0 means "in place and verified"; anything else means the switch-over must not go on.
+# The 6.18 init re-hashes the file at every boot and copies it to /run/fw (sysinit-lib.sh).
+#
+# T5_FW_DIR overrides the target directory; T5_FPGA_TEST=1 lets T5_FPGA_NAME/_LEN/_SHA replace the
+# pin (unit tests with a synthetic file only).
+NAME=i2s_to_spi_4ch_v208.bin
+LEN=30962
+SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+if [ "${T5_FPGA_TEST:-}" = 1 ]; then
+	NAME=${T5_FPGA_NAME:-$NAME}; LEN=${T5_FPGA_LEN:-$LEN}; SHA=${T5_FPGA_SHA:-$SHA}
+fi
+DIR=${T5_FW_DIR:-/data/techo5-linux/fw}
+
+die() { echo "install-fpga-fw: REFUSED: $*" >&2; exit 1; }
+
+src=$1
+[ -n "$src" ] && [ -f "$src" ] || die "usage: install-fpga-fw.sh FILE"
+[ "$(wc -c < "$src" | tr -d ' ')" = "$LEN" ] || die "$src is not $LEN bytes"
+[ "$(sha256sum < "$src" | cut -d' ' -f1)" = "$SHA" ] || die "$src does not match the pinned SHA-256"
+mkdir -p "$DIR" || die "cannot create $DIR"
+chmod 755 "$DIR" 2>/dev/null
+# the new file under a temporary name, then renamed: the old one stays until the new one is whole
+cp "$src" "$DIR/$NAME.part" || die "copy failed"
+printf '%s  %s\n' "$SHA" "$NAME" > "$DIR/$NAME.sha256.part" || die "writing the hash file failed"
+chmod 644 "$DIR/$NAME.part" "$DIR/$NAME.sha256.part"
+sync
+mv -f "$DIR/$NAME.part" "$DIR/$NAME" && mv -f "$DIR/$NAME.sha256.part" "$DIR/$NAME.sha256" || die "rename failed"
+sync
+echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+[ "$(wc -c < "$DIR/$NAME" | tr -d ' ')" = "$LEN" ] && [ "$(sha256sum < "$DIR/$NAME" | cut -d' ' -f1)" = "$SHA" ] ||
+	die "read-back of $DIR/$NAME does not verify"
+echo "install-fpga-fw: OK $DIR/$NAME ($LEN bytes, sha256 $SHA)"

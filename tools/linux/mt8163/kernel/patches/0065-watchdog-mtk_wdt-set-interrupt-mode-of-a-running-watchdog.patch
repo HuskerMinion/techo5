@@ -1,0 +1,50 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 65/65] watchdog: mtk_wdt: set the interrupt mode of a watchdog the bootloader left running
+
+mtk_wdt_init() adopts a running TOPRGU (WDOG_HW_RUNNING), after which the
+watchdog core only pings it: start() is never called, so WDT_MODE keeps
+the bootloader's bits. Stock MT8163 LK leaves 0x5d: EN, EXRST_EN, IRQ_EN,
+AUTO_START and DUAL_EN. With IRQ_EN and DUAL_EN the first expiry raises an
+interrupt and only the second one resets. Nobody in Linux takes that
+interrupt (no pretimeout; the Echo Spot and Show DTs remove the interrupt),
+the secure world does, and the unit stood still with all four CPUs stopped
+for one more watchdog period before the reset: filmed as a freeze 30 s
+after the last ping and the reset 31.5 s after that.
+
+Set IRQ_EN and DUAL_EN at adoption exactly as mtk_wdt_start() does: both
+on with a pretimeout, both off without, so an expiry resets at once.
+
+Origin: TECHO5 stage A1 first boot, try 5b film (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+@@ -300,8 +300,25 @@
+ 	wdt_base = mtk_wdt->wdt_base;
+ 
+ 	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
++		u32 reg;
++
+ 		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
+ 		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
++
++		/*
++		 * A watchdog the bootloader left running keeps the bootloader's
++		 * mode, since the core only pings it and never calls start().
++		 * Stock MT8163 LK leaves IRQ_EN | DUAL_EN set: the first expiry
++		 * then raises an interrupt that only the secure world takes
++		 * (all CPUs stop there) and the reset comes one more period
++		 * later. Set the two bits the way start() would.
++		 */
++		reg = readl(wdt_base + WDT_MODE);
++		if (wdt_dev->pretimeout)
++			reg |= (WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
++		else
++			reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
++		writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
+ 	} else if (nowayout) {
+ 		if (!mtk_wdt_start(wdt_dev))
+ 			set_bit(WDOG_HW_RUNNING, &wdt_dev->status);

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# DISTCC_SSH for DISTCC=1 builds: one shared SSH connection per host instead of a new
+# handshake for every compile job.
+exec ssh -o ControlMaster=auto -o ControlPath="$HOME/.ssh/cm-distcc-%r@%h:%p" \
+	-o ControlPersist=120 -o BatchMode=yes "$@"

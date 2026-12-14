@@ -285,6 +285,7 @@ func (f *Feature) begin(id uint64, req Request) {
 	}
 	old := f.cur
 	s := newSession(id, req, uu, f.scr, f.panelW, f.panelH)
+	s.fallback = f.fallbackSW
 	s.ended, s.changed = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }
 	// Whatever covered the last video is told again for this one by the next frame.
 	f.cur, f.ask, f.heldByUs, f.covered = s, nil, false, false
@@ -479,6 +480,7 @@ func (f *Feature) restart(s *session, to time.Duration, aspect Aspect, why strin
 		return ErrNotSeekable
 	}
 	ns := newSession(s.id, req, s.u, f.scr, f.panelW, f.panelH)
+	ns.fallback, ns.noHW = f.fallbackSW, s.noHW
 	ns.info, ns.rate, ns.sound, ns.probed = info, FrameRate(info.FPS), info.AudioIndex >= 0, true
 	ns.aspect = aspect
 	// Paused, it starts paused: a pause held before the sound comes is handed to its track when it
@@ -499,6 +501,54 @@ func (f *Feature) restart(s *session, to time.Duration, aspect Aspect, why strin
 		ns.run(insecure)
 	})
 	return nil
+}
+
+// fallbackSW replaces session s, whose hardware decoder failed after its picture had begun, with one
+// that decodes on the cores from where s was, as restart does for a seek: under the same id, the page
+// staying up as it is, a pause kept, and nothing said of an error. The new session is kept off the
+// hardware decoder (noHW), so it cannot fail the same way again. A live video, which cannot be moved
+// through, starts from its start again.
+func (f *Feature) fallbackSW(s *session) bool {
+	s.mu.Lock()
+	info, req, aspect := s.info, s.req, s.aspect
+	s.mu.Unlock()
+	_, _, started := s.numbers()
+	req.Start = 0
+	if info.Duration > 0 {
+		req.Start = shortOfEnd(s.position(started), info.Duration)
+	}
+	paused := s.paused()
+
+	f.mu.Lock()
+	if f.cur != s {
+		f.mu.Unlock()
+		return false
+	}
+	ns := newSession(s.id, req, s.u, f.scr, f.panelW, f.panelH)
+	ns.info, ns.rate, ns.sound, ns.probed = info, FrameRate(info.FPS), info.AudioIndex >= 0, true
+	ns.aspect, ns.wallPaused, ns.noHW = aspect, paused, true
+	ns.ended, ns.changed, ns.fallback = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }, f.fallbackSW
+	f.cur = ns
+	insecure := config.Get().Diag.InsecureTLS
+	f.mu.Unlock()
+	slog.Warn("video: continuing on the cores", "id", s.id, "from", req.Start.Round(time.Second), "paused", paused)
+	s.stop(true)
+	f.Changed.Emit(struct{}{})
+	f.runs.Add(1)
+	safe.Go("video", func() {
+		defer f.runs.Done()
+		ns.run(insecure)
+	})
+	return true
+}
+
+// HWPresentFailed is the screen saying it could not show a frame the hardware decoder made (the GPU is not
+// drawing, or refused it): the video goes on on the cores.
+func (f *Feature) HWPresentFailed(fr *Frame) {
+	if fr == nil || fr.owner == nil {
+		return
+	}
+	fr.owner.hwPresentFailed()
 }
 
 // Refit takes video id on to the next way of taking the screen (Aspect.Next), if it is still the one

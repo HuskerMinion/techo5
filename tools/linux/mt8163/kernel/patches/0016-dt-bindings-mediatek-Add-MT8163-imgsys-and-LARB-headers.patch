@@ -1,0 +1,105 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 31 Aug 2025 19:25:00 +0100
+Subject: [PATCH 16/19] dt-bindings: mediatek: Add MT8163 imgsys and LARB headers
+
+Add the MT8163 imgsys clock ID header and M4U SMI LARB port ID header
+required by the MT8163 camera ISP, SENINF, and SMI LARB2 nodes.
+
+Origin: bengris32/linux-mtk mt8163/7.0 and MediaTek 3.18 m4u_port.h
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A5)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/include/dt-bindings/clock/mediatek,mt8163-imgsys.h b/include/dt-bindings/clock/mediatek,mt8163-imgsys.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/clock/mediatek,mt8163-imgsys.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_CLK_MT8163_IMGSYS_H
++#define _DT_BINDINGS_CLK_MT8163_IMGSYS_H
++
++#define CLK_IMG_LARB2_SMI		0
++#define CLK_IMG_JPGENC			1
++#define CLK_IMG_CAM_SMI			2
++#define CLK_IMG_CAM_CAM			3
++#define CLK_IMG_SEN_TG			4
++#define CLK_IMG_SEN_CAM			5
++#define CLK_IMG_CAM_SV			6
++
++#endif /* _DT_BINDINGS_CLK_MT8163_IMGSYS_H */
+diff --git a/include/dt-bindings/memory/mt8163-larb-port.h b/include/dt-bindings/memory/mt8163-larb-port.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/memory/mt8163-larb-port.h
+@@ -0,0 +1,67 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++/*
++ * Copyright (c) 2015 MediaTek Inc.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++#ifndef _DT_BINDINGS_MEMORY_MT8163_LARB_PORT_H_
++#define _DT_BINDINGS_MEMORY_MT8163_LARB_PORT_H_
++
++#include <dt-bindings/memory/mtk-memory-port.h>
++
++#define M4U_LARB0_ID			0
++#define M4U_LARB1_ID			1
++#define M4U_LARB2_ID			2
++#define M4U_LARB3_ID			3
++
++/* larb0: mmsys display & mdp */
++#define M4U_PORT_DISP_OVL0		MTK_M4U_ID(M4U_LARB0_ID, 0)
++#define M4U_PORT_DISP_RDMA0		MTK_M4U_ID(M4U_LARB0_ID, 1)
++#define M4U_PORT_DISP_WDMA0		MTK_M4U_ID(M4U_LARB0_ID, 2)
++#define M4U_PORT_DISP_OVL1		MTK_M4U_ID(M4U_LARB0_ID, 3)
++#define M4U_PORT_DISP_RDMA1		MTK_M4U_ID(M4U_LARB0_ID, 4)
++#define M4U_PORT_DISP_WDMA1		MTK_M4U_ID(M4U_LARB0_ID, 5)
++#define M4U_PORT_UFOD_RDMA0		MTK_M4U_ID(M4U_LARB0_ID, 6)
++#define M4U_PORT_UFOD_RDMA1		MTK_M4U_ID(M4U_LARB0_ID, 7)
++#define M4U_PORT_UFOD_RDMA2		MTK_M4U_ID(M4U_LARB0_ID, 8)
++#define M4U_PORT_UFOD_RDMA3		MTK_M4U_ID(M4U_LARB0_ID, 9)
++#define M4U_PORT_UFOD_RDMA4		MTK_M4U_ID(M4U_LARB0_ID, 10)
++#define M4U_PORT_UFOD_RDMA5		MTK_M4U_ID(M4U_LARB0_ID, 11)
++#define M4U_PORT_UFOD_RDMA6		MTK_M4U_ID(M4U_LARB0_ID, 12)
++#define M4U_PORT_UFOD_RDMA7		MTK_M4U_ID(M4U_LARB0_ID, 13)
++#define M4U_PORT_MDP_RDMA		MTK_M4U_ID(M4U_LARB0_ID, 14)
++#define M4U_PORT_MDP_WDMA		MTK_M4U_ID(M4U_LARB0_ID, 15)
++#define M4U_PORT_MDP_WROT		MTK_M4U_ID(M4U_LARB0_ID, 16)
++
++/* larb1: vdec */
++#define M4U_PORT_HW_VDEC_MC_EXT		MTK_M4U_ID(M4U_LARB1_ID, 0)
++#define M4U_PORT_HW_VDEC_PP_EXT		MTK_M4U_ID(M4U_LARB1_ID, 1)
++#define M4U_PORT_HW_VDEC_VLD_EXT	MTK_M4U_ID(M4U_LARB1_ID, 2)
++#define M4U_PORT_HW_VDEC_AVC_MV_EXT	MTK_M4U_ID(M4U_LARB1_ID, 3)
++#define M4U_PORT_HW_VDEC_PRED_RD_EXT	MTK_M4U_ID(M4U_LARB1_ID, 4)
++#define M4U_PORT_HW_VDEC_PRED_WR_EXT	MTK_M4U_ID(M4U_LARB1_ID, 5)
++#define M4U_PORT_HW_VDEC_PPWRAP_EXT	MTK_M4U_ID(M4U_LARB1_ID, 6)
++
++/* larb2: imgsys camera isp */
++#define M4U_PORT_CAM_IMGO		MTK_M4U_ID(M4U_LARB2_ID, 0)
++#define M4U_PORT_CAM_IMG2O		MTK_M4U_ID(M4U_LARB2_ID, 1)
++#define M4U_PORT_CAM_LSCI		MTK_M4U_ID(M4U_LARB2_ID, 2)
++#define M4U_PORT_CAM_IMGI		MTK_M4U_ID(M4U_LARB2_ID, 3)
++#define M4U_PORT_CAM_ESFKO		MTK_M4U_ID(M4U_LARB2_ID, 4)
++#define M4U_PORT_CAM_AAO		MTK_M4U_ID(M4U_LARB2_ID, 5)
++
++/* larb3: venc & jpeg */
++#define M4U_PORT_VENC_RCPU		MTK_M4U_ID(M4U_LARB3_ID, 0)
++#define M4U_PORT_VENC_REC		MTK_M4U_ID(M4U_LARB3_ID, 1)
++#define M4U_PORT_VENC_BSDMA		MTK_M4U_ID(M4U_LARB3_ID, 2)
++#define M4U_PORT_VENC_SV_COMV		MTK_M4U_ID(M4U_LARB3_ID, 3)
++#define M4U_PORT_VENC_RD_COMV		MTK_M4U_ID(M4U_LARB3_ID, 4)
++#define M4U_PORT_JPGENC_RDMA		MTK_M4U_ID(M4U_LARB3_ID, 5)
++#define M4U_PORT_JPGENC_BSDMA		MTK_M4U_ID(M4U_LARB3_ID, 6)
++#define M4U_PORT_JPGDEC_WDMA		MTK_M4U_ID(M4U_LARB3_ID, 7)
++#define M4U_PORT_JPGDEC_BSDMA		MTK_M4U_ID(M4U_LARB3_ID, 8)
++#define M4U_PORT_VENC_CUR_LUMA		MTK_M4U_ID(M4U_LARB3_ID, 9)
++#define M4U_PORT_VENC_CUR_CHROMA	MTK_M4U_ID(M4U_LARB3_ID, 10)
++#define M4U_PORT_VENC_REF_LUMA		MTK_M4U_ID(M4U_LARB3_ID, 11)
++#define M4U_PORT_VENC_REF_CHROMA	MTK_M4U_ID(M4U_LARB3_ID, 12)
++
++#endif /* _DT_BINDINGS_MEMORY_MT8163_LARB_PORT_H_ */

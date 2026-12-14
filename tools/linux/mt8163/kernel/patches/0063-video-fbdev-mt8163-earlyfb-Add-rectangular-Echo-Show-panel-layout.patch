@@ -1,0 +1,121 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 63/64] video: fbdev: mt8163_lk_earlyfb: Add rectangular Echo Show panel layout
+
+The Echo Show 5 and Show 8 (cronos, checkers, crown) leave a 480x960
+portrait scanout lit instead of the Echo Spot's round 480x480 one.
+
+Add CONFIG_FB_MT8163_LK_DIAG_RECT: the scanout is 960 lines high, the text
+window takes the full width (60 columns, 48 rows from y = 96 to y = 864),
+the marker strip moves below it (y = 864..927, page aligned) and the round
+bezel rim is not drawn. The header rows (per-CPU ticks, heartbeat pills,
+stage pills) are unchanged, and without the option the driver is byte for
+byte what the Echo Spot uses.
+
+Origin: TECHO5 stage A3 diagnostic work
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/video/fbdev/Kconfig b/drivers/video/fbdev/Kconfig
+--- a/drivers/video/fbdev/Kconfig
++++ b/drivers/video/fbdev/Kconfig
+@@ -1811,6 +1811,14 @@
+ 	  Activated only when "mt8163_earlyfb" is present on the kernel
+ 	  command line. Keep disabled in normal production kernels.
+ 
++config FB_MT8163_LK_DIAG_RECT
++	bool "Rectangular 480x960 portrait panel layout"
++	depends on FB_MT8163_LK_DIAG
++	help
++	  Use the full-width 60x48 text window for the rectangular
++	  480x960 portrait panels of the Amazon Echo Show 5 and Show 8
++	  instead of the centered window of the round Echo Spot panel.
++
+ config FB_SSD1307
+ 	tristate "Solomon SSD1307 framebuffer support"
+ 	depends on FB && I2C
+diff --git a/drivers/video/fbdev/mt8163_lk_earlyfb.c b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+--- a/drivers/video/fbdev/mt8163_lk_earlyfb.c
++++ b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+@@ -2,7 +2,8 @@
+ /*
+  * Early boot screen diagnostic console and centered simple-framebuffer
+  * handoff for MediaTek MT8163 boards with stock LK video-mode scanout
+- * (round 480x480 Amazon Echo Spot "rook").
++ * (round 480x480 Amazon Echo Spot "rook"; rectangular 480x960 portrait
++ * Echo Show 5/8 with CONFIG_FB_MT8163_LK_DIAG_RECT).
+  *
+  * Painting rules (try-3 rework):
+  * - Everything before the early_initcall uses short-lived early_ioremap()
+@@ -44,7 +45,11 @@
+ #include <asm-generic/early_ioremap.h>
+ 
+ #define MT8163_LK_FB_WIDTH	480U
++#ifdef CONFIG_FB_MT8163_LK_DIAG_RECT
++#define MT8163_LK_FB_HEIGHT	960U
++#else
+ #define MT8163_LK_FB_HEIGHT	480U
++#endif
+ #define MT8163_LK_FB_BPP	4U
+ #define MT8163_LK_FB_STRIDE	(MT8163_LK_FB_WIDTH * MT8163_LK_FB_BPP)
+ #define MT8163_LK_FB_BYTES	(MT8163_LK_FB_STRIDE * MT8163_LK_FB_HEIGHT)
+@@ -56,12 +61,26 @@
+  *   multiple), satisfying fb_mmap / vm_iomap_memory page alignment for
+  *   simplefb while leaving the top y=0..82 header pinned above fbcon.
+  */
+-#define DIAG_WIN_X		96U
+-#define DIAG_WIN_Y		83U
+ #define DIAG_FONT_W		8U
+ #define DIAG_FONT_H		16U
++#ifdef CONFIG_FB_MT8163_LK_DIAG_RECT
++/*
++ * Rectangular 480x960 portrait panel (Echo Show 5/8): no bezel clipping, so
++ * the text window takes the full width (60 columns) from y = 96 down to
++ * y = 864 (48 rows); the header rows above it are the same as on the round
++ * panel. The unit is viewed a quarter turn from the scanout's orientation,
++ * so the text reads sideways.
++ */
++#define DIAG_WIN_X		0U
++#define DIAG_WIN_Y		96U
++#define DIAG_COLS		60U
++#define DIAG_ROWS		48U
++#else
++#define DIAG_WIN_X		96U
++#define DIAG_WIN_Y		83U
+ #define DIAG_COLS		36U
+ #define DIAG_ROWS		19U
++#endif
+ #define DIAG_WIN_W		(DIAG_COLS * DIAG_FONT_W)
+ #define DIAG_WIN_H		(DIAG_ROWS * DIAG_FONT_H)
+ #define DIAG_WIN_PAGE_OFF	(DIAG_WIN_Y * MT8163_LK_FB_STRIDE + DIAG_WIN_X * MT8163_LK_FB_BPP)
+@@ -72,10 +91,19 @@
+  * three marker names. Painted through one 64-line early_ioremap() chunk
+  * starting at y = 384 (page aligned: 384 * 1920 = 0xB4000).
+  */
++#ifdef CONFIG_FB_MT8163_LK_DIAG_RECT
++/*
++ * Rectangular panel: the strip sits right below the window, y = 864..927
++ * (864 * 1920 = 0x195000, page aligned).
++ */
++#define DIAG_STRIP_Y0		864U
++#define DIAG_STRIP_CHUNK_Y	864U
++#else
+ #define DIAG_STRIP_Y0		392U
++#define DIAG_STRIP_CHUNK_Y	384U
++#endif
+ #define DIAG_STRIP_COLS		24U
+ #define DIAG_STRIP_X		144U
+-#define DIAG_STRIP_CHUNK_Y	384U
+ #define DIAG_STRIP_CHUNK_LINES	64U
+ 
+ #define DIAG_CHUNK_LINES	32U
+@@ -431,7 +459,8 @@
+ 			int r2 = cx * cx + cy * cy;
+ 			u32 col = COL_BG_OUTER;
+ 
+-			if (r2 >= 235 * 235 && r2 <= 238 * 238)
++			if (!IS_ENABLED(CONFIG_FB_MT8163_LK_DIAG_RECT) &&
++			    r2 >= 235 * 235 && r2 <= 238 * 238)
+ 				col = COL_RIM;
+ 			else if (x >= DIAG_WIN_X && x < DIAG_WIN_X + DIAG_WIN_W &&
+ 				 y >= DIAG_WIN_Y && y < DIAG_WIN_Y + DIAG_WIN_H)

@@ -1,0 +1,89 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 100/100] rtc: mt6397: count the year from 1968, as Amazon's RTC does
+
+The MT6323 RTC's year register holds 0..127. Amazon's 4.9 driver
+(drivers/misc/mediatek/rtc, RTC_MIN_YEAR) maps hardware year 0 to 1968,
+a leap year like 2000, and the bootloader and the Amazon kernels on these
+units write the register that way. Mainline reads the register as years
+since 1900 and lets the RTC core shift anything before 1968 forward by
+128 years (start_secs and set_start_time).
+
+So a clock holding 2026-12-11 (register 58) read as 1958-12-11, and the
+core moved it to 2086-12-11: the cronos 6.18 trial 16 log says "setting
+system clock to 2086-12-11T14:45:52 UTC", 60 years ahead. Writing the RTC
+from 6.18 (hwclock -w) would store the 1900-based value, which 4.9 then
+reads as a date 68 years early.
+
+Add the 68-year offset to every year read (time and alarm) and take it
+off every year written, and give the device the plain 1968..2095 range
+instead of the wrapping start time.
+
+Origin: TECHO5 cronos 6.18 RTC analysis (2026-12-12); Amazon 4.9 mtk_rtc_common.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/rtc/rtc-mt6397.c
++++ b/drivers/rtc/rtc-mt6397.c
+@@ -16,6 +16,13 @@
+ #include <linux/mfd/mt6397/rtc.h>
+ #include <linux/mod_devicetable.h>
+ 
++/*
++ * The year field counts from 1968, not 1900: Amazon's 4.9 driver maps hardware year 0 to 1968 (a leap
++ * year, like 2000), and the bootloader and every earlier kernel on these units wrote it that way.
++ */
++#define MTK_RTC_BASE_YEAR	1968
++#define MTK_RTC_YEAR_OFFSET	(MTK_RTC_BASE_YEAR - 1900)
++
+ static int mtk_rtc_write_trigger(struct mt6397_rtc *rtc)
+ {
+ 	int ret;
+@@ -77,7 +84,7 @@
+ 	tm->tm_mday = data[RTC_OFFSET_DOM];
+ 	tm->tm_wday = data[RTC_OFFSET_DOW];
+ 	tm->tm_mon = data[RTC_OFFSET_MTH] & RTC_TC_MTH_MASK;
+-	tm->tm_year = data[RTC_OFFSET_YEAR];
++	tm->tm_year = data[RTC_OFFSET_YEAR] + MTK_RTC_YEAR_OFFSET;
+ 
+ 	ret = regmap_read(rtc->regmap, rtc->addr_base + RTC_TC_SEC, sec);
+ exit:
+@@ -119,7 +126,7 @@
+ 	data[RTC_OFFSET_DOM] = tm->tm_mday;
+ 	data[RTC_OFFSET_DOW] = tm->tm_wday;
+ 	data[RTC_OFFSET_MTH] = tm->tm_mon;
+-	data[RTC_OFFSET_YEAR] = tm->tm_year;
++	data[RTC_OFFSET_YEAR] = tm->tm_year - MTK_RTC_YEAR_OFFSET;
+ 
+ 	mutex_lock(&rtc->lock);
+ 	ret = regmap_bulk_write(rtc->regmap, rtc->addr_base + RTC_TC_SEC,
+@@ -165,7 +172,7 @@
+ 	tm->tm_hour = data[RTC_OFFSET_HOUR] & RTC_AL_HOU_MASK;
+ 	tm->tm_mday = data[RTC_OFFSET_DOM] & RTC_AL_DOM_MASK;
+ 	tm->tm_mon = data[RTC_OFFSET_MTH] & RTC_AL_MTH_MASK;
+-	tm->tm_year = data[RTC_OFFSET_YEAR] & RTC_AL_YEA_MASK;
++	tm->tm_year = (data[RTC_OFFSET_YEAR] & RTC_AL_YEA_MASK) + MTK_RTC_YEAR_OFFSET;
+ 
+ 	tm->tm_mon--;
+ 
+@@ -201,7 +208,7 @@
+ 	data[RTC_OFFSET_MTH] = ((data[RTC_OFFSET_MTH] & ~(RTC_AL_MTH_MASK)) |
+ 				(tm->tm_mon & RTC_AL_MTH_MASK));
+ 	data[RTC_OFFSET_YEAR] = ((data[RTC_OFFSET_YEAR] & ~(RTC_AL_YEA_MASK)) |
+-				(tm->tm_year & RTC_AL_YEA_MASK));
++				((tm->tm_year - MTK_RTC_YEAR_OFFSET) & RTC_AL_YEA_MASK));
+ 
+ 	if (alm->enabled) {
+ 		ret = regmap_bulk_write(rtc->regmap,
+@@ -289,10 +296,8 @@
+ 	device_init_wakeup(&pdev->dev, true);
+ 
+ 	rtc->rtc_dev->ops = &mtk_rtc_ops;
+-	rtc->rtc_dev->range_min = RTC_TIMESTAMP_BEGIN_1900;
+-	rtc->rtc_dev->range_max = mktime64(2027, 12, 31, 23, 59, 59);
+-	rtc->rtc_dev->start_secs = mktime64(1968, 1, 2, 0, 0, 0);
+-	rtc->rtc_dev->set_start_time = true;
++	rtc->rtc_dev->range_min = mktime64(MTK_RTC_BASE_YEAR, 1, 1, 0, 0, 0);
++	rtc->rtc_dev->range_max = mktime64(MTK_RTC_BASE_YEAR + 127, 12, 31, 23, 59, 59);
+ 
+ 	return devm_rtc_register_device(rtc->rtc_dev);
+ }

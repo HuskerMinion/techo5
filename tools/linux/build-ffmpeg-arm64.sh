@@ -6,8 +6,9 @@
 #     Skylight Calendar get this build, and even there not at every size: echod finds them in the binary
 #     (feature/video, proc.go) and holds each board to what its cores decode in time (cores_show.go).
 #     Every other device keeps build-ffmpeg.sh's set.
-#   - the Matroska muxer and the extract_extradata filter, which carry a stream's H.264 untouched to a
-#     hardware decoder, its parameter sets found in an MPEG-TS stream too.
+#   - the Matroska muxer and the extract_extradata, h264_mp4toannexb and hevc_mp4toannexb filters, which
+#     carry a stream's H.264 or H.265 untouched to a hardware decoder (cronos618's techo5-vdec): its
+#     parameter sets found in an MPEG-TS stream too, and an MP4 stream's length-prefixed packets made Annex-B.
 #
 #   tools/linux/build-ffmpeg-arm64.sh [-o bin/techo5-ffmpeg-arm64]
 #
@@ -48,7 +49,7 @@ SHA256=$(sed -n 's/^SHA256=//p' "$B")
 FLAGS=$(sed -n '/^FLAGS="/,/"$/p' "$B" | tr -d '\\\n\t"' | sed -e 's/^FLAGS=//' \
 	-e 's/--arch=arm --cpu=cortex-a53 --enable-neon/--arch=aarch64 --cpu=cortex-a53/')
 # ...and the 64-bit build's own (above); configure adds each list to the ones before it.
-FLAGS="$FLAGS --enable-decoder=hevc,vp8,vp9 --enable-parser=hevc,vp8,vp9 --enable-muxer=matroska --enable-bsf=extract_extradata"
+FLAGS="$FLAGS --enable-decoder=hevc,vp8,vp9 --enable-parser=hevc,vp8,vp9 --enable-muxer=matroska --enable-bsf=extract_extradata,h264_mp4toannexb,hevc_mp4toannexb"
 case $FLAGS in *--arch=aarch64*) ;; *) echo "build-ffmpeg.sh's flags are not the ones expected" >&2; exit 1;; esac
 # The cross build: clang for aarch64 against /sysroot, everything static.
 FLAGS="$FLAGS --enable-cross-compile --target-os=linux --sysroot=/sysroot --cc=aarch64-cc --ld=aarch64-cc --host-cc=gcc \

@@ -1,0 +1,180 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 68/68] ASoC: mediatek: mt8163-amzn-spi: load the FPGA with MCLK parked, log what it answers
+
+On a cronos the FPGA answered revision 0 after the v208 bitstream (6.18
+trial 12), while Amazon's 4.9 driver reads 208 on the same unit. Amazon
+configures the FPGA with the MCLK pin still in its boot function and
+routes I2S1_MCK only after the revision check; this driver routed MCLK
+at probe. With an optional "i2s-mclk-off" pinctrl state the first load
+pass parks the pin as a GPIO input; if that pass fails a second pass
+loads with MCLK routed, so one boot shows which works. A failed pass
+logs the revision, how many received bytes were nonzero or 0xff, and
+hex dumps of the packet head and the status trailer.
+
+Origin: TECHO5 cronos 6.18 audio trial 12 follow-up (2026-12-12)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
++++ b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+@@ -17,6 +17,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/pinctrl/consumer.h>
++#include <linux/printk.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+@@ -63,6 +64,7 @@
+ 	struct pinctrl_state *i2s_mode0;
+ 	struct pinctrl_state *i2s_mode1;
+ 	struct pinctrl_state *mclk_state;
++	struct pinctrl_state *mclk_off_state;
+ 
+ 	const char *fw_name;
+ 	const char *fallback_fw_name;
+@@ -272,6 +274,7 @@
+ 	u16 nframes = 0;
+ 	u8 mode = 0, overrun = 0, rev = 0;
+ 	size_t attempt;
++	unsigned int pass, npass;
+ 	int ret;
+ 
+ 	if (priv->fw_loaded)
+@@ -319,47 +322,94 @@
+ 	memset(fw_buf, 0, bytes);
+ 	memcpy(fw_buf, fw->data, fw->size);
+ 
+-	setup[0] = dough_fw_off;
+-	ret = amzn_spi_txrx(priv, setup, NULL, sizeof(setup));
+-	if (ret)
+-		goto out_restore_pins;
+-
+-	ret = pinctrl_select_state(priv->pinctrl, priv->i2s_mode0);
+-	if (ret) {
+-		dev_err(&priv->spi->dev,
+-			"failed to select audi2s1-mode0: %d\n", ret);
+-		goto out_restore_pins;
+-	}
++	/*
++	 * Amazon's driver configures the FPGA with the MCLK pin still in its
++	 * boot function and only routes I2S1_MCK to it after the revision
++	 * check. With an "i2s-mclk-off" pinctrl state the first pass does the
++	 * same; if that pass fails, a second pass loads with MCLK routed (the
++	 * earlier behavior), so one boot shows which of the two works.
++	 */
++	npass = priv->mclk_off_state ? 2 : 1;
++	for (pass = 0; pass < npass; pass++) {
++		bool mclk_off = priv->mclk_off_state && pass == 0;
++		size_t i, nonzero = 0, ones = 0;
++
++		memset(setup, 0, sizeof(setup));
++		setup[0] = dough_fw_off;
++		ret = amzn_spi_txrx(priv, setup, NULL, sizeof(setup));
++		if (ret)
++			goto out_restore_pins;
+ 
+-	gpiod_set_value_cansleep(priv->reset_gpio, 0);
+-	msleep(FPGA_RESET_DELAY_MS);
+-	gpiod_set_value_cansleep(priv->reset_gpio, 1);
+-	msleep(FPGA_RESET_DELAY_MS);
++		ret = pinctrl_select_state(priv->pinctrl, priv->i2s_mode0);
++		if (ret) {
++			dev_err(&priv->spi->dev,
++				"failed to select audi2s1-mode0: %d\n", ret);
++			goto out_restore_pins;
++		}
+ 
+-	ret = amzn_spi_txrx(priv, fw_buf, NULL, bytes);
+-	if (ret)
+-		goto out_restore_pins;
++		if (mclk_off)
++			ret = pinctrl_select_state(priv->pinctrl,
++						   priv->mclk_off_state);
++		else if (priv->mclk_state)
++			ret = pinctrl_select_state(priv->pinctrl,
++						   priv->mclk_state);
++		if (ret) {
++			dev_err(&priv->spi->dev,
++				"failed to select FPGA MCLK %s pinctrl: %d\n",
++				mclk_off ? "off" : "on", ret);
++			goto out_restore_pins;
++		}
+ 
+-	msleep(FPGA_RESET_DELAY_MS);
++		gpiod_set_value_cansleep(priv->reset_gpio, 0);
++		msleep(FPGA_RESET_DELAY_MS);
++		gpiod_set_value_cansleep(priv->reset_gpio, 1);
++		msleep(FPGA_RESET_DELAY_MS);
+ 
+-	for (attempt = 0; attempt < ARRAY_SIZE(retry_delay_ms); attempt++) {
+-		if (attempt)
+-			msleep(retry_delay_ms[attempt]);
+-		memset(rx_pkt, 0, priv->packet_bytes);
+-		ret = amzn_spi_txrx(priv, tx_pkt, rx_pkt, priv->packet_bytes);
++		ret = amzn_spi_txrx(priv, fw_buf, NULL, bytes);
+ 		if (ret)
+ 			goto out_restore_pins;
+ 
+-		amzn_spi_parse_status(priv, rx_pkt, &ts, &nframes, &mode,
+-				      &overrun, &rev);
+-		if (amzn_spi_valid_fpga_rev(rev))
++		msleep(FPGA_RESET_DELAY_MS);
++
++		rev = 0;
++		for (attempt = 0; attempt < ARRAY_SIZE(retry_delay_ms); attempt++) {
++			if (attempt)
++				msleep(retry_delay_ms[attempt]);
++			memset(rx_pkt, 0, priv->packet_bytes);
++			ret = amzn_spi_txrx(priv, tx_pkt, rx_pkt,
++					    priv->packet_bytes);
++			if (ret)
++				goto out_restore_pins;
++
++			amzn_spi_parse_status(priv, rx_pkt, &ts, &nframes,
++					      &mode, &overrun, &rev);
++			if (amzn_spi_valid_fpga_rev(rev))
++				break;
++		}
++
++		if (amzn_spi_valid_fpga_rev(rev)) {
++			dev_info(&priv->spi->dev,
++				 "FPGA revision %u with MCLK %s during load\n",
++				 rev, mclk_off ? "off" : "on");
+ 			break;
++		}
++
++		for (i = 0; i < priv->packet_bytes; i++) {
++			nonzero += rx_pkt[i] != 0;
++			ones += rx_pkt[i] == 0xff;
++		}
++		dev_err(&priv->spi->dev,
++			"unexpected FPGA revision %u after loading %s with MCLK %s (rx %zu bytes: %zu nonzero, %zu 0xff)\n",
++			rev, loaded_name, mclk_off ? "off" : "on",
++			priv->packet_bytes, nonzero, ones);
++		print_hex_dump(KERN_ERR, "fpga rx head: ", DUMP_PREFIX_OFFSET,
++			       16, 1, rx_pkt, 32, false);
++		print_hex_dump(KERN_ERR, "fpga rx status: ", DUMP_PREFIX_OFFSET,
++			       16, 1, rx_pkt + priv->status_offset,
++			       DOUGH_STATUS_TRAILER_BYTES, false);
+ 	}
+ 
+ 	if (!amzn_spi_valid_fpga_rev(rev)) {
+-		dev_err(&priv->spi->dev,
+-			"unexpected FPGA revision %u after loading %s\n",
+-			rev, loaded_name);
+ 		ret = -EIO;
+ 		goto out_restore_pins;
+ 	}
+@@ -858,6 +908,11 @@
+ 	if (!IS_ERR(mclk))
+ 		priv->mclk_state = mclk;
+ 
++	/* Optional: MCLK pin parked as a GPIO input while the FPGA loads. */
++	mclk = pinctrl_lookup_state(priv->pinctrl, "i2s-mclk-off");
++	if (!IS_ERR(mclk))
++		priv->mclk_off_state = mclk;
++
+ 	priv->spi_speed_hz = spi->max_speed_hz ?
+ 			     min_t(u32, spi->max_speed_hz, SPI_DEFAULT_SPEED_HZ) :
+ 			     SPI_DEFAULT_SPEED_HZ;

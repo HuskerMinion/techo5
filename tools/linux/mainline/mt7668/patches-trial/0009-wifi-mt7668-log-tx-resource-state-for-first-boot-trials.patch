@@ -1,0 +1,78 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 9/9] wifi: mt7668: log TX resource state for the first-boot trials
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+In the cronos trial 6 on 6.18 the station associated, took a DHCP lease and
+answered one SSH login, then stopped transmitting while receiving went on
+(tx_packets 85, rx 1301, tx_errors 0, gateway ping 0/3 from the unit, frames
+still queued at shutdown). hif_thread now prints one "txres:" line at most
+every 5 s while it has work: free buffers and pages per traffic class, the
+pending TX-done counts, the MSDU and frame/command pending counts, the SDIO
+interrupt, TX-done interrupt and packet counters, and the interrupt enable,
+pending-interrupt and SER TX-stop flags. A stall then shows whether the
+counts drained (TX-done not returned) or stayed up (frames not leaving the
+queues). Reads only, sampled without the TX resource lock.
+
+---
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -2921,11 +2921,47 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
++/* One line of TX resource state for the 6.18 first-boot trials, at most every 5 s and only
++ * while hif_thread has work, so a transmit stall shows whether the free page and buffer
++ * counts drained (TX-done counts not returned) or stayed up (frames not leaving the queues).
++ * Reads only; the counters are sampled without the TX resource lock.
++ */
++static void techo5LogTxRes(P_ADAPTER_T prAdapter)
++{
++	P_TX_TCQ_STATUS_T prTc = &prAdapter->rTxCtrl.rTc;
++	P_GL_HIF_INFO_T prHif = &prAdapter->prGlueInfo->rHifInfo;
++	P_SDIO_STAT_COUNTER_T prSt = &prHif->rStatCounter;
++
++	pr_info("txres: buf %u/%u %u/%u %u/%u %u/%u cpu %u/%u ac4 %u/%u page %u %u %u %u %u %u avail %u pend %u %u %u %u %u %u msdu %u frm %d cmd %d int %u txdoneint %u datapkt %u cmdpkt %u rx %u/%u inten %d pendint %d serstop %d\n",
++		prTc->au4FreeBufferCount[TC0_INDEX], prTc->au4MaxNumOfBuffer[TC0_INDEX],
++		prTc->au4FreeBufferCount[TC1_INDEX], prTc->au4MaxNumOfBuffer[TC1_INDEX],
++		prTc->au4FreeBufferCount[TC2_INDEX], prTc->au4MaxNumOfBuffer[TC2_INDEX],
++		prTc->au4FreeBufferCount[TC3_INDEX], prTc->au4MaxNumOfBuffer[TC3_INDEX],
++		prTc->au4FreeBufferCount[TC4_INDEX], prTc->au4MaxNumOfBuffer[TC4_INDEX],
++		prTc->au4FreeBufferCount[TC5_INDEX], prTc->au4MaxNumOfBuffer[TC5_INDEX],
++		prTc->au4FreePageCount[TC0_INDEX], prTc->au4FreePageCount[TC1_INDEX],
++		prTc->au4FreePageCount[TC2_INDEX], prTc->au4FreePageCount[TC3_INDEX],
++		prTc->au4FreePageCount[TC4_INDEX], prTc->au4FreePageCount[TC5_INDEX],
++		prTc->u4AvaliablePageCount,
++		prHif->au4PendingTxDoneCount[0], prHif->au4PendingTxDoneCount[1],
++		prHif->au4PendingTxDoneCount[2], prHif->au4PendingTxDoneCount[3],
++		prHif->au4PendingTxDoneCount[4], prHif->au4PendingTxDoneCount[5],
++		nicTxGetMsduPendingCnt(prAdapter),
++		GLUE_GET_REF_CNT(prAdapter->prGlueInfo->i4TxPendingFrameNum),
++		GLUE_GET_REF_CNT(prAdapter->prGlueInfo->i4TxPendingCmdNum),
++		prSt->u4IntCnt, prSt->u4TxDoneIntTotCnt,
++		prSt->u4DataPktWriteCnt, prSt->u4CmdPktWriteCnt,
++		prSt->u4PktReadCnt[0], prSt->u4PktReadCnt[1],
++		prAdapter->fgIsIntEnable, prHif->fgIsPendingInt,
++		nicSerIsTxStop(prAdapter));
++}
++
+ int hif_thread(void *data)
+ {
+ 	struct net_device *dev = data;
+ 	P_GLUE_INFO_T prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(dev));
+ 	int ret = 0;
++	unsigned long ulTxResNext = jiffies + 5 * HZ;
+ #if defined(CONFIG_ANDROID) && (CFG_ENABLE_WAKE_LOCK)
+ 	KAL_WAKE_LOCK_T rHifThreadWakeLock;
+ #endif
+@@ -3001,6 +3037,11 @@
+ 
+ 		/* Release to FW own */
+ 		wlanReleasePowerControl(prGlueInfo->prAdapter);
++
++		if (time_after(jiffies, ulTxResNext)) {
++			ulTxResNext = jiffies + 5 * HZ;
++			techo5LogTxRes(prGlueInfo->prAdapter);
++		}
+ 	}
+ 
+ 	complete(&prGlueInfo->rHifHaltComp);

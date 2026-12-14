@@ -46,6 +46,11 @@ jobs:
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
 
+      - name: Echo Show 5 2nd gen on Linux 6.18 (release init, FPGA program extraction, rootfs variant)
+        run: |
+          python3 -B tools/test_cronos618_rootfs.py
+          python3 -B tools/linux/mt8163/kernel/test_sysinit.py
+
       - name: ThinkSmart View boot layer tests (lk2nd-ab, under busybox in Docker)
         run: python3 tools/test_lk2nd_ab.py
 

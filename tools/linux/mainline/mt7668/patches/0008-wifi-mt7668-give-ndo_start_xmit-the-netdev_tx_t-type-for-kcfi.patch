@@ -1,0 +1,55 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 8/8] wifi: mt7668: give wlanHardStartXmit and p2pHardStartXmit the netdev_tx_t type
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+net_device_ops.ndo_start_xmit is netdev_tx_t (*)(struct sk_buff *, struct
+net_device *). The driver's wlanHardStartXmit and p2pHardStartXmit returned
+int, so the indirect call in dev_hard_start_xmit() hit a kCFI type mismatch
+(expected 0x44e57e43) and oopsed on the first transmitted frame (the EAPOL
+reply from wpa_supplicant). Both functions only ever return NETDEV_TX_OK.
+Build-checked with -Wcast-function-type-strict and
+-Wincompatible-function-pointer-types-strict: no remaining hits.
+
+---
+--- a/include/mgmt/tdls.h
++++ b/include/mgmt/tdls.h
+@@ -105,7 +105,7 @@
+ *                    E X T E R N A L   R E F E R E N C E S
+ ********************************************************************************
+ */
+-extern int wlanHardStartXmit(struct sk_buff *prSkb, struct net_device *prDev);
++extern netdev_tx_t wlanHardStartXmit(struct sk_buff *prSkb, struct net_device *prDev);
+ 
+ /*******************************************************************************
+ *                              C O N S T A N T S
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -1201,7 +1201,7 @@
+ * \retval NETDEV_TX_BUSY - on failure, packet will be discarded by upper layer.
+ */
+ /*----------------------------------------------------------------------------*/
+-int wlanHardStartXmit(struct sk_buff *prSkb, struct net_device *prDev)
++netdev_tx_t wlanHardStartXmit(struct sk_buff *prSkb, struct net_device *prDev)
+ {
+ 	P_NETDEV_PRIVATE_GLUE_INFO prNetDevPrivate = (P_NETDEV_PRIVATE_GLUE_INFO) NULL;
+ 	P_GLUE_INFO_T prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prDev));
+--- a/os/linux/gl_p2p.c
++++ b/os/linux/gl_p2p.c
+@@ -450,7 +450,7 @@
+ 
+ static void p2pSetMulticastList(IN struct net_device *prDev);
+ 
+-static int p2pHardStartXmit(IN struct sk_buff *prSkb, IN struct net_device *prDev);
++static netdev_tx_t p2pHardStartXmit(IN struct sk_buff *prSkb, IN struct net_device *prDev);
+ 
+ static int p2pSetMACAddress(IN struct net_device *prDev, void *addr);
+ 
+@@ -1705,7 +1705,7 @@
+  * * \retval NETDEV_TX_BUSY - on failure, packet will be discarded by upper layer.
+  */
+ /*----------------------------------------------------------------------------*/
+-int p2pHardStartXmit(IN struct sk_buff *prSkb, IN struct net_device *prDev)
++netdev_tx_t p2pHardStartXmit(IN struct sk_buff *prSkb, IN struct net_device *prDev)
+ {
+ 	P_NETDEV_PRIVATE_GLUE_INFO prNetDevPrivate = (P_NETDEV_PRIVATE_GLUE_INFO) NULL;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;

@@ -21,10 +21,12 @@ func openDevice(f cardFormat) (playback, *alsa.Mixer, *os.File, bool, error) {
 	mainline := false
 	if layout.Board == "cronos" {
 		c, d, found, err := alsa.FindPCM("mt8163cronos", "MultiMedia1_Playback", false)
-		if err != nil {
+		switch pick := cronosPlayback(layout.CronosMainline(), found, err); pick {
+		case playNone:
+			return nil, nil, nil, false, ErrNoPlayback
+		case playError:
 			return nil, nil, nil, false, fmt.Errorf("speaker: selecting playback: %w", err)
-		}
-		if found {
+		case playFound:
 			card, device, holdPath, mainline = c, d, "", true
 		}
 	}

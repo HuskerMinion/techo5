@@ -1,0 +1,144 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 75/76] clk: mediatek: Add MT8163 vdecsys clock driver
+
+Add the clock gate driver for the MediaTek MT8163 video decoder subsystem
+(vdecsys, 0x16000000): the decoder core clock (vdec_cken, child of vdec_sel)
+and the SMI LARB1 clock (vdec_larb_cken, child of mm_sel). The gates use the
+inverted set/clear semantics and the register layout of MT8173's vdecsys
+(set 0x0 / clear 0x4, set 0x8 / clear 0xc) and of Amazon's 4.9 clk-mt8163.c.
+The clock IDs are the Amazon ones (0 and 1), in their own binding header, as
+for imgsys.
+
+The gates sit in the VDEC power domain, which nothing holds on between
+decodes, so the provider sets need_runtime_pm (the clock core then powers the
+domain for any gate access) and the gates carry CLK_IGNORE_UNUSED so that
+clk_disable_unused() never reads them with the domain off.
+
+The decoder device (next patch) and SMI LARB1, which the M4U IOMMU needs for
+the decoder's DMA ports, take their clocks from here.
+
+Origin: Amazon Echo Show 5 2nd gen 4.9 drivers/clk/mediatek/clk-mt8163.c (vdec_clks), mainline clk-mt8173-vdecsys.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -524,6 +524,14 @@
+ 	  (mfgcfg) clock gate controller at 0x13000000, providing the
+ 	  mfg_bg3d clock gate used by the ARM Mali-T720 3D GPU block
+ 	  on MT8163 SoCs.
++
++config COMMON_CLK_MT8163_VDECSYS
++	tristate "Clock driver for MediaTek MT8163 vdecsys"
++	depends on COMMON_CLK_MT8163
++	help
++	  This driver supports the MediaTek MT8163 video decoder subsystem
++	  (vdecsys) clock gates: the decoder core clock and the SMI LARB1
++	  local arbiter clock.
+ 
+ config COMMON_CLK_MT8167
+ 	tristate "Clock driver for MediaTek MT8167"
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -75,6 +75,7 @@
+ obj-$(CONFIG_COMMON_CLK_MT8135) += clk-mt8135-apmixedsys.o clk-mt8135.o
+ obj-$(CONFIG_COMMON_CLK_MT8163) += clk-mt8163-apmixedsys.o clk-mt8163-infracfg.o clk-mt8163-topckgen.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_IMGSYS) += clk-mt8163-img.o
++obj-$(CONFIG_COMMON_CLK_MT8163_VDECSYS) += clk-mt8163-vdec.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_MMSYS) += clk-mt8163-mmsys.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_AUDSYS) += clk-mt8163-audsys.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_MFGCFG) += clk-mt8163-mfgcfg.o
+diff --git a/drivers/clk/mediatek/clk-mt8163-vdec.c b/drivers/clk/mediatek/clk-mt8163-vdec.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt8163-vdec.c
+@@ -0,0 +1,72 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2015 MediaTek Inc.
++ * Author: James Liao <jamesjj.liao@mediatek.com>
++ *
++ * MT8163 vdecsys clock gates. The register layout and the inverted
++ * set/clear gate semantics are the same as on MT8173 (clk-mt8173-vdecsys.c)
++ * and as in Amazon's 4.9 clk-mt8163.c (vdec0_cg_regs, vdec1_cg_regs).
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++
++#include <dt-bindings/clock/mediatek,mt8163-vdecsys.h>
++
++static const struct mtk_gate_regs vdec0_cg_regs = {
++	.set_ofs = 0x0000,
++	.clr_ofs = 0x0004,
++	.sta_ofs = 0x0000,
++};
++
++static const struct mtk_gate_regs vdec1_cg_regs = {
++	.set_ofs = 0x0008,
++	.clr_ofs = 0x000c,
++	.sta_ofs = 0x0008,
++};
++
++/*
++ * The gate registers sit in the VDEC power domain, which nothing holds on
++ * between decodes. need_runtime_pm makes the clock core power the domain for
++ * every access (including the clk_disable_unused() walk at the end of boot).
++ * CLK_IGNORE_UNUSED additionally keeps that walk from touching the gates at
++ * all: this provider is built in on every cronos boot, so be conservative.
++ */
++#define GATE_VDEC(_id, _name, _parent, _regs)			\
++	GATE_MTK_FLAGS(_id, _name, _parent, _regs, 0,		\
++		       &mtk_clk_gate_ops_setclr_inv, CLK_IGNORE_UNUSED)
++
++static const struct mtk_gate vdec_clks[] = {
++	GATE_VDEC(CLK_VDEC_CKEN, "vdec_cken", "vdec_sel", &vdec0_cg_regs),
++	GATE_VDEC(CLK_VDEC_LARB_CKEN, "vdec_larb_cken", "mm_sel", &vdec1_cg_regs),
++};
++
++static const struct mtk_clk_desc vdec_desc = {
++	.clks = vdec_clks,
++	.num_clks = ARRAY_SIZE(vdec_clks),
++	.need_runtime_pm = true,
++};
++
++static const struct of_device_id of_match_clk_mt8163_vdecsys[] = {
++	{ .compatible = "mediatek,mt8163-vdecsys", .data = &vdec_desc },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt8163_vdecsys);
++
++static struct platform_driver clk_mt8163_vdecsys_drv = {
++	.probe = mtk_clk_simple_probe,
++	.remove = mtk_clk_simple_remove,
++	.driver = {
++		.name = "clk-mt8163-vdecsys",
++		.of_match_table = of_match_clk_mt8163_vdecsys,
++	},
++};
++module_platform_driver(clk_mt8163_vdecsys_drv);
++
++MODULE_DESCRIPTION("MediaTek MT8163 vdecsys clocks driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/dt-bindings/clock/mediatek,mt8163-vdecsys.h b/include/dt-bindings/clock/mediatek,mt8163-vdecsys.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/clock/mediatek,mt8163-vdecsys.h
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_CLK_MT8163_VDECSYS_H
++#define _DT_BINDINGS_CLK_MT8163_VDECSYS_H
++
++#define CLK_VDEC_CKEN			0
++#define CLK_VDEC_LARB_CKEN		1
++
++#endif /* _DT_BINDINGS_CLK_MT8163_VDECSYS_H */

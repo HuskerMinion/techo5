@@ -1,0 +1,50 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 28 Dec 2025 22:52:11 +0000
+Subject: [PATCH 03/15] clk: mediatek: Add MUX_DIV_GATE_FLAGS macro
+
+Allow specifying custom clock flags on composite MUX_DIV_GATE clocks
+when rate propagation to the parent is not desired.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (d8d5127799d6)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A1)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+
+diff --git a/drivers/clk/mediatek/clk-mtk.h b/drivers/clk/mediatek/clk-mtk.h
+--- a/drivers/clk/mediatek/clk-mtk.h
++++ b/drivers/clk/mediatek/clk-mtk.h
+@@ -175,10 +175,10 @@
+ 		.flags = 0,						\
+ 	}
+ 
+-#define MUX_DIV_GATE(_id, _name, _parents,		\
++#define MUX_DIV_GATE_FLAGS(_id, _name, _parents,	\
+ 		_mux_reg, _mux_shift, _mux_width,	\
+ 		_div_reg, _div_shift, _div_width,	\
+-		_gate_reg, _gate_shift) {		\
++		_gate_reg, _gate_shift, _flags) {	\
+ 		.id            = _id,			\
+ 		.name          = _name,			\
+ 		.parent_names  = _parents,		\
+@@ -191,8 +191,18 @@
+ 		.divider_width = _div_width,		\
+ 		.gate_reg      = _gate_reg,		\
+ 		.gate_shift    = _gate_shift,		\
+-		.flags         = CLK_SET_RATE_PARENT,	\
+-	}
++		.flags         = _flags,		\
++	}
++
++#define MUX_DIV_GATE(_id, _name, _parents,		\
++		_mux_reg, _mux_shift, _mux_width,	\
++		_div_reg, _div_shift, _div_width,	\
++		_gate_reg, _gate_shift)			\
++	MUX_DIV_GATE_FLAGS(_id, _name, _parents,	\
++		_mux_reg, _mux_shift, _mux_width,	\
++		_div_reg, _div_shift, _div_width,	\
++		_gate_reg, _gate_shift,			\
++		CLK_SET_RATE_PARENT)
+ 
+ int mtk_clk_register_composites(struct device *dev,
+ 				const struct mtk_composite *mcs, int num,

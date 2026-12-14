@@ -1,0 +1,147 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 7/7] wifi: mt7668: keep the wiphy channels enabled under single SKU and log every scan -EINVAL
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+Echo Show 5 2nd gen 6.18 trial 4: wlan0 probed, but every wpa_supplicant scan
+failed with "Scan trigger failed: ret=-22" and the driver logged nothing, because
+the error came from nl80211_trigger_scan() (net/wireless/nl80211.c) before
+mtk_cfg80211_scan() was called: when every channel in the wiphy bands is
+IEEE80211_CHAN_DISABLED the request ends with no channel ("if (!i) -EINVAL").
+
+wlanUpdateChannelTable() (gl_init.c), called from wlanAdapterStart() once the
+firmware answered, disabled all 2.4 and 5 GHz channels, in flags and orig_flags,
+and re-enabled those in rlmDomainGetChnlList(). With single SKU that list is the
+"active channels" array that rlmDomainParsingChannel() fills from the wiphy flags
+in mtk_reg_notify(), and on 6.18 the notifier's only call before this point (from
+wiphy_register()) returned at "prGlueInfo is NULL!" before parsing, so the list
+was empty and no channel was re-enabled. orig_flags kept DISABLED, which no later
+regulatory update clears. (Trial 3's second probe never got that far, its channel
+table was untouched and the scan reached the driver with 38 channels.)
+
+* wlanUpdateChannelTable(): with single SKU leave the flags to cfg80211; in the
+  legacy domain-table case read the list first and keep the flags when it is
+  empty.
+* Log, at WARN level, how many 2.4 and 5 GHz channels are enabled after
+  wlanUpdateChannelTable() and at "probe success".
+* mtk_cfg80211_scan(): log the request (SSIDs, channels, IE length) on entry,
+  log the SSID-count -EINVAL, and name the kalIoctl failure in the -EINVAL line.
+---
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -1508,13 +1508,56 @@
+  * \return   none
+  */
+ /*----------------------------------------------------------------------------*/
++static VOID wlanLogWiphyChannels(IN const char *pcWhere)
++{
++	UINT_8 i;
++	UINT_32 u4En2g = 0, u4En5g = 0;
++
++	for (i = 0; i < ARRAY_SIZE(mtk_2ghz_channels); i++)
++		if (!(mtk_2ghz_channels[i].flags & IEEE80211_CHAN_DISABLED))
++			u4En2g++;
++	for (i = 0; i < ARRAY_SIZE(mtk_5ghz_channels); i++)
++		if (!(mtk_5ghz_channels[i].flags & IEEE80211_CHAN_DISABLED))
++			u4En5g++;
++
++	/* nl80211 returns -EINVAL for a scan, before the driver sees it, when this is 0 */
++	DBGLOG(INIT, WARN, "%s: wiphy channels enabled: 2.4G %u of %zu, 5G %u of %zu\n", pcWhere,
++	       u4En2g, ARRAY_SIZE(mtk_2ghz_channels), u4En5g, ARRAY_SIZE(mtk_5ghz_channels));
++}
++
+ VOID wlanUpdateChannelTable(P_GLUE_INFO_T prGlueInfo)
+ {
+ 	UINT_8 i, j;
+-	UINT_8 ucNumOfChannel;
++	UINT_8 ucNumOfChannel = 0;
+ 	RF_CHANNEL_INFO_T aucChannelList[ARRAY_SIZE(mtk_2ghz_channels) + ARRAY_SIZE(mtk_5ghz_channels)];
+ 
+-	/* 1. Disable all channels */
++	/*
++	 * With single SKU the channel list below is the "active channels" that
++	 * rlmDomainParsingChannel() read back from these very flags, and cfg80211's
++	 * regulatory core owns them. On 6.18 that list is still empty here (the core's
++	 * first reg_notifier call came before prGlueInfo existed, "prGlueInfo is NULL!"),
++	 * so disabling everything and re-enabling from it left every channel
++	 * IEEE80211_CHAN_DISABLED, also in orig_flags, which no later regulatory update
++	 * clears: nl80211_trigger_scan() then has no channel and returns -EINVAL.
++	 */
++	if (regd_is_single_sku_en()) {
++		wlanLogWiphyChannels("wlanUpdateChannelTable (single SKU, flags left to cfg80211)");
++		return;
++	}
++
++	/* 1. Get current domain channel list (before touching any flag) */
++	rlmDomainGetChnlList(prGlueInfo->prAdapter,
++			     BAND_NULL, FALSE,
++			     ARRAY_SIZE(mtk_2ghz_channels) + ARRAY_SIZE(mtk_5ghz_channels),
++			     &ucNumOfChannel, aucChannelList);
++
++	if (ucNumOfChannel == 0) {
++		DBGLOG(INIT, WARN, "wlanUpdateChannelTable: domain channel list is empty, channel flags kept\n");
++		wlanLogWiphyChannels("wlanUpdateChannelTable (empty list)");
++		return;
++	}
++
++	/* 2. Disable all channels */
+ 	for (i = 0; i < ARRAY_SIZE(mtk_2ghz_channels); i++) {
+ 		mtk_2ghz_channels[i].flags |= IEEE80211_CHAN_DISABLED;
+ 		mtk_2ghz_channels[i].orig_flags |= IEEE80211_CHAN_DISABLED;
+@@ -1525,12 +1568,6 @@
+ 		mtk_5ghz_channels[i].orig_flags |= IEEE80211_CHAN_DISABLED;
+ 	}
+ 
+-	/* 2. Get current domain channel list */
+-	rlmDomainGetChnlList(prGlueInfo->prAdapter,
+-			     BAND_NULL, FALSE,
+-			     ARRAY_SIZE(mtk_2ghz_channels) + ARRAY_SIZE(mtk_5ghz_channels),
+-			     &ucNumOfChannel, aucChannelList);
+-
+ 	/* 3. Enable specific channel based on domain channel list */
+ 	for (i = 0; i < ucNumOfChannel; i++) {
+ 		switch (aucChannelList[i].eBand) {
+@@ -1560,6 +1597,7 @@
+ 		}
+ 	}
+ 
++	wlanLogWiphyChannels("wlanUpdateChannelTable");
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+@@ -2918,6 +2956,7 @@
+ #if CFG_CHIP_RESET_SUPPORT
+ 		g_u4ProbeChipResetTimes = 0;
+ #endif
++		wlanLogWiphyChannels("wlanProbe");
+ 		DBGLOG(INIT, STATE, "wlanProbe: probe success\n");
+ 		set_bit(GLUE_FLAG_ADAPT_RDY_BIT, &prGlueInfo->ulFlag);
+ 
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -898,6 +898,8 @@
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
+ 	kalMemZero(&rScanRequest, sizeof(rScanRequest));
++	DBGLOG(REQ, WARN, "scan request: n_ssids %u, n_channels %u, ie_len %zu\n",
++	       request->n_ssids, request->n_channels, request->ie_len);
+ 
+ #ifdef CFG_SUPPORT_MULTICAST_ENHANCEMENT
+ 	if (prGlueInfo->prAdapter->fgIsMcastBurstMode) {
+@@ -952,6 +954,8 @@
+ 		rst_data.entry_conut--;
+ 		DBGLOG(INIT, TRACE, "entry_conut = %d\n", rst_data.entry_conut);
+ #endif
++		DBGLOG(REQ, WARN, "scan: -EINVAL, %u SSIDs exceed the limit of %d\n",
++		       request->n_ssids, SCN_SSID_MAX_NUM);
+ 		return -EINVAL;
+ 	}
+ 
+@@ -992,7 +996,7 @@
+ 	DBGLOG(INIT, TRACE, "entry_conut = %d\n", rst_data.entry_conut);
+ #endif
+ 	if (rStatus != WLAN_STATUS_SUCCESS) {
+-		DBGLOG(REQ, WARN, "scan error:%lx\n", rStatus);
++		DBGLOG(REQ, WARN, "scan error:%lx, returning -EINVAL (kalIoctl of wlanoidSetBssidListScanAdv)\n", rStatus);
+ 		/* 2018/04/18 frog: Remove pointer if IOCTL fail. */
+ 		prGlueInfo->prScanRequest = NULL;
+ 

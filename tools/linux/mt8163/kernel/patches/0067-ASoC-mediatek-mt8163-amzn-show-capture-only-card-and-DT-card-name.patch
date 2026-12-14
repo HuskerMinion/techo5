@@ -1,0 +1,104 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 67/67] ASoC: mediatek: mt8163-amzn-show: capture-only card without a speaker codec, card name from DT
+
+Without an amzn,dac-codec phandle the machine driver refused to probe.
+Make it register a capture-only card instead: the microphone link (FPGA
+SPI + TLV320AIC3101) and the I2S BE, which starts the 24.576 MHz MCLK the
+ADC and the FPGA run on, with the dummy codec in place of the speaker
+codec. There is no front end, so no playback stream exists, the
+amplifier GPIO (extamp-gpios) is never requested, and no controls, DAPM
+routes or late_probe for the speaker are added. The TECHO5 first-boot
+trial images use this for a microphone test with no way to drive the
+speaker amplifier.
+
+The card name comes from the sound node's "model" property when there is
+one (snd_soc_of_parse_card_name()), so the ALSA card id can match what
+userspace looks for ("mt8163-cronos" -> id "mt8163cronos"); without it
+the name stays "mt8163-show".
+
+Origin: TECHO5 cronos 6.18 audio prep (2026-12-12)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/mediatek/mt8163/mt8163-amzn-show.c
++++ b/sound/soc/mediatek/mt8163/mt8163-amzn-show.c
+@@ -89,6 +89,7 @@
+ 
+ 	struct device *h2w_dev;
+ 	bool switch_class_registered;
++	bool capture_only;
+ };
+ 
+ static const char * const show_off_on_text[] = { "Off", "On" };
+@@ -555,23 +556,32 @@
+ 	spi_node = of_parse_phandle(dev->of_node, "amzn,spi-platform", 0);
+ 	dac_node = of_parse_phandle(dev->of_node, "amzn,dac-codec", 0);
+ 	adc_node = of_parse_phandle(dev->of_node, "amzn,adc-codec", 0);
+-	if (!afe_node || !spi_node || !dac_node || !adc_node) {
++	if (!afe_node || !spi_node || !adc_node) {
+ 		ret = dev_err_probe(dev, -EINVAL,
+ 				    "missing required audio phandles in DT\n");
+ 		goto err_put_nodes;
+ 	}
+ 
+-	ret = mt8163_show_resolve_dac(dev, dac_node, &priv->dac_type,
+-				      &dac_dai_name);
+-	if (ret)
+-		goto err_put_nodes;
++	/*
++	 * No amzn,dac-codec: capture only. The card then has the microphone
++	 * link and the I2S BE (which starts the 24.576 MHz MCLK the ADC and
++	 * the FPGA run on) with a dummy codec in place of the speaker codec,
++	 * no playback stream, and never requests the amplifier GPIO.
++	 */
++	priv->capture_only = !dac_node;
++	if (!priv->capture_only) {
++		ret = mt8163_show_resolve_dac(dev, dac_node, &priv->dac_type,
++					      &dac_dai_name);
++		if (ret)
++			goto err_put_nodes;
++	}
+ 
+ 	/*
+ 	 * Start with physical GPIO 35 HIGH (muted) to avoid speaker pops
+ 	 * during codec initialization.
+ 	 */
+-	priv->extamp_gpiod = devm_gpiod_get_optional(dev, "extamp",
+-						     GPIOD_OUT_HIGH);
++	priv->extamp_gpiod = priv->capture_only ? NULL :
++		devm_gpiod_get_optional(dev, "extamp", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(priv->extamp_gpiod)) {
+ 		ret = dev_err_probe(dev, PTR_ERR(priv->extamp_gpiod),
+ 				    "failed to get extamp-gpios\n");
+@@ -618,16 +628,29 @@
+ 			       dac_dai_name);
+ 
+ 	card = &priv->card;
+-	card->name = "mt8163-show";
+ 	card->owner = THIS_MODULE;
+ 	card->dev = dev;
++	/* The sound node's "model" names the card (and so its ALSA id). */
++	if (snd_soc_of_parse_card_name(card, "model") || !card->name)
++		card->name = "mt8163-show";
+ 	card->dai_link = priv->dai_links;
+ 	card->num_links = ARRAY_SIZE(priv->dai_links);
+ 	card->controls = mt8163_show_controls;
+ 	card->num_controls = ARRAY_SIZE(mt8163_show_controls);
+ 	card->late_probe = mt8163_show_late_probe;
+ 
+-	if (priv->has_hp_jack && priv->dac_type == SHOW_DAC_RT5616) {
++	if (priv->capture_only) {
++		priv->dac_codec.of_node = NULL;
++		priv->dac_codec.name = "snd-soc-dummy";
++		priv->dac_codec.dai_name = "snd-soc-dummy-dai";
++		/* links[1] (microphones) and links[2] (I2S BE); no FE. */
++		card->dai_link = &priv->dai_links[1];
++		card->num_links = 2;
++		card->controls = NULL;
++		card->num_controls = 0;
++		card->late_probe = NULL;
++		dev_info(dev, "no amzn,dac-codec: capture-only card, no playback\n");
++	} else if (priv->has_hp_jack && priv->dac_type == SHOW_DAC_RT5616) {
+ 		card->dapm_widgets = mt8163_show_widgets_spk_hp;
+ 		card->num_dapm_widgets = ARRAY_SIZE(mt8163_show_widgets_spk_hp);
+ 		card->dapm_routes = mt8163_show_routes_rt5616_spk_hp;

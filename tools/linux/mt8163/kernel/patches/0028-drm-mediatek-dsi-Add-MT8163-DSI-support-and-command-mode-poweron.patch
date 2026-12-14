@@ -1,0 +1,149 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 22 Feb 2026 02:09:06 +0000
+Subject: [PATCH 28/29] drm/mediatek: dsi: Add MT8163 DSI support and command-mode poweron
+
+Add MT8163 DSI host controller platform data (RACK_BYPASS for IRQ
+clearing and no_vm_done_irq for mode switching), explicitly place
+DSI_MODE_CTRL into command mode during mtk_dsi_poweron() before panel
+.prepare() runs, and avoid re-entering video mode in
+mtk_dsi_host_transfer() after mtk_output_dsi_disable() has marked the
+output disabled so panel .unprepare() can send DISPOFF/SLPIN in LP
+command mode without restarting video scanout.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (0084, 0085)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -839,6 +839,8 @@
+ 	  .data = (void *)MTK_DISP_WDMA },
+ 	{ .compatible = "mediatek,mt2701-dpi",
+ 	  .data = (void *)MTK_DPI },
++	{ .compatible = "mediatek,mt8163-dsi",
++	  .data = (void *)MTK_DSI },
+ 	{ .compatible = "mediatek,mt8167-dsi",
+ 	  .data = (void *)MTK_DSI },
+ 	{ .compatible = "mediatek,mt8173-dpi",
+diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -105,6 +105,7 @@
+ 
+ #define DSI_RACK		0x84
+ #define RACK				BIT(0)
++#define RACK_BYPASS			BIT(1)
+ 
+ #define DSI_PHY_LCCON		0x104
+ #define LC_HS_TX_EN			BIT(0)
+@@ -193,6 +194,8 @@
+ 	bool has_size_ctl;
+ 	bool cmdq_long_packet_ctl;
+ 	bool support_per_frame_lp;
++	bool bypass_rack;
++	bool no_vm_done_irq;
+ };
+ 
+ struct mtk_dsi {
+@@ -603,9 +606,14 @@
+ 
+ static void mtk_dsi_set_interrupt_enable(struct mtk_dsi *dsi)
+ {
+-	u32 inten = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG | VM_DONE_INT_FLAG;
++	u32 inten = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG;
++
++	if (!dsi->driver_data->no_vm_done_irq)
++		inten |= VM_DONE_INT_FLAG;
+ 
+ 	writel(inten, dsi->regs + DSI_INTEN);
++	if (dsi->driver_data->bypass_rack)
++		writel(RACK_BYPASS, dsi->regs + DSI_RACK);
+ }
+ 
+ static void mtk_dsi_irq_data_set(struct mtk_dsi *dsi, u32 irq_bit)
+@@ -646,10 +654,12 @@
+ 	status = readl(dsi->regs + DSI_INTSTA) & flag;
+ 
+ 	if (status) {
+-		do {
+-			mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
+-			tmp = readl(dsi->regs + DSI_INTSTA);
+-		} while (tmp & DSI_BUSY);
++		if (!dsi->driver_data->bypass_rack) {
++			do {
++				mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
++				tmp = readl(dsi->regs + DSI_INTSTA);
++			} while (tmp & DSI_BUSY);
++		}
+ 
+ 		mtk_dsi_mask(dsi, DSI_INTSTA, status, 0);
+ 		mtk_dsi_irq_data_set(dsi, status);
+@@ -664,12 +674,17 @@
+ 	mtk_dsi_irq_data_clear(dsi, irq_flag);
+ 	mtk_dsi_set_cmd_mode(dsi);
+ 
+-	if (!mtk_dsi_wait_for_irq_done(dsi, irq_flag, t)) {
++	/*
++	 * MT8163 does not signal VM_DONE after switching from video mode to
++	 * command mode; mtk_dsi_host_send_cmd() waits for DSI_BUSY to clear.
++	 */
++	if (!dsi->driver_data->no_vm_done_irq &&
++	    !mtk_dsi_wait_for_irq_done(dsi, irq_flag, t)) {
+ 		DRM_ERROR("failed to switch cmd mode\n");
+ 		return -ETIME;
+-	} else {
+-		return 0;
+-	}
++	}
++
++	return 0;
+ }
+ 
+ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
+@@ -711,6 +726,11 @@
+ 		goto err_disable_engine_clk;
+ 	}
+ 
++	/*
++	 * Ensure the controller starts in command mode during pre_enable so
++	 * panel .prepare() can send DCS initialization sequences cleanly.
++	 */
++	mtk_dsi_set_cmd_mode(dsi);
+ 	mtk_dsi_enable(dsi);
+ 
+ 	if (dsi->driver_data->has_shadow_ctl)
+@@ -1175,7 +1195,7 @@
+ 		 recv_cnt, *((u8 *)(msg->tx_buf)));
+ 
+ restore_dsi_mode:
+-	if (dsi_mode & MODE) {
++	if ((dsi_mode & MODE) && dsi->enabled) {
+ 		mtk_dsi_set_mode(dsi);
+ 		mtk_dsi_start(dsi);
+ 	}
+@@ -1261,6 +1281,13 @@
+ 	mtk_output_dsi_disable(dsi);
+ 	mipi_dsi_host_unregister(&dsi->host);
+ }
++
++static const struct mtk_dsi_driver_data mt8163_dsi_driver_data = {
++	.reg_cmdq_off = 0x200,
++	.reg_vm_cmd_off = 0x130,
++	.bypass_rack = true,
++	.no_vm_done_irq = true,
++};
+ 
+ static const struct mtk_dsi_driver_data mt8173_dsi_driver_data = {
+ 	.reg_cmdq_off = 0x200,
+@@ -1302,6 +1329,7 @@
+ 
+ static const struct of_device_id mtk_dsi_of_match[] = {
+ 	{ .compatible = "mediatek,mt2701-dsi", .data = &mt2701_dsi_driver_data },
++	{ .compatible = "mediatek,mt8163-dsi", .data = &mt8163_dsi_driver_data },
+ 	{ .compatible = "mediatek,mt8167-dsi", .data = &mt2701_dsi_driver_data },
+ 	{ .compatible = "mediatek,mt8173-dsi", .data = &mt8173_dsi_driver_data },
+ 	{ .compatible = "mediatek,mt8183-dsi", .data = &mt8183_dsi_driver_data },

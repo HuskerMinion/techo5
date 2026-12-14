@@ -1,0 +1,2762 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:25:00 +0000
+Subject: [PATCH] drm/panel: jadard-jd9365da-h3: Add Amazon Echo Show 8 crown variants
+
+Amazon Echo Show 8 1st gen ("crown") ships with nine 800x1280 (114 mm x 173 mm)
+4-lane MIPI DSI WXGA glass modules across JD936x and ILI9881C DDICs selected
+by Little Kernel via /chosen/bootargs lcm=1-<name> and nt35521_id=<id>:
+
+  - jd936x_wxga_dsi_vdo_crown_st_inx          (id 0x01, 227 steps, PLL 225 MHz)
+  - jd936x_wxga_dsi_vdo_crown_st_kd_inx       (id 0x02, 223 steps, PLL 222 MHz)
+  - jd936x_wxga_dsi_vdo_crown_st_kd_hsd       (id 0x03, 225 steps, PLL 228 MHz)
+  - jd936x_wxga_dsi_vdo_crown_st_boe          (id 0x04, 193 steps, PLL 224 MHz)
+  - jd936x_wxga_dsi_vdo_crown_st_proto_inx    (id 0x47, 227 steps, PLL 225 MHz)
+  - jd936x_wxga_dsi_vdo_crown_st_proto_kd_inx (id 0xe0, 223 steps, PLL 222 MHz)
+  - jd936x_wxga_dsi_vdo_crown_st_proto_kd_hsd (id 0x60, 225 steps, PLL 228 MHz)
+  - ili9881c_wxga_dsi_vdo_crown_hsd           (id 0x05, 199 steps, PLL 228 MHz)
+  - ili9881c_wxga_dsi_vdo_crown_boe           (id 0x10, 196 steps, PLL 228 MHz)
+
+Add "amazon,crown-jd936x" and optional vsp-supply / vsn-supply (+5.8V / -5.8V
+TPS65132 bias rails) to the DT binding and driver:
+
+  - Parse /chosen/bootargs (and built-in saved_command_line) for lcm=1-<name>
+    (or lcm=0-<name>), falling back to nt35521_id=<uint> via kstrtouint() and
+    defaulting safely with dev_warn() to jd936x_wxga_dsi_vdo_crown_st_kd_inx.
+  - Sequence vccio -> optional vdd -> vsp (+10 ms) -> vsn -> 10 ms ->
+    GPIO_ACTIVE_LOW reset (HIGH 50 us -> LOW 50 us -> HIGH 20 ms) -> verbatim
+    LP-mode DCS init table during prepare, and reverse the sequence in
+    unprepare.
+  - Issue the ILI9881C Page-0 switch (0xFF 0x98 0x81 0x00) prior to 0x28
+    (20 ms) + 0x10 (120 ms) on ili9881c_* variants in disable.
+  - Preserve each variant's exact HFP/HSA/HBP/VFP/VSA/VBP porches, continuous
+    vs. non-continuous HS clock mode, and PLL_CLOCK-derived pixel clock.
+
+Origin: Amazon Echo Show 8 (crown) 4.9 GPL kernel jd936x_wxga_dsi_vdo_crown.c
+Credit: MediaTek Inc. and Amazon.com, Inc. (crown LCM init tables & timings)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/display/panel/jadard,jd9365da-h3.yaml b/Documentation/devicetree/bindings/display/panel/jadard,jd9365da-h3.yaml
+--- a/Documentation/devicetree/bindings/display/panel/jadard,jd9365da-h3.yaml
++++ b/Documentation/devicetree/bindings/display/panel/jadard,jd9365da-h3.yaml
+@@ -11,17 +11,29 @@
+ 
+ allOf:
+   - $ref: panel-common.yaml#
++  - if:
++      not:
++        properties:
++          compatible:
++            contains:
++              const: amazon,crown-jd936x
++    then:
++      required:
++        - vdd-supply
+ 
+ properties:
+   compatible:
+-    items:
+-      - enum:
+-          - chongzhou,cz101b4001
+-          - kingdisplay,kd101ne3-40ti
+-          - melfas,lmfbx101117480
+-          - radxa,display-10hd-ad001
+-          - radxa,display-8hd-ad002
+-      - const: jadard,jd9365da-h3
++    oneOf:
++      - items:
++          - enum:
++              - amazon,crown-jd936x
++              - chongzhou,cz101b4001
++              - kingdisplay,kd101ne3-40ti
++              - melfas,lmfbx101117480
++              - radxa,display-10hd-ad001
++              - radxa,display-8hd-ad002
++          - const: jadard,jd9365da-h3
++      - const: amazon,crown-jd936x
+ 
+   reg:
+     maxItems: 1
+@@ -32,6 +44,12 @@
+   vccio-supply:
+     description: supply regulator for VCCIO, usually 1.8V
+ 
++  vsp-supply:
++    description: positive analog bias supply regulator (+5.8V AVDD)
++
++  vsn-supply:
++    description: negative analog bias supply regulator (-5.8V AVEE)
++
+   reset-gpios: true
+ 
+   backlight: true
+@@ -41,7 +59,6 @@
+ required:
+   - compatible
+   - reg
+-  - vdd-supply
+   - vccio-supply
+   - reset-gpios
+ 
+diff --git a/drivers/gpu/drm/panel/panel-jadard-jd9365da-h3.c b/drivers/gpu/drm/panel/panel-jadard-jd9365da-h3.c
+--- a/drivers/gpu/drm/panel/panel-jadard-jd9365da-h3.c
++++ b/drivers/gpu/drm/panel/panel-jadard-jd9365da-h3.c
+@@ -13,13 +13,65 @@
+ #include <drm/drm_panel.h>
+ #include <drm/drm_print.h>
+ 
++#include <linux/ctype.h>
++#include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+-#include <linux/delay.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/kstrtox.h>
++#include <linux/math.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/string.h>
+ 
+ struct jadard;
++
++#define JADARD_CROWN_HDISPLAY		800
++#define JADARD_CROWN_VDISPLAY		1280
++#define JADARD_CROWN_WIDTH_MM		114
++#define JADARD_CROWN_HEIGHT_MM		173
++
++struct jadard_amz_cmd {
++	u8 len;
++	bool is_delay;
++	u16 delay_ms;
++	const u8 *data;
++};
++
++#define JADARD_AMZ_CMD(_seq...)						\
++	{								\
++		.len = sizeof((const u8[]){ _seq }),			\
++		.data = (const u8[]){ _seq },				\
++	}
++
++#define JADARD_AMZ_DELAY(_ms)						\
++	{								\
++		.is_delay = true,					\
++		.delay_ms = (_ms),					\
++	}
++
++struct jadard_amz_variant {
++	const char *name;
++	u32 vendor_id;
++	const struct jadard_amz_cmd *init_seq;
++	size_t init_len;
++	u16 pll_clock;
++	u16 vsa;
++	u16 vbp;
++	u16 vfp;
++	u16 hsa;
++	u16 hbp;
++	u16 hfp;
++	bool cont_clock;
++	bool is_ili9881c;
++};
++
++struct jadard_amz_board {
++	const struct jadard_amz_variant *variants;
++	size_t num_variants;
++	const struct jadard_amz_variant *default_variant;
++};
+ 
+ struct jadard_panel_desc {
+ 	const struct drm_display_mode mode;
+@@ -33,15 +85,20 @@
+ 	unsigned int backlight_off_to_display_off_delay_ms;
+ 	unsigned int display_off_to_enter_sleep_delay_ms;
+ 	unsigned int enter_sleep_to_reset_down_delay_ms;
++	const struct jadard_amz_board *amz_board;
+ };
+ 
+ struct jadard {
+ 	struct drm_panel panel;
+ 	struct mipi_dsi_device *dsi;
+ 	const struct jadard_panel_desc *desc;
++	const struct jadard_amz_variant *amz_variant;
++	struct drm_display_mode amz_mode;
+ 	enum drm_panel_orientation orientation;
+ 	struct regulator *vdd;
+ 	struct regulator *vccio;
++	struct regulator *vsp;
++	struct regulator *vsn;
+ 	struct gpio_desc *reset;
+ };
+ 
+@@ -63,11 +120,43 @@
+ 	return container_of(panel, struct jadard, panel);
+ }
+ 
++static int jadard_amz_push_table(struct jadard *jadard)
++{
++	const struct jadard_amz_variant *v = jadard->amz_variant;
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = jadard->dsi };
++	size_t i;
++
++	for (i = 0; i < v->init_len; i++) {
++		const struct jadard_amz_cmd *step = &v->init_seq[i];
++
++		if (step->is_delay)
++			mipi_dsi_msleep(&dsi_ctx, step->delay_ms);
++		else
++			mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, step->data,
++							step->len);
++	}
++
++	return dsi_ctx.accum_err;
++}
++
+ static int jadard_disable(struct drm_panel *panel)
+ {
+ 	struct jadard *jadard = panel_to_jadard(panel);
+ 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = jadard->dsi };
+ 
++	if (jadard->amz_variant) {
++		if (jadard->amz_variant->is_ili9881c)
++			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x98,
++						     0x81, 0x00);
++
++		mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
++		mipi_dsi_msleep(&dsi_ctx, 20);
++		mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
++		mipi_dsi_msleep(&dsi_ctx, 120);
++
++		return dsi_ctx.accum_err;
++	}
++
+ 	if (jadard->desc->backlight_off_to_display_off_delay_ms)
+ 		mipi_dsi_msleep(&dsi_ctx, jadard->desc->backlight_off_to_display_off_delay_ms);
+ 
+@@ -89,6 +178,66 @@
+ 	struct jadard *jadard = panel_to_jadard(panel);
+ 	int ret;
+ 
++	if (jadard->amz_variant) {
++		ret = regulator_enable(jadard->vccio);
++		if (ret)
++			return ret;
++
++		if (jadard->vdd) {
++			ret = regulator_enable(jadard->vdd);
++			if (ret)
++				goto err_amz_vccio;
++		}
++
++		if (jadard->vsp) {
++			ret = regulator_enable(jadard->vsp);
++			if (ret)
++				goto err_amz_vdd;
++			msleep(10);
++		}
++
++		if (jadard->vsn) {
++			ret = regulator_enable(jadard->vsn);
++			if (ret)
++				goto err_amz_vsp;
++		}
++
++		msleep(10);
++
++		/*
++		 * Echo Show 8 (crown) wires reset-gpios as GPIO_ACTIVE_LOW, so
++		 * logical 0 deasserts RESX (physical HIGH) and logical 1
++		 * asserts RESX (physical LOW). Match vendor lcm_reset():
++		 * HIGH 50 us -> LOW 50 us -> HIGH 20 ms.
++		 */
++		gpiod_set_value_cansleep(jadard->reset, 0);
++		usleep_range(50, 150);
++		gpiod_set_value_cansleep(jadard->reset, 1);
++		usleep_range(50, 150);
++		gpiod_set_value_cansleep(jadard->reset, 0);
++		msleep(20);
++
++		ret = jadard_amz_push_table(jadard);
++		if (ret)
++			goto err_amz_reset;
++
++		return 0;
++
++err_amz_reset:
++		gpiod_set_value_cansleep(jadard->reset, 1);
++		if (jadard->vsn)
++			regulator_disable(jadard->vsn);
++err_amz_vsp:
++		if (jadard->vsp)
++			regulator_disable(jadard->vsp);
++err_amz_vdd:
++		if (jadard->vdd)
++			regulator_disable(jadard->vdd);
++err_amz_vccio:
++		regulator_disable(jadard->vccio);
++		return ret;
++	}
++
+ 	ret = regulator_enable(jadard->vccio);
+ 	if (ret)
+ 		return ret;
+@@ -96,6 +245,19 @@
+ 	ret = regulator_enable(jadard->vdd);
+ 	if (ret)
+ 		return ret;
++
++	if (jadard->vsp) {
++		ret = regulator_enable(jadard->vsp);
++		if (ret)
++			return ret;
++		msleep(10);
++	}
++
++	if (jadard->vsn) {
++		ret = regulator_enable(jadard->vsn);
++		if (ret)
++			return ret;
++	}
+ 
+ 	if (jadard->desc->vcioo_to_lp11_delay_ms)
+ 		msleep(jadard->desc->vcioo_to_lp11_delay_ms);
+@@ -129,6 +291,28 @@
+ {
+ 	struct jadard *jadard = panel_to_jadard(panel);
+ 
++	if (jadard->amz_variant) {
++		msleep(50);
++		gpiod_set_value_cansleep(jadard->reset, 1);
++		msleep(120);
++
++		if (jadard->vsn) {
++			regulator_disable(jadard->vsn);
++			msleep(10);
++		}
++
++		if (jadard->vsp) {
++			regulator_disable(jadard->vsp);
++			msleep(10);
++		}
++
++		if (jadard->vdd)
++			regulator_disable(jadard->vdd);
++		regulator_disable(jadard->vccio);
++
++		return 0;
++	}
++
+ 	gpiod_set_value(jadard->reset, 0);
+ 	msleep(120);
+ 
+@@ -138,6 +322,10 @@
+ 		usleep_range(1000, 2000);
+ 	}
+ 
++	if (jadard->vsn)
++		regulator_disable(jadard->vsn);
++	if (jadard->vsp)
++		regulator_disable(jadard->vsp);
+ 	regulator_disable(jadard->vdd);
+ 	regulator_disable(jadard->vccio);
+ 
+@@ -148,7 +336,8 @@
+ 			    struct drm_connector *connector)
+ {
+ 	struct jadard *jadard = panel_to_jadard(panel);
+-	const struct drm_display_mode *desc_mode = &jadard->desc->mode;
++	const struct drm_display_mode *desc_mode =
++		jadard->amz_variant ? &jadard->amz_mode : &jadard->desc->mode;
+ 	struct drm_display_mode *mode;
+ 
+ 	mode = drm_mode_duplicate(connector->dev, desc_mode);
+@@ -1113,6 +1302,2314 @@
+ 	.enter_sleep_to_reset_down_delay_ms = 100,
+ };
+ 
++static const struct jadard_amz_cmd crown_st_inx_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x00, 0x00),
++	JADARD_AMZ_CMD(0x01, 0x6e),
++	JADARD_AMZ_CMD(0x03, 0x00),
++	JADARD_AMZ_CMD(0x04, 0x75),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xd7),
++	JADARD_AMZ_CMD(0x19, 0x01),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xd7),
++	JADARD_AMZ_CMD(0x1c, 0x01),
++	JADARD_AMZ_CMD(0x1f, 0x79),
++	JADARD_AMZ_CMD(0x20, 0x2d),
++	JADARD_AMZ_CMD(0x21, 0x2d),
++	JADARD_AMZ_CMD(0x22, 0x0f),
++	JADARD_AMZ_CMD(0x37, 0x09),
++	JADARD_AMZ_CMD(0x38, 0x04),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0x3a, 0x01),
++	JADARD_AMZ_CMD(0x3c, 0x70),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0x7f),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x1e),
++	JADARD_AMZ_CMD(0x44, 0x0d),
++	JADARD_AMZ_CMD(0x45, 0x28),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0xa8),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x2a),
++	JADARD_AMZ_CMD(0x5a, 0x37),
++	JADARD_AMZ_CMD(0x5b, 0x19),
++	JADARD_AMZ_CMD(0x5d, 0x78),
++	JADARD_AMZ_CMD(0x5e, 0x5b),
++	JADARD_AMZ_CMD(0x5f, 0x4a),
++	JADARD_AMZ_CMD(0x60, 0x3d),
++	JADARD_AMZ_CMD(0x61, 0x39),
++	JADARD_AMZ_CMD(0x62, 0x29),
++	JADARD_AMZ_CMD(0x63, 0x2e),
++	JADARD_AMZ_CMD(0x64, 0x17),
++	JADARD_AMZ_CMD(0x65, 0x2f),
++	JADARD_AMZ_CMD(0x66, 0x2d),
++	JADARD_AMZ_CMD(0x67, 0x2c),
++	JADARD_AMZ_CMD(0x68, 0x45),
++	JADARD_AMZ_CMD(0x69, 0x32),
++	JADARD_AMZ_CMD(0x6a, 0x40),
++	JADARD_AMZ_CMD(0x6b, 0x39),
++	JADARD_AMZ_CMD(0x6c, 0x2c),
++	JADARD_AMZ_CMD(0x6d, 0x22),
++	JADARD_AMZ_CMD(0x6e, 0x0e),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x78),
++	JADARD_AMZ_CMD(0x71, 0x5b),
++	JADARD_AMZ_CMD(0x72, 0x4a),
++	JADARD_AMZ_CMD(0x73, 0x3d),
++	JADARD_AMZ_CMD(0x74, 0x39),
++	JADARD_AMZ_CMD(0x75, 0x29),
++	JADARD_AMZ_CMD(0x76, 0x2e),
++	JADARD_AMZ_CMD(0x77, 0x17),
++	JADARD_AMZ_CMD(0x78, 0x2f),
++	JADARD_AMZ_CMD(0x79, 0x2d),
++	JADARD_AMZ_CMD(0x7a, 0x2c),
++	JADARD_AMZ_CMD(0x7b, 0x45),
++	JADARD_AMZ_CMD(0x7c, 0x32),
++	JADARD_AMZ_CMD(0x7d, 0x40),
++	JADARD_AMZ_CMD(0x7e, 0x39),
++	JADARD_AMZ_CMD(0x7f, 0x2c),
++	JADARD_AMZ_CMD(0x80, 0x22),
++	JADARD_AMZ_CMD(0x81, 0x0e),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x40),
++	JADARD_AMZ_CMD(0x01, 0x44),
++	JADARD_AMZ_CMD(0x02, 0x46),
++	JADARD_AMZ_CMD(0x03, 0x48),
++	JADARD_AMZ_CMD(0x04, 0x4a),
++	JADARD_AMZ_CMD(0x05, 0x4c),
++	JADARD_AMZ_CMD(0x06, 0x4e),
++	JADARD_AMZ_CMD(0x07, 0x57),
++	JADARD_AMZ_CMD(0x08, 0x77),
++	JADARD_AMZ_CMD(0x09, 0x55),
++	JADARD_AMZ_CMD(0x0a, 0x50),
++	JADARD_AMZ_CMD(0x0b, 0x55),
++	JADARD_AMZ_CMD(0x0c, 0x55),
++	JADARD_AMZ_CMD(0x0d, 0x55),
++	JADARD_AMZ_CMD(0x0e, 0x55),
++	JADARD_AMZ_CMD(0x0f, 0x55),
++	JADARD_AMZ_CMD(0x10, 0x55),
++	JADARD_AMZ_CMD(0x11, 0x55),
++	JADARD_AMZ_CMD(0x12, 0x55),
++	JADARD_AMZ_CMD(0x13, 0x52),
++	JADARD_AMZ_CMD(0x14, 0x55),
++	JADARD_AMZ_CMD(0x15, 0x55),
++	JADARD_AMZ_CMD(0x16, 0x41),
++	JADARD_AMZ_CMD(0x17, 0x45),
++	JADARD_AMZ_CMD(0x18, 0x47),
++	JADARD_AMZ_CMD(0x19, 0x49),
++	JADARD_AMZ_CMD(0x1a, 0x4b),
++	JADARD_AMZ_CMD(0x1b, 0x4d),
++	JADARD_AMZ_CMD(0x1c, 0x4f),
++	JADARD_AMZ_CMD(0x1d, 0x57),
++	JADARD_AMZ_CMD(0x1e, 0x77),
++	JADARD_AMZ_CMD(0x1f, 0x55),
++	JADARD_AMZ_CMD(0x20, 0x51),
++	JADARD_AMZ_CMD(0x21, 0x55),
++	JADARD_AMZ_CMD(0x22, 0x55),
++	JADARD_AMZ_CMD(0x23, 0x55),
++	JADARD_AMZ_CMD(0x24, 0x55),
++	JADARD_AMZ_CMD(0x25, 0x55),
++	JADARD_AMZ_CMD(0x26, 0x55),
++	JADARD_AMZ_CMD(0x27, 0x55),
++	JADARD_AMZ_CMD(0x28, 0x55),
++	JADARD_AMZ_CMD(0x29, 0x53),
++	JADARD_AMZ_CMD(0x2a, 0x55),
++	JADARD_AMZ_CMD(0x2b, 0x55),
++	JADARD_AMZ_CMD(0x2c, 0x11),
++	JADARD_AMZ_CMD(0x2d, 0x0f),
++	JADARD_AMZ_CMD(0x2e, 0x0d),
++	JADARD_AMZ_CMD(0x2f, 0x0b),
++	JADARD_AMZ_CMD(0x30, 0x09),
++	JADARD_AMZ_CMD(0x31, 0x07),
++	JADARD_AMZ_CMD(0x32, 0x05),
++	JADARD_AMZ_CMD(0x33, 0x17),
++	JADARD_AMZ_CMD(0x34, 0x17),
++	JADARD_AMZ_CMD(0x35, 0x15),
++	JADARD_AMZ_CMD(0x36, 0x01),
++	JADARD_AMZ_CMD(0x37, 0x15),
++	JADARD_AMZ_CMD(0x38, 0x15),
++	JADARD_AMZ_CMD(0x39, 0x15),
++	JADARD_AMZ_CMD(0x3a, 0x15),
++	JADARD_AMZ_CMD(0x3b, 0x15),
++	JADARD_AMZ_CMD(0x3c, 0x15),
++	JADARD_AMZ_CMD(0x3d, 0x15),
++	JADARD_AMZ_CMD(0x3e, 0x15),
++	JADARD_AMZ_CMD(0x3f, 0x13),
++	JADARD_AMZ_CMD(0x40, 0x15),
++	JADARD_AMZ_CMD(0x41, 0x15),
++	JADARD_AMZ_CMD(0x42, 0x10),
++	JADARD_AMZ_CMD(0x43, 0x0e),
++	JADARD_AMZ_CMD(0x44, 0x0c),
++	JADARD_AMZ_CMD(0x45, 0x0a),
++	JADARD_AMZ_CMD(0x46, 0x08),
++	JADARD_AMZ_CMD(0x47, 0x06),
++	JADARD_AMZ_CMD(0x48, 0x04),
++	JADARD_AMZ_CMD(0x49, 0x17),
++	JADARD_AMZ_CMD(0x4a, 0x17),
++	JADARD_AMZ_CMD(0x4b, 0x15),
++	JADARD_AMZ_CMD(0x4c, 0x00),
++	JADARD_AMZ_CMD(0x4d, 0x15),
++	JADARD_AMZ_CMD(0x4e, 0x15),
++	JADARD_AMZ_CMD(0x4f, 0x15),
++	JADARD_AMZ_CMD(0x50, 0x15),
++	JADARD_AMZ_CMD(0x51, 0x15),
++	JADARD_AMZ_CMD(0x52, 0x15),
++	JADARD_AMZ_CMD(0x53, 0x15),
++	JADARD_AMZ_CMD(0x54, 0x15),
++	JADARD_AMZ_CMD(0x55, 0x12),
++	JADARD_AMZ_CMD(0x56, 0x15),
++	JADARD_AMZ_CMD(0x57, 0x15),
++	JADARD_AMZ_CMD(0x58, 0x40),
++	JADARD_AMZ_CMD(0x59, 0x00),
++	JADARD_AMZ_CMD(0x5a, 0x00),
++	JADARD_AMZ_CMD(0x5b, 0x10),
++	JADARD_AMZ_CMD(0x5c, 0x06),
++	JADARD_AMZ_CMD(0x5d, 0x40),
++	JADARD_AMZ_CMD(0x5e, 0x00),
++	JADARD_AMZ_CMD(0x5f, 0x00),
++	JADARD_AMZ_CMD(0x60, 0x40),
++	JADARD_AMZ_CMD(0x61, 0x03),
++	JADARD_AMZ_CMD(0x62, 0x04),
++	JADARD_AMZ_CMD(0x63, 0x60),
++	JADARD_AMZ_CMD(0x64, 0x60),
++	JADARD_AMZ_CMD(0x65, 0x75),
++	JADARD_AMZ_CMD(0x66, 0x0c),
++	JADARD_AMZ_CMD(0x67, 0xb4),
++	JADARD_AMZ_CMD(0x68, 0x08),
++	JADARD_AMZ_CMD(0x69, 0x60),
++	JADARD_AMZ_CMD(0x6a, 0x60),
++	JADARD_AMZ_CMD(0x6b, 0x10),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x04),
++	JADARD_AMZ_CMD(0x6e, 0x00),
++	JADARD_AMZ_CMD(0x6f, 0x88),
++	JADARD_AMZ_CMD(0x70, 0x00),
++	JADARD_AMZ_CMD(0x71, 0x00),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x7b),
++	JADARD_AMZ_CMD(0x74, 0x00),
++	JADARD_AMZ_CMD(0x75, 0xbc),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x0d),
++	JADARD_AMZ_CMD(0x78, 0x2c),
++	JADARD_AMZ_CMD(0x79, 0x00),
++	JADARD_AMZ_CMD(0x7a, 0x00),
++	JADARD_AMZ_CMD(0x7b, 0x00),
++	JADARD_AMZ_CMD(0x7c, 0x00),
++	JADARD_AMZ_CMD(0x7d, 0x03),
++	JADARD_AMZ_CMD(0x7e, 0x7b),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x2d, 0x03),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x0e, 0x48),
++	JADARD_AMZ_CMD(0x27, 0x48),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0xe0, 0x05),
++	JADARD_AMZ_CMD(0x12, 0x72),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x06),
++	JADARD_AMZ_CMD(0x51, 0xff),
++	JADARD_AMZ_CMD(0x53, 0x24),
++	JADARD_AMZ_CMD(0x55, 0x00),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(50),
++};
++
++static const struct jadard_amz_cmd crown_st_kd_inx_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xd7),
++	JADARD_AMZ_CMD(0x19, 0x01),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xd7),
++	JADARD_AMZ_CMD(0x1c, 0x01),
++	JADARD_AMZ_CMD(0x1f, 0x79),
++	JADARD_AMZ_CMD(0x20, 0x2d),
++	JADARD_AMZ_CMD(0x21, 0x2d),
++	JADARD_AMZ_CMD(0x22, 0x0f),
++	JADARD_AMZ_CMD(0x37, 0x09),
++	JADARD_AMZ_CMD(0x38, 0x04),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0x3a, 0x01),
++	JADARD_AMZ_CMD(0x3c, 0x70),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0x7f),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x1e),
++	JADARD_AMZ_CMD(0x44, 0x0d),
++	JADARD_AMZ_CMD(0x45, 0x28),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0xa8),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x2a),
++	JADARD_AMZ_CMD(0x5a, 0x37),
++	JADARD_AMZ_CMD(0x5b, 0x19),
++	JADARD_AMZ_CMD(0x5d, 0x78),
++	JADARD_AMZ_CMD(0x5e, 0x5b),
++	JADARD_AMZ_CMD(0x5f, 0x4a),
++	JADARD_AMZ_CMD(0x60, 0x3d),
++	JADARD_AMZ_CMD(0x61, 0x39),
++	JADARD_AMZ_CMD(0x62, 0x29),
++	JADARD_AMZ_CMD(0x63, 0x2e),
++	JADARD_AMZ_CMD(0x64, 0x17),
++	JADARD_AMZ_CMD(0x65, 0x2f),
++	JADARD_AMZ_CMD(0x66, 0x2d),
++	JADARD_AMZ_CMD(0x67, 0x2c),
++	JADARD_AMZ_CMD(0x68, 0x45),
++	JADARD_AMZ_CMD(0x69, 0x32),
++	JADARD_AMZ_CMD(0x6a, 0x40),
++	JADARD_AMZ_CMD(0x6b, 0x39),
++	JADARD_AMZ_CMD(0x6c, 0x2c),
++	JADARD_AMZ_CMD(0x6d, 0x22),
++	JADARD_AMZ_CMD(0x6e, 0x0e),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x78),
++	JADARD_AMZ_CMD(0x71, 0x5b),
++	JADARD_AMZ_CMD(0x72, 0x4a),
++	JADARD_AMZ_CMD(0x73, 0x3d),
++	JADARD_AMZ_CMD(0x74, 0x39),
++	JADARD_AMZ_CMD(0x75, 0x29),
++	JADARD_AMZ_CMD(0x76, 0x2e),
++	JADARD_AMZ_CMD(0x77, 0x17),
++	JADARD_AMZ_CMD(0x78, 0x2f),
++	JADARD_AMZ_CMD(0x79, 0x2d),
++	JADARD_AMZ_CMD(0x7a, 0x2c),
++	JADARD_AMZ_CMD(0x7b, 0x45),
++	JADARD_AMZ_CMD(0x7c, 0x32),
++	JADARD_AMZ_CMD(0x7d, 0x40),
++	JADARD_AMZ_CMD(0x7e, 0x39),
++	JADARD_AMZ_CMD(0x7f, 0x2c),
++	JADARD_AMZ_CMD(0x80, 0x22),
++	JADARD_AMZ_CMD(0x81, 0x0e),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x40),
++	JADARD_AMZ_CMD(0x01, 0x44),
++	JADARD_AMZ_CMD(0x02, 0x46),
++	JADARD_AMZ_CMD(0x03, 0x48),
++	JADARD_AMZ_CMD(0x04, 0x4a),
++	JADARD_AMZ_CMD(0x05, 0x4c),
++	JADARD_AMZ_CMD(0x06, 0x4e),
++	JADARD_AMZ_CMD(0x07, 0x57),
++	JADARD_AMZ_CMD(0x08, 0x77),
++	JADARD_AMZ_CMD(0x09, 0x55),
++	JADARD_AMZ_CMD(0x0a, 0x50),
++	JADARD_AMZ_CMD(0x0b, 0x55),
++	JADARD_AMZ_CMD(0x0c, 0x55),
++	JADARD_AMZ_CMD(0x0d, 0x55),
++	JADARD_AMZ_CMD(0x0e, 0x55),
++	JADARD_AMZ_CMD(0x0f, 0x55),
++	JADARD_AMZ_CMD(0x10, 0x55),
++	JADARD_AMZ_CMD(0x11, 0x55),
++	JADARD_AMZ_CMD(0x12, 0x55),
++	JADARD_AMZ_CMD(0x13, 0x52),
++	JADARD_AMZ_CMD(0x14, 0x55),
++	JADARD_AMZ_CMD(0x15, 0x55),
++	JADARD_AMZ_CMD(0x16, 0x41),
++	JADARD_AMZ_CMD(0x17, 0x45),
++	JADARD_AMZ_CMD(0x18, 0x47),
++	JADARD_AMZ_CMD(0x19, 0x49),
++	JADARD_AMZ_CMD(0x1a, 0x4b),
++	JADARD_AMZ_CMD(0x1b, 0x4d),
++	JADARD_AMZ_CMD(0x1c, 0x4f),
++	JADARD_AMZ_CMD(0x1d, 0x57),
++	JADARD_AMZ_CMD(0x1e, 0x77),
++	JADARD_AMZ_CMD(0x1f, 0x55),
++	JADARD_AMZ_CMD(0x20, 0x51),
++	JADARD_AMZ_CMD(0x21, 0x55),
++	JADARD_AMZ_CMD(0x22, 0x55),
++	JADARD_AMZ_CMD(0x23, 0x55),
++	JADARD_AMZ_CMD(0x24, 0x55),
++	JADARD_AMZ_CMD(0x25, 0x55),
++	JADARD_AMZ_CMD(0x26, 0x55),
++	JADARD_AMZ_CMD(0x27, 0x55),
++	JADARD_AMZ_CMD(0x28, 0x55),
++	JADARD_AMZ_CMD(0x29, 0x53),
++	JADARD_AMZ_CMD(0x2a, 0x55),
++	JADARD_AMZ_CMD(0x2b, 0x55),
++	JADARD_AMZ_CMD(0x2c, 0x11),
++	JADARD_AMZ_CMD(0x2d, 0x0f),
++	JADARD_AMZ_CMD(0x2e, 0x0d),
++	JADARD_AMZ_CMD(0x2f, 0x0b),
++	JADARD_AMZ_CMD(0x30, 0x09),
++	JADARD_AMZ_CMD(0x31, 0x07),
++	JADARD_AMZ_CMD(0x32, 0x05),
++	JADARD_AMZ_CMD(0x33, 0x17),
++	JADARD_AMZ_CMD(0x34, 0x17),
++	JADARD_AMZ_CMD(0x35, 0x15),
++	JADARD_AMZ_CMD(0x36, 0x01),
++	JADARD_AMZ_CMD(0x37, 0x15),
++	JADARD_AMZ_CMD(0x38, 0x15),
++	JADARD_AMZ_CMD(0x39, 0x15),
++	JADARD_AMZ_CMD(0x3a, 0x15),
++	JADARD_AMZ_CMD(0x3b, 0x15),
++	JADARD_AMZ_CMD(0x3c, 0x15),
++	JADARD_AMZ_CMD(0x3d, 0x15),
++	JADARD_AMZ_CMD(0x3e, 0x15),
++	JADARD_AMZ_CMD(0x3f, 0x13),
++	JADARD_AMZ_CMD(0x40, 0x15),
++	JADARD_AMZ_CMD(0x41, 0x15),
++	JADARD_AMZ_CMD(0x42, 0x10),
++	JADARD_AMZ_CMD(0x43, 0x0e),
++	JADARD_AMZ_CMD(0x44, 0x0c),
++	JADARD_AMZ_CMD(0x45, 0x0a),
++	JADARD_AMZ_CMD(0x46, 0x08),
++	JADARD_AMZ_CMD(0x47, 0x06),
++	JADARD_AMZ_CMD(0x48, 0x04),
++	JADARD_AMZ_CMD(0x49, 0x17),
++	JADARD_AMZ_CMD(0x4a, 0x17),
++	JADARD_AMZ_CMD(0x4b, 0x15),
++	JADARD_AMZ_CMD(0x4c, 0x00),
++	JADARD_AMZ_CMD(0x4d, 0x15),
++	JADARD_AMZ_CMD(0x4e, 0x15),
++	JADARD_AMZ_CMD(0x4f, 0x15),
++	JADARD_AMZ_CMD(0x50, 0x15),
++	JADARD_AMZ_CMD(0x51, 0x15),
++	JADARD_AMZ_CMD(0x52, 0x15),
++	JADARD_AMZ_CMD(0x53, 0x15),
++	JADARD_AMZ_CMD(0x54, 0x15),
++	JADARD_AMZ_CMD(0x55, 0x12),
++	JADARD_AMZ_CMD(0x56, 0x15),
++	JADARD_AMZ_CMD(0x57, 0x15),
++	JADARD_AMZ_CMD(0x58, 0x40),
++	JADARD_AMZ_CMD(0x59, 0x00),
++	JADARD_AMZ_CMD(0x5a, 0x00),
++	JADARD_AMZ_CMD(0x5b, 0x10),
++	JADARD_AMZ_CMD(0x5c, 0x06),
++	JADARD_AMZ_CMD(0x5d, 0x40),
++	JADARD_AMZ_CMD(0x5e, 0x00),
++	JADARD_AMZ_CMD(0x5f, 0x00),
++	JADARD_AMZ_CMD(0x60, 0x40),
++	JADARD_AMZ_CMD(0x61, 0x03),
++	JADARD_AMZ_CMD(0x62, 0x04),
++	JADARD_AMZ_CMD(0x63, 0x60),
++	JADARD_AMZ_CMD(0x64, 0x60),
++	JADARD_AMZ_CMD(0x65, 0x75),
++	JADARD_AMZ_CMD(0x66, 0x0c),
++	JADARD_AMZ_CMD(0x67, 0xb4),
++	JADARD_AMZ_CMD(0x68, 0x08),
++	JADARD_AMZ_CMD(0x69, 0x60),
++	JADARD_AMZ_CMD(0x6a, 0x60),
++	JADARD_AMZ_CMD(0x6b, 0x10),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x04),
++	JADARD_AMZ_CMD(0x6e, 0x00),
++	JADARD_AMZ_CMD(0x6f, 0x88),
++	JADARD_AMZ_CMD(0x70, 0x00),
++	JADARD_AMZ_CMD(0x71, 0x00),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x7b),
++	JADARD_AMZ_CMD(0x74, 0x00),
++	JADARD_AMZ_CMD(0x75, 0xbc),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x0d),
++	JADARD_AMZ_CMD(0x78, 0x2c),
++	JADARD_AMZ_CMD(0x79, 0x00),
++	JADARD_AMZ_CMD(0x7a, 0x00),
++	JADARD_AMZ_CMD(0x7b, 0x00),
++	JADARD_AMZ_CMD(0x7c, 0x00),
++	JADARD_AMZ_CMD(0x7d, 0x03),
++	JADARD_AMZ_CMD(0x7e, 0x7b),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x2d, 0x03),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x0e, 0x48),
++	JADARD_AMZ_CMD(0x27, 0x48),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0xe0, 0x05),
++	JADARD_AMZ_CMD(0x12, 0x72),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x06),
++	JADARD_AMZ_CMD(0x51, 0xff),
++	JADARD_AMZ_CMD(0x53, 0x24),
++	JADARD_AMZ_CMD(0x55, 0x00),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(50),
++};
++
++static const struct jadard_amz_cmd crown_st_kd_hsd_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x03, 0x00),
++	JADARD_AMZ_CMD(0x04, 0x72),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xd7),
++	JADARD_AMZ_CMD(0x19, 0x00),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xd7),
++	JADARD_AMZ_CMD(0x1c, 0x00),
++	JADARD_AMZ_CMD(0x25, 0x20),
++	JADARD_AMZ_CMD(0x35, 0x23),
++	JADARD_AMZ_CMD(0x37, 0x09),
++	JADARD_AMZ_CMD(0x38, 0x04),
++	JADARD_AMZ_CMD(0x39, 0x08),
++	JADARD_AMZ_CMD(0x3a, 0x12),
++	JADARD_AMZ_CMD(0x3c, 0x78),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0xff),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x14),
++	JADARD_AMZ_CMD(0x44, 0x0f),
++	JADARD_AMZ_CMD(0x45, 0x30),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0x6d),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x0a),
++	JADARD_AMZ_CMD(0x5a, 0x28),
++	JADARD_AMZ_CMD(0x5b, 0x19),
++	JADARD_AMZ_CMD(0x5d, 0x70),
++	JADARD_AMZ_CMD(0x5e, 0x63),
++	JADARD_AMZ_CMD(0x5f, 0x58),
++	JADARD_AMZ_CMD(0x60, 0x4e),
++	JADARD_AMZ_CMD(0x61, 0x4d),
++	JADARD_AMZ_CMD(0x62, 0x40),
++	JADARD_AMZ_CMD(0x63, 0x45),
++	JADARD_AMZ_CMD(0x64, 0x2f),
++	JADARD_AMZ_CMD(0x65, 0x46),
++	JADARD_AMZ_CMD(0x66, 0x44),
++	JADARD_AMZ_CMD(0x67, 0x42),
++	JADARD_AMZ_CMD(0x68, 0x5e),
++	JADARD_AMZ_CMD(0x69, 0x4a),
++	JADARD_AMZ_CMD(0x6a, 0x51),
++	JADARD_AMZ_CMD(0x6b, 0x44),
++	JADARD_AMZ_CMD(0x6c, 0x41),
++	JADARD_AMZ_CMD(0x6d, 0x36),
++	JADARD_AMZ_CMD(0x6e, 0x29),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x70),
++	JADARD_AMZ_CMD(0x71, 0x63),
++	JADARD_AMZ_CMD(0x72, 0x58),
++	JADARD_AMZ_CMD(0x73, 0x4e),
++	JADARD_AMZ_CMD(0x74, 0x4d),
++	JADARD_AMZ_CMD(0x75, 0x40),
++	JADARD_AMZ_CMD(0x76, 0x45),
++	JADARD_AMZ_CMD(0x77, 0x2f),
++	JADARD_AMZ_CMD(0x78, 0x46),
++	JADARD_AMZ_CMD(0x79, 0x44),
++	JADARD_AMZ_CMD(0x7a, 0x42),
++	JADARD_AMZ_CMD(0x7b, 0x5e),
++	JADARD_AMZ_CMD(0x7c, 0x4a),
++	JADARD_AMZ_CMD(0x7d, 0x51),
++	JADARD_AMZ_CMD(0x7e, 0x44),
++	JADARD_AMZ_CMD(0x7f, 0x41),
++	JADARD_AMZ_CMD(0x80, 0x36),
++	JADARD_AMZ_CMD(0x81, 0x29),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x5e),
++	JADARD_AMZ_CMD(0x01, 0x5f),
++	JADARD_AMZ_CMD(0x02, 0x57),
++	JADARD_AMZ_CMD(0x03, 0x77),
++	JADARD_AMZ_CMD(0x04, 0x48),
++	JADARD_AMZ_CMD(0x05, 0x4a),
++	JADARD_AMZ_CMD(0x06, 0x44),
++	JADARD_AMZ_CMD(0x07, 0x46),
++	JADARD_AMZ_CMD(0x08, 0x40),
++	JADARD_AMZ_CMD(0x09, 0x5f),
++	JADARD_AMZ_CMD(0x0a, 0x5f),
++	JADARD_AMZ_CMD(0x0b, 0x5f),
++	JADARD_AMZ_CMD(0x0c, 0x5f),
++	JADARD_AMZ_CMD(0x0d, 0x5f),
++	JADARD_AMZ_CMD(0x0e, 0x5f),
++	JADARD_AMZ_CMD(0x0f, 0x42),
++	JADARD_AMZ_CMD(0x10, 0x5f),
++	JADARD_AMZ_CMD(0x11, 0x5f),
++	JADARD_AMZ_CMD(0x12, 0x5f),
++	JADARD_AMZ_CMD(0x13, 0x5f),
++	JADARD_AMZ_CMD(0x14, 0x5f),
++	JADARD_AMZ_CMD(0x15, 0x5f),
++	JADARD_AMZ_CMD(0x16, 0x5e),
++	JADARD_AMZ_CMD(0x17, 0x5f),
++	JADARD_AMZ_CMD(0x18, 0x57),
++	JADARD_AMZ_CMD(0x19, 0x77),
++	JADARD_AMZ_CMD(0x1a, 0x49),
++	JADARD_AMZ_CMD(0x1b, 0x4b),
++	JADARD_AMZ_CMD(0x1c, 0x45),
++	JADARD_AMZ_CMD(0x1d, 0x47),
++	JADARD_AMZ_CMD(0x1e, 0x41),
++	JADARD_AMZ_CMD(0x1f, 0x5f),
++	JADARD_AMZ_CMD(0x20, 0x5f),
++	JADARD_AMZ_CMD(0x21, 0x5f),
++	JADARD_AMZ_CMD(0x22, 0x5f),
++	JADARD_AMZ_CMD(0x23, 0x5f),
++	JADARD_AMZ_CMD(0x24, 0x5f),
++	JADARD_AMZ_CMD(0x25, 0x43),
++	JADARD_AMZ_CMD(0x26, 0x5f),
++	JADARD_AMZ_CMD(0x27, 0x5f),
++	JADARD_AMZ_CMD(0x28, 0x5f),
++	JADARD_AMZ_CMD(0x29, 0x5f),
++	JADARD_AMZ_CMD(0x2a, 0x5f),
++	JADARD_AMZ_CMD(0x2b, 0x5f),
++	JADARD_AMZ_CMD(0x2c, 0x1f),
++	JADARD_AMZ_CMD(0x2d, 0x1e),
++	JADARD_AMZ_CMD(0x2e, 0x17),
++	JADARD_AMZ_CMD(0x2f, 0x37),
++	JADARD_AMZ_CMD(0x30, 0x07),
++	JADARD_AMZ_CMD(0x31, 0x05),
++	JADARD_AMZ_CMD(0x32, 0x0b),
++	JADARD_AMZ_CMD(0x33, 0x09),
++	JADARD_AMZ_CMD(0x34, 0x03),
++	JADARD_AMZ_CMD(0x35, 0x1f),
++	JADARD_AMZ_CMD(0x36, 0x1f),
++	JADARD_AMZ_CMD(0x37, 0x1f),
++	JADARD_AMZ_CMD(0x38, 0x1f),
++	JADARD_AMZ_CMD(0x39, 0x1f),
++	JADARD_AMZ_CMD(0x3a, 0x1f),
++	JADARD_AMZ_CMD(0x3b, 0x01),
++	JADARD_AMZ_CMD(0x3c, 0x1f),
++	JADARD_AMZ_CMD(0x3d, 0x1f),
++	JADARD_AMZ_CMD(0x3e, 0x1f),
++	JADARD_AMZ_CMD(0x3f, 0x1f),
++	JADARD_AMZ_CMD(0x40, 0x1f),
++	JADARD_AMZ_CMD(0x41, 0x1f),
++	JADARD_AMZ_CMD(0x42, 0x1f),
++	JADARD_AMZ_CMD(0x43, 0x1e),
++	JADARD_AMZ_CMD(0x44, 0x17),
++	JADARD_AMZ_CMD(0x45, 0x37),
++	JADARD_AMZ_CMD(0x46, 0x06),
++	JADARD_AMZ_CMD(0x47, 0x04),
++	JADARD_AMZ_CMD(0x48, 0x0a),
++	JADARD_AMZ_CMD(0x49, 0x08),
++	JADARD_AMZ_CMD(0x4a, 0x02),
++	JADARD_AMZ_CMD(0x4b, 0x1f),
++	JADARD_AMZ_CMD(0x4c, 0x1f),
++	JADARD_AMZ_CMD(0x4d, 0x1f),
++	JADARD_AMZ_CMD(0x4e, 0x1f),
++	JADARD_AMZ_CMD(0x4f, 0x1f),
++	JADARD_AMZ_CMD(0x50, 0x1f),
++	JADARD_AMZ_CMD(0x51, 0x00),
++	JADARD_AMZ_CMD(0x52, 0x1f),
++	JADARD_AMZ_CMD(0x53, 0x1f),
++	JADARD_AMZ_CMD(0x54, 0x1f),
++	JADARD_AMZ_CMD(0x55, 0x1f),
++	JADARD_AMZ_CMD(0x56, 0x1f),
++	JADARD_AMZ_CMD(0x57, 0x1f),
++	JADARD_AMZ_CMD(0x58, 0x10),
++	JADARD_AMZ_CMD(0x59, 0x00),
++	JADARD_AMZ_CMD(0x5a, 0x00),
++	JADARD_AMZ_CMD(0x5b, 0x30),
++	JADARD_AMZ_CMD(0x5c, 0x05),
++	JADARD_AMZ_CMD(0x5d, 0x30),
++	JADARD_AMZ_CMD(0x5e, 0x01),
++	JADARD_AMZ_CMD(0x5f, 0x02),
++	JADARD_AMZ_CMD(0x60, 0x30),
++	JADARD_AMZ_CMD(0x61, 0x03),
++	JADARD_AMZ_CMD(0x62, 0x04),
++	JADARD_AMZ_CMD(0x63, 0x03),
++	JADARD_AMZ_CMD(0x64, 0x6a),
++	JADARD_AMZ_CMD(0x65, 0x75),
++	JADARD_AMZ_CMD(0x66, 0x0d),
++	JADARD_AMZ_CMD(0x67, 0x73),
++	JADARD_AMZ_CMD(0x68, 0x09),
++	JADARD_AMZ_CMD(0x69, 0x06),
++	JADARD_AMZ_CMD(0x6a, 0x6a),
++	JADARD_AMZ_CMD(0x6b, 0x08),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x0c),
++	JADARD_AMZ_CMD(0x6e, 0x04),
++	JADARD_AMZ_CMD(0x6f, 0x88),
++	JADARD_AMZ_CMD(0x70, 0x00),
++	JADARD_AMZ_CMD(0x71, 0x00),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x7b),
++	JADARD_AMZ_CMD(0x74, 0x00),
++	JADARD_AMZ_CMD(0x75, 0x80),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x0d),
++	JADARD_AMZ_CMD(0x78, 0x24),
++	JADARD_AMZ_CMD(0x79, 0x00),
++	JADARD_AMZ_CMD(0x7a, 0x00),
++	JADARD_AMZ_CMD(0x7b, 0x00),
++	JADARD_AMZ_CMD(0x7c, 0x00),
++	JADARD_AMZ_CMD(0x7d, 0x03),
++	JADARD_AMZ_CMD(0x7e, 0x7b),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0x3f, 0x00),
++	JADARD_AMZ_CMD(0x41, 0xff),
++	JADARD_AMZ_CMD(0xe0, 0x05),
++	JADARD_AMZ_CMD(0x12, 0x72),
++	JADARD_AMZ_CMD(0xe0, 0x03),
++	JADARD_AMZ_CMD(0x9b, 0x05),
++	JADARD_AMZ_CMD(0xaf, 0x20),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x53, 0x2c),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(5),
++	JADARD_AMZ_CMD(0x35, 0x00),
++};
++
++static const struct jadard_amz_cmd crown_st_boe_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xb1),
++	JADARD_AMZ_CMD(0x19, 0x00),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xb1),
++	JADARD_AMZ_CMD(0x1c, 0x00),
++	JADARD_AMZ_CMD(0x1f, 0x3e),
++	JADARD_AMZ_CMD(0x20, 0x28),
++	JADARD_AMZ_CMD(0x21, 0x28),
++	JADARD_AMZ_CMD(0x22, 0x0e),
++	JADARD_AMZ_CMD(0x37, 0x19),
++	JADARD_AMZ_CMD(0x38, 0x05),
++	JADARD_AMZ_CMD(0x39, 0x08),
++	JADARD_AMZ_CMD(0x3a, 0x12),
++	JADARD_AMZ_CMD(0x3c, 0x78),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0xff),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x08),
++	JADARD_AMZ_CMD(0x44, 0x07),
++	JADARD_AMZ_CMD(0x45, 0x40),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0x89),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x0a),
++	JADARD_AMZ_CMD(0x5a, 0x28),
++	JADARD_AMZ_CMD(0x5b, 0x14),
++	JADARD_AMZ_CMD(0x5d, 0x7c),
++	JADARD_AMZ_CMD(0x5e, 0x65),
++	JADARD_AMZ_CMD(0x5f, 0x56),
++	JADARD_AMZ_CMD(0x60, 0x4a),
++	JADARD_AMZ_CMD(0x61, 0x47),
++	JADARD_AMZ_CMD(0x62, 0x39),
++	JADARD_AMZ_CMD(0x63, 0x3f),
++	JADARD_AMZ_CMD(0x64, 0x29),
++	JADARD_AMZ_CMD(0x65, 0x43),
++	JADARD_AMZ_CMD(0x66, 0x43),
++	JADARD_AMZ_CMD(0x67, 0x43),
++	JADARD_AMZ_CMD(0x68, 0x61),
++	JADARD_AMZ_CMD(0x69, 0x4f),
++	JADARD_AMZ_CMD(0x6a, 0x56),
++	JADARD_AMZ_CMD(0x6b, 0x48),
++	JADARD_AMZ_CMD(0x6c, 0x43),
++	JADARD_AMZ_CMD(0x6d, 0x35),
++	JADARD_AMZ_CMD(0x6e, 0x21),
++	JADARD_AMZ_CMD(0x6f, 0x00),
++	JADARD_AMZ_CMD(0x70, 0x7c),
++	JADARD_AMZ_CMD(0x71, 0x65),
++	JADARD_AMZ_CMD(0x72, 0x56),
++	JADARD_AMZ_CMD(0x73, 0x4a),
++	JADARD_AMZ_CMD(0x74, 0x47),
++	JADARD_AMZ_CMD(0x75, 0x39),
++	JADARD_AMZ_CMD(0x76, 0x3f),
++	JADARD_AMZ_CMD(0x77, 0x29),
++	JADARD_AMZ_CMD(0x78, 0x43),
++	JADARD_AMZ_CMD(0x79, 0x43),
++	JADARD_AMZ_CMD(0x7a, 0x43),
++	JADARD_AMZ_CMD(0x7b, 0x61),
++	JADARD_AMZ_CMD(0x7c, 0x4f),
++	JADARD_AMZ_CMD(0x7d, 0x56),
++	JADARD_AMZ_CMD(0x7e, 0x48),
++	JADARD_AMZ_CMD(0x7f, 0x43),
++	JADARD_AMZ_CMD(0x80, 0x35),
++	JADARD_AMZ_CMD(0x81, 0x21),
++	JADARD_AMZ_CMD(0x82, 0x00),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x47),
++	JADARD_AMZ_CMD(0x01, 0x47),
++	JADARD_AMZ_CMD(0x02, 0x45),
++	JADARD_AMZ_CMD(0x03, 0x45),
++	JADARD_AMZ_CMD(0x04, 0x4b),
++	JADARD_AMZ_CMD(0x05, 0x4b),
++	JADARD_AMZ_CMD(0x06, 0x49),
++	JADARD_AMZ_CMD(0x07, 0x49),
++	JADARD_AMZ_CMD(0x08, 0x41),
++	JADARD_AMZ_CMD(0x09, 0x1f),
++	JADARD_AMZ_CMD(0x0a, 0x1f),
++	JADARD_AMZ_CMD(0x0b, 0x1f),
++	JADARD_AMZ_CMD(0x0c, 0x1f),
++	JADARD_AMZ_CMD(0x0d, 0x1f),
++	JADARD_AMZ_CMD(0x0e, 0x1f),
++	JADARD_AMZ_CMD(0x0f, 0x43),
++	JADARD_AMZ_CMD(0x10, 0x1f),
++	JADARD_AMZ_CMD(0x11, 0x1f),
++	JADARD_AMZ_CMD(0x12, 0x1f),
++	JADARD_AMZ_CMD(0x13, 0x1f),
++	JADARD_AMZ_CMD(0x14, 0x1f),
++	JADARD_AMZ_CMD(0x15, 0x1f),
++	JADARD_AMZ_CMD(0x16, 0x46),
++	JADARD_AMZ_CMD(0x17, 0x46),
++	JADARD_AMZ_CMD(0x18, 0x44),
++	JADARD_AMZ_CMD(0x19, 0x44),
++	JADARD_AMZ_CMD(0x1a, 0x4a),
++	JADARD_AMZ_CMD(0x1b, 0x4a),
++	JADARD_AMZ_CMD(0x1c, 0x48),
++	JADARD_AMZ_CMD(0x1d, 0x48),
++	JADARD_AMZ_CMD(0x1e, 0x40),
++	JADARD_AMZ_CMD(0x1f, 0x1f),
++	JADARD_AMZ_CMD(0x20, 0x1f),
++	JADARD_AMZ_CMD(0x21, 0x1f),
++	JADARD_AMZ_CMD(0x22, 0x1f),
++	JADARD_AMZ_CMD(0x23, 0x1f),
++	JADARD_AMZ_CMD(0x24, 0x1f),
++	JADARD_AMZ_CMD(0x25, 0x42),
++	JADARD_AMZ_CMD(0x26, 0x1f),
++	JADARD_AMZ_CMD(0x27, 0x1f),
++	JADARD_AMZ_CMD(0x28, 0x1f),
++	JADARD_AMZ_CMD(0x29, 0x1f),
++	JADARD_AMZ_CMD(0x2a, 0x1f),
++	JADARD_AMZ_CMD(0x2b, 0x1f),
++	JADARD_AMZ_CMD(0x2c, 0x11),
++	JADARD_AMZ_CMD(0x2d, 0x0f),
++	JADARD_AMZ_CMD(0x2e, 0x0d),
++	JADARD_AMZ_CMD(0x2f, 0x0b),
++	JADARD_AMZ_CMD(0x30, 0x09),
++	JADARD_AMZ_CMD(0x31, 0x07),
++	JADARD_AMZ_CMD(0x32, 0x05),
++	JADARD_AMZ_CMD(0x33, 0x18),
++	JADARD_AMZ_CMD(0x34, 0x17),
++	JADARD_AMZ_CMD(0x35, 0x1f),
++	JADARD_AMZ_CMD(0x36, 0x01),
++	JADARD_AMZ_CMD(0x37, 0x1f),
++	JADARD_AMZ_CMD(0x38, 0x1f),
++	JADARD_AMZ_CMD(0x39, 0x1f),
++	JADARD_AMZ_CMD(0x3a, 0x1f),
++	JADARD_AMZ_CMD(0x3b, 0x1f),
++	JADARD_AMZ_CMD(0x3c, 0x1f),
++	JADARD_AMZ_CMD(0x3d, 0x1f),
++	JADARD_AMZ_CMD(0x3e, 0x1f),
++	JADARD_AMZ_CMD(0x3f, 0x13),
++	JADARD_AMZ_CMD(0x40, 0x1f),
++	JADARD_AMZ_CMD(0x41, 0x1f),
++	JADARD_AMZ_CMD(0x42, 0x10),
++	JADARD_AMZ_CMD(0x43, 0x0e),
++	JADARD_AMZ_CMD(0x44, 0x0c),
++	JADARD_AMZ_CMD(0x45, 0x0a),
++	JADARD_AMZ_CMD(0x46, 0x08),
++	JADARD_AMZ_CMD(0x47, 0x06),
++	JADARD_AMZ_CMD(0x48, 0x04),
++	JADARD_AMZ_CMD(0x49, 0x18),
++	JADARD_AMZ_CMD(0x4a, 0x17),
++	JADARD_AMZ_CMD(0x4b, 0x1f),
++	JADARD_AMZ_CMD(0x4c, 0x00),
++	JADARD_AMZ_CMD(0x4d, 0x1f),
++	JADARD_AMZ_CMD(0x4e, 0x1f),
++	JADARD_AMZ_CMD(0x4f, 0x1f),
++	JADARD_AMZ_CMD(0x50, 0x1f),
++	JADARD_AMZ_CMD(0x51, 0x1f),
++	JADARD_AMZ_CMD(0x52, 0x1f),
++	JADARD_AMZ_CMD(0x53, 0x1f),
++	JADARD_AMZ_CMD(0x54, 0x1f),
++	JADARD_AMZ_CMD(0x55, 0x12),
++	JADARD_AMZ_CMD(0x56, 0x1f),
++	JADARD_AMZ_CMD(0x57, 0x1f),
++	JADARD_AMZ_CMD(0x58, 0x40),
++	JADARD_AMZ_CMD(0x5b, 0x30),
++	JADARD_AMZ_CMD(0x5c, 0x02),
++	JADARD_AMZ_CMD(0x5d, 0x40),
++	JADARD_AMZ_CMD(0x5e, 0x01),
++	JADARD_AMZ_CMD(0x5f, 0x02),
++	JADARD_AMZ_CMD(0x63, 0x62),
++	JADARD_AMZ_CMD(0x64, 0x62),
++	JADARD_AMZ_CMD(0x67, 0x74),
++	JADARD_AMZ_CMD(0x68, 0x04),
++	JADARD_AMZ_CMD(0x69, 0x62),
++	JADARD_AMZ_CMD(0x6a, 0x66),
++	JADARD_AMZ_CMD(0x6b, 0x08),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x00),
++	JADARD_AMZ_CMD(0x6e, 0x00),
++	JADARD_AMZ_CMD(0x6f, 0x08),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x0e, 0x48),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x06),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(5),
++};
++
++static const struct jadard_amz_cmd crown_st_proto_inx_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x00, 0x00),
++	JADARD_AMZ_CMD(0x01, 0x6e),
++	JADARD_AMZ_CMD(0x03, 0x00),
++	JADARD_AMZ_CMD(0x04, 0x75),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xd7),
++	JADARD_AMZ_CMD(0x19, 0x01),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xd7),
++	JADARD_AMZ_CMD(0x1c, 0x01),
++	JADARD_AMZ_CMD(0x1f, 0x79),
++	JADARD_AMZ_CMD(0x20, 0x2d),
++	JADARD_AMZ_CMD(0x21, 0x2d),
++	JADARD_AMZ_CMD(0x22, 0x0f),
++	JADARD_AMZ_CMD(0x37, 0x09),
++	JADARD_AMZ_CMD(0x38, 0x04),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0x3a, 0x01),
++	JADARD_AMZ_CMD(0x3c, 0x70),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0x7f),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x1e),
++	JADARD_AMZ_CMD(0x44, 0x0d),
++	JADARD_AMZ_CMD(0x45, 0x28),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0xa8),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x2a),
++	JADARD_AMZ_CMD(0x5a, 0x37),
++	JADARD_AMZ_CMD(0x5b, 0x19),
++	JADARD_AMZ_CMD(0x5d, 0x78),
++	JADARD_AMZ_CMD(0x5e, 0x5b),
++	JADARD_AMZ_CMD(0x5f, 0x4a),
++	JADARD_AMZ_CMD(0x60, 0x3d),
++	JADARD_AMZ_CMD(0x61, 0x39),
++	JADARD_AMZ_CMD(0x62, 0x29),
++	JADARD_AMZ_CMD(0x63, 0x2e),
++	JADARD_AMZ_CMD(0x64, 0x17),
++	JADARD_AMZ_CMD(0x65, 0x2f),
++	JADARD_AMZ_CMD(0x66, 0x2d),
++	JADARD_AMZ_CMD(0x67, 0x2c),
++	JADARD_AMZ_CMD(0x68, 0x45),
++	JADARD_AMZ_CMD(0x69, 0x32),
++	JADARD_AMZ_CMD(0x6a, 0x40),
++	JADARD_AMZ_CMD(0x6b, 0x39),
++	JADARD_AMZ_CMD(0x6c, 0x2c),
++	JADARD_AMZ_CMD(0x6d, 0x22),
++	JADARD_AMZ_CMD(0x6e, 0x0e),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x78),
++	JADARD_AMZ_CMD(0x71, 0x5b),
++	JADARD_AMZ_CMD(0x72, 0x4a),
++	JADARD_AMZ_CMD(0x73, 0x3d),
++	JADARD_AMZ_CMD(0x74, 0x39),
++	JADARD_AMZ_CMD(0x75, 0x29),
++	JADARD_AMZ_CMD(0x76, 0x2e),
++	JADARD_AMZ_CMD(0x77, 0x17),
++	JADARD_AMZ_CMD(0x78, 0x2f),
++	JADARD_AMZ_CMD(0x79, 0x2d),
++	JADARD_AMZ_CMD(0x7a, 0x2c),
++	JADARD_AMZ_CMD(0x7b, 0x45),
++	JADARD_AMZ_CMD(0x7c, 0x32),
++	JADARD_AMZ_CMD(0x7d, 0x40),
++	JADARD_AMZ_CMD(0x7e, 0x39),
++	JADARD_AMZ_CMD(0x7f, 0x2c),
++	JADARD_AMZ_CMD(0x80, 0x22),
++	JADARD_AMZ_CMD(0x81, 0x0e),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x40),
++	JADARD_AMZ_CMD(0x01, 0x44),
++	JADARD_AMZ_CMD(0x02, 0x46),
++	JADARD_AMZ_CMD(0x03, 0x48),
++	JADARD_AMZ_CMD(0x04, 0x4a),
++	JADARD_AMZ_CMD(0x05, 0x4c),
++	JADARD_AMZ_CMD(0x06, 0x4e),
++	JADARD_AMZ_CMD(0x07, 0x57),
++	JADARD_AMZ_CMD(0x08, 0x77),
++	JADARD_AMZ_CMD(0x09, 0x55),
++	JADARD_AMZ_CMD(0x0a, 0x50),
++	JADARD_AMZ_CMD(0x0b, 0x55),
++	JADARD_AMZ_CMD(0x0c, 0x55),
++	JADARD_AMZ_CMD(0x0d, 0x55),
++	JADARD_AMZ_CMD(0x0e, 0x55),
++	JADARD_AMZ_CMD(0x0f, 0x55),
++	JADARD_AMZ_CMD(0x10, 0x55),
++	JADARD_AMZ_CMD(0x11, 0x55),
++	JADARD_AMZ_CMD(0x12, 0x55),
++	JADARD_AMZ_CMD(0x13, 0x52),
++	JADARD_AMZ_CMD(0x14, 0x55),
++	JADARD_AMZ_CMD(0x15, 0x55),
++	JADARD_AMZ_CMD(0x16, 0x41),
++	JADARD_AMZ_CMD(0x17, 0x45),
++	JADARD_AMZ_CMD(0x18, 0x47),
++	JADARD_AMZ_CMD(0x19, 0x49),
++	JADARD_AMZ_CMD(0x1a, 0x4b),
++	JADARD_AMZ_CMD(0x1b, 0x4d),
++	JADARD_AMZ_CMD(0x1c, 0x4f),
++	JADARD_AMZ_CMD(0x1d, 0x57),
++	JADARD_AMZ_CMD(0x1e, 0x77),
++	JADARD_AMZ_CMD(0x1f, 0x55),
++	JADARD_AMZ_CMD(0x20, 0x51),
++	JADARD_AMZ_CMD(0x21, 0x55),
++	JADARD_AMZ_CMD(0x22, 0x55),
++	JADARD_AMZ_CMD(0x23, 0x55),
++	JADARD_AMZ_CMD(0x24, 0x55),
++	JADARD_AMZ_CMD(0x25, 0x55),
++	JADARD_AMZ_CMD(0x26, 0x55),
++	JADARD_AMZ_CMD(0x27, 0x55),
++	JADARD_AMZ_CMD(0x28, 0x55),
++	JADARD_AMZ_CMD(0x29, 0x53),
++	JADARD_AMZ_CMD(0x2a, 0x55),
++	JADARD_AMZ_CMD(0x2b, 0x55),
++	JADARD_AMZ_CMD(0x2c, 0x11),
++	JADARD_AMZ_CMD(0x2d, 0x0f),
++	JADARD_AMZ_CMD(0x2e, 0x0d),
++	JADARD_AMZ_CMD(0x2f, 0x0b),
++	JADARD_AMZ_CMD(0x30, 0x09),
++	JADARD_AMZ_CMD(0x31, 0x07),
++	JADARD_AMZ_CMD(0x32, 0x05),
++	JADARD_AMZ_CMD(0x33, 0x17),
++	JADARD_AMZ_CMD(0x34, 0x17),
++	JADARD_AMZ_CMD(0x35, 0x15),
++	JADARD_AMZ_CMD(0x36, 0x01),
++	JADARD_AMZ_CMD(0x37, 0x15),
++	JADARD_AMZ_CMD(0x38, 0x15),
++	JADARD_AMZ_CMD(0x39, 0x15),
++	JADARD_AMZ_CMD(0x3a, 0x15),
++	JADARD_AMZ_CMD(0x3b, 0x15),
++	JADARD_AMZ_CMD(0x3c, 0x15),
++	JADARD_AMZ_CMD(0x3d, 0x15),
++	JADARD_AMZ_CMD(0x3e, 0x15),
++	JADARD_AMZ_CMD(0x3f, 0x13),
++	JADARD_AMZ_CMD(0x40, 0x15),
++	JADARD_AMZ_CMD(0x41, 0x15),
++	JADARD_AMZ_CMD(0x42, 0x10),
++	JADARD_AMZ_CMD(0x43, 0x0e),
++	JADARD_AMZ_CMD(0x44, 0x0c),
++	JADARD_AMZ_CMD(0x45, 0x0a),
++	JADARD_AMZ_CMD(0x46, 0x08),
++	JADARD_AMZ_CMD(0x47, 0x06),
++	JADARD_AMZ_CMD(0x48, 0x04),
++	JADARD_AMZ_CMD(0x49, 0x17),
++	JADARD_AMZ_CMD(0x4a, 0x17),
++	JADARD_AMZ_CMD(0x4b, 0x15),
++	JADARD_AMZ_CMD(0x4c, 0x00),
++	JADARD_AMZ_CMD(0x4d, 0x15),
++	JADARD_AMZ_CMD(0x4e, 0x15),
++	JADARD_AMZ_CMD(0x4f, 0x15),
++	JADARD_AMZ_CMD(0x50, 0x15),
++	JADARD_AMZ_CMD(0x51, 0x15),
++	JADARD_AMZ_CMD(0x52, 0x15),
++	JADARD_AMZ_CMD(0x53, 0x15),
++	JADARD_AMZ_CMD(0x54, 0x15),
++	JADARD_AMZ_CMD(0x55, 0x12),
++	JADARD_AMZ_CMD(0x56, 0x15),
++	JADARD_AMZ_CMD(0x57, 0x15),
++	JADARD_AMZ_CMD(0x58, 0x40),
++	JADARD_AMZ_CMD(0x59, 0x00),
++	JADARD_AMZ_CMD(0x5a, 0x00),
++	JADARD_AMZ_CMD(0x5b, 0x10),
++	JADARD_AMZ_CMD(0x5c, 0x06),
++	JADARD_AMZ_CMD(0x5d, 0x40),
++	JADARD_AMZ_CMD(0x5e, 0x00),
++	JADARD_AMZ_CMD(0x5f, 0x00),
++	JADARD_AMZ_CMD(0x60, 0x40),
++	JADARD_AMZ_CMD(0x61, 0x03),
++	JADARD_AMZ_CMD(0x62, 0x04),
++	JADARD_AMZ_CMD(0x63, 0x60),
++	JADARD_AMZ_CMD(0x64, 0x60),
++	JADARD_AMZ_CMD(0x65, 0x75),
++	JADARD_AMZ_CMD(0x66, 0x0c),
++	JADARD_AMZ_CMD(0x67, 0xb4),
++	JADARD_AMZ_CMD(0x68, 0x08),
++	JADARD_AMZ_CMD(0x69, 0x60),
++	JADARD_AMZ_CMD(0x6a, 0x60),
++	JADARD_AMZ_CMD(0x6b, 0x10),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x04),
++	JADARD_AMZ_CMD(0x6e, 0x00),
++	JADARD_AMZ_CMD(0x6f, 0x88),
++	JADARD_AMZ_CMD(0x70, 0x00),
++	JADARD_AMZ_CMD(0x71, 0x00),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x7b),
++	JADARD_AMZ_CMD(0x74, 0x00),
++	JADARD_AMZ_CMD(0x75, 0xbc),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x0d),
++	JADARD_AMZ_CMD(0x78, 0x2c),
++	JADARD_AMZ_CMD(0x79, 0x00),
++	JADARD_AMZ_CMD(0x7a, 0x00),
++	JADARD_AMZ_CMD(0x7b, 0x00),
++	JADARD_AMZ_CMD(0x7c, 0x00),
++	JADARD_AMZ_CMD(0x7d, 0x03),
++	JADARD_AMZ_CMD(0x7e, 0x7b),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x2d, 0x03),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x0e, 0x48),
++	JADARD_AMZ_CMD(0x27, 0x48),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0xe0, 0x05),
++	JADARD_AMZ_CMD(0x12, 0x72),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x06),
++	JADARD_AMZ_CMD(0x51, 0xff),
++	JADARD_AMZ_CMD(0x53, 0x24),
++	JADARD_AMZ_CMD(0x55, 0x00),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(50),
++};
++
++static const struct jadard_amz_cmd crown_st_proto_kd_inx_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xd7),
++	JADARD_AMZ_CMD(0x19, 0x01),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xd7),
++	JADARD_AMZ_CMD(0x1c, 0x01),
++	JADARD_AMZ_CMD(0x1f, 0x79),
++	JADARD_AMZ_CMD(0x20, 0x2d),
++	JADARD_AMZ_CMD(0x21, 0x2d),
++	JADARD_AMZ_CMD(0x22, 0x0f),
++	JADARD_AMZ_CMD(0x37, 0x09),
++	JADARD_AMZ_CMD(0x38, 0x04),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0x3a, 0x01),
++	JADARD_AMZ_CMD(0x3c, 0x70),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0x7f),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x1e),
++	JADARD_AMZ_CMD(0x44, 0x0d),
++	JADARD_AMZ_CMD(0x45, 0x28),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0xa8),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x2a),
++	JADARD_AMZ_CMD(0x5a, 0x37),
++	JADARD_AMZ_CMD(0x5b, 0x19),
++	JADARD_AMZ_CMD(0x5d, 0x78),
++	JADARD_AMZ_CMD(0x5e, 0x5b),
++	JADARD_AMZ_CMD(0x5f, 0x4a),
++	JADARD_AMZ_CMD(0x60, 0x3d),
++	JADARD_AMZ_CMD(0x61, 0x39),
++	JADARD_AMZ_CMD(0x62, 0x29),
++	JADARD_AMZ_CMD(0x63, 0x2e),
++	JADARD_AMZ_CMD(0x64, 0x17),
++	JADARD_AMZ_CMD(0x65, 0x2f),
++	JADARD_AMZ_CMD(0x66, 0x2d),
++	JADARD_AMZ_CMD(0x67, 0x2c),
++	JADARD_AMZ_CMD(0x68, 0x45),
++	JADARD_AMZ_CMD(0x69, 0x32),
++	JADARD_AMZ_CMD(0x6a, 0x40),
++	JADARD_AMZ_CMD(0x6b, 0x39),
++	JADARD_AMZ_CMD(0x6c, 0x2c),
++	JADARD_AMZ_CMD(0x6d, 0x22),
++	JADARD_AMZ_CMD(0x6e, 0x0e),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x78),
++	JADARD_AMZ_CMD(0x71, 0x5b),
++	JADARD_AMZ_CMD(0x72, 0x4a),
++	JADARD_AMZ_CMD(0x73, 0x3d),
++	JADARD_AMZ_CMD(0x74, 0x39),
++	JADARD_AMZ_CMD(0x75, 0x29),
++	JADARD_AMZ_CMD(0x76, 0x2e),
++	JADARD_AMZ_CMD(0x77, 0x17),
++	JADARD_AMZ_CMD(0x78, 0x2f),
++	JADARD_AMZ_CMD(0x79, 0x2d),
++	JADARD_AMZ_CMD(0x7a, 0x2c),
++	JADARD_AMZ_CMD(0x7b, 0x45),
++	JADARD_AMZ_CMD(0x7c, 0x32),
++	JADARD_AMZ_CMD(0x7d, 0x40),
++	JADARD_AMZ_CMD(0x7e, 0x39),
++	JADARD_AMZ_CMD(0x7f, 0x2c),
++	JADARD_AMZ_CMD(0x80, 0x22),
++	JADARD_AMZ_CMD(0x81, 0x0e),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x40),
++	JADARD_AMZ_CMD(0x01, 0x44),
++	JADARD_AMZ_CMD(0x02, 0x46),
++	JADARD_AMZ_CMD(0x03, 0x48),
++	JADARD_AMZ_CMD(0x04, 0x4a),
++	JADARD_AMZ_CMD(0x05, 0x4c),
++	JADARD_AMZ_CMD(0x06, 0x4e),
++	JADARD_AMZ_CMD(0x07, 0x57),
++	JADARD_AMZ_CMD(0x08, 0x77),
++	JADARD_AMZ_CMD(0x09, 0x55),
++	JADARD_AMZ_CMD(0x0a, 0x50),
++	JADARD_AMZ_CMD(0x0b, 0x55),
++	JADARD_AMZ_CMD(0x0c, 0x55),
++	JADARD_AMZ_CMD(0x0d, 0x55),
++	JADARD_AMZ_CMD(0x0e, 0x55),
++	JADARD_AMZ_CMD(0x0f, 0x55),
++	JADARD_AMZ_CMD(0x10, 0x55),
++	JADARD_AMZ_CMD(0x11, 0x55),
++	JADARD_AMZ_CMD(0x12, 0x55),
++	JADARD_AMZ_CMD(0x13, 0x52),
++	JADARD_AMZ_CMD(0x14, 0x55),
++	JADARD_AMZ_CMD(0x15, 0x55),
++	JADARD_AMZ_CMD(0x16, 0x41),
++	JADARD_AMZ_CMD(0x17, 0x45),
++	JADARD_AMZ_CMD(0x18, 0x47),
++	JADARD_AMZ_CMD(0x19, 0x49),
++	JADARD_AMZ_CMD(0x1a, 0x4b),
++	JADARD_AMZ_CMD(0x1b, 0x4d),
++	JADARD_AMZ_CMD(0x1c, 0x4f),
++	JADARD_AMZ_CMD(0x1d, 0x57),
++	JADARD_AMZ_CMD(0x1e, 0x77),
++	JADARD_AMZ_CMD(0x1f, 0x55),
++	JADARD_AMZ_CMD(0x20, 0x51),
++	JADARD_AMZ_CMD(0x21, 0x55),
++	JADARD_AMZ_CMD(0x22, 0x55),
++	JADARD_AMZ_CMD(0x23, 0x55),
++	JADARD_AMZ_CMD(0x24, 0x55),
++	JADARD_AMZ_CMD(0x25, 0x55),
++	JADARD_AMZ_CMD(0x26, 0x55),
++	JADARD_AMZ_CMD(0x27, 0x55),
++	JADARD_AMZ_CMD(0x28, 0x55),
++	JADARD_AMZ_CMD(0x29, 0x53),
++	JADARD_AMZ_CMD(0x2a, 0x55),
++	JADARD_AMZ_CMD(0x2b, 0x55),
++	JADARD_AMZ_CMD(0x2c, 0x11),
++	JADARD_AMZ_CMD(0x2d, 0x0f),
++	JADARD_AMZ_CMD(0x2e, 0x0d),
++	JADARD_AMZ_CMD(0x2f, 0x0b),
++	JADARD_AMZ_CMD(0x30, 0x09),
++	JADARD_AMZ_CMD(0x31, 0x07),
++	JADARD_AMZ_CMD(0x32, 0x05),
++	JADARD_AMZ_CMD(0x33, 0x17),
++	JADARD_AMZ_CMD(0x34, 0x17),
++	JADARD_AMZ_CMD(0x35, 0x15),
++	JADARD_AMZ_CMD(0x36, 0x01),
++	JADARD_AMZ_CMD(0x37, 0x15),
++	JADARD_AMZ_CMD(0x38, 0x15),
++	JADARD_AMZ_CMD(0x39, 0x15),
++	JADARD_AMZ_CMD(0x3a, 0x15),
++	JADARD_AMZ_CMD(0x3b, 0x15),
++	JADARD_AMZ_CMD(0x3c, 0x15),
++	JADARD_AMZ_CMD(0x3d, 0x15),
++	JADARD_AMZ_CMD(0x3e, 0x15),
++	JADARD_AMZ_CMD(0x3f, 0x13),
++	JADARD_AMZ_CMD(0x40, 0x15),
++	JADARD_AMZ_CMD(0x41, 0x15),
++	JADARD_AMZ_CMD(0x42, 0x10),
++	JADARD_AMZ_CMD(0x43, 0x0e),
++	JADARD_AMZ_CMD(0x44, 0x0c),
++	JADARD_AMZ_CMD(0x45, 0x0a),
++	JADARD_AMZ_CMD(0x46, 0x08),
++	JADARD_AMZ_CMD(0x47, 0x06),
++	JADARD_AMZ_CMD(0x48, 0x04),
++	JADARD_AMZ_CMD(0x49, 0x17),
++	JADARD_AMZ_CMD(0x4a, 0x17),
++	JADARD_AMZ_CMD(0x4b, 0x15),
++	JADARD_AMZ_CMD(0x4c, 0x00),
++	JADARD_AMZ_CMD(0x4d, 0x15),
++	JADARD_AMZ_CMD(0x4e, 0x15),
++	JADARD_AMZ_CMD(0x4f, 0x15),
++	JADARD_AMZ_CMD(0x50, 0x15),
++	JADARD_AMZ_CMD(0x51, 0x15),
++	JADARD_AMZ_CMD(0x52, 0x15),
++	JADARD_AMZ_CMD(0x53, 0x15),
++	JADARD_AMZ_CMD(0x54, 0x15),
++	JADARD_AMZ_CMD(0x55, 0x12),
++	JADARD_AMZ_CMD(0x56, 0x15),
++	JADARD_AMZ_CMD(0x57, 0x15),
++	JADARD_AMZ_CMD(0x58, 0x40),
++	JADARD_AMZ_CMD(0x59, 0x00),
++	JADARD_AMZ_CMD(0x5a, 0x00),
++	JADARD_AMZ_CMD(0x5b, 0x10),
++	JADARD_AMZ_CMD(0x5c, 0x06),
++	JADARD_AMZ_CMD(0x5d, 0x40),
++	JADARD_AMZ_CMD(0x5e, 0x00),
++	JADARD_AMZ_CMD(0x5f, 0x00),
++	JADARD_AMZ_CMD(0x60, 0x40),
++	JADARD_AMZ_CMD(0x61, 0x03),
++	JADARD_AMZ_CMD(0x62, 0x04),
++	JADARD_AMZ_CMD(0x63, 0x60),
++	JADARD_AMZ_CMD(0x64, 0x60),
++	JADARD_AMZ_CMD(0x65, 0x75),
++	JADARD_AMZ_CMD(0x66, 0x0c),
++	JADARD_AMZ_CMD(0x67, 0xb4),
++	JADARD_AMZ_CMD(0x68, 0x08),
++	JADARD_AMZ_CMD(0x69, 0x60),
++	JADARD_AMZ_CMD(0x6a, 0x60),
++	JADARD_AMZ_CMD(0x6b, 0x10),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x04),
++	JADARD_AMZ_CMD(0x6e, 0x00),
++	JADARD_AMZ_CMD(0x6f, 0x88),
++	JADARD_AMZ_CMD(0x70, 0x00),
++	JADARD_AMZ_CMD(0x71, 0x00),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x7b),
++	JADARD_AMZ_CMD(0x74, 0x00),
++	JADARD_AMZ_CMD(0x75, 0xbc),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x0d),
++	JADARD_AMZ_CMD(0x78, 0x2c),
++	JADARD_AMZ_CMD(0x79, 0x00),
++	JADARD_AMZ_CMD(0x7a, 0x00),
++	JADARD_AMZ_CMD(0x7b, 0x00),
++	JADARD_AMZ_CMD(0x7c, 0x00),
++	JADARD_AMZ_CMD(0x7d, 0x03),
++	JADARD_AMZ_CMD(0x7e, 0x7b),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x2d, 0x03),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x0e, 0x48),
++	JADARD_AMZ_CMD(0x27, 0x48),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0xe0, 0x05),
++	JADARD_AMZ_CMD(0x12, 0x72),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x06),
++	JADARD_AMZ_CMD(0x51, 0xff),
++	JADARD_AMZ_CMD(0x53, 0x24),
++	JADARD_AMZ_CMD(0x55, 0x00),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(50),
++};
++
++static const struct jadard_amz_cmd crown_st_proto_kd_hsd_init_seq[] = {
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe1, 0x93),
++	JADARD_AMZ_CMD(0xe2, 0x65),
++	JADARD_AMZ_CMD(0xe3, 0xf8),
++	JADARD_AMZ_CMD(0x80, 0x03),
++	JADARD_AMZ_CMD(0xe0, 0x01),
++	JADARD_AMZ_CMD(0x03, 0x00),
++	JADARD_AMZ_CMD(0x04, 0x72),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0xd7),
++	JADARD_AMZ_CMD(0x19, 0x00),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0xd7),
++	JADARD_AMZ_CMD(0x1c, 0x00),
++	JADARD_AMZ_CMD(0x25, 0x20),
++	JADARD_AMZ_CMD(0x35, 0x23),
++	JADARD_AMZ_CMD(0x37, 0x09),
++	JADARD_AMZ_CMD(0x38, 0x04),
++	JADARD_AMZ_CMD(0x39, 0x08),
++	JADARD_AMZ_CMD(0x3a, 0x12),
++	JADARD_AMZ_CMD(0x3c, 0x78),
++	JADARD_AMZ_CMD(0x3d, 0xff),
++	JADARD_AMZ_CMD(0x3e, 0xff),
++	JADARD_AMZ_CMD(0x3f, 0xff),
++	JADARD_AMZ_CMD(0x40, 0x06),
++	JADARD_AMZ_CMD(0x41, 0xa0),
++	JADARD_AMZ_CMD(0x43, 0x14),
++	JADARD_AMZ_CMD(0x44, 0x0f),
++	JADARD_AMZ_CMD(0x45, 0x30),
++	JADARD_AMZ_CMD(0x4b, 0x04),
++	JADARD_AMZ_CMD(0x55, 0x0f),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0x6d),
++	JADARD_AMZ_CMD(0x58, 0x0a),
++	JADARD_AMZ_CMD(0x59, 0x0a),
++	JADARD_AMZ_CMD(0x5a, 0x28),
++	JADARD_AMZ_CMD(0x5b, 0x19),
++	JADARD_AMZ_CMD(0x5d, 0x70),
++	JADARD_AMZ_CMD(0x5e, 0x63),
++	JADARD_AMZ_CMD(0x5f, 0x58),
++	JADARD_AMZ_CMD(0x60, 0x4e),
++	JADARD_AMZ_CMD(0x61, 0x4d),
++	JADARD_AMZ_CMD(0x62, 0x40),
++	JADARD_AMZ_CMD(0x63, 0x45),
++	JADARD_AMZ_CMD(0x64, 0x2f),
++	JADARD_AMZ_CMD(0x65, 0x46),
++	JADARD_AMZ_CMD(0x66, 0x44),
++	JADARD_AMZ_CMD(0x67, 0x42),
++	JADARD_AMZ_CMD(0x68, 0x5e),
++	JADARD_AMZ_CMD(0x69, 0x4a),
++	JADARD_AMZ_CMD(0x6a, 0x51),
++	JADARD_AMZ_CMD(0x6b, 0x44),
++	JADARD_AMZ_CMD(0x6c, 0x41),
++	JADARD_AMZ_CMD(0x6d, 0x36),
++	JADARD_AMZ_CMD(0x6e, 0x29),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x70),
++	JADARD_AMZ_CMD(0x71, 0x63),
++	JADARD_AMZ_CMD(0x72, 0x58),
++	JADARD_AMZ_CMD(0x73, 0x4e),
++	JADARD_AMZ_CMD(0x74, 0x4d),
++	JADARD_AMZ_CMD(0x75, 0x40),
++	JADARD_AMZ_CMD(0x76, 0x45),
++	JADARD_AMZ_CMD(0x77, 0x2f),
++	JADARD_AMZ_CMD(0x78, 0x46),
++	JADARD_AMZ_CMD(0x79, 0x44),
++	JADARD_AMZ_CMD(0x7a, 0x42),
++	JADARD_AMZ_CMD(0x7b, 0x5e),
++	JADARD_AMZ_CMD(0x7c, 0x4a),
++	JADARD_AMZ_CMD(0x7d, 0x51),
++	JADARD_AMZ_CMD(0x7e, 0x44),
++	JADARD_AMZ_CMD(0x7f, 0x41),
++	JADARD_AMZ_CMD(0x80, 0x36),
++	JADARD_AMZ_CMD(0x81, 0x29),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x02),
++	JADARD_AMZ_CMD(0x00, 0x5e),
++	JADARD_AMZ_CMD(0x01, 0x5f),
++	JADARD_AMZ_CMD(0x02, 0x57),
++	JADARD_AMZ_CMD(0x03, 0x77),
++	JADARD_AMZ_CMD(0x04, 0x48),
++	JADARD_AMZ_CMD(0x05, 0x4a),
++	JADARD_AMZ_CMD(0x06, 0x44),
++	JADARD_AMZ_CMD(0x07, 0x46),
++	JADARD_AMZ_CMD(0x08, 0x40),
++	JADARD_AMZ_CMD(0x09, 0x5f),
++	JADARD_AMZ_CMD(0x0a, 0x5f),
++	JADARD_AMZ_CMD(0x0b, 0x5f),
++	JADARD_AMZ_CMD(0x0c, 0x5f),
++	JADARD_AMZ_CMD(0x0d, 0x5f),
++	JADARD_AMZ_CMD(0x0e, 0x5f),
++	JADARD_AMZ_CMD(0x0f, 0x42),
++	JADARD_AMZ_CMD(0x10, 0x5f),
++	JADARD_AMZ_CMD(0x11, 0x5f),
++	JADARD_AMZ_CMD(0x12, 0x5f),
++	JADARD_AMZ_CMD(0x13, 0x5f),
++	JADARD_AMZ_CMD(0x14, 0x5f),
++	JADARD_AMZ_CMD(0x15, 0x5f),
++	JADARD_AMZ_CMD(0x16, 0x5e),
++	JADARD_AMZ_CMD(0x17, 0x5f),
++	JADARD_AMZ_CMD(0x18, 0x57),
++	JADARD_AMZ_CMD(0x19, 0x77),
++	JADARD_AMZ_CMD(0x1a, 0x49),
++	JADARD_AMZ_CMD(0x1b, 0x4b),
++	JADARD_AMZ_CMD(0x1c, 0x45),
++	JADARD_AMZ_CMD(0x1d, 0x47),
++	JADARD_AMZ_CMD(0x1e, 0x41),
++	JADARD_AMZ_CMD(0x1f, 0x5f),
++	JADARD_AMZ_CMD(0x20, 0x5f),
++	JADARD_AMZ_CMD(0x21, 0x5f),
++	JADARD_AMZ_CMD(0x22, 0x5f),
++	JADARD_AMZ_CMD(0x23, 0x5f),
++	JADARD_AMZ_CMD(0x24, 0x5f),
++	JADARD_AMZ_CMD(0x25, 0x43),
++	JADARD_AMZ_CMD(0x26, 0x5f),
++	JADARD_AMZ_CMD(0x27, 0x5f),
++	JADARD_AMZ_CMD(0x28, 0x5f),
++	JADARD_AMZ_CMD(0x29, 0x5f),
++	JADARD_AMZ_CMD(0x2a, 0x5f),
++	JADARD_AMZ_CMD(0x2b, 0x5f),
++	JADARD_AMZ_CMD(0x2c, 0x1f),
++	JADARD_AMZ_CMD(0x2d, 0x1e),
++	JADARD_AMZ_CMD(0x2e, 0x17),
++	JADARD_AMZ_CMD(0x2f, 0x37),
++	JADARD_AMZ_CMD(0x30, 0x07),
++	JADARD_AMZ_CMD(0x31, 0x05),
++	JADARD_AMZ_CMD(0x32, 0x0b),
++	JADARD_AMZ_CMD(0x33, 0x09),
++	JADARD_AMZ_CMD(0x34, 0x03),
++	JADARD_AMZ_CMD(0x35, 0x1f),
++	JADARD_AMZ_CMD(0x36, 0x1f),
++	JADARD_AMZ_CMD(0x37, 0x1f),
++	JADARD_AMZ_CMD(0x38, 0x1f),
++	JADARD_AMZ_CMD(0x39, 0x1f),
++	JADARD_AMZ_CMD(0x3a, 0x1f),
++	JADARD_AMZ_CMD(0x3b, 0x01),
++	JADARD_AMZ_CMD(0x3c, 0x1f),
++	JADARD_AMZ_CMD(0x3d, 0x1f),
++	JADARD_AMZ_CMD(0x3e, 0x1f),
++	JADARD_AMZ_CMD(0x3f, 0x1f),
++	JADARD_AMZ_CMD(0x40, 0x1f),
++	JADARD_AMZ_CMD(0x41, 0x1f),
++	JADARD_AMZ_CMD(0x42, 0x1f),
++	JADARD_AMZ_CMD(0x43, 0x1e),
++	JADARD_AMZ_CMD(0x44, 0x17),
++	JADARD_AMZ_CMD(0x45, 0x37),
++	JADARD_AMZ_CMD(0x46, 0x06),
++	JADARD_AMZ_CMD(0x47, 0x04),
++	JADARD_AMZ_CMD(0x48, 0x0a),
++	JADARD_AMZ_CMD(0x49, 0x08),
++	JADARD_AMZ_CMD(0x4a, 0x02),
++	JADARD_AMZ_CMD(0x4b, 0x1f),
++	JADARD_AMZ_CMD(0x4c, 0x1f),
++	JADARD_AMZ_CMD(0x4d, 0x1f),
++	JADARD_AMZ_CMD(0x4e, 0x1f),
++	JADARD_AMZ_CMD(0x4f, 0x1f),
++	JADARD_AMZ_CMD(0x50, 0x1f),
++	JADARD_AMZ_CMD(0x51, 0x00),
++	JADARD_AMZ_CMD(0x52, 0x1f),
++	JADARD_AMZ_CMD(0x53, 0x1f),
++	JADARD_AMZ_CMD(0x54, 0x1f),
++	JADARD_AMZ_CMD(0x55, 0x1f),
++	JADARD_AMZ_CMD(0x56, 0x1f),
++	JADARD_AMZ_CMD(0x57, 0x1f),
++	JADARD_AMZ_CMD(0x58, 0x10),
++	JADARD_AMZ_CMD(0x59, 0x00),
++	JADARD_AMZ_CMD(0x5a, 0x00),
++	JADARD_AMZ_CMD(0x5b, 0x30),
++	JADARD_AMZ_CMD(0x5c, 0x05),
++	JADARD_AMZ_CMD(0x5d, 0x30),
++	JADARD_AMZ_CMD(0x5e, 0x01),
++	JADARD_AMZ_CMD(0x5f, 0x02),
++	JADARD_AMZ_CMD(0x60, 0x30),
++	JADARD_AMZ_CMD(0x61, 0x03),
++	JADARD_AMZ_CMD(0x62, 0x04),
++	JADARD_AMZ_CMD(0x63, 0x03),
++	JADARD_AMZ_CMD(0x64, 0x6a),
++	JADARD_AMZ_CMD(0x65, 0x75),
++	JADARD_AMZ_CMD(0x66, 0x0d),
++	JADARD_AMZ_CMD(0x67, 0x73),
++	JADARD_AMZ_CMD(0x68, 0x09),
++	JADARD_AMZ_CMD(0x69, 0x06),
++	JADARD_AMZ_CMD(0x6a, 0x6a),
++	JADARD_AMZ_CMD(0x6b, 0x08),
++	JADARD_AMZ_CMD(0x6c, 0x00),
++	JADARD_AMZ_CMD(0x6d, 0x0c),
++	JADARD_AMZ_CMD(0x6e, 0x04),
++	JADARD_AMZ_CMD(0x6f, 0x88),
++	JADARD_AMZ_CMD(0x70, 0x00),
++	JADARD_AMZ_CMD(0x71, 0x00),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x7b),
++	JADARD_AMZ_CMD(0x74, 0x00),
++	JADARD_AMZ_CMD(0x75, 0x80),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x0d),
++	JADARD_AMZ_CMD(0x78, 0x24),
++	JADARD_AMZ_CMD(0x79, 0x00),
++	JADARD_AMZ_CMD(0x7a, 0x00),
++	JADARD_AMZ_CMD(0x7b, 0x00),
++	JADARD_AMZ_CMD(0x7c, 0x00),
++	JADARD_AMZ_CMD(0x7d, 0x03),
++	JADARD_AMZ_CMD(0x7e, 0x7b),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0xe6, 0x02),
++	JADARD_AMZ_CMD(0xe7, 0x02),
++	JADARD_AMZ_CMD(0xe0, 0x04),
++	JADARD_AMZ_CMD(0x09, 0x10),
++	JADARD_AMZ_CMD(0x2b, 0x2b),
++	JADARD_AMZ_CMD(0x2e, 0x44),
++	JADARD_AMZ_CMD(0x3f, 0x00),
++	JADARD_AMZ_CMD(0x41, 0xff),
++	JADARD_AMZ_CMD(0xe0, 0x05),
++	JADARD_AMZ_CMD(0x12, 0x72),
++	JADARD_AMZ_CMD(0xe0, 0x03),
++	JADARD_AMZ_CMD(0x9b, 0x05),
++	JADARD_AMZ_CMD(0xaf, 0x20),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x53, 0x2c),
++	JADARD_AMZ_CMD(0xe0, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(5),
++	JADARD_AMZ_CMD(0x35, 0x00),
++};
++
++static const struct jadard_amz_cmd crown_ili9881c_hsd_init_seq[] = {
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x03),
++	JADARD_AMZ_CMD(0x01, 0x00),
++	JADARD_AMZ_CMD(0x02, 0x00),
++	JADARD_AMZ_CMD(0x03, 0x73),
++	JADARD_AMZ_CMD(0x04, 0x00),
++	JADARD_AMZ_CMD(0x05, 0x00),
++	JADARD_AMZ_CMD(0x06, 0x0a),
++	JADARD_AMZ_CMD(0x07, 0x00),
++	JADARD_AMZ_CMD(0x08, 0x00),
++	JADARD_AMZ_CMD(0x09, 0x20),
++	JADARD_AMZ_CMD(0x0a, 0x20),
++	JADARD_AMZ_CMD(0x0b, 0x00),
++	JADARD_AMZ_CMD(0x0c, 0x00),
++	JADARD_AMZ_CMD(0x0d, 0x00),
++	JADARD_AMZ_CMD(0x0e, 0x00),
++	JADARD_AMZ_CMD(0x0f, 0x1e),
++	JADARD_AMZ_CMD(0x10, 0x1e),
++	JADARD_AMZ_CMD(0x11, 0x00),
++	JADARD_AMZ_CMD(0x12, 0x00),
++	JADARD_AMZ_CMD(0x13, 0x00),
++	JADARD_AMZ_CMD(0x14, 0x00),
++	JADARD_AMZ_CMD(0x15, 0x10),
++	JADARD_AMZ_CMD(0x16, 0x10),
++	JADARD_AMZ_CMD(0x17, 0x03),
++	JADARD_AMZ_CMD(0x18, 0x03),
++	JADARD_AMZ_CMD(0x19, 0x00),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0x00),
++	JADARD_AMZ_CMD(0x1c, 0x00),
++	JADARD_AMZ_CMD(0x1d, 0x00),
++	JADARD_AMZ_CMD(0x1e, 0x40),
++	JADARD_AMZ_CMD(0x1f, 0x80),
++	JADARD_AMZ_CMD(0x20, 0x06),
++	JADARD_AMZ_CMD(0x21, 0x01),
++	JADARD_AMZ_CMD(0x22, 0x00),
++	JADARD_AMZ_CMD(0x23, 0x00),
++	JADARD_AMZ_CMD(0x24, 0x00),
++	JADARD_AMZ_CMD(0x25, 0x00),
++	JADARD_AMZ_CMD(0x26, 0x00),
++	JADARD_AMZ_CMD(0x27, 0x00),
++	JADARD_AMZ_CMD(0x28, 0x33),
++	JADARD_AMZ_CMD(0x29, 0x03),
++	JADARD_AMZ_CMD(0x2a, 0x00),
++	JADARD_AMZ_CMD(0x2b, 0x00),
++	JADARD_AMZ_CMD(0x2c, 0x00),
++	JADARD_AMZ_CMD(0x2d, 0x00),
++	JADARD_AMZ_CMD(0x2e, 0x00),
++	JADARD_AMZ_CMD(0x2f, 0x00),
++	JADARD_AMZ_CMD(0x30, 0x00),
++	JADARD_AMZ_CMD(0x31, 0x00),
++	JADARD_AMZ_CMD(0x32, 0x00),
++	JADARD_AMZ_CMD(0x33, 0x00),
++	JADARD_AMZ_CMD(0x34, 0x04),
++	JADARD_AMZ_CMD(0x35, 0x00),
++	JADARD_AMZ_CMD(0x36, 0x00),
++	JADARD_AMZ_CMD(0x37, 0x00),
++	JADARD_AMZ_CMD(0x38, 0x3c),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0x3a, 0x00),
++	JADARD_AMZ_CMD(0x3b, 0x00),
++	JADARD_AMZ_CMD(0x3c, 0x00),
++	JADARD_AMZ_CMD(0x3d, 0x00),
++	JADARD_AMZ_CMD(0x3e, 0x00),
++	JADARD_AMZ_CMD(0x3f, 0x00),
++	JADARD_AMZ_CMD(0x40, 0x00),
++	JADARD_AMZ_CMD(0x41, 0x00),
++	JADARD_AMZ_CMD(0x42, 0x00),
++	JADARD_AMZ_CMD(0x43, 0x00),
++	JADARD_AMZ_CMD(0x44, 0x00),
++	JADARD_AMZ_CMD(0x50, 0x10),
++	JADARD_AMZ_CMD(0x51, 0x32),
++	JADARD_AMZ_CMD(0x52, 0x54),
++	JADARD_AMZ_CMD(0x53, 0x76),
++	JADARD_AMZ_CMD(0x54, 0x98),
++	JADARD_AMZ_CMD(0x55, 0xba),
++	JADARD_AMZ_CMD(0x56, 0x10),
++	JADARD_AMZ_CMD(0x57, 0x32),
++	JADARD_AMZ_CMD(0x58, 0x54),
++	JADARD_AMZ_CMD(0x59, 0x76),
++	JADARD_AMZ_CMD(0x5a, 0x98),
++	JADARD_AMZ_CMD(0x5b, 0xba),
++	JADARD_AMZ_CMD(0x5c, 0xdc),
++	JADARD_AMZ_CMD(0x5d, 0xfe),
++	JADARD_AMZ_CMD(0x5e, 0x00),
++	JADARD_AMZ_CMD(0x5f, 0x01),
++	JADARD_AMZ_CMD(0x60, 0x00),
++	JADARD_AMZ_CMD(0x61, 0x15),
++	JADARD_AMZ_CMD(0x62, 0x14),
++	JADARD_AMZ_CMD(0x63, 0x0e),
++	JADARD_AMZ_CMD(0x64, 0x0f),
++	JADARD_AMZ_CMD(0x65, 0x0c),
++	JADARD_AMZ_CMD(0x66, 0x0d),
++	JADARD_AMZ_CMD(0x67, 0x06),
++	JADARD_AMZ_CMD(0x68, 0x02),
++	JADARD_AMZ_CMD(0x69, 0x02),
++	JADARD_AMZ_CMD(0x6a, 0x02),
++	JADARD_AMZ_CMD(0x6b, 0x02),
++	JADARD_AMZ_CMD(0x6c, 0x02),
++	JADARD_AMZ_CMD(0x6d, 0x02),
++	JADARD_AMZ_CMD(0x6e, 0x07),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x02),
++	JADARD_AMZ_CMD(0x71, 0x02),
++	JADARD_AMZ_CMD(0x72, 0x02),
++	JADARD_AMZ_CMD(0x73, 0x02),
++	JADARD_AMZ_CMD(0x74, 0x02),
++	JADARD_AMZ_CMD(0x75, 0x01),
++	JADARD_AMZ_CMD(0x76, 0x00),
++	JADARD_AMZ_CMD(0x77, 0x14),
++	JADARD_AMZ_CMD(0x78, 0x15),
++	JADARD_AMZ_CMD(0x79, 0x0e),
++	JADARD_AMZ_CMD(0x7a, 0x0f),
++	JADARD_AMZ_CMD(0x7b, 0x0c),
++	JADARD_AMZ_CMD(0x7c, 0x0d),
++	JADARD_AMZ_CMD(0x7d, 0x06),
++	JADARD_AMZ_CMD(0x7e, 0x02),
++	JADARD_AMZ_CMD(0x7f, 0x02),
++	JADARD_AMZ_CMD(0x80, 0x02),
++	JADARD_AMZ_CMD(0x81, 0x02),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0x83, 0x02),
++	JADARD_AMZ_CMD(0x84, 0x07),
++	JADARD_AMZ_CMD(0x85, 0x02),
++	JADARD_AMZ_CMD(0x86, 0x02),
++	JADARD_AMZ_CMD(0x87, 0x02),
++	JADARD_AMZ_CMD(0x88, 0x02),
++	JADARD_AMZ_CMD(0x89, 0x02),
++	JADARD_AMZ_CMD(0x8a, 0x02),
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x04),
++	JADARD_AMZ_CMD(0x6c, 0x15),
++	JADARD_AMZ_CMD(0x6e, 0x2a),
++	JADARD_AMZ_CMD(0x6f, 0x35),
++	JADARD_AMZ_CMD(0x3a, 0x24),
++	JADARD_AMZ_CMD(0x8d, 0x1f),
++	JADARD_AMZ_CMD(0x87, 0xba),
++	JADARD_AMZ_CMD(0x26, 0x76),
++	JADARD_AMZ_CMD(0xb2, 0xd1),
++	JADARD_AMZ_CMD(0xb5, 0x27),
++	JADARD_AMZ_CMD(0x31, 0x75),
++	JADARD_AMZ_CMD(0x30, 0x03),
++	JADARD_AMZ_CMD(0x3b, 0x98),
++	JADARD_AMZ_CMD(0x35, 0x1f),
++	JADARD_AMZ_CMD(0x33, 0x14),
++	JADARD_AMZ_CMD(0x7a, 0x0f),
++	JADARD_AMZ_CMD(0x38, 0x02),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x01),
++	JADARD_AMZ_CMD(0x22, 0x0a),
++	JADARD_AMZ_CMD(0x31, 0x00),
++	JADARD_AMZ_CMD(0x53, 0x4f),
++	JADARD_AMZ_CMD(0x50, 0xaf),
++	JADARD_AMZ_CMD(0x51, 0xab),
++	JADARD_AMZ_CMD(0x60, 0x26),
++	JADARD_AMZ_CMD(0x63, 0x00),
++	JADARD_AMZ_CMD(0xa0, 0x08),
++	JADARD_AMZ_CMD(0xa1, 0x0e),
++	JADARD_AMZ_CMD(0xa2, 0x22),
++	JADARD_AMZ_CMD(0xa3, 0x02),
++	JADARD_AMZ_CMD(0xa4, 0x22),
++	JADARD_AMZ_CMD(0xa5, 0x18),
++	JADARD_AMZ_CMD(0xa6, 0x0f),
++	JADARD_AMZ_CMD(0xa7, 0x19),
++	JADARD_AMZ_CMD(0xa8, 0x79),
++	JADARD_AMZ_CMD(0xa9, 0x19),
++	JADARD_AMZ_CMD(0xaa, 0x26),
++	JADARD_AMZ_CMD(0xab, 0x76),
++	JADARD_AMZ_CMD(0xac, 0x25),
++	JADARD_AMZ_CMD(0xad, 0x1f),
++	JADARD_AMZ_CMD(0xae, 0x5d),
++	JADARD_AMZ_CMD(0xaf, 0x2a),
++	JADARD_AMZ_CMD(0xb0, 0x2c),
++	JADARD_AMZ_CMD(0xb1, 0x4f),
++	JADARD_AMZ_CMD(0xb2, 0x5b),
++	JADARD_AMZ_CMD(0xb3, 0x39),
++	JADARD_AMZ_CMD(0xc0, 0x08),
++	JADARD_AMZ_CMD(0xc1, 0x1e),
++	JADARD_AMZ_CMD(0xc2, 0x22),
++	JADARD_AMZ_CMD(0xc3, 0x1e),
++	JADARD_AMZ_CMD(0xc4, 0x03),
++	JADARD_AMZ_CMD(0xc5, 0x30),
++	JADARD_AMZ_CMD(0xc6, 0x23),
++	JADARD_AMZ_CMD(0xc7, 0x1f),
++	JADARD_AMZ_CMD(0xc8, 0x89),
++	JADARD_AMZ_CMD(0xc9, 0x1f),
++	JADARD_AMZ_CMD(0xca, 0x2c),
++	JADARD_AMZ_CMD(0xcb, 0x7e),
++	JADARD_AMZ_CMD(0xcc, 0x1b),
++	JADARD_AMZ_CMD(0xcd, 0x23),
++	JADARD_AMZ_CMD(0xce, 0x4e),
++	JADARD_AMZ_CMD(0xcf, 0x28),
++	JADARD_AMZ_CMD(0xd0, 0x2d),
++	JADARD_AMZ_CMD(0xd1, 0x4f),
++	JADARD_AMZ_CMD(0xd2, 0x5b),
++	JADARD_AMZ_CMD(0xd3, 0x39),
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(5),
++};
++
++static const struct jadard_amz_cmd crown_ili9881c_boe_init_seq[] = {
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x03),
++	JADARD_AMZ_CMD(0x01, 0x00),
++	JADARD_AMZ_CMD(0x02, 0x00),
++	JADARD_AMZ_CMD(0x03, 0x57),
++	JADARD_AMZ_CMD(0x04, 0xd3),
++	JADARD_AMZ_CMD(0x05, 0x00),
++	JADARD_AMZ_CMD(0x06, 0x11),
++	JADARD_AMZ_CMD(0x07, 0x08),
++	JADARD_AMZ_CMD(0x08, 0x00),
++	JADARD_AMZ_CMD(0x09, 0x00),
++	JADARD_AMZ_CMD(0x0a, 0x3f),
++	JADARD_AMZ_CMD(0x0b, 0x00),
++	JADARD_AMZ_CMD(0x0c, 0x00),
++	JADARD_AMZ_CMD(0x0d, 0x00),
++	JADARD_AMZ_CMD(0x0e, 0x00),
++	JADARD_AMZ_CMD(0x0f, 0x3f),
++	JADARD_AMZ_CMD(0x10, 0x3f),
++	JADARD_AMZ_CMD(0x11, 0x00),
++	JADARD_AMZ_CMD(0x12, 0x00),
++	JADARD_AMZ_CMD(0x13, 0x00),
++	JADARD_AMZ_CMD(0x14, 0x00),
++	JADARD_AMZ_CMD(0x15, 0x00),
++	JADARD_AMZ_CMD(0x16, 0x00),
++	JADARD_AMZ_CMD(0x17, 0x00),
++	JADARD_AMZ_CMD(0x18, 0x00),
++	JADARD_AMZ_CMD(0x19, 0x00),
++	JADARD_AMZ_CMD(0x1a, 0x00),
++	JADARD_AMZ_CMD(0x1b, 0x00),
++	JADARD_AMZ_CMD(0x1c, 0x00),
++	JADARD_AMZ_CMD(0x1d, 0x00),
++	JADARD_AMZ_CMD(0x1e, 0x40),
++	JADARD_AMZ_CMD(0x1f, 0x80),
++	JADARD_AMZ_CMD(0x20, 0x06),
++	JADARD_AMZ_CMD(0x21, 0x01),
++	JADARD_AMZ_CMD(0x22, 0x00),
++	JADARD_AMZ_CMD(0x23, 0x00),
++	JADARD_AMZ_CMD(0x24, 0x00),
++	JADARD_AMZ_CMD(0x25, 0x00),
++	JADARD_AMZ_CMD(0x26, 0x00),
++	JADARD_AMZ_CMD(0x27, 0x00),
++	JADARD_AMZ_CMD(0x28, 0x33),
++	JADARD_AMZ_CMD(0x29, 0x33),
++	JADARD_AMZ_CMD(0x2a, 0x00),
++	JADARD_AMZ_CMD(0x2b, 0x00),
++	JADARD_AMZ_CMD(0x2c, 0x00),
++	JADARD_AMZ_CMD(0x2d, 0x00),
++	JADARD_AMZ_CMD(0x2e, 0x00),
++	JADARD_AMZ_CMD(0x2f, 0x00),
++	JADARD_AMZ_CMD(0x30, 0x00),
++	JADARD_AMZ_CMD(0x31, 0x00),
++	JADARD_AMZ_CMD(0x32, 0x00),
++	JADARD_AMZ_CMD(0x33, 0x00),
++	JADARD_AMZ_CMD(0x34, 0x00),
++	JADARD_AMZ_CMD(0x35, 0x00),
++	JADARD_AMZ_CMD(0x36, 0x00),
++	JADARD_AMZ_CMD(0x37, 0x00),
++	JADARD_AMZ_CMD(0x38, 0x78),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0x3a, 0x00),
++	JADARD_AMZ_CMD(0x3b, 0x00),
++	JADARD_AMZ_CMD(0x3c, 0x00),
++	JADARD_AMZ_CMD(0x3d, 0x00),
++	JADARD_AMZ_CMD(0x3e, 0x00),
++	JADARD_AMZ_CMD(0x3f, 0x00),
++	JADARD_AMZ_CMD(0x40, 0x00),
++	JADARD_AMZ_CMD(0x41, 0x00),
++	JADARD_AMZ_CMD(0x42, 0x00),
++	JADARD_AMZ_CMD(0x43, 0x00),
++	JADARD_AMZ_CMD(0x44, 0x00),
++	JADARD_AMZ_CMD(0x50, 0x00),
++	JADARD_AMZ_CMD(0x51, 0x23),
++	JADARD_AMZ_CMD(0x52, 0x45),
++	JADARD_AMZ_CMD(0x53, 0x67),
++	JADARD_AMZ_CMD(0x54, 0x89),
++	JADARD_AMZ_CMD(0x55, 0xab),
++	JADARD_AMZ_CMD(0x56, 0x01),
++	JADARD_AMZ_CMD(0x57, 0x23),
++	JADARD_AMZ_CMD(0x58, 0x45),
++	JADARD_AMZ_CMD(0x59, 0x67),
++	JADARD_AMZ_CMD(0x5a, 0x89),
++	JADARD_AMZ_CMD(0x5b, 0xab),
++	JADARD_AMZ_CMD(0x5c, 0xcd),
++	JADARD_AMZ_CMD(0x5d, 0xef),
++	JADARD_AMZ_CMD(0x5e, 0x00),
++	JADARD_AMZ_CMD(0x5f, 0x0d),
++	JADARD_AMZ_CMD(0x60, 0x0d),
++	JADARD_AMZ_CMD(0x61, 0x0c),
++	JADARD_AMZ_CMD(0x62, 0x0c),
++	JADARD_AMZ_CMD(0x63, 0x0f),
++	JADARD_AMZ_CMD(0x64, 0x0f),
++	JADARD_AMZ_CMD(0x65, 0x0e),
++	JADARD_AMZ_CMD(0x66, 0x0e),
++	JADARD_AMZ_CMD(0x67, 0x08),
++	JADARD_AMZ_CMD(0x68, 0x02),
++	JADARD_AMZ_CMD(0x69, 0x02),
++	JADARD_AMZ_CMD(0x6a, 0x02),
++	JADARD_AMZ_CMD(0x6b, 0x02),
++	JADARD_AMZ_CMD(0x6c, 0x02),
++	JADARD_AMZ_CMD(0x6d, 0x02),
++	JADARD_AMZ_CMD(0x6e, 0x02),
++	JADARD_AMZ_CMD(0x6f, 0x02),
++	JADARD_AMZ_CMD(0x70, 0x14),
++	JADARD_AMZ_CMD(0x71, 0x15),
++	JADARD_AMZ_CMD(0x72, 0x06),
++	JADARD_AMZ_CMD(0x73, 0x02),
++	JADARD_AMZ_CMD(0x74, 0x02),
++	JADARD_AMZ_CMD(0x75, 0x0d),
++	JADARD_AMZ_CMD(0x76, 0x0d),
++	JADARD_AMZ_CMD(0x77, 0x0c),
++	JADARD_AMZ_CMD(0x78, 0x0c),
++	JADARD_AMZ_CMD(0x79, 0x0f),
++	JADARD_AMZ_CMD(0x7a, 0x0f),
++	JADARD_AMZ_CMD(0x7b, 0x0e),
++	JADARD_AMZ_CMD(0x7c, 0x0e),
++	JADARD_AMZ_CMD(0x7d, 0x08),
++	JADARD_AMZ_CMD(0x7e, 0x02),
++	JADARD_AMZ_CMD(0x7f, 0x02),
++	JADARD_AMZ_CMD(0x80, 0x02),
++	JADARD_AMZ_CMD(0x81, 0x02),
++	JADARD_AMZ_CMD(0x82, 0x02),
++	JADARD_AMZ_CMD(0x83, 0x02),
++	JADARD_AMZ_CMD(0x84, 0x02),
++	JADARD_AMZ_CMD(0x85, 0x02),
++	JADARD_AMZ_CMD(0x86, 0x14),
++	JADARD_AMZ_CMD(0x87, 0x15),
++	JADARD_AMZ_CMD(0x88, 0x06),
++	JADARD_AMZ_CMD(0x89, 0x02),
++	JADARD_AMZ_CMD(0x8a, 0x02),
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x04),
++	JADARD_AMZ_CMD(0x6e, 0x3b),
++	JADARD_AMZ_CMD(0x6f, 0x57),
++	JADARD_AMZ_CMD(0x3a, 0x24),
++	JADARD_AMZ_CMD(0x8d, 0x1f),
++	JADARD_AMZ_CMD(0x87, 0xba),
++	JADARD_AMZ_CMD(0xb2, 0xd1),
++	JADARD_AMZ_CMD(0x88, 0x0b),
++	JADARD_AMZ_CMD(0x38, 0x01),
++	JADARD_AMZ_CMD(0x39, 0x00),
++	JADARD_AMZ_CMD(0xb5, 0x07),
++	JADARD_AMZ_CMD(0x31, 0x75),
++	JADARD_AMZ_CMD(0x3b, 0x98),
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x01),
++	JADARD_AMZ_CMD(0x22, 0x0a),
++	JADARD_AMZ_CMD(0x31, 0x09),
++	JADARD_AMZ_CMD(0x35, 0x07),
++	JADARD_AMZ_CMD(0x53, 0x87),
++	JADARD_AMZ_CMD(0x55, 0x84),
++	JADARD_AMZ_CMD(0x50, 0x86),
++	JADARD_AMZ_CMD(0x51, 0x82),
++	JADARD_AMZ_CMD(0x60, 0x10),
++	JADARD_AMZ_CMD(0x62, 0x00),
++	JADARD_AMZ_CMD(0xa0, 0x00),
++	JADARD_AMZ_CMD(0xa1, 0x12),
++	JADARD_AMZ_CMD(0xa2, 0x1f),
++	JADARD_AMZ_CMD(0xa3, 0x12),
++	JADARD_AMZ_CMD(0xa4, 0x16),
++	JADARD_AMZ_CMD(0xa5, 0x29),
++	JADARD_AMZ_CMD(0xa6, 0x1e),
++	JADARD_AMZ_CMD(0xa7, 0x1f),
++	JADARD_AMZ_CMD(0xa8, 0x7e),
++	JADARD_AMZ_CMD(0xa9, 0x1b),
++	JADARD_AMZ_CMD(0xaa, 0x28),
++	JADARD_AMZ_CMD(0xab, 0x6d),
++	JADARD_AMZ_CMD(0xac, 0x19),
++	JADARD_AMZ_CMD(0xad, 0x18),
++	JADARD_AMZ_CMD(0xae, 0x4c),
++	JADARD_AMZ_CMD(0xaf, 0x1e),
++	JADARD_AMZ_CMD(0xb0, 0x23),
++	JADARD_AMZ_CMD(0xb1, 0x52),
++	JADARD_AMZ_CMD(0xb2, 0x6d),
++	JADARD_AMZ_CMD(0xb3, 0x3f),
++	JADARD_AMZ_CMD(0xc0, 0x00),
++	JADARD_AMZ_CMD(0xc1, 0x12),
++	JADARD_AMZ_CMD(0xc2, 0x20),
++	JADARD_AMZ_CMD(0xc3, 0x10),
++	JADARD_AMZ_CMD(0xc4, 0x13),
++	JADARD_AMZ_CMD(0xc5, 0x27),
++	JADARD_AMZ_CMD(0xc6, 0x1b),
++	JADARD_AMZ_CMD(0xc7, 0x1d),
++	JADARD_AMZ_CMD(0xc8, 0x75),
++	JADARD_AMZ_CMD(0xc9, 0x1f),
++	JADARD_AMZ_CMD(0xca, 0x28),
++	JADARD_AMZ_CMD(0xcb, 0x68),
++	JADARD_AMZ_CMD(0xcc, 0x1a),
++	JADARD_AMZ_CMD(0xcd, 0x18),
++	JADARD_AMZ_CMD(0xce, 0x4d),
++	JADARD_AMZ_CMD(0xcf, 0x25),
++	JADARD_AMZ_CMD(0xd0, 0x2e),
++	JADARD_AMZ_CMD(0xd1, 0x53),
++	JADARD_AMZ_CMD(0xd2, 0x60),
++	JADARD_AMZ_CMD(0xd3, 0x3f),
++	JADARD_AMZ_CMD(0xff, 0x98, 0x81, 0x00),
++	JADARD_AMZ_CMD(0x11),
++	JADARD_AMZ_DELAY(120),
++	JADARD_AMZ_CMD(0x29),
++	JADARD_AMZ_DELAY(20),
++};
++
++enum crown_amz_variant_idx {
++	CROWN_VAR_ST_INX,
++	CROWN_VAR_ST_KD_INX,
++	CROWN_VAR_ST_KD_HSD,
++	CROWN_VAR_ST_BOE,
++	CROWN_VAR_ST_PROTO_INX,
++	CROWN_VAR_ST_PROTO_KD_INX,
++	CROWN_VAR_ST_PROTO_KD_HSD,
++	CROWN_VAR_ILI9881C_HSD,
++	CROWN_VAR_ILI9881C_BOE,
++};
++
++static const struct jadard_amz_variant crown_amz_variants[] = {
++	[CROWN_VAR_ST_INX] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_inx",
++		.vendor_id = 0x01,
++		.init_seq = crown_st_inx_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_inx_init_seq),
++		.pll_clock = 225,
++		.vsa = 4,
++		.vbp = 10,
++		.vfp = 30,
++		.hsa = 20,
++		.hbp = 20,
++		.hfp = 20,
++		.cont_clock = false,
++	},
++	[CROWN_VAR_ST_KD_INX] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_kd_inx",
++		.vendor_id = 0x02,
++		.init_seq = crown_st_kd_inx_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_kd_inx_init_seq),
++		.pll_clock = 222,
++		.vsa = 4,
++		.vbp = 10,
++		.vfp = 20,
++		.hsa = 18,
++		.hbp = 18,
++		.hfp = 18,
++		.cont_clock = true,
++	},
++	[CROWN_VAR_ST_KD_HSD] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_kd_hsd",
++		.vendor_id = 0x03,
++		.init_seq = crown_st_kd_hsd_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_kd_hsd_init_seq),
++		.pll_clock = 228,
++		.vsa = 4,
++		.vbp = 12,
++		.vfp = 20,
++		.hsa = 24,
++		.hbp = 24,
++		.hfp = 30,
++		.cont_clock = true,
++	},
++	[CROWN_VAR_ST_BOE] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_boe",
++		.vendor_id = 0x04,
++		.init_seq = crown_st_boe_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_boe_init_seq),
++		.pll_clock = 224,
++		.vsa = 4,
++		.vbp = 4,
++		.vfp = 8,
++		.hsa = 20,
++		.hbp = 20,
++		.hfp = 32,
++		.cont_clock = false,
++	},
++	[CROWN_VAR_ST_PROTO_INX] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_proto_inx",
++		.vendor_id = 0x47,
++		.init_seq = crown_st_proto_inx_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_proto_inx_init_seq),
++		.pll_clock = 225,
++		.vsa = 4,
++		.vbp = 10,
++		.vfp = 30,
++		.hsa = 20,
++		.hbp = 20,
++		.hfp = 20,
++		.cont_clock = false,
++	},
++	[CROWN_VAR_ST_PROTO_KD_INX] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_proto_kd_inx",
++		.vendor_id = 0xe0,
++		.init_seq = crown_st_proto_kd_inx_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_proto_kd_inx_init_seq),
++		.pll_clock = 222,
++		.vsa = 4,
++		.vbp = 10,
++		.vfp = 20,
++		.hsa = 18,
++		.hbp = 18,
++		.hfp = 18,
++		.cont_clock = true,
++	},
++	[CROWN_VAR_ST_PROTO_KD_HSD] = {
++		.name = "jd936x_wxga_dsi_vdo_crown_st_proto_kd_hsd",
++		.vendor_id = 0x60,
++		.init_seq = crown_st_proto_kd_hsd_init_seq,
++		.init_len = ARRAY_SIZE(crown_st_proto_kd_hsd_init_seq),
++		.pll_clock = 228,
++		.vsa = 4,
++		.vbp = 12,
++		.vfp = 20,
++		.hsa = 24,
++		.hbp = 24,
++		.hfp = 30,
++		.cont_clock = true,
++	},
++	[CROWN_VAR_ILI9881C_HSD] = {
++		.name = "ili9881c_wxga_dsi_vdo_crown_hsd",
++		.vendor_id = 0x05,
++		.init_seq = crown_ili9881c_hsd_init_seq,
++		.init_len = ARRAY_SIZE(crown_ili9881c_hsd_init_seq),
++		.pll_clock = 228,
++		.vsa = 4,
++		.vbp = 18,
++		.vfp = 18,
++		.hsa = 10,
++		.hbp = 18,
++		.hfp = 46,
++		.cont_clock = true,
++		.is_ili9881c = true,
++	},
++	[CROWN_VAR_ILI9881C_BOE] = {
++		.name = "ili9881c_wxga_dsi_vdo_crown_boe",
++		.vendor_id = 0x10,
++		.init_seq = crown_ili9881c_boe_init_seq,
++		.init_len = ARRAY_SIZE(crown_ili9881c_boe_init_seq),
++		.pll_clock = 228,
++		.vsa = 4,
++		.vbp = 18,
++		.vfp = 18,
++		.hsa = 20,
++		.hbp = 60,
++		.hfp = 60,
++		.cont_clock = true,
++		.is_ili9881c = true,
++	},
++};
++
++static const struct jadard_amz_board crown_amz_board = {
++	.variants = crown_amz_variants,
++	.num_variants = ARRAY_SIZE(crown_amz_variants),
++	.default_variant = &crown_amz_variants[CROWN_VAR_ST_KD_INX],
++};
++
++static const struct jadard_panel_desc amazon_crown_desc = {
++	.lanes = 4,
++	.format = MIPI_DSI_FMT_RGB888,
++	.amz_board = &crown_amz_board,
++};
++
++static void jadard_amz_parse_cmdline(const char *cmdline, char *lcm_val,
++				     size_t lcm_size, bool *has_lcm,
++				     u32 *vendor_id, bool *has_id)
++{
++	const char *p = cmdline;
++
++	if (!p || !*p)
++		return;
++
++	while (*p) {
++		const char *tok, *end;
++		size_t len;
++
++		while (*p && isspace((unsigned char)*p))
++			p++;
++		if (!*p)
++			break;
++
++		tok = p;
++		while (*p && !isspace((unsigned char)*p))
++			p++;
++		end = p;
++		len = end - tok;
++
++		if (len > 4 && !strncmp(tok, "lcm=", 4)) {
++			const char *vstart = tok + 4;
++			size_t vlen = len - 4;
++
++			if (vlen >= 2 && vstart[0] == '"' &&
++			    vstart[vlen - 1] == '"') {
++				vstart++;
++				vlen -= 2;
++			}
++			if (vlen > 0 && vlen < lcm_size) {
++				memcpy(lcm_val, vstart, vlen);
++				lcm_val[vlen] = '\0';
++				*has_lcm = true;
++			}
++		} else if (len > 11 && !strncmp(tok, "nt35521_id=", 11)) {
++			const char *vstart = tok + 11;
++			size_t vlen = len - 11;
++			char id_val[32];
++
++			if (vlen >= 2 && vstart[0] == '"' &&
++			    vstart[vlen - 1] == '"') {
++				vstart++;
++				vlen -= 2;
++			}
++			if (vlen > 0 && vlen < sizeof(id_val)) {
++				memcpy(id_val, vstart, vlen);
++				id_val[vlen] = '\0';
++				if (!kstrtouint(id_val, 0, vendor_id))
++					*has_id = true;
++			}
++		}
++	}
++}
++
++static const struct jadard_amz_variant *
++jadard_amz_find_by_name(const struct jadard_amz_board *board,
++			const char *lcm_arg)
++{
++	const char *name = lcm_arg;
++	size_t i;
++
++	if (!strncmp(name, "1-", 2) || !strncmp(name, "0-", 2))
++		name += 2;
++
++	for (i = 0; i < board->num_variants; i++) {
++		if (!strcmp(board->variants[i].name, name))
++			return &board->variants[i];
++	}
++
++	return NULL;
++}
++
++static const struct jadard_amz_variant *
++jadard_amz_select_variant(struct device *dev,
++			  const struct jadard_amz_board *board)
++{
++	const struct jadard_amz_variant *v;
++	const char *dt_bootargs = NULL;
++	char lcm_val[96] = "";
++	bool has_lcm = false;
++	bool has_id = false;
++	u32 vendor_id = 0;
++	size_t i;
++
++	if (of_chosen &&
++	    !of_property_read_string(of_chosen, "bootargs", &dt_bootargs))
++		jadard_amz_parse_cmdline(dt_bootargs, lcm_val, sizeof(lcm_val),
++					 &has_lcm, &vendor_id, &has_id);
++
++#ifndef MODULE
++	jadard_amz_parse_cmdline(saved_command_line, lcm_val, sizeof(lcm_val),
++				 &has_lcm, &vendor_id, &has_id);
++#endif
++
++	if (has_lcm) {
++		v = jadard_amz_find_by_name(board, lcm_val);
++		if (v) {
++			dev_info(dev, "Selected crown panel %s (via lcm=%s)\n",
++				 v->name, lcm_val);
++			return v;
++		}
++	}
++
++	if (has_id) {
++		for (i = 0; i < board->num_variants; i++) {
++			if (board->variants[i].vendor_id == vendor_id) {
++				if (has_lcm)
++					dev_warn(dev,
++						 "Unrecognized crown lcm=%s; matched %s via nt35521_id=0x%x\n",
++						 lcm_val,
++						 board->variants[i].name,
++						 vendor_id);
++				else
++					dev_info(dev,
++						 "Selected crown panel %s (via nt35521_id=0x%x)\n",
++						 board->variants[i].name,
++						 vendor_id);
++				return &board->variants[i];
++			}
++		}
++	}
++
++	v = board->default_variant;
++	if (has_lcm || has_id)
++		dev_warn(dev,
++			 "Unrecognized crown panel (lcm='%s' nt35521_id=%s0x%x); defaulting to %s\n",
++			 has_lcm ? lcm_val : "<none>",
++			 has_id ? "" : "none/",
++			 vendor_id, v->name);
++	else
++		dev_warn(dev,
++			 "No crown lcm= or nt35521_id= in bootargs; defaulting to %s\n",
++			 v->name);
++
++	return v;
++}
++
++static void jadard_amz_fill_mode(const struct jadard_amz_variant *v,
++				 struct drm_display_mode *mode)
++{
++	u32 htotal = JADARD_CROWN_HDISPLAY + v->hfp + v->hsa + v->hbp;
++	u32 vtotal = JADARD_CROWN_VDISPLAY + v->vfp + v->vsa + v->vbp;
++
++	memset(mode, 0, sizeof(*mode));
++	mode->hdisplay = JADARD_CROWN_HDISPLAY;
++	mode->hsync_start = JADARD_CROWN_HDISPLAY + v->hfp;
++	mode->hsync_end = JADARD_CROWN_HDISPLAY + v->hfp + v->hsa;
++	mode->htotal = htotal;
++
++	mode->vdisplay = JADARD_CROWN_VDISPLAY;
++	mode->vsync_start = JADARD_CROWN_VDISPLAY + v->vfp;
++	mode->vsync_end = JADARD_CROWN_VDISPLAY + v->vfp + v->vsa;
++	mode->vtotal = vtotal;
++
++	/*
++	 * Vendor MT8163 LCM sets MIPI D-PHY PLL_CLOCK in MHz (DDR lane rate =
++	 * 2 * PLL_CLOCK Mbps/lane across 4 24-bpp RGB888 lanes), giving pixel
++	 * clock = (2 * PLL_CLOCK * 4) / 24 MHz.
++	 */
++	mode->clock = DIV_ROUND_CLOSEST((u32)v->pll_clock * 2 * 4 * 1000, 24);
++	mode->width_mm = JADARD_CROWN_WIDTH_MM;
++	mode->height_mm = JADARD_CROWN_HEIGHT_MM;
++	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
++}
++
++static int jadard_get_optional_regulator(struct device *dev, const char *name,
++					 struct regulator **out)
++{
++	struct regulator *reg;
++
++	reg = devm_regulator_get_optional(dev, name);
++	if (IS_ERR(reg)) {
++		if (PTR_ERR(reg) == -ENODEV) {
++			*out = NULL;
++			return 0;
++		}
++		return dev_err_probe(dev, PTR_ERR(reg),
++				     "failed to get %s regulator\n", name);
++	}
++
++	*out = reg;
++	return 0;
++}
++
+ static int jadard_dsi_probe(struct mipi_dsi_device *dsi)
+ {
+ 	struct device *dev = &dsi->dev;
+@@ -1126,8 +3623,24 @@
+ 		return PTR_ERR(jadard);
+ 
+ 	desc = of_device_get_match_data(dev);
+-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
+-			  MIPI_DSI_MODE_NO_EOT_PACKET;
++	if (!desc)
++		return -ENODEV;
++
++	if (desc->amz_board) {
++		jadard->amz_variant =
++			jadard_amz_select_variant(dev, desc->amz_board);
++		jadard_amz_fill_mode(jadard->amz_variant, &jadard->amz_mode);
++
++		dsi->mode_flags = MIPI_DSI_MODE_VIDEO |
++				  MIPI_DSI_MODE_VIDEO_BURST |
++				  MIPI_DSI_MODE_LPM;
++		if (!jadard->amz_variant->cont_clock)
++			dsi->mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;
++	} else {
++		dsi->mode_flags = MIPI_DSI_MODE_VIDEO |
++				  MIPI_DSI_MODE_VIDEO_BURST |
++				  MIPI_DSI_MODE_NO_EOT_PACKET;
++	}
+ 	dsi->format = desc->format;
+ 	dsi->lanes = desc->lanes;
+ 
+@@ -1137,10 +3650,17 @@
+ 		return PTR_ERR(jadard->reset);
+ 	}
+ 
+-	jadard->vdd = devm_regulator_get(dev, "vdd");
+-	if (IS_ERR(jadard->vdd)) {
+-		DRM_DEV_ERROR(&dsi->dev, "failed to get vdd regulator\n");
+-		return PTR_ERR(jadard->vdd);
++	if (desc->amz_board) {
++		ret = jadard_get_optional_regulator(dev, "vdd", &jadard->vdd);
++		if (ret)
++			return ret;
++	} else {
++		jadard->vdd = devm_regulator_get(dev, "vdd");
++		if (IS_ERR(jadard->vdd)) {
++			DRM_DEV_ERROR(&dsi->dev,
++				      "failed to get vdd regulator\n");
++			return PTR_ERR(jadard->vdd);
++		}
+ 	}
+ 
+ 	jadard->vccio = devm_regulator_get(dev, "vccio");
+@@ -1149,6 +3669,14 @@
+ 		return PTR_ERR(jadard->vccio);
+ 	}
+ 
++	ret = jadard_get_optional_regulator(dev, "vsp", &jadard->vsp);
++	if (ret)
++		return ret;
++
++	ret = jadard_get_optional_regulator(dev, "vsn", &jadard->vsn);
++	if (ret)
++		return ret;
++
+ 	ret = of_drm_get_panel_orientation(dev->of_node, &jadard->orientation);
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "failed to get orientation\n");
+@@ -1181,6 +3709,10 @@
+ }
+ 
+ static const struct of_device_id jadard_of_match[] = {
++	{
++		.compatible = "amazon,crown-jd936x",
++		.data = &amazon_crown_desc
++	},
+ 	{
+ 		.compatible = "chongzhou,cz101b4001",
+ 		.data = &cz101b4001_desc

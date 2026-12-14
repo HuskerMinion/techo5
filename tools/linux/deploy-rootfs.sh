@@ -43,6 +43,10 @@ DEVICE_OVERLAY=${DEVICE_OVERLAY:-}
 # Skylight's is tools/linux/skylight/kernel/build.sh's boot-skylight.img, and goes to recovery as it is.
 # The ThinkSmart View's is tools/linux/thinksmart/kernel/build.sh's boot-thinksmart.img, and goes with
 # the slot: the store's boot layer (tools/linux/thinksmart/lk2nd-ab) starts each slot with its own.
+# The 2nd gen Show 5 on 6.18's (cronos618) is tools/linux/mt8163/kernel/build.sh's boot-cronos.img (the
+# release kernel with the release init), carried as boot-cronos.img: the kernel and the module tree in
+# this rootfs belong together, so the update writes it with the slot (kernel.Prepare). A cronos618 rootfs
+# built without one only updates a unit whose kernel is the same.
 # Without it the rootfs leaves the unit's kernel as it is.
 KERNEL_IMAGE=${KERNEL_IMAGE:-}
 INSTALL=; REBOOT=; ONDEVICE=; KEEP=
@@ -142,7 +146,7 @@ echo "== tailscaled: sha256 $(sha256sum "$TS" | cut -d' ' -f1)"
 # No overlay (the Show's and the Spot's builds) is no board: sed's failure must not end the script (pipefail).
 board=$( (sed -n 's/^T5_BOARD=//p' "${DEVICE_OVERLAY:-/nonexistent}/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 case "$board" in
-athena|skylight|thinksmart)
+athena|skylight|thinksmart|cronos618)
 	F64=$ROOT/bin/techo5-ffmpeg-arm64
 	[ -e "$F64" ] || { echo "bin/techo5-ffmpeg-arm64 is missing: build it with tools/linux/build-ffmpeg-arm64.sh (in WSL); the $board image carries it" >&2; exit 1; }
 	# An ELF64 for AArch64 (e_machine 183) with no interpreter: nothing of the 32-bit userspace can be linked.
@@ -151,10 +155,10 @@ athena|skylight|thinksmart)
 	echo "== ffmpeg64: sha256 $(sha256sum "$F64" | cut -d' ' -f1)"
 	;;
 esac
-# athena's and the Skylight's GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
+# athena's, the Skylight's and the 6.18 Show 5 2nd gen's (cronos618) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
 # tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72 or G52 where the kernel has panfrost, and on the cores
 # where it has not (hardware/screen). Shipped when both are there; one without the other is a mistake.
-if [ "$board" = athena ] || [ "$board" = skylight ]; then
+if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ]; then
 	G=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm.tar.gz
 	if [ -e "$G" ] && [ -e "$M" ]; then
 		# An ELF32 for ARM (class 1, e_machine 40), like the rest of the userspace
@@ -188,6 +192,20 @@ if [ -z "$board" ]; then
 		echo "== no GPU helper (bin/techo5-gpu-arm, bin/techo5-mesa-arm-kbase.tar.gz): the screen is drawn on the cores"
 	fi
 fi
+# The 6.18 Show 5 2nd gen's hardware video decoder helper (tools/vdec/build.sh, armv7, static): it runs the unit's
+# own decoder libraries, which are not in the image (adopted into the store at boot, boot.sh). Optional: without
+# it the video player decodes in software.
+if [ "$board" = cronos618 ]; then
+	V=$ROOT/bin/techo5-vdec-arm
+	if [ -e "$V" ]; then
+		[ "$(od -An -tx1 -j4 -N1 "$V" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$V" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$V" \
+			|| { echo "bin/techo5-vdec-arm is not a static armv7 binary: build it with tools/vdec/build.sh" >&2; exit 1; }
+		cp "$V" "$STAGE/bin/techo5-vdec"
+		echo "== vdec: sha256 $(sha256sum "$V" | cut -d' ' -f1)"
+	else
+		echo "== no video decoder helper (bin/techo5-vdec-arm): video is decoded on the cores"
+	fi
+fi
 if [ "$board" = athena ]; then
 	# The JPEG decoder (tools/jpeg/build.sh, armv7, static, libjpeg-turbo in it): photos and camera pictures
 	# decode on it, and with image/jpeg in the daemon where it is not there (lib/fastjpeg).
@@ -216,6 +234,16 @@ cp -r "$ROOT/tools/linux/licenses/." "$STAGE/overlay/usr/share/licenses/"
 [ -e "$STAGE/bin/techo5-jpeg" ] || rm -rf "$STAGE/overlay/usr/share/licenses/libjpeg-turbo"
 # TECHO5's own NOTICE: the open-source code, fonts, models and programs the image carries and their licenses.
 mkdir -p "$STAGE/overlay/usr/share/licenses/techo5" && cp "$ROOT/NOTICE" "$STAGE/overlay/usr/share/licenses/techo5/NOTICE"
+# The Show 5 2nd gen on Linux 6.18 (DEVICE_OVERLAY=tools/linux/cronos618/overlay): its own kernel's module tree
+# (MODULES_TGZ, tools/linux/mt8163/kernel/build.sh's rootfs-modules-cronos.tar.gz) and the regulatory database
+# (the wireless-regdb package, with its license). No other board is changed by any of this.
+if [ "$board" = cronos618 ]; then
+	[ -n "${MODULES_TGZ:-}" ] && [ -f "$MODULES_TGZ" ] || { echo "the cronos618 image needs MODULES_TGZ=<rootfs-modules-cronos.tar.gz from the 6.18 kernel build>" >&2; exit 1; }
+	cp "$MODULES_TGZ" "$STAGE/inputs/modules.tar.gz"
+	printf '%s\n' wireless-regdb >> "$STAGE/tools/packages-rootfs.txt"
+else
+	rm -rf "$STAGE/overlay/usr/share/licenses/wireless-regdb"
+fi
 cp "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz "$STAGE/inputs/"
 [ -n "$VENDOR_TGZ" ] && cp "$VENDOR_TGZ" "$STAGE/inputs/vendor.tar.gz"
 cp "$INPUTS"/apks312/wpa_supplicant-2.9-*.apk "$INPUTS"/apks312/libssl1.1-*.apk "$INPUTS"/apks312/libcrypto1.1-*.apk "$STAGE/inputs/apks312/"
@@ -240,18 +268,42 @@ fi
 if [ -n "$KERNEL_IMAGE" ]; then
 	kboard=$( (sed -n 's/^T5_BOARD=//p' "$STAGE/overlay/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 	case "$kboard" in
-	athena|skylight|thinksmart) ;;
-	*) echo "KERNEL_IMAGE is for athena, the Skylight or the ThinkSmart View: DEVICE_OVERLAY=tools/linux/<board>/overlay" >&2; exit 1;;
+	athena|skylight|thinksmart|cronos618) ;;
+	*) echo "KERNEL_IMAGE is for athena, the Skylight, the ThinkSmart View or the Show 5 on 6.18: DEVICE_OVERLAY=tools/linux/<board>/overlay" >&2; exit 1;;
 	esac
 	PY=$(command -v python3 || command -v python) || { echo "KERNEL_IMAGE needs python to check the image" >&2; exit 1; }
+	kname=$kboard
 	check=$ROOT/tools/linux/$kboard/kernel/check-boot.py how=
 	[ "$kboard" = thinksmart ] && check=$ROOT/tools/linux/thinksmart/kernel/pack.py how=check
-	"$PY" "$check" $how "$KERNEL_IMAGE" || { echo "KERNEL_IMAGE is not a released $kboard boot image" >&2; exit 1; }
+	if [ "$kboard" = cronos618 ]; then
+		# The released image: the release init (--system) and the hardening baseline of its compiler.
+		kname=cronos
+		# A new kernel's modules must say which build they are for (the init refuses a slot whose
+		# etc/techo5/kernel-build is not the running kernel's "#N"; one without the file fits only "#1"),
+		# and it must be the id baked into this very boot image. The listing is read into a variable first:
+		# `tar | grep -q` can die of SIGPIPE under pipefail.
+		mlist=$(tar -tzf "$MODULES_TGZ")
+		mname=$(printf '%s\n' "$mlist" | grep -E '^(\./)?etc/techo5/kernel-build$' | head -n 1 || true)
+		[ -n "$mname" ] ||
+			{ echo "MODULES_TGZ has no etc/techo5/kernel-build: rebuild it with the kernel (build.sh writes it); this slot could not boot the new kernel" >&2; exit 1; }
+		mid=$(tar -xzOf "$MODULES_TGZ" "$mname")
+		mid=$(printf '%s\n' "$mid" | head -n 1 | tr -d ' \r\t')
+		iid=$("$PY" "$ROOT/tools/linux/mt8163/kernel/kernel-build-id.py" "$KERNEL_IMAGE") ||
+			{ echo "the build id of KERNEL_IMAGE could not be read" >&2; exit 1; }
+		[ "$mid" = "$iid" ] ||
+			{ echo "MODULES_TGZ is for kernel build #$mid but KERNEL_IMAGE is build #$iid: they are not from the same build" >&2; exit 1; }
+		kdir=$ROOT/tools/linux/mt8163/kernel
+		"$PY" "$kdir/check-boot.py" --board cronos --system --baseline "$kdir/hardening-baseline-cronos-llvm.json" "$KERNEL_IMAGE" ||
+			"$PY" "$kdir/check-boot.py" --board cronos --system --baseline "$kdir/hardening-baseline-cronos.json" "$KERNEL_IMAGE" ||
+			{ echo "KERNEL_IMAGE is not a released cronos 6.18 boot image" >&2; exit 1; }
+	else
+		"$PY" "$check" $how "$KERNEL_IMAGE" || { echo "KERNEL_IMAGE is not a released $kboard boot image" >&2; exit 1; }
+	fi
 	mkdir -p "$STAGE/overlay/usr/share/techo5/kernel"
-	cp "$KERNEL_IMAGE" "$STAGE/overlay/usr/share/techo5/kernel/boot-$kboard.img"
-	cmp -s "$KERNEL_IMAGE" "$STAGE/overlay/usr/share/techo5/kernel/boot-$kboard.img" || { echo "kernel copy differs" >&2; exit 1; }
+	cp "$KERNEL_IMAGE" "$STAGE/overlay/usr/share/techo5/kernel/boot-$kname.img"
+	cmp -s "$KERNEL_IMAGE" "$STAGE/overlay/usr/share/techo5/kernel/boot-$kname.img" || { echo "kernel copy differs" >&2; exit 1; }
 	sum=$(sha256sum "$KERNEL_IMAGE" | cut -d' ' -f1)
-	echo "$sum  boot-$kboard.img" > "$STAGE/overlay/usr/share/techo5/kernel/boot-$kboard.img.sha256"
+	echo "$sum  boot-$kname.img" > "$STAGE/overlay/usr/share/techo5/kernel/boot-$kname.img.sha256"
 	echo "== kernel: sha256 $sum"
 fi
 

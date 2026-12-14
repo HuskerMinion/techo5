@@ -9,13 +9,19 @@
 package asp
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 )
 
-// VendorDir is where the tuning lives on a device.
+// StoreVendorDir is where TECHO5 keeps the unit's copy of the tuning in the store, so nothing
+// reads the vendor partition at run time.
+const StoreVendorDir = "/store/vendor/etc/audio-algorithms"
+
+// VendorDir is where the tuning lives on the vendor partition, kept as a fallback when the store
+// does not hold a copy yet.
 const VendorDir = "/vendor/etc/audio-algorithms"
 
 // Rate is the rate the tuning was designed at, which is also the only rate the playback codec takes.
@@ -280,14 +286,43 @@ type Tuning struct {
 	limits     limits
 }
 
-// Load reads the tuning a directory holds, normally VendorDir: whichever set it is, with a filter
-// for each of its volume buckets.
+// Load reads the tuning a directory holds, normally StoreVendorDir or VendorDir: whichever set it
+// is, with a filter for each of its volume buckets.
 func Load(dir string) (*Tuning, error) {
 	set, ok := SetFor(dir)
 	if !ok {
 		return nil, fmt.Errorf("asp: %s holds no tuning we know", dir)
 	}
 	return LoadSet(dir, set)
+}
+
+// LoadFirst tries each directory in dirs in order and returns the first tuning that loads cleanly:
+// the store copy first, falling back to the vendor partition only when the store copy is missing.
+// When set is non-nil it loads that named set; otherwise SetFor identifies the set in each dir.
+func LoadFirst(dirs []string, set *Set) (*Tuning, error) {
+	var errs []error
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		var (
+			t   *Tuning
+			err error
+		)
+		if set != nil {
+			t, err = LoadSet(dir, *set)
+		} else {
+			t, err = Load(dir)
+		}
+		if err == nil {
+			return t, nil
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return nil, errors.New("asp: no tuning directories configured")
+	}
+	return nil, errors.Join(errs...)
 }
 
 // VendorSet is Load, or the set called name where one is given: what the vendor tests and the tools
@@ -355,6 +390,9 @@ func (t *Tuning) MixAfter() bool { return t.set.MixAfter }
 
 // Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut" or "cannoli".
 func (t *Tuning) Name() string { return t.set.Name }
+
+// Dir is the directory this tuning was loaded from.
+func (t *Tuning) Dir() string { return t.dir }
 
 // Bucket is which filter a fraction of full volume uses: the first one the volume reaches up to, and
 // the last of them for anything above the rest.

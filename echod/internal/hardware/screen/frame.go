@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/memx"
 )
 
@@ -63,6 +64,22 @@ func (d *Device) PresentFrame(frame []byte, over image.Rectangle) error {
 		return err
 	}
 	return d.pan(next)
+}
+
+// PresentMM21 shows a hardware decoder's frame (frame, in the layout f says: packed NV12 when f.Linear), cropped
+// and scaled onto f.Dst of the canvas by the GPU, with the canvas's rectangle over drawn over it as
+// PresentFrame does. Only the GPU can: ErrNoGPU when it is not drawing the panel, and the caller plays
+// on the cores.
+func (d *Device) PresentMM21(frame []byte, f gpu.MM21, over image.Rectangle) error {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if d.yielded {
+		return nil
+	}
+	if err := d.settle(); err != nil {
+		return err
+	}
+	return d.presentMM21GPU(frame, f, over)
 }
 
 // paintFrame writes frame and the canvas's over onto page next. The page no longer holds what its

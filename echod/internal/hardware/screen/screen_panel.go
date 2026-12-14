@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelscreen"
 )
 
@@ -213,6 +214,14 @@ func (d *Device) PixFmt() string { return "rgba" }
 func (d *Device) PresentFrame([]byte, image.Rectangle) error {
 	return fmt.Errorf("screen: no video frames on a panel")
 }
+
+// PresentMM21 is refused as PresentFrame is, and UsingGPU says no: the app owns the surface.
+func (d *Device) PresentMM21(frame []byte, f gpu.MM21, over image.Rectangle) error {
+	return fmt.Errorf("screen: no video frames on a panel")
+}
+
+// UsingGPU is false: the app draws.
+func (d *Device) UsingGPU() bool { return false }
 
 // Close lets the app's surface go. The connection stays for the touchscreen until it fails.
 // Blank does nothing here: the app owns the surface, and what it shows once the daemon goes is its own.

@@ -5,20 +5,23 @@ appended, ramdisk = the firmware initramfs (mkfwcpio.py), no second stage.
 
     pack.py Image.gz athena.dtb ramdisk.cpio.gz OUT.img
 
-The header is built here from the constants below; nothing is copied from another image. The
-values are the ones LK on athena expects, as found in the stock boot image's header (load
-addresses, page size, os_version), with TECHO5's own command line.
+The header is built from the constants below through tools/linux/mainline/bootimg.py; nothing is
+copied from another image. The values are the ones LK on athena expects, as found in the stock boot
+image's header (load addresses, page size, os_version), with TECHO5's own command line.
 
 The ramdisk holds only firmware files (MediaTek's MT7663 firmware, which its license does not allow
 to be linked into the kernel) and no /init. LK appends root=PARTUUID=<system> init=/init to the
 command line; finding no /init in the initramfs, the kernel mounts the system partition (TECHO5's
 slot store) and runs /init there, as Amazon's kernel does.
 """
-import hashlib
-import struct
+import os
 import sys
 
-BOOT_MAGIC = b"ANDROID!"
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "mainline")))
+import bootimg  # noqa: E402
+
+BOOT_MAGIC = bootimg.BOOT_MAGIC
 KERNEL_ADDR = 0x40200000   # LK loads Image.gz here (stock value)
 RAMDISK_ADDR = 0x55000000  # LK loads the ramdisk here (stock value)
 SECOND_ADDR = 0x40F00000   # stock value; unused, no second stage
@@ -27,7 +30,7 @@ PAGE_SIZE = 2048
 HEADER_VERSION = 1
 OS_VERSION = 0x20040134    # copied verbatim from the stock athena boot image header
 BOARD_NAME = b""
-HEADER_SIZE = 1648         # v1 header: 1632 bytes of v0 fields + recovery_dtbo size/offset + size
+HEADER_SIZE = bootimg.HEADER_V1_SIZE
 
 # bootopt= first, as on the stock image (LK reads it); LK appends root= and its own arguments.
 # console=ttyS0 at 921600 as stock; *_ignore_unused keep LK's display path and rails on until
@@ -42,46 +45,30 @@ BOOT_PARTITION_SIZE = 16 * 1024 * 1024  # athena's boot partition
 
 
 def pad(n):
-    return (n + PAGE_SIZE - 1) // PAGE_SIZE * PAGE_SIZE
+    return bootimg.pad_to_page(n, PAGE_SIZE)
 
 
 def image_id(kernel, ramdisk=b"", second=b""):
-    """The header's id, as mkbootimg computes it for a v1 image without a recovery DTBO: SHA-1
-    over kernel, ramdisk and second stage, each followed by its size (le32), then a zero size for
-    the recovery DTBO."""
-    h = hashlib.sha1()
-    for blob in (kernel, ramdisk, second):
-        h.update(blob)
-        h.update(struct.pack("<I", len(blob)))
-    h.update(struct.pack("<I", 0))  # recovery_dtbo size
-    return h.digest()
+    return bootimg.boot_image_id(kernel, ramdisk, second, header_version=HEADER_VERSION)
 
 
 def header(kernel_size, ramdisk_size, digest):
-    hdr = struct.pack(
-        "<8s10I16s512s32s1024sIQI",
-        BOOT_MAGIC,
-        kernel_size, KERNEL_ADDR,
-        ramdisk_size, RAMDISK_ADDR,
-        0, SECOND_ADDR,
-        TAGS_ADDR, PAGE_SIZE, HEADER_VERSION, OS_VERSION,
-        BOARD_NAME,
-        CMDLINE.encode(),
-        digest.ljust(32, b"\0"),
-        EXTRA_CMDLINE.encode(),
-        0, 0, HEADER_SIZE)
-    assert len(hdr) == HEADER_SIZE, len(hdr)
-    return hdr.ljust(PAGE_SIZE, b"\0")
+    return bootimg.boot_header(
+        kernel_size, ramdisk_size, digest,
+        kernel_addr=KERNEL_ADDR, ramdisk_addr=RAMDISK_ADDR,
+        second_addr=SECOND_ADDR, tags_addr=TAGS_ADDR,
+        page_size=PAGE_SIZE, header_version=HEADER_VERSION, os_version=OS_VERSION,
+        board_name=BOARD_NAME, cmdline=CMDLINE, extra_cmdline=EXTRA_CMDLINE)
 
 
 def pack(image_gz, dtb, ramdisk):
-    kernel = image_gz + dtb
-    img = (header(len(kernel), len(ramdisk), image_id(kernel, ramdisk)) +
-           kernel.ljust(pad(len(kernel)), b"\0") +
-           ramdisk.ljust(pad(len(ramdisk)), b"\0"))
-    if len(img) > BOOT_PARTITION_SIZE:
-        raise SystemExit("boot image %d bytes, the partition holds %d" % (len(img), BOOT_PARTITION_SIZE))
-    return img
+    return bootimg.pack_boot_image(
+        image_gz, dtb, ramdisk,
+        kernel_addr=KERNEL_ADDR, ramdisk_addr=RAMDISK_ADDR,
+        second_addr=SECOND_ADDR, tags_addr=TAGS_ADDR,
+        page_size=PAGE_SIZE, header_version=HEADER_VERSION, os_version=OS_VERSION,
+        board_name=BOARD_NAME, cmdline=CMDLINE, extra_cmdline=EXTRA_CMDLINE,
+        partition_size=BOOT_PARTITION_SIZE)
 
 
 def main(argv):

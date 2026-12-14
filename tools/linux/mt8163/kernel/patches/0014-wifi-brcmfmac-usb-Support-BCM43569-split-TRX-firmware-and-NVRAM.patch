@@ -1,0 +1,394 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH 14/15] wifi: brcmfmac: usb: Support BCM43569 split TRX firmware and NVRAM
+
+Amazon Echo Spot (rook) wires a Broadcom BCM43569A2 radio to MT8163 USB1
+and carries Broadcom's split vendor firmware files on the unit's store
+(bcm43569a2-firmware.bin and bcm43569a2.nvm) rather than a single
+combined brcm/brcmfmac43569.bin file.
+
+Add brcmf_fw_nvram_strip_usb() to reuse brcmfmac's NVRAM text parser
+without SDIO/PCIe's trailing 4-byte length token, and assemble the 4 KiB
+aligned TRX v1/v2 RDL download image (with Broadcom HND CRC-32) in
+memory when brcm/brcmfmac43569.bin is not present. Also tolerate
+transient EP0 -EPIPE/-EPROTO stalls while polling DL_GETVER during the
+BCM43569A2's ~150 ms post-download bootup.
+
+Origin: TECHO5 stage A1 (BCM43569A2 USB Wi-Fi from unit vendor firmware)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.h
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.h
+@@ -45,6 +45,8 @@
+ 	{ chipid, mask, BRCM_ ## name ## _FIRMWARE_BASENAME }
+ 
+ void brcmf_fw_nvram_free(void *nvram);
++void *brcmf_fw_nvram_strip_usb(const u8 *data, size_t data_len,
++			       u32 *new_length, struct device *dev);
+ 
+ enum brcmf_fw_type {
+ 	BRCMF_FW_TYPE_BINARY,
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c
+@@ -392,14 +392,13 @@
+  * and converts newlines to NULs. Shortens buffer as needed and pads with NULs.
+  * End of buffer is completed with token identifying length of buffer.
+  */
+-static void *brcmf_fw_nvram_strip(const u8 *data, size_t data_len,
+-				  u32 *new_length, u16 domain_nr, u16 bus_nr,
+-				  struct device *dev)
++static void *brcmf_fw_nvram_strip_common(const u8 *data, size_t data_len,
++					 u32 *new_length, u16 domain_nr,
++					 u16 bus_nr, struct device *dev,
++					 bool append_token)
+ {
+ 	struct nvram_parser nvp;
+ 	u32 pad;
+-	u32 token;
+-	__le32 token_le;
+ 	u8 mac[ETH_ALEN];
+ 
+ 	if (brcmf_init_nvram_parser(&nvp, data, data_len) < 0)
+@@ -438,14 +437,33 @@
+ 		pad++;
+ 	}
+ 
+-	token = *new_length / 4;
+-	token = (~token << 16) | (token & 0x0000FFFF);
+-	token_le = cpu_to_le32(token);
+-
+-	memcpy(&nvp.nvram[*new_length], &token_le, sizeof(token_le));
+-	*new_length += sizeof(token_le);
++	if (append_token) {
++		u32 token = *new_length / 4;
++		__le32 token_le;
++
++		token = (~token << 16) | (token & 0x0000FFFF);
++		token_le = cpu_to_le32(token);
++
++		memcpy(&nvp.nvram[*new_length], &token_le, sizeof(token_le));
++		*new_length += sizeof(token_le);
++	}
+ 
+ 	return nvp.nvram;
++}
++
++static void *brcmf_fw_nvram_strip(const u8 *data, size_t data_len,
++				  u32 *new_length, u16 domain_nr, u16 bus_nr,
++				  struct device *dev)
++{
++	return brcmf_fw_nvram_strip_common(data, data_len, new_length,
++					   domain_nr, bus_nr, dev, true);
++}
++
++void *brcmf_fw_nvram_strip_usb(const u8 *data, size_t data_len,
++			       u32 *new_length, struct device *dev)
++{
++	return brcmf_fw_nvram_strip_common(data, data_len, new_length,
++					   0, 0, dev, false);
+ }
+ 
+ void brcmf_fw_nvram_free(void *nvram)
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
+@@ -3,9 +3,13 @@
+  * Copyright (c) 2011 Broadcom Corporation
+  */
+ 
++#include <linux/align.h>
++#include <linux/crc32.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/firmware.h>
++#include <linux/sizes.h>
++#include <linux/unaligned.h>
+ #include <linux/usb.h>
+ #include <linux/vmalloc.h>
+ 
+@@ -24,7 +28,7 @@
+ #define IOCTL_RESP_TIMEOUT		msecs_to_jiffies(2000)
+ 
+ #define BRCMF_USB_RESET_GETVER_SPINWAIT	100	/* in unit of ms */
+-#define BRCMF_USB_RESET_GETVER_LOOP_CNT	10
++#define BRCMF_USB_RESET_GETVER_LOOP_CNT	20
+ 
+ #define BRCMF_POSTBOOT_ID		0xA123  /* ID to detect if dongle
+ 						   has boot up */
+@@ -103,6 +107,19 @@
+ 					 */
+ };
+ 
++#define TRX_V2_MAX_OFFSET		5
++#define TRX_BCM43569_RAM_JUMPTO		0x00180881U
++#define TRX_MAX_FW_SIZE			SZ_4M
++#define TRX_MAX_NVRAM_SIZE		SZ_64K
++
++struct trx_header_v2_le {
++	__le32 magic;
++	__le32 len;
++	__le32 crc32;
++	__le32 flag_version;
++	__le32 offsets[TRX_V2_MAX_OFFSET];
++};
++
+ struct rdl_state_le {
+ 	__le32 state;
+ 	__le32 bytes;
+@@ -842,13 +859,13 @@
+ 		loop_cnt++;
+ 		id.chip = cpu_to_le32(0xDEAD);       /* Get the ID */
+ 		err = brcmf_usb_dl_cmd(devinfo, DL_GETVER, &id, sizeof(id));
+-		if ((err) && (err != -ETIMEDOUT))
++		if (err && err != -ETIMEDOUT && err != -EPIPE && err != -EPROTO)
+ 			return err;
+-		if (id.chip == cpu_to_le32(BRCMF_POSTBOOT_ID))
++		if (!err && id.chip == cpu_to_le32(BRCMF_POSTBOOT_ID))
+ 			break;
+ 	} while (loop_cnt < BRCMF_USB_RESET_GETVER_LOOP_CNT);
+ 
+-	if (id.chip == cpu_to_le32(BRCMF_POSTBOOT_ID)) {
++	if (!err && id.chip == cpu_to_le32(BRCMF_POSTBOOT_ID)) {
+ 		brcmf_dbg(USB, "postboot chip 0x%x/rev 0x%x\n",
+ 			  le32_to_cpu(id.chip), le32_to_cpu(id.chiprev));
+ 
+@@ -1173,33 +1190,220 @@
+ 
+ #define BRCMF_USB_FW_CODE	0
+ 
++static int brcmf_usb_request_any(struct device *dev,
++				 const char * const *names, size_t count,
++				 const struct firmware **fw_out)
++{
++	size_t i;
++	int err = -ENOENT;
++
++	for (i = 0; i < count; i++) {
++		err = firmware_request_nowarn(fw_out, names[i], dev);
++		if (!err)
++			return 0;
++	}
++	return err;
++}
++
++/*
++ * Boards shipped with Broadcom's bcmdhd (such as Amazon Echo Spot with
++ * BCM43569A2 on USB) store the firmware image and board NVRAM as two
++ * separate vendor files (bcm43569a2-firmware.bin and bcm43569a2.nvm)
++ * rather than a single combined brcm/brcmfmac43569.bin TRX image.
++ * When brcm/brcmfmac43569.bin is absent, assemble the USB RDL TRX v1/v2
++ * image in memory from the unit's own vendor firmware and NVRAM.
++ */
++static int brcmf_usb_build_split_trx(struct brcmf_usbdev_info *devinfo,
++				     u8 **image_out, int *len_out)
++{
++	static const char * const fw_names[] = {
++		"bcm43569a2-firmware.bin",
++		"brcm/bcm43569a2-firmware.bin",
++	};
++	static const char * const nv_names[] = {
++		"bcm43569a2.nvm",
++		"brcm/bcm43569a2.nvm",
++	};
++	const struct firmware *fw = NULL;
++	const struct firmware *nv = NULL;
++	const u8 *fw_code;
++	const u8 *tail = NULL;
++	void *nvram = NULL;
++	u8 *buf = NULL;
++	u32 flag_ver, ver, hdr_len, dlfwlen, jumpto, old_nvlen;
++	u32 o3 = 0, o4 = 0, tail_len = 0, nvram_len = 0;
++	u32 raw_len, total_len, crc;
++	int ret;
++
++	ret = brcmf_usb_request_any(devinfo->dev, fw_names,
++				    ARRAY_SIZE(fw_names), &fw);
++	if (ret)
++		return ret;
++
++	if (!fw->data || fw->size < sizeof(struct trx_header_v2_le) ||
++	    fw->size > TRX_MAX_FW_SIZE) {
++		ret = -EINVAL;
++		goto out_fw;
++	}
++
++	ret = brcmf_usb_request_any(devinfo->dev, nv_names,
++				    ARRAY_SIZE(nv_names), &nv);
++	if (ret)
++		goto out_fw;
++
++	if (!nv->data || !nv->size || nv->size > TRX_MAX_NVRAM_SIZE) {
++		release_firmware(nv);
++		ret = -EINVAL;
++		goto out_fw;
++	}
++
++	nvram = brcmf_fw_nvram_strip_usb(nv->data, nv->size, &nvram_len,
++					 devinfo->dev);
++	release_firmware(nv);
++	if (!nvram || !nvram_len) {
++		ret = -EINVAL;
++		goto out_nvram;
++	}
++
++	if (get_unaligned_le32(fw->data) == TRX_MAGIC) {
++		u32 in_len = get_unaligned_le32(fw->data + 4);
++		u32 in_crc = get_unaligned_le32(fw->data + 8);
++
++		flag_ver = get_unaligned_le32(fw->data + 12);
++		ver = flag_ver >> 16;
++		if ((ver != 1 && ver != 2) || !(flag_ver & TRX_UNCOMP_IMAGE)) {
++			ret = -EINVAL;
++			goto out_nvram;
++		}
++		hdr_len = (ver == 2) ? sizeof(struct trx_header_v2_le) :
++				       sizeof(struct trx_header_le);
++		if (in_len < hdr_len || in_len > fw->size ||
++		    crc32_le(~0, fw->data + 12, in_len - 12) != in_crc) {
++			ret = -EINVAL;
++			goto out_nvram;
++		}
++		dlfwlen = get_unaligned_le32(fw->data + 16);
++		jumpto = get_unaligned_le32(fw->data + 20);
++		old_nvlen = get_unaligned_le32(fw->data + 24);
++		if (!dlfwlen || dlfwlen > in_len - hdr_len) {
++			ret = -EINVAL;
++			goto out_nvram;
++		}
++		if (ver == 2) {
++			u32 rem = in_len - hdr_len - dlfwlen;
++
++			o3 = get_unaligned_le32(fw->data + 28);
++			o4 = get_unaligned_le32(fw->data + 32);
++			if (o3 || o4) {
++				if (old_nvlen > rem || o3 > rem - old_nvlen ||
++				    o4 > rem - old_nvlen - o3) {
++					ret = -EINVAL;
++					goto out_nvram;
++				}
++				tail = fw->data + hdr_len + dlfwlen + old_nvlen;
++				tail_len = o3 + o4;
++			}
++		}
++		fw_code = fw->data + hdr_len;
++	} else {
++		ver = 2;
++		hdr_len = sizeof(struct trx_header_v2_le);
++		flag_ver = (2U << 16) | TRX_UNCOMP_IMAGE;
++		dlfwlen = fw->size;
++		jumpto = TRX_BCM43569_RAM_JUMPTO;
++		fw_code = fw->data;
++	}
++
++	raw_len = hdr_len + dlfwlen + nvram_len + tail_len;
++	total_len = ALIGN(raw_len, SZ_4K);
++	buf = vzalloc(total_len);
++	if (!buf) {
++		ret = -ENOMEM;
++		goto out_nvram;
++	}
++
++	put_unaligned_le32(TRX_MAGIC, buf);
++	put_unaligned_le32(total_len, buf + 4);
++	put_unaligned_le32(flag_ver, buf + 12);
++	put_unaligned_le32(dlfwlen, buf + 16);
++	put_unaligned_le32(jumpto, buf + 20);
++	put_unaligned_le32(nvram_len, buf + 24);
++	if (ver >= 2) {
++		put_unaligned_le32(o3, buf + 28);
++		put_unaligned_le32(o4, buf + 32);
++	}
++
++	memcpy(buf + hdr_len, fw_code, dlfwlen);
++	memcpy(buf + hdr_len + dlfwlen, nvram, nvram_len);
++	if (tail_len)
++		memcpy(buf + hdr_len + dlfwlen + nvram_len, tail, tail_len);
++
++	crc = crc32_le(~0, buf + 12, total_len - 12);
++	put_unaligned_le32(crc, buf + 8);
++
++	if (check_file(buf) < 0) {
++		vfree(buf);
++		ret = -EINVAL;
++		goto out_nvram;
++	}
++
++	brcmf_info("assembled %u-byte USB TRX v%u image (fw %u, nvram %u)\n",
++		   total_len, ver, dlfwlen, nvram_len);
++	*image_out = buf;
++	*len_out = (int)total_len;
++	ret = 0;
++
++out_nvram:
++	brcmf_fw_nvram_free(nvram);
++out_fw:
++	release_firmware(fw);
++	return ret;
++}
++
+ static void brcmf_usb_probe_phase2(struct device *dev, int ret,
+ 				   struct brcmf_fw_request *fwreq)
+ {
+ 	struct brcmf_bus *bus = dev_get_drvdata(dev);
+ 	struct brcmf_usbdev_info *devinfo = bus->bus_priv.usb->devinfo;
+-	const struct firmware *fw;
+-
+-	if (ret)
+-		goto error;
++	const struct firmware *fw = NULL;
++	u8 *split_image = NULL;
++	int split_len = 0;
++
++	if (ret) {
++		if (devinfo->bus_pub.devid != BRCM_CC_43569_CHIP_ID &&
++		    devinfo->bus_pub.devid != BRCM_CC_43566_CHIP_ID)
++			goto error;
++		ret = brcmf_usb_build_split_trx(devinfo, &split_image,
++						&split_len);
++		if (ret)
++			goto error;
++	}
+ 
+ 	brcmf_dbg(USB, "Start fw downloading\n");
+ 
+-	fw = fwreq->items[BRCMF_USB_FW_CODE].binary;
+-	kfree(fwreq);
+-
+-	ret = check_file(fw->data);
+-	if (ret < 0) {
+-		brcmf_err("invalid firmware\n");
+-		release_firmware(fw);
+-		goto error;
+-	}
+-
+-	devinfo->image = fw->data;
+-	devinfo->image_len = fw->size;
++	if (split_image) {
++		devinfo->image = split_image;
++		devinfo->image_len = split_len;
++	} else {
++		fw = fwreq->items[BRCMF_USB_FW_CODE].binary;
++		kfree(fwreq);
++
++		ret = check_file(fw->data);
++		if (ret < 0) {
++			brcmf_err("invalid firmware\n");
++			release_firmware(fw);
++			goto error;
++		}
++
++		devinfo->image = fw->data;
++		devinfo->image_len = fw->size;
++	}
+ 
+ 	ret = brcmf_usb_fw_download(devinfo);
+ 	release_firmware(fw);
++	vfree(split_image);
++	devinfo->image = NULL;
++	devinfo->image_len = 0;
+ 	if (ret)
+ 		goto error;
+ 

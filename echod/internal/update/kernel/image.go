@@ -246,6 +246,9 @@ func skylightBoot(im *image) bool {
 // checkShipped is checkShipped for the board: athena's (the function), or the Skylight's: a valid
 // image, its id right, TECHO5's Skylight kernel, and nothing after its end.
 func (b Board) checkShipped(data []byte) (*image, error) {
+	if b == Cronos {
+		return checkShippedCronos(data)
+	}
 	if b != Skylight {
 		return checkShipped(data)
 	}
@@ -268,4 +271,72 @@ func (b Board) checkShipped(data []byte) (*image, error) {
 func sha(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
+}
+
+// A cronos boot image is header version 0 (page 2048) with the kernel, device tree and ramdisk as the
+// mt8163 build (tools/linux/mt8163/kernel) packs them. TECHO5's 6.18 one is told by its command line:
+// the MediaTek bootopt of the unit and clk_ignore_unused, with none of Amazon's androidboot.* words
+// that the 4.9 image carries.
+func cronosBoot(im *image) bool {
+	if im.version != 0 || im.page != 2048 {
+		return false
+	}
+	var opt, clk bool
+	for _, w := range im.cmdline() {
+		switch {
+		case w == "bootopt=64S3,32N2,64N2":
+			opt = true
+		case w == "clk_ignore_unused":
+			clk = true
+		case strings.HasPrefix(w, "androidboot."), w == "techo5=linux":
+			return false
+		}
+	}
+	return opt && clk
+}
+
+// pinnedCronos49 are the 4.9 TECHO5 cronos boot images the kernel package may put back and write
+// over, by the sha256 of the image at its own length (the header-declared extent), not of the whole
+// 16 MiB partition. Their mkbootimg id does not verify, so the id check cannot vouch for them.
+// One line per unit's image: add a unit's here with where it was read.
+var pinnedCronos49 = map[string]string{
+	// The desk unit's boot partition on 4.9 (the TECHO5 4.9 boot image on the cronos units), 13,576,192
+	// bytes of the 16 MiB partition whose own sha256 is 730937455bba...; host backup
+	// session-tools/out/cronos-618-trial/boot-p9-host.img.
+	"795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531": "cronos 4.9 boot image (desk unit)",
+}
+
+// cronosMayOverwrite says whether a cronos boot partition holds something a kernel may be written
+// over: TECHO5's 6.18 image (id right), or a pinned 4.9 image at its own length.
+func cronosMayOverwrite(part []byte) error {
+	im, err := parseImage(part)
+	if err != nil {
+		return err
+	}
+	if _, ok := pinnedCronos49[sha(part[:im.extent])]; ok {
+		return nil
+	}
+	if cronosBoot(im) && im.idOK() {
+		return nil
+	}
+	return errors.New("it holds neither TECHO5's 6.18 kernel nor a pinned 4.9 boot image")
+}
+
+// checkShippedCronos: the 6.18 kernel a cronos slot carries: a valid image, its id right, TECHO5's
+// 6.18 command line, nothing after its end.
+func checkShippedCronos(data []byte) (*image, error) {
+	im, err := parseImage(data)
+	if err != nil {
+		return nil, err
+	}
+	if !im.idOK() {
+		return nil, errors.New("its header id does not match its contents")
+	}
+	if !cronosBoot(im) {
+		return nil, errors.New("it is not TECHO5's 6.18 cronos kernel")
+	}
+	if im.extent != len(data) {
+		return nil, fmt.Errorf("%d bytes after the image's end", len(data)-im.extent)
+	}
+	return im, nil
 }

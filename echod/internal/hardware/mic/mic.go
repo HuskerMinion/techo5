@@ -715,5 +715,5 @@ func captureDevice() (int, int, alsa.Config, error) {
 			return card, device, cfg, nil
 		}
 	}
-	return Card, CaptureDevice, cfg, nil
+	return Card, fallbackDevice(layout.CronosMainline()), cfg, nil
 }

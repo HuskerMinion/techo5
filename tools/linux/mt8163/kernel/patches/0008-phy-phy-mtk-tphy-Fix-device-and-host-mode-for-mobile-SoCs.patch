@@ -1,0 +1,50 @@
+From: Arseniy Velikanov <me@adomerle.pw>
+Date: Mon, 5 May 2025 01:06:46 +0100
+Subject: [PATCH 08/15] phy: phy-mtk-tphy: Fix device and host mode for mobile SoCs
+
+Force AVALID, VBUSVALID, and SESSEND on U2PHYDTM1 during T-PHY v1 power-on
+so USB gadget (device mode) and fixed host mode enumerate reliably on
+MediaTek mobile SoCs (including MT8163 MUSB), while clearing the force
+bits when PHY_MODE_USB_OTG is selected.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (4b78c21d7cfc)
+Credit: Arseniy Velikanov <me@adomerle.pw>, carried by Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A1)
+Signed-off-by: Arseniy Velikanov <me@adomerle.pw>
+---
+
+diff --git a/drivers/phy/mediatek/phy-mtk-tphy.c b/drivers/phy/mediatek/phy-mtk-tphy.c
+--- a/drivers/phy/mediatek/phy-mtk-tphy.c
++++ b/drivers/phy/mediatek/phy-mtk-tphy.c
+@@ -111,6 +111,9 @@
+ 
+ #define U3P_U2PHYDTM1		0x06C
+ #define P2C_RG_UART_EN			BIT(16)
++#define P2C_FORCE_VBUSVALID		BIT(13)
++#define P2C_FORCE_SESSEND		BIT(12)
++#define P2C_FORCE_AVALID		BIT(10)
+ #define P2C_FORCE_IDDIG		BIT(9)
+ #define P2C_RG_VBUSVALID		BIT(5)
+ #define P2C_RG_SESSEND			BIT(4)
+@@ -883,6 +886,11 @@
+ 
+ 		mtk_phy_set_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
+ 	}
++
++	if (tphy->pdata->version == MTK_PHY_V1)
++		mtk_phy_set_bits(com + U3P_U2PHYDTM1,
++				 P2C_FORCE_AVALID | P2C_FORCE_VBUSVALID | P2C_FORCE_SESSEND);
++
+ 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
+ }
+ 
+@@ -940,6 +948,9 @@
+ 		break;
+ 	case PHY_MODE_USB_OTG:
+ 		tmp &= ~(P2C_FORCE_IDDIG | P2C_RG_IDDIG);
++		if (tphy->pdata->version == MTK_PHY_V1)
++			tmp &= ~(P2C_FORCE_AVALID | P2C_FORCE_VBUSVALID |
++				 P2C_FORCE_SESSEND);
+ 		break;
+ 	default:
+ 		return;

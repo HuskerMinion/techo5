@@ -1,0 +1,289 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Fri, 29 Aug 2025 22:14:46 +0100
+Subject: [PATCH 02/15] clk: mediatek: Add MUX_UPD and MUX_GATE_UPD
+
+A few MediaTek SoCs (including MT8163) do not have separate set/clr
+registers on topckgen muxes. Add update-bit mux ops and helper macros
+for direct read-modify-write muxes, holding mux->lock across disable as
+well as enable and set_parent on shared CLK_CFG registers.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (33632daf695c)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A1)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+
+diff --git a/drivers/clk/mediatek/clk-mux.c b/drivers/clk/mediatek/clk-mux.c
+--- a/drivers/clk/mediatek/clk-mux.c
++++ b/drivers/clk/mediatek/clk-mux.c
+@@ -35,45 +35,18 @@
+ 	return container_of(hw, struct mtk_clk_mux, hw);
+ }
+ 
+-static int mtk_clk_mux_fenc_enable_setclr(struct clk_hw *hw)
+-{
+-	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
+-	unsigned long flags;
+-	u32 val;
+-	int ret;
++static int mtk_clk_mux_enable_upd(struct clk_hw *hw)
++{
++	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
++	unsigned long flags = 0;
+ 
+ 	if (mux->lock)
+ 		spin_lock_irqsave(mux->lock, flags);
+ 	else
+ 		__acquire(mux->lock);
+ 
+-	regmap_write(mux->regmap, mux->data->clr_ofs,
+-		     BIT(mux->data->gate_shift));
+-
+-	ret = regmap_read_poll_timeout_atomic(mux->regmap, mux->data->fenc_sta_mon_ofs,
+-					      val, val & BIT(mux->data->fenc_shift), 1,
+-					      MTK_WAIT_FENC_DONE_US);
+-
+-	if (mux->lock)
+-		spin_unlock_irqrestore(mux->lock, flags);
+-	else
+-		__release(mux->lock);
+-
+-	return ret;
+-}
+-
+-static int mtk_clk_mux_enable_setclr(struct clk_hw *hw)
+-{
+-	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
+-	unsigned long flags = 0;
+-
+-	if (mux->lock)
+-		spin_lock_irqsave(mux->lock, flags);
+-	else
+-		__acquire(mux->lock);
+-
+-	regmap_write(mux->regmap, mux->data->clr_ofs,
+-		     BIT(mux->data->gate_shift));
++	regmap_clear_bits(mux->regmap, mux->data->mux_ofs,
++			  BIT(mux->data->gate_shift));
+ 
+ 	/*
+ 	 * If the parent has been changed when the clock was disabled, it will
+@@ -94,6 +67,84 @@
+ 	return 0;
+ }
+ 
++static void mtk_clk_mux_disable_upd(struct clk_hw *hw)
++{
++	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
++	unsigned long flags = 0;
++
++	if (mux->lock)
++		spin_lock_irqsave(mux->lock, flags);
++	else
++		__acquire(mux->lock);
++
++	regmap_set_bits(mux->regmap, mux->data->mux_ofs,
++			BIT(mux->data->gate_shift));
++
++	if (mux->lock)
++		spin_unlock_irqrestore(mux->lock, flags);
++	else
++		__release(mux->lock);
++}
++
++static int mtk_clk_mux_fenc_enable_setclr(struct clk_hw *hw)
++{
++	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
++	unsigned long flags;
++	u32 val;
++	int ret;
++
++	if (mux->lock)
++		spin_lock_irqsave(mux->lock, flags);
++	else
++		__acquire(mux->lock);
++
++	regmap_write(mux->regmap, mux->data->clr_ofs,
++		     BIT(mux->data->gate_shift));
++
++	ret = regmap_read_poll_timeout_atomic(mux->regmap, mux->data->fenc_sta_mon_ofs,
++					      val, val & BIT(mux->data->fenc_shift), 1,
++					      MTK_WAIT_FENC_DONE_US);
++
++	if (mux->lock)
++		spin_unlock_irqrestore(mux->lock, flags);
++	else
++		__release(mux->lock);
++
++	return ret;
++}
++
++static int mtk_clk_mux_enable_setclr(struct clk_hw *hw)
++{
++	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
++	unsigned long flags = 0;
++
++	if (mux->lock)
++		spin_lock_irqsave(mux->lock, flags);
++	else
++		__acquire(mux->lock);
++
++	regmap_write(mux->regmap, mux->data->clr_ofs,
++		     BIT(mux->data->gate_shift));
++
++	/*
++	 * If the parent has been changed when the clock was disabled, it will
++	 * not be effective yet. Set the update bit to ensure the mux gets
++	 * updated.
++	 */
++	if (mux->reparent && mux->data->upd_shift >= 0) {
++		regmap_write(mux->regmap, mux->data->upd_ofs,
++			     BIT(mux->data->upd_shift));
++		mux->reparent = false;
++	}
++
++	if (mux->lock)
++		spin_unlock_irqrestore(mux->lock, flags);
++	else
++		__release(mux->lock);
++
++	return 0;
++}
++
+ static void mtk_clk_mux_disable_setclr(struct clk_hw *hw)
+ {
+ 	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
+@@ -208,6 +259,51 @@
+ 		if (mux->data->upd_shift >= 0) {
+ 			regmap_write(mux->regmap, mux->data->upd_ofs,
+ 					BIT(mux->data->upd_shift));
++			mux->reparent = true;
++		}
++	}
++
++	if (mux->lock)
++		spin_unlock_irqrestore(mux->lock, flags);
++	else
++		__release(mux->lock);
++
++	return 0;
++}
++
++static int mtk_clk_mux_set_parent_upd_lock(struct clk_hw *hw, u8 index)
++{
++	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
++	u32 mask = GENMASK(mux->data->mux_width - 1, 0);
++	u32 val, orig;
++	unsigned long flags = 0;
++
++	if (mux->lock)
++		spin_lock_irqsave(mux->lock, flags);
++	else
++		__acquire(mux->lock);
++
++	if (mux->data->parent_index)
++		index = mux->data->parent_index[index];
++
++	if (index > mask) {
++		if (mux->lock)
++			spin_unlock_irqrestore(mux->lock, flags);
++		else
++			__release(mux->lock);
++		return -EINVAL;
++	}
++
++	regmap_read(mux->regmap, mux->data->mux_ofs, &orig);
++	val = (orig & ~(mask << mux->data->mux_shift))
++			| (index << mux->data->mux_shift);
++
++	if (val != orig) {
++		regmap_write(mux->regmap, mux->data->mux_ofs, val);
++
++		if (mux->data->upd_shift >= 0) {
++			regmap_write(mux->regmap, mux->data->upd_ofs,
++				     BIT(mux->data->upd_shift));
+ 			mux->reparent = true;
+ 		}
+ 	}
+@@ -270,6 +366,23 @@
+ 	.determine_rate = mtk_clk_mux_determine_rate,
+ };
+ EXPORT_SYMBOL_GPL(mtk_mux_gate_hwv_fenc_clr_set_upd_ops);
++
++const struct clk_ops mtk_mux_upd_ops = {
++	.get_parent = mtk_clk_mux_get_parent,
++	.set_parent = mtk_clk_mux_set_parent_upd_lock,
++	.determine_rate = mtk_clk_mux_determine_rate,
++};
++EXPORT_SYMBOL_GPL(mtk_mux_upd_ops);
++
++const struct clk_ops mtk_mux_gate_upd_ops = {
++	.enable = mtk_clk_mux_enable_upd,
++	.disable = mtk_clk_mux_disable_upd,
++	.is_enabled = mtk_clk_mux_is_enabled,
++	.get_parent = mtk_clk_mux_get_parent,
++	.set_parent = mtk_clk_mux_set_parent_upd_lock,
++	.determine_rate = mtk_clk_mux_determine_rate,
++};
++EXPORT_SYMBOL_GPL(mtk_mux_gate_upd_ops);
+ 
+ static struct clk_hw *mtk_clk_register_mux(struct device *dev,
+ 					   const struct mtk_mux *mux,
+diff --git a/drivers/clk/mediatek/clk-mux.h b/drivers/clk/mediatek/clk-mux.h
+--- a/drivers/clk/mediatek/clk-mux.h
++++ b/drivers/clk/mediatek/clk-mux.h
+@@ -81,6 +81,23 @@
+ 			_mux_set_ofs, _mux_clr_ofs, _shift, _width,	\
+ 			_gate, _upd_ofs, _upd, _flags, _ops)		\
+ 
++#define GATE_UPD_FLAGS(_id, _name, _parents, _mux_ofs, _shift, _width,	\
++			_gate, _upd_ofs, _upd, _flags, _ops)		\
++		__GATE_CLR_SET_UPD_FLAGS(_id, _name, _parents,		\
++			NULL, ARRAY_SIZE(_parents), _mux_ofs,		\
++			0, 0, _shift, _width, _gate, _upd_ofs,		\
++			_upd, _flags, _ops)
++
++#define GATE_UPD_FLAGS_INDEXED(_id, _name, _parents, _paridx,		\
++			_mux_ofs, _shift, _width, _gate, _upd_ofs,	\
++			_upd, _flags, _ops)				\
++		__GATE_CLR_SET_UPD_FLAGS(_id, _name, _parents,		\
++			_paridx, ARRAY_SIZE(_paridx), _mux_ofs,		\
++			0, 0, _shift, _width, _gate, _upd_ofs,		\
++			_upd, _flags, _ops)
++
++extern const struct clk_ops mtk_mux_upd_ops;
++extern const struct clk_ops mtk_mux_gate_upd_ops;
+ extern const struct clk_ops mtk_mux_clr_set_upd_ops;
+ extern const struct clk_ops mtk_mux_gate_clr_set_upd_ops;
+ extern const struct clk_ops mtk_mux_gate_fenc_clr_set_upd_ops;
+@@ -205,6 +222,30 @@
+ 			_mux_clr_ofs, _shift, _width, _gate, _upd_ofs, _upd,	\
+ 			_fenc_sta_mon_ofs, _fenc, 0)
+ 
++#define MUX_GATE_UPD_FLAGS(_id, _name, _parents, _mux_ofs, _shift,	\
++			_width, _gate, _upd_ofs, _upd, _flags)		\
++		GATE_UPD_FLAGS(_id, _name, _parents, _mux_ofs, _shift,	\
++			_width, _gate, _upd_ofs, _upd,			\
++			_flags, mtk_mux_gate_upd_ops)
++
++#define MUX_GATE_UPD(_id, _name, _parents, _mux_ofs, _shift, _width,	\
++			_gate, _upd_ofs, _upd)				\
++		MUX_GATE_UPD_FLAGS(_id, _name, _parents, _mux_ofs,	\
++			_shift, _width, _gate, _upd_ofs, _upd,		\
++			CLK_SET_RATE_PARENT)
++
++#define MUX_UPD_FLAGS(_id, _name, _parents, _mux_ofs, _shift, _width,	\
++			_upd_ofs, _upd, _flags)				\
++		GATE_UPD_FLAGS(_id, _name, _parents, _mux_ofs, _shift,	\
++			_width, -1, _upd_ofs, _upd,			\
++			_flags, mtk_mux_upd_ops)
++
++#define MUX_UPD(_id, _name, _parents, _mux_ofs, _shift, _width,		\
++			_upd_ofs, _upd)					\
++		MUX_UPD_FLAGS(_id, _name, _parents, _mux_ofs, _shift,	\
++			_width, _upd_ofs, _upd,				\
++			CLK_SET_RATE_PARENT)
++
+ int mtk_clk_register_muxes(struct device *dev,
+ 			   const struct mtk_mux *muxes,
+ 			   int num, struct device_node *node,

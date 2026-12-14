@@ -65,3 +65,30 @@ func TestCardByID(t *testing.T) {
 		}
 	}
 }
+
+// The 6.18 cronos card is capture-only: its one PCM is device 0, found by card id wherever the card
+// number lands, and a playback lookup says "found, no stream" rather than inventing a device.
+func TestFindPCMMainlineCronosCaptureOnly(t *testing.T) {
+	root := t.TempDir()
+	for name, id := range map[string]string{"card0": "dummy", "card1": "mt8163cronos"} {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "id"), []byte(id+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pcm := filepath.Join(root, "pcm")
+	if err := os.WriteFile(pcm, []byte("01-00: Microphones tlv320aic3101-codec-0 : : capture 1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, d, found, err := findPCM(root, pcm, "mt8163cronos", "Microphones", true)
+	if err != nil || !found || c != 1 || d != 0 {
+		t.Errorf("capture = card %d device %d found %v err %v, want card 1 device 0", c, d, found, err)
+	}
+	_, _, found, err = findPCM(root, pcm, "mt8163cronos", "MultiMedia1_Playback", false)
+	if !found || err == nil {
+		t.Errorf("playback found=%v err=%v, want found with an error (no stream)", found, err)
+	}
+}

@@ -1,0 +1,63 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 69/69] ASoC: mediatek: mt8163-amzn-spi: hold chip select low across the FPGA reset
+
+The Lattice FPGA behind the cronos microphones enters SPI slave
+configuration only when its SPI_SS is low as CRESET_B rises; with SS high
+it tries to boot from a flash that is not there and never drives MISO.
+Amazon's 4.9 spi-mt65xx, built for this driver, left CS asserted between
+messages, so the 32-byte setup message before the reset pulse kept SS low.
+Mainline releases CS and resets the controller after every message, and
+the 6.18 trials read all zeros back (trial 13: 3084 of 3084 bytes zero,
+with MCLK off and on). Send the setup message with cs_change on its last
+transfer, as drivers/fpga/ice40-spi.c does, so CS stays low through the
+reset pulse; the bitstream message releases it when it ends.
+
+Origin: TECHO5 cronos 6.18 audio trial 13 follow-up (2026-12-12)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
++++ b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+@@ -148,6 +148,32 @@
+ 	return spi_sync(priv->spi, &msg);
+ }
+ 
++/*
++ * Send a message and leave chip select asserted after it (cs_change on the
++ * last transfer). The Lattice FPGA picks SPI slave configuration only when
++ * its SPI_SS is low as CRESET_B rises, so CS must stay low across the reset
++ * pulse; Amazon's 4.9 spi-mt65xx kept CS low between messages for this
++ * driver, mainline releases it (and resets the controller) after each one.
++ * The next message on the bus releases it as usual.
++ */
++static int amzn_spi_txrx_hold_cs(struct amzn_spi_priv *priv, const void *tx,
++				 size_t len)
++{
++	struct spi_transfer xfer = {
++		.tx_buf = tx,
++		.len = len,
++		.bits_per_word = 8,
++		.speed_hz = priv->spi_speed_hz,
++		.cs_change = 1,
++	};
++	struct spi_message msg;
++
++	spi_message_init(&msg);
++	spi_message_add_tail(&xfer, &msg);
++
++	return spi_sync(priv->spi, &msg);
++}
++
+ static bool amzn_spi_valid_fpga_rev(u8 revision)
+ {
+ 	return revision >= DOUGH_FPGA_REV_MIN &&
+@@ -336,7 +362,8 @@
+ 
+ 		memset(setup, 0, sizeof(setup));
+ 		setup[0] = dough_fw_off;
+-		ret = amzn_spi_txrx(priv, setup, NULL, sizeof(setup));
++		/* CS stays low through the reset pulse until the bitstream is sent. */
++		ret = amzn_spi_txrx_hold_cs(priv, setup, sizeof(setup));
+ 		if (ret)
+ 			goto out_restore_pins;
+ 

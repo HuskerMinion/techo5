@@ -1,0 +1,580 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 4/5] wifi: mt7668: harden ioctl, SSID/SAE bounds, FORTIFY/UBSAN arrays, and VFS writes
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+Harden the out-of-tree MT7668 SDIO Wi-Fi driver for mainline Linux 6.18
+release kernels (docs/mainline-plan.md Rules 11 and 12):
+
+1. Require CAP_NET_ADMIN (-EPERM) at entry to wlanDoIOCTL(), p2pDoIOCTL(),
+   priv_support_driver_cmd(), and android_private_support_driver_cmd().
+   Linux 5.15+ routes SIOCDEVPRIVATE directly to ndo_siocdevprivate without
+   a core capability check, which otherwise exposed vendor register/chip
+   commands to unprivileged local processes.
+2. Bound copy_from_user() and copy_to_user() in priv_support_driver_cmd()
+   by wrqin->u.data.length (clamped to 1..PRIV_CMD_SIZE) instead of reading
+   and overwriting a fixed 2000-byte PRIV_CMD_SIZE buffer in user memory,
+   and reserve an extra trailing NUL byte (PRIV_CMD_SIZE + 1 / total_len + 1)
+   so callers passing strlen(cmd) without a trailing NUL do not lose their
+   last character.
+3. Clamp COPY_SSID's destination length to ELEM_MAX_LEN_SSID (32) so an
+   overlong SSID IE from a nearby rogue AP cannot leave ucSSIDLen > 32 and
+   overread adjacent kernel heap bytes; validate req->bss->ies length and
+   SSID IE bounds under rcu_read_lock() in mtk_cfg80211_auth().
+4. Widen CONNECTION_SETTINGS_T::ucAuthDataLen from BOOLEAN (8-bit) to
+   UINT_16 so valid WPA3-SAE payloads > 255 bytes (anti-clogging tokens,
+   P-384/P-521 groups, H2E) are not truncated modulo 256.
+5. Pass -fstrict-flex-arrays=1 so legacy C89 trailing [0]/[1] IE and event
+   arrays do not trigger false-positive UBSAN_BOUNDS / UBSAN_TRAP panics
+   on hardened 6.18 kernels while keeping bounds checks active on all
+   fixed-size arrays.
+6. Disable in-kernel VFS file creation and kernel_write() calls in
+   kalWriteToFile(), kalCheckPath(), kalTrunkPath(), kalOpenCorDumpFile(),
+   and nvram_write() so mt76x8_wlan.ko imports no kernel_write symbol and
+   never writes to eMMC or /tmp.
+7. Tighten inactive proc_create() modes in gl_proc.c from 0664/0660 to
+   0600.
+8. Fix CONFIG_FORTIFY_SOURCE=y field-overflow checks by using
+   DECLARE_FLEX_ARRAY(UINT_8, aucBuffer) on INIT_WIFI_CMD_T and
+   INIT_WIFI_EVENT_T (embedded at the end of INIT_HIF_TX/RX_HEADER_T) and
+   by assigning the 5 per-bandwidth INT_8 power-limit fields in
+   rlm_domain.c explicitly rather than writing 5 bytes across
+   &prCmdPwrLimit->cPwrLimitCCK.
+
+---
+--- a/Makefile
++++ b/Makefile
+@@ -147,6 +147,7 @@
+ ccflags-y += -DCFG_SUPPORT_AGPS_ASSIST=$(CFG_SUPPORT_AGPS_ASSIST)
+ ccflags-y += -DCFG_SUPPORT_TSF_USING_BOOTTIME=$(CFG_SUPPORT_TSF_USING_BOOTTIME)
+ ccflags-y += -Werror
++ccflags-y += $(call cc-option,-fstrict-flex-arrays=1)
+ ccflags-y:=$(filter-out -U$(WLAN_CHIP_ID),$(ccflags-y))
+ ccflags-y += -DLINUX -D$(WLAN_CHIP_ID)
+ 
+--- a/include/nic/adapter.h
++++ b/include/nic/adapter.h
+@@ -234,7 +234,7 @@
+ 
+ 	BOOLEAN fgIsSendAssoc;
+ 
+-	BOOLEAN ucAuthDataLen;
++	UINT_16 ucAuthDataLen;
+ 	/* Temp assign a fixed large number
+ 	 * Additional elements for Authentication frame,
+ 	 * starts with the Authentication transaction sequence number field
+--- a/include/nic/mac.h
++++ b/include/nic/mac.h
+@@ -2866,11 +2866,10 @@
+ /* The macro to copy the SSID, the length of pucDestSsid should have at least 32 bytes */
+ #define COPY_SSID(pucDestSsid, ucDestSsidLen, pucSrcSsid, ucSrcSsidLen) \
+ 	do { \
+-		ucDestSsidLen = ucSrcSsidLen; \
+-		if (ucSrcSsidLen) { \
++		ucDestSsidLen = ((ucSrcSsidLen > ELEM_MAX_LEN_SSID) ? ELEM_MAX_LEN_SSID : ucSrcSsidLen); \
++		if (ucDestSsidLen) { \
+ 			ASSERT(ucSrcSsidLen <= ELEM_MAX_LEN_SSID); \
+-			kalMemCopy(pucDestSsid, pucSrcSsid,	\
+-			((ucSrcSsidLen > ELEM_MAX_LEN_SSID) ? ELEM_MAX_LEN_SSID : ucSrcSsidLen)); \
++			kalMemCopy(pucDestSsid, pucSrcSsid, ucDestSsidLen); \
+ 		} \
+ 	} while (FALSE)
+ 
+--- a/include/nic_init_cmd_event.h
++++ b/include/nic_init_cmd_event.h
+@@ -179,7 +179,7 @@
+ 
+ 	UINT_32 au4D3toD7Rev[5];	/* padding fields */
+ #endif
+-	UINT_8 aucBuffer[0];
++	DECLARE_FLEX_ARRAY(UINT_8, aucBuffer);
+ } INIT_WIFI_CMD_T, *P_INIT_WIFI_CMD_T;
+ 
+ typedef struct _INIT_HIF_TX_HEADER_T {
+@@ -262,7 +262,7 @@
+ 	UINT_8 ucSeqNum;
+ 	UINT_8 aucReserved[2];
+ 
+-	UINT_8 aucBuffer[0];
++	DECLARE_FLEX_ARRAY(UINT_8, aucBuffer);
+ } INIT_WIFI_EVENT_T, *P_INIT_WIFI_EVENT_T;
+ 
+ typedef struct _INIT_HIF_RX_HEADER_T {
+--- a/mgmt/rlm_domain.c
++++ b/mgmt/rlm_domain.c
+@@ -2252,6 +2252,25 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
++static inline VOID rlmDomainSetCmdPwrLimits(P_CMD_CHANNEL_POWER_LIMIT prDst, INT_8 cLimit)
++{
++	prDst->cPwrLimitCCK = cLimit;
++	prDst->cPwrLimit20 = cLimit;
++	prDst->cPwrLimit40 = cLimit;
++	prDst->cPwrLimit80 = cLimit;
++	prDst->cPwrLimit160 = cLimit;
++}
++
++static inline VOID rlmDomainCopyCmdPwrLimits(P_CMD_CHANNEL_POWER_LIMIT prDst,
++					     const INT_8 aucLimit[PWR_LIMIT_NUM])
++{
++	prDst->cPwrLimitCCK = aucLimit[0];
++	prDst->cPwrLimit20 = aucLimit[1];
++	prDst->cPwrLimit40 = aucLimit[2];
++	prDst->cPwrLimit80 = aucLimit[3];
++	prDst->cPwrLimit160 = aucLimit[4];
++}
++
+ static VOID rlmDomainBuildCmdByDefaultTable(P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_T prCmd, UINT_16 u2DefaultTableIndex)
+ {
+ 	UINT_8 i, k;
+@@ -2269,8 +2288,8 @@
+ 			     k += g_rRlmSubBand[i].ucInterval) {
+ 				if ((prPwrLimitSubBand->ucPwrUnit & BIT(i)) == 0) {
+ 					prCmdPwrLimit->ucCentralCh = k;
+-					kalMemSet(&prCmdPwrLimit->cPwrLimitCCK,
+-						  prPwrLimitSubBand->aucPwrLimitSubBand[i], PWR_LIMIT_NUM);
++					rlmDomainSetCmdPwrLimits(prCmdPwrLimit,
++								 prPwrLimitSubBand->aucPwrLimitSubBand[i]);
+ 					prCmdPwrLimit++;
+ 					prCmd->ucNum++;
+ 
+@@ -2415,9 +2434,8 @@
+ 						 *  ch 1 = 22 dBm
+ 						 *  Cmd final setting -->  ch1 = 22dBm, ch12~14 = 20dBm
+ 						 */
+-						kalMemCopy(&prCmdPwrLimit->cPwrLimitCCK,
+-							   &g_rRlmPowerLimitConfiguration[i].aucPwrLimit,
+-							   PWR_LIMIT_NUM);
++						rlmDomainCopyCmdPwrLimits(prCmdPwrLimit,
++									  g_rRlmPowerLimitConfiguration[i].aucPwrLimit);
+ 
+ 						DBGLOG(RLM, INFO,
+ 						       "Domain: CC=%c%c,ConfigCh=%d,Limit=%d,%d,%d,%d,%d,Fg=%d\n",
+@@ -2440,8 +2458,8 @@
+ 					 *  ch 36 = 22 dBm
+ 					 *  Cmd final setting -->  ch1~14 = 20dBm, ch36= 22dBm
+ 					 */
+-					kalMemCopy(&prCmdPwrLimit->cPwrLimitCCK,
+-						   &g_rRlmPowerLimitConfiguration[i].aucPwrLimit, PWR_LIMIT_NUM);
++					rlmDomainCopyCmdPwrLimits(prCmdPwrLimit,
++								  g_rRlmPowerLimitConfiguration[i].aucPwrLimit);
+ 					prCmd->ucNum++;
+ 
+ 					DBGLOG(RLM, INFO,
+@@ -2461,8 +2479,8 @@
+ 				 *  Cmd final setting -->   ch36= 22dBm
+ 				 */
+ 				prCmdPwrLimit->ucCentralCh = g_rRlmPowerLimitConfiguration[i].ucCentralCh;
+-				kalMemCopy(&prCmdPwrLimit->cPwrLimitCCK, &g_rRlmPowerLimitConfiguration[i].aucPwrLimit,
+-					   PWR_LIMIT_NUM);
++				rlmDomainCopyCmdPwrLimits(prCmdPwrLimit,
++							  g_rRlmPowerLimitConfiguration[i].aucPwrLimit);
+ 				prCmd->ucNum++;
+ 
+ 				DBGLOG(RLM, INFO, "Domain: Default table power limit value are 63.\n");
+--- a/mgmt/rsn.c
++++ b/mgmt/rsn.c
+@@ -1302,7 +1302,7 @@
+ 			WLAN_SET_FIELD_32(&WPA_IE(pucBuffer)->u4GroupKeyCipherSuite,
+ 					  prAdapter->prAisBssInfo->u4RsnSelectedGroupCipher);
+ 
+-		cp = (PUCHAR) &WPA_IE(pucBuffer)->aucPairwiseKeyCipherSuite1[0];
++		cp = (PUCHAR) pucBuffer + OFFSET_OF(WPA_INFO_ELEM_T, aucPairwiseKeyCipherSuite1);
+ 
+ 		WLAN_SET_FIELD_16(&WPA_IE(pucBuffer)->u2PairwiseKeyCipherSuiteCount, 1);
+ #if CFG_ENABLE_WIFI_DIRECT
+@@ -1416,7 +1416,7 @@
+ 		WLAN_SET_FIELD_32(&RSN_IE(pucBuffer)->u4GroupKeyCipherSuite,
+ 			GET_BSS_INFO_BY_INDEX(prAdapter, ucBssIndex)->
+ 			u4RsnSelectedGroupCipher);	/* Group key suite */
+-		cp = (PUCHAR) &RSN_IE(pucBuffer)->aucPairwiseKeyCipherSuite1[0];
++		cp = (PUCHAR) pucBuffer + OFFSET_OF(RSN_INFO_ELEM_T, aucPairwiseKeyCipherSuite1);
+ 		WLAN_SET_FIELD_16(&RSN_IE(pucBuffer)->u2PairwiseKeyCipherSuiteCount, 1);
+ 		WLAN_SET_FIELD_32(cp, GET_BSS_INFO_BY_INDEX(prAdapter, ucBssIndex)->u4RsnSelectedPairwiseCipher);
+ 		cp += 4;
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -1031,6 +1031,9 @@
+ 	/*Is auth parameter needed to be updated to AIS.*/
+ 	UINT_8 fgNewAuthParam = FALSE;
+ 	P_STA_RECORD_T prStaRec = NULL;
++#if CFG_SUPPORT_802_11V_BSS_TRANSITION_MGT
++	UINT_8 aucAuthSsid[ELEM_MAX_LEN_SSID];
++#endif
+ 
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
+@@ -1162,19 +1165,21 @@
+ 	}
+ 
+ #if CFG_SUPPORT_802_11V_BSS_TRANSITION_MGT
+-#ifdef CFG_SUPPORT_PRIVACY_INFO
+-	DBGLOG(REQ, WARN, "req IE len %d, ssid %16llx, ssid_len %d\n",
+-				req->bss->ies->len, ssid_hash_64(SSID_IE(req->bss->ies->data)->aucSSID),
+-				SSID_IE(req->bss->ies->data)->ucLength);
+-#else
+-	DBGLOG(REQ, STATE, "req IE len %d, ssid %.*s, ssid_len %d\n",
+-				req->bss->ies->len, SSID_IE(req->bss->ies->data)->ucLength,
+-				SSID_IE(req->bss->ies->data)->aucSSID, SSID_IE(req->bss->ies->data)->ucLength);
+-#endif
+-	if (req->bss->ies->len != 0 &&
+-			IE_ID(req->bss->ies->data) == ELEM_ID_SSID) {
+-		rNewSsid.pucSsid = SSID_IE(req->bss->ies->data)->aucSSID;
+-		rNewSsid.u4SsidLen = SSID_IE(req->bss->ies->data)->ucLength;
++	{
++		const struct cfg80211_bss_ies *ies;
++
++		rcu_read_lock();
++		ies = rcu_dereference(req->bss->ies);
++		if (ies && ies->len >= 2 && IE_ID(ies->data) == ELEM_ID_SSID) {
++			UINT_8 ucSsidLen = SSID_IE(ies->data)->ucLength;
++
++			if ((size_t)(2 + ucSsidLen) <= ies->len && ucSsidLen <= ELEM_MAX_LEN_SSID) {
++				kalMemCopy(aucAuthSsid, SSID_IE(ies->data)->aucSSID, ucSsidLen);
++				rNewSsid.pucSsid = aucAuthSsid;
++				rNewSsid.u4SsidLen = ucSsidLen;
++			}
++		}
++		rcu_read_unlock();
+ 	}
+ #endif
+ 	/* rNewSsid.pucSsid = (uint8_t *)sme->ssid;*/
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -810,6 +810,9 @@
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	int ret = 0;
+ 
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	/* Verify input parameters for the following functions */
+ 	ASSERT(prDev && prIfReq);
+ 	if (!prDev || !prIfReq) {
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -4294,29 +4294,10 @@
+ 	return kernel_read(file, data, size, &pos);
+ }
+ 
+-static UINT_32 kalFileWrite(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+-{
+-	loff_t pos = offset;
+-
+-	return kernel_write(file, data, size, &pos);
+-}
+-
+ UINT_32 kalWriteToFile(const PUINT_8 pucPath, BOOLEAN fgDoAppend, PUINT_8 pucData, UINT_32 u4Size)
+ {
+-	struct file *file = NULL;
+-	UINT_32 ret = 0; /* size been written */
+-	UINT_32 u4Flags = 0;
+-
+-	if (fgDoAppend)
+-		u4Flags = O_APPEND;
+-
+-	file = kalFileOpen(pucPath, O_WRONLY | O_CREAT | u4Flags, S_IRWXU);
+-	if (file) {
+-		ret = kalFileWrite(file, 0, pucData, u4Size);
+-		kalFileClose(file);
+-	}
+-
+-	return ret;
++	/* In-kernel VFS writes disabled on mainline to protect eMMC and /tmp. */
++	return 0;
+ }
+ 
+ INT_32 kalReadToFile(const PUINT_8 pucPath, PUINT_8 pucData, UINT_32 u4Size, PUINT_32 pu4ReadSize)
+@@ -4341,28 +4322,12 @@
+ 
+ UINT_32 kalCheckPath(const PUINT_8 pucPath)
+ {
+-	struct file *file = NULL;
+-	UINT_32 u4Flags = 0;
+-
+-	file = kalFileOpen(pucPath, O_WRONLY | O_CREAT | u4Flags, S_IRWXU);
+-	if (!file)
+-		return -1;
+-
+-	kalFileClose(file);
+-	return 1;
++	return (UINT_32)-1;
+ }
+ 
+ UINT_32 kalTrunkPath(const PUINT_8 pucPath)
+ {
+-	struct file *file = NULL;
+-	UINT_32 u4Flags = O_TRUNC;
+-
+-	file = kalFileOpen(pucPath, O_WRONLY | O_CREAT | u4Flags, S_IRWXU);
+-	if (!file)
+-		return -1;
+-
+-	kalFileClose(file);
+-	return 1;
++	return (UINT_32)-1;
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+@@ -5361,18 +5326,7 @@
+ #if CFG_ASSERT_DUMP
+ WLAN_STATUS kalOpenCorDumpFile(BOOLEAN fgIsN9)
+ {
+-	/* Move open-op to kalWriteCorDumpFile(). Empty files only */
+-	UINT_32 ret;
+-	PUINT_8 apucFileName;
+-
+-	if (fgIsN9)
+-		apucFileName = apucCorDumpN9FileName;
+-	else
+-		apucFileName = apucCorDumpCr4FileName;
+-
+-	ret = kalTrunkPath(apucFileName);
+-
+-	return (ret >= 0)?WLAN_STATUS_SUCCESS:WLAN_STATUS_FAILURE;
++	return WLAN_STATUS_SUCCESS;
+ }
+ 
+ WLAN_STATUS kalWriteCorDumpFile(PUINT_8 pucBuffer, UINT_16 u2Size, BOOLEAN fgIsN9)
+--- a/os/linux/gl_p2p.c
++++ b/os/linux/gl_p2p.c
+@@ -1950,7 +1950,12 @@
+ 	rIwReqInfo.cmd = (__u16) i4Cmd;
+ 	rIwReqInfo.flags = 0;
+ 
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	ASSERT(prDev && prIfReq);
++	if (!prDev || !prIfReq)
++		return -EINVAL;
+ 
+ 	DBGLOG(P2P, INFO, "p2pDoIOCTL In %x %x\n", i4Cmd, SIOCDEVPRIVATE);
+ 
+--- a/os/linux/gl_proc.c
++++ b/os/linux/gl_proc.c
+@@ -1337,14 +1337,14 @@
+ 		g_createdProcFsEntry[i] = 0;
+ 	}
+ 
+-	prEntry = proc_create(PROC_MCR_ACCESS, 0664, gprProcRoot, &mcr_ops);
++	prEntry = proc_create(PROC_MCR_ACCESS, 0600, gprProcRoot, &mcr_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry\n\r");
+ 		return -1;
+ 	}
+ 	g_createdProcFsEntry[PROC_MCR_ACCESS_ENTRY] = prEntry;
+ #if CFG_SUPPORT_DEBUG_FS
+-	prEntry = proc_create(PROC_COUNTRY, 0664, gprProcRoot, &country_ops);
++	prEntry = proc_create(PROC_COUNTRY, 0600, gprProcRoot, &country_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry\n\r");
+ 		return -1;
+@@ -1354,21 +1354,21 @@
+ #if WLAN_INCLUDE_PROC
+ #if	CFG_SUPPORT_EASY_DEBUG
+ 
+-	prEntry = proc_create(PROC_DRIVER_CMD, 0664, gprProcRoot, &drivercmd_ops);
++	prEntry = proc_create(PROC_DRIVER_CMD, 0600, gprProcRoot, &drivercmd_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry for driver command\n\r");
+ 		return -1;
+ 	}
+ 	g_createdProcFsEntry[PROC_DRIVER_CMD_ENTRY] = prEntry;
+ 
+-	prEntry = proc_create(PROC_CFG, 0664, gprProcRoot, &cfg_ops);
++	prEntry = proc_create(PROC_CFG, 0600, gprProcRoot, &cfg_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry for driver command\n\r");
+ 		return -1;
+ 	}
+ 	g_createdProcFsEntry[PROC_CFG_ENTRY] = prEntry;
+ 
+-	prEntry = proc_create(PROC_EFUSE_DUMP, 0664, gprProcRoot, &efusedump_ops);
++	prEntry = proc_create(PROC_EFUSE_DUMP, 0600, gprProcRoot, &efusedump_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry efuse\n\r");
+ 		return -1;
+@@ -1378,7 +1378,7 @@
+ #endif
+ 
+ #ifdef CFG_DUMP_TXPOWR_TABLE
+-	prEntry = proc_create(PROC_GET_TXPWR_TBL, 0664, gprProcRoot,
++	prEntry = proc_create(PROC_GET_TXPWR_TBL, 0600, gprProcRoot,
+ 			      &get_txpwr_tbl_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry efuse\n\r");
+@@ -1387,7 +1387,7 @@
+ 	g_createdProcFsEntry[PROC_GET_TXPWR_TBL_ENTRY] = prEntry;
+ #endif
+ #ifdef CFG_GET_TEMPURATURE
+-	prEntry = proc_create(PROC_GET_TEMPETATURE, 0664, gprProcRoot,
++	prEntry = proc_create(PROC_GET_TEMPETATURE, 0600, gprProcRoot,
+ 			      &get_temperature_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry efuse\n\r");
+@@ -1396,14 +1396,14 @@
+ 	g_createdProcFsEntry[PROC_GET_TEMPETATURE_ENTRY] = prEntry;
+ #endif
+ 
+-	prEntry = proc_create(PROC_DBG_LEVEL_NAME, 0664, gprProcRoot, &dbglevel_ops);
++	prEntry = proc_create(PROC_DBG_LEVEL_NAME, 0600, gprProcRoot, &dbglevel_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR, "Unable to create /proc entry dbgLevel\n\r");
+ 		return -1;
+ 	}
+ 	g_createdProcFsEntry[PROC_DBG_LEVEL_NAME_ENTRY] = prEntry;
+ #if CFG_CHIP_RESET_SUPPORT
+-	prEntry = proc_create(PROC_RESET_CMD, 0660, gprProcRoot, &reset_ops);
++	prEntry = proc_create(PROC_RESET_CMD, 0600, gprProcRoot, &reset_ops);
+ 	if (prEntry == NULL) {
+ 		DBGLOG(INIT, ERROR,
+ 			"Unable to create /proc entry for driver command\n\r");
+--- a/os/linux/gl_wext_priv.c
++++ b/os/linux/gl_wext_priv.c
+@@ -2578,7 +2578,7 @@
+ } cmd_tlv_t;
+ 
+ typedef struct priv_driver_cmd_s {
+-	char buf[PRIV_CMD_SIZE];
++	char buf[PRIV_CMD_SIZE + 1];
+ 	int used_len;
+ 	int total_len;
+ } priv_driver_cmd_t;
+@@ -15894,6 +15894,9 @@
+ 	int i4TotalLen = 0;
+ 	struct iwreq	*wrqin = (struct iwreq *) prReq;
+ 
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	if (!prReq->ifr_data) {
+ 		ret = -EINVAL;
+ 		goto exit;
+@@ -15910,34 +15913,32 @@
+ 		goto exit;
+ 	}
+ 
++	i4TotalLen = wrqin->u.data.length;
++	if (i4TotalLen <= 0) {
++		ret = -EINVAL;
++		goto exit;
++	}
++	if (i4TotalLen > PRIV_CMD_SIZE)
++		i4TotalLen = PRIV_CMD_SIZE;
++
+ 	priv_cmd = kzalloc(sizeof(priv_driver_cmd_t), GFP_KERNEL);
+ 	if (!priv_cmd) {
+ 		DBGLOG(REQ, WARN, "%s, alloc mem failed\n", __func__);
+ 		return -ENOMEM;
+ 	}
++	priv_cmd->total_len = i4TotalLen;
+ 
+-	if (copy_from_user(priv_cmd->buf, prReq->ifr_data, PRIV_CMD_SIZE)) {
++	if (copy_from_user(priv_cmd->buf, prReq->ifr_data, i4TotalLen)) {
+ 		DBGLOG(REQ, INFO, "%s: copy_from_user fail\n", __func__);
+ 		ret = -EFAULT;
+ 		goto exit;
+ 	}
+-
+-	priv_cmd->total_len = wrqin->u.data.length;
+-
+-	i4TotalLen = priv_cmd->total_len;
+-
+-	if (i4TotalLen <= 0) {
+-		ret = -EINVAL;
+-		DBGLOG(REQ, INFO, "%s: i4TotalLen invalid %x %x %s\n", __func__,
+-			i4TotalLen, priv_cmd->used_len, priv_cmd->buf);
+-		goto exit;
+-	}
+-	priv_cmd->buf[PRIV_CMD_SIZE - 1] = '\0';
++	priv_cmd->buf[i4TotalLen] = '\0';
+ 	pcCommand = priv_cmd->buf;
+ 
+ 	DBGLOG(REQ, INFO, "%s: driver cmd \"%s\" on %s\n", __func__, pcCommand, prReq->ifr_name);
+ 
+-	i4BytesWritten = priv_driver_cmds(prNetDev, pcCommand, PRIV_CMD_SIZE);
++	i4BytesWritten = priv_driver_cmds(prNetDev, pcCommand, i4TotalLen);
+ 
+ 	if (i4BytesWritten < 0) {
+ 		DBGLOG(REQ, INFO, "%s: command %s Written is %d\n", __func__, pcCommand, i4BytesWritten);
+@@ -15947,20 +15948,17 @@
+ 		}
+ 	}
+ 
+-	if (copy_to_user(prReq->ifr_data, priv_cmd->buf, PRIV_CMD_SIZE)) {
+-		DBGLOG(REQ, INFO, "%s: copy_to_user fail\n", __func__);
+-		ret = -EFAULT;
+-		goto exit;
+-	}
+-
+-
+ 	if (i4BytesWritten > 0) {
+-		if (i4BytesWritten > PRIV_CMD_SIZE)
+-			i4BytesWritten = PRIV_CMD_SIZE;
+-		wrqin->u.data.length = i4BytesWritten;	/* the iwpriv will use the length */
+-
+-	} else if (i4BytesWritten == 0) {
++		if (i4BytesWritten > i4TotalLen)
++			i4BytesWritten = i4TotalLen;
++		if (copy_to_user(prReq->ifr_data, priv_cmd->buf, i4BytesWritten)) {
++			DBGLOG(REQ, INFO, "%s: copy_to_user fail\n", __func__);
++			ret = -EFAULT;
++			goto exit;
++		}
+ 		wrqin->u.data.length = i4BytesWritten;
++	} else if (i4BytesWritten == 0) {
++		wrqin->u.data.length = 0;
+ 	}
+ 
+ exit:
+@@ -15977,6 +15975,9 @@
+ 	char *command = NULL;
+ 	int ret = 0, bytes_written = 0;
+ 
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	if (!prReq->ifr_data)
+ 		return -EINVAL;
+ 
+@@ -15986,7 +15987,7 @@
+ 	if (priv_cmd.total_len <= 0 || priv_cmd.total_len > PRIV_CMD_SIZE)
+ 		return -EINVAL;
+ 
+-	command = kzalloc(priv_cmd.total_len, GFP_KERNEL);
++	command = kzalloc(priv_cmd.total_len + 1, GFP_KERNEL);
+ 	if (!command) {
+ 		DBGLOG(REQ, WARN, "%s, alloc mem failed\n", __func__);
+ 		return -ENOMEM;
+--- a/os/linux/platform.c
++++ b/os/linux/platform.c
+@@ -353,28 +353,7 @@
+ /*----------------------------------------------------------------------------*/
+ static int nvram_write(char *filename, char *buf, ssize_t len, int offset)
+ {
+-#if CFG_SUPPORT_NVRAM
+-	struct file *fd;
+-	loff_t pos = offset;
+-	int retLen;
+-
+-	fd = filp_open(filename, O_WRONLY | O_CREAT, 0644);
+-	if (IS_ERR(fd)) {
+-		DBGLOG(INIT, INFO, "[nvram_write] : failed to open!!\n");
+-		return -1;
+-	}
+-
+-	retLen = kernel_write(fd, buf, len, &pos);
+-
+-	filp_close(fd, NULL);
+-
+-	return retLen;
+-
+-#else /* !CFG_SUPPORT_NVRAMS */
+-
+ 	return -EIO;
+-
+-#endif
+ }
+ 
+ /*----------------------------------------------------------------------------*/

@@ -14,6 +14,7 @@ func TestAthenaTakesOnlyItsOwnRootfs(t *testing.T) {
 	restoreArch, restoreBoard := arch, onAthena
 	t.Cleanup(func() { arch, onAthena = restoreArch, restoreBoard })
 	arch = "arm"
+	clearBoardRootfs(t)
 
 	rootfs := func(key string) Binary {
 		return Binary{URL: "https://example/techo5-rootfs-" + key + ".tar.gz", SHA256: strings.Repeat("d", 64), Size: 60 << 20}
@@ -56,6 +57,7 @@ func TestSkylightTakesOnlyItsOwnRootfs(t *testing.T) {
 	restoreArch, restoreAthena, restoreSkylight := arch, onAthena, onSkylight
 	t.Cleanup(func() { arch, onAthena, onSkylight = restoreArch, restoreAthena, restoreSkylight })
 	arch = "arm"
+	clearBoardRootfs(t)
 	onAthena = func() bool { return false }
 	onSkylight = func() bool { return true }
 

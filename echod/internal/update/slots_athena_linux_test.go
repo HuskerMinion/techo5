@@ -14,6 +14,7 @@ func TestAnAthenaRefusesTheOtherShowsRootfs(t *testing.T) {
 	restoreArch, restoreBoard := arch, onAthena
 	t.Cleanup(func() { arch, onAthena = restoreArch, restoreBoard })
 	arch, onAthena = "arm", func() bool { return true }
+	clearBoardRootfs(t)
 
 	m := Manifest{Version: "1.3.0", Rootfs: map[string]Binary{
 		"arm": {URL: "https://example/techo5-rootfs-1.3.0.tar.gz", SHA256: strings.Repeat("d", 64), Size: 60 << 20},

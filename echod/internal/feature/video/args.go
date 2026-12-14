@@ -248,7 +248,12 @@ func ProbeArgs(url, caFile string, insecure bool, proxy string) []string {
 func Filter(i Info, s Screen, a Aspect) string {
 	fit, cut := PlaceIn(i, s, a)
 	r := FrameRate(i.FPS)
-	f := "fps=fps=" + r.String() + ":start_time=0"
+	// No start_time=0 here: ffmpeg builds the filters again when the picture changes size mid-stream
+	// (an adaptive stream stepping up), and a new fps filter told to start at zero padded the whole
+	// stream so far again, hundreds of frames that all came late, and the picture stopped (a 720p to
+	// 1080p stream, 2026-12-14). The padding at the start is DecodeArgs' -fps_mode cfr, which outlives
+	// a rebuild; the frames are the same, byte for byte, on streams that keep their size.
+	f := "fps=fps=" + r.String()
 	if cut.W < 1 || cut.H < 1 {
 		// Worked out by ffmpeg from the picture as it arrives (already turned upright, as ffmpeg turns
 		// a phone's video before the filters), kept even for the 4:2:0 form, and centered, which is
@@ -309,7 +314,7 @@ func DecodeArgs(d Decoding) []string {
 	}
 	a = append(a, "-i", d.URL)
 	a = append(a, "-map", "0:v:"+strconv.Itoa(d.Info.VideoIndex), "-an", "-sn", "-dn",
-		"-vf", Filter(d.Info, d.Screen, d.Aspect), "-fps_mode", "passthrough",
+		"-vf", Filter(d.Info, d.Screen, d.Aspect), "-fps_mode", "cfr", "-r", FrameRate(d.Info.FPS).String(),
 		"-f", "rawvideo", "-pix_fmt", pixOr(d.Screen.PixFmt), "pipe:3")
 	if d.Info.AudioIndex >= 0 {
 		a = append(a, "-map", "0:a:"+strconv.Itoa(d.Info.AudioIndex), "-vn", "-sn", "-dn",
@@ -317,6 +322,54 @@ func DecodeArgs(d Decoding) []string {
 			"-f", "s16le", "pipe:1")
 	}
 	return a
+}
+
+// DemuxArgs is DecodeArgs for the hardware decoder: the picture is not decoded but copied, as Annex-B
+// packets in a Matroska stream on file descriptor 3 (mkv.go reads it), and the sound is made exactly as
+// DecodeArgs makes it. The bitstream filters turn what the file holds (length-prefixed packets from an MP4,
+// Annex-B from MPEG-TS and HLS) into Annex-B, and extract_extradata puts the parameter sets in the
+// track's CodecPrivate, found in the stream itself for the Annex-B sources, which have none otherwise.
+// The image's ffmpeg needs h264_mp4toannexb and hevc_mp4toannexb besides extract_extradata
+// (tools/linux/build-ffmpeg-arm64.sh); one without them fails at once, which plays the video on the cores.
+func DemuxArgs(d Decoding) []string {
+	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-max_pixels", maxPixels}
+	a = append(a, netArgs(d.URL, d.CAFile, d.Insecure, d.Proxy)...)
+	sound := soundFilter
+	if d.Start > 0 {
+		// Copied, the picture would start at the key frame before Start with its time shifted to zero
+		// there, up to a whole group of pictures behind the sound, which is cut at Start exactly. With
+		// the times kept (-copyts, from the input's own start) the packets carry the video's own times,
+		// the player takes Start from them, and what is before Start is dropped as late as it is on the
+		// cores; the sound's own times then start at Start, which it is told so as not to pad them.
+		a = append(a, "-ss", strconv.FormatFloat(d.Start.Seconds(), 'f', 3, 64), "-copyts", "-start_at_zero")
+		sound = seekSound(d.Start)
+	}
+	a = append(a, "-i", d.URL)
+	a = append(a, "-map", "0:v:"+strconv.Itoa(d.Info.VideoIndex), "-an", "-sn", "-dn",
+		"-c:v", "copy", "-bsf:v", annexBFilter(d.Info.VideoCodec), "-f", "matroska", "pipe:3")
+	if d.Info.AudioIndex >= 0 {
+		a = append(a, "-map", "0:a:"+strconv.Itoa(d.Info.AudioIndex), "-vn", "-sn", "-dn",
+			"-af", sound, "-ac", strconv.Itoa(soundChannels), "-ar", strconv.Itoa(soundRate),
+			"-f", "s16le", "pipe:1")
+	}
+	return a
+}
+
+// seekSound is soundFilter for a stream whose times are kept past a seek to start: aresample's first_pts
+// counts in its input's sample rate, so the sound is brought to 48 kHz first (which keeps its times) and
+// first_pts is then in 48 kHz samples whatever the source's rate.
+func seekSound(start time.Duration) string {
+	first := strconv.FormatInt(int64(start.Seconds()*soundRate+0.5), 10)
+	return "aresample=" + strconv.Itoa(soundRate) + "," + strings.Replace(soundFilter, "first_pts=0", "first_pts="+first, 1)
+}
+
+// annexBFilter is the bitstream filter chain that makes codec's packets Annex-B with the parameter sets
+// found.
+func annexBFilter(codec string) string {
+	if codec == "hevc" {
+		return "hevc_mp4toannexb,extract_extradata"
+	}
+	return "h264_mp4toannexb,extract_extradata"
 }
 
 // cropSide is crop's expression for keeping share of side (iw or ih): the side itself for all of it.

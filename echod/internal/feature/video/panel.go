@@ -5,6 +5,7 @@ package video
 import (
 	"context"
 	"errors"
+	"image"
 	"log/slog"
 	"math"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
@@ -90,6 +92,9 @@ type Feature struct {
 type Frame struct {
 	Pix []byte
 	N   int
+	// NV12 is never set here (the hardware decoder's frames are the Echo's); the field is so the screen code
+	// compiles the same everywhere.
+	NV12 *gpu.MM21
 }
 
 var (
@@ -448,6 +453,12 @@ func (f *Feature) UseScreen(Screen, int, int) {}
 // Next has no picture to hand out: the app draws its own.
 func (f *Feature) Next() (*Frame, time.Duration, bool) { return nil, 0, false }
 
+// UseGPU is nothing: the app draws.
+func (f *Feature) UseGPU(func() bool) {}
+
+// HWPresentFailed is nothing: no frame of the hardware decoder's is ever handed out.
+func (f *Feature) HWPresentFailed(*Frame) {}
+
 // Done takes no frame back.
 func (f *Feature) Done(*Frame) {}
 
@@ -627,3 +638,6 @@ func DLNAOn() bool {
 // Installed is whether this device can decode videos: on a panel the decoder is Android's own,
 // as built in as the screen.
 func Installed() bool { return true }
+
+// PaintNV12 draws nothing: a panel has no hardware frames.
+func PaintNV12(*image.RGBA, *Frame) {}

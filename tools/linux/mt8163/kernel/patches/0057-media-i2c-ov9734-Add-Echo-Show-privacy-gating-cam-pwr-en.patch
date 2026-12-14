@@ -1,0 +1,560 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:20:00 +0000
+Subject: [PATCH] media: i2c: ov9734: Add Echo Show privacy gating and cam-pwr-en
+
+Enforce fail-closed hardware privacy mute gating (checkers-0002) and support
+the gated camera power rail enable GPIO (cam-pwr-en-gpios) on 1st-gen Amazon
+Echo Show 8 ("crown") and 1st-gen Echo Show 5 ("checkers"):
+
+1. DT binding (omnivision,ov9734.yaml):
+   - Document optional cam-pwr-en-gpios (maxItems: 1).
+   - Allow both OV9734 7-bit I2C addresses (0x36 primary on crown and
+     checkers; 0x10 secondary when SID is strapped high).
+
+2. Fail-closed privacy enforcement (drivers/media/i2c/ov9734.c):
+   - Request optional cam-pwr-en GPIO initialized GPIOD_OUT_LOW.
+   - Refuse ov9734_power_on() and ov9734_set_stream(..., 1) with -EACCES
+     whenever gating_hw_state() == GATED (or state GPIO read fails on boards
+     with amazon-gating) before driving cam-pwr-en HIGH or enabling clocks
+     and regulators.
+   - Support rebooting while muted: when gating_hw_state() == GATED during
+     ov9734_probe(), defer chip-ID verification until the first unmuted
+     ov9734_set_stream(..., 1) while still registering the V4L2 async subdev
+     in suspended runtime PM state.
+   - Register a gating state notifier that schedules work to cut streaming,
+     issue best-effort software standby, assert reset/powerdown, disable
+     regulators/XVCLK, and drive cam-pwr-en LOW immediately on a GATED event
+     even if userspace keeps /dev/video0 open.
+
+Origin: Amazon Echo Show 8 (crown) & Echo Show 5 (checkers) 4.9 GPL kernel
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml b/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml
+--- a/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml
++++ b/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml
+@@ -11,9 +11,10 @@
+ 
+ description: |
+   The OmniVision OV9734 is a 1/9-inch 720p HD CMOS image sensor programmable
+-  over I2C (7-bit address 0x36) with 10-bit Raw Bayer output over a 1-lane
+-  MIPI CSI-2 D-PHY interface at 360 Mbps/lane (180 MHz link frequency) from
+-  either a 19.2 MHz or 24 MHz external master clock.
++  over I2C (7-bit address 0x36 primary or 0x10 secondary) with 10-bit Raw
++  Bayer output over a 1-lane MIPI CSI-2 D-PHY interface at 360 Mbps/lane
++  (180 MHz link frequency) from either a 19.2 MHz or 24 MHz external master
++  clock.
+ 
+ allOf:
+   - $ref: /schemas/media/video-interface-devices.yaml#
+@@ -23,7 +24,10 @@
+     const: omnivision,ov9734
+ 
+   reg:
+-    const: 0x36
++    description:
++      7-bit I2C address (0x36 primary when SID is low, as on Amazon Echo Show
++      8 and Echo Show 5; 0x10 secondary when SID is high).
++    enum: [0x10, 0x36]
+ 
+   clocks:
+     description: External sensor master clock (XVCLK, 19.2 MHz or 24 MHz).
+@@ -51,6 +55,12 @@
+ 
+   powerdown-gpios:
+     description: Active-low powerdown / XSHUTDOWN GPIO descriptor.
++    maxItems: 1
++
++  cam-pwr-en-gpios:
++    description:
++      Active-high camera power rail enable GPIO gated by the hardware privacy
++      mute latch on Amazon Echo Show devices.
+     maxItems: 1
+ 
+   port:
+@@ -103,6 +113,7 @@
+             dvdd-supply = <&mt6323_vgp2_reg>;
+             reset-gpios = <&pio 22 GPIO_ACTIVE_LOW>;
+             powerdown-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
++            cam-pwr-en-gpios = <&pio 45 GPIO_ACTIVE_HIGH>;
+ 
+             port {
+                 ov9734_ep: endpoint {
+diff --git a/drivers/media/i2c/ov9734.c b/drivers/media/i2c/ov9734.c
+--- a/drivers/media/i2c/ov9734.c
++++ b/drivers/media/i2c/ov9734.c
+@@ -8,11 +8,16 @@
+ #include <linux/i2c.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
+ #include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/property.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
++#include <linux/workqueue.h>
++
++#include <misc/gating.h>
+ 
+ #include <media/v4l2-ctrls.h>
+ #include <media/v4l2-device.h>
+@@ -542,6 +547,7 @@
+ 	struct regulator_bulk_data supplies[ARRAY_SIZE(ov9734_supply_names)];
+ 	struct gpio_desc *reset_gpio;
+ 	struct gpio_desc *powerdown_gpio;
++	struct gpio_desc *cam_pwr_en_gpio;
+ 
+ 	struct v4l2_subdev sd;
+ 	struct media_pad pad;
+@@ -559,7 +565,28 @@
+ 
+ 	/* To serialize asynchronous callbacks */
+ 	struct mutex mutex;
+-};
++	/* Serializes hardware rail/GPIO transitions across RPM and gating */
++	struct mutex power_lock;
++
++	struct notifier_block gating_nb;
++	struct work_struct gating_work;
++	bool gating_nb_registered;
++	bool powered;
++	bool identified;
++	bool streaming;
++	bool stream_pm_held;
++};
++
++static bool ov9734_is_gated(void)
++{
++	int state = gating_hw_state();
++
++	if (state == GATED)
++		return true;
++
++	/* Fail closed if amazon-gating is present but state GPIO read failed */
++	return state < 0 && state != -ENODEV;
++}
+ 
+ static inline struct ov9734 *to_ov9734(struct v4l2_subdev *subdev)
+ {
+@@ -714,6 +741,11 @@
+ 	/* V4L2 controls values will be applied only when power is already up */
+ 	if (!pm_runtime_get_if_in_use(ov9734->dev))
+ 		return 0;
++
++	if (ov9734_is_gated() || !READ_ONCE(ov9734->powered)) {
++		pm_runtime_put(ov9734->dev);
++		return 0;
++	}
+ 
+ 	switch (ctrl->id) {
+ 	case V4L2_CID_ANALOGUE_GAIN:
+@@ -885,31 +917,88 @@
+ 		dev_err(ov9734->dev, "failed to stop stream");
+ }
+ 
++static int ov9734_identify_module(struct ov9734 *ov9734);
++static int ov9734_power_on(struct device *dev);
++
+ static int ov9734_set_stream(struct v4l2_subdev *sd, int enable)
+ {
+ 	struct ov9734 *ov9734 = to_ov9734(sd);
++	bool powered;
+ 	int ret = 0;
+ 
+ 	mutex_lock(&ov9734->mutex);
+ 
+ 	if (enable) {
+-		ret = pm_runtime_resume_and_get(ov9734->dev);
+-		if (ret < 0) {
+-			mutex_unlock(&ov9734->mutex);
+-			return ret;
++		if (gating_hw_state() == GATED || ov9734_is_gated()) {
++			ret = -EACCES;
++			goto out_unlock;
++		}
++
++		if (ov9734->streaming)
++			goto out_unlock;
++
++		if (!ov9734->stream_pm_held) {
++			ret = pm_runtime_resume_and_get(ov9734->dev);
++			if (ret < 0) {
++				if (ret == -EAGAIN && ov9734_is_gated())
++					ret = -EACCES;
++				goto out_unlock;
++			}
++			ov9734->stream_pm_held = true;
++		}
++
++		mutex_lock(&ov9734->power_lock);
++		powered = ov9734->powered;
++		mutex_unlock(&ov9734->power_lock);
++
++		if (!powered) {
++			ret = ov9734_power_on(ov9734->dev);
++			if (ret) {
++				ov9734->stream_pm_held = false;
++				pm_runtime_put(ov9734->dev);
++				goto out_unlock;
++			}
++		}
++
++		if (!ov9734->identified) {
++			ret = ov9734_identify_module(ov9734);
++			if (ret) {
++				dev_err(ov9734->dev,
++					"failed to find sensor: %d\n", ret);
++				ov9734->stream_pm_held = false;
++				pm_runtime_put(ov9734->dev);
++				goto out_unlock;
++			}
++			ov9734->identified = true;
+ 		}
+ 
+ 		ret = ov9734_start_streaming(ov9734);
+ 		if (ret) {
+-			enable = 0;
+ 			ov9734_stop_streaming(ov9734);
++			ov9734->stream_pm_held = false;
++			pm_runtime_put(ov9734->dev);
++			goto out_unlock;
++		}
++
++		ov9734->streaming = true;
++	} else {
++		if (ov9734->streaming) {
++			mutex_lock(&ov9734->power_lock);
++			powered = ov9734->powered;
++			mutex_unlock(&ov9734->power_lock);
++
++			if (powered)
++				ov9734_stop_streaming(ov9734);
++			ov9734->streaming = false;
++		}
++
++		if (ov9734->stream_pm_held) {
++			ov9734->stream_pm_held = false;
+ 			pm_runtime_put(ov9734->dev);
+ 		}
+-	} else {
+-		ov9734_stop_streaming(ov9734);
+-		pm_runtime_put(ov9734->dev);
+-	}
+-
++	}
++
++out_unlock:
+ 	mutex_unlock(&ov9734->mutex);
+ 
+ 	return ret;
+@@ -1132,13 +1221,32 @@
+ 	struct ov9734 *ov9734 = to_ov9734(sd);
+ 	int ret;
+ 
++	mutex_lock(&ov9734->power_lock);
++
++	if (gating_hw_state() == GATED || ov9734_is_gated()) {
++		gpiod_set_value_cansleep(ov9734->cam_pwr_en_gpio, 0);
++		ret = -EACCES;
++		goto out_unlock;
++	}
++
++	if (ov9734->powered) {
++		ret = 0;
++		goto out_unlock;
++	}
++
+ 	gpiod_set_value_cansleep(ov9734->powerdown_gpio, 1);
+ 	gpiod_set_value_cansleep(ov9734->reset_gpio, 1);
++
++	if (ov9734->cam_pwr_en_gpio) {
++		gpiod_set_value_cansleep(ov9734->cam_pwr_en_gpio, 1);
++		fsleep(1000);
++	}
+ 
+ 	ret = clk_prepare_enable(ov9734->clk);
+ 	if (ret) {
+ 		dev_err(dev, "failed to enable sensor clock: %d\n", ret);
+-		return ret;
++		gpiod_set_value_cansleep(ov9734->cam_pwr_en_gpio, 0);
++		goto out_unlock;
+ 	}
+ 	fsleep(2000);
+ 
+@@ -1147,7 +1255,8 @@
+ 	if (ret) {
+ 		dev_err(dev, "failed to enable regulators: %d\n", ret);
+ 		clk_disable_unprepare(ov9734->clk);
+-		return ret;
++		gpiod_set_value_cansleep(ov9734->cam_pwr_en_gpio, 0);
++		goto out_unlock;
+ 	}
+ 	fsleep(5000);
+ 
+@@ -1157,7 +1266,40 @@
+ 		fsleep(5000);
+ 	}
+ 
+-	return 0;
++	if (ov9734_is_gated()) {
++		gpiod_set_value_cansleep(ov9734->powerdown_gpio, 1);
++		gpiod_set_value_cansleep(ov9734->reset_gpio, 1);
++		regulator_bulk_disable(ARRAY_SIZE(ov9734->supplies),
++				       ov9734->supplies);
++		clk_disable_unprepare(ov9734->clk);
++		gpiod_set_value_cansleep(ov9734->cam_pwr_en_gpio, 0);
++		ret = -EACCES;
++		goto out_unlock;
++	}
++
++	WRITE_ONCE(ov9734->powered, true);
++	ret = 0;
++
++out_unlock:
++	mutex_unlock(&ov9734->power_lock);
++	return ret;
++}
++
++static void ov9734_power_off_locked(struct ov9734 *ov9734)
++{
++	gpiod_set_value_cansleep(ov9734->powerdown_gpio, 1);
++	gpiod_set_value_cansleep(ov9734->reset_gpio, 1);
++
++	if (ov9734->powered) {
++		if (ov9734->powerdown_gpio || ov9734->reset_gpio)
++			fsleep(1000);
++		regulator_bulk_disable(ARRAY_SIZE(ov9734->supplies),
++				       ov9734->supplies);
++		clk_disable_unprepare(ov9734->clk);
++		WRITE_ONCE(ov9734->powered, false);
++	}
++
++	gpiod_set_value_cansleep(ov9734->cam_pwr_en_gpio, 0);
+ }
+ 
+ static int ov9734_power_off(struct device *dev)
+@@ -1165,15 +1307,45 @@
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct ov9734 *ov9734 = to_ov9734(sd);
+ 
+-	gpiod_set_value_cansleep(ov9734->powerdown_gpio, 1);
+-	gpiod_set_value_cansleep(ov9734->reset_gpio, 1);
+-	if (ov9734->powerdown_gpio || ov9734->reset_gpio)
+-		fsleep(1000);
+-
+-	regulator_bulk_disable(ARRAY_SIZE(ov9734->supplies), ov9734->supplies);
+-	clk_disable_unprepare(ov9734->clk);
++	mutex_lock(&ov9734->power_lock);
++	ov9734_power_off_locked(ov9734);
++	mutex_unlock(&ov9734->power_lock);
+ 
+ 	return 0;
++}
++
++static void ov9734_gating_work(struct work_struct *work)
++{
++	struct ov9734 *ov9734 = container_of(work, struct ov9734, gating_work);
++
++	mutex_lock(&ov9734->mutex);
++	if (!ov9734_is_gated()) {
++		mutex_unlock(&ov9734->mutex);
++		return;
++	}
++
++	mutex_lock(&ov9734->power_lock);
++	if (ov9734->streaming && ov9734->powered) {
++		/* Best-effort software standby before cutting power rails */
++		ov9734_write_reg(ov9734, OV9734_REG_MODE_SELECT, 1,
++				 OV9734_MODE_STANDBY);
++	}
++	ov9734->streaming = false;
++	ov9734_power_off_locked(ov9734);
++	mutex_unlock(&ov9734->power_lock);
++
++	mutex_unlock(&ov9734->mutex);
++}
++
++static int ov9734_gating_notifier(struct notifier_block *nb,
++				  unsigned long action, void *data)
++{
++	struct ov9734 *ov9734 = container_of(nb, struct ov9734, gating_nb);
++
++	if (action == GATED)
++		schedule_work(&ov9734->gating_work);
++
++	return NOTIFY_OK;
+ }
+ 
+ static int ov9734_get_pm_resources(struct ov9734 *ov9734)
+@@ -1202,6 +1374,12 @@
+ 		return dev_err_probe(dev, PTR_ERR(ov9734->powerdown_gpio),
+ 				     "failed to get powerdown GPIO\n");
+ 
++	ov9734->cam_pwr_en_gpio = devm_gpiod_get_optional(dev, "cam-pwr-en",
++							  GPIOD_OUT_LOW);
++	if (IS_ERR(ov9734->cam_pwr_en_gpio))
++		return dev_err_probe(dev, PTR_ERR(ov9734->cam_pwr_en_gpio),
++				     "failed to get cam-pwr-en GPIO\n");
++
+ 	return 0;
+ }
+ 
+@@ -1210,13 +1388,17 @@
+ 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+ 	struct ov9734 *ov9734 = to_ov9734(sd);
+ 
++	if (ov9734->gating_nb_registered)
++		unregister_gating_state_notifier(&ov9734->gating_nb);
++	cancel_work_sync(&ov9734->gating_work);
++
+ 	v4l2_async_unregister_subdev(sd);
+ 	media_entity_cleanup(&sd->entity);
+-	v4l2_ctrl_handler_free(sd->ctrl_handler);
++	v4l2_ctrl_handler_free(&ov9734->ctrl_handler);
+ 	pm_runtime_disable(ov9734->dev);
+-	if (!pm_runtime_status_suspended(ov9734->dev))
+-		ov9734_power_off(ov9734->dev);
++	ov9734_power_off(ov9734->dev);
+ 	pm_runtime_set_suspended(ov9734->dev);
++	mutex_destroy(&ov9734->power_lock);
+ 	mutex_destroy(&ov9734->mutex);
+ }
+ 
+@@ -1224,6 +1406,7 @@
+ {
+ 	struct ov9734 *ov9734;
+ 	unsigned long freq = 0;
++	bool probe_powered = false;
+ 	u32 prop_freq = 0;
+ 	int ret;
+ 
+@@ -1283,20 +1466,36 @@
+ 	if (ret)
+ 		return ret;
+ 
++	mutex_init(&ov9734->mutex);
++	mutex_init(&ov9734->power_lock);
++	INIT_WORK(&ov9734->gating_work, ov9734_gating_work);
++
+ 	v4l2_i2c_subdev_init(&ov9734->sd, client, &ov9734_subdev_ops);
+ 
+-	ret = ov9734_power_on(ov9734->dev);
+-	if (ret)
+-		return dev_err_probe(ov9734->dev, ret,
+-				     "failed to power on OV9734\n");
+-
+-	ret = ov9734_identify_module(ov9734);
+-	if (ret) {
+-		dev_err(ov9734->dev, "failed to find sensor: %d", ret);
+-		goto probe_error_power_off;
+-	}
+-
+-	mutex_init(&ov9734->mutex);
++	if (gating_hw_state() == GATED || ov9734_is_gated()) {
++		dev_info(ov9734->dev,
++			 "privacy latch active at boot; deferring sensor ID check\n");
++	} else {
++		ret = ov9734_power_on(ov9734->dev);
++		if (ret == -EACCES) {
++			dev_info(ov9734->dev,
++				 "privacy latch engaged during probe; deferring sensor ID check\n");
++		} else if (ret) {
++			dev_err_probe(ov9734->dev, ret,
++				      "failed to power on OV9734\n");
++			goto probe_error_mutex_destroy;
++		} else {
++			probe_powered = true;
++			ret = ov9734_identify_module(ov9734);
++			if (ret) {
++				dev_err(ov9734->dev,
++					"failed to find sensor: %d", ret);
++				goto probe_error_power_off;
++			}
++			ov9734->identified = true;
++		}
++	}
++
+ 	ov9734->cur_mode = ov9734_default_mode(ov9734);
+ 	ret = ov9734_init_controls(ov9734);
+ 	if (ret) {
+@@ -1315,32 +1514,64 @@
+ 		goto probe_error_v4l2_ctrl_handler_free;
+ 	}
+ 
+-	pm_runtime_set_active(ov9734->dev);
+-	pm_runtime_get_noresume(ov9734->dev);
+-	pm_runtime_enable(ov9734->dev);
++	if (ov9734->cam_pwr_en_gpio || gating_hw_state() >= 0) {
++		ov9734->gating_nb.notifier_call = ov9734_gating_notifier;
++		ret = register_gating_state_notifier(&ov9734->gating_nb);
++		if (!ret) {
++			ov9734->gating_nb_registered = true;
++			if (probe_powered && ov9734_is_gated())
++				schedule_work(&ov9734->gating_work);
++		} else if (ret != -ENODEV) {
++			dev_err(ov9734->dev,
++				"failed to register gating notifier: %d\n",
++				ret);
++			goto probe_error_media_entity_cleanup;
++		}
++	}
++
++	if (probe_powered) {
++		pm_runtime_set_active(ov9734->dev);
++		pm_runtime_get_noresume(ov9734->dev);
++		pm_runtime_enable(ov9734->dev);
++	} else {
++		pm_runtime_set_suspended(ov9734->dev);
++		pm_runtime_enable(ov9734->dev);
++	}
+ 
+ 	ret = v4l2_async_register_subdev_sensor(&ov9734->sd);
+ 	if (ret < 0) {
+ 		dev_err(ov9734->dev, "failed to register V4L2 subdev: %d",
+ 			ret);
+-		goto probe_error_media_entity_cleanup_pm;
+-	}
+-
+-	pm_runtime_put(ov9734->dev);
++		goto probe_error_pm_disable;
++	}
++
++	if (probe_powered)
++		pm_runtime_put(ov9734->dev);
++
+ 	return 0;
+ 
+-probe_error_media_entity_cleanup_pm:
++probe_error_pm_disable:
+ 	pm_runtime_disable(ov9734->dev);
+-	pm_runtime_put_noidle(ov9734->dev);
++	if (probe_powered)
++		pm_runtime_put_noidle(ov9734->dev);
++	if (ov9734->gating_nb_registered)
++		unregister_gating_state_notifier(&ov9734->gating_nb);
++	cancel_work_sync(&ov9734->gating_work);
++
++probe_error_media_entity_cleanup:
+ 	media_entity_cleanup(&ov9734->sd.entity);
+ 
+ probe_error_v4l2_ctrl_handler_free:
+-	v4l2_ctrl_handler_free(ov9734->sd.ctrl_handler);
++	v4l2_ctrl_handler_free(&ov9734->ctrl_handler);
++
++probe_error_power_off:
++	if (probe_powered)
++		ov9734_power_off(ov9734->dev);
++	pm_runtime_set_suspended(ov9734->dev);
++
++probe_error_mutex_destroy:
++	mutex_destroy(&ov9734->power_lock);
+ 	mutex_destroy(&ov9734->mutex);
+-
+-probe_error_power_off:
+-	ov9734_power_off(ov9734->dev);
+-	pm_runtime_set_suspended(ov9734->dev);
+ 
+ 	return ret;
+ }

@@ -74,8 +74,9 @@ func pickSensor(ov9734 bool) sensorSpec {
 		return sensorSpec{w: 1280, h: 720, outW: 640, outH: 360, minShut: 1, frameLines: 798, maxShut: 4000,
 			blackCap: 64, blueFirst: true}
 	}
+	// On the mainline kernel the same OV02B10 is plain V4L2 (camera_v4l2.go, cronosV4L2).
 	return sensorSpec{w: 1600, h: 1200, outW: 800, outH: 600, minShut: 4, frameLines: 1200,
-		maxShut: longShut(4000, 16000), blackCap: 64}
+		maxShut: longShut(4000, 16000), blackCap: 64, v4l2: layout.CronosMainline()}
 }
 
 // athenaSensor is the 2nd gen Show 8's OmniVision OV13855 in its 2x2 binned mode: 2112x1568 at 30

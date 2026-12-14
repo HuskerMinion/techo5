@@ -446,6 +446,176 @@ class Slotctl(unittest.TestCase):
             outs.append(self.slotctl(booted, args, **kw)[1])
         return outs
 
+    def test_a_root_that_is_no_pair_writes_nothing(self):
+        """A root that is none of a, b, 618, 618b names no pair: nothing is written."""
+        before = self.tree()
+        for args in ('install %s/rootfs.tar.gz' % self.d, 'switch a', 'rollback', 'commit', 'next'):
+            rc, out = self.slotctl('x9', args, cmdline='console=ttyS0', ok=False)
+            self.assertNotEqual(rc, 0, args + ': ' + out)
+            self.assertIn('not a, b, 618 or 618b', out)
+        self.assertEqual(self.tree(), before)
+
+    # --- The 6.18 pair of the 2nd gen Show 5: 618, 618b, active618.
+
+    def tarball618(self, name, key='arm-cronos618', board='cronos618', krel='6.18.56-x', version='v2.0.0'):
+        r = self.d + '/root-' + name
+        rc, out = sh('''set -e; r={r}; mkdir -p $r/sbin $r/usr/local/bin $r/etc/techo5
+            : > $r/sbin/init; : > $r/usr/local/bin/techo5; : > $r/etc/techo5/boot.sh; : > $r/etc/inittab
+            printf 'T5_BOARD={board}\\nT5_ROOTFS_KEY={key}\\n' > $r/etc/techo5/device.conf
+            [ -z "{krel}" ] || echo {krel} > $r/etc/techo5/kernel-release
+            echo "techo5 rootfs {v} built 2026-12-13T09:12Z, daemon echod version {v}" > $r/etc/techo5-release
+            cd $r && tar -czf {d}/{name} .'''.format(r=r, d=self.d, name=name, board=board, key=key, krel=krel, v=version))
+        self.assertEqual(rc, 0, out)
+        return self.d + '/' + name
+
+    def pair(self, booted='618', active=None, s618='good', s618b=None):
+        """A store that also has the 6.18 pair; a, b and active (b) are the 4.9 way back."""
+        cmd = 'set -e; s={d}/store; mkdir -p $s/slots/618/etc/techo5 $s/slots/618b/etc/techo5; ' \
+              'echo "techo5 rootfs v1.9.0 built 2026-12-01T09:12Z" > $s/slots/618/etc/techo5-release; ' \
+              'echo "techo5 rootfs v1.9.1 built 2026-12-02T09:12Z" > $s/slots/618b/etc/techo5-release; '
+        if s618:
+            cmd += 'echo "%s" > $s/slots/618.state; ' % s618
+        if s618b:
+            cmd += 'echo "%s" > $s/slots/618b.state; ' % s618b
+        if active:
+            cmd += 'echo %s > $s/active618; ' % active
+        rc, out = sh(cmd.format(d=self.d))
+        self.assertEqual(rc, 0, out)
+
+    def ab_untouched(self):
+        self.assertEqual((self.state('a'), self.state('b'), self.active()), ('good', 'good', 'b'))
+
+    def pc(self, booted, args, **kw):
+        """slotctl on the pair: the 6.18 init booted <booted>; no boot layer."""
+        rc, out = sh('rm -f /run/techo5/slot-next-done')
+        return self.slotctl(booted, args, cmdline='console=ttyS0', **kw)
+
+    def a618(self):
+        return get(self.d + '/store/active618').decode().strip()
+
+    def test_the_pair_install_goes_to_the_other_slot_and_never_touches_a_b(self):
+        self.pair()
+        tgz = self.tarball618('r618.tar.gz')
+        ab = sh('cd %s/store && find slots/a slots/b active slots/a.state slots/b.state -type f | sort | xargs sha256sum' % self.d)[1]
+        rc, out = self.pc('618', 'install %s' % tgz)
+        self.assertIn('slot 618b', out)
+        self.assertEqual(self.state('618b'), 'trial 3')
+        self.assertEqual(self.state('618'), 'good')
+        self.assertEqual(self.a618(), '618b')
+        self.assertEqual(sh('cd %s/store && find slots/a slots/b active slots/a.state slots/b.state -type f | sort | xargs sha256sum' % self.d)[1], ab)
+        self.ab_untouched()
+        # the next one goes back into 618 once 618b is running and good
+        self.pc('618b', 'commit')
+        self.assertEqual(self.state('618b'), 'good')
+        rc, out = self.pc('618b', 'install %s' % self.tarball618('r618b.tar.gz', version='v2.0.1'))
+        self.assertEqual((self.state('618'), self.a618()), ('trial 3', '618'))
+        self.assertIn('v2.0.1', get(self.d + '/store/slots/618/etc/techo5-release').decode())
+        self.ab_untouched()
+
+    def test_the_pair_install_keep_active_and_switch(self):
+        self.pair(active='618')
+        self.pc('618', 'install --keep-active %s' % self.tarball618('r.tar.gz'))
+        self.assertEqual((self.state('618b'), self.a618()), ('trial 3', '618'))
+        self.pc('618', 'switch 618b')
+        self.assertEqual(self.a618(), '618b')
+        rc, out = self.pc('618', 'switch a', ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.a618(), '618b')
+        self.ab_untouched()
+
+    def test_the_pair_install_refuses_what_is_unexpected(self):
+        """Not an arm-cronos618 root, no kernel release, the board of another device, the running slot
+        on trial or bad, a pending switch: nothing written."""
+        self.pair(s618b='good')
+        before = self.tree()
+        for name, kw in (('k.tgz', dict(key='arm')), ('b.tgz', dict(board='athena')), ('n.tgz', dict(krel=''))):
+            tgz = self.tarball618(name, **kw)
+            rc, out = self.pc('618', 'install %s' % tgz, ok=False)
+            self.assertNotEqual(rc, 0, out)
+            self.assertEqual(self.state('618b'), 'good')
+        good = self.tarball618('g.tgz')
+        before = self.tree()
+        self.pair(s618='trial 2')
+        rc, out = self.pc('618', 'install %s' % good, ok=False)
+        self.assertIn('not good', out)
+        self.pair(s618='bad')
+        rc, out = self.pc('618', 'install %s' % good, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.pair(s618='good', active='618b')
+        rc, out = self.pc('618', 'install %s' % good, ok=False)
+        self.assertIn('running root', out)
+        self.assertEqual(self.state('618b'), 'good')
+        self.ab_untouched()
+
+    def test_the_ab_pair_refuses_a_618_root(self):
+        """A cronos on 4.9 (its store names no board) does not take a root made for the 6.18 slots into a or b."""
+        tgz = self.tarball618('c.tgz')
+        sh(': > %s/store/.techo5-store' % self.d)
+        before = self.tree()
+        rc, out = self.slotctl('b', 'install %s' % tgz, ok=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn('6.18 slots', out)
+        self.assertEqual(self.tree(), before)
+        # An ordinary root still goes in.
+        self.slotctl('b', 'install %s/rootfs.tar.gz' % self.d)
+
+    def test_the_pair_an_install_that_fails_leaves_the_slot_bad(self):
+        self.pair(s618b='good')
+        sh('cd {d} && printf "not a tar" > bad.tgz'.format(d=self.d))
+        rc, out = self.pc('618', 'install %s/bad.tgz' % self.d, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.state('618b'), 'good')   # refused before anything was emptied
+        self.ab_untouched()
+
+    def test_the_pair_next_takes_tries_and_commit_ends_them(self):
+        self.pair(s618b='trial 3', active='618b')
+        for want in ('trial 2', 'trial 1', 'trial 0'):
+            self.pc('618b', 'next')
+            self.assertEqual(self.state('618b'), want)
+        # once per boot
+        rc, out = self.slotctl('618b', 'next', cmdline='console=ttyS0')
+        self.assertEqual(self.state('618b'), 'trial 0')
+        # the boot that is allowed to settle: trial 0 commits
+        self.pc('618b', 'commit')
+        self.assertEqual(self.state('618b'), 'good')
+        self.pc('618b', 'next')
+        self.assertEqual((self.state('618b'), self.a618()), ('good', '618b'))
+        self.ab_untouched()
+
+    def test_the_pair_next_after_the_init_skipped_the_active_slot(self):
+        """The init booted 618 because 618b (active) had no tries left: 618b is marked bad, 618 active."""
+        self.pair(s618b='trial 0', active='618b')
+        rc, out = self.pc('618', 'next')
+        self.assertIn('skipped slot 618b', out)
+        self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('bad', 'good', '618'))
+        self.ab_untouched()
+
+    def test_the_pair_rollback_and_commit(self):
+        self.pair(s618b='good', active='618b')
+        self.pc('618b', 'rollback')
+        self.assertEqual((self.state('618b'), self.a618()), ('bad', '618'))
+        self.ab_untouched()
+        # nothing good to go back to: refused
+        self.pair(s618='bad', s618b='good', active='618b')
+        rc, out = self.pc('618b', 'rollback', ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.state('618b'), 'good')
+        # a bad slot goes back on trial with switch
+        self.pc('618b', 'switch 618')
+        self.assertEqual((self.state('618'), self.a618()), ('trial 3', '618'))
+        rc, out = self.pc('618b', 'status')
+        self.assertIn('slot 618: trial 3', out)
+        self.ab_untouched()
+
+    def test_the_4_9_system_is_not_the_pair(self):
+        """No booted root (4.9's initramfs) or a/b: the a/b semantics and files, as before; 618 untouched."""
+        self.pair(active='618')
+        t = self.tree()
+        rc, out = self.slotctl('b', 'install %s/rootfs.tar.gz' % self.d, cmdline='console=ttyS0')
+        self.assertEqual(self.state('a'), 'trial 3')
+        self.assertEqual(self.active(), 'a')
+        self.assertEqual((self.state('618'), self.a618()), ('good', '618'))
+
     # --- Without the boot layer.
 
     def test_without_the_boot_layer_slotctl_works_on_its_files_alone(self):
@@ -607,6 +777,96 @@ class Slotctl(unittest.TestCase):
            .format(d=self.d))
         self.slotctl('a', 'commit', env=env)
         self.assertEqual(get(self.d + '/store/slots/a/boot/boot.img')[64:576].rstrip(b'\0'), want)
+
+
+# ------------------------------------------------------------------------------------------ the RTC after NTP
+
+class RtcAfterNtp(unittest.TestCase):
+    """ntp-event.sh writes the RTC on every board but one whose device.conf says RTC_GUARD=1 (the Show 5
+    2nd gen on 6.18, which can go back to 4.9), which waits for its rtc-proven marker."""
+
+    def run_it(self, conf, proven):
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'ntp-event.sh'), 'rb') as f:
+            put('/src/ntp-event.sh', f.read().replace(b'\r\n', b'\n'))
+        put('/t/bin/hwclock', b'#!/bin/sh\necho "hwclock $*"\n')
+        sh('chmod +x /t/bin/hwclock; mkdir -p /run/techo5; rm -f /etc/techo5/device.conf /etc/techo5/rtc-proven')
+        if conf is not None:
+            put('/etc/techo5/device.conf', conf.encode())
+        if proven:
+            put('/etc/techo5/rtc-proven', b'')
+        try:
+            return sh('PATH=/t/bin:$PATH sh /src/ntp-event.sh step')[1]
+        finally:
+            sh('rm -f /etc/techo5/device.conf /etc/techo5/rtc-proven')
+
+    def test_writes_on_other_boards(self):
+        for conf in (None, 'T5_ROOTFS_KEY=arm-athena\n', 'WIFI_MODULE=x\nT5_ROOTFS_KEY=arm-skylight\n', 'RTC_GUARD=0\n'):
+            self.assertIn('hwclock -w -u', self.run_it(conf, False), conf)
+
+    def test_cronos_618_waits_for_the_marker(self):
+        conf = '# x\nT5_ROOTFS_KEY=arm-cronos618\nRTC_GUARD=1\n'
+        self.assertNotIn('hwclock', self.run_it(conf, False))
+        self.assertIn('hwclock -w -u', self.run_it(conf, True))
+
+
+# ------------------------------------------------------------------------------------------ the Wi-Fi address
+
+class WifiCfgMac(unittest.TestCase):
+    """techo5-lib.sh's t5_wifi_cfg_mac: the factory address from IDME goes into the MT7668 driver's
+    wifi.cfg before the driver loads (cronos on 6.18)."""
+
+    CFG = b'# a comment\nDbdcMode 0\nMacAddr 00:0c:e7:66:32:e1\nRegP2pIfAtProbe 0\n'
+
+    def run_it(self, idme, mod='/lib/modules/x/extra/mt76x8_wlan.ko', cfg=CFG):
+        sh('rm -rf /t/fw; mkdir -p /t/fw')
+        if cfg is not None:
+            put('/t/fw/wifi.cfg', cfg)
+        return sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_idme_mac() { echo "%s"; }; '
+                  'T5_FW_CFG=/t/fw/wifi.cfg t5_wifi_cfg_mac %s; echo rc=$?; cat /t/fw/wifi.cfg 2>/dev/null; '
+                  'ls /t/fw' % (idme, mod))
+
+    def test_adds_the_address_and_keeps_the_rest(self):
+        rc, out = self.run_it('0E11223344A5')
+        self.assertIn('log: wifi: factory address in wifi.cfg\nrc=0\n', out)
+        self.assertIn('# a comment\nDbdcMode 0\nRegP2pIfAtProbe 0\nMacOverride 1\nMacAddr 0e:11:22:33:44:a5\n', out)
+        self.assertEqual(out.count('MacAddr'), 1, out)
+        self.assertNotIn('wifi.cfg.tmp', out)
+
+    def test_once_only(self):
+        sh('rm -rf /t/fw; mkdir -p /t/fw')
+        put('/t/fw/wifi.cfg', self.CFG)
+        rc, out = sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_idme_mac() { echo 0e1122334455; }; '
+                     'export T5_FW_CFG=/t/fw/wifi.cfg; t5_wifi_cfg_mac mt76x8_wlan.ko; t5_wifi_cfg_mac mt76x8_wlan.ko; '
+                     'cat /t/fw/wifi.cfg')
+        self.assertEqual(out.count('log: wifi: factory address'), 1, out)
+        self.assertEqual(out.count('MacOverride 1'), 1, out)
+
+    def test_a_vendor_override_is_replaced(self):
+        rc, out = self.run_it('0e11223344a5', cfg=b'MacOverride 1\nMacAddr 00:0c:e7:66:32:e1\nDbdcMode 0\n')
+        self.assertIn('log: wifi: factory address in wifi.cfg\n', out)
+        self.assertIn('DbdcMode 0\nMacOverride 1\nMacAddr 0e:11:22:33:44:a5\n', out)
+        self.assertEqual(out.count('MacOverride'), 1, out)
+
+    def test_called_before_the_driver_loads(self):
+        # t5_wifi_up gives the module path it will load, after the swap to the running kernel's.
+        rc, out = sh('log() { :; }; . /src/techo5-lib.sh; ip() { [ "$1 $2" = "link show" ] && return 1; return 0; }; '
+                     't5_wifi_cfg_mac() { echo "cfg_mac $1"; }; t5_wifi_load() { echo "load $1"; return 0; }; '
+                     'touch /t/m.ko; t5_wifi_up /t/m.ko /nonexistent 2>/dev/null')
+        self.assertIn('cfg_mac /t/m.ko\nload /t/m.ko\n', out)
+
+    def test_left_alone(self):
+        for idme, mod, cfg, why in (('', 'mt76x8_wlan.ko', self.CFG, 'no address in IDME'),
+                                    ('000000000000', 'mt76x8_wlan.ko', self.CFG, 'all zeros'),
+                                    ('0111223344a5', 'mt76x8_wlan.ko', self.CFG, 'a group address'),
+                                    ('0e11223344a5', 'bcmdhd.ko', self.CFG, 'another driver'),
+                                    ('0e11223344a5', 'mt76x8_wlan.ko', None, 'no wifi.cfg (4.9)')):
+            rc, out = self.run_it(idme, mod, cfg)
+            self.assertIn('rc=0\n', out, why)
+            self.assertNotIn('MacOverride', out, why)
+            if cfg is None:
+                self.assertNotIn('wifi.cfg', out, why)
+            else:
+                self.assertIn('MacAddr 00:0c:e7:66:32:e1\n', out, why)
 
 
 # ------------------------------------------------------------------------------------------ the command line

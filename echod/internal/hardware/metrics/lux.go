@@ -91,6 +91,16 @@ func (r Reader) Lux(path string) Reading {
 		if err != nil {
 			offset = 0
 		}
+		// The 2nd gen Show 5's JSA1214 reads in Amazon's calibrated lux (lux_jsa1214.go).
+		if cal, ok := jsa1214Calibration(); ok {
+			if name, _ := text(filepath.Join(filepath.Dir(path), "name")); name == "jsa1214" {
+				v, ok := cal.lux(lux+offset, scale)
+				if !ok {
+					return Reading{}
+				}
+				return known(v)
+			}
+		}
 		lux = (lux + offset) * scale
 	}
 	if lux < 0 || math.IsNaN(lux) || math.IsInf(lux, 0) {

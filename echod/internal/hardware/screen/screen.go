@@ -201,9 +201,9 @@ func Open() (*Device, error) {
 	// On TECHO5's mainline kernel /dev/fb0 can be DRM's fbdev emulation (mediatek-drm), which sets no
 	// mode of its own while there is no console on it: unblanking does, so the panel shows this buffer
 	// even before the first pan. simple-framebuffer has no blank operation and says EINVAL; that is fine.
-	// The Skylight's rockchip-drm fbdev emulation is the same kind, and so is a board's that sets
-	// unblankOnOpen.
-	if layout.AthenaMainline() || layout.Skylight() || unblankOnOpen {
+	// The Skylight's rockchip-drm fbdev emulation is the same kind, and so are the 6.18 Show 5 2nd gen's
+	// (mediatek-drm) and a board's that sets unblankOnOpen.
+	if layout.AthenaMainline() || layout.CronosMainline() || layout.Skylight() || unblankOnOpen {
 		_ = ioctl(f.Fd(), fbioBlank, nil)
 	}
 

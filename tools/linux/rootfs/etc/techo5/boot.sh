@@ -33,6 +33,15 @@ export T5_PRODUCT
 
 # --- Mounts the initramfs normally provides, for a boot that did not come through it.
 mountpoint -q /proc || mount -t proc proc /proc
+# The 2nd gen Show 5 on 6.18 boots from the pair 618/618b. Its init writes nothing to the eMMC, so the
+# try of a slot on trial is taken here, as early as possible (a slot that dies before this line takes
+# none, and the init falls back at once when it can), and a slot the init skipped is marked bad
+# (slotctl next, NOTES-CRONOS-618-AB.md). The 4.9 initramfs does this for a and b.
+case "$(cat /run/techo5/slot 2>/dev/null)" in
+618|618b) slotctl next >> /run/boot.log 2>&1 || {
+	log "ERROR: slotctl next failed; the slot's try was not taken and no slot state can change. /store mount: $(grep ' /store ' /proc/mounts | cut -d' ' -f3-4); block device read-only: $(blockdev --getro "$(grep ' /store ' /proc/mounts | cut -d' ' -f1)" 2>/dev/null)"
+	echo "<3>techo5-boot: ERROR: /store cannot be remounted read-write (noload mount or read-only device?)" > /dev/kmsg; };;
+esac
 # On the 2nd gen Show 5's mainline kernel, an RCU stall is a wedged core: panic, and the kernel's
 # panic timeout reboots (as do its lockup detectors), rather than a unit that hangs for good. The Show 8
 # 2nd gen's kernel does the same from its own command line (tools/linux/athena/kernel/pack.py). Amazon's
@@ -295,6 +304,14 @@ fi
 if [ ! -e "$WIFI_MODULE" ] && [ -e "/store/vendor/$VMOD" ]; then
 	mkdir -p /vendor 2>/dev/null
 	mount --bind /store/vendor /vendor && log "vendor tree: /vendor is the store's"
+fi
+
+# The hardware video decoder (VENDOR_VDEC_STORE=1, device.conf): its device module, and the unit's own
+# three decoder libraries kept in the store for the sandboxed helper (techo5-vdec). Neither is fatal: without them
+# the video player decodes in software.
+if [ "${VENDOR_VDEC_STORE:-0}" = 1 ]; then
+	t5_adopt_vdec_libs || true
+	modprobe mtk-vcodec-legacy 2>/dev/null || log "vendor vdec: mtk-vcodec-legacy did not load; video decodes in software"
 fi
 
 # --- Screen: the daemon paints it (feature/display); the bootloader's logo stays until then.

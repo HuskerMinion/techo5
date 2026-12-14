@@ -1,8 +1,13 @@
 package video
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +17,7 @@ import (
 // ffmpeg protocol prefix or the device itself.
 func TestOnlyNetworkAddressesArePlayed(t *testing.T) {
 	good := []string{
-		"http://192.168.1.20:8096/Videos/1/stream.mp4",
+		"http://198.51.100.20:8096/Videos/1/stream.mp4",
 		"https://media.example.com/clip.mp4?api_key=abc",
 		"HTTPS://media.example.com/live/index.m3u8",
 		"http://user:pass@192.168.1.5/film.mkv",
@@ -38,7 +43,7 @@ func TestOnlyNetworkAddressesArePlayed(t *testing.T) {
 		"subfile,,start,0,end,0,,:/etc/passwd",
 		"crypto+file:///etc/passwd",
 		"hls+file:///etc/passwd",
-		"tcp://192.168.1.20:80",
+		"tcp://198.51.100.20:80",
 		"http:///nohost",
 		"http:/etc/passwd",
 		"http://localhost/x.mp4",
@@ -56,9 +61,9 @@ func TestOnlyNetworkAddressesArePlayed(t *testing.T) {
 		"http://[fe80::1%25wlan0]/x.mp4",
 		"http://[2001:db8::1%25eth0]:8096/x.mp4",
 		"http://[::ffff:127.0.0.1]/x",
-		"http://192.168.1.20/a b.mp4",
-		"http://192.168.1.20/a\nHost: evil",
-		"http://192.168.1.20/" + strings.Repeat("a", mostURL),
+		"http://198.51.100.20/a b.mp4",
+		"http://198.51.100.20/a\nHost: evil",
+		"http://198.51.100.20/" + strings.Repeat("a", mostURL),
 	}
 	for _, u := range bad {
 		if _, err := CheckURL(u); err == nil {
@@ -72,7 +77,7 @@ func TestOnlyNetworkAddressesArePlayed(t *testing.T) {
 
 // The log never carries a password or a media server's token.
 func TestTheLogNeverHasTheSecrets(t *testing.T) {
-	u, err := CheckURL("http://user:secret@192.168.1.20:8096/Videos/1/stream.mp4?api_key=token#t=3")
+	u, err := CheckURL("http://user:secret@198.51.100.20:8096/Videos/1/stream.mp4?api_key=token#t=3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,10 +85,10 @@ func TestTheLogNeverHasTheSecrets(t *testing.T) {
 	if strings.Contains(r, "secret") || strings.Contains(r, "token") || strings.Contains(r, "user") {
 		t.Errorf("redacted: %s", r)
 	}
-	if !strings.Contains(r, "192.168.1.20:8096/Videos/1/stream.mp4") {
+	if !strings.Contains(r, "198.51.100.20:8096/Videos/1/stream.mp4") {
 		t.Errorf("redacted too much: %s", r)
 	}
-	if Host(u) != "192.168.1.20" {
+	if Host(u) != "198.51.100.20" {
 		t.Errorf("host %q", Host(u))
 	}
 }
@@ -101,7 +106,7 @@ const probeMP4 = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'https://media.example
 At least one output file must be specified
 `
 
-const probePhone = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'http://192.168.1.20/phone.mp4':
+const probePhone = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'http://198.51.100.20/phone.mp4':
   Duration: 00:00:12.03, start: 0.000000, bitrate: 17000 kb/s
   Stream #0:0[0x1](eng): Video: h264 (High) (avc1 / 0x31637661), yuvj420p(pc, bt709, progressive), 1920x1080, 16900 kb/s, 29.97 fps, 29.97 tbr, 90k tbn (default)
       Metadata:
@@ -153,14 +158,14 @@ const probeMux = `Input #0, hls, from 'https://media.example.com/x36xhzz.m3u8':
 At least one output file must be specified
 `
 
-const probeAnamorphic = `Input #0, mpegts, from 'http://192.168.1.20/dvd.ts':
+const probeAnamorphic = `Input #0, mpegts, from 'http://198.51.100.20/dvd.ts':
   Duration: 00:01:00.00, start: 1.000000, bitrate: 6000 kb/s
   Stream #0:0[0x100]: Video: mpeg4 (Simple Profile) ([16][0][0][0] / 0x0010), yuv420p(tv, progressive), 720x480 [SAR 32:27 DAR 16:9], 29.97 fps, 29.97 tbr, 90k tbn
   Stream #0:1[0x101](eng): Audio: ac3 ([129][0][0][0] / 0x0081), 48000 Hz, 5.1(side), fltp, 448 kb/s
 At least one output file must be specified
 `
 
-const probeCover = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'http://192.168.1.20/song.m4a':
+const probeCover = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'http://198.51.100.20/song.m4a':
   Duration: 00:03:30.00, start: 0.000000, bitrate: 256 kb/s
   Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 256 kb/s (default)
   Stream #0:1[0x0]: Video: mjpeg (Baseline), yuvj420p(pc, bt470bg/unknown/unknown), 600x600 [SAR 1:1 DAR 1:1], 90k tbr, 90k tbn (attached pic)
@@ -414,9 +419,9 @@ func TestTheFiltersEachWay(t *testing.T) {
 	info := Info{Width: 1280, Height: 720, FPS: 24}
 	scr := Screen{W: 960, H: 480, Rotated: true, PixFmt: "bgra"}
 	for a, want := range map[Aspect]string{
-		AspectFit:     "fps=fps=24/1:start_time=0,scale=852:480:flags=fast_bilinear,format=yuv420p,pad=960:480:54:0:black,transpose=1,scale,format=bgra",
-		AspectFill:    "fps=fps=24/1:start_time=0,crop=iw:trunc(ih*0.888889/2)*2,scale=960:480:flags=fast_bilinear,format=yuv420p,transpose=1,scale,format=bgra",
-		AspectStretch: "fps=fps=24/1:start_time=0,scale=960:480:flags=fast_bilinear,format=yuv420p,transpose=1,scale,format=bgra",
+		AspectFit:     "fps=fps=24/1,scale=852:480:flags=fast_bilinear,format=yuv420p,pad=960:480:54:0:black,transpose=1,scale,format=bgra",
+		AspectFill:    "fps=fps=24/1,crop=iw:trunc(ih*0.888889/2)*2,scale=960:480:flags=fast_bilinear,format=yuv420p,transpose=1,scale,format=bgra",
+		AspectStretch: "fps=fps=24/1,scale=960:480:flags=fast_bilinear,format=yuv420p,transpose=1,scale,format=bgra",
 	} {
 		if got := Filter(info, scr, a); got != want {
 			t.Errorf("%v: %s, want %s", a, got, want)
@@ -482,7 +487,7 @@ func TestTheDecoderArguments(t *testing.T) {
 		{"-threads", "3"},
 		{"-i", "https://media.example.com/bbb.mp4"},
 		{"-map", "0:v:0"},
-		{"-vf", "fps=fps=24/1:start_time=0,scale=852:480:flags=fast_bilinear,format=yuv420p,pad=960:480:54:0:black,transpose=1,scale,format=bgra"},
+		{"-vf", "fps=fps=24/1,scale=852:480:flags=fast_bilinear,format=yuv420p,pad=960:480:54:0:black,transpose=1,scale,format=bgra"},
 		{"-f", "rawvideo", "-pix_fmt", "bgra", "pipe:3"},
 		{"-map", "0:a:0"},
 		{"-af", "aresample=48000:async=1:first_pts=0,acompressor=threshold=0.0125:ratio=5:attack=20:release=800:knee=4:makeup=12:detection=rms,alimiter=limit=0.89:attack=5:release=100:level=disabled", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"},
@@ -505,28 +510,81 @@ func TestTheDecoderArguments(t *testing.T) {
 	// ffmpeg would refuse for an input that opens no TLS.
 	info, _ = ParseProbe(probeAnamorphic)
 	info.Height, info.Width, info.AudioIndex = 1080, 1920, -1
-	a = DecodeArgs(Decoding{URL: "http://192.168.1.20/dvd.ts", Info: info, Screen: Screen{W: 960, H: 480, Rotated: true}, CAFile: "/etc/ssl/certs/ca-certificates.crt"})
+	a = DecodeArgs(Decoding{URL: "http://198.51.100.20/dvd.ts", Info: info, Screen: Screen{W: 960, H: 480, Rotated: true}, CAFile: "/etc/ssl/certs/ca-certificates.crt"})
 	if has("pipe:1") || !has("-threads", "4") || has("-skip_loop_filter") || has("-tls_verify") || has("-ca_file") {
 		t.Errorf("silent 1080p: %q", a)
 	}
 	// Insecure TLS: https unchecked.
-	a = DecodeArgs(Decoding{URL: "https://192.168.1.20/dvd.ts", Info: info, Screen: Screen{W: 960, H: 480, Rotated: true}, CAFile: "/etc/ssl/certs/ca-certificates.crt", Insecure: true})
+	a = DecodeArgs(Decoding{URL: "https://198.51.100.20/dvd.ts", Info: info, Screen: Screen{W: 960, H: 480, Rotated: true}, CAFile: "/etc/ssl/certs/ca-certificates.crt", Insecure: true})
 	if !has("-tls_verify", "0") || has("-ca_file") {
 		t.Errorf("insecure: %q", a)
 	}
 	// Unturned (a panel drawn as it is): no transpose, and a filled screen needs no bars.
-	if f := Filter(Info{Width: 1920, Height: 960}, Screen{W: 960, H: 480, PixFmt: "rgba"}, AspectFit); f != "fps=fps=30/1:start_time=0,scale=960:480:flags=fast_bilinear,format=yuv420p,scale,format=rgba" {
+	if f := Filter(Info{Width: 1920, Height: 960}, Screen{W: 960, H: 480, PixFmt: "rgba"}, AspectFit); f != "fps=fps=30/1,scale=960:480:flags=fast_bilinear,format=yuv420p,scale,format=rgba" {
 		t.Errorf("filter: %s", f)
 	}
 
 	// Through the guard proxy: the proxy given, and its CONNECT allowed.
-	a = DecodeArgs(Decoding{URL: "https://192.168.1.20/x.mp4", Info: info, Screen: Screen{W: 960, H: 480}, Proxy: "http://video:pw@127.0.0.1:4567"})
+	a = DecodeArgs(Decoding{URL: "https://198.51.100.20/x.mp4", Info: info, Screen: Screen{W: 960, H: 480}, Proxy: "http://video:pw@127.0.0.1:4567"})
 	if !has("-http_proxy", "http://video:pw@127.0.0.1:4567") || !has("-protocol_whitelist", "http,https,tcp,tls,hls,crypto,httpproxy") {
 		t.Errorf("proxied: %q", a)
 	}
-	p := ProbeArgs("http://192.168.1.20/x.mp4", "", false, "")
-	if p[len(p)-1] != "http://192.168.1.20/x.mp4" || slices.Index(p, "-protocol_whitelist") < 0 || slices.Index(p, "-ca_file") >= 0 ||
+	p := ProbeArgs("http://198.51.100.20/x.mp4", "", false, "")
+	if p[len(p)-1] != "http://198.51.100.20/x.mp4" || slices.Index(p, "-protocol_whitelist") < 0 || slices.Index(p, "-ca_file") >= 0 ||
 		slices.Index(p, "-max_pixels") < 0 {
 		t.Errorf("probe: %q", p)
+	}
+}
+
+// A stream that changes its picture size mid-way has its filters built again by ffmpeg: the padding to
+// time zero is the output's -fps_mode cfr at the stream's rate, which outlives that, never the fps
+// filter's start_time, which padded the stream so far again and stopped the picture.
+func TestDecodeArgsPadAtTheOutputNotInTheFilter(t *testing.T) {
+	d := Decoding{URL: "http://198.51.100.20/a.ts", Info: Info{Width: 1280, Height: 720, FPS: 25, AudioIndex: -1},
+		Screen: Screen{W: 960, H: 480}}
+	a := DecodeArgs(d)
+	vf := a[slices.Index(a, "-vf")+1]
+	if strings.Contains(vf, "start_time") || !strings.HasPrefix(vf, "fps=fps=25/1,") {
+		t.Errorf("filter %q", vf)
+	}
+	i := slices.Index(a, "-fps_mode")
+	if i < 0 || a[i+1] != "cfr" || a[i+2] != "-r" || a[i+3] != "25/1" || slices.Index(a, "pipe:3") < i {
+		t.Errorf("want -fps_mode cfr -r 25/1 for the picture: %q", a)
+	}
+}
+
+// The decoder's own picture arguments on a stream that steps from one size to another half-way: as many
+// frames as the stream is long, not the first half padded in again when ffmpeg rebuilds the filters.
+func TestDecodeArgsThroughASizeChange(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg")
+	}
+	dir := t.TempDir()
+	parts := []string{}
+	for i, size := range []string{"128x72", "192x108"} {
+		p := filepath.Join(dir, fmt.Sprintf("%d.ts", i))
+		if out, err := exec.Command(ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size="+size+":rate=25",
+			"-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-output_ts_offset", strconv.Itoa(2*i), "-f", "mpegts", p).CombinedOutput(); err != nil {
+			t.Skipf("%v %s", err, out)
+		}
+		b, _ := os.ReadFile(p)
+		parts = append(parts, string(b))
+	}
+	src := filepath.Join(dir, "both.ts")
+	if err := os.WriteFile(src, []byte(strings.Join(parts, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scr := Screen{W: 64, H: 32, PixFmt: "rgba"}
+	d := Decoding{URL: "http://198.51.100.20/both.ts", Info: Info{Width: 128, Height: 72, FPS: 25, AudioIndex: -1}, Screen: scr}
+	a := DecodeArgs(d)
+	pic := a[slices.Index(a, "-map") : slices.Index(a, "pipe:3")+1] // the picture's output, as the player gives it
+	pic[len(pic)-1] = "pipe:1"
+	out, err := exec.Command(ff, append([]string{"-hide_banner", "-loglevel", "error", "-i", src}, pic...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(out) / (64 * 32 * 4); n < 95 || n > 102 {
+		t.Errorf("%d frames from a 4 second stream at 25 a second, want about 100", n)
 	}
 }

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (2nd gen, "cronos", Proto).
+ *
+ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
+ * Copyright (c) 2025-2026 Jack Matthews <jack@jackmatthe.ws>
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-cronos.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (2nd gen, Proto)";
+	compatible = "amazon,cronos-proto", "amazon,cronos", "amzn,cronos", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "proto";
+};
+
+/* Proto Silego mute button trigger is active-high; lens cover switch is present. */
+&gpio_privacy {
+	button_event {
+		gpios = <&pio 47 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* Proto and HVT use the older iCE40 FPGA bitstream (old_fpga_bdid). */
+&fpga_audio {
+	firmware-name = "i2s_to_spi_4ch_v193.bin";
+};
+
+/*
+ * Proto populates OmniVision OV9734 (1MP 720p at 0x36) with 1.2 V DVDD on
+ * mt6323_vgp2_reg while mt6323_vgp1_reg remains 3.3 V for touchscreen
+ * (matching cronos_proto.dts lines 24-50).
+ */
+&mt6323_vgp2_reg {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	/delete-property/ regulator-boot-on;
+};
+
+&i2c0 {
+	/delete-node/ camera@3c;
+
+	ov9734: camera@36 {
+		compatible = "omnivision,ov9734";
+		reg = <0x36>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&camera_pins_default>;
+		clocks = <&seninf>;
+		clock-names = "xvclk";
+		avdd-supply = <&mt6323_vcama_reg>;
+		dovdd-supply = <&mt6323_vcamio_reg>;
+		dvdd-supply = <&mt6323_vgp2_reg>;
+		powerdown-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
+
+		port {
+			ov9734_ep: endpoint {
+				remote-endpoint = <&seninf_csi0_in>;
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <180000000>;
+			};
+		};
+	};
+};
+
+&seninf_csi0_in {
+	remote-endpoint = <&ov9734_ep>;
+};

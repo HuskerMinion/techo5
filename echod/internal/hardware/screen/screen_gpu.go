@@ -71,6 +71,9 @@ func (d *Device) useGPU() {
 	}
 }
 
+// ErrNoGPU is a decoder's frame (PresentMM21) given to a screen the GPU is not drawing.
+var ErrNoGPU = errors.New("screen: the GPU is not drawing the panel")
+
 var errPanelMode = errors.New("screen: the GPU's panel mode differs from the framebuffer's")
 
 // enterGPU has the helper take the panel with the canvas. On failure it is stopped, so the panel stays
@@ -245,6 +248,31 @@ func (d *Device) presentFrameGPU(frame []byte, over image.Rectangle) bool {
 		return false
 	}
 	return true
+}
+
+// presentMM21GPU is PresentMM21 on the GPU. It reports an error when the GPU is not drawing the panel
+// (a decoder's frame cannot be shown by the cores), and drops to the framebuffer when the helper fails.
+func (d *Device) presentMM21GPU(frame []byte, f gpu.MM21, over image.Rectangle) error {
+	d.retryGPU()
+	if d.gpu == nil {
+		return ErrNoGPU
+	}
+	err := lit.present(false, func(bool) (int, error) {
+		d.gpuPath.ahead = false
+		return -1, d.gpu.PresentMM21(frame, f, over)
+	})
+	if err != nil {
+		d.leaveGPU(err)
+	}
+	return err
+}
+
+// UsingGPU is whether the GPU is drawing the panel now: a decoder's frames (PresentMM21) can only be
+// shown by it.
+func (d *Device) UsingGPU() bool {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	return d.gpu != nil && !d.yielded
 }
 
 // leaveGPU goes back to the framebuffer: the helper is stopped, which gives the panel back to the

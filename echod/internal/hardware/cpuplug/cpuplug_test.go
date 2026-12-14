@@ -14,3 +14,20 @@ func TestBusy(t *testing.T) {
 		t.Fatal("no time passed, yet busy")
 	}
 }
+
+func TestOptedIn(t *testing.T) {
+	for _, c := range []struct {
+		cmd  string
+		want bool
+	}{
+		{"", false},
+		{"console=ttyS0 lcm=1-x", false},
+		{"techo5.cpuplug=0", false},
+		{"a techo5.cpuplug=1 b", true},
+		{"xtecho5.cpuplug=1", false},
+	} {
+		if got := optedIn(c.cmd); got != c.want {
+			t.Errorf("optedIn(%q) = %v, want %v", c.cmd, got, c.want)
+		}
+	}
+}

@@ -1,0 +1,178 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+#
+# TECHO5 release init for the Echo Show 5 2nd gen (cronos) on Linux 6.18 (MT8163).
+#
+# PID 1 from the initramfs in the boot partition. It boots the full TECHO5 system from the 6.18 rootfs pair on
+# the store, /store/slots/618 and 618b (/store/active618 names the one to boot), and nothing else:
+#   1. early mounts, the TECHO5 sysctls, a heartbeat-gated hardware watchdog feeder;
+#   2. partitions by GPT name (system, userdata), never by number;
+#   3. the store read-only (noatime), userdata read-only without journal replay, only long enough to
+#      verify and copy the mic FPGA program into /run/fw; then userdata is released, so the rootfs's
+#      boot.sh checks and mounts it read-write with commit=60 as on the 4.9 system;
+#   4. the slot is chosen (sl_choose_slot, read-only) and checked against this kernel (kernel-release, key, modules), the firmware view
+#      /run/fw is staged and firmware_class pointed at it, display and audio modules (where the kernel
+#      has them as modules) are loaded from the slot's tree;
+#   5. mounts are moved into the slot, the watchdog is handed to busybox's daemon, switch_root.
+# Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded by
+# the rootfs's boot.sh from the slot's module tree (techo5-lib.sh t5_wifi_up, t5_bt_up).
+#
+# The same eMMC protections as the 4.9 system: the store and the root are read-only, logs, run and tmp
+# are RAM, no swap, no pstore copy to flash, noatime on everything. This init writes nothing to the
+# eMMC at all. There is no debug shell and no serial login here: when the slot cannot start, the reason
+# goes to the kernel log (pstore keeps it in RAM across the reset), the feeder stops, and the
+# hardware watchdog resets the unit. Which kernel starts next is the boot slot's business.
+#
+# This init does not restore anything: it belongs in a boot slot that the 4.9 backup protects
+# (trial image: bench/init system mode) or in a persistent install with its own rollback plan.
+
+/bin/busybox --install -s /bin
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+BB=/bin/busybox
+
+mkdir -p /proc /sys /dev /run /tmp /store /data /newroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+grep -q '^devtmpfs /dev ' /proc/mounts 2>/dev/null || mount -t devtmpfs -o mode=0755 devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs -o mode=1777,size=32m tmpfs /tmp
+mkdir -p /sys/fs/pstore 2>/dev/null
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+
+for kv in fs/protected_symlinks:1 fs/protected_hardlinks:1 fs/protected_fifos:2 \
+	fs/protected_regular:2 kernel/kptr_restrict:2 kernel/dmesg_restrict:1 \
+	kernel/yama/ptrace_scope:1 kernel/ctrl-alt-del:0 kernel/sysrq:0 \
+	kernel/panic_on_rcu_stall:1; do
+	p=/proc/sys/${kv%%:*}
+	[ -w "$p" ] && echo "${kv##*:}" > "$p" 2>/dev/null
+done
+echo 7 4 1 7 > /proc/sys/kernel/printk 2>/dev/null
+
+WDT_STALL_MAX=60
+now_s() {
+	u=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+	case "$u" in ''|*[!0-9]*) echo 0 ;; *) echo "$u" ;; esac
+}
+beat() { now_s > /run/wdt.hb.tmp && mv -f /run/wdt.hb.tmp /run/wdt.hb; }
+log() {
+	echo "<14>techo5-init: $*" > /dev/kmsg 2>/dev/null
+	echo "$(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*" >> /run/init.log
+}
+(umask 077; : > /run/init.log)
+beat
+log "release init: PID 1 started, kernel $(uname -r) $(uname -m)"
+
+# Heartbeat-gated feeder: pings /dev/watchdog every 5 s only while PID 1 keeps /run/wdt.hb fresh.
+WDT_PID=""
+if [ -c /dev/watchdog ]; then
+	(
+		exec 3>/dev/watchdog || exit 1
+		while true; do
+			now=$(now_s)
+			hb_new=$(cat /run/wdt.hb 2>/dev/null)
+			case "$hb_new" in ''|*[!0-9]*) ;; *) hb=$hb_new ;; esac
+			[ -n "$hb" ] || hb=$now
+			if [ $((now - hb)) -gt "$WDT_STALL_MAX" ]; then
+				echo "<11>techo5-init: heartbeat stalled; letting the watchdog reset" > /dev/kmsg 2>/dev/null
+				while true; do sleep 60; done
+			fi
+			printf '1' >&3 2>/dev/null || true
+			sleep 5
+		done
+	) &
+	WDT_PID=$!
+else
+	log "WARN: no /dev/watchdog"
+fi
+
+# The slot could not start: say why, stop feeding, wait for the reset. No shell.
+fail() {
+	log "FAIL: $*"
+	echo "<2>techo5-init: FAIL: $*; the watchdog resets the unit" > /dev/kmsg 2>/dev/null
+	sync
+	sleep 5
+	[ -n "$WDT_PID" ] && kill -9 "$WDT_PID" 2>/dev/null
+	while true; do sleep 60; done
+}
+
+. /lib/sysinit-lib.sh
+
+# Board check: the image says what it is built for; the device tree must agree.
+BAKED_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
+[ "$BAKED_BOARD" = cronos ] || fail "this init is for cronos (image says: ${BAKED_BOARD:-nothing})"
+grep -aq 'amazon,cronos' /proc/device-tree/compatible 2>/dev/null ||
+	fail "the device tree is not a cronos: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)"
+
+# Partitions by name; the eMMC may probe late.
+i=0
+while [ "$i" -lt 120 ]; do
+	beat
+	[ -n "$(sl_part_by_name system)" ] && [ -n "$(sl_part_by_name userdata)" ] && break
+	sleep 0.5
+	i=$((i + 1))
+done
+STORE_DEV=$(sl_part_by_name system)
+DATA_DEV=$(sl_part_by_name userdata)
+[ -n "$STORE_DEV" ] && [ -n "$DATA_DEV" ] || fail "partitions by name: system=${STORE_DEV:-MISSING} userdata=${DATA_DEV:-MISSING}"
+log "partitions: system=$STORE_DEV userdata=$DATA_DEV"
+beat
+
+# The store: mounted read-only, but as an ordinary ro mount (journal replay allowed, the block device NOT
+# set read-only): the store is the root's backing filesystem, never unmounted, and slotctl (slot tries, commit,
+# install, switch, rollback) and the kernel package must be able to `mount -o remount,rw /store` later. A
+# noload mount, or a read-only block device, would make that impossible for good. Nothing is written here
+# except a journal replay after an unclean shutdown, which any read needs.
+blockdev --setrw "$STORE_DEV" 2>/dev/null
+mount -t ext4 -o ro,noatime,nosuid,nodev "$STORE_DEV" /store 2>/dev/null || fail "cannot mount $STORE_DEV"
+[ -e /store/.techo5-store ] || fail "$STORE_DEV is not a TECHO5 store"
+# The slot: the active one of the pair 618/618b, or the other when the active has no tries left, is bad
+# or does not match this kernel. This init only reads the states; boot.sh takes the try.
+sl_choose_slot || fail "$SL_WHY"
+[ -z "$SL_CHOICE" ] || log "slot choice${SL_CHOICE}"
+log "slot $SL_SLOT_NAME: $(cat "$SL_SLOT_DIR/etc/techo5-release" 2>/dev/null)"
+
+# Userdata, read-only and without journal replay, for the FPGA program only.
+blockdev --setro "$DATA_DEV" 2>/dev/null
+if mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data 2>/dev/null; then
+	DATA_UP=1
+else
+	DATA_UP=0
+	log "WARN: userdata did not mount read-only; no FPGA program"
+fi
+beat
+sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no MT7668 firmware in the store; Wi-Fi will not start"
+[ "$DATA_UP" = 1 ] && umount /data 2>/dev/null
+blockdev --setrw "$DATA_DEV" 2>/dev/null
+# A unit without the verified FPGA program has no microphones. That alone must not make the unit
+# loop through resets, so the boot goes on and says so in /run/techo5/no-fpga (a try counter that
+# refuses to commit a kernel without it belongs to the persistent-install work, B2).
+mkdir -p /run/techo5
+if [ "$SL_FPGA" != ok ]; then
+	echo "$SL_FPGA" > /run/techo5/no-fpga
+	log "WARN: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw (install-fpga-fw.sh, from the 4.9 system); microphones will not work"
+fi
+beat
+
+mount --bind "$SL_SLOT_DIR" /newroot || fail "bind mount of slot $SL_SLOT_NAME failed"
+mount -o remount,ro,bind /newroot 2>/dev/null || fail "slot $SL_SLOT_NAME will not go read-only"
+sl_load_modules "$SL_SLOT_DIR" $SL_DISP_MODS $SL_AUDIO_MODS
+beat
+
+echo "$SL_SLOT_NAME" > /run/techo5/slot
+sync
+log "switching root to slot $SL_SLOT_NAME"
+# Nothing from the initramfs may keep running; busybox's watchdog daemon takes over right after.
+kill -9 -1 2>/dev/null
+if [ -c /dev/watchdog ]; then
+	$BB watchdog -T 31 -t 5 /dev/watchdog 2>/dev/null || true
+fi
+for m in store run tmp dev sys proc; do
+	mkdir -p "/newroot/$m"
+	mount --move "/$m" "/newroot/$m" || echo "<3>techo5-init: moving /$m failed" > /dev/kmsg
+done
+mkdir -p /newroot/data
+exec $BB switch_root /newroot /sbin/init
+echo "<2>techo5-init: switch_root failed" > /dev/kmsg
+while true; do sleep 60; done

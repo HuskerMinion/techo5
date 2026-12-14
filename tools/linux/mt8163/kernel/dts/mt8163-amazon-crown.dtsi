@@ -1,0 +1,1004 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Common device tree for Amazon Echo Show 8 (1st gen, "crown", MT8163).
+ *
+ * Brings up the four Cortex-A53 cores under stock Amazon BL31 (tee1) with
+ * SYM827 CPU DVFS, Mali-T720 GPU, MT6323 PMIC, AUXADC/TMP103 thermal zones,
+ * eMMC HS200 (mmc0), MT7668S SDIO Wi-Fi/BT (mmc2 + GPIO 28 WIFI_PWR + GPIO 32
+ * PMU_EN), UART0, USB0 peripheral gadget, 800x1280 Jadard JD936x MIPI-DSI
+ * panel + TPS65132 +/-5.8 V LCD bias + DISP_PWM0 backlight, FocalTech FT5426
+ * touchscreen, Solteam JSA1214 ambient light sensor, volume keys, camera
+ * shutter switch, amazon-gating hardware mute latch, MT8163 AFE + Lattice SPI
+ * 6-mic FPGA + dual TLV320AIC3101 ADCs (0x18/0x19) + RT5616 DAC, and
+ * OmniVision OV9734 1MP 720p MIPI CSI-2 camera -> SENINF -> CAM IMGO.
+ *
+ * Derived from bengris32/linux-mtk (mt8163/7.0) and Amazon Echo Show 8
+ * (1st gen) GPL kernel source.
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+#include "mt8163.dtsi"
+#include "mt6323.dtsi"
+
+/ {
+	aliases {
+		/* eMMC is always mmcblk0, whatever order the hosts probe in. */
+		mmc0 = &mmc0;
+		serial0 = &uart0;
+	};
+
+	chosen {
+		/* Stock LK expects /chosen/bootargs to exist before appending to it. */
+		bootargs = "";
+		stdout-path = "serial0:921600n8";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		/* 1 GiB DRAM on crown; stock LK rewrites actual size at boot. */
+		reg = <0 0x40000000 0 0x40000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * Stock Amazon BL31 (tee1) lives at 0x43000000. Keep it unmapped
+		 * so the kernel never touches secure monitor memory.
+		 */
+		bl31_secmon_reserved: secmon@43000000 {
+			reg = <0 0x43000000 0 0x30000>;
+			no-map;
+		};
+
+		/*
+		 * Stock LK's ram_console occupies 0x44400000..0x44410000, and
+		 * the 4.9 kernel mounts pstore/ramoops at 0x44410000 (size
+		 * 0xe0000, record 0x1000, console 0x10000, pmsg 0x10000).
+		 */
+		ram_console_reserved: ram-console@44400000 {
+			reg = <0 0x44400000 0 0x10000>;
+			no-map;
+		};
+
+		ramoops@44410000 {
+			compatible = "ramoops";
+			reg = <0 0x44410000 0 0xe0000>;
+			record-size = <0x1000>;
+			console-size = <0x10000>;
+			pmsg-size = <0x10000>;
+		};
+	};
+
+	disp_backlight: display-backlight {
+		compatible = "pwm-backlight";
+		pwms = <&disp_pwm0 0 500000>;
+		brightness-levels = <0 1023>;
+		num-interpolated-steps = <1023>;
+		default-brightness-level = <512>;
+	};
+
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_pins>;
+
+		key-volume-up {
+			label = "Volume Up";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&pio 36 GPIO_ACTIVE_LOW>;
+			debounce-interval = <20>;
+		};
+
+		key-volume-down {
+			label = "Volume Down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			gpios = <&pio 37 GPIO_ACTIVE_LOW>;
+			debounce-interval = <20>;
+		};
+
+		switch-camera-lens-cover {
+			label = "Camera Lens Cover";
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_CAMERA_LENS_COVER>;
+			gpios = <&pio 142 GPIO_ACTIVE_LOW>;
+			debounce-interval = <50>;
+		};
+	};
+
+	/* One-way hardware microphone/camera privacy mute latch. */
+	amazon_gating: amazon-gating {
+		compatible = "amazon,gating", "amazon-gating";
+		pinctrl-names = "default";
+		pinctrl-0 = <&amazon_gating_pins>;
+		state-gpios = <&pio 48 GPIO_ACTIVE_LOW>;
+		enable-gpios = <&pio 27 GPIO_ACTIVE_HIGH>;
+
+		input_event {
+			label = "mute";
+			linux,code = <KEY_POWER>;
+			debounce-interval = <50>;
+			wakeup-source;
+			gpios = <&pio 47 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	/* GPIO 32 drives MT7668S PMU_EN (active-high, 500 ms startup delay). */
+	sdio_fixed_3v3: regulator-sdio-vmmc {
+		compatible = "regulator-fixed";
+		pinctrl-names = "default";
+		pinctrl-0 = <&sdio_vmmc_pins>;
+		regulator-name = "vmmc_sdio";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 32 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <500000>;
+		off-on-delay-us = <5000>;
+	};
+
+	/* Fixed 1.15 V rail supplying the Mali-T720 GPU on Amazon MT8163 boards. */
+	vgpu_1v15: regulator-vgpu {
+		compatible = "regulator-fixed";
+		regulator-name = "vgpu_1v15";
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1150000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	/*
+	 * External 24.576 MHz master clock output by MT8163 AFE I2S1_MCK on
+	 * GPIO 6 (shared by dual TLV320AIC3101 ADCs, RT5616 DAC, and FPGA).
+	 */
+	show_mclk_24m576: clock-audio-mclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24576000>;
+		clock-output-names = "show_mclk_24m576";
+	};
+
+	sound: sound {
+		compatible = "amzn,mt8163-show-sound";
+		pinctrl-names = "default";
+		pinctrl-0 = <&aud_pins_default>;
+		mediatek,platform = <&afe>;
+		amzn,spi-platform = <&fpga_audio>;
+		amzn,dac-codec = <&rt5616>;
+		amzn,adc-codec = <&tlv320aic3101_a>;
+		extamp-gpios = <&pio 35 GPIO_ACTIVE_HIGH>;
+		amzn,active-low-extamp-switch;
+		mic-enable-gpios = <&pio 46 GPIO_ACTIVE_HIGH>;
+		hp-det-gpios = <&pio 26 GPIO_ACTIVE_LOW>;
+	};
+};
+
+/*
+ * Keep stock Amazon BL31 (tee1) untouched: use PSCI v0.1 so Linux does not
+ * call PSCI_VERSION or override mtk-wdt reboot (priority 128 vs PSCI 129).
+ */
+&psci {
+	compatible = "arm,psci";
+	method = "smc";
+	cpu_on = <0xc4000003>;
+};
+
+&cpu0 {
+	proc-supply = <&sym827_vproc>;
+};
+
+&cpu1 {
+	proc-supply = <&sym827_vproc>;
+};
+
+&cpu2 {
+	proc-supply = <&sym827_vproc>;
+};
+
+&cpu3 {
+	proc-supply = <&sym827_vproc>;
+};
+
+&auxadc {
+	status = "okay";
+};
+
+&efuse {
+	status = "okay";
+};
+
+&thermal {
+	status = "okay";
+};
+
+&afe {
+	status = "okay";
+};
+
+&gpu {
+	mali-supply = <&vgpu_1v15>;
+	status = "okay";
+};
+
+&mmsys {
+	status = "okay";
+};
+
+&smi_common {
+	status = "okay";
+};
+
+&iommu {
+	status = "okay";
+};
+
+&larb0 {
+	status = "okay";
+};
+
+&larb2 {
+	status = "okay";
+};
+
+&disp_pwm0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&disp_pwm0_pins>;
+	status = "okay";
+};
+
+&mipi_tx0 {
+	status = "okay";
+};
+
+&dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "amazon,crown-jd936x";
+		reg = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&lcm_pins_default>;
+		reset-gpios = <&pio 83 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&mt6323_vio28_reg>;
+		vccio-supply = <&mt6323_vgp3_reg>;
+		vsp-supply = <&tps65132_pos>;
+		vsn-supply = <&tps65132_neg>;
+		backlight = <&disp_backlight>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+
+	port {
+		dsi0_out: endpoint {
+			remote-endpoint = <&panel_in>;
+		};
+	};
+};
+
+&seninf {
+	status = "okay";
+};
+
+&seninf_port0 {
+	seninf_csi0_in: endpoint {
+		remote-endpoint = <&ov9734_ep>;
+		data-lanes = <1>;
+	};
+};
+
+&cam {
+	status = "okay";
+};
+
+&i2c0 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins_default>;
+	status = "okay";
+
+	tlv320aic3101_a: tlv320aic3101@18 {
+		compatible = "ti,tlv320aic3101";
+		reg = <0x18>;
+		/*
+		 * RESET# (GPIO 24, active low) is not given to the aic3x driver: it holds reset
+		 * while it writes the register cache at probe (cronos trial 13). aic3101_reset_hog
+		 * holds it high, as Amazon's 4.9 leaves it.
+		 */
+		clocks = <&show_mclk_24m576>;
+		clock-names = "mclk";
+		/* ADC analog supply: VIBR at 3.0 V, enabled at probe (Amazon 4.9 driver and dtsi). */
+		vibr-supply = <&mt6323_vibr_reg>;
+	};
+
+	tlv320aic3101_b: tlv320aic3101@19 {
+		compatible = "ti,tlv320aic3101";
+		reg = <0x19>;
+		clocks = <&show_mclk_24m576>;
+		clock-names = "mclk";
+	};
+
+	ov9734: camera@36 {
+		compatible = "omnivision,ov9734";
+		reg = <0x36>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&camera_pins_default>;
+		clocks = <&seninf>;
+		clock-names = "xvclk";
+		avdd-supply = <&mt6323_vcama_reg>;
+		dovdd-supply = <&mt6323_vcamio_reg>;
+		dvdd-supply = <&mt6323_vgp2_reg>;
+		powerdown-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
+		cam-pwr-en-gpios = <&pio 45 GPIO_ACTIVE_HIGH>;
+
+		port {
+			ov9734_ep: endpoint {
+				remote-endpoint = <&seninf_csi0_in>;
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <180000000>;
+			};
+		};
+	};
+
+	lcd_bias: regulator@3e {
+		compatible = "ti,tps65132";
+		reg = <0x3e>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&lcd_bias_pins>;
+
+		tps65132_pos: outp {
+			regulator-name = "outp";
+			regulator-min-microvolt = <5800000>;
+			regulator-max-microvolt = <5800000>;
+			enable-gpios = <&pio 8 GPIO_ACTIVE_HIGH>;
+			regulator-boot-on;
+		};
+
+		tps65132_neg: outn {
+			regulator-name = "outn";
+			regulator-min-microvolt = <5800000>;
+			regulator-max-microvolt = <5800000>;
+			enable-gpios = <&pio 9 GPIO_ACTIVE_HIGH>;
+			regulator-boot-on;
+		};
+	};
+
+	light-sensor@44 {
+		compatible = "solteam,jsa1214";
+		reg = <0x44>;
+		vdd-supply = <&mt6323_vcn28_reg>;
+	};
+};
+
+&i2c1 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins_default>;
+	status = "okay";
+
+	sym827_vproc: regulator@60 {
+		compatible = "silergy,sym827";
+		reg = <0x60>;
+		fcs,suspend-voltage-selector = <1>;
+		regulator-name = "sym827-vproc";
+		regulator-min-microvolt = <600000>;
+		regulator-max-microvolt = <1387500>;
+		regulator-enable-ramp-delay = <400>;
+		regulator-ramp-delay = <8000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&i2c2 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins_default>;
+	status = "okay";
+
+	rt5616: codec@1b {
+		compatible = "realtek,rt5616";
+		reg = <0x1b>;
+		clocks = <&show_mclk_24m576>;
+		clock-names = "mclk";
+	};
+
+	/*
+	 * Touch IRQ is wired to GPIO 122 (MT8163_PIN_122_MSDC1_CLK, which maps
+	 * to &pio EINT 123), while touch RESET is GPIO 123.
+	 */
+	touchscreen@38 {
+		compatible = "focaltech,ft5426";
+		reg = <0x38>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_pins>;
+		interrupt-parent = <&pio>;
+		interrupts = <123 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&pio 123 GPIO_ACTIVE_LOW>;
+		vcc-supply = <&mt6323_vgp1_reg>;
+		iovcc-supply = <&mt6323_vio18_reg>;
+		touchscreen-size-x = <800>;
+		touchscreen-size-y = <1280>;
+	};
+
+	tmp103_0: tmp103@71 {
+		compatible = "ti,tmp103";
+		reg = <0x71>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	tmp103_1: tmp103@72 {
+		compatible = "ti,tmp103";
+		reg = <0x72>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	tmp103_2: tmp103@73 {
+		compatible = "ti,tmp103";
+		reg = <0x73>;
+		#thermal-sensor-cells = <0>;
+	};
+};
+
+&spi {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi_pins_default>;
+	status = "okay";
+
+	fpga_audio: spi@0 {
+		compatible = "amzn-mtk,spi-audio-pltfm";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		amzn,num-channels = <6>;
+		firmware-name = "i2s_to_spi_6ch_v183.bin";
+		reset-gpios = <&pio 51 GPIO_ACTIVE_HIGH>;
+		vcamaf-supply = <&mt6323_vcamaf_reg>;
+		vgp3-supply = <&mt6323_vcn18_reg>;
+		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk";
+		pinctrl-0 = <&aud_pins_i2s1_mode0>;
+		pinctrl-1 = <&aud_pins_i2s1_mode1>;
+		pinctrl-2 = <&aud_pins_i2s_mclk>;
+	};
+};
+
+&thermal_zones {
+	board0_thermal: board0-thermal {
+		polling-delay-passive = <0>;
+		polling-delay = <5000>;
+		thermal-sensors = <&tmp103_0>;
+
+		trips {
+			board0_crit: board0-crit {
+				temperature = <105000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+	};
+
+	board1_thermal: board1-thermal {
+		polling-delay-passive = <0>;
+		polling-delay = <5000>;
+		thermal-sensors = <&tmp103_1>;
+
+		trips {
+			board1_crit: board1-crit {
+				temperature = <105000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+	};
+
+	board2_thermal: board2-thermal {
+		polling-delay-passive = <0>;
+		polling-delay = <5000>;
+		thermal-sensors = <&tmp103_2>;
+
+		trips {
+			board2_crit: board2-crit {
+				temperature = <105000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+	};
+};
+
+&mmc0 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc0_pins_default>;
+	pinctrl-1 = <&mmc0_pins_uhs>;
+	bus-width = <8>;
+	mediatek,latch-ck = <1>;
+	max-frequency = <200000000>;
+	cap-mmc-highspeed;
+	mmc-hs200-1_8v;
+	cap-mmc-hw-reset;
+	vmmc-supply = <&mt6323_vemc3v3_reg>;
+	vqmmc-supply = <&mt6323_vio18_reg>;
+	assigned-clocks = <&topckgen CLK_TOP_MSDC30_0_SEL>;
+	assigned-clock-parents = <&topckgen CLK_TOP_MSDCPLL_D2>;
+	non-removable;
+	status = "okay";
+};
+
+&mmc2 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc2_pins_default>;
+	pinctrl-1 = <&mmc2_pins_uhs>;
+	resets = <&infracfg MT8163_INFRA_RST0_MSDC2>;
+	reset-names = "hrst";
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	enable-sdio-wakeup;
+	non-removable;
+	no-sd;
+	no-mmc;
+	vmmc-supply = <&sdio_fixed_3v3>;
+	vqmmc-supply = <&mt6323_vio18_reg>;
+	assigned-clocks = <&topckgen CLK_TOP_MSDC30_2_SEL>;
+	assigned-clock-parents = <&topckgen CLK_TOP_MSDCPLL_D2>;
+	status = "okay";
+};
+
+/* Critical and boot-on MT6323 PMIC rails matching stock crown.dtsi + crown_pvt.dts. */
+&mt6323_vproc_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vsys_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vtcxo_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vcn28_reg {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+};
+
+&mt6323_vcn33_bt_reg {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vcn33_wifi_reg {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_va_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vcama_reg {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+};
+
+&mt6323_vio28_reg {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	regulator-boot-on;
+};
+
+&mt6323_vusb_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vmc_reg {
+	regulator-boot-on;
+};
+
+&mt6323_vmch_reg {
+	regulator-boot-on;
+};
+
+&mt6323_vemc3v3_reg {
+	regulator-boot-on;
+};
+
+/* 3.3 V touch supply (crown_*.dts lines 38-43). */
+&mt6323_vgp1_reg {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+/* 1.2 V OV9734 camera DVDD rail; gated by driver (never always-on/boot-on). */
+&mt6323_vgp2_reg {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+};
+
+&mt6323_vgp3_reg {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-boot-on;
+};
+
+/* TLV320AIC3101 microphone ADC analog supply: 3.0 V, always on, as in Amazon's 4.9 dtsi. */
+&mt6323_vibr_reg {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vcamaf_reg {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+};
+
+&mt6323_vsim1_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vrtc_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vrf18_reg {
+	regulator-boot-on;
+};
+
+&mt6323_vm_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vio18_reg {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&mt6323_vcamd_reg {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+/*
+ * Note: &pio interrupt specifiers index by EINT number, not GPIO number.
+ * EINT 24 maps to PIN 2 (PWRAP_INT) in pinctrl-mtk-mt8163.h, so it does not
+ * collide with GPIO 24 (PIN 24 / EINT 2, TLV320AIC3101 reset).
+ */
+&pmic {
+	interrupts-extended = <&pio 24 IRQ_TYPE_LEVEL_HIGH>;
+};
+
+&u2phy0 {
+	status = "okay";
+};
+
+&usb0 {
+	/* Micro-USB debug pads have no 5 V VBUS boost; run in peripheral mode. */
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins_default>;
+	status = "okay";
+};
+
+&pio {
+	/* TLV320AIC3101 RESET# released from boot, as Amazon's 4.9 leaves it. */
+	aic3101_reset_hog: aic3101-reset-hog {
+		gpio-hog;
+		gpios = <24 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "aic3101-reset";
+	};
+
+	amazon_gating_pins: amazon-gating-pins {
+		pins-enable {
+			pinmux = <MT8163_PIN_27_EINT5__FUNC_GPIO27>;
+			output-low;
+		};
+
+		pins-events {
+			pinmux = <MT8163_PIN_47_EINT15__FUNC_GPIO47>,
+				 <MT8163_PIN_48_EINT16__FUNC_GPIO48>;
+			bias-disable;
+			input-enable;
+		};
+	};
+
+	aud_pins_default: aud-board-pins {
+		pins_i2s {
+			pinmux = <MT8163_PIN_18_PCM_CLK__FUNC_I2S0_BCK0>,
+				 <MT8163_PIN_19_PCM_SYNC__FUNC_I2S0_LRCK>,
+				 <MT8163_PIN_20_PCM_RX__FUNC_I2S0_DI>,
+				 <MT8163_PIN_21_PCM_TX__FUNC_I2S3_DO>;
+		};
+
+		pins_ctrl {
+			pinmux = <MT8163_PIN_24_EINT2__FUNC_GPIO24>,
+				 <MT8163_PIN_35_KPROW2__FUNC_GPIO35>,
+				 <MT8163_PIN_46_EINT14__FUNC_GPIO46>,
+				 <MT8163_PIN_51_EINT19__FUNC_GPIO51>;
+		};
+
+		pins_hp_det {
+			pinmux = <MT8163_PIN_26_EINT4__FUNC_GPIO26>;
+			bias-disable;
+			input-enable;
+		};
+	};
+
+	aud_pins_i2s1_mode0: aud-i2s1-mode0-pins {
+		pins {
+			pinmux = <MT8163_PIN_72_I2S_DATA_IN__FUNC_GPIO72>,
+				 <MT8163_PIN_73_I2S_LRCK__FUNC_GPIO73>,
+				 <MT8163_PIN_74_I2S_BCK__FUNC_GPIO74>;
+		};
+	};
+
+	aud_pins_i2s1_mode1: aud-i2s1-mode1-pins {
+		pins {
+			pinmux = <MT8163_PIN_72_I2S_DATA_IN__FUNC_I2S1_DO>,
+				 <MT8163_PIN_73_I2S_LRCK__FUNC_I2S1_LRCK>,
+				 <MT8163_PIN_74_I2S_BCK__FUNC_I2S1_BCK>;
+			drive-strength = <MTK_DRIVE_8mA>;
+		};
+	};
+
+	aud_pins_i2s_mclk: aud-i2s1-mclk-pins {
+		pins {
+			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_I2S1_MCK>;
+		};
+	};
+
+	camera_pins_default: camera-pins {
+		/*
+		 * Pins 101..106 are dedicated MIPI_RX_ANA CSI0 input pads
+		 * gated by MIPI_RX_ANA (0x10217000) rather than digital IES.
+		 */
+		pins_csi0 {
+			pinmux = <MT8163_PIN_101_RDN0__FUNC_RDN0>,
+				 <MT8163_PIN_102_RDP0__FUNC_RDP0>,
+				 <MT8163_PIN_105_RCN__FUNC_RCN>,
+				 <MT8163_PIN_106_RCP__FUNC_RCP>;
+		};
+
+		pins_mclk {
+			pinmux = <MT8163_PIN_119_CMMCLK__FUNC_CMMCLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+		};
+
+		pins_ctrl {
+			pinmux = <MT8163_PIN_23_EINT1__FUNC_GPIO23>,
+				 <MT8163_PIN_45_EINT13__FUNC_GPIO45>;
+		};
+	};
+
+	disp_pwm0_pins: disp-pwm0-pins {
+		pins {
+			pinmux = <MT8163_PIN_59_DISP_PWM__FUNC_DISP_PWM>;
+		};
+	};
+
+	gpio_keys_pins: gpio-keys-pins {
+		pins {
+			pinmux = <MT8163_PIN_36_KPCOL0__FUNC_GPIO36>,
+				 <MT8163_PIN_37_KPCOL1__FUNC_GPIO37>,
+				 <MT8163_PIN_142_EINT21__FUNC_GPIO142>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
+	i2c0_pins_default: i2c0-pins {
+		pins {
+			pinmux = <MT8163_PIN_75_SDA0__FUNC_SDA0_0>,
+				 <MT8163_PIN_76_SCL0__FUNC_SCL0_0>;
+			bias-disable;
+		};
+	};
+
+	i2c1_pins_default: i2c1-pins {
+		pins {
+			pinmux = <MT8163_PIN_57_SDA1__FUNC_SDA1_0>,
+				 <MT8163_PIN_58_SCL1__FUNC_SCL1_0>;
+			bias-disable;
+		};
+	};
+
+	i2c2_pins_default: i2c2-pins {
+		pins {
+			pinmux = <MT8163_PIN_77_SDA2__FUNC_SDA2_0>,
+				 <MT8163_PIN_78_SCL2__FUNC_SCL2_0>;
+			bias-disable;
+		};
+	};
+
+	lcd_bias_pins: lcd-bias-pins {
+		pins {
+			pinmux = <MT8163_PIN_8_AUD_DAT_MISO__FUNC_GPIO8>,
+				 <MT8163_PIN_9_AUD_DAT_MOSI__FUNC_GPIO9>;
+		};
+	};
+
+	lcm_pins_default: lcm-pins {
+		pins-reset {
+			pinmux = <MT8163_PIN_83_LCM_RST__FUNC_GPIO83>;
+		};
+	};
+
+	mmc0_pins_default: emmc-sdr-pins {
+		pins_cmd_dat {
+			pinmux = <MT8163_PIN_137_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8163_PIN_136_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8163_PIN_135_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8163_PIN_134_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8163_PIN_130_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8163_PIN_129_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8163_PIN_128_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8163_PIN_127_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8163_PIN_132_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		pins_clk {
+			pinmux = <MT8163_PIN_133_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			bias-pull-down;
+		};
+
+		pins_rst {
+			pinmux = <MT8163_PIN_131_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	mmc0_pins_uhs: emmc-uhs-pins {
+		pins_cmd_dat {
+			pinmux = <MT8163_PIN_137_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8163_PIN_136_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8163_PIN_135_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8163_PIN_134_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8163_PIN_130_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8163_PIN_129_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8163_PIN_128_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8163_PIN_127_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8163_PIN_132_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins_clk {
+			pinmux = <MT8163_PIN_133_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins_rst {
+			pinmux = <MT8163_PIN_131_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	/*
+	 * Mainline mtk-sd selects "default" during 400 kHz SDIO enumeration
+	 * before switching to "state_uhs": both states must enable IES + pull-up
+	 * on CMD/DAT0..3 and hold GPIO 28 (MT7668S power/enable) high.
+	 */
+	mmc2_pins_default: sdio-default-pins {
+		pins_cmd_dat {
+			pinmux = <MT8163_PIN_87_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8163_PIN_88_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8163_PIN_89_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8163_PIN_90_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8163_PIN_85_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins_clk {
+			pinmux = <MT8163_PIN_86_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins_wifi_pwr {
+			pinmux = <MT8163_PIN_28_EINT6__FUNC_GPIO28>;
+			output-high;
+		};
+	};
+
+	mmc2_pins_uhs: sdio-uhs-pins {
+		pins_cmd_dat {
+			pinmux = <MT8163_PIN_87_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8163_PIN_88_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8163_PIN_89_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8163_PIN_90_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8163_PIN_85_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins_clk {
+			pinmux = <MT8163_PIN_86_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins_wifi_pwr {
+			pinmux = <MT8163_PIN_28_EINT6__FUNC_GPIO28>;
+			output-high;
+		};
+	};
+
+	sdio_vmmc_pins: sdio-vmmc-pins {
+		pins {
+			pinmux = <MT8163_PIN_32_EINT10__FUNC_GPIO32>;
+		};
+	};
+
+	spi_pins_default: spi-pins {
+		pins {
+			pinmux = <MT8163_PIN_53_SPI_CS__FUNC_SPI_CSB>,
+				 <MT8163_PIN_54_SPI_CK__FUNC_SPI_CLK>,
+				 <MT8163_PIN_55_SPI_MI__FUNC_SPI_MI>,
+				 <MT8163_PIN_56_SPI_MO__FUNC_SPI_MO>;
+			bias-disable;
+			drive-strength = <MTK_DRIVE_6mA>;
+			input-schmitt-enable;
+		};
+	};
+
+	touch_pins: touch-pins {
+		pins-irq {
+			pinmux = <MT8163_PIN_122_MSDC1_CLK__FUNC_GPIO122>;
+			bias-disable;
+			input-enable;
+		};
+
+		pins-rst {
+			pinmux = <MT8163_PIN_123_MSDC1_DAT0__FUNC_GPIO123>;
+			output-high;
+		};
+	};
+
+	uart0_pins_default: uart0-pins {
+		pins {
+			pinmux = <MT8163_PIN_79_URXD0__FUNC_URXD0>,
+				 <MT8163_PIN_80_UTXD0__FUNC_UTXD0>;
+		};
+	};
+};

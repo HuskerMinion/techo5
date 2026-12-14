@@ -38,6 +38,14 @@ type Info struct {
 	PixFmt     string
 	Interlaced bool
 
+	// Profile is the codec's profile as ffmpeg names it ("High", "Main 10"), "" when it said none.
+	Profile string
+
+	// BT709 is whether the picture's colors are BT.709 (else BT.601), and FullRange whether its levels
+	// are full range (else limited): as the stream tags them, and where it does not, BT.709 for a picture
+	// of 720 rows or more and BT.601 below, as players do. What the hardware path hands the GPU.
+	BT709, FullRange bool
+
 	// Duration is how long it runs, 0 for a live stream or one that does not say.
 	Duration time.Duration
 }
@@ -122,6 +130,7 @@ var (
 	// The pixel format, after the codec's own parenthesis, with what ffmpeg says of the picture in its
 	// own: "yuv420p(tv, bt709, progressive)", "yuv420p(top first)".
 	rePixFmt     = regexp.MustCompile(`, ((?:yuvj?|nv|gray|rgb|bgr|p0)[0-9a-z]*)(?:\(([^)]*)\))?`)
+	reProfile    = regexp.MustCompile(`^ \(([^)]+)\)`)
 	reInterlaced = regexp.MustCompile(`\b(top|bottom) first\b|\b[tb][tb]\b`)
 	reSAR        = regexp.MustCompile(`\[SAR (\d+):(\d+) DAR`)
 	reFPS        = regexp.MustCompile(`, ([0-9.]+) fps\b`)
@@ -152,6 +161,8 @@ func ParseProbe(out string) (Info, error) {
 		pixFmt        string
 		interlaced    bool
 		tooFast       bool
+		profile       string
+		colorTags     string // what ffmpeg says in the pixel format's parenthesis
 	}
 	type audioStream struct {
 		idx, n, program int
@@ -198,7 +209,11 @@ func ParseProbe(out string) (Info, error) {
 		case "Video":
 			v := videoStream{idx: nv, n: n, program: program, sarN: 1, sarD: 1, codec: codec, usable: usableVideo(codec),
 				attachedImage: strings.Contains(rest, "(attached pic)")}
+			if s := reProfile.FindStringSubmatch(rest); s != nil {
+				v.profile = s[1]
+			}
 			if s := rePixFmt.FindStringSubmatch(rest); s != nil {
+				v.colorTags = s[2]
 				v.pixFmt = s[1]
 				v.interlaced = reInterlaced.MatchString(s[2])
 			}
@@ -218,7 +233,7 @@ func ParseProbe(out string) (Info, error) {
 					v.fps *= 1000
 				}
 			}
-			if v.usable && tooFast(codec, v.w, v.h, v.fps) {
+			if v.usable && tooFast(codec, v.w, v.h, v.fps) && !hwTakes(codec, v.profile, v.pixFmt, v.w, v.h, v.interlaced, v.fps) {
 				v.usable, v.tooFast = false, true
 			}
 			vids = append(vids, v)
@@ -235,6 +250,7 @@ func ParseProbe(out string) (Info, error) {
 	}
 
 	best := -1
+	hwOn := hwProbe()
 	for i, v := range vids {
 		if !v.usable || v.attachedImage || v.w <= 0 || v.h <= 0 {
 			continue
@@ -245,6 +261,12 @@ func ParseProbe(out string) (Info, error) {
 		}
 		b := vids[best]
 		switch {
+		case hwOn && v.h <= p1080h && b.h <= p1080h && hwTakes(v.codec, v.profile, v.pixFmt, v.w, v.h, v.interlaced, v.fps) != hwTakes(b.codec, b.profile, b.pixFmt, b.w, b.h, b.interlaced, b.fps):
+			// With the hardware decoder, a variant it takes over one the cores would decode (VP9 takes two
+			// of the four): its codec decides, not its height.
+			if hwTakes(v.codec, v.profile, v.pixFmt, v.w, v.h, v.interlaced, v.fps) {
+				best = i
+			}
 		case v.h <= most && (b.h > most || v.h > b.h):
 			best = i // a bigger one within reach, or the first within reach
 		case v.h > most && b.h > most && v.h < b.h:
@@ -270,6 +292,8 @@ func ParseProbe(out string) (Info, error) {
 	info.VideoIndex, info.VideoCodec = v.idx, v.codec
 	info.Width, info.Height, info.FPS, info.Rotation = v.w, v.h, v.fps, v.rotation
 	info.PixFmt, info.Interlaced = v.pixFmt, v.interlaced
+	info.Profile = v.profile
+	info.BT709, info.FullRange = colorOf(v.colorTags, v.pixFmt, v.h)
 	if v.sarN > 0 && v.sarD > 0 {
 		info.SARNum, info.SARDen = v.sarN, v.sarD
 	}
@@ -293,4 +317,30 @@ func ParseProbe(out string) (Info, error) {
 		info.AudioCodec = auds[0].codec // there, but not one this device decodes: the video plays silent
 	}
 	return info, nil
+}
+
+// p1080h is the tallest picture the hardware path takes (1920x1088).
+const p1080h = 1088
+
+// colorOf is whether a picture is BT.709 and whether it is full range, from what ffmpeg tags it with (the
+// words in its pixel format's parenthesis), its pixel format (yuvj420p is full range) and its height.
+// Untagged, it is BT.709 limited from 720 rows up and BT.601 below.
+func colorOf(tags, pixFmt string, h int) (bt709, full bool) {
+	bt709 = h >= 720
+	for _, t := range strings.Split(tags, ",") {
+		switch strings.TrimSpace(t) {
+		case "bt709":
+			bt709 = true
+		case "bt470bg", "smpte170m", "bt470m", "smpte240m":
+			bt709 = false
+		case "pc", "jpeg":
+			full = true
+		case "tv", "mpeg":
+			full = false
+		}
+	}
+	if strings.HasPrefix(pixFmt, "yuvj") && !strings.Contains(tags, "tv") {
+		full = true
+	}
+	return bt709, full
 }

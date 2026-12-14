@@ -1,0 +1,302 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 1/5] wifi: mt7668: restore scrubbed radar identifiers and fix apcArgv memset sizes
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+Apply TECHO5's two build fixes to Amazon's GPL MT7668 driver source
+(Echo Show 5 2nd gen 6.5.7.1, vendor/amazon/wlan/mediatek/driver/mt76x8):
+
+1. Amazon's source release scrub replaced the substring "radar" with
+   "abd123" in os/linux/gl_wext_priv.c, breaking DFS symbol names such as
+   P2P_RADAR_INFO and p2pFuncGetRadarInfo. Restore the original identifier
+   spelling in the case each symbol uses.
+2. common/wlan_lib.c zeroed apcArgv with WLAN_CFG_ARGV_MAX (the element
+   count) instead of sizeof(apcArgv), tripping -Wmemset-elt-size under
+   -Werror.
+
+---
+--- a/common/wlan_lib.c
++++ b/common/wlan_lib.c
+@@ -8341,7 +8341,7 @@
+ 				DBGLOG(INIT, WARN, "[3 parameter mode][%s],[%s],[%s]\n", ppcArgs[0], ppcArgs[1], ucTmp);
+ 				wlanCfgParseAddEntry(prAdapter, ppcArgs[1], NULL, ucTmp, NULL);
+ 				kalMemSet(arcArgv_size, 0, WLAN_CFG_ARGV_MAX);
+-				kalMemSet(apcArgv, 0, WLAN_CFG_ARGV_MAX);
++				kalMemSet(apcArgv, 0, sizeof(apcArgv));
+ 				i4Nargs = 0;
+ 				goto exit;
+ 
+@@ -8393,7 +8393,7 @@
+ 				DBGLOG(INIT, WARN, "[3 parameter mode][%s],[%s],[%s]\n", ppcArgs[0], ppcArgs[1], ucTmp);
+ 				wlanCfgParseAddEntry(prAdapter, ppcArgs[1], NULL, ucTmp, NULL);
+ 				kalMemSet(arcArgv_size, 0, WLAN_CFG_ARGV_MAX);
+-				kalMemSet(apcArgv, 0, WLAN_CFG_ARGV_MAX);
++				kalMemSet(apcArgv, 0, sizeof(apcArgv));
+ 				i4Nargs = 0;
+ 				break;
+ 
+@@ -8466,7 +8466,7 @@
+ 
+ #endif
+ 			kalMemSet(arcArgv_size, 0, WLAN_CFG_ARGV_MAX);
+-			kalMemSet(apcArgv, 0, WLAN_CFG_ARGV_MAX);
++			kalMemSet(apcArgv, 0, sizeof(apcArgv));
+ 			i4Nargs = 0;
+ 			break;
+ 
+--- a/os/linux/gl_wext_priv.c
++++ b/os/linux/gl_wext_priv.c
+@@ -2406,13 +2406,13 @@
+ 
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+ #define CMD_SHOW_DFS_STATE			"SHOW_DFS_STATE"
+-#define CMD_SHOW_DFS_abd123_PARAM	"SHOW_DFS_abd123_PARAM"
++#define CMD_SHOW_DFS_RADAR_PARAM	"SHOW_DFS_RADAR_PARAM"
+ #define CMD_SHOW_DFS_HELP			"SHOW_DFS_HELP"
+ #define CMD_SHOW_DFS_CAC_TIME		"SHOW_DFS_CAC_TIME"
+ #define CMD_SET_RDD_REPORT                 "SET_RDD_REPORT"
+ //#define CMD_SET_BYPASS_CAC                 "SET_BYPASS_CAC"
+-#define CMD_SET_abd123_DETECT_MODE          "SET_abd123_DETECT_MODE"
+-#define CMD_CLEAN_DFS_abd123_PARAM      "CLEAN_DFS_abd123_PARAM"
++#define CMD_SET_RADAR_DETECT_MODE          "SET_RADAR_DETECT_MODE"
++#define CMD_CLEAN_DFS_RADAR_PARAM      "CLEAN_DFS_RADAR_PARAM"
+ #endif
+ 
+ #define CMD_PNOSSIDCLR_SET	"PNOSSIDCLR"
+@@ -9524,79 +9524,79 @@
+ 	return	i4BytesWritten;
+ }
+ 
+-int priv_driver_show_dfs_abd123_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++int priv_driver_show_dfs_radar_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
+ 	INT_32 i4BytesWritten = 0;
+ 	UINT_8 ucCnt = 0;
+-	struct P2P_abd123_INFO *prP2pabd123Info = NULL;
++	struct P2P_RADAR_INFO *prP2pRadarInfo = NULL;
+ 
+ 	ASSERT(prNetDev);
+ 	if (GLUE_CHK_PR2(prNetDev, pcCommand) == FALSE)
+ 		return -1;
+ 	prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prNetDev));
+ 
+-	prP2pabd123Info = (struct P2P_abd123_INFO *) cnmMemAlloc(prGlueInfo->prAdapter,
+-		RAM_TYPE_MSG, sizeof(*prP2pabd123Info));
++	prP2pRadarInfo = (struct P2P_RADAR_INFO *) cnmMemAlloc(prGlueInfo->prAdapter,
++		RAM_TYPE_MSG, sizeof(*prP2pRadarInfo));
+ 
+ 	DBGLOG(REQ, LOUD, "command is %s\n", pcCommand);
+ 	wlanCfgParseArgument(pcCommand, &i4Argc, apcArgv);
+ 	DBGLOG(REQ, LOUD, "argc is %i\n", i4Argc);
+ 
+-	p2pFuncGetabd123Info(prP2pabd123Info);
++	p2pFuncGetRadarInfo(prP2pRadarInfo);
+ 
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nRDD idx: %d\n",
+-			prP2pabd123Info->ucRddIdx);
++			prP2pRadarInfo->ucRddIdx);
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nLong Pulse detected: %d\n",
+-			prP2pabd123Info->ucLongDetected);
++			prP2pRadarInfo->ucLongDetected);
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nPeriodic Pulse detected: %d\n",
+-			prP2pabd123Info->ucPeriodicDetected);
++			prP2pRadarInfo->ucPeriodicDetected);
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nLPB Num: %d\n",
+-			prP2pabd123Info->ucLPBNum);
++			prP2pRadarInfo->ucLPBNum);
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nPPB Num: %d\n",
+-			prP2pabd123Info->ucPPBNum);
++			prP2pRadarInfo->ucPPBNum);
+ 
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n===========================");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nLong Pulse Buffer Contents:\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\npulse_time    pulse_width    PRI\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n%-10d    %-11d    -\n"
+-		, prP2pabd123Info->arLpbContent[ucCnt].u4LongStartTime
+-		, prP2pabd123Info->arLpbContent[ucCnt].u2LongPulseWidth);
+-	for (ucCnt = 1; ucCnt < prP2pabd123Info->ucLPBNum; ucCnt++) {
++		, prP2pRadarInfo->arLpbContent[ucCnt].u4LongStartTime
++		, prP2pRadarInfo->arLpbContent[ucCnt].u2LongPulseWidth);
++	for (ucCnt = 1; ucCnt < prP2pRadarInfo->ucLPBNum; ucCnt++) {
+ 		LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n%-10d    %-11d    %d\n"
+-			, prP2pabd123Info->arLpbContent[ucCnt].u4LongStartTime
+-			, prP2pabd123Info->arLpbContent[ucCnt].u2LongPulseWidth
+-			, (prP2pabd123Info->arLpbContent[ucCnt].u4LongStartTime
+-				- prP2pabd123Info->arLpbContent[ucCnt-1].u4LongStartTime) * 2 / 5);
++			, prP2pRadarInfo->arLpbContent[ucCnt].u4LongStartTime
++			, prP2pRadarInfo->arLpbContent[ucCnt].u2LongPulseWidth
++			, (prP2pRadarInfo->arLpbContent[ucCnt].u4LongStartTime
++				- prP2pRadarInfo->arLpbContent[ucCnt-1].u4LongStartTime) * 2 / 5);
+ 	}
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nLPB Period Valid: %d",
+-			prP2pabd123Info->ucLPBPeriodValid);
++			prP2pRadarInfo->ucLPBPeriodValid);
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nLPB Period Valid: %d\n",
+-			prP2pabd123Info->ucLPBWidthValid);
++			prP2pRadarInfo->ucLPBWidthValid);
+ 
+ 	ucCnt = 0;
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n===========================");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nPeriod Pulse Buffer Contents:\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\npulse_time    pulse_width    PRI\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n%-10d    %-11d    -\n"
+-		, prP2pabd123Info->arPpbContent[ucCnt].u4PeriodicStartTime
+-		, prP2pabd123Info->arPpbContent[ucCnt].u2PeriodicPulseWidth);
+-	for (ucCnt = 1; ucCnt < prP2pabd123Info->ucPPBNum; ucCnt++) {
++		, prP2pRadarInfo->arPpbContent[ucCnt].u4PeriodicStartTime
++		, prP2pRadarInfo->arPpbContent[ucCnt].u2PeriodicPulseWidth);
++	for (ucCnt = 1; ucCnt < prP2pRadarInfo->ucPPBNum; ucCnt++) {
+ 		LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n%-10d    %-11d    %d\n"
+-			, prP2pabd123Info->arPpbContent[ucCnt].u4PeriodicStartTime
+-			, prP2pabd123Info->arPpbContent[ucCnt].u2PeriodicPulseWidth
+-			, (prP2pabd123Info->arPpbContent[ucCnt].u4PeriodicStartTime
+-				- prP2pabd123Info->arPpbContent[ucCnt-1].u4PeriodicStartTime) * 2 / 5);
++			, prP2pRadarInfo->arPpbContent[ucCnt].u4PeriodicStartTime
++			, prP2pRadarInfo->arPpbContent[ucCnt].u2PeriodicPulseWidth
++			, (prP2pRadarInfo->arPpbContent[ucCnt].u4PeriodicStartTime
++				- prP2pRadarInfo->arPpbContent[ucCnt-1].u4PeriodicStartTime) * 2 / 5);
+ 	}
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nPRI Count M1 TH: %d; PRI Count M1: %d",
+-			prP2pabd123Info->ucPRICountM1TH, prP2pabd123Info->ucPRICountM1);
++			prP2pRadarInfo->ucPRICountM1TH, prP2pRadarInfo->ucPRICountM1);
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nPRI Count M2 TH: %d; PRI Count M2: %d",
+-			prP2pabd123Info->ucPRICountM2TH, prP2pabd123Info->ucPRICountM2);
++			prP2pRadarInfo->ucPRICountM2TH, prP2pRadarInfo->ucPRICountM2);
+ 
+ 
+-	cnmMemFree(prGlueInfo->prAdapter, prP2pabd123Info);
++	cnmMemFree(prGlueInfo->prAdapter, prP2pRadarInfo);
+ 
+ 	return	i4BytesWritten;
+ }
+@@ -9621,9 +9621,9 @@
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nCHECKING: During CAC time");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nACTIVE  : In-serive monitoring");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten,
+-		"\nDETECTED: Has detected abd123 but hasn't moved to new channel\n");
++		"\nDETECTED: Has detected radar but hasn't moved to new channel\n");
+ 
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n--iwpriv wlanX driver \"show_dfs_abd123_param\"\n");
++	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n--iwpriv wlanX driver \"show_dfs_radar_param\"\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nShow the latest pulse information\n");
+ 
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n--iwpriv wlanX driver \"show_dfs_cac_time\"\n");
+@@ -9634,13 +9634,13 @@
+ 
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n--iwpriv wlanX set RDDReport=yy\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nValue yy is \"0\" or \"1\"");
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"0\": Emulate RDD0 manual abd123 event");
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"1\": Emulate RDD1 manual abd123 event\n");
++	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"0\": Emulate RDD0 manual radar event");
++	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"1\": Emulate RDD1 manual radar event\n");
+ 
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n--iwpriv wlanX set abd123DetectMode=yy\n");
++	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n--iwpriv wlanX set RadarDetectMode=yy\n");
+ 	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nValue yy is \"0\" or \"1\"");
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"0\": Switch channel when abd123 detected (default)");
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"1\": Do not switch channel when abd123 detected");
++	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"0\": Switch channel when radar detected (default)");
++	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n\"1\": Do not switch channel when radar detected");
+ 
+ 	return	i4BytesWritten;
+ }
+@@ -9691,7 +9691,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_clean_dfs_abd123_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++int priv_driver_clean_dfs_radar_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+        INT_32 i4Argc = 0;
+        PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
+@@ -9705,9 +9705,9 @@
+        wlanCfgParseArgument(pcCommand, &i4Argc, apcArgv);
+        DBGLOG(REQ, LOUD, "argc is %i\n", i4Argc);
+ 
+-       p2pFuncabd123InfoInit();
++       p2pFuncRadarInfoInit();
+ 
+-       LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nClean up abd123 param\n");
++       LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\nClean up radar param\n");
+        return  i4BytesWritten;
+ }
+ #if 0
+@@ -9744,13 +9744,13 @@
+ }
+ #endif
+ 
+-int priv_driver_set_abd123_detect_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++int priv_driver_set_radar_detect_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX] = { 0 };
+ 	UINT_32 u4Ret;
+ 	INT_32 i4ArgNum = 2;
+-	UINT_8 ucabd123DetectMode;
++	UINT_8 ucRadarDetectMode;
+ 
+ 	ASSERT(prNetDev);
+ 	if (GLUE_CHK_PR2(prNetDev, pcCommand) == FALSE)
+@@ -9761,9 +9761,9 @@
+ 	DBGLOG(REQ, LOUD, "argc is %i\n", i4Argc);
+ 
+ 	if (i4Argc >= i4ArgNum) {
+-		u4Ret = kalkStrtou8(apcArgv[1], 0, &ucabd123DetectMode);
++		u4Ret = kalkStrtou8(apcArgv[1], 0, &ucRadarDetectMode);
+ 		if (u4Ret) {
+-			DBGLOG(REQ, LOUD, "parse abd123 detect mode error - u4Ret=%d\n", u4Ret);
++			DBGLOG(REQ, LOUD, "parse radar detect mode error - u4Ret=%d\n", u4Ret);
+ 			return -1;
+ 		}
+ 		if (p2pFuncGetDfsState() == DFS_STATE_INACTIVE || p2pFuncGetDfsState() == DFS_STATE_DETECTED) {
+@@ -9771,14 +9771,14 @@
+ 			return -1;
+ 		}
+ 
+-		if (ucabd123DetectMode != 0 && ucabd123DetectMode != 1) {
+-			DBGLOG(REQ, ERROR, "abd123 Detect Mode is not \"0\" or \"1\", Invalid data\n");
++		if (ucRadarDetectMode != 0 && ucRadarDetectMode != 1) {
++			DBGLOG(REQ, ERROR, "radar Detect Mode is not \"0\" or \"1\", Invalid data\n");
+ 			return -1;
+ 		}
+ 
+-		p2pFuncSetabd123DetectMode(ucabd123DetectMode);
++		p2pFuncSetRadarDetectMode(ucRadarDetectMode);
+ 
+-		if ( MT_ATESetabd123DetectMode(prNetDev, ucabd123DetectMode) != 0)
++		if ( MT_ATESetRadarDetectMode(prNetDev, ucRadarDetectMode) != 0)
+ 			return -1;
+ 	}
+ 
+@@ -15633,23 +15633,23 @@
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+ 		else if (strnicmp(pcCommand, CMD_SHOW_DFS_STATE, strlen(CMD_SHOW_DFS_STATE)) == 0) {
+ 			i4BytesWritten = priv_driver_show_dfs_state(prNetDev, pcCommand, i4TotalLen);
+-		} else if (strnicmp(pcCommand, CMD_SHOW_DFS_abd123_PARAM, strlen(CMD_SHOW_DFS_abd123_PARAM)) == 0) {
+-			i4BytesWritten = priv_driver_show_dfs_abd123_param(prNetDev, pcCommand, i4TotalLen);
++		} else if (strnicmp(pcCommand, CMD_SHOW_DFS_RADAR_PARAM, strlen(CMD_SHOW_DFS_RADAR_PARAM)) == 0) {
++			i4BytesWritten = priv_driver_show_dfs_radar_param(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strnicmp(pcCommand, CMD_SHOW_DFS_HELP, strlen(CMD_SHOW_DFS_HELP)) == 0) {
+ 			i4BytesWritten = priv_driver_show_dfs_help(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strnicmp(pcCommand, CMD_SHOW_DFS_CAC_TIME, strlen(CMD_SHOW_DFS_CAC_TIME)) == 0) {
+ 			i4BytesWritten = priv_driver_show_dfs_cac_time(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strnicmp(pcCommand, CMD_SET_RDD_REPORT, strlen(CMD_SET_RDD_REPORT)) == 0) {
+ 			i4BytesWritten = priv_driver_set_rdd_report(prNetDev, pcCommand, i4TotalLen);
+-                } else if (strnicmp(pcCommand, CMD_CLEAN_DFS_abd123_PARAM, strlen(CMD_CLEAN_DFS_abd123_PARAM)) == 0) {
+-                        i4BytesWritten = priv_driver_clean_dfs_abd123_param(prNetDev, pcCommand, i4TotalLen);
++                } else if (strnicmp(pcCommand, CMD_CLEAN_DFS_RADAR_PARAM, strlen(CMD_CLEAN_DFS_RADAR_PARAM)) == 0) {
++                        i4BytesWritten = priv_driver_clean_dfs_radar_param(prNetDev, pcCommand, i4TotalLen);
+ 
+ #if 0
+ 		} else if (strnicmp(pcCommand, CMD_SET_BYPASS_CAC, strlen(CMD_SET_BYPASS_CAC)) == 0) {
+ 			i4BytesWritten = priv_driver_set_bypass_cac(prNetDev, pcCommand, i4TotalLen);
+ #endif
+-		} else if (strnicmp(pcCommand, CMD_SET_abd123_DETECT_MODE, strlen(CMD_SET_abd123_DETECT_MODE)) == 0) {
+-			i4BytesWritten = priv_driver_set_abd123_detect_mode(prNetDev, pcCommand, i4TotalLen);
++		} else if (strnicmp(pcCommand, CMD_SET_RADAR_DETECT_MODE, strlen(CMD_SET_RADAR_DETECT_MODE)) == 0) {
++			i4BytesWritten = priv_driver_set_radar_detect_mode(prNetDev, pcCommand, i4TotalLen);
+ 		}
+ #endif
+ #if CFG_SUPPORT_CAL_RESULT_BACKUP_TO_HOST

@@ -68,3 +68,13 @@ func TestABoardKernelIsPaired(t *testing.T) {
 		t.Error("athena's capture does not run the board's kernel")
 	}
 }
+
+// The 6.18 cronos card has its capture at device 0; 4.9 keeps 22.
+func TestFallbackCaptureDevice(t *testing.T) {
+	if got := fallbackDevice(true); got != 0 {
+		t.Errorf("mainline fallback = %d, want 0", got)
+	}
+	if got := fallbackDevice(false); got != CaptureDevice {
+		t.Errorf("4.9 fallback = %d, want %d", got, CaptureDevice)
+	}
+}

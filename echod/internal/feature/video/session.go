@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/vdec"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
@@ -40,6 +42,15 @@ type Frame struct {
 	Pix []byte
 	N   int
 
+	// NV12 is set for a frame the hardware decoder made: Pix is its packed NV12 (in the decoder's shared
+	// memory), and NV12 says how the GPU takes it (hardware/screen.PresentMM21), already placed on the
+	// canvas. PTS is its time in the video, which is when it is due. Nil and unset for the cores' frames.
+	NV12   *gpu.MM21
+	PTS    time.Duration
+	HasPTS bool
+
+	slot  *vdec.Slot // keeps the slot's memory mapped for as long as the frame is used
+	gen   int        // the decoder's generation the frame belongs to (reopened after a change of picture)
 	owner *session
 }
 
@@ -55,6 +66,12 @@ type session struct {
 	panelH  int
 	ended   func(s *session, err error, itself bool)
 	changed func()
+	// fallback replaces this session with one that decodes on the cores, where it was (Feature.fallbackSW);
+	// false when it could not.
+	fallback func(s *session) bool
+	// noHW keeps the session off the hardware decoder: set on the one that replaced a session whose hardware
+	// decode failed, so a failing helper is not tried again and again.
+	noHW bool
 
 	// pauses is held through setPaused and through the sound's handover (soundSource.begin), so a pause
 	// or a resume never lands between the track becoming the clock and a pause held until then reaching
@@ -83,6 +100,13 @@ type session struct {
 	shown   int
 	dropped int
 	playing bool // started (the first frame has arrived)
+	// The hardware decoder's frames: gen counts the decoder's openings, newFrame makes the next frame for
+	// a slot not made one yet, and hw says the session decodes on it.
+	gen           int
+	newFrame      func() *Frame
+	hw            bool
+	presentFailed bool          // the screen could not show a hardware frame; the cores take over
+	hwBase        time.Duration // what is taken off a packet's time to be the video's time (a seek's start)
 
 	// The clock. With sound, it is how far the room has heard (media.Player.Heard) until the sound runs
 	// out, and the wall clock from there; without, the wall clock alone. wallBase is where the wall
@@ -130,6 +154,15 @@ func scrubURLs(msg string) string {
 // run plays the video until it ends, fails or is stopped.
 func (s *session) run(insecure bool) {
 	err, itself := s.play(insecure)
+	if errors.Is(err, errFallbackSW) {
+		// The hardware decoder failed after the picture had begun: the cores carry on from here, and
+		// this session ends as one a seek replaced does (nothing shown, no error).
+		if s.fallback == nil || !s.fallback(s) {
+			err = errors.New("the hardware decoder stopped")
+		} else {
+			err, itself = nil, false
+		}
+	}
 	if s.ctx.Err() != nil {
 		// Stopped from outside (a stop, another video, a seek's session in its place): whatever failed
 		// after that failed because of it (the decoder not started, its network refused), and is not
@@ -231,24 +264,15 @@ func (s *session) play(insecure bool) (error, bool) {
 	s.mu.Unlock()
 	s.changed()
 
-	dec, err := start(s.ctx, DecodeArgs(Decoding{URL: s.u.String(), Info: info, Screen: s.screen, CAFile: caFileIf(), Insecure: insecure, Proxy: proxy, Start: from, Aspect: aspect}), true, s.sound)
+	dec, readErr, err := s.decode(Decoding{URL: s.u.String(), Info: info, Screen: s.screen, CAFile: caFileIf(), Insecure: insecure, Proxy: proxy, Start: from, Aspect: aspect})
 	if err != nil {
 		return err, false
 	}
-	s.mu.Lock()
-	s.dec = dec
-	s.mu.Unlock()
-
-	if s.sound {
-		src := &soundSource{f: dec.audio, s: s, quit: make(chan struct{})}
-		s.mu.Lock()
-		s.src = src
-		s.mu.Unlock()
-		safe.Go("video sound", src.begin)
-	}
-	readErr := s.readFrames(dec.video)
 	if s.ctx.Err() != nil {
 		return nil, false
+	}
+	if errors.Is(readErr, errFallbackSW) {
+		return errFallbackSW, false
 	}
 	// The picture has ended: what is left of it is shown, then the video is over.
 	for {
@@ -282,6 +306,31 @@ func (s *session) play(insecure bool) (error, bool) {
 		return dec.why(), false
 	}
 	return nil, true
+}
+
+// decode starts the decoder and reads the picture until it ends: on the hardware decoder when the stream
+// takes it (hw.go), and where that fails before the first frame, or does not apply, on the cores. The
+// error returned is of starting; the one beside the decoder is how the picture ended.
+func (s *session) decode(d Decoding) (*decoder, error, error) {
+	if dec, readErr, ok := s.decodeHW(d); ok {
+		return dec, readErr, nil
+	}
+	dec, err := start(s.ctx, DecodeArgs(d), true, s.sound)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.mu.Lock()
+	s.dec = dec
+	s.mu.Unlock()
+
+	if s.sound {
+		src := &soundSource{f: dec.audio, s: s, quit: make(chan struct{})}
+		s.mu.Lock()
+		s.src = src
+		s.mu.Unlock()
+		safe.Go("video sound", src.begin)
+	}
+	return dec, s.readFrames(dec.video), nil
 }
 
 // readFrames reads the picture off its pipe until it ends.
@@ -345,8 +394,14 @@ func (s *session) buffer() *Frame {
 			s.free = s.free[:n-1]
 			return fr
 		}
-		if s.made < s.most {
+		// What is queued counts too: after the hardware decoder reopened for a new picture size, the
+		// old stream's frames still waiting to be shown hold their memory, and a stream that changed its
+		// size every few frames would otherwise stack a new set of buffers on them each time.
+		if s.made < s.most && len(s.ready) < s.most {
 			s.made++
+			if s.newFrame != nil {
+				return s.newFrame()
+			}
 			return &Frame{Pix: make([]byte, FrameBytes(s.panelW, s.panelH))}
 		}
 		// Full. Waiting is right while the clock moves or the video is paused; full with the clock
@@ -356,7 +411,11 @@ func (s *session) buffer() *Frame {
 			s.dropped++
 			s.lastMove = time.Now()
 			fr := s.ready[0]
+			s.ready[0] = nil // the backing array would keep the frame, and its slot mapped
 			s.ready = s.ready[1:]
+			if fr.gen != s.gen {
+				continue // a closed decoder's frame: dropped, never a buffer for the open one
+			}
 			return fr
 		}
 		s.waitLocked(50 * time.Millisecond)
@@ -372,6 +431,22 @@ func (s *session) waitLocked(d time.Duration) {
 	})
 	s.cond.Wait()
 	t.Stop()
+}
+
+// due is when a frame is due: its own time for one the hardware decoder made, else from its place in
+// the video.
+func (s *session) due(fr *Frame) time.Duration {
+	if fr.HasPTS {
+		return fr.PTS
+	}
+	return s.at(fr.N)
+}
+
+// recycleLocked takes a frame back for reuse, unless it belongs to a decoder that has been closed since.
+func (s *session) recycleLocked(fr *Frame) {
+	if fr.gen == s.gen {
+		s.free = append(s.free, fr)
+	}
 }
 
 // at is when frame n is due, from the start of the video.
@@ -392,15 +467,17 @@ func (s *session) next() (*Frame, time.Duration) {
 	if len(s.ready) == 0 {
 		return nil, 10 * time.Millisecond
 	}
-	for len(s.ready) > 1 && s.at(s.ready[1].N) <= now {
-		s.free = append(s.free, s.ready[0])
+	for len(s.ready) > 1 && s.due(s.ready[1]) <= now {
+		s.recycleLocked(s.ready[0])
+		s.ready[0] = nil // the backing array would keep the frame, and its slot mapped
 		s.ready = s.ready[1:]
 		s.dropped++
 	}
 	fr := s.ready[0]
-	if due := s.at(fr.N); due > now+2*time.Millisecond {
+	if due := s.due(fr); due > now+2*time.Millisecond {
 		return nil, due - now
 	}
+	s.ready[0] = nil // the backing array would keep the frame, and its slot mapped
 	s.ready = s.ready[1:]
 	s.shown++
 	s.cond.Broadcast()
@@ -413,7 +490,7 @@ func (s *session) done(fr *Frame) {
 		return
 	}
 	s.mu.Lock()
-	s.free = append(s.free, fr)
+	s.recycleLocked(fr)
 	s.cond.Broadcast()
 	s.mu.Unlock()
 }
@@ -543,7 +620,7 @@ func (s *session) numbers() (shown, dropped int, started bool) {
 // the picture can carry on and what was queued plays out, and tells the session when the track was
 // taken from it (Close from the media player: something else is playing).
 type soundSource struct {
-	f    *os.File
+	f    io.ReadCloser
 	s    *session
 	quit chan struct{}
 

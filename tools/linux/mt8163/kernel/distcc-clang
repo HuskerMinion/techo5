@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# CC for DISTCC=1 builds (build.sh): compile through distcc on the hosts in DISTCC_HOSTS.
+# distcc 3.4 does not recognize clang's --target=X spelling and appends the build host's
+# -target, which wins and yields x86-64 objects; the two-word -target X form is recognized
+# and passed through, and gives byte-identical objects to a local clang of the same version.
+args=()
+for a in "$@"; do
+	case "$a" in
+	--target=*) args+=(-target "${a#--target=}") ;;
+	*) args+=("$a") ;;
+	esac
+done
+exec distcc clang "${args[@]}"

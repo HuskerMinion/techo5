@@ -38,9 +38,26 @@ func init() {
 	// Only on a mainline kernel for the 2nd gen Show 5 that powers an offline core down: the LineageOS
 	// kernel has a hotplug governor of its own, the Show 8 powers idle cores off by itself (MCDI), and
 	// the 1st gen boards' kernels cannot power one down.
-	if layout.Board == "cronos" && layout.CronosMainline() && spare() > 0 {
+	if layout.Board == "cronos" && layout.CronosMainline() && optedIn(cmdline()) && spare() > 0 {
 		component.Register(component.Hardware, &Governor{}, component.Order(90))
 	}
+}
+
+// optedIn is whether the kernel command line carries techo5.cpuplug=1. The 6.18 cronos kernel has not
+// had a core taken offline on a unit yet (PSCI hotplug is untested there), so the governor stays off
+// until a device test has proven it and the boot layer turns it on.
+func optedIn(cmdline string) bool {
+	for _, f := range strings.Fields(cmdline) {
+		if f == "techo5.cpuplug=1" {
+			return true
+		}
+	}
+	return false
+}
+
+func cmdline() string {
+	b, _ := os.ReadFile("/proc/cmdline")
+	return string(b)
 }
 
 // spare is how many cores can go offline: those after keep that have an online switch (the kernel

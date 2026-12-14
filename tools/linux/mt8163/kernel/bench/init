@@ -1,0 +1,2247 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+#
+# Self-recovering first-boot trial initramfs for MediaTek MT8163 Echo devices.
+#
+# Echo Spot ("rook"): booted one-shot from the recovery partition via `rebootto recovery`
+# while the unit's working 4.9.337 TECHO5 kernel remains untouched in boot:
+#   1. Starts a heartbeat-gated TOPRGU hardware watchdog feeder (with mtk_wdt.nowayout=1 and
+#      watchdog.open_timeout=90 on the bench cmdline, or as CONFIG_WATCHDOG_NOWAYOUT and
+#      CONFIG_WATCHDOG_OPEN_TIMEOUT=90 in the Show trial kernels): if PID 1 ever stalls > 60 s or exceeds
+#      LIMIT + 120 s without root-owned /run/stay, the feeder stops pinging /dev/watchdog and
+#      TOPRGU resets the unit straight back into the untouched 4.9.337 TECHO5 kernel in boot.
+#   2. Locks /dev/mmcblk0p9 (boot) read-only and clears MISC BCB only when PARTNAME=misc and
+#      bytes 0..31 carry an actual boot-recovery or boot-fastboot BCB command (verifying readback).
+#   3. Mounts TECHO5 store (/dev/mmcblk0p11) and active rootfs slot read-only at /store and
+#      /rootfs, and mounts userdata (/dev/mmcblk0p13) at /data with noatime,commit=60.
+#   4. Loads BCM43569A2 USB1 Wi-Fi firmware from the unit's own vendor store into mainline
+#      brcmfmac, sets the factory MAC address from IDME (/dev/mmcblk0boot1), runs
+#      techo5-firewall, associates to saved Wi-Fi, obtains IPv4 + default route, and starts
+#      key-only dropbear SSH on port 22.
+#   5. Enforces an automatic self-recovery gate and non-returning cleanup_and_reboot: on any
+#      Wi-Fi/route/SSH/self-check failure, 60 s route drop, or 600 s lease expiry (unless
+#      /run/stay exists), writes a bounded report to /data/techo5-linux/mainline-a1-trial.log,
+#      unmounts cleanly, kills the watchdog feeder with -9, and waits for TOPRGU to reset the
+#      unit (never returning, no reboot -f).
+#
+# Echo Show boards (cronos, crown, checkers): the stock recovery slot only boots 32-bit kernels,
+# so the trial image is written into boot itself and this script turns that into a one-shot
+# (see NOTES-FIRSTBOOT-CRONOS.md):
+#   a. Partitions are found by GPT name (PARTNAME), never by number. The boot slot must be
+#      PARTNAME=boot and exactly 32768 sectors, or nothing is written to it.
+#   b. /data is mounted read-only (ro,noload) and stays that way: the only eMMC write of the
+#      whole trial is the restore of the boot slot.
+#   c. Restore first: right after /data is up (a few seconds into the boot, before USB, Wi-Fi
+#      or anything else), the verified backup of the original boot image is written back and
+#      read back with the caches dropped. From then on any reset, freeze, panic or power cut
+#      returns to the 4.9.337 kernel by itself; the trial goes on from RAM.
+#   d. A restore that cannot be done or does not verify HOLDS: the watchdog keeps being fed,
+#      the USB serial shell comes up, the reason is printed on the console (the screen on the
+#      diagnostic image) every 30 s, and the unit never reboots into the trial by itself.
+#      Every 30 s, while nothing has been written, hold tries the restore again by itself;
+#      `touch /run/retry-restore` in the USB shell tries it at once (and after a failed write).
+#   e. Boots of the trial image that never finished a restore are counted in RAM (pstore
+#      pmsg, no eMMC write); after MAX_TRIAL_BOOTS of them the boot slot is not written
+#      unattended again and the unit holds.
+#   g. System mode (an image whose ramdisk carries /system-mode and /lib/sysinit-lib.sh, build.sh
+#      SYSTEM=1): after the restore above, the trial boots the FULL system, the rootfs slot
+#      /store/slots/618, from RAM instead of running its own Wi-Fi/SSH test. This init stays PID 1 as
+#      the supervisor: restore-first, watchdog heartbeat, the LIMIT-second window, /run/stay and
+#      /run/trial-exit all work as before, and the boot slot is back on the 4.9 image before the
+#      slot's userspace starts. The rootfs's boot.sh runs in a chroot; userdata is handed to it
+#      (read-write, the one deliberate difference from the read-only trial). See system_mode_main.
+#   f. Leaving over SSH: `touch /run/trial-exit` (the script checks the boot slot, then lets
+#      the watchdog reset the unit). A bare `reboot -f` skips that check and can halt the
+#      unit with interrupts off.
+
+/bin/busybox --install -s /bin
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mkdir -p /proc /sys /dev /run /tmp /store /rootfs /data /sys/kernel/config
+mount -t proc -o hidepid=2 proc /proc 2>/dev/null || mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+grep -q '^devtmpfs /dev ' /proc/mounts 2>/dev/null || mount -t devtmpfs -o mode=0755 devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777,size=1m tmpfs /dev/shm
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs -o mode=1777,size=32m tmpfs /tmp
+# The supplicant's debug log exists, empty and private, from the first moment: a host logger that
+# starts "tail -f /run/wpasup.log" before the supplicant does then follows it from line one.
+(umask 077; : > /run/wpasup.log)
+mount -t configfs configfs /sys/kernel/config
+mkdir -p /sys/fs/pstore 2>/dev/null
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+echo "<14>mt8163-a1-trial: PID 1 started, early mounts done" > /dev/kmsg 2>/dev/null
+
+# Capture compile-time kernel hardening defaults before writing any sysctls.
+BOOT_KPTR=$(cat /proc/sys/kernel/kptr_restrict 2>/dev/null || echo missing)
+BOOT_DMESG=$(cat /proc/sys/kernel/dmesg_restrict 2>/dev/null || echo missing)
+BOOT_UNPRIV_BPF=$(cat /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null || echo missing)
+
+# Apply standard TECHO5 kernel hardening sysctls early.
+for kv in fs/protected_symlinks:1 fs/protected_hardlinks:1 fs/protected_fifos:2 \
+	fs/protected_regular:2 kernel/kptr_restrict:2 kernel/dmesg_restrict:1 \
+	kernel/yama/ptrace_scope:1 kernel/ctrl-alt-del:0 kernel/sysrq:0 \
+	kernel/panic_on_rcu_stall:1; do
+	p=/proc/sys/${kv%%:*}
+	[ -w "$p" ] && echo "${kv##*:}" > "$p" 2>/dev/null
+done
+echo 7 4 1 7 > /proc/sys/kernel/printk 2>/dev/null
+
+LIMIT=600
+WDT_STALL_MAX=60
+# The cap leaves room for a full LIMIT window that starts late (a no-network trial begins its window
+# after the Wi-Fi tries, a minute or two into the boot).
+HARD_CAP=$((LIMIT + 240))
+WIFI_ASSOC_WAIT=60
+WIFI_ROUTE_WAIT=25
+EMMC=mmcblk0
+SYS_BLOCK=/sys/class/block
+PSTORE_DIR=/sys/fs/pstore
+RUN=/run
+PMSG_DEV=/dev/pmsg0
+MISC_DEV=/dev/mmcblk0p8
+MISC_UEVENT=/sys/class/block/mmcblk0p8/uevent
+BOOT_DEV=/dev/mmcblk0p9
+STORE_DEV=/dev/mmcblk0p11
+DATA_DEV=/dev/mmcblk0p13
+IDME_DEV=/dev/mmcblk0boot1
+TRIAL_LOG=/data/techo5-linux/mainline-a1-trial.log
+# The boot partition of every MT8163 Echo is 16 MiB: 32768 sectors of 512 bytes.
+BOOT_SECTORS=32768
+# Boots of a Show trial image without a finished restore before the slot is left alone.
+MAX_TRIAL_BOOTS=3
+# Hold: seconds between automatic restore retries are 5 s x this (30 s).
+HOLD_RETRY_EVERY=6
+# Longest a boot slot restore may keep the watchdog fed regardless of anything else.
+RESTORE_FEED_MAX=180
+
+now_s() {
+	u=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+	case "$u" in ''|*[!0-9]*) echo 0 ;; *) echo "$u" ;; esac
+}
+
+beat() {
+	now_s > /run/wdt.hb.tmp && mv -f /run/wdt.hb.tmp /run/wdt.hb
+}
+
+log() {
+	msg="$(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*"
+	echo "<14>mt8163-a1-trial: $*" > /dev/kmsg 2>/dev/null
+	echo "$msg" >> /run/trial.log
+}
+
+# Stage name on the screen's S: pill (diag kernels only; a missing parameter is ignored).
+stage() {
+	echo "<14>mt8163-a1-trial: STAGE $1" > /dev/kmsg 2>/dev/null
+	echo "$1" > /sys/module/mt8163_lk_earlyfb/parameters/stage 2>/dev/null || true
+}
+
+# eMMC sectors written since the first sample (SECTORS_START, taken before anything is mounted).
+emmc_written() {
+	sn=$(awk '{print $7}' "/sys/block/$EMMC/stat" 2>/dev/null)
+	case "$sn" in ''|*[!0-9]*) echo unknown ;; *) echo $((sn - ${SECTORS_START:-0})) ;; esac
+}
+
+# Sectors written per partition since boot (system mode: /data traffic would hide a stray write to
+# boot, the store or misc in the whole-disk count). Expected: boot = the restore, store = 0, misc = 0.
+# misc is counted through MISC_STAT_DEV, which is only ever read here: on cronos the GPT name is upper
+# case, so MISC_DEV stays empty and nothing in this init can write that partition.
+emmc_parts() {
+	ep_o=""
+	for ep_n in boot:"$BOOT_DEV" store:"$STORE_DEV" misc:"$MISC_STAT_DEV" data:"$DATA_DEV"; do
+		ep_d=${ep_n#*:}
+		ep_s=$(awk '{print $7}' "/sys/class/block/${ep_d##*/}/stat" 2>/dev/null)
+		ep_o="$ep_o ${ep_n%%:*}=${ep_s:-?}"
+	done
+	echo "${ep_o# }"
+}
+
+(umask 077; : > /run/trial.log)
+beat
+stage init
+
+# Heartbeat-gated hardware watchdog feeder: holds /dev/watchdog open (31 s hardware timeout
+# on mtk-wdt, mtk_wdt.nowayout=1) and writes a keepalive byte every 5 s ONLY while PID 1
+# updates /run/wdt.hb within WDT_STALL_MAX (60 s) and total uptime stays within HARD_CAP
+# (unless root-owned /run/stay or /run/hold exists). Never writes magic-close 'V'.
+# While a boot slot restore is running (/run/restoring holds its start time) the feeder
+# pings unconditionally for at most RESTORE_FEED_MAX seconds: a watchdog reset in the middle
+# of that write is the one reset this script must never cause itself.
+WDT_PID=""
+if [ -c /dev/watchdog ]; then
+	(
+		exec 3>/dev/watchdog || exit 1
+		while true; do
+			now=$(now_s)
+			rs=$(cat /run/restoring 2>/dev/null)
+			case "$rs" in ''|*[!0-9]*) rs="" ;; esac
+			if [ -n "$rs" ] && [ $((now - rs)) -le "$RESTORE_FEED_MAX" ]; then
+				printf '1' >&3 2>/dev/null || true
+				sleep 5
+				continue
+			fi
+			# An empty or odd read is no news this round: keep the last good value (beat()
+			# replaces the file atomically, so this is only a second line of defense).
+			hb_new=$(cat /run/wdt.hb 2>/dev/null)
+			case "$hb_new" in ''|*[!0-9]*) ;; *) hb=$hb_new ;; esac
+			[ -n "$hb" ] || hb=$now
+			if [ $((now - hb)) -gt "$WDT_STALL_MAX" ]; then
+				echo "<11>mt8163-a1-trial: watchdog heartbeat stalled (${now}s vs ${hb}s); letting TOPRGU reset" > /dev/kmsg 2>/dev/null
+				while true; do sleep 60; done
+			fi
+			if [ "$now" -gt "$HARD_CAP" ] && [ ! -e /run/stay ] && [ ! -e /run/hold ]; then
+				echo "<11>mt8163-a1-trial: trial exceeded hard cap ${HARD_CAP}s without /run/stay; letting TOPRGU reset" > /dev/kmsg 2>/dev/null
+				while true; do sleep 60; done
+			fi
+			printf '1' >&3 2>/dev/null || true
+			sleep 5
+		done
+	) &
+	WDT_PID=$!
+	log "heartbeat-gated watchdog feeder active (pid=$WDT_PID, stall_max=${WDT_STALL_MAX}s, hard_cap=${HARD_CAP}s)"
+else
+	log "WARN: /dev/watchdog not present"
+fi
+
+log "up: $(uname -r) $(uname -m) $(uname -v)"
+log "cpus online: $(cat /sys/devices/system/cpu/online 2>/dev/null) (nproc=$(nproc 2>/dev/null))"
+log "mem: $(head -1 /proc/meminfo 2>/dev/null)"
+
+# scr: put text on the screen (the kernel log is the text window: 60 columns, 48 rows, sideways on
+# a Show; the stamp takes 12 of them, so lines are folded at 46). Each line is also kept in
+# /run/screen.log. A fresh open of /dev/kmsg per line is not rate limited.
+# The screen may be filmed and shared: MAC and IPv4 addresses never reach it (or screen.log) from here.
+scr() {
+	printf '%s\n' "$*" | sed -E 's/[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}/<mac>/g; s/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ip>/g' |
+		cut -c1-400 | fold -s -w 46 | while IFS= read -r scr_l; do
+		echo "<11>t: $scr_l" > /dev/kmsg 2>/dev/null
+		echo "$scr_l" >> /run/screen.log
+	done
+}
+
+# The previous boot's pstore (ramoops: console, panic dumps, pmsg), read as early as possible.
+# Nothing is written to the eMMC: the files are copied into RAM (/run/prev-pstore, 256 KiB each at
+# most) for the screen and for SSH. 4.9 cannot show 6.18's ramoops, so after a return to 4.9 this is
+# the only place the previous trial's console tail can be read. It only exists if LK left the
+# ramoops window alone across the reset and the trial kernel's ramoops probed.
+PREV_DIR=/run/prev-pstore
+PREV_N=0
+prev_pstore_collect() {
+	mkdir -p -m 0700 "$PREV_DIR"
+	for pf in "$PSTORE_DIR"/*; do
+		[ -f "$pf" ] || continue
+		if head -c 262144 "$pf" 2>/dev/null | tr -d '\0' > "$PREV_DIR/${pf##*/}"; then
+			PREV_N=$((PREV_N + 1))
+		fi
+	done
+}
+
+# Text summary of the previous boot (stdout, one logical line per echo).
+prev_pstore_text() {
+	if [ "$PREV_N" = 0 ]; then
+		echo "PREV BOOT: pstore empty (no console from the last boot)"
+		return 0
+	fi
+	pt_list=""
+	for pf in "$PREV_DIR"/*; do
+		[ -f "$pf" ] || continue
+		pt_list="$pt_list ${pf##*/}=$(wc -c < "$pf" | tr -d ' ')"
+	done
+	echo "PREV BOOT pstore:$pt_list"
+	pt_c=$(ls "$PREV_DIR"/console-ramoops-* 2>/dev/null | head -1)
+	if [ -n "$pt_c" ] && [ -s "$pt_c" ]; then
+		echo "prev last stage: $(grep -a 'STAGE ' "$pt_c" | tail -1 | sed 's/.*STAGE //' | cut -c1-20)"
+		echo "prev verdict: $(grep -aE 'FALLBACK|RETURN:|HOLD:|SETTLED|NO NETWORK' "$pt_c" | tail -1 | sed 's/^[^]]*] //; s/mt8163-a1-trial: //' | cut -c1-160)"
+		pt_bad=$(grep -aE 'Kernel panic|Oops|BUG:|Unable to handle|rcu.*stall|blocked for more|watchdog.*(timeout|expired)|Internal error' "$pt_c" | head -2 | sed 's/^[^]]*] //; s/mt8163-a1-trial: //' | cut -c1-120)
+		[ -n "$pt_bad" ] && echo "prev FAULT: $pt_bad"
+		echo "prev console tail:"
+		tail -n 8 "$pt_c" | sed 's/^[^]]*] //; s/mt8163-a1-trial: //' | cut -c1-120
+	fi
+	for pt_d in "$PREV_DIR"/dmesg-ramoops-*; do
+		[ -s "$pt_d" ] || continue
+		echo "prev ${pt_d##*/}: $(grep -aE 'Kernel panic|Oops|BUG|Reason|Panic' "$pt_d" | head -2 | cut -c1-100 | tr '\n' '|')"
+	done
+	pt_p=$(ls "$PREV_DIR"/pmsg-ramoops-* 2>/dev/null | head -1)
+	[ -n "$pt_p" ] && [ -s "$pt_p" ] && echo "prev pmsg: $(grep -a '^techo5-trial' "$pt_p" | tail -2 | cut -c1-120 | tr '\n' '|')"
+}
+
+prev_pstore_screen() {
+	prev_pstore_text > /run/prev-summary.txt 2>&1
+	while IFS= read -r pl; do
+		scr "$pl"
+	done < /run/prev-summary.txt
+}
+
+prev_pstore_collect
+echo "<14>mt8163-a1-trial: trial init rev 3 (no-network stay window, screen pages, previous-boot pstore, supplicant log from boot, channel count)" > /dev/kmsg 2>/dev/null
+beat
+log "previous boot pstore: $PREV_N file(s) copied to $PREV_DIR (RAM only)"
+prev_pstore_screen
+beat
+
+IS_SHOW=0
+SHOW_BOARD=""
+# A Show image carries its board name in /board (written by build.sh), so the safety behavior
+# (restore first, hold, read-only /data) never depends on what the device tree says at run time.
+# Without /board (the Spot's image, host tests) the board is taken from the device tree as before.
+BAKED_BOARD=""
+[ -r /board ] && BAKED_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
+case "$BAKED_BOARD" in
+cronos|crown|checkers)
+	IS_SHOW=1
+	SHOW_BOARD=$BAKED_BOARD
+	if ! grep -aq "amazon,$BAKED_BOARD" /proc/device-tree/compatible 2>/dev/null; then
+		log "WARN: this image is built for $BAKED_BOARD but the device tree says: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null). Still treated as a Show (restore first, hold)."
+		echo "<3>mt8163-a1-trial: WARN: image board $BAKED_BOARD does not match the device tree" > /dev/kmsg 2>/dev/null
+	fi
+	;;
+*)
+	for sb in cronos crown checkers; do
+		if grep -aq "amazon,$sb" /proc/device-tree/compatible 2>/dev/null; then
+			IS_SHOW=1
+			SHOW_BOARD=$sb
+			break
+		fi
+	done
+	;;
+esac
+if [ "$IS_SHOW" = 1 ]; then
+	STORE_DEV=/dev/mmcblk0p12
+	DATA_DEV=/dev/mmcblk0p16
+	TRIAL_LOG=/data/techo5-linux/mainline-a3-$SHOW_BOARD-trial.log
+fi
+
+# Print the /dev node of the one partition whose GPT name is $1 (nothing if none or several).
+part_by_name() {
+	pbn_n=0
+	pbn_dev=""
+	for ue in "$SYS_BLOCK"/mmcblk*p*/uevent; do
+		[ -r "$ue" ] || continue
+		if grep -qx "PARTNAME=$1" "$ue" 2>/dev/null; then
+			pbn_d=${ue%/uevent}
+			pbn_dev=/dev/${pbn_d##*/}
+			pbn_n=$((pbn_n + 1))
+		fi
+	done
+	[ "$pbn_n" = 1 ] && echo "$pbn_dev"
+	return 0
+}
+
+is_blockdev() {
+	[ -b "$1" ]
+}
+
+# True only if $BOOT_DEV is a block device named boot in the GPT and exactly 16 MiB.
+boot_slot_checked() {
+	[ -n "$BOOT_DEV" ] && is_blockdev "$BOOT_DEV" || return 1
+	bsc_n=${BOOT_DEV##*/}
+	grep -qx 'PARTNAME=boot' "$SYS_BLOCK/$bsc_n/uevent" 2>/dev/null || return 1
+	[ "$(cat "$SYS_BLOCK/$bsc_n/size" 2>/dev/null)" = "$BOOT_SECTORS" ] || return 1
+	return 0
+}
+
+# Show boards: find every partition by its GPT name (MISC is upper case on cronos, so it never
+# matches "misc" and the init never writes it there; that is intended). A name that is missing leaves the device
+# empty, and every user of it then refuses to act. Called once here and again from hold, so an
+# eMMC that came up late is picked up without a reboot.
+resolve_show_devs() {
+	BOOT_DEV=$(part_by_name boot)
+	MISC_DEV=$(part_by_name misc)
+	MISC_UEVENT=$SYS_BLOCK/${MISC_DEV##*/}/uevent
+	MISC_STAT_DEV=${MISC_DEV:-$(part_by_name MISC)}
+	STORE_DEV=$(part_by_name system)
+	DATA_DEV=$(part_by_name userdata)
+	if [ -n "$BOOT_DEV" ]; then
+		rsd_d=${BOOT_DEV##*/}
+		EMMC=${rsd_d%p*}
+		IDME_DEV=/dev/${EMMC}boot1
+	fi
+}
+
+# Wait up to 60 s for the eMMC partitions (the HS-only 6.18 eMMC path has never run on this
+# board; a slow probe must not end in hold when a little more time would have done).
+stage emmc
+for i in $(seq 1 120); do
+	beat
+	if [ "$IS_SHOW" = 1 ]; then
+		[ -n "$(part_by_name userdata)" ] && [ -n "$(part_by_name boot)" ] && break
+	else
+		[ -b "$MISC_DEV" ] && [ -b "$STORE_DEV" ] && [ -b "$DATA_DEV" ] && break
+	fi
+	sleep 0.5
+done
+
+d=$(part_by_name system)
+[ -n "$d" ] && STORE_DEV=$d
+d=$(part_by_name userdata)
+[ -n "$d" ] && DATA_DEV=$d
+if [ "$IS_SHOW" = 1 ]; then
+	resolve_show_devs
+	log "eMMC $EMMC by name: boot=${BOOT_DEV:-MISSING} misc=${MISC_DEV:-MISSING} system=${STORE_DEV:-MISSING} userdata=${DATA_DEV:-MISSING}"
+fi
+
+# Sample baseline eMMC sectors written BEFORE any MISC or /data touch (default empty to 0).
+SECTORS_START=$(awk '{print $7}' "/sys/block/$EMMC/stat" 2>/dev/null)
+case "$SECTORS_START" in ''|*[!0-9]*) SECTORS_START=0 ;; esac
+
+# Show boards (cronos, crown, checkers): stock LK boots only 32-bit kernels from the recovery slot, so
+# this trial lives in boot itself. The original image is put back from a verified backup on /data
+# as the first thing this script does there (restore_boot_slot), so the slot is NOT locked read-only.
+TRIAL_IN_BOOT=0
+BOOT_BACKUP_DIR=/data/techo5-linux/mainline-a3-backup
+RESTORE_STATE="not-applicable"
+RESTORE_WANT=""
+RESTORE_BSZ=""
+RESTORE_WROTE=""
+RESTORE_SUSPECT=""
+HOLD_REASON=""
+DATA_READY=0
+DATA_RW=0
+if [ "$IS_SHOW" = 1 ]; then
+	TRIAL_IN_BOOT=1
+	RESTORE_STATE="pending"
+	log "trial runs from ${BOOT_DEV:-the boot slot}; the original image comes back from $BOOT_BACKUP_DIR/boot-p9.img first"
+elif [ -b "$BOOT_DEV" ]; then
+	if blockdev --setro "$BOOT_DEV" 2>/dev/null; then
+		log "locked working kernel slot $BOOT_DEV read-only"
+	else
+		log "WARN: blockdev --setro $BOOT_DEV failed"
+	fi
+fi
+
+clear_misc_bcb() {
+	if [ ! -e "$MISC_DEV" ]; then
+		log "WARN: $MISC_DEV did not appear"
+		return 0
+	fi
+	if [ ! -r "$MISC_UEVENT" ] || ! grep -qi '^PARTNAME=misc$' "$MISC_UEVENT" 2>/dev/null; then
+		log "WARN: $MISC_UEVENT does not confirm PARTNAME=misc; skipping MISC write"
+		return 0
+	fi
+	bcb_cmd=$(dd if="$MISC_DEV" bs=32 count=1 2>/dev/null | tr -d '\0')
+	case "$bcb_cmd" in
+	boot-recovery*|boot-fastboot*)
+		if dd if=/dev/zero of="$MISC_DEV" bs=32 count=1 conv=notrunc,fsync 2>/dev/null; then
+			timeout 5 sync 2>/dev/null || true
+			verify_nz=$(dd if="$MISC_DEV" bs=32 count=1 2>/dev/null | tr -d '\0' | wc -c | tr -d ' ')
+			if [ "${verify_nz:-1}" = 0 ]; then
+				log "cleared MISC BCB command ($bcb_cmd) and verified readback"
+			else
+				log "WARN: MISC BCB readback still non-zero after clear"
+				return 1
+			fi
+		else
+			log "WARN: dd clear of MISC BCB failed"
+			return 1
+		fi
+		;;
+	"")
+		log "MISC BCB already clear (0 writes to MISC)"
+		;;
+	*)
+		log "MISC bytes 0..31 do not start with a BCB command; leaving untouched (0 writes)"
+		;;
+	esac
+	return 0
+}
+
+
+# Mount TECHO5 store (/store) and active slot (/rootfs) strictly read-only.
+SLOT=""
+ROOTFS_READY=0
+mount_store() {
+	# The block device itself is set read-only and the journal is not replayed (noload), so
+	# mounting a store that was not unmounted cleanly cannot write to the eMMC either.
+	[ -b "$STORE_DEV" ] && { blockdev --setro "$STORE_DEV" 2>/dev/null || log "WARN: blockdev --setro $STORE_DEV failed"; }
+	if [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store 2>/dev/null; then
+		if [ -e /store/.techo5-store ]; then
+			act=$(cat /store/active 2>/dev/null)
+			log "mounted $STORE_DEV ro at /store (techo5-store, active=$act)"
+			for s in "$act" a b; do
+				[ -n "$s" ] && [ -d "/store/slots/$s" ] || continue
+				if mount --bind "/store/slots/$s" /rootfs 2>/dev/null; then
+					if mount -o remount,ro,bind /rootfs 2>/dev/null; then
+						SLOT=$s
+						ROOTFS_READY=1
+						rel=$(cat /rootfs/etc/techo5-release 2>/dev/null)
+						log "mounted slot $s ro at /rootfs ($rel)"
+						break
+					fi
+					umount /rootfs 2>/dev/null || true
+				fi
+			done
+		else
+			log "mounted $STORE_DEV ro at /store (non-store ext4)"
+		fi
+	else
+		log "WARN: could not mount $STORE_DEV at /store"
+	fi
+}
+
+# Mount userdata (/data). Echo Spot: read-write with TECHO5's noatime,commit=60 eMMC
+# wear-protection options. Show boards: read-only without journal replay (ro,noload), so the
+# filesystem that holds the boot slot backup and the unit's settings is never written by a
+# kernel that has not proven its eMMC write path yet.
+mount_data() {
+	[ "$DATA_READY" = 1 ] && return 0
+	[ -n "$DATA_DEV" ] && [ -b "$DATA_DEV" ] || return 1
+	if [ "$IS_SHOW" = 1 ]; then
+		blockdev --setro "$DATA_DEV" 2>/dev/null || log "WARN: blockdev --setro $DATA_DEV failed"
+		if mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data 2>/dev/null; then
+			DATA_READY=1
+			log "mounted $DATA_DEV at /data read-only ($(awk '$2=="/data"{print $4}' /proc/mounts))"
+			return 0
+		fi
+	elif mount -t ext4 -o noatime,nosuid,nodev,commit=60 "$DATA_DEV" /data 2>/dev/null ||
+		mount -t ext4 -o noatime,nosuid,nodev "$DATA_DEV" /data 2>/dev/null; then
+		DATA_READY=1
+		DATA_RW=1
+		[ -d /data/techo5-linux ] || mkdir -p -m 0700 /data/techo5-linux
+		log "mounted $DATA_DEV at /data ($(awk '$2=="/data"{print $4}' /proc/mounts))"
+		return 0
+	fi
+	log "WARN: could not mount $DATA_DEV at /data"
+	return 1
+}
+
+printf '127.0.0.1\tlocalhost localhost.localdomain\n::1\t\tlocalhost localhost.localdomain\n' > /run/hosts
+: > /run/resolv.conf
+
+write_trial_report() {
+	verdict=$1
+	sec_now=$(awk '{print $7}' /sys/block/$EMMC/stat 2>/dev/null)
+	case "$sec_now" in ''|*[!0-9]*) sec_now=$SECTORS_START ;; esac
+	sec_delta=$((sec_now - SECTORS_START))
+	{
+		echo "=== TECHO5 Stage A1 trial report ==="
+		echo "VERDICT: $verdict"
+		echo "UPTIME: $(cat /proc/uptime 2>/dev/null)"
+		echo "UNAME: $(uname -a)"
+		echo "CMDLINE: $(cat /proc/cmdline 2>/dev/null)"
+		echo "CPUS_ONLINE: $(cat /sys/devices/system/cpu/online 2>/dev/null) (nproc=$(nproc 2>/dev/null))"
+		echo "SLOT: ${SLOT:-none}"
+		echo "backup_is_trial_image_suspect: ${RESTORE_SUSPECT:-no}"
+		echo "EMMC_SECTORS_WRITTEN_DURING_TRIAL: $sec_delta ($((sec_delta / 2)) KiB)"
+		echo "--- security & emmc self-check ---"
+		echo "boot_defaults: kptr_restrict=$BOOT_KPTR dmesg_restrict=$BOOT_DMESG unprivileged_bpf_disabled=$BOOT_UNPRIV_BPF"
+		echo "live_sysctls: kptr_restrict=$(cat /proc/sys/kernel/kptr_restrict 2>/dev/null) dmesg_restrict=$(cat /proc/sys/kernel/dmesg_restrict 2>/dev/null) unprivileged_bpf_disabled=$(cat /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null) yama_ptrace=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null)"
+		echo "fs_protections: symlinks=$(cat /proc/sys/fs/protected_symlinks 2>/dev/null) hardlinks=$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null) fifos=$(cat /proc/sys/fs/protected_fifos 2>/dev/null) regular=$(cat /proc/sys/fs/protected_regular 2>/dev/null)"
+		if [ -r /proc/config.gz ]; then
+			echo "config_gz_sha256: $(zcat /proc/config.gz 2>/dev/null | sha256sum | awk '{print $1}')"
+		else
+			echo "config_gz_sha256: MISSING"
+		fi
+		echo "debugfs_in_filesystems: $(grep -cw debugfs /proc/filesystems 2>/dev/null)"
+		if [ ! -e /dev/mem ]; then
+			echo "devmem_device: ABSENT (OK, CONFIG_DEVMEM disabled)"
+		elif dd if=/dev/mem bs=4096 count=1 skip=262656 of=/dev/null 2>/dev/null; then
+			echo "devmem_device: ALLOWED (BAD)"
+		else
+			echo "devmem_device: REFUSED (OK)"
+		fi
+		echo "mmcblk0_stat_fields: $(awk '{print NF}' /sys/block/$EMMC/stat 2>/dev/null) raw: $(cat /sys/block/$EMMC/stat 2>/dev/null)"
+		echo "mmcblk0_health: type=$(cat /sys/block/$EMMC/device/type 2>/dev/null) life_time=$(cat /sys/block/$EMMC/device/life_time 2>/dev/null) pre_eol_info=$(cat /sys/block/$EMMC/device/pre_eol_info 2>/dev/null)"
+		echo "swaps: $(cat /proc/swaps 2>/dev/null | tr '\n' ';')"
+		if [ "$ROOTFS_READY" = 1 ]; then
+			echo "wifi_security: $(timeout 5 chroot /rootfs wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -E '^(wpa_state|key_mgmt|pairwise_cipher|group_cipher|pmf)=' | tr '\n' ' ')"
+		fi
+		echo "listening_tcp_hex: $(awk 'NR>1 && $4=="0A" {print $2}' /proc/net/tcp /proc/net/tcp6 2>/dev/null | tr '\n' ' ')"
+		if [ "$IS_SHOW" = 1 ]; then
+			echo "boot_slot_restore: $RESTORE_STATE"
+			echo "hold: ${HOLD_REASON:-no}"
+			echo "emmc: $EMMC boot=$BOOT_DEV misc=$MISC_DEV system=$STORE_DEV userdata=$DATA_DEV"
+			echo "--- regulators (name microvolts state) ---"
+			for rg in /sys/class/regulator/regulator.*; do
+				[ -r "$rg/name" ] || continue
+				echo "$(cat "$rg/name" 2>/dev/null) $(cat "$rg/microvolts" 2>/dev/null) $(cat "$rg/state" 2>/dev/null)"
+			done
+			echo "--- $SHOW_BOARD hardware probes ---"
+			echo "fb0: $(cat /sys/class/graphics/fb0/name 2>/dev/null) $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
+			echo "backlight: $(cat /sys/class/backlight/display-backlight/brightness 2>/dev/null)/$(cat /sys/class/backlight/display-backlight/max_brightness 2>/dev/null)"
+			echo "privacy_state: gpio-privacy=$(cat /sys/devices/platform/gpio-privacy/state 2>/dev/null) amazon-gating=$(cat /sys/devices/platform/amazon-gating/state 2>/dev/null)"
+			echo "h2w_jack: $(cat /sys/class/switch/h2w/state 2>/dev/null)"
+			echo "alsa_cards: $(cat /proc/asound/cards 2>/dev/null | tr '\n' '; ')"
+			echo "v4l2_devices: $(cat /sys/class/video4linux/*/name 2>/dev/null | tr '\n' '; ')"
+			echo "thermal_zones: $(head -1 /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp 2>/dev/null | tr '\n' ' ')"
+			echo "iio_devices: $(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')"
+			echo "input_devices: $(grep -E '^(N: Name=|H: Handlers=)' /proc/bus/input/devices 2>/dev/null | tr '\n' '; ')"
+			echo "hci_devices: $(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')"
+		fi
+		echo "--- meminfo ---"
+		head -5 /proc/meminfo 2>/dev/null
+		echo "--- mounts ---"
+		grep -E 'mmcblk0|tmpfs|devtmpfs|/rootfs' /proc/mounts 2>/dev/null
+		echo "--- usb devices ---"
+		for u in /sys/bus/usb/devices/*; do
+			[ -r "$u/idVendor" ] || continue
+			printf '%s: %s:%s %s (%s)\n' "${u##*/}" \
+				"$(cat "$u/idVendor" 2>/dev/null)" \
+				"$(cat "$u/idProduct" 2>/dev/null)" \
+				"$(cat "$u/product" 2>/dev/null)" \
+				"$(cat "$u/speed" 2>/dev/null)M"
+		done
+		echo "--- network ---"
+		ip addr show 2>&1
+		ip route show 2>&1
+		echo "--- trial steps ---"
+		cat /run/trial.log 2>/dev/null
+		echo "--- previous boot (pstore copied into /run/prev-pstore, $PREV_N file(s)) ---"
+		cat /run/prev-summary.txt 2>/dev/null
+		[ -n "$NETFAIL" ] && { echo "--- network failure: $NETFAIL ---"; cat /run/net-diag.txt 2>/dev/null; }
+		echo "--- dmesg (tail 120) ---"
+		dmesg | tail -120 2>/dev/null
+	} > /run/report.tmp 2>&1
+	# Show boards keep /data read-only: the report stays in /run/report.tmp (read it over SSH
+	# or the USB shell before the unit reboots) and its verdict goes to pstore pmsg.
+	if [ "$DATA_READY" = 1 ] && [ "$DATA_RW" = 1 ]; then
+		(umask 077; head -c 65536 /run/report.tmp > "$TRIAL_LOG.tmp" && mv -f "$TRIAL_LOG.tmp" "$TRIAL_LOG")
+		timeout 5 sync 2>/dev/null || true
+	fi
+}
+
+# Number of trial boots in a row that the boots before this one recorded in RAM (pstore pmsg)
+# without finishing a restore. Nothing is read from or written to the eMMC for it. It only
+# counts across warm resets and only if the bootloader leaves the ramoops window alone.
+pmsg_prev_boots() {
+	ppb=$(cat "$PSTORE_DIR"/pmsg-ramoops-* 2>/dev/null | grep -a '^techo5-trial boot=' | tail -1)
+	case "$ppb" in
+	*" state=start")
+		ppb=${ppb#techo5-trial boot=}
+		ppb=${ppb%% *}
+		case "$ppb" in ''|*[!0-9]*) echo 0 ;; *) echo "$ppb" ;; esac
+		;;
+	*) echo 0 ;;
+	esac
+}
+
+pmsg_note() {
+	[ -c "$PMSG_DEV" ] || [ -f "$PMSG_DEV" ] || return 0
+	echo "$*" >> "$PMSG_DEV" 2>/dev/null || true
+}
+
+# SHA-256 of the first $1 bytes of the boot slot as the eMMC holds them: the block device's
+# buffers are flushed and the page cache is dropped first, so this is never the cached copy
+# of what was just written.
+boot_slot_sha() {
+	timeout 20 sync 2>/dev/null || true
+	blockdev --flushbufs "$BOOT_DEV" 2>/dev/null || true
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+	head -c "$1" "$BOOT_DEV" 2>/dev/null | sha256sum | cut -d' ' -f1
+}
+
+# Whole MiB of an Android boot image file that the bootloader loads (header + kernel +
+# ramdisk + second stage, by the header's own sizes) plus one MiB of margin. Prints nothing
+# if the file does not start with a sane Android boot header.
+boot_image_mib() {
+	[ "$(dd if="$1" bs=8 count=1 2>/dev/null)" = 'ANDROID!' ] || return 0
+	bim_k=$(od -A n -t u4 -j 8 -N 4 "$1" 2>/dev/null | tr -d ' ')
+	bim_r=$(od -A n -t u4 -j 16 -N 4 "$1" 2>/dev/null | tr -d ' ')
+	bim_s=$(od -A n -t u4 -j 24 -N 4 "$1" 2>/dev/null | tr -d ' ')
+	bim_p=$(od -A n -t u4 -j 36 -N 4 "$1" 2>/dev/null | tr -d ' ')
+	for bim_v in "$bim_k" "$bim_r" "$bim_s" "$bim_p"; do
+		case "$bim_v" in ''|*[!0-9]*) return 0 ;; esac
+	done
+	case "$bim_p" in 2048|4096|8192|16384) ;; *) return 0 ;; esac
+	[ "$bim_k" -gt 0 ] && [ "$bim_k" -le 16777216 ] && [ "$bim_r" -le 16777216 ] &&
+		[ "$bim_s" -le 16777216 ] || return 0
+	bim_b=$(( (1 + (bim_k + bim_p - 1) / bim_p + (bim_r + bim_p - 1) / bim_p + (bim_s + bim_p - 1) / bim_p) * bim_p ))
+	echo $(( (bim_b + 1048575) / 1048576 + 1 ))
+}
+
+# Put the verified backup of the original boot image back, then read it back and compare.
+# Writes nothing unless the slot is PARTNAME=boot with 32768 sectors, the backup is a whole
+# 16 MiB partition image whose SHA-256 matches its .sha256 file, and the slot differs from it.
+# The part the bootloader loads is written first (phase A); once it is down the slot boots the
+# original kernel again even if the rest (phase B, the unused tail) is cut short.
+restore_boot_slot() {
+	[ "$TRIAL_IN_BOOT" = 1 ] || return 0
+	case "$RESTORE_STATE" in restored|already-original) return 0 ;; esac
+	if ! boot_slot_checked; then
+		RESTORE_STATE="FAILED: ${BOOT_DEV:-no device} is not PARTNAME=boot with $BOOT_SECTORS sectors"
+		return 1
+	fi
+	bk=$BOOT_BACKUP_DIR/boot-p9.img
+	if [ "${DATA_READY:-0}" != 1 ] || [ ! -f "$bk" ] || [ ! -f "$bk.sha256" ]; then
+		RESTORE_STATE="FAILED: no backup reachable (data_ready=${DATA_READY:-0})"
+		return 1
+	fi
+	bsz=$(wc -c < "$bk" 2>/dev/null)
+	if [ "$bsz" != $((BOOT_SECTORS * 512)) ]; then
+		RESTORE_STATE="FAILED: backup is ${bsz:-0} bytes, not the whole $((BOOT_SECTORS * 512))-byte partition"
+		return 1
+	fi
+	# The backup must be an Android boot image: a backup taken after the trial was written, or
+	# of the wrong partition, is refused before anything is compared or written.
+	if [ "$(dd if="$bk" bs=8 count=1 2>/dev/null)" != 'ANDROID!' ]; then
+		RESTORE_STATE="FAILED: backup does not start with ANDROID!"
+		return 1
+	fi
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+	want=$(cut -d' ' -f1 "$bk.sha256" 2>/dev/null)
+	got=$(sha256sum < "$bk" 2>/dev/null | cut -d' ' -f1)
+	if [ -z "$want" ] || [ "$want" != "$got" ]; then
+		RESTORE_STATE="FAILED: backup sha256 mismatch"
+		return 1
+	fi
+	RESTORE_WANT=$want
+	RESTORE_BSZ=$bsz
+	beat
+	cur=$(boot_slot_sha "$bsz")
+	if [ "$cur" = "$want" ]; then
+		RESTORE_STATE="already-original"
+		blockdev --setro "$BOOT_DEV" 2>/dev/null || true
+		if [ -z "$RESTORE_WROTE" ]; then
+			# This kernel was loaded from the boot slot a few seconds ago and the restore has not
+			# written anything yet, so the backup holds the same bytes as the trial: it is a copy
+			# of the trial image, not of the original. Any reset now boots the trial again.
+			log "WARNING: the boot slot already equals the backup on the first check. The backup is a copy of the TRIAL image, not the original 4.9 image. Resets will boot the trial again. Rescue: cold Volume-down entry, then fastboot flash of the host stock image (STEPB B2)."
+			echo "<2>mt8163-a1-trial: WARNING: BACKUP IS THE TRIAL IMAGE, NOT THE ORIGINAL. Rescue: fastboot with the host copy of the stock boot image." > /dev/kmsg 2>/dev/null
+			RESTORE_STATE="already-original"
+			RESTORE_SUSPECT=1
+		fi
+		return 0
+	fi
+	mib=$((bsz / 1048576))
+	crit=$(boot_image_mib "$bk")
+	case "$crit" in ''|*[!0-9]*) crit=$mib ;; esac
+	[ "$crit" -lt "$mib" ] || crit=$mib
+	# Critical section: no reset may come from this script while the slot is being written.
+	now_s > $RUN/restoring.tmp && mv -f $RUN/restoring.tmp $RUN/restoring
+	beat
+	blockdev --setrw "$BOOT_DEV" 2>/dev/null || true
+	RESTORE_WROTE=1
+	log "boot slot restore: writing ${crit} MiB (the image the bootloader loads), then $((mib - crit)) MiB of tail"
+	rc=0
+	dd if="$bk" of="$BOOT_DEV" bs=1048576 count="$crit" conv=notrunc,fsync 2>/dev/null || rc=1
+	if [ "$rc" = 0 ] && [ "$crit" -lt "$mib" ]; then
+		dd if="$bk" of="$BOOT_DEV" bs=1048576 skip="$crit" seek="$crit" conv=notrunc,fsync 2>/dev/null || rc=1
+	fi
+	beat
+	cur=$(boot_slot_sha "$bsz")
+	rm -f $RUN/restoring
+	if [ "$cur" = "$want" ]; then
+		RESTORE_STATE="restored"
+		# Nothing writes the slot again in this boot.
+		blockdev --setro "$BOOT_DEV" 2>/dev/null || true
+		pmsg_note "techo5-trial boot=0 state=restored"
+		return 0
+	fi
+	if [ "$rc" != 0 ]; then
+		RESTORE_STATE="FAILED: dd to $BOOT_DEV reported an error and the readback differs"
+	else
+		RESTORE_STATE="FAILED: readback mismatch after dd"
+	fi
+	return 1
+}
+
+# Secondary bench access: USB CDC-ACM serial gadget (/dev/ttyGS0) on usb0 with a root shell.
+TTY_LOOP_PID=""
+start_usb_shell() {
+	[ -n "$TTY_LOOP_PID" ] && return 0
+	G=/sys/kernel/config/usb_gadget/rook
+	if mkdir -p "$G" 2>/dev/null; then
+		echo 0x1d6b > "$G/idVendor"
+		echo 0x0104 > "$G/idProduct"
+		mkdir -p "$G/strings/0x409"
+		echo "TECHO5 MT8163 trial" > "$G/strings/0x409/product"
+		echo "TECHO5" > "$G/strings/0x409/manufacturer"
+		mkdir -p "$G/functions/acm.usb0" "$G/configs/c.1/strings/0x409"
+		echo "acm" > "$G/configs/c.1/strings/0x409/configuration"
+		ln -s "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null
+		UDC=""
+		for i in 1 2 3 4 5 6; do
+			beat
+			UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+			[ -n "$UDC" ] && break
+			sleep 0.5
+		done
+		if [ -n "$UDC" ]; then
+			echo "$UDC" > "$G/UDC" 2>/dev/null && log "usb0 ACM gadget bound to $UDC"
+		fi
+	fi
+	(
+		while true; do
+			if [ -e /dev/ttyGS0 ]; then
+				setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+			fi
+			sleep 1
+		done
+	) &
+	TTY_LOOP_PID=$!
+}
+
+# Show boards: stay up without ever rebooting. Used whenever the boot slot could not be put
+# back (it still holds the trial image, or its content is unknown): a reboot would only start
+# the same trial again, and a power cycle changes nothing either. The watchdog keeps being
+# fed, the USB serial shell is up, and the reason is printed on the console every 30 s.
+#   touch /run/retry-restore   try the restore again (after fixing /data or the backup)
+#   touch /run/trial-exit      the same: reboot only once the boot slot verifies as the original
+hold() {
+	HOLD_REASON=$1
+	: > $RUN/stay
+	echo "$1" > $RUN/hold
+	stage hold
+	log "HOLD: $1"
+	log "HOLD: boot slot: $RESTORE_STATE. Not rebooting; USB serial shell on the USB port."
+	echo "$RESTORE_STATE" > $RUN/boot-slot-state
+	write_trial_report "HOLD: $1"
+	start_usb_shell
+	hold_n=0
+	while true; do
+		beat
+		if [ $((hold_n % 6)) = 0 ]; then
+			echo "<11>mt8163-a1-trial: HOLD: $1 | boot slot: $RESTORE_STATE | unit stays up, do not expect a reboot | USB serial shell: touch $RUN/retry-restore" > /dev/kmsg 2>/dev/null
+		fi
+		# Retry by itself every HOLD_RETRY_EVERY x 5 s while nothing has been written (partition not
+		# identified, no /data, no backup, bad backup): a cause that clears on its own, such as an eMMC
+		# that probed late, then ends the hold without anyone. restore_boot_slot still checks name,
+		# size and hash before any write. A failure after a write, or the RAM-count refusal, waits
+		# for a person (touch /run/retry-restore).
+		auto_retry=0
+		if [ "$hold_n" -gt 0 ] && [ $((hold_n % HOLD_RETRY_EVERY)) = 0 ]; then
+			case "$RESTORE_STATE" in
+			"FAILED: readback mismatch"*|"FAILED: dd "*|"FAILED: not attempted"*) ;;
+			*) auto_retry=1 ;;
+			esac
+		fi
+		if [ "$auto_retry" = 1 ] || [ -e $RUN/retry-restore ] || [ -e $RUN/trial-exit ]; then
+			rm -f $RUN/retry-restore $RUN/trial-exit
+			[ "$auto_retry" = 1 ] && log "HOLD: automatic retry of the restore (nothing has been written so far)"
+			boot_slot_checked || resolve_show_devs
+			mount_data || true
+			if restore_boot_slot; then
+				log "HOLD: boot slot now $RESTORE_STATE; leaving hold"
+				rm -f $RUN/hold
+				cleanup_and_reboot "RETURN: boot slot $RESTORE_STATE after hold ($HOLD_REASON)"
+			fi
+			log "HOLD: restore tried again: $RESTORE_STATE"
+			echo "$RESTORE_STATE" > $RUN/boot-slot-state
+		fi
+		sleep 5
+		hold_n=$((hold_n + 1))
+	done
+}
+
+CHROOT_MOUNTS=""
+SYS_PID=""
+cleanup_and_reboot() {
+	reason=$1
+	log "$reason"
+	if [ "${TRIAL_IN_BOOT:-0}" = 1 ]; then
+		# Never reboot a Show into the trial image: the slot must verify as the original.
+		restore_boot_slot || true
+		case "$RESTORE_STATE" in
+		restored|already-original)
+			# restore_boot_slot answers at once for a state it reached earlier, so look at the
+			# slot again, read-only, before anything lets the unit reset.
+			if [ -n "$RESTORE_WANT" ] && [ -n "$RESTORE_BSZ" ]; then
+				cur_exit=$(boot_slot_sha "$RESTORE_BSZ")
+				if [ "$cur_exit" != "$RESTORE_WANT" ]; then
+					RESTORE_STATE="FAILED: the boot slot no longer equals the backup at exit"
+				fi
+			fi
+			;;
+		esac
+		log "boot slot restore: $RESTORE_STATE"
+		echo "$RESTORE_STATE" > $RUN/boot-slot-state
+		case "$RESTORE_STATE" in
+		restored|already-original) ;;
+		*) hold "$reason; boot slot not restored ($RESTORE_STATE)" ;;
+		esac
+	fi
+	write_trial_report "$reason"
+	pmsg_note "techo5-trial verdict: $reason; boot_slot=$RESTORE_STATE"
+	# In screen-diagnostic mode, pause briefly with watchdog beat so the final verdict
+	# remains readable on the screen before rebooting.
+	if grep -qw mt8163_earlyfb /proc/cmdline 2>/dev/null; then
+		beat
+		sleep 6
+	fi
+	[ -n "$TTY_LOOP_PID" ] && kill -9 "$TTY_LOOP_PID" 2>/dev/null || true
+	[ -n "$SYS_PID" ] && kill -9 "$SYS_PID" 2>/dev/null || true
+	killall -9 dropbear udhcpc wpa_supplicant 2>/dev/null || true
+	for p in /proc/[0-9]*; do
+		pid=${p#/proc/}
+		[ "$pid" = "$$" ] || [ "$pid" = "$WDT_PID" ] && continue
+		r=$(readlink "$p/root" 2>/dev/null || true)
+		case "$r" in /rootfs*|/store*|/data*) kill -9 "$pid" 2>/dev/null || true ;; esac
+	done
+	sleep 1
+	for m in $CHROOT_MOUNTS; do
+		timeout 5 umount "/rootfs/$m" 2>/dev/null || umount -l "/rootfs/$m" 2>/dev/null || true
+	done
+	timeout 5 sync 2>/dev/null || true
+	if [ "$DATA_READY" = 1 ]; then
+		timeout 5 umount /data 2>/dev/null || mount -o remount,ro /data 2>/dev/null || true
+	fi
+	if [ "$ROOTFS_READY" = 1 ]; then
+		timeout 5 umount /rootfs 2>/dev/null || umount -l /rootfs 2>/dev/null || true
+	fi
+	if mountpoint -q /store 2>/dev/null; then
+		timeout 5 umount /store 2>/dev/null || mount -o remount,ro /store 2>/dev/null || true
+	fi
+	timeout 5 sync 2>/dev/null || true
+	# Stop feeding TOPRGU and never return to the caller: TOPRGU (mtk_wdt.nowayout=1 with the
+	# feeder killed, or LK's own 30 s timer if mtk_wdt never probed) resets the unit to boot.
+	# No `reboot -f`: with no restart handler arm64 halts with interrupts off, and once
+	# mtk_wdt has probed, watchdog_stop_on_reboot() would disarm TOPRGU on that path (the
+	# unit could then hang for good). The screen console's kicks stop on stage "reset".
+	[ -n "$WDT_PID" ] && { kill -9 "$WDT_PID" 2>/dev/null; wait "$WDT_PID" 2>/dev/null; } || true
+	rm -f "$RUN/stay" "$RUN/hold" 2>/dev/null
+	stage reset
+	while true; do
+		sleep 5
+	done
+}
+
+# Show boards: restore first. /data comes up read-only, the boot slot gets its original image
+# back and is read back, and only then does anything else start. Whatever stops that holds.
+show_restore_first() {
+	stage data
+	mount_data || true
+	beat
+	stage restor
+	PM_PREV=$(pmsg_prev_boots)
+	PM_NOW=$((PM_PREV + 1))
+	pmsg_note "techo5-trial boot=$PM_NOW state=start"
+	log "trial boot $PM_NOW in a row without a finished restore (RAM count, limit $MAX_TRIAL_BOOTS)"
+	if ! boot_slot_checked; then
+		RESTORE_STATE="FAILED: ${BOOT_DEV:-no device} is not PARTNAME=boot with $BOOT_SECTORS sectors"
+		hold "the boot partition was not identified by name and size; nothing was written"
+	fi
+	if [ "$DATA_READY" != 1 ]; then
+		RESTORE_STATE="FAILED: no /data, the backup cannot be read"
+		hold "no /data: restore impossible"
+	fi
+	if [ "$PM_NOW" -gt "$MAX_TRIAL_BOOTS" ]; then
+		RESTORE_STATE="FAILED: not attempted, $PM_PREV boots of this image ended without a restore"
+		hold "$PM_PREV boots of the trial image ended without a finished restore; not writing the boot slot unattended again"
+	fi
+	if ! restore_boot_slot; then
+		case "$RESTORE_STATE" in
+		"FAILED: readback mismatch"*|"FAILED: dd "*)
+			# The slot was written and does not verify: one more full pass at once.
+			log "boot slot restore: $RESTORE_STATE; trying once more"
+			beat
+			sleep 2
+			restore_boot_slot || true
+			;;
+		esac
+	fi
+	echo "$RESTORE_STATE" > $RUN/boot-slot-state
+	case "$RESTORE_STATE" in
+	restored|already-original)
+		log "boot slot restore: $RESTORE_STATE. The slot holds the original image: any reset from here on returns to 4.9."
+		;;
+	*)
+		hold "boot slot restore failed ($RESTORE_STATE)"
+		;;
+	esac
+	beat
+}
+
+if [ "$TRIAL_IN_BOOT" = 1 ]; then
+	show_restore_first
+fi
+
+# Display chain (bench image only: its kernel has mediatek-drm, the panel, the PWM backlight and
+# their IOMMU/SMI/MMSYS/CMDQ/DSI-PHY providers as modules, so nothing of it probes before the
+# restore above). Loaded in a background subshell, one module at a time with a timeout, in
+# provider order; a fault from here on boots the restored 4.9. The diag image keeps the
+# bootloader's scanout and has none of these modules.
+# Which revision DTB the bootloader picked (it checks each DTB's /version; the kernel's "Machine
+# model" line shows LK's own name, not ours).
+log "dtb: version=$(tr -d '\0' < /proc/device-tree/version 2>/dev/null) model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null) sound-dac=$([ -e /proc/device-tree/sound/amzn,dac-codec ] && echo present || echo none) extamp=$([ -e /proc/device-tree/sound/extamp-gpios ] && echo present || echo none)"
+
+DISP_MODS="mtk-smi mtk_iommu mtk-mmsys mtk-mutex phy-mtk-mipi-dsi-drv pwm-mtk-disp pwm_bl panel-sitronix-st7701 mediatek-drm"
+if ! grep -qw mt8163_earlyfb /proc/cmdline 2>/dev/null && [ -f "/lib/modules/$(uname -r)/modules.dep" ]; then
+	stage disp
+	(
+		dm_ok=""
+		dm_bad=""
+		for m in $DISP_MODS; do
+			if timeout 30 modprobe "$m" >/run/disp-modprobe.log 2>&1; then
+				dm_ok="$dm_ok $m"
+			else
+				dm_bad="$dm_bad $m($(tail -1 /run/disp-modprobe.log 2>/dev/null | cut -c1-60))"
+			fi
+		done
+		log "display modules loaded:${dm_ok:- none}${dm_bad:+; FAILED:$dm_bad}"
+	) &
+fi
+
+stage misc
+MISC_OK=1
+clear_misc_bcb || MISC_OK=0
+beat
+if [ "$MISC_OK" != 1 ]; then
+	cleanup_and_reboot "FALLBACK: MISC BCB clear or verification failed"
+fi
+
+# ---- System mode: the full TECHO5 system from the third slot, supervised by this init ---------
+# Only an image built with SYSTEM=1 has it (/system-mode and /lib/sysinit-lib.sh in the ramdisk).
+# By here the boot slot holds the verified 4.9 image (show_restore_first), so any reset, panic or
+# power cut from now on returns to 4.9. What is different from the plain trial:
+#   - the store's slot /store/slots/618 is the root (read-only bind at /rootfs), checked against
+#     this kernel by sl_slot_check; no 4.9 slot (a, b) is ever used;
+#   - the firmware view /run/fw is staged by the shared library, including the mic FPGA program
+#     from /data after its pinned hash matched; without it the trial returns at once;
+#   - userdata is released here and handed to the rootfs's boot.sh, which checks and mounts it
+#     read-write (noatime, commit=60), as on the 4.9 system. The eMMC writes of this mode are the
+#     restore plus what the system does; emmc_written counts them in the verdict;
+#   - boot.sh loads Wi-Fi first and Bluetooth after wlan0 from the slot's module tree; the audio
+#     modules are loaded here from the ramdisk's tree (display was loaded above);
+#   - this init stays PID 1: watchdog heartbeat, the LIMIT window, /run/stay and /run/trial-exit
+#     behave as in the plain trial, and the window ends in cleanup_and_reboot (restore check, no reboot
+#     command, TOPRGU resets the unit back into 4.9).
+SYSTEM_MODE=0
+[ "$IS_SHOW" = 1 ] && [ -r /system-mode ] && [ -r /lib/sysinit-lib.sh ] && SYSTEM_MODE=1
+
+# Peripherals (cronos: input devices, mic mute latch, ambient light sensor, Goodix touch).
+# Read-only: sysfs/procfs reads and dmesg, nothing is written or played.
+peripheral_report() {
+	pr_in=$(awk -F'"' '/^N: Name=/ {printf "%s|", $2}' /proc/bus/input/devices 2>/dev/null)
+	log "periph $1 input: ${pr_in:-none}"
+	log "periph $1 privacy: gpio-privacy=$(cat /sys/devices/platform/gpio-privacy/state 2>/dev/null || echo none) amazon-gating=$(cat /sys/devices/platform/amazon-gating/state 2>/dev/null || echo none)"
+	pr_als=""
+	for d in /sys/bus/iio/devices/iio:device*; do
+		[ -e "$d/name" ] || continue
+		pr_als="$pr_als ${d##*/}=$(cat "$d/name" 2>/dev/null) raw=$(cat "$d"/in_illuminance_raw 2>/dev/null || echo -) scale=$(cat "$d"/in_illuminance_scale 2>/dev/null || echo -)"
+	done
+	log "periph $1 als:${pr_als:- no iio device}"
+	pr_gt=""
+	for d in /sys/bus/i2c/devices/*-005d; do
+		[ -e "$d" ] || continue
+		pr_gt="$pr_gt ${d##*/} driver=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)"
+	done
+	log "periph $1 goodix:${pr_gt:- no 005d i2c device} touch-input=$(grep -ci 'goodix' /proc/bus/input/devices 2>/dev/null)"
+	log "periph $1 kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'jsa1|goodix|gpio-privacy|amazon-gating|gpio-keys' | tail -6 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+}
+
+# Camera probe (bench image on cronos; read-only). Loads SENINF, the OV02B10 sensor driver and the
+# CAM capture driver once, at one timed hook, then logs what the kernel found: the module result,
+# the sensor's I2C binding, its chip ID line, the media/video device names and the privacy latch.
+# The sensor driver reads its chip ID at probe (power on, read, power off) unless the mute latch is
+# engaged, and says so. Nothing here opens a video node, sets a format or streams, and nothing is
+# written to flash. A fault in a camera module boots the restored 4.9, like the display chain.
+CAM_MODS="mt8163_seninf ov02b10 mt8163_cam"
+CAM_LOADED=0
+camera_probe() {
+	[ "$CAM_LOADED" = 0 ] || return 0
+	CAM_LOADED=1
+	[ -f "/lib/modules/$(uname -r)/modules.dep" ] || return 0
+	grep -q 'ov02b10' "/lib/modules/$(uname -r)/modules.dep" 2>/dev/null || return 0
+	(
+		cm_ok=""
+		cm_bad=""
+		for m in $CAM_MODS; do
+			if timeout 30 modprobe "$m" >/run/cam-modprobe.log 2>&1; then
+				cm_ok="$cm_ok $m"
+			else
+				cm_bad="$cm_bad $m($(tail -1 /run/cam-modprobe.log 2>/dev/null | cut -c1-60))"
+			fi
+		done
+		sleep 3
+		log "camera modules loaded:${cm_ok:- none}${cm_bad:+; FAILED:$cm_bad}"
+		cm_i2c=""
+		for d in /sys/bus/i2c/devices/*-003c; do
+			[ -e "$d" ] || continue
+			cm_i2c="$cm_i2c $(basename "$d"):$(cat "$d/name" 2>/dev/null)/$([ -e "$d/driver" ] && basename "$(readlink "$d/driver")" || echo unbound)"
+		done
+		log "camera i2c:${cm_i2c:- none}"
+		cm_med=""
+		for d in /sys/class/media/media*; do
+			[ -e "$d" ] || continue
+			cm_med="$cm_med $(basename "$d"):$(cat "$d/model" 2>/dev/null)"
+		done
+		cm_vid=""
+		for d in /sys/class/video4linux/*; do
+			[ -e "$d" ] || continue
+			cm_vid="$cm_vid $(basename "$d"):$(cat "$d/name" 2>/dev/null)"
+		done
+		log "camera media:${cm_med:- none}; v4l:${cm_vid:- none}; nodes: $(cd /dev 2>/dev/null && echo media* video* v4l-subdev* | tr -s ' ' | cut -c1-120)"
+		log "camera privacy: gpio-privacy=$(cat /sys/devices/platform/gpio-privacy/state 2>/dev/null) amazon-gating=$(cat /sys/devices/platform/amazon-gating/state 2>/dev/null)"
+		log "camera kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'ov02b10|seninf|mt8163[-_]cam|privacy latch|imgsys|larb' | tail -8 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+	) &
+}
+
+# idme_field NAME: one idme field from the eMMC idme area (letters and digits only), empty if absent.
+# The same walk as idme_wifi_mac; read-only.
+idme_field() {
+	[ -r "$IDME_DEV" ] || return 0
+	[ "$(dd if="$IDME_DEV" bs=8 count=1 2>/dev/null | tr -d '\0')" = beefdeed ] || return 0
+	if_n=$(od -A n -t u4 -j 12 -N 4 "$IDME_DEV" 2>/dev/null | tr -d ' ')
+	case "$if_n" in ''|*[!0-9]*) return 0 ;; esac
+	if_off=16
+	if_i=0
+	while [ "$if_i" -lt "$if_n" ] && [ "$if_i" -lt 256 ]; do
+		if_name=$(dd if="$IDME_DEV" bs=1 skip="$if_off" count=16 2>/dev/null | tr -d '\0')
+		if_size=$(od -A n -t u4 -j $((if_off + 16)) -N 4 "$IDME_DEV" 2>/dev/null | tr -d ' ')
+		case "$if_size" in ''|*[!0-9]*) return 0 ;; esac
+		[ "$if_size" -le 4096 ] || return 0
+		if [ "$if_name" = "$1" ]; then
+			dd if="$IDME_DEV" bs=1 skip=$((if_off + 28)) count="$if_size" 2>/dev/null | tr -dc '0-9A-Za-z'
+			return 0
+		fi
+		if_off=$((if_off + 28 + if_size))
+		if_i=$((if_i + 1))
+	done
+}
+
+# Speaker trials (NOTES-CRONOS-SPEAKER.md; only with /speaker-trial in the ramdisk). Bench mode (S1, S2): run
+# from audio_load. System mode (S3): run before boot.sh, and the full system starts only if the state is "ok",
+# so the daemon never meets the amplifier at its power-on defaults; the daemon then sets its own level, read
+# back (echod amp_cronos618.go). The card keeps its playback link (the trial DTB keeps
+# amzn,dac-codec), so it waits for the MAX98396 driver; this loads it by insmod from /lib/speaker (outside
+# the modules tree: nothing else can load it) and, as soon as the card is up, puts the amplifier at its
+# minimum and reads it back: Digital Volume 0 (-63.5 dB: the ALSA control is inverted against register
+# R2090, so control 127 would be 0 dB, the loudest), Speaker Volume 0 (+4 dB), Safe Mode on, soft ramps on. Nothing here opens a PCM, so the amplifier's output stage (DAPM "Amp Enable", powered only with
+# a playback stream) stays off: S1 cannot make sound. /run/speaker-state ends "ok" only if every value read
+# back as set and no amplifier reset followed the writes; anything else is "refused".
+SPK_CARD=mt8163cronos
+SPK_BOARD_ID=01E0001430020020
+speaker_prepare() {
+	[ -f /speaker-trial ] || return 0
+	# Both must say MAX98396: the DTB the bootloader picked (only v4.3 has the amplifier node) and the
+	# unit's own idme board_id (Amazon's 4.9 machine driver picks the amplifier by it).
+	sp_id=$(idme_field board_id)
+	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null || [ "$sp_id" != "$SPK_BOARD_ID" ]; then
+		log "speaker: not the MAX98396 board (DT: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | cut -c1-60); idme board_id '${sp_id:-none}'); amplifier not loaded, so the sound card stays deferred and the mic hooks find no capture device"
+		echo refused > /run/speaker-state
+		return 0
+	fi
+	if insmod /lib/speaker/snd-soc-max98396.ko 2>/run/speaker-insmod.err; then
+		log "speaker: MAX98396 module loaded"
+	else
+		log "speaker: insmod failed: $(head -c 120 /run/speaker-insmod.err); the sound card stays deferred and the mic hooks find no capture device"
+		echo refused > /run/speaker-state
+	fi
+}
+
+# spk_ctl NAME VALUE: write one amplifier control and read it back; prints the value read.
+spk_ctl() {
+	chroot /rootfs amixer -q -c "$SPK_CARD" cset name="$1" "$2" >/dev/null 2>&1
+	chroot /rootfs amixer -c "$SPK_CARD" cget name="$1" 2>/dev/null | sed -n 's/^ *: values=//p' | head -1
+}
+
+speaker_levels() {
+	[ -f /speaker-trial ] || return 0
+	[ "$(cat /run/speaker-state 2>/dev/null)" = refused ] && return 0
+	sp_i=0
+	while ! grep -q "\[$SPK_CARD" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
+		beat
+		sleep 1
+		sp_i=$((sp_i + 1))
+	done
+	beat
+	if ! grep -q "\[$SPK_CARD" /proc/asound/cards 2>/dev/null; then
+		log "speaker: card $SPK_CARD never appeared (deferred?): $(dmesg 2>/dev/null | grep -aiE 'max98396|amzn-show|defer' | tail -3 | sed 's/^[^]]*] //' | cut -c1-100 | tr '\n' '|')"
+		echo refused > /run/speaker-state
+		return 0
+	fi
+	sp_r0=$(dmesg 2>/dev/null | grep -av 'mt8163-a1-trial' | grep -acE 'max98396 [0-9]+-[0-9a-f]+: Reset (completed|failed)')
+	sp_dv=$(spk_ctl 'Digital Volume' 0)
+	sp_sv=$(spk_ctl 'Speaker Volume' 0)
+	sp_sm=$(spk_ctl 'Safe Mode Switch' on)
+	sp_ru=$(spk_ctl 'Ramp Up Switch' on)
+	sp_rd=$(spk_ctl 'Ramp Down Switch' on)
+	beat
+	sleep 5
+	beat
+	sp_r1=$(dmesg 2>/dev/null | grep -av 'mt8163-a1-trial' | grep -acE 'max98396 [0-9]+-[0-9a-f]+: Reset (completed|failed)')
+	sp_state=ok
+	[ "$sp_dv" = 0 ] && [ "$sp_sv" = 0 ] && [ "$sp_sm" = on ] && [ "$sp_ru" = on ] && [ "$sp_rd" = on ] || sp_state=refused
+	[ "$sp_r1" = "$sp_r0" ] || sp_state=refused
+	echo "$sp_state" > /run/speaker-state
+	log "speaker: levels read back Digital=$sp_dv Speaker=$sp_sv SafeMode=$sp_sm RampUp=$sp_ru RampDown=$sp_rd; amp resets before/after writes $sp_r0/$sp_r1; state $sp_state"
+	sp_pv=none
+	for sp_reg in /sys/class/regulator/regulator.*; do
+		[ "$(cat "$sp_reg/name" 2>/dev/null)" = vdd_spk_pvdd ] && sp_pv="$(cat "$sp_reg/state" 2>/dev/null) $(cat "$sp_reg/microvolts" 2>/dev/null)uV"
+	done
+	log "speaker: pvdd regulator $sp_pv; amp ADC PVDD=$(chroot /rootfs amixer -c "$SPK_CARD" cget name='ADC PVDD' 2>/dev/null | sed -n 's/^ *: values=//p') TEMP=$(chroot /rootfs amixer -c "$SPK_CARD" cget name='ADC TEMP' 2>/dev/null | sed -n 's/^ *: values=//p')"
+	log "speaker: pcm $(tr '\n' '|' < /proc/asound/pcm 2>/dev/null | cut -c1-200)"
+	log "speaker: controls $(chroot /rootfs amixer -c "$SPK_CARD" controls 2>/dev/null | sed -n "s/.*name='\([^']*\)'.*/\1/p" | tr '\n' ',' | cut -c1-600)"
+	log "speaker kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'max98396|amzn-show|dac' | tail -6 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+}
+
+system_mode_main() {
+	stage sysmode
+	if [ "$RESTORE_SUSPECT" = 1 ]; then
+		# The backup is a copy of the trial image (restore found the slot already equal to it): any
+		# reset boots the trial again, so the full system must not run on a read-write /data.
+		log "REFUSED: system mode: the backup is the trial image (backup_is_trial_image_suspect); bench mode only. Rescue: cold Volume-down + fastboot of the host stock image."
+		return 0
+	fi
+	. /lib/sysinit-lib.sh
+	log "SYSTEM MODE: the full system from slot $SL_SLOT_NAME, window ${LIMIT}s (touch /run/stay for more, /run/trial-exit to leave)"
+	start_usb_shell
+	if [ ! -b "$STORE_DEV" ]; then
+		cleanup_and_reboot "FALLBACK: system mode: no system partition by name"
+	fi
+	blockdev --setro "$STORE_DEV" 2>/dev/null || log "WARN: blockdev --setro $STORE_DEV failed"
+	if ! mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store 2>/dev/null; then
+		cleanup_and_reboot "FALLBACK: system mode: cannot mount $STORE_DEV at /store"
+	fi
+	sl_slot_check "$SL_SLOT_DIR" || cleanup_and_reboot "FALLBACK: system mode: slot $SL_SLOT_NAME: $SL_WHY"
+	mount --bind "$SL_SLOT_DIR" /rootfs && mount -o remount,ro,bind /rootfs ||
+		cleanup_and_reboot "FALLBACK: system mode: slot $SL_SLOT_NAME will not mount read-only"
+	SLOT=$SL_SLOT_NAME
+	ROOTFS_READY=1
+	log "system mode: slot $SLOT ro at /rootfs ($(cat /rootfs/etc/techo5-release 2>/dev/null))"
+	mount_data || true
+	sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no MT7668 firmware in the store; Wi-Fi will not start"
+	[ "$SL_FPGA" = ok ] || cleanup_and_reboot "FALLBACK: system mode: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw (install-fpga-fw.sh from the 4.9 system)"
+	beat
+	# Userdata goes to the rootfs's boot.sh (fsck, then read-write). The device is writable again.
+	if [ "$DATA_READY" = 1 ]; then
+		timeout 10 umount /data 2>/dev/null || log "WARN: could not release /data"
+	fi
+	blockdev --setrw "$DATA_DEV" 2>/dev/null
+	speaker_prepare
+	sl_load_modules - $SL_AUDIO_MODS
+	for m in proc sys dev dev/pts dev/shm run tmp store; do
+		if [ -d "/rootfs/$m" ] && mount --bind "/$m" "/rootfs/$m" 2>/dev/null; then
+			CHROOT_MOUNTS="$m $CHROOT_MOUNTS"
+		fi
+	done
+	# Speaker trial S3: the amplifier at its minimum, read back, before anything in the system can open it.
+	if [ -f /speaker-trial ]; then
+		speaker_levels
+		[ "$(cat /run/speaker-state 2>/dev/null)" = ok ] || \
+			cleanup_and_reboot "FALLBACK: system mode: speaker setup $(cat /run/speaker-state 2>/dev/null || echo missing); the system was not started"
+		beat
+	fi
+	# boot.sh mounts userdata on the slot's /data itself; umounted first at the end.
+	CHROOT_MOUNTS="data $CHROOT_MOUNTS"
+	mkdir -p /run/techo5
+	echo "$SLOT" > /run/techo5/slot
+	beat
+	stage system
+	# boot.sh (inittab's sysinit), then techo5-run respawned as inittab does.
+	(
+		chroot /rootfs /etc/techo5/boot.sh > /run/sys-boot.log 2>&1
+		while [ ! -e "$RUN/trial-exit" ]; do
+			chroot /rootfs /usr/local/sbin/techo5-run >> /run/sys-run.log 2>&1
+			sleep 2
+		done
+	) &
+	SYS_PID=$!
+	log "system mode: boot.sh started (supervisor pid $SYS_PID)"
+	# The window is timed by uptime, not by loop rounds (a loaded system stretches each round), and it
+	# always ends at least 60 s before the feeder's HARD_CAP, so the return is ours, not a bare reset.
+	sm_start=$(cut -d. -f1 /proc/uptime)
+	sm_t=0
+	sm_last=0
+	while true; do
+		beat
+		sleep 5
+		if [ -e "$RUN/trial-exit" ]; then
+			rm -f "$RUN/trial-exit"
+			cleanup_and_reboot "RETURN: exit requested with /run/trial-exit in system mode after ${sm_t}s (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+		sm_now=$(cut -d. -f1 /proc/uptime)
+		sm_t=$((sm_now - sm_start))
+		if [ "$sm_now" -ge $((HARD_CAP - 60)) ] && [ ! -e "$RUN/stay" ]; then
+			cleanup_and_reboot "RETURN: system mode ended ${sm_t}s in, 60 s before the hard cap (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+		# Read-only reports, once each (the bench loop's timed hooks never run in system mode):
+		# peripherals at 60 s, the camera probe at 135 s (it backgrounds its own work and fires once).
+		if [ "$sm_t" -ge 60 ] && [ "$sm_pr" != 1 ]; then
+			sm_pr=1
+			( peripheral_report "system-${sm_t}s" ) &
+		fi
+		[ "$sm_t" -ge 135 ] && camera_probe
+		if [ $((sm_t - sm_last)) -ge 30 ]; then
+			sm_last=$sm_t
+			log "system ${sm_t}s: daemon=$(pidof techo5 >/dev/null 2>&1 && echo up || echo down) wlan0=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1 | sed 's/.*/has-ip/') route=$(ip route show default 2>/dev/null | grep -c '^default ') hci0=$([ -e /sys/class/bluetooth/hci0 ] && echo yes || echo no) fpga=$SL_FPGA emmc_written=$(emmc_written) parts: $(emmc_parts)"
+		fi
+		if [ "$sm_t" -ge "$LIMIT" ] && [ ! -e "$RUN/stay" ]; then
+			cleanup_and_reboot "RETURN: ${LIMIT}s system-mode window completed (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+	done
+}
+
+if [ "$SYSTEM_MODE" = 1 ]; then
+	system_mode_main
+fi
+
+stage store
+mount_store
+beat
+mount_data || true
+beat
+
+stage usb
+start_usb_shell
+
+# Read factory Wi-Fi MAC address (12 hex digits) from Amazon beefdeed IDME on /dev/mmcblk0boot1.
+idme_wifi_mac() {
+	[ -r "$IDME_DEV" ] || return 0
+	[ "$(dd if="$IDME_DEV" bs=8 count=1 2>/dev/null | tr -d '\0')" = beefdeed ] || return 0
+	n=$(od -A n -t u4 -j 12 -N 4 "$IDME_DEV" 2>/dev/null | tr -d ' ')
+	case "$n" in ''|*[!0-9]*) return 0 ;; esac
+	off=16
+	i=0
+	while [ "$i" -lt "$n" ] && [ "$i" -lt 256 ]; do
+		name=$(dd if="$IDME_DEV" bs=1 skip="$off" count=16 2>/dev/null | tr -d '\0')
+		size=$(od -A n -t u4 -j $((off + 16)) -N 4 "$IDME_DEV" 2>/dev/null | tr -d ' ')
+		case "$size" in ''|*[!0-9]*) return 0 ;; esac
+		[ "$size" -le 4096 ] || return 0
+		if [ "$name" = mac_addr ]; then
+			v=$(dd if="$IDME_DEV" bs=1 skip=$((off + 28)) count="$size" 2>/dev/null | tr -dc '0-9A-Fa-f' | tr 'A-F' 'a-f')
+			case "$v" in
+			000000000000|?[13579bdf]*) return 0 ;;
+			[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+				echo "$v" | sed 's/../&:/g; s/:$//'
+				return 0
+				;;
+			esac
+			return 0
+		fi
+		off=$((off + 28 + size))
+		i=$((i + 1))
+	done
+}
+
+# ---- Show: what happens when there is no network ---------------------------------------------
+# The boot slot is already restored by now, so the trial has nothing to protect by leaving early. On
+# a Show a Wi-Fi (or SSH) failure therefore does not end the trial: net_fail shows what is known
+# about the radio on the screen, keeps the watchdog fed and the USB shell up, and stays for the
+# planned window (LIMIT seconds, `touch /run/stay` for more, `touch /run/trial-exit` to leave at
+# once), cycling pages on the screen (network diagnostics, the previous boot's pstore, the init
+# log, the kernel log). Then it returns the usual way. The Spot (not IS_SHOW) keeps its old fast
+# fallback.
+NETFAIL=""
+WPA_CONF=""
+WPA_PID=""
+FW_DIR=""
+wcli() {
+	[ "$ROOTFS_READY" = 1 ] || return 1
+	timeout 5 chroot /rootfs wpa_cli -p /run/wpa -i wlan0 "$@" 2>&1
+}
+
+# The first saved ssid as written: "name" (quotes kept) or bare hex. Spaces or tabs around the
+# key and the value are fine. Callers only test it or compare it; it is never printed.
+wpa_ssid_raw() {
+	sed -n 's/^[[:space:]]*ssid[[:space:]]*=[[:space:]]*\([^[:space:]].*[^[:space:]]\)[[:space:]]*$/\1/p' "$WPA_CONF" 2>/dev/null | head -1
+}
+
+# The same ssid as plain text for matching scan results (hex is decoded, quotes dropped).
+wpa_ssid_plain() {
+	wp_r=$(wpa_ssid_raw)
+	case "$wp_r" in
+	\"*\") wp_r=${wp_r#\"}; printf '%s' "${wp_r%\"}" ;;
+	''|*[!0-9A-Fa-f]*) printf '%s' "$wp_r" ;;
+	*) wp_e=$(echo "$wp_r" | sed 's/\(..\)/\\x\1/g'); printf "$wp_e" ;;
+	esac
+}
+
+# The saved network, described without its name or key.
+wpa_conf_text() {
+	[ -n "$WPA_CONF" ] && [ -r "$WPA_CONF" ] || { echo "conf: none"; return 0; }
+	wc_n=$(grep -c '^network={' "$WPA_CONF" 2>/dev/null)
+	wc_s=$(wpa_ssid_raw)
+	wc_k=$(sed -n 's/^[[:space:]]*key_mgmt=\(.*\)$/\1/p' "$WPA_CONF" | head -1)
+	wc_p=$(sed -n 's/^[[:space:]]*psk=\(.*\)$/\1/p' "$WPA_CONF" | head -1)
+	echo "conf: nets=$wc_n ssid $([ -n "$wc_s" ] && echo set || echo NONE) key_mgmt=${wc_k:-default} psk $([ -n "$wc_p" ] && echo set || echo none) scan_ssid=$(grep -c 'scan_ssid=1' "$WPA_CONF")"
+}
+
+net_diag_text() {
+	nd_hb=$(cat /run/wdt.hb 2>/dev/null); case "$nd_hb" in ''|*[!0-9]*) nd_hb=0 ;; esac
+	echo "NET FAIL: ${NETFAIL:-none}"
+	echo "wdt: /dev/watchdog $([ -c /dev/watchdog ] && echo present || echo MISSING), feeder alive=$(kill -0 "$WDT_PID" 2>/dev/null && echo yes || echo NO), hb age $(( $(now_s) - ${nd_hb:-0} ))s"
+	nd_ko=$(grep -c '^mt76x8_wlan ' /proc/modules 2>/dev/null)
+	echo "mt76x8_wlan loaded=$nd_ko  btmtksdio=$(grep -c '^btmtksdio ' /proc/modules 2>/dev/null)"
+	for sd in /sys/bus/sdio/devices/*; do
+		[ -e "$sd" ] || continue
+		nd_dr=$(readlink "$sd/driver" 2>/dev/null)
+		echo "sdio ${sd##*/} id $(cat "$sd/vendor" "$sd/device" 2>/dev/null | tr '\n' ' ')bound=${nd_dr##*/}"
+	done
+	[ -n "$(ls /sys/bus/sdio/devices 2>/dev/null)" ] || echo "sdio: no card on the bus"
+	echo "fw dir: ${FW_DIR:-none}"
+	[ -n "$FW_DIR" ] && echo "fw ram code: $(wc -c < "$FW_DIR/WIFI_RAM_CODE_MT7668.bin" 2>/dev/null | tr -d ' ') bytes, patch $(wc -c < "$FW_DIR/mt7668_patch_e2_hdr.bin" 2>/dev/null | tr -d ' ')"
+	echo "fw path: $(cat /sys/module/firmware_class/parameters/path 2>/dev/null) cfg: $(tr '\n' ' ' < /run/fw/wifi.cfg 2>/dev/null | cut -c1-60)"
+	dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'firmware|request_firmware|WIFI_RAM|mt7668.*(patch|fw)' | tail -3 | sed 's/^[^]]*] //; s/mt8163-a1-trial: //' | cut -c1-120
+	echo "net ifs: $(ls /sys/class/net 2>/dev/null | tr '\n' ' ')phy: $(ls /sys/class/ieee80211 2>/dev/null | tr '\n' ' ')"
+	if [ -e /sys/class/net/wlan0 ]; then
+		echo "wlan0: $(cat /sys/class/net/wlan0/operstate 2>/dev/null) flags $(cat /sys/class/net/wlan0/flags 2>/dev/null)"
+	else
+		echo "wlan0: not present"
+	fi
+	for rk in /sys/class/rfkill/rfkill*; do
+		[ -e "$rk" ] || continue
+		echo "rfkill $(cat "$rk/type" 2>/dev/null) soft=$(cat "$rk/soft" 2>/dev/null) hard=$(cat "$rk/hard" 2>/dev/null)"
+	done
+	if [ "$ROOTFS_READY" = 1 ]; then
+		echo "reg: $(timeout 5 chroot /rootfs iw reg get 2>&1 | grep -a 'country' | head -2 | tr '\n' ' ' | cut -c1-100)"
+		echo "wiphy channels: $(timeout 5 chroot /rootfs iw phy 2>&1 | awk '/MHz \[/ {t++; if ($0 ~ /disabled/) d++} END {print t+0 " listed, " d+0 " disabled"}')"
+	fi
+	beat
+	wpa_conf_text
+	nd_st=$(wcli status)
+	beat
+	if [ -n "$nd_st" ]; then
+		echo "wpa: $(echo "$nd_st" | grep -a '^wpa_state=' | head -1) freq=$(echo "$nd_st" | sed -n 's/^freq=//p' | head -1)"
+		nd_sr=$(wcli scan_results)
+		beat
+		nd_n=$(echo "$nd_sr" | tail -n +2 | grep -c .)
+		wc_s=$(wpa_ssid_plain)
+		nd_t=""
+		[ -n "$wc_s" ] && nd_t=$(echo "$nd_sr" | awk -F'\t' -v s="$wc_s" '$5==s {print "freq "$2" sig "$3" "$4; exit}')
+		echo "scan results: $nd_n networks; saved network: ${nd_t:-NOT SEEN}"
+	else
+		echo "wpa: no answer from the supplicant (running: $(kill -0 "$WPA_PID" 2>/dev/null && echo yes || echo no))"
+	fi
+	grep -aE 'CTRL-EVENT|SME:|reason=|status_code|Authentication|Association|nl80211: .*(fail|error)|Failed|failed' /run/wpasup.log 2>/dev/null | tail -6 | sed "s/SSID='[^']*'/SSID='*'/g; s/ssid=\"[^\"]*\"/ssid=*/g; s/^[0-9.: -]*//" | cut -c1-110
+	echo "mmc1: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'mmc1: (new|error|tun|clock|timing)|mmc1.*(speed|clock|tuning|CRC)|11250000' | tail -3 | sed 's/^[^]]*] //' | tr '\n' '|' | cut -c1-130)"
+	dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'mt76|wlan|wifi|cfg80211|regulatory|sdio|mmc1|wmt|kfence|CFI failure|Oops' | tail -6 | sed 's/^[^]]*] //; s/mt8163-a1-trial: //' | cut -c1-110
+}
+
+# One screen page: $1 = 0..3 (network, previous boot, init log, kernel log).
+screen_page() {
+	sp_n=$1
+	scr "=== PAGE $((sp_n + 1))/4 up $(now_s)s slot:$RESTORE_STATE ==="
+	case "$sp_n" in
+	0) net_diag_text > /run/net-diag.txt 2>&1
+		while IFS= read -r pl; do scr "$pl"; done < /run/net-diag.txt ;;
+	1) while IFS= read -r pl; do scr "$pl"; done < /run/prev-summary.txt ;;
+	2) tail -n 16 /run/trial.log 2>/dev/null | cut -c1-140 > /run/page.tmp
+		while IFS= read -r pl; do scr "$pl"; done < /run/page.tmp ;;
+	*) dmesg 2>/dev/null | grep -av '] t: ' | tail -n 28 | sed 's/^[^]]*] //; s/mt8163-a1-trial: //' | cut -c1-92 > /run/page.tmp
+		while IFS= read -r pl; do scr "$pl"; done < /run/page.tmp ;;
+	esac
+}
+
+nonet_window() {
+	nn_start=$(now_s)
+	nn_end=$((nn_start + LIMIT))
+	nn_cap=$((HARD_CAP - 25))
+	[ "$nn_end" -gt "$nn_cap" ] && nn_end=$nn_cap
+	log "NO NETWORK ($NETFAIL): staying up until ${nn_end}s of uptime (now ${nn_start}s), pages every 45 s; touch /run/stay for more, /run/trial-exit to leave"
+	nn_page=0
+	nn_last=0
+	while true; do
+		beat
+		if [ -e "$RUN/trial-exit" ]; then
+			rm -f "$RUN/trial-exit"
+			cleanup_and_reboot "RETURN: exit requested with /run/trial-exit, no network ($NETFAIL)"
+		fi
+		nn_now=$(now_s)
+		if [ "$nn_now" -ge "$nn_end" ] && [ ! -e "$RUN/stay" ]; then
+			cleanup_and_reboot "RETURN: ${LIMIT}s window completed with no network ($NETFAIL; eMMC sectors written: $(emmc_written))"
+		fi
+		if [ $((nn_now - nn_last)) -ge 45 ] || [ "$nn_last" = 0 ]; then
+			nn_last=$nn_now
+			screen_page $((nn_page % 4))
+			nn_page=$((nn_page + 1))
+		fi
+		# The wpa debug log is kept small (RAM).
+		nn_wl=$(cat /run/wpasup.log 2>/dev/null | wc -c)
+		[ "${nn_wl:-0}" -gt 400000 ] && : > /run/wpasup.log
+		sleep 5
+	done
+}
+
+# net_fail REASON: a Show stays up (see above); anything else leaves as it always did.
+net_fail() {
+	if [ "$IS_SHOW" != 1 ]; then
+		cleanup_and_reboot "$1"
+	fi
+	NETFAIL=$1
+	stage nonet
+	log "NO NETWORK: $1"
+	write_trial_report "NO NETWORK: $1"
+	beat
+	nonet_window
+}
+
+stage wifi
+if [ "$IS_SHOW" = 1 ]; then
+	# Locate MT7668 Wi-Fi/BT firmware on the unit's vendor store (never shipped in the boot image).
+	FW_DIR=""
+	for d in /store/vendor/firmware /rootfs/vendor/firmware \
+		/store/slots/a/vendor/firmware /store/slots/b/vendor/firmware \
+		/store/system/vendor/firmware; do
+		if [ -f "$d/WIFI_RAM_CODE_MT7668.bin" ]; then
+			FW_DIR=$d
+			break
+		fi
+	done
+	if [ -z "$FW_DIR" ]; then
+		net_fail "FALLBACK: no WIFI_RAM_CODE_MT7668.bin found in /store vendor firmware"
+	fi
+	mkdir -p -m 0755 /run/fw /run/fw/mediatek
+	for f in "$FW_DIR"/*; do
+		[ -e "$f" ] || continue
+		bn=${f##*/}
+		[ "$bn" = wifi.cfg ] && continue
+		ln -sf "$f" "/run/fw/$bn" 2>/dev/null
+	done
+	if [ -d "$FW_DIR/mediatek" ]; then
+		for f in "$FW_DIR/mediatek"/*; do
+			[ -e "$f" ] || continue
+			ln -sf "$f" "/run/fw/mediatek/${f##*/}" 2>/dev/null
+		done
+	fi
+	# Both MT7668 functions load one ROM patch, linux-firmware's mt7668pr2h.bin: Bluetooth
+	# asks for mediatek/mt7668pr2h.bin, Wi-Fi for mt7668_patch_e2_hdr.bin. Amazon's 2025
+	# mt7668_patch_e2_hdr.bin faults the Bluetooth core under btmtksdio (cronos trials 6 and
+	# 8; Pinna and lidar-mainline use pr2h too). Boot images carry no firmware, so it is
+	# staged on the unit beforehand and used only if it matches the pinned hash.
+	# MT7668_ROM=amazon keeps the unit's own 2025 patch for both functions (btmtksdio then
+	# sends its sysram3 part once per probe, kernel patch 0066): trial 10 compares 2.4 GHz
+	# Wi-Fi speed with Bluetooth powered against trial 9 on pr2h.
+	MT7668_ROM=amazon
+	PR2H_DATA=/data/techo5-linux/fw/mediatek/mt7668pr2h.bin
+	PR2H_SHA=465ed634c61b46b34bb21240736f33d3d347fefec7cbfbd1cb6e63334aec4cc9
+	if [ "$MT7668_ROM" != pr2h ]; then
+		:
+	elif [ ! -f /run/fw/mediatek/mt7668pr2h.bin ] && [ -f "$PR2H_DATA" ]; then
+		if [ "$(sha256sum "$PR2H_DATA" 2>/dev/null | cut -d' ' -f1)" = "$PR2H_SHA" ]; then
+			ln -sf "$PR2H_DATA" /run/fw/mediatek/mt7668pr2h.bin 2>/dev/null
+		else
+			log "WARN: $PR2H_DATA does not match the pinned hash; not used"
+		fi
+	fi
+	if [ "$MT7668_ROM" = pr2h ] && [ -f /run/fw/mediatek/mt7668pr2h.bin ]; then
+		rm -f /run/fw/mt7668_patch_e2_hdr.bin
+		ln -s /run/fw/mediatek/mt7668pr2h.bin /run/fw/mt7668_patch_e2_hdr.bin 2>/dev/null
+		log "MT7668 ROM patch: linux-firmware mt7668pr2h.bin ($(wc -c < /run/fw/mediatek/mt7668pr2h.bin | tr -d ' ') bytes) for Wi-Fi and Bluetooth"
+	else
+		log "MT7668 ROM patch: $(wc -c < /run/fw/mt7668_patch_e2_hdr.bin 2>/dev/null | tr -d ' ') bytes from $FW_DIR (MT7668_ROM=$MT7668_ROM)"
+	fi
+	{
+		if [ -f "$FW_DIR/wifi.cfg" ]; then
+			grep -v '^RegP2pIfAtProbe' "$FW_DIR/wifi.cfg" 2>/dev/null || true
+		fi
+		echo "RegP2pIfAtProbe 0"
+	} > /run/fw/wifi.cfg
+	chmod 0644 /run/fw/wifi.cfg
+	# The microphone FPGA's program (Amazon's, from its GPL kernel tarball, built into the 4.9
+	# kernel there): boot images carry no firmware, so it is staged on the unit beforehand and
+	# used only if it matches the pinned hash. Without it the capture test reports it missing.
+	FPGA_DATA=/data/techo5-linux/fw/i2s_to_spi_4ch_v208.bin
+	FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+	if [ -f "$FPGA_DATA" ]; then
+		if [ "$(sha256sum "$FPGA_DATA" 2>/dev/null | cut -d' ' -f1)" = "$FPGA_SHA" ]; then
+			ln -sf "$FPGA_DATA" /run/fw/i2s_to_spi_4ch_v208.bin 2>/dev/null
+		else
+			log "WARN: $FPGA_DATA does not match the pinned hash; not used"
+		fi
+	fi
+	printf '%s' /run/fw > /sys/module/firmware_class/parameters/path 2>/dev/null
+	log "staged MT7668 firmware view at /run/fw from $FW_DIR (RegP2pIfAtProbe 0)"
+	beat
+
+	WLAN_KO=""
+	for ko in "/lib/modules/$(uname -r)/extra/mt76x8_wlan.ko" \
+		"/lib/modules/$(uname -r)/extra/$SHOW_BOARD/mt76x8_wlan.ko" \
+		"/rootfs/lib/modules/$(uname -r)/extra/mt76x8_wlan.ko" \
+		"/rootfs/lib/modules/$(uname -r)/extra/$SHOW_BOARD/mt76x8_wlan.ko"; do
+		if [ -f "$ko" ]; then
+			WLAN_KO=$ko
+			break
+		fi
+	done
+	if [ -z "$WLAN_KO" ]; then
+		net_fail "FALLBACK: no mt76x8_wlan.ko for $(uname -r)"
+	fi
+	if ! timeout 20 insmod "$WLAN_KO" >/run/insmod.log 2>&1; then
+		net_fail "FALLBACK: insmod $WLAN_KO failed ($(cat /run/insmod.log 2>/dev/null))"
+	fi
+	log "loaded $WLAN_KO"
+
+	n=0
+	while [ "$n" -lt 40 ] && [ ! -e /sys/class/net/wlan0 ]; do
+		beat
+		sleep 0.5
+		n=$((n + 1))
+	done
+	if [ ! -e /sys/class/net/wlan0 ]; then
+		net_fail "FALLBACK: wlan0 did not appear from mt76x8_wlan after 20s"
+	fi
+	log "mt76x8_wlan registered wlan0 (initial mac $(cat /sys/class/net/wlan0/address 2>/dev/null))"
+else
+	# Locate BCM43569A2 firmware on the unit's vendor store (never shipped in the boot image).
+	FW_DIR=""
+	for d in /store/vendor/firmware /rootfs/vendor/firmware \
+		/store/slots/a/vendor/firmware /store/slots/b/vendor/firmware \
+		/store/system/vendor/firmware; do
+		if [ -f "$d/bcm43569a2-firmware.bin" ] || [ -f "$d/brcm/bcm43569a2-firmware.bin" ] ||
+			[ -f "$d/brcm/brcmfmac43569.bin" ]; then
+			FW_DIR=$d
+			break
+		fi
+	done
+
+	if [ -z "$FW_DIR" ]; then
+		cleanup_and_reboot "FALLBACK: no BCM43569 firmware found in /store/vendor/firmware"
+	fi
+
+	printf '%s' "$FW_DIR" > /sys/module/firmware_class/parameters/path 2>/dev/null
+	log "firmware_class.path set to $FW_DIR"
+	beat
+
+	# If wlan0 has not registered yet (usb1 probed before /store was mounted), pulse WL_REG_ON (GPIO 27)
+	# through rfkill-usb-wlan so BCM43569A2 re-enumerates cleanly with firmware_class.path in place.
+	if [ ! -e /sys/class/net/wlan0 ]; then
+		pulsed=0
+		for rf in /sys/class/rfkill/rfkill*; do
+			[ -r "$rf/type" ] || continue
+			if [ "$(cat "$rf/type" 2>/dev/null)" = wlan ]; then
+				echo 0 > "$rf/state" 2>/dev/null
+				sleep 1
+				echo 1 > "$rf/state" 2>/dev/null
+				pulsed=1
+				log "pulsed $(cat "$rf/name" 2>/dev/null) (${rf##*/}) to enumerate BCM43569 on usb1"
+			fi
+		done
+		if [ "$pulsed" = 0 ]; then
+			for u in /sys/bus/usb/devices/*:1.0; do
+				[ -e "$u" ] && [ ! -e "$u/driver" ] && printf '%s' "${u##*/}" > /sys/bus/usb/drivers_probe 2>/dev/null
+			done
+		fi
+	fi
+
+	n=0
+	while [ "$n" -lt 40 ] && [ ! -e /sys/class/net/wlan0 ]; do
+		beat
+		sleep 0.5
+		n=$((n + 1))
+	done
+
+	if [ ! -e /sys/class/net/wlan0 ]; then
+		cleanup_and_reboot "FALLBACK: wlan0 did not appear from brcmfmac after 20s"
+	fi
+	log "brcmfmac registered wlan0 (initial mac $(cat /sys/class/net/wlan0/address 2>/dev/null))"
+fi
+
+# Privacy IPv6 IID and factory Wi-Fi MAC from IDME before bringing wlan0 up.
+for w in default wlan0; do
+	d=/proc/sys/net/ipv6/conf/$w
+	[ -d "$d" ] || continue
+	[ -w "$d/use_tempaddr" ] && echo 2 > "$d/use_tempaddr" 2>/dev/null
+	[ -w "$d/addr_gen_mode" ] && echo 3 > "$d/addr_gen_mode" 2>/dev/null
+done
+
+FACTORY_MAC=$(idme_wifi_mac)
+if [ -n "$FACTORY_MAC" ]; then
+	n=0
+	while [ "$n" -lt 10 ]; do
+		beat
+		ip link set wlan0 down 2>/dev/null
+		if ip link set wlan0 address "$FACTORY_MAC" 2>/run/ifmac.err; then
+			log "set wlan0 factory MAC from IDME"
+			break
+		fi
+		n=$((n + 1))
+		sleep 1
+	done
+else
+	log "WARN: no factory MAC read from IDME; keeping driver MAC"
+fi
+
+ip link set lo up 2>/dev/null
+n=0
+until ip link set wlan0 up 2>/run/ifup.err; do
+	beat
+	n=$((n + 1))
+	if [ "$n" -ge 20 ]; then
+		net_fail "FALLBACK: wlan0 failed to come up ($(cat /run/ifup.err 2>/dev/null))"
+	fi
+	sleep 1
+done
+
+if [ "$ROOTFS_READY" != 1 ]; then
+	net_fail "FALLBACK: no active TECHO5 rootfs slot in /store to run wpa_supplicant/dropbear"
+fi
+
+# Bind runtime filesystems into the read-only /rootfs view so armv7 userland tools run natively.
+for m in proc sys dev dev/pts dev/shm run tmp data store; do
+	if [ -d "/rootfs/$m" ] && mount --bind "/$m" "/rootfs/$m" 2>/dev/null; then
+		CHROOT_MOUNTS="$m $CHROOT_MOUNTS"
+	fi
+done
+if [ -d /rootfs/var/log ] && mount -t tmpfs -o mode=0755,size=4m tmpfs /rootfs/var/log 2>/dev/null; then
+	CHROOT_MOUNTS="var/log $CHROOT_MOUNTS"
+fi
+if [ -d /rootfs/var/tmp ] && mount -t tmpfs -o mode=1777,size=8m tmpfs /rootfs/var/tmp 2>/dev/null; then
+	CHROOT_MOUNTS="var/tmp $CHROOT_MOUNTS"
+fi
+
+# Close inbound Wi-Fi traffic except SSH/TECHO5 ports before associating.
+if [ -x /rootfs/usr/local/sbin/techo5-firewall ]; then
+	timeout 15 chroot /rootfs /usr/local/sbin/techo5-firewall >/run/firewall.log 2>&1 &&
+		log "techo5-firewall active" ||
+		log "WARN: techo5-firewall exited non-zero ($(tail -1 /run/firewall.log 2>/dev/null))"
+fi
+beat
+
+# Locate saved Wi-Fi credentials on userdata.
+WPA_CONF=""
+if [ -s /data/techo5-linux/wpa_supplicant.conf ] &&
+	grep -q '^network={' /data/techo5-linux/wpa_supplicant.conf 2>/dev/null; then
+	WPA_CONF=/data/techo5-linux/wpa_supplicant.conf
+elif [ -s /data/misc/wifi/wpa_supplicant.conf ] &&
+	grep -q 'network={' /data/misc/wifi/wpa_supplicant.conf 2>/dev/null; then
+	(
+		umask 077
+		printf 'ctrl_interface=/run/wpa\nupdate_config=0\n' > /run/wpa_supplicant.conf
+		sed -n '/network={/,/}/p' /data/misc/wifi/wpa_supplicant.conf >> /run/wpa_supplicant.conf
+	)
+	WPA_CONF=/run/wpa_supplicant.conf
+fi
+
+if [ -z "$WPA_CONF" ]; then
+	net_fail "FALLBACK: no saved Wi-Fi network in /data/techo5-linux/wpa_supplicant.conf"
+fi
+
+stage assoc
+mkdir -p -m 0700 /run/wpa
+if [ "$IS_SHOW" = 1 ]; then
+	# Show: the supplicant runs in the foreground (in the background of this script) with -d, so its
+	# reasons (scan, authentication, association, deauthentication) land in /run/wpasup.log for the
+	# screen pages and for SSH. -d does not print keys; the SSID is masked on the screen.
+	log "$(wpa_conf_text | sed 's/^/wpa /')"
+	[ -e /run/wpasup.log ] || (umask 077; : > /run/wpasup.log)
+	chroot /rootfs wpa_supplicant -d -i wlan0 -c "$WPA_CONF" -P /run/wpa.pid >>/run/wpasup.log 2>&1 &
+	WPA_PID=$!
+	n=0
+	while [ "$n" -lt 10 ] && [ ! -S /run/wpa/wlan0 ]; do
+		kill -0 "$WPA_PID" 2>/dev/null || break
+		beat
+		sleep 0.5
+		n=$((n + 1))
+	done
+	if ! kill -0 "$WPA_PID" 2>/dev/null || [ ! -S /run/wpa/wlan0 ]; then
+		net_fail "FALLBACK: wpa_supplicant did not start ($(tail -2 /run/wpasup.log 2>/dev/null | tr '\n' ' ' | cut -c1-120))"
+	fi
+	log "wpa_supplicant running (pid $WPA_PID), control socket up"
+elif ! timeout 15 chroot /rootfs wpa_supplicant -B -i wlan0 -c "$WPA_CONF" -P /run/wpa.pid >/run/wpa.log 2>&1; then
+	net_fail "FALLBACK: wpa_supplicant failed to start ($(tail -2 /run/wpa.log 2>/dev/null | tr '\n' ' '))"
+fi
+
+n=0
+ASSOC=0
+while [ "$n" -lt "$WIFI_ASSOC_WAIT" ]; do
+	beat
+	if timeout 5 chroot /rootfs wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
+		ASSOC=1
+		break
+	fi
+	if [ "$IS_SHOW" = 1 ] && [ $((n % 10)) = 9 ]; then
+		log "assoc ${n}s: $(wcli status | grep -a '^wpa_state=' | head -1) scan results: $(wcli scan_results | tail -n +2 | grep -c .)"
+	fi
+	sleep 1
+	n=$((n + 1))
+done
+
+if [ "$ASSOC" != 1 ]; then
+	st=$(timeout 5 chroot /rootfs wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep '^wpa_state=' | head -1)
+	net_fail "FALLBACK: Wi-Fi did not associate within ${WIFI_ASSOC_WAIT}s (${st:-no status})"
+fi
+log "Wi-Fi associated after ${n}s"
+
+# Self-contained DHCP callback script in /run so udhcpc works even without external helpers.
+cat > /run/udhcpc.script <<'EOF'
+#!/bin/sh
+case "$1" in
+deconfig)
+	ip -4 addr flush dev "$interface" 2>/dev/null
+	;;
+bound|renew)
+	ip addr replace "$ip/${mask:-24}" dev "$interface"
+	if [ -n "${router:-}" ]; then
+		for r in $router; do
+			ip route replace default via "$r" dev "$interface"
+			break
+		done
+	fi
+	if [ -n "${dns:-}" ]; then
+		: > /run/resolv.conf
+		for ns in $dns; do
+			echo "nameserver $ns" >> /run/resolv.conf
+		done
+	fi
+	;;
+esac
+exit 0
+EOF
+chmod 0755 /run/udhcpc.script
+
+if [ -x /rootfs/usr/local/sbin/techo5-net ]; then
+	timeout 20 chroot /rootfs /usr/local/sbin/techo5-net up >/run/net.log 2>&1 ||
+		udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s /run/udhcpc.script >/run/udhcpc.log 2>&1
+else
+	udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s /run/udhcpc.script >/run/udhcpc.log 2>&1
+fi
+
+IP=""
+HAS_ROUTE=0
+n=0
+while [ "$n" -lt "$WIFI_ROUTE_WAIT" ]; do
+	beat
+	IP=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
+	if [ -n "$IP" ] && ip route show default 2>/dev/null | grep -q '^default '; then
+		HAS_ROUTE=1
+		break
+	fi
+	sleep 1
+	n=$((n + 1))
+done
+
+if [ "$HAS_ROUTE" != 1 ]; then
+	net_fail "FALLBACK: no IPv4 address or default route within ${WIFI_ROUTE_WAIT}s (ip=${IP:-none})"
+fi
+
+GW=$(ip route show default 2>/dev/null | awk '/^default / {print $3; exit}')
+log "network up: ip=$IP default_gw=${GW:-direct}"
+
+stage ssh
+# Key-only SSH (dropbear on :22) with the unit's own keys, all read from the read-only /data:
+# root's authorized_keys is /root/.ssh -> /data/misc/techo5/ssh/authorized_keys in the slot (the
+# keys Home Assistant gave the unit), the host keys are /etc/dropbear -> /data/techo5-linux/dropbear.
+# No -R: with /data read-only dropbear could not save a key it makes, and a client asking for a
+# key type that is not on disk would be dropped (the Spot's try 7). The keys that exist are
+# named with -r; with none on /data, one is made in /run for this boot.
+SSH_UP=0
+DB_PID=""
+DB_SEEN=0
+if [ -s /data/misc/techo5/ssh/authorized_keys ]; then
+	log "ssh: authorized_keys $(grep -c '^[a-z]' /data/misc/techo5/ssh/authorized_keys 2>/dev/null) key(s), mode $(stat -c %a /data/misc/techo5/ssh/authorized_keys 2>/dev/null), dir $(stat -c %a /data/misc/techo5/ssh 2>/dev/null)"
+	if [ "$DATA_RW" = 1 ]; then
+		for d in /data/misc/techo5 /data/misc/techo5/ssh; do
+			[ "$(stat -c %a "$d" 2>/dev/null)" = 700 ] || chmod 0700 "$d" 2>/dev/null
+		done
+		[ "$(stat -c %a /data/misc/techo5/ssh/authorized_keys 2>/dev/null)" = 600 ] ||
+			chmod 0600 /data/misc/techo5/ssh/authorized_keys 2>/dev/null
+	fi
+	DB_KEYS=""
+	for t in ed25519 rsa ecdsa; do
+		k=/data/techo5-linux/dropbear/dropbear_${t}_host_key
+		[ -s "$k" ] && DB_KEYS="$DB_KEYS -r /etc/dropbear/dropbear_${t}_host_key"
+	done
+	if [ -z "$DB_KEYS" ]; then
+		mkdir -p -m 0700 /run/dropbear
+		if timeout 30 chroot /rootfs dropbearkey -t ed25519 -f /run/dropbear/dropbear_ed25519_host_key >/run/dropbearkey.log 2>&1; then
+			DB_KEYS="-r /run/dropbear/dropbear_ed25519_host_key"
+			log "ssh: no host key on /data; one made in /run for this boot"
+		else
+			net_fail "FALLBACK: no SSH host key on /data and dropbearkey failed ($(tail -1 /run/dropbearkey.log 2>/dev/null))"
+		fi
+	else
+		log "ssh: host keys from /data:$(echo "$DB_KEYS" | sed 's|-r /etc/dropbear/dropbear_||g; s|_host_key||g')"
+	fi
+	beat
+	# -F -E: stays in the foreground (run in the background from here) and logs to
+	# /run/dropbear.log, so a refused login shows its reason; the keeper copies new lines to the log.
+	# shellcheck disable=SC2086
+	chroot /rootfs dropbear -F -E -s -p 22 $DB_KEYS -P /run/dropbear.pid >/run/dropbear.log 2>&1 &
+	DB_PID=$!
+	n=0
+	while [ "$n" -lt 10 ]; do
+		sleep 0.5
+		n=$((n + 1))
+		kill -0 "$DB_PID" 2>/dev/null || break
+		awk 'NR>1 && $4=="0A" {print $2}' /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -q ':0016$' && break
+	done
+	if kill -0 "$DB_PID" 2>/dev/null; then
+		SSH_UP=1
+		if awk 'NR>1 && $4=="0A" {print $2}' /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -q ':0016$'; then
+			log "dropbear listening on :22 (key-only)"
+		else
+			log "WARN: dropbear runs (pid $DB_PID) but no listener on :22 seen in /proc/net/tcp"
+		fi
+	else
+		net_fail "FALLBACK: dropbear failed to start ($(tail -2 /run/dropbear.log 2>/dev/null | tr '\n' ' '))"
+	fi
+else
+	log "WARN: /data/misc/techo5/ssh/authorized_keys missing or empty; SSH not started"
+fi
+beat
+
+# Live security & eMMC self-check gate: accumulate every failure and refuse to settle on any error.
+SELF_ERR=""
+add_err() {
+	if [ -z "$SELF_ERR" ]; then
+		SELF_ERR=$1
+	else
+		SELF_ERR="$SELF_ERR; $1"
+	fi
+}
+
+[ -r /proc/config.gz ] || add_err "missing /proc/config.gz"
+[ "$BOOT_KPTR" = 2 ] || add_err "boot kptr_restrict=$BOOT_KPTR (expected 2)"
+[ "$BOOT_DMESG" = 1 ] || add_err "boot dmesg_restrict=$BOOT_DMESG (expected 1)"
+[ "$BOOT_UNPRIV_BPF" -ge 1 ] 2>/dev/null || add_err "boot unprivileged_bpf_disabled=$BOOT_UNPRIV_BPF (<1)"
+[ "$(cat /proc/sys/kernel/kptr_restrict 2>/dev/null || echo 0)" = 2 ] || add_err "live kptr_restrict!=2"
+[ "$(cat /proc/sys/kernel/dmesg_restrict 2>/dev/null || echo 0)" = 1 ] || add_err "live dmesg_restrict!=1"
+[ "$(cat /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null || echo 0)" -ge 1 ] 2>/dev/null ||
+	add_err "live unprivileged_bpf_disabled<1"
+grep -qw debugfs /proc/filesystems 2>/dev/null && add_err "debugfs enabled in /proc/filesystems"
+if [ -e /dev/mem ]; then
+	add_err "/dev/mem exists (expected CONFIG_DEVMEM disabled)"
+fi
+
+store_opts=$(awk '$2=="/store"{print $4; exit}' /proc/mounts 2>/dev/null)
+case ",$store_opts," in *,ro,*) ;; *) add_err "/store not mounted ro ($store_opts)" ;; esac
+case ",$store_opts," in *,noatime,*) ;; *) add_err "/store missing noatime ($store_opts)" ;; esac
+
+rootfs_opts=$(awk '$2=="/rootfs"{print $4; exit}' /proc/mounts 2>/dev/null)
+case ",$rootfs_opts," in *,ro,*) ;; *) add_err "/rootfs not mounted ro ($rootfs_opts)" ;; esac
+
+if [ "$DATA_READY" = 1 ]; then
+	data_opts=$(awk '$2=="/data"{print $4; exit}' /proc/mounts 2>/dev/null)
+	case ",$data_opts," in *,noatime,*) ;; *) add_err "/data missing noatime ($data_opts)" ;; esac
+	if [ "$DATA_RW" = 1 ]; then
+		case ",$data_opts," in *,commit=60,*) ;; *) add_err "/data missing commit=60 ($data_opts)" ;; esac
+	else
+		# The trial's mount: read-only with no journal replay (ext4 shows noload as
+		# norecovery, and no commit= without a journal).
+		case ",$data_opts," in *,ro,*) ;; *) add_err "/data not mounted ro on a boot-slot trial ($data_opts)" ;; esac
+		case ",$data_opts," in *,norecovery,*|*,noload,*) ;; *) add_err "/data missing norecovery ($data_opts)" ;; esac
+	fi
+	case ",$data_opts," in *,discard,*) add_err "/data mounted with discard ($data_opts)" ;; esac
+fi
+
+for tp in /run /tmp /dev/shm; do
+	[ "$(awk -v m="$tp" '$2==m{print $3; exit}' /proc/mounts 2>/dev/null)" = tmpfs ] ||
+		add_err "$tp is not tmpfs"
+done
+for ctp in /rootfs/var/log /rootfs/var/tmp; do
+	if [ -d "$ctp" ]; then
+		[ "$(awk -v m="$ctp" '$2==m{print $3; exit}' /proc/mounts 2>/dev/null)" = tmpfs ] ||
+			add_err "$ctp is not tmpfs"
+	fi
+done
+
+grep -q '/dev/mmcblk' /proc/swaps 2>/dev/null && add_err "flash block device present in /proc/swaps"
+[ "$(awk '{print NF}' /sys/block/$EMMC/stat 2>/dev/null || echo 0)" -ge 15 ] 2>/dev/null ||
+	add_err "/sys/block/$EMMC/stat has fewer than 15 fields"
+
+if [ -n "$SELF_ERR" ]; then
+	cleanup_and_reboot "FALLBACK: live security/eMMC self-check failed ($SELF_ERR)"
+fi
+
+# Trial settled: record full verification report to /data/techo5-linux/mainline-a1-trial.log.
+stage settle
+SETTLE_MSG="SETTLED: kernel=$(uname -r) cpus=$(cat /sys/devices/system/cpu/online 2>/dev/null) ip=$IP gw=${GW:-direct} ssh=$SSH_UP"
+log "$SETTLE_MSG"
+write_trial_report "$SETTLE_MSG"
+screen_page 1
+log "eMMC sectors written so far: $(emmc_written) (a Show's restore of the 16 MiB boot slot is $BOOT_SECTORS, nothing else is expected); staying up ${LIMIT}s (touch /run/stay to stay longer, touch /run/trial-exit to end now)"
+beat
+
+# Show boards: Bluetooth after Wi-Fi. btmtksdio is a module in the trial kernels and is loaded
+# only now, with firmware_class.path set, the Wi-Fi function of the MT7668 up and SSH
+# answering. It runs in a background subshell: PID 1 and the watchdog heartbeat never wait on
+# the driver, and nothing here can end the trial (Bluetooth is not part of the gate).
+# Bluetooth goes in BT_LOAD_AT seconds after settling, so the transmit health lines show Wi-Fi
+# alone first (trial 7: Wi-Fi alone held 600 s). Trial 6's TX stall was the MT7668 Bluetooth core
+# faulting into a firmware core dump right after btmtksdio enabled it: btmtksdio skipped the
+# sysram3 part of Amazon's ROM patch; trial 9 runs both functions on linux-firmware's
+# mt7668pr2h.bin instead (single part, no sysram3).
+# BT_AFTER_WIFI=0 leaves Bluetooth off.
+BT_AFTER_WIFI=1
+BT_LOAD_AT=60
+BT_SAID=1
+BT_KO="/lib/modules/$(uname -r)/extra/btmtksdio.ko"
+BT_HELPER_KO="/lib/modules/$(uname -r)/extra/btmtk.ko"
+if [ "$IS_SHOW" = 1 ] && [ "$BT_AFTER_WIFI" != 1 ]; then
+	log "bt: not loaded in this trial (BT_AFTER_WIFI=0, Wi-Fi alone)"
+fi
+# bt_load: once, from the keeper loop. Runs in a background subshell: PID 1 and the watchdog
+# heartbeat never wait on the driver, and nothing here can end the trial (Bluetooth is not part
+# of the gate).
+BT_LOADED=0
+bt_load() {
+	[ "$IS_SHOW" = 1 ] && [ "$BT_AFTER_WIFI" = 1 ] && [ "$BT_LOADED" = 0 ] || return 0
+	BT_LOADED=1
+	if [ -f "$BT_KO" ] && [ -f "$BT_HELPER_KO" ]; then
+		BT_SAID=0
+		log "bt: loading btmtk.ko and btmtksdio.ko ${1}s after settling (firmware_class.path=$(cat /sys/module/firmware_class/parameters/path 2>/dev/null), ROM patch $(wc -c < /run/fw/mt7668_patch_e2_hdr.bin 2>/dev/null | tr -d ' ') bytes)"
+		(
+			if timeout 20 insmod "$BT_HELPER_KO" >/run/bt-insmod.log 2>&1 &&
+				timeout 60 insmod "$BT_KO" >>/run/bt-insmod.log 2>&1; then
+				log "bt: btmtk.ko and btmtksdio.ko loaded"
+			else
+				log "WARN: bt: insmod btmtksdio.ko failed ($(tail -1 /run/bt-insmod.log 2>/dev/null))"
+			fi
+		) &
+	else
+		log "bt: no btmtk.ko + btmtksdio.ko in this image; Bluetooth not started"
+	fi
+}
+
+# bt_mgmt <seconds> <btmgmt args...>: btmgmt in the rootfs under a timeout, with a stdin that stays
+# open for the whole wait. bluez 5.86's btmgmt quits as soon as its stdin ends, before the
+# controller has answered: PID 1's stdin is /dev/console or /dev/null, so every call from here
+# printed nothing ("no answer" in trials 9 and 10) while the same call over SSH, with a live
+# stdin, worked (the rootfs does the same, techo5-lib.sh t5_btmgmt, #429). The sleep holds the
+# pipe and is left to run out (SIGPIPE-safe: its stdout is the pipe, nothing is written).
+bt_mgmt() { bm_t=$1; shift; { sleep "$bm_t" & } | timeout "$bm_t" chroot /rootfs btmgmt "$@"; }
+
+# One line when hci0 is there (BT UP) or 45 s after settling when it is not (BT NOT UP).
+bt_up_check() {
+	[ "$BT_SAID" = 0 ] || return 0
+	if [ -e /sys/class/bluetooth/hci0 ]; then
+		BT_SAID=1
+		bt_mgmt 5 info >/run/bt-set.txt 2>&1
+		bt_set=$(grep -m1 'current settings' /run/bt-set.txt | tr -s ' \t' ' ')
+		rm -f /run/bt-set.txt
+		log "BT UP: hci0 registered by btmtksdio ${1}s after loading (${bt_set:-no btmgmt answer}); kernel: $(dmesg 2>/dev/null | grep -E 'Bluetooth: hci0|btmtksdio' | tail -2 | cut -c1-120 | tr '\n' '|')"
+		# One power-on and one short scan; only counts are logged (no device addresses).
+		(
+			# btmgmt prints nothing into a pipe (trial 9); its output goes to files.
+			bt_mgmt 25 power on >/run/bt-pw.txt 2>&1
+			bt_mgmt 8 le on >>/run/bt-pw.txt 2>&1
+			bt_pw=$(sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/<mac>/g' /run/bt-pw.txt | grep -o 'settings:.*' | tail -1 | cut -c1-100)
+			bt_mgmt 8 info >/run/bt-info.txt 2>&1
+			bt_st=$(grep -m1 'current settings' /run/bt-info.txt | tr -s ' \t' ' ')
+			bt_mgmt 15 find >/run/bt-find.txt 2>&1
+			bt_sc=$(cat /run/bt-find.txt)
+			rm -f /run/bt-pw.txt /run/bt-info.txt /run/bt-find.txt
+			log "bt: power on: ${bt_pw:-no answer}; now:${bt_st:- no answer}; scan: $(echo "$bt_sc" | grep -c 'dev_found') device reports ($(echo "$bt_sc" | grep 'dev_found' | grep -c 'LE') LE), $(echo "$bt_sc" | grep -ciE 'fail|error|timeout') errors; core dump lines so far: $(dmesg 2>/dev/null | grep -c 'MT7668 core dump')"
+		) &
+	elif [ "$1" -ge 45 ]; then
+		BT_SAID=1
+		log "WARN: BT NOT UP 45 s after loading; kernel: $(dmesg 2>/dev/null | grep -E 'Bluetooth|btmtksdio' | tail -3 | cut -c1-120 | tr '\n' '|')"
+	fi
+}
+
+# Display (bench image: mediatek-drm, the ST7701S panel and the PWM backlight; the diag image
+# keeps the bootloader's scanout instead). One report line; a backlight left at 0 is set to half
+# so the panel can be seen. Reads only, apart from that brightness value.
+display_report() {
+	dr_c=""
+	for c in /sys/class/drm/card*-*; do
+		[ -e "$c/status" ] || continue
+		dr_c="$dr_c ${c##*/}=$(cat "$c/status" 2>/dev/null)/$(cat "$c/enabled" 2>/dev/null)/$(head -1 "$c/modes" 2>/dev/null)"
+	done
+	dr_bl=""
+	for b in /sys/class/backlight/*; do
+		[ -e "$b/brightness" ] || continue
+		dr_max=$(cat "$b/max_brightness" 2>/dev/null)
+		dr_cur=$(cat "$b/brightness" 2>/dev/null)
+		if [ "$dr_cur" = 0 ] && [ -n "$dr_max" ] && [ "$dr_max" -gt 0 ] 2>/dev/null; then
+			echo $((dr_max / 2)) > "$b/brightness" 2>/dev/null && dr_cur="0->$((dr_max / 2))"
+		fi
+		dr_bl="$dr_bl ${b##*/}=$dr_cur/$dr_max actual=$(cat "$b/actual_brightness" 2>/dev/null) power=$(cat "$b/bl_power" 2>/dev/null)"
+	done
+	log "display $1: drm:${dr_c:- none} fb0=$(cat /sys/class/graphics/fb0/name 2>/dev/null || echo none) backlight:${dr_bl:- none}"
+	log "display $1 kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'st7701|panel|mediatek-drm|mtk-dsi|dsi@|mipi|disp-pwm|backlight|fbcon|drm' | tail -5 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+}
+
+# Screen off / on (bench image): blank fb0 (FB_BLANK_POWERDOWN) for 5 seconds, then unblank, as echod
+# does, and log the backlight and DRM connector state before, during and after. Writes only
+# /sys/class/graphics/fb0/blank; the brightness must come back by itself (that is the test).
+screen_state() {
+	ss_o=""
+	for b in /sys/class/backlight/*; do
+		[ -e "$b/brightness" ] || continue
+		ss_o="$ss_o ${b##*/}=$(cat "$b/brightness" 2>/dev/null)/$(cat "$b/max_brightness" 2>/dev/null) actual=$(cat "$b/actual_brightness" 2>/dev/null) bl_power=$(cat "$b/bl_power" 2>/dev/null)"
+	done
+	for c in /sys/class/drm/card*-*; do
+		[ -e "$c/status" ] || continue
+		ss_o="$ss_o ${c##*/}=$(cat "$c/status" 2>/dev/null)/$(cat "$c/enabled" 2>/dev/null)/dpms=$(cat "$c/dpms" 2>/dev/null)"
+	done
+	log "screen $1: fb0blank=$(cat /sys/class/graphics/fb0/blank 2>/dev/null || echo none)${ss_o:- none}"
+}
+screen_test() {
+	[ -w /sys/class/graphics/fb0/blank ] || { log "screen $1: no fb0/blank, skipped"; return 0; }
+	screen_state "$1 before"
+	echo 4 > /sys/class/graphics/fb0/blank 2>/dev/null || log "screen $1: blank write failed"
+	sleep 2
+	screen_state "$1 blanked"
+	sleep 3
+	echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || log "screen $1: unblank write failed"
+	sleep 2
+	screen_state "$1 after"
+	log "screen $1 kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'st7701|panel|mtk-dsi|dsi@|disp-pwm|backlight|drm' | tail -4 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+}
+
+# Microphones (bench image: sound modules, capture-only card, no speaker codec in the ramdisk and
+# none in the trial DT). audio_load: once, in the background. mic_test: record into RAM, log the
+# per-channel peak and mean level, delete the recording; no audio leaves the unit.
+AUDIO_MODS="snd-soc-mt8163-afe snd-soc-tlv320aic3101 snd-soc-mt8163-amzn-spi snd-soc-mt8163-amzn-show"
+AUDIO_LOADED=0
+
+audio_load() {
+	[ "$AUDIO_LOADED" = 0 ] || return 0
+	AUDIO_LOADED=1
+	[ -f "/lib/modules/$(uname -r)/modules.dep" ] || return 0
+	grep -q 'snd-soc-mt8163-amzn-show' "/lib/modules/$(uname -r)/modules.dep" 2>/dev/null || return 0
+	(
+		am_ok=""
+		am_bad=""
+		speaker_prepare
+		for m in $AUDIO_MODS; do
+			if timeout 30 modprobe "$m" >/run/audio-modprobe.log 2>&1; then
+				am_ok="$am_ok $m"
+			else
+				am_bad="$am_bad $m($(tail -1 /run/audio-modprobe.log 2>/dev/null | cut -c1-60))"
+			fi
+		done
+		sleep 3
+		log "audio modules loaded:${am_ok:- none}${am_bad:+; FAILED:$am_bad}; cards: $(tr -s ' \n' ' ' < /proc/asound/cards 2>/dev/null | cut -c1-120); pcm: $(tr '\n' '|' < /proc/asound/pcm 2>/dev/null | cut -c1-160)"
+		log "audio kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'fpga|amzn|aic3101|mt8163-afe|asoc|snd|capture-only|gating' | tail -5 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+		speaker_levels
+	) &
+}
+# Read-only: the CPU supply (SYM827 Vproc, VSEL1 with GPIO34 hogged high), cpufreq and temperatures.
+vproc_report() {
+	vp_out=none
+	for vp_r in /sys/class/regulator/regulator.*; do
+		[ "$(cat "$vp_r/name" 2>/dev/null)" = sym827-vproc ] || continue
+		vp_out="$(cat "$vp_r/state" 2>/dev/null) $(cat "$vp_r/microvolts" 2>/dev/null)uV users=$(cat "$vp_r/num_users" 2>/dev/null)"
+	done
+	vp_cf=none
+	vp_p=/sys/devices/system/cpu/cpufreq/policy0
+	[ -d "$vp_p" ] && vp_cf="gov=$(cat $vp_p/scaling_governor 2>/dev/null) cur=$(cat $vp_p/scaling_cur_freq 2>/dev/null) min=$(cat $vp_p/scaling_min_freq 2>/dev/null) max=$(cat $vp_p/scaling_max_freq 2>/dev/null) hw=$(cat $vp_p/cpuinfo_cur_freq 2>/dev/null) avail=$(cat $vp_p/scaling_available_frequencies 2>/dev/null | tr -s ' ')"
+	vp_t=
+	for vp_z in /sys/class/thermal/thermal_zone*; do
+		[ -r "$vp_z/temp" ] && vp_t="$vp_t $(cat "$vp_z/type" 2>/dev/null)=$(cat "$vp_z/temp" 2>/dev/null)"
+	done
+	log "vproc${1:+ $1}: sym827-vproc $vp_out; cpufreq: $vp_cf; temp:${vp_t:- none}; cmdline cpufreq.off=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^cpufreq.off=//p' | tail -1)"
+}
+
+# cpufreq trials only (a policy exists): 4 busy loops for 5 s, readings at 2 s, at the end and 10 s
+# later. Seconds only (cpufreq trial review); the trial OPP cap (1.133 GHz) holds throughout.
+cpu_burst() {
+	[ -d /sys/devices/system/cpu/cpufreq/policy0 ] || { log "cpu burst: skipped (no cpufreq policy)"; return 0; }
+	cb_pids=
+	for cb_i in 1 2 3 4; do
+		( cb_end=$(( $(cut -d. -f1 /proc/uptime) + 5 )); while [ "$(cut -d. -f1 /proc/uptime)" -lt "$cb_end" ]; do :; done ) &
+		cb_pids="$cb_pids $!"
+	done
+	sleep 2
+	vproc_report "burst 2s"
+	wait $cb_pids 2>/dev/null
+	vproc_report "burst end"
+	sleep 10
+	vproc_report "burst +10s"
+}
+
+mic_test() {
+	(
+		mt_f=/run/mic-$1.raw
+		rm -f "$mt_f"
+		mt_dev=$(grep -m1 -i 'capture' /proc/asound/pcm 2>/dev/null | cut -d: -f1)
+		mt_card=$(echo "${mt_dev%%-*}" | sed 's/^0*//')
+		mt_pcm=$(echo "${mt_dev#*-}" | sed 's/^0*//')
+		if [ -z "$mt_dev" ]; then
+			log "mic $1: no capture PCM"
+			exit 0
+		fi
+		timeout 15 chroot /rootfs arecord -q -D "hw:${mt_card:-0},${mt_pcm:-0}" -c 4 -r 16000 -f S24_3LE -d 4 -t raw - \
+			> "$mt_f" 2>/run/mic-$1.err
+		mt_rc=$?
+		mt_n=$(wc -c < "$mt_f" 2>/dev/null | tr -d ' ')
+		mt_lv=$(od -An -v -tu1 "$mt_f" 2>/dev/null | awk '
+			{ for (i = 1; i <= NF; i++) { b[k++] = $i
+				if (k == 12) { for (c = 0; c < 4; c++) {
+					v = b[3*c] + 256*b[3*c+1] + 65536*b[3*c+2]; if (v >= 8388608) v -= 16777216
+					a = v < 0 ? -v : v; s[c] += a; if (a > p[c]) p[c] = a; if (!v) z[c]++ }
+					n++; k = 0 } } }
+			END { if (!n) { print "no frames"; exit }
+				for (c = 0; c < 4; c++) printf "ch%d peak %d (%.3f%%) mean %.1f zero %.1f%% ", c, p[c], 100*p[c]/8388608, s[c]/n, 100*z[c]/n }')
+		rm -f "$mt_f"
+		# VIBR is the ADC's analog supply (patch 0070); show whether it is on and at what level.
+		mt_vibr=none
+		for mt_r in /sys/class/regulator/regulator.*; do
+			[ "$(cat "$mt_r/name" 2>/dev/null)" = vibr ] || continue
+			mt_vibr="$(cat "$mt_r/state" 2>/dev/null) $(cat "$mt_r/microvolts" 2>/dev/null)uV users=$(cat "$mt_r/num_users" 2>/dev/null)"
+		done
+		log "mic $1: rc=$mt_rc $mt_n bytes from hw:$mt_dev; vibr $mt_vibr; $mt_lv; $(head -c 120 /run/mic-$1.err 2>/dev/null | tr '\n' ' ')"
+		# The codec's mute and fine gain controls as the driver cached them (patch 0071 unmutes).
+		mt_mute=$(chroot /rootfs amixer -c "${mt_card:-0}" scontents 2>/dev/null | awk '
+			/^Simple mixer control/ { n = $0; sub(/^Simple mixer control /, "", n); keep = (n ~ /Mute|Fine/) ; next }
+			keep && /Mono:|Front Left:/ { sub(/^ */, ""); printf "%s=%s ", n, $0 }')
+		# Mic button latch (gpio-privacy / amazon-gating "state"): it cuts the mics in hardware.
+		log "mic $1 codec: ${mt_mute:-no mute/fine controls}; privacy gpio-privacy=$(cat /sys/devices/platform/gpio-privacy/state 2>/dev/null) amazon-gating=$(cat /sys/devices/platform/amazon-gating/state 2>/dev/null)"
+	) &
+}
+
+# One line a round on transmit health: wlan0 counters, one ping to the gateway and the
+# driver's last "txres:" line (patch 0009). Reads only; it never ends the trial.
+txh_check() {
+	th_d=/sys/class/net/wlan0/statistics
+	th_ping=FAIL
+	if [ -n "$GW" ] && timeout 4 ping -c 1 -W 2 "$GW" >/dev/null 2>&1; then
+		th_ping=ok
+	fi
+	th_res=$(dmesg 2>/dev/null | grep -av '] t: ' | grep -a 'txres: ' | tail -1 | sed 's/.*txres: //' | cut -c1-150)
+	log "txh ${1}s: tx=$(cat $th_d/tx_packets 2>/dev/null) rx=$(cat $th_d/rx_packets 2>/dev/null) txerr=$(cat $th_d/tx_errors 2>/dev/null) txdrop=$(cat $th_d/tx_dropped 2>/dev/null) gw-ping=$th_ping res: ${th_res:-none}"
+}
+
+# Route & lease keeper: return automatically to the untouched 4.9 TECHO5 kernel if connectivity
+# drops for 60 consecutive seconds, or after LIMIT seconds unless root-owned /run/stay exists.
+# `touch /run/trial-exit` (over SSH or the USB shell) leaves at once through the same path:
+# the boot slot is checked against the backup first, and a Show never reboots unless it verifies.
+elapsed=0
+lost=0
+while true; do
+	for i in 1 2 3; do
+		beat
+		sleep 5
+		if [ -e "$RUN/trial-exit" ]; then
+			rm -f "$RUN/trial-exit"
+			cleanup_and_reboot "RETURN: exit requested with /run/trial-exit after ${elapsed}s (eMMC sectors written: $(emmc_written))"
+		fi
+	done
+	beat
+	elapsed=$((elapsed + 15))
+	cur_ip=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
+	if [ -n "$cur_ip" ] &&
+		ip route show default 2>/dev/null | grep -q '^default ' &&
+		timeout 5 chroot /rootfs wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
+		lost=0
+	else
+		lost=$((lost + 15))
+		log "WARN: Wi-Fi or default route missing (${lost}s)"
+		if [ "$lost" -ge 60 ]; then
+			cleanup_and_reboot "FALLBACK: lost Wi-Fi association or default route for ${lost}s"
+		fi
+	fi
+	# In the background: a sysfs read on a wedged DRM driver must not hold PID 1 (review).
+	[ "$elapsed" = 15 ] && ( display_report "${elapsed}s" ) &
+	[ "$elapsed" = 30 ] && ( vproc_report idle ) &
+	[ "$elapsed" = 60 ] && ( cpu_burst ) &
+	[ "$elapsed" = 120 ] && ( vproc_report 120s ) &
+	[ "$elapsed" = 30 ] && audio_load
+	[ "$elapsed" = 45 ] && mic_test 45s
+	[ "$elapsed" = 150 ] && mic_test 150s
+	[ "$elapsed" = 135 ] && camera_probe
+	[ "$elapsed" = 75 ] && ( display_report "${elapsed}s" ) &
+	[ "$elapsed" = 60 ] && ( peripheral_report "${elapsed}s" ) &
+	[ "$elapsed" = 105 ] && ( screen_test "${elapsed}s" ) &
+	if [ "$elapsed" -ge "$BT_LOAD_AT" ]; then
+		bt_load "$elapsed"
+		bt_up_check "$((elapsed - BT_LOAD_AT))"
+	fi
+	txh_check "$elapsed"
+	beat
+
+	# New dropbear lines (logins, refused keys) go to the log, at most 6 a round.
+	if [ -n "$DB_PID" ]; then
+		db_now=$(wc -l < /run/dropbear.log 2>/dev/null | tr -d ' ')
+		case "$db_now" in ''|*[!0-9]*) db_now=$DB_SEEN ;; esac
+		if [ "$db_now" -gt "$DB_SEEN" ]; then
+			tail -n "+$((DB_SEEN + 1))" /run/dropbear.log 2>/dev/null | head -6 > /run/dropbear.new
+			while IFS= read -r dbl; do
+				log "dropbear: $dbl"
+			done < /run/dropbear.new
+			DB_SEEN=$db_now
+		fi
+		if ! kill -0 "$DB_PID" 2>/dev/null; then
+			log "WARN: dropbear is no longer running"
+			DB_PID=""
+		fi
+	fi
+
+	if [ "$elapsed" -ge "$LIMIT" ] && [ ! -e /run/stay ]; then
+		cleanup_and_reboot "RETURN: ${LIMIT}s one-shot trial completed cleanly (eMMC sectors written: $(emmc_written))"
+	fi
+done

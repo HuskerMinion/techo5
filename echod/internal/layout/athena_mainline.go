@@ -38,7 +38,7 @@ func kernelRelease() string {
 
 // idmeBootArea is where Amazon keeps idme on the eMMC: the second boot partition. Amazon's kernel
 // serves it as /proc/idme; mainline has no idme driver, so it is read from here, read only.
-const idmeBootArea = "/dev/mmcblk0boot1"
+var idmeBootArea = "/dev/mmcblk0boot1"
 
 // boardIdme, where a board of this build sets it, answers for idme on a board that has none of its
 // own, in place of everything below: its stand-in for a field, or false. Nil on every board here.
@@ -56,7 +56,7 @@ func idmeFallback(name string) (string, bool) {
 		}
 		return "", false
 	}
-	if !athenaMainline {
+	if !athenaMainline && !cronosMainline {
 		return "", false
 	}
 	b, err := os.ReadFile(idmeBootArea)

@@ -51,6 +51,21 @@ func fakeFFmpeg() {
 	if slices.Contains(args, "pipe:1") {
 		_, _ = os.Stdout.Write(make([]byte, 48000*4))
 	}
+	if slices.Contains(args, "matroska") {
+		// The hardware path's demuxer: packets in Matroska on fd 3 (or what is not Matroska).
+		if v := os.Getenv("TECHO5_FAKE_MKV"); v == "silent" {
+			select {} // says nothing, ever
+		} else if v == "garbage" {
+			_, _ = video.Write([]byte("this is not matroska, not at all, no"))
+		} else {
+			n, _ := strconv.Atoi(v)
+			_, _ = video.Write(fakeMKV(n))
+		}
+		if os.Getenv("TECHO5_FAKE_HOLD") != "" {
+			select {}
+		}
+		os.Exit(0)
+	}
 	frame := make([]byte, size)
 	for range frames {
 		if _, err := video.Write(frame); err != nil {
@@ -119,13 +134,13 @@ func TestNothingPlaysWithTheSwitchOff(t *testing.T) {
 	if err := config.Set().Video().On(false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); !errors.Is(err, ErrOff) {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); !errors.Is(err, ErrOff) {
 		t.Errorf("played with the switch off: %v", err)
 	}
 	if err := config.Set().Video().On(true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4", Origin: FromDLNA, From: "192.168.1.30"}); !errors.Is(err, ErrOff) {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4", Origin: FromDLNA, From: "192.168.1.30"}); !errors.Is(err, ErrOff) {
 		t.Errorf("a DLNA video played with DLNA video off: %v", err)
 	}
 	if _, err := f.Play(Request{URL: "file:///etc/passwd"}); err == nil {
@@ -139,12 +154,12 @@ func TestNothingPlaysWithTheSwitchOff(t *testing.T) {
 // Play, pause, carry on, stop.
 func TestPlayPauseResumeStop(t *testing.T) {
 	f := fake(t, 100000, true)
-	id, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4", Title: "A film"})
+	id, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4", Title: "A film"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	st := until(t, f, Playing)
-	if st.ID != id || st.Title != "A film" || st.Host != "192.168.1.20" || st.Dur == 0 || !st.Frames {
+	if st.ID != id || st.Title != "A film" || st.Host != "198.51.100.20" || st.Dur == 0 || !st.Frames {
 		t.Errorf("playing: %+v", st)
 	}
 	f.Pause()
@@ -160,7 +175,7 @@ func TestPlayPauseResumeStop(t *testing.T) {
 // A second video takes the place of the first.
 func TestASecondVideoReplacesTheFirst(t *testing.T) {
 	f := fake(t, 100000, true)
-	first, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"})
+	first, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +197,7 @@ func TestASecondVideoReplacesTheFirst(t *testing.T) {
 // A video that runs out ends by itself, and says so.
 func TestAVideoEndsByItself(t *testing.T) {
 	f := fake(t, 20, false)
-	id, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"})
+	id, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +211,7 @@ func TestAVideoEndsByItself(t *testing.T) {
 // stays paused.
 func TestACoveredVideoPausesUnderIt(t *testing.T) {
 	f := fake(t, 100000, true)
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Playing)
@@ -220,7 +235,7 @@ func TestAVideoRunsWhileCoveredNotWhilePaused(t *testing.T) {
 	if f.Running() {
 		t.Error("running with no video")
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Playing)
@@ -254,7 +269,7 @@ func TestADLNAVideoAsksFirst(t *testing.T) {
 	if err := config.Set().Video().DLNA(true); err != nil {
 		t.Fatal(err)
 	}
-	req := Request{URL: "http://192.168.1.20/a.mp4", Title: "Clip", Origin: FromDLNA, From: "192.168.1.30"}
+	req := Request{URL: "http://198.51.100.20/a.mp4", Title: "Clip", Origin: FromDLNA, From: "192.168.1.30"}
 	id, err := f.Play(req)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +324,7 @@ func TestADLNAVideoAsksFirst(t *testing.T) {
 	}
 	// Home Assistant never asks.
 	f.Stop()
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil || f.State().Phase == Asking {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil || f.State().Phase == Asking {
 		t.Errorf("Home Assistant was asked: %v", err)
 	}
 }
@@ -323,7 +338,7 @@ func TestTheSwitchesStopWhatTheyCover(t *testing.T) {
 	if err := config.Set().Video().Allow("192.168.1.30", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4", Origin: FromDLNA, From: "192.168.1.30"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4", Origin: FromDLNA, From: "192.168.1.30"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Playing)
@@ -331,7 +346,7 @@ func TestTheSwitchesStopWhatTheyCover(t *testing.T) {
 	if f.State().Active() {
 		t.Error("DLNA video off left a DLNA video playing")
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Playing)
@@ -465,18 +480,18 @@ func TestTheQuestionStaysWhatWasAsked(t *testing.T) {
 	if err := config.Set().Video().DLNA(true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Playing)
-	id, err := f.Play(Request{URL: "http://192.168.1.20/b.mp4", Origin: FromDLNA, From: "192.168.1.30"})
+	id, err := f.Play(Request{URL: "http://198.51.100.20/b.mp4", Origin: FromDLNA, From: "192.168.1.30"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st := f.State(); st.Phase != Playing || st.AskID != id {
 		t.Errorf("asking while playing: %+v", st)
 	}
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/c.mp4", Origin: FromDLNA, From: "192.168.1.31"}); !errors.Is(err, ErrBusy) {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/c.mp4", Origin: FromDLNA, From: "192.168.1.31"}); !errors.Is(err, ErrBusy) {
 		t.Errorf("a second address replaced the question: %v", err)
 	}
 	if aid, _, _, _ := f.Asking(); aid != id {
@@ -500,7 +515,7 @@ func TestAnAllowAfterVideoWentOffPlaysNothing(t *testing.T) {
 	if err := config.Set().Video().DLNA(true); err != nil {
 		t.Fatal(err)
 	}
-	id, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4", Origin: FromDLNA, From: "192.168.1.30"})
+	id, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4", Origin: FromDLNA, From: "192.168.1.30"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +531,7 @@ func TestAnAllowAfterVideoWentOffPlaysNothing(t *testing.T) {
 // Why a video could not be played is in the Video error sensor, cleared once one plays.
 func TestTheVideoErrorSensor(t *testing.T) {
 	f := fake(t, 0, false) // a decoder that gives no picture at all
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Idle)
@@ -528,7 +543,7 @@ func TestTheVideoErrorSensor(t *testing.T) {
 		t.Fatal("no error said")
 	}
 	decoderEnv = append(decoderEnv[:len(decoderEnv)-1:len(decoderEnv)-1], "TECHO5_FAKE_FRAMES=100000", "TECHO5_FAKE_HOLD=1")
-	if _, err := f.Play(Request{URL: "http://192.168.1.20/a.mp4"}); err != nil {
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, f, Playing)

@@ -12,9 +12,10 @@
 // The 2nd gen Show 8 on TECHO5's mainline kernel is different: its TCS3400 is an IIO device with raw
 // color counts and no lux, so it is polled and converted here (iio.go). So is the Skylight Calendar's
 // EM3071X, which has no driver at all and is read over I2C (em3071x.go). The Echo Show 5 on TECHO5's
-// mainline kernel has no misc node either: its JSA1214 is an IIO device that reports lux with its own
-// scale, so it is polled through metrics (metricsLux). The Lenovo Smart Clock's LTR-578ALS has no
-// driver on Lenovo's kernel and is read over I2C, as the Skylight's is (ltr578.go).
+// mainline kernel has no misc node either: its JSA1214 is an IIO device polled through metrics
+// (metricsLux), which turns the raw counts into lux with the unit's idme calibration as Amazon's driver
+// did (metrics/lux_jsa1214.go). The Lenovo Smart Clock's LTR-578ALS has no driver on Lenovo's
+// kernel and is read over I2C, as the Skylight's is (ltr578.go).
 package ambient
 
 import (
@@ -122,6 +123,9 @@ func (s *Sensor) Start(context.Context) error {
 		path := metrics.Reader{}.LuxPath()
 		if path == "" {
 			return fmt.Errorf("ambient: no supported light sensor")
+		}
+		if err := (metrics.Reader{}).PrepareLux(path); err != nil {
+			slog.Warn("light sensor range stays the kernel's", "device", path, "err", err)
 		}
 		s.mu.Lock()
 		s.poll = metricsLux(path)

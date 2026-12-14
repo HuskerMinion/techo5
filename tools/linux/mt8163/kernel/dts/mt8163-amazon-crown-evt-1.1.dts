@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 8 (1st gen, "crown", EVT 1.1).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-crown.dtsi"
+
+/ {
+	model = "Amazon Echo Show 8 (1st gen, EVT 1.1)";
+	compatible = "amazon,crown", "amzn,crown-evt_1_1", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "evt_1_1";
+};

@@ -1,0 +1,86 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Wed, 3 Sep 2025 21:37:47 +0100
+Subject: [PATCH 24/29] soc: mediatek: mtk-mutex: Add support for MT8163 display mutex
+
+Add display mutex module bit definitions and platform driver data for the
+MediaTek MT8163 SoC (which runs without a dedicated mutex clock gate, like
+MT8167 and MT8183).
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (0088)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/soc/mediatek/mtk-mutex.c b/drivers/soc/mediatek/mtk-mutex.c
+--- a/drivers/soc/mediatek/mtk-mutex.c
++++ b/drivers/soc/mediatek/mtk-mutex.c
+@@ -65,6 +65,20 @@
+ #define MT8186_MUTEX_SOF_DPI0			2
+ #define MT8186_MUTEX_EOF_DSI0			(MT8186_MUTEX_SOF_DSI0 << 6)
+ #define MT8186_MUTEX_EOF_DPI0			(MT8186_MUTEX_SOF_DPI0 << 6)
++
++#define MT8163_MUTEX_MOD_DISP_OVL0		6
++#define MT8163_MUTEX_MOD_DISP_OVL1		7
++#define MT8163_MUTEX_MOD_DISP_RDMA0		8
++#define MT8163_MUTEX_MOD_DISP_RDMA1		9
++#define MT8163_MUTEX_MOD_DISP_WDMA0		10
++#define MT8163_MUTEX_MOD_DISP_COLOR0		11
++#define MT8163_MUTEX_MOD_DISP_CCORR		12
++#define MT8163_MUTEX_MOD_DISP_AAL		13
++#define MT8163_MUTEX_MOD_DISP_GAMMA		14
++#define MT8163_MUTEX_MOD_DISP_DITHER		15
++#define MT8163_MUTEX_MOD_DISP_UFOE		16
++#define MT8163_MUTEX_MOD_DISP_PWM0		17
++#define MT8163_MUTEX_MOD_DISP_WDMA1		18
+ 
+ #define MT8167_MUTEX_MOD_DISP_PWM		1
+ #define MT8167_MUTEX_MOD_DISP_OVL0		6
+@@ -395,6 +409,22 @@
+ 	[DDP_COMPONENT_UFOE] = MT2712_MUTEX_MOD_DISP_UFOE,
+ 	[DDP_COMPONENT_WDMA0] = MT2712_MUTEX_MOD_DISP_WDMA0,
+ 	[DDP_COMPONENT_WDMA1] = MT2712_MUTEX_MOD_DISP_WDMA1,
++};
++
++static const u8 mt8163_mutex_mod[DDP_COMPONENT_ID_MAX] = {
++	[DDP_COMPONENT_AAL0] = MT8163_MUTEX_MOD_DISP_AAL,
++	[DDP_COMPONENT_COLOR0] = MT8163_MUTEX_MOD_DISP_COLOR0,
++	[DDP_COMPONENT_DITHER0] = MT8163_MUTEX_MOD_DISP_DITHER,
++	[DDP_COMPONENT_CCORR] = MT8163_MUTEX_MOD_DISP_CCORR,
++	[DDP_COMPONENT_GAMMA] = MT8163_MUTEX_MOD_DISP_GAMMA,
++	[DDP_COMPONENT_OVL0] = MT8163_MUTEX_MOD_DISP_OVL0,
++	[DDP_COMPONENT_OVL1] = MT8163_MUTEX_MOD_DISP_OVL1,
++	[DDP_COMPONENT_PWM0] = MT8163_MUTEX_MOD_DISP_PWM0,
++	[DDP_COMPONENT_RDMA0] = MT8163_MUTEX_MOD_DISP_RDMA0,
++	[DDP_COMPONENT_RDMA1] = MT8163_MUTEX_MOD_DISP_RDMA1,
++	[DDP_COMPONENT_UFOE] = MT8163_MUTEX_MOD_DISP_UFOE,
++	[DDP_COMPONENT_WDMA0] = MT8163_MUTEX_MOD_DISP_WDMA0,
++	[DDP_COMPONENT_WDMA1] = MT8163_MUTEX_MOD_DISP_WDMA1,
+ };
+ 
+ static const u8 mt8167_mutex_mod[DDP_COMPONENT_ID_MAX] = {
+@@ -754,6 +784,15 @@
+ 	.mutex_sof_reg = MT2701_MUTEX0_SOF0,
+ };
+ 
++static const struct mtk_mutex_data mt8163_mutex_driver_data = {
++	.mutex_mod = mt8163_mutex_mod,
++	.mutex_sof = mt8167_mutex_sof,
++	.mutex_mod_reg = MT2701_MUTEX0_MOD0,
++	.mutex_mod1_reg = MT2701_MUTEX0_MOD1,
++	.mutex_sof_reg = MT2701_MUTEX0_SOF0,
++	.no_clk = true,
++};
++
+ static const struct mtk_mutex_data mt8167_mutex_driver_data = {
+ 	.mutex_mod = mt8167_mutex_mod,
+ 	.mutex_sof = mt8167_mutex_sof,
+@@ -1133,6 +1172,7 @@
+ 	{ .compatible = "mediatek,mt2701-disp-mutex", .data = &mt2701_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt2712-disp-mutex", .data = &mt2712_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt6795-disp-mutex", .data = &mt6795_mutex_driver_data },
++	{ .compatible = "mediatek,mt8163-disp-mutex", .data = &mt8163_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt8167-disp-mutex", .data = &mt8167_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt8173-disp-mutex", .data = &mt8173_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt8183-disp-mutex", .data = &mt8183_mutex_driver_data },

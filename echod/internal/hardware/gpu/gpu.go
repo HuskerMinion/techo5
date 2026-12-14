@@ -71,6 +71,10 @@ const (
 	opColor        = 8
 	opLift         = 9
 	opSync         = 10
+	opPresentMM21  = 16
+	opMM21Check    = 17
+	opPresentNV12  = 18
+	opNV12Check    = 19
 
 	// helloWait bounds the first reply: the helper compiles its shaders before it answers, which with
 	// an empty shader cache (a new unit, or a Mesa update) takes several seconds.
@@ -436,6 +440,7 @@ type Display struct {
 	canvas  *buffer
 	staging *buffer
 	frame   *buffer
+	mm      *buffer // the MM21 frame (PresentMM21)
 	w, h    int
 	rotated bool
 	panel   image.Point
@@ -495,7 +500,7 @@ func (d *Display) Release(reason error) {
 	// The screen's lift goes back to none with the helper; a gain kept here would be given to the
 	// next helper, drawing the panel too bright at the backlight asked.
 	d.gain = 1
-	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf} {
+	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.mm, d.colorBuf} {
 		if b != nil {
 			b.sent = nil
 		}
@@ -505,12 +510,12 @@ func (d *Display) Release(reason error) {
 // Close releases the panel and frees the display's buffers, the canvas too: nothing may draw on it after.
 func (d *Display) Close() {
 	d.Release(errors.New("gpu: display closed"))
-	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf} {
+	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.mm, d.colorBuf} {
 		if b != nil {
 			b.close()
 		}
 	}
-	d.canvas, d.staging, d.frame, d.colorBuf = nil, nil, nil, nil
+	d.canvas, d.staging, d.frame, d.mm, d.colorBuf = nil, nil, nil, nil, nil
 }
 
 // Staging is a picture of the canvas's size in memory the helper can share, for a copy of the canvas
@@ -941,6 +946,166 @@ func (d *Display) PresentFrame(frame []byte, w, h int, layout FrameLayout, over 
 		mu.Unlock()
 	}
 	return err
+}
+
+// MM21 describes a decoder's frame (MediaTek 16x32 tiles: the Y plane, then the NV12 UV plane at
+// BufW*BufH, so BufW*BufH*3/2 bytes) and how it is drawn: the part of it shown, where in the canvas, and
+// the color conversion.
+type MM21 struct {
+	BufW, BufH int             // the buffer's size: a multiple of 16 wide, of 32 high
+	Crop       image.Rectangle // the picture inside it, in source pixels
+	Dst        image.Rectangle // where it goes in the canvas (the panel's turn is the helper's); black around
+	BT709      bool            // the matrix is BT.709 (HD), else BT.601 (SD)
+	FullRange  bool            // full range, else limited (16-235)
+	Nearest    bool            // nearest sampling, else bilinear
+	Linear     bool            // the frame is packed NV12 (Y, then Cb Cr, BufW x BufH, both even), de-tiled by the
+	// CPU, not MM21: the GPU filters it itself, which is far cheaper than detiling in the shader
+}
+
+func (f MM21) valid() error {
+	c := f.Crop
+	if f.Linear && (f.BufW%2 != 0 || f.BufH%2 != 0) || !f.Linear && (f.BufW%16 != 0 || f.BufH%32 != 0) {
+		return fmt.Errorf("gpu: a %dx%d frame buffer", f.BufW, f.BufH)
+	}
+	if f.BufW <= 0 || f.BufH <= 0 || f.BufW > maxSide || f.BufH > maxSide ||
+		c.Dx() <= 0 || c.Dy() <= 0 || c.Min.X < 0 || c.Min.Y < 0 || c.Max.X > f.BufW || c.Max.Y > f.BufH {
+		return fmt.Errorf("gpu: an MM21 frame of %dx%d buffer, crop %v", f.BufW, f.BufH, f.Crop)
+	}
+	return nil
+}
+
+func pack(x, y int) uint32 { return uint32(x&0xffff) | uint32(y&0xffff)<<16 }
+
+func b2u(b bool) uint32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// args are OP_PRESENT_MM21's a[0..4] (see the helper): the buffer, the crop, the destination.
+func (f MM21) args() [7]uint32 {
+	var a [7]uint32
+	a[0] = pack(f.BufW, f.BufH) | b2u(f.BT709)<<30 | b2u(f.FullRange)<<31
+	a[1] = pack(f.Crop.Min.X, f.Crop.Min.Y) | b2u(f.Nearest)<<31
+	a[2] = pack(f.Crop.Dx(), f.Crop.Dy())
+	a[3] = pack(f.Dst.Min.X, f.Dst.Min.Y)
+	a[4] = pack(f.Dst.Max.X, f.Dst.Max.Y)
+	return a
+}
+
+// HalfSize is the size of a w x h picture halved by the vdec's de-tiler (mm21_to_nv12_half): half, rounded down to
+// even.
+func HalfSize(w, h int) (int, int) { return w / 4 * 2, h / 4 * 2 }
+
+// ShouldHalve is whether a picture of crop's size, shown in dst of the canvas, is halved while it is de-tiled: when
+// its half (HalfSize, not empty) is at least dst in both directions, so the halved frame is only ever scaled down
+// (and one already halved is not halved again). The video session, which knows dst, decides per stream and gives the GPU
+// the halved frame as MM21{Linear: true, BufW, BufH: HalfSize(...), Crop: its whole}.
+func ShouldHalve(crop, dst image.Rectangle) bool {
+	ow, oh := HalfSize(crop.Dx(), crop.Dy())
+	return dst.Dx() > 0 && dst.Dy() > 0 && ow > 0 && oh > 0 && ow >= dst.Dx() && oh >= dst.Dy()
+}
+
+// PresentMM21 shows a decoder's frame, detiled, converted, cropped and scaled onto f.Dst of the canvas
+// and turned onto the panel by the GPU, with the canvas's rectangle over blended on top of it, as
+// PresentFrame does. frame is BufW*BufH*3/2 bytes.
+func (d *Display) PresentMM21(frame []byte, f MM21, over image.Rectangle) error {
+	if err := f.valid(); err != nil {
+		return err
+	}
+	size := f.BufW * f.BufH * 3 / 2
+	dst := f.Dst
+	if len(frame) < size || dst.Dx() <= 0 || dst.Dy() <= 0 || dst.Min.X < 0 || dst.Min.Y < 0 ||
+		dst.Max.X > d.w || dst.Max.Y > d.h {
+		return fmt.Errorf("gpu: an MM21 frame of %d bytes, %dx%d buffer, destination %v in %dx%d", len(frame),
+			f.BufW, f.BufH, f.Dst, d.w, d.h)
+	}
+	if err := d.reopen(nil); err != nil {
+		return err
+	}
+	if d.mm == nil || len(d.mm.mem) != size {
+		if d.mm != nil {
+			d.mm.close()
+		}
+		b, err := newBuffer("techo5-mm21", size)
+		if err != nil {
+			d.mm = nil
+			return err
+		}
+		d.mm = b
+	}
+	copy(d.mm.mem, frame[:size])
+	over = over.Intersect(image.Rect(0, 0, d.w, d.h))
+	a := f.args()
+	if !over.Empty() {
+		a[5], a[6] = pack(over.Min.X, over.Min.Y), pack(over.Max.X, over.Max.Y)
+	}
+	mu.Lock()
+	fds := d.mm.fdFor()
+	mu.Unlock()
+	op := uint32(opPresentMM21)
+	if f.Linear {
+		op = opPresentNV12
+	}
+	_, err := doRunning(request{op: op, a: a}, fds, replyWait)
+	if err == nil {
+		mu.Lock()
+		d.mm.given()
+		mu.Unlock()
+	}
+	return err
+}
+
+// mm21c is MM21Check's buffers, of the last sizes, reused.
+var mm21c struct {
+	sync.Mutex
+	frame, out *buffer
+}
+
+// MM21Check draws the crop of a decoder's frame 1:1 (BT.709 or 601, limited or full range, nearest
+// chroma) and returns it read back as R, G, B, A bytes (Crop.Dx()*Crop.Dy()*4), for comparing with a CPU
+// conversion. f.Dst and f.Nearest are not used.
+func MM21Check(frame []byte, f MM21) ([]byte, error) {
+	if err := f.valid(); err != nil {
+		return nil, err
+	}
+	size, osize := f.BufW*f.BufH*3/2, f.Crop.Dx()*f.Crop.Dy()*4
+	if len(frame) < size {
+		return nil, fmt.Errorf("gpu: an MM21 frame of %d bytes, %d needed", len(frame), size)
+	}
+	mm21c.Lock()
+	defer mm21c.Unlock()
+	if err := sized(&mm21c.frame, "techo5-mm21", size); err != nil {
+		return nil, err
+	}
+	if err := sized(&mm21c.out, "techo5-mm21-out", osize); err != nil {
+		return nil, err
+	}
+	copy(mm21c.frame.mem, frame[:size])
+	a := f.args()
+	a[0] &^= 3 << 30
+	a[1] &^= 1 << 31
+	a[3] = b2u(f.BT709) | b2u(f.FullRange)<<1
+	a[4] = 0
+	mu.Lock()
+	var fds []int
+	if running == nil || mm21c.frame.sent != running || mm21c.out.sent != running {
+		fds = []int{mm21c.frame.fd, mm21c.out.fd}
+	}
+	mu.Unlock()
+	op := uint32(opMM21Check)
+	if f.Linear {
+		op = opNV12Check
+	}
+	if _, err := do(request{op: op, a: a}, fds); err != nil {
+		return nil, err
+	}
+	mu.Lock()
+	mm21c.frame.given()
+	mm21c.out.given()
+	mu.Unlock()
+	return append([]byte(nil), mm21c.out.mem[:osize]...), nil
 }
 
 // ---- the camera ----

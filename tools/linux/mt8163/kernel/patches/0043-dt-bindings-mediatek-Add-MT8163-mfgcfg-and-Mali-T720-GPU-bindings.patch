@@ -1,0 +1,54 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 31 Aug 2025 20:01:38 +0100
+Subject: [PATCH 43/44] dt-bindings: mediatek: Add MT8163 mfgcfg clock and Mali-T720 GPU bindings
+
+Add the DT syscon clock binding and clock ID header for the MediaTek
+MT8163 mfgcfg block (CLK_MFG_BG3D), along with the mediatek,mt8163-mali
+compatible string for the integrated ARM Mali-T720 Midgard GPU.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (29f2cb9234e2, 37bf200f9fb1)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+ Documentation/devicetree/bindings/clock/mediatek,syscon.yaml | 1 +
+ Documentation/devicetree/bindings/gpu/arm,mali-midgard.yaml  | 1 +
+ include/dt-bindings/clock/mediatek,mt8163-mfgcfg.h           | 8 ++++++++
+ 3 files changed, 10 insertions(+)
+ create mode 100644 include/dt-bindings/clock/mediatek,mt8163-mfgcfg.h
+
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml b/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
+--- a/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
++++ b/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
+@@ -46,6 +46,7 @@ properties:
+               - mediatek,mt6797-vdecsys
+               - mediatek,mt6797-vencsys
+               - mediatek,mt8163-audsys
++              - mediatek,mt8163-mfgcfg
+               - mediatek,mt8167-imgsys
+               - mediatek,mt8167-mfgcfg
+               - mediatek,mt8167-vdecsys
+diff --git a/Documentation/devicetree/bindings/gpu/arm,mali-midgard.yaml b/Documentation/devicetree/bindings/gpu/arm,mali-midgard.yaml
+--- a/Documentation/devicetree/bindings/gpu/arm,mali-midgard.yaml
++++ b/Documentation/devicetree/bindings/gpu/arm,mali-midgard.yaml
+@@ -25,6 +25,7 @@ properties:
+       - items:
+           - enum:
+               - allwinner,sun50i-h6-mali
++              - mediatek,mt8163-mali
+           - const: arm,mali-t720
+       - items:
+           - enum:
+diff --git a/include/dt-bindings/clock/mediatek,mt8163-mfgcfg.h b/include/dt-bindings/clock/mediatek,mt8163-mfgcfg.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/clock/mediatek,mt8163-mfgcfg.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_CLOCK_MT8163_MFGCFG_H
++#define _DT_BINDINGS_CLOCK_MT8163_MFGCFG_H
++
++#define CLK_MFG_BG3D	0
++
++#endif /* _DT_BINDINGS_CLOCK_MT8163_MFGCFG_H */

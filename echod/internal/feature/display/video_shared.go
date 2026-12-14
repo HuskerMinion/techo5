@@ -204,6 +204,20 @@ func (p *videoPainter) blackFrame(dev *screen.Device) []byte {
 	return p.black
 }
 
+// present puts a frame on the panel: the cores' by PresentFrame, a hardware decoder's by the GPU
+// (PresentMM21). The screen failing to show a hardware frame is the video's to handle (it goes on on the
+// cores), and what is shown meanwhile is the panel as it was.
+func (p *videoPainter) present(dev *screen.Device, fr *video.Frame, over image.Rectangle) error {
+	if fr.NV12 == nil {
+		return dev.PresentFrame(fr.Pix, over)
+	}
+	err := dev.PresentMM21(fr.Pix, *fr.NV12, over)
+	if err != nil {
+		video.Get().HWPresentFailed(fr)
+	}
+	return err
+}
+
 // drop gives back the frame kept for the panel once the video page is gone.
 func (p *videoPainter) drop() {
 	if p.last != nil {
@@ -230,7 +244,7 @@ func (p *videoPainter) paint(ctx context.Context, dev *screen.Device, poke <-cha
 			video.Get().Done(fr)
 			continue
 		case fr != nil:
-			if err := dev.PresentFrame(fr.Pix, over); err != nil {
+			if err := p.present(dev, fr, over); err != nil {
 				slog.Warn("presenting a video frame failed", "err", err)
 			}
 			video.Get().Done(p.last)
@@ -239,11 +253,13 @@ func (p *videoPainter) paint(ctx context.Context, dev *screen.Device, poke <-cha
 		case redraw && !p.dark:
 			// The frame on the panel again, with the controls as they are now; black under them when
 			// there is none to hand (the page has just been uncovered), never the page that was over it.
-			pix := p.blackFrame(dev)
+			var err error
 			if p.last != nil {
-				pix = p.last.Pix
+				err = p.present(dev, p.last, over)
+			} else {
+				err = dev.PresentFrame(p.blackFrame(dev), over)
 			}
-			if err := dev.PresentFrame(pix, over); err != nil {
+			if err != nil {
 				slog.Warn("presenting a video frame failed", "err", err)
 			}
 			redraw = false
@@ -270,7 +286,13 @@ func (p *videoPainter) paint(ctx context.Context, dev *screen.Device, poke <-cha
 // way up, with the canvas (the controls) over it.
 func (p *videoPainter) shot(dev *screen.Device, canvas *image.RGBA) *image.RGBA {
 	img := image.NewRGBA(canvas.Rect)
-	if fr := p.last; fr != nil && dev != nil {
+	if fr := p.last; fr != nil && fr.NV12 != nil {
+		// Black round the picture, as the panel shows it; the controls go over it below like any frame's.
+		for i := 0; i+3 < len(img.Pix); i += 4 {
+			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 0, 0, 0, 255
+		}
+		video.PaintNV12(img, fr)
+	} else if fr != nil && dev != nil {
 		pw, ph := dev.FrameSize()
 		bgra := dev.PixFmt() == "bgra"
 		w, h := img.Rect.Dx(), img.Rect.Dy()

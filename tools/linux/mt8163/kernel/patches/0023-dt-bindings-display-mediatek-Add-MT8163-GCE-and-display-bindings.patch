@@ -1,0 +1,405 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 14 Dec 2025 17:45:13 +0000
+Subject: [PATCH 23/29] dt-bindings: display: mediatek: Add MT8163 GCE and display bindings
+
+Add the MT8163 GCE dt-binding header and document MT8163 compatible
+strings across GCE, M4U, SMI, MMSYS, MIPI-TX DSI PHY, display pipeline
+blocks (OVL, COLOR, CCORR, AAL, GAMMA, DITHER, RDMA, UFOE, DSI, DISP_PWM,
+MUTEX), and the Amazon Echo Spot ("rook") Himax HX8379C DSI panel schema.
+
+Origin: bengris32/linux-mtk mt8163/7.0 (0034..0036, 0065..0087)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,aal.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,aal.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,aal.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,aal.yaml
+@@ -36,6 +36,7 @@
+           - const: mediatek,mt8173-disp-aal
+       - items:
+           - enum:
++              - mediatek,mt8163-disp-aal
+               - mediatek,mt8186-disp-aal
+               - mediatek,mt8188-disp-aal
+               - mediatek,mt8192-disp-aal
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml
+@@ -29,6 +29,7 @@
+           - const: mediatek,mt8183-disp-ccorr
+       - items:
+           - enum:
++              - mediatek,mt8163-disp-ccorr
+               - mediatek,mt8186-disp-ccorr
+               - mediatek,mt8188-disp-ccorr
+               - mediatek,mt8195-disp-ccorr
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml
+@@ -39,6 +39,7 @@
+       - items:
+           - enum:
+               - mediatek,mt6795-disp-color
++              - mediatek,mt8163-disp-color
+               - mediatek,mt8183-disp-color
+               - mediatek,mt8186-disp-color
+               - mediatek,mt8188-disp-color
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,dither.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,dither.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,dither.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,dither.yaml
+@@ -26,6 +26,7 @@
+           - mediatek,mt8183-disp-dither
+       - items:
+           - enum:
++              - mediatek,mt8163-disp-dither
+               - mediatek,mt8186-disp-dither
+               - mediatek,mt8188-disp-dither
+               - mediatek,mt8192-disp-dither
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml
+@@ -25,6 +25,7 @@
+       - enum:
+           - mediatek,mt2701-dsi
+           - mediatek,mt7623-dsi
++          - mediatek,mt8163-dsi
+           - mediatek,mt8167-dsi
+           - mediatek,mt8173-dsi
+           - mediatek,mt8183-dsi
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,gamma.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,gamma.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,gamma.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,gamma.yaml
+@@ -22,6 +22,7 @@
+   compatible:
+     oneOf:
+       - enum:
++          - mediatek,mt8163-disp-gamma
+           - mediatek,mt8173-disp-gamma
+           - mediatek,mt8183-disp-gamma
+           - mediatek,mt8195-disp-gamma
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,ovl.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,ovl.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,ovl.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,ovl.yaml
+@@ -36,6 +36,7 @@
+       - items:
+           - enum:
+               - mediatek,mt6795-disp-ovl
++              - mediatek,mt8163-disp-ovl
+           - const: mediatek,mt8173-disp-ovl
+       - items:
+           - enum:
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml
+@@ -39,6 +39,7 @@
+           - const: mediatek,mt2701-disp-rdma
+       - items:
+           - enum:
++              - mediatek,mt8163-disp-rdma
+               - mediatek,mt6795-disp-rdma
+           - const: mediatek,mt8173-disp-rdma
+       - items:
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,ufoe.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,ufoe.yaml
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,ufoe.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,ufoe.yaml
+@@ -25,7 +25,9 @@
+       - enum:
+           - mediatek,mt8173-disp-ufoe
+       - items:
+-          - const: mediatek,mt6795-disp-ufoe
++          - enum:
++              - mediatek,mt6795-disp-ufoe
++              - mediatek,mt8163-disp-ufoe
+           - const: mediatek,mt8173-disp-ufoe
+ 
+   reg:
+diff --git a/Documentation/devicetree/bindings/display/panel/amazon,rook-hx8379c.yaml b/Documentation/devicetree/bindings/display/panel/amazon,rook-hx8379c.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/display/panel/amazon,rook-hx8379c.yaml
+@@ -0,0 +1,62 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/display/panel/amazon,rook-hx8379c.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Amazon Echo Spot (Rook) 2.5" 480x480 Round Himax HX8379C MIPI-DSI Panel
++
++maintainers:
++  - Ben Grisdale <bengris32@protonmail.ch>
++
++description:
++  2.5" 480x480 circular RGB888 2-lane MIPI-DSI LCD panel driven by a Himax
++  HX8379C display controller as fitted to the Amazon Echo Spot (1st gen,
++  codename "rook") across Innolux, Tianma, and BOE glass variants selected via
++  two panel ID strap GPIOs.
++
++allOf:
++  - $ref: panel-common.yaml#
++
++properties:
++  compatible:
++    const: amazon,rook-hx8379c
++
++  reg:
++    maxItems: 1
++
++  backlight: true
++  port: true
++
++  id0-gpios:
++    maxItems: 1
++    description: Panel vendor ID strap bit 0 GPIO.
++
++  id1-gpios:
++    maxItems: 1
++    description: Panel vendor ID strap bit 1 GPIO.
++
++  reset-gpios:
++    maxItems: 1
++
++  v1p8-supply:
++    description: 1.8V digital I/O rail (IOVCC).
++
++  v3p3-supply:
++    description: 3.3V analog panel power rail (VCI).
++
++  vmch-supply:
++    description: 3.3V PMIC VMCH LDO supply feeding the display subsystem.
++
++required:
++  - compatible
++  - reg
++  - id0-gpios
++  - id1-gpios
++  - reset-gpios
++  - v1p8-supply
++  - v3p3-supply
++  - vmch-supply
++  - port
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml b/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml
+--- a/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml
++++ b/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml
+@@ -134,6 +134,7 @@
+       dt-binding/memory/mt6779-larb-port.h for mt6779,
+       dt-binding/memory/mt6795-larb-port.h for mt6795,
+       dt-binding/memory/mediatek,mt6893-memory-port.h for mt6893,
++      dt-binding/memory/mt8163-larb-port.h for mt8163,
+       dt-binding/memory/mt8167-larb-port.h for mt8167,
+       dt-binding/memory/mt8173-larb-port.h for mt8173,
+       dt-binding/memory/mt8183-larb-port.h for mt8183,
+diff --git a/Documentation/devicetree/bindings/mailbox/mediatek,gce-mailbox.yaml b/Documentation/devicetree/bindings/mailbox/mediatek,gce-mailbox.yaml
+--- a/Documentation/devicetree/bindings/mailbox/mediatek,gce-mailbox.yaml
++++ b/Documentation/devicetree/bindings/mailbox/mediatek,gce-mailbox.yaml
+@@ -27,7 +27,9 @@
+           - mediatek,mt8195-gce
+           - mediatek,mt8196-gce
+       - items:
+-          - const: mediatek,mt6795-gce
++          - enum:
++              - mediatek,mt6795-gce
++              - mediatek,mt8163-gce
+           - const: mediatek,mt8173-gce
+ 
+   "#mbox-cells":
+diff --git a/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-common.yaml b/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-common.yaml
+--- a/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-common.yaml
++++ b/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-common.yaml
+@@ -34,6 +34,7 @@
+           - mediatek,mt6779-smi-common
+           - mediatek,mt6795-smi-common
+           - mediatek,mt6893-smi-common
++          - mediatek,mt8163-smi-common
+           - mediatek,mt8167-smi-common
+           - mediatek,mt8173-smi-common
+           - mediatek,mt8183-smi-common
+@@ -155,6 +156,7 @@
+           enum:
+             - mediatek,mt2712-smi-common
+             - mediatek,mt6795-smi-common
++            - mediatek,mt8163-smi-common
+             - mediatek,mt8167-smi-common
+             - mediatek,mt8173-smi-common
+ 
+diff --git a/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-larb.yaml b/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-larb.yaml
+--- a/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-larb.yaml
++++ b/Documentation/devicetree/bindings/memory-controllers/mediatek,smi-larb.yaml
+@@ -22,6 +22,7 @@
+           - mediatek,mt6779-smi-larb
+           - mediatek,mt6795-smi-larb
+           - mediatek,mt6893-smi-larb
++          - mediatek,mt8163-smi-larb
+           - mediatek,mt8167-smi-larb
+           - mediatek,mt8173-smi-larb
+           - mediatek,mt8183-smi-larb
+diff --git a/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml b/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml
+--- a/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml
++++ b/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml
+@@ -36,6 +36,7 @@
+               - mediatek,mt8365-mipi-tx
+           - const: mediatek,mt8183-mipi-tx
+       - const: mediatek,mt2701-mipi-tx
++      - const: mediatek,mt8163-mipi-tx
+       - const: mediatek,mt8173-mipi-tx
+       - const: mediatek,mt8183-mipi-tx
+ 
+diff --git a/Documentation/devicetree/bindings/pwm/mediatek,pwm-disp.yaml b/Documentation/devicetree/bindings/pwm/mediatek,pwm-disp.yaml
+--- a/Documentation/devicetree/bindings/pwm/mediatek,pwm-disp.yaml
++++ b/Documentation/devicetree/bindings/pwm/mediatek,pwm-disp.yaml
+@@ -23,6 +23,7 @@
+       - items:
+           - enum:
+               - mediatek,mt6795-disp-pwm
++              - mediatek,mt8163-disp-pwm
+               - mediatek,mt8167-disp-pwm
+           - const: mediatek,mt8173-disp-pwm
+       - items:
+diff --git a/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml
+--- a/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml
++++ b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml
+@@ -27,6 +27,7 @@
+       - mediatek,mt2701-disp-mutex
+       - mediatek,mt2712-disp-mutex
+       - mediatek,mt6795-disp-mutex
++      - mediatek,mt8163-disp-mutex
+       - mediatek,mt8167-disp-mutex
+       - mediatek,mt8173-disp-mutex
+       - mediatek,mt8183-disp-mutex
+diff --git a/include/dt-bindings/gce/mediatek,mt8163-gce.h b/include/dt-bindings/gce/mediatek,mt8163-gce.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/gce/mediatek,mt8163-gce.h
+@@ -0,0 +1,127 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++/*
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#ifndef _DT_BINDINGS_GCE_MT8163_H
++#define _DT_BINDINGS_GCE_MT8163_H
++
++/* GCE HW thread priority */
++#define CMDQ_THR_PRIO_LOWEST			0
++#define CMDQ_THR_PRIO_NORMAL			1
++#define CMDQ_THR_PRIO_NORMAL_2			2
++#define CMDQ_THR_PRIO_MEDIUM			3
++#define CMDQ_THR_PRIO_MEDIUM_2			4
++#define CMDQ_THR_PRIO_HIGH			5
++#define CMDQ_THR_PRIO_HIGHER			6
++#define CMDQ_THR_PRIO_HIGHEST			7
++
++/* GCE SUBSYS */
++#define SUBSYS_1300XXXX				0
++#define SUBSYS_1400XXXX				1
++#define SUBSYS_1401XXXX				2
++#define SUBSYS_1402XXXX				3
++#define SUBSYS_1500XXXX				4
++#define SUBSYS_1600XXXX				5
++#define SUBSYS_1700XXXX				6
++#define SUBSYS_1800XXXX				7
++#define SUBSYS_1000XXXX				8
++#define SUBSYS_1001XXXX				9
++#define SUBSYS_1002XXXX				10
++#define SUBSYS_1003XXXX				11
++#define SUBSYS_1004XXXX				12
++#define SUBSYS_1005XXXX				13
++#define SUBSYS_1020XXXX				14
++#define SUBSYS_1021XXXX				15
++#define SUBSYS_1120XXXX				16
++#define SUBSYS_1121XXXX				17
++#define SUBSYS_1122XXXX				18
++#define SUBSYS_1123XXXX				19
++#define SUBSYS_1124XXXX				20
++#define SUBSYS_1125XXXX				21
++#define SUBSYS_1126XXXX				22
++
++/* GCE HW EVENT */
++#define CMDQ_EVENT_MDP_RDMA0_SOF			0
++#define CMDQ_EVENT_MDP_RSZ0_SOF				1
++#define CMDQ_EVENT_MDP_RSZ1_SOF				2
++#define CMDQ_EVENT_MDP_TDSHP_SOF			3
++#define CMDQ_EVENT_MDP_WDMA_SOF				4
++#define CMDQ_EVENT_MDP_WROT_SOF				5
++#define CMDQ_EVENT_DISP_OVL0_SOF			6
++#define CMDQ_EVENT_DISP_OVL1_SOF			7
++#define CMDQ_EVENT_DISP_RDMA0_SOF			8
++#define CMDQ_EVENT_DISP_RDMA1_SOF			9
++#define CMDQ_EVENT_DISP_WDMA0_SOF			10
++#define CMDQ_EVENT_DISP_COLOR_SOF			11
++#define CMDQ_EVENT_DISP_CCORR_SOF			12
++#define CMDQ_EVENT_DISP_AAL_SOF				13
++#define CMDQ_EVENT_DISP_GAMMA_SOF			14
++#define CMDQ_EVENT_DISP_DITHER_SOF			15
++#define CMDQ_EVENT_DISP_UFOE_SOF			16
++#define CMDQ_EVENT_DISP_PWM0_SOF			17
++#define CMDQ_EVENT_DISP_WDMA1_SOF			18
++#define CMDQ_EVENT_UFOD_RDMA0_L0_SOF			19
++#define CMDQ_EVENT_UFOD_RDMA0_L1_SOF			20
++#define CMDQ_EVENT_UFOD_RDMA0_L2_SOF			21
++#define CMDQ_EVENT_UFOD_RDMA0_L3_SOF			22
++#define CMDQ_EVENT_UFOD_RDMA1_L0_SOF			23
++#define CMDQ_EVENT_UFOD_RDMA1_L1_SOF			24
++#define CMDQ_EVENT_UFOD_RDMA1_L2_SOF			25
++#define CMDQ_EVENT_UFOD_RDMA1_L3_SOF			26
++#define CMDQ_EVENT_DISP_DSC_SOF				27
++#define CMDQ_EVENT_MDP_RDMA0_EOF			28
++#define CMDQ_EVENT_MDP_RSZ0_EOF				29
++#define CMDQ_EVENT_MDP_RSZ1_EOF				30
++#define CMDQ_EVENT_MDP_TDSHP_EOF			31
++#define CMDQ_EVENT_MDP_WDMA_EOF				32
++#define CMDQ_EVENT_MDP_WROT_WRITE_EOF			33
++#define CMDQ_EVENT_MDP_WROT_READ_EOF			34
++#define CMDQ_EVENT_DISP_OVL0_EOF			35
++#define CMDQ_EVENT_DISP_OVL1_EOF			36
++#define CMDQ_EVENT_DISP_RDMA0_EOF			37
++#define CMDQ_EVENT_DISP_RDMA1_EOF			38
++#define CMDQ_EVENT_DISP_WDMA0_EOF			39
++#define CMDQ_EVENT_DISP_COLOR_EOF			40
++#define CMDQ_EVENT_DISP_CCORR_EOF			41
++#define CMDQ_EVENT_DISP_AAL_EOF				42
++#define CMDQ_EVENT_DISP_GAMMA_EOF			43
++#define CMDQ_EVENT_DISP_DITHER_EOF			44
++#define CMDQ_EVENT_DISP_UFOE_EOF			45
++#define CMDQ_EVENT_DISP_DPI0_EOF			46
++#define CMDQ_EVENT_DISP_WDMA1_EOF			47
++#define CMDQ_EVENT_UFOD_RDMA0_L0_EOF			48
++#define CMDQ_EVENT_UFOD_RDMA0_L1_EOF			49
++#define CMDQ_EVENT_UFOD_RDMA0_L2_EOF			50
++#define CMDQ_EVENT_UFOD_RDMA0_L3_EOF			51
++#define CMDQ_EVENT_UFOD_RDMA1_L0_EOF			52
++#define CMDQ_EVENT_UFOD_RDMA1_L1_EOF			53
++#define CMDQ_EVENT_UFOD_RDMA1_L2_EOF			54
++#define CMDQ_EVENT_UFOD_RDMA1_L3_EOF			55
++#define CMDQ_EVENT_DISP_DPI1_EOF			56
++#define CMDQ_EVENT_DISP_DSC_EOF				57
++#define CMDQ_EVENT_MUTEX0_STREAM_EOF			58
++#define CMDQ_EVENT_MUTEX1_STREAM_EOF			59
++#define CMDQ_EVENT_MUTEX2_STREAM_EOF			60
++#define CMDQ_EVENT_MUTEX3_STREAM_EOF			61
++#define CMDQ_EVENT_MUTEX4_STREAM_EOF			62
++#define CMDQ_EVENT_MUTEX5_STREAM_EOF			63
++#define CMDQ_EVENT_MUTEX6_STREAM_EOF			64
++#define CMDQ_EVENT_MUTEX7_STREAM_EOF			65
++#define CMDQ_EVENT_MUTEX8_STREAM_EOF			66
++#define CMDQ_EVENT_MUTEX9_STREAM_EOF			67
++#define CMDQ_EVENT_BUF_UNDERRUN_EVENT_0			68
++#define CMDQ_EVENT_BUF_UNDERRUN_EVENT_1			69
++#define CMDQ_EVENT_DSI0_TE_EVENT			70
++#define CMDQ_EVENT_ISP_B_EOF				130
++#define CMDQ_EVENT_ISP_A_EOF				131
++#define CMDQ_EVENT_ISP_P2_0_EOF				131
++#define CMDQ_EVENT_ISP_P2_1_EOF				130
++#define CMDQ_EVENT_SENINF_1_FIFO_FULL			135
++#define CMDQ_EVENT_VENC_DONE				257
++#define CMDQ_EVENT_JPGENC_DONE				258
++#define CMDQ_EVENT_JPGDEC_DONE				259
++#define CMDQ_EVENT_VENC_MB_DONE				260
++#define CMDQ_EVENT_VENC_128BYTE_CNT_DONE		261
++
++#endif

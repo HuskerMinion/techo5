@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Tests for the cronos 6.18 release init (sysinit/), the trial's system mode and the FPGA program
+extraction (extract_fpga.py, install-fpga-fw.sh). Imported by test_recipe.py; runs alone too:
+
+    python3 tools/linux/mt8163/kernel/test_sysinit.py
+
+Everything uses synthetic data: no Amazon file is in the repository or needed to run this.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import os
+import re
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+PIN_SHA = "0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b"
+PIN_LEN = 30962
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def fake_bitstream(n=700, seed=b"x"):
+    """A made-up iCE40UL640-looking file: the header an extractor looks for, then filler."""
+    head = b"\xff\x00Lattice\x00iCEcube2 fake\x00Part: iCE40UL640-SWG16\x00Date: fake\x00"
+    body = hashlib.sha256(seed).digest() * (n // 32 + 1)
+    return (head + body)[:n]
+
+
+def android_img(kernel_raw, gz=True, page=2048):
+    kern = zlib.compress(kernel_raw, 9)
+    if gz:
+        c = zlib.compressobj(9, zlib.DEFLATED, 31)
+        kern = c.compress(kernel_raw) + c.flush()
+    else:
+        kern = kernel_raw
+    hdr = b"ANDROID!" + struct.pack("<10I", len(kern), 0x40080000, 0, 0x44000000, 0, 0, 0x48000000, page, 0, 0)
+    hdr = hdr.ljust(page, b"\0")
+    return hdr + kern + b"\0" * (-len(kern) % page)
+
+
+def test_extract_and_install() -> None:
+    ef = load("extract_fpga", HERE / "extract_fpga.py")
+    # The pinned program is the same everywhere it is named.
+    assert ef.KNOWN["i2s_to_spi_4ch_v208.bin"] == (PIN_LEN, PIN_SHA)
+    lib = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    inst = (HERE / "install-fpga-fw.sh").read_text()
+    bench = (HERE / "bench" / "init").read_text()
+    for name, txt in (("sysinit-lib.sh", lib), ("install-fpga-fw.sh", inst), ("bench/init", bench)):
+        assert PIN_SHA in txt, f"{name} lost the pinned FPGA hash"
+    assert f"SL_FPGA_LEN={PIN_LEN}" in lib and f"LEN={PIN_LEN}" in inst
+    # No firmware blob in the kernel recipe directory.
+    assert not [p for p in HERE.rglob("*.bin")], "a .bin file is in the kernel recipe directory"
+
+    bits = fake_bitstream()
+    sha = hashlib.sha256(bits).hexdigest()
+    ef.KNOWN = {"fake_v1.bin": (len(bits), sha)}
+    pad = b"\x55" * 4001
+    # found inside a gzip kernel, next to a decoy with the right header and different bytes
+    decoy = fake_bitstream(seed=b"decoy")
+    for kernel in (pad + decoy + pad + bits + pad, pad + bits + pad, bits):
+        name, data = ef.extract(android_img(kernel))
+        assert name == "fake_v1.bin" and data == bits
+    # a kernel that is not gzip (raw Image) works too
+    assert ef.extract(android_img(pad + bits, gz=False))[1] == bits
+
+    def refused(img, why):
+        try:
+            ef.extract(img)
+        except ef.Refused as e:
+            assert why in str(e), (why, str(e))
+            return
+        raise AssertionError("extract_fpga accepted: " + why)
+
+    refused(android_img(pad + decoy + pad), "none matches")
+    refused(android_img(pad * 3), "no iCE40UL640")
+    refused(android_img(pad + bits[:-1]), "none matches")  # cut short at the end of the kernel
+    refused(android_img(pad + bits[:100] + b"Z" + bits[101:]), "none matches")  # one byte changed
+    refused(b"not a boot image" * 200, "not an Android boot image")
+    bad = bytearray(android_img(pad + bits))
+    struct.pack_into("<I", bad, 8, 10 ** 8)
+    refused(bytes(bad), "bad kernel size")
+    refused(android_img(pad + bits)[:2048 + 20], "bad kernel size")
+    # the header without the part name is not a candidate
+    no_part = b"\xff\x00Lattice\x00" + b"\0" * 200
+    refused(android_img(no_part), "no iCE40UL640")
+
+    with tempfile.TemporaryDirectory(prefix="techo5-fpga-") as td:
+        out = Path(td) / "fw"
+        path, got = ef.write_out(str(out), "fake_v1.bin", bits)
+        assert got == sha and Path(path).read_bytes() == bits
+        assert stat.S_IMODE(Path(path).stat().st_mode) == 0o644
+        assert (out / "fake_v1.bin.sha256").read_text() == f"{sha}  fake_v1.bin\n"
+        assert not list(out.glob("*.part"))
+        # the command line: nothing is written on a refusal, exit status says so
+        img = Path(td) / "boot.img"
+        img.write_bytes(android_img(pad * 2))
+        out2 = Path(td) / "fw2"
+        r = subprocess.run([sys.executable, "-I", str(HERE / "extract_fpga.py"), str(img), str(out2)], capture_output=True, text=True)
+        assert r.returncode == 1 and "REFUSED" in r.stderr and not out2.exists(), r
+        r = subprocess.run([sys.executable, "-I", str(HERE / "extract_fpga.py")], capture_output=True, text=True)
+        assert r.returncode == 2
+
+        # on-device installer, with the pin replaced for a synthetic file (T5_FPGA_TEST only)
+        src = Path(td) / "src.bin"
+        src.write_bytes(bits)
+        env = dict(os.environ, T5_FPGA_TEST="1", T5_FPGA_NAME="fake_v1.bin", T5_FPGA_LEN=str(len(bits)),
+                   T5_FPGA_SHA=sha, T5_FW_DIR=str(Path(td) / "data" / "fw"))
+        r = subprocess.run(["sh", str(HERE / "install-fpga-fw.sh"), str(src)], capture_output=True, text=True, env=env)
+        assert r.returncode == 0 and "OK" in r.stdout, r
+        fw = Path(td) / "data" / "fw"
+        assert (fw / "fake_v1.bin").read_bytes() == bits and not list(fw.glob("*.part"))
+        assert (fw / "fake_v1.bin.sha256").read_text() == f"{sha}  fake_v1.bin\n"
+        # a file that is not the pinned program: refused, the installed one stays
+        other = Path(td) / "other.bin"
+        other.write_bytes(fake_bitstream(seed=b"other"))
+        r = subprocess.run(["sh", str(HERE / "install-fpga-fw.sh"), str(other)], capture_output=True, text=True, env=env)
+        assert r.returncode == 1 and "REFUSED" in r.stderr and (fw / "fake_v1.bin").read_bytes() == bits, r
+        short = Path(td) / "short.bin"
+        short.write_bytes(bits[:-1])
+        r = subprocess.run(["sh", str(HERE / "install-fpga-fw.sh"), str(short)], capture_output=True, text=True, env=env)
+        assert r.returncode == 1 and "bytes" in r.stderr
+        # without the test switch the real pin applies: a synthetic file is refused
+        env2 = {k: v for k, v in env.items() if k != "T5_FPGA_TEST"}
+        r = subprocess.run(["sh", str(HERE / "install-fpga-fw.sh"), str(src)], capture_output=True, text=True, env=env2)
+        assert r.returncode == 1, r
+        r = subprocess.run(["sh", str(HERE / "install-fpga-fw.sh")], capture_output=True, text=True, env=env2)
+        assert r.returncode == 1
+    print("PASS: FPGA program extraction (synthetic bitstream), pinned hash, device-side install")
+
+
+def test_init_static_and_lib() -> None:
+    chk = load("mt8163_check_boot_s", HERE / "check-boot.py")
+    init_p = HERE / "sysinit" / "init"
+    lib_p = HERE / "sysinit" / "sysinit-lib.sh"
+    for p in (init_p, lib_p, HERE / "install-fpga-fw.sh"):
+        assert subprocess.run(["sh", "-n", str(p)], capture_output=True).returncode == 0, p
+        assert b"\r" not in p.read_bytes(), f"{p} has CRLF"
+    init = init_p.read_text()
+    lib = lib_p.read_text()
+    assert init.startswith("#!/bin/busybox sh\n")
+    # no debug shell, no serial login, no listener, no key
+    assert chk.system_code_errors("init", init) == [], chk.system_code_errors("init", init)
+    assert chk.system_code_errors("lib", lib) == [], chk.system_code_errors("lib", lib)
+    assert chk.system_code_errors("x", "setsid sh -c 'exec sh -i </dev/ttyGS0'") != []
+    code = "\n".join(ln.split("#", 1)[0] for ln in init.splitlines())
+    # the eMMC protections: store and userdata read-only without replay, noatime, RAM for run and tmp
+    assert "-o ro,noatime,nosuid,nodev \"$STORE_DEV\" /store" in code
+    # the store must stay remountable rw for slotctl and the kernel package: never noload, never setro
+    for ln in code.splitlines():
+        if "STORE_DEV" in ln:
+            assert "noload" not in ln and "setro" not in ln and "norecovery" not in ln, ln
+    assert 'blockdev --setrw "$STORE_DEV"' in code
+    assert "-o ro,noload,noatime,nosuid,nodev \"$DATA_DEV\" /data" in code
+    assert "mount -t tmpfs -o mode=0755 tmpfs /run" in code and "tmpfs -o mode=1777,size=32m tmpfs /tmp" in code
+    assert "remount,ro,bind /newroot" in code
+    assert "swap" not in code and "discard" not in code and "mkswap" not in code
+    assert not re.search(r"\bdd\b|\bmkfs|\bmke2fs|of=/dev/", code), "release init writes to a block device"
+    assert not re.search(r"(^|[;&|(]\s*|\bthen\s|\bdo\s)reboot\b", code, re.M)
+    # hand-over order: slot check, firmware view, modules, then the kill, the watchdog and the move
+    for a, b in (("sl_choose_slot", "sl_stage_fw"), ("sl_stage_fw", "sl_load_modules"),
+                 ("sl_load_modules", "kill -9 -1"), ("kill -9 -1", "watchdog -T 31 -t 5"),
+                 ("watchdog -T 31 -t 5", "mount --move"), ("mount --move", "exec $BB switch_root")):
+        assert code.index(a) < code.index(b), f"{a} must come before {b}"
+    assert "/run/wdt.hb" in code and "WDT_STALL_MAX" in code
+    assert "amazon,cronos" in code and "= cronos" in code
+    # Wi-Fi and Bluetooth are not loaded here: boot.sh loads wlan first, Bluetooth after wlan0
+    assert "insmod" not in code and "mt76x8_wlan" not in code and "btmtk" not in code
+    assert "slotctl" not in code, "the init only reads the slot states; boot.sh takes the try (slotctl next)"
+    assert "sl_choose_slot" in code and "/store/slots/618" not in code
+    for ln in (init + lib).splitlines():
+        if not ln.lstrip().startswith("#") and "mount " in ln and "ext4" in ln:
+            assert "discard" not in ln and ",rw" not in ln
+
+    # sl_slot_check: only a 6.18 slot for this kernel with its own key passes
+    with tempfile.TemporaryDirectory(prefix="techo5-slot-") as td:
+        root = Path(td) / "618"
+
+        KBV = ["#1 SMP PREEMPT 2026-12-12 10:00:00 UTC"]   # the running kernel's `uname -v`
+
+        def make(kb=None, krel="6.18.56-test", key="T5_ROOTFS_KEY=arm-cronos618", ko=True, dep=True, init_=True):
+            import shutil
+            shutil.rmtree(root, ignore_errors=True)
+            (root / "etc/techo5").mkdir(parents=True)
+            (root / "sbin").mkdir()
+            if init_:
+                (root / "sbin/init").write_text("x")
+                (root / "sbin/init").chmod(0o755)
+            (root / "etc/techo5/kernel-release").write_text(krel + "\n")
+            (root / "etc/techo5/device.conf").write_text("T5_BOARD=cronos\n" + key + "\n")
+            if kb is not None:
+                (root / "etc/techo5/kernel-build").write_text(kb + "\n")
+            m = root / "lib/modules/6.18.56-test"
+            (m / "extra").mkdir(parents=True)
+            if ko:
+                (m / "extra/mt76x8_wlan.ko").write_text("ko")
+            if dep:
+                (m / "modules.dep").write_text("")
+
+        def run(expect_ok):
+            sh = (f'uname() {{ case "$1" in -v) echo "$KB";; *) echo 6.18.56-test;; esac; }}\nKB="{KBV[0]}"\nlog() {{ :; }}\n. {lib_p}\n'
+                  f'if sl_slot_check "{root}"; then echo OK; else echo "NO: $SL_WHY"; fi\n')
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            ok = r.stdout.startswith("OK")
+            assert ok == expect_ok, (expect_ok, r.stdout, r.stderr)
+            return r.stdout
+
+        make(); run(True)
+        make(krel="4.9.337"); assert "not for kernel" in run(False)
+        make(key="T5_ROOTFS_KEY=arm"); assert "arm-cronos618" in run(False)
+        make(ko=False); assert "mt76x8_wlan" in run(False)
+        make(dep=False); assert "modules.dep" in run(False)
+        make(init_=False); assert "/sbin/init" in run(False)
+        # the kernel build id: the "#N" of uname -v against etc/techo5/kernel-build
+        make(); run(True)                                            # no file, old kernel (#1): fits
+        KBV[0] = "#4242 SMP PREEMPT 2026-12-12 10:00:00 UTC"
+        make(); assert "predates kernel build ids" in run(False)     # no file, a kernel with an id: no
+        make(kb="4242"); run(True)
+        make(kb="4243"); assert "#4243" in run(False) and "#4242" in run(False)
+        KBV[0] = "#1 SMP PREEMPT 2026-12-12 10:00:00 UTC"
+        make(kb="4242"); assert "this kernel is #1" in run(False)     # a new slot on the old kernel: no
+        KBV[0] = "#1 SMP"
+        # sl_choose_slot: the pair 618/618b, /store/active618, states good | trial n | bad (read only)
+        chose = Path(td) / "choose"
+
+        def pair(active, s618, s618b, ok618=True, ok618b=True, krel="6.18.56-test"):
+            import shutil
+            shutil.rmtree(chose, ignore_errors=True)
+            (chose / "slots").mkdir(parents=True)
+            for name, st, okk in (("618", s618, ok618), ("618b", s618b, ok618b)):
+                if st:
+                    (chose / "slots" / f"{name}.state").write_text(st + "\n")
+                r = chose / "slots" / name
+                (r / "etc/techo5").mkdir(parents=True)
+                (r / "sbin").mkdir()
+                (r / "sbin/init").write_text("x")
+                (r / "sbin/init").chmod(0o755)
+                (r / "etc/techo5/kernel-release").write_text((krel if okk else "4.9.1") + "\n")
+                (r / "etc/techo5/device.conf").write_text("T5_ROOTFS_KEY=arm-cronos618\n")
+                m = r / "lib/modules/6.18.56-test"
+                (m / "extra").mkdir(parents=True)
+                (m / "extra/mt76x8_wlan.ko").write_text("ko")
+                (m / "modules.dep").write_text("")
+            if active:
+                (chose / "active618").write_text(active + "\n")
+
+        def pick():
+            lib2 = (HERE / "sysinit" / "sysinit-lib.sh").read_text().replace("/store/", f"{chose}/")
+            lp = Path(td) / "lib2.sh"
+            lp.write_text(lib2)
+            sh = (f'uname() {{ case "$1" in -v) echo "#1 SMP PREEMPT x";; *) echo 6.18.56-test;; esac; }}\nlog() {{ :; }}\n. {lp}\n'
+                  'if sl_choose_slot; then echo "$SL_SLOT_NAME"; else echo "NONE: $SL_WHY"; fi\n')
+            return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
+
+        # the store paths in the library are rewritten to a temp tree
+        pair(None, "good", None); assert pick() == "618"                       # no active file: 618, no pair slot
+        pair("618b", "good", "good"); assert pick() == "618b"
+        pair("618b", "good", "trial 2"); assert pick() == "618b"
+        pair("618b", "good", "trial 0"); assert pick() == "618"                # tries used up: the other
+        pair("618b", "good", "bad"); assert pick() == "618"
+        pair("618b", "good", None); assert pick() == "618"                     # no state: not bootable
+        pair("618b", "good", "good", ok618b=False); assert pick() == "618"     # not for this kernel: the other
+        pair("618", "trial 0", "good", ok618b=False); assert pick() == "618"   # new kernel, old slot does not fit: last resort
+        pair("618b", "trial 0", "good", ok618b=True, ok618=False); assert pick() == "618b"  # the fit one with trial 0
+        pair("618b", "bad", "bad"); assert pick().startswith("NONE")
+        pair("618b", "good", "good", ok618=False, ok618b=False); assert pick().startswith("NONE")
+        pair("zzz", "good", "good"); assert pick() == "618"                    # garbage active: 618
+        pair("618b", "good", "trial x"); assert pick() == "618"                # garbage state: not bootable
+        # sl_fpga_ok: length and hash; the pin is a plain variable, set here for a synthetic file
+        bits = fake_bitstream()
+        f = Path(td) / "f.bin"
+        f.write_bytes(bits)
+        pin = f'SL_FPGA_LEN={len(bits)}\nSL_FPGA_SHA={hashlib.sha256(bits).hexdigest()}\n'
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
+        assert r.stdout.strip() == "OK", r
+        f.write_bytes(bits[:-1] + b"?")
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
+        assert r.stdout.strip() == "NO", r
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\nsl_fpga_ok {Path(td) / "missing"} && echo OK || echo NO'], capture_output=True, text=True)
+        assert r.stdout.strip() == "NO"
+
+    # system mode in the trial init: after restore-first, supervised, window kept, no reboot command
+    b = (HERE / "bench" / "init").read_text()
+    bcode = "\n".join(ln.split("#", 1)[0] for ln in b.splitlines())
+    assert b.index("show_restore_first\n") < b.index("system_mode_main\nfi")
+    assert bcode.index("\tshow_restore_first\n") < bcode.index("SYSTEM_MODE=0")
+    m = re.search(r"\nsystem_mode_main\(\) \{.*?\n\}\n", b, re.S)
+    assert m, "bench/init lost system_mode_main"
+    sm = m.group(0)
+    for needle in ("sl_slot_check", "sl_stage_fw", '[ "$SL_FPGA" = ok ] || cleanup_and_reboot', "RETURN:", "$RUN/trial-exit",
+                   '"$sm_t" -ge "$LIMIT" ] && [ ! -e "$RUN/stay" ]', "chroot /rootfs /etc/techo5/boot.sh",
+                   "mount -o remount,ro,bind /rootfs", "sl_load_modules - $SL_AUDIO_MODS"):
+        assert needle in sm, f"system mode lost: {needle}"
+    assert "slotctl" not in sm and "/store/slots/a" not in sm and "/store/slots/b" not in sm
+    assert 'kill -9 "$SYS_PID"' in b, "cleanup_and_reboot must stop the system supervisor"
+    print("PASS: release init static rules, slot check, trial system mode wiring")
+
+
+def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_base, trial_cmdline) -> None:
+    """The --system rules of check-boot.py (fixtures from test_recipe's cronos section)."""
+    init = (HERE / "sysinit" / "init").read_bytes()
+    lib = (HERE / "sysinit" / "sysinit-lib.sh").read_bytes()
+    elf = b"\x7fELF" + b"\0" * 60
+    d = stat.S_IFDIR | 0o755
+
+    def rd(init_=init, lib_=lib, board=b"cronos\n", extra=(), drop=()):
+        ents = [(".", d, b"")] + [("./" + n, d, b"") for n in ("bin", "lib", "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot")]
+        ents += [("./init", stat.S_IFREG | 0o755, init_), ("./bin/busybox", stat.S_IFREG | 0o755, elf),
+                 ("./lib/sysinit-lib.sh", stat.S_IFREG | 0o644, lib_), ("./board", stat.S_IFREG | 0o644, board),
+                 ("./SOURCES", stat.S_IFREG | 0o644, b"GPL\n")]
+        ents = [e for e in ents if e[0][2:] not in drop] + list(extra)
+        return build_cpio_gz(ents)
+
+    def errs(ramdisk, system=True, bench=False, cmdline=None):
+        kw = {"cmdline": cmdline} if cmdline else {}
+        img = pack.pack(quiet_gz, show_dtb, ramdisk, **kw)
+        e = chk_boot.check(img, bench=bench, baseline=cronos_base, board="cronos", system=system)
+        return [x for x in e if "CONFIG_" not in x or "sound" in x]
+
+    assert errs(rd()) == [], errs(rd())
+    # a real release ramdisk without --system is still refused (empty ramdisk rule), as before
+    assert any("must be empty" in e for e in errs(rd(), system=False))
+    assert any("unexpected entries" in e for e in errs(rd(extra=[("./etc/passwd", stat.S_IFREG | 0o644, b"root::0:0")])))
+    assert any("missing /lib/sysinit-lib.sh" in e for e in errs(rd(drop=("lib/sysinit-lib.sh",))))
+    assert any("not cronos" in e for e in errs(rd(board=b"crown\n")))
+    for bad in (b"setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0'\n", b"dropbear -s\n", b"/bin/getty 115200 ttyS0\n"):
+        assert any("release init may not contain" in e for e in errs(rd(init_=init + bad))), bad
+        assert any("release init may not contain" in e for e in errs(rd(lib_=lib + bad))), bad
+    assert any("firmware" in e for e in errs(rd(extra=[("./lib/firmware/x", stat.S_IFREG | 0o644, b"x")])))
+    assert any("--system is for the cronos" in e for e in chk_boot.check(
+        pack.pack(quiet_gz, show_dtb, rd()), bench=False, baseline=cronos_base, board="crown", system=True))
+    # release cmdline rules still hold for a system image
+    assert any("rdinit" in e or "release cmdline" in e for e in errs(rd(), cmdline=pack.CMDLINE + " rdinit=/init"))
+    # system-mode trial: the marker and the library are required, every trial rule stays
+    base = [(".", d, b""), ("./init", stat.S_IFREG | 0o755, b"#!/bin/busybox sh\n"), ("./bin/busybox", stat.S_IFREG | 0o755, elf),
+            ("./SOURCES", stat.S_IFREG | 0o644, b"GPL\n"), ("./board", stat.S_IFREG | 0o644, b"cronos\n")]
+    full = base + [("./system-mode", stat.S_IFREG | 0o644, b"x\n"), ("./lib/sysinit-lib.sh", stat.S_IFREG | 0o644, lib)]
+
+    def terrs(entries, system=True):
+        img = pack.pack(quiet_gz, show_dtb, build_cpio_gz(entries), cmdline=trial_cmdline, trial_dt=True, board="cronos")
+        e = chk_boot.check(img, bench=True, baseline=cronos_base, board="cronos", system=system)
+        return [x for x in e if "CONFIG_" not in x or "sound" in x]
+
+    assert terrs(full) == [], terrs(full)
+    assert any("missing /system-mode" in e for e in terrs([x for x in full if x[0] != "./system-mode"]))
+    assert any("missing /lib/sysinit-lib.sh" in e for e in terrs([x for x in full if "sysinit" not in x[0]]))
+    assert terrs(base, system=False) == [], "the plain trial must not need system mode"
+    print("PASS: check-boot.py --system (release init ramdisk whitelist, no debug shell, trial system mode)")
+
+
+if __name__ == "__main__":
+    test_extract_and_install()
+    test_init_static_and_lib()
+    print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")

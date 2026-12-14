@@ -68,6 +68,17 @@ const (
 	CancelOnMix = false
 )
 
+// fallbackDevice is the capture device used when the card's PCM could not be found by name. The 6.18
+// cronos card (id mt8163cronos) has its one capture PCM at device 0, so a mainline kernel never gets
+// the Amazon 4.9 device 22 (which does not exist there). Card is already found by id (layout.SoundCard
+// is read through alsa.CardByID, and captureDevice resolves the card by id first).
+func fallbackDevice(mainline bool) int {
+	if mainline {
+		return 0
+	}
+	return CaptureDevice
+}
+
 // boardKernel is nil: on this build athena's capture is chosen by the kernel it runs on
 // (athenaRunning). The Echo Dot 3 build sets its own (device_donut.go), and so may a board of this
 // build, whose capture then goes the same way as athena's (openDevice).

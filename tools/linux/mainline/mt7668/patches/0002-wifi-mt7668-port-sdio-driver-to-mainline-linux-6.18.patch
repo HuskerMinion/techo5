@@ -1,0 +1,4083 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 2/5] wifi: mt7668: port SDIO driver to mainline Linux 6.18 LTS
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+Port MediaTek's out-of-tree MT7668 (gen4) SDIO Wi-Fi driver from Amazon's
+4.x kernel tree to mainline Linux 6.18 LTS:
+
+- Build SDIO-only out of tree with -Werror kept on and per-board .config,
+  omitting unused USB/PCIe/eHPI HIFs, prealloc, procfs/debugfs, MET
+  tracing, Amazon thermal/metrics glue, and the legacy platform-device
+  wrapper.
+- Replace whole-chip reset (gl_rst.c) with mmc_hw_reset() so the driver no
+  longer calls kallsyms_lookup_name(), sdio_reset_comm(), or vendor
+  Bluetooth hooks, coexisting cleanly with mainline btmtksdio.
+- Read a board MAC address from the SDIO function device-tree node
+  (of_get_mac_address) before falling back to wifi.cfg, EEPROM, or eFuse.
+- Update kernel APIs for 6.18: timer_setup()/timer_container_of()/
+  timer_delete_sync(), kernel_read()/kernel_write() without set_fs(),
+  eth_hw_addr_set(), netif_rx(), priv_destructor, ndo_siocdevprivate,
+  sched_set_fifo(), two-argument access_ok(), and NUL-padding kalStrnCpy().
+- Update cfg80211 callbacks and structures, including the optional
+  CFG_SUPPORT_CFG80211_AUTH / WPA3-SAE SME path (cfg80211_rx_assoc_resp_data,
+  cfg80211_assoc_failure, 4-argument cfg80211_tx_mlme_mgmt, wiphy_lock(),
+  and wdev->links[0].client.current_bss), plus gl_cfg80211_compat.{c,h}
+  adapting net_device key/station callbacks (< 7.1) and driver-assigned
+  remain_on_channel/mgmt_tx cookies (< 7.3) on Linux 6.18 LTS.
+
+Credits:
+- Mainline MT7668 SDIO port and mmc_hw_reset() rework adapted from
+  lidar-mainline (LeagueRaINi, https://github.com/LeagueRaINi/lidar-mainline,
+  commit b4632ac02a9efc5a4104a2ab6a8ace1bf483d90e, GPL-2.0 OR BSD-3-Clause).
+- Pre-7.x cfg80211 compatibility layer (gl_cfg80211_compat.{c,h}) adapted
+  from Pinna (Simon Elsbrock <simon@iodev.org>,
+  https://github.com/elsbrock/pinna, commit d04dd15a3990ac89e23c8c86a8ba8388a437c607,
+  patch 0111, GPL-2.0).
+
+---
+--- a/Makefile
++++ b/Makefile
+@@ -1,3 +1,7 @@
++# SPDX-License-Identifier: GPL-2.0
++#
++# MediaTek MT7668 (gen4) SDIO WLAN driver, out-of-tree build against mainline.
++# Board options live in .config in the module build copy.
+ include $(dir $(abspath $(lastword $(MAKEFILE_LIST)))).config
+ 
+ #/***** Manage configs into compile options ******/
+@@ -139,11 +143,7 @@
+ endif
+ 
+ ccflags-y += -DCFG_SUPPORT_DEBUG_FS=$(CFG_SUPPORT_DEBUG_FS)
+-ifneq ($(TARGET_BUILD_VARIANT), user)
+-ccflags-y += -DWLAN_INCLUDE_PROC=1
+-else
+-ccflags-y += -DCFG_SUPPORT_PRIVACY_INFO
+-endif
++ccflags-y += -DWLAN_INCLUDE_PROC=0
+ ccflags-y += -DCFG_SUPPORT_AGPS_ASSIST=$(CFG_SUPPORT_AGPS_ASSIST)
+ ccflags-y += -DCFG_SUPPORT_TSF_USING_BOOTTIME=$(CFG_SUPPORT_TSF_USING_BOOTTIME)
+ ccflags-y += -Werror
+@@ -192,34 +192,10 @@
+     ccflags-y += -DCFG_SUPPORT_SEND_ONLY_ONE_CFG=0
+ endif
+ 
+-# Enable Metrics for Wlan reset
+-ifeq ($(CONFIG_AMAZON_METRICS_LOG), y)
+-    ccflags-y += -DCFG_AMAZON_METRICS_LOG=$(CONFIG_AMAZON_METRICS_LOG)
+-endif
+-
+-# Disable ASSERT() for user load, enable for others
+-ifneq ($(TARGET_BUILD_VARIANT),user)
+-    ccflags-y += -DBUILD_QA_DBG=1
+-else
+-    ccflags-y += -DBUILD_QA_DBG=0
+-endif
+-
+-ifeq ($(CONFIG_MTK_COMBO_WIFI),y)
+-    ccflags-y += -DCFG_BUILT_IN_DRIVER=1
+-	ccflags-y += -DCFG_WPS_DISCONNECT=1
+-else
+-    ccflags-y += -DCFG_BUILT_IN_DRIVER=0
+-endif
+-
+-ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), sdio)
+-	ccflags-y += -D_HIF_SDIO=1
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), pcie)
+-    ccflags-y += -D_HIF_PCIE=1
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), usb)
+-	ccflags-y += -D_HIF_USB=1
+-else
+-    $(error Unsuppoted HIF=$(CONFIG_MTK_COMBO_WIFI_HIF)!!)
+-endif
++# ASSERT() is compiled out
++ccflags-y += -DBUILD_QA_DBG=0
++ccflags-y += -DCFG_BUILT_IN_DRIVER=0
++ccflags-y += -D_HIF_SDIO=1
+ 
+ #load TxPwrLimit.dat or not
+ ifneq ($(CFG_SUPPORT_PWR_LIMIT_NO_FILE_LOAD),y)
+@@ -353,12 +329,6 @@
+ ccflags-y += -DCFG_SUPPORT_DISABLE_MXIN_DFS
+ endif
+ 
+-ifeq ($(TARGET_BUILD_VARIANT), user)
+-ifeq ($(CFG_SUPPORT_EMPTY_MAC), y)
+-ccflags-y += -DCFG_SUPPORT_EMPTY_MAC
+-endif
+-endif
+-
+ 
+ ifeq ($(CFG_KEEP_SAA_STATUS_CODE), y)
+ ccflags-y += -DCFG_KEEP_SAA_STATUS_CODE=1
+@@ -376,21 +346,6 @@
+ ccflags-y += -DCFG_DFS_NEWCH_DFS_FORCE_DISCONNECT=0
+ endif
+ 
+-ifneq ($(CFG_CFG80211_VERSION),)
+-VERSION_STR = $(subst ",,$(subst ., , $(subst -, ,$(subst v,,$(CFG_CFG80211_VERSION)))))
+-$(info VERSION_STR=$(VERSION_STR))
+-X = $(firstword $(VERSION_STR))
+-Y = $(word 2 ,$(VERSION_STR))
+-Z = $(word 3 ,$(VERSION_STR))
+-VERSION := $(shell echo "$$(( $X * 65536 + $Y * 256 + $Z))" )
+-ccflags-y += -DCFG_CFG80211_VERSION=$(VERSION)
+-$(info DCFG_CFG80211_VERSION=$(VERSION))
+-endif
+-
+-$(info HIF=$(CONFIG_MTK_COMBO_WIFI_HIF))
+-
+-$(info DUAL_CARD_DAUL_DRIVER=$(CFG_SUPPORT_DUAL_CARD_DUAL_DRIVER))
+-
+ ifeq ($(CONFIG_MTK_PASSPOINT_R1_SUPPORT), y)
+     ccflags-y += -DCFG_SUPPORT_PASSPOINT=1
+     ccflags-y += -DCFG_HS20_DEBUG=1
+@@ -424,29 +379,15 @@
+ ccflags-y += -DDBG=0
+ ccflags-y += -I$(src)/os -I$(src)/os/linux/include
+ ccflags-y += -I$(src)/include -I$(src)/include/nic -I$(src)/include/mgmt -I$(src)/include/chips
+-ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), sdio)
+ ccflags-y += -I$(src)/os/linux/hif/sdio/include
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), pcie)
+-ccflags-y += -I$(src)/os/linux/hif/pcie/include
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), usb)
+-ccflags-y += -I$(src)/os/linux/hif/usb/include
+-endif
+ 
+ ifneq ($(PLATFORM_FLAGS), )
+     ccflags-y += $(PLATFORM_FLAGS)
+ endif
+ 
+-ifeq ($(CONFIG_MTK_WIFI_ONLY),$(filter $(CONFIG_MTK_WIFI_ONLY),m y))
+-obj-$(CONFIG_MTK_WIFI_ONLY) += $(MODULE_NAME).o
+-else
+-obj-$(CONFIG_MTK_COMBO_WIFI) += $(MODULE_NAME).o
+-#obj-y += $(MODULE_NAME).o
+-endif
++obj-m += $(MODULE_NAME).o
+ 
+ ifneq ($(CFG_CHIP_RESET_SUPPORT),)
+-ifneq ($(TARGET_BUILD_VARIANT), user)
+-CFG_CHIP_RESET_SUPPORT := 0
+-endif
+ ccflags-y += -DCFG_CHIP_RESET_SUPPORT=$(CFG_CHIP_RESET_SUPPORT)
+ endif
+ 
+@@ -461,13 +402,7 @@
+ # ---------------------------------------------------
+ COMMON_DIR  := common/
+ OS_DIR      := os/linux/
+-ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), sdio)
+-HIF_DIR	    := os/linux/hif/sdio/
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), pcie)
+-HIF_DIR     := os/linux/hif/pcie/
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), usb)
+-HIF_DIR	    := os/linux/hif/usb/
+-endif
++HIF_DIR     := os/linux/hif/sdio/
+ NIC_DIR     := nic/
+ MGMT_DIR    := mgmt/
+ CHIPS       := chips/
+@@ -494,6 +429,7 @@
+ 			$(NIC_DIR)nic_umac.o
+ 
+ OS_OBJS :=	$(OS_DIR)gl_init.o \
++			$(OS_DIR)gl_cfg80211_compat.o \
+ 			$(OS_DIR)gl_kal.o  \
+ 			$(OS_DIR)gl_bow.o \
+ 			$(OS_DIR)gl_wext.o \
+@@ -503,14 +439,9 @@
+ 			$(OS_DIR)gl_hook_api.o \
+ 			$(OS_DIR)gl_rst.o \
+ 			$(OS_DIR)gl_cfg80211.o \
+-			$(OS_DIR)gl_proc.o \
+ 			$(OS_DIR)gl_vendor.o \
+ 			$(OS_DIR)platform.o
+ 
+-ifeq ($(CFG_GET_TEMPURATURE),y)
+-OS_OBJS +=	$(OS_DIR)amazon_wifi_temp_sensor.o
+-endif
+-
+ MGMT_OBJS := $(MGMT_DIR)ais_fsm.o \
+ 			 $(MGMT_DIR)aaa_fsm.o \
+ 			 $(MGMT_DIR)assoc.o \
+@@ -569,17 +500,7 @@
+ 
+ MGMT_OBJS += $(MGMT_DIR)wapi.o
+ 
+-ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), sdio)
+-HIF_OBJS :=  $(HIF_DIR)arm.o \
+-             $(HIF_DIR)sdio.o \
+-             $(HIF_DIR)sdio_test_driver_core.o \
+-             $(HIF_DIR)sdio_test_driver_ops.o
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), pcie)
+-HIF_OBJS :=  $(HIF_DIR)arm.o \
+-             $(HIF_DIR)pcie.o
+-else ifeq ($(CONFIG_MTK_COMBO_WIFI_HIF), usb)
+-HIF_OBJS :=  $(HIF_DIR)usb.o
+-endif
++HIF_OBJS :=  $(HIF_DIR)sdio.o
+ 
+ HIF_OBJS +=  $(HIF_DIR)hal_api.o
+ 
+@@ -590,15 +511,3 @@
+ $(MODULE_NAME)-objs  += $(MGMT_OBJS)
+ $(MODULE_NAME)-objs  += $(CHIPS_OBJS)
+ 
+-#
+-# mtprealloc
+-#
+-ifeq ($(CFG_MTK_PREALLOC_DRIVER), y)
+-ccflags-y += -DCFG_PREALLOC_MEMORY
+-ccflags-y += -I$(src)/prealloc/include
+-MODULE_NAME_PREALLOC = $(MODULE_NAME)_prealloc
+-PREALLOC_OBJS := prealloc/prealloc.o
+-PREALLOC_OBJS += prealloc/chip_reset_info.o
+-$(MODULE_NAME_PREALLOC)-objs += $(PREALLOC_OBJS)
+-obj-m += $(MODULE_NAME_PREALLOC).o
+-endif
+--- a/common/wlan_lib.c
++++ b/common/wlan_lib.c
+@@ -8076,7 +8076,7 @@
+ 	}
+ 
+ 	cmd_v1.itemStringLength = args_size[ED_STRING_SITE];
+-	strncpy(cmd_v1.itemString, args[ED_STRING_SITE],  cmd_v1.itemStringLength);
++	kalStrnCpy(cmd_v1.itemString, args[ED_STRING_SITE],  cmd_v1.itemStringLength);
+ 	DBGLOG(INIT, INFO, "itemString:");
+ 	for (i = 0; i <  cmd_v1.itemStringLength; i++)
+ 		DBGLOG(INIT, INFO, "%c", cmd_v1.itemString[i]);
+@@ -8126,7 +8126,7 @@
+ 		cmd_v1.itemValueLength = bufferindex;
+ 	} else if (cmd_v1.itemType == ITEM_TYPE_STR) {
+ 		cmd_v1.itemValueLength = args_size[ED_VALUE_SITE];
+-		strncpy(cmd_v1.itemValue, args[ED_VALUE_SITE], cmd_v1.itemValueLength);
++		kalStrnCpy(cmd_v1.itemValue, args[ED_VALUE_SITE], cmd_v1.itemValueLength);
+ 	}
+ 
+ 	DBGLOG(INIT, INFO, "Length = %d itemValue:", cmd_v1.itemValueLength);
+--- a/common/wlan_oid.c
++++ b/common/wlan_oid.c
+@@ -72,7 +72,6 @@
+ #include "mgmt/rsn.h"
+ #include "gl_wext.h"
+ #include "debug.h"
+-#include <stddef.h>
+ 
+ /******************************************************************************
+ *                              C O N S T A N T S
+--- a/include/nic/nic_tx.h
++++ b/include/nic/nic_tx.h
+@@ -1528,8 +1528,8 @@
+ VOID nicTxDirectClearStaPsQ(IN P_ADAPTER_T prAdapter, UINT_8 ucStaRecIndex);
+ VOID nicTxDirectClearBssAbsentQ(IN P_ADAPTER_T prAdapter, UINT_8 ucBssIndex);
+ VOID nicTxDirectClearAllStaPsQ(IN P_ADAPTER_T prAdapter);
+-void nicTxDirectTimerCheckSkbQ(unsigned long data);
+-void nicTxDirectTimerCheckHifQ(unsigned long data);
++void nicTxDirectTimerCheckSkbQ(struct timer_list *timer);
++void nicTxDirectTimerCheckHifQ(struct timer_list *timer);
+ WLAN_STATUS nicTxDirectStartXmit(struct sk_buff *prSkb, P_GLUE_INFO_T prGlueInfo);
+ /* TX Direct functions : END */
+ 
+--- a/mgmt/assoc.c
++++ b/mgmt/assoc.c
+@@ -1172,7 +1172,7 @@
+ #else
+ 		cfg80211_tx_mlme_mgmt(prAdapter->prGlueInfo->prDevHandler,
+ 				(UINT_8 *)prDisassocFrame,
+-				(size_t)prMsduInfo->u2FrameLength);
++				(size_t)prMsduInfo->u2FrameLength, false);
+ #endif
+ #else
+ 		cfg80211_send_disassoc(prAdapter->prGlueInfo->prDevHandler,
+@@ -1216,7 +1216,7 @@
+ 				prAdapter->prGlueInfo->prP2PInfo[ucRoleIdx]
+ 							->aprRoleHandler,
+ 				(PUINT_8)prDisassocFrame,
+-				(size_t)prMsduInfo->u2FrameLength);
++				(size_t)prMsduInfo->u2FrameLength, false);
+ #endif
+ 	}
+ #endif
+--- a/mgmt/auth.c
++++ b/mgmt/auth.c
+@@ -1174,7 +1174,7 @@
+ #else
+ 		cfg80211_tx_mlme_mgmt(prAdapter->prGlueInfo->prDevHandler,
+ 				(PUINT_8)prDeauthFrame,
+-				(size_t)prMsduInfo->u2FrameLength);
++				(size_t)prMsduInfo->u2FrameLength, false);
+ #endif
+ #else
+ 		cfg80211_send_deauth(prAdapter->prGlueInfo->prDevHandler,
+@@ -1216,7 +1216,7 @@
+ 			prAdapter->prGlueInfo->prP2PInfo[ucRoleIdx]
+ 						->aprRoleHandler,
+ 			(PUINT_8)prDeauthFrame,
+-			(size_t)prMsduInfo->u2FrameLength);
++			(size_t)prMsduInfo->u2FrameLength, false);
+ #endif
+ 	}
+ #endif
+--- a/mgmt/p2p_func.c
++++ b/mgmt/p2p_func.c
+@@ -1229,7 +1229,7 @@
+ 
+ 	DBGLOG(P2P, INFO, "p2pFuncDfsSwitchCh: Update to OS\n");
+ 	cfg80211_ch_switch_notify(prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->prDevHandler,
+-					prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef);
++					prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef, 0);
+ 	DBGLOG(P2P, INFO, "p2pFuncDfsSwitchCh: Update to OS Done\n");
+ 
+ }				/* p2pFuncDfsSwitchCh */
+--- a/mgmt/reg_rule.c
++++ b/mgmt/reg_rule.c
+@@ -1,3 +1,4 @@
++// SPDX-License-Identifier: GPL-2.0
+ /*******************************************************************************
+ *                         C O M P I L E R   F L A G S
+ ********************************************************************************
+--- a/mgmt/saa_fsm.c
++++ b/mgmt/saa_fsm.c
+@@ -1833,7 +1833,7 @@
+ #endif
+ #if CFG_SUPPORT_CFG80211_AUTH
+ 					DBGLOG(SAA, INFO, "notification of RX disassociation %d\n", prSwRfb->u2PacketLen);
+-					if (wdev->current_bss) {
++					if (wdev->links[0].client.current_bss) {
+ #if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+ 						if (in_interrupt()) {
+@@ -1883,7 +1883,7 @@
+ 			prBssInfo = GET_BSS_INFO_BY_INDEX(prAdapter, prStaRec->ucBssIndex);
+ 			ucRoleIdx = (UINT_8)prBssInfo->u4PrivateData;
+ 			wdev = prAdapter->prGlueInfo->prP2PInfo[ucRoleIdx]->prDevHandler->ieee80211_ptr;
+-			if (wdev->current_bss) {
++			if (wdev->links[0].client.current_bss) {
+ #if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+ 				pFrameBuf = kalMemAlloc(prSwRfb->u2PacketLen,
+@@ -1927,7 +1927,7 @@
+ 			/* TODO(Kevin) */
+ #if CFG_SUPPORT_CFG80211_AUTH
+ 			DBGLOG(SAA, INFO, "notification of RX disassociation %d\n", prSwRfb->u2PacketLen);
+-			if (wdev->current_bss) {
++			if (wdev->links[0].client.current_bss) {
+ #if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+ 				if (in_interrupt()) {
+--- a/nic/nic_tx.c
++++ b/nic/nic_tx.c
+@@ -3949,10 +3949,10 @@
+ * \retval none
+ */
+ /*----------------------------------------------------------------------------*/
+-void nicTxDirectTimerCheckSkbQ(unsigned long data)
++void nicTxDirectTimerCheckSkbQ(struct timer_list *timer)
+ {
+-	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T)data;
+-	P_ADAPTER_T prAdapter = prGlueInfo->prAdapter;
++	P_ADAPTER_T prAdapter = timer_container_of(prAdapter, timer, rTxDirectSkbTimer);
++	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;
+ 
+ 	if (skb_queue_len(&prAdapter->rTxDirectSkbQueue))
+ 		nicTxDirectStartXmit(NULL, prGlueInfo);
+@@ -3970,10 +3970,10 @@
+ * \retval none
+ */
+ /*----------------------------------------------------------------------------*/
+-void nicTxDirectTimerCheckHifQ(unsigned long data)
++void nicTxDirectTimerCheckHifQ(struct timer_list *timer)
+ {
+-	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T)data;
+-	P_ADAPTER_T prAdapter = prGlueInfo->prAdapter;
++	P_ADAPTER_T prAdapter = timer_container_of(prAdapter, timer, rTxDirectHifTimer);
++	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;
+ 	UINT_8 ucHifTc = 0;
+ 	UINT_32 u4StaPsBitmap, u4BssAbsentBitmap;
+ 	UINT_8 ucStaRecIndex, ucBssIndex;
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -131,7 +131,7 @@
+ /*----------------------------------------------------------------------------*/
+ int
+ mtk_cfg80211_change_iface(struct wiphy *wiphy,
+-			  struct net_device *ndev, enum nl80211_iftype type, u32 *flags, struct vif_params *params)
++			  struct net_device *ndev, enum nl80211_iftype type, struct vif_params *params)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -181,7 +181,7 @@
+ /*----------------------------------------------------------------------------*/
+ int
+ mtk_cfg80211_add_key(struct wiphy *wiphy,
+-		     struct net_device *ndev,
++		     struct wireless_dev *wdev, int link_id,
+ 		     u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
+ {
+ 	PARAM_KEY_T rKey;
+@@ -351,7 +351,7 @@
+ /*----------------------------------------------------------------------------*/
+ int
+ mtk_cfg80211_get_key(struct wiphy *wiphy,
+-		     struct net_device *ndev,
++		     struct wireless_dev *wdev, int link_id,
+ 		     u8 key_index,
+ 		     bool pairwise,
+ 		     const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *)
+@@ -381,7 +381,8 @@
+  *         others:  failure
+  */
+ /*----------------------------------------------------------------------------*/
+-int mtk_cfg80211_del_key(struct wiphy *wiphy, struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr)
++int mtk_cfg80211_del_key(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
++			 u8 key_index, bool pairwise, const u8 *mac_addr)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -449,7 +450,8 @@
+  */
+ /*----------------------------------------------------------------------------*/
+ int
+-mtk_cfg80211_set_default_key(struct wiphy *wiphy, struct net_device *ndev, u8 key_index, bool unicast, bool multicast)
++mtk_cfg80211_set_default_key(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			     u8 key_index, bool unicast, bool multicast)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	PARAM_DEFAULT_KEY_T rDefaultKey;
+@@ -501,7 +503,8 @@
+  */
+ /*----------------------------------------------------------------------------*/
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+-int mtk_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev, const u8 *mac, struct station_info *sinfo)
++int mtk_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev, const u8 *mac,
++			     struct station_info *sinfo)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus;
+@@ -592,7 +595,7 @@
+ 	}
+ 
+ 	/* Get statistics from net_dev */
+-	prDevStats = (struct net_device_stats *)kalGetStats(ndev);
++	prDevStats = (struct net_device_stats *)kalGetStats(wdev->netdev);
+ 
+ 	if (prDevStats) {
+ 		/* 4. fill RX_PACKETS */
+@@ -971,11 +974,7 @@
+ 			rScanRequest.arChnlInfoList[i].u4CenterFreq1 = request->channels[i]->center_freq;
+ 			rScanRequest.arChnlInfoList[i].u4CenterFreq2 = 0;
+ 			rScanRequest.arChnlInfoList[i].u2PriChnlFreq = request->channels[i]->center_freq;
+-#if KERNEL_VERSION(3, 12, 0) <= CFG80211_VERSION_CODE
+-			rScanRequest.arChnlInfoList[i].ucChnlBw = request->scan_width;
+-#else
+ 			rScanRequest.arChnlInfoList[i].ucChnlBw = 0;
+-#endif
+ 			rScanRequest.arChnlInfoList[i].ucChannelNum =
+ 				ieee80211_frequency_to_channel(request->channels[i]->center_freq);
+ 		}
+@@ -2301,12 +2300,9 @@
+ 	return i4Rslt;
+ }
+ 
+-void mtk_cfg80211_mgmt_frame_register(IN struct wiphy *wiphy,
+-				      IN struct wireless_dev *wdev, IN u16 frame_type, IN bool reg)
++void mtk_cfg80211_update_mgmt_frame_registrations(IN struct wiphy *wiphy,
++				      IN struct wireless_dev *wdev, IN struct mgmt_frame_regs *upd)
+ {
+-#if 0
+-	P_MSG_P2P_MGMT_FRAME_REGISTER_T prMgmtFrameRegister = (P_MSG_P2P_MGMT_FRAME_REGISTER_T) NULL;
+-#endif
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 
+ #if CFG_CHIP_RESET_SUPPORT
+@@ -2319,33 +2315,19 @@
+ #endif
+ 	do {
+ 
+-		DBGLOG(INIT, TRACE, "mtk_cfg80211_mgmt_frame_register\n");
++		DBGLOG(INIT, TRACE, "mtk_cfg80211_update_mgmt_frame_registrations\n");
+ 
+ 		prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 
+-		switch (frame_type) {
+-		case MAC_FRAME_PROBE_REQ:
+-			if (reg) {
+-				prGlueInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_PROBE_REQ;
+-				DBGLOG(INIT, TRACE, "Open packet filer probe request\n");
+-			} else {
+-				prGlueInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_PROBE_REQ;
+-				DBGLOG(INIT, TRACE, "Close packet filer probe request\n");
+-			}
+-			break;
+-		case MAC_FRAME_ACTION:
+-			if (reg) {
+-				prGlueInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_ACTION_FRAME;
+-				DBGLOG(INIT, TRACE, "Open packet filer action frame.\n");
+-			} else {
+-				prGlueInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
+-				DBGLOG(INIT, TRACE, "Close packet filer action frame.\n");
+-			}
+-			break;
+-		default:
+-			DBGLOG(INIT, TRACE, "unsupported frame type:%x\n", frame_type);
+-			break;
+-		}
++		if (upd->interface_stypes & BIT(IEEE80211_STYPE_PROBE_REQ >> 4))
++			prGlueInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_PROBE_REQ;
++		else
++			prGlueInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_PROBE_REQ;
++
++		if (upd->interface_stypes & BIT(IEEE80211_STYPE_ACTION >> 4))
++			prGlueInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_ACTION_FRAME;
++		else
++			prGlueInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
+ 
+ 		if (prGlueInfo->prAdapter != NULL) {
+ 
+@@ -2357,25 +2339,6 @@
+ 			if (in_interrupt())
+ 				DBGLOG(INIT, TRACE, "It is in interrupt level\n");
+ 		}
+-#if 0
+-
+-		prMgmtFrameRegister =
+-		    (P_MSG_P2P_MGMT_FRAME_REGISTER_T) cnmMemAlloc(prGlueInfo->prAdapter,
+-								  RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_FRAME_REGISTER_T));
+-
+-		if (prMgmtFrameRegister == NULL) {
+-			ASSERT(FALSE);
+-			break;
+-		}
+-
+-		prMgmtFrameRegister->rMsgHdr.eMsgId = MID_MNY_P2P_MGMT_FRAME_REGISTER;
+-
+-		prMgmtFrameRegister->u2FrameType = frame_type;
+-		prMgmtFrameRegister->fgIsRegister = reg;
+-
+-		mboxSendMsg(prGlueInfo->prAdapter, MBOX_ID_0, (P_MSG_HDR_T) prMgmtFrameRegister, MSG_SEND_METHOD_BUF);
+-
+-#endif
+ 
+ 	} while (FALSE);
+ 
+@@ -2384,7 +2347,7 @@
+ 	DBGLOG(INIT, TRACE, "entry_conut = %d\n", rst_data.entry_conut);
+ #endif
+ 
+-}				/* mtk_cfg80211_mgmt_frame_register */
++}				/* mtk_cfg80211_update_mgmt_frame_registrations */
+ 
+ /*----------------------------------------------------------------------------*/
+ /*!
+@@ -2399,7 +2362,8 @@
+ /*----------------------------------------------------------------------------*/
+ int mtk_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 				   struct wireless_dev *wdev,
+-				   struct ieee80211_channel *chan, unsigned int duration, u64 *cookie)
++				   struct ieee80211_channel *chan, unsigned int duration,
++				   u64 cookie, const u8 *rx_addr)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -2408,8 +2372,7 @@
+ 	do {
+ 		if ((wiphy == NULL)
+ 		    || (wdev == NULL)
+-		    || (chan == NULL)
+-		    || (cookie == NULL)) {
++		    || (chan == NULL)) {
+ 			break;
+ 		}
+ 
+@@ -2420,8 +2383,6 @@
+ 		DBGLOG(INIT, INFO, "--> %s()\n", __func__);
+ #endif
+ 
+-		*cookie = prGlueInfo->u8Cookie++;
+-
+ 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_REMAIN_ON_CHANNEL_T));
+ 
+ 		if (prMsgChnlReq == NULL) {
+@@ -2431,7 +2392,7 @@
+ 		}
+ 
+ 		prMsgChnlReq->rMsgHdr.eMsgId = MID_MNY_AIS_REMAIN_ON_CHANNEL;
+-		prMsgChnlReq->u8Cookie = *cookie;
++		prMsgChnlReq->u8Cookie = cookie;
+ 		prMsgChnlReq->u4DurationMs = duration;
+ 
+ 		prMsgChnlReq->ucChannelNum = nicFreq2ChannelNum(chan->center_freq * 1000);
+@@ -2519,7 +2480,7 @@
+ int mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			struct wireless_dev *wdev,
+ 			struct cfg80211_mgmt_tx_params *params,
+-			u64 *cookie)
++			u64 cookie)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -2528,14 +2489,12 @@
+ 	PUINT_8 pucFrameBuf = (PUINT_8) NULL;
+ 
+ 	do {
+-		if ((wiphy == NULL) || (wdev == NULL) || (params == 0) || (cookie == NULL))
++		if ((wiphy == NULL) || (wdev == NULL) || (params == 0))
+ 			break;
+ 
+ 		prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 		ASSERT(prGlueInfo);
+ 
+-		*cookie = prGlueInfo->u8Cookie++;
+-
+ 		/* Channel & Channel Type & Wait time are ignored. */
+ 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
+ 
+@@ -2556,7 +2515,7 @@
+ 			break;
+ 		}
+ 
+-		prMsgTxReq->u8Cookie = *cookie;
++		prMsgTxReq->u8Cookie = cookie;
+ 		prMsgTxReq->rMsgHdr.eMsgId = MID_MNY_AIS_MGMT_TX;
+ 
+ 		pucFrameBuf = (PUINT_8) ((ULONG) prMgmtFrame->prPacket + MAC_TX_RESERVED_FIELD);
+@@ -3785,7 +3744,7 @@
+ /*----------------------------------------------------------------------------*/
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+ int
+-mtk_cfg80211_change_station(struct wiphy *wiphy, struct net_device *ndev, const u8 *mac,
++mtk_cfg80211_change_station(struct wiphy *wiphy, struct wireless_dev *wdev, const u8 *mac,
+ 			    struct station_parameters *params)
+ {
+ 
+@@ -3798,6 +3757,7 @@
+ 	UINT_32 u4BufLen, u4Temp;
+ 	ADAPTER_T *prAdapter;
+ 	P_BSS_INFO_T prAisBssInfo;
++	const struct link_station_parameters *prLinkParams;
+ 
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
+@@ -3809,21 +3769,20 @@
+ 
+ 	if (params == NULL)
+ 		return 0;
+-	else if (params->supported_rates == NULL)
++
++	prLinkParams = &params->link_sta_params;
++	if (prLinkParams->supported_rates == NULL)
+ 		return 0;
+ 
+ 	/* init */
+ 	kalMemZero(&rCmdUpdate, sizeof(rCmdUpdate));
+ 	kalMemCopy(rCmdUpdate.aucPeerMac, mac, 6);
+ 
+-	if (params->supported_rates != NULL) {
+-
+-		u4Temp = params->supported_rates_len;
+-		if (u4Temp > CMD_PEER_UPDATE_SUP_RATE_MAX)
+-			u4Temp = CMD_PEER_UPDATE_SUP_RATE_MAX;
+-		kalMemCopy(rCmdUpdate.aucSupRate, params->supported_rates, u4Temp);
+-		rCmdUpdate.u2SupRateLen = u4Temp;
+-	}
++	u4Temp = prLinkParams->supported_rates_len;
++	if (u4Temp > CMD_PEER_UPDATE_SUP_RATE_MAX)
++		u4Temp = CMD_PEER_UPDATE_SUP_RATE_MAX;
++	kalMemCopy(rCmdUpdate.aucSupRate, prLinkParams->supported_rates, u4Temp);
++	rCmdUpdate.u2SupRateLen = u4Temp;
+ 
+ 	/*
+ 	 * In supplicant, only recognize WLAN_EID_QOS 46, not 0xDD WMM
+@@ -3843,26 +3802,21 @@
+ 		rCmdUpdate.u2ExtCapLen = u4Temp;
+ 	}
+ 
+-	if (params->ht_capa != NULL) {
++	if (prLinkParams->ht_capa != NULL) {
++		const struct ieee80211_ht_cap *prHtCap = prLinkParams->ht_capa;
+ 
+-		rCmdUpdate.rHtCap.u2CapInfo = params->ht_capa->cap_info;
+-		rCmdUpdate.rHtCap.ucAmpduParamsInfo = params->ht_capa->ampdu_params_info;
+-		rCmdUpdate.rHtCap.u2ExtHtCapInfo = params->ht_capa->extended_ht_cap_info;
+-		rCmdUpdate.rHtCap.u4TxBfCapInfo = params->ht_capa->tx_BF_cap_info;
+-		rCmdUpdate.rHtCap.ucAntennaSelInfo = params->ht_capa->antenna_selection_info;
++		rCmdUpdate.rHtCap.u2CapInfo = prHtCap->cap_info;
++		rCmdUpdate.rHtCap.ucAmpduParamsInfo = prHtCap->ampdu_params_info;
++		rCmdUpdate.rHtCap.u2ExtHtCapInfo = prHtCap->extended_ht_cap_info;
++		rCmdUpdate.rHtCap.u4TxBfCapInfo = prHtCap->tx_BF_cap_info;
++		rCmdUpdate.rHtCap.ucAntennaSelInfo = prHtCap->antenna_selection_info;
+ 		kalMemCopy(rCmdUpdate.rHtCap.rMCS.arRxMask,
+-			   params->ht_capa->mcs.rx_mask, sizeof(rCmdUpdate.rHtCap.rMCS.arRxMask));
++			   prHtCap->mcs.rx_mask, sizeof(rCmdUpdate.rHtCap.rMCS.arRxMask));
+ 
+-		rCmdUpdate.rHtCap.rMCS.u2RxHighest = params->ht_capa->mcs.rx_highest;
+-		rCmdUpdate.rHtCap.rMCS.ucTxParams = params->ht_capa->mcs.tx_params;
++		rCmdUpdate.rHtCap.rMCS.u2RxHighest = prHtCap->mcs.rx_highest;
++		rCmdUpdate.rHtCap.rMCS.ucTxParams = prHtCap->mcs.tx_params;
+ 		rCmdUpdate.fgIsSupHt = TRUE;
+ 	}
+-	/* vht */
+-
+-	if (params->vht_capa != NULL) {
+-		/* rCmdUpdate.rVHtCap */
+-		/* rCmdUpdate.rVHtCap */
+-	}
+ 
+ 	/* update a TDLS peer record */
+ 	/* sanity check */
+@@ -4002,7 +3956,7 @@
+  */
+ /*----------------------------------------------------------------------------*/
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+-int mtk_cfg80211_add_station(struct wiphy *wiphy, struct net_device *ndev,
++int mtk_cfg80211_add_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 			     const u8 *mac, struct station_parameters *params)
+ {
+ 	/* return 0; */
+@@ -4091,7 +4045,7 @@
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+ #if KERNEL_VERSION(3, 19, 0) <= CFG80211_VERSION_CODE
+ static const u8 bcast_addr[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+-int mtk_cfg80211_del_station(struct wiphy *wiphy, struct net_device *ndev, struct station_del_parameters *params)
++int mtk_cfg80211_del_station(struct wiphy *wiphy, struct wireless_dev *wdev, struct station_del_parameters *params)
+ {
+ 	/* fgIsTDLSlinkEnable = 0; */
+ 
+@@ -4192,7 +4146,7 @@
+ #if KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE
+ int
+ mtk_cfg80211_tdls_mgmt(struct wiphy *wiphy, struct net_device *dev,
+-		       const u8 *peer, u8 action_code, u8 dialog_token,
++		       const u8 *peer, int link_id, u8 action_code, u8 dialog_token,
+ 		       u16 status_code, u32 peer_capability,
+ 		       bool initiator, const u8 *buf, size_t len)
+ {
+--- /dev/null
++++ b/os/linux/gl_cfg80211_compat.c
+@@ -0,0 +1,184 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * cfg80211 ops for kernels older than the one this driver was ported to;
++ * see gl_cfg80211_compat.h. Each wrapper adapts the arguments and calls the
++ * driver's own function.
++ */
++
++#include "gl_os.h"
++#include "debug.h"
++#include "wlan_lib.h"
++#include "gl_wext.h"
++#include "gl_cfg80211.h"
++#include "gl_p2p_ioctl.h"
++#include "precomp.h"
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
++int mtk_cfg80211_add_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			      u8 key_index, bool pairwise, const u8 *mac_addr,
++			      struct key_params *params)
++{
++	return mtk_cfg80211_add_key(wiphy, ndev->ieee80211_ptr, link_id, key_index,
++				    pairwise, mac_addr, params);
++}
++
++int mtk_cfg80211_get_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			      u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
++			      void (*callback)(void *cookie, struct key_params *))
++{
++	return mtk_cfg80211_get_key(wiphy, ndev->ieee80211_ptr, link_id, key_index,
++				    pairwise, mac_addr, cookie, callback);
++}
++
++int mtk_cfg80211_del_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			      u8 key_index, bool pairwise, const u8 *mac_addr)
++{
++	return mtk_cfg80211_del_key(wiphy, ndev->ieee80211_ptr, link_id, key_index,
++				    pairwise, mac_addr);
++}
++
++int mtk_cfg80211_get_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				  const u8 *mac, struct station_info *sinfo)
++{
++	return mtk_cfg80211_get_station(wiphy, ndev->ieee80211_ptr, mac, sinfo);
++}
++
++#if CFG_SUPPORT_TDLS
++int mtk_cfg80211_change_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				     const u8 *mac, struct station_parameters *params)
++{
++	return mtk_cfg80211_change_station(wiphy, ndev->ieee80211_ptr, mac, params);
++}
++
++int mtk_cfg80211_add_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				  const u8 *mac, struct station_parameters *params)
++{
++	return mtk_cfg80211_add_station(wiphy, ndev->ieee80211_ptr, mac, params);
++}
++
++int mtk_cfg80211_del_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				  struct station_del_parameters *params)
++{
++	return mtk_cfg80211_del_station(wiphy, ndev->ieee80211_ptr, params);
++}
++#endif
++
++int mtk_p2p_cfg80211_add_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++				  u8 key_index, bool pairwise, const u8 *mac_addr,
++				  struct key_params *params)
++{
++	return mtk_p2p_cfg80211_add_key(wiphy, ndev->ieee80211_ptr, link_id, key_index,
++					pairwise, mac_addr, params);
++}
++
++int mtk_p2p_cfg80211_get_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++				  u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
++				  void (*callback)(void *cookie, struct key_params *))
++{
++	return mtk_p2p_cfg80211_get_key(wiphy, ndev->ieee80211_ptr, link_id, key_index,
++					pairwise, mac_addr, cookie, callback);
++}
++
++int mtk_p2p_cfg80211_del_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++				  u8 key_index, bool pairwise, const u8 *mac_addr)
++{
++	return mtk_p2p_cfg80211_del_key(wiphy, ndev->ieee80211_ptr, link_id, key_index,
++					pairwise, mac_addr);
++}
++
++int mtk_p2p_cfg80211_set_mgmt_key_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				       int link_id, u8 key_index)
++{
++	return mtk_p2p_cfg80211_set_mgmt_key(wiphy, ndev->ieee80211_ptr, link_id, key_index);
++}
++
++int mtk_p2p_cfg80211_get_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				      const u8 *mac, struct station_info *sinfo)
++{
++	return mtk_p2p_cfg80211_get_station(wiphy, ndev->ieee80211_ptr, mac, sinfo);
++}
++
++int mtk_p2p_cfg80211_del_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				      struct station_del_parameters *params)
++{
++	return mtk_p2p_cfg80211_del_station(wiphy, ndev->ieee80211_ptr, params);
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++/*
++ * Before 7.3 the driver chooses the cookie of a remain-on-channel request
++ * or a management frame and returns it. Any nonzero value unique among the
++ * pending ones will do; the driver reports it back unchanged.
++ */
++static u64 mtk_cfg80211_next_cookie(void)
++{
++	static atomic64_t last = ATOMIC64_INIT(0);
++	u64 cookie;
++
++	do {
++		cookie = atomic64_inc_return(&last);
++	} while (!cookie);
++
++	return cookie;
++}
++
++int mtk_cfg80211_remain_on_channel_cookie_out(struct wiphy *wiphy, struct wireless_dev *wdev,
++					      struct ieee80211_channel *chan,
++					      unsigned int duration, u64 *cookie)
++{
++	*cookie = mtk_cfg80211_next_cookie();
++	return mtk_cfg80211_remain_on_channel(wiphy, wdev, chan, duration, *cookie, NULL);
++}
++
++int mtk_cfg80211_mgmt_tx_cookie_out(struct wiphy *wiphy, struct wireless_dev *wdev,
++				    struct cfg80211_mgmt_tx_params *params, u64 *cookie)
++{
++	*cookie = mtk_cfg80211_next_cookie();
++	return mtk_cfg80211_mgmt_tx(wiphy, wdev, params, *cookie);
++}
++
++int mtk_p2p_cfg80211_remain_on_channel_cookie_out(struct wiphy *wiphy,
++						  struct wireless_dev *wdev,
++						  struct ieee80211_channel *chan,
++						  unsigned int duration, u64 *cookie)
++{
++	*cookie = mtk_cfg80211_next_cookie();
++	return mtk_p2p_cfg80211_remain_on_channel(wiphy, wdev, chan, duration, *cookie, NULL);
++}
++
++int mtk_p2p_cfg80211_mgmt_tx_cookie_out(struct wiphy *wiphy, struct wireless_dev *wdev,
++					struct cfg80211_mgmt_tx_params *params, u64 *cookie)
++{
++	*cookie = mtk_cfg80211_next_cookie();
++	return mtk_p2p_cfg80211_mgmt_tx(wiphy, wdev, params, *cookie);
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
++/* Before 6.17 a wiphy has one radio: the driver's radio_idx -1 means all. */
++int mtk_p2p_cfg80211_set_wiphy_params_no_radio(struct wiphy *wiphy, u32 changed)
++{
++	return mtk_p2p_cfg80211_set_wiphy_params(wiphy, -1, changed);
++}
++
++int mtk_p2p_cfg80211_set_txpower_no_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++					  enum nl80211_tx_power_setting type, int mbm)
++{
++	return mtk_p2p_cfg80211_set_txpower(wiphy, wdev, -1, type, mbm);
++}
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 14, 0)
++int mtk_p2p_cfg80211_get_txpower_no_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++					  int *dbm)
++{
++	return mtk_p2p_cfg80211_get_txpower(wiphy, wdev, -1, 0, dbm);
++}
++#else
++int mtk_p2p_cfg80211_get_txpower_no_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++					  unsigned int link_id, int *dbm)
++{
++	return mtk_p2p_cfg80211_get_txpower(wiphy, wdev, -1, link_id, dbm);
++}
++#endif
++#endif
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -70,7 +70,6 @@
+ *                    E X T E R N A L   R E F E R E N C E S
+ ********************************************************************************
+ */
+-#include <linux/platform_device.h>
+ #ifdef CONFIG_PM_SLEEP
+ #include <linux/suspend.h>
+ #endif
+@@ -84,7 +83,6 @@
+ #include "gl_kal.h"
+ #endif
+ #include "gl_vendor.h"
+-#include "amazon_wifi_temp_sensor.h"
+ 
+ /*******************************************************************************
+ *                              C O N S T A N T S
+@@ -124,18 +122,9 @@
+ *                            P U B L I C   D A T A
+ ********************************************************************************
+ */
+-#if defined(_HIF_SDIO)
+-#define DRIVER_NAME "mt76x8_wifi_sdio"
+-#endif
+-#if defined(_HIF_USB)
+-#define DRIVER_NAME "mt76x8_wifi_usb"
+-#endif
+-
+-MODULE_AUTHOR(NIC_AUTHOR);
+-MODULE_DESCRIPTION(NIC_DESC);
+-MODULE_SUPPORTED_DEVICE(NIC_NAME);
++MODULE_AUTHOR(NIC_VENDOR);
++MODULE_DESCRIPTION("MediaTek MT7668 (gen4) SDIO WLAN driver");
+ 
+-/* MODULE_LICENSE("MTK Propietary"); */
+ MODULE_LICENSE("Dual BSD/GPL");
+ 
+ #ifdef CFG_DRIVER_INF_NAME_CHANGE
+@@ -217,8 +206,6 @@
+ *                           P R I V A T E   D A T A
+ ********************************************************************************
+ */
+-#define MT76X8_WIFI_RESET_DEFAULT_DELAY_MS  5
+-
+ #define CHAN2G(_channel, _freq, _flags)         \
+ {                                           \
+ 	.band               = KAL_BAND_2GHZ,  \
+@@ -375,15 +362,15 @@
+ 
+ static struct cfg80211_ops mtk_wlan_ops = {
+ 	.change_virtual_intf = mtk_cfg80211_change_iface,
+-	.add_key = mtk_cfg80211_add_key,
+-	.get_key = mtk_cfg80211_get_key,
+-	.del_key = mtk_cfg80211_del_key,
++	.add_key = MTK_OP_WDEV(mtk_cfg80211_add_key),
++	.get_key = MTK_OP_WDEV(mtk_cfg80211_get_key),
++	.del_key = MTK_OP_WDEV(mtk_cfg80211_del_key),
+ 	.set_default_key = mtk_cfg80211_set_default_key,
+-	.get_station = mtk_cfg80211_get_station,
++	.get_station = MTK_OP_WDEV(mtk_cfg80211_get_station),
+ #if CFG_SUPPORT_TDLS
+-	.change_station = mtk_cfg80211_change_station,
+-	.add_station = mtk_cfg80211_add_station,
+-	.del_station = mtk_cfg80211_del_station,
++	.change_station = MTK_OP_WDEV(mtk_cfg80211_change_station),
++	.add_station = MTK_OP_WDEV(mtk_cfg80211_add_station),
++	.del_station = MTK_OP_WDEV(mtk_cfg80211_del_station),
+ #endif
+ 	.scan = mtk_cfg80211_scan,
+ 	.connect = mtk_cfg80211_connect,
+@@ -409,11 +396,11 @@
+ 	.assoc = mtk_cfg80211_assoc,
+ 
+ 	/* Action Frame TX/RX */
+-	.remain_on_channel = mtk_cfg80211_remain_on_channel,
++	.remain_on_channel = MTK_OP_COOKIE(mtk_cfg80211_remain_on_channel),
+ 	.cancel_remain_on_channel = mtk_cfg80211_cancel_remain_on_channel,
+-	.mgmt_tx = mtk_cfg80211_mgmt_tx,
++	.mgmt_tx = MTK_OP_COOKIE(mtk_cfg80211_mgmt_tx),
+ 	/* .mgmt_tx_cancel_wait        = mtk_cfg80211_mgmt_tx_cancel_wait, */
+-	.mgmt_frame_register = mtk_cfg80211_mgmt_frame_register,
++	.update_mgmt_frame_registrations = mtk_cfg80211_update_mgmt_frame_registrations,
+ 
+ #ifdef CONFIG_NL80211_TESTMODE
+ 	.testmode_cmd = mtk_cfg80211_testmode_cmd,
+@@ -437,6 +424,7 @@
+ 			.subcmd = WIFI_SUBCMD_GET_CHANNEL_LIST
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_get_channel_list
+ 	},
+ 	{
+@@ -445,6 +433,7 @@
+ 			.subcmd = WIFI_SUBCMD_SET_COUNTRY_CODE
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_set_country_code
+ 	}
+ 
+@@ -599,24 +588,11 @@
+ }
+ #endif
+ 
+-#if KERNEL_VERSION(3, 14, 0) <= LINUX_VERSION_CODE
+ u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
+-		    void *accel_priv, select_queue_fallback_t fallback)
++		    struct net_device *sb_dev)
+ {
+ 	return mtk_wlan_ndev_select_queue(skb);
+ }
+-#elif KERNEL_VERSION(3, 13, 0) <= LINUX_VERSION_CODE
+-u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
+-		    void *accel_priv)
+-{
+-	return mtk_wlan_ndev_select_queue(skb);
+-}
+-#else
+-u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb)
+-{
+-	return mtk_wlan_ndev_select_queue(skb);
+-}
+-#endif
+ 
+ /*----------------------------------------------------------------------------*/
+ /*!
+@@ -1044,7 +1020,7 @@
+ 
+ 	/* 2. indication to cfg80211 */
+ 	/* 20150205 change cfg80211_sched_scan_stopped to work queue due to sched_scan_mtx dead lock issue */
+-	cfg80211_sched_scan_stopped(priv_to_wiphy(prGlueInfo));
++	cfg80211_sched_scan_stopped(priv_to_wiphy(prGlueInfo), 0);
+ 	DBGLOG(SCN, INFO,
+ 	       "cfg80211_sched_scan_stopped event send done WorkQueue thread return from wlanSchedScanStoppedWorkQueue\n");
+ 	return;
+@@ -1095,24 +1071,16 @@
+ 			kalAcquireWDevMutex(prParamWDevLock->pDev);
+ 			switch(prParamWDevLock->fn) {
+ 				case CFG80211_RX_ASSOC_RESP:
+-#if (KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE)
+-					cfg80211_rx_assoc_resp(prParamWDevLock->pDev,
+-								prParamWDevLock->pBss,
+-								prParamWDevLock->pFrameBuf,
+-								prParamWDevLock->frameLen,
+-								prParamWDevLock->uapsd_queues);
+-#elif (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+-					cfg80211_rx_assoc_resp(prParamWDevLock->pDev,
+-								prParamWDevLock->pBss,
+-								prParamWDevLock->pFrameBuf,
+-								prParamWDevLock->frameLen);
+-#else
+-					cfg80211_send_rx_assoc(prParamWDevLock->pDev,
+-								prParamWDevLock->pBss,
+-								prParamWDevLock->pFrameBuf,
+-								prParamWDevLock->frameLen);
+-#endif
++				{
++					struct cfg80211_rx_assoc_resp_data rRespData = {
++						.buf = prParamWDevLock->pFrameBuf,
++						.len = prParamWDevLock->frameLen,
++						.uapsd_queues = prParamWDevLock->uapsd_queues,
++						.links[0].bss = prParamWDevLock->pBss,
++					};
++					cfg80211_rx_assoc_resp(prParamWDevLock->pDev, &rRespData);
+ 					break;
++				}
+ 
+ 				case CFG80211_RX_MLME_MGMT:
+ 					cfg80211_rx_mlme_mgmt(prParamWDevLock->pDev,
+@@ -1123,27 +1091,20 @@
+ 				case CFG80211_TX_MLME_MGMT:
+ 					cfg80211_tx_mlme_mgmt(prParamWDevLock->pDev,
+ 								prParamWDevLock->pFrameBuf,
+-								prParamWDevLock->frameLen);
++								prParamWDevLock->frameLen,
++								false);
+ 					break;
++
+ 				case CFG80211_ABANDON_ASSOC:
+-#if (KERNEL_VERSION(4, 4, 41) <= CFG80211_VERSION_CODE)
+-					cfg80211_abandon_assoc(prParamWDevLock->pDev,
+-								prParamWDevLock->pBss);
+-					break;
+-#endif
+-				/* For kernel < 4.4.41,
+-				 * fall through to use assoc timeout
+-				 */
+ 				case CFG80211_ASSOC_TIMEOUT:
+-#if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+-					cfg80211_assoc_timeout(prParamWDevLock->pDev,
+-								prParamWDevLock->pBss);
+-#else
+-					cfg80211_send_assoc_timeout(prParamWDevLock->pDev,
+-								prParamWDevLock->pBss->bssid);
+-#endif
+-
++				{
++					struct cfg80211_assoc_failure rFailData = {
++						.bss[0] = prParamWDevLock->pBss,
++						.timeout = (prParamWDevLock->fn == CFG80211_ASSOC_TIMEOUT),
++					};
++					cfg80211_assoc_failure(prParamWDevLock->pDev, &rFailData);
+ 					break;
++				}
+ 			}
+ 			kalReleaseWDevMutex(prParamWDevLock->pDev);
+ 
+@@ -1677,10 +1638,7 @@
+ 	.ndo_stop = wlanStop,
+ 	.ndo_set_rx_mode = wlanSetMulticastList,
+ 	.ndo_get_stats = wlanGetStats,
+-	.ndo_do_ioctl = wlanDoIOCTL,
+-#if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
+ 	.ndo_siocdevprivate = wlanDoPrivIOCTL,
+-#endif
+ 	.ndo_start_xmit = wlanHardStartXmit,
+ 	.ndo_init = wlanInit,
+ 	.ndo_uninit = wlanUninit,
+@@ -2692,13 +2650,8 @@
+ 			if (!prAdapter->fgTxDirectInited) {
+ 				skb_queue_head_init(&prAdapter->rTxDirectSkbQueue);
+ 
+-				init_timer(&prAdapter->rTxDirectSkbTimer);
+-				prAdapter->rTxDirectSkbTimer.data = (unsigned long)prGlueInfo;
+-				prAdapter->rTxDirectSkbTimer.function = nicTxDirectTimerCheckSkbQ;
+-
+-				init_timer(&prAdapter->rTxDirectHifTimer);
+-				prAdapter->rTxDirectHifTimer.data = (unsigned long)prGlueInfo;
+-				prAdapter->rTxDirectHifTimer.function = nicTxDirectTimerCheckHifQ;
++				timer_setup(&prAdapter->rTxDirectSkbTimer, nicTxDirectTimerCheckSkbQ, 0);
++				timer_setup(&prAdapter->rTxDirectHifTimer, nicTxDirectTimerCheckHifQ, 0);
+ 
+ 				prAdapter->fgTxDirectInited = TRUE;
+ 			}
+@@ -2719,23 +2672,17 @@
+ #endif
+ 
+ 
+-		/* TODO the change schedule API shall be provided by OS glue layer */
+-		/* Switch the Wi-Fi task priority to higher priority and change the scheduling method */
+-		if (prGlueInfo->prAdapter->rWifiVar.ucThreadPriority > 0) {
+-			struct sched_param param = {.sched_priority = prGlueInfo->prAdapter->rWifiVar.ucThreadPriority
+-			};
+-			sched_setscheduler(prGlueInfo->main_thread,
+-					   prGlueInfo->prAdapter->rWifiVar.ucThreadScheduling, &param);
++		/*
++		 * "ThreadSched" other than SCHED_NORMAL in wifi.cfg moves the Wi-Fi
++		 * threads to the FIFO class; the priority is chosen by the kernel.
++		 */
++		if (prGlueInfo->prAdapter->rWifiVar.ucThreadPriority > 0 &&
++		    prGlueInfo->prAdapter->rWifiVar.ucThreadScheduling != SCHED_NORMAL) {
++			sched_set_fifo(prGlueInfo->main_thread);
+ #if CFG_SUPPORT_MULTITHREAD
+-			sched_setscheduler(prGlueInfo->hif_thread,
+-					   prGlueInfo->prAdapter->rWifiVar.ucThreadScheduling, &param);
+-			sched_setscheduler(prGlueInfo->rx_thread,
+-					   prGlueInfo->prAdapter->rWifiVar.ucThreadScheduling, &param);
++			sched_set_fifo(prGlueInfo->hif_thread);
++			sched_set_fifo(prGlueInfo->rx_thread);
+ #endif
+-			DBGLOG(INIT, INFO,
+-			       "Set pri = %d, sched = %d\n",
+-			       prGlueInfo->prAdapter->rWifiVar.ucThreadPriority,
+-			       prGlueInfo->prAdapter->rWifiVar.ucThreadScheduling);
+ 		}
+ 
+ 		/* Disable 5G band for AIS */
+@@ -2773,7 +2720,7 @@
+ 				i4Status = -ENXIO;
+ 				break;
+ 			} else {
+-				kalMemCopy(prGlueInfo->prDevHandler->dev_addr, &MacAddr.sa_data, ETH_ALEN);
++				eth_hw_addr_set(prGlueInfo->prDevHandler, MacAddr.sa_data);
+ 				kalMemCopy(prGlueInfo->prDevHandler->perm_addr,
+ 					   prGlueInfo->prDevHandler->dev_addr, ETH_ALEN);
+ 
+@@ -3144,8 +3091,8 @@
+ 
+ 	if (HAL_IS_TX_DIRECT(prAdapter)) {
+ 		if (prAdapter->fgTxDirectInited) {
+-			del_timer_sync(&prAdapter->rTxDirectSkbTimer);
+-			del_timer_sync(&prAdapter->rTxDirectHifTimer);
++			timer_delete_sync(&prAdapter->rTxDirectSkbTimer);
++			timer_delete_sync(&prAdapter->rTxDirectHifTimer);
+ 		}
+ 	}
+ 
+@@ -3248,8 +3195,11 @@
+ #endif
+ 
+ 	wlanCreateWirelessDevice();
+-	if (gprWdev)
+-		glP2pCreateWirelessDevice((P_GLUE_INFO_T) wiphy_priv(gprWdev->wiphy));
++	if (!gprWdev) {
++		kalUninitIOBuffer();
++		return -ENOMEM;
++	}
++	glP2pCreateWirelessDevice((P_GLUE_INFO_T) wiphy_priv(gprWdev->wiphy));
+ 	gprP2pWdev = gprP2pRoleWdev[0];/* P2PDev and P2PRole[0] share the same Wdev */
+ 
+ 	ret = ((glRegisterBus(wlanProbe, wlanRemove) == WLAN_STATUS_SUCCESS) ? 0 : -EIO);
+@@ -3276,134 +3226,6 @@
+ #endif
+ }
+ 
+-#ifdef CFG_SUPPORT_MT76X8_WIFI_PLATFORM_DRIVER
+-
+-struct mt76x8_wifi_priv {
+-	int reset_gpio;
+-	uint32_t reset_delay_ms;
+-};
+-
+-static int mt76x8_reset_chip(struct mt76x8_wifi_priv *wifi)
+-{
+-	if (!gpio_is_valid(wifi->reset_gpio))
+-		return -EINVAL;
+-
+-	DBGLOG(INIT, STATE, "Resetting wifi chip\n");
+-
+-	gpio_direction_output(wifi->reset_gpio, 0);
+-	mdelay(wifi->reset_delay_ms);
+-	gpio_direction_output(wifi->reset_gpio, 1);
+-
+-	return 0;
+-}
+-
+-static int mt76x8_wifi_probe(struct platform_device *pdev)
+-{
+-	struct mt76x8_wifi_priv *wifi;
+-	struct device *dev = &pdev->dev;
+-	struct device_node *np = pdev->dev.of_node;
+-	int gpio, ret = 0;
+-	const char* pwr_limit_file;
+-
+-	wifi = devm_kzalloc(dev, sizeof(struct mt76x8_wifi_priv), GFP_KERNEL);
+-	if (!wifi)
+-		return -ENOMEM;
+-
+-	platform_set_drvdata(pdev, wifi);
+-
+-	if (np) {
+-		gpio = of_get_named_gpio(np, "reset-gpio", 0);
+-
+-		if (gpio_is_valid(gpio)) {
+-			wifi->reset_gpio = gpio;
+-
+-			ret = of_property_read_u32(np, "reset-delay-ms", &wifi->reset_delay_ms);
+-			if (ret) {
+-				DBGLOG(INIT, WARN, "No defined reset delay value in dt, use default value\n");
+-				wifi->reset_delay_ms = MT76X8_WIFI_RESET_DEFAULT_DELAY_MS;
+-			}
+-
+-			ret = mt76x8_reset_chip(wifi);
+-		} else {
+-			DBGLOG(INIT, WARN, "no reset gpio provided in dt, will not HW reset device\n");
+-		}
+-
+-		/* overriding default power limit file if specified */
+-		if (!of_property_read_string(np, "tx_pwr_limit_file_override", &pwr_limit_file)) {
+-			rlmDomainOverridePwrLimitFileName(pwr_limit_file);
+-		}
+-
+-		ret = mt76x8_wireless_init();
+-	}
+-
+-	return ret;
+-}
+-
+-static int mt76x8_wifi_remove(struct platform_device *pdev)
+-{
+-	DBGLOG(INIT, INFO, "remove wifi driver\n");
+-
+-	mt76x8_wireless_exit();
+-
+-	return 0;
+-}
+-
+-#if defined(_HIF_SDIO)
+-static const struct of_device_id mt76x8_wifi_ids[] = {
+-	{ .compatible = "mediatek,mt76x8_wifi_sdio", },
+-	{ /* end of table */ },
+-};
+-#endif
+-
+-#if defined (_HIF_USB)
+-static const struct of_device_id mt76x8_wifi_ids[] = {
+-	{ .compatible = "mediatek,mt76x8_wifi_usb", },
+-	{ /* end of table */ },
+-};
+-#endif
+-
+-
+-MODULE_DEVICE_TABLE(of, mt76x8_wifi_ids);
+-
+-static struct platform_driver mt76x8_wifi_driver = {
+-	.driver		= {
+-		.name	= DRIVER_NAME,
+-		.owner	= THIS_MODULE,
+-		.of_match_table = mt76x8_wifi_ids,
+-	},
+-	.probe		= mt76x8_wifi_probe,
+-	.remove		= mt76x8_wifi_remove,
+-};
+-
+-static int registerDriver(void)
+-{
+-	int ret = 0;
+-
+-	ret = platform_driver_register(&mt76x8_wifi_driver);
+-	if (ret)
+-		DBGLOG(INIT, ERROR, "faild to register mt76x8_wifi_driver(%d)\n", ret);
+-
+-	return ret;
+-}
+-
+-static VOID unregisterDriver(void)
+-{
+-	platform_driver_unregister(&mt76x8_wifi_driver);
+-}
+-
+-#else
+-static int registerDriver(void)
+-{
+-	return mt76x8_wireless_init();
+-}
+-
+-static VOID unregisterDriver(void)
+-{
+-	mt76x8_wireless_exit();
+-}
+-
+-#endif
+-
+ 
+ /*----------------------------------------------------------------------------*/
+ /*!
+@@ -3438,11 +3260,7 @@
+ 	wlanDebugInit();
+ 	DBGLOG(INIT, STATE, "initWlan..\n");
+ 
+-	registerDriver();
+-
+-#ifdef CFG_GET_TEMPURATURE
+-	ret = wifi_temp_sensor_init();
+-#endif
++	ret = mt76x8_wireless_init();
+ 	DBGLOG(INIT, STATE, "initWlan end\n");
+ 
+ 	return ret;
+@@ -3467,11 +3285,7 @@
+ 		wait_for_completion_interruptible_timeout(prWaitForResetComp,
+ 					SEC_TO_SYSTIME(5));
+ 
+-#ifdef CFG_GET_TEMPURATURE
+-	wifi_temp_sensor_exit();
+-#endif
+-
+-	unregisterDriver();
++	mt76x8_wireless_exit();
+ 	DBGLOG(INIT, STATE, "exitWlan end\n");
+ }				/* end of exitWlan() */
+ 
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -78,6 +78,7 @@
+ #include <net/netlink.h>
+ #endif
+ #include <linux/ctype.h>
++#include <linux/of_net.h>
+ 
+ #ifdef CONFIG_PM_SLEEP
+ #include <linux/suspend.h>
+@@ -116,11 +117,6 @@
+ static int pm_resume_done = 0;
+ #endif
+ 
+-#ifdef CONFIG_IDME
+-static BOOLEAN g_fgIsIdmeMacAddrExist = FALSE;
+-static PARAM_MAC_ADDRESS rIdmeMacAddr;
+-#endif
+-
+ /*******************************************************************************
+ *                                 M A C R O S
+ ********************************************************************************
+@@ -615,7 +611,7 @@
+ 		return;
+ 
+ 	DBGLOG(INIT, TEMP, "WDEV_LOCK Try to acquire\n");
+-	mutex_lock(&(pDev->ieee80211_ptr)->mtx);
++	wiphy_lock(pDev->ieee80211_ptr->wiphy);
+ 	DBGLOG(INIT, TEMP, "WDEV_LOCK Acquired\n");
+ }				/* end of kalAcquireWDevMutex() */
+ 
+@@ -637,7 +633,7 @@
+ 	if(pDev == NULL)
+ 		return;
+ 
+-	mutex_unlock(&(pDev->ieee80211_ptr)->mtx);
++	wiphy_unlock(pDev->ieee80211_ptr->wiphy);
+ 	DBGLOG(INIT, TEMP, "WDEV_UNLOCK\n");
+ }				/* end of kalReleaseWDevMutex() */
+ #endif
+@@ -660,7 +656,7 @@
+ 	ASSERT(pucMacAddr);
+ 
+ 	if (UNEQUAL_MAC_ADDR(prGlueInfo->prDevHandler->dev_addr, pucMacAddr))
+-		memcpy(prGlueInfo->prDevHandler->dev_addr, pucMacAddr, PARAM_MAC_ADDR_LEN);
++		eth_hw_addr_set(prGlueInfo->prDevHandler, pucMacAddr);
+ 
+ }
+ 
+@@ -941,7 +937,6 @@
+ 
+ 	}
+ #endif
+-	prNetDev->last_rx = jiffies;
+ #if CFG_SUPPORT_SNIFFER
+ 	if (prGlueInfo->fgIsEnableMon) {
+ 		skb_reset_mac_header(prSkb);
+@@ -993,10 +988,7 @@
+ 	if (prSkb->protocol == HTONS(ETH_P_1X))
+ 		DBGLOG(RSN, WARN, "Rx EAPOL Frame [Len: %d]\n", prSkb->len);
+ 
+-	if (!in_interrupt())
+-		netif_rx_ni(prSkb);	/* only in non-interrupt context */
+-	else
+-		netif_rx(prSkb);
++	netif_rx(prSkb);
+ 
+ 	return WLAN_STATUS_SUCCESS;
+ }
+@@ -1134,12 +1126,16 @@
+ 									  (ucChannelNum, KAL_BAND_5GHZ));
+ 				}
+ 
+-				cfg80211_roamed(prGlueInfo->prDevHandler,
+-						prChannel,
+-						arBssid,
+-						prGlueInfo->aucReqIe,
+-						prGlueInfo->u4ReqIeLength,
+-						prGlueInfo->aucRspIe, prGlueInfo->u4RspIeLength, GFP_KERNEL);
++				struct cfg80211_roam_info rRoamInfo = {
++					.req_ie = prGlueInfo->aucReqIe,
++					.req_ie_len = prGlueInfo->u4ReqIeLength,
++					.resp_ie = prGlueInfo->aucRspIe,
++					.resp_ie_len = prGlueInfo->u4RspIeLength,
++					.links[0].channel = prChannel,
++					.links[0].bssid = arBssid,
++				};
++
++				cfg80211_roamed(prGlueInfo->prDevHandler, &rRoamInfo, GFP_KERNEL);
+ 			} else {
+ 				cfg80211_connect_result(prGlueInfo->prDevHandler, arBssid,
+ 							prGlueInfo->aucReqIe,
+@@ -1340,21 +1336,12 @@
+ 						0,
+ 						FALSE);
+ #else
+-	#if (KERNEL_VERSION(4, 4, 41) <= CFG80211_VERSION_CODE)
+-				if (eStatus == WLAN_STATUS_JOIN_ABORT) {
+-					cfg80211_abandon_assoc(prGlueInfo->prDevHandler,
+-							prConnSettings->bss);
+-				} else
+-	#endif
+ 				{
+-	#if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+-					cfg80211_assoc_timeout(prGlueInfo->prDevHandler,
+-							prConnSettings->bss);
+-	#else
+-					cfg80211_send_assoc_timeout(prGlueInfo->prDevHandler,
+-							prConnSettings->bss->bssid);
+-	#endif
+-
++					struct cfg80211_assoc_failure rFailData = {
++						.bss[0] = prConnSettings->bss,
++						.timeout = (eStatus == WLAN_STATUS_JOIN_TIMEOUT),
++					};
++					cfg80211_assoc_failure(prGlueInfo->prDevHandler, &rFailData);
+ 				}
+ #endif
+ 				cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
+@@ -1430,23 +1417,14 @@
+ 							0,
+ 							fgIsInterruptContext);
+ #else
+-	#if (KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE)
+-				cfg80211_rx_assoc_resp(prGlueInfo->prDevHandler,
+-									prConnSettings->bss,
+-									(const u8 *)pvBuf,
+-									(size_t)u4BufLen,
+-									0);
+-	#elif (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+-				cfg80211_rx_assoc_resp(prGlueInfo->prDevHandler,
+-									prConnSettings->bss,
+-									(const u8 *)pvBuf,
+-									(size_t)u4BufLen);
+-	#else
+-				cfg80211_send_rx_assoc(prGlueInfo->prDevHandler,
+-									prConnSettings->bss,
+-									(const u8 *)pvBuf,
+-									(size_t)u4BufLen);
+-	#endif
++				{
++					struct cfg80211_rx_assoc_resp_data rRespData = {
++						.buf = (const u8 *)pvBuf,
++						.len = (size_t)u4BufLen,
++						.links[0].bss = prConnSettings->bss,
++					};
++					cfg80211_rx_assoc_resp(prGlueInfo->prDevHandler, &rRespData);
++				}
+ #endif
+ 				cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
+ 								prConnSettings->bss);
+@@ -3395,56 +3373,6 @@
+ }
+ 
+ 
+-#ifdef CONFIG_IDME
+-#ifdef CFG_SUPPORT_DUAL_CARD_DUAL_DRIVER
+-#define IDME_MACADDR "/proc/idme/mac_addr2"
+-#else
+-#define IDME_MACADDR "/proc/idme/mac_addr"
+-#endif
+-static int idme_get_mac_addr(unsigned char *mac_addr, size_t addr_len)
+-{
+-	unsigned char buf[IFHWADDRLEN * 2 + 1] = {""}, str[3] = {""};
+-	int i, mac[IFHWADDRLEN];
+-	mm_segment_t old_fs;
+-	struct file *f;
+-
+-	if (!mac_addr || addr_len < IFHWADDRLEN) {
+-		DBGLOG(INIT, ERROR, "invalid mac_addr ptr or buf\n");
+-		return -1;
+-	}
+-
+-	f = filp_open(IDME_MACADDR, O_RDONLY, 0);
+-	if (IS_ERR(f)) {
+-		DBGLOG(INIT, ERROR, "can't open mac addr file\n");
+-		return -1;
+-	}
+-
+-	old_fs = get_fs();
+-	set_fs(get_ds());
+-	f->f_op->read(f, buf, IFHWADDRLEN * 2, &f->f_pos);
+-	filp_close(f, NULL);
+-	set_fs(old_fs);
+-
+-	if (strlen(buf) != IFHWADDRLEN * 2)
+-		goto bailout;
+-
+-	for (i = 0; i < IFHWADDRLEN; i++) {
+-		str[0] = buf[i * 2];
+-		str[1] = buf[i * 2 + 1];
+-		if (!isxdigit(str[0]) || !isxdigit(str[1]))
+-			goto bailout;
+-		if (kstrtoint(str, 16, &mac[i]))
+-			goto bailout;
+-	}
+-	for (i = 0; i < IFHWADDRLEN; i++)
+-		mac_addr[i] = (unsigned char)mac[i];
+-	return 0;
+-bailout:
+-	DBGLOG(INIT, ERROR, "wrong mac addr %02x %02x\n", buf[0], buf[1]);
+-	return -1;
+-}
+-#endif
+-
+ /*----------------------------------------------------------------------------*/
+ /*!
+  * \brief This routine is used to send command to firmware for overriding netweork address
+@@ -3467,18 +3395,16 @@
+ 
+ 	wlanHwAddrToBin(prAdapter->rWifiVar.aucMacAddrStr, prGlueInfo->rMacAddrOverride);
+ 
+-#ifdef CONFIG_IDME
+-	if (prMacAddr && 0 == idme_get_mac_addr((unsigned char *)prMacAddr, sizeof(PARAM_MAC_ADDRESS))) {
+-		DBGLOG(INIT, INFO, "use IDME mac addr\n");
+-		g_fgIsIdmeMacAddrExist = TRUE;
+-		COPY_MAC_ADDR(rIdmeMacAddr, prMacAddr);
+-		return TRUE;
+-	} else if (prMacAddr && g_fgIsIdmeMacAddrExist) {
+-		COPY_MAC_ADDR(prMacAddr, rIdmeMacAddr);
+-		DBGLOG(INIT, STATE, "re-use pre-stored IDME mac addr\n");
++	/*
++	 * A MAC address provided by the firmware node of the SDIO function
++	 * (local-mac-address, mac-address or an nvmem cell) wins over NVRAM,
++	 * the EEPROM image and the eFuse.
++	 */
++	if (prMacAddr &&
++	    !of_get_mac_address(prGlueInfo->rHifInfo.func->dev.of_node, (u8 *)prMacAddr)) {
++		DBGLOG(INIT, INFO, "use devicetree MAC address\n");
+ 		return TRUE;
+ 	}
+-#endif
+ 
+ 	if (prGlueInfo->fgIsMacAddrOverride == FALSE) {
+ 		UINT_32 i;
+@@ -3802,14 +3728,12 @@
+ 
+ /* static struct timer_list tickfn; */
+ 
+-VOID kalOsTimerInitialize(IN P_GLUE_INFO_T prGlueInfo, IN PVOID prTimerHandler)
++VOID kalOsTimerInitialize(IN P_GLUE_INFO_T prGlueInfo, void (*prTimerHandler)(struct timer_list *))
+ {
+ 
+ 	ASSERT(prGlueInfo);
+ 
+-	init_timer(&(prGlueInfo->tickfn));
+-	prGlueInfo->tickfn.function = prTimerHandler;
+-	prGlueInfo->tickfn.data = (unsigned long)prGlueInfo;
++	timer_setup(&prGlueInfo->tickfn, prTimerHandler, 0);
+ }
+ 
+ /* Todo */
+@@ -3830,7 +3754,7 @@
+ 	if (HAL_IS_RX_DIRECT(prGlueInfo->prAdapter)) {
+ 		mod_timer(&prGlueInfo->tickfn, jiffies + u4Interval * HZ / MSEC_PER_SEC);
+ 	} else {
+-		del_timer_sync(&(prGlueInfo->tickfn));
++		timer_delete_sync(&(prGlueInfo->tickfn));
+ 
+ 		prGlueInfo->tickfn.expires = jiffies + u4Interval * HZ / MSEC_PER_SEC;
+ 		add_timer(&(prGlueInfo->tickfn));
+@@ -3855,7 +3779,7 @@
+ 
+ 	clear_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
+ 
+-	if (del_timer_sync(&(prGlueInfo->tickfn)) >= 0)
++	if (timer_delete_sync(&(prGlueInfo->tickfn)) >= 0)
+ 		return TRUE;
+ 	else
+ 		return FALSE;
+@@ -3910,12 +3834,9 @@
+  * \retval (none)
+  */
+ /*----------------------------------------------------------------------------*/
+-VOID kalTimeoutHandler(unsigned long arg)
++VOID kalTimeoutHandler(struct timer_list *timer)
+ {
+-
+-	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) arg;
+-
+-	ASSERT(prGlueInfo);
++	P_GLUE_INFO_T prGlueInfo = timer_container_of(prGlueInfo, timer, tickfn);
+ 
+ 	/* Notify tx thread  for timeout event */
+ 	set_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
+@@ -4354,18 +4275,10 @@
+ 
+ struct file *kalFileOpen(const char *path, int flags, int rights)
+ {
+-	struct file *filp = NULL;
+-	mm_segment_t oldfs;
+-	int err = 0;
+-
+-	oldfs = get_fs();
+-	set_fs(get_ds());
+-	filp = filp_open(path, flags, rights);
+-	set_fs(oldfs);
+-	if (IS_ERR(filp)) {
+-		err = PTR_ERR(filp);
++	struct file *filp = filp_open(path, flags, rights);
++
++	if (IS_ERR(filp))
+ 		return NULL;
+-	}
+ 	return filp;
+ }
+ 
+@@ -4376,30 +4289,16 @@
+ 
+ UINT_32 kalFileRead(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+ {
+-	mm_segment_t oldfs;
+-	int ret;
+-
+-	oldfs = get_fs();
+-	set_fs(get_ds());
+-
+-	ret = vfs_read(file, data, size, &offset);
++	loff_t pos = offset;
+ 
+-	set_fs(oldfs);
+-	return ret;
++	return kernel_read(file, data, size, &pos);
+ }
+ 
+ UINT_32 kalFileWrite(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+ {
+-	mm_segment_t oldfs;
+-	int ret;
+-
+-	oldfs = get_fs();
+-	set_fs(get_ds());
++	loff_t pos = offset;
+ 
+-	ret = vfs_write(file, data, size, &offset);
+-
+-	set_fs(oldfs);
+-	return ret;
++	return kernel_write(file, data, size, &pos);
+ }
+ 
+ UINT_32 kalWriteToFile(const PUINT_8 pucPath, BOOLEAN fgDoAppend, PUINT_8 pucData, UINT_32 u4Size)
+@@ -4851,7 +4750,7 @@
+ {
+ 	ASSERT(prGlueInfo);
+ 
+-	cfg80211_sched_scan_results(priv_to_wiphy(prGlueInfo));
++	cfg80211_sched_scan_results(priv_to_wiphy(prGlueInfo), 0);
+ 
+ }
+ 
+@@ -5748,7 +5647,7 @@
+ 	DBGLOG(REQ, STATE, "DFS channel switch to %d\n", ucChannelNum);
+ 
+ 	cfg80211_chandef_create(&chandef, prChannel, rChannelType);
+-	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef);
++	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef, 0);
+ }
+ #endif
+ 
+--- a/os/linux/gl_p2p.c
++++ b/os/linux/gl_p2p.c
+@@ -140,9 +140,9 @@
+ 	.del_virtual_intf = mtk_p2p_cfg80211_del_iface,
+ 	.change_bss = mtk_p2p_cfg80211_change_bss,
+ 	.scan = mtk_p2p_cfg80211_scan,
+-	.remain_on_channel = mtk_p2p_cfg80211_remain_on_channel,
++	.remain_on_channel = MTK_OP_COOKIE(mtk_p2p_cfg80211_remain_on_channel),
+ 	.cancel_remain_on_channel = mtk_p2p_cfg80211_cancel_remain_on_channel,
+-	.mgmt_tx = mtk_p2p_cfg80211_mgmt_tx,
++	.mgmt_tx = MTK_OP_COOKIE(mtk_p2p_cfg80211_mgmt_tx),
+ 	.mgmt_tx_cancel_wait = mtk_p2p_cfg80211_mgmt_tx_cancel_wait,
+ 	.connect = mtk_p2p_cfg80211_connect,
+ 	.disconnect = mtk_p2p_cfg80211_disconnect,
+@@ -151,20 +151,20 @@
+ 	.start_ap = mtk_p2p_cfg80211_start_ap,
+ 	.change_beacon = mtk_p2p_cfg80211_change_beacon,
+ 	.stop_ap = mtk_p2p_cfg80211_stop_ap,
+-	.set_wiphy_params = mtk_p2p_cfg80211_set_wiphy_params,
+-	.del_station = mtk_p2p_cfg80211_del_station,
++	.set_wiphy_params = MTK_OP_RADIO(mtk_p2p_cfg80211_set_wiphy_params),
++	.del_station = MTK_OP_WDEV(mtk_p2p_cfg80211_del_station),
+ 	.set_bitrate_mask = mtk_p2p_cfg80211_set_bitrate_mask,
+-	.mgmt_frame_register = mtk_p2p_cfg80211_mgmt_frame_register,
+-	.get_station = mtk_p2p_cfg80211_get_station,
+-	.add_key = mtk_p2p_cfg80211_add_key,
+-	.get_key = mtk_p2p_cfg80211_get_key,
+-	.del_key = mtk_p2p_cfg80211_del_key,
++	.update_mgmt_frame_registrations = mtk_p2p_cfg80211_update_mgmt_frame_registrations,
++	.get_station = MTK_OP_WDEV(mtk_p2p_cfg80211_get_station),
++	.add_key = MTK_OP_WDEV(mtk_p2p_cfg80211_add_key),
++	.get_key = MTK_OP_WDEV(mtk_p2p_cfg80211_get_key),
++	.del_key = MTK_OP_WDEV(mtk_p2p_cfg80211_del_key),
+ 	.set_default_key = mtk_p2p_cfg80211_set_default_key,
+-	.set_default_mgmt_key = mtk_p2p_cfg80211_set_mgmt_key,
++	.set_default_mgmt_key = MTK_OP_WDEV(mtk_p2p_cfg80211_set_mgmt_key),
+ 	.join_ibss = mtk_p2p_cfg80211_join_ibss,
+ 	.leave_ibss = mtk_p2p_cfg80211_leave_ibss,
+-	.set_tx_power = mtk_p2p_cfg80211_set_txpower,
+-	.get_tx_power = mtk_p2p_cfg80211_get_txpower,
++	.set_tx_power = MTK_OP_RADIO(mtk_p2p_cfg80211_set_txpower),
++	.get_tx_power = MTK_OP_RADIO(mtk_p2p_cfg80211_get_txpower),
+ 	.set_power_mgmt = mtk_p2p_cfg80211_set_power_mgmt,
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+ 	.start_radar_detection = mtk_p2p_cfg80211_start_radar_detection,
+@@ -186,6 +186,7 @@
+ 			.subcmd = WIFI_SUBCMD_GET_CHANNEL_LIST
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_get_channel_list
+ 	},
+ 	{
+@@ -194,6 +195,7 @@
+ 			.subcmd = WIFI_SUBCMD_SET_COUNTRY_CODE
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_set_country_code
+ 	},
+ };
+@@ -454,10 +456,8 @@
+ 
+ static int p2pDoIOCTL(struct net_device *prDev, struct ifreq *prIFReq, int i4Cmd);
+ 
+-#if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
+ static int p2pDoPrivIOCTL(struct net_device *prDev, struct ifreq *prIfReq,
+ 			void __user *prData, int i4Cmd);
+-#endif
+ 
+ /*----------------------------------------------------------------------------*/
+ /*!
+@@ -496,10 +496,7 @@
+ 	.ndo_set_mac_address = p2pSetMACAddress,
+ 	.ndo_set_rx_mode = p2pSetMulticastList,
+ 	.ndo_get_stats = p2pGetStats,
+-	.ndo_do_ioctl = p2pDoIOCTL,
+-#if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
+ 	.ndo_siocdevprivate = p2pDoPrivIOCTL,
+-#endif
+ 	.ndo_start_xmit = p2pHardStartXmit,
+ 	/* .ndo_select_queue       = p2pSelectQueue, */
+ 	.ndo_select_queue = wlanSelectQueue,
+@@ -1042,7 +1039,7 @@
+ 		COPY_MAC_ADDR(rMacAddr, prAdapter->rMyMacAddr);
+ 		rMacAddr[0] |= 0x2;
+ 		rMacAddr[0] ^= i << 2;	/* change to local administrated address */
+-		kalMemCopy(prGlueInfo->prP2PInfo[i]->prDevHandler->dev_addr, rMacAddr, ETH_ALEN);
++		eth_hw_addr_set(prGlueInfo->prP2PInfo[i]->prDevHandler, rMacAddr);
+ 		kalMemCopy(prGlueInfo->prP2PInfo[i]->prDevHandler->perm_addr,
+ 			prGlueInfo->prP2PInfo[i]->prDevHandler->dev_addr,
+ 			   ETH_ALEN);
+--- a/os/linux/gl_p2p_cfg80211.c
++++ b/os/linux/gl_p2p_cfg80211.c
+@@ -292,7 +292,6 @@
+ 			KAL_RELEASE_MUTEX(prGlueInfo->prAdapter, MUTEX_DEL_P2P_VIF);
+ 		}
+ 
+-		free_netdev(dev);
+ 		if (prWdev) {
+ 			/* Role[i] and Dev share the same wireless dev by default */
+ 			for (u4Idx = 0; u4Idx < KAL_P2P_NUM; u4Idx++) {
+@@ -307,15 +306,9 @@
+ 	}
+ }
+ 
+-#if KERNEL_VERSION(4, 1, 0) <= CFG80211_VERSION_CODE
+ struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
+ 						const char *name, unsigned char name_assign_type,
+-						enum nl80211_iftype type, u32 *flags, struct vif_params *params)
+-#else
+-struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
+-						const char *name,
+-						enum nl80211_iftype type, u32 *flags, struct vif_params *params)
+-#endif
++						enum nl80211_iftype type, struct vif_params *params)
+ {
+ 	/* 2 TODO: Fit kernel 3.10 modification */
+ 	P_ADAPTER_T prAdapter;
+@@ -397,13 +390,10 @@
+ 			prP2pInfo->aprRoleHandler = NULL;
+ 			break;
+ 		}
+-		kalMemCopy(prWdev, gprP2pWdev, sizeof(struct wireless_dev));
++		prWdev->wiphy = wiphy;
++		prWdev->iftype = type;
+ 		prWdev->netdev = prNewNetDevice;
+ 		prNewNetDevice->ieee80211_ptr = prWdev;
+-		if (prNewNetDevice->ieee80211_ptr)
+-			prNewNetDevice->ieee80211_ptr->iftype = type;
+-		/* register destructor function for virtual interface */
+-		prNewNetDevice->destructor = mtk_vif_destructor;
+ 
+ 		gprP2pRoleWdev[u4Idx] = prWdev;
+ 		/*prP2pInfo->prRoleWdev[0] = prWdev;*//* TH3 multiple P2P */
+@@ -421,8 +411,8 @@
+ 		netif_carrier_off(prP2pInfo->aprRoleHandler);
+ 		netif_tx_stop_all_queues(prP2pInfo->aprRoleHandler);
+ 
+-		/* register for net device */
+-		if (register_netdevice(prP2pInfo->aprRoleHandler) < 0) {
++		/* register for net device; the wiphy mutex is held by cfg80211 */
++		if (cfg80211_register_netdevice(prP2pInfo->aprRoleHandler) < 0) {
+ 			DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_add_iface 456\n");
+ 			DBGLOG(INIT, WARN, "unable to register netdevice for p2p\n");
+ 			kfree(prWdev);
+@@ -432,6 +422,9 @@
+ 			break;
+ 		} else {
+ 			DBGLOG(P2P, TRACE, "register_netdev OK\n");
++			/* register destructor function for virtual interface */
++			prNewNetDevice->needs_free_netdev = true;
++			prNewNetDevice->priv_destructor = mtk_vif_destructor;
+ 			prGlueInfo->prAdapter->rP2PNetRegState = ENUM_NET_REG_STATE_REGISTERED;
+ 		}
+ 		prP2pRoleFsmInfo = prAdapter->rWifiVar.aprP2pRoleFsmInfo[u4Idx];
+@@ -455,7 +448,7 @@
+ 			else
+ 				rMacAddr[0] ^= prGlueInfo->prAdapter->prP2pInfo->u4DeviceNum << 2;
+ 		}
+-		kalMemCopy(prNewNetDevice->dev_addr, rMacAddr, ETH_ALEN);
++		eth_hw_addr_set(prNewNetDevice, rMacAddr);
+ 		kalMemCopy(prNewNetDevice->perm_addr, rMacAddr, ETH_ALEN);
+ 
+ 		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_add_iface ucBssIdx=%d\n", prNetDevPriv->ucBssIdx);
+@@ -610,8 +603,8 @@
+ 
+ 	netif_tx_stop_all_queues(UnregRoleHander);
+ 
+-	/* Here are functions which need rtnl_lock */
+-	unregister_netdevice(UnregRoleHander);
++	/* Here are functions which need rtnl_lock and the wiphy mutex */
++	cfg80211_unregister_netdevice(UnregRoleHander);
+ 	/* free is called at destructor */
+ 	/* free_netdev(UnregRoleHander); */
+ 
+@@ -635,9 +628,10 @@
+ }				/* mtk_p2p_cfg80211_del_iface */
+ 
+ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+-			     struct net_device *ndev,
++			     struct wireless_dev *wdev, int link_id,
+ 			     u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
+ {
++	struct net_device *ndev = wdev->netdev;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -777,7 +771,7 @@
+ }
+ 
+ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+-			     struct net_device *ndev,
++			     struct wireless_dev *wdev, int link_id,
+ 			     u8 key_index,
+ 			     bool pairwise,
+ 			     const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *)
+@@ -795,8 +789,10 @@
+ }
+ 
+ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+-			     struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr)
++			     struct wireless_dev *wdev, int link_id,
++			     u8 key_index, bool pairwise, const u8 *mac_addr)
+ {
++	struct net_device *ndev = wdev->netdev;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	PARAM_REMOVE_KEY_T rRemoveKey;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -845,7 +841,8 @@
+ 
+ int
+ mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
+-				 struct net_device *netdev, u8 key_index, bool unicast, bool multicast)
++				 struct net_device *netdev, int link_id,
++				 u8 key_index, bool unicast, bool multicast)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	PARAM_DEFAULT_KEY_T rDefaultKey;
+@@ -906,7 +903,7 @@
+  *         others:  failure
+  */
+ /*----------------------------------------------------------------------------*/
+-int mtk_p2p_cfg80211_set_mgmt_key(struct wiphy *wiphy, struct net_device *dev, u8 key_index)
++int mtk_p2p_cfg80211_set_mgmt_key(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id, u8 key_index)
+ {
+ 	DBGLOG(RSN, INFO, "mtk_p2p_cfg80211_set_mgmt_key, kid:%d\n", key_index);
+ 
+@@ -914,9 +911,10 @@
+ }
+ 
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+-int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
++int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 		const u8 *mac, struct station_info *sinfo)
+ {
++	struct net_device *ndev = wdev->netdev;
+ 	INT_32 i4RetRslt = -EINVAL;
+ 	UINT_8 ucRoleIdx = 0;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+@@ -1163,7 +1161,7 @@
+ 	return i4RetRslt;
+ }				/* mtk_p2p_cfg80211_scan */
+ 
+-int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed)
++int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
+ {
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -1233,7 +1231,8 @@
+ }
+ 
+ int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
+-				 struct wireless_dev *wdev, enum nl80211_tx_power_setting type, int mbm)
++				 struct wireless_dev *wdev, int radio_idx,
++				 enum nl80211_tx_power_setting type, int mbm)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 
+@@ -1246,7 +1245,8 @@
+ 	return -EINVAL;
+ }
+ 
+-int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy, struct wireless_dev *wdev, int *dbm)
++int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy, struct wireless_dev *wdev,
++				 int radio_idx, unsigned int link_id, int *dbm)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 
+@@ -1582,21 +1582,12 @@
+ 	return i4Rslt;
+ }
+ 
+-#if KERNEL_VERSION(3, 15, 0) <= CFG80211_VERSION_CODE
+ int mtk_p2p_cfg80211_start_radar_detection(struct wiphy *wiphy, struct net_device *dev,
+-					struct cfg80211_chan_def *chandef, unsigned int cac_time_ms)
++					struct cfg80211_chan_def *chandef, u32 cac_time_ms, int link_id)
+ {
+ 	return mtk_p2p_cfg80211_start_radar_detection_impl(
+ 			wiphy, dev, chandef, cac_time_ms);
+ }
+-#else
+-int mtk_p2p_cfg80211_start_radar_detection(struct wiphy *wiphy, struct net_device *dev,
+-					struct cfg80211_chan_def *chandef)
+-{
+-	return mtk_p2p_cfg80211_start_radar_detection_impl(
+-			wiphy, dev, chandef, IEEE80211_DFS_MIN_CAC_TIME_MS);
+-}
+-#endif
+ 
+ #if KERNEL_VERSION(3, 13, 0) <= CFG80211_VERSION_CODE
+ int mtk_p2p_cfg80211_channel_switch(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_csa_settings *params)
+@@ -1802,8 +1793,9 @@
+ };
+ #endif
+ 
+-int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *info)
++int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_update *params)
+ {
++	struct cfg80211_beacon_data *info = &params->beacon;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_MSG_P2P_BEACON_UPDATE_T prP2pBcnUpdateMsg = (P_MSG_P2P_BEACON_UPDATE_T) NULL;
+@@ -1930,7 +1922,7 @@
+ 	return i4Rslt;
+ }				/* mtk_p2p_cfg80211_change_beacon */
+ 
+-int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
++int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev, unsigned int link_id)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -2006,7 +1998,8 @@
+ 
+ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 				       struct wireless_dev *wdev,
+-				       struct ieee80211_channel *chan, unsigned int duration, u64 *cookie)
++				       struct ieee80211_channel *chan, unsigned int duration,
++				       u64 cookie, const u8 *rx_addr)
+ {
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+@@ -2018,15 +2011,13 @@
+ 	do {
+ 		if ((wiphy == NULL) ||
+ 		    /* (dev == NULL) || */
+-		    (chan == NULL) || (cookie == NULL)) {
++		    (chan == NULL)) {
+ 			break;
+ 		}
+ 
+ 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+ 		prGlueP2pDevInfo = prGlueInfo->prP2PDevInfo;
+ 
+-		*cookie = prGlueP2pDevInfo->u8Cookie++;
+-
+ 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_CHNL_REQUEST_T));
+ 
+ 		if (prMsgChnlReq == NULL) {
+@@ -2035,10 +2026,10 @@
+ 			break;
+ 		}
+ 
+-		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_remain_on_channel:%d\n", (INT_32) *cookie);
++		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_remain_on_channel:%d\n", (INT_32) cookie);
+ 
+ 		prMsgChnlReq->rMsgHdr.eMsgId = MID_MNY_P2P_CHNL_REQ;
+-		prMsgChnlReq->u8Cookie = *cookie;
++		prMsgChnlReq->u8Cookie = cookie;
+ 		prMsgChnlReq->u4Duration = duration;
+ 		prMsgChnlReq->eChnlReqType = CH_REQ_TYPE_P2P_LISTEN;
+ 
+@@ -2094,7 +2085,7 @@
+ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 				struct wireless_dev *wdev,
+ 				struct cfg80211_mgmt_tx_params *params,
+-				u64 *cookie)
++				u64 cookie)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	P_GL_P2P_INFO_T prGlueP2pInfo = (P_GL_P2P_INFO_T) NULL;
+@@ -2107,7 +2098,7 @@
+ 	struct net_device *dev = NULL;
+ 
+ 	do {
+-		if ((wiphy == NULL) || (wdev == NULL) || (params == 0) || (cookie == NULL))
++		if ((wiphy == NULL) || (wdev == NULL) || (params == 0))
+ 			break;
+ 
+ 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+@@ -2128,9 +2119,6 @@
+ 				break;
+ 			}
+ 		}
+-		/* The owner of this function please check following line*/
+-		*cookie = prGlueInfo->u8Cookie++;
+-
+ 		/* Channel & Channel Type & Wait time are ignored. */
+ 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
+ 
+@@ -2170,7 +2158,7 @@
+ 			break;
+ 		}
+ 
+-		prMsgTxReq->u8Cookie = *cookie;
++		prMsgTxReq->u8Cookie = cookie;
+ 		prMsgTxReq->rMsgHdr.eMsgId = MID_MNY_P2P_MGMT_TX;
+ 		prMsgTxReq->ucBssIdx = ucBssIdx;
+ 
+@@ -2180,7 +2168,7 @@
+ 
+ 		kalMemCopy(pucFrameBuf, params->buf, params->len);
+ 
+-		*pu8GlCookie = *cookie;
++		*pu8GlCookie = cookie;
+ 
+ 		prMgmtFrame->u2FrameLength = params->len;
+ 
+@@ -2374,8 +2362,9 @@
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+ #if KERNEL_VERSION(3, 19, 0) <= CFG80211_VERSION_CODE
+ static const u8 bcast_addr[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, struct station_del_parameters *params)
++int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct wireless_dev *wdev, struct station_del_parameters *params)
+ {
++	struct net_device *dev = wdev->netdev;
+ 	const u8 *mac = params->mac ? params->mac : bcast_addr;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -2668,7 +2657,7 @@
+ int
+ mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
+ 			      IN struct net_device *ndev,
+-			      IN enum nl80211_iftype type, IN u32 *flags, IN struct vif_params *params)
++			      IN enum nl80211_iftype type, IN struct vif_params *params)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -2778,7 +2767,7 @@
+ 
+ int
+ mtk_p2p_cfg80211_set_bitrate_mask(IN struct wiphy *wiphy,
+-				  IN struct net_device *dev,
++				  IN struct net_device *dev, IN unsigned int link_id,
+ 				  IN const u8 *peer, IN const struct cfg80211_bitrate_mask *mask)
+ {
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -2800,12 +2789,9 @@
+ 	return i4Rslt;
+ }				/* mtk_p2p_cfg80211_set_bitrate_mask */
+ 
+-void mtk_p2p_cfg80211_mgmt_frame_register(IN struct wiphy *wiphy,
+-					  struct wireless_dev *wdev, IN u16 frame_type, IN bool reg)
++void mtk_p2p_cfg80211_update_mgmt_frame_registrations(IN struct wiphy *wiphy,
++					  struct wireless_dev *wdev, IN struct mgmt_frame_regs *upd)
+ {
+-#if 0
+-	P_MSG_P2P_MGMT_FRAME_REGISTER_T prMgmtFrameRegister = (P_MSG_P2P_MGMT_FRAME_REGISTER_T) NULL;
+-#endif
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	UINT_8 ucRoleIdx = 0;
+ 	PUINT_32 pu4P2pPacketFilter = NULL;
+@@ -2829,7 +2815,7 @@
+ 		if ((wiphy == NULL) || (wdev == NULL))
+ 			break;
+ 
+-		DBGLOG(P2P, TRACE, "[%s] mtk_p2p_cfg80211_mgmt_frame_register\n", wdev->netdev->name);
++		DBGLOG(P2P, TRACE, "[%s] mtk_p2p_cfg80211_update_mgmt_frame_registrations\n", wdev->netdev->name);
+ 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+ 
+ 		/* since p2p device share the aprRoleHandler so needs to check DevHandler 1st */
+@@ -2849,29 +2835,15 @@
+ 				pu4P2pPacketFilter = &prP2pRoleFsmInfo->u4P2pPacketFilter;
+ 			}
+ 		}
+-		switch (frame_type) {
+-		case MAC_FRAME_PROBE_REQ:
+-			if (reg) {
+-				*pu4P2pPacketFilter |= PARAM_PACKET_FILTER_PROBE_REQ;
+-				DBGLOG(P2P, TRACE, "Open packet filer probe request\n");
+-			} else {
+-				*pu4P2pPacketFilter &= ~PARAM_PACKET_FILTER_PROBE_REQ;
+-				DBGLOG(P2P, TRACE, "Close packet filer probe request\n");
+-			}
+-			break;
+-		case MAC_FRAME_ACTION:
+-			if (reg) {
+-				*pu4P2pPacketFilter |= PARAM_PACKET_FILTER_ACTION_FRAME;
+-				DBGLOG(P2P, TRACE, "Open packet filer action frame.\n");
+-			} else {
+-				*pu4P2pPacketFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
+-				DBGLOG(P2P, TRACE, "Close packet filer action frame.\n");
+-			}
+-			break;
+-		default:
+-			DBGLOG(P2P, ERROR, "unsupported frame type:%x\n", frame_type);
+-			break;
+-		}
++		if (upd->interface_stypes & BIT(IEEE80211_STYPE_PROBE_REQ >> 4))
++			*pu4P2pPacketFilter |= PARAM_PACKET_FILTER_PROBE_REQ;
++		else
++			*pu4P2pPacketFilter &= ~PARAM_PACKET_FILTER_PROBE_REQ;
++
++		if (upd->interface_stypes & BIT(IEEE80211_STYPE_ACTION >> 4))
++			*pu4P2pPacketFilter |= PARAM_PACKET_FILTER_ACTION_FRAME;
++		else
++			*pu4P2pPacketFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
+ 
+ 		set_bit(GLUE_FLAG_FRAME_FILTER_BIT, &prGlueInfo->ulFlag);
+ 
+--- a/os/linux/gl_p2p_kal.c
++++ b/os/linux/gl_p2p_kal.c
+@@ -1299,16 +1299,12 @@
+ 
+ 			kalMemZero(&rStationInfo, sizeof(rStationInfo));
+ 
+-#if KERNEL_VERSION(4, 0, 0) > CFG80211_VERSION_CODE
+-			rStationInfo.filled = STATION_INFO_ASSOC_REQ_IES;
+-#endif
+ 			rStationInfo.generation = ++prP2pGlueInfo->i4Generation;
+ 
+ 			rStationInfo.assoc_req_ies = prCliStaRec->pucAssocReqIe;
+ 			rStationInfo.assoc_req_ies_len = prCliStaRec->u2AssocReqIeLen;
+ 
+-			cfg80211_new_sta(prP2pGlueInfo->aprRoleHandler,
+-					 /* struct net_device * dev, */
++			cfg80211_new_sta(MTK_CFG80211_STA_DEV(prP2pGlueInfo->aprRoleHandler),
+ 					 prCliStaRec->aucMacAddr, &rStationInfo, GFP_KERNEL);
+ 		} else {
+ 			++prP2pGlueInfo->i4Generation;
+@@ -1319,7 +1315,7 @@
+ 				(prGlueInfo->prAdapter->rP2PNetRegState ==
+ 					ENUM_NET_REG_STATE_REGISTERED) &&
+ 				((prGlueInfo->ulFlag & GLUE_FLAG_HALT) == 0)) {
+-				cfg80211_del_sta(prP2pGlueInfo->aprRoleHandler,
++				cfg80211_del_sta(MTK_CFG80211_STA_DEV(prP2pGlueInfo->aprRoleHandler),
+ 					prCliStaRec->aucMacAddr, GFP_KERNEL);
+ 			}
+ 		}
+@@ -1347,7 +1343,7 @@
+ 		}
+ 
+ 		/* cac start disable for next cac slot if enable in dfs channel */
+-		prGlueInfo->prP2PInfo[ucRoleIndex]->prWdev->cac_started = FALSE;
++		prGlueInfo->prP2PInfo[ucRoleIndex]->prWdev->links[0].cac_started = FALSE;
+ 		DBGLOG(INIT, INFO, "kalP2PRddDetectUpdate: Update to OS\n");
+ 		cfg80211_radar_event(prGlueInfo->prP2PInfo[ucRoleIndex]->prWdev->wiphy,
+ 				prGlueInfo->prP2PInfo[ucRoleIndex]->chandef, GFP_KERNEL);
+@@ -1374,13 +1370,9 @@
+ 		}
+ 
+ 		DBGLOG(INIT, INFO, "kalP2PCacFinishedUpdate: Update to OS\n");
+-#if KERNEL_VERSION(3, 14, 0) <= CFG80211_VERSION_CODE
+ 		cfg80211_cac_event(prGlueInfo->prP2PInfo[ucRoleIndex]->prDevHandler,
+-				prGlueInfo->prP2PInfo[ucRoleIndex]->chandef, NL80211_RADAR_CAC_FINISHED, GFP_KERNEL);
+-#else
+-		cfg80211_cac_event(prGlueInfo->prP2PInfo[ucRoleIndex]->prDevHandler,
+-				NL80211_RADAR_CAC_FINISHED, GFP_KERNEL);
+-#endif
++				prGlueInfo->prP2PInfo[ucRoleIndex]->chandef, NL80211_RADAR_CAC_FINISHED,
++				GFP_KERNEL, 0);
+ 		DBGLOG(INIT, INFO, "kalP2PCacFinishedUpdate: Update to OS Done\n");
+ 
+ 	} while (FALSE);
+--- a/os/linux/gl_rst.c
++++ b/os/linux/gl_rst.c
+@@ -1,112 +1,26 @@
+-/******************************************************************************
+- *
+- * This file is provided under a dual license.  When you use or
+- * distribute this software, you may choose to be licensed under
+- * version 2 of the GNU General Public License ("GPLv2 License")
+- * or BSD License.
+- *
+- * GPLv2 License
+- *
++// SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
++/*
+  * Copyright(C) 2016 MediaTek Inc.
+  *
+- * This program is free software; you can redistribute it and/or modify
+- * it under the terms of version 2 of the GNU General Public License as
+- * published by the Free Software Foundation.
+- *
+- * This program is distributed in the hope that it will be useful, but
+- * WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+- *
+- * BSD LICENSE
++ * Whole-chip reset for the MT7668 SDIO combo chip.
+  *
+- * Copyright(C) 2016 MediaTek Inc. All rights reserved.
+- *
+- * Redistribution and use in source and binary forms, with or without
+- * modification, are permitted provided that the following conditions
+- * are met:
+- *
+- *  * Redistributions of source code must retain the above copyright
+- *    notice, this list of conditions and the following disclaimer.
+- *  * Redistributions in binary form must reproduce the above copyright
+- *    notice, this list of conditions and the following disclaimer in
+- *    the documentation and/or other materials provided with the
+- *    distribution.
+- *  * Neither the name of the copyright holder nor the names of its
+- *    contributors may be used to endorse or promote products derived
+- *    from this software without specific prior written permission.
+- *
+- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+- * HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+- * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+- * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+- * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+- * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+- *
+- *****************************************************************************/
+-/*
+-** Id: @(#) gl_rst.c@@
+-*/
++ * The reset is delegated to the MMC core: mmc_hw_reset() power cycles the
++ * card through the host's regulator/power sequence. While the Bluetooth
++ * function is bound as well, the core instead removes and re-detects the
++ * whole card so that every function driver is re-probed.
++ */
+ 
+-/*! \file   gl_rst.c
+-*    \brief  Main routines for supporintg MT6620 whole-chip reset mechanism
+-*
+-*    This file contains the support routines of Linux driver for MediaTek Inc. 802.11
+-*    Wireless LAN Adapters.
+-*/
+-
+-
+-/*******************************************************************************
+-*                         C O M P I L E R   F L A G S
+-********************************************************************************
+-*/
+-
+-/*******************************************************************************
+-*                    E X T E R N A L   R E F E R E N C E S
+-********************************************************************************
+-*/
+ #include "precomp.h"
+ #include "gl_os.h"
+-#include <linux/timer.h>
++#include <linux/device.h>
+ #include <linux/mmc/card.h>
+-
+-#if defined(CFG_AMAZON_METRICS_LOG)
+-#include <linux/metricslog.h>
+-#endif
++#include <linux/mmc/core.h>
++#include <linux/mmc/sdio_func.h>
++#include <linux/sched/clock.h>
+ 
+ #if CFG_CHIP_RESET_SUPPORT
+-static void glResetTriggerUpdateCnt(void);
+-enum _ENUM_CHIP_RESET_REASON_TYPE_T eResetReason;
+-uint64_t u8ResetTime;
+ 
+-/*******************************************************************************
+-*                              C O N S T A N T S
+-********************************************************************************
+-*/
+-#ifdef _HIF_SDIO
+-#define WAIT_CD_STAR_TIME	3
+-#define WAIT_CD_END_TIME	30
+-
+-#define MT76x8_PMU_EN_PIN_NAME		"mt76x8_pmu_en_gpio"
+-#define MT76x8_PMU_EN_DELAY_NAME	"mt76x8_pmu_en_delay"
+-#define MT76x8_PMU_EN_DEFAULT_DELAY	(5) /* Default delay 5ms */
+-
+-#define BT_NOTIFY	1
+-#define TIMEOUT_NOTIFY	2
+-
+-#define NOTIFY_SUCCESS	0
+-#define RESETTING	1
+-#define NOTIFY_REPEAT	2
+-#endif
+-
+-// update chip_reset_info.c if apcChipResetReason / apcChipResetAction have
+-// changed
+-const char *const apcChipResetReason[RST_REASON_MAX] = {
++static const char *const apcChipResetReason[RST_REASON_MAX] = {
+ 	"RST_UNKNOWN",
+ 	"RST_PROCESS_ABNORMAL_INT",
+ 	"RST_DRV_OWN_FAIL",
+@@ -119,635 +33,110 @@
+ 	"RST_PROBE_FAIL",
+ };
+ 
+-/*******************************************************************************
+-*                            P U B L I C   D A T A
+-********************************************************************************
+-*/
+-struct rst_struct rst_data;
+-
+-#ifdef _HIF_SDIO
+-
+-BOOLEAN g_fgIsCoreDumpStart = FALSE;
+-BOOLEAN g_fgIsCoreDumpEnd = FALSE;
+-BOOLEAN g_fgIsNotifyWlanRemove = FALSE;
+-BOOLEAN gl_sdio_fail = FALSE;
+-
+-struct work_struct remove_work;
+-
+-
+-wait_queue_head_t wait_core_dump_start;
+-wait_queue_head_t wait_core_dump_end;
+-struct timer_list wait_CD_start_timer;
+-struct timer_list wait_CD_end_timer;
+-
+-#endif
+-
+-/*******************************************************************************
+-*                           P R I V A T E   D A T A
+-********************************************************************************
+-*/
+-#ifdef _HIF_SDIO
+-BOOLEAN g_fgIsWifiTrig = FALSE;
+-static BOOLEAN g_fgIsBTTrig = FALSE;
+-
+-static BOOLEAN g_fgIsBTExist = TRUE;
+-static BOOLEAN g_fgIsCDEndTimeout = FALSE;
+-static BOOLEAN g_fgIsNotifyBTRemoveEnd = FALSE;
+-
+-#endif
+-/*******************************************************************************
+-*                                 M A C R O S
+-********************************************************************************
+-*/
+-#ifdef _HIF_SDIO
+-
+-#define IS_CORE_DUMP_START()	(g_fgIsCoreDumpStart)
+-#define IS_CORE_DUMP_END()	(g_fgIsCoreDumpEnd)
+-
+-#endif
+-
+-/*******************************************************************************
+-*                   F U N C T I O N   D E C L A R A T I O N S
+-********************************************************************************
+-*/
+-#ifdef _HIF_SDIO
+-static void resetInit(void);
+-
+-static INT_32 pmu_toggle(struct rst_struct *data);
+-
+-static void init_wait_CD_start_timer(void);
+-static void start_wait_CD_start_timer(void);
+-static void wait_CD_start_timeout(unsigned long data);
+-
+-static void init_wait_CD_end_timer(void);
+-static void start_wait_CD_end_timer(void);
+-static void wait_CD_end_timeout(unsigned long data);
+-
+-static void removeWlanSelf(struct work_struct *work);
+-static void probeWlanSelf(struct work_struct *work);
+-
+-static void RSTClearResource(void);
+-static void RSTClearState(void);
+-static VOID set_core_dump_start(BOOLEAN fgVal);
+-
+-static INT_32 notify_wlan_toggle_rst_end(INT_32 reserved);
+-static void RSTP2pDestroyWirelessDevice(void);
+-#endif
+-
+-
+-
+-/*******************************************************************************
+-*                              F U N C T I O N S
+-********************************************************************************
+-*/
+-static void glResetTriggerUpdateCnt(void)
+-{
+-	typedef uint32_t (*p_inc_func_type) (uint32_t);
+-	p_inc_func_type inc_func;
+-	char *reason_func_name = "incChipResetReasonCnt";
+-	void *pvAddrReason = NULL;
+-
+-	pvAddrReason = (void *) kallsyms_lookup_name(reason_func_name);
+-
+-	if (eResetReason >= 0 && eResetReason < RST_REASON_MAX) {
+-		DBGLOG(INIT, ERROR, "reset reason %s\n",
+-			apcChipResetReason[eResetReason]);
+-		if(pvAddrReason) {
+-			inc_func = (p_inc_func_type) pvAddrReason;
+-			inc_func(eResetReason);
+-		}
+-		else {
+-			DBGLOG(INIT, ERROR, "%s does not exist\n", reason_func_name);
+-		}
+-	}
+-	else
+-		DBGLOG(INIT, ERROR, "unsupported reason %d\n", eResetReason);
+-}
+-
+-#ifdef _HIF_USB
+-VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line)
+-{
+-
+-	void (*btmtk_usb_toggle_rst_pin)(void);
+-#if defined(CFG_AMAZON_METRICS_LOG)
+-        char buf[512];
+-#endif
+-
+-	glResetTriggerUpdateCnt();
+-
+-	/* Call POR(Power On Reset) off->on API provided by BT driver */
+-	btmtk_usb_toggle_rst_pin = (void *)kallsyms_lookup_name("btmtk_usb_toggle_rst_pin");
++struct rst_struct rst_data = {
++	.rst_mutex = __MUTEX_INITIALIZER(rst_data.rst_mutex),
++};
+ 
+-	if (!btmtk_usb_toggle_rst_pin) {
+-		DBGLOG(HAL, ERROR, "btmtk_usb_toggle_rst_pin() is not found\n");
+-	} else {
+-		DBGLOG(HAL, ERROR, "Trigger MT7668 POR(Power On Reset) off->on by BT driver in %s line %u\n",
+-			pucFile, u4Line);
+-		btmtk_usb_toggle_rst_pin();
+-
+-#if defined(CFG_AMAZON_METRICS_LOG)
+-		snprintf(buf, sizeof(buf), "MSTAR_usb_toggle_reset:def:pin=%i;CT;1:NR", btmtk_usb_toggle_rst_pin);
+-		log_to_metrics(ANDROID_LOG_INFO, "usb_toggle_reset_metrics", buf);
+-#endif
+-	}
++enum _ENUM_CHIP_RESET_REASON_TYPE_T eResetReason;
++uint64_t u8ResetTime;
+ 
+-}
+-#endif
++static BOOLEAN g_fgIsResetting;
+ 
+-#ifdef _HIF_SDIO
+-VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line)
++static void glResetWork(struct work_struct *work)
+ {
+-	int bet = 0;
+-	typedef int (*p_bt_fun_type) (int);
+-	p_bt_fun_type bt_func;
+-
+-	/* int btmtk_sdio_bt_trigger_core_dump(int reserved); */
+-	char *bt_func_name = "btmtk_sdio_bt_trigger_core_dump";
+-
+-	DBGLOG(HAL, INFO, "[RST] rst_mutex lock\n");
+-	mutex_lock(&(rst_data.rst_mutex));
+-
+-	if (checkResetState()) {
+-		DBGLOG(HAL, STATE, "[RST] resetting...\n");
+-		mutex_unlock(&(rst_data.rst_mutex));
+-		DBGLOG(INIT, INFO, "[RST] rst_mutex unlock\n");
++	struct sdio_func *func = rst_data.func;
++	struct mmc_card *card = func->card;
++	bool bound = func->dev.driver != NULL;
++	bool shared = atomic_read(&card->sdio_funcs_probed) > (bound ? 1 : 0);
++	int ret;
++
++	if (shared && !bound) {
++		/* an in-place power cycle would pull the rug from under Bluetooth */
++		DBGLOG(INIT, ERROR, "[RST] card is in use by another function, not resetting\n");
++		g_fgIsResetting = FALSE;
+ 		return;
+ 	}
+ 
+-	dump_stack();
+-	DBGLOG(HAL, STATE, "[RST] glResetTrigger start\n");
+-	g_fgIsWifiTrig = TRUE;
+-
+-	mutex_unlock(&(rst_data.rst_mutex));
+-	DBGLOG(INIT, INFO, "[RST] rst_mutex unlock\n");
+-
+-	resetInit();
+-
+-	/* check bt module */
+-	bt_func = (p_bt_fun_type) kallsyms_lookup_name(bt_func_name);
+-	if (bt_func) {
+-		BOOLEAN is_coredump = (~(prAdapter->fgIsChipNoAck)) & 0x1;
+-
+-		DBGLOG(INIT, STATE, "[RST] wifi driver trigger rst in %s line %u\n",
+-			pucFile, u4Line);
+-		DBGLOG(INIT, STATE, "[RST] is_coredump = %d\n",
+-							is_coredump);
+-#if CFG_ASSERT_DUMP
+-		bet = bt_func(is_coredump);
+-#else
+-		bet = bt_func(0);
+-#endif
+-
+-		if (bet) {
+-			g_fgIsBTExist = FALSE;
+-			DBGLOG(INIT, ERROR, "[RST] bt driver is not ready\n");
+-			/* error handle not yet */
+-			goto RESET_START;
+-		} else {
+-			g_fgIsBTExist = TRUE;
+-			start_wait_CD_start_timer();
+-			DBGLOG(INIT, STATE,
+-				"[RST] wait bt core dump start...\n");
+-
+-			if (!IS_CORE_DUMP_START()) {
+-				/* wait bt notify */
+-				wait_event(wait_core_dump_start,
+-					g_fgIsCoreDumpStart);
+-				DBGLOG(INIT, STATE,
+-					"[RST] wait_core_dump_start end\n");
+-			}
+-			bet = del_timer_sync(&wait_CD_start_timer);
+-			DBGLOG(INIT, INFO,
+-				"[RST] cancel wait_CD_start_timer=%d\n", bet);
+-
+-			goto RESET_START;
+-		}
+-	} else {
+-		g_fgIsBTExist = FALSE;
+-		DBGLOG(INIT, ERROR, "[RST] %s: do not get %s\n", __func__,
+-			bt_func_name);
+-		goto RESET_START;
+-
+-	}
+-
+-RESET_START:
+-
+-	/* checkResetState(); // for debug */
+-	schedule_work(&remove_work);
+-	DBGLOG(INIT, STATE, "[RST] creat remove_work\n");
+-}
+-#endif
+-
+-#ifdef _HIF_PCIE
+-VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line)
+-{
+-	DBGLOG(HAL, ERROR, "pcie does not support trigger core dump yet !!\n");
+-}
+-#endif
+-
+-void glGetRstReason(enum _ENUM_CHIP_RESET_REASON_TYPE_T
+-            eReason)
+-{
+-	if (kalIsResetting())
+-		return;
+-
+-	u8ResetTime = sched_clock();
+-	eResetReason = eReason;
+-}
+-
+-
+-#ifdef _HIF_SDIO
+-/*----------------------------------------------------------------------------*/
+-/*!
+-* \brief .
+-*
+-* \return (none)
+-*/
+-/*----------------------------------------------------------------------------*/
+-void resetInit(void)
+-{
+-	DBGLOG(INIT, STATE, "[RST] resetInit start\n");
+-
+-	g_fgIsCoreDumpStart = FALSE;
+-	g_fgIsCoreDumpEnd = FALSE;
+-	g_fgIsCDEndTimeout = FALSE;
+-	g_fgIsNotifyWlanRemove = FALSE;
+-	g_fgIsNotifyBTRemoveEnd = FALSE;
+-
+-	INIT_WORK(&remove_work, removeWlanSelf);
+-	INIT_WORK(&(rst_data.rst_work), probeWlanSelf);
+-
+-	init_waitqueue_head(&wait_core_dump_start);
+-	/* init_waitqueue_head(&wait_core_dump_end); */
+-	init_wait_CD_start_timer();
+-	init_wait_CD_end_timer();
+-
+-	DBGLOG(INIT, STATE, "[RST] resetInit end\n");
+-
+-}
+-static void RSTClearResource(void)
+-{
+-	DBGLOG(INIT, STATE, "[RST] resetClear start\n");
+-
+-	del_timer_sync(&wait_CD_start_timer);
+-	del_timer_sync(&wait_CD_end_timer);
+-
+-	/* cancel_work_sync(&rst_data.rst_work); */
+-	cancel_work_sync(&remove_work);
+-
+-	gl_sdio_fail = FALSE;
+-	DBGLOG(INIT, STATE, "[RST] resetClear end\n");
+-}
+-
+-static void RSTClearState(void)
+-{
+-	DBGLOG(INIT, STATE, "[RST] RSTClearState\n");
+-	g_fgIsWifiTrig = FALSE;
+-	g_fgIsBTTrig = FALSE;
+-	g_fgIsNotifyWlanRemove = FALSE;
+-}
+-
+-void removeWlanSelf(struct work_struct *work)
+-{
+-	int bet = 0;
+-	typedef int (*p_bt_fun_type) (void);
+-	p_bt_fun_type bt_func;
+-	/* int btmtk_sdio_notify_wlan_remove_end(void) */
+-	char *bt_func_name = "btmtk_sdio_notify_wlan_remove_end";
+-
+-	DBGLOG(INIT, STATE, "[RST] check entry_conut = %d\n",
+-						rst_data.entry_conut);
++	/* let cfg80211/ioctl callers that are already inside the driver finish */
+ 	while (rst_data.entry_conut != 0)
+ 		kalMsleep(100);
+ 
+-	DBGLOG(INIT, STATE, "[RST] start mtk_sdio_remove\n");
+-	glResetTriggerUpdateCnt();
+-#if MTK_WCN_HIF_SDIO
+-	bet = mtk_sdio_remove();
+-#else
+-	mtk_sdio_remove(rst_data.func);
+-#endif
+-	DBGLOG(INIT, STATE, "[RST] mtk_sdio_remove end\n");
+-
+-	DBGLOG(INIT, STATE, "[RST] RSTP2pDestroyWirelessDevice start\n");
+-	RSTP2pDestroyWirelessDevice();
+-	DBGLOG(INIT, STATE, "[RST] RSTP2pDestroyWirelessDevice end\n");
+-
+-	/* notify bt wifi remove end */
+-	bt_func = (p_bt_fun_type) kallsyms_lookup_name(bt_func_name);
+-	if (bt_func) {
+-
+-		DBGLOG(INIT, STATE, "[RST] notify bt remove...\n");
+-		bet = bt_func();
+-		if (bet) {
+-			g_fgIsBTExist = FALSE;
+-			DBGLOG(INIT, ERROR, "[RST] notify bt fail\n");
+-			notify_wlan_toggle_rst_end(0);
+-		} else {
+-			g_fgIsNotifyBTRemoveEnd = TRUE;
+-			DBGLOG(INIT, STATE, "[RST] notify bt remove end\n");
+-			start_wait_CD_end_timer();
+-		}
+-	} else {
+-		g_fgIsBTExist = FALSE;
+-		DBGLOG(INIT, ERROR, "[RST] do not get %s\n",
+-			bt_func_name);
+-		notify_wlan_toggle_rst_end(0);
+-	}
+-
+-}
+-
+-void probeWlanSelf(struct work_struct *work)
+-{
+-	INT_32 i4Status = 0;
+-
+-	DBGLOG(INIT, INFO, "[RST] g_fgIsBTExist=%d\n", g_fgIsBTExist);
+-	DBGLOG(INIT, INFO, "[RST] g_fgIsCDEndTimeout=%d\n",
+-							g_fgIsCDEndTimeout);
+-	DBGLOG(INIT, INFO, "[RST] g_fgIsNotifyBTRemoveEnd=%d\n",
+-						g_fgIsNotifyBTRemoveEnd);
+-
+-	while (g_fgIsNotifyBTRemoveEnd == FALSE && g_fgIsBTExist == TRUE)
+-		kalMsleep(10);
+-
+-	DBGLOG(INIT, STATE, "[RST] probeWlanSelf start\n");
+-
+-	if (g_fgIsBTExist == FALSE ||  g_fgIsCDEndTimeout == TRUE) {
+-
+-		DBGLOG(INIT, WARN, "[RST] sdio_claim_host\n");
+-		sdio_claim_host(rst_data.func);
+-
+-		i4Status = pmu_toggle(&rst_data);
+-		if (i4Status) {
+-			DBGLOG(INIT, WARN,
+-				"[RST] pmu_toggle fail num=%d!\n"
+-				, i4Status);
+-			return;
+-		}
+-		kalMsleep(500);
+-
+-		DBGLOG(INIT, WARN, "[RST] sdio_reset_comm\n");
+-		i4Status = sdio_reset_comm(rst_data.func->card);
+-		if (i4Status) {
+-			DBGLOG(INIT, ERROR,
+-				"[RST] sdio_reset_comm fail i4Status=%d!\n"
+-						, i4Status);
+-		}
+-		kalMsleep(1000);
+-
+-		sdio_release_host(rst_data.func);
+-		DBGLOG(INIT, WARN, "[RST] sdio_release_host\n");
+-	}
+-
+-	RSTClearResource();
+-
+-	DBGLOG(INIT, STATE, "[RST] mtk_sdio_probe start\n");
+-#if MTK_WCN_HIF_SDIO
+-	i4Status = mtk_sdio_probe(rst_data.func, &mtk_sdio_ids[1]);
+-#else
+-	i4Status = mtk_sdio_probe(rst_data.func, &mtk_sdio_ids[1]);
+-#endif
+-	if (i4Status) {
+-		DBGLOG(INIT, ERROR, "[RST] mtk_sdio_probe fail num=%d!\n"
+-			, i4Status);
++	/*
++	 * Sole user: tear the WLAN function down before the chip loses power.
++	 * Shared card: the MMC core unbinds every function itself.
++	 */
++	if (!shared)
++		device_release_driver(&func->dev);
++
++	sdio_claim_host(func);
++	ret = mmc_hw_reset(card);
++	sdio_release_host(func);
++
++	if (ret < 0) {
++		DBGLOG(INIT, ERROR, "[RST] mmc_hw_reset failed: %d\n", ret);
++		g_fgIsResetting = FALSE;
++		return;
+ 	}
+ 
+-	RSTClearState();
+-
+-	DBGLOG(INIT, STATE, "[RST] resetWlanSelf end\n");
+-}
+-
+-void init_wait_CD_start_timer(void)
+-{
+-	DBGLOG(INIT, INFO, "[RST] init CD start timer\n");
+-	init_timer(&wait_CD_start_timer);
+-	wait_CD_start_timer.function = wait_CD_start_timeout;
+-}
+-
+-void start_wait_CD_start_timer(void)
+-{
+-	DBGLOG(INIT, LOUD, "[RST] create CD start timer\n");
+-
+-	wait_CD_start_timer.expires = jiffies + (WAIT_CD_STAR_TIME * HZ);
+-	wait_CD_start_timer.data = ((unsigned long) 0);
+-	add_timer(&wait_CD_start_timer);
++	/* ret > 0: the card is being removed and re-detected by the MMC core */
++	if (ret == 0 && device_attach(&func->dev) < 0)
++		DBGLOG(INIT, ERROR, "[RST] re-probe failed\n");
+ }
+ 
+-void wait_CD_start_timeout(unsigned long data)
+-{
+-	DBGLOG(INIT, ERROR, "[RST] timeout=%d\n", WAIT_CD_STAR_TIME);
+-	DBGLOG(INIT, ERROR, "[RST] g_fgIsCoreDumpStart = %d\n",
+-						g_fgIsCoreDumpStart);
+-	DBGLOG(INIT, ERROR, "[RST] wake up glResetTrigger\n");
+-	wake_up(&wait_core_dump_start);
+-	set_core_dump_start(TRUE);
+-	g_fgIsBTExist = FALSE;
+-}
+-
+-void init_wait_CD_end_timer(void)
+-{
+-	DBGLOG(INIT, INFO, "[RST] init CD end timer\n");
+-	init_timer(&wait_CD_end_timer);
+-	wait_CD_end_timer.function = wait_CD_end_timeout;
+-}
+-
+-void start_wait_CD_end_timer(void)
+-{
+-	DBGLOG(INIT, STATE, "[RST] create CD end timer\n");
+-	wait_CD_end_timer.expires = jiffies + (WAIT_CD_END_TIME * HZ);
+-	wait_CD_end_timer.data = ((unsigned long) 0);
+-	add_timer(&wait_CD_end_timer);
+-}
+-void wait_CD_end_timeout(unsigned long data)
+-{
+-	DBGLOG(INIT, ERROR, "[RST] timeout=%ld\n", WAIT_CD_END_TIME);
+-	DBGLOG(INIT, ERROR, "[RST] g_fgIsCoreDumpEnd = %d\n",
+-		g_fgIsCoreDumpEnd);
+-
+-	if (g_fgIsCoreDumpEnd == FALSE) {
+-		g_fgIsCDEndTimeout = TRUE;
+-		notify_wlan_toggle_rst_end(0);
+-	}
+-}
++static DECLARE_WORK(rst_work, glResetWork);
+ 
+ BOOLEAN checkResetState(void)
+ {
+-#if 0
+-	pr_warn("[RST] g_fgIsWifiTrig=%d\n", g_fgIsWifiTrig);
+-	pr_warn("[RST] g_fgIsBTTrig=%d\n", g_fgIsBTTrig);
+-#endif
+-	return (g_fgIsWifiTrig | g_fgIsBTTrig);
+-}
+-/*----------------------------------------------------------------------------*/
+-/*!
+-* \brief .
+-*
+-* \return (none)
+-*/
+-/*----------------------------------------------------------------------------*/
+-VOID set_core_dump_start(BOOLEAN fgVal)
+-{
+-	DBGLOG(INIT, ERROR, "[RST] set_core_dump_start = %d\n", fgVal);
+-	g_fgIsCoreDumpStart = fgVal;
+-}
+-INT_32 bt_notify_wlan_remove(INT_32 reserved)
+-{
+-	if (g_fgIsNotifyWlanRemove) {
+-		DBGLOG(INIT, ERROR, "[RST] g_fgIsNotifyWlanRemove=%d\n",
+-			g_fgIsNotifyWlanRemove);
+-		return NOTIFY_REPEAT;
+-	}
+-	g_fgIsNotifyWlanRemove = TRUE;
+-	DBGLOG(INIT, ERROR, "[RST] bt notify cd start...\n");
+-	if (g_fgIsWifiTrig) {
+-		DBGLOG(INIT, ERROR, "[RST] wake up glResetTrigger\n");
+-		set_core_dump_start(TRUE);
+-		wake_up(&wait_core_dump_start);
+-	} else {
+-		g_fgIsBTTrig = TRUE;
+-		g_fgIsBTExist = TRUE;
+-		resetInit();
+-		set_core_dump_start(TRUE);
+-		glGetRstReason(RST_BT_TRIGGER);
+-		schedule_work(&remove_work);
+-		DBGLOG(INIT, ERROR, "[RST] creat remove_work\n");
+-	}
+-	DBGLOG(INIT, ERROR, "[RST] bt notify cd start end\n");
+-	return NOTIFY_SUCCESS;
+-
++	return g_fgIsResetting;
+ }
+ 
+-INT_32 notify_wlan_remove_start(INT_32 reserved)
+-{
+-	return bt_notify_wlan_remove(reserved);
+-}
+-EXPORT_SYMBOL(notify_wlan_remove_start);
+-/*----------------------------------------------------------------------------*/
+-/*!
+-* \brief .
+-*
+-* \return (none)
+-*/
+-/*----------------------------------------------------------------------------*/
+-VOID set_core_dump_end(BOOLEAN fgVal)
++VOID glGetRstReason(enum _ENUM_CHIP_RESET_REASON_TYPE_T eReason)
+ {
+-	DBGLOG(INIT, INFO, "[RST] g_fgIsCoreDumpEnd = %d\n", fgVal);
+-	g_fgIsCoreDumpEnd = fgVal;
+-}
+-
+-INT_32 notify_wlan_toggle_rst_end(INT_32 reserved)
+-{
+-	/* create work queue */
+-	DBGLOG(INIT, STATE, "[RST] bt notify CD end\n");
+-	set_core_dump_end(TRUE);
+-	schedule_work(&rst_data.rst_work);
+-	DBGLOG(INIT, STATE, "[RST] create probe work\n");
+-
+-	/* cencel timer */
+-	if(g_fgIsCDEndTimeout != TRUE) {
+-		DBGLOG(INIT, STATE, "[RST] del CD_end_timer, pending %d\n",  timer_pending(&wait_CD_end_timer));
+-		del_timer_sync(&wait_CD_end_timer);
+-	}
++	if (checkResetState())
++		return;
+ 
+-	return NOTIFY_SUCCESS;
++	u8ResetTime = sched_clock();
++	eResetReason = eReason;
+ }
+-EXPORT_SYMBOL(notify_wlan_toggle_rst_end);
+ 
+-INT_32 pmu_toggle(struct rst_struct *data)
++VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line)
+ {
+-	UINT_32 pmu_en_delay = MT76x8_PMU_EN_DEFAULT_DELAY;
+-	int pmu_en;
+-	struct device *prDev;
+-	INT_32 i4Status = 0;
+-
+-	typedef void (*p_sdio_fun_type) (int, struct sdio_func *func);
+-	p_sdio_fun_type sdio_func;
+-	/* int btmtk_sdio_notify_wlan_remove_end(void) */
+-	char *sdio_func_name = "sdio_set_card_clkpd";
+-
+-	ASSERT(data);
+-
+-	/* stop mtk sdio clk */
+-	sdio_func = (p_sdio_fun_type) kallsyms_lookup_name(sdio_func_name);
+-	if (sdio_func) {
+-		sdio_func(0, data->func);
+-		DBGLOG(INIT, STATE, "[RST] stop sdio clk\n");
+-	} else {
+-		DBGLOG(INIT, ERROR, "[RST] do not get %s\n", sdio_func);
+-	}
+-
+-	DBGLOG(INIT, STATE, "[RST] get device\n");
+-	prDev = mmc_dev(data->func->card->host);
+-	if (!prDev) {
+-		DBGLOG(INIT, ERROR, "unable to get struct dev for wlan\n");
+-		return WLAN_STATUS_FAILURE;
++	mutex_lock(&rst_data.rst_mutex);
++	if (checkResetState()) {
++		mutex_unlock(&rst_data.rst_mutex);
++		return;
+ 	}
++	g_fgIsResetting = TRUE;
++	mutex_unlock(&rst_data.rst_mutex);
+ 
+-	DBGLOG(INIT, STATE, "[RST] pmu reset\n");
+-	pmu_en = of_get_named_gpio(prDev->of_node, MT76x8_PMU_EN_PIN_NAME, 0);
+-
+-	if (gpio_is_valid(pmu_en)) {
+-		i4Status = of_property_read_u32(prDev->of_node,
+-					   MT76x8_PMU_EN_DELAY_NAME,
+-					   &pmu_en_delay);
+-		if (i4Status) {
+-			DBGLOG(INIT, ERROR,
+-			"[RST] undefined pmu_en delay, use default %ums\n",
+-				i4Status);
+-		}
+-		gpio_direction_output(pmu_en, 0);
+-		mdelay(pmu_en_delay);
+-		gpio_direction_output(pmu_en, 1);
+-	} else {
+-		DBGLOG(INIT, ERROR, "[RST] invalid gpio %s\n",
+-			MT76x8_PMU_EN_PIN_NAME);
+-		return WLAN_STATUS_FAILURE;
+-	}
++	if (eResetReason > 0 && eResetReason < RST_REASON_MAX)
++		DBGLOG(INIT, ERROR, "[RST] chip reset (%s) triggered in %s line %u\n",
++		       apcChipResetReason[eResetReason], pucFile, u4Line);
+ 
+-	return WLAN_STATUS_SUCCESS;
++	schedule_work(&rst_work);
+ }
+ 
+-void RSTP2pDestroyWirelessDevice(void)
++/* Called when the function is (re-)probed, whether that succeeds or not. */
++VOID glResetDone(void)
+ {
+-	int i = 0;
+-
+-	for (i = 1; i < KAL_P2P_NUM; i++) {
+-
+-		if (gprP2pRoleWdev[i] == NULL)
+-			continue;
+-
+-		DBGLOG(INIT, STATE,
+-			"glP2pDestroyWirelessDevice[%d] (0x%p)\n",
+-					i, gprP2pRoleWdev[i]->wiphy);
+-		set_wiphy_dev(gprP2pRoleWdev[i]->wiphy, NULL);
+-		wiphy_unregister(gprP2pRoleWdev[i]->wiphy);
+-		wiphy_free(gprP2pRoleWdev[i]->wiphy);
+-		kfree(gprP2pRoleWdev[i]);
+-
+-		gprP2pRoleWdev[i] = NULL;
+-	}
+-
++	g_fgIsResetting = FALSE;
+ }
+ 
+-#else
+-BOOLEAN checkResetState(void)
++VOID glResetUninit(void)
+ {
+-	return FALSE;
++	cancel_work_sync(&rst_work);
+ }
+-#endif
++
+ #endif /* CFG_CHIP_RESET_SUPPORT */
+ 
+-/*----------------------------------------------------------------------------*/
+-/*!
+- * @brief This routine is called for checking if connectivity chip is resetting
+- *
+- * @param   None
+- *
+- * @retval  TRUE
+- *          FALSE
++/*
++ * This routine is called for checking if the connectivity chip is resetting.
+  */
+-/*----------------------------------------------------------------------------*/
+ BOOLEAN kalIsResetting(VOID)
+ {
++#if CFG_CHIP_RESET_SUPPORT
++	return checkResetState();
++#else
+ 	return FALSE;
++#endif
+ }
+--- a/os/linux/gl_wext.c
++++ b/os/linux/gl_wext.c
+@@ -899,22 +899,22 @@
+ 
+ 		switch (eNetWorkType) {
+ 		case PARAM_NETWORK_TYPE_DS:
+-			strncpy(pcName, "IEEE 802.11b", sizeof(((struct iwreq *)0)->u.name));
++			kalStrnCpy(pcName, "IEEE 802.11b", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		case PARAM_NETWORK_TYPE_OFDM24:
+-			strncpy(pcName, "IEEE 802.11bgn", sizeof(((struct iwreq *)0)->u.name));
++			kalStrnCpy(pcName, "IEEE 802.11bgn", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		case PARAM_NETWORK_TYPE_AUTOMODE:
+ 		case PARAM_NETWORK_TYPE_OFDM5:
+-			strncpy(pcName, "IEEE 802.11abgn", sizeof(((struct iwreq *)0)->u.name));
++			kalStrnCpy(pcName, "IEEE 802.11abgn", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		case PARAM_NETWORK_TYPE_FH:
+ 		default:
+-			strncpy(pcName, "IEEE 802.11", sizeof(((struct iwreq *)0)->u.name));
++			kalStrnCpy(pcName, "IEEE 802.11", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		}
+ 	} else {
+-		strncpy(pcName, "Disconnected", sizeof(((struct iwreq *)0)->u.name));
++		kalStrnCpy(pcName, "Disconnected", sizeof(((struct iwreq *)0)->u.name));
+ 	}
+ 
+ 	return 0;
+--- a/os/linux/gl_wext_priv.c
++++ b/os/linux/gl_wext_priv.c
+@@ -2094,7 +2094,7 @@
+ 
+ 	ASSERT(IW_IS_GET(u2Cmd));
+ 	if (prIwReqData->data.length != 0) {
+-		if (!access_ok(VERIFY_READ, prIwReqData->data.pointer, prIwReqData->data.length)) {
++		if (!access_ok(prIwReqData->data.pointer, prIwReqData->data.length)) {
+ 			DBGLOG(REQ, INFO, "%s access_ok Read fail written = %d\n", __func__, i4BytesWritten);
+ 			return -EFAULT;
+ 		}
+@@ -2131,7 +2131,7 @@
+ 	/* trick,hack in ./net/wireless/wext-priv.c ioctl_private_iw_point */
+ 	/* because the cmd number is even (set), the return string will not be copy_to_user */
+ 	ASSERT(IW_IS_SET(u2Cmd));
+-	if (!access_ok(VERIFY_WRITE, prIwReqData->data.pointer, i4BytesWritten)) {
++	if (!access_ok(prIwReqData->data.pointer, i4BytesWritten)) {
+ 		DBGLOG(REQ, INFO, "%s access_ok Write fail written = %d\n", __func__, i4BytesWritten);
+ 		return -EFAULT;
+ 	}
+@@ -2567,10 +2567,6 @@
+ #endif
+ 
+ #define CMD_WIFI_DISABLE_TEST  	"WIFI_DISABLE_TEST"
+-#if CFG_CHIP_RESET_SUPPORT
+-#define CMD_GET_FW_RESET_CNT		"GET_FW_RESET_CNT"
+-#define CMD_RESET_FW_RESET_CNT		"RST_FW_RESET_CNT"
+-#endif
+ 
+ static UINT_8 g_ucMiracastMode = MIRACAST_MODE_OFF;
+ 
+@@ -15374,89 +15370,6 @@
+ 	return i4BytesWritten;
+ }
+ 
+-#if CFG_CHIP_RESET_SUPPORT
+-static int priv_driver_get_chip_reset_cnt(IN struct net_device *prNetDev,
+-				IN char *pcCommand, IN int i4TotalLen)
+-{
+-	struct GLUE_INFO *prGlueInfo = NULL;
+-	int32_t i4BytesWritten = 0;
+-	uint32_t i = 0;
+-	extern const char *const apcChipResetReason[];
+-
+-	typedef uint32_t (*p_get_func_type) (uint32_t);
+-	p_get_func_type get_func;
+-	char *reason_func_name = "getChipResetReasonCnt";
+-	void *pvAddrReason = NULL;
+-
+-	if (!prNetDev) {
+-		DBGLOG(REQ, ERROR, "prNetDev == NULL unexpected\n");
+-		return WLAN_STATUS_FAILURE;
+-	}
+-
+-	if (GLUE_CHK_PR2(prNetDev, pcCommand) == FALSE)
+-	return -1;
+-
+-	prGlueInfo = *((struct GLUE_INFO **) netdev_priv(prNetDev));
+-
+-	DBGLOG(REQ, LOUD, "command is %s\n", pcCommand);
+-
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n");
+-	pvAddrReason = (void *) kallsyms_lookup_name(reason_func_name);
+-
+-	if(pvAddrReason) {
+-		get_func = (p_get_func_type) pvAddrReason;
+-
+-		for(i=0; i<RST_REASON_MAX; i++) {
+-			LOGBUF(pcCommand, i4TotalLen, i4BytesWritten,
+-				"\t[%s] = %d\n",
+-				apcChipResetReason[i], get_func(i));
+-		}
+-	}
+-	else {
+-		DBGLOG(REQ, ERROR, "%s does not exist\n", reason_func_name);
+-	}
+-
+-	LOGBUF(pcCommand, i4TotalLen, i4BytesWritten, "\n");
+-
+-	return i4BytesWritten;
+-}
+-static int priv_driver_rst_chip_rst_cnt(IN struct net_device *prNetDev,
+-				IN char *pcCommand, IN int i4TotalLen)
+-{
+-	struct GLUE_INFO *prGlueInfo = NULL;
+-	int32_t i4BytesWritten = 0;
+-
+-	typedef void (*p_rst_func_type) (void);
+-	p_rst_func_type rst_func;
+-	char *reason_func_name = "rstChipResetReasonCnt";
+-	void *pvAddrReason = NULL;
+-
+-	if (!prNetDev) {
+-		DBGLOG(REQ, ERROR, "prNetDev == NULL unexpected\n");
+-		return WLAN_STATUS_FAILURE;
+-	}
+-
+-	if (GLUE_CHK_PR2(prNetDev, pcCommand) == FALSE)
+-	return -1;
+-
+-	prGlueInfo = *((struct GLUE_INFO **) netdev_priv(prNetDev));
+-
+-	DBGLOG(REQ, LOUD, "command is %s\n", pcCommand);
+-
+-	pvAddrReason = (void *) kallsyms_lookup_name(reason_func_name);
+-
+-	if(pvAddrReason) {
+-		rst_func = (p_rst_func_type) pvAddrReason;
+-		rst_func();
+-	}
+-	else {
+-		DBGLOG(REQ, ERROR, "%s does not exist\n", reason_func_name);
+-	}
+-
+-	return i4BytesWritten;
+-}
+-#endif
+-
+ 
+ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN INT_32 i4TotalLen)
+ {
+@@ -15941,12 +15854,6 @@
+ 			i4BytesWritten = priv_driver_get_1xtx_status(prNetDev, pcCommand, i4TotalLen);
+ 		else if (strnicmp(pcCommand, CMD_TEST_1XTX_STATUS, strlen(CMD_TEST_1XTX_STATUS)) == 0)
+ 			i4BytesWritten = priv_driver_test_1xtx_status(prNetDev, pcCommand, i4TotalLen);
+-#if CFG_CHIP_RESET_SUPPORT
+-		else if (strnicmp(pcCommand, CMD_GET_FW_RESET_CNT, strlen(CMD_GET_FW_RESET_CNT)) == 0)
+-			i4BytesWritten = priv_driver_get_chip_reset_cnt(prNetDev, pcCommand, i4TotalLen);
+-		else if (strnicmp(pcCommand, CMD_RESET_FW_RESET_CNT, strlen(CMD_RESET_FW_RESET_CNT)) == 0)
+-			i4BytesWritten = priv_driver_rst_chip_rst_cnt(prNetDev, pcCommand, i4TotalLen);
+-#endif
+ 		else
+ 		i4BytesWritten = priv_cmd_not_support(prNetDev, pcCommand, i4TotalLen);
+ 
+--- a/os/linux/hif/sdio/sdio.c
++++ b/os/linux/hif/sdio/sdio.c
+@@ -85,9 +85,6 @@
+ #endif
+ 
+ #include <linux/mm.h>
+-#ifndef CONFIG_X86
+-#include <asm/memory.h>
+-#endif
+ 
+ #include "mt66xx_reg.h"
+ 
+@@ -327,31 +324,13 @@
+ int mtk_sdio_probe(struct sdio_func *func, const struct sdio_device_id *id)
+ {
+ 	int ret = 0;
+-	/* int i = 0; */
+-	pr_warn("start mtk_sdio_probe\n");
+ 
+ 	ASSERT(func);
+ 	ASSERT(id);
+ 
+-#if 0
+-	dev_warn("Basic struct size checking...\n");
+-	dev_warn("sizeof(struct device) = %d\n", sizeof(struct device));
+-	dev_warn("sizeof(struct mmc_host) = %d\n", sizeof(struct mmc_host));
+-	dev_warn("sizeof(struct mmc_card) = %d\n", sizeof(struct mmc_card));
+-	dev_warn("sizeof(struct mmc_driver) = %d\n", sizeof(struct mmc_driver));
+-	dev_warn("sizeof(struct mmc_data) = %d\n", sizeof(struct mmc_data));
+-	dev_warn("sizeof(struct mmc_command) = %d\n",
+-			sizeof(struct mmc_command));
+-	dev_warn("sizeof(struct mmc_request) = %d\n",
+-			sizeof(struct mmc_request));
+-	dev_warn("sizeof(struct sdio_func) = %d\n", sizeof(struct sdio_func));
+-
+-	dev_warn("Card information checking...\n");
+-	dev_warn("func = 0x%p\n", func);
+-	dev_warn("Number of info = %d:\n", func->card->num_info);
+-
+-	for (i = 0; i < func->card->num_info; i++)
+-		dev_warn("info[%d]: %s\n", i, func->card->info[i]);
++#if CFG_CHIP_RESET_SUPPORT
++	/* a (re-)probe ends any whole-chip reset that was in progress */
++	glResetDone();
+ #endif
+ 
+ 	sdio_claim_host(func);
+@@ -359,19 +338,21 @@
+ 	sdio_release_host(func);
+ 
+ 	if (ret) {
+-		pr_err("sdio_enable_func failed!\n");
++		dev_err(&func->dev, "sdio_enable_func failed: %d\n", ret);
+ 		goto out;
+ 	}
+-	/* dev_warn("sdio_enable_func done!\n"); */
+ 
+ 	if (pfWlanProbe((PVOID) func, (PVOID) id->driver_data) != WLAN_STATUS_SUCCESS) {
+-		pr_err("pfWlanProbe fail!call pfWlanRemove()\n");
++		dev_err(&func->dev, "WLAN probe failed\n");
+ 		pfWlanRemove();
+-		ret = -1;
++
++		sdio_claim_host(func);
++		sdio_disable_func(func);
++		sdio_release_host(func);
++		ret = -EIO;
+ 	}
+ 
+ out:
+-	pr_warn("mtk_sdio_probe() done(%d)\n", ret);
+ 	return ret;
+ }
+ #endif
+@@ -519,20 +500,6 @@
+ 	return 0;
+ }
+ 
+-static int mtk_sdio_suspend(struct device *pDev, pm_message_t state)
+-{
+-	/* printk(KERN_INFO "mtk_sdio: mtk_sdio_suspend dev(0x%p)\n", pDev); */
+-	/* printk(KERN_INFO "mtk_sdio: MediaTek SDIO WLAN driver\n"); */
+-
+-	return mtk_sdio_pm_suspend(pDev);
+-}
+-
+-int mtk_sdio_resume(struct device *pDev)
+-{
+-	/* printk(KERN_INFO "mtk_sdio: mtk_sdio_resume dev(0x%p)\n", pDev); */
+-
+-	return mtk_sdio_pm_resume(pDev);
+-}
+ #if (CFG_SDIO_ASYNC_IRQ_AUTO_ENABLE == 1)
+ int mtk_sdio_async_irq_enable(struct sdio_func *func)
+ {
+@@ -616,9 +583,6 @@
+ 	mtk_sdio_driver.probe = mtk_sdio_probe;
+ 	mtk_sdio_driver.remove = mtk_sdio_remove;
+ 
+-	mtk_sdio_driver.drv.suspend = mtk_sdio_suspend;
+-	mtk_sdio_driver.drv.resume = mtk_sdio_resume;
+-
+ 	ret = (sdio_register_driver(&mtk_sdio_driver) == 0) ? WLAN_STATUS_SUCCESS : WLAN_STATUS_FAILURE;
+ #endif
+ 
+@@ -644,6 +608,9 @@
+ 	mtk_wcn_hif_sdio_client_unreg(&cltInfo);
+ #else
+ 	sdio_unregister_driver(&mtk_sdio_driver);
++#if CFG_CHIP_RESET_SUPPORT
++	glResetUninit();
++#endif
+ #endif
+ }				/* end of glUnregisterBus() */
+ 
+@@ -697,8 +664,6 @@
+ 	mutex_init(&prHif->rRxDeAggQueMutex);
+ #if CFG_CHIP_RESET_SUPPORT
+ 	rst_data.func = prGlueInfo->rHifInfo.func;
+-	mutex_init(&(rst_data.rst_mutex));
+-	/* dev_warn("[RST]set rst_data.func = 0x%p\n", rst_data.func); */
+ #endif
+ 
+ }				/* end of glSetHifInfo() */
+--- a/os/linux/include/gl_cfg80211.h
++++ b/os/linux/include/gl_cfg80211.h
+@@ -164,28 +164,31 @@
+ /* cfg80211 hooks */
+ int
+ mtk_cfg80211_change_iface(struct wiphy *wiphy,
+-			  struct net_device *ndev, enum nl80211_iftype type, u32 *flags, struct vif_params *params);
++			  struct net_device *ndev, enum nl80211_iftype type, struct vif_params *params);
+ 
+ int
+ mtk_cfg80211_add_key(struct wiphy *wiphy,
+-		     struct net_device *ndev,
++		     struct wireless_dev *wdev, int link_id,
+ 		     u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params);
+ 
+ int
+ mtk_cfg80211_get_key(struct wiphy *wiphy,
+-		     struct net_device *ndev,
++		     struct wireless_dev *wdev, int link_id,
+ 		     u8 key_index,
+ 		     bool pairwise,
+ 		     const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *));
+ 
+ int
+-mtk_cfg80211_del_key(struct wiphy *wiphy, struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr);
++mtk_cfg80211_del_key(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
++		     u8 key_index, bool pairwise, const u8 *mac_addr);
+ 
+ int
+-mtk_cfg80211_set_default_key(struct wiphy *wiphy, struct net_device *ndev, u8 key_index, bool unicast, bool multicast);
++mtk_cfg80211_set_default_key(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			     u8 key_index, bool unicast, bool multicast);
+ 
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+-int mtk_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev, const u8 *mac, struct station_info *sinfo);
++int mtk_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev, const u8 *mac,
++			     struct station_info *sinfo);
+ #else
+ int mtk_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev, u8 *mac, struct station_info *sinfo);
+ #endif
+@@ -226,14 +229,15 @@
+ 
+ int mtk_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 				   struct wireless_dev *wdev,
+-				   struct ieee80211_channel *chan, unsigned int duration, u64 *cookie);
++				   struct ieee80211_channel *chan, unsigned int duration,
++				   u64 cookie, const u8 *rx_addr);
+ 
+ int mtk_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy, struct wireless_dev *wdev, u64 cookie);
+ #if KERNEL_VERSION(3, 14, 0) <= CFG80211_VERSION_CODE
+ int mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			struct wireless_dev *wdev,
+ 			struct cfg80211_mgmt_tx_params *params,
+-			u64 *cookie);
++			u64 cookie);
+ #else
+ int mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			 struct wireless_dev *wdev,
+@@ -242,8 +246,8 @@
+ 			 const u8 *buf, size_t len, bool no_cck, bool dont_wait_for_ack, u64 *cookie);
+ #endif
+ 
+-void mtk_cfg80211_mgmt_frame_register(IN struct wiphy *wiphy,
+-				      IN struct wireless_dev *wdev, IN u16 frame_type, IN bool reg);
++void mtk_cfg80211_update_mgmt_frame_registrations(IN struct wiphy *wiphy,
++				      IN struct wireless_dev *wdev, IN struct mgmt_frame_regs *upd);
+ 
+ int mtk_cfg80211_mgmt_tx_cancel_wait(struct wiphy *wiphy, struct wireless_dev *wdev, u64 cookie);
+ 
+@@ -288,21 +292,21 @@
+ 
+ #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+ int
+-mtk_cfg80211_change_station(struct wiphy *wiphy, struct net_device *ndev,
++mtk_cfg80211_change_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 			    const u8 *mac, struct station_parameters *params);
+ 
+-int mtk_cfg80211_add_station(struct wiphy *wiphy, struct net_device *ndev,
++int mtk_cfg80211_add_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 			     const u8 *mac, struct station_parameters *params);
+ 
+ #if KERNEL_VERSION(3, 19, 0) <= CFG80211_VERSION_CODE
+-int mtk_cfg80211_del_station(struct wiphy *wiphy, struct net_device *ndev, struct station_del_parameters *params);
++int mtk_cfg80211_del_station(struct wiphy *wiphy, struct wireless_dev *wdev, struct station_del_parameters *params);
+ #else
+ int mtk_cfg80211_del_station(struct wiphy *wiphy, struct net_device *ndev,
+ 		const u8 *mac);
+ #endif
+ #if KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE
+ int mtk_cfg80211_tdls_mgmt(struct wiphy *wiphy, struct net_device *dev,
+-			   const u8 *peer, u8 action_code, u8 dialog_token,
++			   const u8 *peer, int link_id, u8 action_code, u8 dialog_token,
+ 			   u16 status_code, u32 peer_capability,
+ 			   bool initiator, const u8 *buf, size_t len);
+ #else
+--- /dev/null
++++ b/os/linux/include/gl_cfg80211_compat.h
+@@ -0,0 +1,116 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * The kernel APIs this driver was ported to (Linux 7.3, lidar-mainline), and
++ * the older kernels it also builds on (Pinna's 6.12, ADR 0031). The driver
++ * keeps the 7.3 signatures. On an older kernel the cfg80211 ops tables name
++ * the wrappers in gl_cfg80211_compat.c instead, which adapt the arguments:
++ *
++ *   7.3   the core assigns the cookie of remain_on_channel and mgmt_tx and
++ *         passes it in (914781c72813); before, the driver returns one.
++ *   7.1   the key and station ops, and cfg80211_new_sta()/cfg80211_del_sta(),
++ *         take the wireless_dev; before, the net_device.
++ *   6.17  set_wiphy_params, set_tx_power and get_tx_power take radio_idx.
++ *   6.16  from_timer() became timer_container_of().
++ *   6.14  get_tx_power takes link_id.
++ */
++
++#ifndef _GL_CFG80211_COMPAT_H
++#define _GL_CFG80211_COMPAT_H
++
++#include <linux/version.h>
++#include <linux/timer.h>
++#include <net/cfg80211.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
++#define timer_container_of(var, callback_timer, timer_fieldname) \
++	from_timer(var, callback_timer, timer_fieldname)
++#endif
++
++/* What cfg80211_new_sta() and cfg80211_del_sta() take, from a net_device. */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
++#define MTK_CFG80211_STA_DEV(ndev)	(ndev)
++#else
++#define MTK_CFG80211_STA_DEV(ndev)	((ndev)->ieee80211_ptr)
++#endif
++
++/* The op for this kernel: the driver's function, or its wrapper. */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
++#define MTK_OP_WDEV(fn)		fn##_ndev
++#else
++#define MTK_OP_WDEV(fn)		fn
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++#define MTK_OP_COOKIE(fn)	fn##_cookie_out
++#else
++#define MTK_OP_COOKIE(fn)	fn
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
++#define MTK_OP_RADIO(fn)	fn##_no_radio
++#else
++#define MTK_OP_RADIO(fn)	fn
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
++int mtk_cfg80211_add_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			      u8 key_index, bool pairwise, const u8 *mac_addr,
++			      struct key_params *params);
++int mtk_cfg80211_get_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			      u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
++			      void (*callback)(void *cookie, struct key_params *));
++int mtk_cfg80211_del_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++			      u8 key_index, bool pairwise, const u8 *mac_addr);
++int mtk_cfg80211_get_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				  const u8 *mac, struct station_info *sinfo);
++int mtk_cfg80211_change_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				     const u8 *mac, struct station_parameters *params);
++int mtk_cfg80211_add_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				  const u8 *mac, struct station_parameters *params);
++int mtk_cfg80211_del_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				  struct station_del_parameters *params);
++
++int mtk_p2p_cfg80211_add_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++				  u8 key_index, bool pairwise, const u8 *mac_addr,
++				  struct key_params *params);
++int mtk_p2p_cfg80211_get_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++				  u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
++				  void (*callback)(void *cookie, struct key_params *));
++int mtk_p2p_cfg80211_del_key_ndev(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++				  u8 key_index, bool pairwise, const u8 *mac_addr);
++int mtk_p2p_cfg80211_set_mgmt_key_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				       int link_id, u8 key_index);
++int mtk_p2p_cfg80211_get_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				      const u8 *mac, struct station_info *sinfo);
++int mtk_p2p_cfg80211_del_station_ndev(struct wiphy *wiphy, struct net_device *ndev,
++				      struct station_del_parameters *params);
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++int mtk_cfg80211_remain_on_channel_cookie_out(struct wiphy *wiphy, struct wireless_dev *wdev,
++					      struct ieee80211_channel *chan,
++					      unsigned int duration, u64 *cookie);
++int mtk_cfg80211_mgmt_tx_cookie_out(struct wiphy *wiphy, struct wireless_dev *wdev,
++				    struct cfg80211_mgmt_tx_params *params, u64 *cookie);
++int mtk_p2p_cfg80211_remain_on_channel_cookie_out(struct wiphy *wiphy,
++						  struct wireless_dev *wdev,
++						  struct ieee80211_channel *chan,
++						  unsigned int duration, u64 *cookie);
++int mtk_p2p_cfg80211_mgmt_tx_cookie_out(struct wiphy *wiphy, struct wireless_dev *wdev,
++					struct cfg80211_mgmt_tx_params *params, u64 *cookie);
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
++int mtk_p2p_cfg80211_set_wiphy_params_no_radio(struct wiphy *wiphy, u32 changed);
++int mtk_p2p_cfg80211_set_txpower_no_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++					  enum nl80211_tx_power_setting type, int mbm);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 14, 0)
++int mtk_p2p_cfg80211_get_txpower_no_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++					  int *dbm);
++#else
++int mtk_p2p_cfg80211_get_txpower_no_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++					  unsigned int link_id, int *dbm);
++#endif
++#endif
++
++#endif /* _GL_CFG80211_COMPAT_H */
+--- a/os/linux/include/gl_kal.h
++++ b/os/linux/include/gl_kal.h
+@@ -696,13 +696,19 @@
+ /* Move memory block with specific size */
+ #define kalMemMove(pvDst, pvSrc, u4Size)            memmove(pvDst, pvSrc, u4Size)
+ 
+-#if KERNEL_VERSION(4, 0, 0) <= LINUX_VERSION_CODE
+ #define strnicmp(s1, s2, n)                         strncasecmp(s1, s2, n)
+-#endif
+ 
+ /* string operation */
+ #define kalStrCpy(dest, src)                        strcpy(dest, src)
+-#define kalStrnCpy(dest, src, n)                    strncpy(dest, src, n)
++/* strncpy() semantics: pads with NULs, does not terminate if src fills dest */
++static inline char *kalStrnCpy(char *dest, const char *src, size_t n)
++{
++	size_t len = strnlen(src, n);
++
++	memcpy(dest, src, len);
++	memset(dest + len, 0, n - len);
++	return dest;
++}
+ #define kalStrCmp(ct, cs)                           strcmp(ct, cs)
+ #define kalStrnCmp(ct, cs, n)                       strncmp(ct, cs, n)
+ #define kalStrChr(s, c)                             strchr(s, c)
+@@ -929,7 +935,7 @@
+ 
+ PVOID kalPacketAlloc(IN P_GLUE_INFO_T prGlueInfo, IN UINT_32 u4Size, OUT PUINT_8 *ppucData);
+ 
+-VOID kalOsTimerInitialize(IN P_GLUE_INFO_T prGlueInfo, IN PVOID prTimerHandler);
++VOID kalOsTimerInitialize(IN P_GLUE_INFO_T prGlueInfo, void (*prTimerHandler)(struct timer_list *));
+ 
+ BOOL kalSetTimer(IN P_GLUE_INFO_T prGlueInfo, IN OS_SYSTIME rInterval);
+ 
+@@ -1139,7 +1145,7 @@
+ 
+ UINT_32 kalRandomNumber(VOID);
+ 
+-VOID kalTimeoutHandler(unsigned long arg);
++VOID kalTimeoutHandler(struct timer_list *timer);
+ 
+ VOID kalSetEvent(P_GLUE_INFO_T pr);
+ 
+--- a/os/linux/include/gl_os.h
++++ b/os/linux/include/gl_os.h
+@@ -127,14 +127,8 @@
+ #include <linux/timer.h>	/* struct timer_list */
+ #include <linux/jiffies.h>	/* jiffies */
+ #include <linux/delay.h>	/* udelay and mdelay macro */
+-
+-#ifdef CONFIG_HAS_WAKELOCK
+-#include <linux/wakelock.h>
+-#endif
+-
+-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 12)
++#include <linux/sched/clock.h>	/* local_clock() */
+ #include <linux/irq.h>		/* IRQT_FALLING */
+-#endif
+ 
+ #include <linux/netdevice.h>	/* struct net_device, struct net_device_stats */
+ #include <linux/etherdevice.h>	/* for eth_type_trans() function */
+@@ -163,27 +157,22 @@
+ 
+ #include <linux/interrupt.h>
+ 
+-#if defined(_HIF_USB)
+-#include <linux/usb.h>
+ #include <linux/mmc/sdio.h>
+ #include <linux/mmc/sdio_func.h>
+-#endif
+-
+-#if defined(_HIF_PCIE)
+-#include <linux/pci.h>
+-#endif
+-
+-#if defined(_HIF_SDIO)
+-#include <linux/mmc/sdio.h>
+-#include <linux/mmc/sdio_func.h>
+-#endif
+ 
+ #include <linux/random.h>
+ 
+ #include <linux/io.h>		/* readw and writew */
+ 
+-#if WIRELESS_EXT > 12
+ #include <net/iw_handler.h>
++
++#ifndef CONFIG_WEXT_CORE
++/*
++ * Without wireless extensions in the kernel there is nobody to receive
++ * wext events; everything of interest is also reported through cfg80211.
++ */
++#define wireless_send_event(_dev, _cmd, _wrqu, _extra) \
++	((void)(_dev), (void)(_cmd), (void)(_wrqu), (void)(_extra))
+ #endif
+ 
+ #ifdef CFG_CFG80211_VERSION
+@@ -198,6 +187,7 @@
+ #if CFG_ENABLE_WIFI_DIRECT_CFG_80211
+ #include <linux/wireless.h>
+ #include <net/cfg80211.h>
++#include "gl_cfg80211_compat.h"
+ #endif
+ 
+ #include <linux/module.h>
+@@ -1028,15 +1018,8 @@
+ 
+ P_GLUE_INFO_T wlanGetGlueInfo(VOID);
+ 
+-#if KERNEL_VERSION(3, 14, 0) <= LINUX_VERSION_CODE
+-u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
+-		    void *accel_priv, select_queue_fallback_t fallback);
+-#elif KERNEL_VERSION(3, 13, 0) <= LINUX_VERSION_CODE
+ u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
+-		    void *accel_priv);
+-#else
+-u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb);
+-#endif
++		    struct net_device *sb_dev);
+ 
+ VOID wlanDebugInit(VOID);
+ 
+--- a/os/linux/include/gl_p2p_ioctl.h
++++ b/os/linux/include/gl_p2p_ioctl.h
+@@ -369,55 +369,47 @@
+ 
+ #if (CFG_ENABLE_WIFI_DIRECT_CFG_80211 != 0)
+ 
+-#if KERNEL_VERSION(4, 1, 0) <= CFG80211_VERSION_CODE
+ struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
+ 						const char *name, unsigned char name_assign_type,
+-						enum nl80211_iftype type, u32 *flags, struct vif_params *params);
+-#else
+-struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
+-						const char *name,
+-						enum nl80211_iftype type, u32 *flags, struct vif_params *params);
+-#endif
++						enum nl80211_iftype type, struct vif_params *params);
+ 
+ int
+ mtk_p2p_cfg80211_change_iface(struct wiphy *wiphy,
+ 			      struct net_device *ndev,
+-			      enum nl80211_iftype type, u32 *flags, struct vif_params *params);
++			      enum nl80211_iftype type, struct vif_params *params);
+ 
+ int mtk_p2p_cfg80211_del_iface(struct wiphy *wiphy, struct wireless_dev *wdev);
+ 
+ int
+ mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+-			 struct net_device *ndev,
++			 struct wireless_dev *wdev, int link_id,
+ 			 u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params);
+ 
+ int
+ mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+-			 struct net_device *ndev,
++			 struct wireless_dev *wdev, int link_id,
+ 			 u8 key_index,
+ 			 bool pairwise,
+ 			 const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *));
+ 
+ int
+ mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+-			 struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr);
++			 struct wireless_dev *wdev, int link_id,
++			 u8 key_index, bool pairwise, const u8 *mac_addr);
+ 
+ int
+ mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
+-				 struct net_device *netdev, u8 key_index, bool unicast, bool multicast);
++				 struct net_device *netdev, int link_id,
++				 u8 key_index, bool unicast, bool multicast);
+ 
+ int
+-mtk_p2p_cfg80211_set_mgmt_key(struct wiphy *wiphy, struct net_device *dev, u8 key_index);
++mtk_p2p_cfg80211_set_mgmt_key(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id, u8 key_index);
+ 
+-#if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+-int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
++int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 				const u8 *mac, struct station_info *sinfo);
+-#else
+-int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev, u8 *mac, struct station_info *sinfo);
+-#endif
+ int mtk_p2p_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request);
+ 
+-int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed);
++int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed);
+ 
+ int mtk_p2p_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_connect_params *sme);
+ 
+@@ -428,13 +420,16 @@
+ int mtk_p2p_cfg80211_leave_ibss(struct wiphy *wiphy, struct net_device *dev);
+ 
+ int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
+-				 struct wireless_dev *wdev, enum nl80211_tx_power_setting type, int mbm);
++				 struct wireless_dev *wdev, int radio_idx,
++				 enum nl80211_tx_power_setting type, int mbm);
+ 
+-int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy, struct wireless_dev *wdev, int *dbm);
++int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy, struct wireless_dev *wdev,
++				 int radio_idx, unsigned int link_id, int *dbm);
+ 
+ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 				       struct wireless_dev *wdev,
+-				       struct ieee80211_channel *chan, unsigned int duration, u64 *cookie);
++				       struct ieee80211_channel *chan, unsigned int duration,
++				       u64 cookie, const u8 *rx_addr);
+ 
+ int mtk_p2p_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy, struct wireless_dev *wdev, u64 cookie);
+ 
+@@ -442,16 +437,10 @@
+ 
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+ 
+-#if KERNEL_VERSION(3, 15, 0) <= CFG80211_VERSION_CODE
+ int mtk_p2p_cfg80211_start_radar_detection(struct wiphy *wiphy,
+ 						struct net_device *dev,
+ 						struct cfg80211_chan_def *chandef,
+-						unsigned int cac_time_ms);
+-#else
+-int mtk_p2p_cfg80211_start_radar_detection(struct wiphy *wiphy,
+-						struct net_device *dev,
+-						struct cfg80211_chan_def *chandef);
+-#endif
++						u32 cac_time_ms, int link_id);
+ 
+ 
+ #if KERNEL_VERSION(3, 13, 0) <= CFG80211_VERSION_CODE
+@@ -467,40 +456,26 @@
+ 
+ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_settings *settings);
+ 
+-int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *info);
+-#if KERNEL_VERSION(3, 14, 0) <= CFG80211_VERSION_CODE
++int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_update *params);
+ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			     struct wireless_dev *wdev,
+ 			     struct cfg80211_mgmt_tx_params *params,
+-			     u64 *cookie);
+-#else
+-int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+-			     struct wireless_dev *wdev,
+-			     struct ieee80211_channel *chan, bool offchan,
+-			     unsigned int wait, const u8 *buf, size_t len,
+-			     bool no_cck, bool dont_wait_for_ack, u64 *cookie);
+-#endif
++			     u64 cookie);
+ 
+-#if KERNEL_VERSION(3, 19, 0) <= CFG80211_VERSION_CODE
+-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, struct station_del_parameters *params);
+-#elif KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
+-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, const u8 *mac);
+-#else
+-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, u8 *mac);
+-#endif
++int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct wireless_dev *wdev, struct station_del_parameters *params);
+ 
+ int mtk_p2p_cfg80211_mgmt_tx_cancel_wait(struct wiphy *wiphy, struct wireless_dev *wdev, u64 cookie);
+ 
+-int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev);
++int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev, unsigned int link_id);
+ 
+ int mtk_p2p_cfg80211_set_channel(struct wiphy *wiphy, struct cfg80211_chan_def *chandef);
+ 
+-void mtk_p2p_cfg80211_mgmt_frame_register(IN struct wiphy *wiphy,
+-					  struct wireless_dev *wdev, IN u16 frame_type, IN bool reg);
++void mtk_p2p_cfg80211_update_mgmt_frame_registrations(IN struct wiphy *wiphy,
++					  struct wireless_dev *wdev, IN struct mgmt_frame_regs *upd);
+ 
+ int
+ mtk_p2p_cfg80211_set_bitrate_mask(IN struct wiphy *wiphy,
+-				  IN struct net_device *dev,
++				  IN struct net_device *dev, IN unsigned int link_id,
+ 				  IN const u8 *peer, IN const struct cfg80211_bitrate_mask *mask);
+ 
+ #ifdef CONFIG_NL80211_TESTMODE
+--- a/os/linux/include/gl_rst.h
++++ b/os/linux/include/gl_rst.h
+@@ -71,8 +71,9 @@
+ ********************************************************************************
+ */
+ #include "gl_typedef.h"
+-#include <linux/of_gpio.h>
+-#include <linux/mmc/host.h>
++#include <linux/mutex.h>
++
++struct sdio_func;
+ /*******************************************************************************
+ *                              C O N S T A N T S
+ ********************************************************************************
+@@ -84,10 +85,7 @@
+ */
+ 
+ struct rst_struct {
+-#ifdef _HIF_SDIO
+ 	struct sdio_func *func;
+-	struct work_struct rst_work;
+-#endif
+ 	struct mutex rst_mutex;
+ 	int entry_conut;
+ };
+@@ -103,9 +101,6 @@
+ */
+ extern struct rst_struct rst_data;
+ 
+-#ifdef _HIF_SDIO
+-extern const struct sdio_device_id mtk_sdio_ids[];
+-#endif
+ 
+ enum _ENUM_CHIP_RESET_REASON_TYPE_T {
+ 	RST_PROCESS_ABNORMAL_INT = 1,
+@@ -130,9 +125,6 @@
+ *                  F U N C T I O N   D E C L A R A T I O N S
+ ********************************************************************************
+ */
+-#ifdef _HIF_SDIO
+-extern int sdio_reset_comm(struct mmc_card *card);
+-#endif
+ 
+ 
+ /*******************************************************************************
+@@ -145,6 +137,8 @@
+ BOOLEAN checkResetState(void);
+ VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line);
+ VOID glGetRstReason(enum _ENUM_CHIP_RESET_REASON_TYPE_T eReason);
++VOID glResetDone(void);
++VOID glResetUninit(void);
+ 
+ extern enum _ENUM_CHIP_RESET_REASON_TYPE_T eResetReason;
+ extern uint64_t u8ResetTime;
+--- a/os/linux/platform.c
++++ b/os/linux/platform.c
+@@ -81,9 +81,6 @@
+ #include "precomp.h"
+ #include "gl_os.h"
+ 
+-#if CFG_ENABLE_EARLY_SUSPEND
+-#include <linux/earlysuspend.h>
+-#endif
+ 
+ /*******************************************************************************
+ *                              C O N S T A N T S
+@@ -319,45 +316,19 @@
+ {
+ #if CFG_SUPPORT_NVRAM
+ 	struct file *fd;
+-	int retLen = -1;
+-
+-	mm_segment_t old_fs = get_fs();
+-
+-	set_fs(KERNEL_DS);
++	loff_t pos = offset;
++	int retLen;
+ 
+ 	fd = filp_open(filename, O_RDONLY, 0644);
+-
+ 	if (IS_ERR(fd)) {
+ 		DBGLOG(INIT, INFO, "[nvram_read] : failed to open!!\n");
+-		set_fs(old_fs);
+ 		return -1;
+ 	}
+ 
+-	do {
+-		if ((fd->f_op == NULL) || (fd->f_op->read == NULL)) {
+-			DBGLOG(INIT, INFO, "[nvram_read] : file can not be read!!\n");
+-			break;
+-		}
+-
+-		if (fd->f_pos != offset) {
+-			if (fd->f_op->llseek) {
+-				if (fd->f_op->llseek(fd, offset, 0) != offset) {
+-					DBGLOG(INIT, INFO, "[nvram_read] : failed to seek!!\n");
+-					break;
+-				}
+-			} else {
+-				fd->f_pos = offset;
+-			}
+-		}
+-
+-		retLen = fd->f_op->read(fd, buf, len, &fd->f_pos);
+-
+-	} while (FALSE);
++	retLen = kernel_read(fd, buf, len, &pos);
+ 
+ 	filp_close(fd, NULL);
+ 
+-	set_fs(old_fs);
+-
+ 	return retLen;
+ 
+ #else /* !CFG_SUPPORT_NVRAM */
+@@ -384,45 +355,19 @@
+ {
+ #if CFG_SUPPORT_NVRAM
+ 	struct file *fd;
+-	int retLen = -1;
+-
+-	mm_segment_t old_fs = get_fs();
+-
+-	set_fs(KERNEL_DS);
++	loff_t pos = offset;
++	int retLen;
+ 
+ 	fd = filp_open(filename, O_WRONLY | O_CREAT, 0644);
+-
+ 	if (IS_ERR(fd)) {
+ 		DBGLOG(INIT, INFO, "[nvram_write] : failed to open!!\n");
+-		set_fs(old_fs);
+ 		return -1;
+ 	}
+ 
+-	do {
+-		if ((fd->f_op == NULL) || (fd->f_op->write == NULL)) {
+-			DBGLOG(INIT, INFO, "[nvram_write] : file can not be write!!\n");
+-			break;
+-		}
+-		/* End of if */
+-		if (fd->f_pos != offset) {
+-			if (fd->f_op->llseek) {
+-				if (fd->f_op->llseek(fd, offset, 0) != offset) {
+-					DBGLOG(INIT, INFO, "[nvram_write] : failed to seek!!\n");
+-					break;
+-				}
+-			} else {
+-				fd->f_pos = offset;
+-			}
+-		}
+-
+-		retLen = fd->f_op->write(fd, buf, len, &fd->f_pos);
+-
+-	} while (FALSE);
++	retLen = kernel_write(fd, buf, len, &pos);
+ 
+ 	filp_close(fd, NULL);
+ 
+-	set_fs(old_fs);
+-
+ 	return retLen;
+ 
+ #else /* !CFG_SUPPORT_NVRAMS */

@@ -1,0 +1,448 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Bluetooth: btmtksdio: Fix MT7668 WMT bounds, semaphore, LE, and BDADDR
+
+Bring up MediaTek MT7668 SDIO Bluetooth cleanly alongside WLAN on
+mainline Linux 6.18.56:
+
+1. Bounds-check bdev->evt_skb in mtk_hci_wmt_sync() with skb_pull_data()
+   and handle header-only BTMTK_WMT_FUNC_CTRL acknowledgments without
+   reading two bytes past evt_skb->tail.
+2. Recognize BTMTK_WMT_SEMAPHORE flag 0 (PATCH_STATUS_NO_SEMA_NEED_PATCH)
+   as BTMTK_WMT_PATCH_PROGRESS and retry up to 20 x 100 ms when the
+   sibling WLAN function is downloading the shared ROM patch, plus add an
+   optional read-only late_register (0444) parameter for delayed HCI
+   registration with safe cancel_delayed_work_sync() teardown on remove.
+3. Populate zeroed Bluetooth 4.0 LE command bits in octets 25-28 of
+   HCI_OP_READ_LOCAL_COMMANDS on chipid 0x7668 so the kernel enables LE
+   advertising and connection events.
+4. Persist mgmt-configured public BD_ADDR (0xfc1a) in struct btmtksdio_dev
+   and re-apply it at the end of btmtksdio_setup() across controller
+   power cycles and resets.
+
+Origin: LeagueRaINi/lidar-mainline, pinna (0104), and TECHO5 stage M0/A3
+Credit: LeagueRaINi (lidar-mainline), Simon Elsbrock <simon@iodev.org>
+Credit: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/bluetooth/btmtksdio.c b/drivers/bluetooth/btmtksdio.c
+--- a/drivers/bluetooth/btmtksdio.c
++++ b/drivers/bluetooth/btmtksdio.c
+@@ -12,15 +12,18 @@
+ 
+ #include <linux/unaligned.h>
+ #include <linux/atomic.h>
++#include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/init.h>
+ #include <linux/iopoll.h>
++#include <linux/jiffies.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/skbuff.h>
+ #include <linux/usb.h>
++#include <linux/workqueue.h>
+ 
+ #include <linux/mmc/host.h>
+ #include <linux/mmc/sdio_ids.h>
+@@ -37,6 +40,7 @@
+ #define MTKBTSDIO_AUTOSUSPEND_DELAY	1000
+ 
+ static bool enable_autosuspend = true;
++static unsigned int late_register;
+ 
+ struct btmtksdio_data {
+ 	const char *fwname;
+@@ -146,6 +150,7 @@ struct btmtksdio_dev {
+ 	struct device *dev;
+ 
+ 	struct work_struct txrx_work;
++	struct delayed_work reg_work;
+ 	unsigned long tx_state;
+ 	struct sk_buff_head txq;
+ 
+@@ -154,6 +159,10 @@ struct btmtksdio_dev {
+ 	const struct btmtksdio_data *data;
+ 
+ 	struct gpio_desc *reset;
++
++	bdaddr_t configured_bdaddr;
++	bool has_configured_bdaddr;
++	bool hci_registered;
+ };
+ 
+ static int mtk_hci_wmt_sync(struct hci_dev *hdev,
+@@ -216,8 +225,21 @@ static int mtk_hci_wmt_sync(struct hci_dev *hdev,
+ 		goto err_free_wc;
+ 	}
+ 
++	if (!bdev->evt_skb) {
++		bt_dev_err(hdev, "WMT event skb is missing");
++		err = -EIO;
++		goto err_free_wc;
++	}
++
+ 	/* Parse and handle the return WMT event */
+-	wmt_evt = (struct btmtk_hci_wmt_evt *)bdev->evt_skb->data;
++	wmt_evt = skb_pull_data(bdev->evt_skb, sizeof(*wmt_evt));
++	if (!wmt_evt) {
++		bt_dev_err(hdev, "WMT event too short (%u bytes)",
++			   bdev->evt_skb->len);
++		err = -EINVAL;
++		goto err_free_skb;
++	}
++
+ 	if (wmt_evt->whdr.op != hdr->op) {
+ 		bt_dev_err(hdev, "Wrong op received %d expected %d",
+ 			   wmt_evt->whdr.op, hdr->op);
+@@ -229,10 +251,22 @@ static int mtk_hci_wmt_sync(struct hci_dev *hdev,
+ 	case BTMTK_WMT_SEMAPHORE:
+ 		if (wmt_evt->whdr.flag == 2)
+ 			status = BTMTK_WMT_PATCH_UNDONE;
++		else if (wmt_evt->whdr.flag == 0)
++			status = BTMTK_WMT_PATCH_PROGRESS;
+ 		else
+ 			status = BTMTK_WMT_PATCH_DONE;
+ 		break;
+ 	case BTMTK_WMT_FUNC_CTRL:
++		if (!skb_pull_data(bdev->evt_skb,
++				   sizeof(wmt_evt_funcc->status))) {
++			/* Enable/disable requests return only the WMT header;
++			 * completion is indicated by the header flag byte.
++			 */
++			status = wmt_evt->whdr.flag ? BTMTK_WMT_ON_UNDONE :
++						      BTMTK_WMT_ON_DONE;
++			break;
++		}
++
+ 		wmt_evt_funcc = (struct btmtk_hci_wmt_evt_funcc *)wmt_evt;
+ 		if (be16_to_cpu(wmt_evt_funcc->status) == 0x404)
+ 			status = BTMTK_WMT_ON_DONE;
+@@ -250,9 +284,12 @@ static int mtk_hci_wmt_sync(struct hci_dev *hdev,
+ 			status = BTMTK_WMT_PATCH_UNDONE;
+ 		break;
+ 	case BTMTK_WMT_REGISTER:
+-		wmt_evt_reg = (struct btmtk_hci_wmt_evt_reg *)wmt_evt;
+-		if (le16_to_cpu(wmt_evt->whdr.dlen) == 12)
++		if (le16_to_cpu(wmt_evt->whdr.dlen) == 12 &&
++		    skb_pull_data(bdev->evt_skb,
++				  sizeof(*wmt_evt_reg) - sizeof(*wmt_evt))) {
++			wmt_evt_reg = (struct btmtk_hci_wmt_evt_reg *)wmt_evt;
+ 			status = le32_to_cpu(wmt_evt_reg->val);
++		}
+ 		break;
+ 	}
+ 
+@@ -405,6 +442,34 @@ out:
+ 	return err;
+ }
+ 
++/* MT7668 firmware (mt7668pr2h.bin) leaves octets 25-28 of Read Local Supported
++ * Commands zeroed even though it executes Bluetooth 4.0 LE commands, causing
++ * the Bluetooth core to leave LE Advertising Report and LE Connection Complete
++ * events masked. Populate the Bluetooth 4.0 LE command bits when empty.
++ */
++static void btmtksdio_fixup_local_cmds(struct btmtksdio_dev *bdev,
++				       struct sk_buff *skb)
++{
++	static const u8 le_cmds[] = { 0xf7, 0xff, 0xff, 0x7f };
++	struct hci_event_hdr *hdr = (void *)skb->data;
++	struct hci_ev_cmd_complete *cc;
++	struct hci_rp_read_local_commands *rp;
++
++	if (bdev->data->chipid != 0x7668 || hdr->evt != HCI_EV_CMD_COMPLETE ||
++	    skb->len < sizeof(*hdr) + sizeof(*cc) + sizeof(*rp))
++		return;
++
++	cc = (void *)(hdr + 1);
++	if (le16_to_cpu(cc->opcode) != HCI_OP_READ_LOCAL_COMMANDS)
++		return;
++
++	rp = (void *)(cc + 1);
++	if (rp->status || memchr_inv(&rp->commands[25], 0, sizeof(le_cmds)))
++		return;
++
++	memcpy(&rp->commands[25], le_cmds, sizeof(le_cmds));
++}
++
+ static int btmtksdio_recv_event(struct hci_dev *hdev, struct sk_buff *skb)
+ {
+ 	struct btmtksdio_dev *bdev = hci_get_drvdata(hdev);
+@@ -412,6 +477,9 @@ static int btmtksdio_recv_event(struct hci_dev *hdev, struct sk_buff *skb)
+ 	u8 evt = hdr->evt;
+ 	int err;
+ 
++	/* Fix up local commands before cloning skb data below */
++	btmtksdio_fixup_local_cmds(bdev, skb);
++
+ 	/* When someone waits for the WMT event, the skb is being cloned
+ 	 * and being processed the events from there then.
+ 	 */
+@@ -813,20 +881,35 @@ static int mt76xx_setup(struct hci_dev *hdev, const char *fwname)
+ 	struct btmtk_hci_wmt_params wmt_params;
+ 	struct btmtk_tci_sleep tci_sleep;
+ 	struct sk_buff *skb;
+-	int err, status;
++	int err, retry, status;
+ 	u8 param = 0x1;
+ 
+-	/* Query whether the firmware is already download */
+-	wmt_params.op = BTMTK_WMT_SEMAPHORE;
+-	wmt_params.flag = 1;
+-	wmt_params.dlen = 0;
+-	wmt_params.data = NULL;
+-	wmt_params.status = &status;
++	/* Query whether the firmware is already downloaded; retry if the
++	 * sibling WLAN function currently holds the patch semaphore (flag 0).
++	 */
++	for (retry = 0; retry < 20; retry++) {
++		wmt_params.op = BTMTK_WMT_SEMAPHORE;
++		wmt_params.flag = 1;
++		wmt_params.dlen = 0;
++		wmt_params.data = NULL;
++		wmt_params.status = &status;
++
++		err = mtk_hci_wmt_sync(hdev, &wmt_params);
++		if (err < 0) {
++			bt_dev_err(hdev, "Failed to query firmware status (%d)",
++				   err);
++			return err;
++		}
+ 
+-	err = mtk_hci_wmt_sync(hdev, &wmt_params);
+-	if (err < 0) {
+-		bt_dev_err(hdev, "Failed to query firmware status (%d)", err);
+-		return err;
++		if (status != BTMTK_WMT_PATCH_PROGRESS)
++			break;
++
++		msleep(100);
++	}
++
++	if (status == BTMTK_WMT_PATCH_PROGRESS) {
++		bt_dev_err(hdev, "Timed out waiting for patch semaphore");
++		return -ETIMEDOUT;
+ 	}
+ 
+ 	if (status == BTMTK_WMT_PATCH_DONE) {
+@@ -1106,6 +1189,45 @@ static int btmtksdio_reset_setting(struct hci_dev *hdev)
+ 	return btmtksdio_mtk_reg_write(hdev, MT7921_BTSYS_RST, val, ~0);
+ }
+ 
++static int btmtksdio_apply_bdaddr(struct hci_dev *hdev, const bdaddr_t *bdaddr)
++{
++	struct sk_buff *skb;
++	int err;
++
++	skb = __hci_cmd_sync(hdev, 0xfc1a, sizeof(*bdaddr), bdaddr,
++			     HCI_INIT_TIMEOUT);
++	if (IS_ERR(skb)) {
++		err = PTR_ERR(skb);
++		bt_dev_err(hdev, "changing MediaTek device address failed (%d)",
++			   err);
++		return err;
++	}
++	kfree_skb(skb);
++
++	return 0;
++}
++
++static int btmtksdio_set_bdaddr(struct hci_dev *hdev, const bdaddr_t *bdaddr)
++{
++	struct btmtksdio_dev *bdev = hci_get_drvdata(hdev);
++	int err;
++
++	err = btmtksdio_apply_bdaddr(hdev, bdaddr);
++	if (err < 0)
++		return err;
++
++	if (bacmp(bdaddr, BDADDR_ANY)) {
++		bacpy(&bdev->configured_bdaddr, bdaddr);
++		bdev->has_configured_bdaddr = true;
++	} else {
++		memset(&bdev->configured_bdaddr, 0,
++		       sizeof(bdev->configured_bdaddr));
++		bdev->has_configured_bdaddr = false;
++	}
++
++	return 0;
++}
++
+ static int btmtksdio_setup(struct hci_dev *hdev)
+ {
+ 	struct btmtksdio_dev *bdev = hci_get_drvdata(hdev);
+@@ -1193,6 +1315,23 @@ static int btmtksdio_setup(struct hci_dev *hdev)
+ 		return -ENODEV;
+ 	}
+ 
++	/* Re-apply any mgmt-configured public BD_ADDR across controller power
++	 * cycles, since disabling the BT function clears the RAM address.
++	 */
++	if (bdev->has_configured_bdaddr) {
++		err = btmtksdio_apply_bdaddr(hdev, &bdev->configured_bdaddr);
++		if (err < 0)
++			bt_dev_warn(hdev,
++				    "Failed to restore public address (%d)",
++				    err);
++	} else if (bacmp(&hdev->public_addr, BDADDR_ANY)) {
++		err = btmtksdio_set_bdaddr(hdev, &hdev->public_addr);
++		if (err < 0)
++			bt_dev_warn(hdev,
++				    "Failed to apply public address (%d)",
++				    err);
++	}
++
+ 	rettime = ktime_get();
+ 	delta = ktime_sub(rettime, calltime);
+ 	duration = (unsigned long long)ktime_to_ns(delta) >> 10;
+@@ -1369,6 +1508,21 @@ static bool btmtksdio_sdio_wakeup(struct hci_dev *hdev)
+ 	return may_wakeup;
+ }
+ 
++static void btmtksdio_register_work(struct work_struct *work)
++{
++	struct btmtksdio_dev *bdev = container_of(work, struct btmtksdio_dev,
++						  reg_work.work);
++	int err;
++
++	err = hci_register_dev(bdev->hdev);
++	if (err < 0) {
++		dev_err(bdev->dev, "Can't register HCI device (%d)\n", err);
++		return;
++	}
++
++	bdev->hci_registered = true;
++}
++
+ static int btmtksdio_probe(struct sdio_func *func,
+ 			   const struct sdio_device_id *id)
+ {
+@@ -1390,6 +1544,7 @@ static int btmtksdio_probe(struct sdio_func *func,
+ 	bdev->func = func;
+ 
+ 	INIT_WORK(&bdev->txrx_work, btmtksdio_txrx_work);
++	INIT_DELAYED_WORK(&bdev->reg_work, btmtksdio_register_work);
+ 	skb_queue_head_init(&bdev->txq);
+ 
+ 	/* Initialize and register HCI device */
+@@ -1420,18 +1575,33 @@ static int btmtksdio_probe(struct sdio_func *func,
+ 		hdev->wakeup = btmtksdio_sdio_inband_wakeup;
+ 	else
+ 		hdev->wakeup = btmtksdio_sdio_wakeup;
+-	hdev->set_bdaddr = btmtk_set_bdaddr;
++	hdev->set_bdaddr = btmtksdio_set_bdaddr;
+ 
+ 	SET_HCIDEV_DEV(hdev, &func->dev);
+ 
+ 	hdev->manufacturer = 70;
+ 	hci_set_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP);
+ 
+-	sdio_set_drvdata(func, bdev);
++	err = devm_device_init_wakeup(bdev->dev);
++	if (err)
++		bt_dev_err(hdev, "failed to initialize device wakeup");
+ 
+-	err = hci_register_dev(hdev);
+-	if (err < 0) {
+-		dev_err(&func->dev, "Can't register HCI device\n");
++	restore_node = false;
++	if (!of_device_is_compatible(bdev->dev->of_node, "mediatek,mt7921s-bluetooth")) {
++		restore_node = true;
++		old_node = bdev->dev->of_node;
++		bdev->dev->of_node = of_find_compatible_node(NULL, NULL,
++							     "mediatek,mt7921s-bluetooth");
++	}
++
++	bdev->reset = devm_gpiod_get_optional(bdev->dev, "reset",
++					      GPIOD_OUT_LOW);
++	if (restore_node) {
++		of_node_put(bdev->dev->of_node);
++		bdev->dev->of_node = old_node;
++	}
++	if (IS_ERR(bdev->reset)) {
++		err = PTR_ERR(bdev->reset);
+ 		hci_free_dev(hdev);
+ 		return err;
+ 	}
+@@ -1455,29 +1625,27 @@ static int btmtksdio_probe(struct sdio_func *func,
+ 	 */
+ 	pm_runtime_put_noidle(bdev->dev);
+ 
+-	err = devm_device_init_wakeup(bdev->dev);
+-	if (err)
+-		bt_dev_err(hdev, "failed to initialize device wakeup");
+-
+-	restore_node = false;
+-	if (!of_device_is_compatible(bdev->dev->of_node, "mediatek,mt7921s-bluetooth")) {
+-		restore_node = true;
+-		old_node = bdev->dev->of_node;
+-		bdev->dev->of_node = of_find_compatible_node(NULL, NULL,
+-							     "mediatek,mt7921s-bluetooth");
+-	}
+-
+-	bdev->reset = devm_gpiod_get_optional(bdev->dev, "reset",
+-					      GPIOD_OUT_LOW);
+-	if (IS_ERR(bdev->reset))
+-		err = PTR_ERR(bdev->reset);
++	sdio_set_drvdata(func, bdev);
+ 
+-	if (restore_node) {
+-		of_node_put(bdev->dev->of_node);
+-		bdev->dev->of_node = old_node;
++	if (late_register) {
++		dev_info(&func->dev,
++			 "Delaying HCI registration by %u s for WLAN init\n",
++			 late_register);
++		schedule_delayed_work(&bdev->reg_work,
++				      (unsigned long)late_register * HZ);
++	} else {
++		err = hci_register_dev(hdev);
++		if (err < 0) {
++			dev_err(&func->dev, "Can't register HCI device\n");
++			pm_runtime_get_noresume(bdev->dev);
++			sdio_set_drvdata(func, NULL);
++			hci_free_dev(hdev);
++			return err;
++		}
++		bdev->hci_registered = true;
+ 	}
+ 
+-	return err;
++	return 0;
+ }
+ 
+ static void btmtksdio_remove(struct sdio_func *func)
+@@ -1488,6 +1656,8 @@ static void btmtksdio_remove(struct sdio_func *func)
+ 	if (!bdev)
+ 		return;
+ 
++	cancel_delayed_work_sync(&bdev->reg_work);
++
+ 	hdev = bdev->hdev;
+ 
+ 	/* Make sure to call btmtksdio_close before removing sdio card */
+@@ -1501,7 +1671,8 @@ static void btmtksdio_remove(struct sdio_func *func)
+ 	pm_runtime_get_noresume(bdev->dev);
+ 
+ 	sdio_set_drvdata(func, NULL);
+-	hci_unregister_dev(hdev);
++	if (bdev->hci_registered)
++		hci_unregister_dev(hdev);
+ 	hci_free_dev(hdev);
+ }
+ 
+@@ -1595,6 +1766,10 @@ module_sdio_driver(btmtksdio_driver);
+ module_param(enable_autosuspend, bool, 0644);
+ MODULE_PARM_DESC(enable_autosuspend, "Enable autosuspend by default");
+ 
++module_param(late_register, uint, 0444);
++MODULE_PARM_DESC(late_register,
++		 "Delay HCI registration in seconds so WLAN initializes first");
++
+ MODULE_AUTHOR("Sean Wang <sean.wang@mediatek.com>");
+ MODULE_DESCRIPTION("MediaTek Bluetooth SDIO driver ver " VERSION);
+ MODULE_VERSION(VERSION);

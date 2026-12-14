@@ -1,0 +1,302 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Thu, 19 Feb 2026 22:44:18 +0000
+Subject: [PATCH 25/29] phy: mediatek: mipi-dsi: Add support for MT8163 MIPI TX
+
+Add optional reset support to phy-mtk-mipi-dsi and add a dedicated
+phy-mtk-mipi-dsi-mt8163 implementation for the MediaTek MT8163 MIPI DSI TX
+D-PHY and PLL.
+
+Rebase and bug-fix adjustments for Linux 6.18.56:
+- Factor MT8163 MIPI TX support into phy-mtk-mipi-dsi-mt8163.c alongside
+  the existing mt8173 and mt8183 modules.
+- Clear RG_DSI_MPPLL_PLL_EN before reprogramming divider bits in prepare,
+  and clear RG_DSI_MPPLL_PRESERVE_MT8163 (GENMASK(11, 7)) rather than
+  MT8173's GENMASK(15, 8) during unprepare.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (0071, 0073)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/phy/mediatek/Makefile b/drivers/phy/mediatek/Makefile
+--- a/drivers/phy/mediatek/Makefile
++++ b/drivers/phy/mediatek/Makefile
+@@ -19,6 +19,7 @@
+ obj-$(CONFIG_PHY_MTK_MIPI_CSI_0_5)	+= phy-mtk-mipi-csi-0-5.o
+ 
+ phy-mtk-mipi-dsi-drv-y			:= phy-mtk-mipi-dsi.o
++phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt8163.o
+ phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt8173.o
+ phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt8183.o
+ obj-$(CONFIG_PHY_MTK_MIPI_DSI)		+= phy-mtk-mipi-dsi-drv.o
+diff --git a/drivers/phy/mediatek/phy-mtk-mipi-dsi-mt8163.c b/drivers/phy/mediatek/phy-mtk-mipi-dsi-mt8163.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/phy/mediatek/phy-mtk-mipi-dsi-mt8163.c
+@@ -0,0 +1,222 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MediaTek MT8163 MIPI DSI TX PHY driver
++ *
++ * Copyright (c) 2015-2019 MediaTek Inc.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include "phy-mtk-io.h"
++#include "phy-mtk-mipi-dsi.h"
++
++#define MIPITX_DSI_CON			0x00
++#define RG_DSI_LDOCORE_EN		BIT(0)
++#define RG_DSI_CKG_LDOOUT_EN		BIT(1)
++
++#define MIPITX_DSI_CLOCK_LANE		0x04
++#define MIPITX_DSI_DATA_LANE0		0x08
++#define MIPITX_DSI_DATA_LANE1		0x0c
++#define MIPITX_DSI_DATA_LANE2		0x10
++#define MIPITX_DSI_DATA_LANE3		0x14
++#define RG_DSI_LNTx_LDOOUT_EN		BIT(0)
++#define RG_DSI_LNTx_RT_CODE		GENMASK(11, 8)
++
++#define MIPITX_DSI_TOP_CON		0x40
++#define RG_DSI_LNT_HS_BIAS_EN		BIT(1)
++#define RG_DSI_PAD_TIE_LOW_EN		BIT(11)
++
++#define MIPITX_DSI_BG_CON		0x44
++#define RG_DSI_BG_CORE_EN		BIT(0)
++#define RG_DSI_BG_CKEN			BIT(1)
++#define RG_DSI_BG_FAST_CHARGE		BIT(4)
++
++#define MIPITX_DSI_PLL_CON0		0x50
++#define RG_DSI_MPPLL_PLL_EN		BIT(0)
++#define RG_DSI_MPPLL_PREDIV		GENMASK(2, 1)
++#define RG_DSI_MPPLL_TXDIV0		GENMASK(4, 3)
++#define RG_DSI_MPPLL_TXDIV1		GENMASK(6, 5)
++#define RG_DSI_MPPLL_POSDIV		GENMASK(9, 7)
++#define RG_DSI_MPPLL_DIV_MSK		(RG_DSI_MPPLL_PREDIV | \
++					 RG_DSI_MPPLL_TXDIV0 | \
++					 RG_DSI_MPPLL_TXDIV1 | \
++					 RG_DSI_MPPLL_POSDIV)
++
++#define MIPITX_DSI_PLL_CON1		0x54
++#define RG_DSI_MPPLL_SDM_FRA_EN		BIT(0)
++#define RG_DSI_MPPLL_SDM_SSC_EN		BIT(2)
++
++#define MIPITX_DSI_PLL_CON2		0x58
++
++#define MIPITX_DSI_PLL_CHG		0x60
++#define RG_DSI_MPPLL_SDM_PCW_CHG	BIT(0)
++
++#define MIPITX_DSI_PLL_TOP		0x64
++#define RG_DSI_MPPLL_PRESERVE_MT8163	GENMASK(11, 7)
++
++#define MIPITX_DSI_PLL_PWR		0x68
++#define RG_DSI_MPPLL_SDM_PWR_ON		BIT(0)
++#define RG_DSI_MPPLL_SDM_ISO_EN		BIT(1)
++
++static int mtk_mipi_tx_pll_prepare_mt8163(struct clk_hw *hw)
++{
++	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
++	void __iomem *base = mipi_tx->regs;
++	u8 txdiv, txdiv0, txdiv1;
++	u32 reg;
++	u64 pcw;
++
++	dev_dbg(mipi_tx->dev, "prepare: %u Hz\n", mipi_tx->data_rate);
++
++	if (mipi_tx->data_rate >= 500000000) {
++		txdiv = 1;
++		txdiv0 = 0;
++		txdiv1 = 0;
++	} else if (mipi_tx->data_rate >= 250000000) {
++		txdiv = 2;
++		txdiv0 = 1;
++		txdiv1 = 0;
++	} else if (mipi_tx->data_rate >= 125000000) {
++		txdiv = 4;
++		txdiv0 = 2;
++		txdiv1 = 0;
++	} else if (mipi_tx->data_rate > 62000000) {
++		txdiv = 8;
++		txdiv0 = 2;
++		txdiv1 = 1;
++	} else if (mipi_tx->data_rate >= 50000000) {
++		txdiv = 16;
++		txdiv0 = 2;
++		txdiv1 = 2;
++	} else {
++		return -EINVAL;
++	}
++
++	for (reg = MIPITX_DSI_CLOCK_LANE; reg <= MIPITX_DSI_DATA_LANE3; reg += 4)
++		mtk_phy_update_bits(base + reg, RG_DSI_LNTx_RT_CODE,
++				    FIELD_PREP(RG_DSI_LNTx_RT_CODE, 0x8));
++
++	mtk_phy_set_bits(base + MIPITX_DSI_BG_CON,
++			 RG_DSI_BG_CKEN | RG_DSI_BG_CORE_EN |
++			 RG_DSI_BG_FAST_CHARGE);
++
++	usleep_range(30, 100);
++
++	mtk_phy_set_bits(base + MIPITX_DSI_TOP_CON, RG_DSI_LNT_HS_BIAS_EN);
++
++	mtk_phy_set_bits(base + MIPITX_DSI_CON,
++			 RG_DSI_CKG_LDOOUT_EN | RG_DSI_LDOCORE_EN);
++
++	mtk_phy_update_bits(base + MIPITX_DSI_PLL_PWR,
++			    RG_DSI_MPPLL_SDM_PWR_ON | RG_DSI_MPPLL_SDM_ISO_EN,
++			    RG_DSI_MPPLL_SDM_PWR_ON);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_BG_CON, RG_DSI_BG_FAST_CHARGE);
++
++	usleep_range(30, 100);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_CON0, RG_DSI_MPPLL_PLL_EN);
++
++	mtk_phy_update_bits(base + MIPITX_DSI_PLL_CON0,
++			    RG_DSI_MPPLL_TXDIV0 | RG_DSI_MPPLL_TXDIV1 |
++			    RG_DSI_MPPLL_PREDIV,
++			    FIELD_PREP(RG_DSI_MPPLL_TXDIV0, txdiv0) |
++			    FIELD_PREP(RG_DSI_MPPLL_TXDIV1, txdiv1));
++
++	/*
++	 * PLL PCW config:
++	 * PCW bit 24~30 = integer part, bit 0~23 = fractional part
++	 * pcw = data_rate * 4 * txdiv / (ref_clk * 2), with ref_clk = 26 MHz
++	 */
++	pcw = div_u64(((u64)mipi_tx->data_rate * 2 * txdiv) << 24, 26000000);
++	writel(pcw, base + MIPITX_DSI_PLL_CON2);
++
++	mtk_phy_set_bits(base + MIPITX_DSI_PLL_CON1, RG_DSI_MPPLL_SDM_FRA_EN);
++
++	mtk_phy_update_field(base + MIPITX_DSI_PLL_TOP,
++			     RG_DSI_MPPLL_PRESERVE_MT8163,
++			     mipi_tx->driver_data->mppll_preserve);
++
++	mtk_phy_set_bits(base + MIPITX_DSI_PLL_CON0, RG_DSI_MPPLL_PLL_EN);
++
++	usleep_range(20, 100);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_CHG, RG_DSI_MPPLL_SDM_PCW_CHG);
++	mtk_phy_set_bits(base + MIPITX_DSI_PLL_CHG, RG_DSI_MPPLL_SDM_PCW_CHG);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_CON1, RG_DSI_MPPLL_SDM_SSC_EN);
++
++	return 0;
++}
++
++static void mtk_mipi_tx_pll_unprepare_mt8163(struct clk_hw *hw)
++{
++	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
++	void __iomem *base = mipi_tx->regs;
++
++	dev_dbg(mipi_tx->dev, "unprepare\n");
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_CON0, RG_DSI_MPPLL_PLL_EN);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_TOP,
++			   RG_DSI_MPPLL_PRESERVE_MT8163);
++
++	mtk_phy_update_bits(base + MIPITX_DSI_PLL_PWR,
++			    RG_DSI_MPPLL_SDM_ISO_EN | RG_DSI_MPPLL_SDM_PWR_ON,
++			    RG_DSI_MPPLL_SDM_ISO_EN);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_TOP_CON, RG_DSI_LNT_HS_BIAS_EN);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_CON,
++			   RG_DSI_CKG_LDOOUT_EN | RG_DSI_LDOCORE_EN);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_BG_CON,
++			   RG_DSI_BG_CKEN | RG_DSI_BG_CORE_EN);
++
++	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_CON0, RG_DSI_MPPLL_DIV_MSK);
++}
++
++static long mtk_mipi_tx_pll_round_rate_mt8163(struct clk_hw *hw,
++					      unsigned long rate,
++					      unsigned long *prate)
++{
++	return clamp_val(rate, 50000000, 1250000000);
++}
++
++static const struct clk_ops mtk_mipi_tx_pll_ops_mt8163 = {
++	.prepare = mtk_mipi_tx_pll_prepare_mt8163,
++	.unprepare = mtk_mipi_tx_pll_unprepare_mt8163,
++	.round_rate = mtk_mipi_tx_pll_round_rate_mt8163,
++	.set_rate = mtk_mipi_tx_pll_set_rate,
++	.recalc_rate = mtk_mipi_tx_pll_recalc_rate,
++};
++
++static void mtk_mipi_tx_power_on_signal_mt8163(struct phy *phy)
++{
++	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
++	u32 reg;
++
++	for (reg = MIPITX_DSI_CLOCK_LANE; reg <= MIPITX_DSI_DATA_LANE3; reg += 4)
++		mtk_phy_set_bits(mipi_tx->regs + reg, RG_DSI_LNTx_LDOOUT_EN);
++
++	mtk_phy_clear_bits(mipi_tx->regs + MIPITX_DSI_TOP_CON,
++			   RG_DSI_PAD_TIE_LOW_EN);
++}
++
++static void mtk_mipi_tx_power_off_signal_mt8163(struct phy *phy)
++{
++	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
++	u32 reg;
++
++	mtk_phy_set_bits(mipi_tx->regs + MIPITX_DSI_TOP_CON,
++			 RG_DSI_PAD_TIE_LOW_EN);
++
++	for (reg = MIPITX_DSI_CLOCK_LANE; reg <= MIPITX_DSI_DATA_LANE3; reg += 4)
++		mtk_phy_clear_bits(mipi_tx->regs + reg, RG_DSI_LNTx_LDOOUT_EN);
++}
++
++const struct mtk_mipitx_data mt8163_mipitx_data = {
++	.mppll_preserve = 2,
++	.mipi_tx_clk_ops = &mtk_mipi_tx_pll_ops_mt8163,
++	.mipi_tx_enable_signal = mtk_mipi_tx_power_on_signal_mt8163,
++	.mipi_tx_disable_signal = mtk_mipi_tx_power_off_signal_mt8163,
++};
+diff --git a/drivers/phy/mediatek/phy-mtk-mipi-dsi.c b/drivers/phy/mediatek/phy-mtk-mipi-dsi.c
+--- a/drivers/phy/mediatek/phy-mtk-mipi-dsi.c
++++ b/drivers/phy/mediatek/phy-mtk-mipi-dsi.c
+@@ -2,6 +2,8 @@
+ /*
+  * Copyright (c) 2015 MediaTek Inc.
+  */
++
++#include <linux/reset.h>
+ 
+ #include "phy-mtk-mipi-dsi.h"
+ 
+@@ -155,6 +157,10 @@
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "Failed to read clock-output-names\n");
+ 
++	ret = device_reset_optional(dev);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "Failed to reset MIPI D-PHY\n");
++
+ 	clk_init.ops = mipi_tx->driver_data->mipi_tx_clk_ops;
+ 
+ 	mipi_tx->pll_hw.init = &clk_init;
+@@ -181,6 +187,7 @@
+ 
+ static const struct of_device_id mtk_mipi_tx_match[] = {
+ 	{ .compatible = "mediatek,mt2701-mipi-tx", .data = &mt2701_mipitx_data },
++	{ .compatible = "mediatek,mt8163-mipi-tx", .data = &mt8163_mipitx_data },
+ 	{ .compatible = "mediatek,mt8173-mipi-tx", .data = &mt8173_mipitx_data },
+ 	{ .compatible = "mediatek,mt8183-mipi-tx", .data = &mt8183_mipitx_data },
+ 	{ /* sentinel */ }
+diff --git a/drivers/phy/mediatek/phy-mtk-mipi-dsi.h b/drivers/phy/mediatek/phy-mtk-mipi-dsi.h
+--- a/drivers/phy/mediatek/phy-mtk-mipi-dsi.h
++++ b/drivers/phy/mediatek/phy-mtk-mipi-dsi.h
+@@ -40,6 +40,7 @@
+ 					  unsigned long parent_rate);
+ 
+ extern const struct mtk_mipitx_data mt2701_mipitx_data;
++extern const struct mtk_mipitx_data mt8163_mipitx_data;
+ extern const struct mtk_mipitx_data mt8173_mipitx_data;
+ extern const struct mtk_mipitx_data mt8183_mipitx_data;
+ 

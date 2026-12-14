@@ -37,6 +37,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <math.h>
 #include <time.h>
 #include <unistd.h>
 #include <xf86drm.h>
@@ -102,6 +103,25 @@ enum {
 				// by as much (echod's screen/lift.go): a[0] the gain in 1/65536, 0 or 65536 and
 				// under being none; a[1] bit 0: draw the last canvas again with it now, which is
 				// -EAGAIN when the last present was not the canvas alone.
+	// A hardware-decoded video frame in MM21 (MediaTek 16x32 tiles, Y then NV12 UV), detiled, converted to
+	// RGB, cropped, scaled and turned onto the panel by the GPU (see "MM21").
+	OP_PRESENT_MM21 = 16,	// a[0] buf w | buf h << 16 (the buffer's, tile-aligned: w % 16, h % 32 == 0),
+				// plus in bits 30-31 of a[0]: bit 30 the matrix is BT.709 (else BT.601), bit 31 full
+				// range (else limited); a[1] crop x | y << 16, plus bit 31: nearest (else bilinear);
+				// a[2] crop w | h << 16; a[3] destination x0 | y0 << 16 and a[4] x1 | y1 << 16, in
+				// canvas coordinates (outside it the frame is black); a[5], a[6] the overlay's
+				// rectangle as x0 | y0 << 16 and x1 | y1 << 16, as OP_PRESENT_FRAME's a[2..5] (empty:
+				// none); fd: the frame, buf w * buf h * 3 / 2 bytes, passed when it changes
+	OP_PRESENT_NV12 = 18,	// the same from a frame the CPU already de-tiled: linear NV12, w * h * 3 / 2 bytes (Y,
+				// then Cb, Cr interleaved at w * h), a[0] w | h << 16 and the flag bits as op 16's; the
+				// crop is inside it (the whole of it, usually); w, h even. Sampled with the GPU's own
+				// filtering (a[1] bit 31: nearest, else linear), so it costs a fraction of op 16.
+	OP_NV12_CHECK = 19,	// OP_MM21_CHECK for a linear NV12 frame
+	OP_MM21_CHECK = 17,	// the same, drawn at the crop's size, 1:1, into a buffer and read back, for
+				// comparing with a CPU conversion: a[0..2] as OP_PRESENT_MM21's without the flag
+				// bits, a[3] the flags (bit 0 BT.709, bit 1 full range; always nearest); fds: the
+				// frame (as OP_PRESENT_MM21's, when new), the out buffer (crop w * h * 4 bytes, R,
+				// G, B, A), when new
 };
 
 // struct color is OP_COLOR's buffer: a 3x3 matrix applied to the panel's R, G, B (row-major, out =
@@ -498,6 +518,15 @@ static struct {
 	struct shm frame;
 	GLuint frame_tex;
 	uint32_t fw, fh;
+	// MM21 frames: the buffer, the textures of its Y and UV planes (as tiles, see "MM21"), the geometry
+	// they were made for, the programs by variant, and the check's target
+	struct shm mm, mmk, mm_out; // the present's frame, the check's own (a check must not take the present's slot), the check's out
+	GLuint mm_ytex, mm_uvtex, p_mm21[8], mmc_tex, mmc_fbo;
+	uint32_t mm_bw, mm_bh, mm_k, mm_th;
+	// linear NV12 frames: the planes' textures, their size and filter, the programs by variant
+	GLuint nv_ytex, nv_uvtex, p_nv12[16];
+	uint32_t nv_w, nv_h;
+	int nv_nearest;
 	// the CRTC's color properties (0 when it has none), and whether either was ever set
 	uint32_t ctm_prop, lut_prop, lut_size;
 	int ctm_set, lut_set;
@@ -569,7 +598,7 @@ static struct {
 	GLuint dma_tex, dma_fbo;
 	uint32_t dma_w, dma_h;
 	uint32_t dw, dh, dbpl;
-} g = { .drm = -1, .canvas.fd = -1, .frame.fd = -1, .raw.fd = -1, .tables.fd = -1, .out.fd = -1,
+} g = { .drm = -1, .canvas.fd = -1, .frame.fd = -1, .mm.fd = -1, .mmk.fd = -1, .mm_out.fd = -1, .raw.fd = -1, .tables.fd = -1, .out.fd = -1,
 	.color.fd = -1, .gain = 1, .fb = -1, .page.fd = -1, .fx_params.fd = -1,
 	.fx_mem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } },
 	.fx_imem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } } };
@@ -782,6 +811,7 @@ static int kms_open(void)
 
 static int fb_open(void);
 static int panel(void);
+static int target(GLuint *tex, GLuint *fbo, uint32_t w, uint32_t h);
 static EGLImageKHR image_of(int fd, uint32_t w, uint32_t h, int bgra);
 
 // The canvas is drawn from a copy taken at each present, its texture's own storage, never from echod's
@@ -1072,6 +1102,654 @@ static int present_frame(struct req *r, int *fd)
 	return show();
 }
 
+
+// ---- MM21 ----
+//
+// The decoder's frame is MM21: the Y plane is a raster of tiles 16 bytes wide and 32 rows tall (512 bytes,
+// a tile's rows one after the other), laid out row by row across the buffer; the UV plane follows at
+// buf w * buf h, NV12 (Cb, Cr) in tiles 16 bytes wide and 16 rows tall (256 bytes, 8 chroma pixels
+// across), the same number of tiles as the Y plane, in the same order.
+//
+// Uploaded as it is, the planes' bytes are one run of nt tiles, nt = (buf w / 16) * (buf h / 32). Cut
+// into rows of k tiles that run is a texture of k * 512 texels by ceil(nt / k) rows for Y
+// (GL_LUMINANCE), k * 128 by the same rows for UV (GL_LUMINANCE_ALPHA, a texel being Cb, Cr): texel
+// (x, row) holds the byte at (row * k * 512 + x), so the upload is a plain copy of rows, no
+// rearranging, and k is the least power of two that keeps the rows within GL_MAX_TEXTURE_SIZE (1 for
+// 1080p when the limit is 4096: 120 * 34 = 4080 rows of 512).
+//
+// The shader finds the byte of luma pixel (px, py) as
+//	t   = floor(py / 32) * tpr + floor(px / 16)	tile number, tpr = buf w / 16 tiles a row
+//	row = floor(t / k), tk = t - k * row		its texture row, its place in the row
+//	x   = tk * 512 + (py mod 32) * 16 + (px mod 16)
+// and a chroma pixel (cx, cy) as
+//	t   = floor(cy / 16) * tpr + floor(cx / 8), x = tk * 128 + (cy mod 16) * 8 + (cx mod 8).
+// Exact on a highp float (24-bit mantissa, as the T720's fragment unit has): every value above is an
+// integer under 2^17 (tile numbers under 2^13, x under 2^13 times k), the divisions are by powers of two,
+// so floor() of them is exact, and k is a power of two too. The sample's coordinate is
+// (x + 0.5) / width, (row + 0.5) / rows: half a texel from any edge, where an error of 1e-7 of a texel
+// is nothing next to the half a texel nearest sampling has to spare.
+// Not a texture's size but the GPU's own fixed-point sampling of it is what could be off, by 1/256 of a
+// texel on a Mali, far under the half.
+static const char *fs_mm21 =
+	"precision highp float;\n"
+	"varying highp vec2 uv;\n"
+	"uniform sampler2D ytex, uvtex;\n"
+	"uniform float panelw, panelh, rotated;\n"
+	"uniform vec4 dst;\n"		// the destination's x0, y0, x1, y1 in canvas pixels
+	"uniform vec4 crop;\n"		// the crop's x, y, w, h in source pixels
+	"uniform vec2 scale;\n"	// source pixels a canvas pixel
+	"uniform vec4 geo;\n"		// tiles a row, tiles a texture row (k), Y texture width, rows
+	"uniform vec4 csc;\n"		// luma's multiplier and offset, chroma's multiplier and offset
+	"uniform vec4 coef;\n"		// Cr into R, Cb into G, Cr into G, Cb into B
+	LIFT_GLSL
+	TONE_GLSL
+	"vec2 tile(vec2 q, vec2 size) {\n"	// q the pixel, size the tile's: the tile's x in the texture, row
+	"  vec2 t = floor(q / size);\n"
+	"  float n = t.y * geo.x + t.x;\n"
+	"  float row = floor(n / geo.y);\n"
+	"  return vec2(n - geo.y * row, row);\n"
+	"}\n"
+	"float ys(vec2 q) {\n"
+	"  vec2 t = tile(q, vec2(16.0, 32.0));\n"
+	"  vec2 r = q - floor(q / vec2(16.0, 32.0)) * vec2(16.0, 32.0);\n"
+	"  float x = t.x * 512.0 + r.y * 16.0 + r.x;\n"
+	"  return texture2D(ytex, vec2((x + 0.5) / geo.z, (t.y + 0.5) / geo.w)).r;\n"
+	"}\n"
+	"vec2 cs(vec2 q) {\n"
+	"  vec2 t = tile(q, vec2(8.0, 16.0));\n"
+	"  vec2 r = q - floor(q / vec2(8.0, 16.0)) * vec2(8.0, 16.0);\n"
+	"  float x = t.x * 128.0 + r.y * 8.0 + r.x;\n"
+	"  return texture2D(uvtex, vec2((x + 0.5) / (geo.z * 0.25), (t.y + 0.5) / geo.w)).ra;\n"
+	"}\n"
+	"void main() {\n"
+	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  vec2 c = rotated > 0.5 ? vec2(p.y, panelw - p.x) : p;\n"
+	"  if (c.x < dst.x || c.y < dst.y || c.x >= dst.z || c.y >= dst.w) {\n"
+	"    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+	"    return;\n"
+	"  }\n"
+	"  vec2 s = crop.xy + (c - dst.xy) * scale;\n"
+	"  vec2 lo = crop.xy, hi = crop.xy + crop.zw - 1.0;\n"
+	"  vec2 clo = floor(lo * 0.5), chi = floor(hi * 0.5);\n"
+	"#ifdef NEAREST\n"
+	"  float y = ys(clamp(floor(s), lo, hi));\n"
+	"  vec2 k = cs(clamp(floor(s * 0.5), clo, chi));\n"
+	"#else\n"
+	"  vec2 u = s - 0.5, i = floor(u), f = u - i;\n"
+	"  vec2 a = clamp(i, lo, hi), b = clamp(i + 1.0, lo, hi);\n"
+	"  float y = mix(mix(ys(a), ys(vec2(b.x, a.y)), f.x), mix(ys(vec2(a.x, b.y)), ys(b), f.x), f.y);\n"
+	"  vec2 cu = s * 0.5 - 0.5, ci = floor(cu), cf = cu - ci;\n"
+	"  vec2 ca = clamp(ci, clo, chi), cb = clamp(ci + 1.0, clo, chi);\n"
+	"  vec2 k = mix(mix(cs(ca), cs(vec2(cb.x, ca.y)), cf.x), mix(cs(vec2(ca.x, cb.y)), cs(cb), cf.x), cf.y);\n"
+	"#endif\n"
+	"  float l = y * csc.x + csc.y;\n"
+	"  float cb2 = k.x * csc.z + csc.w, cr2 = k.y * csc.z + csc.w;\n"
+	"  vec3 v = clamp(vec3(l + coef.x * cr2, l + coef.y * cb2 + coef.z * cr2, l + coef.w * cb2), 0.0, 1.0);\n"
+	"#ifdef LIFT\n"
+	"  v = lift(v, p);\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"  v = tone(v);\n"
+	"#endif\n"
+	"  gl_FragColor = vec4(v, 1.0);\n"
+	"}\n";
+
+enum { MM_709 = 1, MM_FULL = 2, MM_NEAREST = 4 };
+
+struct mm21 {
+	uint32_t bw, bh, cx, cy, cw, ch, flags;
+	int nv12; // linear NV12 (bw x bh, even), not MM21
+	const uint8_t *src; // the frame's bytes
+};
+
+// mm21_args reads the geometry common to both ops from a[0..2], and checks it.
+static int mm21_args(const uint32_t *a, struct mm21 *m, int nv12)
+{
+	m->nv12 = nv12;
+	m->bw = a[0] & 0xffff, m->bh = (a[0] >> 16) & 0x3fff;
+	m->cx = a[1] & 0xffff, m->cy = (a[1] >> 16) & 0x7fff;
+	m->cw = a[2] & 0xffff, m->ch = a[2] >> 16;
+	if (!side_ok(m->bw) || !side_ok(m->bh) || (nv12 ? (m->bw | m->bh) % 2 : (m->bw % 16 || m->bh % 32)) || !m->cw || !m->ch ||
+	    m->cx + m->cw > m->bw || m->cy + m->ch > m->bh)
+		return -EINVAL;
+	return 0;
+}
+
+static GLuint nv12_program(int v);
+static int nv12_clamp_needed(const struct mm21 *m);
+static int nv12_load(const struct mm21 *m);
+static void nv12_draw(GLuint prog, const struct mm21 *m, const float *dst);
+
+// mm21_load puts the frame in g.mm on the GPU: new textures when the buffer's size is new, then the
+// planes' rows. Needs the GL context.
+static int mm21_load(const struct mm21 *m)
+{
+	if (m->nv12)
+		return nv12_load(m);
+	uint32_t nt = m->bw / 16 * (m->bh / 32);
+	if (m->bw != g.mm_bw || m->bh != g.mm_bh) {
+		GLint max = 0;
+		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
+		if (getenv("TECHO5_GPU_MM21_MAXTEX")) // a test's smaller limit, to take the paths a small GPU takes
+			max = atoi(getenv("TECHO5_GPU_MM21_MAXTEX"));
+		uint32_t k = 1;
+		g.mm_bw = 0; // not valid until both textures are made
+		while ((nt + k - 1) / k > (uint32_t)max)
+			k *= 2;
+		if (k * 512 > (uint32_t)max)
+			return -EINVAL;
+		uint32_t th = (nt + k - 1) / k;
+		if (!g.mm_ytex) {
+			g.mm_ytex = texture();
+			g.mm_uvtex = texture();
+		}
+		glGetError(); // anything left from before is not this frame's
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, g.mm_ytex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, k * 512, th, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, NULL);
+		glBindTexture(GL_TEXTURE_2D, g.mm_uvtex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, k * 128, th, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, NULL);
+		if (glGetError() != GL_NO_ERROR)
+			return -ENOMEM;
+		g.mm_bw = m->bw, g.mm_bh = m->bh, g.mm_k = k, g.mm_th = th;
+	}
+	glGetError();
+	uint32_t k = g.mm_k, full = nt / k, rest = nt % k;
+	const uint8_t *y = m->src, *uvp = y + (size_t)m->bw * m->bh;
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.mm_ytex);
+	if (full)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, k * 512, full, GL_LUMINANCE, GL_UNSIGNED_BYTE, y);
+	if (rest)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full, rest * 512, 1, GL_LUMINANCE, GL_UNSIGNED_BYTE,
+				y + (size_t)full * k * 512);
+	glBindTexture(GL_TEXTURE_2D, g.mm_uvtex);
+	if (full)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, k * 128, full, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, uvp);
+	if (rest)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full, rest * 128, 1, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE,
+				uvp + (size_t)full * k * 256);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// mm21_program is the shader for a variant: V_LIFT and V_TONE as the panel's, 4 for nearest sampling.
+static GLuint mm21_program(const struct mm21 *m, int v)
+{
+	if (m->nv12)
+		return nv12_program((v & 3) | (nv12_clamp_needed(m) ? 8 : 0));
+	if (!g.p_mm21[v]) {
+		char defines[64];
+		snprintf(defines, sizeof(defines), "%s%s%s", v & V_LIFT ? "#define LIFT\n" : "",
+			 v & V_TONE ? "#define TONE\n" : "", v & 4 ? "#define NEAREST\n" : "");
+		g.p_mm21[v] = program(vs_quad, defines, fs_mm21);
+	}
+	return g.p_mm21[v];
+}
+
+// mm21_draw sets prog's uniforms for the frame m drawn into dst (x0, y0, x1, y1, in canvas pixels) and
+// draws a quad. The panel's own uniforms (panel_uniforms) are the caller's.
+static void mm21_draw(GLuint prog, const struct mm21 *m, const float *dst)
+{
+	if (m->nv12) {
+		nv12_draw(prog, m, dst);
+		return;
+	}
+	int full = m->flags & MM_FULL;
+	// BT.709 and BT.601 (Kr, Kb): R = Y + 2(1-Kr) Cr, B = Y + 2(1-Kb) Cb, G = Y - (2 Kb(1-Kb)/Kg) Cb - (2 Kr(1-Kr)/Kg) Cr.
+	static const float c709[4] = { 1.5748f, -0.187324f, -0.468124f, 1.8556f };
+	static const float c601[4] = { 1.402f, -0.344136f, -0.714136f, 1.772f };
+	const float *cf = m->flags & MM_709 ? c709 : c601;
+	glUseProgram(prog);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.mm_ytex);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, g.mm_uvtex);
+	glUniform1i(glGetUniformLocation(prog, "ytex"), 0);
+	glUniform1i(glGetUniformLocation(prog, "uvtex"), 1);
+	glUniform4f(glGetUniformLocation(prog, "dst"), dst[0], dst[1], dst[2], dst[3]);
+	glUniform4f(glGetUniformLocation(prog, "crop"), m->cx, m->cy, m->cw, m->ch);
+	glUniform2f(glGetUniformLocation(prog, "scale"), m->cw / (dst[2] - dst[0]), m->ch / (dst[3] - dst[1]));
+	glUniform4f(glGetUniformLocation(prog, "geo"), m->bw / 16, g.mm_k, g.mm_k * 512, g.mm_th);
+	if (full)
+		glUniform4f(glGetUniformLocation(prog, "csc"), 1, 0, 1, -128.0f / 255);
+	else
+		glUniform4f(glGetUniformLocation(prog, "csc"), 255.0f / 219, -16.0f / 219, 255.0f / 224, -128.0f / 224);
+	glUniform4f(glGetUniformLocation(prog, "coef"), cf[0], cf[1], cf[2], cf[3]);
+	glActiveTexture(GL_TEXTURE0);
+	quad();
+}
+
+// ---- linear NV12 ----
+//
+// The CPU de-tiled the frame while it copied it (tools/vdec's mm21_to_nv12_fast), so the GPU takes it as it
+// takes any picture: Y a GL_LUMINANCE texture w x h, UV a GL_LUMINANCE_ALPHA one w/2 x h/2 (a texel Cb,
+// Cr), read with the texture unit's own linear filtering: one fetch each, no address work. A chroma
+// texel's middle is the middle of its 2x2 luma pixels, so the luma position s / size is the chroma's too.
+// The picture is clamped half a pixel inside the crop, so a filter never reads past it.
+static const char *fs_nv12 =
+	"precision highp float;\n"
+	"varying highp vec2 uv;\n"
+	"uniform sampler2D ytex, uvtex;\n"
+	"uniform float panelw, panelh, rotated;\n"
+	"uniform vec4 dst;\n"
+	"uniform vec4 crop;\n"
+	"uniform vec2 scale;\n"
+	"uniform vec2 size;\n"		// the frame's w, h
+	"uniform vec4 ylim, climit;\n"	// CLAMP: luma's and chroma's lowest and highest coordinate, in their texels
+	"uniform vec4 isz;\n"		// 1 / luma size, 1 / chroma size
+	"uniform vec4 csc;\n"
+	"uniform vec4 coef;\n"
+	LIFT_GLSL
+	TONE_GLSL
+	"void main() {\n"
+	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  vec2 c = rotated > 0.5 ? vec2(p.y, panelw - p.x) : p;\n"
+	"  if (c.x < dst.x || c.y < dst.y || c.x >= dst.z || c.y >= dst.w) {\n"
+	"    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+	"    return;\n"
+	"  }\n"
+	"  vec2 s0 = crop.xy + (c - dst.xy) * scale;\n"
+	"#ifdef CLAMP\n"
+	"  vec2 s = clamp(s0, ylim.xy, ylim.zw) * isz.xy;\n"
+	// Chroma is half the resolution: its own clamp, to the centers of the first and last chroma texels of the crop,
+	// or a bilinear read at the edge would blend in the texel past it (padding, or rows not uploaded).
+	"  vec2 cs = clamp(s0 * 0.5, climit.xy, climit.zw) * isz.zw;\n"
+	"#else\n"
+	// The crop is the whole texture: the sampler's own clamp to the edge is exact there.
+	"  vec2 s = s0 * isz.xy;\n"
+	"  vec2 cs = s;\n"
+	"#endif\n"
+	"  float l = texture2D(ytex, s).r * csc.x + csc.y;\n"
+	"  vec2 k = texture2D(uvtex, cs).ra * csc.z + csc.w;\n"
+	"  vec3 v = clamp(vec3(l + coef.x * k.y, l + coef.y * k.x + coef.z * k.y, l + coef.w * k.x), 0.0, 1.0);\n"
+	"#ifdef LIFT\n"
+	"  v = lift(v, p);\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"  v = tone(v);\n"
+	"#endif\n"
+	"  gl_FragColor = vec4(v, 1.0);\n"
+	"}\n";
+
+// The clamp to the crop is needed only when the crop is less than the whole texture: a frame de-tiled to its crop
+// (what echod sends) needs none, and the clamp costs ~1.3 ms a draw on the T720.
+static int nv12_clamp_needed(const struct mm21 *m)
+{
+	return m->cx || m->cy || m->cw != m->bw || m->ch != m->bh;
+}
+
+static GLuint nv12_program(int v)
+{
+	if (!g.p_nv12[v]) {
+		char defines[80];
+		snprintf(defines, sizeof(defines), "%s%s%s", v & V_LIFT ? "#define LIFT\n" : "", v & V_TONE ? "#define TONE\n" : "",
+			 v & 8 ? "#define CLAMP\n" : "");
+		g.p_nv12[v] = program(vs_quad, defines, fs_nv12);
+	}
+	return g.p_nv12[v];
+}
+
+// nv12_load puts the crop's rows of the frame in g.mm on the GPU: textures made once per size, a size
+// change the only time they are allocated, and only the rows the crop shows sent. TECHO5_GPU_UPLOAD=image
+// sends them with glTexImage2D instead (a fresh storage each time), to compare what the driver likes.
+static int nv12_load(const struct mm21 *m)
+{
+	int nearest = m->flags & MM_NEAREST;
+	if (m->bw != g.nv_w || m->bh != g.nv_h || !g.nv_ytex) {
+		GLint max = 0;
+		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
+		if (m->bw > (uint32_t)max || m->bh > (uint32_t)max)
+			return -EINVAL;
+		if (!g.nv_ytex) {
+			g.nv_ytex = texture();
+			g.nv_uvtex = texture();
+		}
+		g.nv_w = g.nv_h = 0; // not valid until both textures are made
+		g.nv_nearest = -1;
+		glGetError(); // anything left from before is not this frame's
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, g.nv_ytex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, m->bw, m->bh, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, NULL);
+		glBindTexture(GL_TEXTURE_2D, g.nv_uvtex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, m->bw / 2, m->bh / 2, 0, GL_LUMINANCE_ALPHA,
+			     GL_UNSIGNED_BYTE, NULL);
+		if (glGetError() != GL_NO_ERROR)
+			return -ENOMEM;
+		g.nv_w = m->bw, g.nv_h = m->bh;
+	}
+	glGetError();
+	if (nearest != g.nv_nearest) {
+		GLint f = nearest ? GL_NEAREST : GL_LINEAR;
+		glBindTexture(GL_TEXTURE_2D, g.nv_ytex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
+		glBindTexture(GL_TEXTURE_2D, g.nv_uvtex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
+		g.nv_nearest = nearest;
+	}
+	const uint8_t *y = m->src, *uvp = y + (size_t)m->bw * m->bh;
+	uint32_t y0 = m->cy, y1 = m->cy + m->ch, c0 = y0 / 2, c1 = (y1 + 1) / 2;
+	// A partial update of a texture took about 3x the time of a whole one on the T720 (5.3 ms against 1.95 for
+	// 960x544 with a 960x540 crop). So the crop's rows are sent alone only when they are under half of it; else
+	// the whole texture, one call a plane. M3 sends cropped frames (crop = the whole frame), the fast case; a crop
+	// narrower than the frame is no slower here (rows are whole), but it is not the case the frame path is for.
+	if (m->ch * 2 >= m->bh)
+		y0 = 0, y1 = m->bh, c0 = 0, c1 = m->bh / 2;
+	static int whole = -1;
+	if (whole < 0) {
+		const char *u = getenv("TECHO5_GPU_UPLOAD");
+		whole = u && !strcmp(u, "image");
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.nv_ytex);
+	if (whole)
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, m->bw, m->bh, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, y);
+	else
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, m->bw, y1 - y0, GL_LUMINANCE, GL_UNSIGNED_BYTE, y + (size_t)y0 * m->bw);
+	glBindTexture(GL_TEXTURE_2D, g.nv_uvtex);
+	if (whole)
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, m->bw / 2, m->bh / 2, 0, GL_LUMINANCE_ALPHA,
+			     GL_UNSIGNED_BYTE, uvp);
+	else
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, c0, m->bw / 2, c1 - c0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE,
+				uvp + (size_t)c0 * m->bw);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+static void nv12_draw(GLuint prog, const struct mm21 *m, const float *dst)
+{
+	static const float c709[4] = { 1.5748f, -0.187324f, -0.468124f, 1.8556f };
+	static const float c601[4] = { 1.402f, -0.344136f, -0.714136f, 1.772f };
+	const float *cf = m->flags & MM_709 ? c709 : c601;
+	glUseProgram(prog);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.nv_ytex);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, g.nv_uvtex);
+	glUniform1i(glGetUniformLocation(prog, "ytex"), 0);
+	glUniform1i(glGetUniformLocation(prog, "uvtex"), 1);
+	glUniform4f(glGetUniformLocation(prog, "dst"), dst[0], dst[1], dst[2], dst[3]);
+	glUniform4f(glGetUniformLocation(prog, "crop"), m->cx, m->cy, m->cw, m->ch);
+	glUniform2f(glGetUniformLocation(prog, "scale"), m->cw / (dst[2] - dst[0]), m->ch / (dst[3] - dst[1]));
+	glUniform2f(glGetUniformLocation(prog, "size"), m->bw, m->bh);
+	if (nv12_clamp_needed(m)) {
+		// the centers of the crop's first and last texels, luma and chroma (a chroma texel covers 2x2 luma)
+		glUniform4f(glGetUniformLocation(prog, "ylim"), m->cx + 0.5f, m->cy + 0.5f, m->cx + m->cw - 0.5f, m->cy + m->ch - 0.5f);
+		glUniform4f(glGetUniformLocation(prog, "climit"), floorf(m->cx * 0.5f) + 0.5f, floorf(m->cy * 0.5f) + 0.5f,
+			    floorf((m->cx + m->cw - 1) * 0.5f) + 0.5f, floorf((m->cy + m->ch - 1) * 0.5f) + 0.5f);
+	}
+	glUniform4f(glGetUniformLocation(prog, "isz"), 1.0f / m->bw, 1.0f / m->bh, 2.0f / m->bw, 2.0f / m->bh);
+	if (m->flags & MM_FULL)
+		glUniform4f(glGetUniformLocation(prog, "csc"), 1, 0, 1, -128.0f / 255);
+	else
+		glUniform4f(glGetUniformLocation(prog, "csc"), 255.0f / 219, -16.0f / 219, 255.0f / 224, -128.0f / 224);
+	glUniform4f(glGetUniformLocation(prog, "coef"), cf[0], cf[1], cf[2], cf[3]);
+	glActiveTexture(GL_TEXTURE0);
+	quad();
+}
+
+static int present_mm21(struct req *r, int *fd, int nv12)
+{
+	if (!g.open)
+		return -ENODEV;
+	struct mm21 m;
+	int err = mm21_args(r->a, &m, nv12);
+	if (err)
+		return err;
+	m.flags = (r->a[0] >> 30 & 1 ? MM_709 : 0) | (r->a[0] >> 31 ? MM_FULL : 0) | (r->a[1] >> 31 ? MM_NEAREST : 0);
+	float d[4] = { r->a[3] & 0xffff, r->a[3] >> 16, r->a[4] & 0xffff, r->a[4] >> 16 };
+	if (d[2] <= d[0] || d[3] <= d[1] || d[2] > g.cw || d[3] > g.ch)
+		return -EINVAL;
+	if ((err = shm_take(&g.mm, fd, (uint64_t)m.bw * m.bh * 3 / 2)))
+		return err;
+	m.src = g.mm.p;
+	if (panel())
+		return -EIO;
+	if ((err = mm21_load(&m)))
+		return err;
+	GLuint prog = mm21_program(&m, (g.gain > 1 ? V_LIFT : 0) | (g.ctm_on ? V_TONE : 0) | (m.flags & MM_NEAREST ? 4 : 0));
+	if (!prog)
+		return -EINVAL;
+	glUseProgram(prog);
+	panel_uniforms(prog);
+	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
+	g.canvas_shown = 0;
+	mm21_draw(prog, &m, d);
+	uint32_t x0 = r->a[5] & 0xffff, y0 = r->a[5] >> 16, x1 = r->a[6] & 0xffff, y1 = r->a[6] >> 16;
+	if (x1 > x0 && y1 > y0) {
+		// The controls: the canvas's rectangle, premultiplied, over the frame.
+		canvas_take();
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		int drawn = draw_canvas(1, x0, y0, x1, y1);
+		glDisable(GL_BLEND);
+		if (!drawn)
+			return -EINVAL;
+	}
+	return show();
+}
+
+// mm21_render draws the frame in g.mm, crop m, 1:1 into a target of the crop's size and reads it back
+// as R, G, B, A into out (crop w * h * 4 bytes); with no out, as many times as times says, and the
+// time of that is given (ms): the frame's load, and its drawing alone. For the check and the bench.
+static int mm21_render(const struct mm21 *m, uint32_t pw, uint32_t ph, int rot, const float *dst,
+		       uint8_t *out, int times, double *load_ms, double *draw_ms)
+{
+	if (!eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx))
+		return -EIO;
+	int err = target(&g.mmc_tex, &g.mmc_fbo, pw, ph);
+	if (err)
+		return err;
+	GLuint prog = mm21_program(m, m->flags & MM_NEAREST ? 4 : 0);
+	if (!prog)
+		return -EINVAL;
+	glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, g.mmc_fbo);
+	glViewport(0, 0, pw, ph);
+	double tl = 0, td = 0;
+	for (int i = 0; i < (times ? times : 1); i++) {
+		double t0 = now_ms();
+		if ((err = mm21_load(m)))
+			return err;
+		glFinish();
+		double t1 = now_ms();
+		glUseProgram(prog);
+		glUniform1f(glGetUniformLocation(prog, "panelw"), pw);
+		glUniform1f(glGetUniformLocation(prog, "panelh"), ph);
+		glUniform1f(glGetUniformLocation(prog, "rotated"), rot);
+		// Row 0 of the read-back is the picture's top row.
+		glUniform1f(glGetUniformLocation(prog, "flip"), 1);
+		mm21_draw(prog, m, dst);
+		glFinish();
+		tl += t1 - t0, td += now_ms() - t1;
+	}
+	if (load_ms)
+		*load_ms = tl / (times ? times : 1), *draw_ms = td / (times ? times : 1);
+	if (out)
+		glReadPixels(0, 0, pw, ph, GL_RGBA, GL_UNSIGNED_BYTE, out);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+static int mm21_check(struct req *r, int *fds, int nv12)
+{
+	struct mm21 m;
+	int err = mm21_args(r->a, &m, nv12);
+	if (err)
+		return err;
+	m.flags = (r->a[3] & 7) | MM_NEAREST; // 1:1, where bilinear chroma would only blur it
+	if ((err = shm_take(&g.mmk, &fds[0], (uint64_t)m.bw * m.bh * 3 / 2)) ||
+	    (err = shm_take(&g.mm_out, &fds[1], (uint64_t)m.cw * m.ch * 4)))
+		return err;
+	m.src = g.mmk.p;
+	float d[4] = { 0, 0, m.cw, m.ch };
+	return mm21_render(&m, m.cw, m.ch, 0, d, g.mm_out.p, 0, NULL, NULL);
+}
+
+// nv12_split times the draw of a frame (the load not counted) in variants that tell its fixed cost from what
+// the textures and the pixels cost; each is the average of iters draws with a glFinish after each.
+static int nv12_split(const struct mm21 *m, uint32_t dw, uint32_t dh, int rot, const float *d, int iters)
+{
+	uint32_t pw = rot ? dh : dw, ph = rot ? dw : dh;
+	if (!eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx) || target(&g.mmc_tex, &g.mmc_fbo, pw, ph))
+		return -EIO;
+	GLuint prog = mm21_program(m, m->flags & MM_NEAREST ? 4 : 0);
+	int err = prog ? mm21_load(m) : -EINVAL;
+	if (err)
+		return err;
+	glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, g.mmc_fbo);
+	glViewport(0, 0, pw, ph);
+	// 2x2 textures stand in for the frame's, a frame's coordinates then reading a corner of them
+	GLuint ty = texture(), tuv = texture();
+	static const uint8_t px[8] = { 90, 120, 150, 180, 128, 128, 128, 128 };
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, ty);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 2, 2, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, px);
+	glBindTexture(GL_TEXTURE_2D, tuv);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, 1, 1, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, px + 4);
+	GLuint real_y = g.nv_ytex, real_uv = g.nv_uvtex;
+	float tiny[4] = { 0, 0, 1, 1 };
+	// the unturned draw is into a target of the other orientation, the same pixels
+	struct { const char *name; int variant; } v[] = { { "frame's textures, as asked", 0 }, { "2x2 textures", 1 },
+		{ "frame's textures, no turn (target w x h as the canvas)", 2 }, { "frame's textures, all but 1 pixel cut by the destination", 3 },
+		{ "clear only", 4 } };
+	for (unsigned i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+		int turn = v[i].variant == 2 ? 0 : rot;
+		uint32_t tw = turn ? dh : dw, th = turn ? dw : dh;
+		if (tw != pw || th != ph) {
+			if (target(&g.mmc_tex, &g.mmc_fbo, tw, th))
+				return -EIO;
+			glViewport(0, 0, tw, th);
+			pw = tw, ph = th;
+		}
+		g.nv_ytex = v[i].variant == 1 ? ty : real_y, g.nv_uvtex = v[i].variant == 1 ? tuv : real_uv;
+		double t = 0;
+		for (int k = 0; k < iters; k++) {
+			double t0 = now_ms();
+			if (v[i].variant == 4) {
+				glClearColor(0, 0, 0, 1);
+				glClear(GL_COLOR_BUFFER_BIT);
+			} else {
+				glUseProgram(prog);
+				glUniform1f(glGetUniformLocation(prog, "panelw"), tw);
+				glUniform1f(glGetUniformLocation(prog, "panelh"), th);
+				glUniform1f(glGetUniformLocation(prog, "rotated"), turn);
+				glUniform1f(glGetUniformLocation(prog, "flip"), 1);
+				nv12_draw(prog, m, v[i].variant == 3 ? tiny : d);
+			}
+			glFinish();
+			t += now_ms() - t0;
+		}
+		printf("split: %-62s %.2f ms\n", v[i].name, t / iters);
+	}
+	g.nv_ytex = real_y, g.nv_uvtex = real_uv;
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// mm21_cli is `techo5-gpu --mm21 check|bench frame.mm21 buf_w buf_h x y w h flags ...`, to try the
+// shader on its own, with no echod and nothing drawn on the panel (the GL context has no window):
+//	split ... flags dw dh rot [iters]	(--nv12) where a draw's time goes: the same draw with the frame's textures,
+//						with 2x2 ones, with no turn, with all but one pixel cut by the destination, and
+//						a clear alone
+//	check ... flags out.rgba		the crop at 1:1, written as R, G, B, A (compare with tools/gpu/mm21ref.py)
+//	bench ... flags dw dh rot iters [out.rgba]	the crop fitted in a canvas of dw x dh (rot 1: on a panel dh x dw
+//						turned a quarter), loaded and drawn iters times, the times printed
+// `--nv12` is the same for a linear NV12 file of buf_w x buf_h (the crop is inside it).
+// flags: 1 BT.709 (else 601), 2 full range, 4 nearest sampling (a check always is).
+static int mm21_cli(int argc, char **argv, int nv12)
+{
+	if (argc < 4)
+		goto usage;
+	int split = !strcmp(argv[2], "split"), bench = split || !strcmp(argv[2], "bench");
+	if (!bench && strcmp(argv[2], "check"))
+		goto usage;
+	if (argc < (bench ? 14 : 12))
+		goto usage;
+	uint32_t v[7];
+	for (int i = 0; i < 7; i++)
+		v[i] = strtoul(argv[4 + i], NULL, 0);
+	struct req q = { 0 };
+	q.a[0] = v[0] | v[1] << 16, q.a[1] = v[2] | v[3] << 16, q.a[2] = v[4] | v[5] << 16;
+	struct mm21 m;
+	if (mm21_args(q.a, &m, nv12)) {
+		say("a buffer %ux%u (width a multiple of 16, height of 32) and a crop inside it", v[0], v[1]);
+		return 1;
+	}
+	m.flags = v[6] & 7;
+	if (!bench)
+		m.flags |= MM_NEAREST; // a check is 1:1, where bilinear chroma would only blur it
+	FILE *f = fopen(argv[3], "rb");
+	size_t need = (size_t)m.bw * m.bh * 3 / 2;
+	uint8_t *buf = malloc(need);
+	if (!f || !buf || fread(buf, 1, need, f) != need) {
+		say("%s: not %zu bytes of frame", argv[3], need);
+		return 1;
+	}
+	fclose(f);
+	m.src = buf;
+	int err = gl_start();
+	if (err) {
+		say("no GL: %s", strerror(-err));
+		return 1;
+	}
+	say("%s", g.gpu);
+	if (nv12)
+		say("nv12 clamp: %s", nv12_clamp_needed(&m) ? "yes (crop is less than the frame)" : "no (crop is the whole frame)");
+	if (!bench) {
+		uint8_t *out = malloc((size_t)m.cw * m.ch * 4);
+		float d[4] = { 0, 0, m.cw, m.ch };
+		err = out ? mm21_render(&m, m.cw, m.ch, 0, d, out, 0, NULL, NULL) : -ENOMEM;
+		if (!err) {
+			f = fopen(argv[11], "wb");
+			if (!f || fwrite(out, 1, (size_t)m.cw * m.ch * 4, f) != (size_t)m.cw * m.ch * 4)
+				err = -EIO;
+			if (f)
+				fclose(f);
+		}
+		if (err)
+			say("check failed: %s", strerror(-err));
+		return err ? 1 : 0;
+	}
+	uint32_t dw = strtoul(argv[11], NULL, 0), dh = strtoul(argv[12], NULL, 0);
+	int rot = strtoul(argv[13], NULL, 0) & 1, iters = argc > 14 ? atoi(argv[14]) : 30;
+	if (!side_ok(dw) || !side_ok(dh) || iters < 1)
+		goto usage;
+	// Fitted in the canvas, centered, as a player shows it.
+	float sc = (float)dw / m.cw < (float)dh / m.ch ? (float)dw / m.cw : (float)dh / m.ch;
+	float fw = floorf(m.cw * sc), fh = floorf(m.ch * sc);
+	float d[4] = { floorf((dw - fw) / 2), floorf((dh - fh) / 2), 0, 0 };
+	d[2] = d[0] + fw, d[3] = d[1] + fh;
+	double lm = 0, dm = 0;
+	if (split) {
+		if (!nv12) {
+			say("split is for --nv12");
+			return 2;
+		}
+		return nv12_split(&m, dw, dh, rot, d, iters) ? 1 : 0;
+	}
+	size_t pn = (size_t)dw * dh * 4;
+	uint8_t *pix = argc > 15 ? malloc(pn) : NULL;
+	err = mm21_render(&m, rot ? dh : dw, rot ? dw : dh, rot, d, pix, iters, &lm, &dm);
+	if (err) {
+		say("bench failed: %s", strerror(-err));
+		return 1;
+	}
+	// Read the target once so the work is known to have reached it.
+	uint8_t px[4];
+	glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	printf("%s bench %ux%u crop %ux%u -> %ux%u rot %d %s: load %.2f ms, draw %.2f ms (avg of %d, glFinish after each)\n",
+	       nv12 ? "nv12" : "mm21", m.bw, m.bh, m.cw, m.ch, (unsigned)fw, (unsigned)fh, rot, m.flags & MM_NEAREST ? "nearest" : "bilinear", lm, dm, iters);
+	if (pix && (f = fopen(argv[15], "wb"))) {
+		fwrite(pix, 1, pn, f); // the panel's picture, dh x dw when turned
+		fclose(f);
+	}
+	return 0;
+usage:
+	fprintf(stderr, "usage: %s --mm21|--nv12 check frame.mm21 buf_w buf_h x y w h flags out.rgba\n"
+			"       %s --mm21|--nv12 bench frame.mm21 buf_w buf_h x y w h flags dw dh rot [iters [out.rgba]]\n", argv[0], argv[0]);
+	return 2;
+}
 
 static int blank(int off)
 {
@@ -2224,6 +2902,10 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "--reset-color"))
 		return reset_color();
+	if (argc > 1 && !strcmp(argv[1], "--mm21"))
+		return mm21_cli(argc, argv, 0);
+	if (argc > 1 && !strcmp(argv[1], "--nv12"))
+		return mm21_cli(argc, argv, 1);
 	int sock = 3;
 	debug = getenv("TECHO5_GPU_DEBUG") != NULL;
 	// On kbase (the MT8163 boards), a context the driver ended would otherwise leave this presenting
@@ -2255,7 +2937,7 @@ int main(int argc, char **argv)
 		if (err)
 			out.status = err;
 		else if (deferred && (r.op == OP_SYNC || r.op == OP_PRESENT || r.op == OP_PRESENT_FRAME ||
-					r.op == OP_FX_PRESENT))
+					r.op == OP_PRESENT_MM21 || r.op == OP_PRESENT_NV12 || r.op == OP_FX_PRESENT))
 			// The frame presented early did not reach the panel: said to the screen's own next
 			// request (a sync or the next frame), with nothing of it done. Any other request (the
 			// lift, the color) goes on as asked, and the failure waits for the screen.
@@ -2273,6 +2955,18 @@ int main(int argc, char **argv)
 				break;
 			case OP_PRESENT_FRAME:
 				out.status = present_frame(&r, &fds[0]);
+				break;
+			case OP_PRESENT_MM21:
+				out.status = present_mm21(&r, &fds[0], 0);
+				break;
+			case OP_PRESENT_NV12:
+				out.status = present_mm21(&r, &fds[0], 1);
+				break;
+			case OP_NV12_CHECK:
+				out.status = mm21_check(&r, fds, 1);
+				break;
+			case OP_MM21_CHECK:
+				out.status = mm21_check(&r, fds, 0);
 				break;
 			case OP_DEVELOP:
 				out.status = develop(&r, fds, &out, &out_fd);

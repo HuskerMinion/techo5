@@ -1,0 +1,563 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH] ASoC: codecs: tlv320aic32x4: add Echo Spot controls and 24.576 MHz direct MCLK
+
+Extend tlv320aic32x4 to support the Echo Spot (rook) playback path and
+24.576 MHz external MCLK:
+
+- Bypass the internal PLL when MCLK directly divides down to the required
+  DAC/ADC modulator rates (e.g. 24.576 MHz -> 48 kHz via NDAC=1, MDAC=4,
+  DOSR=128) and constrain PLL calculations to the datasheet 80..110 MHz
+  lock range (J >= 4).
+- Add the mixer controls required by echod: "Ignore Ramp Up" ("Off"/"On"
+  on AIC32X4_HEADSTART), "Right Channel Only" ("Off"/"On" coordinated with
+  DAI stream mute), "DRC Control" ("Disabled"/"Enabled"), and per-instance
+  117-byte "biquad coefficients" across pages 44, 45, 46, and page 0 DRC
+  registers with PRB_P2 preserved across hw_params.
+- Support DT LDOIN/common-mode flags and default HP/LO driver mute bits to
+  unmuted while keeping DAC mute asserted until stream start.
+
+Origin: Amazon Echo Spot Fire OS 5.5.6.9 GPL, LibreEcho 6.1, TECHO5 6.18
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/sound/soc/codecs/tlv320aic32x4.h b/sound/soc/codecs/tlv320aic32x4.h
+--- a/sound/soc/codecs/tlv320aic32x4.h
++++ b/sound/soc/codecs/tlv320aic32x4.h
+@@ -61,6 +61,9 @@
+ #define AIC32X4_DACMUTE		AIC32X4_REG(0, 64)
+ #define AIC32X4_LDACVOL		AIC32X4_REG(0, 65)
+ #define AIC32X4_RDACVOL		AIC32X4_REG(0, 66)
++#define AIC32X4_DRCCTRLREG1	AIC32X4_REG(0, 68)
++#define AIC32X4_DRCCTRLREG2	AIC32X4_REG(0, 69)
++#define AIC32X4_DRCCTRLREG3	AIC32X4_REG(0, 70)
+ #define AIC32X4_ADCSETUP	AIC32X4_REG(0, 81)
+ #define	AIC32X4_ADCFGA		AIC32X4_REG(0, 82)
+ #define AIC32X4_LADCVOL		AIC32X4_REG(0, 83)
+@@ -108,6 +111,8 @@
+ #define AIC32X4_RMICPGAVOL	AIC32X4_REG(1, 60)
+ #define TAS2505_REFPOWERUP	AIC32X4_REG(1, 122)
+ #define AIC32X4_REFPOWERUP	AIC32X4_REG(1, 123)
++#define AIC32X4_MAX_REG		AIC32X4_REG(46, 75)
++#define AIC32X4_BIQUAD_COEFF_LEN	117
+ 
+ /* Bits, masks, and shifts */
+ 
+@@ -188,8 +193,20 @@
+ #define AIC32X4_RDAC2RCHN		BIT(2)
+ 
+ /* AIC32X4_DACMUTE */
++#define AIC32X4_LDACMUTE		BIT(3)
++#define AIC32X4_RDACMUTE		BIT(2)
+ #define AIC32X4_MUTEON			0x0C
+ 
++/* AIC32X4_DRCCTRLREG1 */
++#define AIC32X4_DRC_ENABLE_MASK		(BIT(6) | BIT(5))
++
++/* AIC32X4_HEADSTART */
++#define AIC32X4_HEADSTART_RAMP		0x1d
++#define AIC32X4_HEADSTART_FAST		0x01
++
++/* AIC32X4_HPLGAIN / HPRGAIN / LOLGAIN / LORGAIN */
++#define AIC32X4_DRV_MUTE		BIT(6)
++
+ /* AIC32X4_ADCSETUP */
+ #define AIC32X4_LADC_EN			BIT(7)
+ #define AIC32X4_RADC_EN			BIT(6)
+@@ -231,6 +248,7 @@
+ /* Clock Limits */
+ #define AIC32X4_MAX_DOSR_FREQ		6200000
+ #define AIC32X4_MIN_DOSR_FREQ		2800000
++#define AIC32X4_MIN_PLL_CLKOUT_FREQ	80000000
+ #define AIC32X4_MAX_CODEC_CLKIN_FREQ    110000000
+ #define AIC32X4_MAX_PLL_CLKIN		20000000
+ 
+diff --git a/sound/soc/codecs/tlv320aic32x4-clk.c b/sound/soc/codecs/tlv320aic32x4-clk.c
+--- a/sound/soc/codecs/tlv320aic32x4-clk.c
++++ b/sound/soc/codecs/tlv320aic32x4-clk.c
+@@ -180,7 +180,7 @@
+ 	/*
+ 	 * J can't be < 1.
+ 	 */
+-	if (multiplier < 10000)
++	if (rate < AIC32X4_MIN_PLL_CLKOUT_FREQ || multiplier < 40000)
+ 		return -1;
+ 
+ 	/* Figure out the integer part, J, and the fractional part, D. */
+@@ -211,8 +211,10 @@
+ 	int ret;
+ 
+ 	ret = clk_aic32x4_pll_calc_muldiv(&settings, req->rate, req->best_parent_rate);
+-	if (ret < 0)
+-		return -EINVAL;
++	if (ret < 0) {
++		req->rate = 0;
++		return 0;
++	}
+ 
+ 	req->rate = clk_aic32x4_pll_calc_rate(&settings, req->best_parent_rate);
+ 
+@@ -256,7 +258,7 @@
+ 	struct clk_aic32x4 *pll = to_clk_aic32x4(hw);
+ 	unsigned int val;
+ 
+-	regmap_read(pll->regmap, AIC32X4_PLLPR, &val);
++	regmap_read(pll->regmap, AIC32X4_CLKMUX, &val);
+ 
+ 	return (val & AIC32X4_PLL_CLKIN_MASK) >> AIC32X4_PLL_CLKIN_SHIFT;
+ }
+@@ -465,7 +467,7 @@
+ 
+ 	priv = devm_kzalloc(dev, sizeof(struct clk_aic32x4), GFP_KERNEL);
+ 	if (priv == NULL)
+-		return (struct clk *) -ENOMEM;
++		return ERR_PTR(-ENOMEM);
+ 
+ 	priv->dev = dev;
+ 	priv->hw.init = &init;
+diff --git a/sound/soc/codecs/tlv320aic32x4.c b/sound/soc/codecs/tlv320aic32x4.c
+--- a/sound/soc/codecs/tlv320aic32x4.c
++++ b/sound/soc/codecs/tlv320aic32x4.c
+@@ -50,6 +50,13 @@
+ 	enum aic32x4_type type;
+ 
+ 	unsigned int fmt;
++	unsigned int sysclk;
++	bool ignore_ramp_up;
++	bool right_channel_only;
++	bool stream_muted;
++	bool drc_enabled;
++	bool biquad_configured;
++	u8 biquad_coeffs[AIC32X4_BIQUAD_COEFF_LEN];
+ };
+ 
+ static int aic32x4_reset_adc(struct snd_soc_dapm_widget *w,
+@@ -268,6 +275,243 @@
+ static SOC_ENUM_SINGLE_DECL(l_ptm_enum, AIC32X4_LPLAYBACK, 2, ptm_text);
+ static SOC_ENUM_SINGLE_DECL(r_ptm_enum, AIC32X4_RPLAYBACK, 2, ptm_text);
+ 
++static const char * const aic32x4_off_on_text[] = {
++	"Off", "On",
++};
++
++static const char * const aic32x4_drc_text[] = {
++	"Disabled", "Enabled",
++};
++
++static SOC_ENUM_SINGLE_EXT_DECL(aic32x4_ramp_up_enum, aic32x4_off_on_text);
++static SOC_ENUM_SINGLE_EXT_DECL(aic32x4_right_only_enum, aic32x4_off_on_text);
++static SOC_ENUM_SINGLE_EXT_DECL(aic32x4_drc_enum, aic32x4_drc_text);
++
++/*
++ * 117-byte DAC EQ + DRC coefficient map (PRB_P2):
++ *   [0..44]   Page 44 Left Biquads A, B, C (3 blocks x 5 x 24-bit at +0,+4,+8,+12,+16)
++ *   [45..89]  Page 45 Right Biquads A, B, C (bases 20, 40, 60)
++ *   [90..113] Page 46 regs 52..75 (DRC HPF/LPF coefficients)
++ *   [114..116] Page 0 regs 68..70 (AIC32X4_DRCCTRLREG1..3)
++ */
++static const u16 aic32x4_biquad_regs[AIC32X4_BIQUAD_COEFF_LEN] = {
++	/* Page 44: Left Biquad A (base 12) */
++	AIC32X4_REG(44, 12), AIC32X4_REG(44, 13), AIC32X4_REG(44, 14),
++	AIC32X4_REG(44, 16), AIC32X4_REG(44, 17), AIC32X4_REG(44, 18),
++	AIC32X4_REG(44, 20), AIC32X4_REG(44, 21), AIC32X4_REG(44, 22),
++	AIC32X4_REG(44, 24), AIC32X4_REG(44, 25), AIC32X4_REG(44, 26),
++	AIC32X4_REG(44, 28), AIC32X4_REG(44, 29), AIC32X4_REG(44, 30),
++	/* Page 44: Left Biquad B (base 32) */
++	AIC32X4_REG(44, 32), AIC32X4_REG(44, 33), AIC32X4_REG(44, 34),
++	AIC32X4_REG(44, 36), AIC32X4_REG(44, 37), AIC32X4_REG(44, 38),
++	AIC32X4_REG(44, 40), AIC32X4_REG(44, 41), AIC32X4_REG(44, 42),
++	AIC32X4_REG(44, 44), AIC32X4_REG(44, 45), AIC32X4_REG(44, 46),
++	AIC32X4_REG(44, 48), AIC32X4_REG(44, 49), AIC32X4_REG(44, 50),
++	/* Page 44: Left Biquad C (base 52) */
++	AIC32X4_REG(44, 52), AIC32X4_REG(44, 53), AIC32X4_REG(44, 54),
++	AIC32X4_REG(44, 56), AIC32X4_REG(44, 57), AIC32X4_REG(44, 58),
++	AIC32X4_REG(44, 60), AIC32X4_REG(44, 61), AIC32X4_REG(44, 62),
++	AIC32X4_REG(44, 64), AIC32X4_REG(44, 65), AIC32X4_REG(44, 66),
++	AIC32X4_REG(44, 68), AIC32X4_REG(44, 69), AIC32X4_REG(44, 70),
++	/* Page 45: Right Biquad A (base 20) */
++	AIC32X4_REG(45, 20), AIC32X4_REG(45, 21), AIC32X4_REG(45, 22),
++	AIC32X4_REG(45, 24), AIC32X4_REG(45, 25), AIC32X4_REG(45, 26),
++	AIC32X4_REG(45, 28), AIC32X4_REG(45, 29), AIC32X4_REG(45, 30),
++	AIC32X4_REG(45, 32), AIC32X4_REG(45, 33), AIC32X4_REG(45, 34),
++	AIC32X4_REG(45, 36), AIC32X4_REG(45, 37), AIC32X4_REG(45, 38),
++	/* Page 45: Right Biquad B (base 40) */
++	AIC32X4_REG(45, 40), AIC32X4_REG(45, 41), AIC32X4_REG(45, 42),
++	AIC32X4_REG(45, 44), AIC32X4_REG(45, 45), AIC32X4_REG(45, 46),
++	AIC32X4_REG(45, 48), AIC32X4_REG(45, 49), AIC32X4_REG(45, 50),
++	AIC32X4_REG(45, 52), AIC32X4_REG(45, 53), AIC32X4_REG(45, 54),
++	AIC32X4_REG(45, 56), AIC32X4_REG(45, 57), AIC32X4_REG(45, 58),
++	/* Page 45: Right Biquad C (base 60) */
++	AIC32X4_REG(45, 60), AIC32X4_REG(45, 61), AIC32X4_REG(45, 62),
++	AIC32X4_REG(45, 64), AIC32X4_REG(45, 65), AIC32X4_REG(45, 66),
++	AIC32X4_REG(45, 68), AIC32X4_REG(45, 69), AIC32X4_REG(45, 70),
++	AIC32X4_REG(45, 72), AIC32X4_REG(45, 73), AIC32X4_REG(45, 74),
++	AIC32X4_REG(45, 76), AIC32X4_REG(45, 77), AIC32X4_REG(45, 78),
++	/* Page 46: DRC filters (regs 52..75) */
++	AIC32X4_REG(46, 52), AIC32X4_REG(46, 53), AIC32X4_REG(46, 54),
++	AIC32X4_REG(46, 55), AIC32X4_REG(46, 56), AIC32X4_REG(46, 57),
++	AIC32X4_REG(46, 58), AIC32X4_REG(46, 59), AIC32X4_REG(46, 60),
++	AIC32X4_REG(46, 61), AIC32X4_REG(46, 62), AIC32X4_REG(46, 63),
++	AIC32X4_REG(46, 64), AIC32X4_REG(46, 65), AIC32X4_REG(46, 66),
++	AIC32X4_REG(46, 67), AIC32X4_REG(46, 68), AIC32X4_REG(46, 69),
++	AIC32X4_REG(46, 70), AIC32X4_REG(46, 71), AIC32X4_REG(46, 72),
++	AIC32X4_REG(46, 73), AIC32X4_REG(46, 74), AIC32X4_REG(46, 75),
++	/* Page 0: DRC control registers 68..70 */
++	AIC32X4_DRCCTRLREG1, AIC32X4_DRCCTRLREG2, AIC32X4_DRCCTRLREG3,
++};
++
++static void aic32x4_apply_dac_mute(struct snd_soc_component *component)
++{
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++	u8 mute_val;
++
++	if (aic32x4->stream_muted)
++		mute_val = AIC32X4_MUTEON;
++	else if (aic32x4->right_channel_only)
++		mute_val = AIC32X4_LDACMUTE;
++	else
++		mute_val = 0;
++
++	snd_soc_component_update_bits(component, AIC32X4_DACMUTE,
++				      AIC32X4_MUTEON, mute_val);
++}
++
++static int aic32x4_ignore_ramp_get(struct snd_kcontrol *kcontrol,
++				   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.enumerated.item[0] = aic32x4->ignore_ramp_up ? 1 : 0;
++	return 0;
++}
++
++static int aic32x4_ignore_ramp_put(struct snd_kcontrol *kcontrol,
++				   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool ignore_ramp;
++
++	if (item >= ARRAY_SIZE(aic32x4_off_on_text))
++		return -EINVAL;
++
++	ignore_ramp = (item != 0);
++	snd_soc_component_write(component, AIC32X4_HEADSTART,
++				ignore_ramp ? AIC32X4_HEADSTART_FAST :
++					      AIC32X4_HEADSTART_RAMP);
++	if (aic32x4->ignore_ramp_up == ignore_ramp)
++		return 0;
++
++	aic32x4->ignore_ramp_up = ignore_ramp;
++	return 1;
++}
++
++static int aic32x4_right_only_get(struct snd_kcontrol *kcontrol,
++				  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.enumerated.item[0] = aic32x4->right_channel_only ? 1 : 0;
++	return 0;
++}
++
++static int aic32x4_right_only_put(struct snd_kcontrol *kcontrol,
++				  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool right_only;
++
++	if (item >= ARRAY_SIZE(aic32x4_off_on_text))
++		return -EINVAL;
++
++	right_only = (item != 0);
++	if (aic32x4->right_channel_only == right_only)
++		return 0;
++
++	aic32x4->right_channel_only = right_only;
++	aic32x4_apply_dac_mute(component);
++	return 1;
++}
++
++static int aic32x4_drc_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++	int val;
++
++	val = snd_soc_component_read(component, AIC32X4_DRCCTRLREG1);
++	if (val >= 0)
++		aic32x4->drc_enabled = !!(val & AIC32X4_DRC_ENABLE_MASK);
++
++	ucontrol->value.enumerated.item[0] = aic32x4->drc_enabled ? 1 : 0;
++	return 0;
++}
++
++static int aic32x4_drc_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool enable;
++	int ret;
++
++	if (item >= ARRAY_SIZE(aic32x4_drc_text))
++		return -EINVAL;
++
++	enable = (item != 0);
++	ret = snd_soc_component_update_bits(component, AIC32X4_DRCCTRLREG1,
++					    AIC32X4_DRC_ENABLE_MASK,
++					    enable ? AIC32X4_DRC_ENABLE_MASK : 0);
++	if (ret < 0)
++		return ret;
++
++	aic32x4->drc_enabled = enable;
++	return ret;
++}
++
++static int aic32x4_biquad_get(struct snd_kcontrol *kcontrol,
++			      struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++
++	memcpy(ucontrol->value.bytes.data, aic32x4->biquad_coeffs,
++	       AIC32X4_BIQUAD_COEFF_LEN);
++	return 0;
++}
++
++static int aic32x4_biquad_put(struct snd_kcontrol *kcontrol,
++			      struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
++	const u8 *src = ucontrol->value.bytes.data;
++	int dac_setup;
++	u8 drc1_val;
++	size_t i;
++
++	memcpy(aic32x4->biquad_coeffs, src, AIC32X4_BIQUAD_COEFF_LEN);
++	aic32x4->biquad_configured = true;
++
++	dac_setup = snd_soc_component_read(component, AIC32X4_DACSETUP);
++	if (dac_setup > 0 && (dac_setup & 0xc0))
++		snd_soc_component_write(component, AIC32X4_DACSETUP,
++					dac_setup & ~0xc0);
++
++	/* PRB_P2 provides 3 biquads per channel plus DRC at <= 48 kHz. */
++	snd_soc_component_write(component, AIC32X4_DACSPB, 2);
++
++	for (i = 0; i < AIC32X4_BIQUAD_COEFF_LEN; i++) {
++		u16 reg = aic32x4_biquad_regs[i];
++		u8 val = src[i];
++
++		if (reg == AIC32X4_DRCCTRLREG1) {
++			drc1_val = val & ~AIC32X4_DRC_ENABLE_MASK;
++			if (aic32x4->drc_enabled || (val & AIC32X4_DRC_ENABLE_MASK))
++				drc1_val |= AIC32X4_DRC_ENABLE_MASK;
++			val = drc1_val;
++			aic32x4->drc_enabled = !!(val & AIC32X4_DRC_ENABLE_MASK);
++		}
++		snd_soc_component_write(component, reg, val);
++	}
++
++	if (dac_setup > 0 && (dac_setup & 0xc0))
++		snd_soc_component_write(component, AIC32X4_DACSETUP, dac_setup);
++
++	return 1;
++}
++
+ static const struct snd_kcontrol_new aic32x4_snd_controls[] = {
+ 	SOC_DOUBLE_R_S_TLV("PCM Playback Volume", AIC32X4_LDACVOL,
+ 			AIC32X4_RDACVOL, 0, -0x7f, 0x30, 7, 0, tlv_pcm),
+@@ -317,6 +561,14 @@
+ 			0, 0x1F, 0),
+ 	SOC_DOUBLE_R("AGC Signal Debounce", AIC32X4_LAGC7, AIC32X4_RAGC7,
+ 			0, 0x0F, 0),
++	SOC_ENUM_EXT("Ignore Ramp Up", aic32x4_ramp_up_enum,
++		     aic32x4_ignore_ramp_get, aic32x4_ignore_ramp_put),
++	SOC_ENUM_EXT("Right Channel Only", aic32x4_right_only_enum,
++		     aic32x4_right_only_get, aic32x4_right_only_put),
++	SOC_ENUM_EXT("DRC Control", aic32x4_drc_enum,
++		     aic32x4_drc_get, aic32x4_drc_put),
++	SND_SOC_BYTES_EXT("biquad coefficients", AIC32X4_BIQUAD_COEFF_LEN,
++			  aic32x4_biquad_get, aic32x4_biquad_put),
+ };
+ 
+ static const struct snd_kcontrol_new hpl_output_mixer_controls[] = {
+@@ -582,12 +834,12 @@
+ 		.window_start = 0,
+ 		.window_len = 128,
+ 		.range_min = 0,
+-		.range_max = AIC32X4_REFPOWERUP,
++		.range_max = AIC32X4_MAX_REG,
+ 	},
+ };
+ 
+ const struct regmap_config aic32x4_regmap_config = {
+-	.max_register = AIC32X4_REFPOWERUP,
++	.max_register = AIC32X4_MAX_REG,
+ 	.ranges = aic32x4_regmap_pages,
+ 	.num_ranges = ARRAY_SIZE(aic32x4_regmap_pages),
+ };
+@@ -597,9 +849,11 @@
+ 				  int clk_id, unsigned int freq, int dir)
+ {
+ 	struct snd_soc_component *component = codec_dai->component;
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
+ 	struct clk *mclk;
+ 	struct clk *pll;
+ 
++	aic32x4->sysclk = freq;
+ 	pll = devm_clk_get(component->dev, "pll");
+ 	if (IS_ERR(pll))
+ 		return PTR_ERR(pll);
+@@ -717,6 +971,9 @@
+ 	unsigned long adc_clock_rate, dac_clock_rate;
+ 	int ret;
+ 
++	struct clk *codec_clkin;
++	struct clk *mclk;
++	unsigned long mclk_rate;
+ 	static struct clk_bulk_data clocks[] = {
+ 		{ .id = "pll" },
+ 		{ .id = "nadc" },
+@@ -729,6 +986,13 @@
+ 	if (ret)
+ 		return ret;
+ 
++	codec_clkin = devm_clk_get(component->dev, "codec_clkin");
++	if (IS_ERR(codec_clkin))
++		return PTR_ERR(codec_clkin);
++
++	mclk = clk_get_parent(clocks[0].clk);
++	mclk_rate = mclk ? clk_get_rate(mclk) : aic32x4->sysclk;
++
+ 	if (sample_rate <= 48000) {
+ 		aosr = 128;
+ 		adc_resource_class = 6;
+@@ -737,7 +1001,9 @@
+ 		if (aic32x4->type == AIC32X4_TYPE_TAS2505)
+ 			aic32x4_set_processing_blocks(component, 0, 1);
+ 		else
+-			aic32x4_set_processing_blocks(component, 1, 1);
++			aic32x4_set_processing_blocks(component, 1,
++				(aic32x4->biquad_configured ||
++				 aic32x4->drc_enabled) ? 2 : 1);
+ 	} else if (sample_rate <= 96000) {
+ 		aosr = 64;
+ 		adc_resource_class = 6;
+@@ -765,6 +1031,59 @@
+ 	if ((aic32x4->fmt & SND_SOC_DAIFMT_FORMAT_MASK) == SND_SOC_DAIFMT_I2S)
+ 		channels = 2;
+ 
++	/*
++	 * When MCLK is an exact integer multiple of the required DAC/ADC
++	 * modulator clock (e.g. 24576000 Hz -> 48000 Hz with NDAC=1, MDAC=4,
++	 * DOSR=128, NADC=1, MADC=4, AOSR=128), feed CODEC_CLKIN directly from
++	 * MCLK and bypass the internal PLL so the PLL is never programmed
++	 * outside its 80..110 MHz VCO lock range.
++	 */
++	if (mclk && mclk_rate > 0 &&
++	    mclk_rate <= AIC32X4_MAX_CODEC_CLKIN_FREQ) {
++		for (dosr = (AIC32X4_MAX_DOSR_FREQ / sample_rate / dosr_increment) *
++			    dosr_increment;
++		     dosr >= (AIC32X4_MIN_DOSR_FREQ / sample_rate / dosr_increment) *
++			     dosr_increment;
++		     dosr -= dosr_increment) {
++			unsigned long mod_dac = (unsigned long)sample_rate * dosr;
++			unsigned long mod_adc = (unsigned long)sample_rate * aosr;
++			unsigned long div_dac, div_adc;
++
++			if (!mod_dac || !mod_adc)
++				continue;
++			if ((mclk_rate % mod_dac) != 0 || (mclk_rate % mod_adc) != 0)
++				continue;
++
++			div_dac = mclk_rate / mod_dac;
++			div_adc = mclk_rate / mod_adc;
++			min_mdac = DIV_ROUND_UP(32 * dac_resource_class, dosr);
++			madc = max_t(u8, DIV_ROUND_UP(32 * adc_resource_class, aosr),
++				     min_mdac);
++
++			for (mdac = min_mdac; mdac <= 128; ++mdac) {
++				if ((div_dac % mdac) != 0 || (div_dac / mdac) > 128)
++					continue;
++				ndac = div_dac / mdac;
++				if ((div_adc % madc) != 0 || (div_adc / madc) > 128)
++					continue;
++				nadc = div_adc / madc;
++
++				clk_set_parent(codec_clkin, mclk);
++				clk_set_rate(clocks[1].clk, sample_rate * aosr * madc);
++				clk_set_rate(clocks[2].clk, sample_rate * aosr);
++				aic32x4_set_aosr(component, aosr);
++				clk_set_rate(clocks[3].clk, sample_rate * dosr * mdac);
++				clk_set_rate(clocks[4].clk, sample_rate * dosr);
++				aic32x4_set_dosr(component, dosr);
++				clk_set_rate(clocks[5].clk,
++					     sample_rate * channels * bit_depth);
++				return 0;
++			}
++		}
++	}
++
++	clk_set_parent(codec_clkin, clocks[0].clk);
++
+ 	madc = DIV_ROUND_UP((32 * adc_resource_class), aosr);
+ 	max_dosr = (AIC32X4_MAX_DOSR_FREQ / sample_rate / dosr_increment) *
+ 			dosr_increment;
+@@ -873,9 +1192,10 @@
+ static int aic32x4_mute(struct snd_soc_dai *dai, int mute, int direction)
+ {
+ 	struct snd_soc_component *component = dai->component;
++	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
+ 
+-	snd_soc_component_update_bits(component, AIC32X4_DACMUTE,
+-				AIC32X4_MUTEON, mute ? AIC32X4_MUTEON : 0);
++	aic32x4->stream_muted = !!mute;
++	aic32x4_apply_dac_mute(component);
+ 
+ 	return 0;
+ }
+@@ -1062,6 +1382,22 @@
+ 	snd_soc_component_write(component, AIC32X4_ADCSETUP, tmp_reg);
+ 
+ 	/*
++	 * Default HP/LO driver stages to unmuted (0 dB) and soft-stepping
++	 * headphone ramp-up enabled; DAC mute remains asserted until playback.
++	 */
++	aic32x4->stream_muted = true;
++	snd_soc_component_write(component, AIC32X4_HEADSTART,
++				AIC32X4_HEADSTART_RAMP);
++	snd_soc_component_update_bits(component, AIC32X4_HPLGAIN,
++				      AIC32X4_DRV_MUTE, 0);
++	snd_soc_component_update_bits(component, AIC32X4_HPRGAIN,
++				      AIC32X4_DRV_MUTE, 0);
++	snd_soc_component_update_bits(component, AIC32X4_LOLGAIN,
++				      AIC32X4_DRV_MUTE, 0);
++	snd_soc_component_update_bits(component, AIC32X4_LORGAIN,
++				      AIC32X4_DRV_MUTE, 0);
++
++	/*
+ 	 * Enable the fast charging feature and ensure the needed 40ms ellapsed
+ 	 * before using the analog circuits.
+ 	 */
+@@ -1244,6 +1580,13 @@
+ 		gpiod_set_consumer_name(aic32x4->rstn_gpio, "tlv320aic32x4_rstn");
+ 	}
+ 
++	if (of_property_read_bool(np, "ti,avdd-dvdd-weak-disable"))
++		aic32x4->power_cfg |= AIC32X4_PWR_AVDD_DVDD_WEAK_DISABLE;
++	if (of_property_read_bool(np, "ti,ldoin-range-18-36"))
++		aic32x4->power_cfg |= AIC32X4_PWR_CMMODE_LDOIN_RANGE_18_36;
++	if (of_property_read_bool(np, "ti,hp-ldoin-powered"))
++		aic32x4->power_cfg |= AIC32X4_PWR_CMMODE_HP_LDOIN_POWERED;
++
+ 	if (of_property_read_u32_array(np, "aic32x4-gpio-func",
+ 				aic32x4_setup->gpio_func, 5) >= 0)
+ 		aic32x4->setup = aic32x4_setup;

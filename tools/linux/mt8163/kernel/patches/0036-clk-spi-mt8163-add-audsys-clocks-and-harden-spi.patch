@@ -1,0 +1,465 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Subject: [PATCH] clk: spi: mediatek: add MT8163 audiosys clocks and harden SPI timeout IRQ race
+
+Add the MediaTek MT8163 audiosys clock controller driver and binding
+header (CLK_AUDIO_AFE..CLK_AUDIO_APLL_I2S3) with shared_io enabled so the
+0x11220000 block can be shared with syscon and child AFE nodes.
+
+Also add the mediatek,mt8163-spi compatible entry to spi-mt65xx and close
+the late-interrupt race after SPI transfer timeouts (#917): serialize
+cur_transfer teardown under irq_lock, implement host->handle_err to stop
+DMA, reset the controller, and synchronize_irq() before the SPI core
+unmaps message buffers, and drop stray interrupts cleanly when cur_msg or
+cur_transfer is NULL.
+
+Origin: bengris32/linux-mtk mt8163/7.0, TECHO5 SPI timeout race hardening
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Co-developed-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml b/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
+--- a/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
++++ b/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
+@@ -45,6 +45,7 @@
+               - mediatek,mt6797-imgsys
+               - mediatek,mt6797-vdecsys
+               - mediatek,mt6797-vencsys
++              - mediatek,mt8163-audsys
+               - mediatek,mt8167-imgsys
+               - mediatek,mt8167-mfgcfg
+               - mediatek,mt8167-vdecsys
+diff --git a/Documentation/devicetree/bindings/spi/mediatek,spi-mt65xx.yaml b/Documentation/devicetree/bindings/spi/mediatek,spi-mt65xx.yaml
+--- a/Documentation/devicetree/bindings/spi/mediatek,spi-mt65xx.yaml
++++ b/Documentation/devicetree/bindings/spi/mediatek,spi-mt65xx.yaml
+@@ -22,6 +22,7 @@
+           - const: mediatek,mt7622-spi
+       - items:
+           - enum:
++              - mediatek,mt8163-spi
+               - mediatek,mt8516-spi
+           - const: mediatek,mt2712-spi
+       - items:
+diff --git a/include/dt-bindings/clock/mediatek,mt8163-audsys.h b/include/dt-bindings/clock/mediatek,mt8163-audsys.h
+--- /dev/null
++++ b/include/dt-bindings/clock/mediatek,mt8163-audsys.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_CLOCK_MT8163_AUDSYS_H
++#define _DT_BINDINGS_CLOCK_MT8163_AUDSYS_H
++
++#define CLK_AUDIO_AFE		0
++#define CLK_AUDIO_I2S		1
++#define CLK_AUDIO_22M		2
++#define CLK_AUDIO_24M		3
++#define CLK_AUDIO_SPDF2		4
++#define CLK_AUDIO_APLL2_TUNER	5
++#define CLK_AUDIO_APLL_TUNER	6
++#define CLK_AUDIO_HDMI		7
++#define CLK_AUDIO_SPDF		8
++#define CLK_AUDIO_ADC		9
++#define CLK_AUDIO_DAC		10
++#define CLK_AUDIO_DAC_PREDIS	11
++#define CLK_AUDIO_TML		12
++#define CLK_AUDIO_APLL1_DIV0	13
++#define CLK_AUDIO_APLL2_DIV0	14
++#define CLK_AUDIO_APLL_I2S0	15
++#define CLK_AUDIO_APLL_I2S1	16
++#define CLK_AUDIO_APLL_I2S2	17
++#define CLK_AUDIO_APLL_I2S3	18
++
++#endif /* _DT_BINDINGS_CLOCK_MT8163_AUDSYS_H */
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -505,6 +505,16 @@
+ 	  display pipeline blocks. Say Y here to enable MT8163 multimedia
+ 	  and camera IOMMU/SMI clock gating support.
+ 
++config COMMON_CLK_MT8163_AUDSYS
++	tristate "Clock driver for MediaTek MT8163 audiosys"
++	depends on COMMON_CLK_MT8163
++	default COMMON_CLK_MT8163
++	help
++	  This driver supports MediaTek MT8163 audiosys clock gates and
++	  dividers at 0x11220000, shared with syscon and the MT8163 AFE
++	  audio controller.
++	  Select Y on MediaTek MT8163 boards with audio enabled.
++
+ config COMMON_CLK_MT8167
+ 	tristate "Clock driver for MediaTek MT8167"
+ 	depends on (ARCH_MEDIATEK && ARM64) || COMPILE_TEST
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -76,6 +76,7 @@
+ obj-$(CONFIG_COMMON_CLK_MT8163) += clk-mt8163-apmixedsys.o clk-mt8163-infracfg.o clk-mt8163-topckgen.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_IMGSYS) += clk-mt8163-img.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_MMSYS) += clk-mt8163-mmsys.o
++obj-$(CONFIG_COMMON_CLK_MT8163_AUDSYS) += clk-mt8163-audsys.o
+ obj-$(CONFIG_COMMON_CLK_MT8167) += clk-mt8167-apmixedsys.o clk-mt8167.o
+ obj-$(CONFIG_COMMON_CLK_MT8167_AUDSYS) += clk-mt8167-aud.o
+ obj-$(CONFIG_COMMON_CLK_MT8167_IMGSYS) += clk-mt8167-img.o
+diff --git a/drivers/clk/mediatek/clk-mt8163-audsys.c b/drivers/clk/mediatek/clk-mt8163-audsys.c
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt8163-audsys.c
+@@ -0,0 +1,116 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++
++#include <dt-bindings/clock/mediatek,mt8163-audsys.h>
++
++#define AUDIO_CLK_AUDDIV_0	0x05a0
++#define AUDIO_CLK_AUDDIV_1	0x05a4
++
++static const char * const apll_div_parents[] = {
++	"aud_1_sel",
++	"aud_2_sel"
++};
++
++static const struct mtk_gate_regs aud_cg_regs = {
++	.set_ofs = 0x0,
++	.clr_ofs = 0x0,
++	.sta_ofs = 0x0,
++};
++
++#define GATE_AUD(_id, _name, _parent, _shift)		\
++	GATE_MTK(_id, _name, _parent, &aud_cg_regs, _shift, &mtk_clk_gate_ops_no_setclr)
++
++static const struct mtk_gate aud_clks[] = {
++	GATE_AUD(CLK_AUDIO_AFE, "aud_afe", "audio_sel", 2),
++	GATE_AUD(CLK_AUDIO_I2S, "aud_i2s", NULL, 6),
++	GATE_AUD(CLK_AUDIO_22M, "aud_22m", "audio_sel", 8),
++	GATE_AUD(CLK_AUDIO_24M, "aud_24m", "audio_sel", 9),
++	GATE_AUD(CLK_AUDIO_SPDF2, "aud_spdf2", NULL, 11),
++	GATE_AUD(CLK_AUDIO_APLL2_TUNER, "aud_apll2_tnr", "aud_2_sel", 18),
++	GATE_AUD(CLK_AUDIO_APLL_TUNER, "aud_apll_tnr", "aud_1_sel", 19),
++	GATE_AUD(CLK_AUDIO_HDMI, "aud_hdmi", NULL, 20),
++	GATE_AUD(CLK_AUDIO_SPDF, "aud_spdf", NULL, 21),
++	GATE_AUD(CLK_AUDIO_ADC, "aud_adc", "audio_sel", 24),
++	GATE_AUD(CLK_AUDIO_DAC, "aud_dac", "audio_sel", 25),
++	GATE_AUD(CLK_AUDIO_DAC_PREDIS, "aud_dac_predis", "audio_sel", 26),
++	GATE_AUD(CLK_AUDIO_TML, "aud_tml", "audio_sel", 27),
++};
++
++#define AUD_DIV_GATE(_id, _name, _parent, _div_shift, _gate_shift)	\
++	DIV_GATE(_id, _name, _parent, AUDIO_CLK_AUDDIV_0, _gate_shift,	\
++		 AUDIO_CLK_AUDDIV_0, 3, _div_shift)
++
++#define AUD_MUX_DIV(_id, _name, _mux_shift, _div_shift, _gate_shift)	\
++	MUX_DIV_GATE_FLAGS(_id, _name, apll_div_parents,		\
++			   AUDIO_CLK_AUDDIV_0, _mux_shift, 1,		\
++			   AUDIO_CLK_AUDDIV_1, _div_shift, 8,		\
++			   AUDIO_CLK_AUDDIV_0, _gate_shift, 0)
++
++static const struct mtk_composite aud_divs[] = {
++	AUD_DIV_GATE(CLK_AUDIO_APLL1_DIV0, "aud_apll1_div0", "aud_1_sel", 24, 0),
++	AUD_DIV_GATE(CLK_AUDIO_APLL2_DIV0, "aud_apll2_div0", "aud_2_sel", 28, 1),
++	AUD_MUX_DIV(CLK_AUDIO_APLL_I2S0, "aud_apll_i2s0", 8, 0, 2),
++	AUD_MUX_DIV(CLK_AUDIO_APLL_I2S1, "aud_apll_i2s1", 9, 8, 3),
++	AUD_MUX_DIV(CLK_AUDIO_APLL_I2S2, "aud_apll_i2s2", 10, 16, 4),
++	AUD_MUX_DIV(CLK_AUDIO_APLL_I2S3, "aud_apll_i2s3", 11, 24, 5),
++};
++
++static const struct mtk_clk_desc aud_desc = {
++	.clks = aud_clks,
++	.num_clks = ARRAY_SIZE(aud_clks),
++	.composite_clks = aud_divs,
++	.num_composite_clks = ARRAY_SIZE(aud_divs),
++	.shared_io = true,
++};
++
++static int clk_mt8163_audio_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	ret = mtk_clk_simple_probe(pdev);
++	if (ret)
++		return ret;
++
++	ret = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
++	if (ret)
++		mtk_clk_simple_remove(pdev);
++
++	return ret;
++}
++
++static void clk_mt8163_audio_remove(struct platform_device *pdev)
++{
++	of_platform_depopulate(&pdev->dev);
++	mtk_clk_simple_remove(pdev);
++}
++
++static const struct of_device_id of_match_clk_mt8163_audsys[] = {
++	{ .compatible = "mediatek,mt8163-audsys", .data = &aud_desc },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt8163_audsys);
++
++static struct platform_driver clk_mt8163_audsys_drv = {
++	.probe = clk_mt8163_audio_probe,
++	.remove = clk_mt8163_audio_remove,
++	.driver = {
++		.name = "clk-mt8163-audsys",
++		.of_match_table = of_match_clk_mt8163_audsys,
++	},
++};
++module_platform_driver(clk_mt8163_audsys_drv);
++
++MODULE_AUTHOR("Ben Grisdale <bengris32@protonmail.ch>");
++MODULE_DESCRIPTION("MediaTek MT8163 audiosys clocks driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/spi/spi-mt65xx.c b/drivers/spi/spi-mt65xx.c
+--- a/drivers/spi/spi-mt65xx.c
++++ b/drivers/spi/spi-mt65xx.c
+@@ -21,6 +21,7 @@
+ #include <linux/spi/spi-mem.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/pm_qos.h>
++#include <linux/spinlock.h>
+ 
+ #define SPI_CFG0_REG			0x0000
+ #define SPI_CFG1_REG			0x0004
+@@ -155,6 +156,8 @@
+  * @dev:		Device pointer
+  * @tx_dma:		DMA start for SPI-MEM TX
+  * @rx_dma:		DMA start for SPI-MEM RX
++ * @irq_lock:		Spinlock synchronizing IRQ handler with timeout teardown
++ * @irq:		Controller interrupt line
+  */
+ struct mtk_spi {
+ 	void __iomem *base;
+@@ -175,6 +178,8 @@
+ 	struct device *dev;
+ 	dma_addr_t tx_dma;
+ 	dma_addr_t rx_dma;
++	spinlock_t irq_lock;
++	int irq;
+ };
+ 
+ static const struct mtk_spi_compatible mtk_common_compat;
+@@ -265,6 +270,9 @@
+ 	{ .compatible = "mediatek,mt8135-spi",
+ 		.data = (void *)&mtk_common_compat,
+ 	},
++	{ .compatible = "mediatek,mt8163-spi",
++		.data = (void *)&mt2712_compat,
++	},
+ 	{ .compatible = "mediatek,mt8173-spi",
+ 		.data = (void *)&mt8173_compat,
+ 	},
+@@ -563,7 +571,7 @@
+ 	writel(reg_val, mdata->base + SPI_CFG1_REG);
+ }
+ 
+-inline u32 mtk_spi_set_nbit(u32 nbit)
++static inline u32 mtk_spi_set_nbit(u32 nbit)
+ {
+ 	switch (nbit) {
+ 	default:
+@@ -667,8 +675,10 @@
+ {
+ 	int cnt, remainder;
+ 	u32 reg_val;
++	unsigned long flags;
+ 	struct mtk_spi *mdata = spi_controller_get_devdata(host);
+ 
++	spin_lock_irqsave(&mdata->irq_lock, flags);
+ 	mdata->cur_transfer = xfer;
+ 	mdata->xfer_len = min(MTK_SPI_MAX_FIFO_SIZE, xfer->len);
+ 	mdata->num_xfered = 0;
+@@ -687,6 +697,7 @@
+ 	}
+ 
+ 	mtk_spi_enable_transfer(host);
++	spin_unlock_irqrestore(&mdata->irq_lock, flags);
+ 
+ 	return 1;
+ }
+@@ -696,8 +707,10 @@
+ 				struct spi_transfer *xfer)
+ {
+ 	int cmd;
++	unsigned long flags;
+ 	struct mtk_spi *mdata = spi_controller_get_devdata(host);
+ 
++	spin_lock_irqsave(&mdata->irq_lock, flags);
+ 	mdata->tx_sgl = NULL;
+ 	mdata->rx_sgl = NULL;
+ 	mdata->tx_sgl_len = 0;
+@@ -732,6 +745,7 @@
+ 	mtk_spi_setup_packet(host);
+ 	mtk_spi_setup_dma_addr(host, xfer);
+ 	mtk_spi_enable_transfer(host);
++	spin_unlock_irqrestore(&mdata->irq_lock, flags);
+ 
+ 	return 1;
+ }
+@@ -789,12 +803,79 @@
+ 	return 0;
+ }
+ 
++static void mtk_spi_handle_err(struct spi_controller *host,
++			       struct spi_message *msg)
++{
++	struct mtk_spi *mdata = spi_controller_get_devdata(host);
++	unsigned long flags;
++	u32 cmd;
++
++	spin_lock_irqsave(&mdata->irq_lock, flags);
++	cmd = readl(mdata->base + SPI_CMD_REG);
++	cmd &= ~(SPI_CMD_TX_DMA | SPI_CMD_RX_DMA | SPI_CMD_PAUSE_EN);
++	writel(cmd, mdata->base + SPI_CMD_REG);
++	mtk_spi_reset(mdata);
++	readl(mdata->base + SPI_STATUS0_REG);
++	mdata->cur_transfer = NULL;
++	mdata->tx_sgl = NULL;
++	mdata->rx_sgl = NULL;
++	mdata->tx_sgl_len = 0;
++	mdata->rx_sgl_len = 0;
++	mdata->state = MTK_SPI_IDLE;
++	spin_unlock_irqrestore(&mdata->irq_lock, flags);
++
++	synchronize_irq(mdata->irq);
++}
++
++static irqreturn_t mtk_spi_interrupt(int irq, void *dev_id)
++{
++	struct spi_controller *host = dev_id;
++	struct mtk_spi *mdata = spi_controller_get_devdata(host);
++	unsigned long flags;
++	u32 reg_val;
++
++	spin_lock_irqsave(&mdata->irq_lock, flags);
++	reg_val = readl(mdata->base + SPI_STATUS0_REG);
++	if (reg_val & MTK_SPI_PAUSE_INT_STATUS)
++		mdata->state = MTK_SPI_PAUSED;
++	else
++		mdata->state = MTK_SPI_IDLE;
++
++	/* SPI-MEM ops */
++	if (mdata->use_spimem) {
++		complete(&mdata->spimem_done);
++		spin_unlock_irqrestore(&mdata->irq_lock, flags);
++		return IRQ_HANDLED;
++	}
++
++	/*
++	 * Guard against a late controller interrupt arriving after a transfer
++	 * timeout has already finalized cur_msg and cleared cur_transfer.
++	 */
++	if (!host->cur_msg || !mdata->cur_transfer) {
++		mdata->state = MTK_SPI_IDLE;
++		spin_unlock_irqrestore(&mdata->irq_lock, flags);
++		return IRQ_HANDLED;
++	}
++	spin_unlock_irqrestore(&mdata->irq_lock, flags);
++
++	return IRQ_WAKE_THREAD;
++}
++
+ static irqreturn_t mtk_spi_interrupt_thread(int irq, void *dev_id)
+ {
+ 	u32 cmd, reg_val, cnt, remainder, len;
+ 	struct spi_controller *host = dev_id;
+ 	struct mtk_spi *mdata = spi_controller_get_devdata(host);
+-	struct spi_transfer *xfer = mdata->cur_transfer;
++	struct spi_transfer *xfer;
++	unsigned long flags;
++
++	spin_lock_irqsave(&mdata->irq_lock, flags);
++	xfer = mdata->cur_transfer;
++	if (!host->cur_msg || !xfer) {
++		spin_unlock_irqrestore(&mdata->irq_lock, flags);
++		return IRQ_HANDLED;
++	}
+ 
+ 	if (!host->can_dma(host, NULL, xfer)) {
+ 		if (xfer->rx_buf) {
+@@ -812,6 +893,8 @@
+ 
+ 		mdata->num_xfered += mdata->xfer_len;
+ 		if (mdata->num_xfered == xfer->len) {
++			mdata->cur_transfer = NULL;
++			spin_unlock_irqrestore(&mdata->irq_lock, flags);
+ 			spi_finalize_current_transfer(host);
+ 			return IRQ_HANDLED;
+ 		}
+@@ -836,6 +919,7 @@
+ 		}
+ 
+ 		mtk_spi_enable_transfer(host);
++		spin_unlock_irqrestore(&mdata->irq_lock, flags);
+ 
+ 		return IRQ_HANDLED;
+ 	}
+@@ -867,6 +951,8 @@
+ 		cmd &= ~SPI_CMD_RX_DMA;
+ 		writel(cmd, mdata->base + SPI_CMD_REG);
+ 
++		mdata->cur_transfer = NULL;
++		spin_unlock_irqrestore(&mdata->irq_lock, flags);
+ 		spi_finalize_current_transfer(host);
+ 		return IRQ_HANDLED;
+ 	}
+@@ -875,31 +961,11 @@
+ 	mtk_spi_setup_packet(host);
+ 	mtk_spi_setup_dma_addr(host, xfer);
+ 	mtk_spi_enable_transfer(host);
++	spin_unlock_irqrestore(&mdata->irq_lock, flags);
+ 
+ 	return IRQ_HANDLED;
+ }
+ 
+-static irqreturn_t mtk_spi_interrupt(int irq, void *dev_id)
+-{
+-	struct spi_controller *host = dev_id;
+-	struct mtk_spi *mdata = spi_controller_get_devdata(host);
+-	u32 reg_val;
+-
+-	reg_val = readl(mdata->base + SPI_STATUS0_REG);
+-	if (reg_val & MTK_SPI_PAUSE_INT_STATUS)
+-		mdata->state = MTK_SPI_PAUSED;
+-	else
+-		mdata->state = MTK_SPI_IDLE;
+-
+-	/* SPI-MEM ops */
+-	if (mdata->use_spimem) {
+-		complete(&mdata->spimem_done);
+-		return IRQ_HANDLED;
+-	}
+-
+-	return IRQ_WAKE_THREAD;
+-}
+-
+ static int mtk_spi_mem_adjust_op_size(struct spi_mem *mem,
+ 				      struct spi_mem_op *op)
+ {
+@@ -1191,6 +1257,7 @@
+ 	host->prepare_message = mtk_spi_prepare_message;
+ 	host->unprepare_message = mtk_spi_unprepare_message;
+ 	host->transfer_one = mtk_spi_transfer_one;
++	host->handle_err = mtk_spi_handle_err;
+ 	host->can_dma = mtk_spi_can_dma;
+ 	host->setup = mtk_spi_setup;
+ 	host->set_cs_timing = mtk_spi_set_hw_cs_timing;
+@@ -1246,6 +1313,8 @@
+ 	irq = platform_get_irq(pdev, 0);
+ 	if (irq < 0)
+ 		return irq;
++	spin_lock_init(&mdata->irq_lock);
++	mdata->irq = irq;
+ 
+ 	if (!dev->dma_mask)
+ 		dev->dma_mask = &dev->coherent_dma_mask;

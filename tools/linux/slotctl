@@ -19,6 +19,15 @@
 #
 # The initramfs writes the name of the slot it booted into /run/techo5/slot.
 #
+# The 2nd gen Show 5 on TECHO5's Linux 6.18 (cronos) has a pair of its own: slots/618 and slots/618b,
+# /store/active618 (absent: 618), the same state files and the same three tries. When the booted slot
+# is 618 or 618b, every command works on that pair and never on a, b or active, which are the 4.9
+# kernel's way back; from any other root nothing is written. Its release init (tools/linux/mt8163/
+# kernel/sysinit) writes nothing to the eMMC, so it only reads these files: it boots the active slot
+# unless that is bad or has no tries left (or fails the kernel check) and the other is good. boot.sh
+# takes the try early with `slotctl next`, which also marks the slot the init skipped bad (design:
+# NOTES-CRONOS-618-AB.md). Nothing here talks to the boot layer on the pair.
+#
 # A newly installed slot is on trial for three boots. The initramfs takes one
 # try at every boot; the slot commits itself once the daemon has run for five
 # minutes (etc/techo5/boot.sh), the same test the daemon applies to its own
@@ -53,6 +62,7 @@ usage: slotctl [-s store] <command>
                           back from the active one (run at every boot)
   rescue [off]            stay in the initramfs at the next boot (one boot only)
   next                    initramfs: choose the slot to boot and take a try; prints its name
+                          (on 6.18, from boot.sh: take the booted slot's try, note a fall-back)
   rw | ro                 remount the store
   mkstore <device> --i-know-this-erases-it
                           format a partition as an empty store (mounts it at the store path)
@@ -72,7 +82,7 @@ WAS_RO=
 writable() {
 	[ -e "$STORE/.techo5-store" ] || die "$STORE is not a store"
 	if is_ro; then
-		mount -o remount,rw "$STORE" || die "cannot remount $STORE writable"
+		mount -o remount,rw "$STORE" || die "cannot remount $STORE writable ($(awk -v s="$STORE" '$2==s {print $3, $4}' /proc/mounts); a noload mount or a read-only block device cannot be remounted)"
 		WAS_RO=1
 	fi
 }
@@ -90,14 +100,45 @@ put() { printf '%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"; }
 
 state() { cat "$STORE/slots/$1.state" 2>/dev/null || echo none; }
 set_state() { put "$STORE/slots/$1.state" "$2"; }
-active() { cat "$STORE/active" 2>/dev/null; }
-set_active() { put "$STORE/active" "$1"; }
+# FAM is the pair the commands work on: ab (a, b, active), or 618 (618, 618b, active618) when the booted
+# root is one of those (set by pick_family, below).
+FAM=ab
+active() {
+	if [ "$FAM" = 618 ]; then
+		a=$(head -n 1 "$STORE/active618" 2>/dev/null | tr -d ' \r\t')
+		case "$a" in 618|618b) echo "$a";; *) echo 618;; esac
+	else
+		cat "$STORE/active" 2>/dev/null
+	fi
+}
+set_active() { if [ "$FAM" = 618 ]; then put "$STORE/active618" "$1"; else put "$STORE/active" "$1"; fi; }
 booted() { cat /run/techo5/slot 2>/dev/null; }
-other() { case "$1" in a) echo b;; b) echo a;; *) echo a;; esac; }
+other() {
+	if [ "$FAM" = 618 ]; then case "$1" in 618) echo 618b;; 618b) echo 618;; *) echo 618b;; esac
+	else case "$1" in a) echo b;; b) echo a;; *) echo a;; esac; fi
+}
+slots() { if [ "$FAM" = 618 ]; then echo 618 618b; else echo a b; fi; }
 release() { cat "$STORE/slots/$1/etc/techo5-release" 2>/dev/null || echo "-"; }
-valid_slot() { case "$1" in a|b) return 0;; esac; return 1; }
+valid_slot() {
+	if [ "$FAM" = 618 ]; then case "$1" in 618|618b) return 0;; esac
+	else case "$1" in a|b) return 0;; esac; fi
+	return 1
+}
 # The board the store is for (.techo5-store: board=<name>), empty for any.
 store_board() { sed -n 's/^board=//p' "$STORE/.techo5-store" 2>/dev/null | tail -1; }
+# Which pair the commands work on, from the booted root. A root that is none of a, b, 618 or 618b is
+# nobody's pair: nothing is written. Slots a and b and the active file are the 4.9 kernel's, never
+# touched from 6.18 (other() would name a), and the 6.18 pair never from 4.9 (no booted root named).
+pick_family() {
+	b=$(booted)
+	case "$b" in
+	618|618b) FAM=618;;
+	''|a|b) FAM=ab;;
+	*) die "the running root is slot $b, not a, b, 618 or 618b; $1 refused";;
+	esac
+}
+# A 6.18 root is the pair's, not the 4.9 system's: the 4.9 only commands (the boot layer) do not apply.
+only_ab_family() { [ "$FAM" = ab ] || die "$1 does not apply on the 6.18 pair"; }
 
 # --- The boot layer: its A/B record, through bootctl (beside slotctl, or installed with it).
 # SLOTCTL_MISC names the misc device (tests).
@@ -107,14 +148,14 @@ for f in "$(dirname "$0")/bootctl" /usr/local/sbin/bootctl; do
 	[ -f "$f" ] && { BOOTCTL=$f; break; }
 done
 # Whether there is a valid A/B record: the boot layer is installed.
-has_record() { [ -n "$BOOTCTL" ] && sh "$BOOTCTL" -q status >/dev/null 2>&1; }
+has_record() { [ "$FAM" = ab ] && [ -n "$BOOTCTL" ] && sh "$BOOTCTL" -q status >/dev/null 2>&1; }
 # The slot the boot layer booted (ab.slot=), empty if none. Only that slot is ever marked good in
 # the record: a slot booted by slotctl next on the boot layer's rescue kernel is not, since its own
 # kernel may be what failed.
-boot_layer_slot() { [ -n "$BOOTCTL" ] && sh "$BOOTCTL" current 2>/dev/null; }
+boot_layer_slot() { [ "$FAM" = ab ] && [ -n "$BOOTCTL" ] && sh "$BOOTCTL" current 2>/dev/null; }
 # bootctl, quiet without a record; "no record" (3) is not a failure here.
 bootctl_q() {
-	[ -n "$BOOTCTL" ] || return 0
+	[ -n "$BOOTCTL" ] && [ "$FAM" = ab ] || return 0
 	sh "$BOOTCTL" -q "$@"
 	r=$?
 	[ $r = 3 ] && return 0
@@ -242,8 +283,9 @@ cmd_status() {
 	echo "store:  $STORE ($(is_ro && echo read-only || echo writable))"
 	echo "active: $(active)"
 	echo "booted: $(booted)"
+	[ "$FAM" = 618 ] && echo "pair:   618 (the 6.18 kernel's; slots a and b and active are the 4.9 kernel's)"
 	[ -e "$STORE/rescue" ] && echo "rescue: next boot stays in the initramfs"
-	for s in a b; do
+	for s in $(slots); do
 		if [ -d "$STORE/slots/$s" ]; then
 			echo "slot $s: $(state $s) — $(release $s)"
 		else
@@ -256,7 +298,39 @@ cmd_status() {
 	fi
 }
 
+# next on the 6.18 pair, run by boot.sh early in every boot (the init cannot write): take a try of the
+# booted slot when it is on trial, and when the init skipped the active slot (no tries left, bad, or not
+# for this kernel) say so in the store: that slot is marked bad and the booted one becomes active.
+# Once per boot: a later call, after a switch, would read the switch as a fall-back.
+cmd_next618() {
+	b=$(booted)
+	[ -n "$b" ] || die "not booted from a slot"
+	[ ! -e /run/techo5/slot-next-done ] || { echo "$b"; return 0; }
+	a=$(active)
+	st=$(state $b)
+	writable
+	if [ "$a" != "$b" ]; then
+		[ "$(state $a)" = bad ] || [ ! -d "$STORE/slots/$a" ] || set_state $a bad
+		set_active $b
+		echo "slotctl: the init skipped slot $a; it is marked bad and $b is active" >&2
+	fi
+	case "$st" in
+	trial*)
+		n=${st#trial}; n=$((n))
+		if [ $n -gt 0 ]; then
+			set_state $b "trial $((n-1))"
+			echo "slotctl: $b on trial, $((n-1)) tries left after this one" >&2
+		else
+			echo "slotctl: $b is on trial with no tries left (the only slot that fits this kernel)" >&2
+		fi;;
+	esac
+	done_writing
+	mkdir -p /run/techo5 && : > /run/techo5/slot-next-done
+	echo "$b"
+}
+
 cmd_next() {
+	[ "$FAM" = 618 ] && { cmd_next618; return; }
 	a=$(active)
 	if [ -z "$a" ]; then
 		for s in a b; do
@@ -293,6 +367,20 @@ cmd_next() {
 	return 1
 }
 
+# install_check_618 <tarball>: a 6.18 root for the 2nd gen Show 5, checked before anything is emptied
+# (the init checks the key and the kernel release again at every boot, and the daemon refuses one
+# for another board): T5_BOARD=cronos618, T5_ROOTFS_KEY=arm-cronos618, and a kernel-release.
+install_check_618() {
+	case "$1" in *.gz|*.tgz) z=-z;; *.xz) z=-J;; *) z=;; esac
+	conf=$({ tar $z -xOf "$1" ./etc/techo5/device.conf || tar $z -xOf "$1" etc/techo5/device.conf; } 2>/dev/null)
+	printf '%s\n' "$conf" | grep -qx 'T5_ROOTFS_KEY=arm-cronos618' ||
+		die "$1 is not an arm-cronos618 root (T5_ROOTFS_KEY); nothing installed"
+	printf '%s\n' "$conf" | grep -qx 'T5_BOARD=cronos618' ||
+		die "$1 is not for board cronos618 (T5_BOARD); nothing installed"
+	tar $z -tf "$1" 2>/dev/null | grep -Eqx '(\./)?etc/techo5/kernel-release' ||
+		die "$1 carries no etc/techo5/kernel-release; nothing installed"
+}
+
 cmd_install() {
 	keep=
 	tar=
@@ -308,8 +396,22 @@ cmd_install() {
 	a=$(active)
 	if [ -z "$a" ]; then t=a; else t=$(other $a); fi
 	[ "$t" != "$(booted)" ] || die "slot $t is the running root; refusing to overwrite it"
+	if [ "$FAM" = 618 ]; then
+		# The running slot is what the unit falls back on while the new one is on trial, and the other
+		# slot is what this empties: the running one has to be good (with a switch pending the other slot is the
+		# running one, refused above).
+		case "$(state $(booted))" in good) ;; *) die "the running slot $(booted) is $(state $(booted)), not good; it is the fall-back, so nothing is installed";; esac
+		install_check_618 "$tar"
+	else
+		# The a/b pair boots the vendor kernel: a root made for the 6.18 pair (its modules, its init's
+		# slot layout) would not boot there, on a store that names no board (cronos) as on any other.
+		{ tar $z -xOf "$tar" ./etc/techo5/device.conf || tar $z -xOf "$tar" etc/techo5/device.conf; } 2>/dev/null |
+			grep -qx 'T5_ROOTFS_KEY=arm-cronos618' &&
+			die "$tar is a root for the 6.18 slots (618/618b), not for slot $t; nothing installed"
+	fi
 	# Checked in the tarball, before the other slot (the one to fall back on) is emptied.
 	want=$(store_board)
+	[ "$FAM" = 618 ] && want=	# checked above, by key and board of its own
 	if [ -n "$want" ]; then
 		got=$({ tar $z -xOf "$tar" ./etc/techo5/device.conf || tar $z -xOf "$tar" etc/techo5/device.conf; } 2>/dev/null |
 			sed -n 's/^T5_BOARD=//p' | tail -1)
@@ -319,7 +421,10 @@ cmd_install() {
 	writable
 	# With the boot layer, the slot is marked bad before its files change, so it is never booted half written.
 	bootctl_q mark-bad $t
+	# The same on the 6.18 pair, in its own state file (the init boots no slot that is not good or on trial).
+	[ "$FAM" = 618 ] && [ -d "$STORE/slots/$t" ] && set_state $t bad
 	rm -rf "$STORE/slots/$t" "$STORE/slots/$t.state"
+	[ "$FAM" = 618 ] && set_state $t bad
 	mkdir -p "$STORE/slots/$t"
 	echo "slotctl: unpacking $tar into slot $t"
 	tar $z -xf "$tar" -C "$STORE/slots/$t" || { rm -rf "$STORE/slots/$t"; done_writing; die "unpacking failed"; }
@@ -334,7 +439,7 @@ cmd_install() {
 	# environment finds the drivers in the slot too. Not on a unit whose drivers stay on a vendor
 	# partition of their own (VENDOR_DEV, athena): there the store's vendor/ is only that partition's
 	# mount point, and copying it would put the whole partition into the slot.
-	if [ -d "$STORE/vendor/lib" ] && [ -z "$(ls -A "$STORE/slots/$t/vendor" 2>/dev/null)" ] &&
+	if [ "$FAM" = ab ] && [ -d "$STORE/vendor/lib" ] && [ -z "$(ls -A "$STORE/slots/$t/vendor" 2>/dev/null)" ] &&
 		! grep -q '^VENDOR_DEV=' "$STORE/slots/$t/etc/techo5/device.conf" 2>/dev/null; then
 		mkdir -p "$STORE/slots/$t/vendor"
 		cp -a "$STORE/vendor/." "$STORE/slots/$t/vendor/" || { rm -rf "$STORE/slots/$t"; done_writing; die "copying the vendor tree into slot $t failed"; }
@@ -524,6 +629,7 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || usage
 cmd=$1; shift
+case "$cmd" in install|switch|rollback|commit|next|status|follow) pick_family "$cmd";; esac
 case "$cmd" in
 status) cmd_status;;
 next) cmd_next;;

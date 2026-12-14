@@ -210,10 +210,14 @@ func TestTheShowStartsWithAFullRing(t *testing.T) {
 // A workstation reads as a Show 5, so the board values have to be the Show 5's: its playback device,
 // the card at the pipeline's own rate, nothing trimmed, and its own start sequence.
 func TestTheShowsPlaybackIsUnchangedOffAthena(t *testing.T) {
-	if PlaybackDevice != 23 || hwRate != Rate || hwTrimDB != 0 {
-		t.Errorf("device %d at %d Hz trimmed %v dB, want 23 at %d and 0", PlaybackDevice, hwRate, hwTrimDB, Rate)
+	// The 4.9 values, whatever kernel the host runs.
+	if d := cronosPlaybackDevice(false); d != 23 || hwRate != Rate || hwTrimDB != 0 {
+		t.Errorf("device %d at %d Hz trimmed %v dB, want 23 at %d and 0", d, hwRate, hwTrimDB, Rate)
 	}
-	if got, want := len(boardInit()), len(showInit(rt5616())); got != want {
+	if got := cronosDRAMHold(false); got != "/dev/snd/pcmC0D1c" {
+		t.Errorf("4.9 DRAMHold = %q", got)
+	}
+	if got, want := len(cronosBoardInit(false)), len(showInit(rt5616())); got != want {
 		t.Errorf("start sequence has %d writes, want the Show's %d", got, want)
 	}
 	if onAthena(7, 23) != 23 {

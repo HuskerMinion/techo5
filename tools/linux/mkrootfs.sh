@@ -27,6 +27,7 @@
 #                                                          and the Skylight's, for their 64-bit kernels, optional
 #   bin/techo5-gpu                                         the GPU helper (tools/gpu/build.sh), optional; with it
 #   inputs/techo5-mesa.tar.gz                              the lean Mesa it loads (build-mesa.sh), laid over /usr
+#   bin/techo5-vdec                                        the video decoder helper (tools/vdec/build.sh), cronos618's, optional
 #   bin/techo5-jpeg                                        the JPEG decoder (tools/jpeg/build.sh), athena's, optional
 #   tools/slotctl tools/bootctl tools/techo5-lib.sh tools/packages-rootfs.txt
 #   overlay/                                               tools/linux/rootfs from the repo
@@ -38,6 +39,8 @@
 #   inputs/kernel.tar.gz                                   optional, development only: a mainline kernel's
 #                                                          modules and firmware. Published images never
 #                                                          carry it
+#   inputs/modules.tar.gz                                  optional: a mainline kernel's lib/modules/<release>/extra
+#                                                          (tools/linux/cronos618); sets etc/techo5/kernel-release
 #   inputs/apks312/*.apk                                   wpa_supplicant 2.9 + libssl1.1 + libcrypto1.1,
 #                                                          unless -W alpine
 set -e
@@ -164,7 +167,7 @@ fi
 
 # Our binaries and scripts.
 install -d "$R/usr/local/bin" "$R/usr/local/sbin" "$R/lib" "$R/var/lib/bluetooth" "$R/var/lib/bluealsa" "$R/usr/var/lib/bluealsa"
-for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-jpeg tailscaled techo5-shairport-sync techo5-nqptp; do
+for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-vdec techo5-jpeg tailscaled techo5-shairport-sync techo5-nqptp; do
 	[ -e "$IN/bin/$b" ] && install -m 755 "$IN/bin/$b" "$R/usr/local/bin/$b"
 done
 
@@ -175,6 +178,12 @@ if [ -e "$IN/bin/techo5-ffmpeg" ]; then
 	grep -q '^techo5-video:' "$R/etc/passwd" || echo 'techo5-video:x:89:89:techo5-video:/var/empty:/sbin/nologin' >> "$R/etc/passwd"
 	grep -q '^inet:' "$R/etc/group" || echo 'inet:x:3003:' >> "$R/etc/group"
 	grep -Eq "^inet:.*[:,]techo5-video(,|\$)" "$R/etc/group" || sed -i -E "/^inet:/{s/:\$/:techo5-video/;t;s/\$/,techo5-video/}" "$R/etc/group"
+fi
+# The hardware video decoder's helper (echod hardware/vdec) runs in a chroot as a user of its own that owns
+# nothing and has no group but its own: no network, no inet. (uid 90 is techo5-dns's.)
+if [ -e "$IN/bin/techo5-vdec" ]; then
+	grep -q '^techo5-vdec:' "$R/etc/group" || echo 'techo5-vdec:x:91:' >> "$R/etc/group"
+	grep -q '^techo5-vdec:' "$R/etc/passwd" || echo 'techo5-vdec:x:91:91:techo5-vdec:/var/empty:/sbin/nologin' >> "$R/etc/passwd"
 fi
 # The sign-in hotspot's DHCP and DNS (echod feature/portal): dnsmasq drops root for a user of its own once
 # its sockets are open, owning nothing but the hotspot's leases, with inet (3003) as its group for the
@@ -217,6 +226,34 @@ fi
 if [ -f "$IN/inputs/kernel.tar.gz" ]; then
 	say "kernel modules and firmware (development image: not for publishing)"
 	tar -xzf "$IN/inputs/kernel.tar.gz" -C "$R"
+fi
+
+# A mainline kernel's module tree (inputs/modules.tar.gz, tools/linux/cronos618: lib/modules/<release>/extra/
+# with the Wi-Fi driver and the Bluetooth modules; GPL, built from published source, so unlike
+# kernel.tar.gz it may be published). The root then says which kernel it is for, etc/techo5/kernel-release,
+# which the 6.18 init checks against the running kernel, and modules.dep is made. Absent: nothing happens.
+if [ -f "$IN/inputs/modules.tar.gz" ]; then
+	say "kernel modules (inputs/modules.tar.gz)"
+	tar -xzf "$IN/inputs/modules.tar.gz" -C "$R"
+	[ "$(ls "$R/lib/modules" | wc -l)" -eq 1 ] || { echo "mkrootfs: inputs/modules.tar.gz must hold exactly one lib/modules/<release>" >&2; exit 1; }
+	krel=$(ls "$R/lib/modules")
+	[ -f "$R/lib/modules/$krel/extra/mt76x8_wlan.ko" ] || { echo "mkrootfs: no extra/mt76x8_wlan.ko in the module tree for $krel" >&2; exit 1; }
+	command -v depmod >/dev/null 2>&1 || { echo "mkrootfs: depmod (kmod) is needed to index the modules" >&2; exit 1; }
+	depmod -b "$R" "$krel" || { echo "mkrootfs: depmod failed" >&2; exit 1; }
+	echo "$krel" > "$R/etc/techo5/kernel-release"
+	# The kernel's build id (the "#N" of uname -v), made by the kernel build and carried in the module tree
+	# tarball: which kernel build these modules belong to, since two builds share the release string.
+	if [ -f "$R/etc/techo5/kernel-build" ]; then
+		grep -Eqx '[0-9]+' "$R/etc/techo5/kernel-build" || { echo "mkrootfs: etc/techo5/kernel-build is not a build id" >&2; exit 1; }
+	else
+		echo "mkrootfs: WARNING: the module tree carries no etc/techo5/kernel-build; the slot fits only a kernel built before build ids (#1)" >&2
+	fi
+	# The Wi-Fi regulatory database (wireless-regdb, ISC; its license is in usr/share/licenses): the kernel
+	# asks for it as firmware, and without it the world domain holds 5 GHz passive only.
+	for f in regulatory.db regulatory.db.p7s; do
+		[ -f "$R/lib/firmware/$f" ] || { echo "mkrootfs: $f is missing from lib/firmware (add the wireless-regdb package)" >&2; exit 1; }
+	done
+	[ -f "$R/usr/share/licenses/wireless-regdb/LICENSE" ] || { echo "mkrootfs: the wireless-regdb license is missing" >&2; exit 1; }
 fi
 
 # State that must survive an image change lives on userdata.

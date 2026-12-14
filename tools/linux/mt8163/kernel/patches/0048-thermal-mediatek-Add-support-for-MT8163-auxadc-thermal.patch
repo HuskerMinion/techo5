@@ -1,0 +1,129 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sat, 13 Dec 2025 02:25:10 +0000
+Subject: [PATCH 48/49] thermal: mediatek: Add support for MT8163 auxadc thermal
+
+Add V1 calibration and three-bank sensor data (TS1..TS3 on AUXADC
+channel 11) for the AUXADC-based thermal controller on the MediaTek
+MT8163 SoC.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (7ab052060230)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+ drivers/thermal/mediatek/auxadc_thermal.c | 81 +++++++++++++++++++++++
+ 1 file changed, 81 insertions(+)
+
+diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -296,6 +296,29 @@ enum mtk_thermal_version {
+ #define MT8365_TS2 1
+ #define MT8365_TS3 2
+ 
++/* MT8163 thermal sensors */
++#define MT8163_TS1	0
++#define MT8163_TS2	1
++#define MT8163_TS3	2
++
++/* AUXADC channel 11 is used for the temperature sensors */
++#define MT8163_TEMP_AUXADC_CHANNEL	11
++
++/* The total number of temperature sensors in the MT8163 */
++#define MT8163_NUM_SENSORS		3
++
++/* The number of banks in the MT8163 */
++#define MT8163_NUM_ZONES		3
++
++/* The number of sensing points per bank */
++#define MT8163_NUM_SENSORS_PER_ZONE	3
++
++/* The number of controller in the MT8163 */
++#define MT8163_NUM_CONTROLLER		1
++
++/* The calibration coefficient of sensor */
++#define MT8163_CALIBRATION		165
++
+ struct mtk_thermal;
+ 
+ struct thermal_bank_cfg {
+@@ -468,6 +491,28 @@ static const int mt8365_tc_offset[MT8365
+ 
+ static const int mt8365_vts_index[MT8365_NUM_SENSORS] = { VTS1, VTS2, VTS3 };
+ 
++/* MT8163 thermal sensor data */
++static const int mt8163_bank_data[MT8163_NUM_ZONES][3] = {
++	{ MT8163_TS1, MT8163_TS2 },
++	{ MT8163_TS2 },
++	{ MT8163_TS1, MT8163_TS2, MT8163_TS3 },
++};
++
++static const int mt8163_msr[MT8163_NUM_SENSORS_PER_ZONE] = {
++	TEMP_MSR0, TEMP_MSR1, TEMP_MSR2
++};
++
++static const int mt8163_adcpnp[MT8163_NUM_SENSORS_PER_ZONE] = {
++	TEMP_ADCPNP0, TEMP_ADCPNP1, TEMP_ADCPNP2
++};
++
++static const int mt8163_mux_values[MT8163_NUM_SENSORS] = { 0, 1, 2 };
++static const int mt8163_tc_offset[MT8163_NUM_CONTROLLER] = { 0x0, };
++
++static const int mt8163_vts_index[MT8163_NUM_SENSORS] = {
++	VTS1, VTS2, VTS3
++};
++
+ /*
+  * The MT8173 thermal controller has four banks. Each bank can read up to
+  * four temperature sensors simultaneously. The MT8173 has a total of 5
+@@ -695,6 +740,39 @@ static const struct mtk_thermal_data mt7
+ 	.apmixed_buffer_ctl_set = BIT(0),
+ };
+ 
++/*
++ * The MT8163 thermal controller has three banks and three on-die temperature
++ * sensors (TS1..TS3) sampled over AUXADC channel 11: bank 0 covers the CPU
++ * cluster (TS1, TS2), bank 1 covers the GPU region (TS2), and bank 2 covers
++ * the full SoC die (TS1, TS2, TS3).
++ */
++static const struct mtk_thermal_data mt8163_thermal_data = {
++	.auxadc_channel = MT8163_TEMP_AUXADC_CHANNEL,
++	.num_banks = MT8163_NUM_ZONES,
++	.num_sensors = MT8163_NUM_SENSORS,
++	.vts_index = mt8163_vts_index,
++	.cali_val = MT8163_CALIBRATION,
++	.num_controller = MT8163_NUM_CONTROLLER,
++	.controller_offset = mt8163_tc_offset,
++	.need_switch_bank = true,
++	.bank_data = {
++		{
++			.num_sensors = 2,
++			.sensors = mt8163_bank_data[0],
++		}, {
++			.num_sensors = 1,
++			.sensors = mt8163_bank_data[1],
++		}, {
++			.num_sensors = 3,
++			.sensors = mt8163_bank_data[2],
++		},
++	},
++	.msr = mt8163_msr,
++	.adcpnp = mt8163_adcpnp,
++	.sensor_mux_values = mt8163_mux_values,
++	.version = MTK_THERMAL_V1,
++};
++
+ static bool mtk_thermal_temp_is_valid(int temp)
+ {
+ 	return (temp >= MT8173_TEMP_MIN) && (temp <= MT8173_TEMP_MAX);
+@@ -1134,6 +1212,10 @@ out:
+ 
+ static const struct of_device_id mtk_thermal_of_match[] = {
+ 	{
++		.compatible = "mediatek,mt8163-thermal",
++		.data = (void *)&mt8163_thermal_data,
++	},
++	{
+ 		.compatible = "mediatek,mt8173-thermal",
+ 		.data = (void *)&mt8173_thermal_data,
+ 	},

@@ -24,6 +24,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 const (
@@ -36,15 +38,52 @@ const (
 
 	mbusSBGGR10 = 0x3007     // MEDIA_BUS_FMT_SBGGR10_1X10
 	pixSBGGR10P = 0x41414270 // 'pBAA': what CAMSV advertises for its packed 10-bit output
+	mbusSRGGB10 = 0x300f     // MEDIA_BUS_FMT_SRGGB10_1X10: the OV02B10 with its HV mirror
+	pixSRGGB10P = 0x41415270 // 'pRAA': the MT8163 IMGO's packed 10-bit (its PAK, the Show 5's layout)
 
 	cidExposure   = 0x00980911 // V4L2_CID_EXPOSURE, in lines
 	cidAnalogGain = 0x009e0903 // V4L2_CID_ANALOGUE_GAIN, 128 = 1x on the OV13855
+	cidVblank     = 0x009e0901 // V4L2_CID_VBLANK, in lines
 
 	v4l2Bufs = 4
 )
 
 // v4l2Sysfs is where the nodes are looked up; a test points it elsewhere.
 var v4l2Sysfs = "/sys/class/video4linux"
+
+// v4l2Spec is what one board's plain V4L2 chain is called and how it is driven: the sensor subdevice's
+// name prefix, the capture block's name suffix (its video node is that name + " video stream"), the bus
+// and pixel codes, how the Show 5's 1/64 gain steps map onto the sensor's, and whether a shutter past
+// the frame needs the frame stretched first (VBLANK) because the driver caps the exposure at it.
+type v4l2Spec struct {
+	sensor, capture string
+	what            string // the sensor, for the error when it did not answer
+	mbus, pix       uint32
+	gain            func(int) int32
+	vblank          bool
+	hint            string // what the kernel needs when the video node takes another format
+}
+
+// athenaV4L2: the 2nd gen Show 8 (OV13855 -> seninf -> CAMSV). 128 is 1x, so the 1/64 steps double.
+var athenaV4L2 = v4l2Spec{sensor: "ov13855 ", capture: ".camsv", what: "OV13855", mbus: mbusSBGGR10,
+	pix: pixSBGGR10P, gain: func(g int) int32 { return int32(g * 2) }, hint: " (the kernel needs mtk_camsv.out_mode=1)"}
+
+// cronosV4L2: the 2nd gen Show 5 on its mainline kernel (OV02B10 -> seninf -> the MT8163's Pass-1
+// TG1/PAK/IMGO, patches 0019-0022). The OV02B10's analog gain is 16 for 1x up to 0xf8; its driver caps
+// the exposure at the frame's lines less 7, so a longer shutter stretches the frame first (VBLANK).
+var cronosV4L2 = v4l2Spec{sensor: "ov02b10 ", capture: ".cam", what: "OV02B10", mbus: mbusSRGGB10,
+	pix: pixSRGGB10P, gain: func(g int) int32 { return int32(min(max(g/4, 0x10), 0xf8)) }, vblank: true}
+
+// ov02b10Margin is the OV02B10 driver's exposure margin: the shutter runs to the frame's lines less it.
+const ov02b10Margin = 7
+
+// v4l2SpecFor is this board's chain; a variable so a test can stand in the other board.
+var v4l2SpecFor = func() v4l2Spec {
+	if layout.CronosMainline() {
+		return cronosV4L2
+	}
+	return athenaV4L2
+}
 
 func vioc(dir, nr, size uintptr) uintptr { return dir<<30 | size<<16 | 'V'<<8 | nr }
 
@@ -91,15 +130,16 @@ type v4l2Chain struct{ sensor, seninf, camsv, video string }
 func findChain() (v4l2Chain, error) {
 	var c v4l2Chain
 	var camsvName string
-	c.sensor, _ = v4l2Node(func(s string) bool { return strings.HasPrefix(s, "ov13855 ") })
+	spec := v4l2SpecFor()
+	c.sensor, _ = v4l2Node(func(s string) bool { return strings.HasPrefix(s, spec.sensor) })
 	c.seninf, _ = v4l2Node(func(s string) bool { return strings.HasSuffix(s, ".seninf") })
-	c.camsv, camsvName = v4l2Node(func(s string) bool { return strings.HasSuffix(s, ".camsv") })
+	c.camsv, camsvName = v4l2Node(func(s string) bool { return strings.HasSuffix(s, spec.capture) })
 	if camsvName != "" {
 		c.video, _ = v4l2Node(func(s string) bool { return s == camsvName+" video stream" })
 	}
 	switch {
 	case c.sensor == "":
-		return c, errors.New("no OV13855 (the sensor did not answer when the kernel started: was the camera muted?)")
+		return c, fmt.Errorf("no %s (the sensor did not answer when the kernel started: was the camera muted?)", spec.what)
 	case c.seninf == "" || c.camsv == "" || c.video == "":
 		return c, errors.New("the camera's receive chain is missing")
 	}
@@ -132,6 +172,9 @@ type v4l2Cam struct {
 	gain     func(int) int32
 	rawBytes int
 	repack   func(raw []byte) []byte
+	// vblank: the sensor's exposure is capped at its frame, which stretch sets to fit the shutter.
+	vblank    bool
+	vblankSet int32 // the VBLANK last written, so an unchanged frame is not written again
 }
 
 func subdevFormat(fd int, pad, w, h, code uint32) error {
@@ -166,8 +209,9 @@ func openV4L2() (*v4l2Cam, error) {
 	if err != nil {
 		return nil, err
 	}
+	spec := v4l2SpecFor()
 	v := &v4l2Cam{sensor: -1, seninf: -1, camsv: -1, video: -1, lay: v4l2Layout(),
-		buf: heapNew[[88]byte](), plane: heapNew[[64]byte]()}
+		buf: heapNew[[88]byte](), plane: heapNew[[64]byte](), gain: spec.gain, vblank: spec.vblank}
 	for _, o := range []struct {
 		fd   *int
 		path string
@@ -183,7 +227,7 @@ func openV4L2() (*v4l2Cam, error) {
 		pad  uint32
 		what string
 	}{{v.sensor, 0, "sensor"}, {v.seninf, 0, "seninf"}, {v.camsv, 0, "camsv"}} {
-		if err := subdevFormat(s.fd, s.pad, w, h, mbusSBGGR10); err != nil {
+		if err := subdevFormat(s.fd, s.pad, w, h, spec.mbus); err != nil {
 			v.close()
 			return nil, fmt.Errorf("camera %s format: %w", s.what, err)
 		}
@@ -194,16 +238,16 @@ func openV4L2() (*v4l2Cam, error) {
 	put32(f, 0, v4l2BufCaptureMplane)
 	put32(f, u, w)
 	put32(f, u+4, h)
-	put32(f, u+8, pixSBGGR10P)
+	put32(f, u+8, spec.pix)
 	put32(f, u+12, v4l2FieldNone)
 	if err := ioctl(v.video, vioc(3, 5, wordSize+200), unsafe.Pointer(&f[0])); err != nil {
 		v.close()
 		return nil, fmt.Errorf("camera video format: %w", err)
 	}
-	if pix, bpl := le32(f, u+8), le32(f, u+24); pix != pixSBGGR10P || int(bpl) != bytesPerLine {
+	if pix, bpl := le32(f, u+8), le32(f, u+24); pix != spec.pix || int(bpl) != bytesPerLine {
 		v.close()
-		return nil, fmt.Errorf("camera video format: %#x with %d bytes a line, want packed 10-bit at %d "+
-			"(the kernel needs mtk_camsv.out_mode=1)", pix, bpl, bytesPerLine)
+		return nil, fmt.Errorf("camera video format: %#x with %d bytes a line, want packed 10-bit at %d%s",
+			pix, bpl, bytesPerLine, spec.hint)
 	}
 
 	if err := v.buffers(); err != nil {
@@ -266,8 +310,14 @@ func (v *v4l2Cam) queue() error {
 
 // exposure sets the shutter in lines and the gain in the Show 5's 1/64 steps.
 func (v *v4l2Cam) exposure(shutter, gain int) {
+	if v.vblank {
+		v.stretch(shutter, true)
+	}
 	if err := setCtrl(v.sensor, cidExposure, int32(shutter)); err != nil {
 		slog.Warn("camera: exposure", "lines", shutter, "err", err)
+	}
+	if v.vblank {
+		v.stretch(shutter, false)
 	}
 	g := int32(gain * 2)
 	if v.gain != nil {
@@ -276,6 +326,34 @@ func (v *v4l2Cam) exposure(shutter, gain int) {
 	if err := setCtrl(v.sensor, cidAnalogGain, g); err != nil {
 		slog.Warn("camera: gain", "gain", gain, "err", err)
 	}
+}
+
+// stretch sets the frame to fit shutter: never shorter than the sensor's own frame (frameLines), and long
+// enough that shutter plus the driver's margin fits. It is called before the exposure (a longer frame
+// first, so the driver accepts the longer shutter) and after it (a shorter frame only once the shutter
+// is already short), and writes only when the frame changes. growOnly is the call before the exposure.
+func (v *v4l2Cam) stretch(shutter int, growOnly bool) {
+	want, write := nextVblank(v.vblankSet, shutter, growOnly)
+	if !write {
+		return
+	}
+	if err := setCtrl(v.sensor, cidVblank, want); err != nil {
+		slog.Warn("camera: frame length", "vblank", want, "err", err)
+		return
+	}
+	v.vblankSet = want
+}
+
+// nextVblank is the VBLANK that fits shutter (the sensor's default frame, frameLines+36, at the least),
+// and whether to write it over cur: not when it is cur, nor when growOnly and it would shorten the frame.
+func nextVblank(cur int32, shutter int, growOnly bool) (int32, bool) {
+	vts := max(shutter+ov02b10Margin, sensor.frameLines+36)
+	vts += vts & 1 // the driver rounds the frame down to even lines: round up first, keeping the margin
+	want := int32(vts - sensorH)
+	if want == cur || (growOnly && want < cur) {
+		return cur, false
+	}
+	return want, true
 }
 
 // stream runs until stop closes, calling frame with each frame as it comes off the DMA. The buffer
@@ -344,6 +422,9 @@ func (v *v4l2Cam) stream(stop chan struct{}, frame func(bayer []byte)) {
 		}
 		quiet = time.Now()
 		i, used := le32(v.buf[:], 0), le32(v.plane[:], 0)
+		if int(i) < len(v.maps) {
+			dumpRaw(v.maps[i], int(used))
+		}
 		if v.repack != nil {
 			if int(i) < len(v.maps) && int(used) >= v.rawBytes && len(v.maps[i]) >= v.rawBytes {
 				frame(v.repack(v.maps[i][:v.rawBytes]))

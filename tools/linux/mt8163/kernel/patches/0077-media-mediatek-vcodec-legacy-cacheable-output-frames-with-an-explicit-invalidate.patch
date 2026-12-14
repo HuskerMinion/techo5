@@ -1,0 +1,178 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 77/77] media: mediatek: vcodec-legacy: cacheable output frames with an explicit invalidate
+
+Reading a decoded 1080p frame out of the coherent (uncached) mapping runs at about 150 MB/s, 21 ms a frame on
+a unit, which is all the time the player has for a frame. Add two commands of the /dev/Vcodec magic, unknown to
+the 4.9 driver:
+
+- VCODEC_ALLOC_CACHED_BUFFER (0x35): the same structure and reply as ALLOC_NON_CACHE_BUFFER, but the buffer is
+  ordinary cacheable pages from dma_alloc_noncontiguous(DMA_FROM_DEVICE): scattered pages (a 1080p frame is 3 MiB
+  and contiguous memory of that size is scarce on a 1 GiB unit) that the IOMMU stitches into one IOVA range, as
+  dma_alloc_coherent() does, so the decoder still uses one address. Userspace maps it with
+  dma_mmap_noncontiguous(), read-only: a writable mapping is refused (-EACCES) and VM_MAYWRITE is cleared, so it
+  can never become writable. One dma_sync_sgtable_for_device() after the allocation cleans the lines the zeroing
+  left, so none is evicted over the decoder's output later. Freed by the existing FREE command (dma_free_noncontiguous()),
+  counted in the same quota.
+- VCODEC_SYNC_BUF_CPU (0x36): dma_sync_sgtable_for_cpu(DMA_FROM_DEVICE) over the whole buffer (the size is ignored),
+  to be called before the CPU reads what the decoder wrote. Success on a coherent buffer without doing anything.
+
+Nothing else changes: the bitstream buffers, the library's own buffers and every buffer a caller allocates with
+the 4.9 command stay coherent, so the hardware still sees the CPU's writes without any cache maintenance. Only
+buffers the caller asks for with the new command, and only reads them, are cached; the CPU never writes them,
+so the one clean after the allocation is all the hardware's writes need. An old kernel returns success and fills in nothing for
+both commands (its default case): userspace sees the zero device address and falls back to the old command.
+
+Origin: TECHO5 cronos 6.18 hardware video M3 (2026-12-13): frame read-out timing on the desk unit
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+ drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c | 89 +++++++++++++++++++--
+ 1 file changed, 82 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c b/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c
+--- a/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c
++++ b/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c
+@@ -75,6 +75,15 @@
+ #define VCODEC_SET_CPU_OPP_LIMIT _IOW(VC_IOC_MAGIC, 0x32, unsigned int)
+ #define VCODEC_UNLOCKHW		_IOW(VC_IOC_MAGIC, 0x33, unsigned int)
+ #define VCODEC_MB		_IOW(VC_IOC_MAGIC, 0x34, unsigned int)
++/*
++ * Not in the 4.9 driver. ALLOC_CACHED_BUFFER is ALLOC_NON_CACHE_BUFFER (same structure, same reply) for memory
++ * that userspace maps cacheable and read-only (the decoder's output frames); SYNC_BUF_CPU invalidates the CPU
++ * caches over such a buffer (structure as FREE: the device address; the size is ignored, all of it is done)
++ * before the CPU reads what the decoder wrote. On a kernel without them both return success and fill nothing:
++ * userspace sees a zero device address and falls back to the coherent ioctl.
++ */
++#define VCODEC_ALLOC_CACHED_BUFFER _IOW(VC_IOC_MAGIC, 0x35, unsigned int)
++#define VCODEC_SYNC_BUF_CPU	_IOW(VC_IOC_MAGIC, 0x36, unsigned int)
+ 
+ /*
+  * The 4.9 handler leaves its switch with "return 0xFF" on every success, so a
+@@ -270,7 +279,8 @@
+ 	struct vc_dev *vc;
+ 	struct file *owner;
+ 	pid_t owner_tgid;
+-	void *cpu;
++	void *cpu;		/* coherent buffers */
++	struct sg_table *sgt;	/* cached buffers (cpu is NULL): scattered pages behind one IOMMU range */
+ 	dma_addr_t iova;
+ 	size_t size;
+ 	u32 id;
+@@ -607,7 +617,10 @@
+ {
+ 	struct vc_buf *b = container_of(ref, struct vc_buf, ref);
+ 
+-	dma_free_coherent(b->vc->dev, b->size, b->cpu, b->iova);
++	if (b->sgt)
++		dma_free_noncontiguous(b->vc->dev, b->size, b->sgt, DMA_FROM_DEVICE);
++	else
++		dma_free_coherent(b->vc->dev, b->size, b->cpu, b->iova);
+ 	vc_quota_uncharge(b->vc, b->size);
+ 	kfree(b);
+ }
+@@ -680,7 +693,8 @@
+ 	}
+ }
+ 
+-static long vc_alloc(struct vc_dev *vc, struct file *file, void __user *uarg)
++static long vc_alloc(struct vc_dev *vc, struct file *file, void __user *uarg,
++		     bool cached)
+ {
+ 	union {
+ 		struct vc_mem_hdr h;
+@@ -721,8 +735,29 @@
+ 	b->size = size;
+ 	INIT_LIST_HEAD(&b->node);
+ 	kref_init(&b->ref);
+-	b->cpu = dma_alloc_coherent(vc->dev, size, &b->iova, GFP_KERNEL);
+-	if (!b->cpu) {
++	if (cached) {
++		/*
++		 * Ordinary cacheable pages, scattered, stitched into one contiguous range by the IOMMU as
++		 * dma_alloc_coherent() does (a 1080p frame is 3 MiB; contiguous memory of that size is scarce on
++		 * a 1 GiB unit). The CPU only reads them; the decoder writes them, so userspace invalidates
++		 * before it reads (VCODEC_SYNC_BUF_CPU).
++		 */
++		b->sgt = dma_alloc_noncontiguous(vc->dev, size, DMA_FROM_DEVICE,
++						 GFP_KERNEL | __GFP_ZERO, 0);
++		if (b->sgt && sg_dma_len(b->sgt->sgl) >= size) {
++			b->iova = sg_dma_address(b->sgt->sgl);
++			/* the pages were zeroed through the CPU (__GFP_ZERO; nothing may leak from earlier users): make
++			 * sure no dirty line is left to be evicted over what the decoder writes (the CPU never writes
++			 * them afterwards, so this is once) */
++			dma_sync_sgtable_for_device(vc->dev, b->sgt, DMA_FROM_DEVICE);
++		} else if (b->sgt) {
++			dma_free_noncontiguous(vc->dev, size, b->sgt, DMA_FROM_DEVICE);
++			b->sgt = NULL;
++		}
++	} else {
++		b->cpu = dma_alloc_coherent(vc->dev, size, &b->iova, GFP_KERNEL);
++	}
++	if (cached ? !b->sgt : !b->cpu) {
+ 		kfree(b);
+ 		vc_quota_uncharge(vc, size);
+ 		return -ENOMEM;
+@@ -784,6 +819,30 @@
+ 	return -EINVAL;
+ }
+ 
++/* invalidate the CPU caches over a cached buffer, before the CPU reads what the decoder wrote */
++static long vc_sync_cpu(struct vc_dev *vc, void __user *uarg)
++{
++	union {
++		struct vc_mem_hdr h;
++		struct vc_mem_compat c;
++	} mem;
++	struct vc_buf *b;
++	size_t size;
++	u64 pa;
++	int ret;
++
++	ret = vc_mem_get(uarg, &mem, &size, &pa);
++	if (ret)
++		return ret;
++	b = vc_buf_find_get(vc, pa);
++	if (!b)
++		return -EINVAL;
++	if (b->sgt)	/* a coherent buffer needs nothing */
++		dma_sync_sgtable_for_cpu(vc->dev, b->sgt, DMA_FROM_DEVICE);
++	vc_buf_put(b);
++	return VC_RET_OK;
++}
++
+ /* ------------------------------------------------------------- ioctl */
+ 
+ static long vc_counter_ioctl(struct mutex *lock, unsigned int *counter,
+@@ -816,7 +875,11 @@
+ 	case VCODEC_WAITISR:
+ 		return vc_waitisr(vc, uarg);
+ 	case VCODEC_ALLOC_NON_CACHE_BUFFER:
+-		return vc_alloc(vc, file, uarg);
++		return vc_alloc(vc, file, uarg, false);
++	case VCODEC_ALLOC_CACHED_BUFFER:
++		return vc_alloc(vc, file, uarg, true);
++	case VCODEC_SYNC_BUF_CPU:
++		return vc_sync_cpu(vc, uarg);
+ 	case VCODEC_FREE_NON_CACHE_BUFFER:
+ 		return vc_free(vc, uarg);
+ 	case VCODEC_INC_DEC_EMI_USER:
+@@ -923,7 +986,18 @@
+ 	}
+ 	/* dma_mmap_coherent() wants the offset inside the buffer */
+ 	vma->vm_pgoff = 0;
+-	ret = dma_mmap_coherent(vc->dev, vma, b->cpu, b->iova, len);
++	if (b->sgt) {
++		/* read-only for good: a cached buffer the CPU could write would hold dirty lines the decoder's
++		 * writes lose to */
++		if (vma->vm_flags & VM_WRITE) {
++			vc_buf_put(b);
++			return -EACCES;
++		}
++		vm_flags_clear(vma, VM_MAYWRITE);
++		ret = dma_mmap_noncontiguous(vc->dev, vma, b->size, b->sgt);
++	} else {
++		ret = dma_mmap_coherent(vc->dev, vma, b->cpu, b->iova, len);
++	}
+ 	if (ret) {
+ 		vc_buf_put(b);
+ 		return ret;

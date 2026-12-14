@@ -1,0 +1,27 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Fri, 19 Dec 2025 16:19:35 +0000
+Subject: [PATCH 32/32] dt-bindings: input: mediatek,mt6779-keypad: Add compatible for MT8163
+
+Add a compatible for the matrix keypad controller at 0x10010000 on the
+MediaTek MT8163 SoC, falling back to "mediatek,mt6779-keypad".
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (86b1511fec05)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+ Documentation/devicetree/bindings/input/mediatek,mt6779-keypad.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/input/mediatek,mt6779-keypad.yaml b/Documentation/devicetree/bindings/input/mediatek,mt6779-keypad.yaml
+--- a/Documentation/devicetree/bindings/input/mediatek,mt6779-keypad.yaml
++++ b/Documentation/devicetree/bindings/input/mediatek,mt6779-keypad.yaml
+@@ -26,6 +26,7 @@ properties:
+       - items:
+           - enum:
+               - mediatek,mt6873-keypad
++              - mediatek,mt8163-keypad
+               - mediatek,mt8183-keypad
+               - mediatek,mt8365-keypad
+               - mediatek,mt8516-keypad

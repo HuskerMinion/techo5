@@ -356,6 +356,32 @@ t5_wifi_mac() {
 	log "wifi: factory address set"
 }
 
+# t5_wifi_cfg_mac <module.ko>: the Show 5 2nd gen's MT7668 driver on 6.18 (mt76x8_wlan.ko) no longer
+# reads the factory address from IDME as Amazon's 4.9 build did, and it cannot be given one later
+# (no set-address hook: "ioctl 0x8924 failed: Not supported"), so it came up with MediaTek's default
+# 00:0c:43:26:60:00 and missed the router's reservation (2026-12-14). It takes MacOverride/MacAddr from
+# the wifi.cfg it loads at probe, which sysinit writes to the firmware view in /run (T5_FW_CFG), so
+# the address from IDME is added there before the driver loads. No file there (4.9) changes nothing.
+t5_wifi_cfg_mac() {
+	case "$(basename "${1:-}")" in mt76x8_wlan.ko) ;; *) return 0 ;; esac
+	_t5_c=${T5_FW_CFG:-/run/fw/wifi.cfg}
+	[ -f "$_t5_c" ] || return 0
+	_t5_mac=$(t5_idme_mac mac_addr | tr 'A-F' 'a-f')
+	# Twelve digits, not all zeros, and not a group address.
+	case "$_t5_mac" in 000000000000|?[13579bdf]*) _t5_mac= ;; esac
+	[ ${#_t5_mac} -eq 12 ] || { log "wifi: no factory address in IDME; the driver keeps its own"; return 0; }
+	_t5_mac=$(echo "$_t5_mac" | sed 's/../&:/g; s/:$//')
+	# Done already (the keeper's later calls), unless a vendor file brought an override of its own.
+	grep -qx "MacAddr $_t5_mac" "$_t5_c" && grep -qx 'MacOverride 1' "$_t5_c" && return 0
+	if { grep -Ev '^[[:space:]]*Mac(Override|Addr)([[:space:]]|$)' "$_t5_c"; echo "MacOverride 1"
+		echo "MacAddr $_t5_mac"; } > "$_t5_c.tmp" && chmod 0644 "$_t5_c.tmp" && mv -f "$_t5_c.tmp" "$_t5_c"; then
+		log "wifi: factory address in wifi.cfg"
+	else
+		rm -f "$_t5_c.tmp"
+		log "wifi: could not add the factory address to $_t5_c"
+	fi
+}
+
 # _t5_wifi_cfg_mounted: whether /vendor/firmware/wifi.cfg has a bind mount over it.
 # Checks /proc/mounts rather than mountpoint(1), because busybox mountpoint rejects regular files.
 _t5_wifi_cfg_mounted() {
@@ -534,6 +560,7 @@ t5_wifi_up() {
 	fi
 	if ! ip link show wlan0 >/dev/null 2>&1; then
 		[ -e "$mod" ] || { log "wifi: driver not found at $mod"; return 1; }
+		t5_wifi_cfg_mac "$mod"
 		until t5_wifi_load "$mod"; do
 			t5_wifi_reset "$mod" || return 1
 		done
@@ -823,7 +850,13 @@ t5_ntp_peers() {
 # so local time written there started a warm reboot hours off.
 t5_ntp() {
 	timeout -s KILL ${NTP_WAIT:-40} ntpd -n -q $(t5_ntp_peers) > $(t5_tmp)/ntpd.log 2>&1 || { log "clock: ntp failed"; return 1; }
-	hwclock -w -u 2>/dev/null
+	# A board that can go back to an older kernel reading the RTC its own way (device.conf RTC_GUARD=1:
+	# the Show 5 2nd gen on 6.18, which 4.9 reads after a rollback) writes it only once it has been proven
+	# to agree (marker file /etc/techo5/rtc-proven). Every other board writes it, as echod does
+	# (feature/timezone rtcWritable).
+	if [ "${RTC_GUARD:-0}" != 1 ] || [ -e /etc/techo5/rtc-proven ]; then
+		hwclock -w -u 2>/dev/null
+	fi
 	# Tells echod NTP has set the clock, so Home Assistant's time leaves it alone (feature/timezone).
 	: > /run/techo5/ntp-set 2>/dev/null
 	log "clock: $(date)"
@@ -884,6 +917,22 @@ t5_idme_mac() {
 	esac
 }
 
+# Bluetooth modules after Wi-Fi (BT_MODULE=modules). The MT7668's Bluetooth function shares its SDIO card
+# with Wi-Fi, and a Bluetooth core brought up before the Wi-Fi firmware runs stalled Wi-Fi TX (cronos
+# trial 6): so nothing is loaded until wlan0 exists (t5_wifi_up ran first and loaded the Wi-Fi
+# driver), then btmtk.ko (the helper) and btmtksdio.ko, in that order. Without wlan0 after
+# BT_WIFI_WAIT seconds (default 30) Bluetooth stays off.
+t5_bt_modules() {
+	[ -d "${T5_SYS_BT:-/sys/class/bluetooth}/hci0" ] && return 0
+	d=/lib/modules/$(uname -r)/extra
+	n=0; while [ $n -lt "${BT_WIFI_WAIT:-30}" ] && ! ip link show wlan0 >/dev/null 2>&1; do sleep 1; n=$((n+1)); done
+	ip link show wlan0 >/dev/null 2>&1 || { log "bt: no wlan0, so no Wi-Fi firmware running; Bluetooth not loaded"; return 1; }
+	[ -f "$d/btmtk.ko" ] && [ -f "$d/btmtksdio.ko" ] || { log "bt: no btmtk.ko + btmtksdio.ko in $d"; return 1; }
+	insmod "$d/btmtk.ko" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod btmtk.ko failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
+	insmod "$d/btmtksdio.ko" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod btmtksdio.ko failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
+	log "bt: btmtk.ko and btmtksdio.ko loaded after wlan0"
+}
+
 # Bluetooth from the kernel's own driver (BT_MODULE=builtin, device.conf: athena on mainline, whose
 # btmtksdio registers hci0 itself): no vendor module, no btbridge, no vhci. What btbridge did on the
 # way through is done here instead: the factory address goes to the controller through the kernel
@@ -936,6 +985,12 @@ t5_bt_native() {
 # With BT_MODULE=builtin hci0 comes from the kernel's own driver instead (t5_bt_native).
 t5_bt_up() {
 	mod=$1; logdir=${2:-$(t5_tmp)}
+	# modules (device.conf: cronos on Linux 6.18): btmtk.ko and btmtksdio.ko are modules, loaded here, after
+	# Wi-Fi, from the kernel's module tree; hci0 then comes from the kernel's own driver as for builtin.
+	if [ "$mod" = modules ]; then
+		t5_bt_modules || return 1
+		mod=builtin
+	fi
 	# builtin, or a kernel whose own driver already made hci0 (btmtksdio on the cronos mainline build).
 	if [ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]; then
 		t5_bt_native || return 1
@@ -1421,4 +1476,106 @@ t5_watchdog() {
 	else
 		log "watchdog: busybox's watchdog did not start; the unit will reset"
 	fi
+}
+
+# t5_store_has_vdec_libs: whether the store already holds the unit's own hardware video decoder libraries
+# (/store/vendor/vdec: libmtk_drvb.so, libvcodec_utility.so, libvcodecdrv.so) and their SHA-256 manifest,
+# /store/vendor/vdec.sha256, naming exactly those three, with every file a regular file (no symlinks) whose
+# hash is the recorded one. Reads about 1 MiB; never mounts or writes flash.
+T5_VDEC_LIBS="libmtk_drvb.so libvcodec_utility.so libvcodecdrv.so"
+t5_store_has_vdec_libs() {
+	_t5_store=${T5_STORE:-/store}
+	_t5_dst=$_t5_store/vendor/vdec
+	_t5_sums=$_t5_store/vendor/vdec.sha256
+	[ -f "$_t5_sums" ] && [ ! -L "$_t5_sums" ] && [ -s "$_t5_sums" ] && [ -d "$_t5_dst" ] && [ ! -L "$_t5_dst" ] || return 1
+	_t5_n=0
+	while read -r _t5_h _t5_rel; do
+		[ -n "$_t5_rel" ] || continue
+		_t5_rel=${_t5_rel#\*}
+		case $_t5_h in ''|*[!0-9a-f]*) return 1 ;; esac
+		[ "${#_t5_h}" -eq 64 ] || return 1
+		case " $T5_VDEC_LIBS " in *" $_t5_rel "*) ;; *) return 1 ;; esac
+		[ -f "$_t5_dst/$_t5_rel" ] && [ ! -L "$_t5_dst/$_t5_rel" ] || return 1
+		_t5_dh=$(sha256sum "$_t5_dst/$_t5_rel" 2>/dev/null | awk '{print $1}')
+		[ "$_t5_dh" = "$_t5_h" ] || return 1
+		_t5_n=$((_t5_n + 1))
+	done < "$_t5_sums"
+	[ "$_t5_n" -eq 3 ]
+}
+
+# t5_adopt_vdec_libs: copy only the three decoder libraries from the unit's own vendor tree into
+# /store/vendor/vdec once (the tree is found at T5_VDEC_SRC if set, else /store/vendor/lib, the slots' vendor/lib
+# and /vendor/lib; a source directory or a library that is a symlink is not used), checking each copy against its
+# source and recording the SHA-256 of each in /store/vendor/vdec.sha256. The directory is swapped in whole and
+# the store is read-write only while writing; every step can be interrupted: what is left is either the old
+# state or an incomplete one that the next boot (which finds the manifest or a hash wrong) redoes. Nothing is
+# mounted or written when the store already has good copies. They are Amazon's and never ship in an image.
+t5_adopt_vdec_libs() {
+	t5_store_has_vdec_libs && return 0
+	_t5_store=${T5_STORE:-/store}
+	_t5_dst=$_t5_store/vendor/vdec
+	_t5_sums=$_t5_store/vendor/vdec.sha256
+	_t5_src=
+	for _t5_d in ${T5_VDEC_SRC:-$_t5_store/vendor/lib $_t5_store/slots/a/vendor/lib $_t5_store/slots/b/vendor/lib /vendor/lib}; do
+		if [ -L "$_t5_d" ]; then
+			[ -e "$_t5_d" ] && log "vendor vdec: $_t5_d is a symlink; not used"
+			continue
+		fi
+		_t5_all=1
+		for _t5_l in $T5_VDEC_LIBS; do
+			if [ -L "$_t5_d/$_t5_l" ]; then
+				log "vendor vdec: $_t5_d/$_t5_l is a symlink; $_t5_d not used"
+				_t5_all=
+				break
+			fi
+			[ -f "$_t5_d/$_t5_l" ] || { _t5_all=; break; }
+		done
+		[ -n "$_t5_all" ] && { _t5_src=$_t5_d; break; }
+	done
+	if [ -z "$_t5_src" ]; then
+		log "vendor vdec: the decoder libraries are not on this unit; video decodes in software"
+		return 1
+	fi
+	if ! mount -o remount,rw "$_t5_store" 2>/dev/null; then
+		log "vendor vdec: $_t5_store could not be made writable"
+		return 1
+	fi
+	_t5_ok=1
+	rm -rf "$_t5_dst.new" "$_t5_sums.tmp"
+	mkdir -p "$_t5_dst.new" && chmod 755 "$_t5_dst.new" || _t5_ok=
+	if [ -n "$_t5_ok" ]; then
+		for _t5_l in $T5_VDEC_LIBS; do
+			cp "$_t5_src/$_t5_l" "$_t5_dst.new/$_t5_l" && chmod 644 "$_t5_dst.new/$_t5_l" || { _t5_ok=; break; }
+			_t5_sh=$(sha256sum "$_t5_src/$_t5_l" 2>/dev/null | awk '{print $1}')
+			_t5_dh=$(sha256sum "$_t5_dst.new/$_t5_l" 2>/dev/null | awk '{print $1}')
+			if [ -z "$_t5_sh" ] || [ "$_t5_sh" != "$_t5_dh" ]; then
+				_t5_ok=
+				break
+			fi
+			printf '%s  %s\n' "$_t5_dh" "$_t5_l" >> "$_t5_sums.tmp" || { _t5_ok=; break; }
+		done
+	fi
+	# Swap: a leftover .old goes first, then the old directory steps aside, the new one steps in, the manifest
+	# follows. Stopped anywhere, the next boot's check (manifest and hashes) fails or passes on what is there.
+	if [ -n "$_t5_ok" ] && chmod 644 "$_t5_sums.tmp"; then
+		rm -rf "$_t5_dst.old"
+		[ -L "$_t5_dst" ] && rm -f "$_t5_dst"
+		if { [ ! -e "$_t5_dst" ] || mv "$_t5_dst" "$_t5_dst.old"; } &&
+			mv "$_t5_dst.new" "$_t5_dst" && mv "$_t5_sums.tmp" "$_t5_sums"; then
+			rm -rf "$_t5_dst.old"
+			log "vendor vdec: copied 3 libraries from $_t5_src into $_t5_dst (hashes in $_t5_sums)"
+		else
+			_t5_ok=
+		fi
+	else
+		_t5_ok=
+	fi
+	if [ -z "$_t5_ok" ]; then
+		[ -e "$_t5_dst.old" ] && [ ! -e "$_t5_dst" ] && mv "$_t5_dst.old" "$_t5_dst"
+		rm -rf "$_t5_dst.new" "$_t5_sums.tmp" "$_t5_dst.old"
+		log "vendor vdec: copying the libraries from $_t5_src into $_t5_store failed"
+	fi
+	sync
+	mount -o remount,ro "$_t5_store" 2>/dev/null || log "vendor vdec: $_t5_store stayed writable"
+	[ -n "$_t5_ok" ]
 }

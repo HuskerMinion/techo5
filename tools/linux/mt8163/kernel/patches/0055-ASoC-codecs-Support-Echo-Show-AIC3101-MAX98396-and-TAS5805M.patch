@@ -1,0 +1,835 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: codecs: Support Echo Show AIC3101, MAX98396, and TAS5805M
+
+Extend the MT8163 audio codec and SPI capture drivers for all Amazon Echo
+Show 5 (1st and 2nd gen) and Echo Show 8 (1st gen) hardware revisions:
+
+- tlv320aic3101: dynamically count enabled DT ADC child nodes on the I2C
+  adapter (1 ADC on cronos/checkers, 2 ADCs on crown/rook) instead of
+  hardcoding NUM_ADC3101 = 2, and register ADC_B controls/widgets only on
+  dual-ADC boards.
+- max98396: accept "maxim,max98396" and maxim,{v,i}mon-slot-no DT
+  properties and expose the "Speaker Safe Mode A" mixer control used by
+  echod on Echo Show 5 (2nd gen, v4.3).
+- tas5805m: embed the GPL-2.0 PBTL mono initialization sequence for
+  ti,dsp-config-name = "cronos-mono" (including 0xfe delay handling and
+  0 dB unity startup volume), support 16/20/24/32-bit PCM word lengths,
+  and expose the 1-channel "Master TAS5805m Playback Volume A" control.
+- amzn-mt-spi-pcm: support optional amzn,fallback-firmware-name when the
+  primary Lattice FPGA bitstream is absent on /store/vendor/firmware.
+
+Origin: Amazon Echo Show 5 (2nd gen) GPL-2.0 kernel + TECHO5 mainline port
+Credit: Amazon Lab126 Inc. (tas5805m_mono.h)
+Credit: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/sound/soc/codecs/max98396.c b/sound/soc/codecs/max98396.c
+index 4b4e1fc..4a87ebd 100644
+--- a/sound/soc/codecs/max98396.c
++++ b/sound/soc/codecs/max98396.c
+@@ -1174,6 +1174,8 @@ static const struct snd_kcontrol_new max98396_snd_controls[] = {
+ 	/* Speaker Safe Mode Enable */
+ 	SOC_SINGLE("Safe Mode Switch", MAX98396_R2092_AMP_DSP_CFG,
+ 		   MAX98396_DSP_SPK_SAFE_EN_SHIFT, 1, 0),
++	SOC_SINGLE("Speaker Safe Mode A", MAX98396_R2092_AMP_DSP_CFG,
++		   MAX98396_DSP_SPK_SAFE_EN_SHIFT, 1, 0),
+ 	/* Wideband Filter Enable */
+ 	SOC_SINGLE("WB Filter Switch", MAX98396_R2092_AMP_DSP_CFG,
+ 		   MAX98396_DSP_SPK_WB_FLT_EN_SHIFT, 1, 0),
+@@ -1247,6 +1249,8 @@ static const struct snd_kcontrol_new max98397_snd_controls[] = {
+ 	/* Speaker Safe Mode Enable */
+ 	SOC_SINGLE("Safe Mode Switch", MAX98396_R2092_AMP_DSP_CFG,
+ 		   MAX98396_DSP_SPK_SAFE_EN_SHIFT, 1, 0),
++	SOC_SINGLE("Speaker Safe Mode A", MAX98396_R2092_AMP_DSP_CFG,
++		   MAX98396_DSP_SPK_SAFE_EN_SHIFT, 1, 0),
+ 	/* Wideband Filter Enable */
+ 	SOC_SINGLE("WB Filter Switch", MAX98396_R2092_AMP_DSP_CFG,
+ 		   MAX98396_DSP_SPK_WB_FLT_EN_SHIFT, 1, 0),
+@@ -1673,12 +1677,14 @@ static void max98396_read_device_property(struct device *dev,
+ {
+ 	int value;
+ 
+-	if (!device_property_read_u32(dev, "adi,vmon-slot-no", &value))
++	if (!device_property_read_u32(dev, "adi,vmon-slot-no", &value) ||
++	    !device_property_read_u32(dev, "maxim,vmon-slot-no", &value))
+ 		max98396->v_slot = value & 0xF;
+ 	else
+ 		max98396->v_slot = 0;
+ 
+-	if (!device_property_read_u32(dev, "adi,imon-slot-no", &value))
++	if (!device_property_read_u32(dev, "adi,imon-slot-no", &value) ||
++	    !device_property_read_u32(dev, "maxim,imon-slot-no", &value))
+ 		max98396->i_slot = value & 0xF;
+ 	else
+ 		max98396->i_slot = 1;
+@@ -1883,6 +1889,7 @@ MODULE_DEVICE_TABLE(i2c, max98396_i2c_id);
+ static const struct of_device_id max98396_of_match[] = {
+ 	{ .compatible = "adi,max98396", },
+ 	{ .compatible = "adi,max98397", },
++	{ .compatible = "maxim,max98396", },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, max98396_of_match);
+diff --git a/sound/soc/codecs/tas5805m.c b/sound/soc/codecs/tas5805m.c
+index 4c32500..26ce388 100644
+--- a/sound/soc/codecs/tas5805m.c
++++ b/sound/soc/codecs/tas5805m.c
+@@ -14,6 +14,7 @@
+ 
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
++#include <linux/delay.h>
+ #include <linux/kernel.h>
+ #include <linux/firmware.h>
+ #include <linux/slab.h>
+@@ -28,6 +29,7 @@
+ 
+ #include <sound/soc.h>
+ #include <sound/pcm.h>
++#include <sound/pcm_params.h>
+ #include <sound/initval.h>
+ 
+ /* Datasheet-defined registers on page 0, book 0 */
+@@ -48,6 +50,9 @@
+ #define REG_GLOBAL_FAULT2	0x72
+ #define REG_FAULT		0x78
+ #define REG_BOOK		0x7f
++#define REG_DELAY		0xfe
++
++#define TAS5805M_VOLUME_UNITY	110
+ 
+ /* DEVICE_CTRL_2 register values */
+ #define DCTRL2_MODE_DEEP_SLEEP	0x00
+@@ -67,6 +72,31 @@ static const uint8_t dsp_cfg_preboot[] = {
+ 	0x00, 0x00, 0x7f, 0x00, 0x03, 0x02,
+ };
+ 
++/*
++ * Built-in PBTL mono configuration for Amazon Echo Show 5 (2nd gen, "cronos",
++ * speaker-config = MONO_MINI) from Amazon's GPL-2.0 tas5805m_mono.h:
++ *   - Reset + Deep Sleep / Hi-Z bring-up with REG_DELAY (0xfe, ms) waits
++ *   - PBTL mode (0x02 = 0x04), 175 kHz BW (0x53 = 0x60), -10.5 dB analog gain
++ *     (0x54 = 0x15), DEM enabled (0x5d = 0x98), DSP biquad/DRC bypass
++ *     (0x66 = 0x07), FAULTZ ADR output, RC filter engineering sequence, and
++ *     clock-fault mask (0x74 = 0x10).
++ */
++static const uint8_t cronos_mono_dsp_cfg[] = {
++	0x00, 0x00, 0x7f, 0x00, 0x03, 0x02,
++	REG_DELAY, 0x02,
++	0x01, 0x11,
++	REG_DELAY, 0x14,
++	0x00, 0x00, 0x7f, 0x00, 0x03, 0x02, 0x03, 0x00,
++	REG_DELAY, 0x14,
++	0x00, 0x00, 0x7f, 0x00, 0x03, 0x02,
++	0x50, 0x04, 0x53, 0x60, 0x54, 0x15, 0x02, 0x04,
++	0x5d, 0x98, 0x66, 0x07, 0x33, 0x00, 0x78, 0x80,
++	0x00, 0x00, 0x7f, 0x00, 0x61, 0x0b, 0x60, 0x01,
++	0x7d, 0x11, 0x7e, 0xff, 0x3a, 0xf9, 0x3f, 0x0f,
++	0x00, 0x01, 0x13, 0x20,
++	0x00, 0x00, 0x7f, 0x00, 0x74, 0x10, 0x03, 0x03, 0x78, 0x80,
++};
++
+ static const uint32_t tas5805m_volume[] = {
+ 	0x0000001B, /*   0, -110dB */ 0x0000001E, /*   1, -109dB */
+ 	0x00000021, /*   2, -108dB */ 0x00000025, /*   3, -107dB */
+@@ -158,12 +188,14 @@ struct tas5805m_priv {
+ 	struct regulator		*pvdd;
+ 	struct gpio_desc		*gpio_pdn_n;
+ 
+-	uint8_t				*dsp_cfg_data;
++	const uint8_t			*dsp_cfg_data;
+ 	int				dsp_cfg_len;
+ 
+ 	struct regmap			*regmap;
+ 
+ 	int				vol[2];
++	u8				sap_ctrl1;
++	bool				is_cronos_mono;
+ 	bool				is_powered;
+ 	bool				is_muted;
+ 
+@@ -205,6 +237,7 @@ static void tas5805m_refresh(struct tas5805m_priv *tas5805m)
+ 
+ 	regmap_write(rm, REG_PAGE, 0x00);
+ 	regmap_write(rm, REG_BOOK, 0x00);
++	regmap_write(rm, REG_SAP_CTRL_1, tas5805m->sap_ctrl1);
+ 
+ 	/* Set/clear digital soft-mute */
+ 	regmap_write(rm, REG_DEVICE_CTRL_2,
+@@ -274,6 +307,58 @@ static int tas5805m_vol_put(struct snd_kcontrol *kcontrol,
+ 	return ret;
+ }
+ 
++static int tas5805m_mono_vol_info(struct snd_kcontrol *kcontrol,
++				  struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 1;
++	uinfo->value.integer.min = TAS5805M_VOLUME_MIN;
++	uinfo->value.integer.max = TAS5805M_VOLUME_MAX;
++	uinfo->value.integer.step = 1;
++	return 0;
++}
++
++static int tas5805m_mono_vol_get(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct tas5805m_priv *tas5805m =
++		snd_soc_component_get_drvdata(component);
++
++	mutex_lock(&tas5805m->lock);
++	ucontrol->value.integer.value[0] = tas5805m->vol[0];
++	mutex_unlock(&tas5805m->lock);
++
++	return 0;
++}
++
++static int tas5805m_mono_vol_put(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct tas5805m_priv *tas5805m =
++		snd_soc_component_get_drvdata(component);
++	long val = ucontrol->value.integer.value[0];
++	int ret = 0;
++
++	if (!volume_is_valid(val))
++		return -EINVAL;
++
++	mutex_lock(&tas5805m->lock);
++	if (tas5805m->vol[0] != val || tas5805m->vol[1] != val) {
++		tas5805m->vol[0] = val;
++		tas5805m->vol[1] = val;
++		if (tas5805m->is_powered)
++			tas5805m_refresh(tas5805m);
++		ret = 1;
++	}
++	mutex_unlock(&tas5805m->lock);
++
++	return ret;
++}
++
+ static const struct snd_kcontrol_new tas5805m_snd_controls[] = {
+ 	{
+ 		.iface	= SNDRV_CTL_ELEM_IFACE_MIXER,
+@@ -284,6 +369,15 @@ static const struct snd_kcontrol_new tas5805m_snd_controls[] = {
+ 		.get	= tas5805m_vol_get,
+ 		.put	= tas5805m_vol_put,
+ 	},
++	{
++		.iface	= SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name	= "Master TAS5805m Playback Volume A",
++		.access	= SNDRV_CTL_ELEM_ACCESS_TLV_READ |
++			  SNDRV_CTL_ELEM_ACCESS_READWRITE,
++		.info	= tas5805m_mono_vol_info,
++		.get	= tas5805m_mono_vol_get,
++		.put	= tas5805m_mono_vol_put,
++	},
+ };
+ 
+ static void send_cfg(struct regmap *rm,
+@@ -291,8 +385,15 @@ static void send_cfg(struct regmap *rm,
+ {
+ 	unsigned int i;
+ 
+-	for (i = 0; i + 1 < len; i += 2)
++	for (i = 0; i + 1 < len; i += 2) {
++		if (s[i] == REG_DELAY) {
++			unsigned int usec = (unsigned int)s[i + 1] * 1000;
++
++			usleep_range(usec, usec + 200);
++			continue;
++		}
+ 		regmap_write(rm, s[i], s[i + 1]);
++	}
+ }
+ 
+ /* The TAS5805M DSP can't be configured until the I2S clock has been
+@@ -341,8 +442,10 @@ static void do_work(struct work_struct *work)
+ 	 * allow the DSP to boot before configuring it.
+ 	 */
+ 	usleep_range(5000, 10000);
+-	send_cfg(rm, dsp_cfg_preboot, ARRAY_SIZE(dsp_cfg_preboot));
+-	usleep_range(5000, 15000);
++	if (!tas5805m->is_cronos_mono) {
++		send_cfg(rm, dsp_cfg_preboot, ARRAY_SIZE(dsp_cfg_preboot));
++		usleep_range(5000, 15000);
++	}
+ 	send_cfg(rm, tas5805m->dsp_cfg_data, tas5805m->dsp_cfg_len);
+ 
+ 	tas5805m->is_powered = true;
+@@ -428,7 +531,43 @@ static int tas5805m_mute(struct snd_soc_dai *dai, int mute, int direction)
+ 	return 0;
+ }
+ 
++static int tas5805m_hw_params(struct snd_pcm_substream *substream,
++			      struct snd_pcm_hw_params *params,
++			      struct snd_soc_dai *dai)
++{
++	struct snd_soc_component *component = dai->component;
++	struct tas5805m_priv *tas5805m =
++		snd_soc_component_get_drvdata(component);
++	u8 sap_ctrl1;
++
++	switch (params_format(params)) {
++	case SNDRV_PCM_FORMAT_S16_LE:
++		sap_ctrl1 = 0x00;
++		break;
++	case SNDRV_PCM_FORMAT_S20_3LE:
++		sap_ctrl1 = 0x01;
++		break;
++	case SNDRV_PCM_FORMAT_S24_LE:
++		sap_ctrl1 = 0x02;
++		break;
++	case SNDRV_PCM_FORMAT_S32_LE:
++		sap_ctrl1 = 0x03;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	mutex_lock(&tas5805m->lock);
++	tas5805m->sap_ctrl1 = sap_ctrl1;
++	if (tas5805m->is_powered)
++		tas5805m_refresh(tas5805m);
++	mutex_unlock(&tas5805m->lock);
++
++	return 0;
++}
++
+ static const struct snd_soc_dai_ops tas5805m_dai_ops = {
++	.hw_params		= tas5805m_hw_params,
+ 	.trigger		= tas5805m_trigger,
+ 	.mute_stream		= tas5805m_mute,
+ 	.no_capture_mute	= 1,
+@@ -438,10 +577,13 @@ static struct snd_soc_dai_driver tas5805m_dai = {
+ 	.name		= "tas5805m-amplifier",
+ 	.playback	= {
+ 		.stream_name	= "Playback",
+-		.channels_min	= 2,
++		.channels_min	= 1,
+ 		.channels_max	= 2,
+ 		.rates		= SNDRV_PCM_RATE_48000,
+-		.formats	= SNDRV_PCM_FMTBIT_S32_LE,
++		.formats	= SNDRV_PCM_FMTBIT_S16_LE |
++				  SNDRV_PCM_FMTBIT_S20_3LE |
++				  SNDRV_PCM_FMTBIT_S24_LE |
++				  SNDRV_PCM_FMTBIT_S32_LE,
+ 	},
+ 	.ops		= &tas5805m_dai_ops,
+ };
+@@ -507,27 +649,38 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 					&config_name))
+ 		config_name = "default";
+ 
+-	snprintf(filename, sizeof(filename), "tas5805m_dsp_%s.bin",
+-		 config_name);
+-	ret = request_firmware(&fw, filename, dev);
+-	if (ret)
+-		return ret;
++	if (strcmp(config_name, "cronos-mono") == 0) {
++		tas5805m->is_cronos_mono = true;
++		tas5805m->sap_ctrl1 = 0x00;
++		tas5805m->dsp_cfg_data = cronos_mono_dsp_cfg;
++		tas5805m->dsp_cfg_len = ARRAY_SIZE(cronos_mono_dsp_cfg);
++	} else {
++		uint8_t *cfg_copy;
++
++		tas5805m->sap_ctrl1 = 0x03;
++		snprintf(filename, sizeof(filename), "tas5805m_dsp_%s.bin",
++			 config_name);
++		ret = request_firmware(&fw, filename, dev);
++		if (ret)
++			return ret;
++
++		if ((fw->size < 2) || (fw->size & 1)) {
++			dev_err(dev, "firmware is invalid\n");
++			release_firmware(fw);
++			return -EINVAL;
++		}
+ 
+-	if ((fw->size < 2) || (fw->size & 1)) {
+-		dev_err(dev, "firmware is invalid\n");
+-		release_firmware(fw);
+-		return -EINVAL;
+-	}
++		tas5805m->dsp_cfg_len = fw->size;
++		cfg_copy = devm_kmemdup(dev, fw->data, fw->size, GFP_KERNEL);
++		if (!cfg_copy) {
++			release_firmware(fw);
++			return -ENOMEM;
++		}
++		tas5805m->dsp_cfg_data = cfg_copy;
+ 
+-	tas5805m->dsp_cfg_len = fw->size;
+-	tas5805m->dsp_cfg_data = devm_kmemdup(dev, fw->data, fw->size, GFP_KERNEL);
+-	if (!tas5805m->dsp_cfg_data) {
+ 		release_firmware(fw);
+-		return -ENOMEM;
+ 	}
+ 
+-	release_firmware(fw);
+-
+ 	/* Do the first part of the power-on here, while we can expect
+ 	 * the I2S interface to be quiet. We must raise PDN# and then
+ 	 * wait 5ms before any I2S clock is sent, or else the internal
+@@ -538,8 +691,13 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 	 * incorrectly and the device comes up with an unpredictable I2C
+ 	 * address.
+ 	 */
+-	tas5805m->vol[0] = TAS5805M_VOLUME_MIN;
+-	tas5805m->vol[1] = TAS5805M_VOLUME_MIN;
++	if (tas5805m->is_cronos_mono) {
++		tas5805m->vol[0] = TAS5805M_VOLUME_UNITY;
++		tas5805m->vol[1] = TAS5805M_VOLUME_UNITY;
++	} else {
++		tas5805m->vol[0] = TAS5805M_VOLUME_MIN;
++		tas5805m->vol[1] = TAS5805M_VOLUME_MIN;
++	}
+ 
+ 	ret = regulator_enable(tas5805m->pvdd);
+ 	if (ret < 0) {
+diff --git a/sound/soc/codecs/tlv320aic3101.c b/sound/soc/codecs/tlv320aic3101.c
+index d4a3e5f..b46924b 100644
+--- a/sound/soc/codecs/tlv320aic3101.c
++++ b/sound/soc/codecs/tlv320aic3101.c
+@@ -15,6 +15,7 @@
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/pm.h>
+ #include <linux/slab.h>
+ #include <sound/core.h>
+@@ -38,6 +39,7 @@ struct aic31xx_priv {
+ 	u32 clksrc;
+ 	u32 sysclk;
+ 	struct clk *mclk;
++	unsigned int num_adcs;
+ 	u8 adc_page_no[NUM_ADC3101];
+ 	struct i2c_client *adc_control_data[NUM_ADC3101];
+ 	struct mutex codec_mutex;
+@@ -147,7 +149,7 @@ static int aic3101_fine_vol_put(struct snd_kcontrol *kcontrol,
+ 	mask = 0x77;
+ 	bits = (raw << 4) | raw;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		ret = snd_soc_component_update_bits(component, ADC_ADC_FGA(i),
+ 						    mask, bits);
+ 		if (ret < 0)
+@@ -194,7 +196,7 @@ static int aic3101_adc_vol_put(struct snd_kcontrol *kcontrol,
+ 	if (val < 0 || val > ADC_MICPGA_MAX)
+ 		return -EINVAL;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		ret = snd_soc_component_update_bits(component,
+ 						    ADC_LEFT_APGA_CTRL(i),
+ 						    0x7f, (u8)val);
+@@ -244,29 +246,6 @@ static const struct snd_kcontrol_new aic31xx_snd_controls[] = {
+ 	SOC_SINGLE("ADC_A Left Mute", ADC_ADC_FGA(0), 7, 1, 0),
+ 	SOC_SINGLE("ADC_A Right Mute", ADC_ADC_FGA(0), 3, 1, 0),
+ 
+-	SOC_DOUBLE_R_SX_TLV("ADC_B Digital Volume Control",
+-			    ADC_LADC_VOL(1), ADC_RADC_VOL(1), 0, 0x28,
+-			    0x68, adc_3101_vol_tlv),
+-	SOC_SINGLE("ADC_B Left Fine Volume", ADC_ADC_FGA(1), 4, 4, 1),
+-	SOC_SINGLE("ADC_B Right Fine Volume", ADC_ADC_FGA(1), 0, 4, 1),
+-	SOC_DOUBLE_R_TLV("ADC_B MICPGA Volume Ctrl",
+-			 ADC_LEFT_APGA_CTRL(1), ADC_RIGHT_APGA_CTRL(1), 0,
+-			 ADC_MICPGA_MAX, 0, micpga_gain_tlv),
+-	SOC_SINGLE("ADC_B IN1_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 0, 1, 0),
+-	SOC_SINGLE("ADC_B IN2_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 2, 1, 0),
+-	SOC_SINGLE("ADC_B IN3_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 4, 1, 0),
+-	SOC_SINGLE("ADC_B DIF1_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 6, 1, 0),
+-	SOC_SINGLE("ADC_B DIF2_L Input Gain", ADC_LEFT_PGA_SEL_2(1), 4, 1, 0),
+-	SOC_SINGLE("ADC_B DIF3_L Input Gain", ADC_LEFT_PGA_SEL_2(1), 2, 1, 0),
+-	SOC_SINGLE("ADC_B IN1_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 0, 1, 0),
+-	SOC_SINGLE("ADC_B IN2_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 2, 1, 0),
+-	SOC_SINGLE("ADC_B IN3_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 4, 1, 0),
+-	SOC_SINGLE("ADC_B DIF1_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 6, 1, 0),
+-	SOC_SINGLE("ADC_B DIF2_R Input Gain", ADC_RIGHT_PGA_SEL_2(1), 4, 1, 0),
+-	SOC_SINGLE("ADC_B DIF3_R Input Gain", ADC_RIGHT_PGA_SEL_2(1), 2, 1, 0),
+-	SOC_SINGLE("ADC_B Left Mute", ADC_ADC_FGA(1), 7, 1, 0),
+-	SOC_SINGLE("ADC_B Right Mute", ADC_ADC_FGA(1), 3, 1, 0),
+-
+ 	{
+ 		.iface	= SNDRV_CTL_ELEM_IFACE_MIXER,
+ 		.name	= "ADC Fine Volume",
+@@ -293,6 +272,31 @@ static const struct snd_kcontrol_new aic31xx_snd_controls[] = {
+ 	},
+ };
+ 
++static const struct snd_kcontrol_new aic31xx_snd_controls_b[] = {
++	SOC_DOUBLE_R_SX_TLV("ADC_B Digital Volume Control",
++			    ADC_LADC_VOL(1), ADC_RADC_VOL(1), 0, 0x28,
++			    0x68, adc_3101_vol_tlv),
++	SOC_SINGLE("ADC_B Left Fine Volume", ADC_ADC_FGA(1), 4, 4, 1),
++	SOC_SINGLE("ADC_B Right Fine Volume", ADC_ADC_FGA(1), 0, 4, 1),
++	SOC_DOUBLE_R_TLV("ADC_B MICPGA Volume Ctrl",
++			 ADC_LEFT_APGA_CTRL(1), ADC_RIGHT_APGA_CTRL(1), 0,
++			 ADC_MICPGA_MAX, 0, micpga_gain_tlv),
++	SOC_SINGLE("ADC_B IN1_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 0, 1, 0),
++	SOC_SINGLE("ADC_B IN2_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B IN3_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF1_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 6, 1, 0),
++	SOC_SINGLE("ADC_B DIF2_L Input Gain", ADC_LEFT_PGA_SEL_2(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF3_L Input Gain", ADC_LEFT_PGA_SEL_2(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B IN1_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 0, 1, 0),
++	SOC_SINGLE("ADC_B IN2_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B IN3_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF1_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 6, 1, 0),
++	SOC_SINGLE("ADC_B DIF2_R Input Gain", ADC_RIGHT_PGA_SEL_2(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF3_R Input Gain", ADC_RIGHT_PGA_SEL_2(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B Left Mute", ADC_ADC_FGA(1), 7, 1, 0),
++	SOC_SINGLE("ADC_B Right Mute", ADC_ADC_FGA(1), 3, 1, 0),
++};
++
+ static const struct snd_kcontrol_new adc_a_left_input_mixer_controls[] = {
+ 	SOC_DAPM_SINGLE("ADC_A IN1_L switch", ADC_LEFT_PGA_SEL_1(0), 1, 0x1, 1),
+ 	SOC_DAPM_SINGLE("ADC_A IN2_L switch", ADC_LEFT_PGA_SEL_1(0), 3, 0x1, 1),
+@@ -579,7 +583,7 @@ static unsigned int aic31xx_read_reg_cache(struct snd_soc_component *component,
+ 	u16 reg_no = reg & 0x7f;
+ 	unsigned int offset;
+ 
+-	if (page > 1 || device >= NUM_ADC3101)
++	if (page > 1 || device >= aic31xx->num_adcs)
+ 		return 0;
+ 
+ 	offset = (unsigned int)device * ADC3101_CACHEREGNUM +
+@@ -609,7 +613,7 @@ static int aic31xx_write(struct snd_soc_component *component,
+ 	device = (reg & 0x700) >> 8;
+ 	reg_no = reg & 0x7f;
+ 
+-	if (device >= NUM_ADC3101)
++	if (device >= aic31xx->num_adcs)
+ 		return -EINVAL;
+ 
+ 	i2cdev = aic31xx->adc_control_data[device];
+@@ -647,7 +651,7 @@ static void tlv320aic3101_sw_reset(struct snd_soc_component *component)
+ 	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	int i;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		aic31xx->adc_page_no[i] = 0;
+ 		snd_soc_component_write(component, ADC_PAGE_SELECT(i), 0x0);
+ 		snd_soc_component_write(component, ADC_RESET(i), 0x1);
+@@ -663,13 +667,18 @@ static void aic31xx_apply_tuning(struct snd_soc_component *component)
+ 	size_t i;
+ 	int dev_idx;
+ 
+-	for (i = 0; i < ARRAY_SIZE(biquad_settings); i++)
++	for (i = 0; i < ARRAY_SIZE(biquad_settings); i++) {
++		unsigned int dev = (biquad_settings[i].reg_offset >> 8) & 0x7;
++
++		if (dev >= aic31xx->num_adcs)
++			continue;
+ 		snd_soc_component_write(component,
+ 					biquad_settings[i].reg_offset,
+ 					biquad_settings[i].reg_val);
++	}
+ 
+ 	if (aic31xx->idc_enabled) {
+-		for (dev_idx = 0; dev_idx < NUM_ADC3101; dev_idx++) {
++		for (dev_idx = 0; dev_idx < (int)aic31xx->num_adcs; dev_idx++) {
+ 			snd_soc_component_write(component,
+ 						ADC_LEFT_APGA_CTRL(dev_idx),
+ 						MIC_PGA_GAIN_IDC);
+@@ -679,7 +688,7 @@ static void aic31xx_apply_tuning(struct snd_soc_component *component)
+ 		}
+ 	}
+ 
+-	for (dev_idx = 0; dev_idx < NUM_ADC3101; dev_idx++)
++	for (dev_idx = 0; dev_idx < (int)aic31xx->num_adcs; dev_idx++)
+ 		snd_soc_component_write(component, ADC_PRB_SELECT(dev_idx), 0x2);
+ }
+ 
+@@ -688,7 +697,7 @@ static void tlv320aic3101_save_settings(struct snd_soc_component *component)
+ 	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	int i;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		aic31xx->pga1_input_sel_l[i] =
+ 			snd_soc_component_read(component, ADC_LEFT_PGA_SEL_1(i));
+ 		aic31xx->pga1_input_sel_r[i] =
+@@ -711,7 +720,7 @@ static void tlv320aic3101_adc_cfg(struct snd_soc_component *component)
+ 	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	int i;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		snd_soc_component_write(component, ADC_LEFT_PGA_SEL_1(i),
+ 					aic31xx->pga1_input_sel_l[i]);
+ 		snd_soc_component_write(component, ADC_RIGHT_PGA_SEL_1(i),
+@@ -752,7 +761,7 @@ static void aic31xx_dai_apply_tdm_slot(struct snd_soc_component *component)
+ 	if (rx_mask == 0x40)
+ 		swap_channels = 0x1 << ADC_TDM_CHANNEL_SWAP_SHIFT;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		u8 enable_channels = ~(rx_mask >> (i * 2)) & ADC_TDM_MASK;
+ 
+ 		snd_soc_component_write(component, ADC_I2S_TDM_CTRL(i),
+@@ -768,10 +777,11 @@ static int aic31xx_hw_params(struct snd_pcm_substream *substream,
+ 			     struct snd_soc_dai *dai)
+ {
+ 	struct snd_soc_component *component = dai->component;
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	u8 data = 0;
+ 	int i;
+ 
+-	for (i = 0; i < NUM_ADC3101; i++)
++	for (i = 0; i < (int)aic31xx->num_adcs; i++)
+ 		snd_soc_component_write(component, ADC_DOUT_CTRL(i), 0x10);
+ 
+ 	switch (params_format(params)) {
+@@ -791,7 +801,7 @@ static int aic31xx_hw_params(struct snd_pcm_substream *substream,
+ 		return -EINVAL;
+ 	}
+ 
+-	for (i = 0; i < NUM_ADC3101; i++)
++	for (i = 0; i < (int)aic31xx->num_adcs; i++)
+ 		snd_soc_component_update_bits(component, ADC_INTERFACE_CTRL_1(i),
+ 					      AIC31XX_IFACE1_DATALEN_MASK, data);
+ 
+@@ -803,7 +813,7 @@ static int aic31xx_hw_params(struct snd_pcm_substream *substream,
+ 
+ 	aic31xx_dai_apply_tdm_slot(component);
+ 
+-	for (i = 0; i < NUM_ADC3101; i++)
++	for (i = 0; i < (int)aic31xx->num_adcs; i++)
+ 		snd_soc_component_write(component, ADC_DOUT_CTRL(i), 0x12);
+ 
+ 	return 0;
+@@ -866,7 +876,7 @@ static int aic31xx_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
+ 
+ 	aic31xx->dsp_a_val = dsp_a_val;
+ 
+-	if (iface_reg1 & AIC31XX_BCLK_MASTER) {
++	if ((iface_reg1 & AIC31XX_BCLK_MASTER) && aic31xx->num_adcs > 1) {
+ 		u32 bclk_out = 0;
+ 
+ 		for (idx = 0; idx < ARRAY_SIZE(aic31xx_divs_pll); idx++) {
+@@ -901,7 +911,7 @@ static int aic31xx_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
+ 		}
+ 	}
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		snd_soc_component_write(component, ADC_INTERFACE_CTRL_2(i),
+ 					iface_reg3);
+ 		if (i == 0) {
+@@ -1007,7 +1017,7 @@ static int aic31xx_dai_set_pll(struct snd_soc_dai *dai,
+ 	tlv320aic3101_save_settings(component);
+ 	tlv320aic3101_sw_reset(component);
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		snd_soc_component_write(component, ADC_PLL_PROG_PR(i), 0x00);
+ 		snd_soc_component_write(component, ADC_ADC_NADC(i), 0x00);
+ 		snd_soc_component_write(component, ADC_ADC_MADC(i), 0x00);
+@@ -1067,17 +1077,18 @@ static int aic31xx_set_sysclk(struct snd_soc_component *component,
+ static int aic31xx_set_bias_level(struct snd_soc_component *component,
+ 				  enum snd_soc_bias_level level)
+ {
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	int i;
+ 
+ 	switch (level) {
+ 	case SND_SOC_BIAS_ON:
+-		for (i = 0; i < NUM_ADC3101; i++)
++		for (i = 0; i < (int)aic31xx->num_adcs; i++)
+ 			snd_soc_component_write(component, ADC_MICBIAS_CTRL(i),
+ 				(AIC3X_MICBIAS_2_5V << 5) |
+ 				(AIC3X_MICBIAS_2_5V << 3));
+ 		break;
+ 	case SND_SOC_BIAS_OFF:
+-		for (i = 0; i < NUM_ADC3101; i++)
++		for (i = 0; i < (int)aic31xx->num_adcs; i++)
+ 			snd_soc_component_write(component, ADC_MICBIAS_CTRL(i),
+ 						0);
+ 		break;
+@@ -1093,15 +1104,19 @@ static int aic31xx_set_bias_level(struct snd_soc_component *component,
+ 
+ static int aic31xx_add_widgets(struct snd_soc_component *component)
+ {
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	struct snd_soc_dapm_context *dapm =
+ 		snd_soc_component_get_dapm(component);
+ 
+ 	snd_soc_dapm_new_controls(dapm, adc31xx_dapm_widgets_a,
+ 				  ARRAY_SIZE(adc31xx_dapm_widgets_a));
+-	snd_soc_dapm_new_controls(dapm, adc31xx_dapm_widgets_b,
+-				  ARRAY_SIZE(adc31xx_dapm_widgets_b));
+ 	snd_soc_dapm_add_routes(dapm, intercon_a, ARRAY_SIZE(intercon_a));
+-	snd_soc_dapm_add_routes(dapm, intercon_b, ARRAY_SIZE(intercon_b));
++	if (aic31xx->num_adcs > 1) {
++		snd_soc_dapm_new_controls(dapm, adc31xx_dapm_widgets_b,
++					  ARRAY_SIZE(adc31xx_dapm_widgets_b));
++		snd_soc_dapm_add_routes(dapm, intercon_b,
++					ARRAY_SIZE(intercon_b));
++	}
+ 	return 0;
+ }
+ 
+@@ -1110,9 +1125,17 @@ static int aic31xx_component_probe(struct snd_soc_component *component)
+ 	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+ 	int i, ret;
+ 
++	if (aic31xx->num_adcs > 1) {
++		ret = snd_soc_add_component_controls(component,
++				aic31xx_snd_controls_b,
++				ARRAY_SIZE(aic31xx_snd_controls_b));
++		if (ret)
++			return ret;
++	}
++
+ 	tlv320aic3101_sw_reset(component);
+ 
+-	for (i = 0; i < NUM_ADC3101; i++) {
++	for (i = 0; i < (int)aic31xx->num_adcs; i++) {
+ 		aic31xx->pga1_input_sel_l[i] = DIFF_MIC_INPUT_0DB;
+ 		aic31xx->pga1_input_sel_r[i] = DIFF_MIC_INPUT_0DB;
+ 		aic31xx->pga2_input_sel_l[i] = DEFAULT_PGA_INPUT_SEL;
+@@ -1185,6 +1208,25 @@ static struct snd_soc_dai_driver tlv320aic3101_dai_driver[] = {
+ 	},
+ };
+ 
++static unsigned int aic3101_count_dt_adcs(struct i2c_client *client)
++{
++	struct device_node *bus_np = client->adapter ?
++				     client->adapter->dev.of_node : NULL;
++	unsigned int count = 0;
++
++	if (bus_np) {
++		for_each_available_child_of_node_scoped(bus_np, child) {
++			if (of_device_is_compatible(child, "ti,tlv320aic3101") ||
++			    of_device_is_compatible(child, "ti,tlv320adc3101"))
++				count++;
++		}
++	}
++
++	if (!count)
++		return 1;
++	return min_t(unsigned int, count, NUM_ADC3101);
++}
++
+ static int aic3101_i2c_probe(struct i2c_client *client)
+ {
+ 	struct aic31xx_priv *aic31xx;
+@@ -1194,7 +1236,9 @@ static int aic3101_i2c_probe(struct i2c_client *client)
+ 
+ 	mutex_lock(&aic3101_probe_lock);
+ 
+-	if (aic3101_probed_count >= NUM_ADC3101) {
++	if (aic3101_probed_count >= NUM_ADC3101 ||
++	    (aic3101_group_priv &&
++	     aic3101_probed_count >= aic3101_group_priv->num_adcs)) {
+ 		mutex_unlock(&aic3101_probe_lock);
+ 		return dev_err_probe(&client->dev, -EINVAL,
+ 				     "too many TLV320AIC3101 devices\n");
+@@ -1209,6 +1253,7 @@ static int aic3101_i2c_probe(struct i2c_client *client)
+ 			mutex_unlock(&aic3101_probe_lock);
+ 			return -ENOMEM;
+ 		}
++		aic31xx->num_adcs = aic3101_count_dt_adcs(client);
+ 		for (j = 0; j < NUM_ADC3101; j++)
+ 			memcpy(&aic31xx->reg_cache[j * ADC3101_CACHEREGNUM],
+ 			       aic31xx_default_page0_1, ADC3101_CACHEREGNUM);
+@@ -1271,7 +1316,7 @@ static int aic3101_i2c_probe(struct i2c_client *client)
+ 	i2c_set_clientdata(client, aic31xx);
+ 	aic3101_probed_count++;
+ 
+-	if (aic3101_probed_count == NUM_ADC3101) {
++	if (aic3101_probed_count == aic31xx->num_adcs) {
+ 		struct i2c_client *primary = aic31xx->adc_control_data[0];
+ 
+ 		ret = snd_soc_register_component(&primary->dev,
+@@ -1281,6 +1326,10 @@ static int aic3101_i2c_probe(struct i2c_client *client)
+ 		if (ret) {
+ 			aic31xx->adc_control_data[idx] = NULL;
+ 			aic3101_probed_count--;
++			if (aic3101_probed_count == 0) {
++				aic3101_group_priv = NULL;
++				kfree(aic31xx);
++			}
+ 			mutex_unlock(&aic3101_probe_lock);
+ 			return dev_err_probe(&primary->dev, ret,
+ 					     "component registration failed\n");
+@@ -1298,7 +1347,7 @@ static void aic3101_i2c_remove(struct i2c_client *client)
+ 	mutex_lock(&aic3101_probe_lock);
+ 	if (aic31xx) {
+ 		if (aic31xx->adc_control_data[0] == client &&
+-		    aic3101_probed_count == NUM_ADC3101)
++		    aic3101_probed_count == aic31xx->num_adcs)
+ 			snd_soc_unregister_component(&client->dev);
+ 
+ 		if (aic3101_probed_count > 0)
+diff --git a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+index 06fbb8a..b1e6a7d 100644
+--- a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
++++ b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+@@ -65,6 +65,7 @@ struct amzn_spi_priv {
+ 	struct pinctrl_state *mclk_state;
+ 
+ 	const char *fw_name;
++	const char *fallback_fw_name;
+ 	u32 spi_speed_hz;
+ 	u32 num_channels;
+ 	size_t frame_bytes;
+@@ -261,6 +262,7 @@ static int amzn_mt_spi_load_fpga(struct amzn_spi_priv *priv)
+ {
+ 	static const unsigned int retry_delay_ms[] = { 100, 250, 500, 1000 };
+ 	const struct firmware *fw = NULL;
++	const char *loaded_name = priv->fw_name;
+ 	u8 setup[SPI_SETUP_BUF_SIZE] = {};
+ 	u8 *tx_pkt = NULL;
+ 	u8 *rx_pkt = NULL;
+@@ -279,7 +281,11 @@ static int amzn_mt_spi_load_fpga(struct amzn_spi_priv *priv)
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = request_firmware(&fw, priv->fw_name, &priv->spi->dev);
++	ret = request_firmware(&fw, loaded_name, &priv->spi->dev);
++	if (ret && priv->fallback_fw_name) {
++		loaded_name = priv->fallback_fw_name;
++		ret = request_firmware(&fw, loaded_name, &priv->spi->dev);
++	}
+ 	if (ret) {
+ 		dev_err(&priv->spi->dev,
+ 			"FPGA firmware %s unavailable (%d); will retry on next open\n",
+@@ -353,7 +359,7 @@ static int amzn_mt_spi_load_fpga(struct amzn_spi_priv *priv)
+ 	if (!amzn_spi_valid_fpga_rev(rev)) {
+ 		dev_err(&priv->spi->dev,
+ 			"unexpected FPGA revision %u after loading %s\n",
+-			rev, priv->fw_name);
++			rev, loaded_name);
+ 		ret = -EIO;
+ 		goto out_restore_pins;
+ 	}
+@@ -386,7 +392,7 @@ static int amzn_mt_spi_load_fpga(struct amzn_spi_priv *priv)
+ 	priv->fw_loaded = true;
+ 	dev_info(&priv->spi->dev,
+ 		 "FPGA %s initialized (%u channels, packet=%zu bytes, rev=%u)\n",
+-		 priv->fw_name, priv->num_channels, priv->packet_bytes, rev);
++		 loaded_name, priv->num_channels, priv->packet_bytes, rev);
+ 	goto out_free;
+ 
+ out_restore_pins:
+@@ -805,6 +811,8 @@ static int amzn_spi_pcm_probe(struct spi_device *spi)
+ 	if (of_property_read_string(dev->of_node, "firmware-name",
+ 				    &priv->fw_name))
+ 		priv->fw_name = amzn_spi_default_fw_name(num_channels);
++	of_property_read_string(dev->of_node, "amzn,fallback-firmware-name",
++				&priv->fallback_fw_name);
+ 
+ 	priv->vcamaf = devm_regulator_get_optional(dev, "vcamaf");
+ 	if (IS_ERR(priv->vcamaf)) {
