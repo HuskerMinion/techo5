@@ -397,27 +397,35 @@ func (f *Feature) Asking() (id uint64, from, title string, ok bool) {
 }
 
 // Stop ends the video, and any question about one.
-func (f *Feature) Stop() {
+func (f *Feature) Stop() { f.stop(0) }
+
+// StopID ends only the video or question belonging to this controller.
+func (f *Feature) StopID(id uint64) {
+	if id != 0 {
+		f.stop(id)
+	}
+}
+
+// stop checks and takes the session out under one lock: another video could start between checking
+// the id and calling Stop. A question can be up over a different video. Zero means stop both.
+func (f *Feature) stop(id uint64) {
+	var s *session
 	f.mu.Lock()
-	s := f.cur
-	f.cur, f.ask, f.heldByUs = nil, nil, false
+	if id == 0 || (f.cur != nil && f.cur.id == id) {
+		s = f.cur
+		f.cur, f.heldByUs = nil, false
+	}
+	clearAsk := id == 0 || (f.ask != nil && f.ask.id == id)
+	if clearAsk {
+		f.ask = nil
+	}
 	f.mu.Unlock()
 	if s != nil {
 		slog.Info("video: stopped", "id", s.id)
 		s.stop(true)
 	}
-	f.Changed.Emit(struct{}{})
-}
-
-// StopID ends video id if it is still the one up: a controller stopping its own video does not stop the
-// next one somebody else started.
-func (f *Feature) StopID(id uint64) {
-	f.mu.Lock()
-	cur := f.cur != nil && f.cur.id == id
-	asking := f.ask != nil && f.ask.id == id
-	f.mu.Unlock()
-	if cur || asking {
-		f.Stop()
+	if s != nil || clearAsk {
+		f.Changed.Emit(struct{}{})
 	}
 }
 

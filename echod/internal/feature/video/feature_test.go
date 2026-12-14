@@ -179,6 +179,46 @@ func TestASecondVideoReplacesTheFirst(t *testing.T) {
 	}
 }
 
+// While a DLNA controller waits for an answer, the video under the question belongs to somebody
+// else. Either controller can stop its own without stopping the other's.
+func TestStopIDLeavesTheOtherControllerAlone(t *testing.T) {
+	f := fake(t, 100000, true)
+	if err := config.Set().Video().DLNA(true); err != nil {
+		t.Fatal(err)
+	}
+	playing, err := f.Play(Request{URL: "http://192.0.2.20/main.mp4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, f, Playing)
+	ask := func() uint64 {
+		t.Helper()
+		id, err := f.Play(Request{URL: "http://192.0.2.20/next.mp4", Origin: FromDLNA, From: "192.0.2.30"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := f.State(); st.ID != playing || st.AskID != id {
+			t.Fatalf("no question over the playing video: %+v", st)
+		}
+		return id
+	}
+	first := ask()
+	f.StopID(first)
+	if st := f.State(); st.ID != playing || st.Phase != Playing || st.AskID != 0 {
+		t.Fatalf("stopping the question: %+v", st)
+	}
+	second := ask()
+	f.StopID(0)
+	f.StopID(first)
+	if st := f.State(); st.ID != playing || st.AskID != second {
+		t.Fatalf("stale stop changed the player: %+v", st)
+	}
+	f.StopID(playing)
+	if st := f.State(); st.Phase != Asking || st.ID != second {
+		t.Fatalf("stopping the video took the question with it: %+v", st)
+	}
+}
+
 // A video that runs out ends by itself, and says so.
 func TestAVideoEndsByItself(t *testing.T) {
 	f := fake(t, 20, false)
