@@ -27,11 +27,10 @@ import (
 
 func main() {
 	if len(os.Args) == 1 {
-		if err := sandbox.ExecChild(); err != nil {
-			fmt.Fprintf(os.Stderr, "vendorwake-exec: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		// ExecChild only comes back when the helper could not be started: on success it is the helper.
+		err := sandbox.ExecChild()
+		fmt.Fprintf(os.Stderr, "vendorwake-exec: %v\n", err)
+		os.Exit(1)
 	}
 
 	switch os.Args[1] {

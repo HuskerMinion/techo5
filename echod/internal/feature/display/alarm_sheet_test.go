@@ -395,7 +395,7 @@ func TestTheAlarmCodeIsClearedWhenTheSheetGoes(t *testing.T) {
 	d.mu.Lock()
 	up = d.dashAlarm
 	d.mu.Unlock()
-	if up == nil {
+	if up == nil || up != s {
 		t.Error("touches did not keep the sheet up")
 	}
 	d.alarmDrop()

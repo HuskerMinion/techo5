@@ -276,15 +276,7 @@ func alarmRejectedLocked(now time.Time) {
 	}
 }
 
-// alarmAccepted forgets the codes that were not accepted: one was.
-func alarmAccepted() {
-	g := &alarmGuard
-	g.mu.Lock()
-	alarmAcceptedLocked()
-	g.mu.Unlock()
-}
-
-// alarmAcceptedLocked is alarmAccepted with alarmGuard.mu held.
+// alarmAcceptedLocked forgets the codes that were not accepted, one having been; alarmGuard.mu is held.
 func alarmAcceptedLocked() {
 	g := &alarmGuard
 	g.fails, g.next, g.until = 0, 0, time.Time{}

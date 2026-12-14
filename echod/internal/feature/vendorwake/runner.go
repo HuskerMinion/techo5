@@ -94,6 +94,8 @@ var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
 
 // errAdoptBusy is EnsureAdopted's answer while another copy holds the script's lock (often the one a
 // moment ago for the same word, still tidying up after being let go).
+//
+//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
 var errAdoptBusy = errors.New("Amazon's engine is already being copied; try again in a minute")
 
 // busyRetry is how long Runner waits between tries while the copy is busy, up to busyFor.
@@ -113,6 +115,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) error {
 		return errors.New("copying Amazon's engine from Fire OS took too long")
 	}
 	if err != nil {
+		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
 		return fmt.Errorf("Amazon's engine could not be copied from Fire OS: %w", err)
 	}
 	switch code {
@@ -124,9 +127,11 @@ func EnsureAdopted(ctx context.Context, store, locale string) error {
 	case 4:
 		return errAdoptBusy
 	default:
+		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
 		return fmt.Errorf("Amazon's engine could not be copied from Fire OS (code %d): %s", code, lastLine(out))
 	}
 	if !Adopted(store, locale) {
+		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
 		return fmt.Errorf("Amazon's engine was copied, but without the %s keyword models", locale)
 	}
 	return nil
