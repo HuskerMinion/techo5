@@ -80,7 +80,8 @@ func (d *Display) castScene(s *scene, sheetOrDrawer bool) {
 		f.SetScreen(d.r.w, d.r.h)
 	}
 	want := (f.Active() || f.Asking() != "" || f.PairingShown()) && s.phase == "idle" && !sheetOrDrawer &&
-		!s.showCamera && !s.showWeather && !s.showRadar && !s.showCalendar && !s.showWifi && !s.bt.Pairing
+		!s.showCamera && !s.showWeather && !s.showRadar && !s.showCalendar && !s.showWifi && !s.bt.Pairing &&
+		!d.alarmOverCast()
 	s.showCast = want
 	// The cast page, the question and the cast after it alike, is over the deck, a custom screen and a
 	// video: they leave themselves out of their scenes while it is up, so a tap on Accept, or on the

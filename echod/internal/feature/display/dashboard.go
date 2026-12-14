@@ -246,6 +246,9 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	}
 
 	over := d.overDashboard(s)
+	// A sheet that came up by itself for an alarm still going stays while a voice turn, an add-on's page
+	// or anything else is over the page: its episode is already marked, so it would not come back.
+	keepAlarm := d.alarmUrgent()
 	d.mu.Lock()
 	d.dashShowing = want
 	// Either way the page wants every finger as it moves: streamed, to scroll the page under it;
@@ -265,8 +268,11 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	holdsChanged := holds != d.dashHolds
 	d.dashHolds = holds
 	if !sheeted {
-		d.dashAlarm.clear()
-		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm = nil, nil, nil, nil, nil, nil
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
+		if !keepAlarm {
+			d.dashAlarm.clear()
+			d.dashAlarm = nil
+		}
 	}
 	d.mu.Unlock()
 	if changed {

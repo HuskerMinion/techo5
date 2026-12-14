@@ -72,30 +72,31 @@ func (d *Display) alarmWakeCheck() {
 			}
 			continue
 		}
+		// The episode is claimed in the same hold as the look, so two checks at once (Tessera, the phone,
+		// the frame loop) never both open it; a check that does not open it gives the claim back.
 		done := alarmEpisodes.seen[entity]
+		alarmEpisodes.seen[entity] = true
 		alarmEpisodes.mu.Unlock()
-		if done {
-			continue
+		if done || now.WakeOff {
+			continue // already up for this episode, or this screen stays quiet for it
 		}
-		if now.WakeOff {
+		unclaim := func() {
 			alarmEpisodes.mu.Lock()
-			alarmEpisodes.seen[entity] = true // this screen stays quiet for the episode
+			delete(alarmEpisodes.seen, entity)
 			alarmEpisodes.mu.Unlock()
-			continue
 		}
 		// What a call or an add-on's reserved screen holds waits: the episode is still open, so the sheet
 		// comes up as soon as they let go.
 		if alarmCallUp() || addonHoldingNow() {
+			unclaim()
 			alarmDeferred.Store(true)
 			continue
 		}
 		v := (&alarmSheet{entity: entity}).view(now, alarmClock())
 		if len(v.buttons) == 0 || (v.buttons[0].coded && !v.keypad) {
+			unclaim()
 			continue // a code the screen cannot type: it does not wake for what it cannot answer
 		}
-		alarmEpisodes.mu.Lock()
-		alarmEpisodes.seen[entity] = true
-		alarmEpisodes.mu.Unlock()
 		d.openAlarmAuto(entity)
 	}
 }
@@ -138,6 +139,12 @@ func (d *Display) alarmUrgent() bool {
 	}
 	now, ok := alarmNow(s.entity)
 	return ok && alarmActive(now.State)
+}
+
+// alarmOverCast is whether an alarm going off puts its keypad over a cast: the cast goes on playing
+// behind the sheet, and comes back when the alarm is over or answered.
+func (d *Display) alarmOverCast() bool {
+	return dashboard.Get().ActiveMode() == config.DashboardTessera && d.alarmUrgent()
 }
 
 // alarmSleep is the screen going to sleep: the code goes, and the sheet with it, except one that opened

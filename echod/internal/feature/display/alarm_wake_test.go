@@ -318,3 +318,40 @@ func TestTheFrameLooksAtAlarmsOnlyWhileDeferred(t *testing.T) {
 		t.Errorf("sheet %v deferred %v", up(d), alarmDeferred.Load())
 	}
 }
+
+// A voice turn over the page during an alarm leaves its sheet where it was: when the turn is over, the
+// keypad is the page again, through pending and on to triggered (release review 2026-12-14).
+func TestAVoiceTurnDoesNotTakeTheAlarmSheetAway(t *testing.T) {
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	sh := up(d)
+	if sh == nil {
+		t.Fatal("no sheet")
+	}
+	turn := scene{phase: "listening"}
+	d.dashScene(&turn, false)
+	if turn.showDash || up(d) != sh {
+		t.Fatalf("during the turn: dash %v, sheet kept %v", turn.showDash, up(d) == sh)
+	}
+	set(map[string]string{house1: "triggered", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	after := scene{phase: "idle"}
+	d.dashScene(&after, false)
+	if !after.showDash || after.dashAlarm == nil || up(d) != sh {
+		t.Errorf("after the turn: dash %v alarm %+v kept %v", after.showDash, after.dashAlarm, up(d) == sh)
+	}
+}
+
+// An alarm going off comes before a cast too, which plays on behind it.
+func TestTheAlarmSheetComesBeforeACast(t *testing.T) {
+	d, set := wakeRig(t, true)
+	if d.alarmOverCast() {
+		t.Fatal("over a cast with no alarm going")
+	}
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if !d.alarmOverCast() {
+		t.Error("a cast would hide the keypad")
+	}
+}
