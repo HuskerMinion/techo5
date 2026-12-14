@@ -2009,11 +2009,10 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
         < sp_sys.index("speaker_levels") < sp_sys.index("chroot /rootfs /etc/techo5/boot.sh")
     assert '[ "$(cat /run/speaker-state 2>/dev/null)" = ok ] || \\\n\t\t\tcleanup_and_reboot "FALLBACK: system mode: speaker setup' in sp_sys
     # Defined before system mode starts (the init runs top to bottom).
-    assert sp_init.index("speaker_levels() {") < sp_init.index("system_mode_main() {") \
-        and sp_init.index("idme_field() {") < sp_init.index("system_mode_main() {")
+    assert sp_init.index("speaker_levels() {") < sp_init.index("system_mode_main() {")
     assert "'max98396 [0-9]+-[0-9a-f]+: Reset (completed|failed)'" in sp_lv and "grep -av 'mt8163-a1-trial'" in sp_lv
-    assert 'SPK_BOARD_ID=01E0001430020020' in sp_init and '"$sp_id" != "$SPK_BOARD_ID"' in sp_prep
-    assert "sp_id=$(idme_field board_id)" in sp_prep and "grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible" in sp_prep
+    assert "grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible" in sp_prep
+    assert "SPK_BOARD_ID" not in sp_init and "idme_field" not in sp_init and "board_id" not in sp_prep
     assert "/proc/device-tree/idme" not in sp_prep and "/proc/idme" not in sp_prep
     assert "insmod /lib/speaker/snd-soc-max98396.ko" in sp_prep
     # MAX98396 "Digital Volume" is inverted (max98396.c: SOC_SINGLE_TLV(..., 0x7F, 1, ...)): control 0 is

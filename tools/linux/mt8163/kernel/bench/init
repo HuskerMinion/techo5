@@ -1067,29 +1067,6 @@ camera_probe() {
 	) &
 }
 
-# idme_field NAME: one idme field from the eMMC idme area (letters and digits only), empty if absent.
-# The same walk as idme_wifi_mac; read-only.
-idme_field() {
-	[ -r "$IDME_DEV" ] || return 0
-	[ "$(dd if="$IDME_DEV" bs=8 count=1 2>/dev/null | tr -d '\0')" = beefdeed ] || return 0
-	if_n=$(od -A n -t u4 -j 12 -N 4 "$IDME_DEV" 2>/dev/null | tr -d ' ')
-	case "$if_n" in ''|*[!0-9]*) return 0 ;; esac
-	if_off=16
-	if_i=0
-	while [ "$if_i" -lt "$if_n" ] && [ "$if_i" -lt 256 ]; do
-		if_name=$(dd if="$IDME_DEV" bs=1 skip="$if_off" count=16 2>/dev/null | tr -d '\0')
-		if_size=$(od -A n -t u4 -j $((if_off + 16)) -N 4 "$IDME_DEV" 2>/dev/null | tr -d ' ')
-		case "$if_size" in ''|*[!0-9]*) return 0 ;; esac
-		[ "$if_size" -le 4096 ] || return 0
-		if [ "$if_name" = "$1" ]; then
-			dd if="$IDME_DEV" bs=1 skip=$((if_off + 28)) count="$if_size" 2>/dev/null | tr -dc '0-9A-Za-z'
-			return 0
-		fi
-		if_off=$((if_off + 28 + if_size))
-		if_i=$((if_i + 1))
-	done
-}
-
 # Speaker trials (NOTES-CRONOS-SPEAKER.md; only with /speaker-trial in the ramdisk). Bench mode (S1, S2): run
 # from audio_load. System mode (S3): run before boot.sh, and the full system starts only if the state is "ok",
 # so the daemon never meets the amplifier at its power-on defaults; the daemon then sets its own level, read
@@ -1101,14 +1078,12 @@ idme_field() {
 # a playback stream) stays off: S1 cannot make sound. /run/speaker-state ends "ok" only if every value read
 # back as set and no amplifier reset followed the writes; anything else is "refused".
 SPK_CARD=mt8163cronos
-SPK_BOARD_ID=01E0001430020020
 speaker_prepare() {
 	[ -f /speaker-trial ] || return 0
-	# Both must say MAX98396: the DTB the bootloader picked (only v4.3 has the amplifier node) and the
-	# unit's own idme board_id (Amazon's 4.9 machine driver picks the amplifier by it).
-	sp_id=$(idme_field board_id)
-	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null || [ "$sp_id" != "$SPK_BOARD_ID" ]; then
-		log "speaker: not the MAX98396 board (DT: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | cut -c1-60); idme board_id '${sp_id:-none}'); amplifier not loaded, so the sound card stays deferred and the mic hooks find no capture device"
+	# The board's own revision, from the DTB the bootloader picked for it: only v4.3 has the MAX98396
+	# amplifier node. No unit's idme value is written into this script.
+	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null; then
+		log "speaker: not the MAX98396 board (DT: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | cut -c1-60)); amplifier not loaded, so the sound card stays deferred and the mic hooks find no capture device"
 		echo refused > /run/speaker-state
 		return 0
 	fi
