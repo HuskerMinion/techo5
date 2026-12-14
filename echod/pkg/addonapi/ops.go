@@ -211,6 +211,9 @@ const (
 // audio.sock meanwhile is thrown away.
 type AudioState struct {
 	Held bool `json:"held"`
+	// DelayMs is how long what the device has taken off audio.sock takes to be heard, the socket's own
+	// contents not counted; 0 where the device does not say.
+	DelayMs int `json:"delay_ms,omitempty"`
 }
 
 // MediaState is what media an add-on started is doing: a media.state event's data, and media.status's

@@ -374,6 +374,10 @@ empty is the one saved). Nothing is saved. Answer with `settings.reply` within 1
 `{"held": true}`: whether the device holds this add-on's `audio.sock` stream, with the `audio.play`
 capability. Sent once after `hello`, with what it is then, and after that on each change.
 
+`delay_ms` (not sent where the device does not say): how long what the device has taken off `audio.sock`
+takes to be heard. What is still in the socket is not in it: the add-on adds its own. Nor is the extra
+delay of a Bluetooth speaker the device plays to.
+
 The stream is held while something else has the speaker: a call or drop in, a notification's chime,
 other music, and, with
 *Music during a turn* set to Pause, a reply or announcement, a voice turn, a ringing timer or alarm and
