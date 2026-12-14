@@ -18,7 +18,7 @@ Dots don't carry it: they stay in the house.
   the entities, the actions, voice through your Assist pipeline.
 - **The setup page, only when you open it from Home Assistant.** Over the tailnet, the device's web
   port answers nothing: no camera, no screen, no announcements or calls between devices, no shared
-  settings. The one exception is **Remote setup** (below), for as long as you turn it on, or **Setup page over the tailnet only** (below) when you chose it.
+  settings. The one exception is **Remote setup** (below), for as long as you turn it on, or **Setup page over VPN only** (below) when you chose it.
 - **SSH, if you turned it on.** The device's SSH server answers on the tailnet too, with the keys you
   gave it (`ssh_keys`) and nothing else. It is off unless you turn it on.
 - **Nothing else gets in.** The device's firewall lets the tailnet reach only those three ports (6053,
@@ -122,74 +122,76 @@ the device's home network ([setup.md](setup.md#the-setup-page)). For a device in
 4. When you're done, turn **Remote setup** off, or just close the page. Either way every browser it
    let in is let go, and the next time the page opens it's the house's own again.
 
-## Setup page over the tailnet only
+<a id="setup-page-over-the-tailnet-only"></a>
+
+## Setup page over VPN only
 
 The setup page is plain HTTP on the device's home network, so what you type there (the Wi-Fi and SIP
 passwords, the session cookie) crosses the Wi-Fi in clear text while it is open. On a device that is on a
-tailnet (Tailscale, or NetBird through the add-on) you can keep the page off the home network entirely.
-The switch is **Setup page over the tailnet only**: in Home Assistant, on the setup page's **Network**
+VPN (Tailscale, or NetBird through the add-on) you can keep the page off the home network entirely.
+The switch is **Setup page over VPN only**: in Home Assistant, on the setup page's **Network**
 tab, and on the device's own settings screen (**Privacy**). It is off by default; off, nothing changes.
 
 While it is on, every time the setup page opens (the **Setup page** switch in Home Assistant, or from the
 device's settings screen) it opens the way Remote setup does, with no **Remote setup** switch needed:
 
-- It is reachable from the tailnet at the device's tailnet address, `http://100.x.y.z:8181/setup` (not by
+- It is reachable from the VPN at the device's VPN address, `http://100.x.y.z:8181/setup` (not by
   name, as above), with the same **Let in** step: a press on the device, or **Let in from Home
-  Assistant** (which needs the API encryption key). The device's screen shows the tailnet address to
+  Assistant** (which needs the API encryption key). The device's screen shows the VPN address to
   open.
 - The setup page's own paths (`/setup` and everything under it) answer **404** to the home network. The
   rest of the port keeps answering the home network as before: announcements and calls between devices,
   the camera and the screenshot page are not affected.
 - Which way a request came is decided by the connection: the address of the device it reached must be
-  one of the device's own on the tailnet (IPv4 `100.64.0.0/10` and IPv6 `fd7a:115c:a1e0::/48` alike),
+  one of the device's own on the VPN (IPv4 `100.64.0.0/10` and IPv6 `fd7a:115c:a1e0::/48` alike),
   whatever its source address or headers say. A request from the device itself (loopback) is let
   through, unless it carries `X-Forwarded-For`, `X-Real-IP` or `Forwarded`: a local reverse proxy
   forwarding the home network to the device's loopback would otherwise count as the device itself, so a
   forwarded request is treated as the home network and refused. Something on the home network that reaches a home address of the device, even through a
-  tailnet subnet route, is the home network.
-- The device's tailnet address counts as the tailnet only while the device's own firewall guard is in:
+  VPN subnet route, is the home network.
+- The device's VPN address counts as the VPN only while the device's own firewall guard is in:
   rules (chain `TECHO5-TSGUARD`, IPv4 and IPv6) that drop packets sent to that address unless they came
-  in over the tailnet, so a computer on the Wi-Fi can't pass for the tailnet by sending to it. The guard
-  goes in within a minute of the tailnet coming up; until it is in, or if the firewall can't be changed,
-  the page opens on the home network as it does with no tailnet, and the setup page's HTTPS card doesn't
-  take a key over the tailnet.
+  in over the VPN, so a computer on the Wi-Fi can't pass for the VPN by sending to it. The guard
+  goes in within a minute of the VPN coming up; until it is in, or if the firewall can't be changed,
+  the page opens on the home network as it does with no VPN, and the setup page's HTTPS card doesn't
+  take a key over the VPN.
 
 It can never lock you out:
 
-- It counts only while the device is connected to its tailnet and has an address of its own on it. With
-  no tailnet (first setup, the tailnet is down, Tailscale is off, the NetBird add-on is removed) the
+- It counts only while the device is connected to its VPN and has an address of its own on it. With
+  no VPN (first setup, the VPN is down, Tailscale is off, the NetBird add-on is removed) the
   setting has no effect and the page opens on the home network as it always did. The same holds if
   Tailscale runs without a network interface of its own (userspace networking): the page stays on the
   home network.
-- If the tailnet drops while the page is open, the setting stops counting at once and the page falls back
+- If the VPN drops while the page is open, the setting stops counting at once and the page falls back
   to the home network (no lockout, by design).
 - On a device without a screen, the way back from the home network while the switch is on is the Home
-  Assistant switch (or the setup page over the tailnet).
+  Assistant switch (or the setup page over the VPN).
 - Which addresses count as the device's own: its Tailscale starts with a kernel interface
   (`--tun=tailscale0`), and NetBird's add-on uses `netbird0`, so both have addresses to find. In
   Tailscale's userspace-networking mode there would be no interface and no address, so the setting would do
   nothing there (the page stays on the home network); TECHO5 does not start it that way.
-- It can be turned off from Home Assistant, from the **Network** tab (open over the tailnet while it is
-  on) and from the device's own settings screen, which needs neither the tailnet nor the page.
-- Turning it off closes the tailnet's way to the page, unless **Remote setup** is on, and lets go of the
-  browsers it let in over the tailnet.
+- It can be turned off from Home Assistant, from the **Network** tab (open over the VPN while it is
+  on) and from the device's own settings screen, which needs neither the VPN nor the page.
+- Turning it off closes the VPN's way to the page, unless **Remote setup** is on, and lets go of the
+  browsers it let in over the VPN.
 
 The setting belongs to the device: it is never in an exported settings file, and restoring a file
 neither turns it on nor off. On a Dot, which has no Tailscale, there is no such switch.
 
-### Packets for the tailnet address from the home network
+### Packets for the VPN address from the home network
 
 Linux accepts a packet addressed to any of its own addresses on any interface. So a host on the same
-Wi-Fi could send packets for this device's tailnet address to its Wi-Fi interface, and the device would
-see a connection that reached a tailnet address. While a tailnet is up, the daemon has its firewall drop
-what is addressed to the device's own tailnet addresses and did not arrive on a tailnet interface
+Wi-Fi could send packets for this device's VPN address to its Wi-Fi interface, and the device would
+see a connection that reached a VPN address. While a VPN is up, the daemon has its firewall drop
+what is addressed to the device's own VPN addresses and did not arrive on a VPN interface
 (`tailscale*`, `netbird*`) or on the device itself (`lo`). It is a chain of its own,
 `TECHO5-TSGUARD`, for IPv4 and IPv6, made when the daemon starts and when the addresses change, and
-removed with the tailnet. It is kept the first rule of INPUT: the daemon looks each minute (the other
+removed with the VPN. It is kept the first rule of INPUT: the daemon looks each minute (the other
 firewall doors insert at the top too) and puts it back, and a guard that could not be built in full is
-not kept, and is tried again. Only the device's own tailnet addresses are matched, never the whole
+not kept, and is tried again. Only the device's own VPN addresses are matched, never the whole
 100.64.0.0/10 range, so a home numbered in that range is not touched; Tailscale's and NetBird's own
-traffic arrives on their interfaces and passes. A device with no tailnet interface (userspace
+traffic arrives on their interfaces and passes. A device with no VPN interface (userspace
 networking) has no such rules. Tailscale's own firewall rule, as far as we know, matches tailnet-range *sources* that do not come in
 on its interface, which is a different packet; this has not been checked on a device.
 

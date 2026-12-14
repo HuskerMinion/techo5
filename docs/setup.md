@@ -109,9 +109,9 @@ ESPHome entry there first. Otherwise, delete it from **Settings → Devices & se
 Many steps here mention the setup page. It's the device's own web page, at
 `http://<device address>:8181/setup` in a browser on the same network. It's off until you open it:
 turn on the device's **Setup page** switch in Home Assistant, open it from the device's settings
-screen, or on a Dot hold the action button. (On a device that is on a tailnet you can keep it off the home
-network with **Network → Setup page over the tailnet only**; see
-[Tailscale](tailscale.md#setup-page-over-the-tailnet-only).) It turns itself off again after seven minutes with nothing
+screen, or on a Dot hold the action button. (On a device that is on Tailscale or NetBird you can keep it off the home
+network with **Network → Setup page over VPN only**; see
+[Tailscale](tailscale.md#setup-page-over-vpn-only).) It turns itself off again after seven minutes with nothing
 asked of it, or an hour after it opened. To let a browser in, choose **Ask to be let in** on the page,
 then answer at the device within a minute: tap **Allow** on a device with a screen, or press the action
 button on one without. There's no password: the answer at the device is what proves you are there. If
@@ -3212,9 +3212,9 @@ leaves the one in use as it is.
   on; the actions `setup_https_certificate` (`certificate`, `key`) and `setup_https_remove` set, renew
   and remove it. The first needs the Home Assistant link to have an encryption key (it carries a
   private key), and a script can call it every 60-90 days.
-- The page takes the key only over HTTPS, over the tailnet, or from the device itself: over plain HTTP
+- The page takes the key only over HTTPS, over the VPN, or from the device itself: over plain HTTP
   from your home network the form is replaced by a line saying so, and the key would cross the network
-  unencrypted. Set the first certificate with the Home Assistant action, or over the tailnet. The key is stored on the device only (0600), is never shown, logged or returned,
+  unencrypted. Set the first certificate with the Home Assistant action, or over the VPN. The key is stored on the device only (0600), is never shown, logged or returned,
   and a reset removes it. Writes: one small file per renewal, a few KB.
 
 ## 10. Saving the settings
@@ -3310,7 +3310,7 @@ recording takes of a word, the baby monitor, presence and gestures, sending the 
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
 streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, the microphone mute, the wake words' thresholds and
 listening time, the stop word's model, Send voice text, Wi-Fi quiet hours, Snapcast, casting,
-Tailscale, the setup page over the tailnet only, settings sharing, an add-on's entities, any diagnostic entity, or the API itself): those
+Tailscale, the setup page over VPN only, settings sharing, an add-on's entities, any diagnostic entity, or the API itself): those
 it can read, not change. It never runs Home Assistant actions, and it carries none
 of what was said to the device or what it answered.
 
@@ -3425,7 +3425,7 @@ its key.
 
 An Echo Show, Echo Spot, Skylight or ThinkSmart View can join your Tailscale network, so a device in another house
 stays in your own Home Assistant, and its setup page can be opened from afar with **Remote setup**, or kept off the home network with
-**Setup page over the tailnet only**.
+**Setup page over VPN only**.
 Off until you give it a key: see [Tailscale: reaching a device from away](tailscale.md). It can also
 join your own Headscale server instead of Tailscale's. NetBird is no longer built in: it runs as an
 add-on, [techo5-netbird](https://github.com/tioan/techo5-netbird), made and kept by its author (see [NetBird](netbird.md)).

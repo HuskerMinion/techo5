@@ -13,4 +13,4 @@ Assistant's encrypted link, the setup page while Remote setup is on, SSH if it i
 `netbird0`, which the add-on keeps; a NetBird run under another interface name or in userspace mode
 would be treated as part of the home network.
 
-With NetBird up, the setup page can also be kept off the home network: see [Setup page over the tailnet only](tailscale.md#setup-page-over-the-tailnet-only).
+With NetBird up, the setup page can also be kept off the home network: see [Setup page over VPN only](tailscale.md#setup-page-over-vpn-only).

@@ -34,7 +34,7 @@ func (f *Feature) buildTailnetOnly() {
 	f.tailnetOnly = &esphome.Switch{
 		Base: esphome.Base{
 			ObjectID: "setup_tailnet_only",
-			Name:     "Setup page over the tailnet only",
+			Name:     "Setup page over VPN only",
 			Icon:     "mdi:shield-lock",
 			Category: esphome.CategoryConfig,
 		},
