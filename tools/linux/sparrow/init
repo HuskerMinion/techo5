@@ -1,0 +1,308 @@
+#!/bin/busybox.static sh
+# TECHO5 /init for the Lenovo Smart Clock (1st gen, sparrow, MT8167), on Lenovo's stock 32-bit 4.4.95
+# kernel from boot_a.
+#
+# The clock has no initramfs: the kernel mounts /dev/dm-0 read-only as / and runs this file. dm-0 is a
+# plain linear map of the system_a partition, made by the kernel from the dm= line in vbmeta_a; the
+# installer writes that line once, with the stock verity table swapped for a linear, writable one
+# (tools/linux/sparrow/README.md). So system_a is the slot store and this script sits at its root, as
+# athena's does (tools/linux/athena/init):
+#
+#  1. Set up what the unit's own Lenovo files drive and nothing in a slot knows about: the speaker
+#     route, the TAS5805M amplifier and the microphone ADC, played from /lenovo (copied there from the
+#     unit's own stock partitions by the installer, never in a release).
+#  2. Pick a slot with slotctl (store = /, made writable only while slotctl writes), then pivot_root
+#     into slots/<x>: the old root, the whole store, lands at /store in the slot.
+#  3. Failing that (no bootable slot, a `rescue` marker, the slot's init missing), stay up as the
+#     rescue environment on the store root itself. The clock has no USB gadget port toward a computer
+#     (its one USB-A port is a host port, and a computer's cable back-feeds it), so rescue is Wi-Fi with
+#     the saved network and SSH with a key: /root/.ssh/authorized_keys in the store (bench images), or
+#     techo5-rescue/authorized_keys on a FAT USB stick. The backlight blinks twice every 3 seconds so
+#     the person can tell rescue from a hang. Vol+ fastboot is always there below all of this.
+#
+# This script never writes the misc partition: on this unit it holds the bootloader's A/B record.
+#
+# Userdata is Android's own partition: TECHO5 keeps all of its state in userdata/techo5-linux (the
+# directory the clock's hand-built images used), bound to /data, and touches nothing else there.
+
+BB=/bin/busybox.static
+export T5_PRODUCT="Lenovo Smart Clock Linux"
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mount -t tmpfs -o mode=0755 tmpfs /dev
+$BB mdev -s
+exec > /dev/kmsg 2>&1
+
+STEP=0
+crumb() {
+	STEP=$((STEP+1))
+	echo "techo5 sparrow $STEP: $*"
+	[ -d /data/techo5-linux ] && echo "$($BB cut -d' ' -f1 /proc/uptime) $*" >> /data/techo5-linux/init.log 2>/dev/null
+}
+log() { crumb "$*"; }
+crumb "sparrow init started, kernel $($BB uname -r)"
+
+$BB mkdir -p /dev/pts /dev/shm
+$BB mount -t devpts devpts /dev/pts
+$BB mount -t tmpfs -o mode=0755 tmpfs /run
+$BB mount -t tmpfs tmpfs /tmp
+echo 7 4 1 7 > /proc/sys/kernel/printk
+. /lib/techo5-lib.sh
+
+# Partitions by GPT name (this 4.4 kernel's root= has no PARTLABEL=, and the numbers are Lenovo's).
+part() {
+	for p in /sys/class/block/*; do
+		grep -q "^PARTNAME=$1\$" "$p/uevent" 2>/dev/null && { echo "/dev/${p##*/}"; return 0; }
+	done
+	return 1
+}
+DATA_DEV=$(part userdata)
+VENDOR_DEV=$(part vendor_a)
+crumb "partitions: userdata=$DATA_DEV vendor=$VENDOR_DEV"
+
+# --- Userdata: TECHO5's own directory on it, as /data.
+if [ -n "$DATA_DEV" ]; then
+	t5_fsck_dev "$DATA_DEV"
+fi
+if [ -n "$DATA_DEV" ] && { mount -t ext4 -o noatime,nosuid,nodev,commit=60 "$DATA_DEV" /userdata 2>/dev/null ||
+	mount -t ext4 -o noatime,nosuid,nodev "$DATA_DEV" /userdata 2>/dev/null; } &&
+	mkdir -p /userdata/techo5-linux && mount --bind /userdata/techo5-linux /data; then
+	crumb "userdata mounted; /data is userdata/techo5-linux"
+else
+	mount -t tmpfs -o mode=0755 tmpfs /data
+	crumb "userdata mount failed; /data is a tmpfs"
+fi
+mkdir -p /data/techo5-linux
+LOGDIR=/data/techo5-linux
+grep -q " /userdata " /proc/mounts && t5_fsck_flush_log "$LOGDIR"
+
+# --- The vendor partition, read-only: Wi-Fi firmware and the audio route (mixer_paths_0.xml).
+if [ -n "$VENDOR_DEV" ] && mount -t ext4 -o ro,noatime "$VENDOR_DEV" /vendor 2>/dev/null; then
+	crumb "vendor_a at /vendor"
+else
+	crumb "vendor_a mount failed"
+fi
+
+# --- Speaker and microphones (sparrow_audio): what Lenovo's audio HAL and OEM app do on Android.
+#  - The mixer's default controls from the vendor route file, then the two DL1 switches the speaker
+#    path needs.
+#  - The TAS5805M amplifier (I2C bus 2, 0x2c): I2S clocks running (silence playing), Hi-Z, 500 ms,
+#    then the init table, which ends in play state.
+#  - The microphone ADC (I2C bus 1, 0x1b): a reset pulse on GPIO 411, then its init table.
+# The tables are the unit's own (/lenovo, from Lenovo's OEM app on oem_a). Without them the clock still
+# boots, silent. The kernel keeps all of this across the pivot: the daemon finds a working card.
+LEN=/lenovo
+sparrow_audio() {
+	paths=/vendor/etc/mixer_paths_0.xml
+	if [ -f $paths ]; then
+		sed -n '/<path /q; s/.*<ctl name="\([^"]*\)" value="\([^"]*\)".*/\1|\2/p' $paths |
+			while IFS='|' read -r n v; do tinymix set "$n" "$v" >/dev/null 2>&1; done
+		tinymix set 'O03 I05 Switch' 1 >/dev/null 2>&1
+		tinymix set 'O04 I06 Switch' 1 >/dev/null 2>&1
+		crumb "audio: mixer route set"
+	else
+		crumb "audio: no $paths; mixer left at the kernel's defaults"
+	fi
+	if [ -s $LEN/amp_hiz.bin ] && [ -s $LEN/amp_init.bin ]; then
+		tinyplay $LEN/silence.wav -D 0 -d 4 >/dev/null 2>&1 &
+		sp=$!
+		sleep 1
+		i2cseq 2 0x2c $LEN/amp_hiz.bin >/dev/null 2>&1
+		sleep 0.5
+		i2cseq 2 0x2c $LEN/amp_init.bin >/dev/null 2>&1 && crumb "audio: amplifier set up" || crumb "audio: amplifier init failed"
+		kill $sp 2>/dev/null
+		wait $sp 2>/dev/null
+	else
+		crumb "audio: no amplifier tables in $LEN; the speaker stays off"
+	fi
+	if [ -s $LEN/mic_init.bin ]; then
+		echo 411 > /sys/class/gpio/export 2>/dev/null
+		echo high > /sys/class/gpio/gpio411/direction
+		echo in > /sys/class/gpio/gpio411/direction
+		sleep 0.02
+		echo high > /sys/class/gpio/gpio411/direction
+		i2cseq 1 0x1b $LEN/mic_init.bin >/dev/null 2>&1 && crumb "audio: microphone ADC set up" || crumb "audio: microphone ADC init failed"
+	else
+		crumb "audio: no microphone table in $LEN"
+	fi
+}
+sparrow_audio
+
+# --- USB: the MediaTek OTG driver watches the ID pin (host mode, for a stick) only once a gadget is
+# bound to its UDC, which Android's init does at boot. A minimal MIDI gadget does it here, for the
+# slot and for rescue alike.
+sparrow_usb() {
+	mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config 2>/dev/null
+	G=/sys/kernel/config/usb_gadget/g1
+	[ -e $G/UDC ] && return 0
+	mkdir -p $G 2>/dev/null || return 0
+	echo 0x0E8D > $G/idVendor; echo 0x201C > $G/idProduct
+	mkdir -p $G/strings/0x409 $G/configs/b.1/strings/0x409 $G/functions/midi.gs5
+	echo "$T5_PRODUCT" > $G/strings/0x409/product
+	echo midi > $G/configs/b.1/strings/0x409/configuration
+	ln -s $G/functions/midi.gs5 $G/configs/b.1/f1 2>/dev/null
+	echo musb-hdrc > $G/UDC 2>/dev/null && crumb "usb: gadget bound, host mode watched" || crumb "usb: gadget not bound"
+}
+sparrow_usb
+
+# --- The store is this root.
+MODE=none
+[ -e /.techo5-store ] && MODE=store
+crumb "store: $MODE, active=$(cat /active 2>/dev/null) a=$(cat /slots/a.state 2>/dev/null) b=$(cat /slots/b.state 2>/dev/null)"
+
+store_rw() { mount -o remount,rw / 2>/dev/null || { crumb "store: remount rw failed"; return 1; }; }
+store_ro() { sync; mount -o remount,ro / 2>/dev/null || crumb "store: remount ro failed"; }
+
+snapshot() {
+	{
+		echo "=== $(date) uptime $(cut -d' ' -f1 /proc/uptime) mode $MODE"
+		echo "--- slots"; STORE=/ slotctl status 2>&1
+		echo "--- dmesg tail"; dmesg | tail -60
+		echo "--- ip"; ip addr 2>&1
+		echo "--- mounts"; cat /proc/mounts
+		echo "--- mem"; head -3 /proc/meminfo
+	} > /tmp/snapshot 2>&1
+	cp /tmp/snapshot $LOGDIR/rescue.log 2>/dev/null
+	sync
+}
+
+MOVED=
+move_mounts() {
+	for m in data vendor run tmp dev sys proc; do
+		mountpoint -q /$m || continue
+		mkdir -p /newroot/$m 2>/dev/null
+		mount --move /$m /newroot/$m && MOVED="$m $MOVED" || crumb "moving /$m failed"
+	done
+}
+move_back() {
+	for m in $MOVED; do $BB mount --move /newroot/$m /$m; done
+	MOVED=
+}
+
+# --- Normal path: hand over to a slot.
+boot_slot() {
+	slot=$1
+	root=/slots/$slot
+	[ -x $root/sbin/init ] || [ -L $root/sbin/init ] || { crumb "slot $slot has no /sbin/init"; return 1; }
+	[ -d $root/store ] || { crumb "slot $slot has no /store to put the old root on"; return 1; }
+	mount --bind $root /newroot || { crumb "bind mount of slot $slot failed"; return 1; }
+	mkdir -p /run/techo5
+	echo $slot > /run/techo5/slot
+	crumb "pivoting into slot $slot ($(cat $root/etc/techo5-release 2>/dev/null))"
+	sync
+	# Nothing started here may keep running under the slot.
+	kill -9 -1 2>/dev/null
+	move_mounts
+	cd /newroot
+	if $BB pivot_root . store; then
+		exec /store/bin/busybox.static chroot . /sbin/init
+		echo "techo5: chroot into slot $slot after pivot_root failed" > /dev/kmsg
+		/store/bin/busybox.static reboot -f
+	fi
+	crumb "pivot_root failed; chroot with the store bound at /store"
+	cd /
+	if mount --bind / /newroot/store; then
+		exec $BB chroot /newroot /sbin/init
+	fi
+	crumb "chroot into slot $slot failed"
+	umount /newroot/store 2>/dev/null
+	cd /
+	move_back
+	umount /newroot 2>/dev/null
+	rm -f /run/techo5/slot
+	return 1
+}
+
+# The store image is written smaller than dm-0; the first boot grows it to fill it (slotctl grow:
+# online, only from a clean filesystem, layout and features kept). A no-op after that.
+if [ $MODE = store ]; then
+	if STORE=/ slotctl grow /dev/dm-0 > /tmp/grow.log 2>&1; then
+		crumb "store: $(tail -1 /tmp/grow.log)"
+	else
+		crumb "store: not grown: $(tail -2 /tmp/grow.log | tr '\n' ' ')"
+	fi
+	cp /tmp/grow.log $LOGDIR/grow.log 2>/dev/null
+fi
+
+if [ $MODE = store ]; then
+	if [ -e /rescue ]; then
+		store_rw && rm -f /rescue; store_ro
+		crumb "rescue marker found: staying on the store root this boot"
+		: > /tmp/rescue-asked
+	else
+		store_rw
+		if slot=$(STORE=/ slotctl next 2>/tmp/slotctl.err); then
+			store_ro
+			crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+			boot_slot "$slot"
+		else
+			store_ro
+			crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+		fi
+	fi
+fi
+
+# --- Rescue environment, on the store root (read-only; /run, /tmp and /data are writable).
+crumb "rescue mode ($MODE)"
+echo /sbin/mdev > /proc/sys/kernel/hotplug
+hostname techo5-rescue
+
+# The sign: two short blinks every 3 seconds, for as long as rescue runs.
+(
+	bl=/sys/class/leds/lcd-backlight/brightness
+	while true; do
+		for i in 1 2; do echo 0 > $bl; sleep 0.25; echo 255 > $bl; sleep 0.25; done
+		sleep 2
+	done
+) 2>/dev/null &
+
+# SSH keys: the store's (bench images), or a FAT stick's techo5-rescue/authorized_keys, copied to /run.
+mkdir -p $LOGDIR/dropbear /run/rescue-ssh
+ln -sfn $LOGDIR/dropbear /run/dropbear
+[ -s /root/.ssh/authorized_keys ] && cat /root/.ssh/authorized_keys > /run/rescue-ssh/authorized_keys
+n=0
+while [ $n -lt 20 ]; do
+	for d in /dev/sda1 /dev/sdb1 /dev/sda /dev/sdb; do
+		[ -b $d ] || continue
+		mkdir -p /run/usb
+		if mount -t vfat -o ro $d /run/usb 2>/dev/null; then
+			if [ -s /run/usb/techo5-rescue/authorized_keys ]; then
+				grep '^ssh-' /run/usb/techo5-rescue/authorized_keys | tr -d '\r' >> /run/rescue-ssh/authorized_keys
+				crumb "rescue: SSH key from the USB stick"
+			fi
+			umount /run/usb
+			n=20
+			break
+		fi
+	done
+	n=$((n+1)); [ $n -lt 20 ] && { sleep 1; mdev -s; }
+done
+chmod 700 /run/rescue-ssh; chmod 600 /run/rescue-ssh/authorized_keys 2>/dev/null
+if [ -s /run/rescue-ssh/authorized_keys ]; then
+	t5_dropbear $LOGDIR/dropbear -s -D /run/rescue-ssh
+else
+	crumb "rescue: no SSH key (store or USB stick); Vol+ fastboot is the way back"
+fi
+snapshot
+
+# Wi-Fi in the background: the unit's driver from /lenovo, firmware from the vendor partition, the
+# network saved in $LOGDIR/wpa_supplicant.conf (or Android's, the first time).
+export WIFI_STORES=/userdata/misc/wifi/WifiConfigStore.xml
+(
+	printf %s /vendor/firmware > /sys/module/firmware_class/parameters/path
+	t5_wifi_conf $LOGDIR/wpa_supplicant.conf
+	if t5_wifi_up $LEN/modules/wlan_drv_gen4_mt7668.ko $LOGDIR/wpa_supplicant.conf; then
+		crumb "rescue: Wi-Fi $IP"
+		t5_ntp
+	fi
+	t5_wifi_watch $LOGDIR/wpa_supplicant.conf
+	snapshot
+) &
+
+crumb "rescue ready"
+while true; do
+	sleep 60
+	snapshot
+done
