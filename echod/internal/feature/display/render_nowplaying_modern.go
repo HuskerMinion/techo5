@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"strings"
 	"time"
 )
 
@@ -78,16 +79,38 @@ func (r *renderer) modernNowPlaying(s scene) {
 		// played it and its words are left off.
 		headline, label, artist = starting, tr("ui_starting"), ""
 	}
+	timers := r.planNowPlayingTimers(s, true, false)
 	x, width, middle := details.Min.X, details.Dx(), r.h/2
-	r.text(r.small, r.clipTo(r.small, label, width), x, middle-r.s(113), accent)
-	y := middle - r.s(69)
+	shift := r.modernTextOffset(s, timers, headline, artist, starting)
+	labelY := middle - r.s(113) + shift
+	labelW := width
+	if cut := timers.clearX(labelY-capHeight(r.small), labelY+r.small.Metrics().Descent.Ceil()); cut > 0 {
+		labelW = min(labelW, max(cut-x, 0))
+	}
+	r.text(r.small, r.clipTo(r.small, label, labelW), x, labelY, accent)
+	y := middle - r.s(69) + shift
 	lines := r.wrap(r.title, headline, width)
 	if len(lines) > 2 {
 		lines[1] += " " + lines[2]
 		lines = lines[:2]
 	}
-	for _, line := range lines {
-		r.text(r.title, r.clipTo(r.title, line, width), x, y, ink)
+	firstW := width
+	if cut := timers.clearX(y-capHeight(r.title), y+r.title.Metrics().Descent.Ceil()); cut > 0 {
+		firstW = min(firstW, max(cut-x, 0))
+	}
+	if firstW < width && len(lines) == 2 {
+		if wrapped := r.wrap(r.title, headline, firstW); len(wrapped) > 1 {
+			lines = []string{wrapped[0], strings.Join(wrapped[1:], " ")}
+		}
+	}
+	for i, line := range lines {
+		lineW := width
+		if i == 0 {
+			lineW = firstW
+		} else if cut := timers.clearX(y-capHeight(r.title), y+r.title.Metrics().Descent.Ceil()); cut > 0 {
+			lineW = min(lineW, max(cut-x, 0))
+		}
+		r.text(r.title, r.clipTo(r.title, line, lineW), x, y, ink)
 		y += r.s(47)
 	}
 	r.text(r.small, r.clipTo(r.small, artist, width), x, y-r.s(8), quiet)
@@ -128,9 +151,45 @@ func (r *renderer) modernNowPlaying(s scene) {
 	r.footControls(r.doneButton().Min.Y - r.s(10))
 	onPhoto(func() {
 		r.cornerClockDated(s)
+		r.drawNowPlayingTimers(timers)
 		r.weatherCornerAt(s, false)
 		r.musicFooter(s)
 	})
+}
+
+// modernTextOffset returns how far down the Modern source label and track title block shifts so
+// full-size timer chips and a stacked "+N more" pill stay clear on shorter screens (Show 5).
+// Returns 0 when no timer is running (keeping no-timer frames pixel-identical) or when the timer
+// stack already fits above the track title (Show 8, Skylight, Panel).
+func (r *renderer) modernTextOffset(s scene, timers nowPlayingTimersPlan, headline, artist, starting string) int {
+	if len(timers.chips) == 0 {
+		return 0
+	}
+	middle := r.h / 2
+	titleY := middle - r.s(69)
+	titleTop := titleY - capHeight(r.title)
+	if timers.bounds.Max.Y+r.s(2) <= titleTop {
+		return 0
+	}
+	want := timers.bounds.Max.Y + r.s(6) - titleTop
+	_, details := r.modernMusicLayout()
+	lines := r.wrap(r.title, headline, details.Dx())
+	nLines := min(max(len(lines), 1), 2)
+	var blockBot int
+	if artist != "" {
+		blockBot = titleY + nLines*r.s(47) - r.s(8) + r.small.Metrics().Descent.Ceil()
+	} else {
+		blockBot = titleY + (nLines-1)*r.s(47) + r.title.Metrics().Descent.Ceil()
+	}
+	_, play, _ := r.musicButtons(true)
+	floor := play.Min.Y - r.s(10)
+	if s.musicPosition.Dur > 0 {
+		floor = min(floor, middle+r.s(72)-r.s(seekReach)-r.s(6))
+	}
+	if s.hasLyric && starting == "" {
+		floor = min(floor, middle+r.s(40)-capHeight(r.tiny)-r.s(6))
+	}
+	return min(want, max(floor-blockBot, 0))
 }
 
 func musicTime(d time.Duration) string {

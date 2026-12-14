@@ -52,7 +52,8 @@ func (r *renderer) nowPlaying(s scene) {
 		label += "  ·  " + station
 		headline, sub = rd.Title, rd.Artist
 	}
-	r.labelRow(s, label, starting == "")
+	timers := r.planNowPlayingTimers(s, false, starting == "" && s.musicPosition.Dur > 0)
+	r.labelRow(s, label, starting == "", timers)
 	if s.hasLyric && rd.Title != "" && starting == "" {
 		r.lyricLines(s.lyric, rd)
 	} else {
@@ -60,6 +61,7 @@ func (r *renderer) nowPlaying(s scene) {
 	}
 
 	r.transportRow(s)
+	r.drawNowPlayingTimers(timers)
 }
 
 // labelRow is the row over the song: what plays and from where, and to its right, when the song's
@@ -67,11 +69,15 @@ func (r *renderer) nowPlaying(s scene) {
 // time gone at its left and the song's length at its right. The page has no room for it between the
 // words and the buttons, which the lyrics fill. It is one to seek on when what plays can be moved from
 // here (musicSeekRoute), and otherwise one that only shows.
-func (r *renderer) labelRow(s scene, label string, bar bool) {
+func (r *renderer) labelRow(s scene, label string, bar bool, timers nowPlayingTimersPlan) {
 	y := r.s(150)
 	p := s.musicPosition
 	if !bar || p.Dur <= 0 {
-		r.text(r.small, r.clipTo(r.small, label, r.w-2*r.margin), r.margin, y, amber)
+		maxW := r.w - 2*r.margin
+		if cut := timers.clearX(y-capHeight(r.small), y+r.small.Metrics().Descent.Ceil()); cut > 0 {
+			maxW = min(maxW, max(cut-r.margin, 0))
+		}
+		r.text(r.small, r.clipTo(r.small, label, maxW), r.margin, y, amber)
 		return
 	}
 	// The label has the left half at least; the bar the rest, starting past the label's end.

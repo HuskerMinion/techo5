@@ -24,6 +24,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -155,6 +156,37 @@ func TestShowScenesDraw(t *testing.T) {
 			musicPosition: media.Position{At: at, Pos: 86 * time.Second, Dur: 222 * time.Second, Rate: 1}},
 		"nowplaying-modern-paused": {now: at, phase: "idle", nowPlaying: true, modernMusic: true, paused: true, weather: sky,
 			radio: home.Radio{Now: "AirPlay", Title: "A Very Long Track Title That Wraps Across the Screen", Artist: "The Glass Hours"}},
+		// Running timers on Now Playing: soonest chip first and slightly larger, stacking below it
+		// and capping with "+N more" when more timers are running than fit.
+		"nowplaying-timer": {now: at, phase: "idle", nowPlaying: true, playing: true, weather: sky,
+			radio:  home.Radio{Playing: true, Now: "Music Assistant", Title: "Take It Easy", Artist: "Eagles", Music: true},
+			timers: []timer.Countdown{{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true}}},
+		"nowplaying-timers": {now: at, phase: "idle", nowPlaying: true, playing: true, weather: sky,
+			radio: home.Radio{Playing: true, Now: "Music Assistant", Title: "Take It Easy", Artist: "Eagles", Music: true},
+			timers: []timer.Countdown{
+				{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true},
+				{Name: "Oven", Total: 30 * time.Minute, Left: 24*time.Minute + 10*time.Second, Active: true},
+			}},
+		"nowplaying-timers-many": {now: at, phase: "idle", nowPlaying: true, playing: true, weather: sky,
+			radio: home.Radio{Playing: true, Now: "Music Assistant", Title: "Take It Easy", Artist: "Eagles", Music: true},
+			timers: []timer.Countdown{
+				{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true},
+				{Name: "Oven", Total: 30 * time.Minute, Left: 24*time.Minute + 10*time.Second, Active: true},
+				{Name: "Bread", Total: 45 * time.Minute, Left: 32 * time.Minute, Active: true},
+				{Name: "Laundry", Total: 60 * time.Minute, Left: 48 * time.Minute, Active: true},
+			}},
+		"nowplaying-modern-timer": {now: at, phase: "idle", nowPlaying: true, modernMusic: true, playing: true, weather: sky,
+			radio:         home.Radio{Now: "Music Assistant", Title: "After the Rain", Artist: "The Glass Hours", Thumb: previewMusicCover()},
+			musicPosition: media.Position{At: at, Pos: 86 * time.Second, Dur: 222 * time.Second, Rate: 1},
+			timers:        []timer.Countdown{{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true}}},
+		"nowplaying-modern-timers": {now: at, phase: "idle", nowPlaying: true, modernMusic: true, playing: true, weather: sky,
+			radio:         home.Radio{Now: "Music Assistant", Title: "After the Rain", Artist: "The Glass Hours", Thumb: previewMusicCover()},
+			musicPosition: media.Position{At: at, Pos: 86 * time.Second, Dur: 222 * time.Second, Rate: 1},
+			timers: []timer.Countdown{
+				{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true},
+				{Name: "Oven", Total: 30 * time.Minute, Left: 24*time.Minute + 10*time.Second, Active: true},
+				{Name: "Bread", Total: 45 * time.Minute, Left: 32 * time.Minute, Active: true},
+			}},
 		"weather":              {now: at, phase: "idle", weather: sky, forecast: week, showWeather: true},
 		"weather-rain":         {now: at, phase: "idle", weather: home.Weather{Condition: "rainy", Temp: "54°"}, forecast: week, showWeather: true, sky: fxRain},
 		"weather-pouring":      {now: at, phase: "idle", weather: home.Weather{Condition: "pouring", Temp: "54°"}, forecast: week, showWeather: true, sky: fxPour},

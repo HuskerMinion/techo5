@@ -15,6 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
 
@@ -76,6 +77,20 @@ func pressCases() []pressCase {
 			func(r *renderer) image.Rectangle { _, play, _ := r.musicButtons(false); return play }},
 		{"nowplaying-modern-next", scene{now: at, phase: "idle", nowPlaying: true, modernMusic: true, playing: true, radio: song},
 			func(r *renderer) image.Rectangle { _, _, next := r.musicButtons(true); return next }},
+		{"nowplaying-timer", scene{now: at, phase: "idle", nowPlaying: true, playing: true, radio: song,
+			timers: []timer.Countdown{{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true}}},
+			func(r *renderer) image.Rectangle {
+				r.weatherMu.Lock()
+				defer r.weatherMu.Unlock()
+				return r.timersAt
+			}},
+		{"nowplaying-modern-timer", scene{now: at, phase: "idle", nowPlaying: true, modernMusic: true, playing: true, radio: song,
+			timers: []timer.Countdown{{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true}}},
+			func(r *renderer) image.Rectangle {
+				r.weatherMu.Lock()
+				defer r.weatherMu.Unlock()
+				return r.timersAt
+			}},
 		{"strip-play", scene{now: at, phase: "idle", strip: true, playing: true, radio: song},
 			func(r *renderer) image.Rectangle { _, play, _, _ := r.stripButtons(); return play }},
 		{"strip-close", scene{now: at, phase: "idle", strip: true, playing: true, radio: song},
