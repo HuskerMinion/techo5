@@ -319,14 +319,27 @@ func resourcesSection(w http.ResponseWriter) {
 		finding = s.finding
 	}
 	resourcesBody(w, measure(!finding))
-	fmt.Fprint(w, `</div>
-	 <script>(function(){var b=document.getElementById('resources');if(!b)return;var failed=0;
-	 function again(){setTimeout(tick,3000)}
+	// Keep the last reading through a network outage. Chain the requests even on a retry: the
+	// next one waits for the body of this one, and a stalled request has a deadline of its own.
+	fmt.Fprintf(w, `</div><div id="resources-state" role="status"></div>
+	 <script>(function(){
+	 var b=document.getElementById('resources'),state=document.getElementById('resources-state'),delay=3000;
+	 if(!b||!state)return;
+	 function again(){setTimeout(tick,delay)}
 	 async function tick(){if(document.hidden){again();return}
-	  try{var r=await fetch('/setup/resources',{cache:'no-store'});if(!r.ok)return;b.innerHTML=await r.text();failed=0}
-	  catch(e){if(++failed>=3)return}
+	  var controller=typeof AbortController==='function'?new AbortController():null;
+	  var timeout=controller&&setTimeout(function(){controller.abort()},15000);
+	  try{
+	   var r=await fetch('/setup/resources',{cache:'no-store',signal:controller?controller.signal:undefined});
+	   if(r.status===401||r.status===403){state.textContent=%s;return}
+	   if(r.status===404){state.textContent=%s;return}
+	   if(!r.ok||r.redirected)throw new Error();
+	   b.innerHTML=await r.text();state.textContent='';delay=3000
+	  }catch(e){
+	   state.textContent=%s;delay=Math.min(30000,delay*2)
+	  }finally{clearTimeout(timeout)}
 	  again()}
-	 again()})()</script>`)
+	 again()})()</script>`, trJS("web_not_let_in"), trJS("web_closed_title"), trJS("web_log_reconnecting"))
 	fmt.Fprintf(w, `<p class="note" style="margin-bottom:0">%s</p>`, tr("web_resources_note"))
 	sectionClose(w)
 }

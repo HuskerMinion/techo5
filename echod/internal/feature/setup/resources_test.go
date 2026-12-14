@@ -2,7 +2,9 @@ package setup
 
 import (
 	"fmt"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +12,73 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 )
+
+// Run the script as sent to a browser, with a clock we can advance and no network. A lost
+// connection used to leave the last figures on the screen forever after three failed requests.
+func TestResourcesRefreshAfterAnOutage(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("the Resources script test needs Node.js")
+	}
+	fakeResources(t)
+	w := httptest.NewRecorder()
+	resourcesSection(w)
+	_, tail, ok := strings.Cut(w.Body.String(), "<script>")
+	script, _, closed := strings.Cut(tail, "</script>")
+	if !ok || !closed {
+		t.Fatal("no Resources script")
+	}
+	const browser = `
+const assert = require('assert').strict;
+const body = {innerHTML:'last'}, state = {textContent:''}, timers = new Map();
+const document = {hidden:false, getElementById:id=>({resources:body,'resources-state':state})[id]};
+function setTimeout(fn,ms){timers.set(fn,ms);return fn}
+function clearTimeout(fn){timers.delete(fn)}
+function fire(ms){
+  assert.equal(timers.size,1);
+  const [fn,delay]=timers.entries().next().value;
+  assert.equal(delay,ms);
+  timers.delete(fn);
+  return fn();
+}
+let calls=0, status=0;
+async function fetch(url,options){
+  calls++;
+  if(!status) throw Error('offline');
+  if(status===-1) return new Promise((_,reject)=>options.signal.addEventListener('abort',reject));
+  return {ok:status===200,status,text:async()=>'new'};
+}
+`
+	const exercise = `
+process.exitCode=1; // An unresolved promise alone does not keep Node running.
+(async()=>{
+  document.hidden=true; await fire(3000); assert.equal(calls,0);
+  document.hidden=false;
+  for(const ms of [3000,6000,12000,24000,30000]){
+    await fire(ms);
+    assert.equal(body.innerHTML,'last'); assert.ok(state.textContent);
+  }
+  status=503; await fire(30000);
+  if(typeof AbortController==='function'){
+    status=-1; const stalled=fire(30000); fire(15000); await stalled;
+  }
+  status=200; await fire(30000);
+  assert.equal(body.innerHTML,'new'); assert.equal(state.textContent,'');
+  for(status of [401,403,404]){
+    if(status!==401) start();
+    state.textContent='';
+    await fire(3000);
+    assert.equal(timers.size,0); assert.ok(state.textContent);
+  }
+  process.exitCode=0;
+})().catch(err=>{console.error(err)});
+`
+	cmd := exec.CommandContext(t.Context(), node, "-")
+	cmd.Stdin = strings.NewReader(browser + "function start(){\n" + script + "\n}\nstart();\n" + exercise)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Resources refresh: %v\n%s", err, out)
+	}
+}
 
 // The other tests here draw the Status tab, and with it the Resources card: they read an empty /proc
 // rather than the machine running them, and do not wait for a second reading.
