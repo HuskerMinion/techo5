@@ -2438,6 +2438,58 @@ action on each device. What a phone notification does maps onto it like this:
 | `data.tag` and `message: clear_notification` | `tag`, then `notify_clear` with that tag |
 | `data.ttl` / timeout | `seconds` |
 
+## Ring a siren
+
+In YAML, refer to this action as `esphome.<node>_notify_siren`.
+
+A [critical notification](#show-a-critical-notification) that rings with the sound of a kind of
+alarm, so the house hears what the danger is before anyone reads the card: for a fire, a smoke
+detector, a break-in from an alarm panel such as Alarmo, or a leak. It takes the same arguments as
+`notify_critical` and behaves the same in every other way (through night and quiet hours, until
+quieted, 15 minutes at most), plus `tone`. It is an action of its own rather than an argument of
+`notify_critical`, since Home Assistant takes every argument as required and a new one would break
+the automations already calling that action.
+
+| `tone` | What it rings | Pattern |
+|---|---|---|
+| `critical` | the critical notification's own ring | three short high notes, every 2 seconds |
+| `fire` | a smoke alarm | temporal-three (ISO 8201, NFPA 72): three half-second beeps half a second apart, then 1.5 seconds of quiet; a 520 Hz square wave, the low tone that wakes sleepers best |
+| `co` | a carbon monoxide alarm | temporal-four (NFPA 720): four tenth-second beeps, then 5 seconds of quiet |
+| `burglary` | a burglar alarm siren | a yelp: rising sweeps, 700 to 1600 Hz, four a second, with no gap |
+| `water` | a leak | three short falling blips, every 2 seconds |
+
+The sounds are made on the device, not recorded. Each can be a recording of your own instead:
+`siren_fire.wav`, `siren_co.wav`, `siren_burglary.wav` or `siren_water.wav`, under
+[Sounds of your own](setup.md#sounds-of-your-own). An empty `tone` rings as `critical`, and so does
+one the device doesn't know, with a line in its log: a typo never leaves an alarm quiet.
+
+| Argument | Type | Accepted values | Empty / `0` means |
+|---|---|---|---|
+| `message` … `brightness_rise` | | As for [`notify_critical`](#show-a-critical-notification). | As there. |
+| `tone` | string | `critical`, `fire`, `co`, `burglary` or `water`; case and spaces around it don't matter. | `critical`. |
+
+```yaml
+# Smoke in the kitchen: every device rings the fire alarm.
+action: esphome.kitchen_notify_siren
+data:
+  message: "Smoke in the kitchen"
+  title: "Fire"
+  icon: "mdi:fire"
+  tag: "fire"
+  seconds: 0
+  size: large
+  buttons: "Seen=ok"
+  volume: 100
+  volume_rise: 0
+  brightness: 0
+  brightness_rise: 0
+  tone: fire
+```
+
+[`notify_clear`](#take-a-notification-down) with the same `tag` stops it, for an alarm that was
+disarmed. The [Notify devices](../blueprints/script/techo5/notify_devices.yaml) script takes the same
+choice as **Siren**.
+
 ## Take a notification down
 
 In YAML, refer to this action as `esphome.<node>_notify_clear`.

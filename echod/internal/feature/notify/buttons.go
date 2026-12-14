@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +37,15 @@ const (
 	// OKID is the id of the button a critical notification is given when it is sent none.
 	OKID = "ok"
 )
+
+// sirenNotes is one round of the named siren's ring, or criticalTone for "" and for a name that is
+// not a siren.
+func sirenNotes(siren string) []speaker.Note {
+	if notes, ok := speaker.SirenSound(siren); ok {
+		return notes
+	}
+	return criticalTone
+}
 
 // criticalTone is a critical notification's ring: three short high notes, apart from the alarm's and
 // a timer's, so it is not taken for either.
@@ -151,6 +161,30 @@ func (f *Feature) buttonActions() []*esphome.Action {
 					c.Int("volume"), c.Int("volume_rise"), c.Int("brightness"), c.Int("brightness_rise"))
 			},
 		},
+		{
+			// notify_siren is notify_critical with a siren tone. It is an action of its own rather
+			// than an argument added to notify_critical: Home Assistant takes every argument as
+			// required, and a new one would break each automation already calling that action.
+			Name: "notify_siren",
+			Args: []esphome.Arg{
+				{Name: "message", Type: esphome.ArgString},
+				{Name: "title", Type: esphome.ArgString},
+				{Name: "icon", Type: esphome.ArgString},
+				{Name: "tag", Type: esphome.ArgString},
+				{Name: "seconds", Type: esphome.ArgInt},
+				{Name: "size", Type: esphome.ArgString},
+				{Name: "buttons", Type: esphome.ArgString},
+				{Name: "volume", Type: esphome.ArgInt},
+				{Name: "volume_rise", Type: esphome.ArgInt},
+				{Name: "brightness", Type: esphome.ArgInt},
+				{Name: "brightness_rise", Type: esphome.ArgInt},
+				{Name: "tone", Type: esphome.ArgString},
+			},
+			Run: func(c esphome.Call) (any, error) {
+				return nil, f.NotifySiren(c.String("message"), c.String("title"), c.String("icon"), c.String("tag"), c.Int("seconds"), c.String("size"), c.String("buttons"),
+					c.Int("volume"), c.Int("volume_rise"), c.Int("brightness"), c.Int("brightness_rise"), c.String("tone"))
+			},
+		},
 	}
 }
 
@@ -188,6 +222,19 @@ func (f *Feature) NotifyButtons(message, title, icon, chime, speak, tag string, 
 // 12 hours at most, with none). On a Dot, which has no buttons, the stop word or the action button ends
 // it.
 func (f *Feature) NotifyCritical(message, title, icon, tag string, seconds int, size, buttons string, volume, volumeRise, brightness, brightnessRise int) error {
+	return f.NotifySiren(message, title, icon, tag, seconds, size, buttons, volume, volumeRise, brightness, brightnessRise, "")
+}
+
+// NotifySiren is NotifyCritical ringing with the siren named by tone (speaker.SirenSounds): fire, co,
+// burglary or water, each in the pattern of its kind of alarm. Empty, or critical, is the critical
+// notification's own ring. A name it does not know rings that too, and the log says so: a typo in an
+// automation must never keep a critical notification quiet.
+func (f *Feature) NotifySiren(message, title, icon, tag string, seconds int, size, buttons string, volume, volumeRise, brightness, brightnessRise int, tone string) error {
+	siren := strings.ToLower(strings.TrimSpace(tone))
+	if siren != "" && siren != speaker.SirenCritical && !slices.Contains(speaker.SirenSounds(), siren) {
+		slog.Warn("notify: no such siren tone, ringing the critical one", "tone", tone, "tones", speaker.SirenSounds())
+		siren = ""
+	}
 	bs, err := parseButtons(buttons)
 	if err != nil {
 		return err
@@ -205,7 +252,7 @@ func (f *Feature) NotifyCritical(message, title, icon, tag string, seconds int, 
 		ID: f.nextID(), Kind: Text, Title: clean(title, maxTitle), Message: message,
 		Icon: strings.TrimSpace(icon), Tag: strings.TrimSpace(tag), Until: f.now().Add(lasting(seconds, false)),
 		Size: ParseSize(size), Buttons: bs, Critical: true, step: volumeStep(volume), Brightness: lightPercent(brightness),
-		BrightnessRise: riseFor(brightnessRise), volumeRise: riseFor(volumeRise),
+		BrightnessRise: riseFor(brightnessRise), volumeRise: riseFor(volumeRise), siren: siren,
 	}, how{silent: true})
 	return nil
 }
@@ -288,7 +335,7 @@ type criticalRing struct {
 // startRing rings for critical notification n, unless it has gone by the time the bell is up.
 func (f *Feature) startRing(n Notification) {
 	started := time.Now()
-	stop := f.ring(n.Title, n.step, n.volumeRise, func() { f.rang(n.ID, started) })
+	stop := f.ring(n.Title, n.siren, n.step, n.volumeRise, func() { f.rang(n.ID, started) })
 	f.mu.Lock()
 	if f.up == nil || f.up.ID != n.ID {
 		f.mu.Unlock()

@@ -100,6 +100,7 @@ type Notification struct {
 	Brightness     int
 	BrightnessRise time.Duration
 	volumeRise     time.Duration // how long a critical one's ring takes to climb to its volume; 0 for none
+	siren          string        // the siren a critical one rings with (notify_siren); "" for criticalTone
 }
 
 // IsLetIn is whether n is the setup page's own notice that Home Assistant let a browser in (LetIn).
@@ -143,9 +144,10 @@ type Feature struct {
 	say    func(words string)
 	hushed func() bool
 	fire   func(component.Event)
-	// ring rings the bell for a critical notification, at step (climbing to it over rise from the
-	// speaker's volume now), until the stop it returns is called; ended is called if it ends by itself.
-	ring func(label string, step int, rise time.Duration, ended func()) (stop func())
+	// ring rings the bell for a critical notification with the named siren (criticalTone for "" or
+	// critical), at step (climbing to it over rise from the speaker's volume now), until the stop it
+	// returns is called; ended is called if it ends by itself.
+	ring func(label, siren string, step int, rise time.Duration, ended func()) (stop func())
 }
 
 var (
@@ -230,8 +232,8 @@ func newFeature(pics pictures) *Feature {
 		chime:  ChimeAt,
 		say:    remind.Say,
 		hushed: hushedNow,
-		ring: func(label string, step int, rise time.Duration, ended func()) func() {
-			return ring.StartAt("notification", label, criticalTone, step, speaker.Get().Step(), rise, ended)
+		ring: func(label, siren string, step int, rise time.Duration, ended func()) func() {
+			return ring.StartAt("notification", label, sirenNotes(siren), step, speaker.Get().Step(), rise, ended)
 		},
 		// Events go out through an outbox (outbox.go), so nothing here waits on Home Assistant.
 		fire: newOutbox(func(e component.Event) { component.Fire.Emit(e) }, outboxSize).post,

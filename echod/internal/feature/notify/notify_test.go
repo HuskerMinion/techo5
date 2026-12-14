@@ -522,6 +522,7 @@ func TestTheActionsAreTheOnesHomeAssistantKnows(t *testing.T) {
 		"notify_clear":         "tag",
 		"notify_buttons":       "message,title,icon,chime,speak,tag,seconds,size,buttons,volume",
 		"notify_critical":      "message,title,icon,tag,seconds,size,buttons,volume,volume_rise,brightness,brightness_rise",
+		"notify_siren":         "message,title,icon,tag,seconds,size,buttons,volume,volume_rise,brightness,brightness_rise,tone",
 	}
 	for _, a := range r.f.Actions() {
 		var args []string

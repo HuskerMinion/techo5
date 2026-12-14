@@ -31,6 +31,7 @@ var actions = []string{
 	"notify_clear",
 	"notify_buttons",
 	"notify_critical",
+	"notify_siren",
 }
 
 // The actions other devices depend on still register.

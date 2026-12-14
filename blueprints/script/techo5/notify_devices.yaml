@@ -9,7 +9,7 @@ blueprint:
     - <ha-icon icon="mdi:image-outline"></ha-icon> **A picture** full screen with the words over it; a camera's picture is its live view
     - <ha-icon icon="mdi:devices"></ha-icon> **Goes to** the devices the call names, or else the ones chosen here, or else every TECHO5 device in the house, found by their manufacturer so a new one is picked up by itself
     - <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Buttons** on the card, whose taps come back as an `esphome.techo5_notification` event with `event: action`
-    - <ha-icon icon="mdi:alarm-light-outline"></ha-icon> **Critical** rings through the night and quiet hours, at a volume of its own, and pulses the screen red at a brightness of its own, until it is quieted or answered (15 minutes at most); its card stays until a button answers it
+    - <ha-icon icon="mdi:alarm-light-outline"></ha-icon> **Critical** rings through the night and quiet hours, at a volume of its own, and pulses the screen red at a brightness of its own, until it is quieted or answered (15 minutes at most); its card stays until a button answers it. A **siren** rings it in the pattern of a fire, carbon monoxide, burglary or water alarm
     - <ha-icon icon="mdi:bell-ring-outline"></ha-icon> **A Dot** has no screen: it chimes and says the words if asked, and rings a critical one until stopped
 
     Named `notify_techo5`, it is called with, for example:
@@ -127,6 +127,26 @@ fields:
     default: false
     selector:
       boolean:
+  siren:
+    name: Siren
+    description: >-
+      For a critical notification: what it rings with. Critical is its usual ring; Fire, Carbon
+      monoxide, Burglary and Water ring in the pattern of that kind of alarm (notify_siren). Any of them
+      can be a recording of your own, on the device's setup page under Sounds of your own.
+    default: critical
+    selector:
+      select:
+        options:
+          - label: Critical
+            value: critical
+          - label: Fire
+            value: fire
+          - label: Carbon monoxide
+            value: co
+          - label: Burglary
+            value: burglary
+          - label: Water
+            value: water
   volume:
     name: Volume
     description: >-
@@ -229,20 +249,31 @@ sequence:
           else:
             - if: "{{ critical | default(false) }}"
               then:
-                - action: "esphome.{{ repeat.item }}_notify_critical"
-                  data:
-                    message: "{{ words.message }}"
-                    title: "{{ words.title }}"
-                    icon: "{{ icon | default('') }}"
-                    tag: "{{ words.tag }}"
-                    seconds: "{{ words.seconds }}"
-                    size: ""
-                    buttons: "{{ pressable }}"
-                    volume: "{{ volume | default(0) | int(0) }}"
-                    volume_rise: "{{ volume_rise | default(0) | int(0) }}"
-                    brightness: "{{ brightness | default(0) | int(0) }}"
-                    brightness_rise: "{{ brightness_rise | default(0) | int(0) }}"
-                  continue_on_error: true
+                # A siren other than the usual ring goes through notify_siren; the usual ring stays on
+                # notify_critical, so it still reaches a device that has not updated yet.
+                - variables:
+                    rung:
+                      message: "{{ words.message }}"
+                      title: "{{ words.title }}"
+                      icon: "{{ icon | default('') }}"
+                      tag: "{{ words.tag }}"
+                      seconds: "{{ words.seconds }}"
+                      size: ""
+                      buttons: "{{ pressable }}"
+                      volume: "{{ volume | default(0) | int(0) }}"
+                      volume_rise: "{{ volume_rise | default(0) | int(0) }}"
+                      brightness: "{{ brightness | default(0) | int(0) }}"
+                      brightness_rise: "{{ brightness_rise | default(0) | int(0) }}"
+                    tone: "{{ siren | default('critical') | lower | trim }}"
+                - if: "{{ tone not in ['', 'critical'] }}"
+                  then:
+                    - action: "esphome.{{ repeat.item }}_notify_siren"
+                      data: "{{ dict(rung, tone=tone) }}"
+                      continue_on_error: true
+                  else:
+                    - action: "esphome.{{ repeat.item }}_notify_critical"
+                      data: "{{ rung }}"
+                      continue_on_error: true
               else:
                 # A card with buttons or a chime volume of its own goes through notify_buttons (v1.6.49
                 # and later); any other goes through notify, which every release has, so a plain card

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ type fakeBell struct {
 	steps  []int // each ring's step, in the order they started
 	rises  []time.Duration
 	labels []string // each ring's label
+	sirens []string // each ring's siren, "" for the critical tone
 	stops  int
 	ended  []func()
 }
@@ -34,8 +36,9 @@ func (b *fakeBell) stopped() int {
 
 func bellFor(r *rig) *fakeBell {
 	b := &fakeBell{}
-	r.f.ring = func(label string, step int, rise time.Duration, ended func()) func() {
+	r.f.ring = func(label, siren string, step int, rise time.Duration, ended func()) func() {
 		b.mu.Lock()
+		b.sirens = append(b.sirens, siren)
 		b.steps, b.labels, b.ended = append(b.steps, step), append(b.labels, label), append(b.ended, ended)
 		b.rises = append(b.rises, rise)
 		b.mu.Unlock()
@@ -426,4 +429,42 @@ func TestAParkedCardComesUpWhenTheCriticalBellIsQuieted(t *testing.T) {
 		t.Fatal("not silenced")
 	}
 	waitFor(t, "the waiting card", func() bool { n, up := r.f.Card(); return up && n.Title == "Washer" })
+}
+
+// notify_siren rings a critical notification with the siren it names, whatever the case or spaces
+// it was typed with. No tone, critical, and a tone it does not know all ring the critical
+// notification's own: a typo must never leave one quiet.
+func TestASirenRingsWithItsTone(t *testing.T) {
+	for _, c := range []struct{ tone, want string }{
+		{"fire", "fire"}, {" Burglary ", "burglary"}, {"co", "co"}, {"water", "water"},
+		{"", ""}, {"critical", "critical"}, {"no such tone", ""},
+	} {
+		r := newRig(t, true)
+		b := bellFor(r)
+		r.hushed.Store(true) // night: a siren rings all the same
+		if err := r.f.NotifySiren("Smoke in the kitchen", "Fire", "", "fire", 0, "", "", 100, 0, 0, 0, c.tone); err != nil {
+			t.Fatal(err)
+		}
+		n, up := r.f.Card()
+		if !up || !n.Critical {
+			t.Fatalf("tone %q: card %+v, up %v", c.tone, n, up)
+		}
+		if b.rings() != 1 || b.sirens[0] != c.want || b.steps[0] != volumeStep(100) {
+			t.Errorf("tone %q: rang %d times with siren %q, want %q", c.tone, b.rings(), b.sirens, c.want)
+		}
+	}
+}
+
+// What the bell is given for each siren: its own round for a siren, the critical tone otherwise.
+func TestSirenNotes(t *testing.T) {
+	for _, name := range []string{"", "critical", "nonsense"} {
+		if got := sirenNotes(name); len(got) != len(criticalTone) || got[0] != criticalTone[0] {
+			t.Errorf("siren %q does not ring the critical tone", name)
+		}
+	}
+	for _, name := range speaker.SirenSounds()[1:] {
+		if got := sirenNotes(name); len(got) == 0 || got[0].Clip == nil {
+			t.Errorf("siren %q rings %v, want its own sound", name, got)
+		}
+	}
 }

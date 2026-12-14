@@ -2720,6 +2720,7 @@ Or copy a WAVE file named for the sound into the device's sounds folder over SSH
 | `drop_in.wav` | the chime before a Drop In opens a room's microphones |
 | `announcement.wav` | the chime before an announcement, spoken or recorded |
 | `intercom_ring.wav` | the ring of every incoming call, intercom or phone, where **Call ring** is **Your own** |
+| `siren_fire.wav`, `siren_co.wav`, `siren_burglary.wav`, `siren_water.wav` | the ring of a critical notification sent with that `tone` ([notify_siren](actions.md#ring-a-siren)) |
 
 The timer and mute files play where **Home Assistant sounds** is on, and an alarm set to the
 Home Assistant sound plays `timer_finished.wav` either way. A file has to be 16-bit, at

@@ -16,7 +16,8 @@ import (
 // ownable are the clips a recording of the owner's own can stand in for, in the order the setup page
 // lists them.
 var ownable = []*Clip{ClipWake, ClipFailure, ClipCanceled, ClipTimer, ClipAlarm, ClipMuteOn, ClipMuteOff,
-	ClipListenEnd, ClipButton, ClipVolume, ClipBTConnect, ClipIntercomRing, ClipDropIn, ClipAnnounce}
+	ClipListenEnd, ClipButton, ClipVolume, ClipBTConnect, ClipIntercomRing, ClipDropIn, ClipAnnounce,
+	ClipSirenFire, ClipSirenCO, ClipSirenBurglary, ClipSirenWater}
 
 // MaxOwnUpload is the most a recording sent from the setup page may be: ten seconds of 16-bit stereo
 // at Rate, and room for the header and the extra chunks a converter writes. Anything longer cannot be
@@ -193,6 +194,12 @@ func PreviewOwn(name string) error {
 		notes = DropInSound()
 	case ClipAnnounce:
 		notes = AnnounceSound()
+	default:
+		for _, sr := range sirens {
+			if sr.clip == c {
+				notes, _ = SirenSound(sr.name)
+			}
+		}
 	}
 	Sound().Interject(func(p *Player) { p.Chime(previewLevel, notes...) })
 	return nil

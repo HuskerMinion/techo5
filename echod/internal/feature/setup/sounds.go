@@ -38,6 +38,10 @@ var soundTitles = map[string][2]string{
 	"drop_in":             {"web_sounds_drop_in", "web_sounds_drop_in_when"},
 	"announcement":        {"web_sounds_announcement", "web_sounds_announcement_when"},
 	"intercom_ring":       {"web_sounds_intercom_ring", "web_sounds_intercom_ring_when"},
+	"siren_fire":          {"web_sounds_siren_fire", "web_sounds_siren_fire_when"},
+	"siren_co":            {"web_sounds_siren_co", "web_sounds_siren_co_when"},
+	"siren_burglary":      {"web_sounds_siren_burglary", "web_sounds_siren_burglary_when"},
+	"siren_water":         {"web_sounds_siren_water", "web_sounds_siren_water_when"},
 }
 
 // soundsSection lists the sounds, whether each is the device's own or one sent here, and takes a file
