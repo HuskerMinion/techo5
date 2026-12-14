@@ -968,6 +968,7 @@ func (p *Player) Run(ctx context.Context) error {
 		return errors.New("speaker: the playback device is not held")
 	}
 	buf := make([]byte, period*Channels*Bits/8)
+	defer raiseWritePriority()()
 
 	// The order the vendor HAL uses on a route change: route with the amplifier off, let the
 	// codec sit idle, enable the amplifier, then feed. An amplifier mute (MuteSwitch) is held through
