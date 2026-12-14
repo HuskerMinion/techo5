@@ -331,6 +331,9 @@ func readBuildID(realSystem, systemDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read build.prop: %w", err)
 	}
+	if st, err := os.Lstat(propPath); err != nil || !st.Mode().IsRegular() {
+		return "", fmt.Errorf("build.prop is not a regular file")
+	}
 	f, err := os.Open(propPath)
 	if err != nil {
 		return "", fmt.Errorf("open build.prop: %w", err)
