@@ -283,6 +283,10 @@ func TestAudioPlayToldWhenHeld(t *testing.T) {
 	default:
 	}
 
+	// Playing again first: after the claims above, a quiet moment longer than the idle time rightly gives
+	// the speaker back, and then a newer source has nothing to hold (a CI flake under load, 2026-12-14).
+	w.Write(make([]byte, 4*960))
+	waitFor(t, func() bool { return bg.Playing() == speaker.Producer(pa) }, "the audio did not take the speaker again")
 	bg.Took(newer)
 	t.Cleanup(func() { bg.Gave(newer) })
 	next(true, "held again")
