@@ -278,6 +278,11 @@ func newDetect() *Detect {
 	e.OnDetect = func(slot int) {
 		c := config.Get()
 		st := phone.Get().State()
+		heardAt := time.Now()
+		if st.Phase != phone.Idle && slot != StopSlot && slot != HangupSlot && !isCommandSlot(slot) {
+			// Tell the far end of an intercom call this room heard a wake word of its own (#948).
+			phone.NoteOwnWake()
+		}
 		var (
 			talking  bool
 			refLoud  bool
@@ -302,6 +307,30 @@ func newDetect() *Detect {
 			turnOpen: voice.Get().Busy(),
 			waiting:  st.Waiting,
 			takes:    takes.Get().Holding(),
+		}
+		openTurn := func(slot int, h heard, accepted []any) {
+			if accepted == nil && h.phase != phone.Idle {
+				attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_ref_loud", refLoud, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
+				attrs = append(attrs, nearInfo.LogAttrs()...)
+				if (talking || refLoud) && audible && near {
+					slog.Info("wake word during a call heard over the far end", attrs...)
+				} else {
+					slog.Info("wake word during a call", attrs...)
+				}
+			}
+			// Heard here while Home Assistant's engine is listening too (config.OnHA), it still wakes:
+			// the run there is closed and the turn opens here. The same word heard by both opens one
+			// turn, since a wake word while listening is ignored.
+			//
+			// The other devices that heard it may be asked first which of them heard it best
+			// (feature/nearest); with that off, or nobody to ask, the turn opens at once as it always
+			// has.
+			// Before the turn opens, so that whatever the turn sets off already reads where it came from
+			// and carries the score and cutoff the word crossed at.
+			d.direction.set()
+			prob, cutoff := d.engine.Detection(slot)
+			voice.Get().WakeCrossed(slot, prob, cutoff, time.Now())
+			d.wakeHeard(slot)
 		}
 		switch routeFor(slot, h) {
 		case routeHangUp:
@@ -334,30 +363,16 @@ func newDetect() *Detect {
 		case routeFarEnd:
 			attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_ref_loud", refLoud, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
 			attrs = append(attrs, nearInfo.LogAttrs()...)
+			// On an intercom call whose far end reports its own wake words, one it did not report first is
+			// this room's, whatever the echo canceller could prove (phone/farwake.go).
+			if proven, ok := phone.OwnWake(heardAt); ok && proven {
+				slog.Info("wake word during a call heard here first, the far end did not hear it", attrs...)
+				openTurn(slot, h, attrs)
+				break
+			}
 			slog.Info("wake word during a call ignored, the far end was talking", attrs...)
 		case routeTurn:
-			if h.phase != phone.Idle {
-				attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_ref_loud", refLoud, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
-				attrs = append(attrs, nearInfo.LogAttrs()...)
-				if (talking || refLoud) && audible && near {
-					slog.Info("wake word during a call heard over the far end", attrs...)
-				} else {
-					slog.Info("wake word during a call", attrs...)
-				}
-			}
-			// Heard here while Home Assistant's engine is listening too (config.OnHA), it still wakes:
-			// the run there is closed and the turn opens here. The same word heard by both opens one
-			// turn, since a wake word while listening is ignored.
-			//
-			// The other devices that heard it may be asked first which of them heard it best
-			// (feature/nearest); with that off, or nobody to ask, the turn opens at once as it always
-			// has.
-			// Before the turn opens, so that whatever the turn sets off already reads where it came from
-			// and carries the score and cutoff the word crossed at.
-			d.direction.set()
-			prob, cutoff := d.engine.Detection(slot)
-			voice.Get().WakeCrossed(slot, prob, cutoff, time.Now())
-			d.wakeHeard(slot)
+			openTurn(slot, h, nil)
 		default:
 			slog.Debug("wake word ignored during a call or a talk through a camera", "slot", slot+1)
 		}
