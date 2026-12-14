@@ -355,6 +355,8 @@ type roundRenderer struct {
 	// canvas goes over the picture (render_video_spot.go).
 	videoZones []videoZone
 	videoOver  image.Rectangle
+	// covers is the lines and rings drawn each frame, as pixels and coverage (cover_spot.go).
+	covers coverCache
 	// seekBars is the video's bar to seek on, as the Show's renderer has it (seekbar.go).
 	seekBars seekBars
 }
@@ -794,6 +796,19 @@ func (r *roundRenderer) arc(r0, r1 float64, a0, a1 float64, c color.RGBA) {
 // ringAt is arc about any center.
 func (r *roundRenderer) ringAt(cx, cy, r0, r1 float64, a0, a1 float64, c color.RGBA) {
 	full := a1-a0 >= 2*math.Pi-1e-9
+	if full {
+		// A whole ring is the same pixels at the same coverage every frame (the rim, the track):
+		// worked out once, then only blended (cover_spot.go).
+		r.covers.apply(r, coverKey{kind: 'r', a: [5]float64{cx, cy, r0, r1}}, c, func(put func(x, y int, cover float64)) {
+			r.ringCover(cx, cy, r0, r1, a0, a1, true, put)
+		})
+		return
+	}
+	r.ringCover(cx, cy, r0, r1, a0, a1, false, r.blend3(c))
+}
+
+// ringCover calls put with each pixel of the ring and how much of it the ring covers.
+func (r *roundRenderer) ringCover(cx, cy, r0, r1 float64, a0, a1 float64, full bool, put func(x, y int, cover float64)) {
 	b := r.dst.Rect
 	outer, inner := r1+1, r0-1
 	for y := max(int(cy-r1)-1, b.Min.Y); y <= min(int(cy+r1)+1, b.Max.Y-1); y++ {
@@ -834,7 +849,7 @@ func (r *roundRenderer) ringAt(cx, cy, r0, r1 float64, a0, a1 float64, c color.R
 					}
 				}
 				cover := math.Min(math.Min(d-(r0-1), (r1+1)-d), 1)
-				r.blend(x, y, c, cover)
+				put(x, y, cover)
 			}
 		}
 	}
@@ -857,6 +872,15 @@ func (r *roundRenderer) discAt(cx, cy, rad float64, c color.RGBA) {
 
 // line strokes a segment w wide with round ends.
 func (r *roundRenderer) line(x0, y0, x1, y1, w float64, c color.RGBA) {
+	// The same line is drawn every frame (a clock's ticks and hands change at most each second):
+	// its pixels and coverage are worked out once, then only blended (cover_spot.go).
+	r.covers.apply(r, coverKey{kind: 'l', a: [5]float64{x0, y0, x1, y1, w}}, c, func(put func(x, y int, cover float64)) {
+		r.lineCover(x0, y0, x1, y1, w, put)
+	})
+}
+
+// lineCover calls put with each pixel of the line and how much of it the line covers.
+func (r *roundRenderer) lineCover(x0, y0, x1, y1, w float64, put func(x, y int, cover float64)) {
 	hw := w / 2
 	dx, dy := x1-x0, y1-y0
 	l2 := dx*dx + dy*dy
@@ -870,8 +894,14 @@ func (r *roundRenderer) line(x0, y0, x1, y1, w float64, c color.RGBA) {
 			if l2 > 0 {
 				t = math.Min(math.Max(((px-x0)*dx+(py-y0)*dy)/l2, 0), 1)
 			}
-			d := math.Hypot(px-(x0+t*dx), py-(y0+t*dy))
-			r.blend(x, y, c, math.Min(hw+0.5-d, 1))
+			ex, ey := px-(x0+t*dx), py-(y0+t*dy)
+			// Farther than the line reaches (by more than rounding could move it): covered by nothing,
+			// and not worth a square root.
+			if reach := hw + 0.5; ex*ex+ey*ey > reach*reach*(1+1e-9) {
+				continue
+			}
+			d := math.Hypot(ex, ey)
+			put(x, y, math.Min(hw+0.5-d, 1))
 		}
 	}
 }
@@ -906,6 +936,11 @@ func (r *roundRenderer) clear() {
 // dim darkens the whole canvas by alpha.
 func (r *roundRenderer) dim(alpha uint8) {
 	washOver(r.dst, r.dst.Rect, color.RGBA{0, 0, 0, alpha})
+}
+
+// blend3 is blend with c for put.
+func (r *roundRenderer) blend3(c color.RGBA) func(x, y int, cover float64) {
+	return func(x, y int, cover float64) { r.blend(x, y, c, cover) }
 }
 
 func (r *roundRenderer) blend(x, y int, c color.RGBA, cover float64) {
