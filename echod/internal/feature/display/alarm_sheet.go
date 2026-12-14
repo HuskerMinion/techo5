@@ -973,6 +973,11 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	r.roundFill(btn, pal.rad, pal.accent, pal.accent)
 	r.text(fc.button, done, btn.Min.X+(bw-r.width(fc.button, done))/2, btn.Min.Y+btnH/2+r.s(9), pal.bg)
 	zones = append(zones, mediaZone{r: btn, kind: alarmPartDone})
+	if v.keypad {
+		// A screenshot (/screen.png, a camera on the screen in Home Assistant) never shows the keypad: the
+		// key lit under a finger and the dots would give the code away, a frame at a time.
+		r.addSecret(card)
+	}
 	if z, ok := r.pressPart(zones, card); ok {
 		r.pressOnPart(z.r, pal)
 	}

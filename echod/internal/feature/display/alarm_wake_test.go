@@ -355,3 +355,23 @@ func TestTheAlarmSheetComesBeforeACast(t *testing.T) {
 		t.Error("a cast would hide the keypad")
 	}
 }
+
+// A screenshot never shows the keypad: the key lit under a finger would give the code away (release
+// review 2026-12-14).
+func TestTheAlarmKeypadIsKeptOutOfScreenshots(t *testing.T) {
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if up(d) == nil {
+		t.Fatal("no sheet")
+	}
+	r := d.r
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanels(),
+		dashAlarm: d.alarmViewNow()})
+	r.portalPillMu.Lock()
+	n := len(r.secrets)
+	r.portalPillMu.Unlock()
+	if n == 0 {
+		t.Error("the keypad is not marked as kept out of screenshots")
+	}
+}
