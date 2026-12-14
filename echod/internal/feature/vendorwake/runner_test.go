@@ -211,13 +211,19 @@ func TestRunnerWaitsForThePreviousAndReportsReady(t *testing.T) {
 	eventually(t, "never ready", r.Ready)
 }
 
-// Stopped while it waits for the previous one, a Runner ends without starting anything.
+// Stopped while it waits for the previous one, a Runner ends without starting anything, and is done only
+// once the previous one is: a word chosen again after it must still wait for that helper (release review).
 func TestRunnerStoppedWhileWaiting(t *testing.T) {
 	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
 		t.Error("spawned")
 		return nil, errors.New("no")
 	})
-	r := Start(adoptedStore(t), Locale, make(chan struct{}))
+	prev := make(chan struct{})
+	r := Start(adoptedStore(t), Locale, prev)
+	if r.StopWithin(100 * time.Millisecond) {
+		t.Fatal("done while the previous one still runs")
+	}
+	close(prev)
 	if !r.StopWithin(time.Second) {
 		t.Fatal("did not stop")
 	}

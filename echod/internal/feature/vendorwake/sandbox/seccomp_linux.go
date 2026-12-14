@@ -489,6 +489,7 @@ func installSeccompFilter(logOnly bool) error {
 		0,
 	)
 	runtime.KeepAlive(filter)
+	runtime.KeepAlive(&prog) // unix.Prctl takes a uintptr: nothing else keeps prog where it was
 	if err != nil {
 		return fmt.Errorf("prctl(PR_SET_SECCOMP): %w", err)
 	}

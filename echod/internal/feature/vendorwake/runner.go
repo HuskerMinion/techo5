@@ -206,6 +206,9 @@ func Start(store, locale string, after <-chan struct{}) *Runner {
 			select {
 			case <-after:
 			case <-ctx.Done():
+				// Done only once the one before has ended too: a word chosen again right after must
+				// still wait for that helper, not start beside it.
+				<-after
 				close(r.done)
 				return
 			}
@@ -328,6 +331,9 @@ func (r *Runner) once(ctx context.Context) error {
 		return err
 	}
 	defer h.Close()
+	// A detection the last helper made as it stopped is not this one's: it would wake the device the
+	// moment this helper is ready.
+	r.heard.Store(false)
 	r.ready.Store(true)
 	defer r.ready.Store(false)
 	// Frames queued while no helper ran are stale.

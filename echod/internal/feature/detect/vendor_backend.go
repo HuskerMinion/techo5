@@ -114,6 +114,18 @@ func (b *vendorBackend) close() {
 		}()
 	}
 	wg.Wait()
+	// Engines let go of earlier (a word changed, or given up on) may still be tidying up: a copy from Fire
+	// OS ends by unmounting it, so the daemon waits for them too, within the same bound.
+	deadline := time.NewTimer(closeWait)
+	defer deadline.Stop()
+	for id, done := range b.stopping {
+		select {
+		case <-done:
+		case <-deadline.C:
+			slog.Warn("vendor wake engine still stopping at close", "id", id)
+			return
+		}
+	}
 }
 
 // closeWait bounds close's wait for the engines.

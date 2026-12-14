@@ -213,6 +213,15 @@ func Adopt(opts Options) (Result, error) {
 					return Result{}, fmt.Errorf("remove stale backup directory: %w", err)
 				}
 			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			// A run that stopped between its two renames left the last copy as the backup only: it is
+			// put back, then checked like any copy (and replaced if it is not right), rather than left on
+			// the flash for good.
+			if st, err := os.Lstat(backupDir); err == nil && st.IsDir() {
+				if err := os.Rename(backupDir, dstDir); err != nil {
+					return Result{}, fmt.Errorf("put back the last copy: %w", err)
+				}
+			}
 		}
 	}
 
