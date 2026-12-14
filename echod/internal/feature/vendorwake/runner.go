@@ -25,6 +25,8 @@ const (
 	WordID     = "vendor_alexa" // wake.VendorPrefix + "alexa"; this package stays free of lib/wake (and TFLite) for vendorwake-exec
 	WordPhrase = "Alexa (Amazon's engine)"
 
+	// wordKeyword is the keyword the word's model set reports for the word itself.
+	wordKeyword = "ALEXA"
 	// Locale is the keyword model set the helper loads. The sandbox only knows en-US's for now.
 	Locale = "en-US"
 
@@ -347,6 +349,7 @@ func (r *Runner) once(ctx context.Context) error {
 	}
 	lines := h.Lines()
 	stalls := 0
+	var lastEnd uint64 // where the last accepted word ended, in this helper's samples
 	for {
 		select {
 		case <-ctx.Done():
@@ -355,9 +358,16 @@ func (r *Runner) once(ctx context.Context) error {
 			if !ok {
 				return errors.New("the helper ended its output")
 			}
-			// Type 2 is an accepted detection; 0 is a candidate the engine turned down.
-			if d.Type == 2 {
-				r.heard.Store(true)
+			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the word's own
+			// keyword wakes: the ALEXA set also spots STOP right after it, which would make "Alexa, stop"
+			// two wakes. And the Dot 4 and Dot 5 engine reports one word a second time about a second
+			// later, past the detector's refractory (bench Dot 5, 2026-12-14): an accept that begins
+			// before the last one ended is that word again.
+			if d.Type == 2 && d.Keyword == wordKeyword {
+				if lastEnd == 0 || d.Begin >= lastEnd {
+					r.heard.Store(true)
+				}
+				lastEnd = max(lastEnd, d.End)
 			}
 		case f := <-r.frames:
 			err := h.Write(f)

@@ -118,6 +118,26 @@ func TestRunnerFeedsAndHears(t *testing.T) {
 	}
 }
 
+// One word reported twice (the Dot 4 and Dot 5 engine's second report, beginning inside the first) wakes
+// once, a STOP the ALEXA set spots after the word not at all, and the next word again (bench Dot 5).
+func TestRunnerHearsEachWordOnce(t *testing.T) {
+	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil)
+	defer r.Stop()
+	eventually(t, "never ready", r.Ready)
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 111040, End: 120000}
+	eventually(t, "first report not heard", r.Heard)
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 118880, End: 136320}
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 137000, End: 142000}
+	time.Sleep(50 * time.Millisecond)
+	if r.Heard() {
+		t.Fatal("the same word, or its STOP, was heard again")
+	}
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 150560, End: 158400}
+	eventually(t, "the next word not heard", r.Heard)
+}
+
 // A helper that keeps stopping is restarted with a pause, then given up on after crashCap stops.
 func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 	swap(t, &backoffMin, time.Millisecond)
