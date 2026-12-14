@@ -753,8 +753,13 @@ func (d *Display) alarmSend(s *alarmSheet, v *alarmView, service, code string, a
 	alarmBegin(s.entity, service, v.now.State, code != "", route == alarmRouteSecret, v.now.Refusal, at)
 	entity := s.entity
 	alarmCall(entity, service, code, route, func(err error) { d.alarmAnswered(entity, at, err) })
-	// Judged once its time is up, with or without a sheet to show it, and with a frame to draw it.
+	// Judged once its time is up, with or without a sheet to show it, and with a frame to draw it; a call
+	// waiting for Home Assistant's answer is looked at again once that wait is over too, so it is settled
+	// even if no answer ever reaches alarmAnswered.
 	time.AfterFunc(alarmSettle, d.alarmSettled)
+	if route == alarmRouteSecret {
+		time.AfterFunc(alarmReplyGrace+time.Second, d.alarmSettled)
+	}
 }
 
 // alarmColor is the color a state is shown in.

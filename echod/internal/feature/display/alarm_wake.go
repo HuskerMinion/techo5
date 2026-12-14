@@ -123,6 +123,9 @@ func (d *Display) openAlarmAuto(entity string) {
 	d.dash, d.dashHeld, d.dashTouched, d.dashNight = true, true, time.Now(), true
 	d.drawer, d.sheet, d.deckUp = false, false, false
 	d.customs.up = ""
+	// The dashboard's other sheets go too: drawn after it and asked about a tap first, one left up would
+	// cover the keypad and take its taps.
+	d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
 	d.mu.Unlock()
 	old.clear()
 	d.wake()

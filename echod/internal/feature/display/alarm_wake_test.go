@@ -375,3 +375,20 @@ func TestTheAlarmKeypadIsKeptOutOfScreenshots(t *testing.T) {
 		t.Error("the keypad is not marked as kept out of screenshots")
 	}
 }
+
+// An alarm going off puts away a dashboard sheet that was up, which would cover the keypad and take its
+// taps (Gemini release review).
+func TestTheAlarmSheetPutsAwayTheOtherDashboardSheets(t *testing.T) {
+	d, set := wakeRig(t, true)
+	d.mu.Lock()
+	d.dashLibrary, d.dashMedia = &librarySheet{}, &mediaSheet{}
+	d.mu.Unlock()
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	d.mu.Lock()
+	lib, media := d.dashLibrary, d.dashMedia
+	d.mu.Unlock()
+	if up(d) == nil || lib != nil || media != nil {
+		t.Errorf("alarm %v, library %v, media %v", up(d) != nil, lib != nil, media != nil)
+	}
+}
