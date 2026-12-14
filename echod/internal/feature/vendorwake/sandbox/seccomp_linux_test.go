@@ -356,7 +356,7 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		})
 	}
 
-	// 6c. personality: only the 0xffffffff query is allowed.
+	// 6c. personality: only the 0xffffffff query and PER_LINUX32 (alone or with ADDR_LIMIT_32BIT) are allowed.
 	t.Run("personality_query_allow", func(t *testing.T) {
 		d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{0xffffffff}}
 		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
@@ -369,6 +369,21 @@ func TestSeccompFilterBehavior(t *testing.T) {
 			t.Fatalf("personality(PER_LINUX32) returned 0x%x, want ALLOW", got)
 		}
 	})
+	t.Run("personality_linux32_addr_limit_allow", func(t *testing.T) {
+		// A 32-bit kernel (Dot 2) starts processes with ADDR_LIMIT_32BIT, which the linker keeps.
+		d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{0x0800008}}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("personality(ADDR_LIMIT_32BIT|PER_LINUX32) returned 0x%x, want ALLOW", got)
+		}
+	})
+	for _, v := range []uint64{0x0800000, 0x0c00008 /* + READ_IMPLIES_EXEC */, 0x0840008 /* + ADDR_NO_RANDOMIZE */, 0} {
+		t.Run(fmt.Sprintf("personality_deny_%#x", v), func(t *testing.T) {
+			d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{v}}
+			if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+				t.Fatalf("personality(%#x) returned 0x%x, want EPERM", v, got)
+			}
+		})
+	}
 	t.Run("personality_set_deny", func(t *testing.T) {
 		d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{0x0400000}}
 		if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {

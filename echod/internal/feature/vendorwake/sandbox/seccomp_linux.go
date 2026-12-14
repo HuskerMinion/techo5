@@ -121,6 +121,11 @@ const (
 	armSysIoctl             uint32 = 54
 	armSysPersonality       uint32 = 136
 
+	// personality values the unit's linker sets (see the filter): PER_LINUX32, and the flag a 32-bit
+	// ARM kernel gives every process.
+	perLinux32     uint32 = 0x0008
+	addrLimit32bit uint32 = 0x0800000
+
 	// System and resource limit queries and self RLIMIT_AS lowering.
 	armSysSetrlimit  uint32 = 75
 	armSysSysinfo    uint32 = 116
@@ -324,15 +329,15 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	//   [c+22]            RET ERRNO|ENOSYS
 	//   [c+23]            RET defaultRet (ERRNO|EPERM or LOG)
 	c := 4 + nAllowed
-	allowIdx := c + 28
-	enosysIdx := c + 29
-	denyIdx := c + 30
+	allowIdx := c + 29
+	enosysIdx := c + 30
+	denyIdx := c + 31
 
 	if allowIdx-5 > 255 {
 		panic("seccomp allow-list exceeds classic BPF 8-bit jump offset")
 	}
 
-	filter := make([]unix.SockFilter, 0, c+31)
+	filter := make([]unix.SockFilter, 0, c+32)
 	filter = append(filter,
 		unix.SockFilter{Code: ldW, K: seccompDataArchOff},
 		unix.SockFilter{Code: jmpEQ, Jt: 1, Jf: 0, K: auditArchARM},
@@ -407,16 +412,19 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 24)), Jf: uint8(denyIdx - (c + 24)), K: armIoctlRndGetEntCnt},
 	)
 
-	// personality: allow only the query personality(0xffffffff) and PER_LINUX32
-	// (0x8), which the unit's bionic linker issues at startup on a 64-bit kernel
-	// ("error getting old personality value" / "error setting PER_LINUX32
-	// personality" and abort when refused). Both leave a 32-bit process as it is;
-	// every other persona stays denied.
+	// personality: allow only the query personality(0xffffffff) and PER_LINUX32,
+	// which the unit's bionic linker sets at startup, keeping the flags it already
+	// has ("error getting old personality value" / "error setting PER_LINUX32
+	// personality" and abort when refused). On a 64-bit kernel that is 0x8; a
+	// 32-bit kernel (Dot 2, Echo 2: 3.18 armv7l) starts every process with
+	// ADDR_LIMIT_32BIT, so there it is 0x00800008 (Dot 2, 2026-12-14). Both leave
+	// a 32-bit process as it is; every other persona stays denied.
 	filter = append(filter,
 		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: uint8(denyIdx - (c + 25)), K: armSysPersonality},
 		unix.SockFilter{Code: ldW, K: seccompDataArg0Lo},
 		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 27)), Jf: 0, K: 0xffffffff},
-		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 28)), Jf: uint8(denyIdx - (c + 28)), K: 0x0008},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 28)), Jf: 0, K: perLinux32},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 29)), Jf: uint8(denyIdx - (c + 29)), K: addrLimit32bit | perLinux32},
 	)
 
 	// Terminal allow, ENOSYS, and default deny/log returns.
