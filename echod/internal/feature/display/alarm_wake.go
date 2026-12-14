@@ -5,6 +5,7 @@ package display
 import (
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -28,6 +29,17 @@ var alarmEpisodes = struct {
 	seen map[string]bool
 }{seen: map[string]bool{}}
 
+// alarmDeferred is set when a check skipped an episode because a call or an add-on's page held the
+// screen: the frame loop then looks again (alarmFrameCheck), and otherwise costs one atomic load.
+var alarmDeferred atomic.Bool
+
+// alarmFrameCheck is the frame loop's look: only while a check has been deferred.
+func (d *Display) alarmFrameCheck() {
+	if alarmDeferred.Load() {
+		d.alarmWakeCheck()
+	}
+}
+
 // alarmActive is whether a state is one the screen wakes for.
 func alarmActive(state string) bool { return state == "pending" || state == "triggered" }
 
@@ -40,6 +52,7 @@ func (d *Display) alarmWakeCheck() {
 	if dashboard.Get().ActiveMode() != config.DashboardTessera {
 		return
 	}
+	alarmDeferred.Store(false) // set again below if something holds the screen
 	for _, entity := range tessera.Entities("alarm_control_panel") {
 		now, ok := (tessSheets{}).AlarmNow(entity)
 		if !ok {
@@ -73,6 +86,7 @@ func (d *Display) alarmWakeCheck() {
 		// What a call or an add-on's reserved screen holds waits: the episode is still open, so the sheet
 		// comes up as soon as they let go.
 		if alarmCallUp() || addonHoldingNow() {
+			alarmDeferred.Store(true)
 			continue
 		}
 		v := (&alarmSheet{entity: entity}).view(now, alarmClock())

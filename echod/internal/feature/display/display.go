@@ -3269,7 +3269,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 
 	now := time.Now()
-	d.alarmWakeCheck() // an episode that began under a call or an add-on's page opens once they let go
+	d.alarmFrameCheck() // an episode that began under a call or an add-on's page opens once they let go
 	d.boost.update(on && (view.Phase != "idle" || now.Sub(touched) < boostLinger))
 
 	d.mu.Lock()

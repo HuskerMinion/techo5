@@ -291,3 +291,30 @@ func TestSleepClosesTheSheetItSaw(t *testing.T) {
 		t.Error("sleep left the sheet")
 	}
 }
+
+// The frame's look at the alarms costs nothing unless a check was deferred by a call or a hold: with the
+// flag clear it does nothing, with it set it runs the check, which clears it once nothing holds.
+func TestTheFrameLooksAtAlarmsOnlyWhileDeferred(t *testing.T) {
+	d, set := wakeRig(t, true)
+	call := true
+	alarmCallUp = func() bool { return call }
+	alarmDeferred.Store(false)
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmFrameCheck() // flag clear: nothing is looked at
+	if up(d) != nil || alarmDeferred.Load() {
+		t.Fatal("the frame looked with no flag")
+	}
+	d.alarmWakeCheck() // under the call: deferred
+	if up(d) != nil || !alarmDeferred.Load() {
+		t.Fatalf("sheet %v deferred %v", up(d), alarmDeferred.Load())
+	}
+	d.alarmFrameCheck() // still held: stays deferred
+	if up(d) != nil || !alarmDeferred.Load() {
+		t.Fatal("opened over the call")
+	}
+	call = false
+	d.alarmFrameCheck()
+	if up(d) == nil || alarmDeferred.Load() {
+		t.Errorf("sheet %v deferred %v", up(d), alarmDeferred.Load())
+	}
+}
