@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/image/font"
+
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -686,9 +688,9 @@ func (r *paint) tessControl(row string, a image.Rectangle, t tessera.Placed, pal
 		if adj.entity == t.Entity {
 			v = adj.value
 		}
-		face := r.textFace(true, int(float64(sc(30))*float64(a.Dy())/float64(max(r.s(sc(48)), 1))+0.5))
+		size := int(float64(sc(30))*float64(a.Dy())/float64(max(r.s(sc(48)), 1)) + 0.5)
+		face, s := r.setpointText(v, size, up.Min.X-down.Max.X-r.s(sc(8)))
 		if face != nil {
-			s := strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) + "°"
 			r.text(face, s, a.Min.X+(a.Dx()-r.width(face, s))/2, a.Min.Y+a.Dy()/2+a.Dy()*11/48, pal.text)
 		}
 		return []dashTile{zone(down, "down"), zone(up, "up")}
@@ -984,4 +986,23 @@ func turnPage(v tessera.View, page, step int) (int, bool) {
 		return 0, false
 	}
 	return shown[next], true
+}
+
+// setpointText picks the face and text for a setpoint that has room pixels between the keys: the
+// face steps down while the number is wider than that, then the decimal goes, then the degree sign.
+// A number that fits is drawn as before, at size.
+func (r *paint) setpointText(v float64, size, room int) (font.Face, string) {
+	whole := strconv.FormatFloat(math.Round(v), 'f', -1, 64)
+	forms := []string{strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) + "°", whole + "°", whole}
+	var face font.Face
+	var s string
+	for _, s = range forms {
+		for sz := size; sz >= max(size*6/10, 1); sz -= max(size/10, 1) {
+			face = r.textFace(true, sz)
+			if face == nil || r.width(face, s) <= room {
+				return face, s
+			}
+		}
+	}
+	return face, s
 }

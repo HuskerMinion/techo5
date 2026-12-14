@@ -539,3 +539,20 @@ func TestTesseraPageArrowsTurnPagesWithoutStartingAssist(t *testing.T) {
 		t.Fatalf("after tapping prev at page 1: page=%d, want 0", d.tessPage)
 	}
 }
+
+// A setpoint never reaches over the - and + keys: in the gap of a one-cell-wide thermostat tile
+// "21.5°" steps down or loses its decimal, and a gap that holds it keeps the text as it was (#1014).
+func TestSetpointFitsBetweenKeys(t *testing.T) {
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	size := 30
+	whole := r.width(r.textFace(true, size), "19°")
+	for _, room := range []int{whole + 4, whole * 3 / 2, whole * 2} {
+		face, s := r.setpointText(21.5, size, room)
+		if face == nil || r.width(face, s) > room {
+			t.Fatalf("room %d: %q is %d wide", room, s, r.width(face, s))
+		}
+	}
+	if _, s := r.setpointText(21.5, size, 1000); s != "21.5°" {
+		t.Fatalf("a roomy gap drew %q", s)
+	}
+}
