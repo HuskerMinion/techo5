@@ -122,7 +122,7 @@ recorded and why it ended, never the word typed.
   past an expiry. Every other path on 8181 (`/announce`, the cameras,
   `/screen.png`, ONVIF, DLNA) stays plain HTTP: other devices, Home Assistant and add-ons address them
   as `http://<device>:8181/...` and cannot follow a redirect to a certificate of the owner's own. So
-  this protects what is typed on the page, not the other paths. A request over the tailnet is never
+  this protects what is typed on the page, not the other paths. A request over the VPN (Tailscale or NetBird) is never
   redirected (that link is encrypted). No lockout: an expired, not-yet-valid, removed, unreadable or
   switched-off certificate means plain HTTP again at the next request, with a log line, and the state
   is the sensor **Setup page HTTPS state** and the card. The switch **Setup page HTTPS** turns it off
@@ -130,10 +130,10 @@ recorded and why it ended, never the word typed.
   beside the other secrets (written to a temporary file and renamed, so a renewal replaces certificate
   and key together), is never logged, shown or returned, is removed by a reset, and the action is
   refused while the Home Assistant link has no encryption key of its own. The page takes a private key only when the request arrived over TLS, by one of the device's own
-  tailnet addresses (the address the connection reached, never a header or the source), or from the
+  VPN addresses (the address the connection reached, never a header or the source), or from the
   device itself; over plain HTTP from the home network the save form is replaced by a line saying where
   to paste it, and a post that still arrives that way is refused unread and logged. The first
-  certificate is therefore set by the Home Assistant action or over the tailnet. 8443 serves the same pages as 8181, with the same switches and gates (announcements and the camera
+  certificate is therefore set by the Home Assistant action or over the VPN. 8443 serves the same pages as 8181, with the same switches and gates (announcements and the camera
   views included), not only the setup page; only the setup paths are redirected. The daemon opens
   8443/tcp on Wi-Fi in its own firewall chain only while the TLS listener is up and removes it with the
   listener, so it works on the Dots and without a new image. The certificate file is parsed again only
@@ -144,15 +144,15 @@ recorded and why it ended, never the word typed.
 - **Same-origin only.** The session cookie is `SameSite=Strict`, every write is a POST carrying a
   token from the page it came from, and a request without one is refused — so a page on another site
   cannot make your browser change your device.
-- **Optionally off the LAN.** For a device on a tailnet, **Setup page over the tailnet only** (off by
+- **Optionally off the LAN.** For a device on Tailscale or NetBird, **Setup page over VPN only** (off by
   default, #975) opens the page the way Remote setup does every time and makes `/setup` and `/setup/…`
   answer 404 to the home network, so the clear-text hop is gone: WireGuard carries it. The web port
-  decides by the local address the connection arrived on (one of the device's own on the tailnet, IPv4 or
+  decides by the local address the connection arrived on (one of the device's own on the VPN, IPv4 or
   IPv6), never by a header; loopback is let through; every other path on the port (`/announce`,
-  `/camera.*`, `/screen.png`) is unchanged. It counts only while the device is connected to its tailnet
-  with an address of its own on it, so with no tailnet the page opens on the home network and nobody is
+  `/camera.*`, `/screen.png`) is unchanged. It counts only while the device is connected to its VPN
+  with an address of its own on it, so with no VPN the page opens on the home network and nobody is
   locked out; it can be turned off from Home Assistant, the Network tab and the device's settings
-  screen. See [tailscale.md](tailscale.md#setup-page-over-the-tailnet-only).
+  screen. See [tailscale.md](tailscale.md#setup-page-over-vpn-only).
 - **Small and bounded.** A request body has a low limit, the favorites list has a maximum, and a URL
   is checked for being an `http`/`https` URL before it is stored.
 
@@ -163,7 +163,7 @@ recorded and why it ended, never the word typed.
 - **A radio URL that does not play** is the device's problem to report, not the page's to guess:
   saving is not testing, and the page says so rather than implying a working station.
 - **Too many attempts** to authorize are refused for a while, and the refusal is logged.
-- **No lockout.** The tailnet-only switch has no effect while the device is not on a tailnet, and the
+- **No lockout.** The VPN-only switch has no effect while the device is not on a VPN, and the
   device's own screen can always turn it off.
 - **A restart forgets sessions.** That is a feature, not a limitation worth fixing.
 

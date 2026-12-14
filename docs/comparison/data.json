@@ -5809,7 +5809,7 @@
    ],
    "inbound-firewall": [
     "Yes",
-    "Setup page over the tailnet only: while Tailscale or NetBird is up the setup page answers only over the tailnet, and packets for the tailnet address that arrive over the Wi-Fi are dropped; off by default (v1.6.74)",
+    "Setup page over VPN only: while Tailscale or NetBird is up the setup page answers only over the VPN, and packets for the VPN address that arrive over the Wi-Fi are dropped; off by default (v1.6.74)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.76/docs/tailscale.md#setup-page-over-the-tailnet-only"
    ],
    "encrypted-peers": [
