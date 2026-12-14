@@ -44,6 +44,12 @@ func (d *Detect) wakeDropped(slot int, id string, now time.Time) {
 	// Keyed on the id's prefix, not on the reason being there: with the word in both slots the first
 	// drop takes the reason, and the second must still not be put back ([ring]'s check).
 	if strings.HasPrefix(id, wake.VendorPrefix) {
+		d.dropMu.Lock()
+		if d.vendorOff == nil {
+			d.vendorOff = map[string]bool{}
+		}
+		d.vendorOff[id] = true
+		d.dropMu.Unlock()
 		why, ok := vendorDropReason(id)
 		if !ok {
 			why = "Amazon's engine stopped"
@@ -71,6 +77,16 @@ func (d *Detect) wakeDropped(slot int, id string, now time.Time) {
 			d.reloadSaved()
 		})
 	})
+}
+
+// vendorGivenUp is whether the unit's own Amazon word was given up on since it was last chosen.
+func (d *Detect) vendorGivenUp(id string) bool {
+	if !strings.HasPrefix(id, wake.VendorPrefix) {
+		return false
+	}
+	d.dropMu.Lock()
+	defer d.dropMu.Unlock()
+	return d.vendorOff[id]
 }
 
 // addWakeProblem says one more thing on Wake word problem, after whatever the last load said.

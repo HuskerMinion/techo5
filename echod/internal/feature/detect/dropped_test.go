@@ -120,4 +120,9 @@ func TestAVendorWordDropShowsItsReasonAndStaysOut(t *testing.T) {
 	if scheduled != 0 {
 		t.Errorf("second slot put back %d times", scheduled)
 	}
+	// And no load but a choice starts it again: a restore on Home Assistant's next connection, an
+	// add-on's words changing or another word put back all leave it out (release review 2026-12-14).
+	if !d.vendorGivenUp("vendor_alexa") || d.vendorGivenUp("alexa") {
+		t.Errorf("given up: vendor %v, ours %v", d.vendorGivenUp("vendor_alexa"), d.vendorGivenUp("alexa"))
+	}
 }

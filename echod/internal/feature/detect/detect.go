@@ -87,9 +87,11 @@ type Detect struct {
 	// the device refuses drops the slot to no wake word, and its reason was only in the log.
 	wakeProblem *esphome.TextSensor
 
-	// dropMu guards lastDrop: when each wake word's model last failed on live audio (dropped.go).
-	dropMu   sync.Mutex
-	lastDrop map[string]time.Time
+	// dropMu guards lastDrop: when each wake word's model last failed on live audio (dropped.go), and
+	// vendorOff: the unit's own Amazon words given up on, left out of every load but a choice.
+	dropMu    sync.Mutex
+	lastDrop  map[string]time.Time
+	vendorOff map[string]bool
 
 	// frames is how the wake word loop keeps up: see newFrameEntities.
 	frames frameEntities
@@ -570,8 +572,12 @@ func (d *Detect) Actions() []*esphome.Action { return d.clips.actions() }
 func (d *Detect) load(ids []string) []string {
 	d.loading.Lock()
 	defer d.loading.Unlock()
-	// A selection or a start is a fresh look, so a selection restore gave up on is worth trying again.
+	// A selection or a start is a fresh look, so a selection restore gave up on is worth trying again,
+	// and so is Amazon's engine.
 	d.refused = nil
+	d.dropMu.Lock()
+	d.vendorOff = nil
+	d.dropMu.Unlock()
 	return d.loadLocked(ids)
 }
 
@@ -702,6 +708,13 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 		if !ok {
 			slog.Warn("unknown wake word", "slot", slot+1, "id", ids[slot])
 			problems = append(problems, fmt.Sprintf("Wake word %d (%s): not on this device or offered by Home Assistant", slot+1, ids[slot]))
+			d.engine.Clear(slot)
+			continue
+		}
+		if d.vendorGivenUp(m.ID) {
+			// Only a choice tries it again: a restore, an add-on's words changing or another word put
+			// back would otherwise start the engine that stopped, again and again.
+			problems = append(problems, fmt.Sprintf("Wake word %d (%s): Amazon's engine stopped; choose it again to retry, or choose another word", slot+1, m.ID))
 			d.engine.Clear(slot)
 			continue
 		}
