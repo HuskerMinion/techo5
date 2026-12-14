@@ -63,6 +63,9 @@ show/settings-sound-show8.png
 show/settings-connections-show8.png
 show/color-sheet-colors.png
 show/climate-sheet-den-1280.png
+show/alarm-sheet-alert-pending.png
+show/alarm-sheet-alert-triggered.png
+show/alarm-sheet-alert-nocode.png
 show/alarm-sheet-open.png
 show/alarm-sheet-no-key.png
 show/alarm-sheet-locked.png
