@@ -49,6 +49,14 @@ func (d *Display) alarmWakeCheck() {
 		if !alarmActive(now.State) {
 			delete(alarmEpisodes.seen, entity)
 			alarmEpisodes.mu.Unlock()
+			// The alarm is over: a sheet that came up for it goes, with what was typed, whether or not
+			// a frame is drawing it (a call, an add-on's page or a turn may be over it).
+			d.mu.Lock()
+			s := d.dashAlarm
+			d.mu.Unlock()
+			if s != nil && s.auto && s.entity == entity {
+				d.alarmClose(s)
+			}
 			continue
 		}
 		done := alarmEpisodes.seen[entity]
@@ -87,10 +95,11 @@ func (d *Display) openAlarmAuto(entity string) {
 	on := d.on
 	d.nightDark = false
 	d.mu.Unlock()
-	if !on {
-		d.apply(true, d.ceilingOrDefault(), false)
+	if !on && !coverClosed() {
+		d.apply(true, d.ceilingOrDefault(), false) // not under a closed cover: it waits there until it opens
 	}
 	s := &alarmSheet{entity: entity, auto: true}
+	s.touch(d)
 	d.mu.Lock()
 	old := d.dashAlarm
 	d.dashAlarm = s
@@ -123,11 +132,14 @@ func (d *Display) alarmSleep() {
 	d.mu.Lock()
 	s := d.dashAlarm
 	d.mu.Unlock()
-	if s != nil && s.auto && d.alarmUrgent() {
+	if s == nil {
+		return
+	}
+	if s.auto && d.alarmUrgent() {
 		s.mu.Lock()
 		s.code, s.action = "", ""
 		s.mu.Unlock()
 		return
 	}
-	d.alarmDrop()
+	d.alarmClose(s) // the one that was looked at, not one that came up since
 }

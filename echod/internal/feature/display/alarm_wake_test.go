@@ -240,3 +240,54 @@ func TestTheAlarmSheetComesBeforeThePage(t *testing.T) {
 		t.Error("not urgent")
 	}
 }
+
+// A code typed on a sheet that came up for an alarm does not outlive the alarm, even when no frame is
+// drawing it; the digits alone go after 30 s without a touch, the sheet staying; a cover closed over the
+// screen keeps it dark.
+func TestAnAutoSheetsCodeDoesNotOutliveTheEpisode(t *testing.T) {
+	prev := alarmIdle
+	alarmIdle = 200 * time.Millisecond
+	t.Cleanup(func() { alarmIdle = prev })
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	s := up(d)
+	if s == nil {
+		t.Fatal("no sheet")
+	}
+	typeCode(t, d, d.r, "12") // touches restart the time
+	if codeOf(s) != "12" {
+		t.Fatalf("code %q", codeOf(s))
+	}
+	time.Sleep(time.Second)
+	if codeOf(s) != "" || up(d) != s {
+		t.Errorf("after the idle time: code %q, sheet kept %v", codeOf(s), up(d) == s)
+	}
+	typeCode(t, d, d.r, "34")
+	set(map[string]string{house1: "disarmed", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck() // no frame is drawing the sheet
+	if up(d) != nil || codeOf(s) != "" {
+		t.Errorf("sheet %v code %q after the alarm ended", up(d), codeOf(s))
+	}
+}
+
+func TestTheAlarmDoesNotLightTheScreenUnderAClosedCover(t *testing.T) {
+	d, set := wakeRig(t, true)
+	useCover(t, &fakeCover{here: true, closed: true})
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if up(d) == nil || d.on {
+		t.Errorf("sheet %v, screen on %v", up(d), d.on)
+	}
+}
+
+// Going to sleep closes the sheet that was looked at, not one that came up after.
+func TestSleepClosesTheSheetItSaw(t *testing.T) {
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "armed_home", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.openAlarm(house1)
+	d.alarmSleep()
+	if up(d) != nil {
+		t.Error("sleep left the sheet")
+	}
+}

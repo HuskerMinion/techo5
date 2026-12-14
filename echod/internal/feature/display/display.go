@@ -766,7 +766,7 @@ func build() *Display {
 		d.wake()
 	})
 	btaudio.Get().Changed.Listen(func(btaudio.State) { d.wake() })
-	phone.Get().Changed.Listen(func(phone.State) { d.wake() })
+	phone.Get().Changed.Listen(func(phone.State) { d.alarmWakeCheck(); d.wake() })
 	doorbell.Get().Changed.Listen(func(struct{}) { d.wake() })
 	camstream.Get().Changed.Listen(func(struct{}) {
 		d.relight(true) // a dark panel keeps a little light while the camera is watched (watchedLight)
@@ -3269,6 +3269,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 
 	now := time.Now()
+	d.alarmWakeCheck() // an episode that began under a call or an add-on's page opens once they let go
 	d.boost.update(on && (view.Phase != "idle" || now.Sub(touched) < boostLinger))
 
 	d.mu.Lock()

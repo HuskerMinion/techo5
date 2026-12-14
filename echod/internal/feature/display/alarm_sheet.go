@@ -517,11 +517,19 @@ func (d *Display) openAlarm(entity string) bool {
 func (s *alarmSheet) touch(d *Display) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.auto {
-		return // one that came up for an alarm stays while it goes on
-	}
 	if s.idle != nil {
 		s.idle.Stop()
+	}
+	if s.auto {
+		// One that came up for an alarm stays while it goes on, but what was typed does not wait for
+		// whoever comes next.
+		s.idle = time.AfterFunc(alarmIdle, func() {
+			s.mu.Lock()
+			s.code, s.action = "", ""
+			s.mu.Unlock()
+			d.wake()
+		})
+		return
 	}
 	s.idle = time.AfterFunc(alarmIdle, func() { d.alarmClose(s) })
 }
