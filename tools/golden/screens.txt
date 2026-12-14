@@ -53,6 +53,10 @@ show/nowplaying-music-assistant-radio-show8.png
 show/nowplaying-lyrics-show8.png
 show/nowplaying-library-show8.png
 show/nowplaying-modern-library-show8.png
+show/nowplaying-timers-show8.png
+show/nowplaying-modern-timers-show8.png
+show/nowplaying-timers.png
+show/nowplaying-modern-timers.png
 show/clock-music-strip-library-show8.png
 show/media-sheet-full.png
 show/media-sheet-controls-only.png
