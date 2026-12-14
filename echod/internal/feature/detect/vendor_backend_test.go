@@ -141,3 +141,31 @@ func TestVendorWordChosenAgainWaitsForTheLast(t *testing.T) {
 		t.Fatal("the second engine was not told to wait for the first")
 	}
 }
+
+// A backend built while another still closes (a word chosen right after a mute) starts its engine only
+// after the old one has ended: the stop chain is kept outside the backend (release review).
+func TestANewVendorBackendWaitsForOneStillClosing(t *testing.T) {
+	old := &fakeVendor{done: make(chan struct{})}
+	var got []<-chan struct{}
+	was := startVendor
+	n := 0
+	startVendor = func(_ wake.Model, after <-chan struct{}) vendorRunner {
+		got = append(got, after)
+		n++
+		if n == 1 {
+			return old
+		}
+		return &fakeVendor{}
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+	a := newVendorBackend()
+	_ = a.load(vendorWord())
+	a.close() // its runner is told to stop; old.done is still open
+	b := newVendorBackend()
+	_ = b.load(vendorWord())
+	if len(got) != 2 || got[1] == nil || got[1] != old.Done() {
+		t.Fatalf("the new engine does not wait for the closing one: %v", got)
+	}
+	close(old.done)
+}

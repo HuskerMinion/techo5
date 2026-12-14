@@ -270,14 +270,16 @@ func guardFirst(tool string) bool {
 	// Any other copy, the last one each time, with INPUT read again just before each: numbers read once
 	// would go stale if another program (tailscaled) put a rule in meanwhile, and the wrong rule would go.
 	for range guardBlindMax + 2 {
-		last := -1
-		for i := len(rules) - 1; i >= 1; i-- {
+		// The topmost copy is the one kept, wherever a rule put in meanwhile has moved it: only a copy
+		// below it goes, so the last jump is never the one taken out.
+		first, last := slices.Index(rules, jump), -1
+		for i := len(rules) - 1; i > first; i-- {
 			if rules[i] == jump {
 				last = i
 				break
 			}
 		}
-		if last < 0 {
+		if first < 0 || last < 0 {
 			break
 		}
 		if doorRun(tool, "-D", "INPUT", strconv.Itoa(last+1)) != nil {
@@ -285,6 +287,11 @@ func guardFirst(tool string) bool {
 		}
 		if rules = inputRules(tool); rules == nil {
 			break
+		}
+		if len(rules) == 0 || rules[0] != jump {
+			// Something went on top meanwhile (tailscaled puts its own jump first as it starts): not
+			// first now, so the next round puts it first again ([ring]'s check).
+			return false
 		}
 	}
 	return true

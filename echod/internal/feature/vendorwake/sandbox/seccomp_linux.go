@@ -5,6 +5,7 @@ package sandbox
 import (
 	"fmt"
 	"runtime"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -481,15 +482,14 @@ func installSeccompFilter(logOnly bool) error {
 		Len:    uint16(len(filter)),
 		Filter: &filter[0],
 	}
-	err := unix.Prctl(
-		unix.PR_SET_SECCOMP,
-		unix.SECCOMP_MODE_FILTER,
-		uintptr(unsafe.Pointer(&prog)),
-		0,
-		0,
-	)
+	// syscall.Syscall, not unix.Prctl: the compiler keeps what a pointer turned uintptr points at where
+	// it is for the call (unsafe.Pointer rule 4), which a plain function taking a uintptr does not.
+	var err error
+	if _, _, errno := syscall.Syscall(syscall.SYS_PRCTL, unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER,
+		uintptr(unsafe.Pointer(&prog))); errno != 0 {
+		err = errno
+	}
 	runtime.KeepAlive(filter)
-	runtime.KeepAlive(&prog) // unix.Prctl takes a uintptr: nothing else keeps prog where it was
 	if err != nil {
 		return fmt.Errorf("prctl(PR_SET_SECCOMP): %w", err)
 	}

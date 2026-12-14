@@ -906,6 +906,8 @@ func (e *Engine) Quieted() bool {
 func (e *Engine) Quiet(on bool) {
 	// The engines taken out are closed after the lock is let go: Amazon's engine waits up to 5 s for its
 	// helper (vendorBackend.close), and the audio path must not wait on it.
+	// A backend built meanwhile (an unmute, a word chosen) still waits for these engines: their stop
+	// chain is kept outside the backend (vendorStops).
 	var closing []backend
 	e.mu.Lock()
 	defer func() {

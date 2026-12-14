@@ -72,30 +72,33 @@ func (d *Display) alarmWakeCheck() {
 			}
 			continue
 		}
-		// The episode is claimed in the same hold as the look, so two checks at once (Tessera, the phone,
-		// the frame loop) never both open it; a check that does not open it gives the claim back.
 		done := alarmEpisodes.seen[entity]
-		alarmEpisodes.seen[entity] = true
-		alarmEpisodes.mu.Unlock()
-		if done || now.WakeOff {
-			continue // already up for this episode, or this screen stays quiet for it
+		if !done && now.WakeOff {
+			alarmEpisodes.seen[entity] = true // this screen stays quiet for the episode
+			done = true
 		}
-		unclaim := func() {
-			alarmEpisodes.mu.Lock()
-			delete(alarmEpisodes.seen, entity)
-			alarmEpisodes.mu.Unlock()
+		alarmEpisodes.mu.Unlock()
+		if done {
+			continue
 		}
 		// What a call or an add-on's reserved screen holds waits: the episode is still open, so the sheet
 		// comes up as soon as they let go.
 		if alarmCallUp() || addonHoldingNow() {
-			unclaim()
 			alarmDeferred.Store(true)
 			continue
 		}
 		v := (&alarmSheet{entity: entity}).view(now, alarmClock())
 		if len(v.buttons) == 0 || (v.buttons[0].coded && !v.keypad) {
-			unclaim()
 			continue // a code the screen cannot type: it does not wake for what it cannot answer
+		}
+		// Claimed only now, looking again in the same hold: of two checks at once (Tessera, the phone, the
+		// frame loop) only one opens it, and one that could not answer never kept the other from it.
+		alarmEpisodes.mu.Lock()
+		claimed := alarmEpisodes.seen[entity]
+		alarmEpisodes.seen[entity] = true
+		alarmEpisodes.mu.Unlock()
+		if claimed {
+			continue
 		}
 		d.openAlarmAuto(entity)
 	}
@@ -137,6 +140,11 @@ func (d *Display) alarmUrgent() bool {
 	d.mu.Lock()
 	s := d.dashAlarm
 	d.mu.Unlock()
+	return alarmSheetUrgent(s)
+}
+
+// alarmSheetUrgent is alarmUrgent for a sheet already in hand.
+func alarmSheetUrgent(s *alarmSheet) bool {
 	if s == nil || !s.auto {
 		return false
 	}

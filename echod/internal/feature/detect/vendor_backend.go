@@ -2,6 +2,7 @@ package detect
 
 import (
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -36,23 +37,41 @@ var startVendor = func(_ wake.Model, after <-chan struct{}) vendorRunner {
 // clips work on it as on any other word. It never near-misses.
 type vendorBackend struct {
 	runners map[string]vendorRunner
-	// stopping is each let-go word's last engine until it has ended, so the word chosen again waits for it.
-	stopping map[string]<-chan struct{}
-	scores   map[string]float64
-	gone     []string
+	scores  map[string]float64
+	gone    []string
 }
 
 func newVendorBackend() *vendorBackend {
-	return &vendorBackend{runners: map[string]vendorRunner{}, stopping: map[string]<-chan struct{}{}, scores: map[string]float64{}}
+	return &vendorBackend{runners: map[string]vendorRunner{}, scores: map[string]float64{}}
+}
+
+// vendorStops is each let-go word's last engine until it has ended, so the word chosen again waits for
+// it: kept outside the backend, so a backend built while an old one still closes (a word chosen right
+// after a mute) waits too, and two helpers never share the sandbox's uid and memory cgroup.
+var vendorStops = struct {
+	mu sync.Mutex
+	m  map[string]<-chan struct{}
+}{m: map[string]<-chan struct{}{}}
+
+func putVendorStop(id string, done <-chan struct{}) {
+	vendorStops.mu.Lock()
+	vendorStops.m[id] = done
+	vendorStops.mu.Unlock()
+}
+
+func takeVendorStop(id string) <-chan struct{} {
+	vendorStops.mu.Lock()
+	defer vendorStops.mu.Unlock()
+	after := vendorStops.m[id]
+	delete(vendorStops.m, id)
+	return after
 }
 
 func (b *vendorBackend) load(m wake.Model) error {
 	if _, ok := b.runners[m.ID]; ok {
 		return nil
 	}
-	after := b.stopping[m.ID]
-	delete(b.stopping, m.ID)
-	b.runners[m.ID] = startVendor(m, after)
+	b.runners[m.ID] = startVendor(m, takeVendorStop(m.ID))
 	return nil
 }
 
@@ -62,7 +81,7 @@ func (b *vendorBackend) unload(id string) {
 	if r, ok := b.runners[id]; ok {
 		delete(b.runners, id)
 		delete(b.scores, id)
-		b.stopping[id] = r.Done()
+		putVendorStop(id, r.Done())
 		go r.Stop()
 	}
 }
@@ -105,6 +124,7 @@ func (b *vendorBackend) close() {
 	for id, r := range b.runners {
 		delete(b.runners, id)
 		delete(b.scores, id)
+		putVendorStop(id, r.Done()) // a backend built before this one has ended waits for it
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -116,9 +136,12 @@ func (b *vendorBackend) close() {
 	wg.Wait()
 	// Engines let go of earlier (a word changed, or given up on) may still be tidying up: a copy from Fire
 	// OS ends by unmounting it, so the daemon waits for them too, within the same bound.
+	vendorStops.mu.Lock()
+	waiting := maps.Clone(vendorStops.m)
+	vendorStops.mu.Unlock()
 	deadline := time.NewTimer(closeWait)
 	defer deadline.Stop()
-	for id, done := range b.stopping {
+	for id, done := range waiting {
 		select {
 		case <-done:
 		case <-deadline.C:
