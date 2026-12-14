@@ -714,10 +714,10 @@ func TestAnAlarmTileGivesItsSheetTheAddonsExtras(t *testing.T) {
 func TestACodedCallAsksForAnAnswer(t *testing.T) {
 	got := calls(t)
 	var answered error
-	CallSecretReply("alarm_control_panel.house", "alarm_control_panel.alarm_disarm", map[string]any{"code": "4321"},
+	CallSecretReply("alarm_control_panel.house", "alarm_control_panel.alarm_disarm", map[string]any{"code": "4321"}, "2025.12",
 		func(err error) { answered = err })
 	c := got()
-	if len(c) != 1 || !c[0].Secret || c[0].Reply == nil || c[0].Data["code"] != "4321" {
+	if len(c) != 1 || !c[0].Secret || c[0].Reply == nil || c[0].Data["code"] != "4321" || c[0].MinVersion != "2025.12" {
 		t.Fatalf("calls %+v", c)
 	}
 	c[0].Reply(nil, component.ErrNoAnswer)

@@ -76,11 +76,24 @@ type alarmAttempt struct {
 	// viaReply is a coded call sent as the device's own action, which Home Assistant answers (or, when
 	// the device is not allowed to perform actions, does not): it is not judged until it has.
 	viaReply, replied bool
+	repliedAt         time.Time // when the answer came: the panel's state follows it, not the call
 }
+
+// alarmAnswersSince is the first Home Assistant that answers a device's action. An older one runs the
+// action and never says so, which a code must not be sent to: a wrong code would never be counted.
+const alarmAnswersSince = "2025.12"
 
 // alarmReplyGrace is how long a call asked for an answer waits for it before it is given up on as not
 // allowed, though the answer itself comes sooner (api's replyWait) when it comes at all.
 const alarmReplyGrace = 15 * time.Second
+
+// settleFrom is when the panel's time to answer began: for a call Home Assistant answers, when it did.
+func (p *alarmAttempt) settleFrom() time.Time {
+	if p.viaReply && p.replied {
+		return p.repliedAt
+	}
+	return p.at
+}
 
 // alarmRefusalWindow is how long after a call a refusal from the panel is taken to answer it.
 const alarmRefusalWindow = 20 * time.Second
@@ -156,9 +169,12 @@ func alarmJudgeAttempt(now dashboard.AlarmNow, at time.Time) (msg, names string)
 	case at.Sub(p.at) >= alarmSettle && p.viaReply && !p.replied:
 		// Not answered at all is a device Home Assistant does not let perform actions, not a wrong code.
 		if at.Sub(p.at) >= alarmReplyGrace {
+			// Counted: Home Assistant may have run it and lost the answer, and a free retry is a way round
+			// the back-off. The hint still says what to turn on.
 			g.pend, msg = nil, "no_action"
+			alarmRejectedLocked(at)
 		}
-	case at.Sub(p.at) >= alarmSettle:
+	case at.Sub(p.settleFrom()) >= alarmSettle:
 		g.pend = nil
 		if p.coded {
 			msg = "not_accepted"
@@ -215,11 +231,14 @@ func (d *Display) alarmAnswered(entity string, sentAt time.Time, err error) {
 	p := g.pend
 	msg := ""
 	if p != nil && p.entity == entity && p.viaReply && p.at.Equal(sentAt) {
-		p.replied = true
+		p.replied, p.repliedAt = true, alarmClock()
 		switch {
 		case err == nil:
-		case errors.Is(err, component.ErrNoAnswer), errors.Is(err, component.ErrNoHomeAssistant):
+		case errors.Is(err, component.ErrNoHomeAssistant):
+			g.pend, msg = nil, "no_ha" // nothing was sent: free
+		case errors.Is(err, component.ErrNoAnswer):
 			g.pend, msg = nil, "no_action"
+			alarmRejectedLocked(alarmClock())
 		default:
 			g.pend, msg = nil, "not_accepted"
 			alarmRejectedLocked(alarmClock())
@@ -228,7 +247,8 @@ func (d *Display) alarmAnswered(entity string, sentAt time.Time, err error) {
 	g.mu.Unlock()
 	d.alarmDeliver(entity, msg, "", alarmClock())
 	if err == nil {
-		d.alarmSettled() // the state may already be what it will be
+		// The state follows the answer, not the call: judged a settle after it.
+		time.AfterFunc(alarmSettle, d.alarmSettled)
 	}
 	d.wake()
 }
@@ -321,49 +341,49 @@ var alarmWords = map[string]map[string]string{
 		"disarming": "Disarming", "triggered": "Triggered",
 		"arm_home": "Arm home", "arm_away": "Arm away", "arm_night": "Arm night", "arm_vacation": "Arm vacation",
 		"arm_custom_bypass": "Custom bypass", "disarm": "Disarm", "done": "Done", "clear": "Clear", "enter": "Enter",
-		"not_accepted": "Not accepted", "no_action": "Turn on \"Allow the device to perform Home Assistant actions\"", "wrong_code": "Wrong code", "open": "open", "locked": "Too many tries. Try again in", "sec": "s", "min": "min",
+		"not_accepted": "Not accepted", "no_ha": "Home Assistant is not connected, or too old to take a code from here", "no_action": "Turn on \"Allow the device to perform Home Assistant actions\"", "wrong_code": "Wrong code", "open": "open", "locked": "Too many tries. Try again in", "sec": "s", "min": "min",
 		"no_key": "Set an encryption key to use the keypad"},
 	"de": {"disarmed": "Unscharf", "armed_home": "Scharf, zu Hause", "armed_away": "Scharf, abwesend", "armed_night": "Scharf, Nacht",
 		"armed_vacation": "Scharf, Urlaub", "armed_custom_bypass": "Scharf, Umgehung", "pending": "Ausstehend", "arming": "Wird scharf",
 		"disarming": "Wird unscharf", "triggered": "Alarm ausgelöst",
 		"arm_home": "Zu Hause scharf", "arm_away": "Abwesend scharf", "arm_night": "Nacht scharf", "arm_vacation": "Urlaub scharf",
 		"arm_custom_bypass": "Umgehung", "disarm": "Unscharf schalten", "done": "Fertig", "clear": "Löschen", "enter": "Eingabe",
-		"not_accepted": "Nicht akzeptiert", "no_action": "Aktiviere „Allow the device to perform Home Assistant actions“", "wrong_code": "Falscher Code", "open": "offen", "locked": "Zu viele Versuche. Nochmal in", "sec": "s", "min": "Min.",
+		"not_accepted": "Nicht akzeptiert", "no_ha": "Home Assistant ist nicht verbunden oder zu alt, um hier einen Code anzunehmen", "no_action": "Aktiviere „Allow the device to perform Home Assistant actions“", "wrong_code": "Falscher Code", "open": "offen", "locked": "Zu viele Versuche. Nochmal in", "sec": "s", "min": "Min.",
 		"no_key": "Verschlüsselungsschlüssel festlegen, um das Tastenfeld zu nutzen"},
 	"es": {"disarmed": "Desarmada", "armed_home": "Armada en casa", "armed_away": "Armada fuera", "armed_night": "Armada noche",
 		"armed_vacation": "Armada vacaciones", "armed_custom_bypass": "Omisión personalizada", "pending": "Pendiente", "arming": "Armando",
 		"disarming": "Desarmando", "triggered": "Disparada",
 		"arm_home": "Armar en casa", "arm_away": "Armar fuera", "arm_night": "Armar noche", "arm_vacation": "Armar vacaciones",
 		"arm_custom_bypass": "Omisión personalizada", "disarm": "Desarmar", "done": "Listo", "clear": "Borrar", "enter": "Aceptar",
-		"not_accepted": "No aceptado", "no_action": "Activa «Allow the device to perform Home Assistant actions»", "wrong_code": "Código incorrecto", "open": "abierto", "locked": "Demasiados intentos. Vuelve a intentarlo en", "sec": "s", "min": "min",
+		"not_accepted": "No aceptado", "no_ha": "Home Assistant no está conectado o es demasiado antiguo para aceptar un código desde aquí", "no_action": "Activa «Allow the device to perform Home Assistant actions»", "wrong_code": "Código incorrecto", "open": "abierto", "locked": "Demasiados intentos. Vuelve a intentarlo en", "sec": "s", "min": "min",
 		"no_key": "Define una clave de cifrado para usar el teclado"},
 	"fr": {"disarmed": "Désactivée", "armed_home": "Activée présent", "armed_away": "Activée absent", "armed_night": "Activée nuit",
 		"armed_vacation": "Activée vacances", "armed_custom_bypass": "Contournement perso", "pending": "En attente", "arming": "Activation",
 		"disarming": "Désactivation", "triggered": "Déclenchée",
 		"arm_home": "Activer présent", "arm_away": "Activer absent", "arm_night": "Activer nuit", "arm_vacation": "Activer vacances",
 		"arm_custom_bypass": "Contournement perso", "disarm": "Désactiver", "done": "OK", "clear": "Effacer", "enter": "Valider",
-		"not_accepted": "Refusé", "no_action": "Activez « Allow the device to perform Home Assistant actions »", "wrong_code": "Code erroné", "open": "ouvert", "locked": "Trop d'essais. Réessayez dans", "sec": "s", "min": "min",
+		"not_accepted": "Refusé", "no_ha": "Home Assistant n'est pas connecté ou trop ancien pour recevoir un code d'ici", "no_action": "Activez « Allow the device to perform Home Assistant actions »", "wrong_code": "Code erroné", "open": "ouvert", "locked": "Trop d'essais. Réessayez dans", "sec": "s", "min": "min",
 		"no_key": "Définissez une clé de chiffrement pour utiliser le clavier"},
 	"it": {"disarmed": "Disattivato", "armed_home": "Attivo in casa", "armed_away": "Attivo fuori casa", "armed_night": "Attivo notte",
 		"armed_vacation": "Attivo vacanza", "armed_custom_bypass": "Esclusione personalizzata", "pending": "In attesa", "arming": "Attivazione",
 		"disarming": "Disattivazione", "triggered": "Scattato",
 		"arm_home": "Attiva in casa", "arm_away": "Attiva fuori casa", "arm_night": "Attiva notte", "arm_vacation": "Attiva vacanza",
 		"arm_custom_bypass": "Esclusione personalizzata", "disarm": "Disattiva", "done": "Fatto", "clear": "Cancella", "enter": "Invio",
-		"not_accepted": "Non accettato", "no_action": "Attiva «Allow the device to perform Home Assistant actions»", "wrong_code": "Codice errato", "open": "aperto", "locked": "Troppi tentativi. Riprova tra", "sec": "s", "min": "min",
+		"not_accepted": "Non accettato", "no_ha": "Home Assistant non è connesso o è troppo vecchio per ricevere un codice da qui", "no_action": "Attiva «Allow the device to perform Home Assistant actions»", "wrong_code": "Codice errato", "open": "aperto", "locked": "Troppi tentativi. Riprova tra", "sec": "s", "min": "min",
 		"no_key": "Imposta una chiave di crittografia per usare il tastierino"},
 	"pt": {"disarmed": "Desarmado", "armed_home": "Armado em casa", "armed_away": "Armado ausente", "armed_night": "Armado noite",
 		"armed_vacation": "Armado férias", "armed_custom_bypass": "Bypass personalizado", "pending": "Pendente", "arming": "Armando",
 		"disarming": "Desarmando", "triggered": "Disparado",
 		"arm_home": "Armar em casa", "arm_away": "Armar ausente", "arm_night": "Armar noite", "arm_vacation": "Armar férias",
 		"arm_custom_bypass": "Bypass personalizado", "disarm": "Desarmar", "done": "Pronto", "clear": "Limpar", "enter": "Confirmar",
-		"not_accepted": "Não aceito", "no_action": "Ative “Allow the device to perform Home Assistant actions”", "wrong_code": "Código incorreto", "open": "aberto", "locked": "Tentativas demais. Tente de novo em", "sec": "s", "min": "min",
+		"not_accepted": "Não aceito", "no_ha": "O Home Assistant não está conectado ou é antigo demais para receber um código daqui", "no_action": "Ative “Allow the device to perform Home Assistant actions”", "wrong_code": "Código incorreto", "open": "aberto", "locked": "Tentativas demais. Tente de novo em", "sec": "s", "min": "min",
 		"no_key": "Defina uma chave de criptografia para usar o teclado"},
 	"ru": {"disarmed": "Снято с охраны", "armed_home": "Охрана: дома", "armed_away": "Охрана: уехали", "armed_night": "Охрана: ночь",
 		"armed_vacation": "Охрана: отпуск", "armed_custom_bypass": "Охрана с исключениями", "pending": "Ожидание", "arming": "Постановка",
 		"disarming": "Снятие", "triggered": "Тревога",
 		"arm_home": "Охрана: дома", "arm_away": "Охрана: уехали", "arm_night": "Охрана: ночь", "arm_vacation": "Охрана: отпуск",
 		"arm_custom_bypass": "С исключениями", "disarm": "Снять с охраны", "done": "Готово", "clear": "Сброс", "enter": "Ввод",
-		"not_accepted": "Не принято", "no_action": "Включите «Allow the device to perform Home Assistant actions»", "wrong_code": "Неверный код", "open": "открыто", "locked": "Слишком много попыток. Повторите через", "sec": "с", "min": "мин",
+		"not_accepted": "Не принято", "no_ha": "Home Assistant не подключён или слишком стар, чтобы принять код отсюда", "no_action": "Включите «Allow the device to perform Home Assistant actions»", "wrong_code": "Неверный код", "open": "открыто", "locked": "Слишком много попыток. Повторите через", "sec": "с", "min": "мин",
 		"no_key": "Задайте ключ шифрования, чтобы пользоваться клавиатурой"},
 }
 
@@ -397,7 +417,7 @@ var (
 	// alarmSecret sends a call that carries a code as the device's own action, logged without its data;
 	// alarmLink sends the rest by the dashboard whose sheet it is.
 	alarmSecret = func(entity, service, code string, reply func(error)) {
-		tessera.CallSecretReply(entity, service, map[string]any{"code": code}, reply)
+		tessera.CallSecretReply(entity, service, map[string]any{"code": code}, alarmAnswersSince, reply)
 	}
 	alarmLink = func(entity, service, code string) { sheets().Alarm(entity, service, code) }
 )
@@ -425,8 +445,8 @@ func alarmCodeRoute(code string) int {
 // alarmCall sends a call. One that carries a code leaves only over an encrypted link (alarmCodeRoute; the
 // sheet offers no keypad otherwise, so a code does not get here). reply, for the device's own action, is
 // told how Home Assistant answered.
-func alarmCall(entity, service, code string, reply func(error)) {
-	switch alarmCodeRoute(code) {
+func alarmCall(entity, service, code string, route int, reply func(error)) {
+	switch route {
 	case alarmRouteSecret:
 		alarmSecret(entity, service, code, reply)
 	case alarmRouteLink:
@@ -707,13 +727,18 @@ func (d *Display) alarmSend(s *alarmSheet, v *alarmView, service, code string, a
 	if code != "" && alarmPending() {
 		return // one is still being answered: no second code until it is
 	}
+	route := alarmCodeRoute(code)
+	if code != "" && route == alarmRouteNone {
+		return // no encrypted link: the sheet offers no keypad, so this is not a code to send
+	}
 	slog.Info("dashboard alarm", "entity", s.entity, "service", service)
-	alarmBegin(s.entity, service, v.now.State, code != "", alarmCodeRoute(code) == alarmRouteSecret, v.now.Refusal, at)
-	entity := s.entity
-	alarmCall(entity, service, code, func(err error) { d.alarmAnswered(entity, at, err) })
+	// What was typed is cleared before the call: a verdict that comes at once must not be wiped by this.
 	s.mu.Lock()
 	s.action, s.msg, s.code = "", "", ""
 	s.mu.Unlock()
+	alarmBegin(s.entity, service, v.now.State, code != "", route == alarmRouteSecret, v.now.Refusal, at)
+	entity := s.entity
+	alarmCall(entity, service, code, route, func(err error) { d.alarmAnswered(entity, at, err) })
 	// Judged once its time is up, with or without a sheet to show it, and with a frame to draw it.
 	time.AfterFunc(alarmSettle, d.alarmSettled)
 }
@@ -774,7 +799,7 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	sayColor := color.RGBA{0xE5, 0x39, 0x35, 0xFF}
 	if v.noKey && v.msg == "" && v.locked == 0 {
 		sayColor = pal.sub
-	} else if (v.msg == "open" || v.msg == "no_action") && v.locked == 0 {
+	} else if (v.msg == "open" || v.msg == "no_action" || v.msg == "no_ha") && v.locked == 0 {
 		sayColor = pal.accent
 	}
 	var lines []string

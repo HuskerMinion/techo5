@@ -469,20 +469,21 @@ func CallSecret(entity, service string, data map[string]any) {
 	call(entity, service, data, true)
 }
 
-// CallSecretReply is CallSecret that asks Home Assistant whether the action ran: reply gets nil when it
+// CallSecretReply is CallSecret that asks Home Assistant whether the action ran, going only to one at
+// least minVersion (one older runs an action and never says so): reply gets nil when it
 // did, an error when it failed, and component.ErrNoAnswer when Home Assistant never answered, which is
 // what it does when the device is not allowed to perform actions. Nothing but that is passed back: no
 // data reaches a log.
-func CallSecretReply(entity, service string, data map[string]any, reply func(error)) {
-	callWith(entity, service, data, true, func(_ json.RawMessage, err error) { reply(err) })
+func CallSecretReply(entity, service string, data map[string]any, minVersion string, reply func(error)) {
+	callWith(entity, service, data, true, minVersion, func(_ json.RawMessage, err error) { reply(err) })
 }
 
 func call(entity, service string, data map[string]any, secret bool) {
-	callWith(entity, service, data, secret, nil)
+	callWith(entity, service, data, secret, "", nil)
 }
 
-func callWith(entity, service string, data map[string]any, secret bool, reply func(json.RawMessage, error)) {
-	c := component.Call{Secret: secret, Reply: reply, Service: service, Data: map[string]string{}, Templates: map[string]string{}}
+func callWith(entity, service string, data map[string]any, secret bool, minVersion string, reply func(json.RawMessage, error)) {
+	c := component.Call{Secret: secret, Reply: reply, MinVersion: minVersion, Service: service, Data: map[string]string{}, Templates: map[string]string{}}
 	for k, v := range data {
 		if text, ok := v.(string); ok {
 			c.Data[k] = text
