@@ -283,6 +283,9 @@ func TestAudioPlayToldWhenHeld(t *testing.T) {
 	default:
 	}
 
+	// A stream quiet for an idle time gives its place up, so it takes the speaker again first.
+	w.Write(make([]byte, 4*960))
+	waitFor(t, func() bool { return bg.Playing() == speaker.Producer(pa) }, "new audio did not take the speaker")
 	bg.Took(newer)
 	t.Cleanup(func() { bg.Gave(newer) })
 	next(true, "held again")
