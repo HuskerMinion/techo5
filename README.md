@@ -31,9 +31,9 @@
 
 ---
 
-> **New in v1.6.75: add-on pages that answer a voice request show right away.** A picker an add-on puts up
-> for a voice search comes up under the turn, ready to tap; add-ons playing their own audio hear when the
-> device needs the speaker, and the login banner shows the kernel, temperature and slot. [What's new](#whats-new).
+> **New in v1.6.76: alarm panels on the dashboard, and Amazon's own "Alexa" on the Dots.** Tap an alarm
+> panel's tile to arm or disarm it with a keypad, and on a Dot choose "Alexa (Amazon's engine)", copied from
+> its own Fire OS and run sandboxed; add-ons can set the volume too. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +97,13 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🚨 **Alarm panels on the dashboard, "Alexa (Amazon's engine)" on the Dots, `volume.set`** (v1.6.76,
+  spot-v1.4.76, dot-v1.0.103, Panel 0.1.500465). A tap on an alarm panel's tile opens its arm buttons and a
+  keypad for the code, which goes straight to Home Assistant; on Tessera an alarm going off wakes the screen
+  with the keypad ([#999](https://github.com/HuskerMinion/techo5/issues/999)). The Dots can run Amazon's own
+  wake word engine, copied from the unit's own Fire OS when chosen and run sandboxed, nothing of Amazon's
+  shipped ([#866](https://github.com/HuskerMinion/techo5/issues/866)); add-ons can set the volume and mute
+  ([#994](https://github.com/HuskerMinion/techo5/pull/994)); and Dutch is complete again.
 - 👆 **Add-on pages that answer a voice request show right away, and `audio.state`** (v1.6.75,
   spot-v1.4.75, dot-v1.0.102, Panel 0.1.499182). A page an add-on puts up in answer to a voice request comes
   up at once with the turn drawn over it, and a follow-up question keeps it there
