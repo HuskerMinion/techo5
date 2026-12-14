@@ -1,6 +1,6 @@
 name: Build release binaries
 
-# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
+# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
 # and Linux, and the Echo Show 8 2nd gen's U-Boot (the boot layer, job uboot), on GitHub's runners from a tagged
 # commit, and attests that the published binaries were
 # built from that exact source — so anyone can verify a
@@ -112,6 +112,7 @@ jobs:
           go build -tags dot -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-dot ./cmd/echod
           go build -tags dot,donut -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-donut ./cmd/echod
           go build -tags dot,cannoli -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-cannoli ./cmd/echod
+          go build -tags dot,cannoli,brownie -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-brownie ./cmd/echod
           go build -tags spot -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-spot ./cmd/echod
 
       # The TECHO5 Deck agent, for the computers a Show's deck presses keys on. Named without the
@@ -131,7 +132,7 @@ jobs:
 
       - name: Checksums
         working-directory: bin
-        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-spot techo5-deck-* > SHA256SUMS
+        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm-spot techo5-deck-* > SHA256SUMS
 
       # Cryptographically ties these files to this exact workflow run, source commit and tag (Sigstore,
       # keyless). Check by hand with:
@@ -144,6 +145,7 @@ jobs:
             bin/echod-arm-dot
             bin/echod-arm-donut
             bin/echod-arm-cannoli
+            bin/echod-arm-brownie
             bin/echod-arm-spot
             bin/techo5-deck-*
 
@@ -155,6 +157,7 @@ jobs:
             bin/echod-arm-dot
             bin/echod-arm-donut
             bin/echod-arm-cannoli
+            bin/echod-arm-brownie
             bin/echod-arm-spot
             bin/techo5-deck-*
             bin/SHA256SUMS

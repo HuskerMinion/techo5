@@ -105,7 +105,13 @@ GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,cannoli -o ../bin
 
 The Echo Dot 4th gen (2020, `brownie`) is the Dot 5th gen's build with its own board files,
 `-tags dot,cannoli,brownie` (the MT8512's four microphones behind the HiFi DSP, the TAS5805M
-amplifier and the LP5036 ring). techo5-dot's installer builds its image; no release carries it yet.
+amplifier and the LP5036 ring), published alongside the other Dots on `techo5-dot` (`echod-arm-brownie`):
+
+```
+cd echod
+go test -tags dot,cannoli,brownie ./...
+GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,cannoli,brownie -o ../bin/echod-arm-brownie ./cmd/echod
+```
 
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
@@ -418,7 +424,7 @@ publishing its own releases needs its own key, a daemon built with its public ke
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs
 [.github/workflows/build.yml](../.github/workflows/build.yml), which tests every device's build and
-builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
+builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
 layer), on GitHub's own runners, attesting (via
 Sigstore, keyless) that they came from that exact commit and tag — so anyone, not just the maintainer,
 can check a release actually matches this repo's source instead of trusting that it does.
