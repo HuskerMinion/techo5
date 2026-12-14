@@ -267,10 +267,24 @@ func guardFirst(tool string) bool {
 			return true
 		}
 	}
-	// Any other copy, from the last up so the numbers hold.
-	for i := len(rules) - 1; i >= 1; i-- {
-		if rules[i] == jump {
-			_ = doorRun(tool, "-D", "INPUT", strconv.Itoa(i+1))
+	// Any other copy, the last one each time, with INPUT read again just before each: numbers read once
+	// would go stale if another program (tailscaled) put a rule in meanwhile, and the wrong rule would go.
+	for range guardBlindMax + 2 {
+		last := -1
+		for i := len(rules) - 1; i >= 1; i-- {
+			if rules[i] == jump {
+				last = i
+				break
+			}
+		}
+		if last < 0 {
+			break
+		}
+		if doorRun(tool, "-D", "INPUT", strconv.Itoa(last+1)) != nil {
+			break
+		}
+		if rules = inputRules(tool); rules == nil {
+			break
 		}
 	}
 	return true
@@ -294,7 +308,8 @@ func inputRules(tool string) []string {
 
 // guardFlush takes the guard away: every copy of the jump, then the chain.
 func guardFlush(tool string) {
-	for range 4 {
+	// As many as a run of unreadable rounds can have put in, and two more.
+	for range guardBlindMax + 2 {
 		if doorRun(tool, "-D", "INPUT", "-j", guardChain) != nil {
 			break
 		}
