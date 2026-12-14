@@ -20,7 +20,7 @@ import (
 // from whatever range the kernel uses to Amazon's, so a 6.18 unit reports what the same unit reported on
 // 4.9 (desk unit 2026-12-12: 4.9 raw 408 = 150 lux; 6.18 raw 24 at range 0, 12 lux uncalibrated).
 
-// jsa1214Cal is one unit's calibration, from idme "alscal" (e.g. "3C043700,capColor=0,scaler=100")
+// jsa1214Cal is one unit's calibration, from idme "alscal" (e.g. "40043200,capColor=0,scaler=100")
 // and "productid2".
 type jsa1214Cal struct {
 	value    uint32 // the hex field as four little-endian bytes (Amazon's idme_get_alscal_value)
