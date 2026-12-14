@@ -92,6 +92,7 @@ type sheetSource interface {
 	Tap(a dashboard.Action)
 	SetClimate(entity string, low, high float64)
 	SetHVACMode(entity, mode string)
+	SetPresetMode(entity, preset string)
 	AlarmNow(entity string) (dashboard.AlarmNow, bool)
 	Alarm(entity, service, code string)
 }
@@ -182,6 +183,10 @@ func (tessSheets) SetClimate(entity string, low, high float64) {
 
 func (tessSheets) SetHVACMode(entity, mode string) {
 	tessera.Call(entity, "climate.set_hvac_mode", map[string]any{"hvac_mode": mode})
+}
+
+func (tessSheets) SetPresetMode(entity, preset string) {
+	tessera.Call(entity, "climate.set_preset_mode", map[string]any{"preset_mode": preset})
 }
 
 // tessSheet opens the sheet of entity, where it has one: a light's colors, a thermostat's controls, a

@@ -15,8 +15,8 @@ import (
 // The thermostat sheet: a tap on a thermostat's tile on the drawn dashboard, when its card sets no
 // tap of its own, brings up its controls over the page, as Home Assistant's own does: the temperature
 // where it is, the one it is set to with a step down and a step up (the low and the high of its range,
-// when it keeps between two), and its modes to choose from. Done, or a tap beside the sheet, puts it
-// away.
+// when it keeps between two), its modes to choose from, and under them its presets, where it has any:
+// eco or away, or a Wiser room's boosts and its cancel. Done, or a tap beside the sheet, puts it away.
 
 // What a part of the thermostat sheet is, for a tap.
 const (
@@ -27,6 +27,7 @@ const (
 	climatePartHighDown // the high of a range
 	climatePartHighUp
 	climatePartMode
+	climatePartPreset
 )
 
 // climateSheet is the sheet while it is up: the thermostat, and what was set from here ahead of Home
@@ -85,7 +86,9 @@ func climateWord(key string) string {
 var (
 	climateSet  = func(entity string, low, high float64) { sheets().SetClimate(entity, low, high) }
 	climateMode = func(entity, mode string) { sheets().SetHVACMode(entity, mode) }
-	climateNow  = func(entity string) (dashboard.ClimateNow, bool) { return sheets().ClimateNow(entity) }
+	// climatePreset puts it on one of its presets.
+	climatePreset = func(entity, preset string) { sheets().SetPresetMode(entity, preset) }
+	climateNow    = func(entity string) (dashboard.ClimateNow, bool) { return sheets().ClimateNow(entity) }
 )
 
 // climatePress is a tap on a thermostat's tile whose card sets no tap of its own: its sheet.
@@ -190,6 +193,13 @@ func (d *Display) climateTap(x, y int) bool {
 			d.dashClimate = &n
 		}
 		d.mu.Unlock()
+	case z.kind == climatePartPreset && z.index < len(now.Presets):
+		// Not kept as set from here, as a mode is: what a preset leaves it on is the integration's to
+		// say (a Wiser boost says "Boost 59m", which is none of the presets it lists), so the sheet
+		// shows what Home Assistant says next.
+		preset := now.Presets[z.index]
+		slog.Info("dashboard thermostat", "entity", c.entity, "preset", preset)
+		climatePreset(c.entity, preset)
 	}
 	d.wake()
 	return true
@@ -211,8 +221,6 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 	titleH, subH, rowH, chipH, btnH := r.s(34), r.s(28), r.s(64), r.s(44), r.s(46)
 	w := min(r.w-2*r.s(24), r.s(640))
 	inner := w - 2*pad
-	cols := 3
-	chipW := (inner - gap*(cols-1)) / cols
 	rows := 0
 	switch {
 	case c.HasRange:
@@ -220,8 +228,25 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 	case c.HasTarget:
 		rows = 1
 	}
-	modeRows := (len(c.Modes) + cols - 1) / cols
-	h := pad + titleH + subH + rows*(rowH+gap) + modeRows*(chipH+gap) + btnH + pad
+	// The modes, then the presets under a rule, three to a row. When that many would not fit on the
+	// screen, four to a row, then lower chips, then lower steps too: a range, six modes and eight
+	// presets still fit on a Show 5.
+	cols, chipW, modeRows, presetRows, rule, h := 0, 0, 0, 0, 0, 0
+	room := r.h - 2*r.s(8)
+	for _, l := range []struct{ cols, chip, row int }{{3, 44, 64}, {4, 44, 64}, {4, 36, 64}, {4, 34, 52}} {
+		cols, chipH, rowH = l.cols, r.s(l.chip), r.s(l.row)
+		chipW = (inner - gap*(cols-1)) / cols
+		modeRows = (len(c.Modes) + cols - 1) / cols
+		presetRows = (len(c.Presets) + cols - 1) / cols
+		rule = 0
+		if presetRows > 0 {
+			rule = gap
+		}
+		h = pad + titleH + subH + rows*(rowH+gap) + (modeRows+presetRows)*(chipH+gap) + rule + btnH + pad
+		if h <= room {
+			break
+		}
+	}
 	x0, y0 := (r.w-w)/2, max((r.h-h)/2, r.s(8))
 	card := image.Rect(x0, y0, x0+w, y0+h)
 	r.card(card, pal.rad, pal.card)
@@ -237,6 +262,9 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 	line := climateWord(c.State)
 	if c.HasCurrent {
 		line = climateWord("now") + " " + trimTemp(c.Current) + " · " + line
+	}
+	if p := c.PresetOn(); p != "" && c.State != "off" {
+		line += " · " + c.PresetWord(p)
 	}
 	r.text(fc.sub, r.fit(fc.sub, line, inner), x0+pad, y+r.s(20), pal.sub)
 	y += subH
@@ -287,6 +315,27 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		word := r.fit(fc.sub, climateWord(m), chipW-r.s(16))
 		r.text(fc.sub, word, b.Min.X+(chipW-r.width(fc.sub, word))/2, b.Min.Y+chipH/2+r.s(7), fg)
 		zones = append(zones, mediaZone{r: b, kind: climatePartMode, index: i})
+	}
+
+	// The presets under a rule, the one it is on lit.
+	if len(c.Presets) > 0 {
+		y += modeRows*(chipH+gap) + rule/2 - gap/2
+		ink := lerp(pal.card, pal.text, 0.15)
+		draw.Draw(r.dst, image.Rect(x0+pad, y, x0+w-pad, y+max(r.s(1), 1)), image.NewUniform(ink), image.Point{}, draw.Over)
+		y += rule/2 + gap/2
+	}
+	for i, p := range c.Presets {
+		cx := x0 + pad + (i%cols)*(chipW+gap)
+		cy := y + (i/cols)*(chipH+gap)
+		b := image.Rect(cx, cy, cx+chipW, cy+chipH)
+		fill, fg := lerp(pal.card, pal.text, 0.1), pal.text
+		if p == c.PresetOn() {
+			fill, fg = pal.accent, pal.bg
+		}
+		r.roundFill(b, pal.rad*0.6, fill, fill)
+		word := r.fit(fc.sub, c.PresetWord(p), chipW-r.s(16))
+		r.text(fc.sub, word, b.Min.X+(chipW-r.width(fc.sub, word))/2, b.Min.Y+chipH/2+r.s(7), fg)
+		zones = append(zones, mediaZone{r: b, kind: climatePartPreset, index: i})
 	}
 
 	done := climateWord("done")

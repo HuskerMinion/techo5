@@ -181,7 +181,11 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
 - **Tap a thermostat** whose card sets no tap of its own:
   - on the Show (a long press too), for a sheet over the page: the temperature where it is, the one
     it is set to with a step down and up (the low and the high of a range in heat/cool), its modes,
-    and **Done**.
+    its presets when it has any (eco or away, or a Wiser room's boosts for 30 minutes to 3 hours, its
+    cancel and its next scheduled step), and **Done**. A preset is named in Home Assistant's words,
+    and the one it is on is lit, or said after its mode on the line under its name when it is none of
+    them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° · Boost
+    42m to 23°".
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.
@@ -493,7 +497,8 @@ On the page:
   Sensors show their value and unit, large.
 - A remote's tile turns it on or off. Tessera's remote card, with its activities and keypad, isn't drawn
   here, and a remote's key set to *Perform action* does nothing on a tap.
-- Tap a thermostat to open its controls: the temperature with − and +, and its modes.
+- Tap a thermostat to open its controls: the temperature with − and +, its modes, and its presets
+  when it has any.
 - Locks: a tap on an unlocked lock locks it. A tap on a locked lock asks first: the tile turns red
   and says *Tap again to unlock*. Tap again within 4 seconds to unlock. If the lock's tile in
   Tessera is set to lock only, a tap never unlocks it.
