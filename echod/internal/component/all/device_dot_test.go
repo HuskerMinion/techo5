@@ -30,7 +30,7 @@ var notOnThisDevice = append([]string{
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
 // louder_top_volume is put up where a tuning set has a lift for it (hardware/speaker/louder_top.go):
 // the Dot 2nd gen's, not the Dot 3rd gen's (donut), which plays untuned.
-var deviceSpecific = append(append(append(append(append([]string{"button_action", "airplay", "airplay_sets_volume", "spotify_connect"}, speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...)
+var deviceSpecific = append(append(append(append(append(append([]string{"button_action", "airplay", "airplay_sets_volume", "spotify_connect"}, speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...), boardTemp()...)
 
 // speakerGain is speaker_gain where the build's path carries it. On the Echo Dot 4th gen it is the
 // TAS5805M's own control (hardware/speaker/gain.go), put up only where the amplifier is listed on i2c,
