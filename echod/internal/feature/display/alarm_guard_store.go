@@ -1,0 +1,89 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+)
+
+// The keypad's back-off outlives a restart (owner, 2026-12-14): kept in memory only, pulling the plug
+// after every third wrong code would have made guessing about three times faster than the lockouts allow.
+// It is written only when a code is not accepted, and taken away when one is, a few bytes each time.
+
+// alarmGuardPath is where it is kept; empty (tests, until the display starts) keeps it in memory only.
+var alarmGuardPath string
+
+type savedAlarmGuard struct {
+	Fails  int   `json:"fails"`
+	NextMS int64 `json:"next_ms"`
+	Until  int64 `json:"until_unix_ms"`
+}
+
+// loadAlarmGuard takes up the back-off the last run left, and keeps it at path from now on.
+func loadAlarmGuard(path string, now time.Time) {
+	g := &alarmGuard
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	alarmGuardPath = path
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var s savedAlarmGuard
+	if json.Unmarshal(b, &s) != nil {
+		return
+	}
+	g.fails = min(max(s.Fails, 0), alarmTries-1)
+	if s.NextMS > 0 {
+		g.next = min(max(time.Duration(s.NextMS)*time.Millisecond, alarmFirst), alarmLongest)
+	}
+	if s.Until > 0 {
+		// A clock that went back since (a device without one of its own, before the network sets it)
+		// never makes a lockout longer than the longest.
+		g.until = time.UnixMilli(s.Until)
+		if g.until.Sub(now) > alarmLongest {
+			g.until = now.Add(alarmLongest)
+		}
+	}
+	slog.Info("dashboard alarm: keypad back-off taken up from the last run", "fails", g.fails, "locked", max(g.until.Sub(now), 0).Round(time.Second))
+}
+
+// saveAlarmGuardLocked keeps the back-off as it is now; alarmGuard.mu is held.
+func saveAlarmGuardLocked() {
+	path := alarmGuardPath
+	if path == "" {
+		return
+	}
+	g := &alarmGuard
+	if g.fails == 0 && g.next == 0 && g.until.IsZero() {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("dashboard alarm: the keypad back-off could not be cleared", "err", err)
+		}
+		return
+	}
+	s := savedAlarmGuard{Fails: g.fails, NextMS: g.next.Milliseconds()}
+	if !g.until.IsZero() {
+		s.Until = g.until.UnixMilli()
+	}
+	b, _ := json.Marshal(s)
+	tmp := path + ".new"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		if err = os.WriteFile(tmp, b, 0o600); err == nil {
+			err = os.Rename(tmp, path)
+		}
+		if err == nil {
+			return
+		}
+	}
+	slog.Warn("dashboard alarm: the keypad back-off could not be kept", "path", path)
+}
+
+// alarmGuardFile is where the display keeps it on the device.
+func alarmGuardFile() string { return filepath.Join(layout.StateDir, "alarm-guard.json") }

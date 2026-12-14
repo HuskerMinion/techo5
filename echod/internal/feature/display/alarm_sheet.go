@@ -274,12 +274,17 @@ func alarmRejectedLocked(now time.Time) {
 		g.until = now.Add(g.next)
 		g.next = min(g.next*2, alarmLongest)
 	}
+	saveAlarmGuardLocked()
 }
 
 // alarmAcceptedLocked forgets the codes that were not accepted, one having been; alarmGuard.mu is held.
 func alarmAcceptedLocked() {
 	g := &alarmGuard
+	had := g.fails != 0 || g.next != 0 || !g.until.IsZero()
 	g.fails, g.next, g.until = 0, 0, time.Time{}
+	if had {
+		saveAlarmGuardLocked()
+	}
 }
 
 // alarmLocked is how long the keypad stays locked, or zero.

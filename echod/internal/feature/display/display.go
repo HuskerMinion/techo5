@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -790,6 +791,9 @@ func build() *Display {
 	dashboard.Get().Changed.Listen(func(struct{}) { d.wake() })
 	cast.Get().Changed.Listen(func(struct{}) { d.wake() })
 	tessera.Changed.Listen(func(struct{}) { d.alarmWakeCheck(); d.wake() })
+	if !testing.Testing() {
+		loadAlarmGuard(alarmGuardFile(), time.Now()) // the keypad's back-off from before a restart
+	}
 	tessCams.mu.Lock()
 	tessCams.wake = d.wake
 	tessCams.mu.Unlock()
