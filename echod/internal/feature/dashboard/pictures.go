@@ -154,8 +154,9 @@ func keepFor(k keeping) (time.Duration, bool) {
 func fetchPicture(ctx context.Context, w wanted, was keeping) (sh shot, k keeping, same bool, err error) {
 	if w.camera != "" {
 		// Asked for at the size it is kept: a camera whose integration scales its snapshot then sends
-		// a small one. Many ignore the width and send their own size, which pictureMost then bounds.
-		b, err := hass.Get().Fetch("/api/camera_proxy/" + w.camera + "?width=" + strconv.Itoa(w.width()))
+		// a small one, and Home Assistant scales the rest (hass.CameraProxy); pictureMost still bounds any
+		// picture that comes back larger.
+		b, err := hass.Get().Fetch(hass.CameraProxy(w.camera, w.width()))
 		if err != nil {
 			return shot{failed: true}, keeping{}, false, err
 		}

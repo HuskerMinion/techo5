@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -47,7 +46,7 @@ var (
 // fetchCamera is a camera's snapshot from Home Assistant, asked for about width wide so Home Assistant
 // scales it rather than the device, and given up on when ctx ends; a variable for the tests.
 var fetchCamera = func(ctx context.Context, entity string, width int) ([]byte, error) {
-	return hass.Get().FetchURLContext(ctx, "/api/camera_proxy/"+entity+"?width="+strconv.Itoa(width))
+	return hass.Get().FetchURLContext(ctx, hass.CameraProxy(entity, width))
 }
 
 // decoding lets one snapshot at a time be decoded and scaled: a camera's picture can be 4K, which is tens
