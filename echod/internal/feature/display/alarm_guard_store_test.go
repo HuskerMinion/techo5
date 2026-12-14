@@ -40,9 +40,19 @@ func TestTheAlarmBackOffOutlivesARestart(t *testing.T) {
 		t.Errorf("locked %v after the restart, want about %v", l, alarmFirst)
 	}
 	reset()
-	loadAlarmGuard(path, now.Add(-time.Hour)) // the clock went back an hour
-	if l := alarmLocked(now.Add(-time.Hour)); l > alarmLongest {
-		t.Errorf("locked %v, more than the longest", l)
+	loadAlarmGuard(path, now.Add(-time.Hour)) // a clock that starts an hour early
+	if l := alarmLocked(now.Add(-time.Hour)); l > alarmFirst {
+		t.Errorf("locked %v with the clock early, more than was left (%v)", l, alarmFirst)
+	}
+	// Once over, it is forgotten in the file too: the next start does not lock the keypad again.
+	later := now.Add(-time.Hour).Add(alarmFirst + time.Second)
+	if l := alarmLocked(later); l != 0 {
+		t.Fatalf("still locked %v", l)
+	}
+	reset()
+	loadAlarmGuard(path, later)
+	if l := alarmLocked(later); l != 0 {
+		t.Errorf("a lockout that was over came back at start: %v", l)
 	}
 	g.mu.Lock()
 	alarmAcceptedLocked()

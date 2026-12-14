@@ -24,6 +24,9 @@ type savedAlarmGuard struct {
 	Fails  int   `json:"fails"`
 	NextMS int64 `json:"next_ms"`
 	Until  int64 `json:"until_unix_ms"`
+	// LeftMS is what was left of the lockout when it was kept: a clock that starts early (before the
+	// network sets it) makes Until look far off, and this bounds it ([ring]'s check).
+	LeftMS int64 `json:"left_ms"`
 }
 
 // loadAlarmGuard takes up the back-off the last run left, and keeps it at path from now on.
@@ -45,11 +48,17 @@ func loadAlarmGuard(path string, now time.Time) {
 		g.next = min(max(time.Duration(s.NextMS)*time.Millisecond, alarmFirst), alarmLongest)
 	}
 	if s.Until > 0 {
-		// A clock that went back since (a device without one of its own, before the network sets it)
-		// never makes a lockout longer than the longest.
-		g.until = time.UnixMilli(s.Until)
-		if g.until.Sub(now) > alarmLongest {
-			g.until = now.Add(alarmLongest)
+		// What is left, by the wall clock and by what was left when it was kept, whichever is less, and
+		// never more than the longest; held from now on the monotonic clock, so a wall clock stepping
+		// later does not stretch it. One already over is forgotten, and the file says so.
+		left := min(time.UnixMilli(s.Until).Sub(now), alarmLongest)
+		if s.LeftMS > 0 {
+			left = min(left, time.Duration(s.LeftMS)*time.Millisecond)
+		}
+		if left > 0 {
+			g.until = now.Add(left)
+		} else {
+			saveAlarmGuardLocked()
 		}
 	}
 	slog.Info("dashboard alarm: keypad back-off taken up from the last run", "fails", g.fails, "locked", max(g.until.Sub(now), 0).Round(time.Second))
@@ -71,6 +80,7 @@ func saveAlarmGuardLocked() {
 	s := savedAlarmGuard{Fails: g.fails, NextMS: g.next.Milliseconds()}
 	if !g.until.IsZero() {
 		s.Until = g.until.UnixMilli()
+		s.LeftMS = max(time.Until(g.until), time.Millisecond).Milliseconds()
 	}
 	b, _ := json.Marshal(s)
 	if err := writeSynced(path, b); err != nil {

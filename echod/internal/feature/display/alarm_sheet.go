@@ -292,7 +292,14 @@ func alarmLocked(now time.Time) time.Duration {
 	g := &alarmGuard
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return max(g.until.Sub(now), 0)
+	left := g.until.Sub(now)
+	if !g.until.IsZero() && left <= 0 {
+		// Over: forgotten, and kept so, so the next start does not lock the keypad again ([ring]'s check).
+		// The tries and the next lockout's length stay until a code is accepted.
+		g.until = time.Time{}
+		saveAlarmGuardLocked()
+	}
+	return max(left, 0)
 }
 
 // alarmSheet is the sheet while it is up. Its fields are guarded by mu, and the code is in no other
