@@ -156,31 +156,12 @@ func el(id uint32, body []byte) []byte {
 	default:
 		out = append(out, byte(id))
 	}
-	out = append(out, 0x08|0x00) // placeholder replaced below
-	out = out[:len(out)-1]
-	out = append(out, 0x01)
-	out = binary.BigEndian.AppendUint64(out[:len(out)-1], uint64(len(body))|0x0100000000000000)
+	out = binary.BigEndian.AppendUint64(out, uint64(len(body))|0x0100000000000000)
 	return append(out, body...)
 }
 
 func synthetic(unknownSize bool, block []byte) []byte {
 	return syntheticAt([]byte{0x03, 0xE8}, unknownSize, block)
-}
-
-// fakeMKV is n packets, 40 ms apart from the start, each a one-NAL SPS-typed access unit (so a test can
-// reopen from it), the first a key frame.
-func fakeMKV(n int) []byte {
-	var blocks []byte
-	for i := 0; i < n; i++ {
-		flags := byte(0)
-		if i == 0 {
-			flags = 0x80
-		}
-		off := i * 40
-		body := []byte{0x81, byte(off >> 8), byte(off), flags, 0, 0, 0, 3, 0x67, byte(i), 2}
-		blocks = append(blocks, el(idSimpleBlock, body)...)
-	}
-	return syntheticAt([]byte{0}, false, blocks)
 }
 
 func syntheticAt(tc []byte, unknownSize bool, block []byte) []byte {

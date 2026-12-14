@@ -573,3 +573,19 @@ func ownNice(t *testing.T) int {
 	}
 	return n
 }
+
+// fakeMKV is n packets, 40 ms apart from the start, each a one-NAL SPS-typed access unit (so a test can
+// reopen from it), the first a key frame.
+func fakeMKV(n int) []byte {
+	var blocks []byte
+	for i := 0; i < n; i++ {
+		flags := byte(0)
+		if i == 0 {
+			flags = 0x80
+		}
+		off := i * 40
+		body := []byte{0x81, byte(off >> 8), byte(off), flags, 0, 0, 0, 3, 0x67, byte(i), 2}
+		blocks = append(blocks, el(idSimpleBlock, body)...)
+	}
+	return syntheticAt([]byte{0}, false, blocks)
+}

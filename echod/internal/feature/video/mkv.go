@@ -80,7 +80,6 @@ type MKVReader struct {
 	curType  int64
 	curNum   int64
 	curCodec string
-	inBlock  bool
 	started  bool
 }
 

@@ -360,17 +360,16 @@ type Slot struct {
 // Stream is one open stream; the helper serves one at a time. Calls on it are not concurrent, except
 // Abort.
 type Stream struct {
-	p       *proc
-	mu      sync.Mutex
-	in      []byte
-	inFd    int
-	slots   []*Slot
-	pic     Picture
-	outW    int
-	outH    int
-	closed  bool
-	dead    error // set once the transport failed
-	nonDead bool
+	p      *proc
+	mu     sync.Mutex
+	in     []byte
+	inFd   int
+	slots  []*Slot
+	pic    Picture
+	outW   int
+	outH   int
+	closed bool
+	dead   error // set once the transport failed
 }
 
 // Open starts the helper if need be and opens a stream of codec (H264 or HEVC) whose parameter sets,
