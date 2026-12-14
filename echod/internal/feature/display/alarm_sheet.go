@@ -4,6 +4,7 @@ package display
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -302,6 +303,7 @@ func alarmLocked(now time.Time) time.Duration {
 type alarmSheet struct {
 	mu        sync.Mutex
 	entity    string
+	auto      bool      // it opened by itself for an alarm going off (alarm_wake.go)
 	code      string    // the digits typed, until sent
 	action    string    // the service chosen, when it needs a code that is still to be typed
 	msg       string    // "Not accepted", until the next touch
@@ -329,6 +331,8 @@ type alarmView struct {
 	slots   int           // dots to show at least (the code's length, when the tile says), or 0
 	sends   bool          // the code sends itself after slots digits: there is no Enter
 	names   string        // what is open, for the "open" message
+	alert   bool          // red over the whole screen: pending or triggered, and the sheet came up by itself
+	left    time.Duration // the entry delay that is left, when the tile says (pending)
 	busy    bool          // a code was sent and the panel has not answered: nothing more is taken
 	msg     string        // a key of alarmWords, or empty
 	locked  time.Duration // the keypad is locked for this long
@@ -513,6 +517,9 @@ func (d *Display) openAlarm(entity string) bool {
 func (s *alarmSheet) touch(d *Display) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.auto {
+		return // one that came up for an alarm stays while it goes on
+	}
 	if s.idle != nil {
 		s.idle.Stop()
 	}
@@ -568,13 +575,17 @@ func (d *Display) alarmViewNow() *alarmView {
 	if s == nil {
 		return nil
 	}
-	if !on {
+	if !on && !s.auto {
 		d.alarmClose(s)
 		return nil
 	}
 	now, ok := alarmNow(s.entity)
 	if !ok {
 		d.alarmClose(s) // the panel is gone: so is the sheet, and what was typed
+		return nil
+	}
+	if s.auto && !alarmActive(now.State) {
+		d.alarmClose(s) // the alarm is over, or was disarmed: the sheet has done its work
 		return nil
 	}
 	s.judge(now, alarmClock())
@@ -609,8 +620,11 @@ func (s *alarmSheet) say(msg, names string, at time.Time) {
 func (s *alarmSheet) view(now dashboard.AlarmNow, at time.Time) *alarmView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := &alarmView{busy: alarmPending(), now: now, digits: len(s.code), msg: s.msg, names: s.names, locked: alarmLocked(at), chosen: s.action,
+	v := &alarmView{alert: s.auto && alarmActive(now.State), busy: alarmPending(), now: now, digits: len(s.code), msg: s.msg, names: s.names, locked: alarmLocked(at), chosen: s.action,
 		slots: now.SendAfter, sends: now.SendAfter > 0}
+	if v.alert && !now.EndsAt.IsZero() && now.State == "pending" {
+		v.left = max(now.EndsAt.Sub(at), 0)
+	}
 	v.buttons = alarmButtonsOf(now)
 	if v.chosen != "" && !slices.ContainsFunc(v.buttons, func(b alarmButton) bool { return b.service == v.chosen }) {
 		v.chosen, s.action = "", "" // the panel moved on: what was chosen is no longer on offer
@@ -765,7 +779,13 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	a := v.now
 	pal := r.palette(th)
 	fc := r.faces()
-	draw.Draw(r.dst, r.dst.Rect, image.NewUniform(color.RGBA{0, 0, 0, 150}), image.Point{}, draw.Over)
+	if v.alert {
+		// Red over the whole glass, in white: an alarm going off is not missed.
+		red := color.RGBA{0x9B, 0x1C, 0x1C, 0xFF}
+		pal.card, pal.bg, pal.text, pal.sub, pal.accent, pal.rad = red, red, color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}, color.RGBA{0xF3, 0xC9, 0xC9, 0xFF}, color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}, 0
+	} else {
+		draw.Draw(r.dst, r.dst.Rect, image.NewUniform(color.RGBA{0, 0, 0, 150}), image.Point{}, draw.Over)
+	}
 
 	pad, gap := r.s(18), r.s(10)
 	titleH, subH, btnH, keyH := r.s(34), r.s(30), r.s(48), r.s(56)
@@ -773,6 +793,10 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	two := v.keypad
 	if !two {
 		w = min(w, r.s(520))
+	}
+	if v.alert {
+		pad, w = r.s(28), r.w
+		keyH = max(min((r.h-2*pad-3*gap-btnH-gap)/4, r.s(100)), r.s(56))
 	}
 	inner := w - 2*pad
 	left := inner
@@ -815,6 +839,9 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	if v.keypad {
 		dotsH = r.s(30)
 	}
+	if v.alert {
+		dotsH += subH // the line of words under the dots
+	}
 	rows := len(v.buttons)
 	// The buttons shrink, down to a finger's width, so that the sheet fits a short screen.
 	room := r.h - 2*r.s(8)
@@ -828,6 +855,9 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	}
 	h = min(h, room)
 	x0, y0 := (r.w-w)/2, max((r.h-h)/2, r.s(8))
+	if v.alert {
+		h, x0, y0 = r.h, 0, 0
+	}
 	card := image.Rect(x0, y0, x0+w, y0+h)
 	r.card(card, pal.rad, pal.card)
 
@@ -840,9 +870,11 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	r.text(fc.labelBold, r.fit(fc.labelBold, name, left), x0+pad, y+r.s(26), pal.text)
 	y += titleH
 	state := alarmColor(a.State, pal)
-	r.disc(x0+pad+r.s(8), y+r.s(12), r.s(8), state)
-	r.text(fc.sub, r.fit(fc.sub, alarmWord(a.State), left-r.s(26)), x0+pad+r.s(26), y+r.s(20), state)
-	y += subH
+	if !v.alert {
+		r.disc(x0+pad+r.s(8), y+r.s(12), r.s(8), state)
+		r.text(fc.sub, r.fit(fc.sub, alarmWord(a.State), left-r.s(26)), x0+pad+r.s(26), y+r.s(20), state)
+		y += subH
+	}
 
 	// What the sheet has to say.
 	for i, line := range lines {
@@ -861,13 +893,26 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 				r.disc(cx+i*step, y+r.s(8), rad-r.s(3), pal.card)
 			}
 		}
-		y += dotsH
+		y += r.s(30)
+	}
+	if v.alert {
+		// What is happening and the time left, when the tile says: "Pending · 0:24".
+		line := alarmWord(a.State)
+		if v.left > 0 {
+			secs := int((v.left + time.Second - 1) / time.Second)
+			line += fmt.Sprintf(" \u00b7 %d:%02d", secs/60, secs%60)
+		}
+		r.text(fc.sub, r.fit(fc.sub, line, left), x0+pad, y+r.s(24), pal.text)
+		y += subH
+	}
+	if v.alert && !v.keypad {
+		bh = r.s(110) // no code to type: one big Disarm
 	}
 
 	for i, b := range v.buttons {
 		br := image.Rect(x0+pad, y, x0+pad+left, y+bh)
 		fill, fg := lerp(pal.card, pal.text, 0.12), pal.text
-		if b.coded && b.service == v.chosen {
+		if (b.coded && b.service == v.chosen) || (v.alert && !b.coded) {
 			fill, fg = pal.accent, pal.bg
 		}
 		if b.coded && (v.locked > 0 || v.busy) {

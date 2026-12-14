@@ -201,6 +201,12 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 		!s.showCamera && !s.showWeather && !s.showRadar && !s.showCalendar && !s.showDeck && s.custom.name == "" && !s.showWifi && !s.bt.Pairing &&
 		s.addonPage == nil && !holding &&
 		(asked || (f.Idle() && !away && !s.nowPlaying))
+	if !want && mode == config.DashboardTessera && s.phase == "idle" && !holding && s.addonPage == nil && d.alarmUrgent() {
+		// An alarm going off comes before whatever else was up: its keypad is the page.
+		want = true
+		s.showCamera, s.showWeather, s.showRadar, s.showCalendar, s.showDeck, s.showWifi = false, false, false, false, false, false
+		s.custom.name, s.bt.Pairing = "", false
+	}
 	// PANEL PORTRAIT SEAM: a streamed dashboard on a Panel stood on end is put by while something not
 	// checked on its tall page is over it. Never elsewhere.
 	want = want && !d.dashPutBy(s, mode == config.DashboardStreamed)

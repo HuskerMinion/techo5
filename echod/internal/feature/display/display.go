@@ -789,7 +789,7 @@ func build() *Display {
 	d.watchRoom()
 	dashboard.Get().Changed.Listen(func(struct{}) { d.wake() })
 	cast.Get().Changed.Listen(func(struct{}) { d.wake() })
-	tessera.Changed.Listen(func(struct{}) { d.wake() })
+	tessera.Changed.Listen(func(struct{}) { d.alarmWakeCheck(); d.wake() })
 	tessCams.mu.Lock()
 	tessCams.wake = d.wake
 	tessCams.mu.Unlock()
@@ -929,7 +929,7 @@ func (d *Display) apply(on bool, pct int, save bool) {
 	}
 	d.mu.Unlock()
 	if !on {
-		d.alarmDrop() // the screen is going to sleep: an alarm code half typed goes with it
+		d.alarmSleep() // the screen is going to sleep: an alarm code half typed goes with it
 	}
 	if save && !on {
 		d.turnedOff(time.Now())
@@ -3201,6 +3201,11 @@ func (d *Display) lightForEvents(now time.Time, on, night bool, call phone.State
 	if coverClosed() {
 		return on
 	}
+	if !on && d.alarmUrgent() {
+		// An alarm going off keeps the screen lit for its keypad, day or night: the entry delay is short.
+		d.apply(true, d.ceilingOrDefault(), false)
+		on = true
+	}
 	if !on && (call.Phase != phone.Idle || (!night && (ring.any() || reminding))) {
 		// A call lights a dark panel, at night to half brightness (relight): its page is how it is
 		// answered. By day a ring and a reminder do too, the ring's page being how it is stopped and a
@@ -3327,7 +3332,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 	busy := updateVisible || view.Phase != "idle" || call.Phase != phone.Idle || ring.any() || reminding || sheetUp || pinIsOpen() ||
 		d.wakeLight(now) > 0 || d.popupUp() != nil || asksAtDevice() || wifiUp || camUp || video.Get().State().Active() ||
-		keepawake.Held()
+		keepawake.Held() || d.alarmUrgent()
 	if d.coverTick(on) { // the night may have lit the panel under a closed cover
 		d.mu.Lock()
 		on = d.on

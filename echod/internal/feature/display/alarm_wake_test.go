@@ -1,0 +1,242 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"encoding/json"
+	"image"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
+)
+
+// alarmLayout is a Tessera layout with three alarm panels: one on a page, one the add-on sent only so
+// that its card can open (no cell), and one told to stay quiet.
+func alarmLayout(states map[string]string, extra map[string]string) *tessera.Layout {
+	slot := 0
+	attrs := `{"supported_features":63,"code_format":"number","code_arm_required":true}`
+	tile := func(i int, e string, withSlot bool, o string) tessera.Tile {
+		t := tessera.Tile{I: i, Entity: e, Name: "Tile", State: states[e], A: json.RawMessage(attrs), O: json.RawMessage(o)}
+		if withSlot {
+			t.Slot = &slot
+		}
+		if x := extra[e]; x != "" {
+			t.X = json.RawMessage(x)
+		}
+		return t
+	}
+	return &tessera.Layout{
+		Rev: "0123456789abcdef", Begin: tessera.Begin{Pages: 1, Tiles: 3},
+		Pages: []tessera.Page{{P: 0, Title: "Home", Items: json.RawMessage(`[]`)}},
+		Tiles: []tessera.Tile{
+			tile(0, "alarm_control_panel.house", true, `{}`),
+			tile(1, "alarm_control_panel.shed", false, `{}`),
+			tile(2, "alarm_control_panel.gate", false, `{"alarm_wake":"off"}`),
+		},
+	}
+}
+
+// wakeRig is a display with the screen off, in Tessera mode, a panel's state to set and the world quiet.
+func wakeRig(t *testing.T, encrypted bool) (*Display, func(states map[string]string, extra map[string]string)) {
+	t.Helper()
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tessera.Preview(nil, 0, 0); _ = config.Set().Dashboard().Mode(config.DashboardOff) })
+	panel := dashboard.AlarmNow{}
+	calls, _ := fakeAlarm(t, &panel, encrypted)
+	_ = calls
+	alarmClock = time.Now // the delay is in real epoch seconds
+	alarmNow = func(entity string) (dashboard.AlarmNow, bool) { return (tessSheets{}).AlarmNow(entity) }
+	pc, ph := alarmCallUp, addonHoldingNow
+	alarmCallUp = func() bool { return false }
+	alarmEpisodes.mu.Lock()
+	alarmEpisodes.seen = map[string]bool{}
+	alarmEpisodes.mu.Unlock()
+	t.Cleanup(func() { alarmCallUp = pc; _ = ph })
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	d := &Display{r: r, poke: make(chan struct{}, 1), ceiling: 80}
+	set := func(states, extra map[string]string) { tessera.Preview(alarmLayout(states, extra), 4, 2) }
+	set(map[string]string{"alarm_control_panel.house": "disarmed", "alarm_control_panel.shed": "disarmed", "alarm_control_panel.gate": "disarmed"}, nil)
+	return d, set
+}
+
+func up(d *Display) *alarmSheet {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.dashAlarm
+}
+
+var (
+	house1 = "alarm_control_panel.house"
+	shed1  = "alarm_control_panel.shed"
+	gate1  = "alarm_control_panel.gate"
+)
+
+// Pending or triggered wakes the screen and opens the sheet on its keypad with Disarm chosen, for a panel
+// with no cell too; arming opens nothing; a panel told to stay quiet stays quiet.
+func TestAnAlarmGoingOffWakesTheScreen(t *testing.T) {
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "arming", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if up(d) != nil || d.on {
+		t.Fatal("arming woke the screen")
+	}
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "pending"}, map[string]string{house1: `{"ae":` + itoa(int(time.Now().Unix())+24) + `,"ad":30}`})
+	d.alarmWakeCheck()
+	s := up(d)
+	if s == nil || !s.auto || s.entity != house1 || !d.on || !d.dash {
+		t.Fatalf("sheet %+v on %v dash %v", s, d.on, d.dash)
+	}
+	v := d.alarmViewNow()
+	if v == nil || !v.alert || !v.keypad || v.chosen != "alarm_control_panel.alarm_disarm" || v.left <= 0 || v.left > 25*time.Second {
+		t.Fatalf("view %+v", v)
+	}
+	// The gate is told to stay quiet; its tile still opens the card.
+	if !d.openAlarm(gate1) {
+		t.Error("a quiet panel's card does not open")
+	}
+	d.alarmDrop()
+	// A panel with no cell is followed.
+	d.alarmClose(up(d))
+	set(map[string]string{house1: "disarmed", shed1: "triggered", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if s := up(d); s == nil || s.entity != shed1 {
+		t.Errorf("a panel with no cell did not wake the screen: %+v", s)
+	}
+	if v := d.alarmViewNow(); v == nil || v.left != 0 || v.now.State != "triggered" {
+		t.Errorf("view %+v", v)
+	}
+}
+
+// Closed by hand, it does not come back for the same episode, and does for a new one; a tap on the tile
+// opens it again; and when the alarm is over the sheet goes.
+func TestAnAlarmSheetClosedByHandStaysClosedForTheEpisode(t *testing.T) {
+	d, set := wakeRig(t, true)
+	pending := map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}
+	set(pending, nil)
+	d.alarmWakeCheck()
+	d.alarmClose(up(d))
+	d.alarmWakeCheck()
+	if up(d) != nil {
+		t.Fatal("reopened for the same episode")
+	}
+	set(map[string]string{house1: "triggered", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if up(d) != nil {
+		t.Fatal("pending to triggered is the same episode")
+	}
+	if !d.openAlarm(house1) || up(d) == nil {
+		t.Fatal("a tap on the tile does not open it")
+	}
+	d.alarmClose(up(d))
+	set(map[string]string{house1: "disarmed", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	set(pending, nil)
+	d.alarmWakeCheck()
+	if s := up(d); s == nil || !s.auto {
+		t.Fatal("a new episode did not open it")
+	}
+	set(map[string]string{house1: "disarmed", shed1: "disarmed", gate1: "disarmed"}, nil)
+	if d.alarmViewNow() != nil || up(d) != nil {
+		t.Error("the sheet stayed after the alarm was over")
+	}
+}
+
+// What the screen cannot answer does not wake it; a panel that needs no code gets a sheet with its big
+// Disarm; one whose code is saved on Home Assistant's side too.
+func TestTheWakeFollowsWhatTheScreenCanTake(t *testing.T) {
+	pending := map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}
+	// No encrypted link: no keypad, so no wake.
+	d, set := wakeRig(t, false)
+	set(pending, nil)
+	d.alarmWakeCheck()
+	if up(d) != nil || d.on {
+		t.Error("woke for a code it cannot send")
+	}
+	// A code saved on Home Assistant's side needs none.
+	d, set = wakeRig(t, false)
+	set(pending, map[string]string{house1: `{"dc":1}`})
+	d.alarmWakeCheck()
+	if s := up(d); s == nil {
+		t.Fatal("a saved code did not open the sheet")
+	}
+	if v := d.alarmViewNow(); v == nil || !v.alert || v.keypad || len(v.buttons) != 1 || v.buttons[0].coded {
+		t.Errorf("view %+v", v)
+	}
+	// A text code is not typed here.
+	d, set = wakeRig(t, true)
+	l := alarmLayout(pending, nil)
+	l.Tiles[0].A = json.RawMessage(`{"supported_features":63,"code_format":"text"}`)
+	tessera.Preview(l, 4, 2)
+	_ = set
+	d.alarmWakeCheck()
+	if up(d) != nil {
+		t.Error("woke for a text code")
+	}
+}
+
+// A call comes first: the sheet waits for it. The alarm closes the Settings Lock's pad.
+func TestTheAlarmWaitsForACallAndClosesThePINPad(t *testing.T) {
+	d, set := wakeRig(t, true)
+	call := true
+	alarmCallUp = func() bool { return call }
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	if up(d) != nil {
+		t.Fatal("over a call")
+	}
+	call = false
+	openPIN("", nil)
+	d.alarmWakeCheck()
+	if up(d) == nil || pinIsOpen() {
+		t.Errorf("sheet %v, pin open %v", up(d), pinIsOpen())
+	}
+	_ = phone.Idle
+}
+
+// The screen sleeping clears the code but keeps the sheet while the alarm goes on, and lights the screen
+// again; with no alarm going, sleep closes it as for any sheet.
+func TestSleepDoesNotCloseTheAlarmSheetDuringPending(t *testing.T) {
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	s := up(d)
+	typeCode(t, d, d.r, "123")
+	d.apply(false, 80, false) // the screen goes to sleep
+	if up(d) != s || codeOf(s) != "" {
+		t.Fatalf("sheet %v code %q", up(d), codeOf(s))
+	}
+	if d.on {
+		t.Fatal("the screen did not go off")
+	}
+	if !d.lightForEvents(time.Now(), false, false, phone.State{}, ringState{}, false) || !d.on {
+		t.Error("the screen was not lit again for the alarm")
+	}
+	set(map[string]string{house1: "armed_away", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.apply(false, 80, false)
+	if up(d) != nil {
+		t.Error("sleep left a sheet for a panel that is not going off")
+	}
+}
+
+// The alarm sheet comes before the page that was up, and keeps the screen awake for its keypad.
+func TestTheAlarmSheetComesBeforeThePage(t *testing.T) {
+	d, set := wakeRig(t, true)
+	set(map[string]string{house1: "pending", shed1: "disarmed", gate1: "disarmed"}, nil)
+	d.alarmWakeCheck()
+	s := scene{phase: "idle", showCamera: true, showWeather: true}
+	d.dashScene(&s, false)
+	if !s.showDash || s.showCamera || s.showWeather || s.dashAlarm == nil || !s.dashAlarm.alert {
+		t.Errorf("scene dash %v camera %v alarm %+v", s.showDash, s.showCamera, s.dashAlarm)
+	}
+	if !d.alarmUrgent() {
+		t.Error("not urgent")
+	}
+}
