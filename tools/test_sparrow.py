@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Offline tests for the Lenovo Smart Clock's store tools: tools/linux/sparrow/vbmeta-linear.py, which
 swaps the clock's dm-verity table for a linear one, and oem-tables.py, which takes the amplifier and
-microphone tables out of Lenovo's OEM app. No unit, no Lenovo files: the vbmeta and the dex are made
-here with the layout the real ones have.
+microphone tables out of Lenovo's OEM app, and the init's A/B-record writer (sparrow_ab_good), run with
+/bin/sh. No unit, no Lenovo files: the vbmeta, the dex and the misc record are made here with the layout
+the real ones have.
 
     python3 tools/test_sparrow.py
 """
@@ -10,10 +11,12 @@ import importlib.util
 import io
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SP = os.path.join(HERE, 'linux', 'sparrow')
@@ -251,6 +254,55 @@ class OemTables(unittest.TestCase):
     def test_an_instruction_it_does_not_know_stops_it(self):
         with self.assertRaises(ValueError):
             self.run_on(make_dex(self.TABLES, extra_op=0x00D8))  # add-int/lit8: not in this initializer
+
+
+# --- The bootloader's A/B record in misc: libavb's AvbABData at byte 2048.
+INIT = os.path.join(HERE, 'linux', 'sparrow', 'init')
+
+
+def ab_record(a, b, crc=None):
+    body = b'\0AB0' + bytes([1, 0, 0, 0]) + bytes(a) + bytes(b) + bytes(12)
+    return body + struct.pack('>I', zlib.crc32(body) if crc is None else crc)
+
+
+class AbRecord(unittest.TestCase):
+    def setUp(self):
+        src = open(INIT).read()
+        self.lib = src[src.index('# crc32 <byte>'):src.index('# The kernel is up')]
+        self.tmp = tempfile.TemporaryDirectory()
+        self.misc = os.path.join(self.tmp.name, 'misc')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_it(self, rec):
+        misc = bytearray(os.urandom(65536))
+        misc[2048:2080] = rec
+        with open(self.misc, 'wb') as f:
+            f.write(misc)
+        r = subprocess.run(['/bin/sh', '-c', self.lib + '\nsparrow_ab_good "$1"', 'sh', self.misc],
+                           capture_output=True, text=True)
+        after = open(self.misc, 'rb').read()
+        self.assertEqual(after[:2048] + after[2080:], bytes(misc[:2048] + misc[2080:]))
+        return r, after[2048:2080]
+
+    def test_slot_a_is_marked_successful_and_the_crc_rewritten(self):
+        r, rec = self.run_it(ab_record([15, 4, 0, 0], [14, 0, 0, 0]))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(rec, ab_record([15, 0, 1, 0], [14, 0, 0, 0]))
+
+    def test_a_marked_record_is_left_alone(self):
+        good = ab_record([15, 0, 1, 0], [0, 0, 0, 0])
+        r, rec = self.run_it(good)
+        self.assertEqual((r.returncode, rec), (0, good))
+        self.assertIn('already', r.stdout)
+
+    def test_a_bad_crc_or_magic_or_an_unbootable_slot_a_is_not_touched(self):
+        for bad in (ab_record([15, 4, 0, 0], [14, 0, 0, 0], crc=1),
+                    b'\0AB1' + ab_record([15, 4, 0, 0], [14, 0, 0, 0])[4:],
+                    ab_record([0, 0, 0, 0], [14, 0, 0, 0])):
+            r, rec = self.run_it(bad)
+            self.assertEqual((r.returncode, rec), (1, bad), r.stdout)
 
 
 if __name__ == '__main__':

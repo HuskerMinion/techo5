@@ -20,7 +20,8 @@
 #     techo5-rescue/authorized_keys on a FAT USB stick. The backlight blinks twice every 3 seconds so
 #     the person can tell rescue from a hang. Vol+ fastboot is always there below all of this.
 #
-# This script never writes the misc partition: on this unit it holds the bootloader's A/B record.
+# The only thing it writes outside the store and userdata/techo5-linux is slot a's "successful" flag in
+# the bootloader's A/B record in misc (sparrow_ab_good below), which Android's boot_control used to set.
 #
 # Userdata is Android's own partition: TECHO5 keeps all of its state in userdata/techo5-linux (the
 # directory the clock's hand-built images used), bound to /data, and touches nothing else there.
@@ -58,6 +59,44 @@ part() {
 	done
 	return 1
 }
+
+# crc32 <byte> ...: zlib CRC-32 of the given decimal bytes, as 8 hex digits.
+crc32() {
+	c=$((0xFFFFFFFF))
+	for b; do
+		c=$(( c ^ b ))
+		for k in 1 2 3 4 5 6 7 8; do c=$(( (c >> 1) ^ (0xEDB88320 & -(c & 1)) )); done
+	done
+	printf %08x $(( c ^ 0xFFFFFFFF ))
+}
+
+# sparrow_ab_good <misc device>: mark slot a successful in the bootloader's A/B record (libavb AvbABData at
+# byte 2048 of misc: magic "\0AB0", version 1.0, two 4-byte slots {priority, tries left, successful, reserved},
+# 12 reserved bytes, then a big-endian CRC-32 of the first 28 bytes), as Android's boot_control HAL did after
+# every boot. Without it the bootloader counts each boot down from 7 and marks slot a unbootable at 0.
+sparrow_ab_good() {
+	set -- $(dd if="$1" bs=32 skip=64 count=1 2>/dev/null | od -An -tu1 -v) "$1"
+	[ $# = 33 ] && [ "$1 $2 $3 $4" = "0 65 66 48" ] || { echo "ab: no A/B record in ${33}"; return 1; }
+	dev=${33} pa=$9 ta=${10} sa=${11}
+	have=$(printf %02x%02x%02x%02x ${29} ${30} ${31} ${32})
+	set -- $(echo "$@" | cut -d' ' -f1-28)
+	[ "$(crc32 "$@")" = "$have" ] || { echo "ab: A/B record CRC mismatch; not touching it"; return 1; }
+	[ "$sa" = 1 ] && [ "$ta" = 0 ] && { echo "ab: slot a already marked successful"; return 0; }
+	[ "$pa" != 0 ] || { echo "ab: slot a has priority 0; not touching it"; return 1; }
+	b=$(echo "$@" | cut -d' ' -f1-9)\ 0\ 1\ $(echo "$@" | cut -d' ' -f12-28)
+	crc=$(crc32 $b)
+	printf "$(printf '\\%03o' $b $(echo $crc | sed 's/../0x& /g'))" |
+		dd of="$dev" bs=1 seek=2048 count=32 conv=notrunc 2>/dev/null &&
+		echo "ab: slot a marked successful (priority $pa, was $ta tries left)"
+}
+
+# The kernel is up and this init runs, so the bootloader's part of this boot worked: tell it, before
+# anything else can fail. Slot fallback from here on is slotctl's, inside the store.
+if misc=$(part misc); then
+	crumb "$(sparrow_ab_good "$misc" 2>&1)"
+else
+	crumb "ab: no misc partition"
+fi
 DATA_DEV=$(part userdata)
 VENDOR_DEV=$(part vendor_a)
 crumb "partitions: userdata=$DATA_DEV vendor=$VENDOR_DEV"

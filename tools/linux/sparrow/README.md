@@ -43,8 +43,15 @@ So `system_a` is the slot store, laid out as slotctl keeps it, and `init` here i
 read-only at `/vendor`, sets up the speaker route, the amplifier and the microphone ADC from
 `/lenovo`, binds a minimal USB gadget so the OTG port watches for a stick, then picks a slot with
 `slotctl next` and pivots into it; the store appears at `/store` in the slot. The first boot grows
-the store to fill dm-0 (`slotctl grow /dev/dm-0`). `init` never writes `misc`, where this
-bootloader keeps its own A/B record.
+the store to fill dm-0 (`slotctl grow /dev/dm-0`).
+
+Lenovo's bootloader keeps libavb's A/B record at byte 2048 of `misc` and counts each boot of slot a
+down from 7 until something marks the slot successful; at 0 it marks slot a unbootable and the
+clock falls to fastboot. Android's `boot_control` used to set that flag. `init` now does, as its
+first step after mounting `/dev` (`sparrow_ab_good`: successful = 1, tries = 0, CRC-32 rewritten;
+it refuses a record whose magic or CRC is wrong and never touches slot b). Slot fallback after that
+is `slotctl`'s, inside the store. A clock that already ran out of tries is reset from fastboot with
+`fastboot set_active a`.
 
 ## Rescue
 
