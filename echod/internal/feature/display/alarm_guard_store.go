@@ -73,16 +73,41 @@ func saveAlarmGuardLocked() {
 		s.Until = g.until.UnixMilli()
 	}
 	b, _ := json.Marshal(s)
-	tmp := path + ".new"
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if err = os.WriteFile(tmp, b, 0o600); err == nil {
-			err = os.Rename(tmp, path)
-		}
-		if err == nil {
-			return
-		}
+	if err := writeSynced(path, b); err != nil {
+		slog.Warn("dashboard alarm: the keypad back-off could not be kept", "path", path, "err", err)
 	}
-	slog.Warn("dashboard alarm: the keypad back-off could not be kept", "path", path)
+}
+
+// writeSynced puts b at path through a synced temporary file and a synced folder: the plug pulled the
+// moment after a wrong code is the case this is for, so the page cache is not enough (Gemini).
+func writeSynced(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".new"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 // alarmGuardFile is where the display keeps it on the device.
