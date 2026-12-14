@@ -5,6 +5,7 @@ package display
 import (
 	"image"
 	"image/color"
+	"slices"
 )
 
 // coverKey is one line or full ring: its geometry, on a canvas of one size and row length (the offsets
@@ -47,11 +48,15 @@ func (cc *coverCache) apply(r *roundRenderer, k coverKey, c color.RGBA, work fun
 				pix = append(pix, coverPix{dst.PixOffset(x, y), cover})
 			}
 		})
-		if cc.m == nil || cc.pixes+len(pix) > coverKept {
+		// Kept at its length, not the 256 it was started with, and an empty shape still counts one, so
+		// the map cannot grow past coverKept entries.
+		pix = slices.Clip(pix)
+		n := max(len(pix), 1)
+		if cc.m == nil || cc.pixes+n > coverKept {
 			cc.m, cc.pixes = map[coverKey][]coverPix{}, 0
 		}
 		cc.m[k] = pix
-		cc.pixes += len(pix)
+		cc.pixes += n
 	}
 	cr, cg, cb, ca := float64(c.R), float64(c.G), float64(c.B), float64(c.A)
 	buf := dst.Pix

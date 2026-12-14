@@ -145,10 +145,11 @@ type link struct {
 	// silence much longer than that is the other end gone, not quiet.
 	talking atomic.Bool
 
-	// peerWake is set once the other end said it takes the wake signal (farwake.go); wakeAt is when it
-	// last said it heard a wake word, in Unix nanoseconds, 0 for never.
-	peerWake atomic.Bool
-	wakeAt   atomic.Int64
+	// peerWake is set once the other end said it takes the wake signal (farwake.go), peerWords the wake
+	// words it listens for; wakes holds the last few times it said it heard one.
+	peerWake  atomic.Bool
+	peerWords atomic.Pointer[[]string]
+	wakes     wakeTimes
 
 	closeOnce sync.Once
 }

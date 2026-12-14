@@ -365,7 +365,11 @@ func newDetect() *Detect {
 			attrs = append(attrs, nearInfo.LogAttrs()...)
 			// On an intercom call whose far end reports its own wake words, one it did not report first is
 			// this room's, whatever the echo canceller could prove (phone/farwake.go).
-			if proven, ok := phone.OwnWake(heardAt); ok && proven {
+			word := ""
+			if m, ok := d.engine.Loaded(slot); ok {
+				word = callWord(m.ID)
+			}
+			if proven, ok := phone.OwnWake(heardAt, word); ok && proven {
 				slog.Info("wake word during a call heard here first, the far end did not hear it", attrs...)
 				openTurn(slot, h, attrs)
 				break
@@ -406,6 +410,7 @@ func newDetect() *Detect {
 
 	d = &Detect{engine: e, busy: newWakeBusy(led.Get().Busy(), e.Ready), base: base}
 	d.ducker = newDucker()
+	followCallWords(e)
 	d.ducker.watch(e)
 	d.stop = newStopEntity(d)
 	d.stopWord = newStopWord(d)
