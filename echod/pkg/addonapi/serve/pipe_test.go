@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -128,6 +129,69 @@ func TestServePipeRestarts(t *testing.T) {
 	}
 	if w := c2.Welcome(); w.Addon != "meals" {
 		t.Fatalf("the second stream's welcome: %+v", w)
+	}
+}
+
+// ServePipe and Open for one id at once — a socket add-on's start racing the same add-on's start as
+// a stream — end with exactly one of them serving: the last to register wins and the other is closed,
+// not left orphaned with its stream or its socket live under a grant that has been replaced.
+func TestServePipeVsOpen(t *testing.T) {
+	for range 20 {
+		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+		s.Chown = func(string, int) error { return nil }
+		s.Now = time.Now
+		g := pipeGrant()
+		aEnd, hEnd := pipePair()
+
+		type started struct {
+			path string
+			err  error
+		}
+		sock := make(chan started, 1)
+		go func() { p, err := s.Open(g); sock <- started{p, err} }()
+		served := make(chan error, 1)
+		go func() { served <- s.ServePipe(g, hEnd) }()
+		pipeDone := make(chan struct{})
+		go func() {
+			if err := <-served; err != nil {
+				t.Errorf("ServePipe: %v", err)
+			}
+			close(pipeDone)
+		}()
+		st := <-sock
+		if st.err != nil {
+			t.Fatalf("Open: %v", st.err)
+		}
+
+		pipeLive := func() bool {
+			select {
+			case <-pipeDone:
+				return false
+			default:
+				return true
+			}
+		}
+		sockLive := func() bool { // the listener answers a dial only while it is the one serving
+			nc, err := net.Dial("unix", st.path)
+			if err != nil {
+				return false
+			}
+			_ = nc.Close()
+			return true
+		}
+		eventually(t, "the losing start to be closed", func() bool { return pipeLive() != sockLive() })
+		if n := s.Connected("meals"); n > 1 {
+			t.Fatalf("%d connections counted for one add-on", n)
+		}
+
+		// The winner ends cleanly.
+		aEnd.Close()
+		select {
+		case <-pipeDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the winning stream did not end when its host hung up")
+		}
+		s.Close("meals")
 	}
 }
 

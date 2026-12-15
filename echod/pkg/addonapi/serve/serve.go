@@ -307,7 +307,10 @@ type pending struct {
 var ErrRoot = errors.New("serve: an add-on that runs as root cannot use the API")
 
 // Open makes the add-on's folder and socket and starts serving it, and answers the socket's path for
-// TECHO5_ADDON_API. An add-on already open is closed first, its connections with it.
+// TECHO5_ADDON_API. An add-on already open is closed first, its connections with it. When two starts
+// of one add-on race — Open and ServePipe, or two Opens — the last to register wins: it takes the map
+// entry under the lock and closes what it took, so a losing start never keeps serving a grant that
+// has been replaced.
 func (s *Server) Open(g Grant) (string, error) {
 	if g.UID == 0 {
 		return "", ErrRoot
@@ -402,8 +405,10 @@ func (s *Server) Open(g Grant) (string, error) {
 	if g.Has(addonapi.CapScreenFace) {
 		a.face.status = s.faceStatusForLocked(g.ID)
 	}
+	old := s.addons[g.ID]
 	s.addons[g.ID] = a
 	s.mu.Unlock()
+	s.closeAddon(old) // a start that registered while this one was making its folder
 	go s.accept(a)
 	if libLn != nil {
 		go s.acceptLibrary(a, libLn)
@@ -489,13 +494,21 @@ func (s *Server) closeAddon(a *addon) {
 	s.wakeDrop(a, true)
 	s.micClose(a)
 	if a.dir != "" { // a stream-served add-on (ServePipe) has no folder of its own
-		_ = os.Remove(filepath.Join(a.dir, SocketName))
-		_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
-		_ = os.Remove(filepath.Join(a.dir, SeatSocketName))
-		_ = os.Remove(filepath.Join(a.dir, addonapi.VideoStreamSocketName))
-		_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
-		_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
-		_ = os.Remove(a.dir)
+		s.mu.Lock()
+		// A newer socket start of the same id owns this very folder now — its sockets are in it,
+		// and taking it away would unlink a live add-on's socket. Close and ServePipe's cleanup
+		// take the record out of the map first, so the map says who, if anyone, replaced this one.
+		replaced := s.addons[a.grant.ID] != nil && s.addons[a.grant.ID].dir == a.dir
+		s.mu.Unlock()
+		if !replaced {
+			_ = os.Remove(filepath.Join(a.dir, SocketName))
+			_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
+			_ = os.Remove(filepath.Join(a.dir, SeatSocketName))
+			_ = os.Remove(filepath.Join(a.dir, addonapi.VideoStreamSocketName))
+			_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
+			_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
+			_ = os.Remove(a.dir)
+		}
 	}
 }
 

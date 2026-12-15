@@ -55,10 +55,11 @@ func streamGrantErr(g Grant) error {
 // A grant that asks for a capability needing a socket or a folder of its own is refused before
 // anything is registered: see ErrStreamCaps.
 //
-// The grant is registered as Open registers one — an add-on already open is closed first — and
-// taken away again when the stream ends, which is when the module exits: its host closes the
-// pipes, the reader sees the end, and everything the connection held goes with it, as Close does.
-// ServePipe blocks until then.
+// The grant is registered as Open registers one — an add-on already open is closed first, and when
+// a socket start and a stream start of one id race, the last to register wins and the other is
+// closed rather than left serving a replaced grant — and taken away again when the stream ends,
+// which is when the module exits: its host closes the pipes, the reader sees the end, and everything
+// the connection held goes with it, as Close does. ServePipe blocks until then.
 func (s *Server) ServePipe(g Grant, rw io.ReadWriter) error {
 	if g.UID == 0 {
 		return ErrRoot
@@ -66,16 +67,17 @@ func (s *Server) ServePipe(g Grant, rw io.ReadWriter) error {
 	if err := streamGrantErr(g); err != nil {
 		return err
 	}
-	s.Close(g.ID)
 	a := s.newAddon(g)
 	s.mu.Lock()
 	if s.addons == nil {
 		s.addons = map[string]*addon{}
 	}
+	old := s.addons[g.ID]
 	s.addons[g.ID] = a
 	c := s.newConn(a, addonapi.PipeConn(rw))
 	a.conns[c] = true
 	s.mu.Unlock()
+	s.closeAddon(old) // a start that registered before this one took the id
 	defer func() {
 		s.mu.Lock()
 		mine := s.addons[g.ID] == a
