@@ -23,7 +23,7 @@ var notOnPanel = []string{
 	"bluetooth_phone_pairing", "bluetooth_reconnect", "bluetooth_reconnect_phone", "bluetooth_secure_connections",
 	"bluetooth_sets_volume", "camera_web_access", "screen_night_warmth",
 	// The wall clock bridge needs BlueZ over BR/EDR (wallclock.Here is false on Android).
-	"wall_clock", "wall_clock_pair", "wall_clock_status",
+	"wall_clock", "wall_clock_last_sync", "wall_clock_pair", "wall_clock_status", "wall_clock_sync",
 	// A tablet's keys are Android's: the app hands the daemon no buttons (hardware/buttons.Here).
 	"button_action", "button_mute", "button_volume_down", "button_volume_up",
 	// The hotplug governor is the kernel's, which an app may not write (diag's coresHere).

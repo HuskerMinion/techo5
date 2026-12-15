@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -96,6 +97,8 @@ type Feature struct {
 	sw         *esphome.Switch
 	pairButton *esphome.Button
 	status     *esphome.TextSensor
+	syncButton *esphome.Button
+	lastSync   *esphome.TextSensor
 
 	// wake is a switch, pairing or saved address asking the loop to look at the config again.
 	wake chan struct{}
@@ -122,6 +125,9 @@ type Feature struct {
 	// attempt while it searches. One at a time, so a reconnect cannot take the adapter from a
 	// pairing and a pairing cannot search with a live link up.
 	gate sync.Mutex
+
+	// syncAsked is the Sync wall clock button: the time is sent again at the next step of a live link.
+	syncAsked atomic.Bool
 
 	mu      sync.Mutex
 	pairing bool
@@ -160,8 +166,18 @@ func build() *Feature {
 			ObjectID: "wall_clock_status", Name: "Wall clock status", Icon: "mdi:bluetooth",
 			Category: esphome.CategoryDiagnostic,
 		}},
+		syncButton: &esphome.Button{Base: esphome.Base{
+			ObjectID: "wall_clock_sync", Name: "Sync wall clock", Icon: "mdi:clock-check-outline",
+			Category: esphome.CategoryConfig,
+		}},
+		// A text sensor, as Last boot is: a sensor's float32 holds a date only to the nearest minutes.
+		lastSync: &esphome.TextSensor{Base: esphome.Base{
+			ObjectID: "wall_clock_last_sync", Name: "Wall clock last sync", Icon: "mdi:clock-check-outline",
+			Category: esphome.CategoryDiagnostic,
+		}, DeviceClass: "timestamp"},
 	}
 	f.sw.OnCommand = f.SetOn
+	f.syncButton.OnPress = f.Sync
 	f.pairButton.OnPress = func() {
 		if err := f.Pair(); err != nil {
 			slog.Warn("wall clock: pairing not started", "err", err)
@@ -172,7 +188,9 @@ func build() *Feature {
 
 func (f *Feature) Name() string { return "wall clock" }
 
-func (f *Feature) Entities() []esphome.Entity { return []esphome.Entity{f.sw, f.pairButton, f.status} }
+func (f *Feature) Entities() []esphome.Entity {
+	return []esphome.Entity{f.sw, f.pairButton, f.status, f.syncButton, f.lastSync}
+}
 
 // Restore puts the switch back the way the device was left.
 func (f *Feature) Restore(c config.Config) {
@@ -508,6 +526,23 @@ func (f *Feature) wakeLoop() {
 	}
 }
 
+// Sync sends the clock the time now, on top of the sends at connect and every half hour. With no clock
+// connected there is nothing to send to: the next connect sends it anyway.
+func (f *Feature) Sync() {
+	f.mu.Lock()
+	live := f.live != nil
+	f.mu.Unlock()
+	if !live {
+		slog.Info("wall clock: no clock connected, nothing to sync")
+		return
+	}
+	f.syncAsked.Store(true)
+	select {
+	case f.timerWake <- struct{}{}:
+	default:
+	}
+}
+
 // Run keeps the clock connected and showing the timers. The timer hook is the usual way a change is
 // heard; the ticker is the safety net under it and what clears a finish pulse.
 func (f *Feature) Run(ctx context.Context) error {
@@ -671,9 +706,18 @@ func (f *Feature) serve(ctx context.Context, c *conn, b *Bridge, address string)
 	// A send that fails on a link that is still up is tried again at the next poll: what was not
 	// sent stays due in the bridge. Only a link that has gone, or keeps failing, ends the serve.
 	fails := 0
+	var synced time.Time
 	step := func() bool {
 		now := time.Now()
-		if err := b.Step(timers(now), now); err != nil {
+		if f.syncAsked.Swap(false) {
+			b.Resync()
+		}
+		err := b.Step(timers(now), now)
+		if at := b.SyncedAt(); !at.IsZero() && !at.Equal(synced) {
+			synced = at
+			f.lastSync.Set(at.UTC().Format(time.RFC3339))
+		}
+		if err != nil {
 			fails++
 			if c.Err() != nil || fails >= sendFailsAllowed {
 				slog.Warn("wall clock: sending failed", "err", err)

@@ -98,3 +98,28 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Sync wall clock with no clock connected asks for nothing: the next connect sends the time anyway.
+func TestSyncWithoutAClockAsksForNothing(t *testing.T) {
+	f := build()
+	f.Sync()
+	if f.syncAsked.Load() {
+		t.Fatal("a sync was asked for with no clock connected")
+	}
+	select {
+	case <-f.timerWake:
+		t.Fatal("the loop was woken with no clock connected")
+	default:
+	}
+
+	f.live = &conn{}
+	f.Sync()
+	if !f.syncAsked.Load() {
+		t.Fatal("a sync with a clock connected was not asked for")
+	}
+	select {
+	case <-f.timerWake:
+	default:
+		t.Fatal("a sync with a clock connected did not wake the loop")
+	}
+}

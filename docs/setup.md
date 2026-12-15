@@ -3475,6 +3475,12 @@ of coming back, and turning **Wall clock** off and on, or pairing, tries again a
 A clock that was paired to an Echo must be unpaired from Alexa first, since it stays paired to one
 controller. If you know the clock's address, type it under **Clock address** instead and Save.
 
+The device sets the clock's time on its own: when the clock connects, again 5 and 30 seconds later (a
+clock just reset can miss the first), and every 30 minutes after that, as an Echo does. This isn't a
+setting. In Home Assistant, **Wall clock last sync** says when the clock was last sent the time, and
+the **Sync wall clock** button sends it now; with no clock connected, the button does nothing, since
+the next connect sets the time anyway.
+
 Once connected, the device asks the Bluetooth controller to put the clock's link into **sniff
 mode**, where the clock's radio listens only at 1.28-second anchors instead of in every slot. The
 kernel leaves sniff whenever there is a packet to send or receive, and the device asks again a few

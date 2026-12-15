@@ -140,6 +140,12 @@ func (b *Bridge) OnConnect(now time.Time) error {
 	return b.out.ClearIndicator()
 }
 
+// SyncedAt is when the clock was last sent the time, or zero before the first send on this link.
+func (b *Bridge) SyncedAt() time.Time { return b.timeinfoAt }
+
+// Resync makes the time due again, so the next step sends it whatever the interval says.
+func (b *Bridge) Resync() { b.timeinfoAt = time.Time{} }
+
 // timeinfoDue is whether the time should be sent now: never sent, the interval is up, or one of the
 // sends after connect has come round. A send that failed leaves it due, so the next step retries it.
 func (b *Bridge) timeinfoDue(now time.Time) bool {
