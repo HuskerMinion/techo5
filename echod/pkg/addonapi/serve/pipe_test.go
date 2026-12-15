@@ -32,7 +32,7 @@ func (s streamEnd) Close() error {
 // pipePair is the two ends of the stream a module and the server share: the add-on reads from the
 // host's writes and writes into the host's reads, as it does over its standard input and output.
 func pipePair() (addon, host streamEnd) {
-	inR, inW := io.Pipe() // host → add-on
+	inR, inW := io.Pipe()   // host → add-on
 	outR, outW := io.Pipe() // add-on → host
 	return streamEnd{inR, outW}, streamEnd{outR, inW}
 }
