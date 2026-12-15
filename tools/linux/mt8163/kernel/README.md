@@ -8,7 +8,7 @@ Multi-board bring-up recipe for TECHO5's mainline kernel (`linux-6.18.56` LTS) o
 > **Trial safety warning (no opening cases, no persistent brick paths):**
 > - **Never flash empty-ramdisk `boot-rook.img` or `boot-cronos.img` to `boot` (`/dev/mmcblk0p9`)** until the full production TECHO5 slot-mount initramfs is wired into that board's mainline release image.
 > - **Never write `boot-recovery` into `MISC` (`/dev/mmcblk0p8`)** to trigger a trial boot.
-> - On **`rook`**, `boot-rook-bench.img` is written only to `recovery` (`/dev/mmcblk0p10`) and booted one-shot via `/usr/local/sbin/rebootto recovery` (MT6323 RTC spare flag).
+> - On **`rook`**, `boot-rook-bench.img` is written only to `recovery` (`/dev/mmcblk0p10`) and booted one-shot via `/usr/local/bin/rebootto recovery` (MT6323 RTC spare flag).
 > - On **`cronos`**, stock LK's `recovery` slot only boots 32-bit kernels and amonet's LK has no `fastboot boot`, so a trial image has to be written into `boot` itself. `bench/init` turns that into a one-shot: it puts the verified backup of the original image back a few seconds into the first boot (restore first) and holds, never reboots, if that cannot be done. The whole procedure, its pre-tests and its residual risk are in `NOTES-FIRSTBOOT-CRONOS.md` at the top of this worktree; nothing is written without it.
 > - **No image carries `earlycon`** (it faults on the MT6577 UART and stalled the Spot's second try); `check-boot.py` rejects it everywhere.
 

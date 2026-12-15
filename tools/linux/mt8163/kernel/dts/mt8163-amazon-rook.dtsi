@@ -295,10 +295,7 @@
 		clock-names = "mclk";
 	};
 
-	/*
-	 * Both ADCs share RESET# on GPIO 35. Only @18 drives it, as in Amazon's
-	 * rook.dtsi: a second reset at @1a's probe would wipe @18's setup.
-	 */
+	/* Both ADCs share RESET# on GPIO 35; only @18 names it, as in Amazon's rook.dtsi. */
 	tlv320aic3101_b: tlv320aic3101@1a {
 		compatible = "ti,tlv320aic3101";
 		reg = <0x1a>;
