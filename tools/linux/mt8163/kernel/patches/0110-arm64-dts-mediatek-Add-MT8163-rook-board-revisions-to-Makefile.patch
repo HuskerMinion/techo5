@@ -1,0 +1,27 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 110/118] arm64: dts: mediatek: Add MT8163 rook board revisions to Makefile
+
+Wire all Amazon Echo Spot 1st gen ("rook") board revision DTBs (hvt in
+mt8163-amazon-rook.dtb plus dvt, evt, proto, and pvt) into the arm64
+MediaTek DTB build so multi-DTB images match stock LK's /version
+selection on retail HVT units as well as EVT/DVT/PVT/PROTO boards.
+
+Origin: TECHO5 stage A2 (derived from Amazon rook GPL kernel source)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
+--- a/arch/arm64/boot/dts/mediatek/Makefile
++++ b/arch/arm64/boot/dts/mediatek/Makefile
+@@ -26,6 +26,10 @@
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt7988a-bananapi-bpi-r4-emmc.dtbo
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt7988a-bananapi-bpi-r4-sd.dtbo
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-rook.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-rook-dvt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-rook-evt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-rook-proto.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-rook-pvt.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers-dvt.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers-evt.dtb

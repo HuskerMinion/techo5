@@ -1,0 +1,62 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 114/118] Bluetooth: hci_bcm: BCM43569A2 keeps RTS off while the chip powers on
+
+On the Echo Spot the chip answered HCI Reset every time (7 bytes each) and
+sent no byte at all for Read Local Version, with and without host flow
+control, after a power cycle, and also when Read Local Version was the
+first command after power-on (try 8). With RTS off for good it answered
+nothing, so RTS does reach the chip.
+
+What all of those had in common: RTS was asserted while BT_REG_ON rose.
+The serdev port is open, with RTS asserted, before bcm_open() powers the
+chip. That is how this driver starts autobaud mode on purpose (the
+"Assert BT_UART_CTS_N" line in bcm_open()), a mode in which a Broadcom ROM
+answers only a few commands. Under Amazon's kernel the chip is powered
+through rfkill while the port is still closed, so RTS is off at that
+moment.
+
+"brcm,bcm43569a2-bt" gets device data of its own with drive_rts_on_open
+next to no_early_set_baudrate: RTS off and no flow control while BT_REG_ON
+rises, both on after the power-on wait.
+
+Try 9 proved it: chip id 108, features and name are answered on the first
+setup, and with the patch file in reach the chip comes up as "BCM43569A2
+Rook" build 0191. The questions that tries 8 and 9 asked again after a
+timeout (five and four power cycles with other line states) found this and
+are not carried: setup has not timed out since, and they kept the
+controller's work queue for up to 40 s and switched BT_REG_ON on a chip
+that shares its supplies with Wi-Fi.
+
+Origin: TECHO5 stage A1 first boot, try 8 and try 9 logs (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -1617,6 +1617,15 @@
+ 	.drive_rts_on_open = true,
+ };
+ 
++/* Echo Spot: with RTS asserted while BT_REG_ON rises, the chip answers HCI
++ * Reset and never Read Local Version. Under Amazon's kernel the chip is
++ * powered through rfkill with the port still closed, so RTS is off then.
++ */
++static struct bcm_device_data bcm43569a2_device_data = {
++	.no_early_set_baudrate = true,
++	.drive_rts_on_open = true,
++};
++
+ static struct bcm_device_data cyw4373a0_device_data = {
+ 	.no_uart_clock_set = true,
+ };
+@@ -1636,7 +1645,7 @@
+ 	{ .compatible = "brcm,bcm43438-bt", .data = &bcm43438_device_data },
+ 	{ .compatible = "brcm,bcm4349-bt", .data = &bcm43438_device_data },
+ 	{ .compatible = "brcm,bcm43540-bt", .data = &bcm4354_device_data },
+-	{ .compatible = "brcm,bcm43569a2-bt", .data = &bcm4354_device_data },
++	{ .compatible = "brcm,bcm43569a2-bt", .data = &bcm43569a2_device_data },
+ 	{ .compatible = "brcm,bcm4335a0" },
+ 	{ .compatible = "cypress,cyw4373a0-bt", .data = &cyw4373a0_device_data },
+ 	{ .compatible = "infineon,cyw55572-bt", .data = &cyw55572_device_data },

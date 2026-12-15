@@ -422,7 +422,7 @@ def main(argv):
         help="board whose bootloader limit applies to the header command line (default rook)",
     )
     ap.add_argument("image_gz", help="compressed arm64 kernel (Image.gz)")
-    ap.add_argument("dtb", help="compiled device tree blob (mt8163-amazon-rook.dtb)")
+    ap.add_argument("dtb", help="concatenated revision DTBs (rook: hvt, evt, dvt, pvt, proto)")
     ap.add_argument("ramdisk", help="gzip-compressed newc cpio initramfs")
     ap.add_argument("out", help="output Android boot image path")
     args = ap.parse_args(argv[1:])

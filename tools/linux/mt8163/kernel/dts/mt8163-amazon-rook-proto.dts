@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Spot 1st gen ("rook", PROTO board revision).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-rook.dtsi"
+
+/ {
+	model = "Amazon Echo Spot (1st gen, PROTO)";
+	compatible = "amazon,rook-proto", "amazon,rook", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "proto";
+};

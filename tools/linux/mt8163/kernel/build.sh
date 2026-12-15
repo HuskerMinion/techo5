@@ -229,7 +229,7 @@ kernel_build_id() { # <final .config>
 	[ -n "$amz" ] || amz=$REPO/build/refs/amz-mt7668/p
 	h=$({
 		echo "$KSHA256 $BOARD llvm=$USE_LLVM"
-		cat "$HERE"/patches/*.patch "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$1"
+		cat "${PATCHES[@]}" "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$1"
 		if [ "$BOARD" = cronos ] && [ -d "$amz" ]; then
 			(cd "$amz" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
 		fi
@@ -322,9 +322,13 @@ else
 fi
 
 # 2. Apply numbered patches (idempotent via patch-stack stamp when reusing KTREE) and copy DTS files
-PATCH_STAMP=$(sha256sum "$HERE"/patches/*.patch | sha256sum | awk '{print $1}')
+PATCHES=("$HERE"/patches/00*.patch "$HERE"/patches/0100-*.patch)
+if [ "$BOARD" = rook ]; then
+	PATCHES+=("$HERE"/patches/011*.patch)
+fi
+PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
-	for p in "$HERE"/patches/*.patch; do
+	for p in "${PATCHES[@]}"; do
 		patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"
 	done
 	printf '%s\n' "$PATCH_STAMP" > "$KTREE/.techo5-patches-stamp"
@@ -396,8 +400,10 @@ python3 "$HERE/check-hardening.py" \
 # 4. Build Image.gz, board DTB(s) (and modules/Module.symvers on Shows), and check host paths
 if [ "$BOARD" = rook ]; then
 	DTB_OUT=$OUT/mt8163-amazon-rook.dtb
-	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz mediatek/mt8163-amazon-rook.dtb
-	cp arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtb "$DTB_OUT"
+	# LK selects by /version. The unsuffixed tree is retail HVT.
+	rook_dtbs=(mediatek/mt8163-amazon-rook{,-evt,-dvt,-pvt,-proto}.dtb)
+	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz "${rook_dtbs[@]}"
+	cat "${rook_dtbs[@]/#/arch/arm64/boot/dts/}" > "$DTB_OUT"
 	EXTRA_SUM_FILES=()
 else
 	case "$BOARD" in

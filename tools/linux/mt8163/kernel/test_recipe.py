@@ -111,6 +111,10 @@ def build_synthetic_fdt(
         st.extend(v)
         pad4(st)
     st.extend(struct.pack(">I", 2))
+    if b"amazon,rook" in root_props.get("compatible", b""):
+        st.extend(struct.pack(">I", 1) + b"memory\0\0")
+        st.extend(struct.pack(">III", 3, 7, add_str("device_type")) + b"memory\0\0")
+        st.extend(struct.pack(">I", 2))
     if close_nodes:
         st.extend(struct.pack(">I", 2))
     if include_end:
@@ -200,11 +204,12 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 77, (
-        f"Expected 77 unified MT8163 patches (0001..0077 without rook-only 0042, plus 0100), found {len(patches)}"
+    assert len(patches) == 86, (
+        f"Expected 86 MT8163 patches (77 shared and 0110..0118 for rook), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
-    assert nums == ["%04d" % n for n in range(1, 78) if n != 42] + ["0100"], f"unexpected patch numbering: {nums}"
+    shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -726,8 +731,15 @@ def test_dts(ktree: Path, patched: Path) -> None:
 
     soc_txt = (dts_dir / "mt8163.dtsi").read_text(encoding="utf-8")
     assert "rng@1020f000" in soc_txt
-    rook_txt = (dts_dir / "mt8163-amazon-rook.dts").read_text(encoding="utf-8")
-    assert 'version = "evt";' in rook_txt
+    for rev in ("hvt", "evt", "dvt", "pvt", "proto"):
+        suffix = "" if rev == "hvt" else "-" + rev
+        tree = (dts_dir / f"mt8163-amazon-rook{suffix}.dts").read_text()
+        assert f'version = "{rev}";' in tree
+        assert '#include "mt8163-amazon-rook.dtsi"' in tree
+    rook_txt = (dts_dir / "mt8163-amazon-rook.dtsi").read_text()
+    assert "cpu_on = <0x84000003>;" in rook_txt
+    assert "mediatek,long-press-mode = <0>;" in rook_txt
+    assert "minirdump@444f0000" in rook_txt
     assert 'bootargs = "";' in rook_txt
     assert 'compatible = "arm,psci";' in rook_txt
     assert "secmon@43000000" in rook_txt
@@ -1456,10 +1468,14 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
 
     sample_cfg = build_compliant_sample_config()
     image_gz = build_synthetic_image_gz(config_bytes=sample_cfg)
-    dtb = build_synthetic_fdt(
-        {"compatible": b"amazon,rook\0mediatek,mt8163\0", "version": b"evt\0"},
-        {"bootargs": b"\0"},
-    )
+    rook_blobs = [
+        build_synthetic_fdt(
+            {"compatible": b"amazon,rook\0mediatek,mt8163\0", "version": rev},
+            {"bootargs": b"\0"},
+        )
+        for rev in chk_boot.ROOK_LK_VERSIONS
+    ]
+    dtb = b"".join(rook_blobs)
     empty_rd = build_cpio_gz([(".", stat.S_IFDIR | 0o755, b"")])
     bench_rd = build_cpio_gz([
         (".", stat.S_IFDIR | 0o755, b""),
@@ -1471,6 +1487,12 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     # 1. Default release image round-trip (clean cmdline, empty ramdisk, hardened IKCONFIG)
     default_img = pack.pack(image_gz, dtb, empty_rd)
     assert chk_boot.check(default_img, bench=False) == []
+    for bad, reason in (
+        (rook_blobs[1], "requires 5"),
+        (dtb.replace(b"hvt\0", b"evt\0"), "duplicate"),
+        (dtb.replace(b"memory\0", b"absent\0", 1), "/memory"),
+    ):
+        assert any(reason in e for e in chk_boot.check(pack.pack(image_gz, bad, empty_rd)))
 
     # 2. Bench image round-trip + --kernel-of check (requires watchdog.open_timeout=90 AND mtk_wdt.nowayout=1)
     bench_cmdline = (
@@ -2145,7 +2167,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                         (ktree / "kernel/configs/hardening.config").read_bytes(),
                     )
                 added: set[str] = {"Makefile", "techo5-mt8163.config", "kernel/configs/hardening.config"}
-                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS):
+                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS:
                     if rel in added:
                         continue
                     added.add(rel)

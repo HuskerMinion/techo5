@@ -25,7 +25,7 @@ Checks:
   (including .bss image_size) ends below stock BL31 (0x43000000), complete embedded
   IKCONFIG stream present (with IKCFG_ED trailer) and passing check-hardening.py
   against hardening-baseline-rook.json, valid FDT v17+ structure, and required stock LK
-  DT properties (/version = "evt", /compatible contains "amazon,rook", /chosen/bootargs).
+  DT properties (five rook /version values, /compatible contains "amazon,rook", /chosen/bootargs).
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
@@ -300,6 +300,7 @@ CHECKERS_LK_VERSIONS = (
     b"pvt\0",
 )
 
+ROOK_LK_VERSIONS = (b"hvt\0", b"evt\0", b"dvt\0", b"pvt\0", b"proto\0")
 SHOW_BOARD_SPECS = {
     "cronos": (CRONOS_LK_VERSIONS, b"amazon,cronos"),
     "crown": (CROWN_LK_VERSIONS, b"amazon,crown"),
@@ -679,21 +680,11 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
 
     try:
         dtb_blobs = pack.split_fdt_blobs(dtb)
-        if eff_board == "rook":
-            want(len(dtb_blobs) == 1, "rook requires 1 appended DTB, found %d" % len(dtb_blobs))
-            fdt = parse_fdt_props(dtb_blobs[0])
-            check_common_fdt(0, fdt)
-            root_props = fdt.get("/", {})
-            compat = [s for s in root_props.get("compatible", b"").split(b"\0") if s]
-            want(b"amazon,rook" in compat, "DTB /compatible missing amazon,rook: %r" % (compat,))
-            want(
-                root_props.get("version") == b"evt\0",
-                "DTB /version is %r, stock LK requires 'evt'" % (root_props.get("version"),),
-            )
-            chosen = fdt.get("/chosen", {})
-            want("bootargs" in chosen, "DTB /chosen/bootargs missing (stock LK requires it)")
-        elif eff_board in SHOW_BOARD_SPECS:
-            want_vers, want_compat = SHOW_BOARD_SPECS[eff_board]
+        if eff_board == "rook" or eff_board in SHOW_BOARD_SPECS:
+            if eff_board == "rook":
+                want_vers, want_compat = ROOK_LK_VERSIONS, b"amazon,rook"
+            else:
+                want_vers, want_compat = SHOW_BOARD_SPECS[eff_board]
             want(
                 len(dtb_blobs) == len(want_vers),
                 "%s requires %d appended DTBs for stock LK revisions, found %d"
@@ -703,9 +694,13 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             for idx, blob in enumerate(dtb_blobs):
                 fdt = parse_fdt_props(blob)
                 check_common_fdt(idx, fdt)
-                check_show_emmc(idx, fdt)
-                check_trial_sound(idx, fdt)
-                check_trial_cpu_opp(idx, fdt)
+                if eff_board == "rook":
+                    want(fdt.get("/memory", {}).get("device_type") == b"memory\0",
+                         "DTB[%d] missing exact /memory node for stock rook LK" % idx)
+                else:
+                    check_show_emmc(idx, fdt)
+                    check_trial_sound(idx, fdt)
+                    check_trial_cpu_opp(idx, fdt)
                 root_props = fdt.get("/", {})
                 compat = [s for s in root_props.get("compatible", b"").split(b"\0") if s]
                 want(
