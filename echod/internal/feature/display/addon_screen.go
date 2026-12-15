@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -474,7 +475,10 @@ func (d *Display) panelBusyNow(now time.Time) (string, bool) {
 	upd := d.updateShown(now)
 	d.mu.Unlock()
 	inCall := phone.Get().State().Phase != phone.Idle
-	return phase, inCall || d.ringing(now).any() || coverClosed() || upd || d.firstRunActive()
+	// The same as the frame's check (display.go), so a panel taken while either is up is not given and
+	// then taken back a frame later.
+	return phase, inCall || d.ringing(now).any() || coverClosed() || upd || d.firstRunActive() ||
+		d.alarmUrgent() || announce.Get().Recording()
 }
 
 // addonBackEdge is how near the left edge a swipe right starts to be the back gesture: where a swipe in

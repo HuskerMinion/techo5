@@ -11,8 +11,12 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/portal"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // alarmLayout is a Tessera layout with three alarm panels: one on a page, one the add-on sent only so
@@ -390,5 +394,46 @@ func TestTheAlarmSheetPutsAwayTheOtherDashboardSheets(t *testing.T) {
 	d.mu.Unlock()
 	if up(d) == nil || lib != nil || media != nil {
 		t.Errorf("alarm %v, library %v, media %v", up(d) != nil, lib != nil, media != nil)
+	}
+}
+
+// An alarm going off is over an add-on's panel both ways round: a panel asked for while its keypad is up
+// is refused, and one already held is ended by the next frame's check.
+func TestAlarmGoingOffComesBeforeAnAddonsPanel(t *testing.T) {
+	panel := &dashboard.AlarmNow{Entity: "alarm_control_panel.house", State: "disarmed"}
+	fakeAlarm(t, panel, true)
+	h := &panelTestHost{owner: "browser"}
+	oldHost, oldYield, oldRevoke, oldReclaim, oldChime, oldNotify, oldDoorbell, oldPortal := addonHost, panelYield, panelRevoke, panelReclaim, panelExitChime, panelNotifyCard, panelDoorbellUp, portalState
+	t.Cleanup(func() {
+		addonHost, panelYield, panelRevoke, panelReclaim, panelExitChime, panelNotifyCard, panelDoorbellUp, portalState = oldHost, oldYield, oldRevoke, oldReclaim, oldChime, oldNotify, oldDoorbell, oldPortal
+	})
+	addonHost = func() screenHost { return h }
+	panelYield = func(*screen.Device, uint32) (screen.PanelInfo, error) {
+		return screen.PanelInfo{Kind: addonapi.PanelDRM, Device: "/dev/dri/card0", Width: 800, Height: 1280, Rotation: 270}, nil
+	}
+	panelRevoke, panelReclaim, panelExitChime = func(*screen.Device) {}, func(*screen.Device) {}, func() {}
+	panelNotifyCard = func() (notify.Notification, bool) { return notify.Notification{}, false }
+	panelDoorbellUp = func(time.Time) bool { return false }
+	portalState = func() portal.State { return portal.State{} }
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	d := &Display{on: true, poke: make(chan struct{}, 1)}
+	h.d = d
+
+	// The keypad up for an alarm going off: the panel is not given.
+	d.dashAlarm = &alarmSheet{entity: panel.Entity, auto: true}
+	panel.State = "pending"
+	if _, err := d.takePanel("browser", 30002); err == nil {
+		t.Fatal("a panel was given over an alarm going off")
+	}
+
+	// The panel held first, then the alarm: the frame's check ends the lease.
+	panel.State = "disarmed"
+	if _, err := d.takePanel("browser", 30002); err != nil {
+		t.Fatalf("takePanel with no alarm: %v", err)
+	}
+	panel.State = "triggered"
+	_, busy := d.panelBusyNow(time.Now())
+	if !busy || panelPreemptReason(time.Now(), "idle", busy) == "" {
+		t.Fatal("an alarm going off does not end the add-on's panel")
 	}
 }

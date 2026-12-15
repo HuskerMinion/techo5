@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
@@ -65,7 +66,9 @@ func (d *Display) videoScene(s *scene, now time.Time) {
 	// as a stream starts.
 	// While an add-on owns the panel, never show TECHO5's own video error or non-stream video.
 	panelStream := up && st.Stream && panelSuspended
-	covered := !panelStream && (videoCovered(*s) || d.alarmUrgent())
+	// An alarm going off and an announcement being recorded are over a video (the scene's own field for
+	// the recording is filled after this).
+	covered := !panelStream && (videoCovered(*s) || d.alarmUrgent() || announce.Get().Recording())
 	if panelOwned {
 		s.showVideo = panelStream
 	} else {
