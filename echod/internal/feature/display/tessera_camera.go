@@ -72,7 +72,7 @@ type tessCam struct {
 
 // fetchTessCam is a camera's snapshot from Home Assistant, about width wide; a variable for the tests.
 var fetchTessCam = func(ctx context.Context, entity string, width int) ([]byte, error) {
-	return hass.Get().FetchURLContext(ctx, hass.CameraProxy(entity, width))
+	return hass.Get().FetchCamera(ctx, entity, width)
 }
 
 // tessLive is a camera's live picture being decoded, a frame at a time (video.Camera).
