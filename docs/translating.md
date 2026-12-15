@@ -15,12 +15,12 @@ can be complete and still never have been looked at on a real screen.
 <!-- status:begin -->
 | Language | Strings | Coverage | Translated by | Tried on a device |
 |---|---:|---:|---|---|
-| English | 3167 | source | | |
+| English | 3162 | source | | |
 | Catalan (ca) | 3110 | 98% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
 | Dutch (nl) | 3110 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
 | French (fr) | 3110 | 98% | royto (#346) | Not yet |
 | Galician (gl) | 3110 | 98% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
-| German (de) | 3167 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
+| German (de) | 3162 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
 | Italian (it) | 3110 | 98% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
 | Japanese (ja) | 3110 | 98% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
 | Polish (pl) | 3110 | 98% | Szaman | Echo Show 8 1st gen, v1.6.50 |

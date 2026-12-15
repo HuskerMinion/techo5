@@ -502,8 +502,16 @@ func words(lang, domain, state string, a map[string]any) string {
 		}
 	case "binary_sensor":
 		return say(binaryKey(str(a, "device_class"), state == "on"))
+	case "select", "input_select", "input_text", "text":
+		// An option or a line of text the owner wrote: as Home Assistant writes it, never a word of
+		// a state that happens to be spelled the same ("dry", "away").
+		return human(state)
 	case "climate":
-		w := stateWords(lang, state)
+		// The mode in the thermostat sheet's own words, as its button says it.
+		w, ok := locale.Climate(lang, state)
+		if !ok {
+			w = human(state)
+		}
 		if t, ok := num(a, "temperature"); ok && state != "off" {
 			w += " · " + trimNumber(t) + "°"
 		}
@@ -524,7 +532,15 @@ func words(lang, domain, state string, a map[string]any) string {
 		}
 		return locale.Sky(state, lang)
 	}
-	return stateWords(lang, state)
+	return stateWords(lang, domain, state)
+}
+
+// domainStateKeys are the catalog keys of the states only one domain has, or that mean something of
+// their own there: "home" is a person at home, not a vacuum's or a select's.
+var domainStateKeys = map[string]map[string]string{
+	"person":         {"home": "tessera_home", "not_home": "tessera_away"},
+	"device_tracker": {"home": "tessera_home", "not_home": "tessera_away"},
+	"timer":          {"active": "tessera_active"},
 }
 
 // stateKeys are the catalog keys of the states Home Assistant's entities share, as a tile says them.
@@ -533,13 +549,10 @@ var stateKeys = map[string]string{
 	"open": "tessera_open", "closed": "tessera_closed", "opening": "tessera_opening", "closing": "tessera_closing",
 	"locked": "tessera_locked", "unlocked": "tessera_unlocked", "locking": "tessera_locking",
 	"unlocking": "tessera_unlocking", "jammed": "tessera_jammed",
-	"home": "tessera_home", "not_home": "tessera_away",
 	"playing": "tessera_playing", "paused": "tessera_paused", "idle": "tessera_idle", "standby": "tessera_standby",
 	"buffering": "tessera_buffering",
 	"docked":    "tessera_docked", "cleaning": "tessera_cleaning", "returning": "tessera_returning",
 	"mowing": "tessera_mowing", "error": "tessera_error",
-	"heat": "tessera_heat", "cool": "tessera_cool", "heat_cool": "tessera_heat_cool", "auto": "tessera_auto",
-	"dry": "tessera_dry_mode", "fan_only": "tessera_fan_only",
 	"disarmed": "tessera_disarmed", "armed_home": "tessera_armed_home", "armed_away": "tessera_armed_away",
 	"armed_night": "tessera_armed_night", "armed_vacation": "tessera_armed_vacation",
 	"armed_custom_bypass": "tessera_armed_custom_bypass", "arming": "tessera_arming",
@@ -547,9 +560,12 @@ var stateKeys = map[string]string{
 	"above_horizon": "tessera_above_horizon", "below_horizon": "tessera_below_horizon",
 }
 
-// stateWords is a state in lang's words, or, for one the catalog has no word for (a select's option, a
-// state of an integration's own), Home Assistant's own word as it is written.
-func stateWords(lang, state string) string {
+// stateWords is a domain's state in lang's words, or, for one the catalog has no word for (a state of
+// an integration's own), Home Assistant's own word as it is written.
+func stateWords(lang, domain, state string) string {
+	if key, ok := domainStateKeys[domain][state]; ok {
+		return locale.Text(lang, key)
+	}
 	if key, ok := stateKeys[state]; ok {
 		return locale.Text(lang, key)
 	}

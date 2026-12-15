@@ -837,10 +837,42 @@ func TestTilesInTheScreensLanguage(t *testing.T) {
 		{"person.a", "not_home", `{}`, "Abwesend"},
 		{"light.p", "unavailable", `{}`, "Nicht verfügbar"},
 		{"select.mode", "eco_plus", `{}`, "Eco plus"},
+		{"climate.l", "dry", `{}`, "Trocknen"},
+		{"climate.l", "fan_only", `{}`, "Lüfter"},
+		{"timer.tea", "active", `{}`, "Aktiv"},
 	} {
 		p := describe(Tile{Entity: c.entity, Name: "N", State: c.state, A: json.RawMessage(c.attrs)}, options{}, "de")
 		if p.Value != c.want {
 			t.Errorf("%s %s: %q, want %q", c.entity, c.state, p.Value, c.want)
+		}
+	}
+}
+
+// A state's word belongs to its domain (#1031): a select's option, or a line of text, is shown as Home
+// Assistant writes it, whatever a thermostat's mode or a person's whereabouts is spelled like; a
+// thermostat's mode is the word its sheet's button says; an integration's own weather condition is
+// in words.
+func TestAStatesWordsAreItsDomains(t *testing.T) {
+	for _, c := range []struct{ lang, entity, state, want string }{
+		{"de", "select.dehumidifier", "dry", "Dry"},
+		{"de", "input_select.mode", "not_home", "Not home"},
+		{"de", "input_select.mode", "heat", "Heat"},
+		{"de", "input_text.note", "on", "On"},
+		{"de", "vacuum.r", "home", "Home"},
+		{"de", "person.a", "home", "Zu Hause"},
+		{"de", "device_tracker.phone", "not_home", "Abwesend"},
+		{"", "device_tracker.phone", "not_home", "Away"},
+		{"", "climate.l", "heat_cool", "Heat/Cool"},
+		{"", "climate.l", "fan_only", "Fan"},
+		{"", "climate.l", "eco_boost", "Eco boost"},
+		{"", "weather.home", "heavy_rain", "Heavy rain"},
+		{"", "weather.home", "lightning-rainy", "Thunderstorms"},
+		{"", "timer.tea", "active", "Active"},
+		{"", "timer.tea", "idle", "Idle"},
+	} {
+		p := describe(Tile{Entity: c.entity, Name: "N", State: c.state, A: json.RawMessage(`{}`)}, options{}, c.lang)
+		if p.Value != c.want {
+			t.Errorf("%s %s %s: %q, want %q", c.lang, c.entity, c.state, p.Value, c.want)
 		}
 	}
 }
@@ -852,6 +884,11 @@ func TestTileWordKeysAreInTheCatalog(t *testing.T) {
 		"tessera_tap_again_to_unlock", "tessera_tap_again_to_open"}
 	for _, k := range stateKeys {
 		keys = append(keys, k)
+	}
+	for _, m := range domainStateKeys {
+		for _, k := range m {
+			keys = append(keys, k)
+		}
 	}
 	for _, class := range []string{"door", "motion", "moisture", "lock", "battery", "connectivity", "problem", "smoke", ""} {
 		keys = append(keys, binaryKey(class, true), binaryKey(class, false))

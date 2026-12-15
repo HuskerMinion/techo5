@@ -224,3 +224,13 @@ func TestTesseraPlayerTwoSizesDoNotRefetch(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A cover asking to be sure says Open on its button, a lock Unlock (#1031).
+func TestTheConfirmButtonSaysWhatTheSecondTapDoes(t *testing.T) {
+	if got := confirmLabel("cover.garage"); got != "Open" {
+		t.Errorf("cover: %q", got)
+	}
+	if got := confirmLabel("lock.front"); got != "Unlock" {
+		t.Errorf("lock: %q", got)
+	}
+}
