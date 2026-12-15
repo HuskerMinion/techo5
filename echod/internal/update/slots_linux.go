@@ -66,8 +66,8 @@ func roomHint(err error) error {
 // rootfsDir is where tarballs land: the data partition survives slot changes.
 var rootfsDir = "/data/techo5-linux"
 
-// tarballDir is where the rootfs tarball is downloaded. On the Echo Dot 5th gen it is a folder inside
-// the store itself, never rootfsDir: the store is a separate (bind) mount of the same userdata, a
+// tarballDir is where the rootfs tarball is downloaded. On the Echo Dot 4th and 5th gen it is a folder
+// inside the store itself, never rootfsDir: the store is a separate (bind) mount of the same userdata, a
 // rename between the two mounts fails with EXDEV, and slotctl inplace would have to copy the whole
 // tarball a second time, which the room check never counts. Inside the store, staging is a rename.
 func tarballDir() string {
@@ -143,8 +143,8 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	if err := download(ctx, b, to, progress); err != nil {
 		return err
 	}
-	// A store with room for one slot only (the Echo Dot 5th gen with Fire OS kept) cannot take a second:
-	// found out here, before slotctl unpacks anything, and the running slot is replaced at the reboot.
+	// A store with room for one slot only (the Echo Dot 4th or 5th gen with Fire OS kept) cannot take a
+	// second: found out here, before slotctl unpacks anything, and the running slot is replaced at the reboot.
 	if plan, unpacked, _ := installPlan(to); plan == planInPlace {
 		err := installInPlace(ctx, to, unpacked, phase)
 		if err != nil {
@@ -254,11 +254,11 @@ func pairInstallOK(booted, key string) error {
 	return nil
 }
 
-// noRoomGuide names the guide of this device for the store's room: the Echo Dot 5th gen's, else the
-// Show 8 2nd gen's.
+// noRoomGuide names the guide of this device for the store's room: the Echo Dot 4th or 5th gen's on an
+// in-place board, else the Show 8 2nd gen's.
 func noRoomGuide() string {
 	if inPlaceBoard {
-		return "docs/install-cannoli.md in techo5-dot, \"TECHO5 only: no Fire OS, and the slots on its volumes\""
+		return inPlaceGuide().volumes()
 	}
 	return "the Show 8 2nd gen's from TWRP: docs/install-athena.md, \"The store did not grow\""
 }

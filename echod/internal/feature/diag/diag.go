@@ -41,7 +41,7 @@ func init() {
 }
 
 // The radio's thermal zone, by the name the kernel gives it; the CPU's goes by several names and
-// metrics.CPUTemperature picks it out. The rest are board sensors that answer no question anybody asks.
+// metrics.CPUTemperature picks it out.
 const (
 	radioZone = "mtktswmt"
 )
@@ -68,6 +68,7 @@ type Diag struct {
 
 	temperature *esphome.Sensor
 	radioTemp   *esphome.Sensor
+	boardTemp   *boardTemp
 	cores       *esphome.Sensor
 	coresOnline *esphome.Sensor
 	load        *esphome.Sensor
@@ -155,6 +156,7 @@ func (d *Diag) Entities() []esphome.Entity {
 	if radioHere() {
 		out = append(out, d.radioTemp)
 	}
+	out = append(out, d.boardTemp.entities()...)
 	if luxHere() {
 		out = append(out, d.lux)
 	}
@@ -290,6 +292,7 @@ func (d *Diag) soon() {
 // restart is exactly when somebody is looking.
 func (d *Diag) Run(ctx context.Context) error {
 	safe.Go("lux as it changes", func() { d.followLux(ctx) })
+	d.boardTemp.start(ctx)
 	for {
 		d.Sample()
 
@@ -561,9 +564,9 @@ func (d *Diag) radio() {
 	}
 }
 
-// hardware builds what the board says about itself. Two temperatures rather than four: the CPU answers
-// "is it working hard" and the combo chip answers "is it the radio", and the board sensors answer
-// nothing anybody asks.
+// hardware builds what the board says about itself. Two temperatures on most boards: the CPU
+// answers "is it working hard" and the combo chip answers "is it the radio". The Echo Dot 5th gen
+// also exposes its ap_ntc0 board thermistor (boardtemp_cannoli.go).
 //
 // Cores are reported twice on purpose. This kernel hotplugs them, so a device with four can be running
 // two, and echod's share of a CPU means something different depending on which number you hold it
@@ -582,6 +585,7 @@ func (d *Diag) hardware() {
 	}
 	d.temperature = temp("cpu_temperature", "CPU temperature", "mdi:thermometer")
 	d.radioTemp = temp("radio_temperature", "Radio temperature", "mdi:thermometer")
+	d.boardTemp = newBoardTemp(metrics.Reader{})
 
 	count := func(id, name string) *esphome.Sensor {
 		return &esphome.Sensor{

@@ -35,7 +35,8 @@ import (
 // A long press opens the drawn dashboard's sheets - a light's colors, a thermostat's controls, a
 // player's music - fed from the tiles' own states, which the add-on keeps up to date, and sending what
 // is set as the device's own actions, as a tap does (tessSheets). A tap on a locked lock asks for a
-// second before it unlocks.
+// second before it unlocks. A tap on a vacuum opens a sheet the drawn dashboard does not have: start or
+// pause, and back to its dock (vacuum_sheet.go).
 
 // Sizes, in the Show 5's pixels as the rest of the package's are.
 const (
@@ -185,7 +186,7 @@ func (tessSheets) SetHVACMode(entity, mode string) {
 }
 
 // tessSheet opens the sheet of entity, where it has one: a light's colors, a thermostat's controls, a
-// player's music, a fan's controls. It says whether one opened.
+// player's music, a fan's controls, a vacuum's start and dock keys. It says whether one opened.
 func (d *Display) tessSheet(entity string) bool {
 	switch tesseraDomain(entity) {
 	case "media_player":
@@ -196,6 +197,8 @@ func (d *Display) tessSheet(entity string) bool {
 		return d.openFan(entity)
 	case "alarm_control_panel":
 		return d.openAlarm(entity)
+	case "vacuum":
+		return d.openVacuum(entity)
 	case "light":
 		c, ok := sheets().LightColor(entity)
 		if !ok {
@@ -217,6 +220,7 @@ func (d *Display) tessSheetViews(s *scene) {
 	s.dashClimate = d.climateViewNow()
 	s.dashFan = d.fanViewNow()
 	s.dashAlarm = d.alarmViewNow()
+	s.dashVacuum = d.vacuumViewNow()
 	s.dashLibrary = d.libraryViewNow()
 }
 
@@ -553,6 +557,29 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	if tesseraDomain(t.Entity) == "weather" {
 		if temp, cond, ok := strings.Cut(value, " · "); ok {
 			reading, under = temp, t.Name+" · "+cond
+		}
+	}
+	// A sensor's history as a line, as the drawn dashboard's graph card draws one: beside the words on a
+	// tile one row high and two or more wide, else between the badge and the reading, else beside the
+	// badge. A tile too small for a line shows just the value.
+	if len(t.Graph) > 0 && !t.Gone && !sliding && len(controls) == 0 {
+		var area image.Rectangle
+		split := t.Rows == 1 && t.Cols >= 2
+		switch {
+		case split:
+			area = image.Rect(b.Min.X+b.Dx()*2/5, b.Min.Y+pad, b.Max.X-pad, b.Max.Y-pad)
+		case !compact:
+			// The reading's top is about its ascent over its baseline.
+			area = image.Rect(b.Min.X+pad, ring.Max.Y+r.s(sc(10)), b.Max.X-pad, foot-r.s(sc(30))-big.Metrics().Ascent.Ceil()-r.s(sc(8)))
+			if area.Dy() < r.s(sc(36)) {
+				area = image.Rect(ring.Max.X+r.s(sc(14)), ring.Min.Y, b.Max.X-pad, ring.Max.Y)
+			}
+		}
+		if area.Dx() >= r.s(48) && area.Dy() >= r.s(24) {
+			r.historyLine(area, t.Graph, pal.accent)
+			if split {
+				room = area.Min.X - b.Min.X - pad - r.s(8)
+			}
 		}
 	}
 	// A forecast where the tile has room for one: beside the words on a tile one row high; under the

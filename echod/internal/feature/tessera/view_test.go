@@ -2,6 +2,7 @@ package tessera
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -636,6 +637,34 @@ func TestCameraPictureOptions(t *testing.T) {
 	}
 }
 
+// A sensor tile set to display graph has its history as points, NaN where a value is missing; one not
+// set so, or with fewer than two numbers, has none, and so has any other kind of tile.
+func TestAGraphTileHasItsHistory(t *testing.T) {
+	slot := func(n int) *int { return &n }
+	history := json.RawMessage(`{"hours":24,"values":[null,20.5,"x",21,22.25]}`)
+	l := &Layout{
+		Rev:   "graph0123456789a",
+		Begin: Begin{Pages: 1, Tiles: 4, Home: 0},
+		Pages: []Page{{P: 0, Title: "Home", Items: json.RawMessage(`[]`)}},
+		Tiles: []Tile{
+			{I: 0, Slot: slot(0), Entity: "sensor.office", Name: "Office", State: "22.25", O: json.RawMessage(`{"display":"graph"}`), History: history},
+			{I: 1, Slot: slot(1), Entity: "sensor.hall", Name: "Hall", State: "19", O: json.RawMessage(`{}`), History: history},
+			{I: 2, Slot: slot(2), Entity: "sensor.attic", Name: "Attic", State: "9", O: json.RawMessage(`{"display":"graph"}`), History: json.RawMessage(`{"hours":24,"values":[null,null,9]}`)},
+			{I: 3, Slot: slot(3), Entity: "light.desk", Name: "Desk", State: "on", O: json.RawMessage(`{"display":"graph"}`), History: history},
+		},
+	}
+	tiles := Place(l, 4, 3).Pages[0].Tiles
+	g := tiles[0].Graph
+	if len(g) != 5 || !math.IsNaN(g[0]) || g[1] != 20.5 || !math.IsNaN(g[2]) || g[3] != 21 || g[4] != 22.25 {
+		t.Errorf("graph tile's points %v", g)
+	}
+	for _, p := range tiles[1:] {
+		if p.Graph != nil {
+			t.Errorf("%s has points %v", p.Entity, p.Graph)
+		}
+	}
+}
+
 // screen.page_N is page N counted from 1; anything else is no page (#376).
 func TestPageOf(t *testing.T) {
 	for entity, want := range map[string]int{"screen.page_1": 0, "screen.page_2": 1, "screen.page_12": 11} {
@@ -661,6 +690,27 @@ func TestAnAlarmPanelsTapOpensItsCard(t *testing.T) {
 	now := time.Now()
 	if !s.Tap(0, "alarm_control_panel.house", now) || s.Tap(1, "alarm_control_panel.shed", now) {
 		t.Error("the house's tap did not open its card, or the shed's did")
+	}
+	if c := got(); len(c) != 0 {
+		t.Errorf("taps called %+v", c)
+	}
+	if p := s.View(now).Pages[0].Tiles[0]; !p.Taps || !p.Detail {
+		t.Errorf("taps %v detail %v", p.Taps, p.Detail)
+	}
+}
+
+// A vacuum's tap opens its card, which has its start and dock keys, and calls nothing; one told to do
+// nothing does nothing, and one that is gone opens nothing.
+func TestAVacuumsTapOpensItsCard(t *testing.T) {
+	got := calls(t)
+	s := screenOf(t,
+		[5]string{"vacuum.robot", "docked", `{"supported_features":31676}`, `{}`, ""},
+		[5]string{"vacuum.shed", "docked", `{}`, `{"tap":"none"}`, ""},
+		[5]string{"vacuum.gone", "unavailable", `{}`, `{}`, ""},
+	)
+	now := time.Now()
+	if !s.Tap(0, "vacuum.robot", now) || s.Tap(1, "vacuum.shed", now) || s.Tap(2, "vacuum.gone", now) {
+		t.Error("the vacuum's tap did not open its card, or another's did")
 	}
 	if c := got(); len(c) != 0 {
 		t.Errorf("taps called %+v", c)

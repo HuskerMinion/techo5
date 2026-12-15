@@ -35,6 +35,9 @@ func TestChooseSlotPlan(t *testing.T) {
 }
 
 func TestInPlaceRoom(t *testing.T) {
+	old := inPlaceSuffix
+	t.Cleanup(func() { inPlaceSuffix = old })
+
 	// The first unit: 70 MB free, a slot of 87 MB, a tarball of about 40 MB, a tree of 90 MB.
 	if err := inPlaceRoom(70*mb, 87*mb, 40*mb, 90*mb); err != nil {
 		t.Errorf("the first unit's numbers were refused: %v", err)
@@ -43,10 +46,16 @@ func TestInPlaceRoom(t *testing.T) {
 	if err := inPlaceRoom(45*mb, 87*mb, 40*mb, 90*mb); err == nil {
 		t.Error("a tarball that leaves no room was accepted")
 	}
-	// A tree that cannot fit even in the emptied slot names the device's guide.
+	// A tree that cannot fit even in the emptied slot names the device's own guide.
+	inPlaceSuffix = "-cannoli"
 	err := inPlaceRoom(70*mb, 87*mb, 40*mb, 140*mb)
-	if err == nil || !strings.Contains(err.Error(), "docs/install-cannoli.md") {
-		t.Errorf("an oversized tree gave %v", err)
+	if err == nil || !strings.Contains(err.Error(), "docs/install-cannoli.md") || strings.Contains(err.Error(), "install-brownie.md") {
+		t.Errorf("cannoli oversized tree gave %v", err)
+	}
+	inPlaceSuffix = "-brownie"
+	err = inPlaceRoom(70*mb, 87*mb, 40*mb, 140*mb)
+	if err == nil || !strings.Contains(err.Error(), "docs/install-brownie.md") || !strings.Contains(err.Error(), "\"TECHO5 only\"") || strings.Contains(err.Error(), "install-cannoli.md") {
+		t.Errorf("brownie oversized tree gave %v", err)
 	}
 }
 
@@ -67,26 +76,46 @@ func TestGzipUnpackedSize(t *testing.T) {
 }
 
 func TestNoRoomGuidePerBoard(t *testing.T) {
-	old := inPlaceBoard
-	t.Cleanup(func() { inPlaceBoard = old })
-	inPlaceBoard = true
-	if g := noRoomGuide(); !strings.Contains(g, "install-cannoli.md") || strings.Contains(g, "athena") {
+	oldBoard, oldSuffix := inPlaceBoard, inPlaceSuffix
+	t.Cleanup(func() { inPlaceBoard, inPlaceSuffix = oldBoard, oldSuffix })
+
+	inPlaceBoard, inPlaceSuffix = true, "-cannoli"
+	if g := noRoomGuide(); !strings.Contains(g, "install-cannoli.md") || strings.Contains(g, "brownie") || strings.Contains(g, "athena") {
 		t.Errorf("cannoli's guide: %q", g)
 	}
+	inPlaceBoard, inPlaceSuffix = true, "-brownie"
+	if g := noRoomGuide(); !strings.Contains(g, "install-brownie.md") || !strings.Contains(g, "\"TECHO5 only\"") || strings.Contains(g, "cannoli") || strings.Contains(g, "athena") {
+		t.Errorf("brownie's guide: %q", g)
+	}
 	inPlaceBoard = false
-	if g := noRoomGuide(); !strings.Contains(g, "install-athena.md") {
+	if g := noRoomGuide(); !strings.Contains(g, "install-athena.md") || strings.Contains(g, "cannoli") || strings.Contains(g, "brownie") {
 		t.Errorf("the others' guide: %q", g)
 	}
 }
 
-// Without the ramdisk's flag nothing is staged and the slot is left alone.
+// Without the ramdisk's flag nothing is staged and the slot is left alone, naming this board's guide.
 func TestInPlaceNeedsTheRamdisk(t *testing.T) {
-	old := inPlaceFlag
+	oldFlag, oldSuffix := inPlaceFlag, inPlaceSuffix
 	inPlaceFlag = filepath.Join(t.TempDir(), "absent")
-	t.Cleanup(func() { inPlaceFlag = old })
+	t.Cleanup(func() { inPlaceFlag, inPlaceSuffix = oldFlag, oldSuffix })
+
+	inPlaceSuffix = "-cannoli"
 	err := installInPlace(t.Context(), "/nonexistent", 1, nil)
-	if err == nil || !strings.Contains(err.Error(), "boot_b") {
-		t.Errorf("got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "boot_b") ||
+		!strings.Contains(err.Error(), "docs/install-cannoli.md") ||
+		!strings.Contains(err.Error(), "Updates with Fire OS kept") ||
+		strings.Contains(err.Error(), "install-brownie.md") {
+		t.Errorf("cannoli got %v", err)
+	}
+
+	inPlaceSuffix = "-brownie"
+	err = installInPlace(t.Context(), "/nonexistent", 1, nil)
+	if err == nil || !strings.Contains(err.Error(), "boot_b") ||
+		!strings.Contains(err.Error(), "docs/install-brownie.md") ||
+		!strings.Contains(err.Error(), "Updates with Fire OS kept (in place)") ||
+		!strings.Contains(err.Error(), "\"TECHO5 only\"") ||
+		strings.Contains(err.Error(), "install-cannoli.md") {
+		t.Errorf("brownie got %v", err)
 	}
 }
 

@@ -126,6 +126,26 @@ func zoneNumber(path string) int {
 	return n
 }
 
+// ThermalZone reads one thermal zone by the name the kernel gives it, in degrees, without reading
+// the rest of the board's zones. Where two zones share a name, the lower-numbered one is taken,
+// matching Temperatures.
+func (r Reader) ThermalZone(name string) Reading {
+	zones, _ := filepath.Glob(r.path("sys/class/thermal/thermal_zone*"))
+	slices.SortFunc(zones, func(a, b string) int { return cmp.Compare(zoneNumber(a), zoneNumber(b)) })
+	for _, zone := range zones {
+		kind, err := text(zone + "/type")
+		if err != nil || kind != name {
+			continue
+		}
+		milli, err := number(zone + "/temp")
+		if err != nil || math.IsNaN(milli) || math.IsInf(milli, 0) {
+			continue
+		}
+		return known(milli / 1000)
+	}
+	return Reading{}
+}
+
 // cpuZones are the names the CPU's zone goes by, best first. Amazon's MediaTek kernels call it
 // mtktscpu, as the Dot's 3.18 and the Show 5's 4.9 do; a mainline kernel names it after its device
 // tree node, cpu-thermal on the MT8183, and some older trees spell that with an underscore.

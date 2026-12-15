@@ -3570,14 +3570,16 @@ device in its own owner-only file — never in the settings Home Assistant or di
 
 *string*
 
-The provider's SIP server (e.g. a VoIP.ms POP such as `chicago1.voip.ms`).
+The provider's or PBX's SIP registrar domain or host, optionally with `:port` (e.g. a VoIP.ms POP such
+as `chicago1.voip.ms`, or `pbx.local:5060`). When no port is given, defaults to `5061` for `tls` and
+`5060` for `udp` and `tcp`.
 
 ### username (Required)
 
 *string*
 
-The SIP account's username. An empty value signs the device out and removes the stored login
-instead of signing in.
+The SIP account's username (used in the SIP `To` and `From` addresses). An empty value signs the
+device out and removes the stored login instead of signing in.
 
 ### password (Required)
 
@@ -3585,12 +3587,53 @@ instead of signing in.
 
 The SIP account's password.
 
+### auth_id (Can be empty)
+
+*string*
+
+Digest authentication username when it differs from `username` (for example a 3CX extension's
+authentication ID). When empty, `username` is used. The SIP `To` and `From` addresses always keep
+`username`.
+
+### outbound_proxy (Can be empty)
+
+*string*
+
+Optional `host` or `host:port` that `REGISTER` and `INVITE` requests are sent to (for example a local
+SBC), while `server` stays the registrar domain in the request URI, `To` and `From`. Defaults to port
+`5061` for `tls` and `5060` for `udp` and `tcp` when no port is given.
+
+### transport (Can be empty)
+
+*string*
+
+SIP transport: `udp`, `tcp` or `tls`. When empty, defaults to `tls` (or `udp` when **Phone without
+encryption** is on; an explicit `transport` takes precedence over that switch). Both `udp` and `tcp`
+send SIP signaling unencrypted on the network, and without TLS call audio goes without SRTP as well —
+keep them to a trusted local network or SBC.
+
 ```yaml
 action: esphome.office_phone_account
 data:
   server: chicago1.voip.ms
   username: "100000_office"
   password: !secret techo5_office_sip_password
+  auth_id: ""
+  outbound_proxy: ""
+  transport: ""
+```
+
+With a hosted PBX behind a local SBC (such as 3CX):
+
+```yaml
+action: esphome.office_phone_account
+data:
+  server: example.3cx.cloud
+  username: "100"
+  password: !secret techo5_office_sip_password
+  auth_id: !secret techo5_office_sip_auth_id
+  outbound_proxy: "192.168.x.y:5060"
+  transport: udp
 ```
 
 ## Place a call

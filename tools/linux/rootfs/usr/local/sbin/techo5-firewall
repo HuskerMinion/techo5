@@ -147,7 +147,9 @@ fi
 # goes through the same chain, first in INPUT: NetBird is no longer built in, but the techo5-netbird
 # add-on (docs/netbird.md) runs its client on netbird0 and does not start it without this rule. The
 # client's own firewall, which enforces the owner's access policies, filters under it and can only
-# narrow it.
+# narrow it. On netbird0 only, NetBird's post-quantum key rotation (ML-KEM, NetBird 0.85+) is let in too:
+# its peers rotate the tunnel's preshared key inside the tunnel, over udp/51833 to the device's overlay
+# address, about every two minutes while the link carries traffic (#1016).
 TSCHAIN=TECHO5-TS
 tsok=1
 for T in iptables-legacy ip6tables-legacy; do
@@ -159,7 +161,8 @@ for T in iptables-legacy ip6tables-legacy; do
 		$T -A $TSCHAIN -m state --state ESTABLISHED,RELATED -j ACCEPT &&
 		$T -A $TSCHAIN -p tcp --dport 6053 -j ACCEPT &&
 		$T -A $TSCHAIN -p tcp --dport 8181 -j ACCEPT &&
-		$T -A $TSCHAIN -p tcp --dport 22 -j ACCEPT
+		$T -A $TSCHAIN -p tcp --dport 22 -j ACCEPT &&
+		$T -A $TSCHAIN -i netbird0 -p udp --dport 51833 -j ACCEPT
 	}; then
 		$T -F $TSCHAIN
 		tsok=
