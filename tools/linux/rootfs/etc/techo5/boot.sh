@@ -829,7 +829,7 @@ t5_kernel_boot() {
 		return 1
 	fi
 	# The cronos mark goes down, durably, before the partition changes.
-	if [ "${T5_BOARD:-}" = cronos618 ]; then
+	if [ -n "${KERNEL_SLOT_PAIR:-}" ]; then
 		{ echo "$_kpsum" > "$_kd/writing.tmp" && sync && mv -f "$_kd/writing.tmp" "$_kd/writing" && sync &&
 			[ -f "$_kd/writing" ] && [ "$(cat "$_kd/writing")" = "$_kpsum" ]; } ||
 			{ rm -f "$_kd/writing.tmp"; log "kernel: the writing mark could not be made; not writing the partition"; return 1; }
@@ -854,7 +854,7 @@ t5_kernel_boot() {
 		return 1
 	fi
 	rm -f "$_ktmp" "$_kd/writing"
-	if [ "${T5_BOARD:-}" = cronos618 ] && [ -f "$_kd/prev-slot" ]; then
+	if [ -n "${KERNEL_SLOT_PAIR:-}" ] && [ -f "$_kd/prev-slot" ]; then
 		_kprevslot=$(tr -d ' \t\r\n' < "$_kd/prev-slot" 2>/dev/null)
 		_kcur=$(tr -d ' \t\r\n' < "$(t5_kv T5_SLOT_FILE "/run/techo5/slot")" 2>/dev/null)
 		rm -f "$_kd/prev-slot"

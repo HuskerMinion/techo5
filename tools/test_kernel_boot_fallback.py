@@ -87,6 +87,7 @@ class KernelBootFallback(unittest.TestCase):
         T5_REBOOT="{fake}/reboot"
         T5_REBOOT_FORCE="{fake}/reboot -f"  # never the real one, whatever happens to the fake above
         T5_BOARD={board}
+        {"KERNEL_SLOT_PAIR=1" if board == "cronos618" else ""}
         T5_KTMP="{self.t}/kread"
         {extra}
         t5_kernel_boot
