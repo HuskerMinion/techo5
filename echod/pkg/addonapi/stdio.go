@@ -43,26 +43,57 @@ func (s stdioRW) Close() error {
 }
 
 // PipeConn wraps a stream that is not a socket — a pipe, a module's standard input and output — as a
-// net.Conn, so the client and the server ride it unchanged. A read cannot be timed out: it ends when
-// the other end closes, whatever the clock says, and SetReadDeadline notes the deadline and does
-// nothing else. A write gets a real one: a module that stops reading must not leave the writer
-// waiting for good, where a socket's write deadline would have dropped it. A write that waits past
-// its deadline returns os.ErrDeadlineExceeded and leaves the write in place — closing the stream,
-// as both ends do when a write fails, is what ends it. Close closes rw when it can be closed.
+// net.Conn, so the client and the server ride it unchanged. Each read and each write carries the
+// deadline last set and ends with os.ErrDeadlineExceeded when it passes, as a socket's do: a module
+// that stops reading, or stops mid-frame, must not leave its session open for good. A write that
+// waits past its deadline leaves the write in place, and a read that waits past its leaves the
+// stream's next bytes claimed by the read it abandoned — closing the stream, as both ends do when a
+// transfer fails, is what ends it. Close closes rw when it can be closed.
 func PipeConn(rw io.ReadWriter) net.Conn {
 	return &pipeConn{rw: rw}
 }
 
-// pipeConn is a net.Conn over any stream: reads ride the stream's own clock, and each write carries
-// the write deadline last set.
+// pipeConn is a net.Conn over any stream: each read and each write carries the deadline last set.
 type pipeConn struct {
 	rw io.ReadWriter
 
 	mu      sync.Mutex
+	readAt  time.Time // the deadline the next read carries; zero for none
 	writeAt time.Time // the deadline the next write carries; zero for none
 }
 
-func (c *pipeConn) Read(b []byte) (int, error) { return c.rw.Read(b) }
+// Read takes bytes, ending with os.ErrDeadlineExceeded if its deadline passes before the stream
+// gives any. A read that times out is abandoned: its bytes, whenever they come, are taken by the
+// read left waiting and seen by no one — the close that follows a failed read is what ends it.
+func (c *pipeConn) Read(b []byte) (int, error) {
+	c.mu.Lock()
+	at := c.readAt
+	c.mu.Unlock()
+	if at.IsZero() {
+		return c.rw.Read(b)
+	}
+	left := time.Until(at)
+	if left <= 0 {
+		return 0, os.ErrDeadlineExceeded
+	}
+	type outcome struct {
+		n   int
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		n, err := c.rw.Read(b)
+		done <- outcome{n, err}
+	}()
+	timer := time.NewTimer(left)
+	defer timer.Stop()
+	select {
+	case o := <-done:
+		return o.n, o.err
+	case <-timer.C:
+		return 0, os.ErrDeadlineExceeded
+	}
+}
 
 // Write sends b, ending with os.ErrDeadlineExceeded if its deadline passes before the stream takes
 // the bytes.
@@ -106,10 +137,20 @@ func (c *pipeConn) Close() error {
 func (c *pipeConn) LocalAddr() net.Addr  { return pipeAddr{} }
 func (c *pipeConn) RemoteAddr() net.Addr { return pipeAddr{} }
 
-// SetDeadline sets the write deadline: a read on a stream ends when the other end closes, not when
-// the clock says.
-func (c *pipeConn) SetDeadline(t time.Time) error     { return c.SetWriteDeadline(t) }
-func (c *pipeConn) SetReadDeadline(t time.Time) error { return nil }
+// SetDeadline sets both, as a socket's does: a stream's reads and writes each carry the deadline
+// last set.
+func (c *pipeConn) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
+}
+func (c *pipeConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.readAt = t
+	c.mu.Unlock()
+	return nil
+}
 func (c *pipeConn) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.writeAt = t

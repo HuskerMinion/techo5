@@ -1,11 +1,13 @@
 package addonapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -236,6 +238,75 @@ func TestPipeConnWriteWithin(t *testing.T) {
 	}
 	if n, err := conn.Write(make([]byte, 4096)); err != nil || n != 4096 {
 		t.Errorf("write within the deadline: %d bytes, %v", n, err)
+	}
+	conn.Close()
+}
+
+// A read deadline on a stream is a real one too: a module that stops mid-frame does not get to hold
+// its session open for ever, where a socket's read deadline would have dropped it. The read ends
+// with the same error a socket gives.
+func TestPipeConnReadDeadline(t *testing.T) {
+	read, write := io.Pipe() // the module's end: open, and never written to
+	conn := PipeConn(pipeRW{read, write})
+	if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	n, err := conn.Read(make([]byte, 4096))
+	if err == nil {
+		conn.Close()
+		t.Fatalf("a read nobody fed finished anyway: %d bytes", n)
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the deadline said %v, want os.ErrDeadlineExceeded", err)
+	}
+	if d := time.Since(start); d < 50*time.Millisecond || d > 5*time.Second {
+		t.Errorf("the read ended after %v, not after its 100ms deadline", d)
+	}
+	// Closing the stream is what ends the read left waiting on it.
+	conn.Close()
+}
+
+// A read that arrives within its deadline rides it untouched.
+func TestPipeConnReadWithin(t *testing.T) {
+	read, write := io.Pipe()
+	conn := PipeConn(pipeRW{read, write})
+	go func() { _, _ = io.Copy(write, strings.NewReader("hello")) }()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, len("hello"))
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "hello" {
+		t.Errorf("read within the deadline: %q, %v", buf, err)
+	}
+	conn.Close()
+}
+
+// A write that timed out stays in place: when the module starts reading again the whole write
+// arrives — the stream takes each write whole, in the order they came — so a later write behind an
+// abandoned one cannot interleave with it and the framing survives a Call whose write deadline fired.
+func TestPipeConnWriteLate(t *testing.T) {
+	read, write := io.Pipe()
+	conn := PipeConn(pipeRW{read, write})
+	if err := conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	first := bytes.Repeat([]byte("one"), 100)
+	if _, err := conn.Write(first); !errors.Is(err, os.ErrDeadlineExceeded) {
+		conn.Close()
+		t.Fatalf("the write nobody read: %v, want os.ErrDeadlineExceeded", err)
+	}
+	// The module starts reading again, and a second write queues behind the one left in place.
+	go func() {
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_, _ = conn.Write([]byte("|two"))
+	}()
+	got := make([]byte, len(first)+len("|two"))
+	if _, err := io.ReadFull(read, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(first)+"|two" {
+		t.Errorf("the late write did not arrive whole and first: %q", got[len(first):])
 	}
 	conn.Close()
 }

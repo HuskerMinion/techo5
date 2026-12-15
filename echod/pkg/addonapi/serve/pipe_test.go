@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -373,6 +374,60 @@ func TestServePipeStopsReading(t *testing.T) {
 	}
 	if s.Connected("meals") != 0 {
 		t.Error("the connection outlived the module that stopped reading")
+	}
+}
+
+// A module that stops mid-frame must not hold its session open for good: on a socket the body
+// deadline drops it mid-read, and the stream's must do the same.
+func TestServePipeStopsMidFrame(t *testing.T) {
+	was := bodyWithin
+	bodyWithin = 200 * time.Millisecond
+	t.Cleanup(func() { bodyWithin = was })
+	s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+	s.Now = time.Now
+
+	aEnd, hEnd := pipePair()
+	defer aEnd.Close() // open, and never written to again: the module has stopped
+	served := make(chan error, 1)
+	go func() { served <- s.ServePipe(pipeGrant(), hEnd) }()
+
+	// The module says hello — reading the welcome is the last whole frame it sends.
+	args, err := addonapi.Marshal(addonapi.Hello{API: addonapi.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := addonapi.Marshal(addonapi.Request{ID: 1, Op: addonapi.OpHello, Args: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addonapi.WriteFrame(aEnd, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := addonapi.ReadFrame(aEnd, addonapi.MaxMessage); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the connection to be counted", func() bool { return s.Connected("meals") == 1 })
+
+	// A header claiming a body, the beginning of that body, and silence: the module has stopped
+	// mid-frame. The body deadline drops the read, the connection, and the serving.
+	var header [4]byte
+	binary.BigEndian.PutUint32(header[:], 1024)
+	if _, err := aEnd.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aEnd.Write([]byte(`{"id":2,"op"`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("ServePipe: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a module that stopped mid-frame held its session open for ever")
+	}
+	if s.Connected("meals") != 0 {
+		t.Error("the connection outlived the module that stopped mid-frame")
 	}
 }
 
