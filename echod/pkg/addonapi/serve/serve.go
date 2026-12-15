@@ -306,6 +306,16 @@ type pending struct {
 // could pose as it.
 var ErrRoot = errors.New("serve: an add-on that runs as root cannot use the API")
 
+// ErrNoID is a grant with no id: the id is what everything is filed under — the socket's folder, the
+// events, the entities — and a grant that names no add-on serves nothing. Open would make its
+// sockets in the API's own folder; ServePipe would register an add-on under the empty name.
+var ErrNoID = errors.New("serve: a grant with no id names no add-on")
+
+// ErrNotAllowed is a grant whose user is not an installed add-on that is switched on. The socket
+// path asks Allowed of every connection (admit); a stream is one connection that cannot be asked
+// once it is here, so ServePipe asks it at the door.
+var ErrNotAllowed = errors.New("serve: the add-on's user is not an installed add-on that is switched on")
+
 // Open makes the add-on's folder and socket and starts serving it, and answers the socket's path for
 // TECHO5_ADDON_API. An add-on already open is closed first, its connections with it. When two starts
 // of one add-on race — Open and ServePipe, or two Opens — the last to register wins: it takes the map
@@ -314,6 +324,9 @@ var ErrRoot = errors.New("serve: an add-on that runs as root cannot use the API"
 func (s *Server) Open(g Grant) (string, error) {
 	if g.UID == 0 {
 		return "", ErrRoot
+	}
+	if g.ID == "" {
+		return "", ErrNoID
 	}
 	s.Close(g.ID)
 	s.wakeDropID(g.ID)

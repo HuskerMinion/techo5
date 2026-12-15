@@ -50,7 +50,9 @@ func streamGrantErr(g Grant) error {
 // against the grant. There is no socket to ask the kernel who is at the other end, and none is
 // wanted: the add-on's identity is the grant itself, which the host chose when it started this
 // very module, and a sandboxed module has no way to hand a stream to anyone else. The Linux path
-// keeps its SO_PEERCRED check untouched.
+// keeps its SO_PEERCRED check untouched. What admit asks of every socket connection — that the
+// grant names an add-on and that its user is one that is installed and switched on — ServePipe
+// asks of the grant at the door, since a stream is the one connection it will ever have.
 //
 // A grant that asks for a capability needing a socket or a folder of its own is refused before
 // anything is registered: see ErrStreamCaps.
@@ -63,6 +65,12 @@ func streamGrantErr(g Grant) error {
 func (s *Server) ServePipe(g Grant, rw io.ReadWriter) error {
 	if g.UID == 0 {
 		return ErrRoot
+	}
+	if g.ID == "" {
+		return ErrNoID
+	}
+	if s.Allowed != nil && !s.Allowed(g.UID) {
+		return ErrNotAllowed
 	}
 	if err := streamGrantErr(g); err != nil {
 		return err

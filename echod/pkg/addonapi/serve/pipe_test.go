@@ -206,6 +206,46 @@ func TestServePipeRoot(t *testing.T) {
 	}
 }
 
+// The door checks a stream cannot inherit from the socket path: the id is what everything is filed
+// under, and Allowed is what admit asks of every connection — a stream is the one connection that
+// cannot be asked once it is here, so ServePipe asks both of the grant. Open refuses an empty id
+// too: it would name the API's own folder as the add-on's.
+func TestServePipeDoorChecks(t *testing.T) {
+	t.Run("no id", func(t *testing.T) {
+		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+		aEnd, hEnd := pipePair()
+		defer aEnd.Close()
+		defer hEnd.Close()
+		g := pipeGrant()
+		g.ID = ""
+		if err := s.ServePipe(g, hEnd); !errors.Is(err, ErrNoID) {
+			t.Fatalf("a stream for a grant with no id: %v, want ErrNoID", err)
+		}
+	})
+	t.Run("not allowed", func(t *testing.T) {
+		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return false })
+		aEnd, hEnd := pipePair()
+		defer aEnd.Close()
+		defer hEnd.Close()
+		if err := s.ServePipe(pipeGrant(), hEnd); !errors.Is(err, ErrNotAllowed) {
+			t.Fatalf("a stream for an add-on that is switched off: %v, want ErrNotAllowed", err)
+		}
+		if s.Connected("meals") != 0 {
+			t.Error("the refused stream was served anyway")
+		}
+	})
+	t.Run("Open with no id", func(t *testing.T) {
+		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+		s.Chown = func(string, int) error { return nil }
+		if _, err := s.Open(Grant{ID: "", UID: 1001}); !errors.Is(err, ErrNoID) {
+			t.Fatalf("Open with no id: %v, want ErrNoID", err)
+		}
+		if _, err := os.Stat(filepath.Join(s.Dir, SocketName)); err == nil {
+			t.Error("Open with no id made its socket in the API's own folder")
+		}
+	})
+}
+
 // A stream carries the API frames and nothing else. The panel, audio.play, video.stream, mic.listen
 // and library paths each ride a second socket made in the add-on's folder — and a stream-served
 // add-on has no folder, so one of those would be a relative audio.sock in the daemon's working
