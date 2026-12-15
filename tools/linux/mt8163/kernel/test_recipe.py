@@ -931,6 +931,15 @@ def test_kconfig(ktree: Path, patched: Path) -> set[str]:
     assert "earlycon" not in build_code, "build.sh must not put earlycon on any cmdline"
     assert "console=tty0" not in build_code, "build.sh must not pass console=tty0 (it shuts the screen console out)"
     assert 'PACK_TRIAL=(--trial-dt --trial-cmdline)' in build_sh and "cpufreq.off=1" in build_sh
+    # CPUFREQ_TRIAL=1 is open to the Spot too (its bench image carries the release table, checked in
+    # test_dts), drops cpufreq.off from the bench line only, and the Spot init carries the stepping check.
+    assert '"CPUFREQ_TRIAL=1 is for the Show boards"' not in build_sh
+    assert 'BENCH_CMDLINE="${BENCH_CMDLINE/ cpufreq.off=1/}"' in build_sh
+    assert 'DIAG_CMDLINE="mt8163_earlyfb cpufreq.off=1' in build_sh
+    rook_init = (HERE / "bench" / "init-rook").read_text()
+    cf = rook_init.split("cat > /run/cpufreq-check <<'CFEOF'\n", 1)[1].split("\nCFEOF\n", 1)[0]
+    assert "echo userspace > \"$P/scaling_governor\"" in cf and "trap 'cleanup; exit 1' INT TERM HUP" in cf
+    assert "nice -n 19" in cf and "end=$(( $(cut -d. -f1 /proc/uptime) + 10 ))" in cf
     assert "late_register" not in build_code, (
         "Show trial cmdlines have no room for btmtksdio.late_register (Bluetooth is a module there)"
     )
