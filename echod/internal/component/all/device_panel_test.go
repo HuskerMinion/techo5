@@ -16,6 +16,10 @@ func init() { panelscreen.DialWait = 0 }
 // radio and lends BLE reports/one GATT slot; Bluetooth audio stays in Android (btaudio stands down on
 // Android); Android's radio is not BlueZ, so the wall clock's RFCOMM bridge is not there either
 // (wallclock.Here); and the tablet's camera is Android's, so there is no camera page (security's cameraPage).
+// ifTabletReads is what a TECHO5 Panel offers only where the tablet lets an app read it (diag.Entities,
+// techo5-panel#16), so it depends on the machine the test runs on and is left out of both lists.
+var ifTabletReads = []string{"cpu_temperature", "radio_temperature", "load_average", "wifi_signal", "wifi_received", "wifi_sent", "lux"}
+
 var notOnPanel = []string{
 	"update_channel", "airplay", "airplay_sets_volume", "spotify_connect", "addon_listening", "addon_listening_names",
 	"camera_live", "camera_sound",

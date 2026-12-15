@@ -147,17 +147,39 @@ func (d *Diag) Name() string { return "diagnostics" }
 func (d *Diag) Entities() []esphome.Entity {
 	out := []esphome.Entity{
 		d.cached, d.free, d.purge, d.restart,
-		d.temperature, d.cores, d.coresOnline, d.load, d.memory, d.booted,
+		d.cores, d.coresOnline, d.memory, d.booted,
 		d.roomLevel, d.roomFloor,
-		d.tls, d.ip, d.color, d.signal, d.rxRate, d.txRate,
+		d.tls, d.ip, d.color,
 		d.testPlayback, d.interval,
 	}
+	// An app on a tablet may not read the kernel's temperatures, load, Wi-Fi link or light sensor
+	// (techo5-panel#16): there each is offered only if it can be read now, since one that could never have
+	// a value is only an "unavailable" row in Home Assistant. Elsewhere they are always offered, and a
+	// board without one shows unknown.
+	r := metrics.Reader{}
+	android := layout.OnAndroid()
+	readable := func(rd metrics.Reading) bool { return !android || rd.Known }
+	temps := r.Temperatures()
+	if readable(metrics.CPUTemperature(temps)) {
+		out = append(out, d.temperature)
+	}
+	if one, _ := r.Load(); readable(one) {
+		out = append(out, d.load)
+	}
+	if signal, rx, tx := r.Wifi(); readable(signal) {
+		out = append(out, d.signal)
+		if readable(rx) && readable(tx) {
+			out = append(out, d.rxRate, d.txRate)
+		}
+	} else if readable(rx) && readable(tx) {
+		out = append(out, d.rxRate, d.txRate)
+	}
 	// Only where the board has them to read (board_*.go).
-	if radioHere() {
+	if radioHere() && readable(reading(temps, radioZone)) {
 		out = append(out, d.radioTemp)
 	}
 	out = append(out, d.boardTemp.entities()...)
-	if luxHere() {
+	if luxHere() && readable(roomLux(r, d.luxPath)) {
 		out = append(out, d.lux)
 	}
 	if _, ok := bootreason.Last(); ok {
