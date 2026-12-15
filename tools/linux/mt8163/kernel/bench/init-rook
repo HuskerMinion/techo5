@@ -1127,7 +1127,8 @@ if [ "$MODE" = play ]; then
 		# The guard: every 0.2 s, a level above the pinned ones, or one that cannot be read, turns the
 		# amplifier off and stops the tone; it also ends when the script does.
 		main=$$
-		( while kill -0 "$main" 2>/dev/null; do
+		( tripped=
+		while kill -0 "$main" 2>/dev/null; do
 			g=$(val "$GAIN"); p=$(val "$PCMV")
 			trip=
 			for v in "${g%%,*}" "${g##*,}"; do
@@ -1139,8 +1140,10 @@ if [ "$MODE" = play ]; then
 			# Once tripped it stays so: the report first (the amplifier gate reads it), then the amplifier
 			# off and the tone stopped at every tick until the script ends, so a trip that lands just as
 			# the gate passes still wins.
-			[ -n "$trip" ] && [ ! -s "$R/guard" ] && echo "GUARD: gain $g pcm $p" >> "$R/guard"
-			if [ -s "$R/guard" ]; then
+			[ -n "$trip" ] && [ -z "$tripped" ] && echo "GUARD: gain $g pcm $p" >> "$R/guard"
+			[ -n "$trip" ] && tripped=1
+			# The trip is held in memory too, so a report that cannot be written still keeps it.
+			if [ -n "$tripped" ] || [ -s "$R/guard" ]; then
 				amp_off; killall aplay 2>/dev/null
 			else
 				: > "$R/guard-ready"
