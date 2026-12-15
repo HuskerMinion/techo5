@@ -526,12 +526,13 @@ if [ "$BOARD" != rook ]; then
 	DIAG_CMDLINE="mt8163_earlyfb panic=30 rdinit=/init cpufreq.off=1"
 	PACK_TRIAL=(--trial-dt --trial-cmdline)
 fi
-# CPUFREQ_TRIAL=1 (Show boards): the bench image runs the cpufreq governor (no cpufreq.off=1),
-# inside the trial-DT OPP cap (pack.TRIAL_CPU_MAX_HZ); check-boot.py --cpufreq-trial checks it.
-# The diag image keeps cpufreq.off=1.
+# CPUFREQ_TRIAL=1: the bench image runs the cpufreq governor (no cpufreq.off=1). On the Show boards
+# it stays inside the trial-DT OPP cap (pack.TRIAL_CPU_MAX_HZ); check-boot.py --cpufreq-trial checks it.
+# On the Spot the bench image carries the release DTBs, so Amazon's whole table up to 1.3 GHz, which
+# the Spot's own 4.9 runs every day; its Vproc (SYM827 VSEL1, GPIO34 hogged) was checked on the unit in
+# trial 16 first, and /run/cpufreq-check steps the speeds by hand. The diag image keeps cpufreq.off=1.
 CHECK_BENCH_EXTRA=()
 if [ "${CPUFREQ_TRIAL:-0}" = 1 ]; then
-	[ "$BOARD" != rook ] || { echo "CPUFREQ_TRIAL=1 is for the Show boards" >&2; exit 1; }
 	BENCH_CMDLINE="${BENCH_CMDLINE/ cpufreq.off=1/}"
 	case " $BENCH_CMDLINE " in *" cpufreq.off="*) echo "CPUFREQ_TRIAL: cpufreq.off still set" >&2; exit 1 ;; esac
 	CHECK_BENCH_EXTRA=(--cpufreq-trial)
