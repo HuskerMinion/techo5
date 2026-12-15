@@ -490,17 +490,32 @@ Home Assistant actions** turned on in its ESPHome integration options.
 
 On the page:
 
-- The top bar has the page's title, its items from Tessera, and the time.
+- The top bar has the page's title, its items from Tessera, and the time. The items take the room beside
+  the title; on a page without a title they start at the left, and the time stays at the right.
 - Tap the arrows beside the page dots along the foot, tap a dot, or swipe left or right to go to
   another page. A detail page has a back arrow at the top left.
 - Tap a tile to do what it's for: lights, switches, fans, input booleans, automations and remotes turn on or
   off; a cover opens, closes or stops; a scene or script runs; a button is pressed; a media player
   plays or pauses (on Music Assistant's player when it is the one playing, as its play/pause key does).
   Sensors show their value and unit, large.
+- A sensor's tile set in Tessera to show a graph (its **Display** *Graph*) also draws the sensor's last
+  hours as a line, as the drawn dashboard's graph cards do: beside the value on a tile two cells wide and
+  one row high, above it on a taller tile, beside the icon on a single cell. A tile too small for a line
+  shows just the value.
 - A remote's tile turns it on or off. Tessera's remote card, with its activities and keypad, isn't drawn
   here, and a remote's key set to *Perform action* does nothing on a tap.
 - Tap a thermostat to open its controls: the temperature with − and +, its modes, and its presets
   when it has any.
+- Tap or long-press a vacuum to open its keys: *Start* (*Pause* while it cleans, or *Stop* if it
+  can't pause) and *Dock*, which sends it back to its dock, with what it is doing above them. A vacuum
+  whose integration doesn't report `supported_features` gets *Start* and *Dock* only; an unavailable
+  one opens no sheet. Where the vacuum offers them, the sheet also has *Spot*, *Locate* and its
+  suction levels, a page at a time when they don't all fit (*More* shows the next). A vacuum that cleans by area (Home
+  Assistant 2026.3 or later) shows its rooms: tap them in the order they should be cleaned, each shows
+  its place, and *Clean N rooms* sends them to `vacuum.clean_area`. The rooms are the areas linked to
+  the robot's segments in its entity settings in Home Assistant (*Map vacuum segments to areas*), on
+  the map it is on now; rooms on more than one floor show one floor at a time. Until any are linked,
+  the sheet says where to link them. A key is there only when the vacuum's integration offers it.
 - Locks: a tap on an unlocked lock locks it. A tap on a locked lock asks first: the tile turns red
   and says *Tap again to unlock*. Tap again within 4 seconds to unlock. If the lock's tile in
   Tessera is set to lock only, a tap never unlocks it.
@@ -525,6 +540,11 @@ On the page:
   a screen that fetches its cameras' pictures itself. Tessera doesn't take that word yet: it offers
   cameras only to its own boards that draw pictures, and turns a layout with a camera down
   ([#356](https://github.com/HuskerMinion/techo5/issues/356)).
+- A media player's tile two cells wide or two rows high shows the cover of what it plays, or has paused
+  or stopped on, filling the tile behind its words, as Tessera's own screens draw a large media card. The cover is
+  fetched through Home Assistant's proxy for the player with the device's Home Assistant token, as a
+  camera's snapshot is, so it needs the `home_assistant` action too. Until it comes, and for a player
+  with no picture, the tile is drawn as before.
 - A weather tile two cells wide or two rows high shows the forecast: days side by side, or one a line
   on a tile one cell wide.
 - Bigger tiles show the controls Tessera gives them (the tile's **Controls** in the editor): a
@@ -551,8 +571,7 @@ What the device tells Tessera it takes: every tile size its grid has room for (s
 square, the whole page, and spans like 3x2), and up to eight pages. Tessera leaves out everything
 else. A tile Tessera sets to open its card on a tap opens the sheet, where there is one.
 
-Not drawn yet: graphs, album art, meters, the vacuum and alarm cards, Tessera's
-alerts and screensaver. The sheets' changes go to Home Assistant as the device's own actions, the
+Not drawn yet: meters, the alarm card, Tessera's alerts and screensaver. The sheets' changes go to Home Assistant as the device's own actions, the
 same way taps do. The layout is kept on the device, so a restart doesn't lose it.
 
 Turn **Tessera screen** off to stop. The device restarts and no longer offers the tessera device.

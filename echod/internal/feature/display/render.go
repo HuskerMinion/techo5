@@ -114,6 +114,7 @@ type scene struct {
 	dashClimate *climateView          // the thermostat sheet over the page, while it is up
 	dashFan     *fanView              // the fan sheet over the page, while it is up
 	dashAlarm   *alarmView            // the alarm sheet over the page, while it is up
+	dashVacuum  *vacuumView           // the vacuum sheet over the Tessera page, while it is up
 	dashLibrary *libraryView          // the music library over the page, while it is up
 	// The Tessera layout, when that is the dashboard: whether Tessera screen is on, and the page shown.
 	tessera  tessera.View
@@ -379,9 +380,14 @@ type scene struct {
 	// videoSeek the bar over them, for a video somebody can move through (seekbar.go). videoFit is the
 	// button for the way the picture takes the screen, for a video the player can start again where it
 	// is (videoFittableNow).
-	video         video.State
-	showVideo     bool
-	videoLive     bool
+	video     video.State
+	showVideo bool
+	videoLive bool
+	// videoHeld is an add-on's stream restarting (a seek from the controls) whose first frame has not
+	// come yet, over the picture the stream before it left: the frame loop leaves the panel as it is.
+	videoHeld     bool
+	videoKeep     bool // the painter puts no black up for it before its first frame (streamHeldLocked)
+	videoWaiting  bool // the waiting view of an add-on's video after a seek (streamWaitLocked)
 	videoControls bool
 	videoSkip     bool
 	videoSeek     seekView
@@ -418,6 +424,7 @@ type renderer struct {
 	climateParts             // the thermostat sheet's, where it was last drawn (climate_sheet.go)
 	fanParts                 // the fan sheet's, where it was last drawn (fan_sheet.go)
 	alarmParts               // the alarm sheet's, where it was last drawn (alarm_sheet.go)
+	vacuumParts              // the vacuum sheet's, where it was last drawn (vacuum_sheet.go)
 
 	// portalPill is where the header's pill said the network wants a sign-in, in the last frame that drew
 	// it (portal_page.go): a tap there brings the notice back.
@@ -742,9 +749,9 @@ func (r *renderer) useFont() {
 // draw composes a whole frame. Everything is repainted: the canvas is small and a full paint is
 // simpler than tracking what changed.
 //
-// On a TECHO5 Panel stood on end, the streamed dashboard is the one page drawn on the whole tall
-// canvas, and only with what tallClear (portrait_panel.go) lists over it: a page or an overlay added
-// here that can be up with the dashboard is added there too, or the frame falls to the band.
+// On a TECHO5 Panel stood on end, the streamed dashboard and the Tessera page are drawn on the whole
+// tall canvas, and only with what tallClear (portrait_panel.go) lists over them: a page or an overlay
+// added here that can be up with the dashboard is added there too, or the frame falls to the band.
 func (r *renderer) draw(s scene) {
 	if !s.showDrawer {
 		// What the drawer keeps (under_drawer.go, its copy of the frame) is let go with it, whichever

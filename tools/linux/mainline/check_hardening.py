@@ -3,10 +3,13 @@
 """Shared kernel hardening and eMMC-protection checker for TECHO5 mainline 6.18 kernels.
 
 Checks a built kernel .config against:
-  1. A recorded per-board baseline JSON (Rule 11 & Rule 12), failing on any regression.
+  1. A recorded per-board baseline JSON (docs/security.md and docs/mainline-plan.md), failing on
+     any regression or stale waiver (an in-tree build fails when a waived option now matches
+     upstream so obsolete exceptions are removed from the baseline JSON; hardening_report.py marks
+     closed waivers IMPROVED when comparing across builds unless --fail-on-stale-waivers is passed).
   2. Optional upstream kernel/configs/hardening.config, requiring every difference to be
      explicitly recorded in documented_exceptions (and mentioned in the recipe README when
-     --readme is supplied).
+     --readme is active).
   3. Optional patch, DTS, and out-of-tree driver directories (--scan-dir), failing if any C/H
      source or patch adds world-writable (mode & 0002, S_IWOTH, S_IRWXUGO, S_IWUGO) proc,
      sysfs, debugfs, or module_param nodes.
@@ -17,12 +20,13 @@ boot image in SHA256SUMS.
 Usage:
     check_hardening.py [--baseline hardening-baseline-common.json]
                        [--upstream-hardening PATH/TO/kernel/configs/hardening.config]
-                       [--readme README.md]
+                       [--readme README.md | --no-readme-check]
                        [--scan-dir DIR ...]
                        [--report OUT/hardening-report-<board>.txt]
                        kernel.config
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -31,17 +35,20 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BASELINE = os.path.join(HERE, "hardening-baseline-common.json")
 DEFAULT_README = os.path.join(HERE, "README.md")
+DEFAULT_UPSTREAM_HARDENING = os.path.join(HERE, "upstream-hardening-6.18.config")
 
 SET_RE = re.compile(r"^(CONFIG_[A-Z0-9_]+)=(.+)$")
 UNSET_RE = re.compile(r"^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$")
 
-PERM_CALL_RE = re.compile(
-    r"\b(__ATTR(?:_RW|_RO|_WO)?|DEVICE_ATTR|DRIVER_ATTR|BUS_ATTR|CLASS_ATTR|"
-    r"proc_create(?:_data|_single|_seq|_net)?|debugfs_create_[a-z0-9_]+|"
-    r"sysfs_create_[a-z0-9_]+|module_param(?:_named|_array)?)\s*\(([^;)]*)\)",
-    re.M,
+PERM_MACRO_RE = re.compile(
+    r"\b(__ATTR(?:_RW|_RO|_WO)?|BIN_ATTR(?:_RW|_RO|_WO)?|KOBJ_ATTR(?:_RW|_RO|_WO)?|"
+    r"DEVICE_ATTR|DRIVER_ATTR|BUS_ATTR|CLASS_ATTR|"
+    r"proc_create(?:_data|_single|_seq|_net|_single_data|_net_data|_net_single)?|"
+    r"proc_mkdir_mode|debugfs_create_[a-z0-9_]+|"
+    r"sysfs_create_[a-z0-9_]+|module_param(?:_named|_array|_string|_cb|_call)?)\s*\("
 )
-OCTAL_RE = re.compile(r"\b0([0-7]{3,4})\b")
+OCTAL_RE = re.compile(r"\b0([0-7]{1,4})(?:[uUlL]{0,3})\b")
+MODE_FIELD_RE = re.compile(r"\.\s*mode\s*=\s*([^,;}\n]+)")
 WORLD_WRITE_SYM_RE = re.compile(r"\b(S_IWOTH|S_IRWXUGO|S_IWUGO)\b")
 
 
@@ -68,39 +75,145 @@ def load_baseline(path=DEFAULT_BASELINE):
         return json.load(f)
 
 
+def _strip_c_comments_and_strings(text):
+    """Replace C comments and string/char literals with spaces while preserving 1:1 character
+    offsets (keeping newlines) so regex match spans map directly back to patch added-line ranges."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            out.append("  ")
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            if i + 1 < n:
+                out.append("  ")
+                i += 2
+            elif i < n:
+                out.append(" ")
+                i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(" ")
+                    out.append("\n" if text[i + 1] == "\n" else " ")
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    out.append(" ")
+                    i += 1
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_balanced_call_args(body, open_paren_idx):
+    """Return the substring inside balanced (...) starting at open_paren_idx ('(')."""
+    depth = 0
+    n = len(body)
+    i = open_paren_idx
+    while i < n:
+        ch = body[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return body[open_paren_idx + 1:i]
+        i += 1
+    # Fallback for a truncated patch hunk where the closing ')' sits outside the hunk.
+    semi = body.find(";", open_paren_idx + 1)
+    end = semi if semi != -1 else min(n, open_paren_idx + 400)
+    return body[open_paren_idx + 1:end]
+
+
 def scan_world_writable_text(name, text):
     """Scan C/H/patch text for world-writable proc/sysfs/debugfs/module_param permissions."""
     if isinstance(text, bytes):
         text = text.decode("utf-8", errors="replace")
     is_patch = name.endswith(".patch") or "\n@@ " in text
+    added_ranges = []
     if is_patch:
-        lines = [
-            ln[1:]
-            for ln in text.splitlines()
-            if ln.startswith("+") and not ln.startswith("+++")
-        ]
+        # Keep both added ('+') and hunk context (' ') lines so multi-line calls whose macro name
+        # sits on a context line above an added mode argument are parsed as a whole call, while
+        # recording added-line character spans so untouched upstream context lines never fail.
+        chunks = []
+        offset = 0
+        in_hunk = False
+        for ln in text.splitlines():
+            if ln.startswith("@@ "):
+                in_hunk = True
+                continue
+            if ln.startswith(("diff ", "--- ", "+++ ", "index ")):
+                in_hunk = False
+                continue
+            if not in_hunk:
+                continue
+            if ln.startswith("+") or ln.startswith(" "):
+                content = ln[1:]
+                start = offset
+                end = start + len(content)
+                if ln.startswith("+"):
+                    added_ranges.append((start, end))
+                chunks.append(content)
+                offset = end + 1  # +1 for joining '\n'
+        raw_body = "\n".join(chunks)
     else:
-        lines = text.splitlines()
+        raw_body = text
 
-    # Strip single-line C comments so commented-out vendor examples do not false-trigger.
-    cleaned = []
-    for ln in lines:
-        s = ln.strip()
-        if s.startswith("/*") and s.endswith("*/"):
-            continue
-        if s.startswith("//"):
-            continue
-        cleaned.append(ln)
-    body = "\n".join(cleaned)
+    def touches_added(span_start, span_end):
+        if not is_patch:
+            return True
+        for a_start, a_end in added_ranges:
+            if a_end < span_start:
+                continue
+            if a_start > span_end:
+                break
+            return True
+        return False
+
+    body = _strip_c_comments_and_strings(raw_body)
 
     errors = []
     for sym in WORLD_WRITE_SYM_RE.finditer(body):
-        errors.append("%s: world-writable symbolic mode %s" % (name, sym.group(1)))
-    for call in PERM_CALL_RE.finditer(body):
-        macro, args = call.group(1), call.group(2)
+        if touches_added(sym.start(), sym.end()):
+            errors.append("%s: world-writable symbolic mode %s" % (name, sym.group(1)))
+    for mf in MODE_FIELD_RE.finditer(body):
+        rhs = mf.group(1)
+        rhs_base = mf.start(1)
+        for oct_m in OCTAL_RE.finditer(rhs):
+            val = int(oct_m.group(1), 8)
+            if (val & 0o002) != 0 and touches_added(mf.start(), rhs_base + oct_m.end()):
+                errors.append(
+                    "%s: world-writable .mode = 0%s" % (name, oct_m.group(1))
+                )
+    for call in PERM_MACRO_RE.finditer(body):
+        macro = call.group(1)
+        open_idx = call.end() - 1
+        args = _extract_balanced_call_args(body, open_idx)
+        call_end = open_idx + 1 + len(args)
         for oct_m in OCTAL_RE.finditer(args):
             val = int(oct_m.group(1), 8)
-            if (val & 0o002) != 0:
+            if (val & 0o002) != 0 and touches_added(call.start(), call_end):
                 errors.append(
                     "%s: world-writable mode 0%s in %s(...)" % (name, oct_m.group(1), macro)
                 )
@@ -108,10 +221,15 @@ def scan_world_writable_text(name, text):
 
 
 def scan_world_writable_dir(directory, base_dir=None):
-    """Recursively scan a directory of patches/sources for world-writable kernel nodes."""
-    errors = []
+    """Recursively scan a directory (or single source/patch file) for world-writable kernel nodes."""
+    if os.path.isfile(directory):
+        anchor = os.path.dirname(directory) if base_dir is None else base_dir
+        rel = os.path.relpath(directory, anchor)
+        with open(directory, "rb") as f:
+            return scan_world_writable_text(rel, f.read())
     if not os.path.isdir(directory):
-        return errors
+        return ["%s: scan path does not exist or is not a directory" % directory]
+    errors = []
     anchor = directory if base_dir is None else base_dir
     for root, _dirs, files in os.walk(directory):
         for fn in sorted(files):
@@ -128,7 +246,12 @@ def check_config(config_text, baseline, upstream_hardening_text=None, readme_tex
                  scan_dirs=None):
     """Validate config_text against baseline, optional upstream hardening.config, README waivers,
     and world-writable node scans. Returns (errors, report_text)."""
-    cfg = parse_config(config_text)
+    if isinstance(config_text, bytes):
+        cfg_bytes = config_text
+    else:
+        cfg_bytes = config_text.encode("utf-8")
+    cfg_sha256 = hashlib.sha256(cfg_bytes).hexdigest()
+    cfg = parse_config(cfg_bytes)
     errors = []
     rows = []
 
@@ -213,6 +336,7 @@ def check_config(config_text, baseline, upstream_hardening_text=None, readme_tex
         "board: %s" % board,
         "soc: %s" % soc,
         "kernel_series: %s" % series,
+        "config_sha256: %s" % cfg_sha256,
         "status: %s" % ("FAIL" if errors else "PASS"),
         "checked_enabled: %d" % len(baseline.get("required_enabled", {})),
         "checked_values: %d" % len(baseline.get("required_values", {})),
@@ -257,14 +381,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     if args.scan_only:
+        if not args.scan_dir:
+            ap.error("--scan-only requires at least one --scan-dir")
         perm_errors = []
-        for d in args.scan_dir or []:
+        for d in args.scan_dir:
             perm_errors.extend(scan_world_writable_dir(d))
         for e in perm_errors:
-            print("FAIL:", e)
+            print("FAIL:", e, file=sys.stderr)
         if perm_errors:
             return 1
-        print("OK: world-writable node scan passed (%d directories)" % len(args.scan_dir or []))
+        print("OK: world-writable node scan passed (%d directories)" % len(args.scan_dir))
         return 0
 
     if not args.config:
@@ -278,7 +404,10 @@ def main(argv=None):
         with open(args.upstream_hardening, "rb") as f:
             up_text = f.read()
     readme_text = None
-    if not args.no_readme_check and args.readme and os.path.isfile(args.readme):
+    if not args.no_readme_check and args.readme:
+        if not os.path.isfile(args.readme):
+            print("FAIL: README file not found: %s (pass --no-readme-check to skip)" % args.readme, file=sys.stderr)
+            return 1
         with open(args.readme, "r", encoding="utf-8") as f:
             readme_text = f.read()
 
@@ -294,7 +423,7 @@ def main(argv=None):
         with open(args.report, "w", encoding="utf-8", newline="\n") as f:
             f.write(report)
     for e in errors:
-        print("FAIL:", e)
+        print("FAIL:", e, file=sys.stderr)
     if errors:
         return 1
     print(

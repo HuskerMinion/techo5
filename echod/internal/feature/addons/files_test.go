@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -145,7 +146,9 @@ func TestTheDiskCheckCountsExtraFiles(t *testing.T) {
 	want := int64(16 + storageReserveMB)
 	freeMB = func(string) (int64, error) { return want - 1, nil }
 	err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true)
-	if err == nil || !strings.Contains(err.Error(), "176 MB") {
+	wantNeed := fmt.Sprintf("%d MB", want)
+	wantReserve := fmt.Sprintf("(%d MB of which TECHO5 keeps free for updates)", storageReserveMB)
+	if err == nil || !strings.Contains(err.Error(), wantNeed) || !strings.Contains(err.Error(), wantReserve) {
 		t.Fatalf("with room for all but the extra file: %v", err)
 	}
 	freeMB = func(string) (int64, error) { return want, nil }
@@ -316,17 +319,18 @@ func TestLargeAddonStorageReserveUpdateAndCap(t *testing.T) {
 
 	r := newRig(t)
 	v := catalog.Version{DiskMB: 760, Binaries: map[string]update.Binary{"arm": {Size: 8 << 20}}}
-	// Fresh install needs 760 + 8 + 1 + 160 = 929 MB.
-	freeMB = func(string) (int64, error) { return 928, nil }
+	// Fresh install needs 760 + 8 + 1 + storageReserveMB.
+	freshNeed := int64(760 + 8 + 1 + storageReserveMB)
+	freeMB = func(string) (int64, error) { return freshNeed - 1, nil }
 	if err := r.m.room("techo5-browser", v, "arm"); err == nil {
 		t.Fatal("fresh install accepted below reserve")
 	}
-	freeMB = func(string) (int64, error) { return 929, nil }
+	freeMB = func(string) (int64, error) { return freshNeed, nil }
 	if err := r.m.room("techo5-browser", v, "arm"); err != nil {
 		t.Fatalf("fresh install refused at exact need: %v", err)
 	}
 
-	// Once state/ already holds 750 MB on disk, an update only needs (760-750) + 8 + 1 + 160 = 179 MB free.
+	// Once state/ already holds 750 MB on disk, an update only needs (760-750) + 8 + 1 + storageReserveMB free.
 	state := filepath.Join(r.dir("techo5-browser"), "state")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
@@ -339,11 +343,12 @@ func TestLargeAddonStorageReserveUpdateAndCap(t *testing.T) {
 		}
 		return 0
 	}
-	freeMB = func(string) (int64, error) { return 178, nil }
+	updateNeed := int64(760 - 750 + 8 + 1 + storageReserveMB)
+	freeMB = func(string) (int64, error) { return updateNeed - 1, nil }
 	if err := r.m.room("techo5-browser", v, "arm"); err == nil {
 		t.Fatal("update accepted below remaining need + reserve")
 	}
-	freeMB = func(string) (int64, error) { return 179, nil }
+	freeMB = func(string) (int64, error) { return updateNeed, nil }
 	if err := r.m.room("techo5-browser", v, "arm"); err != nil {
 		t.Fatalf("update double-counted existing state/: %v", err)
 	}

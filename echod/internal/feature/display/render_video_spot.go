@@ -45,11 +45,16 @@ const (
 // videoButtonsSpot are the controls, left to right: play or pause, stop, then with fit the button for
 // the way the picture takes the screen, between them and the volume as the Show has it beside the
 // volume, then quieter and louder.
-func (r *roundRenderer) videoButtonsSpot(fit bool) []videoZone {
+func (r *roundRenderer) videoButtonsSpot(fit, home bool) []videoZone {
 	taps := []videoTap{videoTapPlay, videoTapStop, videoTapQuieter, videoTapLouder}
 	w, gap := videoButtonWSpot, videoGapSpot
-	if fit {
+	switch {
+	case fit:
 		taps = []videoTap{videoTapPlay, videoTapStop, videoTapFit, videoTapQuieter, videoTapLouder}
+		w, gap = videoButtonWFitSpot, videoGapFitSpot
+	case home:
+		// An add-on's video with its controls: its home screen after stop (never with fit).
+		taps = []videoTap{videoTapPlay, videoTapStop, videoTapHome, videoTapQuieter, videoTapLouder}
 		w, gap = videoButtonWFitSpot, videoGapFitSpot
 	}
 	total := len(taps)*w + (len(taps)-1)*gap
@@ -127,9 +132,13 @@ func (r *roundRenderer) videoControlsSpot(s roundScene) image.Rectangle {
 	if s.video.Phase == video.Paused {
 		mark = "play"
 	}
-	b := r.videoButtonsSpot(s.videoFit)
-	icons := map[videoTap]string{videoTapPlay: mark, videoTapStop: "stop", videoTapFit: videoFitIcon(s.video.Aspect),
-		videoTapQuieter: "volume-minus", videoTapLouder: "volume-plus"}
+	b := r.videoButtonsSpot(s.videoFit, s.video.Controls)
+	stopIcon := "stop" // on an add-on's video, an arrow back to the add-on's own screen (video.StreamBrowse)
+	if s.video.Controls {
+		stopIcon = "arrow-left"
+	}
+	icons := map[videoTap]string{videoTapPlay: mark, videoTapStop: stopIcon, videoTapFit: videoFitIcon(s.video.Aspect),
+		videoTapQuieter: "volume-minus", videoTapLouder: "volume-plus", videoTapHome: "home"}
 	for _, z := range b {
 		style := btnSecondary
 		if z.tap == videoTapPlay {

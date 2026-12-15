@@ -52,6 +52,9 @@ const (
 // dialog opened by Install, so the catalog reads as a list rather than repeated warnings. Ticking the
 // box closes the dialog and submits the form; Cancel or Escape closes it with the box unticked. Where
 // the browser has no dialog modal support, or script is off, the warning stays inline in the form.
+//
+// In the swipe rotation list (screen.go), it handles the Up and Down buttons in place so reordering
+// does not reload the page; without script those buttons submit the form and save the new order.
 func pageScript(w io.Writer) {
 	_, _ = io.WriteString(w, `<script>
 (function(){
@@ -131,6 +134,35 @@ document.querySelectorAll('button.addon-close').forEach(function(b){
   });
  });
 })();
+document.querySelectorAll('ul.swipe-list').forEach(function(list){
+ function sync(){
+  var rows=list.querySelectorAll('li.swipe-row');
+  rows.forEach(function(r,i){
+   var u=r.querySelector('button.swipe-up'),d=r.querySelector('button.swipe-down');
+   if(u)u.disabled=i===0;
+   if(d)d.disabled=i===rows.length-1;
+  });
+ }
+ list.addEventListener('click',function(e){
+  var b=e.target&&e.target.closest&&e.target.closest('button.swipe-up,button.swipe-down');
+  if(!b||b.disabled)return;
+  var r=b.closest('li.swipe-row');if(!r)return;
+  e.preventDefault();
+  if(b.classList.contains('swipe-up')){
+   var p=r.previousElementSibling;
+   if(p)list.insertBefore(r,p);
+  }else{
+   var n=r.nextElementSibling;
+   if(n)list.insertBefore(n,r);
+  }
+  sync();
+  if(!b.disabled)b.focus();
+  else{
+   var alt=r.querySelector(b.classList.contains('swipe-up')?'button.swipe-down':'button.swipe-up');
+   if(alt&&!alt.disabled)alt.focus();
+  }
+ });
+});
 function secretOf(c){return document.getElementById(c.getAttribute('data-show'))}
 document.querySelectorAll('input[data-show]').forEach(function(c){
  var i=secretOf(c);if(!i)return;

@@ -5,6 +5,7 @@ package video
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ func TestMain(m *testing.M) {
 		fakeFFmpeg()
 		return
 	}
+	memLimit = func(int64) int64 { return math.MaxInt64 } // never limit the test binary
 	os.Exit(m.Run())
 }
 

@@ -241,6 +241,20 @@ type Screen struct {
 	// this is set; display/style_swipe.go).
 	NoStyleSwipe bool `json:"no_style_swipe,omitempty"`
 
+	// SwipeOrder is the owner's order for home faces in the clock-style swipe: built-in style
+	// values (with ClassicSwipeKey for Classic) and installed add-on home faces as "addon:<id>".
+	// Empty leaves the default order (display/style_cycle.go).
+	SwipeOrder []string `json:"swipe_order,omitempty"`
+
+	// SwipeExclude is the home faces the owner unchecked from the clock-style swipe, in the same
+	// key form as SwipeOrder. Empty includes every face; a face installed later is absent from
+	// both lists and is appended automatically.
+	SwipeExclude []string `json:"swipe_exclude,omitempty"`
+
+	// StyleCycleMinutes automatically steps through the enabled swipe faces every 1, 2, 5, 10 or
+	// 30 minutes while the plain clock is up and lit; 0 is off (default).
+	StyleCycleMinutes int `json:"style_cycle_minutes,omitempty"`
+
 	// NoVolumeSwipe stops a swipe up or down on the clock from changing the volume (on unless this is
 	// set; display/volume_swipe.go, #243).
 	NoVolumeSwipe bool `json:"no_volume_swipe,omitempty"`
@@ -252,6 +266,21 @@ type Screen struct {
 	// TextSize is how large the screen's words are drawn, in percent of the size the layout gives them;
 	// 0 for the device's own (display.textSize). The boxes they sit in keep their size.
 	TextSize int `json:"text_size,omitempty"`
+}
+
+// ClassicSwipeKey stands for the classic clock face ("") in SwipeOrder and SwipeExclude so every
+// entry in JSON and on the setup page is non-empty.
+const ClassicSwipeKey = "classic"
+
+// DefaultStyleCycleMinutes is the suggested auto-cycle interval when turned on from the setup page.
+const DefaultStyleCycleMinutes = 2
+
+// StyleCycleIntervals are the non-zero auto-cycle intervals offered on the setup page, in minutes.
+var StyleCycleIntervals = []int{1, 2, 5, 10, 30}
+
+// ValidStyleCycleMinutes reports whether minutes is off (0) or one of StyleCycleIntervals.
+func ValidStyleCycleMinutes(minutes int) bool {
+	return minutes == 0 || slices.Contains(StyleCycleIntervals, minutes)
 }
 
 // The text sizes TextSize may be other than 0: a size from a newer build or a hand-edited file is held
@@ -568,6 +597,30 @@ func (w ScreenWriter) NoIdleRing(v bool) error {
 
 func (w ScreenWriter) NoStyleSwipe(v bool) error {
 	return w.st.Update(func(c *Config) { c.Screen.NoStyleSwipe = v })
+}
+
+// SwipeFaces saves the owner's swipe face order and excluded faces; empty slices are stored as nil
+// so omitempty leaves default configs unchanged.
+func (w ScreenWriter) SwipeFaces(order, exclude []string) error {
+	var o, x []string
+	if len(order) > 0 {
+		o = slices.Clone(order)
+	}
+	if len(exclude) > 0 {
+		x = slices.Clone(exclude)
+	}
+	return w.st.Update(func(c *Config) {
+		c.Screen.SwipeOrder, c.Screen.SwipeExclude = o, x
+	})
+}
+
+// StyleCycleMinutes saves the auto-cycle interval in minutes; any value outside 0 and
+// StyleCycleIntervals is saved as 0 (off).
+func (w ScreenWriter) StyleCycleMinutes(minutes int) error {
+	if !ValidStyleCycleMinutes(minutes) {
+		minutes = 0
+	}
+	return w.st.Update(func(c *Config) { c.Screen.StyleCycleMinutes = minutes })
 }
 
 func (w ScreenWriter) NoVolumeSwipe(v bool) error {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -551,5 +552,144 @@ func TestRestoreTo49RefusesWithoutAPinnedImage(t *testing.T) {
 	r3 := newCronosRig(t, mkCronosImage(t, "amazon", "console=ttyMT0 androidboot.selinux=permissive", true), old49)
 	if err := RestoreTo49(r3.p); err == nil {
 		t.Fatal("wrote over a foreign image")
+	}
+}
+
+// A write of ours that stopped part way (the "writing" mark left) does not block the way back: the
+// kept image goes over what it left, by restore and by RestoreTo49; anything unchecked still does not,
+// and without the mark the half-written partition is refused as before.
+func TestCronosWayBackOverAHalfWrite(t *testing.T) {
+	old49 := mkCronosImage(t, "4.9", cronos49Cmdline, false)
+	pin(t, old49)
+	running := mkCronosImage(t, "6.18", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18next", cronos618Cmdline, true)
+	halfWrite := func(r *rig) {
+		t.Helper()
+		f, err := os.OpenFile(r.p.Boot, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The new header and part of its kernel: its id no longer matches what follows.
+		if _, err := f.WriteAt(next[:page+100], 0); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if cronosMayOverwrite(r.boot()) == nil {
+			t.Fatal("the half write still passes the guard: the test proves nothing")
+		}
+	}
+
+	// The mark is there while writing and gone once the image reads back.
+	r := newCronosRig(t, running, nil)
+	if err := r.p.writeBoot(next); err != nil || !r.holds(next) {
+		t.Fatalf("writeBoot = %v", err)
+	}
+	if r.p.exists("writing") {
+		t.Fatal("the writing mark stayed after a whole write")
+	}
+
+	// Without the mark: refused, untouched.
+	r = newCronosRig(t, running, running)
+	halfWrite(r)
+	before := r.boot()
+	if err := r.p.restore(); err == nil {
+		t.Fatal("a partition no write of ours left half done was written over")
+	}
+	if !bytes.Equal(before, r.boot()) {
+		t.Fatal("the partition was touched")
+	}
+
+	// With the mark: restore puts the kept 6.18 image back.
+	r = newCronosRig(t, running, running)
+	halfWrite(r)
+	writeFile(r.p.file("writing"), []byte(sha(next)+"\n"))
+	if err := r.p.restore(); err != nil || !r.holds(running) {
+		t.Fatalf("restore over the half write = %v", err)
+	}
+	if r.p.exists("writing") {
+		t.Fatal("the writing mark stayed after the restore")
+	}
+
+	// With the mark: RestoreTo49 puts the pinned 4.9 image back.
+	r = newCronosRig(t, running, old49)
+	halfWrite(r)
+	writeFile(r.p.file("writing"), []byte(sha(next)+"\n"))
+	if err := RestoreTo49(r.p); err != nil || !r.holds(old49) {
+		t.Fatalf("RestoreTo49 over the half write = %v", err)
+	}
+
+	// With the mark: still never an unchecked image.
+	r = newCronosRig(t, running, nil)
+	halfWrite(r)
+	writeFile(r.p.file("writing"), []byte(sha(next)+"\n"))
+	before = r.boot()
+	if err := r.p.writeBoot(mkCronosImage(t, "x", "console=ttyS0 root=/dev/ram", true)); err == nil {
+		t.Fatal("a foreign image was written over the half write")
+	}
+	if !bytes.Equal(before, r.boot()) {
+		t.Fatal("the partition was touched")
+	}
+}
+
+// The writing mark is only for a write that reached the partition: a write refused before it (too big)
+// leaves none, and Clear drops one only over a known image.
+func TestCronosWritingMarkBounds(t *testing.T) {
+	running := mkCronosImage(t, "6.18", cronos618Cmdline, true)
+	r := newCronosRig(t, running, nil)
+	huge := mkCronosImage(t, "6.18huge", cronos618Cmdline+" "+strings.Repeat("x", 10), true)
+	huge = append(huge, make([]byte, len(r.boot()))...) // longer than the partition
+	if err := r.p.writeBoot(huge); err == nil {
+		t.Fatal("an image longer than the partition was written")
+	}
+	if r.p.exists("writing") {
+		t.Fatal("a write refused before the partition changed left the writing mark")
+	}
+	// Over a known image (the rescue wrote one), Clear drops the mark.
+	writeFile(r.p.file("writing"), []byte("x\n"))
+	if err := Clear(r.p); err != nil {
+		t.Fatal(err)
+	}
+	if r.p.exists("writing") {
+		t.Fatal("Clear left the writing mark over a known image")
+	}
+	// Over a partition still half written, it stays: the way back needs it.
+	f, err := os.OpenFile(r.p.Boot, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := mkCronosImage(t, "6.18next", cronos618Cmdline, true)
+	f.WriteAt(next[:page+100], 0)
+	f.Close()
+	writeFile(r.p.file("writing"), []byte("x\n"))
+	if err := Clear(r.p); err != nil {
+		t.Fatal(err)
+	}
+	if !r.p.exists("writing") {
+		t.Fatal("Clear dropped the writing mark over a half-written partition")
+	}
+	if err := r.p.writeBoot(running); err != nil || !r.holds(running) {
+		t.Fatalf("the way back after Clear = %v", err)
+	}
+}
+
+// A writing mark that cannot be removed after a whole write is said loudly, and the write still counts
+// as done: callers that took it for a failed write would put the previous kernel back over a good one.
+func TestCronosWritingMarkThatStaysIsSaid(t *testing.T) {
+	running := mkCronosImage(t, "6.18", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18next", cronos618Cmdline, true)
+	r := newCronosRig(t, running, nil)
+	// A non-empty directory in the mark's place: it exists, and os.Remove fails on it.
+	if err := os.MkdirAll(filepath.Join(r.p.file("writing"), "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	old := Log
+	Log = func(format string, a ...any) { said = append(said, fmt.Sprintf(format, a...)) }
+	defer func() { Log = old }()
+	if err := r.p.writeBoot(next); err != nil || !r.holds(next) {
+		t.Fatalf("writeBoot with a mark that cannot be removed = %v", err)
+	}
+	if !strings.Contains(strings.Join(said, "\n"), "THE WRITING MARK COULD NOT BE REMOVED") {
+		t.Fatalf("the mark left behind was not said: %q", said)
 	}
 }

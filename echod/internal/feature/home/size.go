@@ -59,7 +59,7 @@ func (f *Feature) screenSized(w, h int) {
 	f.mu.Lock()
 	ids := f.slideshow.shown
 	f.mu.Unlock()
-	if s := config.Get().Home.Slideshow; len(ids) > 0 && f.SlideshowMode() != "" && !s.Art {
+	if s := config.Get().Home.Slideshow; len(ids) > 0 && f.SlideshowMode() != "" && !f.SlideshowArtActive() {
 		go f.refetchShown(ids, s.WholePhoto)
 	}
 	f.Changed.Emit(struct{}{})

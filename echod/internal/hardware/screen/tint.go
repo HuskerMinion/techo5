@@ -30,6 +30,10 @@ func (t Tint) none() bool { return t == None || t == Tint{} }
 
 // SetTint has the panel show everything with t from the next frame (the next vblank, in the pipeline).
 func (d *Device) SetTint(t Tint) {
+	// Serialize with Yield, Reclaim, SuspendForVideo, and ResumeFromVideo so d.gpu cannot be
+	// released and nilled between the nil check and d.tintGPU().
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
 	if t.none() {
 		t = None
 	}

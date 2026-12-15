@@ -711,7 +711,12 @@ func TestTheSpotifyEventProgram(t *testing.T) {
 		t.Errorf("wrote %q", got)
 	}
 	_ = os.Remove(out)
-	run("PLAYER_EVENT=playing")
+	run("PLAYER_EVENT=playing") // read now: it counts as a start (techo5-dot#120)
+	if b, _ = os.ReadFile(out); !strings.HasPrefix(string(b), "playing\t") {
+		t.Errorf("playing wrote %q", b)
+	}
+	_ = os.Remove(out)
+	run("PLAYER_EVENT=paused")
 	if _, err := os.Stat(out); err == nil {
 		t.Error("an event nothing reads wrote a line")
 	}
@@ -1587,5 +1592,24 @@ func TestTheMediaHostname(t *testing.T) {
 	}
 	if got := mediaHost("Кухня", mac); !strings.HasSuffix(got, "-aabbcc-media") || len(got) > 63 {
 		t.Errorf("an all-Cyrillic name's hostname is %q", got)
+	}
+}
+
+// The phone playing again counts as a start of the Spotify receiver, so audio set aside after the
+// speaker was taken from it ends at the new album rather than being drained with the old track's tail
+// (techo5-dot#120).
+func TestSpotifyPlayingCountsAsAStart(t *testing.T) {
+	before := spotifyStarts.count()
+	lines := "playing\t\t\t\t\t\n" + "started\t\t\t\t\t\n" + "track_changed\tA\tB\tC\t\t\n" + "volume_changed\t\t\t\t\t100\n"
+	followSpotifyEvents(strings.NewReader(lines), spotifyEvents{
+		track:  func(string, string, string, string) {},
+		volume: func(int, bool) {},
+		now:    time.Now,
+	})
+	if got := spotifyStarts.count() - before; got != 3 {
+		t.Errorf("%d starts counted, want 3 (playing, started, track_changed)", got)
+	}
+	if !strings.Contains(spotifyEvent, "track_changed|playing|started|") {
+		t.Error("the event program does not pass playing and started on")
 	}
 }

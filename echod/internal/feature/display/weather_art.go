@@ -644,7 +644,7 @@ func blurAlpha(m *image.Alpha, r int) {
 // fxNone while the slideshow shows photos.
 func sceneArt(now time.Time, w, h int) (*image.RGBA, skyFx) {
 	hm := home.Get()
-	if !hm.SlideshowArt() {
+	if !hm.SlideshowArtActive() {
 		return nil, fxNone
 	}
 	cond := weatherNow(hm.Weather(), hm.Forecast(), now)

@@ -498,10 +498,12 @@ func parseOptionalNSUnavailableLine(line string) (string, bool) {
 	return ns, true
 }
 
+// isOptionalNSUnavailable is a kernel built without the namespace (EINVAL, ENOSYS; EOPNOTSUPP for net
+// on some). EPERM is not one: a root process refused a namespace means a policy said no, and the helper
+// is not run with less than it asked for on that say-so.
 func isOptionalNSUnavailable(err error, allowOpNotSupp bool) bool {
 	return errors.Is(err, unix.EINVAL) ||
 		errors.Is(err, unix.ENOSYS) ||
-		errors.Is(err, unix.EPERM) ||
 		(allowOpNotSupp && errors.Is(err, unix.EOPNOTSUPP))
 }
 

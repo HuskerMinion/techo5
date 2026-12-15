@@ -324,7 +324,7 @@ func TestEnterMemoryCgroupFiles(t *testing.T) {
 	}
 }
 
-// Optional namespaces returning EINVAL/ENOSYS/EPERM (and EOPNOTSUPP for netns) write the expected
+// Optional namespaces returning EINVAL/ENOSYS (and EOPNOTSUPP for netns) write the expected
 // non-error wording; unexpected errors on optional namespaces and any error on mandatory CLONE_NEWNS
 // still fail hard before exec.
 func TestExecChildOptionalNSUnavailableWordingAndRequiredFail(t *testing.T) {
@@ -348,8 +348,8 @@ func TestExecChildOptionalNSUnavailableWordingAndRequiredFail(t *testing.T) {
 			errs: map[int]error{unix.CLONE_NEWNET: unix.EINVAL, unix.CLONE_NEWIPC: unix.EINVAL, unix.CLONE_NEWUTS: unix.EINVAL},
 		},
 		{
-			name: "ENOSYS and EPERM and net EOPNOTSUPP",
-			errs: map[int]error{unix.CLONE_NEWNET: unix.EOPNOTSUPP, unix.CLONE_NEWIPC: unix.ENOSYS, unix.CLONE_NEWUTS: unix.EPERM},
+			name: "ENOSYS and net EOPNOTSUPP",
+			errs: map[int]error{unix.CLONE_NEWNET: unix.EOPNOTSUPP, unix.CLONE_NEWIPC: unix.ENOSYS, unix.CLONE_NEWUTS: unix.ENOSYS},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -377,6 +377,17 @@ func TestExecChildOptionalNSUnavailableWordingAndRequiredFail(t *testing.T) {
 		err := execChild(cfg, ops)
 		if err == nil || errors.Is(err, errFakeExecReached) {
 			t.Fatalf("execChild(ENOMEM on optional ns) err = %v, want failure before exec", err)
+		}
+	})
+
+	t.Run("EPERM on an optional ns fails hard: a policy refused it, the kernel has it", func(t *testing.T) {
+		for _, flag := range []int{unix.CLONE_NEWNET, unix.CLONE_NEWIPC, unix.CLONE_NEWUTS} {
+			ops := newFakeChildOps()
+			ops.unshareErrBy = map[int]error{flag: unix.EPERM}
+			err := execChild(cfg, ops)
+			if err == nil || errors.Is(err, errFakeExecReached) {
+				t.Fatalf("execChild(EPERM on flag %#x) err = %v, want failure before exec", flag, err)
+			}
 		}
 	})
 

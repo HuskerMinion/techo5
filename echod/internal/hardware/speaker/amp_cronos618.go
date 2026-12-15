@@ -100,6 +100,9 @@ func cronosAmpSet(m ampMixer, digital uint32) error {
 		if err != nil {
 			return fmt.Errorf("speaker: reading %q back: %w", l.name, err)
 		}
+		if len(got) == 0 {
+			return fmt.Errorf("speaker: %q read back no values", l.name) // nothing read is nothing checked
+		}
 		for i, g := range got {
 			if g != l.v {
 				return fmt.Errorf("speaker: %q value %d reads %d, not %d", l.name, i, g, l.v)
@@ -120,6 +123,9 @@ func cronosAmpCheck(m ampMixer, digital uint32) error {
 		got, err := m.Get(c)
 		if err != nil {
 			return fmt.Errorf("speaker: reading %q back: %w", l.name, err)
+		}
+		if len(got) == 0 {
+			return fmt.Errorf("speaker: %q read back no values", l.name) // nothing read is nothing checked
 		}
 		for i, g := range got {
 			if g != l.v {

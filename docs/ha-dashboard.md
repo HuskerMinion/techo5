@@ -90,6 +90,17 @@ such window. Run
 `python3 tools/update-boot.py --serial <serial> --address <address>` from the techo5-dot repo, with SSH
 switched on, to bring it up to date. It keeps the slots, the settings and the Home Assistant key.
 
+On an Echo Dot 5th gen, **Board temperature (near room)** reads the board's `ap_ntc0` thermistor raw,
+updated about once a minute and disabled by default. It tracks the room closely while idle, but reads
+above room temperature by an offset that differs per unit and runs a bit high for about an hour and a
+half after music plays. To estimate room temperature, enable the entity on the device's page in Home
+Assistant, measure the offset against a thermometer next to the Dot, and subtract it in a Home
+Assistant template sensor (**Settings → Devices & services → Helpers → Create helper → Template →
+Sensor**, for example
+`{% set t = states('sensor.kitchen_echo_board_temperature_near_room') | float(none) %}{{ (t - 5.5) | round(1) if t is not none else none }}`,
+with device class **Temperature** and unit **°C**; the `none` keeps the helper unknown while the
+Dot is restarting instead of logging an error).
+
 Three more come from the eMMC, the soldered flash that is the first part of an old Echo to wear out.
 **Flash life used** is the chip's own estimate of how much of its rated life is gone, in steps of ten
 percent: 30 means 20 to 30 percent used, and anything over 100 means past its rated life.

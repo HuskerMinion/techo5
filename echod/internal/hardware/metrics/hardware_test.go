@@ -290,3 +290,52 @@ func TestMt76RadioTemperature(t *testing.T) {
 		}
 	}
 }
+
+func TestThermalZoneReadsNamedZone(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("sys/class/thermal/thermal_zone0/type", "soc_max\n")
+	write("sys/class/thermal/thermal_zone0/temp", "45000\n")
+	write("sys/class/thermal/thermal_zone1/type", "ap_ntc2\n")
+	write("sys/class/thermal/thermal_zone1/temp", "24600\n")
+	write("sys/class/thermal/thermal_zone12/type", "ap_ntc0\n")
+	write("sys/class/thermal/thermal_zone12/temp", "23400\n")
+
+	r := Reader{Root: root}
+	if got := r.ThermalZone("ap_ntc0"); !got.Known || got.Value != 23.4 {
+		t.Errorf("ap_ntc0 = %+v, want 23.4", got)
+	}
+
+	// Two zones by the same name: the lower-numbered one wins, matching Temperatures.
+	write("sys/class/thermal/thermal_zone2/type", "ap_ntc0\n")
+	write("sys/class/thermal/thermal_zone2/temp", "22100\n")
+	if got := r.ThermalZone("ap_ntc0"); !got.Known || got.Value != 22.1 {
+		t.Errorf("ap_ntc0 with duplicate = %+v, want 22.1 from thermal_zone2", got)
+	}
+
+	// A lower-numbered zone with a bad reading falls through to a later readable one.
+	write("sys/class/thermal/thermal_zone2/temp", "NaN\n")
+	if got := r.ThermalZone("ap_ntc0"); !got.Known || got.Value != 23.4 {
+		t.Errorf("ap_ntc0 with NaN in lower zone = %+v, want 23.4 from thermal_zone12", got)
+	}
+
+	// Zero and sub-zero readings are valid board temperatures.
+	write("sys/class/thermal/thermal_zone3/type", "cold\n")
+	write("sys/class/thermal/thermal_zone3/temp", "-2500\n")
+	if got := r.ThermalZone("cold"); !got.Known || got.Value != -2.5 {
+		t.Errorf("cold = %+v, want -2.5", got)
+	}
+
+	if got := r.ThermalZone("missing"); got.Known {
+		t.Errorf("missing zone = %+v, want unknown", got)
+	}
+}

@@ -43,7 +43,7 @@ func pixFmt(shift [4]uint) string {
 func (d *Device) PresentFrame(frame []byte, over image.Rectangle) error {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
-	if d.yielded {
+	if d.yielded && !d.videoSuspended {
 		return nil
 	}
 	if err := d.settle(); err != nil {
@@ -73,7 +73,7 @@ func (d *Device) PresentFrame(frame []byte, over image.Rectangle) error {
 func (d *Device) PresentMM21(frame []byte, f gpu.MM21, over image.Rectangle) error {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
-	if d.yielded {
+	if d.yielded && !d.videoSuspended {
 		return nil
 	}
 	if err := d.settle(); err != nil {

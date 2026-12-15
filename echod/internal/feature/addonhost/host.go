@@ -26,6 +26,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -157,6 +158,7 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	h.srv.Audio = func(ctx context.Context, id string, r io.Reader, held func(bool)) {
 		runPanelAudio(ctx, id, r, nil, audioIdle, held)
 	}
+	h.srv.AudioDelay = panelRingFrames*time.Second/speaker.Rate + speaker.OutputLatency
 	h.ha = newHALink()
 	h.srv.HA = h.ha
 	timer.Get().Owned.Listen(h.timerEvent)

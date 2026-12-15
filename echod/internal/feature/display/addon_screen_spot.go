@@ -13,6 +13,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
 
@@ -220,7 +221,7 @@ func (d *Display) panelBusyNow(now time.Time) (string, bool) {
 	d.mu.Lock()
 	phase := d.view.Phase
 	d.mu.Unlock()
-	return phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive()
+	return phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive() || announce.Get().Recording()
 }
 
 // addonBackEdge is how near the left edge of the circle a swipe right starts to be the back gesture.

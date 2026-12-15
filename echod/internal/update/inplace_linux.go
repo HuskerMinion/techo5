@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,8 +16,8 @@ import (
 	"syscall"
 )
 
-// A unit whose store holds one root filesystem slot only (the Echo Dot 5th gen installed the default
-// way: Fire OS stays in slot A and TECHO5's store shares the 192 MiB userdata with it) has no other
+// A unit whose store holds one root filesystem slot only (the Echo Dot 4th and 5th gen installed the
+// default way: Fire OS stays in slot A and TECHO5's store shares userdata with it) has no other
 // slot to unpack a new rootfs into. There the update is done in place, and the running slot is not
 // touched while it runs: slotctl inplace hands the verified tarball to the store with a marker, and
 // the ramdisk, at the next boot, with no slot mounted, marks the slot "installing", unpacks the
@@ -29,7 +28,11 @@ import (
 var (
 	// inPlaceBoard is true on the boards whose store may hold one slot only. Every other board
 	// keeps the A/B install.
-	inPlaceBoard = archSuffix == "-cannoli"
+	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie"
+
+	// inPlaceSuffix names which in-place board this binary was built for, as a variable so a test
+	// can exercise each board's guide text without rebuilding.
+	inPlaceSuffix = archSuffix
 
 	// inPlaceFlag is written by a ramdisk that applies a pending in-place install at boot. A unit
 	// whose boot_b is older than that has no way to finish one, and is told to update it instead.
@@ -72,13 +75,43 @@ func inPlaceRoom(free, running, tarball, unpacked int64) error {
 	}
 	if left := free + running - tarball; left < need(unpacked) {
 		return fmt.Errorf("update: the new root filesystem needs %d bytes once unpacked and the store has %d "+
-			"for it with the running slot emptied (%s)", need(unpacked), left, cannoliGuide)
+			"for it with the running slot emptied (%s)", need(unpacked), left, inPlaceGuide().volumes())
 	}
 	return nil
 }
 
-// cannoliGuide points at the device's own guide, in the error text the update card shows.
-const cannoliGuide = "docs/install-cannoli.md in techo5-dot, \"TECHO5 only: no Fire OS, and the slots on its volumes\""
+// boardGuide points at a one-slot board's own guide and sections in techo5-dot, in the error text
+// Home Assistant's update card shows.
+type boardGuide struct {
+	doc        string
+	inPlace    string
+	techo5Only string
+}
+
+func (g boardGuide) volumes() string {
+	return fmt.Sprintf("%s in techo5-dot, %q", g.doc, g.techo5Only)
+}
+
+var (
+	cannoliGuide = boardGuide{
+		doc:        "docs/install-cannoli.md",
+		inPlace:    "Updates with Fire OS kept",
+		techo5Only: "TECHO5 only: no Fire OS, and the slots on its volumes",
+	}
+	brownieGuide = boardGuide{
+		doc:        "docs/install-brownie.md",
+		inPlace:    "Updates with Fire OS kept (in place)",
+		techo5Only: "TECHO5 only",
+	}
+)
+
+// inPlaceGuide returns the guide for the in-place board this binary was built for.
+func inPlaceGuide() boardGuide {
+	if inPlaceSuffix == "-brownie" {
+		return brownieGuide
+	}
+	return cannoliGuide
+}
 
 // storeRoot is the directory with the store's slots: /store/techo5 where the ramdisk binds the
 // store, else storeDir itself.
@@ -213,10 +246,10 @@ func installPlan(tar string) (slotPlan, int64, error) {
 // Nothing of the running slot is touched; the reboot is what replaces it.
 func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(string)) error {
 	if _, err := os.Stat(inPlaceFlag); err != nil {
-		return errors.New("update: this device's boot_b ramdisk cannot finish an in-place update yet; " +
-			"update it first (python3 tools/update-boot.py --serial <serial> --address <address> in techo5-dot; " +
-			"docs/install-cannoli.md, \"Updates with Fire OS kept\"), or give the " +
-			"slots volumes of their own (" + cannoliGuide + ")")
+		g := inPlaceGuide()
+		return fmt.Errorf("update: this device's boot_b ramdisk cannot finish an in-place update yet; "+
+			"update it first (python3 tools/update-boot.py --serial <serial> --address <address> in techo5-dot; "+
+			"%s, %q), or give the slots volumes of their own (%s)", g.doc, g.inPlace, g.volumes())
 	}
 	root := storeRoot()
 	st, err := os.Stat(tar)

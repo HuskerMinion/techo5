@@ -132,6 +132,21 @@ t5_kbuild_check_hardening() { # t5_kbuild_check_hardening CONFIG_FILE BASELINE_J
 		"$cfg"
 }
 
+# Generate the attested release-asset per-board kernel hardening report (comparing .config or
+# boot-<board>.img against kernel/configs/hardening.config, kernel-hardening-checker reference
+# controls, and the recorded per-board baseline JSON) and optionally record it in SHA256SUMS.
+t5_kbuild_hardening_report() { # t5_kbuild_hardening_report INPUT BASELINE_JSON REPORT_OUT [EXTRA_ARGS...]
+	local input=$1 baseline=$2 report=$3
+	shift 3
+	local mainline_dir
+	mainline_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+	python3 -B "$mainline_dir/hardening_report.py" \
+		--baseline "$baseline" \
+		--output "$report" \
+		"$@" \
+		"$input"
+}
+
 # Unpack the generated GPL *-source.tar.xz archive into an isolated directory, rebuild from that
 # archive alone, and compare SHA-256 hashes against OUT (Rule 11 reproducibility proof).
 t5_kbuild_verify_source_rebuild() { # t5_kbuild_verify_source_rebuild ARGS...

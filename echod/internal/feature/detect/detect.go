@@ -500,6 +500,15 @@ func newDetect() *Detect {
 		}
 	}
 
+	// Re-adopt and restart Amazon's wake-word engine when the device's configured language or
+	// region changes and resolves to a different keyword model set.
+	updateVendorLocale := func(string) {
+		d.engine.SetVendorLocale(vendorLocale())
+	}
+	config.OnScreenLanguage(updateVendorLocale)
+	config.OnBrainLanguage(updateVendorLocale)
+	config.OnPlaceCountry(updateVendorLocale)
+
 	// The engine loads on every start, including a restart. Home Assistant only pushes a selection when
 	// the user changes one, so an engine that came back empty would leave the device deaf while it went
 	// on advertising wake words it was not listening for.

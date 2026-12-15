@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,9 @@ type Placed struct {
 	Confirm bool
 	// Days is the forecast a weather tile has room for, from today.
 	Days []Day
+	// Graph is the recent history of a sensor tile the layout sets to display graph, oldest first and
+	// NaN where there was none yet: drawn as a line where the tile has room for one.
+	Graph []float64
 	// Controls are the rows of controls the add-on says the card draws, in order: setpoint and mode
 	// for a thermostat, volume and playback for a player, buttons and position for a cover, brightness
 	// for a light, speed for a fan. Only those drawn here are kept.
@@ -73,6 +77,10 @@ type Placed struct {
 	// between one snapshot and the next, zero for the screen's own pace.
 	Picture, Whole, Bare bool
 	Refresh              time.Duration
+	// Cover names the cover of what a player plays or has stopped on, as it is now: the mark the add-on
+	// sends with the picture, which changes when the picture does. Empty for no cover. The screen
+	// fetches the picture itself, through Home Assistant's proxy for the player.
+	Cover string
 	// Plugin and PluginTile are a plugin tile's plugin and tile ("world_clock", "clocks"), and
 	// PluginOptions its options and PluginData what the add-on fetched for it (a sensor's state, name and
 	// attributes, for a tile that belongs to one); such a tile has no entity behind it.
@@ -380,8 +388,9 @@ func describe(t Tile, o options) Placed {
 		// Its card, where the screen has one; nothing where it has none.
 		p.Taps = hasSheet(d) && !p.Gone
 		p.Detail = p.Taps
-	case (o.Tap == "" || o.Tap == "auto") && (d == "climate" || d == "alarm_control_panel") && !p.Gone:
-		// A thermostat's controls, an alarm panel's buttons and keypad: the card is what a tap is for.
+	case (o.Tap == "" || o.Tap == "auto") && (d == "climate" || d == "alarm_control_panel" || d == "vacuum") && !p.Gone:
+		// A thermostat's controls, an alarm panel's buttons and keypad, a vacuum's start and dock keys:
+		// the card is what a tap is for.
 		p.Taps, p.Detail = true, true
 	case d == "lock" && state == "locked" && o.Guard == lockOnly:
 		p.Taps = false
@@ -391,6 +400,14 @@ func describe(t Tile, o options) Placed {
 	}
 	if d == "weather" {
 		p.Days = days(t.X)
+	}
+	if d == "sensor" && o.Display == "graph" {
+		p.Graph = graph(t.History)
+	}
+	if d == "media_player" && !p.Gone && state != "off" && state != "standby" {
+		// As Home Assistant's own media card has it: the picture of what it plays, has paused or has
+		// stopped on (Music Assistant and Sonos players go idle on a pause).
+		p.Cover = coverMark(a, attrs(t.X))
 	}
 	if !p.Gone {
 		p.Controls = controlRows(d, o.Controls)
@@ -689,9 +706,34 @@ func controlRows(domain, key string) []string {
 }
 
 // hasSheet is whether the screen has a card for an entity of this domain, the sheet a long press opens:
-// a light's colors, a thermostat's controls, a player's music.
+// a light's colors, a thermostat's controls, a player's music, a vacuum's keys.
 func hasSheet(domain string) bool {
-	return domain == "light" || domain == "climate" || domain == "media_player" || domain == "alarm_control_panel"
+	return domain == "light" || domain == "climate" || domain == "media_player" || domain == "alarm_control_panel" ||
+		domain == "vacuum"
+}
+
+// coverMark is what names a player's cover as it is now: the mark in the extras, which the add-on makes
+// from the picture's address and changes with the picture, or where there is none the address in the
+// attributes without its access token, which Home Assistant changes every few minutes while the
+// picture stays. Empty without a picture.
+func coverMark(a, x map[string]any) string {
+	if m := str(x, "pic"); m != "" {
+		return m
+	}
+	for _, key := range []string{"entity_picture_local", "entity_picture"} {
+		pic := str(a, key)
+		if pic == "" {
+			continue
+		}
+		if u, err := url.Parse(pic); err == nil {
+			q := u.Query()
+			q.Del("token")
+			u.RawQuery = q.Encode()
+			return u.String()
+		}
+		return pic
+	}
+	return ""
 }
 
 // dayWire is a day of a weather tile's forecast as the extras carry it: its short name, its condition,
@@ -701,6 +743,29 @@ type dayWire struct {
 	C string   `json:"c"`
 	H *float64 `json:"h"`
 	L *float64 `json:"l"`
+}
+
+// graph is a history's values, NaN for those that are null or not a number; none unless at least two
+// are numbers, the fewest a line is drawn between.
+func graph(raw json.RawMessage) []float64 {
+	var h struct {
+		Values []any `json:"values"`
+	}
+	if json.Unmarshal(raw, &h) != nil {
+		return nil
+	}
+	out, numbers := make([]float64, len(h.Values)), 0
+	for i, v := range h.Values {
+		out[i] = math.NaN()
+		if f, ok := v.(float64); ok && !math.IsInf(f, 0) {
+			out[i] = f
+			numbers++
+		}
+	}
+	if numbers < 2 {
+		return nil
+	}
+	return out
 }
 
 // days is the forecast in a weather tile's extras, as many days as came.

@@ -217,6 +217,7 @@ func head(w http.ResponseWriter) {
  form:has(select[name=mode] option[value=""]:checked) .directonly{display:none}
  form:has(input[name=spotify]:not(:checked)) .spotifyonly{display:none}
  form:has(select[name=slideshow] option:not([value=screensaver]):checked) .saveronly{display:none}
+ form:has(input[name=stylecycle]:not(:checked)) .cycleonly{display:none}
  form:has(select[name=clockstyle] option:not(.world):checked) .worldonly{display:none}
  form:has(input[name=mode][value=dhcp]:checked) .fixedonly{display:none}
  form:has(input[name=mode][value=none]:checked) .theseonly,form:has(input[name=mode][value=all]:checked) .theseonly{display:none}
@@ -234,6 +235,12 @@ func head(w http.ResponseWriter) {
  ul.folders a:hover{background:var(--field)}
  .checks{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;margin:.4rem 0 .8rem}
  .checks label{display:flex;align-items:center;margin:0;min-height:var(--tap);color:var(--text)}
+ .swipe-list{list-style:none;padding:0;margin:.4rem 0 .6rem;border:1px solid var(--line);border-radius:10px;background:var(--drawer)}
+ .swipe-row{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.25rem .6rem;border-bottom:1px solid var(--line)}
+ .swipe-row:last-child{border-bottom:0}
+ .swipe-row label{display:flex;align-items:center;margin:0;flex:1;min-width:0;min-height:var(--tap);color:var(--text)}
+ .swipe-move{display:flex;gap:.35rem;flex:none}
+ .swipe-move button{min-width:var(--tap);padding:.4rem .75rem}
 </style>`, htmlLang(), html.EscapeString(tr("web_page_title")), c[0], c[1], c[2], c[3], c[4], ok, bad, upd, scheme)
 }
 

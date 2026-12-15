@@ -36,6 +36,13 @@ const (
 	// ManifestName is the manifest written inside DirName.
 	ManifestName = "manifest.json"
 
+	// WantName is the newline-separated locale list inside DirName read by boot-time adoption.
+	WantName = "want"
+
+	// MissingName is the JSON cache inside DirName recording locales known absent
+	// from this unit's Fire OS partition when the manifest lacks available_locales.
+	MissingName = "missing"
+
 	manifestVersion = 1
 	requiredLocale  = "en-US"
 	keywordWord     = "ALEXA"
@@ -119,13 +126,14 @@ type Options struct {
 // Manifest records the adopted firmware build, locales, and per-file checksums
 // so later boots can verify the store in place without rewriting flash.
 type Manifest struct {
-	Version        int            `json:"version"`
-	BuildID        string         `json:"build_id"`
-	TECHO5Build    string         `json:"techo5_build,omitempty"`
-	LastFullHashAt int64          `json:"last_full_hash_at,omitempty"`
-	Locales        []string       `json:"locales"`
-	ManifestHash   string         `json:"manifest_hash,omitempty"`
-	Files          []ManifestFile `json:"files"`
+	Version          int            `json:"version"`
+	BuildID          string         `json:"build_id"`
+	TECHO5Build      string         `json:"techo5_build,omitempty"`
+	LastFullHashAt   int64          `json:"last_full_hash_at,omitempty"`
+	Locales          []string       `json:"locales"`
+	AvailableLocales []string       `json:"available_locales,omitempty"`
+	ManifestHash     string         `json:"manifest_hash,omitempty"`
+	Files            []ManifestFile `json:"files"`
 }
 
 // ManifestFile describes one adopted file relative to the vendor-wake root.
@@ -138,13 +146,14 @@ type ManifestFile struct {
 
 // Result summarizes what Adopt found and did.
 type Result struct {
-	Found    bool     // false when lib/libpryon.so is absent from SystemDir
-	UpToDate bool     // true when the existing store already matches and nothing was written
-	DryRun   bool     // true when Options.DryRun was set
-	BuildID  string   // ro.build.display.id from SystemDir/build.prop
-	Locales  []string // sorted list of locales adopted (or planned)
-	Files    int      // number of adopted files (excluding manifest.json)
-	Bytes    int64    // total bytes of adopted files (excluding manifest.json)
+	Found            bool     // false when lib/libpryon.so is absent from SystemDir
+	UpToDate         bool     // true when the existing store already matches and nothing was written
+	DryRun           bool     // true when Options.DryRun was set
+	BuildID          string   // ro.build.display.id from SystemDir/build.prop
+	Locales          []string // sorted list of locales adopted (or planned)
+	AvailableLocales []string // sorted list of ALEXA keyword locales present in SystemDir
+	Files            int      // number of adopted files (excluding manifest.json)
+	Bytes            int64    // total bytes of adopted files (excluding manifest.json)
 }
 
 type plannedFile struct {
@@ -253,6 +262,11 @@ func Adopt(opts Options) (Result, error) {
 	}
 	planned = append(planned, libFiles...)
 
+	availableLocales, err := discoverAvailableLocales(realSystem, systemDir)
+	if err != nil {
+		return Result{}, err
+	}
+
 	modelFiles, adoptedLocales, err := planModels(realSystem, systemDir, opts.Locales)
 	if err != nil {
 		return Result{}, err
@@ -271,57 +285,62 @@ func Adopt(opts Options) (Result, error) {
 		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", totalBytes, maxBytes)
 	}
 
-	outcome, refreshed := verifyStore(dstDir, buildID, techo5Build, adoptedLocales, planned, now)
+	outcome, refreshed := verifyStore(dstDir, buildID, techo5Build, adoptedLocales, availableLocales, planned, now)
 	switch outcome {
 	case verifyUpToDate:
 		return Result{
-			Found:    true,
-			UpToDate: true,
-			DryRun:   opts.DryRun,
-			BuildID:  buildID,
-			Locales:  adoptedLocales,
-			Files:    len(planned),
-			Bytes:    totalBytes,
+			Found:            true,
+			UpToDate:         true,
+			DryRun:           opts.DryRun,
+			BuildID:          buildID,
+			Locales:          adoptedLocales,
+			AvailableLocales: availableLocales,
+			Files:            len(planned),
+			Bytes:            totalBytes,
 		}, nil
 	case verifyUpToDateRefreshManifest:
 		if !opts.DryRun {
 			if err := writeManifestAtomic(dstDir, refreshed); err != nil {
 				return Result{}, err
 			}
+			forgetMissing(storeDir)
 		}
 		return Result{
-			Found:    true,
-			UpToDate: true,
-			DryRun:   opts.DryRun,
-			BuildID:  buildID,
-			Locales:  adoptedLocales,
-			Files:    len(planned),
-			Bytes:    totalBytes,
+			Found:            true,
+			UpToDate:         true,
+			DryRun:           opts.DryRun,
+			BuildID:          buildID,
+			Locales:          adoptedLocales,
+			AvailableLocales: availableLocales,
+			Files:            len(planned),
+			Bytes:            totalBytes,
 		}, nil
 	}
 
 	if opts.DryRun {
 		return Result{
-			Found:   true,
-			DryRun:  true,
-			BuildID: buildID,
-			Locales: adoptedLocales,
-			Files:   len(planned),
-			Bytes:   totalBytes,
+			Found:            true,
+			DryRun:           true,
+			BuildID:          buildID,
+			Locales:          adoptedLocales,
+			AvailableLocales: availableLocales,
+			Files:            len(planned),
+			Bytes:            totalBytes,
 		}, nil
 	}
 
-	writtenBytes, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, techo5Build, adoptedLocales, planned, maxBytes, now)
+	writtenBytes, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, techo5Build, adoptedLocales, availableLocales, planned, maxBytes, now)
 	if err != nil {
 		return Result{}, err
 	}
 
 	return Result{
-		Found:   true,
-		BuildID: buildID,
-		Locales: adoptedLocales,
-		Files:   len(planned),
-		Bytes:   writtenBytes,
+		Found:            true,
+		BuildID:          buildID,
+		Locales:          adoptedLocales,
+		AvailableLocales: availableLocales,
+		Files:            len(planned),
+		Bytes:            writtenBytes,
 	}, nil
 }
 
@@ -463,6 +482,52 @@ func checkARM32ELF(label string, info ELFInfo) error {
 		return fmt.Errorf("%s is %s/%s, want %s/%s", label, info.Class, info.Machine, elf.ELFCLASS32, elf.EM_ARM)
 	}
 	return nil
+}
+
+// discoverAvailableLocales scans <system>/local/models/keyword for every valid
+// locale directory that holds an ALEXA/pryon.manifest file inside realSystem.
+// Recording this list in manifest.json lets the runtime choose regional variants
+// actually present on the unit and skip futile adoptions for absent locales.
+func discoverAvailableLocales(realSystem, systemDir string) ([]string, error) {
+	kwPath := filepath.Join(systemDir, "local", "models", "keyword")
+	realKW, err := resolveWithin(realSystem, kwPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("keyword models directory: %w", err)
+	}
+	st, err := os.Stat(realKW)
+	if err != nil {
+		return nil, fmt.Errorf("keyword models directory: %w", err)
+	}
+	if !st.IsDir() {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(realKW)
+	if err != nil {
+		return nil, fmt.Errorf("read keyword models directory: %w", err)
+	}
+
+	var avail []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !isValidWantLocale(name) {
+			continue
+		}
+		manifestPath := filepath.Join(realKW, name, keywordWord, "pryon.manifest")
+		realManifest, err := resolveWithin(realSystem, manifestPath)
+		if err != nil {
+			continue
+		}
+		mst, err := os.Stat(realManifest)
+		if err != nil || !mst.Mode().IsRegular() {
+			continue
+		}
+		avail = append(avail, name)
+	}
+	sort.Strings(avail)
+	return avail, nil
 }
 
 // planModels collects ALEXA keyword model files for en-US (always) and any extra
@@ -617,7 +682,7 @@ const (
 // lacks manifest_hash/last_full_hash_at. Any mismatch triggers re-adoption; if
 // a forced full re-hash succeeds, the caller refreshes manifest.json in place
 // so subsequent boots return to the zero-write fast path.
-func verifyStore(dstDir, buildID, techo5Build string, locales []string, planned []plannedFile, now time.Time) (verifyOutcome, Manifest) {
+func verifyStore(dstDir, buildID, techo5Build string, locales, availableLocales []string, planned []plannedFile, now time.Time) (verifyOutcome, Manifest) {
 	raw, err := os.ReadFile(filepath.Join(dstDir, ManifestName))
 	if err != nil {
 		return verifyMismatch, Manifest{}
@@ -627,6 +692,9 @@ func verifyStore(dstDir, buildID, techo5Build string, locales []string, planned 
 		return verifyMismatch, Manifest{}
 	}
 	if m.Version != manifestVersion || m.BuildID != buildID || !slices.Equal(m.Locales, locales) {
+		return verifyMismatch, Manifest{}
+	}
+	if len(m.AvailableLocales) > 0 && !slices.Equal(m.AvailableLocales, availableLocales) {
 		return verifyMismatch, Manifest{}
 	}
 	if len(m.Files) != len(planned) {
@@ -639,6 +707,7 @@ func verifyStore(dstDir, buildID, techo5Build string, locales []string, planned 
 	}
 
 	needFullHash := !hasManifestHash ||
+		(len(m.AvailableLocales) == 0 && len(availableLocales) > 0) ||
 		m.TECHO5Build != techo5Build ||
 		m.LastFullHashAt <= 0 ||
 		now.Sub(time.Unix(m.LastFullHashAt, 0)) >= fullHashInterval
@@ -665,6 +734,7 @@ func verifyStore(dstDir, buildID, techo5Build string, locales []string, planned 
 	if needFullHash {
 		m.TECHO5Build = techo5Build
 		m.LastFullHashAt = now.Unix()
+		m.AvailableLocales = availableLocales
 		m.ManifestHash = computeManifestHash(m)
 		return verifyUpToDateRefreshManifest, m
 	}
@@ -675,6 +745,9 @@ func computeManifestHash(m Manifest) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "v=%d\nbuild=%s\ntecho5=%s\nfull_hash=%d\nlocales=%s\n",
 		m.Version, m.BuildID, m.TECHO5Build, m.LastFullHashAt, strings.Join(m.Locales, ","))
+	if len(m.AvailableLocales) > 0 {
+		fmt.Fprintf(h, "available=%s\n", strings.Join(m.AvailableLocales, ","))
+	}
 	for _, f := range m.Files {
 		fmt.Fprintf(h, "%s\t%d\t%d\t%s\n", f.Path, f.Size, f.ModTimeUnix, f.SHA256)
 	}
@@ -709,7 +782,7 @@ func writeManifestAtomic(dstDir string, m Manifest) error {
 // copy until the new tree is ready.
 func stageAndReplace(
 	storeDir, dstDir, stageDir, backupDir, buildID, techo5Build string,
-	locales []string,
+	locales, availableLocales []string,
 	planned []plannedFile,
 	maxBytes int64,
 	now time.Time,
@@ -763,12 +836,13 @@ func stageAndReplace(
 	}
 
 	manifest := Manifest{
-		Version:        manifestVersion,
-		BuildID:        buildID,
-		TECHO5Build:    techo5Build,
-		LastFullHashAt: now.Unix(),
-		Locales:        locales,
-		Files:          manifestFiles,
+		Version:          manifestVersion,
+		BuildID:          buildID,
+		TECHO5Build:      techo5Build,
+		LastFullHashAt:   now.Unix(),
+		Locales:          locales,
+		AvailableLocales: availableLocales,
+		Files:            manifestFiles,
 	}
 	manifest.ManifestHash = computeManifestHash(manifest)
 	data, err := json.MarshalIndent(manifest, "", "  ")
@@ -779,6 +853,14 @@ func stageAndReplace(
 
 	if err := writeFileSync(filepath.Join(stageDir, ManifestName), data, 0o644); err != nil {
 		return 0, fmt.Errorf("write manifest: %w", err)
+	}
+
+	// Keep an existing want file across an atomic directory swap (such as a Fire OS OTA or
+	// periodic repair at boot) so a muted unit or early reboot never loses its chosen locale.
+	// Deliberately do not copy the missing-locale cache: a fresh adoption reflects the current
+	// Fire OS partition, so any previous absent-locale cache must be discarded.
+	if err := preserveWantFile(dstDir, stageDir); err != nil {
+		return 0, fmt.Errorf("preserve %s: %w", WantName, err)
 	}
 
 	for dir := range createdDirs {
@@ -798,6 +880,7 @@ func stageAndReplace(
 		if err := syncDir(storeDir); err != nil {
 			return 0, fmt.Errorf("sync store directory: %w", err)
 		}
+		forgetMissing(storeDir)
 		return writtenBytes, nil
 	}
 
@@ -819,6 +902,7 @@ func stageAndReplace(
 	}
 	_ = os.RemoveAll(backupDir)
 	_ = syncDir(storeDir)
+	forgetMissing(storeDir)
 
 	return writtenBytes, nil
 }

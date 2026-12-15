@@ -139,7 +139,7 @@ func TestWeatherRange24AndDigitSize(t *testing.T) {
 }
 
 // In a zone half an hour off UTC (India), the hour's entry that started at :00 local still counts at
-// :45: the window starts at the entry covering now, not at a UTC-rounded hour (a Gemini review finding).
+// :45: the window starts at the entry covering now, not at a UTC-rounded hour.
 func TestWeatherRange24InAHalfHourZone(t *testing.T) {
 	ist := time.FixedZone("IST", 5*3600+1800)
 	at := time.Date(2026, 12, 2, 14, 45, 0, 0, ist)

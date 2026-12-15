@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"encoding/hex"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 // from whatever range the kernel uses to Amazon's, so a 6.18 unit reports what the same unit reported on
 // 4.9 (desk unit 2026-12-12: 4.9 raw 408 = 150 lux; 6.18 raw 24 at range 0, 12 lux uncalibrated).
 
-// jsa1214Cal is one unit's calibration, from idme "alscal" (e.g. "40043200,capColor=0,scaler=100")
+// jsa1214Cal is one unit's calibration, from idme "alscal" (e.g. "E8032800,capColor=0,scaler=100", made up)
 // and "productid2".
 type jsa1214Cal struct {
 	value    uint32 // the hex field as four little-endian bytes (Amazon's idme_get_alscal_value)
@@ -72,7 +73,7 @@ func (c jsa1214Cal) amazonRange() float64 {
 // the counts are first rescaled to what the sensor would read on Amazon's range. cronos's DT sets
 // is_supported_two_point_als_cali and no als_compensation (100).
 func (c jsa1214Cal) lux(raw, scale float64) (float64, bool) {
-	if raw < 0 || scale <= 0 {
+	if raw < 0 || scale <= 0 || math.IsNaN(raw) || math.IsInf(raw, 0) || math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return 0, false
 	}
 	counts := uint64(raw*scale*4096/c.amazonRange() + 0.5)

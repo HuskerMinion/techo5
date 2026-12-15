@@ -3,7 +3,7 @@
 nothing is decoded, so this checks the protocol, argument and state errors, fd passing, slot mapping and teardown.
 The vendor libraries are used from --libdir (never copied anywhere); without them the test skips.
 
-  tools/vdec/test_server.py [--bin bin/techo5-vdec-arm] [--libdir /srv/dev/vendor-src/cronos-vendor-vcodec] [--stream x.h264]
+  tools/vdec/test_server.py [--bin bin/techo5-vdec-arm] [--libdir <vendor libs>] [--stream x.h264]
 """
 import argparse, fcntl, os, socket, struct, subprocess, sys
 
@@ -100,14 +100,16 @@ def split_annexb(d):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=os.path.join(ROOT, "bin/techo5-vdec-arm"))
-    ap.add_argument("--libdir", default="/srv/dev/vendor-src/cronos-vendor-vcodec")
-    ap.add_argument("--stream", default="/srv/dev/repos/session-tools/out/cronos-vdec/streams/h264-1080p-high-bf3-300.h264")
+    ap.add_argument("--libdir", default=os.environ.get("VENDOR_LIBDIR", ""))
+    ap.add_argument("--stream", default=os.environ.get("VDEC_STREAM", ""))
     ap.add_argument("--seccomp", action="store_true", help="install the filter (needs a real kernel: qemu-user cannot)")
     a = ap.parse_args()
     global SECCOMP
     SECCOMP = a.seccomp
     if subprocess.call(["which", "qemu-arm"], stdout=subprocess.DEVNULL):
         print("SKIP: no qemu-arm"); return 0
+    if not a.libdir or not a.stream:
+        print("SKIP: no vendor libraries or test stream (--libdir/--stream, or VENDOR_LIBDIR/VDEC_STREAM)"); return 0
     if not os.path.exists(os.path.join(a.libdir, "libvcodecdrv.so")):
         print("SKIP: no vendor libraries in", a.libdir); return 0
     devinfo = bytes(260)

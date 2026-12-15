@@ -135,7 +135,10 @@ type Device interface {
 
 // Server serves every running add-on's socket.
 type Server struct {
-	libChangeMu sync.Mutex // serializes LibraryChanged
+	// browseWait, handover and seekHold, when set, shorten the browse and seek timings
+	// (browseTimes, seekHoldTime) for tests.
+	browseWait, handover, seekHold, waitLeave time.Duration
+	libChangeMu                               sync.Mutex // serializes LibraryChanged
 	// alarmsMu and alarmsLast are the alarms last sent (AlarmsChanged), so a change the device says
 	// twice (an alarm's and a timer's listeners both, say) is sent once.
 	alarmsMu   sync.Mutex
@@ -165,20 +168,24 @@ type Server struct {
 	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket. held is
 	// called when the device holds the stream or gives it back, for audio.state.
 	Audio func(ctx context.Context, id string, r io.Reader, held func(bool))
+	// AudioDelay is how long what Audio has read takes to be heard, for audio.state.
+	AudioDelay time.Duration
 
 	mu                sync.Mutex
 	addons            map[string]*addon
-	holds             int    // keep-awake holds alive, every add-on's
-	screen            Screen // the display's side of the add-on screen; nil without one (SetScreen)
-	panel             Panel  // direct panel handoff; nil without one (SetPanel)
-	turn              Turn   // the display's side of add-on turn styles; nil without one (SetTurn)
-	skin              Skin   // the display's side of add-on skins; nil without one (SetSkin)
-	faceChosen        string // add-on id chosen on Clock style, "" for none
-	faceShown         bool   // whether the chosen face is on the screen now
-	faceReason        string // addonapi.FaceReason* for faceChosen
-	tone              Tone   // the speaker's side of add-on tone filters; nil without one (SetTone)
-	volume            Volume // the speaker's side of add-on volume; nil without one (SetVolume)
-	toneOwner         string // add-on id holding sound.tone, "" when none does
+	holds             int           // keep-awake holds alive, every add-on's
+	screen            Screen        // the display's side of the add-on screen; nil without one (SetScreen)
+	panel             Panel         // direct panel handoff; nil without one (SetPanel)
+	videoStream       VideoStream   // hardware video stream offload; nil without one (SetVideoStream)
+	seatOps           seatDeviceOps // device open/master ioctl hooks for seat.sock (tests override)
+	turn              Turn          // the display's side of add-on turn styles; nil without one (SetTurn)
+	skin              Skin          // the display's side of add-on skins; nil without one (SetSkin)
+	faceChosen        string        // add-on id chosen on Clock style, "" for none
+	faceShown         bool          // whether the chosen face is on the screen now
+	faceReason        string        // addonapi.FaceReason* for faceChosen
+	tone              Tone          // the speaker's side of add-on tone filters; nil without one (SetTone)
+	volume            Volume        // the speaker's side of add-on volume; nil without one (SetVolume)
+	toneOwner         string        // add-on id holding sound.tone, "" when none does
 	toneFilters       []addonapi.ToneFilter
 	panelTaking       string  // add-on id currently inside Panel.Take
 	panelReleasing    int     // count of Panel.Release calls currently in flight
@@ -251,13 +258,34 @@ type addon struct {
 
 	media mediaWatch
 
-	screen  screenState
-	panel   panelState
-	sceneMu sync.Mutex // held across reading a scene and keeping the next, so a patch cannot be lost
-	images  imageStore // under mu
-	turn    turnStore  // under mu
-	skin    skinStore  // under mu
-	face    faceState  // under mu
+	screen             screenState
+	panel              panelState
+	videoStream        *videoStreamSession // open video.stream session (at most one per add-on); under mu
+	videoStreamOpening bool                // true while video.stream.open is setting up video.sock; under mu
+	// videoSeekUntil is set when the device's controls sent a seek: the add-on's player then
+	// restarts its stream from the new place, and a stream it stops before this keeps the screen
+	// (videoHeld) for its next one instead of handing it back (videoStreamHoldForSeek). Under mu.
+	videoSeekUntil time.Time
+	videoSeekTo    time.Duration // where that seek goes; under mu
+	videoSeekPlay  uint64        // the playback the seek went to: only its stop is the restart; under mu
+	// videoHeldPlay and videoHeldStream are the playback and stream a seek hold keeps the place of
+	// (VideoStream.StopForSeek), for its hand-back and the controls meanwhile. Under mu.
+	videoHeldPlay   uint64
+	videoHeldStream string
+	// videoHeldLeaving is Back or Home sent meanwhile: no other control goes for that wait. Under mu.
+	videoHeldLeaving bool
+	videoHeld        *time.Timer
+	// videoHoldMu makes a held screen's hand-back (videoStreamReleaseHold) and a stream taking the
+	// screen (videoStreamShow's seat disable and panel suspend) one after the other: a hand-back
+	// that saw no stream coming can then never give the screen back under one that has begun.
+	videoHoldMu    sync.Mutex
+	videoHeldGen   uint64     // which hold videoHeld is, so a timer that ran out late does nothing
+	videoStreamSeq uint64     // monotonic id counter for video.stream.open; under mu
+	sceneMu        sync.Mutex // held across reading a scene and keeping the next, so a patch cannot be lost
+	images         imageStore // under mu
+	turn           turnStore  // under mu
+	skin           skinStore  // under mu
+	face           faceState  // under mu
 
 	ha  haWatch      // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 	lib libraryState // open library handles and data socket; under mu
@@ -300,6 +328,8 @@ func (s *Server) Open(g Grant) (string, error) {
 	path := filepath.Join(dir, SocketName)
 	_ = os.Remove(path)
 	_ = os.Remove(filepath.Join(dir, AudioSocketName))
+	_ = os.Remove(filepath.Join(dir, SeatSocketName))
+	_ = os.Remove(filepath.Join(dir, addonapi.VideoStreamSocketName))
 	_ = os.Remove(filepath.Join(dir, addonapi.LibrarySocketName))
 	_ = os.Remove(filepath.Join(dir, addonapi.MicSocketName))
 	ln, err := net.Listen("unix", path)
@@ -435,6 +465,8 @@ func (s *Server) Close(id string) {
 	s.micClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
+	_ = os.Remove(filepath.Join(a.dir, SeatSocketName))
+	_ = os.Remove(filepath.Join(a.dir, addonapi.VideoStreamSocketName))
 	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
 	_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
 	_ = os.Remove(a.dir)
@@ -790,7 +822,7 @@ func (c *conn) worker() {
 			c.send(resp)
 			if req.Op == addonapi.OpHello && c.a.grant.Has(addonapi.CapAudioPlay) && c.s.Audio != nil {
 				c.a.audioMu.Lock()
-				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(addonapi.AudioState{Held: c.a.audioHeld})})
+				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(c.s.audioState(c.a.audioHeld))})
 				c.a.audioMu.Unlock()
 			}
 		}

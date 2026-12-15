@@ -70,6 +70,12 @@ for k in protected_symlinks:1 protected_hardlinks:1 protected_fifos:2 protected_
 	[ -w "$f" ] && echo "${k##*:}" > "$f" 2>/dev/null
 done
 [ -w /proc/sys/kernel/dmesg_restrict ] && echo 1 > /proc/sys/kernel/dmesg_restrict
+[ -w /proc/sys/kernel/kptr_restrict ] && echo 2 > /proc/sys/kernel/kptr_restrict
+if [ -w /proc/sys/kernel/unprivileged_bpf_disabled ]; then
+	echo 2 > /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null ||
+		echo 1 > /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null || true
+fi
+[ -w /proc/sys/kernel/yama/ptrace_scope ] && echo 1 > /proc/sys/kernel/yama/ptrace_scope
 # Paired Bluetooth keyboards must never trigger a VT Ctrl+Alt+Del reboot or Magic SysRq.
 [ -w /proc/sys/kernel/ctrl-alt-del ] && echo 0 > /proc/sys/kernel/ctrl-alt-del
 [ -w /proc/sys/kernel/sysrq ] && echo 0 > /proc/sys/kernel/sysrq
@@ -521,10 +527,55 @@ TRIAL_SETTLE=${TRIAL_SETTLE:-300}
 TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-900}
 TRIAL_NEEDS_NETWORK=${TRIAL_NEEDS_NETWORK:-0}
 [ -r /etc/techo5/trial.conf ] && . /etc/techo5/trial.conf
+# t5_has_security_gate: whether this boot's trial settle is gated on security-check (docs/security.md).
+# Active ONLY when a mainline (>= 6.x) kernel ships a board hardening baseline JSON under
+# /usr/share/techo5/security/baseline*.json (or TRIAL_NEEDS_SECURITY_CHECK=1 is explicitly set);
+# on today's 3.18/4.4/4.9 kernels and unbaselined athena/Skylight/ThinkSmart builds, security-check
+# only reports in diagnostics and Home Assistant and never blocks trial settle.
+t5_has_security_gate() {
+	[ "${TRIAL_NEEDS_SECURITY_CHECK:-0}" = 1 ] && return 0
+	_t5_krel=$(cat "${T5_OSRELEASE:-/proc/sys/kernel/osrelease}" 2>/dev/null)
+	_t5_kmaj=${_t5_krel%%.*}
+	case "$_t5_kmaj" in ""|*[!0-9]*) return 1 ;; esac
+	[ "$_t5_kmaj" -ge 6 ] || return 1
+	for _t5_bl in "${T5_SECURITY_DIR:-/usr/share/techo5/security}"/baseline*.json; do
+		# Some baseline ships, so the gate holds, unless the daemon says plainly (exit 3) that none of
+		# them is this board's (a rootfs shared by several boards may carry another board's). A daemon
+		# that is missing, crashes or answers anything else holds the gate: a trial is never let
+		# through unchecked, and the previous kernel or slot comes back instead.
+		[ -f "$_t5_bl" ] || continue
+		_t5_bin=${T5_DAEMON:-/usr/local/bin/techo5}
+		[ -x "$_t5_bin" ] || return 0
+		timeout -s KILL "${T5_SECURITY_TIMEOUT:-60}" "$_t5_bin" tools security-check --has-baseline >/dev/null 2>&1
+		[ $? -eq 3 ] && return 1
+		return 0
+	done
+	return 1
+}
+# t5_security_ok: run the daemon's read-only kernel hardening and eMMC self-check, overwriting a
+# single status file in /run so retries never grow /run/boot.log.
+t5_security_ok() {
+	_t5_bin=${T5_DAEMON:-/usr/local/bin/techo5}
+	[ -x "$_t5_bin" ] || return 1 # only asked when the gate holds: no daemon, no pass
+	_t5_last=${T5_SECURITY_LAST:-/run/techo5/security-check.last}
+	mkdir -p "${_t5_last%/*}" 2>/dev/null || true
+	# Bounded: a hung daemon is a failed check, never a trial loop stuck past its timeout.
+	timeout -s KILL "${T5_SECURITY_TIMEOUT:-60}" "$_t5_bin" tools security-check --settle-gate --require-mainline > "$_t5_last" 2>&1
+}
+t5_log_security_fail() {
+	_t5_last=${T5_SECURITY_LAST:-/run/techo5/security-check.last}
+	[ -s "$_t5_last" ] || return 0
+	grep -E '^(overall:|FAIL )' "$_t5_last" 2>/dev/null | head -n 16 >> "${T5_BOOT_LOG:-/run/boot.log}"
+}
 # trial_network: whether the trial has the network it needs (always, unless TRIAL_NEEDS_NETWORK=1).
 trial_network() {
 	[ "$TRIAL_NEEDS_NETWORK" = 1 ] || return 0
 	ip route show default 2>/dev/null | grep -q default
+}
+# trial_security: require the self-check before committing a slot only when t5_has_security_gate holds.
+trial_security() {
+	t5_has_security_gate || return 0
+	t5_security_ok
 }
 # on_trial <slot>: whether the slot still has to commit.
 on_trial() {
@@ -542,17 +593,20 @@ on_trial() {
 		pid=$(pidof techo5 | cut -d' ' -f1)
 		if [ -n "$pid" ]; then
 			started=$(awk '{print int($22/100)}' /proc/$pid/stat 2>/dev/null)
-			if [ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] && trial_network; then
+			if [ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] && trial_network && trial_security; then
 				log "slot $s: daemon up for $TRIAL_SETTLE s, committing"
 				slotctl commit >> /run/boot.log 2>&1
 				exit 0
 			fi
 		fi
 		if [ $now -ge $TRIAL_TIMEOUT ]; then
-			if trial_network; then
-				log "slot $s: daemon did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
-			else
+			if ! trial_network; then
 				log "slot $s: no network within $TRIAL_TIMEOUT s; rebooting to use up a try"
+			elif ! trial_security; then
+				t5_log_security_fail
+				log "slot $s: security-check failed within $TRIAL_TIMEOUT s; rebooting to use up a try"
+			else
+				log "slot $s: daemon did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
 			fi
 			cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 			echo recovery > $LOGDIR/restart-reason
@@ -587,6 +641,16 @@ t5_hw_there() {
 }
 t5_kernel_works() {
 	ip route show default 2>/dev/null | grep -q default && t5_hw_there
+}
+# t5_kernel_trial_ok: gates settling a kernel on trial when the image ships a mainline baseline.
+# Steady-state boots (kernel/state != trial*) are never gated so `kernel apply` can always run.
+t5_kernel_trial_ok() {
+	if grep -q '^trial' "${T5_KERNEL_STATE:-/data/techo5-linux/kernel/state}" 2>/dev/null &&
+		t5_has_security_gate; then
+		t5_security_ok
+		return $?
+	fi
+	return 0
 }
 # t5_busy: whether a reboot now would cut something off. The marker names the daemon's pid and the
 # uptime it was written at, and the daemon writes it again every few seconds: one more than a minute
@@ -628,7 +692,7 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 				[ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] &&
 					[ "$(cat "/store/slots/$s.state" 2>/dev/null)" = good ] && up=1
 			fi
-			if [ -n "$up" ] && t5_kernel_works; then
+			if [ -n "$up" ] && t5_kernel_works && t5_kernel_trial_ok; then
 				if [ -z "$settled" ]; then
 					/usr/local/bin/techo5 tools kernel settled >> /run/boot.log 2>&1
 					cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
@@ -640,14 +704,15 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 				cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 				exit 0
 			fi
-			if [ $now -ge $TRIAL_TIMEOUT ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null; then
+			if [ $now -ge $TRIAL_TIMEOUT ] && grep -q '^trial' "${T5_KERNEL_STATE:-/data/techo5-linux/kernel/state}" 2>/dev/null; then
 				# Busy: the trial runs on until it is not, and may still settle meanwhile.
 				t5_busy && continue
-				if [ -n "$up" ] && [ -z "$routed" ] && t5_hw_there; then
+				if [ -n "$up" ] && [ -z "$routed" ] && t5_hw_there && t5_kernel_trial_ok; then
 					log "kernel: no default route all this boot, nothing else wrong; rebooting to use up a try"
 					/usr/local/bin/techo5 tools kernel noroute >> /run/boot.log 2>&1
 				else
-					log "kernel: daemon did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
+					t5_log_security_fail
+					log "kernel: daemon or security-check did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
 				fi
 				cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 				sync

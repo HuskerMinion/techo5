@@ -929,3 +929,231 @@ func TestAdoptFullRehashOnBuildChangeAndAfterSevenDays(t *testing.T) {
 		t.Fatalf("libpryon.so after 7-day repair = %q (err=%v), want fake-libpryon", got, err)
 	}
 }
+
+func TestAdoptPreservesWantAcrossReplace(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6574/1000")
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "es-MX", "ALEXA", "pryon.manifest"), "es-MX-manifest")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Locales: []string{"es-MX"}, Inspector: insp}); err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+	if err := WriteWantLocales(store, "es-MX"); err != nil {
+		t.Fatalf("WriteWantLocales failed: %v", err)
+	}
+
+	// Simulate a Fire OS OTA that forces stageAndReplace at boot: want must survive the swap.
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id=NS6575/8349\n")
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Locales: []string{"es-MX"}, Inspector: insp})
+	if err != nil {
+		t.Fatalf("OTA Adopt failed: %v", err)
+	}
+	if res.UpToDate {
+		t.Fatal("expected OTA re-adoption, got UpToDate=true")
+	}
+
+	wantPath := filepath.Join(store, DirName, WantName)
+	got, err := os.ReadFile(wantPath)
+	if err != nil || string(got) != "es-MX\n" {
+		t.Fatalf("want after OTA swap = %q (err=%v), want %q", got, err, "es-MX\n")
+	}
+	st, err := os.Lstat(wantPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm() != 0o644 {
+		t.Fatalf("want mode after OTA swap = %v, want regular 0644", st.Mode())
+	}
+
+	// A symlink at want must not be followed or copied across a replace.
+	outside := filepath.Join(t.TempDir(), "secret")
+	writeFile(t, outside, "do-not-copy\n")
+	if err := os.Remove(wantPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, wantPath); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id=NS6576/9000\n")
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Locales: []string{"es-MX"}, Inspector: insp}); err != nil {
+		t.Fatalf("second OTA Adopt failed: %v", err)
+	}
+	if _, err := os.Lstat(wantPath); !os.IsNotExist(err) {
+		t.Fatalf("symlinked want should not be copied across replace (err=%v)", err)
+	}
+}
+
+func TestAdoptRecordsAvailableLocales(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "es-MX", "ALEXA", "pryon.manifest"), "es-MX-manifest")
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "es-US", "ALEXA", "pryon.manifest"), "es-US-manifest")
+	// Non-ALEXA locale and escaping symlink must not appear in available_locales.
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "fr-FR", "ECHO", "pryon.manifest"), "echo-only")
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "ALEXA", "pryon.manifest"), "outside")
+	if err := os.Symlink(outside, filepath.Join(sys, "local", "models", "keyword", "es-AR")); err != nil {
+		t.Fatal(err)
+	}
+
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("Adopt failed: %v", err)
+	}
+	wantAvail := []string{"en-US", "es-MX", "es-US"}
+	if !slices.Equal(res.AvailableLocales, wantAvail) {
+		t.Fatalf("res.AvailableLocales = %v, want %v", res.AvailableLocales, wantAvail)
+	}
+	if !slices.Equal(res.Locales, []string{"en-US"}) {
+		t.Fatalf("res.Locales = %v, want [en-US]", res.Locales)
+	}
+
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.AvailableLocales, wantAvail) {
+		t.Fatalf("manifest.AvailableLocales = %v, want %v", m.AvailableLocales, wantAvail)
+	}
+
+	// Tampering with available_locales must trigger re-adoption.
+	m.AvailableLocales = []string{"en-US"}
+	tampered, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, tampered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("Adopt after available_locales tamper failed: %v", err)
+	}
+	if repaired.UpToDate {
+		t.Fatal("expected re-adoption after available_locales tamper, got UpToDate=true")
+	}
+}
+
+func TestAdoptLegacyManifestRefreshesAvailableLocalesInPlace(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "es-MX", "ALEXA", "pryon.manifest"), "es-MX-manifest")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp}); err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	pryonDst := filepath.Join(store, DirName, "system", "lib", "libpryon.so")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	// Rewrite manifest to the pre-available_locales schema with a valid legacy hash.
+	m.AvailableLocales = nil
+	m.ManifestHash = computeManifestHash(m)
+	legacy, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(pryonDst, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	refreshed, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("legacy refresh Adopt failed: %v", err)
+	}
+	if !refreshed.UpToDate {
+		t.Fatal("expected in-place manifest refresh (UpToDate=true), got full re-adoption")
+	}
+	if st, err := os.Stat(pryonDst); err != nil {
+		t.Fatalf("stat libpryon.so after legacy refresh: %v", err)
+	} else if !st.ModTime().Equal(past) {
+		t.Fatalf("libpryon.so was rewritten on legacy manifest refresh (mtime=%v, want %v)", st.ModTime(), past)
+	}
+
+	raw, err = os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after Manifest
+	if err := json.Unmarshal(raw, &after); err != nil {
+		t.Fatal(err)
+	}
+	wantAvail := []string{"en-US", "es-MX"}
+	if !slices.Equal(after.AvailableLocales, wantAvail) {
+		t.Fatalf("refreshed manifest.AvailableLocales = %v, want %v", after.AvailableLocales, wantAvail)
+	}
+
+	// Follow-up boot must perform zero writes.
+	if err := os.Chtimes(manifestPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	noop, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("follow-up Adopt failed: %v", err)
+	}
+	if !noop.UpToDate {
+		t.Fatal("expected follow-up Adopt UpToDate=true")
+	}
+	if st, err := os.Stat(manifestPath); err != nil {
+		t.Fatalf("stat manifest.json after steady-state boot: %v", err)
+	} else if !st.ModTime().Equal(past) {
+		t.Fatalf("manifest.json rewritten on steady-state boot (mtime=%v, want %v)", st.ModTime(), past)
+	}
+}
+
+func TestAdoptDropsMissingCacheAcrossReplace(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6574/1000")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp}); err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+	missingPath := filepath.Join(store, DirName, MissingName)
+	writeFile(t, missingPath, `{"stamp":"NS6574/1000|en-US","locales":["fr-FR"]}`+"\n")
+
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id=NS6575/8349\n")
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp}); err != nil {
+		t.Fatalf("OTA Adopt failed: %v", err)
+	}
+	if _, err := os.Lstat(missingPath); !os.IsNotExist(err) {
+		t.Fatalf("missing cache should be dropped across replace (err=%v)", err)
+	}
+}

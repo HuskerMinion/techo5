@@ -37,7 +37,7 @@ import (
 // receivers are stopped, cannot leave the program stuck.
 const spotifyEvent = `#!/bin/sh
 case "$PLAYER_EVENT" in
-track_changed|stopped|session_connected|session_disconnected|volume_changed) ;;
+track_changed|playing|started|stopped|session_connected|session_disconnected|volume_changed) ;;
 *) exit 0 ;;
 esac
 clean() { printf '%s' "$1" | tr '\t\n' '  ' | cut -c1-200; }
@@ -420,7 +420,7 @@ func runSpotifyReceiver(ctx context.Context, name string) {
 	_ = os.Chmod(cache, 0o700)
 	handTo(cred, cache)
 	args, level := spotifyArgs(name, cache, script, volume, config.Get().Streaming)
-	safe.Go("spotify audio", func() { pump(ctx, home.SpotifyName, r, level, nil) })
+	safe.Go("spotify audio", func() { pump(ctx, home.SpotifyName, r, level, spotifyStarts) })
 	supervise(ctx, program{
 		name:   "librespot",
 		path:   librespotPath,
@@ -674,6 +674,11 @@ type spotifyEvents struct {
 	now     func() time.Time
 }
 
+// spotifyStarts counts the times the Spotify receiver's sender starts to play (techo5-dot#120): without
+// it, a new album asked for right after a reply cut the last track off was drained as the old one's
+// tail, and played silent.
+var spotifyStarts = &startCount{}
+
 // followSpotifyEvents reads event lines from r until it ends. A line too long to be one of the
 // program's is skipped, not taken as the end.
 func followSpotifyEvents(r io.Reader, on spotifyEvents) {
@@ -693,7 +698,12 @@ func followSpotifyEvents(r io.Reader, on spotifyEvents) {
 			f[i] = strings.ToValidUTF8(f[i], "")
 		}
 		switch f[0] {
+		case "playing", "started":
+			// The phone plays again (a new album, or after a pause): audio set aside since the speaker
+			// was taken from Spotify is the music asked for now, not the end of what was cut off.
+			spotifyStarts.start()
 		case "track_changed":
+			spotifyStarts.start()
 			on.track(f[1], f[2], f[3], f[4])
 		case "stopped":
 			on.track("", "", "", "")

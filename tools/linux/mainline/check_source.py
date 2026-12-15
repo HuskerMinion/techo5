@@ -28,18 +28,28 @@ import check_hardening  # noqa: E402
 BUILT_RE = re.compile(r"(^|/)(\.config|vmlinux|zImage|Image(\.gz)?|[^/]*\.(o|ko|a|dtb|dtbo|cmd))$")
 IKCFG_MAGIC = b"IKCFG_ST\x1f\x8b\x08"
 UPSTREAM_HARDENING = "kernel/configs/hardening.config"
+MAX_CONFIG_BYTES = 8 << 20
+MAX_KERNEL_BYTES = 128 << 20
+
+
+def _gunzip_bounded(data, max_bytes):
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = d.decompress(data, max_bytes + 1)
+    if len(out) > max_bytes or d.unconsumed_tail:
+        raise ValueError("compressed payload exceeds %d-byte limit" % max_bytes)
+    return out
 
 
 def _extract_ikcfg(blob):
     at = blob.find(IKCFG_MAGIC)
     if at < 0:
         return None
-    return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(blob[at + 8:])
+    return _gunzip_bounded(blob[at + 8:], MAX_CONFIG_BYTES)
 
 
 def embedded_config(img):
     """Extract CONFIG_IKCONFIG from an Android v0/v1/v2 boot image (arm64 Image/Image.gz or arm zImage)."""
-    if img[:8] != bootimg.BOOT_MAGIC:
+    if len(img) < 40 or img[:8] != bootimg.BOOT_MAGIC:
         raise ValueError("not an Android boot image")
     ksize, = struct.unpack_from("<I", img, 8)
     page, = struct.unpack_from("<I", img, 36)
@@ -50,7 +60,7 @@ def embedded_config(img):
 
     # 1. Gzipped kernel payload (arm64 Image.gz).
     if k[:2] == b"\x1f\x8b":
-        vmlinux = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(k)
+        vmlinux = _gunzip_bounded(k, MAX_KERNEL_BYTES)
         return _extract_ikcfg(vmlinux)
 
     # 2. Direct IKCFG in an uncompressed Image or zImage piggy.
@@ -66,11 +76,11 @@ def embedded_config(img):
             if gz_at < 0:
                 break
             try:
-                decomp = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(k[gz_at:])
+                decomp = _gunzip_bounded(k[gz_at:], MAX_KERNEL_BYTES)
                 cfg = _extract_ikcfg(decomp)
                 if cfg is not None:
                     return cfg
-            except zlib.error:
+            except (zlib.error, ValueError):
                 pass
             pos = gz_at + 1
     return None
@@ -189,35 +199,47 @@ def run_cli(argv, *, board_tag, markers, ours, require_ikconfig=False,
     args = list(argv[1:])
     config = None
     report_path = None
-    while len(args) >= 2 and args[0].startswith("--"):
+    no_readme_check = False
+    while args and args[0].startswith("-") and args[0] != "-":
         flag = args[0]
-        if flag == "--config":
+        if flag == "--":
+            args = args[1:]
+            break
+        elif flag == "--config" and len(args) >= 2:
             with open(args[1], "rb") as f:
                 config = f.read()
             args = args[2:]
-        elif flag == "--baseline":
+        elif flag == "--baseline" and len(args) >= 2:
             baseline = args[1]
             args = args[2:]
-        elif flag == "--readme":
+        elif flag == "--readme" and len(args) >= 2:
             readme_path = args[1]
             args = args[2:]
-        elif flag == "--report":
+        elif flag == "--no-readme-check":
+            no_readme_check = True
+            args = args[1:]
+        elif flag == "--report" and len(args) >= 2:
             report_path = args[1]
             args = args[2:]
         elif flag == "--upstream-hardening":
             check_upstream_hardening = True
             args = args[1:]
         else:
+            args = []
             break
     if len(args) != 2:
         print(
             "usage: check-source.py [--config kernel.config] [--baseline baseline.json] "
-            "[--readme README.md] [--report report.txt] source.tar.xz boot.img",
+            "[--readme README.md | --no-readme-check] [--report report.txt] "
+            "[--upstream-hardening] source.tar.xz boot.img",
             file=sys.stderr,
         )
         return 2
     readme_text = None
-    if readme_path and os.path.isfile(readme_path):
+    if not no_readme_check and readme_path:
+        if not os.path.isfile(readme_path):
+            print("FAIL: README file not found: %s" % readme_path)
+            return 1
         with open(readme_path, "r", encoding="utf-8") as rf:
             readme_text = rf.read()
     with open(args[1], "rb") as f:

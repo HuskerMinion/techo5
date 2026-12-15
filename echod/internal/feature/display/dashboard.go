@@ -110,7 +110,7 @@ func (d *Display) leaveDashboard() {
 		d.mu.Lock()
 		d.dash, d.dashHeld, d.dashTouched, d.dashEdge = true, false, time.Now(), edgeNone
 		d.dashAlarm.clear()
-		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm = nil, nil, nil, nil, nil, nil
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm, d.dashVacuum = nil, nil, nil, nil, nil, nil, nil
 		d.mu.Unlock()
 		d.wake()
 		return
@@ -125,7 +125,7 @@ func (d *Display) closeDashboard() {
 	d.mu.Lock()
 	d.dash, d.dashEdge, d.dashNight = false, edgeNone, false
 	d.dashAlarm.clear()
-	d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm = nil, nil, nil, nil, nil, nil
+	d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm, d.dashVacuum = nil, nil, nil, nil, nil, nil, nil
 	if dashboard.Get().Idle() {
 		d.dashAwayUntil = time.Now().Add(dashAway)
 	}
@@ -153,7 +153,7 @@ func (d *Display) dashboardAsked(up bool) {
 		// or up.
 		st, closed := d.standinDropLocked()
 		d.dashAlarm.clear()
-		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm = nil, nil, nil, nil, nil, nil
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm, d.dashVacuum = nil, nil, nil, nil, nil, nil, nil
 		d.mu.Unlock()
 		d.standinDropped(st, closed)
 		d.wake()
@@ -180,7 +180,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	if timedOut {
 		d.dash = false
 		d.dashAlarm.clear()
-		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm = nil, nil, nil, nil, nil, nil
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashAlarm, d.dashVacuum = nil, nil, nil, nil, nil, nil, nil
 	}
 	if !d.dash {
 		d.dashNight = false
@@ -201,15 +201,16 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 		!s.showCamera && !s.showWeather && !s.showRadar && !s.showCalendar && !s.showDeck && s.custom.name == "" && !s.showWifi && !s.bt.Pairing &&
 		s.addonPage == nil && !holding &&
 		(asked || (f.Idle() && !away && !s.nowPlaying))
+	// PANEL PORTRAIT SEAM: a tall dashboard (streamed or Tessera) on a Panel stood on end is put by
+	// while something not checked on its tall page is over it. Never elsewhere.
+	want = want && !d.dashPutBy(s, mode == config.DashboardStreamed || mode == config.DashboardTessera)
 	if !want && mode == config.DashboardTessera && s.phase == "idle" && !holding && s.addonPage == nil && d.alarmUrgent() {
-		// An alarm going off comes before whatever else was up: its keypad is the page.
+		// An alarm going off comes before whatever else was up, including portrait overlays that
+		// would otherwise put Tessera by: its keypad is the page.
 		want = true
 		s.showCamera, s.showWeather, s.showRadar, s.showCalendar, s.showDeck, s.showWifi = false, false, false, false, false, false
 		s.custom.name, s.bt.Pairing = "", false
 	}
-	// PANEL PORTRAIT SEAM: a streamed dashboard on a Panel stood on end is put by while something not
-	// checked on its tall page is over it. Never elsewhere.
-	want = want && !d.dashPutBy(s, mode == config.DashboardStreamed)
 	s.showDash, s.dashMode, s.dashAsked = want, mode, want && overNight
 	s.dashHide = config.Get().Dashboard.HideHandle
 
@@ -271,7 +272,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	holdsChanged := holds != d.dashHolds
 	d.dashHolds = holds
 	if !sheeted {
-		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary, d.dashVacuum = nil, nil, nil, nil, nil, nil
 		// Only the sheet looked at: one opened since (an alarm going off this moment) is the next
 		// frame's to judge.
 		if !keepAlarm && d.dashAlarm == looked {
@@ -529,7 +530,7 @@ func (r *renderer) dashHandle(s scene) {
 // dashSheetUp is whether one of the dashboard's sheets, or the music library, is over its page: the
 // page is not going anywhere under one, and the handle is not drawn.
 func (s *scene) dashSheetUp() bool {
-	return s.dashColor != nil || s.dashMedia != nil || s.dashClimate != nil || s.dashFan != nil || s.dashLibrary != nil || s.dashAlarm != nil
+	return s.dashColor != nil || s.dashMedia != nil || s.dashClimate != nil || s.dashFan != nil || s.dashLibrary != nil || s.dashAlarm != nil || s.dashVacuum != nil
 }
 
 // dashHandleAt is whether x, y is on the handle: the edge strip beside it, taller than the bar.
@@ -585,6 +586,7 @@ func (r *renderer) dashboardPage(s scene) {
 		r.climateSheet(s.dashClimate, dashboard.Theme{})
 		r.fanSheet(s.dashFan, dashboard.Theme{})
 		r.alarmSheet(s.dashAlarm, dashboard.Theme{})
+		r.vacuumSheet(s.dashVacuum, dashboard.Theme{})
 		r.librarySheet(s.dashLibrary, dashboard.Theme{})
 		return
 	}

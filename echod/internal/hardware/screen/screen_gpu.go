@@ -272,7 +272,7 @@ func (d *Device) presentMM21GPU(frame []byte, f gpu.MM21, over image.Rectangle) 
 func (d *Device) UsingGPU() bool {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
-	return d.gpu != nil && !d.yielded
+	return d.gpu != nil && (!d.yielded || d.videoSuspended)
 }
 
 // leaveGPU goes back to the framebuffer: the helper is stopped, which gives the panel back to the

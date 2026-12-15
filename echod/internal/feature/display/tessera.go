@@ -35,7 +35,8 @@ import (
 // A long press opens the drawn dashboard's sheets - a light's colors, a thermostat's controls, a
 // player's music - fed from the tiles' own states, which the add-on keeps up to date, and sending what
 // is set as the device's own actions, as a tap does (tessSheets). A tap on a locked lock asks for a
-// second before it unlocks.
+// second before it unlocks. A tap on a vacuum opens a sheet the drawn dashboard does not have: start or
+// pause, and back to its dock (vacuum_sheet.go).
 
 // Sizes, in the Show 5's pixels as the rest of the package's are.
 const (
@@ -190,7 +191,7 @@ func (tessSheets) SetPresetMode(entity, preset string) {
 }
 
 // tessSheet opens the sheet of entity, where it has one: a light's colors, a thermostat's controls, a
-// player's music, a fan's controls. It says whether one opened.
+// player's music, a fan's controls, a vacuum's start and dock keys. It says whether one opened.
 func (d *Display) tessSheet(entity string) bool {
 	switch tesseraDomain(entity) {
 	case "media_player":
@@ -201,6 +202,8 @@ func (d *Display) tessSheet(entity string) bool {
 		return d.openFan(entity)
 	case "alarm_control_panel":
 		return d.openAlarm(entity)
+	case "vacuum":
+		return d.openVacuum(entity)
 	case "light":
 		c, ok := sheets().LightColor(entity)
 		if !ok {
@@ -222,6 +225,7 @@ func (d *Display) tessSheetViews(s *scene) {
 	s.dashClimate = d.climateViewNow()
 	s.dashFan = d.fanViewNow()
 	s.dashAlarm = d.alarmViewNow()
+	s.dashVacuum = d.vacuumViewNow()
 	s.dashLibrary = d.libraryViewNow()
 }
 
@@ -269,7 +273,8 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 		clock = clock && it.Kind != "clock"
 	}
 	// From the right: the time, then the layout's items backwards, so that they read in its order towards
-	// the title, as many as fit in half of the bar.
+	// the title, as many as fit beside it and the gap after the last one. A title longer than half of the bar gives way, not the items.
+	least := min(x+r.width(fc.header, title)+r.s(16)+r.s(22), r.w/2)
 	var order []tessera.BarItem
 	if clock {
 		order = append(order, tessera.BarItem{Kind: "clock"})
@@ -277,13 +282,38 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 	for i := len(p.Bar) - 1; i >= 0; i-- {
 		order = append(order, p.Bar[i])
 	}
+	// Without a title the layout's items start at the left, where it would stand; the time stays right,
+	// a clock the layout names among them too, so it is placed first and never lost to a wide item.
+	left := title == ""
+	if left {
+		order = order[:len(order)-len(p.Bar)]
+		for _, it := range p.Bar {
+			if it.Kind == "clock" {
+				order = append(order, it)
+			}
+		}
+	}
 	for _, it := range order {
 		w := r.barItem(it, right, base, pal, now, false)
-		if right-w < r.w/2 {
+		if right-w < least {
 			break
 		}
 		r.barItem(it, right, base, pal, now, true)
 		right -= w + r.s(22)
+	}
+	if left {
+		at := x
+		for _, it := range p.Bar {
+			if it.Kind == "clock" {
+				continue
+			}
+			w := r.barItem(it, right, base, pal, now, false)
+			if at+w > right {
+				break
+			}
+			r.barItem(it, at+w, base, pal, now, true)
+			at += w + r.s(22)
+		}
 	}
 	r.text(fc.header, r.fit(fc.header, title, right-x-r.s(16)), x, base+r.s(2), pal.text)
 
@@ -437,6 +467,10 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		}
 		// Until the first snapshot comes, the tile as any other: its icon and name.
 	}
+	// A player's cover behind its words, on a tile with the room (tessera_cover.go).
+	if over, c, ok := r.tessCoverTile(b, t, pal); ok {
+		pal, card = over, c
+	}
 
 	// A level: a bar along the foot shows where it is, and is the sign a finger can slide it. While one
 	// does, the whole tile fills to the level instead.
@@ -554,6 +588,31 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	if tesseraDomain(t.Entity) == "weather" {
 		if temp, cond, ok := strings.Cut(value, " · "); ok {
 			reading, under = temp, t.Name+" · "+cond
+		}
+	}
+	// A sensor's history as a line, as the drawn dashboard's graph card draws one: beside the words on a
+	// tile one row high and two or more wide, else between the badge and the reading, else beside the
+	// badge. A tile too small for a line shows just the value.
+	if len(t.Graph) > 0 && !t.Gone && !sliding && len(controls) == 0 {
+		var area image.Rectangle
+		split := t.Rows == 1 && t.Cols >= 2
+		switch {
+		case split:
+			area = image.Rect(b.Min.X+b.Dx()*2/5, b.Min.Y+pad, b.Max.X-pad, b.Max.Y-pad)
+		case !compact:
+			// The reading's top is about its ascent over its baseline. Built as literals, not image.Rect,
+			// which swaps a crossed pair into a real rectangle over the badge or the reading; crossed, the
+			// size checks below see a negative height or width and draw no line.
+			area = image.Rectangle{Min: image.Pt(b.Min.X+pad, ring.Max.Y+r.s(sc(10))), Max: image.Pt(b.Max.X-pad, foot-r.s(sc(30))-big.Metrics().Ascent.Ceil()-r.s(sc(8)))}
+			if area.Dy() < r.s(sc(36)) {
+				area = image.Rectangle{Min: image.Pt(ring.Max.X+r.s(sc(14)), ring.Min.Y), Max: image.Pt(b.Max.X-pad, ring.Max.Y)}
+			}
+		}
+		if area.Dx() >= r.s(48) && area.Dy() >= r.s(24) {
+			r.historyLine(area, t.Graph, pal.accent)
+			if split {
+				room = area.Min.X - b.Min.X - pad - r.s(8)
+			}
 		}
 	}
 	// A forecast where the tile has room for one: beside the words on a tile one row high; under the
@@ -994,11 +1053,12 @@ func turnPage(v tessera.View, page, step int) (int, bool) {
 }
 
 // setpointText picks the face and text for a setpoint that has room pixels between the keys: the
-// face steps down while the number is wider than that, then the decimal goes, then the degree sign.
-// A number that fits is drawn as before, at size.
+// face steps down while the number is wider than that, then the degree sign goes, and only last the
+// decimal, since a rounded 21.5 reads 22 and a tap on + to 22 would then seem to do nothing. A number
+// that fits is drawn as before, at size.
 func (r *paint) setpointText(v float64, size, room int) (font.Face, string) {
-	whole := strconv.FormatFloat(math.Round(v), 'f', -1, 64)
-	forms := []string{strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) + "°", whole + "°", whole}
+	tenths := strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)
+	forms := []string{tenths + "°", tenths, strconv.FormatFloat(math.Round(v), 'f', -1, 64)}
 	var face font.Face
 	var s string
 	for _, s = range forms {

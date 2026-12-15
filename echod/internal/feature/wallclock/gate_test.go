@@ -98,3 +98,43 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Sync wall clock with no clock connected asks for nothing: the next connect sends the time anyway.
+func TestSyncWithoutAClockAsksForNothing(t *testing.T) {
+	f := build()
+	f.Sync()
+	if f.syncAsked.Load() {
+		t.Fatal("a sync was asked for with no clock connected")
+	}
+	select {
+	case <-f.timerWake:
+		t.Fatal("the loop was woken with no clock connected")
+	default:
+	}
+
+	f.live = &conn{}
+	f.Sync()
+	if !f.syncAsked.Load() {
+		t.Fatal("a sync with a clock connected was not asked for")
+	}
+	select {
+	case <-f.timerWake:
+	default:
+		t.Fatal("a sync with a clock connected did not wake the loop")
+	}
+}
+
+// Last sync shows a send once, and nothing for a link that sent nothing yet.
+func TestPublishSyncOncePerSend(t *testing.T) {
+	f := build()
+	f.publishSync(time.Time{})
+	if !f.syncShown.IsZero() {
+		t.Fatal("a link that sent nothing published a sync")
+	}
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	f.publishSync(at)
+	f.publishSync(at)
+	if !f.syncShown.Equal(at) {
+		t.Fatalf("syncShown = %v, want %v", f.syncShown, at)
+	}
+}

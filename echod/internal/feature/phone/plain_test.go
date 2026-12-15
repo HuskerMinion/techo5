@@ -44,15 +44,15 @@ func TestPlainLineAddresses(t *testing.T) {
 		l    line
 		want string
 	}{
-		{line{acct: Account{Server: "fritz.box"}, tran: "udp", port: 5060}, "sip:**620@fritz.box:5060"},
-		{line{acct: Account{Server: "toronto1.voip.ms"}, tran: "tls", port: 5061}, "sip:**620@toronto1.voip.ms:5061;transport=tls"},
+		{line{acct: Account{Server: "fritz.box"}, ep: endpoint{transport: "udp", serverHost: "fritz.box", serverPort: 5060}}, "sip:**620@fritz.box:5060"},
+		{line{acct: Account{Server: "toronto1.voip.ms"}, ep: endpoint{transport: "tls", serverHost: "toronto1.voip.ms", serverPort: 5061}}, "sip:**620@toronto1.voip.ms:5061;transport=tls"},
 	} {
 		u, err := tc.l.uri("**620")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := u.String(); got != tc.want {
-			t.Errorf("%s line: %s, want %s", tc.l.tran, got, tc.want)
+			t.Errorf("%s line: %s, want %s", tc.l.ep.transport, got, tc.want)
 		}
 	}
 }

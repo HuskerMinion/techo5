@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -36,11 +37,27 @@ func dumpRaw(buf []byte, used int) {
 	if n <= 0 || n > len(buf) {
 		n = len(buf)
 	}
-	if err := os.WriteFile(dumpOut, buf[:n], 0o600); err != nil {
+	if err := writeFresh(dumpOut, buf[:n]); err != nil {
 		slog.Warn("camera: raw dump", "err", err)
 		return
 	}
 	info := fmt.Sprintf("width %d\nheight %d\nbytes_per_line %d\nused %d\nbuffer %d\n", sensorW, sensorH, bytesPerLine, used, len(buf))
-	_ = os.WriteFile(dumpOut+".txt", []byte(info), 0o600)
+	_ = writeFresh(dumpOut+".txt", []byte(info))
 	slog.Info("camera: raw frame dumped", "file", dumpOut, "bytes", n, "width", sensorW, "height", sensorH)
+}
+
+// writeFresh writes a new root-only file: whatever sits at the path first (an old dump, or a link or
+// file someone else put there) is removed, and the open refuses to follow a link or reuse a file, so a
+// frame never lands in another file or in one readable by others.
+func writeFresh(path string, b []byte) error {
+	_ = os.Remove(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

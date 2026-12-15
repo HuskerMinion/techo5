@@ -137,8 +137,8 @@ type Begin struct {
 // Tile is one tile: where it sits and what it shows. The first message places it (Slot, or In and K for a
 // key of a bedside clock, or Bar for a tile of the top bar alone); a state message after that changes what
 // it shows and leaves where it sits. A, O and X are the entity's attributes, the tile's options (its kind,
-// size, icon and color) and its extras (a forecast, a history), kept as they came until something draws
-// them.
+// size, icon and color) and its extras (a forecast, an artist), kept as they came until something draws
+// them. History is a sensor's recent values, which come beside the extras rather than in them.
 type Tile struct {
 	I      int             `json:"i"`
 	Slot   *int            `json:"slot,omitempty"`
@@ -154,6 +154,9 @@ type Tile struct {
 
 	// Icon is the icon worked out from the state, which a state message carries beside the options.
 	Icon json.RawMessage `json:"icon,omitempty"`
+	// History is a sensor tile's recent values, {"hours": 24, "values": [...]}, oldest first and null
+	// where there was none yet.
+	History json.RawMessage `json:"history,omitempty"`
 }
 
 // Page is one page: its stable id, its title, whether it has a Home control, whether it is left out of the
@@ -585,6 +588,9 @@ func (r *Receiver) state(raw []byte) string {
 	}
 	if t.Icon != nil {
 		old.Icon = t.Icon
+	}
+	if t.History != nil {
+		old.History = t.History
 	}
 	r.shown = true
 	return r.set(StatusSynced)

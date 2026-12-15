@@ -2,9 +2,11 @@ package vendorwake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,11 +15,13 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
 )
 
-// adoptedStore makes a store that already holds the en-US manifest.
-func adoptedStore(t *testing.T) string {
+// writeManifest writes a minimal pryon.manifest for locale into store.
+func writeManifest(t *testing.T, store, locale string) {
 	t.Helper()
-	store := t.TempDir()
-	m, _ := sandbox.DefaultManifest(Locale)
+	m, err := sandbox.DefaultManifest(locale)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(store, DirName, filepath.FromSlash(strings.TrimPrefix(m, "/")))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
@@ -25,6 +29,35 @@ func adoptedStore(t *testing.T) string {
 	if err := os.WriteFile(p, []byte("m"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// writeStoreManifest writes a minimal manifest.json into store with buildID and availableLocales.
+func writeStoreManifest(t *testing.T, store, buildID string, locales, available []string) {
+	t.Helper()
+	m := Manifest{
+		Version:          manifestVersion,
+		BuildID:          buildID,
+		Locales:          locales,
+		AvailableLocales: available,
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(store, DirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// adoptedStore makes a store that already holds the en-US manifest.
+func adoptedStore(t *testing.T) string {
+	t.Helper()
+	store := t.TempDir()
+	writeManifest(t, store, Locale)
 	return store
 }
 
@@ -84,14 +117,406 @@ func TestRunnerAdoptFailureIsReported(t *testing.T) {
 func TestEnsureAdopted(t *testing.T) {
 	store := t.TempDir()
 	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
-	if err := EnsureAdopted(context.Background(), store, Locale); err == nil {
+	if _, err := EnsureAdopted(context.Background(), store, Locale); err == nil {
 		t.Fatal("no manifest after adopting: want an error")
 	}
 	calls := 0
 	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { calls++; return "", 0, nil })
-	if err := EnsureAdopted(context.Background(), adoptedStore(t), Locale); err != nil || calls != 0 {
-		t.Fatalf("already adopted: err=%v calls=%d", err, calls)
+	if got, err := EnsureAdopted(context.Background(), adoptedStore(t), Locale); err != nil || got != Locale || calls != 0 {
+		t.Fatalf("already adopted: locale=%q err=%v calls=%d", got, err, calls)
 	}
+}
+
+// Requesting a non-default locale adopts and returns it when Fire OS has it, skips adopting once it
+// is already in the store, falls back to en-US when Fire OS only has en-US, and fails when neither
+// is present.
+func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
+	t.Run("requested locale present", func(t *testing.T) {
+		store := t.TempDir()
+		var gotLocales string
+		calls := 0
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			calls++
+			gotLocales = locales
+			writeManifest(t, store, Locale)
+			for _, loc := range strings.Split(locales, ",") {
+				if loc == "fr-FR" {
+					writeManifest(t, store, loc)
+				}
+			}
+			return "", 0, nil
+		})
+		active, err := EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != "fr-FR" || gotLocales != "fr-FR,fr-CA" || calls != 1 {
+			t.Fatalf("first call: active=%q gotLocales=%q calls=%d err=%v", active, gotLocales, calls, err)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != "fr-FR" || calls != 1 {
+			t.Fatalf("second call should reuse store: active=%q calls=%d err=%v", active, calls, err)
+		}
+	})
+
+	t.Run("requested locale absent falls back to en-US", func(t *testing.T) {
+		store := t.TempDir()
+		var gotLocales string
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			gotLocales = locales
+			writeManifest(t, store, Locale)
+			return "", 0, nil
+		})
+		active, err := EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || gotLocales != "fr-FR,fr-CA" {
+			t.Fatalf("fallback: active=%q gotLocales=%q err=%v", active, gotLocales, err)
+		}
+	})
+
+	t.Run("neither requested nor en-US present fails", func(t *testing.T) {
+		store := t.TempDir()
+		swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
+		if active, err := EnsureAdopted(context.Background(), store, "fr-FR"); err == nil {
+			t.Fatalf("expected error, got active=%q", active)
+		}
+	})
+}
+
+// EnsureAdopted keeps <store>/vendor-wake/want aligned with the resolved locale so boot-time
+// adoption preserves it: writes once, skips rewriting when unchanged, and removes want when
+// plain en-US is chosen or fallen back to.
+func TestEnsureAdoptedUpdatesWantFile(t *testing.T) {
+	store := t.TempDir()
+	wantPath := filepath.Join(store, DirName, WantName)
+	calls := 0
+	swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		calls++
+		writeManifest(t, store, Locale)
+		for _, loc := range strings.Split(locales, ",") {
+			if loc == "es-MX" {
+				writeManifest(t, store, loc)
+			}
+		}
+		return "", 0, nil
+	})
+
+	active, err := EnsureAdopted(context.Background(), store, "es-MX")
+	if err != nil || active != "es-MX" || calls != 1 {
+		t.Fatalf("first EnsureAdopted(es-MX): active=%q calls=%d err=%v", active, calls, err)
+	}
+	got, err := os.ReadFile(wantPath)
+	if err != nil || string(got) != "es-MX\n" {
+		t.Fatalf("want after es-MX = %q (err=%v), want %q", got, err, "es-MX\n")
+	}
+
+	// Second call with the same locale reuses the store and does not rewrite want.
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(wantPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	active, err = EnsureAdopted(context.Background(), store, "es-MX")
+	if err != nil || active != "es-MX" || calls != 1 {
+		t.Fatalf("second EnsureAdopted(es-MX): active=%q calls=%d err=%v", active, calls, err)
+	}
+	st, err := os.Lstat(wantPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.ModTime().Equal(past) {
+		t.Fatalf("want rewritten on unchanged EnsureAdopted: mtime=%v, want %v", st.ModTime(), past)
+	}
+
+	// Switching to plain en-US removes want.
+	active, err = EnsureAdopted(context.Background(), store, Locale)
+	if err != nil || active != Locale || calls != 1 {
+		t.Fatalf("EnsureAdopted(en-US): active=%q calls=%d err=%v", active, calls, err)
+	}
+	if _, err := os.Lstat(wantPath); !os.IsNotExist(err) {
+		t.Fatalf("want should be removed for en-US (err=%v)", err)
+	}
+
+	// Falling back from a missing locale to en-US also removes any prior want file.
+	if err := WriteWantLocales(store, "es-MX"); err != nil {
+		t.Fatal(err)
+	}
+	active, err = EnsureAdopted(context.Background(), store, "de-DE")
+	if err != nil || active != Locale || calls != 2 {
+		t.Fatalf("EnsureAdopted(de-DE fallback): active=%q calls=%d err=%v", active, calls, err)
+	}
+	if _, err := os.Lstat(wantPath); !os.IsNotExist(err) {
+		t.Fatalf("want should be removed after fallback to en-US (err=%v)", err)
+	}
+}
+
+// When the requested region is absent from Fire OS, EnsureAdopted tries the unit's other regions
+// for the same language (such as Echo 2nd gen's es-MX and es-US when es-ES is absent) before
+// falling back to en-US.
+func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
+	t.Run("Echo 2 Spanish without manifest adopts and selects es-US", func(t *testing.T) {
+		store := t.TempDir()
+		var gotArgs []string
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			gotArgs = append(gotArgs, locales)
+			writeManifest(t, store, Locale)
+			for _, loc := range strings.Split(locales, ",") {
+				if loc == "es-MX" || loc == "es-US" {
+					writeManifest(t, store, loc)
+				}
+			}
+			return "", 0, nil
+		})
+
+		active, err := EnsureAdopted(context.Background(), store, "es-ES")
+		if err != nil || active != "es-US" {
+			t.Fatalf("EnsureAdopted(es-ES) = %q, %v; want es-US, nil", active, err)
+		}
+		if !slices.Equal(gotArgs, []string{"es-ES,es-US,es-MX"}) {
+			t.Fatalf("adoptRun args = %v, want [es-ES,es-US,es-MX]", gotArgs)
+		}
+		gotWant, err := os.ReadFile(filepath.Join(store, DirName, WantName))
+		// Only the locale in use: es-MX, copied too by the first adoption, drops out at the next boot.
+		if err != nil || string(gotWant) != "es-US\n" {
+			t.Fatalf("want = %q (err=%v), want %q", gotWant, err, "es-US\n")
+		}
+
+		// Second call for es-ES remembers es-ES is absent and reuses es-US without re-adopting.
+		active, err = EnsureAdopted(context.Background(), store, "es-ES")
+		if err != nil || active != "es-US" || len(gotArgs) != 1 {
+			t.Fatalf("second EnsureAdopted(es-ES) = %q, %v (calls=%d)", active, err, len(gotArgs))
+		}
+		// Explicit es-MX is already adopted and reused directly.
+		active, err = EnsureAdopted(context.Background(), store, "es-MX")
+		if err != nil || active != "es-MX" || len(gotArgs) != 1 {
+			t.Fatalf("EnsureAdopted(es-MX) = %q, %v (calls=%d)", active, err, len(gotArgs))
+		}
+	})
+
+	t.Run("manifest available_locales narrows adoptRun to the unit's matching region", func(t *testing.T) {
+		store := adoptedStore(t)
+		writeStoreManifest(t, store, "NS6575/8349", []string{"en-US"}, []string{"en-US", "es-MX", "es-US"})
+		var gotArgs []string
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			gotArgs = append(gotArgs, locales)
+			for _, loc := range strings.Split(locales, ",") {
+				if loc == "es-MX" || loc == "es-US" {
+					writeManifest(t, store, loc)
+				}
+			}
+			return "", 0, nil
+		})
+
+		active, err := EnsureAdopted(context.Background(), store, "es-ES")
+		if err != nil || active != "es-US" {
+			t.Fatalf("EnsureAdopted(es-ES) = %q, %v; want es-US, nil", active, err)
+		}
+		if !slices.Equal(gotArgs, []string{"es-US"}) {
+			t.Fatalf("adoptRun args = %v, want [es-US]", gotArgs)
+		}
+	})
+
+	t.Run("unlisted region discovered in manifest is adopted on follow-up", func(t *testing.T) {
+		store := t.TempDir()
+		var gotArgs []string
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			gotArgs = append(gotArgs, locales)
+			writeManifest(t, store, Locale)
+			adopted := []string{Locale}
+			for _, loc := range strings.Split(locales, ",") {
+				if loc == "es-AR" {
+					writeManifest(t, store, loc)
+					adopted = append(adopted, loc)
+				}
+			}
+			writeStoreManifest(t, store, "NS6575/8349", adopted, []string{"en-US", "es-AR"})
+			return "", 0, nil
+		})
+
+		active, err := EnsureAdopted(context.Background(), store, "es-ES")
+		if err != nil || active != "es-AR" {
+			t.Fatalf("EnsureAdopted(es-ES) = %q, %v; want es-AR, nil", active, err)
+		}
+		if !slices.Equal(gotArgs, []string{"es-ES,es-US,es-MX", "es-AR"}) {
+			t.Fatalf("adoptRun args = %v, want [es-ES,es-US,es-MX es-AR]", gotArgs)
+		}
+	})
+}
+
+// On an en-US-only unit, EnsureAdopted runs Fire OS adoption once per absent locale, remembers the
+// result in memory and on disk without rewriting flash on steady-state starts, and re-checks when
+// the wanted locale or Fire OS build changes.
+func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
+	t.Run("remembers absent locale across starts and restarts until locale or build changes", func(t *testing.T) {
+		store := adoptedStore(t)
+		writeStoreManifest(t, store, "NS1000/1", []string{Locale}, nil)
+		calls := 0
+		swap(t, &adoptRun, func(_ context.Context, _ string) (string, int, error) {
+			calls++
+			writeManifest(t, store, Locale)
+			return "", 0, nil
+		})
+
+		// First attempt for fr-FR invokes the adopt script once and falls back to en-US.
+		active, err := EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || calls != 1 {
+			t.Fatalf("first fr-FR: active=%q calls=%d err=%v", active, calls, err)
+		}
+
+		// Repeat call hits the in-memory cache and skips the adopt script.
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || calls != 1 {
+			t.Fatalf("second fr-FR (in-memory): active=%q calls=%d err=%v", active, calls, err)
+		}
+
+		// Simulate process restart by dropping the in-memory cache; the on-disk cache
+		// next to the manifest avoids re-running adopt and is not rewritten.
+		missingPath := filepath.Join(store, DirName, MissingName)
+		past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+		if err := os.Chtimes(missingPath, past, past); err != nil {
+			t.Fatalf("missing cache file not written: %v", err)
+		}
+		forgetMissing(store)
+
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || calls != 1 {
+			t.Fatalf("third fr-FR (after restart): active=%q calls=%d err=%v", active, calls, err)
+		}
+		if st, err := os.Lstat(missingPath); err != nil {
+			t.Fatalf("stat missing cache after steady-state start: %v", err)
+		} else if !st.ModTime().Equal(past) {
+			t.Fatalf("missing cache rewritten on steady-state start: mtime=%v want %v", st.ModTime(), past)
+		}
+
+		// Switching to a different wanted locale runs the adopt script once for it.
+		active, err = EnsureAdopted(context.Background(), store, "de-DE")
+		if err != nil || active != Locale || calls != 2 {
+			t.Fatalf("de-DE: active=%q calls=%d err=%v", active, calls, err)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "de-DE")
+		if err != nil || active != Locale || calls != 2 {
+			t.Fatalf("second de-DE: active=%q calls=%d err=%v", active, calls, err)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || calls != 2 {
+			t.Fatalf("fr-FR after de-DE: active=%q calls=%d err=%v", active, calls, err)
+		}
+
+		// A new Fire OS build invalidates the cached stamp so the next start checks again.
+		writeStoreManifest(t, store, "NS2000/2", []string{Locale}, nil)
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || calls != 3 {
+			t.Fatalf("fr-FR after Fire OS build change: active=%q calls=%d err=%v", active, calls, err)
+		}
+	})
+
+	t.Run("manifest available_locales skips adopt and writes no missing file", func(t *testing.T) {
+		store := adoptedStore(t)
+		writeStoreManifest(t, store, "NS6575/8349", []string{Locale}, []string{Locale})
+		calls := 0
+		swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+			calls++
+			return "", 0, nil
+		})
+
+		active, err := EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale || calls != 0 {
+			t.Fatalf("fr-FR with manifest available_locales=[en-US]: active=%q calls=%d err=%v", active, calls, err)
+		}
+		if _, err := os.Lstat(filepath.Join(store, DirName, MissingName)); !os.IsNotExist(err) {
+			t.Fatalf("missing file should not be written when manifest already covers it (err=%v)", err)
+		}
+	})
+
+	t.Run("transient adopt error is not cached as missing", func(t *testing.T) {
+		store := adoptedStore(t)
+		calls := 0
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			calls++
+			if calls == 1 {
+				return "busy", 4, nil
+			}
+			for _, loc := range strings.Split(locales, ",") {
+				if loc == "fr-FR" {
+					writeManifest(t, store, loc)
+				}
+			}
+			return "", 0, nil
+		})
+
+		if _, err := EnsureAdopted(context.Background(), store, "fr-FR"); !errors.Is(err, errAdoptBusy) {
+			t.Fatalf("first call err = %v, want errAdoptBusy", err)
+		}
+		active, err := EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != "fr-FR" || calls != 2 {
+			t.Fatalf("retry after busy: active=%q calls=%d err=%v", active, calls, err)
+		}
+	})
+}
+
+// Runner spawns the helper with the requested locale when Fire OS has it, and with en-US when Fire
+// OS only has en-US.
+func TestRunnerSpawnsActiveLocale(t *testing.T) {
+	t.Run("uses requested locale", func(t *testing.T) {
+		store := t.TempDir()
+		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+			writeManifest(t, store, Locale)
+			for _, loc := range strings.Split(locales, ",") {
+				if loc == "fr-FR" {
+					writeManifest(t, store, loc)
+				}
+			}
+			return "", 0, nil
+		})
+		spawnedLocale := make(chan string, 1)
+		swap(t, &spawn, func(_ context.Context, _ string, locale string) (helper, error) {
+			select {
+			case spawnedLocale <- locale:
+			default:
+			}
+			return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
+		})
+		r := Start(store, "fr-FR", nil)
+		defer r.Stop()
+		select {
+		case got := <-spawnedLocale:
+			if got != "fr-FR" {
+				t.Fatalf("spawned locale = %q, want fr-FR", got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("never spawned")
+		}
+		if got := r.ActiveLocale(); got != "fr-FR" {
+			t.Fatalf("ActiveLocale() = %q, want fr-FR", got)
+		}
+	})
+
+	t.Run("falls back to en-US", func(t *testing.T) {
+		store := t.TempDir()
+		swap(t, &adoptRun, func(_ context.Context, _ string) (string, int, error) {
+			writeManifest(t, store, Locale)
+			return "", 0, nil
+		})
+		spawnedLocale := make(chan string, 1)
+		swap(t, &spawn, func(_ context.Context, _ string, locale string) (helper, error) {
+			select {
+			case spawnedLocale <- locale:
+			default:
+			}
+			return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
+		})
+		r := Start(store, "de-DE", nil)
+		defer r.Stop()
+		select {
+		case got := <-spawnedLocale:
+			if got != Locale {
+				t.Fatalf("spawned locale = %q, want %q", got, Locale)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("never spawned")
+		}
+		if got := r.ActiveLocale(); got != Locale {
+			t.Fatalf("ActiveLocale() = %q, want %q", got, Locale)
+		}
+		if why, failed := r.Failed(); failed {
+			t.Fatalf("gave up on fallback: %s", why)
+		}
+	})
 }
 
 // Frames reach the helper; an accepted detection is heard once, a turned-down candidate never.

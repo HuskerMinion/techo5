@@ -6,6 +6,9 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"strings"
+
+	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
@@ -55,9 +58,9 @@ func (r *renderer) nowPlaying(s scene) {
 	timers := r.planNowPlayingTimers(s, false, starting == "" && s.musicPosition.Dur > 0)
 	r.labelRow(s, label, starting == "", timers)
 	if s.hasLyric && rd.Title != "" && starting == "" {
-		r.lyricLines(s.lyric, rd)
+		r.lyricLines(s.lyric, rd, timers)
 	} else {
-		r.songLines(headline, sub)
+		r.songLines(headline, sub, timers)
 	}
 
 	r.transportRow(s)
@@ -95,55 +98,128 @@ func (r *renderer) labelRow(s scene, label string, bar bool, timers nowPlayingTi
 	r.text(r.tiny, total, r.w-r.margin-w, mid+r.s(7), dim)
 }
 
-// songLines is the middle of the page without words: the song (or the station) large, who plays it under.
-func (r *renderer) songLines(headline, sub string) {
-	face := r.title
-	if r.width(face, headline) > r.w-2*r.margin {
-		face = r.body
+// classicLineWidth returns the usable horizontal width for left-aligned text at baseline y with
+// face, shortened when timer chips occupy that vertical band.
+func (r *renderer) classicLineWidth(face font.Face, y int, timers nowPlayingTimersPlan) int {
+	w := r.w - 2*r.margin
+	m := face.Metrics()
+	if cut := timers.clearX(y-max(capHeight(face), m.Ascent.Ceil()), y+m.Descent.Ceil()); cut > 0 {
+		w = min(w, max(cut-r.margin, 0))
 	}
+	return w
+}
+
+// songLines is the middle of the page without words: the song (or the station) large, who plays it under.
+func (r *renderer) songLines(headline, sub string, timers nowPlayingTimersPlan) {
+	fullW := r.w - 2*r.margin
 	y := r.s(225)
-	for i, line := range r.wrap(face, headline, r.w-2*r.margin) {
-		if i == 2 {
-			break
+	if len(timers.chips) == 0 {
+		face := r.title
+		if r.width(face, headline) > fullW {
+			face = r.body
 		}
-		r.text(face, line, r.margin, y, cream)
+		for i, line := range r.wrap(face, headline, fullW) {
+			if i == 2 {
+				break
+			}
+			r.text(face, line, r.margin, y, cream)
+			y += r.s(56)
+		}
+		if sub != "" {
+			r.text(r.body, sub, r.margin, y+r.s(6), dim)
+		}
+		return
+	}
+
+	// Timer chips are drawn on top after the text, so wrap and clip each row to its clear width.
+	face := r.title
+	firstW := r.classicLineWidth(face, y, timers)
+	if r.width(face, headline) > firstW {
+		face = r.body
+		firstW = r.classicLineWidth(face, y, timers)
+	}
+	lines := r.wrap(face, headline, firstW)
+	if len(lines) > 2 {
+		lines = []string{lines[0], strings.Join(lines[1:], " ")}
+	}
+	for i, line := range lines {
+		lineW := firstW
+		if i > 0 {
+			lineW = r.classicLineWidth(face, y, timers)
+		}
+		r.text(face, r.clipTo(face, line, lineW), r.margin, y, cream)
 		y += r.s(56)
 	}
 	if sub != "" {
-		r.text(r.body, sub, r.margin, y+r.s(6), dim)
+		subY := y + r.s(6)
+		r.text(r.body, r.clipTo(r.body, sub, r.classicLineWidth(r.body, subY, timers)), r.margin, subY, dim)
 	}
 }
 
 // lyricLines is the middle of the page with the words: the song and who plays it on one line, the line
 // being sung large under it, and the next one dim. Before the first line and in a long gap the large
 // line is a mark, so the page does not look stuck.
-func (r *renderer) lyricLines(l home.Lyric, rd home.Radio) {
+func (r *renderer) lyricLines(l home.Lyric, rd home.Radio, timers nowPlayingTimersPlan) {
 	width := r.w - 2*r.margin
 	song := rd.Title
 	if rd.Artist != "" {
 		song += "  ·  " + rd.Artist
 	}
-	r.text(r.body, r.clipTo(r.body, song, width), r.margin, r.s(200), dim)
+	songY := r.s(200)
+	songW := width
+	if len(timers.chips) > 0 {
+		songW = r.classicLineWidth(r.body, songY, timers)
+	}
+	r.text(r.body, r.clipTo(r.body, song, songW), r.margin, songY, dim)
 
 	line := l.Line
 	color := cream
 	if line == "" {
 		line, color = "· · ·", dim
 	}
-	face := r.title
-	if r.width(face, line) > width && len(r.wrap(face, line, width)) > 2 {
-		face = r.body
-	}
 	y := r.s(268)
-	for i, part := range r.wrap(face, line, width) {
-		if i == 2 {
-			break
+	if len(timers.chips) == 0 {
+		face := r.title
+		if r.width(face, line) > width && len(r.wrap(face, line, width)) > 2 {
+			face = r.body
 		}
-		r.text(face, part, r.margin, y, color)
+		for i, part := range r.wrap(face, line, width) {
+			if i == 2 {
+				break
+			}
+			r.text(face, part, r.margin, y, color)
+			y += r.s(54)
+		}
+		if l.Next != "" {
+			r.text(r.body, r.clipTo(r.body, l.Next, width), r.margin, max(y, r.s(330))+r.s(6), dim)
+		}
+		return
+	}
+
+	face := r.title
+	w0 := r.classicLineWidth(face, y, timers)
+	w1 := r.classicLineWidth(face, y+r.s(54), timers)
+	wrapped := r.wrap(face, line, w0)
+	if len(wrapped) > 2 || (len(wrapped) == 2 && r.width(face, wrapped[1]) > w1) {
+		face = r.body
+		w0 = r.classicLineWidth(face, y, timers)
+		w1 = r.classicLineWidth(face, y+r.s(54), timers)
+		wrapped = r.wrap(face, line, w0)
+	}
+	if len(wrapped) > 2 {
+		wrapped = []string{wrapped[0], strings.Join(wrapped[1:], " ")}
+	}
+	for i, part := range wrapped {
+		lineW := w0
+		if i > 0 {
+			lineW = w1
+		}
+		r.text(face, r.clipTo(face, part, lineW), r.margin, y, color)
 		y += r.s(54)
 	}
 	if l.Next != "" {
-		r.text(r.body, r.clipTo(r.body, l.Next, width), r.margin, max(y, r.s(330))+r.s(6), dim)
+		nextY := max(y, r.s(330)) + r.s(6)
+		r.text(r.body, r.clipTo(r.body, l.Next, r.classicLineWidth(r.body, nextY, timers)), r.margin, nextY, dim)
 	}
 }
 

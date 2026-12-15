@@ -1,8 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +62,91 @@ func TestLanguageMovesOnce(t *testing.T) {
 	}
 	if !fresh.Get().Screen.LanguageMoved {
 		t.Error("a new device has a move still to do")
+	}
+}
+
+// Swipe face order, exclusions and auto-cycle interval default to empty/off (omitted from JSON so
+// existing configs stay unchanged), round-trip through disk, reject unknown intervals, and are
+// cloned on Store.Get so callers cannot mutate stored slices.
+func TestScreenSwipeRotationConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+
+	st, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := st.Get().Screen
+	if len(got.SwipeOrder) != 0 || len(got.SwipeExclude) != 0 || got.StyleCycleMinutes != 0 {
+		t.Fatalf("unexpected defaults: order=%v exclude=%v cycle=%d", got.SwipeOrder, got.SwipeExclude, got.StyleCycleMinutes)
+	}
+	raw, err := json.Marshal(st.Get())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"swipe_order", "swipe_exclude", "style_cycle_minutes"} {
+		if strings.Contains(string(raw), field) {
+			t.Errorf("default JSON unexpectedly contained %q: %s", field, raw)
+		}
+	}
+
+	order := []string{"big", ClassicSwipeKey, "addon:clock2"}
+	exclude := []string{"binary", "words"}
+	if err := st.Set().Screen().SwipeFaces(order, exclude); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Set().Screen().StyleCycleMinutes(DefaultStyleCycleMinutes); err != nil {
+		t.Fatal(err)
+	}
+	// Mutating inputs after save must not affect stored state.
+	order[0], exclude[0] = "changed", "changed"
+
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := reloaded.Get().Screen
+	wantOrder := []string{"big", ClassicSwipeKey, "addon:clock2"}
+	wantExclude := []string{"binary", "words"}
+	if !slices.Equal(sc.SwipeOrder, wantOrder) || !slices.Equal(sc.SwipeExclude, wantExclude) || sc.StyleCycleMinutes != 2 {
+		t.Fatalf("round-trip got order=%v exclude=%v cycle=%d", sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleMinutes)
+	}
+
+	// Store.Get must return cloned slices.
+	sc.SwipeOrder[0], sc.SwipeExclude[0] = "mutated", "mutated"
+	again := reloaded.Get().Screen
+	if !slices.Equal(again.SwipeOrder, wantOrder) || !slices.Equal(again.SwipeExclude, wantExclude) {
+		t.Fatalf("Store.Get shared backing slice: order=%v exclude=%v", again.SwipeOrder, again.SwipeExclude)
+	}
+
+	for _, m := range StyleCycleIntervals {
+		if err := reloaded.Set().Screen().StyleCycleMinutes(m); err != nil {
+			t.Fatal(err)
+		}
+		if got := reloaded.Get().Screen.StyleCycleMinutes; got != m {
+			t.Errorf("StyleCycleMinutes(%d) stored %d", m, got)
+		}
+	}
+	for _, bad := range []int{-5, 3, 15, 60} {
+		if err := reloaded.Set().Screen().StyleCycleMinutes(bad); err != nil {
+			t.Fatal(err)
+		}
+		if got := reloaded.Get().Screen.StyleCycleMinutes; got != 0 {
+			t.Errorf("StyleCycleMinutes(%d) stored %d, want 0", bad, got)
+		}
+	}
+
+	// Clearing back to defaults omits the fields from JSON again.
+	if err := reloaded.Set().Screen().SwipeFaces(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"swipe_order", "swipe_exclude", "style_cycle_minutes"} {
+		if strings.Contains(string(data), field) {
+			t.Errorf("cleared JSON unexpectedly contained %q: %s", field, data)
+		}
 	}
 }

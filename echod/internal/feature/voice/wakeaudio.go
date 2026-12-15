@@ -36,6 +36,12 @@ const wakeAudioTail = 300 * time.Millisecond
 // turn starts. A test stands in for it.
 var waitWakeTail = time.Sleep
 
+// wakeChimeFallback bounds how long a wake sound held for Home Assistant's Voice Support waits
+// before playing anyway (#954). Voice Support normally answers in a few hundred milliseconds; if
+// the app is slow or unreachable, the sound still plays after a second and the turn goes on without
+// playing a second sound later. A test may shorten it.
+var wakeChimeFallback = time.Second
+
 // wakeAudioMin is the shortest clamped pre-detection window still worth sending to Voice Support:
 // the length of a wake word with a little before it. When busyAt (for instance during or right
 // after a phone call) or the ring's remaining room clamps the window below this, sending only the
@@ -89,6 +95,8 @@ type wakeCrossing struct {
 // VoiceAssistantRequest, so wake_word_audio_bytes matches the exact samples in pre even when the
 // ring is only partially filled. ctx, cancel, and done let the start closure stop and wait for the
 // turn's audio pump before emptying the send queue if the subscription changed before start ran.
+// chimePlayed, when non-nil, closes when a wake sound held for Voice Support plays (#954), so the
+// audio pump times tone hold and end-of-speech from the sound rather than from turn start.
 type preOpenedAudio struct {
 	frames      <-chan []int16
 	pre         []int16
@@ -99,6 +107,7 @@ type preOpenedAudio struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	done        chan struct{}
+	chimePlayed <-chan struct{}
 }
 
 // WakeCrossed records the score and cutoff slot crossed its threshold at, so the turn that opens a
@@ -246,6 +255,39 @@ func (c *conversation) wakeAudioSub() (*esphome.Conn, bool) {
 	c.subMu.Lock()
 	defer c.subMu.Unlock()
 	return c.conn.Load(), c.wakeWordAudio.Load()
+}
+
+// willCheckWake reports whether a local wake word in slot will be checked by Home Assistant's Voice
+// Support once its turn opens (#954). Safe to call off the conversation goroutine (ChimeNow runs on
+// the wake engine's goroutine). When true, ChimeNow stays silent and the turn holds the wake sound
+// until Home Assistant moves the run on to speech-to-text or wakeChimeFallback elapses.
+//
+// Mirrors start()'s wake-audio eligibility as far as detection-time state allows, including the
+// busyAt window clamp (via busyAtNS) and minimum ring depth (via ringSamples). Conditions that can
+// only change or become known during the Nearest window (overTurn, afterWatch, or a mid-window
+// subscription change) are handled by start() chiming immediately whenever it falls back to a plain
+// start.
+func (c *conversation) willCheckWake(slot int) bool {
+	if c == nil || !c.wakeWordAudio.Load() || !haAnswers(slot) || c.micBusy() || c.isAddonSlot(slot) {
+		return false
+	}
+	if (c.ha.ready == nil && c.ha.vs == nil) || !c.ha.Ready() {
+		return false
+	}
+	phrase, _ := c.phraseFor(slot)
+	if phrase == "" || c.wordID(slot) == "" {
+		return false
+	}
+	if ns := c.busyAtNS.Load(); ns != 0 {
+		now := time.Now()
+		if c.now != nil {
+			now = c.now()
+		}
+		if now.Sub(time.Unix(0, ns))-watchTick < wakeAudioMin {
+			return false
+		}
+	}
+	return c.ringSamples() >= samplesIn(wakeAudioMin)
 }
 
 // wantsWakeAudio reports whether a turn opened by n on Home Assistant should prepend wake word audio.

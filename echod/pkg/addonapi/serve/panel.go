@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -71,6 +72,7 @@ func (NopPanel) AudioStream(ctx context.Context, _ string, r io.Reader) {
 // one of them.
 type panelState struct {
 	audioLn     net.Listener
+	seat        *seatServer
 	active      bool
 	lease       addonapi.PanelLease
 	audioCancel context.CancelFunc
@@ -205,6 +207,11 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 	play(ctx, a.grant.ID, nc)
 }
 
+// audioState is what audio.state says.
+func (s *Server) audioState(held bool) addonapi.AudioState {
+	return addonapi.AudioState{Held: held, DelayMs: int(s.AudioDelay.Milliseconds())}
+}
+
 // setAudioHeld tells the add-on audio.state when it changes; a stream a newer one replaced says nothing.
 func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
 	a.audioMu.Lock()
@@ -216,7 +223,7 @@ func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
 		return
 	}
 	a.audioHeld = held
-	s.Emit(a.grant.ID, addonapi.EventAudioState, addonapi.AudioState{Held: held})
+	s.Emit(a.grant.ID, addonapi.EventAudioState, s.audioState(held))
 }
 
 func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
@@ -270,11 +277,23 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		lease, err := p.Take(a.grant.ID, a.grant.UID)
 		var audioLn net.Listener
 		var audioPath string
+		var seatSrv *seatServer
+		var seatPath string
 		if err == nil {
 			audioLn, audioPath, err = s.openPanelSocket(a)
 			if err != nil {
 				p.Release(a.grant.ID, a.grant.UID, true)
 				err = addonapi.Errorf(addonapi.CodeInternal, "making the audio socket: %v", err)
+			}
+		}
+		if err == nil && lease.Kind == addonapi.PanelDRM && lease.Device != "" {
+			// The seat socket is for a compositor and for video.stream; an add-on that uses neither
+			// still gets its panel when it cannot be made, only without seat_socket.
+			var seatErr error
+			seatSrv, seatPath, seatErr = newSeatServer(a.grant.ID, a.dir, lease.Device, a.grant.UID, s.Chown, s.PeerUID, s.Allowed, s.seatOps)
+			if seatErr != nil {
+				slog.Warn("addon: panel leased without a seat socket", "addon", a.grant.ID, "err", seatErr)
+				seatSrv, seatPath = nil, ""
 			}
 		}
 
@@ -297,6 +316,9 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			}
 			s.panelReleasing++
 			s.mu.Unlock()
+			if seatSrv != nil {
+				seatSrv.Close()
+			}
 			if audioLn != nil {
 				_ = audioLn.Close()
 				_ = os.Remove(audioPath)
@@ -312,6 +334,9 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			a.screen.clearAsked()
 			s.panelReleasing++
 			s.mu.Unlock()
+			if seatSrv != nil {
+				seatSrv.Close()
+			}
 			if audioLn != nil {
 				_ = audioLn.Close()
 				_ = os.Remove(audioPath)
@@ -336,7 +361,9 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		lease.AudioSocket = audioPath
 		lease.AudioRate = addonapi.PanelAudioRate
 		lease.AudioCh = addonapi.PanelAudioChannels
+		lease.SeatSocket = seatPath
 		a.panel.audioLn = audioLn
+		a.panel.seat = seatSrv
 		a.panel.active = true
 		a.panel.lease = lease
 		s.holds++
@@ -399,7 +426,9 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 	uid := target.grant.UID
 	audioLn := target.panel.audioLn
 	audioPath := filepath.Join(target.dir, AudioSocketName)
+	seatSrv := target.panel.seat
 	target.panel.audioLn = nil
+	target.panel.seat = nil
 	target.panel.active = false
 	target.panel.lease = addonapi.PanelLease{}
 	if target.panel.audioCancel != nil {
@@ -416,6 +445,14 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 	}
 	s.mu.Unlock()
 
+	if seatSrv != nil {
+		seatSrv.Close()
+	}
+	if preempted {
+		s.videoStreamDrop(target, addonapi.VideoStreamReasonPreempted, emit)
+	} else {
+		s.videoStreamDrop(target, addonapi.VideoStreamReasonAddon, emit)
+	}
 	if audioLn != nil {
 		_ = audioLn.Close()
 		_ = os.Remove(audioPath)
@@ -446,13 +483,19 @@ func (s *Server) panelDrop(a *addon, closing bool) {
 		return
 	}
 	audioLn := a.panel.audioLn
+	seatSrv := a.panel.seat
 	a.panel.audioLn = nil
+	a.panel.seat = nil
 	if !a.panel.active {
 		if a.panel.audioCancel != nil {
 			a.panel.audioCancel()
 			a.panel.audioCancel = nil
 		}
 		s.mu.Unlock()
+		if seatSrv != nil {
+			seatSrv.Close()
+		}
+		s.videoStreamDrop(a, addonapi.VideoStreamReasonPreempted, false)
 		if audioLn != nil {
 			_ = audioLn.Close()
 			_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
@@ -473,6 +516,10 @@ func (s *Server) panelDrop(a *addon, closing bool) {
 	}
 	s.mu.Unlock()
 
+	if seatSrv != nil {
+		seatSrv.Close()
+	}
+	s.videoStreamDrop(a, addonapi.VideoStreamReasonPreempted, false)
 	if audioLn != nil {
 		_ = audioLn.Close()
 		_ = os.Remove(filepath.Join(a.dir, AudioSocketName))

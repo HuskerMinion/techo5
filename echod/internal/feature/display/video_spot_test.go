@@ -27,6 +27,8 @@ func TestTheSpotVideoFace(t *testing.T) {
 	paused.Phase = video.Paused
 	filled, stretched := playing, playing
 	filled.Aspect, stretched.Aspect = video.AspectFill, video.AspectStretch
+	addon := playing
+	addon.Stream, addon.Controls = true, true
 	scenes := map[string]roundScene{
 		"video-spot-picture":  {video: playing, showVideo: true, videoLive: true},
 		"video-spot-controls": {video: playing, showVideo: true, videoLive: true, videoControls: true},
@@ -48,6 +50,9 @@ func TestTheSpotVideoFace(t *testing.T) {
 			videoSeek: seekView{route: seekVideo, id: 3, dur: playing.Dur}},
 		"video-spot-fit-stretch": {video: stretched, showVideo: true, videoLive: true, videoControls: true, videoFit: true,
 			videoSeek: seekView{route: seekVideo, id: 3, dur: playing.Dur}},
+		// An add-on's video with its controls: back arrow and Home, five buttons on the chord.
+		"video-spot-addon-home": {video: addon, showVideo: true, videoLive: true, videoControls: true,
+			videoSeek: seekView{route: seekVideo, id: 3, dur: playing.Dur}},
 	}
 	for name, s := range scenes {
 		s.now, s.phase = at, "idle"
@@ -64,10 +69,12 @@ func TestTheSpotVideoFace(t *testing.T) {
 			}
 		}
 		if s.videoControls && s.video.Active() {
-			buttons := r.videoButtonsSpot(s.videoFit)
+			buttons := r.videoButtonsSpot(s.videoFit, s.video.Controls)
 			want := []videoTap{videoTapPlay, videoTapStop, videoTapQuieter, videoTapLouder}
 			if s.videoFit {
 				want = []videoTap{videoTapPlay, videoTapStop, videoTapFit, videoTapQuieter, videoTapLouder}
+			} else if s.video.Controls {
+				want = []videoTap{videoTapPlay, videoTapStop, videoTapHome, videoTapQuieter, videoTapLouder}
 			}
 			if len(buttons) != len(want) {
 				t.Fatalf("%s: %d buttons, want %d", name, len(buttons), len(want))
@@ -95,7 +102,7 @@ func TestTheSpotVideoFace(t *testing.T) {
 			}
 			if !s.videoFit {
 				// Where the fit button would be, with five, is another button or nothing: never the fit.
-				for _, z := range r.videoButtonsSpot(true) {
+				for _, z := range r.videoButtonsSpot(true, false) {
 					if got := r.videoTappedSpot(z.r.Min.Add(image.Pt(z.r.Dx()/2, z.r.Dy()/2))); got == videoTapFit {
 						t.Errorf("%s: a fit button with none drawn", name)
 					}

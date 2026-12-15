@@ -158,6 +158,17 @@ const (
 	slideshowOverlayNormalLabel = "Normal"
 )
 
+// slideshowArtEvery is how many photos play before weather art takes a turn in Between mode.
+const slideshowArtEvery = 5
+
+// The weather art select's options; slideshowArtModeFor and slideshowArtLabelFor translate to and
+// from config.Slideshow.ArtMode.
+const (
+	slideshowArtOffLabel     = "Off"
+	slideshowArtInsteadLabel = "Instead of photos"
+	slideshowArtBetweenLabel = "Between photos"
+)
+
 type slideshowState struct {
 	children []hass.Media     // the sources' playable children, last browsed
 	entries  []slideshowEntry // children with their parent folders and parsed taken dates
@@ -210,6 +221,11 @@ type slideshowState struct {
 	hist      []shownPhoto
 	pos       int
 	holdUntil time.Time
+
+	// artShowing is true while Between-photos mode is showing weather art for one photo's interval;
+	// artPhotos counts photos shown since the last weather art turn.
+	artShowing bool
+	artPhotos  int
 }
 
 // shownPhoto is one look of the slideshow: a photo, a pair or a collage, and its captions.
@@ -344,14 +360,18 @@ func (f *Feature) buildSlideshowSelect() {
 		},
 		OnCommand: func(on bool) { f.SetSlideshowShuffle(on) },
 	}
-	f.slideshowArtSw = &esphome.Switch{
+	// New ObjectID rather than reusing the retired slideshow_weather_art switch so Home Assistant
+	// creates a clean select entity and settings sharing does not mix switch and select values across
+	// daemon versions.
+	f.slideshowArtSel = &esphome.Select{
 		Base: esphome.Base{
-			ObjectID: "slideshow_weather_art",
+			ObjectID: "slideshow_weather_art_mode",
 			Name:     "Weather art",
 			Icon:     "mdi:image-filter-hdr",
 			Category: esphome.CategoryConfig,
 		},
-		OnCommand: func(on bool) { f.SetSlideshowArt(on) },
+		Options:   []string{slideshowArtOffLabel, slideshowArtInsteadLabel, slideshowArtBetweenLabel},
+		OnCommand: func(v string) { f.ChooseSlideshowArt(slideshowArtModeFor(v)) },
 	}
 	f.slideshowWholeSw = &esphome.Switch{
 		Base: esphome.Base{
@@ -540,6 +560,26 @@ func slideshowAtLabelFor(at string) string {
 		return slideshowAtBottomLabel
 	}
 	return slideshowAtTopLabel
+}
+
+func slideshowArtModeFor(v string) string {
+	switch v {
+	case slideshowArtInsteadLabel:
+		return config.SlideshowArtInstead
+	case slideshowArtBetweenLabel:
+		return config.SlideshowArtBetween
+	}
+	return ""
+}
+
+func slideshowArtLabelFor(mode string) string {
+	switch mode {
+	case config.SlideshowArtInstead:
+		return slideshowArtInsteadLabel
+	case config.SlideshowArtBetween:
+		return slideshowArtBetweenLabel
+	}
+	return slideshowArtOffLabel
 }
 
 // ChooseSlideshowMode sets the display mode.
@@ -1167,7 +1207,7 @@ func (f *Feature) UnhideAllSlideshow() {
 // (x, y) on a w×h panel (so a long press on a pair or collage targets the photo under the finger).
 func (f *Feature) CurrentSlideshowTarget(x, y, w, h int) (photoID, folderID string, ok bool) {
 	sh := config.Get().Home.Slideshow
-	if (sh.Mode != config.SlideshowBackground && sh.Mode != config.SlideshowScreensaver) || sh.Art {
+	if (sh.Mode != config.SlideshowBackground && sh.Mode != config.SlideshowScreensaver) || f.SlideshowArtActive() {
 		return "", "", false
 	}
 	f.mu.Lock()
@@ -1336,7 +1376,7 @@ func (f *Feature) SlideshowMemories() bool { return config.Get().Home.Slideshow.
 // "On this day · 2018 · 2015"), or empty when a regular photo is showing.
 func (f *Feature) SlideshowCollageTitle(lang string) string {
 	h := config.Get().Home.Slideshow
-	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || h.Art {
+	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || f.SlideshowArtActive() {
 		return ""
 	}
 	f.mu.Lock()
@@ -1501,21 +1541,71 @@ func (f *Feature) SetSlideshowShuffle(on bool) {
 	f.slideshowShuffleSw.Set(on)
 }
 
-// SetSlideshowArt shows weather art in place of the photos, or the photos again. Turned on with the
-// slideshow off, it comes on as the background, since weather art that is never shown is no answer.
-func (f *Feature) SetSlideshowArt(on bool) {
+// ChooseSlideshowArt sets how weather art is shown: empty for off, config.SlideshowArtInstead in
+// place of photos, or config.SlideshowArtBetween every fifth photo. Turning it on with the
+// slideshow off turns the slideshow on as the background, since weather art that is never shown is
+// no answer.
+func (f *Feature) ChooseSlideshowArt(mode string) {
+	switch mode {
+	case "", config.SlideshowArtInstead, config.SlideshowArtBetween:
+	default:
+		mode = ""
+	}
 	f.changeSlideshow(func(s *config.Slideshow) {
-		s.Art = on
-		if on && s.Mode != config.SlideshowBackground && s.Mode != config.SlideshowScreensaver {
+		s.ArtMode = mode
+		s.Art = mode == config.SlideshowArtInstead
+		if mode != "" && s.Mode != config.SlideshowBackground && s.Mode != config.SlideshowScreensaver {
 			s.Mode = config.SlideshowBackground
 		}
 	})
-	f.slideshowArtSw.Set(on)
-	f.slideshowSel.Set(slideshowLabelFor(config.Get().Home.Slideshow.Mode)) // it may have come on with it
+	if mode != config.SlideshowArtBetween {
+		// An art turn under way ends with Between: left on, a later swipe back would only clear it.
+		f.mu.Lock()
+		f.slideshow.artShowing = false
+		f.mu.Unlock()
+	}
+	if f.slideshowArtSel != nil {
+		f.slideshowArtSel.Set(slideshowArtLabelFor(mode))
+	}
+	if f.slideshowSel != nil {
+		f.slideshowSel.Set(slideshowLabelFor(config.Get().Home.Slideshow.Mode)) // it may have come on with it
+	}
 }
 
-// SlideshowArt is whether the slideshow shows weather art rather than photos.
-func (f *Feature) SlideshowArt() bool { return config.Get().Home.Slideshow.Art }
+// SlideshowArtMode returns the configured weather art mode: empty for off,
+// config.SlideshowArtInstead, or config.SlideshowArtBetween.
+func (f *Feature) SlideshowArtMode() string {
+	return config.Get().Home.Slideshow.WeatherArtMode()
+}
+
+// SlideshowArtInstead reports whether weather art replaces photos altogether (no photos fetched).
+func (f *Feature) SlideshowArtInstead() bool {
+	return f.SlideshowArtMode() == config.SlideshowArtInstead
+}
+
+// HasWeather reports whether weather is currently available from Home Assistant or the device's
+// own place forecast. Between-photos weather art skips art turns when there is none.
+func (f *Feature) HasWeather(now time.Time) bool {
+	if config.Get().Home.WeatherEntity() == "" {
+		return false
+	}
+	return f.SkyNow(f.Weather(), f.Forecast(), now) != ""
+}
+
+// SlideshowArtActive reports whether weather art is what the screen should draw right now: always
+// in Instead mode, and during weather art's turn in Between mode while weather is available.
+func (f *Feature) SlideshowArtActive() bool {
+	switch f.SlideshowArtMode() {
+	case config.SlideshowArtInstead:
+		return true
+	case config.SlideshowArtBetween:
+		f.mu.Lock()
+		showing := f.slideshow.artShowing
+		f.mu.Unlock()
+		return showing && f.HasWeather(time.Now())
+	}
+	return false
+}
 
 // SetSlideshowSubfolders includes the photos in the source's subfolders, or only its own.
 func (f *Feature) SetSlideshowSubfolders(on bool) {
@@ -1540,7 +1630,7 @@ func (f *Feature) SetSlideshowWholePhoto(on bool) {
 	ids := f.slideshow.shown
 	isCollage := len(f.slideshow.collageYears) > 0
 	f.mu.Unlock()
-	if len(ids) == 0 || isCollage || f.SlideshowMode() == "" || s.Art {
+	if len(ids) == 0 || isCollage || f.SlideshowMode() == "" || f.SlideshowArtActive() {
 		return // nothing up to draw again; the next photo is fetched the new way
 	}
 	go f.refetchShown(ids, on)
@@ -1643,11 +1733,11 @@ func (f *Feature) SlideshowProgress(now time.Time) (float64, bool) {
 // drawn again.
 func (f *Feature) SlideshowTimeGone(now time.Time) (done float64, whole time.Duration, ok bool) {
 	h := config.Get().Home.Slideshow
-	if !h.Countdown || h.Mode != config.SlideshowScreensaver || h.Art {
+	if !h.Countdown || h.Mode != config.SlideshowScreensaver || h.WeatherArtMode() == config.SlideshowArtInstead {
 		return 0, 0, false
 	}
 	f.mu.Lock()
-	up, at, hold, ticks := f.slideshow.image != nil, f.slideshow.at, f.slideshow.holdUntil, f.slideshowTicks
+	up, at, hold, ticks := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil, f.slideshowTicks
 	f.mu.Unlock()
 	if !up {
 		return 0, 0, false
@@ -1895,15 +1985,17 @@ func (f *Feature) advanceSlideshow() {
 // before it fetches new ones.
 func (f *Feature) advance(force bool) {
 	h := config.Get().Home.Slideshow
-	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || h.Art ||
+	artMode := h.WeatherArtMode()
+	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || artMode == config.SlideshowArtInstead ||
 		!canReadAnySlideshowSource(h) {
 		return
 	}
 	f.mu.Lock()
 	now := time.Now()
-	due := force || f.slideshow.image == nil ||
+	due := force || (f.slideshow.image == nil && !f.slideshow.artShowing) ||
 		(now.Sub(f.slideshow.at) >= slideshowInterval(h) && !now.Before(f.slideshow.holdUntil))
 	behind := f.slideshow.pos < len(f.slideshow.hist)-1
+	artTurn := artMode == config.SlideshowArtBetween && !f.slideshow.artShowing && !behind && f.slideshow.artPhotos >= slideshowArtEvery
 	f.mu.Unlock()
 	if !due {
 		return
@@ -1912,6 +2004,19 @@ func (f *Feature) advance(force bool) {
 	// be fetched again, a new photo comes up instead (showSeen), so a deleted one doesn't hold the
 	// slideshow where it is.
 	if behind && !force && f.showSeen(+1) {
+		return
+	}
+	// Between photos: after every fifth photo, show weather art for one photo's interval when
+	// weather is available, without advancing the photo list.
+	if artTurn && f.HasWeather(now) {
+		f.mu.Lock()
+		f.slideshow.artShowing = true
+		f.slideshow.artPhotos = 0
+		f.slideshow.prev = nil
+		f.slideshow.at = time.Now()
+		f.slideshow.holdUntil = time.Time{}
+		f.mu.Unlock()
+		f.Changed.Emit(struct{}{})
 		return
 	}
 	// "On this day" memories: run collages then singles after 05:00 local and about once an hour,
@@ -1961,7 +2066,18 @@ func (f *Feature) advance(force bool) {
 				whole = now
 				continue
 			}
-			f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
+			if f.slideshow.artShowing {
+				f.slideshow.prev = nil // returning from weather art, not cross-fading from the photo before it
+				f.slideshow.artShowing = false
+			} else {
+				f.slideshow.prev = f.slideshow.image
+			}
+			f.slideshow.image, f.slideshow.at = img, time.Now()
+			if config.Get().Home.Slideshow.WeatherArtMode() == config.SlideshowArtBetween {
+				f.slideshow.artPhotos++
+			} else {
+				f.slideshow.artPhotos = 0
+			}
 			f.slideshow.shown, f.slideshow.captions, f.slideshow.tileRects, f.slideshow.collageYears = ids, caps, tiles, nil
 			f.remember(shownPhoto{ids: ids, caps: caps})
 			if f.slideshow.rush == rushAsked {
@@ -2112,7 +2228,18 @@ func (f *Feature) showMemorySlide(h config.Slideshow, gen uint64, slide memorySl
 			f.mu.Unlock()
 			return false
 		}
-		f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
+		if f.slideshow.artShowing {
+			f.slideshow.prev = nil
+			f.slideshow.artShowing = false
+		} else {
+			f.slideshow.prev = f.slideshow.image
+		}
+		f.slideshow.image, f.slideshow.at = img, time.Now()
+		if config.Get().Home.Slideshow.WeatherArtMode() == config.SlideshowArtBetween {
+			f.slideshow.artPhotos++
+		} else {
+			f.slideshow.artPhotos = 0
+		}
 		f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = usedIDs, tiles, nil, years
 		f.remember(shownPhoto{ids: usedIDs, collageYears: years})
 		f.slideshow.fails, f.slideshow.trouble = 0, ""
@@ -2142,7 +2269,18 @@ func (f *Feature) showMemorySlide(h config.Slideshow, gen uint64, slide memorySl
 		f.mu.Unlock()
 		return false
 	}
-	f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
+	if f.slideshow.artShowing {
+		f.slideshow.prev = nil
+		f.slideshow.artShowing = false
+	} else {
+		f.slideshow.prev = f.slideshow.image
+	}
+	f.slideshow.image, f.slideshow.at = img, time.Now()
+	if config.Get().Home.Slideshow.WeatherArtMode() == config.SlideshowArtBetween {
+		f.slideshow.artPhotos++
+	} else {
+		f.slideshow.artPhotos = 0
+	}
 	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = ids, tiles, caps, nil
 	f.remember(shownPhoto{ids: ids, caps: caps})
 	f.slideshow.fails, f.slideshow.trouble = 0, ""
@@ -2170,11 +2308,11 @@ func (f *Feature) remember(p shownPhoto) {
 // False when there is nothing to step to: no photos showing, or back past the first one kept.
 func (f *Feature) StepSlideshow(dir int) bool {
 	h := config.Get().Home.Slideshow
-	if h.Mode != config.SlideshowScreensaver || !hasAnySlideshowSource(h) || h.Art {
+	if h.Mode != config.SlideshowScreensaver || !hasAnySlideshowSource(h) || h.WeatherArtMode() == config.SlideshowArtInstead {
 		return false
 	}
 	f.mu.Lock()
-	ok := f.slideshow.image != nil && (dir > 0 || f.slideshow.pos > 0)
+	ok := (f.slideshow.image != nil || f.slideshow.artShowing) && (dir > 0 || f.slideshow.pos > 0 || (f.slideshow.artShowing && f.slideshow.image != nil))
 	if ok {
 		f.slideshow.holdUntil = time.Now().Add(slideshowSwipeHold)
 	}
@@ -2193,12 +2331,27 @@ func (f *Feature) step(dir int) {
 	slideshowStep.Lock()
 	defer slideshowStep.Unlock()
 	f.mu.Lock()
+	artShowing := f.slideshow.artShowing
+	hasImg := f.slideshow.image != nil
 	latest := f.slideshow.pos >= len(f.slideshow.hist)-1
-	f.mu.Unlock()
-	f.mu.Lock()
 	before := f.slideshow.at
 	f.mu.Unlock()
-	if dir > 0 && (latest || !f.showSeen(dir)) {
+	// Art with no weather is not on screen (SlideshowArtActive): the photo is, so a swipe back goes
+	// to the photo before it rather than only clearing the turn.
+	if artShowing && !f.HasWeather(time.Now()) {
+		artShowing = false
+		f.mu.Lock()
+		f.slideshow.artShowing = false
+		f.mu.Unlock()
+	}
+	if dir < 0 && artShowing && hasImg {
+		f.mu.Lock()
+		f.slideshow.artShowing = false
+		f.slideshow.prev = nil
+		f.slideshow.at = time.Now()
+		f.mu.Unlock()
+		f.Changed.Emit(struct{}{})
+	} else if dir > 0 && (latest || !f.showSeen(dir)) {
 		f.advance(true) // the newest, or the next seen one is gone: a new photo
 	} else if dir < 0 {
 		f.showSeen(dir)
@@ -2263,7 +2416,13 @@ func (f *Feature) showSeen(dir int) bool {
 		f.mu.Unlock()
 		return false // the source changed, or the screen's size, while it was fetched
 	}
-	f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
+	if f.slideshow.artShowing {
+		f.slideshow.prev = nil
+		f.slideshow.artShowing = false
+	} else {
+		f.slideshow.prev = f.slideshow.image
+	}
+	f.slideshow.image, f.slideshow.at = img, time.Now()
 	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears, f.slideshow.pos = p.ids, tiles, p.caps, p.collageYears, i
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
@@ -2344,7 +2503,7 @@ func slideshowCaptions(h config.Slideshow, ids []string) []PhotoCaption {
 // regular captions are turned off.
 func (f *Feature) SlideshowCaptions() []PhotoCaption {
 	h := config.Get().Home.Slideshow
-	if h.Mode != config.SlideshowScreensaver || h.Art {
+	if h.Mode != config.SlideshowScreensaver || f.SlideshowArtActive() {
 		return nil
 	}
 	f.mu.Lock()
@@ -2484,8 +2643,8 @@ func (f *Feature) slideshowNothing(why string) {
 // SlideshowTrouble is the line the screen shows when the slideshow has given up looking: why there
 // is no photo. Empty while the slideshow is off, working, or still trying.
 func (f *Feature) SlideshowTrouble() string {
-	mode := config.Get().Home.Slideshow.Mode
-	if mode != config.SlideshowBackground && mode != config.SlideshowScreensaver || config.Get().Home.Slideshow.Art {
+	h := config.Get().Home.Slideshow
+	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || h.WeatherArtMode() == config.SlideshowArtInstead {
 		return ""
 	}
 	f.mu.Lock()
@@ -3058,17 +3217,19 @@ func (f *Feature) SlideshowIdleTimeout() time.Duration {
 	return slideshowIdleDefault
 }
 
-// SlideshowBackground is the current photo for Background mode, nil off that mode.
+// SlideshowBackground is the current photo for Background mode, nil off that mode or while weather
+// art is showing.
 func (f *Feature) SlideshowBackground() *image.RGBA {
-	if config.Get().Home.Slideshow.Mode != config.SlideshowBackground || config.Get().Home.Slideshow.Art {
+	if config.Get().Home.Slideshow.Mode != config.SlideshowBackground || f.SlideshowArtActive() {
 		return nil
 	}
 	return f.currentSlideshowPhoto()
 }
 
-// SlideshowScreensaverPhoto is the current photo for Screensaver mode, nil off that mode.
+// SlideshowScreensaverPhoto is the current photo for Screensaver mode, nil off that mode or while
+// weather art is showing.
 func (f *Feature) SlideshowScreensaverPhoto() *image.RGBA {
-	if config.Get().Home.Slideshow.Mode != config.SlideshowScreensaver || config.Get().Home.Slideshow.Art {
+	if config.Get().Home.Slideshow.Mode != config.SlideshowScreensaver || f.SlideshowArtActive() {
 		return nil
 	}
 	return f.currentSlideshowPhoto()
@@ -3094,7 +3255,7 @@ func (f *Feature) currentSlideshowPhoto() *image.RGBA {
 // usual once-a-second idle pace while it plays.
 func (f *Feature) SlideshowTransitioning() bool {
 	mode := config.Get().Home.Slideshow.Mode
-	if mode != config.SlideshowBackground && mode != config.SlideshowScreensaver {
+	if (mode != config.SlideshowBackground && mode != config.SlideshowScreensaver) || f.SlideshowArtActive() {
 		return false
 	}
 	f.mu.Lock()

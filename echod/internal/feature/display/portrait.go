@@ -14,8 +14,8 @@ func (d *Display) portraitBegin() {}
 // portraitAim is whether the frame is to be made again, for a canvas that changed shape: never.
 func (d *Display) portraitAim(*scene) bool { return false }
 
-// dashPutBy is whether the streamed dashboard is put by for what is over it: never.
-func (d *Display) dashPutBy(_ *scene, streamed bool) bool { return false }
+// dashPutBy is whether a tall dashboard is put by for what is over it: never.
+func (d *Display) dashPutBy(_ *scene, tall bool) bool { return false }
 
 // streamSize is the size the streamed dashboard is asked for at: the renderer's.
 func (d *Display) streamSize() (w, h int) { return d.r.w, d.r.h }
@@ -25,6 +25,9 @@ func landscapeSize(_ *screen.Device, w, h int) (int, int) { return w, h }
 
 // surfaceSize is the size home is told the screen has: the panel's own.
 func surfaceSize(_ *screen.Device, w, h int) (int, int) { return w, h }
+
+// tesseraSize is the size Tessera is told the screen has: the panel's own.
+func tesseraSize(_ *screen.Device, w, h int) (int, int) { return w, h }
 
 // lookSize is the size a renderer's calendar look goes by: its own.
 func lookSize(w, h int) (int, int) { return w, h }

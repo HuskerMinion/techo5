@@ -13,9 +13,9 @@ import (
 )
 
 func screenForm(style, slideshow string, art bool) url.Values {
-	v := url.Values{"clockstyle": {style}, "slideshow": {slideshow}}
+	v := url.Values{"clockstyle": {style}, "slideshow": {slideshow}, "art": {""}}
 	if art {
-		v.Set("art", "yes")
+		v.Set("art", config.SlideshowArtInstead)
 	}
 	return v
 }
@@ -31,16 +31,80 @@ func TestTheScreenSectionSaves(t *testing.T) {
 	if p := saveScreen(form(screenForm("2", config.SlideshowBackground, true))); p != "" {
 		t.Fatal(p)
 	}
-	if chosen != 2 || home.Get().SlideshowMode() != config.SlideshowBackground || !home.Get().SlideshowArt() {
-		t.Errorf("saved style %d, slideshow %q, art %v", chosen, home.Get().SlideshowMode(), home.Get().SlideshowArt())
+	if chosen != 2 || home.Get().SlideshowMode() != config.SlideshowBackground || home.Get().SlideshowArtMode() != config.SlideshowArtInstead {
+		t.Errorf("saved style %d, slideshow %q, art %q", chosen, home.Get().SlideshowMode(), home.Get().SlideshowArtMode())
 	}
 	if p := saveScreen(form(screenForm("2", "", true))); p != "" || home.Get().SlideshowMode() != "" {
-		t.Errorf("choosing Off with the art ticked left the slideshow %q (%s)", home.Get().SlideshowMode(), p)
+		t.Errorf("choosing Off with the art already set left the slideshow %q (%s)", home.Get().SlideshowMode(), p)
 	}
 	for _, bad := range []url.Values{screenForm("9", "", false), screenForm("x", "", false), screenForm("0", "sideways", false)} {
 		if p := saveScreen(form(bad)); p == "" {
 			t.Errorf("%v was saved", bad)
 		}
+	}
+}
+
+func TestWeatherArtSelectOnSetupPage(t *testing.T) {
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+	SetScreen(&ScreenChoices{Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {}})
+	t.Cleanup(func() { SetScreen(nil) })
+
+	// Default renders the select with Off selected.
+	w := httptest.NewRecorder()
+	screenSection(w, "tok")
+	body := w.Body.String()
+	for _, want := range []string{
+		`<label for="art">Weather art</label><select id="art" name="art">`,
+		`<option value="" selected>Off</option>`,
+		`<option value="instead">Instead of photos</option>`,
+		`<option value="between">Between photos</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in screen section", want)
+		}
+	}
+
+	// Saving Between photos with slideshow off turns slideshow on behind the clock.
+	v := screenForm("0", "", false)
+	v.Set("art", config.SlideshowArtBetween)
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	if home.Get().SlideshowArtMode() != config.SlideshowArtBetween || home.Get().SlideshowMode() != config.SlideshowBackground {
+		t.Fatalf("saved art=%q mode=%q, want between/background", home.Get().SlideshowArtMode(), home.Get().SlideshowMode())
+	}
+
+	// Summary reflects Between photos in both background and screensaver modes.
+	if got := strings.Join(screenSummaryName("Classic", config.SlideshowBackground, config.SlideshowArtBetween), " · "); got != "Classic clock · photos and weather art behind the clock" {
+		t.Errorf("background summary = %q", got)
+	}
+	if got := strings.Join(screenSummaryName("Classic", config.SlideshowScreensaver, config.SlideshowArtBetween), " · "); got != "Classic clock · photos and weather art as a screensaver" {
+		t.Errorf("screensaver summary = %q", got)
+	}
+
+	// Unknown values are rejected without changing the saved setting.
+	bad := screenForm("0", config.SlideshowBackground, false)
+	bad.Set("art", "sometimes")
+	if p := saveScreen(form(bad)); p == "" || home.Get().SlideshowArtMode() != config.SlideshowArtBetween {
+		t.Fatalf("bad art accepted: err=%q mode=%q", p, home.Get().SlideshowArtMode())
+	}
+
+	// A page loaded before the three-way choice sends the old switch's "yes": kept as instead of photos.
+	old := screenForm("0", config.SlideshowBackground, false)
+	old.Set("art", "yes")
+	if p := saveScreen(form(old)); p != "" || home.Get().SlideshowArtMode() != config.SlideshowArtInstead {
+		t.Fatalf("old page's art=yes: err=%q mode=%q, want instead", p, home.Get().SlideshowArtMode())
+	}
+	back := screenForm("0", config.SlideshowBackground, false)
+	back.Set("art", config.SlideshowArtBetween)
+	if p := saveScreen(form(back)); p != "" {
+		t.Fatal(p)
+	}
+
+	// A form omitting the art field leaves the saved mode alone.
+	omitted := url.Values{"clockstyle": {"0"}, "slideshow": {config.SlideshowScreensaver}}
+	if p := saveScreen(form(omitted)); p != "" || home.Get().SlideshowArtMode() != config.SlideshowArtBetween {
+		t.Fatalf("omitted art changed mode: err=%q mode=%q", p, home.Get().SlideshowArtMode())
 	}
 }
 
@@ -581,5 +645,200 @@ func TestTheScreenSectionListsAndSavesAddonFaces(t *testing.T) {
 	v.Set("was_clockstyle", "Classic")
 	if p := saveScreen(form(v)); p != "" || chosen != "Radio (Add-on)" || config.Get().Screen.ClockStyle != "addon:radio" {
 		t.Fatalf("shifted list saved chosen=%q config=%q err=%q", chosen, config.Get().Screen.ClockStyle, p)
+	}
+}
+
+// Swipe face selection, custom order (with touch-friendly Up/Down buttons and no-JS fallback),
+// and optional auto-cycle live on the Screen tab next to Swipe between clock styles (#974).
+func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	faces := []SwipeFace{
+		{Key: config.ClassicSwipeKey, Label: "Classic"},
+		{Key: "big", Label: "Big"},
+		{Key: "words", Label: "Words"},
+		{Key: "addon:radio", Label: `Radio <FM> (Add-on)`},
+	}
+	notified := 0
+	SetScreen(&ScreenChoices{
+		Styles:               []string{"Classic", "Big", "Words"},
+		Current:              func() int { return 0 },
+		Choose:               func(int) {},
+		SwipeFaces:           func() []SwipeFace { return faces },
+		SwipeRotationChanged: func() { notified++ },
+	})
+	t.Cleanup(func() { SetScreen(nil) })
+
+	// Default render: every installed face is checked in default order, first Up and last Down are
+	// disabled, a hidden default submit button precedes Up/Down, HTML is escaped, and auto-cycle is
+	// off with 2 minutes preselected.
+	w := httptest.NewRecorder()
+	screenSection(w, "tok")
+	body := w.Body.String()
+	for _, want := range []string{
+		`<button type="submit" class="vh" tabindex="-1" aria-hidden="true"></button>`,
+		`<input type="hidden" name="has_swipe_faces" value="1">`,
+		`name="swipe_order" value="classic"`,
+		`name="swipe_face" value="classic" style="width:auto" checked`,
+		`value="up:classic" class="quiet swipe-up" aria-label="Move Classic up" disabled`,
+		`value="down:addon:radio" class="quiet swipe-down" aria-label="Move Radio &lt;FM&gt; (Add-on) down" disabled`,
+		`Radio &lt;FM&gt; (Add-on)`,
+		`name="stylecycle" value="yes" style="width:auto">`,
+		`<option value="1">1 minute</option>`,
+		`<option value="2" selected>2 minutes</option>`,
+		`<option value="30">30 minutes</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in screen section", want)
+		}
+	}
+	if strings.Contains(body, `Radio <FM>`) {
+		t.Error("add-on label was not HTML-escaped")
+	}
+
+	// Save a custom order and subset with auto-cycle every 5 minutes.
+	v := screenForm("0", "", false)
+	v.Set("has_swipe_faces", "1")
+	v["swipe_order"] = []string{"addon:radio", "words", config.ClassicSwipeKey, "big"}
+	v["swipe_face"] = []string{"addon:radio", config.ClassicSwipeKey}
+	v.Set("stylecycle", "yes")
+	v.Set("stylecyclemin", "5")
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	sc := config.Get().Screen
+	if !slices.Equal(sc.SwipeOrder, []string{"addon:radio", "words", config.ClassicSwipeKey, "big"}) {
+		t.Errorf("SwipeOrder = %q", sc.SwipeOrder)
+	}
+	if !slices.Equal(sc.SwipeExclude, []string{"words", "big"}) {
+		t.Errorf("SwipeExclude = %q", sc.SwipeExclude)
+	}
+	if sc.StyleCycleMinutes != 5 || notified != 1 {
+		t.Errorf("StyleCycleMinutes = %d, notified = %d", sc.StyleCycleMinutes, notified)
+	}
+
+	// No-JS fallback: submitting swipe_move swaps adjacent rows before saving.
+	v = screenForm("0", "", false)
+	v.Set("has_swipe_faces", "1")
+	v["swipe_order"] = []string{"addon:radio", "words", config.ClassicSwipeKey, "big"}
+	v["swipe_face"] = []string{"addon:radio", config.ClassicSwipeKey}
+	v.Set("swipe_move", "up:classic")
+	v.Set("stylecycle", "yes")
+	v.Set("stylecyclemin", "5")
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	if got := config.Get().Screen.SwipeOrder; !slices.Equal(got, []string{"addon:radio", config.ClassicSwipeKey, "words", "big"}) {
+		t.Errorf("after swipe_move=up:classic, SwipeOrder = %q", got)
+	}
+
+	v["swipe_order"] = []string{"addon:radio", config.ClassicSwipeKey, "words", "big"}
+	v.Set("swipe_move", "down:addon:radio")
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	if got := config.Get().Screen.SwipeOrder; !slices.Equal(got, []string{config.ClassicSwipeKey, "addon:radio", "words", "big"}) {
+		t.Errorf("after swipe_move=down:addon:radio, SwipeOrder = %q", got)
+	}
+
+	// Rendering skips a saved face that was removed and appends a newly installed add-on ticked.
+	faces = []SwipeFace{
+		{Key: config.ClassicSwipeKey, Label: "Classic"},
+		{Key: "big", Label: "Big"},
+		{Key: "words", Label: "Words"},
+		{Key: "addon:news", Label: "News (Add-on)"},
+	}
+	w = httptest.NewRecorder()
+	screenSection(w, "tok")
+	body = w.Body.String()
+	if strings.Contains(body, `value="addon:radio"`) {
+		t.Error("removed add-on face still appeared in the swipe list")
+	}
+	if !strings.Contains(body, `name="swipe_face" value="addon:news" style="width:auto" checked`) {
+		t.Error("newly installed add-on face was not appended checked")
+	}
+
+	// Saving an older tab that did not know about addon:news keeps addon:news appended and enabled.
+	v = screenForm("0", "", false)
+	v.Set("has_swipe_faces", "1")
+	v["swipe_order"] = []string{"words", config.ClassicSwipeKey, "big"}
+	v["swipe_face"] = []string{"words", config.ClassicSwipeKey}
+	v.Set("stylecycle", "yes")
+	v.Set("stylecyclemin", "5")
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	sc = config.Get().Screen
+	if !slices.Equal(sc.SwipeOrder, []string{"words", config.ClassicSwipeKey, "big", "addon:news"}) {
+		t.Errorf("new add-on not appended on save: SwipeOrder = %q", sc.SwipeOrder)
+	}
+	if !slices.Equal(sc.SwipeExclude, []string{"big"}) {
+		t.Errorf("new add-on was wrongly excluded: SwipeExclude = %q", sc.SwipeExclude)
+	}
+
+	// Invalid auto-cycle interval is rejected without mutating saved config or notifying display.
+	beforeNotify := notified
+	for _, bad := range []string{"0", "3", "15", "abc"} {
+		v = screenForm("0", "", false)
+		v.Set("has_swipe_faces", "1")
+		v["swipe_order"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
+		v["swipe_face"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
+		v.Set("stylecycle", "yes")
+		v.Set("stylecyclemin", bad)
+		if p := saveScreen(form(v)); p == "" {
+			t.Errorf("bad stylecyclemin=%q was accepted", bad)
+		}
+		if config.Get().Screen.StyleCycleMinutes != 5 || notified != beforeNotify {
+			t.Fatalf("bad stylecyclemin=%q mutated config (%d) or notified (%d vs %d)",
+				bad, config.Get().Screen.StyleCycleMinutes, notified, beforeNotify)
+		}
+	}
+
+	// Unticking every face is refused without mutating the saved selection or notifying display.
+	beforeOrder := slices.Clone(config.Get().Screen.SwipeOrder)
+	beforeExclude := slices.Clone(config.Get().Screen.SwipeExclude)
+	beforeNotify = notified
+	v = screenForm("0", "", false)
+	v.Set("has_swipe_faces", "1")
+	v["swipe_order"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
+	v.Set("stylecycle", "yes")
+	v.Set("stylecyclemin", "5")
+	if p := saveScreen(form(v)); p != tr("web_screen_swipe_faces_empty") {
+		t.Fatalf("unticking every face returned %q, want %q", p, tr("web_screen_swipe_faces_empty"))
+	}
+	sc = config.Get().Screen
+	if !slices.Equal(sc.SwipeOrder, beforeOrder) || !slices.Equal(sc.SwipeExclude, beforeExclude) ||
+		sc.StyleCycleMinutes != 5 || notified != beforeNotify {
+		t.Fatalf("empty swipe selection mutated config (order=%q exclude=%q cycle=%d) or notified (%d vs %d)",
+			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleMinutes, notified, beforeNotify)
+	}
+
+	// Legacy form without has_swipe_faces leaves swipe rotation and auto-cycle untouched.
+	if p := saveScreen(form(screenForm("0", "", false))); p != "" {
+		t.Fatal(p)
+	}
+	if config.Get().Screen.StyleCycleMinutes != 5 || len(config.Get().Screen.SwipeOrder) == 0 {
+		t.Errorf("legacy form changed swipe settings: %+v", config.Get().Screen)
+	}
+
+	// Restoring all faces in default order with auto-cycle off normalizes saved fields back to empty.
+	v = screenForm("0", "", false)
+	v.Set("has_swipe_faces", "1")
+	v["swipe_order"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
+	v["swipe_face"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	sc = config.Get().Screen
+	if len(sc.SwipeOrder) != 0 || len(sc.SwipeExclude) != 0 || sc.StyleCycleMinutes != 0 {
+		t.Errorf("default restoration left non-empty config: order=%q exclude=%q cycle=%d",
+			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleMinutes)
+	}
+
+	// When SwipeFaces is not supplied, the controls are omitted.
+	SetScreen(&ScreenChoices{Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {}})
+	w = httptest.NewRecorder()
+	screenSection(w, "tok")
+	if strings.Contains(w.Body.String(), `name="has_swipe_faces"`) || strings.Contains(w.Body.String(), `name="stylecycle"`) {
+		t.Error("swipe rotation controls rendered when SwipeFaces is nil")
 	}
 }

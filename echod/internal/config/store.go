@@ -24,6 +24,12 @@ var (
 
 	screenLangMu sync.RWMutex
 	screenLangFn []func(string)
+
+	brainLangMu sync.RWMutex
+	brainLangFn []func(string)
+
+	placeCountryMu sync.RWMutex
+	placeCountryFn []func(string)
 )
 
 // OnScreenLanguage registers f to run whenever the process-wide config's Screen.Language is loaded
@@ -40,6 +46,34 @@ func OnScreenLanguage(f func(string)) {
 	}
 }
 
+// OnBrainLanguage registers f to run whenever the process-wide config's Brain.Language is loaded or
+// changed. f is told the language now at once, serialized with Screen.Language notifications under
+// langTell so listeners that combine both never observe stale values out of order.
+func OnBrainLanguage(f func(string)) {
+	langTell.Lock()
+	defer langTell.Unlock()
+	brainLangMu.Lock()
+	brainLangFn = append(brainLangFn, f)
+	brainLangMu.Unlock()
+	if l := shared.Load(); l != nil && l.s != nil {
+		f(l.s.Get().Brain.Language)
+	}
+}
+
+// OnPlaceCountry registers f to run whenever the process-wide config's Home.Place.Country is loaded
+// or changed. f is told the country now at once, serialized under langTell with language
+// notifications so listeners that combine language and region see a consistent order.
+func OnPlaceCountry(f func(string)) {
+	langTell.Lock()
+	defer langTell.Unlock()
+	placeCountryMu.Lock()
+	placeCountryFn = append(placeCountryFn, f)
+	placeCountryMu.Unlock()
+	if l := shared.Load(); l != nil && l.s != nil {
+		f(l.s.Get().Home.Place.Country)
+	}
+}
+
 func isCurrentStore(st *Store) bool {
 	l := shared.Load()
 	return l != nil && l.s == st
@@ -51,6 +85,24 @@ func notifyScreenLanguage(lang string) {
 	screenLangMu.RUnlock()
 	for _, f := range fns {
 		f(lang)
+	}
+}
+
+func notifyBrainLanguage(lang string) {
+	brainLangMu.RLock()
+	fns := slices.Clone(brainLangFn)
+	brainLangMu.RUnlock()
+	for _, f := range fns {
+		f(lang)
+	}
+}
+
+func notifyPlaceCountry(country string) {
+	placeCountryMu.RLock()
+	fns := slices.Clone(placeCountryFn)
+	placeCountryMu.RUnlock()
+	for _, f := range fns {
+		f(country)
 	}
 }
 
@@ -69,7 +121,7 @@ func current() *loaded {
 	})
 	if first {
 		// Outside once.Do: a listener that reads the config would wait on the once it is called from.
-		tellLanguage()
+		tellLanguages()
 	}
 	return shared.Load()
 }
@@ -101,7 +153,7 @@ func Use(path string) {
 	once.Do(func() {})
 	s, err := Load(path)
 	shared.Store(&loaded{s, err})
-	tellLanguage()
+	tellLanguages()
 }
 
 // UseWithRestore points the process-wide store at path, as Use does, and returns a function that
@@ -111,12 +163,12 @@ func UseWithRestore(path string) (restore func()) {
 	_ = current()
 	s, err := Load(path)
 	prev := shared.Swap(&loaded{s, err})
-	tellLanguage()
+	tellLanguages()
 	var restored sync.Once
 	return func() {
 		restored.Do(func() {
 			shared.Store(prev)
-			tellLanguage()
+			tellLanguages()
 		})
 	}
 }
@@ -175,6 +227,7 @@ func Load(path string) (*Store, error) {
 	st.c.moveSounds()
 	st.c.rescaleNightLight()
 	st.announceLang = st.c.moveLanguage()
+	st.c.migrateSlideshowArt()
 
 	st.readable = true
 	return st, nil
@@ -201,6 +254,8 @@ func (st *Store) Get() Config {
 	}
 	c.Timers.Local = slices.Clone(st.c.Timers.Local)
 	c.Screen.WorldClocks = slices.Clone(st.c.Screen.WorldClocks)
+	c.Screen.SwipeOrder = slices.Clone(st.c.Screen.SwipeOrder)
+	c.Screen.SwipeExclude = slices.Clone(st.c.Screen.SwipeExclude)
 	c.Home.Slideshow.Exclude = slices.Clone(st.c.Home.Slideshow.Exclude)
 	c.Home.Slideshow.Sources = slices.Clone(st.c.Home.Slideshow.Sources)
 	c.Home.Slideshow.Hidden = slices.Clone(st.c.Home.Slideshow.Hidden)
@@ -224,12 +279,12 @@ func (st *Store) started(d Device) {
 // memory, and goes to disk with the next change that is saved: what callers count on for a value they
 // make up once and must keep (the DLNA renderer's id), whether or not it could be saved.
 func (st *Store) Update(f func(*Config)) error {
-	var was, now string
+	var was, now, wasBrain, nowBrain, wasCountry, nowCountry string
 	err := func() error {
 		st.mu.Lock()
 		defer st.mu.Unlock() // deferred, so a panic in f or the write never leaves the config locked
-		was = st.c.Screen.Language
-		defer func() { now = st.c.Screen.Language }()
+		was, wasBrain, wasCountry = st.c.Screen.Language, st.c.Brain.Language, st.c.Home.Place.Country
+		defer func() { now, nowBrain, nowCountry = st.c.Screen.Language, st.c.Brain.Language, st.c.Home.Place.Country }()
 		f(&st.c)
 		if st.held > 0 {
 			st.dirty = true
@@ -238,6 +293,8 @@ func (st *Store) Update(f func(*Config)) error {
 		return st.write()
 	}()
 	st.languageChanged(was, now)
+	st.brainLanguageChanged(wasBrain, nowBrain)
+	st.placeCountryChanged(wasCountry, nowCountry)
 	return err
 }
 
@@ -252,6 +309,20 @@ func (st *Store) languageChanged(was, now string) {
 	tellLanguage()
 }
 
+func (st *Store) brainLanguageChanged(was, now string) {
+	if now == was || !isCurrentStore(st) {
+		return
+	}
+	tellBrainLanguage()
+}
+
+func (st *Store) placeCountryChanged(was, now string) {
+	if now == was || !isCurrentStore(st) {
+		return
+	}
+	tellPlaceCountry()
+}
+
 // tellLanguage tells those registered with OnScreenLanguage the process-wide store's screen language,
 // read as it is told: one telling at a time, so a listener is never left with an older language than
 // the one it was told before.
@@ -260,6 +331,33 @@ func tellLanguage() {
 	defer langTell.Unlock()
 	if l := shared.Load(); l != nil && l.s != nil {
 		notifyScreenLanguage(l.s.Get().Screen.Language)
+	}
+}
+
+func tellBrainLanguage() {
+	langTell.Lock()
+	defer langTell.Unlock()
+	if l := shared.Load(); l != nil && l.s != nil {
+		notifyBrainLanguage(l.s.Get().Brain.Language)
+	}
+}
+
+func tellPlaceCountry() {
+	langTell.Lock()
+	defer langTell.Unlock()
+	if l := shared.Load(); l != nil && l.s != nil {
+		notifyPlaceCountry(l.s.Get().Home.Place.Country)
+	}
+}
+
+func tellLanguages() {
+	langTell.Lock()
+	defer langTell.Unlock()
+	if l := shared.Load(); l != nil && l.s != nil {
+		c := l.s.Get()
+		notifyScreenLanguage(c.Screen.Language)
+		notifyBrainLanguage(c.Brain.Language)
+		notifyPlaceCountry(c.Home.Place.Country)
 	}
 }
 
@@ -318,15 +416,17 @@ func (st *Store) HoldWrites() (release func()) {
 // too. A file that was never readable is the exception, since nothing is written over it all run: the
 // change holds until the next start, as Update's do.
 func (st *Store) UpdateOrUndo(f func(*Config)) error {
-	var was, now string
+	var was, now, wasBrain, nowBrain, wasCountry, nowCountry string
 	err := func() error {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		was = st.c.Screen.Language
-		defer func() { now = st.c.Screen.Language }()
+		was, wasBrain, wasCountry = st.c.Screen.Language, st.c.Brain.Language, st.c.Home.Place.Country
+		defer func() { now, nowBrain, nowCountry = st.c.Screen.Language, st.c.Brain.Language, st.c.Home.Place.Country }()
 		return st.updateOrUndo(f)
 	}()
 	st.languageChanged(was, now)
+	st.brainLanguageChanged(wasBrain, nowBrain)
+	st.placeCountryChanged(wasCountry, nowCountry)
 	return err
 }
 
@@ -356,15 +456,17 @@ func (st *Store) updateOrUndo(f func(*Config)) error {
 //
 // f may change st.c before returning an error; the change is taken back either way.
 func (st *Store) UpdateChecked(f func(*Config) error) error {
-	var was, now string
+	var was, now, wasBrain, nowBrain, wasCountry, nowCountry string
 	err := func() error {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		was = st.c.Screen.Language
-		defer func() { now = st.c.Screen.Language }()
+		was, wasBrain, wasCountry = st.c.Screen.Language, st.c.Brain.Language, st.c.Home.Place.Country
+		defer func() { now, nowBrain, nowCountry = st.c.Screen.Language, st.c.Brain.Language, st.c.Home.Place.Country }()
 		return st.updateChecked(f)
 	}()
 	st.languageChanged(was, now)
+	st.brainLanguageChanged(wasBrain, nowBrain)
+	st.placeCountryChanged(wasCountry, nowCountry)
 	return err
 }
 

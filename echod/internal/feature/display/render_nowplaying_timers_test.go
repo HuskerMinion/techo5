@@ -485,3 +485,109 @@ func TestNowPlayingTimerChipPressFeedback(t *testing.T) {
 		}
 	}
 }
+
+// Classic Now Playing clips long titles, artists, and lyrics against active timer chips so text
+// stays strictly left of the chips instead of running underneath them.
+func TestClassicNowPlayingClipsTextForTimerChips(t *testing.T) {
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	timers := []timer.Countdown{
+		{Name: "Pasta", Total: 30 * time.Minute, Left: 7*time.Minute + 42*time.Second, Active: true},
+		{Name: "Oven", Total: 30 * time.Minute, Left: 24*time.Minute + 10*time.Second, Active: true},
+	}
+	longTitle := "A Very Long Track Title That Would Otherwise Run Straight Under the Timer Chips"
+	longArtist := "An Equally Long Artist Name That Would Otherwise Run Straight Under the Timer Chips"
+	longLyric := home.Lyric{
+		Line: "A very long lyric line currently being sung that would run straight under the timer chips",
+		Next: "Another very long upcoming lyric line that would also run straight under the timer chips",
+	}
+
+	cases := []struct {
+		name     string
+		seekBar  bool
+		hasLyric bool
+	}{
+		{"song", false, false},
+		{"song-seekbar", true, false},
+		{"lyrics-seekbar", true, true},
+	}
+
+	for _, panel := range []image.Point{{X: showWide, Y: showHigh}, {X: show8Wide, Y: show8High}} {
+		screen := image.Rect(0, 0, panel.X, panel.Y)
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%dx%d/%s", panel.X, panel.Y, tc.name), func(t *testing.T) {
+				shortScene := nowPlayingTimerScene(at, false, timers...)
+				shortScene.radio.Title = "A"
+				shortScene.radio.Artist = "B"
+				longScene := nowPlayingTimerScene(at, false, timers...)
+				longScene.radio.Title = longTitle
+				longScene.radio.Artist = longArtist
+				if tc.seekBar {
+					pos := media.Position{At: at, Pos: 86 * time.Second, Dur: 222 * time.Second, Rate: 1}
+					shortScene.musicPosition = pos
+					longScene.musicPosition = pos
+				}
+				if tc.hasLyric {
+					shortScene.hasLyric = true
+					shortScene.lyric = home.Lyric{Line: "A", Next: "B"}
+					longScene.hasLyric = true
+					longScene.lyric = longLyric
+				}
+
+				shortR := newRenderer(image.NewRGBA(screen))
+				shortR.draw(shortScene)
+				longR := newRenderer(image.NewRGBA(screen))
+				plan := longR.planNowPlayingTimers(longScene, false, tc.seekBar)
+				if len(plan.chips) != 2 {
+					t.Fatalf("expected 2 chips, got %d", len(plan.chips))
+				}
+				if tc.seekBar {
+					bandY := longR.s(225)
+					if tc.hasLyric {
+						bandY = longR.s(200)
+					}
+					if plan.clearX(bandY-longR.s(40), bandY+longR.s(20)) == 0 {
+						t.Fatalf("expected timer chips %v to overlap Classic text band around y=%d", plan.bounds, bandY)
+					}
+				}
+				longR.draw(longScene)
+
+				if _, differs := diffBox(longR, shortR); !differs {
+					t.Fatal("long text rendered identically to short text")
+				}
+
+				// Draw only the text layer onto a blank canvas as well, so even opaque chip fills
+				// cannot hide glyphs that wandered under a chip rectangle.
+				textOnly := newRenderer(image.NewRGBA(screen))
+				if tc.hasLyric {
+					textOnly.lyricLines(longScene.lyric, longScene.radio, plan)
+				} else {
+					textOnly.songLines(longScene.radio.Title, longScene.radio.Artist, plan)
+				}
+				drew := false
+				for i := 3; i < len(textOnly.dst.Pix); i += 4 {
+					if textOnly.dst.Pix[i] != 0 {
+						drew = true
+						break
+					}
+				}
+				if !drew {
+					t.Fatal("text layer drew no pixels")
+				}
+
+				for i, c := range plan.chips {
+					guard := image.Rect(c.box.Min.X-plan.gap/2, c.box.Min.Y, panel.X, c.box.Max.Y)
+					for y := guard.Min.Y; y < guard.Max.Y; y++ {
+						for x := guard.Min.X; x < guard.Max.X; x++ {
+							if longR.dst.RGBAAt(x, y) != shortR.dst.RGBAAt(x, y) {
+								t.Fatalf("chip %d (%v): full render differs at (%d,%d) inside guard %v", i, c.box, x, y, guard)
+							}
+							if textOnly.dst.RGBAAt(x, y).A != 0 {
+								t.Fatalf("chip %d (%v): text pixel drawn at (%d,%d) inside guard %v", i, c.box, x, y, guard)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}

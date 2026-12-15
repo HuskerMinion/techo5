@@ -410,3 +410,50 @@ func TestAFailedTimeSendIsRetried(t *testing.T) {
 		t.Fatalf("the retry was sent again: %v", out.calls)
 	}
 }
+
+// Sync wall clock: Resync sends the time at the next step, SyncedAt says when, and the half-hour
+// schedule then counts from that send.
+func TestResyncSendsTheTimeAtTheNextStep(t *testing.T) {
+	out := &recorder{}
+	b := newTestBridge(out)
+	if got := b.SyncedAt(); !got.IsZero() {
+		t.Fatalf("SyncedAt before any send = %v, want zero", got)
+	}
+	if err := b.OnConnect(start); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.SyncedAt(); !got.Equal(start) {
+		t.Fatalf("SyncedAt after connect = %v, want %v", got, start)
+	}
+	// The sends after connect come round (one send covers both), then inside the half hour nothing is due.
+	if err := b.Step(nil, start.Add(31*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	at := start.Add(10 * time.Minute)
+	out.reset()
+	if err := b.Step(nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if out.timeinfos() != 0 {
+		t.Fatalf("the time was sent with nothing due: %v", out.calls)
+	}
+
+	b.Resync()
+	out.reset()
+	if err := b.Step(nil, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if out.timeinfos() != 1 {
+		t.Fatalf("after Resync the time was sent %d times, want 1", out.timeinfos())
+	}
+	if got := b.SyncedAt(); !got.Equal(at.Add(time.Second)) {
+		t.Fatalf("SyncedAt after a resync = %v, want %v", got, at.Add(time.Second))
+	}
+	out.reset()
+	if err := b.Step(nil, at.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if out.timeinfos() != 0 {
+		t.Fatalf("a resync sent the time more than once: %v", out.calls)
+	}
+}

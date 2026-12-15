@@ -87,6 +87,12 @@ const (
 type leveler struct {
 	gain float32
 
+	// echoing is the echo canceller at work on this frame (playback, or its hold just after): the gain
+	// is held where speech left it then, since what is over the floor is mostly the reply's leftover
+	// echo, and a long reply would otherwise walk the gain down and leave a quiet wake word under the
+	// wake engine's threshold until speech brought it back up (techo5-dot#115). Reader-only.
+	echoing bool
+
 	// least is how low the floors that decide anything may go, and roomLeast how low the one published as
 	// the room's floor may go (see quietest and roomQuietest). Both follow the analog gain and so are set
 	// from outside the reader that uses them. quiet is the same for the gate over the floor, in dB.
@@ -147,6 +153,11 @@ func (l *leveler) forget() {
 	l.gain = float32(math.Pow(10, startGainDB/20))
 	l.floor, l.bandFloor, l.levelFloor = fullScale, fullScale, fullScale
 	l.publish()
+}
+
+// gainDB is the gain the leveler last applied, in dB, for the log.
+func (l *leveler) gainDB() float64 {
+	return 20 * math.Log10(float64(math.Float32frombits(l.published.Load())))
 }
 
 func (l *leveler) publish() {
@@ -376,8 +387,9 @@ func (l *leveler) applyFrom(frame []int16, exact []float32) {
 	fine := len(exact) >= len(frame)
 	rms, peak := l.observe(frame)
 
-	// Silence says nothing about how loud speech is, so the gain is left where speech left it.
-	if rms > l.floor*l.overFloor {
+	// Silence says nothing about how loud speech is, so the gain is left where speech left it; nor does
+	// the echo of a reply.
+	if !l.echoing && rms > l.floor*l.overFloor {
 		want := min(max(l.target/rms, 1), l.ceiling)
 
 		step := l.rise

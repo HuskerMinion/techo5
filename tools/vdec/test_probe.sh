@@ -3,14 +3,15 @@
 # private vendor libraries exist on this machine, load all three, resolve every import and run the no-hardware
 # capability query. Skips that part otherwise, so CI and clean checkouts never need the blobs.
 #
-#   tools/vdec/test_probe.sh [libdir]      (default libdir: /srv/dev/vendor-src/cronos-vendor-vcodec)
+#   tools/vdec/test_probe.sh [libdir]      (default libdir: $VENDOR_LIBDIR)
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 BIN=$ROOT/bin/techo5-vdec-arm
-LIBDIR=${1:-/srv/dev/vendor-src/cronos-vendor-vcodec}
+LIBDIR=${1:-${VENDOR_LIBDIR:-}}
 if ! command -v qemu-arm >/dev/null 2>&1; then echo "SKIP: qemu-arm not installed"; exit 0; fi
 [ -x "$BIN" ] || { echo "no $BIN: run tools/vdec/build.sh --cross first" >&2; exit 1; }
 nice -n 19 qemu-arm "$BIN" --selftest
+if [ -z "$LIBDIR" ]; then echo "SKIP probe: no vendor libraries (give their folder or set VENDOR_LIBDIR)"; exit 0; fi
 if [ ! -f "$LIBDIR/libvcodecdrv.so" ]; then echo "SKIP probe: no vendor libraries in $LIBDIR"; exit 0; fi
 OUT=$(nice -n 19 qemu-arm "$BIN" --libdir "$LIBDIR" --probe --devinfo zero 2>&1) || { echo "$OUT"; echo "FAIL: probe exited non-zero" >&2; exit 1; }
 echo "$OUT"

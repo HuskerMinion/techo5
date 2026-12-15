@@ -36,7 +36,25 @@ data:
   server: chicago1.voip.ms
   username: "100000_kitchen"
   password: "<the sub-account's password>"
+  auth_id: ""
+  outbound_proxy: ""
+  transport: ""
 ```
+
+The last three fields are optional (pass `""` when you do not need them, since Home Assistant requires
+every field of an ESPHome action):
+
+- `auth_id`: digest authentication username when your PBX or provider separates it from `username`
+  (for example a 3CX extension's authentication ID). When empty, `username` is used. The SIP `To` and
+  `From` addresses always keep `username`.
+- `outbound_proxy`: a `host` or `host:port` to send `REGISTER` and `INVITE` requests to (for example a
+  local SBC), while `server` stays the registrar domain in the request URI, `To` and `From`. With
+  `transport: tls`, TLS verifies the certificate against `outbound_proxy`'s host name, because the
+  proxy is the TLS peer.
+- `transport`: `udp`, `tcp` or `tls`. When empty, the device uses `tls` (or `udp` if **Phone without
+  encryption** is turned on). Both `server` and `outbound_proxy` accept an optional `:port`; when
+  omitted, the default port is `5061` for `tls` and `5060` for `udp` and `tcp`. With `tcp`, incoming
+  calls arrive only over the connection the device opened (use `udp` or `tls` if calls do not come in).
 
 The **Phone** sensor goes from *Not set up* to *Ready* within a few seconds. An empty `username` signs
 the device out and removes the login. If the provider refuses the login, the sensor says *Login
@@ -49,13 +67,14 @@ diagnostics can read, and never in an image or a release.
 ### A SIP server at home (FRITZ!Box)
 
 A SIP server on the home network, such as a FRITZ!Box's own registrar for its IP phones, usually
-offers no TLS. For one of those, turn on **Phone without encryption** (a configuration switch of the
-device, off by default): the device then signs in over plain UDP on port 5060, and calls go without
-SRTP. Turning it on or off signs the device in again at once, which ends a call in progress. While it is off, the device signs in
-with TLS and encrypts calls as before; leave it off for a provider on the internet.
-While a line without encryption is signed in, the device's firewall lets that SIP server, and only it,
-in to the line's port on Wi-Fi, so its calls ring even when it sends them from another port than the
-one the device signed in to.
+offers no TLS. Set `transport: udp` in `phone_account` — or leave `transport: ""` and turn on **Phone
+without encryption** (a configuration switch of the device, off by default; an explicit `transport`
+takes precedence over the switch). The device then signs in over plain UDP on port 5060, and calls go
+without SRTP. Turning the switch on or off signs the device in again at once, which ends a call in
+progress.
+While a UDP line is signed in, the device's firewall lets that SIP server (or `outbound_proxy`), and
+only it, in to the line's port on Wi-Fi, so its calls ring even when it sends them from another port
+than the one the device signed in to.
 
 On a FRITZ!Box: **Telefonie → Telefoniegeräte → Neues Gerät einrichten → Telefon (mit und ohne
 Anrufbeantworter) → LAN/WLAN (IP-Telefon)**. Give it a name, and note the username and password it
@@ -64,17 +83,40 @@ asks for. Then:
 ```yaml
 action: esphome.<device>_phone_account
 data:
-  server: fritz.box          # or the FRITZ!Box's address, e.g. 192.168.178.1
+  server: fritz.box          # or the FRITZ!Box's address, e.g. 192.168.x.y
   username: "<the IP phone's username>"
   password: "<the IP phone's password>"
+  auth_id: ""
+  outbound_proxy: ""
+  transport: udp
 ```
 
 Its internal numbers (`**610`, `**620` …) and outside numbers both work, as from any IP phone on the
 box.
 
-> **Without encryption,** the call's audio and the SIP login cross the network unencrypted, and so
-> does the password's digest. Keep it to a SIP server on your own network. With a provider on the
-> internet, leave it off.
+### A PBX with an outbound proxy (3CX with an SBC)
+
+A hosted PBX reached through a local Session Border Controller (such as 3CX with a local SBC) expects
+the PBX's own domain in the SIP request URI and `To`/`From` headers, while packets go to the SBC on
+the LAN. 3CX also uses a separate authentication ID alongside the extension number:
+
+```yaml
+action: esphome.<device>_phone_account
+data:
+  server: example.3cx.cloud
+  username: "100"
+  password: "<the extension's SIP password>"
+  auth_id: "<the extension's authentication ID>"
+  outbound_proxy: "192.168.x.y:5060"
+  transport: udp
+```
+
+Use `transport: tcp` instead if your SBC listens on TCP 5060.
+
+> **Without encryption (`udp` or `tcp`),** SIP signaling — including the digest login and who is
+> calling whom — crosses the network unencrypted, and without TLS call audio goes without SRTP as
+> well. Keep `udp` and `tcp` to a SIP server or SBC on your own local network. With a provider on the
+> internet, use `tls` (the default) and leave **Phone without encryption** off.
 
 ## Using it
 

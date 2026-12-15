@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,7 @@ func init() {
 }
 
 // The radio's thermal zone, by the name the kernel gives it; the CPU's goes by several names and
-// metrics.CPUTemperature picks it out. The rest are board sensors that answer no question anybody asks.
+// metrics.CPUTemperature picks it out.
 const (
 	radioZone = "mtktswmt"
 )
@@ -59,6 +60,8 @@ type Diag struct {
 	flash *flash
 	// fs is userdata's ext4 error count and next-boot check button, where /data is ext4.
 	fs *fsHealth
+	// sec is the read-only kernel hardening and eMMC self-check verdict on Linux images.
+	sec *secCheck
 	// house is whether a house word is set, and nothing more about it.
 	house *houseWord
 
@@ -68,6 +71,7 @@ type Diag struct {
 
 	temperature *esphome.Sensor
 	radioTemp   *esphome.Sensor
+	boardTemp   *boardTemp
 	cores       *esphome.Sensor
 	coresOnline *esphome.Sensor
 	load        *esphome.Sensor
@@ -141,23 +145,72 @@ func Get() *Diag {
 	return shared
 }
 
+// readableOnAndroid is which of the kernel-read sensors a tablet lets the app read now.
+func (d *Diag) readableOnAndroid(r metrics.Reader) []esphome.Entity {
+	temps := r.Temperatures()
+	one, _ := r.Load()
+	signal, rx, tx := r.Wifi()
+	return pickReadable(d, sensorReadings{
+		temp: metrics.CPUTemperature(temps), load: one, signal: signal, rx: rx, tx: tx,
+		radio: reading(temps, radioZone), lux: roomLux(r, d.luxPath),
+	}, radioHere(), luxHere())
+}
+
+// sensorReadings is one look at the sensors a tablet may keep from an app.
+type sensorReadings struct {
+	temp, load, signal, rx, tx, radio, lux metrics.Reading
+}
+
+// pickReadable is the sensors with a reading; Wi-Fi traffic goes as a pair, since a rate needs both.
+func pickReadable(d *Diag, s sensorReadings, radio, lux bool) []esphome.Entity {
+	var out []esphome.Entity
+	if s.temp.Known {
+		out = append(out, d.temperature)
+	}
+	if s.load.Known {
+		out = append(out, d.load)
+	}
+	if s.signal.Known {
+		out = append(out, d.signal)
+	}
+	if s.rx.Known && s.tx.Known {
+		out = append(out, d.rxRate, d.txRate)
+	}
+	if radio && s.radio.Known {
+		out = append(out, d.radioTemp)
+	}
+	if lux && s.lux.Known {
+		out = append(out, d.lux)
+	}
+	return out
+}
+
 func (d *Diag) Name() string { return "diagnostics" }
 
 func (d *Diag) Entities() []esphome.Entity {
 	out := []esphome.Entity{
 		d.cached, d.free, d.purge, d.restart,
-		d.temperature, d.cores, d.coresOnline, d.load, d.memory, d.booted,
+		d.cores, d.coresOnline, d.memory, d.booted,
 		d.roomLevel, d.roomFloor,
-		d.tls, d.ip, d.color, d.signal, d.rxRate, d.txRate,
+		d.tls, d.ip, d.color,
 		d.testPlayback, d.interval,
 	}
-	// Only where the board has them to read (board_*.go).
-	if radioHere() {
-		out = append(out, d.radioTemp)
+	// An app on a tablet may not read the kernel's temperatures, load, Wi-Fi link or light sensor
+	// (techo5-panel#16): there each is offered only if it can be read now, since one that could never have
+	// a value is only an "unavailable" row in Home Assistant. Elsewhere every one is offered without
+	// reading anything (the Wi-Fi reading can wait seconds for iw), and a board without one shows unknown.
+	if runtime.GOOS == "android" { // the Panel app only, not an Echo's daemon run under Fire OS
+		out = append(out, d.readableOnAndroid(metrics.Reader{})...)
+	} else {
+		out = append(out, d.temperature, d.load, d.signal, d.rxRate, d.txRate)
+		if radioHere() {
+			out = append(out, d.radioTemp)
+		}
+		if luxHere() {
+			out = append(out, d.lux)
+		}
 	}
-	if luxHere() {
-		out = append(out, d.lux)
-	}
+	out = append(out, d.boardTemp.entities()...)
 	if _, ok := bootreason.Last(); ok {
 		out = append(out, d.bootReason)
 	}
@@ -166,6 +219,7 @@ func (d *Diag) Entities() []esphome.Entity {
 	}
 	out = append(out, d.flash.entities()...)
 	out = append(out, d.fs.entities()...)
+	out = append(out, d.sec.entities()...)
 	out = append(out, d.house.sensor)
 	// An app on a tablet may not read /proc/stat; a sensor that could never have a value is left out.
 	if _, _, ok := (metrics.Reader{}).CPUTime(); ok {
@@ -290,6 +344,7 @@ func (d *Diag) soon() {
 // restart is exactly when somebody is looking.
 func (d *Diag) Run(ctx context.Context) error {
 	safe.Go("lux as it changes", func() { d.followLux(ctx) })
+	d.boardTemp.start(ctx)
 	for {
 		d.Sample()
 
@@ -522,6 +577,7 @@ func (d *Diag) storage() {
 
 	d.flash = newFlash(metrics.Reader{})
 	d.fs = newFSHealth()
+	d.sec = newSecCheck()
 }
 
 // radio builds what the wireless side reports: the link, what it carries, and what the Bluetooth
@@ -561,9 +617,9 @@ func (d *Diag) radio() {
 	}
 }
 
-// hardware builds what the board says about itself. Two temperatures rather than four: the CPU answers
-// "is it working hard" and the combo chip answers "is it the radio", and the board sensors answer
-// nothing anybody asks.
+// hardware builds what the board says about itself. Two temperatures on most boards: the CPU
+// answers "is it working hard" and the combo chip answers "is it the radio". The Echo Dot 5th gen
+// also exposes its ap_ntc0 board thermistor (boardtemp_cannoli.go).
 //
 // Cores are reported twice on purpose. This kernel hotplugs them, so a device with four can be running
 // two, and echod's share of a CPU means something different depending on which number you hold it
@@ -582,6 +638,7 @@ func (d *Diag) hardware() {
 	}
 	d.temperature = temp("cpu_temperature", "CPU temperature", "mdi:thermometer")
 	d.radioTemp = temp("radio_temperature", "Radio temperature", "mdi:thermometer")
+	d.boardTemp = newBoardTemp(metrics.Reader{})
 
 	count := func(id, name string) *esphome.Sensor {
 		return &esphome.Sensor{
@@ -809,6 +866,7 @@ func (d *Diag) Sample() {
 	d.room()
 	d.flash.sample(time.Now())
 	d.fs.sample()
+	d.sec.sampleAsync(time.Now())
 	d.house.follow(config.Get().Home.HouseWord, false)
 }
 

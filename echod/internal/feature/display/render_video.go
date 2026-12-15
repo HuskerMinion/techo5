@@ -135,10 +135,21 @@ func (r *renderer) videoControls(s scene) image.Rectangle {
 		rect image.Rectangle
 		icon string
 	}
-	buttons := []button{{play, mark}, {stop, "stop"}, {quieter, "volume-minus"}, {louder, "volume-plus"}}
+	// On an add-on's video Stop gives the add-on its own screen back (video.StreamBrowse): an arrow back.
+	stopIcon := "stop"
+	if s.video.Controls {
+		stopIcon = "arrow-left"
+	}
+	buttons := []button{{play, mark}, {stop, stopIcon}, {quieter, "volume-minus"}, {louder, "volume-plus"}}
 	zones := []videoZone{{play, videoTapPlay}, {stop, videoTapStop}, {quieter, videoTapQuieter}, {louder, videoTapLouder}}
 	lastLeft, firstRight := stop, quieter
-	if s.videoSkip {
+	if s.video.Controls {
+		// The add-on's home screen, where a DLNA video has its back and forward (videoSkipButtons).
+		home, _ := r.videoSkipButtons()
+		buttons = append(buttons, button{home, "home"})
+		zones = append(zones, videoZone{home, videoTapHome})
+		lastLeft = home
+	} else if s.videoSkip {
 		back, next := r.videoSkipButtons()
 		buttons = append(buttons, button{back, "skip-previous"}, button{next, "skip-next"})
 		zones = append(zones, videoZone{back, videoTapBack}, videoZone{next, videoTapNext})

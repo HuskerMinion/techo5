@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -473,8 +474,16 @@ func (d *Display) panelBusyNow(now time.Time) (string, bool) {
 	phase := d.view.Phase
 	upd := d.updateShown(now)
 	d.mu.Unlock()
-	inCall := phone.Get().State().Phase != phone.Idle
-	return phase, inCall || d.ringing(now).any() || coverClosed() || upd || d.firstRunActive()
+	return phase, d.panelBoardBusy(d.ringing(now).any(), upd)
+}
+
+// panelBoardBusy is what keeps an add-on off the panel, for the frame's check (display.go) and for a
+// take alike, so a panel taken while one is up is not given and then taken back a frame later: a call
+// or ring, the lens cover, an update, first run, an alarm going off (its keypad must be seen) and the
+// room's announcement being recorded (its banner and buttons).
+func (d *Display) panelBoardBusy(ringing, update bool) bool {
+	return phone.Get().State().Phase != phone.Idle || ringing || coverClosed() || update || d.firstRunActive() ||
+		d.alarmUrgent() || announce.Get().Recording()
 }
 
 // addonBackEdge is how near the left edge a swipe right starts to be the back gesture: where a swipe in

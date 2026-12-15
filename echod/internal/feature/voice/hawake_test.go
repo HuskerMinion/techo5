@@ -202,9 +202,10 @@ func TestACandidateIsConfirmedOrDropped(t *testing.T) {
 	default:
 	}
 
-	// One not heard holds the next back for longer than the first wait.
+	// One not heard holds the next back for longer than the first wait, unless it is clearly stronger
+	// (TestAClearlyStrongerTryIsAskedWithoutTheWait).
 	w.at = w.at.Add(confirmGapMin + time.Second)
-	w.handle(event{kind: evCandidate, slot: 0, peak: 0.8})
+	w.handle(event{kind: evCandidate, slot: 0, peak: 0.76})
 	if w.watch != nil {
 		t.Fatal("asked again before the longer wait after one Home Assistant did not hear")
 	}
@@ -573,5 +574,33 @@ func TestUnheardWakesAreCounted(t *testing.T) {
 	w.handle(event{kind: evWakeEnd})
 	if w.unheard != 0 {
 		t.Errorf("a wake Home Assistant heard left unheard at %d", w.unheard)
+	}
+}
+
+// After Home Assistant turns a wake down, a try that scores clearly higher (the word said again, more
+// clearly) is asked about at once; one about as strong (the same noise again) still waits, and the wait
+// after it is spaced out as before (#1032).
+func TestAClearlyStrongerTryIsAskedWithoutTheWait(t *testing.T) {
+	w := newWatcher(t, config.OnHA{Confirm: true})
+	w.handle(event{kind: evWatch})
+	w.handle(event{kind: evCandidate, slot: 0, peak: 0.772})
+	if w.watch == nil || w.watch.mode != watchConfirm {
+		t.Fatalf("the first candidate was not asked about: %+v", w.watch)
+	}
+	w.handle(event{kind: evUnconfirmed})
+	w.handle(event{kind: evRunEnd})
+	gap := w.confirmGap
+
+	w.at = w.at.Add(2 * time.Second)
+	w.handle(event{kind: evCandidate, slot: 0, peak: 0.80})
+	if w.watch != nil {
+		t.Fatal("a try about as strong as the one turned down was asked before the wait")
+	}
+	w.handle(event{kind: evCandidate, slot: 0, peak: 0.884})
+	if w.watch == nil || w.watch.mode != watchConfirm {
+		t.Fatal("a clearly stronger try was not asked about at once")
+	}
+	if w.confirmGap != gap || !w.nextConfirm.After(w.at) {
+		t.Errorf("the wait after the stronger try: gap %v (was %v), next %v, now %v", w.confirmGap, gap, w.nextConfirm, w.at)
 	}
 }

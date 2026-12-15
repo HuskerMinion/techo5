@@ -538,8 +538,10 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// which during playback is the speaker being canceled. It runs whichever output is playing: the jack
 	// is as often a powered speaker in the same room (AUX) as headphones, and where nothing in the room
 	// hears the playback the filter finds no echo and passes the microphone through.
+	echoing := false
 	if s.canceling && s.cancel != nil {
 		if canceled := s.cancel.apply(raw, cancelInput(s.mixer, mics, frame)); canceled != nil {
+			echoing = true
 			frame = canceled
 			// The canceller still runs on a cut frame, but raw was cleared before it, the loopback
 			// channel with it, so it soon goes idle; whatever it hands on there is never the
@@ -588,6 +590,10 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Turning leveling off throws away what it learned, so a room it has adapted badly to is
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
+	if s.leveler.echoing && !echoing && on {
+		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()))
+	}
+	s.leveler.echoing = echoing
 	switch {
 	case on:
 		s.leveler.applyFrom(frame, exact)

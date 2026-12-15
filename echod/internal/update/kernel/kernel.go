@@ -47,6 +47,9 @@
 //	way-back-4.9.img  cronos: the pinned 4.9 image, kept once the first 6.18 update replaced it in
 //	            prev.img (nothing writes it back by itself; it is the host's way back to 4.9)
 //	bad         shipped kernels that failed their trial, one sha256 a line
+//	writing     cronos: a write of the kernel's partition began and has not read back whole yet; while
+//	            it is there, the partition may be written over with a checked image (writeBoot);
+//	            Clear drops it once the partition holds a known image again
 //	noroute     <shipped sha256> <n> <tries>: boots of the kernel on trial that had everything but a
 //	            network, and the tries left at the last one counted (a boot is counted once)
 //	retry       <shipped sha256> <unix time>: a kernel put back for want of a network alone, and when
@@ -168,6 +171,12 @@ func StateKind(p Paths) string {
 }
 
 func (p Paths) file(name string) string { return filepath.Join(p.Dir, name) }
+
+// exists says whether the state file name is there.
+func (p Paths) exists(name string) bool {
+	_, err := os.Stat(p.file(name))
+	return err == nil
+}
 
 func isSum(s string) bool {
 	if len(s) != 64 {
@@ -321,14 +330,22 @@ func (p Paths) writeBoot(img []byte) error {
 		}
 	}
 	// Cronos: only over TECHO5's 6.18 image, or over a 4.9 boot image the unit is known by (the way
-	// back). Never over anything else the boot partition may hold.
+	// back). Never over anything else the boot partition may hold, except what a write of ours left
+	// half done (the "writing" mark): the way back then writes a checked image over it, rather than
+	// refusing the partition that write spoiled.
 	if p.Board == Cronos {
 		part, err := p.readBoot()
 		if err != nil {
 			return err
 		}
 		if err := cronosMayOverwrite(part); err != nil {
-			return fmt.Errorf("the boot partition: %w; not writing it", err)
+			if !p.exists("writing") {
+				return fmt.Errorf("the boot partition: %w; not writing it", err)
+			}
+			if ierr := cronosMayOverwrite(img); ierr != nil {
+				return fmt.Errorf("the boot partition, left half written: the image to write: %w; not writing it", ierr)
+			}
+			Log("the boot partition holds a write of ours that did not finish; writing a checked image over it")
 		}
 	}
 	f, err := os.OpenFile(p.Boot, os.O_RDWR, 0)
@@ -340,6 +357,16 @@ func (p Paths) writeBoot(img []byte) error {
 		return err
 	} else if int64(len(img)) > size {
 		return fmt.Errorf("%d bytes do not fit the %d-byte %s partition", len(img), size, p.Board.Partition())
+	}
+	// Marked only now, just before the partition changes: a write that fails before this leaves it
+	// as it was, and no mark that would let a later write past the guard.
+	// One already there (the way back over a half write) stays as it is: a full data partition must
+	// not stop that write.
+	if p.Board == Cronos && !p.exists("writing") {
+		if err := writeFile(p.file("writing"), []byte(sha(img)+"\n")); err != nil {
+			return fmt.Errorf("marking the write: %w", err)
+		}
+		syncDir(p.Dir)
 	}
 	if _, err := f.WriteAt(img, 0); err != nil {
 		return err
@@ -354,6 +381,18 @@ func (p Paths) writeBoot(img []byte) error {
 	}
 	if !bytes.Equal(back, img) {
 		return fmt.Errorf("the %s partition does not read back what was written", p.Board.Partition())
+	}
+	if p.Board == Cronos {
+		// Whole and read back: the usual guard applies again once the mark is gone. The write itself
+		// succeeded, so a mark that will not go is not a failed write (the callers would put the
+		// previous kernel back over a good one); it is said loudly instead, since left there it lets
+		// a later write past the guard. Clear drops it while the partition holds a known image.
+		if err := os.Remove(p.file("writing")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			Log("THE WRITING MARK COULD NOT BE REMOVED (%v): the %s partition is whole, but until %s is gone a later write is not checked against what the partition holds",
+				err, p.Board.Partition(), p.file("writing"))
+		} else {
+			syncDir(p.Dir)
+		}
 	}
 	return nil
 }
@@ -673,14 +712,27 @@ func Restore(p Paths) error {
 	return p.writeState(state{})
 }
 
-// Clear drops the trial state (state, noroute, retry) without touching the partition: for a unit
+// Clear drops the trial state (state, noroute, retry, prev-slot; writing over a known image) without touching the partition: for a unit
 // that is back on its old kernel (4.9 on a cronos, after a rescue or an install that failed after
 // the trial was seeded) where a leftover "trial" blocks every slot update (OnTrial). The caller must
 // be running that old kernel; the files kept for a restore (prev.img, bad) stay.
 func Clear(p Paths) error {
-	for _, n := range []string{"state", "noroute", "retry"} {
+	for _, n := range []string{"state", "noroute", "retry", "prev-slot"} {
 		if err := os.Remove(p.file(n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+	}
+	// The writing mark goes only when the partition holds a known image again (a rescue wrote one, or
+	// the way back did): over a partition that is still half written it is the way back's only way
+	// past the guard, and a partition that holds something unknown after a rescue can only ever get a
+	// checked image from it.
+	if p.exists("writing") {
+		if part, err := p.readBoot(); err == nil && cronosMayOverwrite(part) == nil {
+			if err := os.Remove(p.file("writing")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		} else {
+			Log("the boot partition does not hold a known kernel; the mark of an unfinished write stays, so Restore can still write a checked one over it")
 		}
 	}
 	syncDir(p.Dir)

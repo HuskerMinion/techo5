@@ -145,3 +145,29 @@ func TestHideScreensaverDoesNothingWithNoneUp(t *testing.T) {
 		})
 	}
 }
+
+func TestScreensaverToShowWeatherArtModes(t *testing.T) {
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+
+	// Instead of photos shows the screensaver even with no photo fetched.
+	if err := config.Set().Home().Slideshow(config.Slideshow{
+		Mode:    config.SlideshowScreensaver,
+		ArtMode: config.SlideshowArtInstead,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !screensaverToShow() {
+		t.Error("screensaverToShow() = false for Instead of photos")
+	}
+
+	// Between photos needs either a fetched photo or an active art turn.
+	if err := config.Set().Home().Slideshow(config.Slideshow{
+		Mode:    config.SlideshowScreensaver,
+		ArtMode: config.SlideshowArtBetween,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if home.Get().SlideshowScreensaverPhoto() == nil && screensaverToShow() {
+		t.Error("screensaverToShow() = true for Between photos with no photo and no active art turn")
+	}
+}

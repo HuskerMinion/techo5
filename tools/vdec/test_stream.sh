@@ -14,7 +14,8 @@ if command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 && command -v qemu-arm >/d
 	echo "PASS (NEON build under qemu-arm)"
 fi
 if [ $# -eq 0 ]; then
-	set -- /srv/dev/repos/session-tools/out/cronos-vdec/streams/*.h26[45]
+	if [ -z "${VDEC_STREAMS:-}" ]; then echo "SKIP streams: none given (give test streams or set VDEC_STREAMS to their folder)"; exit 0; fi
+	set -- "$VDEC_STREAMS"/*.h26[45]
 fi
 FILES=
 for f in "$@"; do [ -f "$f" ] && FILES="$FILES $f"; done

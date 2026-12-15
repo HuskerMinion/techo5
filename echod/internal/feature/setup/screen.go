@@ -105,6 +105,12 @@ type ScreenChoices struct {
 
 	// Swipe sets Swipe between clock styles, telling Home Assistant.
 	Swipe func(bool)
+	// SwipeFaces lists the built-in clock styles and installed add-on home faces in their default
+	// order; nil leaves the swipe rotation and auto-cycle controls off the page.
+	SwipeFaces func() []SwipeFace
+	// SwipeRotationChanged tells the display to reset its auto-cycle state after swipe rotation or
+	// auto-cycle settings are saved.
+	SwipeRotationChanged func()
 	// VolumeSwipe sets Swipe for volume, telling Home Assistant (#243).
 	VolumeSwipe func(bool)
 
@@ -134,6 +140,13 @@ type ScreenChoices struct {
 	// Themes is the screen's themes and light and dark mode, where it has them (the Show); nil leaves
 	// the Themes section off the page (theme.go).
 	Themes *ThemeChoices
+}
+
+// SwipeFace is one clock style or add-on home face offered in the swipe rotation list: Key is what
+// config.Screen keeps (config.ClassicSwipeKey for Classic, the style's value for other built-ins, or
+// "addon:<id>" for an add-on home face), and Label is what the page shows.
+type SwipeFace struct {
+	Key, Label string
 }
 
 // CalendarChoice is one of the calendar's look switches (display/calendar_look.go): its name and what it
@@ -176,6 +189,14 @@ var slideshowModes = []struct{ label, value string }{
 	{"web_screen_screensaver_after_a_while", config.SlideshowScreensaver},
 }
 
+// weatherArtModes are the weather art choices, by the keys of the page's words for them, with what
+// the config keeps.
+var weatherArtModes = []struct{ label, value string }{
+	{"web_off", ""},
+	{"option_instead_of_photos", config.SlideshowArtInstead},
+	{"option_between_photos", config.SlideshowArtBetween},
+}
+
 // saverClockAts are where the screensaver's clock can sit, by the keys of the page's words for them,
 // with what the config keeps.
 var saverClockAts = []struct{ label, value string }{
@@ -210,7 +231,7 @@ func screenSection(w http.ResponseWriter, token string) {
 			curName = styles[cur]
 		}
 	}
-	sectionOpen(w, "screen", tr("web_screen_title"), screenSummaryName(curName, home.Get().SlideshowMode(), home.Get().SlideshowArt())...)
+	sectionOpen(w, "screen", tr("web_screen_title"), screenSummaryName(curName, home.Get().SlideshowMode(), home.Get().SlideshowArtMode())...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "screen")
 	fmt.Fprintf(w, `<label for="clockstyle">%s</label><select id="clockstyle" name="clockstyle">`, tr("web_screen_clock_style"))
@@ -278,6 +299,53 @@ func screenSection(w http.ResponseWriter, token string) {
 		// Only where there is a Tap on the clock to set (the Show and the Spot).
 		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_screen_swipe_off_tap_nothing"))
 	}
+	if s.SwipeFaces != nil {
+		if faces := s.SwipeFaces(); len(faces) > 0 {
+			sc := config.Get().Screen
+			ordered, enabled := orderedSwipeFaces(faces, sc.SwipeOrder, sc.SwipeExclude)
+			// A visually hidden default submit button ahead of the Up/Down submit buttons keeps
+			// Enter inside a text field saving the form instead of nudging the first row.
+			fmt.Fprintf(w, `<button type="submit" class="vh" tabindex="-1" aria-hidden="true"></button>
+	 <input type="hidden" name="has_swipe_faces" value="1">
+	 <label>%s</label>
+	 <ul class="swipe-list">`, tr("web_screen_swipe_faces"))
+			for i, f := range ordered {
+				upDis, downDis := "", ""
+				if i == 0 {
+					upDis = " disabled"
+				}
+				if i == len(ordered)-1 {
+					downDis = " disabled"
+				}
+				k := html.EscapeString(f.Key)
+				lbl := html.EscapeString(f.Label)
+				fmt.Fprintf(w, `<li class="swipe-row"><input type="hidden" name="swipe_order" value="%s"><label><input type="checkbox" name="swipe_face" value="%s" style="width:auto"%s> %s</label><span class="swipe-move"><button type="submit" name="swipe_move" value="up:%s" class="quiet swipe-up" aria-label="%s"%s>%s</button><button type="submit" name="swipe_move" value="down:%s" class="quiet swipe-down" aria-label="%s"%s>%s</button></span></li>`,
+					k, k, checked(enabled[f.Key]), lbl,
+					k, html.EscapeString(trf("web_screen_move_up_s", f.Label)), upDis, tr("web_screen_move_up"),
+					k, html.EscapeString(trf("web_screen_move_down_s", f.Label)), downDis, tr("web_screen_move_down"))
+			}
+			fmt.Fprintf(w, `</ul>
+	 <p class="note">%s</p>`, tr("web_screen_swipe_faces_note"))
+			cycleMin := sc.StyleCycleMinutes
+			cycleOn := cycleMin > 0
+			// Off is stored as 0, which is valid but no interval: the menu then offers the suggested one.
+			if !cycleOn || !config.ValidStyleCycleMinutes(cycleMin) {
+				cycleMin = config.DefaultStyleCycleMinutes
+			}
+			fmt.Fprintf(w, `<p><label><input type="checkbox" name="stylecycle" value="yes" style="width:auto"%s> %s</label></p>
+	 <div class="cycleonly"><label for="stylecyclemin">%s</label><select id="stylecyclemin" name="stylecyclemin">`,
+				checked(cycleOn), tr("web_screen_auto_cycle"), tr("web_screen_auto_cycle_every"))
+			for _, m := range config.StyleCycleIntervals {
+				lbl := trf("web_screen_every_d_minutes", m)
+				if m == 1 {
+					lbl = tr("web_screen_every_1_minute")
+				}
+				fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, m, selected(m == cycleMin), lbl)
+			}
+			fmt.Fprintf(w, `</select>
+	 <p class="note">%s</p></div>`, tr("web_screen_auto_cycle_note"))
+		}
+	}
 	volume := ""
 	if !config.Get().Screen.NoVolumeSwipe {
 		volume = " checked"
@@ -323,13 +391,13 @@ func screenSection(w http.ResponseWriter, token string) {
 	for _, m := range slideshowModes {
 		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, m.value, selected(m.value == mode), tr(m.label))
 	}
-	art := ""
-	if home.Get().SlideshowArt() {
-		art = " checked"
+	fmt.Fprintf(w, `</select><label for="art">%s</label><select id="art" name="art">`, tr("web_screen_weather_art"))
+	artMode := home.Get().SlideshowArtMode()
+	for _, a := range weatherArtModes {
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, a.value, selected(a.value == artMode), tr(a.label))
 	}
 	fmt.Fprintf(w, `</select>
-	 <p><label><input type="checkbox" name="art" value="yes" style="width:auto"%s> %s</label></p>
-	 <p class="note">%s</p>`, art, tr("web_screen_weather_art"), tr("web_screen_weather_art_note"))
+	 <p class="note">%s</p>`, tr("web_screen_weather_art_note"))
 	// The screensaver's clock and its weather are only there in screensaver mode: the page leaves them
 	// out for the other two (.saveronly, tabs.go).
 	fmt.Fprintf(w, `<div class="saveronly"><label for="saverclock">%s</label><select id="saverclock" name="saverclock">`, tr("web_screen_saver_clock"))
@@ -713,18 +781,22 @@ func sunSensors(w http.ResponseWriter) {
 }
 
 // screenSummaryName is the line on the shut card: the clock style, and what the slideshow does.
-func screenSummaryName(style, slideshow string, art bool) []string {
+func screenSummaryName(style, slideshow, artMode string) []string {
 	var out []string
 	if style != "" {
 		out = append(out, trf("web_screen_s_clock", style))
 	}
 	switch {
-	case slideshow == config.SlideshowBackground && art:
+	case slideshow == config.SlideshowBackground && artMode == config.SlideshowArtInstead:
 		out = append(out, tr("web_screen_art_behind_clock"))
+	case slideshow == config.SlideshowBackground && artMode == config.SlideshowArtBetween:
+		out = append(out, tr("web_screen_photos_and_art_behind_clock"))
 	case slideshow == config.SlideshowBackground:
 		out = append(out, tr("web_screen_photos_behind_clock"))
-	case slideshow == config.SlideshowScreensaver && art:
+	case slideshow == config.SlideshowScreensaver && artMode == config.SlideshowArtInstead:
 		out = append(out, tr("web_screen_art_as_screensaver"))
+	case slideshow == config.SlideshowScreensaver && artMode == config.SlideshowArtBetween:
+		out = append(out, tr("web_screen_photos_and_art_as_screensaver"))
 	case slideshow == config.SlideshowScreensaver:
 		out = append(out, tr("web_screen_photos_as_screensaver"))
 	default:
@@ -766,6 +838,21 @@ func saveScreen(r *http.Request) string {
 	}
 	if !known {
 		return tr("web_screen_not_a_slideshow")
+	}
+	artVals, sentArt := r.PostForm["art"]
+	if sentArt && len(artVals) > 0 && artVals[0] == "yes" {
+		// A page loaded before the choice had three ways sends the old switch's "yes", which meant
+		// weather art instead of photos: kept as that, not refused with the rest of the screen.
+		artVals = []string{config.SlideshowArtInstead}
+	}
+	if sentArt {
+		known = false
+		for _, a := range weatherArtModes {
+			known = known || a.value == artVals[0]
+		}
+		if !known {
+			return tr("web_screen_not_a_weather_art")
+		}
 	}
 	// Only when the page sent it: a form from before it had the row leaves the screensaver as it is.
 	saverClock, sentClock := r.PostForm["saverclock"]
@@ -862,6 +949,29 @@ func saveScreen(r *http.Request) string {
 			}
 		}
 	}
+	_, hasSwipeFaces := r.PostForm["has_swipe_faces"]
+	var swipeOrder, swipeExclude []string
+	var cycleMin int
+	if hasSwipeFaces && s.SwipeFaces != nil {
+		if r.PostFormValue("stylecycle") == "yes" {
+			m, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("stylecyclemin")))
+			if err != nil || m <= 0 || !config.ValidStyleCycleMinutes(m) {
+				return tr("web_screen_not_a_cycle_interval")
+			}
+			cycleMin = m
+		}
+		faces := s.SwipeFaces()
+		swipeOrder, swipeExclude = normalizeSwipeRotation(
+			faces,
+			r.PostForm["swipe_order"],
+			r.PostForm["swipe_face"],
+			r.PostFormValue("swipe_move"),
+		)
+		// Refuse an empty rotation so saving cannot silently leave swipe and auto-cycle dead.
+		if len(faces) > 0 && len(swipeExclude) >= len(faces) {
+			return tr("web_screen_swipe_faces_empty")
+		}
+	}
 	if byName {
 		if styleName != "" && styleName != s.StyleNow() {
 			s.ChooseStyle(styleName)
@@ -886,6 +996,25 @@ func saveScreen(r *http.Request) string {
 			s.Swipe(on)
 		} else if err := config.Set().Screen().NoStyleSwipe(!on); err != nil {
 			return tr("web_screen_swipe_not_saved")
+		}
+	}
+	if hasSwipeFaces && s.SwipeFaces != nil {
+		cur := config.Get().Screen
+		changed := false
+		if !slices.Equal(swipeOrder, cur.SwipeOrder) || !slices.Equal(swipeExclude, cur.SwipeExclude) {
+			if err := config.Set().Screen().SwipeFaces(swipeOrder, swipeExclude); err != nil {
+				return tr("web_screen_swipe_faces_not_saved")
+			}
+			changed = true
+		}
+		if cycleMin != cur.StyleCycleMinutes {
+			if err := config.Set().Screen().StyleCycleMinutes(cycleMin); err != nil {
+				return tr("web_screen_auto_cycle_not_saved")
+			}
+			changed = true
+		}
+		if changed && s.SwipeRotationChanged != nil {
+			s.SwipeRotationChanged()
 		}
 	}
 	if on := r.PostFormValue("volumeswipe") == "yes"; on == config.Get().Screen.NoVolumeSwipe {
@@ -925,10 +1054,11 @@ func saveScreen(r *http.Request) string {
 	}
 	h := home.Get()
 	h.ChooseSlideshowMode(mode)
-	// The mode first, then the art: ticking weather art with the slideshow off turns it on behind the
-	// clock (SetSlideshowArt), and choosing Off with the art already ticked turns the slideshow off.
-	if on := r.PostFormValue("art") == "yes"; on != h.SlideshowArt() {
-		h.SetSlideshowArt(on)
+	// The mode first, then the art: choosing a weather art mode with the slideshow off turns it on
+	// behind the clock (ChooseSlideshowArt), and choosing Off with the art already set turns the
+	// slideshow off.
+	if sentArt && artVals[0] != h.SlideshowArtMode() {
+		h.ChooseSlideshowArt(artVals[0])
 	}
 	if sentClock {
 		h.ChooseSlideshowOverlay(saverClock[0])
@@ -938,7 +1068,7 @@ func saveScreen(r *http.Request) string {
 		h.SetSlideshowWeather(r.PostFormValue("saverweather") == "yes")
 		h.SetSlideshowCountdown(r.PostFormValue("savercountdown") == "yes")
 	}
-	slog.Info("setup page: screen set", "clock style", strings.ToLower(styleLog), "slideshow", mode, "art", h.SlideshowArt())
+	slog.Info("setup page: screen set", "clock style", strings.ToLower(styleLog), "slideshow", mode, "art", h.SlideshowArtMode())
 	return ""
 }
 
@@ -985,4 +1115,92 @@ func (s *ScreenChoices) skinNames() []string {
 		return s.SkinList()
 	}
 	return s.Skins
+}
+
+// orderedSwipeFaces arranges the installed faces in the saved order, skipping faces that are no
+// longer installed and appending newly installed faces at the end, alongside which keys are ticked.
+func orderedSwipeFaces(installed []SwipeFace, savedOrder, savedExclude []string) ([]SwipeFace, map[string]bool) {
+	byKey := make(map[string]SwipeFace, len(installed))
+	for _, f := range installed {
+		byKey[f.Key] = f
+	}
+	excluded := make(map[string]bool, len(savedExclude))
+	for _, k := range savedExclude {
+		excluded[k] = true
+	}
+	seen := make(map[string]bool, len(installed))
+	out := make([]SwipeFace, 0, len(installed))
+	for _, k := range savedOrder {
+		if f, ok := byKey[k]; ok && !seen[k] {
+			seen[k] = true
+			out = append(out, f)
+		}
+	}
+	for _, f := range installed {
+		if !seen[f.Key] {
+			seen[f.Key] = true
+			out = append(out, f)
+		}
+	}
+	enabled := make(map[string]bool, len(out))
+	for _, f := range out {
+		enabled[f.Key] = !excluded[f.Key]
+	}
+	return out, enabled
+}
+
+// normalizeSwipeRotation turns the submitted order, ticked keys and optional no-script move action
+// into the order and exclusion lists stored in config.Screen. A face installed between page render
+// and save is appended and kept ticked; a default order with nothing excluded returns nil, nil so
+// omitempty keeps the default config clean.
+func normalizeSwipeRotation(installed []SwipeFace, submittedOrder, submittedEnabled []string, move string) (order, exclude []string) {
+	byKey := make(map[string]bool, len(installed))
+	for _, f := range installed {
+		byKey[f.Key] = true
+	}
+	seen := make(map[string]bool, len(installed))
+	submittedSet := make(map[string]bool, len(submittedOrder))
+	order = make([]string, 0, len(installed))
+	for _, k := range submittedOrder {
+		if byKey[k] && !seen[k] {
+			seen[k] = true
+			submittedSet[k] = true
+			order = append(order, k)
+		}
+	}
+	for _, f := range installed {
+		if !seen[f.Key] {
+			seen[f.Key] = true
+			order = append(order, f.Key)
+		}
+	}
+	if k, ok := strings.CutPrefix(move, "up:"); ok {
+		if i := slices.Index(order, k); i > 0 {
+			order[i-1], order[i] = order[i], order[i-1]
+		}
+	} else if k, ok := strings.CutPrefix(move, "down:"); ok {
+		if i := slices.Index(order, k); i >= 0 && i+1 < len(order) {
+			order[i], order[i+1] = order[i+1], order[i]
+		}
+	}
+	checkedSet := make(map[string]bool, len(submittedEnabled))
+	for _, k := range submittedEnabled {
+		checkedSet[k] = true
+	}
+	for _, k := range order {
+		if submittedSet[k] && !checkedSet[k] {
+			exclude = append(exclude, k)
+		}
+	}
+	sameOrder := len(order) == len(installed)
+	for i := range order {
+		if !sameOrder || order[i] != installed[i].Key {
+			sameOrder = false
+			break
+		}
+	}
+	if sameOrder {
+		order = nil
+	}
+	return order, exclude
 }
