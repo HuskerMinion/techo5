@@ -1007,6 +1007,163 @@ DCEOF
 )
 chmod 0700 /run/display-check 2>/dev/null
 
+# Try 15: the speaker, as a script in /run like the checks above: `sh /run/speaker-check` (silent) and,
+# only with the owner's go, `sh /run/speaker-check play` (a pinned -48 dBFS tone the host copies to
+# /run/tone.wav). It ends with a 'SPEAKER CHECKS:' block.
+(umask 077; cat > /run/speaker-check <<'SCEOF'
+#!/bin/sh
+# SPEAKER check (written to /run by the trial's init; run it over SSH):
+#   sh /run/speaker-check          silent: the DAC's binding, the controls, the playback device opened
+#                                  with the amplifier off; nothing is heard
+#   sh /run/speaker-check play     the quiet tone: only with the owner's go, said right before
+# play sets the speaker path exactly as echod does on this board (paths_spot.go: initSequence then the
+# speaker pathSequence; HP Driver Gain 9 = +3 dB, PCM Playback Volume 127 = 0 dB), reads every value
+# back and refuses on any difference, then plays /run/tone.wav (pinned by its sha256: 1 kHz, 3 s,
+# -48 dBFS peak, below TECHO5's lowest volume step, which is -45.8 dB) with the amplifier on only for
+# the tone. A guard turns the amplifier off and stops the tone if a level rises. The microphones record
+# meanwhile, and the 1 kHz level they heard is reported, so nothing rests on hearing it.
+MODE=${1:-silent}
+R=${SC_RUN:-/run}/speaker
+mkdir -p "$R" && chmod 700 "$R"
+T=$R/summary
+: > "$T"
+res() { echo "  $*" >> "$T"; }
+TONE=${SC_RUN:-/run}/tone.wav
+TONE_SHA=0019c23554ee1d38e36978a75454af58996a2ac60aecbbee3522198d950a8559
+AMP=Ext_Speaker_Amp_Switch
+GAIN="HP Driver Gain Volume"
+PCMV="PCM Playback Volume"
+GAIN_MAX=9
+PCMV_MAX=127
+
+# val NAME: the control's current value(s), as amixer prints them after "values=" (enums as numbers).
+val() { amixer -c 0 cget name="$1" 2>/dev/null | sed -n 's/^ *: values=//p' | head -n 1; }
+# put NAME VALUE: set a control; enums by name (Off, On, ...), numbers as numbers.
+put() { amixer -c 0 cset name="$1" "$2" >/dev/null 2>&1; }
+amp_off() { put "$AMP" Off; }
+# A tone must never be left with the amplifier on: any exit turns it off.
+trap 'amp_off' EXIT INT TERM HUP
+
+echo "=== codec and card"
+cat /proc/asound/cards
+d=/sys/bus/i2c/devices/2-0018
+drv=$(readlink "$d/driver" 2>/dev/null); drv=${drv##*/}
+echo "2-0018: $(cat "$d/name" 2>/dev/null) driver ${drv:-none}"
+[ -n "$drv" ] && res "dac 2-0018: bound to $drv" || res "dac 2-0018: FAIL not bound"
+grep -q mt8163-rook /proc/asound/cards && res "card: mt8163-rook" || res "card: FAIL no mt8163-rook card"
+ls -l /dev/snd/ 2>&1
+amixer -c 0 controls > "$R/controls" 2>&1
+n=$(wc -l < "$R/controls")
+miss=
+for c in "$AMP" Audio_LineOut_Setting "Amp Fault Enable" "Ignore Ramp Up" "Right Channel Only" "$GAIN" "$PCMV" \
+	"HPL Output Mixer L_DAC Switch" "HPR Output Mixer R_DAC Switch"; do
+	grep -q "name='$c'" "$R/controls" || miss="$miss '$c'"
+done
+[ -z "$miss" ] && res "controls: $n, every one echod sets is there" || res "controls: $n, FAIL missing:$miss"
+dmesg | grep -iE 'aic32x4|tlv320|mt8163-rook|rook-sound|amp.?fault|asoc' | tail -n 20
+
+amp_off
+a=$(val "$AMP")
+[ "$a" = 0 ] && res "amplifier: off (reads $a)" || res "amplifier: FAIL reads '$a' after Off"
+
+# The playback device opens and takes a stream with the amplifier off: one second of zeros.
+if [ "$a" = 0 ]; then
+	if head -c 192000 /dev/zero | aplay -q -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 > "$R/aplay0" 2>&1; then
+		res "playback device hw:0,0: opened and took 1 s of silence, amplifier off"
+	else
+		res "playback device hw:0,0: FAIL $(tr '\n' ' ' < "$R/aplay0")"
+	fi
+fi
+
+if [ "$MODE" = play ]; then
+	echo "=== play"
+	ok=1
+	sum=$(sha256sum "$TONE" 2>/dev/null); sum=${sum%% *}
+	[ "$sum" = "$TONE_SHA" ] || { res "play: REFUSED, $TONE is not the pinned tone (${sum:-missing})"; ok=; }
+	# echod's initSequence, then its speaker pathSequence (paths_spot.go), the amplifier off throughout.
+	if [ -n "$ok" ]; then
+		put Audio_LineOut_Setting Off
+		put "Ignore Ramp Up" Off
+		put "$GAIN" 0
+		put "HPL Output Mixer L_DAC Switch" on
+		put "HPR Output Mixer R_DAC Switch" on
+		put "Right Channel Only" On
+		put "$GAIN" $GAIN_MAX
+		put "$PCMV" $PCMV_MAX
+		put "Amp Fault Enable" On
+		for want in "$AMP=0" "Audio_LineOut_Setting=0" "Ignore Ramp Up=0" "Right Channel Only=1" \
+			"$GAIN=$GAIN_MAX,$GAIN_MAX" "$PCMV=$PCMV_MAX,$PCMV_MAX" "Amp Fault Enable=1" \
+			"HPL Output Mixer L_DAC Switch=on" "HPR Output Mixer R_DAC Switch=on"; do
+			got=$(val "${want%=*}")
+			[ "$got" = "${want##*=}" ] || { res "play: REFUSED, ${want%=*} reads '$got', not '${want##*=}'"; ok=; }
+		done
+	fi
+	if [ -n "$ok" ]; then
+		res "path: as echod sets it, read back: driver gain $(val "$GAIN") (+3 dB), PCM $(val "$PCMV") (0 dB), line-out off, amp fault on"
+		# The microphones for 6 s: 1 s before the tone, the tone, and after.
+		arecord -q -D hw:0,1 -t raw -f S24_3LE -r 16000 -c 6 -d 6 "$R/mics.raw" > "$R/arec" 2>&1 &
+		rec=$!
+		sleep 1
+		# The guard: every 0.2 s, a level above the pinned ones turns the amplifier off and stops the tone.
+		( while :; do
+			g=$(val "$GAIN"); p=$(val "$PCMV")
+			if [ "${g%%,*}" -gt $GAIN_MAX ] 2>/dev/null || [ "${g##*,}" -gt $GAIN_MAX ] 2>/dev/null ||
+				[ "${p%%,*}" -gt $PCMV_MAX ] 2>/dev/null || [ "${p##*,}" -gt $PCMV_MAX ] 2>/dev/null; then
+				amp_off; killall aplay 2>/dev/null; echo "GUARD: gain $g pcm $p" >> "$R/guard"; exit 0
+			fi
+			sleep 0.2 2>/dev/null || sleep 1
+		done ) &
+		guard=$!
+		put "$AMP" On
+		res "amplifier on: reads $(val "$AMP")"
+		aplay -q -D hw:0,0 "$TONE" > "$R/aplay1" 2>&1; st=$?
+		amp_off
+		kill $guard 2>/dev/null
+		res "tone: aplay exit $st$( [ -s "$R/aplay1" ] && echo ", $(tr '\n' ' ' < "$R/aplay1")"); amplifier off after, reads $(val "$AMP")"
+		[ -s "$R/guard" ] && res "GUARD TRIPPED: $(cat "$R/guard")"
+		wait $rec
+		# The 1 kHz level the microphones heard, per 0.25 s block (Goertzel, mics 1-4, dBFS of a 1 kHz
+		# sine), against the level before the tone.
+		od -An -v -tu1 -w18 "$R/mics.raw" | awk '
+		function s24(lo, mid, hi,   v) { v = lo + 256 * mid + 65536 * hi; if (v >= 8388608) v -= 16777216; return v / 8388608 }
+		BEGIN { N = 4000; k = 2 * cos(2 * 3.14159265358979 * 1000 / 16000) }
+		NF == 18 {
+			for (ch = 0; ch < 4; ch++) {
+				x = s24($(3 * ch + 1), $(3 * ch + 2), $(3 * ch + 3))
+				s0 = x + k * a1[ch] - a2[ch]; a2[ch] = a1[ch]; a1[ch] = s0
+			}
+			if (++i == N) {
+				p = 0
+				for (ch = 0; ch < 4; ch++) { p += a1[ch] * a1[ch] + a2[ch] * a2[ch] - k * a1[ch] * a2[ch]; a1[ch] = 0; a2[ch] = 0 }
+				p /= 4; amp = 2 * sqrt(p > 0 ? p : 0) / N
+				db = amp > 0 ? 20 * log(amp) / log(10) : -200
+				nb++; line = line sprintf(" %.0f", db)
+				if (nb <= 3) base += db
+				if (nb >= 5 && nb <= 16 && (top == "" || db > top)) top = db
+				i = 0
+			}
+		}
+		END {
+			if (nb < 16) { print "  mics: FAIL only " nb " blocks recorded"; exit }
+			base /= 3
+			printf "  mics, 1 kHz per 0.25 s (dBFS):%s\n", line
+			printf "  mics: 1 kHz %.1f dBFS before the tone, %.1f at most during it: %s\n", base, top, \
+				(top - base >= 10 ? "HEARD (" sprintf("%.0f", top - base) " dB above)" : "not above the room (" sprintf("%.0f", top - base) " dB)")
+		}' >> "$T"
+		rm -f "$R/mics.raw"
+		dmesg | grep -iE 'amp.?fault|aic32x4|underrun|xrun' | tail -n 5
+	fi
+fi
+amp_off
+
+echo
+echo "SPEAKER CHECKS:"
+cat "$T"
+echo "SPEAKER CHECKS END"
+SCEOF
+)
+chmod 0700 /run/speaker-check 2>/dev/null
+
 # Secondary bench access: USB CDC-ACM serial gadget (/dev/ttyGS0) on usb0.
 G=/sys/kernel/config/usb_gadget/rook
 if mkdir -p "$G" 2>/dev/null; then
