@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 )
 
@@ -115,7 +116,7 @@ func TestTilesInWords(t *testing.T) {
 	} {
 		var o options
 		_ = json.Unmarshal([]byte(c.options), &o)
-		p := describe(Tile{Entity: c.entity, Name: "N", State: c.state, A: json.RawMessage(c.attrs)}, o)
+		p := describe(Tile{Entity: c.entity, Name: "N", State: c.state, A: json.RawMessage(c.attrs)}, o, "")
 		if p.Value != c.value || p.Icon != c.icon || p.On != c.on || p.Gone != c.gone || p.Taps != c.taps || (p.Level != nil) != c.level {
 			t.Errorf("%s %s: %q %q on=%v gone=%v taps=%v level=%v; want %q %q on=%v gone=%v taps=%v level=%v",
 				c.entity, c.state, p.Value, p.Icon, p.On, p.Gone, p.Taps, p.Level != nil, c.value, c.icon, c.on, c.gone, c.taps, c.level)
@@ -127,7 +128,7 @@ func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 func TestTheStatesIconWinsOverTheTiles(t *testing.T) {
 	off, _ := mdi.Rune("lightbulb-outline")
-	p := describe(Tile{Entity: "light.a", State: "off", Icon: json.RawMessage(itoa(int(off)))}, options{Icon: json.RawMessage(`"F0335"`)})
+	p := describe(Tile{Entity: "light.a", State: "off", Icon: json.RawMessage(itoa(int(off)))}, options{Icon: json.RawMessage(`"F0335"`)}, "")
 	if p.Icon != "lightbulb-outline" {
 		t.Errorf("icon %q, want the state's", p.Icon)
 	}
@@ -736,12 +737,12 @@ func TestAPlayersCover(t *testing.T) {
 		{"unavailable", `{}`, `{"pic":"0a1b2c3d4e"}`, ""},
 		{"playing", `{}`, `{}`, ""},
 	} {
-		p := describe(Tile{Entity: "media_player.k", State: c.state, A: json.RawMessage(c.a), X: json.RawMessage(c.x)}, options{})
+		p := describe(Tile{Entity: "media_player.k", State: c.state, A: json.RawMessage(c.a), X: json.RawMessage(c.x)}, options{}, "")
 		if p.Cover != c.want {
 			t.Errorf("%s %s %s: cover %q, want %q", c.state, c.a, c.x, p.Cover, c.want)
 		}
 	}
-	if p := describe(Tile{Entity: "light.k", State: "on", X: json.RawMessage(`{"pic":"0a1b2c3d4e"}`)}, options{}); p.Cover != "" {
+	if p := describe(Tile{Entity: "light.k", State: "on", X: json.RawMessage(`{"pic":"0a1b2c3d4e"}`)}, options{}, ""); p.Cover != "" {
 		t.Errorf("a light names a cover: %q", p.Cover)
 	}
 }
@@ -820,5 +821,44 @@ func TestAnAlarmTileGivesTheEntryDelayAndTheWakeOption(t *testing.T) {
 	}
 	if got := Entities("alarm_control_panel"); len(got) != 2 || got[0] != "alarm_control_panel.a" || got[1] != "alarm_control_panel.b" {
 		t.Errorf("entities %v", got)
+	}
+}
+
+// A tile's words are in the screen's language (#1008), and a state the catalog has no word for keeps
+// Home Assistant's own.
+func TestTilesInTheScreensLanguage(t *testing.T) {
+	for _, c := range []struct{ entity, state, attrs, want string }{
+		{"binary_sensor.d", "off", `{"device_class":"door"}`, "Geschlossen"},
+		{"scene.m", "2026-10-19T17:00:00+00:00", `{}`, "Zum Ausführen tippen"},
+		{"cover.g", "open", `{"current_position":40}`, "Offen · 40%"},
+		{"weather.home", "partlycloudy", `{"temperature":5,"temperature_unit":"°C"}`, "5°C · " + locale.Sky("partlycloudy", "de")},
+		{"vacuum.r", "docked", `{}`, "In der Station"},
+		{"climate.l", "heat", `{"temperature":21,"current_temperature":20.5}`, "20.5° · Heizen · 21°"},
+		{"person.a", "not_home", `{}`, "Abwesend"},
+		{"light.p", "unavailable", `{}`, "Nicht verfügbar"},
+		{"select.mode", "eco_plus", `{}`, "Eco plus"},
+	} {
+		p := describe(Tile{Entity: c.entity, Name: "N", State: c.state, A: json.RawMessage(c.attrs)}, options{}, "de")
+		if p.Value != c.want {
+			t.Errorf("%s %s: %q, want %q", c.entity, c.state, p.Value, c.want)
+		}
+	}
+}
+
+// Every key a tile's words are looked up by is in the English catalog: a key that is not is drawn as
+// it is written.
+func TestTileWordKeysAreInTheCatalog(t *testing.T) {
+	keys := []string{"tessera_running", "tessera_tap_to_run", "tessera_tap_to_press", "tessera_unavailable",
+		"tessera_tap_again_to_unlock", "tessera_tap_again_to_open"}
+	for _, k := range stateKeys {
+		keys = append(keys, k)
+	}
+	for _, class := range []string{"door", "motion", "moisture", "lock", "battery", "connectivity", "problem", "smoke", ""} {
+		keys = append(keys, binaryKey(class, true), binaryKey(class, false))
+	}
+	for _, k := range keys {
+		if locale.Text("", k) == k {
+			t.Errorf("%s is not in the catalog", k)
+		}
 	}
 }
