@@ -356,3 +356,157 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 		t.Fatal("auto-cycle reported a change on a single-face list already showing that face")
 	}
 }
+
+// A 1-minute cycle on a once-a-minute redraw (even waking slightly early at 59.99 s) must step
+// every minute, overshoot remainder must carry into the next interval, pauses must keep freezing
+// elapsed time, and styleCycleWait must cap frame sleep to the time remaining.
+func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
+	base := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+
+	// Once-a-minute redraws with sub-second early wakes step every minute rather than taking two.
+	var c styleCycle
+	clk := base
+	if c.tick(clk, true, 1) {
+		t.Fatal("fired on initial anchor tick")
+	}
+	for i, step := range []time.Duration{
+		59*time.Second + 990*time.Millisecond,
+		59*time.Second + 990*time.Millisecond,
+		59*time.Second + 600*time.Millisecond,
+		time.Minute,
+		59*time.Second + 990*time.Millisecond,
+	} {
+		clk = clk.Add(step)
+		if !c.tick(clk, true, 1) {
+			t.Fatalf("minute redraw %d (step %v): did not fire", i+1, step)
+		}
+	}
+
+	// Late redraws carry the remainder into the next interval so the cadence does not drift.
+	var carry styleCycle
+	clk = base
+	carry.tick(clk, true, 1)
+	clk = clk.Add(63 * time.Second)
+	if !carry.tick(clk, true, 1) {
+		t.Fatal("did not fire at 63s")
+	}
+	if wait, ok := carry.nextWait(1); !ok || wait != 57*time.Second {
+		t.Fatalf("nextWait after 63s = (%v, %v), want (57s, true)", wait, ok)
+	}
+	clk = clk.Add(56 * time.Second) // 3s carried + 56s = 59s < 59.5s
+	if carry.tick(clk, true, 1) {
+		t.Fatal("fired early with carried remainder")
+	}
+	clk = clk.Add(time.Second) // total 60s
+	if !carry.tick(clk, true, 1) {
+		t.Fatal("did not fire at 60s with carried remainder")
+	}
+
+	// A multi-interval jump still fires once and keeps the modulo remainder without double-firing.
+	var jump styleCycle
+	clk = base
+	jump.tick(clk, true, 1)
+	clk = clk.Add(3*time.Minute + 5*time.Second)
+	if !jump.tick(clk, true, 1) {
+		t.Fatal("did not fire after 3m05s jump")
+	}
+	if wait, ok := jump.nextWait(1); !ok || wait != 55*time.Second {
+		t.Fatalf("nextWait after 3m05s jump = (%v, %v), want (55s, true)", wait, ok)
+	}
+	if jump.tick(clk.Add(time.Second), true, 1) {
+		t.Fatal("double-fired 1s after multi-interval jump")
+	}
+
+	// Pauses freeze elapsed time and report no active wait until eligible ticks resume.
+	var paused styleCycle
+	if wait, ok := paused.nextWait(1); ok || wait != 0 {
+		t.Fatalf("nextWait before anchor = (%v, %v), want (0, false)", wait, ok)
+	}
+	clk = base
+	paused.tick(clk, true, 1)
+	clk = clk.Add(25 * time.Second)
+	if paused.tick(clk, true, 1) {
+		t.Fatal("fired at 25s")
+	}
+	if wait, ok := paused.nextWait(1); !ok || wait != 35*time.Second {
+		t.Fatalf("nextWait at 25s = (%v, %v), want (35s, true)", wait, ok)
+	}
+	paused.pause()
+	if wait, ok := paused.nextWait(1); ok || wait != 0 {
+		t.Fatalf("nextWait while paused = (%v, %v), want (0, false)", wait, ok)
+	}
+	clk = clk.Add(10 * time.Minute)
+	if paused.tick(clk, true, 1) {
+		t.Fatal("fired immediately on resuming after pause")
+	}
+	if wait, ok := paused.nextWait(1); !ok || wait != 35*time.Second {
+		t.Fatalf("nextWait on resume = (%v, %v), want (35s, true)", wait, ok)
+	}
+	clk = clk.Add(34*time.Second + 600*time.Millisecond) // 25s + 34.6s = 59.6s >= 59.5s
+	if !paused.tick(clk, true, 1) {
+		t.Fatal("did not fire once remaining time elapsed after pause")
+	}
+
+	// End-to-end Display.styleCycleStep and styleCycleWait on a 1-minute cycle with once-a-minute
+	// redraws: steps every minute and caps frame sleep when a frame wakes slightly early.
+	fh, d, _ := useFaceHost(t)
+	t.Cleanup(clearCycleStyle)
+	fh.mu.Lock()
+	fh.addons = []addonhost.FaceAddon{{ID: "radio", Name: "Radio"}}
+	fh.mu.Unlock()
+	refreshAddonFaces()
+
+	var exclude []string
+	for _, f := range swipeFaceOptions() {
+		if f.Key != config.ClassicSwipeKey && f.Key != styleFlip && f.Key != "addon:radio" {
+			exclude = append(exclude, f.Key)
+		}
+	}
+	if err := config.Set().Screen().SwipeFaces([]string{config.ClassicSwipeKey, styleFlip, "addon:radio"}, exclude); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().StyleCycleMinutes(1); err != nil {
+		t.Fatal(err)
+	}
+
+	clk = base
+	if d.styleCycleStep(clk, true) {
+		t.Fatal("advanced on initial anchor")
+	}
+	for _, want := range []string{styleFlip, "addon:radio", styleClassic, styleFlip} {
+		clk = clk.Add(59*time.Second + 990*time.Millisecond)
+		if !d.styleCycleStep(clk, true) {
+			t.Fatalf("did not advance to %q on 59.99s minute redraw", want)
+		}
+		if got := clockStyle(); got != want {
+			t.Fatalf("displayed style = %q, want %q", got, want)
+		}
+	}
+
+	// An early wake at 59s does not fire yet, and styleCycleWait caps a 60s sleep down to 1s.
+	clk = clk.Add(59 * time.Second)
+	if d.styleCycleStep(clk, true) {
+		t.Fatal("advanced 1s early")
+	}
+	wait, ok := d.styleCycleWait(true)
+	if !ok || wait != time.Second {
+		t.Fatalf("styleCycleWait at 59s = (%v, %v), want (1s, true)", wait, ok)
+	}
+	if wait, ok := d.styleCycleWait(false); ok || wait != 0 {
+		t.Fatalf("styleCycleWait while ineligible = (%v, %v), want (0, false)", wait, ok)
+	}
+	clk = clk.Add(min(time.Minute, wait))
+	if !d.styleCycleStep(clk, true) || clockStyle() != "addon:radio" {
+		t.Fatalf("did not advance to addon:radio after capped wait, got %q", clockStyle())
+	}
+
+	if err := config.Set().Screen().StyleCycleMinutes(0); err != nil {
+		t.Fatal(err)
+	}
+	if wait, ok := d.styleCycleWait(true); ok || wait != 0 {
+		t.Fatalf("styleCycleWait with cycling off = (%v, %v), want (0, false)", wait, ok)
+	}
+}

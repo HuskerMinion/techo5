@@ -3906,8 +3906,11 @@ func (d *Display) frame() (next time.Duration) {
 	d.callShown = s.callButton
 	d.mu.Unlock()
 
-	if d.styleCycleStep(now, styleCycleEligible(&s, boring, d.answerUp(now))) {
+	cycleEligible := styleCycleEligible(&s, boring, d.answerUp(now))
+	if d.styleCycleStep(now, cycleEligible) {
 		d.wake()
+	} else if wait, ok := d.styleCycleWait(cycleEligible); ok {
+		defer func() { next = min(next, max(wait, 10*time.Millisecond)) }()
 	}
 
 	if s.showVideo && s.videoLive {

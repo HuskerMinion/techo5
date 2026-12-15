@@ -2217,8 +2217,11 @@ func (d *Display) frame() (next time.Duration) {
 	d.redShown = s.nightClockFace()
 	nightGlow := d.nightGlow
 	d.mu.Unlock()
-	if d.styleCycleStep(now, styleCycleEligibleSpot(&s, boring, nightGlow, d.answerUp(now))) {
+	cycleEligible := styleCycleEligibleSpot(&s, boring, nightGlow, d.answerUp(now))
+	if d.styleCycleStep(now, cycleEligible) {
 		d.wake()
+	} else if wait, ok := d.styleCycleWait(cycleEligible); ok {
+		defer func() { next = min(next, max(wait, 10*time.Millisecond)) }()
 	}
 	d.pressScene(&s, now)
 	if s.showVideo && s.videoLive {

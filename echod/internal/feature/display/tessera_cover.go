@@ -35,20 +35,27 @@ const (
 	tessCoverRetry = 2 * time.Minute // after a cover that would not come
 )
 
-// tessCovers are the covers the Tessera page draws, by entity.
-var tessCovers = &tessCoverSet{covers: map[string]*tessCover{}}
+// tessCoverKey identifies a cached cover by player entity and tile size so two tiles of the same
+// player at different sizes on one page each keep their own scaled copy instead of evicting each other.
+type tessCoverKey struct {
+	entity string
+	size   image.Point
+}
+
+// tessCovers are the covers the Tessera page draws, by entity and tile size.
+var tessCovers = &tessCoverSet{covers: map[tessCoverKey]*tessCover{}}
 
 type tessCoverSet struct {
 	mu     sync.Mutex
-	covers map[string]*tessCover
+	covers map[tessCoverKey]*tessCover
 	wake   func() // a cover came, to draw
 }
 
 type tessCover struct {
 	mark     string      // the cover it is of
-	size     image.Point // the tile's
-	img      *image.RGBA // the cover at size, nil until it comes
+	img      *image.RGBA // the cover at the key's size, nil until it comes
 	fetching bool
+	want     string    // a newer cover asked for while this one was on its way
 	failed   time.Time // when it last would not come
 	drawn    time.Time
 }
@@ -63,8 +70,8 @@ func tessCoverBig(t tessera.Placed) bool {
 	return t.Cols >= 2 || t.Rows >= 2
 }
 
-// frame is entity's cover named mark at size, nil until there is one; the first ask for a cover, or for
-// it at another size, fetches it.
+// frame is entity's cover named mark at size, nil until there is one; the first ask for a cover at
+// a given size fetches it.
 func (s *tessCoverSet) frame(entity, mark string, size image.Point) *image.RGBA {
 	if mark == "" || size.X <= 0 || size.Y <= 0 {
 		return nil
@@ -72,46 +79,57 @@ func (s *tessCoverSet) frame(entity, mark string, size image.Point) *image.RGBA 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	for e, c := range s.covers {
+	for k, c := range s.covers {
 		if !c.fetching && now.Sub(c.drawn) > tessCoverIdle {
-			delete(s.covers, e)
+			delete(s.covers, k)
 		}
 	}
-	c, ok := s.covers[entity]
-	if !ok || c.mark != mark || c.size != size {
+	key := tessCoverKey{entity: entity, size: size}
+	c, ok := s.covers[key]
+	if !ok || c.mark != mark {
 		if ok && c.fetching {
 			c.drawn = now
+			c.want = mark
 			return nil // the one on its way is let finish: it is dropped for this one when it lands
 		}
-		c = &tessCover{mark: mark, size: size}
-		s.covers[entity] = c
+		c = &tessCover{mark: mark}
+		s.covers[key] = c
 	}
 	c.drawn = now
 	if c.img == nil && !c.fetching && now.Sub(c.failed) > tessCoverRetry {
 		c.fetching = true
-		safe.Go("tessera cover", func() { s.fetch(entity, mark, size) })
+		safe.Go("tessera cover", func() { s.fetch(key, mark) })
 	}
 	return c.img
 }
 
-// fetch gets entity's cover, scales it to fill size and keeps it, if the tile still wants it.
-func (s *tessCoverSet) fetch(entity, mark string, size image.Point) {
-	img, err := s.load(entity, size)
+// fetch gets key's cover, scales it to fill key.size and keeps it, if the tile still wants it.
+func (s *tessCoverSet) fetch(key tessCoverKey, mark string) {
+	img, err := s.load(key.entity, key.size)
 	s.mu.Lock()
-	c := s.covers[entity]
+	c := s.covers[key]
 	if c == nil {
 		s.mu.Unlock()
 		return
 	}
 	c.fetching = false
-	if c.mark != mark || c.size != size {
+	if c.mark != mark {
 		s.mu.Unlock()
-		return // another cover, or another size, is wanted since: the next frame asks for it
+		return // another cover is wanted since: the next frame asks for it
 	}
 	if err != nil {
 		c.failed = time.Now()
+		// A newer cover asked for meanwhile is asked for again now, not at some later redraw: only a
+		// cover that came wakes the page otherwise.
+		wake := s.wake
+		if c.want == "" || c.want == mark {
+			wake = nil
+		}
 		s.mu.Unlock()
-		slog.Debug("tessera cover", "entity", entity, "err", err)
+		slog.Debug("tessera cover", "entity", key.entity, "err", err)
+		if wake != nil {
+			wake()
+		}
 		return
 	}
 	c.img = img

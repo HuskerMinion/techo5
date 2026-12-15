@@ -143,6 +143,11 @@ func activeCycleStyle(list []clockStyleChoice) (string, bool) {
 	return "", false
 }
 
+// styleCycleTolerance lets a minute-paced redraw that wakes slightly before the full interval
+// (e.g. 59.99 s on a 1-minute cycle) still step on that minute instead of waiting another full
+// redraw period, while staying under half a second so 1-second redraws do not fire a second early.
+const styleCycleTolerance = 500 * time.Millisecond
+
 // styleCycle tracks eligible display time toward the next auto-cycle step. Time freezes while
 // ineligible (turns, sheets, rings, Now Playing, overlays, screen off or dimmed to the night light)
 // and resumes when the plain clock is back.
@@ -154,7 +159,7 @@ type styleCycle struct {
 }
 
 // tick advances the auto-cycle timer to now and returns true when intervalMin minutes of eligible
-// time have accumulated.
+// time have accumulated (within styleCycleTolerance).
 func (c *styleCycle) tick(now time.Time, eligible bool, intervalMin int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -184,11 +189,32 @@ func (c *styleCycle) tick(now time.Time, eligible bool, intervalMin int) bool {
 		c.elapsed += dt
 	}
 	c.lastTick = now
-	if c.elapsed >= time.Duration(intervalMin)*time.Minute {
-		c.elapsed = 0
+	interval := time.Duration(intervalMin) * time.Minute
+	if c.elapsed >= interval-styleCycleTolerance {
+		// Carry any overshoot into the next interval so late redraws do not drift the cadence,
+		// while clamping multi-interval jumps so a clock jump never triggers rapid back-to-back steps.
+		c.elapsed = max(c.elapsed-interval, 0)
+		if c.elapsed >= interval {
+			c.elapsed %= interval
+		}
 		return true
 	}
 	return false
+}
+
+// nextWait reports how long remains until the next auto-cycle step, or (0, false) when cycling is
+// off, invalid, or currently paused.
+func (c *styleCycle) nextWait(intervalMin int) (time.Duration, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if intervalMin <= 0 || !config.ValidStyleCycleMinutes(intervalMin) || c.lastTick.IsZero() {
+		return 0, false
+	}
+	left := time.Duration(intervalMin)*time.Minute - c.elapsed
+	if left <= 0 {
+		return 0, true
+	}
+	return left, true
 }
 
 // pause freezes elapsed auto-cycle time without resetting it while the screen is off or covered.
@@ -226,6 +252,15 @@ func (d *Display) styleCycleStep(now time.Time, eligible bool) bool {
 	setCycleStyle(next.value)
 	slog.Info("screen: clock style by auto-cycle", "style", next.label)
 	return true
+}
+
+// styleCycleWait returns the time remaining until the next auto-cycle step while cycling is
+// enabled and eligible, so frame() does not sleep past the step on slow-redrawing faces.
+func (d *Display) styleCycleWait(eligible bool) (time.Duration, bool) {
+	if !eligible {
+		return 0, false
+	}
+	return d.styleCycle.nextWait(config.Get().Screen.StyleCycleMinutes)
 }
 
 // swipeRotationChanged resets auto-cycle state after the owner saves swipe face settings on the
