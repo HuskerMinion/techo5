@@ -438,7 +438,9 @@ func (d *Display) vacuumTap(x, y int) bool {
 	case !in || z.kind == vacuumPartDone:
 		d.closeVacuum(s)
 	case z.kind == vacuumPartRun:
-		if service, _, _, ok := now.runService(); ok {
+		// The key does what it said when it was drawn, or nothing: a vacuum that stopped cleaning
+		// before the finger lifted is not started by a tap on Pause.
+		if service, _, _, ok := now.runService(); ok && service == z.id {
 			asked := "cleaning"
 			switch service {
 			case "vacuum.pause":
@@ -753,6 +755,7 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 		kx := x
 		if canRun {
 			key(image.Rect(kx, y, kx+kw, y+rowH), runIcon, vacuumWord(runWord), service != "vacuum.start", vacuumPartRun)
+			zones[len(zones)-1].id = service // what the key says it does, checked again at the tap
 			kx += kw + gap
 		}
 		if canDock {

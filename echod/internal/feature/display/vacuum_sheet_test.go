@@ -628,3 +628,39 @@ func TestAVacuumTapActsOnWhatWasDrawn(t *testing.T) {
 		t.Errorf("a gone speed set %v", speeds)
 	}
 }
+
+// The run key does what it showed: Pause drawn while it cleaned, then the vacuum stopped before the
+// tap, does not start it.
+func TestTheVacuumRunKeyDoesWhatItShowed(t *testing.T) {
+	old, oldCall := vacuumState, vacuumCall
+	t.Cleanup(func() { vacuumState, vacuumCall = old, oldCall })
+	now := vacuumNow{Entity: "vacuum.a", State: "cleaning", Features: 31676}
+	vacuumState = func(string) (vacuumNow, bool) { return now, true }
+	var calls []string
+	vacuumCall = func(_, service string, _ map[string]any) { calls = append(calls, service) }
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	d.openVacuum("vacuum.a")
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessOn: true, dashVacuum: d.vacuumViewNow()})
+	var x, y int
+	r.zmu.Lock()
+	for _, z := range r.vacuumZones {
+		if z.kind == vacuumPartRun {
+			x, y = (z.r.Min.X+z.r.Max.X)/2, (z.r.Min.Y+z.r.Max.Y)/2
+		}
+	}
+	r.zmu.Unlock()
+	if x == 0 {
+		t.Fatal("no run key")
+	}
+	now.State = "idle"
+	d.vacuumTap(x, y)
+	if len(calls) != 0 {
+		t.Fatalf("a tap on Pause after it stopped called %v", calls)
+	}
+	now.State = "cleaning"
+	d.vacuumTap(x, y)
+	if !slices.Equal(calls, []string{"vacuum.pause"}) {
+		t.Errorf("a tap on Pause while it cleans called %v, want vacuum.pause", calls)
+	}
+}
