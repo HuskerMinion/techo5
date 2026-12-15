@@ -569,10 +569,12 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		case split:
 			area = image.Rect(b.Min.X+b.Dx()*2/5, b.Min.Y+pad, b.Max.X-pad, b.Max.Y-pad)
 		case !compact:
-			// The reading's top is about its ascent over its baseline.
-			area = image.Rect(b.Min.X+pad, ring.Max.Y+r.s(sc(10)), b.Max.X-pad, foot-r.s(sc(30))-big.Metrics().Ascent.Ceil()-r.s(sc(8)))
+			// The reading's top is about its ascent over its baseline. Built as literals, not image.Rect,
+			// which swaps a crossed pair into a real rectangle over the badge or the reading; crossed, the
+			// size checks below see a negative height or width and draw no line.
+			area = image.Rectangle{Min: image.Pt(b.Min.X+pad, ring.Max.Y+r.s(sc(10))), Max: image.Pt(b.Max.X-pad, foot-r.s(sc(30))-big.Metrics().Ascent.Ceil()-r.s(sc(8)))}
 			if area.Dy() < r.s(sc(36)) {
-				area = image.Rect(ring.Max.X+r.s(sc(14)), ring.Min.Y, b.Max.X-pad, ring.Max.Y)
+				area = image.Rectangle{Min: image.Pt(ring.Max.X+r.s(sc(14)), ring.Min.Y), Max: image.Pt(b.Max.X-pad, ring.Max.Y)}
 			}
 		}
 		if area.Dx() >= r.s(48) && area.Dy() >= r.s(24) {

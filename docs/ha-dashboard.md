@@ -97,8 +97,9 @@ half after music plays. To estimate room temperature, enable the entity on the d
 Assistant, measure the offset against a thermometer next to the Dot, and subtract it in a Home
 Assistant template sensor (**Settings → Devices & services → Helpers → Create helper → Template →
 Sensor**, for example
-`{{ (states('sensor.kitchen_echo_board_temperature_near_room') | float - 5.5) | round(1) }}`, with
-device class **Temperature** and unit **°C**).
+`{% set t = states('sensor.kitchen_echo_board_temperature_near_room') | float(none) %}{{ (t - 5.5) | round(1) if t is not none else none }}`,
+with device class **Temperature** and unit **°C**; the `none` keeps the helper unknown while the
+Dot is restarting instead of logging an error).
 
 Three more come from the eMMC, the soldered flash that is the first part of an old Echo to wear out.
 **Flash life used** is the chip's own estimate of how much of its rated life is gone, in steps of ten

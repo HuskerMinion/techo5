@@ -1558,6 +1558,12 @@ func (f *Feature) ChooseSlideshowArt(mode string) {
 			s.Mode = config.SlideshowBackground
 		}
 	})
+	if mode != config.SlideshowArtBetween {
+		// An art turn under way ends with Between: left on, a later swipe back would only clear it.
+		f.mu.Lock()
+		f.slideshow.artShowing = false
+		f.mu.Unlock()
+	}
 	if f.slideshowArtSel != nil {
 		f.slideshowArtSel.Set(slideshowArtLabelFor(mode))
 	}
@@ -2330,6 +2336,14 @@ func (f *Feature) step(dir int) {
 	latest := f.slideshow.pos >= len(f.slideshow.hist)-1
 	before := f.slideshow.at
 	f.mu.Unlock()
+	// Art with no weather is not on screen (SlideshowArtActive): the photo is, so a swipe back goes
+	// to the photo before it rather than only clearing the turn.
+	if artShowing && !f.HasWeather(time.Now()) {
+		artShowing = false
+		f.mu.Lock()
+		f.slideshow.artShowing = false
+		f.mu.Unlock()
+	}
 	if dir < 0 && artShowing && hasImg {
 		f.mu.Lock()
 		f.slideshow.artShowing = false
