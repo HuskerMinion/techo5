@@ -831,6 +831,165 @@ T12EOF
 )
 chmod 0700 /run/try12-checks 2>/dev/null
 
+# Try 14: display first light, as a script in /run like the checks above: `sh /run/display-check [s]`.
+# It draws a test picture on fb0, sets the backlight and logs touch coordinates; it ends with a
+# 'DISPLAY CHECKS:' block.
+(umask 077; cat > /run/display-check <<'DCEOF'
+#!/bin/sh
+# DISPLAY first-light check (written to /run by the trial's init; run it over SSH):
+#   sh /run/display-check [seconds to log touches, default 60]
+# Writes only: the screen (/dev/fb0, a test picture), the backlight level, the console's binding to
+# the screen and the kernel's console log level (both gone at the next boot), and files in /run.
+# The picture, top to bottom in four bands: RED left half | GREEN right half; BLUE; WHITE; BLACK left
+# half | YELLOW right half. The backlight goes to half, to a tenth at 20 s, and back to half at 30 s.
+# Meanwhile touch the screen's top-left, top-right, bottom-right and bottom-left, in that order.
+W=${1:-60}
+case "$W" in ''|*[!0-9]*) W=60 ;; esac
+S=${DC_SYS:-/sys}
+V=${DC_DEV:-/dev}
+R=${DC_RUN:-/run}/display
+mkdir -p "$R" && chmod 700 "$R"
+T=$R/summary
+: > "$T"
+res() { echo "  $*" >> "$T"; }
+rd() { cat "$1" 2>/dev/null | head -n 1; }
+
+echo "=== drm connectors"
+con=
+for c in "$S"/class/drm/card*-*; do
+	[ -e "$c/status" ] || continue
+	st=$(rd "$c/status"); en=$(rd "$c/enabled"); md=$(cat "$c/modes" 2>/dev/null | tr '\n' ' ')
+	echo "${c##*/}: status=$st enabled=$en dpms=$(rd "$c/dpms") modes=$md"
+	case "${c##*/}" in *DSI*) con="$st $en $md" ;; esac
+done
+[ -n "$con" ] && res "dsi connector: $con" || res "dsi connector: FAIL none"
+
+echo "=== fb0"
+F=$S/class/graphics/fb0
+for f in name modes virtual_size bits_per_pixel stride blank; do echo "$f=$(rd "$F/$f")"; done
+mode=$(rd "$F/modes"); vs=$(rd "$F/virtual_size"); bpp=$(rd "$F/bits_per_pixel"); stride=$(rd "$F/stride")
+# modes is like U:480x480p-60
+xy=${mode#*:}; xy=${xy%%[!0-9x]*}
+X=${xy%x*}; Y=${xy#*x}
+VY=${vs#*,}
+ok=1
+for n in "$X" "$Y" "$VY" "$bpp" "$stride"; do case "$n" in ''|*[!0-9]*) ok= ;; esac; done
+if [ -z "$ok" ] || [ ! -e "$V/fb0" ]; then
+	res "fb0: FAIL mode '$mode' virtual '$vs' bpp '$bpp' stride '$stride'"
+	X=0
+else
+	res "fb0: $(rd "$F/name") ${X}x${Y}, virtual $vs, $bpp bpp, stride $stride"
+fi
+
+echo "=== backlight"
+B=
+for b in "$S"/class/backlight/*; do
+	[ -e "$b/brightness" ] || continue
+	B=$b
+	echo "${b##*/}: brightness=$(rd "$b/brightness") actual=$(rd "$b/actual_brightness") max=$(rd "$b/max_brightness") bl_power=$(rd "$b/bl_power")"
+done
+MAXB=; [ -n "$B" ] && MAXB=$(rd "$B/max_brightness")
+case "$MAXB" in ''|*[!0-9]*|0) res "backlight: FAIL ${B:-no backlight device}" ; B= ;; esac
+
+echo "=== kernel log (display)"
+dmesg 2>/dev/null | grep -iE 'hx8379|dsi|panel|backlight|pwm|mediatek-drm|fb0|goodix' | tail -n 30
+
+# The screen console off the screen: kernel messages, the cursor and fbcon stop drawing over the picture.
+dmesg -n 1 2>/dev/null
+for vc in "$S"/class/vtconsole/vtcon*; do
+	grep -qi 'frame buffer' "$vc/name" 2>/dev/null && echo 0 > "$vc/bind" 2>/dev/null
+done
+echo 0 > "$F/blank" 2>/dev/null
+
+# pix COLOR: one pixel in fb0's format (32 bpp XRGB8888 or 16 bpp RGB565, little endian), as octal escapes.
+pix() {
+	case "$bpp:$1" in
+	32:red) echo '\000\000\377\000' ;; 32:green) echo '\000\377\000\000' ;;
+	32:blue) echo '\377\000\000\000' ;; 32:white) echo '\377\377\377\000' ;;
+	32:black) echo '\000\000\000\000' ;; 32:yellow) echo '\000\377\377\000' ;;
+	16:red) echo '\000\370' ;; 16:green) echo '\340\007' ;; 16:blue) echo '\037\000' ;;
+	16:white) echo '\377\377' ;; 16:black) echo '\000\000' ;; 16:yellow) echo '\340\377' ;;
+	esac
+}
+# row LEFT RIGHT FILE: one row of the picture, padded to the stride.
+row() {
+	l=$(pix "$1"); r=$(pix "$2"); h=$((X / 2)); i=0
+	while [ $i -lt $h ]; do printf "$l"; i=$((i + 1)); done > "$3"
+	while [ $i -lt $X ]; do printf "$r"; i=$((i + 1)); done >> "$3"
+	pad=$((stride - X * bpp / 8))
+	[ $pad -gt 0 ] && head -c $pad /dev/zero >> "$3"
+}
+drawn=
+if [ "$X" -gt 0 ] && { [ "$bpp" = 32 ] || [ "$bpp" = 16 ]; } && [ $((X * bpp / 8)) -le "$stride" ]; then
+	P=$R/picture; : > "$P"
+	band=$((Y / 4)); n=0
+	for b in "red green" "blue blue" "white white" "black yellow"; do
+		row ${b% *} ${b#* } "$R/row"
+		rows=$band; n=$((n + 1)); [ $n = 4 ] && rows=$((Y - 3 * band))
+		j=0; while [ $j -lt $rows ]; do cat "$R/row"; j=$((j + 1)); done >> "$P"
+	done
+	rm -f "$R/row"
+	# Every page of the virtual screen, so a pan to either shows it.
+	p=0; : > "$R/fbout"
+	while [ $p -lt $((VY / Y)) ]; do cat "$P" >> "$R/fbout"; p=$((p + 1)); done
+	if cat "$R/fbout" > "$V/fb0" 2>"$R/fberr"; then
+		drawn=1
+		res "picture: drawn ($(wc -c < "$R/fbout") bytes); the screen should show RED|GREEN, BLUE, WHITE, BLACK|YELLOW top to bottom"
+	else
+		res "picture: FAIL writing fb0: $(cat "$R/fberr")"
+	fi
+	rm -f "$R/fbout" "$P" "$R/fberr"
+else
+	res "picture: FAIL not drawn (fb0 ${X}x${Y}, $bpp bpp, stride $stride)"
+fi
+
+if [ -n "$B" ]; then
+	echo 0 > "$B/bl_power" 2>/dev/null
+	half=$((MAXB / 2)); tenth=$((MAXB / 10)); [ $tenth -lt 1 ] && tenth=1
+	echo $half > "$B/brightness" 2>/dev/null
+	res "backlight ${B##*/}: set $half of $MAXB, reads $(rd "$B/actual_brightness"); a tenth ($tenth) at 20 s, half again at 30 s"
+	( sleep 20; echo $tenth > "$B/brightness"; sleep 10; echo $half > "$B/brightness" ) 2>/dev/null &
+fi
+
+echo "=== touch: for $W s, touch top-left, top-right, bottom-right, bottom-left"
+ev=
+for e in "$S"/class/input/event*; do
+	grep -qi goodix "$e/device/name" 2>/dev/null && ev=${e##*/}
+done
+if [ -z "$ev" ]; then
+	res "touch: FAIL no Goodix input device"
+	[ "$W" -gt 0 ] && sleep "$W"
+else
+	timeout "$W" cat "$V/input/$ev" > "$R/touch.raw" 2>/dev/null
+	# A 32-bit reader gets 16-byte events: time (8), type (2), code (2), value (4), little endian.
+	od -An -v -tu1 -w16 "$R/touch.raw" | awk '
+	function le(a, b, c, d) { return a + 256 * b + 65536 * c + 16777216 * d }
+	NF == 16 {
+		type = $9 + 256 * $10; code = $11 + 256 * $12; v = le($13, $14, $15, $16)
+		if (v >= 2147483648) v -= 4294967296
+		if (type == 1 && code == 330) {
+			if (v == 1) { n++; fx = ""; fy = "" }
+			else if (n) printf "  touch %d: down at (%s,%s), up at (%s,%s)\n", n, fx, fy, x, y
+		}
+		if (type == 3 && (code == 53 || code == 0)) { x = v; if (fx == "") fx = v }
+		if (type == 3 && (code == 54 || code == 1)) { y = v; if (fy == "") fy = v }
+	}
+	END { if (!n) print "  touch: no touches in the window" }' > "$R/touches"
+	cat "$R/touches"
+	res "touch $ev: $(wc -c < "$R/touch.raw") bytes of events"
+	cat "$R/touches" >> "$T"
+	rm -f "$R/touch.raw"
+fi
+wait
+
+echo
+echo "DISPLAY CHECKS:"
+cat "$T"
+echo "DISPLAY CHECKS END"
+DCEOF
+)
+chmod 0700 /run/display-check 2>/dev/null
+
 # Secondary bench access: USB CDC-ACM serial gadget (/dev/ttyGS0) on usb0.
 G=/sys/kernel/config/usb_gadget/rook
 if mkdir -p "$G" 2>/dev/null; then
