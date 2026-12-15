@@ -295,10 +295,13 @@
 		clock-names = "mclk";
 	};
 
+	/*
+	 * Both ADCs share RESET# on GPIO 35. Only @18 drives it, as in Amazon's
+	 * rook.dtsi: a second reset at @1a's probe would wipe @18's setup.
+	 */
 	tlv320aic3101_b: tlv320aic3101@1a {
 		compatible = "ti,tlv320aic3101";
 		reg = <0x1a>;
-		reset-gpios = <&pio 35 GPIO_ACTIVE_HIGH>;
 		clocks = <&rook_mclk_24m576>;
 		clock-names = "mclk";
 	};
@@ -448,10 +451,12 @@
 		reset-gpios = <&pio 43 GPIO_ACTIVE_HIGH>;
 		vcamaf-supply = <&mt6323_vcamaf_reg>;
 		vgp3-supply = <&mt6323_vgp3_reg>;
-		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk";
+		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk", "i2s-mclk-off";
 		pinctrl-0 = <&aud_pins_i2s1_mode0>;
 		pinctrl-1 = <&aud_pins_i2s1_mode1>;
 		pinctrl-2 = <&aud_pins_i2s_mclk>;
+		/* MCLK parked while the FPGA loads, routed after (patch 0068), as Amazon's driver does. */
+		pinctrl-3 = <&aud_pins_i2s_mclk_off>;
 	};
 };
 
@@ -550,14 +555,26 @@
 };
 
 &mt6323_vmch_reg {
+	regulator-always-on;
 	regulator-boot-on;
 };
 
 &mt6323_vgp1_reg {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
 	regulator-boot-on;
 };
 
+/*
+ * 1.2 V, fixed and always on, exactly as Amazon's rook.dtsi (ldo_vgp2). With
+ * no range set here, trial 12 left it at 2.5 V; the only 1.2 V always-on rail
+ * on the board, likely the Lattice FPGA's core supply.
+ */
 &mt6323_vgp2_reg {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	regulator-always-on;
 	regulator-boot-on;
 };
 
@@ -579,6 +596,9 @@
 };
 
 &mt6323_vcamio_reg {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
 	regulator-boot-on;
 };
 
@@ -801,6 +821,14 @@
 	aud_pins_i2s_mclk: aud-i2s2-mclk-pins {
 		pins {
 			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_I2S2_MCK>;
+		};
+	};
+
+	aud_pins_i2s_mclk_off: aud-i2s2-mclk-off-pins {
+		pins {
+			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_GPIO6>;
+			input-enable;
+			bias-pull-down;
 		};
 	};
 
