@@ -436,6 +436,10 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		}
 		// Until the first snapshot comes, the tile as any other: its icon and name.
 	}
+	// A player's cover behind its words, on a tile with the room (tessera_cover.go).
+	if over, c, ok := r.tessCoverTile(b, t, pal); ok {
+		pal, card = over, c
+	}
 
 	// A level: a bar along the foot shows where it is, and is the sign a finger can slide it. While one
 	// does, the whole tile fills to the level instead.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,10 @@ type Placed struct {
 	// between one snapshot and the next, zero for the screen's own pace.
 	Picture, Whole, Bare bool
 	Refresh              time.Duration
+	// Cover names the cover of what a player plays or has stopped on, as it is now: the mark the add-on
+	// sends with the picture, which changes when the picture does. Empty for no cover. The screen
+	// fetches the picture itself, through Home Assistant's proxy for the player.
+	Cover string
 	// Plugin and PluginTile are a plugin tile's plugin and tile ("world_clock", "clocks"), and
 	// PluginOptions its options and PluginData what the add-on fetched for it (a sensor's state, name and
 	// attributes, for a tile that belongs to one); such a tile has no entity behind it.
@@ -399,6 +404,11 @@ func describe(t Tile, o options) Placed {
 	if d == "sensor" && o.Display == "graph" {
 		p.Graph = graph(t.History)
 	}
+	if d == "media_player" && !p.Gone && state != "off" && state != "standby" {
+		// As Home Assistant's own media card has it: the picture of what it plays, has paused or has
+		// stopped on (Music Assistant and Sonos players go idle on a pause).
+		p.Cover = coverMark(a, attrs(t.X))
+	}
 	if !p.Gone {
 		p.Controls = controlRows(d, o.Controls)
 	}
@@ -700,6 +710,30 @@ func controlRows(domain, key string) []string {
 func hasSheet(domain string) bool {
 	return domain == "light" || domain == "climate" || domain == "media_player" || domain == "alarm_control_panel" ||
 		domain == "vacuum"
+}
+
+// coverMark is what names a player's cover as it is now: the mark in the extras, which the add-on makes
+// from the picture's address and changes with the picture, or where there is none the address in the
+// attributes without its access token, which Home Assistant changes every few minutes while the
+// picture stays. Empty without a picture.
+func coverMark(a, x map[string]any) string {
+	if m := str(x, "pic"); m != "" {
+		return m
+	}
+	for _, key := range []string{"entity_picture_local", "entity_picture"} {
+		pic := str(a, key)
+		if pic == "" {
+			continue
+		}
+		if u, err := url.Parse(pic); err == nil {
+			q := u.Query()
+			q.Del("token")
+			u.RawQuery = q.Encode()
+			return u.String()
+		}
+		return pic
+	}
+	return ""
 }
 
 // dayWire is a day of a weather tile's forecast as the extras carry it: its short name, its condition,

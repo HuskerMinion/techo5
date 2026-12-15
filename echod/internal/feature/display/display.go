@@ -798,6 +798,9 @@ func build() *Display {
 	tessCams.mu.Lock()
 	tessCams.wake = d.wake
 	tessCams.mu.Unlock()
+	tessCovers.mu.Lock()
+	tessCovers.wake = d.wake
+	tessCovers.mu.Unlock()
 	dashboard.Get().Asked.Listen(d.dashboardAsked)
 	deck.Get().Changed.Listen(d.deckChanged)
 	video.Get().Changed.Listen(func(struct{}) { d.wake() })
