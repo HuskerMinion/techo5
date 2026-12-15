@@ -31,9 +31,9 @@
 
 ---
 
-> **New in v1.6.76: alarm panels on the dashboard, and Amazon's own "Alexa" on the Dots.** Tap an alarm
-> panel's tile to arm or disarm it with a keypad, and on a Dot choose "Alexa (Amazon's engine)", copied from
-> its own Fire OS and run sandboxed; add-ons can set the volume too. [What's new](#whats-new).
+> **New in v1.6.77: swipe through the faces you choose, and Dot 4/5 updates in place.** Pick the clock
+> styles and add-on faces a swipe goes through, or let them step on their own; Tessera gains graphs, a
+> vacuum sheet and covers; and a Dot 4 or 5 with Fire OS kept updates from Home Assistant. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +97,14 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🔁 **Swipe through your faces, Tessera graphs and covers, Dot 4/5 updates in place** (v1.6.77,
+  spot-v1.4.77, dot-v1.0.104, Panel 0.1.501704). The Screen tab picks which clock styles and add-on home faces
+  a swipe goes through, and can step through them on its own
+  ([#974](https://github.com/HuskerMinion/techo5/issues/974)); Tessera draws sensor history, opens a sheet for
+  a vacuum and shows what's playing (thanks tioan); running timers show on Now Playing; weather art can come
+  now and then between photos ([#1001](https://github.com/HuskerMinion/techo5/issues/1001), thanks temp); and an
+  Echo Dot 4th or 5th gen with Fire OS kept updates in place from Home Assistant
+  ([techo5-dot#113](https://github.com/HuskerMinion/techo5-dot/issues/113)).
 - 🚨 **Alarm panels on the dashboard, "Alexa (Amazon's engine)" on the Dots, `volume.set`** (v1.6.76,
   spot-v1.4.76, dot-v1.0.103, Panel 0.1.500465). A tap on an alarm panel's tile opens its arm buttons and a
   keypad for the code, which goes straight to Home Assistant; on Tessera an alarm going off wakes the screen
