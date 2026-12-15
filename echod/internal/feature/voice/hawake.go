@@ -100,6 +100,10 @@ const startFor = 5 * time.Second
 const (
 	confirmGapMin = 5 * time.Second
 	confirmGapMax = time.Minute
+	// confirmStronger is how much more a candidate must score than the one Home Assistant just turned down
+	// to be asked about without waiting out the gap: the same word said again more clearly, not the same
+	// noise again (#1032, a 0.884 seven seconds after a refused 0.772 went unasked).
+	confirmStronger = 0.05
 )
 
 // unheardWarn is how many wakes in a row Home Assistant can be asked about and hear none of before the
@@ -428,6 +432,7 @@ func (c *conversation) watchEvent(e event) bool {
 			if !w.faint {
 				c.confirmGap = min(2*c.confirmGap, confirmGapMax)
 				c.nextConfirm = c.now().Add(c.confirmGap)
+				c.refusedPeak = w.peak
 			}
 			slog.Info("Home Assistant's wake word check said no to the wake asked about", "slot", w.slot+1,
 				"peak", w.peak, "faint", w.faint)
@@ -446,6 +451,7 @@ func (c *conversation) watchEvent(e event) bool {
 		} else if w != nil && !w.closing && w.mode == watchConfirm {
 			c.confirmGap = min(2*c.confirmGap, confirmGapMax)
 			c.nextConfirm = c.now().Add(c.confirmGap)
+			c.refusedPeak = w.peak
 			slog.Info("home assistant did not hear the wake word", "slot", w.slot+1, "peak", w.peak,
 				"next_ask_after", c.confirmGap)
 			if c.unheard++; c.unheard == unheardWarn {
@@ -618,7 +624,7 @@ func (c *conversation) heardOnHA() {
 	}
 	slog.Info("home assistant heard the wake word", "slot", w.slot+1, "mode", w.mode, "local_peak", w.peak)
 	if w.mode == watchConfirm {
-		c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
+		c.confirmGap, c.nextConfirm, c.unheard, c.refusedPeak = 0, time.Time{}, 0, 0
 	}
 
 	if w.mode == watchConfirm && !w.faint && c.contestConfirmed(w, settled, true) {
@@ -683,7 +689,7 @@ func (c *conversation) peerHeardOnHA(word string) {
 	settled := w.settled
 	w.settled = nil
 	c.closeWatch()
-	c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
+	c.confirmGap, c.nextConfirm, c.unheard, c.refusedPeak = 0, time.Time{}, 0, 0
 	slog.Info("another device's wake was confirmed by home assistant, joining the decision",
 		"slot", w.slot+1, "local_peak", w.peak)
 	c.contestConfirmed(w, settled, false)
@@ -706,7 +712,7 @@ func (c *conversation) promoteCandidateOnDuplicate(w *watching) bool {
 	settled := w.settled
 	w.settled = nil
 	c.endWatch()
-	c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
+	c.confirmGap, c.nextConfirm, c.unheard, c.refusedPeak = 0, time.Time{}, 0, 0
 	slog.Info("home assistant already heard this wake on another device, joining the decision",
 		"slot", w.slot+1, "local_peak", w.peak)
 	return c.contestConfirmed(w, settled, false)
@@ -799,9 +805,13 @@ func (c *conversation) confirm(slot int, peak float64) {
 		// What would go up starts two seconds back, and the microphones were a call's or a camera's then.
 		slog.Debug("wake candidate not asked about, the microphones were busy just now", "slot", slot+1)
 		return
-	case c.now().Before(c.nextConfirm):
+	case c.now().Before(c.nextConfirm) && !(c.refusedPeak > 0 && peak >= c.refusedPeak+confirmStronger):
 		slog.Debug("wake candidate not asked about, asked too recently", "slot", slot+1)
 		return
+	}
+	if c.now().Before(c.nextConfirm) {
+		slog.Info("wake candidate asked about before the wait: clearly stronger than the one turned down",
+			"slot", slot+1, "peak", peak, "refused_peak", c.refusedPeak)
 	}
 	if c.confirmGap == 0 {
 		c.confirmGap = confirmGapMin
@@ -814,7 +824,7 @@ func (c *conversation) confirm(slot int, peak float64) {
 				mode: watchConfirm, slot: slot, peak: peak, at: now, from: now,
 				clarity: e.clarity, mean: e.mean, heard: e.at,
 			}
-			c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
+			c.confirmGap, c.nextConfirm, c.unheard, c.refusedPeak = 0, time.Time{}, 0, 0
 			slog.Info("another device's wake was already confirmed by home assistant, joining the decision",
 				"slot", slot+1, "local_peak", peak)
 			c.contestConfirmed(w, e.settled, false)
