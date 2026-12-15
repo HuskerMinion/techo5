@@ -920,7 +920,8 @@ row() {
 	[ $pad -gt 0 ] && head -c $pad /dev/zero >> "$3"
 }
 drawn=
-if [ "$X" -gt 0 ] && { [ "$bpp" = 32 ] || [ "$bpp" = 16 ]; } && [ $((X * bpp / 8)) -le "$stride" ]; then
+if [ "$X" -gt 0 ] && [ "$Y" -gt 0 ] && [ "$VY" -ge "$Y" ] && { [ "$bpp" = 32 ] || [ "$bpp" = 16 ]; } &&
+	[ $((X * bpp / 8)) -le "$stride" ]; then
 	P=$R/picture; : > "$P"
 	band=$((Y / 4)); n=0
 	for b in "red green" "blue blue" "white white" "black yellow"; do
@@ -932,23 +933,33 @@ if [ "$X" -gt 0 ] && { [ "$bpp" = 32 ] || [ "$bpp" = 16 ]; } && [ $((X * bpp / 8
 	# Every page of the virtual screen, so a pan to either shows it.
 	p=0; : > "$R/fbout"
 	while [ $p -lt $((VY / Y)) ]; do cat "$P" >> "$R/fbout"; p=$((p + 1)); done
-	if cat "$R/fbout" > "$V/fb0" 2>"$R/fberr"; then
+	want=$((stride * Y * (VY / Y))); got=$(wc -c < "$R/fbout")
+	if [ "$got" != "$want" ]; then
+		res "picture: FAIL built $got bytes, not $want"
+	elif dd if="$R/fbout" of="$V/fb0" bs=$stride conv=notrunc 2>"$R/fberr" &&
+		grep -q "^$((want / stride))+0 records out" "$R/fberr"; then
 		drawn=1
-		res "picture: drawn ($(wc -c < "$R/fbout") bytes); the screen should show RED|GREEN, BLUE, WHITE, BLACK|YELLOW top to bottom"
+		res "picture: drawn ($want bytes); the screen should show RED|GREEN, BLUE, WHITE, BLACK|YELLOW top to bottom"
 	else
-		res "picture: FAIL writing fb0: $(cat "$R/fberr")"
+		res "picture: FAIL writing fb0: $(tr '\n' ' ' < "$R/fberr")"
 	fi
 	rm -f "$R/fbout" "$P" "$R/fberr"
 else
 	res "picture: FAIL not drawn (fb0 ${X}x${Y}, $bpp bpp, stride $stride)"
 fi
 
+# bl STEP LEVEL: set the backlight, then note whether the write took and what it reads back.
+bl() {
+	if echo "$2" > "$B/brightness" 2>/dev/null; then w=ok; else w=FAILED; fi
+	echo "backlight $1: write $2 $w, brightness $(rd "$B/brightness"), actual $(rd "$B/actual_brightness")" >> "$R/backlight"
+}
 if [ -n "$B" ]; then
-	echo 0 > "$B/bl_power" 2>/dev/null
+	: > "$R/backlight"
+	if echo 0 > "$B/bl_power" 2>/dev/null; then w=ok; else w=FAILED; fi
+	echo "backlight power on: write $w, bl_power $(rd "$B/bl_power")" >> "$R/backlight"
 	half=$((MAXB / 2)); tenth=$((MAXB / 10)); [ $tenth -lt 1 ] && tenth=1
-	echo $half > "$B/brightness" 2>/dev/null
-	res "backlight ${B##*/}: set $half of $MAXB, reads $(rd "$B/actual_brightness"); a tenth ($tenth) at 20 s, half again at 30 s"
-	( sleep 20; echo $tenth > "$B/brightness"; sleep 10; echo $half > "$B/brightness" ) 2>/dev/null &
+	bl "half (of $MAXB)" $half
+	( sleep 20; bl "a tenth at 20 s" $tenth; sleep 10; bl "half at 30 s" $half ) &
 fi
 
 echo "=== touch: for $W s, touch top-left, top-right, bottom-right, bottom-left"
@@ -967,12 +978,16 @@ else
 	NF == 16 {
 		type = $9 + 256 * $10; code = $11 + 256 * $12; v = le($13, $14, $15, $16)
 		if (v >= 2147483648) v -= 4294967296
-		if (type == 1 && code == 330) {
-			if (v == 1) { n++; fx = ""; fy = "" }
-			else if (n) printf "  touch %d: down at (%s,%s), up at (%s,%s)\n", n, fx, fy, x, y
+		# The press, the release and the positions of one frame come in any order before its
+		# SYN_REPORT: the positions of a tap are read at the end of its first and of its last frame;
+		# an axis that did not move is not sent again, so the last known one stands.
+		if (type == 1 && code == 330) { if (v == 1) { n++; down = 1 } else if (n) up = 1 }
+		if (type == 3 && (code == 53 || code == 0)) x = v
+		if (type == 3 && (code == 54 || code == 1)) y = v
+		if (type == 0 && code == 0) {
+			if (down) { fx = x; fy = y; down = 0 }
+			if (up) { printf "  touch %d: down at (%s,%s), up at (%s,%s)\n", n, fx, fy, x, y; up = 0 }
 		}
-		if (type == 3 && (code == 53 || code == 0)) { x = v; if (fx == "") fx = v }
-		if (type == 3 && (code == 54 || code == 1)) { y = v; if (fy == "") fy = v }
 	}
 	END { if (!n) print "  touch: no touches in the window" }' > "$R/touches"
 	cat "$R/touches"
@@ -981,6 +996,7 @@ else
 	rm -f "$R/touch.raw"
 fi
 wait
+[ -n "$B" ] && sed "s/^/  /" "$R/backlight" >> "$T"
 
 echo
 echo "DISPLAY CHECKS:"
