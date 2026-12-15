@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"io"
 	"path/filepath"
 	"testing"
@@ -136,6 +137,37 @@ func TestServePipeRoot(t *testing.T) {
 	defer hEnd.Close()
 	if err := s.ServePipe(Grant{ID: "meals", UID: 0}, hEnd); err != ErrRoot {
 		t.Fatalf("a stream for root: %v", err)
+	}
+}
+
+// A stream carries the API frames and nothing else. The panel, audio.play, video.stream, mic.listen
+// and library paths each ride a second socket made in the add-on's folder — and a stream-served
+// add-on has no folder, so one of those would be a relative audio.sock in the daemon's working
+// directory. A grant asking for one is refused at the door, per family.
+func TestServePipeRefusesSocketCaps(t *testing.T) {
+	for _, one := range []string{addonapi.CapPanel, addonapi.CapAudioPlay, addonapi.CapVideoStream, addonapi.CapMicListen, addonapi.CapLibraryRead} {
+		t.Run(one, func(t *testing.T) {
+			s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+			s.Now = time.Now
+			aEnd, hEnd := pipePair()
+			defer aEnd.Close()
+			defer hEnd.Close()
+			g := pipeGrant()
+			g.Caps = append(g.Caps, one)
+			served := make(chan error, 1)
+			go func() { served <- s.ServePipe(g, hEnd) }()
+			select {
+			case err := <-served:
+				if !errors.Is(err, ErrStreamCaps) {
+					t.Fatalf("a grant with %s over a stream: %v, want ErrStreamCaps", one, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("a grant with %s was served over the stream instead of refused", one)
+			}
+			if _, ok := s.Grant("meals"); ok {
+				t.Errorf("%s: the refused grant was registered anyway", one)
+			}
+		})
 	}
 }
 
