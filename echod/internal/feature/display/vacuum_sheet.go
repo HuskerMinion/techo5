@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
@@ -29,15 +31,16 @@ import (
 const (
 	vacuumPartNone = iota + 300 // apart from the other sheets' parts
 	vacuumPartDone
-	vacuumPartRun    // start, or pause (or stop) while it cleans
-	vacuumPartDock   // back to the dock
-	vacuumPartSpot   // clean the spot it is on
-	vacuumPartLocate // make it say where it is
-	vacuumPartSpeed  // a suction speed, by its index
-	vacuumPartRoom   // a room, by its index in the vacuum's rooms
-	vacuumPartFloor  // a floor, by its index
-	vacuumPartMore   // the next page of rooms
-	vacuumPartClean  // clean the rooms picked, in the order they were
+	vacuumPartRun       // start, or pause (or stop) while it cleans
+	vacuumPartDock      // back to the dock
+	vacuumPartSpot      // clean the spot it is on
+	vacuumPartLocate    // make it say where it is
+	vacuumPartSpeed     // a suction speed, by its index, carrying the speed
+	vacuumPartRoom      // a room, by its index in the vacuum's rooms, carrying its area id
+	vacuumPartFloor     // a floor, by its index, carrying its name
+	vacuumPartMore      // the next page of rooms
+	vacuumPartClean     // clean the rooms picked, in the order they were
+	vacuumPartSpeedMore // the next page of suction speeds
 )
 
 // Home Assistant's vacuum features, as supported_features has them, that the sheet's parts need.
@@ -91,6 +94,11 @@ func (v vacuumNow) live() bool {
 	return v.State != "unavailable"
 }
 
+// canDock is whether the dock key is on the sheet: the vacuum is there to ask, and takes it.
+func (v vacuumNow) canDock() bool {
+	return v.live() && v.has(vacuumReturnHome)
+}
+
 // spot, locate, speeds and rooms are the parts the sheet offers beyond start and dock.
 func (v vacuumNow) spot() bool   { return v.live() && v.offers(vacuumCleanSpot) }
 func (v vacuumNow) locate() bool { return v.live() && v.offers(vacuumLocate) }
@@ -127,8 +135,11 @@ func (v vacuumNow) cleaning() bool {
 }
 
 // runService is what the run key calls, and its word and icon: pause while it cleans (stop when it
-// cannot pause), else start. False when the vacuum takes neither.
+// cannot pause), else start. False when the vacuum takes neither, or is unavailable.
 func (v vacuumNow) runService() (service, word, icon string, ok bool) {
+	if !v.live() {
+		return "", "", "", false
+	}
 	if v.cleaning() {
 		switch {
 		case v.has(vacuumPause):
@@ -171,6 +182,10 @@ func vacuumOf(entity, state string, a map[string]any) vacuumNow {
 	if len(v.SpeedWords) != len(v.Speeds) {
 		v.SpeedWords = nil
 	}
+	v.Floors = texts(a["techo5_floors"])
+	if len(v.Floors) < 2 {
+		v.Floors = nil
+	}
 	rooms, _ := a["techo5_rooms"].([]any)
 	for _, raw := range rooms {
 		row, ok := raw.([]any)
@@ -184,13 +199,12 @@ func vacuumOf(entity, state string, a map[string]any) vacuumNow {
 		if f, ok := row[3].(float64); ok {
 			r.Floor = int(f)
 		}
+		if r.Floor < 0 || r.Floor >= len(v.Floors) {
+			r.Floor = 0 // a floor the floors do not have: the first, so the room stays on a tab
+		}
 		if r.ID != "" {
 			v.Rooms = append(v.Rooms, r)
 		}
-	}
-	v.Floors = texts(a["techo5_floors"])
-	if len(v.Floors) < 2 {
-		v.Floors = nil
 	}
 	v.Unmapped, _ = a["techo5_unmapped"].(bool)
 	return v
@@ -212,6 +226,7 @@ type vacuumSheet struct {
 	speedAt          time.Time
 	picks            []string
 	floor, page      int
+	speedPage        int
 }
 
 // vacuumView is the sheet as one frame draws it.
@@ -219,6 +234,7 @@ type vacuumView struct {
 	now         vacuumNow
 	picks       []string
 	floor, page int
+	speedPage   int
 }
 
 // over is now with what a key asked for put over it, while Home Assistant still says what it said
@@ -318,11 +334,13 @@ func vacuumWord(key string) string {
 	if s, ok := vacuumWords[""][key]; ok {
 		return s
 	}
+	// The first letter capital by rune, as tessera's human does: Éco, Über, Тихий.
 	key = strings.ReplaceAll(key, "_", " ")
-	if key == "" {
+	r, n := utf8.DecodeRuneInString(key)
+	if n == 0 {
 		return key
 	}
-	return strings.ToUpper(key[:1]) + key[1:]
+	return string(unicode.ToUpper(r)) + key[n:]
 }
 
 // vacuumState and vacuumCall are how the sheet reads the vacuum, from the tile that shows it, and how
@@ -339,9 +357,10 @@ var (
 	vacuumCall = func(entity, service string, data map[string]any) { tessera.Call(entity, service, data) }
 )
 
-// openVacuum puts the vacuum sheet up for entity.
+// openVacuum puts the vacuum sheet up for entity: not for one that is unavailable, which has nothing
+// to ask.
 func (d *Display) openVacuum(entity string) bool {
-	if _, ok := vacuumState(entity); !ok {
+	if now, ok := vacuumState(entity); !ok || !now.live() {
 		return false
 	}
 	slog.Info("tessera vacuum sheet", "entity", entity)
@@ -352,7 +371,8 @@ func (d *Display) openVacuum(entity string) bool {
 	return true
 }
 
-// vacuumViewNow is the sheet with what its vacuum is doing now, for a frame; nil without a sheet.
+// vacuumViewNow is the sheet with what its vacuum is doing now, for a frame; nil without a sheet. A
+// vacuum whose tile is gone from the layout takes its sheet with it.
 func (d *Display) vacuumViewNow() *vacuumView {
 	d.mu.Lock()
 	s := d.dashVacuum
@@ -360,8 +380,21 @@ func (d *Display) vacuumViewNow() *vacuumView {
 	if s == nil {
 		return nil
 	}
-	now, _ := vacuumState(s.entity)
-	return &vacuumView{now: s.over(now), picks: s.picked(now), floor: s.floor, page: s.page}
+	now, ok := vacuumState(s.entity)
+	if !ok {
+		d.closeVacuum(s)
+		return nil
+	}
+	return &vacuumView{now: s.over(now), picks: s.picked(now), floor: s.floor, page: s.page, speedPage: s.speedPage}
+}
+
+// closeVacuum puts the vacuum sheet away, if s is still the one up.
+func (d *Display) closeVacuum(s *vacuumSheet) {
+	d.mu.Lock()
+	if d.dashVacuum == s {
+		d.dashVacuum = nil
+	}
+	d.mu.Unlock()
 }
 
 // editVacuum changes the sheet that is up, if it is still the same vacuum's, and puts it back as a copy.
@@ -386,7 +419,12 @@ func (d *Display) vacuumTap(x, y int) bool {
 	if s == nil || d.r == nil {
 		return false
 	}
-	raw, _ := vacuumState(s.entity)
+	raw, ok := vacuumState(s.entity)
+	if !ok {
+		d.closeVacuum(s)
+		d.wake()
+		return true
+	}
 	now := s.over(raw)
 	z, in := d.r.vacuumAt(x, y)
 	call := func(service string, data map[string]any, asked string) {
@@ -398,9 +436,7 @@ func (d *Display) vacuumTap(x, y int) bool {
 	}
 	switch {
 	case !in || z.kind == vacuumPartDone:
-		d.mu.Lock()
-		d.dashVacuum = nil
-		d.mu.Unlock()
+		d.closeVacuum(s)
 	case z.kind == vacuumPartRun:
 		if service, _, _, ok := now.runService(); ok {
 			asked := "cleaning"
@@ -412,7 +448,7 @@ func (d *Display) vacuumTap(x, y int) bool {
 			}
 			call(service, nil, asked)
 		}
-	case z.kind == vacuumPartDock && now.has(vacuumReturnHome):
+	case z.kind == vacuumPartDock && now.canDock():
 		asked := "returning"
 		if raw.State == "docked" {
 			asked = "" // it is where the key sends it
@@ -422,13 +458,15 @@ func (d *Display) vacuumTap(x, y int) bool {
 		call("vacuum.clean_spot", nil, "cleaning")
 	case z.kind == vacuumPartLocate && now.locate():
 		call("vacuum.locate", nil, "")
-	case z.kind == vacuumPartSpeed && z.index < len(now.speeds()):
-		speed := now.Speeds[z.index]
+	case z.kind == vacuumPartSpeed && slices.Contains(now.speeds(), z.id):
+		// The speed the zone was drawn for, not the one at its place now: the list may have changed.
+		speed := z.id
 		call("vacuum.set_fan_speed", map[string]any{"fan_speed": speed}, "")
 		d.editVacuum(s.entity, func(n *vacuumSheet) { n.speed, n.speedFrom, n.speedAt = speed, raw.Speed, time.Now() })
-	case z.kind == vacuumPartRoom && z.index < len(now.rooms()):
-		// A room is picked by a tap and let go by another; the ones after it move up one place.
-		id := now.Rooms[z.index].ID
+	case z.kind == vacuumPartRoom && slices.ContainsFunc(now.rooms(), func(r vacuumRoom) bool { return r.ID == z.id }):
+		// A room is picked by a tap and let go by another; the ones after it move up one place. It is
+		// the room the zone was drawn for, whatever stands at its place now.
+		id := z.id
 		d.editVacuum(s.entity, func(n *vacuumSheet) {
 			n.picks = s.picked(raw)
 			if i := slices.Index(n.picks, id); i >= 0 {
@@ -437,10 +475,12 @@ func (d *Display) vacuumTap(x, y int) bool {
 				n.picks = append(n.picks, id)
 			}
 		})
-	case z.kind == vacuumPartFloor && z.index < len(now.Floors):
+	case z.kind == vacuumPartFloor && z.index < len(now.Floors) && now.Floors[z.index] == z.id:
 		d.editVacuum(s.entity, func(n *vacuumSheet) { n.floor, n.page = z.index, 0 })
 	case z.kind == vacuumPartMore:
 		d.editVacuum(s.entity, func(n *vacuumSheet) { n.page++ })
+	case z.kind == vacuumPartSpeedMore:
+		d.editVacuum(s.entity, func(n *vacuumSheet) { n.speedPage++ })
 	case z.kind == vacuumPartClean && len(now.rooms()) > 0:
 		if picks := s.picked(raw); len(picks) > 0 {
 			call("vacuum.clean_area", map[string]any{"cleaning_area_id": picks}, "cleaning")
@@ -451,15 +491,57 @@ func (d *Display) vacuumTap(x, y int) bool {
 	return true
 }
 
-// vacuumRoomCols is how many rooms stand side by side on the sheet, and vacuumSpeedCols how many
-// suction speeds.
+// vacuumRoomCols is how many rooms stand side by side on the sheet, vacuumSpeedCols how many
+// suction speeds at most and vacuumFloorCols how many floors; the floors take vacuumFloorRows rows at
+// most.
 const (
 	vacuumRoomCols  = 3
 	vacuumSpeedCols = 4
+	vacuumFloorCols = 3
+	vacuumFloorRows = 2
 )
 
+// chipCols is how many chips of words stand side by side in width: as many as leave each its whole
+// word, most at most, in rows as even as they go (four two by two rather than three and one).
+func (r *renderer) chipCols(face font.Face, words []string, width, gap, most int) int {
+	cols := min(len(words), most)
+	widest := 0
+	for _, w := range words {
+		widest = max(widest, r.width(face, w))
+	}
+	for cols > 1 && widest > (width-gap*(cols-1))/cols-r.s(16) {
+		cols--
+	}
+	return evenCols(len(words), cols)
+}
+
+// evenCols is cols at most, for n chips in rows as even as they go.
+func evenCols(n, cols int) int {
+	if n <= 0 || cols <= 0 {
+		return 0
+	}
+	rows := (n + cols - 1) / cols
+	return (n + rows - 1) / rows
+}
+
+// speedPage is the indexes of n suction speeds on page page, per to a page; the pages go round.
+func speedPage(n, per, page int) []int {
+	per = max(per, 1)
+	pages := (n + per - 1) / per
+	if pages == 0 {
+		return nil
+	}
+	page = ((page % pages) + pages) % pages
+	out := make([]int, 0, per)
+	for i := page * per; i < min(n, (page+1)*per); i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
 // onFloor is the rooms of the floor on show, each with its index in all the rooms: all of them when
-// they lie on one floor. floor is the one on show, kept to the floors there are.
+// they lie on one floor (vacuumOf puts a room on a floor past the floors on the first). floor is the
+// one on show, kept to the floors there are.
 func (v *vacuumView) onFloor() (rooms []int, floor int) {
 	all := v.now.rooms()
 	floor = v.floor
@@ -502,7 +584,7 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 	pad, gap := r.s(18), r.s(10)
 	titleH, subH, rowH, chipH, btnH, headH := r.s(34), r.s(28), r.s(64), r.s(44), r.s(46), r.s(26)
 	service, runWord, runIcon, canRun := c.runService()
-	canDock := c.has(vacuumReturnHome)
+	canDock := c.canDock()
 	spot, locate, speeds, rooms := c.spot(), c.locate(), c.speeds(), c.rooms()
 	w := min(r.w-2*r.s(24), r.s(560))
 	if len(rooms) > 0 {
@@ -514,32 +596,14 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 		leftW = min(r.s(360), inner*2/5)
 	}
 
+	// The tallest a column can be: the panel, less the sheet's edges and the row of Done.
+	most := r.h - 2*r.s(8) - 2*pad - btnH - gap
+
 	// The left column's height: the vacuum, its keys, Spot and Locate, its suction speeds, and the line
 	// that says where to link its rooms.
 	var hint []string
 	if c.unlinked() {
 		hint = r.wrapWords(fc.sub, vacuumWord("unlinked"), leftW, 3)
-	}
-	// As many speeds side by side as leave each its whole word, in rows as even as they go.
-	speedCols := min(len(speeds), vacuumSpeedCols)
-	for speedCols > 1 {
-		sw, widest := (leftW-gap*(speedCols-1))/speedCols, 0
-		for i := range speeds {
-			widest = max(widest, r.width(fc.sub, c.speedWord(i)))
-		}
-		if widest <= sw-r.s(16) {
-			break
-		}
-		speedCols--
-	}
-	if speedCols > 0 {
-		// Rows as even as they go: four speeds two by two rather than three and one.
-		rows := (len(speeds) + speedCols - 1) / speedCols
-		speedCols = (len(speeds) + rows - 1) / rows
-	}
-	speedRows := 0
-	if speedCols > 0 {
-		speedRows = (len(speeds) + speedCols - 1) / speedCols
 	}
 	left := titleH + subH + gap
 	if canRun || canDock {
@@ -548,23 +612,53 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 	if spot || locate {
 		left += chipH + gap
 	}
-	if speedRows > 0 {
-		left += headH + speedRows*(chipH+gap)
-	}
 	left += len(hint) * r.s(24)
+	// The suction speeds, as many side by side as leave each its whole word, in the rows the column has
+	// left: where they do not all fit there, a page of them at a time, with the key to the next beside
+	// their heading, which is then a key's height.
+	var speedShown []int
+	speedMore := false
+	speedCols, speedRows, speedHead := 0, 0, headH
+	if len(speeds) > 0 {
+		words := make([]string, len(speeds))
+		for i := range speeds {
+			words[i] = c.speedWord(i)
+		}
+		speedCols = r.chipCols(fc.sub, words, leftW, gap, vacuumSpeedCols)
+		speedShown = speedPage(len(speeds), len(speeds), 0)
+		if (len(speeds)+speedCols-1)/speedCols > max((most-left-headH)/(chipH+gap), 1) {
+			speedMore, speedHead = true, chipH+gap
+			per := max((most-left-speedHead)/(chipH+gap), 1) * speedCols
+			speedShown = speedPage(len(speeds), per, v.speedPage)
+		}
+		speedRows = (len(speedShown) + speedCols - 1) / speedCols
+		left += speedHead + speedRows*(chipH+gap)
+	}
 
-	// The right column: as many rows of rooms as the panel has room for, under the floors.
-	most := r.h - 2*r.s(8) - 2*pad - btnH - gap
+	// The right column: as many rows of rooms as the panel has room for, under the floors, which wrap
+	// to a second row where they get narrow.
 	right := 0
 	var shown []int
 	more := false
 	floorOn := 0
+	floorCols, floorRows := 0, 0
+	roomsX := pad + leftW + pad // from the sheet's left edge
+	rw := w - pad - roomsX
 	if len(rooms) > 0 {
 		var onFloor []int
 		onFloor, floorOn = v.onFloor()
 		right = headH
-		if len(c.Floors) > 0 {
-			right += chipH + gap
+		if n := len(c.Floors); n > 0 {
+			words := make([]string, n)
+			for i, f := range c.Floors {
+				words[i] = floorWord(f)
+			}
+			floorCols = r.chipCols(fc.sub, words, rw, gap, vacuumFloorCols)
+			if (n+floorCols-1)/floorCols > vacuumFloorRows {
+				floorCols = evenCols(n, (n+vacuumFloorRows-1)/vacuumFloorRows)
+			}
+			floorRows = (n + floorCols - 1) / floorCols
+			right += floorRows * (chipH + gap)
 		}
 		fit := max((most-right)/(chipH+gap), 1)
 		need := max((len(onFloor)+vacuumRoomCols-1)/vacuumRoomCols, 1)
@@ -616,7 +710,7 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 	}
 	// A chip: a word, with an icon or a place in the order before it, lit when it is chosen; the two
 	// together in its middle.
-	chip := func(b image.Rectangle, icon, place, word string, lit bool, kind, index int) {
+	chip := func(b image.Rectangle, icon, place, word string, lit bool, kind, index int, id string) {
 		fill, fg := lerp(pal.card, pal.text, 0.1), pal.text
 		if lit {
 			fill, fg = pal.accent, pal.bg
@@ -644,7 +738,7 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 			r.mdiIcon(icon, lx, b.Min.Y+(b.Dy()-r.s(22))/2, 22, fg)
 		}
 		r.text(fc.sub, word, lx+lead+sep, b.Min.Y+b.Dy()/2+r.s(7), fg)
-		zones = append(zones, mediaZone{r: b, kind: kind, index: index})
+		zones = append(zones, mediaZone{r: b, kind: kind, index: index, id: id})
 	}
 
 	keys := 0
@@ -677,22 +771,33 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 		kw := (leftW - gap*(n-1)) / n
 		kx := x
 		if spot {
-			chip(image.Rect(kx, y, kx+kw, y+chipH), "target", "", vacuumWord("spot"), false, vacuumPartSpot, 0)
+			chip(image.Rect(kx, y, kx+kw, y+chipH), "target", "", vacuumWord("spot"), false, vacuumPartSpot, 0, "")
 			kx += kw + gap
 		}
 		if locate {
-			chip(image.Rect(kx, y, kx+kw, y+chipH), "map-marker-radius", "", vacuumWord("locate"), false, vacuumPartLocate, 0)
+			chip(image.Rect(kx, y, kx+kw, y+chipH), "map-marker-radius", "", vacuumWord("locate"), false, vacuumPartLocate, 0, "")
 		}
 		y += chipH + gap
 	}
 	if speedRows > 0 {
-		r.text(fc.sub, r.fit(fc.sub, vacuumWord("suction"), leftW), x, y+r.s(18), pal.sub)
-		y += headH
+		head := vacuumWord("suction")
+		if speedMore {
+			more := vacuumWord("more")
+			mw := min(r.width(fc.sub, more)+r.s(22)+r.s(8)+2*r.s(16), leftW/2)
+			chip(image.Rect(x+leftW-mw, y, x+leftW, y+chipH), "chevron-right", "", more, false, vacuumPartSpeedMore, 0, "")
+			r.text(fc.sub, r.fit(fc.sub, head, leftW-mw-gap), x, y+chipH/2+r.s(7), pal.sub)
+		} else {
+			r.text(fc.sub, r.fit(fc.sub, head, leftW), x, y+r.s(18), pal.sub)
+		}
+		y += speedHead
 		sw := (leftW - gap*(speedCols-1)) / speedCols
-		for i := range speeds {
-			cx := x + (i%speedCols)*(sw+gap)
-			cy := y + (i/speedCols)*(chipH+gap)
-			chip(image.Rect(cx, cy, cx+sw, cy+chipH), "", "", c.speedWord(i), speeds[i] == c.Speed, vacuumPartSpeed, i)
+		at := func(n int) image.Rectangle {
+			cx := x + (n%speedCols)*(sw+gap)
+			cy := y + (n/speedCols)*(chipH+gap)
+			return image.Rect(cx, cy, cx+sw, cy+chipH)
+		}
+		for n, i := range speedShown {
+			chip(at(n), "", "", c.speedWord(i), speeds[i] == c.Speed, vacuumPartSpeed, i, speeds[i])
 		}
 		y += speedRows * (chipH + gap)
 	}
@@ -708,21 +813,18 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 	// The rooms: a chip each, its place in the order on it once picked; the floors above them, one at a
 	// time; and the key that cleans the ones picked, beside Done.
 	if len(rooms) > 0 {
-		rx := x0 + pad + leftW + pad
-		rw := x0 + w - pad - rx
+		rx := x0 + roomsX
 		ry := y0 + pad
 		r.text(fc.sub, r.fit(fc.sub, vacuumWord("rooms"), rw), rx, ry+r.s(18), pal.sub)
 		ry += headH
-		if n := len(c.Floors); n > 0 {
-			fw := (rw - gap*(n-1)) / n
+		if floorRows > 0 {
+			fw := (rw - gap*(floorCols-1)) / floorCols
 			for i, f := range c.Floors {
-				if f == "" {
-					f = vacuumWord("other_areas")
-				}
-				fx := rx + i*(fw+gap)
-				chip(image.Rect(fx, ry, fx+fw, ry+chipH), "", "", f, i == floorOn, vacuumPartFloor, i)
+				fx := rx + (i%floorCols)*(fw+gap)
+				fy := ry + (i/floorCols)*(chipH+gap)
+				chip(image.Rect(fx, fy, fx+fw, fy+chipH), "", "", floorWord(f), i == floorOn, vacuumPartFloor, i, f)
 			}
-			ry += chipH + gap
+			ry += floorRows * (chipH + gap)
 		}
 		cw := (rw - gap*(vacuumRoomCols-1)) / vacuumRoomCols
 		at := func(n int) image.Rectangle {
@@ -736,10 +838,10 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 			if p := slices.Index(v.picks, room.ID); p >= 0 {
 				place = strconv.Itoa(p + 1)
 			}
-			chip(at(n), room.Icon, place, room.Name, place != "", vacuumPartRoom, i)
+			chip(at(n), room.Icon, place, room.Name, place != "", vacuumPartRoom, i, room.ID)
 		}
 		if more {
-			chip(at(len(shown)), "chevron-right", "", vacuumWord("more"), false, vacuumPartMore, 0)
+			chip(at(len(shown)), "chevron-right", "", vacuumWord("more"), false, vacuumPartMore, 0, "")
 		}
 		bottom := image.Rect(rx, btn.Min.Y, btn.Min.X-gap, btn.Max.Y)
 		if n := len(v.picks); n > 0 {
@@ -766,6 +868,14 @@ func (r *renderer) vacuumSheet(v *vacuumView, th dashboard.Theme) {
 		r.pressOnPart(z.r, pal)
 	}
 	r.setVacuum(zones, card)
+}
+
+// floorWord is a floor's word on its chip: the areas on no floor are Other areas.
+func floorWord(f string) string {
+	if f == "" {
+		return vacuumWord("other_areas")
+	}
+	return f
 }
 
 // wrapWords breaks text into lines of at most room pixels, lines at most; the last one ends in an

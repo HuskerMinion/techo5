@@ -67,6 +67,7 @@ type mediaZone struct {
 	r     image.Rectangle
 	kind  int
 	index int
+	id    string // what the part stands for, where an index alone could point at another by the next frame
 }
 
 // sheetSlider is a slider on a sheet where it was drawn: the color sheet's band of whites or of

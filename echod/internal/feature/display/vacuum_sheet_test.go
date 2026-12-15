@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
@@ -410,5 +411,220 @@ func TestTheVacuumSheetCleansTheRoomsPicked(t *testing.T) {
 	}
 	if v := d.vacuumViewNow(); v == nil || v.now.Speed != "max" || v.now.speedWord(1) != "Max" {
 		t.Fatalf("after max the sheet shows %+v", v)
+	}
+}
+
+// vacuumParts draws the sheet for v on a panel of size and gives its parts and the sheet.
+func vacuumPartsOn(size image.Point, v *vacuumView) ([]mediaZone, image.Rectangle, image.Rectangle) {
+	img := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
+	r := newRenderer(img)
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessOn: true, dashVacuum: v})
+	r.zmu.Lock()
+	defer r.zmu.Unlock()
+	return slices.Clone(r.vacuumZones), r.vacuumCard, img.Bounds()
+}
+
+// With rooms and long suction words, at every text size and on every Show, the sheet stays on the
+// panel with Done and the clean key on it: speeds that do not fit the left column come a page at a
+// time, at least two to a page, and every one of them is on a page. Four or five floors wrap to a second row.
+func TestTheVacuumSheetFitsAtEveryTextSize(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { _ = config.Set().Screen().TextSize(100) })
+	all := 31676 | vacuumCleanSpot
+	german := []string{"quiet", "balanced", "turbo", "max", "max_plus"}
+	words := []string{"Leise", "Ausgewogen", "Turbo", "Maximum", "Maximum plus"}
+	power := []string{"maximum_power_1", "maximum_power_2", "maximum_power_3", "maximum_power_4", "maximum_power_5", "maximum_power_6"}
+	for _, c := range []struct {
+		name string
+		now  vacuumNow
+	}{
+		{"German words", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all, Speeds: german, SpeedWords: words,
+			Speed: "max_plus", Rooms: vacuumRooms(10, true), Floors: []string{"Erdgeschoss", "Obergeschoss"}}},
+		{"long names", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all, Speeds: power,
+			Rooms: vacuumRooms(7, false)}},
+		{"five floors", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all, Speeds: german, SpeedWords: words,
+			Rooms: vacuumRooms(10, true), Floors: []string{"Keller", "Erdgeschoss", "Obergeschoss", "Dachgeschoss", ""}}},
+		{"no rooms", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all &^ vacuumCleanArea, Speeds: power}},
+	} {
+		for _, size := range textSteps {
+			_ = config.Set().Screen().TextSize(size)
+			for _, panel := range []image.Point{{showWide, showHigh}, {1280, 800}} {
+				name := fmt.Sprintf("%s at %d%% on %v", c.name, size, panel)
+				seen := map[string]bool{}
+				for page := range len(c.now.Speeds) {
+					zones, card, screen := vacuumPartsOn(panel, &vacuumView{now: c.now, picks: []string{"area_0"}, speedPage: page})
+					if card.Empty() || !card.In(screen) {
+						t.Fatalf("%s: the sheet %v is not on the panel %v", name, card, screen)
+					}
+					count := map[int]int{}
+					floorRows := map[int]bool{}
+					for i, z := range zones {
+						count[z.kind]++
+						if !z.r.In(card) {
+							t.Errorf("%s: part %d at %v outside the sheet %v", name, z.kind, z.r, card)
+						}
+						for _, o := range zones[i+1:] {
+							if z.r.Overlaps(o.r) {
+								t.Errorf("%s: part %d at %v over part %d at %v", name, z.kind, z.r, o.kind, o.r)
+							}
+						}
+						switch z.kind {
+						case vacuumPartSpeed:
+							if z.id != c.now.Speeds[z.index] {
+								t.Errorf("%s: speed %d carries %q", name, z.index, z.id)
+							}
+							seen[z.id] = true
+						case vacuumPartFloor:
+							floorRows[z.r.Min.Y] = true
+							if z.r.Dx() < card.Dx()/6 {
+								t.Errorf("%s: floor chip %v is narrow", name, z.r)
+							}
+						}
+					}
+					if count[vacuumPartDone] != 1 || (len(c.now.Rooms) > 0 && count[vacuumPartClean] != 1) {
+						t.Errorf("%s: parts %v, want Done and the clean key", name, count)
+					}
+					if len(c.now.Floors) > 3 && len(floorRows) != 2 {
+						t.Errorf("%s: %d floors on %d rows", name, len(c.now.Floors), len(floorRows))
+					}
+					if count[vacuumPartSpeedMore] == 0 && count[vacuumPartSpeed] != len(c.now.Speeds) {
+						t.Errorf("%s: %d of %d speeds and no key to the rest", name, count[vacuumPartSpeed], len(c.now.Speeds))
+					}
+					if page == 0 && count[vacuumPartSpeedMore] == 1 && count[vacuumPartSpeed] < 2 {
+						t.Errorf("%s: %d speed to a page", name, count[vacuumPartSpeed])
+					}
+				}
+				if len(seen) != len(c.now.Speeds) {
+					t.Errorf("%s: pages show speeds %v of %v", name, seen, c.now.Speeds)
+				}
+			}
+		}
+	}
+}
+
+// An unavailable vacuum has no keys and opens no sheet; one that goes unavailable while its sheet is
+// up keeps only Done.
+func TestAnUnavailableVacuumHasNoKeys(t *testing.T) {
+	v := vacuumNow{Entity: "vacuum.a", State: "unavailable", Features: -1}
+	if _, _, _, ok := v.runService(); ok || v.canDock() {
+		t.Errorf("unavailable: run %v, dock %v", ok, v.canDock())
+	}
+	zones, _, _ := vacuumPartsOn(image.Pt(showWide, showHigh), &vacuumView{now: v})
+	for _, z := range zones {
+		if z.kind != vacuumPartDone {
+			t.Errorf("unavailable: part %d on the sheet", z.kind)
+		}
+	}
+	old := vacuumState
+	t.Cleanup(func() { vacuumState = old })
+	vacuumState = func(string) (vacuumNow, bool) { return v, true }
+	d := &Display{poke: make(chan struct{}, 1)}
+	if d.openVacuum("vacuum.a") || d.dashVacuum != nil {
+		t.Error("an unavailable vacuum opened its sheet")
+	}
+}
+
+// A state Home Assistant names that the sheet has no word for is capitalized by its first letter, not
+// its first byte.
+func TestVacuumWordCapitalizesByRune(t *testing.T) {
+	for in, want := range map[string]string{"éco": "Éco", "über_leise": "Über leise", "тихий": "Тихий", "max": "Max", "": ""} {
+		if got := vacuumWord(in); got != want || !utf8.ValidString(got) {
+			t.Errorf("vacuumWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A room on a floor past the floors there are is on the first floor, not on none.
+func TestARoomPastTheFloorsIsOnTheFirst(t *testing.T) {
+	v := vacuumOf("vacuum.a", "docked", map[string]any{
+		"supported_features": float64(31676),
+		"techo5_rooms":       []any{[]any{"a", "A", "", 0.0}, []any{"b", "B", "", 1.0}, []any{"c", "C", "", 5.0}},
+		"techo5_floors":      []any{"Ground", "Top"},
+	})
+	if len(v.Rooms) != 3 || v.Rooms[1].Floor != 1 || v.Rooms[2].Floor != 0 {
+		t.Fatalf("rooms %+v", v.Rooms)
+	}
+	rooms, _ := (&vacuumView{now: v}).onFloor()
+	if !slices.Equal(rooms, []int{0, 2}) {
+		t.Errorf("the first floor shows %v", rooms)
+	}
+}
+
+// A vacuum whose tile goes while its sheet is up takes the sheet with it, and a tap then only puts it
+// away.
+func TestTheVacuumSheetGoesWithItsTile(t *testing.T) {
+	old, oldCall := vacuumState, vacuumCall
+	t.Cleanup(func() { vacuumState, vacuumCall = old, oldCall })
+	there := true
+	vacuumState = func(e string) (vacuumNow, bool) {
+		return vacuumNow{Entity: e, State: "docked", Features: -1}, there
+	}
+	var calls []string
+	vacuumCall = func(_, service string, _ map[string]any) { calls = append(calls, service) }
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	if !d.openVacuum("vacuum.a") || d.vacuumViewNow() == nil {
+		t.Fatal("no sheet")
+	}
+	there = false
+	if d.vacuumTap(showWide/2, showHigh/2) != true || d.dashVacuum != nil || len(calls) != 0 {
+		t.Errorf("a tap on a gone vacuum's sheet: up %v, calls %v", d.dashVacuum != nil, calls)
+	}
+	there = true
+	d.openVacuum("vacuum.a")
+	there = false
+	if d.vacuumViewNow() != nil || d.dashVacuum != nil {
+		t.Error("the sheet of a vacuum whose tile went is still up")
+	}
+}
+
+// A tap acts on what was drawn under the finger: a suction speed or a room that moved between the
+// frame and the tap is not mistaken for the one now at its place.
+func TestAVacuumTapActsOnWhatWasDrawn(t *testing.T) {
+	old, oldCall := vacuumState, vacuumCall
+	t.Cleanup(func() { vacuumState, vacuumCall = old, oldCall })
+	all := 31676 | vacuumCleanSpot
+	now := vacuumNow{Entity: "vacuum.a", State: "docked", Features: all, Speeds: []string{"quiet", "max"},
+		Rooms: []vacuumRoom{{ID: "kitchen", Name: "Kitchen"}, {ID: "hall", Name: "Hall"}}}
+	vacuumState = func(string) (vacuumNow, bool) { return now, true }
+	var speeds []any
+	vacuumCall = func(_, service string, data map[string]any) {
+		if service == "vacuum.set_fan_speed" {
+			speeds = append(speeds, data["fan_speed"])
+		}
+	}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	d.openVacuum("vacuum.a")
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessOn: true, dashVacuum: d.vacuumViewNow()})
+	at := func(kind, index int) (int, int) {
+		r.zmu.Lock()
+		defer r.zmu.Unlock()
+		for _, z := range r.vacuumZones {
+			if z.kind == kind && z.index == index {
+				return (z.r.Min.X + z.r.Max.X) / 2, (z.r.Min.Y + z.r.Max.Y) / 2
+			}
+		}
+		t.Fatalf("no part %d/%d", kind, index)
+		return 0, 0
+	}
+	sx, sy := at(vacuumPartSpeed, 0)
+	rx, ry := at(vacuumPartRoom, 0)
+	// Home Assistant's lists change before the finger lifts.
+	now.Speeds = []string{"max", "quiet"}
+	now.Rooms = []vacuumRoom{{ID: "hall", Name: "Hall"}, {ID: "kitchen", Name: "Kitchen"}}
+	d.vacuumTap(sx, sy)
+	d.vacuumTap(rx, ry)
+	if !slices.Equal(speeds, []any{"quiet"}) {
+		t.Errorf("the speed tapped set %v, want quiet", speeds)
+	}
+	if v := d.vacuumViewNow(); v == nil || !slices.Equal(v.picks, []string{"kitchen"}) {
+		t.Errorf("the room tapped picked %+v", v)
+	}
+	// One that is gone by the tap does nothing.
+	now.Speeds = []string{"max"}
+	d.vacuumTap(sx, sy)
+	if len(speeds) != 1 {
+		t.Errorf("a gone speed set %v", speeds)
 	}
 }
