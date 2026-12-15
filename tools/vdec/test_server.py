@@ -100,14 +100,16 @@ def split_annexb(d):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=os.path.join(ROOT, "bin/techo5-vdec-arm"))
-    ap.add_argument("--libdir", default=os.environ.get("VENDOR_LIBDIR"), required=not os.environ.get("VENDOR_LIBDIR"))
-    ap.add_argument("--stream", default=os.environ.get("VDEC_STREAM"), required=not os.environ.get("VDEC_STREAM"))
+    ap.add_argument("--libdir", default=os.environ.get("VENDOR_LIBDIR", ""))
+    ap.add_argument("--stream", default=os.environ.get("VDEC_STREAM", ""))
     ap.add_argument("--seccomp", action="store_true", help="install the filter (needs a real kernel: qemu-user cannot)")
     a = ap.parse_args()
     global SECCOMP
     SECCOMP = a.seccomp
     if subprocess.call(["which", "qemu-arm"], stdout=subprocess.DEVNULL):
         print("SKIP: no qemu-arm"); return 0
+    if not a.libdir or not a.stream:
+        print("SKIP: no vendor libraries or test stream (--libdir/--stream, or VENDOR_LIBDIR/VDEC_STREAM)"); return 0
     if not os.path.exists(os.path.join(a.libdir, "libvcodecdrv.so")):
         print("SKIP: no vendor libraries in", a.libdir); return 0
     devinfo = bytes(260)

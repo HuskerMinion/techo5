@@ -402,7 +402,7 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 		t.Fatal("did not fire at 60s with carried remainder")
 	}
 
-	// A multi-interval jump still fires once and keeps the modulo remainder without double-firing.
+	// A multi-interval jump fires once and starts the next interval afresh, without double-firing.
 	var jump styleCycle
 	clk = base
 	jump.tick(clk, true, 1)
@@ -410,11 +410,24 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 	if !jump.tick(clk, true, 1) {
 		t.Fatal("did not fire after 3m05s jump")
 	}
-	if wait, ok := jump.nextWait(1); !ok || wait != 55*time.Second {
-		t.Fatalf("nextWait after 3m05s jump = (%v, %v), want (55s, true)", wait, ok)
+	if wait, ok := jump.nextWait(1); !ok || wait != time.Minute {
+		t.Fatalf("nextWait after 3m05s jump = (%v, %v), want (1m0s, true)", wait, ok)
 	}
 	if jump.tick(clk.Add(time.Second), true, 1) {
 		t.Fatal("double-fired 1s after multi-interval jump")
+	}
+
+	// A stall just under two intervals (119.6 s) steps once; the 59.6 s left over would be within the
+	// tolerance and step again at the next frame, skipping a face, so it is dropped.
+	var stall styleCycle
+	clk = base
+	stall.tick(clk, true, 1)
+	clk = clk.Add(119600 * time.Millisecond)
+	if !stall.tick(clk, true, 1) {
+		t.Fatal("did not fire after a 119.6s stall")
+	}
+	if stall.tick(clk.Add(10*time.Millisecond), true, 1) {
+		t.Fatal("stepped again right after a 119.6s stall")
 	}
 
 	// Pauses freeze elapsed time and report no active wait until eligible ticks resume.

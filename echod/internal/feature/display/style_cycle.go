@@ -191,11 +191,12 @@ func (c *styleCycle) tick(now time.Time, eligible bool, intervalMin int) bool {
 	c.lastTick = now
 	interval := time.Duration(intervalMin) * time.Minute
 	if c.elapsed >= interval-styleCycleTolerance {
-		// Carry any overshoot into the next interval so late redraws do not drift the cadence,
-		// while clamping multi-interval jumps so a clock jump never triggers rapid back-to-back steps.
+		// Carry any overshoot into the next interval so late redraws do not drift the cadence.
 		c.elapsed = max(c.elapsed-interval, 0)
-		if c.elapsed >= interval {
-			c.elapsed %= interval
+		if c.elapsed >= interval-styleCycleTolerance {
+			// A stall of about two intervals or more would leave a carry that steps again on the very
+			// next frame and skip a face: start the next interval afresh instead.
+			c.elapsed = 0
 		}
 		return true
 	}

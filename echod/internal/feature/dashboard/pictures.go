@@ -156,7 +156,7 @@ func fetchPicture(ctx context.Context, w wanted, was keeping) (sh shot, k keepin
 		// Asked for at the size it is kept: a camera whose integration scales its snapshot then sends
 		// a small one, and Home Assistant scales the rest (hass.FetchCamera); pictureMost still bounds any
 		// picture that comes back larger.
-		b, err := hass.Get().FetchCamera(context.Background(), w.camera, w.width())
+		b, err := hass.Get().FetchCamera(ctx, w.camera, w.width())
 		if err != nil {
 			return shot{failed: true}, keeping{}, false, err
 		}
