@@ -240,6 +240,7 @@ var registered = []string{
 	"screen_turn_style",
 	"screen_weather_animation",
 	"screen_web_access",
+	"security_check",
 	"segment_1",
 	"segment_10",
 	"segment_11",
