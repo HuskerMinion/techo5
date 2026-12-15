@@ -129,10 +129,11 @@ type Feature struct {
 	// syncAsked is the Sync wall clock button: the time is sent again at the next step of a live link.
 	syncAsked atomic.Bool
 
-	mu      sync.Mutex
-	pairing bool
-	live    *conn // the link the loop is serving, while it holds the gate
-	shown   string
+	mu        sync.Mutex
+	pairing   bool
+	live      *conn     // the link the loop is serving, while it holds the gate
+	syncShown time.Time // the last sync Home Assistant was shown
+	shown     string
 }
 
 var (
@@ -526,6 +527,18 @@ func (f *Feature) wakeLoop() {
 	}
 }
 
+// publishSync shows when the clock was last sent the time, once per send: a zero time (nothing sent on this
+// link yet) and a time already shown change nothing.
+func (f *Feature) publishSync(at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if at.IsZero() || at.Equal(f.syncShown) {
+		return
+	}
+	f.syncShown = at
+	f.lastSync.Set(at.UTC().Format(time.RFC3339))
+}
+
 // Sync sends the clock the time now, on top of the sends at connect and every half hour. With no clock
 // connected there is nothing to send to: the next connect sends it anyway.
 func (f *Feature) Sync() {
@@ -638,7 +651,10 @@ func (f *Feature) Run(ctx context.Context) error {
 		}
 
 		b := New(Config{Timezone: time.Local}, ClockOutput{Sink: c})
-		if err := b.OnConnect(time.Now()); err != nil {
+		err = b.OnConnect(time.Now())
+		// The time may have gone out before the step that failed: Last sync says so either way.
+		f.publishSync(b.SyncedAt())
+		if err != nil {
 			slog.Warn("wall clock: the link failed at once", "err", err)
 			f.clearLive(c)
 			c.close()
@@ -706,17 +722,13 @@ func (f *Feature) serve(ctx context.Context, c *conn, b *Bridge, address string)
 	// A send that fails on a link that is still up is tried again at the next poll: what was not
 	// sent stays due in the bridge. Only a link that has gone, or keeps failing, ends the serve.
 	fails := 0
-	var synced time.Time
 	step := func() bool {
 		now := time.Now()
 		if f.syncAsked.Swap(false) {
 			b.Resync()
 		}
 		err := b.Step(timers(now), now)
-		if at := b.SyncedAt(); !at.IsZero() && !at.Equal(synced) {
-			synced = at
-			f.lastSync.Set(at.UTC().Format(time.RFC3339))
-		}
+		f.publishSync(b.SyncedAt())
 		if err != nil {
 			fails++
 			if c.Err() != nil || fails >= sendFailsAllowed {

@@ -123,3 +123,18 @@ func TestSyncWithoutAClockAsksForNothing(t *testing.T) {
 		t.Fatal("a sync with a clock connected did not wake the loop")
 	}
 }
+
+// Last sync shows a send once, and nothing for a link that sent nothing yet.
+func TestPublishSyncOncePerSend(t *testing.T) {
+	f := build()
+	f.publishSync(time.Time{})
+	if !f.syncShown.IsZero() {
+		t.Fatal("a link that sent nothing published a sync")
+	}
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	f.publishSync(at)
+	f.publishSync(at)
+	if !f.syncShown.Equal(at) {
+		t.Fatalf("syncShown = %v, want %v", f.syncShown, at)
+	}
+}
