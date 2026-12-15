@@ -77,7 +77,8 @@ func newPairRig(t *testing.T, booted string, states map[string]string, active, f
 	rig.m = Manifest{Version: "9.9.9", Rootfs: map[string]Binary{
 		"arm-cronos618": {URL: srv.URL + "/r.tar.gz", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))},
 	}}
-	oldBuild := runningBuild
+	oldBuild, oldShipped := runningBuild, runningShipped
+	runningShipped = func() string { return "" }
 	oldSlot, oldTool, oldStore, oldDir, oldCronos, oldPrep, oldKrel := slotFile, slotctl, storeDir, rootfsDir, isCronosMainline, prepareKernel, runningKernel
 	slotFile, slotctl, storeDir, rootfsDir = slot, tool, st, filepath.Join(dir, "rootfs")
 	isCronosMainline = func() bool { return true }
@@ -88,7 +89,7 @@ func newPairRig(t *testing.T, booted string, states map[string]string, active, f
 	runningKernel = func() string { return "6.18.56-x" }
 	runningBuild = func() string { return "#4242 SMP PREEMPT 2026-12-12 10:00:00 UTC" }
 	t.Cleanup(func() {
-		runningBuild = oldBuild
+		runningBuild, runningShipped = oldBuild, oldShipped
 		arch, boardRootfs = arch0, board0
 		slotFile, slotctl, storeDir, rootfsDir, isCronosMainline, prepareKernel, runningKernel = oldSlot, oldTool, oldStore, oldDir, oldCronos, oldPrep, oldKrel
 	})
@@ -192,6 +193,44 @@ func TestAPair618RollsBackToTheOtherSlotOnlyWhenTheKernelFits(t *testing.T) {
 		if c.build != "" {
 			os.WriteFile(filepath.Join(etc, "kernel-build"), []byte(c.build+"\n"), 0o644)
 		}
+		oldReboot := rollbackReboot
+		rollbackReboot = func() error { return nil }
+		err := RollBack(nil)
+		rollbackReboot = oldReboot
+		if c.want && (err != nil || r.calls() != "rollback") {
+			t.Fatalf("%+v: %v, slotctl %q; want a rollback", c, err, r.calls())
+		}
+		if !c.want && (err == nil || r.calls() != "" || !strings.Contains(err.Error(), "kernel restore")) {
+			t.Fatalf("%+v: %v, slotctl %q; want a refusal that names the kernel restore", c, err, r.calls())
+		}
+	}
+}
+
+// The same release and build, but the slot's kernel image is another (a DTB-only change): the kernel
+// goes back first, as for another build; the same image, or no image or state to compare, rolls back.
+func TestAPair618RollBackComparesTheKernelImage(t *testing.T) {
+	const cur = "aaaa111122223333444455556666777788889999aaaabbbbccccddddeeeeffff"
+	for _, c := range []struct {
+		slotSum, running string
+		want             bool
+	}{
+		{cur, cur, true},
+		{"bbbb111122223333444455556666777788889999aaaabbbbccccddddeeeeffff", cur, false},
+		{"", cur, true},    // a slot that carries no image sum
+		{"bbbb", "", true}, // no kernel state to compare with
+	} {
+		r := newPairRig(t, "618b", map[string]string{"618": "good", "618b": "good"}, "618b", "")
+		etc := filepath.Join(storeDir, "slots", "618", "etc", "techo5")
+		os.MkdirAll(etc, 0o755)
+		os.WriteFile(filepath.Join(etc, "kernel-release"), []byte("6.18.56-x\n"), 0o644)
+		os.WriteFile(filepath.Join(etc, "kernel-build"), []byte("4242\n"), 0o644)
+		if c.slotSum != "" {
+			k := filepath.Join(storeDir, "slots", "618", "usr", "share", "techo5", "kernel")
+			os.MkdirAll(k, 0o755)
+			os.WriteFile(filepath.Join(k, "boot-cronos.img.sha256"), []byte(c.slotSum+"  boot-cronos.img\n"), 0o644)
+		}
+		running := c.running
+		runningShipped = func() string { return running }
 		oldReboot := rollbackReboot
 		rollbackReboot = func() error { return nil }
 		err := RollBack(nil)

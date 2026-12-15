@@ -159,6 +159,16 @@ func OnTrial(p Paths) bool {
 	return err == nil && s.kind == "trial"
 }
 
+// ShippedNow is the sha256 of the shipped image the kernel state says is in the partition (good or on
+// trial), or "" when no state says (none, failed, unreadable).
+func ShippedNow(p Paths) string {
+	s, err := p.readState()
+	if err != nil || (s.kind != "good" && s.kind != "trial") {
+		return ""
+	}
+	return s.shipped
+}
+
 // StateKind is the kernel trial state's kind: "" (none), "trial", "good" or "failed"; an unreadable state
 // file is "unreadable". A slot update is refused on trial, failed and unreadable: the slot it would
 // overwrite is the one the kernel trial's rollback needs (prev.img was the kernel of that slot).

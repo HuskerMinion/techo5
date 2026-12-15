@@ -693,3 +693,24 @@ func TestCronosWritingMarkThatStaysIsSaid(t *testing.T) {
 		t.Fatalf("the mark left behind was not said: %q", said)
 	}
 }
+
+// ShippedNow says which shipped image the state has in the partition, good or on trial; nothing else.
+func TestShippedNow(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	other := strings.Repeat("cd", 32)
+	for _, c := range []struct{ state, want string }{
+		{"good " + other + " 100 " + sum + "\n", sum},
+		{"trial 2 " + other + " 100 " + sum + "\n", sum},
+		{"failed " + sum + "\n", ""},
+		{"", ""},
+		{"nonsense\n", ""},
+	} {
+		dir := t.TempDir()
+		if c.state != "" {
+			os.WriteFile(filepath.Join(dir, "state"), []byte(c.state), 0o644)
+		}
+		if got := ShippedNow(Paths{Board: Cronos, Dir: dir}); got != c.want {
+			t.Errorf("state %q: %q, want %q", c.state, got, c.want)
+		}
+	}
+}
