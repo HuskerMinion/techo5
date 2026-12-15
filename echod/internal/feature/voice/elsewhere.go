@@ -141,6 +141,9 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 	// writing, which is well before the player has said it all when the agent writes faster than it is
 	// spoken.
 	started := time.Now()
+	if ctx.Err() != nil {
+		return true // stopped before the hand-over: nothing to send, nothing to stop
+	}
 	late, err := handOver(ctx, entity, url)
 	if err != nil {
 		if ctx.Err() != nil {
