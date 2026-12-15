@@ -205,6 +205,11 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 	play(ctx, a.grant.ID, nc)
 }
 
+// audioState is what audio.state says.
+func (s *Server) audioState(held bool) addonapi.AudioState {
+	return addonapi.AudioState{Held: held, DelayMs: int(s.AudioDelay.Milliseconds())}
+}
+
 // setAudioHeld tells the add-on audio.state when it changes; a stream a newer one replaced says nothing.
 func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
 	a.audioMu.Lock()
@@ -216,7 +221,7 @@ func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
 		return
 	}
 	a.audioHeld = held
-	s.Emit(a.grant.ID, addonapi.EventAudioState, addonapi.AudioState{Held: held})
+	s.Emit(a.grant.ID, addonapi.EventAudioState, s.audioState(held))
 }
 
 func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {

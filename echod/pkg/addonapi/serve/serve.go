@@ -165,6 +165,8 @@ type Server struct {
 	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket. held is
 	// called when the device holds the stream or gives it back, for audio.state.
 	Audio func(ctx context.Context, id string, r io.Reader, held func(bool))
+	// AudioDelay is how long what Audio has read takes to be heard, for audio.state.
+	AudioDelay time.Duration
 
 	mu                sync.Mutex
 	addons            map[string]*addon
@@ -790,7 +792,7 @@ func (c *conn) worker() {
 			c.send(resp)
 			if req.Op == addonapi.OpHello && c.a.grant.Has(addonapi.CapAudioPlay) && c.s.Audio != nil {
 				c.a.audioMu.Lock()
-				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(addonapi.AudioState{Held: c.a.audioHeld})})
+				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(c.s.audioState(c.a.audioHeld))})
 				c.a.audioMu.Unlock()
 			}
 		}

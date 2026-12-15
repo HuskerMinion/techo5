@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"os"
@@ -201,6 +202,14 @@ func TestAudioPlaySocketOutlivesTheAPIConnection(t *testing.T) {
 
 // audio.state is sent after hello with the current value and on each change, and not at all without
 // audio.play.
+// TestAudioStateWithoutDelay: a server with no figure leaves delay_ms out.
+func TestAudioStateWithoutDelay(t *testing.T) {
+	b, err := json.Marshal(New(t.TempDir(), &fakeDevice{}, nil).audioState(true))
+	if err != nil || string(b) != `{"held":true}` {
+		t.Fatalf("%s %v", b, err)
+	}
+}
+
 func TestAudioState(t *testing.T) {
 	dir, err := os.MkdirTemp("", "a")
 	if err != nil {
@@ -208,6 +217,7 @@ func TestAudioState(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	s := New(dir, &fakeDevice{}, nil)
+	s.AudioDelay = 192 * time.Millisecond
 	s.Chown = func(string, int) error { return nil }
 	s.PeerUID = func(net.Conn) (uint32, error) { return 30000, nil }
 	tells := make(chan func(bool), 1)
@@ -246,7 +256,7 @@ func TestAudioState(t *testing.T) {
 
 	path := open("x", addonapi.CapAudioPlay)
 	c := hello(path)
-	want(c, `{"held":false}`, "after hello")
+	want(c, `{"held":false,"delay_ms":192}`, "after hello")
 	a, err := net.Dial("unix", filepath.Join(dir, "x", AudioSocketName))
 	if err != nil {
 		t.Fatal(err)
@@ -254,24 +264,24 @@ func TestAudioState(t *testing.T) {
 	defer a.Close()
 	held := <-tells
 	held(true)
-	want(c, `{"held":true}`, "held")
-	want(hello(path), `{"held":true}`, "a second connection")
+	want(c, `{"held":true,"delay_ms":192}`, "held")
+	want(hello(path), `{"held":true,"delay_ms":192}`, "a second connection")
 	held(true) // no change, no event
 	held(false)
-	want(c, `{"held":false}`, "given back")
+	want(c, `{"held":false,"delay_ms":192}`, "given back")
 
 	// A new connection to audio.sock starts as not held, and the stream it replaced says nothing more.
 	held(true)
-	want(c, `{"held":true}`, "held again")
+	want(c, `{"held":true,"delay_ms":192}`, "held again")
 	b, err := net.Dial("unix", filepath.Join(dir, "x", AudioSocketName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer b.Close()
 	newer := <-tells
-	want(c, `{"held":false}`, "a new stream")
+	want(c, `{"held":false,"delay_ms":192}`, "a new stream")
 	newer(true)
-	want(c, `{"held":true}`, "the new stream held")
+	want(c, `{"held":true,"delay_ms":192}`, "the new stream held")
 	held(false)
 	select {
 	case ev := <-c.Events():
