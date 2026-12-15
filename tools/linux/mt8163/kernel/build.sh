@@ -747,7 +747,7 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" = rook ]; then
 		--cmdline-append "$BENCH_CMDLINE" \
 		"$OUT/Image.gz" "$DTB_OUT" "$OUT/bench.cpio.gz" \
 		"$OUT/$BENCH_IMG"
-	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" \
+	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" \
 		--kernel-of "$OUT/$BOOT_IMG" "$OUT/$BENCH_IMG"
 	IMAGES="$IMAGES $BENCH_IMG"
 fi

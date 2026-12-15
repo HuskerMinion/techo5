@@ -1658,11 +1658,19 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     # 2. Bench image round-trip + --kernel-of check (requires watchdog.open_timeout=90 AND mtk_wdt.nowayout=1)
     bench_cmdline = (
         pack.CMDLINE
-        + " loglevel=7 rdinit=/init"
+        + " loglevel=7 cpufreq.off=1 rdinit=/init"
         + " watchdog.open_timeout=90 mtk_wdt.nowayout=1"
     )
     bench_img = pack.pack(image_gz, dtb, bench_rd, cmdline=bench_cmdline)
     assert chk_boot.check(bench_img, bench=True, kernel_of=default_img) == []
+    # A Spot bench image carries cpufreq.off=1 unless it is a cpufreq trial, which carries none.
+    cf_img = pack.pack(image_gz, dtb, bench_rd, cmdline=bench_cmdline.replace(" cpufreq.off=1", ""))
+    assert any("cpufreq.off=1" in e for e in chk_boot.check(cf_img, bench=True, kernel_of=default_img))
+    assert any("must not carry cpufreq.off" in e
+               for e in chk_boot.check(bench_img, bench=True, kernel_of=default_img, cpufreq_trial=True))
+    cf_errs = chk_boot.check(cf_img, bench=True, kernel_of=default_img, cpufreq_trial=True)
+    assert not any("cpufreq.off" in e for e in cf_errs), cf_errs
+    assert cf_errs == [] or all("OPP" in e or "1.3 GHz" in e for e in cf_errs), cf_errs
 
     # 2a. earlycon is rejected in EVERY image, bench and diagnostic ones included (the 8250
     #     earlycon faults on the MT6577 UART), and console=tty0 next to mt8163_earlyfb too.

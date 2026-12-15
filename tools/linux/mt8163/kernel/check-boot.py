@@ -583,6 +583,40 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                     % sym.decode("ascii"),
                 )
 
+    # Spot bench images: cpufreq.off=1 unless built as a cpufreq trial (build.sh CPUFREQ_TRIAL=1, which
+    # passes --cpufreq-trial), and then none; its DTBs are the release ones (check_rook_cpu_opp).
+    rook_bench = bench and eff_board == "rook"
+    if rook_bench:
+        if cpufreq_trial:
+            want("cpufreq.off" not in kv_last, "Spot cpufreq trial cmdline must not carry cpufreq.off")
+        else:
+            want(kv_last.get("cpufreq.off") == "1", "Spot bench cmdline missing effective cpufreq.off=1")
+
+    def check_rook_cpu_opp(idx, fdt):
+        """A Spot cpufreq trial runs the release table: nothing above Amazon's 1.3 GHz, which it must
+        reach, no OPP asking Vproc for more than 1.30 V, and Amazon's voltage at 1.216 and 1.3 GHz."""
+        if not (rook_bench and cpufreq_trial):
+            return
+        prefix = "/" + pack.TRIAL_CPU_OPP_TABLE + "/"
+        nodes = {p: v for p, v in fdt.items() if p.startswith(prefix)}
+        want(bool(nodes), "DTB[%d] Spot cpufreq trial has no %s OPP nodes" % (idx, pack.TRIAL_CPU_OPP_TABLE))
+        top = 0
+        for path, props in nodes.items():
+            if props.get("status", b"okay\0").split(b"\0")[0] not in (b"okay", b"ok"):
+                continue
+            hz, uv = props.get("opp-hz", b""), props.get("opp-microvolt", b"")
+            want(len(hz) == 8 and len(uv) >= 4, "DTB[%d] CPU OPP %s lacks opp-hz or opp-microvolt" % (idx, path))
+            if len(hz) != 8 or len(uv) < 4:
+                continue
+            rate, volts = struct.unpack(">Q", hz)[0], struct.unpack(">I", uv[:4])[0]
+            top = max(top, rate)
+            want(rate <= pack.TRIAL_CPU_FULL_HZ, "DTB[%d] CPU OPP %s is above 1.3 GHz" % (idx, path))
+            want(volts <= 1300000, "DTB[%d] CPU OPP %s asks for %d uV, above 1.30 V" % (idx, path, volts))
+            if rate in pack.TRIAL_CPU_FULL_VOLTS:
+                want(volts == pack.TRIAL_CPU_FULL_VOLTS[rate],
+                     "DTB[%d] CPU OPP %s is %d uV, Amazon runs it at %d" % (idx, path, volts, pack.TRIAL_CPU_FULL_VOLTS[rate]))
+        want(top == pack.TRIAL_CPU_FULL_HZ, "DTB[%d] Spot cpufreq trial tops out at %d Hz, not 1.3 GHz" % (idx, top))
+
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
         for path, props in fdt.items():
@@ -697,6 +731,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                 if eff_board == "rook":
                     want(fdt.get("/memory", {}).get("device_type") == b"memory\0",
                          "DTB[%d] missing exact /memory node for stock rook LK" % idx)
+                    check_rook_cpu_opp(idx, fdt)
                 else:
                     check_show_emmc(idx, fdt)
                     check_trial_sound(idx, fdt)
@@ -842,7 +877,8 @@ def main(argv):
     ap.add_argument(
         "--cpufreq-trial",
         action="store_true",
-        help="Show bench trial with cpufreq running (no cpufreq.off=1); the trial-DT OPP cap still applies",
+        help="bench trial with cpufreq running (no cpufreq.off=1); on the Show boards the trial-DT OPP cap "
+        "still applies, on the Spot the release table must top out at 1.3 GHz and 1.30 V",
     )
     ap.add_argument(
         "--cpufreq-full",
