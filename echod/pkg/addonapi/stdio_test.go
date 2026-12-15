@@ -2,6 +2,7 @@ package addonapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -198,4 +199,43 @@ func TestDialNoTransport(t *testing.T) {
 	if _, err := Dial(context.Background(), ""); err == nil {
 		t.Fatal("Dial with nothing to dial succeeded")
 	}
+}
+
+// A write deadline on a stream is a real one: a module that stops reading does not get to hang the
+// writer for ever, where a socket's write deadline would have dropped it. The write ends with the
+// same error a socket gives.
+func TestPipeConnWriteDeadline(t *testing.T) {
+	read, write := io.Pipe() // the module's end: open, and never read
+	conn := PipeConn(pipeRW{read, write})
+	if err := conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	n, err := conn.Write(make([]byte, 4096))
+	if err == nil {
+		conn.Close()
+		t.Fatalf("a write nobody read finished anyway: %d bytes", n)
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the deadline said %v, want os.ErrDeadlineExceeded", err)
+	}
+	if d := time.Since(start); d < 50*time.Millisecond || d > 5*time.Second {
+		t.Errorf("the write ended after %v, not after its 100ms deadline", d)
+	}
+	// Closing the stream is what ends the write left in place.
+	conn.Close()
+}
+
+// A write that is read within its deadline rides it untouched.
+func TestPipeConnWriteWithin(t *testing.T) {
+	read, write := io.Pipe()
+	conn := PipeConn(pipeRW{read, write})
+	go func() { _, _ = io.CopyN(io.Discard, read, 4096) }()
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := conn.Write(make([]byte, 4096)); err != nil || n != 4096 {
+		t.Errorf("write within the deadline: %d bytes, %v", n, err)
+	}
+	conn.Close()
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -42,20 +43,58 @@ func (s stdioRW) Close() error {
 }
 
 // PipeConn wraps a stream that is not a socket — a pipe, a module's standard input and output — as a
-// net.Conn, so the client and the server ride it unchanged. The deadlines it is given do nothing: a
-// read on a pipe ends when the other end closes, and a write waits for whoever reads it rather than
-// timing out on their clock. Close closes rw when it can be closed.
+// net.Conn, so the client and the server ride it unchanged. A read cannot be timed out: it ends when
+// the other end closes, whatever the clock says, and SetReadDeadline notes the deadline and does
+// nothing else. A write gets a real one: a module that stops reading must not leave the writer
+// waiting for good, where a socket's write deadline would have dropped it. A write that waits past
+// its deadline returns os.ErrDeadlineExceeded and leaves the write in place — closing the stream,
+// as both ends do when a write fails, is what ends it. Close closes rw when it can be closed.
 func PipeConn(rw io.ReadWriter) net.Conn {
 	return &pipeConn{rw: rw}
 }
 
-// pipeConn is a net.Conn over any stream, with the deadlines noted and ignored.
+// pipeConn is a net.Conn over any stream: reads ride the stream's own clock, and each write carries
+// the write deadline last set.
 type pipeConn struct {
 	rw io.ReadWriter
+
+	mu      sync.Mutex
+	writeAt time.Time // the deadline the next write carries; zero for none
 }
 
-func (c *pipeConn) Read(b []byte) (int, error)  { return c.rw.Read(b) }
-func (c *pipeConn) Write(b []byte) (int, error) { return c.rw.Write(b) }
+func (c *pipeConn) Read(b []byte) (int, error) { return c.rw.Read(b) }
+
+// Write sends b, ending with os.ErrDeadlineExceeded if its deadline passes before the stream takes
+// the bytes.
+func (c *pipeConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	at := c.writeAt
+	c.mu.Unlock()
+	if at.IsZero() {
+		return c.rw.Write(b)
+	}
+	left := time.Until(at)
+	if left <= 0 {
+		return 0, os.ErrDeadlineExceeded
+	}
+	type outcome struct {
+		n   int
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		n, err := c.rw.Write(b)
+		done <- outcome{n, err}
+	}()
+	timer := time.NewTimer(left)
+	defer timer.Stop()
+	select {
+	case o := <-done:
+		return o.n, o.err
+	case <-timer.C:
+		return 0, os.ErrDeadlineExceeded
+	}
+}
 
 func (c *pipeConn) Close() error {
 	if cl, ok := c.rw.(io.Closer); ok {
@@ -64,11 +103,19 @@ func (c *pipeConn) Close() error {
 	return nil
 }
 
-func (c *pipeConn) LocalAddr() net.Addr                { return pipeAddr{} }
-func (c *pipeConn) RemoteAddr() net.Addr               { return pipeAddr{} }
-func (c *pipeConn) SetDeadline(t time.Time) error      { return nil }
-func (c *pipeConn) SetReadDeadline(t time.Time) error  { return nil }
-func (c *pipeConn) SetWriteDeadline(t time.Time) error { return nil }
+func (c *pipeConn) LocalAddr() net.Addr  { return pipeAddr{} }
+func (c *pipeConn) RemoteAddr() net.Addr { return pipeAddr{} }
+
+// SetDeadline sets the write deadline: a read on a stream ends when the other end closes, not when
+// the clock says.
+func (c *pipeConn) SetDeadline(t time.Time) error     { return c.SetWriteDeadline(t) }
+func (c *pipeConn) SetReadDeadline(t time.Time) error { return nil }
+func (c *pipeConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.writeAt = t
+	c.mu.Unlock()
+	return nil
+}
 
 // pipeAddr is the "address" of a stream with none: a name, and nothing to dial it by.
 type pipeAddr struct{}

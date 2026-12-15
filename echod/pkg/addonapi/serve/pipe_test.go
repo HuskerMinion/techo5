@@ -220,6 +220,53 @@ func TestServePipeCloses(t *testing.T) {
 	}
 }
 
+// A module that stops reading must not leave the connection's writer waiting for good: on a socket
+// the write deadline drops it, and the stream's must do the same.
+func TestServePipeStopsReading(t *testing.T) {
+	was := writeWithin
+	writeWithin = 200 * time.Millisecond
+	t.Cleanup(func() { writeWithin = was })
+	s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+	s.Now = time.Now
+
+	aEnd, hEnd := pipePair()
+	defer aEnd.Close() // open, and never read again: the module has stopped
+	served := make(chan error, 1)
+	go func() { served <- s.ServePipe(pipeGrant(), hEnd) }()
+
+	// The module says hello — reading the welcome is the last thing it reads.
+	args, err := addonapi.Marshal(addonapi.Hello{API: addonapi.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := addonapi.Marshal(addonapi.Request{ID: 1, Op: addonapi.OpHello, Args: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addonapi.WriteFrame(aEnd, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := addonapi.ReadFrame(aEnd, addonapi.MaxMessage); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the connection to be counted", func() bool { return s.Connected("meals") == 1 })
+
+	// The device has something to say and the module will not read it: the writer hangs on the
+	// stream until its deadline drops the connection, and the serving ends rather than hanging.
+	s.Emit("meals", addonapi.EventTimer, addonapi.TimerEvent{ID: "t1", State: "done"})
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("ServePipe: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stream nobody reads kept the connection open for ever")
+	}
+	if s.Connected("meals") != 0 {
+		t.Error("the connection outlived the module that stopped reading")
+	}
+}
+
 func dialPipe(t *testing.T, rw io.ReadWriter) *addonapi.Client {
 	t.Helper()
 	c, err := addonapi.NewRW(context.Background(), rw)
