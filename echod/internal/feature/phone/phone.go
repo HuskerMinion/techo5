@@ -625,7 +625,10 @@ func (p *Phone) Run(ctx context.Context) error {
 			slog.Error("phone: reading the account", "err", err)
 		}
 		// Phone without encryption, for a SIP server at home; or the account's own word, as before.
-		acct.Plain = acct.Plain || config.Get().Home.PhonePlain
+		// An explicit transport on the account takes precedence over the switch.
+		if acct.Transport == "" {
+			acct.Plain = acct.Plain || config.Get().Home.PhonePlain
+		}
 		p.set(func(s *State) { s.Configured, s.Registered, s.Problem = acct.valid(), false, "" })
 		if !acct.valid() {
 			select {
@@ -699,7 +702,7 @@ func (p *Phone) serve(ctx context.Context, acct Account) error {
 	first := true
 	err = l.register(ctx, func() {
 		if first {
-			slog.Info("phone: signed in", "server", acct.Server, "secure", !acct.Plain)
+			slog.Info("phone: signed in", "server", acct.Server, "transport", l.ep.transport, "secure", l.ep.secure())
 			first = false
 		}
 		p.set(func(s *State) { s.Registered, s.Problem = true, "" })
@@ -953,16 +956,31 @@ func (p *Phone) Actions() []*esphome.Action {
 				{Name: "server", Type: esphome.ArgString},
 				{Name: "username", Type: esphome.ArgString},
 				{Name: "password", Type: esphome.ArgString},
+				{Name: "auth_id", Type: esphome.ArgString},
+				{Name: "outbound_proxy", Type: esphome.ArgString},
+				{Name: "transport", Type: esphome.ArgString},
 			},
 			Run: func(c esphome.Call) (any, error) {
 				if !encrypted() {
 					return nil, errors.New("phone: set an API encryption key first; the password would otherwise cross the network in the clear")
 				}
-				acct := Account{Server: c.String("server"), Username: c.String("username"), Password: c.String("password")}
+				acct := Account{
+					Server:        c.String("server"),
+					Username:      c.String("username"),
+					Password:      c.String("password"),
+					AuthID:        c.String("auth_id"),
+					OutboundProxy: c.String("outbound_proxy"),
+					Transport:     c.String("transport"),
+				}
 				if err := saveAccount(acct); err != nil {
 					return nil, err
 				}
-				slog.Info("phone: account replaced", "server", strings.TrimSpace(acct.Server), "signed_out", strings.TrimSpace(acct.Username) == "")
+				slog.Info("phone: account replaced",
+					"server", strings.TrimSpace(acct.Server),
+					"outbound_proxy", strings.TrimSpace(acct.OutboundProxy),
+					"transport", strings.ToLower(strings.TrimSpace(acct.Transport)),
+					"signed_out", strings.TrimSpace(acct.Username) == "",
+				)
 				select {
 				case p.reload <- struct{}{}:
 				default:

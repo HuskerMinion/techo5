@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,12 +29,11 @@ const registerFor = 5 * time.Minute
 // line is one signed-in SIP account: the user agent, its transport, and the calls through it.
 type line struct {
 	acct Account
+	ep   endpoint
 	ua   *sipgo.UserAgent
 	dg   *diago.Diago
 	prov *provider
-	tran string // "tls" or "udp"
-	port int
-	door *door // a plain line's way in through the firewall for its server's calls (door.go)
+	door *door // a UDP line's way in through the firewall for its server's calls (door.go)
 }
 
 // providerCiphers are what the TLS connection to the provider may use. VoIP.ms offers only RSA key
@@ -49,41 +49,59 @@ var providerCiphers = []uint16{
 	tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
 }
 
+func newLineUA(acct Account, ep endpoint, localHost string) (*sipgo.UserAgent, error) {
+	fromHost := localHost
+	if ep.proxyAddr != "" {
+		fromHost = ep.uriHost()
+	}
+	opts := []sipgo.UserAgentOption{
+		// The From user is what the provider matches the account on, so it is the SIP username.
+		// Keep the device's local IP as the From host when no outbound proxy is set so existing
+		// accounts behave as before; use the registrar domain only when routing through an outbound
+		// proxy so From carries the account's AOR rather than a LAN address.
+		sipgo.WithUserAgent(acct.Username),
+		sipgo.WithUserAgentHostname(fromHost),
+		sipgo.WithUserAgenTLSConfig(&tls.Config{ServerName: ep.dialHost, CipherSuites: providerCiphers, MinVersion: tls.VersionTLS12}),
+		sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(sipLogger())),
+	}
+	return sipgo.NewUA(opts...)
+}
+
 // open signs nothing in yet: it builds the user agent and starts answering what arrives on it.
 // incoming is called for every call offered by the provider (provider.admits), on its own goroutine,
 // and the call lasts as long as it runs.
 func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSession)) (*line, error) {
-	host, server, err := localAddr(acct.Server)
+	ep, err := acct.resolve()
+	if err != nil {
+		return nil, err
+	}
+	host, peer, err := localAddr(ep.dialHost, ep.dialPort)
 	if err != nil {
 		return nil, err
 	}
 
-	l := &line{acct: acct, prov: newProvider(acct.Server), tran: "tls", port: 5061}
-	if acct.Plain {
-		l.tran, l.port = "udp", 5060
-	}
+	l := &line{acct: acct, ep: ep, prov: newProvider(ep.dialHost)}
 
-	opts := []sipgo.UserAgentOption{
-		// The From user is what the provider matches the account on, so it is the SIP username.
-		sipgo.WithUserAgent(acct.Username),
-		sipgo.WithUserAgentHostname(host),
-		sipgo.WithUserAgenTLSConfig(&tls.Config{ServerName: acct.Server, CipherSuites: providerCiphers, MinVersion: tls.VersionTLS12}),
-		sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(sipLogger())),
-	}
-	ua, err := sipgo.NewUA(opts...)
+	ua, err := newLineUA(acct, ep, host)
 	if err != nil {
 		return nil, err
 	}
 	l.ua = ua
 
-	tr := diago.Transport{Transport: l.tran, BindHost: host}
-	if acct.Plain {
+	tr := diago.Transport{
+		Transport: ep.transport,
+		BindHost:  host,
+		// When an outbound proxy does not insert Record-Route, keeping in-dialog requests (ACK,
+		// BYE, CANCEL) aimed at the proxy's source address keeps them on the proxy path.
+		RewriteContact: ep.proxyAddr != "",
+	}
+	if ep.transport == transportUDP {
 		// The port is picked here rather than left to the kernel in diago: diago's ready callback
 		// returns before sipgo records an ephemeral port, so read after ServeBackground it was at times
 		// still 0, and the door (door.go) never opened (the release review of #849).
 		tr.BindPort = freeUDPPort(host)
 	}
-	if !acct.Plain {
+	if ep.secure() {
 		// Calls arrive over the connection the registration keeps open, so nothing ever connects to
 		// this listener; diago still starts one, and a TLS listener cannot start without a
 		// certificate. A throwaway one, never shown to anyone.
@@ -97,9 +115,9 @@ func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSe
 	}
 
 	// The listener is on the home network, so anything there can send it an INVITE. An Echo's firewall
-	// lets in only the provider: the registration's own connection, and for a plain line its door
+	// lets in only the provider: the registration's own connection, and for a UDP line its door
 	// (door.go); a panel has no firewall of its own, so on a panel the check is made here
-	// (checkCallSource): a call is only rung for when it came from the provider.
+	// (checkCallSource): a call is only rung for when it came from the provider (or outbound proxy).
 	offered := func(d *diago.DialogServerSession) {
 		from := d.InviteRequest.MessageData.Source()
 		if !l.prov.admits(from) {
@@ -116,11 +134,11 @@ func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSe
 		ua.Close()
 		return nil, fmt.Errorf("phone: listening: %w", err)
 	}
-	if acct.Plain {
+	if ep.transport == transportUDP {
 		if tr.BindPort == 0 {
-			slog.Warn("phone: no free port was found for the plain line's listener; its calls may not get through the firewall")
+			slog.Warn("phone: no free port was found for the UDP line's listener; its calls may not get through the firewall")
 		}
-		l.door = openDoor(server, tr.BindPort)
+		l.door = openDoor(peer, tr.BindPort)
 	}
 	return l, nil
 }
@@ -144,15 +162,35 @@ func (l *line) close() {
 	l.ua.Close()
 }
 
-func (l *line) uri(user string) (sip.Uri, error) {
+func (ep endpoint) uri(user string) (sip.Uri, error) {
 	var u sip.Uri
-	s := fmt.Sprintf("sip:%s@%s:%d", user, l.acct.Server, l.port)
-	if l.tran != "udp" {
-		s += ";transport=" + l.tran
+	s := fmt.Sprintf("sip:%s@%s", user, net.JoinHostPort(ep.serverHost, strconv.Itoa(ep.serverPort)))
+	if ep.transport != transportUDP {
+		s += ";transport=" + ep.transport
 	}
 	err := sip.ParseUri(s, &u)
 	return u, err
 }
+
+// applyProxy directs req to outbound_proxy without changing its request URI or To/From headers.
+func (ep endpoint) applyProxy(req *sip.Request) {
+	if ep.proxyAddr != "" {
+		req.SetDestination(ep.proxyAddr)
+	}
+}
+
+func (ep endpoint) registerOptions(password string, onRegistered func()) diago.RegisterOptions {
+	return diago.RegisterOptions{
+		Username:      ep.authUser,
+		Password:      password,
+		ProxyHost:     ep.proxyAddr,
+		Expiry:        registerFor,
+		RetryInterval: 30 * time.Second,
+		OnRegistered:  onRegistered,
+	}
+}
+
+func (l *line) uri(user string) (sip.Uri, error) { return l.ep.uri(user) }
 
 // register keeps the account signed in until ctx ends, and signs it out then. registered is called
 // each time the provider accepts it.
@@ -161,18 +199,12 @@ func (l *line) register(ctx context.Context, registered func()) error {
 	if err != nil {
 		return err
 	}
-	// RetryInterval is also how often diago registers again. On the first registration a plain line's
+	// RetryInterval is also how often diago registers again. On the first registration a UDP line's
 	// door is checked and put back if it has gone (door.keep).
-	return l.dg.Register(ctx, u, diago.RegisterOptions{
-		Username:      l.acct.Username,
-		Password:      l.acct.Password,
-		Expiry:        registerFor,
-		RetryInterval: 30 * time.Second,
-		OnRegistered: func() {
-			l.door.keep()
-			registered()
-		},
-	})
+	return l.dg.Register(ctx, u, l.ep.registerOptions(l.acct.Password, func() {
+		l.door.keep()
+		registered()
+	}))
 }
 
 // dial places a call and returns once it is answered, refused, or ctx ends. Meanwhile the far end's
@@ -186,10 +218,11 @@ func (l *line) dial(ctx context.Context, number string, ringing func(), early fu
 	if err != nil {
 		return nil, err
 	}
-	d, err := l.dg.NewDialog(u, diago.NewDialogOptions{Transport: l.tran})
+	d, err := l.dg.NewDialog(u, diago.NewDialogOptions{Transport: l.ep.transport})
 	if err != nil {
 		return nil, err
 	}
+	l.ep.applyProxy(d.InviteRequest)
 	onResponse := func(res *sip.Response) error {
 		if res.StatusCode == sip.StatusRinging || (res.StatusCode == sip.StatusSessionInProgress && len(res.Body()) == 0) {
 			ringing()
@@ -197,7 +230,7 @@ func (l *line) dial(ctx context.Context, number string, ringing func(), early fu
 		return nil
 	}
 	err = d.Invite(ctx, diago.InviteClientOptions{
-		Username:         l.acct.Username,
+		Username:         l.ep.authUser,
 		Password:         l.acct.Password,
 		OnResponse:       onResponse,
 		EarlyMediaDetect: true,
@@ -206,7 +239,7 @@ func (l *line) dial(ctx context.Context, number string, ringing func(), early fu
 		// The media is set up already: it plays until the far end answers, and the call goes on.
 		early(&d.DialogMedia)
 		err = d.WaitAnswer(ctx, sipgo.AnswerOptions{
-			Username:   l.acct.Username,
+			Username:   l.ep.authUser,
 			Password:   l.acct.Password,
 			OnResponse: onResponse,
 		})
@@ -220,13 +253,13 @@ func (l *line) dial(ctx context.Context, number string, ringing func(), early fu
 	return d, nil
 }
 
-// localAddr is the address this device reaches the provider from, which is what goes into the call's
-// media description. The provider sees past it (the home router's address), but it has to be one the
-// device really has. server is the provider's address it is reached at.
-func localAddr(provider string) (host string, server net.IP, err error) {
-	c, err := net.Dial("udp", net.JoinHostPort(provider, "5060"))
+// localAddr is the address this device reaches the provider (or its outbound proxy) from, which is
+// what goes into the call's media description. The provider sees past it (the home router's
+// address), but it has to be one the device really has. peer is the address it is reached at.
+func localAddr(target string, port int) (host string, peer net.IP, err error) {
+	c, err := net.Dial("udp", net.JoinHostPort(target, strconv.Itoa(port)))
 	if err != nil {
-		return "", nil, fmt.Errorf("phone: reaching %s: %w", provider, err)
+		return "", nil, fmt.Errorf("phone: reaching %s: %w", target, err)
 	}
 	defer c.Close()
 	return c.LocalAddr().(*net.UDPAddr).IP.String(), c.RemoteAddr().(*net.UDPAddr).IP, nil
