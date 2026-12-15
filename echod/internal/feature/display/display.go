@@ -288,6 +288,7 @@ type Display struct {
 	dashClimate   *climateSheet         // the thermostat sheet, while it is up
 	dashFan       *fanSheet             // the fan sheet, while it is up
 	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
+	dashVacuum    *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
 	dashLibrary   *librarySheet         // the music library, while it is up
 	sheetSent     sliderSent            // what a sheet's slider last sent, while a finger moves it
 	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported

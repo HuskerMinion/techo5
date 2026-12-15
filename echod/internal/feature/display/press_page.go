@@ -66,6 +66,8 @@ func pageOf(s *scene) pageID {
 			p.dashOver = 4
 		case s.dashAlarm != nil:
 			p.dashOver = 6
+		case s.dashVacuum != nil:
+			p.dashOver = 7
 		case s.dashLibrary != nil:
 			l := s.dashLibrary.sheet
 			p.dashOver, p.lib = 5, libPageID{tab: l.tab, depth: len(l.stack), menu: l.menu.open, typing: l.typing}

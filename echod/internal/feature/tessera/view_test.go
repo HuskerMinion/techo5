@@ -670,6 +670,27 @@ func TestAnAlarmPanelsTapOpensItsCard(t *testing.T) {
 	}
 }
 
+// A vacuum's tap opens its card, which has its start and dock keys, and calls nothing; one told to do
+// nothing does nothing, and one that is gone opens nothing.
+func TestAVacuumsTapOpensItsCard(t *testing.T) {
+	got := calls(t)
+	s := screenOf(t,
+		[5]string{"vacuum.robot", "docked", `{"supported_features":31676}`, `{}`, ""},
+		[5]string{"vacuum.shed", "docked", `{}`, `{"tap":"none"}`, ""},
+		[5]string{"vacuum.gone", "unavailable", `{}`, `{}`, ""},
+	)
+	now := time.Now()
+	if !s.Tap(0, "vacuum.robot", now) || s.Tap(1, "vacuum.shed", now) || s.Tap(2, "vacuum.gone", now) {
+		t.Error("the vacuum's tap did not open its card, or another's did")
+	}
+	if c := got(); len(c) != 0 {
+		t.Errorf("taps called %+v", c)
+	}
+	if p := s.View(now).Pages[0].Tiles[0]; !p.Taps || !p.Detail {
+		t.Errorf("taps %v detail %v", p.Taps, p.Detail)
+	}
+}
+
 // A sheet's call that carries a code is marked secret, so that the log does not have its data, and
 // carries the code as text; one without a code carries none.
 func TestACallWithACodeIsSecret(t *testing.T) {

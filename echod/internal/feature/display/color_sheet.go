@@ -90,11 +90,11 @@ func (d *Display) longPress(t *dashTile) {
 }
 
 // colorOpen is whether a sheet is up over the page: the color sheet, the media sheet, the
-// thermostat sheet, the fan sheet, or the music library.
+// thermostat sheet, the fan sheet, the vacuum sheet, or the music library.
 func (d *Display) colorOpen() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.dashColor != nil || d.dashMedia != nil || d.dashClimate != nil || d.dashFan != nil || d.dashLibrary != nil || d.dashAlarm != nil
+	return d.dashColor != nil || d.dashMedia != nil || d.dashClimate != nil || d.dashFan != nil || d.dashLibrary != nil || d.dashAlarm != nil || d.dashVacuum != nil
 }
 
 // onColorSheet is whether x, y is on the sheet that is up: the color sheet, or the media sheet.
@@ -424,7 +424,7 @@ func (d *Display) sendSheet(s sheetSlider, value float64, final bool, c *dashboa
 // colorTap is a finger lifted at x, y while the color sheet is up, which the sheet always takes: the
 // page under it is not tapped. It says whether the sheet was up.
 func (d *Display) colorTap(x, y int) bool {
-	if d.libraryTap(x, y) || d.mediaTap(x, y) || d.climateTap(x, y) || d.fanTap(x, y) || d.alarmTap(x, y) {
+	if d.libraryTap(x, y) || d.mediaTap(x, y) || d.climateTap(x, y) || d.fanTap(x, y) || d.alarmTap(x, y) || d.vacuumTap(x, y) {
 		return true
 	}
 	d.mu.Lock()
