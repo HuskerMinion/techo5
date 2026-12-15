@@ -34,10 +34,14 @@ func (s *Server) ServePipe(g Grant, rw io.ReadWriter) error {
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		if s.addons[g.ID] == a {
+		mine := s.addons[g.ID] == a
+		if mine {
 			delete(s.addons, g.ID)
 		}
 		s.mu.Unlock()
+		if mine {
+			s.closeAddon(a)
+		}
 	}()
 	go c.writer()
 	go c.worker()

@@ -450,17 +450,25 @@ func (s *Server) Close(id string) {
 	s.mu.Lock()
 	a := s.addons[id]
 	delete(s.addons, id)
-	var conns []*conn
-	if a != nil {
-		for c := range a.conns {
-			conns = append(conns, c)
-		}
-		a.speech = nil
-	}
 	s.mu.Unlock()
+	s.closeAddon(a)
+}
+
+// closeAddon ends one add-on's record and everything it holds. Close takes the record out of the map
+// first; ServePipe's cleanup calls it when a stream ends, under the same check that the record is
+// still the one that stream was serving, so a stream that outlived its grant leaves the newer one
+// alone.
+func (s *Server) closeAddon(a *addon) {
 	if a == nil {
 		return
 	}
+	s.mu.Lock()
+	var conns []*conn
+	for c := range a.conns {
+		conns = append(conns, c)
+	}
+	a.speech = nil
+	s.mu.Unlock()
 	a.cancel()
 	s.mediaClose(a)
 	if a.ln != nil {

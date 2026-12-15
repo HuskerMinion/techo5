@@ -139,6 +139,87 @@ func TestServePipeRoot(t *testing.T) {
 	}
 }
 
+// When the stream ends, everything the connection held goes with it, as Close closes it: the
+// add-on's context is cancelled, the keep-awake hold ends, the words not yet said are dropped, and
+// a command waiting on an answer is let go rather than waiting for an add-on that has exited.
+func TestServePipeCloses(t *testing.T) {
+	d := newFakeDevice()
+	s := New(filepath.Join(t.TempDir(), "run"), d, func(uint32) bool { return true })
+	s.Now = time.Now
+	g := Grant{ID: "meals", UID: 1001, Caps: []string{addonapi.CapSpeak, addonapi.CapKeepAwake, addonapi.CapCommands},
+		Commands: []addonapi.Command{{Name: "next"}}}
+
+	aEnd, hEnd := pipePair()
+	served := make(chan error, 1)
+	go func() { served <- s.ServePipe(g, hEnd) }()
+	c := dialPipe(t, aEnd)
+
+	// A keep-awake hold the stream must end.
+	if _, err := c.HoldAwake(ctx(t), 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the screen held awake", func() bool { return s.Awake() })
+
+	// Two words: the first is being said, the second waits behind it.
+	wait := make(chan struct{})
+	d.mu.Lock()
+	d.sayWait = wait
+	d.mu.Unlock()
+	if _, err := c.Speak(ctx(t), "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Speak(ctx(t), "two"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A command waiting for an answer that will never come: Home Assistant asked and the add-on heard.
+	cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	answered := make(chan error, 1)
+	go func() { _, err := s.Command(cctx, "meals", "next", nil, "action", true); answered <- err }()
+	select {
+	case ev := <-c.Events():
+		if ev.Event != addonapi.EventCommand {
+			t.Fatalf("the first event was %q, not the command", ev.Event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command never reached the add-on")
+	}
+
+	s.mu.Lock()
+	a := s.addons["meals"]
+	s.mu.Unlock()
+
+	// The module exits.
+	c.Close()
+	if err := <-served; err != nil {
+		t.Fatalf("ServePipe: %v", err)
+	}
+	close(wait) // whatever the device was waiting on is gone now
+
+	if a.ctx.Err() == nil {
+		t.Error("the add-on's context outlived the stream: Close was not run")
+	}
+	eventually(t, "the keep-awake hold to end", func() bool { return !s.Awake() })
+	// The command waiting on the add-on is let go, not left waiting for a reply that cannot come.
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Error("the command answered after the add-on had exited")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command waited for an add-on that had exited")
+	}
+	// The words not yet said are dropped: with the blocked Say let go, nothing more is said.
+	time.Sleep(300 * time.Millisecond)
+	d.mu.Lock()
+	said := append([]string(nil), d.said...)
+	d.mu.Unlock()
+	for _, w := range said {
+		t.Errorf("words of the exited add-on were said after the stream: %q", w)
+	}
+}
+
 func dialPipe(t *testing.T, rw io.ReadWriter) *addonapi.Client {
 	t.Helper()
 	c, err := addonapi.NewRW(context.Background(), rw)
