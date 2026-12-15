@@ -78,9 +78,7 @@ func TestAStreamedSlotStillUsesTheUrlForAPlayer(t *testing.T) {
 	}
 }
 
-// A player that does not take the reply is logged once and the reply plays on this device instead. The
-// turn is told it is playing as the hand-over starts (so its thinking deadline stops), and told again,
-// which counts once, as the reply then plays here.
+// A player that does not take the reply is logged once and the reply plays on this device instead.
 func TestAFailedPlayerFallsBackOnce(t *testing.T) {
 	got := fakePlayer(t, errors.New("unavailable"))
 	c := thinkingTurn(t)
@@ -93,7 +91,7 @@ func TestAFailedPlayerFallsBackOnce(t *testing.T) {
 			t.Fatal("a failed call counted as played elsewhere")
 		}
 	}
-	if len(*got) != 2 || playing != 2 {
+	if len(*got) != 2 || playing != 0 {
 		t.Fatalf("calls %d, playing %d", len(*got), playing)
 	}
 	if !failedElsewhere.Load() {
@@ -323,9 +321,7 @@ func TestAPlayerThatAnswersOnlyOncePlayedHasTakenTheReply(t *testing.T) {
 	old := takenAfter
 	takenAfter = 100 * time.Millisecond
 	t.Cleanup(func() { takenAfter = old })
-	answer := make(chan error)
-	t.Cleanup(func() { close(answer) })
-	callPlayer = func(string, string) error { return <-answer }
+	callPlayer = func(string, string) error { time.Sleep(1200 * time.Millisecond); return nil } // once played
 	c := thinkingTurn(t)
 	config.Set().Brain().SetReplyPlayer("media_player.denon")
 	url, release := heldSpeech(t)
@@ -421,3 +417,23 @@ type timeoutErr struct{}
 func (timeoutErr) Error() string   { return "Client.Timeout exceeded while awaiting headers" }
 func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return true }
+
+// A short reply whose player refuses only after the reply's own length is over is not counted heard
+// there: the answer is waited for, and the refusal plays it here.
+func TestAShortReplyRefusedAfterItsLengthPlaysHere(t *testing.T) {
+	fakePlayer(t, nil)
+	old := takenAfter
+	takenAfter = 50 * time.Millisecond
+	t.Cleanup(func() { takenAfter = old })
+	callPlayer = func(string, string) error {
+		time.Sleep(1500 * time.Millisecond) // past the second the reply lasts
+		return errors.New("media_player.cast: device not reachable")
+	}
+	c := thinkingTurn(t)
+	config.Set().Brain().SetReplyPlayer("media_player.cast")
+	u, release := heldSpeech(t)
+	close(release)
+	if c.playElsewhere(t.Context(), 1, u, nil, false) {
+		t.Fatal("a short reply refused after its length was counted as heard there")
+	}
+}

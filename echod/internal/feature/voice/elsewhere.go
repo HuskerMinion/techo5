@@ -144,12 +144,9 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 	if ctx.Err() != nil {
 		return true // stopped before the hand-over: nothing to send, nothing to stop
 	}
-	// Playing from here on, for the turn: the player is being handed the reply, and the turn's thinking
-	// deadline must not run out while Home Assistant holds the hand-over (up to takenAfter). Told again
-	// if it ends up played here, which counts once.
-	if playing != nil {
-		playing()
-	}
+	// The turn's thinking deadline stops here: it must not run out while Home Assistant holds the
+	// hand-over (up to takenAfter). That the reply is heard (playing) is told once the player has it.
+	c.post(event{kind: evPlaying, reply: id})
 	late, err := handOver(ctx, entity, url)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -181,6 +178,9 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		return true
 	}
 	failedElsewhere.Store(false)
+	if playing != nil {
+		playing()
+	}
 	c.elsewhere.Store(id) // which reply: one given up on that gets here late marks only itself
 	if early {
 		slog.Info("reply sent to another player as it is written", "player", entity)
@@ -215,15 +215,24 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 	wait := max(time.Until(started.Add(time.Duration(samples)*time.Second/time.Duration(rate)+elsewhereMargin)), 0)
 	t := time.NewTimer(wait)
 	defer t.Stop()
+	// A reply shorter than the hand-over took is not counted heard while Home Assistant may still refuse
+	// it: its answer is waited for (the call's own time limit bounds it), so a refusal still plays it here.
+	waited := false
 	for {
 		select {
 		case <-t.C:
-			return true
+			waited = true
+			if late == nil {
+				return true
+			}
 		case err := <-late:
 			if refused(err) {
 				return false
 			}
 			late = nil // answered: nothing more comes
+			if waited {
+				return true
+			}
 		case <-ctx.Done():
 			if early {
 				stopElsewhere(entity)
