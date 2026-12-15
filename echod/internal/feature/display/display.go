@@ -3985,14 +3985,16 @@ func (d *Display) frame() (next time.Duration) {
 	if !d.r.plainDrawn {
 		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
 	}
+	if every, ok := d.r.packOverEvery(s); ok {
+		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go). Set
+		// first so that it runs last: the cue's or rainbow's faster pace still counts, but never below
+		// the rest a slow frame of the pack has earned.
+		defer func() { next = packPace(next, every, time.Since(began)) }()
+	}
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
 		// photo changing, rain falling) keeps its own pace.
 		defer func() { next = min(next, cueFrame) }()
-	}
-	if every, ok := d.r.packOverEvery(s); ok {
-		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go).
-		defer func() { next = min(next, turnPace(every, time.Since(began))) }()
 	}
 	if rainbowHere(s) && d.r.rainbow.Busy() {
 		// Rainbow moves at the turn screens' pace, and on after the turn while its light goes out. The

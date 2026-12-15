@@ -78,7 +78,9 @@ func TestAStreamedSlotStillUsesTheUrlForAPlayer(t *testing.T) {
 	}
 }
 
-// A player that does not take the reply is logged once and the reply plays on this device instead.
+// A player that does not take the reply is logged once and the reply plays on this device instead. The
+// turn is told it is playing as the hand-over starts (so its thinking deadline stops), and told again,
+// which counts once, as the reply then plays here.
 func TestAFailedPlayerFallsBackOnce(t *testing.T) {
 	got := fakePlayer(t, errors.New("unavailable"))
 	c := thinkingTurn(t)
@@ -91,7 +93,7 @@ func TestAFailedPlayerFallsBackOnce(t *testing.T) {
 			t.Fatal("a failed call counted as played elsewhere")
 		}
 	}
-	if len(*got) != 2 || playing != 0 {
+	if len(*got) != 2 || playing != 2 {
 		t.Fatalf("calls %d, playing %d", len(*got), playing)
 	}
 	if !failedElsewhere.Load() {

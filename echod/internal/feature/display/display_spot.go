@@ -2270,6 +2270,12 @@ func (d *Display) frame() (next time.Duration) {
 		}
 	}
 
+	if every, ok := d.r.packOverEvery(s); ok {
+		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).
+		// Set first so that it runs last: the cue's or a fade's faster pace still counts, but never
+		// below the rest a slow frame of the pack has earned.
+		defer func() { next = packPace(next, every, time.Since(began)) }()
+	}
 	if cueFace(s) && cueLit(s.cue) {
 		// The cue's rim breathes and runs over whatever face is up; a face that moves faster keeps
 		// its own pace.
@@ -2279,10 +2285,6 @@ func (d *Display) frame() (next time.Duration) {
 		// A new photo fading in over the last: drawn at the fade's pace, not the idle second, or the fade
 		// is a jump or two.
 		defer func() { next = min(next, home.SlideshowFrame) }()
-	}
-	if every, ok := d.r.packOverEvery(s); ok {
-		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).
-		defer func() { next = min(next, turnPace(every, time.Since(began))) }()
 	}
 	switch {
 	case turning || (s.menuOpen && d.isSpinning()):

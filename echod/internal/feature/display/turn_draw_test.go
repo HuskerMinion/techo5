@@ -40,3 +40,21 @@ func TestTurnPaceCountsFromTheStartOfTheFrame(t *testing.T) {
 		t.Errorf("turnPace(10ms, 5ms) = %v, want turnBreath (%v)", got, turnBreath)
 	}
 }
+
+// With a pack over a page, a faster page or light keeps its pace, but never below the rest a slow frame
+// earned (the time it took), nor below turnBreath.
+func TestPackPaceKeepsTheRestAFrameEarned(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct{ next, every, took, want time.Duration }{
+		{time.Second, 100 * ms, 10 * ms, 90 * ms}, // the pack's own pace
+		{50 * ms, 100 * ms, 10 * ms, 50 * ms},     // a faster page keeps its pace
+		{100 * ms, 100 * ms, 200 * ms, 200 * ms},  // a slow frame rests as long as it took, cue or not
+		{20 * ms, 33 * ms, 5 * ms, 20 * ms},       // rainbow's breath
+		{time.Second, 33 * ms, 1 * ms, 32 * ms},
+		{1 * ms, 33 * ms, 1 * ms, turnBreath},
+	} {
+		if got := packPace(c.next, c.every, c.took); got != c.want {
+			t.Errorf("packPace(%v, %v, %v) = %v, want %v", c.next, c.every, c.took, got, c.want)
+		}
+	}
+}

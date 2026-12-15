@@ -144,6 +144,12 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 	if ctx.Err() != nil {
 		return true // stopped before the hand-over: nothing to send, nothing to stop
 	}
+	// Playing from here on, for the turn: the player is being handed the reply, and the turn's thinking
+	// deadline must not run out while Home Assistant holds the hand-over (up to takenAfter). Told again
+	// if it ends up played here, which counts once.
+	if playing != nil {
+		playing()
+	}
 	late, err := handOver(ctx, entity, url)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -180,9 +186,6 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		slog.Info("reply sent to another player as it is written", "player", entity)
 	} else {
 		slog.Info("reply sent to another player", "player", entity, "samples", samples)
-	}
-	if playing != nil {
-		playing()
 	}
 	if early {
 		// FetchVoice hands on 16-bit samples, two bytes each, at the rate it gives with them, the same

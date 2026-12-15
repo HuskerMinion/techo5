@@ -716,6 +716,7 @@ func TestTurnPackEveryFollowsTheVoiceAtTheRateAsked(t *testing.T) {
 		{"none asked", 0, 100 * time.Millisecond},
 		{"slower than ten", 4, 100 * time.Millisecond},
 		{"24", 24, time.Second / 24},
+		{"stray, past the most", 1_000_000_001, time.Second / addonapi.MaxTurnFPS}, // turn1 packs may carry one
 	} {
 		h := useTurnHost(t, addonapi.TurnAbove)
 		h.has = true
