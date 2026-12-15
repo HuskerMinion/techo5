@@ -35,7 +35,8 @@ import (
 // A long press opens the drawn dashboard's sheets - a light's colors, a thermostat's controls, a
 // player's music - fed from the tiles' own states, which the add-on keeps up to date, and sending what
 // is set as the device's own actions, as a tap does (tessSheets). A tap on a locked lock asks for a
-// second before it unlocks.
+// second before it unlocks. A tap on a vacuum opens a sheet the drawn dashboard does not have: start or
+// pause, and back to its dock (vacuum_sheet.go).
 
 // Sizes, in the Show 5's pixels as the rest of the package's are.
 const (
@@ -185,7 +186,7 @@ func (tessSheets) SetHVACMode(entity, mode string) {
 }
 
 // tessSheet opens the sheet of entity, where it has one: a light's colors, a thermostat's controls, a
-// player's music, a fan's controls. It says whether one opened.
+// player's music, a fan's controls, a vacuum's start and dock keys. It says whether one opened.
 func (d *Display) tessSheet(entity string) bool {
 	switch tesseraDomain(entity) {
 	case "media_player":
@@ -196,6 +197,8 @@ func (d *Display) tessSheet(entity string) bool {
 		return d.openFan(entity)
 	case "alarm_control_panel":
 		return d.openAlarm(entity)
+	case "vacuum":
+		return d.openVacuum(entity)
 	case "light":
 		c, ok := sheets().LightColor(entity)
 		if !ok {
@@ -217,6 +220,7 @@ func (d *Display) tessSheetViews(s *scene) {
 	s.dashClimate = d.climateViewNow()
 	s.dashFan = d.fanViewNow()
 	s.dashAlarm = d.alarmViewNow()
+	s.dashVacuum = d.vacuumViewNow()
 	s.dashLibrary = d.libraryViewNow()
 }
 
