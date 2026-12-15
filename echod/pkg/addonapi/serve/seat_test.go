@@ -4,6 +4,7 @@ package serve
 
 import (
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -956,4 +957,39 @@ func TestSeatClientThatStopsReadingIsCutOff(t *testing.T) {
 	if d := time.Since(start); d > 2*seatWriteWithin+time.Second {
 		t.Fatalf("Disable waited %v on a client that does not read", d)
 	}
+}
+
+// A seat socket that cannot be made leaves the panel leased without seat_socket, for an add-on that
+// needs no compositor or video.stream (video.stream.open already refuses a lease without one).
+func TestPanelLeasedWithoutSeatSocketWhenItCannotBeMade(t *testing.T) {
+	r := newRig(t, everything)
+	r.s.seatOps = (&fakeSeatDev{}).ops(t)
+	chown := r.s.Chown
+	r.s.Chown = func(path string, uid int) error {
+		if filepath.Base(path) == SeatSocketName {
+			return errors.New("chown refused")
+		}
+		if chown != nil {
+			return chown(path, uid)
+		}
+		return nil
+	}
+	r.s.SetScreen(&sink{})
+	r.s.SetPanel(&fakePanel{})
+
+	c := r.dial()
+	ch := c.WatchPanel()
+	r.s.Asked("meals")
+	lease, err := c.PanelTake(ctx(t))
+	if err != nil {
+		t.Fatalf("PanelTake without a seat socket: %v", err)
+	}
+	<-ch // active: true
+	if lease.SeatSocket != "" || lease.AudioSocket == "" {
+		t.Fatalf("lease seat_socket %q audio_socket %q, want no seat socket and the audio one", lease.SeatSocket, lease.AudioSocket)
+	}
+	if err := c.PanelRelease(ctx(t)); err != nil {
+		t.Fatalf("PanelRelease: %v", err)
+	}
+	<-ch // active: false
 }

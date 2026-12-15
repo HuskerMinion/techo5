@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -286,13 +287,13 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			}
 		}
 		if err == nil && lease.Kind == addonapi.PanelDRM && lease.Device != "" {
-			seatSrv, seatPath, err = newSeatServer(a.grant.ID, a.dir, lease.Device, a.grant.UID, s.Chown, s.PeerUID, s.Allowed, s.seatOps)
-			if err != nil {
-				_ = audioLn.Close()
-				_ = os.Remove(audioPath)
-				audioLn = nil
-				p.Release(a.grant.ID, a.grant.UID, true)
-				err = addonapi.Errorf(addonapi.CodeInternal, "making the seat socket: %v", err)
+			// The seat socket is for a compositor and for video.stream; an add-on that uses neither
+			// still gets its panel when it cannot be made, only without seat_socket.
+			var seatErr error
+			seatSrv, seatPath, seatErr = newSeatServer(a.grant.ID, a.dir, lease.Device, a.grant.UID, s.Chown, s.PeerUID, s.Allowed, s.seatOps)
+			if seatErr != nil {
+				slog.Warn("addon: panel leased without a seat socket", "addon", a.grant.ID, "err", seatErr)
+				seatSrv, seatPath = nil, ""
 			}
 		}
 

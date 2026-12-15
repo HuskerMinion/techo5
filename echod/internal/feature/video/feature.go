@@ -73,6 +73,19 @@ type Feature struct {
 	freeTimer *time.Timer
 	freeAfter time.Duration // tests: in place of freeAfter
 	freeOS    func()        // tests: in place of debug.FreeOSMemory
+	// capped says a hand-back set an idle memory limit, capPrev the limit before it and capGCs the
+	// collections done when it was set; under mu. setMemLimit: tests, in place of debug.SetMemoryLimit.
+	// capLimit is the limit set, capGen counts the limits set and lifted, capCheck measures again
+	// (checkIdleLimit). Tests: capEvery in place of idleCheckEvery, needNow in place of the measure.
+	capped      bool
+	capPrev     int64
+	capLimit    int64
+	capGCs      uint64
+	capGen      uint64
+	capCheck    *time.Timer
+	capEvery    time.Duration
+	needNow     func() int64
+	setMemLimit func(int64) int64
 
 	// runs counts the sessions still running, stopped or not, for the tests to wait out.
 	runs sync.WaitGroup
@@ -317,6 +330,7 @@ func (f *Feature) begin(id uint64, req Request) {
 	s.ended, s.changed = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }
 	// Whatever covered the last video is told again for this one by the next frame.
 	f.cur, f.ask, f.heldByUs, f.covered, f.wait = s, nil, false, false, nil
+	f.liftIdleLimit()
 	insecure := config.Get().Diag.InsecureTLS
 	f.mu.Unlock()
 	if old != nil {
@@ -498,14 +512,18 @@ func (f *Feature) StopID(id uint64) {
 		f.ask = nil
 		changed = true
 	}
+	waitEnded := false
 	if f.wait != nil && f.wait.id == id {
 		f.wait = nil
-		changed = true
+		changed, waitEnded = true, true
 	}
 	f.mu.Unlock()
 	if s != nil {
 		slog.Info("video: stopped", "id", s.id)
 		s.stop(true)
+	}
+	if waitEnded && s == nil {
+		f.scheduleFree() // the hand-back skipped while the seek waited: video is over now
 	}
 	if changed {
 		f.Changed.Emit(struct{}{})

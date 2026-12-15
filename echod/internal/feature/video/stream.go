@@ -84,6 +84,7 @@ func (f *Feature) PlayStream(req StreamRequest) (uint64, error) {
 	s.ended = f.sessionEnded
 	s.changed = func() { f.Changed.Emit(struct{}{}) }
 	f.cur, f.ask, f.heldByUs, f.covered, f.wait = s, nil, false, false, nil
+	f.liftIdleLimit()
 	f.mu.Unlock()
 
 	if old != nil {
