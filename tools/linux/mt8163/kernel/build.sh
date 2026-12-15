@@ -216,12 +216,15 @@ export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=mt8163-build
 # Fixed timestamp for reproducible builds; bump whenever patches, DTS, or config change.
 export KBUILD_BUILD_TIMESTAMP="2026-12-12 10:00:00 UTC"
 # The "#N" of /proc/version and `uname -v` is a build id: a number made from a hash of what the kernel is
-# built from (source tarball hash, board, compiler family, every patch and device tree, the FINAL .config
+# built from (source tarball hash, board, compiler family, every patch, the FINAL .config
 # (every fragment merged, whichever variant this is) and, for the cronos Wi-Fi module, the Amazon MT7668
 # source tree), so it is the same for the same inputs and differs exactly when the kernel or its modules
 # do. Two 6.18 builds share the release string and CONFIG_MODVERSIONS is off, so this is what tells a slot's
 # modules which kernel they belong to (etc/techo5/kernel-build, checked by the release init, the updater and
-# deploy-rootfs.sh). 1 is the old fixed value of kernels built before this; ids start at 1000. The id is also
+# deploy-rootfs.sh). The device trees are not in it: they change only the DTBs, never the kernel or its
+# modules, and every board's trees are here, so a change to one board's tree would otherwise give every
+# board's kernel a new id and part its modules from it. 1 is the old fixed value of kernels built before
+# this; ids start at 1000. The id is also
 # written into the source tarball (techo5-kernel-build), which rebuild-from-source.sh uses: the tarball has
 # neither the patches nor the Amazon source to hash.
 kernel_build_id() { # <final .config>
@@ -229,7 +232,7 @@ kernel_build_id() { # <final .config>
 	[ -n "$amz" ] || amz=$REPO/build/refs/amz-mt7668/p
 	h=$({
 		echo "$KSHA256 $BOARD llvm=$USE_LLVM"
-		cat "$HERE"/patches/*.patch "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$1"
+		cat "$HERE"/patches/*.patch "$1"
 		if [ "$BOARD" = cronos ] && [ -d "$amz" ]; then
 			(cd "$amz" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
 		fi

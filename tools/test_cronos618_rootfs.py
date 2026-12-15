@@ -226,6 +226,9 @@ class KernelInRootfs(unittest.TestCase):
             self.assertNotEqual(a, ident("CONFIG_A=y\n"))      # so is the out-of-tree Wi-Fi source
             (td / "amz/f.c").write_text("src")
             self.assertEqual(a, ident("CONFIG_A=y\n"))
+            (td / "dts/a.dts").write_text("d1-changed")       # a device tree changes only the DTBs:
+            (td / "dts/b.dts").write_text("another board")    # neither it nor another board's is in the id
+            self.assertEqual(a, ident())
             (td / "patches/0001.patch").write_text("p2")
             self.assertNotEqual(a, ident())
         # the source tarball carries the id and the rebuild uses it (old tarballs: 1)
