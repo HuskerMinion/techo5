@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -196,7 +197,7 @@ func (d *Diag) Entities() []esphome.Entity {
 	// (techo5-panel#16): there each is offered only if it can be read now, since one that could never have
 	// a value is only an "unavailable" row in Home Assistant. Elsewhere every one is offered without
 	// reading anything (the Wi-Fi reading can wait seconds for iw), and a board without one shows unknown.
-	if layout.OnAndroid() {
+	if runtime.GOOS == "android" { // the Panel app only, not an Echo's daemon run under Fire OS
 		out = append(out, d.readableOnAndroid(metrics.Reader{})...)
 	} else {
 		out = append(out, d.temperature, d.load, d.signal, d.rxRate, d.txRate)

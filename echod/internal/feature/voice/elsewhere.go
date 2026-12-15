@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -71,9 +72,10 @@ func replyPlayer() string { return config.Get().Brain.ReplyPlayer }
 var takenAfter = 5 * time.Second
 
 // handOver asks Home Assistant to play url on entity and says whether the player did not take it: an
-// error that comes back within takenAfter. A call still unanswered by then is taken, and its answer,
-// when it comes, is only logged.
-func handOver(ctx context.Context, entity, url string) error {
+// error that comes back within takenAfter. A call still unanswered by then counts as taken for now, and
+// late brings its answer when it comes, so that a player that refuses after all (an asleep or unreachable
+// one Home Assistant tried to wake) still has the reply played here.
+func handOver(ctx context.Context, entity, url string) (late <-chan error, err error) {
 	done := make(chan error, 1)
 	call := callPlayer
 	go func() { done <- call(entity, url) }()
@@ -81,18 +83,22 @@ func handOver(ctx context.Context, entity, url string) error {
 	defer t.Stop()
 	select {
 	case err := <-done:
-		return err
+		return nil, err
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	case <-t.C:
 	}
 	slog.Info("replies: the player is still taking the reply, counting it as taken", "player", entity)
-	go func() {
-		if err := <-done; err != nil {
-			slog.Warn("replies: the player's answer came late, with an error", "player", entity, "err", err)
-		}
-	}()
-	return nil
+	return done, nil
+}
+
+// timedOut is an error that is the call running out of time rather than Home Assistant saying no.
+func timedOut(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // playElsewhere plays the reply at url on the chosen player, and returns once it should have been
@@ -135,10 +141,11 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 	// writing, which is well before the player has said it all when the agent writes faster than it is
 	// spoken.
 	started := time.Now()
-	if err := handOver(ctx, entity, url); err != nil {
+	late, err := handOver(ctx, entity, url)
+	if err != nil {
 		if ctx.Err() != nil {
 			if early {
-				stopElsewhere(entity) // handed over already: stopped there too
+				stopElsewhere(entity) // an early reply was handed over already: stopped there too
 			}
 			return true
 		}
@@ -146,6 +153,23 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 			slog.Error("replies: the player did not take the reply, playing it here", "player", entity, "err", err)
 		}
 		return false
+	}
+	// refused is the player refusing after all, once the hand-over had counted it as taken: the reply
+	// is then played here, late rather than not at all.
+	refused := func(err error) bool {
+		if err == nil {
+			return false
+		}
+		if timedOut(err) {
+			// The call's own time limit, not a refusal: a Music Assistant player answers only once
+			// the announcement has played, and a long one runs past it (D968).
+			slog.Info("replies: the player's answer outlasted the call, still counted as taken", "player", entity)
+			return false
+		}
+		failedElsewhere.Store(true)
+		c.elsewhere.CompareAndSwap(id, 0)
+		slog.Error("replies: the player refused the reply after all, playing it here", "player", entity, "err", err)
+		return true
 	}
 	failedElsewhere.Store(false)
 	c.elsewhere.Store(id) // which reply: one given up on that gets here late marks only itself
@@ -173,21 +197,34 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		}
 		samples = bytes / 2
 		slog.Info("reply on another player written", "player", entity, "samples", samples)
-	}
-	wait := time.Until(started.Add(time.Duration(samples)*time.Second/time.Duration(rate) + elsewhereMargin))
-	if wait <= 0 {
-		return true
-	}
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	select {
-	case <-t.C:
-	case <-ctx.Done():
-		if early {
-			stopElsewhere(entity)
+		select {
+		case err := <-late:
+			if refused(err) {
+				return false
+			}
+			late = nil
+		default:
 		}
 	}
-	return true
+	wait := max(time.Until(started.Add(time.Duration(samples)*time.Second/time.Duration(rate)+elsewhereMargin)), 0)
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			return true
+		case err := <-late:
+			if refused(err) {
+				return false
+			}
+			late = nil // answered: nothing more comes
+		case <-ctx.Done():
+			if early {
+				stopElsewhere(entity)
+			}
+			return true
+		}
+	}
 }
 
 // stopElsewhere stops a reply handed to the player early, when the turn is stopped (the stop word, a
