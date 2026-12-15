@@ -444,8 +444,9 @@ func drawTurnPackFaded(dst *image.RGBA, band image.Rectangle, v *turnPackView, p
 	}
 }
 
-// turnPackEvery is how often a turn in an add-on's look is drawn: as often as its fastest phase plays,
-// ten a second where it follows the voice, and never faster than the bars (eqFrame).
+// turnPackEvery is how often a turn in an add-on's look is drawn: as often as its fastest phase plays
+// (at most MaxTurnFPS a second), and where it follows the voice ten a second or the rate its phase or
+// pack asks for, whichever is more. How long a frame waits for the next is turnPace's.
 func turnPackEvery(style string) (time.Duration, bool) {
 	v := addonTurnPack(style)
 	if v == nil {
@@ -457,10 +458,10 @@ func turnPackEvery(style string) (time.Duration, bool) {
 			fps = max(fps, v.pack.PhaseFPS(name))
 		}
 		if len(ph.Loud) > 0 {
-			fps = max(fps, 10)
+			fps = max(fps, 10, v.pack.PhaseFPS(name))
 		}
 	}
-	return max(time.Second/time.Duration(fps), eqFrame), true
+	return time.Second / time.Duration(fps), true
 }
 
 // turnPackSettled is whether an add-on's look has finished animating in v's phase at now: a

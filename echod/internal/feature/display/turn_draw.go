@@ -29,6 +29,18 @@ const (
 	eqFrame = 66 * time.Millisecond
 )
 
+// turnBreath is the least a turn screen waits between two frames, which leaves the slowest Shows'
+// processor to the voice and the reply.
+const turnBreath = 20 * time.Millisecond
+
+// turnPace is the wait before the next frame of a look that asks to be drawn every `every`, counted from
+// the start of the frame that took took, but never less than that frame took, as skyPace, nor than
+// turnBreath: a screen too slow for the look (the Echo Spot under a heavy pack) drops frames and draws at
+// most half the time, and the voice and the reply have the processor for the rest.
+func turnPace(every, took time.Duration) time.Duration {
+	return max(every-took, took, turnBreath)
+}
+
 // equalizerOn is whether turns are drawn as the equalizer, on a device that has it.
 func equalizerOn() bool {
 	return hasEqualizer && turnStyleValue() != "" && !cueOn()

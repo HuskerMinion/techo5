@@ -2,7 +2,11 @@
 
 package display
 
-import "math"
+import (
+	"math"
+	"testing"
+	"time"
+)
 
 // eqVoice is a made-up voice's spectrum: most of it low, a little higher up.
 func eqVoice(amp float64, seed int) (level, peak []float64) {
@@ -15,4 +19,24 @@ func eqVoice(amp float64, seed int) (level, peak []float64) {
 		peak[i] = min(1, level[i]+0.06+0.1*math.Abs(math.Cos(float64(i*3+seed))))
 	}
 	return level, peak
+}
+
+// A frame's wait is what is left of its period after the frame itself, and never less than the frame took
+// or than turnBreath.
+func TestTurnPaceCountsFromTheStartOfTheFrame(t *testing.T) {
+	const every = 40 * time.Millisecond
+	for _, c := range []struct{ took, want time.Duration }{
+		{0, every},
+		{15 * time.Millisecond, 25 * time.Millisecond},
+		{25 * time.Millisecond, 25 * time.Millisecond},
+		{every, every},
+		{300 * time.Millisecond, 300 * time.Millisecond},
+	} {
+		if got := turnPace(every, c.took); got != c.want {
+			t.Errorf("turnPace(%v, %v) = %v, want %v", every, c.took, got, c.want)
+		}
+	}
+	if got := turnPace(10*time.Millisecond, 5*time.Millisecond); got != turnBreath {
+		t.Errorf("turnPace(10ms, 5ms) = %v, want turnBreath (%v)", got, turnBreath)
+	}
 }
