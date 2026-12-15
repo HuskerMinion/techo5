@@ -652,8 +652,8 @@ func TestOptionalNamespaceLoggedOncePerProcess(t *testing.T) {
 		t.Fatalf("first start flags = %#v, want [CLONE_NEWPID, 0]", sawFlags)
 	}
 
-	// Second start (restart) with EPERM / ENOSYS: retries without flag, logs at Debug, not Info again.
-	for _, restartErr := range []error{unix.EPERM, unix.ENOSYS} {
+	// Second start (restart) with EINVAL / ENOSYS: retries without flag, logs at Debug, not Info again.
+	for _, restartErr := range []error{unix.EINVAL, unix.ENOSYS} {
 		_, active, err = startWithOptionalCloneFlags(logger, func(flags uintptr) (startedCmd, error) {
 			if flags&unix.CLONE_NEWPID != 0 {
 				return startedCmd{}, restartErr
@@ -663,6 +663,16 @@ func TestOptionalNamespaceLoggedOncePerProcess(t *testing.T) {
 		if err != nil || active != 0 {
 			t.Fatalf("restart (%v): active=%#x err=%v, want 0 and nil", restartErr, active, err)
 		}
+	}
+
+	// EPERM is a refusal, not a missing namespace: no retry without it.
+	if _, _, err = startWithOptionalCloneFlags(logger, func(flags uintptr) (startedCmd, error) {
+		if flags&unix.CLONE_NEWPID != 0 {
+			return startedCmd{}, unix.EPERM
+		}
+		return startedCmd{}, nil
+	}); err == nil {
+		t.Fatal("EPERM on CLONE_NEWPID was retried without it, want a failure")
 	}
 
 	// Non-optional error (ENOMEM) must fail hard without retrying.

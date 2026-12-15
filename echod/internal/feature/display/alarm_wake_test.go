@@ -377,7 +377,7 @@ func TestTheAlarmKeypadIsKeptOutOfScreenshots(t *testing.T) {
 }
 
 // An alarm going off puts away a dashboard sheet that was up, which would cover the keypad and take its
-// taps (Gemini release review).
+// taps.
 func TestTheAlarmSheetPutsAwayTheOtherDashboardSheets(t *testing.T) {
 	d, set := wakeRig(t, true)
 	d.mu.Lock()

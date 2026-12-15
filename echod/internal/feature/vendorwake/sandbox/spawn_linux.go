@@ -42,7 +42,7 @@ var effectiveUID = os.Geteuid
 // optionalCloneFlags lists every optional namespace flag passed via
 // SysProcAttr.Cloneflags. Older Amazon 3.18/4.4/4.9 kernels may omit some
 // namespaces (such as CONFIG_PID_NS) and reject Cloneflags with
-// EINVAL/ENOSYS/EPERM, so Spawn retries without each unsupported optional
+// EINVAL/ENOSYS (a kernel without them; EPERM is a refusal and fails), so Spawn retries without each unsupported optional
 // flag. CLONE_NEWNS is intentionally NOT here: it is unshared inside
 // ExecChild and is mandatory.
 var optionalCloneFlags = []struct {
@@ -235,7 +235,7 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	// Start the child with all optional Cloneflags namespaces (currently
 	// CLONE_NEWPID so killing PID 1 tears down any descendants) and its own
 	// process group. Retry without any optional flag rejected with
-	// EINVAL/ENOSYS/EPERM on older kernels (e.g., Echo 2/Dot 2/Dot 3).
+	// EINVAL/ENOSYS on older kernels (e.g., Echo 2/Dot 2/Dot 3).
 	started, activeFlags, err := startWithOptionalCloneFlags(logger, func(flags uintptr) (startedCmd, error) {
 		return startHelperCmd(execPath, payload, flags)
 	})

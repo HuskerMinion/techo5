@@ -88,7 +88,7 @@ On the host: `python3 tools/vdec/mm21topng.py frame.mm21 frame.png` (uses the `.
 
 Runs `techo5-vdec --selftest` under `qemu-arm` (time32, soft-float exp2/log called from assembly with the
 double in r0:r1, `__aeabi_memset`, mutex/cond/sem with two threads, bionic attr), then, only when the private
-libraries exist in `/srv/dev/vendor-src/cronos-vendor-vcodec`, a probe that must load all three libraries
+libraries exist in the folder `VENDOR_LIBDIR` names (copied from the unit's own vendor partition), a probe that must load all three libraries
 with zero trap stubs and report chip 19 and the H.264/HEVC capabilities. Without the libraries it skips that
 part, so CI and clean checkouts never need them.
 

@@ -89,7 +89,7 @@ func saveAlarmGuardLocked() {
 }
 
 // writeSynced puts b at path through a synced temporary file and a synced folder: the plug pulled the
-// moment after a wrong code is the case this is for, so the page cache is not enough (Gemini).
+// moment after a wrong code is the case this is for, so the page cache is not enough.
 func writeSynced(path string, b []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

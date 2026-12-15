@@ -384,7 +384,7 @@ PY
 
 cp .config "$OUT/kernel.config"
 # Assigned before the export: `export V=$(f)` hides a failing f under set -e, and an empty id would
-# fall back to "#1" and write empty id files (Gemini review).
+# fall back to "#1" and write empty id files.
 RELEASE_KBUILD_ID=$(kernel_build_id "$OUT/kernel.config")
 case "$RELEASE_KBUILD_ID" in ''|*[!0-9]*) echo "kernel build id is '$RELEASE_KBUILD_ID', not a number" >&2; exit 1 ;; esac
 export KBUILD_BUILD_VERSION=$RELEASE_KBUILD_ID
