@@ -422,6 +422,11 @@ func newWakeRig(t *testing.T, client string) *wakeRig {
 		r.mu.Unlock()
 		return ch, pre, func() {}
 	}
+	c.buffered = func() int {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.ring)
+	}
 	r.conversation = c
 	t.Cleanup(func() {
 		c.handle(event{kind: evCancel})
@@ -797,9 +802,10 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 }
 
 // With a wake tone on and echo cancellation off (holdsForTone), the pre-detection wake audio is
-// kept intact while only the chime portion after detection is dropped.
+// kept intact while only the chime portion is held back: at the time Voice Support accepts for a
+// held wake sound (#954), or around detection for an early chime (#727).
 func TestWakeAudioToneHoldKeepsWakePre(t *testing.T) {
-	t.Run("chime at turn start", func(t *testing.T) {
+	t.Run("chime held until Voice Support accepts", func(t *testing.T) {
 		r := newWakeRig(t, "Home Assistant 2026.5.3")
 		if err := config.Set().Wake(0).Tone(config.ToneChirp); err != nil {
 			t.Fatal(err)
@@ -812,15 +818,100 @@ func TestWakeAudioToneHoldKeepsWakePre(t *testing.T) {
 		}
 		r.wakeWordAudio.Store(true)
 
+		var chimeMu sync.Mutex
+		chimes := 0
+		wakeChime = func(int, bool) {
+			chimeMu.Lock()
+			chimes++
+			chimeMu.Unlock()
+		}
+
+		// Control clock() so the test deterministically observes the during-chime frame held back
+		// and the post-chime frame sent once toneEnds elapses.
+		var clockMu sync.Mutex
+		fakeNow := r.at
+		clockCalls := 0
+		frameHeld := make(chan struct{})
+		wasClock := clock
+		clock = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			clockCalls++
+			if clockCalls == 2 {
+				close(frameHeld)
+			}
+			return fakeNow
+		}
+		t.Cleanup(func() { clock = wasClock })
+
 		delay := 350 * time.Millisecond
 		delaySamples := int(delay/time.Millisecond) * mic.Rate / 1000
 		wakePart := filledSamples(2*mic.Rate, 200)
 		postPart := filledSamples(delaySamples, 300)
 		r.ring = append(wakePart, postPart...)
-		r.live = taggedFrames(1, 400)
+
+		liveCh := make(chan []int16)
+		r.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
+			want := int(d/time.Millisecond) * mic.Rate / 1000
+			r.mu.Lock()
+			take := min(want, len(r.ring))
+			pre := append([]int16(nil), r.ring[len(r.ring)-take:]...)
+			r.mu.Unlock()
+			return liveCh, pre, func() {}
+		}
 
 		detectedAt := r.at.Add(-delay)
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: detectedAt, waited: delay})
+
+		// Before Voice Support accepts, the chime is held, so wakePre, cmdPre, and pre-verdict live
+		// frames all stream without being held back.
+		preVerdict := filledSamples(mic.FrameSamples, 400)
+		liveCh <- preVerdict
+		wantPreVerdict := append(pcm(wakePart), pcm(postPart)...)
+		wantPreVerdict = append(wantPreVerdict, pcm(preVerdict)...)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			for len(r.out) > 0 {
+				_ = (<-r.out)()
+			}
+			r.mu.Lock()
+			n := len(r.data)
+			r.mu.Unlock()
+			if n >= len(wantPreVerdict) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		r.mu.Lock()
+		gotBefore := append([]byte(nil), r.data...)
+		r.mu.Unlock()
+		if !bytes.Equal(gotBefore, wantPreVerdict) {
+			t.Fatalf("sent %d bytes before verdict, want %d (wakePre + cmdPre + pre-verdict live)", len(gotBefore), len(wantPreVerdict))
+		}
+		chimeMu.Lock()
+		gotChimes := chimes
+		chimeMu.Unlock()
+		if gotChimes != 0 {
+			t.Fatalf("chimes before verdict = %d, want 0", gotChimes)
+		}
+
+		// Voice Support accepts and the run moves on to STT: chime plays now, arming tone hold for toneEnds.
+		r.handle(event{kind: evSTTStart})
+		duringChime := filledSamples(mic.FrameSamples, 450)
+		liveCh <- duringChime
+		select {
+		case <-frameHeld:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for pump to hold during-chime frame")
+		}
+
+		// Advance past toneEnds: live audio resumes.
+		clockMu.Lock()
+		fakeNow = fakeNow.Add(toneEnds(0, false) + time.Millisecond)
+		clockMu.Unlock()
+		afterChime := filledSamples(mic.FrameSamples, 500)
+		liveCh <- afterChime
+		close(liveCh)
 		r.drain()
 
 		if len(r.wakeStarts) != 1 {
@@ -832,10 +923,9 @@ func TestWakeAudioToneHoldKeepsWakePre(t *testing.T) {
 		if r.wakeStarts[0].audioBytes != wantBytes {
 			t.Fatalf("audioBytes=%d, want %d", r.wakeStarts[0].audioBytes, wantBytes)
 		}
-		// Wake audio was kept verbatim; the rest of the post-detection history and the immediate live
-		// chime frame were held back.
-		if !bytes.Equal(r.data, pcm(append(append([]int16(nil), wakePart...), postPart[:tailN]...))) {
-			t.Fatalf("sent %d bytes, want exact %d bytes of wakePre", len(r.data), wantBytes)
+		wantFinal := append(wantPreVerdict, pcm(afterChime)...)
+		if !bytes.Equal(r.data, wantFinal) {
+			t.Fatalf("sent %d bytes, want %d (during-chime frame held back, pre-verdict and post-chime sent)", len(r.data), len(wantFinal))
 		}
 	})
 

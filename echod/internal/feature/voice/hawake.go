@@ -360,7 +360,7 @@ func (c *conversation) watchEvent(e event) bool {
 		// Kept whether or not anything reads it yet: Home Assistant can ask for wake word audio a moment
 		// after a call ends, and the first wake after that must not reach back into the call.
 		if c.micBusy() {
-			c.busyAt = c.now()
+			c.setBusyAt(c.now())
 		}
 		return true
 

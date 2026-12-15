@@ -2599,7 +2599,9 @@ wasn't sure of, one heard faintly (Confirm below nearest-device score), one said
 reply, and one held for a moment to see if a command word such as "next song" was meant. So does a
 wake word over a ringing alarm or timer, which silences the ring and then chimes, and a device on a
 release before this one. An alarm or timer that starts ringing during the window drowns the chime, so
-the device that answers silences it and chimes again.
+the device that answers silences it and chimes again. When Home Assistant's Voice Support is checking
+wakes (below), the wake sound also waits for Voice Support's answer rather than playing at the word,
+so only the device that answers chimes and a turned-down wake stays silent.
 
 How clearly is how far the wake word stood out from that device's own room, so a device with hotter
 microphones or in a louder room does not win for that alone. Nothing you say during the wait is
@@ -2621,8 +2623,9 @@ answers as it did before.
 
 **Nearest device window** (100 to 500 ms, 300 to start with) is how long a device waits to hear from
 the others. Every wake word waits this long before its turn opens. A wake heard for sure and clearly
-chimes at once anyway; the ones listed above (not sure, faint, over the device's own reply, held for a
-command word, over a ring) chime only when the turn opens, after the wait. Raise it if two devices
+chimes at once anyway unless Home Assistant's Voice Support is checking wakes; the ones listed above
+(not sure, faint, over the device's own reply, held for a command word, over a ring) chime only when
+the turn opens, after the wait. Raise it if two devices
 sometimes both answer, or a nearer one loses; lower it if the wait is noticeable on those. **Nearest device offset** (-30 to 30 dB, 0 to
 start with) is added to how clearly this device heard you: raise it on a device that loses when you
 speak right beside it, lower it on one that answers from across the room. The log shows each
@@ -2649,7 +2652,13 @@ before.
 When Home Assistant asks, a turn opened by the device's own wake word sends the two seconds up to the moment it
 heard the word, and the 0.3 seconds after it, ahead of the command, with the word's id and how surely the device heard it. The
 device's own end of speech, its "did you say anything" check and turn recordings leave that audio
-out. A wake the app turns down ends quietly, with no error sound or red light. During a call,
+out. While Voice Support is checking a wake, the wake sound is held instead of playing at the word:
+it plays once Voice Support accepts the wake, or after one second if no verdict has arrived yet (with
+no second sound if acceptance comes later). A wake the app turns down makes no sound at all — no wake
+sound, no error sound and no red light — while microphone audio still streams from the moment the turn
+opens so nothing said during the wait is lost. When Voice Support is not checking (older Home
+Assistant, the app off, direct pipeline, realtime voice, add-on wake words or wake calls), the wake
+sound plays as before. During a call,
 or just after one, the device sends no wake audio when less than a second of it is free of the call.
 The log says "home assistant requested wake word audio" when Home Assistant asks for it and "stopped
 requesting" when it no longer does. Nearest device answers keeps working beside it: the devices

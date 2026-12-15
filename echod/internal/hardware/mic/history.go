@@ -79,6 +79,15 @@ func (h *history) totalSamples() uint64 {
 	return h.total
 }
 
+func (h *history) buffered() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.filled {
+		return len(h.buf)
+	}
+	return h.at
+}
+
 // fromSample returns the samples currently held in the ring starting at max(fromSample, oldest)
 // through the latest written sample. It returns the copied samples along with the actual start and
 // end monotonic sample positions.
@@ -146,6 +155,9 @@ func (s *Source) remember(frame []int16) uint64 { return s.history.add(frame) }
 
 // TotalSamples returns the monotonic count of mono samples published into the history ring so far.
 func (s *Source) TotalSamples() uint64 { return s.history.totalSamples() }
+
+// Buffered returns how many mono samples are currently held in the history ring.
+func (s *Source) Buffered() int { return s.history.buffered() }
 
 // Recent returns up to d of the audio captured before now, oldest first. A turn sends this ahead of
 // its live frames so the speech that ran on from the wake word is not lost.

@@ -405,7 +405,9 @@ func (v *Voice) WokeAddonClear(slot int, at time.Time, dB float64, chimed time.T
 //   - not for a slot that calls a contact, which makes no wake sound; nor with the microphones taken or
 //     muted, where no turn opens; nor for a slot, or in quiet hours, with no sound at all;
 //   - not for a slot after the first with no wake word to reach its pipeline by, which the turn refuses
-//     without a sound (start).
+//     without a sound (start);
+//   - not when Home Assistant's Voice Support will check this wake (willCheckWake): the turn holds the
+//     sound until Voice Support accepts or the fallback elapses, so a turned-down wake stays silent (#954).
 func (v *Voice) ChimeNow(slot int) time.Time {
 	if micTaken() || ring.IsSounding() || wakeCallApplies(slot) || v.turn.Busy() || !wakeword.Tones(slot, false) {
 		return time.Time{}
@@ -414,6 +416,9 @@ func (v *Voice) ChimeNow(slot int) time.Time {
 		return time.Time{}
 	}
 	if muted, err := mute.Get().Muted(); err == nil && muted {
+		return time.Time{}
+	}
+	if v.turn.willCheckWake(slot) {
 		return time.Time{}
 	}
 	wakeChime(slot, false)
