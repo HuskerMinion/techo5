@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -769,6 +770,41 @@ func TestShippedNow(t *testing.T) {
 		}
 		if got := ShippedNow(Paths{Board: Cronos, Dir: dir}); got != c.want {
 			t.Errorf("state %q: %q, want %q", c.state, got, c.want)
+		}
+	}
+}
+
+// A restore by hand whose slot switch fails (slotctl refuses a slot that is not good) puts the kernel
+// back and clears the trial, then returns the error naming the slot, so the CLI does not reboot into the
+// newer slot with the older kernel image. Both ways: settled (by the shipped sum) and on trial (prev-slot).
+func TestARestoreWhoseSlotSwitchFailsStopsBeforeTheReboot(t *testing.T) {
+	old := mkCronosImage(t, "6.18.a", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
+	for _, settled := range []bool{true, false} {
+		r := newCronosRig(t, old, nil)
+		calls := slotsRig(t, "618b")
+		RevertSlot = func() error { *calls++; return errors.New("slotctl: slot 618 is bad") }
+		storeRig(t, "618", old)
+		if ok, err := Prepare(r.p, slotWith(t, next), "618"); err != nil || !ok {
+			t.Fatalf("%v, %v", ok, err)
+		}
+		if settled {
+			if err := Settled(r.p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := Restore(r.p)
+		if err == nil || !strings.Contains(err.Error(), "slotctl switch 618") {
+			t.Fatalf("settled %v: Restore = %v; want the slot error", settled, err)
+		}
+		if *calls != 1 {
+			t.Fatalf("settled %v: %d slot switches", settled, *calls)
+		}
+		if !bytes.HasPrefix(r.boot(), old) {
+			t.Fatalf("settled %v: the old kernel is not back", settled)
+		}
+		if StateKind(r.p) != "" || !r.p.bad()[sha(next)] {
+			t.Fatalf("settled %v: state %q, newer kernel bad %v", settled, StateKind(r.p), r.p.bad()[sha(next)])
 		}
 	}
 }
