@@ -581,6 +581,70 @@ func TestServePipeStopsMidFrame(t *testing.T) {
 	}
 }
 
+// An add-on that goes past its limits is disconnected over a stream as it is over a socket: the ban
+// closes its connections, and the stream is its one connection — the serving ends with it. The ban
+// lived in the add-on's record, which goes with the stream: a module the host starts again starts
+// fresh, as a socket add-on's restart does. The ban is a brake within one lifetime, not a mark the
+// daemon holds against a name.
+func TestServePipeBanEndsStream(t *testing.T) {
+	l := captureLog(t)
+	was := strikeLimit.Load()
+	strikeLimit.Store(3)
+	t.Cleanup(func() { strikeLimit.Store(was) })
+	s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+	s.Now = time.Now
+
+	aEnd, hEnd := pipePair()
+	defer aEnd.Close()
+	served := make(chan error, 1)
+	go func() { served <- s.ServePipe(pipeGrant(), hEnd) }()
+
+	// The module says hello and reads the welcome — then drains what comes next: the refusals
+	// below are strikes for its rate, not a queue it left unread.
+	args, err := addonapi.Marshal(addonapi.Hello{API: addonapi.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := addonapi.Marshal(addonapi.Request{ID: 1, Op: addonapi.OpHello, Args: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addonapi.WriteFrame(aEnd, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := addonapi.ReadFrame(aEnd, addonapi.MaxMessage); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, aEnd) }()
+
+	// A flood past the rate: the refusals are strikes, and the third bans — which closes the
+	// connection, which is the whole of the stream.
+	for i := uint64(2); i < 500; i++ {
+		body, err := addonapi.Marshal(addonapi.Request{ID: i, Op: addonapi.OpHello, Args: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := addonapi.WriteFrame(aEnd, body); err != nil {
+			break // the ban closed the stream mid-flood: that is the point
+		}
+	}
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("ServePipe: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the flood past the limits did not end the stream")
+	}
+	eventually(t, "the ban to be said", func() bool { return l.count("kept going past its limits") == 1 })
+	if s.Connected("meals") != 0 {
+		t.Error("the connection outlived the ban")
+	}
+	if _, banned := s.Banned("meals"); banned {
+		t.Error("the ban outlived the add-on's record: it goes with the stream, as it goes with a socket add-on's exit")
+	}
+}
+
 func dialPipe(t *testing.T, rw io.ReadWriter) *addonapi.Client {
 	t.Helper()
 	c, err := addonapi.NewRW(context.Background(), rw)
