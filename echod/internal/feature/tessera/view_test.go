@@ -670,6 +670,32 @@ func TestAnAlarmPanelsTapOpensItsCard(t *testing.T) {
 	}
 }
 
+// A player that is on names its cover by the extras' mark, or without one by its picture's address
+// without the access token that Home Assistant changes while the picture stays; a player that is off,
+// in standby or gone, or one without a picture, names none.
+func TestAPlayersCover(t *testing.T) {
+	for _, c := range []struct {
+		state, a, x, want string
+	}{
+		{"playing", `{}`, `{"pic":"0a1b2c3d4e"}`, "0a1b2c3d4e"},
+		{"paused", `{"entity_picture":"/api/media_player_proxy/media_player.k?token=abc&cache=f00"}`, `{}`, "/api/media_player_proxy/media_player.k?cache=f00"},
+		{"playing", `{"entity_picture_local":"/api/media_player_proxy/media_player.k?token=abc&cache=f01","entity_picture":"https://example.com/c.jpg"}`, `{}`, "/api/media_player_proxy/media_player.k?cache=f01"},
+		{"off", `{}`, `{"pic":"0a1b2c3d4e"}`, ""},
+		{"idle", `{}`, `{"pic":"0a1b2c3d4e"}`, "0a1b2c3d4e"},
+		{"standby", `{}`, `{"pic":"0a1b2c3d4e"}`, ""},
+		{"unavailable", `{}`, `{"pic":"0a1b2c3d4e"}`, ""},
+		{"playing", `{}`, `{}`, ""},
+	} {
+		p := describe(Tile{Entity: "media_player.k", State: c.state, A: json.RawMessage(c.a), X: json.RawMessage(c.x)}, options{})
+		if p.Cover != c.want {
+			t.Errorf("%s %s %s: cover %q, want %q", c.state, c.a, c.x, p.Cover, c.want)
+		}
+	}
+	if p := describe(Tile{Entity: "light.k", State: "on", X: json.RawMessage(`{"pic":"0a1b2c3d4e"}`)}, options{}); p.Cover != "" {
+		t.Errorf("a light names a cover: %q", p.Cover)
+	}
+}
+
 // A sheet's call that carries a code is marked secret, so that the log does not have its data, and
 // carries the code as text; one without a code carries none.
 func TestACallWithACodeIsSecret(t *testing.T) {

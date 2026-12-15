@@ -518,6 +518,11 @@ On the page:
   a screen that fetches its cameras' pictures itself. Tessera doesn't take that word yet: it offers
   cameras only to its own boards that draw pictures, and turns a layout with a camera down
   ([#356](https://github.com/HuskerMinion/techo5/issues/356)).
+- A media player's tile two cells wide or two rows high shows the cover of what it plays, or has paused
+  or stopped on, filling the tile behind its words, as Tessera's own screens draw a large media card. The cover is
+  fetched through Home Assistant's proxy for the player with the device's Home Assistant token, as a
+  camera's snapshot is, so it needs the `home_assistant` action too. Until it comes, and for a player
+  with no picture, the tile is drawn as before.
 - A weather tile two cells wide or two rows high shows the forecast: days side by side, or one a line
   on a tile one cell wide.
 - Bigger tiles show the controls Tessera gives them (the tile's **Controls** in the editor): a
@@ -544,7 +549,7 @@ What the device tells Tessera it takes: every tile size its grid has room for (s
 square, the whole page, and spans like 3x2), and up to eight pages. Tessera leaves out everything
 else. A tile Tessera sets to open its card on a tap opens the sheet, where there is one.
 
-Not drawn yet: graphs, album art, meters, the vacuum and alarm cards, Tessera's
+Not drawn yet: graphs, meters, the vacuum and alarm cards, Tessera's
 alerts and screensaver. The sheets' changes go to Home Assistant as the device's own actions, the
 same way taps do. The layout is kept on the device, so a restart doesn't lose it.
 
