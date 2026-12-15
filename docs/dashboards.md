@@ -499,9 +499,16 @@ On the page:
 - A remote's tile turns it on or off. Tessera's remote card, with its activities and keypad, isn't drawn
   here, and a remote's key set to *Perform action* does nothing on a tap.
 - Tap a thermostat to open its controls: the temperature with − and +, and its modes.
-- Tap a vacuum to open its keys: *Start* (*Pause* while it cleans, or *Stop* if it can't pause) and
-  *Dock*, which sends it back to its dock, with what it is doing above them. A key is there only when
-  the vacuum's integration offers it.
+- Tap or long-press a vacuum to open its keys: *Start* (*Pause* while it cleans, or *Stop* if it
+  can't pause) and *Dock*, which sends it back to its dock, with what it is doing above them. A vacuum
+  whose integration doesn't report `supported_features` gets *Start* and *Dock* only; an unavailable
+  one opens no sheet. Where the vacuum offers them, the sheet also has *Spot*, *Locate* and its
+  suction levels, a page at a time when they don't all fit (*More* shows the next). A vacuum that cleans by area (Home
+  Assistant 2026.3 or later) shows its rooms: tap them in the order they should be cleaned, each shows
+  its place, and *Clean N rooms* sends them to `vacuum.clean_area`. The rooms are the areas linked to
+  the robot's segments in its entity settings in Home Assistant (*Map vacuum segments to areas*), on
+  the map it is on now; rooms on more than one floor show one floor at a time. Until any are linked,
+  the sheet says where to link them. A key is there only when the vacuum's integration offers it.
 - Locks: a tap on an unlocked lock locks it. A tap on a locked lock asks first: the tile turns red
   and says *Tap again to unlock*. Tap again within 4 seconds to unlock. If the lock's tile in
   Tessera is set to lock only, a tap never unlocks it.
