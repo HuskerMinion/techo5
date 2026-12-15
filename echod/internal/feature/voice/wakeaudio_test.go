@@ -1402,7 +1402,10 @@ func TestWakeAudioDropInFullQueue(t *testing.T) {
 			if len(r.data) != 0 || len(r.data2) != 0 {
 				t.Fatalf("sent (%d, %d) bytes after full-queue drop, want (0, 0)", len(r.data), len(r.data2))
 			}
-			if warns := strings.Count(logs.String(), "level=WARN"); warns != 1 {
+			// Only this turn's warning is counted: other features log to the same default logger while
+			// the test runs (the Dot 5 build's mute latch check, every 5 s), and a count of every WARN
+			// line failed whenever one of theirs landed inside the window.
+			if warns := strings.Count(logs.String(), "wake word audio could not be queued"); warns != 1 {
 				t.Fatalf("warn lines = %d, want 1:\n%s", warns, logs.String())
 			}
 		})
