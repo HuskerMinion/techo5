@@ -865,7 +865,7 @@ def test_kconfig(ktree: Path, patched: Path) -> set[str]:
 
     count = 0
     cfg_files = [HERE / "mt8163.config"]
-    for opt_frag in ("mt8163-show.config", "mt8163-llvm.config"):
+    for opt_frag in ("mt8163-rook.config", "mt8163-diag-rook.config", "mt8163-show.config", "mt8163-llvm.config"):
         if (HERE / opt_frag).is_file():
             cfg_files.append(HERE / opt_frag)
     for cfg_path in cfg_files:
@@ -1068,6 +1068,151 @@ def test_hardening_baseline() -> None:
     print(
         f"PASS: hardening baseline check ({len(rows)} rules verified, all {mutated_count} PASS rules fail on mutation)"
     )
+
+
+def test_rook_trial(patched: Path) -> None:
+    """Exercise the Spot's read-only bench init and its on-demand checks."""
+    init_path = HERE / "bench" / "init-rook"
+    subprocess.run(["sh", "-n", str(init_path)], check=True)
+    init = init_path.read_text()
+    rook = (HERE / "dts" / "mt8163-amazon-rook.dtsi").read_text()
+    cfg = (HERE / "mt8163-rook.config").read_text()
+    assert "# CONFIG_RTC_SYSTOHC is not set" in cfg
+    assert "# CONFIG_MTK_SOCINFO is not set" in cfg
+    assert "CONFIG_DEBUG_FS=y" in (HERE / "mt8163-diag-rook.config").read_text()
+    assert "mount -t debugfs -o mode=0700" in init
+    assert "rm -f /dev/rtc0 /dev/rtc" in init
+    assert "blockdev --setro" in init and "/run/wdt.hb" in init
+    assert 'kill -9 "$WDT_PID"' in init
+    code_only = "\n".join(line for line in init.splitlines() if not line.lstrip().startswith("#"))
+    with tempfile.TemporaryDirectory(prefix="techo5-rook-") as td:
+        td_p = Path(td)
+        # The self-check's /data rules. The trial (DATA_RW=0) mounts /data
+        # ro,noload on purpose; ext4 then shows "norecovery" and no "commit=" (try 6 fell back
+        # on exactly that line). A read-write /data (DATA_RW=1) keeps noatime,commit=60.
+        m_dc = re.search(
+            r'(if \[ "\$DATA_READY" = 1 \]; then\n\tdata_opts=.*?\n)fi\n', init, re.S
+        )
+        assert m_dc, "bench/init self-check has no /data block"
+        data_block = m_dc.group(1) + "fi\n"
+        assert "/proc/mounts" in data_block
+        mounts_file = td_p / "mounts"
+        ro_dev = td_p / "ro"
+        ro_dev.write_text("1\n", encoding="utf-8")
+        data_block = data_block.replace("/proc/mounts", str(mounts_file)).replace(
+            '"/sys/class/block/${DATA_DEV##*/}/ro"', f'"{ro_dev}"'
+        )
+
+        def data_check(opts: str, rw: int) -> str:
+            mounts_file.write_text(
+                f"/dev/mmcblk0p11 /store ext4 ro,noatime,norecovery 0 0\n"
+                f"/dev/mmcblk0p13 /data ext4 {opts} 0 0\n",
+                encoding="utf-8",
+            )
+            harness = (
+                'SELF_ERR=""\nadd_err() { SELF_ERR="$SELF_ERR[$1]"; }\nlog() { :; }\n'
+                f"DATA_READY=1\nDATA_RW={rw}\nDATA_DEV=/dev/mmcblk0p13\n"
+                f'{data_block}\nprintf "%s" "$SELF_ERR"\n'
+            )
+            r = subprocess.run(["sh", "-c", harness], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return r.stdout
+
+        try6_opts = "ro,nosuid,nodev,noatime,norecovery"
+        assert data_check(try6_opts, 0) == "", (
+            f"trial self-check must accept the ro,noload mount of try 6: {data_check(try6_opts, 0)}"
+        )
+        assert "not mounted ro" in data_check("rw,nosuid,nodev,noatime,commit=60", 0)
+        assert "missing norecovery" in data_check("ro,nosuid,nodev,noatime", 0)
+        assert "missing noatime" in data_check("ro,nosuid,nodev,norecovery", 0)
+        assert "with discard" in data_check(try6_opts + ",discard", 0)
+        assert data_check("rw,nosuid,nodev,noatime,commit=60", 1) == ""
+        assert "missing commit=60" in data_check("rw,nosuid,nodev,noatime", 1)
+        assert "not mounted rw" in data_check(try6_opts, 1)
+        assert "with discard" in data_check("rw,noatime,commit=60,discard", 1)
+
+    # The trial runs with a read-only /data and must say so; every other self-check item stays.
+    assert re.search(r"^DATA_RW=0$", init, re.M) and "DATA_RW=1" not in code_only.replace(
+        '[ "$DATA_RW" = 1 ]', ""
+    ), "the trial must not switch /data to read-write"
+    assert 'blockdev --setro "$DATA_DEV"' in init
+    for item in (
+        "missing /proc/config.gz", "boot kptr_restrict=", "boot dmesg_restrict=",
+        "boot unprivileged_bpf_disabled=", "live kptr_restrict!=2", "live dmesg_restrict!=1",
+        "live unprivileged_bpf_disabled<1", "debugfs enabled in /proc/filesystems",
+        "/dev/mem exists", "/store not mounted ro", "/store missing noatime",
+        "/rootfs not mounted ro", "/data missing noatime", "/data mounted with discard",
+        "is not tmpfs", "flash block device present in /proc/swaps", "fewer than 15 fields",
+    ):
+        assert item in init, f"self-check item lost from bench/init: {item}"
+
+    # Try 7: a settled run stays up 780 s (the feeder's hard cap is 900 s of uptime), then returns
+    # by itself; /run/stay keeps it, /run/return ends it. SSH reads its keys from the read-only
+    # /data: no -R (dropbear could not save a generated host key), named -r keys, no password logins.
+    assert re.search(r"^LIMIT=780$", init, re.M) and "HARD_CAP=$((LIMIT + 120))" in init
+    assert re.search(r"^WDT_STALL_MAX=60$", init, re.M)
+    assert "/run/return" in init and "/run/stay" in init
+    db_lines = [l for l in code_only.splitlines() if "chroot /rootfs dropbear " in l]
+    assert len(db_lines) == 1, db_lines
+    assert " -s " in db_lines[0] and " -R" not in db_lines[0] and "$DB_KEYS" in db_lines[0]
+    assert "/data/misc/techo5/ssh/authorized_keys" in init
+    assert 'TRIAL_LOG.tmp' in init and '[ "$DATA_RW" = 1 ]' in init, (
+        "the trial report may reach /data only when DATA_RW=1"
+    )
+
+    usb = (patched / "drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c").read_text()
+    assert "firmware started, runtime ID answered" in usb
+    hci = (patched / "drivers/bluetooth/hci_bcm.c").read_text()
+    assert "bcm_say_up(hu);" in hci and "serdev_device_get_cts(hu->serdev)" in hci
+    bcm = (patched / "drivers/bluetooth/btbcm.c").read_text()
+    assert "BDADDR_BCM43569A2_PATCHED" in bcm.split("int btbcm_check_bdaddr(", 1)[1]
+    assert init.index('log "brcmfmac registered wlan0') < init.index("\nbt_patch\n")
+    addr = init.split("bt_addr() {", 1)[1].split("\n}\n", 1)[0]
+    assert "idme_mac bt_mac_addr" in addr and 'public-addr "$bt_want"' in addr and ") &" in addr
+    assert "cleanup_and_reboot" not in addr and "pair" not in addr and "connect" not in addr
+    upfn = init.split("bt_up_check() {", 1)[1].split("\n}\n", 1)[0]
+    assert upfn.index('log "BT UP: $up"') < upfn.index("\t\tbt_addr\n")
+    assert init.count("\tbt_addr\n") == 1 and "\nbt_addr\n" not in init
+    # The checks script: the heredoc is quoted (nothing expanded at boot), it parses, it ends with
+    # the summary block, and it can make no sound, pair with nothing and write nothing but /run.
+    assert "cat > /run/try12-checks <<'T12EOF'" in init
+    script = init.split("<<'T12EOF'\n", 1)[1].split("\nT12EOF\n", 1)[0] + "\n"
+    syn = subprocess.run(["sh", "-n"], input=script, capture_output=True, text=True)
+    assert syn.returncode == 0, syn.stderr
+    assert 'echo "TRY12 CHECKS:"' in script and script.rstrip().endswith('echo "TRY12 CHECKS END"')
+    scode = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+    for bad in ("aplay", "speaker-test", "amixer", "alsactl", "tinyplay", "tinymix", "paplay", "beep",
+                "hwclock", "ntpd", "date -s", "wakealarm", "bind", "dd ", "mount",
+                "blockdev", "/data", "/store", "reboot", "/run/return", "/run/stay", "i2cset", "rfkill block", "rfkill unblock"):
+        assert bad not in scode, f"try12-checks must stay read-only and silent: {bad!r}"
+    bt_cmds = set(re.findall(r"\bbm [0-9]+ -i hci0 ([a-z-]+(?: on)?)", scode))
+    assert bt_cmds == {"info", "power on", "le on", "find", "stop-find"}, f"btmgmt commands in try12-checks: {sorted(bt_cmds)}"
+    assert len(re.findall(r"\bbm [0-9]", scode)) == 9 and "btmgmt \"$@\"" in scode
+    assert scode.count("arecord -q") == 1 and '-d 3 -t raw "$R/mic.raw"' in scode and "R=/run/try12" in scode
+    assert scode.index("arecord -q") < scode.rindex('rm -f "$R/mic.raw"')
+    # Every redirection to a path or a variable: /run/try12, the summary file, or /dev/null.
+    writes = set(re.findall(r'(?<![0-9&])>>?\s*("?\$[^\s;)|&]+|/[^\s;)|&]+)', scode))
+    assert len(writes) >= 5, writes
+    for w in writes:
+        assert w.startswith(('"$R/', '"$T"', "/dev/null")), f"try12-checks writes outside /run/try12: {w}"
+    for lab in ("rtc:", "emmc probe noise:", "socinfo:", "tmp103:", "cpufreq:", "bt address:", "light sensor:",
+                "microphones:", "bt scan:", "emmc sectors written:", '"touch:Goodix"', '"volume keys:gpio-keys"',
+                '"mute key:pmic"'):
+        assert lab in script, f"summary line missing: {lab}"
+    assert "hci0 find" in scode and "timeout \"$W\" cat \"/dev/input/$n\"" in scode
+    # Try 12: the mute button is the PMIC power key (long-press reset off, no second key), the
+    # FPGA bitstream reaches the kernel's firmware lookup from any root, tmp103 says who answers.
+    keys = rook.split("&mt6323keys {", 1)[1].split("\n};", 1)[0]
+    assert "mediatek,long-press-mode = <0>;" in keys and 'status = "okay";' in keys and "/delete-node/ home;" in keys
+    assert 'status = "disabled"' not in keys
+    shim = init.split("fw_shim() {", 1)[1].split("\n}\n", 1)[0]
+    assert "/run/fw" in shim and "/lib/techo5-fw/$FPGA_FW" in shim and "cleanup_and_reboot" not in shim
+    assert init.index("\nbt_up_check 0\n") < init.index("\nfw_shim\n") < init.index("\ntmp103_late\n")
+    bsh = (HERE / "build.sh").read_text(encoding="utf-8")
+    assert "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8" in bsh and "lib/techo5-fw" in bsh
+    t103 = (patched / "drivers/hwmon/tmp103.c").read_text(encoding="utf-8")
+    assert "tmp103_scan_bus(client);" in t103 and "I2C_SMBUS_QUICK" in t103 and "static bool done;" in t103
+    print("PASS: rook trial read-only mounts, PMIC mute, RTC, FPGA, TMP103 and Bluetooth checks")
 
 
 def test_emmc_and_trial_init_rules() -> None:
@@ -2252,6 +2397,7 @@ def main() -> int:
         test_dts(ktree, patched)
         test_kconfig(ktree, patched)
         test_hardening_baseline()
+        test_rook_trial(patched)
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")

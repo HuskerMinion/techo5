@@ -349,6 +349,8 @@ sed -i 's/^\(CONFIG_[A-Za-z0-9_]*\)=m$/# \1 is not set/' .config
 FRAGMENTS=("$HERE/mt8163.config")
 if [ "$BOARD" != rook ]; then
 	FRAGMENTS+=("$HERE/mt8163-show.config")
+else
+	FRAGMENTS+=("$HERE/mt8163-rook.config")
 fi
 if [ "$BOARD" = cronos ]; then
 	FRAGMENTS+=("$HERE/mt8163-cronos.config")
@@ -507,8 +509,8 @@ IMAGES="$BOOT_IMG"
 # Stock LK overflows its command line buffers when the header command line is too long and
 # then hangs before the kernel starts (the Spot's try 5). pack.py refuses more than 268
 # characters on rook and 150 on the Show boards; check-boot.py checks the packed image.
-# The rook lines are the Spot's (205 and 244 characters with pack.CMDLINE).
-BENCH_CMDLINE="loglevel=7 rdinit=/init watchdog.open_timeout=90 mtk_wdt.nowayout=1"
+# The rook lines are the Spot's (220 and 244 characters with pack.CMDLINE).
+BENCH_CMDLINE="loglevel=7 cpufreq.off=1 rdinit=/init watchdog.open_timeout=90 mtk_wdt.nowayout=1"
 DIAG_CMDLINE="mt8163_earlyfb cpufreq.off=1 loglevel=8 panic=30 rdinit=/init watchdog.open_timeout=90 mtk_wdt.nowayout=1"
 PACK_TRIAL=()
 PACK_FULL=()
@@ -581,7 +583,22 @@ bench_ramdisk() {
 		cp "$moddir/lib/modules/$KREL/modules.dep" "$moddir/lib/modules/$KREL/modules.alias" \
 			"$moddir/lib/modules/$KREL/modules.builtin" "$B/lib/modules/$KREL/"
 	fi
-	sed 's/\r$//' "$HERE/bench/init" > "$B/init" && chmod 0755 "$B/init"
+	if [ "$BOARD" = rook ]; then
+		sed 's/\r$//' "$HERE/bench/init-rook" > "$B/init" && chmod 0755 "$B/init"
+		# Try 12: the microphone FPGA bitstream, which the 4.9 kernel has built in and which is on no
+		# partition. Amazon's GPL source release carries it (Echo Spot 3.18 and Echo Show 8 4.9 trees,
+		# the same file). The init puts it in /run/fw for the kernel's firmware lookup.
+		FPGA_FW_FILE=${FPGA_FW_FILE:-/srv/dev/vendor-src/amazon/unpacked/amz-src/spot/p/kernel/mediatek/mt8163/3.18/firmware/i2s_to_spi_6ch_v183.bin}
+		FPGA_FW_SHA256=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+		[ -f "$FPGA_FW_FILE" ] || { echo "missing FPGA bitstream $FPGA_FW_FILE (set FPGA_FW_FILE=...)" >&2; exit 1; }
+		[ "$(sha256sum "$FPGA_FW_FILE" | cut -d' ' -f1)" = "$FPGA_FW_SHA256" ] ||
+			{ echo "FPGA bitstream $FPGA_FW_FILE is not i2s_to_spi_6ch_v183.bin ($FPGA_FW_SHA256)" >&2; exit 1; }
+		mkdir -p -m 0755 "$B/lib/techo5-fw"
+		cp "$FPGA_FW_FILE" "$B/lib/techo5-fw/i2s_to_spi_6ch_v183.bin"
+		chmod 0644 "$B/lib/techo5-fw/i2s_to_spi_6ch_v183.bin"
+	else
+		sed 's/\r$//' "$HERE/bench/init" > "$B/init" && chmod 0755 "$B/init"
+	fi
 	if [ "$BOARD" != rook ] && [ "${SYSTEM:-0}" = 1 ] && [ "${3:-}" = system ]; then
 		mkdir -p -m 0755 "$B/lib"
 		sed 's/\r$//' "$HERE/sysinit/sysinit-lib.sh" > "$B/lib/sysinit-lib.sh" && chmod 0644 "$B/lib/sysinit-lib.sh"
@@ -838,14 +855,31 @@ fi
 # 10. Optional screen-diagnostic bench image (DIAG=1): compiles out mediatek-drm, the panel driver,
 # the DSI PHY, display PWM/backlight and M4U/SMI so the bootloader's lit scanout stays untouched,
 # and enables mt8163_lk_earlyfb (stage banner, the kernel log as a real console on the scanout,
-# heartbeat, watchdog and stage pills; no fbcon, no console=tty0). Same hardening baseline and
+# heartbeat, watchdog and stage pills; no fbcon, no console=tty0). Rook alone enables debugfs in this variant. Same
 # boot image checks; on Show boards it also carries the trial fragment and trial DTBs.
 if [ "${DIAG:-0}" = 1 ]; then
 	DIAG_FRAGS=("${TRIAL_FRAGS[@]}" "$HERE/mt8163-diag.config")
+	DIAG_BASELINE=$BASELINE
 	if [ "$BOARD" != rook ]; then
 		DIAG_FRAGS+=("$HERE/mt8163-diag-show.config")
+	else
+		DIAG_FRAGS+=("$HERE/mt8163-diag-rook.config")
+		# The diag image alone has debugfs (GPIO, pin and UART register dumps over SSH): its
+		# baseline is the release one with that single rule waived. The release image is
+		# checked against the unchanged baseline above.
+		DIAG_BASELINE=$OUT/hardening-baseline-diag.json
+		python3 - "$BASELINE" "$DIAG_BASELINE" <<'PYEOF'
+import json, sys
+b = json.load(open(sys.argv[1], encoding="utf-8"))
+assert b["expected_results"]["CONFIG_DEBUG_FS"] == "PASS"
+b["expected_results"]["CONFIG_DEBUG_FS"] = "WAIVED"
+b.setdefault("waivers", {})["CONFIG_DEBUG_FS"] = (
+    "screen-diagnostic bench image only: debugfs for GPIO, pin and UART register dumps"
+)
+json.dump(b, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PYEOF
 	fi
-	build_variant diag "${DIAG_FRAGS[@]}"
+	BASELINE=$DIAG_BASELINE build_variant diag "${DIAG_FRAGS[@]}"
 	DIAG_RD=$OUT/bench.cpio.gz
 	if [ "$BOARD" != rook ]; then
 		DIAG_RD=$OUT/bench-diag.cpio.gz
@@ -856,7 +890,7 @@ if [ "${DIAG:-0}" = 1 ]; then
 	python3 "$HERE/pack.py" --board "$BOARD" "${PACK_TRIAL[@]}" \
 		--cmdline-append "$DIAG_CMDLINE" \
 		"$OUT/Image-diag.gz" "$DTB_OUT" "$DIAG_RD" "$OUT/$DIAG_IMG"
-	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "$OUT/$DIAG_IMG"
+	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$DIAG_BASELINE" "$OUT/$DIAG_IMG"
 	IMAGES="$IMAGES $DIAG_IMG"
 fi
 
