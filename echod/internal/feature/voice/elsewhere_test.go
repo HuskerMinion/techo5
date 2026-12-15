@@ -310,3 +310,33 @@ func TestAReplyAtTheCardsRateIsTimedByItsRate(t *testing.T) {
 		}
 	}
 }
+
+// A player that holds Home Assistant's answer until it has played the reply, as a Music Assistant
+// announcement does, has taken it: the turn goes on after takenAfter and the reply is not played here
+// as well (D968). A refusal that comes back at once still plays it here.
+func TestAPlayerThatAnswersOnlyOncePlayedHasTakenTheReply(t *testing.T) {
+	fakePlayer(t, nil)
+	old := takenAfter
+	takenAfter = 100 * time.Millisecond
+	t.Cleanup(func() { takenAfter = old })
+	answer := make(chan error)
+	t.Cleanup(func() { close(answer) })
+	callPlayer = func(string, string) error { return <-answer }
+	c := thinkingTurn(t)
+	config.Set().Brain().SetReplyPlayer("media_player.denon")
+	url, release := heldSpeech(t)
+	close(release)
+	start := time.Now()
+	if !c.playElsewhere(t.Context(), 1, url, nil, false) {
+		t.Fatal("a player still answering after takenAfter was taken as refusing the reply")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Errorf("the hand-over waited %v", time.Since(start))
+	}
+
+	callPlayer = func(string, string) error { return errors.New("refused") }
+	failedElsewhere.Store(false)
+	if c.playElsewhere(t.Context(), 2, url, nil, false) {
+		t.Error("a refusal that came back at once did not play the reply here")
+	}
+}

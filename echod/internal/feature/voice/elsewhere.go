@@ -63,6 +63,38 @@ var failedElsewhere atomic.Bool
 // replyPlayer is the entity replies play on, empty for this device's speaker.
 func replyPlayer() string { return config.Get().Brain.ReplyPlayer }
 
+// takenAfter is how long Home Assistant's answer to play_media is waited for before the reply counts as
+// taken. Home Assistant refuses a call it cannot serve at once, but answers one it took only when the
+// action is done, and a Music Assistant player's announcement is done only once it has been played: a
+// reply longer than about ten seconds ran past the 15-second limit on the call, and the device then
+// played it here as well (D968). A variable for the tests.
+var takenAfter = 5 * time.Second
+
+// handOver asks Home Assistant to play url on entity and says whether the player did not take it: an
+// error that comes back within takenAfter. A call still unanswered by then is taken, and its answer,
+// when it comes, is only logged.
+func handOver(ctx context.Context, entity, url string) error {
+	done := make(chan error, 1)
+	call := callPlayer
+	go func() { done <- call(entity, url) }()
+	t := time.NewTimer(takenAfter)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+	}
+	slog.Info("replies: the player is still taking the reply, counting it as taken", "player", entity)
+	go func() {
+		if err := <-done; err != nil {
+			slog.Warn("replies: the player's answer came late, with an error", "player", entity, "err", err)
+		}
+	}()
+	return nil
+}
+
 // playElsewhere plays the reply at url on the chosen player, and returns once it should have been
 // heard. It reports false when the reply is to play here instead: no player chosen, no url, or the
 // player did not take it, which the caller then plays on this device so the reply is not lost.
@@ -97,7 +129,7 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		}
 		samples, rate = len(whole), r
 	}
-	if err := callPlayer(entity, url); err != nil {
+	if err := handOver(ctx, entity, url); err != nil {
 		if ctx.Err() != nil {
 			return true
 		}
