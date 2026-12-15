@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -169,6 +170,82 @@ func TestServePipeRefusesSocketCaps(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A stream-served add-on has no folder, so its teardown must not delete library.sock or mic.sock
+// joined onto the empty one: those are names in the daemon's working directory, and whatever sits
+// there is not the add-on's to delete.
+func TestServePipeLeavesTheWorkingDirectoryAlone(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{addonapi.LibrarySocketName, addonapi.MicSocketName}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("not the daemon's to delete"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+
+	s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+	s.Now = time.Now
+	aEnd, hEnd := pipePair()
+	served := make(chan error, 1)
+	go func() { served <- s.ServePipe(pipeGrant(), hEnd) }()
+	c := dialPipe(t, aEnd)
+	c.Close()
+	if err := <-served; err != nil {
+		t.Fatalf("ServePipe: %v", err)
+	}
+	for _, name := range names {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s in the daemon's working directory was deleted by an add-on with no folder: %v", name, err)
+		}
+	}
+}
+
+// A WAV among the grant's files is a sound it may play, and sound.play reads it from BinDir: with no
+// BinDir the name is relative and the daemon would read its own working directory. Such a grant is
+// refused at the door like a socket that would be made in no folder; the same grant with the folder
+// its files are in is served, WAV and all — the sound rides the stream, not a socket.
+func TestServePipeRefusesSoundFilesWithoutABinDir(t *testing.T) {
+	soundGrant := func(binDir string) Grant {
+		g := pipeGrant()
+		g.Caps = append(g.Caps, addonapi.CapSound)
+		g.Files = []string{"ding.wav"}
+		g.BinDir = binDir
+		return g
+	}
+	t.Run("no BinDir", func(t *testing.T) {
+		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+		s.Now = time.Now
+		aEnd, hEnd := pipePair()
+		defer aEnd.Close()
+		defer hEnd.Close()
+		served := make(chan error, 1)
+		go func() { served <- s.ServePipe(soundGrant(""), hEnd) }()
+		select {
+		case err := <-served:
+			if !errors.Is(err, ErrStreamCaps) {
+				t.Fatalf("a grant whose sounds have no folder: %v, want ErrStreamCaps", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a grant whose sounds have no folder was served over the stream instead of refused")
+		}
+		if _, ok := s.Grant("meals"); ok {
+			t.Error("the refused grant was registered anyway")
+		}
+	})
+	t.Run("BinDir set", func(t *testing.T) {
+		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+		s.Now = time.Now
+		aEnd, hEnd := pipePair()
+		served := make(chan error, 1)
+		go func() { served <- s.ServePipe(soundGrant(t.TempDir()), hEnd) }()
+		c := dialPipe(t, aEnd)
+		c.Close()
+		if err := <-served; err != nil {
+			t.Fatalf("ServePipe: %v", err)
+		}
+	})
 }
 
 // When the stream ends, everything the connection held goes with it, as Close closes it: the

@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
-// ErrStreamCaps is a grant for ServePipe that asks for a capability a stream cannot carry: it needs
-// a second socket made in the add-on's folder, and a stream-served add-on has no folder — the socket
-// would be made in the daemon's working directory instead.
-var ErrStreamCaps = errors.New("serve: a capability of this grant rides a socket of its own, which a stream-served add-on has none")
+// ErrStreamCaps is a grant for ServePipe that asks for something a stream cannot carry: a second
+// socket made in the add-on's folder, or sound files read from a folder the grant never names — and
+// a stream-served add-on has no folder: the socket or the WAV would sit in the daemon's working
+// directory instead, under whatever name the grant gives it.
+var ErrStreamCaps = errors.New("serve: a capability of this grant needs a folder a stream-served add-on has none")
 
 // capsNeedFolder are the capabilities whose paths join a second socket onto the add-on's folder —
 // the panel's seat and audio sockets (panel.go), the video stream's (videostream.go), the mic's
@@ -26,6 +28,17 @@ func streamGrantErr(g Grant) error {
 	for _, c := range g.Caps {
 		if slices.Contains(capsNeedFolder, c) {
 			return fmt.Errorf("%w: %s", ErrStreamCaps, c)
+		}
+	}
+	// A WAV among the grant's files is a sound it may play, and sound.play reads it from BinDir:
+	// with no BinDir the name is relative, and the daemon would read whatever file wears that name
+	// in its own working directory. A grant whose files ride no folder is refused like a socket
+	// that would be made in one.
+	if g.BinDir == "" {
+		for _, f := range g.Files {
+			if strings.HasSuffix(f, ".wav") {
+				return fmt.Errorf("%w: sound file %s with no folder to read it from", ErrStreamCaps, f)
+			}
 		}
 	}
 	return nil

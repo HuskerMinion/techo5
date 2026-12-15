@@ -538,5 +538,8 @@ func (s *Server) libraryClose(a *addon) {
 	for _, lh := range handles {
 		_ = lh.f.Close()
 	}
-	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
+	if a.dir != "" { // a stream-served add-on (ServePipe) has no folder of its own: the name joined
+		// onto the empty one would be a library.sock in the daemon's working directory
+		_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
+	}
 }

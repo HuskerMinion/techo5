@@ -656,6 +656,9 @@ func (s *Server) micClose(a *addon) {
 	if ln != nil {
 		_ = ln.Close()
 	}
-	_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
+	if a.dir != "" { // a stream-served add-on (ServePipe) has no folder of its own: the name joined
+		// onto the empty one would be a mic.sock in the daemon's working directory
+		_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
+	}
 	s.notifyMicActiveLocked(sink, ids)
 }
