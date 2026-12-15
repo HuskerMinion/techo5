@@ -129,8 +129,17 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		}
 		samples, rate = len(whole), r
 	}
+	// The player starts about when it is handed the reply, so the reply's length is counted from here,
+	// not from when Home Assistant answers (a Music Assistant player answers only once it has played)
+	// nor from when this device's own fetch of an early reply finishes: that ends as the agent stops
+	// writing, which is well before the player has said it all when the agent writes faster than it is
+	// spoken.
+	started := time.Now()
 	if err := handOver(ctx, entity, url); err != nil {
 		if ctx.Err() != nil {
+			if early {
+				stopElsewhere(entity) // handed over already: stopped there too
+			}
 			return true
 		}
 		if !failedElsewhere.Swap(true) {
@@ -138,10 +147,6 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		}
 		return false
 	}
-	// The player starts about now, so the reply's length is counted from here, not from when this
-	// device's own fetch of an early reply finishes: that ends as the agent stops writing, which is
-	// well before the player has said it all when the agent writes faster than it is spoken.
-	started := time.Now()
 	failedElsewhere.Store(false)
 	c.elsewhere.Store(id) // which reply: one given up on that gets here late marks only itself
 	if early {

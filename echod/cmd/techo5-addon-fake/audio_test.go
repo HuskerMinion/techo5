@@ -91,3 +91,27 @@ func TestFakeAudioState(t *testing.T) {
 		})
 	}
 }
+
+// An older audio.play stream that ends after a newer one started leaves the newer one's audio.state alone.
+func TestFakeAudioOlderStreamLeavesTheNewerOne(t *testing.T) {
+	f := &fakeAudio{d: &fake{out: io.Discard}}
+	ctxA, stopA := context.WithCancel(context.Background())
+	ra, wa := io.Pipe()
+	doneA := make(chan struct{})
+	go func() { f.stream(ctxA, "a", ra, func(bool) {}); close(doneA) }()
+	time.Sleep(20 * time.Millisecond)
+	var heldB []bool
+	rb, wb := io.Pipe()
+	defer wb.Close()
+	go f.stream(context.Background(), "b", rb, func(h bool) { heldB = append(heldB, h) })
+	time.Sleep(20 * time.Millisecond)
+	stopA()
+	wa.Close()
+	<-doneA
+	f.keys("hold")
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	if len(heldB) != 1 || !heldB[0] {
+		t.Fatalf("the newer stream was told %v after the older one ended, want [true]", heldB)
+	}
+}

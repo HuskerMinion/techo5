@@ -19,16 +19,21 @@ var fakeAudioDelay = 100 * time.Millisecond
 type fakeAudio struct {
 	d    *fake
 	held func(bool) // the latest stream's way of telling audio.state; nil while there is none
+	gen  uint64     // which stream held is; an older stream ending leaves a newer one's alone
 }
 
 // stream is serve.Server.Audio.
 func (f *fakeAudio) stream(ctx context.Context, _ string, r io.Reader, held func(bool)) {
 	f.d.mu.Lock()
+	f.gen++
+	gen := f.gen
 	f.held = held
 	f.d.mu.Unlock()
 	defer func() {
 		f.d.mu.Lock()
-		f.held = nil
+		if f.gen == gen {
+			f.held = nil
+		}
 		f.d.mu.Unlock()
 	}()
 	// 20 ms of 48 kHz S16_LE stereo, a held stream's too: it is read at playing speed and thrown away.
