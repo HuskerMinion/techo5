@@ -55,7 +55,8 @@ is `slotctl`'s, inside the store. A clock that already ran out of tries is reset
 
 ## Rescue
 
-No good slot, a slot that cannot start, or `slotctl rescue` leaves the clock on the store root. The
+A slot that cannot start at all (no `/sbin/init`) is marked bad and the other slot, if good, boots
+instead. No good slot, or `slotctl rescue`, leaves the clock on the store root. The
 clock has no USB gadget port toward a computer (its one USB-A port is a host port, and a computer's
 cable back-feeds it), so rescue is Wi-Fi with the saved network and SSH with a key: the store's own
 (`mkstore.sh -k`, bench images) or `techo5-rescue/authorized_keys` on a FAT USB stick in the port at

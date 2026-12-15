@@ -276,6 +276,18 @@ if [ $MODE = store ]; then
 			store_ro
 			crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
 			boot_slot "$slot"
+			# The slot cannot start at all (no init, say): no try of it will ever do better, so mark it
+			# bad and give the other slot its turn now, rather than sit in rescue beside a good slot.
+			store_rw && echo bad > /slots/$slot.state
+			crumb "slot $slot cannot start: marked bad"
+			if slot2=$(STORE=/ slotctl next 2>/tmp/slotctl.err) && [ "$slot2" != "$slot" ]; then
+				store_ro
+				crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+				boot_slot "$slot2"
+			else
+				store_ro
+				crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+			fi
 		else
 			store_ro
 			crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
@@ -340,8 +352,13 @@ export WIFI_STORES=/userdata/misc/wifi/WifiConfigStore.xml
 	snapshot
 ) &
 
+# This script is PID 1 here, and busybox's reboot and poweroff only signal PID 1 (TERM, USR2; halt is
+# USR1), so it answers them itself; the sleep runs in the background so a signal is taken at once.
+trap 'crumb "rescue: reboot"; sync; reboot -f' TERM
+trap 'crumb "rescue: power off"; sync; poweroff -f' USR1 USR2
 crumb "rescue ready"
 while true; do
-	sleep 60
+	sleep 60 &
+	wait $!
 	snapshot
 done

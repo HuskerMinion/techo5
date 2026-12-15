@@ -14,7 +14,7 @@ cat <<'EOT'
     cat /data/techo5-linux/rescue.log   what this boot did
     cat /data/techo5-linux/init.log     what /init did, every boot
     vi /data/techo5-linux/wpa_supplicant.conf   add a Wi-Fi network
-    reboot -f                       a plain `reboot` does nothing here: PID 1 is a script
+    reboot                          (or poweroff) when you are done
 
   The way back below all of this: hold Vol+ while plugging in power
   (USB cable to the computer first) for fastboot.
