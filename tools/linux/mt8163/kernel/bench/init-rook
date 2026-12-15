@@ -1027,6 +1027,8 @@ R=${SC_RUN:-/run}/speaker
 mkdir -p "$R" && chmod 700 "$R"
 T=$R/summary
 : > "$T"
+rm -f "$R/guard"
+guard=
 res() { echo "  $*" >> "$T"; }
 TONE=${SC_RUN:-/run}/tone.wav
 TONE_SHA=0019c23554ee1d38e36978a75454af58996a2ac60aecbbee3522198d950a8559
@@ -1041,8 +1043,11 @@ val() { amixer -c 0 cget name="$1" 2>/dev/null | sed -n 's/^ *: values=//p' | he
 # put NAME VALUE: set a control; enums by name (Off, On, ...), numbers as numbers.
 put() { amixer -c 0 cset name="$1" "$2" >/dev/null 2>&1; }
 amp_off() { put "$AMP" Off; }
-# A tone must never be left with the amplifier on: any exit turns it off.
-trap 'amp_off' EXIT INT TERM HUP
+# A tone must never be left with the amplifier on: any exit turns it off and ends the guard, and an
+# interrupt or a dropped SSH session also ends the script (a trap alone would let it carry on).
+cleanup() { amp_off; [ -n "$guard" ] && kill "$guard" 2>/dev/null; }
+trap 'cleanup' EXIT
+trap 'cleanup; exit 1' INT TERM HUP
 
 echo "=== codec and card"
 cat /proc/asound/cards
@@ -1068,7 +1073,7 @@ a=$(val "$AMP")
 
 # The playback device opens and takes a stream with the amplifier off: one second of zeros.
 if [ "$a" = 0 ]; then
-	if head -c 192000 /dev/zero | aplay -q -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 > "$R/aplay0" 2>&1; then
+	if head -c 192000 /dev/zero | timeout 5 aplay -q -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 > "$R/aplay0" 2>&1; then
 		res "playback device hw:0,0: opened and took 1 s of silence, amplifier off"
 	else
 		res "playback device hw:0,0: FAIL $(tr '\n' ' ' < "$R/aplay0")"
@@ -1104,11 +1109,19 @@ if [ "$MODE" = play ]; then
 		arecord -q -D hw:0,1 -t raw -f S24_3LE -r 16000 -c 6 -d 6 "$R/mics.raw" > "$R/arec" 2>&1 &
 		rec=$!
 		sleep 1
-		# The guard: every 0.2 s, a level above the pinned ones turns the amplifier off and stops the tone.
-		( while :; do
+		# The guard: every 0.2 s, a level above the pinned ones, or one that cannot be read, turns the
+		# amplifier off and stops the tone; it also ends when the script does.
+		main=$$
+		( while kill -0 "$main" 2>/dev/null; do
 			g=$(val "$GAIN"); p=$(val "$PCMV")
-			if [ "${g%%,*}" -gt $GAIN_MAX ] 2>/dev/null || [ "${g##*,}" -gt $GAIN_MAX ] 2>/dev/null ||
-				[ "${p%%,*}" -gt $PCMV_MAX ] 2>/dev/null || [ "${p##*,}" -gt $PCMV_MAX ] 2>/dev/null; then
+			trip=
+			for v in "${g%%,*}" "${g##*,}"; do
+				case "$v" in ''|*[!0-9]*) trip=1 ;; *) [ "$v" -gt $GAIN_MAX ] && trip=1 ;; esac
+			done
+			for v in "${p%%,*}" "${p##*,}"; do
+				case "$v" in ''|*[!0-9]*) trip=1 ;; *) [ "$v" -gt $PCMV_MAX ] && trip=1 ;; esac
+			done
+			if [ -n "$trip" ]; then
 				amp_off; killall aplay 2>/dev/null; echo "GUARD: gain $g pcm $p" >> "$R/guard"; exit 0
 			fi
 			sleep 0.2 2>/dev/null || sleep 1
@@ -1116,9 +1129,9 @@ if [ "$MODE" = play ]; then
 		guard=$!
 		put "$AMP" On
 		res "amplifier on: reads $(val "$AMP")"
-		aplay -q -D hw:0,0 "$TONE" > "$R/aplay1" 2>&1; st=$?
+		timeout 6 aplay -q -D hw:0,0 "$TONE" > "$R/aplay1" 2>&1; st=$?
 		amp_off
-		kill $guard 2>/dev/null
+		kill "$guard" 2>/dev/null; guard=
 		res "tone: aplay exit $st$( [ -s "$R/aplay1" ] && echo ", $(tr '\n' ' ' < "$R/aplay1")"); amplifier off after, reads $(val "$AMP")"
 		[ -s "$R/guard" ] && res "GUARD TRIPPED: $(cat "$R/guard")"
 		wait $rec
@@ -1138,14 +1151,14 @@ if [ "$MODE" = play ]; then
 				p /= 4; amp = 2 * sqrt(p > 0 ? p : 0) / N
 				db = amp > 0 ? 20 * log(amp) / log(10) : -200
 				nb++; line = line sprintf(" %.0f", db)
-				if (nb <= 3) base += db
+				if (nb <= 2) base += db
 				if (nb >= 5 && nb <= 16 && (top == "" || db > top)) top = db
 				i = 0
 			}
 		}
 		END {
 			if (nb < 16) { print "  mics: FAIL only " nb " blocks recorded"; exit }
-			base /= 3
+			base /= 2
 			printf "  mics, 1 kHz per 0.25 s (dBFS):%s\n", line
 			printf "  mics: 1 kHz %.1f dBFS before the tone, %.1f at most during it: %s\n", base, top, \
 				(top - base >= 10 ? "HEARD (" sprintf("%.0f", top - base) " dB above)" : "not above the room (" sprintf("%.0f", top - base) " dB)")
