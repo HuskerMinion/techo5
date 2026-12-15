@@ -245,7 +245,11 @@ func (p *videoPainter) paint(ctx context.Context, dev *screen.Device, poke <-cha
 			continue
 		case fr != nil:
 			if err := p.present(dev, fr, over); err != nil {
+				// The panel is as it was, and so is the frame kept for it: the one that failed goes back
+				// at once (a hardware buffer, not held for a redraw that would only fail on it again).
 				slog.Warn("presenting a video frame failed", "err", err)
+				video.Get().Done(fr)
+				continue
 			}
 			video.Get().Done(p.last)
 			p.last, redraw = fr, false

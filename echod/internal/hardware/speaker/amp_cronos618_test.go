@@ -20,6 +20,7 @@ type fakeMaxAmp struct {
 	missing string
 	findErr error  // every Find fails with this (the control list could not be read)
 	setErr  string // a control whose writes fail
+	empty   string // a control that reads back no values
 }
 
 func newFakeMaxAmp() *fakeMaxAmp {
@@ -38,7 +39,12 @@ func (f *fakeMaxAmp) Find(name string) (alsa.Control, error) {
 	return alsa.Control{Name: name, Count: 1}, nil
 }
 
-func (f *fakeMaxAmp) Get(c alsa.Control) ([]uint32, error) { return []uint32{f.vals[c.Name]}, nil }
+func (f *fakeMaxAmp) Get(c alsa.Control) ([]uint32, error) {
+	if c.Name == f.empty {
+		return nil, nil
+	}
+	return []uint32{f.vals[c.Name]}, nil
+}
 
 func (f *fakeMaxAmp) Set(c alsa.Control, v uint32) error {
 	f.writes = append(f.writes, fmt.Sprintf("%s=%d", c.Name, v))
@@ -202,5 +208,24 @@ func TestCronosAmpQuietNow(t *testing.T) {
 	f.missing = "Safe Mode Switch"
 	if err := cronosAmpQuietNow(f); !errors.Is(err, errAmpUnsupported) || len(f.writes) != 0 {
 		t.Fatalf("no MAX98396: err %v, writes %v", err, f.writes)
+	}
+}
+
+// A level that reads back no values is not a level checked: set and check both fail.
+func TestCronosAmpEmptyReadbackFails(t *testing.T) {
+	for _, name := range []string{"Speaker Volume", "Safe Mode Switch"} {
+		f := newFakeMaxAmp()
+		f.empty = name
+		if err := cronosAmpSet(f, cronosAmpDigital); err == nil {
+			t.Errorf("%s: cronosAmpSet passed on an empty readback", name)
+		}
+		g := newFakeMaxAmp()
+		if err := cronosAmpSet(g, cronosAmpDigital); err != nil {
+			t.Fatal(err)
+		}
+		g.empty = name
+		if err := cronosAmpCheck(g, cronosAmpDigital); err == nil {
+			t.Errorf("%s: cronosAmpCheck passed on an empty readback", name)
+		}
 	}
 }

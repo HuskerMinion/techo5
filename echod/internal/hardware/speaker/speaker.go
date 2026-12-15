@@ -1026,8 +1026,13 @@ func (p *Player) Run(ctx context.Context) error {
 	safe.Go("heat watcher", func() { p.watchHeat(ctx) })
 	if ampFault != nil {
 		wctx, stopWatch := context.WithCancel(ctx)
-		defer stopWatch()
-		safe.Go("amplifier watcher", func() { cronosAmpWatch(wctx, cronosMixer, cronosAmpDigital, cronosAmpPoll, ampFault) })
+		watched := make(chan struct{})
+		// Run returns only once the watcher has: Close closes the mixer it reads.
+		defer func() { stopWatch(); <-watched }()
+		safe.Go("amplifier watcher", func() {
+			defer close(watched)
+			cronosAmpWatch(wctx, cronosMixer, cronosAmpDigital, cronosAmpPoll, ampFault)
+		})
 	}
 
 	silence := make([]byte, len(buf))
