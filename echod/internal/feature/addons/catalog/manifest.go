@@ -195,6 +195,8 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 		return errors.New("addon.json and the catalog differ on whether its tile is in the drawer")
 	case m.Looks != v.Looks:
 		return errors.New("addon.json and the catalog differ on whether it uses picture layouts (looks)")
+	case !slices.Contains(v.Requires, addonapi.LevelCategory1) && slices.ContainsFunc(m.Entities, func(e addonapi.Entity) bool { return e.Category != "" }):
+		return fmt.Errorf("addon.json gives entities a category, and the catalog does not require %s", addonapi.LevelCategory1)
 	case !sameSet(m.StandsIn, v.StandsIn):
 		return fmt.Errorf("addon.json stands in for other pages (%s) than the catalog lists (%s)",
 			listOrNone(m.StandsIn), listOrNone(v.StandsIn))

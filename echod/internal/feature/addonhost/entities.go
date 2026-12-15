@@ -70,7 +70,7 @@ func (a entitySpec) equal(b entitySpec) bool {
 
 func sameEntity(a, b addonapi.Entity) bool {
 	return a.Domain == b.Domain && a.ID == b.ID && a.Name == b.Name && a.Icon == b.Icon &&
-		a.Unit == b.Unit && a.Text == b.Text && a.Min == b.Min && a.Max == b.Max && a.Step == b.Step &&
+		a.Unit == b.Unit && a.Text == b.Text && a.Category == b.Category && a.Min == b.Min && a.Max == b.Max && a.Step == b.Step &&
 		slices.Equal(a.Options, b.Options)
 }
 
@@ -164,6 +164,18 @@ func (h *Host) Entities() []esphome.Entity {
 // words is a name as an entity's: "start_cooking" as "start cooking".
 func words(s string) string { return strings.ReplaceAll(s, "_", " ") }
 
+// categoryOf is the manifest's entity category as the device's API names it; the manifest check let
+// nothing else through, and none is the default.
+func categoryOf(c string) esphome.EntityCategory {
+	switch c {
+	case addonapi.CategoryConfig:
+		return esphome.CategoryConfig
+	case addonapi.CategoryDiagnostic:
+		return esphome.CategoryDiagnostic
+	}
+	return esphome.CategoryNone
+}
+
 // build makes an add-on's entities from its grant.
 func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEntities {
 	id, prefix := g.ID, addons.ObjectPrefix(g.ID)
@@ -186,7 +198,8 @@ func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEnti
 	}
 	for _, e := range g.Man.Entities {
 		objectID, label, icon := prefix+e.ID, name+" "+e.Name, e.Icon
-		base := func() esphome.Base { return esphome.Base{ObjectID: objectID, Name: label, Icon: icon} }
+		cat := categoryOf(e.Category)
+		base := func() esphome.Base { return esphome.Base{ObjectID: objectID, Name: label, Icon: icon, Category: cat} }
 		eid := e.ID
 		// A command from Home Assistant is the add-on's to carry out: it is told, and sets the state
 		// itself once it has, so the entity never says what did not happen.
