@@ -754,9 +754,18 @@ func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
 	r.text(fc.label, r.fit(fc.label, g.Name, b.Dx()-2*pad-r.s(40)), b.Min.X+pad+r.s(38), b.Min.Y+pad+r.s(22), pal.sub)
 	r.text(fc.header, g.Value, b.Min.X+pad, b.Min.Y+pad+r.s(66), pal.text)
 
-	area := image.Rect(b.Min.X+r.s(6), b.Min.Y+pad+r.s(78), b.Max.X-r.s(6), b.Max.Y-r.s(10))
+	line := pal.accent
+	if g.Color.A != 0 {
+		line = g.Color
+	}
+	r.historyLine(image.Rect(b.Min.X+r.s(6), b.Min.Y+pad+r.s(78), b.Max.X-r.s(6), b.Max.Y-r.s(10)), g.Points, line)
+}
+
+// historyLine draws points, oldest first and NaN where there is nothing, as a line across area from
+// its lowest value to its highest, with the ground under the line tinted. A gap is left at a NaN.
+func (r *paint) historyLine(area image.Rectangle, points []float64, line color.RGBA) {
 	lo, hi := math.Inf(1), math.Inf(-1)
-	for _, v := range g.Points {
+	for _, v := range points {
 		if !math.IsNaN(v) {
 			lo, hi = min(lo, v), max(hi, v)
 		}
@@ -767,13 +776,9 @@ func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
 	if hi-lo < 1e-9 {
 		lo, hi = lo-1, hi+1
 	}
-	n := len(g.Points)
+	n := len(points)
 	yAt := func(v float64) int {
 		return area.Max.Y - int((v-lo)/(hi-lo)*float64(area.Dy()-r.s(4))) - r.s(2)
-	}
-	line := pal.accent
-	if g.Color.A != 0 {
-		line = g.Color
 	}
 	// color.RGBA is premultiplied: a translucent color has its channels scaled by its alpha.
 	const tint = 48
@@ -784,7 +789,7 @@ func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
 		// The value at this column, between the two points either side of it.
 		f := float64(px-area.Min.X) / float64(max(area.Dx()-1, 1)) * float64(n-1)
 		i := int(f)
-		a, c := g.Points[i], g.Points[min(i+1, n-1)]
+		a, c := points[i], points[min(i+1, n-1)]
 		if math.IsNaN(a) || math.IsNaN(c) {
 			prev = -1
 			continue

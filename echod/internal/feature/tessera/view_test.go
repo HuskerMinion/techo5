@@ -2,6 +2,7 @@ package tessera
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -633,6 +634,34 @@ func TestCameraPictureOptions(t *testing.T) {
 	}
 	if p := tiles[1]; p.Picture {
 		t.Errorf("a camera without display live shows a picture: %+v", p)
+	}
+}
+
+// A sensor tile set to display graph has its history as points, NaN where a value is missing; one not
+// set so, or with fewer than two numbers, has none, and so has any other kind of tile.
+func TestAGraphTileHasItsHistory(t *testing.T) {
+	slot := func(n int) *int { return &n }
+	history := json.RawMessage(`{"hours":24,"values":[null,20.5,"x",21,22.25]}`)
+	l := &Layout{
+		Rev:   "graph0123456789a",
+		Begin: Begin{Pages: 1, Tiles: 4, Home: 0},
+		Pages: []Page{{P: 0, Title: "Home", Items: json.RawMessage(`[]`)}},
+		Tiles: []Tile{
+			{I: 0, Slot: slot(0), Entity: "sensor.office", Name: "Office", State: "22.25", O: json.RawMessage(`{"display":"graph"}`), History: history},
+			{I: 1, Slot: slot(1), Entity: "sensor.hall", Name: "Hall", State: "19", O: json.RawMessage(`{}`), History: history},
+			{I: 2, Slot: slot(2), Entity: "sensor.attic", Name: "Attic", State: "9", O: json.RawMessage(`{"display":"graph"}`), History: json.RawMessage(`{"hours":24,"values":[null,null,9]}`)},
+			{I: 3, Slot: slot(3), Entity: "light.desk", Name: "Desk", State: "on", O: json.RawMessage(`{"display":"graph"}`), History: history},
+		},
+	}
+	tiles := Place(l, 4, 3).Pages[0].Tiles
+	g := tiles[0].Graph
+	if len(g) != 5 || !math.IsNaN(g[0]) || g[1] != 20.5 || !math.IsNaN(g[2]) || g[3] != 21 || g[4] != 22.25 {
+		t.Errorf("graph tile's points %v", g)
+	}
+	for _, p := range tiles[1:] {
+		if p.Graph != nil {
+			t.Errorf("%s has points %v", p.Entity, p.Graph)
+		}
 	}
 }
 
