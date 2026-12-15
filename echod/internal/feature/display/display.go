@@ -3330,9 +3330,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.popupTick(now)
 	ring := d.ringing(now)
 	call := phone.Get().State()
-	// An alarm going off (alarmUrgent) is over an add-on's panel, as a ring is: its keypad must be seen.
-	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive() || d.alarmUrgent() ||
-		announce.Get().Recording()) { // the room's announcement being recorded shows its banner and buttons
+	if d.panelFrame(now, view.Phase, d.panelBoardBusy(ring.any(), upd)) {
 		d.styleCycle.pause()
 		if video.Get().State().Active() {
 			video.Get().Covered(true)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -432,8 +433,9 @@ func TestAlarmGoingOffComesBeforeAnAddonsPanel(t *testing.T) {
 		t.Fatalf("takePanel with no alarm: %v", err)
 	}
 	panel.State = "triggered"
-	_, busy := d.panelBusyNow(time.Now())
-	if !busy || panelPreemptReason(time.Now(), "idle", busy) == "" {
-		t.Fatal("an alarm going off does not end the add-on's panel")
+	h.calls = nil
+	if d.panelFrame(time.Now(), "idle", d.panelBoardBusy(false, false)) || h.PanelOwner() != "" ||
+		!slices.Equal(h.calls, []string{"release-panel browser " + addonapi.PanelReasonPreempted}) {
+		t.Fatalf("an alarm going off does not end the add-on's panel: owner %q, calls %v", h.PanelOwner(), h.calls)
 	}
 }
