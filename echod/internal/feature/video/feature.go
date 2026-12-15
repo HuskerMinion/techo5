@@ -253,9 +253,10 @@ func (f *Feature) Play(req Request) (uint64, error) {
 		f.mu.Unlock()
 		return 0, errors.New("the screen is not up")
 	}
-	if f.cur != nil && f.cur.stream {
-		// An add-on's hardware video.stream owns the GPU over a suspended panel lease; external
-		// HA/DLNA playback must not replace it and leave the new video hidden behind the compositor.
+	if (f.cur != nil && f.cur.stream) || f.wait != nil {
+		// An add-on's hardware video.stream owns the GPU over a suspended panel lease, and so does one
+		// waiting for its stream after a seek (f.wait); external HA/DLNA playback must not replace it
+		// and leave the new video hidden behind the compositor.
 		f.mu.Unlock()
 		return 0, ErrBusy
 	}
@@ -305,7 +306,7 @@ func (f *Feature) begin(id uint64, req Request) {
 		slog.Info("video: not started: videos were turned off", "id", id)
 		return
 	}
-	if f.cur != nil && f.cur.stream {
+	if (f.cur != nil && f.cur.stream) || f.wait != nil {
 		f.mu.Unlock()
 		slog.Info("video: not started: an add-on video stream is active", "id", id)
 		return

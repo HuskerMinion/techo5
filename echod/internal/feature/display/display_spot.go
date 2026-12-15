@@ -527,6 +527,7 @@ func build() *Display {
 	home.Get().Changed.Listen(func(struct{}) { d.wake() })
 	// An announcement arriving lights a face the night put out (frame).
 	announce.Get().Changed.Listen(func(struct{}) { d.wake() })
+	video.Get().Changed.Listen(func(struct{}) { d.wake() }) // as on the Show: an add-on stream's controls, waits and ends
 	doorbell.Get().Changed.Listen(func(struct{}) { d.wake() })
 	camstream.Get().Changed.Listen(func(struct{}) {
 		d.relight(true) // a dark face keeps a little light while the camera is watched (watchedLight)
@@ -1851,7 +1852,8 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Unlock()
 
-	if d.panelFrame(now, view.Phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive()) {
+	if d.panelFrame(now, view.Phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive() ||
+		announce.Get().Recording()) { // an announcement being recorded shows its banner (display.go)
 		d.styleCycle.pause()
 		if video.Get().State().Active() {
 			video.Get().Covered(true)
@@ -1881,7 +1883,7 @@ func (d *Display) frame() (next time.Duration) {
 		on = d.on
 		d.mu.Unlock()
 	}
-	if vs.Active() && vs.ID != d.videoLit && (vs.Phase != video.Asking || !nightNow(now)) {
+	if vs.Active() && !vs.Stream && vs.ID != d.videoLit && (vs.Phase != video.Asking || !nightNow(now)) { // not an add-on's stream (display.go)
 		// A video starting lights a dark face, once per video; a DLNA video's question only by day.
 		d.videoLit = vs.ID
 		if !on {

@@ -535,3 +535,32 @@ func TestPlayStreamEndsWhenItsLastFramesStandStill(t *testing.T) {
 		t.Fatalf("OnEnd = (err=%v, itself=%v), want (nil, true)", endErr, itself)
 	}
 }
+
+// While an add-on's stream waits for its restart after a seek (StopForSeek), the panel is still the
+// add-on's: an external Play is refused as during the stream, and is allowed again once the wait ends.
+func TestExternalPlayRefusedDuringSeekWait(t *testing.T) {
+	f := hwFake(t, "400", &fakeHW{}, nil)
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	ended := make(chan struct{})
+	id, err := f.PlayStream(StreamRequest{
+		Codec: "h264", Container: "fmp4", Width: 854, Height: 480, FPS: 30, Input: pr,
+		OnEnd: func(uint64, error, bool) { close(ended) },
+	})
+	if err != nil {
+		t.Fatalf("PlayStream: %v", err)
+	}
+	f.StopForSeek(id, time.Minute, func(StreamCommand) bool { return true })
+	<-ended
+	f.runs.Wait()
+	if st := f.State(); !st.Waiting {
+		t.Fatalf("state %+v, want waiting for the seek's stream", st)
+	}
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4", Origin: FromHomeAssistant}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("external Play during a seek wait = %v, want ErrBusy", err)
+	}
+	f.StopID(id)
+	if st := f.State(); st.Waiting {
+		t.Fatalf("wait not ended by StopID: %+v", st)
+	}
+}

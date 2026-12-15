@@ -142,9 +142,17 @@ func (d *Display) streamControlsUp() bool {
 	if !d.panelVideoSuspended() || !video.Get().State().Controls {
 		return false
 	}
+	// A finger that only woke a dark panel (it is still being swallowed) presses nothing under it.
+	p := &d.addon.panel
+	p.mu.Lock()
+	swallowing := p.swallowing
+	p.mu.Unlock()
+	if swallowing {
+		return false
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.videoOnScreen
+	return d.on && d.videoOnScreen
 }
 
 // videoSkippable is whether the video the player has is a DLNA video whose controller hears a next or
