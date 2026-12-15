@@ -479,8 +479,10 @@ cmd_switch() {
 	valid_slot "$s" || usage
 	[ -d "$STORE/slots/$s" ] || die "slot $s is empty"
 	writable
+	# A slot switched to by hand boots next: one marked bad, or on trial with no tries left (the init
+	# would skip it for a good other slot), goes back on trial with its tries.
 	case "$(state $s)" in
-	good|trial*) ;;
+	good|"trial "[1-9]*) ;;
 	*) set_state $s "trial $TRIES";;
 	esac
 	set_active $s
