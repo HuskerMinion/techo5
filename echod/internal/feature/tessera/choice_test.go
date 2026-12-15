@@ -34,3 +34,45 @@ func TestChosen(t *testing.T) {
 		}
 	}
 }
+
+// Portrait screens flip the column and row limits so tall panels offer tall grids up to eight rows
+// and reject landscape-only shapes.
+func TestGridChoicesPortrait(t *testing.T) {
+	got800 := gridChoices(grid{800, 1280, 3, 4})
+	for _, want := range []string{"3x4", "3x5", "3x6", "4x6", "4x8"} {
+		if !slices.Contains(got800, want) {
+			t.Errorf("%s is not offered on an 800x1280 portrait panel: %v", want, got800)
+		}
+	}
+	for _, not := range []string{"5x3", "6x3", "6x6", "1x4", "4x1", "3x9"} {
+		if slices.Contains(got800, not) {
+			t.Errorf("%s is offered on an 800x1280 portrait panel: %v", not, got800)
+		}
+	}
+
+	got768 := gridChoices(grid{768, 1280, 3, 5})
+	for _, want := range []string{"3x4", "3x5", "3x6", "4x6"} {
+		if !slices.Contains(got768, want) {
+			t.Errorf("%s is not offered on a 768x1280 portrait panel: %v", want, got768)
+		}
+	}
+	for _, not := range []string{"5x3", "6x4", "3x9"} {
+		if slices.Contains(got768, not) {
+			t.Errorf("%s is offered on a 768x1280 portrait panel: %v", not, got768)
+		}
+	}
+
+	// A tall 600x1280 panel picks 3x6 automatically, so 3x6 must be offered in its choices.
+	got600 := gridChoices(grid{600, 1280, 3, 6})
+	if !slices.Contains(got600, "3x6") {
+		t.Errorf("3x6 is not offered on a 600x1280 portrait panel: %v", got600)
+	}
+
+	base := grid{800, 1280, 3, 4}
+	if g := chosen(base, "3x6"); g != (grid{800, 1280, 3, 6}) {
+		t.Errorf("3x6 on portrait gave %v", g)
+	}
+	if g := chosen(base, "5x3"); g != base {
+		t.Errorf("landscape-only 5x3 on portrait gave %v, want %v", g, base)
+	}
+}

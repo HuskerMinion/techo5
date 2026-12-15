@@ -153,3 +153,43 @@ func TestSizesFollowTheGrid(t *testing.T) {
 		t.Error("the screen does not say it takes an entity on more than one tile")
 	}
 }
+
+// Off a TECHO5 Panel, screenGrid follows the fixed board geometry, SetPanelSize is a no-op, and
+// landscape grid choices stay unchanged.
+func TestNonPanelLayoutUnchanged(t *testing.T) {
+	useTemp(t)
+	before := screenGrid()
+	beforeChoices := gridChoices(before)
+
+	SetPanelSize(800, 1280)
+	SetPanelSize(768, 1280)
+
+	if got := screenGrid(); got != before {
+		t.Errorf("SetPanelSize changed non-panel screenGrid from %v to %v", before, got)
+	}
+	if got := gridChoices(screenGrid()); !slices.Equal(got, beforeChoices) {
+		t.Errorf("SetPanelSize changed non-panel gridChoices from %v to %v", beforeChoices, got)
+	}
+	for _, tc := range []struct {
+		name            string
+		show8, skylight bool
+		want            grid
+		offer, reject   string
+	}{
+		{"Show 5", false, false, grid{960, 480, 4, 2}, "6x3", "3x6"},
+		{"Show 8", true, false, grid{1280, 800, 4, 3}, "6x3", "3x6"},
+		{"Skylight", false, true, grid{1920, 1080, 5, 3}, "8x4", "3x6"},
+	} {
+		g := gridFor(tc.show8, tc.skylight)
+		if g != tc.want {
+			t.Errorf("%s: gridFor = %v, want %v", tc.name, g, tc.want)
+		}
+		opts := gridChoices(g)
+		if !slices.Contains(opts, tc.offer) {
+			t.Errorf("%s: %s missing from %v", tc.name, tc.offer, opts)
+		}
+		if slices.Contains(opts, tc.reject) {
+			t.Errorf("%s: portrait choice %s unexpectedly offered in %v", tc.name, tc.reject, opts)
+		}
+	}
+}

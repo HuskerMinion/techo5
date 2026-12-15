@@ -502,6 +502,8 @@ panel/dash-stream-stale-768x1280.png
 panel/dash-stream-stale-800x1280.png
 panel/dash-stream-volume-768x1280.png
 panel/dash-stream-volume-800x1280.png
+panel/dash-tessera-768x1280.png
+panel/dash-tessera-800x1280.png
 panel/drawer-call-1280x768.png
 panel/drawer-call-1280x800.png
 panel/ringing-alarm-1280x768.png

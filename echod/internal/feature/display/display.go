@@ -3097,9 +3097,10 @@ func (d *Display) Start(context.Context) error {
 	firmware.Get().SetProgressListener(d.updateChanged)
 	w, h := dev.Size()
 	// PANEL PORTRAIT SEAM (portrait.go, portrait_panel.go): a Panel stood on end draws its pages on a
-	// band of its landscape shape, and what goes by the panel's size goes by that shape; what home is
-	// told is the Panel's to say (surfaceSize). On every other device these are w and h. The sizing
-	// below is run again when a Panel is turned (resized, portrait_panel.go): keep the two in step.
+	// band of its landscape shape, and what goes by the panel's size goes by that shape; what home and
+	// Tessera are told is the Panel's to say (surfaceSize, tesseraSize). On every other device these
+	// are w and h. The sizing below is run again when a Panel is turned (resized, portrait_panel.go):
+	// keep the two in step.
 	lw, lh := landscapeSize(dev, w, h)
 	d.mu.Lock()
 	d.wide = lw > 1000 || lh > 1000
@@ -3107,7 +3108,7 @@ func (d *Display) Start(context.Context) error {
 	d.mu.Unlock()
 	// A panel's canvas is only known now: photos and the rest are made at it from here on.
 	home.SetPanelSize(surfaceSize(dev, w, h))
-	tessera.SetPanelSize(w, h)
+	tessera.SetPanelSize(tesseraSize(dev, w, h))
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
 	d.tellAddonScreen()
 	d.addonStart()
@@ -3887,9 +3888,9 @@ func (d *Display) frame() (next time.Duration) {
 		d.dropVideoFrame()
 	}
 	d.pressScene(&s, now)
-	// PANEL PORTRAIT SEAM: a Panel stood on end draws this frame on its band or, the streamed
-	// dashboard alone, on the whole of it; when that changes the frame is made again for the new size.
-	// Never true elsewhere.
+	// PANEL PORTRAIT SEAM: a Panel stood on end draws this frame on its band or, for a tall dashboard
+	// (streamed or Tessera), on the whole of it; when that changes the frame is made again for the new
+	// size. Never true elsewhere.
 	if d.portraitAim(&s) {
 		return 0
 	}

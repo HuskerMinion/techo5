@@ -34,9 +34,9 @@ import (
 // side. Above and below is the skin's background color; the touchscreen treats those two bands as an
 // Echo's bezel (hardware/touch bezel_panel.go).
 //
-// Stage 1, the tall page. The streamed dashboard alone is drawn on the whole canvas, by a second
-// renderer made for it, and only while nothing is over it but what has been checked there (tallClear).
-// portraitAim chooses between the two before each frame is drawn.
+// Stage 1, the tall pages. The streamed dashboard and the Tessera page are drawn on the whole canvas,
+// by a second renderer made for it, and only while nothing is over them but what has been checked
+// there (tallClear). portraitAim chooses between the two before each frame is drawn.
 //
 // Every other build has portrait.go in this file's place, where each of these is a constant.
 
@@ -137,7 +137,8 @@ func (d *Display) resized() {
 	glowWide.Store(d.wide)
 	d.mu.Unlock()
 	hw, hh := surfaceSize(dev, w, h)
-	tellScreenSize(hw, hh, w, h)
+	tw, th := tesseraSize(dev, w, h)
+	tellScreenSize(hw, hh, tw, th, w, h)
 	d.tellAddonScreen()
 	panelWide.Store(wideScreen(lw, lh))
 	d.lookChanged()
@@ -155,11 +156,12 @@ func (d *Display) resized() {
 }
 
 // tellScreenSize tells the rest of the daemon the size of the screen after a turn, as Start does when
-// it opens: home the size its pictures are made for (hw by hh), Tessera and the add-ons the size of
-// the page (w by h). A variable, so a test of the turn does not move what other tests see.
-var tellScreenSize = func(hw, hh, w, h int) {
+// it opens: home the size its pictures are made for (hw by hh), Tessera the size its page fills (tw by
+// th), and the add-ons the size of the band page (w by h). A variable, so a test of the turn does not
+// move what other tests see.
+var tellScreenSize = func(hw, hh, tw, th, w, h int) {
 	home.SetPanelSize(hw, hh)
-	tessera.SetPanelSize(w, h)
+	tessera.SetPanelSize(tw, th)
 	addonhost.SetScreenSize(w, h)
 }
 
@@ -211,30 +213,42 @@ func rendererHold() { port.swap.RLock() }
 
 func rendererLet() { port.swap.RUnlock() }
 
-// portraitAim settles, with the frame's scene made, what it is drawn on: the whole canvas for the
-// streamed dashboard with nothing unchecked over it (tallClear), the band for everything else. When
-// that is a change it reports true, and the frame is made again from the start: its scene was fitted
-// to the size there was (photos, the music page's layout), and the next one is fitted to this one.
+// tallDash is whether mode is a dashboard drawn on the whole canvas of a portrait Panel.
+func tallDash(mode config.DashboardMode) bool {
+	return mode == config.DashboardStreamed || mode == config.DashboardTessera
+}
+
+// portraitAim settles, with the frame's scene made, what it is drawn on: the whole canvas for a tall
+// dashboard (streamed or Tessera) with nothing unchecked over it (tallClear), the band for everything
+// else. When that is a change it reports true, and the frame is made again from the start: its scene
+// was fitted to the size there was (photos, the music page's layout), and the next one is fitted to
+// this one.
 func (d *Display) portraitAim(s *scene) bool {
 	dev := d.dev
 	if dev == nil || !dev.Portrait() {
 		return false
 	}
 	tall := tallClear(s)
-	if s.showDash && s.dashMode == config.DashboardStreamed && !tall && !s.dashKbd.up {
-		// Something came over the dashboard after dashScene looked (dashPutBy): the stream is the
-		// whole canvas's, and is not drawn on the band. The clock is under whatever it is. Not the
-		// dashboard's own keyboard, which is drawn in the picture's place and is the band's.
+	alarmAlert := s.dashAlarm != nil && s.dashAlarm.alert
+	if s.showDash && tallDash(s.dashMode) && !tall && !s.dashKbd.up && !alarmAlert {
+		// Something came over the dashboard after dashScene looked (dashPutBy): both the streamed
+		// dashboard and a Tessera grid sized for the whole canvas belong to the tall surface, not the
+		// band. The clock is under whatever it is. Not the streamed dashboard's keyboard, which is
+		// drawn in the picture's place and is the band's, and not an alarm going off, whose red
+		// keypad fills the whole band over Tessera so the user can disarm it even while a cue, call
+		// bar, update dialog, or card is up.
 		s.showDash = false
 	}
 	d.bandColor(s.redClockFace() && s.camtest == nil && s.qrscan == nil)
 	return d.portraitTarget(tall)
 }
 
-// tallClear is whether the frame is the streamed dashboard and nothing is drawn in its place or over
-// it but what has been checked on its tall page (docs/panel-portrait-plan.md, stage 1; the goldens in
-// portrait_panel_test.go): the handle, the volume bar, the header's pill, the drawer, and the texts
-// for a stream that is connecting, lost or stale.
+// tallClear is whether the frame is a tall dashboard (streamed or Tessera) and nothing is drawn in its
+// place or over it but what has been checked on its tall page (docs/panel-portrait-plan.md, stage 1;
+// the goldens in portrait_panel_test.go): the handle, the volume bar, the header's pill, the drawer,
+// the texts for a stream that is connecting, lost or stale, and the dashboard sheets drawn inside
+// dashboardPage (dashColor, dashClimate, dashAlarm, dashMedia, dashFan, dashLibrary). The device's
+// settings screen (showSheet) is a separate page listed under page below and stays on the band.
 //
 // The keyboard over a tapped field is not one of them. It is a page drawn in the picture's place, laid
 // out from the top for a screen wider than it is tall: tall, it would be the top third of an empty
@@ -245,7 +259,7 @@ func (d *Display) portraitAim(s *scene) bool {
 // the dashboard's page. A page or an overlay added to draw that can be up with the dashboard is added
 // here, or it would be drawn tall without ever having been looked at there.
 func tallClear(s *scene) bool {
-	if !s.showDash || s.dashMode != config.DashboardStreamed || s.dashKbd.up {
+	if !s.showDash || !tallDash(s.dashMode) || s.dashKbd.up {
 		return false
 	}
 	page := s.showVideo || (s.redClockFace() && s.camtest == nil && s.qrscan == nil) || s.callPageUp() || s.ring.any() ||
@@ -257,14 +271,15 @@ func tallClear(s *scene) bool {
 	return !page && !over
 }
 
-// dashPutBy is whether the streamed dashboard of a tablet stood on end is put by for this frame,
-// because something is over it that has not been checked on its tall page: a card, a call's bar, an
-// announcement's strip, the update's dialog, the apps list, a turn shown as a cue. The clock is then
-// the page, on the band, with that over it, and the dashboard comes back tall when it has gone. The
-// stream is not asked for meanwhile, so it is never asked for at the band's size. It reads what
-// overDashboard reads, since the scene's own fields for most of these are filled in after dashScene.
-func (d *Display) dashPutBy(s *scene, streamed bool) bool {
-	if !streamed || d.dev == nil || !d.dev.Portrait() {
+// dashPutBy is whether a tall dashboard (streamed or Tessera) of a tablet stood on end is put by for
+// this frame, because something is over it that has not been checked on its tall page: a card, a
+// call's bar, an announcement's strip, the update's dialog, the apps list, a turn shown as a cue. The
+// clock is then the page, on the band, with that over it, and the dashboard comes back tall when it
+// has gone. A stream is not asked for meanwhile, so it is never asked for at the band's size. It reads
+// what overDashboard reads, since the scene's own fields for most of these are filled in after
+// dashScene.
+func (d *Display) dashPutBy(s *scene, tall bool) bool {
+	if !tall || d.dev == nil || !d.dev.Portrait() {
 		return false
 	}
 	return d.overDashboard(s) || s.call.Phase != phone.Idle || s.updateActive || s.appsPop || s.cue != ""
@@ -295,6 +310,15 @@ func landscapeSize(dev *screen.Device, w, h int) (int, int) {
 // and 1 (a camera frame is drawn as it comes, and one made for the whole canvas would not fit the
 // band). Stage 2's tall clock wants its photo made for the whole canvas, and changes this here.
 func surfaceSize(_ *screen.Device, w, h int) (int, int) { return w, h }
+
+// tesseraSize is the size Tessera is told the screen has: the whole canvas of a tablet stood on end,
+// since the Tessera page fills it, and w by h on one lying on its side.
+func tesseraSize(dev *screen.Device, w, h int) (int, int) {
+	if dev != nil && dev.Portrait() {
+		return dev.Surface()
+	}
+	return w, h
+}
 
 // lookSize is the size a renderer's calendar look goes by: for the band's renderer the tablet's
 // landscape size (landscapeSize), for any other its own.

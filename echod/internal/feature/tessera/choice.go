@@ -24,9 +24,15 @@ const (
 
 // gridChoices are the grids a screen of base's size may be given, as columns by rows ("6x3").
 func gridChoices(base grid) []string {
+	maxC, maxR := maxColumns, maxRows
+	if base.width < base.height {
+		// A portrait screen flips the long and short sides, so allow up to maxColumns rows and
+		// maxRows columns.
+		maxC, maxR = maxRows, maxColumns
+	}
 	var out []string
-	for c := 1; c <= maxColumns; c++ {
-		for r := 1; r <= maxRows; r++ {
+	for c := 1; c <= maxC; c++ {
+		for r := 1; r <= maxR; r++ {
 			w, h := base.width/c, base.height/r
 			if w < minCell || h < minCell || w > maxCellShape*h || h > maxCellShape*w {
 				continue

@@ -4,6 +4,7 @@ package display
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -21,6 +22,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
@@ -35,7 +37,7 @@ func portraitDisplay(t *testing.T, dev *screen.Device) *Display {
 	d := &Display{dev: dev, r: newRenderer(dev.Canvas()), poke: make(chan struct{}, 1), on: true}
 	wide, pw := glowWide.Load(), panelWide.Load()
 	told := tellScreenSize
-	tellScreenSize = func(int, int, int, int) {}
+	tellScreenSize = func(int, int, int, int, int, int) {}
 	t.Cleanup(func() {
 		port.mu.Lock()
 		port.dev, port.band, port.tall = nil, nil, nil
@@ -67,14 +69,76 @@ func streamedScene(at time.Time) scene {
 	return scene{now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, dash: dashboard.View{Ready: true}}
 }
 
-// The streamed dashboard is the one tall page, and only with nothing over it but what was checked
-// there; every page draw puts before it, and every card, strip and dialog over it, is a band frame.
-func TestOnlyTheStreamedDashboardIsTall(t *testing.T) {
+// portraitTesseraLayout fills a cols by rows portrait grid with realistic tiles across two pages so
+// both top bar, tile rows from top to foot, and page dots are exercised.
+func portraitTesseraLayout(cols, rows int) *tessera.Layout {
+	slot := func(n int) *int { return &n }
+	tiles := []tessera.Tile{
+		{I: 0, Slot: slot(0), Entity: "light.living_room", Name: "Living Room", State: "on",
+			A: json.RawMessage(`{"brightness":204}`), O: json.RawMessage(`{"size":"wide"}`)},
+		{I: 1, Slot: slot(2), Entity: "switch.lamp", Name: "Lamp", State: "off",
+			A: json.RawMessage(`{}`), O: json.RawMessage(`{}`)},
+		{I: 2, Slot: slot(3), Entity: "climate.hall", Name: "Hallway", State: "heat",
+			A: json.RawMessage(`{"temperature":21,"current_temperature":20,"min_temp":15,"max_temp":28,"target_temp_step":0.5,"hvac_modes":["off","heat"]}`),
+			O: json.RawMessage(`{"size":"square","controls":"setpoint_mode"}`)},
+		{I: 3, Slot: slot(5), Entity: "sensor.outside", Name: "Outside", State: "18",
+			A: json.RawMessage(`{"unit_of_measurement":"°C"}`), O: json.RawMessage(`{}`)},
+		{I: 4, Slot: slot(8), Entity: "sensor.humidity", Name: "Humidity", State: "46",
+			A: json.RawMessage(`{"unit_of_measurement":"%"}`), O: json.RawMessage(`{}`)},
+		{I: 5, Slot: slot(9), Entity: "media_player.den", Name: "Den", State: "playing",
+			A: json.RawMessage(`{"media_title":"Morning Coffee","media_artist":"Blue Note"}`),
+			O: json.RawMessage(`{"size":"wide","controls":"playback"}`)},
+		{I: 6, Slot: slot(11), Entity: "light.kitchen", Name: "Kitchen", State: "on",
+			A: json.RawMessage(`{"brightness":255}`), O: json.RawMessage(`{}`)},
+	}
+	if cols*rows >= 15 {
+		tiles = append(tiles,
+			tessera.Tile{I: 7, Slot: slot(12), Entity: "light.porch", Name: "Porch", State: "off",
+				A: json.RawMessage(`{}`), O: json.RawMessage(`{}`)},
+			tessera.Tile{I: 8, Slot: slot(13), Entity: "switch.kettle", Name: "Kettle", State: "on",
+				A: json.RawMessage(`{}`), O: json.RawMessage(`{}`)},
+			tessera.Tile{I: 9, Slot: slot(14), Entity: "lock.front_door", Name: "Front Door", State: "locked",
+				A: json.RawMessage(`{}`), O: json.RawMessage(`{}`)},
+		)
+	}
+	tiles = append(tiles, tessera.Tile{
+		I: len(tiles), Slot: slot(cols * rows), Entity: "switch.fan", Name: "Bedroom Fan", State: "off",
+		A: json.RawMessage(`{}`), O: json.RawMessage(`{}`),
+	})
+	return &tessera.Layout{
+		Rev:   "0123456789abcdef",
+		Begin: tessera.Begin{Pages: 2, Tiles: len(tiles), Home: 0},
+		Pages: []tessera.Page{
+			{P: 0, Title: "Home", Items: json.RawMessage(`[{"k":"date"}]`)},
+			{P: 1, Title: "Upstairs", Items: json.RawMessage(`[]`)},
+		},
+		Tiles: tiles,
+	}
+}
+
+func tesseraScene(at time.Time, cols, rows int) scene {
+	return scene{
+		now:      at,
+		phase:    "idle",
+		showDash: true,
+		dashMode: config.DashboardTessera,
+		tessera:  tessera.Place(portraitTesseraLayout(cols, rows), cols, rows),
+		tessOn:   true,
+	}
+}
+
+// The streamed dashboard and the Tessera page are the tall pages, and only with nothing over them but
+// what was checked there; every page draw puts before them, and every card, strip and dialog over
+// them, is a band frame.
+func TestOnlyTallDashboardsAreTall(t *testing.T) {
 	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
 	if s := streamedScene(at); !tallClear(&s) {
 		t.Fatal("the streamed dashboard alone is not tall")
 	}
-	// What is checked over it stays tall.
+	if s := tesseraScene(at, 3, 4); !tallClear(&s) {
+		t.Fatal("the Tessera page alone is not tall")
+	}
+	// What is checked over streamed stays tall.
 	for name, with := range map[string]func(*scene){
 		"the drawer":      func(s *scene) { s.showDrawer, s.drawerTab = true, drawerCall },
 		"the volume bar":  func(s *scene) { s.showVolume, s.volume, s.volumeOf = true, 12, 30 },
@@ -90,12 +154,33 @@ func TestOnlyTheStreamedDashboardIsTall(t *testing.T) {
 			t.Errorf("the streamed dashboard with %s is not tall", name)
 		}
 	}
-	// Everything else is the band's.
+	// What is checked over Tessera stays tall, including the dashboard sheets drawn inside
+	// dashboardPage (dashColor, dashClimate, dashAlarm, dashMedia, dashFan, dashLibrary); the
+	// device's settings screen (showSheet) is a separate page tested in bandCases below.
 	for name, with := range map[string]func(*scene){
+		"the drawer":      func(s *scene) { s.showDrawer, s.drawerTab = true, drawerCall },
+		"the volume bar":  func(s *scene) { s.showVolume, s.volume, s.volumeOf = true, 12, 30 },
+		"the pill":        func(s *scene) { s.muted = true },
+		"the handle off":  func(s *scene) { s.dashHide = true },
+		"the night light": func(s *scene) { s.nightDim = true },
+		"a color sheet":   func(s *scene) { s.dashColor = &dashboard.LightColor{Entity: "light.living_room"} },
+		"a climate sheet": func(s *scene) { s.dashClimate = &climateView{} },
+		"an alarm sheet":  func(s *scene) { s.dashAlarm = &alarmView{} },
+		"a media sheet":   func(s *scene) { s.dashMedia = &mediaView{} },
+		"a fan sheet":     func(s *scene) { s.dashFan = &fanView{} },
+		"a library sheet": func(s *scene) { s.dashLibrary = &libraryView{} },
+	} {
+		s := tesseraScene(at, 3, 4)
+		with(&s)
+		if !tallClear(&s) {
+			t.Errorf("the Tessera page with %s is not tall", name)
+		}
+	}
+	// Everything else is the band's.
+	bandCases := map[string]func(*scene){
 		"no dashboard":       func(s *scene) { s.showDash = false },
 		"its keyboard":       func(s *scene) { s.dashKbd = dashKeyboard{up: true, kind: "search"} },
 		"a drawn dashboard":  func(s *scene) { s.dashMode = config.DashboardDrawn },
-		"a Tessera page":     func(s *scene) { s.dashMode = config.DashboardTessera },
 		"a ring":             func(s *scene) { s.ring = ringState{timer: "Pasta"} },
 		"a call's page":      func(s *scene) { s.call = phone.State{Phase: phone.Ringing, Peer: "104"} },
 		"a call's bar":       func(s *scene) { s.call, s.callBar = phone.State{Phase: phone.Talking, Peer: "104"}, callBarStyle(1) },
@@ -127,11 +212,14 @@ func TestOnlyTheStreamedDashboardIsTall(t *testing.T) {
 		"the apps list":      func(s *scene) { s.appsPop = true },
 		"a turn under a cue": func(s *scene) { s.cue = "replying" },
 		"the photo sheet":    func(s *scene) { s.photoHide = &photoHideView{} },
-	} {
-		s := streamedScene(at)
-		with(&s)
-		if tallClear(&s) {
-			t.Errorf("with %s the frame is still tall", name)
+	}
+	for name, with := range bandCases {
+		for mode, base := range map[string]scene{"streamed": streamedScene(at), "tessera": tesseraScene(at, 3, 4)} {
+			s := base
+			with(&s)
+			if tallClear(&s) {
+				t.Errorf("%s with %s is still tall", mode, name)
+			}
 		}
 	}
 }
@@ -196,6 +284,24 @@ func TestThePortraitFrameIsAimedAtTheBandOrTheWholeCanvas(t *testing.T) {
 	if d.r != tall {
 		t.Fatal("the start of a frame took the tall page away with no first run pending")
 	}
+
+	// Tessera uses the same tall renderer on a portrait Panel, is told the whole canvas size, and is
+	// put by under an unchecked card just like the streamed dashboard.
+	if w, h := tesseraSize(dev, 800, 500); w != 800 || h != 1280 {
+		t.Fatalf("tesseraSize on portrait is %dx%d, want 800x1280", w, h)
+	}
+	tess := tesseraScene(at, 3, 4)
+	if aim(t, d, &tess) || d.r != tall {
+		t.Fatal("Tessera did not stay on the tall renderer")
+	}
+	tessCard := tesseraScene(at, 3, 4)
+	tessCard.showReminder = true
+	if !aim(t, d, &tessCard) || d.r != band || tessCard.showDash {
+		t.Fatalf("a card over Tessera: band renderer %v, dashboard still drawn %v", d.r == band, tessCard.showDash)
+	}
+	if !aim(t, d, &tess) || d.r != tall {
+		t.Fatal("Tessera did not come back on its tall renderer")
+	}
 }
 
 // A tablet lying on its side has one canvas: nothing is aimed, and the stream is the renderer's size.
@@ -224,6 +330,13 @@ func TestALandscapePanelIsLeftAlone(t *testing.T) {
 	}
 	if w, h := lookSize(1280, 800); w != 1280 || h != 800 {
 		t.Fatalf("lookSize %dx%d", w, h)
+	}
+	if w, h := tesseraSize(dev, 1280, 800); w != 1280 || h != 800 {
+		t.Fatalf("tesseraSize %dx%d", w, h)
+	}
+	tess := tesseraScene(at, 4, 3)
+	if d.portraitAim(&tess) || d.r != r || !tess.showDash {
+		t.Fatal("a landscape panel's Tessera frame was aimed")
 	}
 }
 
@@ -254,6 +367,114 @@ func TestTheTallDashboardIsPutByUnderWhatIsNotCheckedOnIt(t *testing.T) {
 	}
 }
 
+// An alarm going off on a portrait Panel in Tessera mode must still show its keypad even while a
+// voice cue, call bar, call phase, update dialog, or apps list would otherwise put Tessera by.
+func TestAnUrgentAlarmKeypadShowsOnPortraitUnderOverlays(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tessera.Preview(nil, 0, 0); _ = config.Set().Dashboard().Mode(config.DashboardOff) })
+	panel := dashboard.AlarmNow{}
+	fakeAlarm(t, &panel, true)
+	alarmClock = time.Now
+	alarmNow = func(entity string) (dashboard.AlarmNow, bool) { return (tessSheets{}).AlarmNow(entity) }
+	pc := alarmCallUp
+	alarmCallUp = func() bool { return false }
+	alarmEpisodes.mu.Lock()
+	alarmEpisodes.seen = map[string]bool{}
+	alarmEpisodes.mu.Unlock()
+	dev := screen.Offline(800, 1280)
+	d := portraitDisplay(t, dev)
+	t.Cleanup(func() {
+		d.alarmDrop()
+		alarmCallUp = pc
+		alarmEpisodes.mu.Lock()
+		alarmEpisodes.seen = map[string]bool{}
+		alarmEpisodes.mu.Unlock()
+	})
+
+	set := func(state string) {
+		tessera.Preview(alarmLayout(map[string]string{house1: state, shed1: "disarmed", gate1: "disarmed"}, nil), 3, 4)
+	}
+	set("pending")
+	d.alarmWakeCheck()
+	if up(d) == nil || !d.alarmUrgent() {
+		t.Fatal("the urgent alarm sheet did not open")
+	}
+
+	at := time.Date(2026, 12, 14, 14, 7, 0, 0, time.Local)
+	for name, base := range map[string]scene{
+		"a voice cue":       {now: at, phase: "idle", cue: "replying"},
+		"a call bar":        {now: at, phase: "idle", call: phone.State{Phase: phone.Talking, Peer: "104"}, callBar: callBarButton},
+		"a call phase":      {now: at, phase: "idle", call: phone.State{Phase: phone.Talking, Peer: "104"}},
+		"the update dialog": {now: at, phase: "idle", updateActive: true},
+		"the apps list":     {now: at, phase: "idle", appsPop: true},
+		"a camera and cue":  {now: at, phase: "idle", showCamera: true, cue: "replying"},
+	} {
+		s := base
+		if !d.dashPutBy(&s, true) {
+			t.Fatalf("%s: expected dashPutBy to report true on portrait", name)
+		}
+		d.dashScene(&s, false)
+		if !s.showDash || s.dashMode != config.DashboardTessera || s.dashAlarm == nil || !s.dashAlarm.alert || !s.dashAlarm.keypad {
+			t.Errorf("%s: dashScene hid the urgent alarm keypad (showDash=%v mode=%v alarm=%+v)", name, s.showDash, s.dashMode, s.dashAlarm)
+			continue
+		}
+		if s.showCamera {
+			t.Errorf("%s: dashScene left showCamera set over the urgent alarm", name)
+		}
+		aim(t, d, &s)
+		if !s.showDash || d.dev.Tall() {
+			t.Errorf("%s: portraitAim showDash=%v tall=%v, want showDash=true on the band", name, s.showDash, d.dev.Tall())
+			continue
+		}
+		// Unless a full call page owns the screen (matching landscape), drawing the frame must lay
+		// down the urgent alarm keypad's tap zones.
+		if !s.callPageUp() {
+			d.r.setAlarm(nil, image.Rectangle{}, nil)
+			d.r.draw(s)
+			d.r.zmu.Lock()
+			zones := len(d.r.alarmZones)
+			d.r.zmu.Unlock()
+			if zones == 0 {
+				t.Errorf("%s: drawing the frame did not draw the alarm keypad", name)
+			}
+		}
+	}
+
+	// With nothing unchecked over it, the urgent alarm keypad fills the whole portrait canvas.
+	clear := scene{now: at, phase: "idle"}
+	d.dashScene(&clear, false)
+	if !clear.showDash || clear.dashAlarm == nil || !clear.dashAlarm.alert || !clear.dashAlarm.keypad {
+		t.Fatalf("clear portrait frame: showDash=%v alarm=%+v", clear.showDash, clear.dashAlarm)
+	}
+	aim(t, d, &clear)
+	if !clear.showDash || !d.dev.Tall() {
+		t.Fatalf("clear portrait frame: showDash=%v tall=%v, want tall", clear.showDash, d.dev.Tall())
+	}
+	d.r.setAlarm(nil, image.Rectangle{}, nil)
+	d.r.draw(clear)
+	d.r.zmu.Lock()
+	tallZones := len(d.r.alarmZones)
+	d.r.zmu.Unlock()
+	if tallZones == 0 {
+		t.Fatal("clear portrait frame did not draw the alarm keypad")
+	}
+
+	// Once the alarm is disarmed, a voice cue puts Tessera by on portrait as usual.
+	set("disarmed")
+	d.alarmWakeCheck()
+	if d.alarmUrgent() {
+		t.Fatal("alarm is still urgent after disarm")
+	}
+	after := scene{now: at, phase: "idle", cue: "replying"}
+	d.dashScene(&after, false)
+	if after.showDash {
+		t.Error("disarmed Tessera was not put by under a voice cue")
+	}
+}
+
 // What goes by the panel's size goes by the tablet's landscape size, so it does not change when the
 // tablet is turned: the band's renderer takes the calendar's look of the tablet lying on its side.
 func TestThePortraitBandGoesByTheLandscapeSize(t *testing.T) {
@@ -278,6 +499,9 @@ func TestThePortraitBandGoesByTheLandscapeSize(t *testing.T) {
 	}
 	if w, h := surfaceSize(dev, d.r.w, d.r.h); w != 768 || h != 460 {
 		t.Fatalf("home is told %dx%d, want the band's 768x460", w, h)
+	}
+	if w, h := tesseraSize(dev, d.r.w, d.r.h); w != 768 || h != 1280 {
+		t.Fatalf("Tessera is told %dx%d, want the whole 768x1280", w, h)
 	}
 }
 
@@ -374,8 +598,8 @@ func TestATurnedTabletIsSizedAgainAtTheNextFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := portraitDisplay(t, dev)
-	var told [][4]int
-	tellScreenSize = func(hw, hh, w, h int) { told = append(told, [4]int{hw, hh, w, h}) }
+	var told [][6]int
+	tellScreenSize = func(hw, hh, tw, th, w, h int) { told = append(told, [6]int{hw, hh, tw, th, w, h}) }
 	if d.r.w != 1280 || d.r.h != 800 {
 		t.Fatalf("landscape renderer %dx%d", d.r.w, d.r.h)
 	}
@@ -400,8 +624,8 @@ func TestATurnedTabletIsSizedAgainAtTheNextFrame(t *testing.T) {
 	if d.r == was || d.r.w != 800 || d.r.h != 500 {
 		t.Fatalf("after the turn pages are drawn at %dx%d, want a new renderer for the 800x500 band", d.r.w, d.r.h)
 	}
-	if len(told) != 1 || told[0] != [4]int{800, 500, 800, 500} {
-		t.Fatalf("the daemon was told the screen is %v, want the band once", told)
+	if len(told) != 1 || told[0] != [6]int{800, 500, 800, 1280, 800, 500} {
+		t.Fatalf("the daemon was told the screen is %v, want home/add-ons 800x500 and Tessera 800x1280", told)
 	}
 	if !panelWide.Load() || !d.wide {
 		t.Error("turned on end, the tablet stopped being a wide screen: that goes by its landscape size")
@@ -435,6 +659,9 @@ func TestATurnedTabletIsSizedAgainAtTheNextFrame(t *testing.T) {
 	d.portraitBegin()
 	if d.r.w != 1280 || d.r.h != 800 || dev.Portrait() || dev.Tall() {
 		t.Fatalf("turned back: %dx%d, portrait %v, tall %v", d.r.w, d.r.h, dev.Portrait(), dev.Tall())
+	}
+	if len(told) != 2 || told[1] != [6]int{1280, 800, 1280, 800, 1280, 800} {
+		t.Fatalf("after turning back, the daemon was told %v", told)
 	}
 	if d.portraitAim(&dash) {
 		t.Fatal("the landscape dashboard was aimed")
@@ -746,6 +973,35 @@ func TestPanelPortraitPreviews(t *testing.T) {
 			t.Fatal("a reminder's card was drawn over the tall dashboard")
 		}
 		panelSave(t, "band-reminder-over-dashboard"+tag(size.w, size.h), got)
+
+		// Tessera on the whole portrait canvas: 3x4 on 800x1280 and 3x5 on 768x1280.
+		cols, rows := 3, 4
+		if size.w == 768 {
+			cols, rows = 3, 5
+		}
+		got = panelFrame(t, up, tesseraScene(at, cols, rows))
+		if !up.dev.Tall() || up.r.h != size.h {
+			t.Fatalf("Tessera on %dx%d was not drawn tall", size.w, size.h)
+		}
+		panelSave(t, "dash-tessera"+tag(size.w, size.h), got)
+		zones, _ := up.r.dash()
+		var topTile, footTile bool
+		for _, z := range zones {
+			if !z.r.In(image.Rect(0, 0, size.w, size.h)) {
+				t.Errorf("Tessera %dx%d: zone %+v outside canvas", size.w, size.h, z)
+			}
+			if z.tess > 0 {
+				topTile = topTile || z.r.Min.Y < size.h/4
+				footTile = footTile || z.r.Max.Y > size.h*3/4
+			}
+		}
+		if !topTile || !footTile {
+			t.Errorf("Tessera %dx%d: tiles did not span the portrait canvas (top=%v, foot=%v)", size.w, size.h, topTile, footTile)
+		}
+		belowBand := image.Rect(0, band.Max.Y+20, size.w, size.h-up.r.s(tessDotsH)-10)
+		if changedIn(blank, got, belowBand) == 0 {
+			t.Errorf("Tessera %dx%d: nothing drawn below the landscape band (%v)", size.w, size.h, belowBand)
+		}
 	}
 }
 
@@ -854,16 +1110,19 @@ func TestAFrameMadeAgainIsNotMadeAgainTwice(t *testing.T) {
 	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
 	d := portraitDisplay(t, screen.Offline(800, 1280))
 	scenes := map[string]scene{
-		"the clock":            {now: at, phase: "idle"},
-		"the dashboard":        streamedScene(at),
-		"a turn":               {now: at, phase: "replying", heard: "hi", reply: "hello"},
-		"music":                {now: at, phase: "idle", nowPlaying: true, modernMusic: true},
-		"a drawn dashboard":    {now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn},
-		"the settings over it": {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showSheet: true},
-		"a card over it":       {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showReminder: true},
-		"its keyboard":         {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, dashKbd: dashKeyboard{up: true}},
-		"the drawer over it":   {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showDrawer: true},
-		"the night clock":      {now: at, phase: "idle", redClock: true},
+		"the clock":                 {now: at, phase: "idle"},
+		"the dashboard":             streamedScene(at),
+		"a Tessera page":            tesseraScene(at, 3, 4),
+		"a turn":                    {now: at, phase: "replying", heard: "hi", reply: "hello"},
+		"music":                     {now: at, phase: "idle", nowPlaying: true, modernMusic: true},
+		"a drawn dashboard":         {now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn},
+		"the settings over it":      {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showSheet: true},
+		"a card over it":            {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showReminder: true},
+		"a card over Tessera":       {now: at, phase: "idle", showDash: true, dashMode: config.DashboardTessera, showReminder: true},
+		"an urgent alarm and a cue": {now: at, phase: "idle", showDash: true, dashMode: config.DashboardTessera, cue: "replying", dashAlarm: &alarmView{alert: true, keypad: true}},
+		"its keyboard":              {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, dashKbd: dashKeyboard{up: true}},
+		"the drawer over it":        {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showDrawer: true},
+		"the night clock":           {now: at, phase: "idle", redClock: true},
 	}
 	for _, from := range []bool{false, true} {
 		for name, s := range scenes {
