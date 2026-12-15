@@ -196,7 +196,7 @@ func (d *Display) tessSheet(entity string) bool {
 	case "media_player":
 		return d.openMedia(entity)
 	case "climate":
-		return d.openClimate(entity)
+		return d.openClimate(entity, "")
 	case "fan":
 		return d.openFan(entity)
 	case "alarm_control_panel":

@@ -41,6 +41,10 @@ type climateSheet struct {
 	setTarget bool
 	// presetPage is the page of presets up, when there are more than the screen holds.
 	presetPage int
+	// name is the name of the tile it was opened from, to head it with: a card's "Lounge" for a
+	// thermostat Home Assistant calls "Wiser Room Heating", as several integrations name every room's
+	// the same. Empty for the thermostat's own name.
+	name string
 }
 
 // climateView is the sheet as one frame draws it: what the thermostat is set to now, with what was
@@ -97,17 +101,18 @@ var (
 
 // climatePress is a tap on a thermostat's tile whose card sets no tap of its own: its sheet.
 func (d *Display) climatePress(t *dashTile, _ int) {
-	d.openClimate(t.entity)
+	d.openClimate(t.entity, t.name)
 }
 
-// openClimate puts the thermostat sheet up for entity.
-func (d *Display) openClimate(entity string) bool {
+// openClimate puts the thermostat sheet up for entity, headed with name: the name of the tile it was
+// opened from, or empty for the thermostat's own.
+func (d *Display) openClimate(entity, name string) bool {
 	if _, ok := climateNow(entity); !ok {
 		return false
 	}
 	slog.Info("dashboard thermostat sheet", "entity", entity)
 	d.mu.Lock()
-	d.dashClimate = &climateSheet{entity: entity}
+	d.dashClimate = &climateSheet{entity: entity, name: name}
 	d.mu.Unlock()
 	d.wake()
 	return true
@@ -123,7 +128,11 @@ func (d *Display) climateViewNow() *climateView {
 		return nil
 	}
 	now, _ := climateNow(c.entity)
-	return &climateView{now: c.over(now), presetPage: c.presetPage}
+	v := &climateView{now: c.over(now), presetPage: c.presetPage}
+	if c.name != "" {
+		v.now.Name = c.name
+	}
+	return v
 }
 
 // over is now with what was set from here put over it.

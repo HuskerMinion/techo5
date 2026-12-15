@@ -246,7 +246,7 @@ func TestAThermostatsPresetIsATapOnItsSheet(t *testing.T) {
 	_, modes, presets := fakeClimatePresets(t)
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
 	d := &Display{r: r, poke: make(chan struct{}, 1)}
-	if !d.openClimate("climate.study") {
+	if !d.openClimate("climate.study", "") {
 		t.Fatal("the study's sheet did not open")
 	}
 	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: thermostats(),
@@ -313,7 +313,7 @@ func tapPart(t *testing.T, d *Display, zones []mediaZone, kind, index int) {
 func TestManyPresetsGoAPageAtATime(t *testing.T) {
 	_, _, presets := fakeClimatePresets(t)
 	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
-	if !d.openClimate("climate.annex") {
+	if !d.openClimate("climate.annex", "") {
 		t.Fatal("the annex's sheet did not open")
 	}
 	page := func() (shown []int, more bool, zones []mediaZone) {
@@ -356,7 +356,7 @@ func TestManyPresetsGoAPageAtATime(t *testing.T) {
 func TestAPresetTapLetsHomeAssistantsValuesShow(t *testing.T) {
 	fakeClimatePresets(t)
 	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
-	if !d.openClimate("climate.study") {
+	if !d.openClimate("climate.study", "") {
 		t.Fatal("the study's sheet did not open")
 	}
 	_, zones, _ := drawnClimate(t, d)
@@ -380,7 +380,7 @@ func TestAPresetTapLetsHomeAssistantsValuesShow(t *testing.T) {
 func TestThePresetItIsOnIsLitAndSaidOnce(t *testing.T) {
 	fakeClimatePresets(t)
 	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
-	if !d.openClimate("climate.porch") {
+	if !d.openClimate("climate.porch", "") {
 		t.Fatal("the porch's sheet did not open")
 	}
 	img, zones, _ := drawnClimate(t, d)
@@ -409,5 +409,47 @@ func TestThePresetItIsOnIsLitAndSaidOnce(t *testing.T) {
 		if got := climateLine(climateStates[c.entity]); strings.Contains(got, c.says) != c.saysIt {
 			t.Errorf("%s: the line reads %q", c.entity, got)
 		}
+	}
+}
+
+// A sheet opened from a tile is headed with the tile's name, the card's own where it sets one: a Wiser
+// room Home Assistant calls "Wiser Room Heating", as it calls every room, reads as the card names it,
+// by a tap or a long press. Opened with no name, it keeps Home Assistant's.
+func TestAThermostatsSheetIsHeadedWithItsTilesName(t *testing.T) {
+	fakeClimatePresets(t)
+	prev := climateNow
+	climateNow = func(entity string) (dashboard.ClimateNow, bool) {
+		c, ok := prev(entity)
+		if entity == "climate.study" {
+			c.Name = "Wiser Room Heating"
+		}
+		return c, ok
+	}
+	room := dashboard.Drawn{Sections: []dashboard.Section{{Blocks: []dashboard.Block{{Tiles: []dashboard.Tile{
+		{Entity: "climate.study", Name: "Study", Icon: "thermostat", Value: "21° · Boost 42m to 22°", On: true},
+	}}}}}}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: room})
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	tiles, _ := r.dash()
+	if len(tiles) != 1 || tiles[0].name != "Study" {
+		t.Fatalf("tiles %+v, want the study's, named", tiles)
+	}
+	mid := image.Pt((tiles[0].r.Min.X+tiles[0].r.Max.X)/2, (tiles[0].r.Min.Y+tiles[0].r.Max.Y)/2)
+
+	d.drawnTap(mid.X, mid.Y)
+	if v := d.climateViewNow(); v == nil || v.now.Name != "Study" {
+		t.Fatalf("a tap opened %+v, want the sheet headed Study", v)
+	}
+	closeIt := func() { d.mu.Lock(); d.dashClimate = nil; d.mu.Unlock() }
+	closeIt()
+	d.longPress(&tiles[0])
+	if v := d.climateViewNow(); v == nil || v.now.Name != "Study" {
+		t.Fatalf("a long press opened %+v, want the sheet headed Study", v)
+	}
+	closeIt()
+	d.openClimate("climate.study", "")
+	if v := d.climateViewNow(); v == nil || v.now.Name != "Wiser Room Heating" {
+		t.Errorf("opened with no name: %+v, want Home Assistant's", v)
 	}
 }

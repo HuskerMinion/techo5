@@ -179,14 +179,15 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
   you can slide has a track along its foot, with a bar on it up to the level; a light that is off keeps
   the empty track.
 - **Tap a thermostat** whose card sets no tap of its own:
-  - on the Show (a long press too), for a sheet over the page: the temperature where it is, the one
-    it is set to with a step down and up (the low and the high of a range in heat/cool), its modes,
-    its presets when it has any (eco or away, or a Wiser room's boosts for 30 minutes to 3 hours, its
-    cancel and its next scheduled step; more than the screen holds go a page at a time, the last chip
-    **More**), and **Done**. A preset is named in Home Assistant's words,
-    and the one it is on is lit, or said after its mode on the line under its name when it is none of
-    them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° · Boost
-    42m to 23°".
+  - on the Show (a long press too), for a sheet over the page, headed with the tile's name (the
+    card's own where it sets one, as Wiser names every room's thermostat the same): the temperature
+    where it is, the one it is set to with a step down and up (the low and the high of a range in
+    heat/cool), its modes, its presets when it has any (eco or away, or a Wiser room's boosts for 30
+    minutes to 3 hours, its cancel and its next scheduled step; more than the screen holds go a page
+    at a time, the last chip **More**), and **Done**. A preset is named in Home Assistant's words,
+    and the one it is on is lit, or said after its mode on the line under its name when it is none
+    of them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° ·
+    Boost 42m to 23°".
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.
