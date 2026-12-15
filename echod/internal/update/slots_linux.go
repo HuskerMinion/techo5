@@ -328,7 +328,7 @@ func RollBack(rolled func()) error {
 	}
 	// On the 6.18 pair the other slot boots only on the kernel its modules are for. When the last update
 	// changed the kernel too, a slot rollback would leave a slot the kernel cannot start: the kernel goes
-	// back first (techo5 tools kernel restore), and the init then boots the slot that fits it.
+	// back first (techo5 tools kernel restore), which also makes the slot that fits it active.
 	// The build id leaves out the device trees (they change only the DTB), so a kernel image that differs
 	// only there has the same release and build: the slot's own image is compared with the one in the
 	// partition too, or a rollback would keep the newer DTB.

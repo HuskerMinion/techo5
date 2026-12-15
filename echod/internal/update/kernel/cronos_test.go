@@ -463,6 +463,7 @@ func TestSettlingEndsTheSlotLink(t *testing.T) {
 	next := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
 	r := newCronosRig(t, old, nil)
 	calls := slotsRig(t, "618b")
+	storeRig(t, "618", next)
 	Prepare(r.p, slotWith(t, next), "618")
 	if err := Settled(r.p); err != nil {
 		t.Fatal(err)
@@ -474,7 +475,64 @@ func TestSettlingEndsTheSlotLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if *calls != 0 {
-		t.Fatal("a restore after the trial reverted the slot; the init's fall-back does that")
+		t.Fatal("a restore after the trial reverted the slot to one that does not ship the kernel put back")
+	}
+}
+
+// storeRig is a slot store where slot name ships img (nil: no kernel in it).
+func storeRig(t *testing.T, name string, img []byte) {
+	t.Helper()
+	d := t.TempDir()
+	old := SlotStore
+	SlotStore = d
+	t.Cleanup(func() { SlotStore = old })
+	os.Rename(slotWith(t, img), filepath.Join(d, name))
+}
+
+// A kernel that settled, then is put back by hand, where both slots carry the same release and build id
+// (a change only in the DTB): the init would keep the newer slot, so the restore makes the other slot
+// active when it ships exactly the image put back, and only then.
+func TestARestoreAfterSettlingPutsBackTheSlotThatShipsTheKernel(t *testing.T) {
+	old := mkCronosImage(t, "6.18.a", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
+	other := mkCronosImage(t, "6.18.c", cronos618Cmdline, true)
+	for _, c := range []struct {
+		name    string
+		booted  string
+		slot    string
+		ships   []byte
+		reverts int
+	}{
+		{"other slot ships the restored image", "618b", "618", old, 1},
+		{"from 618 to 618b", "618", "618b", old, 1},
+		{"other slot ships another image", "618b", "618", other, 0},
+		{"other slot ships the newer image", "618b", "618", next, 0},
+		{"other slot has no kernel", "618b", "618", nil, 0},
+		{"not on the 6.18 pair", "a", "618", old, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newCronosRig(t, old, nil)
+			calls := slotsRig(t, c.booted)
+			storeRig(t, c.slot, c.ships)
+			if ok, err := Prepare(r.p, slotWith(t, next), c.slot); err != nil || !ok {
+				t.Fatalf("%v, %v", ok, err)
+			}
+			if err := Settled(r.p); err != nil {
+				t.Fatal(err)
+			}
+			if err := Restore(r.p); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.HasPrefix(r.boot(), old) {
+				t.Fatal("the old kernel is not back")
+			}
+			if *calls != c.reverts {
+				t.Fatalf("slot reverted %d times, want %d", *calls, c.reverts)
+			}
+			if StateKind(r.p) != "" {
+				t.Fatalf("state %q after the restore", StateKind(r.p))
+			}
+		})
 	}
 }
 

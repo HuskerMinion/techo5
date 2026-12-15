@@ -709,7 +709,11 @@ func Restore(p Paths) error {
 	if err := p.restore(); err != nil {
 		return err
 	}
-	p.revertSlot()
+	if p.exists("prev-slot") {
+		p.revertSlot()
+	} else {
+		p.revertToSlotShipping()
+	}
 	if s.shipped != "" {
 		if err := p.markBad(s.shipped); err != nil {
 			return err
@@ -820,6 +824,7 @@ func (b Board) toWrite(cur *image, img []byte) (out []byte, what string, err err
 // the other, good, one active. Variables, so a test can use its own.
 var (
 	BootedSlotFile = "/run/techo5/slot"
+	SlotStore      = "/store/slots"
 	RevertSlot     = func() error {
 		out, err := exec.Command("/usr/local/sbin/slotctl", "rollback").CombinedOutput()
 		if err != nil {
@@ -841,15 +846,52 @@ func (p Paths) revertSlot() {
 	}
 	prev := strings.TrimSpace(string(b))
 	p.removeFile("prev-slot")
+	if err := p.revertTo(prev); err != nil {
+		Log("the slot could not be put back with the kernel (%v); the init boots slot %s, the one that fits it", err, prev)
+	}
+}
+
+// revertToSlotShipping is Restore's way back to the slot when the kernel had settled (Settled drops
+// prev-slot): the other slot of the 6.18 pair goes back when it ships exactly the image just put
+// back. Both slots can carry the same release and build id (the id leaves out the device trees), so
+// the init alone would keep booting the newer slot with the older kernel image.
+func (p Paths) revertToSlotShipping() {
+	if p.Board != Cronos {
+		return
+	}
+	cur, _ := os.ReadFile(BootedSlotFile)
+	var other string
+	switch strings.TrimSpace(string(cur)) {
+	case "618":
+		other = "618b"
+	case "618b":
+		other = "618"
+	default:
+		return
+	}
+	want, _ := os.ReadFile(p.file("prev.sha256"))
+	got, _ := os.ReadFile(filepath.Join(SlotStore, other, "usr/share/techo5/kernel/boot-cronos.img.sha256"))
+	w, g := strings.Fields(string(want)), strings.Fields(string(got))
+	if len(w) == 0 || len(g) == 0 || !isSum(w[0]) || !strings.EqualFold(w[0], g[0]) {
+		return
+	}
+	if err := p.revertTo(other); err != nil {
+		Log("slot %s could not be made active with the kernel (%v); after the restart, roll back to it by hand", other, err)
+	}
+}
+
+// revertTo makes slot prev the active one again (slotctl rollback), unless the unit is not on the
+// 6.18 pair or already runs prev.
+func (p Paths) revertTo(prev string) error {
 	cur, _ := os.ReadFile(BootedSlotFile)
 	if c := strings.TrimSpace(string(cur)); (c != "618" && c != "618b") || c == prev {
-		return
+		return nil
 	}
 	if err := RevertSlot(); err != nil {
-		Log("the slot could not be put back with the kernel (%v); the init boots slot %s, the one that fits it", err, prev)
-		return
+		return err
 	}
 	Log("slot %s is the active one again", prev)
+	return nil
 }
 
 // Prepare, on a 2nd gen Show 5 running 6.18, makes the kernel that the slot at slotDir carries (the
