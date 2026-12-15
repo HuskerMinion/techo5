@@ -80,6 +80,9 @@ func (s *Server) ServePipe(g Grant, rw io.ReadWriter) error {
 	if s.addons == nil {
 		s.addons = map[string]*addon{}
 	}
+	if g.Has(addonapi.CapScreenFace) { // the face's state as it is now, as Open gives it
+		a.face.status = s.faceStatusForLocked(g.ID)
+	}
 	old := s.addons[g.ID]
 	s.addons[g.ID] = a
 	c := s.newConn(a, addonapi.PipeConn(rw))

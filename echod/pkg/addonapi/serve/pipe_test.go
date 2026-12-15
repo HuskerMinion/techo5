@@ -246,6 +246,52 @@ func TestServePipeDoorChecks(t *testing.T) {
 	})
 }
 
+// A stream-served add-on with screen.face gets face.status the way Open gives it: the state of the
+// face as it is now, at the door — and face.state reaches it as the face is chosen and shown.
+func TestServePipeFaceStatus(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+	s.Now = time.Now
+	s.SetScreen(&sink{})
+	g := pipeGrant()
+	g.Caps = append(g.Caps, addonapi.CapScreenFace)
+	aEnd, hEnd := pipePair()
+	served := make(chan error, 1)
+	go func() { served <- s.ServePipe(g, hEnd) }()
+	c := dialPipe(t, aEnd)
+	defer func() {
+		c.Close()
+		if err := <-served; err != nil {
+			t.Errorf("ServePipe: %v", err)
+		}
+	}()
+
+	st, err := c.FaceStatus(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Chosen || st.Shown || st.Reason != addonapi.FaceReasonUnchosen {
+		t.Fatalf("face.status before any face was chosen: %+v, want unchosen", st)
+	}
+
+	// Chosen and shown: the event and the status both reach the stream.
+	s.SetFaceState("meals", true, addonapi.FaceReasonShown)
+	select {
+	case ev := <-c.Events():
+		if ev.Event != addonapi.EventFaceState {
+			t.Fatalf("the first event was %q, not face.state", ev.Event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("face.state never reached the stream")
+	}
+	cur, err := c.FaceStatus(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cur.Chosen || !cur.Shown || cur.Reason != addonapi.FaceReasonShown {
+		t.Fatalf("face.status after being chosen: %+v", cur)
+	}
+}
+
 // A stream carries the API frames and nothing else. The panel, audio.play, video.stream, mic.listen
 // and library paths each ride a second socket made in the add-on's folder — and a stream-served
 // add-on has no folder, so one of those would be a relative audio.sock in the daemon's working
