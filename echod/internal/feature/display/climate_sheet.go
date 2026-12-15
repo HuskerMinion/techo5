@@ -28,6 +28,7 @@ const (
 	climatePartHighUp
 	climatePartMode
 	climatePartPreset
+	climatePartMorePresets
 )
 
 // climateSheet is the sheet while it is up: the thermostat, and what was set from here ahead of Home
@@ -38,30 +39,33 @@ type climateSheet struct {
 	low, high float64
 	mode      string
 	setTarget bool
+	// presetPage is the page of presets up, when there are more than the screen holds.
+	presetPage int
 }
 
 // climateView is the sheet as one frame draws it: what the thermostat is set to now, with what was
 // set from here over it.
 type climateView struct {
-	now dashboard.ClimateNow
+	now        dashboard.ClimateNow
+	presetPage int
 }
 
-// climateWords are the sheet's words, in the screen's language: what it is now, the range's two ends,
-// Done, and the modes. Empty is English.
+// climateWords are the sheet's words, in the screen's language: what it is now, the next page of
+// presets, the range's two ends, Done, and the modes. Empty is English.
 var climateWords = map[string]map[string]string{
-	"": {"now": "Now", "low": "Heat to", "high": "Cool to", "done": "Done",
+	"": {"now": "Now", "more": "More", "low": "Heat to", "high": "Cool to", "done": "Done",
 		"off": "Off", "heat": "Heat", "cool": "Cool", "heat_cool": "Heat/Cool", "auto": "Auto", "dry": "Dry", "fan_only": "Fan"},
-	"de": {"now": "Jetzt", "low": "Heizen auf", "high": "Kühlen auf", "done": "Fertig",
+	"de": {"now": "Jetzt", "more": "Mehr", "low": "Heizen auf", "high": "Kühlen auf", "done": "Fertig",
 		"off": "Aus", "heat": "Heizen", "cool": "Kühlen", "heat_cool": "Heizen/Kühlen", "auto": "Auto", "dry": "Trocknen", "fan_only": "Lüfter"},
-	"es": {"now": "Ahora", "low": "Calentar a", "high": "Enfriar a", "done": "Listo",
+	"es": {"now": "Ahora", "more": "Más", "low": "Calentar a", "high": "Enfriar a", "done": "Listo",
 		"off": "Apagado", "heat": "Calor", "cool": "Frío", "heat_cool": "Calor/Frío", "auto": "Auto", "dry": "Seco", "fan_only": "Ventilador"},
-	"fr": {"now": "Actuel", "low": "Chauffer à", "high": "Refroidir à", "done": "OK",
+	"fr": {"now": "Actuel", "more": "Plus", "low": "Chauffer à", "high": "Refroidir à", "done": "OK",
 		"off": "Arrêt", "heat": "Chauffage", "cool": "Clim", "heat_cool": "Chaud/Froid", "auto": "Auto", "dry": "Déshumidif.", "fan_only": "Ventilation"},
-	"it": {"now": "Ora", "low": "Riscalda a", "high": "Raffresca a", "done": "Fatto",
+	"it": {"now": "Ora", "more": "Altro", "low": "Riscalda a", "high": "Raffresca a", "done": "Fatto",
 		"off": "Spento", "heat": "Caldo", "cool": "Freddo", "heat_cool": "Caldo/Freddo", "auto": "Auto", "dry": "Deumidifica", "fan_only": "Ventola"},
-	"pt": {"now": "Agora", "low": "Aquecer até", "high": "Resfriar até", "done": "Pronto",
+	"pt": {"now": "Agora", "more": "Mais", "low": "Aquecer até", "high": "Resfriar até", "done": "Pronto",
 		"off": "Desligado", "heat": "Aquecer", "cool": "Resfriar", "heat_cool": "Aquecer/Resfriar", "auto": "Auto", "dry": "Desumidificar", "fan_only": "Ventilador"},
-	"ru": {"now": "Сейчас", "low": "Нагрев до", "high": "Охлаждение до", "done": "Готово",
+	"ru": {"now": "Сейчас", "more": "Ещё", "low": "Нагрев до", "high": "Охлаждение до", "done": "Готово",
 		"off": "Выкл.", "heat": "Нагрев", "cool": "Охлаждение", "heat_cool": "Нагрев/Охл.", "auto": "Авто", "dry": "Осушение", "fan_only": "Вентилятор"},
 }
 
@@ -119,7 +123,7 @@ func (d *Display) climateViewNow() *climateView {
 		return nil
 	}
 	now, _ := climateNow(c.entity)
-	return &climateView{now: c.over(now)}
+	return &climateView{now: c.over(now), presetPage: c.presetPage}
 }
 
 // over is now with what was set from here put over it.
@@ -200,9 +204,38 @@ func (d *Display) climateTap(x, y int) bool {
 		preset := now.Presets[z.index]
 		slog.Info("dashboard thermostat", "entity", c.entity, "preset", preset)
 		climatePreset(c.entity, preset)
+		d.mu.Lock()
+		if d.dashClimate != nil && d.dashClimate.entity == c.entity {
+			n := *d.dashClimate
+			n.mode, n.setTarget = "", false
+			d.dashClimate = &n
+		}
+		d.mu.Unlock()
+	case z.kind == climatePartMorePresets:
+		d.mu.Lock()
+		if d.dashClimate != nil && d.dashClimate.entity == c.entity {
+			n := *d.dashClimate
+			n.presetPage++
+			d.dashClimate = &n
+		}
+		d.mu.Unlock()
 	}
 	d.wake()
 	return true
+}
+
+// climateLine is the line under the sheet's name: the temperature where it is and its mode, then the
+// preset it is on when that is none of its chips (a Wiser room's "Boost 42m"); one of its chips says
+// it lit.
+func climateLine(c dashboard.ClimateNow) string {
+	line := climateWord(c.State)
+	if c.HasCurrent {
+		line = climateWord("now") + " " + trimTemp(c.Current) + " · " + line
+	}
+	if p := c.PresetOn(); p != "" && !slices.Contains(c.Presets, p) && c.State != "off" {
+		line += " · " + c.PresetWord(p)
+	}
+	return line
 }
 
 // climateSheet draws the thermostat sheet over the drawn dashboard and keeps where its parts are for
@@ -247,6 +280,23 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 			break
 		}
 	}
+	// More presets than that leaves room for go a page at a time, as many rows as fit, the last chip
+	// of each turning to the next page (and from the last back to the first).
+	presets := make([]int, len(c.Presets)) // which of them are up, by their place in c.Presets
+	for i := range presets {
+		presets[i] = i
+	}
+	more := false
+	if h > room && presetRows > 0 {
+		without := h - presetRows*(chipH+gap)
+		presetRows = max((room-without)/(chipH+gap), 1)
+		per := max(presetRows*cols-1, 1)
+		pages := (len(c.Presets) + per - 1) / per
+		first := (v.presetPage % pages) * per
+		presets = presets[first:min(first+per, len(c.Presets))]
+		more = true
+		h = without + presetRows*(chipH+gap)
+	}
 	x0, y0 := (r.w-w)/2, max((r.h-h)/2, r.s(8))
 	card := image.Rect(x0, y0, x0+w, y0+h)
 	r.card(card, pal.rad, pal.card)
@@ -259,13 +309,7 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 	}
 	r.text(fc.labelBold, r.fit(fc.labelBold, name, inner), x0+pad, y+r.s(26), pal.text)
 	y += titleH
-	line := climateWord(c.State)
-	if c.HasCurrent {
-		line = climateWord("now") + " " + trimTemp(c.Current) + " · " + line
-	}
-	if p := c.PresetOn(); p != "" && c.State != "off" {
-		line += " · " + c.PresetWord(p)
-	}
+	line := climateLine(c)
 	r.text(fc.sub, r.fit(fc.sub, line, inner), x0+pad, y+r.s(20), pal.sub)
 	y += subH
 
@@ -324,18 +368,28 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		draw.Draw(r.dst, image.Rect(x0+pad, y, x0+w-pad, y+max(r.s(1), 1)), image.NewUniform(ink), image.Point{}, draw.Over)
 		y += rule/2 + gap/2
 	}
-	for i, p := range c.Presets {
+	chips := len(presets)
+	if more {
+		chips++
+	}
+	for i := range chips {
 		cx := x0 + pad + (i%cols)*(chipW+gap)
 		cy := y + (i/cols)*(chipH+gap)
 		b := image.Rect(cx, cy, cx+chipW, cy+chipH)
 		fill, fg := lerp(pal.card, pal.text, 0.1), pal.text
-		if p == c.PresetOn() {
-			fill, fg = pal.accent, pal.bg
+		word, part, index := climateWord("more"), climatePartMorePresets, 0
+		if i < len(presets) {
+			index = presets[i]
+			p := c.Presets[index]
+			word, part = c.PresetWord(p), climatePartPreset
+			if p != "" && p == c.Preset {
+				fill, fg = pal.accent, pal.bg
+			}
 		}
 		r.roundFill(b, pal.rad*0.6, fill, fill)
-		word := r.fit(fc.sub, c.PresetWord(p), chipW-r.s(16))
+		word = r.fit(fc.sub, word, chipW-r.s(16))
 		r.text(fc.sub, word, b.Min.X+(chipW-r.width(fc.sub, word))/2, b.Min.Y+chipH/2+r.s(7), fg)
-		zones = append(zones, mediaZone{r: b, kind: climatePartPreset, index: i})
+		zones = append(zones, mediaZone{r: b, kind: part, index: index})
 	}
 
 	done := climateWord("done")

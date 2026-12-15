@@ -379,12 +379,15 @@ func onOff(s string) string {
 	return "Off"
 }
 
+// title is a name made readable: its underscores spaces, its first letter a capital, "heat_cool" as
+// "Heat cool".
 func title(s string) string {
 	if s == "" {
 		return ""
 	}
 	s = strings.ReplaceAll(s, "_", " ")
-	return strings.ToUpper(s[:1]) + s[1:]
+	r, n := utf8.DecodeRuneInString(s) // the first letter, not the first byte: "été" is "Été"
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 // climateValue is a thermostat's tile in words: the temperature where it is, then what it does, as

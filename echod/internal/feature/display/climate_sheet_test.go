@@ -4,10 +4,13 @@ package display
 
 import (
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,11 +51,18 @@ var climateStates = map[string]dashboard.ClimateNow{
 		Presets:     []string{"advance_schedule", "cancel_overrides", "boost_30m", "boost_1h", "boost_2h", "boost_3h"},
 		Preset:      "Boost 42m",
 		PresetWords: map[string]string{"cancel_overrides": "Cancel Overrides", "boost_1h": "Boost 1h"}},
-	// A thermostat with all it can have at once: a range, six modes and eight presets, which must still
-	// fit on a Show 5.
+	// A thermostat with a range, six modes and eight presets, which must all still fit on a Show 5.
 	"climate.loft": {Entity: "climate.loft", Name: "Loft", State: "heat_cool", Current: 21, HasCurrent: true, Low: 19, High: 24, HasRange: true,
 		Min: 7, Max: 35, Step: 0.5, Modes: []string{"off", "heat", "cool", "heat_cool", "auto", "dry"},
 		Presets: []string{"none", "eco", "away", "boost", "comfort", "home", "sleep", "activity"}, Preset: "eco"},
+	// More presets than a Show 5 holds under a range and all seven modes: they go a page at a time.
+	"climate.annex": {Entity: "climate.annex", Name: "Annex", State: "heat_cool", Current: 21, HasCurrent: true, Low: 19, High: 24, HasRange: true,
+		Min: 7, Max: 35, Step: 0.5, Modes: []string{"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"},
+		Presets: []string{"none", "eco", "away", "boost", "comfort", "home", "sleep", "activity", "holiday", "frost", "night", "party"},
+		Preset:  "party"},
+	// On its "none" preset, which is one of its chips like any other.
+	"climate.porch": {Entity: "climate.porch", Name: "Porch", State: "heat", Current: 16, HasCurrent: true, Target: 18, HasTarget: true,
+		Min: 5, Max: 30, Step: 0.5, Modes: []string{"off", "heat"}, Presets: []string{"none", "eco"}, Preset: "none"},
 }
 
 // fakeClimate stands in for Home Assistant: what the sheet reads, and what it asks for.
@@ -77,8 +87,9 @@ func fakeClimatePresets(t *testing.T) (set *[][3]any, modes, presets *[][2]strin
 }
 
 // The sheet has a step down and up for the one temperature, two of each for a range, none for a
-// thermostat that is off, a mode for each it has and a preset for each of those, every part on the
-// sheet and the sheet on the panel. With SHOW_PREVIEW set, each is written there.
+// thermostat that is off, a mode for each it has and a preset for each of those (a page of them and
+// More when there are more than fit), every part on the sheet and the sheet on the panel. With
+// SHOW_PREVIEW set, each is written there.
 func TestTheThermostatSheetOffersWhatTheThermostatCanDo(t *testing.T) {
 	for _, icon := range []string{"minus", "plus", "thermostat"} {
 		if _, ok := mdi.Rune(icon); !ok {
@@ -92,16 +103,18 @@ func TestTheThermostatSheetOffersWhatTheThermostatCanDo(t *testing.T) {
 		steps      int
 		modes      int
 		presets    int
+		more       int
 		wide, high int
 	}{
-		{"climate.hall", 2, 5, 0, showWide, showHigh},
-		{"climate.den", 4, 4, 0, showWide, showHigh},
-		{"climate.attic", 0, 2, 0, showWide, showHigh},
-		{"climate.den", 4, 4, 0, 1280, 800},
-		{"climate.den", 4, 4, 0, skylightWide, skylightHigh},
-		{"climate.study", 2, 3, 6, showWide, showHigh},
-		{"climate.loft", 4, 6, 8, showWide, showHigh},
-		{"climate.study", 2, 3, 6, 1280, 800},
+		{"climate.hall", 2, 5, 0, 0, showWide, showHigh},
+		{"climate.den", 4, 4, 0, 0, showWide, showHigh},
+		{"climate.attic", 0, 2, 0, 0, showWide, showHigh},
+		{"climate.den", 4, 4, 0, 0, 1280, 800},
+		{"climate.den", 4, 4, 0, 0, skylightWide, skylightHigh},
+		{"climate.study", 2, 3, 6, 0, showWide, showHigh},
+		{"climate.loft", 4, 6, 8, 0, showWide, showHigh},
+		{"climate.study", 2, 3, 6, 0, 1280, 800},
+		{"climate.annex", 4, 7, 7, 1, showWide, showHigh},
 	} {
 		img := image.NewRGBA(image.Rect(0, 0, c.wide, c.high))
 		r := newRenderer(img)
@@ -121,8 +134,10 @@ func TestTheThermostatSheetOffersWhatTheThermostatCanDo(t *testing.T) {
 			t.Errorf("%s: the sheet %v is bigger than the panel", c.entity, card)
 		}
 		steps := count[climatePartDown] + count[climatePartUp] + count[climatePartHighDown] + count[climatePartHighUp]
-		if steps != c.steps || count[climatePartMode] != c.modes || count[climatePartPreset] != c.presets || count[climatePartDone] != 1 {
-			t.Errorf("%s: parts %v, want %d steps, %d modes, %d presets, done", c.entity, count, c.steps, c.modes, c.presets)
+		if steps != c.steps || count[climatePartMode] != c.modes || count[climatePartPreset] != c.presets ||
+			count[climatePartMorePresets] != c.more || count[climatePartDone] != 1 {
+			t.Errorf("%s at %d wide: parts %v, want %d steps, %d modes, %d presets, %d more, done",
+				c.entity, c.wide, count, c.steps, c.modes, c.presets, c.more)
 		}
 		for i, a := range zones {
 			for _, b := range zones[i+1:] {
@@ -265,5 +280,134 @@ func TestAThermostatsPresetIsATapOnItsSheet(t *testing.T) {
 	}
 	if w := c.PresetWord(c.PresetOn()); w != "Boost 42m" {
 		t.Errorf("the boost it is on reads %q", w)
+	}
+}
+
+// drawnClimate draws d's thermostat sheet on its own panel and gives back the panel, the sheet's
+// parts and where the sheet is.
+func drawnClimate(t *testing.T, d *Display) (*image.RGBA, []mediaZone, image.Rectangle) {
+	t.Helper()
+	img := d.r.dst
+	d.r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: thermostats(),
+		dashClimate: d.climateViewNow()})
+	d.r.zmu.Lock()
+	defer d.r.zmu.Unlock()
+	return img, slices.Clone(d.r.climateZones), d.r.climateCard
+}
+
+// tapPart taps the middle of the sheet's part of kind and index, failing when the sheet has none.
+func tapPart(t *testing.T, d *Display, zones []mediaZone, kind, index int) {
+	t.Helper()
+	for _, z := range zones {
+		if z.kind == kind && z.index == index {
+			d.drawnTap((z.r.Min.X+z.r.Max.X)/2, (z.r.Min.Y+z.r.Max.Y)/2)
+			return
+		}
+	}
+	t.Fatalf("no part %d/%d on the sheet", kind, index)
+}
+
+// More presets than a Show 5 holds go a page at a time, the sheet on the screen with each: More turns
+// to the next page, and from the last back to the first, and a preset on a later page is the one
+// asked for.
+func TestManyPresetsGoAPageAtATime(t *testing.T) {
+	_, _, presets := fakeClimatePresets(t)
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.annex") {
+		t.Fatal("the annex's sheet did not open")
+	}
+	page := func() (shown []int, more bool, zones []mediaZone) {
+		img, zones, card := drawnClimate(t, d)
+		if !card.In(img.Bounds()) {
+			t.Errorf("the sheet %v runs off the screen %v", card, img.Bounds())
+		}
+		for _, z := range zones {
+			switch z.kind {
+			case climatePartPreset:
+				shown = append(shown, z.index)
+			case climatePartMorePresets:
+				more = true
+			}
+		}
+		return shown, more, zones
+	}
+	shown, more, zones := page()
+	if !slices.Equal(shown, []int{0, 1, 2, 3, 4, 5, 6}) || !more {
+		t.Fatalf("first page %v, more %v", shown, more)
+	}
+	tapPart(t, d, zones, climatePartMorePresets, 0)
+	shown, more, zones = page()
+	if !slices.Equal(shown, []int{7, 8, 9, 10, 11}) || !more {
+		t.Fatalf("second page %v, more %v", shown, more)
+	}
+	tapPart(t, d, zones, climatePartPreset, 9)
+	if len(*presets) != 1 || (*presets)[0] != [2]string{"climate.annex", "frost"} {
+		t.Errorf("presets asked %v, want the annex's frost", *presets)
+	}
+	_, _, zones = page()
+	tapPart(t, d, zones, climatePartMorePresets, 0)
+	if shown, _, _ = page(); !slices.Equal(shown, []int{0, 1, 2, 3, 4, 5, 6}) {
+		t.Errorf("after the last page %v, want the first", shown)
+	}
+}
+
+// A step or a mode tapped on the sheet is shown ahead of Home Assistant; a preset tapped after them
+// clears both, so the sheet shows what Home Assistant says the preset did rather than the older tap.
+func TestAPresetTapLetsHomeAssistantsValuesShow(t *testing.T) {
+	fakeClimatePresets(t)
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.study") {
+		t.Fatal("the study's sheet did not open")
+	}
+	_, zones, _ := drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartUp, 0)
+	_, zones, _ = drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartMode, 0) // auto
+	if v := d.climateViewNow(); v.now.State != "auto" || v.now.Target == climateStates["climate.study"].Target {
+		t.Fatalf("the step and the mode are not shown ahead of Home Assistant: %+v", v.now)
+	}
+	_, zones, _ = drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 3) // boost_1h
+	want := climateStates["climate.study"]
+	if v := d.climateViewNow(); v.now.State != want.State || v.now.Target != want.Target {
+		t.Errorf("after a preset the sheet shows %s to %v, want Home Assistant's %s to %v",
+			v.now.State, v.now.Target, want.State, want.Target)
+	}
+}
+
+// The preset a thermostat is on is lit like its mode, "none" too; the line under its name says a
+// preset only when it is none of its chips, as a Wiser boost's minutes left are.
+func TestThePresetItIsOnIsLitAndSaidOnce(t *testing.T) {
+	fakeClimatePresets(t)
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.porch") {
+		t.Fatal("the porch's sheet did not open")
+	}
+	img, zones, _ := drawnClimate(t, d)
+	fill := func(kind, index int) color.RGBA {
+		for _, z := range zones {
+			if z.kind == kind && z.index == index {
+				return img.RGBAAt(z.r.Min.X+z.r.Dx()/8, z.r.Min.Y+z.r.Dy()/2)
+			}
+		}
+		t.Fatalf("no part %d/%d", kind, index)
+		return color.RGBA{}
+	}
+	lit, none, eco := fill(climatePartMode, 1), fill(climatePartPreset, 0), fill(climatePartPreset, 1) // heat, none, eco
+	if none != lit || eco == lit {
+		t.Errorf("none %v and eco %v, want none lit like the mode it is on %v and eco not", none, eco, lit)
+	}
+
+	for _, c := range []struct {
+		entity, says string
+		saysIt       bool
+	}{
+		{"climate.study", "Boost 42m", true}, // none of its chips
+		{"climate.loft", "Eco", false},       // a chip, lit
+		{"climate.porch", "None", false},
+	} {
+		if got := climateLine(climateStates[c.entity]); strings.Contains(got, c.says) != c.saysIt {
+			t.Errorf("%s: the line reads %q", c.entity, got)
+		}
 	}
 }

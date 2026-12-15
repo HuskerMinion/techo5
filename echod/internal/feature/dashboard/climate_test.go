@@ -234,3 +234,16 @@ func TestAPresetIsSetThroughHomeAssistant(t *testing.T) {
 		t.Error("the tile shows a guess at what the preset did")
 	}
 }
+
+// A name is made readable by its first letter, not its first byte, so one that starts with a letter
+// outside ASCII keeps it whole.
+func TestTitleCapitalizesTheFirstLetter(t *testing.T) {
+	for in, want := range map[string]string{
+		"heat_cool": "Heat cool", "boost_1h": "Boost 1h", "été": "Été", "ökonomie": "Ökonomie",
+		"экономия": "Экономия", "": "", "1h": "1h",
+	} {
+		if got := title(in); got != want {
+			t.Errorf("title(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

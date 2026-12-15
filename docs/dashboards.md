@@ -182,7 +182,8 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
   - on the Show (a long press too), for a sheet over the page: the temperature where it is, the one
     it is set to with a step down and up (the low and the high of a range in heat/cool), its modes,
     its presets when it has any (eco or away, or a Wiser room's boosts for 30 minutes to 3 hours, its
-    cancel and its next scheduled step), and **Done**. A preset is named in Home Assistant's words,
+    cancel and its next scheduled step; more than the screen holds go a page at a time, the last chip
+    **More**), and **Done**. A preset is named in Home Assistant's words,
     and the one it is on is lit, or said after its mode on the line under its name when it is none of
     them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° · Boost
     42m to 23°".
