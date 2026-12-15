@@ -1668,9 +1668,6 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     assert any("cpufreq.off=1" in e for e in chk_boot.check(cf_img, bench=True, kernel_of=default_img))
     assert any("must not carry cpufreq.off" in e
                for e in chk_boot.check(bench_img, bench=True, kernel_of=default_img, cpufreq_trial=True))
-    cf_errs = chk_boot.check(cf_img, bench=True, kernel_of=default_img, cpufreq_trial=True)
-    assert not any("cpufreq.off" in e for e in cf_errs), cf_errs
-    assert cf_errs == [] or all("OPP" in e or "1.3 GHz" in e for e in cf_errs), cf_errs
 
     # 2a. earlycon is rejected in EVERY image, bench and diagnostic ones included (the 8250
     #     earlycon faults on the MT6577 UART), and console=tty0 next to mt8163_earlyfb too.
@@ -1879,6 +1876,37 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             off_struct + len(st), 40, 17, 16, 0, len(strings), len(st),
         )
         return hdr + rsv + bytes(st) + bytes(strings)
+
+    # A Spot cpufreq trial's DTBs: Amazon's table passes; no table, a rate above 1.3 GHz, a voltage above
+    # 1.30 V or a wrong voltage at 1.216 GHz is refused.
+    amazon_opps = ((600000000, 1150000), (1050000000, 1150000), (1133000000, 1200000),
+                   (1216000000, 1250000), (1300000000, 1300000))
+
+    def rook_cf_dtb(opps):
+        return b"".join(
+            fdt_nodes([
+                ("/", {"compatible": b"amazon,rook\0mediatek,mt8163\0", "version": rev}),
+                ("/chosen", {"bootargs": b"\0"}),
+                ("/memory", {"device_type": b"memory\0"}),
+                ("/opp-table-cpu", {"compatible": b"operating-points-v2\0"}),
+            ] + [
+                (f"/opp-table-cpu/opp-{hz}", {"opp-hz": struct.pack(">Q", hz), "opp-microvolt": struct.pack(">I", uv)})
+                for hz, uv in opps
+            ])
+            for rev in chk_boot.ROOK_LK_VERSIONS
+        )
+
+    def cf_check(dtb_bytes):
+        img = pack.pack(image_gz, dtb_bytes, bench_rd, cmdline=bench_cmdline.replace(" cpufreq.off=1", ""))
+        return chk_boot.check(img, bench=True, cpufreq_trial=True)  # its own DTB: no --kernel-of
+
+    _cf_ok = cf_check(rook_cf_dtb(amazon_opps)); assert _cf_ok == [], _cf_ok
+    assert any("has no opp-table-cpu OPP nodes" in e for e in chk_boot.check(cf_img, bench=True, kernel_of=default_img, cpufreq_trial=True))
+    assert any("above 1.3 GHz" in e for e in cf_check(rook_cf_dtb(amazon_opps + ((1350000000, 1300000),))))
+    assert any("above 1.30 V" in e for e in cf_check(rook_cf_dtb(amazon_opps[:-1] + ((1300000000, 1310000),))))
+    assert any("Amazon runs it at 1250000" in e
+               for e in cf_check(rook_cf_dtb(amazon_opps[:3] + ((1216000000, 1200000), amazon_opps[4]))))
+    assert any("tops out at 1216000000 Hz" in e for e in cf_check(rook_cf_dtb(amazon_opps[:-1])))
 
     def cronos_dtb(method=b"mediatek,mt8163-smp\0", alias=b"/soc/mmc@11230000\0", sound=True) -> bytes:
         blobs = []
