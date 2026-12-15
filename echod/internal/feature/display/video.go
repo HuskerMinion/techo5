@@ -65,7 +65,7 @@ func (d *Display) videoScene(s *scene, now time.Time) {
 	// as a stream starts.
 	// While an add-on owns the panel, never show TECHO5's own video error or non-stream video.
 	panelStream := up && st.Stream && panelSuspended
-	covered := !panelStream && videoCovered(*s)
+	covered := !panelStream && (videoCovered(*s) || d.alarmUrgent())
 	if panelOwned {
 		s.showVideo = panelStream
 	} else {

@@ -3265,7 +3265,9 @@ func (d *Display) lightForEvents(now time.Time, on, night bool, call phone.State
 	}
 	on = d.noticeLights(on, night)
 	on = d.castLights(on, night)
-	if vs := video.Get().State(); vs.Active() && vs.ID != d.videoLit && (vs.Phase != video.Asking || !nightNow(now)) {
+	// Not an add-on's stream: its panel lease lit the screen, and a seek's restart is a new stream, so a
+	// screen turned off under it would come back on at every seek.
+	if vs := video.Get().State(); vs.Active() && !vs.Stream && vs.ID != d.videoLit && (vs.Phase != video.Asking || !nightNow(now)) {
 		// A video starting lights a dark panel, day or night: somebody asked for it to be watched. Once
 		// per video, so a screen turned off while one plays stays off. A DLNA video asking first lights it
 		// only by day: anybody on the network can ask, and at night the question waits out unseen.
@@ -3328,7 +3330,9 @@ func (d *Display) frame() (next time.Duration) {
 	d.popupTick(now)
 	ring := d.ringing(now)
 	call := phone.Get().State()
-	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive()) {
+	// An alarm going off (alarmUrgent) is over an add-on's panel, as a ring is: its keypad must be seen.
+	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive() || d.alarmUrgent() ||
+		announce.Get().Recording()) { // the room's announcement being recorded shows its banner and buttons
 		d.styleCycle.pause()
 		if video.Get().State().Active() {
 			video.Get().Covered(true)
