@@ -977,6 +977,8 @@ class BootShSettleGateTests(unittest.TestCase):
             harness_good = (
                 "set -e\n"
                 "KERNEL_UPDATE=1\n"
+                "T5_TEST=1\n"
+                "T5_KERNEL_DIR=\"" + str(td_p / "kernel-dir") + "\"\n"
                 "TRIAL_SETTLE=300\n"
                 "TRIAL_TIMEOUT=900\n"
                 "LOGDIR=\"" + str(logdir) + "\"\n"

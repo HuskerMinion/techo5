@@ -727,7 +727,7 @@ t5_kv() {
 t5_kernel_boot() {
 	_kd=$(t5_kv T5_KERNEL_DIR /data/techo5-linux/kernel)
 	_kbin=$(t5_kv T5_DAEMON /usr/local/bin/techo5)
-	_kbefore=$(cat "$_kd/state" 2>/dev/null)
+	_kbefore=$(cat "$_kd/state" 2>/dev/null) || _kbefore=
 	if [ -x "$_kbin" ] && "$_kbin" tools kernel boot >> "$(t5_kv T5_BOOT_LOG "/run/boot.log")" 2>&1; then
 		return 0
 	fi
@@ -877,7 +877,7 @@ t5_kernel_boot() {
 	return 1
 }
 if [ -n "${KERNEL_UPDATE:-}" ]; then
-	t5_kernel_boot
+	t5_kernel_boot || :
 	(
 		s=$(cat /run/techo5/slot 2>/dev/null)
 		[ -n "$s" ] || exit 0
