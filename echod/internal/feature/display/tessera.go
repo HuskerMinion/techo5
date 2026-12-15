@@ -268,7 +268,8 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 		clock = clock && it.Kind != "clock"
 	}
 	// From the right: the time, then the layout's items backwards, so that they read in its order towards
-	// the title, as many as fit in half of the bar.
+	// the title, as many as fit beside it and the gap after the last one. A title longer than half of the bar gives way, not the items.
+	least := min(x+r.width(fc.header, title)+r.s(16)+r.s(22), r.w/2)
 	var order []tessera.BarItem
 	if clock {
 		order = append(order, tessera.BarItem{Kind: "clock"})
@@ -276,13 +277,29 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 	for i := len(p.Bar) - 1; i >= 0; i-- {
 		order = append(order, p.Bar[i])
 	}
+	// Without a title the layout's items start at the left, where it would stand; the time stays right.
+	left := title == ""
+	if left {
+		order = order[:len(order)-len(p.Bar)]
+	}
 	for _, it := range order {
 		w := r.barItem(it, right, base, pal, now, false)
-		if right-w < r.w/2 {
+		if right-w < least {
 			break
 		}
 		r.barItem(it, right, base, pal, now, true)
 		right -= w + r.s(22)
+	}
+	if left {
+		at := x
+		for _, it := range p.Bar {
+			w := r.barItem(it, right, base, pal, now, false)
+			if at+w > right {
+				break
+			}
+			r.barItem(it, at+w, base, pal, now, true)
+			at += w + r.s(22)
+		}
 	}
 	r.text(fc.header, r.fit(fc.header, title, right-x-r.s(16)), x, base+r.s(2), pal.text)
 

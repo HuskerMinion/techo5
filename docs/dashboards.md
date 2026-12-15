@@ -484,7 +484,8 @@ Home Assistant actions** turned on in its ESPHome integration options.
 
 On the page:
 
-- The top bar has the page's title, its items from Tessera, and the time.
+- The top bar has the page's title, its items from Tessera, and the time. The items take the room beside
+  the title; on a page without a title they start at the left, and the time stays at the right.
 - Tap the arrows beside the page dots along the foot, tap a dot, or swipe left or right to go to
   another page. A detail page has a back arrow at the top left.
 - Tap a tile to do what it's for: lights, switches, fans, input booleans, automations and remotes turn on or
