@@ -845,6 +845,7 @@ chmod 0700 /run/try12-checks 2>/dev/null
 # Meanwhile touch the screen's top-left, top-right, bottom-right and bottom-left, in that order.
 W=${1:-60}
 case "$W" in ''|*[!0-9]*) W=60 ;; esac
+[ "$W" -ge 1 ] || W=1  # timeout 0 would never end the touch read
 S=${DC_SYS:-/sys}
 V=${DC_DEV:-/dev}
 R=${DC_RUN:-/run}/display
@@ -904,11 +905,11 @@ echo 0 > "$F/blank" 2>/dev/null
 # pix COLOR: one pixel in fb0's format (32 bpp XRGB8888 or 16 bpp RGB565, little endian), as octal escapes.
 pix() {
 	case "$bpp:$1" in
-	32:red) echo '\000\000\377\000' ;; 32:green) echo '\000\377\000\000' ;;
-	32:blue) echo '\377\000\000\000' ;; 32:white) echo '\377\377\377\000' ;;
-	32:black) echo '\000\000\000\000' ;; 32:yellow) echo '\000\377\377\000' ;;
-	16:red) echo '\000\370' ;; 16:green) echo '\340\007' ;; 16:blue) echo '\037\000' ;;
-	16:white) echo '\377\377' ;; 16:black) echo '\000\000' ;; 16:yellow) echo '\340\377' ;;
+	32:red) printf '%s\n' '\000\000\377\000' ;; 32:green) printf '%s\n' '\000\377\000\000' ;;
+	32:blue) printf '%s\n' '\377\000\000\000' ;; 32:white) printf '%s\n' '\377\377\377\000' ;;
+	32:black) printf '%s\n' '\000\000\000\000' ;; 32:yellow) printf '%s\n' '\000\377\377\000' ;;
+	16:red) printf '%s\n' '\000\370' ;; 16:green) printf '%s\n' '\340\007' ;; 16:blue) printf '%s\n' '\037\000' ;;
+	16:white) printf '%s\n' '\377\377' ;; 16:black) printf '%s\n' '\000\000' ;; 16:yellow) printf '%s\n' '\340\377' ;;
 	esac
 }
 # row LEFT RIGHT FILE: one row of the picture, padded to the stride.
