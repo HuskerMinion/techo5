@@ -70,11 +70,12 @@ func TestTheSpotVideoFace(t *testing.T) {
 		}
 		if s.videoControls && s.video.Active() {
 			buttons := r.videoButtonsSpot(s.videoFit, s.video.Controls)
-			want := []videoTap{videoTapPlay, videoTapStop, videoTapQuieter, videoTapLouder}
+			// No quieter and louder: the Spot's volume keys do it.
+			want := []videoTap{videoTapPlay, videoTapStop}
 			if s.videoFit {
-				want = []videoTap{videoTapPlay, videoTapStop, videoTapFit, videoTapQuieter, videoTapLouder}
+				want = []videoTap{videoTapPlay, videoTapStop, videoTapFit}
 			} else if s.video.Controls {
-				want = []videoTap{videoTapPlay, videoTapStop, videoTapHome, videoTapQuieter, videoTapLouder}
+				want = []videoTap{videoTapPlay, videoTapStop, videoTapHome}
 			}
 			if len(buttons) != len(want) {
 				t.Fatalf("%s: %d buttons, want %d", name, len(buttons), len(want))
@@ -101,7 +102,7 @@ func TestTheSpotVideoFace(t *testing.T) {
 				}
 			}
 			if !s.videoFit {
-				// Where the fit button would be, with five, is another button or nothing: never the fit.
+				// Where the fit button would be is another button or nothing: never the fit.
 				for _, z := range r.videoButtonsSpot(true, false) {
 					if got := r.videoTappedSpot(z.r.Min.Add(image.Pt(z.r.Dx()/2, z.r.Dy()/2))); got == videoTapFit {
 						t.Errorf("%s: a fit button with none drawn", name)

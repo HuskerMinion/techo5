@@ -14,8 +14,8 @@ import (
 
 // The Spot's video face (video_spot.go). The decoder fills the square with the picture and the bezel
 // takes its corners (video.FitIn). The controls lie across the foot of the circle, where its width is:
-// the title, four buttons on a chord the circle is wide enough for (five, a little narrower, with the
-// one for the way the picture takes the screen), the time under them.
+// the title, the buttons (play or pause, stop, and the fit button or an add-on's home) on a chord the
+// circle is wide enough for, the time under them.
 const (
 	videoStripTopSpot = 300 // the controls' shade, down to the foot
 	videoTitleYSpot   = 334 // the title's baseline
@@ -34,28 +34,19 @@ const (
 	videoSeekReach    = 16 // how far above and below it a finger still lands on it
 )
 
-// The five buttons with the one for the way the picture takes the screen (videoFit): narrower, so the
-// row stays on the chord the circle is wide enough for at the buttons' foot (about 328 inside the
-// bezel's margin there), 320 across.
-const (
-	videoButtonWFitSpot = 56
-	videoGapFitSpot     = 10
-)
-
 // videoButtonsSpot are the controls, left to right: play or pause, stop, then with fit the button for
-// the way the picture takes the screen, between them and the volume as the Show has it beside the
-// volume, then quieter and louder.
+// the way the picture takes the screen, or an add-on's home.
 func (r *roundRenderer) videoButtonsSpot(fit, home bool) []videoZone {
-	taps := []videoTap{videoTapPlay, videoTapStop, videoTapQuieter, videoTapLouder}
+	// No quieter and louder: the volume keys do it, and the level bar they bring up would cover
+	// on-screen buttons.
+	taps := []videoTap{videoTapPlay, videoTapStop}
 	w, gap := videoButtonWSpot, videoGapSpot
 	switch {
 	case fit:
-		taps = []videoTap{videoTapPlay, videoTapStop, videoTapFit, videoTapQuieter, videoTapLouder}
-		w, gap = videoButtonWFitSpot, videoGapFitSpot
+		taps = []videoTap{videoTapPlay, videoTapStop, videoTapFit}
 	case home:
 		// An add-on's video with its controls: its home screen after stop (never with fit).
-		taps = []videoTap{videoTapPlay, videoTapStop, videoTapHome, videoTapQuieter, videoTapLouder}
-		w, gap = videoButtonWFitSpot, videoGapFitSpot
+		taps = []videoTap{videoTapPlay, videoTapStop, videoTapHome}
 	}
 	total := len(taps)*w + (len(taps)-1)*gap
 	x := center - total/2

@@ -25,8 +25,8 @@ const (
 	videoSeekH = 34
 )
 
-// videoButtons are the controls, left to right: play or pause and stop on the left, quieter and louder
-// on the right.
+// videoButtons are the places of the controls, left to right: play or pause and stop on the left; on
+// the right the two places quieter and louder had (the fit button takes the outer one).
 func (r *renderer) videoButtons() (play, stop, quieter, louder image.Rectangle) {
 	w, h, gap := r.s(videoButtonW), r.s(videoButtonH), r.s(videoGap)
 	y := r.h - r.s(videoStripH) + (r.s(videoStripH)-h)/2
@@ -47,12 +47,13 @@ func (r *renderer) videoSkipButtons() (back, next image.Rectangle) {
 	return back, back.Add(step)
 }
 
-// videoFitButton is the button for the way the picture takes the screen (videoFit): before quieter, in
-// the right group, so the left group keeps play and stop where a hand knows them, and back and forward
-// after them.
+// videoFitButton is the button for the way the picture takes the screen (videoFit): alone at the right
+// margin, so the left group keeps play and stop where a hand knows them, and back and forward after
+// them. There are no quieter and louder: every device has volume keys, and the level bar they bring up
+// would cover on-screen ones at the foot.
 func (r *renderer) videoFitButton() image.Rectangle {
-	_, _, quieter, _ := r.videoButtons()
-	return quieter.Sub(image.Pt(r.s(videoButtonW)+r.s(videoGap), 0))
+	_, _, _, louder := r.videoButtons()
+	return louder
 }
 
 // videoPage draws the video page and says what of it goes over the picture.
@@ -125,7 +126,7 @@ func (r *renderer) videoControls(s scene) image.Rectangle {
 		op = draw.Over // over the page's own black, which the panel shows as it is
 	}
 	draw.Draw(r.dst, strip, image.NewUniform(videoStrip), image.Point{}, op)
-	play, stop, quieter, louder := r.videoButtons()
+	play, stop, _, _ := r.videoButtons()
 	rad := float64(r.s(18))
 	mark := "pause"
 	if s.video.Phase == video.Paused {
@@ -140,9 +141,10 @@ func (r *renderer) videoControls(s scene) image.Rectangle {
 	if s.video.Controls {
 		stopIcon = "arrow-left"
 	}
-	buttons := []button{{play, mark}, {stop, stopIcon}, {quieter, "volume-minus"}, {louder, "volume-plus"}}
-	zones := []videoZone{{play, videoTapPlay}, {stop, videoTapStop}, {quieter, videoTapQuieter}, {louder, videoTapLouder}}
-	lastLeft, firstRight := stop, quieter
+	buttons := []button{{play, mark}, {stop, stopIcon}}
+	zones := []videoZone{{play, videoTapPlay}, {stop, videoTapStop}}
+	// Nothing on the right but the fit button: without it the name runs to the margin.
+	lastLeft, firstRight := stop, image.Rect(r.w-r.margin+r.s(28), 0, r.w, 0)
 	if s.video.Controls {
 		// The add-on's home screen, where a DLNA video has its back and forward (videoSkipButtons).
 		home, _ := r.videoSkipButtons()
