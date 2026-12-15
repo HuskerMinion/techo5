@@ -355,6 +355,23 @@ func TestLoadWithNoFileIsNoLayout(t *testing.T) {
 	}
 }
 
+// A sensor's history comes beside the extras and is kept on the tile; a state without one keeps the last.
+func TestAStateKeepsASensorsHistory(t *testing.T) {
+	r, _, seq := committed(t)
+	if a := r.Receive(packet(seq+1, rev1, `"op":"state","i":1,"state":"13","history":{"hours":24,"values":[null,12.5,13]}`)); a.Status != StatusSynced {
+		t.Fatalf("state answered %+v", a)
+	}
+	if h := string(r.Layout().Tiles[1].History); h != `{"hours":24,"values":[null,12.5,13]}` {
+		t.Fatalf("history after its state %s", h)
+	}
+	if a := r.Receive(packet(seq+2, rev1, `"op":"state","i":1,"state":"14"`)); a.Status != StatusSynced {
+		t.Fatalf("state answered %+v", a)
+	}
+	if tile := r.Layout().Tiles[1]; tile.State != "14" || !strings.Contains(string(tile.History), "12.5") {
+		t.Errorf("a state without a history dropped it: %+v", tile)
+	}
+}
+
 // A state that leaves out the entity or the name leaves them as they were.
 func TestAStateWithoutNamesKeepsThem(t *testing.T) {
 	r, _, seq := committed(t)

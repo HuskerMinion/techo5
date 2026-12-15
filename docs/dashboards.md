@@ -491,6 +491,10 @@ On the page:
   off; a cover opens, closes or stops; a scene or script runs; a button is pressed; a media player
   plays or pauses (on Music Assistant's player when it is the one playing, as its play/pause key does).
   Sensors show their value and unit, large.
+- A sensor's tile set in Tessera to show a graph (its **Display** *Graph*) also draws the sensor's last
+  hours as a line, as the drawn dashboard's graph cards do: beside the value on a tile two cells wide and
+  one row high, above it on a taller tile, beside the icon on a single cell. A tile too small for a line
+  shows just the value.
 - A remote's tile turns it on or off. Tessera's remote card, with its activities and keypad, isn't drawn
   here, and a remote's key set to *Perform action* does nothing on a tap.
 - Tap a thermostat to open its controls: the temperature with − and +, and its modes.

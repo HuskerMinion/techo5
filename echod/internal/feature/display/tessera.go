@@ -551,6 +551,29 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 			reading, under = temp, t.Name+" · "+cond
 		}
 	}
+	// A sensor's history as a line, as the drawn dashboard's graph card draws one: beside the words on a
+	// tile one row high and two or more wide, else between the badge and the reading, else beside the
+	// badge. A tile too small for a line shows just the value.
+	if len(t.Graph) > 0 && !t.Gone && !sliding && len(controls) == 0 {
+		var area image.Rectangle
+		split := t.Rows == 1 && t.Cols >= 2
+		switch {
+		case split:
+			area = image.Rect(b.Min.X+b.Dx()*2/5, b.Min.Y+pad, b.Max.X-pad, b.Max.Y-pad)
+		case !compact:
+			// The reading's top is about its ascent over its baseline.
+			area = image.Rect(b.Min.X+pad, ring.Max.Y+r.s(sc(10)), b.Max.X-pad, foot-r.s(sc(30))-big.Metrics().Ascent.Ceil()-r.s(sc(8)))
+			if area.Dy() < r.s(sc(36)) {
+				area = image.Rect(ring.Max.X+r.s(sc(14)), ring.Min.Y, b.Max.X-pad, ring.Max.Y)
+			}
+		}
+		if area.Dx() >= r.s(48) && area.Dy() >= r.s(24) {
+			r.historyLine(area, t.Graph, pal.accent)
+			if split {
+				room = area.Min.X - b.Min.X - pad - r.s(8)
+			}
+		}
+	}
 	// A forecast where the tile has room for one: beside the words on a tile one row high; under the
 	// badge, with the reading beside it, on a taller one.
 	if len(t.Days) > 0 && !sliding {
