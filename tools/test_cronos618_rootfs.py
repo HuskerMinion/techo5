@@ -32,6 +32,9 @@ class Cronos618(unittest.TestCase):
         self.assertIn("\nT5_BOARD=cronos618\n", txt)
         self.assertIn("\nT5_ROOTFS_KEY=arm-cronos618\n", txt)  # the line the 6.18 init checks, verbatim
         self.assertIn("\nKERNEL_UPDATE=1\n", txt)  # kernel trial/settle on; apply is a no-op for cronos
+        self.assertIn("\nKERNEL_SLOT_PAIR=1\n", txt)  # boot.sh's fallback: the writing mark and prev-slot
+        for other in ("athena", "skylight", "thinksmart"):  # no other board opts in
+            self.assertNotIn("KERNEL_SLOT_PAIR", (LINUX / other / "overlay/etc/techo5/device.conf").read_text())
         self.assertNotIn("\r", txt)
         # sourced the way boot.sh does, with the kernel release faked
         r = sh(f'uname() {{ echo 6.18.56-mt8163-show; }}\n. {conf}\n'
