@@ -1,26 +1,41 @@
 package detect
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 type fakeVendor struct {
-	fed       atomic.Int64
-	heard     atomic.Bool
-	heardStop atomic.Bool
-	why       atomic.Pointer[string]
-	stopped   atomic.Bool
-	notUp     atomic.Bool
-	done      chan struct{}
+	fed          atomic.Int64
+	heard        atomic.Bool
+	heardStop    atomic.Bool
+	activeLocale atomic.Pointer[string]
+	why          atomic.Pointer[string]
+	stopped      atomic.Bool
+	notUp        atomic.Bool
+	done         chan struct{}
 }
 
 func (f *fakeVendor) Ready() bool { return !f.notUp.Load() }
+func (f *fakeVendor) ActiveLocale() string {
+	if p := f.activeLocale.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+func (f *fakeVendor) setActiveLocale(loc string) { f.activeLocale.Store(&loc) }
 func (f *fakeVendor) Done() <-chan struct{} {
 	if f.done == nil {
 		return nil
@@ -43,7 +58,7 @@ func (f *fakeVendor) Failed() (string, bool) {
 func useFakeVendor(t *testing.T) *fakeVendor {
 	fv := &fakeVendor{}
 	was := startVendor
-	startVendor = func(wake.Model, <-chan struct{}) vendorRunner { return fv }
+	startVendor = func(wake.Model, string, <-chan struct{}) vendorRunner { return fv }
 	t.Cleanup(func() { startVendor = was })
 	return fv
 }
@@ -125,7 +140,7 @@ func TestVendorWordChosenAgainWaitsForTheLast(t *testing.T) {
 	var got <-chan struct{}
 	calls := 0
 	was := startVendor
-	startVendor = func(_ wake.Model, after <-chan struct{}) vendorRunner {
+	startVendor = func(_ wake.Model, _ string, after <-chan struct{}) vendorRunner {
 		calls++
 		if calls == 1 {
 			return first
@@ -151,7 +166,7 @@ func TestANewVendorBackendWaitsForOneStillClosing(t *testing.T) {
 	var got []<-chan struct{}
 	was := startVendor
 	n := 0
-	startVendor = func(_ wake.Model, after <-chan struct{}) vendorRunner {
+	startVendor = func(_ wake.Model, _ string, after <-chan struct{}) vendorRunner {
 		got = append(got, after)
 		n++
 		if n == 1 {
@@ -208,4 +223,431 @@ func TestVendorWordStopRoutesThroughEngine(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("OnVendorStop did not fire on the frame after Heard")
 	}
+}
+
+func useVendorStore(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	was := vendorStoreDir
+	vendorStoreDir = dir
+	t.Cleanup(func() { vendorStoreDir = was })
+	return dir
+}
+
+func writeVendorStoreFixture(t *testing.T, store, buildID string, adopted, available []string) {
+	t.Helper()
+	for _, loc := range adopted {
+		p := filepath.Join(store, vendorwake.DirName, "system", "local", "models", "keyword", loc, "ALEXA", "pryon.manifest")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("m"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := vendorwake.Manifest{
+		Version:          1,
+		BuildID:          buildID,
+		Locales:          adopted,
+		AvailableLocales: available,
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(store, vendorwake.DirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, vendorwake.ManifestName), append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The vendor engine chooses its locale from Screen.Language, falling back to Brain.Language when
+// Screen.Language is empty, and en-US when neither is set.
+func TestVendorWordUsesConfiguredLanguage(t *testing.T) {
+	useVendorStore(t)
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+
+	closedDone := make(chan struct{})
+	close(closedDone)
+
+	var got []string
+	was := startVendor
+	startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+		got = append(got, locale)
+		return &fakeVendor{done: closedDone}
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+	startOnce := func() {
+		b := newVendorBackend()
+		_ = b.load(vendorWord())
+		b.close()
+	}
+
+	startOnce()
+
+	if err := config.Set().Brain().Set(config.Brain{Language: "en-GB"}); err != nil {
+		t.Fatal(err)
+	}
+	startOnce()
+
+	if err := config.Set().Screen().Language("fr"); err != nil {
+		t.Fatal(err)
+	}
+	startOnce()
+
+	if err := config.Set().Screen().Language("de"); err != nil {
+		t.Fatal(err)
+	}
+	startOnce()
+
+	want := []string{"en-US", "en-GB", "fr-FR", "de-DE"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("started locales = %v, want %v", got, want)
+	}
+}
+
+// Changing the vendor locale stops the previous runner, chains its Done channel into the new runner,
+// resets slot readiness until the new helper is ready, and ignores a no-op change to the same locale.
+func TestVendorWordRestartsOnLanguageChange(t *testing.T) {
+	useVendorStore(t)
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+
+	first := &fakeVendor{done: make(chan struct{})}
+	second := &fakeVendor{done: make(chan struct{})}
+	second.notUp.Store(true)
+
+	var (
+		mu      sync.Mutex
+		locales []string
+		afters  []<-chan struct{}
+	)
+	was := startVendor
+	startVendor = func(_ wake.Model, locale string, after <-chan struct{}) vendorRunner {
+		mu.Lock()
+		defer mu.Unlock()
+		locales = append(locales, locale)
+		afters = append(afters, after)
+		if len(locales) == 1 {
+			return first
+		}
+		return second
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+	e := New(2, mic.New())
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.Use(0, vendorWord()); err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]int16, mic.FrameSamples)
+	e.score(frame, e.source)
+	if !e.Ready(0) {
+		t.Fatal("slot 0 not ready before language change")
+	}
+
+	// Same locale is a no-op.
+	e.SetVendorLocale("en-US")
+	mu.Lock()
+	n := len(locales)
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("same-locale change restarted engine: %v", locales)
+	}
+
+	// Switching to fr-FR stops the first runner, chains its Done, and waits for the new helper.
+	e.SetVendorLocale("fr-FR")
+	for end := time.Now().Add(3 * time.Second); !first.stopped.Load() && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !first.stopped.Load() {
+		t.Fatal("first runner was not stopped on locale change")
+	}
+	close(first.done)
+
+	mu.Lock()
+	gotLocales := slices.Clone(locales)
+	gotAfter := afters[1]
+	mu.Unlock()
+	if !slices.Equal(gotLocales, []string{"en-US", "fr-FR"}) {
+		t.Fatalf("locales = %v, want [en-US fr-FR]", gotLocales)
+	}
+	if gotAfter != first.Done() {
+		t.Fatal("replacement runner did not wait for the previous runner's Done")
+	}
+	if e.Ready(0) {
+		t.Fatal("slot 0 remained ready while replacement helper was starting")
+	}
+	e.score(frame, e.source)
+	if e.Ready(0) {
+		t.Fatal("slot 0 became ready before replacement helper reported READY")
+	}
+	second.notUp.Store(false)
+	e.score(frame, e.source)
+	if !e.Ready(0) {
+		t.Fatal("slot 0 did not become ready after replacement helper reported READY")
+	}
+	close(second.done)
+}
+
+// Config changes to Screen.Language or Brain.Language drive Engine.SetVendorLocale, re-adopting when
+// the mapped locale changes and skipping restarts when the mapped locale stays the same.
+func TestVendorWordFollowsConfigLanguageChange(t *testing.T) {
+	useVendorStore(t)
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+
+	closedDone := make(chan struct{})
+	close(closedDone)
+
+	var (
+		mu      sync.Mutex
+		locales []string
+	)
+	was := startVendor
+	startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+		mu.Lock()
+		locales = append(locales, locale)
+		mu.Unlock()
+		return &fakeVendor{done: closedDone}
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+	e := New(2, mic.New())
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.Use(0, vendorWord()); err != nil {
+		t.Fatal(err)
+	}
+
+	var active atomic.Bool
+	active.Store(true)
+	t.Cleanup(func() { active.Store(false) })
+	update := func(string) {
+		if active.Load() {
+			e.SetVendorLocale(vendorLocale())
+		}
+	}
+	config.OnScreenLanguage(update)
+	config.OnBrainLanguage(update)
+
+	// "" -> "en" both map to en-US, so no restart.
+	if err := config.Set().Screen().Language("en"); err != nil {
+		t.Fatal(err)
+	}
+	// "en" -> "fr" restarts for fr-FR.
+	if err := config.Set().Screen().Language("fr"); err != nil {
+		t.Fatal(err)
+	}
+	// Clearing Screen.Language falls back to Brain.Language when set.
+	if err := config.Set().Brain().Set(config.Brain{Language: "en-GB"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().Language(""); err != nil {
+		t.Fatal(err)
+	}
+	// Changing Brain.Language while Screen.Language is empty restarts for de-DE.
+	if err := config.Set().Brain().Set(config.Brain{Language: "de"}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	got := slices.Clone(locales)
+	mu.Unlock()
+	want := []string{"en-US", "fr-FR", "en-GB", "de-DE"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("locales = %v, want %v", got, want)
+	}
+}
+
+// Home.Place.Country prefers the device's own region when the language setting has no region subtag,
+// and the adopted manifest's available_locales list narrows the choice to what is actually on the unit.
+func TestVendorLocaleUsesPlaceCountryAndUnitAvailable(t *testing.T) {
+	store := useVendorStore(t)
+
+	// Without a manifest yet, Home.Place.Country picks the matching regional variant.
+	c := config.Config{}
+	c.Screen.Language = "es"
+	c.Home.Place.Country = "MX"
+	if got := vendorLocaleFrom(c); got != "es-MX" {
+		t.Fatalf("es + MX without manifest = %q, want es-MX", got)
+	}
+	c.Screen.Language = "en"
+	c.Home.Place.Country = "GB"
+	if got := vendorLocaleFrom(c); got != "en-US" { // a country alone never moves English off en-US
+		t.Fatalf("en + GB without manifest = %q, want en-US", got)
+	}
+	c.Screen.Language = "es-ES"
+	c.Home.Place.Country = "MX"
+	if got := vendorLocaleFrom(c); got != "es-ES" {
+		t.Fatalf("explicit es-ES + MX = %q, want es-ES", got)
+	}
+
+	// With an Echo 2nd gen manifest (es-MX, es-US, no es-ES), Spanish picks es-US by default and
+	// es-MX when Home.Place.Country is MX; German falls back to en-US.
+	writeVendorStoreFixture(t, store, "NS6575/8349", []string{"en-US"}, []string{"en-US", "es-MX", "es-US"})
+
+	c.Screen.Language = "es"
+	c.Home.Place.Country = ""
+	if got := vendorLocaleFrom(c); got != "es-US" {
+		t.Fatalf("Echo 2 es + no country = %q, want es-US", got)
+	}
+	c.Home.Place.Country = "MX"
+	if got := vendorLocaleFrom(c); got != "es-MX" {
+		t.Fatalf("Echo 2 es + MX = %q, want es-MX", got)
+	}
+	c.Home.Place.Country = "ES"
+	if got := vendorLocaleFrom(c); got != "es-US" {
+		t.Fatalf("Echo 2 es + ES (absent) = %q, want es-US", got)
+	}
+	c.Screen.Language = "de"
+	c.Home.Place.Country = "DE"
+	if got := vendorLocaleFrom(c); got != "en-US" {
+		t.Fatalf("Echo 2 de + DE = %q, want en-US", got)
+	}
+}
+
+// setLocale restarts the engine only when the effective keyword model set changes: switching de -> fr
+// on an en-US-only unit (or es-ES -> es-US on an Echo 2 already running es-US) leaves the running
+// helper untouched, while switching es-US -> es-MX restarts it.
+func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
+	t.Run("en-US-only manifest skips de to fr restart", func(t *testing.T) {
+		store := useVendorStore(t)
+		t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+		writeVendorStoreFixture(t, store, "NS6575/8349", []string{"en-US"}, []string{"en-US"})
+
+		closedDone := make(chan struct{})
+		close(closedDone)
+		var (
+			mu      sync.Mutex
+			locales []string
+		)
+		was := startVendor
+		startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+			mu.Lock()
+			locales = append(locales, locale)
+			mu.Unlock()
+			fv := &fakeVendor{done: closedDone}
+			fv.setActiveLocale("en-US")
+			return fv
+		}
+		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+		e := New(2, mic.New())
+		t.Cleanup(func() { _ = e.Close() })
+		if err := e.Use(0, vendorWord()); err != nil {
+			t.Fatal(err)
+		}
+		frame := make([]int16, mic.FrameSamples)
+		e.score(frame, e.source)
+		if !e.Ready(0) {
+			t.Fatal("slot 0 not ready")
+		}
+
+		e.SetVendorLocale("de-DE")
+		e.SetVendorLocale("fr-FR")
+
+		mu.Lock()
+		got := slices.Clone(locales)
+		mu.Unlock()
+		if !slices.Equal(got, []string{"en-US"}) {
+			t.Fatalf("started locales = %v, want single [en-US] start with no restarts", got)
+		}
+		if !e.Ready(0) {
+			t.Fatal("slot 0 lost readiness on no-op effective locale change")
+		}
+	})
+
+	t.Run("missing cache and runner ActiveLocale skip de to fr restart", func(t *testing.T) {
+		store := useVendorStore(t)
+		t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+		writeVendorStoreFixture(t, store, "NS1000/1", []string{"en-US"}, nil)
+		missingPath := filepath.Join(store, vendorwake.DirName, vendorwake.MissingName)
+		missingBody := `{"stamp":"NS1000/1|en-US","locales":["de-AT","de-CH","de-DE","fr-CA","fr-FR"]}` + "\n"
+		if err := os.WriteFile(missingPath, []byte(missingBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Screen().Language("de"); err != nil {
+			t.Fatal(err)
+		}
+
+		closedDone := make(chan struct{})
+		close(closedDone)
+		var (
+			mu      sync.Mutex
+			locales []string
+		)
+		was := startVendor
+		startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+			mu.Lock()
+			locales = append(locales, locale)
+			mu.Unlock()
+			fv := &fakeVendor{done: closedDone}
+			fv.setActiveLocale("en-US")
+			return fv
+		}
+		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+		e := New(2, mic.New())
+		t.Cleanup(func() { _ = e.Close() })
+		if err := e.Use(0, vendorWord()); err != nil {
+			t.Fatal(err)
+		}
+
+		e.SetVendorLocale("fr-FR")
+		e.SetVendorLocale("en-US")
+
+		mu.Lock()
+		got := slices.Clone(locales)
+		mu.Unlock()
+		if !slices.Equal(got, []string{"de-DE"}) {
+			t.Fatalf("started locales = %v, want single [de-DE] start with no restarts", got)
+		}
+	})
+
+	t.Run("Echo 2 skips es-ES to es-US restart and restarts on es-MX", func(t *testing.T) {
+		store := useVendorStore(t)
+		t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+		writeVendorStoreFixture(t, store, "NS6575/8349", []string{"en-US", "es-US"}, []string{"en-US", "es-MX", "es-US"})
+		if err := config.Set().Screen().Language("es"); err != nil {
+			t.Fatal(err)
+		}
+
+		closedDone := make(chan struct{})
+		close(closedDone)
+		var (
+			mu      sync.Mutex
+			locales []string
+		)
+		was := startVendor
+		startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+			mu.Lock()
+			locales = append(locales, locale)
+			mu.Unlock()
+			fv := &fakeVendor{done: closedDone}
+			eff, _ := vendorwake.ResolveKnown(store, locale)
+			fv.setActiveLocale(eff)
+			return fv
+		}
+		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+
+		e := New(2, mic.New())
+		t.Cleanup(func() { _ = e.Close() })
+		if err := e.Use(0, vendorWord()); err != nil {
+			t.Fatal(err)
+		}
+
+		// es-ES resolves to es-US, which is already running: no restart.
+		e.SetVendorLocale("es-ES")
+		// es-MX resolves to es-MX, a different model set: restarts.
+		e.SetVendorLocale("es-MX")
+
+		mu.Lock()
+		got := slices.Clone(locales)
+		mu.Unlock()
+		if !slices.Equal(got, []string{"es-US", "es-MX"}) {
+			t.Fatalf("started locales = %v, want [es-US es-MX]", got)
+		}
+	})
 }

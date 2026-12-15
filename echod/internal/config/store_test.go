@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -192,5 +193,75 @@ func TestUseWithRestorePutsPreviousStoreBack(t *testing.T) {
 	restoreInner()
 	if got := Get().Screen.Theme; got != "Mint" {
 		t.Fatalf("second restore call changed theme to %q, want Mint", got)
+	}
+}
+
+func TestOnBrainLanguageNotifiesOnChangeAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(UseWithRestore(filepath.Join(dir, "state.json")))
+
+	brainLangMu.Lock()
+	prevFns := slices.Clone(brainLangFn)
+	brainLangMu.Unlock()
+	t.Cleanup(func() {
+		brainLangMu.Lock()
+		brainLangFn = prevFns
+		brainLangMu.Unlock()
+	})
+
+	var seen []string
+	OnBrainLanguage(func(lang string) { seen = append(seen, lang) })
+
+	if err := Set().Brain().Set(Brain{Language: "fr"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set().Brain().Set(Brain{Language: "fr"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set().Brain().Set(Brain{Language: "en-GB"}); err != nil {
+		t.Fatal(err)
+	}
+
+	restoreInner := UseWithRestore(filepath.Join(dir, "inner.json"))
+	restoreInner()
+
+	want := []string{"", "fr", "en-GB", "", "en-GB"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("seen = %v, want %v", seen, want)
+	}
+}
+
+func TestOnPlaceCountryNotifiesOnChangeAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(UseWithRestore(filepath.Join(dir, "state.json")))
+
+	placeCountryMu.Lock()
+	prevFns := slices.Clone(placeCountryFn)
+	placeCountryMu.Unlock()
+	t.Cleanup(func() {
+		placeCountryMu.Lock()
+		placeCountryFn = prevFns
+		placeCountryMu.Unlock()
+	})
+
+	var seen []string
+	OnPlaceCountry(func(country string) { seen = append(seen, country) })
+
+	if err := Set().Home().Place(Place{Name: "Mexico City", Country: "MX"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set().Home().Place(Place{Name: "Monterrey", Country: "MX"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set().Home().Place(Place{Name: "London", Country: "GB"}); err != nil {
+		t.Fatal(err)
+	}
+
+	restoreInner := UseWithRestore(filepath.Join(dir, "inner.json"))
+	restoreInner()
+
+	want := []string{"", "MX", "GB", "", "GB"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("seen = %v, want %v", seen, want)
 	}
 }
