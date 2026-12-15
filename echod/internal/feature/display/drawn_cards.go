@@ -422,7 +422,7 @@ func (r *paint) zone(tiles *[]dashTile, box image.Rectangle, t dashboard.Tile) {
 	// A media player is something to press on even with nothing to tap: its sheet (media_sheet.go);
 	// so is a thermostat (climate_sheet.go), off or keeping a range with no one level to slide.
 	if t.Tap != nil || t.Adjust != nil || strings.HasPrefix(t.Entity, "media_player.") || strings.HasPrefix(t.Entity, "climate.") {
-		*tiles = append(*tiles, dashTile{r: box, action: t.Tap, adjust: t.Adjust, entity: t.Entity})
+		*tiles = append(*tiles, dashTile{r: box, action: t.Tap, adjust: t.Adjust, entity: t.Entity, name: t.Name})
 	}
 }
 

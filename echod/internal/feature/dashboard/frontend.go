@@ -82,6 +82,28 @@ func (h *haLook) word(e hass.LiveEntity, domain, class string) (string, bool) {
 	return "", false
 }
 
+// attrWord is one of an entity's state attributes in Home Assistant's words, as its frontend says it:
+// a thermostat's preset_mode of "boost_1h" as "Boost 1h". The integration's words for the translation
+// key first, then the domain's own. false when neither has the value.
+func (h *haLook) attrWord(e hass.LiveEntity, domain, attr, value string) (string, bool) {
+	if h == nil || value == "" {
+		return "", false
+	}
+	reg := h.entities[e.ID]
+	var keys []string
+	if reg.Platform != "" && reg.TranslationKey != "" {
+		keys = append(keys, "component."+reg.Platform+".entity."+domain+"."+reg.TranslationKey+
+			".state_attributes."+attr+".state."+value)
+	}
+	keys = append(keys, "component."+domain+".entity_component._.state_attributes."+attr+".state."+value)
+	for _, k := range keys {
+		if w := h.words[k]; w != "" {
+			return w, true
+		}
+	}
+	return "", false
+}
+
 // withListing is h with the registry's entries replaced by listing's: what the registry says now, the
 // icons and words kept.
 func (h *haLook) withListing(listing []hass.Registered) *haLook {
