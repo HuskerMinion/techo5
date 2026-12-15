@@ -827,6 +827,13 @@ def test_dts(ktree: Path, patched: Path) -> None:
     assert "regulator-min-microvolt = <1150000>;" in vproc and "regulator-max-microvolt = <1300000>;" in vproc
     hog = cronos_txt.split("sym827-vsel-hog {", 1)[1].split("};", 1)[0]
     assert "gpio-hog;" in hog and "gpios = <34 GPIO_ACTIVE_HIGH>;" in hog and "output-high;" in hog
+    # The Spot runs the same Amazon SYM827 driver: GPIO34 reads output-high under its 4.9, so the same
+    # VSEL1 run register, the same hog and the same range.
+    rook_vproc = rook_txt.split("sym827_vproc: regulator@60 {", 1)[1].split("};", 1)[0]
+    assert "fcs,suspend-voltage-selector = <0>;" in rook_vproc
+    assert "regulator-min-microvolt = <1150000>;" in rook_vproc and "regulator-max-microvolt = <1300000>;" in rook_vproc
+    rook_hog = rook_txt.split("sym827-vsel-hog {", 1)[1].split("};", 1)[0]
+    assert "gpio-hog;" in rook_hog and "gpios = <34 GPIO_ACTIVE_HIGH>;" in rook_hog and "output-high;" in rook_hog
     cpu_opps = dict(re.findall(r"opp-hz = /bits/ 64 <(\d+)>;\s*opp-microvolt = <(\d+)>;",
                                soc_txt.split("cpu_opp_table:", 1)[1].split("gpu_opp_table:", 1)[0]))
     assert cpu_opps == {"600000000": "1150000", "624000000": "1150000", "741000000": "1150000",
