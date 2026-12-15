@@ -383,7 +383,16 @@ func (p Paths) writeBoot(img []byte) error {
 		return fmt.Errorf("the %s partition does not read back what was written", p.Board.Partition())
 	}
 	if p.Board == Cronos {
-		p.removeFile("writing") // whole and read back: the usual guard applies again
+		// Whole and read back: the usual guard applies again once the mark is gone. The write itself
+		// succeeded, so a mark that will not go is not a failed write (the callers would put the
+		// previous kernel back over a good one); it is said loudly instead, since left there it lets
+		// a later write past the guard. Clear drops it while the partition holds a known image.
+		if err := os.Remove(p.file("writing")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			Log("THE WRITING MARK COULD NOT BE REMOVED (%v): the %s partition is whole, but until %s is gone a later write is not checked against what the partition holds",
+				err, p.Board.Partition(), p.file("writing"))
+		} else {
+			syncDir(p.Dir)
+		}
 	}
 	return nil
 }

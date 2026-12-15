@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -668,5 +669,27 @@ func TestCronosWritingMarkBounds(t *testing.T) {
 	}
 	if err := r.p.writeBoot(running); err != nil || !r.holds(running) {
 		t.Fatalf("the way back after Clear = %v", err)
+	}
+}
+
+// A writing mark that cannot be removed after a whole write is said loudly, and the write still counts
+// as done: callers that took it for a failed write would put the previous kernel back over a good one.
+func TestCronosWritingMarkThatStaysIsSaid(t *testing.T) {
+	running := mkCronosImage(t, "6.18", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18next", cronos618Cmdline, true)
+	r := newCronosRig(t, running, nil)
+	// A non-empty directory in the mark's place: it exists, and os.Remove fails on it.
+	if err := os.MkdirAll(filepath.Join(r.p.file("writing"), "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	old := Log
+	Log = func(format string, a ...any) { said = append(said, fmt.Sprintf(format, a...)) }
+	defer func() { Log = old }()
+	if err := r.p.writeBoot(next); err != nil || !r.holds(next) {
+		t.Fatalf("writeBoot with a mark that cannot be removed = %v", err)
+	}
+	if !strings.Contains(strings.Join(said, "\n"), "THE WRITING MARK COULD NOT BE REMOVED") {
+		t.Fatalf("the mark left behind was not said: %q", said)
 	}
 }
