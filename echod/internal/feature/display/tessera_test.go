@@ -692,3 +692,32 @@ func pixels(img *image.RGBA, r image.Rectangle) (out []byte) {
 	}
 	return out
 }
+
+// On a page without a title, a clock the layout names among its items stays at the right like the automatic
+// one, however wide the items before it are.
+func TestTesseraBarKeepsANamedClockRightWithoutATitle(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Now()
+	draw := func(clock bool) (*image.RGBA, image.Rectangle) {
+		var bar []tessera.BarItem
+		for range 8 {
+			bar = append(bar, tessera.BarItem{Kind: "text", Text: "1013.25 hPa"})
+		}
+		if clock {
+			bar = append(bar, tessera.BarItem{Kind: "clock"})
+		}
+		r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		v := tessera.View{Columns: 4, Rows: 3, Pages: []tessera.PageView{{Bar: bar}}}
+		r.draw(scene{now: now, phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessera: v, tessOn: true})
+		w := r.barItem(tessera.BarItem{Kind: "clock"}, 0, 0, dashPal{}, now, false)
+		return r.dst, image.Rect(showWide-r.s(dashSide)-w, 0, showWide, r.s(tessBarH))
+	}
+	named, part := draw(true)
+	auto, _ := draw(false)
+	if !slices.Equal(pixels(named, part), pixels(auto, part)) {
+		t.Error("a named clock on a page without a title is not drawn at the right")
+	}
+	if slices.Equal(pixels(named, part), pixels(newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))).dst, part)) {
+		t.Error("no clock drawn at all")
+	}
+}

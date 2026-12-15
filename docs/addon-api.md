@@ -376,7 +376,9 @@ capability. Sent once after `hello`, with what it is then, and after that on eac
 
 `delay_ms` (not sent where the device does not say): how long what the device has taken off `audio.sock`
 takes to be heard. What is still in the socket is not in it: the add-on adds its own. Nor is the extra
-delay of a Bluetooth speaker the device plays to.
+delay of a Bluetooth speaker the device plays to. It counts the device's add-on audio ring as full, which
+it is while a stream plays steadily; just after the stream starts or catches up after a gap, the ring is
+emptier and the value runs up to about 85 ms high.
 
 The stream is held while something else has the speaker: a call or drop in, a notification's chime,
 other music, and, with

@@ -277,10 +277,16 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 	for i := len(p.Bar) - 1; i >= 0; i-- {
 		order = append(order, p.Bar[i])
 	}
-	// Without a title the layout's items start at the left, where it would stand; the time stays right.
+	// Without a title the layout's items start at the left, where it would stand; the time stays right,
+	// a clock the layout names among them too, so it is placed first and never lost to a wide item.
 	left := title == ""
 	if left {
 		order = order[:len(order)-len(p.Bar)]
+		for _, it := range p.Bar {
+			if it.Kind == "clock" {
+				order = append(order, it)
+			}
+		}
 	}
 	for _, it := range order {
 		w := r.barItem(it, right, base, pal, now, false)
@@ -293,6 +299,9 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 	if left {
 		at := x
 		for _, it := range p.Bar {
+			if it.Kind == "clock" {
+				continue
+			}
 			w := r.barItem(it, right, base, pal, now, false)
 			if at+w > right {
 				break
