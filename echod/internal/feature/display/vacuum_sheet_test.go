@@ -4,6 +4,7 @@ package display
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
 	"path/filepath"
 	"slices"
@@ -184,5 +185,230 @@ func TestATapOnAVacuumOpensItsSheet(t *testing.T) {
 	}
 	if c := got(); len(c) != 2 {
 		t.Fatalf("Done called %+v", c[2:])
+	}
+}
+
+// vacuumRooms is n rooms, the first half on floor 0 and the rest on floor 1 when floors is set.
+func vacuumRooms(n int, floors bool) []vacuumRoom {
+	var out []vacuumRoom
+	for i := range n {
+		r := vacuumRoom{ID: fmt.Sprintf("area_%d", i), Name: fmt.Sprintf("Room %d", i)}
+		if floors && i >= n/2 {
+			r.Floor = 1
+		}
+		if i%2 == 0 {
+			r.Icon = "sofa"
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Spot, Locate, the suction speeds and the rooms are each on the sheet only where the vacuum says it
+// takes them, and never while it is unavailable; with rooms the sheet still fits the panel, every part
+// on it and none over another, and shows a floor at a time and a page of rooms at a time.
+func TestTheVacuumSheetOffersRoomsSpotLocateAndSuction(t *testing.T) {
+	all := 31676 | vacuumCleanSpot
+	speeds := []string{"silent", "standard", "strong", "turbo", "max"}
+	for _, c := range []struct {
+		name                                          string
+		now                                           vacuumNow
+		picks                                         []string
+		spot, locate, speed, room, floor, more, clean int
+	}{
+		{"everything, one floor", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all, Speeds: speeds, Speed: "turbo",
+			Rooms: vacuumRooms(7, false)}, []string{"area_3"}, 1, 1, 5, 7, 0, 0, 1},
+		{"two floors", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all, Speeds: speeds,
+			Rooms: vacuumRooms(10, true), Floors: []string{"Ground", ""}}, nil, 1, 1, 5, 5, 2, 0, 0},
+		{"more rooms than fit", vacuumNow{Entity: "vacuum.a", State: "cleaning", Features: all,
+			Rooms: vacuumRooms(24, false)}, []string{"area_0", "area_23"}, 1, 1, 0, -1, 0, -1, 1},
+		{"no clean_area", vacuumNow{Entity: "vacuum.a", State: "docked", Features: all &^ vacuumCleanArea, Speeds: speeds,
+			Rooms: vacuumRooms(7, false)}, nil, 1, 1, 5, 0, 0, 0, 0},
+		{"says nothing", vacuumNow{Entity: "vacuum.a", State: "docked", Features: -1, Speeds: speeds,
+			Rooms: vacuumRooms(7, false)}, nil, 0, 0, 0, 0, 0, 0, 0},
+		{"unavailable", vacuumNow{Entity: "vacuum.a", State: "unavailable", Features: all, Speeds: speeds,
+			Rooms: vacuumRooms(7, false)}, nil, 0, 0, 0, 0, 0, 0, 0},
+		{"unlinked", vacuumNow{Entity: "vacuum.a", State: "docked", Features: 28700, Unmapped: true}, nil, 0, 0, 0, 0, 0, 0, 0},
+	} {
+		for _, size := range []image.Point{{showWide, showHigh}, {1280, 800}, {1920, 1080}} {
+			img := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
+			r := newRenderer(img)
+			r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessOn: true,
+				dashVacuum: &vacuumView{now: c.now, picks: c.picks}})
+			r.zmu.Lock()
+			zones, card := r.vacuumZones, r.vacuumCard
+			r.zmu.Unlock()
+			name := fmt.Sprintf("%s at %v", c.name, size)
+			if card.Empty() || !card.In(img.Bounds()) {
+				t.Errorf("%s: the sheet %v is not on the panel", name, card)
+			}
+			count := map[int]int{}
+			for i, z := range zones {
+				count[z.kind]++
+				if !z.r.In(card) {
+					t.Errorf("%s: part %d at %v outside the sheet %v", name, z.kind, z.r, card)
+				}
+				for _, o := range zones[i+1:] {
+					if z.r.Overlaps(o.r) {
+						t.Errorf("%s: part %d at %v over part %d at %v", name, z.kind, z.r, o.kind, o.r)
+					}
+				}
+			}
+			want := map[int]int{vacuumPartSpot: c.spot, vacuumPartLocate: c.locate, vacuumPartSpeed: c.speed,
+				vacuumPartFloor: c.floor, vacuumPartMore: c.more, vacuumPartClean: c.clean, vacuumPartDone: 1}
+			if c.room >= 0 {
+				want[vacuumPartRoom] = c.room
+			} else {
+				// As many as fit: a page of them and the key to the next on the Show 5, all of them
+				// where there is room.
+				delete(want, vacuumPartMore)
+				paged := count[vacuumPartMore] == 1 && count[vacuumPartRoom] >= 3 && count[vacuumPartRoom] < len(c.now.Rooms)
+				whole := count[vacuumPartMore] == 0 && count[vacuumPartRoom] == len(c.now.Rooms)
+				if !(paged || whole) || (size.Y == showHigh && !paged) {
+					t.Errorf("%s: %d rooms of %d, %d keys to the next page", name, count[vacuumPartRoom], len(c.now.Rooms), count[vacuumPartMore])
+				}
+			}
+			for kind, n := range want {
+				if count[kind] != n {
+					t.Errorf("%s: %d of part %d, want %d (parts %v)", name, count[kind], kind, n, count)
+				}
+			}
+		}
+	}
+	if !(vacuumNow{State: "docked", Features: 28700, Unmapped: true}).unlinked() {
+		t.Error("a robot with no room linked does not say where to link them")
+	}
+	if (vacuumNow{State: "docked", Features: 28700 &^ vacuumCleanArea, Unmapped: true}).unlinked() {
+		t.Error("a robot that cannot clean by area says to link its rooms")
+	}
+}
+
+// Rooms that do not fit come a page at a time, the last place a key to the next page, and the pages
+// go round; rooms that fit come all at once.
+func TestRoomPage(t *testing.T) {
+	rooms := []int{0, 1, 2, 3, 4, 5, 6}
+	if got, more := roomPage(rooms, 9, 0); !slices.Equal(got, rooms) || more {
+		t.Errorf("all fit: %v %v", got, more)
+	}
+	for page, want := range [][]int{{0, 1, 2}, {3, 4, 5}, {6}, {0, 1, 2}} {
+		if got, more := roomPage(rooms, 4, page); !slices.Equal(got, want) || !more {
+			t.Errorf("page %d: %v %v, want %v", page, got, more, want)
+		}
+	}
+}
+
+// vacuumRoomsLayout is a Tessera layout with a vacuum that offers everything, its rooms on two floors
+// and its suction speeds with the add-on's words.
+func vacuumRoomsLayout() *tessera.Layout {
+	slot := func(n int) *int { return &n }
+	x, _ := json.Marshal(map[string]any{
+		"fan": map[string]any{"o": []string{"quiet", "max"}, "l": []string{"Quiet", "Max"}},
+		"vc": map[string]any{
+			"rooms": []any{
+				[]any{"kitchen", "Kitchen", "", 0}, []any{"hall", "Hall", "", 0}, []any{"bath", "Bath", "", 0},
+				[]any{"attic", "Attic", "", 1},
+			},
+			"floors": []string{"Ground", "Top"},
+		},
+	})
+	a, _ := json.Marshal(map[string]any{"supported_features": 31676 | vacuumCleanSpot, "fan_speed": "quiet"})
+	return &tessera.Layout{
+		Rev:   "0123456789abcdef",
+		Begin: tessera.Begin{Pages: 1, Tiles: 1},
+		Pages: []tessera.Page{{P: 0, Title: "Home", Items: json.RawMessage(`[]`)}},
+		Tiles: []tessera.Tile{{I: 0, Slot: slot(0), Entity: "vacuum.robot", Name: "Robot", State: "docked",
+			O: json.RawMessage(`{}`), A: a, X: x}},
+	}
+}
+
+// Rooms are picked in the order they are tapped, each showing its place, and a second tap lets one go;
+// the floors show their own rooms; the clean key cleans the ones picked in that order and lets them all
+// go. Spot, Locate and a suction speed each call their own action, and the speed asked for is shown.
+func TestTheVacuumSheetCleansTheRoomsPicked(t *testing.T) {
+	if !slices.Contains(dashboard.Modes(), config.DashboardTessera) {
+		t.Skip("no Tessera on this device: the dashboard is Off in that mode")
+	}
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
+		t.Fatal(err)
+	}
+	tessera.Preview(vacuumRoomsLayout(), 4, 2)
+	t.Cleanup(func() { tessera.Preview(nil, 0, 0) })
+	got := tessCalls(t)
+
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	if !d.openVacuum("vacuum.robot") {
+		t.Fatal("no sheet")
+	}
+	draw := func() {
+		s := scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessOn: true}
+		s.tessera, _ = tessera.Current()
+		d.tessSheetViews(&s)
+		r.draw(s)
+	}
+	tap := func(kind, index int) {
+		t.Helper()
+		draw()
+		r.zmu.Lock()
+		zones := slices.Clone(r.vacuumZones)
+		r.zmu.Unlock()
+		for _, z := range zones {
+			if z.kind == kind && z.index == index {
+				d.tessTap((z.r.Min.X+z.r.Max.X)/2, (z.r.Min.Y+z.r.Max.Y)/2)
+				return
+			}
+		}
+		t.Fatalf("the sheet has no part %d/%d in %v", kind, index, zones)
+	}
+	rooms := func() (ids []int) {
+		draw()
+		r.zmu.Lock()
+		defer r.zmu.Unlock()
+		for _, z := range r.vacuumZones {
+			if z.kind == vacuumPartRoom {
+				ids = append(ids, z.index)
+			}
+		}
+		return ids
+	}
+	if ids := rooms(); !slices.Equal(ids, []int{0, 1, 2}) {
+		t.Fatalf("the first floor shows rooms %v", ids)
+	}
+	tap(vacuumPartRoom, 2) // Bath
+	tap(vacuumPartRoom, 0) // Kitchen
+	tap(vacuumPartRoom, 1) // Hall
+	tap(vacuumPartRoom, 0) // Kitchen again: let go
+	tap(vacuumPartFloor, 1)
+	if ids := rooms(); !slices.Equal(ids, []int{3}) {
+		t.Fatalf("the top floor shows rooms %v", ids)
+	}
+	tap(vacuumPartRoom, 3) // Attic
+	if v := d.vacuumViewNow(); v == nil || !slices.Equal(v.picks, []string{"bath", "hall", "attic"}) {
+		t.Fatalf("picked %+v", v)
+	}
+	if c := got(); len(c) != 0 {
+		t.Fatalf("picking called %+v", c)
+	}
+	tap(vacuumPartClean, 0)
+	c := got()
+	if len(c) != 1 || c[0].Service != "vacuum.clean_area" || c[0].Data["entity_id"] != "vacuum.robot" ||
+		c[0].Templates["cleaning_area_id"] != `{{ ["bath","hall","attic"] }}` {
+		t.Fatalf("clean called %+v", c)
+	}
+	if v := d.vacuumViewNow(); v == nil || len(v.picks) != 0 || v.now.State != "cleaning" {
+		t.Fatalf("after clean the sheet shows %+v", v)
+	}
+
+	tap(vacuumPartSpot, 0)
+	tap(vacuumPartLocate, 0)
+	tap(vacuumPartSpeed, 1)
+	c = got()
+	if len(c) != 4 || c[1].Service != "vacuum.clean_spot" || c[2].Service != "vacuum.locate" ||
+		c[3].Service != "vacuum.set_fan_speed" || c[3].Data["fan_speed"] != "max" {
+		t.Fatalf("spot, locate and max called %+v", c[1:])
+	}
+	if v := d.vacuumViewNow(); v == nil || v.now.Speed != "max" || v.now.speedWord(1) != "Max" {
+		t.Fatalf("after max the sheet shows %+v", v)
 	}
 }
