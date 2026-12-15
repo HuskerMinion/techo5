@@ -1215,6 +1215,19 @@ other Shows don't have the switches.
 - **Swipe between clock styles**: on by default. Turn it off (setup page, Screen, or the
   switch in Home Assistant) so a swipe across the clock leaves its style alone. It's off whenever
   **Tap on the clock** is *Nothing*, too.
+- **Faces in swipe rotation** (setup page, Screen tab): choose which built-in clock styles and
+  installed add-on home faces take part in a swipe across the clock (and in auto-cycle), and set
+  their order with the **Up** and **Down** buttons. By default every installed face takes part in
+  the usual order. Faces that are later removed are skipped, and newly installed add-on faces are
+  added at the end. If the current face is unticked, it stays on screen until you swipe, which goes
+  to the first ticked face.
+- **Auto-cycle through the chosen faces** (setup page, Screen tab): off by default. Turn it on and
+  pick an interval (1, 2, 5, 10 or 30 minutes; 2 minutes is the default when turned on) to step
+  automatically through the ticked faces in order. Auto-cycle pauses during a voice turn, sheet,
+  alarm or timer ring, Now Playing or any overlay, and while the screen is off or dimmed to the
+  night light, and never wakes the screen. Home Assistant's **Clock style** select and the setup
+  page keep showing your saved face while auto-cycle displays another one, so nothing is written to
+  flash on each step.
 - **Swipe for volume**: on by default. Turn it off (setup page, Screen, or the switch in Home
   Assistant) so a swipe up or down on the clock, now playing, the weather or the Bluetooth page leaves
   the volume alone (on now playing following another player, that player's volume: see **Now playing

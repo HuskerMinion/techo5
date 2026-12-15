@@ -171,6 +171,8 @@ type Display struct {
 	// word that answers a hold on the clock (clockHeld).
 	styleNamed      string
 	styleNamedUntil time.Time
+	// styleCycle tracks eligible time toward the next automatic clock-style step (style_cycle.go).
+	styleCycle styleCycle
 	// clockUp is the last frame having been the clock page itself, in whatever style: not the light
 	// before an alarm, the screensaver, the night clock or another page. A swipe turns the style only
 	// on it.
@@ -661,6 +663,7 @@ func build() *Display {
 		OwnFonts: ownFonts, AddFont: d.addOwnFont, RemoveFont: d.removeOwnFont, MaxFont: fonts.MaxOwnFile,
 		Taps: clockTapOptions(), TapNow: clockTapIndex, ChooseTap: func(i int) { setClockTap(d.clockTap, i) }, Places: maxWorld,
 		Swipe: func(on bool) { setStyleSwipe(d.styleSwipeSw, on) }, VolumeSwipe: func(on bool) { setVolumeSwipe(d.volumeSwipeSw, on) },
+		SwipeFaces: swipeFaceOptions, SwipeRotationChanged: d.swipeRotationChanged,
 		IgnoreRoomLights: d.setRoomLightsIgnored, GlowNow: d.glowSetting, SetGlow: func(v int) { d.setGlow(v, false) },
 		ShowMicOffHere: func() bool { return muteLightSaysIt() }, ShowMicOff: func(on bool) { setMicOffPillSaved(d.micOffSw, on, d.wake) },
 		Calendar: d.lookChoices(),
@@ -810,6 +813,26 @@ func build() *Display {
 }
 
 func (d *Display) Name() string { return "screen" }
+
+// styleCycleEligible reports whether a frame on a Show, Skylight or Panel is an unobstructed,
+// daytime plain clock (or add-on home face) where auto-cycle may advance. It pauses during turns,
+// sheets, alarm/timer rings, Now Playing, dimmed night light, or any overlay.
+func styleCycleEligible(s *scene, boring, answerUp bool) bool {
+	return boring &&
+		!s.redClock && !s.nightDim &&
+		s.sunrise == 0 && s.slideshowScreensaver == nil &&
+		s.call.Phase == phone.Idle &&
+		s.cue == "" && !s.turnOver && !answerUp &&
+		!s.showDrawer && !s.appsPop &&
+		!s.setupAsking && !s.pin.open &&
+		!s.showNotification && !s.showReminder && s.popup == nil &&
+		!s.showAnnouncement && !s.announceRecording &&
+		s.addonCard == nil && s.photoHide == nil &&
+		!s.updateActive && s.portal == nil && s.camtest == nil && s.qrscan == nil &&
+		!s.showVolume && !s.volSlider.open && !s.showVideoAsk && !s.showCastAsk &&
+		s.dashColor == nil && s.dashMedia == nil && s.dashClimate == nil &&
+		s.dashFan == nil && s.dashAlarm == nil && s.dashLibrary == nil
+}
 
 // turnShown is whether the turn's picture is the page: nothing drawn before it in render.draw has the
 // screen. Only then does it need its fast frames.
@@ -3291,6 +3314,7 @@ func (d *Display) frame() (next time.Duration) {
 	ring := d.ringing(now)
 	call := phone.Get().State()
 	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive()) {
+		d.styleCycle.pause()
 		if video.Get().State().Active() {
 			video.Get().Covered(true)
 		}
@@ -3331,6 +3355,7 @@ func (d *Display) frame() (next time.Duration) {
 		lit := d.on
 		d.mu.Unlock()
 		if !lit {
+			d.styleCycle.pause()
 			d.addonFaceOff()
 			d.saverDown()
 			return time.Minute
@@ -3356,6 +3381,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.idleDimTick(now, on, busy, night)
 	if !on || d.firstRunActive() {
+		d.styleCycle.pause()
 		d.saverDown() // the frames below that draw no screensaver return before it is looked for
 	}
 	if d.firstRunActive() {
@@ -3457,6 +3483,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Unlock()
 	if booting {
+		d.styleCycle.pause()
 		d.r.drawSplash(d.logo, now.Sub(started))
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
@@ -3878,6 +3905,10 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Lock()
 	d.callShown = s.callButton
 	d.mu.Unlock()
+
+	if d.styleCycleStep(now, styleCycleEligible(&s, boring, d.answerUp(now))) {
+		d.wake()
+	}
 
 	if s.showVideo && s.videoLive {
 		// The picture's own frames go to the panel (paintVideo); the canvas holds only the controls.

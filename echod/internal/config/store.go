@@ -202,6 +202,8 @@ func (st *Store) Get() Config {
 	}
 	c.Timers.Local = slices.Clone(st.c.Timers.Local)
 	c.Screen.WorldClocks = slices.Clone(st.c.Screen.WorldClocks)
+	c.Screen.SwipeOrder = slices.Clone(st.c.Screen.SwipeOrder)
+	c.Screen.SwipeExclude = slices.Clone(st.c.Screen.SwipeExclude)
 	c.Home.Slideshow.Exclude = slices.Clone(st.c.Home.Slideshow.Exclude)
 	c.Home.Slideshow.Sources = slices.Clone(st.c.Home.Slideshow.Sources)
 	c.Home.Slideshow.Hidden = slices.Clone(st.c.Home.Slideshow.Hidden)

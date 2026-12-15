@@ -97,8 +97,15 @@ func clockStyleChosen() clockStyleChoice {
 }
 
 // clockStyle is the style in force; an unknown one, from a newer build or a removed add-on, is the
-// classic face.
-func clockStyle() string { return clockStyleChosen().value }
+// classic face. While auto-cycle is running it returns the transient cycled face without writing
+// flash on every interval tick.
+func clockStyle() string {
+	list := clockStyleList()
+	if v, ok := activeCycleStyle(list); ok {
+		return v
+	}
+	return list[clockStyleIndexIn(list)].value
+}
 
 // clockStyleOptions are the styles' names for Home Assistant and the setup page, which stay in English
 // whatever the screen's language: Home Assistant chooses one by its name.
@@ -190,6 +197,8 @@ func (d *Display) setClockStyleChoice(c clockStyleChoice) bool {
 		slog.Error("saving the clock style failed", "err", err)
 		return false
 	}
+	clearCycleStyle()
+	d.styleCycle.reset()
 	if d.clockStyleSel != nil {
 		d.clockStyleSel.Set(c.label)
 	}
@@ -233,12 +242,14 @@ func (d *Display) setClockStyleDrawn(drawn string) bool {
 const styleNameFor = 1500 * time.Millisecond
 
 // stepClockStyle turns to the next style (+1) or the one before (-1), from a swipe across the clock,
-// and says its name for a moment.
+// following the owner's configured swipe faces and order, and says its name for a moment.
 func (d *Display) stepClockStyle(step int) {
-	list := clockStyleList()
-	n := len(list)
-	i := ((clockStyleIndexIn(list)+step)%n + n) % n
-	c := list[i]
+	sc := config.Get().Screen
+	list := swipeClockStyles(clockStyleList(), sc.SwipeOrder, sc.SwipeExclude)
+	c, ok := stepSwipeStyle(list, clockStyle(), step)
+	if !ok {
+		return
+	}
 	d.mu.Lock()
 	d.styleNamed, d.styleNamedUntil = clockStyleNameFor(c), time.Now().Add(styleNameFor)
 	d.mu.Unlock()
