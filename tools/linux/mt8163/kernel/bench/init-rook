@@ -1027,7 +1027,7 @@ R=${SC_RUN:-/run}/speaker
 mkdir -p "$R" && chmod 700 "$R"
 T=$R/summary
 : > "$T"
-rm -f "$R/guard"
+rm -f "$R/guard" "$R/guard-ready"
 guard=; play=; rec=
 res() { echo "  $*" >> "$T"; }
 TONE=${SC_RUN:-/run}/tone.wav
@@ -1136,16 +1136,25 @@ if [ "$MODE" = play ]; then
 			for v in "${p%%,*}" "${p##*,}"; do
 				case "$v" in ''|*[!0-9]*) trip=1 ;; *) [ "$v" -gt $PCMV_MAX ] && trip=1 ;; esac
 			done
-			if [ -n "$trip" ]; then
-				amp_off; killall aplay 2>/dev/null; echo "GUARD: gain $g pcm $p" >> "$R/guard"; exit 0
+			# Once tripped it stays so: the report first (the amplifier gate reads it), then the amplifier
+			# off and the tone stopped at every tick until the script ends, so a trip that lands just as
+			# the gate passes still wins.
+			[ -n "$trip" ] && [ ! -s "$R/guard" ] && echo "GUARD: gain $g pcm $p" >> "$R/guard"
+			if [ -s "$R/guard" ]; then
+				amp_off; killall aplay 2>/dev/null
+			else
+				: > "$R/guard-ready"
 			fi
 			sleep 0.2 2>/dev/null || sleep 1
-		done ) &
+		done
+		# The script ended without its own clean-up (killed outright): the amplifier off all the same.
+		amp_off; killall aplay 2>/dev/null ) &
 		guard=$!
-		sleep 0.4 2>/dev/null || sleep 1
-		# The amplifier goes on only with the guard running and not tripped.
-		if [ -s "$R/guard" ] || ! kill -0 "$guard" 2>/dev/null; then
-			res "play: REFUSED, the guard is not running${R:+ ($(cat "$R/guard" 2>/dev/null))}"
+		# The amplifier goes on only once the guard has made a clean pass, while it runs and has not tripped.
+		n=0
+		while [ ! -e "$R/guard-ready" ] && [ $n -lt 30 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n + 1)); done
+		if [ ! -e "$R/guard-ready" ] || [ -s "$R/guard" ] || ! kill -0 "$guard" 2>/dev/null; then
+			res "play: REFUSED, the guard tripped or never made a clean pass $(cat "$R/guard" 2>/dev/null)"
 			st=none
 		else
 			put "$AMP" On
