@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestWeatherEntity(t *testing.T) {
 	for _, c := range []struct{ saved, want string }{
@@ -48,5 +52,73 @@ func TestWiringTheRadioKeepsTheDevicesOwnStations(t *testing.T) {
 	}
 	if r := st.Get().Home.Radio; len(r.Own) != 0 || r.Service != "script.play_radio" {
 		t.Errorf("after clearing the own stations: %+v", r)
+	}
+}
+
+func TestSlideshowArtMigration(t *testing.T) {
+	cases := []struct {
+		name     string
+		json     string
+		wantMode string
+		wantArt  bool
+	}{
+		{
+			name:     "old true becomes instead",
+			json:     `{"home":{"slideshow":{"mode":"background","weather_art":true}}}`,
+			wantMode: SlideshowArtInstead,
+			wantArt:  true,
+		},
+		{
+			name:     "old false stays off",
+			json:     `{"home":{"slideshow":{"mode":"background","weather_art":false}}}`,
+			wantMode: "",
+			wantArt:  false,
+		},
+		{
+			name:     "new between stays between",
+			json:     `{"home":{"slideshow":{"mode":"background","weather_art_mode":"between"}}}`,
+			wantMode: SlideshowArtBetween,
+			wantArt:  false,
+		},
+		{
+			name:     "new instead stays instead",
+			json:     `{"home":{"slideshow":{"mode":"background","weather_art":true,"weather_art_mode":"instead"}}}`,
+			wantMode: SlideshowArtInstead,
+			wantArt:  true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(path, []byte(c.json), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := st.Get().Home.Slideshow
+			if got := s.WeatherArtMode(); got != c.wantMode {
+				t.Errorf("WeatherArtMode() = %q, want %q", got, c.wantMode)
+			}
+			if s.ArtMode != c.wantMode {
+				t.Errorf("ArtMode = %q, want %q", s.ArtMode, c.wantMode)
+			}
+			if s.Art != c.wantArt {
+				t.Errorf("Art = %v, want %v", s.Art, c.wantArt)
+			}
+		})
+	}
+
+	// Unmigrated in-memory Slideshow structs still resolve Art: true as instead.
+	if got := (Slideshow{Art: true}).WeatherArtMode(); got != SlideshowArtInstead {
+		t.Errorf("unmigrated Art: true gave %q, want %q", got, SlideshowArtInstead)
+	}
+	if got := (Slideshow{ArtMode: "bogus"}).WeatherArtMode(); got != "" {
+		t.Errorf("unknown ArtMode gave %q, want empty", got)
+	}
+	// Equal compares ArtMode so switching between off and between is detected.
+	if (Slideshow{}).Equal(Slideshow{ArtMode: SlideshowArtBetween}) {
+		t.Error("Equal ignored ArtMode")
 	}
 }

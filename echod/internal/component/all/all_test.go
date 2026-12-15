@@ -279,7 +279,7 @@ var registered = []string{
 	"slideshow_screensaver_weather",
 	"slideshow_shuffle",
 	"slideshow_subfolders",
-	"slideshow_weather_art",
+	"slideshow_weather_art_mode",
 	"slideshow_whole_photo",
 	"slideshow_caption",
 	"cast",

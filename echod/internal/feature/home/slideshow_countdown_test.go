@@ -120,11 +120,11 @@ func TestThePhotoCountdown(t *testing.T) {
 		t.Errorf("halfway through the hold, %v gone, want half", p)
 	}
 
-	f.SetSlideshowArt(true)
+	f.ChooseSlideshowArt(config.SlideshowArtInstead)
 	if _, ok := f.SlideshowProgress(time.Now()); ok {
 		t.Error("a countdown over the weather art, which has no photos to count")
 	}
-	f.SetSlideshowArt(false)
+	f.ChooseSlideshowArt("")
 	f.ChooseSlideshowMode(config.SlideshowBackground)
 	if _, ok := f.SlideshowProgress(time.Now()); ok {
 		t.Error("a countdown in Background mode, behind the clock")

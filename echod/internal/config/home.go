@@ -229,9 +229,15 @@ type Slideshow struct {
 	// sides, rather than cropped to fill the screen (the default), which cuts off much of a tall photo.
 	WholePhoto bool `json:"whole_photo,omitempty"`
 
-	// Art shows weather art in place of the photos: a landscape the device draws for the weather and
-	// the time of day (display/weather_art.go). Source is kept, for turning it off again.
+	// Art is the older boolean for weather art in place of photos, kept alongside ArtMode so an older
+	// daemon reading this file still sees "instead" as on, and old files with weather_art: true migrate
+	// to SlideshowArtInstead on load.
 	Art bool `json:"weather_art,omitempty"`
+
+	// ArtMode chooses how weather art (display/weather_art.go) is shown: empty for off,
+	// SlideshowArtInstead in place of photos, or SlideshowArtBetween every fifth photo. Source is kept
+	// for turning it back off.
+	ArtMode string `json:"weather_art_mode,omitempty"`
 
 	// Pairs shows two tall photos side by side, each filling half the screen, rather than one with
 	// blurred sides. The Show only: a round screen has no halves.
@@ -266,6 +272,7 @@ func (s Slideshow) Equal(o Slideshow) bool {
 		s.EverySeconds == o.EverySeconds &&
 		s.WholePhoto == o.WholePhoto &&
 		s.Art == o.Art &&
+		s.ArtMode == o.ArtMode &&
 		s.Pairs == o.Pairs &&
 		s.Caption == o.Caption &&
 		s.ImmichFavorites == o.ImmichFavorites &&
@@ -386,6 +393,33 @@ const (
 	SlideshowBackground  = "background"  // behind the ordinary idle page, always on
 	SlideshowScreensaver = "screensaver" // full screen, after idle
 )
+
+// The slideshow's weather art modes (Slideshow.ArtMode). Empty is off.
+const (
+	SlideshowArtInstead = "instead" // in place of photos, as the old weather_art boolean did
+	SlideshowArtBetween = "between" // every fifth photo, for one photo's interval
+)
+
+// WeatherArtMode returns the active weather art choice: empty for off, SlideshowArtInstead, or
+// SlideshowArtBetween. An unmigrated Art: true reads as SlideshowArtInstead.
+func (s Slideshow) WeatherArtMode() string {
+	switch s.ArtMode {
+	case SlideshowArtInstead, SlideshowArtBetween:
+		return s.ArtMode
+	}
+	if s.Art {
+		return SlideshowArtInstead
+	}
+	return ""
+}
+
+// migrateSlideshowArt lifts an old weather_art: true into ArtMode on load so upgraded devices stay
+// on "instead" without needing a manual change.
+func (c *Config) migrateSlideshowArt() {
+	if c.Home.Slideshow.Art && c.Home.Slideshow.ArtMode == "" {
+		c.Home.Slideshow.ArtMode = SlideshowArtInstead
+	}
+}
 
 // The screensaver's clock/date overlay. Empty is the normal, full-size clock.
 const (

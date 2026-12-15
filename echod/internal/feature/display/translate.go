@@ -13,6 +13,9 @@ func tr(key string) string { return locale.Text(screenLang(), key) }
 
 // Lists are translated at draw time; their order and stored option values do not change.
 func slideshowLabels() []string { return []string{tr("ui_off"), tr("background"), tr("screensaver")} }
+func weatherArtLabels() []string {
+	return []string{tr("ui_off"), tr("option_instead_of_photos"), tr("option_between_photos")}
+}
 func repeatLabels() []string {
 	return []string{tr("once"), tr("every_day"), tr("weekdays"), tr("weekends")}
 }

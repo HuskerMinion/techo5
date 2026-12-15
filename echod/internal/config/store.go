@@ -175,6 +175,7 @@ func Load(path string) (*Store, error) {
 	st.c.moveSounds()
 	st.c.rescaleNightLight()
 	st.announceLang = st.c.moveLanguage()
+	st.c.migrateSlideshowArt()
 
 	st.readable = true
 	return st, nil

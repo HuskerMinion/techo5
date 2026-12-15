@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
@@ -89,5 +93,37 @@ func TestFolderProblem(t *testing.T) {
 	if len(p.opts) != 3 || p.opts[0] != "Couldn't open this folder" || p.opts[1] != "Home Assistant isn't set up here" ||
 		p.opts[2] != "‹ Back" || p.cur != -1 {
 		t.Errorf("problem list = %q (cur %d)", p.opts, p.cur)
+	}
+}
+
+func TestWeatherArtSheetRows(t *testing.T) {
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+
+	// Off shows the weather art picker and all photo settings.
+	home.Get().ChooseSlideshowArt("")
+	rows := slideshowRows(false)
+	if len(rows) < 2 || rows[0].id != "weatherart" || rows[0].kind != ctlChoice || rows[0].value != "Off" {
+		t.Fatalf("off rows[0] = %+v (len %d)", rows[0], len(rows))
+	}
+
+	// Instead of photos hides the photo settings.
+	home.Get().ChooseSlideshowArt(config.SlideshowArtInstead)
+	rows = slideshowRows(false)
+	if len(rows) != 1 || rows[0].id != "weatherart" || rows[0].value != "Instead of photos" {
+		t.Fatalf("instead rows = %+v, want only weatherart", rows)
+	}
+
+	// Between photos keeps the photo settings visible.
+	home.Get().ChooseSlideshowArt(config.SlideshowArtBetween)
+	rows = slideshowRows(false)
+	if len(rows) < 2 || rows[0].id != "weatherart" || rows[0].value != "Between photos" {
+		t.Fatalf("between rows[0] = %+v (len %d)", rows[0], len(rows))
+	}
+
+	// The picker offers the three choices with the active one highlighted.
+	p, ok := pickerForRaw("weatherart", sheetView{})
+	want := []string{"Off", "Instead of photos", "Between photos"}
+	if !ok || !slices.Equal(p.opts, want) || p.cur != 2 {
+		t.Fatalf("pickerForRaw(weatherart) = %+v, ok=%v; want opts=%v cur=2", p, ok, want)
 	}
 }

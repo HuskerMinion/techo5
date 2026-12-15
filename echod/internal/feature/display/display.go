@@ -3781,7 +3781,7 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
-		} else if !home.Get().SlideshowArt() {
+		} else if !home.Get().SlideshowArtActive() {
 			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 		}
 	} else if s.showDash && s.dashMode == config.DashboardDrawn {
@@ -3824,12 +3824,16 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		s.slideshowOverlay, s.slideshowClockAt = home.Get().SlideshowOverlay(), home.Get().SlideshowClockAt()
 		s.saverWeather = home.Get().SlideshowWeather()
-		if s.slideshowScreensaver != nil && !home.Get().SlideshowArt() {
-			s.slideshowCaptions = home.Get().SlideshowCaptions()
-			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
-			var whole time.Duration
-			s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
-			s.saverStep = countdownStep(whole, d.r.w)
+		if s.slideshowScreensaver != nil {
+			if !home.Get().SlideshowArtActive() {
+				s.slideshowCaptions = home.Get().SlideshowCaptions()
+				s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
+			}
+			if !home.Get().SlideshowArtInstead() {
+				var whole time.Duration
+				s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
+				s.saverStep = countdownStep(whole, d.r.w)
+			}
 		}
 	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
@@ -3841,7 +3845,7 @@ func (d *Display) frame() (next time.Duration) {
 	// Under the screensaver the clock is not up, and a swipe is for its photos (#502). clockUp used to be
 	// settled before the screensaver was looked for, so a swipe over the photos turned the clock style.
 	d.mu.Lock()
-	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArt()
+	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArtInstead()
 	d.clockUp = d.clockUp && s.slideshowScreensaver == nil
 	d.mu.Unlock()
 	// An add-on home face in the clock's place (addon_face.go), before its own card is suppressed.
@@ -3852,7 +3856,7 @@ func (d *Display) frame() (next time.Duration) {
 	// alarm, the night clock, a card, an answer, an announcement or any page of its own.
 	// When a real slideshow photo is up (screensaver or background), holds are also asked for so a
 	// long press opens the hide sheet (photo_hide.go).
-	photoUp := (s.slideshowScreensaver != nil || s.slideshow != nil) && !home.Get().SlideshowArt()
+	photoUp := (s.slideshowScreensaver != nil || s.slideshow != nil) && !home.Get().SlideshowArtActive()
 	// The sheet goes when anything that could not have opened over a photo comes up (photoHoldable):
 	// an alert or a prompt is not drawn under it, nor its taps taken by it.
 	s.photoHide = d.photoHideScene(now, boring && photoUp && !s.redClock && s.sunrise == 0 && s.addonFace == nil && !s.showDrawer && !d.overDashboard(&s) &&
@@ -3865,7 +3869,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.recordHoldScene(s.announceRecording)
 	d.clockHoldScene(plainClock(&s, boring) && s.addonFace == nil && s.photoHide == nil && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
-	d.photoHoldScene(photoHoldable(&s, boring) && !home.Get().SlideshowArt() && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
+	d.photoHoldScene(photoHoldable(&s, boring) && !home.Get().SlideshowArtActive() && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
 
 	// The Call button is on the clock itself and only there: on any other page a tap where it would be
 	// still does what that page does.

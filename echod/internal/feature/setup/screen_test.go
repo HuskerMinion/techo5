@@ -13,9 +13,9 @@ import (
 )
 
 func screenForm(style, slideshow string, art bool) url.Values {
-	v := url.Values{"clockstyle": {style}, "slideshow": {slideshow}}
+	v := url.Values{"clockstyle": {style}, "slideshow": {slideshow}, "art": {""}}
 	if art {
-		v.Set("art", "yes")
+		v.Set("art", config.SlideshowArtInstead)
 	}
 	return v
 }
@@ -31,16 +31,80 @@ func TestTheScreenSectionSaves(t *testing.T) {
 	if p := saveScreen(form(screenForm("2", config.SlideshowBackground, true))); p != "" {
 		t.Fatal(p)
 	}
-	if chosen != 2 || home.Get().SlideshowMode() != config.SlideshowBackground || !home.Get().SlideshowArt() {
-		t.Errorf("saved style %d, slideshow %q, art %v", chosen, home.Get().SlideshowMode(), home.Get().SlideshowArt())
+	if chosen != 2 || home.Get().SlideshowMode() != config.SlideshowBackground || home.Get().SlideshowArtMode() != config.SlideshowArtInstead {
+		t.Errorf("saved style %d, slideshow %q, art %q", chosen, home.Get().SlideshowMode(), home.Get().SlideshowArtMode())
 	}
 	if p := saveScreen(form(screenForm("2", "", true))); p != "" || home.Get().SlideshowMode() != "" {
-		t.Errorf("choosing Off with the art ticked left the slideshow %q (%s)", home.Get().SlideshowMode(), p)
+		t.Errorf("choosing Off with the art already set left the slideshow %q (%s)", home.Get().SlideshowMode(), p)
 	}
 	for _, bad := range []url.Values{screenForm("9", "", false), screenForm("x", "", false), screenForm("0", "sideways", false)} {
 		if p := saveScreen(form(bad)); p == "" {
 			t.Errorf("%v was saved", bad)
 		}
+	}
+}
+
+func TestWeatherArtSelectOnSetupPage(t *testing.T) {
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+	SetScreen(&ScreenChoices{Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {}})
+	t.Cleanup(func() { SetScreen(nil) })
+
+	// Default renders the select with Off selected.
+	w := httptest.NewRecorder()
+	screenSection(w, "tok")
+	body := w.Body.String()
+	for _, want := range []string{
+		`<label for="art">Weather art</label><select id="art" name="art">`,
+		`<option value="" selected>Off</option>`,
+		`<option value="instead">Instead of photos</option>`,
+		`<option value="between">Between photos</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in screen section", want)
+		}
+	}
+
+	// Saving Between photos with slideshow off turns slideshow on behind the clock.
+	v := screenForm("0", "", false)
+	v.Set("art", config.SlideshowArtBetween)
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	if home.Get().SlideshowArtMode() != config.SlideshowArtBetween || home.Get().SlideshowMode() != config.SlideshowBackground {
+		t.Fatalf("saved art=%q mode=%q, want between/background", home.Get().SlideshowArtMode(), home.Get().SlideshowMode())
+	}
+
+	// Summary reflects Between photos in both background and screensaver modes.
+	if got := strings.Join(screenSummaryName("Classic", config.SlideshowBackground, config.SlideshowArtBetween), " · "); got != "Classic clock · photos and weather art behind the clock" {
+		t.Errorf("background summary = %q", got)
+	}
+	if got := strings.Join(screenSummaryName("Classic", config.SlideshowScreensaver, config.SlideshowArtBetween), " · "); got != "Classic clock · photos and weather art as a screensaver" {
+		t.Errorf("screensaver summary = %q", got)
+	}
+
+	// Unknown values are rejected without changing the saved setting.
+	bad := screenForm("0", config.SlideshowBackground, false)
+	bad.Set("art", "sometimes")
+	if p := saveScreen(form(bad)); p == "" || home.Get().SlideshowArtMode() != config.SlideshowArtBetween {
+		t.Fatalf("bad art accepted: err=%q mode=%q", p, home.Get().SlideshowArtMode())
+	}
+
+	// A page loaded before the three-way choice sends the old switch's "yes": kept as instead of photos.
+	old := screenForm("0", config.SlideshowBackground, false)
+	old.Set("art", "yes")
+	if p := saveScreen(form(old)); p != "" || home.Get().SlideshowArtMode() != config.SlideshowArtInstead {
+		t.Fatalf("old page's art=yes: err=%q mode=%q, want instead", p, home.Get().SlideshowArtMode())
+	}
+	back := screenForm("0", config.SlideshowBackground, false)
+	back.Set("art", config.SlideshowArtBetween)
+	if p := saveScreen(form(back)); p != "" {
+		t.Fatal(p)
+	}
+
+	// A form omitting the art field leaves the saved mode alone.
+	omitted := url.Values{"clockstyle": {"0"}, "slideshow": {config.SlideshowScreensaver}}
+	if p := saveScreen(form(omitted)); p != "" || home.Get().SlideshowArtMode() != config.SlideshowArtBetween {
+		t.Fatalf("omitted art changed mode: err=%q mode=%q", p, home.Get().SlideshowArtMode())
 	}
 }
 

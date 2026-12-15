@@ -55,7 +55,7 @@ func (f *Feature) Entities() []esphome.Entity {
 func (f *Feature) entities() []esphome.Entity {
 	if hasScreen && !hasLyrics {
 		return []esphome.Entity{f.weatherSel, f.followSel, f.radarSel, f.alertsSw, f.cameraSoundSw, f.cameraLiveSw, f.slideshowSel, f.slideshowOverlaySel, f.slideshowAtSel, f.slideshowIdleNum,
-			f.slideshowEveryNum, f.slideshowShuffleSw, f.slideshowSubfoldersSw, f.slideshowArtSw, f.slideshowWholeSw, f.slideshowFolderTxt,
+			f.slideshowEveryNum, f.slideshowShuffleSw, f.slideshowSubfoldersSw, f.slideshowArtSel, f.slideshowWholeSw, f.slideshowFolderTxt,
 			f.slideshowSourceTxt, f.slideshowSourcesTxt, f.slideshowExcludeTxt, f.slideshowScanTxt,
 			f.slideshowCaptionSw, f.slideshowWeatherSw, f.slideshowCountdownSw, f.slideshowMemoriesSw, f.immichFavoritesSw, f.immichPersonTxt, f.immichFromTxt, f.immichToTxt,
 			f.radioStationTxt, f.radioArtistTxt, f.radioTitleTxt,
@@ -63,7 +63,7 @@ func (f *Feature) entities() []esphome.Entity {
 	}
 	if hasScreen {
 		return []esphome.Entity{f.weatherSel, f.followSel, f.lyricsSw, f.radarSel, f.alertsSw, f.cameraSoundSw, f.cameraLiveSw, f.slideshowSel, f.slideshowOverlaySel, f.slideshowAtSel, f.slideshowIdleNum,
-			f.slideshowEveryNum, f.slideshowShuffleSw, f.slideshowSubfoldersSw, f.slideshowArtSw, f.slideshowWholeSw, f.slideshowFolderTxt,
+			f.slideshowEveryNum, f.slideshowShuffleSw, f.slideshowSubfoldersSw, f.slideshowArtSel, f.slideshowWholeSw, f.slideshowFolderTxt,
 			f.slideshowSourceTxt, f.slideshowSourcesTxt, f.slideshowExcludeTxt, f.slideshowScanTxt,
 			f.slideshowPairsSw, f.slideshowCaptionSw, f.slideshowWeatherSw, f.slideshowCountdownSw, f.slideshowMemoriesSw, f.immichFavoritesSw, f.immichPersonTxt, f.immichFromTxt, f.immichToTxt,
 			f.radioStationTxt, f.radioArtistTxt, f.radioTitleTxt,

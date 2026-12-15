@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
@@ -39,9 +40,9 @@ func slideshowRows(demo bool) []settingRow {
 	if demo && source != "" {
 		folder = "Photos" // folder names are often people and places
 	}
-	art := settingRow{id: "weatherart", label: tr("ui_weather_art"), sub: tr("ui_a_landscape_for_the_weather_in_place_of_photos"), kind: ctlToggle, on: home.Get().SlideshowArt()}
-	if art.on {
-		return []settingRow{art} // the photos' own settings wait until it is off again
+	art := settingRow{id: "weatherart", label: tr("ui_weather_art"), sub: tr("ui_a_landscape_for_the_weather_in_place_of_photos"), kind: ctlChoice, value: weatherArtLabels()[weatherArtIndex()]}
+	if home.Get().SlideshowArtInstead() {
+		return []settingRow{art} // the photos' own settings wait until weather art is not replacing them
 	}
 	rows := []settingRow{
 		art,
@@ -66,6 +67,19 @@ func slideshowRows(demo bool) []settingRow {
 		)
 	}
 	return rows
+}
+
+// weatherArtModes is the order the Weather art row offers, matching weatherArtLabels.
+var weatherArtModes = []string{"", config.SlideshowArtInstead, config.SlideshowArtBetween}
+
+func weatherArtIndex() int {
+	switch home.Get().SlideshowArtMode() {
+	case config.SlideshowArtInstead:
+		return 1
+	case config.SlideshowArtBetween:
+		return 2
+	}
+	return 0
 }
 
 // The Time per photo row's choices. everyIndex is the one in force, the nearest below a value set

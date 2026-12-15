@@ -128,6 +128,10 @@ func OptionLabel(lang, english string) string {
 		return Text(lang, "option_none")
 	case "Off":
 		return Text(lang, "option_off")
+	case "Instead of photos":
+		return Text(lang, "option_instead_of_photos")
+	case "Between photos":
+		return Text(lang, "option_between_photos")
 	case "On":
 		return Text(lang, "option_on")
 	case "Headphones":

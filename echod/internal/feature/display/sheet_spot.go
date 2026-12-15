@@ -148,7 +148,7 @@ func adaptRows(rows []settingRow, sv sheetView) []settingRow {
 		switch {
 		case row.id == "mic":
 			row.value = ""
-		case row.id == "slideshow":
+		case row.id == "slideshow", row.id == "weatherart":
 			row.sub = "" // its choice needs the room
 		case row.id == "ringvol" && ring.Level() == 0:
 			row.sub = tr("ui_no_sound_at_all")

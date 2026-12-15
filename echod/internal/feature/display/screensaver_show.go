@@ -79,7 +79,7 @@ func screensaverToShow() bool {
 	if h.SlideshowMode() != config.SlideshowScreensaver {
 		return false
 	}
-	return h.SlideshowArt() || h.SlideshowScreensaverPhoto() != nil
+	return h.SlideshowArtActive() || h.SlideshowScreensaverPhoto() != nil
 }
 
 // screensaverButton is Home Assistant's Show screensaver button.

@@ -176,6 +176,14 @@ var slideshowModes = []struct{ label, value string }{
 	{"web_screen_screensaver_after_a_while", config.SlideshowScreensaver},
 }
 
+// weatherArtModes are the weather art choices, by the keys of the page's words for them, with what
+// the config keeps.
+var weatherArtModes = []struct{ label, value string }{
+	{"web_off", ""},
+	{"option_instead_of_photos", config.SlideshowArtInstead},
+	{"option_between_photos", config.SlideshowArtBetween},
+}
+
 // saverClockAts are where the screensaver's clock can sit, by the keys of the page's words for them,
 // with what the config keeps.
 var saverClockAts = []struct{ label, value string }{
@@ -210,7 +218,7 @@ func screenSection(w http.ResponseWriter, token string) {
 			curName = styles[cur]
 		}
 	}
-	sectionOpen(w, "screen", tr("web_screen_title"), screenSummaryName(curName, home.Get().SlideshowMode(), home.Get().SlideshowArt())...)
+	sectionOpen(w, "screen", tr("web_screen_title"), screenSummaryName(curName, home.Get().SlideshowMode(), home.Get().SlideshowArtMode())...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "screen")
 	fmt.Fprintf(w, `<label for="clockstyle">%s</label><select id="clockstyle" name="clockstyle">`, tr("web_screen_clock_style"))
@@ -323,13 +331,13 @@ func screenSection(w http.ResponseWriter, token string) {
 	for _, m := range slideshowModes {
 		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, m.value, selected(m.value == mode), tr(m.label))
 	}
-	art := ""
-	if home.Get().SlideshowArt() {
-		art = " checked"
+	fmt.Fprintf(w, `</select><label for="art">%s</label><select id="art" name="art">`, tr("web_screen_weather_art"))
+	artMode := home.Get().SlideshowArtMode()
+	for _, a := range weatherArtModes {
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, a.value, selected(a.value == artMode), tr(a.label))
 	}
 	fmt.Fprintf(w, `</select>
-	 <p><label><input type="checkbox" name="art" value="yes" style="width:auto"%s> %s</label></p>
-	 <p class="note">%s</p>`, art, tr("web_screen_weather_art"), tr("web_screen_weather_art_note"))
+	 <p class="note">%s</p>`, tr("web_screen_weather_art_note"))
 	// The screensaver's clock and its weather are only there in screensaver mode: the page leaves them
 	// out for the other two (.saveronly, tabs.go).
 	fmt.Fprintf(w, `<div class="saveronly"><label for="saverclock">%s</label><select id="saverclock" name="saverclock">`, tr("web_screen_saver_clock"))
@@ -713,18 +721,22 @@ func sunSensors(w http.ResponseWriter) {
 }
 
 // screenSummaryName is the line on the shut card: the clock style, and what the slideshow does.
-func screenSummaryName(style, slideshow string, art bool) []string {
+func screenSummaryName(style, slideshow, artMode string) []string {
 	var out []string
 	if style != "" {
 		out = append(out, trf("web_screen_s_clock", style))
 	}
 	switch {
-	case slideshow == config.SlideshowBackground && art:
+	case slideshow == config.SlideshowBackground && artMode == config.SlideshowArtInstead:
 		out = append(out, tr("web_screen_art_behind_clock"))
+	case slideshow == config.SlideshowBackground && artMode == config.SlideshowArtBetween:
+		out = append(out, tr("web_screen_photos_and_art_behind_clock"))
 	case slideshow == config.SlideshowBackground:
 		out = append(out, tr("web_screen_photos_behind_clock"))
-	case slideshow == config.SlideshowScreensaver && art:
+	case slideshow == config.SlideshowScreensaver && artMode == config.SlideshowArtInstead:
 		out = append(out, tr("web_screen_art_as_screensaver"))
+	case slideshow == config.SlideshowScreensaver && artMode == config.SlideshowArtBetween:
+		out = append(out, tr("web_screen_photos_and_art_as_screensaver"))
 	case slideshow == config.SlideshowScreensaver:
 		out = append(out, tr("web_screen_photos_as_screensaver"))
 	default:
@@ -766,6 +778,21 @@ func saveScreen(r *http.Request) string {
 	}
 	if !known {
 		return tr("web_screen_not_a_slideshow")
+	}
+	artVals, sentArt := r.PostForm["art"]
+	if sentArt && len(artVals) > 0 && artVals[0] == "yes" {
+		// A page loaded before the choice had three ways sends the old switch's "yes", which meant
+		// weather art instead of photos: kept as that, not refused with the rest of the screen.
+		artVals = []string{config.SlideshowArtInstead}
+	}
+	if sentArt {
+		known = false
+		for _, a := range weatherArtModes {
+			known = known || a.value == artVals[0]
+		}
+		if !known {
+			return tr("web_screen_not_a_weather_art")
+		}
 	}
 	// Only when the page sent it: a form from before it had the row leaves the screensaver as it is.
 	saverClock, sentClock := r.PostForm["saverclock"]
@@ -925,10 +952,11 @@ func saveScreen(r *http.Request) string {
 	}
 	h := home.Get()
 	h.ChooseSlideshowMode(mode)
-	// The mode first, then the art: ticking weather art with the slideshow off turns it on behind the
-	// clock (SetSlideshowArt), and choosing Off with the art already ticked turns the slideshow off.
-	if on := r.PostFormValue("art") == "yes"; on != h.SlideshowArt() {
-		h.SetSlideshowArt(on)
+	// The mode first, then the art: choosing a weather art mode with the slideshow off turns it on
+	// behind the clock (ChooseSlideshowArt), and choosing Off with the art already set turns the
+	// slideshow off.
+	if sentArt && artVals[0] != h.SlideshowArtMode() {
+		h.ChooseSlideshowArt(artVals[0])
 	}
 	if sentClock {
 		h.ChooseSlideshowOverlay(saverClock[0])
@@ -938,7 +966,7 @@ func saveScreen(r *http.Request) string {
 		h.SetSlideshowWeather(r.PostFormValue("saverweather") == "yes")
 		h.SetSlideshowCountdown(r.PostFormValue("savercountdown") == "yes")
 	}
-	slog.Info("setup page: screen set", "clock style", strings.ToLower(styleLog), "slideshow", mode, "art", h.SlideshowArt())
+	slog.Info("setup page: screen set", "clock style", strings.ToLower(styleLog), "slideshow", mode, "art", h.SlideshowArtMode())
 	return ""
 }
 

@@ -2111,7 +2111,7 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
-		} else if !home.Get().SlideshowArt() {
+		} else if !home.Get().SlideshowArtActive() {
 			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 		}
 	}
@@ -2137,12 +2137,16 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		s.slideshowOverlay, s.slideshowClockAt = home.Get().SlideshowOverlay(), home.Get().SlideshowClockAt()
 		s.saverWeather = home.Get().SlideshowWeather()
-		if s.slideshowScreensaver != nil && !home.Get().SlideshowArt() {
-			s.slideshowCaptions = home.Get().SlideshowCaptions()
-			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
-			var whole time.Duration
-			s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
-			s.saverStep = countdownStep(whole, countdownRing)
+		if s.slideshowScreensaver != nil {
+			if !home.Get().SlideshowArtActive() {
+				s.slideshowCaptions = home.Get().SlideshowCaptions()
+				s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
+			}
+			if !home.Get().SlideshowArtInstead() {
+				var whole time.Duration
+				s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
+				s.saverStep = countdownStep(whole, countdownRing)
+			}
 		}
 	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
@@ -2154,7 +2158,7 @@ func (d *Display) frame() (next time.Duration) {
 	// Under the screensaver the face is not the clock, and a swipe is for its photos (#502). clockUp used
 	// to be settled before the screensaver was looked for, so a swipe over the photos turned the style.
 	d.mu.Lock()
-	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArt()
+	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArtInstead()
 	d.clockUp = d.clockUp && s.slideshowScreensaver == nil
 	d.mu.Unlock()
 
@@ -2171,9 +2175,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.addonFaceSceneSpot(&s, now)
 	d.addonCardSceneSpot(&s)
-	bgPhoto := boring && s.slideshow != nil && !home.Get().SlideshowArt() && s.slideshowScreensaver == nil &&
+	bgPhoto := boring && s.slideshow != nil && !home.Get().SlideshowArtActive() && s.slideshowScreensaver == nil &&
 		!s.redClock && s.sunrise == 0 && !s.showDash && s.addonFace == nil
-	saverPhoto := boring && s.slideshowScreensaver != nil && !home.Get().SlideshowArt() &&
+	saverPhoto := boring && s.slideshowScreensaver != nil && !home.Get().SlideshowArtActive() &&
 		!s.redClock && s.sunrise == 0 && !s.showDash
 	d.mu.Lock()
 	d.bgPhotoUp = bgPhoto

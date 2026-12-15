@@ -904,6 +904,8 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 		return p, len(p.opts) > 1
 	case "slideshow":
 		return pickerView{title: tr("slideshow"), opts: slideshowLabels(), cur: slideshowIndex()}, true
+	case "weatherart":
+		return pickerView{title: tr("ui_weather_art"), opts: weatherArtLabels(), cur: weatherArtIndex()}, true
 	case "photoevery":
 		return pickerView{title: tr("time_per_photo"), opts: everyOptions, cur: everyIndex()}, true
 	}
@@ -1111,6 +1113,11 @@ func (d *Display) choose(id string, i int) {
 	case "slideshow":
 		if i < len(slideshowModes) {
 			home.Get().ChooseSlideshowMode(slideshowModes[i])
+		}
+	case "weatherart":
+		if i >= 0 && i < len(weatherArtModes) {
+			home.Get().ChooseSlideshowArt(weatherArtModes[i])
+			d.wake()
 		}
 	case "photoevery":
 		if i < len(everyDurations) {
@@ -1531,9 +1538,6 @@ func (d *Display) rowTap(id string, p part, opt int) {
 	case "shuffle":
 		_, shuffle, _ := home.Get().SlideshowSettings()
 		home.Get().SetSlideshowShuffle(!shuffle)
-	case "weatherart":
-		home.Get().SetSlideshowArt(!home.Get().SlideshowArt())
-		d.wake()
 	case "subfolders":
 		_, _, subfolders := home.Get().SlideshowSettings()
 		home.Get().SetSlideshowSubfolders(!subfolders)
@@ -1547,7 +1551,7 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		home.Get().SetSlideshowCountdown(!home.Get().SlideshowCountdown())
 	case "immichfav":
 		home.Get().SetImmichFavorites(!home.Get().ImmichFavorites())
-	case "night", "atnight", "nightstyle", "clock", "clockstyle", "font", "textsize", "skin", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "camtime", "camfit", "cambands", "camshade", "answertime", "idledim", "callring", "turnstyle", "timerstyle", "radarsrc", "calendars", "calpopwhen", "calpopallday", "calpopcals", "musicstrip", "follow", "awayoff", "slideshow", "photoevery", "screenlang", "newtimer", "sleep", "sunrise",
+	case "night", "atnight", "nightstyle", "clock", "clockstyle", "font", "textsize", "skin", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "camtime", "camfit", "cambands", "camshade", "answertime", "idledim", "callring", "turnstyle", "timerstyle", "radarsrc", "calendars", "calpopwhen", "calpopallday", "calpopcals", "musicstrip", "follow", "awayoff", "slideshow", "weatherart", "photoevery", "screenlang", "newtimer", "sleep", "sunrise",
 		"timezone", "wakeword", "waketone", "ttsvoice", "quiet", "output", "clocktap", "callscreen", "musiclayout":
 		d.openPicker(id)
 	default:

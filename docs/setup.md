@@ -236,6 +236,13 @@ usual one, and the steps below start with it.
 3. **On the device**, swipe down for Settings, then **Display**:
    - **Slideshow**: **Background** puts the photos behind the clock. **Screensaver** takes over the
      whole screen after a while with nothing happening.
+   - **Weather art** (`select.<node>_slideshow_weather_art_mode` in Home Assistant, also on the setup
+     page under **Screen**): draws a landscape for the weather and time of day, with moving rain,
+     snow and clouds. **Off** shows photos only; **Instead of photos** replaces photos with weather
+     art (needs no photos and no Home Assistant); **Between photos** shows weather art for one photo
+     interval after every five photos while weather is available, without skipping a photo. Replaces
+     the retired `switch.<node>_slideshow_weather_art` entity, which shows as unavailable in Home
+     Assistant until removed.
    - **Photo folder**: pick the folder, then **Use this folder**.
    - **Time per photo**, **Shuffle photos** and **Include subfolders** are optional.
    - **Show whole photo** shows each photo in full, with a blurred copy of it filling the sides.

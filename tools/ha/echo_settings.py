@@ -133,7 +133,7 @@ SECTIONS = [
         ('0/switch/Night mode', 'Night mode', True),
         ('0/select/Theme', 'Theme', True),
         ('0/select/Clock style', 'Clock style', True),
-        ('0/switch/Weather art', 'Weather art', True),
+        ('0/select/Weather art', 'Weather art', True),
         ('0/select/Night clock style', 'Night clock style', True),
         ('0/select/Clock position', 'Clock position', True),
         ('0/select/Date color', 'Date color', True),

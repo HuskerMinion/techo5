@@ -273,8 +273,8 @@ type Feature struct {
 
 	// slideshowShuffleSw and slideshowSubfoldersSw are how the photos are picked from the source.
 	slideshowShuffleSw *esphome.Switch
-	// slideshowArtSw is weather art in place of the photos (Weather art).
-	slideshowArtSw        *esphome.Switch
+	// slideshowArtSel chooses how weather art is shown (Off, Instead of photos, Between photos).
+	slideshowArtSel       *esphome.Select
 	slideshowSubfoldersSw *esphome.Switch
 	// slideshowWholeSw shows photos whole, with blurred sides, instead of cropped to fill.
 	slideshowWholeSw *esphome.Switch
@@ -582,7 +582,7 @@ func (f *Feature) Restore(c config.Config) {
 		f.slideshowExcludeTxt.Set(haTextTruncate(FormatSlideshowExcludes(c.Home.Slideshow.Exclude)))
 		f.slideshowScanTxt.Set(formatSlideshowScan(f.SlideshowScan()))
 		f.slideshowShuffleSw.Set(!c.Home.Slideshow.InOrder)
-		f.slideshowArtSw.Set(c.Home.Slideshow.Art)
+		f.slideshowArtSel.Set(slideshowArtLabelFor(c.Home.Slideshow.WeatherArtMode()))
 		f.slideshowSubfoldersSw.Set(!c.Home.Slideshow.TopOnly)
 		f.slideshowWholeSw.Set(c.Home.Slideshow.WholePhoto)
 		f.slideshowPairsSw.Set(c.Home.Slideshow.Pairs && PairsHere())
