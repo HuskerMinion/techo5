@@ -1096,15 +1096,10 @@ func (m *Manager) clash(id string, ports []catalog.Port) error {
 	return nil
 }
 
-// storageReserveMB is the room left free on the storage partition when an add-on is installed or
-// updated, so a firmware rootfs download (up to ~120 MB on an arm64 Show) and the device's own
-// settings and logs always have space.
-const storageReserveMB = 160
-
 // room checks the disk for a version, with what the build for arch downloads on top (its binary and
-// its extra files) and storageReserveMB kept free for TECHO5 updates. Storage the add-on's state
-// folder already occupies on disk (during an update, or a reinstall over kept state) is not counted a
-// second time against free space.
+// its extra files) and storageReserveMB (reserve_other.go, reserve_dot.go) kept free for TECHO5
+// updates. Storage the add-on's state folder already occupies on disk (during an update, or a
+// reinstall over kept state) is not counted a second time against free space.
 func (m *Manager) room(id string, v catalog.Version, arch string) error {
 	free, err := freeMB(m.root)
 	if err != nil {
