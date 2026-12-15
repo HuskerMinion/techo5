@@ -1028,7 +1028,7 @@ mkdir -p "$R" && chmod 700 "$R"
 T=$R/summary
 : > "$T"
 rm -f "$R/guard"
-guard=
+guard=; play=; rec=
 res() { echo "  $*" >> "$T"; }
 TONE=${SC_RUN:-/run}/tone.wav
 TONE_SHA=0019c23554ee1d38e36978a75454af58996a2ac60aecbbee3522198d950a8559
@@ -1045,7 +1045,10 @@ put() { amixer -c 0 cset name="$1" "$2" >/dev/null 2>&1; }
 amp_off() { put "$AMP" Off; }
 # A tone must never be left with the amplifier on: any exit turns it off and ends the guard, and an
 # interrupt or a dropped SSH session also ends the script (a trap alone would let it carry on).
-cleanup() { amp_off; [ -n "$guard" ] && kill "$guard" 2>/dev/null; }
+cleanup() {
+	amp_off
+	for q in "$play" "$guard" "$rec"; do [ -n "$q" ] && kill "$q" 2>/dev/null; done
+}
 trap 'cleanup' EXIT
 trap 'cleanup; exit 1' INT TERM HUP
 
@@ -1096,12 +1099,24 @@ if [ "$MODE" = play ]; then
 		put "$GAIN" $GAIN_MAX
 		put "$PCMV" $PCMV_MAX
 		put "Amp Fault Enable" On
+		# Not in echod's sequences, but a gain or a route if anything set them earlier in this boot:
+		# no compressor, no analog bypass into the drivers, and no EQ ever loaded (the driver keeps the
+		# coefficients it was given, all zero until a write).
+		put "DRC Control" Disabled
+		put "HPL Output Mixer IN1_L Switch" off
+		put "HPR Output Mixer IN1_R Switch" off
 		for want in "$AMP=0" "Audio_LineOut_Setting=0" "Ignore Ramp Up=0" "Right Channel Only=1" \
 			"$GAIN=$GAIN_MAX,$GAIN_MAX" "$PCMV=$PCMV_MAX,$PCMV_MAX" "Amp Fault Enable=1" \
-			"HPL Output Mixer L_DAC Switch=on" "HPR Output Mixer R_DAC Switch=on"; do
+			"HPL Output Mixer L_DAC Switch=on" "HPR Output Mixer R_DAC Switch=on" "DRC Control=0" \
+			"HPL Output Mixer IN1_L Switch=off" "HPR Output Mixer IN1_R Switch=off"; do
 			got=$(val "${want%=*}")
 			[ "$got" = "${want##*=}" ] || { res "play: REFUSED, ${want%=*} reads '$got', not '${want##*=}'"; ok=; }
 		done
+		bq=$(val "biquad coefficients")
+		case "$bq" in
+		'') res "play: REFUSED, the EQ coefficients cannot be read"; ok= ;;
+		*[!0x,]*|*[1-9a-f]*) res "play: REFUSED, an EQ was loaded in this boot"; ok= ;;
+		esac
 	fi
 	if [ -n "$ok" ]; then
 		res "path: as echod sets it, read back: driver gain $(val "$GAIN") (+3 dB), PCM $(val "$PCMV") (0 dB), line-out off, amp fault on"
@@ -1127,14 +1142,25 @@ if [ "$MODE" = play ]; then
 			sleep 0.2 2>/dev/null || sleep 1
 		done ) &
 		guard=$!
-		put "$AMP" On
-		res "amplifier on: reads $(val "$AMP")"
-		timeout 6 aplay -q -D hw:0,0 "$TONE" > "$R/aplay1" 2>&1; st=$?
+		sleep 0.4 2>/dev/null || sleep 1
+		# The amplifier goes on only with the guard running and not tripped.
+		if [ -s "$R/guard" ] || ! kill -0 "$guard" 2>/dev/null; then
+			res "play: REFUSED, the guard is not running${R:+ ($(cat "$R/guard" 2>/dev/null))}"
+			st=none
+		else
+			put "$AMP" On
+			res "amplifier on: reads $(val "$AMP")"
+			# In the background and waited for, so an interrupt stops it at once (the trap kills it).
+			timeout 6 aplay -q -D hw:0,0 "$TONE" > "$R/aplay1" 2>&1 &
+			play=$!
+			wait "$play"; st=$?
+			play=
+		fi
 		amp_off
 		kill "$guard" 2>/dev/null; guard=
 		res "tone: aplay exit $st$( [ -s "$R/aplay1" ] && echo ", $(tr '\n' ' ' < "$R/aplay1")"); amplifier off after, reads $(val "$AMP")"
 		[ -s "$R/guard" ] && res "GUARD TRIPPED: $(cat "$R/guard")"
-		wait $rec
+		wait "$rec"; rec=
 		# The 1 kHz level the microphones heard, per 0.25 s block (Goertzel, mics 1-4, dBFS of a 1 kHz
 		# sine), against the level before the tone.
 		od -An -v -tu1 -w18 "$R/mics.raw" | awk '
