@@ -556,8 +556,7 @@ What the device tells Tessera it takes: every tile size its grid has room for (s
 square, the whole page, and spans like 3x2), and up to eight pages. Tessera leaves out everything
 else. A tile Tessera sets to open its card on a tap opens the sheet, where there is one.
 
-Not drawn yet: graphs, meters, the vacuum and alarm cards, Tessera's
-alerts and screensaver. The sheets' changes go to Home Assistant as the device's own actions, the
+Not drawn yet: meters, the alarm card, Tessera's alerts and screensaver. The sheets' changes go to Home Assistant as the device's own actions, the
 same way taps do. The layout is kept on the device, so a restart doesn't lose it.
 
 Turn **Tessera screen** off to stop. The device restarts and no longer offers the tessera device.
