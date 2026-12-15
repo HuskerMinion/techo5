@@ -1020,11 +1020,12 @@ func turnPage(v tessera.View, page, step int) (int, bool) {
 }
 
 // setpointText picks the face and text for a setpoint that has room pixels between the keys: the
-// face steps down while the number is wider than that, then the decimal goes, then the degree sign.
-// A number that fits is drawn as before, at size.
+// face steps down while the number is wider than that, then the degree sign goes, and only last the
+// decimal, since a rounded 21.5 reads 22 and a tap on + to 22 would then seem to do nothing. A number
+// that fits is drawn as before, at size.
 func (r *paint) setpointText(v float64, size, room int) (font.Face, string) {
-	whole := strconv.FormatFloat(math.Round(v), 'f', -1, 64)
-	forms := []string{strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) + "°", whole + "°", whole}
+	tenths := strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)
+	forms := []string{tenths + "°", tenths, strconv.FormatFloat(math.Round(v), 'f', -1, 64)}
 	var face font.Face
 	var s string
 	for _, s = range forms {
