@@ -46,7 +46,9 @@ func main() {
 	var libs libraryFlags
 	flag.Var(&libs, "library", "serve a local folder as one of the add-on's libraries, as use=DIR (may be repeated)")
 	micWav := flag.String("mic", "", "loop a mono 16-bit WAV file into the add-on's mic.sock when it calls mic.start")
+	delay := flag.Int("audio-delay", int(fakeAudioDelay.Milliseconds()), "the delay_ms audio.state tells an audio.play add-on, in milliseconds (0 leaves it out)")
 	flag.Parse()
+	fakeAudioDelay = time.Duration(*delay) * time.Millisecond
 	if err := runFake(*manifest, *values, *socket, *family, flag.Args(), os.Stdin, os.Stdout, drawing{to: *pngTo, size: *size}, libs, *micWav); err != nil {
 		fmt.Fprintln(os.Stderr, "techo5-addon-fake:", err)
 		os.Exit(1)
@@ -143,6 +145,10 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	// sound.tone (sound1, #927) and mic.listen (mic1) are available on every device family, including dots.
 	s.SetTone(fakeTone{d: d})
 	s.SetVolume(fakeVolume{d: d})
+	// audio.play (audio1) and its audio.state, on every family.
+	d.audio = &fakeAudio{d: d}
+	s.Audio = d.audio.stream
+	s.AudioDelay = fakeAudioDelay
 	// The name bar says the name the add-on's catalog entry gives it; the fake has only its id.
 	// Assigned before s.Open starts accepting so request/draw goroutines never race on them.
 	d.id, d.name = m.ID, m.ID
@@ -208,6 +214,7 @@ type fake struct {
 	draw     drawing
 	drawMu   sync.Mutex
 	ha       *fakeHA
+	audio    *fakeAudio
 
 	mu  sync.Mutex
 	out io.Writer
@@ -603,6 +610,7 @@ const help = `the keyboard's commands:
   media REASON          the add-on's media ends: ended, device (the Stop button), replaced (other media), error
   radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT
                         drive the fake built-in radio and send radio.state (radio.control)
+  audio hold|release    something else takes the speaker from the add-on's audio.play stream, or gives it back (audio.state)
   voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
   voice audio           the reply's audio has reached the speaker (while replying; sends replying with audio: true)
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
@@ -716,6 +724,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.mediaKeys(rest)
 		case "radio":
 			d.radioKeys(rest)
+		case "audio":
+			d.audio.keys(rest)
 		case "voice":
 			d.voiceKeys(rest)
 		case "select", "unselect":

@@ -2699,7 +2699,7 @@ asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send an
 skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face shown|preempted|night|off|unchosen`
 in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
 `RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
-in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `audio hold|release` in `techo5-addon-fake` sends `audio.state` for an `audio.play` stream the add-on has open, and `-audio-delay MS` (default 100, 0 leaves it out) is its `delay_ms`. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`. `Client.PutTurnFrame`,
 `SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`); `Client.PanelTake` and
 `PanelRelease` take and give back the panel, and `Client.WatchPanel` has its events arrive decoded on
