@@ -27,6 +27,10 @@ const videoControls = 4 * time.Second
 // call or a ring coming over it is noticed within this, or at once when it wakes the loop.
 const videoRecheck = 500 * time.Millisecond
 
+// videoHeldRecheck is how often the frame loop looks for a seek's restarted stream's first frame while
+// it keeps the last picture up (scene.videoHeld).
+const videoHeldRecheck = 50 * time.Millisecond
+
 // videoFailShown is how long the page says a video could not be played.
 const videoFailShown = 6 * time.Second
 
@@ -48,6 +52,9 @@ const (
 	// The button that takes the picture round its ways of taking the screen (videoRefit), for a video
 	// the player can start again where it is (video.Refittable).
 	videoTapFit
+	// The add-on's home screen, on an add-on's video whose add-on takes the controls
+	// (video.State.Controls): the control strip's Home in the browser (video.StreamHome).
+	videoTapHome
 )
 
 // videoZone is a control on the video page as last drawn, and what a tap on it is.
@@ -113,8 +120,31 @@ func videoFitIcon(a video.Aspect) string {
 func (d *Display) videoBarUp(st video.State) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	up := time.Now().Before(d.videoUntil) || st.Phase == video.Paused || st.Phase == video.Loading || !st.Frames
+	up := time.Now().Before(d.videoUntil) || videoControlsStay(st)
 	return up || d.seekF.landed || d.seekF.moving
+}
+
+// videoControlsStay is whether the video page keeps its controls up without a tap: while paused, and
+// for TECHO5's own videos also while loading or before the first picture. An add-on's hardware video
+// shows them only after a tap or while paused (videoScene), and a tap goes by the same rule.
+func videoControlsStay(st video.State) bool {
+	if st.Stream {
+		// Waiting after a seek, the controls are the waiting view's (streamWaitLocked).
+		return st.Phase == video.Paused || st.Waiting
+	}
+	return st.Phase == video.Paused || st.Phase == video.Loading || !st.Frames
+}
+
+// streamControlsUp is whether the video page, with its controls, is up over an add-on's hardware
+// video whose add-on carries them out (video.State.Controls): then its fingers are the page's even
+// while the add-on holds the panel.
+func (d *Display) streamControlsUp() bool {
+	if !d.panelVideoSuspended() || !video.Get().State().Controls {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.videoOnScreen
 }
 
 // videoSkippable is whether the video the player has is a DLNA video whose controller hears a next or
@@ -190,6 +220,23 @@ type videoPainter struct {
 	last  *video.Frame
 	dark  bool
 	black []byte
+	// keep is an add-on's stream whose panel may stay as it is (streamHeldLocked): with no frame to
+	// hand, nothing is put up rather than black.
+	keep bool
+	// id is the video (video.State.ID) the frame loop paints now, and lastID the one last came from.
+	id, lastID uint64
+}
+
+// forStream readies the painter for video id. While the panel is kept for it (keep: an add-on's
+// stream before its first frame), a frame kept from the video before stays: it is the picture on the
+// panel (a seek's restart, which a waiting view puts up again) until a frame of this one replaces it.
+// Otherwise one of another video goes, never to be put up under this one; and whatever is kept goes
+// when the panel is given back to the add-on (handBack). On the frame loop.
+func (p *videoPainter) forStream(id uint64, keep bool) {
+	if !keep && p.last != nil && p.lastID != id {
+		p.drop()
+	}
+	p.id, p.keep = id, keep
 }
 
 // blackFrame is a frame of black for the panel, made once.
@@ -252,8 +299,11 @@ func (p *videoPainter) paint(ctx context.Context, dev *screen.Device, poke <-cha
 				continue
 			}
 			video.Get().Done(p.last)
-			p.last, redraw = fr, false
+			p.last, p.lastID, redraw = fr, p.id, false
 			continue
+		case redraw && !p.dark && p.keep && (p.last == nil || p.lastID != p.id):
+			// An add-on's stream before its first frame is due: what is on the panel stays.
+			redraw = false
 		case redraw && !p.dark:
 			// The frame on the panel again, with the controls as they are now; black under them when
 			// there is none to hand (the page has just been uncovered), never the page that was over it.
@@ -333,4 +383,71 @@ func (p *videoPainter) shot(dev *screen.Device, canvas *image.RGBA) *image.RGBA 
 		}
 	}
 	return img
+}
+
+// streamHeldLocked is, for an add-on's stream on the panel (panelStream: up and shown over the
+// suspended panel lease), whether the frame loop leaves the panel as it is (held: no picture yet), and
+// whether the painter may leave it so (keep: no black put up while it has no frame of this stream to
+// show; the stream counts as playing from its first frame queued, before that frame is due). What was
+// there stays until the first frame rather than the loading page or black: at a stream's start the
+// add-on's own page (techo5-gpu sets the panel only at its first present), after a seek the last
+// picture of the stream before. Both last streamHeldMax from when the stream (id) was first on the
+// panel; after that the loading page and black are drawn as before, rather than a still picture that
+// looks like a video playing. Under d.mu.
+func (d *Display) streamHeldLocked(id uint64, panelStream, live bool, now time.Time) (held, keep bool) {
+	if !panelStream {
+		return false, false
+	}
+	if id != d.streamHeldID || d.streamHeldSince.IsZero() {
+		d.streamHeldID, d.streamHeldSince = id, now
+	}
+	keep = now.Sub(d.streamHeldSince) < streamHeldMax
+	return keep && !live, keep
+}
+
+// streamHeldMax is how long the panel waits as it is for a stream's first frame.
+const streamHeldMax = 6 * time.Second
+
+// streamWaitLocked is, for an add-on's video waiting for the stream after a seek from the device's
+// controls (video.State.Waiting, on the suspended panel: panelStream), whether the frame loop still
+// leaves the panel as it is (held: the first streamWaitQuiet, which most seeks take), and after that
+// whether it shows the waiting view (view: the video's last picture with its controls, saying it is
+// loading, so a far seek that YouTube takes a while over never looks stuck, and Back and Home answer).
+// Under d.mu.
+func (d *Display) streamWaitLocked(st video.State, panelStream bool, now time.Time) (held, view bool) {
+	if !st.Waiting || !panelStream {
+		d.streamWaitID, d.streamWaitSince = 0, time.Time{}
+		return false, false
+	}
+	if d.streamWaitID != st.ID || d.streamWaitSince.IsZero() {
+		d.streamWaitID, d.streamWaitSince = st.ID, now
+	}
+	if now.Sub(d.streamWaitSince) < streamWaitQuiet {
+		return true, false
+	}
+	return false, true
+}
+
+// streamWaitQuiet is how long a seek's wait leaves the panel as it is before the waiting view, and
+// videoWaitRecheck how often the frame loop draws that view again.
+const (
+	streamWaitQuiet  = 1 * time.Second
+	videoWaitRecheck = 250 * time.Millisecond
+)
+
+// still puts the kept frame up again with the canvas's over drawn on it, or black under it with none:
+// the waiting view (streamWaitLocked). Its frame's decoder may be gone: a failure is only logged.
+func (p *videoPainter) still(dev *screen.Device, over image.Rectangle) {
+	var err error
+	switch fr := p.last; {
+	case fr != nil && fr.NV12 != nil:
+		err = dev.PresentMM21(fr.Pix, *fr.NV12, over)
+	case fr != nil:
+		err = dev.PresentFrame(fr.Pix, over)
+	default:
+		err = dev.PresentFrame(p.blackFrame(dev), over)
+	}
+	if err != nil {
+		slog.Warn("presenting the waiting video's picture failed", "err", err)
+	}
 }

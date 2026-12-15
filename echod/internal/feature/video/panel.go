@@ -375,6 +375,9 @@ func (f *Feature) StopID(id uint64) {
 }
 
 // Pause and Resume ask the app to hold and carry on; the phase itself comes back from it.
+// Home: the panel shows no add-on's video, so there is no add-on home screen to go to.
+func (f *Feature) Home() {}
+
 func (f *Feature) Pause()  { panelctl.Tell("video pause") }
 func (f *Feature) Resume() { panelctl.Tell("video resume") }
 
@@ -613,20 +616,24 @@ func (f *Feature) clearErr(id uint64) {
 
 // The package's own calls, which the DLNA renderer and the setup page use on every device.
 
-func Play(req Request) (uint64, error)       { return Get().Play(req) }
-func Stop()                                  { Get().Stop() }
-func StopID(id uint64)                       { Get().StopID(id) }
-func Pause()                                 { Get().Pause() }
-func Resume()                                { Get().Resume() }
-func Seek(id uint64, to time.Duration) error { return Get().Seek(id, to) }
-func Seekable(id uint64) (ok, known bool)    { return Get().Seekable(id) }
-func Refit(id uint64) (Aspect, error)        { return Get().Refit(id) }
-func Refittable(id uint64) (ok, known bool)  { return Get().Refittable(id) }
-func Running() bool                          { return Get().Running() }
-func Current() State                         { return Get().State() }
-func SetOn(on bool)                          { Get().SetOn(on) }
-func SetDLNA(on bool)                        { Get().SetDLNA(on) }
-func Listen(fn func())                       { Get().Changed.Listen(func(struct{}) { fn() }) }
+func Play(req Request) (uint64, error)                                     { return Get().Play(req) }
+func PlayStream(req StreamRequest) (uint64, error)                         { return 0, ErrNotHere }
+func StreamAvailable() bool                                                { return false }
+func StreamClock(uint64, time.Duration, time.Duration, bool, float64) bool { return false }
+func Stop()                                                                { Get().Stop() }
+func StopID(id uint64)                                                     { Get().StopID(id) }
+func StopForSeek(id uint64, _ time.Duration, _ func(StreamCommand) bool)   { Get().StopID(id) }
+func Pause()                                                               { Get().Pause() }
+func Resume()                                                              { Get().Resume() }
+func Seek(id uint64, to time.Duration) error                               { return Get().Seek(id, to) }
+func Seekable(id uint64) (ok, known bool)                                  { return Get().Seekable(id) }
+func Refit(id uint64) (Aspect, error)                                      { return Get().Refit(id) }
+func Refittable(id uint64) (ok, known bool)                                { return Get().Refittable(id) }
+func Running() bool                                                        { return Get().Running() }
+func Current() State                                                       { return Get().State() }
+func SetOn(on bool)                                                        { Get().SetOn(on) }
+func SetDLNA(on bool)                                                      { Get().SetDLNA(on) }
+func Listen(fn func())                                                     { Get().Changed.Listen(func(struct{}) { fn() }) }
 
 // DLNAOn is whether the DLNA renderer takes videos now. Android's own decoder is always installed
 // here, so the two switches are all it takes.

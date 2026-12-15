@@ -105,6 +105,7 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	// runs ends the job's GPU context under it, which can crash kbase on the vendor kernel (gpu.go).
 	_ = d.settleGPU()
 	d.revoked = false
+	d.videoSuspended = false
 	if !d.yielded {
 		gpu.SetYielded(true)
 		if d.gpu != nil {
@@ -238,8 +239,11 @@ func (d *Device) Reclaim() {
 	defer d.yieldMu.Unlock()
 	d.revoked = false
 	if !d.yielded {
+		d.videoSuspended = false
 		return
 	}
+	wasVideo := d.videoSuspended
+	d.videoSuspended = false
 	for _, g := range d.granted {
 		restoreNode(g)
 	}
@@ -250,7 +254,7 @@ func (d *Device) Reclaim() {
 	for i := range d.stale {
 		d.stale[i] = true
 	}
-	if d.f != nil {
+	if d.f != nil && !wasVideo {
 		d.v.Xoffset, d.v.Yoffset = 0, 0
 		if layout.AthenaMainline() || layout.CronosMainline() || layout.Skylight() || layout.ThinkSmart() || unblankOnOpen {
 			_ = ioctl(d.f.Fd(), fbioBlank, nil)
@@ -260,7 +264,7 @@ func (d *Device) Reclaim() {
 	// the GPU is not back at once, goes to one not in view.
 	d.pageOnShow()
 	gpu.SetYielded(false)
-	if d.gpuPath.disp != nil && !d.closing {
+	if d.gpu == nil && d.gpuPath.disp != nil && !d.closing {
 		d.gpuPath.wait = 0
 		d.gpuPath.retryAt = time.Time{}
 		if err := d.enterGPU(); err != nil && !errors.Is(err, errPanelMode) {
@@ -273,6 +277,58 @@ func (d *Device) Reclaim() {
 	}
 	d.yielded = false
 	slog.Info("screen: reclaimed panel from add-on")
+}
+
+// SuspendForVideo reclaims DRM master for techo5-gpu while keeping the add-on's panel lease and
+// granted render/input nodes intact (videostream1). Caller must have already disabled the add-on's
+// compositor and dropped DRM master on its card fd via seat.sock.
+func (d *Device) SuspendForVideo() error {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if !d.yielded || d.revoked {
+		return errors.New("screen: panel is not yielded to an add-on")
+	}
+	if d.videoSuspended {
+		return nil
+	}
+	if d.gpuPath.disp == nil || d.closing {
+		return ErrNoGPU
+	}
+	gpu.SetYielded(false)
+	d.gpuPath.wait = 0
+	d.gpuPath.retryAt = time.Time{}
+	if err := d.enterGPU(); err != nil {
+		gpu.SetYielded(true)
+		return err
+	}
+	d.videoSuspended = true
+	slog.Info("screen: suspended add-on panel for hardware video")
+	return nil
+}
+
+// ResumeFromVideo stops techo5-gpu (releasing DRM master) so DRM master can be restored to the
+// add-on's compositor via seat.sock while the add-on keeps its panel lease.
+func (d *Device) ResumeFromVideo() {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if !d.videoSuspended {
+		return
+	}
+	_ = d.settle()
+	_ = d.settleGPU()
+	gpu.SetYielded(true)
+	if d.gpu != nil {
+		d.gpuPath.disp.Release(errors.New("screen: resumed add-on panel from video"))
+		if err := gpu.ResetColor(); err != nil {
+			slog.Warn("screen: could not reset panel color after video", "err", err)
+		}
+		d.gpu = nil
+		d.gpuPath.ahead = false
+		useLift(nil)
+		d.tintTable = tintTable(d.tint)
+	}
+	d.videoSuspended = false
+	slog.Info("screen: resumed add-on panel from hardware video")
 }
 
 // Yielded reports whether an add-on currently holds the panel.

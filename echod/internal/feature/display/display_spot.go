@@ -393,16 +393,21 @@ type Display struct {
 	r     *roundRenderer
 
 	// The video face (video_spot.go), as the Show's display holds its page.
-	videoUntil    time.Time
-	videoOnScreen bool
-	videoTried    uint64
-	videoPainting bool
-	videoOver     image.Rectangle
-	vp            videoPainter
-	vask          askLatch
-	pask          askLatch // the setup page's asking, drawn (pageAsk)
-	portalAsk     askLatch // the sign-in page drawn (portal_spot.go), so a tap answers the page on the screen
-	videoLit      uint64
+	videoUntil      time.Time
+	videoOnScreen   bool
+	videoTried      uint64
+	streamHeldID    uint64      // as the Show has it
+	streamHeldSince time.Time   // as the Show has it
+	streamWaitID    uint64      // as the Show has it
+	handBack        atomic.Bool // as the Show has it
+	streamWaitSince time.Time   // as the Show has it
+	videoPainting   bool
+	videoOver       image.Rectangle
+	vp              videoPainter
+	vask            askLatch
+	pask            askLatch // the setup page's asking, drawn (pageAsk)
+	portalAsk       askLatch // the sign-in page drawn (portal_spot.go), so a tap answers the page on the screen
+	videoLit        uint64
 
 	// notifyLit is the last notification that lit the face, once per notification like videoLit.
 	// notifySeen is the one the face may show at night: the one that came up by day, or that a touch
@@ -874,6 +879,11 @@ func (d *Display) volumeMoved(step int) {
 // wakes the loop, and never draws.
 func (d *Display) gesture(g touch.Gesture) {
 	if d.panelActive() {
+		// The video face's controls over an add-on's hardware video take its fingers, when the add-on
+		// carries them out (video.State.Controls); panelContact leaves those taps alone.
+		if d.streamControlsUp() {
+			d.videoGestureSpot(g)
+		}
 		return
 	}
 	d.mu.Lock()
@@ -1756,7 +1766,10 @@ func (d *Display) frame() (next time.Duration) {
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
-	d.videoPainting, d.vp.dark = false, false
+	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
+	if d.handBack.Swap(false) {
+		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
+	}
 	now := time.Now()
 	if d.dev != nil {
 		applySkin(d.dev, side, side)
@@ -1862,7 +1875,7 @@ func (d *Display) frame() (next time.Duration) {
 	_, reminding := remind.Get().Showing()
 	vs := video.Get().State()
 	busy := view.Phase != "idle" || sheetOpen || ringingNow(now).any() || phone.Get().Busy() || pinIsOpen() ||
-		sunriseProgress(now) > 0 || asksAtDevice() || reminding || vs.Active() || keepawake.Held()
+		sunriseProgress(now) > 0 || asksAtDevice() || reminding || vs.Active() || d.panelActive() || keepawake.Held()
 	if d.awayTick(now, on, busy, view.Phase != "idle", nightNow(now)) {
 		d.mu.Lock()
 		on = d.on
@@ -2224,11 +2237,46 @@ func (d *Display) frame() (next time.Duration) {
 		defer func() { next = min(next, max(wait, 10*time.Millisecond)) }()
 	}
 	d.pressScene(&s, now)
+	if s.videoHeld {
+		// As on the Show: what the panel shows stays until the stream's first frame.
+		// Its controls are not drawn while it is held: none of the last drawn ones answers a tap.
+		d.r.zmu.Lock()
+		d.r.videoZones = nil
+		d.r.zmu.Unlock()
+		d.r.seekBars.begin() // nor the bar to seek on
+		d.r.seekBars.publish()
+		for pending := true; pending; {
+			select {
+			case reply := <-d.shots:
+				reply <- d.vp.shot(d.dev, d.dev.Canvas())
+			default:
+				pending = false
+			}
+		}
+		return videoHeldRecheck
+	}
+	if s.showVideo && s.videoLive && s.videoWaiting {
+		// As on the Show: the kept picture with the controls over it.
+		d.r.draw(s)
+		d.pressUnshown(s.press, d.r.press.shown)
+		d.vp.forStream(s.video.ID, true) // the waiting view keeps the picture on the panel
+		d.vp.still(d.dev, d.r.videoOver)
+		for pending := true; pending; {
+			select {
+			case reply := <-d.shots:
+				reply <- d.vp.shot(d.dev, d.dev.Canvas())
+			default:
+				pending = false
+			}
+		}
+		return videoWaitRecheck
+	}
 	if s.showVideo && s.videoLive {
 		// The picture's own frames go to the panel; the canvas holds only the controls.
 		d.r.draw(s)
 		d.pressUnshown(s.press, d.r.press.shown)
 		d.videoPainting, d.videoOver = true, d.r.videoOver
+		d.vp.forStream(s.video.ID, s.videoKeep)
 		for pending := true; pending; {
 			select {
 			case reply := <-d.shots:
@@ -2238,6 +2286,30 @@ func (d *Display) frame() (next time.Duration) {
 			}
 		}
 		return d.videoNextSpot(now)
+	}
+	if d.panelOwned() && !s.showVideo {
+		// An add-on still owns the panel (its stream ended mid-frame, before or after
+		// ResumePanelFromVideo ran): leave the panel untouched rather than flashing TECHO5's
+		// clock or face onto techo5-gpu. Use panelOwned rather than panelActive so a
+		// top-edge swipe exit paints the reclaimed screen while the finger is still swallowed.
+		// As on the Show: kept for the waiting view while the panel is still the video's.
+		if !d.panelVideoSuspended() {
+			d.vp.drop()
+		}
+		for pending := true; pending; {
+			select {
+			case reply := <-d.shots:
+				var img *image.RGBA
+				if d.dev != nil && d.r != nil {
+					img = skinnedCopy(d.dev.Canvas(), false)
+					d.r.hideSecretsSpot(img)
+				}
+				reply <- img
+			default:
+				pending = false
+			}
+		}
+		return 250 * time.Millisecond
 	}
 	if !s.showVideo && !s.video.Active() {
 		d.vp.drop() // kept while the video is only covered (the Show's frame loop says why)

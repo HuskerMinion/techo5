@@ -2,6 +2,7 @@ package video
 
 import (
 	"errors"
+	"io"
 	"net"
 	"time"
 )
@@ -57,6 +58,48 @@ type Request struct {
 	Start time.Duration
 }
 
+// StreamRequest is a pipe-fed hardware-only video stream from an add-on (videostream1).
+type StreamRequest struct {
+	Codec     string
+	Container string
+	Width     int
+	Height    int
+	FPS       float64
+	Title     string
+	// Input delivers raw container bytes (fMP4) fed to ffmpeg's pipe:0. Closed when playback stops.
+	Input io.ReadCloser
+	// Allow, when non-nil, is called under the player's lock right before replacing any active
+	// video. Returning false refuses to start so a stale add-on show after preemption cannot stop
+	// a newly started HA/DLNA video or clear a pending DLNA prompt.
+	Allow func() bool
+	// OnEnd, when non-nil, is called once when the stream session finishes: itself is true for
+	// clean EOF, err is non-nil on error, and both false/nil when stopped externally.
+	OnEnd func(id uint64, err error, itself bool)
+	// Control, when non-nil, carries the device's controls to the add-on's player: the stream then
+	// has the video page's controls (State.Controls), and Pause, Resume, Seek and Stop ask the
+	// add-on (StreamCommand) instead of doing nothing. It reports whether the command went out. It
+	// is called outside the player's locks and must not block.
+	Control func(StreamCommand) bool
+}
+
+// StreamCommand is what the device's controls ask an add-on stream's player to do.
+type StreamCommand struct {
+	Action string
+	// To is where a seek goes, on the stream's own timeline.
+	To time.Duration
+}
+
+// The actions of a StreamCommand: play and pause the add-on's player, move it (To), end the hardware
+// picture and give the add-on its own screen back (Stop on the controls), or do that on the add-on's
+// home screen (Home on the controls).
+const (
+	StreamPlay   = "play"
+	StreamPause  = "pause"
+	StreamSeek   = "seek"
+	StreamBrowse = "browse"
+	StreamHome   = "home"
+)
+
 // Phase is what the player is doing, as Home Assistant's Video sensor says it.
 type Phase string
 
@@ -83,6 +126,18 @@ type State struct {
 
 	// Frames is whether the picture has begun to arrive.
 	Frames bool
+
+	// Stream is true while the active video is an add-on hardware video.stream session. Without
+	// Controls it has no TECHO5 playback controls overlay, and a tap returns to the add-on's
+	// compositor.
+	Stream bool
+	// Controls is true for a Stream whose add-on carries out the video page's controls
+	// (StreamRequest.Control): a tap brings them up over the hardware picture.
+	Controls bool
+	// Waiting is an add-on's video between the stream a seek from the device's controls stopped and
+	// the one the add-on restarts it with (StopForSeek): it keeps the video's place (its id, name,
+	// length, and where it is going), Loading, its controls going to the add-on as before.
+	Waiting bool
 
 	// Aspect is how the picture takes the screen (Refit): AspectFit for every video as it starts.
 	Aspect Aspect

@@ -355,6 +355,28 @@ func DemuxArgs(d Decoding) []string {
 	return a
 }
 
+// StreamDemuxArgs is DemuxArgs for an add-on's pipe-fed hardware video stream (videostream1):
+// ffmpeg reads fragmented MP4 from stdin (pipe:0) with only the pipe protocol allowed (no network,
+// no files) and copies Annex-B packets into Matroska on fd 3 for MKVReader -> techo5-vdec. Audio
+// stays in the add-on's audio.sock, so the demuxer drops audio tracks.
+func StreamDemuxArgs(codec string) []string {
+	return []string{
+		"-hide_banner", "-loglevel", "error",
+		"-max_pixels", maxPixels,
+		"-protocol_whitelist", "pipe",
+		"-f", "mp4",
+		"-i", "pipe:0",
+		"-map", "0:v:0", "-an", "-sn", "-dn",
+		"-c:v", "copy",
+		// The stream's own times kept (not moved to start at 0), so frames match the add-on's player
+		// clock (video.stream "clock": Chromium's currentTime).
+		"-copyts",
+		"-bsf:v", annexBFilter(codec),
+		"-f", "matroska",
+		"pipe:3",
+	}
+}
+
 // seekSound is soundFilter for a stream whose times are kept past a seek to start: aresample's first_pts
 // counts in its input's sample rate, so the sound is brought to 48 kHz first (which keeps its times) and
 // first_pts is then in 48 kHz samples whatever the source's rate.

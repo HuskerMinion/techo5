@@ -37,6 +37,11 @@ type pressState struct {
 // panel, where nothing is drawn, nor on a card over the page, which is not the control under it.
 func (d *Display) fingerLanded(p touch.Point) {
 	if d.panelActive() {
+		// Over an add-on's hardware video with the device's controls, the bar to seek on follows a
+		// finger as on any video (seekbar.go); nothing else of the page is pressed.
+		if d.streamControlsUp() {
+			d.seekLanded(image.Pt(p.X, p.Y))
+		}
 		return
 	}
 	at := image.Pt(p.X, p.Y)

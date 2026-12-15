@@ -140,11 +140,13 @@ type Device struct {
 	// out is the board's own way to the pages (output.go); nil on the framebuffer.
 	out output
 
-	// yieldMu serializes Yield, Reclaim, Present and PresentFrame when an add-on takes the panel.
-	yieldMu sync.Mutex
-	yielded bool
-	revoked bool
-	granted []savedNode
+	// yieldMu serializes Yield, Reclaim, SuspendForVideo, ResumeFromVideo, Present and PresentFrame
+	// when an add-on takes the panel.
+	yieldMu        sync.Mutex
+	yielded        bool
+	videoSuspended bool // true while an add-on's DRM lease is suspended for echod hardware video
+	revoked        bool
+	granted        []savedNode
 
 	// frames sums up what Present showed, for the log (frames.go).
 	frames frameStats
@@ -275,7 +277,7 @@ func (d *Device) String() string {
 func (d *Device) Present() error {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
-	if d.yielded {
+	if d.yielded && !d.videoSuspended {
 		return nil
 	}
 	err := d.settle()
@@ -322,7 +324,7 @@ func (d *Device) Present() error {
 func (d *Device) Wants() bool {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
-	return !d.yielded && d.gpuWants()
+	return (!d.yielded || d.videoSuspended) && d.gpuWants()
 }
 
 // Settle waits for the last Present to reach the panel, and says if it failed: for whatever has to

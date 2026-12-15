@@ -283,6 +283,9 @@ type roundScene struct {
 	video         video.State
 	showVideo     bool
 	videoLive     bool
+	videoHeld     bool // as the Show's scene has it
+	videoKeep     bool // as the Show's scene has it
+	videoWaiting  bool // as the Show's scene has it
 	videoControls bool
 	videoSeek     seekView
 	videoFit      bool

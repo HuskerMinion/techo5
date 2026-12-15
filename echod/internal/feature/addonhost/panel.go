@@ -23,11 +23,15 @@ import (
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
 
-// PanelDisplay is what the display implements for direct panel handoff ("panel1").
+// PanelDisplay is what the display implements for direct panel handoff ("panel1") and hardware
+// video stream offload ("videostream1").
 type PanelDisplay interface {
 	TakePanel(id string, uid uint32) (addonapi.PanelLease, error)
 	RevokePanel(id string)
 	ReleasePanel(id string)
+	SuspendPanelForVideo(id string, allow func() bool) error
+	ResumePanelFromVideo(id string, allow func() bool)
+	PanelVideoSuspendedFor(id string) bool
 }
 
 // SetPanel gives the host the display's side of direct panel handoff; on a device without a screen
@@ -35,14 +39,17 @@ type PanelDisplay interface {
 func (h *Host) SetPanel(pd PanelDisplay) {
 	if pd == nil {
 		h.srv.SetPanel(nil)
+		h.srv.SetVideoStream(nil)
 		return
 	}
 	if !hasScreen() {
 		slog.Warn("addonhost: a panel was given to a device without a screen; add-ons are refused it")
 		h.srv.SetPanel(nil)
+		h.srv.SetVideoStream(nil)
 		return
 	}
 	h.srv.SetPanel(&panelBridge{host: h, disp: pd})
+	h.srv.SetVideoStream(&videoStreamBridge{disp: pd})
 }
 
 // PanelOwner is the id of the add-on that currently owns the display panel (panel.take), or "".

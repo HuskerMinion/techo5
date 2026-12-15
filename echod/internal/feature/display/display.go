@@ -584,17 +584,24 @@ type Display struct {
 	videoOnScreen bool
 	// videoLive is the video page painting its own frames over the canvas (video.go), so the update
 	// dialog drawn on the canvas underneath it is not on the screen: updateShown asks this.
-	videoLive     bool
-	videoTried    uint64
-	videoPainting bool
-	videoOver     image.Rectangle
-	vp            videoPainter
-	vask          askLatch
-	cask          askLatch // the cast question drawn (castScene), so a tap answers that one once it has settled
-	pask          askLatch // the setup page's asking, drawn (pageAsk)
-	portalAsk     askLatch // the sign-in page drawn (portal_page.go), so a tap answers the page on the screen
-	videoLit      uint64   // the last video that lit the panel (frame)
-	castAskLit    bool     // the question a phone is waiting behind has lit the panel (castLights)
+	videoLive       bool
+	videoTried      uint64
+	streamHeldID    uint64    // the add-on stream streamHeldSince is for (video.State.ID); under mu
+	streamHeldSince time.Time // when that stream was first on the panel; under mu
+	streamWaitID    uint64    // the video waiting after a seek (streamWaitLocked) and since when; under mu
+	// handBack is the panel having gone back to the add-on (addon_panel.go): the frame loop drops
+	// the video frame it kept, never to put it up over the add-on's own screen.
+	handBack        atomic.Bool
+	streamWaitSince time.Time
+	videoPainting   bool
+	videoOver       image.Rectangle
+	vp              videoPainter
+	vask            askLatch
+	cask            askLatch // the cast question drawn (castScene), so a tap answers that one once it has settled
+	pask            askLatch // the setup page's asking, drawn (pageAsk)
+	portalAsk       askLatch // the sign-in page drawn (portal_page.go), so a tap answers the page on the screen
+	videoLit        uint64   // the last video that lit the panel (frame)
+	castAskLit      bool     // the question a phone is waiting behind has lit the panel (castLights)
 
 	// notifyLit is the last notification that lit the panel (frame), once per notification like
 	// videoLit. notifySeen is the notification the screen may show at night: the one that came up by
@@ -1412,6 +1419,11 @@ func (d *Display) liftNightLight(by string) {
 // button and a vertical swipe the volume.
 func (d *Display) gesture(g touch.Gesture) {
 	if d.panelActive() {
+		// The video page's controls over an add-on's hardware video take its fingers, when the add-on
+		// carries them out (video.State.Controls); panelContact leaves those taps alone.
+		if d.streamControlsUp() {
+			d.videoGesture(g)
+		}
 		return
 	}
 	now := time.Now()
@@ -2637,7 +2649,7 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 		// A page Home Assistant asked for keeps it while it is up (askedAtNight).
 		active := updateVisible || view.Phase != "idle" ||
 			now.Sub(touched) < nightIdle || now.Sub(viewAt) < nightIdle ||
-			video.Get().State().Active() || asked
+			video.Get().State().Active() || d.panelActive() || asked
 		// Something playing is not somebody using the screen. At night it is rain or music to sleep
 		// to, and it kept a guest room's screen at full brightness all night.
 		if !lift && active {
@@ -3294,7 +3306,10 @@ func (d *Display) frame() (next time.Duration) {
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
-	d.videoPainting, d.vp.dark = false, false
+	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
+	if d.handBack.Swap(false) {
+		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
+	}
 	d.mu.Lock()
 	on, view, at := d.on, d.view, d.viewAt
 	volume, volAt, volFollowed := d.volume, d.volAt, d.volFollowed
@@ -3368,7 +3383,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 	busy := updateVisible || view.Phase != "idle" || call.Phase != phone.Idle || ring.any() || reminding || sheetUp || pinIsOpen() ||
 		d.wakeLight(now) > 0 || d.popupUp() != nil || asksAtDevice() || wifiUp || camUp || video.Get().State().Active() ||
-		keepawake.Held() || d.alarmUrgent()
+		d.panelActive() || keepawake.Held() || d.alarmUrgent()
 	if d.coverTick(on) { // the night may have lit the panel under a closed cover
 		d.mu.Lock()
 		on = d.on
@@ -3913,13 +3928,48 @@ func (d *Display) frame() (next time.Duration) {
 		defer func() { next = min(next, max(wait, 10*time.Millisecond)) }()
 	}
 
+	if s.videoHeld {
+		// An add-on's stream before its first frame (at its start, or restarted by a seek): what the
+		// panel shows (the add-on's page, or the last picture) stays rather than the loading page.
+		// Its controls are not drawn while it is held: none of the last drawn ones answers a tap.
+		d.r.zmu.Lock()
+		d.r.videoZones = nil
+		d.r.zmu.Unlock()
+		d.r.seekBars.begin() // nor the bar to seek on
+		d.r.seekBars.publish()
+		d.answerShots()
+		return videoHeldRecheck
+	}
+	if s.showVideo && s.videoLive && s.videoWaiting {
+		// The waiting view: the kept picture with the controls over it (streamWaitLocked).
+		d.r.draw(s)
+		d.vp.forStream(s.video.ID, true) // the waiting view keeps the picture on the panel
+		d.vp.still(d.dev, d.r.videoOver)
+		d.deckDrawn = ""
+		d.answerVideoShots()
+		return videoWaitRecheck
+	}
 	if s.showVideo && s.videoLive {
 		// The picture's own frames go to the panel (paintVideo); the canvas holds only the controls.
 		d.r.draw(s)
 		d.videoPainting, d.videoOver = true, d.r.videoOver
+		d.vp.forStream(s.video.ID, s.videoKeep)
 		d.deckDrawn = "" // the deck under it is drawn again once the video is gone
 		d.answerVideoShots()
 		return d.videoNext(now)
+	}
+	if d.panelOwned() && !s.showVideo {
+		// An add-on still owns the panel (its stream ended mid-frame, before or after
+		// ResumePanelFromVideo ran): leave the panel untouched rather than flashing TECHO5's
+		// clock or dashboard onto techo5-gpu. Use panelOwned rather than panelActive so a
+		// top-edge swipe exit paints the reclaimed screen while the finger is still swallowed.
+		// While the panel is still the video's (a seek's restart on its way), its last frame stays
+		// for the waiting view (streamWaitLocked); it goes at the hand-back (handBack).
+		if !d.panelVideoSuspended() {
+			d.dropVideoFrame()
+		}
+		d.answerShots()
+		return 250 * time.Millisecond
 	}
 	if !s.showVideo && !s.video.Active() {
 		// Kept while the video is only covered: uncovered, paused, the frame it stopped on is put back.

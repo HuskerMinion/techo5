@@ -33,4 +33,10 @@ func (d *Device) Revoke() {}
 
 func (d *Device) Reclaim() {}
 
+func (d *Device) SuspendForVideo() error {
+	return errors.New("screen: panel app surface cannot suspend for video")
+}
+
+func (d *Device) ResumeFromVideo() {}
+
 func (d *Device) Yielded() bool { return false }

@@ -49,24 +49,58 @@ func (d *Display) videoScene(s *scene, now time.Time) {
 	tried := d.videoTried
 	d.mu.Unlock()
 	failedRecently := st.Failed != 0 && st.Failed == tried && now.Sub(st.ErrAt) < videoFailShown
+	panelOwned := d.panelOwned()
+	panelSuspended := d.panelVideoSuspended()
+	// A video waiting after a seek is only ever the suspended panel's: with the panel back (the lease
+	// ended, the add-on's screen given back) its wait is over.
+	if st.Waiting && !panelSuspended {
+		go video.StopID(st.ID)
+		st = video.State{Phase: video.Idle}
+		s.video = st
+	}
 	up := st.Active() && st.Phase != video.Asking
-	s.showVideo = (up || failedRecently) && !videoCovered(*s)
-	video.Get().Covered(up && videoCovered(*s))
+	// An add-on video.stream plays over a suspended panel lease: panelFrame already ran
+	// panelPreemptReason above, so treat it as uncovered. TECHO5's controls come over it only when
+	// the add-on carries them out (st.Controls), and only after a tap or while it is paused: never
+	// as a stream starts.
+	// While an add-on owns the panel, never show TECHO5's own video error or non-stream video.
+	panelStream := up && st.Stream && panelSuspended
+	covered := !panelStream && videoCovered(*s)
+	if panelOwned {
+		s.showVideo = panelStream
+	} else {
+		s.showVideo = (up || failedRecently) && !covered
+	}
+	video.Get().Covered(up && covered)
 	// How a place chosen on the bar would be sent, worked out before d.mu: it asks the player and the
 	// DLNA renderer, which have locks of their own.
 	route := videoSeekRoute(st)
-	fit := up && videoFittableNow(st)
+	fit := up && !panelStream && videoFittableNow(st)
 	d.mu.Lock()
-	if up {
+	if up && !st.Stream {
+		// Add-on video.stream reports its own errors over the add-on API; never latch d.videoTried
+		// so TECHO5 does not flash "This video can't be played" after fallback or panel exit.
 		d.videoTried = st.ID
 	}
-	controls := now.Before(d.videoUntil) || st.Phase == video.Paused || st.Phase == video.Loading || !st.Frames
+	controls := !panelStream && (now.Before(d.videoUntil) || st.Phase == video.Paused || st.Phase == video.Loading || !st.Frames)
+	if panelStream && st.Controls {
+		controls = now.Before(d.videoUntil) || videoControlsStay(st)
+	}
 	s.videoControls = controls
 	s.videoSkip = up && videoSkippable(st)
 	s.videoFit = fit
 	// The bar to seek on, for a video somebody can move through, showing the place a finger is choosing.
 	s.videoSeek = d.seekShowLocked(route, st.Pos, now)
 	s.videoLive = s.showVideo && up && st.Frames
+	s.videoHeld, s.videoKeep = d.streamHeldLocked(st.ID, panelStream && s.showVideo, s.videoLive, now)
+	if held, view := d.streamWaitLocked(st, panelStream && s.showVideo, now); held || view {
+		s.videoHeld, s.videoKeep = held, false
+		if view {
+			// The last picture with the controls over it, saying it is loading (videoPage over a clear
+			// canvas, put up with the kept frame: still).
+			s.videoWaiting, s.videoLive, s.videoControls = true, true, true
+		}
+	}
 	d.videoOnScreen = s.showVideo
 	d.videoLive = s.videoLive
 	d.mu.Unlock()
@@ -109,6 +143,9 @@ func (d *Display) videoGesture(g touch.Gesture) {
 	}
 	switch g.Kind {
 	case touch.SwipeDown:
+		if video.Get().State().Stream {
+			return // an add-on's video: the swipe from the top edge (panelContact) leaves it
+		}
 		slog.Info("screen: video stopped by a swipe")
 		go video.Get().Stop()
 	case touch.SwipeUp:
@@ -118,7 +155,7 @@ func (d *Display) videoGesture(g touch.Gesture) {
 		shown := time.Now().Before(d.videoUntil)
 		d.mu.Unlock()
 		st := video.Get().State()
-		controls := shown || st.Phase == video.Paused || st.Phase == video.Loading || !st.Frames
+		controls := shown || videoControlsStay(st)
 		if !controls {
 			d.showVideoControls()
 			return
@@ -145,6 +182,9 @@ func (d *Display) videoGesture(g touch.Gesture) {
 		case videoTapFit:
 			go videoRefit(st.ID)
 			d.showVideoControls()
+		case videoTapHome:
+			slog.Info("screen: an add-on's video sent home")
+			go video.Get().Home()
 		default:
 			// Off the controls: they go, and the picture is the whole screen again.
 			d.mu.Lock()

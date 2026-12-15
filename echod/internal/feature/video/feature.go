@@ -47,23 +47,32 @@ type Feature struct {
 	// a pause, its end, a question. Listeners must not block.
 	Changed hook.Hook[struct{}]
 
-	mu       sync.Mutex
-	scr      Screen
-	panelW   int
-	panelH   int
-	seq      uint64
-	cur      *session
-	ask      *ask
-	notNow   map[string]time.Time
-	covered  bool
-	heldByUs bool // paused because something covered the video, so uncovering carries it on
-	ended    uint64
-	failed   uint64
-	err      string
-	errAt    time.Time
+	mu     sync.Mutex
+	scr    Screen
+	panelW int
+	panelH int
+	seq    uint64
+	cur    *session
+	ask    *ask
+	wait   *streamWait // an add-on's video waiting for the stream after a seek (StopForSeek); under mu
+	// lastStream is the add-on stream that last ended while it was the one up, for a StopForSeek that
+	// comes just after (its input closed first, it can end by itself before). Under mu.
+	lastStream *streamWait
+	notNow     map[string]time.Time
+	covered    bool
+	heldByUs   bool // paused because something covered the video, so uncovering carries it on
+	ended      uint64
+	failed     uint64
+	err        string
+	errAt      time.Time
 
 	// publish is a nudge to the goroutine that tells Home Assistant.
 	publish chan struct{}
+
+	// freeTimer hands a video's memory back once video has stopped (memory.go).
+	freeTimer *time.Timer
+	freeAfter time.Duration // tests: in place of freeAfter
+	freeOS    func()        // tests: in place of debug.FreeOSMemory
 
 	// runs counts the sessions still running, stopped or not, for the tests to wait out.
 	runs sync.WaitGroup
@@ -140,6 +149,9 @@ func (f *Feature) tell() {
 		case <-f.publish:
 		case now := <-tick.C:
 			st := f.State()
+			if st.Stream {
+				st = State{Phase: Idle}
+			}
 			// A video left paused this long is over, as a paused track is (media.stoppedFor): the
 			// decoder and its frames are not kept waiting forever.
 			switch {
@@ -158,6 +170,10 @@ func (f *Feature) tell() {
 			f.Changed.Emit(struct{}{})
 		}
 		st := f.State()
+		if st.Stream {
+			// Add-on video.stream reports its own state over the add-on API, not via HA's video sensors.
+			st = State{Phase: Idle}
+		}
 		last = st.Phase
 		f.state.Set(string(st.Phase))
 		if st.Phase == Playing {
@@ -237,6 +253,12 @@ func (f *Feature) Play(req Request) (uint64, error) {
 		f.mu.Unlock()
 		return 0, errors.New("the screen is not up")
 	}
+	if f.cur != nil && f.cur.stream {
+		// An add-on's hardware video.stream owns the GPU over a suspended panel lease; external
+		// HA/DLNA playback must not replace it and leave the new video hidden behind the compositor.
+		f.mu.Unlock()
+		return 0, ErrBusy
+	}
 	f.seq++
 	id := f.seq
 	// A controller on the device itself (FromDevice) is not asked about, as play_video is not.
@@ -283,12 +305,17 @@ func (f *Feature) begin(id uint64, req Request) {
 		slog.Info("video: not started: videos were turned off", "id", id)
 		return
 	}
+	if f.cur != nil && f.cur.stream {
+		f.mu.Unlock()
+		slog.Info("video: not started: an add-on video stream is active", "id", id)
+		return
+	}
 	old := f.cur
 	s := newSession(id, req, uu, f.scr, f.panelW, f.panelH)
 	s.fallback = f.fallbackSW
 	s.ended, s.changed = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }
 	// Whatever covered the last video is told again for this one by the next frame.
-	f.cur, f.ask, f.heldByUs, f.covered = s, nil, false, false
+	f.cur, f.ask, f.heldByUs, f.covered, f.wait = s, nil, false, false, nil
 	insecure := config.Get().Diag.InsecureTLS
 	f.mu.Unlock()
 	if old != nil {
@@ -311,10 +338,17 @@ func (f *Feature) begin(id uint64, req Request) {
 
 // sessionEnded is a session over, by itself, by failing, or stopped.
 func (f *Feature) sessionEnded(s *session, err error, itself bool) {
+	var place *streamWait
+	if s.stream {
+		place = s.waitFor(0, nil) // before f.mu: s.mu is never taken under it
+	}
 	f.mu.Lock()
 	current := f.cur == s
 	if current {
 		f.cur, f.heldByUs = nil, false
+		if place != nil {
+			f.lastStream = place
+		}
 	}
 	// A session a seek replaced shares its id with the one in its place: its end is not that one's,
 	// whether it ran out or failed just as it was replaced.
@@ -322,16 +356,19 @@ func (f *Feature) sessionEnded(s *session, err error, itself bool) {
 	if replaced {
 		err, itself = nil, false
 	}
-	if itself {
-		f.ended = s.id
-	}
-	if err != nil {
-		f.failed, f.err, f.errAt = s.id, err.Error(), time.Now()
+	if !s.stream {
+		if itself {
+			f.ended = s.id
+		}
+		if err != nil {
+			f.failed, f.err, f.errAt = s.id, err.Error(), time.Now()
+		}
 	}
 	f.mu.Unlock()
-	if err != nil {
+	if err != nil && !s.stream {
 		// What the screen says too: a video that fails once it has started fails here, not as the
-		// action's answer, which was given when it started.
+		// action's answer, which was given when it started. Add-on streams report errors via
+		// streamOnEnd rather than TECHO5's error screen or HA video_error sensor.
 		f.lastErr.Set(clip(err.Error(), 250))
 	}
 	shown, dropped, _ := s.numbers()
@@ -340,13 +377,21 @@ func (f *Feature) sessionEnded(s *session, err error, itself bool) {
 		slog.Debug("video: could not be played", "id", s.id, "err", err)
 	case err != nil:
 		// The decoder's words can carry the address, query and all.
-		slog.Warn("video: could not be played", "id", s.id, "err", strings.ReplaceAll(err.Error(), s.u.String(), Redacted(s.u)))
+		msg := err.Error()
+		if s.u != nil {
+			msg = strings.ReplaceAll(msg, s.u.String(), Redacted(s.u))
+		}
+		slog.Warn("video: could not be played", "id", s.id, "err", msg)
 	default:
 		slog.Log(context.TODO(), s.level(), "video: over", "id", s.id, "by itself", itself, "shown", shown, "dropped", dropped)
+	}
+	if s.streamOnEnd != nil {
+		s.streamOnEnd(s.id, err, itself)
 	}
 	if current {
 		f.Changed.Emit(struct{}{})
 	}
+	f.scheduleFree()
 }
 
 // Answer is the screen's answer to the question about video id: Allow remembers the address and plays
@@ -397,35 +442,71 @@ func (f *Feature) Asking() (id uint64, from, title string, ok bool) {
 	return f.ask.id, f.ask.req.From, title, true
 }
 
-// Stop ends the video, and any question about one.
-func (f *Feature) Stop() { f.stop(0) }
-
-// StopID ends only the video or question belonging to this controller.
-func (f *Feature) StopID(id uint64) {
-	if id != 0 {
-		f.stop(id)
+// Stop ends the video, and any question about one. An add-on's hardware video.stream is owned by
+// the add-on's panel lease and is only stopped via StopID.
+func (f *Feature) Stop() {
+	f.mu.Lock()
+	var s, browse *session
+	var changed bool
+	if f.cur != nil && !f.cur.stream {
+		s = f.cur
+		f.cur, f.heldByUs = nil, false
+		changed = true
+	} else if f.cur != nil && f.cur.streamControl != nil {
+		// Stop on an add-on stream's controls: the add-on's own screen comes back (StreamBrowse).
+		browse = f.cur
+	}
+	w := f.wait
+	if f.cur != nil {
+		w = nil
+	}
+	if f.ask != nil {
+		f.ask = nil
+		changed = true
+	}
+	f.mu.Unlock()
+	if browse != nil {
+		browse.streamCommand(StreamCommand{Action: StreamBrowse})
+	} else if w != nil {
+		w.command(StreamCommand{Action: StreamBrowse})
+	}
+	if s != nil {
+		slog.Info("video: stopped", "id", s.id)
+		s.stop(true)
+	}
+	if changed {
+		f.Changed.Emit(struct{}{})
 	}
 }
 
-// stop checks and takes the session out under one lock: another video could start between checking
-// the id and calling Stop. A question can be up over a different video. Zero means stop both.
-func (f *Feature) stop(id uint64) {
-	var s *session
+// StopID ends video id if it is still the one up: a controller stopping its own video does not stop the
+// next one somebody else started.
+func (f *Feature) StopID(id uint64) {
+	if id == 0 {
+		return // no controller's video: never "whatever is up"
+	}
 	f.mu.Lock()
-	if id == 0 || (f.cur != nil && f.cur.id == id) {
+	var s *session
+	var changed bool
+	if f.cur != nil && f.cur.id == id {
 		s = f.cur
 		f.cur, f.heldByUs = nil, false
+		changed = true
 	}
-	clearAsk := id == 0 || (f.ask != nil && f.ask.id == id)
-	if clearAsk {
+	if f.ask != nil && f.ask.id == id {
 		f.ask = nil
+		changed = true
+	}
+	if f.wait != nil && f.wait.id == id {
+		f.wait = nil
+		changed = true
 	}
 	f.mu.Unlock()
 	if s != nil {
 		slog.Info("video: stopped", "id", s.id)
 		s.stop(true)
 	}
-	if s != nil || clearAsk {
+	if changed {
 		f.Changed.Emit(struct{}{})
 	}
 }
@@ -444,9 +525,37 @@ func (f *Feature) Seek(id uint64, to time.Duration) error {
 		f.mu.Unlock()
 		return nil
 	}
-	s := f.cur
+	s, w := f.cur, f.wait
+	if s == nil && w != nil && w.id == id {
+		// Still waiting for the stream after the last seek: the add-on's player moves on from there.
+		if w.control == nil || w.dur <= 0 {
+			f.mu.Unlock()
+			return ErrNotSeekable
+		}
+		to = shortOfEnd(to, w.dur)
+		w.pos = to
+		f.mu.Unlock()
+		if !w.command(StreamCommand{Action: StreamSeek, To: to}) {
+			return ErrNotSeekable
+		}
+		f.Changed.Emit(struct{}{})
+		return nil
+	}
 	f.mu.Unlock()
-	if s == nil || s.id != id {
+	if s != nil && s.id == id && s.stream {
+		// An add-on stream moves in the add-on's player, which then streams from the new place.
+		s.mu.Lock()
+		dur := s.info.Duration
+		s.mu.Unlock()
+		if s.streamControl == nil || dur <= 0 {
+			return ErrNotSeekable
+		}
+		if !s.streamCommand(StreamCommand{Action: StreamSeek, To: shortOfEnd(to, dur)}) {
+			return ErrNotSeekable
+		}
+		return nil
+	}
+	if s == nil || s.id != id || s.stream {
 		return ErrNotSeekable
 	}
 	s.mu.Lock()
@@ -570,7 +679,7 @@ func (f *Feature) Refit(id uint64) (Aspect, error) {
 	f.mu.Lock()
 	s := f.cur
 	f.mu.Unlock()
-	if s == nil || s.id != id {
+	if s == nil || s.id != id || s.stream {
 		return AspectFit, ErrNotSeekable
 	}
 	s.mu.Lock()
@@ -617,7 +726,13 @@ func (f *Feature) Seekable(id uint64) (ok, known bool) {
 		f.mu.Unlock()
 		return false, false
 	}
-	s := f.cur
+	s, w := f.cur, f.wait
+	if s == nil && w != nil && w.id == id {
+		// Waiting for the stream after a seek: it moves on in the add-on's player (Seek).
+		ok := w.control != nil && w.dur > 0
+		f.mu.Unlock()
+		return ok, true
+	}
 	f.mu.Unlock()
 	if s == nil || s.id != id {
 		return false, true
@@ -627,7 +742,23 @@ func (f *Feature) Seekable(id uint64) (ok, known bool) {
 	if !s.probed {
 		return false, false
 	}
+	if s.stream && s.streamControl == nil {
+		return false, true
+	}
 	return s.info.Duration > 0, true
+}
+
+// Home is Home on the controls of an add-on's video whose add-on takes them: the add-on's own home
+// screen comes back (StreamHome). Nothing for any other video.
+func (f *Feature) Home() {
+	f.mu.Lock()
+	s, w := f.cur, f.wait
+	f.mu.Unlock()
+	if s != nil && s.stream {
+		s.streamCommand(StreamCommand{Action: StreamHome})
+	} else if s == nil && w != nil {
+		w.command(StreamCommand{Action: StreamHome})
+	}
 }
 
 // Pause and Resume hold the video where it is and carry it on; Toggle does whichever it is not doing.
@@ -645,6 +776,36 @@ func (f *Feature) Toggle() {
 func (f *Feature) setPaused(on bool) {
 	f.mu.Lock()
 	s := f.cur
+	if w := f.wait; s == nil && w != nil {
+		// Waiting for the stream after a seek: the add-on's player pauses or plays on where it is going.
+		f.mu.Unlock()
+		action := StreamPlay
+		if on {
+			action = StreamPause
+		}
+		if w.command(StreamCommand{Action: action}) {
+			f.mu.Lock()
+			if f.wait == w {
+				w.paused = on
+			}
+			f.mu.Unlock()
+			f.Changed.Emit(struct{}{})
+		}
+		return
+	}
+	if s != nil && s.stream {
+		f.mu.Unlock()
+		action := StreamPlay
+		if on {
+			action = StreamPause
+		}
+		if s.streamCommand(StreamCommand{Action: action}) && s.holdExtClock(on) {
+			// Shown at once (the controls' icon, the picture held), before the add-on's next clock
+			// report says so: a second tap meanwhile undoes the first rather than repeating it.
+			f.Changed.Emit(struct{}{})
+		}
+		return
+	}
 	f.heldByUs = false
 	f.mu.Unlock()
 	if s != nil {
@@ -664,7 +825,7 @@ func (f *Feature) Covered(on bool) {
 	s := f.cur
 	held := f.heldByUs
 	f.mu.Unlock()
-	if s == nil {
+	if s == nil || s.stream {
 		return
 	}
 	switch {
@@ -691,13 +852,17 @@ func (f *Feature) Running() bool {
 	f.mu.Lock()
 	s, held := f.cur, f.heldByUs
 	f.mu.Unlock()
-	return s != nil && (held || !s.paused())
+	return s != nil && !s.stream && (held || !s.paused())
 }
 
 // State is the player now.
 func (f *Feature) State() State {
 	f.mu.Lock()
-	s, a := f.cur, f.ask
+	s, a, w := f.cur, f.ask, f.wait
+	if w != nil {
+		c := *w
+		w = &c
+	}
 	st := State{Phase: Idle, Ended: f.ended, Failed: f.failed, Err: f.err, ErrAt: f.errAt}
 	if a != nil {
 		st.AskID = a.id
@@ -705,7 +870,8 @@ func (f *Feature) State() State {
 	f.mu.Unlock()
 	switch {
 	case s != nil:
-		st.ID, st.Title, st.Origin, st.From, st.Host = s.id, s.req.Title, s.req.Origin, s.req.From, Host(s.u)
+		st.ID, st.Title, st.Origin, st.From, st.Host, st.Stream = s.id, s.req.Title, s.req.Origin, s.req.From, Host(s.u), s.stream
+		st.Controls = s.stream && s.streamControl != nil
 		shown, dropped, started := s.numbers()
 		st.Shown, st.Dropped, st.Frames = shown, dropped, started
 		s.mu.Lock()
@@ -719,6 +885,13 @@ func (f *Feature) State() State {
 			if s.paused() {
 				st.Phase = Paused
 			}
+		}
+	case a == nil && w != nil:
+		st.ID, st.Title, st.Origin, st.From, st.Phase = w.id, w.title, w.origin, w.from, Loading
+		st.Stream, st.Controls, st.Waiting = true, w.control != nil, true
+		st.Pos, st.Dur = w.pos, w.dur
+		if w.paused {
+			st.Phase = Paused // still with no picture (Frames): the controls say it is loading
 		}
 	case a != nil:
 		st.ID, st.Title, st.Origin, st.From, st.Phase = a.id, a.req.Title, a.req.Origin, a.req.From, Asking

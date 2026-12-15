@@ -380,9 +380,14 @@ type scene struct {
 	// videoSeek the bar over them, for a video somebody can move through (seekbar.go). videoFit is the
 	// button for the way the picture takes the screen, for a video the player can start again where it
 	// is (videoFittableNow).
-	video         video.State
-	showVideo     bool
-	videoLive     bool
+	video     video.State
+	showVideo bool
+	videoLive bool
+	// videoHeld is an add-on's stream restarting (a seek from the controls) whose first frame has not
+	// come yet, over the picture the stream before it left: the frame loop leaves the panel as it is.
+	videoHeld     bool
+	videoKeep     bool // the painter puts no black up for it before its first frame (streamHeldLocked)
+	videoWaiting  bool // the waiting view of an add-on's video after a seek (streamWaitLocked)
 	videoControls bool
 	videoSkip     bool
 	videoSeek     seekView

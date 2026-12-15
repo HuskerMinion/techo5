@@ -130,6 +130,9 @@ func (h *fakeHost) PanelInput(id string, inputs []addonapi.PanelInput) bool {
 	h.note(fmt.Sprintf("panel-input %s %d", id, len(inputs)))
 	return true
 }
+func (h *fakeHost) VideoStreamTap(id string) {
+	h.note("video-stream-tap " + id)
+}
 func (h *fakeHost) setHolding(id string) {
 	h.mu.Lock()
 	h.holding = id
