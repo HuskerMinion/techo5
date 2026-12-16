@@ -185,16 +185,28 @@ wd_holders() {
 		[ "$(readlink "$f" 2>/dev/null)" = /dev/watchdog ] && echo "$f"
 	done
 }
+# wd_busybox: whether a holder is busybox's watchdog daemon (by its command line). Only that counts as
+# the hand-over done: a dying holder from before the kill does not.
+wd_busybox() {
+	for f in $(wd_holders); do
+		p=${f#/proc/}; p=${p%%/*}
+		a0=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 1p)
+		a1=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 2p)
+		[ "${a0##*/}" = busybox ] && [ "$a1" = watchdog ] && return 0
+	done
+	return 1
+}
 kill -9 -1 2>/dev/null
 if [ -c /dev/watchdog ]; then
-	n=0
-	while [ $n -lt 20 ] && [ -n "$(wd_holders)" ]; do sleep 0.1; n=$((n + 1)); done
-	[ -z "$(wd_holders)" ] || log "WARN: /dev/watchdog still held after 2 s"
 	for try in 1 2; do
+		# a stale holder first lets go (2 s at most), then busybox's daemon, confirmed by its own hold
+		n=0
+		while [ $n -lt 20 ] && [ -n "$(wd_holders)" ]; do sleep 0.1; n=$((n + 1)); done
+		[ -z "$(wd_holders)" ] || log "WARN: /dev/watchdog still held after 2 s (try $try)"
 		$BB watchdog -T 31 -t 5 /dev/watchdog 2>/dev/null || true
 		n=0
-		while [ $n -lt 20 ] && [ -z "$(wd_holders)" ]; do sleep 0.1; n=$((n + 1)); done
-		[ -n "$(wd_holders)" ] && break
+		while [ $n -lt 20 ] && ! wd_busybox; do sleep 0.1; n=$((n + 1)); done
+		wd_busybox && break
 		log "WARN: busybox's watchdog daemon does not hold /dev/watchdog (try $try)"
 	done
 fi
