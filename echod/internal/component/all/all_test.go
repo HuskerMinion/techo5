@@ -219,6 +219,7 @@ var registered = []string{
 	"screen_ignores_room_lights",
 	"screen_language",
 	"screen_light_theme",
+	"screen_night_clock_digits",
 	"screen_night_clock_style",
 	"screen_night_end",
 	"screen_night_hours",

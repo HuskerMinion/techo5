@@ -327,6 +327,7 @@ type Display struct {
 	// weekendStart and weekendEnd are the weekend's nights, when they differ (#305).
 	weekendStart, weekendEnd *esphome.Select
 	nightStyle               *esphome.Select
+	nightBrightness          *esphome.Select
 	glowLevel                *esphome.Number
 	// nightInfoSw is Night clock shows Next up and notifications (night_info.go): on the Spot, the
 	// notification alone.
@@ -500,6 +501,7 @@ func build() *Display {
 	d.weekendStart, d.weekendEnd = weekendEndSelect(d, true), weekendEndSelect(d, false)
 	d.atNight = atNightSelect(d)
 	d.nightStyle = nightStyleSelect(d)
+	d.nightBrightness = nightBrightnessSelect(d)
 	d.glowLevel = glowNumber(d)
 	d.nightInfoSw = nightInfoSwitch(d)
 	d.nightMode = nightModeSwitch(d)
@@ -591,7 +593,7 @@ func (d *Display) skinSel() *esphome.Select { return d.skinSl }
 
 func (d *Display) Entities() []esphome.Entity {
 	ents := []esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.camTime, d.answerTime, d.turnStyle, d.skinSl, d.callBtn, d.micOffSw, d.saverBtn, d.saverHideBtn, d.weatherFx, d.muteRing, d.camDot, d.idleRing, d.lang, d.styleSwipeSw, d.volumeSwipeSw, d.clockTap, d.fontSel, d.textSizeSel,
-		d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.glowLevel, d.nightInfoSw}
+		d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.nightBrightness, d.glowLevel, d.nightInfoSw}
 	if weatherPageOffered() {
 		ents = append(ents, d.weatherPageSel)
 	}
@@ -624,6 +626,7 @@ func (d *Display) Restore(c config.Config) {
 	d.nightHoursChanged()
 	d.atNight.Set(atNightOptions[atNightIndex()])
 	d.nightStyle.Set(nightStyleOptions[nightStyleIndex()])
+	d.nightBrightness.Set(nightBrightnessOptions[nightBrightnessLevel(c.Screen.NightClockBrightness)-1])
 	d.glowLevel.Set(float32(d.glowSetting()))
 	d.nightInfoSw.Set(c.Screen.NightInfo)
 	d.setAuto(c.Screen.Auto, false)
@@ -1903,6 +1906,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Lock()
 	on = d.on
 	s.redClock, s.redStyle = d.nightGlow && nightClockOn(), config.Get().Screen.NightClockStyle
+	s.redBrightness = nightBrightnessSet()
 	s.nightInfo = s.redClock && config.Get().Screen.NightInfo
 	d.mu.Unlock()
 	if !on {

@@ -120,6 +120,8 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			if nightClockOn() {
 				rows = append(rows, settingRow{id: "nightstyle", label: tr("night_clock"), sub: tr("how_the_night_clock_looks"),
 					kind: ctlChoice, value: nightStyleLabel()})
+				rows = append(rows, settingRow{id: "nightbright", label: tr("night_clock_digits"), sub: tr("night_clock_digits_sub"),
+					kind: ctlChoice, value: nightBrightnessLabel()})
 			}
 			if config.Get().Screen.NightLight {
 				label := tr("night_light_brightness")
@@ -729,6 +731,8 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 		return pickerView{title: tr("at_night"), opts: atNightOptions, cur: atNightIndex()}, true
 	case "nightstyle":
 		return nightStylePicker()
+	case "nightbright":
+		return nightBrightnessPicker()
 	case "night":
 		p := pickerView{title: tr("night_hours"), cur: -1}
 		cur := sv.st.night
@@ -925,6 +929,8 @@ func (d *Display) choose(id string, i int) {
 		d.setAtNight(i)
 	case "nightstyle":
 		d.setNightStyle(i)
+	case "nightbright":
+		d.setNightBrightness(i + 1)
 	case "night":
 		if i < len(nightPresets) {
 			if err := config.Set().Screen().Night(nightPresets[i]); err != nil {

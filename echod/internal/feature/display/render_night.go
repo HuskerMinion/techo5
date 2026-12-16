@@ -20,18 +20,7 @@ import (
 
 // The night clock: the time alone on black, in one of three looks - the ordinary clock face in dim
 // red, an LED clock's seven red segments, or a flip clock's charcoal cards and off-white digits. The
-// colors are the Spot's too (night_light.go).
-
-// clockInk is what the LED and flip clocks are drawn in: the night's colors, or a day clock style's
-// taken from the theme (render_styles.go).
-type clockInk struct {
-	lit, ghost           color.RGBA // an LED segment on and off
-	cardTop, cardLower   color.RGBA // a flip card above and below its split
-	hinge, figure, split color.RGBA
-}
-
-// nightInk is the night clock's.
-var nightInk = clockInk{nightRed, nightGhost, flipTop, flipLower, flipHinge, flipInk, flipSplit}
+// colors and brightness table are the Spot's too (night_light.go).
 
 // redClockFace is whether the frame is the red night clock (redClockPage): the night's glow with
 // nothing over it that has to be seen. Its red is the point, so a skin's filter is off for it
@@ -44,12 +33,13 @@ func (s scene) redClockFace() bool {
 
 // redClockPage is the night as a clock alone.
 func (r *renderer) redClockPage(s scene) {
+	ink := nightClockInk(s.redBrightness)
 	r.oneTint = true
 	defer func() {
 		// While an add-on is receiving room audio on the red night clock, draw a small listening
 		// mark in the night clock's own dim red so it stays visible without lighting a dark room.
 		if s.addonMicShown() {
-			r.drawAddonListeningMark(r.w/2, r.s(18), r.s(14), nightRed)
+			r.drawAddonListeningMark(r.w/2, r.s(18), r.s(14), ink.lit)
 		}
 		r.oneTint = false
 	}()
@@ -58,7 +48,7 @@ func (r *renderer) redClockPage(s scene) {
 		r.nightRingingPage(s)
 		return
 	}
-	r.ink = nightInk
+	r.ink = ink
 	// With Night clock shows Next up and notifications, the clock keeps clear of the foot when there is
 	// something along it (render_night_info.go); with nothing, or the setting off, it is as it was.
 	area := r.dst.Rect
@@ -114,8 +104,8 @@ func (r *renderer) plainRedClock(now time.Time, cy int) {
 	}
 	x := (r.w - hw - gap - aw) / 2
 	base := cy + r.digitHeight()/2 // the digits centered top to bottom
-	r.text(r.clock, hour, x, base, nightRed)
-	r.text(r.ampm, ampm, x+hw+gap, base, nightRed)
+	r.text(r.clock, hour, x, base, r.ink.lit)
+	r.text(r.ampm, ampm, x+hw+gap, base, r.ink.lit)
 }
 
 // clockDigits is the time as four digit places, hours then minutes; a 12-hour clock leaves the first

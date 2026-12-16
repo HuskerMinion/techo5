@@ -223,9 +223,10 @@ type scene struct {
 	alertScroll int
 	cal         calendarView
 
-	// redClock is the night light as the red clock alone, in redStyle (render_night.go).
-	redClock bool
-	redStyle string
+	// redClock is the night light as the red clock alone, in redStyle at redBrightness (render_night.go).
+	redClock      bool
+	redStyle      string
+	redBrightness int
 	// nightInfo adds the Next up card, the glance chips and a notification to the red clock, drawn in the
 	// night's palette (render_night_info.go).
 	nightInfo bool

@@ -56,6 +56,10 @@ type Screen struct {
 	// clock's seven segments, "flip" for a flip clock's cards.
 	NightClockStyle string `json:"night_clock_style,omitempty"`
 
+	// NightClockBrightness is how brightly the night clock draws its own pixels, 1 to 5 (3 is the
+	// default; missing or out-of-range values read as 3). It does not change the screen's backlight.
+	NightClockBrightness int `json:"night_clock_digits,omitempty"`
+
 	// NightWarm turns the screen's white to a lamp's through the night (screen.Tint).
 	NightWarm bool `json:"night_warm,omitempty"`
 
@@ -433,6 +437,10 @@ func (w ScreenWriter) IgnoreRoomLights(v bool) error {
 
 func (w ScreenWriter) NightClockStyle(v string) error {
 	return w.st.Update(func(c *Config) { c.Screen.NightClockStyle = v })
+}
+
+func (w ScreenWriter) NightClockBrightness(v int) error {
+	return w.st.Update(func(c *Config) { c.Screen.NightClockBrightness = v })
 }
 
 func (w ScreenWriter) NightWarm(v bool) error {

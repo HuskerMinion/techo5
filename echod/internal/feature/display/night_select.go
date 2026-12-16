@@ -421,6 +421,43 @@ func (d *Display) setNightStyle(i int) {
 	d.wake()
 }
 
+func nightBrightnessSelect(d *Display) *esphome.Select {
+	s := &esphome.Select{
+		Base: esphome.Base{
+			ObjectID: "screen_night_clock_digits",
+			Name:     "Night clock digits",
+			Icon:     "mdi:brightness-6",
+			Category: esphome.CategoryConfig,
+		},
+		Options: nightBrightnessOptions,
+	}
+	s.OnCommand = func(v string) {
+		for i, o := range nightBrightnessOptions {
+			if o == v {
+				d.setNightBrightness(i + 1)
+				return
+			}
+		}
+	}
+	return s
+}
+
+// setNightBrightness saves the night clock's pixel brightness (1..5) and redraws at once without
+// changing the screen's backlight.
+func (d *Display) setNightBrightness(level int) {
+	if level < nightBrightnessMin || level > nightBrightnessMax {
+		return
+	}
+	if err := config.Set().Screen().NightClockBrightness(level); err != nil {
+		slog.Error("saving the night clock brightness failed", "err", err)
+		return
+	}
+	if d.nightBrightness != nil {
+		d.nightBrightness.Set(nightBrightnessOptions[level-1])
+	}
+	d.wake()
+}
+
 // setAtNight saves the choice, shows it in Home Assistant, and lets the night take it up at once.
 func (d *Display) setAtNight(i int) {
 	if i < 0 || i >= len(atNightChoices) {
