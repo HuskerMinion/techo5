@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -370,5 +371,116 @@ func TestCallWriteTimeoutIsTerminal(t *testing.T) {
 	}
 	if c.Err() == nil {
 		t.Error("the connection is dead but Err says nothing")
+	}
+}
+
+// An oversized Call is refused before anything is written: the stream is untouched, so that call
+// alone comes back — the client stays up, a Call already waiting rides on, and later ones work.
+func TestCallOversizedLeavesClientUsable(t *testing.T) {
+	aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+	bR, bW := io.Pipe()
+	held := make(chan struct{}) // the small Call's answer goes out when release is called
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	go func() { // a daemon in miniature: hello, then the next answer held until release
+		b, _, err := ReadFrame(bR, MaxMessage)
+		if err != nil {
+			return
+		}
+		var req Request
+		if err := Unmarshal(b, &req); err != nil {
+			return
+		}
+		raw, err := Marshal(Welcome{API: Version, Addon: "pipe", Device: Device{Family: "panel", Language: "en"}})
+		if err != nil {
+			return
+		}
+		b, err = Marshal(Response{ID: req.ID, OK: true, Result: raw})
+		if err != nil {
+			return
+		}
+		if err := WriteFrame(aW, b); err != nil {
+			return
+		}
+		// The small Call: read, and its answer held until told.
+		if b, _, err = ReadFrame(bR, MaxMessage); err != nil {
+			return
+		}
+		if err := Unmarshal(b, &req); err != nil {
+			return
+		}
+		<-held
+		if raw, err = Marshal(Timers{Timers: []Timer{{ID: "t1", Name: "tea", Left: 60, Total: 60, Running: true}}}); err != nil {
+			return
+		}
+		if b, err = Marshal(Response{ID: req.ID, OK: true, Result: raw}); err != nil {
+			return
+		}
+		if err := WriteFrame(aW, b); err != nil {
+			return
+		}
+		// And one more answer after it: the client kept working past the oversized Call.
+		if b, _, err = ReadFrame(bR, MaxMessage); err != nil {
+			return
+		}
+		if err := Unmarshal(b, &req); err != nil {
+			return
+		}
+		if b, err = Marshal(Response{ID: req.ID, OK: true, Result: raw}); err != nil {
+			return
+		}
+		_ = WriteFrame(aW, b)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := NewRW(ctx, pipeRW{aR, bW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// A small Call already waiting when the oversized one comes: it must survive it.
+	waiting := make(chan error, 1)
+	go func() { _, err := c.Timers(context.Background()); waiting <- err }()
+	queued := false
+	for deadline := time.Now().Add(5 * time.Second); !queued && time.Now().Before(deadline); {
+		c.mu.Lock()
+		queued = len(c.pending) > 0
+		c.mu.Unlock()
+		if !queued {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if !queued {
+		t.Fatal("the small Call never got as far as waiting")
+	}
+
+	// More than MaxImageMessage: refused on the spot, with nothing written.
+	if err := c.Call(ctx, OpSpeak, Speak{Text: strings.Repeat("x", MaxImageMessage+1)}, nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("an oversized Call: %v, want ErrTooLarge", err)
+	}
+	// The client is untouched: still up, Err says nothing, and the waiting Call is still waiting.
+	select {
+	case <-c.Done():
+		t.Fatal("an oversized Call ended the client")
+	default:
+	}
+	if err := c.Err(); err != nil {
+		t.Errorf("Err after an oversized Call: %v, want nil", err)
+	}
+	select {
+	case err := <-waiting:
+		release()
+		t.Fatalf("the Call left waiting came back with %v: the oversized Call ended the client's state", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The waiting Call rides on, and the client keeps working after the oversized one.
+	release()
+	if err := <-waiting; err != nil {
+		t.Fatalf("the Call left waiting: %v", err)
+	}
+	if timers, err := c.Timers(ctx); err != nil || len(timers) != 1 || timers[0].ID != "t1" {
+		t.Errorf("a Call after the oversized one: %+v, %v", timers, err)
 	}
 }
