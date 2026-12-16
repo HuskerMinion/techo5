@@ -107,8 +107,8 @@ const (
 	Cronos
 	// Rook is the Echo Spot on TECHO5's Linux 6.18: Cronos's story on another board (the boot
 	// partition, the slot's image as it is, written by Prepare with its slot, Apply doing nothing).
-	// Its 4.9 boot image is built per unit (install-spot.py writes the unit's own command line), so a
-	// pin in pinnedRook49 covers one unit only.
+	// Its 4.9 boot image is built per unit (install-spot.py, from the unit's own LineageOS boot image),
+	// so a pin in pinnedRook49 covers one unit only.
 	Rook
 )
 

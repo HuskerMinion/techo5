@@ -308,8 +308,9 @@ var pinnedCronos49 = map[string]string{
 
 // pinnedRook49 are the 4.9 boot images of Echo Spots the kernel package may put back and write over,
 // by the sha256 of the image at its own length, as pinnedCronos49 is. The Spot's 4.9 image is built
-// per unit (install-spot.py packs the unit's own command line and ramdisk), so a pin covers one unit
-// only: another Spot needs its own line, or a fleet rule, before it takes a 6.18 update.
+// per unit (install-spot.py builds it from the unit's own LineageOS boot image, its header and kernel,
+// with the release's rescue initramfs), so a pin covers one unit only: another Spot needs its own
+// line, or a fleet rule, before it takes a 6.18 update.
 var pinnedRook49 = map[string]string{
 	// The desk Spot's boot partition on 4.9, 13,015,040 bytes (header extent: kernel 7,014,198 and
 	// ramdisk 5,997,696 at 2048-byte pages) of the 16 MiB partition whose own sha256 is cbc5b2467dcf...;
