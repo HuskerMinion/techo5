@@ -45,6 +45,11 @@ type Client struct {
 // ErrClosed is a request on a connection that has ended.
 var ErrClosed = errors.New("addonapi: the connection to the daemon has ended")
 
+// eventsQueue is how many events the client holds of its own accord before the dispatcher waits
+// on the next one: an add-on that reads nothing finds its queue full here first, and the daemon
+// hangs up on it before that.
+const eventsQueue = 64
+
 // Dial connects to the daemon at path, or at TECHO5_ADDON_API when path is empty, and says hello.
 // An add-on started with TECHO5_ADDON_STDIO=1 and no socket to name — the Panel's, whose host runs it
 // as a wasm module with no socket to dial — rides its standard input and output instead; the frames
@@ -70,7 +75,7 @@ func Dial(ctx context.Context, path string) (*Client, error) {
 // newClient starts reading conn and says hello: what Dial does once it has a socket, and NewRW does
 // over any stream wrapped as one.
 func newClient(ctx context.Context, conn net.Conn) (*Client, error) {
-	c := &Client{conn: conn, pending: map[uint64]chan Response{}, events: make(chan Event, 64), done: make(chan struct{}), evc: make(chan rawEvent)}
+	c := &Client{conn: conn, pending: map[uint64]chan Response{}, events: make(chan Event, eventsQueue), done: make(chan struct{}), evc: make(chan rawEvent)}
 	if pc, ok := conn.(*pipeConn); ok {
 		// A stream's write timeout ends the stream, and that close may wake the read loop at
 		// once — so the client has already ended its own state by then, ErrClosed and no more:
@@ -178,9 +183,12 @@ func (c *Client) read() {
 
 // dispatch routes the events the read loop reads: decoded to a watcher's channel when one is
 // watching, plain on events otherwise, in the order they arrived. It is the only sender on every
-// event channel and owns closing them all, and it selects on done for both its receive and its
-// sends: a watch left unread cannot hold it past the end, and wherever the read loop is stuck — a
-// blocking stream that wakes nothing already in progress — the channels close with the client.
+// event channel and owns closing them all. Each send is tried without waiting first, so an event
+// with room to land is never the one a select loses to a done that closed a moment ago — the last
+// event before a normal EOF, handed over just as the read loop saw the end, used to go missing
+// that way — and only a full queue waits, and every wait selects on done: a watch left unread
+// cannot hold it past the end, and wherever the read loop is stuck — a blocking stream that wakes
+// nothing already in progress — the channels close with the client.
 func (c *Client) dispatch() {
 	for {
 		var ev rawEvent
@@ -196,11 +204,9 @@ func (c *Client) dispatch() {
 		if voice != nil && ev.name == EventVoice {
 			var v VoiceEvent
 			if err := json.Unmarshal(ev.data, &v); err == nil {
-				select {
-				case <-c.done:
+				if !deliver(voice, v, c.done) {
 					c.closeEvents()
 					return
-				case voice <- v:
 				}
 				continue
 			}
@@ -208,43 +214,54 @@ func (c *Client) dispatch() {
 		if media != nil && ev.name == EventMediaState {
 			var st MediaState
 			if err := json.Unmarshal(ev.data, &st); err == nil {
-				select {
-				case <-c.done:
+				if !deliver(media, st, c.done) {
 					c.closeEvents()
 					return
-				case media <- st:
 				}
 				continue
 			}
 		}
 		if screen != nil {
 			if sev, ok := screenEvent(ev.name, ev.data); ok {
-				select {
-				case <-c.done:
+				if !deliver(screen, sev, c.done) {
 					c.closeEvents()
 					return
-				case screen <- sev:
 				}
 				continue
 			}
 		}
 		if panel != nil {
 			if pev, ok := panelEvent(ev.name, ev.data); ok {
-				select {
-				case <-c.done:
+				if !deliver(panel, pev, c.done) {
 					c.closeEvents()
 					return
-				case panel <- pev:
 				}
 				continue
 			}
 		}
-		select {
-		case <-c.done:
+		if !deliver(c.events, Event{Event: ev.name, Data: ev.data}, c.done) {
 			c.closeEvents()
 			return
-		case c.events <- Event{Event: ev.name, Data: ev.data}:
 		}
+	}
+}
+
+// deliver hands an event to a channel, first without waiting: a channel with room takes it even
+// if the client ended a moment ago, so the last event before a normal EOF lands before Done is
+// weighed against it. Only a full queue waits, and a waiting send gives way the moment the
+// client ends — which is what keeps an unread watch from holding the dispatcher past the end.
+// It reports whether the event landed.
+func deliver[T any](ch chan<- T, ev T, done <-chan struct{}) bool {
+	select {
+	case ch <- ev:
+		return true
+	default:
+	}
+	select {
+	case <-done:
+		return false
+	case ch <- ev:
+		return true
 	}
 }
 

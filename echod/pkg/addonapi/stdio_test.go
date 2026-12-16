@@ -484,3 +484,208 @@ func TestCallOversizedLeavesClientUsable(t *testing.T) {
 		t.Errorf("a Call after the oversized one: %+v, %v", timers, err)
 	}
 }
+
+// hangupAfterHello is a daemon that answers hello, sends the raw frames it is given and hangs
+// up: the other end answering, writing one last event and closing straight away, which is the
+// moment the dispatcher used to lose an event to a select that could pick Done over a send that
+// was ready.
+func hangupAfterHello(t *testing.T, from io.Reader, to *io.PipeWriter, frames ...string) {
+	t.Helper()
+	go func() {
+		b, _, err := ReadFrame(from, MaxMessage)
+		if err != nil {
+			return
+		}
+		var req Request
+		if err := Unmarshal(b, &req); err != nil {
+			return
+		}
+		raw, err := Marshal(Welcome{API: Version, Addon: "pipe", Device: Device{Family: "panel", Language: "en"}})
+		if err != nil {
+			return
+		}
+		if b, err = Marshal(Response{ID: req.ID, OK: true, Result: raw}); err != nil {
+			return
+		}
+		if err := WriteFrame(to, b); err != nil {
+			return
+		}
+		for _, f := range frames {
+			if err := WriteFrame(to, []byte(f)); err != nil {
+				return
+			}
+		}
+		to.Close()
+	}()
+}
+
+// The last event before a normal EOF lands: the other end answers the hello, writes one last
+// event and closes straight away, so the read loop hands the frame to the dispatcher and ends
+// the client almost as one. A send that weighed itself against Done could lose that event to
+// the end it was racing — missing about twice in a thousand runs, Events empty and all — and an
+// add-on that waits for Done and then drains Events is exactly the reader that would never see
+// it. The loop is long because the window is narrow.
+func TestLastEventBeforeEOF(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for i := 0; i < 1000; i++ {
+		aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+		bR, bW := io.Pipe()
+		hangupAfterHello(t, bR, aW, `{"event":"last","data":{}}`)
+		c, err := NewRW(ctx, pipeRW{aR, bW})
+		if err != nil {
+			t.Fatalf("iteration %d: %v", i, err)
+		}
+		select {
+		case <-c.Done():
+		case <-time.After(10 * time.Second):
+			c.Close()
+			t.Fatalf("iteration %d: the client never ended on the hang-up", i)
+		}
+		// Events ends with the client, and what it held is still to be had: the last event
+		// included, which is what used to go missing.
+		seen := false
+	drain:
+		for {
+			select {
+			case ev, open := <-c.Events():
+				if !open {
+					break drain
+				}
+				if ev.Event == "last" {
+					seen = true
+				}
+			case <-time.After(10 * time.Second):
+				c.Close()
+				t.Fatalf("iteration %d: Events stayed open after the end", i)
+			}
+		}
+		if !seen {
+			c.Close()
+			t.Fatalf("iteration %d: the last event before the EOF was lost", i)
+		}
+		c.Close()
+	}
+}
+
+// The same race on a typed watch: the handover and the end are still almost one, and the send to
+// the watcher's channel weighed itself against Done the same way. The daemon holds its event
+// until the watch is open, so what is tested is the end racing the send, not the watch racing
+// the event.
+func TestLastEventBeforeEOFOnWatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for i := 0; i < 1000; i++ {
+		aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+		bR, bW := io.Pipe()
+		send := make(chan struct{})
+		go func() { // a daemon that answers hello and waits its turn to speak
+			b, _, err := ReadFrame(bR, MaxMessage)
+			if err != nil {
+				return
+			}
+			var req Request
+			if err := Unmarshal(b, &req); err != nil {
+				return
+			}
+			raw, err := Marshal(Welcome{API: Version, Addon: "pipe", Device: Device{Family: "panel", Language: "en"}})
+			if err != nil {
+				return
+			}
+			if b, err = Marshal(Response{ID: req.ID, OK: true, Result: raw}); err != nil {
+				return
+			}
+			if err := WriteFrame(aW, b); err != nil {
+				return
+			}
+			<-send
+			if err := WriteFrame(aW, []byte(`{"event":"media.state","data":{"state":"playing"}}`)); err != nil {
+				return
+			}
+			aW.Close()
+		}()
+		c, err := NewRW(ctx, pipeRW{aR, bW})
+		if err != nil {
+			t.Fatalf("iteration %d: %v", i, err)
+		}
+		media := c.WatchMedia() // open before the event is sent, so the watch is not the race
+		close(send)
+		select {
+		case <-c.Done():
+		case <-time.After(10 * time.Second):
+			c.Close()
+			t.Fatalf("iteration %d: the client never ended on the hang-up", i)
+		}
+		// The watch closes with the client, and the last state is in what it held.
+		got := 0
+		var state string
+	drain:
+		for {
+			select {
+			case st, open := <-media:
+				if !open {
+					break drain
+				}
+				got++
+				state = st.State
+			case <-time.After(10 * time.Second):
+				c.Close()
+				t.Fatalf("iteration %d: the watch stayed open after the end", i)
+			}
+		}
+		if got != 1 || state != MediaPlaying {
+			c.Close()
+			t.Fatalf("iteration %d: the last event before the EOF was lost: %d states, last %q, want one %q", i, got, state, MediaPlaying)
+		}
+		c.Close()
+	}
+}
+
+// And the other side of it: a full queue still gives way to Done. The daemon sends one event
+// more than the client holds and hangs up, and no one reads: the dispatcher fills its buffer,
+// waits on the last send — and ends with the client, closing Events over what it holds rather
+// than waiting for a reader that never comes.
+func TestFullEventQueueYieldsToDone(t *testing.T) {
+	aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+	bR, bW := io.Pipe()
+	var frames []string
+	for i := 0; i <= eventsQueue; i++ {
+		frames = append(frames, fmt.Sprintf(`{"event":"e%d","data":{}}`, i))
+	}
+	hangupAfterHello(t, bR, aW, frames...)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := NewRW(ctx, pipeRW{aR, bW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	select {
+	case <-c.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the client outlived the hang-up with its event queue full")
+	}
+	// Events closes with the client over the events it holds: the full buffer rides, the one
+	// that did not fit gave way to the end.
+	got := 0
+drain:
+	for {
+		select {
+		case _, open := <-c.Events():
+			if !open {
+				break drain
+			}
+			got++
+		case <-time.After(10 * time.Second):
+			t.Fatal("Events stayed open: the dispatcher waited on a full queue past the end")
+		}
+	}
+	// The full queue rode. The one that did not fit gave way to the end — or landed, if the
+	// reader got there before the dispatcher gave way, which is its own good news; what must
+	// not happen is the dispatcher waiting on the full queue past the end, and that is what
+	// the timer above says.
+	if got < eventsQueue {
+		t.Errorf("Events held %d of the %d events sent, want the queue full", got, len(frames))
+	}
+}
