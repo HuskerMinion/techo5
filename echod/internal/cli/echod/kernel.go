@@ -178,6 +178,13 @@ func newKernelCmd() *cobra.Command {
 			if !ok {
 				return errors.New("only a 2nd gen Show 5 or an Echo Spot back on its 4.9 kernel clears a kernel trial state")
 			}
+			// The boot partition by name, as every other subcommand has it: without it Clear could never
+			// read the partition, so a leftover mark of an unfinished write would never go.
+			dev, err := kernel.PartitionDevice(p.Board.Partition())
+			if err != nil {
+				return err
+			}
+			p.Boot = dev
 			if err := kernel.Clear(p); err != nil {
 				return err
 			}
