@@ -204,22 +204,24 @@ type fakePairBluez struct {
 	conn        *dbus.Conn
 	adapterPath dbus.ObjectPath
 
-	mu               sync.Mutex
-	props            map[string]dbus.Variant
-	agents           map[dbus.ObjectPath]string // path -> capability
-	defaultAgent     dbus.ObjectPath
-	apps             map[dbus.ObjectPath]bool
-	adverts          map[dbus.ObjectPath]bool
-	devices          map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	removed          []dbus.ObjectPath
-	failSetProp      string
-	failSetCount     int // 0: always fail while failSetProp matches; >0: fail that many times
-	failGetProp      string
-	failGetCount     int // 0: always fail while failGetProp matches; >0: fail that many times
-	failDefaultAgent bool
-	blockSetPropName string
-	blockSetProp     chan struct{}
-	onSetProp        func(name string, val dbus.Variant)
+	mu                sync.Mutex
+	props             map[string]dbus.Variant
+	agents            map[dbus.ObjectPath]string // path -> capability
+	defaultAgent      dbus.ObjectPath
+	apps              map[dbus.ObjectPath]bool
+	adverts           map[dbus.ObjectPath]bool
+	devices           map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	removed           []dbus.ObjectPath
+	failSetProp       string
+	failSetCount      int // 0: always fail while failSetProp matches; >0: fail that many times
+	failGetProp       string
+	failGetCount      int // 0: always fail while failGetProp matches; >0: fail that many times
+	failRegisterAgent bool
+	failDefaultAgent  bool
+	blockSetPropName  string
+	blockSetProp      chan struct{}
+	onSetProp         func(name string, val dbus.Variant)
+	afterSetProp      func(name string, val dbus.Variant)
 }
 
 func startFakeBluez(t *testing.T, initialProps map[string]dbus.Variant) *fakePairBluez {
@@ -472,18 +474,24 @@ func (p fakeProps) Set(ifc, name string, val dbus.Variant) *dbus.Error {
 	}
 
 	p.f.mu.Lock()
-	defer p.f.mu.Unlock()
 	if p.f.failSetProp == name {
 		if p.f.failSetCount == 0 {
+			p.f.mu.Unlock()
 			return dbus.NewError("org.bluez.Error.Failed", []any{"injected failure on " + name})
 		}
 		p.f.failSetCount--
 		if p.f.failSetCount == 0 {
 			p.f.failSetProp = ""
 		}
+		p.f.mu.Unlock()
 		return dbus.NewError("org.bluez.Error.Failed", []any{"injected failure on " + name})
 	}
 	p.f.props[name] = val
+	after := p.f.afterSetProp
+	p.f.mu.Unlock()
+	if after != nil {
+		after(name, val)
+	}
 	return nil
 }
 
@@ -505,6 +513,9 @@ type fakeAgentMgr struct{ f *fakePairBluez }
 func (m fakeAgentMgr) RegisterAgent(path dbus.ObjectPath, capability string) *dbus.Error {
 	m.f.mu.Lock()
 	defer m.f.mu.Unlock()
+	if m.f.failRegisterAgent {
+		return dbus.NewError("org.bluez.Error.Failed", []any{"injected register agent failure"})
+	}
 	if _, exists := m.f.agents[path]; exists {
 		return dbus.NewError("org.bluez.Error.AlreadyExists", []any{"Already Exists"})
 	}
@@ -1399,12 +1410,41 @@ func TestEnablePairingRegistersAgentAfterSetup(t *testing.T) {
 // cannot hang EnablePairing, Adapter.Pairing, or Adapter.SetPairable indefinitely.
 func TestPairingDBusCallsBoundedByTimeout(t *testing.T) {
 	origTimeout := dbusCallTimeout
-	t.Cleanup(func() { dbusCallTimeout = origTimeout })
+	origRetries := disablePairableRetries
+	origDelay := disablePairableRetryDelay
+	origBgRetry := disablePairableBgRetry
+	origBgLimit := disablePairableBgLimit
+	t.Cleanup(func() {
+		dbusCallTimeout = origTimeout
+		disablePairableRetries = origRetries
+		disablePairableRetryDelay = origDelay
+		disablePairableBgRetry = origBgRetry
+		disablePairableBgLimit = origBgLimit
+	})
 	dbusCallTimeout = 80 * time.Millisecond
+	disablePairableRetries = 1
+	disablePairableRetryDelay = 10 * time.Millisecond
+	disablePairableBgRetry = 15 * time.Millisecond
+	disablePairableBgLimit = time.Second
 
 	f := startFakeBluez(t, nil)
 	blockCh := make(chan struct{})
-	t.Cleanup(func() { close(blockCh) })
+	t.Cleanup(func() {
+		f.mu.Lock()
+		f.blockSetPropName = ""
+		f.mu.Unlock()
+		close(blockCh)
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			pairingMu.Lock()
+			busy := pairableCleanupBusy[f.adapterPath]
+			pairingMu.Unlock()
+			if !busy {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
 
 	a, err := Open(context.Background())
 	if err != nil {
@@ -1481,6 +1521,200 @@ func TestRegisterAgentRollbackAndDiscoverableGetError(t *testing.T) {
 		}
 		if !f.propBool("Pairable") {
 			t.Fatal("DisablePairing cleared Pairable on Discoverable Get error while Discoverable was true")
+		}
+	})
+}
+
+// EnablePairing routes rollback through the holder-aware disable path with retries and background
+// cleanup: a transient Pairable=false failure after agent registration fails still clears Pairable
+// with the holder counter at zero, and a timed-out Pairable=true enable schedules cleanup so a
+// late-applied Pairable=true ends off.
+func TestEnablePairingRollbackRetriesAndTimeout(t *testing.T) {
+	origRetries := disablePairableRetries
+	origDelay := disablePairableRetryDelay
+	origBgRetry := disablePairableBgRetry
+	origBgLimit := disablePairableBgLimit
+	t.Cleanup(func() {
+		disablePairableRetries = origRetries
+		disablePairableRetryDelay = origDelay
+		disablePairableBgRetry = origBgRetry
+		disablePairableBgLimit = origBgLimit
+	})
+	disablePairableRetries = 2
+	disablePairableRetryDelay = 10 * time.Millisecond
+	disablePairableBgRetry = 15 * time.Millisecond
+	disablePairableBgLimit = 2 * time.Second
+
+	t.Run("agent registration failure with transient Pairable=false failure", func(t *testing.T) {
+		f := startFakeBluez(t, nil)
+		a, err := Open(context.Background())
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer a.Close()
+		if err := a.RegisterAgent(func() bool { return false }, nil, nil); err != nil {
+			t.Fatalf("RegisterAgent: %v", err)
+		}
+
+		failedFirstDisable := false
+		f.mu.Lock()
+		f.failRegisterAgent = true
+		f.onSetProp = func(name string, val dbus.Variant) {
+			if name == "Pairable" && val.Value() == false {
+				f.mu.Lock()
+				if !failedFirstDisable {
+					failedFirstDisable = true
+					f.failSetProp = "Pairable"
+					f.failSetCount = 1
+				}
+				f.mu.Unlock()
+			}
+		}
+		f.mu.Unlock()
+
+		p := testOpenPeripheral(t, "/org/techo5/improv")
+		defer p.Close()
+		if err := p.EnablePairing(); err == nil {
+			t.Fatal("EnablePairing succeeded despite injected RegisterAgent failure")
+		}
+
+		f.mu.Lock()
+		sawTransientFailure := failedFirstDisable
+		agentCount := len(f.agents)
+		defGot := f.defaultAgent
+		f.mu.Unlock()
+		pairingMu.Lock()
+		holds := pairableHolders[f.adapterPath]
+		pairingMu.Unlock()
+
+		if !sawTransientFailure {
+			t.Fatal("rollback did not attempt Pairable=false")
+		}
+		if f.propBool("Pairable") || f.propUint32("PairableTimeout") != defaultPairableTimeout {
+			t.Fatalf("after rollback retry: pairable=%v timeout=%d, want false %d",
+				f.propBool("Pairable"), f.propUint32("PairableTimeout"), defaultPairableTimeout)
+		}
+		if holds != 0 {
+			t.Fatalf("pairableHolders[%s] = %d, want 0", f.adapterPath, holds)
+		}
+		if agentCount != 1 || defGot != agentPath {
+			t.Fatalf("agents=%d default=%q, want 1 %q", agentCount, defGot, agentPath)
+		}
+		if err := p.Close(); err != nil {
+			t.Fatalf("p.Close: %v", err)
+		}
+		pairingMu.Lock()
+		holdsAfterClose := pairableHolders[f.adapterPath]
+		pairingMu.Unlock()
+		if f.propBool("Pairable") || holdsAfterClose != 0 {
+			t.Fatalf("after Close: pairable=%v holds=%d, want false 0", f.propBool("Pairable"), holdsAfterClose)
+		}
+	})
+
+	t.Run("timed-out Pairable=true schedules cleanup", func(t *testing.T) {
+		origTimeout := dbusCallTimeout
+		t.Cleanup(func() { dbusCallTimeout = origTimeout })
+		dbusCallTimeout = 50 * time.Millisecond
+
+		f := startFakeBluez(t, nil)
+		blockCh := make(chan struct{})
+		blockClosed := false
+		t.Cleanup(func() {
+			f.mu.Lock()
+			f.blockSetPropName = ""
+			f.blockSetProp = nil
+			f.failGetProp = ""
+			f.afterSetProp = nil
+			f.mu.Unlock()
+			if !blockClosed {
+				close(blockCh)
+			}
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				pairingMu.Lock()
+				busy := pairableCleanupBusy[f.adapterPath]
+				pairingMu.Unlock()
+				if !busy {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+
+		p := testOpenPeripheral(t, "/org/techo5/improv")
+		defer p.Close()
+
+		f.mu.Lock()
+		f.blockSetPropName = "Pairable"
+		f.blockSetProp = blockCh
+		// Keep disableAdapterPairableLocked failing until after the late Pairable=true lands so
+		// EnablePairing exercises both sync retries and scheduled background cleanup.
+		f.failGetProp = "Discoverable"
+		f.mu.Unlock()
+
+		if err := p.EnablePairing(); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("EnablePairing = %v, want context.DeadlineExceeded", err)
+		}
+
+		pairingMu.Lock()
+		holds := pairableHolders[f.adapterPath]
+		busy := pairableCleanupBusy[f.adapterPath]
+		pairingMu.Unlock()
+		if holds != 0 {
+			t.Fatalf("pairableHolders[%s] = %d, want 0", f.adapterPath, holds)
+		}
+		if !busy {
+			t.Fatal("expected background pairable cleanup to be scheduled after timed-out enable")
+		}
+
+		// Let the timed-out Pairable=true RPC finish and apply Pairable=true on the adapter.
+		trueApplied := make(chan struct{})
+		var trueOnce sync.Once
+		f.mu.Lock()
+		f.blockSetPropName = ""
+		f.blockSetProp = nil
+		f.afterSetProp = func(name string, val dbus.Variant) {
+			if name == "Pairable" && val.Value() == true {
+				trueOnce.Do(func() { close(trueApplied) })
+			}
+		}
+		f.mu.Unlock()
+
+		close(blockCh)
+		blockClosed = true
+		select {
+		case <-trueApplied:
+		case <-time.After(time.Second):
+			t.Fatal("timed-out Pairable=true call never unblocked")
+		}
+		if !f.propBool("Pairable") {
+			t.Fatal("expected late timed-out Pairable=true call to leave Pairable true before cleanup")
+		}
+
+		// Allow scheduled background cleanup to clear Pairable and restore PairableTimeout.
+		f.mu.Lock()
+		f.failGetProp = ""
+		f.afterSetProp = nil
+		f.mu.Unlock()
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			pairingMu.Lock()
+			stillBusy := pairableCleanupBusy[f.adapterPath]
+			pairingMu.Unlock()
+			if !f.propBool("Pairable") && f.propUint32("PairableTimeout") == defaultPairableTimeout && !stillBusy {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		pairingMu.Lock()
+		holdsEnd := pairableHolders[f.adapterPath]
+		stillBusy := pairableCleanupBusy[f.adapterPath]
+		pairingMu.Unlock()
+		if f.propBool("Pairable") || f.propUint32("PairableTimeout") != defaultPairableTimeout || holdsEnd != 0 || stillBusy {
+			t.Fatalf("after timed-out enable cleanup: pairable=%v timeout=%d holds=%d busy=%v",
+				f.propBool("Pairable"), f.propUint32("PairableTimeout"), holdsEnd, stillBusy)
 		}
 	})
 }

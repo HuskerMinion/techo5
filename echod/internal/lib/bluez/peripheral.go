@@ -265,6 +265,13 @@ func (p *Peripheral) Set(uuid string, value []byte) {
 // under a unique path and activates it only once setup completes. DisablePairing and Close tear it
 // down again and remove any non-LE device bonded during the window.
 func (p *Peripheral) EnablePairing() error {
+	needRetry := false
+	defer func() {
+		if needRetry {
+			p.retryDisablePairable()
+		}
+	}()
+
 	pairingMu.Lock()
 	defer pairingMu.Unlock()
 
@@ -287,25 +294,27 @@ func (p *Peripheral) EnablePairing() error {
 		return fmt.Errorf("bluez: list bonded devices: %w", err)
 	}
 
+	rollbackAdapter := func() {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+		if p.tryDisablePairableLocked(rbCtx) {
+			needRetry = true
+		}
+		rbCancel()
+	}
+
 	adapter := p.conn.Object(service, p.adapter)
 	if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(peripheralPairableTimeout)).Err; err != nil {
 		return fmt.Errorf("bluez: set pairable timeout: %w", err)
 	}
 	if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "Pairable", dbus.MakeVariant(true)).Err; err != nil {
-		if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
+		if isPairableSetUncertain(err) {
+			rollbackAdapter()
+		} else if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
 			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
 			_ = adapter.CallWithContext(rbCtx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(defaultPairableTimeout)).Err
 			rbCancel()
 		}
 		return fmt.Errorf("bluez: set pairable: %w", err)
-	}
-
-	rollbackAdapter := func() {
-		if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
-			_ = disableAdapterPairableLocked(rbCtx, adapter)
-			rbCancel()
-		}
 	}
 
 	// Register the NoInputNoOutput agent only after adapter setup succeeds, under a unique path
@@ -408,14 +417,7 @@ func (p *Peripheral) DisablePairing() {
 	approvedMu.Unlock()
 	removeNonLEBondedOn(ctx, p.conn, p.adapter, preBonded, approved)
 
-	needRetry := false
-	if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
-		adapter := p.conn.Object(service, p.adapter)
-		if err := disableAdapterPairableLocked(ctx, adapter); err != nil {
-			slog.Warn("bluez: could not turn adapter pairable off, retrying", "adapter", p.adapter, "err", err)
-			needRetry = true
-		}
-	}
+	needRetry := p.tryDisablePairableLocked(ctx)
 	cancel()
 	pairingMu.Unlock()
 
@@ -455,6 +457,34 @@ func restoreDefaultAgentLocked(ctx context.Context) {
 			slog.Warn("bluez: could not restore default pairing agent", "err", err)
 		}
 	}
+}
+
+// isPairableSetUncertain reports whether a failed Set("Pairable", true) call may still have been
+// applied by bluetoothd (timeout, cancellation, D-Bus NoReply/Timeout, or transport error) rather
+// than explicitly rejected with a D-Bus error reply.
+func isPairableSetUncertain(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var de dbus.Error
+	if !errors.As(err, &de) {
+		return true
+	}
+	return de.Name == "org.freedesktop.DBus.Error.NoReply" || de.Name == "org.freedesktop.DBus.Error.Timeout"
+}
+
+// tryDisablePairableLocked attempts to turn Pairable off on p.adapter if no holder or
+// Discoverable session is active. Must be called with pairingMu held; returns true when disabling
+// failed and the caller should run retryDisablePairable after releasing pairingMu.
+func (p *Peripheral) tryDisablePairableLocked(ctx context.Context) bool {
+	if pairableHolders[p.adapter] > 0 || adapterDiscoverable[p.adapter] > 0 {
+		return false
+	}
+	if err := disableAdapterPairableLocked(ctx, p.conn.Object(service, p.adapter)); err != nil {
+		slog.Warn("bluez: could not turn adapter pairable off, retrying", "adapter", p.adapter, "err", err)
+		return true
+	}
+	return false
 }
 
 // disableAdapterPairableLocked turns Pairable off and restores defaultPairableTimeout on adapter
