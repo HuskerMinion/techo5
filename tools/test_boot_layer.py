@@ -1075,5 +1075,128 @@ class WifiConf(unittest.TestCase):
         self.assertIn(b'# mine', get('/w/out/wpa.conf'))
 
 
+# ------------------------------------------------------------------------------------------ the watchdog hand-over
+
+# A stand-in for the daemon: notes what it finds as it starts (busybox's watchdog daemons still running, the
+# last byte written to the watchdog), opens the watchdog unless FAKE_OPENS is empty, and stays (`run` only).
+FAKE_DAEMON = b"""#!/bin/sh
+[ "$1" = run ] || { echo "techo5 test"; exit 0; }
+echo $$ > /t/fake.pid
+. /lib/techo5-lib.sh
+echo "busybox=$(t5_wdog_busybox | tr '\\n' ' ')" > /t/fake.seen
+echo "last=$(tail -c 1 /t/wd | od -An -c | tr -d ' ')" >> /t/fake.seen
+[ -n "$FAKE_OPENS" ] && exec 3>>/t/wd
+exec sleep 600
+"""
+
+
+class WatchdogHandover(unittest.TestCase):
+    """techo5-run and techo5-lib.sh's t5_wdog_*: on the 6.18 roots (WATCHDOG_HANDOVER=1) busybox's watchdog
+    daemon is stopped right before the daemon is exec'd and comes back whenever nobody holds the device. The
+    watchdog is a plain file here (/t/wd): busybox's daemon writes 'V' on opening, a NUL per feed and a 'V' as it
+    stops on SIGTERM."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run'), 'rb') as f:
+            put('/usr/local/sbin/techo5-run', f.read().replace(b'\r\n', b'\n'))
+        put('/usr/local/bin/techo5', FAKE_DAEMON)
+        rc, out = sh('cp /src/techo5-lib.sh /lib/techo5-lib.sh && chmod 755 /usr/local/sbin/techo5-run '
+                     '/usr/local/bin/techo5 && mkdir -p /data/techo5-linux /data/misc /t')
+        assert rc == 0, out
+
+    def tearDown(self):
+        self.stop_all()
+        sh('rm -f /etc/techo5/device.conf /run/techo5/hold /run/techo5/run-started /t/fake.pid /t/fake.seen '
+           '/data/techo5-linux/techo5.log')
+
+    def stop_all(self):
+        # the stand-in, its sleep, techo5-run if it never exec'd, and busybox's daemons (by pid, never by pattern)
+        sh('. /lib/techo5-lib.sh; '
+           'for p in $(cat /t/fake.pid 2>/dev/null) $(cat /t/run.pid 2>/dev/null); do '
+           '  for c in $(cat /proc/$p/task/*/children 2>/dev/null); do kill -9 $c; done; kill -9 $p; done; '
+           'kill -9 $(t5_wdog_busybox) 2>/dev/null; rm -f /t/run.pid; true')
+
+    def run_it(self, conf, wait, opens=True):
+        """busybox's watchdog started as the release init does, then techo5-run; the state after wait seconds."""
+        sh('mkdir -p /etc/techo5 /run/techo5 && : > /t/wd')
+        put('/etc/techo5/device.conf', conf.encode())
+        rc, out = sh(
+            'busybox watchdog -T 31 -t 5 /t/wd; sleep 0.3\n'
+            'T5_WDOG_DEV=/t/wd T5_WDOG_GRACE=1 FAKE_OPENS=%s /usr/local/sbin/techo5-run </dev/null >/dev/null 2>&1 &\n'
+            'echo $! > /t/run.pid\n'
+            'sleep %s\n'
+            '. /lib/techo5-lib.sh; T5_WDOG_DEV=/t/wd\n'
+            'cat /t/fake.seen 2>/dev/null\n'
+            'echo "busybox_now=$(t5_wdog_busybox | wc -l)"\n'
+            'echo "holders=$(t5_wdog_holders | tr \'\\n\' \' \')"\n'
+            'echo "fake=$(cat /t/fake.pid 2>/dev/null)"\n' % ('1' if opens else '', wait))
+        self.assertEqual(rc, 0, out)
+        return dict(l.split('=', 1) for l in out.splitlines() if '=' in l)
+
+    def log(self):
+        return get('/data/techo5-linux/techo5.log').decode()
+
+    def test_busybox_is_stopped_right_before_the_daemon_starts(self):
+        st = self.run_it('T5_BOARD=rook618\nWATCHDOG_HANDOVER=1\n', 2.5)
+        self.assertEqual(st['busybox'].strip(), '', 'busybox still fed it as the daemon started')
+        self.assertEqual(st['last'], 'V', "busybox's daemon closed without the magic 'V'")
+        self.assertEqual(st['busybox_now'], '0', 'the guard came back although the daemon held it')
+        self.assertEqual(st['holders'].split(), [st['fake']])
+        log = self.log()
+        self.assertLess(log.index('techo5-run: starting'), log.index("busybox's daemon stopped"))
+        self.assertNotIn('feeds it again', log)
+
+    def test_a_daemon_that_never_opens_it_gets_busybox_back(self):
+        st = self.run_it('T5_BOARD=cronos618\nWATCHDOG_HANDOVER=1\n', 3, opens=False)
+        self.assertEqual(st['busybox'].strip(), '')
+        self.assertEqual(st['busybox_now'], '1', 'nobody guards the board')
+        self.assertEqual(len(st['holders'].split()), 1)
+        self.assertNotEqual(st['holders'].split(), [st['fake']])
+        self.assertIn("nobody held it; busybox's daemon feeds it again", self.log())
+
+    def test_a_restart_with_nobody_holding_it_is_guarded_while_it_waits(self):
+        # after a crash or a stop on purpose: no busybox daemon, nobody holds it, and the daemon is held back
+        sh('mkdir -p /etc/techo5 /run/techo5 && : > /t/wd && : > /run/techo5/hold')
+        put('/etc/techo5/device.conf', b'T5_BOARD=rook618\nWATCHDOG_HANDOVER=1\n')
+        rc, out = sh(
+            'T5_WDOG_DEV=/t/wd T5_WDOG_GRACE=1 FAKE_OPENS=1 /usr/local/sbin/techo5-run </dev/null >/dev/null 2>&1 &\n'
+            'echo $! > /t/run.pid; sleep 1\n'
+            '. /lib/techo5-lib.sh; T5_WDOG_DEV=/t/wd\n'
+            'echo "held=$(t5_wdog_busybox | wc -l) fake=$(cat /t/fake.pid 2>/dev/null)"\n'
+            'rm /run/techo5/hold; sleep 7\n'
+            'cat /t/fake.seen; echo "holders=$(t5_wdog_holders | tr \'\\n\' \' \')fake=$(cat /t/fake.pid)"\n')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('held=1 fake=\n', out, 'not guarded while held back')
+        self.assertIn('busybox=\nlast=V\n', out)
+        fake = out.rsplit('fake=', 1)[1].strip()
+        self.assertIn('holders=%s fake=' % fake, out)
+
+    def test_other_boards_are_untouched(self):
+        for conf in ('', 'T5_BOARD=skylight\nKERNEL_UPDATE=1\n', 'T5_BOARD=rook618\nWATCHDOG_HANDOVER=0\n'):
+            with self.subTest(conf=conf):
+                st = self.run_it(conf, 2.5)
+                self.assertNotEqual(st['busybox'].strip(), '', 'busybox was stopped')
+                self.assertEqual(st['last'], '\\0')
+                self.assertEqual(st['busybox_now'], '1')
+                self.assertNotIn('watchdog', self.log())
+                self.tearDown()
+
+    def test_only_the_618_pair_roots_hand_it_over(self):
+        have = set()
+        for root, _, files in os.walk(LINUX):
+            if 'device.conf' in files:
+                with open(os.path.join(root, 'device.conf')) as f:
+                    if 'WATCHDOG_HANDOVER=1\n' in f.read():
+                        have.add(os.path.relpath(root, LINUX).split(os.sep)[0])
+        self.assertEqual(have, {'cronos618', 'rook618'})
+
+    def test_the_hand_over_is_the_last_step_before_the_exec(self):
+        with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run')) as f:
+            lines = [l.strip() for l in f.read().splitlines() if l.strip() and not l.strip().startswith('#')]
+        self.assertEqual(lines[-5:], ['if [ -n "$WDOG" ]; then', 't5_wdog_handover',
+                                      't5_wdog_guard_later "${T5_WDOG_GRACE:-30}"', 'fi',
+                                      'exec /usr/local/bin/techo5 run >> $LOG 2>&1'])
+
 if __name__ == '__main__':
     unittest.main()
