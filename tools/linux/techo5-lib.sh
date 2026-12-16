@@ -1536,8 +1536,10 @@ t5_wdog_guard() {
 	# busybox daemonizes before it opens the device: the launcher's exit says nothing; the holder does.
 	_n=0
 	while [ $_n -lt 20 ] && [ -z "$(t5_wdog_holders)" ]; do sleep 0.1; _n=$((_n+1)); done
-	if [ -n "$(t5_wdog_holders)" ]; then
+	if [ -n "$(t5_wdog_busybox)" ]; then
 		log "watchdog: nobody held it; busybox's daemon feeds it again"
+	elif [ -n "$(t5_wdog_holders)" ]; then
+		log "watchdog: the daemon took it first"
 	else
 		log "watchdog: busybox's watchdog did not take the device"
 	fi
