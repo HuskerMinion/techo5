@@ -176,9 +176,27 @@ echo "$SL_SLOT_NAME" > /run/techo5/slot
 sync
 log "switching root to slot $SL_SLOT_NAME"
 # Nothing from the initramfs may keep running; busybox's watchdog daemon takes over right after.
+# kill only signals: the feeder (and its sleep) may still hold the device for a moment, and busybox's open
+# is exclusive. So: wait (2 s at most) until nobody holds it, start busybox's daemon, and confirm it holds
+# the device (one more try). Without a holder the hardware keeps counting from the feeder's last ping, and
+# techo5-run's first guard is the next chance; the log says so.
+wd_holders() {
+	for f in /proc/[0-9]*/fd/*; do
+		[ "$(readlink "$f" 2>/dev/null)" = /dev/watchdog ] && echo "$f"
+	done
+}
 kill -9 -1 2>/dev/null
 if [ -c /dev/watchdog ]; then
-	$BB watchdog -T 31 -t 5 /dev/watchdog 2>/dev/null || true
+	n=0
+	while [ $n -lt 20 ] && [ -n "$(wd_holders)" ]; do sleep 0.1; n=$((n + 1)); done
+	[ -z "$(wd_holders)" ] || log "WARN: /dev/watchdog still held after 2 s"
+	for try in 1 2; do
+		$BB watchdog -T 31 -t 5 /dev/watchdog 2>/dev/null || true
+		n=0
+		while [ $n -lt 20 ] && [ -z "$(wd_holders)" ]; do sleep 0.1; n=$((n + 1)); done
+		[ -n "$(wd_holders)" ] && break
+		log "WARN: busybox's watchdog daemon does not hold /dev/watchdog (try $try)"
+	done
 fi
 for m in store run tmp dev sys proc; do
 	mkdir -p "/newroot/$m"
