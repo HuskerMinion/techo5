@@ -63,3 +63,22 @@ func TestKernelEvidenceKeepsNoAddresses(t *testing.T) {
 		t.Errorf("an address was kept: %q", got[0])
 	}
 }
+
+// Channel Switch Announcement lines that block transmit are kept in evidence, still redacted.
+func TestKernelEvidenceKeepsCSALines(t *testing.T) {
+	log := `[  50.1] [1234:tx_thread][wlan]aisBssBeaconTimeout:(AIS INFO) [CSA] TxAllowed = FALSE from 02:00:00:00:00:01
+[  50.2] [1234:tx_thread][wlan]qmSetStaRecTxAllowed:(QM INFO) Set StaRec TxAllowed[0] peer 198.51.100.10
+[  50.3] unrelated driver noise`
+	got := kernelEvidence(log, 8)
+	if len(got) != 2 {
+		t.Fatalf("kept %d lines, want 2: %q", len(got), got)
+	}
+	if !strings.Contains(got[0], "[CSA] TxAllowed = FALSE") || !strings.Contains(got[1], "TxAllowed[0]") {
+		t.Errorf("missing CSA or TxAllowed text: %q", got)
+	}
+	for _, l := range got {
+		if strings.Contains(l, "02:00:00:00:00:01") || strings.Contains(l, "198.51.100.10") {
+			t.Errorf("an address leaked: %q", l)
+		}
+	}
+}

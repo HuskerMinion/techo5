@@ -49,7 +49,8 @@ type Network struct {
 // Status is the connection now.
 type Status struct {
 	SSID      string
-	Connected bool // associated and authenticated
+	BSSID     string // access point address when associated; never log
+	Connected bool   // associated and authenticated
 	Address   string
 	State     string // the supplicant's word for it
 	Freq      int    // the link's frequency in MHz, 0 when the supplicant does not say
@@ -106,6 +107,8 @@ func Current(ctx context.Context) Status {
 		switch k {
 		case "ssid":
 			st.SSID = decodeName(v)
+		case "bssid":
+			st.BSSID = strings.ToLower(v)
 		case "wpa_state":
 			st.State = strings.ToLower(v)
 			st.Connected = v == "COMPLETED"

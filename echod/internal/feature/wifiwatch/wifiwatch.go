@@ -111,6 +111,7 @@ type Watch struct {
 
 	mc *multicast // multicast that stops while the link is up (multicast.go)
 	bc *broadcast // broadcasts that stop while the link is up (broadcast.go)
+	gw *gateway   // default gateway that stops answering while associated (gateway.go)
 }
 
 // settle is how long after a reassociation the sign has to be back before it is said that it is not:
@@ -141,12 +142,28 @@ func New() *Watch {
 		restartDHCP: wifi.RestartDHCP,
 		wait:        firstWait,
 		mc:          newMulticast(),
+		gw:          newGateway(),
+	}
+	w.gw.record = w.record
+	// Not straight after another watcher reassociated: the link is still settling from that.
+	w.gw.held = func() bool {
+		now := w.now()
+		if !w.tried.IsZero() && now.Sub(w.tried) < settle {
+			return true
+		}
+		return w.bc != nil && !w.bc.tried.IsZero() && now.Sub(w.bc.tried) < settle
 	}
 	if watchBroadcasts {
 		w.bc = newBroadcast()
 		w.bc.record = w.record
-		// Not straight after this watcher has reassociated: what came of that is still to be seen.
-		w.bc.held = func() bool { return !w.tried.IsZero() && w.now().Sub(w.tried) < settle }
+		// Not straight after another watcher has reassociated or restarted Wi-Fi: what came of that is still to be seen.
+		w.bc.held = func() bool {
+			now := w.now()
+			if !w.tried.IsZero() && now.Sub(w.tried) < settle {
+				return true
+			}
+			return w.gw != nil && w.gw.settling(now)
+		}
 	}
 	return w
 }
@@ -220,6 +237,9 @@ func (w *Watch) Run(ctx context.Context) error {
 			}
 			if w.bc != nil {
 				w.bc.look(ctx)
+			}
+			if w.gw != nil {
+				w.gw.look(ctx)
 			}
 		}
 	}

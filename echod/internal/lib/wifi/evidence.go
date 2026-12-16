@@ -41,12 +41,13 @@ func statusEvidence(status string) string {
 	return strings.Join(kept, " ")
 }
 
-// kernelEvidence is the last n kernel lines about the link's security and carrier, with the network's
-// name taken out of them.
+// kernelEvidence is the last n kernel lines about the link's security, carrier and transmit state,
+// with the network's name taken out of them.
 func kernelEvidence(log string, n int) []string {
 	var kept []string
 	for _, line := range strings.Split(log, "\n") {
-		if strings.Contains(line, "RSN") || strings.Contains(line, "netif_carrier") || strings.Contains(line, "GTK") {
+		if strings.Contains(line, "RSN") || strings.Contains(line, "netif_carrier") || strings.Contains(line, "GTK") ||
+			strings.Contains(line, "[CSA]") || strings.Contains(line, "TxAllowed") {
 			// The redactor as well as the name: the driver's lines can carry the access point's
 			// address and the device's own, and this goes to the log as it is.
 			kept = append(kept, "kernel: "+redact.New().Text(redactSSID(strings.TrimSpace(line))))

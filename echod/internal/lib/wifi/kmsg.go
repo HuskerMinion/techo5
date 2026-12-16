@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -16,16 +17,20 @@ import (
 // enough that the microphones' SPI reader misses frames: about 16 ms of audio on every reassociation.
 // A read of /dev/kmsg takes the lock for one record only.
 
-// kmsgPath is the kernel log device. A variable for the tests.
-var kmsgPath = "/dev/kmsg"
+// kmsgPath is the kernel log device, and kmsgNow is the clock. Variables for the tests.
+var (
+	kmsgPath = "/dev/kmsg"
+	kmsgNow  = time.Now
+)
 
 // kernelKept is how many of the kernel's link lines are kept, the most Evidence reports.
 const kernelKept = 8
 
 var kernelTail struct {
 	sync.Mutex
-	lines []string
-	once  sync.Once
+	lines        []string
+	csaBlockedAt time.Time
+	once         sync.Once
 }
 
 // FollowKernel starts keeping the kernel's lines about the link, once; Evidence starts it too. Started
@@ -72,15 +77,36 @@ func kmsgMessage(rec string) string {
 
 func keepKernelLine(line string) {
 	kept := kernelEvidence(line, 1)
-	if len(kept) == 0 {
+	csaBlock := strings.Contains(line, "[CSA] TxAllowed = FALSE")
+	csaClear := strings.Contains(line, "TxAllowed[1]") ||
+		strings.Contains(line, "TxAllowed = TRUE") ||
+		strings.Contains(line, "netif_carrier_off") ||
+		strings.Contains(line, "mtk_cfg80211_deauth")
+	if len(kept) == 0 && !csaBlock && !csaClear {
 		return
 	}
 	kernelTail.Lock()
 	defer kernelTail.Unlock()
+	if csaBlock {
+		kernelTail.csaBlockedAt = kmsgNow()
+	} else if csaClear {
+		kernelTail.csaBlockedAt = time.Time{}
+	}
+	if len(kept) == 0 {
+		return
+	}
 	kernelTail.lines = append(kernelTail.lines, kept[0])
 	if len(kernelTail.lines) > kernelKept {
 		kernelTail.lines = append([]string(nil), kernelTail.lines[len(kernelTail.lines)-kernelKept:]...)
 	}
+}
+
+// CSABlocked reports whether the kernel log has recorded "[CSA] TxAllowed = FALSE" without a later
+// transmit unblock or link drop, and when it was last seen.
+func CSABlocked() (time.Time, bool) {
+	kernelTail.Lock()
+	defer kernelTail.Unlock()
+	return kernelTail.csaBlockedAt, !kernelTail.csaBlockedAt.IsZero()
 }
 
 // kernelLines is the link lines kept so far, oldest first.

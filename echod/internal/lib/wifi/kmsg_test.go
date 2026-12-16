@@ -5,6 +5,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // records is /dev/kmsg as a reader: one record a read, an EPIPE where one was overwritten.
@@ -54,5 +55,54 @@ func TestAKmsgRecordsMessageIsItsFirstLine(t *testing.T) {
 	}
 	if got := kmsgMessage("no prefix"); got != "" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestCSABlockedTracksAndClearsFromKmsg(t *testing.T) {
+	prevNow := kmsgNow
+	t.Cleanup(func() {
+		kmsgNow = prevNow
+		kernelTail.Lock()
+		kernelTail.lines = nil
+		kernelTail.csaBlockedAt = time.Time{}
+		kernelTail.Unlock()
+	})
+	kernelTail.Lock()
+	kernelTail.lines = nil
+	kernelTail.csaBlockedAt = time.Time{}
+	kernelTail.Unlock()
+
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	kmsgNow = func() time.Time { return now }
+
+	if _, ok := CSABlocked(); ok {
+		t.Fatalf("CSABlocked reported true before any CSA line")
+	}
+
+	followKmsg(&records{recs: []any{
+		"6,10,100,-;[wlan]aisFsm:(AIS INFO) [CSA] TxAllowed = FALSE\n",
+	}})
+	at, ok := CSABlocked()
+	if !ok || !at.Equal(now) {
+		t.Fatalf("CSABlocked = (%v, %v), want (%v, true)", at, ok, now)
+	}
+
+	for _, clearer := range []string{
+		"6,11,101,-;[wlan]qmSetStaRecTxAllowed:(QM INFO) Set StaRec TxAllowed[1]\n",
+		"6,12,102,-;[wlan]aisFsm:(AIS INFO) [CSA] TxAllowed = TRUE\n",
+		"6,13,103,-;[wlan]kalIndicateStatusAndComplete: wlan0 netif_carrier_off\n",
+		"6,14,104,-;[wlan]mtk_cfg80211_deauth: deauth\n",
+	} {
+		now = now.Add(time.Minute)
+		followKmsg(&records{recs: []any{
+			"6,20,200,-;[wlan]aisFsm:(AIS INFO) [CSA] TxAllowed = FALSE\n",
+		}})
+		if _, ok := CSABlocked(); !ok {
+			t.Fatalf("CSABlocked did not set before testing %q", clearer)
+		}
+		followKmsg(&records{recs: []any{clearer}})
+		if at, ok := CSABlocked(); ok {
+			t.Errorf("line %q did not clear CSABlocked (still %v)", clearer, at)
+		}
 	}
 }
