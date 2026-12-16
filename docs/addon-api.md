@@ -160,7 +160,9 @@ add-on's *Step* sensor is `sensor.<device>_meals_step`. (Their object ids on the
 
 An entity may set `"category"` to `"config"` or `"diagnostic"`, and Home Assistant lists it under
 "Configuration" or "Diagnostic" on the device page instead of with the controls. A `sensor` or `binary_sensor` can only be
-`"diagnostic"`: Home Assistant does not add one as `"config"`. A catalog version
+`"diagnostic"`: Home Assistant does not add one as `"config"`. For an entity Home Assistant
+already knows, a new or changed category shows after the integration is reloaded or Home Assistant
+restarts. A catalog version
 whose entities have one must require `category1`: older firmware would refuse the field, so it skips
 the version. `techo5-addon-fake` prints each entity that has a category when it starts.
 
