@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update/kernel"
@@ -238,6 +239,7 @@ type oneStoreRig struct {
 	tarSize  int64
 	m        Manifest
 	calls    func() string
+	fetches  *atomic.Int32 // requests the fake release server answered
 }
 
 type oneStoreOpts struct {
@@ -328,7 +330,9 @@ func newOneStoreRig(t *testing.T, o oneStoreOpts) *oneStoreRig {
 	tarBytes := gz.Bytes()
 	sum := sha256.Sum256(tarBytes)
 
+	fetches := new(atomic.Int32)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
 		if o.failFetch {
 			http.NotFound(w, r)
 			return
@@ -380,6 +384,7 @@ func newOneStoreRig(t *testing.T, o oneStoreOpts) *oneStoreRig {
 			b, _ := os.ReadFile(callLog)
 			return strings.TrimSpace(string(b))
 		},
+		fetches: fetches,
 	}
 }
 
@@ -893,8 +898,8 @@ func TestMakeRoomRechecksMeasuredFreeWithMargin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "after emptying the other slot") {
 		t.Fatalf("got %v, want the after-emptying room error", err)
 	}
-	if fi, _ := os.ReadDir(filepath.Join(rig.dir, "rootfs")); len(fi) > 0 {
-		t.Errorf("the download started: %v", fi)
+	if n := rig.fetches.Load(); n != 0 {
+		t.Errorf("the download started: %d requests", n)
 	}
 	if rig.calls() != "" {
 		t.Errorf("slotctl ran: %q", rig.calls())
@@ -914,5 +919,8 @@ func TestMakeRoomCanceledKeepsOtherSlot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b.state")); err != nil {
 		t.Errorf("the spare slot's state was removed: %v", err)
+	}
+	if n := rig.fetches.Load(); n != 0 {
+		t.Errorf("a canceled update fetched: %d requests", n)
 	}
 }
