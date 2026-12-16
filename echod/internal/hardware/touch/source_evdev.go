@@ -30,7 +30,7 @@ func (s *Screen) Start(context.Context) error {
 			dev, err = input.FindPrefix("generic ft5x06")
 		}
 	}
-	if err != nil && goodixFallback(layout.Board) {
+	if err != nil && goodixFallback(layout.Board, layout.SpotMainline()) {
 		// The 2nd gen Show 5 and the Echo Spot on TECHO5's mainline kernel: the Goodix driver's own name.
 		dev, err = input.Find("Goodix Capacitive TouchScreen")
 	}
@@ -70,5 +70,7 @@ func (s *Screen) Run(ctx context.Context) error {
 
 // goodixFallback is whether the board's touchscreen may be the mainline Goodix driver's, named
 // "Goodix Capacitive TouchScreen" in place of the vendor kernel's name: the 2nd gen Show 5 (cronos)
-// and the Echo Spot (rook) on 6.18.
-func goodixFallback(board string) bool { return board == "cronos" || board == "rook" }
+// and the Echo Spot (rook) on 6.18 only: a Spot on its 4.9 kernel keeps exactly the vendor name.
+func goodixFallback(board string, spotMainline bool) bool {
+	return board == "cronos" || (board == "rook" && spotMainline)
+}
