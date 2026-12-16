@@ -178,10 +178,14 @@ class KernelInRootfs(unittest.TestCase):
 
     def test_deploy_carries_boot_cronos_img_for_this_board_only(self):
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        self.assertIn("athena|skylight|thinksmart|cronos618) ;;", dep)
-        self.assertIn('kname=cronos', dep)
+        self.assertIn("athena|skylight|thinksmart|cronos618|rook618) ;;", dep)
+        # the 6.18 boards (cronos618, and rook618 since S6) carry boot-<board>.img: cronos for cronos618
+        self.assertIn('if [ "$kboard" = cronos618 ] || [ "$kboard" = rook618 ]; then', dep)
+        self.assertIn('kname=${kboard%618}', dep)
+        self.assertIn('if [ "$kboard" = cronos618 ]; then ktgz=$MODULES_TGZ kvar=MODULES_TGZ;', dep)
         # the 6.18 image is checked as a released image with the release init, and against a hardening baseline
-        self.assertIn('--board cronos --system --baseline', dep)
+        # (run on a synthetic image for both boards in test_rook618_rootfs.py)
+        self.assertIn('--board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json"', dep)
         self.assertIn('boot-$kname.img.sha256', dep)
         # the other boards keep their own name and checker
         self.assertIn('check=$ROOT/tools/linux/$kboard/kernel/check-boot.py how=', dep)
