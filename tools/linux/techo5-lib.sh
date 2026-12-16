@@ -1539,10 +1539,12 @@ t5_wdog_guard() {
 	fi
 }
 
-# t5_wdog_guard_later secs: t5_wdog_guard once, secs from now, in the background, as a child of init's (so
-# the daemon about to be exec'd never has it as a child to reap).
+# t5_wdog_guard_later secs pid: t5_wdog_guard once, secs from now, in the background, as a child of init's (so
+# the daemon about to be exec'd never has it as a child to reap), and only while pid (techo5-run's own, which
+# the exec keeps for the daemon) still runs: once that daemon is gone, the next techo5-run guards for itself,
+# and a late guard could take the device from the next daemon in the moment before it opens it.
 t5_wdog_guard_later() {
-	( (sleep "$1"; t5_wdog_guard) </dev/null >/dev/null 2>&1 & )
+	( (sleep "$1"; kill -0 "$2" 2>/dev/null && t5_wdog_guard) </dev/null >/dev/null 2>&1 & )
 }
 
 # t5_store_has_vdec_libs: whether the store already holds the unit's own hardware video decoder libraries

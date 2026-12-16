@@ -50,6 +50,6 @@ echo "techo5-run: starting $(/usr/local/bin/techo5 --version 2>/dev/null | head 
 mkdir -p /run/techo5 && : > /run/techo5/run-started
 if [ -n "$WDOG" ]; then
 	t5_wdog_handover
-	t5_wdog_guard_later "${T5_WDOG_GRACE:-30}"
+	t5_wdog_guard_later "${T5_WDOG_GRACE:-30}" "$$"
 fi
 exec /usr/local/bin/techo5 run >> $LOG 2>&1

@@ -1195,7 +1195,7 @@ class WatchdogHandover(unittest.TestCase):
         with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run')) as f:
             lines = [l.strip() for l in f.read().splitlines() if l.strip() and not l.strip().startswith('#')]
         self.assertEqual(lines[-5:], ['if [ -n "$WDOG" ]; then', 't5_wdog_handover',
-                                      't5_wdog_guard_later "${T5_WDOG_GRACE:-30}"', 'fi',
+                                      't5_wdog_guard_later "${T5_WDOG_GRACE:-30}" "$$"', 'fi',
                                       'exec /usr/local/bin/techo5 run >> $LOG 2>&1'])
 
 if __name__ == '__main__':
