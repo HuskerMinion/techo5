@@ -277,6 +277,31 @@ func TestCategory1(t *testing.T) {
 	}
 }
 
+// Every way of writing the key: only "config" and "diagnostic" are read, and only where Home
+// Assistant takes them.
+func TestCategoryAsWritten(t *testing.T) {
+	for written, ok := range map[string]bool{
+		`"category":"diagnostic"`:  true,
+		`"category":""`:            false,
+		`"category":null`:          false,
+		`"category": ""`:           false,
+		`"category":1`:             false,
+		`"category":true`:          false,
+		`"category":[]`:            false,
+		`"category":{}`:            false,
+		`"category":"Config"`:      false,
+		`"category":"diagnostic "`: false,
+		`"category":"config"`:      false, // the entity is a sensor
+		`"Category":"diagnostic"`:  false,
+		`"category":"diagnostic","category":"diagnostic"`: false,
+	} {
+		_, err := ParseManifest([]byte(strings.Replace(mealsManifest, `"text":true`, `"text":true,`+written, 1)))
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", written, err)
+		}
+	}
+}
+
 // An update that adds a capability, a command or an entity asks again; one that adds none does not.
 func TestMoreCoversTheAPI(t *testing.T) {
 	before := mealsVersion("0.1.0").Asks("arm")

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -101,6 +102,19 @@ func ParseManifest(b []byte) (Manifest, error) {
 	}
 	if err := decodeStrict(b, &m); err != nil {
 		return m, fmt.Errorf("addon.json: %w", err)
+	}
+	// "" and null read as no category here, but older firmware refuses the key whatever it holds,
+	// and Matches would not ask for category1.
+	var raw struct {
+		Entities []map[string]json.RawMessage `json:"entities"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return m, fmt.Errorf("addon.json: %w", err)
+	}
+	for i, e := range raw.Entities {
+		if v, ok := e["category"]; ok && (string(v) == `""` || string(v) == "null") {
+			return m, fmt.Errorf("addon.json: the entity %s has an empty category; leave the key out", m.Entities[i].Ref())
+		}
 	}
 	return m, m.Valid()
 }
