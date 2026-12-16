@@ -503,6 +503,7 @@ CHROOT_MOUNTS=""
 TTY_LOOP_PID=""
 cleanup_and_reboot() {
 	reason=$1
+	SM_RET_START=$(now_s)
 	log "$reason"
 	write_trial_report "$reason"
 	[ -n "$TTY_LOOP_PID" ] && kill -9 "$TTY_LOOP_PID" 2>/dev/null || true
@@ -537,6 +538,7 @@ cleanup_and_reboot() {
 		timeout 5 umount /store 2>/dev/null || mount -o remount,ro /store 2>/dev/null || true
 	fi
 	timeout 5 sync 2>/dev/null || true
+	[ "$SYSTEM_MODE" = 1 ] && log "system mode: the return took $(( $(now_s) - SM_RET_START ))s"
 	# In screen-diagnostic mode, pause briefly with watchdog beat so the
 	# final verdict remains readable on the round LCD before rebooting.
 	if [ -c /dev/tty0 ] && grep -qw mt8163_earlyfb /proc/cmdline 2>/dev/null; then
@@ -617,6 +619,11 @@ start_usb_console() {
 SYSTEM_MODE=0
 SYS_PID=""
 SM_ROUTE_GATE=240
+# The system-mode return starts 90 s before the feeder's hard cap at the latest, and stops trying to take
+# userdata down SM_RETURN_BUDGET s after it began: every wait after that is bounded (3 s per try in
+# system_unmount, the shared 5 s steps of cleanup_and_reboot), so the worst case (every unmount, remount and
+# sync hanging until its timeout) ends about 63 s in (test_sysinit.py counts it), before the hard cap.
+SM_RETURN_BUDGET=40
 RECOVERY_DEV=/dev/mmcblk0p10
 S5_LOG=/rootfs/data/techo5-linux/spot618-s5.log
 if [ -r /system-mode ] && [ -r /lib/sysinit-lib.sh ] &&
@@ -652,7 +659,8 @@ system_save_report() {
 	else
 		log "WARN: system mode: the report could not be saved to /data"
 	fi
-	timeout 5 sync 2>/dev/null || true
+	beat
+	timeout 3 sync 2>/dev/null || true
 }
 
 # The system's processes, before its mounts come down: every process whose root or working directory is under
@@ -687,25 +695,39 @@ system_kill_sweep() {
 # filesystem itself read-only, so its journal is clean before the reset); anything else is detached.
 system_unmount() {
 	system_save_report
-	timeout 5 sync 2>/dev/null || true
+	beat
+	timeout 3 sync 2>/dev/null || true
 	awk '$2 ~ /^\/rootfs\// {print length($2) " " $1 " " $2}' /proc/mounts 2>/dev/null | sort -rn > /run/sm-umount.list
+	su_gave=" "
 	while read -r _ su_dev su_mp; do
 		[ -n "$su_mp" ] || continue
+		beat
 		if [ "$su_dev" != "$DATA_DEV" ]; then
-			timeout 5 umount "$su_mp" 2>/dev/null || umount -l "$su_mp" 2>/dev/null || true
+			# Past the budget: detached at once (not userdata, nothing to lose).
+			system_time_left && timeout 3 umount "$su_mp" 2>/dev/null && continue
+			umount -l "$su_mp" 2>/dev/null || true
 			continue
 		fi
 		# Userdata: never detached lazily (that leaves it mounted read-write). A process that was still
 		# closing its files can hold it for a moment, so up to 3 tries to unmount, then up to 3 to make
-		# it read-only.
-		system_data_off "$su_mp" ||
+		# it read-only, while the budget lasts.
+		system_data_off "$su_mp" || {
+			su_gave="$su_gave$su_mp "
 			log "WARN: system mode: $su_mp ($su_dev) could neither be unmounted nor made read-only"
+		}
 	done < /run/sm-umount.list
+	# A userdata mount still read-write that was not given up on above (the filesystem of a mount made
+	# read-only shows ro everywhere): one more read-only remount, once, while the budget lasts.
 	awk -v d="$DATA_DEV" '$1==d && ("," $4 ",") ~ /,rw,/ {print $2}' /proc/mounts 2>/dev/null > /run/sm-data-rw.list
 	while read -r su_mp; do
-		system_retry mount -o remount,ro "$su_mp" || log "WARN: system mode: userdata stays read-write at $su_mp"
+		case "$su_gave" in *" $su_mp "*) continue ;; esac
+		beat
+		system_time_left && timeout 3 mount -o remount,ro "$su_mp" 2>/dev/null && continue
+		log "WARN: system mode: userdata stays read-write at $su_mp"
 	done < /run/sm-data-rw.list
-	timeout 5 sync 2>/dev/null || true
+	beat
+	timeout 3 sync 2>/dev/null || true
+	log "system mode: unmount done $(( $(now_s) - ${SM_RET_START:-0} ))s into the return"
 	su_line="system mode: userdata mounts after the unmount: $(grep "^$DATA_DEV " /proc/mounts 2>/dev/null | cut -d' ' -f2,4 | tr '\n' ';')(none left is the goal)"
 	log "$su_line"
 	# The report in /run gets the line too; the copy on /data only while userdata is still read-write there.
@@ -715,13 +737,20 @@ system_unmount() {
 	esac
 }
 
-# system_retry CMD...: CMD up to 3 times, a second apart (the heartbeat kept); its status.
+# system_time_left: the return is less than SM_RETURN_BUDGET s old.
+system_time_left() {
+	[ $(( $(now_s) - ${SM_RET_START:-0} )) -lt "$SM_RETURN_BUDGET" ]
+}
+
+# system_retry CMD...: CMD up to 3 times, 3 s each at most, a second apart (the heartbeat kept), and only
+# while the return's budget lasts; its status.
 system_retry() {
 	sr_i=0
-	while [ "$sr_i" -lt 3 ]; do
-		timeout 5 "$@" 2>/dev/null && return 0
+	while [ "$sr_i" -lt 3 ] && system_time_left; do
+		beat
+		timeout 3 "$@" 2>/dev/null && return 0
 		sr_i=$((sr_i + 1))
-		[ "$sr_i" -lt 3 ] || break
+		[ "$sr_i" -lt 3 ] && system_time_left || break
 		beat
 		sleep 1
 	done
@@ -835,8 +864,8 @@ rook_system_main() {
 		fi
 		sm_now=$(now_s)
 		sm_t=$((sm_now - sm_start))
-		if [ "$sm_now" -ge $((HARD_CAP - 60)) ] && [ ! -e /run/stay ]; then
-			cleanup_and_reboot "RETURN: system mode ended ${sm_t}s in, 60 s before the hard cap (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		if [ "$sm_now" -ge $((HARD_CAP - 90)) ] && [ ! -e /run/stay ]; then
+			cleanup_and_reboot "RETURN: system mode ended ${sm_t}s in, 90 s before the hard cap (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
 		fi
 		sm_rt=$(ip route show default 2>/dev/null | grep -c '^default ')
 		[ "${sm_rt:-0}" -gt 0 ] 2>/dev/null && sm_route_t=$sm_t

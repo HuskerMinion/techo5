@@ -651,7 +651,7 @@ def test_rook_system_mode() -> None:
     assert "discard" not in sm and "commit=" not in sm
     # the window: LIMIT, /run/stay, both exit files, the hard cap, the route gate; status lines every 30 s
     for needle in ('[ "$sm_t" -ge "$LIMIT" ] && [ ! -e /run/stay ]', "[ -e /run/trial-exit ] || [ -e /run/return ]",
-                   '"$sm_now" -ge $((HARD_CAP - 60)) ] && [ ! -e /run/stay ]',
+                   '"$sm_now" -ge $((HARD_CAP - 90)) ] && [ ! -e /run/stay ]',
                    '[ "$sm_t" -ge "$SM_ROUTE_GATE" ] && [ $((sm_t - sm_route_t)) -ge 60 ] && [ ! -e /run/stay ]',
                    "sm_route_t=$((SM_ROUTE_GATE - 60))", "$((sm_t - sm_last)) -ge 30", "emmc_parts", "RETURN:"):
         assert needle in sm, f"system mode window lost: {needle}"
@@ -726,7 +726,8 @@ def test_rook_system_mode() -> None:
 
     # system_unmount with a fake /proc/mounts: the report saved first, every mount under /rootfs taken down
     # deepest first, userdata made read-only when it will not go, other stubborn mounts detached.
-    fns = "".join(_shell_fn(init, f) for f in ("system_save_report", "system_unmount", "system_retry", "system_data_off"))
+    fns = "".join(_shell_fn(init, f) for f in ("system_save_report", "system_unmount", "system_retry", "system_data_off",
+                                                    "system_time_left"))
     with tempfile.TemporaryDirectory(prefix="techo5-rooksu-") as td:
         td = Path(td)
         (td / "run").mkdir()
@@ -756,6 +757,9 @@ def test_rook_system_mode() -> None:
             stubs = f'''
 DATA_DEV=/dev/mmcblk0p13
 S5_LOG={s5}
+SM_RETURN_BUDGET=40
+now_s() {{ echo 100; }}
+SM_RET_START=100
 log() {{ echo "LOG $*" >> {trace}; }}
 sync() {{ echo "SYNC" >> {trace}; }}
 timeout() {{ shift; "$@"; }}
@@ -807,8 +811,8 @@ mount() {{
         # read-only refused: said in the log
         tr, left, s5 = run(base, stuck=("/rootfs/data",), ro_fails=("/rootfs/data",))
         assert any("could neither be unmounted nor made read-only" in l for l in tr), tr
-        assert any("userdata stays read-write at /rootfs/data" in l for l in tr), tr
-        assert tr.count("ROFAIL /rootfs/data") == 6 and "LAZY /rootfs/data" not in tr, tr
+        # given up on: not tried again in the second pass
+        assert tr.count("ROFAIL /rootfs/data") == 3 and "LAZY /rootfs/data" not in tr, tr
         # ... and userdata still read-write there: the final line goes to the saved report as well
         assert s5.read_text().splitlines()[-1].startswith("system mode: userdata mounts after the unmount: /rootfs/data rw,")
         # userdata not mounted read-write by the system (boot.sh never got that far): no report on /data
@@ -816,7 +820,79 @@ mount() {{
         assert not s5.exists() and any("the report stays in /run" in l for l in tr), tr
         tr, left, s5 = run("/dev/mmcblk0p11 /rootfs ext4 ro 0 0\n")
         assert not s5.exists() and [l for l in tr if l.startswith(("UMOUNT", "LAZY", "REMOUNT"))] == [], tr
-    print("PASS: init-rook system mode: gated on /board, placement, eMMC limits, window, deepest-first unmount")
+    test_rook_return_budget(init)
+    print("PASS: init-rook system mode: gated on /board, placement, eMMC limits, window, deepest-first unmount, return budget")
+
+
+def test_rook_return_budget(init) -> None:
+    """The whole system-mode return (cleanup_and_reboot from its first line to the stop of the feeder) on a fake
+    clock: every umount, remount and sync hangs until its timeout, a process respawns in every kill pass, and
+    the counted seconds of timeouts and sleeps stay under 75 (the return starts 90 s before the hard cap)."""
+    assert re.search(r"^SM_RETURN_BUDGET=40$", init, re.M)
+    fns = "".join(_shell_fn(init, f) for f in ("cleanup_and_reboot", "system_kill_sweep", "system_save_report",
+                                               "system_unmount", "system_retry", "system_data_off", "system_time_left"))
+    with tempfile.TemporaryDirectory(prefix="techo5-rookbud-") as td:
+        td = Path(td)
+        (td / "run").mkdir()
+        fproc = td / "proc"
+        (fproc / "50").mkdir(parents=True)
+        os.symlink("/rootfs", fproc / "50" / "root")
+        os.symlink("/", fproc / "50" / "cwd")
+        mounts = td / "mounts"
+        lines = ["/dev/mmcblk0p11 /store ext4 ro 0 0", "/dev/mmcblk0p11 /rootfs ext4 ro 0 0"]
+        for m in ("proc", "sys", "dev", "dev/pts", "dev/shm", "run", "tmp", "store", "var/log", "var/tmp", "sys/kernel/x"):
+            lines.append(f"none /rootfs/{m} tmpfs rw 0 0")
+        for m in ("data", "var/lib/bluetooth", "data/misc/x"):
+            lines.append(f"/dev/mmcblk0p13 /rootfs/{m} ext4 rw,noatime 0 0")
+        mounts.write_text("\n".join(lines) + "\n")
+        clock, trace = td / "clock", td / "trace"
+        clock.write_text("810\n")
+        body = fns.replace("/proc/mounts", str(mounts)).replace("/proc/[0-9]*", f"{fproc}/[0-9]*").replace(
+            "/run/", f"{td}/run/").replace('"$$"', '"$MYPID"').replace("${p#/proc/}", "${p##*/}")
+        stubs = f'''
+MYPID=1; WDT_PID=""; TTY_LOOP_PID=""; SYS_PID=7; SYSTEM_MODE=1; DATA_READY=0; ROOTFS_READY=1
+DATA_DEV=/dev/mmcblk0p13; S5_LOG={td}/s5.log; SM_RETURN_BUDGET=40
+tick() {{ echo $(( $(cat {clock}) + $1 )) > {clock}; }}
+now_s() {{ cat {clock}; }}
+log() {{ echo "LOG $*" >> {trace}; }}
+beat() {{ echo BEAT >> {trace}; }}
+write_trial_report() {{ timeout 5 chroot /rootfs wpa_cli; echo "VERDICT" > {td}/run/report.tmp; }}
+timeout() {{ echo "TIMEOUT $* @$(cat {clock})" >> {trace}; tick "$1"; return 124; }}
+sleep() {{ tick "$1"; echo "SLEEP $1" >> {trace}; }}
+killall() {{ :; }}
+kill() {{ n=$(( ${{2:-0}} + 1 )); [ -d {fproc}/$2 ] && {{ rm -rf {fproc}/$2; mkdir -p {fproc}/$n; ln -s /rootfs {fproc}/$n/root; ln -s / {fproc}/$n/cwd; }}; return 0; }}
+wait() {{ :; }}
+umount() {{ [ "$1" = -l ] && echo "LAZY $2" >> {trace}; return 0; }}
+mount() {{ echo "MOUNT?? $*" >> {trace}; return 1; }}
+mountpoint() {{ return 0; }}
+stage() {{ [ "$1" = reset ] && {{ echo "END $(cat {clock})"; exit 0; }}; }}
+'''
+        script = td / "return.sh"
+        script.write_text(body + stubs + 'cleanup_and_reboot "RETURN: test"\n')
+        r = subprocess.run(["sh", str(script)], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.startswith("END "), (r.returncode, r.stdout, r.stderr, trace.read_text()[-1500:])
+        spent = int(r.stdout.split()[1]) - 810
+        tr = trace.read_text().splitlines()
+        assert spent < 75, (spent, tr)
+        # userdata is never detached lazily, and other mounts are once the budget is gone
+        assert not [l for l in tr if l.startswith("LAZY /rootfs/data") or l.startswith("LAZY /rootfs/var/lib/bluetooth")], tr
+        # every userdata step ran under a timeout (the shared tail's remount of /store alone does not)
+        assert [l for l in tr if l.startswith("MOUNT??")] == ["MOUNT?? -o remount,ro /store"], tr
+        # the tries went deepest first, and the elapsed time is logged
+        tried = [l.split()[3] for l in tr if l.startswith("TIMEOUT 3 umount")]
+        assert tried == sorted(tried, key=len, reverse=True), tried
+        assert any(l.startswith("LOG system mode: the return took ") for l in tr), tr
+        # the heartbeat is kept between steps (the stall guard allows 60 s): at most the shared tail's 20 s without one
+        gap = 0
+        for l in tr:
+            if l == "BEAT":
+                gap = 0
+            elif l.startswith("TIMEOUT "):
+                gap += int(l.split()[1])
+            elif l.startswith("SLEEP "):
+                gap += int(l.split()[1])
+            assert gap <= 25, (gap, tr)
+        print(f"PASS: init-rook system-mode return, worst case on a fake clock: {spent} s of timeouts and sleeps (limit 75)")
 
 
 def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_base, trial_cmdline) -> None:
