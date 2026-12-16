@@ -16,8 +16,15 @@ echo
 echo "=== TECHO5 Echo Pop (churro) Linux 6.18 bench ==="
 uname -a
 # A sleep that returns at once (kernel without POSIX_TIMERS / COMPAT_32BIT_TIME) breaks every wait loop.
-u0=$(cut -d' ' -f1 /proc/uptime | tr -d .); sleep 1; u1=$(cut -d' ' -f1 /proc/uptime | tr -d .)
-if [ $((u1 - u0)) -ge 90 ]; then echo "TIME CHECK: PASS (sleep 1 = $((u1 - u0)) centiseconds)"; else echo "!!!!!!!! TIME CHECK: FAIL (sleep 1 = $((u1 - u0)) centiseconds): sleep is broken !!!!!!!!"; fi
+# Centiseconds via awk (no leading zeros, so no octal surprises); run in a subshell so nothing here
+# can end PID 1, and any failed read counts as a FAIL.
+if ( cs() { awk '{printf "%d", $1 * 100 + 0.5}' /proc/uptime 2>/dev/null; }
+	u0=$(cs); sleep 1; u1=$(cs)
+	[ -n "$u0" ] && [ -n "$u1" ] && d=$((u1 - u0)) && echo "sleep 1 = $d centiseconds" && [ "$d" -ge 90 ] ); then
+	echo "TIME CHECK: PASS"
+else
+	echo "!!!!!!!! TIME CHECK: FAIL: sleep is broken or uptime unreadable !!!!!!!!"
+fi
 echo "--- cmdline"
 cat /proc/cmdline
 echo "--- MTD layout (read-only stage; flags 0x400 = writeable)"
