@@ -320,10 +320,16 @@ func TestPlace1(t *testing.T) {
 		ok     bool
 		change func(v *Version)
 	}{
-		"each page":        {true, func(v *Version) { v.Place = addonapi.PageRing }},
-		"commands only":    {true, func(v *Version) { v.Entities = nil }},
-		"not a page":       {false, func(v *Version) { v.Place = "assistant 1" }},
-		"nothing to place": {false, func(v *Version) { v.Entities, v.Commands = nil, nil }},
+		"each page": {true, func(v *Version) { v.Place = addonapi.PageRing }},
+		"commands only": {true, func(v *Version) {
+			v.Entities = nil
+			v.Capabilities = slices.DeleteFunc(slices.Clone(v.Capabilities), func(c string) bool { return c == addonapi.CapEntities })
+		}},
+		"not a page": {false, func(v *Version) { v.Place = "assistant 1" }},
+		"nothing to place": {false, func(v *Version) {
+			v.Entities, v.Commands = nil, nil
+			v.Capabilities = slices.DeleteFunc(slices.Clone(v.Capabilities), func(c string) bool { return c == addonapi.CapEntities || c == addonapi.CapCommands })
+		}},
 		"place1 not required": {false, func(v *Version) {
 			v.Requires = slices.DeleteFunc(v.Requires, func(f string) bool { return f == addonapi.LevelPlace1 })
 		}},

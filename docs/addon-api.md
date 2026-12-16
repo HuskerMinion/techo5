@@ -176,7 +176,8 @@ version with one lists `"text.<id>"` and must require `text1`, so older firmware
 An add-on's entities and command buttons are on the device's own page. A catalog version may give them
 one of the device's other pages instead, with `"place"`: `"playback"`, `"microphone"` or `"ring"`, one
 page for the whole add-on. It is set in both `addon.json` and the catalog entry, the two saying the
-same, and the entry requires `place1`; older firmware skips the version. Which add-ons are on those
+same, and the entry requires `place1`; older firmware skips the version. A device that goes back to
+older firmware with such a version installed does not run it until it is updated again. Which add-ons are on those
 pages is so decided where they are listed: an add-on installed by hand has no catalog entry and stays
 on the device's page. A device without the page (no ring on a screen, no microphone page where it
 cannot hear) keeps them on its own page.
