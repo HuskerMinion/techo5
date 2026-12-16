@@ -1,0 +1,20 @@
+#!/bin/sh
+# busybox udhcpc event script for the bench: address, route and DNS only, all in RAM.
+[ -n "$interface" ] || exit 0
+case "$1" in
+deconfig)
+	ip addr flush dev "$interface" 2>/dev/null
+	ip link set "$interface" up
+	;;
+bound|renew)
+	ip addr flush dev "$interface" 2>/dev/null
+	ip addr add "$ip/${mask:-24}" dev "$interface"
+	if [ -n "$router" ]; then
+		ip route del default 2>/dev/null
+		for r in $router; do ip route add default via "$r" dev "$interface"; break; done
+	fi
+	: > /run/resolv.conf
+	for d in $dns; do echo "nameserver $d" >> /run/resolv.conf; done
+	;;
+esac
+exit 0

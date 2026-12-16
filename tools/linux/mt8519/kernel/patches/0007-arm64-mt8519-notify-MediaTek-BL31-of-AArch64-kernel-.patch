@@ -14,6 +14,8 @@ AArch64 EL2, causing SMP bringup to time out.
 Invoke MTK_SIP_KERNEL_BOOT (SMC 0x82000115) in primary_entry with x4 = 1
 (LINUX_KERNEL_64) before record_mmu_state, preserving the FDT pointer across
 the EL3 transition in the reserved minidump scratch slot (0x444f0020).
+The SIP return value is kept in the next slot (0x444f0028) and printed by a late
+initcall, as a diagnostic.
 
 Hardware-verified on Amazon Echo Dot 5th Gen (cannoli, MT8519): all 4
 Cortex-A55 cores boot into AArch64 EL2 VHE in 3.3 ms via PSCIv1.1.
@@ -24,7 +26,7 @@ diff --git a/arch/arm64/kernel/head.S b/arch/arm64/kernel/head.S
 index ca04b338c..616bd479b 100644
 --- a/arch/arm64/kernel/head.S
 +++ b/arch/arm64/kernel/head.S
-@@ -83,6 +83,28 @@
+@@ -83,6 +83,32 @@
  	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
  	 */
  SYM_CODE_START(primary_entry)
@@ -45,6 +47,10 @@ index ca04b338c..616bd479b 100644
 +after_mtk_sip_boot:
 +	movz	x10, #0x0020
 +	movk	x10, #0x444f, lsl #16
++	/* keep the SIP return value (-1 no BL31, 0 accepted) for mt8519_bl31_report() */
++	str	x0, [x10, #8]
++	dc	civac, x10
++	dsb	sy
 +	ldr	x0, [x10]
 +	mov	x1, #0
 +	mov	x2, #0
@@ -53,3 +59,39 @@ index ca04b338c..616bd479b 100644
  	bl	record_mmu_state
  	bl	preserve_boot_args
  
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -65,6 +65,7 @@
+ arm64-reloc-test-y := reloc_test_core.o reloc_test_syms.o
+ obj-$(CONFIG_CRASH_DUMP)		+= crash_dump.o
+ obj-$(CONFIG_VMCORE_INFO)		+= vmcore_info.o
++obj-$(CONFIG_ARCH_MEDIATEK)		+= mt8519-bl31-report.o
+ obj-$(CONFIG_ARM_SDE_INTERFACE)		+= sdei.o
+ obj-$(CONFIG_ARM64_PTR_AUTH)		+= pointer_auth.o
+ obj-$(CONFIG_ARM64_MTE)			+= mte.o
+--- /dev/null
++++ b/arch/arm64/kernel/mt8519-bl31-report.c
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * TECHO5: report what the MediaTek SIP kernel-boot SMC returned (diagnostic only).
++ * head.S keeps the return value of SMC 0x82000115 in the scratch slot at 0x444f0028, inside
++ * the reserved minidump region (-1 = no BL31 or unsupported, 0 = accepted).
++ */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/printk.h>
++
++#define MT8519_BL31_SIP_RET	0x444f0028UL
++
++static int __init mt8519_bl31_report(void)
++{
++	u64 *p = memremap(MT8519_BL31_SIP_RET, sizeof(u64), MEMREMAP_WB);
++
++	if (!p)
++		return 0;
++	pr_info("mt8519: BL31 SIP kernel-boot returned 0x%llx\n", (unsigned long long)*p);
++	memunmap(p);
++	return 0;
++}
++late_initcall(mt8519_bl31_report);

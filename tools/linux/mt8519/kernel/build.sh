@@ -100,10 +100,10 @@ for raw in open(sys.argv[2], encoding="utf-8"):
 sys.exit(bad)
 PY
 # Safety-critical options, checked by name on the final config even if the fragment changes:
-# without MTD_OF_PARTS the read-only partitions are ignored (whole chip writable); without RD_GZIP
-# the gzip initramfs cannot unpack; without WATCHDOG_HANDLE_BOOT_ENABLED a watchdog left running by
+# without MTD_OF_PARTS the read-only partitions are ignored (whole chip writable); without RD_XZ
+# the xz initramfs cannot unpack; without UNIX98_PTYS dropbear has no shell; without WATCHDOG_HANDLE_BOOT_ENABLED a watchdog left running by
 # the boot firmware resets the board 31 s in.
-for sym in CONFIG_MTD_OF_PARTS CONFIG_RD_GZIP CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED; do
+for sym in CONFIG_MTD_OF_PARTS CONFIG_RD_XZ CONFIG_UNIX98_PTYS CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED; do
 	grep -qx "$sym=y" .config || { echo "build.sh: $sym must be =y in the final config" >&2; exit 1; }
 done
 cp .config "$OUT/kernel.config"
@@ -138,11 +138,11 @@ python3 "$HERE/check-dts.py" "$OUT/mt8519-amazon-churro.dtb"
 [ "$UBI_RW" != 1 ] || python3 "$HERE/check-dts.py" --rw "$OUT/mt8519-amazon-churro-rw.dtb"
 
 # 6. Initramfs: busybox + MT7663 firmware (separate files) + bench init. No keys, no credentials.
-cpio_gz() {
+cpio_xz() {
 	local dir=$1 out=$2
 	find "$dir" -type d -exec chmod 0755 {} +
 	find "$dir" -exec touch -h -d "@$EPOCH" {} +
-	( cd "$dir"; find . | LC_ALL=C sort | cpio --quiet -o -H newc --reproducible -R 0:0 ) | gzip -n -9 > "$out"
+	( cd "$dir"; find . | LC_ALL=C sort | cpio --quiet -o -H newc --reproducible -R 0:0 ) | xz --check=crc32 --lzma2=preset=9e,dict=8MiB -T1 > "$out"
 }
 [ -f "$BUSYBOX" ] || { echo "missing static busybox (set BUSYBOX=...)" >&2; exit 1; }
 R=$WORK/ramdisk
@@ -151,21 +151,36 @@ mkdir -p -m 0755 "$R/bin" "$R/sbin" "$R/dev" "$R/proc" "$R/sys" "$R/tmp" "$R/run
 cp "$BUSYBOX" "$R/bin/busybox" && chmod 0755 "$R/bin/busybox"
 sed 's/\r$//' "$HERE/initramfs/init" > "$R/init" && chmod 0755 "$R/init"
 cp "$HERE/initramfs/SOURCES" "$R/SOURCES" && chmod 0644 "$R/SOURCES"
+# SSH + Wi-Fi bench tools (static aarch64, built in an arm64 Alpine container), started by hand
+# with bench-net from the USB shell. No keys, credentials or host keys are in the image.
+NETBIN=$WORK/bench-net-bin
+"$HERE/bench-net/build-bench-net.sh" "$NETBIN" "$CACHE"
+mkdir -p "$R/usr/sbin" "$R/etc" "$R/usr/share/udhcpc" "$R/root"
+install -m 0755 "$NETBIN/dropbearmulti" "$R/bin/dropbearmulti"
+ln -s dropbearmulti "$R/bin/dropbear"
+ln -s dropbearmulti "$R/bin/dropbearkey"
+install -m 0755 "$NETBIN/wpa_supplicant" "$R/sbin/wpa_supplicant"
+install -m 0755 "$HERE/initramfs/bench-net" "$R/bin/bench-net"
+install -m 0755 "$HERE/initramfs/udhcpc.script" "$R/usr/share/udhcpc/default.script"
+install -m 0644 "$HERE/initramfs/passwd" "$R/etc/passwd"
+install -m 0644 "$HERE/initramfs/group" "$R/etc/group"
+install -m 0644 "$HERE/initramfs/shells" "$R/etc/shells"
+chmod 0700 "$R/root"
 FWSTAGE=$WORK/fw-stage
 # Only the two firmware files the MT7663 on this board needs (the reference port ships the same two;
 # the -rebb variants cost 0.5 MB of the boot slot).
 t5_kbuild_stage_firmware "$CACHE" "$T5_MT7663_FW_TAG" "$T5_MT7663_FW_URL" "$T5_MT7663_FW_FILES" \
 	"LICENCE.mediatek mediatek/mt7663_n9_v3.bin mediatek/mt7663pr2h.bin" "$FWSTAGE"
 ( cd "$FWSTAGE" && find . -type f | while read -r f; do install -D -m 0644 "$f" "$R/lib/firmware/${f#./}"; done )
-cpio_gz "$R" "$OUT/initramfs.cpio.gz"
+cpio_xz "$R" "$OUT/initramfs.cpio.xz"
 
 # 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
 python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
-	--ramdisk "$OUT/initramfs.cpio.gz" --epoch "$EPOCH" --out "$OUT/boot-churro.fit"
+	--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro.fit"
 python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro.fit"
 if [ "$UBI_RW" = 1 ]; then
 	python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
-		--ramdisk "$OUT/initramfs.cpio.gz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw.fit"
+		--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw.fit"
 	python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-rw.fit"
 fi
 
@@ -182,7 +197,7 @@ tar -C "$PKG" --sort=name --mtime="$KBUILD_BUILD_TIMESTAMP" --owner=0 --group=0 
 rm -rf "$PKG"
 
 cd "$OUT"
-FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.gz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
+FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
 [ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS

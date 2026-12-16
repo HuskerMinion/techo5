@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# bench-net: SSH over Wi-Fi for the Echo Pop RAM-boot bench. Run by hand from the USB shell.
+# Nothing persists and nothing touches flash: every file is in RAM (/run).
+#
+#   mkdir -p /run/bench
+#   cat > /run/bench/wpa.conf          # paste the wpa_supplicant config, end with Ctrl-D
+#   cat > /run/bench/authorized_keys   # paste the public key line(s), end with Ctrl-D
+#   bench-net            # start     bench-net stop     # stop
+D=/run/bench
+IF=${BENCH_IF:-wlan0}
+PATH=/bin:/sbin:/usr/sbin
+
+stop() {
+	for p in dropbear udhcpc wpa_supplicant; do
+		[ -f "$D/$p.pid" ] && kill "$(cat "$D/$p.pid")" 2>/dev/null
+		rm -f "$D/$p.pid"
+	done
+	ip addr flush dev "$IF" 2>/dev/null
+	ip link set "$IF" down 2>/dev/null
+	echo "bench-net: stopped"
+}
+
+case "$1" in
+stop) stop; exit 0 ;;
+"") ;;
+*) echo "usage: bench-net [stop]" >&2; exit 2 ;;
+esac
+
+[ -s "$D/wpa.conf" ] || { echo "bench-net: $D/wpa.conf missing or empty (Wi-Fi config goes there)" >&2; exit 1; }
+[ -s "$D/authorized_keys" ] || { echo "bench-net: $D/authorized_keys missing or empty (refusing to start without a key)" >&2; exit 1; }
+[ -d "/sys/class/net/$IF" ] || { echo "bench-net: no $IF interface" >&2; exit 1; }
+[ ! -f "$D/dropbear.pid" ] || { echo "bench-net: already running (bench-net stop first)" >&2; exit 1; }
+
+chmod 0600 "$D/wpa.conf" "$D/authorized_keys"
+# Home for root and the key file dropbear reads (RAM only).
+mkdir -p /root/.ssh && chmod 0700 /root /root/.ssh
+cp "$D/authorized_keys" /root/.ssh/authorized_keys && chmod 0600 /root/.ssh/authorized_keys
+mountpoint -q /dev/pts || { mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; }
+
+# Host key: new every start, in RAM.
+rm -f "$D/host_key"
+dropbearkey -t ed25519 -f "$D/host_key" 2>&1 | grep -E 'Fingerprint|SHA256' | tail -n 2
+
+ip link set "$IF" up || { echo "bench-net: cannot bring $IF up" >&2; exit 1; }
+wpa_supplicant -B -i "$IF" -D nl80211 -c "$D/wpa.conf" -P "$D/wpa_supplicant.pid" -f "$D/wpa.log" || {
+	echo "bench-net: wpa_supplicant failed (see $D/wpa.log)" >&2; stop; exit 1; }
+
+# Wait for the association (up to 30 seconds).
+n=0
+until [ "$(cat /sys/class/net/$IF/operstate 2>/dev/null)" = up ]; do
+	n=$((n + 1)); [ "$n" -gt 30 ] && { echo "bench-net: Wi-Fi did not associate (see $D/wpa.log)" >&2; stop; exit 1; }
+	sleep 1
+done
+
+udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -t 10 -T 3 -n -q || {
+	echo "bench-net: no DHCP lease" >&2; stop; exit 1; }
+# udhcpc -q exits after the lease; keep it renewing in the background.
+udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -b -t 10 -T 3 >/dev/null 2>&1
+
+dropbear -r "$D/host_key" -p 22 -P "$D/dropbear.pid" || { echo "bench-net: dropbear failed" >&2; stop; exit 1; }
+ADDR=$(ip -4 addr show dev "$IF" | sed -n 's/^ *inet \([0-9.]*\).*/\1/p' | head -n 1)
+echo "bench-net: SSH ready: ssh root@$ADDR (key login only)"

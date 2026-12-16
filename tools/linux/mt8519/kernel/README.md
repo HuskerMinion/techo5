@@ -11,7 +11,7 @@ UBI_RW=1 tools/linux/mt8519/kernel/build.sh     # also the -rw device tree and b
 ```
 
 Outputs (in `$OUT`, default `~/techo5-mt8519-kbuild/out`): `Image`, `mt8519-amazon-churro.dtb`,
-`initramfs.cpio.gz`, `boot-churro.fit`, `kernel.config`, `hardening-report-churro.txt`,
+`initramfs.cpio.xz`, `boot-churro.fit`, `kernel.config`, `hardening-report-churro.txt`,
 `linux-6.18.56-techo5-mt8519-source.tar.xz`, `SHA256SUMS`.
 
 ## What is in it
@@ -55,12 +55,14 @@ The tree is read node by node with `fdtget`, not by matching text.
 2. Exactly one `spi-nand` node; its only child is `partitions`, with compatible exactly
    `fixed-partitions` and `#address-cells` = `#size-cells` = 1. Anything else makes Linux's ofpart
    parser decline, and the whole chip then shows up as one writable mtd0.
-3. Every child of `partitions` counts, whatever its node name, and the list equals the stock layout
+3. No partition child has a `compatible` property (`linux,ubi` would make the kernel attach UBI by itself), and
+   `#address-cells`, `#size-cells` and every `reg` are whole 32-bit cells (raw length a multiple of 4).
+   Every child of `partitions` counts, whatever its node name, and the list equals the stock layout
    exactly (label, offset and size): `brhgptlk_0`
    0x0/0x40000, `reserve_0` 0x40000/0xC0000, `brhgptlk_1` 0x100000/0x40000, `reserve_1`
    0x140000/0xC0000, `brhgptlk_2` 0x200000/0x40000, `reserve_2` 0x240000/0xC0000, `brhgptlk_3`
    0x300000/0x40000 (mtd0..mtd6), `ubi0` 0x340000/0x1FAC0000 (mtd7).
-4. No overlap, and no partition ends at or before 0x1FE00000, the start of the 2 MiB factory bad-block
+4. No overlap, and no partition ends past 0x1FE00000, the start of the 2 MiB factory bad-block
    table tail (the chip is 0x20000000 bytes).
 5. mtd0..mtd6 carry `read-only`, in every device tree.
 6. `ubi0` carries `read-only` in `mt8519-amazon-churro.dtb` (the default). Only the explicit
@@ -73,18 +75,36 @@ The tree is read node by node with `fdtget`, not by matching text.
 
 The kernel side matters as much: `CONFIG_MTD_OF_PARTS=y` (mt8519.config; build.sh checks every line
 of the fragment stuck). Without it the partitions above are ignored. The bench init prints
-`MTD CHECK: PASS` only when the running kernel shows exactly 8 partitions and none writeable.
+`MTD CHECK: PASS` only when the running kernel shows exactly 8 partitions, every flags read succeeded and none is writeable.
 
 ## RAM boot (bench)
 
 Boot the FIT with the echo64 flasher's `ramboot` command (`echo64 ramboot --board churro
-boot-churro.fit`), which sends the FIT unchanged. Do not use `rescue <fit>`: it rewrites the FIT for
+boot-churro.fit`), which sends the FIT unchanged. `ramboot` skips echo64's own FIT validator (`e64_validate_boot_fit`), so `check-dts.py --fit` (run by build.sh) is what covers it. Do not use `rescue <fit>`: it rewrites the FIT for
 install mode and then types echo64's own agent script into our shell. Send `boot-churro.fit`, never the
 `-rw` one, and look for `MTD CHECK: PASS` before anything else.
 
 A later stage turns writes on by using `boot-churro-rw.fit` (the `-rw` device tree): it removes
 only `ubi0`'s `read-only`. The kernel also needs UBI attached (`ubi.mtd=ubi0`, or a userspace with
 `ubiattach`; the bench busybox has none), which this stage never does.
+
+## SSH over Wi-Fi (bench-net), alongside the USB serial shell
+
+The initramfs also holds static aarch64 `dropbear`, `dropbearkey` and `wpa_supplicant`
+(`bench-net/build-bench-net.sh`, run by build.sh in an arm64 Alpine container; sources and licenses in
+`initramfs/SOURCES`) and the script `/bin/bench-net`. Nothing starts by itself; the USB shell stays
+the primary path. There is no key, host key, Wi-Fi name or password in the image. From the USB shell:
+
+```
+mkdir -p /run/bench
+cat > /run/bench/wpa.conf          # network={ ssid="..." psk="..." }  (WPA2-PSK; no WPA3-SAE in this build); Ctrl-D ends
+cat > /run/bench/authorized_keys   # the public key line; end with Ctrl-D
+bench-net                          # prints the new host key fingerprint, then "SSH ready: ssh root@<ip>"
+bench-net stop
+```
+
+`bench-net` refuses to start unless both files exist and `authorized_keys` is not empty. The host key
+is generated fresh in RAM at every start. Login is by public key only (password login is compiled out of dropbear).
 
 ## Hardening
 

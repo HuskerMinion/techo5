@@ -14,7 +14,9 @@ child or a changed compatible cannot slip past. Fails (exit 1) unless ALL of the
      labels, offsets and sizes: brhgptlk_0, reserve_0, brhgptlk_1, reserve_1, brhgptlk_2, reserve_2,
      brhgptlk_3 (mtd0..mtd6) and ubi0 (mtd7 at 0x340000, size 0x1fac0000). Every child counts,
      whatever its node name.
-  4. Partitions do not overlap and ubi0 ends at or before 0x1fe00000, the start of the factory
+     No partition child may carry a "compatible" property (a "linux,ubi" one makes the kernel attach
+     UBI by itself). #address-cells, #size-cells and every reg are whole 32-bit cells (length % 4 = 0).
+  4. Partitions do not overlap and no partition ends past 0x1fe00000, the start of the factory
      SPI-NAND bad-block-table tail (the chip is 0x20000000 bytes).
   5. mtd0..mtd6 carry "read-only", always.
   6. ubi0 carries "read-only" too, unless --rw is given (the explicit -rw device tree); with --rw it
@@ -81,7 +83,11 @@ class Tree:
         return [s.decode(errors="replace") for s in raw.split(b"\0") if s]
 
     def cells(self, node, prop):
-        out = self._run("-t", "u", self.path, node, prop)
+        """32-bit cells; None if the property is missing or its length is not a multiple of 4."""
+        raw = self.raw(node, prop)
+        if raw is None or len(raw) % 4:
+            return None
+        out = self._run("-t", "lu", self.path, node, prop)
         return None if out is None else [int(x) for x in out.split()]
 
     def raw(self, node, prop):
@@ -121,6 +127,8 @@ def check_dtb(path, rw):
         if not lab or len(lab) != 1 or reg is None or len(reg) != 2:
             fail("partition %s without a single label and a 2-cell reg" % c)
             continue
+        if "compatible" in (t.props(node) or []):
+            fail("partition %s has a compatible property (e.g. linux,ubi would auto-attach UBI)" % c)
         parts.append((lab[0], reg[0], reg[1], "read-only" in (t.props(node) or [])))
     if [p[:3] for p in parts] != EXPECTED:
         fail("NAND partition list differs from the stock layout: %r" % [(p[0], hex(p[1]), hex(p[2])) for p in parts])
