@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -102,6 +103,19 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if err := decodeStrict(b, &m); err != nil {
 		return m, fmt.Errorf("addon.json: %w", err)
 	}
+	// "" and null read as no category here, but older firmware refuses the key whatever it holds,
+	// and Matches would not ask for category1.
+	var raw struct {
+		Entities []map[string]json.RawMessage `json:"entities"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return m, fmt.Errorf("addon.json: %w", err)
+	}
+	for i, e := range raw.Entities {
+		if v, ok := e["category"]; ok && (string(v) == `""` || string(v) == "null") {
+			return m, fmt.Errorf("addon.json: the entity %s has an empty category; leave the key out", m.Entities[i].Ref())
+		}
+	}
 	return m, m.Valid()
 }
 
@@ -195,6 +209,8 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 		return errors.New("addon.json and the catalog differ on whether its tile is in the drawer")
 	case m.Looks != v.Looks:
 		return errors.New("addon.json and the catalog differ on whether it uses picture layouts (looks)")
+	case !slices.Contains(v.Requires, addonapi.LevelCategory1) && slices.ContainsFunc(m.Entities, func(e addonapi.Entity) bool { return e.Category != "" }):
+		return fmt.Errorf("addon.json gives entities a category, and the catalog does not require %s", addonapi.LevelCategory1)
 	case !sameSet(m.StandsIn, v.StandsIn):
 		return fmt.Errorf("addon.json stands in for other pages (%s) than the catalog lists (%s)",
 			listOrNone(m.StandsIn), listOrNone(v.StandsIn))

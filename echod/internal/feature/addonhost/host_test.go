@@ -2,6 +2,7 @@ package addonhost
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,6 +170,37 @@ func TestEntitiesAreTheAddonsOwn(t *testing.T) {
 	r.h.entities = map[string]*addonEntities{}
 	if got := r.h.Entities(); len(got) != 1 || got[0].Object() != "addon_meals_next" {
 		t.Errorf("with commands alone: %d", len(got))
+	}
+}
+
+// An entity's category in the manifest is the category Home Assistant is told; none stays none.
+func TestEntitiesCarryTheirCategory(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.mu.Lock()
+	r.g.Man.Entities = slices.Clone(r.g.Man.Entities)
+	r.g.Man.Entities[1].Category = addonapi.CategoryConfig
+	r.g.Man.Entities[2].Category = addonapi.CategoryDiagnostic
+	r.mu.Unlock()
+	r.h.entities = map[string]*addonEntities{}
+	got := map[string]esphome.EntityCategory{}
+	for _, e := range r.h.Entities() {
+		switch e := e.(type) {
+		case *esphome.Switch:
+			got[e.Object()] = e.Category
+		case *esphome.Number:
+			got[e.Object()] = e.Category
+		case *esphome.TextSensor:
+			got[e.Object()] = e.Category
+		}
+	}
+	want := map[string]esphome.EntityCategory{
+		"addon_meals_step":     esphome.CategoryNone,
+		"addon_meals_cooking":  esphome.CategoryConfig,
+		"addon_meals_servings": esphome.CategoryDiagnostic,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("categories %v, want %v", got, want)
 	}
 }
 

@@ -158,6 +158,14 @@ name followed by the entity's, and Home Assistant builds the entity ID from that
 add-on's *Step* sensor is `sensor.<device>_meals_step`. (Their object ids on the device's side are
 `addon_<id>_<entity id>`, the add-on id's dashes as underscores.)
 
+An entity may set `"category"` to `"config"` or `"diagnostic"` (leave the key out for neither), and Home Assistant lists it under
+"Configuration" or "Diagnostic" on the device page instead of with the controls. A `sensor` or `binary_sensor` can only be
+`"diagnostic"`: Home Assistant does not add one as `"config"`. For an entity Home Assistant
+already knows, a new or changed category shows after the integration is reloaded or Home Assistant
+restarts. A catalog version
+whose entities have one must require `category1`: older firmware would refuse the field, so it skips
+the version. `techo5-addon-fake` prints each entity that has a category when it starts.
+
 ### Home Assistant reads and calls
 
 `ha_read` lists what the add-on reads from Home Assistant, at most 32. Each entry is an entity id

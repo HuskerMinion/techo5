@@ -246,6 +246,62 @@ func TestAnAPIManifest(t *testing.T) {
 	}
 }
 
+// A category is a new manifest field, so the version must require category1, which is taken only
+// with entities.
+func TestCategory1(t *testing.T) {
+	m, err := ParseManifest([]byte(strings.Replace(mealsManifest, `"text":true`, `"text":true,"category":"diagnostic"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := mealsVersion("0.1.0")
+	if err := m.Matches("meals", v, "arm"); err == nil {
+		t.Error("a category without category1: matched")
+	}
+	v.Requires = append(v.Requires, addonapi.LevelCategory1)
+	if err := m.Matches("meals", v, "arm"); err != nil {
+		t.Errorf("with category1: %v", err)
+	}
+
+	for name, entities := range map[string]bool{"with entities": true, "without": false} {
+		c := valid()
+		a := meals()
+		a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelCategory1)
+		if !entities {
+			a.Versions[0].Entities = nil
+		}
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); (err == nil) != entities {
+			t.Errorf("category1 %s: %v", name, err)
+		}
+	}
+}
+
+// Every way of writing the key: only "config" and "diagnostic" are read, and only where Home
+// Assistant takes them.
+func TestCategoryAsWritten(t *testing.T) {
+	for written, ok := range map[string]bool{
+		`"category":"diagnostic"`:  true,
+		`"category":""`:            false,
+		`"category":null`:          false,
+		`"category": ""`:           false,
+		`"category":1`:             false,
+		`"category":true`:          false,
+		`"category":[]`:            false,
+		`"category":{}`:            false,
+		`"category":"Config"`:      false,
+		`"category":"diagnostic "`: false,
+		`"category":"config"`:      false, // the entity is a sensor
+		`"Category":"diagnostic"`:  false,
+		`"category":"diagnostic","category":"diagnostic"`: false,
+	} {
+		_, err := ParseManifest([]byte(strings.Replace(mealsManifest, `"text":true`, `"text":true,`+written, 1)))
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", written, err)
+		}
+	}
+}
+
 // An update that adds a capability, a command or an entity asks again; one that adds none does not.
 func TestMoreCoversTheAPI(t *testing.T) {
 	before := mealsVersion("0.1.0").Asks("arm")

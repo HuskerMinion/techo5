@@ -106,6 +106,16 @@ const (
 	DomainNumber       = "number"
 )
 
+// Entity categories an add-on may give an entity, as Home Assistant files it on the device page.
+const (
+	CategoryConfig     = "config"
+	CategoryDiagnostic = "diagnostic"
+)
+
+// LevelCategory1 is the catalog requires level for an entity's category (Entity.Category): older
+// firmware parses the manifest strictly and would refuse the field.
+const LevelCategory1 = "category1"
+
 // EntityDomains are the domains an add-on's entity can be.
 var EntityDomains = []string{DomainSensor, DomainBinarySensor, DomainSwitch, DomainSelect, DomainButton, DomainNumber}
 
@@ -126,6 +136,9 @@ type Entity struct {
 	Step float64 `json:"step,omitempty"`
 	// Text is whether a sensor's state is words rather than a number.
 	Text bool `json:"text,omitempty"`
+	// Category files the entity under "Configuration" or "Diagnostic" on the device page; an absent
+	// key is neither. A sensor or binary sensor cannot be config.
+	Category string `json:"category,omitempty"`
 }
 
 // Ref is the entity as the catalog lists it, domain and id: "sensor.step".
@@ -425,6 +438,11 @@ func ValidEntities(ents []Entity) error {
 			return fmt.Errorf("%s's icon %q is not an mdi: icon", what, e.Icon)
 		case utf8.RuneCountInString(e.Unit) > 16:
 			return fmt.Errorf("%s's unit is longer than 16 characters", what)
+		case e.Category != "" && e.Category != CategoryConfig && e.Category != CategoryDiagnostic:
+			return fmt.Errorf("%s's category %q is not %s or %s", what, e.Category, CategoryConfig, CategoryDiagnostic)
+		case e.Category == CategoryConfig && (e.Domain == DomainSensor || e.Domain == DomainBinarySensor):
+			// Home Assistant refuses to add one, so it would be missing there without a word.
+			return fmt.Errorf("%s is a %s, which cannot be %s", what, e.Domain, CategoryConfig)
 		}
 		seen[e.ID] = true
 		if err := label(what, e.Name); err != nil {
