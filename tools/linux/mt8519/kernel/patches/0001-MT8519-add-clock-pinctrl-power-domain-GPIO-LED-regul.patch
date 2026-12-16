@@ -1280,7 +1280,7 @@ new file mode 100644
 index 000000000..df35da143
 --- /dev/null
 +++ b/drivers/gpio/gpio-amzncpld.c
-@@ -0,0 +1,754 @@
+@@ -0,0 +1,750 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright 2021-2022 Amazon Technologies, Inc. All Rights Reserved.
@@ -1559,16 +1559,12 @@ index 000000000..df35da143
 +
 +	switch (offset) {
 +	case AMZ_CPLD_GPIO_SW_MUTE_SET:
-+		amzncpld_set_bit(data, regs->reg_i2c, regs->bit_sw_mute_set, !!value);
-+		break;
++		return amzncpld_set_bit(data, regs->reg_i2c, regs->bit_sw_mute_set, !!value);
 +	case AMZ_CPLD_GPIO_ADC_RST:
-+		amzncpld_set_bit(data, regs->reg_i2c, regs->bit_adc_rst, !!value);
-+		break;
++		return amzncpld_set_bit(data, regs->reg_i2c, regs->bit_adc_rst, !!value);
 +	default:
-+		break;
++		return 0;
 +	}
-+
-+	return 0;
 +}
 +
 +static int amzncpld_gpio_get(struct gpio_chip *chip, unsigned int offset)

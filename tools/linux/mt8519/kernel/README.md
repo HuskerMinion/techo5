@@ -39,8 +39,8 @@ Outputs (in `$OUT`, default `~/techo5-mt8519-kbuild/out`): `Image`, `mt8519-amaz
 - boot_a slot limit 0xD0B000 bytes; `mkfit.py` and `check-dts.py --fit` enforce it.
 - Load addresses: kernel 0x40200000, device tree 0x46000000, ramdisk 0x52000000. U-Boot stages
   the FIT itself at 0x41000000, so the kernel's uncompressed size (incl. BSS) must end below it:
-  `mkfit.py` refuses an Image whose header says otherwise (window 0xE00000, about 14 MiB; this
-  build uses 0xD20000).
+  `mkfit.py` refuses an Image whose header says otherwise (window 0xE00000, about 14 MiB). Read the
+  Image header's `image_size` for the current span (build log prints it).
 - Configuration names: `conf-1` and `churro-<hwrev>[-recovery]` for proto, hvt, hvt-doe1, hvt-doe2,
   evt, evt-1.1, dvt, dvt-doe, pvt, pvt-doe; default `churro-pvt`.
 - The echo64 flasher accepts the FIT only if the device tree's root `compatible` contains
@@ -49,24 +49,42 @@ Outputs (in `$OUT`, default `~/techo5-mt8519-kbuild/out`): `Image`, `mt8519-amaz
 
 ## Device tree safety checks (`check-dts.py`, run by build.sh; a failure stops the build)
 
+The tree is read node by node with `fdtget`, not by matching text.
+
 1. Root compatible contains `amazon,churro`.
-2. The SPI-NAND partition list equals the stock layout exactly (offset and size): `brhgptlk_0`
+2. Exactly one `spi-nand` node; its only child is `partitions`, with compatible exactly
+   `fixed-partitions` and `#address-cells` = `#size-cells` = 1. Anything else makes Linux's ofpart
+   parser decline, and the whole chip then shows up as one writable mtd0.
+3. Every child of `partitions` counts, whatever its node name, and the list equals the stock layout
+   exactly (label, offset and size): `brhgptlk_0`
    0x0/0x40000, `reserve_0` 0x40000/0xC0000, `brhgptlk_1` 0x100000/0x40000, `reserve_1`
    0x140000/0xC0000, `brhgptlk_2` 0x200000/0x40000, `reserve_2` 0x240000/0xC0000, `brhgptlk_3`
    0x300000/0x40000 (mtd0..mtd6), `ubi0` 0x340000/0x1FAC0000 (mtd7).
-3. No overlap, and `ubi0` ends at or before 0x1FE00000, the start of the 2 MiB factory bad-block
+4. No overlap, and no partition ends at or before 0x1FE00000, the start of the 2 MiB factory bad-block
    table tail (the chip is 0x20000000 bytes).
-4. mtd0..mtd6 carry `read-only`, in every device tree.
-5. `ubi0` carries `read-only` in `mt8519-amazon-churro.dtb` (the default). Only the explicit
+5. mtd0..mtd6 carry `read-only`, in every device tree.
+6. `ubi0` carries `read-only` in `mt8519-amazon-churro.dtb` (the default). Only the explicit
    `mt8519-amazon-churro-rw.dtb` (build with `UBI_RW=1`, checked with `--rw`) drops it.
-6. Exactly one `spi-nand` node.
-7. `/chosen/bootargs` has no `earlycon` (the UART earlycon is not confirmed safe on this SoC).
-8. `/chosen/echo64,install-mode = <0>` is present.
-9. For a FIT: the embedded `fdt-1` passes 1 to 8, its hash-1 matches, and the FIT is in the slot limit.
+7. `/chosen` has exactly `stdout-path`, `bootargs` and `echo64,install-mode`; `bootargs` has no
+   `earlycon` (the UART earlycon is not confirmed safe on this SoC); `echo64,install-mode` is a 32-bit 0.
+8. For a FIT: it is in the slot limit; `/images` holds exactly `kernel-1`, `fdt-1` and `ramdisk-1`;
+   every configuration uses those three; `fdt-1`'s hash-1 is sha256 and matches; the embedded device
+   tree passes 1 to 7.
+
+The kernel side matters as much: `CONFIG_MTD_OF_PARTS=y` (mt8519.config; build.sh checks every line
+of the fragment stuck). Without it the partitions above are ignored. The bench init prints
+`MTD CHECK: PASS` only when the running kernel shows exactly 8 partitions and none writeable.
+
+## RAM boot (bench)
+
+Boot the FIT with the echo64 flasher's `ramboot` command (`echo64 ramboot --board churro
+boot-churro.fit`), which sends the FIT unchanged. Do not use `rescue <fit>`: it rewrites the FIT for
+install mode and then types echo64's own agent script into our shell. Send `boot-churro.fit`, never the
+`-rw` one, and look for `MTD CHECK: PASS` before anything else.
 
 A later stage turns writes on by using `boot-churro-rw.fit` (the `-rw` device tree): it removes
-only `ubi0`'s `read-only`. The kernel also needs UBI attached (`ubi.mtd=ubi0` or `ubiattach`), which
-this stage never does.
+only `ubi0`'s `read-only`. The kernel also needs UBI attached (`ubi.mtd=ubi0`, or a userspace with
+`ubiattach`; the bench busybox has none), which this stage never does.
 
 ## Hardening
 

@@ -43,6 +43,8 @@ def main():
         sys.exit("%s is not an arm64 Image" % a.image)
     if KERNEL_LOAD + eff > FIT_STAGE:
         sys.exit("kernel runs to 0x%x, past the FIT staging area at 0x%x" % (KERNEL_LOAD + eff, FIT_STAGE))
+    print("kernel image_size 0x%x: runs 0x%x..0x%x, 0x%x below the FIT staging area 0x%x"
+          % (eff, KERNEL_LOAD, KERNEL_LOAD + eff, FIT_STAGE - KERNEL_LOAD - eff, FIT_STAGE))
 
     def node(name, desc, typ, path, load, extra):
         data = open(path, "rb").read()

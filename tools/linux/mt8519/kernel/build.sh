@@ -99,6 +99,13 @@ for raw in open(sys.argv[2], encoding="utf-8"):
             print("did not stick:", l, file=sys.stderr); bad = 1
 sys.exit(bad)
 PY
+# Safety-critical options, checked by name on the final config even if the fragment changes:
+# without MTD_OF_PARTS the read-only partitions are ignored (whole chip writable); without RD_GZIP
+# the gzip initramfs cannot unpack; without WATCHDOG_HANDLE_BOOT_ENABLED a watchdog left running by
+# the boot firmware resets the board 31 s in.
+for sym in CONFIG_MTD_OF_PARTS CONFIG_RD_GZIP CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED; do
+	grep -qx "$sym=y" .config || { echo "build.sh: $sym must be =y in the final config" >&2; exit 1; }
+done
 cp .config "$OUT/kernel.config"
 # Build id: a number made from the source hash, every patch and the final .config.
 KBUILD_ID=$({ echo "$KSHA256"; cat "$HERE"/patches/*.patch "$OUT/kernel.config"; } | sha256sum | cut -c1-8)

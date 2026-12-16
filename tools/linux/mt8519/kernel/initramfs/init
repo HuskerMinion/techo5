@@ -19,16 +19,25 @@ echo "--- cmdline"
 cat /proc/cmdline
 echo "--- MTD layout (read-only stage; flags 0x400 = writeable)"
 cat /proc/mtd
+n=0; bad=0
 for m in /sys/class/mtd/mtd[0-9]*; do
 	[ -d "$m" ] || continue
 	case "$m" in *ro) continue ;; esac
-	echo "$(basename "$m") $(cat "$m/name") flags=$(cat "$m/flags")"
+	f=$(cat "$m/flags")
+	echo "$(basename "$m") $(cat "$m/name") flags=$f"
+	n=$((n + 1))
+	[ $((f & 0x400)) -ne 0 ] && bad=$((bad + 1))
 done
+if [ "$n" -eq 8 ] && [ "$bad" -eq 0 ]; then
+	echo "MTD CHECK: PASS (8 partitions, none writeable)"
+else
+	echo "!!!!!!!! MTD CHECK: FAIL ($n partitions, $bad writeable): do not touch the flash, power off !!!!!!!!"
+fi
 echo "--- UBI"
 if [ -d /sys/class/ubi/ubi0 ]; then
 	ls /sys/class/ubi
 else
-	echo "no UBI device attached. To inspect read-only: ubiattach /dev/ubi_ctrl -m 7 -d 0"
+	echo "no UBI device attached (this stage never attaches it)"
 fi
 echo "--- network interfaces (Wi-Fi shows as wlan*)"
 ls /sys/class/net

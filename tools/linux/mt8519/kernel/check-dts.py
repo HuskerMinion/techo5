@@ -4,37 +4,47 @@
 
     check-dts.py [--rw] [--fit] file.dtb|file.fit
 
-Fails (exit 1) unless ALL of these hold:
+The tree is read node by node with fdtget (not by matching text), so a renamed node, an extra
+child or a changed compatible cannot slip past. Fails (exit 1) unless ALL of these hold:
   1. The root compatible contains "amazon,churro".
-  2. The SPI-NAND has exactly the eight partitions of the stock layout, in this order, with these
-     exact offsets and sizes: brhgptlk_0, reserve_0, brhgptlk_1, reserve_1, brhgptlk_2, reserve_2,
-     brhgptlk_3 (mtd0..mtd6) and ubi0 (mtd7 at 0x340000, size 0x1fac0000).
-  3. Partitions do not overlap and ubi0 ends at or before 0x1fe00000, the start of the factory
+  2. Exactly one node is compatible with "spi-nand", and its only child is "partitions", whose
+     compatible is exactly "fixed-partitions" with #address-cells = #size-cells = 1 (anything else
+     and Linux's ofpart parser declines, leaving the whole chip as one writable mtd0).
+  3. "partitions" has exactly the eight children of the stock layout, in this order, with these exact
+     labels, offsets and sizes: brhgptlk_0, reserve_0, brhgptlk_1, reserve_1, brhgptlk_2, reserve_2,
+     brhgptlk_3 (mtd0..mtd6) and ubi0 (mtd7 at 0x340000, size 0x1fac0000). Every child counts,
+     whatever its node name.
+  4. Partitions do not overlap and ubi0 ends at or before 0x1fe00000, the start of the factory
      SPI-NAND bad-block-table tail (the chip is 0x20000000 bytes).
-  4. mtd0..mtd6 (brhgptlk_*, reserve_*) carry the "read-only" property, always.
-  5. ubi0 carries "read-only" too, unless --rw is given (the explicit -rw device tree).
-  6. Exactly one spi-nand flash node exists (so no second, unchecked partition table).
-  7. /chosen/bootargs contains no "earlycon".
-  8. /chosen/echo64,install-mode is a 32-bit 0 (echo64's flasher refuses a boot FIT without it).
-  9. With --fit: /images/fdt-1 exists, its hash-1 sha256 value matches, the FIT is at most 0xD0B000
-     bytes (boot_a slot) and the embedded device tree passes checks 1-8.
+  5. mtd0..mtd6 carry "read-only", always.
+  6. ubi0 carries "read-only" too, unless --rw is given (the explicit -rw device tree); with --rw it
+     must not.
+  7. /chosen exists and has exactly the properties stdout-path, bootargs and echo64,install-mode;
+     bootargs contains no "earlycon"; echo64,install-mode is a 32-bit 0 (echo64's flasher refuses a
+     boot FIT without it).
+  8. With --fit: the FIT is at most 0xD0B000 bytes (boot_a slot); /images holds exactly kernel-1,
+     fdt-1 and ramdisk-1; every configuration uses fdt-1, kernel-1 and ramdisk-1; fdt-1's hash-1 is
+     algo "sha256" and matches its data; and the embedded device tree passes checks 1-7.
 """
 import argparse
 import hashlib
-import re
+import os
 import subprocess
 import sys
+import tempfile
 
 EXPECTED = [
-    ("brhgptlk_0", 0x00000000, 0x00040000, True),
-    ("reserve_0", 0x00040000, 0x000C0000, True),
-    ("brhgptlk_1", 0x00100000, 0x00040000, True),
-    ("reserve_1", 0x00140000, 0x000C0000, True),
-    ("brhgptlk_2", 0x00200000, 0x00040000, True),
-    ("reserve_2", 0x00240000, 0x000C0000, True),
-    ("brhgptlk_3", 0x00300000, 0x00040000, True),
-    ("ubi0", 0x00340000, 0x1FAC0000, None),  # None: read-only unless --rw
+    ("brhgptlk_0", 0x00000000, 0x00040000),
+    ("reserve_0", 0x00040000, 0x000C0000),
+    ("brhgptlk_1", 0x00100000, 0x00040000),
+    ("reserve_1", 0x00140000, 0x000C0000),
+    ("brhgptlk_2", 0x00200000, 0x00040000),
+    ("reserve_2", 0x00240000, 0x000C0000),
+    ("brhgptlk_3", 0x00300000, 0x00040000),
+    ("ubi0", 0x00340000, 0x1FAC0000),
 ]
+CHOSEN_PROPS = {"stdout-path", "bootargs", "echo64,install-mode"}
+FIT_IMAGES = ["kernel-1", "fdt-1", "ramdisk-1"]
 BBT_TAIL = 0x1FE00000
 BOOT_LIMIT = 0xD0B000
 errors = []
@@ -44,71 +54,133 @@ def fail(msg):
     errors.append(msg)
 
 
-def dts_of(dtb_bytes):
-    p = subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-q"], input=dtb_bytes, capture_output=True)
-    if p.returncode != 0:
-        sys.exit("dtc could not decode the device tree: " + p.stderr.decode())
-    return p.stdout.decode()
+class Tree:
+    """Read-only access to a flattened device tree file through fdtget."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def _run(self, *args):
+        p = subprocess.run(["fdtget", *args], capture_output=True, text=True)
+        return p.stdout if p.returncode == 0 else None
+
+    def children(self, node):
+        out = self._run("-l", self.path, node)
+        return [] if out is None else out.split()
+
+    def props(self, node):
+        out = self._run("-p", self.path, node)
+        return None if out is None else out.split()
+
+    def strings(self, node, prop):
+        """A string-list property as a list, or None."""
+        out = self._run("-t", "bx", self.path, node, prop)
+        if out is None:
+            return None
+        raw = bytes(int(x, 16) for x in out.split())
+        return [s.decode(errors="replace") for s in raw.split(b"\0") if s]
+
+    def cells(self, node, prop):
+        out = self._run("-t", "u", self.path, node, prop)
+        return None if out is None else [int(x) for x in out.split()]
+
+    def raw(self, node, prop):
+        out = self._run("-t", "bx", self.path, node, prop)
+        return None if out is None else bytes(int(x, 16) for x in out.split())
+
+    def walk(self, node="/"):
+        yield node
+        for c in self.children(node):
+            yield from self.walk(node.rstrip("/") + "/" + c)
 
 
-def block(text, start):
-    """Return the text between the braces that open at or after index start."""
-    i = text.index("{", start)
-    depth = 0
-    for j in range(i, len(text)):
-        if text[j] == "{":
-            depth += 1
-        elif text[j] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[i + 1:j]
-    raise ValueError("unbalanced braces")
-
-
-def check_dtb(dtb, rw):
-    t = dts_of(dtb)
-    m = re.search(r'^\tcompatible = ([^;]*);', t, re.M)
-    if not m or '"amazon,churro"' not in m.group(1):
+def check_dtb(path, rw):
+    t = Tree(path)
+    if "amazon,churro" not in (t.strings("/", "compatible") or []):
         fail("root compatible does not contain amazon,churro")
-    # partitions
+
+    nands = [n for n in t.walk() if "spi-nand" in (t.strings(n, "compatible") or [])]
+    if len(nands) != 1:
+        fail("expected exactly one spi-nand flash node, found %d" % len(nands))
+        return
+    nand = nands[0]
+    if t.children(nand) != ["partitions"]:
+        fail("the spi-nand node's children must be exactly [partitions], found %r" % t.children(nand))
+        return
+    pn = nand + "/partitions"
+    if t.strings(pn, "compatible") != ["fixed-partitions"]:
+        fail("partitions compatible must be exactly fixed-partitions, found %r" % t.strings(pn, "compatible"))
+    if t.cells(pn, "#address-cells") != [1] or t.cells(pn, "#size-cells") != [1]:
+        fail("partitions must have #address-cells = #size-cells = 1")
+
     parts = []
-    for pm in re.finditer(r'\bpartitions\s*\{', t):
-        body = block(t, pm.start())
-        for nm in re.finditer(r'\n\t*[A-Za-z0-9_-]+@[0-9a-f]+\s*\{', body):
-            nb = block(body, nm.start())
-            lab = re.search(r'label = "([^"]*)"', nb)
-            reg = re.search(r'reg = <(0x[0-9a-f]+) (0x[0-9a-f]+)>', nb)
-            if not lab or not reg:
-                fail("partition without label/reg: " + nm.group(0).strip())
-                continue
-            parts.append((lab.group(1), int(reg.group(1), 16), int(reg.group(2), 16),
-                          bool(re.search(r'^\s*read-only;', nb, re.M))))
-    if [p[:3] for p in parts] != [e[:3] for e in EXPECTED]:
+    for c in t.children(pn):
+        node = pn + "/" + c
+        lab = t.strings(node, "label")
+        reg = t.cells(node, "reg")
+        if not lab or len(lab) != 1 or reg is None or len(reg) != 2:
+            fail("partition %s without a single label and a 2-cell reg" % c)
+            continue
+        parts.append((lab[0], reg[0], reg[1], "read-only" in (t.props(node) or [])))
+    if [p[:3] for p in parts] != EXPECTED:
         fail("NAND partition list differs from the stock layout: %r" % [(p[0], hex(p[1]), hex(p[2])) for p in parts])
     prev_end = 0
     for lab, off, size, ro in parts:
         if off < prev_end:
             fail("partition %s overlaps the one before it" % lab)
         prev_end = off + size
+        if off + size > BBT_TAIL:
+            fail("%s ends at 0x%x, past the BBT tail start 0x%x" % (lab, off + size, BBT_TAIL))
         if lab == "ubi0":
-            if off + size > BBT_TAIL:
-                fail("ubi0 ends at 0x%x, past the BBT tail start 0x%x" % (off + size, BBT_TAIL))
             if not rw and not ro:
                 fail("ubi0 is writable; the first RAM-boot stage needs read-only (use the non-rw DTB)")
             if rw and ro:
                 fail("--rw given but ubi0 is read-only")
         elif not ro:
             fail("%s is not read-only" % lab)
-    # exactly one SPI-NAND flash node
-    if len(re.findall(r'compatible = "spi-nand"', t)) != 1:
-        fail("expected exactly one spi-nand flash node")
-    cm = re.search(r'bootargs = "([^"]*)"', t)
-    if not cm:
-        fail("/chosen/bootargs missing")
-    elif "earlycon" in cm.group(1):
-        fail("bootargs contain earlycon")
-    if not re.search(r'echo64,install-mode = <0x0+>;', t):
-        fail("/chosen/echo64,install-mode = <0> missing")
+
+    cp = t.props("/chosen")
+    if cp is None:
+        fail("/chosen missing")
+    else:
+        if set(cp) != CHOSEN_PROPS:
+            fail("/chosen properties must be exactly %s, found %s" % (sorted(CHOSEN_PROPS), sorted(cp)))
+        ba = t.strings("/chosen", "bootargs")
+        if not ba:
+            fail("/chosen/bootargs missing")
+        elif "earlycon" in " ".join(ba):
+            fail("bootargs contain earlycon")
+        if t.raw("/chosen", "echo64,install-mode") != b"\0\0\0\0":
+            fail("/chosen/echo64,install-mode must be a 32-bit 0")
+
+
+def check_fit(path, rw):
+    if os.path.getsize(path) > BOOT_LIMIT:
+        fail("FIT is %d bytes, over the boot_a limit 0x%x" % (os.path.getsize(path), BOOT_LIMIT))
+    t = Tree(path)
+    if t.children("/images") != FIT_IMAGES:
+        fail("/images must hold exactly %r, found %r" % (FIT_IMAGES, t.children("/images")))
+    confs = t.children("/configurations")
+    if not confs:
+        fail("no FIT configurations")
+    for c in confs:
+        node = "/configurations/" + c
+        for prop, want in (("kernel", "kernel-1"), ("fdt", "fdt-1"), ("ramdisk", "ramdisk-1")):
+            if t.strings(node, prop) != [want]:
+                fail("configuration %s: %s must be %s, found %r" % (c, prop, want, t.strings(node, prop)))
+    if t.strings("/images/fdt-1/hash-1", "algo") != ["sha256"]:
+        fail("fdt-1 hash-1 algo must be sha256")
+    dtb = t.raw("/images/fdt-1", "data")
+    h = t.raw("/images/fdt-1/hash-1", "value")
+    if dtb is None or h is None:
+        fail("/images/fdt-1 data or hash-1 value missing")
+        return
+    if hashlib.sha256(dtb).digest() != h:
+        fail("fdt-1 hash-1 does not match its data")
+    with tempfile.NamedTemporaryFile(suffix=".dtb") as f:
+        f.write(dtb)
+        f.flush()
+        check_dtb(f.name, rw)
 
 
 def main():
@@ -117,26 +189,10 @@ def main():
     ap.add_argument("--fit", action="store_true", help="the file is a boot FIT")
     ap.add_argument("file")
     a = ap.parse_args()
-    data = open(a.file, "rb").read()
     if a.fit:
-        if len(data) > BOOT_LIMIT:
-            fail("FIT is %d bytes, over the boot_a limit 0x%x" % (len(data), BOOT_LIMIT))
-        t = dts_of(data)
-        # dtc -O dts prints the data as bytes; find fdt-1 via fdtget instead
-        def get(prop, node):
-            p = subprocess.run(["fdtget", "-t", "bx", a.file, node, prop], capture_output=True, text=True)
-            return p.stdout.split() if p.returncode == 0 else None
-        d = get("data", "/images/fdt-1")
-        h = get("value", "/images/fdt-1/hash-1")
-        if d is None or h is None:
-            fail("/images/fdt-1 data or hash-1 value missing")
-        else:
-            dtb = bytes(int(x, 16) for x in d)
-            if hashlib.sha256(dtb).digest() != bytes(int(x, 16) for x in h):
-                fail("fdt-1 hash-1 does not match its data")
-            check_dtb(dtb, a.rw)
+        check_fit(a.file, a.rw)
     else:
-        check_dtb(data, a.rw)
+        check_dtb(a.file, a.rw)
     if errors:
         for e in errors:
             print("FAIL:", e, file=sys.stderr)
