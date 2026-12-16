@@ -1,0 +1,207 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 111/118] wifi: brcmfmac: usb: BCM43569 DL_GO as bcmdhd sends it, check bootloader answers
+
+First run on an Amazon Echo Spot (rook, BCM43569A2 on MT8163 USB1): the
+split TRX image was downloaded and started, then
+
+  brcmf_usb_dl_cmd: usb_submit_urb failed -19
+  brcmf_usb_dl_cmd: dl cmd 5 failed: err=-19
+  usb 1-1: USB disconnect, device number 3
+  usb 1-1: new high-speed USB device number 4 using musb-hdrc
+  brcmf_fw_alloc_request: Unknown chip BCM0/0
+  brcmfmac 1-1:1.0: probe with driver brcmfmac failed with error -12
+
+Command 5 is DL_GETVER, sent by brcmf_usb_resetcfg() 100 ms after DL_GO:
+the device had left the bus by then, and it enumerated again 340 ms later.
+On the unit's 4.9 kernel Broadcom's bcmdhd starts the same firmware with no
+second enumeration (one stalled DL_GETVER, then runtime ID 0xa123 150 ms
+after DL_GO, same USB device number). Two differences explain the log:
+
+- bcmdhd built with BCM_REQUEST_FW sends DL_GO with wIndex 1 (every other
+  bootloader command with 0); brcmfmac sends 0. Send 1 for BCM43569 and
+  BCM43566.
+- brcmf_usb_dl_cmd() never looked at the URB's status, so a stalled
+  DL_GETVER (which is what a starting firmware answers) was read from the
+  zeroed buffer as "chip 0, revision 0" and the second probe asked for
+  firmware for chip 0. Return the URB's status, copy only what arrived,
+  and in brcmf_usb_dlneeded() ask again for up to two seconds while the
+  request stalls or answers nothing, so a firmware that did enumerate
+  again is found by its runtime ID and attached without a download.
+
+DL_GO's own answer may be lost when the firmware starts (bcmdhd ignores
+it), so only a vanished device fails brcmf_usb_dlrun() there. A device that
+never answers DL_GETVER now fails the probe with a message of its own in
+place of "Unknown chip BCMdead". Info lines say which USB id answered with
+which chip id, and whether the runtime ID came.
+
+Origin: TECHO5 stage A1 first boot, try 5b film (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
+@@ -761,12 +761,14 @@
+ {
+ 	int ret;
+ 	char *tmpbuf = NULL;
++	__le16 saved_index = 0;
+ 	u16 size;
+ 
+ 	if (!devinfo || !devinfo->ctl_urb) {
+ 		ret = -EINVAL;
+ 		goto err;
+ 	}
++	saved_index = devinfo->ctl_read.wIndex;
+ 
+ 	tmpbuf = kmalloc(buflen, GFP_ATOMIC);
+ 	if (!tmpbuf) {
+@@ -781,6 +783,18 @@
+ 	devinfo->ctl_read.bRequestType = USB_DIR_IN | USB_TYPE_VENDOR |
+ 		USB_RECIP_INTERFACE;
+ 	devinfo->ctl_read.bRequest = cmd;
++	/*
++	 * Broadcom's bcmdhd (BCM_REQUEST_FW) sends DL_GO with wIndex 1 and
++	 * every other bootloader command with wIndex 0. With it the
++	 * BCM43569A2 starts its firmware and stays on the bus; with wIndex 0
++	 * it drops off the bus and enumerates again.
++	 */
++	devinfo->ctl_read.wValue = cpu_to_le16(0);
++	devinfo->ctl_read.wIndex = cpu_to_le16(0);
++	if (cmd == DL_GO &&
++	    (devinfo->bus_pub.devid == BRCM_CC_43569_CHIP_ID ||
++	     devinfo->bus_pub.devid == BRCM_CC_43566_CHIP_ID))
++		devinfo->ctl_read.wIndex = cpu_to_le16(1);
+ 
+ 	usb_fill_control_urb(devinfo->ctl_urb,
+ 		devinfo->usbdev,
+@@ -800,14 +814,27 @@
+ 		usb_kill_urb(devinfo->ctl_urb);
+ 		ret = -ETIMEDOUT;
+ 		goto err;
+-	} else {
+-		memcpy(buffer, tmpbuf, buflen);
+ 	}
+ 
++	/*
++	 * A stalled or failed request must not be read as an answer: the
++	 * buffer would be taken for chip id 0.
++	 */
++	ret = devinfo->ctl_urb->status;
++	if (!ret && !devinfo->ctl_urb->actual_length)
++		ret = -ENODATA;
++	if (ret)
++		goto err;
++	memcpy(buffer, tmpbuf,
++	       min_t(u32, buflen, devinfo->ctl_urb->actual_length));
++
++	devinfo->ctl_read.wIndex = saved_index;
+ 	kfree(tmpbuf);
+ 	return 0;
+ 
+ err:
++	if (devinfo && devinfo->ctl_urb)
++		devinfo->ctl_read.wIndex = saved_index;
+ 	kfree(tmpbuf);
+ 	brcmf_err("dl cmd %u failed: err=%d\n", cmd, ret);
+ 	return ret;
+@@ -818,18 +845,37 @@
+ {
+ 	struct bootrom_id_le id;
+ 	u32 chipid, chiprev;
++	int err, tries = 0;
+ 
+ 	brcmf_dbg(USB, "Enter\n");
+ 
+ 	if (devinfo == NULL)
+ 		return false;
+ 
+-	/* Check if firmware downloaded already by querying runtime ID */
+-	id.chip = cpu_to_le32(0xDEAD);
+-	brcmf_usb_dl_cmd(devinfo, DL_GETVER, &id, sizeof(id));
++	/*
++	 * Check if firmware downloaded already by querying runtime ID. A
++	 * firmware that was started a moment ago and enumerated again stalls
++	 * this request while it starts (bcmdhd sees the same), so ask again
++	 * for up to two seconds before giving up.
++	 */
++	do {
++		if (tries)
++			msleep(BRCMF_USB_RESET_GETVER_SPINWAIT);
++		memset(&id, 0, sizeof(id));
++		id.chip = cpu_to_le32(0xDEAD);
++		err = brcmf_usb_dl_cmd(devinfo, DL_GETVER, &id, sizeof(id));
++		if (err)
++			id.chip = cpu_to_le32(0xDEAD);
++	} while ((err == -EPIPE || err == -EPROTO || err == -ETIMEDOUT ||
++		  err == -ENODATA || (!err && !id.chip)) &&
++		 ++tries < BRCMF_USB_RESET_GETVER_LOOP_CNT);
+ 
+ 	chipid = le32_to_cpu(id.chip);
+ 	chiprev = le32_to_cpu(id.chiprev);
++	brcmf_info("usb %04x:%04x DL_GETVER chip 0x%x rev 0x%x (err %d, %d retries)\n",
++		   le16_to_cpu(devinfo->usbdev->descriptor.idVendor),
++		   le16_to_cpu(devinfo->usbdev->descriptor.idProduct),
++		   chipid, chiprev, err, tries);
+ 
+ 	if ((chipid & 0x4300) == 0x4300)
+ 		brcmf_dbg(USB, "chip %x rev 0x%x\n", chipid, chiprev);
+@@ -861,7 +907,8 @@
+ 		loop_cnt++;
+ 		id.chip = cpu_to_le32(0xDEAD);       /* Get the ID */
+ 		err = brcmf_usb_dl_cmd(devinfo, DL_GETVER, &id, sizeof(id));
+-		if (err && err != -ETIMEDOUT && err != -EPIPE && err != -EPROTO)
++		if (err && err != -ETIMEDOUT && err != -EPIPE &&
++		    err != -EPROTO && err != -ENODATA)
+ 			return err;
+ 		if (!err && id.chip == cpu_to_le32(BRCMF_POSTBOOT_ID))
+ 			break;
+@@ -1031,11 +1078,24 @@
+ 
+ 	/* Start the image */
+ 	if (state.state == cpu_to_le32(DL_RUNNABLE)) {
+-		if (brcmf_usb_dl_cmd(devinfo, DL_GO, &state, sizeof(state)))
++		int err;
++
++		/*
++		 * The answer to DL_GO may be lost when the firmware starts;
++		 * what counts is the runtime ID that follows.
++		 */
++		err = brcmf_usb_dl_cmd(devinfo, DL_GO, &state, sizeof(state));
++		if (err && err != -ETIMEDOUT && err != -EPIPE &&
++		    err != -EPROTO && err != -ENODATA)
+ 			return -ENODEV;
+-		if (brcmf_usb_resetcfg(devinfo))
++		err = brcmf_usb_resetcfg(devinfo);
++		if (err) {
++			/* The Dongle may go for re-enumeration. */
++			brcmf_info("no runtime ID after DL_GO (%d); if the device enumerates again it is probed again\n",
++				   err);
+ 			return -ENODEV;
+-		/* The Dongle may go for re-enumeration. */
++		}
++		brcmf_info("firmware started, runtime ID answered\n");
+ 	} else {
+ 		brcmf_err("Dongle not runnable\n");
+ 		return -EINVAL;
+@@ -1529,6 +1589,7 @@
+ 		devinfo->settings->fcmode = BRCMF_FWS_FCMODE_NONE;
+ 
+ 	if (!brcmf_usb_dlneeded(devinfo)) {
++		brcmf_info("firmware already running, no download\n");
+ 		ret = brcmf_alloc(devinfo->dev, devinfo->settings);
+ 		if (ret)
+ 			goto fail;
+@@ -1539,6 +1600,11 @@
+ 		complete(&devinfo->dev_init_done);
+ 		return 0;
+ 	}
++	if (bus_pub->devid == 0xDEAD) {
++		brcmf_err("no answer to DL_GETVER from bootloader or firmware\n");
++		ret = -ENODEV;
++		goto fail;
++	}
+ 	bus->chip = bus_pub->devid;
+ 	bus->chiprev = bus_pub->chiprev;
+ 

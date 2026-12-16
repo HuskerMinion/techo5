@@ -1,0 +1,41 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 117/118] Bluetooth: btbcm: the default address of a patched BCM43569A2
+
+With its patch file loaded (BCM43569A2_001.003.004.0142.0191.hcd, "build
+0191") the BCM43569A2 of an Echo Spot reports the same placeholder address on every
+unit: the chip's default with the patch's own bytes in it, not an address
+of the unit. It is neither of the two BCM43569A2 defaults the list knows,
+so the controller came up configured with an address every such unit
+shares.
+
+Add it to the list. The controller is then marked
+HCI_QUIRK_INVALID_BDADDR and stays unconfigured until an address is given
+(mgmt Set Public Address, or local-bd-address), which hci_bcm programs
+with btbcm_set_bdaddr().
+
+Origin: TECHO5 stage A1 first boot, try 10 log (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -35,6 +35,7 @@
+ #define BDADDR_BCM4356A2_ALT (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0xa2, 0x56, 0x43}})
+ #define BDADDR_BCM43569A2 (&(bdaddr_t) {{0x00, 0x00, 0x20, 0x9a, 0x56, 0x43}})
+ #define BDADDR_BCM43569A2_ALT (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0x9a, 0x56, 0x43}})
++#define BDADDR_BCM43569A2_PATCHED (&(bdaddr_t) {{0xac, 0x1f, 0x20, 0x9a, 0x56, 0x43}})
+ 
+ #define BCM_FW_NAME_LEN			64
+ #define BCM_FW_NAME_COUNT_MAX		12
+@@ -139,7 +140,8 @@
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM4356A2) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM4356A2_ALT) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM43569A2) ||
+-	    !bacmp(&bda->bdaddr, BDADDR_BCM43569A2_ALT)) {
++	    !bacmp(&bda->bdaddr, BDADDR_BCM43569A2_ALT) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM43569A2_PATCHED)) {
+ 		/* Try falling back to BDADDR EFI variable */
+ 		if (btbcm_set_bdaddr_from_efi(hdev) != 0) {
+ 			bt_dev_info(hdev, "BCM: Using default device address (%pMR)",

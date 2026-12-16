@@ -61,6 +61,22 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+# The Echo Spot on Linux 6.18 (DEVICE_OVERLAY=tools/linux/rook618/overlay, tools/linux/rook618/build-rootfs.sh):
+# its kernel has no modules, so the root learns which kernel it is for from KERNEL_ID_TGZ
+# (tools/linux/mt8163/kernel/build.sh's rootfs-kernelid-rook.tar.gz: etc/techo5/kernel-release and
+# etc/techo5/kernel-build, nothing else). No KERNEL_IMAGE (stage S5: no kernel update), and no --install: slotctl
+# installs into the 4.9 slots a and b only, and the 618 slot of stage S5 is written by a host script. Checked
+# before any build.
+if [ "$( (sed -n 's/^T5_BOARD=//p' "${DEVICE_OVERLAY:-/nonexistent}/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)" = rook618 ]; then
+	[ -z "$INSTALL" ] || { echo "--install is not for the rook618 image: it goes to /store/slots/618, never to slot a or b (use --out)" >&2; exit 1; }
+	[ -z "$KERNEL_IMAGE" ] || { echo "KERNEL_IMAGE is not taken for the rook618 image (stage S5: no kernel update)" >&2; exit 1; }
+	[ -n "${KERNEL_ID_TGZ:-}" ] && [ -f "$KERNEL_ID_TGZ" ] ||
+		{ echo "the rook618 image needs KERNEL_ID_TGZ=<rootfs-kernelid-rook.tar.gz from the 6.18 kernel build>" >&2; exit 1; }
+	kidl=$(tar -tzf "$KERNEL_ID_TGZ" 2>/dev/null | sed 's|^\./||' | grep -v '/$' | LC_ALL=C sort | tr '\n' ' ' || true)
+	[ "$kidl" = "etc/techo5/kernel-build etc/techo5/kernel-release " ] ||
+		{ echo "KERNEL_ID_TGZ must hold exactly etc/techo5/kernel-release and etc/techo5/kernel-build (has: ${kidl:-nothing})" >&2; exit 1; }
+fi
+
 [ -n "$HOST" ] || [ -n "$KEEP" ] || { echo "HOST is not set: HOST=<the device's address> $0 ..., or $0 --out rootfs.tar.gz" >&2; exit 1; }
 [ -z "$KEEP" ] || [ -z "$ONDEVICE" ] || { echo "--out builds on this computer; it does not go with --on-device" >&2; exit 1; }
 # A tarball kept with --out is one to publish or install from: without the wake word models, a unit
@@ -240,6 +256,11 @@ mkdir -p "$STAGE/overlay/usr/share/licenses/techo5" && cp "$ROOT/NOTICE" "$STAGE
 if [ "$board" = cronos618 ]; then
 	[ -n "${MODULES_TGZ:-}" ] && [ -f "$MODULES_TGZ" ] || { echo "the cronos618 image needs MODULES_TGZ=<rootfs-modules-cronos.tar.gz from the 6.18 kernel build>" >&2; exit 1; }
 	cp "$MODULES_TGZ" "$STAGE/inputs/modules.tar.gz"
+	printf '%s\n' wireless-regdb >> "$STAGE/tools/packages-rootfs.txt"
+elif [ "$board" = rook618 ]; then
+	# The Echo Spot on 6.18: the kernel's id instead of a module tree (checked at the start), and the
+	# regulatory database for brcmfmac, as on cronos618.
+	cp "$KERNEL_ID_TGZ" "$STAGE/inputs/kernel-id.tar.gz"
 	printf '%s\n' wireless-regdb >> "$STAGE/tools/packages-rootfs.txt"
 else
 	rm -rf "$STAGE/overlay/usr/share/licenses/wireless-regdb"

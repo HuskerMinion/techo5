@@ -404,9 +404,10 @@ cmd_install() {
 		install_check_618 "$tar"
 	else
 		# The a/b pair boots the vendor kernel: a root made for the 6.18 pair (its modules, its init's
-		# slot layout) would not boot there, on a store that names no board (cronos) as on any other.
+		# slot layout) would not boot there, on a store that names no board (cronos, the Spot) as on any
+		# other. Any 6.18 root: an arm-<board>618 key or a <board>618 board (cronos618, rook618).
 		{ tar $z -xOf "$tar" ./etc/techo5/device.conf || tar $z -xOf "$tar" etc/techo5/device.conf; } 2>/dev/null |
-			grep -qx 'T5_ROOTFS_KEY=arm-cronos618' &&
+			grep -Eqx 'T5_ROOTFS_KEY=arm-[A-Za-z0-9_-]*618|T5_BOARD=[A-Za-z0-9_-]*618' &&
 			die "$tar is a root for the 6.18 slots (618/618b), not for slot $t; nothing installed"
 	fi
 	# Checked in the tarball, before the other slot (the one to fall back on) is emptied.

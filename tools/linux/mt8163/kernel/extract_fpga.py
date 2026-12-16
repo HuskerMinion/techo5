@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Extract the mic FPGA program from a cronos 4.9 boot image (host side).
+"""Extract the mic FPGA program from a cronos or Echo Spot (rook) 4.9 boot image (host side).
 
     extract_fpga.py BOOT.img OUT_DIR
 
-The program (i2s_to_spi_4ch_v208.bin, an iCE40UL640 bitstream) is Amazon's. It is never
-shipped in a TECHO5 image, rootfs or repository: only its SHA-256 and length are pinned here.
+The program (cronos: i2s_to_spi_4ch_v208.bin, an iCE40UL640 bitstream; the Spot:
+i2s_to_spi_6ch_v183.bin, an iCE40UL1K bitstream) is Amazon's. It is never shipped in a TECHO5
+image, rootfs or repository: only its SHA-256, length and part are pinned here.
 Amazon's 4.9 kernel has it compiled in (CONFIG_EXTRA_FIRMWARE), so it sits inside the
 gzip-compressed kernel of the unit's own boot image. This tool
 
   1. unpacks the Android boot image (header v0) and gunzips the kernel,
-  2. finds every iCE40 header in it (ff 00 "Lattice" ... "Part: iCE40UL640-SWG16"),
-  3. cuts the pinned length at each and keeps the cut whose SHA-256 is pinned,
+  2. finds every iCE40 header in it (ff 00 "Lattice" ... "Part: iCE40UL640-SWG16" or the part
+     of another pinned program),
+  3. cuts each pinned program's length at each header naming that program's part and keeps the
+     cut whose SHA-256 is pinned,
   4. writes OUT_DIR/<name> (mode 0644) and OUT_DIR/<name>.sha256, and reads both back.
 
 Any other result (no header, no cut with the pinned hash, a truncated image) is a refusal:
@@ -30,9 +33,18 @@ KNOWN = {
         30962,
         "0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b",
     ),
+    # The Echo Spot's (rook): Amazon's GPL source release carries the same file (Echo Spot 3.18 tree).
+    "i2s_to_spi_6ch_v183.bin": (
+        30964,
+        "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8",
+    ),
 }
 HEADER = b"\xff\x00Lattice\x00"
+# The part each program's header names; a program not listed here is an iCE40UL640 one.
 PART = b"Part: iCE40UL640-SWG16"
+PARTS = {
+    "i2s_to_spi_6ch_v183.bin": b"Part: iCE40UL1K-SWG16",
+}
 BOOT_MAGIC = b"ANDROID!"
 
 
@@ -58,25 +70,34 @@ def kernel_of(img):
     return kern
 
 
+def part_of(name):
+    return PARTS.get(name, PART)
+
+
 def candidates(blob):
+    """(offset, header window) of every iCE40 header that names the part of a known program."""
+    parts = {part_of(name) for name in KNOWN}
     at = blob.find(HEADER)
     while at >= 0:
-        if PART in blob[at:at + 0x80]:
-            yield at
+        window = blob[at:at + 0x80]
+        if any(p in window for p in parts):
+            yield at, window
         at = blob.find(HEADER, at + 1)
 
 
 def find_program(blob):
     """(name, bytes) of the first known program in blob, or raise Refused."""
     seen = 0
-    for at in candidates(blob):
+    for at, window in candidates(blob):
         seen += 1
         for name, (length, sha) in KNOWN.items():
+            if part_of(name) not in window:
+                continue
             cut = blob[at:at + length]
             if len(cut) == length and hashlib.sha256(cut).hexdigest() == sha:
                 return name, cut
     if seen == 0:
-        raise Refused("no iCE40UL640 bitstream header in the kernel")
+        raise Refused("no iCE40UL640 or iCE40UL1K bitstream header in the kernel")
     raise Refused("%d iCE40 header(s) found, none matches a pinned program (length and SHA-256)" % seen)
 
 

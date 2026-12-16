@@ -1,0 +1,80 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 112/118] Bluetooth: hci_bcm: BCM43569A2 power-on wait of 150 ms, CTS in the setup lines
+
+On the Echo Spot the chip answers HCI Reset at 115200 and then not Read
+Local Version (0x1001 tx timeout, -110), on two boots. The cause is not
+known yet. Two things differ from Amazon's kernel and are cheap to rule
+out:
+
+- Amazon's bluetooth_rfkill waits 150 ms after raising BT_REG_ON
+  (poweron-delay); bcm_gpio_set_power() waits 100 to 120 ms. Wait 50 ms
+  more for "brcm,bcm43569a2-bt" only.
+- The UART runs with hardware flow control. If the chip keeps its RTS
+  (our CTS) high, our transmitter holds the command and the timeout looks
+  the same as a chip that does not answer. Print CTS after power-on, with
+  a failed setup and with a setup that was answered.
+
+No "BCM: Reset failed" line in front of "BCM: setup failed" means HCI
+Reset was answered and a later command was not.
+
+Origin: TECHO5 stage A1 first boot, try 5b and try 6 films (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -300,6 +300,13 @@
+ 	/* wait for device to power on and come out of reset */
+ 	usleep_range(100000, 120000);
+ 
++	/* Amazon's kernel for the Echo Spot waits 150 ms after BT_REG_ON
++	 * (bluetooth_rfkill poweron-delay) before the first HCI command.
++	 */
++	if (powered && dev->dev &&
++	    device_is_compatible(dev->dev, "brcm,bcm43569a2-bt"))
++		usleep_range(50000, 60000);
++
+ 	dev->res_enabled = powered;
+ 
+ 	return 0;
+@@ -508,6 +515,12 @@
+ 
+ 		if (err)
+ 			goto err_unset_hu;
++
++		if (hu->serdev &&
++		    device_is_compatible(bcm->dev->dev, "brcm,bcm43569a2-bt"))
++			dev_info(bcm->dev->dev, "BCM: powered on, CTS %s\n",
++				 serdev_device_get_cts(hu->serdev) ?
++				 "asserted" : "not asserted");
+ 	}
+ 
+ 	mutex_unlock(&bcm_device_lock);
+@@ -593,8 +606,24 @@
+ 	hu->hdev->set_bdaddr = btbcm_set_bdaddr;
+ 
+ 	err = btbcm_initialize(hu->hdev, &fw_load_done, use_autobaud_mode);
+-	if (err)
++	if (err) {
++		/* No "Reset failed" line before this one means HCI Reset was
++		 * answered and a later command was not.
++		 */
++		if (hu->serdev)
++			bt_dev_err(hu->hdev,
++				   "BCM: setup failed (%d) at %u baud, CTS %s",
++				   err, hu->init_speed,
++				   serdev_device_get_cts(hu->serdev) ?
++				   "asserted" : "not asserted");
+ 		return err;
++	}
++
++	if (hu->serdev)
++		bt_dev_info(hu->hdev, "BCM: chip answered (patchram %s), CTS %s",
++			    fw_load_done ? "loaded" : "not loaded yet",
++			    serdev_device_get_cts(hu->serdev) ?
++			    "asserted" : "not asserted");
+ 
+ 	if (!fw_load_done) {
+ 		/* Built-in serdev drivers probe before userspace mounts the

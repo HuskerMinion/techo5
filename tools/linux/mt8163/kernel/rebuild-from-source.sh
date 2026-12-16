@@ -154,8 +154,10 @@ cmp -s .config techo5-mt8163.config || {
 
 if [ "$BOARD" = rook ]; then
 	DTB_NAME=mt8163-amazon-rook.dtb
-	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz mediatek/mt8163-amazon-rook.dtb
-	cp arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtb "$ROUT/$DTB_NAME"
+	# LK selects by /version. The unsuffixed tree is retail HVT.
+	rook_dtbs=(mediatek/mt8163-amazon-rook{,-evt,-dvt,-pvt,-proto}.dtb)
+	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz "${rook_dtbs[@]}"
+	cat "${rook_dtbs[@]/#/arch/arm64/boot/dts/}" > "$ROUT/$DTB_NAME"
 else
 	case "$BOARD" in
 	cronos)   BOARD_DTBS=("${CRONOS_DTBS[@]}") ;;
