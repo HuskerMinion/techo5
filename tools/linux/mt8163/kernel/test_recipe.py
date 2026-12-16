@@ -2600,6 +2600,7 @@ def main() -> int:
         test_sysinit.test_init_static_and_lib()
         test_sysinit.test_rook_fpga()
         test_sysinit.test_rook_lib()
+        test_sysinit.test_rook_system_mode()
     finally:
         shutil.rmtree(patched, ignore_errors=True)
         shutil.rmtree(HERE / "__pycache__", ignore_errors=True)

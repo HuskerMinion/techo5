@@ -433,58 +433,6 @@ MISC_OK=1
 clear_misc_bcb || MISC_OK=0
 beat
 
-# Mount TECHO5 store (/store) and active slot (/rootfs) strictly read-only.
-SLOT=""
-ROOTFS_READY=0
-stage store
-blockdev --setro "$STORE_DEV" 2>/dev/null || true
-if [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store 2>/dev/null; then
-	if [ -e /store/.techo5-store ]; then
-		act=$(cat /store/active 2>/dev/null)
-		log "mounted $STORE_DEV ro at /store (techo5-store, active=$act)"
-		for s in "$act" a b; do
-			[ -n "$s" ] && [ -d "/store/slots/$s" ] || continue
-			if mount --bind "/store/slots/$s" /rootfs 2>/dev/null; then
-				if mount -o remount,ro,bind /rootfs 2>/dev/null; then
-					SLOT=$s
-					ROOTFS_READY=1
-					rel=$(cat /rootfs/etc/techo5-release 2>/dev/null)
-					log "mounted slot $s ro at /rootfs ($rel)"
-					break
-				fi
-				umount /rootfs 2>/dev/null || true
-			fi
-		done
-	else
-		log "mounted $STORE_DEV ro at /store (non-store ext4)"
-	fi
-else
-	log "WARN: could not mount $STORE_DEV at /store"
-fi
-beat
-
-stage data
-# Mount userdata (/data). DATA_RW=0 (the trial): the block device is set read-only and the
-# mount is ro,noload, so nothing can reach the eMMC; ext4 then has no journal and shows
-# "norecovery" and no "commit=". DATA_RW=1 would be TECHO5's noatime,commit=60 mount.
-DATA_READY=0
-DATA_RW=0
-if [ -b "$DATA_DEV" ]; then
-	blockdev --setro "$DATA_DEV" 2>/dev/null || log "WARN: blockdev --setro $DATA_DEV failed"
-	# Early tries: read-only without journal replay (noload), so a hang cannot cost userdata.
-	if mount -t ext4 -o ro,noload,noatime,nosuid,nodev,commit=60 "$DATA_DEV" /data 2>/dev/null ||
-		mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data 2>/dev/null; then
-		DATA_READY=1
-		log "mounted $DATA_DEV at /data ($(awk '$2=="/data"{print $4}' /proc/mounts))"
-	else
-		log "WARN: could not mount $DATA_DEV at /data"
-	fi
-fi
-beat
-
-printf '127.0.0.1\tlocalhost localhost.localdomain\n::1\t\tlocalhost localhost.localdomain\n' > /run/hosts
-: > /run/resolv.conf
-
 write_trial_report() {
 	verdict=$1
 	sec_now=$(awk '{print $7}' /sys/block/mmcblk0/stat 2>/dev/null)
@@ -558,6 +506,7 @@ cleanup_and_reboot() {
 	log "$reason"
 	write_trial_report "$reason"
 	[ -n "$TTY_LOOP_PID" ] && kill -9 "$TTY_LOOP_PID" 2>/dev/null || true
+	[ -n "$SYS_PID" ] && kill -9 "$SYS_PID" 2>/dev/null || true
 	killall -9 dropbear udhcpc wpa_supplicant 2>/dev/null || true
 	for p in /proc/[0-9]*; do
 		pid=${p#/proc/}
@@ -566,9 +515,13 @@ cleanup_and_reboot() {
 		case "$r" in /rootfs*|/store*|/data*) kill -9 "$pid" 2>/dev/null || true ;; esac
 	done
 	sleep 1
-	for m in $CHROOT_MOUNTS; do
-		timeout 5 umount "/rootfs/$m" 2>/dev/null || umount -l "/rootfs/$m" 2>/dev/null || true
-	done
+	if [ "$SYSTEM_MODE" = 1 ]; then
+		system_unmount
+	else
+		for m in $CHROOT_MOUNTS; do
+			timeout 5 umount "/rootfs/$m" 2>/dev/null || umount -l "/rootfs/$m" 2>/dev/null || true
+		done
+	fi
 	timeout 5 sync 2>/dev/null || true
 	if [ "$DATA_READY" = 1 ]; then
 		timeout 5 umount /data 2>/dev/null || mount -o remount,ro /data 2>/dev/null || true
@@ -597,6 +550,291 @@ cleanup_and_reboot() {
 		sleep 5
 	done
 }
+
+# Secondary bench access: USB CDC-ACM serial gadget (/dev/ttyGS0) on usb0, with a root shell on it
+# (the bench console). A function so that system mode starts it early too; the bench trial calls it at
+# the same point as before.
+start_usb_console() {
+	G=/sys/kernel/config/usb_gadget/rook
+	if mkdir -p "$G" 2>/dev/null; then
+		echo 0x1d6b > "$G/idVendor"
+		echo 0x0104 > "$G/idProduct"
+		mkdir -p "$G/strings/0x409"
+		echo "Echo Spot (MT8163) A1 trial" > "$G/strings/0x409/product"
+		echo "TECHO5" > "$G/strings/0x409/manufacturer"
+		mkdir -p "$G/functions/acm.usb0" "$G/configs/c.1/strings/0x409"
+		echo "acm" > "$G/configs/c.1/strings/0x409/configuration"
+		ln -s "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null
+		UDC=""
+		for i in 1 2 3 4 5 6; do
+			beat
+			UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+			[ -n "$UDC" ] && break
+			sleep 0.5
+		done
+		if [ -n "$UDC" ]; then
+			echo "$UDC" > "$G/UDC" 2>/dev/null && log "usb0 ACM gadget bound to $UDC"
+		fi
+	fi
+
+	(
+		while true; do
+			if [ -e /dev/ttyGS0 ]; then
+				setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+			fi
+			sleep 1
+		done
+	) &
+	TTY_LOOP_PID=$!
+}
+
+# ---- System mode (stage S5): the full TECHO5 system from /store/slots/618, supervised by this init ----
+# Only an image built with SYSTEM=1 has it (/system-mode, /lib/sysinit-lib.sh and /board = rook in the
+# ramdisk; build.sh). The boot partition (p9) is never written and is read-only by now, so any reset, panic
+# or power cut from here on lands in the unit's 4.9 system, as in every Spot trial. What differs from the
+# bench trial below:
+#   - the store and userdata are the fixed p11 and p13 only when their GPT names are system and userdata;
+#   - the store is mounted read-only without journal replay on a read-only block device, and the slot
+#     /store/slots/618 is the root (read-only bind at /rootfs), checked against this kernel (key
+#     arm-rook618, kernel-release, kernel-build; sl_slot_check). Slots a and b are never mounted;
+#   - userdata is mounted read-only (noload) only to copy the mic FPGA program from /data after its pinned
+#     hash matched (install-fpga-fw.sh --board rook); without it the trial returns at once. Then it is
+#     released for the rootfs's boot.sh, which checks it and mounts it read-write (noatime, commit=60), as on
+#     4.9. The eMMC writes of this mode are what the system does; the status lines count them;
+#   - Wi-Fi and Bluetooth get their firmware view (/run/fw) and the nudge they need (sl_rook_radios);
+#   - boot.sh's `slotctl next` is told the try is taken (the store stays read-only), and techo5-run is
+#     respawned as inittab does; this init stays PID 1 with the watchdog heartbeat;
+#   - the window: LIMIT seconds (/run/stay for more), /run/trial-exit or /run/return to leave, 60 s before
+#     the feeder's hard cap at the latest, and a return when no default route was there for 60 s from
+#     SM_ROUTE_GATE s on (nobody could reach the unit). Every end is cleanup_and_reboot: the report goes to
+#     /data/techo5-linux/spot618-s5.log while userdata is still read-write, every mount under /rootfs is
+#     taken down deepest first (userdata read-only if it cannot be unmounted), then TOPRGU resets the unit.
+#   - no bench self-check (it asks for a read-only /data) and none of the bench's /run check scripts.
+SYSTEM_MODE=0
+SYS_PID=""
+SM_ROUTE_GATE=240
+S5_LOG=/rootfs/data/techo5-linux/spot618-s5.log
+if [ -r /system-mode ] && [ -r /lib/sysinit-lib.sh ] &&
+	[ "$(head -n 1 /board 2>/dev/null | tr -d '\r \t')" = rook ]; then
+	SYSTEM_MODE=1
+fi
+
+# Sectors written per partition (absolute counts since boot; field 7 of each partition's stat).
+emmc_parts() {
+	ep_o=""
+	for ep_n in misc:"$MISC_DEV" boot:"$BOOT_DEV" recovery:/dev/mmcblk0p10 store:"$STORE_DEV" data:"$DATA_DEV"; do
+		ep_d=${ep_n#*:}
+		ep_s=$(awk '{print $7}' "/sys/class/block/${ep_d##*/}/stat" 2>/dev/null)
+		ep_o="$ep_o ${ep_n%%:*}=${ep_s:-?}"
+	done
+	echo "${ep_o# }"
+}
+
+# The report (verdict, steps, kernel log tail) on userdata, while the system's read-write mount of it is
+# still there: the host reads it from 4.9 after the reset. One bounded file, written through a temporary name.
+system_save_report() {
+	sr_m=$(awk '$2=="/rootfs/data" {print $1 " " $4}' /proc/mounts 2>/dev/null | tail -n 1)
+	case "$sr_m" in
+	"$DATA_DEV rw,"*) ;;
+	*)
+		log "system mode: /rootfs/data is not userdata read-write (${sr_m:-not mounted}); the report stays in /run"
+		return 0
+		;;
+	esac
+	mkdir -p -m 0700 "${S5_LOG%/*}" 2>/dev/null
+	if (umask 077; head -c 131072 /run/report.tmp > "$S5_LOG.tmp" && mv -f "$S5_LOG.tmp" "$S5_LOG") 2>/dev/null; then
+		log "system mode: report saved to /data/techo5-linux/spot618-s5.log"
+	else
+		log "WARN: system mode: the report could not be saved to /data"
+	fi
+	timeout 5 sync 2>/dev/null || true
+}
+
+# Every mount under /rootfs, deepest first (boot.sh's own mounts too: userdata at /data, the Bluetooth
+# state bind, the tmpfs on /var/log and /var/tmp, which kept userdata busy when only the init's own binds
+# were taken down). A userdata mount that will not go is made read-only instead (that remounts the
+# filesystem itself read-only, so its journal is clean before the reset); anything else is detached.
+system_unmount() {
+	system_save_report
+	timeout 5 sync 2>/dev/null || true
+	awk '$2 ~ /^\/rootfs\// {print length($2) " " $1 " " $2}' /proc/mounts 2>/dev/null | sort -rn > /run/sm-umount.list
+	while read -r _ su_dev su_mp; do
+		[ -n "$su_mp" ] || continue
+		timeout 5 umount "$su_mp" 2>/dev/null && continue
+		if [ "$su_dev" = "$DATA_DEV" ]; then
+			mount -o remount,ro "$su_mp" 2>/dev/null ||
+				log "WARN: system mode: $su_mp ($su_dev) could neither be unmounted nor made read-only"
+		else
+			umount -l "$su_mp" 2>/dev/null || true
+		fi
+	done < /run/sm-umount.list
+	awk -v d="$DATA_DEV" '$1==d && ("," $4 ",") ~ /,rw,/ {print $2}' /proc/mounts 2>/dev/null > /run/sm-data-rw.list
+	while read -r su_mp; do
+		mount -o remount,ro "$su_mp" 2>/dev/null || log "WARN: system mode: userdata stays read-write at $su_mp"
+	done < /run/sm-data-rw.list
+	timeout 5 sync 2>/dev/null || true
+	log "system mode: userdata mounts after the unmount: $(grep "^$DATA_DEV " /proc/mounts 2>/dev/null | cut -d' ' -f2,4 | tr '\n' ';')(none left is the goal)"
+}
+
+rook_system_main() {
+	stage sysmode
+	SLOT=""
+	ROOTFS_READY=0
+	DATA_READY=0
+	DATA_RW=0
+	[ "$MISC_OK" = 1 ] || cleanup_and_reboot "FALLBACK: MISC BCB clear or verification failed"
+	. /lib/sysinit-lib.sh
+	log "SYSTEM MODE: the full system from $SL_SLOT_DIR, window ${LIMIT}s (touch /run/stay for more, /run/trial-exit or /run/return to leave)"
+	start_usb_console
+	sm_sys=$(sl_part_by_name system)
+	sm_ud=$(sl_part_by_name userdata)
+	{ [ -b "$STORE_DEV" ] && [ "$sm_sys" = "$STORE_DEV" ]; } ||
+		cleanup_and_reboot "FALLBACK: system mode: $STORE_DEV is not the one partition named system (by name: ${sm_sys:-none})"
+	{ [ -b "$DATA_DEV" ] && [ "$sm_ud" = "$DATA_DEV" ]; } ||
+		cleanup_and_reboot "FALLBACK: system mode: $DATA_DEV is not the one partition named userdata (by name: ${sm_ud:-none})"
+	blockdev --setro "$STORE_DEV" 2>/dev/null || log "WARN: blockdev --setro $STORE_DEV failed"
+	mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store 2>/dev/null ||
+		cleanup_and_reboot "FALLBACK: system mode: cannot mount $STORE_DEV at /store"
+	[ -e /store/.techo5-store ] || cleanup_and_reboot "FALLBACK: system mode: $STORE_DEV is not a TECHO5 store"
+	sl_slot_check "$SL_SLOT_DIR" || cleanup_and_reboot "FALLBACK: system mode: slot $SL_SLOT_NAME: $SL_WHY"
+	{ mount --bind "$SL_SLOT_DIR" /rootfs && mount -o remount,ro,bind /rootfs; } ||
+		cleanup_and_reboot "FALLBACK: system mode: slot $SL_SLOT_NAME will not mount read-only"
+	SLOT=$SL_SLOT_NAME
+	ROOTFS_READY=1
+	log "system mode: slot $SLOT ro at /rootfs ($(cat /rootfs/etc/techo5-release 2>/dev/null))"
+	beat
+	# Userdata read-only and without journal replay, only for the FPGA program's copy.
+	blockdev --setro "$DATA_DEV" 2>/dev/null || log "WARN: blockdev --setro $DATA_DEV failed"
+	if mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data 2>/dev/null; then
+		DATA_READY=1
+		log "mounted $DATA_DEV at /data read-only ($(awk '$2=="/data"{print $4}' /proc/mounts))"
+	else
+		log "WARN: could not mount $DATA_DEV at /data read-only"
+	fi
+	sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no BCM43569A2 firmware in the store; Wi-Fi will not start"
+	[ "$SL_FPGA" = ok ] ||
+		cleanup_and_reboot "FALLBACK: system mode: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw (install-fpga-fw.sh --board rook from the 4.9 system)"
+	beat
+	# Userdata goes to the rootfs's boot.sh (fsck, then read-write). The device is writable again.
+	if [ "$DATA_READY" = 1 ]; then
+		timeout 10 umount /data 2>/dev/null || cleanup_and_reboot "FALLBACK: system mode: could not release /data for the system"
+		DATA_READY=0
+	fi
+	blockdev --setrw "$DATA_DEV" 2>/dev/null
+	sl_rook_radios
+	beat
+	for m in proc sys dev dev/pts dev/shm run tmp store; do
+		if [ -d "/rootfs/$m" ] && mount --bind "/$m" "/rootfs/$m" 2>/dev/null; then
+			CHROOT_MOUNTS="$m $CHROOT_MOUNTS"
+		fi
+	done
+	# boot.sh mounts userdata on the slot's /data itself.
+	CHROOT_MOUNTS="data $CHROOT_MOUNTS"
+	mkdir -p /run/techo5
+	# boot.sh runs `slotctl next` for the 618 pair, which would try to remount the store read-write to take
+	# a try; no slot state is kept for this trial, so it is marked as done for this boot.
+	: > /run/techo5/slot-next-done
+	echo "$SLOT" > /run/techo5/slot
+	beat
+	stage system
+	# boot.sh (inittab's sysinit), then techo5-run respawned as inittab does.
+	(
+		chroot /rootfs /etc/techo5/boot.sh > /run/sys-boot.log 2>&1
+		while [ ! -e /run/trial-exit ] && [ ! -e /run/return ]; do
+			chroot /rootfs /usr/local/sbin/techo5-run >> /run/sys-run.log 2>&1
+			sleep 2
+		done
+	) &
+	SYS_PID=$!
+	log "system mode: boot.sh started (supervisor pid $SYS_PID)"
+	# Timed by uptime, not by loop rounds (a loaded system stretches each round).
+	sm_start=$(now_s)
+	sm_t=0
+	sm_last=0
+	sm_route_t=$((SM_ROUTE_GATE - 60))
+	while true; do
+		beat
+		sleep 5
+		if [ -e /run/trial-exit ] || [ -e /run/return ]; then
+			rm -f /run/trial-exit /run/return
+			cleanup_and_reboot "RETURN: exit requested in system mode after ${sm_t}s (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+		sm_now=$(now_s)
+		sm_t=$((sm_now - sm_start))
+		if [ "$sm_now" -ge $((HARD_CAP - 60)) ] && [ ! -e /run/stay ]; then
+			cleanup_and_reboot "RETURN: system mode ended ${sm_t}s in, 60 s before the hard cap (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+		sm_rt=$(ip route show default 2>/dev/null | grep -c '^default ')
+		[ "${sm_rt:-0}" -gt 0 ] 2>/dev/null && sm_route_t=$sm_t
+		if [ "$sm_t" -ge "$SM_ROUTE_GATE" ] && [ $((sm_t - sm_route_t)) -ge 60 ] && [ ! -e /run/stay ]; then
+			cleanup_and_reboot "RETURN: no default route for $((sm_t - sm_route_t))s, ${sm_t}s into system mode: nobody can reach the unit (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+		if [ $((sm_t - sm_last)) -ge 30 ]; then
+			sm_last=$sm_t
+			log "system ${sm_t}s: daemon=$(pidof techo5 >/dev/null 2>&1 && echo up || echo down) wlan0=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1 | sed 's/.*/has-ip/') route=${sm_rt:-0} hci0=$([ -e /sys/class/bluetooth/hci0 ] && echo yes || echo no) fpga=$SL_FPGA radios=wlan:$SL_WLAN,bt:$SL_BT emmc_written=$(emmc_written) parts: $(emmc_parts)"
+		fi
+		if [ "$sm_t" -ge "$LIMIT" ] && [ ! -e /run/stay ]; then
+			cleanup_and_reboot "RETURN: ${LIMIT}s system-mode window completed (eMMC sectors written: $(emmc_written); per partition: $(emmc_parts))"
+		fi
+	done
+}
+
+if [ "$SYSTEM_MODE" = 1 ]; then
+	rook_system_main
+	cleanup_and_reboot "FALLBACK: system mode returned"
+fi
+
+# Mount TECHO5 store (/store) and active slot (/rootfs) strictly read-only.
+SLOT=""
+ROOTFS_READY=0
+stage store
+blockdev --setro "$STORE_DEV" 2>/dev/null || true
+if [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store 2>/dev/null; then
+	if [ -e /store/.techo5-store ]; then
+		act=$(cat /store/active 2>/dev/null)
+		log "mounted $STORE_DEV ro at /store (techo5-store, active=$act)"
+		for s in "$act" a b; do
+			[ -n "$s" ] && [ -d "/store/slots/$s" ] || continue
+			if mount --bind "/store/slots/$s" /rootfs 2>/dev/null; then
+				if mount -o remount,ro,bind /rootfs 2>/dev/null; then
+					SLOT=$s
+					ROOTFS_READY=1
+					rel=$(cat /rootfs/etc/techo5-release 2>/dev/null)
+					log "mounted slot $s ro at /rootfs ($rel)"
+					break
+				fi
+				umount /rootfs 2>/dev/null || true
+			fi
+		done
+	else
+		log "mounted $STORE_DEV ro at /store (non-store ext4)"
+	fi
+else
+	log "WARN: could not mount $STORE_DEV at /store"
+fi
+beat
+
+stage data
+# Mount userdata (/data). DATA_RW=0 (the trial): the block device is set read-only and the
+# mount is ro,noload, so nothing can reach the eMMC; ext4 then has no journal and shows
+# "norecovery" and no "commit=". DATA_RW=1 would be TECHO5's noatime,commit=60 mount.
+DATA_READY=0
+DATA_RW=0
+if [ -b "$DATA_DEV" ]; then
+	blockdev --setro "$DATA_DEV" 2>/dev/null || log "WARN: blockdev --setro $DATA_DEV failed"
+	# Early tries: read-only without journal replay (noload), so a hang cannot cost userdata.
+	if mount -t ext4 -o ro,noload,noatime,nosuid,nodev,commit=60 "$DATA_DEV" /data 2>/dev/null ||
+		mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data 2>/dev/null; then
+		DATA_READY=1
+		log "mounted $DATA_DEV at /data ($(awk '$2=="/data"{print $4}' /proc/mounts))"
+	else
+		log "WARN: could not mount $DATA_DEV at /data"
+	fi
+fi
+beat
+
+printf '127.0.0.1\tlocalhost localhost.localdomain\n::1\t\tlocalhost localhost.localdomain\n' > /run/hosts
+: > /run/resolv.conf
 
 if [ "$MISC_OK" != 1 ]; then
 	cleanup_and_reboot "FALLBACK: MISC BCB clear or verification failed"
@@ -1310,38 +1548,7 @@ CFEOF
 )
 chmod 0700 /run/cpufreq-check 2>/dev/null
 
-# Secondary bench access: USB CDC-ACM serial gadget (/dev/ttyGS0) on usb0.
-G=/sys/kernel/config/usb_gadget/rook
-if mkdir -p "$G" 2>/dev/null; then
-	echo 0x1d6b > "$G/idVendor"
-	echo 0x0104 > "$G/idProduct"
-	mkdir -p "$G/strings/0x409"
-	echo "Echo Spot (MT8163) A1 trial" > "$G/strings/0x409/product"
-	echo "TECHO5" > "$G/strings/0x409/manufacturer"
-	mkdir -p "$G/functions/acm.usb0" "$G/configs/c.1/strings/0x409"
-	echo "acm" > "$G/configs/c.1/strings/0x409/configuration"
-	ln -s "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null
-	UDC=""
-	for i in 1 2 3 4 5 6; do
-		beat
-		UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
-		[ -n "$UDC" ] && break
-		sleep 0.5
-	done
-	if [ -n "$UDC" ]; then
-		echo "$UDC" > "$G/UDC" 2>/dev/null && log "usb0 ACM gadget bound to $UDC"
-	fi
-fi
-
-(
-	while true; do
-		if [ -e /dev/ttyGS0 ]; then
-			setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1'
-		fi
-		sleep 1
-	done
-) &
-TTY_LOOP_PID=$!
+start_usb_console
 
 # Read a factory address (12 hex digits; mac_addr for Wi-Fi, bt_mac_addr for Bluetooth) from
 # Amazon beefdeed IDME on /dev/mmcblk0boot1. Reads only.

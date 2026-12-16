@@ -571,6 +571,170 @@ def test_rook_lib() -> None:
     print("PASS: sysinit-lib.sh on the Spot: pin and key by /board, slot check, BCM43569A2 firmware view, radios")
 
 
+def _shell_fn(text, name):
+    m = re.search(r"\n" + name + r"\(\) \{\n.*?\n\}\n", text, re.S)
+    assert m, f"init-rook lost {name}()"
+    return m.group(0)
+
+
+def test_rook_system_mode() -> None:
+    """bench/init-rook's system mode (stage S5): where it runs, what it may touch, how it ends."""
+    path = HERE / "bench" / "init-rook"
+    assert subprocess.run(["sh", "-n", str(path)], capture_output=True).returncode == 0
+    init = path.read_text()
+    code = "\n".join(ln.split("#", 1)[0] if not ln.lstrip().startswith("#!") else "" for ln in init.splitlines())
+
+    # Only with /system-mode, the library and /board = rook; placed after p9 is read-only and the MISC
+    # clear, before the bench trial's store stage; it never falls through to the bench trial.
+    i_setro = code.index('blockdev --setro "$BOOT_DEV"')
+    i_misc = code.index("clear_misc_bcb || MISC_OK=0")
+    i_call = code.index('if [ "$SYSTEM_MODE" = 1 ]; then\n\trook_system_main\n\tcleanup_and_reboot "FALLBACK: system mode returned"\nfi')
+    i_store = code.index("\nstage store\n")
+    assert i_setro < i_misc < i_call < i_store
+    # every function system mode calls is defined before the call
+    for fn in ("cleanup_and_reboot", "write_trial_report", "start_usb_console", "emmc_parts", "system_unmount",
+               "system_save_report", "rook_system_main", "emmc_written", "beat", "log", "now_s"):
+        assert code.index(f"\n{fn}() {{") < i_call, fn
+    det = re.search(r"\nSYSTEM_MODE=0\n.*?\nif \[ -r /system-mode \].*?\nfi\n", code, re.S)
+    assert det, "the system-mode detection moved"
+    with tempfile.TemporaryDirectory(prefix="techo5-rooksm-") as td:
+        td = Path(td)
+        for marker, lib, board, want in ((1, 1, "rook\n", "1"), (1, 1, "rook\r\n", "1"), (0, 1, "rook\n", "0"),
+                                         (1, 0, "rook\n", "0"), (1, 1, "cronos\n", "0"), (1, 1, None, "0")):
+            for f in ("system-mode", "lib.sh", "board"):
+                (td / f).unlink(missing_ok=True)
+            if marker:
+                (td / "system-mode").write_text("x\n")
+            if lib:
+                (td / "lib.sh").write_text("x\n")
+            if board is not None:
+                (td / "board").write_text(board)
+            blk = det.group(0).replace("/system-mode", str(td / "system-mode")).replace(
+                "/lib/sysinit-lib.sh", str(td / "lib.sh")).replace("/board", str(td / "board"))
+            r = subprocess.run(["sh", "-c", blk + 'echo "$SYSTEM_MODE"'], capture_output=True, text=True)
+            assert r.stdout.strip() == want, (marker, lib, board, r.stdout, r.stderr)
+
+    sm = _shell_fn(code, "rook_system_main")
+    # never the boot partition, slots a and b, the 4.9 active file or a slot state; no raw block writes
+    for bad in ("BOOT_DEV", "mmcblk0p9", "/store/slots/a", "/store/slots/b", "/store/active", "slotctl", ".state",
+                "dd ", "of=", "mkfs", "mke2fs", "DATA_RW=1", "TRIAL_LOG"):
+        assert bad not in sm, f"system mode must not use {bad!r}"
+    assert not re.search(r"(^|[;&|(]\s*|\bthen\s|\bdo\s)reboot\b", sm, re.M), "system mode runs no reboot command"
+    # the boot partition anywhere in the init: read-only lock, the stat read for the counters, the checks
+    for ln in code.splitlines():
+        if "BOOT_DEV" in ln or "mmcblk0p9" in ln:
+            assert re.search(r'BOOT_DEV=/dev/mmcblk0p9$|-b "\$BOOT_DEV"|blockdev --setro "\$BOOT_DEV"|'
+                             r'log "(locked|WARN: blockdev)|boot:"\$BOOT_DEV"', ln), ln
+    # store: by name, read-only block device first, then ro,noload; the slot read-only; userdata ro,noload
+    # only for the FPGA copy, released before boot.sh; radios after the firmware view; then the system
+    order = ("sl_part_by_name system", 'blockdev --setro "$STORE_DEV"', 'mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store',
+             "/store/.techo5-store", 'sl_slot_check "$SL_SLOT_DIR"', 'mount --bind "$SL_SLOT_DIR" /rootfs',
+             "mount -o remount,ro,bind /rootfs", 'blockdev --setro "$DATA_DEV"',
+             'mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data', 'sl_stage_fw "$SL_SLOT_DIR"',
+             '[ "$SL_FPGA" = ok ] ||', "timeout 10 umount /data", 'blockdev --setrw "$DATA_DEV"', "sl_rook_radios",
+             ": > /run/techo5/slot-next-done", 'echo "$SLOT" > /run/techo5/slot', "chroot /rootfs /etc/techo5/boot.sh",
+             "chroot /rootfs /usr/local/sbin/techo5-run", "SYS_PID=$!")
+    for a, b in zip(order, order[1:]):
+        assert sm.index(a) < sm.index(b), f"{a} must come before {b}"
+    assert sm.index('[ "$MISC_OK" = 1 ] || cleanup_and_reboot') < sm.index(". /lib/sysinit-lib.sh")
+    assert 'sl_part_by_name userdata' in sm and '"$sm_ud" = "$DATA_DEV"' in sm and '"$sm_sys" = "$STORE_DEV"' in sm
+    for ln in sm.splitlines():
+        if "STORE_DEV" in ln and "mount -" in ln and "cleanup_and_reboot" not in ln:
+            assert "ro,noload" in ln and "rw" not in ln.replace("--setrw", ""), ln
+    assert "discard" not in sm and "commit=" not in sm
+    # the window: LIMIT, /run/stay, both exit files, the hard cap, the route gate; status lines every 30 s
+    for needle in ('[ "$sm_t" -ge "$LIMIT" ] && [ ! -e /run/stay ]', "[ -e /run/trial-exit ] || [ -e /run/return ]",
+                   '"$sm_now" -ge $((HARD_CAP - 60)) ] && [ ! -e /run/stay ]',
+                   '[ "$sm_t" -ge "$SM_ROUTE_GATE" ] && [ $((sm_t - sm_route_t)) -ge 60 ] && [ ! -e /run/stay ]',
+                   "sm_route_t=$((SM_ROUTE_GATE - 60))", "$((sm_t - sm_last)) -ge 30", "emmc_parts", "RETURN:"):
+        assert needle in sm, f"system mode window lost: {needle}"
+    assert re.search(r"^SM_ROUTE_GATE=240$", init, re.M) and re.search(r"^LIMIT=780$", init, re.M)
+    # the bench self-check and the bench's network bring-up never run in system mode
+    for bench_only in ("add_err", "wpa_supplicant", "dropbear", "udhcpc", "bt_patch", "fw_shim", "try12-checks"):
+        assert bench_only not in sm, bench_only
+    # cleanup: the supervisor is killed before the chroot processes, system mode unmounts its own way
+    cl = _shell_fn(code, "cleanup_and_reboot")
+    assert cl.index('kill -9 "$SYS_PID"') < cl.index("for p in /proc/[0-9]*")
+    assert cl.index("for p in /proc/[0-9]*") < cl.index("system_unmount") < cl.index('kill -9 "$WDT_PID"')
+    assert 'if [ "$SYSTEM_MODE" = 1 ]; then\n\t\tsystem_unmount\n\telse\n\t\tfor m in $CHROOT_MOUNTS; do' in cl
+    assert "reboot -f" not in cl
+
+    # system_unmount with a fake /proc/mounts: the report saved first, every mount under /rootfs taken down
+    # deepest first, userdata made read-only when it will not go, other stubborn mounts detached.
+    fns = _shell_fn(code, "system_save_report") + _shell_fn(code, "system_unmount")
+    with tempfile.TemporaryDirectory(prefix="techo5-rooksu-") as td:
+        td = Path(td)
+        (td / "run").mkdir()
+        mounts = td / "mounts"
+        trace = td / "trace"
+        fns_t = fns.replace("/proc/mounts", str(mounts)).replace("/run/", f"{td}/run/")
+        base = ("/dev/mmcblk0p11 /store ext4 ro,noatime,norecovery 0 0\n"
+                "/dev/mmcblk0p11 /rootfs ext4 ro,noatime 0 0\n"
+                "proc /rootfs/proc proc rw,nosuid 0 0\n"
+                "devtmpfs /rootfs/dev devtmpfs rw 0 0\n"
+                "devpts /rootfs/dev/pts devpts rw 0 0\n"
+                "tmpfs /rootfs/run tmpfs rw 0 0\n"
+                "/dev/mmcblk0p11 /rootfs/store ext4 ro,noatime,norecovery 0 0\n"
+                "/dev/mmcblk0p13 /rootfs/data ext4 rw,noatime,commit=60 0 0\n"
+                "tmpfs /rootfs/var/log tmpfs rw 0 0\n"
+                "/dev/mmcblk0p13 /rootfs/var/lib/bluetooth ext4 rw,noatime,commit=60 0 0\n")
+
+        def run(mounts_text, stuck=(), ro_fails=()):
+            mounts.write_text(mounts_text)
+            trace.write_text("")
+            s5 = td / "data" / "techo5-linux" / "spot618-s5.log"
+            if s5.exists():
+                s5.unlink()
+            (td / "run" / "report.tmp").write_text("VERDICT: RETURN: test\n")
+            stubs = f'''
+DATA_DEV=/dev/mmcblk0p13
+S5_LOG={s5}
+log() {{ echo "LOG $*" >> {trace}; }}
+sync() {{ echo "SYNC" >> {trace}; }}
+timeout() {{ shift; "$@"; }}
+umount() {{
+	if [ "$1" = -l ]; then echo "LAZY $2" >> {trace}; sed -i "\\# $2 #d" {mounts}; return 0; fi
+	case " {" ".join(stuck)} " in *" $1 "*) echo "BUSY $1" >> {trace}; return 1 ;; esac
+	echo "UMOUNT $1" >> {trace}; sed -i "\\# $1 #d" {mounts}
+}}
+mount() {{
+	[ "$1 $2" = "-o remount,ro" ] || {{ echo "MOUNT?? $*" >> {trace}; return 1; }}
+	case " {" ".join(ro_fails)} " in *" $3 "*) echo "ROFAIL $3" >> {trace}; return 1 ;; esac
+	echo "REMOUNT-RO $3" >> {trace}; sed -i "\\# $3 #s/ rw,/ ro,/" {mounts}
+}}
+'''
+            r = subprocess.run(["sh", "-c", stubs + fns_t + "system_unmount\n"], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return trace.read_text().splitlines(), mounts.read_text(), s5
+
+        tr, left, s5 = run(base)
+        ums = [l.split(" ", 1)[1] for l in tr if l.startswith("UMOUNT ")]
+        assert ums == sorted(ums, key=len, reverse=True), ums
+        assert set(ums) == {l.split()[1] for l in base.splitlines() if l.split()[1].startswith("/rootfs/")}
+        assert ums.index("/rootfs/dev/pts") < ums.index("/rootfs/dev") and ums.index("/rootfs/var/lib/bluetooth") < ums.index("/rootfs/data")
+        assert "/rootfs" not in ums and "/store" not in ums  # those are the bench cleanup's, as before
+        assert s5.read_text() == "VERDICT: RETURN: test\n" and stat.S_IMODE(s5.stat().st_mode) == 0o600
+        assert tr.index("LOG system mode: report saved to /data/techo5-linux/spot618-s5.log") < tr.index("UMOUNT /rootfs/var/lib/bluetooth")
+        assert "mmcblk0p13" not in left and tr[-1].startswith("LOG system mode: userdata mounts after the unmount: (none")
+        # userdata busy: made read-only, nothing detached lazily; another busy mount: detached
+        tr, left, s5 = run(base, stuck=("/rootfs/data", "/rootfs/run"))
+        assert "REMOUNT-RO /rootfs/data" in tr and "LAZY /rootfs/data" not in tr and "LAZY /rootfs/run" in tr, tr
+        assert "/dev/mmcblk0p13 /rootfs/data ext4 ro," in left and " rw," not in left.split("/rootfs/data")[1].split("\n")[0]
+        # a bind of userdata that will not go either: read-only too (the filesystem goes read-only with it)
+        tr, left, s5 = run(base, stuck=("/rootfs/var/lib/bluetooth", "/rootfs/data"))
+        assert "REMOUNT-RO /rootfs/var/lib/bluetooth" in tr and "REMOUNT-RO /rootfs/data" in tr, tr
+        # read-only refused: said in the log
+        tr, left, s5 = run(base, stuck=("/rootfs/data",), ro_fails=("/rootfs/data",))
+        assert any("could neither be unmounted nor made read-only" in l for l in tr), tr
+        assert any("userdata stays read-write at /rootfs/data" in l for l in tr), tr
+        # userdata not mounted read-write by the system (boot.sh never got that far): no report on /data
+        tr, left, s5 = run(base.replace("/dev/mmcblk0p13 /rootfs/data ext4 rw,", "/dev/mmcblk0p13 /rootfs/data ext4 ro,"))
+        assert not s5.exists() and any("the report stays in /run" in l for l in tr), tr
+        tr, left, s5 = run("/dev/mmcblk0p11 /rootfs ext4 ro 0 0\n")
+        assert not s5.exists() and [l for l in tr if l.startswith(("UMOUNT", "LAZY", "REMOUNT"))] == [], tr
+    print("PASS: init-rook system mode: gated on /board, placement, eMMC limits, window, deepest-first unmount")
+
+
 def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_base, trial_cmdline) -> None:
     """The --system rules of check-boot.py (fixtures from test_recipe's cronos section)."""
     init = (HERE / "sysinit" / "init").read_bytes()
@@ -628,4 +792,5 @@ if __name__ == "__main__":
     test_init_static_and_lib()
     test_rook_fpga()
     test_rook_lib()
+    test_rook_system_mode()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")
