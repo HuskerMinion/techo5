@@ -185,8 +185,15 @@ func (c *Client) read() {
 	}
 }
 
+// callWriteWithin is how long one Call's write may wait for the daemon to take the frame before its
+// deadline ends it — and, over a stream, ends the connection with it: see PipeConn. A variable, for
+// tests.
+var callWriteWithin = 5 * time.Second
+
 // Call sends one request and waits for its answer, which is decoded into result when it is not nil.
-// A refusal comes back as an *Error with its code (CodeOf).
+// A refusal comes back as an *Error with its code (CodeOf). A write whose deadline passes ends the
+// connection: the frame it left waiting can never land after a later one, so the next Call finds a
+// dead connection rather than a stream to race on.
 func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 	var raw json.RawMessage
 	if args != nil {
@@ -212,7 +219,7 @@ func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 		return err
 	}
 	c.wmu.Lock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = c.conn.SetWriteDeadline(time.Now().Add(callWriteWithin))
 	err = WriteFrame(c.conn, b)
 	c.wmu.Unlock()
 	if err != nil {

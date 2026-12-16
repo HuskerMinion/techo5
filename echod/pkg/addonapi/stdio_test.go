@@ -282,31 +282,93 @@ func TestPipeConnReadWithin(t *testing.T) {
 	conn.Close()
 }
 
-// A write that timed out stays in place: when the module starts reading again the whole write
-// arrives — the stream takes each write whole, in the order they came — so a later write behind an
-// abandoned one cannot interleave with it and the framing survives a Call whose write deadline fired.
-func TestPipeConnWriteLate(t *testing.T) {
-	read, write := io.Pipe()
+// A write timeout is terminal: the frame left waiting cannot land after it, because the timeout
+// closes the stream — the abandoned write unblocks on the close and its bytes reach no reader, and
+// a later write finds the stream dead rather than a race to win.
+func TestPipeConnWriteDeadlineTerminal(t *testing.T) {
+	read, write := io.Pipe() // the module's end: open, and never read
 	conn := PipeConn(pipeRW{read, write})
 	if err := conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	first := bytes.Repeat([]byte("one"), 100)
-	if _, err := conn.Write(first); !errors.Is(err, os.ErrDeadlineExceeded) {
+	if _, err := conn.Write(bytes.Repeat([]byte("one"), 100)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		conn.Close()
 		t.Fatalf("the write nobody read: %v, want os.ErrDeadlineExceeded", err)
 	}
-	// The module starts reading again, and a second write queues behind the one left in place.
-	go func() {
-		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		_, _ = conn.Write([]byte("|two"))
-	}()
-	got := make([]byte, len(first)+len("|two"))
-	if _, err := io.ReadFull(read, got); err != nil {
+	// The timeout closed the stream: a module that arrives late to read finds it ended, not the
+	// frame left waiting — and a second write, deadline cleared so it rides for real, fails on
+	// the close instead of landing beside the abandoned frame.
+	if _, err := io.ReadFull(read, make([]byte, 1)); !errors.Is(err, io.ErrClosedPipe) {
+		conn.Close()
+		t.Errorf("a late reader found: %v, want the closed stream", err)
+	}
+	if err := conn.SetWriteDeadline(time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(first)+"|two" {
-		t.Errorf("the late write did not arrive whole and first: %q", got[len(first):])
+	if _, err := conn.Write([]byte("|two")); !errors.Is(err, io.ErrClosedPipe) {
+		conn.Close()
+		t.Errorf("a write after the timeout: %v, want the closed stream", err)
 	}
-	conn.Close()
+}
+
+// A Call whose write times out ends the connection: the daemon that stopped reading never sees the
+// frame left waiting — it cannot land after the next Call, because the timeout closed the stream —
+// and the next Call, and every one after, finds a dead connection.
+func TestCallWriteTimeoutIsTerminal(t *testing.T) {
+	was := callWriteWithin
+	callWriteWithin = 100 * time.Millisecond
+	t.Cleanup(func() { callWriteWithin = was })
+
+	aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+	bR, bW := io.Pipe()
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() { // a daemon in miniature that answers hello and then stops reading
+		b, _, err := ReadFrame(bR, MaxMessage)
+		if err != nil {
+			return
+		}
+		var req Request
+		if err := Unmarshal(b, &req); err != nil {
+			return
+		}
+		raw, err := Marshal(Welcome{API: Version, Addon: "pipe", Device: Device{Family: "panel", Language: "en"}})
+		if err != nil {
+			return
+		}
+		b, err = Marshal(Response{ID: req.ID, OK: true, Result: raw})
+		if err != nil {
+			return
+		}
+		if err := WriteFrame(aW, b); err != nil {
+			return
+		}
+		<-stop // the daemon has stopped reading: what the add-on writes next waits for ever
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := NewRW(ctx, pipeRW{aR, bW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// The daemon has stopped reading: the Call's write waits, its deadline ends it — and with it,
+	// the stream, so the frame left waiting dies there and cannot land after the next Call.
+	if err := c.Call(ctx, OpTimerList, nil, nil); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a Call whose write nobody reads: %v, want os.ErrDeadlineExceeded", err)
+	}
+	// The connection is dead: the next Call finds it so, and Done says the same.
+	if err := c.Call(ctx, OpTimerList, nil, nil); err == nil {
+		t.Fatal("a Call after the write timeout succeeded")
+	}
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection outlived its write timeout")
+	}
+	if c.Err() == nil {
+		t.Error("the connection is dead but Err says nothing")
+	}
 }

@@ -645,7 +645,7 @@ func TestServePipeBanEndsStream(t *testing.T) {
 	}
 }
 
-func dialPipe(t *testing.T, rw io.ReadWriter) *addonapi.Client {
+func dialPipe(t *testing.T, rw io.ReadWriteCloser) *addonapi.Client {
 	t.Helper()
 	c, err := addonapi.NewRW(context.Background(), rw)
 	if err != nil {
