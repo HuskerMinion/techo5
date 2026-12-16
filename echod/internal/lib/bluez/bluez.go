@@ -1057,7 +1057,7 @@ var (
 
 	// approvedMu is a leaf lock (never held across D-Bus calls) recording devices approved by
 	// btaudio's Adapter agent while an Improv peripheral window is open so DisablePairing's
-	// non-LE bond cleanup does not remove an intentional speaker, phone, or wallclock pairing.
+	// the setup window's bond cleanup does not remove an intentional speaker, phone, or wallclock pairing.
 	approvedMu      sync.Mutex
 	openPeripherals int
 	adapterApproved = map[dbus.ObjectPath]bool{}

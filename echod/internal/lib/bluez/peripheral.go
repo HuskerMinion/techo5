@@ -265,7 +265,7 @@ func (p *Peripheral) Set(uuid string, value []byte) {
 // peripheral's adapter: snapshots pre-existing bonded devices, sets a bounded PairableTimeout and
 // Pairable on (without making the adapter Discoverable), then registers a NoInputNoOutput Agent1
 // under a unique path and activates it only once setup completes. DisablePairing and Close tear it
-// down again and remove any non-LE device bonded during the window.
+// down again and remove any device bonded during the window (LE or Classic).
 func (p *Peripheral) EnablePairing() error {
 	needRetry := false
 	defer func() {
@@ -364,7 +364,7 @@ func (p *Peripheral) EnablePairing() error {
 
 // DisablePairing closes the temporary Just Works pairing window opened by EnablePairing: closes
 // and unregisters the NoInputNoOutput agent, restores any registered Adapter agent as default,
-// removes any non-LE device bonded during the window, and turns Pairable off again (retrying on
+// removes any device bonded during the window (LE or Classic), and turns Pairable off again (retrying on
 // transient D-Bus errors) unless another holder or Bluetooth audio's Discoverable mode is active.
 // It is idempotent and also runs from Close.
 func (p *Peripheral) DisablePairing() {
@@ -417,7 +417,7 @@ func (p *Peripheral) DisablePairing() {
 		}
 	}
 	approvedMu.Unlock()
-	removeNonLEBondedOn(ctx, p.conn, p.adapter, preBonded, approved)
+	removeBondedDuringWindow(ctx, p.conn, p.adapter, preBonded, approved)
 
 	needRetry := p.tryDisablePairableLocked(ctx)
 	cancel()
@@ -730,7 +730,7 @@ func bondedDevicesOn(ctx context.Context, conn *dbus.Conn, adapter dbus.ObjectPa
 	return out, nil
 }
 
-func removeNonLEBondedOn(ctx context.Context, conn *dbus.Conn, adapter dbus.ObjectPath, preBonded, approved map[dbus.ObjectPath]bool) {
+func removeBondedDuringWindow(ctx context.Context, conn *dbus.Conn, adapter dbus.ObjectPath, preBonded, approved map[dbus.ObjectPath]bool) {
 	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
 	if err := conn.Object(service, "/").CallWithContext(ctx, objMgrIfc+".GetManagedObjects", 0).Store(&objs); err != nil {
 		slog.Warn("bluez: could not inspect bonded devices on window close", "adapter", adapter, "err", err)
@@ -749,13 +749,14 @@ func removeNonLEBondedOn(ctx context.Context, conn *dbus.Conn, adapter dbus.Obje
 		if preBonded[path] || approved[path] {
 			continue
 		}
-		if isLEFromInterfaces(ifcs, false) {
-			continue
-		}
+		// Every bond the window made goes, LE ones too: whether a peer is LE cannot be told reliably
+		// without bluetoothd's -E (a BR/EDR peer reads "public", and its other signs are the peer's
+		// own to set), and an LE Secure Connections bond can carry a derived Classic link key that
+		// btaudio's agent would then let play audio. The phone that did the setup needs no bond after.
 		if err := adapterObj.CallWithContext(ctx, adapterIfc+".RemoveDevice", 0, path).Err; err != nil {
-			slog.Warn("bluez: could not remove non-LE device bonded during setup window", "adapter", adapter, "device", path, "err", err)
+			slog.Warn("bluez: could not remove a device bonded during the setup window", "adapter", adapter, "device", path, "err", err)
 		} else {
-			slog.Warn("bluez: removed non-LE device bonded during setup window", "adapter", adapter, "device", path)
+			slog.Info("bluez: removed a device bonded during the setup window", "adapter", adapter, "device", path)
 		}
 	}
 }

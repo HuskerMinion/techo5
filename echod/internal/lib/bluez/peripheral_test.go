@@ -1086,10 +1086,12 @@ func TestPeripheralJustWorksLEOnlyAndBREDRCleanup(t *testing.T) {
 	for _, r := range f.removedDevices() {
 		removed[r] = true
 	}
-	if !removed[bredrRogue] || !removed[bearerBREDRRogue] {
-		t.Fatalf("expected non-LE bonds removed, got %v", f.removedDevices())
+	// Every bond the window made goes, an LE one too (it may carry a derived Classic link key);
+	// only a device bonded before the window or one approved meanwhile stays.
+	if !removed[bredrRogue] || !removed[bearerBREDRRogue] || !removed[leRandom] {
+		t.Fatalf("expected every bond made during the window removed, got %v", f.removedDevices())
 	}
-	for _, kept := range []dbus.ObjectPath{preSpeaker, leRandom, approvedClock} {
+	for _, kept := range []dbus.ObjectPath{preSpeaker, approvedClock} {
 		if removed[kept] {
 			t.Fatalf("device %s should not have been removed on window close", kept)
 		}
