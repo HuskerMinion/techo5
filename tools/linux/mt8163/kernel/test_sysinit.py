@@ -664,11 +664,69 @@ def test_rook_system_mode() -> None:
     assert cl.index('kill -9 "$SYS_PID"') < cl.index("for p in /proc/[0-9]*")
     assert cl.index("for p in /proc/[0-9]*") < cl.index("system_unmount") < cl.index('kill -9 "$WDT_PID"')
     assert 'if [ "$SYSTEM_MODE" = 1 ]; then\n\t\tsystem_unmount\n\telse\n\t\tfor m in $CHROOT_MOUNTS; do' in cl
+    assert 'if [ "$SYSTEM_MODE" = 1 ]; then\n\t\tsystem_kill_sweep\n\telse\n\t\tfor p in /proc/[0-9]*; do' in cl
+    assert cl.index("system_kill_sweep") < cl.index("system_unmount")
     assert "reboot -f" not in cl
+    # MISC and recovery read-only while the system runs, after their names are checked; nothing sets them
+    # writable again (the return writes neither: no reboot command, TOPRGU resets).
+    for a, b in (('"$sm_ud" = "$DATA_DEV"', "grep -qi '^PARTNAME=misc$' \"$MISC_UEVENT\""),
+                 ("grep -qi '^PARTNAME=misc$' \"$MISC_UEVENT\"", "sm_rec=$(sl_part_by_name recovery)"),
+                 ("sm_rec=$(sl_part_by_name recovery)", 'for sm_ro in "$MISC_DEV" "$RECOVERY_DEV"; do'),
+                 ('for sm_ro in "$MISC_DEV" "$RECOVERY_DEV"; do', 'blockdev --setro "$sm_ro"'),
+                 ('blockdev --setro "$sm_ro"', 'mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store')):
+        assert sm.index(a) < sm.index(b), (a, b)
+    assert re.search(r"^RECOVERY_DEV=/dev/mmcblk0p10$", init, re.M)
+    for ln in code.splitlines():
+        if "setrw" in ln:
+            assert 'blockdev --setrw "$DATA_DEV"' in ln, ln
+
+    # system_kill_sweep with a fake /proc: everything whose root or cwd is under /rootfs, /store or /data is
+    # killed, never PID 1's shell or the feeder; a child forked meanwhile is caught by the next pass; at most 3.
+    sweep = _shell_fn(init, "system_kill_sweep")
+    with tempfile.TemporaryDirectory(prefix="techo5-rookks-") as td:
+        td = Path(td)
+        fproc = td / "proc"
+
+        def proc(pid, root="/", cwd="/"):
+            d = fproc / str(pid)
+            d.mkdir(parents=True)
+            os.symlink(root, d / "root")
+            os.symlink(cwd, d / "cwd")
+
+        def sweep_run(procs, spawn=None, respawn_forever=False):
+            import shutil
+            shutil.rmtree(fproc, ignore_errors=True)
+            fproc.mkdir()
+            for pid, root, cwd in procs:
+                proc(pid, root, cwd)
+            killed = td / "killed"
+            killed.write_text("")
+            sp = ""
+            if spawn:
+                sp = f'[ "$2" = {spawn[0]} ] && {{ mkdir -p {fproc}/{spawn[1]}; ln -s /rootfs {fproc}/{spawn[1]}/root; ln -s / {fproc}/{spawn[1]}/cwd; }}\n'
+            if respawn_forever:
+                sp = (f'n=$(( $2 + 1 )); mkdir -p {fproc}/$n; ln -s /rootfs {fproc}/$n/root; ln -s / {fproc}/$n/cwd\n')
+            body = sweep.replace("/proc/", f"{fproc}/").replace('"$$"', '"$MYPID"')
+            sh = (f'MYPID=1\nWDT_PID=2\nlog() {{ echo "LOG $*"; }}\nbeat() {{ :; }}\nsleep() {{ echo SLEEP; }}\n'
+                  f'kill() {{ echo "$2" >> {killed}; rm -rf {fproc}/$2\n{sp}}}\n{body}system_kill_sweep\n')
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return killed.read_text().split(), r.stdout
+
+        k, out = sweep_run([(1, "/", "/rootfs"), (2, "/rootfs", "/"), (10, "/rootfs", "/"), (11, "/", "/rootfs/data/x"),
+                            (12, "/", "/"), (13, "/store", "/"), (14, "/data", "/data"), (15, "/", "/tmp")])
+        assert sorted(k, key=int) == ["10", "11", "13", "14"], k
+        assert "2 pass(es), 0 process(es)" in out and out.count("SLEEP") == 1, out
+        k, out = sweep_run([(20, "/rootfs", "/")], spawn=(20, 21))
+        assert k == ["20", "21"] and "3 pass(es), 0 process(es)" in out, (k, out)
+        k, out = sweep_run([(30, "/rootfs", "/")], respawn_forever=True)
+        assert k == ["30", "31", "32"] and "3 pass(es), 1 process(es)" in out, (k, out)
+        k, out = sweep_run([(40, "/", "/")])
+        assert k == [] and "1 pass(es), 0 process(es)" in out and "SLEEP" not in out, (k, out)
 
     # system_unmount with a fake /proc/mounts: the report saved first, every mount under /rootfs taken down
     # deepest first, userdata made read-only when it will not go, other stubborn mounts detached.
-    fns = _shell_fn(code, "system_save_report") + _shell_fn(code, "system_unmount")
+    fns = "".join(_shell_fn(init, f) for f in ("system_save_report", "system_unmount", "system_retry", "system_data_off"))
     with tempfile.TemporaryDirectory(prefix="techo5-rooksu-") as td:
         td = Path(td)
         (td / "run").mkdir()
@@ -686,7 +744,9 @@ def test_rook_system_mode() -> None:
                 "tmpfs /rootfs/var/log tmpfs rw 0 0\n"
                 "/dev/mmcblk0p13 /rootfs/var/lib/bluetooth ext4 rw,noatime,commit=60 0 0\n")
 
-        def run(mounts_text, stuck=(), ro_fails=()):
+        def run(mounts_text, stuck=(), ro_fails=(), busy_twice=()):
+            for c in td.glob("cnt-*"):
+                c.unlink()
             mounts.write_text(mounts_text)
             trace.write_text("")
             s5 = td / "data" / "techo5-linux" / "spot618-s5.log"
@@ -699,9 +759,15 @@ S5_LOG={s5}
 log() {{ echo "LOG $*" >> {trace}; }}
 sync() {{ echo "SYNC" >> {trace}; }}
 timeout() {{ shift; "$@"; }}
+beat() {{ :; }}
+sleep() {{ echo "SLEEP" >> {trace}; }}
 umount() {{
 	if [ "$1" = -l ]; then echo "LAZY $2" >> {trace}; sed -i "\\# $2 #d" {mounts}; return 0; fi
 	case " {" ".join(stuck)} " in *" $1 "*) echo "BUSY $1" >> {trace}; return 1 ;; esac
+	case " {" ".join(busy_twice)} " in *" $1 "*)
+		c={td}/cnt-$(echo "$1" | tr / _); n=$(cat "$c" 2>/dev/null || echo 0); echo $((n + 1)) > "$c"
+		[ "$n" -ge 2 ] || {{ echo "BUSY $1" >> {trace}; return 1; }} ;;
+	esac
 	echo "UMOUNT $1" >> {trace}; sed -i "\\# $1 #d" {mounts}
 }}
 mount() {{
@@ -723,10 +789,18 @@ mount() {{
         assert s5.read_text() == "VERDICT: RETURN: test\n" and stat.S_IMODE(s5.stat().st_mode) == 0o600
         assert tr.index("LOG system mode: report saved to /data/techo5-linux/spot618-s5.log") < tr.index("UMOUNT /rootfs/var/lib/bluetooth")
         assert "mmcblk0p13" not in left and tr[-1].startswith("LOG system mode: userdata mounts after the unmount: (none")
-        # userdata busy: made read-only, nothing detached lazily; another busy mount: detached
+        # the final line is in the /run report, not written to /data after userdata went away
+        assert (td / "run" / "report.tmp").read_text().splitlines()[-1].startswith("system mode: userdata mounts after the unmount:")
+        assert "after the unmount" not in s5.read_text()
+        # userdata busy: 3 tries, then made read-only, nothing detached lazily; another busy mount: detached
         tr, left, s5 = run(base, stuck=("/rootfs/data", "/rootfs/run"))
         assert "REMOUNT-RO /rootfs/data" in tr and "LAZY /rootfs/data" not in tr and "LAZY /rootfs/run" in tr, tr
-        assert "/dev/mmcblk0p13 /rootfs/data ext4 ro," in left and " rw," not in left.split("/rootfs/data")[1].split("\n")[0]
+        assert tr.count("BUSY /rootfs/data") == 3 and tr.count("BUSY /rootfs/run") == 1, tr
+        assert "/dev/mmcblk0p13 /rootfs/data ext4 ro," in left and " rw," not in left.split("/rootfs/data")[1].split("\n")[0], (tr, left)
+        # userdata busy for a moment (a killed process still closing files): unmounted on the third try
+        tr, left, s5 = run(base, busy_twice=("/rootfs/data",))
+        assert tr.count("BUSY /rootfs/data") == 2 and "UMOUNT /rootfs/data" in tr and "REMOUNT-RO /rootfs/data" not in tr, tr
+        assert "mmcblk0p13" not in left
         # a bind of userdata that will not go either: read-only too (the filesystem goes read-only with it)
         tr, left, s5 = run(base, stuck=("/rootfs/var/lib/bluetooth", "/rootfs/data"))
         assert "REMOUNT-RO /rootfs/var/lib/bluetooth" in tr and "REMOUNT-RO /rootfs/data" in tr, tr
@@ -734,6 +808,9 @@ mount() {{
         tr, left, s5 = run(base, stuck=("/rootfs/data",), ro_fails=("/rootfs/data",))
         assert any("could neither be unmounted nor made read-only" in l for l in tr), tr
         assert any("userdata stays read-write at /rootfs/data" in l for l in tr), tr
+        assert tr.count("ROFAIL /rootfs/data") == 6 and "LAZY /rootfs/data" not in tr, tr
+        # ... and userdata still read-write there: the final line goes to the saved report as well
+        assert s5.read_text().splitlines()[-1].startswith("system mode: userdata mounts after the unmount: /rootfs/data rw,")
         # userdata not mounted read-write by the system (boot.sh never got that far): no report on /data
         tr, left, s5 = run(base.replace("/dev/mmcblk0p13 /rootfs/data ext4 rw,", "/dev/mmcblk0p13 /rootfs/data ext4 ro,"))
         assert not s5.exists() and any("the report stays in /run" in l for l in tr), tr

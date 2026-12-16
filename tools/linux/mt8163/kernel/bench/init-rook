@@ -508,12 +508,16 @@ cleanup_and_reboot() {
 	[ -n "$TTY_LOOP_PID" ] && kill -9 "$TTY_LOOP_PID" 2>/dev/null || true
 	[ -n "$SYS_PID" ] && kill -9 "$SYS_PID" 2>/dev/null || true
 	killall -9 dropbear udhcpc wpa_supplicant 2>/dev/null || true
-	for p in /proc/[0-9]*; do
-		pid=${p#/proc/}
-		[ "$pid" = "$$" ] || [ "$pid" = "$WDT_PID" ] && continue
-		r=$(readlink "$p/root" 2>/dev/null || true)
-		case "$r" in /rootfs*|/store*|/data*) kill -9 "$pid" 2>/dev/null || true ;; esac
-	done
+	if [ "$SYSTEM_MODE" = 1 ]; then
+		system_kill_sweep
+	else
+		for p in /proc/[0-9]*; do
+			pid=${p#/proc/}
+			[ "$pid" = "$$" ] || [ "$pid" = "$WDT_PID" ] && continue
+			r=$(readlink "$p/root" 2>/dev/null || true)
+			case "$r" in /rootfs*|/store*|/data*) kill -9 "$pid" 2>/dev/null || true ;; esac
+		done
+	fi
 	sleep 1
 	if [ "$SYSTEM_MODE" = 1 ]; then
 		system_unmount
@@ -613,6 +617,7 @@ start_usb_console() {
 SYSTEM_MODE=0
 SYS_PID=""
 SM_ROUTE_GATE=240
+RECOVERY_DEV=/dev/mmcblk0p10
 S5_LOG=/rootfs/data/techo5-linux/spot618-s5.log
 if [ -r /system-mode ] && [ -r /lib/sysinit-lib.sh ] &&
 	[ "$(head -n 1 /board 2>/dev/null | tr -d '\r \t')" = rook ]; then
@@ -622,7 +627,7 @@ fi
 # Sectors written per partition (absolute counts since boot; field 7 of each partition's stat).
 emmc_parts() {
 	ep_o=""
-	for ep_n in misc:"$MISC_DEV" boot:"$BOOT_DEV" recovery:/dev/mmcblk0p10 store:"$STORE_DEV" data:"$DATA_DEV"; do
+	for ep_n in misc:"$MISC_DEV" boot:"$BOOT_DEV" recovery:"$RECOVERY_DEV" store:"$STORE_DEV" data:"$DATA_DEV"; do
 		ep_d=${ep_n#*:}
 		ep_s=$(awk '{print $7}' "/sys/class/block/${ep_d##*/}/stat" 2>/dev/null)
 		ep_o="$ep_o ${ep_n%%:*}=${ep_s:-?}"
@@ -650,6 +655,32 @@ system_save_report() {
 	timeout 5 sync 2>/dev/null || true
 }
 
+# The system's processes, before its mounts come down: every process whose root or working directory is under
+# /rootfs, /store or /data (the chroot's, and a console shell sitting in one), killed in up to 3 passes, so
+# children forked while a pass ran (techo5-run, boot.sh's keepers) are caught by the next. A killed process
+# has no root any more and is not counted again. PID 1 and the watchdog feeder are never touched.
+system_kill_sweep() {
+	ks_n=0
+	ks_hit=0
+	while [ "$ks_n" -lt 3 ]; do
+		ks_n=$((ks_n + 1))
+		ks_hit=0
+		for p in /proc/[0-9]*; do
+			pid=${p#/proc/}
+			[ "$pid" = "$$" ] || [ "$pid" = "$WDT_PID" ] && continue
+			r=$(readlink "$p/root" 2>/dev/null || true)
+			c=$(readlink "$p/cwd" 2>/dev/null || true)
+			case "$r:$c" in /rootfs*|/store*|/data*|*:/rootfs*|*:/store*|*:/data*) ;; *) continue ;; esac
+			kill -9 "$pid" 2>/dev/null || true
+			ks_hit=$((ks_hit + 1))
+		done
+		[ "$ks_hit" = 0 ] && break
+		beat
+		sleep 1
+	done
+	log "system mode: kill sweep: $ks_n pass(es), $ks_hit process(es) killed in the last"
+}
+
 # Every mount under /rootfs, deepest first (boot.sh's own mounts too: userdata at /data, the Bluetooth
 # state bind, the tmpfs on /var/log and /var/tmp, which kept userdata busy when only the init's own binds
 # were taken down). A userdata mount that will not go is made read-only instead (that remounts the
@@ -660,20 +691,48 @@ system_unmount() {
 	awk '$2 ~ /^\/rootfs\// {print length($2) " " $1 " " $2}' /proc/mounts 2>/dev/null | sort -rn > /run/sm-umount.list
 	while read -r _ su_dev su_mp; do
 		[ -n "$su_mp" ] || continue
-		timeout 5 umount "$su_mp" 2>/dev/null && continue
-		if [ "$su_dev" = "$DATA_DEV" ]; then
-			mount -o remount,ro "$su_mp" 2>/dev/null ||
-				log "WARN: system mode: $su_mp ($su_dev) could neither be unmounted nor made read-only"
-		else
-			umount -l "$su_mp" 2>/dev/null || true
+		if [ "$su_dev" != "$DATA_DEV" ]; then
+			timeout 5 umount "$su_mp" 2>/dev/null || umount -l "$su_mp" 2>/dev/null || true
+			continue
 		fi
+		# Userdata: never detached lazily (that leaves it mounted read-write). A process that was still
+		# closing its files can hold it for a moment, so up to 3 tries to unmount, then up to 3 to make
+		# it read-only.
+		system_data_off "$su_mp" ||
+			log "WARN: system mode: $su_mp ($su_dev) could neither be unmounted nor made read-only"
 	done < /run/sm-umount.list
 	awk -v d="$DATA_DEV" '$1==d && ("," $4 ",") ~ /,rw,/ {print $2}' /proc/mounts 2>/dev/null > /run/sm-data-rw.list
 	while read -r su_mp; do
-		mount -o remount,ro "$su_mp" 2>/dev/null || log "WARN: system mode: userdata stays read-write at $su_mp"
+		system_retry mount -o remount,ro "$su_mp" || log "WARN: system mode: userdata stays read-write at $su_mp"
 	done < /run/sm-data-rw.list
 	timeout 5 sync 2>/dev/null || true
-	log "system mode: userdata mounts after the unmount: $(grep "^$DATA_DEV " /proc/mounts 2>/dev/null | cut -d' ' -f2,4 | tr '\n' ';')(none left is the goal)"
+	su_line="system mode: userdata mounts after the unmount: $(grep "^$DATA_DEV " /proc/mounts 2>/dev/null | cut -d' ' -f2,4 | tr '\n' ';')(none left is the goal)"
+	log "$su_line"
+	# The report in /run gets the line too; the copy on /data only while userdata is still read-write there.
+	echo "$su_line" >> /run/report.tmp 2>/dev/null
+	case "$(awk '$2=="/rootfs/data" {print $1 " " $4}' /proc/mounts 2>/dev/null | tail -n 1)" in
+	"$DATA_DEV rw,"*) [ -f "$S5_LOG" ] && echo "$su_line" >> "$S5_LOG" 2>/dev/null ;;
+	esac
+}
+
+# system_retry CMD...: CMD up to 3 times, a second apart (the heartbeat kept); its status.
+system_retry() {
+	sr_i=0
+	while [ "$sr_i" -lt 3 ]; do
+		timeout 5 "$@" 2>/dev/null && return 0
+		sr_i=$((sr_i + 1))
+		[ "$sr_i" -lt 3 ] || break
+		beat
+		sleep 1
+	done
+	return 1
+}
+
+# system_data_off MOUNTPOINT: a userdata mount unmounted, or else read-only (which makes the filesystem
+# itself read-only, its journal clean).
+system_data_off() {
+	system_retry umount "$1" && return 0
+	system_retry mount -o remount,ro "$1"
 }
 
 rook_system_main() {
@@ -692,6 +751,21 @@ rook_system_main() {
 		cleanup_and_reboot "FALLBACK: system mode: $STORE_DEV is not the one partition named system (by name: ${sm_sys:-none})"
 	{ [ -b "$DATA_DEV" ] && [ "$sm_ud" = "$DATA_DEV" ]; } ||
 		cleanup_and_reboot "FALLBACK: system mode: $DATA_DEV is not the one partition named userdata (by name: ${sm_ud:-none})"
+	# MISC (p8, its BCB cleared above) and recovery (p10, this very image) read-only while the system runs, so
+	# only userdata can be written. Nothing on the way back writes either: TOPRGU resets the unit with no
+	# reboot command, and the host restores recovery from 4.9.
+	grep -qi '^PARTNAME=misc$' "$MISC_UEVENT" 2>/dev/null ||
+		cleanup_and_reboot "FALLBACK: system mode: $MISC_DEV is not the partition named misc"
+	sm_rec=$(sl_part_by_name recovery)
+	{ [ -b "$RECOVERY_DEV" ] && [ "$sm_rec" = "$RECOVERY_DEV" ]; } ||
+		cleanup_and_reboot "FALLBACK: system mode: $RECOVERY_DEV is not the one partition named recovery (by name: ${sm_rec:-none})"
+	for sm_ro in "$MISC_DEV" "$RECOVERY_DEV"; do
+		if blockdev --setro "$sm_ro" 2>/dev/null; then
+			log "system mode: $sm_ro read-only"
+		else
+			log "WARN: blockdev --setro $sm_ro failed"
+		fi
+	done
 	blockdev --setro "$STORE_DEV" 2>/dev/null || log "WARN: blockdev --setro $STORE_DEV failed"
 	mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store 2>/dev/null ||
 		cleanup_and_reboot "FALLBACK: system mode: cannot mount $STORE_DEV at /store"
