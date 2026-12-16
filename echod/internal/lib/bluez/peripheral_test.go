@@ -796,6 +796,38 @@ func TestPeripheralPairingCoordinatesWithAdapter(t *testing.T) {
 		t.Fatalf("after Adapter.Pairing(false): pairable=%v discoverable=%v timeout=%d",
 			f.propBool("Pairable"), f.propBool("Discoverable"), f.propUint32("PairableTimeout"))
 	}
+	// The reverse order: owner pairing starts and ends while a window stays open. The window gets
+	// its own bounded timeout back and its agent as default; closing it then ends Pairable.
+	p3 := testOpenPeripheral(t, root)
+	defer p3.Close()
+	if err := p3.EnablePairing(); err != nil {
+		t.Fatalf("p3.EnablePairing: %v", err)
+	}
+	if err := a.Pairing(true); err != nil {
+		t.Fatalf("Adapter.Pairing(true) in p3's window: %v", err)
+	}
+	if got := f.propUint32("PairableTimeout"); got != 0 {
+		t.Fatalf("PairableTimeout during owner pairing = %d, want 0", got)
+	}
+	if err := a.Pairing(false); err != nil {
+		t.Fatalf("Adapter.Pairing(false) in p3's window: %v", err)
+	}
+	if !f.propBool("Pairable") || f.propUint32("PairableTimeout") != peripheralPairableTimeout {
+		t.Fatalf("window after owner pairing ended: pairable=%v timeout=%d, want true and %d",
+			f.propBool("Pairable"), f.propUint32("PairableTimeout"), peripheralPairableTimeout)
+	}
+	f.mu.Lock()
+	defP3 := f.defaultAgent
+	f.mu.Unlock()
+	if defP3 != testAgentPath(p3) {
+		t.Fatalf("default agent after owner pairing ended in a window = %q, want the window's %q", defP3, testAgentPath(p3))
+	}
+	if err := p3.Close(); err != nil {
+		t.Fatalf("p3.Close: %v", err)
+	}
+	if f.propBool("Pairable") || f.propUint32("PairableTimeout") != defaultPairableTimeout {
+		t.Fatalf("after p3.Close: pairable=%v timeout=%d", f.propBool("Pairable"), f.propUint32("PairableTimeout"))
+	}
 }
 
 // If enabling Pairable fails midway, PairableTimeout is restored, no peripheral agent is left

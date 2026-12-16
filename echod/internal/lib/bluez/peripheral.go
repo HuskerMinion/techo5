@@ -352,6 +352,7 @@ func (p *Peripheral) EnablePairing() error {
 	approvedMu.Unlock()
 
 	pairableHolders[p.adapter]++
+	windowsOpen[p.adapter]++
 	activePeripheralAg = append(activePeripheralAg, activeAgent{conn: p.conn, path: path})
 	p.mu.Lock()
 	p.pairing = true
@@ -392,6 +393,12 @@ func (p *Peripheral) DisablePairing() {
 		pairableHolders[p.adapter]--
 		if pairableHolders[p.adapter] == 0 {
 			delete(pairableHolders, p.adapter)
+		}
+	}
+	if windowsOpen[p.adapter] > 0 {
+		windowsOpen[p.adapter]--
+		if windowsOpen[p.adapter] == 0 {
+			delete(windowsOpen, p.adapter)
 		}
 	}
 	removeActivePeripheralAgentLocked(path)

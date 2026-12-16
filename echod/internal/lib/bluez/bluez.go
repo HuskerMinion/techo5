@@ -738,6 +738,7 @@ func (a *Adapter) Pairing(on bool) error {
 			return err
 		}
 		if err := a.setCtx(ctx, "Pairable", true); err != nil {
+			a.restoreWindowTimeout()
 			return err
 		}
 		if err := a.setCtx(ctx, "Discoverable", true); err != nil {
@@ -747,6 +748,7 @@ func (a *Adapter) Pairing(on bool) error {
 				_ = a.setCtx(rbCtx, "Pairable", false)
 				rbCancel()
 			}
+			a.restoreWindowTimeout()
 			return err
 		}
 		if !a.discoverable {
@@ -782,6 +784,8 @@ func (a *Adapter) Pairing(on bool) error {
 		if err := a.setCtx(ctx, "PairableTimeout", defaultPairableTimeout); err != nil {
 			slog.Debug("bluez: could not restore pairable timeout", "adapter", a.path, "err", err)
 		}
+	} else {
+		a.restoreWindowTimeout()
 	}
 	// If an Improv peripheral window is still open and no adapter is discoverable, restore its agent.
 	if len(activePeripheralAg) > 0 && len(adapterDiscoverable) == 0 {
@@ -791,6 +795,21 @@ func (a *Adapter) Pairing(on bool) error {
 		}
 	}
 	return nil
+}
+
+// restoreWindowTimeout gives a Wi-Fi setup window still open on this adapter its bounded
+// PairableTimeout back once no owner pairing keeps it discoverable: Pairing(true) set none, and left
+// that way a crash before the window closed would leave the adapter pairable for good. Called with
+// pairingMu held.
+func (a *Adapter) restoreWindowTimeout() {
+	if windowsOpen[a.path] == 0 || adapterDiscoverable[a.path] > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+	if err := a.setCtx(ctx, "PairableTimeout", peripheralPairableTimeout); err != nil {
+		slog.Warn("bluez: could not give the setup window its pairable timeout back", "adapter", a.path, "err", err)
+	}
 }
 
 // SetPairable sets whether the adapter bonds, and says what it was so the caller can put it back. Off,
@@ -1051,6 +1070,9 @@ var (
 	pairingMu           sync.Mutex
 	pairableHolders     = map[dbus.ObjectPath]int{}
 	adapterDiscoverable = map[dbus.ObjectPath]int{}
+	// windowsOpen counts the Wi-Fi setup windows holding Pairable on each adapter, so a pairing the
+	// owner ends while one is still open gives it back its own bounded timeout.
+	windowsOpen         = map[dbus.ObjectPath]int{}
 	activePeripheralAg  []activeAgent
 	registeredAdapter   *Adapter
 	pairableCleanupBusy = map[dbus.ObjectPath]bool{}
