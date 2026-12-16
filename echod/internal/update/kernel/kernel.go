@@ -130,7 +130,7 @@ var boardSpecs = map[Board]boardSpec{
 	Athena:   {partition: "boot", image: "boot-athena.img", what: "the 2nd gen Show 8"},
 	Skylight: {partition: "recovery", image: "boot-skylight.img", what: "the Skylight Calendar"},
 	Cronos: {partition: "boot", image: "boot-cronos.img", pair618: true, pinned49: &pinnedCronos49,
-		boot618: cronosBoot, what: "the 2nd gen Show 5"},
+		boot618: cronos618Boot, what: "the 2nd gen Show 5"},
 	Rook: {partition: "boot", image: "boot-rook.img", pair618: true, pinned49: &pinnedRook49,
 		boot618: rookBoot, what: "the Echo Spot"},
 }

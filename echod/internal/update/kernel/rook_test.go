@@ -204,9 +204,42 @@ func TestRookImageIsToldByItsDeviceTree(t *testing.T) {
 	if _, err := checkShipped618(Rook, two); err != nil {
 		t.Fatalf("two trees: %v", err)
 	}
-	// The cronos rule is what it was: the command line alone.
+	// A cronos takes its own image, with or without a tree of its own, and never the Spot's.
 	if _, err := checkShippedCronos(cronos); err != nil {
 		t.Fatal(err)
+	}
+	withTree := mkImageWithKernel(append(bytes.Clone(k), mkFDT("amazon,cronos", "mediatek,mt8163")...), "c", cronos618Cmdline, true)
+	if _, err := checkShippedCronos(withTree); err != nil {
+		t.Fatalf("a cronos image with its tree: %v", err)
+	}
+	for name, img := range map[string][]byte{"rook": rook, "two trees, the Spot's second": two} {
+		if _, err := checkShippedCronos(img); err == nil {
+			t.Errorf("%s: passed as the cronos 6.18 kernel", name)
+		}
+	}
+}
+
+// A Spot image is refused on a cronos everywhere it could be written or put back.
+func TestCronosRefusesARookImage(t *testing.T) {
+	rook := mkRookImage(t, "6.18 spot")
+	cur := mkCronosImage(t, "6.18.a", cronos618Cmdline, true)
+	if err := Cronos.mayOverwrite(rook); err == nil {
+		t.Fatal("a cronos may overwrite a Spot image")
+	}
+	// Not written over: a partition holding a Spot image.
+	r := newCronosRig(t, rook, nil)
+	if err := r.p.writeBoot(mkCronosImage(t, "6.18.b", cronos618Cmdline, true)); err == nil || !r.holds(rook) {
+		t.Fatalf("written over a Spot image: %v", err)
+	}
+	// Not prepared from a slot.
+	r2 := newCronosRig(t, cur, nil)
+	if ok, err := Prepare(r2.p, slotWith(t, rook), "618"); err == nil || ok || !r2.holds(cur) {
+		t.Fatalf("a Spot kernel was prepared on a cronos: %v, %v", ok, err)
+	}
+	// Not put back from prev.img.
+	r3 := newCronosRig(t, cur, rook)
+	if err := r3.p.restore(); err == nil || !r3.holds(cur) {
+		t.Fatalf("a Spot image was put back on a cronos: %v", err)
 	}
 }
 

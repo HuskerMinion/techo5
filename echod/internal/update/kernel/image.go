@@ -375,12 +375,12 @@ func checkShipped618(b Board, data []byte) (*image, error) {
 // device tree appended to Image.gz in the kernel part: rook's has "amazon,rook" in its root
 // compatible (check-boot.py checks the same).
 
-// rookBoot is whether im is TECHO5's 6.18 Spot kernel: cronosBoot's header and command line, and an
-// appended device tree whose root compatible names amazon,rook.
-func rookBoot(im *image) bool {
-	if !cronosBoot(im) {
-		return false
-	}
+// cronos618Boot is whether im is TECHO5's 6.18 cronos kernel: cronosBoot's header and command line,
+// and no appended device tree naming amazon,rook (the Spot's image has the same command line).
+func cronos618Boot(im *image) bool { return cronosBoot(im) && !namesRook(im) }
+
+// namesRook is whether a device tree appended to im's kernel has amazon,rook in its root compatible.
+func namesRook(im *image) bool {
 	for _, dt := range appendedDTBs(im.part(im.kernelAt, im.kernelSize)) {
 		for _, c := range rootCompatible(dt) {
 			if c == "amazon,rook" {
@@ -390,6 +390,10 @@ func rookBoot(im *image) bool {
 	}
 	return false
 }
+
+// rookBoot is whether im is TECHO5's 6.18 Spot kernel: cronosBoot's header and command line, and an
+// appended device tree whose root compatible names amazon,rook.
+func rookBoot(im *image) bool { return cronosBoot(im) && namesRook(im) }
 
 const fdtMagic = 0xd00dfeed
 
