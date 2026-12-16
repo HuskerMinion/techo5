@@ -251,14 +251,26 @@ const HasJack = true
 // the routes have not been tried together on this board.
 const HasBoth = false
 
-// PlaybackDevice is the codec's playback PCM on 4.9, which the card takes at Rate as it is: hwRate is
-// Rate and nothing is trimmed after the volume (see paths_cronos.go for the board where neither
-// holds). On 6.18 the playback is found by name instead (namedPlaybackCard).
+// PlaybackDevice is the codec's playback PCM: device 23 on 4.9, and on 6.18 card mt8163rook's
+// MultiMedia1_Playback at device 0. The daemon finds the 6.18 one by name (namedPlaybackCard); this is
+// what tools such as `echod tools play` default to.
+var PlaybackDevice = spotPlaybackDevice(layout.SpotMainline())
+
+// spotPlaybackDevice is PlaybackDevice as a function of whether the kernel is mainline, so both are
+// testable on any host.
+func spotPlaybackDevice(mainline bool) int {
+	if mainline {
+		return 0
+	}
+	return 23
+}
+
+// The card takes Rate as it is: hwRate is Rate and nothing is trimmed after the volume (see
+// paths_cronos.go for the board where neither holds).
 const (
-	PlaybackDevice = 23
-	hwRate         = Rate
-	hwTrimDB       = 0.0
-	hwBits         = Bits
+	hwRate   = Rate
+	hwTrimDB = 0.0
+	hwBits   = Bits
 )
 
 // ownVolumeTable is whether the unit's AFE.cfg volume table is used in place of firstCurves: only

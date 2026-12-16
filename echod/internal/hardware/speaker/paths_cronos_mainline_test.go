@@ -24,7 +24,7 @@ func TestCronosPlaybackChoice(t *testing.T) {
 		{"6.18 with playback later", true, true, nil, playFound},
 	}
 	for _, c := range cases {
-		if got := cronosPlayback(c.mainline, c.found, c.err); got != c.want {
+		if got := namedPlayback(c.mainline, c.found, c.err); got != c.want {
 			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
 		}
 	}

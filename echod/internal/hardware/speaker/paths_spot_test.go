@@ -73,16 +73,25 @@ func TestTheSpotSpeakerGainRaisesDriverGainOnSpeakerOnly(t *testing.T) {
 	}
 }
 
+// pinSpotKernel sets the values that follow the Spot's kernel (DRAMHold, PlaybackDevice) to 4.9's or
+// 6.18's for one test. A test host on a non-4.x kernel reads as 6.18, so a test that depends on them
+// says which it means.
+func pinSpotKernel(t *testing.T, mainline bool) {
+	t.Helper()
+	hold, dev := DRAMHold, PlaybackDevice
+	t.Cleanup(func() { DRAMHold, PlaybackDevice = hold, dev })
+	DRAMHold, PlaybackDevice = spotDRAMHold(mainline), spotPlaybackDevice(mainline)
+}
+
 // On 4.9 the Spot holds pcmC0D1c and plays on device 23; on 6.18 that node is the microphones'
-// capture, so nothing is held. Independent of the host kernel.
+// capture, so nothing is held, and the playback is device 0.
 func TestTheSpotDRAMHoldByKernel(t *testing.T) {
-	if got := spotDRAMHold(false); got != "/dev/snd/pcmC0D1c" {
-		t.Errorf("4.9 Spot DRAM hold = %q, want /dev/snd/pcmC0D1c", got)
+	pinSpotKernel(t, false)
+	if DRAMHold != "/dev/snd/pcmC0D1c" || PlaybackDevice != 23 {
+		t.Errorf("4.9 Spot: hold %q, device %d; want /dev/snd/pcmC0D1c, 23", DRAMHold, PlaybackDevice)
 	}
-	if got := spotDRAMHold(true); got != "" {
-		t.Errorf("6.18 Spot DRAM hold = %q, want none", got)
-	}
-	if PlaybackDevice != 23 {
-		t.Errorf("4.9 Spot playback device = %d, want 23", PlaybackDevice)
+	pinSpotKernel(t, true)
+	if DRAMHold != "" || PlaybackDevice != 0 {
+		t.Errorf("6.18 Spot: hold %q, device %d; want none, 0", DRAMHold, PlaybackDevice)
 	}
 }

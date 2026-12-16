@@ -23,7 +23,7 @@ func openDevice(f cardFormat) (playback, *alsa.Mixer, *os.File, bool, error) {
 	mainline := false
 	if id, onMainline := namedPlaybackCard(layout.Board, layout.CronosMainline(), layout.SpotMainline()); id != "" {
 		c, d, found, err := alsa.FindPCM(id, "MultiMedia1_Playback", false)
-		switch pick := cronosPlayback(onMainline, found, err); pick {
+		switch pick := namedPlayback(onMainline, found, err); pick {
 		case playNone:
 			return nil, nil, nil, false, ErrNoPlayback
 		case playError:

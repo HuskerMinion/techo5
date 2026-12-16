@@ -2,7 +2,7 @@
 
 package speaker
 
-// playChoice is what cronosPlayback decides about the playback PCM lookup.
+// playChoice is what namedPlayback decides about the playback PCM lookup.
 type playChoice int
 
 const (
@@ -32,11 +32,10 @@ func namedPlaybackCard(board string, cronosMainline, spotMainline bool) (string,
 	return "", false
 }
 
-// cronosPlayback maps the lookup of a named playback front end (namedPlaybackCard) to what openDevice
-// does. On a
-// mainline kernel a missing card, or a card with no playback stream (the 6.18 card is capture-only),
-// is playNone, never the 4.9 branch. On 4.9 nothing changes: found uses it, an error stays an error.
-func cronosPlayback(mainline, found bool, err error) playChoice {
+// namedPlayback maps the lookup of a named playback front end (namedPlaybackCard) to what openDevice
+// does. On a mainline kernel a missing card, or a card with no playback stream (the 6.18 Show 5's card
+// is capture-only), is playNone, never the 4.9 branch. On 4.9 nothing changes: found uses it, an error stays an error.
+func namedPlayback(mainline, found bool, err error) playChoice {
 	if mainline {
 		if found && err == nil {
 			return playFound
