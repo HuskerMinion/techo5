@@ -213,3 +213,77 @@ func TestWeatherPageSunriseTintAndSwitchOff(t *testing.T) {
 		t.Errorf("sunrise tint applied during polar day/night: polar=(%d,%d) midday=(%d,%d)", polarR, polarB, noonR, noonB)
 	}
 }
+
+// When Home Assistant reports temperature with no condition (for example NWS setting state to
+// "unknown", #1039), the clock and weather page still render the temperature without drawing a
+// stray icon or "unknown" text.
+func TestWeatherEmptyConditionRendersWithoutIcon(t *testing.T) {
+	// weatherIcon must leave the canvas untouched for empty, unknown, and unavailable conditions.
+	iconImg := image.NewRGBA(image.Rect(0, 0, 120, 120))
+	blank := append([]byte(nil), iconImg.Pix...)
+	ir := newRenderer(iconImg)
+	for _, cond := range []string{"", "unknown", "unavailable"} {
+		ir.weatherIcon(cond, 60, 60, 48)
+		if !bytes.Equal(iconImg.Pix, blank) {
+			t.Errorf("weatherIcon(%q) painted pixels on a blank canvas", cond)
+		}
+	}
+	ir.weatherIcon("cloudy", 60, 60, 48)
+	if bytes.Equal(iconImg.Pix, blank) {
+		t.Error("weatherIcon(\"cloudy\") painted nothing")
+	}
+
+	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
+	drawClock := func(w home.Weather) ([]byte, image.Rectangle) {
+		img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+		r := newRenderer(img)
+		r.draw(scene{now: at, phase: "idle", weather: w, style: styleFacts{chosen: true}})
+		return img.Pix, r.weatherAt
+	}
+
+	nonePix, noneAt := drawClock(home.Weather{})
+	tempOnlyPix, tempOnlyAt := drawClock(home.Weather{Temp: "72°"})
+	unknownPix, unknownAt := drawClock(home.Weather{Condition: "unknown", Temp: "72°"})
+	cloudyPix, cloudyAt := drawClock(home.Weather{Condition: "cloudy", Temp: "72°"})
+	unknownOnlyPix, unknownOnlyAt := drawClock(home.Weather{Condition: "unknown"})
+
+	if !noneAt.Empty() {
+		t.Errorf("empty weather set tap rect %v", noneAt)
+	}
+	if tempOnlyAt.Empty() {
+		t.Fatal("temperature with empty condition did not draw a weather tap rect")
+	}
+	if bytes.Equal(tempOnlyPix, nonePix) {
+		t.Error("temperature with empty condition drew nothing on the clock face")
+	}
+	if !bytes.Equal(tempOnlyPix, unknownPix) || tempOnlyAt != unknownAt {
+		t.Errorf("unknown condition rendered differently from empty condition (tap %v vs %v)", unknownAt, tempOnlyAt)
+	}
+	if bytes.Equal(tempOnlyPix, cloudyPix) || tempOnlyAt.Dx() >= cloudyAt.Dx() {
+		t.Errorf("empty condition appears to have reserved icon/text width (%v vs cloudy %v)", tempOnlyAt, cloudyAt)
+	}
+	if !bytes.Equal(unknownOnlyPix, nonePix) || !unknownOnlyAt.Empty() {
+		t.Errorf("unknown condition without temperature drew or set tap rect %v", unknownOnlyAt)
+	}
+
+	drawPage := func(w home.Weather) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+		r := newRenderer(img)
+		r.draw(scene{now: at, phase: "idle", showWeather: true, weather: w})
+		return img.Pix
+	}
+	emptyPage := drawPage(home.Weather{})
+	tempOnlyPage := drawPage(home.Weather{Temp: "72°"})
+	unknownPage := drawPage(home.Weather{Condition: "unknown", Temp: "72°"})
+	cloudyPage := drawPage(home.Weather{Condition: "cloudy", Temp: "72°"})
+
+	if bytes.Equal(tempOnlyPage, emptyPage) {
+		t.Error("weather page with temperature and empty condition drew nothing")
+	}
+	if !bytes.Equal(tempOnlyPage, unknownPage) {
+		t.Error("weather page rendered unknown condition differently from empty condition")
+	}
+	if bytes.Equal(tempOnlyPage, cloudyPage) {
+		t.Error("weather page with empty condition matched cloudy icon rendering")
+	}
+}

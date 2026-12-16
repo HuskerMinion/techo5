@@ -1481,7 +1481,7 @@ func (r *renderer) weatherMid() int { return r.margin + r.s(15) }
 // as it does on the left, and the HAL 9000 skin's eye keeps its corner, the weather just inside it.
 func (r *renderer) weatherCornerAt(s scene, right bool) {
 	w := s.weather
-	if w.Temp == "" && w.Condition == "" {
+	if w.Temp == "" && conditionWords(w.Condition) == "" {
 		return
 	}
 	// At the top right with an alert, the temperature alone, so the alert's badge fits beside it: the

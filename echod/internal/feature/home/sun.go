@@ -88,9 +88,11 @@ func (f *Feature) SkyAt(cond string, now time.Time) string {
 // SkyNow is the condition a screen shows for now: the reading, or without one today's forecast in its
 // place. The reading has its night form already (Weather); the forecast's day is a daytime forecast,
 // so standing in for the reading after dark it takes the night form here, or the page showed a sun
-// at night. The forecast's own row keeps its day icons.
+// at night. The forecast's own row keeps its day icons. A reading with a temperature but no condition
+// (an observation Home Assistant calls unknown, #1039) is a reading: it gets no sky, rather than the
+// forecast's standing in for a sky nobody observed.
 func (f *Feature) SkyNow(w Weather, days []hass.Day, now time.Time) string {
-	if w.Condition != "" || len(days) == 0 {
+	if w.Condition != "" || w.Temp != "" || len(days) == 0 {
 		return w.Condition
 	}
 	return f.SkyAt(days[0].Condition, now)

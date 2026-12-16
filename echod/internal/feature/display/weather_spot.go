@@ -58,10 +58,16 @@ func (r *roundRenderer) clockWeather(w home.Weather, baseline int) {
 	}
 	const u, gap = 15.0, 12
 	tw := r.width(r.body, line)
-	left := center - (tw+int(2*u)+gap)/2
-	r.weatherIcon(w.Condition, float64(left)+u, float64(baseline)-9, u)
-	r.over.note(image.Rect(left, baseline-9-int(u), left+int(2*u), baseline-9+int(u)))
-	r.text(r.body, line, left+int(2*u)+gap, baseline, colText)
+	icon := 0
+	if conditionWords(w.Condition) != "" {
+		icon = int(2*u) + gap
+	}
+	left := center - (tw+icon)/2
+	if icon > 0 {
+		r.weatherIcon(w.Condition, float64(left)+u, float64(baseline)-9, u)
+		r.over.note(image.Rect(left, baseline-9-int(u), left+int(2*u), baseline-9+int(u)))
+	}
+	r.text(r.body, line, left+icon, baseline, colText)
 }
 
 // weatherFace is today large and the next days along the bottom.
@@ -83,7 +89,7 @@ func (r *roundRenderer) weatherFace(s roundScene) (bolt image.Rectangle) {
 	}
 
 	r.centered(r.label, clockHM(s.now), 62, colDim)
-	if cond == "" && big == "" {
+	if conditionWords(cond) == "" && big == "" {
 		r.weatherIcon("cloudy", center, 170, 44)
 		r.centered(r.title, clip(r.title, r, tr("weather_no_weather_yet"), chord(262)-56), 272, colText)
 		r.paragraph(r.small, tr("weather_no_reading_from_home_assistant"), 310, colDim, 2)
@@ -93,13 +99,19 @@ func (r *roundRenderer) weatherFace(s roundScene) (bolt image.Rectangle) {
 	// Today: the icon left of the reading, the words and the day's range under them.
 	tw := r.width(r.clock, big)
 	const iconU = 44.0
-	left := center - (tw+int(2*iconU)+16)/2
-	r.weatherIcon(cond, float64(left)+iconU, 150, iconU)
-	r.text(r.clock, big, left+int(2*iconU)+16, 190, colText)
+	icon := 0
+	if conditionWords(cond) != "" {
+		icon = int(2*iconU) + 16
+	}
+	left := center - (tw+icon)/2
+	if icon > 0 {
+		r.weatherIcon(cond, float64(left)+iconU, 150, iconU)
+	}
+	r.text(r.clock, big, left+icon, 190, colText)
 	// The bolt goes beside the reading, between y 96 and 214, where the circle is widest: its edge at
 	// y 96, the narrowest point of that band, is edge from the middle. A reading too wide for one each
 	// side leaves the storm without a bolt rather than striking through the words.
-	right := left + int(2*iconU) + 16 + tw
+	right := left + icon + tw
 	edge := int(math.Sqrt(float64(center*center - (center-96)*(center-96))))
 	switch {
 	case right+12+40 <= center+edge-8:
@@ -204,7 +216,7 @@ func (r *roundRenderer) weatherIcon(cond string, x, y, u float64) {
 			r.line(x-0.85*u, yy, x-0.85*u+l*u, yy, w*1.2, colCloud)
 			r.ringAt(x-0.85*u+l*u, yy-0.2*u, 0.2*u-w*0.6, 0.2*u+w*0.6, 0, math.Pi, colCloud)
 		}
-	case "":
+	case "", "unknown", "unavailable":
 	default:
 		r.cloud(x, y, 0.85*u, colCloud)
 	}

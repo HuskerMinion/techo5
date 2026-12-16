@@ -209,6 +209,8 @@ func (r *renderer) weatherIcon(cond string, cx, cy, size int) {
 		r.fog(cx+w/6, cy+w/3, w*3/4)
 	case "exceptional":
 		r.disc(cx, cy, w/4, boltInk())
+	case "", "unknown", "unavailable":
+		return
 	default:
 		r.cloud(cx, cy+w/4, w, cloudInk())
 	}

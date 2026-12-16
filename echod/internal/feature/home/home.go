@@ -788,22 +788,41 @@ func (f *Feature) Weather() Weather {
 		return Weather{}
 	}
 	t := hastate.Get()
-	w := Weather{Condition: t.State(entity)}
-	if w.Condition == "unknown" || w.Condition == "unavailable" {
-		w.Condition = ""
-	}
-	// Nothing from Home Assistant: the device's own, when it has fetched some.
-	if w.Condition == "" {
+	state := t.State(entity)
+	temp, hasTemp := t.Value(entity, "temperature")
+	_, isNum := number(temp)
+	hasTemp = hasTemp && isNum
+	var w Weather
+	switch {
+	case state == "" || state == "unavailable" || (state == "unknown" && !hasTemp):
+		// Nothing usable from Home Assistant: the device's own, when it has fetched some.
 		w = f.ownWeather()
-	} else if temp, ok := t.Value(entity, "temperature"); ok && temp != "" && temp != "None" {
-		unit, _ := t.Value(entity, "temperature_unit")
-		w.Temp = readingTemp(temp, unit == "°F")
-		if h, ok := t.Value(entity, "humidity"); ok && h != "" && h != "None" {
-			w.Humidity = whole(h) + "%"
+	default:
+		// Integrations like NWS report state "unknown" when no present-weather condition is
+		// available while still supplying temperature, humidity and forecasts (#1039). Keep
+		// Home Assistant's reading with no condition rather than dropping it.
+		if state != "unknown" {
+			w.Condition = state
+		}
+		if hasTemp {
+			unit, _ := t.Value(entity, "temperature_unit")
+			w.Temp = readingTemp(temp, unit == "°F")
+			if h, ok := t.Value(entity, "humidity"); ok && isReading(h) {
+				w.Humidity = whole(h) + "%"
+			}
 		}
 	}
-	w.Condition = f.SkyAt(w.Condition, time.Now())
+	if w.Condition != "" {
+		w.Condition = f.SkyAt(w.Condition, time.Now())
+	}
 	return w
+}
+
+// isReading is whether a Home Assistant reading is a number (not "None", "unknown", "NaN", "n/a" and
+// the like), as number reads it.
+func isReading(v string) bool {
+	_, ok := number(v)
+	return ok
 }
 
 // whole is a reading from Home Assistant to the nearest whole number: -1.8 is -2 and -0.4 is 0, not -1

@@ -116,7 +116,7 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 	wx := s.weather
 	sky := conditionWords(wx.Condition)
 	hasTemp := wx.Temp != ""
-	hasIcon := wx.Condition != ""
+	hasIcon := sky != ""
 	hasSkyRow := hasIcon || sky != ""
 	high, low, hasHiLo := weatherRange24(s)
 

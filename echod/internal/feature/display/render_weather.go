@@ -382,7 +382,9 @@ func (r *renderer) weatherPage(s scene) {
 	// The day's weather, large and faint, behind everything.
 	// Sized from the width, not the height: on the Show 5 both give 720, but a taller panel would
 	// grow this until it swallowed the page.
-	r.faded(40, func() { r.weatherIcon(cond, r.w/2, r.h/2+r.s(20), r.w*3/4) })
+	if cond != "" && conditionWords(cond) != "" {
+		r.faded(40, func() { r.weatherIcon(cond, r.w/2, r.h/2+r.s(20), r.w*3/4) })
+	}
 	r.weatherBody(s, cond)
 }
 
@@ -404,12 +406,19 @@ func (r *renderer) weatherBody(s scene, cond string) {
 	at := r.weatherLayout(colW)
 
 	// Today: a big icon, the reading beside it, the day's range and rain beneath.
-	r.weatherIcon(cond, at.icon.X, at.icon.Y, at.iconSize)
+	hasIcon := cond != "" && conditionWords(cond) != ""
+	if hasIcon {
+		r.weatherIcon(cond, at.icon.X, at.icon.Y, at.iconSize)
+	}
 	big := now.Temp
 	if big == "" && len(days) > 0 {
 		big = fmt.Sprintf("%.0f°", days[0].High)
 	}
-	r.text(r.big, big, at.reading.X, at.reading.Y, cream)
+	readingX := at.reading.X
+	if !hasIcon {
+		readingX = r.margin
+	}
+	r.text(r.big, big, readingX, at.reading.Y, cream)
 	// The condition in the sun's pale gold, which a light theme's ground all but swallows: a deeper
 	// gold there.
 	words := sunPale

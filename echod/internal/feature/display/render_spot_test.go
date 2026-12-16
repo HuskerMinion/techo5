@@ -3,6 +3,7 @@
 package display
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
@@ -472,5 +473,63 @@ func TestSpotMusicLabelFallsBackToStation(t *testing.T) {
 	}
 	if got, want := r.musicLabel("PLAYING", "Music Assistant"), "PLAYING · MUSIC ASSISTANT"; got != want {
 		t.Errorf("musicLabel(plain) = %q, want %q", got, want)
+	}
+}
+
+// On the Spot, a reading with temperature and no condition (#1039) renders the temperature centered
+// without a stray cloud icon or "unknown" text on both the clock face and the weather face.
+func TestSpotWeatherEmptyConditionRendersWithoutIcon(t *testing.T) {
+	previewFont(t)
+
+	iconImg := image.NewRGBA(image.Rect(0, 0, 120, 120))
+	blank := append([]byte(nil), iconImg.Pix...)
+	ir := newRoundRenderer(iconImg)
+	for _, cond := range []string{"", "unknown", "unavailable"} {
+		ir.weatherIcon(cond, 60, 60, 24)
+		if !bytes.Equal(iconImg.Pix, blank) {
+			t.Errorf("weatherIcon(%q) painted pixels on a blank canvas", cond)
+		}
+	}
+	ir.weatherIcon("cloudy", 60, 60, 24)
+	if bytes.Equal(iconImg.Pix, blank) {
+		t.Error("weatherIcon(\"cloudy\") painted nothing")
+	}
+
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	drawSpot := func(s roundScene) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, side, side))
+		faceState.set = false
+		newRoundRenderer(img).draw(s)
+		return img.Pix
+	}
+
+	clockNone := drawSpot(roundScene{now: at, phase: "idle", style: styleFacts{chosen: true}})
+	clockTempOnly := drawSpot(roundScene{now: at, phase: "idle", style: styleFacts{chosen: true}, weather: home.Weather{Temp: "72°"}})
+	clockUnknown := drawSpot(roundScene{now: at, phase: "idle", style: styleFacts{chosen: true}, weather: home.Weather{Condition: "unknown", Temp: "72°"}})
+	clockCloudy := drawSpot(roundScene{now: at, phase: "idle", style: styleFacts{chosen: true}, weather: home.Weather{Condition: "cloudy", Temp: "72°"}})
+
+	if bytes.Equal(clockTempOnly, clockNone) {
+		t.Error("Spot clock with temperature and empty condition drew no temperature")
+	}
+	if !bytes.Equal(clockTempOnly, clockUnknown) {
+		t.Error("Spot clock rendered unknown condition differently from empty condition")
+	}
+	if bytes.Equal(clockTempOnly, clockCloudy) {
+		t.Error("Spot clock with empty condition matched cloudy rendering")
+	}
+
+	pageTempOnly := drawSpot(roundScene{now: at, phase: "idle", menuOpen: true, menuMode: modeWeather, weather: home.Weather{Temp: "72°"}})
+	pageUnknown := drawSpot(roundScene{now: at, phase: "idle", menuOpen: true, menuMode: modeWeather, weather: home.Weather{Condition: "unknown", Temp: "72°"}})
+	pageCloudy := drawSpot(roundScene{now: at, phase: "idle", menuOpen: true, menuMode: modeWeather, weather: home.Weather{Condition: "cloudy", Temp: "72°"}})
+	pageEmpty := drawSpot(roundScene{now: at, phase: "idle", menuOpen: true, menuMode: modeWeather})
+
+	if bytes.Equal(pageTempOnly, pageEmpty) {
+		t.Error("Spot weather face with temperature and empty condition fell back to empty state")
+	}
+	if !bytes.Equal(pageTempOnly, pageUnknown) {
+		t.Error("Spot weather face rendered unknown condition differently from empty condition")
+	}
+	if bytes.Equal(pageTempOnly, pageCloudy) {
+		t.Error("Spot weather face with empty condition matched cloudy rendering")
 	}
 }

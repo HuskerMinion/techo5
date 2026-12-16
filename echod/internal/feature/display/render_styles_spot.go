@@ -357,11 +357,15 @@ func (r *roundRenderer) analogFace(s roundScene) {
 	if w := s.weather; w.Temp != "" {
 		const u = 11.0
 		tw := r.width(r.small, w.Temp)
-		left := center - (tw+int(2*u)+8)/2
-		if w.Condition != "" {
+		icon := 0
+		if conditionWords(w.Condition) != "" {
+			icon = int(2*u) + 8
+		}
+		left := center - (tw+icon)/2
+		if icon > 0 {
 			r.weatherIcon(w.Condition, float64(left)+u, 142, u)
 		}
-		r.text(r.small, w.Temp, left+int(2*u)+8, 150, colText)
+		r.text(r.small, w.Temp, left+icon, 150, colText)
 	}
 	day := upper(locale.DayAndNumber(s.now, screenLang()))
 	dw := r.width(r.label, day) + 20
@@ -633,12 +637,16 @@ func (r *roundRenderer) weatherStyleFace(s roundScene) {
 	tf := r.styleFace(true, 64)
 	const u = 26.0
 	tw := r.width(tf, w.Temp)
-	left := center - (tw+int(2*u)+16)/2
-	if w.Condition != "" {
+	icon := 0
+	if conditionWords(w.Condition) != "" {
+		icon = int(2*u) + 16
+	}
+	left := center - (tw+icon)/2
+	if icon > 0 {
 		r.weatherIcon(w.Condition, float64(left)+u, 330, u)
 		r.over.note(image.Rect(left, 330-int(u), left+int(2*u), 330+int(u)))
 	}
-	r.text(tf, w.Temp, left+int(2*u)+16, 352, colText)
+	r.text(tf, w.Temp, left+icon, 352, colText)
 	if sky := conditionWords(w.Condition); sky != "" {
 		r.centered(r.fitted(false, 28, sky, 280), sky, 392, colDim)
 	}
