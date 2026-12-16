@@ -136,8 +136,8 @@ type Entity struct {
 	Step float64 `json:"step,omitempty"`
 	// Text is whether a sensor's state is words rather than a number.
 	Text bool `json:"text,omitempty"`
-	// Category files the entity under "Configuration" or "Diagnostic" on the device page; empty is
-	// neither.
+	// Category files the entity under "Configuration" or "Diagnostic" on the device page; an absent
+	// key is neither. A sensor or binary sensor cannot be config.
 	Category string `json:"category,omitempty"`
 }
 
