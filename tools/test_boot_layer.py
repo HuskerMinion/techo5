@@ -470,11 +470,15 @@ class Slotctl(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         return self.d + '/' + name
 
-    def pair(self, booted='618', active=None, s618='good', s618b=None):
-        """A store that also has the 6.18 pair; a, b and active (b) are the 4.9 way back."""
+    def pair(self, booted='618', active=None, s618='good', s618b=None, board='cronos618'):
+        """A store that also has the 6.18 pair; a, b and active (b) are the 4.9 way back. Both slots are roots
+        for <board> (their etc/techo5/device.conf, which slotctl reads from the running one)."""
         cmd = 'set -e; s={d}/store; mkdir -p $s/slots/618/etc/techo5 $s/slots/618b/etc/techo5; ' \
               'echo "techo5 rootfs v1.9.0 built 2026-12-01T09:12Z" > $s/slots/618/etc/techo5-release; ' \
               'echo "techo5 rootfs v1.9.1 built 2026-12-02T09:12Z" > $s/slots/618b/etc/techo5-release; '
+        if board:
+            for sl in ('618', '618b'):
+                cmd += "printf 'T5_BOARD=%s\\nT5_ROOTFS_KEY=arm-%s\\n' > $s/slots/%s/etc/techo5/device.conf; " % (board, board, sl)
         if s618:
             cmd += 'echo "%s" > $s/slots/618.state; ' % s618
         if s618b:
@@ -548,6 +552,44 @@ class Slotctl(unittest.TestCase):
         self.assertIn('running root', out)
         self.assertEqual(self.state('618b'), 'good')
         self.ab_untouched()
+
+    def test_the_pair_install_takes_the_running_boards_root_only(self):
+        """The Spot on 6.18 (rook618) takes an arm-rook618 root into its pair, as the Show 5 takes an arm-cronos618
+        one; neither takes the other's, and a running root that names no 6.18 board takes none."""
+        self.pair(board='rook618')
+        rook = self.tarball618('rook.tgz', key='arm-rook618', board='rook618')
+        cronos = self.tarball618('cronos.tgz')
+        before = self.tree()
+        for tgz, why in ((cronos, 'not an arm-rook618 root'),
+                         (self.tarball618('rk.tgz', key='arm-rook618', board='cronos618'), 'not for board rook618'),
+                         (self.tarball618('rn.tgz', key='arm-rook618', board='rook618', krel=''), 'kernel-release')):
+            rc, out = self.pc('618', 'install %s' % tgz, ok=False)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn(why, out)
+            self.assertEqual(self.tree(), before)
+        rc, out = self.pc('618', 'install %s' % rook)
+        self.assertIn('slot 618b', out)
+        self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
+        self.assertIn('T5_BOARD=rook618', get(self.d + '/store/slots/618b/etc/techo5/device.conf').decode())
+        self.ab_untouched()
+        # the Show 5's pair refuses the Spot's root
+        self.setUp()
+        self.pair()
+        before = self.tree()
+        rc, out = self.pc('618', 'install %s' % self.tarball618('rook.tgz', key='arm-rook618', board='rook618'), ok=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn('not an arm-cronos618 root', out)
+        self.assertEqual(self.tree(), before)
+        # a running root that names no 6.18 board (none, or a 4.9 one) installs nothing
+        for board in (None, 'rook', 'athena'):
+            self.setUp()
+            self.pair(board=board)
+            before = self.tree()
+            for tgz in (self.tarball618('c.tgz'), self.tarball618('r.tgz', key='arm-rook618', board='rook618')):
+                rc, out = self.pc('618', 'install %s' % tgz, ok=False)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn('names no 6.18 board', out)
+                self.assertEqual(self.tree(), before)
 
     def test_the_ab_pair_refuses_a_618_root(self):
         """A cronos on 4.9 (its store names no board) does not take a root made for the 6.18 slots into a or b."""
