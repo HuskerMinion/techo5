@@ -51,8 +51,13 @@ type secCheck struct {
 	inFlight  atomic.Bool
 }
 
+// newSecCheck publishes the sensor only where the check is strict (seccheck.Strict): on the vendor
+// kernels it would read "fail" on every unit for how the device is built. The command and the
+// diagnostics download still report the details everywhere.
 func newSecCheck() *secCheck {
-	return newSecCheckWithEnv(liveSecCheckEnv, runtime.GOOS == "android" || layout.OnAndroid() || !coresHere)
+	disabled := runtime.GOOS == "android" || layout.OnAndroid() || !coresHere ||
+		!seccheck.Strict(seccheck.Env{Root: "/", Board: layout.Board})
+	return newSecCheckWithEnv(liveSecCheckEnv, disabled)
 }
 
 func newSecCheckWithEnv(makeEnv func() seccheck.Env, disabled bool) *secCheck {

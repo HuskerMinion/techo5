@@ -81,8 +81,11 @@ writes against the 35 MB/day baseline).
    techo5 tools security-check
    ```
    Home Assistant exposes the live summary on the diagnostic `Security check` text sensor
-   (`security_check`: `pass`, or `fail: <items>`), and downloading a diagnostics bundle includes the
-   redacted item-by-item `=== security check ===` report.
+   (`security_check`: `pass`, or `fail: <items>`) on units the rules apply to: a mainline (6.x) kernel
+   or a board that ships a baseline. On the vendor kernels (Shows' 4.9, the Dots' 4.x and 5.4) a
+   writable root, UBIFS userdata or an add-on's listener is how the device is built, so the sensor
+   is not published there; the command and the diagnostics bundle's redacted item-by-item
+   `=== security check ===` report still work everywhere.
 
 3. **Compare daily eMMC writes on the same physical unit before promoting a new kernel stage:**
    ```sh

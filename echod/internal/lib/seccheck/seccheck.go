@@ -297,6 +297,14 @@ func Run(ctx context.Context, env Env) Report {
 	return rep
 }
 
+// Strict reports whether the check holds this device to its rules: a mainline (6.x) kernel, or a
+// board that ships a hardening baseline. On the vendor kernels the rules were not written for (the
+// Shows' 4.9, the Dots' 4.x and 5.4), a writable root, UBIFS userdata or an add-on's listener is how
+// the device is built, not a regression, so a verdict there would read as a failure nobody can fix.
+func Strict(env Env) bool {
+	return isMainlineKernel(readTrim(env.path("proc/sys/kernel/osrelease"))) || HasBaseline(env)
+}
+
 func isMainlineKernel(rel string) bool {
 	majorStr, _, _ := strings.Cut(strings.TrimSpace(rel), ".")
 	major, err := strconv.Atoi(majorStr)

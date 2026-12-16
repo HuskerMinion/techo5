@@ -697,3 +697,23 @@ func TestProcNetLinkBluetoothCacheHTTPSPortAndBoardBaseline(t *testing.T) {
 		t.Error("an explicit baseline path to a missing file counts as a baseline")
 	}
 }
+
+// The sensor is published only where the rules apply: a vendor kernel with no baseline is not held
+// to them, a mainline kernel is.
+func TestStrictOnlyOnMainlineOrBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		rel  string
+		want bool
+	}{{"4.9.337-g8d928c5176cc", false}, {"5.4.86-ab0013323246848", false}, {"6.18.56", true}} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "proc/sys/kernel"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "proc/sys/kernel/osrelease"), []byte(tc.rel+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := Strict(Env{Root: root, Board: "crown"}); got != tc.want {
+			t.Errorf("Strict(%s) = %v, want %v", tc.rel, got, tc.want)
+		}
+	}
+}
