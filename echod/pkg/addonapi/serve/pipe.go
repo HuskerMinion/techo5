@@ -62,7 +62,7 @@ func streamGrantErr(g Grant) error {
 // closed rather than left serving a replaced grant — and taken away again when the stream ends,
 // which is when the module exits: its host closes the pipes, the reader sees the end, and everything
 // the connection held goes with it, as Close does. ServePipe blocks until then.
-// The stream's Close must end transfers blocked on it, as NewRW asks of its own: a write that passes
+// The stream's Close must end it for later transfers, as NewRW asks of its own: a write that passes
 // its deadline closes the stream to end the connection, and that close is the stream's to make.
 func (s *Server) ServePipe(g Grant, rw io.ReadWriteCloser) error {
 	if g.UID == 0 {
