@@ -717,3 +717,15 @@ func TestStrictOnlyOnMainlineOrBaseline(t *testing.T) {
 		}
 	}
 }
+
+// An open network is reported, neither passed nor failed.
+func TestWifiSecurityOpenNetworkIsSkipped(t *testing.T) {
+	var got []Status
+	env := Env{QueryWPACLI: func(context.Context) (string, error) {
+		return "wpa_state=COMPLETED\nkey_mgmt=NONE\npairwise_cipher=NONE\n", nil
+	}}
+	checkWifiSecurity(context.Background(), env, func(_, _ string, st Status, _ string) { got = append(got, st) })
+	if len(got) != 1 || got[0] != Skip {
+		t.Fatalf("got %v, want one SKIP", got)
+	}
+}

@@ -1601,6 +1601,13 @@ func checkWifiSecurity(ctx context.Context, env Env, add func(string, string, St
 		return
 	}
 
+	// An open network is the owner's choice, not the device's: it is said, and not passed, but it does
+	// not fail the check either, which on a kernel trial would roll the kernel back for it.
+	if keyMgmt == "NONE" && (pairwise == "" || pairwise == "NONE") && !env.RequireWPA3 {
+		add("wifi_security", "security", Skip, "open Wi-Fi network (no encryption)")
+		return
+	}
+
 	if strings.Contains(keyMgmt, "WEP") || keyMgmt == "WPA-NONE" ||
 		strings.Contains(pairwise, "WEP") || pairwise == "TKIP" {
 		add("wifi_security", "security", Fail,
