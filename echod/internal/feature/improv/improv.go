@@ -412,8 +412,9 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			slog.Info("improv: joined", "setup", url)
 			s.setState(proto.Provisioned)
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
-			// Close the Just Works pairing window immediately once provisioned; the connected
-			// central already has its link and only needs doneHold to read the result.
+			// Stop taking pairings at once now that it is provisioned. The bond the central made
+			// stays until the window closes (Close removes it): removing it now would disconnect a
+			// central still reading the result during doneHold.
 			p.DisablePairing()
 			chimeSaying(speaker.TonePaired, "joined_setup")
 			ring.Paint(led.Solid(ringColor))

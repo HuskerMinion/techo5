@@ -1752,3 +1752,40 @@ func TestEnablePairingRollbackRetriesAndTimeout(t *testing.T) {
 		}
 	})
 }
+
+// A device bonded during the window keeps its bond, and its link, through DisablePairing (the setup
+// central reads the result after it) and loses it at Close.
+func TestPeripheralBondRemovalWaitsForClose(t *testing.T) {
+	f := startFakeBluez(t, nil)
+	p := testOpenPeripheral(t, "/org/techo5/improv")
+	if err := p.EnablePairing(); err != nil {
+		t.Fatalf("EnablePairing: %v", err)
+	}
+	central := dbus.ObjectPath("/org/bluez/hci0/dev_20_00_00_00_00_02")
+	f.addDevice(t, central, map[string]map[string]dbus.Variant{
+		deviceIfc: {
+			"Address":     dbus.MakeVariant("20:00:00:00:00:02"),
+			"AddressType": dbus.MakeVariant("random"),
+			"Paired":      dbus.MakeVariant(true),
+			"Bonded":      dbus.MakeVariant(true),
+			"Connected":   dbus.MakeVariant(true),
+		},
+	})
+	p.DisablePairing()
+	if f.propBool("Pairable") {
+		t.Fatal("Pairable stayed on after DisablePairing")
+	}
+	if got := f.removedDevices(); len(got) != 0 {
+		t.Fatalf("bond removed at DisablePairing (would disconnect the central reading the result): %v", got)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	removed := false
+	for _, r := range f.removedDevices() {
+		removed = removed || r == central
+	}
+	if !removed {
+		t.Fatalf("bond made during the window survived Close: %v", f.removedDevices())
+	}
+}

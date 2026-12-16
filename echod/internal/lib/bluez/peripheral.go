@@ -91,6 +91,10 @@ type Peripheral struct {
 	agent     dbus.ObjectPath
 	agentObj  *justWorksAgent
 	preBonded map[dbus.ObjectPath]bool
+	// sweep removes the devices bonded during the window. DisablePairing leaves it for Close: the
+	// central that did the setup may still be reading the result over its link, and removing its
+	// bond disconnects it.
+	sweep func(context.Context)
 }
 
 type charObj struct {
@@ -365,7 +369,7 @@ func (p *Peripheral) EnablePairing() error {
 
 // DisablePairing closes the temporary Just Works pairing window opened by EnablePairing: closes
 // and unregisters the NoInputNoOutput agent, restores any registered Adapter agent as default,
-// removes any device bonded during the window (LE or Classic), and turns Pairable off again (retrying on
+// leaves any device bonded during the window (LE or Classic) for Close to remove, and turns Pairable off again (retrying on
 // transient D-Bus errors) unless another holder or Bluetooth audio's Discoverable mode is active.
 // It is idempotent and also runs from Close.
 func (p *Peripheral) DisablePairing() {
@@ -424,7 +428,11 @@ func (p *Peripheral) DisablePairing() {
 		}
 	}
 	approvedMu.Unlock()
-	removeBondedDuringWindow(ctx, p.conn, p.adapter, preBonded, approved)
+	p.mu.Lock()
+	p.sweep = func(ctx context.Context) {
+		removeBondedDuringWindow(ctx, p.conn, p.adapter, preBonded, approved)
+	}
+	p.mu.Unlock()
 
 	needRetry := p.tryDisablePairableLocked(ctx)
 	cancel()
@@ -612,6 +620,20 @@ func (p *Peripheral) Close() error {
 	p.mu.Unlock()
 
 	p.DisablePairing()
+
+	// The bonds the window made go now, with the window: a central still reading the result was
+	// connected until here.
+	p.mu.Lock()
+	sweep := p.sweep
+	p.sweep = nil
+	p.mu.Unlock()
+	if sweep != nil {
+		pairingMu.Lock()
+		ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+		sweep(ctx)
+		cancel()
+		pairingMu.Unlock()
+	}
 
 	adapter := p.conn.Object(service, p.adapter)
 	if p.advertising {
