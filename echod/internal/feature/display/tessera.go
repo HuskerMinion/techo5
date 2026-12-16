@@ -637,7 +637,7 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		right := b.Min.X + pad + room
 		switch {
 		case pill:
-			right = min(right, b.Max.X-pad-r.width(r.faces().button, tr("ui_unlock"))-r.s(52))
+			right = min(right, b.Max.X-pad-r.width(r.faces().button, again)-r.s(52))
 		case t.Taps && toggles(t.Entity) && !t.Gone:
 			right = min(right, b.Max.X-pad-r.s(sc(46))-r.s(8))
 		}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
 )
 
@@ -232,5 +233,43 @@ func TestTheConfirmButtonSaysWhatTheSecondTapDoes(t *testing.T) {
 	}
 	if got := confirmLabel("lock.front"); got != "Unlock" {
 		t.Errorf("lock: %q", got)
+	}
+}
+
+// The name beside the button keeps the room the button leaves it: on a cover, the width of Open, not
+// of the longer Unlock. A two-column guarded garage on a Show 8 in German reads "Garage", not "Gar…"
+// (#1031).
+func TestTheNameBesideTheConfirmButtonGetsTheRoomItLeaves(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
+	if err := config.Set().Screen().Language("de"); err != nil {
+		t.Fatal(err)
+	}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	pal := r.palette(dashboard.Theme{})
+	// A tile of a 6×5 grid on the Show 8, two columns wide and one row high, measured as the page does.
+	gap := r.s(dashGap)
+	area := image.Rect(r.s(dashSide), r.s(tessBarH), r.w-r.s(dashSide), r.h-r.s(dashSide))
+	cw, ch := (area.Dx()-5*gap)/6, (area.Dy()-4*gap)/5
+	b := image.Rect(0, 0, 2*cw+gap, ch)
+	name := func(entity string) image.Rectangle {
+		r.over.record, r.over.boxes, r.over.tall = true, nil, nil
+		defer func() { r.over.record = false }()
+		r.tessTile(b, tessera.Placed{Entity: entity, Name: "Garage", Value: "Zu", Icon: "garage", Confirm: true, Cols: 2, Rows: 1}, pal, dashAdjusting{}, time.Now())
+		// The name is the upper of the two lines beside the badge; the badge's icon is noted too, left of them.
+		var top image.Rectangle
+		for _, box := range r.over.boxes {
+			if box.Min.X > b.Min.X+b.Dx()/8 && box.Min.X < b.Min.X+b.Dx()/2 && (top.Empty() || box.Min.Y < top.Min.Y) {
+				top = box
+			}
+		}
+		return top
+	}
+	cover, lock := name("cover.garage"), name("lock.garage")
+	if cover.Empty() || lock.Empty() {
+		t.Fatalf("no name noted: cover %v, lock %v", cover, lock)
+	}
+	if cover.Dx() <= lock.Dx() {
+		t.Errorf("the cover's name is %d wide, the lock's %d: the cover's should get the room Öffnen leaves", cover.Dx(), lock.Dx())
 	}
 }
