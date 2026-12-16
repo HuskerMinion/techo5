@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,5 +114,27 @@ func TestFakeAudioOlderStreamLeavesTheNewerOne(t *testing.T) {
 	defer f.d.mu.Unlock()
 	if len(heldB) != 1 || !heldB[0] {
 		t.Fatalf("the newer stream was told %v after the older one ended, want [true]", heldB)
+	}
+}
+
+// A stream that ends while held is told held: false, as a device tells it; one not held is told nothing.
+func TestFakeAudioStreamEndingWhileHeldIsReleased(t *testing.T) {
+	f := &fakeAudio{d: &fake{out: io.Discard}}
+	var mu sync.Mutex
+	var told []bool
+	r, w := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		f.stream(context.Background(), "a", r, func(h bool) { mu.Lock(); told = append(told, h); mu.Unlock() })
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	f.keys("hold")
+	w.Close()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(told) != 2 || !told[0] || told[1] {
+		t.Fatalf("told %v, want [true false]", told)
 	}
 }

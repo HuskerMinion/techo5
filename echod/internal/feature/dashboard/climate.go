@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
@@ -23,6 +24,31 @@ type ClimateNow struct {
 	HasRange       bool
 	Min, Max, Step float64
 	Modes          []string // its HVAC modes: "off", "heat", "cool", "heat_cool", "auto", ...
+	// Presets are what it can be told besides its modes, its preset modes as Home Assistant names
+	// them: "eco", "away", "boost", or a Wiser room's "boost_1h" and "cancel_overrides". Preset is
+	// the one it says it is on, "" or "none" for none; an integration may say more there than its
+	// list holds, as Wiser's "Boost 42m" does. PresetWords are Home Assistant's own words for them,
+	// where it has some (haLook): PresetWord says one.
+	Presets     []string
+	Preset      string
+	PresetWords map[string]string
+}
+
+// PresetOn is the preset the thermostat is on, "" for none.
+func (c ClimateNow) PresetOn() string {
+	if c.Preset == "none" {
+		return ""
+	}
+	return c.Preset
+}
+
+// PresetWord is a preset in Home Assistant's words where it has some, else its name made readable:
+// "boost_1h" as "Boost 1h".
+func (c ClimateNow) PresetWord(p string) string {
+	if w := c.PresetWords[p]; w != "" {
+		return w
+	}
+	return title(p)
 }
 
 // ClimateNow is a thermostat on the drawn page as Home Assistant last said. It is false for anything
@@ -39,11 +65,21 @@ func (f *Feature) ClimateNow(entity string) (ClimateNow, bool) {
 	}
 	s.mu.Lock()
 	e, ok := s.states[entity]
+	ha := s.ha
 	s.mu.Unlock()
 	if !ok {
 		return ClimateNow{}, false
 	}
-	return climateNow(e), true
+	c := climateNow(e)
+	for _, p := range append(slices.Clone(c.Presets), c.Preset) {
+		if w, ok := ha.attrWord(e, "climate", "preset_mode", p); ok {
+			if c.PresetWords == nil {
+				c.PresetWords = map[string]string{}
+			}
+			c.PresetWords[p] = w
+		}
+	}
+	return c, true
 }
 
 // ClimateOf is a thermostat read from a state and attributes that came from elsewhere than the drawn
@@ -68,13 +104,9 @@ func climateNow(e hass.LiveEntity) ClimateNow {
 		around = (c.Low + c.High) / 2
 	}
 	c.Min, c.Max, c.Step = climateLimits(e, around)
-	if m, ok := e.Attrs["hvac_modes"].([]any); ok {
-		for _, x := range m {
-			if s, ok := x.(string); ok {
-				c.Modes = append(c.Modes, s)
-			}
-		}
-	}
+	c.Modes = listOf(e.Attrs["hvac_modes"])
+	c.Presets = listOf(e.Attrs["preset_modes"])
+	c.Preset, _ = e.Attrs["preset_mode"].(string)
 	return c
 }
 
@@ -132,4 +164,17 @@ func (f *Feature) SetHVACMode(entity, mode string) {
 	on := mode == "heat" || mode == "cool" || mode == "heat_cool"
 	s.call(entity, "climate", "set_hvac_mode", map[string]any{"entity_id": entity, "hvac_mode": mode},
 		&pending{value: title(mode), on: on})
+}
+
+// SetPresetMode puts a thermostat on one of its presets: eco, away, or a Wiser room's boost for an
+// hour. What a preset does to the target is the integration's to say, so the tile waits for Home
+// Assistant rather than guessing.
+func (f *Feature) SetPresetMode(entity, preset string) {
+	f.mu.Lock()
+	s := f.drawn
+	f.mu.Unlock()
+	if s == nil {
+		return
+	}
+	s.call(entity, "climate", "set_preset_mode", map[string]any{"entity_id": entity, "preset_mode": preset}, nil)
 }

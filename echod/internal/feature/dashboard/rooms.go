@@ -197,7 +197,7 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 			t.Value = fmt.Sprintf("Open · %d%%", int(p))
 		}
 	case "climate":
-		t.Value = climateValue(e)
+		t.Value = climateValue(e, ha)
 	case "media_player":
 		t.Value = title(e.State)
 		// Idle too: Music Assistant stops a group it cannot pause, and a play then takes its queue up
@@ -379,15 +379,22 @@ func onOff(s string) string {
 	return "Off"
 }
 
+// title is a name made readable: its underscores spaces, its first letter a capital, "heat_cool" as
+// "Heat cool".
 func title(s string) string {
 	if s == "" {
 		return ""
 	}
 	s = strings.ReplaceAll(s, "_", " ")
-	return strings.ToUpper(s[:1]) + s[1:]
+	r, n := utf8.DecodeRuneInString(s) // the first letter, not the first byte: "été" is "Été"
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
-func climateValue(e hass.LiveEntity) string {
+// climateValue is a thermostat's tile in words: the temperature where it is, then what it does, as
+// "21° · Heat to 22°". A preset it is on takes the mode's place, as it is what sets the target then:
+// a Wiser room boosted reads "21° · Boost 42m to 23°", an eco one "21° · Eco to 18°". ha gives Home
+// Assistant's own words for the preset where it has them; nil for the preset as it is named.
+func climateValue(e hass.LiveEntity, ha *haLook) string {
 	unit := "°"
 	cur, hasCur := e.Attrs["current_temperature"].(float64)
 	target, hasTarget := e.Attrs["temperature"].(float64)
@@ -395,13 +402,20 @@ func climateValue(e hass.LiveEntity) string {
 	if hasCur {
 		parts = append(parts, fmt.Sprintf("%.0f%s", cur, unit))
 	}
+	what := title(e.State)
+	if p, _ := e.Attrs["preset_mode"].(string); p != "" && p != "none" && e.State != "off" {
+		what = title(p)
+		if w, ok := ha.attrWord(e, "climate", "preset_mode", p); ok {
+			what = w
+		}
+	}
 	switch {
 	case e.State == "off":
 		parts = append(parts, "Off")
 	case hasTarget:
-		parts = append(parts, fmt.Sprintf("%s to %.0f%s", title(e.State), target, unit))
+		parts = append(parts, fmt.Sprintf("%s to %.0f%s", what, target, unit))
 	default:
-		parts = append(parts, title(e.State))
+		parts = append(parts, what)
 	}
 	return strings.Join(parts, " · ")
 }

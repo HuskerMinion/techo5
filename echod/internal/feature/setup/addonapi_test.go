@@ -31,6 +31,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"screen.full":       "Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it.",
 		"screen.hold":       "Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.",
 		"panel":             "Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.",
+		"video.stream":      "Streams video from its panel through this device's hardware video decoder.",
 		"turn.style":        "Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said.",
 		"screen.skin":       "Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen.",
 		"screen.face":       "Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen.",

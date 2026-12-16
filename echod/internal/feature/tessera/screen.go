@@ -13,6 +13,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 )
 
 // The screen's side of drawing: the layout in force as a View, and what a tap or a slide on a tile asks
@@ -457,6 +458,9 @@ func Entity(id string) (string, map[string]any, bool) {
 			a["techo5_wake_off"] = true
 		}
 	}
+	if domain(id) == "vacuum" {
+		vacuumExtras(attrs(t.X), a)
+	}
 	if domain(id) == "light" && str(a, "color_mode") == "" {
 		// The add-on sends a light's white only while it is on one, and its hue whatever it is on.
 		if _, white := num(a, "color_temp_kelvin"); white {
@@ -599,4 +603,64 @@ func snap(v float64, l Level) float64 {
 		v = l.Min + math.Round((v-l.Min)/l.Step)*l.Step
 	}
 	return math.Round(v*100) / 100
+}
+
+// vacuumExtras puts what the add-on sends a vacuum's tile beyond its attributes into a, for its sheet:
+// the suction speeds it offers with their words (fan: o the speeds, l their words), and, to a screen
+// that says vacuum_card, the rooms linked to the robot's segments (vc: rooms [area id, name, icon, floor],
+// floors, unmapped). A room's icon comes as its place in the icon font, written as a number, and goes on
+// as an mdi name.
+func vacuumExtras(x, a map[string]any) {
+	if fan, ok := x["fan"].(map[string]any); ok {
+		if o, ok := fan["o"].([]any); ok && len(o) > 0 {
+			a["techo5_fan_speeds"] = o
+			if l, ok := fan["l"].([]any); ok {
+				a["techo5_fan_words"] = l
+			}
+		}
+	}
+	vc, ok := x["vc"].(map[string]any)
+	if !ok {
+		return
+	}
+	var rooms []any
+	list, _ := vc["rooms"].([]any)
+	for _, raw := range list {
+		row, ok := raw.([]any)
+		if !ok || len(row) < 2 {
+			continue
+		}
+		id, _ := row[0].(string)
+		name, _ := row[1].(string)
+		if id == "" {
+			continue
+		}
+		if name == "" {
+			name = id
+		}
+		icon := ""
+		if len(row) > 2 {
+			if s, ok := row[2].(string); ok {
+				if n, err := strconv.ParseInt(s, 10, 32); err == nil && n > 0 {
+					icon, _ = mdi.Name(rune(n))
+				}
+			}
+		}
+		floor := 0.0
+		if len(row) > 3 {
+			if f, ok := row[3].(float64); ok && f >= 0 {
+				floor = f
+			}
+		}
+		rooms = append(rooms, []any{id, name, icon, floor})
+	}
+	if len(rooms) > 0 {
+		a["techo5_rooms"] = rooms
+	}
+	if floors, ok := vc["floors"].([]any); ok && len(floors) > 1 {
+		a["techo5_floors"] = floors
+	}
+	if n, ok := num(vc, "unmapped"); ok && n == 1 {
+		a["techo5_unmapped"] = true
+	}
 }

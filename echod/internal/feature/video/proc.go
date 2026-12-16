@@ -244,6 +244,57 @@ func start(ctx context.Context, args []string, decode, sound bool) (*decoder, er
 	return d, nil
 }
 
+// startPipe runs ffmpeg for a pipe-fed stream (videostream1): stdin is the container byte pipe
+// (pipe:0), fd 3 is the Matroska output pipe, and network access is stripped (no aidInet group, and
+// an empty network namespace when running as root).
+func startPipe(ctx context.Context, args []string, stdin *os.File) (*decoder, error) {
+	cred, err := decoderCred()
+	if err != nil {
+		return nil, err
+	}
+	var pipeCred *syscall.Credential
+	if cred != nil {
+		c := *cred
+		// No network needed for pipe:0; drop Android's inet group.
+		c.Groups = []uint32{}
+		pipeCred = &c
+	}
+	d := &decoder{stderr: &tail{}, done: make(chan struct{})}
+	name, argv := wrap(decoderPath(), args)
+	cmd := exec.CommandContext(ctx, name, argv...)
+	cmd.Dir = "/"
+	cmd.Env = decoderEnv
+	cmd.Stdin = stdin
+	cmd.Stderr = d.stderr
+	attr := &syscall.SysProcAttr{Credential: pipeCred, Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if pipeCred != nil && os.Geteuid() == 0 {
+		// Isolate in an empty network namespace on the device so ffmpeg cannot open any socket.
+		attr.Cloneflags = syscall.CLONE_NEWNET
+	}
+	cmd.SysProcAttr = attr
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	vr, vw, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	growPipe(vr)
+	d.video = vr
+	cmd.ExtraFiles = []*os.File{vw}
+	if err := cmd.Start(); err != nil {
+		vw.Close()
+		vr.Close()
+		return nil, err
+	}
+	vw.Close() // the child's now
+	d.cmd = cmd
+	go func() {
+		d.err = cmd.Wait()
+		close(d.done)
+	}()
+	return d, nil
+}
+
 // growPipe gives the pipe a megabyte, the most an unprivileged reader could ask for: a second of a
 // video's frames does not fit, but several of its sound do, and every bit of slack is a stall the
 // decoder rides out.

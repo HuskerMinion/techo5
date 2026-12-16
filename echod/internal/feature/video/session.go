@@ -73,6 +73,14 @@ type session struct {
 	// decode failed, so a failing helper is not tried again and again.
 	noHW bool
 
+	// Pipe-fed hardware-only video.stream session (stream.go): no URL, no network, no CPU fallback.
+	stream bool
+	// streamControl is the add-on's player for the device's controls (StreamRequest.Control).
+	streamControl func(StreamCommand) bool
+	streamInput   io.ReadCloser
+	streamOnEnd   func(id uint64, err error, itself bool)
+	streamErr     error // internal error (such as PresentMM21 failing) that ends a stream session with an error
+
 	// pauses is held through setPaused and through the sound's handover (soundSource.begin), so a pause
 	// or a resume never lands between the track becoming the clock and a pause held until then reaching
 	// it. Taken before mu.
@@ -121,6 +129,124 @@ type session struct {
 	lastHeard  time.Duration
 	lastClock  time.Duration // the wall clock's last answer: it does not go back
 	lastMove   time.Time     // when the clock last moved, for stuckFor
+
+	// The add-on's clock (video.stream "clock"): once one has come, an add-on stream's pictures follow
+	// the add-on's player (Chromium's video.currentTime) instead of the wall clock, on the stream's own
+	// times (frames keep their packet times, hwBase 0). extBase is where that clock was at extAt; it
+	// runs at extRate unless extPaused.
+	extOn     bool
+	extBase   time.Duration
+	extAt     time.Time
+	extRate   float64
+	extPaused bool
+}
+
+// Clock following (setExtClock): a report within extIgnore of where the clock already is changes
+// nothing, one within extSnap is met a part (extSlew) at a time so the picture never judders, and a
+// farther one (a seek, a stall) is jumped to.
+const (
+	extIgnore = 25 * time.Millisecond
+	extSnap   = 250 * time.Millisecond
+	extSlew   = 0.3
+)
+
+// extAhead: after the add-on's clock jumps back (a seek back on the same stream), queued frames due
+// more than this past the new time are from where the clock was and would hold the picture until
+// it came back round: they go.
+const extAhead = time.Second
+
+// dropAheadLocked drops queued frames due after limit. Caller holds s.mu.
+func (s *session) dropAheadLocked(limit time.Duration) {
+	kept := s.ready[:0]
+	for _, fr := range s.ready {
+		if s.due(fr) > limit {
+			s.recycleLocked(fr)
+			s.dropped++
+			continue
+		}
+		kept = append(kept, fr)
+	}
+	for i := len(kept); i < len(s.ready); i++ {
+		s.ready[i] = nil // the backing array would keep the frame, and its slot mapped
+	}
+	s.ready = kept
+}
+
+// extNowLocked is the add-on's clock now. Caller holds s.mu.
+func (s *session) extNowLocked(now time.Time) time.Duration {
+	if s.extPaused {
+		return s.extBase
+	}
+	return s.extBase + time.Duration(float64(now.Sub(s.extAt))*s.extRate)
+}
+
+// holdExtClock stops or starts the add-on's clock where it is now, ahead of the report that will say
+// so (a pause or a play sent from the device's controls). False when there is no clock yet or it
+// already stands that way.
+func (s *session) holdExtClock(paused bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.extOn || s.extPaused == paused {
+		return false
+	}
+	now := time.Now()
+	s.extBase, s.extAt = s.extNowLocked(now), now
+	s.extPaused = paused
+	if !paused {
+		s.lastMove = now
+	}
+	s.cond.Broadcast()
+	return true
+}
+
+// setExtClock takes a report of the add-on's player: at is the stream time it is presenting now,
+// paused whether it stands still, rate its speed (1 when zero).
+func (s *session) setExtClock(at time.Duration, paused bool, rate float64) {
+	if rate <= 0 {
+		rate = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now() // under the lock: reports that contend never move the clock's base back
+	if !s.extOn {
+		// From the wall clock to the add-on's: frames already queued go back onto the stream's own
+		// times, and later ones keep theirs.
+		for _, fr := range s.ready {
+			if fr.HasPTS {
+				fr.PTS += s.hwBase
+			}
+		}
+		first := time.Duration(-1)
+		if len(s.ready) > 0 && s.ready[0].HasPTS {
+			first = s.ready[0].PTS
+		}
+		s.hwBase = 0
+		s.extOn = true
+		s.extBase, s.extAt = at, now
+		// The oldest queued frame against the add-on's clock: a constant gap here on every stream
+		// would be a timeline shift (an edit list) rather than the stream's own place.
+		slog.Info("video: following the add-on's clock", "id", s.id, "clock", at, "first_frame", first, "queued", len(s.ready))
+	} else {
+		cur := s.extNowLocked(now)
+		diff := at - cur
+		switch {
+		case paused != s.extPaused || diff >= extSnap || diff <= -extSnap:
+			s.extBase = at
+			if diff <= -extSnap {
+				s.dropAheadLocked(at + extAhead)
+			}
+		case diff > extIgnore || diff < -extIgnore:
+			s.extBase = cur + time.Duration(float64(diff)*extSlew)
+		default:
+			s.extBase = cur
+		}
+		s.extAt = now
+	}
+	s.extPaused, s.extRate = paused, rate
+	if !paused {
+		s.lastMove = now
+	}
+	s.cond.Broadcast()
 }
 
 func newSession(id uint64, req Request, u *url.URL, scr Screen, panelW, panelH int) *session {
@@ -163,7 +289,12 @@ func (s *session) run(insecure bool) {
 			err, itself = nil, false
 		}
 	}
-	if s.ctx.Err() != nil {
+	s.mu.Lock()
+	streamErr := s.streamErr
+	s.mu.Unlock()
+	if streamErr != nil {
+		err, itself = streamErr, false
+	} else if s.ctx.Err() != nil {
 		// Stopped from outside (a stop, another video, a seek's session in its place): whatever failed
 		// after that failed because of it (the decoder not started, its network refused), and is not
 		// the video failing.
@@ -219,6 +350,9 @@ func (s *session) stop(quiet bool) {
 }
 
 func (s *session) play(insecure bool) (error, bool) {
+	if s.stream {
+		return s.playStream()
+	}
 	began := time.Now()
 	// The network it may reach is everything but the device itself, by the kernel's fence or through
 	// the daemon's proxy (fence.go, guard.go): nothing is decoded until one of them holds.
@@ -475,7 +609,13 @@ func (s *session) next() (*Frame, time.Duration) {
 	}
 	fr := s.ready[0]
 	if due := s.due(fr); due > now+2*time.Millisecond {
-		return nil, due - now
+		wait := due - now
+		if s.extOn && !s.extPaused && s.extRate > 0 {
+			// Stream time to wall time at the player's speed, asked again within a second at most.
+			wait = time.Duration(min(float64(wait)/s.extRate, float64(time.Second)))
+		}
+		return nil, wait
+
 	}
 	s.ready[0] = nil // the backing array would keep the frame, and its slot mapped
 	s.ready = s.ready[1:]
@@ -498,6 +638,14 @@ func (s *session) done(fr *Frame) {
 // clock is how far into the video the room is.
 func (s *session) clock() time.Duration {
 	s.mu.Lock()
+	if s.extOn {
+		at := s.extNowLocked(time.Now())
+		if !s.extPaused {
+			s.lastMove = time.Now()
+		}
+		s.mu.Unlock()
+		return at
+	}
 	sound, soundIn := s.sound, s.soundIn
 	s.mu.Unlock()
 	if sound && !soundIn {
@@ -550,6 +698,9 @@ func (s *session) paused() bool {
 }
 
 func (s *session) pausedLocked() bool {
+	if s.extOn {
+		return s.extPaused
+	}
 	if s.sound && !s.soundIn && s.src != nil && s.src.handedOver() {
 		if media.Get().Receiving() != TrackName {
 			return false

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -358,4 +359,50 @@ func TestGPUFrameAheadFails(t *testing.T) {
 			t.Fatalf("the cores did not draw the frame: %x", d.mem[:8])
 		}
 	})
+}
+
+// SetTint on the display loop racing with SuspendForVideo / ResumeFromVideo on another goroutine
+// must neither data-race nor nil-dereference d.gpu.
+func TestSetTintConcurrentWithVideoResume(t *testing.T) {
+	d, _ := gpuDevice(t, gputest.Config{Panel: "4x8"})
+	oldGrant, oldRestore := grantNode, restoreNode
+	grantNode = func(string, uint32) (savedNode, bool) { return savedNode{}, false }
+	restoreNode = func(savedNode) {}
+	t.Cleanup(func() { grantNode, restoreNode = oldGrant, oldRestore })
+
+	if _, err := d.Yield(30001); err != nil {
+		t.Fatalf("Yield: %v", err)
+	}
+	t.Cleanup(d.Reclaim)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		warm := Tint{1, 0.8, 0.6}
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i%2 == 0 {
+				d.SetTint(warm)
+			} else {
+				d.SetTint(None)
+			}
+		}
+	}()
+
+	for range 6 {
+		if err := d.SuspendForVideo(); err != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("SuspendForVideo: %v", err)
+		}
+		d.ResumeFromVideo()
+	}
+	close(stop)
+	wg.Wait()
 }

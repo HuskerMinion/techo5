@@ -24,6 +24,7 @@ type dashTile struct {
 	action *dashboard.Action
 	adjust *dashboard.Adjust
 	entity string // the entity it shows, for a long press to open its sheet
+	name   string // the name the tile shows, for its sheet to be headed with (the card's own, where it sets one)
 	// tess is a Tessera tile's place in its layout, one past it (zero for none); page is a page of the
 	// Tessera page a tap goes to, one past it; ctl is one of a Tessera tile's controls (tessera.go).
 	tess, page int
@@ -67,6 +68,7 @@ type mediaZone struct {
 	r     image.Rectangle
 	kind  int
 	index int
+	id    string // what the part stands for, where an index alone could point at another by the next frame
 }
 
 // sheetSlider is a slider on a sheet where it was drawn: the color sheet's band of whites or of

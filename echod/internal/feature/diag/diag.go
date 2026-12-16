@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,8 @@ type Diag struct {
 	flash *flash
 	// fs is userdata's ext4 error count and next-boot check button, where /data is ext4.
 	fs *fsHealth
+	// sec is the read-only kernel hardening and eMMC self-check verdict on Linux images.
+	sec *secCheck
 	// house is whether a house word is set, and nothing more about it.
 	house *houseWord
 
@@ -196,7 +199,7 @@ func (d *Diag) Entities() []esphome.Entity {
 	// (techo5-panel#16): there each is offered only if it can be read now, since one that could never have
 	// a value is only an "unavailable" row in Home Assistant. Elsewhere every one is offered without
 	// reading anything (the Wi-Fi reading can wait seconds for iw), and a board without one shows unknown.
-	if layout.OnAndroid() {
+	if runtime.GOOS == "android" { // the Panel app only, not an Echo's daemon run under Fire OS
 		out = append(out, d.readableOnAndroid(metrics.Reader{})...)
 	} else {
 		out = append(out, d.temperature, d.load, d.signal, d.rxRate, d.txRate)
@@ -216,6 +219,7 @@ func (d *Diag) Entities() []esphome.Entity {
 	}
 	out = append(out, d.flash.entities()...)
 	out = append(out, d.fs.entities()...)
+	out = append(out, d.sec.entities()...)
 	out = append(out, d.house.sensor)
 	// An app on a tablet may not read /proc/stat; a sensor that could never have a value is left out.
 	if _, _, ok := (metrics.Reader{}).CPUTime(); ok {
@@ -573,6 +577,7 @@ func (d *Diag) storage() {
 
 	d.flash = newFlash(metrics.Reader{})
 	d.fs = newFSHealth()
+	d.sec = newSecCheck()
 }
 
 // radio builds what the wireless side reports: the link, what it carries, and what the Bluetooth
@@ -861,6 +866,7 @@ func (d *Diag) Sample() {
 	d.room()
 	d.flash.sample(time.Now())
 	d.fs.sample()
+	d.sec.sampleAsync(time.Now())
 	d.house.follow(config.Get().Home.HouseWord, false)
 }
 

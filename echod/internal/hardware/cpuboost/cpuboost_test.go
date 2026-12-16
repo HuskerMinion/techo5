@@ -244,13 +244,20 @@ func TestAMinimumThatWouldNotGoBackIsTriedAgain(t *testing.T) {
 	}
 	f.set(false)
 	time.Sleep(200 * time.Millisecond) // the hold ends and several tries fail
+	// The way is clear again; a retry writes the minimum. (Writing the old value back here raced a
+	// retry that had just written the new one, and was then never tried again.)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("1989000\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for i := 0; ; i++ { // the file is missing until the retry writes it
+		if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) == "793000" {
+			break
+		}
+		if i == 400 {
+			t.Fatal("the minimum was not tried again")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	waitFor(t, path, "793000")
 }
 
 func TestNoClustersIsNoWork(t *testing.T) {

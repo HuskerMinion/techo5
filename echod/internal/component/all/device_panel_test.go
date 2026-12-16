@@ -32,6 +32,8 @@ var notOnPanel = []string{
 	"button_action", "button_mute", "button_volume_down", "button_volume_up",
 	// The hotplug governor is the kernel's, which an app may not write (diag's coresHere).
 	"min_cores",
+	// Kernel and eMMC self-checks inspect a Linux image's root, mounts and procfs, not an Android app sandbox.
+	"security_check",
 	// A tablet's Wi-Fi is Android's (wifiquiet).
 	"wifi_prefer_5ghz", "wifi_quiet_hours", "wifi_quiet_hours_end", "wifi_quiet_hours_start",
 	// The next alarm on the night clock is the Echo Show 5's and Show 8's (feature/display night_alarm.go).

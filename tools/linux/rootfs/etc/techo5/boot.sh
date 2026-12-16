@@ -70,6 +70,12 @@ for k in protected_symlinks:1 protected_hardlinks:1 protected_fifos:2 protected_
 	[ -w "$f" ] && echo "${k##*:}" > "$f" 2>/dev/null
 done
 [ -w /proc/sys/kernel/dmesg_restrict ] && echo 1 > /proc/sys/kernel/dmesg_restrict
+[ -w /proc/sys/kernel/kptr_restrict ] && echo 2 > /proc/sys/kernel/kptr_restrict
+if [ -w /proc/sys/kernel/unprivileged_bpf_disabled ]; then
+	echo 2 > /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null ||
+		echo 1 > /proc/sys/kernel/unprivileged_bpf_disabled 2>/dev/null || true
+fi
+[ -w /proc/sys/kernel/yama/ptrace_scope ] && echo 1 > /proc/sys/kernel/yama/ptrace_scope
 # Paired Bluetooth keyboards must never trigger a VT Ctrl+Alt+Del reboot or Magic SysRq.
 [ -w /proc/sys/kernel/ctrl-alt-del ] && echo 0 > /proc/sys/kernel/ctrl-alt-del
 [ -w /proc/sys/kernel/sysrq ] && echo 0 > /proc/sys/kernel/sysrq
@@ -521,10 +527,55 @@ TRIAL_SETTLE=${TRIAL_SETTLE:-300}
 TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-900}
 TRIAL_NEEDS_NETWORK=${TRIAL_NEEDS_NETWORK:-0}
 [ -r /etc/techo5/trial.conf ] && . /etc/techo5/trial.conf
+# t5_has_security_gate: whether this boot's trial settle is gated on security-check (docs/security.md).
+# Active ONLY when a mainline (>= 6.x) kernel ships a board hardening baseline JSON under
+# /usr/share/techo5/security/baseline*.json (or TRIAL_NEEDS_SECURITY_CHECK=1 is explicitly set);
+# on today's 3.18/4.4/4.9 kernels and unbaselined athena/Skylight/ThinkSmart builds, security-check
+# only reports in diagnostics and Home Assistant and never blocks trial settle.
+t5_has_security_gate() {
+	[ "${TRIAL_NEEDS_SECURITY_CHECK:-0}" = 1 ] && return 0
+	_t5_krel=$(cat "${T5_OSRELEASE:-/proc/sys/kernel/osrelease}" 2>/dev/null)
+	_t5_kmaj=${_t5_krel%%.*}
+	case "$_t5_kmaj" in ""|*[!0-9]*) return 1 ;; esac
+	[ "$_t5_kmaj" -ge 6 ] || return 1
+	for _t5_bl in "${T5_SECURITY_DIR:-/usr/share/techo5/security}"/baseline*.json; do
+		# Some baseline ships, so the gate holds, unless the daemon says plainly (exit 3) that none of
+		# them is this board's (a rootfs shared by several boards may carry another board's). A daemon
+		# that is missing, crashes or answers anything else holds the gate: a trial is never let
+		# through unchecked, and the previous kernel or slot comes back instead.
+		[ -f "$_t5_bl" ] || continue
+		_t5_bin=${T5_DAEMON:-/usr/local/bin/techo5}
+		[ -x "$_t5_bin" ] || return 0
+		timeout -s KILL "${T5_SECURITY_TIMEOUT:-60}" "$_t5_bin" tools security-check --has-baseline >/dev/null 2>&1
+		[ $? -eq 3 ] && return 1
+		return 0
+	done
+	return 1
+}
+# t5_security_ok: run the daemon's read-only kernel hardening and eMMC self-check, overwriting a
+# single status file in /run so retries never grow /run/boot.log.
+t5_security_ok() {
+	_t5_bin=${T5_DAEMON:-/usr/local/bin/techo5}
+	[ -x "$_t5_bin" ] || return 1 # only asked when the gate holds: no daemon, no pass
+	_t5_last=${T5_SECURITY_LAST:-/run/techo5/security-check.last}
+	mkdir -p "${_t5_last%/*}" 2>/dev/null || true
+	# Bounded: a hung daemon is a failed check, never a trial loop stuck past its timeout.
+	timeout -s KILL "${T5_SECURITY_TIMEOUT:-60}" "$_t5_bin" tools security-check --settle-gate --require-mainline > "$_t5_last" 2>&1
+}
+t5_log_security_fail() {
+	_t5_last=${T5_SECURITY_LAST:-/run/techo5/security-check.last}
+	[ -s "$_t5_last" ] || return 0
+	grep -E '^(overall:|FAIL )' "$_t5_last" 2>/dev/null | head -n 16 >> "${T5_BOOT_LOG:-/run/boot.log}"
+}
 # trial_network: whether the trial has the network it needs (always, unless TRIAL_NEEDS_NETWORK=1).
 trial_network() {
 	[ "$TRIAL_NEEDS_NETWORK" = 1 ] || return 0
 	ip route show default 2>/dev/null | grep -q default
+}
+# trial_security: require the self-check before committing a slot only when t5_has_security_gate holds.
+trial_security() {
+	t5_has_security_gate || return 0
+	t5_security_ok
 }
 # on_trial <slot>: whether the slot still has to commit.
 on_trial() {
@@ -542,17 +593,20 @@ on_trial() {
 		pid=$(pidof techo5 | cut -d' ' -f1)
 		if [ -n "$pid" ]; then
 			started=$(awk '{print int($22/100)}' /proc/$pid/stat 2>/dev/null)
-			if [ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] && trial_network; then
+			if [ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] && trial_network && trial_security; then
 				log "slot $s: daemon up for $TRIAL_SETTLE s, committing"
 				slotctl commit >> /run/boot.log 2>&1
 				exit 0
 			fi
 		fi
 		if [ $now -ge $TRIAL_TIMEOUT ]; then
-			if trial_network; then
-				log "slot $s: daemon did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
-			else
+			if ! trial_network; then
 				log "slot $s: no network within $TRIAL_TIMEOUT s; rebooting to use up a try"
+			elif ! trial_security; then
+				t5_log_security_fail
+				log "slot $s: security-check failed within $TRIAL_TIMEOUT s; rebooting to use up a try"
+			else
+				log "slot $s: daemon did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
 			fi
 			cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 			echo recovery > $LOGDIR/restart-reason
@@ -588,6 +642,16 @@ t5_hw_there() {
 t5_kernel_works() {
 	ip route show default 2>/dev/null | grep -q default && t5_hw_there
 }
+# t5_kernel_trial_ok: gates settling a kernel on trial when the image ships a mainline baseline.
+# Steady-state boots (kernel/state != trial*) are never gated so `kernel apply` can always run.
+t5_kernel_trial_ok() {
+	if grep -q '^trial' "${T5_KERNEL_STATE:-/data/techo5-linux/kernel/state}" 2>/dev/null &&
+		t5_has_security_gate; then
+		t5_security_ok
+		return $?
+	fi
+	return 0
+}
 # t5_busy: whether a reboot now would cut something off. The marker names the daemon's pid and the
 # uptime it was written at, and the daemon writes it again every few seconds: one more than a minute
 # old, or whose pid is not the daemon's (gone, or reused), says nothing. busy_since is the caller's,
@@ -610,8 +674,210 @@ t5_busy() {
 	# past the limit, only what rings now or within the minute
 	grep -qxE 'ring|soon' /run/techo5/busy
 }
+# t5_kernel_part_dev NAME: the eMMC partition with this name (as echod's PartitionDevice finds it).
+t5_kernel_part_dev() {
+	for u in $(t5_kv T5_SYS_BLOCK "/sys/class/block")/mmcblk*p*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" 2>/dev/null || continue
+		u=${u%/uevent}
+		echo "$(t5_kv T5_DEV_DIR "/dev")/${u##*/}"
+		return 0
+	done
+	return 1
+}
+# t5_kread DEV LEN OUT: the first LEN bytes of DEV into OUT, all of them or a failure (a missing node,
+# an I/O error and a short read are failures, never a different image).
+t5_kread() {
+	[ -b "$1" ] || [ -f "$1" ] || return 1
+	head -c "$2" "$1" > "$3" 2>/dev/null || return 1
+	[ "$(wc -c < "$3" | tr -d ' ')" = "$2" ]
+}
+# t5_ksha FILE: the file's sha256, 64 hex digits, or a failure (never an empty or partial sum).
+t5_ksha() {
+	_ksum=$(sha256sum < "$1") || return 1
+	_ksum=${_ksum%% *}
+	[ ${#_ksum} -eq 64 ] || return 1
+	case "$_ksum" in *[!0-9a-f]*) return 1 ;; esac
+	echo "$_ksum"
+}
+# t5_klen FILE: the file's length in bytes, a positive number, or a failure.
+t5_klen() {
+	_klen=$(wc -c < "$1") || return 1
+	_klen=$(echo $_klen)
+	case "$_klen" in ""|*[!0-9]*|0) return 1 ;; esac
+	echo "$_klen"
+}
+# t5_kstate_write LINE: the kernel trial's state, written as echod writes it: a temporary file,
+# synced, renamed over the old one.
+t5_kstate_write() {
+	echo "$1" > "$_kd/state.tmp" && sync && mv -f "$_kd/state.tmp" "$_kd/state" && sync
+}
+# t5_kernel_boot: take a try for a kernel on trial (techo5 tools kernel boot). The daemon does it, and
+# puts the previous kernel back when the tries are used up. A kernel the daemon cannot run under
+# (or a daemon missing or broken) would otherwise leave the trial uncounted, and the unit rebooting
+# into that kernel for good. So when the daemon fails and the trial's count did not move, the count
+# is taken here, and with none left the kept previous image is written back as the daemon would:
+# only over the very image on trial (its sha256 over its length), only an image that matches
+# prev.sha256, the cronos "writing" mark around the write, read back past the cache. The kernel on
+# trial is marked bad, a cronos goes back to the slot it came from, and the unit reboots.
+# t5_kv NAME DEFAULT: a test's override of NAME (T5_TEST=1 only), else DEFAULT: nothing a device's
+# environment or device.conf sets can move where the fallback reads or writes.
+t5_kv() {
+	if [ "${T5_TEST:-}" = 1 ]; then eval "echo \"\${$1:-$2}\""; else echo "$2"; fi
+}
+t5_kernel_boot() {
+	_kd=$(t5_kv T5_KERNEL_DIR /data/techo5-linux/kernel)
+	_kbin=$(t5_kv T5_DAEMON /usr/local/bin/techo5)
+	_kbefore=$(cat "$_kd/state" 2>/dev/null) || _kbefore=
+	if [ -x "$_kbin" ] && "$_kbin" tools kernel boot >> "$(t5_kv T5_BOOT_LOG "/run/boot.log")" 2>&1; then
+		return 0
+	fi
+	case "$_kbefore" in "trial "*) ;; *) return 0 ;; esac
+	# The daemon got as far as counting (or restoring, or marking the restore failed): its word stands.
+	[ "$(cat "$_kd/state" 2>/dev/null)" = "$_kbefore" ] || return 0
+	set -- $_kbefore
+	if [ $# -ne 5 ]; then
+		log "kernel: the daemon could not take this boot's try, and the trial state is unreadable ($_kbefore); leaving it"
+		return 1
+	fi
+	_kn=$2 _kw=$3 _kl=$4 _ks=$5
+	# As the daemon reads it: a small try count (no more than its Tries, 3), a length up to 64 MiB, and
+	# two sums of 64 hex digits; anything else is left as it is. Leading zeros go (busybox reads 08 as
+	# bad octal), and the digit counts are bounded before any arithmetic.
+	_kok=1
+	case "$_kn" in ""|*[!0-9]*) _kok= ;; esac
+	case "$_kl" in ""|*[!0-9]*) _kok= ;; esac
+	[ ${#_kn} -le 3 ] && [ ${#_kl} -le 9 ] || _kok=
+	for _kx in "$_kw" "$_ks"; do
+		[ ${#_kx} -eq 64 ] || _kok=
+		case "$_kx" in *[!0-9a-f]*) _kok= ;; esac
+	done
+	if [ -n "$_kok" ]; then
+		_kn=${_kn#"${_kn%%[!0]*}"}; _kn=${_kn:-0}
+		_kl=${_kl#"${_kl%%[!0]*}"}; _kl=${_kl:-0}
+		[ "$_kn" -le 3 ] && [ "$_kl" -ge 1 ] && [ "$_kl" -le 67108864 ] || _kok=
+	fi
+	if [ -z "$_kok" ]; then
+		log "kernel: the daemon could not take this boot's try, and the trial state is unreadable ($_kbefore); leaving it"
+		return 1
+	fi
+	case "${T5_BOARD:-}" in skylight) _kpart=recovery ;; *) _kpart=boot ;; esac
+	_klog=$(t5_kv T5_BOOT_LOG /run/boot.log)
+	_kdev=$(t5_kernel_part_dev "$_kpart") || { log "kernel: no $_kpart partition; the trial is left as it is"; return 1; }
+	_ktmp=$(t5_kv T5_KTMP /run/techo5-kernel-read)
+	if ! t5_kread "$_kdev" "$_kl" "$_ktmp"; then
+		rm -f "$_ktmp"
+		log "kernel: the $_kpart partition could not be read; the trial is left as it is"
+		return 1
+	fi
+	if ! _khave=$(t5_ksha "$_ktmp"); then
+		rm -f "$_ktmp"
+		log "kernel: the $_kpart partition's image could not be summed; the trial is left as it is"
+		return 1
+	fi
+	rm -f "$_ktmp"
+	if [ "$_khave" != "$_kw" ]; then
+		if [ ! -e "$_kd/writing" ]; then
+			log "kernel: the $_kpart partition does not hold the kernel on trial; the trial is dropped"
+			rm -f "$_kd/state" && sync
+			return 0
+		fi
+		# A write of ours that did not finish (the mark is still there): the partition is half
+		# written, so the previous kernel goes back now, checked, whatever tries are left.
+		log "kernel: the $_kpart partition holds a write of ours that did not finish; putting the previous kernel back"
+		_kn=0
+	fi
+	if [ "$_kn" -gt 0 ]; then
+		t5_kstate_write "trial $((_kn-1)) $_kw $_kl $_ks" || { log "kernel: the try could not be counted"; return 1; }
+		log "kernel: the daemon could not take this boot's try; counted here, $((_kn-1)) boots left after this one"
+		return 0
+	fi
+	log "kernel: the daemon could not take this boot's try and the kernel on trial has none left; putting the previous one back here"
+	# Unlike the daemon, which leaves a kernel whose every try ended with only the network missing
+	# unmarked (noroute), the fallback always marks it bad: it is here because the daemon could not run.
+	# Marked before the write, as the daemon does, so a power cut after it never leaves it to be tried
+	# again.
+	if ! grep -qx "$_ks" "$_kd/bad" 2>/dev/null; then
+		if ! { echo "$_ks" >> "$_kd/bad" && sync && grep -qx "$_ks" "$_kd/bad"; }; then
+			log "kernel: the kernel on trial could not be marked bad; not writing the partition"
+			return 1
+		fi
+	fi
+	_kprev=$_kd/prev.img
+	_kpsum=$(t5_ksha "$_kprev" 2>/dev/null) || _kpsum=
+	if [ -z "$_kpsum" ] || [ "$_kpsum" != "$(cut -d' ' -f1 < "$_kd/prev.sha256" 2>/dev/null)" ]; then
+		log "kernel: THE KEPT PREVIOUS KERNEL IS MISSING OR DOES NOT MATCH ITS SUM; not writing it"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	if ! _kplen=$(t5_klen "$_kprev"); then
+		log "kernel: the kept previous kernel's length could not be read; not writing it"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	# The daemon checked the image whole before keeping it; here only its boot-image magic and that it
+	# fits the partition.
+	if [ "$(head -c 8 "$_kprev")" != "ANDROID!" ]; then
+		log "kernel: THE KEPT PREVIOUS KERNEL IS NOT A BOOT IMAGE; not writing it"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	_kpsize=$(cat "$(t5_kv T5_SYS_BLOCK "/sys/class/block")/${_kdev##*/}/size" 2>/dev/null)
+	case "$_kpsize" in ""|*[!0-9]*) _kpsize=0 ;; esac
+	if [ "$_kplen" -gt $((_kpsize*512)) ]; then
+		log "kernel: THE KEPT PREVIOUS KERNEL ($_kplen bytes) DOES NOT FIT THE $_kpart PARTITION ($((_kpsize*512)) bytes); not writing it"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	# The cronos mark goes down, durably, before the partition changes.
+	if [ -n "${KERNEL_SLOT_PAIR:-}" ]; then
+		{ echo "$_kpsum" > "$_kd/writing.tmp" && sync && mv -f "$_kd/writing.tmp" "$_kd/writing" && sync &&
+			[ -f "$_kd/writing" ] && [ "$(cat "$_kd/writing")" = "$_kpsum" ]; } ||
+			{ rm -f "$_kd/writing.tmp"; log "kernel: the writing mark could not be made; not writing the partition"; return 1; }
+	fi
+	_kdd=$(t5_kv T5_DD dd)
+	if ! { $_kdd if="$_kprev" of="$_kdev" bs=65536 conv=notrunc,fsync 2>/dev/null && sync; } &&
+		! { log "kernel: the write failed; trying once more"; $_kdd if="$_kprev" of="$_kdev" bs=65536 conv=notrunc,fsync 2>/dev/null && sync; }; then
+		log "kernel: THE WRITE OF THE PREVIOUS KERNEL FAILED"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	# Read back past the cache: a write that only reached the cache must not pass.
+	if ! echo 3 > "$(t5_kv T5_DROP_CACHES /proc/sys/vm/drop_caches)"; then
+		log "kernel: the cache could not be dropped to read the write back"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	if ! t5_kread "$_kdev" "$_kplen" "$_ktmp" || [ "$(t5_ksha "$_ktmp")" != "$_kpsum" ]; then
+		rm -f "$_ktmp"
+		log "kernel: THE $_kpart PARTITION DOES NOT READ BACK THE PREVIOUS KERNEL"
+		t5_kstate_write "failed $_ks"
+		return 1
+	fi
+	rm -f "$_ktmp" "$_kd/writing"
+	if [ -n "${KERNEL_SLOT_PAIR:-}" ] && [ -f "$_kd/prev-slot" ]; then
+		_kprevslot=$(tr -d ' \t\r\n' < "$_kd/prev-slot" 2>/dev/null)
+		_kcur=$(tr -d ' \t\r\n' < "$(t5_kv T5_SLOT_FILE "/run/techo5/slot")" 2>/dev/null)
+		rm -f "$_kd/prev-slot"
+		# Only a slot named in the file, and only when booted from the other one of the pair.
+		case "$_kprevslot" in 618|618b) ;; *) _kcur= ;; esac
+		case "$_kcur" in 618|618b)
+			[ "$_kcur" = "$_kprevslot" ] || $(t5_kv T5_SLOTCTL "/usr/local/sbin/slotctl") rollback >> "$(t5_kv T5_BOOT_LOG "/run/boot.log")" 2>&1 ||
+				log "kernel: the slot could not be put back with the kernel; the init boots the one that fits it" ;;
+		esac
+	fi
+	rm -f "$_kd/noroute" "$_kd/state"
+	sync
+	log "kernel: the previous kernel is back; rebooting into it"
+	echo recovery > "$(t5_kv T5_LOGDIR "$LOGDIR")/restart-reason"
+	sync
+	$(t5_kv T5_REBOOT "reboot") && return 0
+	log "kernel: reboot failed; forcing it"
+	$(t5_kv T5_REBOOT_FORCE "reboot -f") && return 0
+	log "kernel: THE UNIT COULD NOT BE REBOOTED; the previous kernel is back and boots at the next restart"
+	return 1
+}
 if [ -n "${KERNEL_UPDATE:-}" ]; then
-	/usr/local/bin/techo5 tools kernel boot >> /run/boot.log 2>&1
+	t5_kernel_boot || :
 	(
 		s=$(cat /run/techo5/slot 2>/dev/null)
 		[ -n "$s" ] || exit 0
@@ -628,7 +894,7 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 				[ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] &&
 					[ "$(cat "/store/slots/$s.state" 2>/dev/null)" = good ] && up=1
 			fi
-			if [ -n "$up" ] && t5_kernel_works; then
+			if [ -n "$up" ] && t5_kernel_works && t5_kernel_trial_ok; then
 				if [ -z "$settled" ]; then
 					/usr/local/bin/techo5 tools kernel settled >> /run/boot.log 2>&1
 					cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
@@ -640,14 +906,15 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 				cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 				exit 0
 			fi
-			if [ $now -ge $TRIAL_TIMEOUT ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null; then
+			if [ $now -ge $TRIAL_TIMEOUT ] && grep -q '^trial' "${T5_KERNEL_STATE:-/data/techo5-linux/kernel/state}" 2>/dev/null; then
 				# Busy: the trial runs on until it is not, and may still settle meanwhile.
 				t5_busy && continue
-				if [ -n "$up" ] && [ -z "$routed" ] && t5_hw_there; then
+				if [ -n "$up" ] && [ -z "$routed" ] && t5_hw_there && t5_kernel_trial_ok; then
 					log "kernel: no default route all this boot, nothing else wrong; rebooting to use up a try"
 					/usr/local/bin/techo5 tools kernel noroute >> /run/boot.log 2>&1
 				else
-					log "kernel: daemon did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
+					t5_log_security_fail
+					log "kernel: daemon or security-check did not settle within $TRIAL_TIMEOUT s; rebooting to use up a try"
 				fi
 				cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 				sync

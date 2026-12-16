@@ -34,6 +34,7 @@ type screenHost interface {
 	ReleasePanel(id, reason string) string
 	PanelTouch(id string, finger int, phase string, x, y int) bool
 	PanelInput(id string, inputs []addonapi.PanelInput) bool
+	VideoStreamTap(id string)
 }
 
 // hostScene is an add-on's page or card as the host keeps it.

@@ -41,6 +41,13 @@ func turnPace(every, took time.Duration) time.Duration {
 	return max(every-took, took, turnBreath)
 }
 
+// packPace is the wait before the next frame with an add-on's pack drawn over a page whose own pace is
+// next: as turnPace, but a page or light that moves faster still has its pace, never one that leaves
+// less rest than the frame took to draw.
+func packPace(next, every, took time.Duration) time.Duration {
+	return max(min(next, every-took), took, turnBreath)
+}
+
 // equalizerOn is whether turns are drawn as the equalizer, on a device that has it.
 func equalizerOn() bool {
 	return hasEqualizer && turnStyleValue() != "" && !cueOn()

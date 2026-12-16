@@ -81,7 +81,24 @@ func TestTheVideoPage(t *testing.T) {
 			}
 			if s.videoControls && s.video.Active() {
 				play, stop, quieter, louder := r.videoButtons()
-				for want, b := range map[videoTap]image.Rectangle{videoTapPlay: play, videoTapStop: stop, videoTapQuieter: quieter, videoTapLouder: louder} {
+				taps := map[videoTap]image.Rectangle{videoTapPlay: play, videoTapStop: stop}
+				{
+					// No quieter and louder (the volume keys do it): where quieter was is nothing; where
+					// louder was, the fit button when there is one.
+					mid := quieter.Min.Add(image.Pt(quieter.Dx()/2, quieter.Dy()/2))
+					if got := r.videoTapped(mid); got != videoTapNone {
+						t.Errorf("%s%s: a tap where quieter was gave %v", name, panel.name, got)
+					}
+					want := videoTapNone
+					if s.videoFit {
+						want = videoTapFit
+					}
+					mid = louder.Min.Add(image.Pt(louder.Dx()/2, louder.Dy()/2))
+					if got := r.videoTapped(mid); got != want {
+						t.Errorf("%s%s: a tap where louder was gave %v, want %v", name, panel.name, got, want)
+					}
+				}
+				for want, b := range taps {
 					mid := b.Min.Add(image.Pt(b.Dx()/2, b.Dy()/2))
 					if got := r.videoTapped(mid); got != want {
 						t.Errorf("%s%s: a tap on %v gave %v, want %v", name, panel.name, mid, got, want)
@@ -112,10 +129,10 @@ func TestTheVideoPage(t *testing.T) {
 				if got := r.videoTapped(fit.Min.Add(image.Pt(fit.Dx()/2, fit.Dy()/2))); got != want {
 					t.Errorf("%s%s: a tap on the fit button gave %v, want %v", name, panel.name, got, want)
 				}
-				if fit.Max.X+r.s(videoGap) != quieter.Min.X || fit.Min.Y != quieter.Min.Y || fit.Size() != quieter.Size() {
-					t.Errorf("%s%s: the fit button %v is not beside quieter %v", name, panel.name, fit, quieter)
+				if fit != louder {
+					t.Errorf("%s%s: the fit button %v is not at the right margin %v", name, panel.name, fit, louder)
 				}
-				firstRight := quieter
+				firstRight := image.Rect(panel.wide-r.margin+r.s(28), 0, panel.wide, 0)
 				if s.videoFit {
 					firstRight = fit
 				}

@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"errors"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -320,9 +321,7 @@ func TestAPlayerThatAnswersOnlyOncePlayedHasTakenTheReply(t *testing.T) {
 	old := takenAfter
 	takenAfter = 100 * time.Millisecond
 	t.Cleanup(func() { takenAfter = old })
-	answer := make(chan error)
-	t.Cleanup(func() { close(answer) })
-	callPlayer = func(string, string) error { return <-answer }
+	callPlayer = func(string, string) error { time.Sleep(1200 * time.Millisecond); return nil } // once played
 	c := thinkingTurn(t)
 	config.Set().Brain().SetReplyPlayer("media_player.denon")
 	url, release := heldSpeech(t)
@@ -367,5 +366,74 @@ func TestAnEarlyReplyStoppedDuringTheHandOverStopsThePlayer(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the player was not stopped")
+	}
+}
+
+// A player that refuses after the hand-over counted it as taken (an asleep one Home Assistant could not
+// wake in time) still has the reply played here, while the turn waits for it.
+func TestAReplyRefusedAfterTheHandOverPlaysHere(t *testing.T) {
+	fakePlayer(t, nil)
+	old := takenAfter
+	takenAfter = 50 * time.Millisecond
+	t.Cleanup(func() { takenAfter = old })
+	callPlayer = func(string, string) error {
+		time.Sleep(200 * time.Millisecond)
+		return errors.New("media_player.cast: device not reachable")
+	}
+	c := thinkingTurn(t)
+	config.Set().Brain().SetReplyPlayer("media_player.cast")
+	url, release := heldSpeech(t)
+	close(release)
+	if c.playElsewhere(t.Context(), 1, url, nil, false) {
+		t.Fatal("a reply the player refused late was counted as heard there")
+	}
+	if !failedElsewhere.Load() {
+		t.Error("the late refusal was not remembered")
+	}
+}
+
+// A call that runs out of time after the hand-over (a long Music Assistant announcement outlasting the
+// call's 15 seconds) is not a refusal: the reply stays with the player and is not played here (D968).
+func TestAReplyWhoseCallTimesOutLateStaysWithThePlayer(t *testing.T) {
+	fakePlayer(t, nil)
+	old := takenAfter
+	takenAfter = 50 * time.Millisecond
+	t.Cleanup(func() { takenAfter = old })
+	callPlayer = func(string, string) error {
+		time.Sleep(150 * time.Millisecond)
+		return &url.Error{Op: "Post", URL: "http://198.51.100.2:8123/api/services/media_player/play_media", Err: timeoutErr{}}
+	}
+	c := thinkingTurn(t)
+	config.Set().Brain().SetReplyPlayer("media_player.denon")
+	u, release := heldSpeech(t)
+	close(release)
+	if !c.playElsewhere(t.Context(), 1, u, nil, false) {
+		t.Fatal("a call that only timed out was taken as a refusal and the reply played here")
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "Client.Timeout exceeded while awaiting headers" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+// A short reply whose player refuses only after the reply's own length is over is not counted heard
+// there: the answer is waited for, and the refusal plays it here.
+func TestAShortReplyRefusedAfterItsLengthPlaysHere(t *testing.T) {
+	fakePlayer(t, nil)
+	old := takenAfter
+	takenAfter = 50 * time.Millisecond
+	t.Cleanup(func() { takenAfter = old })
+	callPlayer = func(string, string) error {
+		time.Sleep(1500 * time.Millisecond) // past the second the reply lasts
+		return errors.New("media_player.cast: device not reachable")
+	}
+	c := thinkingTurn(t)
+	config.Set().Brain().SetReplyPlayer("media_player.cast")
+	u, release := heldSpeech(t)
+	close(release)
+	if c.playElsewhere(t.Context(), 1, u, nil, false) {
+		t.Fatal("a short reply refused after its length was counted as heard there")
 	}
 }

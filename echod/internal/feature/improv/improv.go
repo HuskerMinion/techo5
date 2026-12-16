@@ -169,6 +169,9 @@ func (m *Improv) Run(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
+	// If a previous run exited mid-window, bluetoothd can still have Pairable on after the dead
+	// agent went away. Clear it at startup while Improv is not offering.
+	m.clearStalePairable(ctx)
 	boot := time.NewTimer(bootGrace)
 	defer boot.Stop()
 	retries := bootRetries
@@ -263,13 +266,11 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	}
 	// The proxy's radio goes quiet first: on the Dot it sends an iBeacon of its own, straight to the
 	// controller, which would talk over the advertisement bluetoothd is about to send for this.
-	if bluetooth.Here {
-		release := bluetooth.Get().Hold()
-		defer release()
-	}
+	release := holdProxy()
+	defer release()
 
 	name := deviceName()
-	p, err := bluez.OpenPeripheral(root, proto.ServiceUUID, []bluez.CharSpec{
+	p, err := openPeripheral(root, proto.ServiceUUID, []bluez.CharSpec{
 		{UUID: proto.StateUUID, Flags: []string{"read", "notify"}, Value: []byte{byte(state)}},
 		{UUID: proto.ErrorUUID, Flags: []string{"read", "notify"}, Value: []byte{byte(proto.ErrNone)}},
 		{UUID: proto.RPCCommandUUID, Flags: []string{"write", "write-without-response"}, Write: write},
@@ -289,7 +290,7 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	// bluetoothd serves the service but cannot advertise it on a kernel before Add Advertising (the
 	// Dot's 3.18): the proxy's radio, held above, advertises it instead, over the same hci0.
 	if !p.Advertising() {
-		done, err := offer(proto.Advertisement(state, caps), proto.ScanResponse(name))
+		done, err := offerAdvert(proto.Advertisement(state, caps), proto.ScanResponse(name))
 		if err != nil {
 			if errors.Is(err, bluetooth.ErrCannotOffer) {
 				slog.Info("improv: this device's Bluetooth cannot advertise, Wi-Fi setup over Bluetooth is off", "err", err)
@@ -304,9 +305,20 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 		}
 		defer done()
 	}
+	// Centrals such as Web Bluetooth and Home Assistant can hit Insufficient Authentication when
+	// writing the RPC characteristic and initiate BLE Just Works pairing. Register a temporary
+	// NoInputNoOutput agent and enable Pairable only while this setup window is open; p.Close
+	// tears both down on every exit path.
+	if err := p.EnablePairing(); err != nil {
+		slog.Warn("improv: could not enable Just Works pairing for setup window", "err", err)
+		if w == asked {
+			chime(speaker.FailureSound())
+		}
+		return false
+	}
 
-	wifi.SettingUp(true)
-	defer wifi.SettingUp(false)
+	markSettingUp(true)
+	defer markSettingUp(false)
 	slog.Info("improv: offering Wi-Fi setup over Bluetooth", "why", w, "name", name, "state", state)
 	if state == proto.AuthorizationRequired {
 		chimeSaying(speaker.TonePairing, "offer_press")
@@ -321,10 +333,10 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	defer ring.Release()
 	ring.Play(led.EffectPulse, ringColor)
 
-	s := &run{p: p, state: state, scan: wifi.Scan, join: wifi.Join}
-	idleT := time.NewTimer(idle)
+	s := &run{p: p, state: state, scan: improvScan, join: improvJoin}
+	idleT := time.NewTimer(improvIdle)
 	defer idleT.Stop()
-	mostT := time.NewTimer(most)
+	mostT := time.NewTimer(improvMost)
 	defer mostT.Stop()
 	var doneC <-chan time.Time
 	joined := make(chan joinResult, 1)
@@ -336,8 +348,10 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 		if !joining {
 			return
 		}
-		// The ring goes out now, not once the join has ended: closed is what the press asked for, and
-		// a ring still pulsing for the minute a join can take looked like it had not been heard.
+		// Stop accepting new pairings and blank the ring now, not once the join has ended: closed
+		// is what the press asked for, and a ring still pulsing for the minute a join can take
+		// looked like it had not been heard.
+		p.DisablePairing()
 		ring.Release()
 		slog.Info("improv: closing once the join sent has ended")
 		if r := <-joined; r.err != nil {
@@ -370,17 +384,17 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 				slog.Info("improv: allowed by a button press")
 				s.setState(proto.Authorized)
 				chime(speaker.ToneBTConnect)
-				resetTimer(idleT, idle)
+				resetTimer(idleT, improvIdle)
 			}
 		case b := <-commands:
-			resetTimer(idleT, idle)
+			resetTimer(idleT, improvIdle)
 			if wf, ok := s.command(ctx, b); ok {
 				joining = true
 				go func() {
 					err := s.joinSent(ctx, wf)
 					r := joinResult{err: err}
 					if err == nil {
-						r.url = setupURL(ctx)
+						r.url = improvSetupURL(ctx)
 					}
 					joined <- r
 				}()
@@ -392,19 +406,63 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 				s.setError(proto.ErrUnableToConnect)
 				s.setState(proto.Authorized)
 				chimeSaying(speaker.FailureSound(), "failed")
-				resetTimer(idleT, idle)
+				resetTimer(idleT, improvIdle)
 				continue
 			}
 			url := r.url
 			slog.Info("improv: joined", "setup", url)
 			s.setState(proto.Provisioned)
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
+			// Close the Just Works pairing window immediately once provisioned; the connected
+			// central already has its link and only needs doneHold to read the result.
+			p.DisablePairing()
 			chimeSaying(speaker.TonePaired, "joined_setup")
 			ring.Paint(led.Solid(ringColor))
 			idleT.Stop()
-			doneC = time.After(doneHold)
+			doneC = time.After(improvDoneHold)
 		}
 	}
+}
+
+// clearStalePairable ensures a crash during a previous Improv window does not leave the adapter
+// pairable on restart. If bluetoothd is already reachable it clears immediately; otherwise it
+// retries in the background while Improv is not offering until bluetoothd answers or the startup
+// retry limit elapses.
+func (m *Improv) clearStalePairable(ctx context.Context) {
+	try := func() bool {
+		if m.isOpen() {
+			return false
+		}
+		tctx, cancel := context.WithTimeout(ctx, clearPairableTimeout)
+		defer cancel()
+		if err := clearPairable(tctx); err != nil {
+			if errors.Is(err, bluez.ErrPairingActive) {
+				slog.Debug("improv: startup pairable cleanup deferred while pairing is active")
+			} else {
+				slog.Debug("improv: startup pairable cleanup waiting for bluetoothd", "err", err)
+			}
+			return false
+		}
+		return true
+	}
+	if try() {
+		return
+	}
+	deadline := time.Now().Add(clearPairableLimit)
+	go func() {
+		t := time.NewTicker(clearPairableRetry)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if try() || time.Now().After(deadline) {
+					return
+				}
+			}
+		}
+	}()
 }
 
 // offer advertises the service through the proxy's held radio.
@@ -424,6 +482,42 @@ type joinResult struct {
 type chars interface {
 	Set(uuid string, value []byte)
 }
+
+// peripheral is the Bluetooth peripheral lifecycle used by session (bluez.Peripheral, or a test fake).
+type peripheral interface {
+	chars
+	Advertising() bool
+	EnablePairing() error
+	DisablePairing()
+	Close() error
+}
+
+// Variables overridden in tests.
+var (
+	openPeripheral = func(root dbus.ObjectPath, serviceUUID string, chars []bluez.CharSpec, ad bluez.AdvertSpec) (peripheral, error) {
+		return bluez.OpenPeripheral(root, serviceUUID, chars, ad)
+	}
+
+	holdProxy = func() func() {
+		if !bluetooth.Here {
+			return func() {}
+		}
+		return bluetooth.Get().Hold()
+	}
+
+	clearPairable        = bluez.ClearPairable
+	clearPairableRetry   = 5 * time.Second
+	clearPairableTimeout = 5 * time.Second
+	clearPairableLimit   = 3 * time.Minute
+	offerAdvert          = offer
+	markSettingUp        = wifi.SettingUp
+	improvIdle           = idle
+	improvMost           = most
+	improvDoneHold       = doneHold
+	improvScan           = wifi.Scan
+	improvJoin           = wifi.Join
+	improvSetupURL       = setupURL
+)
 
 // run is the characteristics' side of a session: what they hold, and changing it.
 type run struct {

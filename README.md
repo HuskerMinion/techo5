@@ -31,9 +31,9 @@
 
 ---
 
-> **New in v1.6.77: swipe through the faces you choose, and Dot 4/5 updates in place.** Pick the clock
-> styles and add-on faces a swipe goes through, or let them step on their own; Tessera gains graphs, a
-> vacuum sheet and covers; and a Dot 4 or 5 with Fire OS kept updates from Home Assistant. [What's new](#whats-new).
+> **New in v1.6.78: the alarm keypad comes first, and replies on Music Assistant players play once.** A
+> Home Assistant alarm going off takes the screen from an add-on so its keypad is seen; the Echo Wall Clock
+> shows its last sync and syncs on demand; and the Echo 2nd gen runs Amazon's wake engine. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +97,17 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🛡️ **The alarm keypad first, replies once on Music Assistant, Wall Clock sync, add-on video** (v1.6.78,
+  spot-v1.4.78, dot-v1.0.105, Panel 0.1.502118). A Home Assistant alarm going off now takes the screen from an
+  add-on, so its disarm keypad is never hidden; a reply sent to a Music Assistant player no longer plays on the
+  Echo as well ([D968](https://github.com/HuskerMinion/techo5/discussions/968), thanks appsmj); the Echo Wall
+  Clock gets a last-sync sensor and a Sync button
+  ([techo5-dot#117](https://github.com/HuskerMinion/techo5-dot/issues/117), thanks dzats2019); the Echo 2nd gen
+  loads "Alexa (Amazon's engine)" ([#866](https://github.com/HuskerMinion/techo5/issues/866), thanks ghry5); the
+  Meta Portal TV plays replies on its own speaker
+  ([techo5-panel#18](https://github.com/HuskerMinion/techo5-panel/issues/18), thanks MallosWho); and add-ons get
+  `delay_ms` for in-sync audio ([#1027](https://github.com/HuskerMinion/techo5/pull/1027), thanks gitze) and a
+  hardware video API, which plays on the 6.18 Show 5 2nd gen build first.
 - 🔁 **Swipe through your faces, Tessera graphs and covers, Dot 4/5 updates in place** (v1.6.77,
   spot-v1.4.77, dot-v1.0.104, Panel 0.1.501704). The Screen tab picks which clock styles and add-on home faces
   a swipe goes through, and can step through them on its own

@@ -84,10 +84,15 @@ def empty_cpio_gz():
     return gzip.compress(body, compresslevel=9, mtime=0)
 
 
-def gunzip_all(data):
-    """Decompress one gzip member; return (decompressed, trailing_bytes)."""
+MAX_DECOMPRESS_BYTES = 128 << 20
+
+
+def gunzip_all(data, max_bytes=MAX_DECOMPRESS_BYTES):
+    """Decompress one gzip member with an upper size bound; return (decompressed, trailing_bytes)."""
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    out = d.decompress(data)
+    out = d.decompress(data, max_bytes + 1)
+    if len(out) > max_bytes or d.unconsumed_tail:
+        raise ValueError("gzip payload exceeds %d-byte limit" % max_bytes)
     if not d.eof:
         raise ValueError("gzip stream does not end")
     return out, d.unused_data
@@ -98,18 +103,33 @@ def cpio_entries(cpio):
     entries = {}
     p = 0
     while True:
-        if cpio[p:p + 6] != b"070701":
+        if p + 110 > len(cpio) or cpio[p:p + 6] != b"070701":
             raise ValueError("bad cpio header at %d" % p)
         f = [int(cpio[p + 6 + 8 * i:p + 14 + 8 * i], 16) for i in range(13)]
         mode, filesize, namesize = f[1], f[6], f[11]
-        name = cpio[p + 110:p + 110 + namesize - 1].decode()
+        if namesize < 1 or p + 110 + namesize > len(cpio):
+            raise ValueError("cpio namesize %d out of bounds at %d" % (namesize, p))
+        if cpio[p + 110 + namesize - 1] != 0:
+            raise ValueError("unterminated cpio entry name at %d" % p)
+        raw_name = cpio[p + 110:p + 110 + namesize - 1]
+        if b"\x00" in raw_name:
+            raise ValueError("embedded NUL in cpio entry name at %d" % p)
+        name = raw_name.decode()
         p += 110 + namesize
         p += -p % 4
+        if p + filesize > len(cpio):
+            raise ValueError("cpio entry %r truncated at %d" % (name, p))
         data = cpio[p:p + filesize]
         p += filesize
         p += -p % 4
         if name == "TRAILER!!!":
             break
+        while name.startswith("./"):
+            name = name[2:]
+        if name in ("", "."):
+            continue
+        if name in entries:
+            raise ValueError("duplicate cpio entry %r" % name)
         entries[name] = (mode, data)
     if any(cpio[p:]):
         raise ValueError("data after the cpio trailer")
@@ -148,23 +168,45 @@ def dtb_compatibles(dtb):
     if totalsize != len(dtb):
         raise ValueError("FDT totalsize %d != %d" % (totalsize, len(dtb)))
     off_struct, off_strings = struct.unpack_from(">II", dtb, 8)
+    size_strings, size_struct = struct.unpack_from(">II", dtb, 32)
+    if (
+        off_struct < 40
+        or off_strings < 40
+        or size_struct < 4
+        or off_struct + size_struct > len(dtb)
+        or off_strings + size_strings > len(dtb)
+    ):
+        raise ValueError("FDT struct/strings offsets out of bounds")
     pos = off_struct
     tag = struct.unpack_from(">I", dtb, pos)[0]
     if tag != 1:  # FDT_BEGIN_NODE
         raise ValueError("FDT does not start with BEGIN_NODE")
     pos += 4
-    end = dtb.index(b"\0", pos)
+    end = dtb.find(b"\0", pos, off_struct + size_struct)
+    if end < 0:
+        raise ValueError("unterminated FDT root node name")
     pos = (end + 4) & ~3
-    while pos + 4 <= len(dtb):
+    struct_end = off_struct + size_struct
+    strings_end = off_strings + size_strings
+    while pos + 4 <= struct_end:
         tag = struct.unpack_from(">I", dtb, pos)[0]
         if tag == 4:  # FDT_NOP
             pos += 4
             continue
         if tag != 3:  # first child node or FDT_END: root has no compatible
             return []
+        if pos + 12 > struct_end:
+            raise ValueError("truncated FDT_PROP header")
         length, nameoff = struct.unpack_from(">II", dtb, pos + 4)
+        if pos + 12 + length > struct_end:
+            raise ValueError("FDT_PROP value exceeds dt_struct")
         str_start = off_strings + nameoff
-        name = dtb[str_start:dtb.index(b"\0", str_start)]
+        if str_start >= strings_end:
+            raise ValueError("FDT_PROP nameoff exceeds dt_strings")
+        str_nul = dtb.find(b"\0", str_start, strings_end)
+        if str_nul < 0:
+            raise ValueError("unterminated FDT_PROP name")
+        name = dtb[str_start:str_nul]
         val = dtb[pos + 12:pos + 12 + length]
         if name == b"compatible":
             return [s.decode() for s in val.rstrip(b"\0").split(b"\0") if s]
@@ -259,10 +301,10 @@ def pack_boot_image(kernel_payload, dtbs, ramdisk, *,
     else:
         dtb_blob = b"".join(dtbs)
     if atf_base is not None:
-        raw = gzip.decompress(kernel_payload) if kernel_payload[:2] == b"\x1f\x8b" else kernel_payload
-        if raw[56:60] != ARM64_IMAGE_MAGIC:
+        raw = gunzip_all(kernel_payload)[0] if kernel_payload[:2] == b"\x1f\x8b" else kernel_payload
+        if len(raw) < 64 or raw[56:60] != ARM64_IMAGE_MAGIC:
             raise ValueError("atf_base check requires an arm64 Image")
-        image_size = struct.unpack_from("<Q", raw, 16)[0] or len(raw)
+        image_size = max(struct.unpack_from("<Q", raw, 16)[0], len(raw))
         if kernel_addr + image_size > atf_base:
             raise SystemExit("decompressed image (%#x bytes) overlaps BL31 at %#x" % (image_size, atf_base))
     body = kernel_payload + dtb_blob
@@ -370,9 +412,9 @@ def check_boot_image(img, *,
             vmlinux, dtb_tail = gunzip_all(kbody)
         except (zlib.error, ValueError) as e:
             return errors + ["Image.gz: %s" % e], None
-        want(vmlinux[56:60] == ARM64_IMAGE_MAGIC, "decompressed kernel is not an arm64 Image")
+        want(len(vmlinux) >= 64 and vmlinux[56:60] == ARM64_IMAGE_MAGIC, "decompressed kernel is not an arm64 Image")
         if atf_base is not None and len(vmlinux) >= 24:
-            image_size = struct.unpack_from("<Q", vmlinux, 16)[0] or len(vmlinux)
+            image_size = max(struct.unpack_from("<Q", vmlinux, 16)[0], len(vmlinux))
             want(kernel_addr + image_size <= atf_base,
                  "decompressed kernel (%#x) overlaps BL31 at %#x" % (image_size, atf_base))
     elif arch == "arm":

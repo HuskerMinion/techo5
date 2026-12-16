@@ -450,6 +450,7 @@ type PanelLease struct {
 	AudioSocket string       `json:"audio_socket,omitempty"`
 	AudioRate   int          `json:"audio_rate,omitempty"`
 	AudioCh     int          `json:"audio_channels,omitempty"`
+	SeatSocket  string       `json:"seat_socket,omitempty"`
 	Inputs      []PanelInput `json:"inputs,omitempty"`
 }
 

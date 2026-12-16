@@ -480,3 +480,37 @@ func TestTheRoomsLeastFollowsTheGain(t *testing.T) {
 			roomQuietest(0), roomQuietest(config.DefaultMicGain), config.DefaultMicGain)
 	}
 }
+
+// While the echo canceller works (a reply playing, and its hold after), the gain stays where speech
+// left it: a long reply's leftover echo walked it down, and a quiet wake word after it scored under the
+// wake engine's threshold until speech brought it back up (techo5-dot#115). The peak clamp still holds.
+func TestLevelerHoldsItsGainWhileEchoing(t *testing.T) {
+	l := newLeveler()
+	talk(l, -65, -45, 30) // quiet speech brought the gain up
+	before := l.gain
+	l.echoing = true
+	// Twelve seconds of a reply's echo, louder than the speech but not loud enough for the peak clamp.
+	for range 12 * Rate / FrameSamples {
+		l.apply(speech(-38))
+	}
+	if l.gain < before*0.99 {
+		t.Errorf("gain fell from %.2f to %.2f while echoing", before, l.gain)
+	}
+	// The peak clamp still holds while echoing: a loud onset gets no gain that would clip it.
+	loud := speech(-6)
+	var peak float32
+	for _, v := range loud {
+		peak = max(peak, float32(abs(v)))
+	}
+	l.apply(loud)
+	if l.gain*peak > l.headroom*1.01 {
+		t.Errorf("gain %.2f on a peak of %.0f is past the headroom %.0f while echoing", l.gain, peak, l.headroom)
+	}
+	l.echoing = false
+	for range 12 * Rate / FrameSamples {
+		l.apply(speech(-38))
+	}
+	if l.gain >= before*0.99 {
+		t.Errorf("gain %.2f did not follow loud speech once the echo was over (was %.2f)", l.gain, before)
+	}
+}

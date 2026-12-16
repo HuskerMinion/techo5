@@ -47,6 +47,31 @@ func (f *fakePanelDisplay) ReleasePanel(id string) {
 	f.mu.Unlock()
 }
 
+func (f *fakePanelDisplay) SuspendPanelForVideo(id string, allow func() bool) error {
+	f.mu.Lock()
+	if allow != nil && !allow() {
+		f.mu.Unlock()
+		return fmt.Errorf("suspend denied for %s", id)
+	}
+	f.events = append(f.events, "suspend:"+id)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakePanelDisplay) ResumePanelFromVideo(id string, allow func() bool) {
+	f.mu.Lock()
+	if allow != nil && !allow() {
+		f.mu.Unlock()
+		return
+	}
+	f.events = append(f.events, "resume:"+id)
+	f.mu.Unlock()
+}
+
+func (f *fakePanelDisplay) PanelVideoSuspendedFor(string) bool {
+	return true
+}
+
 func TestPanelButtonsActionBackAndVolumeEscape(t *testing.T) {
 	skipWithoutAddons(t)
 	proc := t.TempDir()

@@ -266,6 +266,9 @@ func Bundle() string {
 	if fsLog := fsBundleLog(); fsLog != "" {
 		section("userdata filesystem check log", fsLog)
 	}
+	if sec := secBundleSummary(ctx); sec != "" {
+		section("security check", sec)
+	}
 	section("kernel crash records", crashList())
 	section("kernel messages", tail("", 0))
 

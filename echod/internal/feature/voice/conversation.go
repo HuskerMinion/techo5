@@ -422,6 +422,9 @@ type conversation struct {
 	// not asked about every couple of seconds, and starts again from a wake that was real.
 	nextConfirm time.Time
 	confirmGap  time.Duration
+	// refusedPeak is the score of the last wake Home Assistant said no to or did not hear, while that
+	// wait runs: a try clearly stronger than it (confirmStronger) is asked about without the wait (#1032).
+	refusedPeak float64
 	// unheard is how many wakes in a row Home Assistant was asked about and did not hear (unheardWarn).
 	unheard int
 
@@ -1333,7 +1336,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	// A wake the device's own engine was sure of: the word is being said the way it hears it, so what
 	// is asked about next is not held back by the ones Home Assistant did not hear before.
 	if n.woke && !n.continued && !n.confirmed {
-		c.confirmGap, c.nextConfirm = 0, time.Time{}
+		c.confirmGap, c.nextConfirm, c.refusedPeak = 0, time.Time{}, 0
 	}
 
 	// A cut microphone hears nothing, so a turn started from a button would stream silence until it

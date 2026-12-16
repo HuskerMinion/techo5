@@ -129,6 +129,10 @@ type hwRun struct {
 	dec        *decoder
 	shown      int
 	dropped    int
+	// seen drops access units at a time already fed (an add-on stream's overlapping re-append, see
+	// ptsSeen); nil for other videos.
+	seen    *ptsSeen
+	repeats int
 }
 
 // decodeHW runs the stream on the hardware decoder. ok is false when it is not to be (or failed before
@@ -270,7 +274,13 @@ func (r *hwRun) configure() error {
 		return fmt.Errorf("a %dx%d picture", pic.W, pic.H)
 	}
 	bytes := ow * oh * 3 / 2
-	k := min(12, max(4, queueBytes/bytes))
+	maxSlots := 12
+	if s.stream {
+		// Cap video.stream to 6 NV12 slots (~3.6 MiB at 480p, ~8 MiB at 720p) so memory stays
+		// comfortable alongside Chromium on 1 GB boards.
+		maxSlots = 6
+	}
+	k := min(maxSlots, max(4, queueBytes/bytes))
 	slots, outW, outH, err := r.st.Attach(half, k, bytes)
 	if err != nil {
 		return err
@@ -290,9 +300,13 @@ func (r *hwRun) configure() error {
 	}
 	next := 0
 	s.hw, s.most, s.made, s.free = true, len(frames), 0, nil
-	s.hwBase = 0
-	if d.Start > 0 {
-		s.hwBase = d.Start // DemuxArgs keeps the file's own times past a seek
+	// Keep the first-frame PTS anchor across mid-stream SPS/resolution reopens (s.playing is
+	// already true); resetting hwBase to 0 would stall a mid-video stream for minutes.
+	if !s.playing {
+		s.hwBase = 0
+		if d.Start > 0 {
+			s.hwBase = d.Start // DemuxArgs keeps the file's own times past a seek
+		}
 	}
 	s.newFrame = func() *Frame {
 		fr := frames[next]
@@ -315,6 +329,13 @@ func (r *hwRun) loop() error {
 				return r.flush()
 			}
 			return err
+		}
+		if r.seen != nil && r.seen.repeat(pkt.PTS) {
+			r.repeats++
+			if r.repeats == 1 || r.repeats%100 == 0 {
+				slog.Info("video: access units at a time already decoded, dropped", "id", r.s.id, "count", r.repeats)
+			}
+			continue
 		}
 		fr := r.buffer()
 		if fr == nil {
@@ -521,12 +542,18 @@ func (r *hwRun) putBack(fr *Frame) {
 // publish queues a decoded frame: its time is the packet's, less where the video was started from.
 func (r *hwRun) publish(fr *Frame, pts time.Duration) {
 	s := r.s
-	fr.PTS, fr.HasPTS = pts-s.hwBase, true
 	s.mu.Lock()
+	first := !s.playing
+	if first && s.stream && !s.extOn {
+		// Anchor wall-clock playback to the first decoded frame's PTS so mid-video streams
+		// whose fMP4 tfdt is non-zero begin displaying right away, until the add-on's clock comes
+		// (setExtClock), which puts frames back on the stream's own times.
+		s.hwBase = pts
+	}
+	fr.PTS, fr.HasPTS = pts-s.hwBase, true
 	fr.N = s.read
 	s.read++
 	s.ready = append(s.ready, fr)
-	first := !s.playing
 	s.playing = true
 	var src *soundSource
 	if first {
@@ -613,8 +640,24 @@ func (s *session) hwPresentFailed() {
 	}
 	s.presentFailed = true
 	fb := s.fallback
+	isStream := s.stream
 	s.mu.Unlock()
+	if isStream {
+		// A video.stream session never falls back to CPU ffmpeg: fail it so the add-on restores
+		// its compositor and falls back cleanly.
+		s.failStream(errors.New("the GPU stopped drawing"))
+		return
+	}
 	if fb != nil {
 		safe.Go("video fallback", func() { fb(s) })
 	}
+}
+
+func (s *session) failStream(err error) {
+	s.mu.Lock()
+	if s.streamErr == nil {
+		s.streamErr = err
+	}
+	s.mu.Unlock()
+	s.cancel()
 }

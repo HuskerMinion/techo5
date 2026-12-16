@@ -3,6 +3,7 @@
 package display
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/portal"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
@@ -65,6 +67,27 @@ var (
 			dev.Reclaim()
 		}
 	}
+	panelSuspendForVideo = func(dev *screen.Device) error {
+		if dev == nil {
+			return nil
+		}
+		return dev.SuspendForVideo()
+	}
+	panelResumeFromVideo = func(dev *screen.Device) {
+		if dev != nil {
+			dev.ResumeFromVideo()
+		}
+	}
+	// panelStreamControls is whether the add-on's hardware video takes the video page's controls
+	// (video.State.Controls): then a tap is the video page's (gesture), not the end of the stream.
+	panelStreamControls = func() bool { return video.Get().State().Controls }
+	panelVideoTap       = func(h screenHost, id string) {
+		go h.VideoStreamTap(id)
+	}
+	panelStreamActive = func() bool {
+		st := video.Get().State()
+		return st.Active() && st.Stream
+	}
 )
 
 type panelFinger struct {
@@ -79,19 +102,20 @@ type panelFinger struct {
 }
 
 type addonPanelUI struct {
-	emitMu     sync.Mutex
-	mu         sync.Mutex
-	btOnce     sync.Once
-	owner      string
-	uid        uint32
-	lastUID    uint32
-	edgeSeq    uint64
-	inputs     []addonapi.PanelInput
-	grabbed    map[string]*input.Device
-	btWake     chan struct{}
-	swallowing bool
-	wakingDark bool
-	fingers    [touch.MaxContacts]panelFinger
+	emitMu         sync.Mutex
+	mu             sync.Mutex
+	btOnce         sync.Once
+	owner          string
+	uid            uint32
+	lastUID        uint32
+	edgeSeq        uint64
+	inputs         []addonapi.PanelInput
+	grabbed        map[string]*input.Device
+	btWake         chan struct{}
+	swallowing     bool
+	wakingDark     bool
+	videoSuspended bool
+	fingers        [touch.MaxContacts]panelFinger
 }
 
 func (d *Display) panelInitBT() {
@@ -124,6 +148,18 @@ func (k addonPanelSink) RevokePanel(id string) {
 
 func (k addonPanelSink) ReleasePanel(id string) {
 	k.d.releasePanel(id)
+}
+
+func (k addonPanelSink) SuspendPanelForVideo(id string, allow func() bool) error {
+	return k.d.suspendPanelForVideo(id, allow)
+}
+
+func (k addonPanelSink) ResumePanelFromVideo(id string, allow func() bool) {
+	k.d.resumePanelFromVideo(id, allow)
+}
+
+func (k addonPanelSink) PanelVideoSuspendedFor(id string) bool {
+	return k.d.panelVideoSuspendedFor(id)
 }
 
 func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) {
@@ -176,6 +212,8 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 	d.addon.panel.inputs = slices.Clone(info.Inputs)
 	d.addon.panel.swallowing = false
 	d.addon.panel.wakingDark = false
+	d.addon.panel.videoSuspended = false
+	d.handBack.Store(true)
 	d.addon.panel.resetEdgeLocked()
 	d.addon.panel.mu.Unlock()
 
@@ -218,6 +256,8 @@ func (d *Display) releasePanel(id string) {
 		d.addon.panel.inputs = nil
 	}
 	d.addon.panel.wakingDark = false
+	d.addon.panel.videoSuspended = false
+	d.handBack.Store(true)
 	d.addon.panel.resetEdgeLocked()
 	panelReclaim(dev)
 	d.addon.panel.mu.Unlock()
@@ -228,6 +268,63 @@ func (d *Display) releasePanel(id string) {
 	d.touchedAt = time.Now()
 	d.mu.Unlock()
 	d.wake()
+}
+
+func (d *Display) suspendPanelForVideo(id string, allow func() bool) error {
+	d.mu.Lock()
+	dev := d.dev
+	d.mu.Unlock()
+	d.addon.panel.mu.Lock()
+	if id == "" || d.addon.panel.owner != id || (allow != nil && !allow()) {
+		d.addon.panel.mu.Unlock()
+		return errors.New("display: add-on does not own the panel")
+	}
+	if d.addon.panel.videoSuspended {
+		d.addon.panel.mu.Unlock()
+		return nil
+	}
+	if err := panelSuspendForVideo(dev); err != nil {
+		d.addon.panel.mu.Unlock()
+		return err
+	}
+	d.addon.panel.videoSuspended = true
+	d.addon.panel.resetEdgeLocked()
+	d.addon.panel.mu.Unlock()
+	// Do not wake Display.Run() yet: PlayStream emits video.Changed as soon as the stream session
+	// is installed, avoiding a frame tick before the stream is active.
+	return nil
+}
+
+func (d *Display) resumePanelFromVideo(id string, allow func() bool) {
+	d.mu.Lock()
+	dev := d.dev
+	d.mu.Unlock()
+	d.addon.panel.mu.Lock()
+	if !d.addon.panel.videoSuspended || (id != "" && d.addon.panel.owner != id) || (allow != nil && !allow()) {
+		d.addon.panel.mu.Unlock()
+		return
+	}
+	// Wake any active paintVideo loop and release techo5-gpu (keeping panel.mu -> dev.yieldMu
+	// lock order) before clearing videoSuspended so a mid-frame Display.frame() cannot observe
+	// videoSuspended == false while techo5-gpu still holds DRM master.
+	d.wake()
+	panelResumeFromVideo(dev)
+	d.addon.panel.videoSuspended = false
+	d.handBack.Store(true)
+	d.addon.panel.resetEdgeLocked()
+	d.addon.panel.mu.Unlock()
+}
+
+func (d *Display) panelVideoSuspended() bool {
+	d.addon.panel.mu.Lock()
+	defer d.addon.panel.mu.Unlock()
+	return d.addon.panel.videoSuspended
+}
+
+func (d *Display) panelVideoSuspendedFor(id string) bool {
+	d.addon.panel.mu.Lock()
+	defer d.addon.panel.mu.Unlock()
+	return id != "" && d.addon.panel.owner == id && d.addon.panel.videoSuspended
 }
 
 func (p *addonPanelUI) resetFingerEdgeLocked(id int) {
@@ -247,14 +344,36 @@ func (p *addonPanelUI) resetEdgeLocked() {
 }
 
 // panelFingerUp clears any post-exit touch swallow once the touchscreen's Down(false) arrives
-// after ContactUp and all gesture hooks for that finger have fired.
+// after ContactUp and all gesture hooks for that finger have fired, waking the display loop
+// when swallowing ends so guards gated on panelActive re-evaluate without waiting for a tick.
 func (d *Display) panelFingerUp() {
 	d.addon.panel.mu.Lock()
+	wasSwallowing := d.addon.panel.swallowing
 	d.addon.panel.swallowing = false
 	d.addon.panel.wakingDark = false
 	d.addon.panel.mu.Unlock()
+	if wasSwallowing {
+		d.wake()
+	}
 }
 
+// panelOwned reports whether an add-on owns the panel or a lease handoff/release is in flight.
+// Draw and video-scene guards use this instead of panelActive so TECHO5 paints the reclaimed
+// screen right away after a top-edge swipe exit even while the exiting finger is still swallowed.
+func (d *Display) panelOwned() bool {
+	d.addon.panel.mu.Lock()
+	own := d.addon.panel.owner
+	d.addon.panel.mu.Unlock()
+	if own != "" {
+		return true
+	}
+	h := addonHost()
+	return h != nil && (h.PanelOwner() != "" || h.PanelTaking() != "" || h.PanelReleasing())
+}
+
+// panelActive reports whether panel ownership or post-exit touch swallowing is active.
+// Touch/gesture suppression and night/busy guards use this so the rest of an exiting swipe
+// cannot trigger TECHO5 gestures or dim the screen before the finger lifts.
 func (d *Display) panelActive() bool {
 	d.addon.panel.mu.Lock()
 	own, swallow := d.addon.panel.owner, d.addon.panel.swallowing
@@ -310,6 +429,8 @@ func (d *Display) panelFrame(now time.Time, voicePhase string, boardBusy bool) b
 			d.addon.panel.uid = 0
 			d.addon.panel.inputs = nil
 			d.addon.panel.wakingDark = false
+			d.addon.panel.videoSuspended = false
+			d.handBack.Store(true)
 			d.addon.panel.resetEdgeLocked()
 			panelReclaim(d.dev)
 		}
@@ -323,6 +444,12 @@ func (d *Display) panelFrame(now time.Time, voicePhase string, boardBusy bool) b
 		slog.Info("display: reclaiming panel from add-on", "addon", owner, "reason", reason)
 		h.ReleasePanel(owner, reason)
 		return false
+	}
+	if d.panelVideoSuspended() {
+		// Add-on keeps its DRM panel lease while echod draws its hardware video. Preemption above
+		// still ran first; only let the display loop paint while the stream is actually active so
+		// we never flash TECHO5's clock/dashboard or trigger night-dark in the start/end windows.
+		return !panelStreamActive()
 	}
 	return true
 }
@@ -343,6 +470,7 @@ func (d *Display) panelContact(c touch.Contact) {
 			d.apply(true, d.ceilingOrDefault(), true)
 			return
 		}
+		wake := false
 		if c.Phase == touch.ContactCancel {
 			p.fingers[c.ID] = panelFinger{}
 			anyDown := false
@@ -355,9 +483,13 @@ func (d *Display) panelContact(c touch.Contact) {
 			if !anyDown {
 				p.swallowing = false
 				p.wakingDark = false
+				wake = true
 			}
 		}
 		p.mu.Unlock()
+		if wake {
+			d.wake()
+		}
 		return
 	}
 	p.mu.Unlock()
@@ -393,6 +525,81 @@ func (d *Display) panelContact(c touch.Contact) {
 
 	id := c.ID
 	pf := &p.fingers[id]
+	if p.videoSuspended {
+		// While full-screen hardware video is playing over a suspended panel lease, never forward
+		// touches to the suspended compositor. Preserve top-edge swipe down as an unbreakable exit
+		// and treat any tap as a request to hide the video and return to the add-on's UI.
+		switch c.Phase {
+		case touch.ContactDown:
+			p.resetFingerEdgeLocked(id)
+			p.edgeSeq++
+			*pf = panelFinger{down: true, seq: p.edgeSeq, x0: c.X, y0: c.Y, lastX: c.X, lastY: c.Y, edgeActive: c.Y <= panelTopEdge}
+			p.mu.Unlock()
+			p.emitMu.Unlock()
+			return
+		case touch.ContactMove:
+			if !pf.down {
+				p.mu.Unlock()
+				p.emitMu.Unlock()
+				return
+			}
+			pf.lastX, pf.lastY = c.X, c.Y
+			if pf.edgeActive {
+				dx, dy := c.X-pf.x0, c.Y-pf.y0
+				if dy >= panelSwipeExit && dy > iabs(dx) {
+					p.resetEdgeLocked()
+					p.swallowing = true
+					p.mu.Unlock()
+					p.emitMu.Unlock()
+					slog.Info("display: panel lease ended by top-edge swipe during video stream", "addon", owner)
+					if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
+						panelExitChime()
+					}
+					return
+				}
+				if iabs(dx) > panelTapDrift || dy < -panelTapDrift {
+					pf.edgeActive = false
+				}
+			}
+			p.mu.Unlock()
+			p.emitMu.Unlock()
+			return
+		case touch.ContactUp:
+			if !pf.down {
+				p.mu.Unlock()
+				p.emitMu.Unlock()
+				return
+			}
+			dx, dy := c.X-pf.x0, c.Y-pf.y0
+			edge := pf.edgeActive
+			p.resetFingerEdgeLocked(id)
+			*pf = panelFinger{}
+			if edge && dy >= panelSwipeExit && dy > iabs(dx) {
+				p.resetEdgeLocked()
+				p.swallowing = true
+				p.mu.Unlock()
+				p.emitMu.Unlock()
+				slog.Info("display: panel lease ended by top-edge swipe during video stream", "addon", owner)
+				if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
+					panelExitChime()
+				}
+				return
+			}
+			isTap := iabs(dx) <= panelTapDrift && iabs(dy) <= panelTapDrift
+			p.mu.Unlock()
+			p.emitMu.Unlock()
+			if isTap && !panelStreamControls() {
+				panelVideoTap(h, owner)
+			}
+			return
+		case touch.ContactCancel:
+			p.resetFingerEdgeLocked(id)
+			*pf = panelFinger{}
+			p.mu.Unlock()
+			p.emitMu.Unlock()
+			return
+		}
+	}
 	if c.Phase == touch.ContactDown {
 		p.resetFingerEdgeLocked(id)
 		p.edgeSeq++

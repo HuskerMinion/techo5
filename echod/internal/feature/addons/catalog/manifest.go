@@ -359,6 +359,10 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapPanel) && !slices.Contains(caps, addonapi.CapScreen) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapPanel, addonapi.CapScreen)
 	}
+	// Hardware video stream offload runs by suspending an add-on's DRM panel lease via its seat socket.
+	if slices.Contains(caps, addonapi.CapVideoStream) && !slices.Contains(caps, addonapi.CapPanel) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapVideoStream, addonapi.CapPanel)
+	}
 	// Both own audio.sock: the panel's while it holds the screen, audio.play's for as long as the add-on runs.
 	if slices.Contains(caps, addonapi.CapPanel) && slices.Contains(caps, addonapi.CapAudioPlay) {
 		return fmt.Errorf("the capability %s cannot go with %s, which plays audio already", addonapi.CapAudioPlay, addonapi.CapPanel)

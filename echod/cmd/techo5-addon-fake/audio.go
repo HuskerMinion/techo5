@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -20,6 +21,8 @@ type fakeAudio struct {
 	d    *fake
 	held func(bool) // the latest stream's way of telling audio.state; nil while there is none
 	gen  uint64     // which stream held is; an older stream ending leaves a newer one's alone
+	on   bool       // whether the current stream was last told held: true
+	tell sync.Mutex // one audio.state at a time, so a stream's last false never passes a keyboard change
 }
 
 // stream is serve.Server.Audio.
@@ -30,11 +33,18 @@ func (f *fakeAudio) stream(ctx context.Context, _ string, r io.Reader, held func
 	f.held = held
 	f.d.mu.Unlock()
 	defer func() {
+		// A stream that ends while held is told it is no longer held, as a device does.
+		f.tell.Lock()
+		defer f.tell.Unlock()
 		f.d.mu.Lock()
+		was := f.gen == gen && f.on
 		if f.gen == gen {
-			f.held = nil
+			f.held, f.on = nil, false
 		}
 		f.d.mu.Unlock()
+		if was {
+			held(false)
+		}
 	}()
 	// 20 ms of 48 kHz S16_LE stereo, a held stream's too: it is read at playing speed and thrown away.
 	buf := make([]byte, addonapi.PanelAudioRate/50*addonapi.PanelAudioChannels*2)
@@ -59,13 +69,19 @@ func (f *fakeAudio) keys(rest string) {
 		f.d.say("audio takes hold or release")
 		return
 	}
+	f.tell.Lock()
 	f.d.mu.Lock()
 	held := f.held
+	if held != nil {
+		f.on = hold
+	}
 	f.d.mu.Unlock()
 	if held == nil {
+		f.tell.Unlock()
 		f.d.say("no audio.play stream is open on audio.sock: send some PCM first")
 		return
 	}
 	held(hold)
+	f.tell.Unlock()
 	f.d.say("audio.state held %v, delay_ms %s", hold, map[bool]string{true: fmt.Sprint(fakeAudioDelay.Milliseconds()), false: "left out"}[fakeAudioDelay > 0])
 }

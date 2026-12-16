@@ -109,7 +109,8 @@ Each is one line on the consent screen, word for word:
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
 | `screen.standin` | Can show its page in place of TECHO5's forecast page, if you choose it. | the `page.show` and `page.hide` events; `screen.open` in answer to `page.show` (requires `screen1` and `standin1`; only beside `screen`, with `"stands_in"`; the Shows and the Spot; refused on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
-| `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
+| `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events, `audio.sock`, and `seat.sock` on DRM leases (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
+| `video.stream` | Streams video from its panel through this device's hardware video decoder. | `video.stream.open`, `video.stream.control`, `video.stream.close`; `video.stream.state` events and `video.sock` (requires `screen1`, `panel1` and `videostream1`; only beside `panel`; only where the device has a hardware video decoder and a DRM panel, today the Echo Show 5 2nd gen on the 6.18 build; elsewhere `video.stream.open` answers `unavailable`) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
 | `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
@@ -824,7 +825,7 @@ and handles every way out:
   Before answering, the daemon stops painting, releases DRM master (`techo5-gpu`) or leaves `/dev/fb0`
   idle, keeps the backlight lit and a keep-awake hold active, and hands `/dev/dri/card*`,
   `/dev/dri/renderD*` and `/dev/fb0` (`0600`) to the add-on's user.
-- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2, "inputs": [{"path": "/dev/input/event7", "name": "8BitDo Pro 2", "kind": "gamepad"}]}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8, `90` on Lenovo ThinkSmart View, `0` on landscape panels); on `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot).
+- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2, "seat_socket": "/run/techo5-addons/<id>/seat.sock", "inputs": [{"path": "/dev/input/event7", "name": "8BitDo Pro 2", "kind": "gamepad"}]}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8, `90` on Lenovo ThinkSmart View, `0` on landscape panels) and `seat_socket` is a `0600` Unix stream socket (`SO_PEERCRED`-checked) speaking the `seatd` wire protocol for one seat (`seat0`), so a Wayland compositor such as `cage` can run with `LIBSEAT_BACKEND=seatd SEATD_SOCK=<seat_socket>` and participate in disable/enable seat handshakes while `echod` retains and manages DRM master on the leased card node (all other device paths are refused). If the seat socket cannot be made, the panel is still leased and `seat_socket` is omitted (`video.stream.open` then answers `busy`). On `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot) and `seat_socket` is omitted.
 - Built-in touchscreen and button `/dev/input/event*` nodes stay `0600 root:root` in the daemon; calibrated contacts in the upright visible frame (`0..VisibleW-1`, `0..VisibleH-1`) arrive as `panel.touch` `{"id": 0, "phase": "down" | "move" | "up" | "cancel", "x": 120, "y": 80}` (`id` `0..9` identifies each simultaneous finger from `"down"` through `"up"` or `"cancel"`, `0` for a single finger), and a short tap of the Action button arrives as `panel.key` `{"key": "back"}`. Any Bluetooth game controllers or keyboards explicitly paired on the device have their `/dev/input/event*` nodes lent (`0600`) to the add-on's user while `active` is true (`inputs` on `panel.take`, and `panel.input` `{"inputs": […]}` whenever one connects or disconnects mid-session) and reclaimed on release.
 - Connecting to `audio_socket` (`AF_UNIX`, `SOCK_STREAM`, checked by `SO_PEERCRED`) streams raw interleaved `S16_LE`, 48000 Hz, 2-channel PCM (`4` bytes per stereo frame) at unity gain through TECHO5's speaker player, following its volume steps, ducking, quiet hours, Bluetooth sink and wake-word echo reference at exact 48 kHz codec pace.
 - `panel.release` (`{}`) after closing the display nodes restores `0600 root:root`, resets the framebuffer and `techo5-gpu`, repaints TECHO5 and sends `panel.state` `{"active": false, "reason": "addon"}`.
@@ -2557,6 +2558,77 @@ wake words and engine in its README. An add-on that relies on a helper outside T
 (such as an engine that needs root) names that helper and what it runs as in its README and listing;
 the catalog lists only the unprivileged add-on.
 
+## Hardware video stream (`videostream1`)
+
+Every device takes `videostream1` in the catalog, but only one with a hardware video decoder and a DRM
+panel plays it: today the Echo Show 5 2nd gen on the 6.18 build. Elsewhere `video.stream.open` answers
+`unavailable`, so an add-on keeps its own way of playing video for those.
+
+With `video.stream` (requires `api1`, `screen1`, `panel1` and `videostream1`; only beside `panel`;
+only where the device has a hardware video decoder and a DRM panel, today the Echo Show 5 2nd gen on
+the 6.18 build), an add-on holding an active DRM panel lease whose compositor connected
+to `seat_socket` can stream encoded video bytes to `echod`'s hardware pipeline (`techo5-ffmpeg64`
+demux on `pipe:0` with `-protocol_whitelist pipe` -> `techo5-vdec` -> `techo5-gpu`) while keeping
+its panel lease and `audio.sock` open:
+
+- `video.stream.open` `{"codec": "h264", "container": "fmp4", "width": 854, "height": 480, "fps": 30, "title": "Clip", "controls": true}`
+  validates the format (Stage 1: `h264` in `fmp4`, `64..1920` by `64..1088`, `fps` `0` or `1..60`),
+  creates `/run/techo5-addons/<id>/video.sock` (`0600`, owned by the add-on's UID, `SO_PEERCRED`-checked,
+  single connection), and answers `{"id": "vs-1", "socket": "/run/techo5-addons/<id>/video.sock"}`.
+  The add-on writes raw fragmented MP4 bytes (`ftyp`+`moov` followed by `moof`+`mdat` fragments) to
+  the socket. Audio stays on the panel lease's `audio.sock`; `echod` runs silent wall-clock pacing
+  anchored at the first decoded frame until the add-on reports its player's clock (`"clock"` below).
+  Optional `"controls": true` says the add-on carries out `video.stream.command` events (below): a
+  tap on the hardware picture then brings up the device's own video controls over it instead of
+  ending the stream.
+- `video.stream.control` `{"id": "vs-1", "action": "show" | "hide" | "stop" | "clock"}`:
+  - `"show"` sends `SERVER_DISABLE_SEAT` over `seat.sock`, waits up to 500 ms for the compositor's
+    `CLIENT_DISABLE_SEAT` ack (failing with `unavailable` on timeout so the add-on can fall back to
+    software decoding), drops DRM master on the compositor's card fd, brings `techo5-gpu` onto the
+    screen without ending the panel lease, starts hardware decode, and emits
+    `video.stream.state` `{"id": "vs-1", "state": "playing"}`. Hardware decode failures never fall
+    back to CPU `ffmpeg` in `echod`. Calling `"show"` on a stream that has already stopped is
+    refused with `bad_request`; open a new stream and send a fresh `ftyp`+`moov` to show video
+    again.
+  - `"hide"` and `"stop"` both end the stream: they stop playback, release `techo5-gpu`, restore
+    DRM master and send `SERVER_ENABLE_SEAT` to the compositor if showing, close `video.sock`'s
+    connection and remove the socket file, and emit `video.stream.state`
+    `{"id": "vs-1", "state": "stopped", "reason": "addon"}`. Without `"controls"`, a tap anywhere on
+    the playing video ends the stream the same way with `"reason": "tap"`.
+  - `"clock"` `{"id": "vs-1", "action": "clock", "clock_ms": 12000, "paused": false, "rate": 1, "duration_ms": 600000}`
+    reports the add-on's player: `clock_ms` (`0` to `1e10`, required) is the stream time, on the
+    fMP4's own timeline in milliseconds, that the player presents now; `paused` whether it stands
+    still; `rate` its speed (`0` meaning `1`, else `0.1` to `4`); `duration_ms` (optional, `0` to
+    `1e10`) how long the video runs on the same timeline, absent or `0` for a live stream. The shown
+    pictures follow the reported clock, so they keep time with the sound the add-on plays; with a
+    duration the device's controls offer a bar to seek on. Accepted before `"show"` but not
+    kept: report the clock once the stream plays.
+- `video.stream.command` `{"id": "vs-1", "action": "play" | "pause" | "seek" | "browse" | "home", "position_ms": 90000}`
+  (only for a stream opened with `"controls": true`) asks the add-on to do what the owner chose on
+  the device's controls; `position_ms` goes with `"seek"`, on the same timeline as `clock_ms`.
+  - `"play"` and `"pause"` play or pause the add-on's player.
+  - `"seek"`: the add-on moves its player and is expected to stop the stream and open a new one from
+    the new place. A stream the add-on stops within 3 seconds of the seek keeps the screen as it is
+    (the last picture, then the controls with a loading indicator) for up to 30 seconds while the
+    next stream comes; its controls meanwhile reach the add-on addressed to the stopped stream's
+    `id`. With no new stream playing in that time, the add-on gets its screen back. A `"browse"` or
+    `"home"` during that wait comes without a `"pause"` first, and the add-on gets its screen back 1
+    second later.
+  - `"browse"` (Stop on the controls) and `"home"` (Home on the controls) ask for the add-on's own
+    screen back, plain or at its home screen. While a stream plays, each comes after a `"pause"`, once
+    a clock report says the player stands still or 700 ms after the pause at most. The add-on gets its own picture ready while the hardware picture is still up, then stops
+    the stream itself (`"stop"`), so nothing black shows between the two; a stream not stopped
+    within 4 seconds is stopped with `"reason": "tap"`.
+- `video.stream.close` `{"id": "vs-1"}` ends the stream if still active, restores the compositor
+  if showing, closes `video.sock`, and removes the socket file (safe to call on an already-stopped
+  stream).
+- `video.stream.state` `{"id": "vs-1", "state": "playing" | "stopped", "reason": "addon" | "tap" | "ended" | "error" | "preempted"}`
+  reports transitions initiated by control ops, taps (`"tap"`), end of stream (`"ended"`),
+  hardware/demux errors (`"error"`), or panel preemption (`"preempted"`). End of stream and errors
+  also restore the compositor, close `video.sock`, and remove the socket file. Preemption (voice
+  turns, alarms, calls, doorbells, and top-edge swipe down to exit) continues to work exactly as
+  for a normal panel lease.
+
 ## From Home Assistant
 
 The `addon_command` action (`esphome.<device>_addon_command`) calls a command:
@@ -2594,7 +2666,8 @@ are in memory only too, and logged at Debug at most. Its images, put or fetched,
 and files, its tone filters (`sound.tone`), its room audio ring (`mic.listen`, 16 frames / ~10 KB
 per listening add-on), and its registered wake words and sequence ring (`wake.detect`) are in memory
 only too, never written (`state.json` is written only when the owner selects a wake word, or when an
-add-on is removed or drops `wake.detect` while selected); a fetch that fails
+add-on is removed or drops `wake.detect` while selected); and `seat.sock`/`video.sock` live on `/run` in RAM only, and pipes are in memory only, so hardware
+video streaming writes nothing to eMMC. A fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon

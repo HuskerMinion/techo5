@@ -68,7 +68,7 @@ func (d *Display) longPress(t *dashTile) {
 	if strings.HasPrefix(t.entity, "media_player.") && d.openMedia(t.entity) {
 		return
 	}
-	if strings.HasPrefix(t.entity, "climate.") && t.action == nil && d.openClimate(t.entity) {
+	if strings.HasPrefix(t.entity, "climate.") && t.action == nil && d.openClimate(t.entity, t.name) {
 		return
 	}
 	if strings.HasPrefix(t.entity, "fan.") && fanOwnTap(t) && d.openFan(t.entity) {

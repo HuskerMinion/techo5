@@ -212,6 +212,22 @@ var runningBuild = func() string {
 	return string(bytes.TrimSpace(b))
 }
 
+// runningShipped is the sha256 of the shipped kernel image the kernel state says is in the boot
+// partition ("" when it does not say; a stand-in in tests).
+var runningShipped = func() string { return kernel.ShippedNow(kernel.CronosDefault) }
+
+// imageFits is whether slot name carries the kernel image in the partition now. Unknown on either side
+// (a slot from before it carried one, no kernel state) fits, as before.
+func imageFits(name string) bool {
+	cur := runningShipped()
+	b, err := os.ReadFile(filepath.Join(storeDir, "slots", name, strings.TrimPrefix(kernel.CronosDefault.ShippedSum, "/")))
+	if cur == "" || err != nil {
+		return true
+	}
+	f := strings.Fields(string(b))
+	return len(f) == 0 || strings.EqualFold(f[0], cur)
+}
+
 // isCronosMainline is whether this is the 2nd gen Show 5 on its 6.18 kernel (a stand-in in tests).
 var isCronosMainline = layout.CronosMainline
 
@@ -312,8 +328,11 @@ func RollBack(rolled func()) error {
 	}
 	// On the 6.18 pair the other slot boots only on the kernel its modules are for. When the last update
 	// changed the kernel too, a slot rollback would leave a slot the kernel cannot start: the kernel goes
-	// back first (techo5 tools kernel restore), and the init then boots the slot that fits it.
-	if pairSlot(booted) && (other.Kernel != runningKernel() || !buildFits(other.Build, runningBuild())) {
+	// back first (techo5 tools kernel restore), which also makes the slot that fits it active.
+	// The build id leaves out the device trees (they change only the DTB), so a kernel image that differs
+	// only there has the same release and build: the slot's own image is compared with the one in the
+	// partition too, or a rollback would keep the newer DTB.
+	if pairSlot(booted) && (other.Kernel != runningKernel() || !buildFits(other.Build, runningBuild()) || !imageFits(other.Name)) {
 		return fmt.Errorf("update: slot %s is for kernel %q build %q and this one runs %q build %q; put the previous kernel back first "+
 			"(techo5 tools kernel restore), which boots slot %s with it", other.Name, other.Kernel, other.Build,
 			runningKernel(), runningBuild(), other.Name)
