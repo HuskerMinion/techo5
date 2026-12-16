@@ -26,11 +26,14 @@
 #                   bench/init and busybox (one-shot trial initramfs). On Show boards this is a
 #                   first-boot trial image with its own kernel (mt8163-trial-show.config: no
 #                   sound), its own MT7668 module and trial DTBs (eMMC at 52 MHz high speed)
-#   SYSTEM          0/empty (default) or 1 (requires BENCH=1, Show boards): the bench/trial ramdisk also
+#   SYSTEM          0/empty (default) or 1 (requires BENCH=1): the bench/trial ramdisk also
 #                   carries /system-mode and /lib/sysinit-lib.sh, so after the restore-first the trial
 #                   boots the FULL system from /store/slots/618 (bench/init, system mode); the image is
-#                   boot-$BOARD-bench-system.img. BOARD=cronos release images always carry the real
-#                   release init (sysinit/init) instead of an empty ramdisk.
+#                   boot-$BOARD-bench-system.img. On the Echo Spot (BOARD=rook) it is the release kernel
+#                   with bench/init-rook in system mode (no restore-first: the Spot's trial runs from
+#                   recovery), /board, and no FPGA bitstream (the unit's own copy in /data is used).
+#                   BOARD=cronos release images always carry the real release init (sysinit/init)
+#                   instead of an empty ramdisk.
 #   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos): also
 #                   pack boot-cronos-bench-speaker.img, the speaker trial S1 (NOTES-CRONOS-SPEAKER.md):
 #                   the trial DTBs keep /sound amzn,dac-codec (pack.py --trial-speaker), the ramdisk
@@ -106,8 +109,8 @@ esac
 case "${SYSTEM:-0}" in
 ""|0) ;;
 1)
-	if [ "${BENCH:-0}" != 1 ] || [ "$BOARD" = rook ]; then
-		echo "SYSTEM=1 requires BENCH=1 and a Show board" >&2
+	if [ "${BENCH:-0}" != 1 ]; then
+		echo "SYSTEM=1 requires BENCH=1" >&2
 		exit 2
 	fi
 	;;
@@ -443,6 +446,21 @@ fi
 
 KREL=$(cat include/config/kernel.release)
 
+# rook: the kernel has no modules, so the 6.18 root filesystem (tools/linux/rook618) learns which kernel it
+# is for from this small tarball instead: etc/techo5/kernel-release and etc/techo5/kernel-build, the same two
+# files the cronos module tarball carries (mkrootfs.sh keeps them; the 6.18 init checks them).
+if [ "$BOARD" = rook ]; then
+	RKID=$WORK/rootfs-kernelid
+	rm -rf "$RKID" && mkdir -p -m 0755 "$RKID/etc/techo5"
+	echo "$KREL" > "$RKID/etc/techo5/kernel-release"
+	echo "$RELEASE_KBUILD_ID" > "$RKID/etc/techo5/kernel-build"
+	chmod 0644 "$RKID/etc/techo5/kernel-release" "$RKID/etc/techo5/kernel-build"
+	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
+		--format=gnu -cf - -C "$RKID" etc | gzip -n -9 > "$OUT/rootfs-kernelid-rook.tar.gz"
+	EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")
+	rm -rf "$RKID"
+fi
+
 # cronos: the module tree of the 6.18 root filesystem (tools/linux/cronos618): the Wi-Fi driver (Stage M0)
 # and the Bluetooth modules (btmtk.ko, then btmtksdio.ko, loaded after wlan0), debug sections off.
 # mkrootfs.sh runs depmod over it. Display, sound and everything else are built in on the release kernel.
@@ -586,9 +604,12 @@ bench_ramdisk() {
 	fi
 	if [ "$BOARD" = rook ]; then
 		sed 's/\r$//' "$HERE/bench/init-rook" > "$B/init" && chmod 0755 "$B/init"
-		# Try 12: the microphone FPGA bitstream, which the 4.9 kernel has built in and which is on no
-		# partition. Amazon's GPL source release carries it (Echo Spot 3.18 and Echo Show 8 4.9 trees,
-		# the same file). The init puts it in /run/fw for the kernel's firmware lookup.
+	fi
+	# Try 12: the microphone FPGA bitstream, which the 4.9 kernel has built in and which is on no
+	# partition. Amazon's GPL source release carries it (Echo Spot 3.18 and Echo Show 8 4.9 trees,
+	# the same file). The init puts it in /run/fw for the kernel's firmware lookup. Bench image only:
+	# the system image uses the unit's own copy in /data (install-fpga-fw.sh --board rook, sysinit-lib.sh).
+	if [ "$BOARD" = rook ] && [ "${3:-}" != system ]; then
 		FPGA_FW_FILE=${FPGA_FW_FILE:-/srv/dev/vendor-src/amazon/unpacked/amz-src/spot/p/kernel/mediatek/mt8163/3.18/firmware/i2s_to_spi_6ch_v183.bin}
 		FPGA_FW_SHA256=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
 		[ -f "$FPGA_FW_FILE" ] || { echo "missing FPGA bitstream $FPGA_FW_FILE (set FPGA_FW_FILE=...)" >&2; exit 1; }
@@ -597,10 +618,11 @@ bench_ramdisk() {
 		mkdir -p -m 0755 "$B/lib/techo5-fw"
 		cp "$FPGA_FW_FILE" "$B/lib/techo5-fw/i2s_to_spi_6ch_v183.bin"
 		chmod 0644 "$B/lib/techo5-fw/i2s_to_spi_6ch_v183.bin"
-	else
+	fi
+	if [ "$BOARD" != rook ]; then
 		sed 's/\r$//' "$HERE/bench/init" > "$B/init" && chmod 0755 "$B/init"
 	fi
-	if [ "$BOARD" != rook ] && [ "${SYSTEM:-0}" = 1 ] && [ "${3:-}" = system ]; then
+	if [ "${SYSTEM:-0}" = 1 ] && [ "${3:-}" = system ]; then
 		mkdir -p -m 0755 "$B/lib"
 		sed 's/\r$//' "$HERE/sysinit/sysinit-lib.sh" > "$B/lib/sysinit-lib.sh" && chmod 0644 "$B/lib/sysinit-lib.sh"
 		printf '%s\n' "full system from /store/slots/618" > "$B/system-mode"
@@ -614,8 +636,9 @@ bench_ramdisk() {
 		chmod 0644 "$B/speaker-trial"
 	fi
 	# A Show ramdisk names its board, so the init's safety behavior (restore first, hold) does not
-	# depend on the device tree at run time. The Spot's ramdisk has no /board.
-	if [ "$BOARD" != rook ]; then
+	# depend on the device tree at run time. The Spot's bench ramdisk has no /board; its system-mode
+	# ramdisk has one (the library picks the Spot's FPGA pin and slot key by it).
+	if [ "$BOARD" != rook ] || [ "${3:-}" = system ]; then
 		printf '%s\n' "$BOARD" > "$B/board"
 		chmod 0644 "$B/board"
 	fi
@@ -682,6 +705,21 @@ build_variant() {
 		nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz modules
 	fi
 	KREL=$(cat include/config/kernel.release)
+
+# rook: the kernel has no modules, so the 6.18 root filesystem (tools/linux/rook618) learns which kernel it
+# is for from this small tarball instead: etc/techo5/kernel-release and etc/techo5/kernel-build, the same two
+# files the cronos module tarball carries (mkrootfs.sh keeps them; the 6.18 init checks them).
+if [ "$BOARD" = rook ]; then
+	RKID=$WORK/rootfs-kernelid
+	rm -rf "$RKID" && mkdir -p -m 0755 "$RKID/etc/techo5"
+	echo "$KREL" > "$RKID/etc/techo5/kernel-release"
+	echo "$RELEASE_KBUILD_ID" > "$RKID/etc/techo5/kernel-build"
+	chmod 0644 "$RKID/etc/techo5/kernel-release" "$RKID/etc/techo5/kernel-build"
+	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
+		--format=gnu -cf - -C "$RKID" etc | gzip -n -9 > "$OUT/rootfs-kernelid-rook.tar.gz"
+	EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")
+	rm -rf "$RKID"
+fi
 	cp arch/arm64/boot/Image "$OUT/Image-$name"
 	cp arch/arm64/boot/Image.gz "$OUT/Image-$name.gz"
 	if grep -aoE "$bin_pat" "$OUT/Image-$name" | head -n 5 | grep -q .; then
@@ -750,6 +788,19 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" = rook ]; then
 	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" \
 		--kernel-of "$OUT/$BOOT_IMG" "$OUT/$BENCH_IMG"
 	IMAGES="$IMAGES $BENCH_IMG"
+	if [ "${SYSTEM:-0}" = 1 ]; then
+		# Stage S5: the same release kernel, DTBs and command line, with bench/init-rook in system mode:
+		# the full TECHO5 system from /store/slots/618, supervised, one-shot from recovery as every trial.
+		SYSTEM_IMG=boot-$BOARD-bench-system.img
+		bench_ramdisk "" "$OUT/bench-system.cpio.gz" system
+		python3 "$HERE/pack.py" --board "$BOARD" \
+			--cmdline-append "$BENCH_CMDLINE" \
+			"$OUT/Image.gz" "$DTB_OUT" "$OUT/bench-system.cpio.gz" \
+			"$OUT/$SYSTEM_IMG"
+		python3 "$HERE/check-boot.py" --bench --system --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" \
+			--kernel-of "$OUT/$BOOT_IMG" "$OUT/$SYSTEM_IMG"
+		IMAGES="$IMAGES $SYSTEM_IMG"
+	fi
 fi
 
 # 7. Reproducible GPL source tarball

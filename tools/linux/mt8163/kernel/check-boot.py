@@ -29,12 +29,14 @@ Checks:
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
-- --system (cronos only): a release image carries the real release init (sysinit/init) instead of
-  an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
+- --system (cronos; on rook only with --bench): a release image carries the real release init
+  (sysinit/init) instead of an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
   board = cronos, SOURCES and empty mount-point directories), the cmdline rules of a release image
   still apply, and init and the library may not contain a debug shell, a serial login, a network
   listener or a hard-coded key. With --bench it asks a trial image for system mode: /system-mode and
-  /lib/sysinit-lib.sh are required and every other trial rule stays in force.
+  /lib/sysinit-lib.sh are required, /board names the board, and every other trial rule stays in
+  force. A Spot (rook) bench image carries /system-mode only when checked with --system, and its
+  system-mode ramdisk carries no FPGA bitstream (lib/techo5-fw).
 - With --kernel-of OTHER.img, verifies that the kernel+DTB payload is identical.
 """
 import argparse
@@ -532,7 +534,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    want(not system or eff_board == "cronos", "--system is for the cronos board only (board: %s)" % eff_board)
+    want(not system or eff_board == "cronos" or (bench and eff_board == "rook"),
+         "--system is for the cronos board only, or a Spot (rook) bench image (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -821,7 +824,16 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             if system:
                 want("system-mode" in ents, "system-mode trial ramdisk missing /system-mode")
                 want("lib/sysinit-lib.sh" in ents, "system-mode trial ramdisk missing /lib/sysinit-lib.sh")
-                want("board" in ents and ents["board"][1].strip() == b"cronos", "system-mode trial ramdisk /board is not cronos")
+                want("board" in ents and ents["board"][1].strip() == eff_board.encode(),
+                     "system-mode trial ramdisk /board is not %s" % eff_board)
+            if eff_board == "rook":
+                # The Spot: system mode only when checked as such, and then without the bench bitstream
+                # (the system uses the unit's own verified copy from /data, sysinit-lib.sh).
+                want(system or "system-mode" not in ents,
+                     "Spot bench ramdisk carries /system-mode but is not checked with --system")
+                if system:
+                    want(not any(k == "lib/techo5-fw" or k.startswith("lib/techo5-fw/") for k in ents),
+                         "Spot system-mode ramdisk carries the bench FPGA bitstream (lib/techo5-fw)")
         elif system:
             unknown = sorted(k for k in ents if k not in SYSTEM_RELEASE_ENTRIES)
             want(not unknown, "release system ramdisk has unexpected entries: %s" % ", ".join(unknown[:5]))
@@ -869,7 +881,7 @@ def main(argv):
         help="target MT8163 board",
     )
     ap.add_argument("--system", action="store_true",
-                    help="cronos: release image with the release init, or (with --bench) a trial with system mode")
+                    help="cronos: release image with the release init; cronos or rook with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos bench image of the speaker trial (MAX98396 module, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")

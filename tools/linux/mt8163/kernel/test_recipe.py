@@ -30,6 +30,7 @@ import gzip
 import importlib.util
 import io
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -943,7 +944,7 @@ def test_kconfig(ktree: Path, patched: Path) -> set[str]:
     assert "late_register" not in build_code, (
         "Show trial cmdlines have no room for btmtksdio.late_register (Bluetooth is a module there)"
     )
-    assert build_sh.count('pack.py" --board "$BOARD"') == 6, "every pack.py call must name the board"
+    assert build_sh.count('pack.py" --board "$BOARD"') == 7, "every pack.py call must name the board"
     assert "mt8163-trial-show.config" in build_sh
     trial_cfg = (HERE / "mt8163-trial-show.config").read_text(encoding="utf-8")
     assert "# CONFIG_SOUND is not set" in trial_cfg, "Show trial kernels must compile the sound core out"
@@ -1229,6 +1230,114 @@ def test_rook_trial(patched: Path) -> None:
     t103 = (patched / "drivers/hwmon/tmp103.c").read_text(encoding="utf-8")
     assert "tmp103_scan_bus(client);" in t103 and "I2C_SMBUS_QUICK" in t103 and "static bool done;" in t103
     print("PASS: rook trial read-only mounts, PMIC mute, RTC, FPGA, TMP103 and Bluetooth checks")
+
+
+def test_rook_system_build() -> None:
+    """build.sh SYSTEM=1 on the Spot (stage S5): accepted only with BENCH=1, the ramdisks it makes (the bench
+    one unchanged, the system one with init-rook, /system-mode, the library and /board = rook and no
+    bitstream), the Spot system image packed and checked like the bench image, and the kernel-id tarball."""
+    chk_boot = load_module("mt8163_check_boot_rsys", HERE / "check-boot.py")
+    bsh = (HERE / "build.sh").read_text(encoding="utf-8")
+    # The option checks, run alone (everything from BOARD= up to the LLVM check).
+    opts = bsh[bsh.index("BOARD=${BOARD:-rook}\n"):bsh.index('case "${LLVM:-0}" in')]
+
+    def opt_rc(**env):
+        e = {k: v for k, v in os.environ.items() if k not in ("BOARD", "BENCH", "SYSTEM", "DIAG", "SPEAKER_TRIAL")}
+        e.update(env)
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + opts + "\necho OPTIONS-OK\n"], env=e,
+                           capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    rc, out = opt_rc(BOARD="rook", SYSTEM="1", BENCH="1")
+    assert rc == 0 and "OPTIONS-OK" in out, out
+    for env in ({"BOARD": "rook", "SYSTEM": "1"}, {"BOARD": "rook", "SYSTEM": "1", "BENCH": "0"},
+                {"BOARD": "cronos", "SYSTEM": "1"}):
+        rc, out = opt_rc(**env)
+        assert rc == 2 and "SYSTEM=1 requires BENCH=1" in out, (env, out)
+    rc, out = opt_rc(BOARD="cronos", SYSTEM="1", BENCH="1")
+    assert rc == 0, out
+    rc, out = opt_rc(BOARD="rook", SPEAKER_TRIAL="1", BENCH="1")
+    assert rc == 2 and "BOARD=cronos" in out, out
+
+    # The Spot's step 6: the system image is the same kernel, DTBs and command line, checked with
+    # --bench --system --board and --kernel-of the release image, after the bench image.
+    step6 = bsh.split('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" = rook ]; then\n', 1)[1].split("\nfi\n", 1)[0]
+    sysb = step6.split('if [ "${SYSTEM:-0}" = 1 ]; then\n', 1)[1]
+    assert 'bench_ramdisk "" "$OUT/bench-system.cpio.gz" system' in sysb
+    assert '"$OUT/Image.gz" "$DTB_OUT" "$OUT/bench-system.cpio.gz"' in sysb and '--cmdline-append "$BENCH_CMDLINE"' in sysb
+    assert 'check-boot.py" --bench --system --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}"' in sysb
+    assert '--kernel-of "$OUT/$BOOT_IMG" "$OUT/$SYSTEM_IMG"' in sysb and "boot-$BOARD-bench-system.img" in sysb
+    assert step6.index('"$OUT/$BENCH_IMG"\n\tIMAGES=') < step6.index("SYSTEM_IMG=")
+
+    # bench_ramdisk itself, run with a fake busybox and a fake bitstream (its pin swapped for the fake's).
+    fn = bsh[bsh.index("cpio_gz() {"):bsh.index("# system_release_ramdisk DIR")]
+    fn += bsh[bsh.index("bench_ramdisk() {"):bsh.index("# build_variant NAME FRAGMENT")]
+    real_pin = "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8"
+    assert fn.count(real_pin) == 1
+    with tempfile.TemporaryDirectory(prefix="techo5-rook-rd-") as td:
+        td_p = Path(td)
+        bb = td_p / "busybox"
+        bb.write_bytes(b"\x7fELF" + b"\0" * 60)
+        fpga = td_p / "fpga.bin"
+        fpga.write_bytes(b"\xff\x00Lattice\x00fake")
+        fn_t = fn.replace(real_pin, hashlib.sha256(fpga.read_bytes()).hexdigest())
+
+        def ramdisk(board, system_env, arg):
+            out = td_p / f"rd-{board}-{system_env}-{arg or 'bench'}.cpio.gz"
+            (td_p / "work").mkdir(exist_ok=True)
+            (td_p / "out").mkdir(exist_ok=True)
+            sh = (f"set -euo pipefail\nHERE={HERE}\nBOARD={board}\nWORK={td_p}/work\nOUT={td_p}/out\nKREL=6.18.56-test\n"
+                  f"EPOCH=0\nBUSYBOX={bb}\nFPGA_FW_FILE={fpga}\nSYSTEM={system_env}\nSPEAKER_TRIAL=0\n{fn_t}\n"
+                  f'bench_ramdisk "" {out} {arg}\n')
+            r = subprocess.run(["bash", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            cpio, rest = chk_boot.gunzip_all(out.read_bytes())
+            assert not rest
+            return chk_boot.cpio_entries(cpio)
+
+        rook_init = (HERE / "bench" / "init-rook").read_bytes()
+        lib = (HERE / "sysinit" / "sysinit-lib.sh").read_bytes()
+        bench = ramdisk("rook", "0", "")
+        assert bench["init"][1] == rook_init and "lib/techo5-fw/i2s_to_spi_6ch_v183.bin" in bench
+        assert "board" not in bench and "system-mode" not in bench and "lib/sysinit-lib.sh" not in bench
+        # SYSTEM=1 does not change the bench ramdisk
+        assert ramdisk("rook", "1", "") == bench
+        sysrd = ramdisk("rook", "1", "system")
+        assert sysrd["init"][1] == rook_init
+        assert sysrd["board"][1] == b"rook\n" and sysrd["lib/sysinit-lib.sh"][1] == lib
+        assert sysrd["system-mode"][1] == b"full system from /store/slots/618\n"
+        assert not [k for k in sysrd if k.startswith("lib/techo5-fw")], "the Spot system image carries no bitstream"
+        for k in ("bin/busybox", "SOURCES", "store", "rootfs", "data", "run"):
+            assert k in sysrd, k
+        # system mode only with SYSTEM=1: the "system" argument alone adds nothing but drops the bitstream
+        nosys = ramdisk("rook", "0", "system")
+        assert "system-mode" not in nosys and "lib/sysinit-lib.sh" not in nosys
+        # cronos: the system ramdisk is what it was (bench/init, the library, the marker, /board = cronos)
+        crs = ramdisk("cronos", "1", "system")
+        assert crs["init"][1] == (HERE / "bench" / "init").read_bytes() and crs["board"][1] == b"cronos\n"
+        assert "system-mode" in crs and "lib/sysinit-lib.sh" in crs and not [k for k in crs if "techo5-fw" in k]
+        crb = ramdisk("cronos", "1", "")
+        assert "system-mode" not in crb and crb["board"][1] == b"cronos\n"
+
+        # rootfs-kernelid-rook.tar.gz: etc/techo5/kernel-release and kernel-build, nothing else, reproducible
+        kid = bsh[bsh.index('if [ "$BOARD" = rook ]; then\n\tRKID='):]
+        kid = kid[:kid.index("\nfi\n") + 4]
+        sums = []
+        for n in (1, 2):
+            sh = (f"set -euo pipefail\nBOARD=rook\nWORK={td_p}/work\nOUT={td_p}/out{n}\nKREL=6.18.56-test\n"
+                  f'RELEASE_KBUILD_ID=4242\nKBUILD_BUILD_TIMESTAMP="2026-12-12 10:00:00 UTC"\nEXTRA_SUM_FILES=()\n'
+                  f'mkdir -p "$OUT"\n{kid}echo "${{EXTRA_SUM_FILES[*]}}"\n')
+            r = subprocess.run(["bash", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0 and r.stdout.strip() == "rootfs-kernelid-rook.tar.gz", (r.stdout, r.stderr)
+            tgz = td_p / f"out{n}" / "rootfs-kernelid-rook.tar.gz"
+            sums.append(hashlib.sha256(tgz.read_bytes()).hexdigest())
+            with tarfile.open(tgz) as tf:
+                files = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile()}
+                assert all(m.uid == 0 and m.gid == 0 for m in tf.getmembers())
+            assert files == {"etc/techo5/kernel-release": b"6.18.56-test\n", "etc/techo5/kernel-build": b"4242\n"}, files
+        assert sums[0] == sums[1], "the kernel-id tarball must be reproducible"
+    assert 'EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")' in bsh
+    print("PASS: Spot system image build (SYSTEM=1 BOARD=rook): options, ramdisks, packing, kernel-id tarball")
 
 
 def test_emmc_and_trial_init_rules() -> None:
@@ -1668,6 +1777,39 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     assert any("cpufreq.off=1" in e for e in chk_boot.check(cf_img, bench=True, kernel_of=default_img))
     assert any("must not carry cpufreq.off" in e
                for e in chk_boot.check(bench_img, bench=True, kernel_of=default_img, cpufreq_trial=True))
+
+    # 2s. Spot system mode (stage S5, build.sh SYSTEM=1 BOARD=rook): --system with --bench needs /system-mode,
+    #     the library and /board = rook, and no bench bitstream; every bench rule stays (same cmdline, same
+    #     kernel as the release image). A plain bench image with /system-mode is refused, and --system
+    #     without --bench stays cronos-only.
+    reg = stat.S_IFREG
+    s_lib = (HERE / "sysinit" / "sysinit-lib.sh").read_bytes()
+    s_base = [(".", stat.S_IFDIR | 0o755, b""), ("./init", reg | 0o755, b"#!/bin/busybox sh\n"),
+              ("./bin/busybox", reg | 0o755, b"\x7fELF" + b"\0" * 60), ("./SOURCES", reg | 0o644, b"BusyBox GPL-2.0\n")]
+    s_full = s_base + [("./system-mode", reg | 0o644, b"full system from /store/slots/618\n"),
+                       ("./lib/sysinit-lib.sh", reg | 0o644, s_lib), ("./board", reg | 0o644, b"rook\n")]
+
+    def rsys(entries, cmdline=bench_cmdline, **kw):
+        img = pack.pack(image_gz, dtb, build_cpio_gz(entries), cmdline=cmdline)
+        return chk_boot.check(img, bench=True, kernel_of=default_img, board="rook", **kw)
+
+    assert rsys(s_full, system=True) == [], rsys(s_full, system=True)
+    assert any("missing /system-mode" in e for e in rsys([x for x in s_full if x[0] != "./system-mode"], system=True))
+    assert any("missing /lib/sysinit-lib.sh" in e for e in rsys([x for x in s_full if "sysinit" not in x[0]], system=True))
+    assert any("/board is not rook" in e for e in rsys([x for x in s_full if x[0] != "./board"], system=True))
+    assert any("/board is not rook" in e for e in rsys(
+        [x for x in s_full if x[0] != "./board"] + [("./board", reg | 0o644, b"cronos\n")], system=True))
+    assert any("bench FPGA bitstream" in e for e in rsys(
+        s_full + [("./lib/techo5-fw/i2s_to_spi_6ch_v183.bin", reg | 0o644, b"\xff\x00Lattice\x00")], system=True))
+    assert any("not checked with --system" in e for e in rsys(s_full))
+    assert any("cpufreq.off=1" in e for e in rsys(s_full, cmdline=bench_cmdline.replace(" cpufreq.off=1", ""), system=True))
+    assert any("watchdog.open_timeout=90" in e for e in rsys(s_full, cmdline=bench_cmdline.replace(" watchdog.open_timeout=90", ""), system=True))
+    # the plain Spot bench ramdisk (no /board, the bitstream) still passes as it did, and fails --system
+    plain = s_base + [("./lib/techo5-fw/i2s_to_spi_6ch_v183.bin", reg | 0o644, b"\xff\x00Lattice\x00")]
+    assert rsys(plain) == [], rsys(plain)
+    assert any("missing /system-mode" in e for e in rsys(plain, system=True))
+    assert any("--system is for the cronos board only" in e
+               for e in chk_boot.check(pack.pack(image_gz, dtb, empty_rd), bench=False, board="rook", system=True))
 
     # 2a. earlycon is rejected in EVERY image, bench and diagnostic ones included (the 8250
     #     earlycon faults on the MT6577 UART), and console=tty0 next to mt8163_earlyfb too.
@@ -2450,6 +2592,7 @@ def main() -> int:
         test_kconfig(ktree, patched)
         test_hardening_baseline()
         test_rook_trial(patched)
+        test_rook_system_build()
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
