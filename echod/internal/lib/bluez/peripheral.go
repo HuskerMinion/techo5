@@ -27,9 +27,11 @@ const (
 
 	// peripheralPairableTimeout bounds Adapter1.PairableTimeout while an Improv setup window is
 	// open (matching Improv's 15-minute maximum) so even a hard crash cannot leave Pairable on
-	// indefinitely. defaultPairableTimeout restores BlueZ's 180 s default on teardown.
+	// indefinitely. defaultPairableTimeout restores BlueZ's own default on teardown: 0, no timeout
+	// (180 s is the discoverable default, and left here it turned Pairable off under a phone or
+	// earbuds pairing that was still discoverable).
 	peripheralPairableTimeout uint32 = 15 * 60
-	defaultPairableTimeout    uint32 = 180
+	defaultPairableTimeout    uint32 = 0
 )
 
 // ErrPairingActive is returned by ClearPairable when an active pairing holder (an open Peripheral

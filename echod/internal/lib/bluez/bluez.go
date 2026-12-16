@@ -732,6 +732,11 @@ func (a *Adapter) Pairing(on bool) error {
 		return err
 	}
 	if on {
+		// A timeout an Improv window or an older release left behind would turn Pairable off under
+		// a pairing that is still discoverable; this pairing ends when its caller ends it.
+		if err := a.setCtx(ctx, "PairableTimeout", uint32(0)); err != nil {
+			return err
+		}
 		if err := a.setCtx(ctx, "Pairable", true); err != nil {
 			return err
 		}
