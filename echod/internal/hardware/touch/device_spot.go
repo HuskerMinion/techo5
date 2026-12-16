@@ -3,7 +3,8 @@
 package touch
 
 // The Echo Spot: a Goodix GT5668 reported by MediaTek's mtk-tpd driver, 0 to 480 on both axes, in
-// the round panel's own frame.
+// the round panel's own frame. On TECHO5's 6.18 kernel the mainline Goodix driver names it "Goodix
+// Capacitive TouchScreen" (source_evdev.go), and its ranges come from the device's axes.
 const (
 	deviceName = "mtk-tpd"
 
