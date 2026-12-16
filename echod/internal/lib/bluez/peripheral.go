@@ -416,20 +416,23 @@ func (p *Peripheral) DisablePairing() {
 	_ = p.conn.Export(nil, path, agentIfc)
 	restoreDefaultAgentLocked(ctx)
 
-	approvedMu.Lock()
-	approved := make(map[dbus.ObjectPath]bool, len(adapterApproved))
-	for k := range adapterApproved {
-		approved[k] = true
-	}
-	if openPeripherals > 0 {
-		openPeripherals--
-		if openPeripherals == 0 {
-			clear(adapterApproved)
-		}
-	}
-	approvedMu.Unlock()
+	// The approvals the owner gives meanwhile (btaudio's agent, the wall clock) keep being recorded
+	// until the sweep runs at Close, so a pairing approved after the window stopped taking its own
+	// is not swept with the window's.
 	p.mu.Lock()
 	p.sweep = func(ctx context.Context) {
+		approvedMu.Lock()
+		approved := make(map[dbus.ObjectPath]bool, len(adapterApproved))
+		for k := range adapterApproved {
+			approved[k] = true
+		}
+		if openPeripherals > 0 {
+			openPeripherals--
+			if openPeripherals == 0 {
+				clear(adapterApproved)
+			}
+		}
+		approvedMu.Unlock()
 		removeBondedDuringWindow(ctx, p.conn, p.adapter, preBonded, approved)
 	}
 	p.mu.Unlock()

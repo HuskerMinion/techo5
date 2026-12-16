@@ -1789,3 +1789,53 @@ func TestPeripheralBondRemovalWaitsForClose(t *testing.T) {
 		t.Fatalf("bond made during the window survived Close: %v", f.removedDevices())
 	}
 }
+
+// A pairing the owner approves after the window stopped taking its own, but before it closed,
+// is the owner's and survives the window's sweep at Close.
+func TestPeripheralSweepHonorsApprovalsAfterDisable(t *testing.T) {
+	f := startFakeBluez(t, nil)
+	a, err := Open(context.Background())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer a.Close()
+	if err := a.RegisterAgent(func() bool { return false }, nil, nil); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	p := testOpenPeripheral(t, "/org/techo5/improv")
+	if err := p.EnablePairing(); err != nil {
+		t.Fatalf("EnablePairing: %v", err)
+	}
+	p.DisablePairing()
+	if err := a.Pairing(true); err != nil {
+		t.Fatalf("a.Pairing(true): %v", err)
+	}
+	speaker := dbus.ObjectPath("/org/bluez/hci0/dev_40_00_00_00_00_02")
+	f.addDevice(t, speaker, map[string]map[string]dbus.Variant{
+		deviceIfc: {
+			"Address":     dbus.MakeVariant("40:00:00:00:00:02"),
+			"AddressType": dbus.MakeVariant("public"),
+			"Class":       dbus.MakeVariant(uint32(0x240404)),
+			"Paired":      dbus.MakeVariant(true),
+			"Bonded":      dbus.MakeVariant(true),
+		},
+	})
+	doneAllow := AllowPairing(speaker)
+	btAgObj := f.conn.Object(a.conn.Names()[0], agentPath)
+	if err := btAgObj.Call(agentIfc+".RequestAuthorization", 0, speaker).Err; err != nil {
+		doneAllow()
+		t.Fatalf("btaudio RequestAuthorization(speaker): %v", err)
+	}
+	doneAllow()
+	if err := a.Pairing(false); err != nil {
+		t.Fatalf("a.Pairing(false): %v", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	for _, r := range f.removedDevices() {
+		if r == speaker {
+			t.Fatalf("an owner-approved pairing made after DisablePairing was swept at Close: %v", f.removedDevices())
+		}
+	}
+}
