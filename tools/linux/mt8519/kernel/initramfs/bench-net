@@ -9,14 +9,20 @@
 #   cat > /run/bench/authorized_keys   # paste the ed25519 public key line, end with Ctrl-D
 #   bench-net            # start     bench-net stop     # stop (also removes the keys)
 #
+# Test overrides (BENCH_DIR, BENCH_PROC, BENCH_SSHKEYS) are honored only with BENCH_TEST=1, which is
+# for off-device tests; never set it on the unit.
+#
 # /run/bench/wpa.log can contain the Wi-Fi passphrase (wpa_supplicant puts a bad one into its
 # error text), so this script never prints it.
 umask 077
-D=${BENCH_DIR:-/run/bench}
-IF=${BENCH_IF:-wlan0}
+D=/run/bench
+IF=wlan0
 PATH=/bin:/sbin:/usr/sbin
-PROC=${BENCH_PROC:-/proc}
-SSHKEYS=${BENCH_SSHKEYS:-/root/.ssh/authorized_keys}
+PROC=/proc
+SSHKEYS=/root/.ssh/authorized_keys
+if [ "$BENCH_TEST" = 1 ]; then
+	D=${BENCH_DIR:-$D}; IF=${BENCH_IF:-$IF}; PROC=${BENCH_PROC:-$PROC}; SSHKEYS=${BENCH_SSHKEYS:-$SSHKEYS}
+fi
 
 die() { echo "bench-net: $*" >&2; exit 1; }
 
@@ -24,21 +30,22 @@ die() { echo "bench-net: $*" >&2; exit 1; }
 alive() {
 	local pid
 	[ -s "$D/$1.pid" ] || return 1
-	pid=$(cat "$D/$1.pid")
+	pid=$(cat "$D/$1.pid" 2>/dev/null)
 	case "$pid" in ""|*[!0-9]*) return 1 ;; esac
 	kill -0 "$pid" 2>/dev/null || return 1
 	[ "$(cat "$PROC/$pid/comm" 2>/dev/null)" = "$1" ]
 }
 
-revoke() { # remove every secret and access path that bench-net created
-	rm -f "$SSHKEYS" "$D/host_key" "$D/hostkey.out"
+revoke() { # remove every secret and access path that bench-net created; nonzero if any is left
+	rm -f "$SSHKEYS" "$D/host_key" "$D/host_key.pub" "$D/hostkey.out"
+	[ ! -e "$SSHKEYS" ] && [ ! -e "$D/host_key" ] && [ ! -e "$D/host_key.pub" ]
 }
 
 # stop_one NAME: SIGTERM, wait up to 5 s, SIGKILL, wait up to 2 s; the pid file goes only when gone.
 stop_one() {
 	local pid n
 	if ! alive "$1"; then rm -f "$D/$1.pid"; return 0; fi   # not running or stale (not that daemon)
-	pid=$(cat "$D/$1.pid")
+	pid=$(cat "$D/$1.pid" 2>/dev/null)
 	kill "$pid" 2>/dev/null
 	n=0; while [ $n -lt 50 ] && alive "$1"; do sleep 0.1; n=$((n + 1)); done
 	if alive "$1"; then
@@ -49,17 +56,44 @@ stop_one() {
 	rm -f "$D/$1.pid"
 }
 
+# Kill every remaining dropbear process (open SSH sessions are children of the listener).
+kill_sessions() {
+	local p n left
+	for p in $(pidof dropbear 2>/dev/null); do
+		[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && kill "$p" 2>/dev/null
+	done
+	n=0; while [ $n -lt 30 ]; do
+		left=0
+		for p in $(pidof dropbear 2>/dev/null); do
+			[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && left=1
+		done
+		[ $left -eq 0 ] && return 0
+		sleep 0.1; n=$((n + 1))
+	done
+	for p in $(pidof dropbear 2>/dev/null); do
+		[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && kill -9 "$p" 2>/dev/null
+	done
+	sleep 0.2
+	for p in $(pidof dropbear 2>/dev/null); do
+		[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && { echo "bench-net: dropbear $p still alive" >&2; return 1; }
+	done
+	return 0
+}
+
 stop() {
 	local rc=0 p
-	revoke
+	revoke || { echo "bench-net: could not remove the keys" >&2; rc=1; }
 	for p in dropbear udhcpc wpa_supplicant; do stop_one "$p" || rc=1; done
-	[ $rc -eq 0 ] && { ip addr flush dev "$IF" 2>/dev/null; ip link set "$IF" down 2>/dev/null; }
-	[ $rc -eq 0 ] && echo "bench-net: stopped" || echo "bench-net: stop incomplete" >&2
+	kill_sessions || rc=1
+	# Always try to take the interface down, even if a daemon would not stop.
+	ip addr flush dev "$IF" 2>/dev/null || { echo "bench-net: ip addr flush failed" >&2; rc=1; }
+	ip link set "$IF" down 2>/dev/null || { echo "bench-net: link down failed" >&2; rc=1; }
+	if [ $rc -eq 0 ]; then echo "bench-net: stopped"; else echo "bench-net: stop incomplete" >&2; fi
 	return $rc
 }
 
 # fail: clean up (revoke access, stop whatever started), then report.
-fail() { stop >/dev/null 2>&1; die "$*"; }
+fail() { stop >/dev/null; die "$*"; }   # stop's errors still go to stderr
 
 case "$1" in
 stop) stop; exit $? ;;
@@ -68,6 +102,9 @@ stop) stop; exit $? ;;
 esac
 
 # --- checks first: nothing is started until every one passes
+# A broken sleep (kernel without POSIX_TIMERS / COMPAT_32BIT_TIME) makes every wait loop a no-op.
+u0=$(cut -d' ' -f1 /proc/uptime | tr -d .); sleep 1; u1=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+[ $((u1 - u0)) -ge 90 ] || die "sleep 1 did not advance uptime by 0.9 s (kernel timers broken); refusing to start"
 mkdir -p "$D" && chmod 0700 "$D" || die "cannot prepare $D"
 [ -s "$D/wpa.conf" ] || die "$D/wpa.conf missing or empty (Wi-Fi config goes there)"
 [ -s "$D/authorized_keys" ] || die "$D/authorized_keys missing or empty (refusing to start without a key)"
@@ -92,7 +129,8 @@ fi
 grep 'Fingerprint' "$D/hostkey.out"
 rm -f "$D/hostkey.out"
 
-# --- start
+# --- start: an interrupt before "SSH ready" runs the same cleanup
+trap 'trap - INT HUP TERM; stop >/dev/null; echo "bench-net: interrupted; cleaned up" >&2; exit 1' INT HUP TERM
 ip link set "$IF" up || fail "cannot bring $IF up"
 wpa_supplicant -i "$IF" -D nl80211 -c "$D/wpa.conf" > "$D/wpa.log" 2>&1 &
 WPID=$!
@@ -121,6 +159,7 @@ dropbear -s -r "$D/host_key" -p 22 -P "$D/dropbear.pid" || fail "dropbear failed
 sleep 1
 ADDR=$(ip -4 addr show dev "$IF" | sed -n 's/^ *inet \([0-9.]*\).*/\1/p' | head -n 1)
 if alive wpa_supplicant && alive udhcpc && alive dropbear && [ -n "$ADDR" ]; then
+	trap - INT HUP TERM
 	echo "bench-net: SSH ready: ssh root@$ADDR (key login only)"
 else
 	fail "a daemon exited or $IF has no IPv4 address; not ready"

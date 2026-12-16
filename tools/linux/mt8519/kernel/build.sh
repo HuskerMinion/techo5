@@ -101,9 +101,10 @@ sys.exit(bad)
 PY
 # Safety-critical options, checked by name on the final config even if the fragment changes:
 # without MTD_OF_PARTS the read-only partitions are ignored (whole chip writable); without RD_XZ
-# the xz initramfs cannot unpack; without UNIX98_PTYS dropbear has no shell; without WATCHDOG_HANDLE_BOOT_ENABLED a watchdog left running by
+# the xz initramfs cannot unpack; without UNIX98_PTYS dropbear has no shell; without POSIX_TIMERS and COMPAT_32BIT_TIME the 32-bit
+# busybox's sleep returns at once; without WATCHDOG_HANDLE_BOOT_ENABLED a watchdog left running by
 # the boot firmware resets the board 31 s in.
-for sym in CONFIG_MTD_OF_PARTS CONFIG_RD_XZ CONFIG_UNIX98_PTYS CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED; do
+for sym in CONFIG_MTD_OF_PARTS CONFIG_RD_XZ CONFIG_POSIX_TIMERS CONFIG_COMPAT_32BIT_TIME CONFIG_UNIX98_PTYS CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED; do
 	grep -qx "$sym=y" .config || { echo "build.sh: $sym must be =y in the final config" >&2; exit 1; }
 done
 cp .config "$OUT/kernel.config"

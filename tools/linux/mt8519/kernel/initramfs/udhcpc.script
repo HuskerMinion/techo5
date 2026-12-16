@@ -15,12 +15,14 @@ bound|renew)
 		ip addr add "$new" dev "$interface"
 	fi
 	# The gateway is tracked on its own: replace it when it differs or is missing.
+	gw=$(ip route show default dev "$interface" | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -n 1)
 	if [ -n "$router" ]; then
-		gw=$(ip route show default dev "$interface" | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -n 1)
 		for r in $router; do
 			[ "$gw" = "$r" ] || { ip route del default 2>/dev/null; ip route add default via "$r" dev "$interface"; }
 			break
 		done
+	elif [ -n "$gw" ]; then
+		ip route del default dev "$interface" 2>/dev/null   # the lease no longer has a router
 	fi
 	: > /run/resolv.conf
 	for d in $dns; do echo "nameserver $d" >> /run/resolv.conf; done

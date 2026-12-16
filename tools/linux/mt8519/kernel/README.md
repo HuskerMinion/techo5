@@ -104,7 +104,8 @@ mkdir -p /run/bench
 cat > /run/bench/wpa.conf          # network={ ssid="..." psk="..." }  (WPA2-PSK; no WPA3-SAE in this build); Ctrl-D ends (quoted passphrases work)
 cat > /run/bench/authorized_keys   # the public key line; end with Ctrl-D
 bench-net                          # prints the new host key fingerprint, then "SSH ready: ssh root@<ip>"
-bench-net stop                     # stops the three daemons (waits for them), removes the keys
+bench-net stop                     # stops the daemons and any SSH sessions, removes the keys, link down;
+                                   # prints "stop incomplete" and exits nonzero if any step failed
 ```
 
 `/run/bench/wpa.log` can contain the Wi-Fi passphrase (wpa_supplicant puts a wrongly sized one into its
@@ -114,6 +115,12 @@ failure path remove `/root/.ssh/authorized_keys` and the host key, so access end
 
 `bench-net` refuses to start unless both files exist and `authorized_keys` is not empty. The host key
 is generated fresh in RAM at every start. Login is by public key only (password login is compiled out of dropbear).
+
+`bench-net` also refuses to start if `sleep 1` does not advance `/proc/uptime` by 0.9 seconds, and the
+bench init prints `TIME CHECK: PASS` or `FAIL` for the same test. The kernel needs `CONFIG_POSIX_TIMERS`
+and `CONFIG_COMPAT_32BIT_TIME`: without them the 32-bit busybox `sleep` returns at once (ENOSYS from the
+time32 calls), and every wait loop is a no-op. build.sh asserts both. A Ctrl-C during startup runs the
+same cleanup as `stop`. Test overrides (`BENCH_DIR` and others) work only with `BENCH_TEST=1`.
 
 ## Hardening
 

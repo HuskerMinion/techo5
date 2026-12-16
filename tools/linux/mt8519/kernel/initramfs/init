@@ -15,6 +15,9 @@ mount -t tmpfs tmpfs /run
 echo
 echo "=== TECHO5 Echo Pop (churro) Linux 6.18 bench ==="
 uname -a
+# A sleep that returns at once (kernel without POSIX_TIMERS / COMPAT_32BIT_TIME) breaks every wait loop.
+u0=$(cut -d' ' -f1 /proc/uptime | tr -d .); sleep 1; u1=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+if [ $((u1 - u0)) -ge 90 ]; then echo "TIME CHECK: PASS (sleep 1 = $((u1 - u0)) centiseconds)"; else echo "!!!!!!!! TIME CHECK: FAIL (sleep 1 = $((u1 - u0)) centiseconds): sleep is broken !!!!!!!!"; fi
 echo "--- cmdline"
 cat /proc/cmdline
 echo "--- MTD layout (read-only stage; flags 0x400 = writeable)"
