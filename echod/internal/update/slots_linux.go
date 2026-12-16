@@ -92,9 +92,10 @@ func slotSystem() bool {
 // slotctl checks the rootfs is athena's too (T5_BOARD in its device.conf against the store's board)
 // before it empties the other slot.
 func installRootfs(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
-	// The 2nd gen Show 5 on its 6.18 kernel runs from the pair 618/618b, which only its own init boots
-	// (slotctl works on that pair when it is the booted root; slots a and b are the 4.9 kernel's way back
-	// and are never touched). Any other root outside a and b is nobody's: nothing is fetched or written.
+	// The 2nd gen Show 5 and the Echo Spot on their 6.18 kernel run from the pair 618/618b, which only
+	// their own init boots (slotctl works on that pair when it is the booted root; slots a and b are the
+	// 4.9 kernel's way back and are never touched). Any other root outside a and b is nobody's: nothing
+	// is fetched or written.
 	booted := bootedSlot()
 	pair := pairSlot(booted)
 	if booted != "" && booted != "a" && booted != "b" && !pair {
@@ -212,15 +213,48 @@ var runningBuild = func() string {
 	return string(bytes.TrimSpace(b))
 }
 
+// pair618Board is a board that runs TECHO5's 6.18 kernel from the slot pair 618/618b: its kernel's
+// paths, and the rootfs key its pair takes.
+type pair618Board struct {
+	kernel kernel.Paths
+	key    string
+}
+
+var (
+	cronosPair = pair618Board{kernel.CronosDefault, "arm-cronos618"}
+	rookPair   = pair618Board{kernel.RookDefault, "arm-rook618"}
+)
+
+// onPair618 is the 6.18 pair board this unit is (the 2nd gen Show 5 or the Echo Spot on 6.18), ok
+// false on any other kernel or board (a stand-in in tests).
+var onPair618 = func() (pair618Board, bool) {
+	switch {
+	case layout.CronosMainline():
+		return cronosPair, true
+	case layout.SpotMainline():
+		return rookPair, true
+	}
+	return pair618Board{}, false
+}
+
+// pairKernel is the kernel paths of this unit's 6.18 pair board; off the pair, cronos's (only the
+// state directory, which every board shares, is read then).
+func pairKernel() kernel.Paths {
+	if b, ok := onPair618(); ok {
+		return b.kernel
+	}
+	return kernel.CronosDefault
+}
+
 // runningShipped is the sha256 of the shipped kernel image the kernel state says is in the boot
 // partition ("" when it does not say; a stand-in in tests).
-var runningShipped = func() string { return kernel.ShippedNow(kernel.CronosDefault) }
+var runningShipped = func() string { return kernel.ShippedNow(pairKernel()) }
 
 // imageFits is whether slot name carries the kernel image in the partition now. Unknown on either side
 // (a slot from before it carried one, no kernel state) fits, as before.
 func imageFits(name string) bool {
 	cur := runningShipped()
-	b, err := os.ReadFile(filepath.Join(storeDir, "slots", name, strings.TrimPrefix(kernel.CronosDefault.ShippedSum, "/")))
+	b, err := os.ReadFile(filepath.Join(storeDir, "slots", name, strings.TrimPrefix(pairKernel().ShippedSum, "/")))
 	if cur == "" || err != nil {
 		return true
 	}
@@ -228,13 +262,14 @@ func imageFits(name string) bool {
 	return len(f) == 0 || strings.EqualFold(f[0], cur)
 }
 
-// isCronosMainline is whether this is the 2nd gen Show 5 on its 6.18 kernel (a stand-in in tests).
-var isCronosMainline = layout.CronosMainline
-
 // prepareKernel writes the kernel the slot at slotDir carries to the boot partition, on trial, with the
 // slot the unit runs now to go back to (a stand-in in tests).
 var prepareKernel = func(slotDir, prev string) (bool, error) {
-	p := kernel.CronosDefault
+	b, ok := onPair618()
+	if !ok {
+		return false, errors.New("update: this unit is not on TECHO5's 6.18 kernel; no kernel goes with the slot")
+	}
+	p := b.kernel
 	dev, err := kernel.PartitionDevice(p.Board.Partition())
 	if err != nil {
 		return false, err
@@ -244,16 +279,17 @@ var prepareKernel = func(slotDir, prev string) (bool, error) {
 }
 
 // pairInstallOK says why an install into the other slot of the 6.18 pair is refused, or nil. It is
-// refused unless this is the 2nd gen Show 5 on 6.18 offered its own rootfs, and the booted slot is the
-// good, active one (it is what the unit falls back on while the new slot is on trial). A kernel trial that is
-// running, failed or unreadable refuses too (it is also refused by installRootfs, kernel.OnTrial). slotctl checks
-// the rest again.
+// refused unless this is the 2nd gen Show 5 or the Echo Spot on 6.18 offered its own rootfs
+// (arm-cronos618, arm-rook618), and the booted slot is the good, active one (it is what the unit falls
+// back on while the new slot is on trial). A kernel trial that is running, failed or unreadable refuses
+// too (it is also refused by installRootfs, kernel.OnTrial). slotctl checks the rest again.
 func pairInstallOK(booted, key string) error {
-	if !isCronosMainline() {
-		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a 2nd gen Show 5 on TECHO5's 6.18 kernel; nothing is installed", booted)
+	b, ok := onPair618()
+	if !ok {
+		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a 2nd gen Show 5 or an Echo Spot on TECHO5's 6.18 kernel; nothing is installed", booted)
 	}
-	if key != "arm-cronos618" {
-		return fmt.Errorf("update: the 6.18 pair takes the arm-cronos618 rootfs, not %s", key)
+	if key != b.key {
+		return fmt.Errorf("update: the 6.18 pair takes the %s rootfs, not %s", b.key, key)
 	}
 	// Before slotctl install empties the other slot: that slot holds the kernel the previous image (prev.img)
 	// belongs to, which a kernel rollback needs, and a failed or unreadable kernel state is not one to build on.
