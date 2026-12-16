@@ -7,8 +7,9 @@ TECHO5 runs on it with the Show build (`layout.Sparrow`, from the device tree) o
 stock 32-bit 4.4.95 kernel, which stays in `boot_a`.
 
 Status: board hooks upstream (#990). This directory is the next stage: two root filesystem slots in
-`system_a`, as on the Echo Show 8 2nd gen (`../athena`). Tried on one unit; the failed-trial and
-rescue tests and a second tester come before the installer.
+`system_a`, as on the Echo Show 8 2nd gen (`../athena`). Tested on two units by two people: first
+boot, an update into the other slot, a failed trial falling back, a power cut during a trial,
+rescue on request, and no good slot. The installer comes next.
 
 ## How it boots
 
@@ -43,7 +44,10 @@ So `system_a` is the slot store, laid out as slotctl keeps it, and `init` here i
 read-only at `/vendor`, sets up the speaker route, the amplifier and the microphone ADC from
 `/lenovo`, binds a minimal USB gadget so the OTG port watches for a stick, then picks a slot with
 `slotctl next` and pivots into it; the store appears at `/store` in the slot. The first boot grows
-the store to fill dm-0 (`slotctl grow /dev/dm-0`).
+the store to fill dm-0 (`slotctl grow /dev/dm-0`). The AVB unlock can leave userdata all zeros (the
+second tested unit); `init` then makes an ext4 filesystem on it, with the store's features, so
+settings and the saved network survive a reboot. A userdata with anything in its first 4 MiB is
+never formatted.
 
 Lenovo's bootloader keeps libavb's A/B record at byte 2048 of `misc` and counts each boot of slot a
 down from 7 until something marks the slot successful; at 0 it marks slot a unbootable and the
