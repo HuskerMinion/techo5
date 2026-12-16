@@ -386,3 +386,56 @@ func TestRookRestoreAfterSettlingUsesTheSpotsImageName(t *testing.T) {
 		t.Fatalf("slot reverted %d times, want 1", *calls)
 	}
 }
+
+// A first 6.18 update on a unit whose 4.9 image is not pinned: prev.img holds the only copy of that
+// image on the unit, so Prepare writes nothing over it, on a Spot and on a cronos alike.
+func TestPrepareRefusesToReplaceAnUnpinned49PrevImg(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		rig    func(t *testing.T, running, prev []byte) *rig
+		img618 func(tag string) []byte
+		old49  []byte
+		slot   func(t *testing.T, img []byte) string
+	}{
+		{"rook", newRookRig, func(tag string) []byte { return mkRookImage(t, tag) }, mkRook49Image(t, "4.9 unpinned"), rookSlotWith},
+		{"cronos", newCronosRig, func(tag string) []byte { return mkCronosImage(t, tag, cronos618Cmdline, true) },
+			mkCronosImage(t, "4.9 unpinned", cronos49Cmdline, false), slotWith},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			first, next := c.img618("6.18.a"), c.img618("6.18.b")
+			r := c.rig(t, first, c.old49) // the install seeded prev.img with the unit's 4.9 image
+			before := r.boot()
+			ok, err := Prepare(r.p, c.slot(t, next), "618")
+			if err == nil || ok || !strings.Contains(err.Error(), "pinned") {
+				t.Fatalf("Prepare = %v, %v; want a refusal naming the missing pin", ok, err)
+			}
+			if !bytes.Equal(r.boot(), before) {
+				t.Fatal("the partition changed")
+			}
+			if b, _ := os.ReadFile(r.p.file("prev.img")); !bytes.Equal(b, c.old49) {
+				t.Fatal("prev.img changed")
+			}
+			if r.p.exists("state") || r.p.exists("prev-slot") || r.p.exists("way-back-4.9.img") {
+				t.Fatal("a state file was written")
+			}
+			// Pinned, the same update goes ahead and keeps the 4.9 image apart.
+			if c.name == "rook" {
+				pinRook(t, c.old49)
+			} else {
+				pin(t, c.old49)
+			}
+			if ok, err := Prepare(r.p, c.slot(t, next), "618"); err != nil || !ok {
+				t.Fatalf("pinned: Prepare = %v, %v", ok, err)
+			}
+			if b, _ := os.ReadFile(r.p.file("way-back-4.9.img")); !bytes.Equal(b, c.old49) {
+				t.Fatal("the 4.9 image was not kept apart")
+			}
+		})
+	}
+	// Once a 4.9 image is kept apart, prev.img is only the last 6.18 image, whatever it holds.
+	r := newRookRig(t, mkRookImage(t, "6.18.a"), []byte("not an image"))
+	writeFile(r.p.file("way-back-4.9.img"), mkRook49Image(t, "kept"))
+	if ok, err := Prepare(r.p, rookSlotWith(t, mkRookImage(t, "6.18.b")), "618"); err != nil || !ok {
+		t.Fatalf("with way-back-4.9.img: %v, %v", ok, err)
+	}
+}

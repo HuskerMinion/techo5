@@ -338,6 +338,16 @@ func (b Board) mayOverwrite(part []byte) error {
 	return errors.New("it holds neither TECHO5's 6.18 kernel nor a pinned 4.9 boot image")
 }
 
+// knownPrev is whether a kept previous image (prev.img, at its own length) is one the board's way back
+// can tell: a 4.9 image pinned for the board, or TECHO5's 6.18 image for it with its id right.
+func (b Board) knownPrev(img []byte) bool {
+	im, err := parseImage(img)
+	if err != nil || len(img) != im.extent {
+		return false
+	}
+	return b.pinned49(sha(img)) != "" || (b.is618(im) && im.idOK())
+}
+
 // checkShippedCronos is checkShipped618 for Cronos.
 func checkShippedCronos(data []byte) (*image, error) { return checkShipped618(Cronos, data) }
 

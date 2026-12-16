@@ -1026,6 +1026,17 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 		return false, fmt.Errorf("the %s partition: %w; not touching it", p.Board.Partition(), err)
 	}
 	prev := part[:cur.extent]
+	// prev.img is about to be replaced. While no 4.9 image is kept apart, what it holds must be one this
+	// code can tell: the board's own 6.18 image, or a pinned 4.9 one (kept apart below). Anything else
+	// is most likely the unit's own 4.9 image with no pin for it (the Spot's is built per unit), the
+	// only copy of it on the unit: nothing is written until it is pinned.
+	if !p.exists("way-back-4.9.img") {
+		if old, err := os.ReadFile(p.file("prev.img")); err == nil && !p.Board.knownPrev(old) {
+			return false, fmt.Errorf("prev.img (%s) is neither TECHO5's 6.18 kernel for %s nor a pinned 4.9 boot image, "+
+				"and no 4.9 image is kept apart (way-back-4.9.img): it may be this unit's only 4.9 kernel, so nothing is "+
+				"written over it until its 4.9 image is pinned", sha(old), p.Board.spec().what)
+		}
+	}
 	if p.Board.pinned49(sha(prev)) != "" {
 		// Never overwritten once kept.
 		if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
