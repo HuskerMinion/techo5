@@ -539,6 +539,30 @@ func TestPrepareRefusesADamagedWayBackWithNoPinnedSeed(t *testing.T) {
 	}
 }
 
+// A damaged way back that nothing verified can repair (6.18 running, a 6.18 prev.img, no pinned 4.9 at
+// hand) refuses before anything is written: a new kernel would only take the unit further from 4.9.
+func TestPrepareRefusesADamagedWayBackItCannotRepair(t *testing.T) {
+	for _, b := range waybackBoards {
+		t.Run(b.name, func(t *testing.T) {
+			prev618 := b.i618(t, "6.18.a")
+			r := b.rig(t, b.i618(t, "6.18.b"), prev618)
+			old49 := b.i49(t, "4.9")
+			writeFile(r.p.file("way-back-4.9.img"), old49[:len(old49)/2])
+			before := r.boot()
+			ok, err := Prepare(r.p, b.slot(t, b.i618(t, "6.18.c")), "618")
+			if err == nil || ok || !strings.Contains(err.Error(), "way back to 4.9") || !bytes.Equal(r.boot(), before) {
+				t.Fatalf("Prepare = %v, %v; want a refusal with the partition untouched", ok, err)
+			}
+			if got, _ := os.ReadFile(r.p.file("prev.img")); !bytes.Equal(got, prev618) {
+				t.Fatal("prev.img changed")
+			}
+			if r.p.exists("state") {
+				t.Fatal("a state was written")
+			}
+		})
+	}
+}
+
 // A kept file that cannot be read (here a directory in its place) refuses, way-back and prev.img alike.
 func TestPrepareRefusesOnAKeptFileReadError(t *testing.T) {
 	for _, b := range waybackBoards {
