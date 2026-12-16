@@ -3,15 +3,20 @@
 [ -n "$interface" ] || exit 0
 case "$1" in
 deconfig)
+	# A plain renew never comes through here; this is a lost lease or a start.
 	ip addr flush dev "$interface" 2>/dev/null
 	ip link set "$interface" up
 	;;
 bound|renew)
-	ip addr flush dev "$interface" 2>/dev/null
-	ip addr add "$ip/${mask:-24}" dev "$interface"
-	if [ -n "$router" ]; then
-		ip route del default 2>/dev/null
-		for r in $router; do ip route add default via "$r" dev "$interface"; break; done
+	cur=$(ip -4 addr show dev "$interface" | sed -n 's/^ *inet \([0-9.]*\/[0-9]*\).*/\1/p' | head -n 1)
+	new="$ip/${mask:-24}"
+	if [ "$cur" != "$new" ]; then
+		ip addr flush dev "$interface" 2>/dev/null
+		ip addr add "$new" dev "$interface"
+		if [ -n "$router" ]; then
+			ip route del default 2>/dev/null
+			for r in $router; do ip route add default via "$r" dev "$interface"; break; done
+		fi
 	fi
 	: > /run/resolv.conf
 	for d in $dns; do echo "nameserver $d" >> /run/resolv.conf; done

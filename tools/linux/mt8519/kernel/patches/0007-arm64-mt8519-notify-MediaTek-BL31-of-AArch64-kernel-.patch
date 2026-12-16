@@ -15,7 +15,7 @@ Invoke MTK_SIP_KERNEL_BOOT (SMC 0x82000115) in primary_entry with x4 = 1
 (LINUX_KERNEL_64) before record_mmu_state, preserving the FDT pointer across
 the EL3 transition in the reserved minidump scratch slot (0x444f0020).
 The SIP return value is kept in the next slot (0x444f0028) and printed by a late
-initcall, as a diagnostic.
+initcall (raw value; all Fs = no BL31), as a diagnostic.
 
 Hardware-verified on Amazon Echo Dot 5th Gen (cannoli, MT8519): all 4
 Cortex-A55 cores boot into AArch64 EL2 VHE in 3.3 ms via PSCIv1.1.
@@ -47,7 +47,7 @@ index ca04b338c..616bd479b 100644
 +after_mtk_sip_boot:
 +	movz	x10, #0x0020
 +	movk	x10, #0x444f, lsl #16
-+	/* keep the SIP return value (-1 no BL31, 0 accepted) for mt8519_bl31_report() */
++	/* keep the SIP return value (all Fs: no BL31) for mt8519_bl31_report() */
 +	str	x0, [x10, #8]
 +	dc	civac, x10
 +	dsb	sy
@@ -71,23 +71,29 @@ index ca04b338c..616bd479b 100644
  obj-$(CONFIG_ARM64_MTE)			+= mte.o
 --- /dev/null
 +++ b/arch/arm64/kernel/mt8519-bl31-report.c
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,29 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * TECHO5: report what the MediaTek SIP kernel-boot SMC returned (diagnostic only).
-+ * head.S keeps the return value of SMC 0x82000115 in the scratch slot at 0x444f0028, inside
-+ * the reserved minidump region (-1 = no BL31 or unsupported, 0 = accepted).
++ * head.S keeps the raw x0 returned by SMC 0x82000115 in the scratch slot at 0x444f0028, inside
++ * the reserved minidump region. All Fs (-1) means no BL31 or unsupported; an accepting MediaTek
++ * BL31 may return a non-zero value (for example the FDT address), so 0 is not the only
++ * accepted result.
 + */
 +#include <linux/init.h>
 +#include <linux/io.h>
++#include <linux/of.h>
 +#include <linux/printk.h>
 +
 +#define MT8519_BL31_SIP_RET	0x444f0028UL
 +
 +static int __init mt8519_bl31_report(void)
 +{
-+	u64 *p = memremap(MT8519_BL31_SIP_RET, sizeof(u64), MEMREMAP_WB);
++	u64 *p;
 +
++	if (!of_machine_is_compatible("mediatek,mt8519"))
++		return 0;
++	p = memremap(MT8519_BL31_SIP_RET, sizeof(u64), MEMREMAP_WB);
 +	if (!p)
 +		return 0;
 +	pr_info("mt8519: BL31 SIP kernel-boot returned 0x%llx\n", (unsigned long long)*p);

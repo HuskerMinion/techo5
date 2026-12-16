@@ -24,9 +24,10 @@ child or a changed compatible cannot slip past. Fails (exit 1) unless ALL of the
   7. /chosen exists and has exactly the properties stdout-path, bootargs and echo64,install-mode;
      bootargs contains no "earlycon"; echo64,install-mode is a 32-bit 0 (echo64's flasher refuses a
      boot FIT without it).
-  8. With --fit: the FIT is at most 0xD0B000 bytes (boot_a slot); /images holds exactly kernel-1,
+  8. A reserved-memory child with "no-map" covers 0x444f0020..0x444f002f (patch 0007's scratch slots).
+  9. With --fit: the FIT is at most 0xD0B000 bytes (boot_a slot); /images holds exactly kernel-1,
      fdt-1 and ramdisk-1; every configuration uses fdt-1, kernel-1 and ramdisk-1; fdt-1's hash-1 is
-     algo "sha256" and matches its data; and the embedded device tree passes checks 1-7.
+     algo "sha256" and matches its data; and the embedded device tree passes checks 1-8.
 """
 import argparse
 import hashlib
@@ -146,6 +147,21 @@ def check_dtb(path, rw):
                 fail("--rw given but ubi0 is read-only")
         elif not ro:
             fail("%s is not read-only" % lab)
+
+    # The 0007 patch keeps the BL31 SIP return value in 0x444f0020..0x444f002f: that RAM must be
+    # a no-map reserved-memory child, or the kernel could hand it out.
+    covered = False
+    for c in t.children("/reserved-memory"):
+        n = "/reserved-memory/" + c
+        raw = t.raw(n, "reg")
+        if raw is None or len(raw) != 16 or "no-map" not in (t.props(n) or []):
+            continue
+        base = int.from_bytes(raw[0:8], "big")
+        size = int.from_bytes(raw[8:16], "big")
+        if base <= 0x444F0020 and 0x444F002F < base + size:
+            covered = True
+    if not covered:
+        fail("no no-map reserved-memory child covers 0x444f0020..0x444f002f (BL31 SIP scratch slots)")
 
     cp = t.props("/chosen")
     if cp is None:

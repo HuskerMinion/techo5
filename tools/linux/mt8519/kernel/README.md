@@ -96,8 +96,9 @@ The initramfs also holds static aarch64 `dropbear`, `dropbearkey` and `wpa_suppl
 the primary path. There is no key, host key, Wi-Fi name or password in the image. From the USB shell:
 
 ```
+umask 077
 mkdir -p /run/bench
-cat > /run/bench/wpa.conf          # network={ ssid="..." psk="..." }  (WPA2-PSK; no WPA3-SAE in this build); Ctrl-D ends
+cat > /run/bench/wpa.conf          # network={ ssid="..." psk="..." }  (WPA2-PSK; no WPA3-SAE in this build); Ctrl-D ends (quoted passphrases work)
 cat > /run/bench/authorized_keys   # the public key line; end with Ctrl-D
 bench-net                          # prints the new host key fingerprint, then "SSH ready: ssh root@<ip>"
 bench-net stop

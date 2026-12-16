@@ -14,7 +14,8 @@ CACHE=${2:-$HOME/techo5-mt8519-kbuild/cache}
 mkdir -p "$CACHE"
 CACHE=$(cd "$CACHE" && pwd)
 JOBS=${JOBS:-2}
-ALPINE_IMAGE=alpine:3.24
+# alpine:3.24 (multi-arch index), pinned by digest; --platform linux/arm64 selects the arm64 image.
+ALPINE_IMAGE=alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 DROPBEAR=dropbear-2026.95.tar.bz2
 DROPBEAR_URL=https://matt.ucc.asn.au/dropbear/releases/$DROPBEAR
@@ -73,7 +74,9 @@ strip wpa_supplicant
 cp wpa_supplicant /out/
 chown -R "$OWNER" /w /out
 INNER
-docker run --rm --platform linux/arm64 -e JOBS="$JOBS" -e OWNER="$(id -u):$(id -g)" -v "$W:/w" -v "$OUTDIR:/out" "$ALPINE_IMAGE" sh /w/inner.sh
+CNAME=churro-benchnet-$$
+trap 'docker kill "$CNAME" >/dev/null 2>&1 || true; rm -rf "$W"' EXIT
+docker run --rm --name "$CNAME" --platform linux/arm64 -e JOBS="$JOBS" -e OWNER="$(id -u):$(id -g)" -v "$W:/w" -v "$OUTDIR:/out" "$ALPINE_IMAGE" sh /w/inner.sh
 chmod 0755 "$OUTDIR/dropbearmulti" "$OUTDIR/wpa_supplicant"
 { cat "$HERE/wpa.config" "$HERE/dropbear-localoptions.h" "$HERE/build-bench-net.sh"; echo "$DROPBEAR_SHA256$WPA_SHA256"; } | sha256sum | cut -c1-64 > "$OUTDIR/.stamp"
 ls -l "$OUTDIR"

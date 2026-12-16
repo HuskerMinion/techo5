@@ -140,7 +140,7 @@ python3 "$HERE/check-dts.py" "$OUT/mt8519-amazon-churro.dtb"
 # 6. Initramfs: busybox + MT7663 firmware (separate files) + bench init. No keys, no credentials.
 cpio_xz() {
 	local dir=$1 out=$2
-	find "$dir" -type d -exec chmod 0755 {} +
+	find "$dir" -type d ! -path "$dir/root" ! -path "$dir/root/*" -exec chmod 0755 {} +
 	find "$dir" -exec touch -h -d "@$EPOCH" {} +
 	( cd "$dir"; find . | LC_ALL=C sort | cpio --quiet -o -H newc --reproducible -R 0:0 ) | xz --check=crc32 --lzma2=preset=9e,dict=8MiB -T1 > "$out"
 }
@@ -166,6 +166,7 @@ install -m 0644 "$HERE/initramfs/passwd" "$R/etc/passwd"
 install -m 0644 "$HERE/initramfs/group" "$R/etc/group"
 install -m 0644 "$HERE/initramfs/shells" "$R/etc/shells"
 chmod 0700 "$R/root"
+ln -s ../run/resolv.conf "$R/etc/resolv.conf"
 FWSTAGE=$WORK/fw-stage
 # Only the two firmware files the MT7663 on this board needs (the reference port ships the same two;
 # the -rebb variants cost 0.5 MB of the boot slot).
