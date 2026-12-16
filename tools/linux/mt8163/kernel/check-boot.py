@@ -29,9 +29,9 @@ Checks:
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
-- --system (cronos; on rook only with --bench): a release image carries the real release init
+- --system (cronos and rook; crown and checkers never): a release image carries the real release init
   (sysinit/init) instead of an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
-  board = cronos, SOURCES and empty mount-point directories), the cmdline rules of a release image
+  board = the board checked, SOURCES and empty mount-point directories), the cmdline rules of a release image
   still apply, and init and the library may not contain a debug shell, a serial login, a network
   listener or a hard-coded key. With --bench it asks a trial image for system mode: /system-mode and
   /lib/sysinit-lib.sh are required, /board names the board, and every other trial rule stays in
@@ -310,7 +310,7 @@ SHOW_BOARD_SPECS = {
 }
 
 
-# --system release ramdisk: the only entries it may hold (cronos).
+# --system release ramdisk: the only entries it may hold (cronos, rook).
 SYSTEM_RELEASE_ENTRIES = (
     "", "init", "board", "SOURCES", "bin", "bin/busybox", "lib", "lib/sysinit-lib.sh",
     "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot",
@@ -534,8 +534,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    want(not system or eff_board == "cronos" or (bench and eff_board == "rook"),
-         "--system is for the cronos board only, or a Spot (rook) bench image (board: %s)" % eff_board)
+    want(not system or eff_board in ("cronos", "rook"),
+         "--system is for the cronos or rook board only (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -848,8 +848,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                 errors.extend(system_code_errors("lib/sysinit-lib.sh", ents["lib/sysinit-lib.sh"][1].decode("utf-8", errors="replace")))
             if "bin/busybox" in ents:
                 want(ents["bin/busybox"][1][:4] == b"\x7fELF", "release /bin/busybox is not ELF")
-            if "board" in ents:
-                want(ents["board"][1].strip() == b"cronos", "release /board is not cronos")
+            want("board" not in ents or ents["board"][1].strip() == eff_board.encode(),
+                 "release /board is not %s" % eff_board)
             for dname in ("bin", "lib", "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot"):
                 if dname in ents:
                     want((ents[dname][0] & 0o170000) == 0o040000, "release /%s is not a directory" % dname)
@@ -881,7 +881,7 @@ def main(argv):
         help="target MT8163 board",
     )
     ap.add_argument("--system", action="store_true",
-                    help="cronos: release image with the release init; cronos or rook with --bench: a trial with system mode")
+                    help="cronos or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos bench image of the speaker trial (MAX98396 module, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")

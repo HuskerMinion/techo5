@@ -32,8 +32,8 @@
 #                   boot-$BOARD-bench-system.img. On the Echo Spot (BOARD=rook) it is the release kernel
 #                   with bench/init-rook in system mode (no restore-first: the Spot's trial runs from
 #                   recovery), /board, and no FPGA bitstream (the unit's own copy in /data is used).
-#                   BOARD=cronos release images always carry the real release init (sysinit/init)
-#                   instead of an empty ramdisk.
+#                   BOARD=cronos and BOARD=rook release images always carry the real release init
+#                   (sysinit/init) instead of an empty ramdisk.
 #   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos): also
 #                   pack boot-cronos-bench-speaker.img, the speaker trial S1 (NOTES-CRONOS-SPEAKER.md):
 #                   the trial DTBs keep /sound amzn,dac-codec (pack.py --trial-speaker), the ramdisk
@@ -298,8 +298,8 @@ EOF
 	chmod 0644 "$dest/SOURCES"
 }
 
-# system_release_ramdisk DIR: the cronos release initramfs: busybox, sysinit/init, the shared library
-# and the board name. No modules (the slot carries them), no firmware, no keys, no shell.
+# system_release_ramdisk DIR: the release initramfs of cronos and rook: busybox, sysinit/init, the shared
+# library and the board name. No modules (the slot carries them), no firmware, no keys, no shell.
 system_release_ramdisk() {
 	local B=$1
 	mkdir -p -m 0755 "$B/bin" "$B/lib" "$B/dev" "$B/proc" "$B/sys" "$B/run" "$B/tmp" "$B/store" "$B/data" "$B/newroot"
@@ -511,9 +511,9 @@ BENCH_IMG=boot-$BOARD-bench.img
 R=$WORK/ramdisk
 rm -rf "$R" && mkdir -p -m 0755 "$R"
 CHECK_REL=()
-if [ "$BOARD" = cronos ]; then
-	# cronos: the real release init (sysinit/init) boots the full system from /store/slots/618.
-	# Everything else stays an empty ramdisk, and such an image must not be flashed.
+if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then
+	# cronos and rook: the real release init (sysinit/init) boots the full system from the 6.18 slot pair
+	# (/store/slots/618, 618b). Everything else stays an empty ramdisk, and such an image must not be flashed.
 	system_release_ramdisk "$R"
 	CHECK_REL=(--system)
 fi

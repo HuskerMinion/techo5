@@ -371,18 +371,18 @@ func (f *Feature) pair(known string) {
 	// to for the length of this attempt.
 	// The adapter is not pairable outside pairing mode, and then the kernel turns this pairing into one
 	// with no bond: the clock asks for a bond, gets none and stops answering until the link times out
-	// (techo5#511). Pairable for this attempt only, as it was afterwards.
-	wasPairable, perr := a.SetPairable(true)
+	// (techo5#511). Pairable is ref-counted in bluez alongside Improv and Bluetooth audio pairing mode
+	// so every successful SetPairable(true) must be paired with SetPairable(false).
+	_, perr := a.SetPairable(true)
 	if perr != nil {
 		slog.Warn("wall clock: could not make the adapter pairable", "err", perr)
 	}
 	done := bluez.AllowPairing(d.Path)
 	err = a.Pair(ctx, d.Address)
 	done()
-	// Put it back as it was, unless Bluetooth audio's pairing mode began meanwhile (it makes the adapter
-	// findable as well as pairable): taking pairable away under it would leave a phone pairing there
-	// with no bond, as the clock's had (techo5#511).
-	if perr == nil && !wasPairable && !a.Discoverable() {
+	// Release this hold; bluez keeps Pairable on if Bluetooth audio's pairing mode or an Improv
+	// setup window still holds it (techo5#511).
+	if perr == nil {
 		if _, err := a.SetPairable(false); err != nil {
 			slog.Warn("wall clock: could not make the adapter unpairable again", "err", err)
 		}

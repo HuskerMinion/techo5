@@ -3,19 +3,52 @@
 package bluez
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/prop"
 )
 
 const (
-	gattMgrIfc   = "org.bluez.GattManager1"
-	advertMgrIfc = "org.bluez.LEAdvertisingManager1"
-	advertIfc    = "org.bluez.LEAdvertisement1"
+	gattMgrIfc     = "org.bluez.GattManager1"
+	advertMgrIfc   = "org.bluez.LEAdvertisingManager1"
+	advertIfc      = "org.bluez.LEAdvertisement1"
+	bearerLEIfc    = "org.bluez.Bearer.LE1"
+	bearerBREDRIfc = "org.bluez.Bearer.BREDR1"
+
+	// peripheralPairableTimeout bounds Adapter1.PairableTimeout while an Improv setup window is
+	// open (matching Improv's 15-minute maximum) so even a hard crash cannot leave Pairable on
+	// indefinitely. defaultPairableTimeout restores BlueZ's 180 s default on teardown.
+	peripheralPairableTimeout uint32 = 15 * 60
+	defaultPairableTimeout    uint32 = 180
+)
+
+// ErrPairingActive is returned by ClearPairable when an active pairing holder (an open Peripheral
+// window or Adapter.SetPairable) owns Pairable on an adapter, so callers know cleanup was deferred
+// rather than completed.
+var ErrPairingActive = errors.New("bluez: pairing window active")
+
+var (
+	// dbusCallTimeout bounds D-Bus calls made while holding pairingMu or inside Just Works agent
+	// callbacks so a stalled bluetoothd cannot block btaudio or ClearPairable.
+	dbusCallTimeout = 5 * time.Second
+
+	// Bounded retry parameters when DisablePairing fails to clear Pairable transiently.
+	disablePairableRetries    = 3
+	disablePairableRetryDelay = 200 * time.Millisecond
+	disablePairableBgRetry    = 5 * time.Second
+	disablePairableBgLimit    = 3 * time.Minute
+
+	peripheralAgentSeq atomic.Uint64
 )
 
 // CharSpec is one characteristic a Peripheral serves. Flags are bluetoothd's names for its
@@ -47,11 +80,15 @@ type Peripheral struct {
 	// advertising is bluetoothd advertising the service; without it, someone else has to (Advertising).
 	advertising bool
 
-	mu      sync.Mutex
-	objects map[dbus.ObjectPath]map[string]map[string]*prop.Prop
-	chars   map[string]*charObj // by lower-case UUID
-	props   map[dbus.ObjectPath]*prop.Properties
-	closed  bool
+	mu        sync.Mutex
+	objects   map[dbus.ObjectPath]map[string]map[string]*prop.Prop
+	chars     map[string]*charObj // by lower-case UUID
+	props     map[dbus.ObjectPath]*prop.Properties
+	closed    bool
+	pairing   bool
+	agent     dbus.ObjectPath
+	agentObj  *justWorksAgent
+	preBonded map[dbus.ObjectPath]bool
 }
 
 type charObj struct {
@@ -183,6 +220,10 @@ func (p *Peripheral) export(serviceUUID string, chars []CharSpec, ad AdvertSpec)
 		"Type":         ro("peripheral"),
 		"ServiceUUIDs": ro(ad.ServiceUUIDs),
 		"ServiceData":  ro(serviceData),
+		// Discoverable puts the LE General Discoverable flag in the advertisement. Without it Windows
+		// (its Add a device list and Chrome's Web Bluetooth picker) skips the device; Android shows it
+		// either way (techo5-dot#122). The adapter itself stays non-discoverable.
+		"Discoverable": ro(true),
 	}
 	if ad.LocalName != "" {
 		advertProps["LocalName"] = ro(ad.LocalName)
@@ -218,7 +259,310 @@ func (p *Peripheral) Set(uuid string, value []byte) {
 	p.props[c.path].SetMust(gattCharIfc, "Value", append([]byte(nil), value...))
 }
 
-// Close unregisters the advertisement and the service, and lets the bus go.
+// EnablePairing opens a temporary Just Works (NoInputNoOutput) BLE-only pairing window on this
+// peripheral's adapter: snapshots pre-existing bonded devices, sets a bounded PairableTimeout and
+// Pairable on (without making the adapter Discoverable), then registers a NoInputNoOutput Agent1
+// under a unique path and activates it only once setup completes. DisablePairing and Close tear it
+// down again and remove any non-LE device bonded during the window.
+func (p *Peripheral) EnablePairing() error {
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return errors.New("bluez: peripheral closed")
+	}
+	if p.pairing {
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+
+	preBonded, err := bondedDevicesOn(ctx, p.conn, p.adapter)
+	if err != nil {
+		return fmt.Errorf("bluez: list bonded devices: %w", err)
+	}
+
+	adapter := p.conn.Object(service, p.adapter)
+	if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(peripheralPairableTimeout)).Err; err != nil {
+		return fmt.Errorf("bluez: set pairable timeout: %w", err)
+	}
+	if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "Pairable", dbus.MakeVariant(true)).Err; err != nil {
+		if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+			_ = adapter.CallWithContext(rbCtx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(defaultPairableTimeout)).Err
+			rbCancel()
+		}
+		return fmt.Errorf("bluez: set pairable: %w", err)
+	}
+
+	rollbackAdapter := func() {
+		if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+			_ = disableAdapterPairableLocked(rbCtx, adapter)
+			rbCancel()
+		}
+	}
+
+	// Register the NoInputNoOutput agent only after adapter setup succeeds, under a unique path
+	// per window, and keep it closed until RequestDefaultAgent succeeds.
+	path := dbus.ObjectPath(fmt.Sprintf("%s/agent%d", p.root, peripheralAgentSeq.Add(1)))
+	ag := &justWorksAgent{conn: p.conn}
+	if err := p.conn.Export(ag, path, agentIfc); err != nil {
+		rollbackAdapter()
+		return fmt.Errorf("bluez: export peripheral agent: %w", err)
+	}
+	mgr := p.conn.Object(service, "/org/bluez")
+	if err := mgr.CallWithContext(ctx, agentMgrIfc+".RegisterAgent", 0, path, "NoInputNoOutput").Err; err != nil {
+		_ = p.conn.Export(nil, path, agentIfc)
+		rollbackAdapter()
+		return fmt.Errorf("bluez: register peripheral agent: %w", err)
+	}
+	if len(adapterDiscoverable) == 0 {
+		if err := mgr.CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, path).Err; err != nil {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+			_ = mgr.CallWithContext(rbCtx, agentMgrIfc+".UnregisterAgent", 0, path).Err
+			_ = p.conn.Export(nil, path, agentIfc)
+			restoreDefaultAgentLocked(rbCtx)
+			rbCancel()
+			rollbackAdapter()
+			return fmt.Errorf("bluez: default peripheral agent: %w", err)
+		}
+	}
+
+	ag.setOpen(true)
+
+	approvedMu.Lock()
+	openPeripherals++
+	approvedMu.Unlock()
+
+	pairableHolders[p.adapter]++
+	activePeripheralAg = append(activePeripheralAg, activeAgent{conn: p.conn, path: path})
+	p.mu.Lock()
+	p.pairing = true
+	p.agent = path
+	p.agentObj = ag
+	p.preBonded = preBonded
+	p.mu.Unlock()
+	return nil
+}
+
+// DisablePairing closes the temporary Just Works pairing window opened by EnablePairing: closes
+// and unregisters the NoInputNoOutput agent, restores any registered Adapter agent as default,
+// removes any non-LE device bonded during the window, and turns Pairable off again (retrying on
+// transient D-Bus errors) unless another holder or Bluetooth audio's Discoverable mode is active.
+// It is idempotent and also runs from Close.
+func (p *Peripheral) DisablePairing() {
+	pairingMu.Lock()
+
+	p.mu.Lock()
+	if !p.pairing {
+		p.mu.Unlock()
+		pairingMu.Unlock()
+		return
+	}
+	p.pairing = false
+	path := p.agent
+	ag := p.agentObj
+	preBonded := p.preBonded
+	p.agent = ""
+	p.agentObj = nil
+	p.preBonded = nil
+	p.mu.Unlock()
+
+	if ag != nil {
+		ag.setOpen(false)
+	}
+	if pairableHolders[p.adapter] > 0 {
+		pairableHolders[p.adapter]--
+		if pairableHolders[p.adapter] == 0 {
+			delete(pairableHolders, p.adapter)
+		}
+	}
+	removeActivePeripheralAgentLocked(path)
+
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+
+	mgr := p.conn.Object(service, "/org/bluez")
+	if err := mgr.CallWithContext(ctx, agentMgrIfc+".UnregisterAgent", 0, path).Err; err != nil && !bluezError(err, "DoesNotExist") {
+		slog.Warn("bluez: could not unregister peripheral agent", "path", path, "err", err)
+	}
+	_ = p.conn.Export(nil, path, agentIfc)
+	restoreDefaultAgentLocked(ctx)
+
+	approvedMu.Lock()
+	approved := make(map[dbus.ObjectPath]bool, len(adapterApproved))
+	for k := range adapterApproved {
+		approved[k] = true
+	}
+	if openPeripherals > 0 {
+		openPeripherals--
+		if openPeripherals == 0 {
+			clear(adapterApproved)
+		}
+	}
+	approvedMu.Unlock()
+	removeNonLEBondedOn(ctx, p.conn, p.adapter, preBonded, approved)
+
+	needRetry := false
+	if pairableHolders[p.adapter] == 0 && adapterDiscoverable[p.adapter] == 0 {
+		adapter := p.conn.Object(service, p.adapter)
+		if err := disableAdapterPairableLocked(ctx, adapter); err != nil {
+			slog.Warn("bluez: could not turn adapter pairable off, retrying", "adapter", p.adapter, "err", err)
+			needRetry = true
+		}
+	}
+	cancel()
+	pairingMu.Unlock()
+
+	if !needRetry {
+		return
+	}
+	p.retryDisablePairable()
+}
+
+func removeActivePeripheralAgentLocked(path dbus.ObjectPath) {
+	for i := len(activePeripheralAg) - 1; i >= 0; i-- {
+		if activePeripheralAg[i].path == path {
+			activePeripheralAg = append(activePeripheralAg[:i], activePeripheralAg[i+1:]...)
+			return
+		}
+	}
+}
+
+func restoreDefaultAgentLocked(ctx context.Context) {
+	if len(adapterDiscoverable) > 0 {
+		if registeredAdapter != nil {
+			if err := registeredAdapter.conn.Object(service, "/org/bluez").CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, agentPath).Err; err != nil {
+				slog.Warn("bluez: could not restore default pairing agent", "err", err)
+			}
+		}
+		return
+	}
+	if len(activePeripheralAg) > 0 {
+		top := activePeripheralAg[len(activePeripheralAg)-1]
+		if err := top.conn.Object(service, "/org/bluez").CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, top.path).Err; err != nil {
+			slog.Warn("bluez: could not restore peripheral default agent", "path", top.path, "err", err)
+		}
+		return
+	}
+	if registeredAdapter != nil {
+		if err := registeredAdapter.conn.Object(service, "/org/bluez").CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, agentPath).Err; err != nil {
+			slog.Warn("bluez: could not restore default pairing agent", "err", err)
+		}
+	}
+}
+
+// disableAdapterPairableLocked turns Pairable off and restores defaultPairableTimeout on adapter
+// if Discoverable is false. Must be called with pairingMu held and no active Pairable holders on
+// this adapter. Returns an error if Discoverable cannot be read or Pairable cannot be cleared.
+func disableAdapterPairableLocked(ctx context.Context, adapter dbus.BusObject) error {
+	disc, err := adapterBool(ctx, adapter, "Discoverable")
+	if err != nil {
+		return fmt.Errorf("read Discoverable: %w", err)
+	}
+	if disc {
+		return nil
+	}
+	if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "Pairable", dbus.MakeVariant(false)).Err; err != nil {
+		return fmt.Errorf("set Pairable false: %w", err)
+	}
+	if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(defaultPairableTimeout)).Err; err != nil {
+		slog.Debug("bluez: could not restore pairable timeout", "adapter", adapter.Path(), "err", err)
+	}
+	return nil
+}
+
+func (p *Peripheral) retryDisablePairable() {
+	retries := disablePairableRetries
+	delay := disablePairableRetryDelay
+	for attempt := 0; attempt < retries; attempt++ {
+		time.Sleep(delay)
+		pairingMu.Lock()
+		if pairableHolders[p.adapter] > 0 || adapterDiscoverable[p.adapter] > 0 {
+			pairingMu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+		err := disableAdapterPairableLocked(ctx, p.conn.Object(service, p.adapter))
+		cancel()
+		pairingMu.Unlock()
+		if err == nil {
+			return
+		}
+		slog.Warn("bluez: retry turning adapter pairable off failed", "adapter", p.adapter, "attempt", attempt+1, "err", err)
+	}
+	// Still failing after synchronous retries (for example, bluetoothd restarting or hci0 reset).
+	// Hand off to a bounded background retry on a fresh bus connection (Close may close p.conn).
+	schedulePairableCleanup(p.adapter)
+}
+
+func schedulePairableCleanup(adapterPath dbus.ObjectPath) {
+	pairingMu.Lock()
+	if pairableCleanupBusy[adapterPath] {
+		pairingMu.Unlock()
+		return
+	}
+	pairableCleanupBusy[adapterPath] = true
+	pairingMu.Unlock()
+
+	bgRetry := disablePairableBgRetry
+	bgLimit := disablePairableBgLimit
+	callTimeout := dbusCallTimeout
+
+	go func() {
+		defer func() {
+			pairingMu.Lock()
+			delete(pairableCleanupBusy, adapterPath)
+			pairingMu.Unlock()
+		}()
+		deadline := time.Now().Add(bgLimit)
+		t := time.NewTicker(bgRetry)
+		defer t.Stop()
+		for range t.C {
+			pairingMu.Lock()
+			if pairableHolders[adapterPath] > 0 || adapterDiscoverable[adapterPath] > 0 {
+				pairingMu.Unlock()
+				return
+			}
+			pairingMu.Unlock()
+
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			err := clearAdapterPairable(ctx, adapterPath)
+			cancel()
+			if err == nil || errors.Is(err, ErrPairingActive) {
+				return
+			}
+			if time.Now().After(deadline) {
+				slog.Warn("bluez: gave up clearing adapter pairable after retries", "adapter", adapterPath, "err", err)
+				return
+			}
+			slog.Debug("bluez: background pairable cleanup retry failed", "adapter", adapterPath, "err", err)
+		}
+	}()
+}
+
+func clearAdapterPairable(ctx context.Context, adapterPath dbus.ObjectPath) error {
+	conn, err := SystemBus()
+	if err != nil {
+		return fmt.Errorf("system bus: %w", err)
+	}
+	defer conn.Close()
+
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+	if pairableHolders[adapterPath] > 0 || adapterDiscoverable[adapterPath] > 0 {
+		return ErrPairingActive
+	}
+	return disableAdapterPairableLocked(ctx, conn.Object(service, adapterPath))
+}
+
+// Close tears down any temporary pairing window, unregisters the advertisement and the service,
+// and lets the bus go.
 func (p *Peripheral) Close() error {
 	p.mu.Lock()
 	if p.closed {
@@ -227,12 +571,369 @@ func (p *Peripheral) Close() error {
 	}
 	p.closed = true
 	p.mu.Unlock()
+
+	p.DisablePairing()
+
 	adapter := p.conn.Object(service, p.adapter)
 	if p.advertising {
 		_ = adapter.Call(advertMgrIfc+".UnregisterAdvertisement", 0, p.advert).Err
 	}
 	_ = adapter.Call(gattMgrIfc+".UnregisterApplication", 0, p.root).Err
 	return p.conn.Close()
+}
+
+// ClearPairable turns Pairable off on any adapter left pairable outside a pairing window (for
+// example after a crash during an Improv session) and restores defaultPairableTimeout. It leaves
+// adapters alone when Discoverable is on (Bluetooth audio pairing mode) or when an in-process
+// pairing holder (Peripheral or Adapter.SetPairable) is active, returning ErrPairingActive in the
+// latter case so callers know cleanup was deferred rather than completed.
+func ClearPairable(ctx context.Context) error {
+	conn, err := SystemBus()
+	if err != nil {
+		return fmt.Errorf("system bus: %w", err)
+	}
+	defer conn.Close()
+
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+
+	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	if err := conn.Object(service, "/").CallWithContext(ctx, objMgrIfc+".GetManagedObjects", 0).Store(&objs); err != nil {
+		return fmt.Errorf("bluez: managed objects: %w", err)
+	}
+	var adapters []dbus.ObjectPath
+	for path, ifcs := range objs {
+		if _, ok := ifcs[adapterIfc]; ok {
+			adapters = append(adapters, path)
+		}
+	}
+	if len(adapters) == 0 {
+		return errors.New("bluez: no adapter")
+	}
+	sort.Slice(adapters, func(i, j int) bool { return adapters[i] < adapters[j] })
+	var firstErr error
+	activeSkipped := false
+	for _, path := range adapters {
+		if pairableHolders[path] > 0 {
+			activeSkipped = true
+			continue
+		}
+		if adapterDiscoverable[path] > 0 {
+			continue
+		}
+		props := objs[path][adapterIfc]
+		if propBool(props, "Discoverable") {
+			continue
+		}
+		pairable := true
+		if v, ok := props["Pairable"]; ok {
+			pairable, _ = v.Value().(bool)
+		}
+		timeout := defaultPairableTimeout
+		if v, ok := props["PairableTimeout"]; ok {
+			timeout, _ = v.Value().(uint32)
+		}
+		adapter := conn.Object(service, path)
+		if !pairable {
+			if timeout == 0 {
+				_ = adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(defaultPairableTimeout)).Err
+			}
+			continue
+		}
+		if err := adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "Pairable", dbus.MakeVariant(false)).Err; err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("bluez: clear pairable on %s: %w", path, err)
+			}
+			continue
+		}
+		_ = adapter.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "PairableTimeout", dbus.MakeVariant(defaultPairableTimeout)).Err
+		slog.Info("bluez: cleared leftover pairable state on adapter", "adapter", path)
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	if activeSkipped {
+		return ErrPairingActive
+	}
+	return nil
+}
+
+func adapterBool(ctx context.Context, adapter dbus.BusObject, propName string) (bool, error) {
+	var v dbus.Variant
+	if err := adapter.CallWithContext(ctx, propsIfc+".Get", 0, adapterIfc, propName).Store(&v); err != nil {
+		return false, err
+	}
+	b, _ := v.Value().(bool)
+	return b, nil
+}
+
+func propBool(props map[string]dbus.Variant, name string) bool {
+	v, ok := props[name]
+	if !ok {
+		return false
+	}
+	b, _ := v.Value().(bool)
+	return b
+}
+
+func deviceIsBonded(props map[string]dbus.Variant) bool {
+	return propBool(props, "Paired") || propBool(props, "Bonded")
+}
+
+func bondedDevicesOn(ctx context.Context, conn *dbus.Conn, adapter dbus.ObjectPath) (map[dbus.ObjectPath]bool, error) {
+	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	if err := conn.Object(service, "/").CallWithContext(ctx, objMgrIfc+".GetManagedObjects", 0).Store(&objs); err != nil {
+		return nil, err
+	}
+	prefix := string(adapter) + "/"
+	out := map[dbus.ObjectPath]bool{}
+	for path, ifcs := range objs {
+		if !strings.HasPrefix(string(path), prefix) {
+			continue
+		}
+		if props, ok := ifcs[deviceIfc]; ok && deviceIsBonded(props) {
+			out[path] = true
+		}
+	}
+	return out, nil
+}
+
+func removeNonLEBondedOn(ctx context.Context, conn *dbus.Conn, adapter dbus.ObjectPath, preBonded, approved map[dbus.ObjectPath]bool) {
+	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	if err := conn.Object(service, "/").CallWithContext(ctx, objMgrIfc+".GetManagedObjects", 0).Store(&objs); err != nil {
+		slog.Warn("bluez: could not inspect bonded devices on window close", "adapter", adapter, "err", err)
+		return
+	}
+	prefix := string(adapter) + "/"
+	adapterObj := conn.Object(service, adapter)
+	for path, ifcs := range objs {
+		if !strings.HasPrefix(string(path), prefix) {
+			continue
+		}
+		props, ok := ifcs[deviceIfc]
+		if !ok || !deviceIsBonded(props) {
+			continue
+		}
+		if preBonded[path] || approved[path] {
+			continue
+		}
+		if isLEFromInterfaces(ifcs, false) {
+			continue
+		}
+		if err := adapterObj.CallWithContext(ctx, adapterIfc+".RemoveDevice", 0, path).Err; err != nil {
+			slog.Warn("bluez: could not remove non-LE device bonded during setup window", "adapter", adapter, "device", path, "err", err)
+		} else {
+			slog.Warn("bluez: removed non-LE device bonded during setup window", "adapter", adapter, "device", path)
+		}
+	}
+}
+
+// isLEPairingDevice reports whether the BlueZ device object at path is pairing over LE rather than
+// BR/EDR. Fails closed on any D-Bus error.
+func isLEPairingDevice(ctx context.Context, conn *dbus.Conn, path dbus.ObjectPath) bool {
+	obj := conn.Object(service, path)
+	ifcs := map[string]map[string]dbus.Variant{}
+
+	var devProps map[string]dbus.Variant
+	if err := obj.CallWithContext(ctx, propsIfc+".GetAll", 0, deviceIfc).Store(&devProps); err != nil {
+		slog.Warn("bluez: could not read device properties during pairing check", "device", string(path), "err", err)
+		return false
+	}
+	ifcs[deviceIfc] = devProps
+
+	var bredrProps map[string]dbus.Variant
+	if err := obj.CallWithContext(ctx, propsIfc+".GetAll", 0, bearerBREDRIfc).Store(&bredrProps); err == nil {
+		ifcs[bearerBREDRIfc] = bredrProps
+	}
+	var leProps map[string]dbus.Variant
+	if err := obj.CallWithContext(ctx, propsIfc+".GetAll", 0, bearerLEIfc).Store(&leProps); err == nil {
+		ifcs[bearerLEIfc] = leProps
+	}
+	return isLEFromInterfaces(ifcs, true)
+}
+
+// isLEFromInterfaces determines whether a BlueZ device object represents an LE-only peer.
+//
+// In BlueZ 5.86, org.bluez.Bearer.LE1 and org.bluez.Bearer.BREDR1 expose exact per-bearer
+// Connected/Paired/Bonded state when bluetoothd runs with -E (experimental). Without -E (TECHO5's
+// configuration), those interfaces are absent and org.bluez.Device1 properties are checked instead:
+// AddressType must be "random" or "public", and any BR/EDR indicator (non-zero Class from
+// HCI_Connection_Request/EIR, LegacyPairing, or BR/EDR profile/protocol UUIDs) is rejected.
+func isLEFromInterfaces(ifcs map[string]map[string]dbus.Variant, forPairing bool) bool {
+	bredr, hasBREDR := ifcs[bearerBREDRIfc]
+	le, hasLE := ifcs[bearerLEIfc]
+	if hasBREDR || hasLE {
+		if hasBREDR {
+			if forPairing {
+				if propBool(bredr, "Connected") || propBool(bredr, "Paired") || propBool(bredr, "Bonded") {
+					return false
+				}
+			} else if propBool(bredr, "Paired") || propBool(bredr, "Bonded") {
+				return false
+			}
+		}
+		if hasLE {
+			if forPairing {
+				return propBool(le, "Connected")
+			}
+			return propBool(le, "Paired") || propBool(le, "Bonded")
+		}
+		return false
+	}
+	dev, ok := ifcs[deviceIfc]
+	if !ok {
+		return false
+	}
+	return isLEFromDeviceProps(dev)
+}
+
+func isLEFromDeviceProps(props map[string]dbus.Variant) bool {
+	if len(props) == 0 {
+		return false
+	}
+	addrType, _ := props["AddressType"].Value().(string)
+	if addrType != "random" && addrType != "public" {
+		return false
+	}
+	if v, ok := props["Class"]; ok {
+		if class, _ := v.Value().(uint32); class != 0 {
+			return false
+		}
+	}
+	if propBool(props, "LegacyPairing") {
+		return false
+	}
+	if uuids, ok := props["UUIDs"].Value().([]string); ok {
+		for _, u := range uuids {
+			if isBREDRUUID(u) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isBREDRUUID reports whether u is a Bluetooth SIG 16-bit BR/EDR protocol or service class UUID
+// (RFCOMM/BNEP/HIDP/AVCTP/AVDTP, SDP, or service classes 0x1100-0x14ff such as A2DP, AVRCP, HFP,
+// HSP, SPP, OBEX, Classic HID, and PnP). GATT/LE services (0x1800-0x18ff) and vendor 128-bit UUIDs
+// return false.
+func isBREDRUUID(u string) bool {
+	u = strings.ToLower(u)
+	if len(u) != 36 || !strings.HasPrefix(u, "0000") || !strings.HasSuffix(u, "-0000-1000-8000-00805f9b34fb") {
+		return false
+	}
+	id, err := strconv.ParseUint(u[4:8], 16, 16)
+	if err != nil {
+		return false
+	}
+	switch {
+	case id == 0x0003 || id == 0x000f || id == 0x0011 || id == 0x0017 || id == 0x0019:
+		return true
+	case id >= 0x1000 && id <= 0x1002:
+		return true
+	case id >= 0x1100 && id <= 0x14ff:
+		return true
+	default:
+		return false
+	}
+}
+
+// justWorksAgent is a temporary org.bluez.Agent1 registered with capability NoInputNoOutput for
+// the duration of a Peripheral pairing window (Improv Wi-Fi setup). It stays closed until setup
+// completes, accepts Just Works authorization and zero-passkey confirmation only for LE peers
+// while open, refuses PIN/passkey flows, and unconditionally refuses AuthorizeService.
+type justWorksAgent struct {
+	mu   sync.Mutex
+	open bool
+	conn *dbus.Conn
+}
+
+func (g *justWorksAgent) setOpen(on bool) {
+	g.mu.Lock()
+	g.open = on
+	g.mu.Unlock()
+}
+
+func (g *justWorksAgent) state() (bool, *dbus.Conn) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.open, g.conn
+}
+
+func (g *justWorksAgent) isOpen() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.open
+}
+
+func (*justWorksAgent) Release() *dbus.Error { return nil }
+func (*justWorksAgent) Cancel() *dbus.Error  { return nil }
+
+func (g *justWorksAgent) RequestPinCode(path dbus.ObjectPath) (string, *dbus.Error) {
+	slog.Warn("bluez: refused PIN request on NoInputNoOutput peripheral agent", "device", string(path))
+	return "", rejected("no input capability")
+}
+
+func (g *justWorksAgent) DisplayPinCode(path dbus.ObjectPath, _ string) *dbus.Error {
+	slog.Warn("bluez: refused PIN display on NoInputNoOutput peripheral agent", "device", string(path))
+	return rejected("no output capability")
+}
+
+func (g *justWorksAgent) RequestPasskey(path dbus.ObjectPath) (uint32, *dbus.Error) {
+	slog.Warn("bluez: refused passkey request on NoInputNoOutput peripheral agent", "device", string(path))
+	return 0, rejected("no input capability")
+}
+
+func (g *justWorksAgent) DisplayPasskey(path dbus.ObjectPath, _ uint32, _ uint16) *dbus.Error {
+	slog.Warn("bluez: refused passkey display on NoInputNoOutput peripheral agent", "device", string(path))
+	return rejected("no output capability")
+}
+
+func (g *justWorksAgent) RequestConfirmation(path dbus.ObjectPath, passkey uint32) *dbus.Error {
+	open, conn := g.state()
+	if !open || conn == nil {
+		return rejected("pairing window closed")
+	}
+	if passkey != 0 {
+		slog.Warn("bluez: refused non-zero passkey confirmation on NoInputNoOutput peripheral agent", "device", string(path))
+		return rejected("no input or display capability")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	le := isLEPairingDevice(ctx, conn, path)
+	cancel()
+	if !le {
+		slog.Warn("bluez: refused non-LE pairing confirmation on peripheral agent", "device", string(path))
+		return rejected("BR/EDR pairing not allowed during setup window")
+	}
+	if !g.isOpen() {
+		return rejected("pairing window closed")
+	}
+	slog.Info("bluez: accepted Just Works LE pairing confirmation", "device", string(path))
+	return nil
+}
+
+func (g *justWorksAgent) RequestAuthorization(path dbus.ObjectPath) *dbus.Error {
+	open, conn := g.state()
+	if !open || conn == nil {
+		return rejected("pairing window closed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	le := isLEPairingDevice(ctx, conn, path)
+	cancel()
+	if !le {
+		slog.Warn("bluez: refused non-LE pairing authorization on peripheral agent", "device", string(path))
+		return rejected("BR/EDR pairing not allowed during setup window")
+	}
+	if !g.isOpen() {
+		return rejected("pairing window closed")
+	}
+	slog.Info("bluez: accepted Just Works LE pairing authorization", "device", string(path))
+	return nil
+}
+
+func (g *justWorksAgent) AuthorizeService(path dbus.ObjectPath, uuid string) *dbus.Error {
+	slog.Warn("bluez: refused service authorization on peripheral agent", "device", string(path), "uuid", uuid)
+	return rejected("profile not authorized")
 }
 
 // value is the characteristic's value now, as its Value property holds it.

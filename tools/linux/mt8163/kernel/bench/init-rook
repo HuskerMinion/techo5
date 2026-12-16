@@ -616,7 +616,7 @@ start_usb_console() {
 #   - Wi-Fi and Bluetooth get their firmware view (/run/fw) and the nudge they need (sl_rook_radios);
 #   - boot.sh's `slotctl next` is told the try is taken (the store stays read-only), and techo5-run is
 #     respawned as inittab does; this init stays PID 1 with the watchdog heartbeat;
-#   - the window: LIMIT seconds (/run/stay for more), /run/trial-exit or /run/return to leave, 60 s before
+#   - the window: LIMIT seconds (/run/stay for more), /run/trial-exit or /run/return to leave, 90 s before
 #     the feeder's hard cap at the latest, and a return when no default route was there for 60 s from
 #     SM_ROUTE_GATE s on (nobody could reach the unit). Every end is cleanup_and_reboot: the report goes to
 #     /data/techo5-linux/spot618-s5.log while userdata is still read-write, every mount under /rootfs is

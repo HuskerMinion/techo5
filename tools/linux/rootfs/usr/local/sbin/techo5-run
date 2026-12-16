@@ -9,6 +9,18 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 LOG=/data/techo5-linux/techo5.log
 
+# The 6.18 boards (WATCHDOG_HANDOVER=1, device.conf): the daemon owns the hardware watchdog, and busybox's
+# watchdog daemon guards the board whenever the daemon does not hold it (techo5-lib.sh, t5_wdog_guard): here,
+# after a crash or a stop on purpose closed it, while this waits; and again a while after the exec below, for
+# a daemon that never opens it. Busybox's is stopped only right before the exec (t5_wdog_handover).
+WDOG=
+if grep -qx 'WATCHDOG_HANDOVER=1' /etc/techo5/device.conf 2>/dev/null; then
+	WDOG=1
+	log() { echo "techo5-run: $*" >> $LOG; }
+	. /lib/techo5-lib.sh
+	t5_wdog_guard
+fi
+
 # Maintenance: while /run/techo5/hold exists the daemon is not started, so the
 # audio devices are free for audioprobe and the like. `rm` it to resume.
 while [ -e /run/techo5/hold ]; do sleep 5; done
@@ -36,4 +48,8 @@ fi
 chmod 600 $LOG $LOG.1 2>/dev/null
 echo "techo5-run: starting $(/usr/local/bin/techo5 --version 2>/dev/null | head -1) at $(date)" >> $LOG
 mkdir -p /run/techo5 && : > /run/techo5/run-started
+if [ -n "$WDOG" ]; then
+	t5_wdog_handover
+	t5_wdog_guard_later "${T5_WDOG_GRACE:-30}" "$$"
+fi
 exec /usr/local/bin/techo5 run >> $LOG 2>&1

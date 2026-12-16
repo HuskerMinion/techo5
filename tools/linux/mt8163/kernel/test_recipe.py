@@ -1319,6 +1319,35 @@ def test_rook_system_build() -> None:
         crb = ramdisk("cronos", "1", "")
         assert "system-mode" not in crb and crb["board"][1] == b"cronos\n"
 
+        # The release ramdisk (step 5): system_release_ramdisk for cronos and rook alike, with /board naming the
+        # board; the other boards keep an empty one. The function itself, run for both boards.
+        rel_fn = bsh[bsh.index("cpio_gz() {"):bsh.index("# 1. Kernel source")]
+
+        def release_rd(board):
+            out = td_p / f"rel-{board}.cpio.gz"
+            sh = (f"set -euo pipefail\nHERE={HERE}\nBOARD={board}\nEPOCH=0\nBUSYBOX={bb}\n{rel_fn}\n"
+                  f'R={td_p}/rel-{board}\nrm -rf "$R" && mkdir -p -m 0755 "$R"\nsystem_release_ramdisk "$R"\ncpio_gz "$R" {out}\n')
+            r = subprocess.run(["bash", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            cpio, rest = chk_boot.gunzip_all(out.read_bytes())
+            assert not rest
+            return chk_boot.cpio_entries(cpio)
+
+        rel_init = (HERE / "sysinit" / "init").read_bytes()
+        for board in ("rook", "cronos"):
+            rel = release_rd(board)
+            assert sorted(rel) == sorted(chk_boot.SYSTEM_RELEASE_ENTRIES), (board, sorted(rel))
+            assert rel["board"][1] == board.encode() + b"\n" and rel["init"][1] == rel_init
+            assert rel["lib/sysinit-lib.sh"][1] == lib and rel["bin/busybox"][1] == bb.read_bytes()
+        step5 = bsh[bsh.index("# 5. Pack default release boot image"):bsh.index("# 6. Optional bench/trial image")]
+        assert 'if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then\n' in step5
+        assert '\tsystem_release_ramdisk "$R"\n\tCHECK_REL=(--system)\n' in step5
+        assert 'check-boot.py" --board "$BOARD" "${CHECK_REL[@]}" --baseline "$BASELINE" "$OUT/$BOOT_IMG"' in step5
+        # The source-tarball rebuild reuses the release ramdisk of both boards (it is not in the tarball).
+        rfs = (HERE / "rebuild-from-source.sh").read_text(encoding="utf-8")
+        assert ('if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then\n'
+                '\t[ -f "$ORIG_OUT/ramdisk.cpio.gz" ]') in rfs
+
         # rootfs-kernelid-rook.tar.gz: etc/techo5/kernel-release and kernel-build, nothing else, reproducible
         kid = bsh[bsh.index('if [ "$BOARD" = rook ]; then\n\tRKID='):]
         kid = kid[:kid.index("\nfi\n") + 4]
@@ -1814,8 +1843,40 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     plain = s_base + [("./lib/techo5-fw/i2s_to_spi_6ch_v183.bin", reg | 0o644, b"\xff\x00Lattice\x00")]
     assert rsys(plain) == [], rsys(plain)
     assert any("missing /system-mode" in e for e in rsys(plain, system=True))
-    assert any("--system is for the cronos board only" in e
-               for e in chk_boot.check(pack.pack(image_gz, dtb, empty_rd), bench=False, board="rook", system=True))
+    # 2r. The Spot's release image (S6): the release init ramdisk, checked with --system --board rook, like
+    #     cronos's: only the known entries, /board = rook, no debug access, the release command line.
+    elf = b"\x7fELF" + b"\0" * 60
+    dirm = stat.S_IFDIR | 0o755
+    r_init = (HERE / "sysinit" / "init").read_bytes()
+
+    def rel_rd(board=b"rook\n", extra=(), drop=(), init_=r_init, lib_=s_lib):
+        ents = [(".", dirm, b"")] + [("./" + n, dirm, b"") for n in ("bin", "lib", "dev", "proc", "sys", "run", "tmp",
+                                                                       "store", "data", "newroot")]
+        ents += [("./init", reg | 0o755, init_), ("./bin/busybox", reg | 0o755, elf),
+                 ("./lib/sysinit-lib.sh", reg | 0o644, lib_), ("./board", reg | 0o644, board),
+                 ("./SOURCES", reg | 0o644, b"GPL\n")]
+        return build_cpio_gz([e for e in ents if e[0][2:] not in drop] + list(extra))
+
+    def rel_errs(rd, cmdline=None, **kw):
+        kw.setdefault("system", True)
+        ckw = {"cmdline": cmdline} if cmdline else {}
+        return chk_boot.check(pack.pack(image_gz, dtb, rd, **ckw), bench=False, board="rook", **kw)
+
+    assert rel_errs(rel_rd()) == [], rel_errs(rel_rd())
+    assert any("must be empty" in e for e in rel_errs(rel_rd(), system=False))
+    assert any("release /board is not rook" in e for e in rel_errs(rel_rd(board=b"cronos\n")))
+    assert any("unexpected entries" in e for e in rel_errs(rel_rd(extra=[("./system-mode", reg | 0o644, b"x\n")])))
+    assert any("unexpected entries" in e for e in rel_errs(rel_rd(
+        extra=[("./lib/techo5-fw", dirm, b""), ("./lib/techo5-fw/i2s_to_spi_6ch_v183.bin", reg | 0o644, b"\xff\x00")])))
+    assert any("missing /init" in e for e in rel_errs(empty_rd))
+    assert any("missing /board" in e for e in rel_errs(rel_rd(drop=("board",))))
+    assert any("release init may not contain" in e for e in rel_errs(rel_rd(init_=r_init + b"dropbear -s\n")))
+    assert any("release init may not contain" in e for e in rel_errs(rel_rd(lib_=s_lib + b"/bin/getty 115200 ttyS0\n")))
+    # the release command line rules hold: no bench words
+    assert any("rdinit" in e or "release cmdline" in e or "not allowed" in e
+               for e in rel_errs(rel_rd(), cmdline=bench_cmdline))
+    # the bench rules still apply to the Spot's bench system image, and a release ramdisk is no bench one
+    assert any("missing /system-mode" in e for e in rsys([x for x in s_full if x[0] != "./system-mode"], system=True))
 
     # 2a. earlycon is rejected in EVERY image, bench and diagnostic ones included (the 8250
     #     earlycon faults on the MT6577 UART), and console=tty0 next to mt8163_earlyfb too.

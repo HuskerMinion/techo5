@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Offline checks for the Echo Spot 6.18 root filesystem variant (tools/linux/rook618, stage S5).
+"""Offline checks for the Echo Spot 6.18 root filesystem variant (tools/linux/rook618, stages S5 and S6).
 
     python3 -B tools/test_rook618_rootfs.py
 
 Covers: device.conf (board, update key, built-in Wi-Fi and Bluetooth, partitions by name), the mdev rules,
-build-rootfs.sh's refusals, deploy-rootfs.sh's rook618 checks (run before anything is built), the mkrootfs.sh
-kernel-id step (run on a synthetic tarball), and that the other boards' build paths are untouched.
+build-rootfs.sh's refusals, deploy-rootfs.sh's rook618 checks (run before anything is built) and its KERNEL_IMAGE
+step (run alone, on a synthetic boot image), the mkrootfs.sh kernel-id step (run on a synthetic tarball), and that the
+other boards' build paths are untouched.
 Nothing here builds a daemon, touches the network or a device.
 """
+import gzip
+import hashlib
 import io
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -46,8 +50,12 @@ class Rook618(unittest.TestCase):
         self.assertIn("\nT5_BOARD=rook618\n", txt)
         self.assertIn("\nT5_ROOTFS_KEY=arm-rook618\n", txt)  # the line the 6.18 init checks, verbatim
         self.assertNotIn("\r", txt)
-        for absent in ("KERNEL_UPDATE", "VENDOR_VDEC_STORE", "WIFI_DRIVER_CONF", "BT_UART", "BT_HCD", "BT_BAUD"):
+        for absent in ("VENDOR_VDEC_STORE", "WIFI_DRIVER_CONF", "BT_UART", "BT_HCD", "BT_BAUD"):
             self.assertNotRegex(txt, r"(?m)^" + absent + "=", absent)
+        # S6: the kernel is on trial like a slot and goes with the 618/618b pair, as on cronos618
+        self.assertIn("\nKERNEL_UPDATE=1\n", txt)
+        self.assertIn("\nKERNEL_SLOT_PAIR=1\n", txt)
+        self.assertNotIn("No KERNEL_UPDATE", txt)
         self.assertRegex(txt, r"(?m)^RTC_GUARD=1$")
         # sourced the way boot.sh does, with sysfs's partition names faked
         with tempfile.TemporaryDirectory() as td:
@@ -86,15 +94,22 @@ class Rook618(unittest.TestCase):
         self.assertEqual(files, ["etc/mdev.conf", "etc/techo5/device.conf"])
 
     def test_build_rootfs_refusals(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("KERNEL_IMAGE", "KERNEL_ID_TGZ")}
+        env = {k: v for k, v in os.environ.items() if k not in ("KERNEL_IMAGE", "KERNEL_ID_TGZ", "ALLOW_NO_KERNEL", "HOST")}
         script = LINUX / "rook618" / "build-rootfs.sh"
         r = subprocess.run(["bash", str(script), "/nonexistent/out.tar.gz"], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("KERNEL_ID_TGZ", r.stderr)
-        r = subprocess.run(["bash", str(script), "/nonexistent/out.tar.gz"], env=dict(env, KERNEL_IMAGE="/x/boot-rook.img",
-                           KERNEL_ID_TGZ="/x/k.tgz"), capture_output=True, text=True)
+        # S6: the release boot image is needed, as on cronos618, unless told
+        r = subprocess.run(["bash", str(script), "/nonexistent/out.tar.gz"], env=dict(env, KERNEL_ID_TGZ="/x/k.tgz"),
+                           capture_output=True, text=True)
         self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("KERNEL_IMAGE", r.stderr)
+        self.assertIn("KERNEL_IMAGE=<out>/boot-rook.img is needed", r.stderr)
+        # with it (or ALLOW_NO_KERNEL=1) the script goes on to deploy-rootfs.sh, which refuses the missing kernel id
+        for extra in ({"KERNEL_IMAGE": "/x/boot-rook.img"}, {"ALLOW_NO_KERNEL": "1"}):
+            r = subprocess.run(["bash", str(script), "/nonexistent/out.tar.gz"], env=dict(env, KERNEL_ID_TGZ="/x/k.tgz", **extra),
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, (extra, r.stderr))
+            self.assertIn("needs KERNEL_ID_TGZ", r.stderr)
         txt = script.read_text()
         self.assertIn("export BUILD_TAGS=spot", txt)
         self.assertIn("export DEVICE_OVERLAY=$HERE/overlay", txt)
@@ -115,9 +130,11 @@ class Rook618(unittest.TestCase):
             self.assertIn("needs KERNEL_ID_TGZ", r.stderr)
             good = Path(td) / "kid.tgz"
             kid_tar(good, GOOD)
+            # S6: KERNEL_IMAGE is taken (checked later, against the kernel id): the run goes on to the models
             r = self._deploy(td, KERNEL_ID_TGZ=str(good), KERNEL_IMAGE=str(Path(td) / "boot-rook.img"))
             self.assertEqual(r.returncode, 1)
-            self.assertIn("KERNEL_IMAGE is not taken", r.stderr)
+            self.assertNotIn("KERNEL_IMAGE", r.stderr)
+            self.assertIn("no wake word models", r.stderr)
             bad = Path(td) / "bad.tgz"
             kid_tar(bad, dict(GOOD, **{"lib/modules/x/extra/y.ko": "ko"}))
             r = self._deploy(td, KERNEL_ID_TGZ=str(bad))
@@ -154,8 +171,78 @@ class Rook618(unittest.TestCase):
         gpu = re.search(r'^if (.*); then\n\tG=\$ROOT/bin/techo5-gpu-arm M=\$ROOT/bin/techo5-mesa-arm\.tar\.gz', dep, re.M)
         self.assertNotIn("rook618", gpu.group(1))
         self.assertIn('if [ -z "$board" ]; then\n\tG=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm-kbase.tar.gz', dep)
-        # the late KERNEL_IMAGE board list still refuses it as well
-        self.assertIn("athena|skylight|thinksmart|cronos618) ;;", dep)
+        # the late KERNEL_IMAGE board list takes the Spot on 6.18 too (S6)
+        self.assertIn("athena|skylight|thinksmart|cronos618|rook618) ;;", dep)
+
+    def _kernel_step(self, td, board, kid_build="4242", img_build="4242", check_rc=0, kid_name="kernel-build"):
+        """deploy-rootfs.sh's KERNEL_IMAGE step alone: a synthetic boot image, the kernel id (rook618) or module
+        tarball (cronos618), a fake check-boot.py that records its arguments, the real kernel-build-id.py."""
+        dep = (LINUX / "deploy-rootfs.sh").read_text()
+        step = dep[dep.index("# The kernel goes in after the line endings are fixed too"):dep.index("\nOUT=/data/techo5-linux/")]
+        td = Path(td)
+        root = td / "root"
+        kdir = root / "tools/linux/mt8163/kernel"
+        kdir.mkdir(parents=True)
+        shutil.copy(LINUX / "mt8163/kernel/kernel-build-id.py", kdir / "kernel-build-id.py")
+        (kdir / "check-boot.py").write_text(f"import sys\nopen({str(td / 'checks')!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                                            f"sys.exit({check_rc})\n")
+        stage = td / "stage"
+        (stage / "overlay/etc/techo5").mkdir(parents=True)
+        (stage / "overlay/etc/techo5/device.conf").write_text(f"T5_BOARD={board}\n")
+        k = gzip.compress(b"\0" * 9 + f"Linux version 6.18.56-x (a@b) (clang) #{img_build} SMP PREEMPT 2026\n".encode()) + b"DTB"
+        hdr = bytearray(2048)
+        hdr[0:8] = b"ANDROID!"
+        struct.pack_into("<I", hdr, 8, len(k))
+        struct.pack_into("<I", hdr, 36, 2048)
+        img = td / "boot.img"
+        img.write_bytes(bytes(hdr) + k)
+        tgz = td / "k.tgz"
+        kid_tar(tgz, {"etc/techo5/kernel-release": "6.18.56-x\n", f"etc/techo5/{kid_name}": kid_build + "\n"})
+        var = "KERNEL_ID_TGZ" if board == "rook618" else "MODULES_TGZ"
+        script = f"set -euo pipefail\nSTAGE={stage}\nROOT={root}\nKERNEL_IMAGE={img}\n{var}={tgz}\n{step}\necho STEP-DONE\n"
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        checks = (td / "checks").read_text() if (td / "checks").exists() else ""
+        return r, checks, img, stage
+
+    def test_deploy_rootfs_kernel_image_step(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, checks, img, stage = self._kernel_step(td, "rook618")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("STEP-DONE", r.stdout)
+            # checked as a released Spot image with the release init, against the LLVM baseline first
+            self.assertEqual(checks.splitlines()[0].split()[:3], ["--board", "rook", "--system"])
+            self.assertIn("hardening-baseline-rook-llvm.json", checks)
+            kd = stage / "overlay/usr/share/techo5/kernel"
+            self.assertEqual((kd / "boot-rook.img").read_bytes(), img.read_bytes())
+            self.assertEqual((kd / "boot-rook.img.sha256").read_text(),
+                             hashlib.sha256(img.read_bytes()).hexdigest() + "  boot-rook.img\n")
+            self.assertEqual(sorted(p.name for p in kd.iterdir()), ["boot-rook.img", "boot-rook.img.sha256"])
+        with tempfile.TemporaryDirectory() as td:   # the kernel id of another build: refused before the check
+            r, checks, _, stage = self._kernel_step(td, "rook618", kid_build="4243")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("KERNEL_ID_TGZ is for kernel build #4243 but KERNEL_IMAGE is build #4242", r.stderr)
+            self.assertEqual(checks, "")
+            self.assertFalse((stage / "overlay/usr/share/techo5/kernel").exists())
+        with tempfile.TemporaryDirectory() as td:   # no kernel-build in the id tarball
+            r, _, _, _ = self._kernel_step(td, "rook618", kid_name="kernel-other")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("KERNEL_ID_TGZ has no etc/techo5/kernel-build", r.stderr)
+        with tempfile.TemporaryDirectory() as td:   # not a released rook image (both baselines refuse)
+            r, checks, _, stage = self._kernel_step(td, "rook618", check_rc=1)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not a released rook 6.18 boot image", r.stderr)
+            self.assertEqual(len(checks.splitlines()), 2)
+            self.assertIn("hardening-baseline-rook.json", checks.splitlines()[1])
+            self.assertFalse((stage / "overlay/usr/share/techo5/kernel").exists())
+        with tempfile.TemporaryDirectory() as td:   # cronos618 is as it was: MODULES_TGZ, --board cronos, boot-cronos.img
+            r, checks, _, stage = self._kernel_step(td, "cronos618")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(checks.splitlines()[0].split()[:3], ["--board", "cronos", "--system"])
+            self.assertIn("hardening-baseline-cronos-llvm.json", checks)
+            self.assertTrue((stage / "overlay/usr/share/techo5/kernel/boot-cronos.img").is_file())
+        with tempfile.TemporaryDirectory() as td:
+            r, _, _, _ = self._kernel_step(td, "cronos618", kid_build="1")
+            self.assertIn("MODULES_TGZ is for kernel build #1 but KERNEL_IMAGE is build #4242", r.stderr)
 
     def test_mkrootfs_kernel_id_step(self):
         txt = (LINUX / "mkrootfs.sh").read_text()

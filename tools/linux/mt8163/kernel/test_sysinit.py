@@ -146,6 +146,33 @@ def test_extract_and_install() -> None:
     print("PASS: FPGA program extraction (synthetic bitstream), pinned hash, device-side install")
 
 
+def board_check(init: str) -> None:
+    """The release init's board check, run: /board cronos or rook, and the device tree's compatible agrees."""
+    blk = init[init.index("# Board check:"):init.index("# Partitions by name")]
+    with tempfile.TemporaryDirectory(prefix="techo5-board-") as td:
+        bf, cf = Path(td) / "board", Path(td) / "compatible"
+        blk_t = blk.replace("/board", str(bf)).replace("/proc/device-tree/compatible", str(cf))
+        assert blk_t.count(td) == 3, blk_t
+
+        def run(board, compat):
+            bf.unlink(missing_ok=True)
+            if board is not None:
+                bf.write_bytes(board)
+            cf.write_bytes(compat)
+            sh = 'fail() { echo "FAIL: $*"; exit 1; }\n' + blk_t + 'echo "OK $BAKED_BOARD"\n'
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            return r.stdout.strip()
+
+        assert run(b"cronos\n", b"amazon,cronos\0mediatek,mt8163\0") == "OK cronos"
+        assert run(b"rook\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
+        assert run(b"rook\r\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
+        assert "not a rook" in run(b"rook\n", b"amazon,cronos\0mediatek,mt8163\0")
+        assert "not a cronos" in run(b"cronos\n", b"amazon,rook\0mediatek,mt8163\0")
+        assert "for cronos or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
+        assert "image says: nothing" in run(None, b"amazon,cronos\0")
+        assert "for cronos or rook" in run(b"\n", b"amazon,cronos\0")
+
+
 def test_init_static_and_lib() -> None:
     chk = load("mt8163_check_boot_s", HERE / "check-boot.py")
     init_p = HERE / "sysinit" / "init"
@@ -180,7 +207,16 @@ def test_init_static_and_lib() -> None:
                  ("watchdog -T 31 -t 5", "mount --move"), ("mount --move", "exec $BB switch_root")):
         assert code.index(a) < code.index(b), f"{a} must come before {b}"
     assert "/run/wdt.hb" in code and "WDT_STALL_MAX" in code
-    assert "amazon,cronos" in code and "= cronos" in code
+    # the board: cronos or rook, from /board, and the device tree must say the same
+    assert "cronos|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
+    # the Spot's radios get their nudge after the firmware view and the userdata release, before the hand-over;
+    # only on the Spot
+    for a, b in (("sl_stage_fw", "sl_rook_radios"), ('blockdev --setrw "$DATA_DEV"', "sl_rook_radios"),
+                 ("sl_rook_radios", "kill -9 -1")):
+        assert code.index(a) < code.index(b), f"{a} must come before {b}"
+    assert code.count("sl_rook_radios") == 1
+    assert 'if [ "$BAKED_BOARD" = rook ]; then\n\tsl_rook_radios\nfi' in code
+    board_check(init)
     # Wi-Fi and Bluetooth are not loaded here: boot.sh loads wlan first, Bluetooth after wlan0
     assert "insmod" not in code and "mt76x8_wlan" not in code and "btmtk" not in code
     assert "slotctl" not in code, "the init only reads the slot states; boot.sh takes the try (slotctl next)"
