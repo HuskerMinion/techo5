@@ -17,12 +17,10 @@ const blkroset = 0x125d
 // updating. A path that cannot be measured is not held against the install: the device is the only
 // thing that knows, and guessing no would block every update where it guessed wrong.
 func room(at string, need int64) error {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(at, &fs); err != nil {
+	free := freeAt(at)
+	if free < 0 {
 		return nil
 	}
-
-	free := int64(fs.Bavail) * int64(fs.Bsize)
 	if free < need {
 		return fmt.Errorf("update: %d bytes free on %s, need %d", free, at, need)
 	}

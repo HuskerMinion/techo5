@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -41,6 +43,9 @@ var (
 	// slotMargin is what stays free on the partition after an install: the logs, the state and
 	// UBIFS's own bookkeeping.
 	slotMargin int64 = 8 << 20
+
+	// procMounts is the mount table checked before emptying a spare slot (a stand-in in tests).
+	procMounts = "/proc/mounts"
 )
 
 type slotPlan int
@@ -278,4 +283,267 @@ func sweepStaleInPlace() {
 		return
 	}
 	os.Remove(filepath.Join(root, "inplace.tar.gz"))
+}
+
+// slotState reads slots/<name>.state in store root. A missing or empty file means "none"
+// (never installed); any other read error fails closed.
+func slotState(root, name string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(root, "slots", name+".state"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "none", nil
+		}
+		return "", err
+	}
+	st := strings.TrimSpace(string(b))
+	if st == "" {
+		return "none", nil
+	}
+	return st, nil
+}
+
+// unescapeMountPath decodes /proc/mounts octal escapes (\040, \011, \012, \134, ...) in one
+// left-to-right pass, mirroring techo5-dot's update_boot_ubi.py mount-table guard. A NUL escape
+// (\000) is rejected.
+func unescapeMountPath(raw string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		if raw[i] == '\\' && i+3 < len(raw) &&
+			raw[i+1] >= '0' && raw[i+1] <= '3' &&
+			raw[i+2] >= '0' && raw[i+2] <= '7' &&
+			raw[i+3] >= '0' && raw[i+3] <= '7' {
+			v := (raw[i+1]-'0')*64 + (raw[i+2]-'0')*8 + (raw[i+3] - '0')
+			if v == 0 {
+				return "", false
+			}
+			b.WriteByte(v)
+			i += 4
+			continue
+		}
+		b.WriteByte(raw[i])
+		i++
+	}
+	return b.String(), true
+}
+
+// checkNoMountUnder fails closed unless procMounts can be read and parsed cleanly and has no mount
+// at or under dir (or its symlink-resolved path). Mirrors techo5-dot's update_boot_ubi.py
+// --drop-spare-slot guard.
+func checkNoMountUnder(dir string) error {
+	clean := filepath.Clean(dir)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return fmt.Errorf("update: refusing mount check on %q", dir)
+	}
+	targets := []string{clean}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("update: resolving %s: %w", dir, err)
+	}
+	real = filepath.Clean(real)
+	if !filepath.IsAbs(real) || real == "/" {
+		return fmt.Errorf("update: refusing mount check on resolved %q", real)
+	}
+	if real != clean {
+		targets = append(targets, real)
+	}
+
+	data, err := os.ReadFile(procMounts)
+	if err != nil {
+		return fmt.Errorf("update: reading %s: %w", procMounts, err)
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("update: %s is empty", procMounts)
+	}
+	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+	for _, line := range lines {
+		fields := strings.Split(string(line), " ")
+		if len(fields) < 2 || fields[0] == "" || fields[1] == "" {
+			return fmt.Errorf("update: malformed line in %s", procMounts)
+		}
+		mp, ok := unescapeMountPath(fields[1])
+		if !ok {
+			return fmt.Errorf("update: invalid mount path in %s", procMounts)
+		}
+		mp = filepath.Clean(mp)
+		for _, target := range targets {
+			if mp == target || strings.HasPrefix(mp, target+"/") {
+				return fmt.Errorf("update: %s is mounted at or under %s", mp, target)
+			}
+		}
+	}
+	return nil
+}
+
+// removeOneFS removes the directory tree rooted at root without crossing onto another filesystem or
+// following symlinks.
+func removeOneFS(root string) error {
+	fi, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("update: %s is not a directory", root)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("update: cannot read device for %s", root)
+	}
+	return removeOneFSRec(root, uint64(st.Dev))
+}
+
+func removeOneFSRec(path string, wantDev uint64) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("update: cannot read device for %s", path)
+	}
+	if uint64(st.Dev) != wantDev {
+		return fmt.Errorf("update: %s is on another filesystem", path)
+	}
+	if !fi.IsDir() {
+		return os.Remove(path)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	ffi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	fst, ok := ffi.Sys().(*syscall.Stat_t)
+	if !ok || uint64(fst.Dev) != wantDev {
+		f.Close()
+		return fmt.Errorf("update: %s is on another filesystem", path)
+	}
+	names, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := removeOneFSRec(filepath.Join(path, name), wantDev); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
+}
+
+// syncDir flushes directory metadata (such as unlinks) to flash.
+func syncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
+	}
+}
+
+// makeRoomFromOtherSlot empties the non-active, non-booted, non-trial other slot on a one-store
+// board (cannoli, brownie) when doing so makes enough room for a rootfs download of needBytes
+// (plus slotMargin) that did not otherwise fit. It returns true only when the other slot was
+// emptied; on any refusal or error it returns false so the caller reports the original room error.
+func makeRoomFromOtherSlot(dir string, needBytes int64) bool {
+	if !inPlaceBoard || needBytes <= 0 {
+		return false
+	}
+	root := storeRoot()
+	if _, err := os.Stat(filepath.Join(root, ".techo5-store")); err != nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(root, "inplace.pending")); err == nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(root, "slot-volumes")); err == nil {
+		return false
+	}
+
+	booted := bootedSlot()
+	if booted != "a" && booted != "b" {
+		return false
+	}
+	activeBytes, err := os.ReadFile(filepath.Join(root, "active"))
+	if err != nil {
+		return false
+	}
+	active := strings.TrimSpace(string(activeBytes))
+	if active != "a" && active != "b" {
+		return false
+	}
+	// Never touch a slot when a switch is pending (active != booted): the other slot is active,
+	// and the inactive slot is the running root.
+	if active != booted {
+		return false
+	}
+	bootedState, err := slotState(root, booted)
+	if err != nil || bootedState != "good" {
+		return false
+	}
+
+	other := otherSlotIn(root, booted)
+	if (other.Name != "a" && other.Name != "b") || other.Name == booted || other.Name == active {
+		return false
+	}
+	otherState, err := slotState(root, other.Name)
+	if err != nil {
+		return false
+	}
+	// Refuse if the other slot is on trial or in any unexpected state.
+	if otherState != "good" && otherState != "bad" && otherState != "none" {
+		return false
+	}
+
+	bootedDir := filepath.Join(root, "slots", booted)
+	otherDir := filepath.Join(root, "slots", other.Name)
+	fi, err := os.Lstat(otherDir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	// Emptying the other slot only frees room for dir when root, dir, and both slots share one
+	// filesystem (not separate slot volumes).
+	if !oneVolume(root, dir, bootedDir, otherDir) {
+		return false
+	}
+	if err := checkNoMountUnder(otherDir); err != nil {
+		return false
+	}
+
+	free := freeAt(dir)
+	if free < 0 {
+		return false
+	}
+	otherSize := dirSize(otherDir)
+	if otherSize <= 0 || free+otherSize < needBytes+slotMargin {
+		return false
+	}
+
+	// Remove the other slot's state file before deleting its tree so a power cut or a failed
+	// download/install never leaves the device attempting to boot a half-emptied or empty slot:
+	// with <other>.state absent ("none"), active == booted and booted.state == "good", slotctl
+	// next boots the running slot cleanly.
+	slotsDir := filepath.Join(root, "slots")
+	statePath := filepath.Join(slotsDir, other.Name+".state")
+	if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	syncDir(slotsDir)
+
+	if err := removeOneFS(otherDir); err != nil {
+		syncDir(slotsDir)
+		slog.Warn("update: could not finish emptying the other slot",
+			"slot", other.Name, "err", err)
+		return false
+	}
+	syncDir(slotsDir)
+
+	rel := other.Version
+	if rel == "" {
+		rel = "unknown"
+	}
+	slog.Info("update: emptied the other slot to make room for the download",
+		"slot", other.Name, "release", rel, "freed", otherSize, "need", needBytes)
+	return true
 }

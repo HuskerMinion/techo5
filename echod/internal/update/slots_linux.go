@@ -136,9 +136,17 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		sweepStaleInPlace()
 	}
 	// Before the fetch, not after it: a tarball this size arriving on a full data partition is how the
-	// device ends up with no room for its own state either.
-	if err := room(dir, b.Size-partial(to, b)); err != nil {
-		return roomHint(err)
+	// device ends up with no room for its own state either. On a one-store board (cannoli, brownie), a
+	// store holding two full slots may only lack room because the other slot has not been emptied yet:
+	// empty that spare slot first when doing so makes enough room for the download.
+	needBytes := b.Size - partial(to, b)
+	if err := room(dir, needBytes); err != nil {
+		if !inPlaceBoard || !makeRoomFromOtherSlot(dir, needBytes) {
+			return roomHint(err)
+		}
+		if err := room(dir, needBytes); err != nil {
+			return roomHint(err)
+		}
 	}
 	if err := download(ctx, b, to, progress); err != nil {
 		return err

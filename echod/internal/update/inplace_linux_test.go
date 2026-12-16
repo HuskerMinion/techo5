@@ -5,10 +5,17 @@ package update
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/update/kernel"
 )
 
 const mb = 1 << 20
@@ -220,5 +227,624 @@ func TestDirSizeIsApparent(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "b"), []byte("xy"), 0o644)
 	if got := dirSize(dir); got != 5002 {
 		t.Errorf("dirSize %d, want 5002", got)
+	}
+}
+
+type oneStoreRig struct {
+	dir      string
+	root     string
+	otherDir string
+	tarSize  int64
+	m        Manifest
+	calls    func() string
+}
+
+type oneStoreOpts struct {
+	booted     string
+	active     string // "" means omit the active file
+	stateA     string
+	stateB     string
+	otherBytes int
+	baseFree   int64
+	failFetch  bool
+}
+
+func newOneStoreRig(t *testing.T, o oneStoreOpts) *oneStoreRig {
+	t.Helper()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "techo5")
+	if err := os.MkdirAll(filepath.Join(root, "slots", "a", "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "slots", "b", "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".techo5-store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if o.active != "" {
+		if err := os.WriteFile(filepath.Join(root, "active"), []byte(o.active+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if o.stateA != "" {
+		if err := os.WriteFile(filepath.Join(root, "slots", "a.state"), []byte(o.stateA+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if o.stateB != "" {
+		if err := os.WriteFile(filepath.Join(root, "slots", "b.state"), []byte(o.stateB+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "slots", "a", "etc", "techo5-release"),
+		[]byte("techo5 rootfs v1.6.41 built 2026-11-15T10:00Z, daemon techo5 v1.6.41\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "slots", "b", "etc", "techo5-release"),
+		[]byte(release40+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if o.otherBytes > 0 {
+		pad := make([]byte, o.otherBytes)
+		if err := os.WriteFile(filepath.Join(root, "slots", "a", "rootfs.bin"), pad, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "slots", "b", "rootfs.bin"), pad, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sf := filepath.Join(dir, "slot")
+	if err := os.WriteFile(sf, []byte(o.booted+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mounts := filepath.Join(dir, "mounts")
+	if err := os.WriteFile(mounts, []byte("ubi0:userdata /store ubifs rw 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	callLog := filepath.Join(dir, "calls")
+	tool := filepath.Join(dir, "slotctl")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\necho \"$@\" >> \""+callLog+"\"\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deterministic incompressible payload so gzipped size (~4120 B) and unpacked size (4096 B) are known.
+	raw := make([]byte, 4096)
+	var x uint32 = 1
+	for i := range raw {
+		x = x*1664525 + 1013904223
+		raw[i] = byte(x >> 24)
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tarBytes := gz.Bytes()
+	sum := sha256.Sum256(tarBytes)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.failFetch {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(tarBytes)
+	}))
+	t.Cleanup(srv.Close)
+
+	set(t, &storeDir, dir)
+	set(t, &rootfsDir, filepath.Join(dir, "rootfs"))
+	set(t, &slotFile, sf)
+	set(t, &slotctl, tool)
+	set(t, &procMounts, mounts)
+	set(t, &inPlaceBoard, true)
+	set(t, &slotMargin, int64(1024))
+	set(t, &kernel.Default.Dir, filepath.Join(dir, "kernel"))
+	set(t, &mountedAt, func(string) bool { return false })
+
+	slotA := filepath.Join(root, "slots", "a")
+	slotB := filepath.Join(root, "slots", "b")
+	startA := dirSize(slotA)
+	startB := dirSize(slotB)
+	baseFree := o.baseFree
+	set(t, &freeAt, func(string) int64 {
+		freed := (startA - dirSize(slotA)) + (startB - dirSize(slotB))
+		return baseFree + freed
+	})
+
+	otherDir := slotB
+	if o.booted == "b" {
+		otherDir = slotA
+	}
+	return &oneStoreRig{
+		dir:      dir,
+		root:     root,
+		otherDir: otherDir,
+		tarSize:  int64(len(tarBytes)),
+		m: Manifest{
+			Version: "1.9.0",
+			Rootfs: map[string]Binary{
+				rootfsArch(): {
+					URL:    srv.URL + "/techo5-rootfs.tar.gz",
+					SHA256: hex.EncodeToString(sum[:]),
+					Size:   int64(len(tarBytes)),
+				},
+			},
+		},
+		calls: func() string {
+			b, _ := os.ReadFile(callLog)
+			return strings.TrimSpace(string(b))
+		},
+	}
+}
+
+// On a one-store board (cannoli, brownie), when the download does not fit with both slots present
+// but fits once the spare slot is emptied, the spare slot is emptied first and then the install runs.
+func TestMakeRoomEmptiesOtherSlotThenInstalls(t *testing.T) {
+	rig := newOneStoreRig(t, oneStoreOpts{
+		booted:     "a",
+		active:     "a",
+		stateA:     "good",
+		stateB:     "good",
+		otherBytes: 12000,
+		baseFree:   2000,
+	})
+
+	var logBuf bytes.Buffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatalf("installRootfs failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b")); !os.IsNotExist(err) {
+		t.Errorf("other slot dir still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b.state")); !os.IsNotExist(err) {
+		t.Errorf("other slot state file still present: %v", err)
+	}
+	if got := otherSlotIn(rig.root, "a").State; got != "none" {
+		t.Errorf("other slot state = %q, want none", got)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "a", "rootfs.bin")); err != nil {
+		t.Errorf("running slot was touched: %v", err)
+	}
+	if got := rig.calls(); !strings.HasPrefix(got, "install ") || strings.Count(got, "\n") != 0 {
+		t.Errorf("slotctl calls = %q, want one install", got)
+	}
+
+	logs := logBuf.String()
+	if strings.Count(logs, "to make room for the download") != 1 ||
+		!strings.Contains(logs, "level=INFO") ||
+		!strings.Contains(logs, "slot=b") ||
+		!strings.Contains(logs, "release=v1.6.40") {
+		t.Errorf("unexpected log output:\n%s", logs)
+	}
+}
+
+// If the download fails after emptying the other slot, active stays on the running good slot and
+// the emptied slot has no state file ("none"), so the device boots its running slot cleanly.
+func TestMakeRoomFailedDownloadLeavesRunningSlotBootable(t *testing.T) {
+	rig := newOneStoreRig(t, oneStoreOpts{
+		booted:     "a",
+		active:     "a",
+		stateA:     "good",
+		stateB:     "good",
+		otherBytes: 12000,
+		baseFree:   2000,
+		failFetch:  true,
+	})
+
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err == nil {
+		t.Fatal("expected download error")
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b")); !os.IsNotExist(err) {
+		t.Errorf("other slot dir still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b.state")); !os.IsNotExist(err) {
+		t.Errorf("other slot state still present: %v", err)
+	}
+	active, err := os.ReadFile(filepath.Join(rig.root, "active"))
+	if err != nil || strings.TrimSpace(string(active)) != "a" {
+		t.Errorf("active = %q (%v), want a", string(active), err)
+	}
+	if st, err := slotState(rig.root, "a"); err != nil || st != "good" {
+		t.Errorf("running slot state = %q (%v), want good", st, err)
+	}
+	if rig.calls() != "" {
+		t.Errorf("slotctl ran on failed download: %q", rig.calls())
+	}
+}
+
+// If emptying the other slot still would not leave need + slotMargin, keep today's error and touch nothing.
+func TestMakeRoomStillNoRoomKeepsErrorAndTouchesNothing(t *testing.T) {
+	t.Run("far short", func(t *testing.T) {
+		rig := newOneStoreRig(t, oneStoreOpts{
+			booted:     "a",
+			active:     "a",
+			stateA:     "good",
+			stateB:     "good",
+			otherBytes: 1000,
+			baseFree:   2000,
+		})
+		err := installRootfs(t.Context(), rig.m, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "bytes free on") || !strings.Contains(err.Error(), "need") {
+			t.Fatalf("got %v, want room error", err)
+		}
+		if _, err := os.Stat(filepath.Join(rig.root, "slots", "b", "rootfs.bin")); err != nil {
+			t.Errorf("other slot was modified: %v", err)
+		}
+		if st, _ := slotState(rig.root, "b"); st != "good" {
+			t.Errorf("other slot state = %q, want good", st)
+		}
+		if rig.calls() != "" {
+			t.Errorf("slotctl ran: %q", rig.calls())
+		}
+	})
+
+	t.Run("one byte short of margin", func(t *testing.T) {
+		rig := newOneStoreRig(t, oneStoreOpts{
+			booted:     "a",
+			active:     "a",
+			stateA:     "good",
+			stateB:     "good",
+			otherBytes: 4000,
+			baseFree:   1000,
+		})
+		otherSz := dirSize(rig.otherDir)
+		shortFree := rig.tarSize + slotMargin - otherSz - 1
+		set(t, &freeAt, func(string) int64 { return shortFree })
+
+		err := installRootfs(t.Context(), rig.m, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "bytes free on") {
+			t.Fatalf("got %v, want room error", err)
+		}
+		if _, err := os.Stat(filepath.Join(rig.root, "slots", "b", "rootfs.bin")); err != nil {
+			t.Errorf("other slot was modified: %v", err)
+		}
+		if rig.calls() != "" {
+			t.Errorf("slotctl ran: %q", rig.calls())
+		}
+	})
+}
+
+// Never empty a slot that is active, booted, on trial, unidentifiable, on another volume, or on another board.
+func TestMakeRoomRefusesUnsafeOtherSlot(t *testing.T) {
+	cases := []struct {
+		name  string
+		opts  oneStoreOpts
+		tweak func(t *testing.T, rig *oneStoreRig)
+	}{
+		{
+			name: "other slot is active (booted a, active b)",
+			opts: oneStoreOpts{booted: "a", active: "b", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "other slot is active (booted b, active a)",
+			opts: oneStoreOpts{booted: "b", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "active file missing",
+			opts: oneStoreOpts{booted: "a", active: "", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "active slot unknown",
+			opts: oneStoreOpts{booted: "a", active: "c", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "other slot on trial",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "trial 2", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "other slot on trial with zero tries",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "trial 0", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "other slot installing",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "installing", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "booted slot not good",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "trial 1", stateB: "good", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "booted slot cannot be identified",
+			opts: oneStoreOpts{booted: "", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+		},
+		{
+			name: "other slot on another filesystem",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+			tweak: func(t *testing.T, _ *oneStoreRig) {
+				set(t, &deviceOf, func(p string) (uint64, bool) {
+					if strings.HasSuffix(p, "slots/b") {
+						return 9, true
+					}
+					return 1, true
+				})
+			},
+		},
+		{
+			name: "inplace pending exists",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+			tweak: func(t *testing.T, rig *oneStoreRig) {
+				if err := os.WriteFile(filepath.Join(rig.root, "inplace.pending"), []byte("slot=a\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "slot-volumes layout",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+			tweak: func(t *testing.T, rig *oneStoreRig) {
+				if err := os.WriteFile(filepath.Join(rig.root, "slot-volumes"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "other board unchanged",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+			tweak: func(t *testing.T, _ *oneStoreRig) {
+				set(t, &inPlaceBoard, false)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newOneStoreRig(t, tc.opts)
+			if tc.tweak != nil {
+				tc.tweak(t, rig)
+			}
+			err := installRootfs(t.Context(), rig.m, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "bytes free on") || !strings.Contains(err.Error(), "need") {
+				t.Fatalf("got %v, want today's room error", err)
+			}
+			for _, s := range []string{"a", "b"} {
+				if _, err := os.Stat(filepath.Join(rig.root, "slots", s, "rootfs.bin")); err != nil {
+					t.Errorf("slot %s was modified: %v", s, err)
+				}
+			}
+			if rig.calls() != "" {
+				t.Errorf("slotctl ran: %q", rig.calls())
+			}
+		})
+	}
+
+	t.Run("other slot is a symlink", func(t *testing.T) {
+		rig := newOneStoreRig(t, oneStoreOpts{
+			booted:     "a",
+			active:     "a",
+			stateA:     "good",
+			stateB:     "good",
+			otherBytes: 12000,
+			baseFree:   2000,
+		})
+		outside := t.TempDir()
+		sentinel := filepath.Join(outside, "keep")
+		if err := os.WriteFile(sentinel, make([]byte, 12000), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(rig.otherDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, rig.otherDir); err != nil {
+			t.Fatal(err)
+		}
+		set(t, &freeAt, func(string) int64 { return 2000 })
+
+		err := installRootfs(t.Context(), rig.m, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "bytes free on") {
+			t.Fatalf("got %v, want room error", err)
+		}
+		if _, err := os.Stat(sentinel); err != nil {
+			t.Errorf("symlink target was touched: %v", err)
+		}
+		if _, err := os.Lstat(rig.otherDir); err != nil {
+			t.Errorf("symlink slot entry was removed: %v", err)
+		}
+	})
+}
+
+// Refuse if anything is mounted at or under the other slot, and fail closed if procMounts cannot be
+// read or parsed.
+func TestMakeRoomRefusesMountsAndUnreadableMountTable(t *testing.T) {
+	esc := func(p string) string {
+		return strings.ReplaceAll(p, " ", `\040`)
+	}
+	cases := []struct {
+		name  string
+		write func(rig *oneStoreRig) (path string, content []byte, create bool)
+	}{
+		{
+			name: "mount at the slot",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "mounts"),
+					[]byte("ubi0:system_b " + esc(rig.otherDir) + " ubifs rw 0 0\n"), true
+			},
+		},
+		{
+			name: "mount under the slot",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "mounts"),
+					[]byte("proc " + esc(rig.otherDir) + "/proc proc rw 0 0\n"), true
+			},
+		},
+		{
+			name: "escaped space mount under the slot",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "mounts"),
+					[]byte("tmpfs " + esc(rig.otherDir) + `/sub\040dir tmpfs rw 0 0` + "\n"), true
+			},
+		},
+		{
+			name: "missing mount table fails closed",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "no-such-mounts"), nil, false
+			},
+		},
+		{
+			name: "empty mount table fails closed",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "mounts"), nil, true
+			},
+		},
+		{
+			name: "malformed mount table fails closed",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "mounts"), []byte("brokenline\n"), true
+			},
+		},
+		{
+			name: "NUL escape in mount table fails closed",
+			write: func(rig *oneStoreRig) (string, []byte, bool) {
+				return filepath.Join(rig.dir, "mounts"), []byte(`tmpfs /foo\000bar tmpfs rw 0 0` + "\n"), true
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newOneStoreRig(t, oneStoreOpts{
+				booted:     "a",
+				active:     "a",
+				stateA:     "good",
+				stateB:     "good",
+				otherBytes: 12000,
+				baseFree:   2000,
+			})
+			mp, content, create := tc.write(rig)
+			if create {
+				if err := os.WriteFile(mp, content, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(t, &procMounts, mp)
+
+			err := installRootfs(t.Context(), rig.m, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "bytes free on") {
+				t.Fatalf("got %v, want room error", err)
+			}
+			if _, err := os.Stat(filepath.Join(rig.root, "slots", "b", "rootfs.bin")); err != nil {
+				t.Errorf("other slot was modified: %v", err)
+			}
+			if st, _ := slotState(rig.root, "b"); st != "good" {
+				t.Errorf("other slot state = %q, want good", st)
+			}
+			if rig.calls() != "" {
+				t.Errorf("slotctl ran: %q", rig.calls())
+			}
+		})
+	}
+
+	// A mount on a sibling path sharing the slot's prefix (slots/b-other) must not block emptying slots/b.
+	t.Run("sibling prefix mount does not block", func(t *testing.T) {
+		rig := newOneStoreRig(t, oneStoreOpts{
+			booted:     "a",
+			active:     "a",
+			stateA:     "good",
+			stateB:     "good",
+			otherBytes: 12000,
+			baseFree:   2000,
+		})
+		mp := filepath.Join(rig.dir, "mounts")
+		line := "ubi0:userdata /store ubifs rw 0 0\ntmpfs " + esc(rig.otherDir) + "-other tmpfs rw 0 0\n"
+		if err := os.WriteFile(mp, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		set(t, &procMounts, mp)
+
+		if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+			t.Fatalf("installRootfs failed: %v", err)
+		}
+		if _, err := os.Stat(rig.otherDir); !os.IsNotExist(err) {
+			t.Errorf("other slot was not emptied: %v", err)
+		}
+	})
+}
+
+// When the store already has room for the download, nothing is emptied beforehand.
+func TestMakeRoomBoardWithRoomTouchesNothing(t *testing.T) {
+	rig := newOneStoreRig(t, oneStoreOpts{
+		booted:     "a",
+		active:     "a",
+		stateA:     "good",
+		stateB:     "good",
+		otherBytes: 12000,
+		baseFree:   20000,
+	})
+
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatalf("installRootfs failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b", "rootfs.bin")); err != nil {
+		t.Errorf("other slot was emptied even though store had room: %v", err)
+	}
+	if st, _ := slotState(rig.root, "b"); st != "good" {
+		t.Errorf("other slot state = %q, want good", st)
+	}
+	if got := rig.calls(); !strings.HasPrefix(got, "install ") {
+		t.Errorf("slotctl calls = %q, want install", got)
+	}
+}
+
+// Symmetric check: booted on slot b with a bad slot a empties slot a and installs.
+func TestMakeRoomFromSlotBWithBadSlotA(t *testing.T) {
+	rig := newOneStoreRig(t, oneStoreOpts{
+		booted:     "b",
+		active:     "b",
+		stateA:     "bad",
+		stateB:     "good",
+		otherBytes: 12000,
+		baseFree:   2000,
+	})
+
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatalf("installRootfs failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "a")); !os.IsNotExist(err) {
+		t.Errorf("slot a still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "a.state")); !os.IsNotExist(err) {
+		t.Errorf("slot a state still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b", "rootfs.bin")); err != nil {
+		t.Errorf("running slot b was touched: %v", err)
+	}
+	if got := rig.calls(); !strings.HasPrefix(got, "install ") {
+		t.Errorf("slotctl calls = %q, want install", got)
+	}
+}
+
+// removeOneFS removes symlinks inside the slot without ever following them outside the tree.
+func TestRemoveOneFSNeverFollowsSymlink(t *testing.T) {
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep")
+	if err := os.WriteFile(keep, []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	slot := filepath.Join(t.TempDir(), "slot")
+	if err := os.MkdirAll(filepath.Join(slot, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(slot, "sub", "file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(slot, "sub", "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeOneFS(slot); err != nil {
+		t.Fatalf("removeOneFS: %v", err)
+	}
+	if _, err := os.Stat(slot); !os.IsNotExist(err) {
+		t.Errorf("slot still exists: %v", err)
+	}
+	if got, err := os.ReadFile(keep); err != nil || string(got) != "precious" {
+		t.Errorf("outside file changed: %q (%v)", string(got), err)
 	}
 }
