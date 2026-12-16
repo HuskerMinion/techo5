@@ -559,6 +559,22 @@ class Slotctl(unittest.TestCase):
         # An ordinary root still goes in.
         self.slotctl('b', 'install %s/rootfs.tar.gz' % self.d)
 
+    def test_the_ab_pair_refuses_any_618_root(self):
+        """The Spot's store names no board either: a rook618 root (by key or by board alone) and a cronos618 root
+        named only by its board stay out of a and b too."""
+        sh(': > %s/store/.techo5-store' % self.d)
+        before = self.tree()
+        for name, key, board in (('r.tgz', 'arm-rook618', 'rook618'), ('rk.tgz', 'arm-rook618', 'rook'),
+                                 ('rb.tgz', 'arm', 'rook618'), ('cb.tgz', 'arm', 'cronos618')):
+            tgz = self.tarball618(name, key=key, board=board)
+            rc, out = self.slotctl('b', 'install %s' % tgz, ok=False)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn('6.18 slots', out)
+            self.assertEqual(self.tree(), before)
+        # Roots whose names only contain 618 elsewhere are not 6.18 roots.
+        tgz = self.tarball618('x.tgz', key='arm', board='athena')
+        self.slotctl('b', 'install %s' % tgz)
+
     def test_the_pair_an_install_that_fails_leaves_the_slot_bad(self):
         self.pair(s618b='good')
         sh('cd {d} && printf "not a tar" > bad.tgz'.format(d=self.d))

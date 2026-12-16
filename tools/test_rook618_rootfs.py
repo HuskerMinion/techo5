@@ -130,6 +130,13 @@ class Rook618(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("no wake word models", r.stderr)
             self.assertNotIn("building", r.stdout)
+            # never --install: slotctl writes slots a and b only (checked before HOST is used)
+            r = subprocess.run(["bash", str(LINUX / "deploy-rootfs.sh"), "--install"],
+                               env=dict(os.environ, DEVICE_OVERLAY=str(OVER), KERNEL_ID_TGZ=str(good),
+                                        HOST="nohost.invalid", TECHO5_INPUTS=str(Path(td) / "no-inputs"),
+                                        GO="/nonexistent/go"), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("--install is not for the rook618 image", r.stderr)
             # the Show 5 on 6.18 is not asked for a kernel id
             r = self._deploy(td, DEVICE_OVERLAY=str(LINUX / "cronos618" / "overlay"))
             self.assertIn("no wake word models", r.stderr)
