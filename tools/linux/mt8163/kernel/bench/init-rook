@@ -532,7 +532,13 @@ cleanup_and_reboot() {
 		timeout 5 umount /data 2>/dev/null || mount -o remount,ro /data 2>/dev/null || true
 	fi
 	if [ "$ROOTFS_READY" = 1 ]; then
-		timeout 5 umount /rootfs 2>/dev/null || umount -l /rootfs 2>/dev/null || true
+		# Never detach userdata lazily: while a userdata mount is still under /rootfs (system mode gave it
+		# up), /rootfs is not detached lazily either; the reset follows with the journal as it is.
+		if grep -q "^$DATA_DEV /rootfs/" /proc/mounts 2>/dev/null; then
+			timeout 5 umount /rootfs 2>/dev/null || true
+		else
+			timeout 5 umount /rootfs 2>/dev/null || umount -l /rootfs 2>/dev/null || true
+		fi
 	fi
 	if mountpoint -q /store 2>/dev/null; then
 		timeout 5 umount /store 2>/dev/null || mount -o remount,ro /store 2>/dev/null || true

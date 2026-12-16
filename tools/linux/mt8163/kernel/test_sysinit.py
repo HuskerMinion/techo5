@@ -876,6 +876,8 @@ stage() {{ [ "$1" = reset ] && {{ echo "END $(cat {clock})"; exit 0; }}; }}
         assert spent < 75, (spent, tr)
         # userdata is never detached lazily, and other mounts are once the budget is gone
         assert not [l for l in tr if l.startswith("LAZY /rootfs/data") or l.startswith("LAZY /rootfs/var/lib/bluetooth")], tr
+        # nor through /rootfs as a whole while a userdata mount is still under it
+        assert "LAZY /rootfs" not in tr, tr
         # every userdata step ran under a timeout (the shared tail's remount of /store alone does not)
         assert [l for l in tr if l.startswith("MOUNT??")] == ["MOUNT?? -o remount,ro /store"], tr
         # the tries went deepest first, and the elapsed time is logged
