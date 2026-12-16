@@ -279,10 +279,17 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 // two writes): it only takes up the room the next download needs.
 func sweepStaleInPlace() {
 	root := storeRoot()
-	if _, err := os.Stat(filepath.Join(root, "inplace.pending")); err == nil {
+	if !absent(filepath.Join(root, "inplace.pending")) {
 		return
 	}
 	os.Remove(filepath.Join(root, "inplace.tar.gz"))
+}
+
+// absent reports whether nothing at all is at path: only a "no such file" answer counts. Any other
+// error (a loop of links, an I/O error) is a marker that may be there, so what it guards stays.
+func absent(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // slotState reads slots/<name>.state in store root. A missing or empty file means "none"
@@ -446,18 +453,15 @@ func syncDir(dir string) {
 // board (cannoli, brownie) when doing so makes enough room for a rootfs download of needBytes
 // (plus slotMargin) that did not otherwise fit. It returns true only when the other slot was
 // emptied; on any refusal or error it returns false so the caller reports the original room error.
-func makeRoomFromOtherSlot(dir string, needBytes int64) bool {
-	if !inPlaceBoard || needBytes <= 0 {
+func makeRoomFromOtherSlot(ctx context.Context, dir string, needBytes int64) bool {
+	if !inPlaceBoard || needBytes <= 0 || ctx.Err() != nil {
 		return false
 	}
 	root := storeRoot()
 	if _, err := os.Stat(filepath.Join(root, ".techo5-store")); err != nil {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(root, "inplace.pending")); err == nil {
-		return false
-	}
-	if _, err := os.Stat(filepath.Join(root, "slot-volumes")); err == nil {
+	if !absent(filepath.Join(root, "inplace.pending")) || !absent(filepath.Join(root, "slot-volumes")) {
 		return false
 	}
 
@@ -524,6 +528,10 @@ func makeRoomFromOtherSlot(dir string, needBytes int64) bool {
 	// download/install never leaves the device attempting to boot a half-emptied or empty slot:
 	// with <other>.state absent ("none"), active == booted and booted.state == "good", slotctl
 	// next boots the running slot cleanly.
+	// An update canceled while the slot was being sized leaves it where it is.
+	if ctx.Err() != nil {
+		return false
+	}
 	slotsDir := filepath.Join(root, "slots")
 	statePath := filepath.Join(slotsDir, other.Name+".state")
 	if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {

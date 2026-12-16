@@ -141,11 +141,13 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	// empty that spare slot first when doing so makes enough room for the download.
 	needBytes := b.Size - partial(to, b)
 	if err := room(dir, needBytes); err != nil {
-		if !inPlaceBoard || !makeRoomFromOtherSlot(dir, needBytes) {
+		if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, needBytes) {
 			return roomHint(err)
 		}
-		if err := room(dir, needBytes); err != nil {
-			return roomHint(err)
+		// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
+		// and a store whose free space cannot be read is not assumed to have room.
+		if free := freeAt(dir); free < needBytes+slotMargin {
+			return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", free, dir, needBytes+slotMargin))
 		}
 	}
 	if err := download(ctx, b, to, progress); err != nil {

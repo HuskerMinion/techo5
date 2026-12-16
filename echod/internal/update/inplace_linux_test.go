@@ -5,6 +5,7 @@ package update
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
@@ -587,6 +588,34 @@ func TestMakeRoomRefusesUnsafeOtherSlot(t *testing.T) {
 			},
 		},
 		{
+			name: "inplace pending is a loop of links",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+			tweak: func(t *testing.T, rig *oneStoreRig) {
+				p := filepath.Join(rig.root, "inplace.pending")
+				if err := os.Symlink(p, p); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(rig.root, "inplace.tar.gz"), []byte("staged"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if _, err := os.Stat(filepath.Join(rig.root, "inplace.tar.gz")); err != nil {
+						t.Errorf("staged tarball was swept although its marker may be there: %v", err)
+					}
+				})
+			},
+		},
+		{
+			name: "slot-volumes is a loop of links",
+			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
+			tweak: func(t *testing.T, rig *oneStoreRig) {
+				p := filepath.Join(rig.root, "slot-volumes")
+				if err := os.Symlink(p, p); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
 			name: "other board unchanged",
 			opts: oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000},
 			tweak: func(t *testing.T, _ *oneStoreRig) {
@@ -846,5 +875,44 @@ func TestRemoveOneFSNeverFollowsSymlink(t *testing.T) {
 	}
 	if got, err := os.ReadFile(keep); err != nil || string(got) != "precious" {
 		t.Errorf("outside file changed: %q (%v)", string(got), err)
+	}
+}
+
+// What UBIFS gives back can be less than the emptied slot's size: the download starts only if the
+// free space measured afterwards covers it and the margin.
+func TestMakeRoomRechecksMeasuredFreeWithMargin(t *testing.T) {
+	rig := newOneStoreRig(t, oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000})
+	// Free space reads 2000 before and only tarSize+100 after the slot is emptied, short of the margin.
+	set(t, &freeAt, func(string) int64 {
+		if _, err := os.Lstat(rig.otherDir); err != nil {
+			return rig.tarSize + 100
+		}
+		return 2000
+	})
+	err := installRootfs(t.Context(), rig.m, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "after emptying the other slot") {
+		t.Fatalf("got %v, want the after-emptying room error", err)
+	}
+	if fi, _ := os.ReadDir(filepath.Join(rig.dir, "rootfs")); len(fi) > 0 {
+		t.Errorf("the download started: %v", fi)
+	}
+	if rig.calls() != "" {
+		t.Errorf("slotctl ran: %q", rig.calls())
+	}
+}
+
+// An update already canceled leaves the spare slot where it is.
+func TestMakeRoomCanceledKeepsOtherSlot(t *testing.T) {
+	rig := newOneStoreRig(t, oneStoreOpts{booted: "a", active: "a", stateA: "good", stateB: "good", otherBytes: 12000, baseFree: 2000})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := installRootfs(ctx, rig.m, nil, nil); err == nil {
+		t.Fatal("a canceled update succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(rig.otherDir, "rootfs.bin")); err != nil {
+		t.Errorf("the spare slot was emptied: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "slots", "b.state")); err != nil {
+		t.Errorf("the spare slot's state was removed: %v", err)
 	}
 }
