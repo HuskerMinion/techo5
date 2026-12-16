@@ -1119,7 +1119,11 @@ func (p Paths) keep49Before(prev []byte) error {
 			"written over it until its 4.9 image is pinned", sha(old), p.Board.spec().what)
 	}
 	if wayThere {
-		Log("way-back-4.9.img is not a pinned 4.9 image, and no pinned 4.9 image is at hand to put in its place")
+		// A damaged way back with nothing verified to repair it from: a new kernel now would only take the
+		// unit further from 4.9 with no way back left to it. Nothing is written until a pinned 4.9 image is
+		// in way-back-4.9.img again.
+		return fmt.Errorf("way-back-4.9.img (%s) is not a pinned 4.9 boot image for %s, and no pinned 4.9 image is at hand "+
+			"to repair it from: nothing is written until the way back to 4.9 is whole again", sha(way), p.Board.spec().what)
 	}
 	return nil
 }
