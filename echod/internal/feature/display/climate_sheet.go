@@ -195,7 +195,8 @@ func (d *Display) climateTap(x, y int) bool {
 		step(0, -1)
 	case z.kind == climatePartHighUp:
 		step(0, 1)
-	case z.kind == climatePartMode && z.index < len(now.Modes):
+	case z.kind == climatePartMode && z.index < len(now.Modes) && now.Modes[z.index] == z.id:
+		// The mode drawn under the finger, not whatever Home Assistant lists at that place by now.
 		mode := now.Modes[z.index]
 		slog.Info("dashboard thermostat", "entity", c.entity, "mode", mode)
 		climateMode(c.entity, mode)
@@ -206,7 +207,8 @@ func (d *Display) climateTap(x, y int) bool {
 			d.dashClimate = &n
 		}
 		d.mu.Unlock()
-	case z.kind == climatePartPreset && z.index < len(now.Presets):
+	case z.kind == climatePartPreset && z.index < len(now.Presets) && now.Presets[z.index] == z.id:
+		// As for a mode: a tap on a chip whose preset moved since it was drawn does nothing.
 		// Not kept as set from here, as a mode is: what a preset leaves it on is the integration's to
 		// say (a Wiser boost says "Boost 59m", which is none of the presets it lists), so the sheet
 		// shows what Home Assistant says next.
@@ -367,7 +369,7 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		r.roundFill(b, pal.rad*0.6, fill, fill)
 		word := r.fit(fc.sub, climateWord(m), chipW-r.s(16))
 		r.text(fc.sub, word, b.Min.X+(chipW-r.width(fc.sub, word))/2, b.Min.Y+chipH/2+r.s(7), fg)
-		zones = append(zones, mediaZone{r: b, kind: climatePartMode, index: i})
+		zones = append(zones, mediaZone{r: b, kind: climatePartMode, index: i, id: m})
 	}
 
 	// The presets under a rule, the one it is on lit.
@@ -386,10 +388,11 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		cy := y + (i/cols)*(chipH+gap)
 		b := image.Rect(cx, cy, cx+chipW, cy+chipH)
 		fill, fg := lerp(pal.card, pal.text, 0.1), pal.text
-		word, part, index := climateWord("more"), climatePartMorePresets, 0
+		word, part, index, id := climateWord("more"), climatePartMorePresets, 0, ""
 		if i < len(presets) {
 			index = presets[i]
 			p := c.Presets[index]
+			id = p
 			word, part = c.PresetWord(p), climatePartPreset
 			if p != "" && p == c.Preset {
 				fill, fg = pal.accent, pal.bg
@@ -398,7 +401,7 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		r.roundFill(b, pal.rad*0.6, fill, fill)
 		word = r.fit(fc.sub, word, chipW-r.s(16))
 		r.text(fc.sub, word, b.Min.X+(chipW-r.width(fc.sub, word))/2, b.Min.Y+chipH/2+r.s(7), fg)
-		zones = append(zones, mediaZone{r: b, kind: part, index: index})
+		zones = append(zones, mediaZone{r: b, kind: part, index: index, id: id})
 	}
 
 	done := climateWord("done")

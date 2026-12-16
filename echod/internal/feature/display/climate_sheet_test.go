@@ -453,3 +453,27 @@ func TestAThermostatsSheetIsHeadedWithItsTilesName(t *testing.T) {
 		t.Errorf("opened with no name: %+v, want Home Assistant's", v)
 	}
 }
+
+// A tap on a preset chip whose place Home Assistant gave to another preset since the sheet was drawn
+// asks for nothing: the finger was on the one drawn there, not on whatever sits at that place now.
+func TestAPresetThatMovedSinceItWasDrawnIsNotAsked(t *testing.T) {
+	_, _, presets := fakeClimatePresets(t)
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.study", "") {
+		t.Fatal("the study's sheet did not open")
+	}
+	_, zones, _ := drawnClimate(t, d)
+
+	was := climateStates["climate.study"]
+	moved := was
+	moved.Presets = slices.Clone(was.Presets)
+	moved.Presets[2], moved.Presets[3] = moved.Presets[3], moved.Presets[2]
+	climateStates["climate.study"] = moved
+	t.Cleanup(func() { climateStates["climate.study"] = was })
+
+	tapPart(t, d, zones, climatePartPreset, 3)
+	if len(*presets) != 0 {
+		t.Errorf("a tap on a moved preset asked %v, want nothing", *presets)
+	}
+}
