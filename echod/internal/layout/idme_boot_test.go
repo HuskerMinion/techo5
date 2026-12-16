@@ -53,3 +53,16 @@ func TestMainlineRelease(t *testing.T) {
 		}
 	}
 }
+
+// An item whose size runs past the end of the area, however large, is not found: the bound is checked
+// without adding the size to an offset, which on a 32-bit build could wrap. Made-up record.
+func TestParseIdmeHugeSize(t *testing.T) {
+	img := idmeImage([][2]string{{"serial", "TESTSERIAL000003"}})
+	for _, size := range []uint32{0x7fffffff, 0x7ffffff0, 0xffffffff} {
+		b := append([]byte(nil), img...)
+		binary.LittleEndian.PutUint32(b[0x10+16:], size)
+		if v, ok := parseIdme(b, "serial"); ok {
+			t.Errorf("size %#x: parseIdme = %q, want not found", size, v)
+		}
+	}
+}

@@ -42,7 +42,7 @@ func parseIdme(b []byte, want string) (string, bool) {
 		name := string(bytes.TrimRight(b[off:off+nameLen], "\x00"))
 		size := int(binary.LittleEndian.Uint32(b[off+nameLen:]))
 		val := off + itemHead
-		if size < 0 || val+size > len(b) {
+		if size < 0 || size > len(b)-val {
 			return "", false
 		}
 		if name == want {
