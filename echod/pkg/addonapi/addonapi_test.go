@@ -196,6 +196,23 @@ func TestEntities(t *testing.T) {
 	if ents[4].CheckState(nil) == nil {
 		t.Error("a button took a state")
 	}
+	word := Entity{Domain: DomainText, ID: "server", Name: "Server", Max: 9}
+	if err := ValidEntities([]Entity{word, {Domain: DomainText, ID: "name", Name: "Name"}}); err != nil {
+		t.Fatalf("text entities: %v", err)
+	}
+	if word.CheckState("192.0.2.1") != nil || word.CheckState("192.0.2.199") == nil || word.CheckState("a\nb") == nil || word.CheckState(1.0) == nil ||
+		word.CheckState("a\u0085b") == nil || word.CheckState("a\xffb") == nil || word.CheckState("") != nil ||
+		word.CheckState("äöüäöüäöü") != nil {
+		t.Error("a text entity")
+	}
+	for _, c := range []string{CategoryConfig, CategoryDiagnostic} {
+		if err := ValidEntities([]Entity{{Domain: DomainText, ID: "a", Name: "A", Category: c}}); err != nil {
+			t.Errorf("a %s text: %v", c, err)
+		}
+	}
+	if long := (Entity{Domain: DomainText, ID: "a"}); long.CheckState(strings.Repeat("ä", MaxEntityText)) != nil || long.CheckState(strings.Repeat("a", MaxEntityText+1)) == nil {
+		t.Error("a text with no max")
+	}
 	many := make([]Entity, MaxEntities+1)
 	for i := range many {
 		many[i] = Entity{Domain: DomainButton, ID: "b" + string(rune('a'+i)), Name: "B"}
@@ -210,6 +227,14 @@ func TestEntities(t *testing.T) {
 		"category":             {{Domain: DomainSwitch, ID: "a", Name: "A", Category: "hidden"}},
 		"config sensor":        {{Domain: DomainSensor, ID: "a", Name: "A", Category: CategoryConfig}},
 		"config binary sensor": {{Domain: DomainBinarySensor, ID: "a", Name: "A", Category: CategoryConfig}},
+		"text max":             {{Domain: DomainText, ID: "a", Name: "A", Max: 256}},
+		"text negative max":    {{Domain: DomainText, ID: "a", Name: "A", Max: -1}},
+		"text broken max":      {{Domain: DomainText, ID: "a", Name: "A", Max: 1.5}},
+		"text min":             {{Domain: DomainText, ID: "a", Name: "A", Min: 1}},
+		"text step":            {{Domain: DomainText, ID: "a", Name: "A", Step: 1}},
+		"text options":         {{Domain: DomainText, ID: "a", Name: "A", Options: []string{"x"}}},
+		"text unit":            {{Domain: DomainText, ID: "a", Name: "A", Unit: "min"}},
+		"text text":            {{Domain: DomainText, ID: "a", Name: "A", Text: true}},
 	} {
 		if err := ValidEntities(bad); err == nil {
 			t.Errorf("%s passed", name)

@@ -152,7 +152,7 @@ At most 16 fields. With `"test": true` the card has a Test button.
 ### Entities
 
 `sensor` (a number, with `unit`; or words, with `"text": true`), `binary_sensor`, `switch`, `select`
-(with `options`), `button` and `number` (with `min`, `max`, `step`, `unit`), at most 16, each with an
+(with `options`), `button`, `number` (with `min`, `max`, `step`, `unit`) and `text` (with `max`), at most 16, each with an
 `id`, a `name` and an `icon` (`mdi:…`) if it likes. Each is named in Home Assistant as the add-on's
 name followed by the entity's, and Home Assistant builds the entity ID from that name, so the Meals
 add-on's *Step* sensor is `sensor.<device>_meals_step`. (Their object ids on the device's side are
@@ -165,6 +165,13 @@ already knows, a new or changed category shows after the integration is reloaded
 restarts. A catalog version
 whose entities have one must require `category1`: older firmware would refuse the field, so it skips
 the version. `techo5-addon-fake` prints each entity that has a category when it starts.
+
+A `text` is a field the owner types into in Home Assistant. `"max"` is its longest length in characters,
+a whole number up to 255 (left out or 0: 255); it takes no `unit`, `min` or `step`, and there is no password
+kind, so it is not the place for a secret. Text with a control character (a newline, a tab) or past `max` is
+not passed to the add-on, and `entity.set` of it is refused. It reads "unknown" until the add-on sets it.
+It is separate from a `settings` value of the same name: the add-on decides which of the two wins. A catalog
+version with one lists `"text.<id>"` and must require `text1`, so older firmware skips the version.
 
 ### Home Assistant reads and calls
 
@@ -329,7 +336,8 @@ the card shows.
 
 `{"id": "step", "state": "Chop the onions"}` sets one of the add-on's entities: a number for a
 sensor (words, at most 255 characters, for a text one), `true` or `false` for a binary sensor or a
-switch, one of a select's options, a number within a number's bounds. A button has no state. At most 5
+switch, one of a select's options, a number within a number's bounds, or a text's words, at most its `max`
+characters with no control character. A button has no state. At most 5
 a second for each entity, and 5 a second for all of them together; setting the state an entity has
 already costs nothing and is not sent on. States are not saved: set them again after `hello`.
 
@@ -431,7 +439,7 @@ connects later asks `media.status`.
 ### entity.command
 
 `{"id": "cooking", "state": true}`, or `{"id": "next", "press": true}` for a button: Home Assistant set
-one of the add-on's entities. The add-on carries it out and sets the state itself with `entity.set`,
+one of the add-on's entities (for a text, `state` is the words written). The add-on carries it out and sets the state itself with `entity.set`,
 so the entity never says what didn't happen.
 
 ## Stage 2: the screen
