@@ -25,6 +25,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 PIN_SHA = "0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b"
 PIN_LEN = 30962
+# The Echo Spot's (rook) program: i2s_to_spi_6ch_v183.bin, an iCE40UL1K bitstream.
+ROOK_SHA = "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8"
+ROOK_LEN = 30964
 
 
 def load(name, path):
@@ -34,9 +37,9 @@ def load(name, path):
     return mod
 
 
-def fake_bitstream(n=700, seed=b"x"):
-    """A made-up iCE40UL640-looking file: the header an extractor looks for, then filler."""
-    head = b"\xff\x00Lattice\x00iCEcube2 fake\x00Part: iCE40UL640-SWG16\x00Date: fake\x00"
+def fake_bitstream(n=700, seed=b"x", part=b"iCE40UL640-SWG16"):
+    """A made-up iCE40-looking file: the header an extractor looks for, then filler."""
+    head = b"\xff\x00Lattice\x00iCEcube2 fake\x00Part: " + part + b"\x00Date: fake\x00"
     body = hashlib.sha256(seed).digest() * (n // 32 + 1)
     return (head + body)[:n]
 
@@ -310,6 +313,264 @@ def test_init_static_and_lib() -> None:
     print("PASS: release init static rules, slot check, trial system mode wiring")
 
 
+def test_rook_fpga() -> None:
+    """The Spot's FPGA program: the v183 pin with its own part (extract_fpga.py), install-fpga-fw.sh --board."""
+    ef = load("extract_fpga_rook", HERE / "extract_fpga.py")
+    assert ef.KNOWN["i2s_to_spi_6ch_v183.bin"] == (ROOK_LEN, ROOK_SHA)
+    assert ef.part_of("i2s_to_spi_6ch_v183.bin") == b"Part: iCE40UL1K-SWG16"
+    assert ef.part_of("i2s_to_spi_4ch_v208.bin") == b"Part: iCE40UL640-SWG16"
+    inst = (HERE / "install-fpga-fw.sh").read_text()
+    lib = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    build = (HERE / "build.sh").read_text()
+    for name, txt in (("install-fpga-fw.sh", inst), ("sysinit-lib.sh", lib), ("build.sh", build)):
+        assert ROOK_SHA in txt and str(ROOK_LEN) in txt or name == "build.sh" and ROOK_SHA in txt, name
+
+    # synthetic programs: one per part; each is found only behind a header that names its own part
+    ul640 = fake_bitstream(seed=b"a")
+    ul1k = fake_bitstream(n=720, seed=b"b", part=b"iCE40UL1K-SWG16")
+    ef.KNOWN = {"fake_640.bin": (len(ul640), hashlib.sha256(ul640).hexdigest()),
+                "fake_1k.bin": (len(ul1k), hashlib.sha256(ul1k).hexdigest())}
+    ef.PARTS = {"fake_1k.bin": b"Part: iCE40UL1K-SWG16"}
+    pad = b"\x55" * 3001
+    assert ef.extract(android_img(pad + ul1k + pad)) == ("fake_1k.bin", ul1k)
+    assert ef.extract(android_img(pad + ul640 + pad)) == ("fake_640.bin", ul640)
+    # the UL1K program's bytes behind a header that names the other part: not a match
+    relabeled = ul1k.replace(b"iCE40UL1K-SWG16", b"iCE40UL640-SWG16")
+    assert relabeled != ul1k
+    for img, why in ((android_img(pad + relabeled + pad), "none matches"),
+                     (android_img(pad + ul1k[:-1]), "none matches"),
+                     (android_img(pad * 3), "no iCE40UL640 or iCE40UL1K")):
+        try:
+            ef.extract(img)
+        except ef.Refused as e:
+            assert why in str(e), (why, str(e))
+        else:
+            raise AssertionError("extract_fpga accepted: " + why)
+
+    with tempfile.TemporaryDirectory(prefix="techo5-fpga-rook-") as td:
+        src = Path(td) / "src.bin"
+        src.write_bytes(ul1k)
+        fw = Path(td) / "fw"
+        base = dict(os.environ, T5_FW_DIR=str(fw))
+
+        def inst_run(*args, env=base):
+            return subprocess.run(["sh", str(HERE / "install-fpga-fw.sh"), *args], capture_output=True, text=True, env=env)
+
+        # the real pins: a synthetic file is refused for either board, an unknown board and a bare --board too
+        for args in (("--board", "rook", str(src)), ("--board", "cronos", str(src)), (str(src),)):
+            r = inst_run(*args)
+            assert r.returncode == 1 and "REFUSED" in r.stderr, (args, r)
+        r = inst_run("--board", "rook", str(Path(td) / "missing.bin"))
+        assert r.returncode == 1 and "usage" in r.stderr, r
+        r = inst_run("--board", "spot", str(src))
+        assert r.returncode == 1 and "unknown board" in r.stderr, r
+        r = inst_run("--board")
+        assert r.returncode == 1 and "usage" in r.stderr, r
+        # the length a refusal names is the board's pin
+        r = inst_run("--board", "rook", str(src))
+        assert f"not {ROOK_LEN} bytes" in r.stderr, r
+        r = inst_run(str(src))
+        assert f"not {PIN_LEN} bytes" in r.stderr, r
+        assert not fw.exists() or not list(fw.iterdir())
+        # with the test switch, --board rook installs under the test name
+        env = dict(base, T5_FPGA_TEST="1", T5_FPGA_NAME="fake_1k.bin", T5_FPGA_LEN=str(len(ul1k)),
+                   T5_FPGA_SHA=hashlib.sha256(ul1k).hexdigest())
+        r = inst_run("--board", "rook", str(src), env=env)
+        assert r.returncode == 0 and "OK" in r.stdout, r
+        assert (fw / "fake_1k.bin").read_bytes() == ul1k
+    print("PASS: Spot FPGA program: v183 pin and part, extraction by part, install-fpga-fw.sh --board")
+
+
+def test_rook_lib() -> None:
+    """sysinit-lib.sh on the Spot: the pin and key by /board, the slot check, the firmware view, the radios."""
+    lib_text = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    with tempfile.TemporaryDirectory(prefix="techo5-rooklib-") as td:
+        td = Path(td)
+        board = td / "board"
+
+        def lib_for(board_text, extra=()):
+            """The library with /board (and other absolute paths) pointed into the temp tree."""
+            txt = lib_text.replace("head -n 1 /board ", f"head -n 1 {board} ")
+            for a, b in extra:
+                assert a in txt, a
+                txt = txt.replace(a, b)
+            if board_text is None:
+                board.unlink(missing_ok=True)
+            else:
+                board.write_text(board_text)
+            lp = td / "lib.sh"
+            lp.write_text(txt)
+            return lp
+
+        def sh_out(lp, body, pre=""):
+            sh = (f'uname() {{ case "$1" in -v) echo "#4242 SMP PREEMPT x";; *) echo 6.18.56-test;; esac; }}\n'
+                  f'log() {{ echo "LOG: $*"; }}\nbeat() {{ :; }}\n{pre}. {lp}\n{body}')
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return r.stdout
+
+        # the pin and key follow /board: rook's only with "rook"; anything else (cronos, none) keeps cronos'
+        show = 'echo "$SL_BOARD|$SL_FPGA_NAME|$SL_FPGA_LEN|$SL_FPGA_SHA|$SL_ROOTFS_KEY|$SL_FPGA_DATA"'
+        assert sh_out(lib_for("rook\n"), show).strip() == (
+            f"rook|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|/data/techo5-linux/fw/i2s_to_spi_6ch_v183.bin")
+        assert sh_out(lib_for("rook\r\n"), show).startswith("rook|i2s_to_spi_6ch_v183.bin|")
+        for b in ("cronos\n", "crown\n", "", None, "rookx\n"):
+            out = sh_out(lib_for(b), show).strip()
+            assert out.split("|")[1:5] == ["i2s_to_spi_4ch_v208.bin", str(PIN_LEN), PIN_SHA, "arm-cronos618"], (b, out)
+
+        # sl_slot_check on rook: key arm-rook618, kernel release and build id; no module tree needed
+        root = td / "618"
+
+        def make(key="T5_ROOTFS_KEY=arm-rook618", krel="6.18.56-test", kb="4242", ko=False):
+            import shutil
+            shutil.rmtree(root, ignore_errors=True)
+            (root / "etc/techo5").mkdir(parents=True)
+            (root / "sbin").mkdir()
+            (root / "sbin/init").write_text("x")
+            (root / "sbin/init").chmod(0o755)
+            (root / "etc/techo5/kernel-release").write_text(krel + "\n")
+            (root / "etc/techo5/device.conf").write_text("T5_BOARD=rook618\n" + key + "\n")
+            if kb is not None:
+                (root / "etc/techo5/kernel-build").write_text(kb + "\n")
+            if ko:
+                (root / "lib/modules/6.18.56-test/extra").mkdir(parents=True)
+
+        check = f'if sl_slot_check "{root}"; then echo OK; else echo "NO: $SL_WHY"; fi'
+        rook_lib = lib_for("rook\n")
+        make(); assert sh_out(rook_lib, check).strip() == "OK"
+        make(key="T5_ROOTFS_KEY=arm-cronos618"); assert "not an arm-rook618 root" in sh_out(rook_lib, check)
+        make(key="T5_ROOTFS_KEY=arm"); assert "not an arm-rook618 root" in sh_out(rook_lib, check)
+        make(krel="4.9.337"); assert "not for kernel" in sh_out(rook_lib, check)
+        make(kb="4243"); assert "#4243" in sh_out(rook_lib, check)
+        make(kb=None); assert "predates kernel build ids" in sh_out(rook_lib, check)
+        # a rook slot fails the cronos check (key, and no module tree), a cronos library refuses it
+        make(); assert "arm-cronos618" in sh_out(lib_for("cronos\n"), check)
+
+        # sl_stage_fw on rook: the BCM43569A2 directory of the store, linked; no wifi.cfg; the v183 copy
+        store, run, data, sysm = td / "store", td / "run", td / "data", td / "sysmod"
+        paths = (("/store/", f"{store}/"), ("/run/fw", f"{run}/fw"), ("/data/techo5-linux", f"{data}/techo5-linux"),
+                 ("/sys/module/firmware_class/parameters/path", f"{sysm}/path"))
+
+        def stage(vendor_dir="vendor/firmware", files=("bcm43569a2-firmware.bin", "bcm43569a2.nvm",
+                                                        "BCM43569A2_001.003.004.0142.0191.hcd", "config.txt"),
+                  fpga=None, board_text="rook\n", pin_bits=None):
+            import shutil
+            for d in (store, run, data, sysm):
+                shutil.rmtree(d, ignore_errors=True)
+            sysm.mkdir()
+            run.mkdir()
+            if vendor_dir:
+                v = store / vendor_dir
+                v.mkdir(parents=True)
+                for f in files:
+                    (v / f).write_text(f)
+            (store / "slots/618/lib/firmware").mkdir(parents=True)
+            (store / "slots/618/lib/firmware/regulatory.db").write_text("db")
+            if fpga is not None:
+                (data / "techo5-linux/fw").mkdir(parents=True)
+                (data / "techo5-linux/fw/i2s_to_spi_6ch_v183.bin").write_bytes(fpga)
+            lp = lib_for(board_text, extra=paths)
+            pb = fpga if pin_bits is None else pin_bits
+            pin = "" if pb is None else f"SL_FPGA_LEN={len(pb)}\nSL_FPGA_SHA={hashlib.sha256(pb).hexdigest()}\n"
+            return sh_out(lp, f'{pin}if sl_stage_fw {store}/slots/618; then echo "RC=0 $SL_FPGA"; else echo "RC=1 $SL_FPGA"; fi')
+
+        bits = fake_bitstream(n=ROOK_LEN, seed=b"r", part=b"iCE40UL1K-SWG16")
+        out = stage(fpga=bits)
+        assert "RC=0 ok" in out, out
+        fwd = run / "fw"
+        for f in ("bcm43569a2-firmware.bin", "bcm43569a2.nvm", "BCM43569A2_001.003.004.0142.0191.hcd", "regulatory.db"):
+            assert (fwd / f).is_symlink(), f
+        assert os.readlink(fwd / "bcm43569a2.nvm") == f"{store}/vendor/firmware/bcm43569a2.nvm"
+        assert not (fwd / "wifi.cfg").exists(), "the Spot's firmware view has no MT7668 wifi.cfg"
+        assert (fwd / "i2s_to_spi_6ch_v183.bin").read_bytes() == bits and not (fwd / "i2s_to_spi_6ch_v183.bin").is_symlink()
+        assert (sysm / "path").read_text() == str(run / "fw") or (sysm / "path").read_text() == "/run/fw"
+        # found in a 4.9 slot's vendor tree when the store has none at the top; brcm/ is linked as brcm/
+        out = stage(vendor_dir="slots/b/vendor/firmware/brcm", files=("bcm43569a2-firmware.bin", "bcm43569a2.nvm"))
+        assert "RC=0 missing" in out and f"from {store}/slots/b/vendor/firmware;" in out, out
+        assert (fwd / "brcm" / "bcm43569a2.nvm").is_symlink()
+        # nothing in the store: RC 1, the FPGA state still reported
+        out = stage(vendor_dir=None)
+        assert "RC=1 missing" in out and "NOWHERE" in out, out
+        # a program of the wrong hash is not copied
+        out = stage(fpga=bits[:-1] + b"?", pin_bits=bits)
+        assert "RC=0 bad" in out and not (fwd / "i2s_to_spi_6ch_v183.bin").exists(), out
+        # the MT7668 files mean nothing on the Spot, and the BCM files nothing on cronos
+        out = stage(files=("WIFI_RAM_CODE_MT7668.bin",))
+        assert "RC=1" in out, out
+        out = stage(board_text="cronos\n")
+        assert "RC=1" in out and not (fwd / "bcm43569a2.nvm").exists(), out
+
+        # sl_rook_radios on a fake sysfs: the rfkill pulse only without wlan0, the rebind only on "patchram"
+        fsys = td / "sys"
+
+        def radios(wlan, dmesg_lines, rf=True, driver=True, wlan_after_pulse=True, up_after_bind=True):
+            import shutil
+            shutil.rmtree(fsys, ignore_errors=True)
+            (fsys / "class/net").mkdir(parents=True)
+            if wlan:
+                (fsys / "class/net/wlan0").mkdir()
+            if rf:
+                r0 = fsys / "class/rfkill/rfkill0"
+                r0.mkdir(parents=True)
+                (r0 / "type").write_text("wlan\n")
+                (r0 / "name").write_text("rfkill-usb-wlan\n")
+                (r0 / "state").write_text("1\n")
+                r1 = fsys / "class/rfkill/rfkill1"
+                r1.mkdir(parents=True)
+                (r1 / "type").write_text("bluetooth\n")
+                (r1 / "state").write_text("1\n")
+            drv = fsys / "bus/serial/drivers/hci_uart_bcm"
+            if driver:
+                (drv / "serial0-0").mkdir(parents=True)
+            trace = td / "trace"
+            trace.write_text("")
+            dm = td / "dmesg"
+            dm.write_text("".join(l + "\n" for l in dmesg_lines))
+            pre = (f'dmesg() {{ cat {dm}; }}\n'
+                   f'sleep() {{ echo "sleep $1 rf0=$(cat {fsys}/class/rfkill/rfkill0/state 2>/dev/null) rf1=$(cat {fsys}/class/rfkill/rfkill1/state 2>/dev/null)" >> {trace}\n'
+                   f'  [ "{int(wlan_after_pulse)}" = 1 ] && [ "$(cat {fsys}/class/rfkill/rfkill0/state 2>/dev/null)" = 1 ] && mkdir -p {fsys}/class/net/wlan0\n'
+                   f'  [ "{int(up_after_bind)}" = 1 ] && [ -s {drv}/bind ] && echo "BCM: Bluetooth up: patched" >> {dm}\n'
+                   f'  return 0; }}\n')
+            out = sh_out(lib_for("rook\n"), f'SL_SYS={fsys}\nsl_rook_radios\nwait\necho "WLAN=$SL_WLAN BT=$SL_BT"', pre=pre)
+            bound = (drv / "bind").read_text() if (drv / "bind").exists() else ""
+            unbound = (drv / "unbind").read_text() if (drv / "unbind").exists() else ""
+            return out, trace.read_text(), bound, unbound
+
+        patchram = ["[ 1.2] Bluetooth: hci0: BCM: chip answered (patchram not loaded yet)"]
+        # wlan0 there, the chip patched at its first setup: nothing is touched
+        out, tr, b, u = radios(True, ["[ 1.2] Bluetooth: hci0: BCM: Bluetooth up: patched"])
+        assert "WLAN=up BT=up" in out and tr == "" and b == "" and u == "", (out, tr)
+        # no wlan0: only the wlan rfkill goes 0 then 1 (the Bluetooth one is never touched); wlan0 then comes
+        out, tr, b, u = radios(False, [])
+        assert tr.startswith("sleep 1 rf0=0 rf1=1\n"), tr
+        assert "rf1=0" not in tr and (fsys / "class/rfkill/rfkill0/state").read_text().strip() == "1"
+        assert "WLAN=up BT=as-is" in out and b == "", out
+        assert "pulsed the wlan rfkill: rfkill-usb-wlan" in out, out
+        # no wlan0 and it never comes: 40 half-second waits, not fatal
+        out, tr, b, u = radios(False, [], wlan_after_pulse=False)
+        assert "WLAN=missing" in out and tr.count("sleep 0.5") == 40, (out, tr)
+        # no rfkill at all: said, still waits, not fatal
+        out, tr, b, u = radios(False, [], rf=False, wlan_after_pulse=False)
+        assert "none found" in out and "WLAN=missing" in out, out
+        # "patchram not loaded": the serdev device is bound again, and Bluetooth comes up
+        out, tr, b, u = radios(True, patchram)
+        assert b.strip() == "serial0-0" and u.strip() == "serial0-0" and "BT=up" in out, (out, b, u)
+        # ... and when it does not come up: 15 one-second waits, then on (not fatal)
+        out, tr, b, u = radios(True, patchram, up_after_bind=False)
+        assert "BT=rebound-not-up" in out and tr.count("sleep 1 ") == 15, (out, tr)
+        # the chip never answered: left as it is
+        out, tr, b, u = radios(True, ["[ 1.2] Bluetooth: hci0: BCM: something else"])
+        assert "BT=as-is" in out and b == "" and tr == "", out
+        # no hci_uart_bcm driver
+        out, tr, b, u = radios(True, patchram, driver=False)
+        assert "BT=no-driver" in out and tr == "", out
+
+    # The library stays free of debug access (check-boot.py --system scans it in every system image).
+    chk = load("mt8163_check_boot_rooklib", HERE / "check-boot.py")
+    assert chk.system_code_errors("lib", lib_text) == []
+    print("PASS: sysinit-lib.sh on the Spot: pin and key by /board, slot check, BCM43569A2 firmware view, radios")
+
+
 def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_base, trial_cmdline) -> None:
     """The --system rules of check-boot.py (fixtures from test_recipe's cronos section)."""
     init = (HERE / "sysinit" / "init").read_bytes()
@@ -365,4 +626,6 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
 if __name__ == "__main__":
     test_extract_and_install()
     test_init_static_and_lib()
+    test_rook_fpga()
+    test_rook_lib()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")

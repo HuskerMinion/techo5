@@ -2455,6 +2455,8 @@ def main() -> int:
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
+        test_sysinit.test_rook_fpga()
+        test_sysinit.test_rook_lib()
     finally:
         shutil.rmtree(patched, ignore_errors=True)
         shutil.rmtree(HERE / "__pycache__", ignore_errors=True)
