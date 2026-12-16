@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Offline checks for the Echo Spot 6.18 root filesystem variant (tools/linux/rook618, stage S5).
+
+    python3 -B tools/test_rook618_rootfs.py
+
+Covers: device.conf (board, update key, built-in Wi-Fi and Bluetooth, partitions by name), the mdev rules,
+build-rootfs.sh's refusals, deploy-rootfs.sh's rook618 checks (run before anything is built), the mkrootfs.sh
+kernel-id step (run on a synthetic tarball), and that the other boards' build paths are untouched.
+Nothing here builds a daemon, touches the network or a device.
+"""
+import io
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+LINUX = Path(__file__).resolve().parent / "linux"
+OVER = LINUX / "rook618" / "overlay"
+
+
+def sh(script, env=None, cwd=None):
+    return subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=env, cwd=cwd)
+
+
+def kid_tar(path, files, prefix=""):
+    with tarfile.open(path, "w:gz") as t:
+        for name, data in files.items():
+            ti = tarfile.TarInfo(prefix + name)
+            b = data.encode()
+            ti.size = len(b)
+            t.addfile(ti, io.BytesIO(b))
+
+
+GOOD = {"etc/techo5/kernel-release": "6.18.56-mt8163\n", "etc/techo5/kernel-build": "4242\n"}
+
+
+class Rook618(unittest.TestCase):
+    def test_device_conf(self):
+        conf = OVER / "etc/techo5/device.conf"
+        txt = conf.read_text()
+        self.assertIn("\nT5_BOARD=rook618\n", txt)
+        self.assertIn("\nT5_ROOTFS_KEY=arm-rook618\n", txt)  # the line the 6.18 init checks, verbatim
+        self.assertNotIn("\r", txt)
+        for absent in ("KERNEL_UPDATE", "VENDOR_VDEC_STORE", "WIFI_DRIVER_CONF", "BT_UART", "BT_HCD", "BT_BAUD"):
+            self.assertNotRegex(txt, r"(?m)^" + absent + "=", absent)
+        self.assertRegex(txt, r"(?m)^RTC_GUARD=1$")
+        # sourced the way boot.sh does, with sysfs's partition names faked
+        with tempfile.TemporaryDirectory() as td:
+            for n, name in ((9, "boot"), (11, "system"), (13, "userdata")):
+                d = Path(td) / f"mmcblk0p{n}"
+                d.mkdir()
+                (d / "uevent").write_text(f"MAJOR=179\nPARTN={n}\nPARTNAME={name}\n")
+            c = txt.replace("/sys/class/block/", f"{td}/")
+            self.assertEqual(c.count(td), 1)
+            Path(td, "conf").write_text(c)
+            r = sh(f'. {td}/conf\necho "$T5_BOARD|$T5_ROOTFS_KEY|$STORE_DEV|$DATA_DEV|$WIFI_MODULE|$BT_MODULE|$HW_WAIT|$WIFI_POWER_SAVE"')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "rook618|arm-rook618|/dev/mmcblk0p11|/dev/mmcblk0p13|builtin|builtin|"
+                         "/dev/snd/controlC0 /sys/class/backlight/display-backlight/brightness|off")
+        # the key differs from the Spot's 4.9 one (plain arm) and the Show 5's 6.18 one
+        self.assertNotIn("arm-rook618", (LINUX / "cronos618/overlay/etc/techo5/device.conf").read_text())
+        # the 6.18 library checks this very key on the Spot
+        lib = (LINUX / "mt8163/kernel/sysinit/sysinit-lib.sh").read_text()
+        self.assertIn("SL_ROOTFS_KEY=arm-rook618", lib)
+        # boot.sh's builtin paths exist for both
+        tl = (LINUX / "techo5-lib.sh").read_text()
+        self.assertIn('if [ "$mod" = builtin ]; then', tl)
+        self.assertIn('[ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]', tl)
+
+    def test_mdev(self):
+        base = (LINUX / "rootfs/etc/mdev.conf").read_text()
+        mine = (OVER / "etc/mdev.conf").read_text()
+        self.assertTrue(mine.startswith(base), "the rook618 mdev.conf must start with the shared one")
+        for rule in ("dri/.*", "video[0-9]*", "media[0-9]*", "snd/.*"):
+            self.assertRegex(mine, r"(?m)^" + re.escape(rule) + r"\s+0:0 \d+$")
+        self.assertRegex(mine, r"(?m)^mali0\s+0:0 600$")
+        self.assertNotRegex(mine, r"(?m)^Vcodec")  # no hardware video decoder on the Spot's 6.18 kernel
+
+    def test_overlay_has_no_blobs(self):
+        files = sorted(str(p.relative_to(OVER)) for p in OVER.rglob("*") if p.is_file())
+        self.assertEqual(files, ["etc/mdev.conf", "etc/techo5/device.conf"])
+
+    def test_build_rootfs_refusals(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("KERNEL_IMAGE", "KERNEL_ID_TGZ")}
+        script = LINUX / "rook618" / "build-rootfs.sh"
+        r = subprocess.run(["bash", str(script), "/nonexistent/out.tar.gz"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("KERNEL_ID_TGZ", r.stderr)
+        r = subprocess.run(["bash", str(script), "/nonexistent/out.tar.gz"], env=dict(env, KERNEL_IMAGE="/x/boot-rook.img",
+                           KERNEL_ID_TGZ="/x/k.tgz"), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("KERNEL_IMAGE", r.stderr)
+        txt = script.read_text()
+        self.assertIn("export BUILD_TAGS=spot", txt)
+        self.assertIn("export DEVICE_OVERLAY=$HERE/overlay", txt)
+
+    def _deploy(self, td, **env_over):
+        """deploy-rootfs.sh up to its first build step; TECHO5_INPUTS has no models, so a run that passes the
+        rook618 checks stops at the models check of --out, before any build or network use."""
+        env = {k: v for k, v in os.environ.items() if k not in ("KERNEL_IMAGE", "KERNEL_ID_TGZ", "MODULES_TGZ", "HOST")}
+        env.update(DEVICE_OVERLAY=str(OVER), TECHO5_INPUTS=str(Path(td) / "no-inputs"), GO="/nonexistent/go")
+        env.update(env_over)
+        return subprocess.run(["bash", str(LINUX / "deploy-rootfs.sh"), "--out", str(Path(td) / "out.tar.gz")],
+                              env=env, capture_output=True, text=True)
+
+    def test_deploy_rootfs_checks_first(self):
+        with tempfile.TemporaryDirectory() as td:
+            r = self._deploy(td)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("needs KERNEL_ID_TGZ", r.stderr)
+            good = Path(td) / "kid.tgz"
+            kid_tar(good, GOOD)
+            r = self._deploy(td, KERNEL_ID_TGZ=str(good), KERNEL_IMAGE=str(Path(td) / "boot-rook.img"))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("KERNEL_IMAGE is not taken", r.stderr)
+            bad = Path(td) / "bad.tgz"
+            kid_tar(bad, dict(GOOD, **{"lib/modules/x/extra/y.ko": "ko"}))
+            r = self._deploy(td, KERNEL_ID_TGZ=str(bad))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("must hold exactly", r.stderr)
+            r = self._deploy(td, KERNEL_ID_TGZ=str(Path(td) / "missing.tgz"))
+            self.assertIn("needs KERNEL_ID_TGZ", r.stderr)
+            # a good tarball passes: the run goes on to the (missing) models, nothing was built
+            r = self._deploy(td, KERNEL_ID_TGZ=str(good))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("no wake word models", r.stderr)
+            self.assertNotIn("building", r.stdout)
+            # the Show 5 on 6.18 is not asked for a kernel id
+            r = self._deploy(td, DEVICE_OVERLAY=str(LINUX / "cronos618" / "overlay"))
+            self.assertIn("no wake word models", r.stderr)
+
+    def test_deploy_rootfs_stages_the_kernel_id(self):
+        dep = (LINUX / "deploy-rootfs.sh").read_text()
+        m = re.search(r'\nelif \[ "\$board" = rook618 \]; then\n(.*?)\nelse\n\trm -rf "\$STAGE/overlay/usr/share/licenses/wireless-regdb"\nfi', dep, re.S)
+        self.assertIsNotNone(m, "the rook618 staging branch moved")
+        self.assertIn('cp "$KERNEL_ID_TGZ" "$STAGE/inputs/kernel-id.tar.gz"', m.group(1))
+        self.assertIn("wireless-regdb", m.group(1))
+        self.assertNotIn("MODULES_TGZ", m.group(1))
+        # no 64-bit ffmpeg, no panfrost or kbase GPU helper, no video decoder for rook618 in S5
+        f64 = re.search(r'^([a-z0-9|]+)\)\n\tF64=', dep, re.M)
+        self.assertNotIn("rook618", f64.group(1).split("|"))
+        gpu = re.search(r'^if (.*); then\n\tG=\$ROOT/bin/techo5-gpu-arm M=\$ROOT/bin/techo5-mesa-arm\.tar\.gz', dep, re.M)
+        self.assertNotIn("rook618", gpu.group(1))
+        self.assertIn('if [ -z "$board" ]; then\n\tG=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm-kbase.tar.gz', dep)
+        # the late KERNEL_IMAGE board list still refuses it as well
+        self.assertIn("athena|skylight|thinksmart|cronos618) ;;", dep)
+
+    def test_mkrootfs_kernel_id_step(self):
+        txt = (LINUX / "mkrootfs.sh").read_text()
+        m = re.search(r'\nif \[ -f "\$IN/inputs/kernel-id.tar.gz" \]; then\n.*?\nfi\n', txt, re.S)
+        self.assertTrue(m, "mkrootfs.sh lost the kernel-id step")
+        self.assertLess(txt.index('if [ -f "$IN/inputs/modules.tar.gz" ]; then'), m.start())
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+
+            def run(files, prefix="", regdb=True, modules=False):
+                (td / "in/inputs").mkdir(parents=True, exist_ok=True)
+                kid_tar(td / "in/inputs/kernel-id.tar.gz", files, prefix)
+                mt = td / "in/inputs/modules.tar.gz"
+                if modules:
+                    mt.write_bytes(b"x")
+                elif mt.exists():
+                    mt.unlink()
+                R = td / "root"
+                shutil.rmtree(R, ignore_errors=True)
+                (R / "etc/techo5").mkdir(parents=True)
+                if regdb:
+                    (R / "lib/firmware").mkdir(parents=True)
+                    for f in ("regulatory.db", "regulatory.db.p7s"):
+                        (R / "lib/firmware" / f).write_text("x")
+                    (R / "usr/share/licenses/wireless-regdb").mkdir(parents=True)
+                    (R / "usr/share/licenses/wireless-regdb/LICENSE").write_text("ISC")
+                return sh(f'set -e\nsay() {{ :; }}\nIN={td}/in\nR={R}\n{m.group(0)}\n'), R
+
+            r, R = run(GOOD)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((R / "etc/techo5/kernel-release").read_text(), "6.18.56-mt8163\n")
+            self.assertEqual((R / "etc/techo5/kernel-build").read_text(), "4242\n")
+            self.assertFalse((R / "lib/modules").exists())
+            r, R = run(GOOD, prefix="./")  # a tarball made with -C dir . works too
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((R / "etc/techo5/kernel-build").read_text(), "4242\n")
+            for bad, why in (
+                (dict(GOOD, **{"etc/techo5/kernel-build": "12a\n"}), "not a kernel kernel-build"),
+                (dict(GOOD, **{"etc/techo5/kernel-build": "1\n2\n"}), "not one line"),
+                (dict(GOOD, **{"etc/techo5/kernel-release": "six\n"}), "not a kernel kernel-release"),
+                ({"etc/techo5/kernel-release": "6.18.56\n"}, "must hold exactly"),
+                (dict(GOOD, **{"etc/techo5/device.conf": "T5_BOARD=x\n"}), "must hold exactly"),
+            ):
+                r, _ = run(bad)
+                self.assertNotEqual(r.returncode, 0, why)
+                self.assertIn(why, r.stderr)
+            r, _ = run(GOOD, regdb=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("regulatory.db", r.stderr)
+            r, _ = run(GOOD, modules=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("do not go together", r.stderr)
+
+    def test_other_boards_untouched(self):
+        # nothing in the shared overlay mentions the new board or key
+        for p in (LINUX / "rootfs").rglob("*"):
+            if p.is_file():
+                self.assertNotIn("rook618", p.read_text(errors="ignore"), p)
+        # the cronos618 build is as it was: modules, its own key
+        dep = (LINUX / "deploy-rootfs.sh").read_text()
+        self.assertIn('if [ "$board" = cronos618 ]; then\n\t[ -n "${MODULES_TGZ:-}" ]', dep)
+        self.assertIn("T5_ROOTFS_KEY=arm-cronos618", (LINUX / "cronos618/overlay/etc/techo5/device.conf").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
