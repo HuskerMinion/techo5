@@ -58,8 +58,10 @@ const vendorBeamformerSkipped = false
 // resetsOnMute is false: the mute here leaves the converter alone.
 func resetsOnMute() bool { return false }
 
-// fallbackDevice is the capture device used when the card's PCM could not be found by name: 22 on
-// LineageOS's 4.9, and on TECHO5's 6.18 the card's second PCM (hw:0,1, after MultiMedia1_Playback at 0).
+// fallbackDevice is the capture device on card Card where captureDevice does not use a named one: 22
+// on LineageOS's 4.9, and on TECHO5's 6.18, only when no mt8163rook card is found at all, the card's
+// second PCM (hw:0,1, after MultiMedia1_Playback at 0). A mt8163rook card without a "Microphones"
+// stream is an error, not this.
 func fallbackDevice(mainline bool) int {
 	if mainline {
 		return 1

@@ -8,8 +8,8 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // ("mediatekdrmfb"): 480 by 480, 32 bits, 960 lines virtual so two pages pan, and nothing shown until
 // it is unblanked. Its backlight is "display-backlight", 0 to 1023, which backlightNode already falls
 // back to where the 4.9 LED node is missing.
-func init() {
-	if layout.SpotMainline() {
-		unblankOnOpen = true
-	}
-}
+func init() { unblankOnOpen = spotUnblank(layout.SpotMainline()) }
+
+// spotUnblank is unblankOnOpen as a function of whether the kernel is mainline: only 6.18's fbdev
+// emulation needs it.
+func spotUnblank(mainline bool) bool { return mainline }
