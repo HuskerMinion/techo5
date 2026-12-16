@@ -5,8 +5,11 @@ package speaker
 import (
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/i2c"
 )
 
@@ -60,10 +63,165 @@ type ampRegs interface {
 	WriteReg(reg, val uint8) error
 }
 
+// brownieMAX98396Glob matches a bound MAX98396 amplifier on any I2C bus (0-003d on Echo Dot 4th gen
+// MAX98396 revisions). Matching a bound device entry rather than the driver directory itself avoids
+// false positives when the max98396 driver is built into the kernel on a TAS5805M unit.
+var brownieMAX98396Glob = "/sys/bus/i2c/drivers/max98396/[0-9]*-*"
+
+// brownieMAX98396 reports whether a MAX98396 speaker amplifier is bound on any I2C bus.
+func brownieMAX98396() bool {
+	matches, _ := filepath.Glob(brownieMAX98396Glob)
+	return len(matches) > 0
+}
+
+// The MAX98396 speaker calibration from the stock Echo Dot 4th gen /system/vendor/etc/mixer_paths.xml,
+// path "normal-playback speaker-maxim" (paired in that file with the TI path's "Master TAS5805m
+// Playback Volume A" = 110, the level brownie's DriverTuning was measured at):
+//
+//	Speaker Volume A    = 11   (analog vol)
+//	Digital Volume A    = 126  (-0.5 dB)
+//	DC Blocker Switch A = 1
+//	Ramp Up Switch A    = 1
+//	Speaker Safe Mode A = 0    (cleared only after the four controls above read back as written)
+const (
+	brownieMAX98396SafeMode = "Speaker Safe Mode A"
+	brownieMAX98396Speaker  = 11  // analog vol
+	brownieMAX98396Digital  = 126 // -0.5 dB
+)
+
+var brownieMAX98396Levels = []struct {
+	name string
+	v    uint32
+}{
+	{"Speaker Volume A", brownieMAX98396Speaker},
+	{"Digital Volume A", brownieMAX98396Digital},
+	{"DC Blocker Switch A", 1},
+	{"Ramp Up Switch A", 1},
+}
+
+func init() {
+	boardAmpSetup = brownieAmpSetup
+	boardAmpQuiet = brownieAmpQuiet
+}
+
+// brownieAmpSetup configures the MAX98396 on Echo Dot 4th gen revisions that have one, leaving
+// TAS5805M boards untouched.
+func brownieAmpSetup(m ampMixer) error {
+	if !brownieMAX98396() {
+		return nil
+	}
+	if m == nil {
+		return errors.New("speaker: the mixer is not held")
+	}
+	if err := brownieMAX98396Set(m); err != nil {
+		return err
+	}
+	slog.Info("speaker: amplifier set",
+		"speaker_control", brownieMAX98396Speaker,
+		"digital_control", brownieMAX98396Digital,
+		"safe_mode", false)
+	return nil
+}
+
+// brownieAmpQuiet engages the MAX98396 -30 dB safe mode cap on Close and before setup, leaving
+// TAS5805M boards untouched. It never clears safe mode.
+func brownieAmpQuiet(m ampMixer) error {
+	if !brownieMAX98396() || m == nil {
+		return nil
+	}
+	return brownieMAX98396SafeOn(m)
+}
+
+// brownieMAX98396Set writes the stock Dot 4 speaker-maxim level controls, reads each one back, and
+// clears "Speaker Safe Mode A" only if every control read back as written. On any failure it leaves
+// safe mode on (setting it back to 1) and returns an error so playback stays silent for that open.
+func brownieMAX98396Set(m ampMixer) error {
+	// The cap goes on, and is seen on, before any level is written: a safe mode stuck at 0 would
+	// otherwise pass the final readback with the cap never having engaged.
+	if err := brownieMAX98396SafeOn(m); err != nil {
+		return err
+	}
+	ctls := make([]alsa.Control, len(brownieMAX98396Levels))
+	for i, l := range brownieMAX98396Levels {
+		c, err := m.Find(l.name)
+		if err != nil {
+			_ = brownieMAX98396SafeOn(m)
+			return fmt.Errorf("speaker: amplifier control %q: %w", l.name, err)
+		}
+		if err := m.Set(c, l.v); err != nil {
+			_ = brownieMAX98396SafeOn(m)
+			return fmt.Errorf("speaker: writing %q: %w", l.name, err)
+		}
+		ctls[i] = c
+	}
+	for i, l := range brownieMAX98396Levels {
+		if err := brownieMAX98396Verify(m, ctls[i], l.name, l.v); err != nil {
+			_ = brownieMAX98396SafeOn(m)
+			return err
+		}
+	}
+	c, err := m.Find(brownieMAX98396SafeMode)
+	if err != nil {
+		return fmt.Errorf("speaker: amplifier control %q: %w", brownieMAX98396SafeMode, err)
+	}
+	if err := m.Set(c, 0); err != nil {
+		_ = brownieMAX98396SafeOn(m)
+		return fmt.Errorf("speaker: writing %q: %w", brownieMAX98396SafeMode, err)
+	}
+	if err := brownieMAX98396Verify(m, c, brownieMAX98396SafeMode, 0); err != nil {
+		_ = brownieMAX98396SafeOn(m)
+		return err
+	}
+	return nil
+}
+
+// brownieMAX98396Verify reads c back and checks that it returned at least one value and every value
+// matches want.
+func brownieMAX98396Verify(m ampMixer, c alsa.Control, name string, want uint32) error {
+	got, err := m.Get(c)
+	if err != nil {
+		return fmt.Errorf("speaker: reading %q back: %w", name, err)
+	}
+	if len(got) == 0 {
+		return fmt.Errorf("speaker: %q read back no values", name) // nothing read is nothing checked
+	}
+	for i, g := range got {
+		if g != want {
+			return fmt.Errorf("speaker: %q value %d reads %d, not %d", name, i, g, want)
+		}
+	}
+	return nil
+}
+
+// brownieMAX98396SafeOn puts the MAX98396 in safe mode (-30 dB cap) and reads it back.
+func brownieMAX98396SafeOn(m ampMixer) error {
+	c, err := m.Find(brownieMAX98396SafeMode)
+	if err != nil {
+		return fmt.Errorf("speaker: amplifier control %q: %w", brownieMAX98396SafeMode, err)
+	}
+	if err := m.Set(c, 1); err != nil {
+		return fmt.Errorf("speaker: writing %q: %w", brownieMAX98396SafeMode, err)
+	}
+	return brownieMAX98396Verify(m, c, brownieMAX98396SafeMode, 1)
+}
+
+// brownieIdleGate returns the TAS5805M I2C sleep/wake gate on TAS5805M units, and nil on MAX98396
+// units: the MAX98396 driver powers the amplifier with the stream and exposes no idle/sleep mixer
+// control (as on the Echo Dot 5th gen, paths_cannoli.go), so it is left always on.
+func brownieIdleGate() *ampGate {
+	if brownieMAX98396() {
+		return nil
+	}
+	return &ampGate{state: tas5805m{}}
+}
+
 // tas5805m is the idle gate's state (idleGate): Deep Sleep, or Play again.
 type tas5805m struct{}
 
 func (tas5805m) set(play bool) error {
+	if brownieMAX98396() {
+		return nil
+	}
 	b, err := i2c.Open(ampBus, ampAddr, true)
 	if err != nil {
 		return err

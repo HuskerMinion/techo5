@@ -846,6 +846,20 @@ func (p *Player) Reopen() {
 		return
 	}
 	p.apply(initSequence)
+	if !p.mainline && boardAmpQuiet != nil {
+		if mixer := heldAmpMixer(p); mixer != nil {
+			if err := boardAmpQuiet(mixer); err != nil {
+				slog.Error("speaker: putting the amplifier in safe mode failed", "err", err)
+			}
+		}
+	}
+	if !p.mainline && boardAmpSetup != nil {
+		if mixer := heldAmpMixer(p); mixer != nil {
+			if err := boardAmpSetup(mixer); err != nil {
+				slog.Error("speaker: amplifier setup failed; leaving safe mode on", "err", err)
+			}
+		}
+	}
 	p.apply(headphoneOff)
 	p.apply(p.path(OutputSpeaker))
 	p.jackAwake()
@@ -888,13 +902,36 @@ func (p *Player) watchJack(ctx context.Context) {
 	}
 }
 
+// boardAmpSetup and boardAmpQuiet are board-specific amplifier hooks set by build-tagged board
+// files (for example amp_brownie.go for the Echo Dot 4th gen MAX98396 revision). Nil elsewhere.
+var (
+	boardAmpSetup func(ampMixer) error
+	boardAmpQuiet func(ampMixer) error
+)
+
+// heldAmpMixer returns the held mixer for board amplifier setup/quiet hooks. A variable for tests.
+var heldAmpMixer = func(p *Player) ampMixer {
+	if _, m := p.device(); m != nil {
+		return m
+	}
+	return nil
+}
+
+// heldKctlMixer returns the held mixer for applyAll. A variable for tests.
+var heldKctlMixer = func(p *Player) kctlMixer {
+	if _, m := p.device(); m != nil {
+		return m
+	}
+	return nil
+}
+
 // apply writes a mixer sequence in order, logging failures and continuing.
 func (p *Player) apply(seq []kctl) { _ = p.applyAll(seq) }
 
 // applyAll is apply that says whether every write was made: false with no mixer held, or when one
 // failed (each failure is logged as apply logs it).
 func (p *Player) applyAll(seq []kctl) bool {
-	_, mixer := p.device()
+	mixer := heldKctlMixer(p)
 	if mixer == nil {
 		return false
 	}
@@ -1001,6 +1038,12 @@ func (p *Player) Run(ctx context.Context) error {
 		slog.Info("speaker: amplifier set", "digital_control", cronosAmpDigital, "db", -63.5+0.5*float64(cronosAmpDigital),
 			"speaker_control", cronosAmpSpeaker, "safe_mode", false)
 		ampFault = make(chan error, 1)
+	}
+	if !p.mainline && boardAmpSetup != nil {
+		if err := boardAmpSetup(heldAmpMixer(p)); err != nil {
+			slog.Error("speaker: amplifier setup failed; silent until the player restarts", "err", err)
+			return err
+		}
 	}
 	p.route()
 	// Written on every start, even at 0 dB: 110 (0 dB) is the TAS5805M driver's own default (probe
@@ -2378,4 +2421,11 @@ func (p *Player) initializeMixer() {
 		return
 	}
 	p.apply(initSequence)
+	if boardAmpQuiet != nil {
+		if mixer := heldAmpMixer(p); mixer != nil {
+			if err := boardAmpQuiet(mixer); err != nil {
+				slog.Error("speaker: putting the amplifier in safe mode failed", "err", err)
+			}
+		}
+	}
 }

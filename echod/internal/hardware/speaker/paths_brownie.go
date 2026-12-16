@@ -23,19 +23,31 @@ const (
 // The Echo Dot 4th gen (brownie) plays the way the Echo Dot 5th gen does (paths_cannoli.go), on brownie's
 // MT8512: DL2 Playback (mt-snd-card's device 1, DAPM inputs I40/I41) through the interconnect into
 // O04/O05, the eTDM2 output, I2S at a fixed 96 kHz, two channels, 32 bits (the device tree's
-// etdm2-out-force-*), to a TI TAS5805M at i2c 0-002c. Read on one unit (2026-12-04, slot-B Linux): with
-// "O04 I40 Switch" and "O05 I41 Switch" on (off from boot) a tone through DL2 at 96 kHz plays from the
-// speaker, at the amplifier's "Master TAS5805m Playback Volume A" of 110 (0 dB, where the driver leaves
-// it, and gain.go's scale). The amplifier is the 2nd gen Echo Show's part on the same Amazon driver, so
-// its level is gain.go's (mayHaveTAS5805M), not the path's.
-var initSequence = []kctl{
+// etdm2-out-force-*), to a TI TAS5805M at i2c 0-002c or, on some hardware revisions (techo5-dot#121), a
+// Maxim MAX98396 at i2c 0-003d. Read on a TAS5805M unit (2026-12-04, slot-B Linux): with "O04 I40 Switch"
+// and "O05 I41 Switch" on (off from boot) a tone through DL2 at 96 kHz plays from the speaker, at the
+// amplifier's "Master TAS5805m Playback Volume A" of 110 (0 dB, where the driver leaves it; the level
+// brownie's DriverTuning was measured at). On MAX98396 units, the amplifier boots with "Speaker Safe Mode A"
+// enabled (-30 dB cap); its Fire OS calibration from the stock Echo Dot 4th gen /system/vendor/etc/mixer_paths.xml
+// ("normal-playback speaker-maxim" path, paired in that file with the TI path at 110) is written, read back,
+// and only then taken out of safe mode by amp_brownie.go.
+
+// brownieDL2Route routes DL2 (I40/I41) into eTDM2 (O04/O05); applied at init and on every stream open.
+var brownieDL2Route = []kctl{
 	{name: "O04 I40 Switch", level: 1},
 	{name: "O05 I41 Switch", level: 1},
+}
+
+var initSequence = []kctl{
+	brownieDL2Route[0],
+	brownieDL2Route[1],
 	{name: "O04 I20 Switch", level: 0, ifPresent: true},
 	{name: "O05 I21 Switch", level: 0, ifPresent: true},
 }
 
-// cannoliSpeaker is the one path: nothing to set on it, the amplifier's level being gain.go's.
+// cannoliSpeaker is the one path: TAS5805M boards keep the driver's 0 dB default (110, no control
+// written), and MAX98396 boards set and verify their stock Dot 4 speaker-maxim levels before clearing
+// "Speaker Safe Mode A" (amp_brownie.go).
 var cannoliSpeaker = []kctl{}
 
 var pathSequence = map[Output][]kctl{
@@ -47,7 +59,7 @@ var pathSequence = map[Output][]kctl{
 // headphoneOff is nothing: there is no jack to leave.
 var headphoneOff = []kctl{}
 
-// gainOnPath is off: the Speaker gain setting goes to the TAS5805M's own control (gain.go).
+// gainOnPath is off: no Speaker gain is offered on brownie (see mayHaveTAS5805M).
 const gainOnPath = false
 
 // withSpeakerGain is seq unchanged: the gain is not on the path.
@@ -120,7 +132,7 @@ const softRef = true
 
 // speakerFormat is eTDM2's own rate, 96 kHz, so the AFE has nothing to convert on the way out; the FE
 // gets 16-bit samples and the back end widens them to its 32-bit slots.
-var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: initSequence[0:2]}
+var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: brownieDL2Route}
 
 // formatFor is the one format, whatever the output is called.
 func formatFor(Output) cardFormat { return speakerFormat }
@@ -134,13 +146,15 @@ const AmpSwitch = ""
 // MuteSwitch is empty: no separate amplifier mute.
 const MuteSwitch = ""
 
-// idleGate is the amplifier's own state, Deep Sleep while nothing has wanted the speaker for idleAfter
-// (idle.go, amp_brownie.go): the card has no control for it.
-var idleGate = &ampGate{state: tas5805m{}}
+// idleGate is the TAS5805M's I2C Deep Sleep / Play state while nothing has wanted the speaker for
+// idleAfter (idle.go, amp_brownie.go); nil on MAX98396 units, where the driver powers the amplifier
+// with the stream and exposes no idle/sleep control (as on the Echo Dot 5th gen).
+var idleGate = brownieIdleGate()
 
-// mayHaveTAS5805M is false though the amplifier is a TAS5805M: its level stays where the driver leaves
-// it (0 dB), the one the tuning's cone limit was set for (DriverTuning), so no Speaker gain is offered
-// (GainAvailable, gain.go).
+// mayHaveTAS5805M is false though some units have a TAS5805M: both amplifiers stay at Amazon's fixed
+// calibration from the stock Echo Dot 4th gen mixer_paths.xml (TI at 110 / 0 dB default, MAX98396 at
+// the speaker-maxim path's levels in amp_brownie.go), the level the tuning's cone limit was set for
+// (DriverTuning), so no Speaker gain is offered (GainAvailable, gain.go).
 const mayHaveTAS5805M = false
 
 // OutputBoost is make-up gain on the output.

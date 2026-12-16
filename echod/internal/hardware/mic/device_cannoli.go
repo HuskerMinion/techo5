@@ -3,13 +3,9 @@
 package mic
 
 import (
-	"fmt"
-	"log/slog"
-	"math"
 	"path/filepath"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
 // The Echo Dot 5th gen (cannoli) capture path: the converter's own stream on the speaker's card, without
@@ -131,34 +127,15 @@ var cannoliKernel = athenaKernel{
 // AK5704 boards: same microphones, another converter (i2c 4-0010 on stock 5.4, 3-0010 on mainline 6.12).
 // cannoli_hwfixup brings up the one that answers and links the card to it. Its slots 3, 2, 1 carry the
 // TI's channels 1, 2, 3, so ch0..ch2 are the same microphones on both boards; slot 0 is unwired.
-var cannoliAKMGlob = "/sys/bus/i2c/drivers/ak5704/*-0010"
-
-var cannoliAKMControls = []athenaControl{
-	{"AK5704 Pull-down Disable bits PSW0N", 1},
-	{"AK5704 Pull-down Disable bits PSW1N", 1},
-	{"AK5704 Pull-down Disable bits PSW2N", 1},
-	{"AK5704 Clock Mode Select", 2}, // MKCI PLL Mode
-	{"AK5704 SDTO Data Length", 2},  // 32-bit Linear
-	{"AK5704 TDM Mode Select", 1},   // TDM128
-	{"AK5704 ADC1A Enable", 1},
-	{"AK5704 ADC1B Enable", 1},
-	{"AK5704 ADC2A Enable", 1},
-	{"AK5704 ADC2B Enable", 1},
-	{"AK5704 SDTO1 MUX", 0}, // ADC1
-	{"AK5704 SDTO2 MUX", 0}, // ADC2
-	{"O26 I45 Switch", 1},
-	{"O27 I44 Switch", 1},
-	{"O28 I43 Switch", 1},
-	{"O29 I42 Switch", 1},
-}
+var cannoliAKMControls = ak5704Controls(
+	athenaControl{"O26 I45 Switch", 1},
+	athenaControl{"O27 I44 Switch", 1},
+	athenaControl{"O28 I43 Switch", 1},
+	athenaControl{"O29 I42 Switch", 1},
+)
 
 // cannoliAKMKernel is cannoliKernel with the AK5704's controls; akmGain sets its gain.
-var cannoliAKMKernel = func() athenaKernel {
-	k := cannoliKernel
-	k.controls = cannoliAKMControls
-	k.gainControl = ""
-	return k
-}()
+var cannoliAKMKernel = ak5704Kernel(cannoliKernel, cannoliAKMControls)
 
 // Mainline Linux's tlv320adcx140 driver wakes the converter at codec probe and uses
 // CH1..4_ASI_EN Switch, Digital CH1..4 Out Volume (201 = 0 dB), and Analog CH%d Mic Gain Volume.
@@ -189,12 +166,6 @@ var cannoliTIMainlineKernel = func() athenaKernel {
 // cannoliTIMainline is whether mainline Linux's tlv320adcx140 driver is bound.
 func cannoliTIMainline() bool {
 	matches, _ := filepath.Glob(cannoliTIMainlineGlob)
-	return len(matches) > 0
-}
-
-// cannoliAKM is whether the AK5704's driver is bound on any I2C bus.
-func cannoliAKM() bool {
-	matches, _ := filepath.Glob(cannoliAKMGlob)
 	return len(matches) > 0
 }
 
@@ -232,54 +203,3 @@ func resetsOnMute() bool { return false }
 
 // openDevice is the paired capture on the speaker's card.
 func openDevice() (capture, error) { return openAthena() }
-
-// setBoardGain sets the converter's gain per microphone (athenaGain on the TLV320ADC5140, akmGain on the
-// AK5704), on the card the converter is linked to, the speaker's (captureDevice gives Card).
-func setBoardGain(m *alsa.Mixer, db int) bool {
-	if athenaRunning() == &cannoliAKMKernel {
-		akmGain(m, db)
-		return true
-	}
-	athenaGain(m, db)
-	return true
-}
-
-// akmSteps splits db into the AK5704's amplifier (3 dB steps, 0..15) and digital volume (0.375 dB
-// steps, 145 = 0 dB). At the same setting it reads the speech band within 1 dB of an Echo 2nd gen
-// beside it.
-func akmSteps(db int) (amp, digital uint32) {
-	total := float64(db)
-	a := min(max(math.Floor(total/3), 0), 15)
-	d := min(max(145+math.Round((total-3*a)/0.375), 0), 255)
-	return uint32(a), uint32(d)
-}
-
-// akmGain sets the AK5704's four inputs to db (akmSteps), each value held to what its control allows.
-func akmGain(m *alsa.Mixer, db int) {
-	amp, digital := akmSteps(db)
-	for _, in := range []string{"1A", "1B", "2A", "2B"} {
-		for _, w := range []struct {
-			name string
-			v    uint32
-		}{{"AK5704 MIC Amp Gain " + in, amp}, {"AK5704 Input Digital Volume " + in, digital}} {
-			c, err := m.Lookup(w.name)
-			if err != nil {
-				slog.Warn("athena: mixer control not on this unit", "control", w.name)
-				continue
-			}
-			if err := m.Set(c, akmClamp(c, w.v)); err != nil {
-				slog.Error("setting the microphone gain failed", "control", w.name, "err", err)
-				return
-			}
-		}
-	}
-	slog.Info("microphone gain", "db", db, "converter", "ak5704", "amp_db", fmt.Sprint(3*amp), "digital", digital)
-}
-
-// akmClamp holds v to c's range, as athenaGain does.
-func akmClamp(c alsa.Control, v uint32) uint32 {
-	if c.Max > c.Min {
-		return uint32(min(max(int64(v), c.Min), c.Max))
-	}
-	return v
-}
