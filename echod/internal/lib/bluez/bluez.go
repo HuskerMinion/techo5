@@ -117,6 +117,10 @@ type Adapter struct {
 	songs map[dbus.ObjectPath]PlayerTrack
 	agent *agent
 	stop  func()
+
+	// Guarded by pairingMu.
+	pairableHolds int
+	discoverable  bool
 }
 
 // Open connects to bluetoothd and takes the first adapter. It fails while bluetoothd or the
@@ -148,9 +152,39 @@ func (a *Adapter) Close() error {
 	if a.stop != nil {
 		a.stop()
 	}
-	if a.agent != nil {
-		_ = a.conn.Object(service, "/org/bluez").Call(agentMgrIfc+".UnregisterAgent", 0, agentPath).Err
+	pairingMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	if a.discoverable {
+		a.discoverable = false
+		if adapterDiscoverable[a.path] > 0 {
+			adapterDiscoverable[a.path]--
+			if adapterDiscoverable[a.path] == 0 {
+				delete(adapterDiscoverable, a.path)
+			}
+		}
 	}
+	if a.pairableHolds > 0 {
+		if pairableHolders[a.path] >= a.pairableHolds {
+			pairableHolders[a.path] -= a.pairableHolds
+		} else {
+			pairableHolders[a.path] = 0
+		}
+		if pairableHolders[a.path] == 0 {
+			delete(pairableHolders, a.path)
+		}
+		a.pairableHolds = 0
+		if pairableHolders[a.path] == 0 && adapterDiscoverable[a.path] == 0 {
+			_ = disableAdapterPairableLocked(ctx, a.obj)
+		}
+	}
+	if registeredAdapter == a {
+		registeredAdapter = nil
+	}
+	if a.agent != nil {
+		_ = a.conn.Object(service, "/org/bluez").CallWithContext(ctx, agentMgrIfc+".UnregisterAgent", 0, agentPath).Err
+	}
+	cancel()
+	pairingMu.Unlock()
 	return a.conn.Close()
 }
 
@@ -643,9 +677,19 @@ func (a *Adapter) set(prop string, v any) error {
 	return a.obj.Call(propsIfc+".Set", 0, adapterIfc, prop, dbus.MakeVariant(v)).Err
 }
 
+func (a *Adapter) setCtx(ctx context.Context, prop string, v any) error {
+	return a.obj.CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, prop, dbus.MakeVariant(v)).Err
+}
+
 func (a *Adapter) get(prop string) (dbus.Variant, error) {
 	var v dbus.Variant
 	err := a.obj.Call(propsIfc+".Get", 0, adapterIfc, prop).Store(&v)
+	return v, err
+}
+
+func (a *Adapter) getCtx(ctx context.Context, prop string) (dbus.Variant, error) {
+	var v dbus.Variant
+	err := a.obj.CallWithContext(ctx, propsIfc+".Get", 0, adapterIfc, prop).Store(&v)
 	return v, err
 }
 
@@ -678,24 +722,111 @@ func (a *Adapter) Address() string {
 // Pairing makes the adapter findable and willing to bond, or neither. Discoverable mode has no
 // timeout of its own here: the caller ends it.
 func (a *Adapter) Pairing(on bool) error {
-	if err := a.set("DiscoverableTimeout", uint32(0)); err != nil {
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+
+	if err := a.setCtx(ctx, "DiscoverableTimeout", uint32(0)); err != nil {
 		return err
 	}
-	if err := a.set("Pairable", on); err != nil {
+	if on {
+		if err := a.setCtx(ctx, "Pairable", true); err != nil {
+			return err
+		}
+		if err := a.setCtx(ctx, "Discoverable", true); err != nil {
+			// Roll back Pairable if no other holder or discoverable session needs it.
+			if pairableHolders[a.path] == 0 && adapterDiscoverable[a.path] == 0 {
+				rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+				_ = a.setCtx(rbCtx, "Pairable", false)
+				rbCancel()
+			}
+			return err
+		}
+		if !a.discoverable {
+			a.discoverable = true
+			adapterDiscoverable[a.path]++
+		}
+		// Reclaim btaudio's DisplayYesNo agent as default while btaudio pairing mode is active,
+		// so speaker PIN pairing and incoming phone callbacks work even if an Improv window is open.
+		if registeredAdapter == a && a.agent != nil {
+			if err := a.conn.Object(service, "/org/bluez").CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, agentPath).Err; err != nil {
+				slog.Warn("bluez: could not reclaim default pairing agent", "err", err)
+			}
+		}
+		return nil
+	}
+
+	if err := a.setCtx(ctx, "Discoverable", false); err != nil {
 		return err
 	}
-	return a.set("Discoverable", on)
+	if a.discoverable {
+		a.discoverable = false
+		if adapterDiscoverable[a.path] > 0 {
+			adapterDiscoverable[a.path]--
+			if adapterDiscoverable[a.path] == 0 {
+				delete(adapterDiscoverable, a.path)
+			}
+		}
+	}
+	if pairableHolders[a.path] == 0 && adapterDiscoverable[a.path] == 0 {
+		if err := a.setCtx(ctx, "Pairable", false); err != nil {
+			return err
+		}
+		if err := a.setCtx(ctx, "PairableTimeout", defaultPairableTimeout); err != nil {
+			slog.Debug("bluez: could not restore pairable timeout", "adapter", a.path, "err", err)
+		}
+	}
+	// If an Improv peripheral window is still open and no adapter is discoverable, restore its agent.
+	if len(activePeripheralAg) > 0 && len(adapterDiscoverable) == 0 {
+		top := activePeripheralAg[len(activePeripheralAg)-1]
+		if err := top.conn.Object(service, "/org/bluez").CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, top.path).Err; err != nil {
+			slog.Warn("bluez: could not restore peripheral default agent", "path", top.path, "err", err)
+		}
+	}
+	return nil
 }
 
 // SetPairable sets whether the adapter bonds, and says what it was so the caller can put it back. Off,
 // a pairing the device starts itself still completes, but the kernel answers it as "no bonding" and
 // keeps no key: a peer that asked for a bond can then drop the link (the Echo Wall Clock, techo5#511).
 // The agent still refuses pairings nobody asked for, so on for one attempt lets in only that one.
+//
+// Holders are ref-counted per adapter under pairingMu alongside Peripheral.EnablePairing and
+// Adapter.Pairing so concurrent callers (wallclock and Improv) cannot clear Pairable underneath
+// each other.
 func (a *Adapter) SetPairable(on bool) (was bool, err error) {
-	if v, err := a.get("Pairable"); err == nil {
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+
+	if v, gerr := a.getCtx(ctx, "Pairable"); gerr == nil {
 		was, _ = v.Value().(bool)
 	}
-	return was, a.set("Pairable", on)
+	if on {
+		if err := a.setCtx(ctx, "Pairable", true); err != nil {
+			return was, err
+		}
+		a.pairableHolds++
+		pairableHolders[a.path]++
+		return was, nil
+	}
+	if a.pairableHolds > 0 {
+		a.pairableHolds--
+		if pairableHolders[a.path] > 0 {
+			pairableHolders[a.path]--
+			if pairableHolders[a.path] == 0 {
+				delete(pairableHolders, a.path)
+			}
+		}
+	}
+	if pairableHolders[a.path] > 0 || adapterDiscoverable[a.path] > 0 {
+		return was, nil
+	}
+	return was, disableAdapterPairableLocked(ctx, a.obj)
 }
 
 // Discoverable is whether the adapter is findable now: Bluetooth audio's pairing mode makes it so
@@ -871,17 +1002,68 @@ func (a *Adapter) RegisterAgent(pairing func() bool, paired func(path string), c
 	if err := a.conn.Export(ag, agentPath, agentIfc); err != nil {
 		return fmt.Errorf("bluez: export agent: %w", err)
 	}
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+
 	mgr := a.conn.Object(service, "/org/bluez")
-	if err := mgr.Call(agentMgrIfc+".RegisterAgent", 0, agentPath, "DisplayYesNo").Err; err != nil {
-		if !strings.Contains(err.Error(), "AlreadyExists") {
+	already := false
+	if err := mgr.CallWithContext(ctx, agentMgrIfc+".RegisterAgent", 0, agentPath, "DisplayYesNo").Err; err != nil {
+		if !bluezError(err, "AlreadyExists") {
+			_ = a.conn.Export(nil, agentPath, agentIfc)
 			return fmt.Errorf("bluez: register agent: %w", err)
 		}
+		already = true
 	}
-	if err := mgr.Call(agentMgrIfc+".RequestDefaultAgent", 0, agentPath).Err; err != nil {
-		return fmt.Errorf("bluez: default agent: %w", err)
+	if len(activePeripheralAg) == 0 || len(adapterDiscoverable) > 0 {
+		if err := mgr.CallWithContext(ctx, agentMgrIfc+".RequestDefaultAgent", 0, agentPath).Err; err != nil {
+			if !already {
+				rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+				_ = mgr.CallWithContext(rbCtx, agentMgrIfc+".UnregisterAgent", 0, agentPath).Err
+				rbCancel()
+			}
+			_ = a.conn.Export(nil, agentPath, agentIfc)
+			return fmt.Errorf("bluez: default agent: %w", err)
+		}
 	}
 	a.agent = ag
+	registeredAdapter = a
 	return nil
+}
+
+type activeAgent struct {
+	conn *dbus.Conn
+	path dbus.ObjectPath
+}
+
+// pairingMu serializes adapter and peripheral pairing-window transitions (Adapter.Pairing,
+// Adapter.SetPairable, Adapter.RegisterAgent, Adapter.Close, Peripheral.EnablePairing,
+// Peripheral.DisablePairing, and ClearPairable) so concurrent startup, wallclock pairing, or
+// btaudio open cannot clobber an active Improv window or leave the default agent or Pairable wrong.
+var (
+	pairingMu           sync.Mutex
+	pairableHolders     = map[dbus.ObjectPath]int{}
+	adapterDiscoverable = map[dbus.ObjectPath]int{}
+	activePeripheralAg  []activeAgent
+	registeredAdapter   *Adapter
+	pairableCleanupBusy = map[dbus.ObjectPath]bool{}
+
+	// approvedMu is a leaf lock (never held across D-Bus calls) recording devices approved by
+	// btaudio's Adapter agent while an Improv peripheral window is open so DisablePairing's
+	// non-LE bond cleanup does not remove an intentional speaker, phone, or wallclock pairing.
+	approvedMu      sync.Mutex
+	openPeripherals int
+	adapterApproved = map[dbus.ObjectPath]bool{}
+)
+
+func recordAdapterApproved(path dbus.ObjectPath) {
+	approvedMu.Lock()
+	if openPeripherals > 0 {
+		adapterApproved[path] = true
+	}
+	approvedMu.Unlock()
 }
 
 // SetHIDAgent configures which remote D-Bus paths may authorize HID profiles (controllers and
@@ -1011,9 +1193,11 @@ func rejected(what string) *dbus.Error {
 // open is whether a pairing may go ahead now.
 func (g *agent) open(path dbus.ObjectPath, what string) *dbus.Error {
 	if pairingAllowed(path) {
+		recordAdapterApproved(path)
 		return nil
 	}
 	if proxyPairing(path) {
+		recordAdapterApproved(path)
 		return nil
 	}
 	if g.pairing != nil && g.pairing() {
@@ -1025,6 +1209,7 @@ func (g *agent) open(path dbus.ObjectPath, what string) *dbus.Error {
 		if g.paired != nil {
 			g.paired(string(path))
 		}
+		recordAdapterApproved(path)
 		return nil
 	}
 	slog.Warn("bluetooth: refused a pairing outside pairing mode", "device", string(path), "request", what)
