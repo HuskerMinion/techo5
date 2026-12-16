@@ -1336,7 +1336,13 @@ def test_rook_system_build() -> None:
                 assert all(m.uid == 0 and m.gid == 0 for m in tf.getmembers())
             assert files == {"etc/techo5/kernel-release": b"6.18.56-test\n", "etc/techo5/kernel-build": b"4242\n"}, files
         assert sums[0] == sums[1], "the kernel-id tarball must be reproducible"
-    assert 'EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")' in bsh
+    # Made once, from the release kernel: never again from a variant (DIAG=1 would overwrite it and SHA256SUMS
+    # would list it twice), and listed once.
+    assert bsh.count('EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")') == 1
+    assert bsh.count("rootfs-kernelid-rook.tar.gz") == 2 and bsh.count("RKID=$WORK/rootfs-kernelid") == 1
+    bv = bsh[bsh.index("build_variant() {"):bsh.index("\n}\n", bsh.index("build_variant() {"))]
+    assert "kernelid" not in bv and "RKID" not in bv
+    assert bsh.index("RKID=$WORK/rootfs-kernelid") < bsh.index("build_variant() {")
     print("PASS: Spot system image build (SYSTEM=1 BOARD=rook): options, ramdisks, packing, kernel-id tarball")
 
 

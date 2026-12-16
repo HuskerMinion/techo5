@@ -705,21 +705,6 @@ build_variant() {
 		nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz modules
 	fi
 	KREL=$(cat include/config/kernel.release)
-
-# rook: the kernel has no modules, so the 6.18 root filesystem (tools/linux/rook618) learns which kernel it
-# is for from this small tarball instead: etc/techo5/kernel-release and etc/techo5/kernel-build, the same two
-# files the cronos module tarball carries (mkrootfs.sh keeps them; the 6.18 init checks them).
-if [ "$BOARD" = rook ]; then
-	RKID=$WORK/rootfs-kernelid
-	rm -rf "$RKID" && mkdir -p -m 0755 "$RKID/etc/techo5"
-	echo "$KREL" > "$RKID/etc/techo5/kernel-release"
-	echo "$RELEASE_KBUILD_ID" > "$RKID/etc/techo5/kernel-build"
-	chmod 0644 "$RKID/etc/techo5/kernel-release" "$RKID/etc/techo5/kernel-build"
-	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
-		--format=gnu -cf - -C "$RKID" etc | gzip -n -9 > "$OUT/rootfs-kernelid-rook.tar.gz"
-	EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")
-	rm -rf "$RKID"
-fi
 	cp arch/arm64/boot/Image "$OUT/Image-$name"
 	cp arch/arm64/boot/Image.gz "$OUT/Image-$name.gz"
 	if grep -aoE "$bin_pat" "$OUT/Image-$name" | head -n 5 | grep -q .; then
