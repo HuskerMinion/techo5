@@ -10,7 +10,7 @@ package camera
 //
 // Shutter and gain keep the vendor path's units: the GC0312 driver's analogue gain control is in
 // 1/64 steps (64 is 1x, 1024 is 16x), the same as featGain, and its exposure is in lines. Its
-// exposure is capped at the frame (488 lines plus VBLANK), so a longer shutter stretches VBLANK first.
+// exposure is capped at the frame (480 active lines plus VBLANK), so a longer shutter stretches VBLANK first.
 
 import (
 	"errors"
@@ -43,12 +43,15 @@ const (
 	sv4CidAnalogGain = 0x009e0903 // V4L2_CID_ANALOGUE_GAIN, 1/64 steps on the GC0312
 	sv4CidVblank     = 0x009e0901 // V4L2_CID_VBLANK, in lines
 
-	sv4ActiveLines = 488 // the GC0312 driver's window height: a frame is this plus VBLANK
+	sv4ActiveLines = 480 // the GC0312 driver's ACTIVE_HEIGHT: the exposure range is this plus VBLANK
 	sv4VblankMin   = 16
 	sv4VblankDef   = 24
 	sv4VblankMax   = 4095 - sv4ActiveLines
 
 	sv4Bufs = 4
+
+	sv4BufFlagError          = 0x40 // V4L2_BUF_FLAG_ERROR, in v4l2_buffer.flags (offset 12)
+	sv4MemoryFlagNonCoherent = 1    // V4L2_MEMORY_FLAG_NON_COHERENT, in v4l2_requestbuffers.flags
 )
 
 // spotSysfs is where the nodes are looked up; a test points it elsewhere.
@@ -181,7 +184,7 @@ type spotV4L2 struct {
 	lay                        sv4Layout
 	buf                        *[88]byte // one v4l2_buffer, reused; the larger layout fits both
 	plane                      *[64]byte
-	vblank                     int32 // the VBLANK last written
+	vblank                     int32 // the VBLANK last written; -1 until one is, since the driver keeps the last run's
 }
 
 // openSpotV4L2 opens the chain, sets the formats and queues the buffers, and returns the device the
@@ -192,7 +195,7 @@ func openSpotV4L2() (*device, error) {
 		return nil, err
 	}
 	v := &spotV4L2{sensor: -1, seninf: -1, cam: -1, video: -1, lay: spotLayoutFor(wordSize),
-		buf: heapNew[[88]byte](), plane: heapNew[[64]byte](), vblank: sv4VblankDef}
+		buf: heapNew[[88]byte](), plane: heapNew[[64]byte](), vblank: -1}
 	for _, o := range []struct {
 		fd   *int
 		path string
@@ -239,6 +242,7 @@ func openSpotV4L2() (*device, error) {
 // buffers asks the video node for its buffers, maps them and queues them all.
 func (v *spotV4L2) buffers() error {
 	req := encodeReqbufs(sv4Bufs)
+	req[16] = sv4MemoryFlagNonCoherent // cached buffers; a kernel without the hint ignores it
 	if err := ioctl(v.video, sv4ioc(3, 8, 20), unsafe.Pointer(&req[0])); err != nil {
 		return fmt.Errorf("camera buffers: %w", err)
 	}
@@ -379,7 +383,7 @@ func (v *spotV4L2) stream(stop chan struct{}, frame func(bayer []byte)) {
 		}
 		quiet = time.Now()
 		i, used := sv4le32(v.buf[:], 0), sv4le32(v.plane[:], 0)
-		if int(i) < len(v.maps) && int(used) >= frameBytes && len(v.maps[i]) >= frameBytes {
+		if int(i) < len(v.maps) && usableBuf(sv4le32(v.buf[:], 12), used, len(v.maps[i])) {
 			frame(v.maps[i][:frameBytes])
 		}
 		if err := v.queue(); err != nil {
@@ -387,6 +391,12 @@ func (v *spotV4L2) stream(stop chan struct{}, frame func(bayer []byte)) {
 			lost = append(lost, i)
 		}
 	}
+}
+
+// usableBuf is whether a dequeued buffer holds a whole good frame: the driver returns a missed or torn
+// one flagged as an error, with its size still preset, and that must neither be metered nor published.
+func usableBuf(flags, used uint32, mapped int) bool {
+	return flags&sv4BufFlagError == 0 && int(used) >= frameBytes && mapped >= frameBytes
 }
 
 func (v *spotV4L2) close() {

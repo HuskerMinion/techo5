@@ -162,7 +162,7 @@ func TestVblankFor(t *testing.T) {
 	for _, c := range []struct {
 		shutter int
 		want    int32
-	}{{6, 24}, {400, 24}, {512, 24}, {600, 112}, {1500, 1012}, {9999, 4095 - 488}} {
+	}{{6, 24}, {400, 24}, {504, 24}, {512, 32}, {600, 120}, {1500, 1020}, {9999, 4095 - 480}} {
 		if got := vblankFor(c.shutter); got != c.want {
 			t.Errorf("shutter %d: vblank %d, want %d", c.shutter, got, c.want)
 		}
@@ -172,3 +172,30 @@ func TestVblankFor(t *testing.T) {
 // The build host's kernel may read as a mainline one: the shared tests (lifecycle, and the rest)
 // stand in the 4.9 vendor path unless a test says otherwise.
 func init() { spotMainline = func() bool { return false } }
+
+func TestUsableBuf(t *testing.T) {
+	for _, c := range []struct {
+		flags, used uint32
+		mapped      int
+		want        bool
+	}{
+		{0, frameBytes, frameBytes, true},
+		{sv4BufFlagError, frameBytes, frameBytes, false}, // torn frame, size still preset
+		{0x1 | sv4BufFlagError, frameBytes, frameBytes, false},
+		{0x1, frameBytes, frameBytes, true},
+		{0, frameBytes - 1, frameBytes, false},
+		{0, frameBytes, frameBytes - 1, false},
+	} {
+		if got := usableBuf(c.flags, c.used, c.mapped); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}
+
+// The cached VBLANK starts at a value no write matches, so the first shutter of every run writes it.
+func TestFirstShutterWritesVblank(t *testing.T) {
+	v := &spotV4L2{vblank: -1}
+	if vblankFor(400) == v.vblank {
+		t.Fatal("the default frame would be skipped")
+	}
+}
