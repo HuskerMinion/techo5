@@ -9,6 +9,7 @@
 # Usage:
 #   tools/linux/mt8519/kernel/build.sh
 #   UBI_RW=1 tools/linux/mt8519/kernel/build.sh     # also build the -rw device tree (ubi0 writable)
+#   FLASH=1 tools/linux/mt8519/kernel/build.sh      # also build the flash-mode FIT for boot_b
 #
 # Environment:
 #   WORK        work directory (default ~/techo5-mt8519-kbuild)
@@ -18,6 +19,11 @@
 #   BUSYBOX     static busybox for the initramfs (default: inputs/busybox.static, Alpine armv7)
 #   UBI_RW      0/empty (default) or 1: also build mt8519-amazon-churro-rw.dtb and boot-churro-rw.fit
 #               (ubi0 writable). The default outputs can never write NAND: every partition is read-only.
+#   FLASH       0/empty (default) or 1: also build initramfs-flash.cpio.xz and boot-churro-flash.fit:
+#               the same Image and read-only device tree, plus a flash-mode /init that attaches UBI
+#               read-only, reads the Wi-Fi/SSH config blob from the volume T5CONF_VOL and starts
+#               bench-net and the watchdog by itself (initramfs/t5-flash). Still never writes NAND.
+#   T5CONF_VOL  UBI volume that holds the config blob (default tee2; or system_b)
 #   W           optional Kbuild warning level (e.g. W=1)
 #   CROSS_COMPILE   default aarch64-linux-gnu-
 set -euo pipefail
@@ -32,9 +38,13 @@ WORK=${WORK:-$HOME/techo5-mt8519-kbuild}
 OUT=${OUT:-$WORK/out}
 JOBS=${JOBS:-$(( $(nproc) / 2 ))}
 UBI_RW=${UBI_RW:-0}
+FLASH=${FLASH:-0}
+T5CONF_VOL=${T5CONF_VOL:-tee2}
 BUSYBOX=${BUSYBOX:-$REPO/inputs/busybox.static}
 [ -f "$BUSYBOX" ] || BUSYBOX=/srv/dev/repos/techo5/inputs/busybox.static
 case "$UBI_RW" in ""|0|1) ;; *) echo "invalid UBI_RW=$UBI_RW" >&2; exit 2 ;; esac
+case "$FLASH" in ""|0|1) ;; *) echo "invalid FLASH=$FLASH" >&2; exit 2 ;; esac
+case "$T5CONF_VOL" in tee2|system_b) ;; *) echo "invalid T5CONF_VOL=$T5CONF_VOL (tee2 or system_b)" >&2; exit 2 ;; esac
 
 KVER=$T5_MAINLINE_KVER
 KSHA256=$T5_MAINLINE_KSHA256
@@ -175,6 +185,24 @@ t5_kbuild_stage_firmware "$CACHE" "$T5_MT7663_FW_TAG" "$T5_MT7663_FW_URL" "$T5_M
 	"LICENCE.mediatek mediatek/mt7663_n9_v3.bin mediatek/mt7663pr2h.bin" "$FWSTAGE"
 ( cd "$FWSTAGE" && find . -type f | while read -r f; do install -D -m 0644 "$f" "$R/lib/firmware/${f#./}"; done )
 cpio_xz "$R" "$OUT/initramfs.cpio.xz"
+# Flash-mode initramfs (FLASH=1): the bench tree plus /init = init-flash (starts t5-flash, then execs the
+# unchanged bench init as /init.bench), t5-flash, t5-ubiattach (read-only UBI attach, built with the
+# kernel's nolibc: a few KB) and /etc/t5-flash naming the config volume. No secrets in it.
+if [ "$FLASH" = 1 ]; then
+	"${CROSS_COMPILE}gcc" -Os -static -nostdlib -fno-pie -no-pie -fno-stack-protector \
+		-fno-asynchronous-unwind-tables -fno-ident -s -Wl,-z,max-page-size=4096 -Wl,--build-id=none \
+		-Wall -Wextra -Werror -include "$KTREE/tools/include/nolibc/nolibc.h" \
+		-o "$WORK/t5-ubiattach" "$HERE/initramfs/t5-ubiattach.c" -lgcc
+	RF=$WORK/ramdisk-flash
+	rm -rf "$RF"
+	cp -a "$R" "$RF"
+	mv "$RF/init" "$RF/init.bench"
+	sed 's/\r$//' "$HERE/initramfs/init-flash" > "$RF/init" && chmod 0755 "$RF/init"
+	sed 's/\r$//' "$HERE/initramfs/t5-flash" > "$RF/bin/t5-flash" && chmod 0755 "$RF/bin/t5-flash"
+	install -m 0755 "$WORK/t5-ubiattach" "$RF/sbin/t5-ubiattach"
+	printf 'T5CONF_VOL=%s\n' "$T5CONF_VOL" > "$RF/etc/t5-flash" && chmod 0644 "$RF/etc/t5-flash"
+	cpio_xz "$RF" "$OUT/initramfs-flash.cpio.xz"
+fi
 
 # 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
 python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
@@ -184,6 +212,17 @@ if [ "$UBI_RW" = 1 ]; then
 	python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
 		--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw.fit"
 	python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-rw.fit"
+fi
+if [ "$FLASH" = 1 ]; then
+	# Same Image and read-only device tree as boot-churro.fit; only the ramdisk differs.
+	python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
+		--ramdisk "$OUT/initramfs-flash.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash.fit"
+	python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro-flash.fit"
+	# Size gate for boot_b: mkfit.py already refuses more than 0xD0B000 (the boot_a/boot_b volume size).
+	# Warn early when the margin gets small, so a growing kernel is noticed before it stops fitting.
+	margin=$(( 0xD0B000 - $(stat -c %s "$OUT/boot-churro-flash.fit") ))
+	echo "boot-churro-flash.fit: boot_b margin $margin bytes"
+	[ "$margin" -ge 4096 ] || echo "WARNING: boot_b margin under 4 KiB: next time use the system_b FIT fallback (STAGE3-PLAN)" >&2
 fi
 
 # 8. Reproducible GPL source tarball
@@ -201,5 +240,6 @@ rm -rf "$PKG"
 cd "$OUT"
 FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
 [ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw.fit)
+[ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-churro-flash.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS

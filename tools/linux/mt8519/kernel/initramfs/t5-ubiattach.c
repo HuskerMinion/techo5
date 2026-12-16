@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+/*
+ * t5-ubiattach: attach the Echo Pop (churro) MTD partition named "ubi0" as UBI device 0, for
+ * READ-ONLY use by the flash-mode init (t5-flash). It refuses unless every MTD partition is
+ * read-only (sysfs flags without MTD_WRITEABLE 0x400) and there are exactly 8 of them, so UBI
+ * attaches in ro_mode and never writes the NAND (no scrub, no wear-leveling, no erase). After
+ * the attach it checks /sys/class/ubi/ubi0/ro_mode == 1 and detaches again if not.
+ * Attach parameters as the stock U-Boot passes them to Fire OS: VID header offset 2048,
+ * max_beb_per1024 20.
+ *
+ * Built with the kernel's nolibc (tools/include/nolibc), no C library:
+ *   aarch64-linux-gnu-gcc -Os -static -nostdlib -fno-pie -no-pie -fno-stack-protector -s \
+ *     -include $KTREE/tools/include/nolibc/nolibc.h -o t5-ubiattach t5-ubiattach.c -lgcc
+ * Exit status: 0 attached read-only (or already attached read-only), 1 refused or failed.
+ */
+#include <linux/types.h>
+#include <mtd/ubi-user.h>
+
+#define MTD_WRITEABLE 0x400
+
+static void say(const char *a, const char *b)
+{
+	write(2, "t5-ubiattach: ", 14);
+	write(2, a, strlen(a));
+	if (b)
+		write(2, b, strlen(b));
+	write(2, "\n", 1);
+}
+
+/* Read a small sysfs file into buf (NUL-terminated, trailing newline removed). 0 on success. */
+static int rd(const char *path, char *buf, int len)
+{
+	int fd = open(path, O_RDONLY, 0);
+	int n;
+
+	if (fd < 0)
+		return -1;
+	n = read(fd, buf, len - 1);
+	close(fd);
+	if (n <= 0)
+		return -1;
+	buf[n] = 0;
+	while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == ' '))
+		buf[--n] = 0;
+	return 0;
+}
+
+/* Parse "0x..." (hex) or decimal; -1 on any other text. */
+static long num(const char *s)
+{
+	long v = 0;
+	int base = 10;
+
+	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+		base = 16;
+		s += 2;
+	}
+	if (!*s)
+		return -1;
+	for (; *s; s++) {
+		int d;
+
+		if (*s >= '0' && *s <= '9')
+			d = *s - '0';
+		else if (base == 16 && *s >= 'a' && *s <= 'f')
+			d = *s - 'a' + 10;
+		else if (base == 16 && *s >= 'A' && *s <= 'F')
+			d = *s - 'A' + 10;
+		else
+			return -1;
+		v = v * base + d;
+	}
+	return v;
+}
+
+static int ro_mode(void)
+{
+	char b[16];
+
+	if (rd("/sys/class/ubi/ubi0/ro_mode", b, sizeof(b)))
+		return -1;
+	return (int)num(b);
+}
+
+static void path_n(char *out, const char *pre, int n, const char *post)
+{
+	char d[12];
+	int i = 0, j;
+
+	do {
+		d[i++] = '0' + n % 10;
+		n /= 10;
+	} while (n);
+	strcpy(out, pre);
+	j = strlen(out);
+	while (i)
+		out[j++] = d[--i];
+	while (*post)
+		out[j++] = *post++;
+	out[j] = 0;
+}
+
+int main(void)
+{
+	char p[96], b[64];
+	int n = 0, ubi = -1, i, fd, r;
+	struct ubi_attach_req req;
+
+	if (ro_mode() >= 0) {
+		if (ro_mode() == 1) {
+			say("ubi0 already attached read-only", 0);
+			return 0;
+		}
+		say("ubi0 is attached READ-WRITE: refusing (this init only reads)", 0);
+		return 1;
+	}
+	for (i = 0; i < 32; i++) {
+		long f;
+
+		path_n(p, "/sys/class/mtd/mtd", i, "/flags");
+		if (rd(p, b, sizeof(b)))
+			continue;
+		f = num(b);
+		if (f < 0) {
+			say("unreadable flags: ", p);
+			return 1;
+		}
+		if (f & MTD_WRITEABLE) {
+			say("an MTD partition is writeable, refusing to attach: ", p);
+			return 1;
+		}
+		n++;
+		path_n(p, "/sys/class/mtd/mtd", i, "/name");
+		if (!rd(p, b, sizeof(b)) && !strcmp(b, "ubi0")) {
+			if (ubi >= 0) {
+				say("more than one MTD named ubi0", 0);
+				return 1;
+			}
+			ubi = i;
+		}
+	}
+	if (n != 8 || ubi < 0) {
+		say("expected 8 read-only MTD partitions including ubi0", 0);
+		return 1;
+	}
+	memset(&req, 0, sizeof(req));
+	req.ubi_num = 0;
+	req.mtd_num = ubi;
+	req.vid_hdr_offset = 2048;
+	req.max_beb_per1024 = 20;
+	fd = open("/dev/ubi_ctrl", O_RDONLY, 0);
+	if (fd < 0) {
+		say("cannot open /dev/ubi_ctrl", 0);
+		return 1;
+	}
+	r = ioctl(fd, UBI_IOCATT, &req);
+	if (r < 0) {
+		close(fd);
+		say("attach failed (see dmesg)", 0);
+		return 1;
+	}
+	for (i = 0; i < 50 && ro_mode() < 0; i++)
+		msleep(100);
+	if (ro_mode() != 1) {
+		int32_t dev = 0;
+
+		ioctl(fd, UBI_IOCDET, &dev);
+		close(fd);
+		say("ubi0 did not come up in ro_mode=1: detached again", 0);
+		return 1;
+	}
+	close(fd);
+	say("attached ubi0 read-only (ro_mode=1)", 0);
+	return 0;
+}

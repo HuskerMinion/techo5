@@ -20,8 +20,10 @@ IF=wlan0
 PATH=/bin:/sbin:/usr/sbin
 PROC=/proc
 SSHKEYS=/root/.ssh/authorized_keys
+HOSTKEY=/run/t5conf/dropbear_ed25519_host_key   # written only by t5-flash (flash mode)
 if [ "$BENCH_TEST" = 1 ]; then
 	D=${BENCH_DIR:-$D}; IF=${BENCH_IF:-$IF}; PROC=${BENCH_PROC:-$PROC}; SSHKEYS=${BENCH_SSHKEYS:-$SSHKEYS}
+	HOSTKEY=${BENCH_HOSTKEY:-$HOSTKEY}
 fi
 
 die() { echo "bench-net: $*" >&2; exit 1; }
@@ -128,9 +130,15 @@ cp "$D/authorized_keys" "$SSHKEYS" && chmod 0600 "$SSHKEYS" ||
 [ -s "$SSHKEYS" ] || fail "authorized_keys is empty after copy"
 [ -e /dev/pts/ptmx ] || { mkdir -p /dev/pts && mount -t devpts devpts /dev/pts; }
 [ -e /dev/pts/ptmx ] || fail "no /dev/pts/ptmx (devpts missing): SSH would have no shell"
-# Host key: new every start, in RAM. The fingerprint is printed; the key file never is.
+# Host key: the persistent one from the flash config if t5-flash unpacked it (flash mode only;
+# $HOSTKEY), else a new one in RAM at every start. The fingerprint is printed; the key file never is.
 rm -f "$D/host_key"
-if ! dropbearkey -t ed25519 -f "$D/host_key" > "$D/hostkey.out" 2>&1 || [ ! -s "$D/host_key" ]; then
+if [ -s "$HOSTKEY" ]; then
+	if ! cp "$HOSTKEY" "$D/host_key" || ! chmod 0600 "$D/host_key" ||
+		! dropbearkey -y -f "$D/host_key" > "$D/hostkey.out" 2>&1; then
+		fail "persistent host key unusable"
+	fi
+elif ! dropbearkey -t ed25519 -f "$D/host_key" > "$D/hostkey.out" 2>&1 || [ ! -s "$D/host_key" ]; then
 	fail "host key generation failed"
 fi
 grep 'Fingerprint' "$D/hostkey.out"
@@ -155,7 +163,10 @@ until [ "$(cat /sys/class/net/$IF/operstate 2>/dev/null)" = up ]; do
 done
 
 # One udhcpc: -n gives up if there is no lease; on success it forks and keeps renewing.
-udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -t 10 -T 3 -n || fail "no DHCP lease"
+# The hostname (set by t5-flash from the flash config) goes out as DHCP option 12 so the router names the client.
+HN=$(hostname 2>/dev/null)
+case "$HN" in ""|"(none)"|localhost|-*|*[!a-z0-9-]*) HN= ;; esac
+udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -t 10 -T 3 -n ${HN:+-x hostname:"$HN"} || fail "no DHCP lease"
 n=0; until alive udhcpc; do
 	n=$((n + 1)); [ "$n" -gt 50 ] && fail "udhcpc did not stay running after the lease"
 	sleep 0.1

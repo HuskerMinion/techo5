@@ -122,6 +122,31 @@ and `CONFIG_COMPAT_32BIT_TIME`: without them the 32-bit busybox `sleep` returns 
 time32 calls), and every wait loop is a no-op. build.sh asserts both. A Ctrl-C during startup runs the
 same cleanup as `stop`. Test overrides (`BENCH_DIR` and others) work only with `BENCH_TEST=1`.
 
+## Flash mode (FLASH=1): the FIT for boot_b
+
+`FLASH=1 tools/linux/mt8519/kernel/build.sh` also writes `initramfs-flash.cpio.xz` and
+`boot-churro-flash.fit`. Same `Image` and the same read-only device tree as `boot-churro.fit`; only the
+ramdisk differs: `/init` is `initramfs/init-flash`, which starts `/bin/t5-flash` in the background and
+then runs the unchanged bench init (`/init.bench`), so the checks and the USB/UART shells stay.
+
+`t5-flash` never writes NAND. `t5-ubiattach` (built here with the kernel's nolibc, a few KB) attaches
+`ubi0` only if all 8 MTD partitions are read-only and checks `ro_mode` = 1 afterward. `t5-flash` then reads
+a config blob from the UBI volume named in `/etc/t5-flash` (`T5CONF_VOL`, default `tee2`; `system_b`
+possible), checks magic, length, sha256 and the member list (every `tar -tf` line must be exactly one of
+`wpa.conf`, `authorized_keys`, `dropbear_ed25519_host_key`, `hostname`, at most once, with a matching
+`tar -tvf` listing of plain files only: no links, directories, paths or rewritten names), unpacks it to
+`/run/t5conf` (0700) and starts `bench-net`, restarting it when a daemon dies. `t5-flash` holds the hardware
+watchdog (`mtk-wdt`, 31 seconds) open and feeds it itself (no watchdog daemon), also while `bench-net`
+runs: if `t5-flash` dies or hangs, the unit resets. It never gives up: after about 30 minutes without
+network it resets with `reboot -f` (PSCI; a plain `reboot` is ignored by the shell PID 1); if that returns,
+it closes the watchdog without the magic close and keeps retrying. Without a usable config it stays up with
+the USB/UART shells only and keeps feeding the watchdog. `bench-net` uses the persistent host key from
+`/run/t5conf` when there is one and sends the hostname as DHCP option 12. The image holds no credentials:
+the blob is built off-device and written to the unit separately.
+
+The boot_b volume is 0xD0B000 bytes; `mkfit.py` refuses a bigger FIT and build.sh prints the margin
+(warning under 4 KiB).
+
 ## Hardening
 
 `check_hardening.py` (shared) checks the final config against `hardening-baseline-churro.json`
