@@ -298,10 +298,20 @@ const (
 	// frameQueue is how many frames wait for the helper before the newest are dropped: the audio path
 	// never waits on it.
 	frameQueue = 64
+
+	// dropLogInterval is how often Runner checks for dropped or stalled frames so it writes at most
+	// one diagnostic warning per minute and stays silent when no frames are lost.
+	dropLogInterval = time.Minute
 )
 
 // The pause before a restart doubles from backoffMin to backoffMax (variables for tests).
 var backoffMin, backoffMax = time.Second, time.Minute
+
+// newDropTicker starts the periodic ticker for drop diagnostics; a test replaces it.
+var newDropTicker = func(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
 
 // Runner keeps one vendor engine running for the detect engine: adopted if need be, sandboxed,
 // restarted when it stops. Feed and Heard never block.
@@ -312,6 +322,8 @@ type Runner struct {
 	heardStop     atomic.Bool
 	ready         atomic.Bool
 	dropped       atomic.Uint64
+	stalled       atomic.Uint64
+	sent          atomic.Uint64
 	activeLocale  atomic.Pointer[string]
 	failure       atomic.Pointer[string]
 	cancel        context.CancelFunc
@@ -434,6 +446,17 @@ func (r *Runner) run(ctx context.Context) {
 	}
 	r.activeLocale.Store(&active)
 	slog.Info("vendor wake: using keyword models", "locale", active)
+	dropCtx, dropCancel := context.WithCancel(ctx)
+	var dropWG sync.WaitGroup
+	dropWG.Add(1)
+	go func() {
+		defer dropWG.Done()
+		r.logDrops(dropCtx)
+	}()
+	defer func() {
+		dropCancel()
+		dropWG.Wait()
+	}()
 	var crashes []time.Time
 	pause := backoffMin
 	for ctx.Err() == nil {
@@ -457,13 +480,50 @@ func (r *Runner) run(ctx context.Context) {
 			r.fail(fmt.Sprintf("Amazon's engine stopped %d times in %v (last: %v)", len(crashes), crashWindow, err))
 			return
 		}
-		slog.Warn("vendor wake: the engine stopped; starting it again", "err", err, "in", pause)
+		slog.Warn("vendor wake: the engine stopped; starting it again",
+			"err", err,
+			"in", pause,
+			"dropped", r.dropped.Load(),
+			"stalled", r.stalled.Load(),
+		)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, backoffMax)
+	}
+}
+
+// logDrops logs at most one warning per dropLogInterval when queue drops or stalled frames
+// increased during that interval, staying silent when no frames were lost.
+func (r *Runner) logDrops(ctx context.Context) {
+	ticks, stop := newDropTicker(dropLogInterval)
+	defer stop()
+	var lastDropped, lastStalled, lastSent uint64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			dropped := r.dropped.Load()
+			stalled := r.stalled.Load()
+			sent := r.sent.Load()
+			dDrop := dropped - lastDropped
+			dStall := stalled - lastStalled
+			dSent := sent - lastSent
+			lastDropped, lastStalled, lastSent = dropped, stalled, sent
+			if dDrop > 0 || dStall > 0 {
+				slog.Warn("vendor wake: frames dropped",
+					"dropped", dDrop,
+					"stalled", dStall,
+					"sent", dSent,
+					"dropped_total", dropped,
+					"stalled_total", stalled,
+					"sent_total", sent,
+				)
+			}
+		}
 	}
 }
 
@@ -478,12 +538,12 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 	// moment this helper is ready.
 	r.heard.Store(false)
 	r.heardStop.Store(false)
-	r.ready.Store(true)
-	defer r.ready.Store(false)
 	// Frames queued while no helper ran are stale.
 	for len(r.frames) > 0 {
 		<-r.frames
 	}
+	r.ready.Store(true)
+	defer r.ready.Store(false)
 	lines := h.Lines()
 	stalls := 0
 	var (
@@ -530,7 +590,9 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 			switch {
 			case err == nil:
 				stalls = 0
+				r.sent.Add(1)
 			case errors.Is(err, sandbox.ErrHelperStalled):
+				r.stalled.Add(1)
 				// A stalled frame is dropped; a helper that stays stalled is started again.
 				if stalls++; stalls >= 10 {
 					return err

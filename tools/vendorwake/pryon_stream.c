@@ -9,7 +9,7 @@
  * option parsing and EINTR handling are tightened. Nothing of Amazon's is in
  * this file.
  *
- *   pryon_stream [-A bytes] [-m manifest] [-M ntt-mode] [-p name=value]... [-c fd] [-k KEYWORD] [-v]
+ *   pryon_stream [-A bytes] [-m manifest] [-M ntt-mode] [-L level] [-p name=value]... [-c fd] [-k KEYWORD] [-v]
  *
  *   KW <keyword> <type> <begin> <end>   a result: type 2 accept, 0 a candidate
  *                                       the classifier rejected (near miss);
@@ -22,6 +22,8 @@
  * -A sets RLIMIT_AS (soft and hard, in bytes) before dlopen.
  * -m sets the manifest path inside the chroot (default en-US ALEXA).
  * -M sets the NTT configuration mode (requires PryonDecoder_SetNttConfiguration).
+ * -L sets the maximum Pryon log level written to stderr (default 2; higher
+ *    values pass more verbose library messages; -v still forwards all levels).
  * -p sets a client property on every decoder created (repeatable, up to 8).
  * -c reads live "name=value" property lines from fd (non-blocking, between blocks).
  * -k is accepted for CLI compatibility with technolexa's tool.
@@ -173,8 +175,9 @@ static void read_ctl(const char *dec, int dead) {
     }
 }
 
-static uint64_t base; /* Stream sample offset where the current decoder started. */
-static int verbose;   /* -v: forward all library log lines to stderr. */
+static uint64_t base;     /* Stream sample offset where the current decoder started. */
+static int verbose;       /* -v: forward all library log lines to stderr. */
+static int log_level = 2; /* -L: max Pryon log level forwarded to stderr (default 2). */
 
 /* Serialize stdout writes across the main thread and Pryon's callback threads. */
 static pthread_mutex_t out_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -195,8 +198,9 @@ static long long now_ms(void) {
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* Forward Pryon library log lines up to log_level (default 2), or all levels with -v. */
 static void on_log(int level, const char *tag, const char *msg) {
-    if (level <= 2 || verbose) {
+    if (level <= log_level || verbose) {
         fprintf(stderr, "pryon %s: %s\n", tag ? tag : "", msg ? msg : "");
     }
 }
@@ -280,7 +284,7 @@ int main(int argc, char **argv) {
 
     setvbuf(stdout, NULL, _IOLBF, 0);
 
-    while ((opt = getopt(argc, argv, "A:m:M:p:c:k:v")) != -1) {
+    while ((opt = getopt(argc, argv, "A:m:M:L:p:c:k:v")) != -1) {
         if (opt == 'A') {
             if (parse_rlimit_bytes(optarg, &as_limit) != 0) {
                 fprintf(stderr, "invalid -A value: %s\n", optarg);
@@ -295,6 +299,11 @@ int main(int argc, char **argv) {
                 return 1;
             }
             mode_set = 1;
+        } else if (opt == 'L') {
+            if (parse_int(optarg, &log_level) != 0 || log_level < 0) {
+                fprintf(stderr, "invalid -L value: %s\n", optarg);
+                return 1;
+            }
         } else if (opt == 'v') {
             verbose = 1;
         } else if (opt == 'p') {
@@ -312,7 +321,7 @@ int main(int argc, char **argv) {
             keyword = optarg;
         } else {
             fprintf(stderr,
-                    "usage: %s [-A bytes] [-m manifest] [-M ntt-mode] [-p name=value]... [-c fd] [-k KEYWORD] [-v] < s16le-16k-mono\n",
+                    "usage: %s [-A bytes] [-m manifest] [-M ntt-mode] [-L level] [-p name=value]... [-c fd] [-k KEYWORD] [-v] < s16le-16k-mono\n",
                     argv[0]);
             return 1;
         }

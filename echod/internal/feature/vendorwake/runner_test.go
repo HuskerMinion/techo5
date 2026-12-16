@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,13 +63,17 @@ func adoptedStore(t *testing.T) string {
 }
 
 type fakeHelper struct {
-	mu     sync.Mutex
-	frames int
-	lines  chan sandbox.Detection
-	closed bool
+	mu      sync.Mutex
+	frames  int
+	lines   chan sandbox.Detection
+	closed  bool
+	writeFn func([]int16) error
 }
 
 func (f *fakeHelper) Write(pcm []int16) error {
+	if f.writeFn != nil {
+		return f.writeFn(pcm)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.frames++
@@ -752,4 +757,317 @@ func TestAdoptRunStopsTheScriptsGroupGently(t *testing.T) {
 	if b, _ := os.ReadFile(mark); strings.TrimSpace(string(b)) != "yes" {
 		t.Error("the script's TERM trap did not run")
 	}
+}
+
+type capturedRecord struct {
+	level slog.Level
+	msg   string
+	attrs map[string]any
+}
+
+type logCapture struct {
+	mu      sync.Mutex
+	records []capturedRecord
+}
+
+func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *logCapture) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]any, r.NumAttrs())
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.Any()
+		return true
+	})
+	c.mu.Lock()
+	c.records = append(c.records, capturedRecord{
+		level: r.Level,
+		msg:   r.Message,
+		attrs: attrs,
+	})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *logCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *logCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *logCapture) matching(level slog.Level, msg string) []capturedRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []capturedRecord
+	for _, r := range c.records {
+		if r.level == level && r.msg == msg {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func captureLogs(t *testing.T) *logCapture {
+	t.Helper()
+	prev := slog.Default()
+	c := &logCapture{}
+	slog.SetDefault(slog.New(c))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return c
+}
+
+func wantUint64Attr(t *testing.T, rec capturedRecord, key string, want uint64) {
+	t.Helper()
+	got, ok := rec.attrs[key]
+	if !ok {
+		t.Errorf("log %q missing attr %q (attrs=%v)", rec.msg, key, rec.attrs)
+		return
+	}
+	v, ok := got.(uint64)
+	if !ok {
+		t.Errorf("log %q attr %q has type %T (%v), want uint64(%d)", rec.msg, key, got, got, want)
+		return
+	}
+	if v != want {
+		t.Errorf("log %q attr %q = %d, want %d", rec.msg, key, v, want)
+	}
+}
+
+// No drop warning is logged when frames flow without queue drops or helper stalls.
+func TestRunnerNoDropLogWhenHealthy(t *testing.T) {
+	logs := captureLogs(t)
+	ticks := make(chan time.Time)
+	gotInterval := make(chan time.Duration, 1)
+	swap(t, &newDropTicker, func(d time.Duration) (<-chan time.Time, func()) {
+		select {
+		case gotInterval <- d:
+		default:
+		}
+		return ticks, func() {}
+	})
+	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+
+	r := Start(adoptedStore(t), Locale, nil)
+	defer r.Stop()
+	eventually(t, "never ready", r.Ready)
+	if got := <-gotInterval; got != time.Minute {
+		t.Fatalf("drop ticker interval = %v, want %v", got, time.Minute)
+	}
+
+	const nFrames = 10
+	for range nFrames {
+		r.Feed(make([]int16, 320))
+	}
+	eventually(t, "frames not sent", func() bool { return r.sent.Load() == nFrames })
+
+	ticks <- time.Now()
+	ticks <- time.Now()
+	r.Stop()
+
+	if warns := logs.matching(slog.LevelWarn, "vendor wake: frames dropped"); len(warns) != 0 {
+		t.Fatalf("logged %d drop warnings when healthy: %+v", len(warns), warns)
+	}
+}
+
+// When frames are dropped from the queue or stalled by the helper, Runner logs one warning per
+// minute with that minute's counts and cumulative totals, and stays silent in a following quiet
+// minute.
+func TestRunnerDropLogPerMinute(t *testing.T) {
+	logs := captureLogs(t)
+	ticks := make(chan time.Time)
+	swap(t, &newDropTicker, func(time.Duration) (<-chan time.Time, func()) {
+		return ticks, func() {}
+	})
+
+	inWrite := make(chan struct{}, 1)
+	releaseWrite := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseWrite) }) }
+
+	var (
+		mu         sync.Mutex
+		stallNext  int
+		blockFirst = true
+	)
+	fh := &fakeHelper{
+		lines: make(chan sandbox.Detection),
+		writeFn: func([]int16) error {
+			mu.Lock()
+			block := blockFirst
+			blockFirst = false
+			mu.Unlock()
+			if block {
+				inWrite <- struct{}{}
+				<-releaseWrite
+			}
+			mu.Lock()
+			stall := stallNext > 0
+			if stall {
+				stallNext--
+			}
+			mu.Unlock()
+			if stall {
+				return sandbox.ErrHelperStalled
+			}
+			return nil
+		},
+	}
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+
+	r := Start(adoptedStore(t), Locale, nil)
+	defer r.Stop()
+	defer release()
+	eventually(t, "never ready", r.Ready)
+
+	// Minute 1: block the helper in Write, fill the queue, drop 5 frames, then stall 3 and send the rest.
+	const (
+		wantDrop1  = 5
+		wantStall1 = 3
+		wantSent1  = 1 + frameQueue - wantStall1
+	)
+	mu.Lock()
+	stallNext = wantStall1
+	mu.Unlock()
+	r.Feed(make([]int16, 320))
+	select {
+	case <-inWrite:
+	case <-time.After(3 * time.Second):
+		t.Fatal("helper Write did not start")
+	}
+	for range frameQueue + wantDrop1 {
+		r.Feed(make([]int16, 320))
+	}
+	if got := r.dropped.Load(); got != wantDrop1 {
+		t.Fatalf("dropped = %d, want %d", got, wantDrop1)
+	}
+	release()
+
+	eventually(t, "minute 1 frames not processed", func() bool {
+		return r.stalled.Load() == wantStall1 && r.sent.Load() == wantSent1
+	})
+
+	if warns := logs.matching(slog.LevelWarn, "vendor wake: frames dropped"); len(warns) != 0 {
+		t.Fatalf("logged %d drop warnings before tick", len(warns))
+	}
+
+	ticks <- time.Now()
+	eventually(t, "minute 1 drop warning not logged", func() bool {
+		return len(logs.matching(slog.LevelWarn, "vendor wake: frames dropped")) == 1
+	})
+	w1 := logs.matching(slog.LevelWarn, "vendor wake: frames dropped")[0]
+	wantUint64Attr(t, w1, "dropped", wantDrop1)
+	wantUint64Attr(t, w1, "stalled", wantStall1)
+	wantUint64Attr(t, w1, "sent", wantSent1)
+	wantUint64Attr(t, w1, "dropped_total", wantDrop1)
+	wantUint64Attr(t, w1, "stalled_total", wantStall1)
+	wantUint64Attr(t, w1, "sent_total", wantSent1)
+
+	// Minute 2: 2 more stalls and 4 normal frames, no queue drops.
+	const (
+		wantStall2 = 2
+		wantSent2  = 4
+	)
+	mu.Lock()
+	stallNext = wantStall2
+	mu.Unlock()
+	for range wantStall2 + wantSent2 {
+		r.Feed(make([]int16, 320))
+	}
+	eventually(t, "minute 2 frames not processed", func() bool {
+		return r.stalled.Load() == wantStall1+wantStall2 && r.sent.Load() == wantSent1+wantSent2
+	})
+
+	ticks <- time.Now()
+	eventually(t, "minute 2 drop warning not logged", func() bool {
+		return len(logs.matching(slog.LevelWarn, "vendor wake: frames dropped")) == 2
+	})
+	w2 := logs.matching(slog.LevelWarn, "vendor wake: frames dropped")[1]
+	wantUint64Attr(t, w2, "dropped", 0)
+	wantUint64Attr(t, w2, "stalled", wantStall2)
+	wantUint64Attr(t, w2, "sent", wantSent2)
+	wantUint64Attr(t, w2, "dropped_total", wantDrop1)
+	wantUint64Attr(t, w2, "stalled_total", wantStall1+wantStall2)
+	wantUint64Attr(t, w2, "sent_total", wantSent1+wantSent2)
+
+	// Minute 3: healthy frames only; the next tick must stay silent.
+	const wantSent3 = 6
+	for range wantSent3 {
+		r.Feed(make([]int16, 320))
+	}
+	eventually(t, "minute 3 frames not processed", func() bool {
+		return r.sent.Load() == wantSent1+wantSent2+wantSent3
+	})
+	ticks <- time.Now()
+	r.Stop()
+
+	if warns := logs.matching(slog.LevelWarn, "vendor wake: frames dropped"); len(warns) != 2 {
+		t.Fatalf("got %d drop warnings after quiet minute, want 2: %+v", len(warns), warns)
+	}
+}
+
+// The restart warning includes cumulative dropped and stalled frame totals.
+func TestRunnerRestartWarningIncludesDropCounts(t *testing.T) {
+	logs := captureLogs(t)
+	swap(t, &backoffMin, time.Millisecond)
+	swap(t, &backoffMax, 4*time.Millisecond)
+	swap(t, &newDropTicker, func(time.Duration) (<-chan time.Time, func()) {
+		return make(chan time.Time), func() {}
+	})
+
+	inWrite := make(chan struct{}, 1)
+	releaseWrite := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseWrite) }) }
+
+	var (
+		mu         sync.Mutex
+		spawns     int
+		blockFirst = true
+	)
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+		mu.Lock()
+		spawns++
+		n := spawns
+		mu.Unlock()
+		if n == 1 {
+			return &fakeHelper{
+				lines: make(chan sandbox.Detection),
+				writeFn: func([]int16) error {
+					mu.Lock()
+					block := blockFirst
+					blockFirst = false
+					mu.Unlock()
+					if block {
+						inWrite <- struct{}{}
+						<-releaseWrite
+					}
+					return sandbox.ErrHelperStalled
+				},
+			}, nil
+		}
+		return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
+	})
+
+	r := Start(adoptedStore(t), Locale, nil)
+	defer r.Stop()
+	defer release()
+	eventually(t, "never ready", r.Ready)
+
+	const wantDropped = 4
+	r.Feed(make([]int16, 320))
+	select {
+	case <-inWrite:
+	case <-time.After(3 * time.Second):
+		t.Fatal("helper Write did not start")
+	}
+	for range frameQueue + wantDropped {
+		r.Feed(make([]int16, 320))
+	}
+	release()
+
+	const restartMsg = "vendor wake: the engine stopped; starting it again"
+	eventually(t, "restart warning not logged", func() bool {
+		return len(logs.matching(slog.LevelWarn, restartMsg)) >= 1
+	})
+	rec := logs.matching(slog.LevelWarn, restartMsg)[0]
+	wantUint64Attr(t, rec, "dropped", wantDropped)
+	wantUint64Attr(t, rec, "stalled", 10)
+	r.Stop()
 }
