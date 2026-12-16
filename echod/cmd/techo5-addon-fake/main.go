@@ -184,6 +184,9 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 		tmpDir = dir
 	}
 	fmt.Fprintf(out, "serving %s on %s\n", m.ID, path)
+	if m.Place != "" { // the page of the device in Home Assistant, when the catalog gives the same
+		fmt.Fprintf(out, "place is %s\n", m.Place)
+	}
 	for _, e := range m.Entities {
 		if e.Category != "" { // Home Assistant files it under "Configuration" or "Diagnostic"
 			fmt.Fprintf(out, "entity %s is %s\n", e.Ref(), e.Category)

@@ -223,6 +223,50 @@ func TestTextEntity(t *testing.T) {
 	}
 }
 
+// The page the catalog gave is where every entity and command button of the add-on is; without one they
+// are on the device itself, whatever its addon.json says. A change of page remakes them.
+func TestEntitiesAreOnThePageTheCatalogGives(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.mu.Lock()
+	r.g.Man.Place = addonapi.PagePlayback
+	r.g.Man.Entities = append(slices.Clone(r.g.Man.Entities), addonapi.Entity{Domain: addonapi.DomainText, ID: "server", Name: "Server"})
+	r.mu.Unlock()
+	for _, place := range []string{"", addonapi.PagePlayback, addonapi.PageMicrophone, addonapi.PageRing, ""} {
+		r.mu.Lock()
+		r.g.Place = place
+		r.mu.Unlock()
+		want := deviceOf(place)
+		if place == addonapi.PagePlayback && want != component.DevicePlayback {
+			t.Fatalf("playback is device %d", want)
+		}
+		list := r.h.Entities()
+		if len(list) < 5 {
+			t.Fatalf("entities: %d", len(list))
+		}
+		for _, e := range list[:5] { // the add-on's; the daemon's own of the microphone follow
+			var got uint32
+			switch e := e.(type) {
+			case *esphome.Button:
+				got = e.DeviceID
+			case *esphome.TextSensor:
+				got = e.DeviceID
+			case *esphome.Switch:
+				got = e.DeviceID
+			case *esphome.Number:
+				got = e.DeviceID
+			case *esphome.Text:
+				got = e.DeviceID
+			default:
+				t.Fatalf("%q: an entity of type %T", place, e)
+			}
+			if got != want {
+				t.Errorf("%q: %s is on device %d, want %d", place, e.Object(), got, want)
+			}
+		}
+	}
+}
+
 // A routine version bump (0.1.0 -> 0.2.0) whose entity and command declarations are unchanged keeps the
 // exact *esphome.Entity pointers Home Assistant already holds, so entity.set lands on the live entity
 // without Entities() re-running; changing entity metadata rebuilds them.

@@ -117,6 +117,8 @@ type record struct {
 	// Requires is the installed version's catalog requires (device1 and the rest): what it was listed
 	// as using, which the add-on API holds some events to.
 	Requires []string `json:"requires,omitempty"`
+	// Place is the page of the device its entities go on, as its catalog version gives it.
+	Place string `json:"place,omitempty"`
 }
 
 // addon is one installed add-on as the supervisor holds it.
@@ -174,6 +176,8 @@ type APIGrant struct {
 	BinDir string
 	// Requires is its catalog version's requires (record.Requires).
 	Requires []string
+	// Place is the device page its entities go on (record.Place); empty is the device's own.
+	Place string
 }
 
 // Capabilities is what the add-on is granted: what its manifest uses and the owner agreed to. The two
@@ -221,7 +225,7 @@ func (m *Manager) APIGrantOf(id string) (APIGrant, bool) {
 	if !ok || a.man.API == 0 {
 		return APIGrant{}, false
 	}
-	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, Requires: a.rec.Requires,
+	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, Requires: a.rec.Requires, Place: a.rec.Place,
 		BinDir: filepath.Join(m.dir(id), "bin")}, true
 }
 
@@ -731,7 +735,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		Cred: c,
 		Out:  lf,
 	}
-	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires,
+	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires, Place: rec.Place,
 		BinDir: filepath.Join(dir, "bin")}
 	if c != nil {
 		if slices.Contains(grant.Capabilities(), addonapi.CapPanel) {
@@ -1321,7 +1325,7 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	now := m.clock.Now()
 	rec := record{ID: id, Version: v.Version, Name: entry.Name, Author: entry.Author, Arch: m.device().Arch, UID: uid,
 		Enabled: true, Agreed: v.Asks(m.device().Arch), AgreedAt: now, InstalledAt: now, DiskMB: v.DiskMB,
-		Requires: slices.Clone(v.Requires)}
+		Requires: slices.Clone(v.Requires), Place: v.Place}
 
 	// Into place: the add-on's folder may already be there, holding the state a removal kept.
 	m.phase("installing")
@@ -1530,7 +1534,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	next := rec
 	// It stays as on or off as it was: an update installed while it was stopped is not a Start.
 	next.Version, next.Enabled, next.RolledBack, next.DiskMB = v.Version, wasOn, "", v.DiskMB
-	next.Requires = slices.Clone(v.Requires)
+	next.Requires, next.Place = slices.Clone(v.Requires), v.Place
 	if len(o.More) > 0 {
 		next.Agreed, next.AgreedAt = merged(rec.Agreed, v.Asks(m.device().Arch)), m.clock.Now()
 	}
@@ -1615,6 +1619,7 @@ func (m *Manager) notifyUpdated(rec record, man catalog.Manifest, dir string) {
 		Man:      man,
 		Agreed:   rec.Agreed,
 		Requires: slices.Clone(rec.Requires),
+		Place:    rec.Place,
 		BinDir:   filepath.Join(dir, "bin"),
 	})
 }

@@ -173,6 +173,21 @@ not passed to the add-on, and `entity.set` of it is refused. It reads "unknown" 
 It is separate from a `settings` value of the same name: the add-on decides which of the two wins. A catalog
 version with one lists `"text.<id>"` and must require `text1`, so older firmware skips the version.
 
+An add-on's entities and command buttons are on the device's own page. A catalog version may give them
+one of the device's other pages instead, with `"place"`: `"playback"`, `"microphone"` or `"ring"`, one
+page for the whole add-on. It is set in both `addon.json` and the catalog entry, the two saying the
+same, and the entry requires `place1`; older firmware skips the version. Which add-ons are on those
+pages is so decided where they are listed: an add-on installed by hand has no catalog entry and stays
+on the device's page. A device without the page (no ring on a screen, no microphone page where it
+cannot hear) keeps them on its own page.
+
+Home Assistant builds a new entity's ID with the page's name
+(`number.<device>_playback_squeezelite_delay`). An entity it already knows keeps its ID, history and
+settings when an update changes only the page: it moves the next time the device reconnects, which an
+update asks for by itself. It is matched by its name, so an update that renames it at the same time
+makes a new entity. Home Assistant older than 2025.7 has no sub-pages and lists everything on the
+device's page. `techo5-addon-fake` prints the page its `addon.json` asks for when it starts.
+
 ### Home Assistant reads and calls
 
 `ha_read` lists what the add-on reads from Home Assistant, at most 32. Each entry is an entity id
