@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: tlv320adcx140: add tlv320adc5120 compatible, 16/32 kHz
+ rates, and arbitrary tx_mask TDM slots
+
+Add the ti,tlv320adc5120 DT/I2C compatible entry (register-compatible 2-channel
+sibling of tlv320adc5140), include 16 kHz and 32 kHz in ADCX140_RATES, and
+program ASI_CH1..CH8 from arbitrary set bits in tx_mask inside
+adcx140_set_dai_tdm_slot() so dual ADC5120 codecs can share a 4-slot ETDM
+bus on slots 0..1 and 2..3.
+
+Signed-off-by: Louis <louis@dnge.de>
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/sound/soc/codecs/tlv320adcx140.c b/sound/soc/codecs/tlv320adcx140.c
+index 33e92f8e0..958cb815f 100644
+--- a/sound/soc/codecs/tlv320adcx140.c
++++ b/sound/soc/codecs/tlv320adcx140.c
+@@ -4,6 +4,7 @@
+ 
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
++#include <linux/bitops.h>
+ #include <linux/init.h>
+ #include <linux/delay.h>
+ #include <linux/pm.h>
+@@ -935,13 +936,15 @@ static int adcx140_set_dai_tdm_slot(struct snd_soc_dai *codec_dai,
+ {
+ 	struct snd_soc_component *component = codec_dai->component;
+ 	struct adcx140_priv *adcx140 = snd_soc_component_get_drvdata(component);
++	unsigned long mask = tx_mask;
++	unsigned int slot;
++	int ch = 0;
+ 
+-	/*
+-	 * The chip itself supports arbitrary masks, but the driver currently
+-	 * only supports adjacent slots beginning at the first slot.
+-	 */
+-	if (tx_mask != GENMASK(__fls(tx_mask), 0)) {
+-		dev_err(component->dev, "Only lower adjacent slots are supported\n");
++	if (!tx_mask)
++		return -EINVAL;
++
++	if (hweight_long(mask) > ADCX140_MAX_CHANNELS) {
++		dev_err(component->dev, "Too many TDM slots in tx_mask\n");
+ 		return -EINVAL;
+ 	}
+ 
+@@ -956,6 +959,11 @@ static int adcx140_set_dai_tdm_slot(struct snd_soc_dai *codec_dai,
+ 		return -EINVAL;
+ 	}
+ 
++	for_each_set_bit(slot, &mask, 32) {
++		snd_soc_component_write(component, ADCX140_ASI_CH1 + ch, slot);
++		ch++;
++	}
++
+ 	adcx140->slots = slots;
+ 	adcx140->slot_width = slot_width;
+ 
+@@ -1235,6 +1243,7 @@ static struct snd_soc_dai_driver adcx140_dai_driver[] = {
+ #ifdef CONFIG_OF
+ static const struct of_device_id tlv320adcx140_of_match[] = {
+ 	{ .compatible = "ti,tlv320adc3140" },
++	{ .compatible = "ti,tlv320adc5120" },
+ 	{ .compatible = "ti,tlv320adc5140" },
+ 	{ .compatible = "ti,tlv320adc6140" },
+ 	{},
+@@ -1305,6 +1314,7 @@ static int adcx140_i2c_probe(struct i2c_client *i2c)
+ 
+ static const struct i2c_device_id adcx140_i2c_id[] = {
+ 	{ "tlv320adc3140", 0 },
++	{ "tlv320adc5120", 1 },
+ 	{ "tlv320adc5140", 1 },
+ 	{ "tlv320adc6140", 2 },
+ 	{}
+diff --git a/sound/soc/codecs/tlv320adcx140.h b/sound/soc/codecs/tlv320adcx140.h
+index 24ff6e7bf..a72664409 100644
+--- a/sound/soc/codecs/tlv320adcx140.h
++++ b/sound/soc/codecs/tlv320adcx140.h
+@@ -5,7 +5,9 @@
+ #ifndef _TLV320ADCX140_H
+ #define _TLV320ADCX140_H
+ 
+-#define ADCX140_RATES	(SNDRV_PCM_RATE_44100 | \
++#define ADCX140_RATES	(SNDRV_PCM_RATE_16000 | \
++			 SNDRV_PCM_RATE_32000 | \
++			 SNDRV_PCM_RATE_44100 | \
+ 			 SNDRV_PCM_RATE_48000 | \
+ 			 SNDRV_PCM_RATE_96000 | \
+ 			 SNDRV_PCM_RATE_192000)

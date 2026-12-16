@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wifi: mt76: mt7615: select WF1 chain (BIT(1)) on 1x1 MT7663
+ with hw_conf1 bit 3
+
+On Amazon Echo Dot 5th Gen (cannoli), the MT7663S eFuse/EEPROM stores
+MT7663_EE_HW_CONF1 (0x1b0) = 0x09 (1 spatial stream, bit 3 set) and
+physically wires the single RF antenna to chain 1 (WF1), leaving chain 0
+(WF0) unpopulated.
+
+Mainline mt7615_eeprom_parse_hw_cap() masks only bits [2:0] (tx_mask = 1)
+and computes chainmask = BIT(1) - 1 = 0x1 (WF0 only), disabling WF1 RX so
+scans receive zero beacons. When is_mt7663() reports tx_mask == 1 with
+BIT(3) set in MT7663_EE_HW_CONF1, select chainmask = BIT(1) (WF1 only)
+so mt76 configures 1x1 VHT-NSS 1 on chain 1 with accurate single-chain
+RSSI and full 2.4/5 GHz TX/RX.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c
+index d4bc7e11e..0cb3c03cf 100644
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/eeprom.c
+@@ -166,6 +166,12 @@ static void mt7615_eeprom_parse_hw_cap(struct mt7615_dev *dev)
+ 		tx_mask = max_nss;
+ 
+ 	dev->chainmask = BIT(tx_mask) - 1;
++	if (is_mt7663(&dev->mt76) && dev->chainmask == 1 &&
++	    (eeprom[MT7663_EE_HW_CONF1] & BIT(3))) {
++		dev_info(dev->mt76.dev, "MT7663 1x1 WF1 chainmask override (hw_conf1=0x%02x)\n",
++			 eeprom[MT7663_EE_HW_CONF1]);
++		dev->chainmask = BIT(1);
++	}
+ 	dev->mphy.antenna_mask = dev->chainmask;
+ 	dev->mphy.chainmask = dev->chainmask;
+ }

@@ -1,0 +1,58 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# TECHO5 Echo Pop (churro) 6.18 first RAM-boot bench init. Read-only: it never writes NAND,
+# never attaches UBI by itself, and carries no Wi-Fi credentials, keys, MACs or serial numbers.
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /tmp /run
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+[ -c /dev/console ] && exec </dev/console >/dev/console 2>&1
+
+echo
+echo "=== TECHO5 Echo Pop (churro) Linux 6.18 bench ==="
+uname -a
+echo "--- cmdline"
+cat /proc/cmdline
+echo "--- MTD layout (read-only stage; flags 0x400 = writeable)"
+cat /proc/mtd
+for m in /sys/class/mtd/mtd[0-9]*; do
+	[ -d "$m" ] || continue
+	case "$m" in *ro) continue ;; esac
+	echo "$(basename "$m") $(cat "$m/name") flags=$(cat "$m/flags")"
+done
+echo "--- UBI"
+if [ -d /sys/class/ubi/ubi0 ]; then
+	ls /sys/class/ubi
+else
+	echo "no UBI device attached. To inspect read-only: ubiattach /dev/ubi_ctrl -m 7 -d 0"
+fi
+echo "--- network interfaces (Wi-Fi shows as wlan*)"
+ls /sys/class/net
+if ls /sys/class/net | grep -q '^wlan'; then echo "Wi-Fi interface: present"; else echo "Wi-Fi interface: absent"; fi
+echo "--- Bluetooth"
+ls /sys/class/bluetooth 2>/dev/null || echo "none"
+echo "--- driver messages"
+dmesg | grep -iE 'mt76|mt7663|btmtk|snfi|spi-nand|mtu3|ubi' | tail -n 30
+echo "--- thermal"
+for z in /sys/class/thermal/thermal_zone*; do [ -d "$z" ] && echo "$(basename "$z") $(cat "$z/type") $(cat "$z/temp" 2>/dev/null)"; done
+
+# USB gadget serial console on the micro-USB: ttyGS0 appears when the host enumerates the device.
+(
+	while :; do
+		if [ -c /dev/ttyGS0 ]; then
+			setsid sh -c 'exec /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' || sleep 1
+		else
+			sleep 1
+		fi
+	done
+) &
+
+echo "--- shell on the UART console (and ttyGS0 when the USB host opens it)"
+while :; do
+	setsid sh -c 'exec /bin/sh </dev/console >/dev/console 2>&1'
+	sleep 1
+done

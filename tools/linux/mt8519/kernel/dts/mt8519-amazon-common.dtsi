@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Derived from echo64 (b0bs0n), https://github.com/b0bs0n/echo64 (GPL-2.0), ported to
+ * Linux 6.18. Changes: no earlycon, ubi0 read-only by default.
+ */
+/*
+ * Nodes shared by the MT8519 Echo boards (cannoli, churro): memory map,
+ * console, MT6395 PMIC, SDIO Wi-Fi supplies, SPI-NAND layout, volume keys
+ * and the CPU thermal zone.
+ *
+ * Include after mt8519.dtsi and after the board's own root block. dtc
+ * numbers phandles in tree order, so the board root nodes have to sit
+ * between led_power and the gpio-keys/thermal-zones nodes below to keep
+ * the DTBs identical to the per-board trees they were split from.
+ */
+
+/ {
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+		/* No earlycon: the UART earlycon is not confirmed safe on this SoC. */
+		bootargs = "console=ttyS0,921600n8 loglevel=7 clk_ignore_unused panic=5 rdinit=/init";
+		/* Read by echo64's flasher (boot FIT check) and its userland; U-Boot leaves it alone. */
+		echo64,install-mode = <0>;
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x20000000>;
+	};
+
+	firmware {
+		optee {
+			compatible = "linaro,optee-tz";
+			method = "smc";
+		};
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		atf-logbuf@42fc0000 { reg = <0 0x42fc0000 0 0x40000>; no-map; };
+		atf@43000000 { reg = <0 0x43000000 0 0x30000>; no-map; };
+		optee@43040000 { reg = <0 0x43040000 0 0x300000>; no-map; };
+		mboot-params@44400000 { reg = <0 0x44400000 0 0x10000>; no-map; };
+		ramoops@44410000 {
+			compatible = "ramoops";
+			reg = <0 0x44410000 0 0xe0000>;
+			no-map;
+			console-size = <0x40000>;
+			pmsg-size = <0x10000>;
+			record-size = <0x1000>;
+			ftrace-size = <0x1000>;
+		};
+		minidump@444f0000 { reg = <0 0x444f0000 0 0x10000>; no-map; };
+		mrdump-cb@44500000 { reg = <0 0x44500000 0 0x2000>; no-map; };
+		kedump@44502000 { reg = <0 0x44502000 0 0x10000>; no-map; };
+		tinysys@48000000 { reg = <0 0x48000000 0 0xe0000>; no-map; };
+		tinysys-ipc-rx@480e0000 { reg = <0 0x480e0000 0 0x10000>; no-map; };
+		tinysys-ipc-tx@480f0000 { reg = <0 0x480f0000 0 0x10000>; no-map; };
+		adsp@50000000 { reg = <0 0x50000000 0 0xf00000>; no-map; };
+	};
+
+	led_power: fixedregulator@6 {
+		compatible = "regulator-fixed";
+		regulator-name = "led_power";
+		gpio = <&pio 64 0>;
+		startup-delay-us = <10000>;
+		enable-active-high;
+		regulator-boot-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&led_power_pins>;
+	};
+
+	sdio_fixed_3v3: fixedregulator@0 {
+		compatible = "regulator-fixed";
+		regulator-name = "sdio_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+	};
+
+	sdio_fixed_1v8_io: fixedregulator@1 {
+		compatible = "regulator-fixed";
+		regulator-name = "sdio_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		enable-active-high;
+	};
+
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&pio 68 1>;
+		post-power-on-delay-ms = <200>;
+		power-off-delay-us = <100000>;
+	};
+
+	/* Board files add their remaining buttons after these two. */
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		autorepeat;
+
+		volumeup_button: button@0 {
+			debounce-interval = <50>;
+			label = "volumeup";
+			linux,input-type = <1>;
+			linux,code = <115>;
+			gpios = <&cpld 1 1>;
+		};
+
+		volumedown_button: button@1 {
+			debounce-interval = <50>;
+			label = "volumedown";
+			linux,input-type = <1>;
+			linux,code = <114>;
+			gpios = <&cpld 0 1>;
+		};
+	};
+
+	thermal-zones {
+		cpu_thermal: cpu-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <1000>;
+			thermal-sensors = <&thermal>;
+
+			trips {
+				cpu_passive: cpu-passive {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_crit: cpu-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_passive>;
+					cooling-device = <&cpu0 0xffffffff 0xffffffff>,
+							 <&cpu1 0xffffffff 0xffffffff>,
+							 <&cpu2 0xffffffff 0xffffffff>,
+							 <&cpu3 0xffffffff 0xffffffff>;
+				};
+			};
+		};
+	};
+};
+
+&cpu0 {
+	cpu-supply = <&mt6395_vproc>;
+};
+
+&cpu1 {
+	cpu-supply = <&mt6395_vproc>;
+};
+
+&cpu2 {
+	cpu-supply = <&mt6395_vproc>;
+};
+
+&cpu3 {
+	cpu-supply = <&mt6395_vproc>;
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&pio {
+	led_power_pins: led-pwr-pins {
+		pins_fixed_regulator {
+			pinmux = <0x4000>;
+			bias-pull-up;
+		};
+	};
+
+	pmic_pins_eint: pmic-pins-eint {
+		pmic_pins {
+			pinmux = <0x3100>;
+			bias-disable;
+		};
+	};
+
+	i2c0_pin: i2c0-pin {
+		pins_bus {
+			pinmux = <0x3401 0x3501>;
+			bias-pull-up;
+		};
+	};
+
+	i2c1_pin: i2c1-pin {
+		pins_bus {
+			pinmux = <0x3601 0x3701>;
+			bias-pull-up;
+		};
+	};
+
+	i2c3_pin: i2c3-pin {
+		pins_bus {
+			pinmux = <0x5e01 0x5f01>;
+			bias-pull-up;
+		};
+	};
+
+	mmc1_pins_default: mmc1default {
+		pins_clk {
+			pinmux = <0x5101>;
+			drive-strength = <6>;
+			bias-pull-down = <102>;
+		};
+		pins_cmd_dat {
+			pinmux = <0x5001 0x4f01 0x4e01 0x4d01 0x5201>;
+			input-enable;
+			drive-strength = <6>;
+			bias-pull-up = <101>;
+		};
+	};
+
+	mmc1_pins_uhs: mmc1uhs {
+		pins_clk {
+			pinmux = <0x5101>;
+			drive-strength = <6>;
+			bias-pull-down = <102>;
+		};
+		pins_cmd_dat {
+			pinmux = <0x5001 0x4f01 0x4e01 0x4d01 0x5201>;
+			input-enable;
+			drive-strength = <6>;
+			bias-pull-up = <101>;
+		};
+	};
+
+	nandc_pins_default: nandcdefault {
+		pins_dat {
+			pinmux = <0x1902 0x1a02 0x1b02 0x1602>;
+			input-enable;
+		};
+		pins_cmd {
+			pinmux = <0x1802 0x1702>;
+		};
+	};
+};
+
+&i2c0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pin>;
+	status = "okay";
+};
+
+&i2c1 {
+	clock-frequency = <1000000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pin>;
+	status = "okay";
+
+	mt6395: mt6395@62 {
+		compatible = "mediatek,mt6395-regulator";
+		mt6395,irq-gpios = <&pio 49 0>;
+		reg = <0x62>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pmic_pins_eint>;
+
+		mt6395_vproc: mt6395_buck1 {
+			regulator-name = "VPROC";
+			regulator-min-microvolt = <600000>;
+			regulator-max-microvolt = <1393750>;
+			regulator-ramp-delay = <20000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+		mt6395_avdd2: mt6395_buck2 {
+			regulator-name = "AVDD2";
+			regulator-min-microvolt = <1100000>;
+			regulator-max-microvolt = <1100000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+		mt6395_vio18: mt6395_buck3 {
+			regulator-name = "VIO18";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+		mt6395_vio33: mt6395_buck4 {
+			regulator-name = "VIO33";
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+		mt6395_ldo1: mt6395_ldo1 {
+			regulator-name = "mt6395_ldo1";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+	};
+};
+
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3_pin>;
+	status = "okay";
+};
+
+&snfi {
+	pinctrl-names = "default";
+	pinctrl-0 = <&nandc_pins_default>;
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <52000000>;
+		spi-tx-bus-width = <4>;
+		spi-rx-bus-width = <4>;
+		nand-ecc-engine = <&snfi>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/*
+			 * Mirrors the stock mtd0..mtd7 and ends before the factory SPI-NAND
+			 * bad-block table at the tail of the chip (ubi0 ends at 0x1fe00000; the
+			 * chip is 0x20000000 bytes). The BL2/reserve partitions (mtd0..mtd6) are
+			 * always read-only. ubi0 (mtd7) is read-only too in this first RAM-boot
+			 * stage: the "-rw" device tree (mt8519-amazon-churro-rw.dts) is the only
+			 * one that drops the flag, and build.sh builds it only with UBI_RW=1.
+			 * check-dts.py fails the build if any rule here is broken.
+			 */
+			partition@0 { label = "brhgptlk_0"; reg = <0x00000000 0x00040000>; read-only; };
+			partition@40000 { label = "reserve_0"; reg = <0x00040000 0x000c0000>; read-only; };
+			partition@100000 { label = "brhgptlk_1"; reg = <0x00100000 0x00040000>; read-only; };
+			partition@140000 { label = "reserve_1"; reg = <0x00140000 0x000c0000>; read-only; };
+			partition@200000 { label = "brhgptlk_2"; reg = <0x00200000 0x00040000>; read-only; };
+			partition@240000 { label = "reserve_2"; reg = <0x00240000 0x000c0000>; read-only; };
+			partition@300000 { label = "brhgptlk_3"; reg = <0x00300000 0x00040000>; read-only; };
+			ubi0_part: partition@340000 { label = "ubi0"; reg = <0x00340000 0x1fac0000>; read-only; };
+		};
+	};
+};
+
+&mmc1 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc1_pins_default>;
+	pinctrl-1 = <&mmc1_pins_uhs>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr104;
+	sd-uhs-sdr50;
+	sd-uhs-sdr25;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	no-mmc;
+	no-sd;
+	vmmc-supply = <&sdio_fixed_3v3>;
+	vqmmc-supply = <&sdio_fixed_1v8_io>;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	mediatek,tuning-step = <64>;
+};
+
+&ssusb {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	mediatek,force-vbus;
+	status = "okay";
+};

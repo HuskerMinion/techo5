@@ -1,0 +1,181 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# build.sh: build TECHO5's mainline kernel (linux-6.18.56) for the MediaTek MT8519 Echo Pop 1st
+# gen ("churro"): kernel.org tarball + numbered patches/ + dts/ + mt8519.config + the shared
+# hardening fragments, then a bench initramfs and a U-Boot boot FIT for RAM-booting over USB.
+# OFF-DEVICE ONLY: nothing here touches a device or flash.
+#
+# Usage:
+#   tools/linux/mt8519/kernel/build.sh
+#   UBI_RW=1 tools/linux/mt8519/kernel/build.sh     # also build the -rw device tree (ubi0 writable)
+#
+# Environment:
+#   WORK        work directory (default ~/techo5-mt8519-kbuild)
+#   OUT         output directory (default $WORK/out)
+#   KTREE       use an already unpacked linux-6.18.56 tree (patching is idempotent)
+#   JOBS        parallel make jobs (default: nproc/2)
+#   BUSYBOX     static busybox for the initramfs (default: inputs/busybox.static, Alpine armv7)
+#   UBI_RW      0/empty (default) or 1: also build mt8519-amazon-churro-rw.dtb and boot-churro-rw.fit
+#               (ubi0 writable). The default outputs can never write NAND: every partition is read-only.
+#   W           optional Kbuild warning level (e.g. W=1)
+#   CROSS_COMPILE   default aarch64-linux-gnu-
+set -euo pipefail
+umask 022
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../../../.." && pwd)
+# shellcheck source=../../mainline/base.sh
+. "$REPO/tools/linux/mainline/base.sh"
+
+WORK=${WORK:-$HOME/techo5-mt8519-kbuild}
+OUT=${OUT:-$WORK/out}
+JOBS=${JOBS:-$(( $(nproc) / 2 ))}
+UBI_RW=${UBI_RW:-0}
+BUSYBOX=${BUSYBOX:-$REPO/inputs/busybox.static}
+[ -f "$BUSYBOX" ] || BUSYBOX=/srv/dev/repos/techo5/inputs/busybox.static
+case "$UBI_RW" in ""|0|1) ;; *) echo "invalid UBI_RW=$UBI_RW" >&2; exit 2 ;; esac
+
+KVER=$T5_MAINLINE_KVER
+KSHA256=$T5_MAINLINE_KSHA256
+export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
+MAKE_ARGS=()
+[ -z "${W:-}" ] || MAKE_ARGS+=("W=$W")
+export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=mt8519-build
+export KBUILD_BUILD_TIMESTAMP="2026-12-16 10:00:00 UTC"
+export KBUILD_BUILD_VERSION=1
+export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
+EPOCH=$(date -u -d "${KBUILD_BUILD_TIMESTAMP% UTC}" +%s)
+export SOURCE_DATE_EPOCH="$EPOCH"
+
+mkdir -p "$WORK/cache" "$OUT"
+WORK=$(cd "$WORK" && pwd)
+OUT=$(cd "$OUT" && pwd)
+CACHE=$WORK/cache
+
+# 1. Kernel source: the pinned linux-6.18.56 tarball (same hash the other mainline recipes use)
+if [ -z "${KTREE:-}" ]; then
+	for cand in "$REPO/linux-$KVER.tar.xz" "$REPO/../techo5/linux-$KVER.tar.xz" /srv/dev/repos/techo5/linux-$KVER.tar.xz; do
+		if [ ! -f "$CACHE/linux-$KVER.tar.xz" ] && [ -f "$cand" ] &&
+			echo "$KSHA256  $cand" | sha256sum -c --quiet - 2>/dev/null; then
+			cp "$cand" "$CACHE/linux-$KVER.tar.xz"
+		fi
+	done
+fi
+t5_kbuild_prepare_tree "$WORK" "$CACHE" "$KVER" "$T5_MAINLINE_KURL" "$KSHA256"
+
+# 2. Patches (idempotent through a stamp) and device trees
+PATCH_STAMP=$(cat "$HERE"/patches/*.patch | sha256sum | awk '{print $1}')
+if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
+	for p in "$HERE"/patches/*.patch; do
+		patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"
+	done
+	printf '%s\n' "$PATCH_STAMP" > "$KTREE/.techo5-patches-stamp"
+fi
+cp "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$KTREE/arch/arm64/boot/dts/mediatek/"
+
+# 3. Configuration: arm64 allnoconfig + upstream hardening.config + TECHO5 hardening + mt8519.config
+cd "$KTREE"
+export KCFLAGS="-ffile-prefix-map=$KTREE=. -fdebug-prefix-map=$KTREE=. -fmacro-prefix-map=$KTREE=."
+export KAFLAGS="$KCFLAGS"
+FRAG=$WORK/all.frag
+cat kernel/configs/hardening.config "$REPO/tools/linux/mainline/hardening.config" "$HERE/mt8519.config" > "$FRAG"
+make -s "${MAKE_ARGS[@]}" allnoconfig KCONFIG_ALLCONFIG="$FRAG" 2>&1 | grep -v 'override: reassigning' || true
+make -s "${MAKE_ARGS[@]}" olddefconfig
+
+# Every symbol in mt8519.config must have stuck.
+python3 - .config "$HERE/mt8519.config" <<'PY'
+import re, sys
+cfg = open(sys.argv[1], encoding="utf-8").read()
+bad = 0
+for raw in open(sys.argv[2], encoding="utf-8"):
+    l = raw.strip()
+    m = re.match(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$", l)
+    if m:
+        if re.search(rf"^{m.group(1)}=", cfg, re.M):
+            print("not off:", m.group(1), file=sys.stderr); bad = 1
+    elif l.startswith("CONFIG_") and "=" in l:
+        if not re.search(rf"^{re.escape(l)}$", cfg, re.M):
+            print("did not stick:", l, file=sys.stderr); bad = 1
+sys.exit(bad)
+PY
+cp .config "$OUT/kernel.config"
+# Build id: a number made from the source hash, every patch and the final .config.
+KBUILD_ID=$({ echo "$KSHA256"; cat "$HERE"/patches/*.patch "$OUT/kernel.config"; } | sha256sum | cut -c1-8)
+export KBUILD_BUILD_VERSION=$(( 16#$KBUILD_ID % 4000000000 + 1000 ))
+python3 "$REPO/tools/linux/mainline/check_hardening.py" \
+	--baseline "$HERE/hardening-baseline-churro.json" \
+	--readme "$HERE/README.md" \
+	--report "$OUT/hardening-report-churro.txt" \
+	"$OUT/kernel.config"
+
+# 4. Kernel and device trees
+DTBS=(mt8519-amazon-churro.dtb)
+[ "$UBI_RW" != 1 ] || DTBS+=(mt8519-amazon-churro-rw.dtb)
+DT_TARGETS=()
+for d in "${DTBS[@]}"; do DT_TARGETS+=("mediatek/$d"); done
+nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image "${DT_TARGETS[@]}"
+cp arch/arm64/boot/Image "$OUT/Image"
+for d in "${DTBS[@]}"; do cp "arch/arm64/boot/dts/mediatek/$d" "$OUT/$d"; done
+make -s "${MAKE_ARGS[@]}" kernelrelease > /dev/null
+
+esc() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
+bin_pat="/home/|$(esc "$WORK")|$(esc "$KTREE")"
+if grep -aoE "$bin_pat" "$OUT/Image" | head -n 5 | grep -q .; then
+	echo "FAIL: $OUT/Image contains host build path strings" >&2
+	exit 1
+fi
+
+# 5. Device tree safety checks (fail the build)
+python3 "$HERE/check-dts.py" "$OUT/mt8519-amazon-churro.dtb"
+[ "$UBI_RW" != 1 ] || python3 "$HERE/check-dts.py" --rw "$OUT/mt8519-amazon-churro-rw.dtb"
+
+# 6. Initramfs: busybox + MT7663 firmware (separate files) + bench init. No keys, no credentials.
+cpio_gz() {
+	local dir=$1 out=$2
+	find "$dir" -type d -exec chmod 0755 {} +
+	find "$dir" -exec touch -h -d "@$EPOCH" {} +
+	( cd "$dir"; find . | LC_ALL=C sort | cpio --quiet -o -H newc --reproducible -R 0:0 ) | gzip -n -9 > "$out"
+}
+[ -f "$BUSYBOX" ] || { echo "missing static busybox (set BUSYBOX=...)" >&2; exit 1; }
+R=$WORK/ramdisk
+rm -rf "$R"
+mkdir -p -m 0755 "$R/bin" "$R/sbin" "$R/dev" "$R/proc" "$R/sys" "$R/tmp" "$R/run" "$R/lib/firmware"
+cp "$BUSYBOX" "$R/bin/busybox" && chmod 0755 "$R/bin/busybox"
+sed 's/\r$//' "$HERE/initramfs/init" > "$R/init" && chmod 0755 "$R/init"
+cp "$HERE/initramfs/SOURCES" "$R/SOURCES" && chmod 0644 "$R/SOURCES"
+FWSTAGE=$WORK/fw-stage
+# Only the two firmware files the MT7663 on this board needs (the reference port ships the same two;
+# the -rebb variants cost 0.5 MB of the boot slot).
+t5_kbuild_stage_firmware "$CACHE" "$T5_MT7663_FW_TAG" "$T5_MT7663_FW_URL" "$T5_MT7663_FW_FILES" \
+	"LICENCE.mediatek mediatek/mt7663_n9_v3.bin mediatek/mt7663pr2h.bin" "$FWSTAGE"
+( cd "$FWSTAGE" && find . -type f | while read -r f; do install -D -m 0644 "$f" "$R/lib/firmware/${f#./}"; done )
+cpio_gz "$R" "$OUT/initramfs.cpio.gz"
+
+# 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
+python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
+	--ramdisk "$OUT/initramfs.cpio.gz" --epoch "$EPOCH" --out "$OUT/boot-churro.fit"
+python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro.fit"
+if [ "$UBI_RW" = 1 ]; then
+	python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
+		--ramdisk "$OUT/initramfs.cpio.gz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw.fit"
+	python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-rw.fit"
+fi
+
+# 8. Reproducible GPL source tarball
+SRCNAME=linux-$KVER-techo5-mt8519
+PKG=$WORK/source-pkg
+rm -rf "$PKG" && mkdir -p "$PKG"
+cp -a "$KTREE" "$PKG/$SRCNAME"
+rm -rf "$PKG/$SRCNAME/.git" "$PKG/$SRCNAME/.techo5-patches-stamp"
+make -s "${MAKE_ARGS[@]}" -C "$PKG/$SRCNAME" distclean
+cp "$OUT/kernel.config" "$PKG/$SRCNAME/techo5-mt8519.config"
+tar -C "$PKG" --sort=name --mtime="$KBUILD_BUILD_TIMESTAMP" --owner=0 --group=0 --numeric-owner \
+	--mode='go-w,a+rX' --format=gnu -cf - "$SRCNAME" | xz -T0 -6 > "$OUT/$SRCNAME-source.tar.xz"
+rm -rf "$PKG"
+
+cd "$OUT"
+FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.gz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
+[ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw.fit)
+sha256sum "${FILES[@]}" > SHA256SUMS
+cat SHA256SUMS

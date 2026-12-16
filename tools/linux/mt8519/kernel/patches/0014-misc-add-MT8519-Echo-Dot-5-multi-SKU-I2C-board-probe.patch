@@ -1,0 +1,652 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] misc: add MT8519 Echo Dot 5 multi-SKU I2C board probe
+
+Wire drivers/misc/cannoli-board-probe.c into Kconfig and Makefile.
+Uses mainline CONFIG_OF_DYNAMIC of_changeset to probe and enable the
+fitted LED ring (IS31FL3246 vs LP5036), speaker amp (MAX98396 vs
+TAS2764), and mic ADC (AK5704 vs TLV320ADC5140) before enabling /sound.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index b9c11f673..3d38206b9 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -644,6 +644,16 @@ config MCHP_LAN966X_PCI
+ 	    - lan966x-miim (MDIO_MSCC_MIIM)
+ 	    - lan966x-switch (LAN966X_SWITCH)
+ 
++config MT8519_CANNOLI_BOARD_PROBE
++	bool "MT8519 Echo Dot 5th Gen multi-SKU I2C board probe"
++	depends on OF && I2C && GPIOLIB && REGULATOR
++	select OF_DYNAMIC
++	help
++	  Probes interchangeable I2C hardware variants on Echo Dot 5th Gen
++	  (cannoli) boards (IS31FL3246 vs LP5036 LED ring, MAX98396 vs TAS2764
++	  speaker amp, AK5704 vs TLV320ADC5140 mic ADC) and enables the fitted
++	  device tree nodes via of_changeset before bringing up the sound card.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index b32a2597d..bedb4c34c 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -75,3 +75,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
+ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
++obj-$(CONFIG_MT8519_CANNOLI_BOARD_PROBE) += cannoli-board-probe.o
+diff --git a/drivers/misc/cannoli-board-probe.c b/drivers/misc/cannoli-board-probe.c
+new file mode 100644
+index 000000000..0f30bebc4
+--- /dev/null
++++ b/drivers/misc/cannoli-board-probe.c
+@@ -0,0 +1,604 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Table-driven multi-SKU I2C hardware detector for MT8519 boards
++ * (cannoli Dot 5th Gen and churro Pop).
++ *
++ * Production MT8519 boards ship with interchangeable I2C components across
++ * LED controllers, speaker amplifiers, microphone ADCs, and optional sensors.
++ * Candidate nodes and /sound start with status = "disabled" in DT; once the
++ * parent I2C buses, reset GPIOs, and supplies are ready, this driver probes
++ * each slot read-only and applies a two-stage mainline of_changeset to enable
++ * the fitted devices and bind /sound to the detected codecs.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++#include <linux/slab.h>
++
++#define LP5036_DEV_CFG0		0x00
++#define LP5036_DEV_CFG1		0x01
++#define LP5036_LED_CFG1		0x03
++
++struct board_amp_cand {
++	const char *phandle;
++	const char *dai_name;
++	const char *label;
++};
++
++struct board_adc_cand {
++	const char *phandle0;
++	const char *phandle1;
++	const char *dai_name;
++	const char *label;
++	bool hold_reset_reg;
++};
++
++struct board_spec {
++	const char *ring_lp_phandle;
++	const char *ring_lp_label;
++	const char *ring_alt_phandle;
++	const char *ring_alt_label;
++	bool ring_shared_addr_lp5036;
++
++	struct board_amp_cand amp[2];
++	bool amp_fallback_first;
++
++	struct board_adc_cand adc[2];
++	bool adc_fallback_first;
++
++	const char *opt_sensors[2];
++};
++
++struct cannoli_board_priv {
++	struct of_changeset cset_i2c;
++	struct of_changeset cset_snd;
++	bool cset_i2c_applied;
++	bool cset_snd_applied;
++};
++
++static const struct board_spec cannoli_spec = {
++	.ring_lp_phandle = "ring-lp5036",
++	.ring_lp_label = "TI LP5036",
++	.ring_alt_phandle = "ring-is31fl3246",
++	.ring_alt_label = "ISSI IS31FL3246",
++	.ring_shared_addr_lp5036 = true,
++	.amp = {
++		{ "amp-max98396", "max98396-aif1", "Maxim MAX98396" },
++		{ "amp-tas2764", "tas2764 ASI1", "TI TAS2764" },
++	},
++	.amp_fallback_first = true,
++	.adc = {
++		{ "adc-ak5704", NULL, "ak5704-aif-a", "AKM AK5704", false },
++		{ "adc-tlv320adc5140", NULL, "tlv320adcx140-codec", "TI TLV320ADC5140", true },
++	},
++	.adc_fallback_first = true,
++};
++
++static const struct board_spec churro_spec = {
++	.ring_lp_phandle = "ring-lp5018",
++	.ring_lp_label = "TI LP5018",
++	.ring_alt_phandle = "ring-aw21018",
++	.ring_alt_label = "Awinic AW21018",
++	.amp = {
++		{ "amp-tas5805m", "tas5805m-amplifier", "TI TAS5805M" },
++		{ "amp-max98396", "max98396-aif1", "Maxim MAX98396" },
++	},
++	.adc = {
++		{ "adc-tlv320-0", "adc-tlv320-1", "tlv320adcx140-codec", "TI TLV320ADC5120", false },
++		{ "adc-es7243l-0", "adc-es7243l-1", "es7243l-hifi", "Everest ES7243L", false },
++	},
++	.opt_sensors = { "hwmon-ina231", "hwmon-tmp108" },
++};
++
++static struct i2c_adapter *adapter_of_child(struct device_node *child)
++{
++	struct device_node *bus;
++	struct i2c_adapter *adap;
++
++	if (!child)
++		return NULL;
++	bus = of_get_parent(child);
++	if (!bus)
++		return NULL;
++	adap = of_get_i2c_adapter_by_node(bus);
++	of_node_put(bus);
++	return adap;
++}
++
++static int ensure_bus_ready(struct device_node *child)
++{
++	struct i2c_adapter *adap;
++
++	if (!child)
++		return 0;
++	adap = adapter_of_child(child);
++	if (!adap)
++		return -EPROBE_DEFER;
++	i2c_put_adapter(adap);
++	return 0;
++}
++
++static bool i2c_node_acks(struct device_node *np)
++{
++	struct i2c_adapter *adap;
++	struct i2c_msg msg;
++	u32 addr;
++	u8 val = 0;
++	bool ok;
++
++	if (!np || of_property_read_u32(np, "reg", &addr))
++		return false;
++	adap = adapter_of_child(np);
++	if (!adap)
++		return false;
++
++	msg.addr = addr;
++	msg.flags = I2C_M_RD;
++	msg.len = 1;
++	msg.buf = &val;
++	ok = i2c_transfer(adap, &msg, 1) == 1;
++	i2c_put_adapter(adap);
++	return ok;
++}
++
++static int smbus_read_reg(struct i2c_adapter *adap, u16 addr, u8 reg)
++{
++	union i2c_smbus_data d;
++	int ret;
++
++	ret = i2c_smbus_xfer(adap, addr, 0, I2C_SMBUS_READ, reg,
++			     I2C_SMBUS_BYTE_DATA, &d);
++	return ret < 0 ? ret : d.byte;
++}
++
++static bool lp5036_signature_matches(struct device *dev, struct device_node *np)
++{
++	struct i2c_adapter *adap;
++	u32 addr = 0x31;
++	int c0, c1, l1;
++
++	of_property_read_u32(np, "reg", &addr);
++	adap = adapter_of_child(np);
++	if (!adap)
++		return false;
++
++	c0 = smbus_read_reg(adap, addr, LP5036_DEV_CFG0);
++	c1 = c0 < 0 ? c0 : smbus_read_reg(adap, addr, LP5036_DEV_CFG1);
++	l1 = c1 < 0 ? c1 : smbus_read_reg(adap, addr, LP5036_LED_CFG1);
++	i2c_put_adapter(adap);
++
++	if (c0 >= 0)
++		dev_info(dev, "ring 0x%02x regs: cfg0=0x%02x cfg1=0x%02x led_cfg1=0x%02x\n",
++			 addr, c0 & 0xff, c1 & 0xff, l1 & 0xff);
++	if (c0 < 0 || c1 < 0 || l1 < 0)
++		return false;
++	return (c0 & ~0x40) == 0 && (c1 & 0xfc) == 0x3c && (l1 & 0xf0) == 0;
++}
++
++static int cset_set_prop(struct of_changeset *ocs, struct device_node *np,
++			 const char *name, const void *val, int len)
++{
++	struct property *prop;
++	int ret;
++
++	prop = kzalloc(sizeof(*prop), GFP_KERNEL);
++	if (!prop)
++		return -ENOMEM;
++
++	prop->name = kstrdup(name, GFP_KERNEL);
++	prop->value = kmemdup(val, len, GFP_KERNEL);
++	prop->length = len;
++	if (!prop->name || !prop->value) {
++		kfree(prop->name);
++		kfree(prop->value);
++		kfree(prop);
++		return -ENOMEM;
++	}
++
++	if (of_find_property(np, name, NULL))
++		ret = of_changeset_update_property(ocs, np, prop);
++	else
++		ret = of_changeset_add_property(ocs, np, prop);
++	if (ret) {
++		kfree(prop->name);
++		kfree(prop->value);
++		kfree(prop);
++	}
++	return ret;
++}
++
++static int cset_enable_node(struct of_changeset *ocs, struct device_node *np)
++{
++	static const char okay[] = "okay";
++
++	return cset_set_prop(ocs, np, "status", okay, sizeof(okay));
++}
++
++static int cset_set_string(struct of_changeset *ocs, struct device_node *np,
++			   const char *name, const char *str)
++{
++	return cset_set_prop(ocs, np, name, str, strlen(str) + 1);
++}
++
++static int cset_set_phandle(struct of_changeset *ocs, struct device_node *np,
++			    const char *name, struct device_node *target)
++{
++	__be32 ph = cpu_to_be32(target->phandle);
++
++	if (!target->phandle)
++		return -EINVAL;
++	return cset_set_prop(ocs, np, name, &ph, sizeof(ph));
++}
++
++static int cset_set_u32(struct of_changeset *ocs, struct device_node *np,
++			const char *name, u32 val)
++{
++	__be32 v = cpu_to_be32(val);
++
++	return cset_set_prop(ocs, np, name, &v, sizeof(v));
++}
++
++static void board_regulator_release(void *data)
++{
++	struct regulator *reg = data;
++
++	regulator_disable(reg);
++	regulator_put(reg);
++}
++
++static int get_opt_regulator(struct device *dev, const char *id,
++			     struct regulator **out)
++{
++	struct regulator *reg = regulator_get_optional(dev, id);
++
++	if (IS_ERR(reg)) {
++		int err = PTR_ERR(reg);
++
++		*out = NULL;
++		return err == -EPROBE_DEFER ? err : 0;
++	}
++	*out = reg;
++	return 0;
++}
++
++static int set_sound_capture(struct of_changeset *ocs, struct device_node *sound,
++			     struct device_node *c0, struct device_node *c1,
++			     const char *dai_name)
++{
++	int ret;
++
++	if (c0 && c1) {
++		ret = cset_set_u32(ocs, sound,
++				   "mediatek,etdm1-in-audio-codec-num", 2);
++		if (!ret)
++			ret = cset_set_phandle(ocs, sound,
++					       "mediatek,etdm1-in-audio-codec0", c0);
++		if (!ret)
++			ret = cset_set_string(ocs, sound,
++					      "mediatek,etdm1-in-codec-dai-name0", dai_name);
++		if (!ret)
++			ret = cset_set_phandle(ocs, sound,
++					       "mediatek,etdm1-in-audio-codec1", c1);
++		if (!ret)
++			ret = cset_set_string(ocs, sound,
++					      "mediatek,etdm1-in-codec-dai-name1", dai_name);
++		return ret;
++	}
++
++	ret = cset_set_phandle(ocs, sound, "mediatek,etdm1-in-audio-codec", c0);
++	if (!ret)
++		ret = cset_set_string(ocs, sound,
++				      "mediatek,etdm1-in-codec-dai-name", dai_name);
++	return ret;
++}
++
++static int mt8519_board_probe(struct platform_device *pdev)
++{
++	const struct board_spec *spec = device_get_match_data(&pdev->dev);
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct cannoli_board_priv *priv;
++	struct device_node *ring_lp, *ring_alt, *amp[2], *adc0[2], *adc1[2];
++	struct device_node *opt[2] = { NULL, NULL }, *sound;
++	struct device_node *pick_ring = NULL, *pick_amp = NULL;
++	struct device_node *pick_adc0 = NULL, *pick_adc1 = NULL;
++	const char *pick_amp_dai = NULL, *pick_adc_dai = NULL;
++	struct regulator *vled = NULL, *adc_reset = NULL;
++	struct gpio_desc *amp_reset = NULL;
++	bool ring_need, amp_need, adc_need, opt_ok[2] = { false, false };
++	int i, ret;
++
++	if (!spec)
++		return -ENODEV;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++	platform_set_drvdata(pdev, priv);
++
++	ring_lp = of_parse_phandle(np, spec->ring_lp_phandle, 0);
++	ring_alt = of_parse_phandle(np, spec->ring_alt_phandle, 0);
++	sound = of_parse_phandle(np, "sound-card", 0);
++	for (i = 0; i < 2; i++) {
++		amp[i] = of_parse_phandle(np, spec->amp[i].phandle, 0);
++		adc0[i] = of_parse_phandle(np, spec->adc[i].phandle0, 0);
++		adc1[i] = spec->adc[i].phandle1 ?
++			  of_parse_phandle(np, spec->adc[i].phandle1, 0) : NULL;
++		opt[i] = spec->opt_sensors[i] ?
++			 of_parse_phandle(np, spec->opt_sensors[i], 0) : NULL;
++	}
++
++	if (!ring_lp || !ring_alt || !sound || !amp[0] || !amp[1] ||
++	    !adc0[0] || !adc0[1] ||
++	    (spec->adc[0].phandle1 && !adc1[0]) ||
++	    (spec->adc[1].phandle1 && !adc1[1])) {
++		dev_err(dev, "missing required candidate phandles in DT\n");
++		ret = -EINVAL;
++		goto out_put_nodes;
++	}
++
++	ring_need = !of_device_is_available(ring_lp) && !of_device_is_available(ring_alt);
++	amp_need = !of_device_is_available(amp[0]) && !of_device_is_available(amp[1]);
++	adc_need = !of_device_is_available(adc0[0]) && !of_device_is_available(adc0[1]);
++
++	/* Defer cleanly if any parent I2C bus, GPIO, or regulator is not up yet. */
++	if (ring_need) {
++		ret = ensure_bus_ready(ring_lp) ?: ensure_bus_ready(ring_alt);
++		if (ret)
++			goto out_cleanup;
++	}
++	if (ring_need || of_device_is_available(ring_lp)) {
++		ret = get_opt_regulator(dev, "vled", &vled);
++		if (ret)
++			goto out_cleanup;
++	}
++	if (amp_need) {
++		ret = ensure_bus_ready(amp[0]) ?: ensure_bus_ready(amp[1]);
++		if (ret)
++			goto out_cleanup;
++		amp_reset = gpiod_get_optional(dev, "amp-reset", GPIOD_OUT_HIGH);
++		if (IS_ERR(amp_reset)) {
++			ret = PTR_ERR(amp_reset);
++			amp_reset = NULL;
++			goto out_cleanup;
++		}
++	}
++	if (adc_need) {
++		for (i = 0; i < 2; i++) {
++			ret = ensure_bus_ready(adc0[i]) ?: ensure_bus_ready(adc1[i]);
++			if (ret)
++				goto out_cleanup;
++		}
++		ret = get_opt_regulator(dev, "adc-reset", &adc_reset);
++		if (ret)
++			goto out_cleanup;
++	}
++	for (i = 0; i < 2; i++) {
++		ret = ensure_bus_ready(opt[i]);
++		if (ret)
++			goto out_cleanup;
++	}
++
++	/* 1. Probe LED ring controller and keep vled enabled if LP50xx is fitted. */
++	if (vled) {
++		if (regulator_enable(vled) == 0)
++			usleep_range(5000, 6000);
++		else {
++			regulator_put(vled);
++			vled = NULL;
++		}
++	}
++	if (ring_need) {
++		if (spec->ring_shared_addr_lp5036) {
++			pick_ring = lp5036_signature_matches(dev, ring_lp) ?
++				    ring_lp : ring_alt;
++		} else if (i2c_node_acks(ring_lp)) {
++			pick_ring = ring_lp;
++		} else if (i2c_node_acks(ring_alt)) {
++			pick_ring = ring_alt;
++		}
++		if (pick_ring)
++			dev_info(dev, "detected LED ring: %s\n",
++				 pick_ring == ring_lp ?
++				 spec->ring_lp_label : spec->ring_alt_label);
++	}
++	if (vled) {
++		/* Mainline leds-lp50xx lacks vled-supply; hold it while bound. */
++		if (pick_ring == ring_lp || of_device_is_available(ring_lp)) {
++			ret = devm_add_action_or_reset(dev, board_regulator_release, vled);
++			vled = NULL;
++			if (ret)
++				goto out_cleanup;
++		} else {
++			regulator_disable(vled);
++			regulator_put(vled);
++			vled = NULL;
++		}
++	}
++
++	/* 2. Probe speaker amplifier, then release reset GPIO before codec bind. */
++	if (amp_need) {
++		int match = -1;
++
++		if (amp_reset)
++			usleep_range(5000, 6000);
++		for (i = 0; i < 2; i++) {
++			if (i2c_node_acks(amp[i])) {
++				match = i;
++				break;
++			}
++		}
++		if (amp_reset) {
++			gpiod_put(amp_reset);
++			amp_reset = NULL;
++		}
++		if (match < 0 && spec->amp_fallback_first)
++			match = 0;
++		if (match >= 0) {
++			pick_amp = amp[match];
++			pick_amp_dai = spec->amp[match].dai_name;
++			dev_info(dev, "detected speaker amp: %s\n",
++				 spec->amp[match].label);
++		}
++	}
++
++	/* 3. Probe single or dual microphone ADCs. */
++	if (adc_need) {
++		bool reg_on = adc_reset && regulator_enable(adc_reset) == 0;
++		int match = -1;
++
++		if (reg_on)
++			usleep_range(5000, 6000);
++		for (i = 0; i < 2; i++) {
++			if (i2c_node_acks(adc0[i])) {
++				match = i;
++				break;
++			}
++		}
++		if (match < 0 && spec->adc_fallback_first)
++			match = 0;
++		if (match >= 0) {
++			pick_adc0 = adc0[match];
++			if (adc1[match] && i2c_node_acks(adc1[match]))
++				pick_adc1 = adc1[match];
++			pick_adc_dai = spec->adc[match].dai_name;
++			dev_info(dev, "detected mic ADC: %s%s\n",
++				 spec->adc[match].label,
++				 adc1[match] ? (pick_adc1 ? " (dual)" : " (single)") : "");
++		}
++		if (reg_on && match >= 0 && spec->adc[match].hold_reset_reg) {
++			/* Keep CPLD ADC reset rail high for codecs without reset-supply. */
++			ret = devm_add_action_or_reset(dev, board_regulator_release, adc_reset);
++			adc_reset = NULL;
++			if (ret)
++				goto out_cleanup;
++		} else if (adc_reset) {
++			if (reg_on)
++				regulator_disable(adc_reset);
++			regulator_put(adc_reset);
++			adc_reset = NULL;
++		}
++	}
++
++	/* 4. Probe optional board sensors. */
++	for (i = 0; i < 2; i++) {
++		if (opt[i] && !of_device_is_available(opt[i]))
++			opt_ok[i] = i2c_node_acks(opt[i]);
++	}
++
++	/* 5. Stage 1 changeset: enable fitted I2C devices and retarget /sound. */
++	of_changeset_init(&priv->cset_i2c);
++	ret = 0;
++	if (pick_ring)
++		ret = cset_enable_node(&priv->cset_i2c, pick_ring);
++	if (!ret && pick_amp) {
++		ret = cset_enable_node(&priv->cset_i2c, pick_amp);
++		if (!ret)
++			ret = cset_set_phandle(&priv->cset_i2c, sound,
++					       "mediatek,etdm2-out-audio-codec",
++					       pick_amp);
++		if (!ret)
++			ret = cset_set_string(&priv->cset_i2c, sound,
++					      "mediatek,etdm2-out-codec-dai-name",
++					      pick_amp_dai);
++	}
++	if (!ret && pick_adc0) {
++		ret = cset_enable_node(&priv->cset_i2c, pick_adc0);
++		if (!ret && pick_adc1)
++			ret = cset_enable_node(&priv->cset_i2c, pick_adc1);
++		if (!ret)
++			ret = set_sound_capture(&priv->cset_i2c, sound,
++						pick_adc0, pick_adc1, pick_adc_dai);
++	}
++	for (i = 0; i < 2 && !ret; i++) {
++		if (opt_ok[i])
++			ret = cset_enable_node(&priv->cset_i2c, opt[i]);
++	}
++	if (!ret) {
++		ret = of_changeset_apply(&priv->cset_i2c);
++		if (!ret)
++			priv->cset_i2c_applied = true;
++	}
++	if (ret) {
++		dev_err(dev, "failed to apply I2C board changeset: %d\n", ret);
++		of_changeset_destroy(&priv->cset_i2c);
++		goto out_cleanup;
++	}
++
++	/* 6. Stage 2 changeset: enable /sound once I2C codecs are registered. */
++	if (!of_device_is_available(sound)) {
++		of_changeset_init(&priv->cset_snd);
++		ret = cset_enable_node(&priv->cset_snd, sound);
++		if (!ret)
++			ret = of_changeset_apply(&priv->cset_snd);
++		if (ret) {
++			dev_err(dev, "failed to enable /sound: %d\n", ret);
++			of_changeset_destroy(&priv->cset_snd);
++			of_changeset_revert(&priv->cset_i2c);
++			of_changeset_destroy(&priv->cset_i2c);
++			priv->cset_i2c_applied = false;
++			goto out_cleanup;
++		}
++		priv->cset_snd_applied = true;
++	}
++
++out_cleanup:
++	if (amp_reset)
++		gpiod_put(amp_reset);
++	if (vled)
++		regulator_put(vled);
++	if (adc_reset)
++		regulator_put(adc_reset);
++out_put_nodes:
++	of_node_put(ring_lp);
++	of_node_put(ring_alt);
++	of_node_put(sound);
++	for (i = 0; i < 2; i++) {
++		of_node_put(amp[i]);
++		of_node_put(adc0[i]);
++		of_node_put(adc1[i]);
++		of_node_put(opt[i]);
++	}
++	return ret;
++}
++
++static void cannoli_board_remove(struct platform_device *pdev)
++{
++	struct cannoli_board_priv *priv = platform_get_drvdata(pdev);
++
++	if (priv->cset_snd_applied) {
++		of_changeset_revert(&priv->cset_snd);
++		of_changeset_destroy(&priv->cset_snd);
++	}
++	if (priv->cset_i2c_applied) {
++		of_changeset_revert(&priv->cset_i2c);
++		of_changeset_destroy(&priv->cset_i2c);
++	}
++}
++
++static const struct of_device_id cannoli_board_of_match[] = {
++	{ .compatible = "amazon,cannoli-board", .data = &cannoli_spec },
++	{ .compatible = "amazon,churro-board", .data = &churro_spec },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, cannoli_board_of_match);
++
++static struct platform_driver cannoli_board_driver = {
++	.probe = mt8519_board_probe,
++	.remove = cannoli_board_remove,
++	.driver = {
++		.name = "cannoli-board-probe",
++		.of_match_table = cannoli_board_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(cannoli_board_driver);
++
++MODULE_DESCRIPTION("MT8519 multi-SKU I2C hardware detector");
++MODULE_LICENSE("GPL");

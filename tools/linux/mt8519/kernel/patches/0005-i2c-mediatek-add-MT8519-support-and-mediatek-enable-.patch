@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] i2c: mediatek: add MT8519 support and
+ mediatek,enable-multi-user
+
+The MT8519 controller matches mt8186 (no DMA sync, no APDMA sync, 36-bit
+DMA, auto restart, aux length register, timing and low-timing adjust) but
+takes the slave address at 0x94, as in mt_i2c_regs_v3.
+
+Also port the vendor "mediatek,enable-multi-user" property (used on i2c0
+and i2c1, where MCUPM shares i2c1 with Linux to adjust MT6395 VPROC for
+cpufreq-hw): write I2C_FIFO_ADDR_CLR_MCH (0x0004) instead of clearing all
+channels and skip writing OFFSET_DCM_EN.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
+index e30baf200..7e07bf7d0 100644
+--- a/drivers/i2c/busses/i2c-mt65xx.c
++++ b/drivers/i2c/busses/i2c-mt65xx.c
+@@ -39,6 +39,7 @@
+ #define I2C_SOFT_RST			0x0001
+ #define I2C_HANDSHAKE_RST		0x0020
+ #define I2C_FIFO_ADDR_CLR		0x0001
++#define I2C_FIFO_ADDR_CLR_MCH		0x0004
+ #define I2C_DELAY_LEN			0x0002
+ #define I2C_ST_START_CON		0x8001
+ #define I2C_FS_START_CON		0x1800
+@@ -295,6 +296,7 @@ struct mtk_i2c {
+ 	struct clk_bulk_data clocks[I2C_MT65XX_CLK_MAX]; /* clocks for i2c */
+ 	bool have_pmic;			/* can use i2c pins from PMIC */
+ 	bool use_push_pull;		/* IO config push-pull mode */
++	bool enable_multi_user;		/* bus shared with co-processor (MCUPM) */
+ 
+ 	u16 irq_stat;			/* interrupt status */
+ 	unsigned int clk_src_div;
+@@ -521,6 +523,20 @@ static const struct mtk_i2c_compatible mt8192_compat = {
+ 	.max_dma_support = 36,
+ };
+ 
++/* Same as mt8186 but with the slave address register at 0x94 */
++static const struct mtk_i2c_compatible mt8519_compat = {
++	.regs = mt_i2c_regs_v3,
++	.pmic_i2c = 0,
++	.dcm = 0,
++	.auto_restart = 1,
++	.aux_len_reg = 1,
++	.timing_adjust = 1,
++	.dma_sync = 0,
++	.ltiming_adjust = 1,
++	.apdma_sync = 0,
++	.max_dma_support = 36,
++};
++
+ static const struct of_device_id mtk_i2c_of_match[] = {
+ 	{ .compatible = "mediatek,mt2712-i2c", .data = &mt2712_compat },
+ 	{ .compatible = "mediatek,mt6577-i2c", .data = &mt6577_compat },
+@@ -534,6 +550,7 @@ static const struct of_device_id mtk_i2c_of_match[] = {
+ 	{ .compatible = "mediatek,mt8186-i2c", .data = &mt8186_compat },
+ 	{ .compatible = "mediatek,mt8188-i2c", .data = &mt8188_compat },
+ 	{ .compatible = "mediatek,mt8192-i2c", .data = &mt8192_compat },
++	{ .compatible = "mediatek,mt8519-i2c", .data = &mt8519_compat },
+ 	{}
+ };
+ MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
+@@ -584,7 +601,7 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
+ 	else
+ 		mtk_i2c_writew(i2c, I2C_IO_CONFIG_OPEN_DRAIN, OFFSET_IO_CONFIG);
+ 
+-	if (i2c->dev_comp->dcm)
++	if (i2c->dev_comp->dcm && !i2c->enable_multi_user)
+ 		mtk_i2c_writew(i2c, I2C_DCM_DISABLE, OFFSET_DCM_EN);
+ 
+ 	mtk_i2c_writew(i2c, i2c->timing_reg, OFFSET_TIMING);
+@@ -1053,7 +1070,10 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
+ 	mtk_i2c_writew(i2c, restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
+ 			    I2C_ARB_LOST | I2C_TRANSAC_COMP, OFFSET_INTR_STAT);
+ 
+-	mtk_i2c_writew(i2c, I2C_FIFO_ADDR_CLR, OFFSET_FIFO_ADDR_CLR);
++	if (i2c->enable_multi_user)
++		mtk_i2c_writew(i2c, I2C_FIFO_ADDR_CLR_MCH, OFFSET_FIFO_ADDR_CLR);
++	else
++		mtk_i2c_writew(i2c, I2C_FIFO_ADDR_CLR, OFFSET_FIFO_ADDR_CLR);
+ 
+ 	/* Enable interrupt */
+ 	mtk_i2c_writew(i2c, restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
+@@ -1364,6 +1384,8 @@ static int mtk_i2c_parse_dt(struct device_node *np, struct mtk_i2c *i2c)
+ 	i2c->have_pmic = of_property_read_bool(np, "mediatek,have-pmic");
+ 	i2c->use_push_pull =
+ 		of_property_read_bool(np, "mediatek,use-push-pull");
++	i2c->enable_multi_user =
++		of_property_read_bool(np, "mediatek,enable-multi-user");
+ 
+ 	i2c_parse_fw_timings(i2c->dev, &i2c->timing_info, true);
+ 

@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] spi: mtk-snfi: MT8519 2048-byte sub-page writes
+
+Sub-page writes in DMA mode with ECC encode and BBM swap, per-sector empty
+sector recovery, and a stale oobbuf fix on full-page writes.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/mtd/nand/ecc-mtk.c b/drivers/mtd/nand/ecc-mtk.c
+index 96703f0a4..3f9974133 100644
+--- a/drivers/mtd/nand/ecc-mtk.c
++++ b/drivers/mtd/nand/ecc-mtk.c
+@@ -227,6 +227,7 @@ void mtk_ecc_get_stats(struct mtk_ecc *ecc, struct mtk_ecc_stats *stats,
+ 
+ 	stats->corrected = 0;
+ 	stats->failed = 0;
++	stats->failed_mask = 0;
+ 
+ 	for (i = 0; i < sectors; i++) {
+ 		offset = (i >> 2) << 2;
+@@ -236,6 +237,7 @@ void mtk_ecc_get_stats(struct mtk_ecc *ecc, struct mtk_ecc_stats *stats,
+ 		if (err == ecc->caps->err_mask) {
+ 			/* uncorrectable errors */
+ 			stats->failed++;
++			stats->failed_mask |= BIT(i);
+ 			continue;
+ 		}
+ 
+diff --git a/drivers/spi/spi-mtk-snfi.c b/drivers/spi/spi-mtk-snfi.c
+index a1aad6e77..d0dc76b36 100644
+--- a/drivers/spi/spi-mtk-snfi.c
++++ b/drivers/spi/spi-mtk-snfi.c
+@@ -67,6 +67,7 @@
+ //    [page_size - (nsectors - 1) * spare_size]
+ // Similarly, when writing, we need to perform swaps in the other direction.
+ 
++#include <linux/bitops.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/init.h>
+@@ -242,6 +243,7 @@ struct mtk_snand_caps {
+ 
+ 	bool bbm_swap;
+ 	bool empty_page_check;
++	bool subpage_write;
+ 	u32 mastersta_mask;
+ 	u32 nandfsm_mask;
+ 
+@@ -299,6 +301,7 @@ static const struct mtk_snand_caps mt8519_snand_caps = {
+ 	.fifo_size = 64,
+ 	.bbm_swap = true,
+ 	.empty_page_check = true,
++	.subpage_write = true,
+ 	.mastersta_mask = NFI_MASTERSTA_MASK_7986,
+ 	.nandfsm_mask = NFI_NAND_FSM_7986,
+ 	.spare_sizes = mt7986_spare_sizes,
+@@ -328,10 +331,15 @@ struct mtk_snand {
+ 	struct mtk_ecc_stats ecc_stats;
+ 	struct nand_ecc_engine ecc_eng;
+ 	bool autofmt;
++	bool oob_ff;
++	u8 sub_first;
++	u8 sub_count;
+ 	u8 *buf;
+ 	size_t buf_len;
+ };
+ 
++#define MTK_SNAND_EMPTY_MAX_ZEROS	3
++
+ static struct mtk_snand *nand_to_mtk_snand(struct nand_device *nand)
+ {
+ 	struct nand_ecc_engine *eng = nand->ecc.engine;
+@@ -737,6 +745,11 @@ static int mtk_snand_ecc_init_ctx(struct nand_device *nand)
+ 	}
+ 
+ 	mtd_set_ooblayout(mtd, &mtk_snand_ooblayout);
++	if (snf->caps->subpage_write &&
++	    snf->caps->fdm_ecc_size == snf->caps->fdm_size &&
++	    snf->nfi_cfg.nsectors >= 2 &&
++	    (snf->nfi_cfg.nsectors % 2) == 0)
++		mtd->subpage_sft = 1;
+ 
+ 	conf->step_size = snf->caps->sector_size;
+ 	conf->strength = ecc_cfg->strength;
+@@ -762,12 +775,34 @@ static int mtk_snand_ecc_prepare_io_req(struct nand_device *nand,
+ {
+ 	struct mtk_snand *snf = nand_to_mtk_snand(nand);
+ 	struct mtk_ecc_config *ecc_cfg = nand_to_ecc_ctx(nand);
++	struct mtd_info *mtd = nanddev_to_mtd(nand);
+ 	int ret;
+ 
+ 	ret = mtk_snand_setup_pagefmt(snf, nand->memorg.pagesize,
+ 				      nand->memorg.oobsize);
+ 	if (ret)
+ 		return ret;
++
++	snf->sub_first = 0;
++	snf->sub_count = 0;
++	snf->oob_ff = false;
++
++	if (req->type == NAND_PAGE_WRITE && req->mode != MTD_OPS_RAW) {
++		if (!req->ooblen)
++			snf->oob_ff = true;
++		if (mtd->subpage_sft && req->datalen &&
++		    (req->dataoffs || req->datalen != mtd->writesize)) {
++			u32 subpage = mtd->writesize >> mtd->subpage_sft;
++
++			if ((req->dataoffs % subpage) || (req->datalen % subpage))
++				return -EINVAL;
++			if (req->ooblen)
++				return -EOPNOTSUPP;
++			snf->sub_first = req->dataoffs / snf->caps->sector_size;
++			snf->sub_count = req->datalen / snf->caps->sector_size;
++		}
++	}
++
+ 	snf->autofmt = true;
+ 	snf->ecc_cfg = ecc_cfg;
+ 	return 0;
+@@ -781,6 +816,8 @@ static int mtk_snand_ecc_finish_io_req(struct nand_device *nand,
+ 
+ 	snf->ecc_cfg = NULL;
+ 	snf->autofmt = false;
++	snf->oob_ff = false;
++	snf->sub_count = 0;
+ 	if ((req->mode == MTD_OPS_RAW) || (req->type != NAND_PAGE_READ))
+ 		return 0;
+ 
+@@ -872,6 +909,74 @@ static void mtk_snand_fdm_bm_swap(struct mtk_snand *snf)
+ 	swap(snf->buf[fdm_bbm_pos1], snf->buf[fdm_bbm_pos2]);
+ }
+ 
++static void mtk_snand_fixup_empty_sectors(struct mtk_snand *snf,
++					  u8 *buf, u8 *buf_fdm)
++{
++	u32 ssz = snf->caps->sector_size;
++	u32 fdm_sz = snf->caps->fdm_size;
++	u32 i, j, zeros;
++
++	for (i = 0; i < snf->nfi_cfg.nsectors; i++) {
++		u8 *sec_data, *sec_fdm;
++
++		if (!(snf->ecc_stats.failed_mask & BIT(i)))
++			continue;
++
++		sec_data = buf + i * ssz;
++		sec_fdm = buf_fdm + i * fdm_sz;
++		zeros = 0;
++
++		for (j = 0; j < ssz && zeros <= MTK_SNAND_EMPTY_MAX_ZEROS; j++)
++			zeros += hweight8((u8)~sec_data[j]);
++		for (j = 0; j < fdm_sz && zeros <= MTK_SNAND_EMPTY_MAX_ZEROS; j++)
++			zeros += hweight8((u8)~sec_fdm[j]);
++
++		if (zeros <= MTK_SNAND_EMPTY_MAX_ZEROS) {
++			memset(sec_data, 0xff, ssz);
++			memset(sec_fdm, 0xff, fdm_sz);
++			snf->ecc_stats.failed--;
++			snf->ecc_stats.failed_mask &= ~BIT(i);
++			snf->ecc_stats.corrected += zeros;
++			snf->ecc_stats.bitflips = max_t(u32,
++							snf->ecc_stats.bitflips,
++							zeros);
++		}
++	}
++}
++
++static int mtk_snand_format_subpage(struct mtk_snand *snf, const u8 *data)
++{
++	u32 ssz = snf->caps->sector_size;
++	u32 rsz = ssz + snf->nfi_cfg.spare_size;
++	u32 bsec = snf->nfi_cfg.page_size / rsz;
++	u32 boff = snf->nfi_cfg.page_size % rsz;
++	struct mtk_ecc_config cfg = *snf->ecc_cfg;
++	int ret;
++	u32 i;
++
++	if (rsz * snf->nfi_cfg.nsectors > snf->buf_len)
++		return -EINVAL;
++
++	cfg.mode = ECC_DMA_MODE;
++	memset(snf->buf, 0xff, rsz * snf->nfi_cfg.nsectors);
++
++	for (i = snf->sub_first; i < snf->sub_first + snf->sub_count; i++) {
++		u8 *raw = snf->buf + i * rsz;
++
++		memcpy(raw, data + i * ssz, ssz);
++		/* FDM stays 0xff; swap displaced BBM byte before ECC encode. */
++		if (snf->caps->bbm_swap && snf->nfi_cfg.nsectors > 1 &&
++		    i == bsec)
++			swap(raw[boff], raw[ssz]);
++
++		ret = mtk_ecc_encode(snf->ecc, &cfg, raw, cfg.len);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
+ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 				     const struct spi_mem_op *op)
+ {
+@@ -1011,6 +1116,9 @@ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 
+ 	if (snf->autofmt) {
+ 		mtk_snand_read_fdm(snf, buf_fdm);
++		if (op->data.ecc && snf->caps->subpage_write &&
++		    snf->ecc_stats.failed)
++			mtk_snand_fixup_empty_sectors(snf, buf, buf_fdm);
+ 		if (snf->caps->bbm_swap) {
+ 			mtk_snand_bm_swap(snf, buf);
+ 			mtk_snand_fdm_bm_swap(snf);
+@@ -1022,6 +1130,7 @@ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 		memset(op->data.buf.in, 0xff, op->data.nbytes);
+ 		snf->ecc_stats.bitflips = 0;
+ 		snf->ecc_stats.failed = 0;
++		snf->ecc_stats.failed_mask = 0;
+ 		snf->ecc_stats.corrected = 0;
+ 	} else {
+ 		if (buf == op->data.buf.in) {
+@@ -1079,37 +1188,56 @@ static int mtk_snand_write_page_cache(struct mtk_snand *snf,
+ 	u32 wr_bytes, val;
+ 	size_t cap_len;
+ 	dma_addr_t buf_dma;
++	bool sub = snf->autofmt && snf->sub_count;
++
++	wr_bytes = (snf->nfi_cfg.spare_size + snf->caps->sector_size) *
++		   snf->nfi_cfg.nsectors;
+ 
+ 	if (snf->autofmt) {
+ 		u32 last_bit;
+ 		u32 mask;
+ 
+-		dma_len = snf->nfi_cfg.page_size;
+-		op_mode = CNFG_AUTO_FMT_EN;
+-		if (op->data.ecc)
+-			op_mode |= CNFG_HW_ECC_EN;
+-
+ 		last_bit = fls(snf->nfi_cfg.page_size + snf->nfi_cfg.oob_size);
+ 		mask = (1 << last_bit) - 1;
+ 		wr_offset = op_addr & mask;
+ 		op_addr &= ~mask;
++
++		if (sub) {
++			if (wr_offset || op->data.nbytes < snf->nfi_cfg.page_size)
++				return -EINVAL;
++			dma_len = wr_bytes;
++		} else {
++			dma_len = snf->nfi_cfg.page_size;
++			op_mode = CNFG_AUTO_FMT_EN;
++			if (op->data.ecc)
++				op_mode |= CNFG_HW_ECC_EN;
++		}
+ 	}
+ 	mtk_snand_mac_reset(snf);
+ 	mtk_nfi_reset(snf);
+ 
+-	if (wr_offset)
+-		memset(snf->buf, 0xff, wr_offset);
+-
+-	cap_len = snf->buf_len - wr_offset;
+-	if (op->data.nbytes < cap_len)
+-		cap_len = op->data.nbytes;
+-	memcpy(snf->buf + wr_offset, op->data.buf.out, cap_len);
+-	if (snf->autofmt) {
+-		if (snf->caps->bbm_swap) {
+-			mtk_snand_fdm_bm_swap(snf);
+-			mtk_snand_bm_swap(snf, snf->buf);
++	if (sub) {
++		ret = mtk_snand_format_subpage(snf, op->data.buf.out);
++		if (ret)
++			goto cleanup;
++	} else {
++		if (wr_offset)
++			memset(snf->buf, 0xff, wr_offset);
++
++		cap_len = snf->buf_len - wr_offset;
++		if (op->data.nbytes < cap_len)
++			cap_len = op->data.nbytes;
++		memcpy(snf->buf + wr_offset, op->data.buf.out, cap_len);
++		if (snf->autofmt) {
++			if (snf->oob_ff)
++				memset(snf->buf + snf->nfi_cfg.page_size, 0xff,
++				       snf->nfi_cfg.oob_size);
++			if (snf->caps->bbm_swap) {
++				mtk_snand_fdm_bm_swap(snf);
++				mtk_snand_bm_swap(snf, snf->buf);
++			}
++			mtk_snand_write_fdm(snf, snf->buf + snf->nfi_cfg.page_size);
+ 		}
+-		mtk_snand_write_fdm(snf, snf->buf + snf->nfi_cfg.page_size);
+ 	}
+ 
+ 	// Command
+@@ -1126,8 +1254,6 @@ static int mtk_snand_write_page_cache(struct mtk_snand *snf,
+ 		  wr_mode | PG_LOAD_CUSTOM_EN);
+ 
+ 	// Set bytes to write
+-	wr_bytes = (snf->nfi_cfg.spare_size + snf->caps->sector_size) *
+-		   snf->nfi_cfg.nsectors;
+ 	nfi_write32(snf, SNF_MISC_CTL2,
+ 		    (wr_bytes << PROGRAM_LOAD_BYTE_NUM_S) | wr_bytes);
+ 
+@@ -1144,7 +1270,7 @@ static int mtk_snand_write_page_cache(struct mtk_snand *snf,
+ 		goto cleanup;
+ 	}
+ 	nfi_write32(snf, NFI_STRADDR, buf_dma);
+-	if (op->data.ecc) {
++	if (op->data.ecc && !sub) {
+ 		snf->ecc_cfg->op = ECC_ENCODE;
+ 		ret = mtk_ecc_enable(snf->ecc, snf->ecc_cfg);
+ 		if (ret)
+@@ -1176,7 +1302,7 @@ static int mtk_snand_write_page_cache(struct mtk_snand *snf,
+ 		dev_err(snf->dev, "Timed out waiting for NFI_SEC_CNTR\n");
+ 
+ cleanup_ecc:
+-	if (op->data.ecc)
++	if (op->data.ecc && !sub)
+ 		mtk_ecc_disable(snf->ecc);
+ cleanup_dma:
+ 	dma_unmap_single(snf->dev, buf_dma, dma_len, DMA_TO_DEVICE);
+diff --git a/include/linux/mtd/nand-ecc-mtk.h b/include/linux/mtd/nand-ecc-mtk.h
+index 0e48c36e6..c1028d423 100644
+--- a/include/linux/mtd/nand-ecc-mtk.h
++++ b/include/linux/mtd/nand-ecc-mtk.h
+@@ -22,6 +22,7 @@ struct mtk_ecc_stats {
+ 	u32 corrected;
+ 	u32 bitflips;
+ 	u32 failed;
++	u32 failed_mask;
+ };
+ 
+ struct mtk_ecc_config {

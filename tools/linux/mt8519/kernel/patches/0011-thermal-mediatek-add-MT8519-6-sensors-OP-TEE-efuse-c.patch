@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] thermal: mediatek: add MT8519 (6 sensors, OP-TEE efuse
+ calibration)
+
+Six-sensor, two-controller AUXADC thermal support for MT8519 with factory
+calibration read through the OP-TEE efuse trusted application.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
+index 9ee2e7283..683c95ae0 100644
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -13,6 +13,7 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/nvmem-consumer.h>
++#include <linux/tee_drv.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
+@@ -296,6 +297,20 @@ enum mtk_thermal_version {
+ #define MT8365_TS2 1
+ #define MT8365_TS3 2
+ 
++/* MT8519 */
++#define MT8519_TEMP_AUXADC_CHANNEL	11
++#define MT8519_CALIBRATION		142
++#define MT8519_NUM_CONTROLLER		2
++#define MT8519_NUM_ZONES		1
++#define MT8519_NUM_SENSORS		6
++#define MT8519_NUM_SENSORS_PER_ZONE	6
++#define MT8519_TS1			0
++#define MT8519_TS2			1
++#define MT8519_TS3			2
++#define MT8519_TS4			3
++#define MT8519_TS5			4
++#define MT8519_TS6			5
++
+ struct mtk_thermal;
+ 
+ struct thermal_bank_cfg {
+@@ -468,6 +483,26 @@ static const int mt8365_tc_offset[MT8365_NUM_CONTROLLER] = { 0 };
+ 
+ static const int mt8365_vts_index[MT8365_NUM_SENSORS] = { VTS1, VTS2, VTS3 };
+ 
++/* MT8519 thermal sensor data */
++static const int mt8519_bank_data[MT8519_NUM_SENSORS] = {
++	MT8519_TS1, MT8519_TS2, MT8519_TS3, MT8519_TS4, MT8519_TS5, MT8519_TS6
++};
++
++static const int mt8519_msr[MT8519_NUM_SENSORS_PER_ZONE] = {
++	TEMP_MSR0, TEMP_MSR1, TEMP_MSR2, TEMP_MSR3, TEMP_MSR0_1, TEMP_MSR1_1
++};
++
++static const int mt8519_adcpnp[MT8519_NUM_SENSORS_PER_ZONE] = {
++	TEMP_ADCPNP0, TEMP_ADCPNP1, TEMP_ADCPNP2, TEMP_ADCPNP3,
++	TEMP_ADCPNP0_1, TEMP_ADCPNP1_1
++};
++
++static const int mt8519_mux_values[MT8519_NUM_SENSORS] = { 0, 1, 2, 3, 4, 5 };
++static const int mt8519_tc_offset[MT8519_NUM_CONTROLLER] = { 0x0, 0x100 };
++static const int mt8519_vts_index[MT8519_NUM_SENSORS] = {
++	VTS1, VTS2, VTS3, VTS4, VTS5, VTSABB
++};
++
+ /*
+  * The MT8173 thermal controller has four banks. Each bank can read up to
+  * four temperature sensors simultaneously. The MT8173 has a total of 5
+@@ -576,6 +611,30 @@ static const struct mtk_thermal_data mt8365_thermal_data = {
+ 	.apmixed_buffer_ctl_set = 0,
+ };
+ 
++static const struct mtk_thermal_data mt8519_thermal_data = {
++	.auxadc_channel = MT8519_TEMP_AUXADC_CHANNEL,
++	.num_banks = MT8519_NUM_ZONES,
++	.num_sensors = MT8519_NUM_SENSORS,
++	.vts_index = mt8519_vts_index,
++	.cali_val = MT8519_CALIBRATION,
++	.num_controller = MT8519_NUM_CONTROLLER,
++	.controller_offset = mt8519_tc_offset,
++	.need_switch_bank = false,
++	.bank_data = {
++		{
++			.num_sensors = MT8519_NUM_SENSORS,
++			.sensors = mt8519_bank_data,
++		},
++	},
++	.msr = mt8519_msr,
++	.adcpnp = mt8519_adcpnp,
++	.sensor_mux_values = mt8519_mux_values,
++	.version = MTK_THERMAL_V1,
++	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
++	.apmixed_buffer_ctl_mask = (u32) ~GENMASK(29, 28),
++	.apmixed_buffer_ctl_set = 0,
++};
++
+ /*
+  * The MT2712 thermal controller has one bank, which can read up to
+  * four temperature sensors simultaneously. The MT2712 has a total of 4
+@@ -1070,6 +1129,118 @@ static int mtk_thermal_extract_efuse_v3(struct mtk_thermal *mt, u32 *buf)
+ 	return 0;
+ }
+ 
++
++#if IS_REACHABLE(CONFIG_TEE) && IS_ENABLED(CONFIG_OPTEE)
++static int mt8519_optee_dev_match(struct tee_ioctl_version_data *ver,
++				  const void *data)
++{
++	return ver->impl_id == TEE_IMPL_ID_OPTEE;
++}
++
++static int mt8519_read_optee_efuse(struct device *dev, struct mtk_thermal *mt)
++{
++	static const u8 efuse_uuid[TEE_IOCTL_UUID_LEN] = {
++		0xa2, 0x56, 0x7d, 0x51, 0x01, 0x44, 0x45, 0x43,
++		0xb4, 0x0a, 0xca, 0xba, 0x40, 0x27, 0x97, 0x03,
++	};
++	struct tee_ioctl_open_session_arg osarg = {};
++	struct tee_ioctl_invoke_arg iarg = {};
++	struct tee_param params[4] = {};
++	struct tee_context *ctx;
++	struct tee_shm *shm;
++	void *va;
++	u32 buf[4] = {};
++	int i, rc;
++
++	ctx = tee_client_open_context(NULL, mt8519_optee_dev_match, NULL, NULL);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx) == -ENOENT ? -EPROBE_DEFER : PTR_ERR(ctx);
++
++	shm = tee_shm_alloc_kernel_buf(ctx, 256);
++	if (IS_ERR(shm)) {
++		rc = PTR_ERR(shm);
++		goto close_ctx;
++	}
++
++	va = tee_shm_get_va(shm, 0);
++	if (IS_ERR(va)) {
++		rc = PTR_ERR(va);
++		goto free_shm;
++	}
++
++	memcpy(osarg.uuid, efuse_uuid, sizeof(efuse_uuid));
++	osarg.clnt_login = TEE_IOCTL_LOGIN_PUBLIC;
++	osarg.num_params = 4;
++	rc = tee_client_open_session(ctx, &osarg, params);
++	if (rc || osarg.ret) {
++		rc = rc ? rc : -EIO;
++		goto free_shm;
++	}
++
++	for (i = 0; i < 4; i++) {
++		memset(&iarg, 0, sizeof(iarg));
++		memset(params, 0, sizeof(params));
++		iarg.func = 0; /* TZCMD_EFUSE_READ */
++		iarg.session = osarg.session;
++		iarg.num_params = 4;
++		params[0].attr = TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT;
++		params[0].u.value.a = 149 + i;
++		params[1].attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT;
++		params[1].u.memref.shm = shm;
++		params[1].u.memref.size = 256;
++		params[2].attr = TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT;
++		params[2].u.value.a = 4;
++
++		rc = tee_client_invoke_func(ctx, &iarg, params);
++		if (rc || iarg.ret) {
++			rc = rc ? rc : -EIO;
++			goto close_sess;
++		}
++		buf[i] = *(u32 *)va;
++	}
++
++	if (!((buf[0] >> 29) & 0x1)) {
++		dev_info(dev, "MT8519 thermal eFuse not calibrated; using defaults\n");
++		rc = 0;
++		goto close_sess;
++	}
++
++	mt->adc_ge = buf[0] & 0x3ff;
++	mt->degc_cali = (buf[3] >> 9) & 0x3f;
++	mt->vts[VTS1] = (buf[1] >> 12) & 0x1ff;
++	mt->vts[VTS2] = (buf[1] >> 21) & 0x1ff;
++	mt->vts[VTS3] = buf[2] & 0x1ff;
++	mt->vts[VTS4] = (buf[2] >> 9) & 0x1ff;
++	mt->vts[VTS5] = (buf[2] >> 18) & 0x1ff;
++	mt->vts[VTSABB] = buf[3] & 0x1ff;
++	if ((buf[0] >> 30) & 0x1)
++		mt->o_slope = -((s32)((buf[2] >> 27) & 0x1f));
++	else
++		mt->o_slope = (buf[2] >> 27) & 0x1f;
++
++	dev_info(dev, "MT8519 thermal eFuse calibrated (degc_cali=%d adc_ge=%d slope=%d)\n",
++		 mt->degc_cali, mt->adc_ge, mt->o_slope);
++	rc = 0;
++
++close_sess:
++	tee_client_close_session(ctx, osarg.session);
++free_shm:
++	tee_shm_free(shm);
++close_ctx:
++	tee_client_close_context(ctx);
++	if (rc && rc != -EPROBE_DEFER) {
++		dev_warn(dev, "MT8519 OP-TEE thermal eFuse read failed (%d); using defaults\n", rc);
++		return 0;
++	}
++	return rc;
++}
++#else
++static int mt8519_read_optee_efuse(struct device *dev, struct mtk_thermal *mt)
++{
++	return 0;
++}
++#endif
++
+ static int mtk_thermal_get_calibration_data(struct device *dev,
+ 					    struct mtk_thermal *mt)
+ {
+@@ -1090,6 +1261,8 @@ static int mtk_thermal_get_calibration_data(struct device *dev,
+ 	if (IS_ERR(cell)) {
+ 		if (PTR_ERR(cell) == -EPROBE_DEFER)
+ 			return PTR_ERR(cell);
++		if (mt->conf == &mt8519_thermal_data)
++			return mt8519_read_optee_efuse(dev, mt);
+ 		return 0;
+ 	}
+ 
+@@ -1160,6 +1333,9 @@ static const struct of_device_id mtk_thermal_of_match[] = {
+ 	{
+ 		.compatible = "mediatek,mt8365-thermal",
+ 		.data = (void *)&mt8365_thermal_data,
++	}, {
++		.compatible = "mediatek,mt8519-thermal",
++		.data = (void *)&mt8519_thermal_data,
+ 	}, {
+ 	},
+ };

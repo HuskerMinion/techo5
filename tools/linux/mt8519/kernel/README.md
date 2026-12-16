@@ -1,0 +1,90 @@
+# Echo Pop 1st gen (churro, MT8519) mainline kernel, stage 1: RAM-boot only
+
+Linux 6.18.56 for the Amazon Echo Pop (board `churro`, MediaTek MT8519, arm64, SPI-NAND + UBI,
+MT7663 SDIO Wi-Fi/Bluetooth, TAS5805M amplifier, ES7243L/TLV320ADC5120 microphone ADCs, AW21018 LEDs,
+CPLD buttons). This stage builds a kernel, device tree, bench initramfs and a U-Boot boot FIT that
+can be RAM-booted over USB. It writes nothing: **nothing in this recipe touches a device or flash.**
+
+```
+tools/linux/mt8519/kernel/build.sh              # Image, DTB, initramfs, boot-churro.fit, source tarball
+UBI_RW=1 tools/linux/mt8519/kernel/build.sh     # also the -rw device tree and boot-churro-rw.fit
+```
+
+Outputs (in `$OUT`, default `~/techo5-mt8519-kbuild/out`): `Image`, `mt8519-amazon-churro.dtb`,
+`initramfs.cpio.gz`, `boot-churro.fit`, `kernel.config`, `hardening-report-churro.txt`,
+`linux-6.18.56-techo5-mt8519-source.tar.xz`, `SHA256SUMS`.
+
+## What is in it
+
+- `patches/`: the 6.18 series. Almost all of it is from echo64 (b0bs0n,
+  https://github.com/b0bs0n/echo64, GPL-2.0, Linux 6.12.120 reference port), forward-ported to 6.18.
+  Every patch says so in its message. `0001` adds the drop-in drivers (clock, pinctrl, power-domain
+  table, CPLD GPIO, LEDs, PMIC regulator, MT8519 audio, codecs). The rest are small changes to
+  mtu3, infracfg, pmdomain, i2c, mmc, snfi (+ sub-page writes), thermal, pwm, mt76 (MT7663),
+  btmtksdio, pwrseq, tlv320adcx140, tas5805m and the arm64 BL31 SIP call.
+- `dts/`: the churro device tree (echo64's, changed: no earlycon, `ubi0` read-only).
+- `mt8519.config`: arm64 `allnoconfig` + upstream `hardening.config` + the shared TECHO5
+  `tools/linux/mainline/hardening.config` + this fragment. `allnoconfig` (not `defconfig`) keeps the
+  uncompressed Image under the 14 MiB window below. No modules are built.
+- `initramfs/init`: bench init: prints `uname -a`, `/proc/mtd` with flags, UBI state, network and
+  Bluetooth interfaces, Wi-Fi driver messages and thermal zones, serves a shell on the UART console
+  and on the USB gadget serial port (`ttyGS0`). It never attaches UBI. No Wi-Fi credentials, keys,
+  MACs or serials are in the image; the MT7663 firmware (linux-firmware, MediaTek license) is
+  separate files in `/lib/firmware/mediatek`.
+- `mkfit.py`: our own FIT packer (FIT source with SHA-256 hashes, compiled with `dtc`; no `mkimage`).
+- `check-dts.py`: the safety checks below.
+
+## Boot FIT facts (from the reference flasher and the stock U-Boot)
+
+- boot_a slot limit 0xD0B000 bytes; `mkfit.py` and `check-dts.py --fit` enforce it.
+- Load addresses: kernel 0x40200000, device tree 0x46000000, ramdisk 0x52000000. U-Boot stages
+  the FIT itself at 0x41000000, so the kernel's uncompressed size (incl. BSS) must end below it:
+  `mkfit.py` refuses an Image whose header says otherwise (window 0xE00000, about 14 MiB; this
+  build uses 0xD20000).
+- Configuration names: `conf-1` and `churro-<hwrev>[-recovery]` for proto, hvt, hvt-doe1, hvt-doe2,
+  evt, evt-1.1, dvt, dvt-doe, pvt, pvt-doe; default `churro-pvt`.
+- The echo64 flasher accepts the FIT only if the device tree's root `compatible` contains
+  `amazon,churro`, `/chosen/echo64,install-mode` is `<0>`, `/images/fdt-1/hash-1` (sha256) matches,
+  and the FIT is within the slot. All are checked here.
+
+## Device tree safety checks (`check-dts.py`, run by build.sh; a failure stops the build)
+
+1. Root compatible contains `amazon,churro`.
+2. The SPI-NAND partition list equals the stock layout exactly (offset and size): `brhgptlk_0`
+   0x0/0x40000, `reserve_0` 0x40000/0xC0000, `brhgptlk_1` 0x100000/0x40000, `reserve_1`
+   0x140000/0xC0000, `brhgptlk_2` 0x200000/0x40000, `reserve_2` 0x240000/0xC0000, `brhgptlk_3`
+   0x300000/0x40000 (mtd0..mtd6), `ubi0` 0x340000/0x1FAC0000 (mtd7).
+3. No overlap, and `ubi0` ends at or before 0x1FE00000, the start of the 2 MiB factory bad-block
+   table tail (the chip is 0x20000000 bytes).
+4. mtd0..mtd6 carry `read-only`, in every device tree.
+5. `ubi0` carries `read-only` in `mt8519-amazon-churro.dtb` (the default). Only the explicit
+   `mt8519-amazon-churro-rw.dtb` (build with `UBI_RW=1`, checked with `--rw`) drops it.
+6. Exactly one `spi-nand` node.
+7. `/chosen/bootargs` has no `earlycon` (the UART earlycon is not confirmed safe on this SoC).
+8. `/chosen/echo64,install-mode = <0>` is present.
+9. For a FIT: the embedded `fdt-1` passes 1 to 8, its hash-1 matches, and the FIT is in the slot limit.
+
+A later stage turns writes on by using `boot-churro-rw.fit` (the `-rw` device tree): it removes
+only `ubi0`'s `read-only`. The kernel also needs UBI attached (`ubi.mtd=ubi0` or `ubiattach`), which
+this stage never does.
+
+## Hardening
+
+`check_hardening.py` (shared) checks the final config against `hardening-baseline-churro.json`
+(a copy of the common baseline). Documented exceptions, all the same as the other GCC arm64
+builds: CONFIG_CFI and CONFIG_KSTACK_ERASE (need Clang; this stage builds with GCC; an `LLVM=1`
+variant is not done yet), CONFIG_RESET_ATTACK_MITIGATION and CONFIG_EFI_DISABLE_PCI_DMA (no EFI, no
+PCI), CONFIG_RANDOMIZE_MEMORY (not on arm64). CONFIG_MODULES stays on only to satisfy
+CONFIG_STRICT_MODULE_RWX; no module is built. The churro baseline differs from the common one: it drops the
+required CONFIG_EXT4_FS and CONFIG_MMC_BLOCK (the Pop has no eMMC and boots from an initramfs; they cost
+0.5 MB of the boot slot) and the BPF options, and requires CONFIG_BPF_SYSCALL off (no eBPF at all).
+
+## Guesses and open points
+
+- The bench busybox is the armv7 static build; it needs `CONFIG_COMPAT=y` and AArch32 at EL0 on the
+  Cortex-A55 cores. Unverified on the unit (guess).
+- `CONFIG_CMDLINE` is forced because the bootloader rewrites `/chosen/bootargs` (as in the reference
+  port); `clk_ignore_unused` stays until the clock tree is fully described.
+- The NAND layout comes from the reference port and the live unit's `/proc/mtd`; Amazon's GPL source
+  has no partition table (it is read from flash by the bootloader), so it could not be checked there.
+- No rebuild-from-source reproducibility proof yet (the mt8163 recipe has one).

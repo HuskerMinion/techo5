@@ -1,0 +1,4 @@
+This Echo Pop (churro) trial initramfs contains busybox (GPL-2.0-only, static Alpine Linux armv7
+build) and the MT7663 Wi-Fi/Bluetooth firmware from linux-firmware (separate files, MediaTek
+license, see LICENCE.mediatek). Exact sources and TECHO5 build scripts are at
+https://github.com/HuskerMinion/TECHO5.

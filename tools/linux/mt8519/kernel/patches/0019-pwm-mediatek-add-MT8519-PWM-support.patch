@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] pwm: mediatek: add MT8519 PWM support
+
+MT8519 exposes 7 general-purpose PWM channels using the v2 register offset
+layout (0x0080 base stride 0x40) with top/main/pwm1..7 clocks and no
+pwm45_fixup or ck_26m_sel.
+
+Signed-off-by: Louis <louis@dnge.de>
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+Original author: Louis <louis@dnge.de>
+
+diff --git a/drivers/pwm/pwm-mediatek.c b/drivers/pwm/pwm-mediatek.c
+index e87feda2e..c18016f9b 100644
+--- a/drivers/pwm/pwm-mediatek.c
++++ b/drivers/pwm/pwm-mediatek.c
+@@ -525,6 +525,14 @@ static const struct pwm_mediatek_of_data mt6991_pwm_data = {
+ 	.chanreg_width = 0x100,
+ };
+ 
++static const struct pwm_mediatek_of_data mt8519_pwm_data = {
++	.num_pwms = 7,
++	.pwm45_fixup = false,
++	.pwm_ck_26m_sel_reg = 0,
++	.chanreg_base = 0x80,
++	.chanreg_width = 0x40,
++};
++
+ static const struct of_device_id pwm_mediatek_of_match[] = {
+ 	{ .compatible = "mediatek,mt2712-pwm", .data = &mt2712_pwm_data },
+ 	{ .compatible = "mediatek,mt6795-pwm", .data = &mt6795_pwm_data },
+@@ -539,6 +547,7 @@ static const struct of_device_id pwm_mediatek_of_match[] = {
+ 	{ .compatible = "mediatek,mt8183-pwm", .data = &mt8183_pwm_data },
+ 	{ .compatible = "mediatek,mt8365-pwm", .data = &mt8365_pwm_data },
+ 	{ .compatible = "mediatek,mt8516-pwm", .data = &mt8516_pwm_data },
++	{ .compatible = "mediatek,mt8519-pwm", .data = &mt8519_pwm_data },
+ 	{ },
+ };
+ MODULE_DEVICE_TABLE(of, pwm_mediatek_of_match);
