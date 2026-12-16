@@ -488,6 +488,13 @@ def test_rook_lib() -> None:
         out = stage(vendor_dir="slots/b/vendor/firmware/brcm", files=("bcm43569a2-firmware.bin", "bcm43569a2.nvm"))
         assert "RC=0 missing" in out and f"from {store}/slots/b/vendor/firmware;" in out, out
         assert (fwd / "brcm" / "bcm43569a2.nvm").is_symlink()
+        # the upstream name in brcm/ is found too (as the bench trial finds it); the vendor name wins in order
+        out = stage(vendor_dir="slots/a/vendor/firmware/brcm", files=("brcmfmac43569.bin",))
+        assert "RC=0" in out and f"from {store}/slots/a/vendor/firmware;" in out, out
+        assert (fwd / "brcm" / "brcmfmac43569.bin").is_symlink()
+        lib_now = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+        fw_fn = lib_now.split("sl_rook_fw() {", 1)[1]
+        assert fw_fn.index("bcm43569a2-firmware.bin") < fw_fn.index("brcmfmac43569.bin")
         # nothing in the store: RC 1, the FPGA state still reported
         out = stage(vendor_dir=None)
         assert "RC=1 missing" in out and "NOWHERE" in out, out

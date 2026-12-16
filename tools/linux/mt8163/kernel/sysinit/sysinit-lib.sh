@@ -224,10 +224,13 @@ sl_stage_fw() {
 # sl_rook_fw: the Spot's part of sl_stage_fw. Finds the unit's BCM43569A2 files (the Wi-Fi firmware and
 # NVRAM brcmfmac asks for, kernel patch 0014, and the Bluetooth .hcd patch hci_bcm asks for) in the store,
 # read-only, where the 4.9 system keeps them, and links every file of that directory (and of its brcm/,
-# if any) into /run/fw. No wifi.cfg: that is the MT7668's. Sets sl_fwdir (empty when none is found).
+# if any) into /run/fw. The directory is the first with bcm43569a2-firmware.bin (also in brcm/) or, as the
+# bench trial accepts, brcm/brcmfmac43569.bin. No wifi.cfg: that is the MT7668's. Sets sl_fwdir (empty when
+# none is found).
 sl_rook_fw() {
 	for sl_d in /store/vendor/firmware /store/slots/a/vendor/firmware /store/slots/b/vendor/firmware /store/system/vendor/firmware; do
-		if [ -f "$sl_d/bcm43569a2-firmware.bin" ] || [ -f "$sl_d/brcm/bcm43569a2-firmware.bin" ]; then
+		if [ -f "$sl_d/bcm43569a2-firmware.bin" ] || [ -f "$sl_d/brcm/bcm43569a2-firmware.bin" ] ||
+			[ -f "$sl_d/brcm/brcmfmac43569.bin" ]; then
 			sl_fwdir=$sl_d
 			break
 		fi
