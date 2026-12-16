@@ -72,3 +72,17 @@ func TestTheSpotSpeakerGainRaisesDriverGainOnSpeakerOnly(t *testing.T) {
 		t.Errorf("speakerGainControls(4) = %v, want driverGain=13", c)
 	}
 }
+
+// On 4.9 the Spot holds pcmC0D1c and plays on device 23; on 6.18 that node is the microphones'
+// capture, so nothing is held. Independent of the host kernel.
+func TestTheSpotDRAMHoldByKernel(t *testing.T) {
+	if got := spotDRAMHold(false); got != "/dev/snd/pcmC0D1c" {
+		t.Errorf("4.9 Spot DRAM hold = %q, want /dev/snd/pcmC0D1c", got)
+	}
+	if got := spotDRAMHold(true); got != "" {
+		t.Errorf("6.18 Spot DRAM hold = %q, want none", got)
+	}
+	if PlaybackDevice != 23 {
+		t.Errorf("4.9 Spot playback device = %d, want 23", PlaybackDevice)
+	}
+}

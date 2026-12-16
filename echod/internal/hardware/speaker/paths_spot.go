@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
 
@@ -30,8 +31,19 @@ const (
 )
 
 // DRAMHold keeps the DL1 driver off its SRAM ring, which faults on this kernel build on the Show
-// (paths_cronos.go). Held on the Spot as a precaution until the SRAM path is proven safe here.
-const DRAMHold = "/dev/snd/pcmC0D1c"
+// (paths_cronos.go). Held on the Spot as a precaution until the SRAM path is proven safe here. Not on
+// TECHO5's 6.18 kernel, where pcmC0D1c is the microphones' capture (hw:0,1): holding it would keep the
+// microphones from opening, or the player from starting.
+var DRAMHold = spotDRAMHold(layout.SpotMainline())
+
+// spotDRAMHold is DRAMHold as a function of whether the kernel is mainline, so both are testable on
+// any host.
+func spotDRAMHold(mainline bool) string {
+	if mainline {
+		return ""
+	}
+	return "/dev/snd/pcmC0D1c"
+}
 
 // startFull is the Show's (paths_cronos.go): the same DL1 driver and the same restart after an
 // underrun.
@@ -239,8 +251,9 @@ const HasJack = true
 // the routes have not been tried together on this board.
 const HasBoth = false
 
-// PlaybackDevice is the codec's playback PCM, which the card takes at Rate as it is: hwRate is Rate
-// and nothing is trimmed after the volume (see paths_cronos.go for the board where neither holds).
+// PlaybackDevice is the codec's playback PCM on 4.9, which the card takes at Rate as it is: hwRate is
+// Rate and nothing is trimmed after the volume (see paths_cronos.go for the board where neither
+// holds). On 6.18 the playback is found by name instead (namedPlaybackCard).
 const (
 	PlaybackDevice = 23
 	hwRate         = Rate
