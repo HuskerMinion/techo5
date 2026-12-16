@@ -465,10 +465,127 @@ func TestPrepareRefusesToReplaceAnUnpinned49PrevImg(t *testing.T) {
 			}
 		})
 	}
-	// Once a 4.9 image is kept apart, prev.img is only the last 6.18 image, whatever it holds.
+	// A way-back-4.9.img that is not pinned is not trusted: prev.img is checked as if there were none.
 	r := newRookRig(t, mkRookImage(t, "6.18.a"), []byte("not an image"))
-	writeFile(r.p.file("way-back-4.9.img"), mkRook49Image(t, "kept"))
-	if ok, err := Prepare(r.p, rookSlotWith(t, mkRookImage(t, "6.18.b")), "618"); err != nil || !ok {
-		t.Fatalf("with way-back-4.9.img: %v, %v", ok, err)
+	writeFile(r.p.file("way-back-4.9.img"), mkRook49Image(t, "kept, unpinned"))
+	before := r.boot()
+	if ok, err := Prepare(r.p, rookSlotWith(t, mkRookImage(t, "6.18.b")), "618"); err == nil || ok || !bytes.Equal(r.boot(), before) {
+		t.Fatalf("with an unpinned way-back-4.9.img: %v, %v", ok, err)
+	}
+	if b, _ := os.ReadFile(r.p.file("prev.img")); string(b) != "not an image" {
+		t.Fatal("prev.img changed")
+	}
+}
+
+// waybackBoard is one of the two 6.18 pair boards, with its rig, images, slot and pin.
+type waybackBoard struct {
+	name  string
+	rig   func(t *testing.T, running, prev []byte) *rig
+	i618  func(t *testing.T, tag string) []byte
+	i49   func(t *testing.T, tag string) []byte
+	slot  func(t *testing.T, img []byte) string
+	pinIt func(t *testing.T, img []byte)
+}
+
+var waybackBoards = []waybackBoard{
+	{"rook", newRookRig, mkRookImage, mkRook49Image, rookSlotWith, pinRook},
+	{"cronos", newCronosRig,
+		func(t *testing.T, tag string) []byte { return mkCronosImage(t, tag, cronos618Cmdline, true) },
+		func(t *testing.T, tag string) []byte { return mkCronosImage(t, tag, cronos49Cmdline, false) },
+		slotWith, pin},
+}
+
+// The reviewer's case: way-back-4.9.img damaged (truncated), the pinned 4.9 image still in prev.img.
+// Prepare puts the verified image back in way-back-4.9.img before prev.img is replaced, and
+// RestoreTo49 still works after the update.
+func TestPrepareRepairsADamagedWayBackFromAPinnedPrevImg(t *testing.T) {
+	for _, b := range waybackBoards {
+		t.Run(b.name, func(t *testing.T) {
+			old49 := b.i49(t, "4.9")
+			b.pinIt(t, old49)
+			r := b.rig(t, b.i618(t, "6.18.a"), old49)
+			writeFile(r.p.file("way-back-4.9.img"), old49[:len(old49)/2])
+			next := b.i618(t, "6.18.b")
+			if ok, err := Prepare(r.p, b.slot(t, next), "618"); err != nil || !ok {
+				t.Fatalf("Prepare = %v, %v", ok, err)
+			}
+			if got, _ := os.ReadFile(r.p.file("way-back-4.9.img")); !bytes.Equal(got, old49) {
+				t.Fatal("way-back-4.9.img was not repaired from prev.img")
+			}
+			Settled(r.p)
+			if err := RestoreTo49(r.p); err != nil || !r.holds(old49) {
+				t.Fatalf("RestoreTo49 after the update: %v", err)
+			}
+		})
+	}
+}
+
+// A damaged way-back-4.9.img with nothing pinned to repair it from refuses as a missing one would,
+// when prev.img is not a known image.
+func TestPrepareRefusesADamagedWayBackWithNoPinnedSeed(t *testing.T) {
+	for _, b := range waybackBoards {
+		t.Run(b.name, func(t *testing.T) {
+			old49 := b.i49(t, "4.9 unpinned")
+			r := b.rig(t, b.i618(t, "6.18.a"), old49)
+			writeFile(r.p.file("way-back-4.9.img"), old49[:len(old49)/2])
+			before := r.boot()
+			if ok, err := Prepare(r.p, b.slot(t, b.i618(t, "6.18.b")), "618"); err == nil || ok || !bytes.Equal(r.boot(), before) {
+				t.Fatalf("Prepare = %v, %v; want a refusal", ok, err)
+			}
+			if got, _ := os.ReadFile(r.p.file("prev.img")); !bytes.Equal(got, old49) {
+				t.Fatal("prev.img changed")
+			}
+		})
+	}
+}
+
+// A kept file that cannot be read (here a directory in its place) refuses, way-back and prev.img alike.
+func TestPrepareRefusesOnAKeptFileReadError(t *testing.T) {
+	for _, b := range waybackBoards {
+		for _, name := range []string{"way-back-4.9.img", "prev.img"} {
+			t.Run(b.name+" "+name, func(t *testing.T) {
+				old49 := b.i49(t, "4.9")
+				b.pinIt(t, old49)
+				r := b.rig(t, b.i618(t, "6.18.a"), nil)
+				if name == "way-back-4.9.img" {
+					writeFile(r.p.file("prev.img"), old49)
+				} else {
+					writeFile(r.p.file("way-back-4.9.img"), old49)
+				}
+				if err := os.MkdirAll(r.p.file(name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				before := r.boot()
+				ok, err := Prepare(r.p, b.slot(t, b.i618(t, "6.18.b")), "618")
+				if err == nil || ok || !strings.Contains(err.Error(), "can be read") || !bytes.Equal(r.boot(), before) {
+					t.Fatalf("Prepare = %v, %v; want a refusal", ok, err)
+				}
+				if r.p.exists("state") {
+					t.Fatal("a state was written")
+				}
+			})
+		}
+	}
+}
+
+// A valid way-back-4.9.img is used as before: kept as it is, and prev.img is then only the last image.
+func TestPrepareUsesAValidWayBackAsBefore(t *testing.T) {
+	for _, b := range waybackBoards {
+		t.Run(b.name, func(t *testing.T) {
+			old49 := b.i49(t, "4.9")
+			b.pinIt(t, old49)
+			a, c := b.i618(t, "6.18.a"), b.i618(t, "6.18.c")
+			r := b.rig(t, b.i618(t, "6.18.b"), a)
+			writeFile(r.p.file("way-back-4.9.img"), old49)
+			if ok, err := Prepare(r.p, b.slot(t, c), "618b"); err != nil || !ok {
+				t.Fatalf("Prepare = %v, %v", ok, err)
+			}
+			if got, _ := os.ReadFile(r.p.file("way-back-4.9.img")); !bytes.Equal(got, old49) {
+				t.Fatal("way-back-4.9.img changed")
+			}
+			if !r.holds(c) {
+				t.Fatal("the new kernel is not in the partition")
+			}
+		})
 	}
 }

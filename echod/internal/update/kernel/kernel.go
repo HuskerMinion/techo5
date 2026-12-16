@@ -1026,33 +1026,8 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 		return false, fmt.Errorf("the %s partition: %w; not touching it", p.Board.Partition(), err)
 	}
 	prev := part[:cur.extent]
-	// prev.img is about to be replaced. While no 4.9 image is kept apart, what it holds must be one this
-	// code can tell: the board's own 6.18 image, or a pinned 4.9 one (kept apart below). Anything else
-	// is most likely the unit's own 4.9 image with no pin for it (the Spot's is built per unit), the
-	// only copy of it on the unit: nothing is written until it is pinned.
-	if !p.exists("way-back-4.9.img") {
-		if old, err := os.ReadFile(p.file("prev.img")); err == nil && !p.Board.knownPrev(old) {
-			return false, fmt.Errorf("prev.img (%s) is neither TECHO5's 6.18 kernel for %s nor a pinned 4.9 boot image, "+
-				"and no 4.9 image is kept apart (way-back-4.9.img): it may be this unit's only 4.9 kernel, so nothing is "+
-				"written over it until its 4.9 image is pinned", sha(old), p.Board.spec().what)
-		}
-	}
-	if p.Board.pinned49(sha(prev)) != "" {
-		// Never overwritten once kept.
-		if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
-			if err := writeFile(p.file("way-back-4.9.img"), prev); err != nil {
-				return false, fmt.Errorf("keeping the 4.9 kernel: %w", err)
-			}
-		}
-	} else if old, err := os.ReadFile(p.file("prev.img")); err == nil {
-		// The 4.9 image kept by the install seeds, if it is still the one in prev.img: kept apart too.
-		if p.Board.pinned49(sha(old)) != "" {
-			if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
-				if err := writeFile(p.file("way-back-4.9.img"), old); err != nil {
-					return false, fmt.Errorf("keeping the 4.9 kernel: %w", err)
-				}
-			}
-		}
+	if err := p.keep49Before(prev); err != nil {
+		return false, err
 	}
 	if err := writeFile(p.file("prev.img"), prev); err != nil {
 		return false, fmt.Errorf("keeping the previous kernel: %w", err)
@@ -1085,6 +1060,70 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	return true, nil
 }
 
+// readKept reads the kept file name: exists false (and no error) when it is not there; any other
+// failure to read it is an error.
+func (p Paths) readKept(name string) (b []byte, exists bool, err error) {
+	b, err = os.ReadFile(p.file(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, fmt.Errorf("reading %s: %w", name, err)
+	}
+	return b, true, nil
+}
+
+// keep49Before makes sure, before Prepare replaces prev.img with the image now in the partition (prev),
+// that the unit's 4.9 kernel is not lost with it. A way-back-4.9.img is trusted only when it passes
+// RestoreTo49's own check (valid49). When it does not (missing, damaged, unpinned) and a verified 4.9
+// image is at hand (the partition's, or the one the install seeded in prev.img), that image is written
+// to way-back-4.9.img and read back before anything else changes. With neither, prev.img must hold
+// something this code can tell (Board.knownPrev): anything else may be the unit's own 4.9 image with
+// no pin for it (the Spot's is built per unit), its only copy on the unit, and nothing is written.
+// A kept file that cannot be read (other than missing) refuses.
+func (p Paths) keep49Before(prev []byte) error {
+	way, wayThere, err := p.readKept("way-back-4.9.img")
+	if err != nil {
+		return fmt.Errorf("%w; nothing is written until it can be read", err)
+	}
+	old, oldThere, err := p.readKept("prev.img")
+	if err != nil {
+		return fmt.Errorf("%w; nothing is written until it can be read", err)
+	}
+	if wayThere && p.Board.valid49(way) {
+		return nil
+	}
+	var seed []byte
+	switch {
+	case p.Board.valid49(prev):
+		seed = prev
+	case oldThere && p.Board.valid49(old):
+		seed = old
+	}
+	if seed != nil {
+		if wayThere {
+			Log("way-back-4.9.img is not a pinned 4.9 image; writing the verified 4.9 image over it")
+		}
+		if err := writeFile(p.file("way-back-4.9.img"), seed); err != nil {
+			return fmt.Errorf("keeping the 4.9 kernel: %w", err)
+		}
+		back, _, err := p.readKept("way-back-4.9.img")
+		if err != nil || !bytes.Equal(back, seed) || !p.Board.valid49(back) {
+			return fmt.Errorf("keeping the 4.9 kernel: way-back-4.9.img does not read back as written (%v); nothing more is written", err)
+		}
+		return nil
+	}
+	if oldThere && !p.Board.knownPrev(old) {
+		return fmt.Errorf("prev.img (%s) is neither TECHO5's 6.18 kernel for %s nor a pinned 4.9 boot image, "+
+			"and no pinned 4.9 image is kept apart (way-back-4.9.img): it may be this unit's only 4.9 kernel, so nothing is "+
+			"written over it until its 4.9 image is pinned", sha(old), p.Board.spec().what)
+	}
+	if wayThere {
+		Log("way-back-4.9.img is not a pinned 4.9 image, and no pinned 4.9 image is at hand to put in its place")
+	}
+	return nil
+}
+
 // RestoreTo49 writes the pinned 4.9 boot image back (way-back-4.9.img, or prev.img while that still is
 // the 4.9 image) and leaves everything else: slots a and b are not touched, so the 4.9 kernel boots its
 // own slot. The image must hash, over its own length, to a pinned one; the usual write guard applies
@@ -1101,8 +1140,7 @@ func RestoreTo49(p Paths) error {
 		if err != nil {
 			continue
 		}
-		im, perr := parseImage(b)
-		if perr != nil || len(b) != im.extent || p.Board.pinned49(sha(b)) == "" {
+		if !p.Board.valid49(b) {
 			if n == "way-back-4.9.img" {
 				why = errors.New("way-back-4.9.img is not a pinned 4.9 image; not writing it")
 			}
