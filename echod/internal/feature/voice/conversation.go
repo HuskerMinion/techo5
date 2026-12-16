@@ -2434,17 +2434,22 @@ func (c *conversation) Cancel() { c.post(event{kind: evCancel}) }
 func (c *conversation) Busy() bool { return c.Phase() != phaseIdle }
 
 // audioSettings asks Home Assistant to condition the microphone audio before recognition: its audio
-// enhancer runs auto gain and noise suppression on what it receives, at these levels. The array's
-// analog gain matches what the vendor's own recognizer ran with, and the vendor made up the rest of
-// the level in its DSP; the device's leveler does some of that, and this is the rest, handled by the
-// far end.
+// enhancer runs auto gain on what it receives, at this level. The array's analog gain matches what the
+// vendor's own recognizer ran with, and the vendor made up the rest of the level in its DSP; the
+// device's leveler does some of that, and this is the rest, handled by the far end.
 //
 // Auto gain is a ceiling on how much the far end may apply, not a fixed boost, so it costs nothing
 // when the talker is close and loud. It also sets the level a turn's leveled channel aims for
 // (assist.go), so the two agree.
+//
+// No noise suppression is asked for (#1043). Home Assistant runs its enhancer on the whole run, the
+// wake word check included, and Speex noise suppression reshapes the start of a word: on 2,111 of our
+// own clips it took 21% of real "Hey Alfred" calls below the model's 0.5, and it made Whisper hear
+// fewer of them and insert words, while auto gain alone helped both. Speaker prints moved too. The
+// device does its own noise reduction where it is turned on, before this.
 func audioSettings() *api.VoiceAssistantAudioSettings {
 	return &api.VoiceAssistantAudioSettings{
-		NoiseSuppressionLevel: 2,
+		NoiseSuppressionLevel: 0,
 		AutoGain:              31,
 		VolumeMultiplier:      1,
 	}

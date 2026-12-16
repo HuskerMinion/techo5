@@ -1971,3 +1971,15 @@ func TestCrossingEntryForAddonTokenNeverConsumesLocal(t *testing.T) {
 		t.Fatalf("local crossing after add-on lookup: cr=%+v ok=%v, want intact local crossing", cr, ok)
 	}
 }
+
+// Home Assistant is asked for auto gain only: its noise suppression runs on the wake word check too
+// and cost real wakes and words (#1043), while auto gain alone helped.
+func TestHomeAssistantIsAskedForAutoGainWithoutNoiseSuppression(t *testing.T) {
+	as := audioSettings()
+	if as.GetNoiseSuppressionLevel() != 0 {
+		t.Errorf("noise suppression = %d, want 0", as.GetNoiseSuppressionLevel())
+	}
+	if as.GetAutoGain() != 31 || as.GetVolumeMultiplier() != 1 {
+		t.Errorf("auto gain = %d, volume multiplier = %v, want 31 and 1", as.GetAutoGain(), as.GetVolumeMultiplier())
+	}
+}
