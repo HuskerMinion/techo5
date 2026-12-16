@@ -294,6 +294,7 @@ sl_rook_radios() {
 		done
 		if [ -n "$sl_sd" ]; then
 			( echo "$sl_sd" > "$sl_drv/unbind" 2>/dev/null; echo "$sl_sd" > "$sl_drv/bind" 2>/dev/null ) &
+			sl_bpid=$!
 			SL_BT=rebound-not-up
 			sl_i=0
 			while [ "$sl_i" -lt 15 ]; do
@@ -302,6 +303,15 @@ sl_rook_radios() {
 				dmesg 2>/dev/null | grep -q 'BCM: Bluetooth up:' && { SL_BT=up; break; }
 				sl_i=$((sl_i + 1))
 			done
+			# The init kills everything left before switch_root: a rebind still between its unbind and its
+			# bind would leave Bluetooth unbound until the next boot. Up to 15 s more for it to finish.
+			sl_i=0
+			while [ "$sl_i" -lt 15 ] && kill -0 "$sl_bpid" 2>/dev/null; do
+				beat
+				sleep 1
+				sl_i=$((sl_i + 1))
+			done
+			kill -0 "$sl_bpid" 2>/dev/null && SL_BT=rebind-unfinished
 		fi
 	fi
 	log "radios: bluetooth $SL_BT"
