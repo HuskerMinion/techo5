@@ -169,7 +169,7 @@ func TestSettings(t *testing.T) {
 
 func TestEntities(t *testing.T) {
 	ents := []Entity{
-		{Domain: DomainSensor, ID: "step", Name: "Step", Text: true},
+		{Domain: DomainSensor, ID: "step", Name: "Step", Text: true, Category: CategoryDiagnostic},
 		{Domain: DomainSwitch, ID: "cooking", Name: "Cooking", Icon: "mdi:chef-hat", Category: CategoryConfig},
 		{Domain: DomainSelect, ID: "recipe", Name: "Recipe", Options: []string{"a", "b"}},
 		{Domain: DomainNumber, ID: "servings", Name: "Servings", Min: 1, Max: 12, Step: 1, Category: CategoryDiagnostic},
@@ -201,13 +201,15 @@ func TestEntities(t *testing.T) {
 		many[i] = Entity{Domain: DomainButton, ID: "b" + string(rune('a'+i)), Name: "B"}
 	}
 	for name, bad := range map[string][]Entity{
-		"domain":   {{Domain: "light", ID: "a", Name: "A"}},
-		"twice":    {{Domain: DomainButton, ID: "a", Name: "A"}, {Domain: DomainSwitch, ID: "a", Name: "A"}},
-		"icon":     {{Domain: DomainButton, ID: "a", Name: "A", Icon: "fa:x"}},
-		"many":     many,
-		"text":     {{Domain: DomainSwitch, ID: "a", Name: "A", Text: true}},
-		"number":   {{Domain: DomainNumber, ID: "a", Name: "A"}},
-		"category": {{Domain: DomainSwitch, ID: "a", Name: "A", Category: "hidden"}},
+		"domain":               {{Domain: "light", ID: "a", Name: "A"}},
+		"twice":                {{Domain: DomainButton, ID: "a", Name: "A"}, {Domain: DomainSwitch, ID: "a", Name: "A"}},
+		"icon":                 {{Domain: DomainButton, ID: "a", Name: "A", Icon: "fa:x"}},
+		"many":                 many,
+		"text":                 {{Domain: DomainSwitch, ID: "a", Name: "A", Text: true}},
+		"number":               {{Domain: DomainNumber, ID: "a", Name: "A"}},
+		"category":             {{Domain: DomainSwitch, ID: "a", Name: "A", Category: "hidden"}},
+		"config sensor":        {{Domain: DomainSensor, ID: "a", Name: "A", Category: CategoryConfig}},
+		"config binary sensor": {{Domain: DomainBinarySensor, ID: "a", Name: "A", Category: CategoryConfig}},
 	} {
 		if err := ValidEntities(bad); err == nil {
 			t.Errorf("%s passed", name)

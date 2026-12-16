@@ -440,6 +440,9 @@ func ValidEntities(ents []Entity) error {
 			return fmt.Errorf("%s's unit is longer than 16 characters", what)
 		case e.Category != "" && e.Category != CategoryConfig && e.Category != CategoryDiagnostic:
 			return fmt.Errorf("%s's category %q is not %s or %s", what, e.Category, CategoryConfig, CategoryDiagnostic)
+		case e.Category == CategoryConfig && (e.Domain == DomainSensor || e.Domain == DomainBinarySensor):
+			// Home Assistant refuses to add one, so it would be missing there without a word.
+			return fmt.Errorf("%s is a %s, which cannot be %s", what, e.Domain, CategoryConfig)
 		}
 		seen[e.ID] = true
 		if err := label(what, e.Name); err != nil {
