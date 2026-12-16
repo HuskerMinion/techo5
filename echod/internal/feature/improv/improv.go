@@ -309,12 +309,11 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	// writing the RPC characteristic and initiate BLE Just Works pairing. Register a temporary
 	// NoInputNoOutput agent and enable Pairable only while this setup window is open; p.Close
 	// tears both down on every exit path.
+	// A central that never asks for an encrypted link still sets the unit up without it, as every
+	// release before this one did, so a bluetoothd that refuses the agent or Pairable costs the
+	// pairing and not the whole window. EnablePairing has already undone what it started.
 	if err := p.EnablePairing(); err != nil {
-		slog.Warn("improv: could not enable Just Works pairing for setup window", "err", err)
-		if w == asked {
-			chime(speaker.FailureSound())
-		}
-		return false
+		slog.Warn("improv: Just Works pairing is not available; offering setup without it", "err", err)
 	}
 
 	markSettingUp(true)

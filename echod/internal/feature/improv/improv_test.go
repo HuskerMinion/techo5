@@ -509,12 +509,12 @@ func TestSessionEnablesAndDisablesPairing(t *testing.T) {
 		}
 	})
 
-	t.Run("EnablePairing failure closes peripheral and allows retry", func(t *testing.T) {
+	t.Run("EnablePairing failure still offers setup, unpaired", func(t *testing.T) {
 		fp := &fakePeripheral{advertising: true, enableErr: errors.New("agent failed")}
 		stubSessionHooks(t, fp)
 		m := newTestImprov()
-		if m.session(context.Background(), offline) {
-			t.Fatal("session returned true despite EnablePairing failure")
+		if !m.session(context.Background(), offline) {
+			t.Fatal("session gave up on the window when only pairing failed")
 		}
 		fp.mu.Lock()
 		defer fp.mu.Unlock()
