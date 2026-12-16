@@ -1112,7 +1112,7 @@ class WatchdogHandover(unittest.TestCase):
 
     def stop_all(self):
         # the stand-in, its sleep, techo5-run if it never exec'd, and busybox's daemons (by pid, never by pattern)
-        sh('. /lib/techo5-lib.sh; '
+        sh('. /lib/techo5-lib.sh; T5_WDOG_DEV=/t/wd; '
            'for p in $(cat /t/fake.pid 2>/dev/null) $(cat /t/run.pid 2>/dev/null); do '
            '  for c in $(cat /proc/$p/task/*/children 2>/dev/null); do kill -9 $c; done; kill -9 $p; done; '
            'kill -9 $(t5_wdog_busybox) 2>/dev/null; rm -f /t/run.pid; true')

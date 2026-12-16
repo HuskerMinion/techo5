@@ -1500,14 +1500,14 @@ t5_wdog_holders() {
 # t5_wdog_busybox: the pids of busybox's watchdog daemons. By the command line, from /proc: the init's
 # daemon is "/bin/busybox watchdog ..." (its name is busybox, so pidof/pgrep -x watchdog miss it), and its
 # pidfile was in the initramfs, gone after switch_root.
+# Only among the processes that hold the device: nothing else named watchdog is ever signaled.
 t5_wdog_busybox() {
-	for _c in /proc/[0-9]*/cmdline; do
-		set -- $(tr '\0' ' ' < "$_c" 2>/dev/null)
-		[ $# -gt 0 ] || continue
-		_p=${_c#/proc/}; _p=${_p%/cmdline}
-		case "${1##*/}" in
+	for _p in $(t5_wdog_holders); do
+		_a0=$(tr '\0' '\n' < "/proc/$_p/cmdline" 2>/dev/null | sed -n 1p)
+		_a1=$(tr '\0' '\n' < "/proc/$_p/cmdline" 2>/dev/null | sed -n 2p)
+		case "${_a0##*/}" in
 		watchdog) echo "$_p" ;;
-		busybox) [ "${2:-}" = watchdog ] && echo "$_p" ;;
+		busybox) [ "$_a1" = watchdog ] && echo "$_p" ;;
 		esac
 	done
 }
