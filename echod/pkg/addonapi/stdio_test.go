@@ -283,6 +283,37 @@ func TestPipeConnReadWithin(t *testing.T) {
 	conn.Close()
 }
 
+// A read that times out waits on a buffer of its own, not the caller's: the deadline hands b back
+// to the caller, and the late bytes that land after it — the abandoned read still waiting on a
+// stream whose close wakes nothing already in progress — fill the private buffer and no one
+// else's. The caller reuses b the way callers do, and what it wrote there stays what it wrote.
+func TestPipeConnReadDeadlineLeavesCallersBuffer(t *testing.T) {
+	read, write := io.Pipe() // the module's end: open, and never written to
+	conn := PipeConn(pipeRW{read, write})
+	if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4096)
+	if _, err := conn.Read(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+		conn.Close()
+		t.Fatalf("a read nobody fed: %v, want os.ErrDeadlineExceeded", err)
+	}
+	// The caller takes b back and puts its own words in it; the abandoned read is still there.
+	copy(buf, []byte("mine"))
+	// The peer writes late: io.Pipe hands the bytes over when the waiting read takes them, so
+	// by the time this returns the late write has landed — in the abandoned read's own buffer.
+	if _, err := write.Write([]byte("late")); err != nil {
+		conn.Close()
+		t.Fatalf("the late write: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond) // let the abandoned read have its say, whatever it says
+	if string(buf[:4]) != "mine" {
+		conn.Close()
+		t.Fatalf("a late write landed in the caller's reused buffer: %q, want %q", buf[:4], "mine")
+	}
+	conn.Close()
+}
+
 // A write timeout is terminal: the frame left waiting cannot land after it, because the timeout
 // closes the stream — the abandoned write unblocks on the close and its bytes reach no reader, and
 // a later write finds the stream dead rather than a race to win.
@@ -488,10 +519,13 @@ func TestCallOversizedLeavesClientUsable(t *testing.T) {
 // hangupAfterHello is a daemon that answers hello, sends the raw frames it is given and hangs
 // up: the other end answering, writing one last event and closing straight away, which is the
 // moment the dispatcher used to lose an event to a select that could pick Done over a send that
-// was ready.
-func hangupAfterHello(t *testing.T, from io.Reader, to *io.PipeWriter, frames ...string) {
+// was ready. The channel it answers closes when the daemon is done: every frame is with the
+// client by then, which is what a test waiting on the client's side of them waits for.
+func hangupAfterHello(t *testing.T, from io.Reader, to *io.PipeWriter, frames ...string) <-chan struct{} {
 	t.Helper()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		b, _, err := ReadFrame(from, MaxMessage)
 		if err != nil {
 			return
@@ -517,6 +551,7 @@ func hangupAfterHello(t *testing.T, from io.Reader, to *io.PipeWriter, frames ..
 		}
 		to.Close()
 	}()
+	return done
 }
 
 // The last event before a normal EOF lands: the other end answers the hello, writes one last
@@ -641,51 +676,89 @@ func TestLastEventBeforeEOFOnWatch(t *testing.T) {
 	}
 }
 
-// And the other side of it: a full queue still gives way to Done. The daemon sends one event
-// more than the client holds and hangs up, and no one reads: the dispatcher fills its buffer,
-// waits on the last send — and ends with the client, closing Events over what it holds rather
-// than waiting for a reader that never comes.
+// And the other side of it: a full queue cannot hold the client past its end, either way the end
+// comes. One event past full, the hang-up is read: the dispatcher fills its buffer, waits on the
+// last send — and ends with the client, closing Events over what it holds rather than waiting for
+// a reader that never comes. Two past full, the hang-up is behind both waits — the dispatcher on
+// the 65th send, the read loop on the 66th handover, the end of the stream unread under them all
+// — and the client cannot end itself from the stream then. Close ends it all the same: Done and
+// Events close wherever its loops happen to be stuck, and the queue, full or not, has nothing to
+// say about it.
 func TestFullEventQueueYieldsToDone(t *testing.T) {
-	aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
-	bR, bW := io.Pipe()
-	var frames []string
-	for i := 0; i <= eventsQueue; i++ {
-		frames = append(frames, fmt.Sprintf(`{"event":"e%d","data":{}}`, i))
+	frames := func(n int) []string {
+		var fs []string
+		for i := 0; i < n; i++ {
+			fs = append(fs, fmt.Sprintf(`{"event":"e%d","data":{}}`, i))
+		}
+		return fs
 	}
-	hangupAfterHello(t, bR, aW, frames...)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	c, err := NewRW(ctx, pipeRW{aR, bW})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	select {
-	case <-c.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the client outlived the hang-up with its event queue full")
-	}
-	// Events closes with the client over the events it holds: the full buffer rides, the one
-	// that did not fit gave way to the end.
-	got := 0
-drain:
-	for {
-		select {
-		case _, open := <-c.Events():
-			if !open {
-				break drain
+	// drain empties Events after the client ended and counts what it held; Events is the
+	// dispatcher's to close as it ends, so staying open is the bug, not an empty read.
+	drain := func(c *Client) int {
+		t.Helper()
+		got := 0
+		for {
+			select {
+			case _, open := <-c.Events():
+				if !open {
+					return got
+				}
+				got++
+			case <-time.After(10 * time.Second):
+				t.Fatal("Events stayed open: the dispatcher waited on a full queue past the end")
 			}
-			got++
-		case <-time.After(10 * time.Second):
-			t.Fatal("Events stayed open: the dispatcher waited on a full queue past the end")
 		}
 	}
-	// The full queue rode. The one that did not fit gave way to the end — or landed, if the
-	// reader got there before the dispatcher gave way, which is its own good news; what must
-	// not happen is the dispatcher waiting on the full queue past the end, and that is what
-	// the timer above says.
-	if got < eventsQueue {
-		t.Errorf("Events held %d of the %d events sent, want the queue full", got, len(frames))
-	}
+	t.Run("one past full ends on the hang-up", func(t *testing.T) {
+		aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+		bR, bW := io.Pipe()
+		hangupAfterHello(t, bR, aW, frames(eventsQueue+1)...)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		c, err := NewRW(ctx, pipeRW{aR, bW})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		select {
+		case <-c.Done():
+		case <-time.After(10 * time.Second):
+			t.Fatal("the client outlived the hang-up with its event queue full")
+		}
+		// The full queue rode; the one that did not fit gave way to the end — or landed, if
+		// the drain got there before the dispatcher gave way, which is its own good news.
+		if got := drain(c); got < eventsQueue {
+			t.Errorf("Events held %d of the %d events sent, want the queue full", got, eventsQueue+1)
+		}
+	})
+	t.Run("two past full ends on Close", func(t *testing.T) {
+		aR, aW := io.Pipe() // the add-on reads aR and writes bW; the daemon is the other pair
+		bR, bW := io.Pipe()
+		wrote := hangupAfterHello(t, bR, aW, frames(eventsQueue+2)...)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		c, err := NewRW(ctx, pipeRW{aR, bW})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		<-wrote // every frame is with the client by now: the dispatcher waits on the 65th send,
+		// the read loop on the 66th handover, and the hang-up waits unread behind them both.
+		select {
+		case <-c.Done():
+			t.Fatal("the client ended with the hang-up unread behind a full queue and a blocked handover")
+		case <-time.After(100 * time.Millisecond):
+		}
+		// The end cannot come from the stream — it is stuck behind the queue — so Close says
+		// it, and the client ends wherever its loops are stuck.
+		c.Close()
+		select {
+		case <-c.Done():
+		case <-time.After(10 * time.Second):
+			t.Fatal("the client outlived Close with its event queue full")
+		}
+		if got := drain(c); got < eventsQueue {
+			t.Errorf("Events held %d of the %d events sent, want the queue full", got, eventsQueue+2)
+		}
+	})
 }

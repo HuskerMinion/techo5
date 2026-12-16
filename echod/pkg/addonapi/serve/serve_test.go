@@ -285,6 +285,65 @@ func TestSocketFolder(t *testing.T) {
 	}
 }
 
+// Two Opens of one id — one add-on started twice, the second start overtaking the first — do not
+// interleave: the whole lifecycle of an id (its folder, its socket, the cleanup of either) is one
+// start's at a time, under a lock of the id's own. Held at the first one's Chown, the second
+// cannot pass: without that lock it would remove the first's socket file, bind its own over it and
+// register, and the first would then finish behind it — two successes, a live listener no path
+// names, and a socket at the path that answers no dial. The last to finish is the one serving,
+// its socket is the one that answers, and it is the one Close takes away.
+func TestOpenTwoOpensOfOneID(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+	paused, release := make(chan struct{}), make(chan struct{})
+	gate := make(chan struct{}, 1)
+	gate <- struct{}{} // one token: only the first Chown stops, the second passes the same way
+	s.Chown = func(string, int) error {
+		select {
+		case <-gate:
+			close(paused)
+			<-release
+		default:
+		}
+		return nil
+	}
+	g := Grant{ID: "meals", UID: 1001, Caps: []string{addonapi.CapTimers}}
+	type started struct {
+		path string
+		err  error
+	}
+	first, second := make(chan started, 1), make(chan started, 1)
+	go func() { p, err := s.Open(g); first <- started{p, err} }()
+	<-paused // the first Open is inside the id's lock, its socket bound, its Chown held
+	go func() { p, err := s.Open(g); second <- started{p, err} }()
+	select {
+	case r := <-second:
+		close(release)
+		t.Fatalf("the second Open passed while the first held the id: %+v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	a, b := <-first, <-second
+	if a.err != nil || b.err != nil {
+		t.Fatalf("the two Opens: %v, %v", a.err, b.err)
+	}
+	if a.path != b.path {
+		t.Errorf("the two Opens made different paths: %q, %q", a.path, b.path)
+	}
+	// The socket at the path is a live listener — the last Open's, the only one left standing
+	// once both had finished their whole lifecycle under the id's lock.
+	nc, err := net.Dial("unix", b.path)
+	if err != nil {
+		t.Fatalf("the socket two Opens left behind answers no dial: %v", err)
+	}
+	nc.Close()
+	// And it is the one the server holds: Close ends the add-on and takes that socket away.
+	s.Close(g.ID)
+	if nc, err := net.Dial("unix", b.path); err == nil {
+		nc.Close()
+		t.Error("the socket outlived Close")
+	}
+}
+
 func TestHello(t *testing.T) {
 	r := newRig(t, everything)
 	c := r.dial()

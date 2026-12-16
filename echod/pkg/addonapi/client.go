@@ -109,8 +109,15 @@ func (c *Client) Err() error {
 	return c.err
 }
 
-// Close ends the connection.
-func (c *Client) Close() error { return c.conn.Close() }
+// Close ends the connection. It ends the client's own state as it closes, without waiting for the
+// read loop to notice: a full event queue can leave that loop handing a frame to the dispatcher and
+// the dispatcher waiting on the queue, with the end of the stream unread behind them, and closing
+// the stream under them wakes neither — Done and the event channels end here, so a full queue can
+// never hold the end off, EOF read or not.
+func (c *Client) Close() error {
+	c.end(ErrClosed)
+	return c.conn.Close()
+}
 
 // end ends the client's own state: Err says why from here on, every pending Call comes back with
 // ErrClosed, Done closes, and later Calls find it closed. The first to end it says why: a read loop

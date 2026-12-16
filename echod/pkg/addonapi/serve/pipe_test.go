@@ -133,8 +133,9 @@ func TestServePipeRestarts(t *testing.T) {
 }
 
 // ServePipe and Open for one id at once — a socket add-on's start racing the same add-on's start as
-// a stream — end with exactly one of them serving: the last to register wins and the other is closed,
-// not left orphaned with its stream or its socket live under a grant that has been replaced.
+// a stream — end with exactly one of them serving: the two queue on the id's lock rather than race,
+// the last to finish is the one serving, and the other is closed, not left orphaned with its stream
+// or its socket live under a grant that has been replaced.
 func TestServePipeVsOpen(t *testing.T) {
 	for range 20 {
 		s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })

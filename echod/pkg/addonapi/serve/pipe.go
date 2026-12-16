@@ -57,9 +57,10 @@ func streamGrantErr(g Grant) error {
 // A grant that asks for a capability needing a socket or a folder of its own is refused before
 // anything is registered: see ErrStreamCaps.
 //
-// The grant is registered as Open registers one — an add-on already open is closed first, and when
-// a socket start and a stream start of one id race, the last to register wins and the other is
-// closed rather than left serving a replaced grant — and taken away again when the stream ends,
+// The grant is registered as Open registers one, under the same lock of the id's: an add-on already
+// open is closed first, and a socket start and a stream start of one id queue rather than race —
+// the last to finish is the one serving and the other is closed rather than left serving a replaced
+// grant — and the registration is taken away again when the stream ends,
 // which is when the module exits: its host closes the pipes, the reader sees the end, and everything
 // the connection held goes with it, as Close does. ServePipe blocks until then.
 // The stream's Close must end it for later transfers, as NewRW asks of its own: a write that passes
@@ -77,6 +78,8 @@ func (s *Server) ServePipe(g Grant, rw io.ReadWriteCloser) error {
 	if err := streamGrantErr(g); err != nil {
 		return err
 	}
+	l := s.idLock(g.ID)
+	l.Lock()
 	a := s.newAddon(g)
 	s.mu.Lock()
 	if s.addons == nil {
@@ -91,7 +94,13 @@ func (s *Server) ServePipe(g Grant, rw io.ReadWriteCloser) error {
 	a.conns[c] = true
 	s.mu.Unlock()
 	s.closeAddon(old) // a start that registered before this one took the id
+	l.Unlock()
 	defer func() {
+		// The id's lock again: the cleanup's socket and folder go cannot pass between another
+		// start of the id and its registration, and the check below says, once and for all,
+		// whether this stream is still the one serving.
+		l.Lock()
+		defer l.Unlock()
 		s.mu.Lock()
 		mine := s.addons[g.ID] == a
 		if mine {

@@ -3,8 +3,10 @@
 package addonapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -207,5 +209,47 @@ func TestWatchEndsWithClientOnBlockingPipe(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Events stayed open after the end: nothing closed them")
+	}
+}
+
+// A write that times out carries a copy of the caller's buffer. The deadline hands b back to the
+// caller and the abandoned write waits on a blocking pipe no close can wake: what the stream
+// still carries is the copy — the frame as it was when the write began — so the caller may reuse
+// b at once, and what lands when the other end finally drains is the original frame whole, never
+// the caller's later words torn into it.
+func TestPipeConnWriteDeadlineCopiesCallersBuffer(t *testing.T) {
+	page := os.Getpagesize()
+	inR, inW, err := os.Pipe() // the conn writes inW; the test holds inR and drains late
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inR.Close()
+	if _, err := unix.FcntlInt(inW.Fd(), unix.F_SETPIPE_SZ, page); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unix.FcntlInt(inW.Fd(), unix.F_SETFL, 0); err != nil { // blocking, as stdio is
+		t.Fatal(err)
+	}
+	// The write end alone rides the conn: its terminal close ends the conn and leaves inR for
+	// the late drain, the way a host keeps reading a module's output after the module is gone.
+	conn := PipeConn(inW)
+	if err := conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	buf := bytes.Repeat([]byte("A"), 2*page)
+	if _, err := conn.Write(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a write nobody read: %v, want os.ErrDeadlineExceeded", err)
+	}
+	// A page sits in the pipe and the abandoned write waits on the rest where the close could
+	// not wake it: the caller takes b back and fills it with other words.
+	copy(buf, bytes.Repeat([]byte("B"), 2*page))
+	// The other end drains at last. What lands is the frame as it was when the write began —
+	// the copy the abandoned write carries — not the caller's reused buffer.
+	got := make([]byte, 2*page)
+	if _, err := io.ReadFull(inR, got); err != nil {
+		t.Fatalf("draining the abandoned frame: %v", err)
+	}
+	if i := bytes.IndexByte(got, 'B'); i >= 0 {
+		t.Errorf("the caller's reused buffer leaked into the abandoned frame at byte %d: %q", i, got[max(0, i-8):min(i+8, len(got))])
 	}
 }

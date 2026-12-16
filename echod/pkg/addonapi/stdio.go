@@ -49,8 +49,12 @@ func (s stdioRW) Close() error {
 // PipeConn wraps a stream that is not a socket — a pipe, a module's standard input and output — as a
 // net.Conn, so the client and the server ride it unchanged. Each read and each write carries the
 // deadline last set and ends with os.ErrDeadlineExceeded when it passes, as a socket's do: a module
-// that stops reading, or stops mid-frame, must not leave its session open for good. A write timeout
-// is terminal: the write left waiting still owns its frame, and a later write must not ride the
+// that stops reading, or stops mid-frame, must not leave its session open for good. A transfer that
+// times out is abandoned onto a buffer of its own — a read reads into a private buffer and copies
+// into the caller's only when it completes, a write carries a copy of the caller's bytes — so the
+// caller may reuse its buffer the moment the deadline ends the call, and whatever lands late lands
+// in the abandoned transfer's own buffer and not in the caller's. A write timeout is terminal:
+// the write left waiting still owns its frame, and a later write must not ride the
 // stream beside it and land after it, so the timeout closes the stream before it returns — later
 // writes fail on the close, and where the stream's close wakes what is blocked on it, the abandoned
 // write ends there and then. A blocking pipe wakes nothing already in progress: its abandoned write
@@ -79,8 +83,10 @@ type pipeConn struct {
 }
 
 // Read takes bytes, ending with os.ErrDeadlineExceeded if its deadline passes before the stream
-// gives any. A read that times out is abandoned: its bytes, whenever they come, are taken by the
-// read left waiting and seen by no one — the close that follows a failed read is what ends it.
+// gives any. A read that times out is abandoned, and it waits on a buffer of its own: the caller
+// takes b back when the deadline ends the read and may reuse it, and the bytes that come late —
+// on a blocking stream, where a close wakes nothing already in progress — land in the abandoned
+// read's private buffer and in no one else's. What reaches b is only what a completed read took.
 func (c *pipeConn) Read(b []byte) (int, error) {
 	c.mu.Lock()
 	at := c.readAt
@@ -96,15 +102,17 @@ func (c *pipeConn) Read(b []byte) (int, error) {
 		n   int
 		err error
 	}
+	buf := make([]byte, len(b))
 	done := make(chan outcome, 1)
 	go func() {
-		n, err := c.rw.Read(b)
+		n, err := c.rw.Read(buf)
 		done <- outcome{n, err}
 	}()
 	timer := time.NewTimer(left)
 	defer timer.Stop()
 	select {
 	case o := <-done:
+		copy(b, buf[:o.n]) // the read is over — its goroutine touches buf no more
 		return o.n, o.err
 	case <-timer.C:
 		return 0, os.ErrDeadlineExceeded
@@ -113,7 +121,10 @@ func (c *pipeConn) Read(b []byte) (int, error) {
 
 // Write sends b. If its deadline passes before the stream takes the bytes, the timeout is terminal:
 // the stream is closed before Write returns, so the write left waiting unblocks and its frame can
-// never land beside a later one.
+// never land beside a later one. The write left waiting carries a copy of b: the caller takes b
+// back when the deadline ends the write and may reuse it, and what the stream still carries — on
+// a blocking stream, where the close wakes nothing already in progress — is the copy, the frame as
+// it was when the write began, never the caller's later words torn into it.
 func (c *pipeConn) Write(b []byte) (int, error) {
 	c.mu.Lock()
 	at := c.writeAt
@@ -133,9 +144,11 @@ func (c *pipeConn) Write(b []byte) (int, error) {
 		n   int
 		err error
 	}
+	buf := make([]byte, len(b))
+	copy(buf, b)
 	done := make(chan outcome, 1)
 	go func() {
-		n, err := c.rw.Write(b)
+		n, err := c.rw.Write(buf)
 		done <- outcome{n, err}
 	}()
 	timer := time.NewTimer(left)
