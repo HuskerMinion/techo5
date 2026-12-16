@@ -1,5 +1,3 @@
-//go:build !dot && !spot && !panel
-
 package layout
 
 import (
@@ -49,7 +47,7 @@ func TestParseIdme(t *testing.T) {
 }
 
 func TestMainlineRelease(t *testing.T) {
-	for rel, want := range map[string]bool{"4.4.146+": false, "6.18.56-techo5-athena\n": true, "6.18.56-dirty": true, "": false} {
+	for rel, want := range map[string]bool{"4.4.146+": false, "6.18.56-techo5-athena\n": true, "6.18.56-dirty": true, "4.9.190-perf+": false, "6.18.56-mt8163": true, "": false} {
 		if got := mainlineRelease(rel); got != want {
 			t.Errorf("mainlineRelease(%q) = %v, want %v", rel, got, want)
 		}
