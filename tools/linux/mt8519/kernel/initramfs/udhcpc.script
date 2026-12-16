@@ -13,10 +13,14 @@ bound|renew)
 	if [ "$cur" != "$new" ]; then
 		ip addr flush dev "$interface" 2>/dev/null
 		ip addr add "$new" dev "$interface"
-		if [ -n "$router" ]; then
-			ip route del default 2>/dev/null
-			for r in $router; do ip route add default via "$r" dev "$interface"; break; done
-		fi
+	fi
+	# The gateway is tracked on its own: replace it when it differs or is missing.
+	if [ -n "$router" ]; then
+		gw=$(ip route show default dev "$interface" | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -n 1)
+		for r in $router; do
+			[ "$gw" = "$r" ] || { ip route del default 2>/dev/null; ip route add default via "$r" dev "$interface"; }
+			break
+		done
 	fi
 	: > /run/resolv.conf
 	for d in $dns; do echo "nameserver $d" >> /run/resolv.conf; done

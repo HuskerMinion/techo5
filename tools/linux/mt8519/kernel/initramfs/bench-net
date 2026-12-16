@@ -7,30 +7,62 @@
 #   mkdir -p /run/bench
 #   cat > /run/bench/wpa.conf          # paste the wpa_supplicant config, end with Ctrl-D
 #   cat > /run/bench/authorized_keys   # paste the ed25519 public key line, end with Ctrl-D
-#   bench-net            # start     bench-net stop     # stop
+#   bench-net            # start     bench-net stop     # stop (also removes the keys)
+#
+# /run/bench/wpa.log can contain the Wi-Fi passphrase (wpa_supplicant puts a bad one into its
+# error text), so this script never prints it.
 umask 077
-D=/run/bench
+D=${BENCH_DIR:-/run/bench}
 IF=${BENCH_IF:-wlan0}
 PATH=/bin:/sbin:/usr/sbin
+PROC=${BENCH_PROC:-/proc}
+SSHKEYS=${BENCH_SSHKEYS:-/root/.ssh/authorized_keys}
 
 die() { echo "bench-net: $*" >&2; exit 1; }
 
-alive() { # pidfile: true if the process in it is running
-	[ -s "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null
+# alive NAME: the pid in $D/NAME.pid is running AND is that daemon (guards against PID reuse).
+alive() {
+	local pid
+	[ -s "$D/$1.pid" ] || return 1
+	pid=$(cat "$D/$1.pid")
+	case "$pid" in ""|*[!0-9]*) return 1 ;; esac
+	kill -0 "$pid" 2>/dev/null || return 1
+	[ "$(cat "$PROC/$pid/comm" 2>/dev/null)" = "$1" ]
+}
+
+revoke() { # remove every secret and access path that bench-net created
+	rm -f "$SSHKEYS" "$D/host_key" "$D/hostkey.out"
+}
+
+# stop_one NAME: SIGTERM, wait up to 5 s, SIGKILL, wait up to 2 s; the pid file goes only when gone.
+stop_one() {
+	local pid n
+	if ! alive "$1"; then rm -f "$D/$1.pid"; return 0; fi   # not running or stale (not that daemon)
+	pid=$(cat "$D/$1.pid")
+	kill "$pid" 2>/dev/null
+	n=0; while [ $n -lt 50 ] && alive "$1"; do sleep 0.1; n=$((n + 1)); done
+	if alive "$1"; then
+		kill -9 "$pid" 2>/dev/null
+		n=0; while [ $n -lt 20 ] && alive "$1"; do sleep 0.1; n=$((n + 1)); done
+	fi
+	if alive "$1"; then echo "bench-net: $1 (pid $pid) did not exit; pid file kept" >&2; return 1; fi
+	rm -f "$D/$1.pid"
 }
 
 stop() {
-	for p in dropbear udhcpc wpa_supplicant; do
-		alive "$D/$p.pid" && kill "$(cat "$D/$p.pid")" 2>/dev/null
-		rm -f "$D/$p.pid"
-	done
-	ip addr flush dev "$IF" 2>/dev/null
-	ip link set "$IF" down 2>/dev/null
-	echo "bench-net: stopped"
+	local rc=0 p
+	revoke
+	for p in dropbear udhcpc wpa_supplicant; do stop_one "$p" || rc=1; done
+	[ $rc -eq 0 ] && { ip addr flush dev "$IF" 2>/dev/null; ip link set "$IF" down 2>/dev/null; }
+	[ $rc -eq 0 ] && echo "bench-net: stopped" || echo "bench-net: stop incomplete" >&2
+	return $rc
 }
 
+# fail: clean up (revoke access, stop whatever started), then report.
+fail() { stop >/dev/null 2>&1; die "$*"; }
+
 case "$1" in
-stop) stop; exit 0 ;;
+stop) stop; exit $? ;;
 "") ;;
 *) echo "usage: bench-net [stop]" >&2; exit 2 ;;
 esac
@@ -41,46 +73,55 @@ mkdir -p "$D" && chmod 0700 "$D" || die "cannot prepare $D"
 [ -s "$D/authorized_keys" ] || die "$D/authorized_keys missing or empty (refusing to start without a key)"
 [ -d "/sys/class/net/$IF" ] || die "no $IF interface"
 for p in dropbear udhcpc wpa_supplicant; do
-	alive "$D/$p.pid" && die "$p from an earlier run is still alive (run: bench-net stop)"
+	alive "$p" && die "$p from an earlier run is still alive (run: bench-net stop)"
 	rm -f "$D/$p.pid"
 done
 chmod 0600 "$D/wpa.conf" "$D/authorized_keys" || die "chmod of the config files failed"
-rm -f /root/.ssh/authorized_keys
+rm -f "$SSHKEYS"
 mkdir -p /root/.ssh && chmod 0700 /root /root/.ssh || die "cannot prepare /root/.ssh"
-cp "$D/authorized_keys" /root/.ssh/authorized_keys && chmod 0600 /root/.ssh/authorized_keys ||
-	die "cannot install authorized_keys"
-[ -s /root/.ssh/authorized_keys ] || die "authorized_keys is empty after copy"
+cp "$D/authorized_keys" "$SSHKEYS" && chmod 0600 "$SSHKEYS" ||
+	fail "cannot install authorized_keys"
+[ -s "$SSHKEYS" ] || fail "authorized_keys is empty after copy"
 [ -e /dev/pts/ptmx ] || { mkdir -p /dev/pts && mount -t devpts devpts /dev/pts; }
-[ -e /dev/pts/ptmx ] || die "no /dev/pts/ptmx (devpts missing): SSH would have no shell"
+[ -e /dev/pts/ptmx ] || fail "no /dev/pts/ptmx (devpts missing): SSH would have no shell"
 # Host key: new every start, in RAM. The fingerprint is printed; the key file never is.
 rm -f "$D/host_key"
-dropbearkey -t ed25519 -f "$D/host_key" > "$D/hostkey.out" 2>&1
-[ -s "$D/host_key" ] || die "dropbearkey failed: $(cat "$D/hostkey.out")"
+if ! dropbearkey -t ed25519 -f "$D/host_key" > "$D/hostkey.out" 2>&1 || [ ! -s "$D/host_key" ]; then
+	fail "host key generation failed"
+fi
 grep 'Fingerprint' "$D/hostkey.out"
 rm -f "$D/hostkey.out"
 
 # --- start
-ip link set "$IF" up || die "cannot bring $IF up"
+ip link set "$IF" up || fail "cannot bring $IF up"
 wpa_supplicant -i "$IF" -D nl80211 -c "$D/wpa.conf" > "$D/wpa.log" 2>&1 &
-echo $! > "$D/wpa_supplicant.pid"
+WPID=$!
+[ -n "$WPID" ] || fail "could not capture the wpa_supplicant pid"
+echo "$WPID" > "$D/wpa_supplicant.pid"
 sleep 1
-alive "$D/wpa_supplicant.pid" || { cat "$D/wpa.log" >&2; stop; die "wpa_supplicant did not stay running (see above)"; }
+alive wpa_supplicant || fail "wpa_supplicant did not stay running; check the config (the log stays in $D/wpa.log, which can contain the passphrase)"
 
 # Wait for the association (up to 30 seconds).
 n=0
 until [ "$(cat /sys/class/net/$IF/operstate 2>/dev/null)" = up ]; do
+	alive wpa_supplicant || fail "wpa_supplicant exited; Wi-Fi failed (the log stays in $D/wpa.log, which can contain the passphrase)"
 	n=$((n + 1))
-	[ "$n" -gt 30 ] && { stop; die "Wi-Fi did not associate (see $D/wpa.log)"; }
+	[ "$n" -gt 30 ] && fail "Wi-Fi did not associate (the log stays in $D/wpa.log, which can contain the passphrase)"
 	sleep 1
 done
 
-# One udhcpc: -n gives up if there is no lease; on success it keeps renewing in the background.
-udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -t 10 -T 3 -n ||
-	{ stop; die "no DHCP lease"; }
-ADDR=$(ip -4 addr show dev "$IF" | sed -n 's/^ *inet \([0-9.]*\).*/\1/p' | head -n 1)
-[ -n "$ADDR" ] || { stop; die "no IPv4 address on $IF after DHCP"; }
+# One udhcpc: -n gives up if there is no lease; on success it forks and keeps renewing.
+udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -t 10 -T 3 -n || fail "no DHCP lease"
+n=0; until alive udhcpc; do
+	n=$((n + 1)); [ "$n" -gt 50 ] && fail "udhcpc did not stay running after the lease"
+	sleep 0.1
+done
 
-dropbear -s -r "$D/host_key" -p 22 -P "$D/dropbear.pid" || { stop; die "dropbear failed"; }
+dropbear -s -r "$D/host_key" -p 22 -P "$D/dropbear.pid" || fail "dropbear failed"
 sleep 1
-alive "$D/dropbear.pid" || { stop; die "dropbear did not stay running"; }
-echo "bench-net: SSH ready: ssh root@$ADDR (key login only)"
+ADDR=$(ip -4 addr show dev "$IF" | sed -n 's/^ *inet \([0-9.]*\).*/\1/p' | head -n 1)
+if alive wpa_supplicant && alive udhcpc && alive dropbear && [ -n "$ADDR" ]; then
+	echo "bench-net: SSH ready: ssh root@$ADDR (key login only)"
+else
+	fail "a daemon exited or $IF has no IPv4 address; not ready"
+fi

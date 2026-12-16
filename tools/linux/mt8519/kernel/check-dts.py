@@ -24,7 +24,9 @@ child or a changed compatible cannot slip past. Fails (exit 1) unless ALL of the
   7. /chosen exists and has exactly the properties stdout-path, bootargs and echo64,install-mode;
      bootargs contains no "earlycon"; echo64,install-mode is a 32-bit 0 (echo64's flasher refuses a
      boot FIT without it).
-  8. A reserved-memory child with "no-map" covers 0x444f0020..0x444f002f (patch 0007's scratch slots).
+  8. /reserved-memory has an empty "ranges", cell counts equal to the root's (2/2) and no status other
+     than "okay"; one of its children, itself with no status other than "okay", has "no-map" and covers
+     0x444f0020..0x444f002f (patch 0007's scratch slots).
   9. With --fit: the FIT is at most 0xD0B000 bytes (boot_a slot); /images holds exactly kernel-1,
      fdt-1 and ramdisk-1; every configuration uses fdt-1, kernel-1 and ramdisk-1; fdt-1's hash-1 is
      algo "sha256" and matches its data; and the embedded device tree passes checks 1-8.
@@ -151,15 +153,35 @@ def check_dtb(path, rw):
     # The 0007 patch keeps the BL31 SIP return value in 0x444f0020..0x444f002f: that RAM must be
     # a no-map reserved-memory child, or the kernel could hand it out.
     covered = False
-    for c in t.children("/reserved-memory"):
-        n = "/reserved-memory/" + c
-        raw = t.raw(n, "reg")
-        if raw is None or len(raw) != 16 or "no-map" not in (t.props(n) or []):
-            continue
-        base = int.from_bytes(raw[0:8], "big")
-        size = int.from_bytes(raw[8:16], "big")
-        if base <= 0x444F0020 and 0x444F002F < base + size:
-            covered = True
+    rm = "/reserved-memory"
+    if t.props(rm) is None:
+        fail("/reserved-memory missing")
+    else:
+        # Linux ignores a reservation that is disabled, or a /reserved-memory without ranges or
+        # with different cell counts than the root (of_reserved_mem.c).
+        if "ranges" not in (t.props(rm) or []) or t.raw(rm, "ranges") != b"":
+            fail("/reserved-memory must have an empty ranges property")
+        if t.cells("/", "#address-cells") != [2] or t.cells("/", "#size-cells") != [2]:
+            fail("root #address-cells/#size-cells must be 2/2 (reserved-memory reg is two 64-bit cells)")
+        for cc in ("#address-cells", "#size-cells"):
+            if t.cells(rm, cc) != t.cells("/", cc):
+                fail("/reserved-memory %s must equal the root's" % cc)
+        for node in (rm, ):
+            st = t.strings(node, "status")
+            if st is not None and st != ["okay"]:
+                fail("%s has status %r (must be absent or okay)" % (node, st))
+        for c in t.children(rm):
+            n = rm + "/" + c
+            raw = t.raw(n, "reg")
+            if raw is None or len(raw) != 16 or "no-map" not in (t.props(n) or []):
+                continue
+            st = t.strings(n, "status")
+            if st is not None and st != ["okay"]:
+                continue
+            base = int.from_bytes(raw[0:8], "big")
+            size = int.from_bytes(raw[8:16], "big")
+            if base <= 0x444F0020 and 0x444F002F < base + size:
+                covered = True
     if not covered:
         fail("no no-map reserved-memory child covers 0x444f0020..0x444f002f (BL31 SIP scratch slots)")
 

@@ -69,9 +69,12 @@ The tree is read node by node with `fdtget`, not by matching text.
    `mt8519-amazon-churro-rw.dtb` (build with `UBI_RW=1`, checked with `--rw`) drops it.
 7. `/chosen` has exactly `stdout-path`, `bootargs` and `echo64,install-mode`; `bootargs` has no
    `earlycon` (the UART earlycon is not confirmed safe on this SoC); `echo64,install-mode` is a 32-bit 0.
-8. For a FIT: it is in the slot limit; `/images` holds exactly `kernel-1`, `fdt-1` and `ramdisk-1`;
+8. `/reserved-memory` has an empty `ranges`, `#address-cells`/`#size-cells` equal to the root's (2/2) and
+   no status other than `okay`; one of its children (also not disabled) has `no-map` and covers
+   0x444f0020..0x444f002f, the scratch slots patch 0007 uses.
+9. For a FIT: it is in the slot limit; `/images` holds exactly `kernel-1`, `fdt-1` and `ramdisk-1`;
    every configuration uses those three; `fdt-1`'s hash-1 is sha256 and matches; the embedded device
-   tree passes 1 to 7.
+   tree passes 1 to 8.
 
 The kernel side matters as much: `CONFIG_MTD_OF_PARTS=y` (mt8519.config; build.sh checks every line
 of the fragment stuck). Without it the partitions above are ignored. The bench init prints
@@ -101,8 +104,13 @@ mkdir -p /run/bench
 cat > /run/bench/wpa.conf          # network={ ssid="..." psk="..." }  (WPA2-PSK; no WPA3-SAE in this build); Ctrl-D ends (quoted passphrases work)
 cat > /run/bench/authorized_keys   # the public key line; end with Ctrl-D
 bench-net                          # prints the new host key fingerprint, then "SSH ready: ssh root@<ip>"
-bench-net stop
+bench-net stop                     # stops the three daemons (waits for them), removes the keys
 ```
+
+`/run/bench/wpa.log` can contain the Wi-Fi passphrase (wpa_supplicant puts a wrongly sized one into its
+error text), so `bench-net` never prints it: on a Wi-Fi failure it only says so. The log can look empty
+while wpa_supplicant runs (its stdout is fully buffered; it flushes on exit). `bench-net stop` and every
+failure path remove `/root/.ssh/authorized_keys` and the host key, so access ends when it is not running.
 
 `bench-net` refuses to start unless both files exist and `authorized_keys` is not empty. The host key
 is generated fresh in RAM at every start. Login is by public key only (password login is compiled out of dropbear).
