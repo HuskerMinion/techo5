@@ -186,7 +186,8 @@ Home Assistant builds a new entity's ID with the page's name
 (`number.<device>_playback_squeezelite_delay`). The device keeps an entity's unique ID when an update
 changes only the page, and asks Home Assistant to reconnect; whether Home Assistant then shows an entity
 it already knows on the new page, keeping its ID and history, is up to Home Assistant and has not been
-checked on a live one yet. An update that renames an entity at the same time makes a new one. Home Assistant older than 2025.7 has no sub-pages and lists everything on the
+checked on a live one yet. An update that also changes an entity's declared ID (its `id` in `addon.json`)
+makes a new one; changing only its display name keeps it. Home Assistant older than 2025.7 has no sub-pages and lists everything on the
 device's page. `techo5-addon-fake` prints the page its `addon.json` asks for when it starts.
 
 ### Home Assistant reads and calls

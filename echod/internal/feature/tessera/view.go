@@ -529,8 +529,9 @@ func words(lang, domain, state string, a map[string]any) string {
 	case "binary_sensor":
 		return say(binaryKey(str(a, "device_class"), state == "on"))
 	case "select", "input_select", "input_text", "text":
-		// An option or a line of text the owner wrote: as Home Assistant writes it, never a word of
-		// a state that happens to be spelled the same ("dry", "away").
+		// An option or a line of text the owner wrote: made readable (underscores to spaces, its first
+		// letter capitalized, "eco_plus" to "Eco plus") but never translated, nor taken for a word of a
+		// state that happens to be spelled the same ("dry", "away").
 		return human(state)
 	case "climate":
 		// The mode in the thermostat sheet's own words, as its button says it.

@@ -18,6 +18,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/keepawake"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -236,9 +237,20 @@ func TestEntitiesAreOnThePageTheCatalogGives(t *testing.T) {
 		r.mu.Lock()
 		r.g.Place = place
 		r.mu.Unlock()
-		want := deviceOf(place)
-		if place == addonapi.PagePlayback && want != component.DevicePlayback {
-			t.Fatalf("playback is device %d", want)
+		// Worked out here from the component constants and the board, not with deviceOf, so a wrong
+		// mapping there can't also set what this expects.
+		var want uint32
+		switch place {
+		case addonapi.PagePlayback:
+			want = component.DevicePlayback
+		case addonapi.PageMicrophone:
+			if layout.HasMicrophone() {
+				want = component.DeviceMicrophone
+			}
+		case addonapi.PageRing:
+			if led.HasRing {
+				want = component.DeviceRing
+			}
 		}
 		list := r.h.Entities()
 		if len(list) < 5 {

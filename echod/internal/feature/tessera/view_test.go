@@ -848,8 +848,8 @@ func TestTilesInTheScreensLanguage(t *testing.T) {
 	}
 }
 
-// A state's word belongs to its domain (#1031): a select's option, or a line of text, is shown as Home
-// Assistant writes it, whatever a thermostat's mode or a person's whereabouts is spelled like; a
+// A state's word belongs to its domain (#1031): a select's option, or a line of text, is made readable
+// but not translated, whatever a thermostat's mode or a person's whereabouts is spelled like; a
 // thermostat's mode is the word its sheet's button says; an integration's own weather condition is
 // in words.
 func TestAStatesWordsAreItsDomains(t *testing.T) {
