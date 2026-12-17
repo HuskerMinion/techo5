@@ -1,0 +1,708 @@
+#!/usr/bin/env python3
+"""Install TECHO5 on a Lenovo Smart Clock (1st gen, CD-24501F, sparrow, MediaTek MT8167) in one command,
+over the SoC's boot ROM (BROM) with bkerler's mtkclient.
+
+    python3 tools/install-sparrow.py --name Bedroom
+    python3 tools/install-sparrow.py --name Bedroom --wifi MyNetwork --ssh-key ~/.ssh/id_ed25519.pub
+    python3 tools/install-sparrow.py --for-someone-else
+    python3 tools/install-sparrow.py --dry-run
+    python3 tools/install-sparrow.py --system system_a.img --dry-run
+
+The clock keeps Lenovo's own kernel (boot_a) and every partition but three: system_a becomes TECHO5's
+slot store, vbmeta_a gets a linear table in place of the verity one, and Android's userdata starts with
+this installer's archive, which the store's /init reads at the first boot and then formats userdata.
+See tools/linux/sparrow/README.md.
+
+Before this: the clock's bootloader unlocked (seccfg, docs) and its verified boot unlocked (AVB, the XDA
+thread the docs link: none of that is in TECHO5). This installer checks the first and asks about the
+second, which nothing here can read.
+
+The release's image carries no Lenovo files. The unit's own (its Wi-Fi driver, from stock system_a, and
+the amplifier and microphone tables, from Lenovo's OEM app on oem_a) are taken here from the backup and
+go back onto this unit only, in the archive. Each step is checked before the next:
+
+  1. checks    mtkclient reaches the clock in BROM; its partition table is the Smart Clock's; seccfg says
+               unlocked
+  2. image     TECHO5's store image (the release's, checked against its signed manifest, or yours with
+               --system: tools/linux/sparrow/mkstore.sh -u none)
+  3. backup    system_a, vbmeta_a, oem_a, misc, seccfg, boot_a and the partition table, into
+               backups/sparrow-<id>/ (<id> from the eMMC's CID), each checked by size and SHA-256.
+               --full-backup reads every partition but userdata. Without a verified backup holding a
+               stock system_a nothing is written (--backup points at one made before)
+  4. unit      the Wi-Fi driver and the OEM app out of the backup (pure Python, no debugfs), the tables
+               out of the app (linux/sparrow/oem-tables.py), vbmeta_a with the linear table
+               (linux/sparrow/vbmeta-linear.py)
+  5. confirm   says exactly what is erased and how to go back, and asks once
+  6. write     vbmeta_a, the store image into system_a, the archive at the start of userdata, slot a
+               made the active one in misc; each read back
+  7. start     unplug the USB cable, plug in the power: the clock starts TECHO5
+
+--dry-run runs every check and prints every command that would write, and writes nothing.
+--for-someone-else and --let-home-assistant-add are as on the other boards.
+
+Windows, Linux and macOS, with Python 3 and mtkclient at the commit the docs name. BROM: unplug the clock,
+start this, then hold Vol+ and plug the USB cable from the computer in (the clock runs from it).
+"""
+import argparse
+import hashlib
+import io
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import time
+import wave
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from techo5lib import (LET_ADD_HELP, LET_ADD_MARKER, Release, ask_name, ask_wifi,  # noqa: E402
+                       check_gift, check_let_add, check_let_add_release, confirm, default_dir,
+                       fail, let_add_done, need, new_api_key, note, run_main, step, tool,
+                       valid_api_key, wifi_conf, write_private)
+from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
+
+REPO = 'HuskerMinion/techo5'
+# bkerler's mtkclient at the commit docs/install-sparrow.md was done with.
+MTK_COMMIT = 'f591dcffa90684ea6e6973c373dd06a8a0a5c640'
+BOARD_NAME = 'Lenovo Smart Clock (1st gen, CD-24501F)'
+DEFAULT_NAME = 'Smart Clock'
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPARROW = os.path.join(HERE, 'linux', 'sparrow')
+
+SECTOR = 512
+# The partitions the install reads or writes, and the stock layout's (29 entries, userdata last).
+STOCK_COUNT = 29
+NEEDED = ('misc', 'seccfg', 'boot_a', 'system_a', 'vbmeta_a', 'oem_a', 'userdata')
+BACKUP_PARTS = ('misc', 'seccfg', 'boot_a', 'vbmeta_a', 'system_a', 'oem_a')
+# dm-0 (vbmeta's dm= table) on both tested units: the store image has to fit in it.
+DM_SECTORS = 1031864
+# The archive /init reads from the start of userdata (tools/linux/sparrow/init: head -c 4194304).
+ARCHIVE_BYTES = 4 << 20
+STORE_LABEL = b'techo5-store'
+
+KO = ('/system/lib/modules/4.4.95+/kernel/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/'
+      'wlan_drv_gen4_mt7668.ko')
+OEM_APK = '/app/com.google.android.things.sparrow.oem/app.apk'
+
+WIFI_CONF = 'ctrl_interface=/run/wpa\nupdate_config=0\nnetwork={\n\tssid=%s\n\tscan_ssid=1\n\tpsk=%s\n}\n'
+
+
+def system_name(version):
+    return 'techo5-system-sparrow-%s.img.gz' % version
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_file(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def write_bytes(path, data):
+    with open(path, 'wb') as f:
+        f.write(data.encode('utf-8') if isinstance(data, str) else data)
+
+
+# ------------------------------------------------------------------------------------------ mtkclient
+
+class Mtk:
+    """bkerler's mtkclient, one command per call. The first call catches the clock in BROM and loads
+    its download agent; the calls after it find the agent running and reuse it. Every read and write
+    is by byte offset on the eMMC's user area, so nothing depends on mtkclient's reading of the
+    partition table."""
+
+    def __init__(self, exe, extra=()):
+        self.cmd, self.extra = tool(exe), list(extra)
+        self.cid = None
+
+    def run(self, *args, what=''):
+        # mtkclient takes its options after the command.
+        r = subprocess.run(self.cmd + [str(a) for a in args] + self.extra, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = r.stdout.decode('utf-8', 'replace')
+        m = re.search(r'EMMC CID:\s*([0-9a-fA-F]{32})', out)
+        if m:
+            self.cid = m.group(1).lower()
+        if r.returncode != 0 or re.search(r'(?i)\b(error|failed)\b', out[-600:]):
+            tail = '\n   '.join(l for l in out.replace('\r', '\n').splitlines()[-6:] if l.strip())
+            fail('mtkclient %s failed%s:\n   %s' % (args[0], (' (%s)' % what) if what else '', tail))
+        return out
+
+    def read(self, offset, length, path, what=''):
+        self.run('ro', offset, length, path, what=what or 'reading %d bytes at %d' % (length, offset))
+        got = os.path.getsize(path) if os.path.exists(path) else 0
+        if got != length:
+            fail('mtkclient read %d bytes at %d, not %d' % (got, offset, length))
+        return path
+
+    def write(self, offset, path, what=''):
+        self.run('wo', offset, os.path.getsize(path), path,
+                 what=what or 'writing %s at %d' % (os.path.basename(path), offset))
+
+
+class Writer:
+    """Everything that writes to the clock goes through here. In a dry run it prints the command and
+    does nothing."""
+
+    def __init__(self, mtk, dry_run):
+        self.mtk, self.dry_run = mtk, dry_run
+
+    def write(self, offset, path, what):
+        if self.dry_run:
+            print('   would run: mtk wo %d %d %s   (%s)' % (offset, os.path.getsize(path), path, what))
+            return
+        self.mtk.write(offset, path, what)
+
+
+def write_checked(w, mtk, offset, path, work, what, check=None):
+    """A write, then the same bytes read back and compared: all of them, or check=(head, tail) bytes of
+    each end, for an image too large to read back whole over BROM's link."""
+    w.write(offset, path, what)
+    if w.dry_run:
+        return
+    size = os.path.getsize(path)
+    rb = os.path.join(work, 'readback.bin')
+    spans = [(0, size)] if not check else [(0, min(check[0], size)), (max(0, size - check[1]), min(check[1], size))]
+    with open(path, 'rb') as f:
+        for start, n in spans:
+            f.seek(start)
+            want = f.read(n)
+            if read_file(mtk.read(offset + start, n, rb, 'reading %s back' % what)) != want:
+                fail('%s did not read back as written; run this again (the backup is kept)' % what)
+    os.remove(rb)
+
+
+# ------------------------------------------------------------------------------------------ GPT
+
+class GPTError(Exception):
+    pass
+
+
+class Entry:
+    def __init__(self, name, first, last, guid):
+        self.name, self.first, self.last, self.guid = name, first, last, guid
+
+    @property
+    def sectors(self):
+        return self.last - self.first + 1
+
+    @property
+    def offset(self):
+        return self.first * SECTOR
+
+    @property
+    def size(self):
+        return self.sectors * SECTOR
+
+
+def read_gpt(head):
+    """The partitions in the primary table (sectors 0 to 33), checked by both CRCs."""
+    if len(head) < 34 * SECTOR or head[SECTOR:SECTOR + 8] != b'EFI PART':
+        raise GPTError('no GPT header at sector 1')
+    hdr = bytearray(head[SECTOR:SECTOR + 92])
+    hsize = struct.unpack_from('<I', hdr, 12)[0]
+    crc = struct.unpack_from('<I', hdr, 16)[0]
+    hdr[16:20] = bytes(4)
+    if hsize != 92 or zlib.crc32(bytes(hdr)) != crc:
+        raise GPTError('the GPT header fails its CRC')
+    lba, count, esize, ecrc = struct.unpack_from('<QIII', hdr, 72)
+    raw = head[lba * SECTOR:lba * SECTOR + count * esize]
+    if lba != 2 or esize != 128 or len(raw) != count * esize or zlib.crc32(raw) != ecrc:
+        raise GPTError('the partition entries fail their CRC')
+    parts = []
+    for i in range(count):
+        e = raw[i * esize:(i + 1) * esize]
+        if e[:16] == bytes(16):
+            continue
+        first, last = struct.unpack_from('<QQ', e, 32)
+        name = e[56:128].decode('utf-16-le').rstrip('\0')
+        parts.append(Entry(name, first, last, e[16:32]))
+    return parts
+
+
+def check_layout(parts):
+    """'' when this is the Smart Clock's table, else why not."""
+    names = [p.name for p in parts]
+    missing = [n for n in NEEDED if n not in names]
+    if missing:
+        return 'no %s partition' % ', '.join(missing)
+    if len(parts) != STOCK_COUNT or names[-1] != 'userdata':
+        return '%d partitions, userdata %s (the Smart Clock has %d, userdata last)' % (
+            len(parts), 'last' if names[-1] == 'userdata' else 'not last', STOCK_COUNT)
+    by = {p.name: p for p in parts}
+    if by['system_a'].sectors < DM_SECTORS:
+        return 'system_a is smaller than dm-0 (%d sectors)' % by['system_a'].sectors
+    return ''
+
+
+def seccfg_unlocked(data):
+    """seccfg v4: magic MMMM, lock_state at 0x0C (3 unlocked, 1 locked), end magic EEEE at 0x18."""
+    if data[:4] != b'MMMM' or data[0x18:0x1C] != b'EEEE':
+        return None
+    return struct.unpack_from('<I', data, 0x0C)[0] == 3
+
+
+# ------------------------------------------------------------------------------------------ A/B record
+
+def ab_crc(rec):
+    return struct.pack('>I', zlib.crc32(bytes(rec[:28])))
+
+
+def ab_active_a(misc):
+    """misc with slot a the one the bootloader starts: libavb's AvbABData at byte 2048 (magic "\\0AB0",
+    version 1.0, slots a and b as {priority, tries left, successful, reserved}, 12 reserved bytes,
+    CRC-32 big-endian over the first 28), as `fastboot set_active a` leaves it: a priority 15 with 7
+    tries, b below it. The store's /init marks a successful at its first start. None when the record is
+    not one this knows."""
+    rec = bytearray(misc[2048:2080])
+    if rec[:4] != b'\0AB0' or ab_crc(rec) != bytes(rec[28:32]):
+        return None
+    rec[8:12] = bytes([15, 7, 0, 0])
+    rec[12] = min(rec[12], 14)
+    rec[28:32] = ab_crc(rec)
+    out = bytearray(misc)
+    out[2048:2080] = rec
+    return bytes(out)
+
+
+# ------------------------------------------------------------------------------------------ backup
+
+def unit_id(cid):
+    """The backup folder's name: from the eMMC's CID, hashed, so the folder name does not carry it."""
+    return hashlib.sha256(bytes.fromhex(cid)).hexdigest()[:12]
+
+
+def backup_verified(folder, parts, cid):
+    """'' when folder holds a verified backup of this unit (its CID, and every part the size the
+    partition table says), else why not."""
+    try:
+        marker = read_file(os.path.join(folder, 'verified')).decode('ascii', 'replace')
+    except OSError:
+        return 'no verified backup in %s' % folder
+    m = re.search(r'unit=([0-9a-f]{12})', marker)
+    if not m or (cid and m.group(1) != unit_id(cid)):
+        return 'the backup in %s is of another unit' % folder
+    by = {p.name: p for p in parts}
+    for n in BACKUP_PARTS:
+        path = os.path.join(folder, n + '.bin')
+        if not os.path.exists(path) or os.path.getsize(path) != by[n].size:
+            return '%s in %s is missing or not the size of the partition' % (n + '.bin', folder)
+    return ''
+
+
+def make_backup(mtk, parts, gpt_head, folder, full):
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if os.name != 'nt':
+        os.chmod(folder, 0o700)
+    take = [p for p in parts if p.name != 'userdata'] if full else [p for p in parts if p.name in BACKUP_PARTS]
+    total = sum(p.size for p in take)
+    free = shutil.disk_usage(folder).free
+    if free < total + (256 << 20):
+        fail('the backup needs %d MiB free in %s, and there are %d MiB' % ((total >> 20) + 256, folder, free >> 20))
+    note('reading %d partitions (%d MiB) over USB: about %d minutes on the BROM link'
+         % (len(take), total >> 20, max(1, total // (600 << 10) // 60)))
+    sums = []
+    write_bytes(os.path.join(folder, 'gpt.bin'), gpt_head)
+    sums.append('%s  gpt.bin' % hashlib.sha256(gpt_head).hexdigest())
+    for p in take:
+        path = os.path.join(folder, p.name + '.bin')
+        mtk.read(p.offset, p.size, path + '.partial', 'reading %s (%d MiB)' % (p.name, p.size >> 20))
+        os.replace(path + '.partial', path)
+        sums.append('%s  %s' % (sha256_file(path), p.name + '.bin'))
+        note('%s: %d MiB' % (p.name, p.size >> 20))
+    write_bytes(os.path.join(folder, 'SHA256SUMS'), '\n'.join(sums) + '\n')
+    write_bytes(os.path.join(folder, 'RESTORE.txt'), restore_text(parts))
+    # Last, so a backup that stopped anywhere above is never taken as verified.
+    write_bytes(os.path.join(folder, 'verified'), 'verified %s unit=%s full=%d\n'
+                % (time.strftime('%Y-%m-%dT%H:%M:%S'), unit_id(mtk.cid), int(full)))
+
+
+def restore_text(parts):
+    by = {p.name: p for p in parts}
+    return '\n'.join([
+        "The way back to Lenovo's Android for this clock (docs/install-sparrow.md, \"The way back\").",
+        '',
+        'BROM: unplug the clock, start mtkclient, hold Vol+ and plug in the USB cable from the computer.',
+        'In this folder:',
+        '',
+        '    mtk w system_a,vbmeta_a,misc system_a.bin,vbmeta_a.bin,misc.bin',
+        '',
+        'Then unplug the USB cable and plug in the power. Android starts as a new clock: its userdata was',
+        'formatted by TECHO5, so it sets itself up again.',
+        '',
+        'Offsets, for mtk wo: system_a %d, vbmeta_a %d, misc %d (bytes).'
+        % (by['system_a'].offset, by['vbmeta_a'].offset, by['misc'].offset),
+        ''])
+
+
+def stock_system(path):
+    """The Wi-Fi driver out of a stock system_a image, or raise Ext4Error (TECHO5's store has none)."""
+    with open(path, 'rb') as f:
+        ko = Ext4(f).read(KO)
+    if b'vermagic=4.4.95+ ' not in ko:
+        raise Ext4Error('the driver in %s is not for the 4.4.95+ kernel' % path)
+    return ko
+
+
+# ------------------------------------------------------------------------------------------ unit files
+
+def silence_wav():
+    buf = io.BytesIO()
+    w = wave.open(buf, 'wb')
+    w.setnchannels(2)
+    w.setsampwidth(2)
+    w.setframerate(48000)
+    w.writeframes(bytes(48000 * 4 * 8))
+    w.close()
+    return buf.getvalue()
+
+
+def unit_files(folder, work):
+    """name -> bytes for the archive's lenovo/, from the backup: as unit-files.sh makes them."""
+    files = {}
+    try:
+        files['modules/wlan_drv_gen4_mt7668.ko'] = stock_system(os.path.join(folder, 'system_a.bin'))
+        with open(os.path.join(folder, 'oem_a.bin'), 'rb') as f:
+            apk = Ext4(f).read(OEM_APK)
+    except Ext4Error as e:
+        fail("the backup's stock partitions do not hold what TECHO5 needs: %s" % e)
+    out = os.path.join(work, 'sparrow-tables')
+    os.makedirs(out, exist_ok=True)
+    write_bytes(os.path.join(out, 'oem.apk'), apk)
+    r = subprocess.run([sys.executable, '-I', os.path.join(SPARROW, 'oem-tables.py'), os.path.join(out, 'oem.apk'), out],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode != 0:
+        fail("the amplifier and microphone tables are not in Lenovo's OEM app as expected:\n   %s"
+             % r.stdout.decode('utf-8', 'replace').strip())
+    for n in ('amp_hiz.bin', 'amp_init.bin', 'mic_init.bin'):
+        files[n] = read_file(os.path.join(out, n))
+    shutil.rmtree(out)
+    files['silence.wav'] = silence_wav()
+    return files
+
+
+def linear_vbmeta(folder, work):
+    """vbmeta_a with the linear table, from the backup's (vbmeta-linear.py), or the backup's as it is when
+    it has one already (a clock that ran the hand-built images)."""
+    src = os.path.join(folder, 'vbmeta_a.bin')
+    data = read_file(src)
+    if re.search(rb'dm="1 vroot none rw 1,0 \d+ linear ', data):
+        out = src
+    else:
+        out = os.path.join(work, 'sparrow-vbmeta_a.img')
+        r = subprocess.run([sys.executable, '-I', os.path.join(SPARROW, 'vbmeta-linear.py'), src, out],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            fail('vbmeta_a cannot be given the linear table:\n   %s' % r.stdout.decode('utf-8', 'replace').strip())
+    m = re.search(rb'dm="1 vroot none rw 1,0 (\d+) linear ', read_file(out))
+    return out, int(m.group(1))
+
+
+def settings_files(gift, name, psk, wifi, let_add=False, ssh_key=None):
+    """What the store's /init puts into the unit's state directory at the first boot, as name -> text:
+    as the other boards' installers stage them."""
+    if gift:
+        return {'firstrun': ''}
+    files = {'name': name + '\n'}
+    if let_add:
+        files[LET_ADD_MARKER] = ''
+    else:
+        files['psk'] = psk + '\n'
+    if ssh_key:
+        files['ssh/authorized_keys'] = ssh_key + '\n'
+        files['state.json'] = '{"security":{"ssh":true}}\n'
+    if wifi:
+        files['wpa_supplicant.conf'] = wifi
+    return files
+
+
+def archive(settings, lenovo):
+    """The tar archive /init reads from the start of userdata, zero-padded to ARCHIVE_BYTES."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT) as t:
+        def add(name, data, mode):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), mode, 0
+            t.addfile(info, io.BytesIO(data))
+        for n, text in sorted(settings.items()):
+            add('settings/' + n, text.encode('utf-8'), 0o600)
+        for n, data in sorted(lenovo.items()):
+            add('lenovo/' + n, data, 0o644)
+    data = buf.getvalue()
+    if len(data) > ARCHIVE_BYTES:
+        fail('the archive comes to %d bytes, more than the %d the first boot reads' % (len(data), ARCHIVE_BYTES))
+    return data.ljust(ARCHIVE_BYTES, b'\0')
+
+
+def check_store_image(path, dm_sectors):
+    """A store image made by mkstore.sh: ext4 labeled techo5-store, no Lenovo files in /lenovo, within
+    dm-0."""
+    size = os.path.getsize(path)
+    if size % SECTOR or size > dm_sectors * SECTOR:
+        fail('%s is %d bytes: not whole sectors, or larger than dm-0 (%d sectors)' % (path, size, dm_sectors))
+    with open(path, 'rb') as f:
+        f.seek(1024)
+        sb = f.read(1024)
+    if struct.unpack_from('<H', sb, 0x38)[0] != 0xEF53 or sb[0x78:0x88].rstrip(b'\0') != STORE_LABEL:
+        fail('%s is not a TECHO5 store image (ext4 labeled techo5-store)' % path)
+    with open(path, 'rb') as f:
+        e = Ext4(f)
+        try:
+            e.read('/init')
+            marker = e.read('/.techo5-store')
+        except Ext4Error as err:
+            fail('%s is not a store image: %s' % (path, err))
+        if b'board=sparrow' not in marker:
+            fail('%s is a store for another board' % path)
+        try:
+            e.read('/lenovo/modules/wlan_drv_gen4_mt7668.ko')
+            fail('%s carries a unit\'s Lenovo files: make the image with mkstore.sh -u none' % path)
+        except Ext4Error:
+            pass
+
+
+def unpack_system(path, work):
+    if not path.endswith('.gz'):
+        return path
+    import gzip
+    out = os.path.join(work, os.path.basename(path)[:-3])
+    with gzip.open(path, 'rb') as src, open(out, 'wb') as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+    return out
+
+
+# ------------------------------------------------------------------------------------------ main
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--release', default='latest', help='a release tag, or latest, whose signed manifest names %s'
+                    % system_name('<v>'))
+    ap.add_argument('--system', help='a store image you built (tools/linux/sparrow/mkstore.sh -u none -k none), .img or .img.gz')
+    ap.add_argument('--backup', help='a verified backup of this clock made before by this installer (its folder)')
+    ap.add_argument('--full-backup', action='store_true', help='back up every partition but userdata (about an hour)')
+    ap.add_argument('--avb-unlocked', action='store_true', help="say the clock's verified boot is unlocked (XDA thread "
+                    'the docs link), so this does not ask')
+    ap.add_argument('--name', help='the name Home Assistant shows, e.g. Bedroom')
+    ap.add_argument('--key-file', help='where the Home Assistant key is kept (default: in the backup folder)')
+    ap.add_argument('--ssh-key', help='an SSH public key the clock accepts from the start (SSH is switched on)')
+    ap.add_argument('--wifi', help='a Wi-Fi network to join (its passphrase is asked for)')
+    ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
+    ap.add_argument('--for-someone-else', action='store_true',
+                    help='a gift install: no Wi-Fi, name or key is asked for or written')
+    ap.add_argument('--let-home-assistant-add', action='store_true', help=LET_ADD_HELP)
+    ap.add_argument('--dry-run', action='store_true', help='run every check, print every command that would write; '
+                    'write nothing')
+    ap.add_argument('--force', action='store_true', help='do not ask before writing')
+    ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
+    ap.add_argument('--work', default=default_dir('TECHO5_WORK', 'build'))
+    ap.add_argument('--mtk', default='mtk', help="bkerler's mtkclient (default: mtk on the PATH)")
+    ap.add_argument('--mtk-arg', action='append', default=None, help='an argument for every mtkclient call '
+                    '(default: --noreconnect, which keeps BROM\'s slower link; repeat for more)')
+    a = ap.parse_args(argv)
+    check_gift(a, **{'--name': a.name, '--wifi': a.wifi, '--wifi-passphrase-file': a.wifi_passphrase_file,
+                     '--key-file': a.key_file, '--ssh-key': a.ssh_key})
+    check_let_add(a, **{'--key-file': a.key_file, '--for-someone-else': a.for_someone_else})
+    gift, let_add = a.for_someone_else, a.let_home_assistant_add
+
+    # ------------------------------------------------------------------------------------ 1. checks
+    step('checks')
+    need(a.mtk, "install bkerler's mtkclient, at the commit the docs use: "
+         'pip install git+https://github.com/bkerler/mtkclient@%s' % MTK_COMMIT)
+    for path in [x for x in (a.system, a.backup) if x]:
+        if not os.path.exists(path):
+            fail('nothing at %s' % path)
+    pub = None
+    if a.ssh_key:
+        ssh_path = os.path.expanduser(a.ssh_key)
+        if not os.path.exists(ssh_path):
+            fail('nothing at %s' % a.ssh_key)
+        with open(ssh_path) as f:
+            pub = f.read().strip()
+        if not pub.startswith(('ssh-', 'ecdsa-', 'sk-')) or '\n' in pub:
+            fail('%s does not look like one SSH public key' % a.ssh_key)
+        note('SSH key: %s (SSH is switched on)' % a.ssh_key)
+    os.makedirs(a.work, exist_ok=True)
+    mtk = Mtk(a.mtk, ['--noreconnect'] if a.mtk_arg is None else a.mtk_arg)
+    note('looking for the clock in BROM: unplug it, then hold Vol+ and plug in the USB cable from this computer')
+    head_path = mtk.read(0, 34 * SECTOR, os.path.join(a.work, 'sparrow-gpt.bin'), 'reading the partition table')
+    gpt_head = read_file(head_path)
+    try:
+        parts = read_gpt(gpt_head)
+    except GPTError as e:
+        fail("this clock's partition table cannot be read: %s. Nothing was written." % e)
+    why = check_layout(parts)
+    if why:
+        fail('this is not the partition table of a %s: %s. Nothing was written.' % (BOARD_NAME, why))
+    by = {p.name: p for p in parts}
+    if not mtk.cid:
+        fail("mtkclient did not say the eMMC's CID, which tells this clock's backup from another's")
+    uid = unit_id(mtk.cid)
+    note('clock: eMMC %d MiB, %d partitions; backups under the id %s' % (
+        (parts[-1].last + 34) >> 11, len(parts), uid))
+    seccfg_path = mtk.read(by['seccfg'].offset, SECTOR, os.path.join(a.work, 'sparrow-seccfg.bin'), 'reading seccfg')
+    unlocked = seccfg_unlocked(read_file(seccfg_path))
+    if unlocked is None:
+        fail('seccfg is not one this installer knows. Nothing was written.')
+    if not unlocked:
+        fail('the bootloader is locked (seccfg). Unlock it first (docs/install-sparrow.md, "Before you start").')
+    note('bootloader unlocked (seccfg)')
+    if not a.avb_unlocked and not a.dry_run:
+        confirm(a.force, ["The clock's verified boot (AVB) has to be unlocked as well, from the XDA thread the docs",
+                          'link. Nothing here can read that. Without it the clock does not start TECHO5, and the',
+                          'way back is the backup.'], word='UNLOCKED')
+    folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + uid))
+    key_file = a.key_file or os.path.join(folder, 'home-assistant.key')
+    wifi = None
+    if a.wifi:
+        if a.wifi_passphrase_file:
+            with open(a.wifi_passphrase_file, encoding='utf-8-sig') as f:
+                wifi = wifi_conf(a.wifi, f.read().rstrip('\r\n'))
+        else:
+            wifi = ask_wifi(a.wifi)
+        kv = dict(line.split('=', 1) for line in wifi.strip().split('\n'))
+        wifi = WIFI_CONF % (kv['ssid'], kv['psk'])
+        note("Wi-Fi: '%s'" % a.wifi)
+    if gift:
+        note('gift install: no name, Wi-Fi network or Home Assistant key is asked for or written')
+    else:
+        a.name = ask_name(a.name, DEFAULT_NAME)
+    as_name = "as '%s'" % a.name if a.name else 'as a gift'
+
+    # ------------------------------------------------------------------------------------ 2. image
+    step('the image')
+    if a.system:
+        version = 'your image'
+        check_let_add_release(a, None)
+        system = unpack_system(os.path.abspath(a.system), a.work)
+    else:
+        rel = Release(REPO, a.release, a.work)
+        version = rel.version
+        if not rel.signed(system_name(version)):
+            fail('release %s does not include a prebuilt Smart Clock image yet (%s).\n'
+                 '   Build one following docs/install-sparrow.md and pass --system.' % (rel.name(), system_name(version)))
+        check_let_add_release(a, version)
+        system = unpack_system(rel.asset(system_name(version)), a.work)
+    check_store_image(system, DM_SECTORS)
+    note('store image: %s (%s), %d MiB' % (os.path.basename(system), version, os.path.getsize(system) >> 20))
+
+    # ------------------------------------------------------------------------------------ 3. backup
+    step('backup')
+    why = backup_verified(folder, parts, mtk.cid)
+    if not why:
+        note('a verified backup of this clock is there already: %s' % folder)
+    elif a.backup:
+        fail('--backup: %s. Without a verified backup nothing is written.' % why)
+    elif a.dry_run:
+        note('dry run: %s; the real run reads %s into %s first' % (
+            why, 'every partition but userdata' if a.full_backup else ', '.join(BACKUP_PARTS), folder))
+        folder = None
+    else:
+        make_backup(mtk, parts, gpt_head, folder, a.full_backup)
+        note('backed up and checked: %s' % folder)
+    if folder:
+        try:
+            stock_system(os.path.join(folder, 'system_a.bin'))
+        except (Ext4Error, OSError) as e:
+            fail('the backup\'s system_a is not stock Android (%s). TECHO5 takes the clock\'s Wi-Fi driver from\n'
+                 '   it. If TECHO5 or a hand-built image is on the clock already, pass --backup with the folder\n'
+                 '   of a backup made before that.' % e)
+
+    # ------------------------------------------------------------------------------------ 4. unit files
+    step("the clock's own files")
+    if folder:
+        lenovo = unit_files(folder, a.work)
+        vbmeta, dm = linear_vbmeta(folder, a.work)
+        if dm * SECTOR < os.path.getsize(system):
+            fail("the store image is larger than this clock's dm-0 (%d sectors)" % dm)
+        misc_new = ab_active_a(read_file(os.path.join(folder, 'misc.bin')))
+        if misc_new is None:
+            fail("misc holds no A/B record this installer knows. Nothing was written.")
+        note('Wi-Fi driver, amplifier and microphone tables taken from the backup; they go to this clock only')
+        note('vbmeta_a: the linear table over %d sectors' % dm)
+    else:
+        note('dry run: the real run takes them from the backup')
+
+    psk = None
+    if not (gift or let_add):
+        if os.path.exists(key_file):
+            psk = read_file(key_file).decode('ascii', 'replace').strip()
+            if not valid_api_key(psk):
+                fail('the key in %s is not 32 bytes of base64' % key_file)
+        else:
+            psk = new_api_key()
+
+    ud, sa, vb, mi = by['userdata'], by['system_a'], by['vbmeta_a'], by['misc']
+    if a.dry_run:
+        print('\nDry run: every check passed. A real run would then do this (after the confirm):')
+        print('   would run: mtk wo %d <vbmeta_a with the linear table>' % vb.offset)
+        print('   would run: mtk wo %d %s' % (sa.offset, system))
+        print('   would run: mtk wo %d <the archive: settings and this clock\'s files, %d MiB>' % (ud.offset, ARCHIVE_BYTES >> 20))
+        print('   would run: mtk wo %d <misc, slot a active>' % mi.offset)
+        print('\nNothing was written to the clock.')
+        return
+
+    # ------------------------------------------------------------------------------------ 5. confirm
+    lines = ["About to install TECHO5 (%s) on this %s %s." % (version, BOARD_NAME, as_name),
+             'This ERASES Android: its system (system_a) and its user data (userdata: apps, accounts, settings).',
+             'It writes vbmeta_a (a linear table in place of verity) and slot a\'s record in misc.',
+             "Lenovo's kernel (boot_a), vendor_a, oem_a and every other partition are not written.",
+             'The way back: the backup in %s, written back with mtkclient (RESTORE.txt there).' % folder]
+    confirm(a.force, lines)
+
+    # ------------------------------------------------------------------------------------ 6. write
+    step('write')
+    w = Writer(mtk, False)
+    if gift:
+        pass
+    elif let_add:
+        note('Home Assistant key: none; Home Assistant sets one when it adds the clock')
+    elif not os.path.exists(key_file):
+        write_private(key_file, psk)
+        note('Home Assistant key: new, in %s' % key_file)
+    else:
+        note('Home Assistant key: the one in %s' % key_file)
+    vb_pad = os.path.join(a.work, 'sparrow-vbmeta-write.bin')
+    write_bytes(vb_pad, read_file(vbmeta))
+    write_checked(w, mtk, vb.offset, vb_pad, a.work, 'vbmeta_a')
+    note('vbmeta_a written and read back')
+    note('writing the store image (%d MiB) into system_a; mtkclient shows its progress'
+         % (os.path.getsize(system) >> 20))
+    write_checked(w, mtk, sa.offset, system, a.work, 'the store image', check=(4 << 20, 1 << 20))
+    note('the store image is in system_a, its start and end read back')
+    arch = os.path.join(a.work, 'sparrow-archive.bin')
+    write_private(arch, archive(settings_files(gift, a.name or '', psk or '', wifi, let_add, pub), lenovo))
+    try:
+        write_checked(w, mtk, ud.offset, arch, a.work, 'the archive at the start of userdata')
+    finally:
+        os.remove(arch)
+    note("the settings and this clock's files are at the start of userdata")
+    misc_path = os.path.join(a.work, 'sparrow-misc.bin')
+    write_bytes(misc_path, misc_new[:4096])
+    write_checked(w, mtk, mi.offset, misc_path, a.work, 'the A/B record in misc')
+    note('slot a is the active slot, with its tries')
+
+    # ------------------------------------------------------------------------------------ 7. start
+    step('start')
+    print('\nTECHO5 is installed. Now:')
+    print('  1. Unplug the USB cable from the clock. Do not leave it in while the clock runs: the clock\'s')
+    print('     port powers the cable too.')
+    print('  2. Plug in the clock\'s power adapter. The first start formats userdata and takes a minute or two.')
+    if gift:
+        print("This clock starts its own setup; its owner's Home Assistant can add it with nothing typed.")
+    elif let_add:
+        print(let_add_done(a.name))
+    else:
+        print("Add '%s' in Home Assistant (ESPHome) with the key in %s." % (a.name, key_file))
+    print('The way back is in %s (RESTORE.txt).' % folder)
+
+
+if __name__ == '__main__':
+    run_main(main)

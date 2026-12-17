@@ -60,5 +60,7 @@ jobs:
           python3 tools/test_install_thinksmart.py
           python3 tools/test_thinksmart_release.py
 
-      - name: Lenovo Smart Clock store tools tests
-        run: python3 tools/test_sparrow.py
+      - name: Lenovo Smart Clock store tools and installer tests
+        run: |
+          python3 tools/test_sparrow.py
+          python3 tools/test_install_sparrow.py
