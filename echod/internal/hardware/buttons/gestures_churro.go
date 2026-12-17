@@ -102,7 +102,7 @@ func (g *gestures) seed(e Edge) {
 		return
 	}
 	g.apply(e)
-	if g.up {
+	if e.Name == VolumeUp && g.up {
 		g.reported = true
 	}
 }

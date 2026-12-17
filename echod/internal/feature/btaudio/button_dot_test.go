@@ -12,7 +12,7 @@ import (
 func volumeFakes(t *testing.T, level int) (set chan int) {
 	t.Helper()
 	was, wasSet := stepNow, setStep
-	t.Cleanup(func() { stepNow, setStep = was, wasSet })
+	t.Cleanup(func() { stepNow, setStep = was, wasSet; stepAtPress.Store(-1) })
 	set = make(chan int, 4)
 	stepNow = func() int { return level }
 	setStep = func(s int) { set <- s }

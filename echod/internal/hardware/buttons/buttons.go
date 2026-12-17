@@ -364,7 +364,7 @@ func (c *Controller) isSpent(name Name) bool {
 }
 
 func (c *Controller) emit(name Name, kind Kind) {
-	if (kind == Repeat || kind == Hold) && c.isSpent(name) {
+	if (kind == Repeat || kind == Hold || kind == LongHold) && c.isSpent(name) {
 		return
 	}
 	c.Events.Emit(Event{Name: name, Kind: kind})

@@ -204,6 +204,7 @@ func TestASpentPressReportsNoMoreRepeats(t *testing.T) {
 	c.Spend(VolumeUp)
 	c.emit(VolumeUp, Repeat)
 	c.emit(VolumeUp, Hold)
+	c.emit(VolumeUp, LongHold)
 	if len(got) != 1 {
 		t.Fatalf("events %v, want only the repeat before the press was spent", got)
 	}
