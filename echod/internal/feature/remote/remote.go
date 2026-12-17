@@ -1,11 +1,16 @@
 // Package remote is the device's remote API: a small HTTP interface on its web port for scripts and
 // tools that are not Home Assistant. It reads what the device is and what its entities say, sets the
-// ones that are not about privacy or security, and follows the log as it is written.
+// ones that are not about privacy or security, follows the log as it is written, and takes a wake word
+// of the owner's own as the setup page does.
 //
 // It is off on a new device, and on only once a key has been made on the setup page. Every request is
 // signed with that key (auth.go); the key is shown once and never kept. What it may change is narrower
 // than what Home Assistant may (entities.go): nothing that opens a door, listens, watches, records, updates
-// or restarts.
+// or restarts. A wake word sent (wakewords.go) is the one exception, and a narrow one: it is a model
+// added to the ones the device has, or one replacing a model of the owner's own or a stock word under
+// the same id, and when a slot is listening for that id the detector running there switches to the new
+// model at once, although the wake word id saved and chosen in Home Assistant stays the same. It never
+// chooses which word the device listens for, which stays Home Assistant's to choose.
 package remote
 
 import (
@@ -33,7 +38,7 @@ const (
 	// prefix is where the API is, on the device's web port.
 	prefix = "/api/v1/"
 
-	// maxBody is more than any request needs.
+	// maxBody is more than any request needs but a wake word's (bodyLimit).
 	maxBody = 64 << 10
 
 	// warnEvery is how often a request that does not check out is written to the log.
@@ -149,6 +154,14 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 		refuse(w, errStale.Error(), http.StatusUnauthorized)
 		return
 	}
+	// A body that says it is bigger than the route takes is turned away before any of it is read, or a
+	// place is held for it: a wake word's limit is a megabyte, and that is not waited on to be refused.
+	limit := bodyLimit(r)
+	if r.ContentLength > int64(limit) {
+		failed(addr, now)
+		refuse(w, "that request was too big", http.StatusRequestEntityTooLarge)
+		return
+	}
 	// Bodies not yet checked are read a few at a time: each is waited on for up to bodyWithin.
 	select {
 	case unverified <- struct{}{}:
@@ -162,13 +175,13 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 	// come whole keeps it, and the connection is closed with the answer.
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(now.Add(bodyWithin))
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	switch {
 	case err != nil:
 		failed(addr, now)
 		refuse(w, "the request did not arrive whole in time", http.StatusRequestTimeout)
 		return
-	case len(body) > maxBody:
+	case len(body) > limit:
 		failed(addr, now)
 		refuse(w, "that request was too big", http.StatusRequestEntityTooLarge)
 		return
@@ -194,6 +207,8 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 		f.logs(w, r)
 	case path == "deck" && r.Method == http.MethodGet:
 		f.deckGet(w)
+	case path == wakeWordsPath && r.Method == http.MethodPost:
+		f.wakeWord(w, r, body)
 	case strings.HasPrefix(path, "deck/pages/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		f.deckPage(w, r.Method, strings.TrimPrefix(path, "deck/pages/"), body)
 	default:

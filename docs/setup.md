@@ -2128,12 +2128,15 @@ word's id (for example "Hey Jarvis", `hey_jarvis`) replaces the stock file under
 Home Assistant's Voice Support still matches it by id. Removing that upload brings the stock word
 back.
 
-A wake word the device is listening for can't be removed or replaced: pick another one first.
-Neither can one chosen as the [stop word](#two-wake-words-two-assistants), the [volume down
-word](#the-volume-down-word), the [volume up or next song word](#the-volume-up-and-next-song-words)
-or the [hang-up word](phone.md#a-hang-up-word), even while it's off (for being a wake word too, or
-with no music or call): set that word's list to **None**, **Stop** or another word first. The page
-says "listening for that wake word" in each case.
+A wake word the device is listening for can be replaced: send the new model with the same phrase and
+the device listens for it straight away, with nothing to choose in Home Assistant (the id stays the
+same). If the device can't load the new one, it goes on listening for the one before and the page
+says so (or, if that one won't load again either, says the word is off until you choose one again). It can't be removed while it's chosen: pick another one first. A word chosen as the [stop
+word](#two-wake-words-two-assistants), the [volume down word](#the-volume-down-word), the [volume up
+or next song word](#the-volume-up-and-next-song-words) or the [hang-up word](phone.md#a-hang-up-word)
+can be neither removed nor replaced, even while it's off (for being a wake word too, or with no music
+or call): set that word's list to **None**, **Stop** or another word first. To send a retrained word
+to several devices at once, use the [remote API](#11-the-remote-api).
 
 Or, through Home Assistant:
 
@@ -3333,7 +3336,9 @@ screen) says so and is left alone, and so does one with sharing off.
 ## 11. The remote API
 
 For scripts and tools that are not Home Assistant. It reads what the device is and what its settings
-say, changes its everyday settings, and follows its log as it is written. It never changes a privacy or
+say, changes its everyday settings, follows its log as it is written, and takes a wake word of your
+own as the setup page does (which can change the model a chosen wake word listens with: see [Wake
+words over the API](#wake-words-over-the-api)). It never changes a privacy or
 security setting (SSH, the camera and screen pages, the setup page, Drop In, talking through cameras,
 recording takes of a word, the baby monitor, presence and gestures, sending the room to Home Assistant, keeping clips, calls, Bluetooth pairing and
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
@@ -3388,6 +3393,7 @@ What it answers:
 | `GET /api/v1/deck` | The [Deck](deck.md) (Show only): its grid, pages and buttons, the paired computers and the apps each one's agent lists, and the actions, colors and limits a button can have. |
 | `PUT /api/v1/deck/pages/<n>` | Replaces page `<n>`'s buttons (counted from 0) with a JSON array of buttons; `<n>` one past the last page adds a page, up to 10. Answers the deck as `GET` does. |
 | `DELETE /api/v1/deck/pages/<n>` | Removes page `<n>`; the pages after it move up. Answers the deck as `GET` does. |
+| `POST /api/v1/wakewords` | Sends a [wake word of your own](#a-wake-word-of-your-own), as the setup page does: see [Wake words over the API](#wake-words-over-the-api). |
 
 The log has the device's name, serial number, Wi-Fi networks, Bluetooth devices, passwords and keys
 taken out, as the diagnostics download does, along with addresses and logins, and what was said and
@@ -3449,6 +3455,73 @@ types or runs a script on a computer: it is changed or removed on the setup page
 unchanged`, and nothing is saved. A page that is saved is written to the device's settings once. The
 settings lock (the screen's PIN) guards the settings on the screen, not the API: the API is guarded by
 its key.
+
+### Wake words over the API
+
+For somebody who trains their own wake word again and again, on several devices. `POST
+/api/v1/wakewords` takes the same two files as the setup page's **Add wake word**, as
+`multipart/form-data`: the `.json` as the field `manifest`, then the `.tflite` as `model`, at most
+16 KB and 1 MB. It is signed like every other request, over the whole body. The files are checked as
+the setup page checks them, and a word with the same phrase replaces the one sent before under the
+same id, even one the device is listening for: it listens for the new one straight away. If the new
+one won't load, the device puts the old one back and answers 400 saying it goes on listening for the
+old one; if the old one won't load again either, or can't be put back, the 400 says that word is off
+until a wake word is chosen again in Home Assistant. Sending the same two files again changes
+nothing. A word chosen as the stop, volume or hang-up word is not replaced. It answers:
+
+```json
+{"id": "hey_x", "phrase": "Hey X", "replaced": true, "listening": true}
+```
+
+`replaced` is whether it took the place of one under that id, and `listening` whether one of the
+device's wake words in Home Assistant is set to it. Anything wrong with the files is answered 400 (413
+for a body too big) with the reason in plain words. Home Assistant is made to read the device's list
+again once the device is idle.
+
+This route is the one exception to what the API may change: replacing a word the device is listening
+for changes the model it listens with, at once, even though the wake word chosen in Home Assistant
+(its id) stays the same. It never chooses which word the device listens for: pick a new word in Home
+Assistant as usual.
+
+Sending `hey_x.json` and `hey_x.tflite` to several devices, with `call` changed to take a content type:
+
+```python
+import hashlib, hmac, secrets, time, urllib.request, uuid
+
+KEY = "the key from the setup page"  # each device has its own key
+DEVICES = {"http://192.168.x.y:8181": KEY}
+
+def call(device, key, method, path, body=b"", content_type=None):
+    secret = hmac.new(b"techo5-remote v1", key.encode(), hashlib.sha256).digest()
+    ts, nonce = str(int(time.time())), secrets.token_hex(12)
+    msg = "\n".join(["v1", method, path, ts, nonce, hashlib.sha256(body).hexdigest()]) + "\n"
+    sig = hmac.new(secret, msg.encode(), hashlib.sha256).hexdigest()
+    headers = {"X-Techo5-Remote": f"v1 {ts} {nonce} {sig}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(device + path, data=body or None, method=method, headers=headers)
+    with urllib.request.urlopen(req) as r:
+        return r.read()
+
+def form(manifest, model):
+    boundary = uuid.uuid4().hex
+    body = b""
+    for name, filename, data in (("manifest", "hey_x.json", manifest), ("model", "hey_x.tflite", model)):
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; "
+                 f"filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode()
+        body += data + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={boundary}"
+
+body, content_type = form(open("hey_x.json", "rb").read(), open("hey_x.tflite", "rb").read())
+for device, key in DEVICES.items():
+    print(device, call(device, key, "POST", "/api/v1/wakewords", body, content_type).decode())
+```
+
+If you would rather keep the word in Home Assistant, put both files in its `custom_wake_words`
+folder: after Home Assistant restarts, a device listening for that word fetches the new model under
+the same id by itself and listens for it. A copy sent from the setup page or this API under that id
+is never replaced by Home Assistant's, though: the one you sent stays until you remove it.
 
 ## 12. Reaching the device from away
 

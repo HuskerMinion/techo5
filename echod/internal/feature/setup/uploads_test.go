@@ -551,16 +551,30 @@ func TestStockWakeWordsFromTheSetupPage(t *testing.T) {
 		return w
 	}
 	model := stopModel(t)
-	// In-use stock word hey_jarvis cannot be replaced while listening.
-	if w := up(`{"type":"micro","wake_word":"Hey Jarvis","micro":{}}`, model); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "listening") {
-		t.Errorf("replacing in-use stock word: %d %q", w.Code, w.Body.String())
+	// The stock word hey_jarvis, which slot 0 is listening for, is replaced in place: detection's Swap
+	// loads it again in the slot (a stand-in here that takes it).
+	var swapped []string
+	lib.SetSwap(func(replace func() (string, func() error)) error {
+		if id, _ := replace(); id != "" {
+			swapped = append(swapped, id)
+		}
+		return nil
+	})
+	if w := up(`{"type":"micro","wake_word":"Hey Jarvis","micro":{}}`, model); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "(hey_jarvis)") {
+		t.Errorf("replacing the stock word listened for: %d %q", w.Code, w.Body.String())
+	}
+	if len(swapped) != 1 || swapped[0] != "hey_jarvis" {
+		t.Errorf("swapped %v, want hey_jarvis loaded again in its slot", swapped)
+	}
+	if !settled(3) {
+		t.Errorf("reconnected %d times after replacing the one listened for, want 3", reconnects.Load())
 	}
 	// Free stock word alexa is replaced under the same id.
 	if w := up(`{"type":"micro","wake_word":"Alexa","micro":{}}`, model); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "(alexa)") {
 		t.Fatalf("replacing stock alexa: %d %q", w.Code, w.Body.String())
 	}
-	if !settled(3) {
-		t.Errorf("reconnected %d times after replace, want 3", reconnects.Load())
+	if !settled(4) {
+		t.Errorf("reconnected %d times after replace, want 4", reconnects.Load())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); err != nil {
 		t.Errorf("alexa.removed missing after replace: %v", err)
@@ -571,8 +585,8 @@ func TestStockWakeWordsFromTheSetupPage(t *testing.T) {
 	if to.Query().Get("problem") != "" || to.Query().Get("saved") != "removed" {
 		t.Fatalf("remove replacement redirected to %s", to)
 	}
-	if !settled(4) {
-		t.Errorf("reconnected %d times after removing replacement, want 4", reconnects.Load())
+	if !settled(5) {
+		t.Errorf("reconnected %d times after removing replacement, want 5", reconnects.Load())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); !os.IsNotExist(err) {
 		t.Error("alexa.removed survived removing replacement")

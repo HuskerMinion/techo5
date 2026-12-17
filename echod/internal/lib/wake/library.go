@@ -63,6 +63,9 @@ type Library struct {
 	// something), so a caller can tell whether what it looked at before is still what is here.
 	version atomic.Uint64
 
+	// swap is how detection swaps a model a slot runs for one sent from the setup page (SetSwap).
+	swap atomic.Pointer[Swapper]
+
 	// failed is the hash each id last failed to download as, under muOffers. A model that cannot be
 	// fetched is not tried again on every connect, only once Home Assistant offers a different one.
 	failed map[string]string

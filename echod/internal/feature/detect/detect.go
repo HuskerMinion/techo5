@@ -536,6 +536,7 @@ func newDetect() *Detect {
 
 	voice.Get().OnWakeWord(d.load, d.selected)
 	wakeword.Refresh = d.refresh
+	wake.Lib().SetSwap(d.swap)
 	wakeword.Restore = d.restore
 	wakeword.ReadScores = d.Scores
 
@@ -695,18 +696,144 @@ func (d *Detect) refreshLocked() ([]string, bool) {
 	if len(fresh) == 0 {
 		return nil, false
 	}
-	for slot, id := range d.asked {
-		if slices.Contains(fresh, id) {
-			d.engine.Clear(slot)
-		}
-	}
-	accepted := d.loadLocked(d.asked)
+	accepted := d.reloadLocked(fresh)
 	for _, id := range fresh {
 		if !slices.Contains(accepted, id) {
 			slog.Error("a replaced wake word would not load; its slot is off until a word is chosen", "id", id)
 		}
 	}
 	return accepted, true
+}
+
+// reloadLocked has the slots running these ids load them again from disk, where a new model is now
+// under the same id, and reports what runs after it. The engine keeps a slot that already runs an id
+// as it is, so those slots are cleared first; the rest of the selection is loaded as it was. Held with
+// loading.
+func (d *Detect) reloadLocked(ids []string) []string {
+	for slot, id := range d.asked {
+		if slices.Contains(ids, id) {
+			d.engine.Clear(slot)
+		}
+	}
+	return d.loadLocked(d.asked)
+}
+
+// swap replaces a model sent from the setup page or the remote API under an id a slot may be running
+// (wake.Library.AddOwn, through SetSwap). Home Assistant has not changed its selection, so it is not
+// told; the library and the turn are, if what runs moved (a slot left off).
+func (d *Detect) swap(replace func() (string, func() error)) error {
+	d.loading.Lock()
+	defer d.loading.Unlock()
+
+	running, changed, err := d.swapLocked(replace)
+	if changed {
+		d.library().Loaded(running)
+		if turn := voice.Get(); !slices.Equal(running, turn.ActiveWakeWords()) {
+			turn.SetActiveWakeWords(running)
+		}
+	}
+	return err
+}
+
+// swapLocked is swap under the lock: replace writes the new files with no load running at the same
+// time, and the slots that are running the id now load the new model. Only those: a slot the engine
+// refused, or left empty, stays as it is, and nothing else of the selection is resolved or downloaded
+// again, so a replacement neither starts a word the device was not listening for nor waits on Home
+// Assistant. A new model the engine will not take is undone and the old one loaded again, so the
+// device goes on listening for the word it had; if the old one will not load either, or cannot be put
+// back, the slot is off and the error says so. It reports what runs after it, whether any slot moved
+// off, and the error (wake.ErrKeptOld, wake.ErrNeitherLoads or wake.UndoFailed) when the new model
+// was not taken.
+func (d *Detect) swapLocked(replace func() (string, func() error)) ([]string, bool, error) {
+	id, undo := replace()
+	if id == "" {
+		return nil, false, nil
+	}
+	slots := d.liveSlots(id)
+	if len(slots) == 0 {
+		// Nothing runs it: the next selection loads the new files as it finds them.
+		return nil, false, nil
+	}
+	err := d.useAgain(id, slots)
+	if err == nil {
+		slog.Info("a wake word sent from the setup page is listening in place of the one it replaced", "id", id, "slots", len(slots))
+		return nil, false, nil
+	}
+	slog.Error("a wake word sent from the setup page would not load; putting back the one it replaced", "id", id, "err", err)
+	if undo == nil {
+		d.clear(slots)
+		return d.running(), true, wake.ErrNeitherLoads
+	}
+	if uerr := undo(); uerr != nil {
+		// What is on disk is not the model the device had, and may not be whole: nothing runs it.
+		d.clear(slots)
+		slog.Error("putting back a wake word failed; its slot is off until a word is chosen", "id", id, "err", uerr)
+		return d.running(), true, wake.UndoFailed(uerr)
+	}
+	if err := d.useAgain(id, slots); err != nil {
+		d.clear(slots)
+		slog.Error("the wake word put back would not load either; its slot is off until a word is chosen", "id", id, "err", err)
+		return d.running(), true, wake.ErrNeitherLoads
+	}
+	return nil, false, wake.ErrKeptOld
+}
+
+// liveSlots is the wake word slots whose engine runs the id now. Held with loading, so no load moves
+// them meanwhile.
+func (d *Detect) liveSlots(id string) []int {
+	var slots []int
+	for slot := range wakeword.Slots {
+		if m, ok := d.engine.Loaded(slot); ok && m.ID == id {
+			slots = append(slots, slot)
+		}
+	}
+	return slots
+}
+
+// running is the ids the wake word slots run, in slot order, as loadFrom reports what it accepted: the
+// engine's and the add-ons'.
+func (d *Detect) running() []string {
+	d.addonMu.Lock()
+	addons := d.addonSlots
+	d.addonMu.Unlock()
+	var ids []string
+	for slot := range wakeword.Slots {
+		if m, ok := d.engine.Loaded(slot); ok {
+			ids = append(ids, m.ID)
+		} else if a := addons[slot]; a != nil {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids
+}
+
+// useAgain loads the id afresh into these slots from what is on disk now. They are all cleared first:
+// the engine keeps a slot that already runs the id, and a backend lets go of its copy of a model only
+// once no slot runs it. A slot that will not load it is left off, and the first error is reported.
+func (d *Detect) useAgain(id string, slots []int) error {
+	d.clear(slots)
+	m, ok := wake.Find(d.library().Ours(), id)
+	if !ok {
+		return fmt.Errorf("%s is not on the device", id)
+	}
+	var first error
+	for _, slot := range slots {
+		if err := d.engine.Use(slot, m); err != nil {
+			slog.Error("loading a replaced wake word failed", "slot", slot+1, "id", id, "err", err)
+			d.engine.Clear(slot)
+			if first == nil {
+				first = err
+			}
+		}
+	}
+	return first
+}
+
+// clear switches these slots off.
+func (d *Detect) clear(slots []int) {
+	for _, slot := range slots {
+		d.engine.Clear(slot)
+	}
 }
 
 func (d *Detect) library() *wake.Library {
