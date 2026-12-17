@@ -227,6 +227,8 @@
 		reg = <0x4e>;
 		#sound-dai-cells = <0>;
 		sound-name-prefix = "ADC1";
+		/* both ADCs share ETDM1 TDMIN_DI: Hi-Z outside their own slots */
+		ti,asi-tx-drive;
 		status = "disabled";
 	};
 };
@@ -273,6 +275,8 @@
 		reg = <0x4e>;
 		#sound-dai-cells = <0>;
 		sound-name-prefix = "ADC0";
+		/* both ADCs share ETDM1 TDMIN_DI: Hi-Z outside their own slots */
+		ti,asi-tx-drive;
 		status = "disabled";
 	};
 };
