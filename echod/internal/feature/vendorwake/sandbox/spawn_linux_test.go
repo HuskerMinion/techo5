@@ -745,3 +745,51 @@ func TestOptionalNamespaceLoggedOncePerProcess(t *testing.T) {
 		t.Errorf("Warn count = %d, want 2 (unrecognized ns + real error)", got)
 	}
 }
+
+// The helper's "RESTART n ok|failed" lines (a rebuilt decoder) are warnings, at most one per
+// restartLogInterval, each saying how many came since the last (#866).
+func TestHelperReadStdoutWarnsOnRestartRateLimited(t *testing.T) {
+	var buf strings.Builder
+	var mu sync.Mutex
+	h := &Helper{
+		logger:  slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return buf.Write(p) }), nil)),
+		lines:   make(chan Detection, linesChanBuffer),
+		readyCh: make(chan struct{}),
+	}
+	in := "READY\nRESTART 1 ok\nRESTART 2 ok\nRESTART 3 failed\nKW ALEXA 2 10 20\n"
+	h.readStdout(strings.NewReader(in))
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if n := strings.Count(out, "level=WARN msg=\"vendor-wake helper rebuilt its decoder\""); n != 1 {
+		t.Fatalf("restart warnings = %d, want 1:\n%s", n, out)
+	}
+	if !strings.Contains(out, "since_last_warning=1") {
+		t.Errorf("first warning does not count itself:\n%s", out)
+	}
+	if got := len(h.lines); got != 1 {
+		t.Errorf("detections = %d, want 1", got)
+	}
+
+	// Once the interval has passed, the next RESTART warns again with the count since the last.
+	swapRestartLogInterval(t, 0)
+	buf.Reset()
+	h2 := &Helper{logger: h.logger, lines: make(chan Detection, linesChanBuffer), readyCh: make(chan struct{})}
+	h2.readStdout(strings.NewReader("RESTART 1 ok\nRESTART 2 ok\n"))
+	mu.Lock()
+	out = buf.String()
+	mu.Unlock()
+	if n := strings.Count(out, "rebuilt its decoder"); n != 2 {
+		t.Fatalf("restart warnings with no interval = %d, want 2:\n%s", n, out)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func swapRestartLogInterval(t *testing.T, d time.Duration) {
+	old := restartLogInterval
+	restartLogInterval = d
+	t.Cleanup(func() { restartLogInterval = old })
+}

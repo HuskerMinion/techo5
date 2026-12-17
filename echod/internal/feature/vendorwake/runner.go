@@ -34,6 +34,26 @@ const (
 	// 16 kHz helper samples (2 s): matches detect's addonStopWindow for "<word>, stop" said as one
 	// phrase, leaving room for a short pause while ignoring stray later STOP reports.
 	stopWindowSamples = 2 * sandbox.SampleRate
+	// stopWithin is the same window by wall clock, from when the wake was reported, for when the
+	// engine's positions cannot be used (#866).
+	stopWithin = 2 * time.Second
+
+	// The engine's begin and end are taken as stream positions only when they are sane for one word:
+	// end not before begin, at most maxWordSamples apart (3 s), and end at most positionSlackSamples
+	// (1 s) past the samples written to this helper. The Echo 2nd gen's older engine gave an end that
+	// kept every later word out as a repeat of the first (#866).
+	maxWordSamples       = 3 * sandbox.SampleRate
+	positionSlackSamples = sandbox.SampleRate
+	// An accept that begins before the last wake's word ended is that word reported again only within
+	// repeatWithin (2 s) of the wake; with positions that cannot be used, any accept within
+	// repeatWithinByTime (1.5 s) of the wake is. No report keeps the word out for longer.
+	repeatWithin       = 2 * time.Second
+	repeatWithinByTime = 1500 * time.Millisecond
+
+	// At most wakeLogBurst "word accepted" lines are written per wakeLogInterval; the next one
+	// written says how many were left out.
+	wakeLogBurst    = 10
+	wakeLogInterval = time.Minute
 	// Locale is the fallback keyword model set the helper loads when the device's language has no model
 	// on the unit.
 	Locale = "en-US"
@@ -307,6 +327,9 @@ const (
 // The pause before a restart doubles from backoffMin to backoffMax (variables for tests).
 var backoffMin, backoffMax = time.Second, time.Minute
 
+// clock is the wall clock the Runner judges repeats and STOP by; a test replaces it.
+var clock = time.Now
+
 // newDropTicker starts the periodic ticker for drop diagnostics; a test replaces it.
 var newDropTicker = func(d time.Duration) (<-chan time.Time, func()) {
 	t := time.NewTicker(d)
@@ -326,6 +349,7 @@ type Runner struct {
 	sent          atomic.Uint64
 	activeLocale  atomic.Pointer[string]
 	failure       atomic.Pointer[string]
+	wakeLog       wakeLog // used only by the run goroutine
 	cancel        context.CancelFunc
 	done          chan struct{}
 	pool          sync.Pool
@@ -547,9 +571,9 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 	lines := h.Lines()
 	stalls := 0
 	var (
-		lastEnd   uint64 // where the last accepted word ended, in this helper's samples
-		wakeEnd   uint64 // where the accepted word that armed STOP ended, in this helper's samples
-		stopArmed bool   // whether an accepted word is open for one following STOP
+		gate   wordGate
+		fed    uint64 // samples written to this helper: no position the engine reports can be far past it
+		warned bool   // whether this helper's out-of-range positions were logged
 	)
 	for {
 		select {
@@ -561,36 +585,37 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 			}
 			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the word's own
 			// keyword wakes: the ALEXA set also spots STOP right after it, which is handled as "<word>, stop"
-			// rather than a second wake, and only once within stopWindowSamples after an accepted word.
-			// And the Dot 4 and Dot 5 engine reports one word a second time about a second later, past the
-			// detector's refractory (bench Dot 5, 2026-12-14): an accept that begins before the last one
-			// ended is that word again, so it neither wakes again nor re-arms STOP.
-			if d.Type != 2 {
+			// rather than a second wake (wordGate).
+			if d.Type != 2 || (d.Keyword != wordKeyword && d.Keyword != stopKeyword) {
 				continue
 			}
-			switch d.Keyword {
-			case wordKeyword:
-				if lastEnd == 0 || d.Begin >= lastEnd {
-					r.heard.Store(true)
-					wakeEnd = d.End
-					stopArmed = true
-				}
-				lastEnd = max(lastEnd, d.End)
-			case stopKeyword:
-				if stopArmed && d.End > wakeEnd && d.End-wakeEnd <= stopWindowSamples {
+			usable := usablePositions(d, fed)
+			if !usable && !warned {
+				warned = true
+				slog.Warn("vendor wake: engine positions out of range; telling a repeated report apart by time",
+					"keyword", d.Keyword, "begin", d.Begin, "end", d.End, "fed", fed)
+			}
+			now := clock()
+			if d.Keyword == stopKeyword {
+				if gate.stop(d, usable, now) {
 					r.heardStop.Store(true)
-					stopArmed = false
-				} else if stopArmed && d.End > wakeEnd {
-					stopArmed = false
 				}
+				continue
+			}
+			repeats := gate.repeats
+			if gate.word(d, usable, now) {
+				r.heard.Store(true)
+				r.wakeLog.wake(d, usable, repeats, now)
 			}
 		case f := <-r.frames:
+			n := uint64(len(f))
 			err := h.Write(f)
 			r.pool.Put(&f)
 			switch {
 			case err == nil:
 				stalls = 0
 				r.sent.Add(1)
+				fed += n
 			case errors.Is(err, sandbox.ErrHelperStalled):
 				r.stalled.Add(1)
 				// A stalled frame is dropped; a helper that stays stalled is started again.
@@ -602,4 +627,89 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 			}
 		}
 	}
+}
+
+// usablePositions is whether an accept's begin and end can be taken as positions in the samples fed
+// to this helper (fed so far): see maxWordSamples.
+func usablePositions(d sandbox.Detection, fed uint64) bool {
+	return d.End >= d.Begin && d.End-d.Begin <= maxWordSamples && d.End <= fed+positionSlackSamples
+}
+
+// wordGate tells, for one helper, a wake from the same word reported again, and a STOP that follows a
+// wake. The Dot 4 and Dot 5 engine reports one word a second time about a second later, past the
+// detector's refractory, beginning before the first report ended (bench Dot 5, 2026-12-14): that is
+// the word again, so it neither wakes again nor re-arms STOP. A report is judged so only shortly after
+// the wake, by position when both reports have usable ones and by time when not, so no report, however
+// odd its numbers, keeps later words out (#866).
+type wordGate struct {
+	woke       bool
+	wakeAt     time.Time // when the last wake was reported
+	wakeEnd    uint64    // where the last wake's word ended, when wakeUsable
+	wakeUsable bool      // whether the last wake's positions could be used
+	lastEnd    uint64    // the furthest end of the last wake's word and its repeats, when wakeUsable
+	stopArmed  bool      // whether the last wake is open for one following STOP
+	repeats    int       // reports taken as repeats since the last wake
+}
+
+// word judges one accepted report of the word, reporting whether it is a wake.
+func (g *wordGate) word(d sandbox.Detection, usable bool, now time.Time) bool {
+	if g.woke {
+		since := now.Sub(g.wakeAt)
+		repeat := since < repeatWithinByTime
+		if usable && g.wakeUsable {
+			repeat = since < repeatWithin && d.Begin < g.lastEnd
+		}
+		if repeat {
+			if usable && g.wakeUsable {
+				g.lastEnd = max(g.lastEnd, d.End)
+			}
+			g.repeats++
+			return false
+		}
+	}
+	*g = wordGate{woke: true, wakeAt: now, wakeEnd: d.End, wakeUsable: usable, lastEnd: d.End, stopArmed: true}
+	return true
+}
+
+// stop judges one accepted STOP, reporting whether it follows the last wake within stopWindowSamples
+// (by position) or stopWithin (by time, when either has no usable positions). It is taken once per
+// wake; one ending at or before the wake's word is ignored, and one past the window ends the wait.
+func (g *wordGate) stop(d sandbox.Detection, usable bool, now time.Time) bool {
+	if !g.stopArmed {
+		return false
+	}
+	if usable && g.wakeUsable {
+		if d.End <= g.wakeEnd {
+			return false
+		}
+		g.stopArmed = false
+		return d.End-g.wakeEnd <= stopWindowSamples
+	}
+	g.stopArmed = false
+	return now.Sub(g.wakeAt) <= stopWithin
+}
+
+// wakeLog writes one Info line per wake with what the engine reported, at most wakeLogBurst per
+// wakeLogInterval, so a chatty engine cannot fill the log (or the flash under it).
+type wakeLog struct {
+	start   time.Time
+	written int
+	skipped uint64
+}
+
+func (l *wakeLog) wake(d sandbox.Detection, usable bool, repeats int, now time.Time) {
+	if l.start.IsZero() || now.Sub(l.start) >= wakeLogInterval {
+		l.start, l.written = now, 0
+	}
+	if l.written >= wakeLogBurst {
+		l.skipped++
+		return
+	}
+	l.written++
+	args := []any{"begin", d.Begin, "end", d.End, "positions_usable", usable, "repeats_before", repeats}
+	if l.skipped > 0 {
+		args = append(args, "lines_left_out", l.skipped)
+		l.skipped = 0
+	}
+	slog.Info("vendor wake: word accepted", args...)
 }

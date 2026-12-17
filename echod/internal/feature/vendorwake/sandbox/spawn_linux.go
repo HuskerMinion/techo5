@@ -35,6 +35,11 @@ const (
 	linesChanBuffer   = 64
 )
 
+// restartLogInterval is the least time between two warnings about the helper rebuilding its decoder
+// (its "RESTART n ok|failed" line; at most one a second): each warning carries how many came since the
+// last. A variable for tests.
+var restartLogInterval = time.Minute
+
 // effectiveUID returns the caller's effective UID. Overridable in unit tests
 // so host-input validation in Spawn can be exercised without root privileges.
 var effectiveUID = os.Geteuid
@@ -673,6 +678,10 @@ func (h *Helper) readStdout(r io.Reader) {
 	ready := false
 	var logged int
 	logCapped := false
+	var (
+		restarts       uint64 // RESTART lines since the last warning
+		lastRestartLog time.Time
+	)
 
 	canLog := func(line string) bool {
 		if logCapped {
@@ -715,6 +724,16 @@ func (h *Helper) readStdout(r io.Reader) {
 			continue
 		}
 		if !isKW {
+			// A rebuilt decoder hears nothing until it has enough audio again: one rebuilt every second
+			// would never wake, so this is a warning, at most one per restartLogInterval (#866).
+			if strings.HasPrefix(line, "RESTART ") {
+				restarts++
+				if now := time.Now(); lastRestartLog.IsZero() || now.Sub(lastRestartLog) >= restartLogInterval {
+					h.logger.Warn("vendor-wake helper rebuilt its decoder", "line", line, "since_last_warning", restarts)
+					lastRestartLog, restarts = now, 0
+				}
+				continue
+			}
 			if canLog(line) {
 				h.logger.Debug("vendor-wake helper", "line", line)
 			}

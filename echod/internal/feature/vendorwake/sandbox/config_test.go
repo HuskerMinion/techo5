@@ -108,9 +108,11 @@ func TestParseKWLine(t *testing.T) {
 			wantErr: "invalid KW keyword",
 		},
 		{
-			name:    "end before begin",
-			line:    "KW ALEXA 2 500 400",
-			wantErr: "end 400 < begin 500",
+			// Passed through for the Runner to judge (#866): the accept still happened.
+			name:   "end before begin",
+			line:   "KW ALEXA 2 500 400",
+			wantKW: true,
+			want:   Detection{Keyword: "ALEXA", Type: 2, Begin: 500, End: 400},
 		},
 	}
 

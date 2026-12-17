@@ -557,6 +557,7 @@ func TestRunnerHearsEachWordOnce(t *testing.T) {
 	r := Start(adoptedStore(t), Locale, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
+	feedTo(t, r, fh, 160000)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 111040, End: 120000}
 	eventually(t, "first report not heard", r.Heard)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 118880, End: 136320}
@@ -581,6 +582,7 @@ func TestRunnerStopWindow(t *testing.T) {
 	r := Start(adoptedStore(t), Locale, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
+	feedTo(t, r, fh, 160000)
 
 	// STOP without a preceding ALEXA is ignored.
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 1000, End: 8000}

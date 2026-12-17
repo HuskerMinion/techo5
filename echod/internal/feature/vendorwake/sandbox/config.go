@@ -187,7 +187,8 @@ func DefaultManifest(locale string) (string, error) {
 // ParseKWLine parses one line from pryon_stream's stdout protocol.
 // It returns (det, true, nil) for a valid "KW <keyword> <type> <begin> <end>"
 // line, (Detection{}, false, nil) for non-KW lines (READY, RESTART, END, etc.),
-// and an error for malformed KW lines.
+// and an error for malformed KW lines. An end before begin is passed through: the accept still
+// happened, and the Runner judges whether the engine's positions can be used (#866).
 func ParseKWLine(line string) (Detection, bool, error) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed != "KW" && !strings.HasPrefix(trimmed, "KW ") && !strings.HasPrefix(trimmed, "KW\t") {
@@ -214,10 +215,6 @@ func ParseKWLine(line string) (Detection, bool, error) {
 	if err != nil {
 		return Detection{}, false, fmt.Errorf("malformed KW end in %q: %w", trimmed, err)
 	}
-	if end < begin {
-		return Detection{}, false, fmt.Errorf("malformed KW range in %q: end %d < begin %d", trimmed, end, begin)
-	}
-
 	return Detection{
 		Keyword: fields[1],
 		Type:    typ,
