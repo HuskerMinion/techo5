@@ -161,8 +161,9 @@ esac
 # Amazon's wake engine (#866): the Shows and the Spot run it from the owner's own Fire OS backup or update
 # file, as the Dots do from their Fire OS, so their images carry the two helpers in /usr/local/lib/techo5:
 # pryon_stream (C, built with the Android NDK by tools/vendorwake/build.sh; prebuilt here as bin/pryon_stream-arm)
-# and vendorwake-exec (Go, built above). The Skylight has no Amazon engine to run.
-if [ "$board" != skylight ]; then
+# and vendorwake-exec (Go, built above). Only the boards with an Amazon engine to run carry them: the MT8163
+# Shows and the Spot (no T5_BOARD in their overlay), athena and cronos618; not the Skylight or the ThinkSmart.
+case "$board" in ""|athena|cronos618)
 	P=$ROOT/bin/pryon_stream-arm
 	[ -e "$P" ] || { echo "bin/pryon_stream-arm is missing: build it with tools/vendorwake/build.sh (needs the Android NDK) and copy out/pryon_stream there" >&2; exit 1; }
 	# An ELF32 for ARM (class 1, e_machine 40): Amazon's engine on these boards is 32-bit.
@@ -172,7 +173,8 @@ if [ "$board" != skylight ]; then
 	cp "$P" "$STAGE/bin/vendorwake/pryon_stream"
 	cp "$ROOT/bin/vendorwake-exec-arm" "$STAGE/bin/vendorwake/vendorwake-exec"
 	echo "== vendor wake: pryon_stream sha256 $(sha256sum "$P" | cut -d' ' -f1)"
-fi
+	;;
+esac
 # athena's, the Skylight's and the 6.18 Show 5 2nd gen's (cronos618) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
 # tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72 or G52 where the kernel has panfrost, and on the cores
 # where it has not (hardware/screen). Shipped when both are there; one without the other is a mistake.
