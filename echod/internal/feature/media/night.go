@@ -206,6 +206,10 @@ func (p *Player) setQuietly(step int) {
 	}
 }
 
+// SetQuietly applies and saves a level without the arc, for a caller that puts a level back
+// (feature/btaudio's pairing hold) rather than somebody turning it.
+func (p *Player) SetQuietly(step int) { p.setQuietly(step) }
+
 // SetNightVolume chooses the night volume, 0 for none, as Home Assistant and the setup page do. Chosen
 // inside quiet hours it applies at once (relimit, or turnDown for a device not yet turned down). The
 // setting is saved under the same lock it is applied under, so two changes at once end where the last

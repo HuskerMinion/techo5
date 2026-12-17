@@ -210,6 +210,10 @@ type Controller struct {
 	// Pressed.
 	down map[Name]int
 	went map[Name]time.Time
+
+	// spent are the buttons whose press has been taken whole by a gesture (Spend): what they would go
+	// on to report while they are still down is dropped.
+	spent map[Name]bool
 }
 
 var (
@@ -285,7 +289,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	failed := make(chan error, len(devices)+1)
+	failed := make(chan error, len(devices)+2)
 	for _, d := range devices {
 		go func(d *input.Device) { failed <- c.watch(ctx, d) }(d)
 	}
@@ -338,7 +342,31 @@ func (h *held) stop() {
 	}
 }
 
+// Spend takes what is left of the button's current press: its repeats and hold are not reported while
+// it stays down, and the press is spent when it comes up. A gesture that has acted on a hold of a
+// volume key calls it, so the key's ramp does not go on behind the gesture.
+func (c *Controller) Spend(name Name) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.down[name] == 0 {
+		return
+	}
+	if c.spent == nil {
+		c.spent = map[Name]bool{}
+	}
+	c.spent[name] = true
+}
+
+func (c *Controller) isSpent(name Name) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.spent[name]
+}
+
 func (c *Controller) emit(name Name, kind Kind) {
+	if (kind == Repeat || kind == Hold) && c.isSpent(name) {
+		return
+	}
 	c.Events.Emit(Event{Name: name, Kind: kind})
 
 	// A second and a third tap are gestures of their own, reported after the tap that completed them.
@@ -401,6 +429,7 @@ func (c *Controller) mark(name Name, down bool) {
 	} else if c.down[name] > 0 {
 		c.down[name]--
 		if c.down[name] == 0 {
+			delete(c.spent, name)
 			edge = &Edge{Name: name, At: time.Now()}
 		}
 	}

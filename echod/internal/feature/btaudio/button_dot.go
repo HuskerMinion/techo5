@@ -30,22 +30,35 @@ const pairedFlash = 1500 * time.Millisecond
 var (
 	stepAtPress atomic.Int32
 	stepNow     = func() int { return media.Get().Volume() }
-	setStep     = func(step int) { media.Get().Set(step) }
+	setStep     = func(step int) { media.Get().SetQuietly(step) }
 )
 
 func init() { stepAtPress.Store(-1) }
 
-// noteVolume keeps the level a press of volume up starts from.
+// noteVolume keeps the level a press of volume up starts from, and lets it go when the key does.
 func noteVolume(e buttons.Edge) {
-	if e.Name == buttons.VolumeUp && e.Down {
-		stepAtPress.Store(int32(stepNow()))
+	if e.Name != buttons.VolumeUp {
+		return
 	}
+	if e.Down {
+		stepAtPress.Store(int32(stepNow()))
+		return
+	}
+	stepAtPress.Store(-1)
 }
 
-// restoreVolume puts the level back to where the press of volume up found it, once.
+// restoreVolume undoes the climb of a press of volume up, once: to the level it found, never above the
+// level there is now (something may have turned it down meanwhile). It is set quietly, so the ring's
+// pairing pulse is not hidden by a volume arc, and off the buttons' goroutine, as the speaker and the
+// settings file are slow. The buttons stop the key's ramp first (Controller.Spend).
 func restoreVolume() {
-	if step := stepAtPress.Swap(-1); step >= 0 {
-		setStep(int(step))
+	step := stepAtPress.Swap(-1)
+	if step < 0 {
+		return
+	}
+	now := stepNow()
+	if to := min(int(step), now); to < now {
+		go setStep(to)
 	}
 }
 
@@ -56,7 +69,9 @@ func init() {
 	if layout.OnAndroid() {
 		return
 	}
-	buttons.Get().Edges.Listen(noteVolume)
+	if !buttons.Has(buttons.Action) {
+		buttons.Get().Edges.Listen(noteVolume) // the Echo Pop's pairing hold is volume up's
+	}
 	buttons.Get().Events.Listen(func(e buttons.Event) {
 		// The action button's long hold, or on a board without one (the Echo Pop) volume up's.
 		if (e.Name != buttons.Action && e.Name != buttons.PairHold) || e.Kind != buttons.LongHold {

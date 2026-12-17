@@ -136,3 +136,86 @@ func TestEdgesAreOnePerChange(t *testing.T) {
 		t.Errorf("edges %v", got)
 	}
 }
+
+// Mute down at any moment of a press of volume up, or already down when it began, makes it neither
+// gesture's.
+func TestMuteDisqualifiesBothGestures(t *testing.T) {
+	var g gestures
+	key(&g, VolumeUp, true, 0)
+	key(&g, Mute, true, time.Second)
+	key(&g, Mute, false, 1100*time.Millisecond)
+	if ev := g.step(at(6 * time.Second)); len(ev) != 0 {
+		t.Errorf("paired with mute pressed during it: %v", ev)
+	}
+	key(&g, VolumeUp, false, 7*time.Second)
+
+	key(&g, VolumeUp, true, 8*time.Second)
+	key(&g, VolumeDown, true, 8*time.Second)
+	key(&g, Mute, true, 9*time.Second)
+	if ev := g.step(at(12 * time.Second)); len(ev) != 0 {
+		t.Errorf("set up with mute pressed during it: %v", ev)
+	}
+	key(&g, VolumeUp, false, 13*time.Second)
+	key(&g, VolumeDown, false, 13*time.Second)
+
+	// Mute held from before the press.
+	key(&g, VolumeUp, true, 14*time.Second)
+	if ev := g.step(at(20 * time.Second)); len(ev) != 0 {
+		t.Errorf("paired with mute held: %v", ev)
+	}
+	key(&g, VolumeUp, false, 21*time.Second)
+	key(&g, Mute, false, 21*time.Second)
+	key(&g, VolumeUp, true, 22*time.Second)
+	only(t, g.step(at(27*time.Second)), Event{Name: PairHold, Kind: LongHold})
+}
+
+// Keys found down when the gestures start (a restart under a hold) never report that press, and a key an
+// edge has already told of is not seeded over.
+func TestARestartUnderAHoldReportsNothing(t *testing.T) {
+	var g gestures
+	g.seed(Edge{Name: VolumeUp, Down: true, At: at(0)})
+	if ev := g.step(at(6 * time.Second)); len(ev) != 0 {
+		t.Errorf("paired a press seen only from its middle: %v", ev)
+	}
+	key(&g, VolumeUp, false, 7*time.Second)
+	key(&g, VolumeUp, true, 8*time.Second)
+	only(t, g.step(at(13*time.Second)), Event{Name: PairHold, Kind: LongHold})
+
+	var h gestures
+	key(&h, VolumeUp, true, 0)
+	h.seed(Edge{Name: VolumeUp, Down: true, At: at(time.Second)}) // late: the edge came first
+	only(t, h.step(at(5*time.Second)), Event{Name: PairHold, Kind: LongHold})
+
+	var d gestures
+	d.seed(Edge{Name: VolumeUp, Down: true, At: at(0)})
+	d.seed(Edge{Name: VolumeDown, Down: true, At: at(0)})
+	if ev := d.step(at(4 * time.Second)); len(ev) != 0 {
+		t.Errorf("set up from a chord seen only from its middle: %v", ev)
+	}
+}
+
+// Once a press is spent, the key's repeats and hold are not reported, and a new press is whole again.
+func TestASpentPressReportsNoMoreRepeats(t *testing.T) {
+	c := &Controller{}
+	var got []Event
+	c.Events.Listen(func(e Event) { got = append(got, e) })
+	c.mark(VolumeUp, true)
+	c.emit(VolumeUp, Repeat)
+	c.Spend(VolumeUp)
+	c.emit(VolumeUp, Repeat)
+	c.emit(VolumeUp, Hold)
+	if len(got) != 1 {
+		t.Fatalf("events %v, want only the repeat before the press was spent", got)
+	}
+	c.mark(VolumeUp, false)
+	c.mark(VolumeUp, true)
+	c.emit(VolumeUp, Repeat)
+	if len(got) != 2 {
+		t.Errorf("the next press stayed spent: %v", got)
+	}
+	c.Spend(VolumeDown) // not down: nothing to spend
+	c.emit(VolumeDown, Repeat)
+	if len(got) != 3 {
+		t.Errorf("a key not down was spent: %v", got)
+	}
+}
