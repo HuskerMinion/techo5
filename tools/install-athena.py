@@ -2166,7 +2166,9 @@ def _write_known_hosts(host, host_keys):
     try:
         if os.name != 'nt':
             os.chmod(path, 0o600)
-        host_entry = '[%s]' % host if ':' in host else host
+        # ssh connects on port 22 here, and OpenSSH stores and matches a port-22 host bare, IPv6 too:
+        # brackets are only for [host]:port on another port, so a bracketed IPv6 address never matched.
+        host_entry = host
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             for key in host_keys:
                 f.write('%s %s\n' % (host_entry, key))

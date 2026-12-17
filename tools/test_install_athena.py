@@ -1904,6 +1904,15 @@ class VendorWakeStep(unittest.TestCase):
                 else:
                     self.assertEqual(keys, [os.path.join(etc, 'dropbear_ed25519_host_key')])
 
+    def test_known_hosts_pins_a_port_22_host_bare(self):
+        # OpenSSH keeps a port-22 host bare, IPv6 included; [host] alone would never match.
+        key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1'
+        for host in ('198.51.100.10', '2001:db8::5'):
+            path = inst._write_known_hosts(host, [key])
+            self.addCleanup(os.unlink, path)
+            with open(path, encoding='utf-8') as f:
+                self.assertEqual(f.read(), '%s %s\n' % (host, key))
+
     def test_adopt_step_with_fake_ssh_fetches_ranges_and_stops_server(self):
         seen = {}
         notes = []
