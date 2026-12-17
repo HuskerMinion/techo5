@@ -301,10 +301,11 @@ var callWriteWithin = 5 * time.Second
 // Call sends one request and waits for its answer, which is decoded into result when it is not nil.
 // A refusal comes back as an *Error with its code (CodeOf). A frame past MaxImageMessage is refused
 // (ErrTooLarge) before anything is written: the connection is untouched and rides on. A write whose
-// deadline passes ends the connection: the frame it left waiting can never land after a later one,
-// so the next Call finds a dead connection rather than a stream to race on. Over a stream the client
-// ends its own state the moment the write fails — Done, Err, and every waiting Call know it at once,
-// without waiting for a read loop that a blocking stream may never wake.
+// deadline passes, or that fails in any other way, ends the connection: the frame it left half
+// written can never land after a later one, so the next Call finds a dead connection (ErrClosed)
+// rather than a stream to race on. The client ends its own state the moment the write fails — Done,
+// Err, and every waiting Call know it at once, without waiting for a read loop that a blocking stream
+// may never wake.
 func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 	var raw json.RawMessage
 	if args != nil {
@@ -345,12 +346,17 @@ func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 	err = WriteFrame(c.conn, b)
 	c.wmu.Unlock()
 	if err != nil {
-		if _, ok := c.conn.(*pipeConn); ok {
-			// Over a stream a failed write means the stream ended with it (see PipeConn): a
-			// timeout ended its own state as it fired (see pipeConn.onWriteTimeout), and any
-			// other failure ends it here — closing a blocking stream does not necessarily wake
-			// a read already in progress, so the client cannot wait for the read loop to notice.
-			c.end(ErrClosed)
+		// A failed write may have left part of the frame on the connection, so its framing is
+		// broken for every frame after it: whatever the connection, the client ends here, and a
+		// later Call finds ErrClosed rather than writing onto a corrupt stream. Over a stream
+		// (see PipeConn) a timeout ended its own state as it fired (see
+		// pipeConn.onWriteTimeout), and any other failure ends it here — closing a blocking
+		// stream does not necessarily wake a read already in progress, so the client cannot
+		// wait for the read loop to notice. A socket is closed too, so the daemon sees the
+		// add-on go instead of waiting on the rest of a frame that will never come.
+		c.end(ErrClosed)
+		if _, ok := c.conn.(*pipeConn); !ok {
+			_ = c.conn.Close()
 		}
 		c.mu.Lock()
 		delete(c.pending, id)
