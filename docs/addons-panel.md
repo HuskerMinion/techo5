@@ -30,7 +30,12 @@ Echo `exec`s the add-on's binary, the Panel starts a wasm module:
 A module that traps, runs out of memory, or exits is handled exactly as a program that exits: the
 supervisor notices and restarts it. One caveat wasm cannot fix: a module that spins forever without
 ever calling the host cannot be interrupted from outside; a well-behaved add-on waits on the API
-between things to do, and stopping it closes the stream under it.
+between things to do, and stopping it closes the stream under it. And the waiting is literal: on
+wasip1 the read that waits for the next frame parks the whole module — there is one thread and no
+preemption — so an add-on's own timers do not fire while it waits on the API. An add-on that needs
+something to happen at a time asks the device to keep that time (the timers API) or answers when
+the device comes to it; a `time.Ticker` of its own only runs between frames, which is enough for
+tidying up after a call and not enough for a schedule.
 
 Nothing about the wire protocol changed for any of this: an Echo add-on and a Panel add-on speak
 byte-for-byte the same [API](addon-api.md).
