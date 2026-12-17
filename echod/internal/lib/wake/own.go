@@ -440,6 +440,16 @@ var folds = map[rune]string{
 // keep the model they have, so a model one of them uses is still refused: it is a word somebody chose
 // for that, rarely retrained, and choosing another for it a moment is no daily chore.
 func (l *Library) AddOwn(manifestJSON, model []byte, listening, fixed func(id string) bool) (Model, Outcome, error) {
+	return l.AddOwnIf(manifestJSON, model, listening, fixed, nil)
+}
+
+// ErrNotNow is what AddOwnIf fails with when write said no: nothing was written.
+var ErrNotNow = errors.New("the wake word was not written: too many changed wake words were sent lately")
+
+// AddOwnIf is AddOwn, but asks write, under the same lock, once it knows the files differ from what is
+// kept and before anything is written: when write answers false, nothing is written and it fails with
+// ErrNotNow. The same files sent again never ask it. A nil write always writes.
+func (l *Library) AddOwnIf(manifestJSON, model []byte, listening, fixed func(id string) bool, write func() bool) (Model, Outcome, error) {
 	m, err := CheckOwn(manifestJSON, model)
 	if err != nil {
 		return Model{}, Unchanged, err
@@ -451,7 +461,7 @@ func (l *Library) AddOwn(manifestJSON, model []byte, listening, fixed func(id st
 
 	swap := l.swapper()
 	if swap == nil {
-		got, did, _, err := l.keepOwn(m, model, frames, listening, fixed, false)
+		got, did, _, err := l.keepOwn(m, model, frames, listening, fixed, false, write)
 		return got, did, err
 	}
 	var (
@@ -460,7 +470,7 @@ func (l *Library) AddOwn(manifestJSON, model []byte, listening, fixed func(id st
 	)
 	serr := swap(func() (string, func() error) {
 		var undo func() error
-		got, did, undo, err = l.keepOwn(m, model, frames, listening, fixed, true)
+		got, did, undo, err = l.keepOwn(m, model, frames, listening, fixed, true, write)
 		if err != nil || did != Replaced {
 			return "", nil
 		}
@@ -530,8 +540,9 @@ func (l *Library) swapper() Swapper {
 
 // keepOwn is AddOwn's work under muOwn: m is the checked model. swapping is whether a model a wake word
 // slot is listening for may be replaced (the caller loads it again); undo, when it replaced something,
-// puts back the model and manifest it replaced, and reports what kept it from doing so.
-func (l *Library) keepOwn(m Model, model []byte, frames int, listening, fixed func(id string) bool, swapping bool) (Model, Outcome, func() error, error) {
+// puts back the model and manifest it replaced, and reports what kept it from doing so. write, when not
+// nil, is asked before anything is written (AddOwnIf).
+func (l *Library) keepOwn(m Model, model []byte, frames int, listening, fixed func(id string) bool, swapping bool, write func() bool) (Model, Outcome, func() error, error) {
 	l.muOwn.Lock()
 	defer l.muOwn.Unlock()
 
@@ -589,6 +600,9 @@ func (l *Library) keepOwn(m Model, model []byte, frames int, listening, fixed fu
 			slog.Info("wake word sent from the setup page is the one already kept", "id", m.ID)
 			return got, Unchanged, nil, nil
 		}
+	}
+	if write != nil && !write() {
+		return Model{}, Unchanged, nil, ErrNotNow
 	}
 
 	if err := os.MkdirAll(l.dir, 0o755); err != nil {

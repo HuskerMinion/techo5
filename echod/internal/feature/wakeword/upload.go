@@ -99,7 +99,14 @@ type Kept struct {
 // Assistant's connection is not dropped for nothing: a script run again on every device would
 // otherwise cut each one off. What is wrong with the files is the library's to say, in English.
 func Keep(lib *wake.Library, manifest, model []byte) (Kept, error) {
-	m, did, err := lib.AddOwn(manifest, model, Listening, FixedWord)
+	return KeepIf(lib, manifest, model, nil)
+}
+
+// KeepIf is Keep, but asks write before anything is written, once the files are known to differ from
+// what is kept, and writes nothing when it answers false (wake.Library.AddOwnIf, wake.ErrNotNow). The
+// remote API limits how often a script may change a wake word with it.
+func KeepIf(lib *wake.Library, manifest, model []byte, write func() bool) (Kept, error) {
+	m, did, err := lib.AddOwnIf(manifest, model, Listening, FixedWord, write)
 	if err != nil {
 		return Kept{}, err
 	}

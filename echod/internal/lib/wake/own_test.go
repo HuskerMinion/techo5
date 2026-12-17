@@ -789,3 +789,34 @@ func TestStockWordsWithoutImageDir(t *testing.T) {
 		t.Error("HasMissingStock still true after RestoreStock")
 	}
 }
+
+// AddOwnIf asks before it writes files that differ from what is kept, and writes nothing when told no;
+// the same files sent again never ask.
+func TestAddOwnIfAsksBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	l := NewLibrary(dir)
+	first := realModel(t)
+	asked := 0
+	no := func() bool { asked++; return false }
+	yes := func() bool { asked++; return true }
+
+	if _, _, err := l.AddOwnIf([]byte(goodManifest), first, nil, nil, no); !errors.Is(err, ErrNotNow) {
+		t.Fatalf("a new word told no = %v; want ErrNotNow", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 || asked != 1 {
+		t.Fatalf("told no, %d files written, asked %d times", len(entries), asked)
+	}
+	if _, did, err := l.AddOwnIf([]byte(goodManifest), first, nil, nil, yes); err != nil || did != Added || asked != 2 {
+		t.Fatalf("told yes = %v, %v, asked %d times", did, err, asked)
+	}
+	if _, did, err := l.AddOwnIf([]byte(goodManifest), first, nil, nil, no); err != nil || did != Unchanged || asked != 2 {
+		t.Errorf("the same files again = %v, %v, asked %d times; want unchanged without asking", did, err, asked)
+	}
+	second := append(bytes.Clone(first), make([]byte, 64)...)
+	if _, _, err := l.AddOwnIf([]byte(goodManifest), second, nil, nil, no); !errors.Is(err, ErrNotNow) {
+		t.Errorf("a changed model told no = %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "hey_computer.tflite")); !bytes.Equal(b, first) {
+		t.Error("the change told no was written")
+	}
+}

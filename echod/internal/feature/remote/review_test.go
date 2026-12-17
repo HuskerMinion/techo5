@@ -251,3 +251,51 @@ func TestAClockOutIsNotAGuesser(t *testing.T) {
 		t.Errorf("after a clock that was out: %d %s", w.Code, w.Body)
 	}
 }
+
+// A wake word's body has longer to arrive than the other routes', and a body that does not arrive in
+// time is answered but not counted against the address: a script on a slow link that retries does not
+// lock itself out.
+func TestASlowBodyIsNotAFailure(t *testing.T) {
+	if bodyDeadline(httptest.NewRequest("POST", "/api/v1/wakewords", nil)) <= bodyDeadline(httptest.NewRequest("POST", "/api/v1/entities/x", nil)) {
+		t.Error("a wake word has no longer than an entity set to arrive")
+	}
+	f, _, _ := testRemote(t)
+	was, wasWord := bodyWithin, wakeWordBodyWithin
+	bodyWithin, wakeWordBodyWithin = 50*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { bodyWithin, wakeWordBodyWithin = was, wasWord })
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	defer srv.Close()
+	forget := func() { tries.Lock(); delete(tries.by, "127.0.0.1"); tries.Unlock() }
+	forget() // another test's requests came from here too
+	t.Cleanup(forget)
+
+	for i := 0; i < failures+2; i++ {
+		path := "/api/v1/entities/x"
+		if i%2 == 0 {
+			path = "/api/v1/wakewords"
+		}
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: d\r\nX-Techo5-Remote: %s\r\nContent-Length: 1000\r\n\r\nab", path, Sign(testKey, "POST", path, nil, time.Now()))
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		line, err := bufio.NewReader(conn).ReadString('\n')
+		conn.Close()
+		if err != nil || !strings.HasPrefix(line, "HTTP/1.1 408") {
+			t.Fatalf("slow body %d to %s: %q, %v; want 408", i+1, path, line, err)
+		}
+	}
+	if turnedAway("127.0.0.1", time.Now()) {
+		t.Error("slow bodies locked the address out")
+	}
+	tries.Lock()
+	n := 0
+	if c := tries.by["127.0.0.1"]; c != nil {
+		n = c.n
+	}
+	tries.Unlock()
+	if n != 0 {
+		t.Errorf("slow bodies counted as %d failures", n)
+	}
+}

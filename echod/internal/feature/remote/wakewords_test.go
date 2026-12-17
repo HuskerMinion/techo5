@@ -66,6 +66,10 @@ func testWakeWords(t *testing.T) (*Remote, *wake.Library, []byte, *int) {
 	wakeword.ReconnectWhenIdle = func() { asked++ }
 	t.Cleanup(func() { wakeWordLib, wakeword.ReconnectWhenIdle = wasLib, wasAsk })
 	t.Cleanup(func() { tries.Lock(); delete(tries.by, "192.0.2.77"); tries.Unlock() })
+	written.Lock()
+	written.at = nil
+	written.Unlock()
+	t.Cleanup(func() { written.Lock(); written.at = nil; written.Unlock() })
 
 	path, err := assets.Stop(t.TempDir())
 	if err != nil {
@@ -257,4 +261,65 @@ type countingReader struct{ n int }
 func (c *countingReader) Read([]byte) (int, error) {
 	c.n++
 	return 0, io.EOF
+}
+
+// A script may change a wake word at most wakeWordWrites times in a rolling hour: after that it is
+// answered 429 and nothing is written. The same files sent again are always taken and not counted, and
+// the hour rolls on.
+func TestChangedWakeWordsAreLimitedAnHour(t *testing.T) {
+	f, lib, model, asked := testWakeWords(t)
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	was := wakeWordNow
+	wakeWordNow = func() time.Time { return now }
+	t.Cleanup(func() { wakeWordNow = was })
+
+	retrain := func(i int) ([]byte, string) { // a different file each time, still a model
+		return wakeWordForm(t, heyX, append(bytes.Clone(model), make([]byte, 64*(i+1))...))
+	}
+	var last []byte
+	var lastCT string
+	for i := 0; i < wakeWordWrites; i++ {
+		last, lastCT = retrain(i)
+		if w := send(f, testKey, "POST", "/api/v1/wakewords", lastCT, last); w.Code != http.StatusOK {
+			t.Fatalf("change %d of %d: %d %s", i+1, wakeWordWrites, w.Code, w.Body)
+		}
+		// The same files again, in between, are taken and not counted.
+		if w := send(f, testKey, "POST", "/api/v1/wakewords", lastCT, last); w.Code != http.StatusOK {
+			t.Fatalf("change %d sent again: %d %s", i+1, w.Code, w.Body)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	if *asked != wakeWordWrites {
+		t.Errorf("Home Assistant asked %d times; want %d", *asked, wakeWordWrites)
+	}
+	kept, err := os.ReadFile(filepath.Join(lib.Dir(), "hey_x.tflite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	over, ct := retrain(wakeWordWrites)
+	w := send(f, testKey, "POST", "/api/v1/wakewords", ct, over)
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "nothing was written") || w.Header().Get("Retry-After") == "" {
+		t.Errorf("one change too many: %d %q, Retry-After %q; want 429 saying nothing was written", w.Code, w.Body, w.Header().Get("Retry-After"))
+	}
+	if now, err := os.ReadFile(filepath.Join(lib.Dir(), "hey_x.tflite")); err != nil || !bytes.Equal(now, kept) || *asked != wakeWordWrites {
+		t.Errorf("the change refused was written (%v), or Home Assistant asked again (%d)", err, *asked)
+	}
+	// The files kept, sent again, are still taken.
+	if w := send(f, testKey, "POST", "/api/v1/wakewords", lastCT, last); w.Code != http.StatusOK {
+		t.Errorf("the same files, over the limit: %d %s", w.Code, w.Body)
+	}
+	// A refusal is not an address's failure: the script is not locked out of the rest of the API.
+	if turnedAway("192.0.2.77", time.Now()) {
+		t.Error("the limit locked the address out")
+	}
+
+	// An hour after the first change, a place is free again.
+	now = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	if w := send(f, testKey, "POST", "/api/v1/wakewords", ct, over); w.Code != http.StatusOK {
+		t.Errorf("an hour after the first change: %d %s", w.Code, w.Body)
+	}
+	if w := send(f, testKey, "POST", "/api/v1/wakewords", lastCT, last); w.Code != http.StatusTooManyRequests {
+		t.Errorf("a second change in the same minute: %d %s; want 429", w.Code, w.Body)
+	}
 }

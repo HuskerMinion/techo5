@@ -3514,6 +3514,11 @@ device's wake words in Home Assistant is set to it. Anything wrong with the file
 for a body too big) with the reason in plain words. Home Assistant is made to read the device's list
 again once the device is idle.
 
+A device takes at most 6 wake words that change what it keeps in any hour; one more is answered 429,
+with a `Retry-After` header, and nothing is written. The same two files sent again are always taken and
+not counted. The body of a wake word has 30 seconds to arrive (other requests 10), and one that does not
+arrive in time is answered 408 but not counted toward the ten that turn an address away.
+
 This route is the one exception to what the API may change: replacing a word the device is listening
 for changes the model it listens with, at once, even though the wake word chosen in Home Assistant
 (its id) stays the same. It never chooses which word the device listens for: pick a new word in Home

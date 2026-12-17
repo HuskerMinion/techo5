@@ -15,9 +15,12 @@ package remote
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +48,8 @@ const (
 	warnEvery = time.Minute
 )
 
-// bodyWithin is how long a signed request's body has to arrive; a variable for the tests.
+// bodyWithin is how long a signed request's body has to arrive, but a wake word's (bodyDeadline); a
+// variable for the tests.
 var bodyWithin = 10 * time.Second
 
 // started is when the daemon started, for the uptime.
@@ -140,7 +144,7 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// Nothing is read from a request that is not even signed: the server has no read timeout (the
 	// intercom's streams cannot have one), so a body trickled in by anybody would hold the connection for
-	// as long as they liked. One that is signed has bodyWithin to arrive.
+	// as long as they liked. One that is signed has bodyDeadline to arrive.
 	if !looksSigned(r.Header.Get(authHeader)) {
 		failed(addr, now)
 		f.warn("remote api: a request with no signature", "from", addr)
@@ -162,7 +166,7 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 		refuse(w, "that request was too big", http.StatusRequestEntityTooLarge)
 		return
 	}
-	// Bodies not yet checked are read a few at a time: each is waited on for up to bodyWithin.
+	// Bodies not yet checked are read a few at a time: each is waited on for up to bodyDeadline.
 	select {
 	case unverified <- struct{}{}:
 		defer func() { <-unverified }()
@@ -174,11 +178,16 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 	// in the background, and a deadline left on it would end a log stream when it passed. A body that did not
 	// come whole keeps it, and the connection is closed with the answer.
 	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(now.Add(bodyWithin))
+	_ = rc.SetReadDeadline(now.Add(bodyDeadline(r)))
 	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	switch {
 	case err != nil:
-		failed(addr, now)
+		// A body that was too slow is not counted against the address: it says nothing about the key,
+		// and a script sending a wake word over a slow link would lock itself out retrying. Only a
+		// request that does not check out is a failure.
+		if !timedOut(err) {
+			failed(addr, now)
+		}
 		refuse(w, "the request did not arrive whole in time", http.StatusRequestTimeout)
 		return
 	case len(body) > limit:
@@ -214,6 +223,12 @@ func (f *Remote) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "no such thing here", http.StatusNotFound)
 	}
+}
+
+// timedOut is whether a body stopped coming because its time was up.
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
 
 // refuse answers a request that is turned away before its body has been read whole, and closes the
