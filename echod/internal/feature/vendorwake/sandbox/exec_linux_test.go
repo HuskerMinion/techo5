@@ -71,6 +71,7 @@ func (f *fakeChildOps) bindMountNoFollow(string, string, bool) error        { re
 func (f *fakeChildOps) makeCharDevice(string, uint32, uint32) error         { return nil }
 func (f *fakeChildOps) symlink(string, string) error                        { return nil }
 func (f *fakeChildOps) writeCPUInfo(string) error                           { return nil }
+func (f *fakeChildOps) ensureICUDir(string) error                           { return nil }
 func (f *fakeChildOps) writeOOMScoreAdj([]byte) error                       { return nil }
 func (f *fakeChildOps) setpriority(int, int, int) error                     { return nil }
 func (f *fakeChildOps) chroot(string) error                                 { return nil }
