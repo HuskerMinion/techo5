@@ -31,9 +31,10 @@
 
 ---
 
-> **New in v1.6.78: the alarm keypad comes first, and replies on Music Assistant players play once.** A
-> Home Assistant alarm going off takes the screen from an add-on so its keypad is seen; the Echo Wall Clock
-> shows its last sync and syncs on demand; and the Echo 2nd gen runs Amazon's wake engine. [What's new](#whats-new).
+> **New in v1.6.79: Night clock digits, thermostat presets, and Wi-Fi setup over Bluetooth from Windows and
+> Android.** The night clock's digits get their own brightness, a thermostat's sheet shows its presets, the
+> Echo Dot 4th gen with the AK5704 and MAX98396 is supported, and a Dot 4 or 5 with Fire OS kept updates even
+> when two copies don't fit. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +98,17 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🌙 **Night clock digits, thermostat presets, Bluetooth Wi-Fi setup from any browser** (v1.6.79,
+  spot-v1.4.79, dot-v1.0.106, Panel 0.1.504012). The night clock's digits get a brightness of their own, 1 to 5
+  ([#1037](https://github.com/HuskerMinion/techo5/issues/1037), thanks gurrier); a thermostat's sheet shows its
+  presets ([#1021](https://github.com/HuskerMinion/techo5/pull/1021), thanks chroma28); Wi-Fi setup over
+  Bluetooth works from Windows and Android browsers, with every pairing made during it removed afterward
+  ([techo5-dot#122](https://github.com/HuskerMinion/techo5-dot/issues/122), thanks SkaFUU); the Echo Dot 4th
+  gen with the AK5704 and MAX98396 is supported
+  ([techo5-dot#121](https://github.com/HuskerMinion/techo5-dot/issues/121), thanks DanielParty); a Dot 4 or 5
+  with Fire OS kept empties its spare slot when an update would not fit
+  ([#1041](https://github.com/HuskerMinion/techo5/issues/1041), thanks martin-st-81); and Wi-Fi recovers when
+  the router stops answering ([#1040](https://github.com/HuskerMinion/techo5/issues/1040), thanks MallosWho).
 - 🛡️ **The alarm keypad first, replies once on Music Assistant, Wall Clock sync, add-on video** (v1.6.78,
   spot-v1.4.78, dot-v1.0.105, Panel 0.1.502118). A Home Assistant alarm going off now takes the screen from an
   add-on, so its disarm keypad is never hidden; a reply sent to a Music Assistant player no longer plays on the
