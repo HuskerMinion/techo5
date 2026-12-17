@@ -74,9 +74,10 @@ func (c *fakeController) commands() []string {
 // scOffered has the setting offered for one test, as on an Echo: these test how it is applied, which
 // a panel (where Android has the radio, so it is never offered) does not do.
 func scOffered(t *testing.T) {
-	here := secureConnHere
+	here, fixed := secureConnHere, secureConnFixedOff
 	secureConnHere = func() bool { return true }
-	t.Cleanup(func() { secureConnHere = here })
+	secureConnFixedOff = func() bool { return false }
+	t.Cleanup(func() { secureConnHere, secureConnFixedOff = here, fixed })
 }
 
 func testSC(c *fakeController) *secureConn {
@@ -268,11 +269,13 @@ func TestSecureConnectionsAppliedOnAdapterUp(t *testing.T) {
 	}
 }
 
-// Where the device has it off for good (athena on mainline), there is no switch and nothing is run.
-func TestNoSecureConnectionsSettingWhereItIsFixed(t *testing.T) {
-	here := secureConnHere
+// Where the setting is not offered and not fixed off (a panel, whose radio is Android's), there is no
+// switch and nothing is run.
+func TestNoSecureConnectionsSettingWhereNotOffered(t *testing.T) {
+	here, fixed := secureConnHere, secureConnFixedOff
 	secureConnHere = func() bool { return false }
-	defer func() { secureConnHere = here }()
+	secureConnFixedOff = func() bool { return false }
+	defer func() { secureConnHere, secureConnFixedOff = here, fixed }()
 
 	c := &fakeController{supported: true, on: false, powered: true}
 	if changed, _ := testSC(c).apply(context.Background(), true); changed || len(c.commands()) != 0 {
@@ -358,5 +361,12 @@ func TestSecureConnectionsRetriesAnUnreadableController(t *testing.T) {
 	s.loop()
 	if c.on {
 		t.Errorf("still on after the retries; commands %q", c.commands())
+	}
+}
+
+// The Echo Pop (churro) is fixed off like athena on mainline: no switch, kept off.
+func TestSecureConnectionsFixedOffOnThePop(t *testing.T) {
+	if isChurro() && (!secureConnFixedOff() || secureConnHere()) {
+		t.Errorf("churro: fixed off %v, offered %v", secureConnFixedOff(), secureConnHere())
 	}
 }

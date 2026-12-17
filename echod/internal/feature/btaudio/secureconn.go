@@ -98,16 +98,17 @@ func btAgainBusy() bool {
 	return err == nil
 }
 
-// secureConnHere is whether this device offers the setting: not athena on mainline, whose controller
-// has Secure Connections off for good (device.conf BT_SC=off), and not on Android, whose own stack has
+// secureConnHere is whether this device offers the setting: not athena on mainline or the Echo Pop,
+// whose MT7663 has Secure Connections off for good (device.conf BT_SC=off; techo5-bt), and not on Android, whose own stack has
 // the radio. A variable for the tests.
-var secureConnHere = func() bool { return !isAthena() && !layout.OnAndroid() }
+var secureConnHere = func() bool { return !isAthena() && !isChurro() && !layout.OnAndroid() }
 
 // secureConnFixedOff is where it stays off with no setting: athena on mainline. boot.sh turns it off
 // once, and bluetoothd turns it back on when it takes the adapter again (a bridge that restarted), so
 // the daemon puts it back off each time hci0 returns. Athena on Amazon's kernel has btbridge's
-// -p192-keys instead and is left alone. A variable for the tests.
-var secureConnFixedOff = func() bool { return layout.AthenaMainline() }
+// -p192-keys instead and is left alone. The Echo Pop (churro) too: the same MT7663 on the kernel's own
+// btmtksdio, and techo5-bt starts bluetoothd with SecureConnections off. A variable for the tests.
+var secureConnFixedOff = func() bool { return layout.AthenaMainline() || isChurro() }
 
 // up says hci0 has come up or come back: the setting goes on it once the controller has settled.
 func (s *secureConn) up() {

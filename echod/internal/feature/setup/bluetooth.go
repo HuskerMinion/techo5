@@ -37,7 +37,7 @@ var secureConns = func() secureConnSetting { return btaudio.Get() }
 
 // bluetoothSection is the controller's Secure Connections (#183): on, as it comes, and off for a phone
 // that pairs and is dropped a second or two later. On every device that offers it, the Dot too, whose
-// only place for it besides Home Assistant this is. Not on athena on mainline, which has it off for good.
+// only place for it besides Home Assistant this is. Not on athena on mainline or the Echo Pop, which have it off for good.
 //
 // And Bluetooth sets the volume (#245): on, as it comes, a phone's volume slider is the device's volume;
 // off, the device keeps its own. On every device a phone plays to, athena on mainline too; not on a

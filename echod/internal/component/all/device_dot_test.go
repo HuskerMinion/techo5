@@ -25,7 +25,7 @@ var notOnThisDevice = append([]string{
 	"screen_font", "screen_text_size", "screen_power", "screen_touched", "screen_ignores_room_lights", "tessera_screen",
 	"screen_camera_picture", "screen_camera_strips", "screen_camera_strips_shade",
 	"calendar_opens_on", "calendar_day_timeline", "calendar_coming_up_refined", "calendar_month_details", "calendar_event_icons", "calendar_countdowns", "calendar_week_view", "calendar_chip_size", "calendar_next_up", "calendar_dashboard_events", "calendar_next_up_within", "calendar_weather", "calendar_week_starts_monday",
-}, append(noProxyConnections(), noLux()...)...)
+}, append(append(noProxyConnections(), noLux()...), noSecureConnections()...)...)
 
 // speaker_gain is the codec's driver gain on the Dot (hardware/speaker/paths_dot.go), always there:
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
@@ -50,6 +50,15 @@ func speakerGain() []string {
 func actionButton() []string {
 	if buttons.Has(buttons.Action) && !buttons.Missing(buttons.Action) {
 		return []string{"button_action"}
+	}
+	return nil
+}
+
+// bluetooth_secure_connections is not put up on the Echo Pop, which has them off for good
+// (feature/btaudio/secureconn.go).
+func noSecureConnections() []string {
+	if layout.Churro() {
+		return []string{"bluetooth_secure_connections"}
 	}
 	return nil
 }
