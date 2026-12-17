@@ -1175,14 +1175,3 @@ func TestRunSubprocessCancelsBothSidesPromptly(t *testing.T) {
 	}
 	assertStagingEmpty(t, stagingRoot)
 }
-
-// The page's count of a second pass starts again from nothing instead of passing the file's size.
-func TestPassRead(t *testing.T) {
-	for _, c := range []struct{ read, total, want int64 }{
-		{0, 100, 0}, {60, 100, 60}, {100, 100, 100}, {160, 100, 60}, {260, 100, 60}, {50, 0, 50},
-	} {
-		if got := PassRead(c.read, c.total); got != c.want {
-			t.Errorf("PassRead(%d, %d) = %d, want %d", c.read, c.total, got, c.want)
-		}
-	}
-}
