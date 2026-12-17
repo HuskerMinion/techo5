@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # t5-flash: flash-mode service of the Echo Pop (churro) 6.18 FIT that is installed in boot_b.
-# Started once by the flash initramfs /init (init-flash), in the background. It never writes NAND:
-# every mtd is read-only in this device tree, t5-ubiattach refuses to attach otherwise, and UBI then
-# runs in ro_mode. It opens the hardware watchdog (MediaTek TOPRGU, mtk-wdt, 31-second timeout) and feeds
+# Started once by the flash initramfs /init (init-flash), in the background. It never writes NAND itself.
+# Default build: every mtd is read-only in this device tree, t5-ubiattach refuses to attach otherwise, and
+# UBI runs in ro_mode. Release build (UBI_PROD=1, T5_WANT_RO=0): ubi0 attaches read-write only after
+# t5-ubiattach has proven the kernel's TECHO5 UBI lock live (only userdata/system_b/boot_b writable). It opens the hardware watchdog (MediaTek TOPRGU, mtk-wdt, 31-second timeout) and feeds
 # it ITSELF (no watchdog daemon): if this script dies or hangs, the unit resets. It reads the config blob
 # from the UBI volume named in /etc/t5-flash (T5CONF_VOL), checks it (magic, length, sha256, exact member
 # list) and unpacks it into /run/t5conf (0700). Then it starts bench-net (Wi-Fi + SSH, key login only,
@@ -190,7 +191,11 @@ start() {
 	local fails=0 n=0
 	[ -c /dev/null ] && command exec < /dev/null
 	: > "$LOG"; chmod 0600 "$LOG"
-	log "flash mode: started (read-only; UBI ro_mode only)"
+	if [ "$T5_WANT_RO" = 1 ]; then
+		log "flash mode: started (read-only; UBI ro_mode only)"
+	else
+		log "flash mode: started (UBI read-write, guarded by the kernel's TECHO5 UBI lock)"
+	fi
 	# Hardware watchdog: this script holds it open and feeds it; it dies or hangs -> reset in 31 s.
 	if [ -e "$WDT" ] && command exec 3> "$WDT"; then
 		WD=1; pet; log "watchdog open (fed by t5-flash, 31 s)"
