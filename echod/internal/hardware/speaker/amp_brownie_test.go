@@ -420,8 +420,6 @@ func withFakeBrownieMixer(t *testing.T, m *fakeBrownieMixer) {
 
 func wantBrownieMAX98396OpenOps() []string {
 	return []string{
-		"set O04 I40 Switch=1",
-		"set O05 I41 Switch=1",
 		"set O04 I20 Switch=0",
 		"set O05 I21 Switch=0",
 		"set Speaker Safe Mode A=1", // quiet on open (initializeMixer)
@@ -757,7 +755,8 @@ func TestBrownieTAS5805MUnchangedNoMAXControlsTouched(t *testing.T) {
 		t.Fatalf("Close failed on TAS5805M board: %v", err)
 	}
 
-	if m.vals["O04 I40 Switch"] != 1 || m.vals["O05 I41 Switch"] != 1 ||
+	// DL2's routes are the stream's, written as it opens (formatFor), which this fake playback never does.
+	if m.vals["O04 I40 Switch"] != 0 || m.vals["O05 I41 Switch"] != 0 ||
 		m.vals["O04 I20 Switch"] != 0 || m.vals["O05 I21 Switch"] != 0 {
 		t.Errorf("DL2/I20/I21 switches unexpected: %+v", m.vals)
 	}
