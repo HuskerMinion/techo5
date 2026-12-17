@@ -261,7 +261,8 @@ rm -rf "$PKG"
 
 cd "$OUT"
 FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
-[ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw-RAM-ONLY.fit boot-churro-flash-rw-RAM-ONLY.fit)
+[ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw-RAM-ONLY.fit)
+[ "$UBI_RW" != 1 ] || [ "$FLASH" != 1 ] || FILES+=(boot-churro-flash-rw-RAM-ONLY.fit)
 [ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-churro-flash.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS
