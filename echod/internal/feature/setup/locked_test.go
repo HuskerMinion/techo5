@@ -65,7 +65,7 @@ func TestAWaitThatRanOutSaysSo(t *testing.T) {
 	}
 
 	f.mu.Lock()
-	f.waitingEnd = time.Now().Add(-time.Second) // the minute ran out with no press
+	f.waitingEnd = time.Now().Add(-time.Second) // the wait ran out with no press
 	f.mu.Unlock()
 	if got := state(f, c); got != `{"in":false,"waiting":false}` {
 		t.Fatalf("after the wait ran out, the poll says %s", got)

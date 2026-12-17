@@ -61,7 +61,7 @@ const (
 	sessions = 4
 
 	// tries is how many times a browser may ask and not be answered by a press before asking is
-	// refused for coolOff. Somebody at the device presses within the minute; anything else is either
+	// refused for coolOff. Somebody at the device presses within pressWait; anything else is either
 	// a mistake or a machine, and both can wait.
 	tries   = 5
 	coolOff = 10 * time.Minute

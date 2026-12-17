@@ -245,7 +245,7 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 // state is what the waiting page polls: whether the press has happened yet, and whether the device is
 // still waiting for it, so the page can say when the wait ended with nobody answering.
 //
-// Waiting is this browser's own wait, not anybody's: a page whose minute ran out would otherwise go on
+// Waiting is this browser's own wait, not anybody's: a page whose wait ran out would otherwise go on
 // saying it was waiting for as long as some other browser was. It is read before whether the browser is
 // in, because a press makes it in and ends the wait in one step: read the other way round, a press
 // between the two could look like a wait that ended with nobody let in.
