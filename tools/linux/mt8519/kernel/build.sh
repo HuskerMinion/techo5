@@ -38,6 +38,9 @@ WORK=${WORK:-$HOME/techo5-mt8519-kbuild}
 OUT=${OUT:-$WORK/out}
 JOBS=${JOBS:-$(( $(nproc) / 2 ))}
 UBI_RW=${UBI_RW:-0}
+# Kernel compression inside the FITs (gzip: U-Boot decompresses it; RAM-booted 12-17, frees ~7 MB of boot_b)
+KCOMP=${KCOMP:-gzip}
+case "$KCOMP" in none|gzip) ;; *) echo "invalid KCOMP=$KCOMP" >&2; exit 2 ;; esac
 FLASH=${FLASH:-0}
 T5CONF_VOL=${T5CONF_VOL:-tee2}
 BUSYBOX=${BUSYBOX:-$REPO/inputs/busybox.static}
@@ -205,17 +208,17 @@ if [ "$FLASH" = 1 ]; then
 fi
 
 # 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
-python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
+python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
 	--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro.fit"
 python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro.fit"
 if [ "$UBI_RW" = 1 ]; then
-	python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
+	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
 		--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw.fit"
 	python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-rw.fit"
 fi
 if [ "$FLASH" = 1 ]; then
 	# Same Image and read-only device tree as boot-churro.fit; only the ramdisk differs.
-	python3 "$HERE/mkfit.py" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
+	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
 		--ramdisk "$OUT/initramfs-flash.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash.fit"
 	python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro-flash.fit"
 	# Size gate for boot_b: mkfit.py already refuses more than 0xD0B000 (the boot_a/boot_b volume size).

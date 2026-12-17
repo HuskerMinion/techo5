@@ -12,6 +12,7 @@ names conf-1 and churro-<hwrev>[-recovery]) and the load addresses of the refere
 0x41000000, so the uncompressed kernel must end below that).
 """
 import argparse
+import gzip
 import hashlib
 import os
 import subprocess
@@ -34,6 +35,8 @@ def main():
     ap.add_argument("--ramdisk", required=True)
     ap.add_argument("--epoch", type=int, default=1765000000)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--kernel-compression", choices=["none", "gzip"], default="none",
+                    help="gzip: store the kernel gzip-compressed (U-Boot decompresses it to the load address)")
     a = ap.parse_args()
 
     kdata = open(a.image, "rb").read()
@@ -46,7 +49,14 @@ def main():
     print("kernel image_size 0x%x: runs 0x%x..0x%x, 0x%x below the FIT staging area 0x%x"
           % (eff, KERNEL_LOAD, KERNEL_LOAD + eff, FIT_STAGE - KERNEL_LOAD - eff, FIT_STAGE))
 
-    def node(name, desc, typ, path, load, extra):
+    kpath = a.image
+    if a.kernel_compression == "gzip":
+        kpath = a.out + ".Image.gz"
+        with open(kpath, "wb") as f:
+            f.write(gzip.compress(kdata, compresslevel=9, mtime=0))
+        print("kernel gzip: %d -> %d bytes" % (len(kdata), os.path.getsize(kpath)))
+
+    def node(name, desc, typ, path, load, extra, comp="none"):
         data = open(path, "rb").read()
         h = ", ".join("0x%02x" % b for b in hashlib.sha256(data).digest())
         return f"""
@@ -54,7 +64,7 @@ def main():
 \t\t\tdescription = "{desc}";
 \t\t\tdata = /incbin/("{os.path.abspath(path)}");
 \t\t\ttype = "{typ}";
-{extra}\t\t\tcompression = "none";
+{extra}\t\t\tcompression = "{comp}";
 \t\t\tload = <0x{load:08x}>;
 {'' if typ != 'kernel' else f"\t\t\tentry = <0x{load:08x}>;\n"}\t\t\thash-1 {{
 \t\t\t\talgo = "sha256";
@@ -77,7 +87,7 @@ def main():
 \ttimestamp = <{a.epoch}>;
 \t#address-cells = <1>;
 
-\timages {{{node("kernel-1", "Linux 6.18 arm64 Image", "kernel", a.image, KERNEL_LOAD, karch)}{node("fdt-1", "mt8519-amazon-churro", "flat_dt", a.dtb, FDT_LOAD, farch)}{node("ramdisk-1", "TECHO5 bench initramfs", "ramdisk", a.ramdisk, RAMDISK_LOAD, karch)}\t}};
+\timages {{{node("kernel-1", "Linux 6.18 arm64 Image", "kernel", kpath, KERNEL_LOAD, karch, a.kernel_compression)}{node("fdt-1", "mt8519-amazon-churro", "flat_dt", a.dtb, FDT_LOAD, farch)}{node("ramdisk-1", "TECHO5 bench initramfs", "ramdisk", a.ramdisk, RAMDISK_LOAD, karch)}\t}};
 
 \tconfigurations {{
 \t\tdefault = "{DEFAULT_CONF}";
