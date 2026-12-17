@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +48,32 @@ func dialVendorWake(srv *httptest.Server, cookie *http.Cookie, origin string) (*
 		hdr.Set("Origin", origin)
 	}
 	return websocket.DefaultDialer.Dial(vendorWakeWSURL(srv.URL), hdr)
+}
+
+// vendorWakeServer serves f for a test and, when the test ends, waits for every handler it started
+// to return before the test's other cleanups run (overrideVendorWakeHooks puts the package hooks back
+// in one registered earlier, so it runs after this). httptest.Server.Close does not wait for a
+// handler whose connection was taken over for a WebSocket, so an upload handler could otherwise still
+// be reading the hooks, or running a job against the test's staging folder, as they are put back.
+func vendorWakeServer(t *testing.T, f *Feature) *httptest.Server {
+	t.Helper()
+	var running sync.WaitGroup
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.Add(1)
+		defer running.Done()
+		f.serve(w, r)
+	}))
+	t.Cleanup(func() {
+		srv.Close() // no new request starts; one not taken over is waited for here
+		done := make(chan struct{})
+		go func() { running.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Error("a vendor-wake upload handler was still running 30 s after its test ended")
+		}
+	})
+	return srv
 }
 
 func overrideVendorWakeHooks(t *testing.T, offerable bool, board, store, stagingRoot string) {
@@ -186,8 +213,7 @@ func TestVendorWakeUploadNotOfferable(t *testing.T) {
 	f := build()
 	c := signInSession(t, f)
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	conn, resp, err := dialVendorWake(srv, c, srv.URL)
 	if err == nil {
@@ -204,8 +230,7 @@ func TestVendorWakeUploadNotSignedInRefused(t *testing.T) {
 	f := build()
 	f.Open()
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	conn, resp, err := dialVendorWake(srv, nil, srv.URL)
 	if err == nil {
@@ -222,8 +247,7 @@ func TestVendorWakeUploadWrongOriginRefused(t *testing.T) {
 	f := build()
 	c := signInSession(t, f)
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	for _, tc := range []struct {
 		name   string
@@ -250,8 +274,7 @@ func TestVendorWakeUploadWrongTokenRefused(t *testing.T) {
 	f := build()
 	c := signInSession(t, f)
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	conn, _, err := dialVendorWake(srv, c, srv.URL)
 	if err != nil {
@@ -300,8 +323,7 @@ func TestVendorWakeUploadEndToEnd(t *testing.T) {
 	f := build()
 	c := signInSession(t, f)
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	img := testBuildSystemTar(t, "cronos", "7500123", "PS7500/123")
 
@@ -503,8 +525,7 @@ func TestVendorWakeUploadRefusesEarlyReturnsWithConnectionClose(t *testing.T) {
 		f := build()
 		c := signInSession(t, f)
 
-		srv := httptest.NewServer(http.HandlerFunc(f.serve))
-		defer srv.Close()
+		srv := vendorWakeServer(t, f)
 
 		conn, resp, err := dialVendorWake(srv, c, "http://198.51.100.77")
 		if err == nil {
@@ -526,8 +547,7 @@ func TestVendorWakeUploadPreUpgradeBusyGate(t *testing.T) {
 	f := build()
 	c := signInSession(t, f)
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	// Hold the first WebSocket open before sending hello (so upload.Run has not
 	// acquired activeJob yet).
@@ -576,8 +596,7 @@ func TestVendorWakeUploadCanceledOnCloseAndSignOut(t *testing.T) {
 			f := build()
 			c := signInSession(t, f)
 
-			srv := httptest.NewServer(http.HandlerFunc(f.serve))
-			defer srv.Close()
+			srv := vendorWakeServer(t, f)
 
 			conn, _, err := dialVendorWake(srv, c, srv.URL)
 			if err != nil {
@@ -649,8 +668,7 @@ func TestVendorWakeUploadEnforcesPageLifetime(t *testing.T) {
 	f.openedAt = time.Now().Add(-life + 150*time.Millisecond)
 	f.mu.Unlock()
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	conn, _, err := dialVendorWake(srv, c, srv.URL)
 	if err != nil {
@@ -693,8 +711,7 @@ func TestVendorWakeBlockOmitsSessionCookieAndRejectsRawCookie(t *testing.T) {
 	// Sending the raw session cookie in WebSocket hello must fail auth.
 	f := build()
 	c := signInSession(t, f)
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer srv.Close()
+	srv := vendorWakeServer(t, f)
 
 	conn, _, err := dialVendorWake(srv, c, srv.URL)
 	if err != nil {
