@@ -3,14 +3,17 @@
 # also the boot environment, because Lenovo's kernel boots straight from it (no initramfs; root is
 # dm-0, a linear map of system_a: README.md).
 #
-#   mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k <authorized_keys>|none -o <system_a.img>
-#              -V <vbmeta_a.img> [-i <inputs>] [-w <workdir>] [-s <slot a state>] [-L <label>]
+#   mkstore.sh -r <rootfs.tar.gz> -u <unit files>|none -k <authorized_keys>|none -o <system_a.img>
+#              [-V <vbmeta_a.img>] [-i <inputs>] [-w <workdir>] [-s <slot a state>] [-L <label>]
 #
 # <vbmeta_a.img> is the unit's vbmeta (stock, or vbmeta-linear.py's): its dm= table gives dm-0's size,
-# the largest the store may be.
+# the largest the store may be. Without it (only with -u none) the limit is the stock table's length,
+# 1031864 sectors, on both tested units; the installer checks the unit's own before it writes.
 #
 # <unit files> is unit-files.sh's output for this unit (the Wi-Fi driver, the amplifier and microphone
-# tables): it goes to /lenovo, so the image is this unit's own and is never published. Inputs beyond
+# tables): it goes to /lenovo, so the image is this unit's own and is never published. `-u none`
+# makes the release's image, for any unit: /lenovo is empty, and tools/install-sparrow.py hands the
+# unit's files to /init in its archive at the start of userdata (init copies them into /lenovo). Inputs beyond
 # athena's: tinymix and tinyplay from tinyalsa 1.1.1, static armv7 (inputs/sparrow/; newer tinyalsa
 # fails with EBADFD on this 4.4 kernel), and i2cseq (i2cseq.c here, built static for armv7).
 #
@@ -62,14 +65,21 @@ while [ $# -gt 0 ]; do
 	*) echo "mkstore: unknown argument $1" >&2; exit 1;;
 	esac
 done
-[ -n "$ROOTFS" ] && [ -n "$UNIT" ] && [ -n "$KEYS" ] && [ -n "$OUT" ] && [ -n "$VBMETA" ] || {
-	echo "usage: mkstore.sh -r rootfs.tar.gz -u unit-files -k authorized_keys|none -o system_a.img -V vbmeta_a.img [-i inputs] [-w workdir] [-s 'good'|'trial 3']" >&2; exit 1; }
+[ -n "$ROOTFS" ] && [ -n "$UNIT" ] && [ -n "$KEYS" ] && [ -n "$OUT" ] && { [ -n "$VBMETA" ] || [ "$UNIT" = none ]; } || {
+	echo "usage: mkstore.sh -r rootfs.tar.gz -u unit-files|none -k authorized_keys|none -o system_a.img [-V vbmeta_a.img] [-i inputs] [-w workdir] [-s 'good'|'trial 3']" >&2
+	echo "       (-V is needed with unit files: an image for one unit is sized to that unit's dm-0)" >&2; exit 1; }
 # dm-0's length in 512-byte sectors, from the dm= table in the unit's vbmeta ("1,0 <sectors> verity|linear").
-DM_SECTORS=$(grep -a -o 'dm="1 vroot none r[ow] 1,0 [0-9]* ' "$VBMETA" 2>/dev/null | head -1 | awk '{print $6}')
-[ -n "$DM_SECTORS" ] && [ "$DM_SECTORS" -gt 0 ] 2>/dev/null || { echo "mkstore: no dm= table in $VBMETA" >&2; exit 1; }
-for f in modules/wlan_drv_gen4_mt7668.ko amp_hiz.bin amp_init.bin mic_init.bin silence.wav; do
-	[ -s "$UNIT/$f" ] || { echo "mkstore: $UNIT/$f missing (unit-files.sh)" >&2; exit 1; }
-done
+if [ -n "$VBMETA" ]; then
+	DM_SECTORS=$(grep -a -o 'dm="1 vroot none r[ow] 1,0 [0-9]* ' "$VBMETA" 2>/dev/null | head -1 | awk '{print $6}')
+	[ -n "$DM_SECTORS" ] && [ "$DM_SECTORS" -gt 0 ] 2>/dev/null || { echo "mkstore: no dm= table in $VBMETA" >&2; exit 1; }
+else
+	DM_SECTORS=1031864
+fi
+if [ "$UNIT" != none ]; then
+	for f in modules/wlan_drv_gen4_mt7668.ko amp_hiz.bin amp_init.bin mic_init.bin silence.wav; do
+		[ -s "$UNIT/$f" ] || { echo "mkstore: $UNIT/$f missing (unit-files.sh)" >&2; exit 1; }
+	done
+fi
 for f in sparrow/tinymix sparrow/tinyplay sparrow/i2cseq; do
 	[ -x "$INPUTS/$f" ] || { echo "mkstore: $INPUTS/$f missing" >&2; exit 1; }
 done
@@ -87,7 +97,7 @@ if [ -z "$INNER" ]; then
 	fi
 	map=--map-auto; command -v newuidmap >/dev/null || map=
 	# Files owned by root (and by the slot's service users) without sudo.
-	exec unshare -Ur $map bash "$0" --inner -r "$ROOTFS" -u "$UNIT" -k "$KEYS" -o "$OUT" -V "$VBMETA" -i "$INPUTS" -w "$WORK" \
+	exec unshare -Ur $map bash "$0" --inner -r "$ROOTFS" -u "$UNIT" -k "$KEYS" -o "$OUT" ${VBMETA:+-V "$VBMETA"} -i "$INPUTS" -w "$WORK" \
 		-s "$STATE" -L "$LABEL"
 fi
 
@@ -120,10 +130,13 @@ lf "$LINUX/techo5-lib.sh" "$R/lib/techo5-lib.sh" 644
 lf "$LINUX/rootfs/etc/mdev.conf" "$R/etc/mdev.conf" 644
 lf "$HERE/rescue-profile.sh" "$R/etc/profile.d/techo5-rescue.sh" 644
 install -m 755 "$INPUTS/sparrow/tinymix" "$INPUTS/sparrow/tinyplay" "$INPUTS/sparrow/i2cseq" "$R/usr/local/bin/"
-# The unit's own Lenovo files (unit-files.sh): never in a release, so this image is never published.
+# The unit's own Lenovo files (unit-files.sh): never in a release, so an image with them is never
+# published. The release's (-u none) has an empty /lenovo, filled by /init from the installer's archive.
 install -d -m 755 "$R/lenovo" "$R/lenovo/modules"
-install -m 644 "$UNIT"/*.bin "$UNIT/silence.wav" "$R/lenovo/"
-install -m 644 "$UNIT/modules/wlan_drv_gen4_mt7668.ko" "$R/lenovo/modules/"
+if [ "$UNIT" != none ]; then
+	install -m 644 "$UNIT"/*.bin "$UNIT/silence.wav" "$R/lenovo/"
+	install -m 644 "$UNIT/modules/wlan_drv_gen4_mt7668.ko" "$R/lenovo/modules/"
+fi
 echo techo5-rescue > "$R/etc/hostname"
 # Read-only root: what the rescue writes goes to /run.
 rm -rf "$R/etc/dropbear"

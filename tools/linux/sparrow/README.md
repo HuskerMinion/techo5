@@ -47,7 +47,11 @@ read-only at `/vendor`, sets up the speaker route, the amplifier and the microph
 the store to fill dm-0 (`slotctl grow /dev/dm-0`). The AVB unlock can leave userdata all zeros (the
 second tested unit); `init` then makes an ext4 filesystem on it, with the store's features, so
 settings and the saved network survive a reboot. A userdata with anything in its first 4 MiB is
-never formatted.
+never formatted, except one that starts with the installer's archive: a tar archive (at most 4 MiB)
+that `tools/install-sparrow.py` writes over Android's filesystem. `init` unpacks it first: `settings/`
+(name, Wi-Fi, Home Assistant key, SSH key, as the other boards' installers write them) goes to `/data`,
+and `lenovo/`, the unit's own files, waits on the new userdata until the store has been checked and
+then goes into `/lenovo`. The release's image has an empty `/lenovo`.
 
 Lenovo's bootloader keeps libavb's A/B record at byte 2048 of `misc` and counts each boot of slot a
 down from 7 until something marks the slot successful; at 0 it marks slot a unbootable and the
@@ -87,11 +91,11 @@ plays a table over I2C as the OEM app does.
 
 ## Building
 
-`mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k none -o system_a.img -V <vbmeta_a.img>` (dm-0's size comes from the unit's vbmeta) with a rootfs from
+`mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k none -o system_a.img -V <vbmeta_a.img>` (dm-0's size comes from the unit's vbmeta), or `-u none` without `-V` for the release's image (no Lenovo files, sized within the stock 1031864 sectors), with a rootfs from
 `deploy-rootfs.sh --out` and `DEVICE_OVERLAY=tools/linux/sparrow/overlay`, as athena's. Beyond
 athena's inputs it takes `inputs/sparrow/tinymix`, `tinyplay` (tinyalsa 1.1.1, static armv7: newer
 tinyalsa fails with EBADFD on this kernel) and `i2cseq` (static armv7). The image carries the
-unit's Lenovo files, so it is that unit's alone and never published.
+unit's Lenovo files, so it is that unit's alone and never published (the `-u none` image carries none).
 
 Flashing (fastboot, Vol+ at power on): `system_a` with the image (fastboot makes it sparse), and once
 `vbmeta_a` with the linear table. The store image must stay within dm-0's 1031864 sectors.
