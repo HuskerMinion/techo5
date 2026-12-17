@@ -19,24 +19,31 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestMappingNamesOff checks the binary is built with the runtime's naming of memory
-// mappings off (godebug.go): the extract child's seccomp filter has no prctl.
-func TestMappingNamesOff(t *testing.T) {
+// TestRuntimeSettingsForTheFilter checks the binary is built with the runtime settings the extract
+// child's seccomp filter relies on (godebug.go): naming of memory mappings off (no prctl) and the
+// once-a-second re-read of the container CPU limit off (no pread64).
+func TestRuntimeSettingsForTheFilter(t *testing.T) {
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		t.Fatal("no build info")
 	}
+	want := map[string]bool{"decoratemappings=0": false, "updatemaxprocs=0": false}
 	for _, s := range bi.Settings {
 		if s.Key == "DefaultGODEBUG" {
 			for _, kv := range strings.Split(s.Value, ",") {
-				if kv == "decoratemappings=0" {
-					return
+				if _, ok := want[kv]; ok {
+					want[kv] = true
 				}
 			}
-			t.Fatalf("DefaultGODEBUG = %q, want decoratemappings=0", s.Value)
+			for kv, seen := range want {
+				if !seen {
+					t.Errorf("DefaultGODEBUG = %q, want %s", s.Value, kv)
+				}
+			}
+			return
 		}
 	}
-	t.Fatal("build info has no DefaultGODEBUG; want decoratemappings=0")
+	t.Fatal("build info has no DefaultGODEBUG; want decoratemappings=0 and updatemaxprocs=0")
 }
 
 // runTestHelperMappingNames installs a seccomp filter that kills only the calling
