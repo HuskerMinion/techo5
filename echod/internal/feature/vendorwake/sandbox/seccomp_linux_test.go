@@ -131,6 +131,7 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		{"fcntl64", armSysFcntl64, 221},
 		{"gettid", armSysGettid, 224},
 		{"futex", armSysFutex, 240},
+		{"futex_time64", armSysFutexTime64, 422},
 		{"sched_setaffinity", armSysSchedSetaffinity, 241},
 		{"sched_getaffinity", armSysSchedGetaffinity, 242},
 		{"exit_group", armSysExitGroup, 248},
