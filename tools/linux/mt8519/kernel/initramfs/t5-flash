@@ -14,6 +14,8 @@
 # watchdog is still fed. Secrets are never printed or logged.
 #
 #   t5-flash start     (init only)
+#   t5-flash conf      (init-churro only) read and check the blob into /run/t5conf, nothing else: no
+#                      watchdog, no network; exit 0 only with a checked config there
 #   t5-flash status    print the log and the daemon state
 #
 # Blob layout (written by build-t5conf.py on the build host): bytes 0..127 = the ASCII line
@@ -228,6 +230,7 @@ start() {
 
 case "$1" in
 start) start ;;
+conf) : >> "$LOG"; chmod 0600 "$LOG"; read_conf ;;
 test-read) [ "$T5FLASH_TEST" = 1 ] || exit 2; read_conf ;;
 test-start) [ "$T5FLASH_TEST" = 1 ] || exit 2; start ;;
 status)

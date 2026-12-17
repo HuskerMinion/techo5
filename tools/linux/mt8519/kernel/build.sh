@@ -22,6 +22,9 @@
 #               kernel: -rw device tree, t5-ubiattach -DT5_UBI_PROD (read-write attach on a flash boot, then a
 #               self-test that the TECHO5 UBI lock refuses writes to tee1 and raw MTD, else no storage)
 #               (ubi0 writable). The default outputs can never write NAND: every partition is read-only.
+#   TECHO5      0/empty (default) or 1 (needs UBI_PROD=1 and TECHO5_SLOTCTL, techo5-dot's slotctl): also build
+#               boot-churro-techo5.fit, whose /init (initramfs/init-churro) boots a TECHO5 slot from the NAND
+#               (/data on userdata, slot b on system_b) and falls back to the flash-mode rescue.
 #   FLASH       0/empty (default) or 1: also build initramfs-flash.cpio.xz and boot-churro-flash.fit:
 #               the same Image and read-only device tree, plus a flash-mode /init that attaches UBI
 #               read-only, reads the Wi-Fi/SSH config blob from the volume T5CONF_VOL and starts
@@ -242,6 +245,21 @@ if [ "$FLASH" = 1 ]; then
 		printf 'T5CONF_VOL=%s\nT5_WANT_RO=0\n' "$T5CONF_VOL" > "$RFP/etc/t5-flash"
 		cpio_xz "$RFP" "$OUT/initramfs-flash-prod.cpio.xz"
 	fi
+	if [ "$TECHO5" = 1 ]; then
+		# TECHO5 boot FIT (Stage 5): the release ramdisk (UBI_PROD) with /init = init-churro, which boots a
+		# TECHO5 slot from the NAND; the flash-mode rescue stays whole as /init.rescue (init-flash, which
+		# execs /init.bench). slotctl is techo5-dot's (TECHO5_SLOTCTL), the same script the slots carry.
+		[ "$UBI_PROD" = 1 ] || { echo "TECHO5=1 needs UBI_PROD=1" >&2; exit 1; }
+		[ -f "$TECHO5_SLOTCTL" ] || { echo "TECHO5=1: set TECHO5_SLOTCTL to techo5-dot's tools/linux/rootfs/usr/local/sbin/slotctl" >&2; exit 1; }
+		RFT=$WORK/ramdisk-techo5
+		rm -rf "$RFT"
+		cp -a "$RFP" "$RFT"
+		mv "$RFT/init" "$RFT/init.rescue"
+		sed 's/\r$//' "$HERE/initramfs/init-churro" > "$RFT/init" && chmod 0755 "$RFT/init"
+		sed 's/\r$//' "$TECHO5_SLOTCTL" > "$RFT/sbin/slotctl" && chmod 0755 "$RFT/sbin/slotctl"
+		mkdir -p "$RFT/data" "$RFT/newroot"
+		cpio_xz "$RFT" "$OUT/initramfs-techo5.cpio.xz"
+	fi
 fi
 
 # 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
@@ -267,6 +285,14 @@ if [ "$FLASH" = 1 ]; then
 		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
 			--ramdisk "$OUT/initramfs-flash-prod.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash-prod.fit"
 		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-flash-prod.fit"
+	fi
+	if [ "$TECHO5" = 1 ]; then
+		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
+			--ramdisk "$OUT/initramfs-techo5.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-techo5.fit"
+		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-techo5.fit"
+		margin=$(( 0xD0B000 - $(stat -c %s "$OUT/boot-churro-techo5.fit") ))
+		echo "boot-churro-techo5.fit: boot_b margin $margin bytes"
+		[ "$margin" -ge 4096 ] || echo "WARNING: boot_b margin under 4 KiB (TECHO5 FIT)" >&2
 	fi
 	# Size gate for boot_b: mkfit.py already refuses more than 0xD0B000 (the boot_a/boot_b volume size).
 	# Warn early when the margin gets small, so a growing kernel is noticed before it stops fitting.
@@ -298,5 +324,6 @@ FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.c
 [ "$UBI_RW" != 1 ] || [ "$FLASH" != 1 ] || FILES+=(boot-churro-flash-rw-RAM-ONLY.fit)
 [ "$UBI_PROD" != 1 ] || { [ "$UBI_RW" = 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb); FILES+=(initramfs-flash-prod.cpio.xz boot-churro-flash-prod.fit); }
 [ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-churro-flash.fit)
+[ "$TECHO5" != 1 ] || FILES+=(initramfs-techo5.cpio.xz boot-churro-techo5.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS
