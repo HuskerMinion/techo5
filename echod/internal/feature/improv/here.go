@@ -2,6 +2,6 @@
 
 package improv
 
-// Here: a device with a screen chooses its network there, on the Wi-Fi page that opens by itself when
-// it starts offline, so it does not offer Improv as well. The panel has Android's Wi-Fi settings.
+// Here: a device with a screen chooses its network there, so it does not offer Improv by itself or
+// from its buttons. It can be started from the screen instead (OnScreen).
 const Here = false

@@ -71,11 +71,15 @@ type why int
 const (
 	offline why = iota // by itself, at boot: a button press is needed first
 	asked              // the mute button held: taken at once
+	tapped             // asked for on the screen: taken at once
 )
 
 func (w why) String() string {
-	if w == asked {
+	switch w {
+	case asked:
 		return "mute button held"
+	case tapped:
+		return "asked for on the screen"
 	}
 	return "no network after boot"
 }
@@ -88,8 +92,9 @@ type Improv struct {
 
 	listen sync.Once
 
-	mu   sync.Mutex
-	open bool
+	mu     sync.Mutex
+	open   bool
+	status Status // what the screen shows (status.go)
 
 	// cannot is set once neither bluetoothd nor the proxy's radio can advertise (ErrCannotOffer):
 	// that does not change while the kernel stays the same, so it is said once and not tried again.
@@ -116,6 +121,7 @@ func (m *Improv) Name() string { return "improv wi-fi" }
 // listener would hear every press twice. Listeners must not block, so this only drops a note in a
 // channel.
 func (m *Improv) Start(context.Context) error {
+	// Only a device without a screen has buttons for it.
 	if !Here {
 		return nil
 	}
@@ -160,7 +166,7 @@ func (m *Improv) isOpen() bool {
 
 // Run offers Improv once if the boot leaves the device offline, then whenever it is asked for.
 func (m *Improv) Run(ctx context.Context) error {
-	if !Here {
+	if !Here && !OnScreen {
 		<-ctx.Done()
 		return nil
 	}
@@ -174,6 +180,10 @@ func (m *Improv) Run(ctx context.Context) error {
 	m.clearStalePairable(ctx)
 	boot := time.NewTimer(bootGrace)
 	defer boot.Stop()
+	// With a screen it is only ever started there, never by itself.
+	if !Here {
+		boot.Stop()
+	}
 	retries := bootRetries
 	for {
 		select {
@@ -227,9 +237,10 @@ func offlineAfterBoot(ctx context.Context) bool {
 func (m *Improv) session(ctx context.Context, w why) bool {
 	if m.cannot {
 		// Held for: say it did not start, as a failed bluetoothd does below.
-		if w == asked {
+		if w != offline {
 			chime(speaker.FailureSound())
 		}
+		m.show(Status{Phase: Unavailable})
 		return false
 	}
 	m.mu.Lock()
@@ -251,7 +262,7 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	}
 
 	state := proto.AuthorizationRequired
-	if w == asked {
+	if w != offline {
 		state = proto.Authorized
 	}
 	caps := proto.CanIdentify | proto.CanDeviceInfo | proto.CanScan
@@ -284,6 +295,7 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	if err != nil {
 		slog.Warn("improv: could not offer Wi-Fi setup over Bluetooth", "err", err)
 		chime(speaker.FailureSound())
+		m.show(Status{Phase: Unavailable})
 		return false
 	}
 	defer p.Close()
@@ -298,9 +310,10 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			} else {
 				slog.Warn("improv: could not advertise Wi-Fi setup over Bluetooth, will try again next time", "err", err)
 			}
-			if w == asked {
+			if w != offline {
 				chime(speaker.FailureSound())
 			}
+			m.show(Status{Phase: Unavailable})
 			return false
 		}
 		defer done()
@@ -324,6 +337,14 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	} else {
 		chimeSaying(speaker.TonePairing, "offer")
 	}
+	m.show(Status{Phase: Waiting, Name: name})
+	// The screen is told when it ends, unless a network was joined: that is left up to be read.
+	defer func() {
+		// Nor over one asked for while this one was closing.
+		if p := m.Status().Phase; p != Joined && p != Starting {
+			m.show(Status{})
+		}
+	}()
 	// The ring pulses for as long as it is offered, so the mute button held for it is let go when
 	// the ring answers: the tone alone was missed, and the red of the mute light is no sign, as the
 	// hold only turns the microphones the other way. Held on to 20 s, the Dot's power key (which the
@@ -375,7 +396,7 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 		case <-doneC:
 			return true
 		case <-m.stop:
-			slog.Info("improv: closed with the mute button")
+			slog.Info("improv: closed by the mute button or the screen")
 			chime(speaker.TonePairingOff)
 			return true
 		case <-m.pressed:
@@ -389,6 +410,7 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			resetTimer(idleT, improvIdle)
 			if wf, ok := s.command(ctx, b); ok {
 				joining = true
+				m.show(Status{Phase: Joining, Name: name, SSID: wf.SSID})
 				go func() {
 					err := s.joinSent(ctx, wf)
 					r := joinResult{err: err}
@@ -405,12 +427,14 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 				s.setError(proto.ErrUnableToConnect)
 				s.setState(proto.Authorized)
 				chimeSaying(speaker.FailureSound(), "failed")
+				m.show(Status{Phase: Failed, Name: name})
 				resetTimer(idleT, improvIdle)
 				continue
 			}
 			url := r.url
 			slog.Info("improv: joined", "setup", url)
 			s.setState(proto.Provisioned)
+			m.show(Status{Phase: Joined, Name: name})
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
 			// Stop taking pairings at once now that it is provisioned. The bond the central made
 			// stays until the window closes (Close removes it): removing it now would disconnect a
@@ -510,13 +534,15 @@ var (
 	clearPairableTimeout = 5 * time.Second
 	clearPairableLimit   = 3 * time.Minute
 	offerAdvert          = offer
-	markSettingUp        = wifi.SettingUp
-	improvIdle           = idle
-	improvMost           = most
-	improvDoneHold       = doneHold
-	improvScan           = wifi.Scan
-	improvJoin           = wifi.Join
-	improvSetupURL       = setupURL
+	// A holder of its own: the screen's Wi-Fi page holds "setup" while this runs inside it, and a
+	// session ending must not clear that.
+	markSettingUp  = func(on bool) { wifi.Hold("improv", on) }
+	improvIdle     = idle
+	improvMost     = most
+	improvDoneHold = doneHold
+	improvScan     = wifi.Scan
+	improvJoin     = wifi.Join
+	improvSetupURL = setupURL
 )
 
 // run is the characteristics' side of a session: what they hold, and changing it.
@@ -705,4 +731,21 @@ func resetTimer(t *time.Timer, d time.Duration) {
 		}
 	}
 	t.Reset(d)
+}
+
+// Status is the offer as the screen shows it.
+func (m *Improv) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.status
+}
+
+func (m *Improv) show(s Status) {
+	m.mu.Lock()
+	same := m.status == s
+	m.status = s
+	m.mu.Unlock()
+	if !same {
+		Changed.Emit(struct{}{})
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"golang.org/x/image/font"
 
@@ -254,7 +255,8 @@ type roundScene struct {
 
 	// portal is the sign-in page of a hotel's or guest network while it is up (portal_spot.go), under
 	// a browser's question and over everything after it.
-	portal *portalView
+	portal    *portalView
+	phoneWifi *improv.Status // the page a phone sends the Wi-Fi from
 
 	// sunrise is how far the light before an alarm has come, 0 to 1, and sunriseFace whether the sun
 	// is drawn with a face on it.
@@ -487,6 +489,10 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	if s.portal != nil {
 		r.portalFaceSpot(s)
+		return
+	}
+	if s.phoneWifi != nil {
+		r.phoneWifiFace(*s.phoneWifi)
 		return
 	}
 	if s.showVideoAsk {

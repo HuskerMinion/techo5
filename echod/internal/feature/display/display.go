@@ -52,6 +52,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
@@ -742,6 +743,7 @@ func build() *Display {
 	})
 	// An add-on starting or stopping room audio (mic1) updates the header pill at once.
 	addonhost.MicListeningChanged.Listen(func(struct{}) { d.wake() })
+	improv.Changed.Listen(func(struct{}) { d.phoneWifiChanged() })
 	// A device with no address a while after boot gets the Wi-Fi page without being asked: a
 	// fresh unit, or one carried to another house (noAddress: an IPv6-only network is an address). The page ends the splash (frame), which would
 	// otherwise wait for Home Assistant forever on a device that cannot reach it.
@@ -2753,6 +2755,7 @@ func (d *Display) closeWifi() {
 	d.wifiOpen = false
 	d.wifi = wifiState{}
 	d.mu.Unlock()
+	improv.Close()
 	wifi.SettingUp(false)
 	slog.Info("wifi page", "open", false)
 	d.wake()
@@ -2793,6 +2796,10 @@ func (d *Display) wifiTap(x, y int) {
 	d.mu.Lock()
 	w := d.wifi
 	d.mu.Unlock()
+	if w.phone {
+		d.phoneWifiTap(x, y)
+		return
+	}
 	if w.addr != nil {
 		d.addressTap(x, y)
 		return
@@ -2812,6 +2819,8 @@ func (d *Display) wifiTap(x, y int) {
 		go d.wifiScan()
 	case h.scanQR:
 		d.openWifiQR(false)
+	case h.phone:
+		d.openPhoneWifi()
 	case h.row >= 0:
 		start, end, more := pageWith(len(w.nets), w.page, wifiRows)
 		if more && h.row == wifiRows-1 {

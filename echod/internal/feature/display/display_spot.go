@@ -54,6 +54,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
@@ -408,7 +409,9 @@ type Display struct {
 	vask            askLatch
 	pask            askLatch // the setup page's asking, drawn (pageAsk)
 	portalAsk       askLatch // the sign-in page drawn (portal_spot.go), so a tap answers the page on the screen
-	videoLit        uint64
+	// phoneWifi is the page a phone sends the Wi-Fi from (phonewifi_spot.go), nil when it is down.
+	phoneWifi *improv.Status
+	videoLit  uint64
 
 	// notifyLit is the last notification that lit the face, once per notification like videoLit.
 	// notifySeen is the one the face may show at night: the one that came up by day, or that a touch
@@ -543,6 +546,7 @@ func build() *Display {
 	addonhost.MicListeningChanged.Listen(func(struct{}) { d.wake() })
 	d.watchRoom()
 	talkback.Get().Changed.Listen(func(struct{}) { d.wake() })
+	improv.Changed.Listen(func(struct{}) { d.phoneWifiChanged() })
 	onMissed(d.wake)
 	hastate.Get().Changed.Listen(func(u hastate.Update) {
 		// Only a change means a station is starting; the first value is the one that played last.
@@ -1005,6 +1009,10 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// The sign-in page takes every finger while it is up (portal_spot.go).
 	if d.portalGestureSpot(g) {
+		return
+	}
+	// The page a phone sends the Wi-Fi from takes every finger too (phonewifi_spot.go).
+	if d.phoneWifiGesture(g) {
 		return
 	}
 	// First run still to do takes every finger, as the face it draws is all there is.
@@ -1760,7 +1768,7 @@ func styleCycleEligibleSpot(s *roundScene, boring, nightGlow, answerUp bool) boo
 		s.sunrise == 0 && s.slideshowScreensaver == nil &&
 		s.cue == "" && !s.turnOver && !answerUp &&
 		!s.showDash && !s.showVideo && !s.showVideoAsk && !s.showAlert && !s.btPairing &&
-		!s.setupAsking && !s.firstRunUp && !s.pin.open && s.portal == nil &&
+		!s.setupAsking && !s.firstRunUp && !s.pin.open && s.portal == nil && s.phoneWifi == nil &&
 		!s.showNotification && !s.showReminder && !s.showAnnouncement && !s.announceRecording &&
 		s.addonCard == nil && s.photoHide == nil
 }
@@ -2108,6 +2116,7 @@ func (d *Display) frame() (next time.Duration) {
 	// A hotel's or guest network wanting a sign-in, and the hotspot a phone signs in through: under the
 	// above, over first run and everything else (portal_spot.go).
 	d.portalSceneSpot(&s, now)
+	s.phoneWifi = d.phoneWifiView()
 	// First run still to do takes the face (firstrun_spot.go), under all of the above.
 	if s.firstRunUp = d.firstRunActive(); s.firstRunUp {
 		s.firstRun = d.firstRunView(now)

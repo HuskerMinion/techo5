@@ -17,6 +17,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/btaudio"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
@@ -26,6 +27,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
 // The Spot's settings screen, on the round panel, from the parts in sheet_widgets.go: the six
@@ -50,6 +52,11 @@ func (d *Display) deviceChoose(string, int)             {}
 
 // deviceRowTap is a tap on one of the Spot's own rows (Forget is every device's: forgetRow).
 func (d *Display) deviceRowTap(id string, _ part, _ int) bool {
+	if id == "phonewifi" {
+		d.closeSheet()
+		d.openPhoneWifi()
+		return true
+	}
 	if id == "mutering" {
 		setMuteRingSubtleSaved(d.muteRing, !config.Get().Screen.MuteRingSubtle, d.wake)
 		return true
@@ -520,6 +527,7 @@ func (d *Display) sheetView(now time.Time) sheetView {
 	if st.address == "" || st.address == "-" {
 		st.wifiName = tr("not_connected")
 	}
+	st.phoneWifi = improv.OnScreen && wifi.Available()
 	st.slot = bootedSlot()
 	st.sendspin = sendspin.Get().Enabled()
 	st.insecureTLS = c.Diag.InsecureTLS

@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/image/font"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
@@ -36,6 +37,10 @@ type wifiState struct {
 	busy    string    // "Connecting to X…" while a join runs
 	err     string    // why the last join failed
 	addr    *addrForm // the network address page (address_page.go), when it is the one open
+	// phone is the page a phone sends the network from over Bluetooth (phonewifi.go), and phoneStatus
+	// how its offer stands.
+	phone       bool
+	phoneStatus improv.Status
 }
 
 // The sizes below are the ones this page was drawn at on a Show 5. Everything that is a length goes
@@ -76,6 +81,7 @@ type wifiHit struct {
 	row    int // a network row, or -1
 	rescan bool
 	scanQR bool
+	phone  bool
 	done   bool
 }
 
@@ -84,19 +90,19 @@ func (r *renderer) wifiListHit(x, y int) wifiHit {
 	top, rowH := r.wifiRowTop(), r.wifiRowHeight()
 	switch {
 	case y >= r.h-r.wifiDoneBar():
-		if wifiQROffered() {
-			switch {
-			case x < r.w/4:
-				h.rescan = true
-			case x < r.w*3/4:
-				h.scanQR = true
-			default:
-				h.done = true
+		for _, it := range r.wifiBar() {
+			if x >= it.x0 && x < it.x1 {
+				switch it.act {
+				case "rescan":
+					h.rescan = true
+				case "qr":
+					h.scanQR = true
+				case "phone":
+					h.phone = true
+				case "done":
+					h.done = true
+				}
 			}
-		} else if x < r.w/2 {
-			h.rescan = true
-		} else {
-			h.done = true
 		}
 	case y >= top && (y-top)/rowH < wifiRows:
 		h.row = (y - top) / rowH
@@ -156,6 +162,10 @@ func (r *renderer) keyAt(x, y int, symbols bool) string {
 
 func (r *renderer) wifiPage(s scene) {
 	w := s.wifi
+	if w.phone {
+		r.phoneWifiPage(w.phoneStatus)
+		return
+	}
 	if w.addr != nil {
 		r.addressPage(s)
 		return
@@ -228,22 +238,47 @@ func (r *renderer) wifiPage(s scene) {
 		r.text(r.tiny, tr("next"), r.w-r.margin-btnW+(btnW-r.width(r.tiny, tr("next")))/2, top+r.s(29), cream)
 	}
 
-	// The bar: rescan on the left, done on the right, with Scan a Wi-Fi QR code in the middle when
-	// this build and board have a camera.
+	// The bar: rescan on the left, done on the right, and between them Scan a Wi-Fi QR code where this
+	// build and board have a camera, and Bluetooth where a phone can send the network over it.
 	top := r.h - r.wifiDoneBar()
 	draw.Draw(r.dst, image.Rect(0, top, r.w, r.h), image.NewUniform(ember), image.Point{}, draw.Src)
-	if wifiQROffered() {
-		q1, q3 := r.w/4, r.w*3/4
-		draw.Draw(r.dst, image.Rect(q1-r.s(1), top+r.s(10), q1+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
-		draw.Draw(r.dst, image.Rect(q3-r.s(1), top+r.s(10), q3+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
-		r.wifiBarLabel(0, q1, top, tr("ui_rescan"))
-		r.wifiBarLabel(q1, q3, top, tr("ui_wifi_qr_scan"))
-		r.wifiBarLabel(q3, r.w, top, tr("done"))
-	} else {
-		draw.Draw(r.dst, image.Rect(r.w/2-r.s(1), top+r.s(10), r.w/2+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
-		r.text(r.body, tr("ui_rescan"), (r.w/2-r.width(r.body, tr("ui_rescan")))/2, top+r.s(45), cream)
-		r.text(r.body, tr("done"), r.w/2+(r.w/2-r.width(r.body, tr("done")))/2, top+r.s(45), cream)
+	for i, it := range r.wifiBar() {
+		if i > 0 {
+			draw.Draw(r.dst, image.Rect(it.x0-r.s(1), top+r.s(10), it.x0+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
+		}
+		r.wifiBarLabel(it.x0, it.x1, top, it.label)
 	}
+}
+
+// wifiBarItem is one answer of the bottom bar, across x0..x1.
+type wifiBarItem struct {
+	act, label string
+	x0, x1     int
+}
+
+// wifiBar is the bottom bar's answers, left to right. The QR one has two shares of the width, its
+// words being the longest.
+func (r *renderer) wifiBar() []wifiBarItem {
+	items := []wifiBarItem{{act: "rescan", label: tr("ui_rescan")}}
+	shares := []int{1}
+	if wifiQROffered() {
+		items, shares = append(items, wifiBarItem{act: "qr", label: tr("ui_wifi_qr_scan")}), append(shares, 2)
+	}
+	if improv.OnScreen {
+		items, shares = append(items, wifiBarItem{act: "phone", label: tr("ui_improv_button")}), append(shares, 1)
+	}
+	items, shares = append(items, wifiBarItem{act: "done", label: tr("done")}), append(shares, 1)
+	total := 0
+	for _, n := range shares {
+		total += n
+	}
+	at := 0
+	for i := range items {
+		items[i].x0 = r.w * at / total
+		at += shares[i]
+		items[i].x1 = r.w * at / total
+	}
+	return items
 }
 
 // wifiBarLabel draws one label centered in x0..x1 of the Wi-Fi page's bottom bar, stepping down in

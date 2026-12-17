@@ -10,6 +10,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 )
@@ -29,6 +30,9 @@ func spotFirstRunButtons(v firstRunView) []frButton {
 	case frLanguage:
 		return []frButton{{frLangName(v.lang), "lang"}, frClockButton(v.clock24), {tr("firstrun_next"), "next"}}
 	case frWifi:
+		if !v.wifi.Connected && improv.OnScreen {
+			return []frButton{{tr("ui_improv_button"), "phonewifi"}, {tr("firstrun_next"), "next"}}
+		}
 		return []frButton{{tr("firstrun_next"), "next"}}
 	case frZone:
 		return []frButton{{tr("firstrun_on_a_phone"), "phone"}, {tr("firstrun_next"), "next"}}
@@ -117,6 +121,8 @@ func (d *Display) firstRunDoSpot(v firstRunView, act string) {
 			d.firstRunSavePick()
 		}
 		d.firstRunGo(stepAfter(v.step))
+	case "phonewifi":
+		d.openPhoneWifi()
 	case "phone":
 		// The setup page, opened as Privacy opens it: the phone asks, and this face asks for the press.
 		setup.Get().Open()
@@ -293,7 +299,11 @@ func spotFirstRunText(v firstRunView, now time.Time) (string, []string) {
 				fmt.Sprintf(tr("firstrun_spot_on"), v.wifi.SSID), fmt.Sprintf(tr("firstrun_spot_at"), v.wifi.Address),
 			}
 		}
-		return tr("firstrun_title_wifi"), []string{tr("firstrun_spot_no_network"), tr("firstrun_spot_install_again")}
+		how := tr("firstrun_spot_install_again")
+		if improv.OnScreen {
+			how = tr("ui_improv_hint")
+		}
+		return tr("firstrun_title_wifi"), []string{tr("firstrun_spot_no_network"), how}
 	case frZone:
 		at := now.Format("3:04 PM")
 		if clock24.Load() {

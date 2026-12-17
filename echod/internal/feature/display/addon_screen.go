@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -264,8 +265,12 @@ func (d *Display) holdAddon(id, name string) {
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	phoneUp := d.wifiOpen && d.wifi.phone
 	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop, d.dashNight = false, false, false, "", false, false
 	d.mu.Unlock()
+	if phoneUp {
+		improv.Close()
+	}
 	slog.Info("add-on holding the screen", "addon", id)
 	d.wake()
 }
