@@ -477,3 +477,102 @@ func TestAPresetThatMovedSinceItWasDrawnIsNotAsked(t *testing.T) {
 		t.Errorf("a tap on a moved preset asked %v, want nothing", *presets)
 	}
 }
+
+// A preset tapped on a sheet is lit at once, and stays lit while what it set runs though Home Assistant
+// names it otherwise (a Wiser room's "Boost 59m" for the Boost 1h tapped), the sheet put away and
+// opened again too; it goes out when Home Assistant says the room is on no preset, and once the
+// preset has run as long as its name says. A preset Home Assistant says it is on, one of the chips, is
+// the one lit.
+func TestATappedPresetStaysLitWhileItRuns(t *testing.T) {
+	fakeClimatePresets(t)
+	at := time.Date(2026, 12, 15, 21, 0, 0, 0, time.Local)
+	prevClock, prevNow := climateClock, climateNow
+	climateClock = func() time.Time { return at }
+	says := "none"
+	climateNow = func(entity string) (dashboard.ClimateNow, bool) {
+		c, ok := prevNow(entity)
+		if entity == "climate.study" {
+			c.Preset = says
+		}
+		return c, ok
+	}
+	t.Cleanup(func() { climateClock, climateNow = prevClock, prevNow })
+
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.study", "Study") {
+		t.Fatal("the study's sheet did not open")
+	}
+	lit := func() string { return d.climateViewNow().lit }
+	if got := lit(); got != "" {
+		t.Fatalf("on no preset, %q is lit", got)
+	}
+	img, zones, _ := drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 3) // Boost 1h
+	if got := lit(); got != "boost_1h" {
+		t.Fatalf("just tapped, %q is lit, want boost_1h", got)
+	}
+
+	// Home Assistant says the boost, in words none of the chips has; the chip tapped is drawn lit, as
+	// the mode the room is in is.
+	at, says = at.Add(5*time.Minute), "Boost 55m"
+	if got := lit(); got != "boost_1h" {
+		t.Fatalf("five minutes into the boost, %q is lit, want boost_1h", got)
+	}
+	img, zones, _ = drawnClimate(t, d)
+	fill := func(kind, index int) color.RGBA {
+		for _, z := range zones {
+			if z.kind == kind && z.index == index {
+				return img.RGBAAt(z.r.Min.X+z.r.Dx()/8, z.r.Min.Y+z.r.Dy()/2)
+			}
+		}
+		t.Fatalf("no part %d/%d", kind, index)
+		return color.RGBA{}
+	}
+	if boost, other, mode := fill(climatePartPreset, 3), fill(climatePartPreset, 2), fill(climatePartMode, 1); boost != mode || other == mode {
+		t.Errorf("Boost 1h %v and Boost 30m %v, want Boost 1h lit as the mode it is in %v and the other not", boost, other, mode)
+	}
+
+	// Put away and opened again, it is still lit.
+	d.mu.Lock()
+	d.dashClimate = nil
+	d.mu.Unlock()
+	d.openClimate("climate.study", "Study")
+	if got := lit(); got != "boost_1h" {
+		t.Errorf("opened again, %q is lit, want boost_1h", got)
+	}
+
+	// Past its hour, a boost Home Assistant still says (one set elsewhere since) does not light it.
+	at = at.Add(time.Hour)
+	if got := lit(); got != "" {
+		t.Errorf("an hour and five minutes on, %q is lit", got)
+	}
+
+	// Tapped again, then cancelled elsewhere: on no preset, nothing is lit.
+	_, zones, _ = drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 3)
+	at, says = at.Add(time.Minute), "none"
+	if got := lit(); got != "" {
+		t.Errorf("cancelled, %q is lit", got)
+	}
+
+	// A preset Home Assistant says, one of the chips, is the one lit, once the tap is not just made.
+	d.openClimate("climate.loft", "")
+	_, zones, _ = drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 2) // away
+	if got := lit(); got != "away" {
+		t.Errorf("just tapped on the loft, %q is lit, want away", got)
+	}
+	at = at.Add(time.Minute)
+	if got := lit(); got != "eco" {
+		t.Errorf("a minute on, with Home Assistant still saying eco, %q is lit, want eco", got)
+	}
+}
+
+func TestAPresetSaysHowLongItLasts(t *testing.T) {
+	for preset, want := range map[string]time.Duration{"boost_30m": 30 * time.Minute, "boost_1h": time.Hour, "boost_3h": 3 * time.Hour, "eco": 0, "boost": 0} {
+		got, ok := presetLasts(preset)
+		if got != want || ok != (want != 0) {
+			t.Errorf("presetLasts(%q) = %v, %v; want %v", preset, got, ok, want)
+		}
+	}
+}

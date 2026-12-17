@@ -7,7 +7,10 @@ import (
 	"image/color"
 	"image/draw"
 	"log/slog"
+	"regexp"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
@@ -53,6 +56,64 @@ type climateSheet struct {
 type climateView struct {
 	now        dashboard.ClimateNow
 	presetPage int
+	// lit is the preset whose chip is lit (litPreset).
+	lit string
+}
+
+// climateTap is a preset tapped on a thermostat's sheet, and when: kept by the thermostat, sheet or
+// not, so the chip tapped can stay lit while what it set runs (litPreset).
+type climateTap struct {
+	preset string
+	at     time.Time
+}
+
+// climateTapFresh is how long a tapped preset's chip is lit before Home Assistant says what the
+// preset did.
+const climateTapFresh = 10 * time.Second
+
+// climateClock is the time the sheet goes by; a variable for the tests.
+var climateClock = time.Now
+
+// presetSpan is a length a preset's name ends with, as Wiser's boost_30m and boost_1h do.
+var presetSpan = regexp.MustCompile(`(\d+)\s*(m|min|h|hr)s?$`)
+
+// presetLasts is how long a preset says it lasts, by its name; false for one that does not say.
+func presetLasts(preset string) (time.Duration, bool) {
+	m := presetSpan.FindStringSubmatch(preset)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	if m[2] == "h" || m[2] == "hr" {
+		return time.Duration(n) * time.Hour, true
+	}
+	return time.Duration(n) * time.Minute, true
+}
+
+// litPreset is the preset whose chip is lit on c's sheet. Just after a tap, the one tapped, before Home
+// Assistant has said what it did. Then the one Home Assistant says it is on, when that is one of the
+// chips. Else the one last tapped here, while Home Assistant says it is on something none of the chips
+// names, as a Wiser room says "Boost 42m" for the Boost 1h tapped, and for no longer than the preset's
+// name says it lasts, so a boost set elsewhere later does not light it. Empty for none.
+func litPreset(c dashboard.ClimateNow, tap climateTap, now time.Time) string {
+	tapped := tap.preset != "" && slices.Contains(c.Presets, tap.preset)
+	since := now.Sub(tap.at)
+	if tapped && since >= 0 && since < climateTapFresh {
+		return tap.preset
+	}
+	if c.Preset != "" && slices.Contains(c.Presets, c.Preset) {
+		return c.Preset
+	}
+	if !tapped || c.PresetOn() == "" || c.State == "off" {
+		return ""
+	}
+	if d, ok := presetLasts(tap.preset); ok && since > d+time.Minute {
+		return ""
+	}
+	return tap.preset
 }
 
 // climateWord is one of the sheet's words, in the screen's language (locale.Climate, which the
@@ -99,12 +160,17 @@ func (d *Display) openClimate(entity, name string) bool {
 func (d *Display) climateViewNow() *climateView {
 	d.mu.Lock()
 	c := d.dashClimate
+	var tap climateTap
+	if c != nil {
+		tap = d.climateTaps[c.entity]
+	}
 	d.mu.Unlock()
 	if c == nil {
 		return nil
 	}
 	now, _ := climateNow(c.entity)
 	v := &climateView{now: c.over(now), presetPage: c.presetPage}
+	v.lit = litPreset(v.now, tap, climateClock())
 	if c.name != "" {
 		v.now.Name = c.name
 	}
@@ -187,11 +253,15 @@ func (d *Display) climateTap(x, y int) bool {
 		// As for a mode: a tap on a chip whose preset moved since it was drawn does nothing.
 		// Not kept as set from here, as a mode is: what a preset leaves it on is the integration's to
 		// say (a Wiser boost says "Boost 59m", which is none of the presets it lists), so the sheet
-		// shows what Home Assistant says next.
+		// shows what Home Assistant says next. Which was tapped is kept, to light its chip (litPreset).
 		preset := now.Presets[z.index]
 		slog.Info("dashboard thermostat", "entity", c.entity, "preset", preset)
 		climatePreset(c.entity, preset)
 		d.mu.Lock()
+		if d.climateTaps == nil {
+			d.climateTaps = map[string]climateTap{}
+		}
+		d.climateTaps[c.entity] = climateTap{preset: preset, at: climateClock()}
 		if d.dashClimate != nil && d.dashClimate.entity == c.entity {
 			n := *d.dashClimate
 			n.mode, n.setTarget = "", false
@@ -348,7 +418,7 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		zones = append(zones, mediaZone{r: b, kind: climatePartMode, index: i, id: m})
 	}
 
-	// The presets under a rule, the one it is on lit.
+	// The presets under a rule, the one it is on lit (litPreset).
 	if len(c.Presets) > 0 {
 		y += modeRows*(chipH+gap) + rule/2 - gap/2
 		ink := lerp(pal.card, pal.text, 0.15)
@@ -370,7 +440,7 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 			p := c.Presets[index]
 			id = p
 			word, part = c.PresetWord(p), climatePartPreset
-			if p != "" && p == c.Preset {
+			if p != "" && p == v.lit {
 				fill, fg = pal.accent, pal.bg
 			}
 		}
