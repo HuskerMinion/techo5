@@ -11,42 +11,95 @@ import (
 )
 
 const (
-	unixPkgPath       = "golang.org/x/sys/unix"
-	sandboxPkgPath    = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
-	vendorwakePkgPath = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
+	unixPkgPath         = "golang.org/x/sys/unix"
+	sandboxPkgPath      = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
+	vendorwakePkgPath   = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
+	elfreadPkgPath      = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/elfread"
+	extractPkgPath      = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/extract"
+	extractprotoPkgPath = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/extractproto"
+	brotliPkgPath       = "github.com/andybalholm/brotli"
+	xzPkgPath           = "github.com/ulikunitz/xz"
+	zstdPkgPath         = "github.com/klauspost/compress/zstd"
+	protowirePkgPath    = "google.golang.org/protobuf/encoding/protowire"
 )
 
-// TestImportAllowList verifies that every .go file in the sandbox package, in
-// vendorwake, and in cmd/vendorwake-exec imports ONLY the Go standard library,
-// golang.org/x/sys/unix, and (for cmd/vendorwake-exec) the sandbox package
-// itself. This guarantees vendorwake-exec never pulls in echod's component,
-// hardware, feature, config, or layout packages.
+// TestImportAllowList enforces tight dependency boundaries across the
+// vendorwake launcher, sandbox, ELF reader, protocol, and extractor packages:
+//   - sandbox: stdlib + golang.org/x/sys/unix only
+//   - elfread: stdlib only
+//   - vendorwake: stdlib + golang.org/x/sys/unix + sandbox + elfread + vendorwake only
+//   - cmd/vendorwake-exec: stdlib + golang.org/x/sys/unix + sandbox + elfread + vendorwake + extract + extractproto only
+//   - extractproto: stdlib only
+//   - extract: stdlib + elfread + the compression/wire modules in go.mod (brotli, xz, zstd, protowire) only
+//
+// This guarantees vendorwake-exec never pulls in echod's component, hardware,
+// feature, config, or layout packages, and that extract/extractproto are only
+// allowed in cmd/vendorwake-exec (never in sandbox, elfread, or vendorwake).
 func TestImportAllowList(t *testing.T) {
 	dirs := []struct {
-		name         string
-		dir          string
-		allowSandbox bool
+		name    string
+		dir     string
+		allowed []string
 	}{
 		{
-			name:         "sandbox",
-			dir:          ".",
-			allowSandbox: false,
+			name:    "sandbox",
+			dir:     ".",
+			allowed: []string{unixPkgPath},
 		},
 		{
-			name:         "cmd/vendorwake-exec",
-			dir:          filepath.Join("..", "..", "..", "..", "cmd", "vendorwake-exec"),
-			allowSandbox: true,
+			name:    "elfread",
+			dir:     filepath.Join("..", "elfread"),
+			allowed: nil, // Go standard library only.
 		},
 		{
-			// vendorwake-exec's adopt subcommand imports vendorwake, so vendorwake keeps the same rule.
-			name:         "vendorwake",
-			dir:          "..",
-			allowSandbox: true,
+			name: "cmd/vendorwake-exec",
+			dir:  filepath.Join("..", "..", "..", "..", "cmd", "vendorwake-exec"),
+			allowed: []string{
+				unixPkgPath,
+				sandboxPkgPath,
+				elfreadPkgPath,
+				vendorwakePkgPath,
+				extractPkgPath,
+				extractprotoPkgPath,
+			},
+		},
+		{
+			// vendorwake-exec's adopt subcommand imports vendorwake, so vendorwake keeps
+			// the stricter boundary and must never import extract or extractproto.
+			name: "vendorwake",
+			dir:  "..",
+			allowed: []string{
+				unixPkgPath,
+				sandboxPkgPath,
+				elfreadPkgPath,
+				vendorwakePkgPath,
+			},
+		},
+		{
+			name:    "extractproto",
+			dir:     filepath.Join("..", "extractproto"),
+			allowed: nil, // Go standard library only.
+		},
+		{
+			name: "extract",
+			dir:  filepath.Join("..", "extract"),
+			allowed: []string{
+				elfreadPkgPath,
+				brotliPkgPath,
+				xzPkgPath,
+				zstdPkgPath,
+				protowirePkgPath,
+			},
 		},
 	}
 
 	fset := token.NewFileSet()
 	for _, target := range dirs {
+		allowSet := make(map[string]bool, len(target.allowed))
+		for _, p := range target.allowed {
+			allowSet[p] = true
+		}
+
 		entries, err := os.ReadDir(target.dir)
 		if err != nil {
 			t.Fatalf("read %s (%s): %v", target.name, target.dir, err)
@@ -67,16 +120,11 @@ func TestImportAllowList(t *testing.T) {
 				if err != nil {
 					t.Fatalf("unquote import %s in %s: %v", spec.Path.Value, fullPath, err)
 				}
-				if isAllowedImport(pkgPath, target.allowSandbox) {
+				if isStdlibImport(pkgPath) || allowSet[pkgPath] {
 					continue
 				}
-				t.Errorf("%s/%s imports disallowed package %q (only stdlib, %s%s are allowed)",
-					target.name, entry.Name(), pkgPath, unixPkgPath, func() string {
-						if target.allowSandbox {
-							return ", and " + sandboxPkgPath
-						}
-						return ""
-					}())
+				t.Errorf("%s/%s imports disallowed package %q (allowed non-stdlib: %v)",
+					target.name, entry.Name(), pkgPath, target.allowed)
 			}
 		}
 		if goFiles == 0 {
@@ -85,17 +133,7 @@ func TestImportAllowList(t *testing.T) {
 	}
 }
 
-func isAllowedImport(pkgPath string, allowSandbox bool) bool {
-	if pkgPath == unixPkgPath {
-		return true
-	}
-	if allowSandbox && pkgPath == sandboxPkgPath {
-		return true
-	}
-	// vendorwake is held to the same list (its own entry above), so the launcher may import it.
-	if allowSandbox && pkgPath == vendorwakePkgPath {
-		return true
-	}
+func isStdlibImport(pkgPath string) bool {
 	// Go standard library packages never have a dot in their first path segment.
 	first, _, _ := strings.Cut(pkgPath, "/")
 	return first != "" && !strings.Contains(first, ".")

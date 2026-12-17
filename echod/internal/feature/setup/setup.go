@@ -109,6 +109,13 @@ type Feature struct {
 
 	// rejected are the forms the device refused, by session, for the page they come back to (stash.go).
 	rejected rejectedForms
+
+	// vwOpen counts active vendor-wake WebSocket handlers ahead of upgrade so concurrent requests
+	// cannot stack up before upload's job lock; vwCancels tracks each live upload by session token
+	// so signing out or closing the page ends it right away.
+	vwOpen    int
+	vwNextID  uint64
+	vwCancels map[string]map[uint64]context.CancelFunc
 }
 
 var (
@@ -191,16 +198,19 @@ func (f *Feature) Open() {
 	now := time.Now()
 	f.mu.Lock()
 	fresh := !f.on(now)
+	var cancels []context.CancelFunc
 	if fresh {
 		f.openedAt = now
 		// A page that ran out on its own is closed by Run's next look, up to a tick later: opened again
 		// before then, it is still a new page, and the browsers let into the old one are not in this one.
 		clear(f.live)
+		cancels = f.cancelAllVendorWakeLocked()
 		f.waiting, f.waitingEnd = "", time.Time{}
 		slog.Info("setup page open", "idle", idle, "at most", life)
 	}
 	f.openUntil = now.Add(idle)
 	f.mu.Unlock()
+	callCancels(cancels)
 	if fresh {
 		// A page opened anew is this house's, whatever it was the last time it was up (remote.go), and
 		// nothing the last one asked for is kept for it.
@@ -221,7 +231,9 @@ func (f *Feature) Close() {
 	f.waiting, f.waitingEnd = "", time.Time{}
 	f.heldOpen = false
 	clear(f.live)
+	cancels := f.cancelAllVendorWakeLocked()
 	f.mu.Unlock()
+	callCancels(cancels)
 	f.rejected.drop("") // what was typed belongs to the sessions, and goes with them
 	alsoOnSaid.drop("")
 
@@ -243,7 +255,9 @@ func (f *Feature) leave(token string) {
 	f.mu.Lock()
 	delete(f.live, token)
 	delete(f.remote.sessions, token)
+	cancels := f.cancelVendorWakeTokenLocked(token)
 	f.mu.Unlock()
+	callCancels(cancels)
 	f.rejected.drop(token)
 	alsoOnSaid.drop(token)
 }
@@ -362,12 +376,14 @@ func (f *Feature) pressFor(asking string) bool {
 // admit lets in the browser asking, as pressFor says, and by says who did it, for the log.
 func (f *Feature) admit(asking, by string) bool {
 	now := time.Now()
+	var evictedCancels []context.CancelFunc
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if !f.on(now) || f.waiting == "" || now.After(f.waitingEnd) || (asking != "" && f.waiting != asking) {
+		f.mu.Unlock()
 		return false
 	}
 	if by == byHA && f.remote.away && f.waiting == f.remote.token && !f.remote.on.Load() && !web.TailnetOnlyActive() {
+		f.mu.Unlock()
 		return false // a browser from away, and Remote setup went off on the way here (remote.go)
 	}
 	if len(f.live) >= sessions {
@@ -379,6 +395,7 @@ func (f *Feature) admit(asking, by string) bool {
 			}
 		}
 		delete(f.live, oldest)
+		evictedCancels = f.cancelVendorWakeTokenLocked(oldest)
 		f.rejected.drop(oldest) // and what it typed
 		alsoOnSaid.drop(oldest)
 	}
@@ -388,6 +405,8 @@ func (f *Feature) admit(asking, by string) bool {
 	f.took = now
 	f.unanswered = 0 // a press clears the run
 	slog.Info("setup page: a browser was let in", "by", by)
+	f.mu.Unlock()
+	callCancels(evictedCancels)
 	return true
 }
 

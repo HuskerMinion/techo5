@@ -50,6 +50,14 @@ func main() {
 			fmt.Fprintf(os.Stderr, "vendorwake-exec adopt: %v\n", err)
 			os.Exit(1)
 		}
+	case "extract":
+		if err := runExtract(os.Args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				os.Exit(0)
+			}
+			fmt.Fprintf(os.Stderr, "vendorwake-exec extract: %v\n", err)
+			os.Exit(1)
+		}
 	case "-h", "--help", "help":
 		printUsage(os.Stdout)
 	default:
@@ -70,6 +78,9 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--dry-run]")
 	fmt.Fprintln(w, "      Copy the engine from a read-only Fire OS /system into <store>/vendor-wake (as echod tools")
 	fmt.Fprintln(w, "      vendor-wake-adopt does, without starting a second echod beside the daemon).")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "  vendorwake-exec extract")
+	fmt.Fprintln(w, "      Internal confined parser child (reads range requests on fd 3, streams staged files on fd 4).")
 }
 
 // runAdopt is echod tools vendor-wake-adopt in the small launcher, for the copy made while the daemon
@@ -109,8 +120,12 @@ func runAdopt(args []string, out io.Writer) error {
 	case res.DryRun:
 		action = "dry-run (would adopt)"
 	}
-	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, build %s\n",
-		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), res.BuildID)
+	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
+		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+	if res.UnseenBuild {
+		fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
+			res.PryonSHA256, res.LinkerSHA256)
+	}
 	return nil
 }
 

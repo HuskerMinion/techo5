@@ -17,16 +17,20 @@ They are read in place; nothing is copied.
 """
 import gzip
 import hashlib
+import http.client
 import importlib.util
 import io
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import urllib.parse
 import zlib
 from contextlib import redirect_stdout, redirect_stderr
 
@@ -1500,6 +1504,544 @@ class LKLogo(unittest.TestCase):
         u = self.FakeLK(self.stock, self.logo_path, dd_fails=True)
         self.assertIn('writing the logo failed', inst.put_logo(u, self.folder))
         self.assertEqual(bytes(u.lk), self.stock)
+
+
+class VendorWakeStep(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='t5-vw-step-')
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.data = bytes((i * 31 + 7) & 0xFF for i in range(20000))
+        self.sys_img = os.path.join(self.tmp, 'p21-system.img')
+        with open(self.sys_img, 'wb') as f:
+            f.write(self.data)
+
+    def _http_req(self, port, method, path, headers=None):
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        try:
+            conn.request(method, path, headers=headers or {})
+            resp = conn.getresponse()
+            body = resp.read()
+            return resp.status, dict(resp.getheaders()), body
+        finally:
+            conn.close()
+
+    def _assert_port_closed(self, port):
+        with self.assertRaises(OSError):
+            with socket.create_connection(('127.0.0.1', port), timeout=1):
+                pass
+
+    def test_is_lan_ipv4_and_parse_byte_range(self):
+        # Private-range classification is what this checks: these are range boundaries, not hosts (fixture-address exception).
+        for ip in ('10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.0.1', '169.254.0.1'):
+            self.assertTrue(inst.is_lan_ipv4(ip), ip)
+        for ip in ('198.51.100.10', '8.8.8.8', '127.0.0.1', '172.15.0.1', '172.32.0.1', '10.1', 'example.com', ''):
+            self.assertFalse(inst.is_lan_ipv4(ip), ip)
+
+        self.assertEqual(inst.parse_byte_range('bytes=0-0', 100), (0, 0))
+        self.assertEqual(inst.parse_byte_range('bytes=10-19', 100), (10, 19))
+        self.assertEqual(inst.parse_byte_range('bytes=90-200', 100), (90, 99))
+        self.assertEqual(inst.parse_byte_range('bytes=95-', 100), (95, 99))
+        self.assertEqual(inst.parse_byte_range('bytes=-5', 100), (95, 99))
+        for bad in (None, '', 'items=0-5', 'bytes=100-105', 'bytes=20-10', 'bytes=0-1,2-3', 'bytes=-0', 'bytes=a-b'):
+            self.assertIsNone(inst.parse_byte_range(bad, 100), bad)
+
+    def test_range_server_head_ranges_403_and_stop(self):
+        srv = inst.SingleFileRangeServer(self.sys_img, '127.0.0.1')
+        url = srv.start()
+        self.addCleanup(srv.stop)
+
+        self.assertRegex(url, r'^http://127\.0\.0\.1:\d+/[0-9a-f]{64}/p21-system\.img$')
+        parsed = urllib.parse.urlparse(url)
+        port = parsed.port
+        path = parsed.path
+
+        # HEAD returns 200 with whole length and Accept-Ranges.
+        status, hdrs, body = self._http_req(port, 'HEAD', path)
+        self.assertEqual(status, 200)
+        self.assertEqual(hdrs.get('Accept-Ranges'), 'bytes')
+        self.assertEqual(hdrs.get('Content-Length'), str(len(self.data)))
+        self.assertEqual(body, b'')
+
+        # Valid byte ranges return 206 with exact Content-Range and data.
+        for start, end in ((0, 0), (123, 4218), (19900, 19999)):
+            status, hdrs, body = self._http_req(port, 'GET', path, {'Range': 'bytes=%d-%d' % (start, end)})
+            self.assertEqual(status, 206)
+            self.assertEqual(hdrs.get('Content-Range'), 'bytes %d-%d/%d' % (start, end, len(self.data)))
+            self.assertEqual(hdrs.get('Content-Length'), str(end - start + 1))
+            self.assertEqual(body, self.data[start:end + 1])
+
+        # Missing or unsatisfiable Range returns 416.
+        status, hdrs, _ = self._http_req(port, 'GET', path)
+        self.assertEqual(status, 416)
+        self.assertEqual(hdrs.get('Content-Range'), 'bytes */%d' % len(self.data))
+        status, _, _ = self._http_req(port, 'GET', path, {'Range': 'bytes=20000-20010'})
+        self.assertEqual(status, 416)
+
+        # Wrong token, missing token, traversal, and query string all return 403.
+        bad_paths = (
+            '/' + ('0' * 64) + '/p21-system.img',
+            '/p21-system.img',
+            '/',
+            '/' + srv.token + '/../p21-system.img',
+            path + '?extra=1',
+        )
+        for bad in bad_paths:
+            status, _, _ = self._http_req(port, 'GET', bad, {'Range': 'bytes=0-15'})
+            self.assertEqual(status, 403, bad)
+            status, _, _ = self._http_req(port, 'HEAD', bad)
+            self.assertEqual(status, 403, bad)
+
+        # Disallowed methods return 405 on valid token and 403 on wrong token.
+        status, _, _ = self._http_req(port, 'POST', path)
+        self.assertEqual(status, 405)
+        status, _, _ = self._http_req(port, 'POST', '/' + ('0' * 64) + '/p21-system.img')
+        self.assertEqual(status, 403)
+
+        # Stopping closes the listening socket.
+        srv.stop()
+        self.assertTrue(srv.stopped)
+        self._assert_port_closed(port)
+
+    def test_range_server_refuses_non_loopback_bind(self):
+        # Private-range classification is what this checks: these are range boundaries, not hosts (fixture-address exception).
+        for bad_host in ('0.0.0.0', '', '192.168.0.1', '10.0.0.1', '198.51.100.10', 'localhost'):
+            with self.assertRaises(ValueError):
+                inst.SingleFileRangeServer(self.sys_img, bad_host)
+
+    def test_range_server_bounds_concurrent_connections(self):
+        srv = inst.SingleFileRangeServer(self.sys_img, '127.0.0.1', max_connections=2)
+        srv.start()
+        self.addCleanup(srv.stop)
+
+        # Hold 2 idle connections open (consuming all semaphore slots).
+        held = []
+        try:
+            for _ in range(2):
+                s = socket.create_connection(('127.0.0.1', srv.port), timeout=2)
+                held.append(s)
+            # Wait briefly for the accept loop to acquire both slots.
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and srv._httpd._conn_sem._value > 0:
+                time.sleep(0.01)
+            self.assertEqual(srv._httpd._conn_sem._value, 0)
+
+            # A 3rd connection must be closed immediately instead of spawning another worker.
+            extra = socket.create_connection(('127.0.0.1', srv.port), timeout=2)
+            try:
+                extra.settimeout(2.0)
+                extra.sendall(b'HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+                self.assertEqual(extra.recv(64), b'')
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+            finally:
+                extra.close()
+        finally:
+            for s in held:
+                s.close()
+
+        # Once the held connections close, new requests succeed again.
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and srv._httpd._conn_sem._value < 2:
+            time.sleep(0.02)
+        status, _, _ = self._http_req(srv.port, 'HEAD', srv.expected_path)
+        self.assertEqual(status, 200)
+
+    def test_range_server_transfer_limit_returns_403_and_stops(self):
+        srv = inst.SingleFileRangeServer(self.sys_img, '127.0.0.1', max_bytes=32)
+        srv.start()
+        self.addCleanup(srv.stop)
+        status, _, body = self._http_req(srv.port, 'GET', srv.expected_path, {'Range': 'bytes=0-31'})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.data[:32])
+        status, _, _ = self._http_req(srv.port, 'GET', srv.expected_path, {'Range': 'bytes=0-0'})
+        self.assertEqual(status, 403)
+        srv.stop()
+        self.assertTrue(srv.stopped)
+
+    def test_run_ssh_adopt_reverse_tunnel_stdin_and_host_key_pinning(self):
+        captured = {}
+
+        class FakeStdin:
+            def __init__(self):
+                self.buf = []
+                self.closed = False
+
+            def write(self, s):
+                self.buf.append(s)
+
+            def flush(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                captured['cmd'] = list(cmd)
+                captured['kwargs'] = kwargs
+                # Snapshot known_hosts while the process is running (before finally unlinks it).
+                for arg in cmd:
+                    if arg.startswith('UserKnownHostsFile='):
+                        raw_kh = arg.split('=', 1)[1]
+                        captured['kh_raw'] = raw_kh
+                        kh = raw_kh[1:-1] if len(raw_kh) >= 2 and raw_kh[0] == '"' and raw_kh[-1] == '"' else raw_kh
+                        captured['kh_path'] = kh
+                        with open(kh, 'r', encoding='utf-8') as f:
+                            captured['kh_content'] = f.read()
+                        if os.name != 'nt':
+                            captured['kh_mode'] = os.stat(kh).st_mode & 0o777
+                self.stdin = FakeStdin()
+                self.stdout = io.StringIO('Done. Alexa is ready.\n')
+                self.returncode = 0
+
+            def wait(self):
+                captured['stdin_data'] = ''.join(self.stdin.buf)
+                captured['stdin_closed'] = self.stdin.closed
+                return self.returncode
+
+            def kill(self):
+                pass
+
+        saved_popen = inst.subprocess.Popen
+        self.addCleanup(setattr, inst.subprocess, 'Popen', saved_popen)
+        inst.subprocess.Popen = FakeProc
+
+        url = 'http://127.0.0.1:45678/' + ('a' * 64) + '/p21-system.img'
+        host_key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHostKey1234567890'
+        rc, lines = inst.run_ssh_adopt(
+            '198.51.100.10', url,
+            identity='/tmp/fake-id',
+            local_port=54321,
+            remote_port=45678,
+            host_keys=[host_key],
+            on_line=None,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(lines, ['Done. Alexa is ready.'])
+
+        cmd = captured['cmd']
+        # URL and token must NEVER appear in ssh argv; passed on stdin instead.
+        self.assertNotIn('a' * 64, ' '.join(cmd))
+        self.assertNotIn(url, ' '.join(cmd))
+        self.assertEqual(captured['stdin_data'], url + '\n')
+        self.assertTrue(captured['stdin_closed'])
+
+        # Reverse tunnel and remote flags must be present.
+        self.assertIn('ExitOnForwardFailure=yes', cmd)
+        self.assertIn('127.0.0.1:45678:127.0.0.1:54321', cmd)
+        self.assertEqual(cmd[-1], 'techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -')
+
+        # Host key pinning must use StrictHostKeyChecking=yes, quote UserKnownHostsFile,
+        # and clean up the 0600 temp file.
+        self.assertIn('StrictHostKeyChecking=yes', cmd)
+        self.assertNotIn('StrictHostKeyChecking=accept-new', cmd)
+        self.assertTrue(captured['kh_raw'].startswith('"') and captured['kh_raw'].endswith('"'),
+                        captured['kh_raw'])
+        self.assertEqual(captured['kh_content'], '198.51.100.10 %s\n' % host_key)
+        if os.name != 'nt':
+            self.assertEqual(captured['kh_mode'], 0o600)
+        self.assertFalse(os.path.exists(captured['kh_path']))
+
+        # Spaces in the temporary directory path stay inside the quoted UserKnownHostsFile option.
+        space_dir = os.path.join(self.tmp, 'dir with spaces')
+        os.makedirs(space_dir, exist_ok=True)
+        saved_tempdir = inst.tempfile.tempdir
+        self.addCleanup(setattr, inst.tempfile, 'tempdir', saved_tempdir)
+        inst.tempfile.tempdir = space_dir
+        captured.clear()
+        rc, _ = inst.run_ssh_adopt(
+            '198.51.100.10', url,
+            local_port=54321,
+            remote_port=45678,
+            host_keys=[host_key],
+            on_line=None,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn('dir with spaces', captured['kh_path'])
+        self.assertEqual(captured['kh_raw'], '"%s"' % captured['kh_path'])
+        self.assertFalse(os.path.exists(captured['kh_path']))
+
+    def test_run_ssh_adopt_and_adopt_step_fail_closed_without_host_keys(self):
+        spawned = []
+
+        def boom_popen(*args, **kwargs):
+            spawned.append(args)
+            raise AssertionError('ssh must not be spawned without pinned host keys')
+
+        saved_popen = inst.subprocess.Popen
+        self.addCleanup(setattr, inst.subprocess, 'Popen', saved_popen)
+        inst.subprocess.Popen = boom_popen
+
+        url = 'http://127.0.0.1:45678/' + ('a' * 64) + '/p21-system.img'
+        for bad_keys in (None, [], ['not-a-valid-host-key']):
+            notes = []
+            rc, lines = inst.run_ssh_adopt(
+                '198.51.100.10', url,
+                local_port=54321,
+                remote_port=45678,
+                host_keys=bad_keys,
+                on_line=notes.append,
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(spawned)
+            joined = '\n'.join(lines)
+            self.assertIn('no pinned SSH host key', joined)
+            self.assertIn('--ssh-host-key', joined)
+            self.assertEqual(notes, lines)
+
+        # adopt_vendor_wake with the default runner must refuse BEFORE starting
+        # SingleFileRangeServer or probing TCP/22.
+        server_started = []
+
+        class FailServer:
+            def __init__(self, *args, **kwargs):
+                server_started.append(True)
+                raise AssertionError('HTTP server must not start without pinned SSH host keys')
+
+        notes = []
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_host_keys=None,
+            server_cls=FailServer,
+            wait_ssh=0,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self.assertFalse(server_started)
+        self.assertTrue(any('no pinned SSH host key' in n and '--ssh-host-key' in n for n in notes), notes)
+
+    def test_parse_and_read_unit_ssh_host_keys(self):
+        sample = (
+            'Public host key portion is:\n'
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1 root@athena\n'
+            'Fingerprint: sha1!! aa:bb:cc\n'
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1 duplicate\n'
+            'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIUnitKey2\n'
+        )
+        self.assertEqual(inst.parse_ssh_host_keys(sample), [
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1',
+            'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIUnitKey2',
+        ])
+
+        seen_cmds = []
+
+        class FakeConsole:
+            def run(self, cmd, timeout=4):
+                seen_cmds.append(cmd)
+                return sample
+
+        self.assertEqual(inst.unit_ssh_host_keys(FakeConsole(), wait=1), [
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1',
+            'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIUnitKey2',
+        ])
+        self.assertEqual(len(seen_cmds), 1)
+        self.assertIn('/data/techo5-linux/dropbear/dropbear_*_host_key', seen_cmds[0])
+        self.assertIn('-f /data/techo5-linux/dropbear/dropbear_ed25519_host_key', seen_cmds[0])
+
+    def test_adopt_step_with_fake_ssh_fetches_ranges_and_stops_server(self):
+        seen = {}
+        notes = []
+
+        def fake_ssh(host, url, identity=None, timeout=None, on_line=None,
+                     local_port=None, remote_port=None, host_keys=None):
+            seen['host'] = host
+            seen['url'] = url
+            seen['identity'] = identity
+            seen['timeout'] = timeout
+            seen['local_port'] = local_port
+            seen['remote_port'] = remote_port
+            seen['host_keys'] = host_keys
+            parsed = urllib.parse.urlparse(url)
+            self.assertEqual(parsed.hostname, '127.0.0.1')
+            self.assertEqual(parsed.port, remote_port)
+
+            status, hdrs, _ = self._http_req(local_port, 'HEAD', parsed.path)
+            self.assertEqual(status, 200)
+            self.assertEqual(int(hdrs['Content-Length']), len(self.data))
+
+            status, hdrs, body = self._http_req(local_port, 'GET', parsed.path, {'Range': 'bytes=512-1023'})
+            self.assertEqual(status, 206)
+            self.assertEqual(hdrs['Content-Range'], 'bytes 512-1023/%d' % len(self.data))
+            self.assertEqual(body, self.data[512:1024])
+
+            # Wrong token must be refused with 403 even while the job is active.
+            status, _, _ = self._http_req(local_port, 'GET', '/' + ('f' * 64) + '/p21-system.img',
+                                          {'Range': 'bytes=0-15'})
+            self.assertEqual(status, 403)
+
+            lines = ['Checking the file...', 'This is for athena.', 'Done. Alexa is ready.']
+            for line in lines:
+                on_line(line)
+            return 0, lines
+
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_identity='/tmp/fake-key',
+            ssh_host_keys=['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1'],
+            ssh_runner=fake_ssh,
+            remote_port_fn=lambda: 45123,
+            on_line=notes.append,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(seen['host'], '198.51.100.10')
+        self.assertEqual(seen['identity'], '/tmp/fake-key')
+        self.assertEqual(seen['remote_port'], 45123)
+        self.assertEqual(seen['host_keys'], ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1'])
+        self.assertRegex(seen['url'], r'^http://127\.0\.0\.1:45123/[0-9a-f]{64}/p21-system\.img$')
+        self.assertIn('This is for athena.', notes)
+        self.assertTrue(any('copied from p21-system.img' in n for n in notes), notes)
+        # Server must be stopped immediately after the job completes.
+        self._assert_port_closed(seen['local_port'])
+
+    def test_adopt_step_missing_engine_and_ssh_error_stop_server(self):
+        notes = []
+        ports = []
+
+        def fake_no_engine(host, url, identity=None, timeout=None, on_line=None,
+                           local_port=None, remote_port=None, host_keys=None):
+            ports.append(local_port)
+            msg = 'no Amazon wake engine found in this file'
+            on_line(msg)
+            return 1, [msg]
+
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_runner=fake_no_engine,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any('no Amazon wake engine' in n and 'still succeeded' in n for n in notes), notes)
+        self._assert_port_closed(ports[-1])
+
+        notes.clear()
+
+        def fake_boom(host, url, identity=None, timeout=None, on_line=None,
+                      local_port=None, remote_port=None, host_keys=None):
+            ports.append(local_port)
+            raise OSError('ssh failed to launch')
+
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_runner=fake_boom,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any('still succeeded' in n for n in notes), notes)
+        self._assert_port_closed(ports[-1])
+
+    def test_adopt_step_skips_cleanly_when_backup_or_ssh_missing(self):
+        called = []
+
+        def fail_if_called(*args, **kwargs):
+            called.append(True)
+            return 0, []
+
+        # Missing backup file.
+        notes = []
+        ok = inst.adopt_vendor_wake(
+            sys_img=os.path.join(self.tmp, 'missing.img'),
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_runner=fail_if_called,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self.assertFalse(called)
+        self.assertTrue(any('not found' in n for n in notes), notes)
+
+        # Backup is not Fire OS.
+        notes = []
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=True,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_runner=fail_if_called,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self.assertFalse(called)
+        self.assertTrue(any('not Fire OS' in n for n in notes), notes)
+
+        # SSH not configured.
+        notes = []
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=False,
+            ssh_runner=fail_if_called,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self.assertFalse(called)
+        self.assertTrue(any('SSH is not set up' in n for n in notes), notes)
+
+    @unittest.skipUnless(BASH, 'needs a POSIX shell (Git Bash on Windows)')
+    def test_installer_main_no_vendor_wake_and_fake_ssh(self):
+        saved_tables = dict(inst.KNOWN_AMP_TABLES)
+        saved_runner = inst.run_ssh_adopt
+        self.addCleanup(lambda: (inst.KNOWN_AMP_TABLES.clear(), inst.KNOWN_AMP_TABLES.update(saved_tables)))
+        self.addCleanup(setattr, inst, 'run_ssh_adopt', saved_runner)
+
+        inst.KNOWN_AMP_TABLES.update(known_for_made_up())
+        store = os.path.join(self.tmp, 'system.img')
+        with open(store, 'wb') as f:
+            f.write(store_image())
+        boot = os.path.join(self.tmp, 'boot.img')
+        with open(boot, 'wb') as f:
+            f.write(techo5_boot())
+        pub = os.path.join(self.tmp, 'id_ed25519.pub')
+        with open(pub, 'w') as f:
+            f.write('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample made-up\n')
+
+        calls = []
+
+        def fake_ssh(host, url, identity=None, timeout=None, on_line=None,
+                     local_port=None, remote_port=None, host_keys=None):
+            parsed = urllib.parse.urlparse(url)
+            status, _, body = self._http_req(local_port, 'GET', parsed.path, {'Range': 'bytes=0-15'})
+            self.assertEqual(status, 206)
+            self.assertEqual(len(body), 16)
+            calls.append((host, url, local_port))
+            on_line('Done. Alexa is ready.')
+            return 0, ['Done. Alexa is ready.']
+
+        inst.run_ssh_adopt = fake_ssh
+
+        # With --no-vendor-wake, the step is skipped and fake_ssh is not called.
+        run1 = os.path.join(self.tmp, 'run1')
+        u1 = FakeTWRP(os.path.join(run1, 'unit'), boot=stock_boot())
+        out, err = run_installer(u1, ['--image', store, '--boot', boot, '--ssh-key', pub,
+                                      '--ssh-host', '198.51.100.10', '--no-vendor-wake'], run1)
+        self.assertIsNone(err, out)
+        self.assertIn('skipped (--no-vendor-wake)', out)
+        self.assertEqual(calls, [])
+
+        # Without --no-vendor-wake, the installer serves p21-system.img on 127.0.0.1, runs SSH, and stops the server.
+        run2 = os.path.join(self.tmp, 'run2')
+        u2 = FakeTWRP(os.path.join(run2, 'unit'), boot=stock_boot())
+        out, err = run_installer(u2, ['--image', store, '--boot', boot, '--ssh-key', pub,
+                                      '--ssh-host', '198.51.100.10'], run2)
+        self.assertIsNone(err, out)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], '198.51.100.10')
+        self.assertIn('Done. Alexa is ready.', out)
+        self.assertIn("Amazon's wake engine copied", out)
+        self._assert_port_closed(calls[0][2])
 
 
 if __name__ == '__main__':

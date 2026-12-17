@@ -1,0 +1,439 @@
+package setup
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/rangefeed"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/upload"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+)
+
+func init() {
+	routes["/setup/vendor-wake/upload"] = (*Feature).vendorWakeUpload
+}
+
+// Package hooks overridden in tests.
+var (
+	vendorWakeOfferable = upload.Offerable
+	vendorWakeStoreDir  = vendorwake.StoreDir
+	vendorWakeBoard     = func() string { return layout.Board }
+
+	vwTokenOnce sync.Once
+	vwTokenKey  [32]byte
+)
+
+// vendorWakeToken derives a session-bound WebSocket handshake token via HMAC-SHA256
+// under a per-process random key so the HttpOnly session cookie value is never embedded
+// directly in rendered HTML or inline script.
+func vendorWakeToken(sessionToken string) string {
+	vwTokenOnce.Do(func() {
+		if _, err := rand.Read(vwTokenKey[:]); err != nil {
+			panic("setup: vendor-wake token key: " + err.Error())
+		}
+	})
+	mac := hmac.New(sha256.New, vwTokenKey[:])
+	mac.Write([]byte("vendor-wake-ws:"))
+	mac.Write([]byte(sessionToken))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func callCancels(cancels []context.CancelFunc) {
+	for _, fn := range cancels {
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+func (f *Feature) cancelVendorWakeTokenLocked(token string) []context.CancelFunc {
+	m := f.vwCancels[token]
+	if len(m) == 0 {
+		return nil
+	}
+	delete(f.vwCancels, token)
+	out := make([]context.CancelFunc, 0, len(m))
+	for _, fn := range m {
+		out = append(out, fn)
+	}
+	return out
+}
+
+func (f *Feature) cancelAllVendorWakeLocked() []context.CancelFunc {
+	if len(f.vwCancels) == 0 {
+		return nil
+	}
+	var out []context.CancelFunc
+	for token, m := range f.vwCancels {
+		for _, fn := range m {
+			out = append(out, fn)
+		}
+		delete(f.vwCancels, token)
+	}
+	return out
+}
+
+// claimVendorWake reserves the single WebSocket upload slot ahead of protocol upgrade
+// and returns the setup page's hard closing deadline.
+func (f *Feature) claimVendorWake(token string) (id uint64, deadline time.Time, ok, busy bool) {
+	now := time.Now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.on(now) {
+		return 0, time.Time{}, false, false
+	}
+	if _, live := f.live[token]; !live {
+		return 0, time.Time{}, false, false
+	}
+	if f.vwOpen > 0 {
+		return 0, time.Time{}, false, true
+	}
+	f.vwOpen++
+	f.vwNextID++
+	return f.vwNextID, f.openedAt.Add(life), true, false
+}
+
+// attachVendorWakeCancel binds cancel to an active vendor-wake slot; it returns false
+// if the session ended or the page closed while the handshake was completing.
+func (f *Feature) attachVendorWakeCancel(token string, id uint64, cancel context.CancelFunc) bool {
+	now := time.Now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.on(now) {
+		return false
+	}
+	if _, live := f.live[token]; !live {
+		return false
+	}
+	if f.vwCancels == nil {
+		f.vwCancels = map[string]map[uint64]context.CancelFunc{}
+	}
+	if f.vwCancels[token] == nil {
+		f.vwCancels[token] = map[uint64]context.CancelFunc{}
+	}
+	f.vwCancels[token][id] = cancel
+	return true
+}
+
+func (f *Feature) releaseVendorWake(token string, id uint64) {
+	f.mu.Lock()
+	if f.vwOpen > 0 {
+		f.vwOpen--
+	}
+	if m := f.vwCancels[token]; m != nil {
+		delete(m, id)
+		if len(m) == 0 {
+			delete(f.vwCancels, token)
+		}
+	}
+	f.mu.Unlock()
+}
+
+// vendorWakeLocales returns the candidate Fire OS keyword locales for this unit's
+// current language and region settings, matching detect's vendor backend.
+func vendorWakeLocales() []string {
+	c := config.Get()
+	lang := strings.TrimSpace(c.Screen.Language)
+	if lang == "" {
+		lang = c.Brain.Language
+	}
+	return vendorwake.CandidateLocales(lang, c.Home.Place.Country)
+}
+
+// vendorWakeUpload upgrades a signed-in setup-page WebSocket and adopts Amazon's
+// Pryon wake-word engine from an owner-selected Fire OS backup or update file
+// streamed on demand over rangefeed.
+func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
+	if !vendorWakeOfferable() {
+		web.Refuse(w, "not found", http.StatusNotFound)
+		return
+	}
+	token, in := f.session(r)
+	if !in {
+		web.Refuse(w, tr("web_wakewords_not_let_in"), http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodGet {
+		web.Refuse(w, tr("web_vw_get_only"), http.StatusMethodNotAllowed)
+		return
+	}
+	if upload.Busy() {
+		web.Refuse(w, tr("web_vw_err_busy"), http.StatusConflict)
+		return
+	}
+	slotID, pageDeadline, ok, busy := f.claimVendorWake(token)
+	if busy {
+		web.Refuse(w, tr("web_vw_err_busy"), http.StatusConflict)
+		return
+	}
+	if !ok {
+		web.Refuse(w, tr("web_wakewords_not_let_in"), http.StatusForbidden)
+		return
+	}
+	defer f.releaseVendorWake(token, slotID)
+
+	up := rangefeed.NewUpgrader()
+	up.Error = func(w http.ResponseWriter, r *http.Request, status int, reason error) {
+		web.Refuse(w, reason.Error(), status)
+	}
+	conn, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+
+	wsCtx, wsCancel := context.WithDeadline(r.Context(), pageDeadline)
+	defer wsCancel()
+	if !f.attachVendorWakeCancel(token, slotID, wsCancel) {
+		wsCancel()
+		_ = conn.Close()
+		return
+	}
+
+	touchSession := func() {
+		if !f.letIn(token) {
+			wsCancel()
+			return
+		}
+		f.used()
+	}
+
+	board := vendorWakeBoard()
+	store := vendorWakeStoreDir
+	locales := vendorWakeLocales()
+
+	srcOpts := upload.SourceOptions()
+	srcOpts.OnFetch = func(_, _ int64) {
+		touchSession()
+	}
+
+	opts := rangefeed.ServeOptions{
+		ExpectedToken: vendorWakeToken(token),
+		JobTimeout:    rangefeed.DefaultJobTimeout,
+		Source:        srcOpts,
+		FormatError:   formatVendorWakeError,
+	}
+
+	var adopted vendorwake.Result
+	err = rangefeed.ServeConn(wsCtx, conn, opts, func(jobCtx context.Context, job *rangefeed.Job) (rangefeed.Done, error) {
+		res, err := upload.RunWithHooks(jobCtx, job, board, store, locales, upload.Hooks{
+			FormatProgress: formatVendorWakeProgress,
+			OnActivity:     touchSession,
+		})
+		if err != nil {
+			return rangefeed.Done{}, err
+		}
+		adopted = res
+		touchSession()
+		whenIdle.ask() // let Home Assistant refresh what wake words the device can hear
+		dev, _ := upload.BoardFor(board)
+		return rangefeed.Done{
+			Device:       dev,
+			Build:        res.BuildID,
+			PryonSHA256:  res.PryonSHA256,
+			LinkerSHA256: res.LinkerSHA256,
+			UnseenBuild:  res.UnseenBuild,
+			Locales:      res.Locales,
+			Message:      tr("web_vw_done"),
+		}, nil
+	})
+	if err != nil {
+		slog.Warn("setup page: vendor-wake upload ended with error", "err", err)
+		return
+	}
+	slog.Info("setup page: vendor-wake engine adopted from browser file",
+		"build_id", adopted.BuildID,
+		"pryon_sha256", adopted.PryonSHA256,
+		"linker_sha256", adopted.LinkerSHA256,
+		"unseen_build", adopted.UnseenBuild)
+}
+
+func formatVendorWakeProgress(ev upload.ProgressEvent) string {
+	switch ev.Stage {
+	case upload.StageChecking:
+		return tr("web_vw_checking")
+	case upload.StageIdentified:
+		if ev.Build != "" {
+			return trf("web_vw_identified_build_s_s", ev.Device, ev.Build)
+		}
+		return trf("web_vw_identified_s", ev.Device)
+	case upload.StageReading:
+		return trf("web_vw_reading_s_s", upload.FormatMB(ev.Read), upload.FormatMB(ev.Total))
+	case upload.StageCopying:
+		return tr("web_vw_copying")
+	case upload.StageVerifying:
+		return tr("web_vw_verifying")
+	case upload.StageDone:
+		return tr("web_vw_done")
+	default:
+		return ""
+	}
+}
+
+func formatVendorWakeError(err error) rangefeed.ErrorMsg {
+	kind, got, want := upload.ClassifyError(err)
+	switch kind {
+	case upload.ErrKindWrongBoard:
+		if got != "" && want != "" {
+			return rangefeed.ErrorMsg{
+				Code:    string(kind),
+				Message: trf("web_vw_err_wrong_board_s_s", got, want),
+			}
+		}
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_wrong_board")}
+	case upload.ErrKindIncremental:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_incremental")}
+	case upload.ErrKindEncrypted:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_encrypted")}
+	case upload.ErrKindNoEngine:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_no_engine")}
+	case upload.ErrKindTooLarge:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_too_large")}
+	case upload.ErrKindTimeout:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_timeout")}
+	case upload.ErrKindCanceled:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_canceled")}
+	case upload.ErrKindBusy:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_busy")}
+	case upload.ErrKindAuth:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: tr("web_vw_err_auth")}
+	case upload.ErrKindLowResources:
+		return rangefeed.ErrorMsg{Code: string(kind), Message: "Not enough free memory or temporary storage on this device to run adoption right now."}
+	default:
+		return rangefeed.ErrorMsg{Code: string(upload.ErrKindUnreadable), Message: tr("web_vw_err_unreadable")}
+	}
+}
+
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// vendorWakeBlock renders the browser-driven Fire OS wake-engine adoption block
+// inside the Wake words section. Callers only invoke it when vendorWakeOfferable
+// is true.
+func vendorWakeBlock(w http.ResponseWriter, token string) {
+	fmt.Fprintf(w, `<hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
+	 <p style="margin-top:0"><strong>%s</strong></p>
+	 <p class="note" style="margin-top:.2em">%s</p>
+	 <label for="vwfile">%s</label>
+	 <input id="vwfile" type="file">
+	 <p><button type="button" id="vwstart">%s</button>
+	 <button type="button" id="vwcancel" class="quiet" hidden style="margin-left:.5em">%s</button></p>
+	 <p id="vwsays" class="note"></p>
+	 <script>
+	 (() => {
+	   const input = document.getElementById('vwfile');
+	   const start = document.getElementById('vwstart');
+	   const cancel = document.getElementById('vwcancel');
+	   const say = document.getElementById('vwsays');
+	   let ws = null;
+	   let finished = false;
+	   const reset = () => {
+	     ws = null;
+	     start.disabled = false;
+	     input.disabled = false;
+	     cancel.hidden = true;
+	     cancel.disabled = false;
+	   };
+	   const sendSlice = async (sock, file, msg) => {
+	     try {
+	       const buf = await file.slice(msg.off, msg.off + msg.len).arrayBuffer();
+	       if (sock !== ws || sock.readyState !== WebSocket.OPEN || finished) return;
+	       const out = new Uint8Array(8 + buf.byteLength);
+	       const dv = new DataView(out.buffer);
+	       dv.setUint32(0, Math.floor(msg.id / 4294967296), false);
+	       dv.setUint32(4, msg.id >>> 0, false);
+	       out.set(new Uint8Array(buf), 8);
+	       sock.send(out.buffer);
+	     } catch (e) {
+	       if (sock === ws && !finished) {
+	         finished = true;
+	         say.textContent = %s;
+	         try { sock.close(); } catch (_) {}
+	         reset();
+	       }
+	     }
+	   };
+	   start.addEventListener('click', () => {
+	     const file = input.files[0];
+	     if (!file) { say.textContent = %s; return; }
+	     finished = false;
+	     start.disabled = true;
+	     input.disabled = true;
+	     cancel.hidden = false;
+	     cancel.disabled = false;
+	     say.textContent = %s;
+	     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+	     const sock = new WebSocket(proto + '//' + location.host + '/setup/vendor-wake/upload');
+	     sock.binaryType = 'arraybuffer';
+	     ws = sock;
+	     sock.addEventListener('open', () => {
+	       sock.send(JSON.stringify({op: 'hello', token: %s, size: file.size, name: file.name}));
+	     });
+	     sock.addEventListener('message', (ev) => {
+	       if (typeof ev.data !== 'string') return;
+	       let msg;
+	       try { msg = JSON.parse(ev.data); } catch (e) { return; }
+	       if (msg.op === 'read') {
+	         sendSlice(sock, file, msg);
+	       } else if (msg.op === 'progress') {
+	         if (msg.message) say.textContent = msg.message;
+	       } else if (msg.op === 'done') {
+	         finished = true;
+	         say.textContent = msg.message || %s;
+	         reset();
+	         setTimeout(() => location.reload(), 1500);
+	       } else if (msg.op === 'error') {
+	         finished = true;
+	         say.textContent = msg.message || %s;
+	         reset();
+	       }
+	     });
+	     sock.addEventListener('close', () => {
+	       if (!finished) {
+	         finished = true;
+	         say.textContent = %s;
+	         reset();
+	       }
+	     });
+	   });
+	   cancel.addEventListener('click', () => {
+	     if (!ws || finished) return;
+	     cancel.disabled = true;
+	     say.textContent = %s;
+	     if (ws.readyState === WebSocket.OPEN) {
+	       ws.send(JSON.stringify({op: 'cancel'}));
+	     } else {
+	       try { ws.close(); } catch (_) {}
+	     }
+	   });
+	 })();
+	 </script>`,
+		tr("web_vw_heading"),
+		tr("web_vw_note"),
+		tr("web_vw_file_label"),
+		tr("web_vw_start"),
+		tr("web_vw_cancel"),
+		trJS("web_vw_err_unreadable"),
+		trJS("web_vw_choose_file"),
+		trJS("web_vw_checking"),
+		jsString(vendorWakeToken(token)),
+		trJS("web_vw_done"),
+		trJS("web_vw_err_unreadable"),
+		trJS("web_vw_err_canceled"),
+		trJS("web_vw_canceling"),
+	)
+}

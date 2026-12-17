@@ -30,6 +30,12 @@ const (
 	DefaultUID = 1990
 	DefaultGID = 1990
 
+	// ExtractUID and ExtractGID are the dedicated unprivileged numeric IDs the
+	// sandboxed vendorwake-exec extract parser runs under (distinct from the
+	// bionic helper's 1990 within the reserved 1990-1999 range).
+	ExtractUID = 1991
+	ExtractGID = 1991
+
 	// ReservedUIDMin and ReservedUIDMax bound the dedicated unprivileged UID/GID
 	// range reserved for sandboxed vendor-wake helpers. Zero (root) and any ID
 	// outside this range are rejected.
@@ -46,6 +52,22 @@ const (
 	// DefaultRootDir is the fixed mount point where the child mounts its private
 	// tmpfs root inside its mount namespace.
 	DefaultRootDir = "/run/techo5/vw-root"
+
+	// DefaultExtractRootDir is the empty 0555 directory into which the parser
+	// child chroots before parsing untrusted upload bytes.
+	DefaultExtractRootDir = "/run/techo5/vw-extract-root"
+
+	// ExtractRangeFD and ExtractOutFD are the two protocol file descriptors
+	// inherited by vendorwake-exec extract (ExtraFiles[0] and ExtraFiles[1]).
+	ExtractRangeFD = 3
+	ExtractOutFD   = 4
+
+	// ExtractNofileLimit caps open file descriptors in the confined parser child.
+	ExtractNofileLimit uint64 = 8
+
+	// ExtractMemoryLimitBytes caps memory (via memory cgroup where present, else
+	// RLIMIT_AS) for the confined parser child (512 MiB).
+	ExtractMemoryLimitBytes uint64 = 512 * 1024 * 1024
 
 	// DefaultMemoryLimitBytes caps RLIMIT_AS for the helper process (applied by
 	// pryon_stream itself via -A before dlopen, never by the Go launcher).
@@ -374,6 +396,55 @@ func (c ChildConfig) Validate() error {
 func ValidateReservedID(label string, id int) error {
 	if id < ReservedUIDMin || id > ReservedUIDMax {
 		return fmt.Errorf("%s %d is outside reserved range %d-%d", label, id, ReservedUIDMin, ReservedUIDMax)
+	}
+	return nil
+}
+
+// ExtractSandboxConfig configures child-side confinement for vendorwake-exec extract.
+type ExtractSandboxConfig struct {
+	// RootDir is the empty 0555 directory prepared by the parent for chroot.
+	RootDir string
+	// UID and GID are the unprivileged IDs (within 1990-1999) the parser drops to.
+	UID int
+	GID int
+	// ParentPID is echod's PID in the parent namespace for liveness verification.
+	ParentPID int
+	// MemoryLimitBytes caps memory (512 MiB default) via memcg where present,
+	// falling back to RLIMIT_AS when no memory controller is mounted.
+	MemoryLimitBytes uint64
+	// Trace writes step-by-step confinement trace lines to stderr.
+	Trace bool
+	// TestUnprivileged skips root-only confinement steps (chroot, setresuid/gid,
+	// namespaces, memcg, NPROC=0, seccomp) ONLY when running as non-root in tests.
+	// Refused unconditionally if euid == 0.
+	TestUnprivileged bool
+}
+
+// Validate checks ExtractSandboxConfig fields before confinement runs.
+func (c ExtractSandboxConfig) Validate() error {
+	if c.MemoryLimitBytes > MaxMemoryLimitBytes {
+		return fmt.Errorf("memory_limit_bytes %d exceeds maximum %d", c.MemoryLimitBytes, MaxMemoryLimitBytes)
+	}
+	if c.TestUnprivileged {
+		return nil
+	}
+	if err := checkAbsCleanPath("root_dir", c.RootDir); err != nil {
+		return err
+	}
+	if c.RootDir == "/" {
+		return errors.New("root_dir must not be /")
+	}
+	if err := ValidateReservedID("uid", c.UID); err != nil {
+		return err
+	}
+	if err := ValidateReservedID("gid", c.GID); err != nil {
+		return err
+	}
+	if c.ParentPID <= 0 {
+		return fmt.Errorf("parent_pid must be > 0, got %d", c.ParentPID)
+	}
+	if c.MemoryLimitBytes == 0 {
+		return errors.New("memory_limit_bytes must be > 0")
 	}
 	return nil
 }

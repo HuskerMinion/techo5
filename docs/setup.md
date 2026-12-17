@@ -2147,6 +2147,42 @@ Or, through Home Assistant:
 3. Pick the new wake word in the device's **Wake word** list, on the Assist satellite in Home
    Assistant. The device downloads it from Home Assistant and keeps it.
 
+### Alexa with Amazon's own engine
+
+Where a device can run it, **Alexa (Amazon's engine)** is one more choice of wake word: "Alexa" heard by
+Amazon's own wake word engine instead of microWakeWord, run sandboxed on the device. TECHO5 ships none
+of Amazon's files and downloads none. An Echo Dot that still has Fire OS on it copies the engine from
+its own Fire OS when you choose it ([#866](https://github.com/HuskerMinion/techo5/issues/866)).
+
+A device without its Fire OS can take the engine from a file of yours, on the setup page under the wake
+words: **Amazon's engine for Alexa: use your own Fire OS files**. The block shows only where the
+engine can run. Choose one of these, then **Start**:
+
+- **This device's own Fire OS backup**: of its system, made before TECHO5 went on it (the
+  installer's backup, or a TWRP backup).
+- **Amazon's full update file for this model**: the `update-kindle-<model>-….bin` Amazon publishes
+  for it. Where to get it is up to you; TECHO5 doesn't point to one.
+
+The file must be for this model. The device checks the model the file names, both in the update's own
+details and in the system inside it, and refuses one made for another model with **This file is for
+athena; this is a cronos.** (the Fire OS names: cronos is the Echo Show 5 2nd gen, athena the Echo Show
+8 2nd gen). An incremental update, an encrypted backup or a file with no engine in it is refused too,
+and nothing is kept.
+
+**What it reads, and how long it takes.** The file stays in your browser: the device reads the parts it
+needs over your network, so keep the page open and the computer awake until it says **Done**. From a
+backup image it reads only tens of MB. An update file is large (about 1.4 GB for the Echo Show 5 2nd
+gen), and an Echo Show's is block-based, which the device reads through a few times: about 2.5 GB in all
+for that one, so allow several minutes on Wi-Fi. A file can be up to 4 GB, and a job stops after 20
+minutes.
+
+**What it keeps.** Only the engine (Amazon's wake word library, the libraries it needs and the system's
+linker) and the "Alexa" models for US English and the device's language, about 30 to 65 MB in the
+device's store. The file is read in a confined helper that can't write files or reach the network, the
+files it picks out are checked again before anything is kept, and nothing is sent anywhere else. A
+language whose model Amazon keeps in a shared folder (French and Italian on the Echo Show 5 2nd gen, for
+example) gets that model too.
+
 ### The volume down word
 
 Music loud enough can drown out the wake word. A word of your own can turn it down with no wake

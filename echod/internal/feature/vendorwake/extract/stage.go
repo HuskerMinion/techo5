@@ -1,0 +1,1173 @@
+package extract
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+)
+
+const (
+	stageRequiredLocale  = "en-US"
+	stageKeywordWord     = "ALEXA"
+	stageMaxLocalesInput = 256
+	stageCopyBufSize     = 32 * 1024
+)
+
+// StageLimits bounds what Stage may copy into the staging directory.
+// A zero-value StageLimits selects DefaultStageLimits. Negative values in any field are rejected
+// with ErrLimit; in a non-zero StageLimits, explicit zero fields are honored.
+type StageLimits struct {
+	MaxLibs       int   // maximum libraries staged (seed Pryon libs + DT_NEEDED closure)
+	MaxBytes      int64 // maximum total bytes written across all staged files
+	MaxModelFiles int   // maximum ALEXA keyword model files staged across all locales
+	MaxModelDepth int   // maximum subdirectory depth under each ALEXA directory
+	MaxSymlinks   int   // maximum symlinks followed per path resolution inside the source FS
+	MaxDepth      int   // maximum path components walked per path resolution inside the source FS
+}
+
+// DefaultStageLimits returns limits matching vendorwake.Adopt's caps on a 1 GB Echo unit.
+func DefaultStageLimits() StageLimits {
+	return StageLimits{
+		MaxLibs:       64,
+		MaxBytes:      80 << 20, // 80 MiB
+		MaxModelFiles: 400,
+		MaxModelDepth: 8,
+		MaxSymlinks:   8,
+		MaxDepth:      40,
+	}
+}
+
+func normalizeStageLimits(lim StageLimits) (StageLimits, error) {
+	if lim == (StageLimits{}) {
+		return DefaultStageLimits(), nil
+	}
+	if lim.MaxLibs < 0 || lim.MaxBytes < 0 || lim.MaxModelFiles < 0 ||
+		lim.MaxModelDepth < 0 || lim.MaxSymlinks < 0 || lim.MaxDepth < 0 {
+		return StageLimits{}, fmt.Errorf("%w: negative stage limit", ErrLimit)
+	}
+	return lim, nil
+}
+
+// Staged summarizes the files Stage wrote into dst.
+type Staged struct {
+	Files      int      // total regular files written (build.prop, bin/linker, libs, models)
+	Libs       int      // libraries written under lib/
+	ModelFiles int      // model files written under local/models/keyword/*/ALEXA/
+	Bytes      int64    // total bytes written across all staged files
+	Locales    []string // locales staged (always includes "en-US")
+}
+
+type stagePlannedModel struct {
+	srcResolved string
+	ent         Entry
+	dstRel      string
+}
+
+// StageSink receives directories and regular files produced by StageStream.
+// Directories are emitted parent-first with mode 0755; regular files are
+// emitted with mode 0644 and exact declared size.
+type StageSink interface {
+	Mkdir(rel string, mode fs.FileMode) error
+	WriteFile(rel string, mode fs.FileMode, size int64, r io.Reader) error
+}
+
+type stageTarget interface {
+	ensureDir(rel string) error
+	copyFile(fsys FS, srcResolved string, ent Entry, dstRel string, remainingBytes int64, inspectELF bool) (written int64, needed []string, err error)
+}
+
+type diskStageTarget struct {
+	dstRoot     string
+	createdDirs map[string]bool
+	copyBuf     []byte
+}
+
+func (d *diskStageTarget) ensureDir(rel string) error {
+	return mkdirAllExactMode(d.dstRoot, rel, 0o755, d.createdDirs)
+}
+
+func (d *diskStageTarget) copyFile(fsys FS, srcResolved string, ent Entry, dstRel string, remainingBytes int64, inspectELF bool) (int64, []string, error) {
+	dstPath, written, err := stageCopyFile(fsys, d.dstRoot, srcResolved, ent, dstRel, remainingBytes, d.createdDirs, d.copyBuf)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !inspectELF {
+		return written, nil, nil
+	}
+	needed, err := inspectELFNeededFile(dstPath, openSystemMaxELFNeeded)
+	if err != nil {
+		return 0, nil, fmt.Errorf("inspect %s: %w", dstRel, err)
+	}
+	return written, needed, nil
+}
+
+type streamStageTarget struct {
+	sink        StageSink
+	emittedDirs map[string]bool
+}
+
+func (s *streamStageTarget) ensureDir(rel string) error {
+	if rel == "" || rel == "." {
+		return nil
+	}
+	parts, err := validateStageDstRel(rel)
+	if err != nil {
+		return err
+	}
+	cur := ""
+	for _, part := range parts {
+		if cur == "" {
+			cur = part
+		} else {
+			cur = cur + "/" + part
+		}
+		if s.emittedDirs[cur] {
+			continue
+		}
+		if err := s.sink.Mkdir(cur, 0o755); err != nil {
+			return err
+		}
+		s.emittedDirs[cur] = true
+	}
+	return nil
+}
+
+type exactCountingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *exactCountingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func (s *streamStageTarget) copyFile(fsys FS, srcResolved string, ent Entry, dstRel string, remainingBytes int64, inspectELF bool) (int64, []string, error) {
+	if !ent.Mode.IsRegular() {
+		return 0, nil, fmt.Errorf("%w: %s is not a regular file", ErrFormat, dstRel)
+	}
+	if ent.Size < 0 {
+		return 0, nil, fmt.Errorf("%w: %s has negative size %d", ErrFormat, dstRel, ent.Size)
+	}
+	if ent.Size > remainingBytes {
+		return 0, nil, fmt.Errorf("%w: %s (%d bytes) exceeds remaining byte limit %d", ErrLimit, dstRel, ent.Size, remainingBytes)
+	}
+
+	parts, err := validateStageDstRel(dstRel)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(parts) > 1 {
+		if err := s.ensureDir(strings.Join(parts[:len(parts)-1], "/")); err != nil {
+			return 0, nil, err
+		}
+	}
+
+	rc, err := fsys.Open(srcResolved)
+	if err != nil {
+		return 0, nil, fmt.Errorf("open %s: %w", dstRel, err)
+	}
+	if c, ok := rc.(io.Closer); ok {
+		defer c.Close()
+	}
+
+	if inspectELF {
+		data, err := io.ReadAll(io.LimitReader(rc, remainingBytes+1))
+		if err != nil {
+			return 0, nil, fmt.Errorf("copy %s: %w", dstRel, err)
+		}
+		if int64(len(data)) > remainingBytes {
+			return 0, nil, fmt.Errorf("%w: %s grew past remaining byte limit %d", ErrLimit, dstRel, remainingBytes)
+		}
+		if int64(len(data)) != ent.Size {
+			return 0, nil, fmt.Errorf("%w: %s size mismatch (read %d, expected %d)", ErrFormat, dstRel, len(data), ent.Size)
+		}
+		needed, err := inspectELFNeededBytes(data, openSystemMaxELFNeeded)
+		if err != nil {
+			return 0, nil, fmt.Errorf("inspect %s: %w", dstRel, err)
+		}
+		if err := s.sink.WriteFile(dstRel, 0o644, ent.Size, bytes.NewReader(data)); err != nil {
+			return 0, nil, err
+		}
+		return ent.Size, needed, nil
+	}
+
+	cr := &exactCountingReader{r: io.LimitReader(rc, ent.Size)}
+	if err := s.sink.WriteFile(dstRel, 0o644, ent.Size, cr); err != nil {
+		return 0, nil, err
+	}
+	if cr.n != ent.Size {
+		return 0, nil, fmt.Errorf("%w: %s size mismatch (read %d, expected %d)", ErrFormat, dstRel, cr.n, ent.Size)
+	}
+	var extra [1]byte
+	nExtra, extraErr := rc.Read(extra[:])
+	if nExtra > 0 {
+		if ent.Size+1 > remainingBytes {
+			return 0, nil, fmt.Errorf("%w: %s grew past remaining byte limit %d", ErrLimit, dstRel, remainingBytes)
+		}
+		return 0, nil, fmt.Errorf("%w: %s size mismatch (extra data past expected %d)", ErrFormat, dstRel, ent.Size)
+	}
+	if extraErr != nil && !errors.Is(extraErr, io.EOF) {
+		return 0, nil, fmt.Errorf("copy %s: %w", dstRel, extraErr)
+	}
+	return ent.Size, nil, nil
+}
+
+// Stage copies only the files vendorwake.Adopt needs from fsys into dst (a fresh empty directory
+// created if absent):
+//   - build.prop
+//   - bin/linker
+//   - lib/libpryon*.so, lib/libPryonDetector.so, and their recursive DT_NEEDED closure from lib/
+//   - local/models/keyword/<loc>/ALEXA/** for en-US (required) plus requested extra locales
+//
+// Symlinks are resolved inside fsys only and never created in dst: a symlinked library is copied
+// as the target's bytes under the link's name, and a symlinked locale directory is copied as real
+// directories and regular files, matching vendorwake.Adopt. Files are written mode 0644 and
+// directories mode 0755; nothing else is created. On error, any files created by Stage are removed.
+func Stage(fsys FS, dst string, locales []string, lim StageLimits) (Staged, error) {
+	if fsys == nil {
+		return Staged{}, fmt.Errorf("%w: nil filesystem", ErrFormat)
+	}
+	lim, err := normalizeStageLimits(lim)
+	if err != nil {
+		return Staged{}, err
+	}
+	requestedLocales, err := normalizeStageLocales(locales)
+	if err != nil {
+		return Staged{}, err
+	}
+
+	dstClean, createdDst, err := prepareStageDst(dst)
+	if err != nil {
+		return Staged{}, err
+	}
+
+	succeeded := false
+	defer func() {
+		if !succeeded {
+			cleanupStageDst(dstClean, createdDst)
+		}
+	}()
+
+	target := &diskStageTarget{
+		dstRoot:     dstClean,
+		createdDirs: map[string]bool{dstClean: true},
+		copyBuf:     make([]byte, stageCopyBufSize),
+	}
+	staged, err := stageCore(fsys, target, requestedLocales, lim)
+	if err != nil {
+		return Staged{}, err
+	}
+	succeeded = true
+	return staged, nil
+}
+
+// StageStream selects and resolves the exact same subset of files as Stage,
+// streaming them to sink without touching the local filesystem. Libraries are
+// inspected for DT_NEEDED in memory within lim.MaxBytes before being emitted.
+func StageStream(fsys FS, sink StageSink, locales []string, lim StageLimits) (Staged, error) {
+	if fsys == nil {
+		return Staged{}, fmt.Errorf("%w: nil filesystem", ErrFormat)
+	}
+	if sink == nil {
+		return Staged{}, fmt.Errorf("%w: nil stage sink", ErrFormat)
+	}
+	lim, err := normalizeStageLimits(lim)
+	if err != nil {
+		return Staged{}, err
+	}
+	requestedLocales, err := normalizeStageLocales(locales)
+	if err != nil {
+		return Staged{}, err
+	}
+
+	target := &streamStageTarget{
+		sink:        sink,
+		emittedDirs: make(map[string]bool),
+	}
+	return stageCore(fsys, target, requestedLocales, lim)
+}
+
+func stageCore(fsys FS, target stageTarget, requestedLocales []string, lim StageLimits) (Staged, error) {
+	if mpFS, mpPrefix := unwrapMultiPass(fsys); mpFS != nil {
+		return stageCoreMultiPass(fsys, mpFS, mpPrefix, target, requestedLocales, lim)
+	}
+
+	remainingBytes := lim.MaxBytes
+	var staged Staged
+
+	copyOne := func(srcResolved string, ent Entry, dstRel string, inspectELF bool) ([]string, error) {
+		written, needed, err := target.copyFile(fsys, srcResolved, ent, dstRel, remainingBytes, inspectELF)
+		if err != nil {
+			return nil, err
+		}
+		remainingBytes -= written
+		staged.Bytes += written
+		staged.Files++
+		return needed, nil
+	}
+
+	// 1. Copy build.prop and bin/linker.
+	bpSrc, bpEnt, err := resolveInFS(fsys, "build.prop", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil {
+		return Staged{}, fmt.Errorf("build.prop: %w", err)
+	}
+	if !bpEnt.Mode.IsRegular() {
+		return Staged{}, fmt.Errorf("%w: build.prop is not a regular file", ErrFormat)
+	}
+	if _, err := copyOne(bpSrc, bpEnt, "build.prop", false); err != nil {
+		return Staged{}, err
+	}
+
+	linkerSrc, linkerEnt, err := resolveInFS(fsys, "bin/linker", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil {
+		return Staged{}, fmt.Errorf("bin/linker: %w", err)
+	}
+	if !linkerEnt.Mode.IsRegular() {
+		return Staged{}, fmt.Errorf("%w: bin/linker is not a regular file", ErrFormat)
+	}
+	if _, err := copyOne(linkerSrc, linkerEnt, "bin/linker", false); err != nil {
+		return Staged{}, err
+	}
+
+	// 2. Discover seed Pryon libraries in lib/ and copy their recursive DT_NEEDED closure.
+	libDirSrc, libDirEnt, err := resolveInFS(fsys, "lib", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil {
+		return Staged{}, fmt.Errorf("lib: %w", err)
+	}
+	if !libDirEnt.Mode.IsDir() {
+		return Staged{}, fmt.Errorf("%w: lib is not a directory", ErrFormat)
+	}
+	libEntries, err := fsys.ReadDir(libDirSrc)
+	if err != nil {
+		return Staged{}, fmt.Errorf("read lib: %w", err)
+	}
+
+	var queue []string
+	seen := make(map[string]bool)
+	neededBy := make(map[string]string)
+	for _, e := range libEntries {
+		if !isSeedLibName(e.Name) {
+			continue
+		}
+		if !seen[e.Name] {
+			seen[e.Name] = true
+			queue = append(queue, e.Name)
+		}
+	}
+	sort.Strings(queue)
+
+	if len(queue) == 0 {
+		return Staged{}, fmt.Errorf("%w: no Amazon wake engine libraries found in lib/", ErrNotFound)
+	}
+	if len(queue) > lim.MaxLibs {
+		return Staged{}, fmt.Errorf("%w: seed library count %d exceeds limit %d", ErrLimit, len(queue), lim.MaxLibs)
+	}
+
+	for len(queue) > 0 {
+		wave := queue
+		queue = nil
+
+		for _, name := range wave {
+			if !isSafeStageBaseName(name) {
+				return Staged{}, fmt.Errorf("%w: invalid library name %q", ErrFormat, name)
+			}
+			relLib := path.Join("lib", name)
+			srcLib, libEnt, err := resolveInFS(fsys, relLib, lim.MaxDepth, lim.MaxSymlinks)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					if parent := neededBy[name]; parent != "" {
+						return Staged{}, fmt.Errorf("%w: missing dependency %q (needed by %q)", ErrNotFound, name, parent)
+					}
+					return Staged{}, fmt.Errorf("%w: missing library %q", ErrNotFound, name)
+				}
+				return Staged{}, fmt.Errorf("lib/%s: %w", name, err)
+			}
+			if !libEnt.Mode.IsRegular() {
+				return Staged{}, fmt.Errorf("%w: lib/%s is not a regular file", ErrFormat, name)
+			}
+
+			needed, err := copyOne(srcLib, libEnt, relLib, true)
+			if err != nil {
+				return Staged{}, err
+			}
+			staged.Libs++
+
+			for _, dep := range needed {
+				if !isSafeStageBaseName(dep) {
+					return Staged{}, fmt.Errorf("%w: invalid DT_NEEDED entry %q in lib/%s", ErrFormat, dep, name)
+				}
+				if !seen[dep] {
+					if len(seen) >= lim.MaxLibs {
+						return Staged{}, fmt.Errorf("%w: library closure exceeds limit %d", ErrLimit, lim.MaxLibs)
+					}
+					seen[dep] = true
+					neededBy[dep] = name
+					queue = append(queue, dep)
+				}
+			}
+		}
+	}
+
+	// 3. Collect and copy ALEXA keyword models for en-US + requested locales.
+	var (
+		modelFiles []stagePlannedModel
+		modelDirs  []string
+		fileCount  int
+	)
+
+	for _, loc := range requestedLocales {
+		alexaRel := path.Join("local/models/keyword", loc, stageKeywordWord)
+		resolvedAlexa, alexaEnt, err := resolveInFS(fsys, alexaRel, lim.MaxDepth, lim.MaxSymlinks)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				if loc == stageRequiredLocale {
+					return Staged{}, fmt.Errorf("%w: required %s %s model directory not found", ErrNotFound, stageRequiredLocale, stageKeywordWord)
+				}
+				continue
+			}
+			return Staged{}, fmt.Errorf("locale %s: %w", loc, err)
+		}
+		if !alexaEnt.Mode.IsDir() {
+			if loc == stageRequiredLocale {
+				return Staged{}, fmt.Errorf("%w: required %s %s model path is not a directory", ErrFormat, stageRequiredLocale, stageKeywordWord)
+			}
+			continue
+		}
+
+		modelDirs = append(modelDirs, alexaRel)
+		visitedDirs := map[string]bool{resolvedAlexa: true}
+		locFiles, locDirs, err := walkStageModelDir(fsys, resolvedAlexa, alexaRel, visitedDirs, 0, &fileCount, lim)
+		if err != nil {
+			return Staged{}, fmt.Errorf("locale %s: %w", loc, err)
+		}
+		modelDirs = append(modelDirs, locDirs...)
+		modelFiles = append(modelFiles, locFiles...)
+		staged.Locales = append(staged.Locales, loc)
+	}
+
+	for _, d := range modelDirs {
+		if err := target.ensureDir(d); err != nil {
+			return Staged{}, err
+		}
+	}
+
+	for _, mf := range modelFiles {
+		if _, err := copyOne(mf.srcResolved, mf.ent, mf.dstRel, false); err != nil {
+			return Staged{}, err
+		}
+		staged.ModelFiles++
+	}
+
+	return staged, nil
+}
+
+type stagePlannedLib struct {
+	name        string
+	srcResolved string
+	dstRel      string
+	ent         Entry
+}
+
+// stageCoreMultiPass plans file reads across a sequential block OTA MultiPass filesystem so that
+// all metadata lookups hit the pinned pass-1/pass-2 cache, all initial files (build.prop,
+// bin/linker, seed Pryon libraries, and every wanted ALEXA model file) are fetched together in
+// one data pass, and each DT_NEEDED wave is fetched in one pass with unpinned eviction between waves.
+func stageCoreMultiPass(fsys FS, mpFS *multiPassFS, mpPrefix string, target stageTarget, requestedLocales []string, lim StageLimits) (Staged, error) {
+	if mpFS.mp.Passes() > BlockOTAMaxPasses {
+		return Staged{}, fmt.Errorf("%w: exceeded max passes (%d)", ErrLimit, BlockOTAMaxPasses)
+	}
+	prevMaxPasses := mpFS.mp.setMaxPasses(BlockOTAMaxPasses)
+	defer mpFS.mp.setMaxPasses(prevMaxPasses)
+
+	toRawPath := func(rel string) string {
+		if mpPrefix == "" {
+			return rel
+		}
+		return mpPrefix + "/" + rel
+	}
+
+	remainingBytes := lim.MaxBytes
+	var staged Staged
+
+	copyOne := func(srcResolved string, ent Entry, dstRel string, inspectELF bool) ([]string, error) {
+		written, needed, err := target.copyFile(fsys, srcResolved, ent, dstRel, remainingBytes, inspectELF)
+		if err != nil {
+			return nil, err
+		}
+		remainingBytes -= written
+		staged.Bytes += written
+		staged.Files++
+		return needed, nil
+	}
+
+	// 1. Resolve all initial files and directories using cached metadata (0 stream passes).
+	bpSrc, bpEnt, err := resolveInFS(fsys, "build.prop", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil {
+		return Staged{}, fmt.Errorf("build.prop: %w", err)
+	}
+	if !bpEnt.Mode.IsRegular() {
+		return Staged{}, fmt.Errorf("%w: build.prop is not a regular file", ErrFormat)
+	}
+
+	linkerSrc, linkerEnt, err := resolveInFS(fsys, "bin/linker", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil {
+		return Staged{}, fmt.Errorf("bin/linker: %w", err)
+	}
+	if !linkerEnt.Mode.IsRegular() {
+		return Staged{}, fmt.Errorf("%w: bin/linker is not a regular file", ErrFormat)
+	}
+
+	libDirSrc, libDirEnt, err := resolveInFS(fsys, "lib", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil {
+		return Staged{}, fmt.Errorf("lib: %w", err)
+	}
+	if !libDirEnt.Mode.IsDir() {
+		return Staged{}, fmt.Errorf("%w: lib is not a directory", ErrFormat)
+	}
+	libEntries, err := fsys.ReadDir(libDirSrc)
+	if err != nil {
+		return Staged{}, fmt.Errorf("read lib: %w", err)
+	}
+
+	var seedNames []string
+	seen := make(map[string]bool)
+	neededBy := make(map[string]string)
+	for _, e := range libEntries {
+		if !isSeedLibName(e.Name) {
+			continue
+		}
+		if !seen[e.Name] {
+			seen[e.Name] = true
+			seedNames = append(seedNames, e.Name)
+		}
+	}
+	sort.Strings(seedNames)
+
+	if len(seedNames) == 0 {
+		return Staged{}, fmt.Errorf("%w: no Amazon wake engine libraries found in lib/", ErrNotFound)
+	}
+	if len(seedNames) > lim.MaxLibs {
+		return Staged{}, fmt.Errorf("%w: seed library count %d exceeds limit %d", ErrLimit, len(seedNames), lim.MaxLibs)
+	}
+
+	seedPlanned := make([]stagePlannedLib, 0, len(seedNames))
+	for _, name := range seedNames {
+		if !isSafeStageBaseName(name) {
+			return Staged{}, fmt.Errorf("%w: invalid library name %q", ErrFormat, name)
+		}
+		relLib := path.Join("lib", name)
+		srcLib, libEnt, err := resolveInFS(fsys, relLib, lim.MaxDepth, lim.MaxSymlinks)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return Staged{}, fmt.Errorf("%w: missing library %q", ErrNotFound, name)
+			}
+			return Staged{}, fmt.Errorf("lib/%s: %w", name, err)
+		}
+		if !libEnt.Mode.IsRegular() {
+			return Staged{}, fmt.Errorf("%w: lib/%s is not a regular file", ErrFormat, name)
+		}
+		seedPlanned = append(seedPlanned, stagePlannedLib{
+			name:        name,
+			srcResolved: srcLib,
+			dstRel:      relLib,
+			ent:         libEnt,
+		})
+	}
+
+	var (
+		modelFiles []stagePlannedModel
+		modelDirs  []string
+		fileCount  int
+	)
+	for _, loc := range requestedLocales {
+		alexaRel := path.Join("local/models/keyword", loc, stageKeywordWord)
+		resolvedAlexa, alexaEnt, err := resolveInFS(fsys, alexaRel, lim.MaxDepth, lim.MaxSymlinks)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				if loc == stageRequiredLocale {
+					return Staged{}, fmt.Errorf("%w: required %s %s model directory not found", ErrNotFound, stageRequiredLocale, stageKeywordWord)
+				}
+				continue
+			}
+			return Staged{}, fmt.Errorf("locale %s: %w", loc, err)
+		}
+		if !alexaEnt.Mode.IsDir() {
+			if loc == stageRequiredLocale {
+				return Staged{}, fmt.Errorf("%w: required %s %s model path is not a directory", ErrFormat, stageRequiredLocale, stageKeywordWord)
+			}
+			continue
+		}
+
+		modelDirs = append(modelDirs, alexaRel)
+		visitedDirs := map[string]bool{resolvedAlexa: true}
+		locFiles, locDirs, err := walkStageModelDir(fsys, resolvedAlexa, alexaRel, visitedDirs, 0, &fileCount, lim)
+		if err != nil {
+			return Staged{}, fmt.Errorf("locale %s: %w", loc, err)
+		}
+		modelDirs = append(modelDirs, locDirs...)
+		modelFiles = append(modelFiles, locFiles...)
+		staged.Locales = append(staged.Locales, loc)
+	}
+
+	for _, d := range modelDirs {
+		if err := target.ensureDir(d); err != nil {
+			return Staged{}, err
+		}
+	}
+
+	// 2. Data pass 1: batch build.prop, bin/linker, seed Pryon libs, and all wanted ALEXA models.
+	var queue []string
+	initialBatch := make([]multiPassBatchItem, 0, 2+len(seedPlanned)+len(modelFiles))
+	initialBatch = append(initialBatch, multiPassBatchItem{
+		rawPath: toRawPath(bpSrc),
+		run: func() error {
+			_, err := copyOne(bpSrc, bpEnt, "build.prop", false)
+			return err
+		},
+	})
+	initialBatch = append(initialBatch, multiPassBatchItem{
+		rawPath: toRawPath(linkerSrc),
+		run: func() error {
+			_, err := copyOne(linkerSrc, linkerEnt, "bin/linker", false)
+			return err
+		},
+	})
+	for _, sl := range seedPlanned {
+		sl := sl
+		initialBatch = append(initialBatch, multiPassBatchItem{
+			rawPath: toRawPath(sl.srcResolved),
+			run: func() error {
+				needed, err := copyOne(sl.srcResolved, sl.ent, sl.dstRel, true)
+				if err != nil {
+					return err
+				}
+				staged.Libs++
+				for _, dep := range needed {
+					if !isSafeStageBaseName(dep) {
+						return fmt.Errorf("%w: invalid DT_NEEDED entry %q in lib/%s", ErrFormat, dep, sl.name)
+					}
+					if !seen[dep] {
+						if len(seen) >= lim.MaxLibs {
+							return fmt.Errorf("%w: library closure exceeds limit %d", ErrLimit, lim.MaxLibs)
+						}
+						seen[dep] = true
+						neededBy[dep] = sl.name
+						queue = append(queue, dep)
+					}
+				}
+				return nil
+			},
+		})
+	}
+	for _, mf := range modelFiles {
+		mf := mf
+		initialBatch = append(initialBatch, multiPassBatchItem{
+			rawPath: toRawPath(mf.srcResolved),
+			run: func() error {
+				if _, err := copyOne(mf.srcResolved, mf.ent, mf.dstRel, false); err != nil {
+					return err
+				}
+				staged.ModelFiles++
+				return nil
+			},
+		})
+	}
+
+	if err := mpFS.runDataBatch(initialBatch, false); err != nil {
+		return Staged{}, err
+	}
+
+	// 3. Subsequent data passes: one batched pass per DT_NEEDED wave.
+	for len(queue) > 0 {
+		wave := queue
+		queue = nil
+		sort.Strings(wave)
+
+		waveBatch := make([]multiPassBatchItem, 0, len(wave))
+		for _, name := range wave {
+			if !isSafeStageBaseName(name) {
+				return Staged{}, fmt.Errorf("%w: invalid library name %q", ErrFormat, name)
+			}
+			relLib := path.Join("lib", name)
+			srcLib, libEnt, err := resolveInFS(fsys, relLib, lim.MaxDepth, lim.MaxSymlinks)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					if parent := neededBy[name]; parent != "" {
+						return Staged{}, fmt.Errorf("%w: missing dependency %q (needed by %q)", ErrNotFound, name, parent)
+					}
+					return Staged{}, fmt.Errorf("%w: missing library %q", ErrNotFound, name)
+				}
+				return Staged{}, fmt.Errorf("lib/%s: %w", name, err)
+			}
+			if !libEnt.Mode.IsRegular() {
+				return Staged{}, fmt.Errorf("%w: lib/%s is not a regular file", ErrFormat, name)
+			}
+
+			libName := name
+			src := srcLib
+			ent := libEnt
+			rel := relLib
+			waveBatch = append(waveBatch, multiPassBatchItem{
+				rawPath: toRawPath(src),
+				run: func() error {
+					needed, err := copyOne(src, ent, rel, true)
+					if err != nil {
+						return err
+					}
+					staged.Libs++
+					for _, dep := range needed {
+						if !isSafeStageBaseName(dep) {
+							return fmt.Errorf("%w: invalid DT_NEEDED entry %q in lib/%s", ErrFormat, dep, libName)
+						}
+						if !seen[dep] {
+							if len(seen) >= lim.MaxLibs {
+								return fmt.Errorf("%w: library closure exceeds limit %d", ErrLimit, lim.MaxLibs)
+							}
+							seen[dep] = true
+							neededBy[dep] = libName
+							queue = append(queue, dep)
+						}
+					}
+					return nil
+				},
+			})
+		}
+
+		if err := mpFS.runDataBatch(waveBatch, true); err != nil {
+			return Staged{}, err
+		}
+	}
+
+	return staged, nil
+}
+
+func normalizeStageLocales(locales []string) ([]string, error) {
+	if len(locales) > stageMaxLocalesInput {
+		return nil, fmt.Errorf("%w: too many requested locales (%d, max %d)", ErrLimit, len(locales), stageMaxLocalesInput)
+	}
+	reqSet := map[string]bool{stageRequiredLocale: true}
+	for _, raw := range locales {
+		loc := strings.TrimSpace(raw)
+		if loc == "" {
+			continue
+		}
+		if !isSafeStageBaseName(loc) {
+			return nil, fmt.Errorf("%w: invalid locale name %q", ErrFormat, raw)
+		}
+		reqSet[loc] = true
+	}
+	out := make([]string, 0, len(reqSet))
+	for loc := range reqSet {
+		out = append(out, loc)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func prepareStageDst(dst string) (string, bool, error) {
+	if dst == "" || strings.ContainsRune(dst, 0) {
+		return "", false, fmt.Errorf("%w: invalid destination path", ErrFormat)
+	}
+	clean := filepath.Clean(dst)
+
+	st, err := os.Lstat(clean)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", false, fmt.Errorf("stat destination: %w", err)
+		}
+		if err := os.MkdirAll(clean, 0o755); err != nil {
+			return "", false, fmt.Errorf("create destination: %w", err)
+		}
+		if err := os.Chmod(clean, 0o755); err != nil {
+			return "", false, fmt.Errorf("chmod destination: %w", err)
+		}
+		st, err = os.Lstat(clean)
+		if err != nil {
+			return "", false, fmt.Errorf("stat destination: %w", err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return "", false, fmt.Errorf("%w: destination is not a directory", ErrFormat)
+		}
+		return clean, true, nil
+	}
+
+	if st.Mode()&os.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("%w: destination is a symlink", ErrFormat)
+	}
+	if !st.IsDir() {
+		return "", false, fmt.Errorf("%w: destination is not a directory", ErrFormat)
+	}
+	entries, err := os.ReadDir(clean)
+	if err != nil {
+		return "", false, fmt.Errorf("read destination: %w", err)
+	}
+	if len(entries) != 0 {
+		return "", false, fmt.Errorf("%w: destination directory is not empty", ErrFormat)
+	}
+	return clean, false, nil
+}
+
+func cleanupStageDst(dstClean string, createdDst bool) {
+	if createdDst {
+		_ = os.RemoveAll(dstClean)
+		return
+	}
+	entries, err := os.ReadDir(dstClean)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(dstClean, e.Name()))
+	}
+}
+
+func walkStageModelDir(
+	fsys FS,
+	curDir string,
+	dstPrefix string,
+	visitedDirs map[string]bool,
+	depth int,
+	fileCount *int,
+	lim StageLimits,
+) ([]stagePlannedModel, []string, error) {
+	if depth > lim.MaxModelDepth {
+		return nil, nil, fmt.Errorf("%w: model directory depth exceeds limit %d at %s", ErrLimit, lim.MaxModelDepth, dstPrefix)
+	}
+
+	entries, err := fsys.ReadDir(curDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name < entries[j].Name
+	})
+
+	var (
+		files []stagePlannedModel
+		dirs  []string
+	)
+
+	for _, entry := range entries {
+		if !isSafeStageBaseName(entry.Name) {
+			return nil, nil, fmt.Errorf("%w: invalid model entry name %q", ErrFormat, entry.Name)
+		}
+		entrySrc := path.Join(curDir, entry.Name)
+		entryDst := path.Join(dstPrefix, entry.Name)
+
+		var (
+			resolvedPath string
+			resolvedEnt  Entry
+		)
+		if entry.Mode&fs.ModeSymlink != 0 {
+			resolvedPath, resolvedEnt, err = resolveInFS(fsys, entrySrc, lim.MaxDepth, lim.MaxSymlinks)
+			if err != nil {
+				return nil, nil, err
+			}
+		} else {
+			resolvedPath = entrySrc
+			resolvedEnt = entry
+		}
+
+		if resolvedEnt.Mode.IsDir() {
+			if visitedDirs[resolvedPath] {
+				continue
+			}
+			visitedDirs[resolvedPath] = true
+			dirs = append(dirs, entryDst)
+			subFiles, subDirs, err := walkStageModelDir(fsys, resolvedPath, entryDst, visitedDirs, depth+1, fileCount, lim)
+			if err != nil {
+				return nil, nil, err
+			}
+			dirs = append(dirs, subDirs...)
+			files = append(files, subFiles...)
+			continue
+		}
+
+		if !resolvedEnt.Mode.IsRegular() {
+			return nil, nil, fmt.Errorf("%w: %s is not a regular file", ErrFormat, entryDst)
+		}
+
+		*fileCount++
+		if *fileCount > lim.MaxModelFiles {
+			return nil, nil, fmt.Errorf("%w: model file count exceeds limit %d", ErrLimit, lim.MaxModelFiles)
+		}
+
+		files = append(files, stagePlannedModel{
+			srcResolved: resolvedPath,
+			ent:         resolvedEnt,
+			dstRel:      entryDst,
+		})
+	}
+
+	return files, dirs, nil
+}
+
+// resolveInFS walks relPath component-by-component using only Lstat and Readlink, resolving
+// symlinks strictly inside fsys (Android's /system root). Relative symlinks climbing past root
+// and absolute symlinks outside /system are rejected with ErrFormat; excess depth or symlink
+// hops return ErrLimit.
+func resolveInFS(fsys FS, relPath string, maxDepth, maxSymlinks int) (string, Entry, error) {
+	if relPath == "" || strings.HasPrefix(relPath, "/") ||
+		strings.ContainsRune(relPath, 0) || strings.ContainsRune(relPath, '\\') {
+		return "", Entry{}, fmt.Errorf("%w: invalid path %q", ErrFormat, relPath)
+	}
+
+	rawParts := strings.Split(relPath, "/")
+	queue := make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			return "", Entry{}, fmt.Errorf("%w: path traversal in %q", ErrFormat, relPath)
+		}
+		queue = append(queue, part)
+	}
+	if len(queue) == 0 {
+		return "", Entry{}, fmt.Errorf("%w: empty path %q", ErrFormat, relPath)
+	}
+
+	var cur []string
+	steps := 0
+	symlinks := 0
+	maxQueue := maxDepth * 4
+	if maxQueue < 64 {
+		maxQueue = 64
+	}
+
+	for len(queue) > 0 {
+		comp := queue[0]
+		queue = queue[1:]
+
+		steps++
+		if steps > maxDepth {
+			return "", Entry{}, fmt.Errorf("%w: path depth exceeds limit %d", ErrLimit, maxDepth)
+		}
+		if comp == "" || comp == "." {
+			continue
+		}
+		if comp == ".." {
+			if len(cur) == 0 {
+				return "", Entry{}, fmt.Errorf("%w: path escapes system root", ErrFormat)
+			}
+			cur = cur[:len(cur)-1]
+			continue
+		}
+		if strings.ContainsRune(comp, 0) || strings.ContainsRune(comp, '\\') {
+			return "", Entry{}, fmt.Errorf("%w: invalid path component %q", ErrFormat, comp)
+		}
+
+		cand := make([]string, len(cur)+1)
+		copy(cand, cur)
+		cand[len(cur)] = comp
+		nextPath := strings.Join(cand, "/")
+
+		ent, err := fsys.Lstat(nextPath)
+		if err != nil {
+			return "", Entry{}, err
+		}
+
+		if ent.Mode&fs.ModeSymlink != 0 {
+			symlinks++
+			if symlinks > maxSymlinks {
+				return "", Entry{}, fmt.Errorf("%w: symlink hops exceed limit %d", ErrLimit, maxSymlinks)
+			}
+			target, err := fsys.Readlink(nextPath)
+			if err != nil {
+				return "", Entry{}, err
+			}
+			if target == "" || strings.ContainsRune(target, 0) || strings.ContainsRune(target, '\\') {
+				return "", Entry{}, fmt.Errorf("%w: invalid symlink target %q", ErrFormat, target)
+			}
+			if strings.HasPrefix(target, "/") {
+				trimmed := strings.TrimPrefix(target, "/")
+				if trimmed == "system" {
+					cur = nil
+				} else if strings.HasPrefix(trimmed, "system/") {
+					cur = nil
+					rest := strings.TrimPrefix(trimmed, "system/")
+					tComps := strings.Split(rest, "/")
+					if len(tComps)+len(queue) > maxQueue {
+						return "", Entry{}, fmt.Errorf("%w: symlink expansion exceeds depth limit", ErrLimit)
+					}
+					queue = append(tComps, queue...)
+				} else {
+					return "", Entry{}, fmt.Errorf("%w: symlink %q escapes system root to %q", ErrFormat, nextPath, target)
+				}
+			} else {
+				tComps := strings.Split(target, "/")
+				if len(tComps)+len(queue) > maxQueue {
+					return "", Entry{}, fmt.Errorf("%w: symlink expansion exceeds depth limit", ErrLimit)
+				}
+				queue = append(tComps, queue...)
+			}
+			continue
+		}
+
+		cur = cand
+		if len(queue) == 0 {
+			return nextPath, ent, nil
+		}
+		if !ent.Mode.IsDir() {
+			return "", Entry{}, fmt.Errorf("%w: %q is not a directory", ErrNotFound, nextPath)
+		}
+	}
+
+	finalPath := strings.Join(cur, "/")
+	if finalPath == "" {
+		ent, err := fsys.Lstat(".")
+		if err != nil {
+			return "", Entry{}, err
+		}
+		return "", ent, nil
+	}
+	ent, err := fsys.Lstat(finalPath)
+	if err != nil {
+		return "", Entry{}, err
+	}
+	return finalPath, ent, nil
+}
+
+func stageCopyFile(
+	fsys FS,
+	dstRoot string,
+	srcResolved string,
+	ent Entry,
+	dstRel string,
+	remainingBytes int64,
+	createdDirs map[string]bool,
+	copyBuf []byte,
+) (string, int64, error) {
+	if !ent.Mode.IsRegular() {
+		return "", 0, fmt.Errorf("%w: %s is not a regular file", ErrFormat, dstRel)
+	}
+	if ent.Size < 0 {
+		return "", 0, fmt.Errorf("%w: %s has negative size %d", ErrFormat, dstRel, ent.Size)
+	}
+	if ent.Size > remainingBytes {
+		return "", 0, fmt.Errorf("%w: %s (%d bytes) exceeds remaining byte limit %d", ErrLimit, dstRel, ent.Size, remainingBytes)
+	}
+
+	parts, err := validateStageDstRel(dstRel)
+	if err != nil {
+		return "", 0, err
+	}
+	if len(parts) > 1 {
+		parentRel := strings.Join(parts[:len(parts)-1], "/")
+		if err := mkdirAllExactMode(dstRoot, parentRel, 0o755, createdDirs); err != nil {
+			return "", 0, err
+		}
+	}
+
+	dstPath := filepath.Join(append([]string{dstRoot}, parts...)...)
+
+	rc, err := fsys.Open(srcResolved)
+	if err != nil {
+		return "", 0, fmt.Errorf("open %s: %w", dstRel, err)
+	}
+	if c, ok := rc.(io.Closer); ok {
+		defer c.Close()
+	}
+
+	out, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return "", 0, fmt.Errorf("create %s: %w", dstRel, err)
+	}
+
+	n, copyErr := io.CopyBuffer(out, io.LimitReader(rc, remainingBytes+1), copyBuf)
+	if copyErr != nil {
+		_ = out.Close()
+		return "", 0, fmt.Errorf("copy %s: %w", dstRel, copyErr)
+	}
+	if n > remainingBytes {
+		_ = out.Close()
+		return "", 0, fmt.Errorf("%w: %s grew past remaining byte limit %d", ErrLimit, dstRel, remainingBytes)
+	}
+	if n != ent.Size {
+		_ = out.Close()
+		return "", 0, fmt.Errorf("%w: %s size mismatch (read %d, expected %d)", ErrFormat, dstRel, n, ent.Size)
+	}
+	if err := out.Chmod(0o644); err != nil {
+		_ = out.Close()
+		return "", 0, fmt.Errorf("chmod %s: %w", dstRel, err)
+	}
+	if err := out.Close(); err != nil {
+		return "", 0, fmt.Errorf("close %s: %w", dstRel, err)
+	}
+	return dstPath, n, nil
+}
+
+func validateStageDstRel(dstRel string) ([]string, error) {
+	if dstRel == "" || strings.HasPrefix(dstRel, "/") ||
+		strings.ContainsRune(dstRel, 0) || strings.ContainsRune(dstRel, '\\') {
+		return nil, fmt.Errorf("%w: invalid destination relative path %q", ErrFormat, dstRel)
+	}
+	parts := strings.Split(dstRel, "/")
+	for _, p := range parts {
+		if !isSafeStageBaseName(p) {
+			return nil, fmt.Errorf("%w: invalid path segment %q in %q", ErrFormat, p, dstRel)
+		}
+	}
+	return parts, nil
+}
+
+func mkdirAllExactMode(base, relSlash string, perm os.FileMode, created map[string]bool) error {
+	if relSlash == "" || relSlash == "." {
+		return nil
+	}
+	parts, err := validateStageDstRel(relSlash)
+	if err != nil {
+		return err
+	}
+	cur := base
+	for _, part := range parts {
+		cur = filepath.Join(cur, part)
+		if created[cur] {
+			continue
+		}
+		if err := os.Mkdir(cur, perm); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("create directory %s: %w", cur, err)
+			}
+			st, stErr := os.Lstat(cur)
+			if stErr != nil {
+				return fmt.Errorf("stat directory %s: %w", cur, stErr)
+			}
+			if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+				return fmt.Errorf("%w: %s is not a directory", ErrFormat, cur)
+			}
+		}
+		if err := os.Chmod(cur, perm); err != nil {
+			return fmt.Errorf("chmod directory %s: %w", cur, err)
+		}
+		created[cur] = true
+	}
+	return nil
+}
+
+func isSafeStageBaseName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsAny(name, `/\`+"\x00")
+}
+
+// inspectELFNeededFile reads DT_NEEDED library names from a staged ELF file on disk
+// using the bounded ELF reader.
+func inspectELFNeededFile(filePath string, maxEntries int) ([]string, error) {
+	info, err := InspectELFFile(filePath, maxEntries)
+	if err != nil {
+		return nil, err
+	}
+	return info.Needed, nil
+}

@@ -18,6 +18,7 @@ package setup
 //   - Turning it off, or the page closing, lets go of every browser it let in over the tailnet.
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -161,9 +162,11 @@ func (f *Feature) remoteOff() {
 	keep := web.TailnetOnlyActive()
 	f.mu.Lock()
 	gone := 0
+	var cancels []context.CancelFunc
 	if !keep {
 		for token := range f.remote.sessions {
 			delete(f.live, token)
+			cancels = append(cancels, f.cancelVendorWakeTokenLocked(token)...)
 			f.rejected.drop(token)
 			alsoOnSaid.drop(token)
 		}
@@ -175,6 +178,7 @@ func (f *Feature) remoteOff() {
 		f.waiting, f.waitingEnd = "", time.Time{}
 	}
 	f.mu.Unlock()
+	callCancels(cancels)
 	if was || gone > 0 || asking {
 		slog.Warn("setup page: remote setup off", "let go", gone, "asking dropped", asking)
 	}

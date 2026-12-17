@@ -226,6 +226,7 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		{"thread_with_NEWUSER", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWUSER)},
 		{"thread_with_NEWPID", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWPID)},
 		{"thread_with_NEWNET", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWNET)},
+		{"thread_with_NEWTIME", uint64(unix.CLONE_THREAD | unix.CLONE_VM | 0x80)},
 	} {
 		t.Run("clone_deny_"+tc.name, func(t *testing.T) {
 			d := seccompData{nr: armSysClone, arch: auditArchARM, args: [6]uint64{tc.flags}}

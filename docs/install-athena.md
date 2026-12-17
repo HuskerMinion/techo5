@@ -106,6 +106,13 @@ What it does, each step checked before the next:
    grew it right after writing `system`, and the first boot does it only if that didn't work (see
    below). The installer watches the USB serial console for the daemon (up to
    five minutes; `--no-watch` skips this).
+9. **Wake engine.** Once the unit is up, it copies Amazon's wake word engine for
+   [Alexa (Amazon's engine)](setup.md#alexa-with-amazons-own-engine) from its own Fire OS backup
+   (`p21-system.img` in the backup folder). The image is served on the computer's 127.0.0.1 only,
+   at a one-time address, and reaches the unit through the installer's SSH connection; the unit reads
+   only the parts it needs and keeps only the engine. It needs SSH to the unit (`--ssh-key`); without
+   it, or with a missing backup or engine, the install is still finished and the installer says to
+   use the setup page later with that same `p21-system.img`. `--no-vendor-wake` skips this step.
 
 `--dry-run` does all the checks, reads the speaker tuning and fills the boot image on the computer,
 and writes nothing to the unit.

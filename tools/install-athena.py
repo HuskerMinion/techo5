@@ -58,6 +58,11 @@ recovery). Each step is checked before the next:
                userdata/techo5
   7. boot      restart into TECHO5; the first boot grows the store to fill the partition, then slot a
                starts; the install watches for the daemon over the USB serial console
+  8. wake      optional (skipped with --no-vendor-wake): serves Fire OS's backed-up p21-system.img
+               on 127.0.0.1 only, gated by a random URL token and forwarded over the installer's
+               SSH connection (-R), so the unit copies its own Amazon wake-word engine without
+               opening a LAN listener or sending the image in plaintext; if the backup or engine
+               is missing, the install still succeeds
 
 Writes go to two partitions, system (p21) and boot (p20), and only after the partition table names
 them so; --boot-layer also writes misc (p6), the 32 bytes of the A/B record and nothing else. Never tee1
@@ -84,12 +89,19 @@ needs no unit.
 import argparse
 import gzip
 import hashlib
+import hmac
+import http.server
 import os
 import re
+import secrets
+import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import zlib
 
@@ -1768,6 +1780,584 @@ def read_file(path):
         return f.read()
 
 
+# ------------------------------------------------------------------------------------------ vendor wake engine
+
+VENDOR_WAKE_TIMEOUT = 20 * 60   # 20 minutes, matching rangefeed.DefaultJobTimeout
+VENDOR_WAKE_TOKEN_BYTES = 32    # 32 random bytes -> 64 hex chars in the URL path
+VENDOR_WAKE_CHUNK = 64 * 1024
+VENDOR_WAKE_SSH_WAIT = 30
+VENDOR_WAKE_MAX_CONNS = 8
+VENDOR_WAKE_HEADER_TIMEOUT = 5
+VENDOR_WAKE_TRANSFER_TIMEOUT = 30
+VENDOR_WAKE_TUNNEL_PORT_MIN = 40000
+VENDOR_WAKE_TUNNEL_PORT_MAX = 59999
+
+_SSH_HOST_KEY_RE = re.compile(
+    r'^(ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521))\s+([A-Za-z0-9+/=]+)(?:\s.*)?$'
+)
+
+
+def is_lan_ipv4(ip):
+    """True for a dotted-quad RFC 1918 private-LAN or IPv4 link-local address."""
+    try:
+        raw = socket.inet_pton(socket.AF_INET, ip)
+    except OSError:
+        return False
+    a, b = raw[0], raw[1]
+    return (a == 10 or
+            (a == 172 and 16 <= b <= 31) or
+            (a == 192 and b == 168) or
+            (a == 169 and b == 254))
+
+
+def lan_ip_for(device_host):
+    """The local IPv4 address this computer uses to reach device_host."""
+    infos = socket.getaddrinfo(device_host, 22, socket.AF_INET, socket.SOCK_DGRAM)
+    target = infos[0][4][0]
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect((target, 22))
+        return sock.getsockname()[0]
+    finally:
+        sock.close()
+
+
+def parse_byte_range(header, total):
+    """Parse a single HTTP Range header into inclusive (start, end) within [0, total), or None."""
+    if not header or total <= 0:
+        return None
+    header = header.strip()
+    if not header.startswith('bytes='):
+        return None
+    spec = header[len('bytes='):].strip()
+    if not spec or ',' in spec or '-' not in spec:
+        return None
+    a, b = spec.split('-', 1)
+    a, b = a.strip(), b.strip()
+    if a == '':
+        if not b.isdigit():
+            return None
+        suffix = int(b)
+        if suffix <= 0:
+            return None
+        return (max(0, total - suffix), total - 1)
+    if not a.isdigit():
+        return None
+    start = int(a)
+    if start >= total:
+        return None
+    if b == '':
+        return (start, total - 1)
+    if not b.isdigit():
+        return None
+    end = min(int(b), total - 1)
+    if end < start:
+        return None
+    return (start, end)
+
+
+class _RangeHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, server_address, RequestHandlerClass, max_connections=VENDOR_WAKE_MAX_CONNS):
+        self._conn_sem = threading.BoundedSemaphore(max(1, int(max_connections)))
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request, client_address):
+        if not self._conn_sem.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
+
+
+class SingleFileRangeServer:
+    """Serves a single local file over HTTP Range requests at /<token>/<filename> for one job.
+
+    Bound exclusively to 127.0.0.1 (never a LAN interface or 0.0.0.0) and reached by the device
+    over an SSH reverse tunnel, gated by a fresh 32-byte random token checked in constant time
+    (403 on mismatch), supporting HEAD (size probe) and GET Range (206), with bounded concurrent
+    connections, and stopped automatically after max_seconds or when stop() is called.
+    """
+
+    def __init__(self, path, bind_host='127.0.0.1', max_seconds=VENDOR_WAKE_TIMEOUT,
+                 max_bytes=None, max_connections=VENDOR_WAKE_MAX_CONNS):
+        if bind_host != '127.0.0.1':
+            raise ValueError('SingleFileRangeServer only binds 127.0.0.1 (got %r)' % (bind_host,))
+        self.path = os.path.abspath(path)
+        self.filename = os.path.basename(self.path)
+        self.size = os.path.getsize(self.path)
+        self.bind_host = bind_host
+        self.token = secrets.token_hex(VENDOR_WAKE_TOKEN_BYTES)
+        self.expected_path = '/%s/%s' % (self.token, self.filename)
+        self.max_seconds = max_seconds
+        self.max_bytes = max_bytes if max_bytes is not None else max(self.size * 5, 1 << 20)
+        self.max_connections = max(1, int(max_connections))
+        self.deadline = None
+        self.port = None
+        self.url = None
+        self.stopped = False
+        self._served_bytes = 0
+        self._lock = threading.Lock()
+        self._stopping = False
+        self._httpd = None
+        self._thread = None
+        self._timer = None
+
+    def _make_handler(self):
+        srv = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, fmt, *args):
+                return
+
+            def setup(self):
+                super().setup()
+                self.request.settimeout(VENDOR_WAKE_HEADER_TIMEOUT)
+
+            def _send_empty(self, code, body=b'', extra_headers=None, close=True):
+                self.send_response(code)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                if extra_headers:
+                    for k, v in extra_headers.items():
+                        self.send_header(k, v)
+                if close or srv._stopping:
+                    self.send_header('Connection', 'close')
+                    self.close_connection = True
+                self.end_headers()
+                if body and self.command != 'HEAD':
+                    try:
+                        self.wfile.write(body)
+                    except OSError:
+                        pass
+
+            def _authorized(self):
+                if not hmac.compare_digest(self.path, srv.expected_path):
+                    self._send_empty(403, b'Forbidden\n', close=True)
+                    return False
+                if srv._stopping or time.monotonic() > srv.deadline:
+                    self._send_empty(410, b'Expired\n', close=True)
+                    return False
+                return True
+
+            def do_HEAD(self):
+                if not self._authorized():
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Accept-Ranges', 'bytes')
+                self.send_header('Content-Length', str(srv.size))
+                self.send_header('Cache-Control', 'no-store')
+                if srv._stopping:
+                    self.send_header('Connection', 'close')
+                    self.close_connection = True
+                self.end_headers()
+
+            def do_GET(self):
+                if not self._authorized():
+                    return
+                rng = parse_byte_range(self.headers.get('Range'), srv.size)
+                if rng is None:
+                    self._send_empty(416, b'Range Not Satisfiable\n',
+                                     {'Content-Range': 'bytes */%d' % srv.size}, close=False)
+                    return
+                start, end = rng
+                length = end - start + 1
+                over_limit = False
+                with srv._lock:
+                    if srv._served_bytes + length > srv.max_bytes:
+                        over_limit = True
+                    else:
+                        srv._served_bytes += length
+                if over_limit:
+                    self._send_empty(403, b'Transfer limit exceeded\n', close=True)
+                    return
+                try:
+                    self.request.settimeout(VENDOR_WAKE_TRANSFER_TIMEOUT)
+                except OSError:
+                    pass
+                try:
+                    self.send_response(206)
+                    self.send_header('Content-Type', 'application/octet-stream')
+                    self.send_header('Accept-Ranges', 'bytes')
+                    self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, srv.size))
+                    self.send_header('Content-Length', str(length))
+                    self.send_header('Cache-Control', 'no-store')
+                    if srv._stopping:
+                        self.send_header('Connection', 'close')
+                        self.close_connection = True
+                    self.end_headers()
+                    with open(srv.path, 'rb') as f:
+                        f.seek(start)
+                        left = length
+                        while left > 0 and not srv._stopping and time.monotonic() <= srv.deadline:
+                            chunk = f.read(min(VENDOR_WAKE_CHUNK, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                        if left > 0:
+                            self.close_connection = True
+                except OSError:
+                    self.close_connection = True
+                finally:
+                    try:
+                        self.request.settimeout(VENDOR_WAKE_HEADER_TIMEOUT)
+                    except OSError:
+                        pass
+
+            def _method_not_allowed(self):
+                if not self._authorized():
+                    return
+                self._send_empty(405, b'Method Not Allowed\n', {'Allow': 'GET, HEAD'}, close=True)
+
+            do_POST = _method_not_allowed
+            do_PUT = _method_not_allowed
+            do_DELETE = _method_not_allowed
+            do_PATCH = _method_not_allowed
+            do_OPTIONS = _method_not_allowed
+
+        return Handler
+
+    def start(self):
+        httpd = _RangeHTTPServer((self.bind_host, 0), self._make_handler(),
+                                 max_connections=self.max_connections)
+        self._httpd = httpd
+        self.port = httpd.server_address[1]
+        self.url = 'http://%s:%d%s' % (self.bind_host, self.port, self.expected_path)
+        self.deadline = time.monotonic() + self.max_seconds
+        self._thread = threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
+        self._thread.start()
+        self._timer = threading.Timer(self.max_seconds, self.stop)
+        self._timer.daemon = True
+        self._timer.start()
+        return self.url
+
+    def stop(self):
+        with self._lock:
+            self._stopping = True
+            timer, self._timer = self._timer, None
+            httpd, self._httpd = self._httpd, None
+            thread, self._thread = self._thread, None
+        if timer is not None:
+            timer.cancel()
+        if httpd is not None:
+            try:
+                httpd.shutdown()
+            except OSError:
+                pass
+            try:
+                httpd.server_close()
+            except OSError:
+                pass
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5)
+        self.stopped = True
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.stop()
+        return False
+
+
+def default_ssh_identity(ssh_key_path, explicit_identity):
+    """Return the SSH private key path to pass to -i, or None to use default keys / ssh-agent."""
+    if explicit_identity:
+        return os.path.expanduser(explicit_identity)
+    if ssh_key_path:
+        expanded = os.path.expanduser(ssh_key_path)
+        if expanded.endswith('.pub'):
+            candidate = expanded[:-4]
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
+def unit_lan_ip(console, wait=45):
+    """Wait briefly over the USB serial console for the booted unit's LAN IPv4 address."""
+    deadline = time.time() + wait
+    cmd = "ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1"
+    while time.time() < deadline:
+        out = console.run(cmd, 4) or ''
+        for line in out.splitlines():
+            ip = line.strip()
+            if is_lan_ipv4(ip):
+                return ip
+        time.sleep(3)
+    return None
+
+
+def parse_ssh_host_keys(output):
+    """Extract deduplicated '<keytype> <base64>' SSH host public keys from command output."""
+    keys = []
+    seen = set()
+    for raw in (output or '').splitlines():
+        line = raw.strip()
+        m = _SSH_HOST_KEY_RE.match(line)
+        if not m:
+            continue
+        entry = '%s %s' % (m.group(1), m.group(2))
+        if entry not in seen:
+            seen.add(entry)
+            keys.append(entry)
+    return keys
+
+
+def unit_ssh_host_keys(console, wait=15):
+    """Read (or initialize if missing) the unit's SSH host public keys over the USB serial console."""
+    deadline = time.time() + wait
+    cmd = (
+        'if ! ls /etc/dropbear/dropbear_*_host_key /data/techo5-linux/dropbear/dropbear_*_host_key >/dev/null 2>&1; then '
+        'if [ -d /etc/dropbear ] && [ -w /etc/dropbear ]; then '
+        'dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/null 2>&1; '
+        'else '
+        'mkdir -p /data/techo5-linux/dropbear && chmod 700 /data/techo5-linux/dropbear && '
+        'dropbearkey -t ed25519 -f /data/techo5-linux/dropbear/dropbear_ed25519_host_key >/dev/null 2>&1; '
+        'fi; '
+        'fi; '
+        'for f in /etc/dropbear/dropbear_*_host_key /data/techo5-linux/dropbear/dropbear_*_host_key; do '
+        '[ -f "$f" ] && dropbearkey -y -f "$f" 2>/dev/null; '
+        'done; '
+        'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null'
+    )
+    while True:
+        out = console.run(cmd, 6) or ''
+        keys = parse_ssh_host_keys(out)
+        if keys or time.time() >= deadline:
+            return keys
+        time.sleep(2)
+
+
+def _pick_tunnel_port():
+    """Choose a random unprivileged loopback port on the device for the SSH reverse forward."""
+    span = VENDOR_WAKE_TUNNEL_PORT_MAX - VENDOR_WAKE_TUNNEL_PORT_MIN + 1
+    return VENDOR_WAKE_TUNNEL_PORT_MIN + secrets.randbelow(span)
+
+
+def _write_known_hosts(host, host_keys):
+    """Write a temporary 0600 known_hosts file pinning host to host_keys and return its path."""
+    fd, path = tempfile.mkstemp(prefix='t5-known-hosts-')
+    try:
+        if os.name != 'nt':
+            os.chmod(path, 0o600)
+        host_entry = '[%s]' % host if ':' in host else host
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            for key in host_keys:
+                f.write('%s %s\n' % (host_entry, key))
+    except Exception:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def wait_tcp_port(host, port, timeout=VENDOR_WAKE_SSH_WAIT):
+    """Return True once host:port accepts a TCP connection, or False on timeout."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=3):
+                return True
+        except OSError:
+            time.sleep(2)
+    return False
+
+
+def run_ssh_adopt(host, url, identity=None, timeout=VENDOR_WAKE_TIMEOUT, on_line=note,
+                  local_port=None, remote_port=None, host_keys=None):
+    """Run `techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -` over an SSH reverse tunnel.
+
+    The URL (including its secret path token) is written to stdin rather than argv so it never
+    appears in process lists on the device or host. Pinned host_keys are required: SSH always runs
+    with StrictHostKeyChecking=yes against a temporary 0600 known_hosts file and refuses the
+    transfer if no valid host keys were provided.
+    """
+    valid_keys = parse_ssh_host_keys('\n'.join(host_keys)) if host_keys else []
+    if not valid_keys:
+        msg = (
+            'refused: no pinned SSH host key for %s (will not accept an unverified host key). '
+            'Run without --no-watch to read the key over USB serial, pass --ssh-host-key "<type> <base64>", '
+            "or copy Amazon's wake engine from the setup page." % host
+        )
+        if on_line is not None:
+            on_line(msg)
+        return 2, [msg]
+
+    known_hosts_path = None
+    try:
+        known_hosts_path = _write_known_hosts(host, valid_keys)
+        if any(ch in known_hosts_path for ch in ('"', '\n', '\r')):
+            raise OSError('temporary known_hosts path contains unsupported characters')
+        cmd = [
+            'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15',
+            '-o', 'StrictHostKeyChecking=yes',
+            '-o', 'UserKnownHostsFile="%s"' % known_hosts_path,
+            '-o', 'GlobalKnownHostsFile=none',
+        ]
+        if local_port is not None and remote_port is not None:
+            cmd += ['-o', 'ExitOnForwardFailure=yes',
+                    '-R', '127.0.0.1:%d:127.0.0.1:%d' % (remote_port, local_port)]
+        if identity:
+            cmd += ['-i', identity]
+        remote_cmd = 'techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -'
+        cmd += ['root@%s' % host, remote_cmd]
+
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors='replace')
+        timed_out = [False]
+
+        def _kill():
+            timed_out[0] = True
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(timeout, _kill)
+        timer.daemon = True
+        timer.start()
+        lines = []
+        try:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write(url + '\n')
+                    proc.stdin.flush()
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+            for raw in proc.stdout:
+                line = raw.rstrip('\r\n')
+                if line:
+                    lines.append(line)
+                    if on_line is not None:
+                        on_line(line)
+            proc.wait()
+        finally:
+            timer.cancel()
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+        return (124 if timed_out[0] else proc.returncode), lines
+    finally:
+        if known_hosts_path is not None:
+            try:
+                os.unlink(known_hosts_path)
+            except OSError:
+                pass
+
+
+_DEFAULT_SSH_ADOPT = run_ssh_adopt
+
+
+def adopt_vendor_wake(sys_img, backup_not_fire_os, device_host, ssh_configured=True,
+                      ssh_identity=None, ssh_host_keys=None, let_add=False,
+                      timeout=VENDOR_WAKE_TIMEOUT, ssh_runner=None, server_cls=None,
+                      remote_port_fn=None, wait_ssh=None, on_line=note):
+    """Serve p21-system.img on 127.0.0.1 only and run vendor-wake adopt over an SSH reverse tunnel.
+
+    Always stops the HTTP server when done. Never fails the overall install: missing backups,
+    missing wake engines, or unreachable SSH are reported with a plain note and return False.
+    """
+    if backup_not_fire_os:
+        on_line("skipped: the backup is not Fire OS; copy Amazon's wake engine later from the setup page "
+                'if you have the original Fire OS backup')
+        return False
+    if not sys_img or not os.path.isfile(sys_img):
+        on_line("skipped: Fire OS system backup not found (%s); the install still succeeded" % sys_img)
+        return False
+    if let_add and not device_host:
+        on_line("skipped: with --let-home-assistant-add, SSH starts after Home Assistant adds the Show; "
+                "copy Amazon's wake engine later from the setup page with %s" % sys_img)
+        return False
+    if not ssh_configured:
+        on_line("skipped: SSH is not set up on the unit (pass --ssh-key to copy Amazon's wake engine "
+                'during install, or use the setup page later with %s)' % sys_img)
+        return False
+    if not device_host:
+        on_line("skipped: the unit's LAN address was not found yet; copy Amazon's wake engine later "
+                'from the setup page with %s' % sys_img)
+        return False
+    if ssh_runner is None:
+        ssh_runner = run_ssh_adopt
+    if ssh_runner is _DEFAULT_SSH_ADOPT:
+        valid_host_keys = parse_ssh_host_keys('\n'.join(ssh_host_keys)) if ssh_host_keys else []
+        if not valid_host_keys:
+            on_line("skipped: no pinned SSH host key for %s (refusing unverified SSH). "
+                    'Run without --no-watch so the installer reads the key over USB serial, '
+                    'pass --ssh-host-key "<type> <base64>", or copy Amazon\'s wake engine later '
+                    'from the setup page with %s' % (device_host, sys_img))
+            return False
+        if not shutil.which('ssh'):
+            on_line("skipped: 'ssh' was not found on this computer; copy Amazon's wake engine later "
+                    'from the setup page with %s' % sys_img)
+            return False
+        ssh_wait = VENDOR_WAKE_SSH_WAIT if wait_ssh is None else wait_ssh
+        if ssh_wait > 0 and not wait_tcp_port(device_host, 22, timeout=ssh_wait):
+            on_line("skipped: SSH on %s did not respond within %d s; copy Amazon's wake engine later "
+                    'from the setup page with %s' % (device_host, ssh_wait, sys_img))
+            return False
+
+    if server_cls is None:
+        server_cls = SingleFileRangeServer
+    if remote_port_fn is None:
+        remote_port_fn = _pick_tunnel_port
+
+    srv = server_cls(sys_img, '127.0.0.1', max_seconds=timeout)
+    try:
+        srv.start()
+        remote_port = remote_port_fn()
+        tunnel_url = 'http://127.0.0.1:%d%s' % (remote_port, srv.expected_path)
+        on_line('serving %s to %s over SSH reverse tunnel (one adoption, max %d min)'
+                % (os.path.basename(sys_img), device_host, max(1, int(timeout // 60))))
+        rc, lines = ssh_runner(device_host, tunnel_url, identity=ssh_identity, timeout=timeout,
+                               on_line=on_line, local_port=srv.port, remote_port=remote_port,
+                               host_keys=ssh_host_keys)
+    except OSError as e:
+        on_line("could not copy Amazon's wake engine (%s); the install still succeeded" % e)
+        return False
+    finally:
+        srv.stop()
+
+    if rc == 0:
+        on_line("Amazon's wake engine copied from %s" % os.path.basename(sys_img))
+        return True
+
+    combined = '\n'.join(lines).lower()
+    if 'no amazon wake engine' in combined or 'no pryon' in combined:
+        on_line('no Amazon wake engine was found in %s; the install still succeeded' % sys_img)
+    elif 'already running' in combined:
+        on_line('another wake-engine adoption job was already running on the unit; the install still succeeded')
+    else:
+        on_line("could not copy Amazon's wake engine over SSH (exit %d); the install still succeeded. "
+                'You can retry from the setup page with %s' % (rc, sys_img))
+    return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--serial', help="the unit's adb serial (adb devices); found, or asked for, when missing")
@@ -1785,6 +2375,15 @@ def main(argv=None):
     ap.add_argument('--name', help='the name Home Assistant shows, e.g. Kitchen; a unit that has one keeps it')
     ap.add_argument('--key-file', help='where the Home Assistant key is kept (default backups/<serial>/home-assistant.key)')
     ap.add_argument('--ssh-key', help='an SSH public key the unit accepts from the start (SSH is switched on)')
+    ap.add_argument('--ssh-host', help="the unit's LAN address for SSH after first boot "
+                    '(found over the USB console when omitted)')
+    ap.add_argument('--ssh-identity', help='SSH private key file for post-boot commands '
+                    '(defaults to ssh-agent or the private key beside --ssh-key)')
+    ap.add_argument('--ssh-host-key', action='append',
+                    help="the unit's pinned SSH host public key ('<type> <base64>') for post-boot SSH "
+                         '(read over the USB console when omitted; may be given more than once)')
+    ap.add_argument('--no-vendor-wake', action='store_true',
+                    help="skip copying Amazon's wake-word engine from the Fire OS backup after first boot")
     ap.add_argument('--wifi', help="a Wi-Fi network to join (its passphrase is asked for); otherwise Fire OS's "
                     'saved one, or the Show\'s screen')
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
@@ -1812,7 +2411,9 @@ def main(argv=None):
     ap.add_argument('--adb', default='adb')
     a = ap.parse_args(argv)
     check_gift(a, **{'--name': a.name, '--wifi': a.wifi, '--wifi-passphrase-file': a.wifi_passphrase_file,
-                     '--key-file': a.key_file, '--ssh-key': a.ssh_key})
+                     '--key-file': a.key_file, '--ssh-key': a.ssh_key,
+                     '--ssh-host': a.ssh_host, '--ssh-identity': a.ssh_identity,
+                     '--ssh-host-key': a.ssh_host_key})
     check_let_add(a, **{'--key-file': a.key_file, '--for-someone-else': a.for_someone_else})
     gift = a.for_someone_else
     let_add = a.let_home_assistant_add
@@ -1883,6 +2484,15 @@ def main(argv=None):
             pub = f.read().strip()
         if not pub.startswith(('ssh-', 'ecdsa-', 'sk-')) or '\n' in pub:
             fail('%s does not look like one SSH public key' % a.ssh_key)
+    pinned_host_keys = []
+    if a.ssh_host_key:
+        for raw_key in a.ssh_host_key:
+            parsed = parse_ssh_host_keys(raw_key)
+            if not parsed:
+                fail('--ssh-host-key %r does not look like an SSH host public key (<type> <base64>)' % (raw_key,))
+            for k in parsed:
+                if k not in pinned_host_keys:
+                    pinned_host_keys.append(k)
     wifi = None
     if a.wifi:
         if a.wifi_passphrase_file:
@@ -2131,6 +2741,7 @@ def main(argv=None):
         conf = linux_dir + '/wpa_supplicant.conf'
         put_file(adb, a.work, merge_wifi(unit_file(adb, conf), *wifi), conf, '600', ready)
         done.append('Wi-Fi')
+    ssh_configured = bool(pub) or bool(unit_file(adb, state_dir + '/ssh/authorized_keys'))
     if ud == OWN_USERDATA:
         adb.sh('sync; umount /tmp/t5-userdata')
     else:
@@ -2143,6 +2754,8 @@ def main(argv=None):
     step('first boot')
     adb.reboot()
     note('restarting into TECHO5; the first boot grows the store to fill the partition, then starts slot a')
+    boot_console = None
+    daemon_up = False
     if not a.no_watch:
         console = Console(a.serial, CONSOLE_TECHO5)
         deadline = time.time() + 300
@@ -2158,6 +2771,8 @@ def main(argv=None):
                 started = False  # back in rescue
             time.sleep(5)
         if re.search(r'slot=a- daemon=\d', seen):
+            daemon_up = True
+            boot_console = console
             o = console.run('cat /etc/techo5-release; STORE=/store slotctl status | head -1; '
                             'tail -1 /data/techo5-linux/grow.log 2>/dev/null', 8) or ''
             for line in o.split('\n'):
@@ -2171,6 +2786,32 @@ def main(argv=None):
             note('the USB serial console did not show slot a with the daemon within 5 minutes. That may only be\n'
                  '   this computer not seeing the console: the Show\'s screen says what it is doing (RESCUE if\n'
                  '   no slot started). /data/techo5-linux/ on the unit has the boot logs.')
+
+    # ------------------------------------------------------------------------------------ 8. wake engine
+    if not gift:
+        step('wake engine')
+        if a.no_vendor_wake:
+            note('skipped (--no-vendor-wake)')
+        else:
+            sys_img = os.path.join(folder, 'p%d-system.img' % SYSTEM)
+            device_host = a.ssh_host
+            ssh_host_keys = list(pinned_host_keys) if pinned_host_keys else None
+            can_probe_console = (daemon_up and boot_console is not None and
+                                 not backup_not_fire_os and os.path.isfile(sys_img) and
+                                 (ssh_configured or bool(a.ssh_host)) and not let_add)
+            if not device_host and can_probe_console:
+                device_host = unit_lan_ip(boot_console)
+            if device_host and not ssh_host_keys and can_probe_console:
+                ssh_host_keys = unit_ssh_host_keys(boot_console)
+            adopt_vendor_wake(
+                sys_img=sys_img,
+                backup_not_fire_os=backup_not_fire_os,
+                device_host=device_host,
+                ssh_configured=ssh_configured or bool(a.ssh_host),
+                ssh_identity=default_ssh_identity(a.ssh_key, a.ssh_identity),
+                ssh_host_keys=ssh_host_keys,
+                let_add=let_add,
+            )
 
     if gift:
         print('\nDone. TECHO5 is on slot a; the slot commits itself after five healthy minutes.')

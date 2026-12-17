@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -95,9 +96,12 @@ func (realChildOps) chdir(path string) error  { return unix.Chdir(path) }
 func (realChildOps) setrlimit(resource int, rlim *unix.Rlimit) error {
 	return unix.Setrlimit(resource, rlim)
 }
-func (realChildOps) setgroups(gids []int) error { return unix.Setgroups(gids) }
-func (realChildOps) setgid(gid int) error       { return unix.Setgid(gid) }
-func (realChildOps) setuid(uid int) error       { return unix.Setuid(uid) }
+
+// Use Go's stdlib syscall credential helpers so Linux applies setgroups,
+// setgid, and setuid across all runtime OS threads rather than only one thread.
+func (realChildOps) setgroups(gids []int) error { return syscall.Setgroups(gids) }
+func (realChildOps) setgid(gid int) error       { return syscall.Setgid(gid) }
+func (realChildOps) setuid(uid int) error       { return syscall.Setuid(uid) }
 func (realChildOps) getuid() int                { return unix.Getuid() }
 func (realChildOps) geteuid() int               { return unix.Geteuid() }
 func (realChildOps) getgid() int                { return unix.Getgid() }

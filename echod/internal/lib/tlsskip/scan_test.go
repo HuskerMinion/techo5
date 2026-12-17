@@ -17,12 +17,13 @@ const tlsskipImportPath = "github.com/HuskerMinion/techo5/echod/internal/lib/tls
 // notWrapped lists every non-test http.Transport literal under echod/internal that intentionally
 // stays outside the "Skip certificate checks" switch, keyed by "<relpath>:<decl>".
 var notWrapped = map[string]string{
-	"update/trust.go:RoundTrip":                 "updates believe only the release key and the image's own roots, never the switch or the owner's CA",
-	"feature/tailscale/localapi.go:newLocalAPI": "unix socket",
-	"lib/reolink/reolink.go:client":             "pinned certificate",
-	"feature/detect/clipsend.go:clientFor":      "owner-pinned certificate; uploads private audio",
-	"feature/portal/detect.go:newChecker":       "captive-portal detection must see the network's real certificate",
-	"feature/assistant/web.go:pageClient":       "public web pages only; the switch is for servers at home",
+	"update/trust.go:RoundTrip":                                  "updates believe only the release key and the image's own roots, never the switch or the owner's CA",
+	"feature/tailscale/localapi.go:newLocalAPI":                  "unix socket",
+	"lib/reolink/reolink.go:client":                              "pinned certificate",
+	"feature/detect/clipsend.go:clientFor":                       "owner-pinned certificate; uploads private audio",
+	"feature/portal/detect.go:newChecker":                        "captive-portal detection must see the network's real certificate",
+	"feature/assistant/web.go:pageClient":                        "public web pages only; the switch is for servers at home",
+	"feature/vendorwake/rangefeed/httprange.go:newHTTPTransport": "plain http:// only (no TLS), created per job",
 }
 
 // Every non-test http.Transport literal under echod/internal must either be wrapped with

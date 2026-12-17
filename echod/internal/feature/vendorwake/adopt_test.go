@@ -1,13 +1,18 @@
 package vendorwake
 
 import (
+	"context"
+	"crypto/sha256"
 	"debug/elf"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -1155,5 +1160,191 @@ func TestAdoptDropsMissingCacheAcrossReplace(t *testing.T) {
 	}
 	if _, err := os.Lstat(missingPath); !os.IsNotExist(err) {
 		t.Fatalf("missing cache should be dropped across replace (err=%v)", err)
+	}
+}
+
+func TestAdoptSanitizesAndBoundsBuildID(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	// Embed ANSI escape sequences, control chars, and > maxBuildIDBytes text.
+	dirty := "\x1b[31mPS7500\x1b]0;pwn\x07/123\r\x00-" + strings.Repeat("A", 300)
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id="+dirty+"\n")
+
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("Adopt failed: %v", err)
+	}
+	if len(res.BuildID) > maxBuildIDBytes {
+		t.Fatalf("BuildID length = %d, want <= %d", len(res.BuildID), maxBuildIDBytes)
+	}
+	if strings.ContainsAny(res.BuildID, "\x1b\r\n\x00\x07") {
+		t.Fatalf("BuildID retained control characters: %q", res.BuildID)
+	}
+	if !strings.HasPrefix(res.BuildID, "PS7500/123-") {
+		t.Fatalf("BuildID = %q, want sanitized prefix PS7500/123-", res.BuildID)
+	}
+}
+
+func TestAdoptRejectsOversizeBuildProp(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	big := "ro.build.display.id=NS6575/8349\n" + strings.Repeat("#", maxBuildPropBytes+1024)
+	writeFile(t, filepath.Join(sys, "build.prop"), big)
+
+	_, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("Adopt with oversize build.prop err = %v, want size limit error", err)
+	}
+}
+
+func TestAdoptSerializesOnSharedStoreLock(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	// Hold the shared store lock externally before invoking Adopt.
+	lockPath := filepath.Join(store, adoptLockName)
+	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
+		_ = lf.Close()
+		t.Fatalf("flock: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		_ = lf.Close()
+		t.Fatalf("Adopt returned while store lock was held (err=%v)", err)
+	case <-time.After(120 * time.Millisecond):
+	}
+
+	_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+	_ = lf.Close()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Adopt failed after store lock release: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Adopt did not finish after store lock was released")
+	}
+}
+
+func TestAdoptContextCanceledBeforeWrite(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := Adopt(Options{
+		Ctx:       ctx,
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: insp,
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Adopt with canceled ctx: got %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(store, DirName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected no vendor-wake dir written when canceled, statErr=%v", statErr)
+	}
+}
+
+func TestAdoptBinaryHashesAndUnseenBuildFlag(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	sumHex := func(s string) string {
+		h := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(h[:])
+	}
+	wantPryon := sumHex("fake-libpryon")
+	wantLinker := sumHex("fake-arm32-linker")
+
+	// First adoption of an unseen build succeeds (non-blocking) and flags UnseenBuild=true.
+	first, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("first Adopt: %v", err)
+	}
+	if first.PryonSHA256 != wantPryon || first.LinkerSHA256 != wantLinker {
+		t.Fatalf("first hashes = (%q, %q), want (%q, %q)", first.PryonSHA256, first.LinkerSHA256, wantPryon, wantLinker)
+	}
+	if !first.UnseenBuild {
+		t.Fatal("expected first adoption of unseen binaries to set UnseenBuild=true")
+	}
+
+	// Re-adopting the same binaries sees them in the existing manifest -> UnseenBuild=false.
+	second, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("second Adopt: %v", err)
+	}
+	if !second.UpToDate || second.UnseenBuild {
+		t.Fatalf("second Adopt = %+v, want UpToDate=true UnseenBuild=false", second)
+	}
+	if second.PryonSHA256 != wantPryon || second.LinkerSHA256 != wantLinker {
+		t.Fatalf("second hashes = (%q, %q), want (%q, %q)", second.PryonSHA256, second.LinkerSHA256, wantPryon, wantLinker)
+	}
+
+	// Changing libpryon.so triggers adoption with the new hash and UnseenBuild=true.
+	writeFile(t, filepath.Join(sys, "lib", "libpryon.so"), "fake-libpryon-v2")
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id=NS6575/9000\n")
+	wantPryonV2 := sumHex("fake-libpryon-v2")
+
+	third, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("third Adopt: %v", err)
+	}
+	if third.PryonSHA256 != wantPryonV2 || !third.UnseenBuild {
+		t.Fatalf("third Adopt = %+v, want PryonSHA256=%q UnseenBuild=true", third, wantPryonV2)
+	}
+
+	// When the binary pair is listed in knownPryonBuilds, even a fresh store reports UnseenBuild=false.
+	pair := BinaryPair{PryonSHA256: wantPryonV2, LinkerSHA256: wantLinker}
+	knownPryonBuilds[pair] = true
+	t.Cleanup(func() { delete(knownPryonBuilds, pair) })
+
+	knownRes, err := Adopt(Options{SystemDir: sys, StoreDir: t.TempDir(), Inspector: insp})
+	if err != nil {
+		t.Fatalf("known build Adopt: %v", err)
+	}
+	if knownRes.UnseenBuild {
+		t.Fatalf("expected known build to set UnseenBuild=false, got %+v", knownRes)
 	}
 }
