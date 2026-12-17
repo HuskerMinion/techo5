@@ -686,7 +686,10 @@ def main(argv=None):
         vbmeta, dm = linear_vbmeta(folder, a.work)
         if dm * SECTOR < os.path.getsize(system):
             fail("the store image is larger than this clock's dm-0 (%d sectors)" % dm)
-        misc_new = ab_active_a(read_file(os.path.join(folder, 'misc.bin')))
+        # misc as it is on the clock now, not the backup's: a backup made before (--backup) is older.
+        misc_now = read_file(mtk.read(by['misc'].offset, 4096, os.path.join(a.work, 'sparrow-misc-now.bin'),
+                                      'reading misc'))
+        misc_new = ab_active_a(misc_now)
         if misc_new is None:
             fail("misc holds no A/B record this installer knows. Nothing was written.")
         note('Wi-Fi driver, amplifier and microphone tables taken from the backup; they go to this clock only')
