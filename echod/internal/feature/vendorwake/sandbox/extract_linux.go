@@ -700,9 +700,12 @@ func ConfineExtract(cfg ExtractSandboxConfig) error {
 	// thread inherits them; unshare(2) is intentionally not called here because
 	// it would affect only this single OS thread, not sibling Go runtime threads.
 	runtime.LockOSThread()
-	// Pin Go to a single OS execution processor and apply a soft GC memory
-	// ceiling well below the hard kernel limit so parsing never spawns extra
-	// worker threads past the small RLIMIT_NPROC cap.
+	// Pin Go to a single OS execution processor so parsing never spawns extra
+	// worker threads past the small RLIMIT_NPROC cap, and give Go a soft memory
+	// limit at 3/4 of the cap. It is soft: Go collects harder near it but can go
+	// over. The cap itself is the memory cgroup's limit where one is mounted, and
+	// echod's watch on the child's resident size where none is (see
+	// ExtractMemoryLimitBytes).
 	runtime.GOMAXPROCS(1)
 	if cfg.MemoryLimitBytes > 0 {
 		soft := int64(cfg.MemoryLimitBytes * 3 / 4)
@@ -828,7 +831,8 @@ func confineExtract(cfg ExtractSandboxConfig, ops extractOps) error {
 		{"RLIMIT_MEMLOCK", unix.RLIMIT_MEMLOCK, unix.Rlimit{Cur: extractMemlockBytes, Max: extractMemlockBytes}},
 	}
 	if !memcgOK && cfg.MemoryLimitBytes > 0 {
-		// Address space, not memory in use: see ExtractAddressSpaceFactor.
+		// Address space, not memory in use: see ExtractAddressSpaceFactor. With no
+		// memory cgroup, memory in use is kept to the cap by echod (upload/memwatch.go).
 		as := cfg.MemoryLimitBytes * ExtractAddressSpaceFactor
 		limits = append(limits, rlimitSpec{
 			name: "RLIMIT_AS",

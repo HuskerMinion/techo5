@@ -69,19 +69,26 @@ const (
 	// ExtractNofileLimit caps open file descriptors in the confined parser child.
 	ExtractNofileLimit uint64 = 8
 
-	// ExtractMemoryLimitBytes caps memory (via memory cgroup where present, else
-	// RLIMIT_AS) for the confined parser child (512 MiB).
+	// ExtractMemoryLimitBytes is the parser child's memory cap when the job does
+	// not pass its own (the upload passes its budget's ChildMemoryBytes: 192 MiB
+	// under 1 GiB of RAM, else this 512 MiB). What enforces it depends on the
+	// kernel: where a memory cgroup is mounted, the cgroup's limit caps the
+	// memory the child really uses. Where none is, nothing in the kernel caps
+	// memory in use: RLIMIT_AS caps address space (ExtractAddressSpaceFactor
+	// times this), and the cap on memory in use is kept by echod watching the
+	// child's resident size while it runs (upload/memwatch.go). Inside the child,
+	// Go is given 3/4 of the cap as a soft limit (debug.SetMemoryLimit), which
+	// makes it collect harder before then but does not stop it going over.
 	ExtractMemoryLimitBytes uint64 = 512 * 1024 * 1024
 
-	// ExtractAddressSpaceFactor is how much more address space than
-	// ExtractMemoryLimitBytes the child gets where no memory cgroup can cap what
-	// it really uses and RLIMIT_AS stands in: a 32-bit Go program reserves far
-	// more address space than it touches (heap arenas, stacks, the readahead
-	// cache's mappings), and on the Echo Show 5 1st gen's 4.9 kernel, with no
-	// memory cgroup and under 1 GiB of RAM (so the upload's small budget, a 192 MiB
-	// cap), the child ran out of address space before reading a file (2026-12-17). What it really uses stays bounded by the soft limit Go is
-	// given (debug.SetMemoryLimit, 3/4 of ExtractMemoryLimitBytes) and by the
-	// upload's free-memory budget (upload/budget.go).
+	// ExtractAddressSpaceFactor is how much more address space than the memory
+	// cap the child gets in RLIMIT_AS where no memory cgroup is mounted: a 32-bit
+	// Go program reserves far more address space than it touches (heap arenas,
+	// stacks, the readahead cache's mappings). On the Echo Show 5 1st gen's 4.9
+	// kernel, with no memory cgroup and under 1 GiB of RAM (the upload's small
+	// budget, a 192 MiB cap), an RLIMIT_AS equal to the cap ran out before a file
+	// was read (2026-12-17). RLIMIT_AS bounds address space only, so it is not
+	// what keeps memory in use to the cap (see ExtractMemoryLimitBytes).
 	ExtractAddressSpaceFactor uint64 = 3
 
 	// DefaultMemoryLimitBytes caps RLIMIT_AS for the helper process (applied by

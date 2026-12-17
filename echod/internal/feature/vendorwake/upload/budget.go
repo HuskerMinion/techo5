@@ -24,11 +24,12 @@ const (
 	smallCacheBytes           int64 = 16 << 20  // 16 MiB
 	smallMaxOutstanding             = 4         // 4 concurrent range requests
 	smallMaxRangeRequestBytes       = 1 << 20   // 1 MiB per range request
-	smallChildMemoryBytes     int64 = 192 << 20 // 192 MiB child memory cap
+	smallChildMemoryBytes     int64 = 192 << 20 // 192 MiB child memory cap (see ChildMemoryBytes)
 
 	// Minimum headroom above staged tmpfs files, block cache, and child memory
-	// cap required in MemAvailable (and above staged tmpfs files in the staging
-	// filesystem, typically /run tmpfs).
+	// cap required in MemAvailable when a job starts (and above staged tmpfs
+	// files in the staging filesystem, typically /run tmpfs). While the job runs,
+	// it is ended if MemAvailable falls under half of this (memwatch.go).
 	resourceHeadroomBytes int64 = 64 << 20
 )
 
@@ -42,9 +43,13 @@ type MemoryBudget struct {
 	CacheBytes           int64
 	MaxOutstanding       int
 	MaxRangeRequestBytes int
-	ChildMemoryBytes     int64
-	MinFreeBytes         int64 // required MemAvailable: staging (tmpfs) + cache + child cap + headroom
-	MinStagingFreeBytes  int64 // required free space on stagingRoot: staging cap + headroom
+	// ChildMemoryBytes is the extractor child's memory cap: enforced by a memory
+	// cgroup where one is mounted, else by echod ending the job when the child's
+	// resident size passes it (memwatch.go). RLIMIT_AS, the fallback in the child,
+	// caps only address space (sandbox.ExtractAddressSpaceFactor times this).
+	ChildMemoryBytes    int64
+	MinFreeBytes        int64 // required MemAvailable at the start: staging (tmpfs) + cache + child cap + headroom
+	MinStagingFreeBytes int64 // required free space on stagingRoot: staging cap + headroom
 }
 
 // Package hooks overridden in tests.
@@ -60,7 +65,9 @@ var (
 // RAM is unknown (0), use the conservative small-RAM budget: 16 MiB cache, at
 // most 4 x 1 MiB in-flight range requests, and a 192 MiB child memory cap.
 // Larger units keep the default budgets. MinFreeBytes includes ChildMemoryBytes
-// alongside the unreclaimable tmpfs staging cap, block cache, and headroom.
+// alongside the unreclaimable tmpfs staging cap, block cache, and headroom; it is
+// checked once, when the job starts (CheckResources), and memwatch.go keeps the
+// child to its cap and the unit above half the headroom while the job runs.
 func BudgetForRAM(totalBytes, availBytes uint64) MemoryBudget {
 	stagingFree := extractproto.MaxTotalBytes + resourceHeadroomBytes
 	if totalBytes == 0 || totalBytes < smallRAMThreshold {

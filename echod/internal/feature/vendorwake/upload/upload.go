@@ -721,7 +721,7 @@ func runSubprocessExtract(
 	budget MemoryBudget,
 	emit func(ProgressEvent),
 	fetched func() int64,
-) (string, string, error) {
+) (dev string, build string, err error) {
 	var startCfg sandbox.ExtractStartConfig
 	if extractStartConfigOverride != nil {
 		startCfg = extractStartConfigOverride()
@@ -771,6 +771,19 @@ func runSubprocessExtract(
 		proc.Kill()
 	})
 	defer stopKill()
+
+	// Watch the child's memory while it runs (memwatch.go); when the watch ends
+	// the job, its reason is what the job failed with.
+	mw := startMemWatch(extCtx, proc.PID(), budget.ChildMemoryBytes, func() {
+		extCancel()
+		proc.Kill()
+	})
+	defer func() {
+		mw.Stop()
+		if mwErr := mw.Err(); mwErr != nil && ctx.Err() == nil {
+			dev, build, err = "", "", mwErr
+		}
+	}()
 
 	memLimit := budget.ChildMemoryBytes
 	if memLimit <= 0 {
