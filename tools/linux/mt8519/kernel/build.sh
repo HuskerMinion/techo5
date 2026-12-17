@@ -273,6 +273,11 @@ if [ "$FLASH" = 1 ]; then
 	margin=$(( 0xD0B000 - $(stat -c %s "$OUT/boot-churro-flash.fit") ))
 	echo "boot-churro-flash.fit: boot_b margin $margin bytes"
 	[ "$margin" -ge 4096 ] || echo "WARNING: boot_b margin under 4 KiB: next time use the system_b FIT fallback (STAGE3-PLAN)" >&2
+	if [ "$UBI_PROD" = 1 ]; then
+		margin=$(( 0xD0B000 - $(stat -c %s "$OUT/boot-churro-flash-prod.fit") ))
+		echo "boot-churro-flash-prod.fit: boot_b margin $margin bytes"
+		[ "$margin" -ge 4096 ] || echo "WARNING: boot_b margin under 4 KiB (prod FIT)" >&2
+	fi
 fi
 
 # 8. Reproducible GPL source tarball
@@ -291,7 +296,7 @@ cd "$OUT"
 FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
 [ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw-RAM-ONLY.fit)
 [ "$UBI_RW" != 1 ] || [ "$FLASH" != 1 ] || FILES+=(boot-churro-flash-rw-RAM-ONLY.fit)
-[ "$UBI_PROD" != 1 ] || { [ "$UBI_RW" = 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb); FILES+=(boot-churro-flash-prod.fit); }
+[ "$UBI_PROD" != 1 ] || { [ "$UBI_RW" = 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb); FILES+=(initramfs-flash-prod.cpio.xz boot-churro-flash-prod.fit); }
 [ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-churro-flash.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS
