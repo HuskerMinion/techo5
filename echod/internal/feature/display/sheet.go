@@ -1561,6 +1561,12 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		"timezone", "wakeword", "waketone", "ttsvoice", "quiet", "output", "clocktap", "callscreen", "musiclayout":
 		d.openPicker(id)
 	default:
+		// Any other row with a list of choices opens it: a row added without its id in the list above
+		// used to do nothing when tapped (Night clock digits, #1037).
+		if _, ok := pickerFor(id, sheetView{}); ok {
+			d.openPicker(id)
+			return
+		}
 		if addr, ok := strings.CutPrefix(id, "btinforget:"); ok && addr != "" {
 			d.mu.Lock()
 			armed := strings.EqualFold(d.forgetInAddr, addr) && !d.forgetInArm.IsZero() && time.Since(d.forgetInArm) < restartWindow
