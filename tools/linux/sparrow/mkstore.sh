@@ -4,7 +4,10 @@
 # dm-0, a linear map of system_a: README.md).
 #
 #   mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k <authorized_keys>|none -o <system_a.img>
-#              [-i <inputs>] [-w <workdir>] [-s <slot a state>] [-L <label>]
+#              -V <vbmeta_a.img> [-i <inputs>] [-w <workdir>] [-s <slot a state>] [-L <label>]
+#
+# <vbmeta_a.img> is the unit's vbmeta (stock, or vbmeta-linear.py's): its dm= table gives dm-0's size,
+# the largest the store may be.
 #
 # <unit files> is unit-files.sh's output for this unit (the Wi-Fi driver, the amplifier and microphone
 # tables): it goes to /lenovo, so the image is this unit's own and is never published. Inputs beyond
@@ -41,7 +44,7 @@ umask 022
 HERE=$(cd "$(dirname "$0")" && pwd)
 LINUX=$(cd "$HERE/.." && pwd)
 INPUTS=$(cd "$HERE/../../.." && pwd)/inputs
-ROOTFS=; UNIT=; KEYS=; OUT=; WORK=$HOME/techo5-sparrow-store; STATE=good; LABEL=techo5-store
+ROOTFS=; UNIT=; KEYS=; OUT=; VBMETA=; WORK=$HOME/techo5-sparrow-store; STATE=good; LABEL=techo5-store
 APK=${APK:-$HOME/apk/apk.static}
 INNER=
 while [ $# -gt 0 ]; do
@@ -50,6 +53,7 @@ while [ $# -gt 0 ]; do
 	-u) UNIT=$2; shift 2;;
 	-k) KEYS=$2; shift 2;;
 	-o) OUT=$2; shift 2;;
+	-V) VBMETA=$2; shift 2;;
 	-i) INPUTS=$2; shift 2;;
 	-w) WORK=$2; shift 2;;
 	-s) STATE=$2; shift 2;;
@@ -58,8 +62,11 @@ while [ $# -gt 0 ]; do
 	*) echo "mkstore: unknown argument $1" >&2; exit 1;;
 	esac
 done
-[ -n "$ROOTFS" ] && [ -n "$UNIT" ] && [ -n "$KEYS" ] && [ -n "$OUT" ] || {
-	echo "usage: mkstore.sh -r rootfs.tar.gz -u unit-files -k authorized_keys|none -o system_a.img [-i inputs] [-w workdir] [-s 'good'|'trial 3']" >&2; exit 1; }
+[ -n "$ROOTFS" ] && [ -n "$UNIT" ] && [ -n "$KEYS" ] && [ -n "$OUT" ] && [ -n "$VBMETA" ] || {
+	echo "usage: mkstore.sh -r rootfs.tar.gz -u unit-files -k authorized_keys|none -o system_a.img -V vbmeta_a.img [-i inputs] [-w workdir] [-s 'good'|'trial 3']" >&2; exit 1; }
+# dm-0's length in 512-byte sectors, from the dm= table in the unit's vbmeta ("1,0 <sectors> verity|linear").
+DM_SECTORS=$(grep -a -o 'dm="1 vroot none r[ow] 1,0 [0-9]* ' "$VBMETA" 2>/dev/null | head -1 | awk '{print $6}')
+[ -n "$DM_SECTORS" ] && [ "$DM_SECTORS" -gt 0 ] 2>/dev/null || { echo "mkstore: no dm= table in $VBMETA" >&2; exit 1; }
 for f in modules/wlan_drv_gen4_mt7668.ko amp_hiz.bin amp_init.bin mic_init.bin silence.wav; do
 	[ -s "$UNIT/$f" ] || { echo "mkstore: $UNIT/$f missing (unit-files.sh)" >&2; exit 1; }
 done
@@ -80,7 +87,7 @@ if [ -z "$INNER" ]; then
 	fi
 	map=--map-auto; command -v newuidmap >/dev/null || map=
 	# Files owned by root (and by the slot's service users) without sudo.
-	exec unshare -Ur $map bash "$0" --inner -r "$ROOTFS" -u "$UNIT" -k "$KEYS" -o "$OUT" -i "$INPUTS" -w "$WORK" \
+	exec unshare -Ur $map bash "$0" --inner -r "$ROOTFS" -u "$UNIT" -k "$KEYS" -o "$OUT" -V "$VBMETA" -i "$INPUTS" -w "$WORK" \
 		-s "$STATE" -L "$LABEL"
 fi
 
@@ -157,9 +164,10 @@ inodes=$(( files * 13 / 10 + 4096 ))
 say "contents ${used} MiB, $files entries; filesystem ${size} MiB, $inodes inodes"
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"
-# dm-0 is 1031864 sectors (vbmeta's linear table, the size of Lenovo's filesystem): the store may not
-# be larger, and the first boot grows it to exactly that (slotctl grow /dev/dm-0).
-[ "$size" -le 503 ] || { echo "mkstore: $size MiB does not fit dm-0 (503 MiB)" >&2; exit 1; }
+# dm-0 is the length vbmeta's table gives it (1031864 sectors on the units seen, Lenovo's filesystem):
+# the store may not be larger, and the first boot grows it to exactly that (slotctl grow /dev/dm-0).
+dm_mib=$(( DM_SECTORS / 2048 ))
+[ "$size" -le "$dm_mib" ] || { echo "mkstore: $size MiB does not fit dm-0 ($dm_mib MiB)" >&2; exit 1; }
 # lazy_itable_init=0: every inode table written and marked zeroed. Amazon's 4.4 kernel flags a store
 # with one left to zero ("marked as needing zeroing") as having errors each time it mounts it, and then
 # refuses to grow it (#192); Lenovo's 4.4 is treated the same way.

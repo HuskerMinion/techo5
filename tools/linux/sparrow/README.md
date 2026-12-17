@@ -60,7 +60,11 @@ is `slotctl`'s, inside the store. A clock that already ran out of tries is reset
 ## Rescue
 
 A slot that cannot start at all (no `/sbin/init`) is marked bad and the other slot, if good, boots
-instead. No good slot, or `slotctl rescue`, leaves the clock on the store root. The
+instead; with no good slot to fall back to, its state is left alone. The store has no journal, so `init`
+checks it with `e2fsck -p` at every boot while it is still read-only, before anything writes it, and
+reboots onto the repaired filesystem when that fixed something (a store fixed two boots running, or
+one it cannot fix, goes to rescue and is not written). `init` also sets `kernel.panic` to 5 s, since
+Lenovo's command line has no `panic=`: a slot whose init cannot run reboots and uses up its try. No good slot, or `slotctl rescue`, leaves the clock on the store root. The
 clock has no USB gadget port toward a computer (its one USB-A port is a host port, and a computer's
 cable back-feeds it), so rescue is Wi-Fi with the saved network and SSH with a key: the store's own
 (`mkstore.sh -k`, bench images) or `techo5-rescue/authorized_keys` on a FAT USB stick in the port at
@@ -83,7 +87,7 @@ plays a table over I2C as the OEM app does.
 
 ## Building
 
-`mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k none -o system_a.img` with a rootfs from
+`mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k none -o system_a.img -V <vbmeta_a.img>` (dm-0's size comes from the unit's vbmeta) with a rootfs from
 `deploy-rootfs.sh --out` and `DEVICE_OVERLAY=tools/linux/sparrow/overlay`, as athena's. Beyond
 athena's inputs it takes `inputs/sparrow/tinymix`, `tinyplay` (tinyalsa 1.1.1, static armv7: newer
 tinyalsa fails with EBADFD on this kernel) and `i2cseq` (static armv7). The image carries the
