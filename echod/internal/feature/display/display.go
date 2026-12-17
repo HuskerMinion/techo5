@@ -3594,6 +3594,9 @@ func (d *Display) frame() (next time.Duration) {
 		d.mu.Unlock()
 		if demo {
 			s.sheet.name, s.sheet.wifi, s.sheet.address = "Kitchen", "HomeWiFi  ·  192.168.1.50", "192.168.1.50"
+			if s.sheet.ipv6 != "" {
+				s.sheet.ipv6 = "fd00::50"
+			}
 			s.sheet.wifiName, s.sheet.weather, s.sheet.demo = "HomeWiFi", "Home", true
 			for i := range s.security.Keys {
 				s.security.Keys[i] = "laptop"

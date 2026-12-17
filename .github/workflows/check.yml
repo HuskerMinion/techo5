@@ -46,6 +46,9 @@ jobs:
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
 
+      - name: IPv6 address settings (stable secret, #1063)
+        run: python3 tools/test_ipv6_private.py
+
       - name: Echo Show 5 2nd gen on Linux 6.18 (release init, FPGA program extraction, rootfs variant)
         run: |
           python3 -B tools/test_cronos618_rootfs.py

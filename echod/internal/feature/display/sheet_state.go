@@ -79,6 +79,7 @@ type settings struct {
 	version      string
 	slot         string
 	address      string
+	ipv6         string // the first of the Wi-Fi's stable IPv6 addresses (wifi.IPv6), empty without one
 	sendspin     bool
 	insecureTLS  bool
 	restartArm   time.Time // set after a first tap on Restart

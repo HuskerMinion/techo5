@@ -68,6 +68,7 @@ func (d *Display) gather(s scene, restartArm time.Time) settings {
 	st.btProxy = bluetooth.Get().Enabled()
 	st.btSCOff, st.btSCFixed = c.Bluetooth.SecureConnectionsOff, !btaudio.Get().SecureConnectionsHere()
 	st.address = address()
+	st.ipv6 = firstIPv6()
 	if !wifi.Available() {
 		st.wifi = st.address
 		if st.address != "" && st.address != "-" {

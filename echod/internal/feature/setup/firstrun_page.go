@@ -180,6 +180,9 @@ func firstRunForm(w http.ResponseWriter, token, problem string, showKey bool) {
 		fmt.Fprintf(w, `<h2>%s</h2>`, tr("web_firstrun_page_wifi"))
 		if st.Connected {
 			fmt.Fprintf(w, `<p>%s</p>`, trf("web_firstrun_page_on_s_at_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
+			if v6 := ipv6Words(); v6 != "" {
+				fmt.Fprintf(w, `<p>%s</p>`, v6)
+			}
 		} else {
 			fmt.Fprintf(w, `<p class="bad">%s</p>`, trf("web_firstrun_page_no_network_s", html.EscapeString(st.State)))
 		}

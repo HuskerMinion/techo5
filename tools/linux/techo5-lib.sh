@@ -298,36 +298,80 @@ t5_wifi_watch() {
 	) &
 }
 
-# t5_ipv6_private <interface>: keep this device's IPv6 addresses from spelling out its MAC.
+# t5_ipv6_private <interface>: keep this device's IPv6 addresses from spelling out its MAC, and keep
+# its own address the same from one boot to the next.
 #
 # Linux builds an interface identifier out of the hardware address by default, so a global address
 # reads as the prefix the ISP handed out followed by the device's own MAC (EUI-64: the first octet's
 # universal bit flipped and ff:fe pushed through the middle). That address names the hardware, and
 # goes on naming it through every prefix the ISP ever changes - a satellite in somebody's house
-# should not be announcing which one it is. A random identifier says nothing and costs nothing:
-# nothing here is reached over IPv6, the daemon is found over IPv4 and mDNS.
+# should not be announcing which one it is.
 #
-# addr_gen_mode 3 is the random one and wants Linux 4.5; the Dot's 3.18 kernel has no addr_gen_mode
-# at all, so temporary addresses (RFC 4941) are set either way for anything the device itself starts,
-# and the kernel that can do no better says so in the log rather than quietly differing.
+# Stable privacy addresses (RFC 7217, addr_gen_mode 2) take the identifier from a hash of the prefix,
+# the interface and a secret of the device's own instead: nothing in it names the hardware, it changes
+# with every prefix, and on one network it stays the same across reboots, so Home Assistant set up
+# with the device's IPv6 address finds it again (#1063). The secret is made once, 16 random bytes,
+# and kept at /data/misc/techo5/ipv6-secret (T5_IPV6_SECRET), root's alone; a wiped /data makes a
+# new one. Without it, addr_gen_mode 3 makes up a new secret at every boot, and the "stable"
+# address with it. Temporary addresses (RFC 4941, use_tempaddr 2) stay on either way, for the
+# connections the device itself starts.
 #
-# Before the link comes up, because the identifier is chosen when the address is generated and an
-# address already there does not change.
+# The secret wants Linux 4.0 and addr_gen_mode 4.5 (an earlier kernel that has the secret uses it as
+# soon as it is written); where the secret cannot be kept, mode 3 as before, and a kernel that can
+# do neither says so in the log rather than quietly differing.
+#
+# On "default" as well as the interface, so an interface the driver makes again later (the sign-in
+# hotspot reloads it, wifi-ap.sh) takes the same secret. Before the link comes up, because the
+# identifier is chosen when the address is generated and an address already there does not change.
 t5_ipv6_private() {
-	ifc=$1; mode=
+	ifc=$1; mode=; want=3
+	# T5_IPV6_CONF: the tests' stand-in for the kernel's tree (tools/test_ipv6_private.py).
+	c=${T5_IPV6_CONF:-/proc/sys/net/ipv6/conf}
+	secret=
+	[ -e "$c/default/stable_secret" ] && t5_ipv6_secret "${T5_IPV6_SECRET:-/data/misc/techo5/ipv6-secret}"
 	for w in default "$ifc"; do
-		d=/proc/sys/net/ipv6/conf/$w
+		d=$c/$w
 		[ -d "$d" ] || continue
 		[ -e "$d/use_tempaddr" ] && echo 2 > "$d/use_tempaddr" 2>/dev/null
+		# The secret first: the kernel refuses mode 2 while there is none.
+		if [ -n "$secret" ] && echo "$secret" > "$d/stable_secret" 2>/dev/null; then
+			want=2
+			mode=2
+		fi
 		[ -e "$d/addr_gen_mode" ] || continue
-		echo 3 > "$d/addr_gen_mode" 2>/dev/null
+		echo $want > "$d/addr_gen_mode" 2>/dev/null
 		mode=$(cat "$d/addr_gen_mode" 2>/dev/null)
 	done
 	case "$mode" in
-	3) log "ipv6: addresses take a random identifier, not this device's MAC" ;;
+	2) log "ipv6: stable private addresses, from this device's own secret, not its MAC" ;;
+	3) log "ipv6: addresses take a random identifier, not this device's MAC; a new one each boot" ;;
 	"") log "ipv6: this kernel has no addr_gen_mode; addresses carry this device's MAC" ;;
 	*) log "ipv6: addr_gen_mode stayed $mode; addresses may still carry this device's MAC" ;;
 	esac
+}
+
+# t5_ipv6_secret <file>: set secret to the device's IPv6 stable secret (t5_ipv6_private), making it the first
+# time: 16 bytes from the kernel's random source, written as an IPv6 address, which is how the kernel
+# takes it. One small file, written once, 0600; written beside itself and moved into place, so a
+# power cut leaves either no secret or a whole one. Returns non-zero, secret empty, when there is
+# no secret and none can be kept. A variable, not printed: a caller's log() may print.
+t5_ipv6_secret() {
+	_t5_f=$1; secret=
+	_t5_s=$(cat "$_t5_f" 2>/dev/null)
+	_t5_re='^[0-9a-f]{4}(:[0-9a-f]{4}){7}$'
+	if ! printf '%s\n' "$_t5_s" | grep -qE "$_t5_re"; then
+		_t5_d=${_t5_f%/*}
+		[ -d "$_t5_d" ] || mkdir -p -m 0700 "$_t5_d" 2>/dev/null || return 1
+		_t5_s=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' | sed 's/..../&:/g; s/:$//')
+		printf '%s\n' "$_t5_s" | grep -qE "$_t5_re" || return 1
+		rm -f "$_t5_f.new"
+		if ! (umask 077; printf '%s\n' "$_t5_s" > "$_t5_f.new") || ! mv -f "$_t5_f.new" "$_t5_f"; then
+			rm -f "$_t5_f.new"
+			return 1
+		fi
+		log "ipv6: a stable secret made for this device's addresses"
+	fi
+	secret=$_t5_s
 }
 
 # t5_wifi_mac <iface>: the Echo Spot's bcmdhd comes up with Broadcom's placeholder address

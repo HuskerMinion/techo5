@@ -515,6 +515,7 @@ func (d *Display) sheetView(now time.Time) sheetView {
 	st.version = layout.Version
 	st.night = cmpOr(c.Screen.Night, defaultNight)
 	st.address = deviceAddress()
+	st.ipv6 = firstIPv6()
 	st.wifiName = tr("wifi_connected")
 	if st.address == "" || st.address == "-" {
 		st.wifiName = tr("not_connected")
@@ -526,6 +527,9 @@ func (d *Display) sheetView(now time.Time) sheetView {
 	st.btSCOff, st.btSCFixed = c.Bluetooth.SecureConnectionsOff, !btaudio.Get().SecureConnectionsHere()
 	if st.demo {
 		st.name, st.address, st.weather = "Kitchen", "192.168.1.50", "Home"
+		if st.ipv6 != "" {
+			st.ipv6 = "fd00::50"
+		}
 	}
 	sv := sheetView{st: st, bt: btaudio.Get().State(), draft: draft, snooze: c.Alarms.Snooze(), now: now,
 		timers: timer.Get().List(now)}

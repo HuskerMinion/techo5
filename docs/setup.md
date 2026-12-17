@@ -3045,6 +3045,18 @@ After a change the setup page is at the new address, and the browser has to be l
 Home Assistant follows the device by itself, about two minutes after the change: it first has to notice
 that the old connection is gone. To go back to DHCP, choose **Automatic**.
 
+### IPv6
+
+On a network with IPv6, the device's IPv6 addresses are on the setup page's **Status** tab and under
+**Network → Wi-Fi**, below the IPv4 address, and an Echo Show or Echo Spot shows the first one on the screen
+under Settings → Connections. A unique local address (`fd…`) comes first: it stays the same when the ISP
+changes the prefix. That address stays the same from one start to the next on the same network, so a Home
+Assistant that reaches the device only over IPv6 can be set up with it once (ESPHome integration, the address
+and port 6053) and finds it again after a restart. It is made from a secret the device makes the first time and
+keeps on its data partition, never from its hardware (MAC) address; erasing the data partition makes a new one.
+Connections the device opens itself use short-lived temporary addresses. An Echo Dot 2nd gen or an Echo 2nd gen on the 3.18
+kernel cannot do this, and keeps an address made from its MAC.
+
 ### Wi-Fi country
 
 A Show 8 2nd gen, a Skylight and a ThinkSmart View set their Wi-Fi country once they join a network: the country the router

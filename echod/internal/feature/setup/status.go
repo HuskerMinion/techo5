@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -49,6 +50,9 @@ func statusSection(w http.ResponseWriter) {
 		cancel()
 		if st.Connected {
 			statusSaid(w, "ok", trf("web_status_wifi_on_s_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
+			if v6 := ipv6Words(); v6 != "" {
+				statusSaid(w, "ok", v6)
+			}
 		} else {
 			statusSaid(w, "bad", trf("web_status_wifi_off_s", html.EscapeString(st.State)))
 		}
@@ -77,6 +81,20 @@ func statusSection(w http.ResponseWriter) {
 	}
 	statusSaid(w, "", trf("web_status_page_closes_d_s_s", int(idle/time.Minute), longest, letInBy()))
 	sectionClose(w)
+}
+
+// ipv6Addresses is the device's stable IPv6 addresses on its Wi-Fi (wifi.IPv6); a variable for the tests.
+var ipv6Addresses = wifi.IPv6
+
+// ipv6Words is the line under the Wi-Fi one with the device's IPv6 addresses, for adding it to a Home
+// Assistant that is reached over IPv6 alone (#1063); empty when it has none. Trusted HTML, the addresses
+// escaped in it.
+func ipv6Words() string {
+	a := ipv6Addresses()
+	if len(a) == 0 {
+		return ""
+	}
+	return trf("web_wifi_ipv6_s", html.EscapeString(strings.Join(a, ", ")))
 }
 
 // statusAlarms writes what goes off next: the next alarm and the timers running, or that every alarm is

@@ -508,6 +508,9 @@ func connectionRows(sv sheetView) []settingRow {
 		wifiRow.sub = tr("ui_no_address_yet")
 	}
 	rows := []settingRow{wifiRow}
+	if st.ipv6 != "" {
+		rows = append(rows, settingRow{label: tr("ipv6_address"), sub: st.ipv6, kind: ctlValue})
+	}
 	if st.addressSet != "" {
 		rows = append(rows, settingRow{id: "address", label: tr("network_address"), sub: st.addressSet, kind: ctlButton, button: tr("ui_change")})
 	}
