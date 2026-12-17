@@ -630,9 +630,10 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 }
 
 // usablePositions is whether an accept's begin and end can be taken as positions in the samples fed
-// to this helper (fed so far): see maxWordSamples.
+// to this helper (fed so far): the end past the begin (a word with no length says nothing about
+// where it was, so 0..0 or begin == end takes the time rule), see maxWordSamples.
 func usablePositions(d sandbox.Detection, fed uint64) bool {
-	return d.End >= d.Begin && d.End-d.Begin <= maxWordSamples && d.End <= fed+positionSlackSamples
+	return d.End > d.Begin && d.End-d.Begin <= maxWordSamples && d.End <= fed+positionSlackSamples
 }
 
 // wordGate tells, for one helper, a wake from the same word reported again, and a STOP that follows a

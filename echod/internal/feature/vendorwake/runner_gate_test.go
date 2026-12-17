@@ -154,6 +154,31 @@ func TestRunnerStopAfterAGarbageEnd(t *testing.T) {
 	}
 }
 
+// Zero-length positions (0..0, or begin == end) take the time rule: a repeat within 1.5 s is the same
+// word, a STOP right after the wake is taken, and a fresh word later wakes again.
+func TestRunnerZeroLengthPositions(t *testing.T) {
+	for _, pos := range []uint64{0, 16000} {
+		c := useFakeClock(t)
+		r, fh := startGateRunner(t)
+		feedTo(t, r, fh, 48000)
+		word := sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: pos, End: pos}
+		fh.lines <- word
+		eventually(t, "word not heard", r.Heard)
+		c.add(time.Second)
+		fh.lines <- word
+		settle(t, fh)
+		if r.Heard() {
+			t.Fatalf("%d..%d: the same word 1 s later woke again", pos, pos)
+		}
+		c.add(500 * time.Millisecond)
+		fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: pos, End: pos}
+		eventually(t, "STOP right after a zero-length wake not reported", r.HeardStop)
+		c.add(15 * time.Second)
+		fh.lines <- word
+		eventually(t, "a fresh word 15 s later not heard", r.Heard)
+	}
+}
+
 // With usable positions, two real words 3 s apart both wake; and an accept that begins inside the last
 // word is a repeat only within repeatWithin, so it cannot keep the word out for longer.
 func TestRunnerUsablePositionsTwoWords(t *testing.T) {
@@ -178,7 +203,7 @@ func TestRunnerUsablePositionsTwoWords(t *testing.T) {
 	eventually(t, "a report 2.5 s after the wake was kept out", r.Heard)
 }
 
-// positions are unusable when the end is before the begin, the word is longer than 3 s, or the end is
+// positions are unusable when the end is not past the begin, the word is longer than 3 s, or the end is
 // more than 1 s past the samples fed.
 func TestUsablePositions(t *testing.T) {
 	for _, tc := range []struct {
@@ -192,6 +217,8 @@ func TestUsablePositions(t *testing.T) {
 		{0, maxWordSamples, 64000, true},
 		{0, maxWordSamples + 1, 64000, false},
 		{8000, 1 << 40, 32000, false},
+		{0, 0, 32000, false}, // a word with no length says nothing about where it was
+		{16000, 16000, 32000, false},
 	} {
 		d := sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: tc.begin, End: tc.end}
 		if got := usablePositions(d, tc.fed); got != tc.want {
