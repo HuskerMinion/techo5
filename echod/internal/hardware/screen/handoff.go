@@ -383,11 +383,12 @@ func detectDRMPanel(sysRoot, devRoot string) (PanelInfo, bool) {
 		if _, err := os.Stat(dev); err != nil {
 			continue
 		}
+		// A portrait panel in a landscape device is turned with the wl_output transform 270, the
+		// ThinkSmart View's too: its kernel turns the picture half a turn for the fbdev the core draws
+		// on, not for a compositor on the card, so 90 showed an add-on's picture upside down
+		// (techo5-browser#1, checked on a unit with wlr-randr).
 		rot := 0
-		switch {
-		case layout.ThinkSmart() && w == 800 && h == 1280:
-			rot = 90
-		case (w == 800 && h == 1280) || (w == 480 && h == 960):
+		if (w == 800 && h == 1280) || (w == 480 && h == 960) {
 			rot = 270
 		}
 		return PanelInfo{
