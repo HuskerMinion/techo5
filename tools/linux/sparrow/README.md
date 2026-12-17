@@ -62,7 +62,7 @@ is `slotctl`'s, inside the store. A clock that already ran out of tries is reset
 A slot that cannot start at all (no `/sbin/init`) is marked bad and the other slot, if good, boots
 instead; with no good slot to fall back to, its state is left alone. The store has no journal, so `init`
 checks it with `e2fsck -p` at every boot while it is still read-only, before anything writes it, and
-reboots onto the repaired filesystem when that fixed something (a store fixed two boots running, or
+reboots onto the repaired filesystem when that fixed something (a store fixed two boots running, one fixed while userdata is not mounted, or
 one it cannot fix, goes to rescue and is not written). `init` also sets `kernel.panic` to 5 s, since
 Lenovo's command line has no `panic=`: a slot whose init cannot run reboots and uses up its try. No good slot, or `slotctl rescue`, leaves the clock on the store root. The
 clock has no USB gadget port toward a computer (its one USB-A port is a host port, and a computer's

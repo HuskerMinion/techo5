@@ -123,10 +123,12 @@ fi
 if [ -n "$DATA_DEV" ]; then
 	t5_fsck_dev "$DATA_DEV"
 fi
+DATA_OK=
 if [ -n "$DATA_DEV" ] && { mount -t ext4 -o noatime,nosuid,nodev,commit=60 "$DATA_DEV" /userdata 2>/dev/null ||
 	mount -t ext4 -o noatime,nosuid,nodev "$DATA_DEV" /userdata 2>/dev/null; } &&
 	mkdir -p /userdata/techo5-linux && mount --bind /userdata/techo5-linux /data; then
 	crumb "userdata mounted; /data is userdata/techo5-linux"
+	DATA_OK=1
 else
 	mount -t tmpfs -o mode=0755 tmpfs /data
 	crumb "userdata mount failed; /data is a tmpfs"
@@ -219,6 +221,7 @@ crumb "store: $MODE, active=$(cat /active 2>/dev/null) a=$(cat /slots/a.state 2>
 # e2fsck -p checks only a filesystem not marked clean (or one with errors recorded); what it cannot
 # fix gets -fy. If anything was fixed, the clock reboots so the kernel mounts the repaired filesystem.
 # A store that was fixed on the boot before as well, or that cannot be fixed, is not written: rescue.
+# So is a fixed one when userdata is not mounted, since the marker that counts repairs lives there.
 STORE_OK=1
 if [ $MODE = store ]; then
 	rc=0; e2fsck -p /dev/dm-0 > /tmp/fsck-store.log 2>&1 || rc=$?
@@ -238,6 +241,11 @@ if [ $MODE = store ]; then
 			STORE_OK=
 			rm -f $LOGDIR/store-fixed
 			crumb "store: e2fsck fixed it again (rc $rc) right after a repair: rescue"
+		elif [ -z "$DATA_OK" ]; then
+			# The marker lives on userdata; on a tmpfs it would not survive the reboot, and a store
+			# that needed fixing every boot would reboot forever. Stop here instead.
+			STORE_OK=
+			crumb "store: e2fsck fixed it (rc $rc) but userdata is not mounted to remember that: rescue"
 		else
 			: > $LOGDIR/store-fixed; sync
 			crumb "store: e2fsck fixed it (rc $rc); rebooting onto the repaired filesystem"
