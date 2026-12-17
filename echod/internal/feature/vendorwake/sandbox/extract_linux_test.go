@@ -155,8 +155,8 @@ func TestConfineExtractProductionOrderAndLimits(t *testing.T) {
 	if got := ops.rlimits[unix.RLIMIT_NPROC].Cur; got != extractMaxThreads {
 		t.Errorf("RLIMIT_NPROC = %d, want %d", got, extractMaxThreads)
 	}
-	if got := ops.rlimits[unix.RLIMIT_AS].Cur; got != ExtractMemoryLimitBytes {
-		t.Errorf("RLIMIT_AS = %d, want %d", got, ExtractMemoryLimitBytes)
+	if got := ops.rlimits[unix.RLIMIT_AS].Cur; got != ExtractMemoryLimitBytes*ExtractAddressSpaceFactor {
+		t.Errorf("RLIMIT_AS = %d, want %d", got, ExtractMemoryLimitBytes*ExtractAddressSpaceFactor)
 	}
 	for _, step := range ops.steps {
 		if step == "unshare" {

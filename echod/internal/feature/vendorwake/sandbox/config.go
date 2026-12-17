@@ -73,6 +73,17 @@ const (
 	// RLIMIT_AS) for the confined parser child (512 MiB).
 	ExtractMemoryLimitBytes uint64 = 512 * 1024 * 1024
 
+	// ExtractAddressSpaceFactor is how much more address space than
+	// ExtractMemoryLimitBytes the child gets where no memory cgroup can cap what
+	// it really uses and RLIMIT_AS stands in: a 32-bit Go program reserves far
+	// more address space than it touches (heap arenas, stacks, the readahead
+	// cache's mappings), and the Echo Show 5 1st gen's 4.9 kernel, with no memory
+	// cgroup, ran out at 512 MiB of address space before reading a file
+	// (2026-12-17). What it really uses stays bounded by the soft limit Go is
+	// given (debug.SetMemoryLimit, 3/4 of ExtractMemoryLimitBytes) and by the
+	// upload's free-memory budget (upload/budget.go).
+	ExtractAddressSpaceFactor uint64 = 3
+
 	// DefaultMemoryLimitBytes caps RLIMIT_AS for the helper process (applied by
 	// pryon_stream itself via -A before dlopen, never by the Go launcher).
 	// Dots have 512 MiB of RAM; 512 MiB of virtual address space accommodates

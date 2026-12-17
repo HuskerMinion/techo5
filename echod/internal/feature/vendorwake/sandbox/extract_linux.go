@@ -828,10 +828,12 @@ func confineExtract(cfg ExtractSandboxConfig, ops extractOps) error {
 		{"RLIMIT_MEMLOCK", unix.RLIMIT_MEMLOCK, unix.Rlimit{Cur: extractMemlockBytes, Max: extractMemlockBytes}},
 	}
 	if !memcgOK && cfg.MemoryLimitBytes > 0 {
+		// Address space, not memory in use: see ExtractAddressSpaceFactor.
+		as := cfg.MemoryLimitBytes * ExtractAddressSpaceFactor
 		limits = append(limits, rlimitSpec{
 			name: "RLIMIT_AS",
 			res:  unix.RLIMIT_AS,
-			rlim: unix.Rlimit{Cur: cfg.MemoryLimitBytes, Max: cfg.MemoryLimitBytes},
+			rlim: unix.Rlimit{Cur: as, Max: as},
 		})
 	}
 	for _, item := range limits {
