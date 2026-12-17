@@ -18,6 +18,9 @@
 #   JOBS        parallel make jobs (default: nproc/2)
 #   BUSYBOX     static busybox for the initramfs (default: inputs/busybox.static, Alpine armv7)
 #   UBI_RW      0/empty (default) or 1: also build mt8519-amazon-churro-rw.dtb and boot-churro-rw-RAM-ONLY.fit
+#   UBI_PROD    0/empty (default) or 1 (needs FLASH=1): also build boot-churro-flash-prod.fit, the release flash
+#               kernel: -rw device tree, t5-ubiattach -DT5_UBI_PROD (read-write attach on a flash boot, then a
+#               self-test that the TECHO5 UBI lock refuses writes to tee1 and raw MTD, else no storage)
 #               (ubi0 writable). The default outputs can never write NAND: every partition is read-only.
 #   FLASH       0/empty (default) or 1: also build initramfs-flash.cpio.xz and boot-churro-flash.fit:
 #               the same Image and read-only device tree, plus a flash-mode /init that attaches UBI
@@ -38,6 +41,7 @@ WORK=${WORK:-$HOME/techo5-mt8519-kbuild}
 OUT=${OUT:-$WORK/out}
 JOBS=${JOBS:-$(( $(nproc) / 2 ))}
 UBI_RW=${UBI_RW:-0}
+UBI_PROD=${UBI_PROD:-0}
 # Kernel compression inside the FITs (gzip: U-Boot decompresses it; RAM-booted 12-17, frees ~7 MB of boot_b)
 KCOMP=${KCOMP:-gzip}
 case "$KCOMP" in none|gzip) ;; *) echo "invalid KCOMP=$KCOMP" >&2; exit 2 ;; esac
@@ -46,6 +50,8 @@ T5CONF_VOL=${T5CONF_VOL:-tee2}
 BUSYBOX=${BUSYBOX:-$REPO/inputs/busybox.static}
 [ -f "$BUSYBOX" ] || BUSYBOX=/srv/dev/repos/techo5/inputs/busybox.static
 case "$UBI_RW" in ""|0|1) ;; *) echo "invalid UBI_RW=$UBI_RW" >&2; exit 2 ;; esac
+case "$UBI_PROD" in ""|0|1) ;; *) echo "invalid UBI_PROD=$UBI_PROD" >&2; exit 2 ;; esac
+[ "$UBI_PROD" != 1 ] || [ "$FLASH" = 1 ] || { echo "UBI_PROD=1 needs FLASH=1" >&2; exit 2; }
 case "$FLASH" in ""|0|1) ;; *) echo "invalid FLASH=$FLASH" >&2; exit 2 ;; esac
 case "$T5CONF_VOL" in tee2|system_b) ;; *) echo "invalid T5CONF_VOL=$T5CONF_VOL (tee2 or system_b)" >&2; exit 2 ;; esac
 
@@ -132,7 +138,7 @@ python3 "$REPO/tools/linux/mainline/check_hardening.py" \
 
 # 4. Kernel and device trees
 DTBS=(mt8519-amazon-churro.dtb)
-[ "$UBI_RW" != 1 ] || DTBS+=(mt8519-amazon-churro-rw.dtb)
+{ [ "$UBI_RW" != 1 ] && [ "$UBI_PROD" != 1 ]; } || DTBS+=(mt8519-amazon-churro-rw.dtb)
 DT_TARGETS=()
 for d in "${DTBS[@]}"; do DT_TARGETS+=("mediatek/$d"); done
 nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image "${DT_TARGETS[@]}"
@@ -149,7 +155,7 @@ fi
 
 # 5. Device tree safety checks (fail the build)
 python3 "$HERE/check-dts.py" "$OUT/mt8519-amazon-churro.dtb"
-[ "$UBI_RW" != 1 ] || python3 "$HERE/check-dts.py" --rw "$OUT/mt8519-amazon-churro-rw.dtb"
+{ [ "$UBI_RW" != 1 ] && [ "$UBI_PROD" != 1 ]; } || python3 "$HERE/check-dts.py" --rw "$OUT/mt8519-amazon-churro-rw.dtb"
 
 # 6. Initramfs: busybox + MT7663 firmware (separate files) + bench init. No keys, no credentials.
 cpio_xz() {
@@ -219,6 +225,23 @@ if [ "$FLASH" = 1 ]; then
 		printf 'T5CONF_VOL=%s\nT5_WANT_RO=0\n' "$T5CONF_VOL" > "$RFW/etc/t5-flash"
 		cpio_xz "$RFW" "$OUT/initramfs-flash-rw.cpio.xz"
 	fi
+	if [ "$UBI_PROD" = 1 ]; then
+		# Release flash kernel: ubi0 attached READ-WRITE on a normal flash boot, guarded by the kernel's
+		# TECHO5 UBI lock (patch 0025), which t5-ubiattach -DT5_UBI_PROD proves live before it returns.
+		grep -qx 'CONFIG_MTD_UBI_TECHO5_LOCK_VTBL=y' "$OUT/kernel.config" &&
+			grep -qx 'CONFIG_MTD_UBI_TECHO5_WRITABLE="userdata,system_b,boot_b"' "$OUT/kernel.config" ||
+			{ echo "UBI_PROD=1: the kernel config lacks the TECHO5 UBI lock" >&2; exit 1; }
+		"${CROSS_COMPILE}gcc" -Os -static -nostdlib -fno-pie -no-pie -fno-stack-protector \
+			-fno-asynchronous-unwind-tables -fno-ident -s -Wl,-z,max-page-size=4096 -Wl,--build-id=none \
+			-Wall -Wextra -Werror -DT5_UBI_PROD -include "$KTREE/tools/include/nolibc/nolibc.h" \
+			-o "$WORK/t5-ubiattach-prod" "$HERE/initramfs/t5-ubiattach.c" -lgcc
+		RFP=$WORK/ramdisk-flash-prod
+		rm -rf "$RFP"
+		cp -a "$RF" "$RFP"
+		install -m 0755 "$WORK/t5-ubiattach-prod" "$RFP/sbin/t5-ubiattach"
+		printf 'T5CONF_VOL=%s\nT5_WANT_RO=0\n' "$T5CONF_VOL" > "$RFP/etc/t5-flash"
+		cpio_xz "$RFP" "$OUT/initramfs-flash-prod.cpio.xz"
+	fi
 fi
 
 # 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
@@ -239,6 +262,11 @@ if [ "$FLASH" = 1 ]; then
 		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
 			--ramdisk "$OUT/initramfs-flash-rw.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash-rw-RAM-ONLY.fit"
 		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-flash-rw-RAM-ONLY.fit"
+	fi
+	if [ "$UBI_PROD" = 1 ]; then
+		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
+			--ramdisk "$OUT/initramfs-flash-prod.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash-prod.fit"
+		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-flash-prod.fit"
 	fi
 	# Size gate for boot_b: mkfit.py already refuses more than 0xD0B000 (the boot_a/boot_b volume size).
 	# Warn early when the margin gets small, so a growing kernel is noticed before it stops fitting.
@@ -263,6 +291,7 @@ cd "$OUT"
 FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
 [ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw-RAM-ONLY.fit)
 [ "$UBI_RW" != 1 ] || [ "$FLASH" != 1 ] || FILES+=(boot-churro-flash-rw-RAM-ONLY.fit)
+[ "$UBI_PROD" != 1 ] || { [ "$UBI_RW" = 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb); FILES+=(boot-churro-flash-prod.fit); }
 [ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-churro-flash.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS

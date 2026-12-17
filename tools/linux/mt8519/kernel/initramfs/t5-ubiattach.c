@@ -19,12 +19,22 @@
  * CPU is online (/sys/devices/system/cpu/online == "0"): a RAM boot (2023 RAM U-Boot, no real BL31)
  * always has one, a boot from flash (Amazon's BL31) always has four, so a mis-flashed copy cannot
  * attach read-write.
+ *
+ * Built with -DT5_UBI_PROD (the release flash kernel, UBI_PROD=1): ubi0 writeable, the other 7 read-only,
+ * any number of CPUs. Only safe with a kernel that has the TECHO5 UBI lock (patch 0025:
+ * CONFIG_MTD_UBI_TECHO5_LOCK_VTBL + CONFIG_MTD_UBI_TECHO5_WRITABLE), so after the attach it proves the lock
+ * is live: opening the volume named "tee1" for writing must fail with EROFS and opening /dev/mtd<ubi0> for
+ * writing must fail with EACCES. If either open succeeds (or fails any other way) it detaches ubi0 again
+ * and exits 1, so the unit comes up without storage rather than with an unguarded read-write UBI.
  */
 #include <linux/types.h>
 #include <mtd/ubi-user.h>
 
 #define MTD_WRITEABLE 0x400
-#ifdef T5_UBI_RW
+#if defined(T5_UBI_RW) && defined(T5_UBI_PROD)
+#error "T5_UBI_RW and T5_UBI_PROD are exclusive"
+#endif
+#if defined(T5_UBI_RW) || defined(T5_UBI_PROD)
 #define WANT_RO 0
 #else
 #define WANT_RO 1
@@ -112,6 +122,56 @@ static void path_n(char *out, const char *pre, int n, const char *post)
 	out[j] = 0;
 }
 
+#ifdef T5_UBI_PROD
+/* 0 if the kernel refuses a write open of tee1 (EROFS) and of the raw ubi0 MTD (EACCES); 1 otherwise.
+ * Opens only; nothing is ever written through these descriptors. */
+static int lock_selftest(int mtd)
+{
+	char p[96], b[64], dev[32];
+	int i, fd, found = 0;
+
+	for (i = 0; i < 128; i++) {
+		path_n(p, "/sys/class/ubi/ubi0_", i, "/name");
+		if (rd(p, b, sizeof(b)) || strcmp(b, "tee1"))
+			continue;
+		found++;
+		path_n(dev, "/dev/ubi0_", i, "");
+		fd = -1;
+		for (int t = 0; t < 50; t++) {
+			fd = open(dev, O_RDWR, 0);
+			if (fd >= 0 || errno != ENOENT)
+				break;
+			msleep(100);
+		}
+		if (fd >= 0) {
+			close(fd);
+			say("tee1 opened for writing: the UBI write allow-list is NOT active", 0);
+			return 1;
+		}
+		if (errno != EROFS) {
+			say("tee1 write open failed, but not with EROFS", 0);
+			return 1;
+		}
+	}
+	if (found != 1) {
+		say("volume tee1 not found exactly once", 0);
+		return 1;
+	}
+	path_n(dev, "/dev/mtd", mtd, "");
+	fd = open(dev, O_RDWR, 0);
+	if (fd >= 0) {
+		close(fd);
+		say("raw ubi0 MTD opened for writing: the TECHO5 MTD lock is NOT active", 0);
+		return 1;
+	}
+	if (errno != EACCES) {
+		say("raw ubi0 MTD write open failed, but not with EACCES", 0);
+		return 1;
+	}
+	return 0;
+}
+#endif
+
 int main(void)
 {
 	char p[96], b[64];
@@ -195,6 +255,17 @@ int main(void)
 		say("ubi0 did not come up in the expected ro_mode: detached again", 0);
 		return 1;
 	}
+#ifdef T5_UBI_PROD
+	if (lock_selftest(ubi)) {
+		int32_t dev = 0;
+
+		ioctl(fd, UBI_IOCDET, &dev);
+		close(fd);
+		say("UBI lock self-test FAILED: detached ubi0 again (no storage this boot)", 0);
+		return 1;
+	}
+	say("UBI lock self-test passed (tee1 EROFS, raw mtd EACCES)", 0);
+#endif
 	close(fd);
 	say(WANT_RO ? "attached ubi0 read-only (ro_mode=1)" : "attached ubi0 READ-WRITE (ro_mode=0)", 0);
 	return 0;
