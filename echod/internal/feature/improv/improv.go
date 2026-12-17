@@ -410,8 +410,10 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			}
 			url := r.url
 			slog.Info("improv: joined", "setup", url)
-			s.setState(proto.Provisioned)
+			// The result goes before the state: the web SDK behind improv-wifi.com draws its last page on
+			// Provisioned and does not draw it again, so an address that comes after gets no link.
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
+			s.setState(proto.Provisioned)
 			// Stop taking pairings at once now that it is provisioned. The bond the central made
 			// stays until the window closes (Close removes it): removing it now would disconnect a
 			// central still reading the result during doneHold.
