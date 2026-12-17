@@ -131,10 +131,14 @@ func listedOf(rec record, man catalog.Manifest) []string {
 	if man.API == 0 {
 		return out
 	}
-	g := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires}
+	g := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires, Place: rec.Place}
 	caps := g.Capabilities()
 	for _, c := range caps {
 		out = append(out, "cap:"+c)
+	}
+	// A new page moves the entities and buttons, which Home Assistant learns with the list.
+	if rec.Place != "" {
+		out = append(out, "place:"+rec.ID+":"+rec.Place)
 	}
 	if slices.Contains(caps, addonapi.CapCommands) {
 		for _, c := range man.Commands {

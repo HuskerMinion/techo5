@@ -122,6 +122,21 @@ const LevelCategory1 = "category1"
 // as an older firmware does not know the domain and would refuse the manifest.
 const LevelText1 = "text1"
 
+// The pages of the device in Home Assistant an add-on's entities may be placed on: the sub-pages the
+// daemon itself keeps. Without one they are on the device's own page.
+const (
+	PagePlayback   = "playback"
+	PageMicrophone = "microphone"
+	PageRing       = "ring"
+)
+
+// Pages are the places there are.
+var Pages = []string{PagePlayback, PageMicrophone, PageRing}
+
+// LevelPlace1 is the catalog requires level for a version's "place": older firmware parses the catalog
+// and the manifest strictly and would refuse the field.
+const LevelPlace1 = "place1"
+
 // EntityDomains are the domains an add-on's entity can be.
 var EntityDomains = []string{DomainSensor, DomainBinarySensor, DomainSwitch, DomainSelect, DomainButton, DomainNumber, DomainText}
 

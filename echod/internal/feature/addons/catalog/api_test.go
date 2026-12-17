@@ -302,6 +302,95 @@ func TestCategoryAsWritten(t *testing.T) {
 	}
 }
 
+// A page of the device (place1): the catalog names one there is, for a version with entities or
+// commands, addon.json says the same, and a device from before place1 skips the version.
+func TestPlace1(t *testing.T) {
+	encode := func(change func(v *Version)) []byte {
+		c := valid()
+		a := meals()
+		v := &a.Versions[0]
+		v.Place = addonapi.PagePlayback
+		v.Requires = append(v.Requires, addonapi.LevelPlace1)
+		change(v)
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		return b
+	}
+	for name, tc := range map[string]struct {
+		ok     bool
+		change func(v *Version)
+	}{
+		"each page": {true, func(v *Version) { v.Place = addonapi.PageRing }},
+		"commands only": {true, func(v *Version) {
+			v.Entities = nil
+			v.Capabilities = slices.DeleteFunc(slices.Clone(v.Capabilities), func(c string) bool { return c == addonapi.CapEntities })
+		}},
+		"not a page": {false, func(v *Version) { v.Place = "assistant 1" }},
+		"nothing to place": {false, func(v *Version) {
+			v.Entities, v.Commands = nil, nil
+			v.Capabilities = slices.DeleteFunc(slices.Clone(v.Capabilities), func(c string) bool { return c == addonapi.CapEntities || c == addonapi.CapCommands })
+		}},
+		"place1 not required": {false, func(v *Version) {
+			v.Requires = slices.DeleteFunc(v.Requires, func(f string) bool { return f == addonapi.LevelPlace1 })
+		}},
+		"place1 without a place": {false, func(v *Version) { v.Place = "" }},
+	} {
+		if _, err := ParseKnown(encode(tc.change)); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, written := range []string{`"place":""`, `"place":null`} {
+		b := strings.Replace(string(encode(func(*Version) {})), `"place":"playback"`, written, 1)
+		if _, err := Parse([]byte(b)); err == nil {
+			t.Errorf("%s: taken", written)
+		}
+	}
+
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelPlace1 })
+	got, err := Parse(encode(func(*Version) {}))
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where place1 is unknown: %v", err)
+	}
+	if found, _ := got.Find("meals"); !found.NeedsNewer() {
+		t.Errorf("read where place1 is unknown as %+v", found)
+	}
+
+	placed := func(written string) (Manifest, error) {
+		return ParseManifest([]byte(strings.Replace(mealsManifest, `"entities"]`, `"entities"],`+written, 1)))
+	}
+	for written, ok := range map[string]bool{
+		`"place":"playback"`: true,
+		`"place":""`:         false,
+		`"place":null`:       false,
+		`"Place":""`:         false,
+		`"place":1`:          false,
+		`"place":"Playback"`: false,
+		`"place":"device"`:   false,
+	} {
+		if _, err := placed(written); (err == nil) != ok {
+			t.Errorf("addon.json %s: %v", written, err)
+		}
+	}
+	man, err := placed(`"place":"playback"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := mealsVersion("0.1.0")
+	if err := man.Matches("meals", v, "arm"); err == nil {
+		t.Error("a place matched a version without")
+	}
+	v.Place = addonapi.PagePlayback
+	if err := man.Matches("meals", v, "arm"); err != nil {
+		t.Errorf("the same place: %v", err)
+	}
+	v.Place = addonapi.PageRing
+	if err := man.Matches("meals", v, "arm"); err == nil {
+		t.Error("another place matched")
+	}
+}
+
 // An update that adds a capability, a command or an entity asks again; one that adds none does not.
 func TestMoreCoversTheAPI(t *testing.T) {
 	before := mealsVersion("0.1.0").Asks("arm")
