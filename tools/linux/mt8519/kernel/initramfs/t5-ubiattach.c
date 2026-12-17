@@ -15,7 +15,10 @@
  *
  * Built with -DT5_UBI_RW (Stage 4 RAM-only proof kernel, UBI_RW=1 FLASH=1): the opposite check for
  * ubi0 only. ubi0 must be WRITEABLE, the other 7 partitions must still be read-only, and UBI must come
- * up with ro_mode == 0. Never packed into a FIT that goes to flash.
+ * up with ro_mode == 0. Never packed into a FIT that goes to flash, and it refuses unless exactly one
+ * CPU is online (/sys/devices/system/cpu/online == "0"): a RAM boot (2023 RAM U-Boot, no real BL31)
+ * always has one, a boot from flash (Amazon's BL31) always has four, so a mis-flashed copy cannot
+ * attach read-write.
  */
 #include <linux/types.h>
 #include <mtd/ubi-user.h>
@@ -115,6 +118,12 @@ int main(void)
 	int n = 0, ubi = -1, i, fd, r;
 	struct ubi_attach_req req;
 
+#ifdef T5_UBI_RW
+	if (rd("/sys/devices/system/cpu/online", b, sizeof(b)) || strcmp(b, "0")) {
+		say("read-write build: more than one CPU online (booted from flash?), refusing", 0);
+		return 1;
+	}
+#endif
 	if (ro_mode() >= 0) {
 		if (ro_mode() == WANT_RO) {
 			say(WANT_RO ? "ubi0 already attached read-only" : "ubi0 already attached read-write", 0);

@@ -17,7 +17,7 @@
 #   KTREE       use an already unpacked linux-6.18.56 tree (patching is idempotent)
 #   JOBS        parallel make jobs (default: nproc/2)
 #   BUSYBOX     static busybox for the initramfs (default: inputs/busybox.static, Alpine armv7)
-#   UBI_RW      0/empty (default) or 1: also build mt8519-amazon-churro-rw.dtb and boot-churro-rw.fit
+#   UBI_RW      0/empty (default) or 1: also build mt8519-amazon-churro-rw.dtb and boot-churro-rw-RAM-ONLY.fit
 #               (ubi0 writable). The default outputs can never write NAND: every partition is read-only.
 #   FLASH       0/empty (default) or 1: also build initramfs-flash.cpio.xz and boot-churro-flash.fit:
 #               the same Image and read-only device tree, plus a flash-mode /init that attaches UBI
@@ -227,8 +227,8 @@ python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dt
 python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro.fit"
 if [ "$UBI_RW" = 1 ]; then
 	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
-		--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw.fit"
-	python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-rw.fit"
+		--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-rw-RAM-ONLY.fit"
+	python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-rw-RAM-ONLY.fit"
 fi
 if [ "$FLASH" = 1 ]; then
 	# Same Image and read-only device tree as boot-churro.fit; only the ramdisk differs.
@@ -261,7 +261,7 @@ rm -rf "$PKG"
 
 cd "$OUT"
 FILES=(Image mt8519-amazon-churro.dtb initramfs.cpio.xz boot-churro.fit kernel.config hardening-report-churro.txt "$SRCNAME-source.tar.xz")
-[ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw.fit)
+[ "$UBI_RW" != 1 ] || FILES+=(mt8519-amazon-churro-rw.dtb boot-churro-rw-RAM-ONLY.fit boot-churro-flash-rw-RAM-ONLY.fit)
 [ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-churro-flash.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS
 cat SHA256SUMS
