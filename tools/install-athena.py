@@ -1946,7 +1946,10 @@ class SingleFileRangeServer:
                         pass
 
             def _authorized(self):
-                if not hmac.compare_digest(self.path, srv.expected_path):
+                # Bytes, not str: compare_digest raises TypeError on a str holding anything but ASCII,
+                # and a request path may hold anything (http.server decodes it as Latin-1).
+                if not hmac.compare_digest(self.path.encode('utf-8', 'surrogateescape'),
+                                           srv.expected_path.encode('utf-8', 'surrogateescape')):
                     self._send_empty(403, b'Forbidden\n', close=True)
                     return False
                 if srv._stopping or time.monotonic() > srv.deadline:

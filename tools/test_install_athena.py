@@ -1646,6 +1646,26 @@ class VendorWakeStep(unittest.TestCase):
         status, _, _ = self._http_req(srv.port, 'HEAD', srv.expected_path)
         self.assertEqual(status, 200)
 
+    def test_range_server_non_ascii_path_is_403_not_an_error(self):
+        # hmac.compare_digest raises TypeError on a str holding non-ASCII; the path check compares
+        # bytes, so such a path is simply refused, and the right one still works after it.
+        srv = inst.SingleFileRangeServer(self.sys_img, '127.0.0.1')
+        srv.start()
+        self.addCleanup(srv.stop)
+        for raw in (b'/' + srv.token.encode() + b'/p21-syst\xc3\xa9m.img', b'/\xff\xfe', srv.expected_path.encode() + b'\xe2\x80\x8b'):
+            with socket.create_connection(('127.0.0.1', srv.port), timeout=5) as c:
+                c.sendall(b'HEAD ' + raw + b' HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+                c.settimeout(5)
+                reply = b''
+                while True:
+                    chunk = c.recv(4096)
+                    if not chunk:
+                        break
+                    reply += chunk
+            self.assertTrue(reply.startswith(b'HTTP/1.0 403') or reply.startswith(b'HTTP/1.1 403'), (raw, reply[:40]))
+        status, _, _ = self._http_req(srv.port, 'HEAD', srv.expected_path)
+        self.assertEqual(status, 200)
+
     def test_range_server_transfer_limit_returns_403_and_stops(self):
         srv = inst.SingleFileRangeServer(self.sys_img, '127.0.0.1', max_bytes=32)
         srv.start()
