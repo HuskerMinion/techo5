@@ -729,3 +729,42 @@ func TestWifiSecurityOpenNetworkIsSkipped(t *testing.T) {
 		t.Fatalf("got %v, want one SKIP", got)
 	}
 }
+
+// The Echo Pop (churro): the slot root and /data on UBIFS, read-write by design, pass; the same layout on
+// another filesystem, or /data without noatime, fails.
+func TestChurroUBIFSSlotMounts(t *testing.T) {
+	root, env, _ := buildHealthyFixture(t)
+	env.Board = "churro"
+	tmpfs := []string{
+		"tmpfs /run tmpfs rw,mode=755 0 0",
+		"tmpfs /tmp tmpfs rw 0 0",
+		"tmpfs /var/log tmpfs rw,mode=755 0 0",
+		"tmpfs /var/tmp tmpfs rw 0 0",
+		"tmpfs /dev/shm tmpfs rw 0 0",
+		"tmpfs /var/lib/bluetooth/AA:BB:CC:DD:EE:FF/cache tmpfs rw,size=4096k,mode=700 0 0",
+	}
+	good := append([]string{
+		"ubi0:userdata / ubifs rw,noatime 0 0",
+		"ubi0:userdata /data ubifs rw,noatime 0 0",
+		"ubi0:userdata /store ubifs rw,noatime 0 0",
+	}, tmpfs...)
+	writeFile(t, root, "proc/mounts", strings.Join(good, "\n")+"\n", 0o444)
+	rep := Run(context.Background(), env)
+	for _, id := range []string{"mounts_root_and_tmpfs", "mounts_userdata_emmc"} {
+		if it := itemByID(t, rep, id); it.Status != Pass {
+			t.Errorf("churro UBIFS layout: expected %s PASS, got %+v", id, it)
+		}
+	}
+	bad := append([]string{
+		"/dev/mmcblk0p12 / ext4 rw,noatime 0 0",
+		"ubi0:userdata /data ubifs rw,relatime 0 0",
+	}, tmpfs...)
+	writeFile(t, root, "proc/mounts", strings.Join(bad, "\n")+"\n", 0o444)
+	rep = Run(context.Background(), env)
+	if it := itemByID(t, rep, "mounts_root_and_tmpfs"); it.Status != Fail || !strings.Contains(it.Detail, "want the slot on ubifs") {
+		t.Errorf("churro root on ext4: expected FAIL, got %+v", it)
+	}
+	if it := itemByID(t, rep, "mounts_userdata_emmc"); it.Status != Fail || !strings.Contains(it.Detail, "noatime") {
+		t.Errorf("churro /data without noatime: expected FAIL, got %+v", it)
+	}
+}
