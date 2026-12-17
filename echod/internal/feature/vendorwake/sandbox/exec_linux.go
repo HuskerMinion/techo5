@@ -694,6 +694,11 @@ func ensureICUDir(storeSystem string) error {
 		st, err := os.Lstat(dir)
 		switch {
 		case err == nil && st.IsDir():
+			if st.Mode().Perm()&0o005 != 0o005 { // the helper's user must read and search it
+				if err := os.Chmod(dir, st.Mode().Perm()|0o055); err != nil {
+					return fmt.Errorf("chmod %s: %w", dir, err)
+				}
+			}
 			continue
 		case err == nil:
 			return fmt.Errorf("%s is not a directory", dir)
@@ -702,6 +707,18 @@ func ensureICUDir(storeSystem string) error {
 		}
 		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("mkdir %s: %w", dir, err)
+		}
+		// Made, or made by another start in between: it must be a directory (not a symlink) the helper's
+		// own user can read and search whatever umask echod runs under, or libc fails its scan of usr/icu
+		// and the helper dies as before.
+		st, err = os.Lstat(dir)
+		if err != nil || !st.IsDir() {
+			return fmt.Errorf("%s is not a directory after mkdir: %v", dir, err)
+		}
+		if st.Mode().Perm() != 0o755 {
+			if err := os.Chmod(dir, 0o755); err != nil {
+				return fmt.Errorf("chmod %s: %w", dir, err)
+			}
 		}
 	}
 	return nil
