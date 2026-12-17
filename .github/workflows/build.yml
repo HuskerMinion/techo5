@@ -70,7 +70,15 @@ jobs:
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       # Each device's build is tested with its own tags: some packages differ per device.
+      #
+      # Not on a release tag: the commit a tag names has already passed the same tests, and more
+      # (-race, staticcheck, the golden screens, the python tool tests), in the release gate on that
+      # exact commit, and passes them again in the release build (session-tools forger-release.sh);
+      # every push to main and every pull request runs them in check.yml. Here they took about 25 of a
+      # release's 35 minutes on GitHub's runners. A run started by hand still runs them, and none of it
+      # bears on what the attestation below says: which commit the binaries were built from.
       - name: Test
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         working-directory: echod
         run: |
           go test ./...
@@ -95,6 +103,7 @@ jobs:
       # The installers, rehearsed against stand-ins for adb, fastboot and the unit's console: a fresh
       # install's paths are the ones least often run on a real unit (#257).
       - name: Installer rehearsals
+        if: ${{ github.event_name == 'workflow_dispatch' }} # on a tag, as Test above
         working-directory: tools
         run: python3 -m unittest test_install_show test_install_athena test_install_skylight test_install_thinksmart test_thinksmart_firmware test_lk2nd_ab
 
