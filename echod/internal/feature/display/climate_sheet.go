@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
@@ -56,64 +57,142 @@ type climateSheet struct {
 type climateView struct {
 	now        dashboard.ClimateNow
 	presetPage int
-	// lit is the preset whose chip is lit (litPreset).
+	// lit is the preset whose chip is lit (follow).
 	lit string
 }
 
-// climateTap is a preset tapped on a thermostat's sheet, and when: kept by the thermostat, sheet or
-// not, so the chip tapped can stay lit while what it set runs (litPreset).
+// climateTap is a preset tapped on a thermostat's sheet: kept by the thermostat, sheet or not, so the
+// chip tapped can stay lit while what it set runs (follow).
 type climateTap struct {
-	preset string
-	at     time.Time
+	preset string    // the preset tapped
+	at     time.Time // when
+	before string    // the preset Home Assistant said the thermostat was on as it was tapped ("" for none)
+	// answered is whether Home Assistant has said a preset since that is new (presetMoved): what the tap
+	// set, which it has said since as seen.
+	answered bool
+	seen     string
+	// spent is whether what the tap set has ended, or never began: its chip is not lit by it again.
+	spent bool
 }
 
 // climateTapFresh is how long a tapped preset's chip is lit before Home Assistant says what the
 // preset did.
 const climateTapFresh = 10 * time.Second
 
-// climateClock is the time the sheet goes by; a variable for the tests.
-var climateClock = time.Now
+// climateClock is the time the sheet goes by, and climateAfter how it is drawn again once a tap's chip
+// may have gone out; variables for the tests.
+var (
+	climateClock = time.Now
+	climateAfter = time.AfterFunc
+)
 
-// presetSpan is a length a preset's name ends with, as Wiser's boost_30m and boost_1h do.
-var presetSpan = regexp.MustCompile(`(\d+)\s*(m|min|h|hr)s?$`)
+// presetSpanPart is one length in a preset's name or in what Home Assistant says it is on: a number and
+// a unit, as in Wiser's boost_30m and boost_1h and its "Boost 1h 59m".
+var presetSpanPart = regexp.MustCompile(`(?i)(\d+)[\s_-]*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b`)
+
+// presetSpanGlued is a unit run into the next number, as in boost_1h30m, and presetSpanRun lengths one
+// after another, as in "Boost 1h 59m".
+var (
+	presetSpanGlued = regexp.MustCompile(`([A-Za-z])(\d)`)
+	presetSpanRun   = regexp.MustCompile(`#(\s*#)+`)
+)
+
+// presetWords is p with underscores as spaces and a unit run into the next number parted from it.
+func presetWords(p string) string {
+	return presetSpanGlued.ReplaceAllString(strings.ReplaceAll(p, "_", " "), "$1 $2")
+}
+
+// presetSpan is all the lengths in p added up (boost_1h30m is an hour and a half); false for none.
+func presetSpan(p string) (time.Duration, bool) {
+	var d time.Duration
+	found := false
+	for _, m := range presetSpanPart.FindAllStringSubmatch(presetWords(p), -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		unit := time.Minute
+		switch u := strings.ToLower(m[2]); {
+		case strings.HasPrefix(u, "h"):
+			unit = time.Hour
+		case strings.HasPrefix(u, "s"):
+			unit = time.Second
+		}
+		d += time.Duration(n) * unit
+		found = true
+	}
+	return d, found
+}
 
 // presetLasts is how long a preset says it lasts, by its name; false for one that does not say.
 func presetLasts(preset string) (time.Duration, bool) {
-	m := presetSpan.FindStringSubmatch(preset)
-	if m == nil {
-		return 0, false
-	}
-	n, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0, false
-	}
-	if m[2] == "h" || m[2] == "hr" {
-		return time.Duration(n) * time.Hour, true
-	}
-	return time.Duration(n) * time.Minute, true
+	return presetSpan(preset)
 }
 
-// litPreset is the preset whose chip is lit on c's sheet. Just after a tap, the one tapped, before Home
-// Assistant has said what it did. Then the one Home Assistant says it is on, when that is one of the
-// chips. Else the one last tapped here, while Home Assistant says it is on something none of the chips
-// names, as a Wiser room says "Boost 42m" for the Boost 1h tapped, and for no longer than the preset's
-// name says it lasts, so a boost set elsewhere later does not light it. Empty for none.
-func litPreset(c dashboard.ClimateNow, tap climateTap, now time.Time) string {
-	tapped := tap.preset != "" && slices.Contains(c.Presets, tap.preset)
-	since := now.Sub(tap.at)
-	if tapped && since >= 0 && since < climateTapFresh {
-		return tap.preset
+// presetKind is a preset Home Assistant says with its lengths taken out, so that a boost counting down
+// ("Boost 59m", "Boost 58m", "Boost 1h 2m") is one kind of thing all along.
+func presetKind(p string) string {
+	k := presetSpanRun.ReplaceAllString(presetSpanPart.ReplaceAllString(presetWords(p), "#"), "#")
+	return strings.Join(strings.Fields(strings.ToLower(k)), " ")
+}
+
+// presetCountsDown is whether Home Assistant going from saying was to saying now is what was on running
+// on: the same kind, with no more time left than it had (a boost counting down). A preset said again
+// with more time left was set again, from here or elsewhere.
+func presetCountsDown(was, now string) bool {
+	if was == now {
+		return true
 	}
+	if presetKind(was) != presetKind(now) {
+		return false
+	}
+	w, okw := presetSpan(was)
+	n, okn := presetSpan(now)
+	return okw && okn && n <= w
+}
+
+// follow is the preset whose chip is lit on c's sheet at now, and the tap as it stands after c says
+// what it says (keep it). Just after the tap, the chip tapped, before Home Assistant has said what it
+// did. Then the one Home Assistant says it is on, when that is one of the chips. Else the chip tapped,
+// while Home Assistant says what the tap set running on: it said something new after the tap (a refused
+// tap goes out once the 10 seconds are up), and has said only that since, counting down if it counts
+// (any other preset, none, or the thermostat off ends it), for no longer than the preset's name says it
+// lasts. Empty for none.
+func (t climateTap) follow(c dashboard.ClimateNow, now time.Time) (string, climateTap) {
+	listed := ""
 	if c.Preset != "" && slices.Contains(c.Presets, c.Preset) {
-		return c.Preset
+		listed = c.Preset
 	}
-	if !tapped || c.PresetOn() == "" || c.State == "off" {
-		return ""
+	if t.preset == "" || t.spent || !slices.Contains(c.Presets, t.preset) {
+		return listed, t
 	}
-	if d, ok := presetLasts(tap.preset); ok && since > d+time.Minute {
-		return ""
+	on := c.PresetOn()
+	switch {
+	case !t.answered && !presetCountsDown(t.before, on):
+		t.answered, t.seen = true, on
+	case t.answered && presetCountsDown(t.seen, on):
+		t.seen = on
+	case t.answered:
+		t.spent = true
 	}
-	return tap.preset
+	since := now.Sub(t.at)
+	if since >= 0 && since < climateTapFresh && !t.spent {
+		return t.preset, t
+	}
+	if listed != "" {
+		t.spent = true
+		return listed, t
+	}
+	if d, ok := presetLasts(t.preset); ok && since > d+time.Minute {
+		t.spent = true
+	}
+	if !t.answered || on == "" || c.State == "off" {
+		t.spent = true
+	}
+	if t.spent {
+		return "", t
+	}
+	return t.preset, t
 }
 
 // climateWord is one of the sheet's words, in the screen's language (locale.Climate, which the
@@ -170,7 +249,15 @@ func (d *Display) climateViewNow() *climateView {
 	}
 	now, _ := climateNow(c.entity)
 	v := &climateView{now: c.over(now), presetPage: c.presetPage}
-	v.lit = litPreset(v.now, tap, climateClock())
+	lit, followed := tap.follow(v.now, climateClock())
+	v.lit = lit
+	if followed != tap {
+		d.mu.Lock()
+		if d.climateTaps[c.entity] == tap { // not tapped again meanwhile
+			d.climateTaps[c.entity] = followed
+		}
+		d.mu.Unlock()
+	}
 	if c.name != "" {
 		v.now.Name = c.name
 	}
@@ -253,15 +340,20 @@ func (d *Display) climateTap(x, y int) bool {
 		// As for a mode: a tap on a chip whose preset moved since it was drawn does nothing.
 		// Not kept as set from here, as a mode is: what a preset leaves it on is the integration's to
 		// say (a Wiser boost says "Boost 59m", which is none of the presets it lists), so the sheet
-		// shows what Home Assistant says next. Which was tapped is kept, to light its chip (litPreset).
+		// shows what Home Assistant says next. Which was tapped is kept, to light its chip (follow), and
+		// the sheet is drawn again when the chip may go out with nothing from Home Assistant to draw it.
 		preset := now.Presets[z.index]
 		slog.Info("dashboard thermostat", "entity", c.entity, "preset", preset)
 		climatePreset(c.entity, preset)
+		climateAfter(climateTapFresh+50*time.Millisecond, d.wake)
+		if span, ok := presetLasts(preset); ok {
+			climateAfter(span+time.Minute+50*time.Millisecond, d.wake)
+		}
 		d.mu.Lock()
 		if d.climateTaps == nil {
 			d.climateTaps = map[string]climateTap{}
 		}
-		d.climateTaps[c.entity] = climateTap{preset: preset, at: climateClock()}
+		d.climateTaps[c.entity] = climateTap{preset: preset, at: climateClock(), before: now.PresetOn()}
 		if d.dashClimate != nil && d.dashClimate.entity == c.entity {
 			n := *d.dashClimate
 			n.mode, n.setTarget = "", false
@@ -418,7 +510,7 @@ func (r *renderer) climateSheet(v *climateView, th dashboard.Theme) {
 		zones = append(zones, mediaZone{r: b, kind: climatePartMode, index: i, id: m})
 	}
 
-	// The presets under a rule, the one it is on lit (litPreset).
+	// The presets under a rule, the one it is on lit (follow).
 	if len(c.Presets) > 0 {
 		y += modeRows*(chipH+gap) + rule/2 - gap/2
 		ink := lerp(pal.card, pal.text, 0.15)
