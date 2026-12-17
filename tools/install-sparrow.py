@@ -7,6 +7,7 @@ over the SoC's boot ROM (BROM) with bkerler's mtkclient.
     python3 tools/install-sparrow.py --for-someone-else
     python3 tools/install-sparrow.py --dry-run
     python3 tools/install-sparrow.py --system system_a.img --dry-run
+    python3 tools/install-sparrow.py --build-only          (Linux or WSL: the store image alone)
 
 The clock keeps Lenovo's own kernel (boot_a) and every partition but three: system_a becomes TECHO5's
 slot store, vbmeta_a gets a linear table in place of the verity one, and Android's userdata starts with
@@ -17,14 +18,17 @@ Before this: the clock's bootloader unlocked (seccfg, docs) and its verified boo
 thread the docs link: none of that is in TECHO5). This installer checks the first and asks about the
 second, which nothing here can read.
 
-The release's image carries no Lenovo files. The unit's own (its Wi-Fi driver, from stock system_a, and
+The image carries no Lenovo files. The unit's own (its Wi-Fi driver, from stock system_a, and
 the amplifier and microphone tables, from Lenovo's OEM app on oem_a) are taken here from the backup and
 go back onto this unit only, in the archive. Each step is checked before the next:
 
   1. checks    mtkclient reaches the clock in BROM; its partition table is the Smart Clock's; seccfg says
-               unlocked
-  2. image     TECHO5's store image (the release's, checked against its signed manifest, or yours with
-               --system: tools/linux/sparrow/mkstore.sh -u none)
+               unlocked (if not, the XDA thread's unlock comes first: the installer only checks)
+  2. image     TECHO5's store image, built here (releases carry no Smart Clock image yet): the release's
+               Show root filesystem, checked against its signed manifest, made the clock's
+               (linux/sparrow/rootfs-from-release.sh), then mkstore.sh -u none -k none, with the
+               build's inputs (tools/fetch-inputs.py, linux/sparrow/build-inputs.sh). That part needs
+               Linux (or WSL, with --build-only, then --system on Windows). Or yours with --system
   3. backup    system_a, vbmeta_a, oem_a, misc, seccfg, boot_a and the partition table, into
                backups/sparrow-<id>/ (<id> from the eMMC's CID), each checked by size and SHA-256.
                --full-backup reads every partition but userdata. Without a verified backup holding a
@@ -40,10 +44,12 @@ go back onto this unit only, in the archive. Each step is checked before the nex
 --dry-run runs every check and prints every command that would write, and writes nothing.
 --for-someone-else and --let-home-assistant-add are as on the other boards.
 
-Windows, Linux and macOS, with Python 3 and mtkclient at the commit the docs name. BROM: unplug the clock,
+The install itself runs on Windows, Linux and macOS, with Python 3 and mtkclient at the commit the docs
+name; building the image needs Linux or WSL (qemu-user-static with binfmt for arm, uidmap, e2fsprogs, git). BROM: unplug the clock,
 start this, then hold Vol+ and plug the USB cable from the computer in (the clock runs from it).
 """
 import argparse
+import glob
 import hashlib
 import io
 import os
@@ -65,6 +71,9 @@ from techo5lib import (LET_ADD_HELP, LET_ADD_MARKER, Release, ask_name, ask_wifi
 from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
 
 REPO = 'HuskerMinion/techo5'
+# Where the clock's unlocks are (bootloader and verified boot): neither is in TECHO5.
+XDA = ('https://xdaforums.com/t/lenovo-smart-clock-bootloader-avb-unlock-firmware-region-changer-kernel-source.'
+       '4130295/')
 # bkerler's mtkclient at the commit docs/install-sparrow.md was done with.
 MTK_COMMIT = 'f591dcffa90684ea6e6973c373dd06a8a0a5c640'
 BOARD_NAME = 'Lenovo Smart Clock (1st gen, CD-24501F)'
@@ -88,10 +97,6 @@ KO = ('/system/lib/modules/4.4.95+/kernel/drivers/misc/mediatek/connectivity/wla
 OEM_APK = '/app/com.google.android.things.sparrow.oem/app.apk'
 
 WIFI_CONF = 'ctrl_interface=/run/wpa\nupdate_config=0\nnetwork={\n\tssid=%s\n\tscan_ssid=1\n\tpsk=%s\n}\n'
-
-
-def system_name(version):
-    return 'techo5-system-sparrow-%s.img.gz' % version
 
 
 def sha256_file(path):
@@ -474,6 +479,46 @@ def check_store_image(path, dm_sectors):
             pass
 
 
+def build_store(rel, work, inputs):
+    """TECHO5's store image for the clock, built on this computer from the release's Show root filesystem.
+    Linux only (WSL counts): the build runs Alpine's armv7 tools under qemu in a user namespace."""
+    if not sys.platform.startswith('linux'):
+        fail('building the Smart Clock\'s image needs Linux, and this is %s. In WSL (or on a Linux computer) run\n'
+             '   python3 tools/install-sparrow.py --build-only\n'
+             '   then run the install here with --system and the image it names.' % sys.platform)
+    for exe, pkg in (('unshare', 'util-linux'), ('mke2fs', 'e2fsprogs'), ('git', 'git'), ('bash', 'bash')):
+        if not shutil.which(exe):
+            fail('building the image needs %s (%s)' % (exe, pkg))
+    if not os.path.exists('/proc/sys/fs/binfmt_misc/qemu-arm'):
+        fail('building the image runs armv7 programs, and this computer has no qemu-arm binfmt: install\n'
+             '   qemu-user-static (Debian and Ubuntu: sudo apt install qemu-user-static binfmt-support)')
+    env = dict(os.environ, APK=os.path.join(inputs, 'apk.static'), PATH='/usr/bin:/bin:' + os.environ.get('PATH', ''))
+
+    def sh(what, *cmd):
+        note(what)
+        r = subprocess.run(list(cmd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            tail = '\n   '.join(r.stdout.decode('utf-8', 'replace').strip().splitlines()[-8:])
+            fail('%s failed:\n   %s' % (what, tail))
+    have = lambda *names: all(glob.glob(os.path.join(inputs, n)) for n in names)  # noqa: E731
+    if not have('alpine-minirootfs-*-armv7.tar.gz', 'busybox.static', 'apk.static', 'apks312/wpa_supplicant-2.9-*.apk'):
+        sh('fetching the build inputs into %s (tools/fetch-inputs.py)' % inputs,
+           sys.executable, os.path.join(HERE, 'fetch-inputs.py'), '--device', 'show', '--out', inputs)
+    if not have('sparrow/tinymix', 'sparrow/tinyplay', 'sparrow/i2cseq'):
+        sh('building tinymix, tinyplay and i2cseq (linux/sparrow/build-inputs.sh, a few minutes)',
+           'bash', os.path.join(SPARROW, 'build-inputs.sh'), '-i', inputs, '-w', os.path.join(work, 'sparrow-inputs'))
+    src = rel.rootfs('arm')
+    note('root filesystem %s checked against the signed manifest' % os.path.basename(src))
+    rootfs = os.path.join(work, 'sparrow-rootfs-%s.tar.gz' % rel.version)
+    sh("making it the clock's (linux/sparrow/rootfs-from-release.sh)",
+       'bash', os.path.join(SPARROW, 'rootfs-from-release.sh'), src, rootfs, '-i', inputs)
+    img = os.path.join(work, 'techo5-system-sparrow-%s.img' % rel.version)
+    sh('building the store image (linux/sparrow/mkstore.sh -u none -k none)',
+       'bash', os.path.join(SPARROW, 'mkstore.sh'), '-r', rootfs, '-u', 'none', '-k', 'none', '-o', img,
+       '-i', inputs, '-w', os.path.join(work, 'sparrow-store'))
+    return img
+
+
 def unpack_system(path, work):
     if not path.endswith('.gz'):
         return path
@@ -488,9 +533,11 @@ def unpack_system(path, work):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--release', default='latest', help='a release tag, or latest, whose signed manifest names %s'
-                    % system_name('<v>'))
-    ap.add_argument('--system', help='a store image you built (tools/linux/sparrow/mkstore.sh -u none -k none), .img or .img.gz')
+    ap.add_argument('--release', default='latest', help='a release tag, or latest, whose Show root filesystem the '
+                    'image is built from')
+    ap.add_argument('--system', help='a store image you built (--build-only, or tools/linux/sparrow/mkstore.sh -u none -k none), .img or .img.gz')
+    ap.add_argument('--build-only', action='store_true', help='build the store image and stop (Linux or WSL); no clock needed')
+    ap.add_argument('--inputs', default=default_dir('TECHO5_INPUTS', 'inputs'), help='the build inputs (default: inputs/)')
     ap.add_argument('--backup', help='a verified backup of this clock made before by this installer (its folder)')
     ap.add_argument('--full-backup', action='store_true', help='back up every partition but userdata (about an hour)')
     ap.add_argument('--avb-unlocked', action='store_true', help="say the clock's verified boot is unlocked (XDA thread "
@@ -516,6 +563,16 @@ def main(argv=None):
                      '--key-file': a.key_file, '--ssh-key': a.ssh_key})
     check_let_add(a, **{'--key-file': a.key_file, '--for-someone-else': a.for_someone_else})
     gift, let_add = a.for_someone_else, a.let_home_assistant_add
+
+    if a.build_only:
+        step('the image')
+        os.makedirs(a.work, exist_ok=True)
+        rel = Release(REPO, a.release, a.work)
+        img = build_store(rel, os.path.abspath(a.work), os.path.abspath(a.inputs))
+        check_store_image(img, DM_SECTORS)
+        print('\nThe store image is %s (%d MiB). Install it with:' % (img, os.path.getsize(img) >> 20))
+        print('   python3 tools/install-sparrow.py --system <that file> ...')
+        return
 
     # ------------------------------------------------------------------------------------ 1. checks
     step('checks')
@@ -557,12 +614,14 @@ def main(argv=None):
     if unlocked is None:
         fail('seccfg is not one this installer knows. Nothing was written.')
     if not unlocked:
-        fail('the bootloader is locked (seccfg). Unlock it first (docs/install-sparrow.md, "Before you start").')
+        fail('the bootloader is locked (seccfg). Unlock it first, as the XDA thread says:\n   %s\n'
+             '   (docs/install-sparrow.md, "Before you start"). Nothing was written.' % XDA)
     note('bootloader unlocked (seccfg)')
     if not a.avb_unlocked and not a.dry_run:
-        confirm(a.force, ["The clock's verified boot (AVB) has to be unlocked as well, from the XDA thread the docs",
-                          'link. Nothing here can read that. Without it the clock does not start TECHO5, and the',
-                          'way back is the backup.'], word='UNLOCKED')
+        confirm(a.force, ["The clock's verified boot (AVB) has to be unlocked as well, from the XDA thread:",
+                          '  ' + XDA,
+                          'Nothing here can read that. Without it the clock does not start TECHO5, and the way back',
+                          'is the backup.'], word='UNLOCKED')
     folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + uid))
     key_file = a.key_file or os.path.join(folder, 'home-assistant.key')
     wifi = None
@@ -590,11 +649,8 @@ def main(argv=None):
     else:
         rel = Release(REPO, a.release, a.work)
         version = rel.version
-        if not rel.signed(system_name(version)):
-            fail('release %s does not include a prebuilt Smart Clock image yet (%s).\n'
-                 '   Build one following docs/install-sparrow.md and pass --system.' % (rel.name(), system_name(version)))
         check_let_add_release(a, version)
-        system = unpack_system(rel.asset(system_name(version)), a.work)
+        system = build_store(rel, os.path.abspath(a.work), os.path.abspath(a.inputs))
     check_store_image(system, DM_SECTORS)
     note('store image: %s (%s), %d MiB' % (os.path.basename(system), version, os.path.getsize(system) >> 20))
 

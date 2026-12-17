@@ -91,6 +91,13 @@ plays a table over I2C as the OEM app does.
 
 ## Building
 
+`tools/install-sparrow.py` builds the image itself (releases carry no Smart Clock image yet), on Linux or
+in WSL (`--build-only` builds it alone): the release's Show root filesystem (`arm`), made the clock's
+by `rootfs-from-release.sh` (this directory's `overlay/` and busybox-extras, what `deploy-rootfs.sh`
+adds for this board), then `mkstore.sh -u none -k none`. Its inputs come from `tools/fetch-inputs.py
+--device show` and `build-inputs.sh` (tinymix and tinyplay from tinyalsa 1.1.1 and `i2cseq`, static
+armv7, built in Alpine's armv7 base under qemu, no cross compiler). By hand:
+
 `mkstore.sh -r <rootfs.tar.gz> -u <unit files> -k none -o system_a.img -V <vbmeta_a.img>` (dm-0's size comes from the unit's vbmeta), or `-u none` without `-V` for the release's image (no Lenovo files, sized within the stock 1031864 sectors), with a rootfs from
 `deploy-rootfs.sh --out` and `DEVICE_OVERLAY=tools/linux/sparrow/overlay`, as athena's. Beyond
 athena's inputs it takes `inputs/sparrow/tinymix`, `tinyplay` (tinyalsa 1.1.1, static armv7: newer
