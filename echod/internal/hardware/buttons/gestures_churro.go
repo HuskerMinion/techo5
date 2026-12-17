@@ -4,20 +4,23 @@ package buttons
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
 // The Echo Pop has no action button, so what the action button does on the other Dots is made of the
 // three it has (owner's decision, 2026-12-17):
 //
-//   - the setup page: volume up and volume down held together for 3 seconds (SetupHold);
+//   - the setup page: volume up and volume down held together for 3 seconds (SetupHold), which feature/setup
+//     takes as the action button's hold while the page is closed and its tap once it is open;
 //   - Bluetooth pairing: volume up held on its own for 5 seconds (PairHold);
 //   - the reset for someone else: mute and volume down held together for 10 seconds (ResetKey, which
 //     feature/firstrun times itself);
 //   - Wi-Fi setup over BLE: the mute button's long hold, as everywhere (feature/improv).
 //
 // There is no push-to-talk. The volume keys repeat, so the controller reports no long hold for them;
-// the two gestures are found here by looking at which are down (Pressed), as the reset combination is.
+// the two gestures are made here from the keys' edges (Controller.Edges), so a key pressed and let go
+// between two looks is still seen, and from a look every gestureLook at how long they have been held.
 const (
 	setupHoldFor = 3 * time.Second
 	pairHoldFor  = 5 * time.Second
@@ -26,12 +29,20 @@ const (
 
 func init() {
 	resetKey = Mute
-	boardPoll = pollGestures
+	boardGestures = runGestures
 }
 
-// pollGestures looks at the volume keys until ctx ends and reports what they are held to say.
-func pollGestures(ctx context.Context, c *Controller) error {
-	var g gestures
+// runGestures reports what the volume keys are held to say, until ctx ends.
+func runGestures(ctx context.Context, c *Controller) error {
+	g := &gestures{}
+	// The keys' present state first, for a key already down when this started (a restart under a hold).
+	for _, n := range []Name{VolumeUp, VolumeDown} {
+		if down, at := c.Pressed(n); down {
+			g.edge(Edge{Name: n, Down: true, At: at})
+		}
+	}
+	cancel := c.Edges.Listen(g.edge)
+	defer cancel()
 	t := time.NewTicker(gestureLook)
 	defer t.Stop()
 	for {
@@ -39,48 +50,72 @@ func pollGestures(ctx context.Context, c *Controller) error {
 		case <-ctx.Done():
 			return nil
 		case now := <-t.C:
-			up, upAt := c.Pressed(VolumeUp)
-			down, downAt := c.Pressed(VolumeDown)
-			for _, e := range g.step(now, up, upAt, down, downAt) {
+			for _, e := range g.step(now) {
 				c.Events.Emit(e)
 			}
 		}
 	}
 }
 
-// gestures is what has been reported of the keys' current holds, so each is reported once.
+// gestures follows the two volume keys through one press of volume up, which is all a gesture is made
+// of: a hold that started with volume up. Each is reported once per press of volume up, and one report
+// rules the other out.
 type gestures struct {
-	setup, pair bool
-	// together is whether volume down was down with this press of volume up, which makes it the setup
-	// page's and not Bluetooth's, however it ends.
+	mu sync.Mutex
+
+	up, down     bool
+	upAt, downAt time.Time
+
+	// together is whether volume down was down at any moment of this press of volume up, however short
+	// a moment and whether or not a look fell in it: such a press is the setup page's and never
+	// Bluetooth's.
 	together bool
+	// reported is whether this press of volume up has been reported as either gesture.
+	reported bool
 }
 
-// step is the events for the volume keys' state now: whether each is down, and since when.
-func (g *gestures) step(now time.Time, up bool, upAt time.Time, down bool, downAt time.Time) []Event {
-	var out []Event
-	if !up {
-		g.setup, g.pair, g.together = false, false, false
+// edge takes a key going down or coming up.
+func (g *gestures) edge(e Edge) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch e.Name {
+	case VolumeUp:
+		g.up = e.Down
+		if e.Down {
+			g.upAt, g.together, g.reported = e.At, g.down, false
+		}
+	case VolumeDown:
+		g.down = e.Down
+		if e.Down {
+			g.downAt = e.At
+			if g.up {
+				g.together = true
+			}
+		}
+	}
+}
+
+// step is the events for the keys as they are at now.
+func (g *gestures) step(now time.Time) []Event {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.up || g.reported {
 		return nil
 	}
-	if down {
-		g.together = true
-	}
-	if down {
-		since := upAt
-		if downAt.After(since) {
-			since = downAt
+	if g.up && g.down {
+		since := g.upAt
+		if g.downAt.After(since) {
+			since = g.downAt
 		}
-		if !g.setup && now.Sub(since) >= setupHoldFor {
-			g.setup = true
-			out = append(out, Event{Name: SetupHold, Kind: Hold})
+		if now.Sub(since) >= setupHoldFor {
+			g.reported = true
+			return []Event{{Name: SetupHold, Kind: Hold}}
 		}
-		return out
+		return nil
 	}
-	g.setup = false
-	if !g.together && !g.pair && downAt.Before(upAt) && now.Sub(upAt) >= pairHoldFor {
-		g.pair = true
-		out = append(out, Event{Name: PairHold, Kind: LongHold})
+	if !g.together && now.Sub(g.upAt) >= pairHoldFor {
+		g.reported = true
+		return []Event{{Name: PairHold, Kind: LongHold}}
 	}
-	return out
+	return nil
 }

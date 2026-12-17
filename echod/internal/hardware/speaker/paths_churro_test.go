@@ -2,7 +2,10 @@
 
 package speaker
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // Playback opens at 48 kHz, with both DL2 interconnect switches routed on every open and no resampling.
 func TestThePopPlaysAt48kHzAndRoutesDL2OnOpen(t *testing.T) {
@@ -71,5 +74,20 @@ func TestThePopStartsFlatAndFollowsItsCurve(t *testing.T) {
 		if churroCurve[step] <= churroCurve[step-1] {
 			t.Errorf("step %d is no louder than the step below", step)
 		}
+	}
+}
+
+// Home Assistant's Speaker gain is refused: the amplifier's range above 0 dB is gain the kernel refuses,
+// and nothing is written for it.
+func TestThePopRefusesSpeakerGain(t *testing.T) {
+	p := &Player{}
+	if err := p.SetSpeakerGain(3); !errors.Is(err, errNoGain) {
+		t.Errorf("SetSpeakerGain(3) = %v, want errNoGain", err)
+	}
+	if GainPossible() || GainAvailable() {
+		t.Error("the Pop offers Speaker gain")
+	}
+	for _, c := range speakerGainControls(6) {
+		t.Errorf("a gain write %+v", c)
 	}
 }

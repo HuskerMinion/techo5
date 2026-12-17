@@ -319,8 +319,13 @@ func (f *Feature) TookPress() bool {
 // in, or a hold that opened the page to a hotel's network, would be a press meant for something else.
 func (f *Feature) button(e buttons.Event) {
 	if e.Name == buttons.SetupHold {
-		// A device with no action button (the Echo Pop) holds both volume keys for it: the same hold.
-		e = buttons.Event{Name: buttons.Action, Kind: buttons.Hold}
+		// A device with no action button (the Echo Pop) holds both volume keys for it: the action
+		// button's hold while the page is closed, and its tap, which lets a browser in, once it is open.
+		kind := buttons.Hold
+		if f.On() {
+			kind = buttons.Tap
+		}
+		e = buttons.Event{Name: buttons.Action, Kind: kind}
 	}
 	if e.Name != buttons.Action || buttons.Claimed(e) {
 		return

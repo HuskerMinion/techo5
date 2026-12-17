@@ -172,10 +172,11 @@ func newClassRing(prefix string) (*Ring, bool) {
 			}
 		}
 	}
-	// The ring is the twelve modules, none missing. The one other shape taken is the Echo Pop's bar:
-	// exactly five modules of an LP5018 (barModules), a sixth being what an incomplete ring would have.
+	// The ring is the twelve modules, none missing. The one other shape taken is the Echo Pop's bar: an
+	// LP5018 (it drives six RGB modules) with five or six of them listed, of which the first five are
+	// the bar's. Any other count of an LP5018, and any count of another chip, is an incomplete ring.
 	count := Segments
-	if strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"5/"+attr) {
+	if strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"6/"+attr) && present(prefix+"4/"+attr) {
 		count = barModules
 	}
 	for n := range count {

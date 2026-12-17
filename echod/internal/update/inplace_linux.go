@@ -30,7 +30,7 @@ import (
 var (
 	// inPlaceBoard is true on the boards whose store may hold one slot only. Every other board
 	// keeps the A/B install.
-	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie"
+	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie" || archSuffix == "-churro"
 
 	// inPlaceSuffix names which in-place board this binary was built for, as a variable so a test
 	// can exercise each board's guide text without rebuilding.
@@ -108,12 +108,23 @@ var (
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
 	}
+	// churroGuide has no document yet: the Echo Pop's install guide is not written. The in-place install
+	// itself waits on the ramdisk side too (slotctl inplace-apply on boot_b, /run/techo5/inplace), so
+	// until that is done an update on a Pop stops at the check for it (installInPlace).
+	churroGuide = boardGuide{
+		doc:        "the Echo Pop install guide (not written yet)",
+		inPlace:    "in place",
+		techo5Only: "TECHO5 only",
+	}
 )
 
 // inPlaceGuide returns the guide for the in-place board this binary was built for.
 func inPlaceGuide() boardGuide {
-	if inPlaceSuffix == "-brownie" {
+	switch inPlaceSuffix {
+	case "-brownie":
 		return brownieGuide
+	case "-churro":
+		return churroGuide
 	}
 	return cannoliGuide
 }

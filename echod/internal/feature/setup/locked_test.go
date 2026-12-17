@@ -20,17 +20,21 @@ func TestThePageSaysHowThisDeviceLetsABrowserIn(t *testing.T) {
 		strings.Contains(by+now, "action button") {
 		t.Errorf("a device with a screen says %q and %q", by, now)
 	}
-	if by, now := letInWords(false); !strings.Contains(by, "action button") || !strings.Contains(now, "action button") ||
+	button, holding := "action button", "holding the action button"
+	if noActionButton() {
+		button, holding = "Volume Up and Volume Down together for 3 seconds", "holding Volume Up and Volume Down together for 3 seconds"
+	}
+	if by, now := letInWords(false); !strings.Contains(by, button) || !strings.Contains(now, button) ||
 		strings.Contains(by+now, "screen") {
 		t.Errorf("a device with no screen says %q and %q", by, now)
 	}
-	if strings.Contains(reopenWords(true), "action button") || !strings.Contains(reopenWords(false), "holding the action button") {
+	if strings.Contains(reopenWords(true), "action button") || !strings.Contains(reopenWords(false), holding) {
 		t.Error("how the page is opened again is said for the wrong device")
 	}
 
 	f := build()
 	f.Open()
-	wrong := "action button"
+	wrong := button
 	if !hasScreen {
 		wrong = "Allow"
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 )
 
 // What a browser that is not in is told: how to be let in, on the device this is, and what happened
@@ -26,8 +27,23 @@ func letInWords(screen bool) (by, now string) {
 	if screen {
 		return tr("web_let_in_by_tap"), tr("web_let_in_now_tap")
 	}
+	if noActionButton() {
+		return popLetInBy, popLetInNow
+	}
 	return tr("web_let_in_by_press"), tr("web_let_in_now_press")
 }
+
+// noActionButton is whether this device has no action button for the page to name: the Echo Pop, whose
+// buttons are mute and the two volume keys. Its gesture for the same (both volume keys held for 3
+// seconds, buttons.SetupHold) is said in the words below, which are English only until somebody who
+// speaks another language has translated them (the catalogs would otherwise all need them).
+func noActionButton() bool { return !buttons.Has(buttons.Action) }
+
+const (
+	popLetInBy  = "hold Volume Up and Volume Down together for 3 seconds at the device"
+	popLetInNow = "Hold Volume Up and Volume Down together for 3 seconds at the device now."
+	popReopenBy = "by holding Volume Up and Volume Down together for 3 seconds on the device, or with its Setup page switch in Home Assistant"
+)
 
 // onThisDevice is the words for a device with a screen or the words for one without, whichever this
 // is: for the places on the page that say what to do at the device, which is not the same thing on
@@ -45,6 +61,9 @@ func reopenBy() string { return reopenWords(hasScreen) }
 func reopenWords(screen bool) string {
 	if screen {
 		return tr("web_reopen_by_screen")
+	}
+	if noActionButton() {
+		return popReopenBy
 	}
 	return tr("web_reopen_by_button")
 }

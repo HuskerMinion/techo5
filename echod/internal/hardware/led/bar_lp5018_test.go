@@ -85,7 +85,7 @@ func TestOnlyTheLP5018BarOfFiveIsTaken(t *testing.T) {
 	for _, c := range []struct {
 		chip string
 		n    int
-	}{{"lp5018", 4}, {"lp5018", 8}, {"lp5018", 11}, {"is31fl3246", 5}, {"lp5036", 5}} {
+	}{{"lp5018", 3}, {"lp5018", 4}, {"lp5018", 7}, {"lp5018", 8}, {"lp5018", 11}, {"is31fl3246", 5}, {"is31fl3246", 6}, {"lp5036", 5}} {
 		if _, ok := newClassRing(makeBar(t, c.chip, c.n)); ok {
 			t.Errorf("%s with %d modules was taken", c.chip, c.n)
 		}
@@ -102,5 +102,50 @@ func TestTheBarIsFoundByItsSuffix(t *testing.T) {
 	prefix := makeBar(t, "lp5018", 5)
 	if r, ok := findClassRing(filepath.Dir(prefix)); !ok || len(r.classDirs) != 5 {
 		t.Error("the bar was not found")
+	}
+}
+
+// An LP5018 lists six modules and the bar is the first five: the sixth is left alone.
+func TestTheBarIgnoresTheLP5018SixthModule(t *testing.T) {
+	prefix := makeBar(t, "lp5018", 6)
+	r, ok := newClassRing(prefix)
+	if !ok || len(r.classDirs) != 5 {
+		t.Fatalf("six LP5018 modules: taken %v", ok)
+	}
+	frame := make([]byte, Channels)
+	for i := range frame {
+		frame[i] = 9
+	}
+	if err := r.SetFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAttr(t, prefix+"5/multi_intensity"); got != "0 0 0\n" {
+		t.Errorf("the sixth module was written: %q", got)
+	}
+	if got := readAttr(t, prefix+"5/brightness"); got != "0\n" {
+		t.Errorf("the sixth module was lit: %q", got)
+	}
+}
+
+// The channel order comes from multi_index, here "green red blue": the frame's R, G, B are written in
+// the order the chip lists them.
+func TestTheBarFollowsMultiIndex(t *testing.T) {
+	prefix := makeBar(t, "lp5018", 5)
+	for i := range 5 {
+		if err := os.WriteFile(prefix+strconv.Itoa(i)+"/multi_index", []byte("green red blue\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, ok := newClassRing(prefix)
+	if !ok {
+		t.Fatal("not taken")
+	}
+	frame := make([]byte, Channels)
+	frame[0], frame[1], frame[2] = 10, 20, 30 // segment 0: R 10, G 20, B 30
+	if err := r.SetFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAttr(t, prefix+"0/multi_intensity"); got != "20 10 30" {
+		t.Errorf("ledmod_0 %q, want green first: 20 10 30", got)
 	}
 }

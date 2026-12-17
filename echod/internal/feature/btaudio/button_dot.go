@@ -3,8 +3,10 @@
 package btaudio
 
 import (
+	"sync/atomic"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -22,6 +24,31 @@ const afterCancel = 250 * time.Millisecond
 // pairedFlash is how long the ring stays solid blue once pairing has worked.
 const pairedFlash = 1500 * time.Millisecond
 
+// The Echo Pop's pairing hold is volume up held for 5 seconds, which ramps the volume the whole time. The
+// level volume up went down at is kept (noteVolume, from the button's edge, which comes before the press
+// acts) and put back when the hold is known to be pairing's, so that it does not leave the speaker at full.
+var (
+	stepAtPress atomic.Int32
+	stepNow     = func() int { return media.Get().Volume() }
+	setStep     = func(step int) { media.Get().Set(step) }
+)
+
+func init() { stepAtPress.Store(-1) }
+
+// noteVolume keeps the level a press of volume up starts from.
+func noteVolume(e buttons.Edge) {
+	if e.Name == buttons.VolumeUp && e.Down {
+		stepAtPress.Store(int32(stepNow()))
+	}
+}
+
+// restoreVolume puts the level back to where the press of volume up found it, once.
+func restoreVolume() {
+	if step := stepAtPress.Swap(-1); step >= 0 {
+		setStep(int(step))
+	}
+}
+
 // On the Echo Dot, holding the action button (buttons.LongHold) turns pairing mode on, or off if it
 // is on, and the ring pulses blue for as long as it or phone pairing is on, however it was turned
 // on.
@@ -29,10 +56,14 @@ func init() {
 	if layout.OnAndroid() {
 		return
 	}
+	buttons.Get().Edges.Listen(noteVolume)
 	buttons.Get().Events.Listen(func(e buttons.Event) {
 		// The action button's long hold, or on a board without one (the Echo Pop) volume up's.
 		if (e.Name != buttons.Action && e.Name != buttons.PairHold) || e.Kind != buttons.LongHold {
 			return
+		}
+		if e.Name == buttons.PairHold {
+			restoreVolume()
 		}
 		safe.Go("bluetooth pairing button", func() {
 			f := Get()
