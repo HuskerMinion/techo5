@@ -81,7 +81,8 @@ type extractSyscallEntry struct {
 // extractARM64AllowedSyscalls is the unconditional allow-list for the confined
 // Go parser child on ARM64 (Echo Show/Spot). No filesystem open, socket, exec,
 // ptrace, mount, or ioctl syscalls are permitted. mmap, mprotect, tgkill,
-// clone, and fcntl are restricted by conditional argument filters below.
+// clone, and fcntl are restricted by conditional argument filters below. prctl
+// is left out, as on 32-bit ARM (see extractARMAllowedSyscalls).
 var extractARM64AllowedSyscalls = []extractSyscallEntry{
 	{"read", arm64SysRead},
 	{"write", arm64SysWrite},
@@ -120,6 +121,9 @@ var extractARM64AllowedSyscalls = []extractSyscallEntry{
 // parser child on 32-bit ARM EABI (Echo Dots). No filesystem open, socket,
 // exec, ptrace, mount, or ioctl syscalls are permitted. mmap2, mprotect, tgkill,
 // clone, and fcntl/fcntl64 are restricted by conditional argument filters below.
+// prctl is left out: vendorwake-exec is built with the Go runtime's naming of
+// memory mappings off (cmd/vendorwake-exec/godebug.go), its only prctl after
+// confinement.
 var extractARMAllowedSyscalls = []extractSyscallEntry{
 	{"read", armSysRead},
 	{"write", armSysWrite},

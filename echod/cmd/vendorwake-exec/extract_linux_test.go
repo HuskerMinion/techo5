@@ -28,6 +28,7 @@ import (
 const (
 	testHelperExtractArg            = "--test-helper-extract"
 	testHelperExtractInheritedFDArg = "--test-helper-extract-inherited-fds"
+	testHelperMappingNamesArg       = "--test-helper-mapping-names"
 )
 
 func TestMain(m *testing.M) {
@@ -36,6 +37,12 @@ func TestMain(m *testing.M) {
 		case testHelperExtractArg:
 			if err := runExtract(os.Args[2:]); err != nil {
 				fmt.Fprintf(os.Stderr, "vendorwake-exec extract: %v\n", err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		case testHelperMappingNamesArg:
+			if err := runTestHelperMappingNames(); err != nil {
+				fmt.Fprintf(os.Stderr, "vendorwake-exec mapping-names helper: %v\n", err)
 				os.Exit(1)
 			}
 			os.Exit(0)
