@@ -73,3 +73,33 @@ func stableIPv6(r io.Reader, ifc string) []string {
 	}
 	return append(local, global...)
 }
+
+// The kernel's IPv6 routes; a variable, for tests.
+var route6Path = "/proc/net/ipv6_route"
+
+// OnIPv6 is whether the Wi-Fi is on an IPv6 network on its own: a stable address IPv6 gives and a
+// default route out of the interface, as a router's advertisement makes. For a network that hands out
+// no IPv4 address at all (#1063), where the device is reached over IPv6: the boot scripts' network
+// keeper takes the same two things as a network (techo5-lib.sh, t5_ipv6_up).
+func OnIPv6() bool {
+	if len(IPv6()) == 0 {
+		return false
+	}
+	b, err := os.ReadFile(route6Path)
+	if err != nil {
+		return false
+	}
+	return defaultRoute6(string(b), iface())
+}
+
+// defaultRoute6 reads /proc/net/ipv6_route, one route a line: the destination and its prefix length,
+// the source and its, the next hop, the metric, two counters, the flags, and the interface.
+func defaultRoute6(table, ifc string) bool {
+	for _, line := range strings.Split(table, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 10 && f[0] == "00000000000000000000000000000000" && f[1] == "00" && f[9] == ifc {
+			return true
+		}
+	}
+	return false
+}

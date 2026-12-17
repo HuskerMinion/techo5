@@ -406,7 +406,7 @@ t5_bt_up "$BT_MODULE" /var/log
 # --- Network keeper: bring Wi-Fi back if it is gone, and reboot after 15 minutes
 # without an address — an unattended unit must never sit unreachable.
 (
-	down=0; lost=0
+	down=0; lost=0; v6only=
 	while true; do
 		sleep 60
 		# Someone is choosing a network on the screen: not a fault, no reboot.
@@ -420,7 +420,7 @@ t5_bt_up "$BT_MODULE" /var/log
 		# is not a network. Not associated for three minutes in a row counts as down (#111).
 		if t5_wifi_joined; then lost=0; else lost=$((lost+1)); fi
 		if [ -n "$(t5_ip)" ] && [ $lost -lt 3 ]; then
-			down=0
+			down=0; v6only=
 			# An address without a default route is the aftermath of the link bouncing:
 			# udhcpc does not put the route back. Renewing the lease does, and techo5-net
 			# puts a fixed address's route back the same way.
@@ -458,6 +458,24 @@ t5_bt_up "$BT_MODULE" /var/log
 			fi
 			continue
 		fi
+		# Joined, with no IPv4 address at all but on IPv6 (t5_ipv6_only, #1063): a network that gives no
+		# IPv4 lease, where the device is reached over IPv6. That is a network, not one to tear down and
+		# rejoin every minute and reboot over after 15. The lease client is kept running for a lease that
+		# comes later, which the branch above then takes as it always has. Said once until it changes.
+		if [ $lost -eq 0 ] && t5_ipv6_only wlan0; then
+			down=0
+			[ -n "$v6only" ] || log "network: no IPv4 address, but on IPv6; treating it as up"
+			v6only=1
+			if ! pidof udhcpc >/dev/null; then
+				if [ -x /usr/local/sbin/techo5-net ]; then
+					/usr/local/sbin/techo5-net up
+				else
+					udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > "$(t5_tmp)/udhcpc.log" 2>&1
+				fi
+			fi
+			continue
+		fi
+		v6only=
 		# No network saved: nothing a restart or a reboot could join. The supplicant only has to
 		# be there, for the screen's Wi-Fi page to add one. Killing it here each minute used to
 		# leave none at all, and the page never opened.

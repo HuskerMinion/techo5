@@ -18,6 +18,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
 // The TECHO5 mark, drawn while the device comes up: the same picture the bootloader paints, so
@@ -70,6 +71,17 @@ const (
 	// and the settings, the way to the setup page among them, which the splash had kept from reach.
 	unreachableWait = 3 * time.Minute
 )
+
+// onIPv6 is whether the Wi-Fi is on an IPv6 network with no IPv4 (wifi.OnIPv6); a variable, for tests.
+var onIPv6 = wifi.OnIPv6
+
+// noAddress is whether a device joined to its Wi-Fi with status st has no address to be reached at,
+// which opens the Wi-Fi page by itself noAddressWait after the start. A network that gives no IPv4
+// lease but where the device has its own IPv6 address and route is not that (#1063): the device is on
+// its network, and Home Assistant can reach it over IPv6. Only asked when there is no IPv4 address.
+func noAddress(st wifi.Status) bool {
+	return st.Address == "" && !onIPv6()
+}
 
 // splashGivesWay is whether the splash ends now, elapsed since the start, and why, for the log: Home
 // Assistant listening (after splashMin), or, while it is not, something ringing, the Wi-Fi page, a

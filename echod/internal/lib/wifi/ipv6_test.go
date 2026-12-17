@@ -57,3 +57,40 @@ func TestIPv6ReadsTheKernelList(t *testing.T) {
 		t.Fatalf("no list gave %q", got)
 	}
 }
+
+const route6Sample = `00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00450003    wlan0
+fd000000000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001    wlan0
+`
+
+func TestOnIPv6WantsAnAddressAndADefaultRoute(t *testing.T) {
+	dir := t.TempDir()
+	addrs, routes := filepath.Join(dir, "if_inet6"), filepath.Join(dir, "ipv6_route")
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wasA, wasR, wasIface := inet6Path, route6Path, iface
+	inet6Path, route6Path, iface = addrs, routes, func() string { return "wlan0" }
+	t.Cleanup(func() { inet6Path, route6Path, iface = wasA, wasR, wasIface })
+
+	write(addrs, inet6Sample)
+	write(routes, route6Sample)
+	if !OnIPv6() {
+		t.Error("an address and a default route: not on IPv6")
+	}
+	write(routes, strings.SplitAfter(route6Sample, "\n")[1])
+	if OnIPv6() {
+		t.Error("no default route: on IPv6")
+	}
+	write(routes, strings.ReplaceAll(route6Sample, "wlan0", "usb0"))
+	if OnIPv6() {
+		t.Error("another interface's default route: on IPv6")
+	}
+	write(routes, route6Sample)
+	write(addrs, "fe80000000000000a1b2c3d4e5f60718 03 40 20 80 wlan0\n20010db8000000010000000000000101 03 40 00 01 wlan0\n")
+	if OnIPv6() {
+		t.Error("link-local and temporary only: on IPv6")
+	}
+}

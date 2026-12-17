@@ -743,11 +743,11 @@ func build() *Display {
 	// An add-on starting or stopping room audio (mic1) updates the header pill at once.
 	addonhost.MicListeningChanged.Listen(func(struct{}) { d.wake() })
 	// A device with no address a while after boot gets the Wi-Fi page without being asked: a
-	// fresh unit, or one carried to another house. The page ends the splash (frame), which would
+	// fresh unit, or one carried to another house (noAddress: an IPv6-only network is an address). The page ends the splash (frame), which would
 	// otherwise wait for Home Assistant forever on a device that cannot reach it.
 	go func() {
 		time.Sleep(noAddressWait)
-		if wifi.Available() && wifi.Current(context.Background()).Address == "" {
+		if wifi.Available() && noAddress(wifi.Current(context.Background())) {
 			d.mu.Lock()
 			open := d.wifiOpen
 			d.mu.Unlock()

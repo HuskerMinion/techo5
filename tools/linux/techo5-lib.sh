@@ -666,13 +666,28 @@ t5_wifi_up() {
 	elif ! pidof udhcpc >/dev/null; then
 		udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
 	fi
-	n=0; while [ $n -lt ${WIFI_LEASE_WAIT:-30} ]; do
+	t5_lease_wait ${WIFI_LEASE_WAIT:-30}
+	case $? in
+	2) log "wifi: no IPv4 lease after ${T5_V6_GRACE:-5}s, but on IPv6; not waiting longer"; return 1 ;;
+	1) log "wifi: associated but no lease"; return 1 ;;
+	esac
+	log "wifi: $IP on wlan0"
+}
+
+# t5_lease_wait <seconds>: wait up to that long for an IPv4 address on wlan0, left in IP. Returns 0 with
+# one, 1 without. A network with no IPv4 at all (#1063) ends the wait early, returning 2, once it is
+# plainly IPv6 only: an address and a route of its own (t5_ipv6_up), and still no lease after
+# T5_V6_GRACE seconds (5), which a router that hands out both has long answered by. It never waits
+# longer than before. The lease client goes on in the background for a lease that comes later.
+t5_lease_wait() {
+	IP=
+	n=0; while [ $n -lt "$1" ]; do
 		IP=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
-		[ -n "$IP" ] && break
+		[ -n "$IP" ] && return 0
+		[ $n -ge ${T5_V6_GRACE:-5} ] && t5_ipv6_up wlan0 && return 2
 		sleep 1; n=$((n+1))
 	done
-	[ -n "$IP" ] || { log "wifi: associated but no lease"; return 1; }
-	log "wifi: $IP on wlan0"
+	return 1
 }
 
 # t5_wifi_load <module.ko>: load the Wi-Fi driver and wait for its wlan0.
@@ -714,6 +729,31 @@ t5_wifi_reset() {
 
 # t5_ip: the current IPv4 address on wlan0, empty if none.
 t5_ip() { ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }
+
+# t5_ipv6_up [interface]: whether the interface is on an IPv6 network on its own: a global address (a
+# unique local one counts) that is in use - not temporary, deprecated, still being checked or failed -
+# and a default route out of it, as a router's advertisement gives. Read from the kernel's own lists
+# (/proc/net/if_inet6 and ipv6_route) rather than from ip's words, which busybox and iproute2 spell
+# differently. Only for a network with no IPv4 at all (#1063): see t5_ipv6_only.
+t5_ipv6_up() {
+	_t5_i=${1:-wlan0}
+	_t5_p=${T5_PROC_NET:-/proc/net}
+	awk -v i="$_t5_i" '
+	function hx(s,  n, k) { n = 0; s = tolower(s); for (k = 1; k <= length(s); k++) n = n * 16 + index("0123456789abcdef", substr(s, k, 1)) - 1; return n }
+	# Scope 00 is global; flags 01 temporary, 08 failed, 20 deprecated, 40 tentative.
+	$6 == i && $4 == "00" { f = hx($5); if (f % 2 == 0 && int(f / 8) % 2 == 0 && int(f / 32) % 2 == 0 && int(f / 64) % 2 == 0) ok = 1 }
+	END { exit !ok }' "$_t5_p/if_inet6" 2>/dev/null || return 1
+	awk -v i="$_t5_i" '$1 == "00000000000000000000000000000000" && $2 == "00" && $10 == i { ok = 1 } END { exit !ok }' \
+		"$_t5_p/ipv6_route" 2>/dev/null
+}
+
+# t5_ipv6_only [interface]: no IPv4 address on wlan0, but on IPv6 (t5_ipv6_up). A network that gives a
+# device no IPv4 lease at all is one it can still be reached on over IPv6 (#1063); the boot's lease wait
+# and the network keeper take this as a network, where they took any device without IPv4 as offline.
+# Anything with an IPv4 address never gets here.
+t5_ipv6_only() {
+	[ -z "$(t5_ip)" ] && t5_ipv6_up "${1:-wlan0}"
+}
 
 # t5_wifi_joined: whether the supplicant is associated. An address alone does not say so: a lease
 # stays on wlan0 after the link is lost, until it runs out.
