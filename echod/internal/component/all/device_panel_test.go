@@ -16,12 +16,15 @@ func init() { panelscreen.DialWait = 0 }
 // radio and lends BLE reports/one GATT slot; Bluetooth audio stays in Android (btaudio stands down on
 // Android); Android's radio is not BlueZ, so the wall clock's RFCOMM bridge is not there either
 // (wallclock.Here); and the tablet's camera is Android's, so there is no camera page (security's cameraPage).
+// Add-ons run here as wasm modules (feature/addons, wasmHost), so the add-on listening sensor is
+// there as it is on an Echo: no wasm add-on can hold the microphone until the host offers the mic
+// paths (serve.ErrStreamCaps), but the sensor honestly says so, as it does on an Echo with none.
 // ifTabletReads is what a TECHO5 Panel offers only where the tablet lets an app read it (diag.Entities,
 // techo5-panel#16), so it depends on the machine the test runs on and is left out of both lists.
 var ifTabletReads = []string{"cpu_temperature", "radio_temperature", "load_average", "wifi_signal", "wifi_received", "wifi_sent", "lux"}
 
 var notOnPanel = []string{
-	"update_channel", "airplay", "airplay_sets_volume", "spotify_connect", "addon_listening", "addon_listening_names",
+	"update_channel", "airplay", "airplay_sets_volume", "spotify_connect",
 	"camera_live", "camera_sound",
 	"bluetooth_audio", "bluetooth_disconnect", "bluetooth_forget", "bluetooth_forget_phones", "bluetooth_pairing",
 	"bluetooth_phone_pairing", "bluetooth_reconnect", "bluetooth_reconnect_phone", "bluetooth_secure_connections",
