@@ -10,10 +10,11 @@
 
 //go:debug decoratemappings=0
 
-// The runtime (1.25 and later) also re-reads the container CPU limit about once a second from sysmon,
-// with pread64 on a cgroup file it opened at start, wherever a cgroup CPU controller is mounted. The
-// extract child's filter has no pread64, so on such a unit the child would be killed a second into a
-// file. GOMAXPROCS is set once at start instead. TestRuntimeSettingsForTheFilter checks it stays off.
+// The runtime (1.25 and later) can also re-read the container CPU limit about once a second from sysmon,
+// with pread64 on a cgroup file it opened at start, wherever a cgroup CPU controller is mounted, and the
+// extract child's filter has no pread64. The child already sets GOMAXPROCS itself before confinement
+// (extract_linux.go), which stops those re-reads; this keeps them off even if that call moves or goes.
+// TestRuntimeSettingsForTheFilter checks it stays off.
 //go:debug updatemaxprocs=0
 
 package main
