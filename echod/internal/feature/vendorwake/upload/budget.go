@@ -166,11 +166,37 @@ func readProcMemInfo() (totalBytes, availBytes uint64, ok bool) {
 }
 
 func parseProcMemInfo(r io.Reader) (totalBytes, availBytes uint64, ok bool) {
+	totalBytes, availBytes, hasTotal, hasAvail := parseMemInfoFields(r)
+	if !hasTotal && !hasAvail {
+		return 0, 0, false
+	}
+	return totalBytes, availBytes, true
+}
+
+// readProcMemAvailable is MemAvailable (or MemFree where the kernel has no
+// MemAvailable) alone, for the watch during a job: a meminfo that says neither
+// is no reading at all, never an available of zero.
+func readProcMemAvailable() (uint64, bool) {
+	f, err := os.Open("/proc/meminfo")
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	return parseProcMemAvailable(f)
+}
+
+func parseProcMemAvailable(r io.Reader) (uint64, bool) {
+	_, availBytes, _, hasAvail := parseMemInfoFields(r)
+	return availBytes, hasAvail
+}
+
+// parseMemInfoFields reads MemTotal and MemAvailable from /proc/meminfo, with
+// MemFree standing in for MemAvailable on kernels without it, and says which
+// of the two it found.
+func parseMemInfoFields(r io.Reader) (totalBytes, availBytes uint64, hasTotal, hasAvail bool) {
 	var (
-		hasTotal bool
-		hasAvail bool
-		memFree  uint64
-		hasFree  bool
+		memFree uint64
+		hasFree bool
 	)
 	sc := bufio.NewScanner(io.LimitReader(r, 64<<10))
 	for lines := 0; lines < 256 && sc.Scan(); lines++ {
@@ -195,10 +221,7 @@ func parseProcMemInfo(r io.Reader) (totalBytes, availBytes uint64, ok bool) {
 	if !hasAvail && hasFree {
 		availBytes, hasAvail = memFree, true
 	}
-	if !hasTotal && !hasAvail {
-		return 0, 0, false
-	}
-	return totalBytes, availBytes, true
+	return totalBytes, availBytes, hasTotal, hasAvail
 }
 
 func parseMemInfoKB(s string) (uint64, bool) {

@@ -31,8 +31,10 @@ import (
 //     means memory went beyond what the job planned for, so it stops before the
 //     kernel has to kill something to free memory.
 //
-// The watch runs alongside the job on its own goroutine and ends with it. It
-// does two small /proc reads a second. With a memory cgroup it changes
+// It is best effort where no memory cgroup is in use: a spike between two
+// readings a second apart can come before the next one. The watch runs
+// alongside the job on its own goroutine and ends with it. It does two small
+// /proc reads a second. With a memory cgroup it changes
 // nothing in practice: the kernel's cap is the same number.
 
 const (
@@ -44,10 +46,7 @@ const (
 var (
 	memWatchEvery      = memWatchInterval
 	readChildRSS       = readProcRSS
-	readAvailDuringJob = func() (uint64, bool) {
-		_, avail, ok := readMemInfo()
-		return avail, ok
-	}
+	readAvailDuringJob = readProcMemAvailable
 )
 
 // memWatch watches one extractor child until stop is called or it trips.

@@ -153,3 +153,17 @@ func TestRunEndsOnLowMemory(t *testing.T) {
 		})
 	}
 }
+
+// A meminfo with MemTotal and neither MemAvailable nor MemFree is no reading, not zero available, so
+// it cannot trip the watch; a real zero still reads as zero.
+func TestMemAvailableNeedsAField(t *testing.T) {
+	if _, ok := parseProcMemAvailable(strings.NewReader("MemTotal:  989552 kB\n")); ok {
+		t.Error("MemTotal alone read as an available amount")
+	}
+	if v, ok := parseProcMemAvailable(strings.NewReader("MemTotal: 989552 kB\nMemAvailable: 0 kB\n")); !ok || v != 0 {
+		t.Errorf("a real MemAvailable of 0 = %d, %v; want 0, true", v, ok)
+	}
+	if v, ok := parseProcMemAvailable(strings.NewReader("MemTotal: 989552 kB\nMemFree: 1000 kB\n")); !ok || v != 1000<<10 {
+		t.Errorf("MemFree fallback = %d, %v; want %d, true", v, ok, 1000<<10)
+	}
+}
