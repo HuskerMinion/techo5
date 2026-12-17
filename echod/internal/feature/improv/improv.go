@@ -354,6 +354,9 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 	ring.Play(led.EffectPulse, ringColor)
 
 	s := &run{p: p, state: state, scan: improvScan, join: improvJoin}
+	if OnScreen {
+		s.identify = func() { go m.blink() }
+	}
 	idleT := time.NewTimer(improvIdle)
 	defer idleT.Stop()
 	mostT := time.NewTimer(improvMost)
@@ -553,6 +556,8 @@ type run struct {
 	state proto.State
 	scan  func(context.Context) ([]wifi.Network, error)
 	join  func(ctx context.Context, ssid, passphrase string) error
+	// identify shows on the screen which device this is; the tone alone is silent at volume zero.
+	identify func()
 }
 
 // joinSent joins the network sent, forgiving spaces at the ends that a phone's keyboard adds: a name
@@ -627,6 +632,9 @@ func (s *run) command(ctx context.Context, b []byte) (proto.WiFi, bool) {
 		return w, true
 	case proto.CmdIdentify:
 		chime(speaker.TonePairing)
+		if s.identify != nil {
+			s.identify()
+		}
 	case proto.CmdDeviceInfo:
 		if s.state == proto.AuthorizationRequired {
 			s.setError(proto.ErrNotAuthorized)
@@ -749,5 +757,24 @@ func (m *Improv) show(s Status) {
 	m.mu.Unlock()
 	if !same {
 		Changed.Emit(struct{}{})
+	}
+}
+
+// blinks and blinkHalf are how often and how fast the screen blinks for Identify.
+const (
+	blinks    = 3
+	blinkHalf = 300 * time.Millisecond
+)
+
+// blink lights the page and darkens it again, for as long as the offer is waiting for a network.
+func (m *Improv) blink() {
+	for i := range 2 * blinks {
+		st := m.Status()
+		if st.Phase != Waiting && st.Phase != Failed {
+			return
+		}
+		st.Lit = i%2 == 0
+		m.show(st)
+		time.Sleep(blinkHalf)
 	}
 }

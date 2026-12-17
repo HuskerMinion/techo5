@@ -20,6 +20,7 @@ type Status struct {
 	Phase Phase
 	Name  string // what the phone lists the device as
 	SSID  string // the network being joined
+	Lit   bool   // the on half of a blink, for Identify: which screen is the one listed
 }
 
 // Changed fires when Status does, for the screen to draw again.

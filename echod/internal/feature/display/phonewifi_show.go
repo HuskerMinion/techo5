@@ -4,6 +4,7 @@ package display
 
 import (
 	"image"
+	"image/draw"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 )
@@ -53,6 +54,16 @@ func (d *Display) phoneWifiTap(x, y int) {
 
 func (r *renderer) phoneWifiPage(st improv.Status) {
 	say, note, button := phoneWifiWords(st)
+	// Identify: a frame round the screen, blinking.
+	if st.Lit {
+		t, lit := r.s(18), image.NewUniform(amber)
+		for _, b := range []image.Rectangle{
+			image.Rect(0, 0, r.w, t), image.Rect(0, r.h-t, r.w, r.h),
+			image.Rect(0, t, t, r.h-t), image.Rect(r.w-t, t, r.w, r.h-t),
+		} {
+			draw.Draw(r.dst, b, lit, image.Point{}, draw.Src)
+		}
+	}
 	r.portalWords(tr("ui_improv_title"), say, note)
 	r.portalAnswer(r.portalCancelRect(), button, btnSecondary)
 }

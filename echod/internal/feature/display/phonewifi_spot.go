@@ -65,6 +65,18 @@ func (r *roundRenderer) phoneWifiFace(st improv.Status) {
 	if st.Phase == improv.Joining || st.Phase == improv.Failed {
 		say, note = note, ""
 	}
+	// Identify: a ring round the rim, blinking.
+	if st.Lit {
+		const width = 14
+		outer, inner := center*center, (center-width)*(center-width)
+		for y := range side {
+			for x := range side {
+				if d := (x-center)*(x-center) + (y-center)*(y-center); d <= outer && d >= inner {
+					r.dst.Set(x, y, amber)
+				}
+			}
+		}
+	}
 	y := r.portalWordsSpot(tr("ui_improv_title"), say, 118)
 	r.portalNoteSpot(note, y+8, askYesY-36)
 	r.portalPillSpot(askYesY, button, btnSecondary)
