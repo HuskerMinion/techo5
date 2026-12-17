@@ -342,27 +342,34 @@ func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 		return ErrTooLarge
 	}
 	c.wmu.Lock()
+	// Looked at again with the write lock held: a Call that failed partway through its frame may
+	// have ended the client while this one waited for the lock, and nothing may follow a partial
+	// frame onto the connection.
+	c.mu.Lock()
+	ended := c.err != nil
+	c.mu.Unlock()
+	if ended {
+		c.wmu.Unlock()
+		return ErrClosed
+	}
 	_ = c.conn.SetWriteDeadline(time.Now().Add(callWriteWithin))
 	err = WriteFrame(c.conn, b)
-	c.wmu.Unlock()
 	if err != nil {
 		// A failed write may have left part of the frame on the connection, so its framing is
-		// broken for every frame after it: whatever the connection, the client ends here, and a
-		// later Call finds ErrClosed rather than writing onto a corrupt stream. Over a stream
-		// (see PipeConn) a timeout ended its own state as it fired (see
-		// pipeConn.onWriteTimeout), and any other failure ends it here — closing a blocking
-		// stream does not necessarily wake a read already in progress, so the client cannot
-		// wait for the read loop to notice. A socket is closed too, so the daemon sees the
-		// add-on go instead of waiting on the rest of a frame that will never come.
+		// broken for every frame after it: the client ends, and the connection is closed, before
+		// the write lock is let go, so no Call waiting for the lock writes a frame behind the
+		// partial one, and a later Call finds ErrClosed. Over a stream (see PipeConn) a timeout
+		// has already closed it (see pipeConn.onWriteTimeout) and closing it again does no harm;
+		// any other failure closes it here, since closing a blocking stream does not necessarily
+		// wake a read already in progress and the client cannot wait for the read loop to notice.
+		// A socket is closed too, so the daemon sees the add-on go instead of waiting on the rest
+		// of a frame that will never come.
 		c.end(ErrClosed)
-		if _, ok := c.conn.(*pipeConn); !ok {
-			_ = c.conn.Close()
-		}
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
+		_ = c.conn.Close()
+		c.wmu.Unlock()
 		return err
 	}
+	c.wmu.Unlock()
 	select {
 	case r, ok := <-ch:
 		if !ok {
