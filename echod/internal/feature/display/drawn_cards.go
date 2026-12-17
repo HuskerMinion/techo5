@@ -627,24 +627,40 @@ func (r *paint) tileSized(b image.Rectangle, t dashboard.Tile, pal dashPal, adj 
 
 // tileValue is a tile's value as it is drawn beside its badge, in lines: on one when it fits, and when
 // it does not and two asks for it, on two rather than cut short. It breaks where its parts meet ("20° ·
-// Auto to 15°" as "20°" and "Auto to 15°"), else between words, and only what still does not fit on two
-// is cut short, at the end of the second.
+// Auto to 15°" as "20°" and "Auto to 15°") when both parts fit, else between words when that fits on
+// two, else where its parts meet with the second cut short; only what still does not fit is cut short,
+// and no line is ever wider than room (a word too long for a line is cut, not drawn past the tile).
 func (r *paint) tileValue(face font.Face, value string, room int, two bool) []string {
 	if !two || r.width(face, value) <= room {
 		return []string{value}
 	}
-	if head, tail, ok := strings.Cut(value, " · "); ok && r.width(face, head) <= room {
-		return []string{head, r.fit(face, tail, room)}
+	fits := func(lines []string) bool {
+		for _, l := range lines {
+			if r.width(face, l) > room {
+				return false
+			}
+		}
+		return true
+	}
+	head, tail, sep := strings.Cut(value, " · ")
+	if sep && fits([]string{head, tail}) {
+		return []string{head, tail}
 	}
 	lines := r.wrapLines(face, value, room)
-	if len(lines) < 2 {
-		return []string{value}
+	if len(lines) == 2 && fits(lines) {
+		return lines
 	}
-	if len(lines) > 2 {
+	if sep && r.width(face, head) <= room {
+		return []string{head, r.fit(face, tail, room)}
+	}
+	switch {
+	case len(lines) < 2:
+		return []string{r.fit(face, value, room)}
+	case len(lines) > 2:
 		rest := strings.TrimLeft(strings.TrimPrefix(strings.Join(strings.Fields(value), " "), lines[0]), " ")
-		lines = []string{lines[0], r.fit(face, rest, room)}
+		lines = []string{lines[0], rest}
 	}
-	return lines
+	return []string{r.fit(face, lines[0], room), r.fit(face, lines[1], room)}
 }
 
 // tileName is a tile's name as it is drawn, in lines and the face to draw them in. A name that fits on

@@ -49,6 +49,33 @@ func TestTileValueWrapsBeforeItClips(t *testing.T) {
 			t.Errorf("line %q is %d wide, room is %d", l, w, narrow)
 		}
 	}
+
+	// A word too wide for a line is cut on its line, never drawn past the tile ([review] on 520fd0529).
+	digits := "123456789012345 kWh"
+	tight := r.width(face, "1234567890") + 2
+	got = r.tileValue(face, digits, tight, true)
+	if len(got) != 2 {
+		t.Errorf("a value with a word too wide for its line: %q, want two lines", got)
+	}
+	for _, l := range got {
+		if w := r.width(face, l); w > tight {
+			t.Errorf("%q: line %q is %d wide, room is %d", digits, l, w, tight)
+		}
+	}
+	if got := r.tileValue(face, "123456789012345678901234", tight, true); len(got) != 1 || r.width(face, got[0]) > tight {
+		t.Errorf("one word too wide for the tile: %q, want it on one line cut to %d", got, tight)
+	}
+
+	// Where its parts meet is where it breaks only when the second part fits too; otherwise between
+	// words when that fits on two, so the target is not cut off ([review] on 520fd0529).
+	boost := "21° · Boost 42m to 23°"
+	mid := r.width(face, "21° · Boost") + 2
+	if r.width(face, "Boost 42m to 23°") <= mid {
+		t.Fatalf("test setup: the second part fits in %d", mid)
+	}
+	if got := r.tileValue(face, boost, mid, true); len(got) != 2 || got[0] != "21° · Boost" || got[1] != "42m to 23°" {
+		t.Errorf("%q in %d: %q, want 21° · Boost and 42m to 23°", boost, mid, got)
+	}
 }
 
 // A thermostat's value too long for its line, on a tile filling the screen, is drawn on two lines
