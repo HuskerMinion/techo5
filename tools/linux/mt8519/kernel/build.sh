@@ -50,6 +50,8 @@ KCOMP=${KCOMP:-gzip}
 case "$KCOMP" in none|gzip) ;; *) echo "invalid KCOMP=$KCOMP" >&2; exit 2 ;; esac
 FLASH=${FLASH:-0}
 T5CONF_VOL=${T5CONF_VOL:-tee2}
+TECHO5=${TECHO5:-0}
+TECHO5_SLOTCTL=${TECHO5_SLOTCTL:-}
 BUSYBOX=${BUSYBOX:-$REPO/inputs/busybox.static}
 [ -f "$BUSYBOX" ] || BUSYBOX=/srv/dev/repos/techo5/inputs/busybox.static
 case "$UBI_RW" in ""|0|1) ;; *) echo "invalid UBI_RW=$UBI_RW" >&2; exit 2 ;; esac
@@ -57,6 +59,9 @@ case "$UBI_PROD" in ""|0|1) ;; *) echo "invalid UBI_PROD=$UBI_PROD" >&2; exit 2 
 [ "$UBI_PROD" != 1 ] || [ "$FLASH" = 1 ] || { echo "UBI_PROD=1 needs FLASH=1" >&2; exit 2; }
 case "$FLASH" in ""|0|1) ;; *) echo "invalid FLASH=$FLASH" >&2; exit 2 ;; esac
 case "$T5CONF_VOL" in tee2|system_b) ;; *) echo "invalid T5CONF_VOL=$T5CONF_VOL (tee2 or system_b)" >&2; exit 2 ;; esac
+case "$TECHO5" in ""|0|1) ;; *) echo "invalid TECHO5=$TECHO5" >&2; exit 2 ;; esac
+# The TECHO5 layout makes system_b slot b (emptied at install), so its config blob can only be tee2's.
+[ "$TECHO5" != 1 ] || [ "$T5CONF_VOL" = tee2 ] || { echo "TECHO5=1 needs T5CONF_VOL=tee2 (system_b is slot b)" >&2; exit 2; }
 
 KVER=$T5_MAINLINE_KVER
 KSHA256=$T5_MAINLINE_KSHA256

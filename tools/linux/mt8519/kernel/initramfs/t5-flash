@@ -244,5 +244,5 @@ status)
 	done
 	for p in wpa_supplicant udhcpc dropbear; do echo "$p: $(pidof "$p" || echo not running)"; done
 	;;
-*) echo "usage: t5-flash start|status" >&2; exit 2 ;;
+*) echo "usage: t5-flash start|conf|status" >&2; exit 2 ;;
 esac

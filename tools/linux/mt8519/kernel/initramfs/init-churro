@@ -19,10 +19,14 @@
 # Nothing here opens /dev/watchdog: the kernel keeps the TOPRGU fed (WATCHDOG_HANDLE_BOOT_ENABLED) until a
 # program opens it; on the rescue path t5-flash takes it over. No misc writes, no Fire OS slot changes.
 BB=/bin/busybox
+SLOT_B_COVERED=
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 $BB mount -t devtmpfs devtmpfs /dev
+# PID 1 starts with fds 0-2 closed (empty /dev in the ramdisk): give them homes before anything opens a file,
+# so no later open lands on 0-2 and every message reaches the kernel log.
+exec < /dev/null > /dev/kmsg 2>&1
 $BB mount -t proc proc /proc
 $BB mount -t sysfs sysfs /sys
 $BB mkdir -p /run /tmp /data
@@ -79,8 +83,9 @@ if [ -e $S/slot-volumes ]; then
 			say "slot b on system_b"
 		else
 			# Never the directory underneath: it is on userdata, which has no room for a second slot.
-			$BB mount -t tmpfs -o ro,size=4k,mode=0755 tmpfs $S/slots/b
+			$BB mount -t tmpfs -o ro,size=4k,mode=0755 tmpfs $S/slots/b || rescue "cannot cover slots/b"
 			say "slot b unavailable: system_b would not mount ($($BB cat /tmp/slotb.err 2>/dev/null)); covered read-only"
+			SLOT_B_COVERED=1
 		fi
 	fi
 fi
@@ -89,7 +94,7 @@ fi
 # runs every check of the rescue path; nothing secret is printed.
 L=/data/techo5-linux
 KEYS=/data/misc/echolocal/ssh
-if [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ] || { [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ]; } ||
+if { [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ]; } || { [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ]; } ||
 	[ ! -s $L/dropbear/dropbear_ed25519_host_key ]; then
 	if /bin/t5-flash conf > /dev/null 2>&1 && [ -d /run/t5conf ]; then
 		( umask 077
@@ -97,9 +102,15 @@ if [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ] || { [ ! -s $KEYS/au
 		  $BB chmod 700 $L $L/dropbear
 		  # TECHO5's techo5-net reads its supplicant file from here, started against /run/wpa.
 		  if [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ] && [ -s /run/t5conf/wpa.conf ]; then
-			{ printf 'ctrl_interface=/run/wpa\nupdate_config=0\n'
+			$BB rm -f $L/wpa_supplicant.conf.tmp
+			if { printf 'ctrl_interface=/run/wpa\nupdate_config=0\n'
 			  $BB grep -v -e '^[[:space:]]*ctrl_interface=' -e '^[[:space:]]*update_config=' /run/t5conf/wpa.conf; } > $L/wpa_supplicant.conf.tmp &&
+				$BB grep -q 'network=' $L/wpa_supplicant.conf.tmp; then
 				$BB mv -f $L/wpa_supplicant.conf.tmp $L/wpa_supplicant.conf && say "Wi-Fi network seeded from tee2"
+			else
+				$BB rm -f $L/wpa_supplicant.conf.tmp
+				say "tee2's wpa.conf has no network: Wi-Fi not seeded"
+			fi
 		  fi
 		  if [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ] && [ -s /run/t5conf/authorized_keys ]; then
 			$BB cp /run/t5conf/authorized_keys $L/authorized_keys.tmp && $BB mv -f $L/authorized_keys.tmp $L/authorized_keys &&
@@ -133,8 +144,14 @@ tries=$($BB sed -n '1s/^\([0-9][0-9]*\).*/\1/p' $S/tries 2>/dev/null)
 tries=${tries:-0}
 [ "$tries" -lt $TRIES_MAX ] ||
 	rescue "$tries slot boots in a row never became healthy (echo '0 retry' > $S/tries to try again)"
-echo "$((tries + 1))" > $S/tries.tmp && $BB mv -f $S/tries.tmp $S/tries
+# The count must stick, or a slot that never becomes healthy would be tried for ever.
+{ echo "$((tries + 1))" > $S/tries.tmp && $BB mv -f $S/tries.tmp $S/tries; } || rescue "cannot write the try count (userdata full or read-only?)"
 $BB sync
+# Slot b covered: boot a good slot a rather than trying b (the plan: a failed system_b leaves slot a bootable).
+if [ -n "$SLOT_B_COVERED" ] && [ "$($BB cat $S/active 2>/dev/null)" = b ] && [ "$($BB cat $S/slots/a.state 2>/dev/null)" = good ]; then
+	echo a > $S/active.tmp && $BB mv -f $S/active.tmp $S/active && $BB sync
+	say "slot b covered: slot a (good) is active instead"
+fi
 slot=$(STORE=$S /sbin/slotctl next 2> /tmp/slotctl.err)
 say "boot try $((tries + 1)) of $TRIES_MAX; slotctl: $($BB tr '\n' ' ' < /tmp/slotctl.err)-> ${slot:-none}"
 case "$slot" in a|b) ;; *) rescue "no slot to boot" ;; esac
@@ -146,8 +163,10 @@ $BB mkdir -p /newroot
 $BB mount --bind $root /newroot || rescue "bind of slot $slot failed"
 $BB mkdir -p /newroot/run/techo5 /newroot/store /newroot/data /newroot/dev /newroot/sys /newroot/proc ||
 	{ $BB umount /newroot; rescue "slot $slot is not writable"; }
-echo "$slot" > /newroot/run/techo5/slot
-[ -e $S/slot-volumes ] || echo 1 > /newroot/run/techo5/inplace
+echo "$slot" > /newroot/run/techo5/slot || { $BB umount /newroot; rescue "cannot write slot $slot's /run/techo5/slot"; }
+if [ ! -e $S/slot-volumes ]; then
+	echo 1 > /newroot/run/techo5/inplace || { $BB umount /newroot; rescue "cannot write slot $slot's /run/techo5/inplace"; }
+fi
 # rbind: slot b's own volume comes along under /store, for slotctl and the updater.
 $BB mount -o rbind $STOREDIR /newroot/store || { $BB umount /newroot; rescue "bind of the store failed"; }
 
