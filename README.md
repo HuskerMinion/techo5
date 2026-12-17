@@ -31,10 +31,10 @@
 
 ---
 
-> **New in v1.6.79: Night clock digits, thermostat presets, and Wi-Fi setup over Bluetooth from Windows and
-> Android.** The night clock's digits get their own brightness, a thermostat's sheet shows its presets, the
-> Echo Dot 4th gen with the AK5704 and MAX98396 is supported, and a Dot 4 or 5 with Fire OS kept updates even
-> when two copies don't fit. [What's new](#whats-new).
+> **New in v1.6.80: "Alexa (Amazon's engine)" on the Echo Shows, and your own wake word replaced in place.**
+> A Show can use Amazon's own wake engine from its own Fire OS backup or Amazon's update file for the model,
+> Tessera tiles speak the screen's language, and the setup page gives three minutes to let yourself in.
+> [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -98,6 +98,17 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🗣️ **Amazon's wake engine on the Echo Shows, wake words replaced in place** (v1.6.80, spot-v1.4.80,
+  dot-v1.0.107, Panel 0.1.505092). A Show can use "Alexa (Amazon's engine)", taken on the device from its own
+  Fire OS backup or Amazon's full update file for the same model, with nothing shipped or downloaded
+  ([#866](https://github.com/HuskerMinion/techo5/issues/866), thanks abort-retry-ignore and anthony0585); the
+  Echo 2nd gen's engine wakes on every "Alexa" again (thanks TimHorgan); an owner's own wake word sent again
+  replaces its model while the device listens; Tessera tiles speak the screen's language and show their chosen
+  second line ([#1031](https://github.com/HuskerMinion/techo5/pull/1031), thanks tioan;
+  [#1048](https://github.com/HuskerMinion/techo5/issues/1048), thanks thegreentoolboxguy); "Ask to be let in"
+  waits three minutes ([#1059](https://github.com/HuskerMinion/techo5/issues/1059), thanks greenmoos3); and the
+  Dot 5 installer accepts Fire OS 8888
+  ([techo5-dot#105](https://github.com/HuskerMinion/techo5-dot/issues/105), thanks Rutkv0).
 - 🌙 **Night clock digits, thermostat presets, Bluetooth Wi-Fi setup from any browser** (v1.6.79,
   spot-v1.4.79, dot-v1.0.106, Panel 0.1.504012). The night clock's digits get a brightness of their own, 1 to 5
   ([#1037](https://github.com/HuskerMinion/techo5/issues/1037), thanks gurrier); a thermostat's sheet shows its
