@@ -275,15 +275,23 @@ func TestOfferable(t *testing.T) {
 	hPath := filepath.Join(dir, "pryon_stream")
 	ePath := filepath.Join(dir, "vendorwake-exec")
 
-	oldHelper, oldExec, oldBoard := helperPath, execPath, currentBoard
+	oldHelper, oldExec, oldBoard, oldStore := helperPath, execPath, currentBoard, storeDir
 	t.Cleanup(func() {
 		helperPath = oldHelper
 		execPath = oldExec
 		currentBoard = oldBoard
+		storeDir = oldStore
 	})
 	helperPath = hPath
 	execPath = ePath
 	currentBoard = func() string { return "cronos" }
+	storeDir = filepath.Join(dir, "store", "techo5")
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storeDir, ".techo5-store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Missing both binaries -> false (inert on Shows today before Phase 3 ships helper).
 	if Offerable() {
@@ -316,6 +324,133 @@ func TestOfferable(t *testing.T) {
 	currentBoard = func() string { return "skylight" }
 	if Offerable() {
 		t.Fatal("Offerable() = true on skylight, want false")
+	}
+}
+
+// A unit whose store did not mount is not offered the upload: the store must be
+// a real directory holding the .techo5-store marker, as the Dot adopt script
+// requires.
+func TestOfferableNeedsTheStore(t *testing.T) {
+	dir := t.TempDir()
+	hPath := filepath.Join(dir, "pryon_stream")
+	ePath := filepath.Join(dir, "vendorwake-exec")
+	for _, p := range []string{hPath, ePath} {
+		if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldHelper, oldExec, oldBoard, oldStore := helperPath, execPath, currentBoard, storeDir
+	t.Cleanup(func() {
+		helperPath, execPath, currentBoard, storeDir = oldHelper, oldExec, oldBoard, oldStore
+	})
+	helperPath, execPath = hPath, ePath
+	currentBoard = func() string { return "biscuit" }
+	real := filepath.Join(dir, "store", "techo5")
+
+	storeDir = real
+	if Offerable() {
+		t.Error("offered with no store directory at all")
+	}
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Error("offered with a store directory but no .techo5-store marker (store not mounted)")
+	}
+	if err := os.Mkdir(filepath.Join(real, ".techo5-store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Error("offered with a directory where the marker should be")
+	}
+	if err := os.Remove(filepath.Join(real, ".techo5-store")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "marker"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "marker"), filepath.Join(real, ".techo5-store")); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Error("offered with the marker a symlink")
+	}
+	if err := os.Remove(filepath.Join(real, ".techo5-store")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, ".techo5-store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !Offerable() {
+		t.Error("not offered with the store and its marker there")
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	storeDir = link
+	if Offerable() {
+		t.Error("offered with the store directory a symlink")
+	}
+}
+
+// Job folders a crashed run left under the staging root are removed once the
+// job lock is held; nothing else there is touched, and a symlink is removed
+// neither as a folder nor through.
+func TestStaleStagingIsSweptUnderTheLock(t *testing.T) {
+	root := withTempStagingRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "job-111", "system", "lib"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "job-111", "system", "lib", "libpryon.so"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "job-222"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "keep-me"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "precious"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "job-link")); err != nil {
+		t.Fatal(err)
+	}
+	// A job that fails at once, after taking the lock, still sweeps.
+	if _, err := Run(context.Background(), nil, "biscuit", t.TempDir(), nil); err == nil {
+		t.Fatal("a nil job ran")
+	}
+	for _, gone := range []string{"job-111", "job-222"} {
+		if _, err := os.Lstat(filepath.Join(root, gone)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left behind (%v)", gone, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "keep-me")); err != nil {
+		t.Errorf("a folder not named job-* was removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "job-link")); err != nil {
+		t.Errorf("a symlink was removed as a job folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "precious")); err != nil {
+		t.Errorf("the sweep followed a symlink: %v", err)
+	}
+
+	// Held by another job, the lock stops the sweep: that job's folder is live.
+	if err := os.Mkdir(filepath.Join(root, "job-live"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := acquireJobLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), nil, "biscuit", t.TempDir(), nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("Run with the lock held = %v, want ErrBusy", err)
+	}
+	unlock()
+	if _, err := os.Lstat(filepath.Join(root, "job-live")); err != nil {
+		t.Errorf("a live job's folder was removed while its lock was held: %v", err)
 	}
 }
 

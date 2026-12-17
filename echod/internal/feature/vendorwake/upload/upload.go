@@ -43,6 +43,7 @@ var (
 	helperPath   = sandbox.DefaultHelperPath
 	execPath     = sandbox.DefaultExecPath
 	currentBoard = func() string { return layout.Board }
+	storeDir     = vendorwake.StoreDir
 
 	// extractStartConfigOverride, when non-nil (tests only), customizes how
 	// StartExtractProcess launches the child subprocess.
@@ -196,6 +197,12 @@ func BoardFor(layoutBoard string) (string, bool) {
 // on a supported Echo board. Unlike vendorwake.Offerable, it does not require
 // the Dot-only Fire OS adopt script: Shows and Spot use this path once the
 // helper ships, and Dots whose Fire OS partition was wiped also have it.
+//
+// The device store must be there too, as the Dot adopt script requires: a real
+// directory (not a symlink) holding the .techo5-store marker. On a unit whose
+// store did not mount, the owner is not asked for a gigabyte file that could
+// only fail at the end, or be adopted onto the bare mountpoint and lost at the
+// next reboot.
 func Offerable() bool {
 	if _, ok := BoardFor(currentBoard()); !ok {
 		return false
@@ -206,7 +213,22 @@ func Offerable() bool {
 			return false
 		}
 	}
-	return true
+	return storeReady(storeDir)
+}
+
+// storeMarker is the file a TECHO5 store holds at its top (boot.sh, the Dot
+// adopt script).
+const storeMarker = ".techo5-store"
+
+// storeReady is whether dir is a real directory holding the store marker as a
+// regular file, neither of them a symlink.
+func storeReady(dir string) bool {
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	m, err := os.Lstat(filepath.Join(dir, storeMarker))
+	return err == nil && m.Mode().IsRegular()
 }
 
 // activeJob enforces at most one upload adoption job at a time per unit.
@@ -244,6 +266,10 @@ func RunWithHooks(ctx context.Context, job *rangefeed.Job, board, store string, 
 		return vendorwake.Result{}, err
 	}
 	defer unlock()
+	// The lock proves no job is running, so any job folder left under the
+	// staging root is from a run that crashed or was killed: free its tmpfs
+	// before the resources are checked.
+	sweepStaleStaging()
 
 	if job == nil || job.Source == nil {
 		return vendorwake.Result{}, fmt.Errorf("%w: nil job source", rangefeed.ErrFormat)
@@ -551,6 +577,33 @@ func acquireJobLock() (func(), error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, nil
+}
+
+// sweepStaleStaging removes the job-* folders under StagingRoot that a run
+// which never returned (echod killed, out of memory, a crash) left behind. Call
+// it only with the job lock held and before this job makes its own folder. It
+// touches only real directories directly under that exact root, never follows a
+// symlink (the root's or an entry's; os.RemoveAll does not follow links inside
+// either), and leaves anything else there alone.
+func sweepStaleStaging() {
+	root := filepath.Clean(StagingRoot)
+	if root == "" || root == "." || root == string(filepath.Separator) {
+		return
+	}
+	st, err := os.Lstat(root)
+	if err != nil || !st.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "job-") || e.Type() != os.ModeDir {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(root, e.Name()))
+	}
 }
 
 func makeStagingDir() (string, error) {
