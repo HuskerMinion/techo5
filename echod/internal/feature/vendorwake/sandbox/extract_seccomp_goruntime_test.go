@@ -67,16 +67,20 @@ func TestExtractARMCoversGoRuntimeSyscalls(t *testing.T) {
 	sources := []struct {
 		path string
 		re   *regexp.Regexp
+		// Each source is checked on its own: at least min syscalls read from it, among them sentinel,
+		// so a change in one file's layout cannot hide behind the other's count.
+		min      int
+		sentinel string
 	}{
-		{filepath.Join(goroot, "src", "runtime", "sys_linux_arm.s"), goAsmSys},
-		{filepath.Join(goroot, "src", "internal", "runtime", "syscall", "linux", "defs_linux_arm.go"), goDefsSys},
+		{filepath.Join(goroot, "src", "runtime", "sys_linux_arm.s"), goAsmSys, 20, "futex"},
+		{filepath.Join(goroot, "src", "internal", "runtime", "syscall", "linux", "defs_linux_arm.go"), goDefsSys, 5, "EPOLL_PWAIT"},
 	}
 	allowed := map[uint32]string{}
 	for _, sc := range extractARMAllowedSyscalls {
 		allowed[sc.nr] = sc.name
 	}
-	seen := 0
 	for _, src := range sources {
+		seen, sentinel := 0, false
 		b, err := os.ReadFile(src.path)
 		if err != nil {
 			t.Fatalf("read the Go runtime's ARM syscalls: %v", err)
@@ -88,6 +92,9 @@ func TestExtractARMCoversGoRuntimeSyscalls(t *testing.T) {
 			}
 			nr := uint32(n)
 			seen++
+			if m[1] == src.sentinel {
+				sentinel = true
+			}
 			if _, ok := allowed[nr]; ok {
 				continue
 			}
@@ -100,8 +107,9 @@ func TestExtractARMCoversGoRuntimeSyscalls(t *testing.T) {
 			t.Errorf("Go runtime ARM syscall %s (%d, %s) is neither allowed for the parser child nor listed as unreached",
 				m[1], nr, filepath.Base(src.path))
 		}
-	}
-	if seen < 20 {
-		t.Fatalf("read only %d syscalls from the Go runtime; its source layout changed, update this test", seen)
+		if seen < src.min || !sentinel {
+			t.Errorf("read %d syscalls from %s (want at least %d, among them SYS_%s): its layout changed, update this test",
+				seen, filepath.Base(src.path), src.min, src.sentinel)
+		}
 	}
 }
