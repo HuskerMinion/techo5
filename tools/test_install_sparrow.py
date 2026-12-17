@@ -272,6 +272,20 @@ class Install(unittest.TestCase):
         self.assertIn('not stock Android', str(e.exception))
         self.assertEqual(self.writes(), [])
 
+    def test_a_backup_made_by_hand_is_taken_with_a_note(self):
+        hand = os.path.join(self.tmp, 'hand')
+        os.makedirs(hand)
+        for n in ins.BACKUP_PARTS:
+            with open(os.path.join(hand, n + '.bin'), 'wb') as f:
+                f.write(self.part(n))
+        with open(self.emmc, 'r+b') as f:
+            f.seek(self.at['system_a'] * SECTOR)
+            f.write(rd(self.store))
+        out = self.run_install('--name', 'Kitchen', '--backup', hand)
+        self.assertIn('was not made by this installer', out)
+        with tarfile.open(fileobj=io.BytesIO(self.part('userdata', ins.ARCHIVE_BYTES))) as t:
+            self.assertEqual(t.extractfile('lenovo/modules/wlan_drv_gen4_mt7668.ko').read(), self.ko)
+
     def test_a_locked_bootloader_stops_it(self):
         with open(self.emmc, 'r+b') as f:
             f.seek(self.at['seccfg'] * SECTOR)

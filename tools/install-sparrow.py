@@ -205,7 +205,7 @@ class Entry:
 
 def read_gpt(head):
     """The partitions in the primary table (sectors 0 to 33), checked by both CRCs."""
-    if len(head) < 34 * SECTOR or head[SECTOR:SECTOR + 8] != b'EFI PART':
+    if len(head) < 2 * SECTOR or head[SECTOR:SECTOR + 8] != b'EFI PART':
         raise GPTError('no GPT header at sector 1')
     hdr = bytearray(head[SECTOR:SECTOR + 92])
     hsize = struct.unpack_from('<I', hdr, 12)[0]
@@ -280,16 +280,21 @@ def unit_id(cid):
     return hashlib.sha256(bytes.fromhex(cid)).hexdigest()[:12]
 
 
-def backup_verified(folder, parts, cid):
+def backup_verified(folder, parts, cid, by_hand=False):
     """'' when folder holds a verified backup of this unit (its CID, and every part the size the
-    partition table says), else why not."""
+    partition table says), else why not. by_hand takes a folder of <partition>.bin files made some other
+    way (mtkclient's rl, as docs/04 of the clock's first port did) on the sizes alone: nothing in it
+    says which clock it came from."""
     try:
         marker = read_file(os.path.join(folder, 'verified')).decode('ascii', 'replace')
     except OSError:
-        return 'no verified backup in %s' % folder
-    m = re.search(r'unit=([0-9a-f]{12})', marker)
-    if not m or (cid and m.group(1) != unit_id(cid)):
-        return 'the backup in %s is of another unit' % folder
+        marker = None
+        if not by_hand:
+            return 'no verified backup in %s' % folder
+    if marker is not None:
+        m = re.search(r'unit=([0-9a-f]{12})', marker)
+        if not m or (cid and m.group(1) != unit_id(cid)):
+            return 'the backup in %s is of another unit' % folder
     by = {p.name: p for p in parts}
     for n in BACKUP_PARTS:
         path = os.path.join(folder, n + '.bin')
@@ -595,8 +600,11 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 3. backup
     step('backup')
-    why = backup_verified(folder, parts, mtk.cid)
-    if not why:
+    why = backup_verified(folder, parts, mtk.cid, by_hand=bool(a.backup))
+    if not why and a.backup and not os.path.exists(os.path.join(folder, 'verified')):
+        note('--backup: %s was not made by this installer; its partitions are the right sizes, but nothing\n'
+             '   in it says it is this clock\'s. Its unit files go onto this clock.' % folder)
+    elif not why:
         note('a verified backup of this clock is there already: %s' % folder)
     elif a.backup:
         fail('--backup: %s. Without a verified backup nothing is written.' % why)
