@@ -33,7 +33,7 @@ var extractARMGoRuntimeUnreached = map[uint32]string{
 	104: "setitimer: CPU profiler only, never turned on in the child",
 	122: "uname: kernel version read at runtime start-up, before the filter",
 	172: "prctl: only for naming memory mappings, off in vendorwake-exec (godebug.go)",
-	180: "pread64: runtime start-up files only, before the filter",
+	180: "pread64: start-up files, and the re-read of the container CPU limit, off in vendorwake-exec (godebug.go updatemaxprocs=0)",
 	219: "mincore: runtime start-up only, before the filter",
 	257: "timer_create: CPU profiler only",
 	258: "timer_settime: CPU profiler only",
