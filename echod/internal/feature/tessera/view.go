@@ -401,7 +401,9 @@ func describe(t Tile, o options, lang string) Placed {
 	p.On = lit(d, state)
 	p.Value = words(lang, d, state, a)
 	p.Reading = d == "sensor" || d == "input_number" || d == "number" || d == "weather"
-	if line, ok := chosenSub(o.Sub, attrs(t.X)); ok && !p.Reading {
+	// A tile whose entity is unavailable says so, whatever line was chosen: words of the owner's own
+	// ("Front door locked") would say something Home Assistant no longer knows.
+	if line, ok := chosenSub(o.Sub, attrs(t.X)); ok && !p.Reading && !p.Gone {
 		p.Value = line
 	}
 	_, p.Taps = tapService(t.Entity, state)
