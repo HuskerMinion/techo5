@@ -605,7 +605,7 @@ func (d *fake) voiceKeys(rest string) {
 const help = `the keyboard's commands:
   command NAME [JSON]   call a command from Home Assistant, as addon_command does, and wait for its answer
   press NAME            press a command's button, which waits for nothing
-  entity ID JSON        Home Assistant sets one of the add-on's entities (a switch, select or number)
+  entity ID JSON        Home Assistant sets one of the add-on's entities (a switch, select, number or text)
   push ID               Home Assistant presses one of the add-on's button entities
   settings JSON         the setup page saves these settings
   test [JSON]           the setup page's Test, with these values (or the ones saved)
@@ -684,7 +684,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			}
 		case "entity", "push":
 			id, raw, _ := strings.Cut(rest, " ")
-			if _, ok := addonapi.FindEntity(m.Entities, id); !ok {
+			e, ok := addonapi.FindEntity(m.Entities, id)
+			if !ok {
 				d.say("the add-on declares no entity %q", id)
 				continue
 			}
@@ -693,6 +694,13 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 				if err := json.Unmarshal([]byte(raw), &ev.State); err != nil {
 					d.say("the state is JSON: %v", err)
 					continue
+				}
+				if e.Domain == addonapi.DomainText {
+					// As the daemon does: text the entity could not hold never reaches the add-on.
+					if err := e.CheckState(ev.State); err != nil {
+						d.say("%v", err)
+						continue
+					}
 				}
 			}
 			d.srv.EntityCommand(d.id, ev)

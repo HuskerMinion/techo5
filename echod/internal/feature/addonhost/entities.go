@@ -3,6 +3,7 @@ package addonhost
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -96,6 +97,8 @@ func (a *addonEntities) set(id string, state any) error {
 		e.Set(state.(string))
 	case *esphome.Number:
 		e.Set(float32(state.(float64)))
+	case *esphome.Text:
+		e.Set(state.(string))
 	default:
 		return addonapi.Errorf(addonapi.CodeBadRequest, "the add-on has no entity %q with a state", id)
 	}
@@ -223,6 +226,21 @@ func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEnti
 		case addonapi.DomainNumber:
 			ent = &esphome.Number{Base: base(), Min: e.Min, Max: e.Max, Step: e.Step, Unit: e.Unit,
 				OnCommand: func(v float32) { tell(float64(v)) }}
+		case addonapi.DomainText:
+			limit := uint32(e.Max)
+			if limit == 0 {
+				limit = addonapi.MaxEntityText
+			}
+			// The add-on is told only text its entity could hold (no control characters), and sets the
+			// state once it has taken it.
+			ent = &esphome.Text{Base: base(), MaxLength: limit, Mode: esphome.TextPlain, OnCommand: func(v string) {
+				if err := e.CheckState(v); err != nil {
+					// The error names the entity and its limit, never the text.
+					slog.Debug("addonhost: text from Home Assistant not passed on", "addon", id, "err", err)
+					return
+				}
+				tell(v)
+			}}
 		case addonapi.DomainButton:
 			ent = &esphome.Button{Base: base(), OnPress: func() {
 				h.srv.EntityCommand(id, addonapi.EntityCommand{ID: eid, Press: true})

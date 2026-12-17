@@ -287,7 +287,7 @@ type SettingsTest struct {
 }
 
 // EntityCommand is Home Assistant setting one of the add-on's entities: a switch turned, an option
-// picked, a number set (State), or a button pressed (Press).
+// picked, a number set, a text written (State), or a button pressed (Press).
 type EntityCommand struct {
 	ID    string `json:"id"`
 	State any    `json:"state,omitempty"`

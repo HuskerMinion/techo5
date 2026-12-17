@@ -1213,6 +1213,42 @@ func TestLook1Version(t *testing.T) {
 	}
 }
 
+// built before it skips the version rather than refusing the domain.
+func TestText1Version(t *testing.T) {
+	text := func(v *Version) {
+		v.Entities = append(v.Entities, "text.server")
+		v.Requires = append(v.Requires, addonapi.LevelText1)
+	}
+	c := valid()
+	a := meals()
+	text(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a text entity: %v", err)
+	}
+	c = valid()
+	a = meals()
+	text(&a.Versions[0])
+	a.Versions[0].Requires = slices.DeleteFunc(a.Versions[0].Requires, func(f string) bool { return f == addonapi.LevelText1 })
+	c.Addons = append(c.Addons, a)
+	if nb, _ := json.Marshal(c); true {
+		if _, err := ParseKnown(nb); err == nil {
+			t.Error("text without text1 required: taken")
+		}
+	}
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelText1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where text1 is unknown: %v", err)
+	}
+	if found, _ := got.Find("meals"); !found.NeedsNewer() {
+		t.Errorf("read where text1 is unknown as %+v", found)
+	}
+}
+
 // mic.listen (mic1) runs on every device family (Shows, Spot and Dots), requires both api1 and
 // mic1, and is skipped by devices built before mic1 rather than refusing the catalog.
 func TestMicListenVersion(t *testing.T) {
