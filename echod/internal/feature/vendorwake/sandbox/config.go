@@ -1,9 +1,13 @@
 // Package sandbox implements the minimal, zero-echod-dependency runtime for
 // spawning and sandboxing the 32-bit ARM bionic pryon_stream wake-word helper.
 //
-// This package and cmd/vendorwake-exec must import ONLY the Go standard library
-// and golang.org/x/sys/unix so that vendorwake-exec stays a few megabytes of
-// RSS and never triggers echod component init() functions.
+// This package imports ONLY the Go standard library and golang.org/x/sys/unix.
+// cmd/vendorwake-exec adds only this package and vendorwake, elfread, extract
+// and extractproto; of those, extract alone brings in modules from outside
+// (brotli, xz, zstd and protowire, for reading Fire OS update files). So
+// vendorwake-exec never pulls in echod's component, hardware, feature, config
+// or layout packages, nor triggers their init() functions. imports_test.go
+// enforces this per package.
 package sandbox
 
 import (
