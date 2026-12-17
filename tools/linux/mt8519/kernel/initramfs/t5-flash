@@ -35,8 +35,10 @@ UPMIN=1800       # ... and at least this many seconds up
 STEPMAX=300      # a bench-net start or stop running longer than this is killed (counts as a failure)
 WLANWAIT=60      # seconds to wait for wlan0 (firmware load)
 T5CONF_VOL=
+T5_WANT_RO=1
 # shellcheck disable=SC1091
 [ -f /etc/t5-flash ] && . /etc/t5-flash
+case "$T5_WANT_RO" in 0|1) ;; *) T5_WANT_RO=1 ;; esac
 if [ "$T5FLASH_TEST" = 1 ]; then
 	CONF=$T5FLASH_CONF; LOG=$T5FLASH_LOG; T5CONF_VOL=${T5CONF_VOL:-tee2}
 	PATH=${T5FLASH_PATH:-$PATH}; BENCH=${T5FLASH_BENCH:-$BENCH}; WDT=${T5FLASH_WDT:-$WDT}
@@ -68,7 +70,7 @@ read_conf() {
 		dev=$T5FLASH_DEV
 	else
 		/sbin/t5-ubiattach >> "$LOG" 2>&1 || { log "UBI attach refused or failed"; return 1; }
-		[ "$(cat /sys/class/ubi/ubi0/ro_mode 2>/dev/null)" = 1 ] || { log "ubi0 not in ro_mode"; return 1; }
+		[ "$(cat /sys/class/ubi/ubi0/ro_mode 2>/dev/null)" = "${T5_WANT_RO:-1}" ] || { log "ubi0 not in the expected ro_mode ${T5_WANT_RO:-1}"; return 1; }
 		n=0; while [ $n -lt 50 ]; do dev=$(volnode "$T5CONF_VOL") && [ -c "$dev" ] && break; n=$((n + 1)); sleep 0.1; done
 		[ -c "$dev" ] || { log "volume $T5CONF_VOL not found"; return 1; }
 	fi

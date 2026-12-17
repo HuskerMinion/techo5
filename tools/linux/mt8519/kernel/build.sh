@@ -205,6 +205,20 @@ if [ "$FLASH" = 1 ]; then
 	install -m 0755 "$WORK/t5-ubiattach" "$RF/sbin/t5-ubiattach"
 	printf 'T5CONF_VOL=%s\n' "$T5CONF_VOL" > "$RF/etc/t5-flash" && chmod 0644 "$RF/etc/t5-flash"
 	cpio_xz "$RF" "$OUT/initramfs-flash.cpio.xz"
+	if [ "$UBI_RW" = 1 ]; then
+		# Stage 4 RAM-only proof: the same flash-mode tree, but ubi0 attached READ-WRITE (others stay
+		# read-only; t5-ubiattach built with -DT5_UBI_RW). Packed only into a FIT named RAM-ONLY.
+		"${CROSS_COMPILE}gcc" -Os -static -nostdlib -fno-pie -no-pie -fno-stack-protector \
+			-fno-asynchronous-unwind-tables -fno-ident -s -Wl,-z,max-page-size=4096 -Wl,--build-id=none \
+			-Wall -Wextra -Werror -DT5_UBI_RW -include "$KTREE/tools/include/nolibc/nolibc.h" \
+			-o "$WORK/t5-ubiattach-rw" "$HERE/initramfs/t5-ubiattach.c" -lgcc
+		RFW=$WORK/ramdisk-flash-rw
+		rm -rf "$RFW"
+		cp -a "$RF" "$RFW"
+		install -m 0755 "$WORK/t5-ubiattach-rw" "$RFW/sbin/t5-ubiattach"
+		printf 'T5CONF_VOL=%s\nT5_WANT_RO=0\n' "$T5CONF_VOL" > "$RFW/etc/t5-flash"
+		cpio_xz "$RFW" "$OUT/initramfs-flash-rw.cpio.xz"
+	fi
 fi
 
 # 7. Boot FIT (own packer; the kernel must end below U-Boot's FIT staging address 0x41000000)
@@ -221,6 +235,11 @@ if [ "$FLASH" = 1 ]; then
 	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro.dtb" \
 		--ramdisk "$OUT/initramfs-flash.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash.fit"
 	python3 "$HERE/check-dts.py" --fit "$OUT/boot-churro-flash.fit"
+	if [ "$UBI_RW" = 1 ]; then
+		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8519-amazon-churro-rw.dtb" \
+			--ramdisk "$OUT/initramfs-flash-rw.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-churro-flash-rw-RAM-ONLY.fit"
+		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-churro-flash-rw-RAM-ONLY.fit"
+	fi
 	# Size gate for boot_b: mkfit.py already refuses more than 0xD0B000 (the boot_a/boot_b volume size).
 	# Warn early when the margin gets small, so a growing kernel is noticed before it stops fitting.
 	margin=$(( 0xD0B000 - $(stat -c %s "$OUT/boot-churro-flash.fit") ))

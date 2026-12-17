@@ -12,11 +12,20 @@
  *   aarch64-linux-gnu-gcc -Os -static -nostdlib -fno-pie -no-pie -fno-stack-protector -s \
  *     -include $KTREE/tools/include/nolibc/nolibc.h -o t5-ubiattach t5-ubiattach.c -lgcc
  * Exit status: 0 attached read-only (or already attached read-only), 1 refused or failed.
+ *
+ * Built with -DT5_UBI_RW (Stage 4 RAM-only proof kernel, UBI_RW=1 FLASH=1): the opposite check for
+ * ubi0 only. ubi0 must be WRITEABLE, the other 7 partitions must still be read-only, and UBI must come
+ * up with ro_mode == 0. Never packed into a FIT that goes to flash.
  */
 #include <linux/types.h>
 #include <mtd/ubi-user.h>
 
 #define MTD_WRITEABLE 0x400
+#ifdef T5_UBI_RW
+#define WANT_RO 0
+#else
+#define WANT_RO 1
+#endif
 
 static void say(const char *a, const char *b)
 {
@@ -107,11 +116,11 @@ int main(void)
 	struct ubi_attach_req req;
 
 	if (ro_mode() >= 0) {
-		if (ro_mode() == 1) {
-			say("ubi0 already attached read-only", 0);
+		if (ro_mode() == WANT_RO) {
+			say(WANT_RO ? "ubi0 already attached read-only" : "ubi0 already attached read-write", 0);
 			return 0;
 		}
-		say("ubi0 is attached READ-WRITE: refusing (this init only reads)", 0);
+		say("ubi0 is attached in the other mode: refusing", 0);
 		return 1;
 	}
 	for (i = 0; i < 32; i++) {
@@ -125,22 +134,30 @@ int main(void)
 			say("unreadable flags: ", p);
 			return 1;
 		}
-		if (f & MTD_WRITEABLE) {
-			say("an MTD partition is writeable, refusing to attach: ", p);
-			return 1;
-		}
 		n++;
 		path_n(p, "/sys/class/mtd/mtd", i, "/name");
-		if (!rd(p, b, sizeof(b)) && !strcmp(b, "ubi0")) {
+		if (rd(p, b, sizeof(b))) {
+			say("unreadable name: ", p);
+			return 1;
+		}
+		if (!strcmp(b, "ubi0")) {
 			if (ubi >= 0) {
 				say("more than one MTD named ubi0", 0);
 				return 1;
 			}
 			ubi = i;
+			if ((!(f & MTD_WRITEABLE)) != WANT_RO) {
+				say(WANT_RO ? "ubi0 is writeable, refusing to attach" :
+					      "ubi0 is read-only, refusing (this build attaches read-write)", 0);
+				return 1;
+			}
+		} else if (f & MTD_WRITEABLE) {
+			say("an MTD partition other than ubi0 is writeable, refusing to attach: ", p);
+			return 1;
 		}
 	}
 	if (n != 8 || ubi < 0) {
-		say("expected 8 read-only MTD partitions including ubi0", 0);
+		say("expected 8 MTD partitions including ubi0", 0);
 		return 1;
 	}
 	memset(&req, 0, sizeof(req));
@@ -161,15 +178,15 @@ int main(void)
 	}
 	for (i = 0; i < 50 && ro_mode() < 0; i++)
 		msleep(100);
-	if (ro_mode() != 1) {
+	if (ro_mode() != WANT_RO) {
 		int32_t dev = 0;
 
 		ioctl(fd, UBI_IOCDET, &dev);
 		close(fd);
-		say("ubi0 did not come up in ro_mode=1: detached again", 0);
+		say("ubi0 did not come up in the expected ro_mode: detached again", 0);
 		return 1;
 	}
 	close(fd);
-	say("attached ubi0 read-only (ro_mode=1)", 0);
+	say(WANT_RO ? "attached ubi0 read-only (ro_mode=1)" : "attached ubi0 READ-WRITE (ro_mode=0)", 0);
 	return 0;
 }
