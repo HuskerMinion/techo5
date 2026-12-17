@@ -4,10 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// waitLimit is a generous deadline for polling helpers so a slow or loaded CI runner does not fail
+// a test over a scheduling stall while a genuinely broken driver still fails promptly.
+const waitLimit = 5 * time.Second
 
 // ringInDir gives a Ring writing to a temporary directory, so the driver can be exercised without
 // hardware. Only the frame attribute is read back.
@@ -32,7 +37,7 @@ func ringInDir(t *testing.T) *Ring {
 func shown(t *testing.T, r *Ring) Color {
 	t.Helper()
 
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(waitLimit)
 	for {
 		r.mu.Lock()
 		drawn := len(r.last) >= 3
@@ -52,26 +57,55 @@ func shown(t *testing.T, r *Ring) Color {
 	}
 }
 
-// settle waits for the render loop to write. The driver renders as soon as it is woken, so this only
-// has to outlast a scheduling hop. It cannot simply be made generous: a timed claim expires on its own
-// deadline, and a test watching one expire needs to look before it does.
-func settle() { time.Sleep(40 * time.Millisecond) }
-
-// waitFor is settle for something that has to change: it polls until the ring shows what is expected,
-// which is what a test wants when a scheduling hop under load is the only thing in the way. A fixed
-// sleep either flakes or is slower than every run needs to be.
+// waitFor polls until the ring shows what is expected or waitLimit elapses, which is what a test
+// wants when a scheduling hop or ticker delay under load is the only thing in the way. A fixed sleep
+// either flakes or is slower than every run needs to be.
 func waitFor(t *testing.T, r *Ring, want Color) Color {
 	t.Helper()
 
-	deadline := time.Now().Add(time.Second)
-	var got Color
-	for time.Now().Before(deadline) {
-		if got = shown(t, r); got == want {
+	deadline := time.Now().Add(waitLimit)
+	for {
+		got := shown(t, r)
+		if got == want || time.Now().After(deadline) {
 			return got
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	return got
+}
+
+// syncDriver waits until the render loop's watcher has evaluated the current claims, so a test
+// checking that an action left the ring alone does not race ahead of the driver or rely on a fixed
+// sleep.
+func syncDriver(t *testing.T, d *Driver) {
+	t.Helper()
+
+	reply := make(chan struct{})
+	timer := time.NewTimer(waitLimit)
+	defer timer.Stop()
+
+	select {
+	case d.ping <- reply:
+	case <-timer.C:
+		t.Fatal("driver did not answer sync")
+	}
+	select {
+	case <-reply:
+	case <-timer.C:
+		t.Fatal("driver did not finish sync")
+	}
+}
+
+func waitSignal(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+
+	timer := time.NewTimer(waitLimit)
+	defer timer.Stop()
+
+	select {
+	case <-ch:
+	case <-timer.C:
+		t.Fatal(msg)
+	}
 }
 
 func solid(c Color) []Color {
@@ -88,15 +122,33 @@ var (
 	blue  = Color{B: 0xC0}
 )
 
+// startDriver wires the test sync channel and runs d in the background, waiting for Run to exit
+// during cleanup so no goroutine is still writing to t.TempDir when the test finishes.
+func startDriver(t *testing.T, d *Driver) *Driver {
+	t.Helper()
+
+	d.ping = make(chan chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = d.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return d
+}
+
 func running(t *testing.T) *Driver {
 	t.Helper()
 
 	d := NewDriver(ringInDir(t))
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-
-	go func() { _ = d.Run(ctx) }()
-	return d
+	// Keep other tests independent of any host config file and wall-clock quiet hours.
+	d.quiet = func() bool { return false }
+	return startDriver(t, d)
 }
 
 // A higher priority wins however the claims were taken, and releasing it reveals what was underneath
@@ -106,36 +158,32 @@ func TestPriorityWinsAndUncovers(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
-	settle()
-	if got := shown(t, d.ring); got != green {
+	if got := waitFor(t, d.ring, green); got != green {
 		t.Fatalf("base alone shows %+v, want green", got)
 	}
 
 	turn := d.Claim(PriorityTurn)
 	turn.Paint(solid(blue))
-	settle()
-	if got := shown(t, d.ring); got != blue {
+	if got := waitFor(t, d.ring, blue); got != blue {
 		t.Fatalf("with a turn claim the ring shows %+v, want blue", got)
 	}
 
 	// The failure has to win even though the turn claimed the ring first and is still holding it.
 	trouble := d.Claim(PriorityTrouble)
 	trouble.Paint(solid(red))
-	settle()
-	if got := shown(t, d.ring); got != red {
+	if got := waitFor(t, d.ring, red); got != red {
 		t.Fatalf("with trouble up the ring shows %+v, want red", got)
 	}
 
 	// This is the case that was broken before: the turn ending must not take the failure away.
 	turn.Release()
-	settle()
+	syncDriver(t, d)
 	if got := shown(t, d.ring); got != red {
 		t.Fatalf("after the turn ended the ring shows %+v, want red still", got)
 	}
 
 	trouble.Release()
-	settle()
-	if got := shown(t, d.ring); got != green {
+	if got := waitFor(t, d.ring, green); got != green {
 		t.Fatalf("after trouble released the ring shows %+v, want the base back", got)
 	}
 }
@@ -146,10 +194,12 @@ func TestEmptyClaimShowsNothing(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
-	settle()
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
 	_ = d.Claim(PriorityBoot)
-	settle()
+	syncDriver(t, d)
 
 	if got := shown(t, d.ring); got != green {
 		t.Errorf("an empty claim changed the ring to %+v", got)
@@ -158,18 +208,80 @@ func TestEmptyClaimShowsNothing(t *testing.T) {
 
 // A timed claim releases itself.
 func TestTimedClaimExpires(t *testing.T) {
-	d := running(t)
+	d := NewDriver(ringInDir(t))
+	d.quiet = func() bool { return false }
+
+	// Drive the claim deadline with a fake clock so a loaded runner can never stall past the
+	// notice's lifetime before the test observes it.
+	type deadlineWaiter struct {
+		until  time.Time
+		cancel context.CancelFunc
+	}
+	var (
+		clockMu sync.Mutex
+		fakeNow = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+		waiters []deadlineWaiter
+	)
+	d.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return fakeNow
+	}
+	d.withDeadline = func(parent context.Context, until time.Time) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(parent)
+		clockMu.Lock()
+		if !fakeNow.Before(until) {
+			clockMu.Unlock()
+			cancel()
+			return ctx, cancel
+		}
+		waiters = append(waiters, deadlineWaiter{until: until, cancel: cancel})
+		clockMu.Unlock()
+		return ctx, cancel
+	}
+	advance := func(dt time.Duration) {
+		clockMu.Lock()
+		fakeNow = fakeNow.Add(dt)
+		now := fakeNow
+		var keep []deadlineWaiter
+		var due []context.CancelFunc
+		for _, w := range waiters {
+			if !now.Before(w.until) {
+				due = append(due, w.cancel)
+			} else {
+				keep = append(keep, w)
+			}
+		}
+		waiters = keep
+		clockMu.Unlock()
+		for _, cancel := range due {
+			cancel()
+		}
+	}
+
+	startDriver(t, d)
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
-	// Long enough that a loaded machine still sees the notice before it goes, and waited for both ways
-	// rather than slept on: a fixed sleep either side of 80 ms flaked under the full race run.
 	notice := d.Claim(PriorityNotice)
 	notice.PaintFor(solid(blue), 400*time.Millisecond)
 	if got := waitFor(t, d.ring, blue); got != blue {
 		t.Fatalf("the notice shows %+v, want blue", got)
 	}
+
+	// Still active just before the deadline.
+	advance(399 * time.Millisecond)
+	syncDriver(t, d)
+	if got := shown(t, d.ring); got != blue {
+		t.Fatalf("before the deadline the ring shows %+v, want blue", got)
+	}
+
+	// Crossing the deadline releases the timed claim and uncovers the base.
+	advance(time.Millisecond)
 	if got := waitFor(t, d.ring, green); got != green {
 		t.Errorf("after the notice expired the ring shows %+v, want the base back", got)
 	}
@@ -183,15 +295,13 @@ func TestLatestOfEqualPriorityWins(t *testing.T) {
 	first.Paint(solid(green))
 	second := d.Claim(PriorityNotice)
 	second.Paint(solid(blue))
-	settle()
 
-	if got := shown(t, d.ring); got != blue {
+	if got := waitFor(t, d.ring, blue); got != blue {
 		t.Errorf("the ring shows %+v, want the later claim", got)
 	}
 
 	second.Release()
-	settle()
-	if got := shown(t, d.ring); got != green {
+	if got := waitFor(t, d.ring, green); got != green {
 		t.Errorf("after the later claim released the ring shows %+v, want the earlier one", got)
 	}
 }
@@ -202,17 +312,17 @@ func TestContentSwap(t *testing.T) {
 
 	c := d.Claim(PriorityTurn)
 	c.Paint(solid(green))
-	settle()
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("before swap the ring shows %+v, want green", got)
+	}
 
 	c.Paint(solid(red))
-	settle()
-	if got := shown(t, d.ring); got != red {
+	if got := waitFor(t, d.ring, red); got != red {
 		t.Errorf("after a swap the ring shows %+v, want red", got)
 	}
 
 	c.Clear()
-	settle()
-	if got := shown(t, d.ring); got != (Color{}) {
+	if got := waitFor(t, d.ring, Color{}); got != (Color{}) {
 		t.Errorf("after clearing the only claim the ring shows %+v, want blank", got)
 	}
 }
@@ -224,6 +334,9 @@ func TestLowerClaimDoesNotRestartTheTop(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
 	// Counted from the driver's goroutine and read from this one.
 	var starts atomic.Int32
@@ -236,18 +349,21 @@ func TestLowerClaimDoesNotRestartTheTop(t *testing.T) {
 		<-ctx.Done()
 		return nil
 	}})
-	settle()
+	if got := waitFor(t, d.ring, blue); got != blue {
+		t.Fatalf("the boot animation shows %+v, want blue", got)
+	}
 
 	if n := starts.Load(); n != 1 {
 		t.Fatalf("the animation started %d times before anything changed", n)
 	}
 
-	// Anything at all happening underneath.
+	// Anything at all happening underneath. Sync after each paint so the watcher processes every
+	// change rather than coalescing them behind a single wake.
 	for range 3 {
 		base.Paint(solid(red))
-		settle()
+		syncDriver(t, d)
 		base.Paint(solid(green))
-		settle()
+		syncDriver(t, d)
 	}
 
 	if n := starts.Load(); n != 1 {
@@ -259,8 +375,7 @@ func TestLowerClaimDoesNotRestartTheTop(t *testing.T) {
 
 	// Changing the top claim itself does restart it, which is the point of the distinction.
 	boot.Show(Content{Frame: solid(red)})
-	settle()
-	if got := shown(t, d.ring); got != red {
+	if got := waitFor(t, d.ring, red); got != red {
 		t.Errorf("after changing the top claim the ring shows %+v, want red", got)
 	}
 }
@@ -271,15 +386,22 @@ func TestReleasedClaimIsInert(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
 	gone := d.Claim(PriorityTrouble)
 	gone.Paint(solid(red))
-	settle()
+	if got := waitFor(t, d.ring, red); got != red {
+		t.Fatalf("trouble shows %+v, want red", got)
+	}
 	gone.Release()
-	settle()
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("after release the ring shows %+v, want green", got)
+	}
 
 	gone.Paint(solid(blue))
-	settle()
+	syncDriver(t, d)
 	if got := shown(t, d.ring); got != green {
 		t.Errorf("a released claim painted %+v", got)
 	}
@@ -293,19 +415,27 @@ func TestARoomReactionShowsTheLightThroughItsSilence(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
 	// A quiet room, then a loud one, from the same source the driver reads every frame.
 	var loud atomic.Bool
+	polled := make(chan struct{}, 1)
 	room := d.Claim(PriorityRoom)
 	room.React(EffectRoomGlow, blue, Room{Level: func() float64 {
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
 		if loud.Load() {
 			return 1
 		}
 		return 0
 	}})
-	settle()
+	waitSignal(t, polled, "room reaction never polled the room")
 
-	if got := shown(t, d.ring); got != green {
+	if got := waitFor(t, d.ring, green); got != green {
 		t.Errorf("a silent room shows %+v, want the light underneath", got)
 	}
 
@@ -330,14 +460,25 @@ func TestRepaintingWhatShowsThroughReachesTheRing(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
 	// Silent throughout, so the reaction never draws anything of its own and what is underneath is the
-	// whole of what the ring shows.
+	// whole of what the ring shows. Wait until the reaction has polled the room so we know it is
+	// actively compositing base before repainting base underneath.
+	polled := make(chan struct{}, 1)
 	room := d.Claim(PriorityRoom)
-	room.React(EffectRoomGlow, blue, Room{Level: func() float64 { return 0 }})
-	settle()
+	room.React(EffectRoomGlow, blue, Room{Level: func() float64 {
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+		return 0
+	}})
+	waitSignal(t, polled, "room reaction never polled the room")
 
-	if got := shown(t, d.ring); got != green {
+	if got := waitFor(t, d.ring, green); got != green {
 		t.Fatalf("a silent room shows %+v, want the light underneath", got)
 	}
 
@@ -356,22 +497,40 @@ func TestADarkAnimationStillOwnsTheRing(t *testing.T) {
 
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
+	// Wait for base to finish drawing before starting the heartbeat so a delayed base write cannot
+	// land after the heartbeat check begins and look like bleed-through.
+	if got := waitFor(t, d.ring, green); got != green {
+		t.Fatalf("base shows %+v, want green", got)
+	}
 
 	// Heartbeat is entirely dark for most of its period, which is what makes it the case worth testing.
 	turn := d.Claim(PriorityTurn)
 	turn.Play(EffectHeartbeat, red)
 
-	// Waited for rather than settled: until the animation's first write lands, the frame still holds
-	// what the claim underneath left there, and reading that proves nothing.
+	// Wait for the heartbeat's first write to replace green.
+	deadline := time.Now().Add(waitLimit)
 	for shown(t, d.ring) == green {
-		time.Sleep(FrameInterval)
+		if time.Now().After(deadline) {
+			t.Fatal("the heartbeat never took over from the base")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
-	for range 30 {
-		if got := shown(t, d.ring); got == green {
+	// Watch until the heartbeat's dark resting gap lands on the ring, confirming green never shows
+	// through while the animation is dark.
+	deadline = time.Now().Add(waitLimit)
+	for {
+		got := shown(t, d.ring)
+		if got == green {
 			t.Fatal("the light underneath showed through a resting heartbeat")
 		}
-		time.Sleep(FrameInterval)
+		if got == (Color{}) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the heartbeat never reached its dark resting frame; last showed %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -379,51 +538,54 @@ func TestADarkAnimationStillOwnsTheRing(t *testing.T) {
 // dim to a soft bedroom glow without going dark, while the user's own light entity (PriorityBase), timers/
 // sunrise wake lights (PriorityTimer), and ringing alarms (PriorityAlarm) keep full brightness.
 func TestQuietHoursDimStatusClaimsAndPreserveLightAndAlarms(t *testing.T) {
-	d := running(t)
+	d := NewDriver(ringInDir(t))
 	var quiet atomic.Bool
+	quiet.Store(true)
+	// Install the quiet predicate before starting Run so it never races with the render goroutine.
 	d.quiet = quiet.Load
+	startDriver(t, d)
 
 	// PriorityBase stays at full brightness during quiet hours.
-	quiet.Store(true)
 	base := d.Claim(PriorityBase)
 	base.Paint(solid(green))
-	settle()
-	if got := shown(t, d.ring); got != green {
+	if got := waitFor(t, d.ring, green); got != green {
 		t.Fatalf("PriorityBase dimmed in quiet hours: got %+v, want %+v", got, green)
 	}
 
 	// PriorityTimer (timers & sunrise wake light) stays at full brightness.
 	timer := d.Claim(PriorityTimer)
 	timer.Paint(solid(blue))
-	settle()
-	if got := shown(t, d.ring); got != blue {
+	if got := waitFor(t, d.ring, blue); got != blue {
 		t.Fatalf("PriorityTimer dimmed in quiet hours: got %+v, want %+v", got, blue)
 	}
 	timer.Release()
 
-	// PriorityTurn dims visibly (> 0, <= ~15% of 255) during quiet hours and restores when quiet ends.
+	// PriorityTurn dims visibly (> 0, <= ~15% of 255) during quiet hours, restores when quiet ends,
+	// and dims again when quiet resumes.
 	turn := d.Claim(PriorityTurn)
 	turnColor := Color{R: 200, G: 100, B: 0}
+	wantDim := dimSegments(solid(turnColor))[0]
+	if wantDim == (Color{}) || wantDim.R == 0 || wantDim.R > 35 {
+		t.Fatalf("dimSegments(%+v) = %+v, want soft non-zero glow", turnColor, wantDim)
+	}
 	turn.Paint(solid(turnColor))
-	settle()
-	dimmed := shown(t, d.ring)
-	if dimmed == (Color{}) || dimmed.R == 0 || dimmed.R > 35 {
-		t.Fatalf("PriorityTurn in quiet hours showed %+v, want soft non-zero glow", dimmed)
+	if got := waitFor(t, d.ring, wantDim); got != wantDim {
+		t.Fatalf("PriorityTurn in quiet hours showed %+v, want %+v", got, wantDim)
 	}
 	quiet.Store(false)
-	time.Sleep(70 * time.Millisecond)
-	if got := shown(t, d.ring); got != turnColor {
+	if got := waitFor(t, d.ring, turnColor); got != turnColor {
 		t.Fatalf("PriorityTurn after quiet hours ended showed %+v, want %+v", got, turnColor)
 	}
 	quiet.Store(true)
-	time.Sleep(70 * time.Millisecond)
+	if got := waitFor(t, d.ring, wantDim); got != wantDim {
+		t.Fatalf("PriorityTurn after quiet hours resumed showed %+v, want %+v", got, wantDim)
+	}
 	turn.Release()
 
 	// PriorityAlarm overrides at full brightness even in quiet hours.
 	alarm := d.Claim(PriorityAlarm)
 	alarm.Paint(solid(red))
-	settle()
-	if got := shown(t, d.ring); got != red {
+	if got := waitFor(t, d.ring, red); got != red {
 		t.Fatalf("PriorityAlarm dimmed in quiet hours: got %+v, want %+v", got, red)
 	}
 	alarm.Release()
