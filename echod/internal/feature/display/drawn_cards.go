@@ -41,6 +41,9 @@ const (
 	gaugeH      = 172
 )
 
+// tileValueLine is the step from one line of a tile's value to the next, when it takes two.
+const tileValueLine = 23
+
 // dashPal is the page's colors: the house's theme, or the device's own when there is none.
 type dashPal struct {
 	bg, card, text, sub, accent, active color.RGBA
@@ -588,11 +591,29 @@ func (r *paint) tileSized(b image.Rectangle, t dashboard.Tile, pal dashPal, adj 
 	lines, nameFace := r.tileName(name, func() font.Face { return r.textFace(false, scale(21)) }, t.Name, room, small)
 	mid := b.Min.Y + b.Dy()/2
 	if len(lines) == 1 {
+		// A tile taller than its words, as one filling the screen is, has room for its value on two
+		// lines, and takes them rather than cutting it short: the name goes up to make the room.
+		tall := b.Dy() >= r.s(scale(tileH+12))
+		if vl := r.tileValue(value, t.Value, room, tall); len(vl) == 2 {
+			r.text(nameFace, lines[0], x, mid-r.s(scale(21)), nameInk)
+			r.text(value, vl[0], x, mid+r.s(scale(6)), valueInk)
+			r.text(value, vl[1], x, mid+r.s(scale(6+tileValueLine)), valueInk)
+			return
+		}
 		r.text(nameFace, lines[0], x, mid-r.s(scale(3)), nameInk)
 		r.text(value, r.fit(value, t.Value, room), x, mid+r.s(scale(24)), valueInk)
 		return
 	}
-	// Two lines of name and the value fill the tile; with no value the two sit about its middle.
+	// Two lines of name and the value fill the tile; with no value the two sit about its middle. A tile
+	// tall enough for a fourth line takes the value on two when it is too long for one, all four lines
+	// about its middle.
+	if vl := r.tileValue(value, t.Value, room, b.Dy() >= r.s(scale(tileH+2*tileValueLine))); len(vl) == 2 {
+		r.text(nameFace, lines[0], x, mid-r.s(scale(32)), nameInk)
+		r.text(nameFace, lines[1], x, mid-r.s(scale(9)), nameInk)
+		r.text(value, vl[0], x, mid+r.s(scale(16)), valueInk)
+		r.text(value, vl[1], x, mid+r.s(scale(16+tileValueLine)), valueInk)
+		return
+	}
 	first, second := -21, 2
 	if t.Value == "" {
 		first, second = -11, 11
@@ -602,6 +623,28 @@ func (r *paint) tileSized(b image.Rectangle, t dashboard.Tile, pal dashPal, adj 
 	if t.Value != "" {
 		r.text(value, r.fit(value, t.Value, room), x, mid+r.s(scale(25)), valueInk)
 	}
+}
+
+// tileValue is a tile's value as it is drawn beside its badge, in lines: on one when it fits, and when
+// it does not and two asks for it, on two rather than cut short. It breaks where its parts meet ("20° ·
+// Auto to 15°" as "20°" and "Auto to 15°"), else between words, and only what still does not fit on two
+// is cut short, at the end of the second.
+func (r *paint) tileValue(face font.Face, value string, room int, two bool) []string {
+	if !two || r.width(face, value) <= room {
+		return []string{value}
+	}
+	if head, tail, ok := strings.Cut(value, " · "); ok && r.width(face, head) <= room {
+		return []string{head, r.fit(face, tail, room)}
+	}
+	lines := r.wrapLines(face, value, room)
+	if len(lines) < 2 {
+		return []string{value}
+	}
+	if len(lines) > 2 {
+		rest := strings.TrimLeft(strings.TrimPrefix(strings.Join(strings.Fields(value), " "), lines[0]), " ")
+		lines = []string{lines[0], r.fit(face, rest, room)}
+	}
+	return lines
 }
 
 // tileName is a tile's name as it is drawn, in lines and the face to draw them in. A name that fits on
