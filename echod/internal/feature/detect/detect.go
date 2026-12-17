@@ -573,11 +573,12 @@ func (d *Detect) selected() {
 func (d *Detect) Name() string { return "wake" }
 
 func (d *Detect) Start(ctx context.Context) error {
-	// The unit's own Amazon engine is offered where the image can run it (the Dots), before the saved
-	// choices load, so a unit that chose it gets it back after a restart.
+	// The unit's own Amazon engine is offered where the image can run it (the Dots, and the Shows
+	// and Spot once a copy has been adopted), before the saved choices load, so a unit that chose
+	// it gets it back after a restart.
 	vendorwake.TECHO5Build = layout.VersionString()
 	if vendorwake.Offerable() {
-		wake.Lib().SetVendorWords([]wake.Model{vendorWord()})
+		d.library().SetVendorWords([]wake.Model{vendorWord()})
 	}
 	return d.engine.Start(ctx)
 }
@@ -627,6 +628,9 @@ type refusal struct {
 // once per connection and believes the answer, so a slot that came up empty after an update read as "No
 // wake word" there, and choosing it again was the only way back.
 func (d *Detect) restore() {
+	if vendorwake.Offerable() {
+		d.library().SetVendorWords([]wake.Model{vendorWord()})
+	}
 	turn := voice.Get()
 	saved := func() []string { return voice.SavedWakeWords(d.library().AssistantModels()) }
 	if accepted, ok := d.restoreFrom(saved, turn.ActiveWakeWords); ok {

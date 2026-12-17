@@ -29,6 +29,7 @@
 #   inputs/techo5-mesa.tar.gz                              the lean Mesa it loads (build-mesa.sh), laid over /usr
 #   bin/techo5-vdec                                        the video decoder helper (tools/vdec/build.sh), cronos618's, optional
 #   bin/techo5-jpeg                                        the JPEG decoder (tools/jpeg/build.sh), athena's, optional
+#   bin/vendorwake/{pryon_stream,vendorwake-exec}           Amazon's wake engine's helpers (#866), optional
 #   tools/slotctl tools/bootctl tools/techo5-lib.sh tools/packages-rootfs.txt
 #   overlay/                                               tools/linux/rootfs from the repo
 #   inputs/alpine-minirootfs-*-<arch>.tar.gz               <arch>: -a's, else apk's own (armv7, or
@@ -170,6 +171,14 @@ install -d "$R/usr/local/bin" "$R/usr/local/sbin" "$R/lib" "$R/var/lib/bluetooth
 for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-vdec techo5-jpeg tailscaled techo5-shairport-sync techo5-nqptp; do
 	[ -e "$IN/bin/$b" ] && install -m 755 "$IN/bin/$b" "$R/usr/local/bin/$b"
 done
+
+# Amazon's wake engine's helpers (#866), where deploy-rootfs.sh staged them: in /usr/local/lib/techo5, where
+# echod looks for them (vendorwake/sandbox), as on the Dots.
+if [ -e "$IN/bin/vendorwake/pryon_stream" ] && [ -e "$IN/bin/vendorwake/vendorwake-exec" ]; then
+	install -d "$R/usr/local/lib/techo5"
+	install -m 755 "$IN/bin/vendorwake/pryon_stream" "$R/usr/local/lib/techo5/pryon_stream"
+	install -m 755 "$IN/bin/vendorwake/vendorwake-exec" "$R/usr/local/lib/techo5/vendorwake-exec"
+fi
 
 # The video decoder (feature/video) parses whatever a stream holds, so it runs as a user of its own that owns
 # nothing, in the inet group for its one network socket (see the receivers' user above).

@@ -61,8 +61,9 @@ recovery). Each step is checked before the next:
   8. wake      optional (skipped with --no-vendor-wake): serves Fire OS's backed-up p21-system.img
                on 127.0.0.1 only, gated by a random URL token and forwarded over the installer's
                SSH connection (-R), so the unit copies its own Amazon wake-word engine without
-               opening a LAN listener or sending the image in plaintext; if the backup or engine
-               is missing, the install still succeeds
+               opening a LAN listener or sending the image in plaintext; skipped cleanly on images
+               without the wake-engine helpers, and if the backup or engine is missing the install
+               still succeeds
 
 Writes go to two partitions, system (p21) and boot (p20), and only after the partition table names
 them so; --boot-layer also writes misc (p6), the 32 bytes of the A/B record and nothing else. Never tee1
@@ -1791,6 +1792,11 @@ VENDOR_WAKE_HEADER_TIMEOUT = 5
 VENDOR_WAKE_TRANSFER_TIMEOUT = 30
 VENDOR_WAKE_TUNNEL_PORT_MIN = 40000
 VENDOR_WAKE_TUNNEL_PORT_MAX = 59999
+VENDOR_WAKE_HELPERS_CHECK = (
+    'test -x /usr/local/lib/techo5/vendorwake-exec -a -x /usr/local/lib/techo5/pryon_stream'
+)
+VENDOR_WAKE_NO_HELPERS_MARKER = 'vendor-wake-helpers-missing'
+VENDOR_WAKE_NO_HELPERS_RC = 78
 
 _SSH_HOST_KEY_RE = re.compile(
     r'^(ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521))\s+([A-Za-z0-9+/=]+)(?:\s.*)?$'
@@ -2207,7 +2213,7 @@ def run_ssh_adopt(host, url, identity=None, timeout=VENDOR_WAKE_TIMEOUT, on_line
         msg = (
             'refused: no pinned SSH host key for %s (will not accept an unverified host key). '
             'Run without --no-watch to read the key over USB serial, pass --ssh-host-key "<type> <base64>", '
-            "or copy Amazon's wake engine from the setup page." % host
+            "or copy Amazon's wake engine from the setup page on an image that includes the wake-engine helpers." % host
         )
         if on_line is not None:
             on_line(msg)
@@ -2229,7 +2235,12 @@ def run_ssh_adopt(host, url, identity=None, timeout=VENDOR_WAKE_TIMEOUT, on_line
                     '-R', '127.0.0.1:%d:127.0.0.1:%d' % (remote_port, local_port)]
         if identity:
             cmd += ['-i', identity]
-        remote_cmd = 'techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -'
+        remote_cmd = (
+            'if %s; then '
+            'techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -; '
+            'else echo %s; exit %d; fi'
+            % (VENDOR_WAKE_HELPERS_CHECK, VENDOR_WAKE_NO_HELPERS_MARKER, VENDOR_WAKE_NO_HELPERS_RC)
+        )
         cmd += ['root@%s' % host, remote_cmd]
 
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -2263,7 +2274,7 @@ def run_ssh_adopt(host, url, identity=None, timeout=VENDOR_WAKE_TIMEOUT, on_line
                 line = raw.rstrip('\r\n')
                 if line:
                     lines.append(line)
-                    if on_line is not None:
+                    if on_line is not None and line != VENDOR_WAKE_NO_HELPERS_MARKER:
                         on_line(line)
             proc.wait()
         finally:
@@ -2295,23 +2306,25 @@ def adopt_vendor_wake(sys_img, backup_not_fire_os, device_host, ssh_configured=T
     missing wake engines, or unreachable SSH are reported with a plain note and return False.
     """
     if backup_not_fire_os:
-        on_line("skipped: the backup is not Fire OS; copy Amazon's wake engine later from the setup page "
-                'if you have the original Fire OS backup')
+        on_line("skipped: the backup is not Fire OS; on an image with the wake-engine helpers, "
+                "copy Amazon's wake engine later from the setup page if you have the original Fire OS backup")
         return False
     if not sys_img or not os.path.isfile(sys_img):
         on_line("skipped: Fire OS system backup not found (%s); the install still succeeded" % sys_img)
         return False
     if let_add and not device_host:
         on_line("skipped: with --let-home-assistant-add, SSH starts after Home Assistant adds the Show; "
-                "copy Amazon's wake engine later from the setup page with %s" % sys_img)
+                "on an image with the wake-engine helpers, copy Amazon's wake engine later from the setup page with %s"
+                % sys_img)
         return False
     if not ssh_configured:
         on_line("skipped: SSH is not set up on the unit (pass --ssh-key to copy Amazon's wake engine "
-                'during install, or use the setup page later with %s)' % sys_img)
+                'during install, or on an image with the wake-engine helpers use the setup page later with %s)'
+                % sys_img)
         return False
     if not device_host:
-        on_line("skipped: the unit's LAN address was not found yet; copy Amazon's wake engine later "
-                'from the setup page with %s' % sys_img)
+        on_line("skipped: the unit's LAN address was not found yet; on an image with the wake-engine helpers, "
+                "copy Amazon's wake engine later from the setup page with %s" % sys_img)
         return False
     if ssh_runner is None:
         ssh_runner = run_ssh_adopt
@@ -2320,17 +2333,17 @@ def adopt_vendor_wake(sys_img, backup_not_fire_os, device_host, ssh_configured=T
         if not valid_host_keys:
             on_line("skipped: no pinned SSH host key for %s (refusing unverified SSH). "
                     'Run without --no-watch so the installer reads the key over USB serial, '
-                    'pass --ssh-host-key "<type> <base64>", or copy Amazon\'s wake engine later '
-                    'from the setup page with %s' % (device_host, sys_img))
+                    'pass --ssh-host-key "<type> <base64>", or on an image with the wake-engine helpers '
+                    "copy Amazon's wake engine later from the setup page with %s" % (device_host, sys_img))
             return False
         if not shutil.which('ssh'):
-            on_line("skipped: 'ssh' was not found on this computer; copy Amazon's wake engine later "
-                    'from the setup page with %s' % sys_img)
+            on_line("skipped: 'ssh' was not found on this computer; on an image with the wake-engine helpers, "
+                    "copy Amazon's wake engine later from the setup page with %s" % sys_img)
             return False
         ssh_wait = VENDOR_WAKE_SSH_WAIT if wait_ssh is None else wait_ssh
         if ssh_wait > 0 and not wait_tcp_port(device_host, 22, timeout=ssh_wait):
-            on_line("skipped: SSH on %s did not respond within %d s; copy Amazon's wake engine later "
-                    'from the setup page with %s' % (device_host, ssh_wait, sys_img))
+            on_line("skipped: SSH on %s did not respond within %d s; on an image with the wake-engine helpers, "
+                    "copy Amazon's wake engine later from the setup page with %s" % (device_host, ssh_wait, sys_img))
             return False
 
     if server_cls is None:
@@ -2358,6 +2371,11 @@ def adopt_vendor_wake(sys_img, backup_not_fire_os, device_host, ssh_configured=T
         on_line("Amazon's wake engine copied from %s" % os.path.basename(sys_img))
         return True
 
+    if rc == VENDOR_WAKE_NO_HELPERS_RC and VENDOR_WAKE_NO_HELPERS_MARKER in lines:
+        on_line("skipped: this TECHO5 image does not include the wake-engine helpers; "
+                "update to a newer image to copy Amazon's wake engine")
+        return False
+
     combined = '\n'.join(lines).lower()
     if 'no amazon wake engine' in combined or 'no pryon' in combined:
         on_line('no Amazon wake engine was found in %s; the install still succeeded' % sys_img)
@@ -2365,7 +2383,7 @@ def adopt_vendor_wake(sys_img, backup_not_fire_os, device_host, ssh_configured=T
         on_line('another wake-engine adoption job was already running on the unit; the install still succeeded')
     else:
         on_line("could not copy Amazon's wake engine over SSH (exit %d); the install still succeeded. "
-                'You can retry from the setup page with %s' % (rc, sys_img))
+                'On an image with the wake-engine helpers, you can retry from the setup page with %s' % (rc, sys_img))
     return False
 
 

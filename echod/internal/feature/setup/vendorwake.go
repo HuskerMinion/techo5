@@ -20,6 +20,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/upload"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 func init() {
@@ -29,7 +30,6 @@ func init() {
 // Package hooks overridden in tests.
 var (
 	vendorWakeOfferable = upload.Offerable
-	vendorWakeStoreDir  = vendorwake.StoreDir
 	vendorWakeBoard     = func() string { return layout.Board }
 
 	vwTokenOnce sync.Once
@@ -211,7 +211,7 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	board := vendorWakeBoard()
-	store := vendorWakeStoreDir
+	store := vendorwake.StoreDir
 	locales := vendorWakeLocales()
 
 	srcOpts := upload.SourceOptions()
@@ -237,6 +237,15 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		adopted = res
 		touchSession()
+		// Register Amazon's wake word in the live library before asking Home Assistant
+		// to refresh, so a Show or Spot that booted without an adopted copy offers it
+		// right away without a reboot.
+		models().SetVendorWords([]wake.Model{{
+			ID:        vendorwake.WordID,
+			Phrase:    vendorwake.WordPhrase,
+			Languages: []string{"en"},
+			Kind:      wake.KindVendor,
+		}})
 		whenIdle.ask() // let Home Assistant refresh what wake words the device can hear
 		dev, _ := upload.BoardFor(board)
 		return rangefeed.Done{

@@ -58,24 +58,41 @@ const (
 	// on the unit.
 	Locale = "en-US"
 
-	// StoreDir is the Dots' device store, where the boot script and AdoptScript put the adopted engine.
-	StoreDir = "/store/techo5"
-
 	// AdoptScript is the board's own script that mounts its Fire OS system read-only, adopts the engine
 	// into StoreDir and unmounts again (techo5-dot rootfs). Only Dot images have it.
 	AdoptScript = "/usr/local/sbin/techo5-vendor-wake-adopt"
 )
 
-// Offerable is whether this image can run the vendor engine at all: the helper, its launcher and the
-// board's adopt script are all there. Whether the unit's Fire OS has the engine is found out when
-// somebody chooses the word (EnsureAdopted), not before, so no unit copies it unasked.
+// Offerable is whether this image can offer the vendor engine as a wake word choice.
+//
+// The Panel never offers it. On images that ship the two helper binaries and the Dot adopt script,
+// the word is offered at once and Fire OS is adopted on demand when chosen (EnsureAdopted), so no
+// unit copies it unasked. On images with the helpers but no adopt script (Shows and Spot), the word
+// is offered once an adopted copy is already in StoreDir (from the setup page upload or
+// `techo5 tools vendor-wake adopt`).
 func Offerable() bool {
-	for _, p := range []string{sandbox.DefaultHelperPath, sandbox.DefaultExecPath, AdoptScript} {
-		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
-			return false
-		}
+	if isPanel {
+		return false
 	}
-	return true
+	if !isRegularFile(helperPath) || !isRegularFile(execPath) {
+		return false
+	}
+	if hasAdoptScript() {
+		return true
+	}
+	return StoreDir != "" && Adopted(StoreDir, Locale)
+}
+
+func isRegularFile(p string) bool {
+	if p == "" {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+func hasAdoptScript() bool {
+	return isRegularFile(adoptScript)
 }
 
 // Adopted is whether the store already holds the engine and the locale's keyword models.
@@ -93,8 +110,12 @@ func Adopted(store, locale string) bool {
 // within vendorwake-exec's import allow-list.
 var TECHO5Build string
 
-// adoptScript is AdoptScript, a variable for tests.
-var adoptScript = AdoptScript
+// helperPath, execPath and adoptScript are the shipped binary and script paths, variables for tests.
+var (
+	helperPath  = sandbox.DefaultHelperPath
+	execPath    = sandbox.DefaultExecPath
+	adoptScript = AdoptScript
+)
 
 // adoptRun runs AdoptScript; a test replaces it.
 var adoptRun = func(ctx context.Context, locales string) (string, int, error) {
@@ -131,9 +152,15 @@ var errAdoptBusy = errors.New("Amazon's engine is already being copied; try agai
 // busyRetry is how long Runner waits between tries while the copy is busy, up to busyFor.
 var busyRetry, busyFor = 5 * time.Second, 3 * time.Minute
 
-// EnsureAdopted copies the engine from the unit's own Fire OS into the store when the requested
-// locale is not there yet (owner, 2026-12-13: on choosing the word, with no restart; only units that
-// choose it pay the write).
+// EnsureAdopted prepares the adopted engine in store and returns the keyword model locale to load.
+//
+// On images with no adopt script (Shows and Spot), EnsureAdopted never runs an adopt script: if a
+// copy is already in store it picks the best adopted locale for the request and returns it; without
+// a copy it returns an owner-facing error pointing to the setup page.
+//
+// On Dots (where AdoptScript is present), EnsureAdopted copies the engine from the unit's own Fire
+// OS into the store when the requested locale is not there yet (owner, 2026-12-13: on choosing the
+// word, with no restart; only units that choose it pay the write).
 //
 // When the requested locale's region is absent from the unit's Fire OS, it tries other regional
 // variants of the same language present on the unit before falling back to Locale (en-US). Once an
@@ -146,6 +173,25 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 	locale = strings.TrimSpace(locale)
 	if locale == "" {
 		locale = Locale
+	}
+
+	if !hasAdoptScript() {
+		adopted := AdoptedLocales(store)
+		active := SelectLocale(locale, "", adopted)
+		if Adopted(store, active) {
+			if active != locale {
+				slog.Info("vendor wake: using adopted locale", "requested", locale, "active", active)
+			}
+			return active, nil
+		}
+		if Adopted(store, Locale) {
+			if locale != Locale {
+				slog.Info("vendor wake: requested locale not in adopted copy; falling back to default", "requested", locale, "active", Locale)
+			}
+			return Locale, nil
+		}
+		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
+		return "", errors.New("Amazon's engine is not on this unit yet; upload your own Fire OS backup or update file on the setup page")
 	}
 
 	candidates := CandidateLocales(locale, "")

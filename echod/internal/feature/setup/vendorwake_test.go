@@ -22,6 +22,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/upload"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 func signInSession(t *testing.T, f *Feature) *http.Cookie {
@@ -76,17 +77,31 @@ func vendorWakeServer(t *testing.T, f *Feature) *httptest.Server {
 	return srv
 }
 
+func newTestVendorWakeStore(t *testing.T) string {
+	t.Helper()
+	if vendorwake.StoreDir == "" {
+		t.Skip("vendor-wake upload is not supported on panel builds")
+	}
+	dir := t.TempDir()
+	// Dot builds require .techo5-store; Show and Spot builds check that the store
+	// directory's parent exists. Creating the marker satisfies both.
+	if err := os.WriteFile(filepath.Join(dir, ".techo5-store"), []byte("1\n"), 0o644); err != nil {
+		t.Fatalf("write store marker: %v", err)
+	}
+	return dir
+}
+
 func overrideVendorWakeHooks(t *testing.T, offerable bool, board, store, stagingRoot string) {
 	t.Helper()
 	oldOfferable := vendorWakeOfferable
-	oldStore := vendorWakeStoreDir
+	oldStore := vendorwake.StoreDir
 	oldBoard := vendorWakeBoard
 	oldStaging := upload.StagingRoot
 	restoreExtract := upload.SetTestInProcessExtract(true)
 	t.Cleanup(func() {
 		restoreExtract()
 		vendorWakeOfferable = oldOfferable
-		vendorWakeStoreDir = oldStore
+		vendorwake.StoreDir = oldStore
 		vendorWakeBoard = oldBoard
 		upload.StagingRoot = oldStaging
 	})
@@ -95,7 +110,7 @@ func overrideVendorWakeHooks(t *testing.T, offerable bool, board, store, staging
 		vendorWakeBoard = func() string { return board }
 	}
 	if store != "" {
-		vendorWakeStoreDir = store
+		vendorwake.StoreDir = store
 	}
 	if stagingRoot != "" {
 		upload.StagingRoot = stagingRoot
@@ -316,9 +331,17 @@ func TestVendorWakeUploadWrongTokenRefused(t *testing.T) {
 }
 
 func TestVendorWakeUploadEndToEnd(t *testing.T) {
-	storeDir := t.TempDir()
+	storeDir := newTestVendorWakeStore(t)
 	stagingRoot := filepath.Join(t.TempDir(), "vw-stage")
 	overrideVendorWakeHooks(t, true, "cronos", storeDir, stagingRoot)
+
+	lib := wake.NewLibrary(t.TempDir())
+	oldModels := models
+	models = func() *wake.Library { return lib }
+	t.Cleanup(func() { models = oldModels })
+	if got := lib.VendorModels(); len(got) != 0 {
+		t.Fatalf("VendorModels before upload = %+v, want empty", got)
+	}
 
 	f := build()
 	c := signInSession(t, f)
@@ -422,6 +445,10 @@ func TestVendorWakeUploadEndToEnd(t *testing.T) {
 
 	if !vendorwake.Adopted(storeDir, "en-US") {
 		t.Fatal("vendorwake.Adopted(storeDir, en-US) = false after done")
+	}
+	vendorWords := lib.VendorModels()
+	if len(vendorWords) != 1 || vendorWords[0].ID != vendorwake.WordID || vendorWords[0].Phrase != vendorwake.WordPhrase || vendorWords[0].Kind != wake.KindVendor {
+		t.Fatalf("VendorModels after upload = %+v, want [%s / %s]", vendorWords, vendorwake.WordID, vendorwake.WordPhrase)
 	}
 	for _, wantStage := range []string{upload.StageChecking, upload.StageIdentified, upload.StageCopying, upload.StageVerifying} {
 		if !slices.Contains(stages, wantStage) {
@@ -592,7 +619,7 @@ func TestVendorWakeUploadCanceledOnCloseAndSignOut(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			overrideVendorWakeHooks(t, true, "cronos", t.TempDir(), filepath.Join(t.TempDir(), "stage"))
+			overrideVendorWakeHooks(t, true, "cronos", newTestVendorWakeStore(t), filepath.Join(t.TempDir(), "stage"))
 			f := build()
 			c := signInSession(t, f)
 

@@ -23,9 +23,8 @@ const maxVendorWakeURLBytes = 2048
 
 // Package hooks overridden in tests.
 var (
-	vendorWakeBoard    = func() string { return layout.Board }
-	vendorWakeStoreDir = vendorwake.StoreDir
-	openVendorWakeURL  = func(ctx context.Context, rawURL string, allowLoopback bool) (*rangefeed.Job, func(), error) {
+	vendorWakeBoard   = func() string { return layout.Board }
+	openVendorWakeURL = func(ctx context.Context, rawURL string, allowLoopback bool) (*rangefeed.Job, func(), error) {
 		job, tr, err := rangefeed.OpenHTTPWithLoopback(ctx, rawURL, upload.SourceOptions(), allowLoopback)
 		if err != nil {
 			return nil, nil, err
@@ -123,7 +122,7 @@ func newVendorWakeAdoptURLCmd() *cobra.Command {
 	c.Flags().StringVar(&fromURL, "from-url", "", "http:// URL of the Fire OS system image (/<token>/<file>), or '-' to read from stdin")
 	c.Flags().StringVar(&fromURLFile, "from-url-file", "", "path to a 0600 file containing the http:// URL")
 	c.Flags().BoolVar(&viaSSHTunnel, "via-ssh-tunnel", false, "allow http://127.0.0.1:<port>/... reached via an SSH reverse tunnel")
-	c.Flags().StringVar(&storeDir, "store", vendorWakeStoreDir, "writable device store directory")
+	c.Flags().StringVar(&storeDir, "store", vendorwake.StoreDir, "writable device store directory")
 	c.Flags().StringVar(&board, "board", vendorWakeBoard(), "target Echo board name (defaults to this device)")
 	c.Flags().StringSliceVar(&locales, "locales", nil, "extra comma-separated locales to adopt alongside en-US")
 	return c

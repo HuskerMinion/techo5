@@ -228,9 +228,9 @@ func TestVendorWordStopRoutesThroughEngine(t *testing.T) {
 func useVendorStore(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	was := vendorStoreDir
-	vendorStoreDir = dir
-	t.Cleanup(func() { vendorStoreDir = was })
+	was := vendorwake.StoreDir
+	vendorwake.StoreDir = dir
+	t.Cleanup(func() { vendorwake.StoreDir = was })
 	return dir
 }
 

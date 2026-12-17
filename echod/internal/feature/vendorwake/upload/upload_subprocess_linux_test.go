@@ -280,7 +280,7 @@ func setupTestExtractor(t *testing.T) {
 
 func TestRunInProcessFallbackHook(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	old := testInProcessExtract
 	testInProcessExtract = true
@@ -302,7 +302,7 @@ func TestRunInProcessFallbackHook(t *testing.T) {
 
 func TestRunProductionConfinementFailClosed(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -356,7 +356,7 @@ func TestRunProductionConfinementFailClosed(t *testing.T) {
 
 func TestRunRejectsHostileChildStream(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	exe, err := os.Executable()
 	if err != nil {

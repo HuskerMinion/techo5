@@ -2149,14 +2149,18 @@ Or, through Home Assistant:
 
 ### Alexa with Amazon's own engine
 
-Where a device can run it, **Alexa (Amazon's engine)** is one more choice of wake word: "Alexa" heard by
-Amazon's own wake word engine instead of microWakeWord, run sandboxed on the device. TECHO5 ships none
-of Amazon's files and downloads none. An Echo Dot that still has Fire OS on it copies the engine from
-its own Fire OS when you choose it ([#866](https://github.com/HuskerMinion/techo5/issues/866)).
+**Alexa (Amazon's engine)** is one more choice of wake word on devices that have the wake engine
+helpers: "Alexa" heard by Amazon's own wake word engine instead of microWakeWord, run sandboxed on the
+device. TECHO5 ships none of Amazon's files and downloads none. The Echo Dots have it (a Dot that still
+has Fire OS on it copies the engine from its own Fire OS when you choose it,
+[#866](https://github.com/HuskerMinion/techo5/issues/866)), and from this release the Echo Show 5 1st
+and 2nd gen, Echo Show 8 1st and 2nd gen and Echo Spot have it too when you supply your own unit's Fire
+OS backup or update file.
 
-A device without its Fire OS can take the engine from a file of yours, on the setup page under the wake
-words: **Amazon's engine for Alexa: use your own Fire OS files**. The block shows only where the
-engine can run. Choose one of these, then **Start**:
+On a Show or Spot (or a Dot without its Fire OS), bring your own file on the setup page under the wake
+words: **Amazon's engine for Alexa: use your own Fire OS files**. The block shows only on images that
+have the wake engine helpers. Once it finishes, **Alexa (Amazon's engine)** becomes choosable in Home
+Assistant without a reboot. Choose one of these, then **Start**:
 
 - **This device's own Fire OS backup**: of its system, made before TECHO5 went on it (the
   installer's backup, or a TWRP backup).
@@ -2177,11 +2181,12 @@ for that one, so allow several minutes on Wi-Fi. A file can be up to 4 GB, and a
 minutes.
 
 **What it keeps.** Only the engine (Amazon's wake word library, the libraries it needs and the system's
-linker) and the "Alexa" models for US English and the device's language, about 30 to 65 MB in the
-device's store. The file is read in a confined helper that can't write files or reach the network, the
-files it picks out are checked again before anything is kept, and nothing is sent anywhere else. A
-language whose model Amazon keeps in a shared folder (French and Italian on the Echo Show 5 2nd gen, for
-example) gets that model too.
+linker) and the "Alexa" models for US English and the device's language, about 30 to 65 MB: in
+`/store/techo5/vendor-wake` on the Echo Dots, and in `/data/misc/techo5/vendor-wake` on the Echo Shows
+and Echo Spot (where `/store` is read-only at runtime). The file is read in a confined helper that can't
+write files or reach the network, the files it picks out are checked again before anything is kept, and
+nothing is sent anywhere else. A language whose model Amazon keeps in a shared folder (French and
+Italian on the Echo Show 5 2nd gen, for example) gets that model too.
 
 ### The volume down word
 

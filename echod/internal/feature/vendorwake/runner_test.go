@@ -93,6 +93,20 @@ func swap[T any](t *testing.T, p *T, v T) {
 	t.Cleanup(func() { *p = old })
 }
 
+func withAdoptScript(t *testing.T) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "techo5-vendor-wake-adopt")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	swap(t, &adoptScript, p)
+}
+
+func withoutAdoptScript(t *testing.T) {
+	t.Helper()
+	swap(t, &adoptScript, filepath.Join(t.TempDir(), "missing-adopt"))
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
@@ -105,6 +119,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 
 // A unit whose Fire OS has no engine gives up with a reason for the owner, and never spawns.
 func TestRunnerAdoptFailureIsReported(t *testing.T) {
+	withAdoptScript(t)
 	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "no engine\n", 6, nil })
 	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
 		t.Error("spawned without an adopted engine")
@@ -120,6 +135,7 @@ func TestRunnerAdoptFailureIsReported(t *testing.T) {
 
 // Adopting succeeds when the script leaves the manifest; a script that says 0 but leaves none fails.
 func TestEnsureAdopted(t *testing.T) {
+	withAdoptScript(t)
 	store := t.TempDir()
 	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
 	if _, err := EnsureAdopted(context.Background(), store, Locale); err == nil {
@@ -136,6 +152,7 @@ func TestEnsureAdopted(t *testing.T) {
 // is already in the store, falls back to en-US when Fire OS only has en-US, and fails when neither
 // is present.
 func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("requested locale present", func(t *testing.T) {
 		store := t.TempDir()
 		var gotLocales string
@@ -188,6 +205,7 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 // adoption preserves it: writes once, skips rewriting when unchanged, and removes want when
 // plain en-US is chosen or fallen back to.
 func TestEnsureAdoptedUpdatesWantFile(t *testing.T) {
+	withAdoptScript(t)
 	store := t.TempDir()
 	wantPath := filepath.Join(store, DirName, WantName)
 	calls := 0
@@ -254,6 +272,7 @@ func TestEnsureAdoptedUpdatesWantFile(t *testing.T) {
 // for the same language (such as Echo 2nd gen's es-MX and es-US when es-ES is absent) before
 // falling back to en-US.
 func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("Echo 2 Spanish without manifest adopts and selects es-US", func(t *testing.T) {
 		store := t.TempDir()
 		var gotArgs []string
@@ -347,6 +366,7 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 // result in memory and on disk without rewriting flash on steady-state starts, and re-checks when
 // the wanted locale or Fire OS build changes.
 func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("remembers absent locale across starts and restarts until locale or build changes", func(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS1000/1", []string{Locale}, nil)
@@ -457,6 +477,7 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 // Runner spawns the helper with the requested locale when Fire OS has it, and with en-US when Fire
 // OS only has en-US.
 func TestRunnerSpawnsActiveLocale(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("uses requested locale", func(t *testing.T) {
 		store := t.TempDir()
 		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
@@ -650,6 +671,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 
 // Feed never blocks, however far behind the engine is.
 func TestRunnerFeedNeverBlocks(t *testing.T) {
+	withAdoptScript(t)
 	swap(t, &adoptRun, func(ctx context.Context, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
 	r := Start(t.TempDir(), Locale, nil)
 	defer r.Stop()
@@ -664,6 +686,7 @@ func TestRunnerFeedNeverBlocks(t *testing.T) {
 
 // A copy still held by the word's previous run (let go a moment ago) is waited out, not reported.
 func TestRunnerWaitsOutABusyCopy(t *testing.T) {
+	withAdoptScript(t)
 	swap(t, &busyRetry, time.Millisecond)
 	store := t.TempDir()
 	var mu sync.Mutex
@@ -1072,4 +1095,135 @@ func TestRunnerRestartWarningIncludesDropCounts(t *testing.T) {
 	wantUint64Attr(t, rec, "dropped", wantDropped)
 	wantUint64Attr(t, rec, "stalled", 10)
 	r.Stop()
+}
+
+// Offerable requires both helper binaries. With the Dot adopt script present it offers the word on
+// an empty store; without an adopt script (Shows and Spot) it offers the word only once an adopted
+// copy is in StoreDir. On the Panel it is always false.
+func TestOfferable(t *testing.T) {
+	binDir := t.TempDir()
+	hPath := filepath.Join(binDir, "pryon_stream")
+	ePath := filepath.Join(binDir, "vendorwake-exec")
+	store := t.TempDir()
+
+	swap(t, &helperPath, hPath)
+	swap(t, &execPath, ePath)
+	swap(t, &StoreDir, store)
+	withoutAdoptScript(t)
+
+	if Offerable() {
+		t.Fatal("Offerable() = true without helper binaries, want false")
+	}
+
+	if err := os.WriteFile(hPath, []byte("helper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Fatal("Offerable() = true with only pryon_stream, want false")
+	}
+
+	if err := os.WriteFile(ePath, []byte("exec"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Fatal("Offerable() = true without adopt script or adopted copy, want false")
+	}
+
+	// On Panel builds, Offerable stays false even with helpers, adopt script, and an adopted copy.
+	if isPanel {
+		writeManifest(t, store, Locale)
+		withAdoptScript(t)
+		if Offerable() {
+			t.Fatal("Offerable() = true on panel build, want false")
+		}
+		return
+	}
+
+	// Without an adopt script, an adopted copy in StoreDir makes the word offerable.
+	writeManifest(t, store, Locale)
+	if !Offerable() {
+		t.Fatal("Offerable() = false with helpers and adopted copy in StoreDir, want true")
+	}
+
+	// An empty StoreDir is never offerable without an adopt script.
+	swap(t, &StoreDir, "")
+	if Offerable() {
+		t.Fatal("Offerable() = true with empty StoreDir and no adopt script, want false")
+	}
+
+	// With the Dot adopt script present, the word is offered even when the store is still empty.
+	swap(t, &StoreDir, t.TempDir())
+	withAdoptScript(t)
+	if !Offerable() {
+		t.Fatal("Offerable() = false with helpers and adopt script, want true")
+	}
+}
+
+// On a board with no adopt script (Shows and Spot), EnsureAdopted never invokes adoptRun: with an
+// adopted copy present it returns the best available locale without touching want or missing;
+// without a copy it tells the owner to bring their own Fire OS backup or update file on the setup
+// page.
+func TestEnsureAdoptedWithoutAdoptScript(t *testing.T) {
+	withoutAdoptScript(t)
+	adoptCalls := 0
+	swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+		adoptCalls++
+		return "", 0, nil
+	})
+
+	t.Run("copy absent returns setup page guidance and never calls adoptRun", func(t *testing.T) {
+		store := t.TempDir()
+		active, err := EnsureAdopted(context.Background(), store, Locale)
+		if err == nil {
+			t.Fatalf("EnsureAdopted on empty store = %q, nil; want error", active)
+		}
+		if !strings.Contains(err.Error(), "setup page") || !strings.Contains(err.Error(), "Fire OS") {
+			t.Errorf("error %q does not guide owner to the setup page", err.Error())
+		}
+		if adoptCalls != 0 {
+			t.Fatalf("adoptRun called %d times without adopt script, want 0", adoptCalls)
+		}
+	})
+
+	t.Run("copy present uses matching adopted locale and falls back to en-US", func(t *testing.T) {
+		store := adoptedStore(t)
+		writeManifest(t, store, "es-US")
+
+		active, err := EnsureAdopted(context.Background(), store, Locale)
+		if err != nil || active != Locale {
+			t.Fatalf("EnsureAdopted(en-US) = %q, %v; want %q, nil", active, err, Locale)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "es-ES")
+		if err != nil || active != "es-US" {
+			t.Fatalf("EnsureAdopted(es-ES) = %q, %v; want es-US, nil", active, err)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale {
+			t.Fatalf("EnsureAdopted(fr-FR) = %q, %v; want %q, nil", active, err, Locale)
+		}
+		if adoptCalls != 0 {
+			t.Fatalf("adoptRun called %d times without adopt script, want 0", adoptCalls)
+		}
+		for _, name := range []string{WantName, MissingName} {
+			if _, err := os.Lstat(filepath.Join(store, DirName, name)); !os.IsNotExist(err) {
+				t.Errorf("unexpected %s file written without adopt script (err=%v)", name, err)
+			}
+		}
+	})
+
+	t.Run("runner reports guidance without spawning when copy absent", func(t *testing.T) {
+		swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+			t.Error("spawned without an adopted copy")
+			return nil, errors.New("no")
+		})
+		r := Start(t.TempDir(), Locale, nil)
+		defer r.Stop()
+		eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
+		if msg, _ := r.Failed(); !strings.Contains(msg, "setup page") {
+			t.Errorf("failure reason = %q, want setup page guidance", msg)
+		}
+		if adoptCalls != 0 {
+			t.Fatalf("adoptRun called %d times without adopt script, want 0", adoptCalls)
+		}
+	})
 }

@@ -22,6 +22,7 @@ import importlib.util
 import io
 import os
 import re
+import shlex
 import shutil
 import socket
 import struct
@@ -1746,10 +1747,11 @@ class VendorWakeStep(unittest.TestCase):
         self.assertEqual(captured['stdin_data'], url + '\n')
         self.assertTrue(captured['stdin_closed'])
 
-        # Reverse tunnel and remote flags must be present.
+        # Reverse tunnel, helper check, and remote flags must be present.
         self.assertIn('ExitOnForwardFailure=yes', cmd)
         self.assertIn('127.0.0.1:45678:127.0.0.1:54321', cmd)
-        self.assertEqual(cmd[-1], 'techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -')
+        self.assertIn(inst.VENDOR_WAKE_HELPERS_CHECK, cmd[-1])
+        self.assertIn('techo5 tools vendor-wake adopt --via-ssh-tunnel --from-url -', cmd[-1])
 
         # Host key pinning must use StrictHostKeyChecking=yes, quote UserKnownHostsFile,
         # and clean up the 0600 temp file.
@@ -1780,6 +1782,151 @@ class VendorWakeStep(unittest.TestCase):
         self.assertIn('dir with spaces', captured['kh_path'])
         self.assertEqual(captured['kh_raw'], '"%s"' % captured['kh_path'])
         self.assertFalse(os.path.exists(captured['kh_path']))
+
+    @unittest.skipUnless(shutil.which('sh'), 'needs a POSIX sh')
+    def test_run_ssh_adopt_checks_helpers_before_running_adopt(self):
+        # Capture the exact remote shell command built by run_ssh_adopt and run it under sh
+        # with /usr/local/lib/techo5 moved to a temp dir and a fake techo5 binary on PATH.
+        captured = {}
+
+        class CaptureProc:
+            def __init__(self, cmd, **kwargs):
+                captured['remote_cmd'] = cmd[-1]
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO('')
+                self.stderr = None
+                self.returncode = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                self.stdin.close()
+                self.stdout.close()
+                return False
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+            def communicate(self, input=None, timeout=None):
+                return self.stdout.read(), ''
+
+            def kill(self):
+                pass
+
+        saved_popen = inst.subprocess.Popen
+        inst.subprocess.Popen = CaptureProc
+        try:
+            url = 'http://127.0.0.1:45678/' + ('b' * 64) + '/p21-system.img'
+            host_key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHostKey1234567890'
+            inst.run_ssh_adopt(
+                '198.51.100.10', url,
+                local_port=54321,
+                remote_port=45678,
+                host_keys=[host_key],
+                on_line=None,
+            )
+        finally:
+            inst.subprocess.Popen = saved_popen
+        remote_cmd = captured['remote_cmd']
+
+        for case, files in (
+            ('missing_both', ()),
+            ('missing_pryon', (('vendorwake-exec', 0o755),)),
+            ('non_executable', (('vendorwake-exec', 0o755), ('pryon_stream', 0o644))),
+            ('both_present', (('vendorwake-exec', 0o755), ('pryon_stream', 0o755))),
+        ):
+            with self.subTest(case=case):
+                d = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, d)
+                libdir = os.path.join(d, 'lib')
+                bindir = os.path.join(d, 'bin')
+                os.makedirs(libdir)
+                os.makedirs(bindir)
+                for name, mode in files:
+                    p = os.path.join(libdir, name)
+                    with open(p, 'w', encoding='utf-8') as f:
+                        f.write('#!/bin/sh\n')
+                    os.chmod(p, mode)
+                ran_log = os.path.join(d, 'ran.txt')
+                fake_techo5 = os.path.join(bindir, 'techo5')
+                with open(fake_techo5, 'w', encoding='utf-8') as f:
+                    f.write('#!/bin/sh\n'
+                            'read -r url\n'
+                            'printf "%s|%s\\n" "$*" "$url" > ' + shlex.quote(ran_log) + '\n'
+                            'echo "Done. Alexa is ready."\n')
+                os.chmod(fake_techo5, 0o755)
+
+                local_cmd = remote_cmd.replace('/usr/local/lib/techo5', libdir)
+                env = {'PATH': bindir + os.pathsep + os.environ.get('PATH', '')}
+                res = subprocess.run(['sh', '-c', local_cmd], input=url + '\n',
+                                     capture_output=True, text=True, env=env, timeout=10)
+                if case == 'both_present':
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertIn('Done. Alexa is ready.', res.stdout)
+                    with open(ran_log, encoding='utf-8') as f:
+                        self.assertEqual(
+                            f.read().strip(),
+                            'tools vendor-wake adopt --via-ssh-tunnel --from-url -|' + url,
+                        )
+                else:
+                    self.assertEqual(res.returncode, inst.VENDOR_WAKE_NO_HELPERS_RC)
+                    self.assertEqual(res.stdout.strip(), inst.VENDOR_WAKE_NO_HELPERS_MARKER)
+                    self.assertFalse(os.path.exists(ran_log))
+
+    def test_adopt_step_skips_cleanly_when_helpers_missing(self):
+        # First verify run_ssh_adopt suppresses the raw marker from on_line while returning it.
+        class MissingHelpersProc:
+            def __init__(self, cmd, **kwargs):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO(inst.VENDOR_WAKE_NO_HELPERS_MARKER + '\n')
+                self.returncode = inst.VENDOR_WAKE_NO_HELPERS_RC
+
+            def wait(self):
+                return self.returncode
+
+            def kill(self):
+                pass
+
+        saved_popen = inst.subprocess.Popen
+        self.addCleanup(setattr, inst.subprocess, 'Popen', saved_popen)
+        inst.subprocess.Popen = MissingHelpersProc
+
+        seen_lines = []
+        rc, lines = inst.run_ssh_adopt(
+            '198.51.100.10',
+            'http://127.0.0.1:45678/' + ('c' * 64) + '/p21-system.img',
+            local_port=54321,
+            remote_port=45678,
+            host_keys=['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHostKey1234567890'],
+            on_line=seen_lines.append,
+        )
+        self.assertEqual(rc, inst.VENDOR_WAKE_NO_HELPERS_RC)
+        self.assertEqual(lines, [inst.VENDOR_WAKE_NO_HELPERS_MARKER])
+        self.assertEqual(seen_lines, [])
+
+        # Next verify adopt_vendor_wake skips cleanly with a single note and stops the HTTP server.
+        notes = []
+        ports = []
+
+        def fake_missing_helpers(host, url, identity=None, timeout=None, on_line=None,
+                                 local_port=None, remote_port=None, host_keys=None):
+            ports.append(local_port)
+            return inst.VENDOR_WAKE_NO_HELPERS_RC, [inst.VENDOR_WAKE_NO_HELPERS_MARKER]
+
+        ok = inst.adopt_vendor_wake(
+            sys_img=self.sys_img,
+            backup_not_fire_os=False,
+            device_host='198.51.100.10',
+            ssh_configured=True,
+            ssh_runner=fake_missing_helpers,
+            on_line=notes.append,
+        )
+        self.assertFalse(ok)
+        self._assert_port_closed(ports[-1])
+        self.assertTrue(any('does not include the wake-engine helpers' in n for n in notes), notes)
+        self.assertFalse(any('exit 78' in n for n in notes), notes)
+        self.assertFalse(any('setup page' in n for n in notes), notes)
 
     def test_run_ssh_adopt_and_adopt_step_fail_closed_without_host_keys(self):
         spawned = []

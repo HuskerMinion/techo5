@@ -198,6 +198,9 @@ func TestToolsVendorWakeAdoptFlags(t *testing.T) {
 			t.Errorf("tools vendor-wake adopt missing flag --%s", name)
 		}
 	}
+	if got := sub.Flags().Lookup("store").DefValue; got != vendorwake.StoreDir {
+		t.Errorf("--store default = %q, want %q", got, vendorwake.StoreDir)
+	}
 
 	// Missing required --from-url fails flag validation.
 	t.Run("missing from-url", func(t *testing.T) {
@@ -313,6 +316,20 @@ func TestToolsVendorWakeAdoptFlags(t *testing.T) {
 	})
 }
 
+func newTestVendorWakeStore(t *testing.T) string {
+	t.Helper()
+	if vendorwake.StoreDir == "" {
+		t.Skip("vendor-wake adopt is not supported on panel builds")
+	}
+	dir := t.TempDir()
+	// Dot builds require .techo5-store; Show and Spot builds check that the store
+	// directory's parent exists. Creating the marker satisfies both.
+	if err := os.WriteFile(filepath.Join(dir, ".techo5-store"), []byte("1\n"), 0o644); err != nil {
+		t.Fatalf("write store marker: %v", err)
+	}
+	return dir
+}
+
 func TestToolsVendorWakeAdoptEndToEndAndBusy(t *testing.T) {
 	setupCLITestExtractor(t)
 	stagingRoot := filepath.Join(t.TempDir(), "vw-stage")
@@ -385,7 +402,7 @@ func TestToolsVendorWakeAdoptEndToEndAndBusy(t *testing.T) {
 
 	// Successful adoption prints progress lines and installs files into --store.
 	t.Run("adopts from URL with progress output", func(t *testing.T) {
-		store := t.TempDir()
+		store := newTestVendorWakeStore(t)
 		var out bytes.Buffer
 		cmd := newToolsCmd()
 		cmd.SetOut(&out)
@@ -427,7 +444,7 @@ func TestToolsVendorWakeAdoptEndToEndAndBusy(t *testing.T) {
 	})
 
 	t.Run("adopts loopback URL from stdin with via-ssh-tunnel", func(t *testing.T) {
-		store := t.TempDir()
+		store := newTestVendorWakeStore(t)
 		tunnelURL := "http://127.0.0.1:45678/" + testCLIToken + "/p21-system.img"
 		var out bytes.Buffer
 		cmd := newToolsCmd()
@@ -450,7 +467,7 @@ func TestToolsVendorWakeAdoptEndToEndAndBusy(t *testing.T) {
 	})
 
 	t.Run("adopts loopback URL from 0600 file with via-ssh-tunnel", func(t *testing.T) {
-		store := t.TempDir()
+		store := newTestVendorWakeStore(t)
 		tunnelURL := "http://127.0.0.1:45679/" + testCLIToken + "/p21-system.img"
 		urlFile := filepath.Join(t.TempDir(), "url.txt")
 		if err := os.WriteFile(urlFile, []byte(tunnelURL+"\n"), 0o600); err != nil {

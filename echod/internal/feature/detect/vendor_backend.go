@@ -30,9 +30,6 @@ type vendorRunner interface {
 	Done() <-chan struct{}
 }
 
-// vendorStoreDir is vendorwake.StoreDir, a variable for tests.
-var vendorStoreDir = vendorwake.StoreDir
-
 // vendorLocale is the Pryon keyword model locale for the device's configured language and region:
 // Screen.Language when set, falling back to Brain.Language (the direct pipeline's language, which
 // is also editable on Dot setup pages), and en-US when neither is set. Home.Place.Country prefers
@@ -47,12 +44,12 @@ func vendorLocaleFrom(c config.Config) string {
 	if lang == "" {
 		lang = c.Brain.Language
 	}
-	return vendorwake.PreferredLocale(vendorStoreDir, lang, c.Home.Place.Country)
+	return vendorwake.PreferredLocale(vendorwake.StoreDir, lang, c.Home.Place.Country)
 }
 
 // startVendor starts the unit's own Amazon engine for a word and locale; a test replaces it.
 var startVendor = func(_ wake.Model, locale string, after <-chan struct{}) vendorRunner {
-	return vendorwake.Start(vendorStoreDir, locale, after)
+	return vendorwake.Start(vendorwake.StoreDir, locale, after)
 }
 
 // vendorBackend runs the words of the unit's own Amazon engine (KindVendor). The engine says only
@@ -71,7 +68,7 @@ type vendorBackend struct {
 
 func newVendorBackend() *vendorBackend {
 	loc := vendorLocale()
-	eff, _ := vendorwake.ResolveKnown(vendorStoreDir, loc)
+	eff, _ := vendorwake.ResolveKnown(vendorwake.StoreDir, loc)
 	return &vendorBackend{
 		locale:    loc,
 		effective: eff,
@@ -107,7 +104,7 @@ func (b *vendorBackend) load(m wake.Model) error {
 	if _, ok := b.runners[m.ID]; ok {
 		return nil
 	}
-	if eff, ok := vendorwake.ResolveKnown(vendorStoreDir, b.locale); ok {
+	if eff, ok := vendorwake.ResolveKnown(vendorwake.StoreDir, b.locale); ok {
 		b.effective = eff
 	} else {
 		b.effective = ""
@@ -139,7 +136,7 @@ func (b *vendorBackend) setLocale(locale string) bool {
 	if locale == "" {
 		locale = vendorwake.Locale
 	}
-	nextEff, nextKnown := vendorwake.ResolveKnown(vendorStoreDir, locale)
+	nextEff, nextKnown := vendorwake.ResolveKnown(vendorwake.StoreDir, locale)
 	if locale == b.locale {
 		if nextKnown {
 			b.effective = nextEff

@@ -270,30 +270,42 @@ func TestBoardFor(t *testing.T) {
 	}
 }
 
+func newTestStore(t *testing.T) string {
+	t.Helper()
+	if isPanel {
+		t.Skip("panel does not offer vendor wake")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".techo5-store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestOfferable(t *testing.T) {
 	dir := t.TempDir()
 	hPath := filepath.Join(dir, "pryon_stream")
 	ePath := filepath.Join(dir, "vendorwake-exec")
 
-	oldHelper, oldExec, oldBoard, oldStore := helperPath, execPath, currentBoard, storeDir
+	oldHelper, oldExec, oldBoard, oldStore := helperPath, execPath, currentBoard, vendorwake.StoreDir
 	t.Cleanup(func() {
 		helperPath = oldHelper
 		execPath = oldExec
 		currentBoard = oldBoard
-		storeDir = oldStore
+		vendorwake.StoreDir = oldStore
 	})
 	helperPath = hPath
 	execPath = ePath
 	currentBoard = func() string { return "cronos" }
-	storeDir = filepath.Join(dir, "store", "techo5")
-	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+	vendorwake.StoreDir = filepath.Join(dir, "store", "techo5")
+	if err := os.MkdirAll(vendorwake.StoreDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(storeDir, ".techo5-store"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vendorwake.StoreDir, ".techo5-store"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Missing both binaries -> false (inert on Shows today before Phase 3 ships helper).
+	// Missing both binaries -> false.
 	if Offerable() {
 		t.Fatal("Offerable() = true with missing helper and launcher, want false")
 	}
@@ -306,12 +318,24 @@ func TestOfferable(t *testing.T) {
 		t.Fatal("Offerable() = true with missing launcher, want false")
 	}
 
-	// Helper and launcher present on Show (no AdoptScript needed) -> true.
 	if err := os.WriteFile(ePath, []byte("exec"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if !Offerable() {
-		t.Fatal("Offerable() = false on cronos with helper and launcher present, want true")
+
+	if isPanel {
+		if Offerable() {
+			t.Fatal("Offerable() = true on panel build, want false")
+		}
+		return
+	}
+
+	// Helper and launcher present on Shows and Spot (no AdoptScript needed) -> true.
+	for _, board := range []string{"checkers", "cronos", "crown", "athena", "rook"} {
+		b := board
+		currentBoard = func() string { return b }
+		if !Offerable() {
+			t.Fatalf("Offerable() = false on %s with helper and launcher present, want true", b)
+		}
 	}
 
 	// Also true on a Dot (Dots that lost Fire OS get upload too).
@@ -324,73 +348,6 @@ func TestOfferable(t *testing.T) {
 	currentBoard = func() string { return "skylight" }
 	if Offerable() {
 		t.Fatal("Offerable() = true on skylight, want false")
-	}
-}
-
-// A unit whose store did not mount is not offered the upload: the store must be
-// a real directory holding the .techo5-store marker, as the Dot adopt script
-// requires.
-func TestOfferableNeedsTheStore(t *testing.T) {
-	dir := t.TempDir()
-	hPath := filepath.Join(dir, "pryon_stream")
-	ePath := filepath.Join(dir, "vendorwake-exec")
-	for _, p := range []string{hPath, ePath} {
-		if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	oldHelper, oldExec, oldBoard, oldStore := helperPath, execPath, currentBoard, storeDir
-	t.Cleanup(func() {
-		helperPath, execPath, currentBoard, storeDir = oldHelper, oldExec, oldBoard, oldStore
-	})
-	helperPath, execPath = hPath, ePath
-	currentBoard = func() string { return "biscuit" }
-	real := filepath.Join(dir, "store", "techo5")
-
-	storeDir = real
-	if Offerable() {
-		t.Error("offered with no store directory at all")
-	}
-	if err := os.MkdirAll(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if Offerable() {
-		t.Error("offered with a store directory but no .techo5-store marker (store not mounted)")
-	}
-	if err := os.Mkdir(filepath.Join(real, ".techo5-store"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if Offerable() {
-		t.Error("offered with a directory where the marker should be")
-	}
-	if err := os.Remove(filepath.Join(real, ".techo5-store")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "marker"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "marker"), filepath.Join(real, ".techo5-store")); err != nil {
-		t.Fatal(err)
-	}
-	if Offerable() {
-		t.Error("offered with the marker a symlink")
-	}
-	if err := os.Remove(filepath.Join(real, ".techo5-store")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(real, ".techo5-store"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !Offerable() {
-		t.Error("not offered with the store and its marker there")
-	}
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
-	storeDir = link
-	if Offerable() {
-		t.Error("offered with the store directory a symlink")
 	}
 }
 
@@ -456,7 +413,7 @@ func TestStaleStagingIsSweptUnderTheLock(t *testing.T) {
 
 func TestRunAdoptSuccess(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	img := buildValidSystemTar(t, "cronos", "7500123", "PS7500/123", "de-DE")
 	ctx := context.Background()
@@ -510,7 +467,7 @@ func TestRunAdoptSuccess(t *testing.T) {
 
 func TestRunWrongBoard(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	img := buildValidSystemTar(t, "athena", "7500100", "PS7500/100")
 	ctx := context.Background()
@@ -571,7 +528,7 @@ func buildUpdateZip(t *testing.T, preDevice, device string) []byte {
 // build.prop names this one, and the refusal names the model the update is for.
 func TestRunWrongBoardUpdateTarget(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	img := buildUpdateZip(t, "athena", "cronos")
 	ctx := context.Background()
@@ -594,7 +551,7 @@ func TestRunWrongBoardUpdateTarget(t *testing.T) {
 // The same update file adopts on the model it is made for.
 func TestRunUpdateZipForThisBoard(t *testing.T) {
 	withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	img := buildUpdateZip(t, "cronos", "cronos")
 	ctx := context.Background()
@@ -610,7 +567,7 @@ func TestRunUpdateZipForThisBoard(t *testing.T) {
 
 func TestRunIncremental(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	img := buildIncrementalZip(t, "cronos")
 	ctx := context.Background()
@@ -629,7 +586,7 @@ func TestRunIncremental(t *testing.T) {
 func TestRunNoEngine(t *testing.T) {
 	t.Run("no pryon libraries staged", func(t *testing.T) {
 		stagingRoot := withTempStagingRoot(t)
-		storeDir := t.TempDir()
+		storeDir := newTestStore(t)
 
 		img := buildTarImage(t, []tarEntry{
 			{name: "system/build.prop", data: []byte("ro.product.device=cronos\nro.build.display.id=PS7000/1\n")},
@@ -651,7 +608,7 @@ func TestRunNoEngine(t *testing.T) {
 
 	t.Run("adopt reports Found false when libpryon.so absent", func(t *testing.T) {
 		stagingRoot := withTempStagingRoot(t)
-		storeDir := t.TempDir()
+		storeDir := newTestStore(t)
 
 		img := buildTarImage(t, []tarEntry{
 			{name: "system/build.prop", data: []byte("ro.product.device=cronos\nro.build.display.id=PS7000/1\n")},
@@ -675,7 +632,7 @@ func TestRunNoEngine(t *testing.T) {
 
 func TestRunCancelMidway(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	// Make the tar larger than one 4 KiB block so multiple range requests occur.
 	img := buildTarImage(t, []tarEntry{
@@ -728,7 +685,7 @@ func TestRunCancelMidway(t *testing.T) {
 
 func TestRunOneJobGuard(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 
 	img := buildValidSystemTar(t, "cronos", "7500123", "PS7500/123")
 
@@ -786,7 +743,7 @@ func TestRunOneJobGuard(t *testing.T) {
 
 func TestRunCrossProcessLockBusy(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 	img := buildValidSystemTar(t, "athena", "7500123", "PS7500/123")
 
 	lockPath := stagingRoot + ".lock"
@@ -954,7 +911,7 @@ func TestRunBlockOTAFetchCap(t *testing.T) {
 	tarImg := buildValidSystemTar(t, "cronos", "7500123", "PS7500/123")
 	ctx := context.Background()
 	tarJob := newTestJob(t, ctx, &fakeTransport{data: tarImg}, int64(len(tarImg)))
-	if _, err := Run(ctx, tarJob, "cronos", t.TempDir(), nil); err != nil {
+	if _, err := Run(ctx, tarJob, "cronos", newTestStore(t), nil); err != nil {
 		t.Fatalf("Run tar: %v", err)
 	}
 	if got, want := tarJob.Source.MaxFetchBytes(), int64(len(tarImg))*rangefeed.DefaultFetchMultiple; got != want {
@@ -964,7 +921,7 @@ func TestRunBlockOTAFetchCap(t *testing.T) {
 	// Sequential block OTA raises the fetch cap to (BlockOTAMaxPasses + 1) * size.
 	otaImg := buildMinimalBlockOTAZip(t, "checkers")
 	otaJob := newTestJob(t, ctx, &fakeTransport{data: otaImg}, int64(len(otaImg)))
-	storeDir := t.TempDir()
+	storeDir := newTestStore(t)
 	res, err := Run(ctx, otaJob, "checkers", storeDir, nil)
 	if err != nil {
 		t.Fatalf("Run block OTA: %v", err)
@@ -1064,14 +1021,16 @@ func TestBudgetForRAMAndCheckResources(t *testing.T) {
 	}
 
 	// Run refuses before staging when resources are too low.
-	stagingRoot := withTempStagingRoot(t)
-	statfsFreeFunc = func(p string) (string, uint64, error) { return stagingRoot, 32 << 20, nil }
-	img := buildValidSystemTar(t, "biscuit", "7500123", "PS7500/123")
-	job := newTestJob(t, context.Background(), &fakeTransport{data: img}, int64(len(img)))
-	if _, err := Run(context.Background(), job, "biscuit", t.TempDir(), nil); !errors.Is(err, ErrLowResources) {
-		t.Fatalf("Run with low free space: got %v, want ErrLowResources", err)
+	if !isPanel {
+		stagingRoot := withTempStagingRoot(t)
+		statfsFreeFunc = func(p string) (string, uint64, error) { return stagingRoot, 32 << 20, nil }
+		img := buildValidSystemTar(t, "biscuit", "7500123", "PS7500/123")
+		job := newTestJob(t, context.Background(), &fakeTransport{data: img}, int64(len(img)))
+		if _, err := Run(context.Background(), job, "biscuit", newTestStore(t), nil); !errors.Is(err, ErrLowResources) {
+			t.Fatalf("Run with low free space: got %v, want ErrLowResources", err)
+		}
+		assertStagingEmpty(t, stagingRoot)
 	}
-	assertStagingEmpty(t, stagingRoot)
 }
 
 func TestWaitProcessBoundedAndExitGrace(t *testing.T) {
@@ -1152,6 +1111,7 @@ func TestMaxTotalServedBytesAndTextSanitization(t *testing.T) {
 
 func TestRunSubprocessCancelsBothSidesPromptly(t *testing.T) {
 	stagingRoot := withTempStagingRoot(t)
+	storeDir := newTestStore(t)
 	img := buildValidSystemTar(t, "athena", "7500123", "PS7500/123")
 
 	// When ServeRanges encounters a transport timeout, the extractor child and
@@ -1165,7 +1125,7 @@ func TestRunSubprocessCancelsBothSidesPromptly(t *testing.T) {
 	ctx := context.Background()
 	jobTimeout := newTestJob(t, ctx, trTimeout, int64(len(img)))
 	start := time.Now()
-	_, err := Run(ctx, jobTimeout, "athena", t.TempDir(), nil)
+	_, err := Run(ctx, jobTimeout, "athena", storeDir, nil)
 	if !errors.Is(err, rangefeed.ErrTimeout) {
 		t.Fatalf("transport timeout: got %v, want ErrTimeout", err)
 	}
@@ -1193,7 +1153,7 @@ func TestRunSubprocessCancelsBothSidesPromptly(t *testing.T) {
 	jobBlock := newTestJob(t, context.Background(), trBlock, int64(len(img)))
 	errCh := make(chan error, 1)
 	go func() {
-		_, rerr := Run(runCtx, jobBlock, "athena", t.TempDir(), nil)
+		_, rerr := Run(runCtx, jobBlock, "athena", storeDir, nil)
 		errCh <- rerr
 	}()
 
