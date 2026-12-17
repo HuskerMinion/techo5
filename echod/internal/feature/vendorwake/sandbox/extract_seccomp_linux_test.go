@@ -61,6 +61,12 @@ func TestExtractSeccompTablesSanity(t *testing.T) {
 		}
 	}
 
+	// The Go runtime waits with futex_time64 on 32-bit ARM under kernels 5.1 and later (the Show 8
+	// 2nd gen on 6.18): without it the child is killed on its first wait.
+	if nr, ok := armByName["futex_time64"]; !ok || nr != 422 {
+		t.Errorf("ARM allow-list: futex_time64 = %d, %v; want 422", nr, ok)
+	}
+
 	// Dangerous or conditionally-filtered syscalls must NEVER appear in either
 	// unconditional allow-list.
 	deniedNames := []string{

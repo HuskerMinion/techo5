@@ -116,11 +116,14 @@ const (
 	armSysSchedGetscheduler uint32 = 157
 	armSysSchedYield        uint32 = 158
 	armSysFutex             uint32 = 240
-	armSysSchedSetaffinity  uint32 = 241
-	armSysSchedGetaffinity  uint32 = 242
-	armSysRseq              uint32 = 398
-	armSysIoctl             uint32 = 54
-	armSysPersonality       uint32 = 136
+	// futex_time64: Go on 32-bit ARM uses it in place of futex on kernels 5.1 and later (the
+	// Show 8 2nd gen's 6.18 kernel runs 32-bit userspace), from runtime/os_linux32.go.
+	armSysFutexTime64      uint32 = 422
+	armSysSchedSetaffinity uint32 = 241
+	armSysSchedGetaffinity uint32 = 242
+	armSysRseq             uint32 = 398
+	armSysIoctl            uint32 = 54
+	armSysPersonality      uint32 = 136
 
 	// personality values the unit's linker sets (see the filter): PER_LINUX32, and the flag a 32-bit
 	// ARM kernel gives every process.
@@ -245,6 +248,7 @@ var armAllowedSyscalls = []armSyscallEntry{
 	{"sched_getscheduler", armSysSchedGetscheduler},
 	{"sched_yield", armSysSchedYield},
 	{"futex", armSysFutex},
+	{"futex_time64", armSysFutexTime64}, // Go before the exec on kernels 5.1 and later
 	{"sched_setaffinity", armSysSchedSetaffinity},
 	{"sched_getaffinity", armSysSchedGetaffinity},
 

@@ -134,6 +134,9 @@ var extractARMAllowedSyscalls = []extractSyscallEntry{
 	{"madvise", armSysMadvise},
 	{"brk", armSysBrk},
 	{"futex", armSysFutex},
+	// The Go runtime uses futex_time64 instead on kernels 5.1 and later (Show 8 2nd gen on 6.18); without
+	// it the child was killed on its first wait and the setup page said it could not read the file.
+	{"futex_time64", armSysFutexTime64},
 	{"rt_sigaction", armSysRtSigaction},
 	{"rt_sigprocmask", armSysRtSigprocmask},
 	{"rt_sigreturn", armSysRtSigreturn},

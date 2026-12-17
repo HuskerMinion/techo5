@@ -73,6 +73,7 @@ func TestARMSyscallNumbersMatchUnix(t *testing.T) {
 		{"fcntl64", armSysFcntl64, unix.SYS_FCNTL64},
 		{"gettid", armSysGettid, unix.SYS_GETTID},
 		{"futex", armSysFutex, unix.SYS_FUTEX},
+		{"futex_time64", armSysFutexTime64, unix.SYS_FUTEX_TIME64},
 		{"sched_setaffinity", armSysSchedSetaffinity, unix.SYS_SCHED_SETAFFINITY},
 		{"sched_getaffinity", armSysSchedGetaffinity, unix.SYS_SCHED_GETAFFINITY},
 		{"exit_group", armSysExitGroup, unix.SYS_EXIT_GROUP},
