@@ -851,8 +851,9 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 	otaActive := false
 	rootMnt, ok := top["/"]
 	// The Echo Pop (churro) boots a slot that is a directory of the store on UBIFS (the Dots' slot layout):
-	// its root and the store are read-write by design, written only by root (boot.sh, slotctl). Held to:
-	// the root on UBIFS, nothing else on it changed below.
+	// its root and the store are read-write by design, written only by root (boot.sh, slotctl). So there the
+	// root must be on UBIFS, and neither / nor /store has to be read-only (otaActive below); the tmpfs,
+	// debugfs and world-writable checks after this still apply as on every board.
 	ubiSlots := env.board() == "churro"
 	if !ok {
 		fails = append(fails, "/ missing from /proc/mounts")

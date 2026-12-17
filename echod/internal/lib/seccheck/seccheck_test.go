@@ -768,3 +768,26 @@ func TestChurroUBIFSSlotMounts(t *testing.T) {
 		t.Errorf("churro /data without noatime: expected FAIL, got %+v", it)
 	}
 }
+
+// The UBIFS slot rules are the Pop's alone: another board with the same mounts still fails both checks.
+func TestUBIFSSlotMountsOnlyForChurro(t *testing.T) {
+	root, env, _ := buildHealthyFixture(t)
+	env.Board = "donut"
+	mounts := []string{
+		"ubi0:userdata / ubifs rw,noatime 0 0",
+		"ubi0:userdata /data ubifs rw,noatime 0 0",
+		"tmpfs /run tmpfs rw,mode=755 0 0",
+		"tmpfs /tmp tmpfs rw 0 0",
+		"tmpfs /var/log tmpfs rw,mode=755 0 0",
+		"tmpfs /var/tmp tmpfs rw 0 0",
+		"tmpfs /dev/shm tmpfs rw 0 0",
+		"tmpfs /var/lib/bluetooth/AA:BB:CC:DD:EE:FF/cache tmpfs rw,size=4096k,mode=700 0 0",
+	}
+	writeFile(t, root, "proc/mounts", strings.Join(mounts, "\n")+"\n", 0o444)
+	rep := Run(context.Background(), env)
+	for _, id := range []string{"mounts_root_and_tmpfs", "mounts_userdata_emmc"} {
+		if it := itemByID(t, rep, id); it.Status != Fail {
+			t.Errorf("donut with UBIFS mounts: expected %s FAIL, got %+v", id, it)
+		}
+	}
+}
