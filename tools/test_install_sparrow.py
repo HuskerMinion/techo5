@@ -112,30 +112,33 @@ def ext4(tmp, name, files, label='', size=4 * MiB):
         return f.read()
 
 
-FAKE_MTK = r'''#!%s
+FAKE_MTK = r'''
 import os, sys
-args = [a for a in sys.argv[1:] if not a.startswith('--')]
+cmds = sys.argv[2] if sys.argv[1] == 'multi' else ''
 emmc = os.environ['FAKE_EMMC']
 print('EMMC CID:        %s')
-with open(os.environ['FAKE_LOG'], 'a') as log:
-    log.write(' '.join(args) + '\n')
-if args[0] == 'ro':
-    off, n, out = int(args[1]), int(args[2]), args[3]
-    with open(emmc, 'rb') as f:
-        f.seek(off)
-        data = f.read(n)
-    with open(out, 'wb') as f:
-        f.write(data)
-elif args[0] == 'wo':
-    off, n, src = int(args[1]), int(args[2]), args[3]
-    with open(src, 'rb') as f:
-        data = f.read(n)
-    with open(emmc, 'r+b') as f:
-        f.seek(off)
-        f.write(data)
-else:
-    sys.exit('fake mtk: %%s' %% args[0])
-''' % (sys.executable, CID)
+for c in cmds.split(';'):
+    args = c.split(' ')
+    with open(os.environ['FAKE_LOG'], 'a') as log:
+        log.write(' '.join(args) + '\n')
+    if args[0] == 'ro':
+        off, n, out = int(args[1]), int(args[2]), args[3]
+        with open(emmc, 'rb') as f:
+            f.seek(off)
+            data = f.read(n)
+        with open(out, 'wb') as f:
+            f.write(data)
+    elif args[0] == 'wo':
+        off, n, src = int(args[1]), int(args[2]), args[3]
+        with open(src, 'rb') as f:
+            data = f.read(n)
+        with open(emmc, 'r+b') as f:
+            f.seek(off)
+            f.write(data)
+    else:
+        sys.exit('fake mtk: %%s' %% args[0])
+''' % CID
+FAKE_MAIN = 'class ArgHandler:\n    def __init__(self, args, config):\n        pass\n'
 
 
 @unittest.skipUnless(MKE2FS, 'needs mke2fs')
@@ -171,10 +174,14 @@ class Install(unittest.TestCase):
             put('vbmeta_a', ts.vbmeta())
             put('oem_a', oem)
             put('userdata', b'\xa5' * MiB)
-        self.mtk = os.path.join(t, 'mtk')
+        self.mtk = os.path.join(t, 'fake mtkclient', 'mtk.py')
+        os.makedirs(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library'))
         with open(self.mtk, 'w') as f:
             f.write(FAKE_MTK)
-        os.chmod(self.mtk, 0o755)
+        for d in ('mtkclient', 'mtkclient/Library'):
+            open(os.path.join(t, 'fake mtkclient', d, '__init__.py'), 'w').close()
+        with open(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library', 'mtk_main.py'), 'w') as f:
+            f.write(FAKE_MAIN)
         os.environ['FAKE_EMMC'] = self.emmc
         os.environ['FAKE_LOG'] = os.path.join(t, 'mtk.log')
         self.saved = ins.DM_SECTORS
@@ -201,7 +208,7 @@ class Install(unittest.TestCase):
 
     def writes(self):
         with open(os.environ['FAKE_LOG']) as f:
-            return [l.split() for l in f if l.startswith('wo ')]
+            return [ln.split() for ln in f if ln.startswith('wo ')]
 
     def test_an_install_writes_vbmeta_the_store_the_archive_and_slot_a(self):
         before = {n: self.part(n) for n in ('boot_a', 'oem_a', 'seccfg', 'vendor_a')}

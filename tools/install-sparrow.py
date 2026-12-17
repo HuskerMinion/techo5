@@ -66,7 +66,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import (LET_ADD_HELP, LET_ADD_MARKER, Release, ask_name, ask_wifi,  # noqa: E402
                        check_gift, check_let_add, check_let_add_release, confirm, default_dir,
-                       fail, let_add_done, need, new_api_key, note, run_main, step, tool,
+                       fail, let_add_done, new_api_key, note, run_main, step,
                        valid_api_key, wifi_conf, write_private)
 from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
 
@@ -90,6 +90,8 @@ BACKUP_PARTS = ('misc', 'seccfg', 'boot_a', 'vbmeta_a', 'system_a', 'oem_a')
 DM_SECTORS = 1031864
 # The archive /init reads from the start of userdata (tools/linux/sparrow/init: head -c 4194304).
 ARCHIVE_BYTES = 4 << 20
+# The first read: the partition table, and misc and seccfg where the Smart Clock has them.
+HEAD_BYTES = 16 << 20
 STORE_LABEL = b'techo5-store'
 
 KO = ('/system/lib/modules/4.4.95+/kernel/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/'
@@ -119,70 +121,83 @@ def write_bytes(path, data):
 
 # ------------------------------------------------------------------------------------------ mtkclient
 
+# Runs mtkclient's own "multi" command (several commands over one connection to the clock) with its
+# reconnect at high speed switched off, which "multi" has no switch for: on the clock's USB-A to USB-A
+# link that reconnect hangs (the clock's first port, docs/04). argv: mtk.py (or '' for the installed
+# package), then the commands.
+MTK_RUNNER = r"""
+import os, runpy, sys
+mtk_py, cmds = sys.argv[1], sys.argv[2]
+if mtk_py:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(mtk_py)))
+import mtkclient.Library.mtk_main as mm
+class NoReconnect(mm.ArgHandler):
+    def __init__(self, args, config):
+        super().__init__(args, config)
+        config.reconnect = False
+mm.ArgHandler = NoReconnect
+if mtk_py:
+    sys.argv = [mtk_py, 'multi', cmds]
+    runpy.run_path(mtk_py, run_name='__main__')
+else:
+    import mtkclient.mtk
+    sys.argv = ['mtk', 'multi', cmds]
+    sys.exit(mtkclient.mtk.main() or 0)
+"""
+
+
 class Mtk:
-    """bkerler's mtkclient, one command per call. The first call catches the clock in BROM and loads
-    its download agent; the calls after it find the agent running and reuse it. Every read and write
-    is by byte offset on the eMMC's user area, so nothing depends on mtkclient's reading of the
-    partition table."""
+    """bkerler's mtkclient. Each batch is one connection: the clock is caught in BROM once (unplugged,
+    Vol+ held while the USB cable goes in), its download agent loaded, and every read and write of the
+    batch done over it, by byte offset on the eMMC's user area, so nothing depends on mtkclient's
+    reading of the partition table. Once the batch is done the clock has to be caught again."""
 
-    def __init__(self, exe, extra=()):
-        self.cmd, self.extra = tool(exe), list(extra)
+    def __init__(self, mtk_py, python=None):
+        self.mtk_py, self.python = mtk_py, python or sys.executable
         self.cid = None
+        self.batches = 0
 
-    def run(self, *args, what=''):
-        # mtkclient takes its options after the command.
-        r = subprocess.run(self.cmd + [str(a) for a in args] + self.extra, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    def batch(self, folder, ops, what):
+        """ops: ('ro', offset, length, name) or ('wo', offset, length, name), name a file in folder (whose
+        own path may hold spaces: mtkclient splits its commands at spaces, so it runs from there)."""
+        for op in ops:
+            if not re.match(r'^[A-Za-z0-9_.-]+$', op[3]):
+                raise ValueError('mtkclient file name %r' % op[3])
+        if self.batches:
+            note('catch the clock in BROM again: unplug the USB cable, then hold Vol+ and plug it back in')
+        self.batches += 1
+        cmds = ';'.join('%s %d %d %s' % op for op in ops)
+        r = subprocess.run([self.python, '-c', MTK_RUNNER, self.mtk_py or '', cmds], cwd=folder,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         out = r.stdout.decode('utf-8', 'replace')
         m = re.search(r'EMMC CID:\s*([0-9a-fA-F]{32})', out)
         if m:
             self.cid = m.group(1).lower()
-        if r.returncode != 0 or re.search(r'(?i)\b(error|failed)\b', out[-600:]):
-            tail = '\n   '.join(l for l in out.replace('\r', '\n').splitlines()[-6:] if l.strip())
-            fail('mtkclient %s failed%s:\n   %s' % (args[0], (' (%s)' % what) if what else '', tail))
+        bad = re.search(r'(?im)^.*\b(error|failed|traceback)\b.*$', out)
+        if r.returncode != 0 or bad:
+            tail = '\n   '.join(l for l in out.replace('\r', '\n').splitlines()[-8:] if l.strip())
+            fail('mtkclient failed (%s):\n   %s' % (what, tail))
+        for op in ops:
+            if op[0] == 'ro':
+                path = os.path.join(folder, op[3])
+                got = os.path.getsize(path) if os.path.exists(path) else 0
+                if got != op[2]:
+                    fail('mtkclient read %d bytes at %d, not %d (%s)' % (got, op[1], op[2], what))
         return out
 
-    def read(self, offset, length, path, what=''):
-        self.run('ro', offset, length, path, what=what or 'reading %d bytes at %d' % (length, offset))
-        got = os.path.getsize(path) if os.path.exists(path) else 0
-        if got != length:
-            fail('mtkclient read %d bytes at %d, not %d' % (got, offset, length))
-        return path
 
-    def write(self, offset, path, what=''):
-        self.run('wo', offset, os.path.getsize(path), path,
-                 what=what or 'writing %s at %d' % (os.path.basename(path), offset))
-
-
-class Writer:
-    """Everything that writes to the clock goes through here. In a dry run it prints the command and
-    does nothing."""
-
-    def __init__(self, mtk, dry_run):
-        self.mtk, self.dry_run = mtk, dry_run
-
-    def write(self, offset, path, what):
-        if self.dry_run:
-            print('   would run: mtk wo %d %d %s   (%s)' % (offset, os.path.getsize(path), path, what))
-            return
-        self.mtk.write(offset, path, what)
-
-
-def write_checked(w, mtk, offset, path, work, what, check=None):
-    """A write, then the same bytes read back and compared: all of them, or check=(head, tail) bytes of
-    each end, for an image too large to read back whole over BROM's link."""
-    w.write(offset, path, what)
-    if w.dry_run:
-        return
+def read_back_ops(offset, path, name, check=None):
+    """The reads that check a write: all of it, or check=(head, tail) bytes of each end, for an image too
+    large to read back whole over BROM's link. ('ro', ...) ops, and the bytes each should hold."""
     size = os.path.getsize(path)
-    rb = os.path.join(work, 'readback.bin')
     spans = [(0, size)] if not check else [(0, min(check[0], size)), (max(0, size - check[1]), min(check[1], size))]
+    ops, want = [], []
     with open(path, 'rb') as f:
-        for start, n in spans:
+        for i, (start, n) in enumerate(spans):
             f.seek(start)
-            want = f.read(n)
-            if read_file(mtk.read(offset + start, n, rb, 'reading %s back' % what)) != want:
-                fail('%s did not read back as written; run this again (the backup is kept)' % what)
-    os.remove(rb)
+            want.append(f.read(n))
+            ops.append(('ro', offset + start, n, '%s-rb%d.bin' % (name, i)))
+    return ops, want
 
 
 # ------------------------------------------------------------------------------------------ GPT
@@ -322,9 +337,9 @@ def make_backup(mtk, parts, gpt_head, folder, full):
     sums = []
     write_bytes(os.path.join(folder, 'gpt.bin'), gpt_head)
     sums.append('%s  gpt.bin' % hashlib.sha256(gpt_head).hexdigest())
+    mtk.batch(folder, [('ro', p.offset, p.size, p.name + '.bin.partial') for p in take], 'the backup')
     for p in take:
         path = os.path.join(folder, p.name + '.bin')
-        mtk.read(p.offset, p.size, path + '.partial', 'reading %s (%d MiB)' % (p.name, p.size >> 20))
         os.replace(path + '.partial', path)
         sums.append('%s  %s' % (sha256_file(path), p.name + '.bin'))
         note('%s: %d MiB' % (p.name, p.size >> 20))
@@ -555,9 +570,8 @@ def main(argv=None):
     ap.add_argument('--force', action='store_true', help='do not ask before writing')
     ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
     ap.add_argument('--work', default=default_dir('TECHO5_WORK', 'build'))
-    ap.add_argument('--mtk', default='mtk', help="bkerler's mtkclient (default: mtk on the PATH)")
-    ap.add_argument('--mtk-arg', action='append', default=None, help='an argument for every mtkclient call '
-                    '(default: --noreconnect, which keeps BROM\'s slower link; repeat for more)')
+    ap.add_argument('--mtk', default='', help="mtkclient's mtk.py, in a checkout of bkerler's mtkclient (default: the "
+                    'mtkclient package installed in the Python this runs with)')
     a = ap.parse_args(argv)
     check_gift(a, **{'--name': a.name, '--wifi': a.wifi, '--wifi-passphrase-file': a.wifi_passphrase_file,
                      '--key-file': a.key_file, '--ssh-key': a.ssh_key})
@@ -576,8 +590,12 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 1. checks
     step('checks')
-    need(a.mtk, "install bkerler's mtkclient, at the commit the docs use: "
-         'pip install git+https://github.com/bkerler/mtkclient@%s' % MTK_COMMIT)
+    if a.mtk and not os.path.exists(a.mtk):
+        fail('nothing at %s' % a.mtk)
+    if not a.mtk and subprocess.run([sys.executable, '-c', 'import mtkclient.mtk'], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL).returncode != 0:
+        fail("bkerler's mtkclient is not installed in this Python (%s): pip install "
+             'git+https://github.com/bkerler/mtkclient@%s, or pass --mtk with a checkout\'s mtk.py' % (sys.executable, MTK_COMMIT))
     for path in [x for x in (a.system, a.backup) if x]:
         if not os.path.exists(path):
             fail('nothing at %s' % path)
@@ -592,10 +610,14 @@ def main(argv=None):
             fail('%s does not look like one SSH public key' % a.ssh_key)
         note('SSH key: %s (SSH is switched on)' % a.ssh_key)
     os.makedirs(a.work, exist_ok=True)
-    mtk = Mtk(a.mtk, ['--noreconnect'] if a.mtk_arg is None else a.mtk_arg)
+    mtk = Mtk(a.mtk)
+    work = os.path.abspath(a.work)
     note('looking for the clock in BROM: unplug it, then hold Vol+ and plug in the USB cable from this computer')
-    head_path = mtk.read(0, 34 * SECTOR, os.path.join(a.work, 'sparrow-gpt.bin'), 'reading the partition table')
-    gpt_head = read_file(head_path)
+    # The start of the eMMC, in one go: the partition table, and on the Smart Clock misc and seccfg too
+    # (both within the first 16 MiB); read again after the table if a layout puts them further out.
+    mtk.batch(work, [('ro', 0, HEAD_BYTES, 'sparrow-head.bin')], 'reading the partition table')
+    head = read_file(os.path.join(work, 'sparrow-head.bin'))
+    gpt_head = head[:34 * SECTOR]
     try:
         parts = read_gpt(gpt_head)
     except GPTError as e:
@@ -609,8 +631,15 @@ def main(argv=None):
     uid = unit_id(mtk.cid)
     note('clock: eMMC %d MiB, %d partitions; backups under the id %s' % (
         (parts[-1].last + 34) >> 11, len(parts), uid))
-    seccfg_path = mtk.read(by['seccfg'].offset, SECTOR, os.path.join(a.work, 'sparrow-seccfg.bin'), 'reading seccfg')
-    unlocked = seccfg_unlocked(read_file(seccfg_path))
+    if by['seccfg'].offset + SECTOR > HEAD_BYTES or by['misc'].offset + 4096 > HEAD_BYTES:
+        mtk.batch(work, [('ro', by['seccfg'].offset, SECTOR, 'sparrow-seccfg.bin'),
+                         ('ro', by['misc'].offset, 4096, 'sparrow-misc-now.bin')], 'reading seccfg and misc')
+        seccfg_data = read_file(os.path.join(work, 'sparrow-seccfg.bin'))
+        misc_now = read_file(os.path.join(work, 'sparrow-misc-now.bin'))
+    else:
+        seccfg_data = head[by['seccfg'].offset:by['seccfg'].offset + SECTOR]
+        misc_now = head[by['misc'].offset:by['misc'].offset + 4096]
+    unlocked = seccfg_unlocked(seccfg_data)
     if unlocked is None:
         fail('seccfg is not one this installer knows. Nothing was written.')
     if not unlocked:
@@ -687,8 +716,6 @@ def main(argv=None):
         if dm * SECTOR < os.path.getsize(system):
             fail("the store image is larger than this clock's dm-0 (%d sectors)" % dm)
         # misc as it is on the clock now, not the backup's: a backup made before (--backup) is older.
-        misc_now = read_file(mtk.read(by['misc'].offset, 4096, os.path.join(a.work, 'sparrow-misc-now.bin'),
-                                      'reading misc'))
         misc_new = ab_active_a(misc_now)
         if misc_new is None:
             fail("misc holds no A/B record this installer knows. Nothing was written.")
@@ -726,7 +753,6 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 6. write
     step('write')
-    w = Writer(mtk, False)
     if gift:
         pass
     elif let_add:
@@ -736,24 +762,44 @@ def main(argv=None):
         note('Home Assistant key: new, in %s' % key_file)
     else:
         note('Home Assistant key: the one in %s' % key_file)
-    vb_pad = os.path.join(a.work, 'sparrow-vbmeta-write.bin')
-    write_bytes(vb_pad, read_file(vbmeta))
-    write_checked(w, mtk, vb.offset, vb_pad, a.work, 'vbmeta_a')
-    note('vbmeta_a written and read back')
-    note('writing the store image (%d MiB) into system_a; mtkclient shows its progress'
-         % (os.path.getsize(system) >> 20))
-    write_checked(w, mtk, sa.offset, system, a.work, 'the store image', check=(4 << 20, 1 << 20))
-    note('the store image is in system_a, its start and end read back')
-    arch = os.path.join(a.work, 'sparrow-archive.bin')
-    write_private(arch, archive(settings_files(gift, a.name or '', psk or '', wifi, let_add, pub), lenovo))
+    # Every write and its read back in one connection; checked once it is done.
+    files = {'sparrow-w-vbmeta.bin': read_file(vbmeta),
+             'sparrow-w-archive.bin': archive(settings_files(gift, a.name or '', psk or '', wifi, let_add, pub), lenovo),
+             'sparrow-w-misc.bin': misc_new[:4096]}
+    for n, data in list(files.items()):
+        write_private(os.path.join(work, n), data)
+    sys_name = os.path.basename(system)
+    if os.path.dirname(os.path.abspath(system)) != work or not re.match(r'^[A-Za-z0-9_.-]+$', sys_name):
+        sys_name = 'sparrow-w-system.img'
+        shutil.copyfile(system, os.path.join(work, sys_name))
+        files[sys_name] = None
+    sys_path = os.path.join(work, sys_name)
+    plan = [(vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a', None),
+            (sa.offset, sys_name, 'the store image', (4 << 20, 1 << 20)),
+            (ud.offset, 'sparrow-w-archive.bin', 'the archive at the start of userdata', None),
+            (mi.offset, 'sparrow-w-misc.bin', "the A/B record in misc", None)]
+    ops, checks = [], []
+    for off, n, what, check in plan:
+        path = os.path.join(work, n)
+        ops.append(('wo', off, os.path.getsize(path), n))
+        rops, want = read_back_ops(off, path, n.rsplit('.', 1)[0], check)
+        ops += rops
+        checks.append((what, rops, want))
+    note('writing vbmeta_a, the store image (%d MiB), the archive and misc, and reading each back, in one go;\n'
+         '   mtkclient shows its progress' % (os.path.getsize(sys_path) >> 20))
     try:
-        write_checked(w, mtk, ud.offset, arch, a.work, 'the archive at the start of userdata')
+        mtk.batch(work, ops, 'writing')
+        for what, rops, want in checks:
+            for op, data in zip(rops, want):
+                if read_file(os.path.join(work, op[3])) != data:
+                    fail('%s did not read back as written; run this again (the backup is kept)' % what)
+            note('%s: written and read back' % what)
     finally:
-        os.remove(arch)
-    note("the settings and this clock's files are at the start of userdata")
-    misc_path = os.path.join(a.work, 'sparrow-misc.bin')
-    write_bytes(misc_path, misc_new[:4096])
-    write_checked(w, mtk, mi.offset, misc_path, a.work, 'the A/B record in misc')
+        for n in list(files) + [op[3] for _, rops, _ in checks for op in rops]:
+            try:
+                os.remove(os.path.join(work, n))
+            except OSError:
+                pass
     note('slot a is the active slot, with its tries')
 
     # ------------------------------------------------------------------------------------ 7. start
