@@ -175,7 +175,7 @@ func (s *Screen) Tap(i int, entity string, now time.Time) bool {
 	if !ok {
 		return false
 	}
-	if p := describe(t, tileOptions(t)); !p.Taps {
+	if p := describe(t, tileOptions(t), screenLang()); !p.Taps {
 		return false
 	} else if p.Detail {
 		return true

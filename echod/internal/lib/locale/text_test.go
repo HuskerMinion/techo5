@@ -67,7 +67,10 @@ func TestUICatalogs(t *testing.T) {
 				t.Errorf("%s: unknown key %s", lang, key)
 			}
 			if value == "" {
-				t.Errorf("%s: empty translation %s", lang, key)
+				if !waitsForASpeaker(lang, key) {
+					t.Errorf("%s: empty translation %s", lang, key)
+				}
+				continue
 			}
 			if !reflect.DeepEqual(formats.FindAllString(english, -1), formats.FindAllString(value, -1)) {
 				t.Errorf("%s/%s: format arguments differ", lang, key)
@@ -181,7 +184,7 @@ func TestJapaneseDatesAndWeather(t *testing.T) {
 }
 
 // completeCatalogs are the screen languages translated in full. A key added to uiEnglish has to be
-// added to each of them too, or that line shows in English on their screens.
+// added to each of them too, translated, or that line shows in English on their screens.
 var completeCatalogs = []string{"ca", "ca-valencia", "de", "es", "fr", "gl", "it", "ja", "pl", "ro", "tr"}
 
 func TestCompleteCatalogsHaveEveryKey(t *testing.T) {
@@ -193,13 +196,44 @@ func TestCompleteCatalogsHaveEveryKey(t *testing.T) {
 		}
 		var missing []string
 		for key := range uiEnglish {
-			if catalog[key] == "" {
+			if v, ok := catalog[key]; !ok || v == "" && !waitsForASpeaker(lang, key) {
 				missing = append(missing, key)
 			}
 		}
 		if len(missing) > 0 {
 			slices.Sort(missing)
 			t.Errorf("%s: %d keys not translated: %s", lang, len(missing), strings.Join(missing, " "))
+		}
+	}
+}
+
+// waitingForASpeaker are the keys a catalog may leave empty, by language, as a prefix: words added
+// before anybody who speaks the language could check them (#1008's tile words). They show in English
+// until then and count as untranslated in docs/translating.md. Every other key is translated, so a
+// translation lost later fails here. A language comes off once its keys are filled.
+var waitingForASpeaker = map[string]string{
+	"ca": "tessera_", "ca-valencia": "tessera_", "es": "tessera_", "fr": "tessera_", "gl": "tessera_",
+	"it": "tessera_", "ja": "tessera_", "pl": "tessera_", "ro": "tessera_", "tr": "tessera_",
+}
+
+func waitsForASpeaker(lang, key string) bool {
+	prefix, ok := waitingForASpeaker[lang]
+	return ok && strings.HasPrefix(key, prefix)
+}
+
+// A language waits only while it has an empty key under its prefix: one filled in full comes off the
+// list, so that a key lost there later is caught.
+func TestWaitingForASpeakerIsStillWaiting(t *testing.T) {
+	for lang, prefix := range waitingForASpeaker {
+		waiting := false
+		for key, v := range uiTranslations[lang] {
+			if v == "" && strings.HasPrefix(key, prefix) {
+				waiting = true
+				break
+			}
+		}
+		if !waiting {
+			t.Errorf("%s: every %s key is translated; take %s off waitingForASpeaker", lang, prefix, lang)
 		}
 	}
 }

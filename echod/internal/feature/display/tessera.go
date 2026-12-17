@@ -534,13 +534,14 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	}
 	r.mdiIconIn(t.Icon, ring, sc(30), ic)
 
-	// A switch at the top right, for something a tap turns on and off; a lock asking to be sure says
-	// what the second tap does there.
+	// A switch at the top right, for something a tap turns on and off; a lock or a cover asking to be
+	// sure says what the second tap does there: Unlock, or Open.
 	// The button where it fits beside the badge: the tint and the words say it on a narrow tile.
-	pill := t.Confirm && b.Max.X-pad-r.width(r.faces().button, tr("ui_unlock"))-r.s(44) > ring.Max.X+r.s(8)
+	again := confirmLabel(t.Entity)
+	pill := t.Confirm && b.Max.X-pad-r.width(r.faces().button, again)-r.s(44) > ring.Max.X+r.s(8)
 	switch {
 	case pill:
-		r.pillButton(b.Max.X-pad, ring.Min.Y+badge/2, tr("ui_unlock"), btnDanger)
+		r.pillButton(b.Max.X-pad, ring.Min.Y+badge/2, again, btnDanger)
 	case t.Confirm:
 	case t.Taps && toggles(t.Entity) && !t.Gone:
 		sw := image.Rect(b.Max.X-pad-r.s(sc(46)), ring.Min.Y+(badge-r.s(sc(26)))/2, b.Max.X-pad, ring.Min.Y+(badge+r.s(sc(26)))/2)
@@ -636,7 +637,7 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		right := b.Min.X + pad + room
 		switch {
 		case pill:
-			right = min(right, b.Max.X-pad-r.width(r.faces().button, tr("ui_unlock"))-r.s(52))
+			right = min(right, b.Max.X-pad-r.width(r.faces().button, again)-r.s(52))
 		case t.Taps && toggles(t.Entity) && !t.Gone:
 			right = min(right, b.Max.X-pad-r.s(sc(46))-r.s(8))
 		}
@@ -1070,4 +1071,13 @@ func (r *paint) setpointText(v float64, size, room int) (font.Face, string) {
 		}
 	}
 	return face, s
+}
+
+// confirmLabel is what the button on a tile asking to be sure says the second tap does: a cover
+// opens, a lock unlocks.
+func confirmLabel(entity string) string {
+	if tesseraDomain(entity) == "cover" {
+		return tr("ui_open")
+	}
+	return tr("ui_unlock")
 }

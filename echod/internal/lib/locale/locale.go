@@ -478,8 +478,9 @@ func Sky(cond, lang string) string {
 	if s, ok := english[cond]; ok {
 		return s
 	}
-	// "sunny", "cloudy", "rainy", "pouring", "fog", "hail", "snowy", "windy", "lightning"…
-	return up(cond)
+	// "sunny", "cloudy", "rainy", "pouring", "fog", "hail", "snowy", "windy", "lightning"…, and an
+	// integration's own condition in words: "heavy_rain" as "Heavy rain".
+	return up(strings.ReplaceAll(cond, "_", " "))
 }
 
 // Upper is s in capitals as lang writes them. Turkish capitalizes i as a dotted İ (and ı as I), which
