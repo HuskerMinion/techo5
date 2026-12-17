@@ -125,7 +125,7 @@ static void path_n(char *out, const char *pre, int n, const char *post)
 }
 
 #ifdef T5_UBI_PROD
-/* 0 if a write open of /dev/mtd<mtd> fails with EACCES (the TECHO5 raw-MTD lock). Opens only. */
+/* 1 if a write open of /dev/mtd<mtd> fails with EACCES (the TECHO5 raw-MTD lock), else 0. Opens only. */
 static int mtd_lock_ok(int mtd)
 {
 	char dev[32];
@@ -174,14 +174,19 @@ static int vol_write_open(const char *name)
 	return found == 1 ? err : -1;
 }
 
-/* 0 if the lock is live on the attached ubi0: tee1 refused (EROFS), userdata allowed, raw MTD refused. */
-static int lock_selftest(int mtd)
+/* 0 if the lock is live on the attached ubi0: tee1 refused (EROFS), userdata allowed, raw MTD refused.
+ * in_use: ubi0 was found already attached, so userdata may already have its one writer (UBIFS): EBUSY there
+ * also means "not refused by the allow-list". */
+static int lock_selftest(int mtd, int in_use)
 {
+	int u;
+
 	if (vol_write_open("tee1") != EROFS) {
 		say("tee1 was not refused for writing with EROFS: the UBI write allow-list is NOT active", 0);
 		return 1;
 	}
-	if (vol_write_open("userdata") != 0) {
+	u = vol_write_open("userdata");
+	if (u != 0 && !(in_use && u == EBUSY)) {
 		say("userdata could not be opened for writing", 0);
 		return 1;
 	}
@@ -195,8 +200,10 @@ static int detach_ubi0(void)
 	int32_t dev = 0;
 
 	fd = open("/dev/ubi_ctrl", O_RDONLY, 0);
-	if (fd < 0)
+	if (fd < 0) {
+		say("DETACH FAILED: cannot open /dev/ubi_ctrl; ubi0 stays attached with an unverified lock", 0);
 		return 1;
+	}
 	for (i = 0; i < 20; i++) {
 		if (ioctl(fd, UBI_IOCDET, &dev) == 0 || ro_mode() < 0)
 			break;
@@ -229,16 +236,17 @@ int main(void)
 			long m;
 
 			if (rd("/sys/class/ubi/ubi0/mtd_num", b, sizeof(b)) || (m = num(b)) < 0 ||
-			    lock_selftest((int)m)) {
+			    lock_selftest((int)m, 1)) {
 				say("ubi0 already attached read-write but the lock self-test FAILED: detaching", 0);
 				detach_ubi0();
 				return 1;
 			}
 			say("ubi0 already attached read-write; UBI lock self-test passed", 0);
 			return 0;
-#endif
+#else
 			say(WANT_RO ? "ubi0 already attached read-only" : "ubi0 already attached read-write", 0);
 			return 0;
+#endif
 		}
 		say("ubi0 is attached in the other mode: refusing", 0);
 		return 1;
@@ -314,7 +322,7 @@ int main(void)
 	}
 #ifdef T5_UBI_PROD
 	close(fd);
-	if (lock_selftest(ubi)) {
+	if (lock_selftest(ubi, 0)) {
 		if (detach_ubi0() == 0)
 			say("UBI lock self-test FAILED: detached ubi0 again (no storage this boot)", 0);
 		return 1;
@@ -322,8 +330,9 @@ int main(void)
 	say("UBI lock self-test passed (tee1 EROFS, userdata writable, raw mtd EACCES)", 0);
 	say("attached ubi0 READ-WRITE (ro_mode=0)", 0);
 	return 0;
-#endif
+#else
 	close(fd);
 	say(WANT_RO ? "attached ubi0 read-only (ro_mode=1)" : "attached ubi0 READ-WRITE (ro_mode=0)", 0);
 	return 0;
+#endif
 }
