@@ -647,6 +647,11 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		}
 		gap := r.s(sc(9))
 		ha, hb := top.Metrics().Ascent.Ceil(), low.Metrics().Ascent.Ceil()
+		if second == "" {
+			// A second line set to Nothing (#1048): the name alone, centered on the badge.
+			r.text(top, r.fit(top, first, right-x), x, ring.Min.Y+(badge-ha)/2+ha, firstC)
+			return zones
+		}
 		y := ring.Min.Y + (badge-(ha+gap+hb))/2 + ha
 		r.text(top, r.fit(top, first, right-x), x, y, firstC)
 		r.text(low, r.fit(low, second, right-x), x, y+gap+hb, pal.sub)

@@ -139,6 +139,10 @@ type options struct {
 	Fit     string `json:"fit"`
 	Overlay string `json:"overlay"`
 	Refresh int    `json:"refresh"`
+	// Sub is the tile's second line as the editor set it: auto (the line worked out here), none (an
+	// empty line), text:<words>, or attr:<name>, a value of the entity the add-on sends finished, in the
+	// state's extras as s (#1048).
+	Sub string `json:"sub"`
 	// Plugin is a plugin tile's own options, with the defaults of its manifest.
 	Plugin json.RawMessage `json:"plugin"`
 }
@@ -311,6 +315,25 @@ func iconName(raw json.RawMessage) (string, bool) {
 	return "", false
 }
 
+// chosenSub is the second line the editor chose for a tile, and whether it chose one: none is an empty
+// line on purpose, text:<words> those words, attr:<name> the line the add-on worked out and sent in the
+// extras (x.s). Auto, or nothing, leaves the line worked out here, and so does a value that is a moment in
+// time, which comes as seconds (x.sm). A reading's value is the reading itself, so the caller
+// leaves a reading's tile as it is.
+func chosenSub(choice string, x map[string]any) (string, bool) {
+	switch {
+	case choice == "none":
+		return "", true
+	case strings.HasPrefix(choice, "text:"):
+		return strings.TrimPrefix(choice, "text:"), true
+	case strings.HasPrefix(choice, "attr:"):
+		if _, at := num(x, "sm"); !at {
+			return str(x, "s"), true
+		}
+	}
+	return "", false
+}
+
 // attrs is a tile's attributes, decoded.
 func attrs(raw json.RawMessage) map[string]any {
 	m := map[string]any{}
@@ -378,6 +401,9 @@ func describe(t Tile, o options, lang string) Placed {
 	p.On = lit(d, state)
 	p.Value = words(lang, d, state, a)
 	p.Reading = d == "sensor" || d == "input_number" || d == "number" || d == "weather"
+	if line, ok := chosenSub(o.Sub, attrs(t.X)); ok && !p.Reading {
+		p.Value = line
+	}
 	_, p.Taps = tapService(t.Entity, state)
 	if _, ok := PageOf(t.Entity); ok {
 		p.Taps = true // Tessera's "go to page" tile
