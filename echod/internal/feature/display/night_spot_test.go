@@ -23,7 +23,7 @@ import (
 // hour.
 func spotNightDisplay(t *testing.T, night bool) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := time.Now().Hour()
 	window := fmt.Sprintf("%d-%d", (h+23)%24, (h+2)%24) // an hour either side of now
 	if !night {
@@ -170,7 +170,7 @@ func TestChoosingDimTakesTheSpotNightClockDown(t *testing.T) {
 // The Spot's hours: none set is 22:00 to 07:00, as it always was, and Never is a value of its own,
 // which the action's two empty times set.
 func TestTheSpotNightHours(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if nightHoursSet() != defaultNight || nightHoursLabel(nightHoursSet()) != "22:00 – 07:00" {
 		t.Errorf("no hours set: %q, shown as %q", nightHoursSet(), nightHoursLabel(nightHoursSet()))
 	}

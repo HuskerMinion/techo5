@@ -38,7 +38,7 @@ func TestFitChipsSkipsOnlyTheOneThatDoesNotFit(t *testing.T) {
 // it, and the tiny one when that fits more; Small never goes tiny, so a chip that does not fit drops
 // off; Tiny is tiny even when everything would fit in small.
 func TestGlanceChipSize(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() { _ = config.Set().Screen().GlanceChipSize("") })
 	draw := func(size string, chips []home.Chip) *image.RGBA {
@@ -90,7 +90,7 @@ func TestGlanceChipSize(t *testing.T) {
 // strip puts the chips in a row over the strip, and the date moves up clear of them wherever the clock
 // sits.
 func TestChipsWhileMusicPlays(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().GlanceWithMusic("")

@@ -17,7 +17,7 @@ import (
 
 // Mockups of every clock style on the Spot at each Clock position, over a stand-in photo (MOCK_OUT).
 func TestMockSpotClockPlaces(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	out := os.Getenv("MOCK_OUT")
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
@@ -61,7 +61,7 @@ func TestMockSpotClockPlaces(t *testing.T) {
 // Mockups of the Nixie, Stack and Overlap styles on the Spot's plain ground, at 12 and 24 hours, the
 // 24-hour one with a timer running and music playing (MOCK_OUT).
 func TestMockSpotPlainStyles(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() { clock24.Store(false) })
 	out := os.Getenv("MOCK_OUT")

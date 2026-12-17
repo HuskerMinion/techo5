@@ -21,7 +21,7 @@ import (
 )
 
 func TestDrawerTranslationsKeepNamesAndActions(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range []string{"en", "ja", "pt", "en", "ja"} {
 		_ = config.Set().Screen().Language(lang)
@@ -73,7 +73,7 @@ func TestDrawerTranslationsKeepNamesAndActions(t *testing.T) {
 }
 
 func TestJapaneseDrawerEmptyAndProgressStates(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	_ = config.Set().Screen().Language("ja")
 	for _, tab := range []int{drawerCameras, drawerRadio, drawerAnnounce, drawerCall} {
@@ -124,7 +124,7 @@ func TestJapaneseDrawerEmptyAndProgressStates(t *testing.T) {
 }
 
 func TestDrawerCameraControlsAndAnnouncementCounts(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range []string{"en", "ja", "pt"} {
 		_ = config.Set().Screen().Language(lang)
@@ -162,7 +162,7 @@ func (f drawerJapaneseFace) GlyphAdvance(r rune) (fixed.Int26_6, bool) {
 func (drawerJapaneseFace) Kern(rune, rune) fixed.Int26_6 { return 0 }
 
 func TestJapaneseDrawerLayoutFitsShow5(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	_ = config.Set().Screen().Language("ja")
 	r := testRenderer()

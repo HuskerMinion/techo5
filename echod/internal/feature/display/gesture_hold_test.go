@@ -14,7 +14,7 @@ import (
 // A finger held on the plain clock tells Home Assistant while the switch is on, and only then; and the
 // clock says so for a moment, where a hold that is not told leaves it as it was.
 func TestAHoldOnTheClockIsTold(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	var told []string
 	was := fireGesture
 	fireGesture = func(name string) { told = append(told, name) }

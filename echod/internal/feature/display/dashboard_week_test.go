@@ -20,7 +20,7 @@ import (
 // The Dashboard style with a week of events, and with none, on a 12-hour clock and under a timer, draws
 // in every screen language on both panels; with SHOW_PREVIEW set, each is written there (dashboard-week-es-show8.png and so on) to look at.
 func TestDashboardWeekDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().ClockStyle(styleDashboard); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ var dashSizes = []image.Point{{showWide, showHigh}, {show8Wide, show8High}, {sky
 // The temperature now keeps one place all day and for any reading: on a 12-hour clock it does not
 // jump when the hour gains a digit, and a three-figure reading sits where a two-figure one does.
 func TestDashboardTemperatureStaysPut(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { clock24.Store(false) })
 	for _, h24 := range []bool{false, true} {
 		clock24.Store(h24)
@@ -168,7 +168,7 @@ func TestDashboardTemperatureStaysPut(t *testing.T) {
 // Without room for the coming days, the weather is the line under the date, which has the temperature
 // in it: the temperature now is not drawn a second time.
 func TestDashboardTemperatureOnce(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 6, 9, 57, 0, 0, time.Local)
 	withTimer := dashScene(at, "72°", true, nil)
 	withTimer.timers = []timer.Countdown{{Name: "Pasta", Left: 4 * time.Minute, Total: 10 * time.Minute, Active: true}}
@@ -195,7 +195,7 @@ func TestDashboardTemperatureOnce(t *testing.T) {
 // The agenda's tap area starts right of the middle of the screen, where a tap starts Assist, whether
 // the weather is known or not; and a tap on the temperature opens the forecast, wherever it sits.
 func TestDashboardTapsLeaveTheMiddle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { clock24.Store(false) })
 	at := time.Date(2026, 10, 6, 21, 48, 0, 0, time.Local)
 	for _, h24 := range []bool{false, true} {
@@ -219,7 +219,7 @@ func TestDashboardTapsLeaveTheMiddle(t *testing.T) {
 
 // Without the coming days' row, the divider still runs down beside the last event drawn.
 func TestDashboardDividerBesideTheEvents(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 6, 9, 57, 0, 0, time.Local)
 	withTimer := dashScene(at, "72°", true, dashEvents(at, 1, 8, false))
 	withTimer.timers = []timer.Countdown{{Name: "Pasta", Left: 4 * time.Minute, Total: 10 * time.Minute, Active: true}}
@@ -240,7 +240,7 @@ func TestDashboardDividerBesideTheEvents(t *testing.T) {
 
 // Events past the ones that fit change nothing drawn: the names column is sized from those shown.
 func TestDashboardHiddenEventsChangeNothing(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 6, 9, 57, 0, 0, time.Local)
 	for size, fit := range map[image.Point]int{{showWide, showHigh}: 4, {show8Wide, show8High}: 7} {
 		draw := func(next []hass.Event) []byte {

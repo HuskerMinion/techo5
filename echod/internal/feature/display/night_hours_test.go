@@ -12,7 +12,7 @@ import (
 // nightTestDisplay is a screen with the night's Home Assistant settings, and a fresh config.
 func nightTestDisplay(t *testing.T) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	d.nightHours = nightHoursSelect(d)
 	d.nightStart, d.nightEnd = nightEndSelect(d, true), nightEndSelect(d, false)

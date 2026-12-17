@@ -114,7 +114,7 @@ func TestSkinCardsPreviews(t *testing.T) {
 // each PNG is written there as skin-fieldnotes-*.png.
 func TestFieldNotesPreviews(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	oldPreview := skinPreview
 	t.Cleanup(func() {
 		skinPreview = oldPreview

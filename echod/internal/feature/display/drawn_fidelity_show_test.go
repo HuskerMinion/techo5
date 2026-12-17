@@ -39,7 +39,7 @@ func markdownView() dashboard.Drawn {
 func dashboardMarked(md string) []dashboard.TextLine { return dashboard.MarkText(md) }
 
 func TestDrawnMarkdownPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := goldenDraw(t, "dash-markdown-show8", show8Wide, show8High, drawnScene(markdownView()))
 	// The body is drawn smaller than a tile's name, and a heading larger than the body.
 	mf := r.markedFaces()
@@ -53,7 +53,7 @@ func TestDrawnMarkdownPreview(t *testing.T) {
 
 // A bullet's words wrap under its words, not under its dot, and a gap is half a line.
 func TestDrawnMarkdownLayout(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
 	lines := dashboard.MarkText("one\n\ntwo")
 	_, h := r.layoutMarked(lines, 400)
@@ -99,7 +99,7 @@ func iconsView() dashboard.Drawn {
 }
 
 func TestDrawnIconsPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	goldenDraw(t, "dash-icons-show8", show8Wide, show8High, drawnScene(iconsView()))
 }
 
@@ -125,7 +125,7 @@ func forecastView() dashboard.Drawn {
 }
 
 func TestDrawnForecastPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := goldenDraw(t, "dash-forecast-show8", show8Wide, show8High, drawnScene(forecastView()))
 	// A narrow card, the Spot's column, fits fewer days than the five a wide one shows.
 	if wide, narrow := r.daysAcross(560, 1), r.daysAcross(220, 1); wide < 5 || narrow >= 5 || narrow < 2 {
@@ -170,6 +170,6 @@ func templateColorView(t *testing.T) dashboard.Drawn {
 }
 
 func TestDrawnTemplateColorPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	goldenDraw(t, "dash-template-color-show8", show8Wide, show8High, drawnScene(templateColorView(t)))
 }

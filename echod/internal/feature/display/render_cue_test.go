@@ -148,7 +148,7 @@ func TestCuePreviews(t *testing.T) {
 	applyTheme(current())
 
 	// The corner timer and the alert badge, at the top right.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().TimerStyle(timerCorner); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestCueLightPlace(t *testing.T) {
 // transport, the Tessera page's dots - so a tap on those still does what it does; with none, they go
 // to the screen's foot.
 func TestCaptionsSitAboveTheFootControls(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 20, 9, 30, 0, 0, time.Local)
 	radio := home.Radio{Now: "KXYZ 101.1", Title: "Take It Easy", Artist: "Eagles"}
 	for _, c := range []struct {
@@ -312,7 +312,7 @@ func TestCaptionsSitAboveTheFootControls(t *testing.T) {
 
 // A tap on the captions puts them away; a tap anywhere else is left to the page under them.
 func TestCaptionsTap(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
 	at := time.Now()
 	d.r.draw(scene{now: at, since: at, phase: "idle", cue: "replying", reply: "It's noon."})

@@ -24,7 +24,7 @@ var sensorRise, sensorSet = time.Date(2026, 9, 16, 9, 12, 0, 0, time.Local), tim
 // state is written: ISO 8601, in UTC with its offset.
 func withSunSensors(t *testing.T) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Home().SunEntities(testRiseSensor, testSetSensor); err != nil {
 		t.Fatal(err)
 	}

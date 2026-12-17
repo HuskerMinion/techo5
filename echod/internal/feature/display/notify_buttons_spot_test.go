@@ -8,13 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 )
 
 // The face draws two buttons at most, inside the circle, apart; a critical one is not held at night.
 func TestTheFacesButtonsAreInsideTheCircle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	n := notify.Notification{
 		ID: "7", Kind: notify.Text, Title: "Leak", Icon: "mdi:water-alert", Critical: true,

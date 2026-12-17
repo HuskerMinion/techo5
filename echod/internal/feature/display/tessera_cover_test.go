@@ -21,7 +21,7 @@ import (
 // under its words, once it has come, fetched once for each picture; a tile of one cell, and a player
 // that is off, fetch none. Until the cover comes the tile is drawn as any other.
 func TestTesseraPlayerTileShowsItsCover(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	red := image.NewRGBA(image.Rect(0, 0, 300, 300))
 	for i := 0; i < len(red.Pix); i += 4 {
 		red.Pix[i], red.Pix[i+3] = 230, 255
@@ -128,7 +128,7 @@ func TestTesseraPlayerTileShowsItsCover(t *testing.T) {
 // The same media player placed on two differently sized tiles on one page must cache both sizes
 // independently so drawing further frames starts no new fetches or wakes.
 func TestTesseraPlayerTwoSizesDoNotRefetch(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	red := image.NewRGBA(image.Rect(0, 0, 300, 300))
 	for i := 0; i < len(red.Pix); i += 4 {
 		red.Pix[i], red.Pix[i+3] = 230, 255
@@ -240,7 +240,7 @@ func TestTheConfirmButtonSaysWhatTheSecondTapDoes(t *testing.T) {
 // of the longer Unlock. A two-column guarded garage on a Show 8 in German reads "Garage", not "Gar…"
 // (#1031).
 func TestTheNameBesideTheConfirmButtonGetsTheRoomItLeaves(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	if err := config.Set().Screen().Language("de"); err != nil {
 		t.Fatal(err)

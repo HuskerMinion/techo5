@@ -138,10 +138,34 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("no %s", what)
 }
 
+// swapLibFetch has the library's pictures fetched with f for this test. A picture asked for before,
+// by this test or an earlier one, may still be on its way and reading libFetch: those are waited for
+// before it is changed and again before it is put back.
+func swapLibFetch(t *testing.T, f func(context.Context, string) ([]byte, int, error)) {
+	t.Helper()
+	libPicsSettle(t)
+	prev := libFetch
+	libFetch = f
+	t.Cleanup(func() { libPicsSettle(t); libFetch = prev })
+}
+
+// libPicsSettle waits for the shared pictures' fetches under way to end, failed or not.
+func libPicsSettle(t *testing.T) {
+	t.Helper()
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		libPics.mu.Lock()
+		waiting := len(libPics.asked)
+		libPics.mu.Unlock()
+		if waiting == 0 {
+			return
+		}
+	}
+	t.Error("the library's pictures were still being fetched after 40 s")
+}
+
 // libFakeCovers serves made-up covers, each its own color and pattern, as the proxy would.
 func libFakeCovers(t *testing.T) {
-	prev := libFetch
-	libFetch = func(_ context.Context, u string) ([]byte, int, error) {
+	swapLibFetch(t, func(_ context.Context, u string) ([]byte, int, error) {
 		h := fnv.New32a()
 		h.Write([]byte(u))
 		n := h.Sum32()
@@ -167,8 +191,7 @@ func libFakeCovers(t *testing.T) {
 		var buf bytes.Buffer
 		png.Encode(&buf, img)
 		return buf.Bytes(), http.StatusOK, nil
-	}
-	t.Cleanup(func() { libFetch = prev })
+	})
 }
 
 // libWaitCovers waits for the covers asked for to come.
@@ -1261,8 +1284,7 @@ func TestTheMediaSheetsLibraryButton(t *testing.T) {
 // comes back square at the size it is drawn, with its corners clear, or round for an artist.
 func TestALibraryPictureFallsBackToItsOriginal(t *testing.T) {
 	var asked []string
-	prev := libFetch
-	libFetch = func(_ context.Context, u string) ([]byte, int, error) {
+	swapLibFetch(t, func(_ context.Context, u string) ([]byte, int, error) {
 		asked = append(asked, u)
 		if strings.Contains(u, "size=") {
 			return nil, http.StatusBadRequest, nil
@@ -1277,8 +1299,7 @@ func TestALibraryPictureFallsBackToItsOriginal(t *testing.T) {
 		var b bytes.Buffer
 		png.Encode(&b, img)
 		return b.Bytes(), http.StatusOK, nil
-	}
-	t.Cleanup(func() { libFetch = prev })
+	})
 	img, err := loadLibPicture("http://ma.invalid:8095/imageproxy/abc?size=256", 100, false)
 	if err != nil {
 		t.Fatal(err)
@@ -1300,13 +1321,11 @@ func TestALibraryPictureFallsBackToItsOriginal(t *testing.T) {
 
 // The library keeps as many pictures as it may, the ones drawn last, and lets the oldest go.
 func TestTheLibrarysPicturesAreBounded(t *testing.T) {
-	prev := libFetch
-	libFetch = func(_ context.Context, u string) ([]byte, int, error) {
+	swapLibFetch(t, func(_ context.Context, u string) ([]byte, int, error) {
 		var b bytes.Buffer
 		png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 8, 8)))
 		return b.Bytes(), http.StatusOK, nil
-	}
-	t.Cleanup(func() { libFetch = prev })
+	})
 	p := &libPictures{}
 	for i := 0; i < libPicsMost+20; i++ {
 		p.picture(fmt.Sprintf("http://ma.invalid/imageproxy/%d", i), 8, false)

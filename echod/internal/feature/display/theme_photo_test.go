@@ -51,7 +51,7 @@ func TestAWashIsTheGroundAtItsOpacity(t *testing.T) {
 // A light theme is turned over only while a photo is drawn: the palette is its own again once the
 // frame is done, and once a page drawn over a photo panics, too.
 func TestALightThemeOverAPhotoLeavesThePaletteAsItWas(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	caps := []home.PhotoCaption{{When: at.AddDate(-3, 0, 0), Place: "Somewhere"}}
@@ -93,7 +93,7 @@ func TestALightThemeOverAPhotoLeavesThePaletteAsItWas(t *testing.T) {
 // The settings screen's kept ground, rail and heading are drawn again in a font chosen while it is
 // open, not kept in the old one until the category changes.
 func TestTheSettingsScreenTakesANewFontWhileOpen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	sheet := scene{now: time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local), phase: "idle", showSheet: true,
 		sheet: settings{cat: catDisplay, brightness: 70}}
 	for _, size := range []image.Point{{showWide, showHigh}, {show8Wide, show8High}} {

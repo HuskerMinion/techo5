@@ -56,7 +56,7 @@ func BenchmarkFlipFrame(b *testing.B) {
 		turning bool
 	}{{"turning", true}, {"settled", false}} {
 		b.Run(bc.name, func(b *testing.B) {
-			config.Use(filepath.Join(b.TempDir(), "state.json"))
+			useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 			_ = config.Set().Screen().ClockStyle(styleFlip)
 			r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
 			at := time.Date(2026, 9, 16, 14, 7, 59, 900e6, time.Local)

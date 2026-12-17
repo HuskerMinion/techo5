@@ -12,7 +12,7 @@ import (
 )
 
 func TestDeviceReportedJapaneseLabelsAndOptions(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range []string{"en", "ja", "pt"} {
 		if err := config.Set().Screen().Language(lang); err != nil {
@@ -79,7 +79,7 @@ func TestDeviceReportedJapaneseLabelsAndOptions(t *testing.T) {
 }
 
 func TestJapaneseSunriseDescriptionsAndTimingChoices(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	wasProgress, wasHold, wasGlow := sunriseProgress, sunriseHold, sunriseGlow
 	t.Cleanup(func() { sunriseProgress, sunriseHold, sunriseGlow = wasProgress, wasHold, wasGlow })

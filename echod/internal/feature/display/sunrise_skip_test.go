@@ -27,7 +27,7 @@ func skipAt(t *testing.T) (now, ring time.Time) {
 // skipState points the config store at a file of this test's own, with a device that has been set up.
 func skipState(t *testing.T) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	notify.Get().Dismiss() // a card another test left up would take the first tap, as it should
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestTheRealEngineOffersAndMarksANormalAlarmOnly(t *testing.T) {
 	skipState(t)
 	d := noticeDisplay(t, showWide, showHigh)
 	path := filepath.Join(t.TempDir(), "state.json")
-	config.Use(path)
+	useConfig(t, path)
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestTheRealEngineOffersAndMarksANormalAlarmOnly(t *testing.T) {
 	skipFrame(t, d, now, scene{showNotification: true, notification: n})
 	notify.Get().Dismiss()
 	tapAt(d, mid)
-	config.Use(path)
+	useConfig(t, path)
 	if marks := config.Get().Alarms.Skipped; len(marks) != 0 {
 		t.Fatalf("a tap on the covered frame persisted a hidden skip: %+v", marks)
 	}
@@ -335,7 +335,7 @@ func TestTheRealEngineOffersAndMarksANormalAlarmOnly(t *testing.T) {
 		t.Fatal("the clear redraw did not restore the button")
 	}
 	tapAt(d, mid)
-	config.Use(path)
+	useConfig(t, path)
 	var marked []config.Skip
 	for _, sk := range config.Get().Alarms.Skipped {
 		if sk.ID == "wake" {

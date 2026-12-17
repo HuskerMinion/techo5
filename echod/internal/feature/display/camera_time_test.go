@@ -11,7 +11,7 @@ import (
 // Each Camera time choice keeps a camera opened from the screen up for as long as it says; nothing
 // chosen is the minute it has always been, and a value no choice has is that minute too.
 func TestCameraScreenTime(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if got := cameraScreenTime(); got != time.Minute {
 		t.Fatalf("default %v", got)
 	}

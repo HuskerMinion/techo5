@@ -40,7 +40,7 @@ func todoHA(t *testing.T) func() []map[string]any {
 	}))
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	config.Use(filepath.Join(dir, "state.json"))
+	useConfig(t, filepath.Join(dir, "state.json"))
 	was := hass.Path
 	hass.Path = filepath.Join(dir, "hass.json")
 	t.Cleanup(func() { hass.Path = was })
@@ -66,7 +66,7 @@ func todoScene() scene {
 // The tab lays out each list as a heading with its items under it: an empty list says so, and one not
 // read yet says it is loading rather than empty.
 func TestTodoRows(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	rows, note := todoRows(todoScene())
 	if note != "" {
 		t.Fatalf("note %q", note)
@@ -95,7 +95,7 @@ func TestTodoRows(t *testing.T) {
 
 // The tab is offered once a list is chosen, and not before.
 func TestTodoTabNeedsAList(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if slices.Contains(shownTabIDs(), drawerTodo) || len(shownTabs()) != len(shownTabIDs()) {
 		t.Fatal("a To-do tab with no list")
 	}

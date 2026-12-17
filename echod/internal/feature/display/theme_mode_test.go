@@ -18,7 +18,7 @@ func TestNoModeIsTheThemeAsBefore(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"screen":{"on":true,"brightness":60,"theme":"Ocean"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config.Use(path)
+	useConfig(t, path)
 	room.forget()
 	t.Cleanup(room.forget)
 	room.step(5000, time.Now()) // a bright room changes nothing without Auto
@@ -33,7 +33,7 @@ func TestNoModeIsTheThemeAsBefore(t *testing.T) {
 // Light wears the light theme, Paper until one is chosen; the screen's own choices then set the light
 // theme and leave the dark one alone.
 func TestLightModeWearsTheLightTheme(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Screen().Theme("Ocean")
 	_ = config.Set().Screen().ThemeMode(config.ThemeModeLight)
 	if got := current().name; got != config.DefaultLightTheme {
@@ -66,7 +66,7 @@ func TestEachModeKeepsItsOwnCustom(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config.Use(path)
+	useConfig(t, path)
 	room.forget()
 	if c := current(); c.name != customName || c.colors[roleAccent] != rgb(0xff0000) {
 		t.Fatalf("an old file's Custom is worn as %s, accent %v", c.name, c.colors[roleAccent])
@@ -98,7 +98,7 @@ func TestEachModeKeepsItsOwnCustom(t *testing.T) {
 // Assistant sets its own mode's theme in any mode, and a change of mode or of the room changes neither
 // select, so nothing they are linked to is told of one.
 func TestThemeSelectsHoldTheirOwnMode(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	room.forget()
 	t.Cleanup(room.forget)
 	_ = config.Set().Screen().Themes("Ocean", "Linen", config.ThemeModeLight)
@@ -160,7 +160,7 @@ func TestAutoFollowsTheRoomWithAHold(t *testing.T) {
 		}
 	}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Screen().Themes("Ocean", "Linen", config.ThemeModeAuto)
 	if current().name != "Linen" {
 		t.Error("Auto in a lit room does not wear the light theme")
@@ -182,7 +182,7 @@ func withLightSensor(t *testing.T) {
 // shared from another device is saved as Dark, and Auto already in the file wears the dark theme
 // whatever the room.
 func TestNoLightSensorNoAuto(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	was := hasLightSensor
 	hasLightSensor = func() bool { return false }
 	t.Cleanup(func() { hasLightSensor = was })
@@ -209,7 +209,7 @@ func TestNoLightSensorNoAuto(t *testing.T) {
 // The Display card's theme row says which theme it changes: Theme in Dark mode, as it always did, and
 // in Light or Auto the one worn now.
 func TestTheThemeRowSaysWhichItChanges(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	withLightSensor(t)
 	room.forget()
 	t.Cleanup(room.forget)

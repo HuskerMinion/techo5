@@ -20,7 +20,7 @@ import (
 // what the setting row and the picker show; an index past the list changes nothing; and a size from
 // elsewhere is shown as the step nearest it while drawn as it is.
 func TestChoosingTheTextSize(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{}
 	d.textSizeSel = textSizeSelect(d)
 	steps := offeredSteps()
@@ -91,7 +91,7 @@ func TestAHandEditedTextSizeIsHeld(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"screen":{"text_size":100000}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config.Use(path)
+	useConfig(t, path)
 	if got := textSize(); got != config.TextSizeMost {
 		t.Errorf("drawn at %d%%, want %d%%", got, config.TextSizeMost)
 	}

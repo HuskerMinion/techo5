@@ -17,7 +17,7 @@ import (
 // drawn whole: the line under it takes a second line rather than give up its end, and a choice with a
 // button stacks the two when its words would not fit beside them (the Weather row in German).
 func TestSettingsRowWordsAreWholeInEveryLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range firstRunLanguages {
 		if err := config.Set().Screen().Language(lang); err != nil {
@@ -60,7 +60,7 @@ func TestSettingsRowWordsAreWholeInEveryLanguage(t *testing.T) {
 // is as tall as the lines its words take in the panel's room and its button over its chip, so it does
 // not run into the next row, and its words are whole there too.
 func TestDrawerRowsAreAsTallAsTheirWordsInEveryLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range firstRunLanguages {
 		if err := config.Set().Screen().Language(lang); err != nil {
@@ -123,7 +123,7 @@ func TestDrawerRowsAreAsTallAsTheirWordsInEveryLanguage(t *testing.T) {
 // A long name with no line under it, a radio station's in the drawer, is drawn on the lines it takes
 // in the row grown for them, not on one cut line in its middle.
 func TestALongNameWithNoLineUnderItTakesItsLines(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, panel := range showPanels() {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
 		side := image.Rect(r.w-r.cardIn()-r.drawerW(), r.cardIn(), r.w-r.cardIn(), r.h-r.cardIn())
@@ -152,7 +152,7 @@ func TestALongNameWithNoLineUnderItTakesItsLines(t *testing.T) {
 // much its tap target as the upper: the switch of a row tapped as a whole, a choice's button, a
 // button and a danger button, and the days.
 func TestAGrownRowsControlsAreTappedWhole(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	long := "A line under the name long enough to take three lines in the room beside any control on the row"
 	for _, panel := range showPanels() {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
@@ -191,7 +191,7 @@ func TestAGrownRowsControlsAreTappedWhole(t *testing.T) {
 // grows with the two beside each other): the lower half of the button runs the button, the lower half
 // of the chip opens the choice.
 func TestAStackedChoiceIsTappedWhere(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, panel := range showPanels() {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
 		card := r.nextCard(r.w, r.h)

@@ -34,7 +34,7 @@ func newPatternRenderer(w, h int) (*renderer, *image.RGBA) {
 // With no skin, or with a built-in skin whose pack sets no card fields, cardRect() draws
 // byte-for-byte identically to roundRect() across corner radii and translucent colors.
 func TestCardRectNoPackMatchesRoundRect(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old })
 
@@ -146,7 +146,7 @@ func TestCardRectRadiusOutlineKeepsColor(t *testing.T) {
 // A skin pack with background.kind "image" draws its image behind the home clock, while an active
 // slideshow photo on screen still takes precedence.
 func TestHomeClockBackgroundImage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { applyTheme(current()) })
 
 	bgImgCol := rgb(0x14263a)
@@ -193,7 +193,7 @@ func TestHomeClockBackgroundImage(t *testing.T) {
 // A skin pack with background.kind "slideshow" draws the active slideshow photo dimmed behind the
 // drawn dashboard's cards.
 func TestDashBackgroundSlideshow(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { applyTheme(current()) })
 
 	installTestSkinPack(t, `{

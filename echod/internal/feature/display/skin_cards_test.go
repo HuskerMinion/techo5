@@ -11,7 +11,6 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
@@ -112,7 +111,7 @@ func makeSolidPNG(t *testing.T, w, h int, c color.RGBA) []byte {
 // With no skin, or with a built-in skin whose pack sets no card fields, card() draws byte-for-byte
 // identically to roundFill().
 func TestCardNoPackMatchesRoundFill(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old })
 
@@ -137,7 +136,7 @@ func TestCardNoPackMatchesRoundFill(t *testing.T) {
 // surface(3) returns the pack's colors.card when CardSet is true, while other surface levels keep
 // their step from walnut and packs without colors.card leave surface(3) unchanged.
 func TestCardSurface3UsesPackCardColor(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old })
 
@@ -375,7 +374,7 @@ func TestCardTexture(t *testing.T) {
 // The drawn dashboard takes Home Assistant's theme when no skin is on, and switches to the skin's
 // palette (including colors.on when set) when a skin is active.
 func TestDrawnDashboardPaletteWithSkin(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old })
 
@@ -592,7 +591,7 @@ func TestTileOnStylesAndReadability(t *testing.T) {
 // With no skin, or with a built-in skin whose pack sets no card fields, cardTwo() draws
 // byte-for-byte identically to roundFill().
 func TestCardTwoNoPackMatchesRoundFill(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old })
 
@@ -712,7 +711,7 @@ func TestCardTwoRadiusOutlineGradientAndSolid(t *testing.T) {
 // A skin pack with background.kind "image" draws its scaled image behind the drawn dashboard on
 // rectangular screens while leaving the round Spot screen's plain background unchanged.
 func TestDashBackgroundImage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	bgImgCol := rgb(0x14263a)
 	bgPNG := makeSolidPNG(t, 16, 16, bgImgCol)
 

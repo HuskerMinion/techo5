@@ -112,10 +112,10 @@ func TestATapWhereTheHandleWasIsThePages(t *testing.T) {
 	if !d.handleTapped(r.s(8), showHigh/2, true) {
 		t.Fatal("a tap on the shown handle is not the handle's")
 	}
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().HideHandle(true); err != nil {
-		t.Skip("cannot change the config here:", err)
+		t.Fatal(err)
 	}
-	defer config.Set().Dashboard().HideHandle(false)
 	if d.handleTapped(r.s(8), showHigh/2, true) || d.handleTapped(r.s(8), showHigh/2, false) {
 		t.Error("a tap where the handle was is still the handle's with it hidden")
 	}

@@ -16,7 +16,7 @@ import (
 // the screen back as by day, ahead of the clock's own tap, and the night light comes back once the
 // room has been quiet for nightIdle.
 func TestATapLiftsTheNightLightWhenSet(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	atNight(t)
 	if err := config.Set().Screen().AtNight(true, true); err != nil {
 		t.Fatal(err)

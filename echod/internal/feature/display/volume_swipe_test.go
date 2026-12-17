@@ -12,7 +12,7 @@ import (
 // Swipe for volume is on by default, so nothing changes on an update, and off with its switch, which
 // a swipe's step then does not get past (#243).
 func TestTheVolumeSwipeSetting(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	steps := 0
 	was := adjustVolume
 	adjustVolume = func(int) { steps++ }

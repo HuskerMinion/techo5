@@ -16,7 +16,7 @@ import (
 // At the foot, the styles that have a small version leave the middle of the face to the photo, and
 // the others are drawn as they are in the middle.
 func TestSpotClockAtTheFoot(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

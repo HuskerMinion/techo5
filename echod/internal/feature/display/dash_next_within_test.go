@@ -99,7 +99,7 @@ func TestPickNextUpWithin(t *testing.T) {
 
 // The two choices are saved as the values the settings file keeps, zero being the old behavior.
 func TestDashboardAndNextWithinChoices(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	for _, c := range []struct {
 		id    string

@@ -48,7 +48,7 @@ func TestCustomCardParts(t *testing.T) {
 
 // The plugin's own examples on cards of several sizes: each draws something, none past its tile.
 func TestCustomCardTiles(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestCustomCardTiles(t *testing.T) {
 // Rings where they have the room: a card of rings, and a ring beside two counts, each arc in its part's
 // color.
 func TestCustomCardRings(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestCustomCardBareBar(t *testing.T) {
 		t.Error("a bare bar without a unit is the bar alone, one with a unit writes its number")
 	}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}

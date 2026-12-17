@@ -20,7 +20,7 @@ import (
 // very edge of the screen that thins into the picture, under the name and at the foot alike. With
 // SHOW_PREVIEW set, each is written there to look at.
 func TestTheCameraStrips(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 25, 11, 18, 0, 0, time.Local)
 	white := color.RGBA{0xf0, 0xf0, 0xf0, 0xff}
 	frame := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
@@ -71,7 +71,7 @@ func TestTheCameraStrips(t *testing.T) {
 // Camera picture and Camera strips are rows of the screen's settings, beside Camera time, and settings
 // in Home Assistant.
 func TestTheCameraLookSettings(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if s := cameraFitSelect(); s.ObjectID != "screen_camera_picture" || len(s.Options) != 3 {
 		t.Errorf("Camera picture select %q with %d choices", s.ObjectID, len(s.Options))
 	}
@@ -91,7 +91,7 @@ func TestTheCameraLookSettings(t *testing.T) {
 // Camera strips shade darkens the strips from Light to Strong, solid and fading alike, Medium being the
 // look the camera view always had; and it is a row of the settings beside the others.
 func TestTheCameraStripsShade(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if cameraStripShade(false) != shade {
 		t.Errorf("Medium solid is %v, not the page's shade %v", cameraStripShade(false), shade)
 	}
@@ -115,7 +115,7 @@ func TestTheCameraStripsShade(t *testing.T) {
 // first row of the name's ink as far from the top as the last row of the hint's from the foot, give or
 // take what the letters themselves add.
 func TestTheCameraWordsSitAlike(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().CameraBands("fade"); err != nil {
 		t.Fatal(err)
 	}

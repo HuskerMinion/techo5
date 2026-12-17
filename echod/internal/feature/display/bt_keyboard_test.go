@@ -8,7 +8,6 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
@@ -30,7 +29,7 @@ func TestBTKeyboardTranslationAndShowTextFields(t *testing.T) {
 		t.Fatalf("translated keys = %+v (%v), %+v (%v), %+v (%v), ctrl=%v", k1, ok1, k2, ok2, k3, ok3, okCtrl)
 	}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{on: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
 
 	// Idle clock screen ignores keyboard keys completely.

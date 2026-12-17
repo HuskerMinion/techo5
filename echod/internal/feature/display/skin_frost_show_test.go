@@ -7,14 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 )
 
 // The home clock's frosted panels, over the weather art or a photo the pack never carried, are filled
 // no thinner than keeps the words at 4.5:1, as the dashboard's tiles are.
 func TestHomePanelFrostKeepsTheWordsReadable(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	frostDrop()
 	t.Cleanup(frostDrop)
 	pack := installTestSkinPack(t, `{

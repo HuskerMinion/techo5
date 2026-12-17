@@ -152,7 +152,7 @@ func TestAQRScanEndsWithNothingReadOrCanceled(t *testing.T) {
 // The page in each of its states, in English and German. With SHOW_PREVIEW set, each is written there
 // to look at.
 func TestTheQRScanPageDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	dir := os.Getenv("SHOW_PREVIEW")
 	at := time.Date(2026, 11, 11, 18, 30, 0, 0, time.Local)

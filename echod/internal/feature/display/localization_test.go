@@ -11,7 +11,7 @@ import (
 )
 
 func TestSettingsLanguageInvalidatesBothCaches(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	r := testRenderer()
 	var previousBase, previousShell []byte
@@ -32,7 +32,7 @@ func TestSettingsLanguageInvalidatesBothCaches(t *testing.T) {
 }
 
 func TestCalendarSelectedSegmentIsIndependentOfLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range []string{"en", "ja", "de"} {
 		if err := config.Set().Screen().Language(lang); err != nil {

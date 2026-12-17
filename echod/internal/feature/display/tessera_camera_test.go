@@ -20,7 +20,7 @@ import (
 // A camera's tile draws the camera's snapshot, filling the tile, once it has come, and takes a tap
 // (which puts the camera up on its own); until then it is drawn as any tile is.
 func TestTesseraCameraTile(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	red := image.NewRGBA(image.Rect(0, 0, 320, 180))
 	for i := 0; i < len(red.Pix); i += 4 {
 		red.Pix[i], red.Pix[i+3] = 230, 255
@@ -37,15 +37,12 @@ func TestTesseraCameraTile(t *testing.T) {
 	}
 	defer func() { fetchTessCam = was }()
 	came := make(chan struct{}, 8)
-	tessCams.mu.Lock()
-	wasWake := tessCams.wake
-	tessCams.wake = func() { came <- struct{}{} }
-	tessCams.mu.Unlock()
-	defer func() {
-		tessCams.mu.Lock()
-		tessCams.wake = wasWake
-		tessCams.mu.Unlock()
-	}()
+	defer tessCamsOwn(t, func() {
+		select {
+		case came <- struct{}{}:
+		default:
+		}
+	})()
 
 	slot := func(n int) *int { return &n }
 	l := &tessera.Layout{
@@ -118,7 +115,7 @@ func (f *fakeLive) Close() { close(f.closed) }
 // A camera with a live picture plays it in its tile once the first snapshot is up, opened at the tile's
 // size (even), and lets it go when the tile is no longer drawn.
 func TestTesseraCameraTilePlaysLive(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	red := image.NewRGBA(image.Rect(0, 0, 320, 180))
 	for i := 0; i < len(red.Pix); i += 4 {
 		red.Pix[i], red.Pix[i+3] = 230, 255
@@ -146,15 +143,7 @@ func TestTesseraCameraTilePlaysLive(t *testing.T) {
 		return live, nil
 	}
 	defer func() { fetchTessCam, tessLiveAddr, openTessLive = wasFetch, wasAddr, wasOpen }()
-	tessCams.mu.Lock()
-	wasWake := tessCams.wake
-	tessCams.wake = func() {}
-	tessCams.mu.Unlock()
-	defer func() {
-		tessCams.mu.Lock()
-		tessCams.wake = wasWake
-		tessCams.mu.Unlock()
-	}()
+	defer tessCamsOwn(t, func() {})()
 
 	slot := func(n int) *int { return &n }
 	l := &tessera.Layout{
@@ -214,7 +203,7 @@ func TestTesseraCameraTilePlaysLive(t *testing.T) {
 // A camera's tile follows the layout: no picture without display live, the whole picture with bars for
 // fit contain, and no name on it for overlay none.
 func TestTesseraCameraTileFollowsTheLayout(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	red := image.NewRGBA(image.Rect(0, 0, 320, 180))
 	for i := 0; i < len(red.Pix); i += 4 {
 		red.Pix[i], red.Pix[i+3] = 230, 255
@@ -231,15 +220,7 @@ func TestTesseraCameraTileFollowsTheLayout(t *testing.T) {
 	}
 	tessLiveAddr = func(string) (string, string, string, bool) { return "", "", "", false }
 	defer func() { fetchTessCam, tessLiveAddr = wasFetch, wasAddr }()
-	tessCams.mu.Lock()
-	wasWake := tessCams.wake
-	tessCams.wake = func() {}
-	tessCams.mu.Unlock()
-	defer func() {
-		tessCams.mu.Lock()
-		tessCams.wake = wasWake
-		tessCams.mu.Unlock()
-	}()
+	defer tessCamsOwn(t, func() {})()
 
 	slot := func(n int) *int { return &n }
 	tile := func(i int, entity, o string) tessera.Tile {
@@ -299,5 +280,36 @@ func TestTesseraCameraTileFollowsTheLayout(t *testing.T) {
 	}
 	if c := at("camera.porch", 0.5, 0.5); isRed(c) {
 		t.Error("a camera without display live drew a picture")
+	}
+}
+
+// tessCamsOwn gives the test a set of Tessera cameras of its own, told of a new picture by wake, and
+// returns what ends it: every camera is let go, and the test waits for their pictures to stop, so none
+// is still fetching (reading the hooks the test puts back), holding a live slot or keeping a picture
+// for a later test's camera of the same name. Deferred after the hooks' own restore, so it runs first.
+func tessCamsOwn(t *testing.T, wake func()) (end func()) {
+	t.Helper()
+	was := tessCams
+	own := &tessCamSet{cams: map[string]*tessCam{}, wake: wake}
+	tessCams = own
+	return func() {
+		own.mu.Lock()
+		for _, c := range own.cams {
+			c.drawn = time.Time{}
+		}
+		own.mu.Unlock()
+		for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			own.mu.Lock()
+			left := len(own.cams)
+			own.mu.Unlock()
+			if left == 0 {
+				break
+			}
+			if time.Now().After(end) {
+				t.Errorf("%d cameras still fetching 30 s after the test let them go", left)
+				break
+			}
+		}
+		tessCams = was
 	}
 }

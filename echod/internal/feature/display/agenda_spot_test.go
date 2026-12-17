@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
@@ -58,7 +57,7 @@ func TestSpotAgendaTurns(t *testing.T) {
 		}
 	}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	face := func(next []hass.Event, now time.Time) *image.RGBA {
 		img := image.NewRGBA(image.Rect(0, 0, side, side))

@@ -13,7 +13,7 @@ import (
 )
 
 func TestV168CameraSettingsTranslateWithoutChangingValues(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	_ = config.Set().Screen().CameraFit("native")
 	_ = config.Set().Screen().CameraBands("fade")
@@ -49,7 +49,7 @@ func TestV168CameraSettingsTranslateWithoutChangingValues(t *testing.T) {
 }
 
 func TestV168StreamingMessages(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, lang := range []string{"en", "ja", "pt"} {
 		_ = config.Set().Screen().Language(lang)
@@ -72,7 +72,7 @@ func TestV168StreamingMessages(t *testing.T) {
 }
 
 func TestV168WeekendHomeAssistantOptionsStayStable(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	_ = config.Set().Screen().Night("22-7")
 	d := &Display{poke: make(chan struct{}, 1)}

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
@@ -17,7 +16,7 @@ import (
 // Playing when playing is set (a station just asked for keeps the face, as the radio's cue does).
 func spotFollowDisplay(t *testing.T, playing bool) (*Display, *[]int) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	steps := []int{}
 	was := adjustVolume
 	adjustVolume = func(step int) { steps = append(steps, step) }

@@ -65,6 +65,11 @@ func libFakeMA(t *testing.T, refuse ...string) func() []string {
 		}
 	}))
 	t.Cleanup(srv.Close)
+	// A new server is a new library: no artists or albums made from another test's tracks, kept by a
+	// server address the system may hand out again.
+	forgetLibDerived := func() { libDerived.Lock(); libDerived.server = ""; libDerived.Unlock() }
+	forgetLibDerived()
+	t.Cleanup(forgetLibDerived)
 	libClient = func() (musicassistant.Client, bool) { return musicassistant.Client{URL: srv.URL, Token: "tok"}, true }
 	return func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(got) }
 }
@@ -235,7 +240,7 @@ func TestAHeldQueueItemIsMovedOrRemoved(t *testing.T) {
 // is read afresh. With no library left, it opens a new one on the Artists tab.
 func TestNowPlayingGoesBackToTheLibrary(t *testing.T) {
 	noLibrary(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Dashboard().Mode(config.DashboardDrawn)
 	t.Cleanup(func() { _ = config.Set().Dashboard().Mode(config.DashboardOff); libLast.Store(nil) })
 	libLast.Store(nil)
@@ -254,7 +259,11 @@ func TestNowPlayingGoesBackToTheLibrary(t *testing.T) {
 	if libUp(d) == nil || libUp(d).tab != libArtists || !d.dash {
 		t.Fatalf("with none left, the button opened %+v (dashboard up %v)", libUp(d), d.dash)
 	}
-	waitUntil(t, "the new library's artists asked for", func() bool { return len(sent()) > 0 })
+	// The fake library has no artists, so they are made from its tracks: wait for those to be read
+	// too, or a reading still on its way lands after the count below is taken.
+	waitUntil(t, "the new library's artists asked for, and made from its tracks", func() bool {
+		return asked(sent(), "music/artists/library_items", "music/tracks/library_items")
+	})
 
 	sheet := libSheetWith(libAlbums, libEntries("album", 30), target)
 	sheet.roots[libAlbums].scroll = 240
@@ -299,7 +308,7 @@ func TestNowPlayingGoesBackToTheLibrary(t *testing.T) {
 // was left behind with another tab and an album opened, or there is none.
 func TestNowPlayingQueueButtonOpensTheQueue(t *testing.T) {
 	noLibrary(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}

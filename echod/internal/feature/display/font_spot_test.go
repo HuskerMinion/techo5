@@ -16,7 +16,7 @@ import (
 // A new font is drawn from the next frame on, with no restart: the round renderer makes its faces
 // again, the settings screen's with them, and so does a font of one's own leaving the folder.
 func TestTheSpotTakesANewFontAtOnce(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	ownFontDir(t)
 	fonts.Rescan()
 	img := image.NewRGBA(image.Rect(0, 0, side, side))

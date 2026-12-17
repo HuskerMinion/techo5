@@ -11,14 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
 // Every weather at every part of the day draws behind the round clock; with SPOT_PREVIEW set, each is
 // written there to look at.
 func TestSpotWeatherArtDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	dir := os.Getenv("SPOT_PREVIEW")
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
 	for c, cond := range map[artCond]string{artClear: "sunny", artPartly: "partlycloudy", artRain: "rainy", artStorm: "lightning-rainy", artSnow: "snowy", artFog: "fog"} {
@@ -44,7 +43,7 @@ func TestSpotWeatherArtDraws(t *testing.T) {
 // The moon behind the round clock, each phase low and high, through clouds and fog and by day; with
 // SPOT_PREVIEW set, each is written there to look at.
 func TestSpotWeatherArtMoonPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 13, 21, 14, 0, 0, time.Local)
 	writeMoonPreviews(t, os.Getenv("SPOT_PREVIEW"), "spot", side, side, func(art *image.RGBA, cond string) *image.RGBA {
 		img := image.NewRGBA(image.Rect(0, 0, side, side))

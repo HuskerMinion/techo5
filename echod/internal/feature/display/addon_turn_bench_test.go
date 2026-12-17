@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -73,7 +72,7 @@ func BenchmarkFaceTurn(b *testing.B) {
 // the shade, the pack's frame with a loud frame over it, and the captions. "cue-alone" is the same
 // frame without the look, so the difference is what the look costs.
 func BenchmarkPackOverTurn(b *testing.B) {
-	config.Use(filepath.Join(b.TempDir(), "state.json"))
+	useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 	for _, sz := range []struct {
 		name string
 		w, h int

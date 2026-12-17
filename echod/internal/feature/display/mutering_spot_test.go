@@ -45,7 +45,7 @@ func TestSubtleMuteRingIsThinAndDim(t *testing.T) {
 // On the Spot, turning Show Microphone off off hides MICROPHONE OFF over the clock while keeping the red
 // muted ring around the screen, and both rows toggle from Settings -> Display.
 func TestSpotShowMicrophoneOffHidesWordButKeepsRim(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	was := micOffPillHidden.Load()
 	t.Cleanup(func() { micOffPillHidden.Store(was) })
 

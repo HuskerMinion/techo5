@@ -92,7 +92,7 @@ func TestPopupSizes(t *testing.T) {
 
 // With Screen text size changed, a normal pop-up changes with it: it already follows the setting.
 func TestNormalPopupFollowsTextSize(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
 	draw := func() *image.RGBA {
 		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
@@ -118,6 +118,13 @@ func warningView(c dashboard.Block) dashboard.Drawn {
 // SHOW_PREVIEW set, red warning pages are written there.
 func TestLoneCardFillsTheScreen(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
+	// Screen text size 125 %, as the golden warning pages were made: in the package's order they came
+	// after TestNormalPopupFollowsTextSize, which left the shared store at 125 %. A store of its own now,
+	// so the pages are the same whichever test ran before.
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Screen().TextSize(125); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
 	head := dashboard.Block{Heading: "HOME SERVER DOWN", Color: colorRed}
 	tile := dashboard.Block{Tiles: []dashboard.Tile{{Name: "Server", Icon: "server-off", Value: "Offline", Color: colorRed,

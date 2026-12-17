@@ -23,7 +23,7 @@ import (
 // detector is what says so, but the behavior is checkable here too: a turn that has only just moved
 // keeps the screen on inside the night window, every time, with the turns still arriving.
 func TestNightSeesAFreshConversationFromTheOtherGoroutine(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 
 	// An hour either side of now, so the window covers the current hour whatever minute it is. Half
 	// the time it crosses midnight, which is the case worth getting right.
@@ -88,7 +88,7 @@ func TestNightSeesAFreshConversationFromTheOtherGoroutine(t *testing.T) {
 // A screen the night put out, then switched off by hand, stays off when the night ends: the night only
 // puts back what it took.
 func TestTheNightDoesNotRelightAScreenSwitchedOffByHand(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	// A window that has already ended by now.
 	h := time.Now().Hour()
 	if err := config.Set().Screen().Night(fmt.Sprintf("%d-%d", (h+20)%24, (h+22)%24)); err != nil {
@@ -113,7 +113,7 @@ func TestTheNightDoesNotRelightAScreenSwitchedOffByHand(t *testing.T) {
 // With the night light chosen, the night leaves the screen on at a glow rather than putting it out; the
 // first touch only brings it up, and after that the screen stays up while it is being used.
 func TestTheNightLightStaysForATouchAndATurn(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	h := time.Now().Hour()
 	if err := config.Set().Screen().Night(fmt.Sprintf("%d-%d", (h+23)%24, (h+2)%24)); err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestTheNightLightStaysForATouchAndATurn(t *testing.T) {
 // A glow left over (a video lit the screen at the night light's level, then the night light was turned
 // off) is cleared as the night puts the screen out, so the next tap lights it as a tap does.
 func TestGoingDarkClearsAGlowLeftOver(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	h := time.Now().Hour()
 	if err := config.Set().Screen().Night(fmt.Sprintf("%d-%d", (h+23)%24, (h+2)%24)); err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestGoingDarkClearsAGlowLeftOver(t *testing.T) {
 
 // On a night light the video page still takes its fingers: the night light's rule is the clock's.
 func TestTheVideoPageTakesTapsAtNight(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{
 		poke: make(chan struct{}, 1),
 		view: voice.State{Phase: "idle"},
@@ -225,7 +225,7 @@ func TestTheVideoPageTakesTapsAtNight(t *testing.T) {
 // and Night clock, defaults by panel size (6 on Show 5, 3 on Show 8), and stepGlow clamps to 1..10 while
 // syncing Home Assistant's number.
 func TestTheShowNightLightBrightnessRow(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	oldWide := glowWide.Load()
 	t.Cleanup(func() { glowWide.Store(oldWide) })
 

@@ -112,7 +112,7 @@ func TestATapOnAVacuumOpensItsSheet(t *testing.T) {
 	if !slices.Contains(dashboard.Modes(), config.DashboardTessera) {
 		t.Skip("no Tessera on this device: the dashboard is Off in that mode")
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestTheVacuumSheetCleansTheRoomsPicked(t *testing.T) {
 	if !slices.Contains(dashboard.Modes(), config.DashboardTessera) {
 		t.Skip("no Tessera on this device: the dashboard is Off in that mode")
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func vacuumPartsOn(size image.Point, v *vacuumView) ([]mediaZone, image.Rectangl
 // panel with Done and the clean key on it: speeds that do not fit the left column come a page at a
 // time, at least two to a page, and every one of them is on a page. Four or five floors wrap to a second row.
 func TestTheVacuumSheetFitsAtEveryTextSize(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().TextSize(100) })
 	all := 31676 | vacuumCleanSpot
 	german := []string{"quiet", "balanced", "turbo", "max", "max_plus"}

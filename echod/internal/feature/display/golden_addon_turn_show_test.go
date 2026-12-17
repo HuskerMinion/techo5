@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -32,7 +31,7 @@ func goldenRing(c color.RGBA, side int, r, a float64) *image.RGBA {
 // An add-on's look on the Show 5 and the Show 8: above the words while it answers, and beside them
 // while it listens.
 func TestShowAddonTurnPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	heard := "What's the weather tomorrow?"
 	reply := "Tomorrow will be sunny, with a high of 74 and a low of 51."
@@ -69,7 +68,7 @@ func TestShowAddonTurnPreviews(t *testing.T) {
 // An add-on's look laid over the page (TurnPack.Over) on the Show 5 and the Show 8: over Rainbow beside
 // its card and above it, over Cue and captions, and over the page alone at a place of the look's own.
 func TestShowAddonTurnOverPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	heard := "What's the weather tomorrow?"
 	reply := "Tomorrow will be sunny, with a high of 74 and a low of 51."

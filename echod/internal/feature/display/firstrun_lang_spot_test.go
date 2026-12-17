@@ -18,7 +18,7 @@ import (
 // as wide as the circle allows at its height, less a margin, as the round paragraphs take it. With
 // SPOT_PREVIEW set, English, German and Japanese are written there to look at.
 func TestSpotFirstRunFitsInEveryLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	dir := os.Getenv("SPOT_PREVIEW")

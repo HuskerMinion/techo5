@@ -20,7 +20,7 @@ import (
 // away for a page somebody swiped away, never when the setting keeps the full page, and not while a
 // tap on the strip's song has brought the page back.
 func TestWhenTheMusicGoesInTheStrip(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{}
 	now := time.Unix(1_790_000_000, 0)
 	song := home.Radio{Title: "Africa", Now: "Music Assistant"}
@@ -65,7 +65,7 @@ func TestWhenTheMusicGoesInTheStrip(t *testing.T) {
 // while still letting a tap on the strip's song open the full page and letting quiet paused tracks
 // clear after stripQuietAway.
 func TestStripAtOnceShowsNoFullPage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	idx := slices.Index(stripOptions, "Strip at once")
 	if idx < 0 {
 		t.Fatal("Strip at once option missing from stripOptions")
@@ -120,7 +120,7 @@ func TestStripAtOnceShowsNoFullPage(t *testing.T) {
 // changes instead of flashing the full now-playing page over it, while the other Now playing choices
 // still bring up the full page first.
 func TestStripAtOnceKeepsIdleDashboardUp(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardStreamed); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestStripAtOnceKeepsIdleDashboardUp(t *testing.T) {
 // strip choices once a track is past its seconds, rather than closing the idle dashboard onto
 // clock+strip.
 func TestShowMusicPageShowsFullPage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardStreamed); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestShowMusicPageShowsFullPage(t *testing.T) {
 // the strip's song clears stripFullUntil, so a track change within stripFull does not flash the full
 // page under Strip at once.
 func TestPuttingAwayMusicPageClearsStripFullUntil(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	setStrip(nil, slices.Index(stripOptions, "Strip at once"))
 
 	newDisplay := func() *Display {

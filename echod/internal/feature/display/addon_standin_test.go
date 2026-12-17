@@ -63,7 +63,7 @@ func (h *fakeStandInHost) counts() (shows, hides int) {
 
 func useStandInHost(t *testing.T) (*fakeStandInHost, *Display) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := &fakeStandInHost{loaded: true, tell: true,
 		addons: []addonhost.StandInAddon{{ID: "techo5-weather", Name: "Live Weather", Pages: []string{addonapi.StandInWeather}}}}
 	d := &Display{poke: make(chan struct{}, 1)}

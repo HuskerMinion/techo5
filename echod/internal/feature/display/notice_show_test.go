@@ -28,7 +28,7 @@ import (
 // quiet (it thinks it is night), so a test can put a notification up without a chime.
 func noticeDisplay(t *testing.T, w, h int) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}

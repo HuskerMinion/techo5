@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 )
 
@@ -22,7 +21,7 @@ func buttonsNotification(size notify.Size, critical bool, buttons ...notify.Butt
 // A card's buttons sit side by side inside it, along its foot, apart from one another, on every Show and
 // at every size; a usual card grows to hold them, and one without them is the usual card still.
 func TestACardsButtonsSitAlongItsFoot(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	three := []notify.Button{{Label: "Snooze ten minutes", ID: "a"}, {Label: "Turn the water off now", ID: "b"}, {ID: notify.OKID}}
 	for _, panel := range showPanels() {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))

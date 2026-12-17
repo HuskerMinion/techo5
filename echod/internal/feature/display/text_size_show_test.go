@@ -19,7 +19,7 @@ import (
 // A new text size is drawn from the next frame on, with no restart, on every panel: the renderer
 // makes its faces again, the settings screen's too, and the clock styles' are let go.
 func TestTheShowTakesANewTextSizeAtOnce(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	s := scene{now: time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local), phase: "idle", weather: home.Weather{Condition: "sunny", Temp: "72°"}}
 	for _, panel := range showPanels() {
 		_ = config.Set().Screen().TextSize(0)
@@ -46,7 +46,7 @@ func TestTheShowTakesANewTextSizeAtOnce(t *testing.T) {
 // the clock across the screen (in the face it falls back to where the text size's is too wide), and
 // the settings rows, whose labels and values are cut to their room rather than run into each other.
 func TestTheLargestTextSizeStillFits(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, size := range []int{textSteps[0], textSteps[len(textSteps)-1]} {
 		_ = config.Set().Screen().TextSize(size)
 		for _, panel := range showPanels() {
@@ -84,7 +84,7 @@ func TestTheLargestTextSizeStillFits(t *testing.T) {
 // text size, the two are centered as one, as they always were. As drawn, the digits' middle is the
 // screen's: centered with their AM/PM they sat some fifty pixels left of the date's on a Show 5.
 func TestTheTimeIsOnTheDatesAxis(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, size := range textSteps {
 		_ = config.Set().Screen().TextSize(size)
 		for _, panel := range showPanels() {
@@ -133,7 +133,7 @@ func TestTextSizePreviews(t *testing.T) {
 		t.Skip("SHOW_PREVIEW is not set")
 	}
 	previewFont(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	scenes := map[string]scene{
 		"clock":            {now: at, phase: "idle", weather: home.Weather{Condition: "partlycloudy", Temp: "72°"}},

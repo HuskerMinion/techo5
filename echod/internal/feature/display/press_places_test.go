@@ -224,7 +224,7 @@ func placeCases(t *testing.T) []placeCase {
 func TestAPressShowsWhereItsTapActs(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
 	// The week view on, for the Day, Week and Month switch over the month.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Calendar().Week(true); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ func typePIN(pin string) {
 // With the lock on, the settings open to everyone: what is part of using the device changes at a tap,
 // and the rest asks for the PIN, changes once it is right, and stays open behind it until relocked.
 func TestTheLockIsOnTheRowsNotTheDoor(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestWhichRowsAreEveryday(t *testing.T) {
 
 // A locked row is marked for its padlock while the lock is on, and only then.
 func TestLockedRowsAreMarked(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	card := cardView{rows: []settingRow{{id: "ssh"}, {id: "volume"}, {label: "Look", kind: ctlHeading}}}
 	for _, row := range withLocks(card).rows {
 		if row.locked {

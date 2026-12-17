@@ -17,7 +17,7 @@ import (
 
 // Mockups of every clock style at each Clock position, over a stand-in photo (MOCK_OUT).
 func TestMockClockCorners(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	out := os.Getenv("MOCK_OUT")
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
@@ -68,7 +68,7 @@ func TestMockClockCorners(t *testing.T) {
 // Mockups of the Nixie, Stack and Overlap styles on the plain ground, dark and light, at 12 and 24
 // hours, in the middle and in a corner (MOCK_OUT): a sheet each.
 func TestMockPlainStyles(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	keepPalette(t)
 	t.Cleanup(func() { clock24.Store(false) })
@@ -116,7 +116,7 @@ func TestMockPlainStyles(t *testing.T) {
 // Corner timer at the top right too, under the HAL 9000 skin's eye, and in the LCARS skin's frame; the
 // Big style with the alert and timer, on each Show panel: a sheet.
 func TestMockWeatherPosition(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().WeatherPosition("")

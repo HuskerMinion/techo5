@@ -26,7 +26,7 @@ func closedDashcastAddrSpot(t *testing.T) string {
 
 func spotDashModeRig(t *testing.T) (*Display, *dashboard.Feature) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	f := dashboard.Get()
 	f.ClearOverride()
 	f.Close()

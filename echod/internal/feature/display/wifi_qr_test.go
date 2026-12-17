@@ -26,7 +26,7 @@ func setWifiQRCamera(t *testing.T, available bool) {
 // The "Scan a Wi-Fi QR code" button appears on the Wi-Fi page and the first-run Wi-Fi step only when
 // this build has the QR scan page and a camera is present.
 func TestWifiQRButtonVisibility(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
@@ -189,7 +189,7 @@ func TestWifiQRScanJoinsNetwork(t *testing.T) {
 // Non-Wi-Fi codes, malformed Wi-Fi codes, WEP and enterprise networks are refused
 // without calling wifi.Join, and their reason is shown on the Wi-Fi page.
 func TestWifiQRScanRefusalsAndErrors(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 
 	tests := []struct {

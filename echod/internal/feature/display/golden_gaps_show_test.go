@@ -66,7 +66,7 @@ func goldenDraw(t *testing.T, name string, wide, high int, s scene) *renderer {
 // A turn on the Show 8, as the Spot's previews have it: the plain pages (listening, the words heard,
 // the answer), and the Bars and Orb pictures for the styles that draw one.
 func TestShowTurnPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	since := at.Add(-400 * time.Millisecond)
 	heard := "What's the weather tomorrow?"
@@ -116,7 +116,7 @@ func goldenTessLayout() *tessera.Layout {
 
 // The Tessera dashboard page on the Show 8, its first page, with the grid it tells the add-on it has.
 func TestTesseraPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 19, 18, 42, 0, 0, time.Local)
 	v := tessera.Place(goldenTessLayout(), 4, 3)
 	goldenDraw(t, "tessera-show8", show8Wide, show8High,
@@ -126,7 +126,7 @@ func TestTesseraPreview(t *testing.T) {
 // The portrait panel's clock and month in a light theme (Paper) and in a dark skin (Earthrise), beside
 // the Commodore 64 skins' portrait previews, which were the only ones.
 func TestPortraitPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old; applyTheme(current()) })
@@ -164,7 +164,7 @@ func TestSunriseSkipPreview(t *testing.T) {
 // The clock, the month, the weather and the drawn dashboard on a 2560 by 1600 tablet: the Show 5's
 // layout at more than two and a half times its size.
 func TestPanelBigPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	sky := home.Weather{Condition: "partlycloudy", Temp: "72°"}
 	var week []hass.Day

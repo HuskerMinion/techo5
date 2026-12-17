@@ -17,7 +17,7 @@ import (
 // The Dashboard's coming days sit at the foot of the screen, clear of the footer and above a timer, and
 // leave the middle to a tap that starts Assist.
 func TestDashboardWeatherAtTheFoot(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 6, 9, 57, 0, 0, time.Local)
 	var week []hass.Day
 	for i := range 5 {
@@ -78,7 +78,7 @@ func TestDashboardWeatherAtTheFoot(t *testing.T) {
 // Without the row, the weather line under the date stays left of the events, in every language: a long
 // condition is cut short rather than running into them.
 func TestDashboardWeatherLineStaysLeftOfTheEvents(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	at := time.Date(2026, 10, 8, 18, 42, 0, 0, time.Local)
 	s := dashScene(at, "27°", false, dashEvents(at, 0, 6, false))

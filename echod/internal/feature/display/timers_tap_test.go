@@ -17,7 +17,7 @@ import (
 // The running timers on the clock are a tap that opens Alarms & Timers, in every timer style, where they
 // are drawn and nowhere else; with no timer running there is nothing to tap (D#850).
 func TestTheClocksTimersAreATap(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() { _ = config.Set().Screen().TimerStyle("") })
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
@@ -63,7 +63,7 @@ func TestTheClocksTimersAreATap(t *testing.T) {
 // framebuffer read on a DRM Show once looked as if the Dashboard drew none; the frame it read was an old
 // one, not what the screen showed.
 func TestPageStylesDrawTheTimers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
 	run := []timer.Countdown{{Name: "pasta", Left: 272 * time.Second, Total: 10 * time.Minute, Active: true}}

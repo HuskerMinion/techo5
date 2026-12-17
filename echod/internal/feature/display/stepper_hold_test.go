@@ -137,7 +137,7 @@ func bassOnDisk(t *testing.T, path string) float64 {
 // writes the settings once, when it lifts; the lift's tap is not one more step.
 func TestAHeldStepperRepeatsAndWritesOnceOnTheLift(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	config.Use(path)
+	useConfig(t, path)
 	c, steps := stepperFakes(t)
 	d, plus, _, _ := stepperDisplay(t)
 
@@ -181,7 +181,7 @@ func TestAHeldStepperRepeatsAndWritesOnceOnTheLift(t *testing.T) {
 
 // A quick tap on a stepper does not repeat, and its tap is the step.
 func TestAQuickTapOnAStepperIsOneStep(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	c, steps := stepperFakes(t)
 	d, plus, _, _ := stepperDisplay(t)
 
@@ -197,7 +197,7 @@ func TestAQuickTapOnAStepperIsOneStep(t *testing.T) {
 // A finger on anything that is not a stepper's − or +, on the ring volume, which plays the alarm at
 // each step, or on a page over the settings is never timed.
 func TestOnlyARepeatableStepperOnTheSettingsIsTimed(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	c, _ := stepperFakes(t)
 	d, plus, ring, other := stepperDisplay(t)
 
@@ -245,7 +245,7 @@ func TestAHeldStepperStops(t *testing.T) {
 		}},
 	} {
 		t.Run(f.name, func(t *testing.T) {
-			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 			c, steps := stepperFakes(t)
 			d, plus, _, _ := stepperDisplay(t)
 
@@ -269,7 +269,7 @@ func TestAHeldStepperStops(t *testing.T) {
 // A stepper whose step changed nothing is at its end and stops repeating there: the one step past it
 // is all, as one tap past it would be, and a held volume does not chime on.
 func TestAHeldStepperStopsAtItsEnd(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	c, steps := stepperFakes(t)
 	c.limit = 3
 	d, plus, _, _ := stepperDisplay(t)
@@ -294,7 +294,7 @@ func TestAHeldStepperStopsAtItsEnd(t *testing.T) {
 // A step not drawn yet is not taken for one that changed nothing: the repeat waits for the frame that
 // shows it, asking for one, and goes on once it is drawn.
 func TestAHeldStepperWaitsForItsStepToBeDrawn(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	c, steps := stepperFakes(t)
 	c.lag = true
 	d, plus, _, _ := stepperDisplay(t)

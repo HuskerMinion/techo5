@@ -5,14 +5,12 @@ package display
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // Every row that shows a choice and has a list of choices opens that list when tapped. Quiet hours
 // once had its list and no way to it: the row read "Never" and a tap did nothing.
 func TestEveryChoiceRowOpensItsList(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	n := 0
 	for cat := category(0); cat < categories; cat++ {
 		sv := sheetView{st: settings{cat: cat}}

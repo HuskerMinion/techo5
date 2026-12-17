@@ -21,7 +21,7 @@ import (
 // the add-on it has (MOCK_OUT): a sample layout's pages, a light's level being slid, a lock asking to
 // be sure, and the sheets a long press opens.
 func TestMockTessera(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}

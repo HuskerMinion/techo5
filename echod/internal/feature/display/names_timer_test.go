@@ -12,7 +12,7 @@ import (
 // A timer named in the screen's language is not called a timer a second time: "Cronometru paste" is
 // done as it is, where "Paste" is the paste timer. English names keep working under every language.
 func TestNamesTimerInTheScreenLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, c := range []struct {
 		lang, name string

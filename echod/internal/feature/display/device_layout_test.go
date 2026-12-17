@@ -24,7 +24,7 @@ func (deviceCJKFace) GlyphAdvance(r rune) (fixed.Int26_6, bool) { return fixed.I
 func (deviceCJKFace) Kern(rune, rune) fixed.Int26_6             { return 0 }
 
 func TestShow5VoiceLabelKeepsRoomBeforeLongProviderName(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	_ = config.Set().Screen().Language("ja")
 	r := testRenderer()

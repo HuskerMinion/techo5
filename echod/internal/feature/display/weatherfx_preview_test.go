@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
@@ -22,7 +21,7 @@ func TestWeatherFxPreview(t *testing.T) {
 	if dir == "" {
 		t.Skip("SHOW_PREVIEW not set")
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
 	rise, set := at.Add(-7*time.Hour), at.Add(5*time.Hour)
 	// Strikes to show: the first few moments in the next minutes where a bolt is near its brightest.

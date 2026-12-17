@@ -25,7 +25,7 @@ func showFrame(d *Display, now time.Time, rd home.Radio, playing bool) (page, st
 // With the setting on Full page, a paused track's page goes back to the clock after half a minute and
 // comes back when it plays again; the track is not touched (#150).
 func TestAPausedPageGoesToTheClock(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{}
 	song := home.Radio{Title: "Africa", Now: "Music Assistant"}
 	t0 := time.Unix(1_790_000_000, 0)
@@ -58,7 +58,7 @@ func TestAPausedPageGoesToTheClock(t *testing.T) {
 // says for a playing track: here the strip, since the track has played past its 30 s. Left paused, the
 // strip goes too after stripQuietAway, as a cleared Music Assistant queue leaves its track (#150).
 func TestAPausedPageGoesToTheStrip(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().MusicStrip(30); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestAPausedPageGoesToTheStrip(t *testing.T) {
 // A page brought back by hand while paused, by the clock's word for the music, is given its own half
 // minute rather than being taken away again under the finger.
 func TestAPausedPageBroughtBackByHand(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{}
 	song := home.Radio{Title: "Africa", Now: "Music Assistant"}
 	paused := time.Unix(1_790_000_000, 0)

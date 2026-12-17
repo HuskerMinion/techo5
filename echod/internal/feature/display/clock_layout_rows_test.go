@@ -5,14 +5,12 @@ package display
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // Clock position, Weather position and Date color each open their list from the settings screen, and
 // a choice there is kept. Weather position once had its list and no way to it: a tap did nothing.
 func TestClockLayoutRowsOpenAndChoose(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, row := range clockLayoutRows() {
 		p, ok := pickerFor(row.id, sheetView{})
 		if !ok || len(p.opts) < 2 {

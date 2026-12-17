@@ -18,7 +18,7 @@ import (
 // the settings screen's too on a panel that scales them, and so does a font of one's own added to the
 // folder.
 func TestTheShowTakesANewFontAtOnce(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	ownFontDir(t)
 	fonts.Rescan()
 	s := scene{now: time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local), phase: "idle", weather: home.Weather{Condition: "sunny", Temp: "72°"}}

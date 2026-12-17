@@ -343,7 +343,7 @@ func TestALandscapePanelIsLeftAlone(t *testing.T) {
 // The streamed dashboard of a tablet stood on end is put by while something unchecked is over it, so
 // the stream is never drawn on, or asked for at, the band's size.
 func TestTheTallDashboardIsPutByUnderWhatIsNotCheckedOnIt(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
 	d := portraitDisplay(t, screen.Offline(800, 1280))
 	plain := scene{now: at, phase: "idle"}
@@ -370,7 +370,7 @@ func TestTheTallDashboardIsPutByUnderWhatIsNotCheckedOnIt(t *testing.T) {
 // An alarm going off on a portrait Panel in Tessera mode must still show its keypad even while a
 // voice cue, call bar, call phase, update dialog, or apps list would otherwise put Tessera by.
 func TestAnUrgentAlarmKeypadShowsOnPortraitUnderOverlays(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestThePortraitBandGoesByTheLandscapeSize(t *testing.T) {
 // The bands are the skin's background color: the theme's ground, black around a page that is dark on
 // purpose, and under a one-color skin the color its filter gives the page's own background.
 func TestTheBandsAreTheSkinsBackground(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old; applyTheme(current()) })
@@ -590,7 +590,7 @@ func monoSkins() []string {
 // it and the display is woken; the next frame's start connects again, finds the other shape and sizes
 // the display for it, and the frame that follows goes out whole at the new size.
 func TestATurnedTabletIsSizedAgainAtTheNextFrame(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
 	app := panelfake.Start(t, 1280, 800)
 	dev, err := screen.Open()
@@ -677,7 +677,7 @@ func TestATurnedTabletIsSizedAgainAtTheNextFrame(t *testing.T) {
 
 // A tap that stays in a band lights a dark screen and does nothing on a lit one.
 func TestABandTapOnlyWakesADarkScreen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := portraitDisplay(t, screen.Offline(800, 1280))
 	d.on = true
 	d.bandTapped(struct{}{})
@@ -767,7 +767,7 @@ func panelFrame(t *testing.T, d *Display, s scene) *image.RGBA {
 // there: the handle, the volume bar, the header's pill, the drawer, and the texts of a stream that is
 // connecting, lost, and stale; its keyboard and a card over it, which are the band's.
 func TestPanelPortraitPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old; applyTheme(current()) })
@@ -1009,7 +1009,7 @@ func TestPanelPortraitPreviews(t *testing.T) {
 // canvas: the touchscreen's goroutine reads the renderer (its size, its places to tap) as the frame's
 // goroutine changes it for another, and the two are kept apart (touchHeld). Run with -race.
 func TestTouchesDuringATurnAndATargetChangeDoNotRaceTheRenderer(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
 	app := panelfake.Start(t, 800, 1280)
 	dev, err := screen.Open()

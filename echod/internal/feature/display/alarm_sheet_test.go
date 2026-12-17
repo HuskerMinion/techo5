@@ -293,7 +293,7 @@ func TestTheAlarmCodeIsNeverLoggedOrSaved(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	state := filepath.Join(t.TempDir(), "state.json")
-	config.Use(state)
+	useConfig(t, state)
 
 	panel := house("armed_home", "number", true)
 	calls, _ := fakeAlarm(t, &panel, true)

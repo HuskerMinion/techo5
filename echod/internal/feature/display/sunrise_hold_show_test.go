@@ -47,7 +47,7 @@ func TestHeldLightRowDraws(t *testing.T) {
 // The screen turned off under the held wake light stays off for that light, and shows it again once
 // it is over or an alarm rings (#161). It used to be turned straight back on.
 func TestTheScreenTurnedOffUnderTheHeldLightStaysOff(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 10, 16, 8, 12, 0, 0, time.Local)
 	d := &Display{}
 
@@ -84,7 +84,7 @@ func TestTheScreenTurnedOffUnderTheHeldLightStaysOff(t *testing.T) {
 // before Home Assistant says what a helper is set to, when nothing holds the light yet; and lights
 // for it again once that light is over. It used to come back on with the restart.
 func TestTheScreenTurnedOffUnderTheHeldLightStaysOffAfterARestart(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 10, 16, 8, 12, 0, 0, time.Local)
 	until := now.Add(18 * time.Minute)
 
@@ -144,7 +144,7 @@ func TestTheScreenTurnedOffUnderTheHeldLightStaysOffAfterARestart(t *testing.T) 
 // Restored after a restart, the screen stays off only for the hold it was turned off under. Another
 // alarm's own ramp lit first is a new light, and the screen shows it.
 func TestARestoredDarkScreenShowsAnotherAlarmsLight(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 10, 16, 8, 12, 0, 0, time.Local)
 	until := now.Add(18 * time.Minute)
 	if err := config.Set().Alarms().HeldDark(until); err != nil {

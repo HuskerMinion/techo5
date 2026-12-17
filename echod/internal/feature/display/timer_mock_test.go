@@ -17,7 +17,7 @@ import (
 // Mockups of every timer style on the Classic, Big and Analog clocks, with one timer and with three
 // (MOCK_OUT).
 func TestMockTimerStyles(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	out := os.Getenv("MOCK_OUT")
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)

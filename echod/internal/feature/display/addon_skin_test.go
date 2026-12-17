@@ -41,7 +41,7 @@ func (h *fakeSkinHost) SkinPack(id string) (addonhost.SkinPacked, bool) {
 // and puts everything back after.
 func useSkinHost(t *testing.T) (*fakeSkinHost, *esphome.Select) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := &fakeSkinHost{packs: map[string]addonhost.SkinPacked{}}
 	sel := skinSelect(func() {})
 	old, oldRe := addonSkinHost, turnReconnect

@@ -13,7 +13,7 @@ import (
 // Calendar chips is Normal until somebody picks Small, and Small draws the chips on their own rows at
 // the header line's size: the same face, height, padding and gap.
 func TestCalendarChipSize(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := testRenderer()
 	_, lineH := r.chipFace(true)
 	_, rowH := r.chipFace(false)

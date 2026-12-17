@@ -7,7 +7,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
@@ -88,7 +87,7 @@ func TestTabletAppsOpenAndPick(t *testing.T) {
 // the settings, the PIN asked first when the lock is on; with no list from the app it does nothing of its
 // own; and any finger that is not a pick puts the list away.
 func TestClockTapOpensTheAppsList(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	told := tabletAppsFor(t)
 	if !slices.Contains(clockTapOptions(), "Apps") {
 		t.Fatalf("a panel's Tap on the clock: %q, want Apps among them", clockTapOptions())
@@ -135,7 +134,7 @@ func TestClockTapOpensTheAppsList(t *testing.T) {
 // The PIN typed for the clock's apps list opens it only if the clock is still what is showing: with the
 // settings come up over it meanwhile, the right PIN opens nothing and the lock goes back on.
 func TestTheAppsListPINOpensNothingUnderTheSettings(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	tabletAppsFor(t)
 	appSaysApps([]string{"begin"})
 	appSaysApps([]string{"item", "org.example.notes", "Notes"})

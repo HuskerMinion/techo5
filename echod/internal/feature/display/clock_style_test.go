@@ -21,7 +21,7 @@ import (
 // Every clock style draws on both panels, alone, with a timer running, with the glance strip, with
 // the music strip and with the chips over it; with SHOW_PREVIEW set, each is written there to look at.
 func TestShowClockStylesDraw(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")
@@ -105,7 +105,7 @@ func TestShowClockStylesDraw(t *testing.T) {
 
 // The words style says the time in the screen's language; the rules themselves are locale's.
 func TestClockWordsFollowTheScreen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	at := time.Date(2026, 9, 16, 18, 28, 0, 0, time.Local)
 	for _, c := range []struct{ lang, said string }{
@@ -133,7 +133,7 @@ func TestClockWordsFollowTheScreen(t *testing.T) {
 // madrugada" - which is what makes it shrink and split the part of the day; with SHOW_PREVIEW set,
 // each panel's is written there.
 func TestShowClockWordsSpanishPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")
@@ -159,7 +159,7 @@ func TestShowClockWordsSpanishPreview(t *testing.T) {
 // The Catalan quarter clock down the panel - "falten quatre minuts / per dos quarts de / dues de la
 // tarda" - a long lead that makes it shrink; with SHOW_PREVIEW set, each panel's is written there.
 func TestShowClockWordsCatalanPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

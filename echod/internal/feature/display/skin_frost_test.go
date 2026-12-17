@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 )
@@ -59,7 +58,7 @@ func frostTileRound(t *testing.T, round bool) *image.RGBA {
 // A frosted tile shows the stripes behind it blurred under its fill, where a plain one is its fill;
 // outside the tiles nothing changes.
 func TestFrostedTileShowsTheBackdropBlurred(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	frostPack(t, 0, 0)
 	plainImg := frostTile(t)
 	frostPack(t, 1, 0)
@@ -93,7 +92,7 @@ func TestFrostedTileShowsTheBackdropBlurred(t *testing.T) {
 
 // A glowing tile lights what is just outside it with the accent.
 func TestGlowingTileLightsAroundIt(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	frostPack(t, 0.5, 0)
 	plainImg := frostTile(t)
 	frostPack(t, 0.5, 1)
@@ -149,7 +148,7 @@ func BenchmarkBlurUnderShow8(b *testing.B) {
 
 // A skin whose cards glow and are not frosted still glows, on the Spot's round screen too.
 func TestGlowWithoutFrost(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, round := range []bool{false, true} {
 		frostPack(t, 0, 0)
 		plain := frostTileRound(t, round)
@@ -166,7 +165,7 @@ func TestGlowWithoutFrost(t *testing.T) {
 // A frosted card scrolled half off the top keeps its shape: the part on the screen is frosted to its
 // top row, corners and all, as its corners are off the screen.
 func TestFrostedCardHalfOffTheScreen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	frostPack(t, 1, 0)
 	p, img := newTestPaint(280, 160, rgb(0x000000))
 	for y := 0; y < 160; y++ {
@@ -194,7 +193,7 @@ func TestFrostedCardHalfOffTheScreen(t *testing.T) {
 // is filled no thinner than keeps its words at 4.5:1; over its own color the fill stays as see-through
 // as card.blur makes it.
 func TestFrostKeepsTheWordsReadable(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	frostDrop()
 	t.Cleanup(frostDrop)
 	pack := installTestSkinPack(t, `{
@@ -238,7 +237,7 @@ func TestFrostFillKeptWithItsBlur(t *testing.T) {
 			t.Errorf("%06x on %06x: %.6f, palette says %.6f", pair[0], pair[1], got, want)
 		}
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	pack := installTestSkinPack(t, `{
 		"skin": 1, "id": "testkeptfrost", "name": "Kept frost",
 		"colors": {"ground": "#f6f1e3", "accent": "#1f4fa8", "text": "#1d2430", "dim": "#4a5260",
@@ -268,7 +267,7 @@ func TestFrostFillKeptWithItsBlur(t *testing.T) {
 // grid point falls outside the rounded corners, the center samples are kept so the fill still
 // thickens over a dark backdrop.
 func TestFrostReadableIgnoresDarkOutsideRoundedCorners(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	frostDrop()
 	t.Cleanup(frostDrop)
 	pack := installTestSkinPack(t, `{

@@ -49,7 +49,7 @@ func shownPress(t *testing.T, d *Display, what string, ok func(deckPress) bool) 
 // second press meanwhile; a failure then keeps it red for a while, with why; and a press that worked
 // leaves it plain.
 func TestADeckPressShowsUntilItIsAnswered(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	answers, sent := slowDeck(t)
 	d := &Display{poke: make(chan struct{}, 1)}
 
@@ -86,7 +86,7 @@ func TestADeckPressShowsUntilItIsAnswered(t *testing.T) {
 // A press answered after another button was tapped is not shown on that button: the look is the later
 // press's, and a failure of the earlier one does not turn it red.
 func TestALatePressAnswerIsNotTheNextButtons(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	first, second := make(chan error), make(chan error)
 	was := deckDo

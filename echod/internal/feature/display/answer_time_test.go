@@ -14,7 +14,7 @@ import (
 // Each Answer time choice keeps a finished turn's words up for as long as it says; nothing chosen is
 // five seconds, and a value no choice has is five seconds too.
 func TestAnswerTime(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if got := linger(); got != 5*time.Second {
 		t.Fatalf("default %v", got)
 	}
@@ -41,7 +41,7 @@ func TestAnswerTime(t *testing.T) {
 // A tap on a finished turn's words puts them away, and they are away until the next turn; a turn still
 // going, or words already past their time, are not an answer to clear.
 func TestAnswerClearedByTap(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	now := time.Now()
 

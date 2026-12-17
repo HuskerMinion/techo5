@@ -15,7 +15,7 @@ import (
 // last ampmEdge pixels at the right of the clock's line.
 func TestTheSpotsAMPMStaysOnTheFace(t *testing.T) {
 	previewFont(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().TextSize(offeredSteps()[len(offeredSteps())-1]); err != nil {
 		t.Fatal(err)
 	}

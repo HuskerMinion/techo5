@@ -45,7 +45,7 @@ func addonFrame(t *testing.T, dir, name string, wide, high int, s scene) (*image
 // the card with an icon from the catalog.
 func TestAddonPreviews(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
@@ -182,7 +182,7 @@ func TestAddonPreviews(t *testing.T) {
 // settings, the PIN pad, a call; the add-on is told it is out of view, and in view again once it is gone.
 func TestAddonPageUnderReservedScreens(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
 	d := &Display{poke: make(chan struct{}, 1)}
@@ -236,7 +236,7 @@ func TestAddonPageUnderReservedScreens(t *testing.T) {
 // The add-on's page takes every finger: the name bar's way out leaves, a tap on a button goes to the
 // add-on, a swipe in from the left is back, another swipe the add-on's, and a swipe up scrolls its list.
 func TestAddonPageFingers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, listPage())
 	useHost(t, h)
 	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
@@ -291,7 +291,7 @@ func TestAddonPageFingers(t *testing.T) {
 // idle wait, suppresses non-critical pages and overlays, and yields only to calls, rings, setup let-in,
 // network sign-in, critical notifications and voice turns before returning straight to the held page.
 func TestAddonHeldPage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, listPage())
 	h.setHolding("meals")
 	useHost(t, h)
@@ -409,7 +409,7 @@ func TestAddonHeldPage(t *testing.T) {
 // An add-on that opens its page at night lifts the night light, as a long press does: the server allows
 // it only in answer to somebody. Closed by the add-on, the page goes.
 func TestAddonOpenAtNight(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
 	d := &Display{on: true, ceiling: 60, nightGlow: true, poke: make(chan struct{}, 1)}
@@ -437,7 +437,7 @@ func TestAddonOpenAtNight(t *testing.T) {
 // The drawer's Add-ons tab is there while an add-on with a page runs, with a row for each; a tap on one
 // opens its page and counts as somebody asking.
 func TestAddonTab(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	useHost(t, &fakeHost{})
 	for _, id := range shownTabIDs() {
 		if id == drawerAddons {
@@ -465,7 +465,7 @@ func TestAddonTab(t *testing.T) {
 // An add-on whose addon.json says "drawer": false has no tile under the Add-ons tab, and with no other
 // add-on with one the tab is not there; its page still opens when it brings it up, under its own name.
 func TestAddonOutOfTheDrawer(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, cookingPage())
 	h.tiles[1].NoDrawer = true
 	useHost(t, h)
@@ -490,7 +490,7 @@ func TestAddonOutOfTheDrawer(t *testing.T) {
 // A page on the whole screen (screen.full) has no name bar: the × over it in the corner leaves, as does a
 // swipe down from the top edge, while a swipe down lower on the page scrolls its list as on any page.
 func TestAddonFullPage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, listPage())
 	h.tiles[0].Full = true
 	useHost(t, h)
@@ -578,7 +578,7 @@ func TestAddonFullPage(t *testing.T) {
 // of the screen, short of the × in the corner and of the pill beside it, every one of them whole, and the
 // page starts under it. Where they do not fit whole beside those, the row starts under the corner.
 func TestAddonFullPageBarChips(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, panel := range showPanels()[:2] {
 		h := sampleHost(t, barCookingPage())
 		h.tiles[0].Full = true
@@ -672,7 +672,7 @@ func TestAddonFullPageBarChips(t *testing.T) {
 // The card on the clock: a tap on its chip goes to the add-on, anywhere else on it opens the page, and a
 // swipe across it puts it away. Over the night clock it takes no finger.
 func TestAddonCardFingers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
 	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
@@ -733,7 +733,7 @@ func TestAddonCardFingers(t *testing.T) {
 // A page whose add-on stops goes with it; of several add-ons' cards the newest shows, and the next comes
 // back when it goes.
 func TestAddonGoesWithItsAddon(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
 	h.set("plex", addonapi.OnCard, addonapi.Text("Now playing: a film"), addonNow.Add(time.Minute))
@@ -768,7 +768,7 @@ func TestAddonGoesWithItsAddon(t *testing.T) {
 // what it made it, with the revision of the layout the finger was on; − at the min does nothing. The
 // add-on's own patch takes over from what the screen showed, and a new scene drops it.
 func TestAddonStepperAndToggleFingers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, cookingPage())
 	h.set("meals", addonapi.OnPage, controlsPage(), addonNow)
 	useHost(t, h)
@@ -847,7 +847,7 @@ func TestAddonStepperAndToggleFingers(t *testing.T) {
 // of the layout the finger was on, as a stepper's − and + do; a tap on the dot lit already does nothing.
 // The add-on's own patch takes over from what the screen showed, and a new scene drops it.
 func TestAddonDotsFingers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, dotsPage())
 	useHost(t, h)
 	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
@@ -935,7 +935,7 @@ func TestAddonNightCardHidesControls(t *testing.T) {
 // By day the clock, its date and its timers' line move up clear of an add-on's card, as they do for the
 // Next up card, whatever the card's height: nothing of the clock is cut by it.
 func TestAddonCardClearsTheClock(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
@@ -962,7 +962,7 @@ func TestAddonCardClearsTheClock(t *testing.T) {
 // clock at the foot, on the Show 5 and the Show 8: each makes room for the card, nothing of it under it.
 func TestAddonCardOverEveryStyle(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
@@ -1046,7 +1046,7 @@ func TestAddonCardOverEveryStyle(t *testing.T) {
 // it, in its corner. A tap on it opens the add-on's page and a swipe puts it away; over the night clock
 // it is in the night's tone and takes no finger.
 func TestAddonLineCard(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
@@ -1189,7 +1189,7 @@ func lineChips() []home.Chip {
 // aside. A line along the foot (a clock across the middle, a style that keeps the whole screen) takes
 // the foot as the card does, and the chips wait.
 func TestAddonLineKeepsTheChipsByACornerClock(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
@@ -1250,7 +1250,7 @@ func TestAddonLineKeepsTheChipsByACornerClock(t *testing.T) {
 // with no calendar shown the date opens nothing, and the tap there is the line's. The rest of the line
 // is the line's either way.
 func TestAddonLineLeavesTheDateItsTaps(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
@@ -1331,7 +1331,7 @@ func inked(img *image.RGBA, box image.Rectangle, ground color.RGBA) (image.Point
 // at its foot. With SHOW_PREVIEW set it is written there, with the page and the card in every font.
 func TestAddonDemoPage(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, demoPage())
 	useHost(t, h)
@@ -1434,7 +1434,7 @@ func demoPage() addonapi.Block {
 // With SHOW_PREVIEW set it is written there.
 func TestAddonCardOverTheSun(t *testing.T) {
 	dir := os.Getenv("SHOW_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	h.set("meals", addonapi.OnCard, crowdedCard(), addonNow)
@@ -1467,7 +1467,7 @@ func TestAddonCardOverTheSun(t *testing.T) {
 // During a screen hold on Show, holdAddon closes any settings PIN and blocks askFirst, while tapping Allow
 // on setup let-in with Settings Lock enabled shows and accepts the PIN keypad over the hold.
 func TestAddonHeldPINPadAndNightSuppress(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}
@@ -1595,7 +1595,7 @@ func widePage() addonapi.Block {
 // row at the top of the content instead, all of them, and the page starts under it. The device's pill
 // (the microphone off) takes its room from the chips, not the page, which does not move for it.
 func TestAddonBarChips(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, panel := range showPanels()[:2] {
 		h := sampleHost(t, barCookingPage())
 		useHost(t, h)

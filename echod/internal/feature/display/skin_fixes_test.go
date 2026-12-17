@@ -15,7 +15,7 @@ import (
 // wearSkin puts the skin v on for the test, and takes it off after.
 func wearSkin(t *testing.T, v string) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Skin(v); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestBadgesClearOfTheSkins(t *testing.T) {
 
 // Three long names on a Show 5 are cut so the Ring style's row stays inside the margins.
 func TestRingTimersFitAShow5(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
 	r := newRenderer(img)
 	long := []string{"Sourdough second rise", "Roast potatoes in the oven", "Call back about the delivery"}

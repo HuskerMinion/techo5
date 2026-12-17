@@ -13,7 +13,7 @@ import (
 // The weekend's nights are set apart from the others, one end at a time or by the action, and go back
 // to the same as every other night (#305).
 func TestWeekendNightHours(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	d.weekendStart, d.weekendEnd = weekendEndSelect(d, true), weekendEndSelect(d, false)
 	if err := config.Set().Screen().Night("22-7"); err != nil {

@@ -149,7 +149,7 @@ func TestWeekSpans(t *testing.T) {
 	}
 
 	// Drawn: the trip is a bar in each of its two weeks, the vacation one bar to the month's edge.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, size := range []image.Point{{showWide, showHigh}, {show8Wide, show8High}} {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, size.X, size.Y)))
 		v := lookView()
@@ -351,7 +351,7 @@ func TestPickNextUp(t *testing.T) {
 	}
 
 	// The switch, and the styles that list the events themselves.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if nextUpFor(styleClassic, lookNow) != nil {
 		t.Error("a card with no calendar shown")
 	}
@@ -369,7 +369,7 @@ func TestPickNextUp(t *testing.T) {
 // The card is a tap target opening its event's day, clear of the clock's date; a frame without it
 // leaves nothing to tap.
 func TestNextUpCardTap(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, size := range []image.Point{{showWide, showHigh}, {show8Wide, show8High}} {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, size.X, size.Y)))
 		r.draw(scene{now: lookNow, phase: "idle", nextUp: lookCard(), weather: hassSunny()})
@@ -395,7 +395,7 @@ func TestNextUpCardTap(t *testing.T) {
 // unchosen until somebody chooses; the others are on by default. Each one's three ways of being
 // changed (Home Assistant, the screen's row, the setup page) change it, and Home Assistant shows it.
 func TestCalendarLookDefaults(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	show5, show8 := lookFor(config.Get().Calendar, false), lookFor(config.Get().Calendar, true)
 	if show5.week || show5.monthFull || !show8.week || !show8.monthFull {
 		t.Errorf("by size: Show 5 %+v, Show 8 %+v", show5, show8)
@@ -463,10 +463,10 @@ func TestCalendarLookDefaults(t *testing.T) {
 
 	// Saved and read back.
 	path := filepath.Join(t.TempDir(), "state.json")
-	config.Use(path)
+	useConfig(t, path)
 	_ = config.Set().Calendar().Week(false)
 	_ = config.Set().Calendar().NoIcons(true)
-	config.Use(path)
+	useConfig(t, path)
 	if c := config.Get().Calendar; c.Week != config.CalendarOff || !c.NoIcons || lookFor(c, true).week {
 		t.Errorf("read back: %+v", c)
 	}

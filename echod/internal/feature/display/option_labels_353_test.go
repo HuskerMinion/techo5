@@ -16,7 +16,7 @@ import (
 // The timer style, call ring and alarm sound pickers show the screen's language; the saved values
 // and the Home Assistant options stay English (#353).
 func TestTimerStyleAndRingLabelsFollowTheScreenLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	cases := []struct {
 		lang   string
@@ -73,7 +73,7 @@ func TestTimerStyleAndRingLabelsFollowTheScreenLanguage(t *testing.T) {
 
 // One photo and one folder read in the singular.
 func TestPhotoPickerCounts(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for lang, want := range map[string]string{
 		"en": "Use this folder · 1 photo + 2 folders",

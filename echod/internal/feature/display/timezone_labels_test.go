@@ -12,7 +12,7 @@ import (
 // The time zone picker's first two choices, Follow Home Assistant and the common zones, are in the
 // screen's language; the regions after them are the zone database's own names (#354).
 func TestTheTimeZonePickerSpeaksTheScreenLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for lang, want := range map[string][2]string{
 		"en": {"Follow Home Assistant", "Common"},

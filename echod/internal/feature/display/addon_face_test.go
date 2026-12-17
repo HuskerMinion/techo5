@@ -69,7 +69,7 @@ func (h *fakeFaceHost) lastState() (addonFaceFrame, bool) {
 
 func useFaceHost(t *testing.T) (*fakeFaceHost, *Display, *esphome.Select) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := &fakeFaceHost{loaded: true, audio: map[string]bool{}, radio: map[string]bool{}}
 	d := &Display{poke: make(chan struct{}, 1)}
 	sel := clockStyleSelect(d)

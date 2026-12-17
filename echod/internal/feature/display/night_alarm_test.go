@@ -78,7 +78,7 @@ func TestNightAlarmText(t *testing.T) {
 // With the setting off, or on with no alarm, the night clock is exactly the clock it was, on every
 // night clock style and screen, with or without the foot.
 func TestNightAlarmOffIsTheClockAsItWas(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	for _, panel := range nightAlarmPanels() {
 		for _, style := range []string{nightStylePlain, nightStyleLED, nightStyleFlip} {
@@ -108,7 +108,7 @@ func TestNightAlarmOffIsTheClockAsItWas(t *testing.T) {
 // every place its drift takes it through the night, clear of the screen's sides. Nothing is brighter
 // than the night red.
 func TestNightAlarmKeepsClearOfTheClockAndTheFoot(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	ink := nightAlarmInk
 	t.Cleanup(func() { nightAlarmInk = ink })
@@ -184,7 +184,7 @@ func TestNightAlarmLeavesOutReminders(t *testing.T) {
 
 // Under a notification the line waits, as the foot does: the card is the one thing on the night clock.
 func TestNightAlarmWaitsUnderANotification(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	s := nightAlarmFrame(nightStylePlain, "card")
 	s.showNotification = true
@@ -298,7 +298,7 @@ func TestNightAlarmPreview(t *testing.T) {
 	if dir == "" {
 		t.Skip("SHOW_PREVIEW is not set")
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	for _, panel := range nightAlarmPanels() {
 		for style, label := range map[string]string{nightStylePlain: "red", nightStyleLED: "led", nightStyleFlip: "flip"} {

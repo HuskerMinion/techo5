@@ -11,7 +11,7 @@ import (
 )
 
 func TestInlineSettingsMessagesFollowScreenLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for _, c := range []struct{ lang, ssh, lock, check string }{
 		{"en", "On, but no key yet, so nothing listens", "A PIN before most settings change", "Checking…"},
@@ -51,7 +51,7 @@ func TestInlineSettingsMessagesFollowScreenLanguage(t *testing.T) {
 }
 
 func TestScreenLanguageDoesNotChangeHomeAssistantOptionValues(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	var english []string
 	for _, lang := range []string{"en", "ja"} {

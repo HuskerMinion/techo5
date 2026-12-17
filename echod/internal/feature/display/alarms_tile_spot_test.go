@@ -26,7 +26,7 @@ func TestTheAlarmsTileOpensTheAlarms(t *testing.T) {
 // navigates to #techo5-radar on the rain map (#772), as the weather in the ring menu does. On a device
 // set to no weather they do nothing.
 func TestTheWeatherTilesOpenTheWeather(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	for _, c := range []struct {
 		view  string

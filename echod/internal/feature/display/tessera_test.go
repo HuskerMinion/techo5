@@ -43,7 +43,7 @@ func tessLayout() *tessera.Layout {
 // Where a tap lands on the Tessera page: a tile a tap or a slide does something to, a page's dot, the
 // way back from a detail page. A sensor is nothing to tap.
 func TestTesseraZones(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	v := tessera.Place(tessLayout(), 4, 2)
 	for _, size := range []image.Point{{showWide, showHigh}, {show8Wide, show8High}, {skylightWide, skylightHigh}} {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, size.X, size.Y)))
@@ -105,7 +105,7 @@ func TestTesseraZones(t *testing.T) {
 // Tessera's "go to page" tile, sent as screen.page_N, opens page N on a tap: the way into a detail page
 // with swiping off (#376).
 func TestAPageTileOpensItsPage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	l := tessLayout()
 	slot := 3
 	l.Tiles = append(l.Tiles, tessera.Tile{I: 3, Slot: &slot, Entity: "screen.page_3", Name: "Detail", A: json.RawMessage(`{}`), O: json.RawMessage(`{}`)})
@@ -189,7 +189,7 @@ func TestTesseraSheetsAndTheLock(t *testing.T) {
 	if !slices.Contains(dashboard.Modes(), config.DashboardTessera) {
 		t.Skip("no Tessera on this device: the dashboard is Off in that mode")
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func waitCalls(t *testing.T, got func() []component.Call, n int) []component.Cal
 // thermostat's + steps it, a mode chooses it, and a player's keys go where the drawn dashboard's go,
 // on the tile and on its sheet.
 func TestTesseraControls(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestTesseraControls(t *testing.T) {
 // lifts leaves the tile now in that place alone. A plain tap on a player plays or pauses it where its
 // keys do.
 func TestTesseraTapsFollowTheEntity(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestTessFracOfNotANumber(t *testing.T) {
 
 // The top bar's date is in the screen language, like the clock's.
 func TestTesseraDateInTheScreensLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local) // a Wednesday
 	date := tessera.BarItem{Kind: "date"}
@@ -434,7 +434,7 @@ func TestTesseraDateInTheScreensLanguage(t *testing.T) {
 // A tap on none of the page's tiles starts a voice turn, as a tap on the clock does, unless Tap on the
 // clock says otherwise; a tap on a tile does only what the tile is for.
 func TestTesseraTapBesideTheTilesTalks(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +489,7 @@ func TestTesseraTapBesideTheTilesTalks(t *testing.T) {
 }
 
 func TestTesseraPageArrowsTurnPagesWithoutStartingAssist(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +563,7 @@ func TestSetpointFitsBetweenKeys(t *testing.T) {
 // words on a wide tile one row high, over the reading on a taller one, and not at all on a tile too
 // small for one, where it shows just the value as before.
 func TestTesseraGraphTile(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
 	pal := r.palette(dashboard.Theme{})
 	points := []float64{math.NaN(), 19.5, 20, 21.5, 21, 22, 22.5, 22}
@@ -625,7 +625,7 @@ func TestTesseraGraphTile(t *testing.T) {
 // The top bar's items may use everything beside the title, and start where the title would stand on a page
 // without one.
 func TestTesseraBarUsesTheWidthBesideTheTitle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	ink := color.RGBA{255, 0, 255, 255}
 	// leftmost is where the first of the items' ink is in the top bar.
 	leftmost := func(title string, items int) int {
@@ -660,7 +660,7 @@ func TestTesseraBarUsesTheWidthBesideTheTitle(t *testing.T) {
 // A short title is drawn whole however many items fill the room beside it: the gap after the last item
 // comes out of the items' room, not the title's.
 func TestTesseraBarKeepsAShortTitleWhole(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Now()
 	for _, title := range []string{"Hall", "Downstairs hall", "Upstairs bathroom"} {
 		for items := 3; items <= 8; items++ {
@@ -696,7 +696,7 @@ func pixels(img *image.RGBA, r image.Rectangle) (out []byte) {
 // On a page without a title, a clock the layout names among its items stays at the right like the automatic
 // one, however wide the items before it are.
 func TestTesseraBarKeepsANamedClockRightWithoutATitle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Now()
 	draw := func(clock bool) (*image.RGBA, image.Rectangle) {
 		var bar []tessera.BarItem

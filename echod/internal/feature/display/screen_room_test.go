@@ -20,7 +20,7 @@ import (
 // object ID whichever way, so its entity ID in Home Assistant, and the automations that name it, stay as
 // they were.
 func TestTheScreenStandsWithTheRoomLightsUntilAsked(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	reconnects := 0
 	was := reconnectWhenIdle
 	reconnectWhenIdle = func() { reconnects++ }
@@ -64,7 +64,7 @@ func TestTheScreenStandsWithTheRoomLightsUntilAsked(t *testing.T) {
 // Assistant's connection for nothing, and a setting that could not be saved neither reconnects nor leaves
 // the switch saying what was not kept. Either way the switch is put back where the setting is.
 func TestTheRoomLightsSettingReconnectsOnlyOnARealChange(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	reconnects := 0
 	was := reconnectWhenIdle
 	reconnectWhenIdle = func() { reconnects++ }
@@ -79,7 +79,7 @@ func TestTheRoomLightsSettingReconnectsOnlyOnARealChange(t *testing.T) {
 	// A file that is new, so readable, in a folder that a plain file then takes the place of: it cannot
 	// be written, as root or not.
 	gone := filepath.Join(t.TempDir(), "gone")
-	config.Use(filepath.Join(gone, "state.json"))
+	useConfig(t, filepath.Join(gone, "state.json"))
 	if err := os.WriteFile(gone, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func roomLightsDisplay() *Display {
 // Screen power is the screen's own off and on: off puts the light out with it, and on lights it again at
 // the brightness it was left at, not at some default.
 func TestScreenPowerIsTheLightsOffAndOn(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := roomLightsDisplay()
 	d.apply(true, 37, true)
 	if !d.power.Get() {

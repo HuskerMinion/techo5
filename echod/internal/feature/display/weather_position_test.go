@@ -16,7 +16,7 @@ import (
 // weather corner, on every Show panel, and the alert badge goes beside it, clear of it and on the
 // right half. Top left keeps the weather where it has always been.
 func TestWeatherPositionTopRight(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")
@@ -61,7 +61,7 @@ func TestWeatherPositionTopRight(t *testing.T) {
 // Muted with no alert, the header's "microphone off" pill shares the top row with the weather at the
 // top right: the weather shortens to the temperature rather than run under it.
 func TestWeatherTopRightClearsTheMicrophonePill(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

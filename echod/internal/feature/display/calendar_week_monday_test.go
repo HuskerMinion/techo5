@@ -13,7 +13,7 @@ import (
 // The week starts on Sunday unless somebody turns Week starts Monday on; then a Sunday is the last day
 // of its week, not the first.
 func TestTheWeekStartsOnMondayOnlyWhenTurnedOn(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	day := func(d int) time.Time { return time.Date(2026, time.November, d, 15, 0, 0, 0, time.Local) }
 	cases := []struct {
 		monday   bool
@@ -51,7 +51,7 @@ func TestTheWeekStartsOnMondayOnlyWhenTurnedOn(t *testing.T) {
 
 // Off by default: a fresh device's look has it off.
 func TestWeekStartsMondayIsOffByDefault(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if deviceLook().monday || config.Get().Calendar.MondayFirst {
 		t.Error("Week starts Monday is on by default")
 	}

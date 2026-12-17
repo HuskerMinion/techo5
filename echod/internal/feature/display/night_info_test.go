@@ -73,7 +73,7 @@ func litBelow(img *image.RGBA, y int) int {
 // With the option off a night clock is exactly the clock it was, whatever is waiting to be shown; with
 // it on and nothing to show it is the same again.
 func TestNightInfoOffIsTheClockAsItWas(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	at := time.Date(2026, 11, 2, 3, 47, 0, 0, time.Local)
 	for _, panel := range showPanels() {
@@ -95,7 +95,7 @@ func TestNightInfoOffIsTheClockAsItWas(t *testing.T) {
 // On, the Next up card and the chips are drawn along the foot in the night's colors on every night clock
 // style and panel, and nothing is brighter than the night red (or the flip clock's own ink).
 func TestNightInfoDrawsTheStripInTheNightPalette(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	at := time.Date(2026, 11, 2, 3, 47, 0, 0, time.Local)
 	for _, panel := range showPanels() {
@@ -220,7 +220,7 @@ func TestNightInfoShowsANotificationAtOnce(t *testing.T) {
 
 // The setting does nothing where there is no night clock to put it on.
 func TestNightInfoNeedsTheNightClock(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().NightInfo(true); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestNightInfoPreview(t *testing.T) {
 	if dir == "" {
 		t.Skip("SHOW_PREVIEW is not set")
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	at := time.Date(2026, 11, 2, 3, 47, 0, 0, time.Local)
 	for _, panel := range showPanels()[:2] {

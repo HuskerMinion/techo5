@@ -14,7 +14,7 @@ import (
 
 // One frame of the Glow style, the whole face, on the Spot's panel.
 func BenchmarkGlowFrame(b *testing.B) {
-	config.Use(filepath.Join(b.TempDir(), "state.json"))
+	useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 	b.Cleanup(func() { _ = config.Set().Screen().ClockStyle("") })
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
 	for _, style := range []string{styleGlow, styleClassic} {

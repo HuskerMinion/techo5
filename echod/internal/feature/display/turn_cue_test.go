@@ -49,7 +49,7 @@ func TestCueTurn(t *testing.T) {
 
 // The cue styles, Rainbow among them, are cues and never the equalizer; the pictures are not cues.
 func TestCueStyles(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	for _, c := range []struct {
 		value         string
@@ -75,7 +75,7 @@ func TestCueStyles(t *testing.T) {
 // Under a cue the page stays up through a turn, and the touch side hands fingers to it as the frame
 // drew it; a finished answer is not a page of its own to clear with the first tap, captions or not.
 func TestCuePageKeepsItsTaps(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	d := &Display{poke: make(chan struct{}, 1)}
 	now := time.Now()

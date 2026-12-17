@@ -14,7 +14,7 @@ import (
 // lights it again at the brightness it had. A screen the night put out is lit by it too, and is no
 // longer the night's.
 func TestThePowerKeyTurnsTheScreenOffAndOn(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := roomLightsDisplay()
 	d.apply(true, 37, true)
 

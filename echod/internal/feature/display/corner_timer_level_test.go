@@ -17,7 +17,7 @@ import (
 // badges' row above it, which read as the timer being higher than the weather across the clock. With
 // no weather to level with it keeps the badges' row.
 func TestCornerTimerLevelsWithTheWeather(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().TimerStyle("")

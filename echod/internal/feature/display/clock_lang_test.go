@@ -20,7 +20,7 @@ import (
 // panels, with the longest date line there is (an alarm after it); with SHOW_PREVIEW set, each is
 // written there to look at.
 func TestClockInTheScreensLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

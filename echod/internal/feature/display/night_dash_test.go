@@ -17,7 +17,7 @@ import (
 // alone otherwise, as a hand in the dark is more likely a knock (#84). Once open, the dashboard is
 // shown over the red night clock.
 func TestATapAtNightOpensTheDashboardWhenChosen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardDrawn); err != nil {
 		t.Fatal(err)
 	}

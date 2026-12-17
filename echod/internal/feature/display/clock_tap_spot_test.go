@@ -13,7 +13,7 @@ import (
 // kept and read back, and nothing chosen, a value no choice has, or a Deck shared from a Show is
 // Assist, as a tap on the Spot's clock always was.
 func TestSpotClockTapSetting(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if got := clockTapOptions(); len(got) != 3 || got[0] != "Assist" || got[1] != "Dashboard" || got[2] != "Nothing" {
 		t.Fatalf("the Spot offers %v, want Assist, Dashboard and Nothing", got)
 	}
@@ -48,7 +48,7 @@ func TestSpotClockTapSetting(t *testing.T) {
 // the Spot does not have) it falls through to the voice turn it has always started; Nothing takes it
 // and does nothing; Dashboard puts the dashboard up, and starts a turn when there is no dashboard.
 func TestSpotClockTapDoesWhatItSays(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardDrawn); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestSpotClockTapDoesWhatItSays(t *testing.T) {
 
 // The Spot's Display settings have the Tap on the clock row, without the Show's line naming the deck.
 func TestSpotSheetHasClockTap(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, r := range categoryCard(sheetView{st: settings{cat: catDisplay}}).rows {
 		if r.id == "clocktap" {
 			if r.value != "Assist" || r.sub != "" {

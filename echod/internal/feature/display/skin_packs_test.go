@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
@@ -128,7 +127,7 @@ func TestBuiltinSkinsTableAndLooks(t *testing.T) {
 		t.Fatalf("len(skinLooks) = %d, want %d", len(skinLooks), len(wantLooks))
 	}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old })
 

@@ -64,8 +64,8 @@ func TestTheWeatherIconClearsItsWords(t *testing.T) {
 // A panel taller than the Show 5's shape spreads the weather page over its height: the forecast boxes
 // reach as far down it as they do on a Show 5, while everything still clears the Radar button.
 func TestTheWeatherPageUsesATallPanel(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) })
 	for _, size := range textSteps {
 		_ = config.Set().Screen().TextSize(size)
 		weatherPageAt(t, size)

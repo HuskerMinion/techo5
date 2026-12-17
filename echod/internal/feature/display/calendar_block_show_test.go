@@ -21,7 +21,7 @@ import (
 // the small words at every size: from 110% the Show 5's 18 pixels were shorter than that, and a tail
 // showed under the box.
 func TestADaysEventKeepsItsWordsInItsBox(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	start := time.Date(2026, 10, 18, 17, 30, 0, 0, time.Local)
 	ev := hass.Event{Summary: "Soccer practice (jersey)", Calendar: lookOrder[0], Start: start, End: start.Add(90 * time.Minute), Location: "Quarry field"}
 	v := lookView()
@@ -76,7 +76,7 @@ func TestADaysEventKeepsItsWordsInItsBox(t *testing.T) {
 // on the rule's rows, at any text size on any panel. And only today's heading is in the accent; the
 // other days' are in the text color, so the events are what the page is about.
 func TestComingUpsHeadingsClearTheirRule(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, size := range textSteps {
 		_ = config.Set().Screen().TextSize(size)
 		for _, panel := range showPanels() {
@@ -125,8 +125,8 @@ func TestComingUpsHeadingsClearTheirRule(t *testing.T) {
 // Today's day page says so with its pill at every text size on every panel: where the long date
 // leaves the pill no room, the date is said short. At 125% on the Skylight the pill was dropped.
 func TestTodaysDayKeepsItsPill(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) })
 	for _, size := range textSteps {
 		_ = config.Set().Screen().TextSize(size)
 		for _, panel := range showPanels() {

@@ -20,7 +20,7 @@ import (
 // without it, and in German: the time, the date and the weather stay inside the screen and the weather
 // opens the forecast. With SHOW_PREVIEW set, each is written there to look at.
 func TestWeatherStyleDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

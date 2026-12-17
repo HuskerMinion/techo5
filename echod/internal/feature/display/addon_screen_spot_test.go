@@ -75,7 +75,7 @@ func spotFrame(t *testing.T, dir, name string, s roundScene) (*image.RGBA, *roun
 // page that is up, and the dial, the page and the card with an icon from the catalog, are written there.
 func TestSpotAddonPreviews(t *testing.T) {
 	dir := os.Getenv("SPOT_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotCooking())
 	useHost(t, h)
 	spotFrame(t, dir, "addon-page", roundScene{addonPage: addonPageOf(h, "meals")})
@@ -178,7 +178,7 @@ func TestSpotAddonPreviews(t *testing.T) {
 // of view; a ring is drawn in its place.
 func TestSpotAddonPageUnderReservedFaces(t *testing.T) {
 	dir := os.Getenv("SPOT_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotCooking())
 	useHost(t, h)
 	d := &Display{poke: make(chan struct{}, 1)}
@@ -229,7 +229,7 @@ func TestSpotAddonPageUnderReservedFaces(t *testing.T) {
 // On the round face the page takes every finger but a hold: its way out at the foot leaves, a tap on a
 // button goes to the add-on, and a swipe in from the left is back.
 func TestSpotAddonPageFingers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotCooking())
 	useHost(t, h)
 	img := image.NewRGBA(image.Rect(0, 0, side, side))
@@ -284,7 +284,7 @@ func TestSpotAddonPageFingers(t *testing.T) {
 // before it can open the ring menu, suppresses non-critical faces, and still yields to calls, rings,
 // setup let-in, network sign-in, voice turns and critical notifications.
 func TestSpotAddonHeldFace(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotCooking())
 	h.setHolding("meals")
 	useHost(t, h)
@@ -371,7 +371,7 @@ func TestSpotAddonHeldFace(t *testing.T) {
 // The volume turned over the page leaves the page in view under it, dimmed; a call takes it, whatever
 // the call's phase.
 func TestSpotAddonPageUnderTheVolumeAndACall(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotCooking())
 	useHost(t, h)
 	img := image.NewRGBA(image.Rect(0, 0, side, side))
@@ -399,7 +399,7 @@ func TestSpotAddonPageUnderTheVolumeAndACall(t *testing.T) {
 // and at the foot: the classic face moves up clear of it, every other face is drawn whole above it.
 func TestSpotAddonCardOverEveryStyle(t *testing.T) {
 	dir := os.Getenv("SPOT_PREVIEW")
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotCooking())
 	useHost(t, h)
 	at := spotAddonNow
@@ -464,7 +464,7 @@ func TestSpotAddonCardOverEveryStyle(t *testing.T) {
 // over the hold, openAddon for another add-on is ignored while held, and taps on the held face precede
 // suppressed video faces.
 func TestSpotAddonHeldPINAndGestureOrder(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +552,7 @@ func TestSpotAddonHeldPINAndGestureOrder(t *testing.T) {
 // On the round face the name bar is a band with no room beside the name: a page's bar chips are a row
 // at the top of its content, across its middle, and a tap on one is a tap on a chip.
 func TestSpotAddonBarChips(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := sampleHost(t, spotBarCooking())
 	useHost(t, h)
 	img := image.NewRGBA(image.Rect(0, 0, side, side))

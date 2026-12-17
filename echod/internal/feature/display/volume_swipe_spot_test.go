@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
@@ -15,7 +14,7 @@ import (
 // On the Spot's face a swipe up or down is the volume while Swipe for volume is on, and leaves it
 // alone once it is off (#243); a swipe across the face still turns the clock style.
 func TestASwipeOnTheSpotFollowsTheVolumeSetting(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	steps := []int{}
 	was := adjustVolume
 	adjustVolume = func(step int) { steps = append(steps, step) }

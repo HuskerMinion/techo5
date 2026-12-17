@@ -20,7 +20,7 @@ import (
 
 func spotFirstRun(t *testing.T, joined, home bool) (*Display, *frFake) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{
 		r: newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side))), on: true, poke: make(chan struct{}, 1),
 		view: voice.State{Phase: "idle"},

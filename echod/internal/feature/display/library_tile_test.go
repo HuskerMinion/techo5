@@ -42,6 +42,11 @@ func TestTheMusicTileOpensNowPlayingWhilePlaying(t *testing.T) {
 			}
 			continue
 		}
-		waitUntil(t, c.name+": the library opened", func() bool { return d.libraryViewNow() != nil })
+		// Opened from the card, the library finds its player on its own goroutine, which reads
+		// libFindPlayer: wait for it to be done, so the hooks are put back after it and not under it.
+		waitUntil(t, c.name+": the library opened and its player found", func() bool {
+			v := d.libraryViewNow()
+			return v != nil && !v.sheet.finding
+		})
 	}
 }

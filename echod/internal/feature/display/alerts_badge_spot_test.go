@@ -15,7 +15,7 @@ import (
 // The clock styles whose face reaches up to the alert pill's place carry the badge in the cap of the
 // circle instead, clear of the face; the others keep the pill. A tap on either opens the alert face.
 func TestAlertBadgeOnCrowdedStyles(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 11, 27, 9, 32, 0, 0, time.Local)
 	week := []hass.Day{{When: at, Condition: "cloudy", High: 32}, {When: at.AddDate(0, 0, 1), Condition: "sunny", High: 41}}
 	facts := styleFacts{rise: at.Add(-3 * time.Hour), set: at.Add(7 * time.Hour), sunOK: true, days: week, places: worldPlaces(nil)}

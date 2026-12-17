@@ -17,7 +17,7 @@ import (
 // When each event pops up: a timed one its lead before it starts until ten minutes in, an all-day one
 // from the morning of its first day, only on the calendars chosen, and each only once.
 func TestDuePopups(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Night("22:00-06:30"); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestPopupSoon(t *testing.T) {
 
 // The heading is in the screen's language, as the rest of the card is.
 func TestPopupSoonIsTranslated(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	if err := config.Set().Screen().Language("fr"); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestPopupSoonIsTranslated(t *testing.T) {
 // popupTestDisplay is a Show with pop-ups on, and events kept in its month.
 func popupTestDisplay(t *testing.T) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Calendar().Sources([]string{"calendar.family"}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestPopupTapFollowsTheDrawing(t *testing.T) {
 
 // An event shown once for two calendars pops up when either of them is chosen for pop-ups.
 func TestAMergedEventPopsUpForEitherCalendar(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	start := time.Date(2026, 9, 26, 15, 0, 0, 0, time.Local)
 	dinner := hass.Event{Calendar: "calendar.family", Also: []string{"calendar.work"}, Summary: "Dinner",
 		Start: start, End: start.Add(time.Hour)}
@@ -330,7 +330,7 @@ func TestAPopupTappedAwayElsewhereComesDown(t *testing.T) {
 // the config, for a day, and only so many at most (#558).
 func TestAPopupTappedAwayElsewhereIsKeptAcrossARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	config.Use(path)
+	useConfig(t, path)
 	if err := config.Set().Calendar().Sources([]string{"calendar.family"}); err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestAPopupTappedAwayElsewhereIsKeptAcrossARestart(t *testing.T) {
 	(&Display{poke: make(chan struct{}, 1)}).popupDismissedElsewhere(popupMatch(school), now)
 
 	// The restart: the config read again from the file, and a display with nothing in memory.
-	config.Use(path)
+	useConfig(t, path)
 	if got := config.Get().Calendar.PopupGone; len(got) != 1 || got[0].ID != popupMatch(school) || !got[0].At.Equal(now) {
 		t.Fatalf("kept after a reload: %+v", got)
 	}

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
@@ -401,7 +400,7 @@ func TestNowPlayingTimerChipsRenderAndProgress(t *testing.T) {
 // exact handler tapping running timers on the clock face triggers. Once the timer reaches zero,
 // the tap target clears.
 func TestNowPlayingTimerTapOpensAlarmsSheet(t *testing.T) {
-	config.Use(t.TempDir() + "/state.json")
+	useConfig(t, t.TempDir()+"/state.json")
 	firstrun.Finish()
 
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)

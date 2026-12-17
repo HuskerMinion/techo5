@@ -19,7 +19,7 @@ import (
 // The Show's settings close by themselves once nobody has touched them for sheetIdle, as the Spot's do
 // (#799); a touch starts the wait again, and the lock is back on as they close.
 func TestTheShowsSettingsCloseWhenLeftAlone(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestTheShowsSettingsCloseWhenLeftAlone(t *testing.T) {
 // colors editor, a finger on the page, the Wi-Fi pages and the camera test. Once that is over, the wait
 // starts from then, not from the last touch before it.
 func TestTheShowsSettingsStayUpMidEdit(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { pinPress("cancel") })
 	for name, edit := range map[string]struct{ on, off func(*Display) }{
 		"pin pad":     {func(*Display) { openPIN("SSH", nil) }, func(*Display) { pinPress("cancel") }},
@@ -95,7 +95,7 @@ func TestTheShowsSettingsStayUpMidEdit(t *testing.T) {
 // open Settings set to on.
 func pinFirstDisplay(t *testing.T, on bool) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestWithoutThePINFirstTheSettingsOpen(t *testing.T) {
 // on. With SHOW_PREVIEW set, written there as settings-security-lock (golden).
 func TestThePINFirstRowIsUnderTheLock(t *testing.T) {
 	previewFont(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}

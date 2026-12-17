@@ -24,7 +24,7 @@ func drawsJapanese(r *renderer) bool {
 // buttons inside the card, the lines above the buttons (or the rooms), the keyboard's title and the
 // welcome card's words. With SHOW_PREVIEW set, English, German and Japanese are written there to look at.
 func TestFirstRunFitsInEveryLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	dir := os.Getenv("SHOW_PREVIEW")

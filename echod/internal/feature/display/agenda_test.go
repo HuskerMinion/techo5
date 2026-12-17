@@ -117,7 +117,7 @@ func TestAgendaByTouch(t *testing.T) {
 
 // The Dashboard's next events are a tap target of their own, apart from the date.
 func TestDashboardNextTap(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	facts := styleFactsFor("", at)
 	facts.kind, facts.chosen = styleDashboard, true
@@ -152,7 +152,7 @@ func TestDashboardNextTap(t *testing.T) {
 // "Tomorrow"), and apart the time, none for an all-day event; one under way is "Now". In the screen's
 // language: Spanish says "Hoy", "Ahora" and "Mié".
 func TestDashWhen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	now := time.Date(2026, 10, 6, 10, 0, 0, 0, time.Local) // a Tuesday
 	at := func(d, h int) time.Time { return time.Date(2026, 10, d, h, 0, 0, 0, time.Local) }
@@ -207,7 +207,7 @@ func TestAgendaClockHeads(t *testing.T) {
 	}
 
 	// A week of events draws, the headings and all, without running off the bottom.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	facts := styleFactsFor("", now)
 	facts.kind, facts.chosen = styleAgenda, true
 	for d := 15; d < 22; d++ {

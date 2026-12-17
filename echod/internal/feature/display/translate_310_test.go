@@ -14,7 +14,7 @@ import (
 // The rows angelor87 found still in English follow the screen language (#310): the calendar lists,
 // the timers, the dates of alarms and the confirm buttons.
 func TestTheLeftoverEnglishFollowsTheLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	sat := time.Date(2026, time.October, 31, 12, 0, 0, 0, time.Local)
 	thu := time.Date(2026, time.October, 29, 12, 0, 0, 0, time.Local)
@@ -52,7 +52,7 @@ func TestTheLeftoverEnglishFollowsTheLanguage(t *testing.T) {
 
 // Dim after idle goes down to Dimmest, so the Dimmest row is there whenever either needs it (#310).
 func TestTheDimmestRowIsThereForDimAfterIdle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	has := func(auto bool) bool {
 		rows, _ := categoryRows(sheetView{st: settings{cat: catDisplay, auto: auto}})
 		return slices.ContainsFunc(rows, func(r settingRow) bool { return r.id == "dimmest" })

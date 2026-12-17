@@ -14,7 +14,7 @@ import (
 // Each Tap on the clock choice is kept and read back; nothing chosen, or a value no choice has, is
 // Assist, as a tap always was.
 func TestClockTapSetting(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if clockTapIndex() != 0 {
 		t.Fatalf("default is %s", clockTaps[clockTapIndex()].label)
 	}
@@ -40,7 +40,7 @@ func TestClockTapSetting(t *testing.T) {
 // A dashboard opened by hand comes back to the clock after the Dashboard returns setting, and stays
 // with Never.
 func TestDashboardReturnsAfterTheSetting(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	f := dashboard.Get()
 	t.Cleanup(func() { f.SetBack("10 minutes") }) // the tests after this one expect the default
 	check := func(choice string, untouched time.Duration, want bool) {

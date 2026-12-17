@@ -5,14 +5,12 @@ package display
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // The night light turns a bright screen down to its glow, and leaves a screen already darker than
 // the glow where it is (#335).
 func TestTheNightLightNeverTurnsTheScreenUp(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{on: true, ceiling: 100, nightGlow: true}
 	d.relight(true)
 	if want := float64(d.glowBacklight()); d.level != want {

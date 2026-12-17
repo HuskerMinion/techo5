@@ -143,7 +143,7 @@ func TestAddonTurn2HeadingPositionAndPhaseName(t *testing.T) {
 // A turn2 pack styles word colors (dimmed to warm red at night), bold weight, letter spacing, and
 // vertical alignment beside the picture.
 func TestAddonTurn2WordsColorNightWeightSpacingAlign(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	wordsArea := image.Rect(showWide*42/100, 0, showWide, showHigh)
 
@@ -300,7 +300,7 @@ func TestAddonTurn2WordsNone(t *testing.T) {
 // An installed font named by a turn2 pack is used when present, and an unknown font name falls back
 // silently to the device's own font.
 func TestAddonTurn2FontInstalledAndFallback(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	ownFontDir(t)
 	now := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
@@ -343,7 +343,7 @@ func TestAddonTurn2FontInstalledAndFallback(t *testing.T) {
 // Hebrew and Arabic replies ignore letter spacing so reordering and shaping are preserved, and in
 // the Show beside layout RTL lines are right-aligned against the right margin.
 func TestAddonTurn2RTLNoSpacingAndBesideRightAlign(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 
 	makeView := func(spacing int) *turnPackView {
@@ -512,7 +512,7 @@ func TestAddonTurn2OverPageFailedNightAndChosenColor(t *testing.T) {
 // Removing an owner-installed font falls back to the screen's own font (baseKey) rather than
 // fonts.Go, and spaced width and wrapped lines follow the cached fast paths.
 func TestAddonTurn2FontRemovalFallbackAndSpacedCache(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Font("inter"); err != nil {
 		t.Fatal(err)
 	}
@@ -614,7 +614,7 @@ func TestAddonTurn2PackAndPhaseFPS(t *testing.T) {
 // Renders golden preview screens of a turn2 look (heading above words, colored bold words) on Show 5
 // and Show 8 when SHOW_PREVIEW is set.
 func TestAddonTurn2Preview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 
 	tf := addonhost.TurnFrames{

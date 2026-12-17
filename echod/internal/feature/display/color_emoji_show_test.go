@@ -6,14 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // An emoji in the Next up card on the red night clock is in the night's red like the rest of it, on
 // every style.
 func TestAnEmojiOnTheNightClockIsInTheNightsRed(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	colorEmojiFace(t)
 	at := time.Date(2026, 11, 2, 3, 47, 0, 0, time.Local)
 	panel := showPanels()[0]

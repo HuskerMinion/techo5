@@ -15,7 +15,7 @@ import (
 // close under the time at every text size, its foot clear of the timers and the strip; the slideshow's
 // corner clock and other screens keep their sizes.
 func TestClassicCornerShow8Previews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	was := show8Clock
 	t.Cleanup(func() { show8Clock = was })

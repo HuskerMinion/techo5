@@ -14,7 +14,7 @@ import (
 // The screen's text that was written straight into the drawing code, and the stored option values,
 // follow the screen language (#324).
 func TestScreenTextOutsideTheCatalogFollowsTheLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	monWed := uint8(1<<1 | 1<<3)
 	for _, c := range []struct {

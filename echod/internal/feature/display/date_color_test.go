@@ -30,7 +30,7 @@ func has(img *image.RGBA, r image.Rectangle, c color.RGBA) bool {
 // Over a photo, the theme's dim text takes its text color to stay readable, but a date color somebody
 // chose is kept, and the AM/PM goes with it (#53).
 func TestAChosenDateColorIsKeptOverAPhoto(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	photo := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
 	draw.Draw(photo, photo.Rect, image.NewUniform(color.RGBA{200, 200, 200, 255}), image.Point{}, draw.Src)
 

@@ -20,7 +20,7 @@ import (
 // having sent two apps; what the screen tells the app is returned.
 func appsListFor(t *testing.T) (*Display, *[]string) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}

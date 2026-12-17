@@ -38,7 +38,7 @@ func artScene(t *testing.T, at time.Time) scene {
 // The Weather style's key holds through the minute and changes with it; another style's changes each
 // second; and a frame that is more than the clock has none.
 func TestClockFrameKeyHoldsForWhatThePageShows(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
 	a, b := artScene(t, at), artScene(t, at.Add(8*time.Second))
 	if ka, kb := clockFrameKey(a), clockFrameKey(b); ka == "" || ka != kb {
@@ -60,7 +60,7 @@ func TestClockFrameKeyHoldsForWhatThePageShows(t *testing.T) {
 // A frame that only moves the sky is the frame kept by the last whole one with the snow at its own
 // time: the same as drawing it all again, where the page has not changed.
 func TestSkyAgainIsTheWholeFrame(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
 	later := at.Add(300 * time.Millisecond)
 
@@ -84,7 +84,7 @@ func TestSkyAgainIsTheWholeFrame(t *testing.T) {
 // Only rain or snow falling keeps the frame: the art with a calm sky, or a photo, has nothing to lay
 // again, and its frames a second apart are skipped instead.
 func TestNothingFallingKeepsNoFrame(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
 	for name, mod := range map[string]func(*scene){
 		"calm art": func(s *scene) { s.artFx = fxNone },
@@ -142,7 +142,7 @@ func TestClockKeyHoldsValues(t *testing.T) {
 // alarms' view makes its Next for each call) and an add-on's card (copied for each frame) keep the
 // Weather style's key through the minute, and what they point at changing changes it.
 func TestClockKeyFollowsPointers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
 	due := at.Add(9 * time.Hour)
 	withAlarm := func(s scene, label string) scene {
@@ -179,7 +179,7 @@ func TestClockKeyFollowsPointers(t *testing.T) {
 
 // Whatever the clock page shows changes the key, each thing on its own.
 func TestClockKeyChangesWithThePage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
 	base := artScene(t, at)
 	base.artFx = fxNone
@@ -222,7 +222,7 @@ func TestClockKeyChangesWithThePage(t *testing.T) {
 // or the Call button up; those frames are drawn whole each time and keep nothing. The kept picture is
 // let go once a frame keeps none.
 func TestSkyInFrontOnlyOverThePlainPage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
 	for name, mod := range map[string]func(*scene){
@@ -254,7 +254,7 @@ func TestSkyInFrontOnlyOverThePlainPage(t *testing.T) {
 
 // A page drawn instead of the clock has no key, so its frames are never skipped.
 func TestPagesInsteadOfTheClockHaveNoKey(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	s := artScene(t, time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local))
 	for name, mod := range map[string]func(*scene){
 		"sign-in": func(s *scene) { s.portal = &portalView{} },

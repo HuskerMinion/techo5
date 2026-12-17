@@ -17,8 +17,8 @@ import (
 // The camera grid's strip at the top holds its title and the time with room above them at every text
 // size: it was a fixed 44 pixels, and at 125% the title touched the top of the panel.
 func TestTheCameraGridsTitleHasRoomAboveIt(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) })
 	for _, size := range []int{100, 125, 150} {
 		_ = config.Set().Screen().TextSize(size)
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, skylightWide, skylightHigh)))

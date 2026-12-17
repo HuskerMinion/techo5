@@ -92,7 +92,7 @@ var screenLangs = []string{"", "de", "fr", "gl", "it", "ja", "tr"}
 // In every language with a catalog, each hint still fits inside the icons on two lines, and the names
 // of the items on one, without being cut short.
 func TestRingTextFitsInEveryLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	for _, lang := range screenLangs {
@@ -113,7 +113,7 @@ func TestRingTextFitsInEveryLanguage(t *testing.T) {
 
 // The empty contact list's messages are said in full in every language, on the four lines it has.
 func TestContactMessagesFitInEveryLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	for _, lang := range screenLangs {

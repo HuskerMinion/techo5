@@ -125,7 +125,7 @@ func TestCalendarLookPreviews(t *testing.T) {
 		t.Skip("SHOW_PREVIEW is not set")
 	}
 	keepPalette(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Calendar().Sources(lookOrder); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestCalendarLookPreviews(t *testing.T) {
 	for _, theme := range []string{"", "Paper"} {
 		applyTheme(themes[themeIndex(cmpOr(theme, palette.Presets[0].Name))])
 		for _, vr := range variants {
-			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 			_ = config.Set().Calendar().Sources(lookOrder)
 			vr.set()
 			for _, panel := range showPanels() {

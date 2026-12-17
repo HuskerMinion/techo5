@@ -95,7 +95,7 @@ func TestCanStepCameraExcludesCaptionsAndGrid(t *testing.T) {
 // stepCameraView follows the device's configured Camera list order (the same order the drawer and grid
 // read from home.Get().Cameras()) and refuses to replace captioned notification views or grids (#930).
 func TestStepCameraViewRespectsCameraOrderAndRules(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	cams := []config.Camera{
 		{Entity: "camera.front_door", Name: "Front door"},
 		{Entity: "camera.deck", Name: "Deck"},

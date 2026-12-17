@@ -16,7 +16,7 @@ import (
 // With the drawer in over a dashboard, a finger is the drawer's, not the dashboard's: a swipe to the
 // right closes the drawer and leaves the dashboard up.
 func TestTheDrawerOverADashboardTakesTheFingers(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}

@@ -17,9 +17,9 @@ import (
 
 // The Coming up list's rows grow with the words, so words drawn larger keep their room.
 func TestAgendaRowsGrowWithTheText(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Calendar().Sources(lookOrder)
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) }) // the size chosen here is not the next test's
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) }) // the size chosen here is not the next test's
 	rowsAt := func(size int) int {
 		_ = config.Set().Screen().TextSize(size)
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, skylightWide, skylightHigh)))
@@ -43,9 +43,9 @@ func TestWallTextPreviews(t *testing.T) {
 		t.Skip("SHOW_PREVIEW is not set")
 	}
 	previewFont(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Calendar().Sources(lookOrder)
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) }) // the size chosen here is not the next test's
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) }) // the size chosen here is not the next test's
 	at := lookNow
 	var week []hass.Day
 	for i, c := range []string{"partlycloudy", "rainy", "lightning-rainy", "sunny", "snowy", "cloudy"} {

@@ -39,7 +39,7 @@ func TestWorldClockPlaces(t *testing.T) {
 		}
 	}
 
-	config.Use(filepath.Join(t.TempDir(), "lang.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "lang.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	if err := config.Set().Screen().Language("de"); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestWorldClockPlaces(t *testing.T) {
 // A world clock's tile draws its clocks, dials or, after a tap, digits; a tap takes nothing to Home
 // Assistant or the assistant. A plugin the screen lacks is a card that says so.
 func TestWorldClockTile(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
@@ -21,7 +20,7 @@ import (
 // its characters a whole number of pixels so they stay sharp; with SHOW_PREVIEW set, each is written
 // there to look at.
 func TestC64HomeDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 10, 25, 10, 42, 0, 0, time.Local)
 	sky := home.Weather{Condition: "sunny", Temp: "54°"}
 	running := []timer.Countdown{{Name: "Pasta", Left: 4*time.Minute + 32*time.Second, Total: 10 * time.Minute, Active: true}}

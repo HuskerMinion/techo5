@@ -14,7 +14,7 @@ import (
 // volumeSwipeDisplay is a lit, idle clock with the volume's steps counted rather than taken.
 func volumeSwipeDisplay(t *testing.T) (*Display, *[]int) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Welcomed(true); err != nil {
 		t.Fatal(err)
 	}

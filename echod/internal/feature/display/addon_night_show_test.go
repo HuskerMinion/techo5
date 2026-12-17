@@ -29,7 +29,7 @@ func (helloDevice) Info() addonapi.Device { return addonapi.Device{Family: "show
 // nothing is saved, and once the room has been quiet the night puts it out again by its own rule.
 func TestAddonOpenLightsADarkNight(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state.json")
-	config.Use(state)
+	useConfig(t, state)
 	h := time.Now().Hour()
 	if err := config.Set().Screen().Night(fmt.Sprintf("%d-%d", (h+23)%24, (h+2)%24)); err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@ import (
 
 // A finger on a locked row reaches the PIN pad, not the setting, on the Spot's own path for taps.
 func TestTheSpotsTapsGoThroughTheLock(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestTheSpotsTapsGoThroughTheLock(t *testing.T) {
 // With Ask for the PIN to open Settings on (#799), the Spot's Settings in its menu and OpenSheet put
 // the pad up first: a wrong PIN leaves the settings shut, the right one opens them. Off, they open.
 func TestTheSpotsPINFirst(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestTheSpotsPINFirst(t *testing.T) {
 // Assistant open with no PIN, but another tab from them asks for it; and a request for the settings
 // leaves a pad already up for something else as it is.
 func TestTheSpotsAlarmsOpenButOtherTabsAskFirst(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}

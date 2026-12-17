@@ -20,7 +20,7 @@ import (
 // Every clock style draws on the round face, alone and with a timer running; with SPOT_PREVIEW set,
 // each is written there to look at.
 func TestSpotClockStylesDraw(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() { _ = config.Set().Screen().ClockStyle("") })
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
@@ -78,7 +78,7 @@ func TestSpotClockStylesDraw(t *testing.T) {
 // The Spanish hour-first layout down the round face, at a long time that makes the minutes and the
 // part of the day take separate lines; with SPOT_PREVIEW set, it is written there.
 func TestSpotClockWordsSpanishPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")
@@ -110,7 +110,7 @@ func TestSpotClockWordsSpanishPreview(t *testing.T) {
 // The Catalan quarter clock down the round face, at a long count-down that makes the lead shrink;
 // with SPOT_PREVIEW set, it is written there.
 func TestSpotClockWordsCatalanPreview(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

@@ -350,7 +350,7 @@ func TestACutLineLeavesTheValueWhole(t *testing.T) {
 // A screen without a microphone (the Skylight Calendar) offers nothing that needs one: no calls, no
 // voice settings, no intercom, no Assist on the clock and no Announce or Call tab in the drawer.
 func TestNoMicrophoneRows(t *testing.T) {
-	config.Use(t.TempDir() + "/state.json")
+	useConfig(t, t.TempDir()+"/state.json")
 	restore := hasMicrophone
 	t.Cleanup(func() { hasMicrophone = restore })
 	ids := func() map[string]bool {

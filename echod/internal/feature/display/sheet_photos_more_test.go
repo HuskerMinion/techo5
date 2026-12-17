@@ -13,7 +13,7 @@ import (
 // The photos' rows offer pairs where the screen has halves, the date for every source (#502), and
 // Immich's own rows only for an Immich source.
 func TestImmichPhotoRows(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	ids := func() map[string]bool {
 		out := map[string]bool{}
 		for _, r := range slideshowRows(false) {
@@ -42,7 +42,7 @@ func TestImmichPhotoRows(t *testing.T) {
 
 // Photo countdown is a row with the photos' own, off at first, and a tap turns it on and off (#656).
 func TestThePhotoCountdownRow(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Home().Slideshow(config.Slideshow{Mode: config.SlideshowScreensaver, Source: home.LocalPhotos}); err != nil {
 		t.Fatal(err)
 	}

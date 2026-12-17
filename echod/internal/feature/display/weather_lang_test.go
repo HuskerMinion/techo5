@@ -11,7 +11,7 @@ import (
 
 // The weather page's high, low and rain come from the catalog, as the Spot's already did.
 func TestWeatherLabelsInTheScreensLanguage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	cases := []struct {
 		lang, rangeLine, rainLine string

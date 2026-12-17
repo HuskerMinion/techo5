@@ -19,7 +19,7 @@ import (
 )
 
 func TestDisplayCalendarSettingsUseJapanesePresentationOnly(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	wasWide := panelWide.Swap(false)
 	t.Cleanup(func() { panelWide.Store(wasWide) })
@@ -147,7 +147,7 @@ func (f calendarSettingFace) GlyphAdvance(rune) (fixed.Int26_6, bool) { return f
 func (calendarSettingFace) Kern(rune, rune) fixed.Int26_6             { return 0 }
 
 func TestDisplayCalendarJapaneseTextFitsShow5(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	_ = config.Set().Screen().Language("ja")
 	_ = config.Set().Calendar().Sources([]string{"calendar.family"})
@@ -188,7 +188,7 @@ func TestDisplayCalendarJapaneseTextFitsShow5(t *testing.T) {
 }
 
 func TestCameraTestLocalizesOnlyItsSettingsLabel(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	wasAvailable := camTestAvailable
 	camTestAvailable = func() bool { return true }

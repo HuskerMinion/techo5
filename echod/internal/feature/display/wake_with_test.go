@@ -12,7 +12,7 @@ import (
 // The alarm editor's Wake with row (#651) is an alarm's that rings, not a light-only or a silent one's;
 // its list keeps the music the alarm wakes with, and the alarm sound first, and saving keeps the choice.
 func TestTheAlarmEditorSetsWakeWith(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	has := func(al config.Alarm) bool {
 		for _, r := range alarmEditorCard(sheetView{}, alarmDraft{alarm: al}).rows {
 			if r.id == "e.wake" {

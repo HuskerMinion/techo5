@@ -12,7 +12,7 @@ import (
 // Every clock style has a name on the screen in the screen's language. In English it is the name Home
 // Assistant and the setup page choose it by, which stays English in every language.
 func TestClockStyleNamesAreTranslated(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	for i, st := range clockStyles {
 		if got := clockStyleName(i); got != st.label {

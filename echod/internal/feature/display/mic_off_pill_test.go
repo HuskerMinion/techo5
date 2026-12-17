@@ -63,7 +63,7 @@ func TestShowMicrophoneOffOnlyWithAMuteLight(t *testing.T) {
 // A device that never saved the switch has it on, so an update changes nobody's header; turned off
 // from Home Assistant it is kept, and turned on again it is gone from the config.
 func TestShowMicrophoneOffIsOnUntilTurnedOff(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	withMuteLight(t, true, true)
 	s := micOffPillSwitch(func() {})
 	setMicOffPill(s, !config.Get().Screen.NoMicOffPill)
@@ -83,7 +83,7 @@ func TestShowMicrophoneOffIsOnUntilTurnedOff(t *testing.T) {
 // On the screen itself, Settings -> Display offers Show Microphone off where a mute light says it,
 // leaves it out where none does, and toggling the row updates the setting, the header and Home Assistant.
 func TestShowMicrophoneOffOnDisplaySheet(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	hasRow := func() (settingRow, bool) {
 		rows, _ := categoryRows(sheetView{st: settings{cat: catDisplay, brightness: 70}})
 		for _, r := range rows {

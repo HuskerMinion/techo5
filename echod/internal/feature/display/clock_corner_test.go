@@ -17,7 +17,7 @@ import (
 // at Bottom center (beside the dial, for Analog), even with the next alarm after it making it as long
 // as it gets.
 func TestACornerDateStaysInItsCorner(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	previewFont(t)
 	t.Cleanup(func() {
 		_ = config.Set().Screen().ClockStyle("")

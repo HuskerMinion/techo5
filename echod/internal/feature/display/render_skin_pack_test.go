@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
@@ -15,7 +14,7 @@ import (
 // color on the classic clock when background kind is color with no backdrop, refuses spot and
 // unknown screens, and leaves addonSkinsNow and skinPreview restored after it returns.
 func TestRenderSkinPack(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 
 	pack, warnings, err := skinpack.Parse([]byte(`{
 		"skin": 1,

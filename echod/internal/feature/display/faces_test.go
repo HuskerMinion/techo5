@@ -136,7 +136,7 @@ func TestWorldPlaces(t *testing.T) {
 // A swipe turns to the next style or the one before, round past either end, and says the new one's
 // name for a moment.
 func TestStepClockStyle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().ClockStyle("") })
 	d := &Display{}
 	last := len(clockStyles) - 1

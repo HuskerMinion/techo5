@@ -13,7 +13,7 @@ import (
 // The alarm editor's Light only row (#164) turns the draft light only, and saving keeps it; a silent
 // alarm, Home Assistant's, has no such row.
 func TestTheAlarmEditorSetsLightOnly(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	d.EditNewAlarm()
 	card := alarmEditorCard(sheetView{}, *d.draft)
@@ -44,7 +44,7 @@ func TestTheAlarmEditorSetsLightOnly(t *testing.T) {
 // A light-only alarm always has a light, so the editor's Wake with light row says the minutes it gets
 // where its own setting would say Off, or Default with no default.
 func TestTheLightOnlyRowSaysItsLight(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	for _, tc := range []struct {
 		al   config.Alarm
 		want string

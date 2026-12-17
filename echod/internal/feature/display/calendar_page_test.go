@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
@@ -16,7 +15,7 @@ import (
 
 func calTestDisplay(t *testing.T) (*Display, calendarView) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := func(d, h int) time.Time { return time.Date(2026, 9, d, h, 0, 0, 0, time.Local) }
 	v := calendarView{
 		month: time.Date(2026, 9, 1, 0, 0, 0, 0, time.Local), now: at(26, 10), loaded: true,

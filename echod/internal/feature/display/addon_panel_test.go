@@ -92,7 +92,7 @@ func TestPanelTouchesTopSwipeExitAndPreemption(t *testing.T) {
 	panelRevoke = func(*screen.Device) { revoked++ }
 	panelReclaim = func(*screen.Device) { reclaimed++ }
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{on: true, idleDimmed: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
 	h.d = d
 	lease, err := d.takePanel("browser", 30002)
@@ -249,7 +249,7 @@ func TestPanelMultiTouchHoldJumpAndTopEdgeExit(t *testing.T) {
 	panelRevoke = func(*screen.Device) {}
 	panelReclaim = func(*screen.Device) {}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{on: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
 	h.d = d
 	lease, err := d.takePanel("games", 30003)
@@ -314,7 +314,7 @@ func TestPanelVideoSuspendedTouchAndPreemption(t *testing.T) {
 	streamUp := false
 	panelStreamActive = func() bool { return streamUp }
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{on: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
 	h.d = d
 	if _, err := d.takePanel("browser", 30002); err != nil {
@@ -419,7 +419,7 @@ func TestPanelResumeOrderNightGuardAndAllowCheck(t *testing.T) {
 	var videoSuspendedDuringResume, wokeBeforeResume bool
 	panelSuspendForVideo = func(*screen.Device) error { suspended++; return nil }
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	hr := time.Now().Hour()
 	if err := config.Set().Screen().Night(fmt.Sprintf("%d-%d", (hr+23)%24, (hr+2)%24)); err != nil {
 		t.Fatalf("set night hours: %v", err)
@@ -513,7 +513,7 @@ func TestPanelSwipeExitAllowsDrawAndWakesOnLift(t *testing.T) {
 	panelSuspendForVideo = func(*screen.Device) error { return nil }
 	panelResumeFromVideo = func(*screen.Device) {}
 
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{on: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
 	h.d = d
 

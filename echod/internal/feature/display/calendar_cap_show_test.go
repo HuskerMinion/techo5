@@ -14,9 +14,9 @@ import (
 // Above calendarMost the month and the week are drawn as at calendarMost, where their events keep their
 // words, and the size chosen comes back for the next page.
 func TestTheMonthAndTheWeekStopGrowingAt125(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Calendar().Sources(lookOrder)
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) })
 	render := func(size int, s scene) (*image.RGBA, *renderer) {
 		_ = config.Set().Screen().TextSize(size)
 		img := image.NewRGBA(image.Rect(0, 0, skylightWide, skylightHigh))

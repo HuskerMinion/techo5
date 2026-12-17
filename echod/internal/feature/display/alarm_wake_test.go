@@ -49,7 +49,7 @@ func alarmLayout(states map[string]string, extra map[string]string) *tessera.Lay
 // wakeRig is a display with the screen off, in Tessera mode, a panel's state to set and the world quiet.
 func wakeRig(t *testing.T, encrypted bool) (*Display, func(states map[string]string, extra map[string]string)) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestAlarmGoingOffComesBeforeAnAddonsPanel(t *testing.T) {
 	panelNotifyCard = func() (notify.Notification, bool) { return notify.Notification{}, false }
 	panelDoorbellUp = func(time.Time) bool { return false }
 	portalState = func() portal.State { return portal.State{} }
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{on: true, poke: make(chan struct{}, 1)}
 	h.d = d
 

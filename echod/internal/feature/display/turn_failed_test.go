@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
@@ -47,7 +46,7 @@ func TestAFailedRequestsReasonOnTheScreen(t *testing.T) {
 // A failed request's line lingers as an answer does, is put away by a tap as an answer is, and is said
 // again by the next failure, whatever was put away before it.
 func TestAFailedRequestLingersAndIsTappedAway(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{poke: make(chan struct{}, 1)}
 	failed := voice.State{Phase: "idle", Failed: voice.FailedTimeout}
 

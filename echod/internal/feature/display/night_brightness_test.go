@@ -237,9 +237,14 @@ func TestNightBrightnessConfigAndHASelectRoundTrip(t *testing.T) {
 
 	// Verify the singleton Display exposes nightBrightness right beside nightStyle and restores it.
 	disp := Get()
+	// Restore marks the fonts restored, which has the shared Display ask Home Assistant to relist on
+	// every later change of the fonts folder: put back as it was, or a font test after this one counts
+	// this Display's relists as well as its own.
+	fontsWere := disp.fontsReady.Load()
 	t.Cleanup(func() {
 		restoreCfg()
 		disp.Restore(config.Get())
+		disp.fontsReady.Store(fontsWere)
 	})
 	ents := disp.Entities()
 	styleIdx, brightIdx := -1, -1

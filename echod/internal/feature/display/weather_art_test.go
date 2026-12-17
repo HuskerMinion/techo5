@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
@@ -20,7 +19,7 @@ var artConds = map[artCond]string{artClear: "sunny", artPartly: "partlycloudy", 
 // Every weather at every part of the day draws, on both panels, alone and behind the clock; with
 // SHOW_PREVIEW set, each is written there to look at.
 func TestWeatherArtDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	dir := os.Getenv("SHOW_PREVIEW")
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
 	for c, cond := range artConds {
@@ -59,7 +58,7 @@ func BenchmarkWeatherArtLandscape(b *testing.B) {
 // while it rains; BenchmarkWeatherPageFrame is the forecast page with the same rain, which the Shows
 // already draw at that pace, to measure it against.
 func BenchmarkWeatherArtFrame(b *testing.B) {
-	config.Use(filepath.Join(b.TempDir(), "state.json"))
+	useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
 	rise, set := at.Add(-7*time.Hour), at.Add(5*time.Hour)
 	k := artKey{artRain, artDay, showWide, showHigh, artSeed()}
@@ -78,7 +77,7 @@ func BenchmarkWeatherArtFrame(b *testing.B) {
 }
 
 func BenchmarkWeatherPageFrame(b *testing.B) {
-	config.Use(filepath.Join(b.TempDir(), "state.json"))
+	useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
 	r := newRenderer(img)
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
@@ -100,7 +99,7 @@ func BenchmarkWeatherArtSnowShow8(b *testing.B) {
 // The moon over the landscape behind the clock, each phase low and high, through clouds and fog and by
 // day, on both Shows; with SHOW_PREVIEW set, each is written there to look at.
 func TestWeatherArtMoonPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	dir := os.Getenv("SHOW_PREVIEW")
 	at := time.Date(2026, 10, 13, 21, 14, 0, 0, time.Local)
 	for _, p := range []struct {

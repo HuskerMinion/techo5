@@ -13,7 +13,7 @@ import (
 // With the stream deck up when a phone asks, the deck gives way: its taps are not the question's, so a tap
 // on Accept cannot press a deck button under it.
 func TestTheDeckGivesWayToACastQuestion(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Deck().Button(0, 0, config.DeckButton{Action: config.DeckOBSStream}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestTheCastQuestionSettlesOnlyWhenDrawn(t *testing.T) {
 // Once accepted, the cast is still over the deck: its taps are the cast's, not a press on a deck button
 // under it, and the swipe that ends it works.
 func TestTheDeckStaysAwayUnderALiveCast(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Deck().Button(0, 0, config.DeckButton{Action: config.DeckOBSStream}); err != nil {
 		t.Fatal(err)
 	}

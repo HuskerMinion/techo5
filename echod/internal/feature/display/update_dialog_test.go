@@ -16,7 +16,7 @@ import (
 // updateDisplay is a Display with just enough to take a gesture and hear from the installer.
 func updateDisplay(t *testing.T) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	return &Display{
 		poke: make(chan struct{}, 1),
 		on:   true,

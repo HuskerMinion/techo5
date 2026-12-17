@@ -21,13 +21,12 @@ import (
 func TestTheCameraTalkControl(t *testing.T) {
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	dir := os.Getenv("SHOW_PREVIEW")
-	// The strips as the golden images have them, whatever an earlier test left in the store: the
-	// pictures were made with Fade, which camera_look_test sets and a test switching stores drops.
-	was := config.Get().Screen.CameraBands
+	// The strips as the golden images have them: the pictures were made with Fade. A store of the
+	// test's own, so the choice is not left to the tests after it.
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().CameraBands("fade"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = config.Set().Screen().CameraBands(was) })
 	const door = "camera.front_door"
 	for _, panel := range []struct {
 		name       string

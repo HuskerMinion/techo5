@@ -17,7 +17,7 @@ import (
 // An add-on page opened during a voice turn stays visible under a Classic turn on the Spot with rim
 // and captions over it and keeps its taps; a page already open before the turn waits behind it.
 func TestAddonPageOpenedMidTurnClassicSpot(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	firstrun.Finish()
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 
@@ -120,7 +120,7 @@ func TestAddonPageOpenedMidTurnClassicSpot(t *testing.T) {
 // A built-in picture turn screen (Face) draws over a page opened mid-turn and keeps its animation
 // pace on the Spot.
 func TestAddonPageOpenedMidTurnFaceSpot(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	firstrun.Finish()
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	if err := config.Set().Screen().TurnStyle("face"); err != nil {

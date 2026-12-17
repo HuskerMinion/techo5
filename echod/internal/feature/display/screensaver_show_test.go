@@ -16,7 +16,7 @@ import (
 func slideshowFor(t *testing.T, mode string) {
 	t.Helper()
 	// A store of the test's own, so these run alone (-run) as well as after a test that set one.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	was := config.Get().Home.Slideshow
 	t.Cleanup(func() { _ = config.Set().Home().Slideshow(was) })
 	s := was

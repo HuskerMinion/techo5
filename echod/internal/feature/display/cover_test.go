@@ -27,7 +27,7 @@ func useCover(t *testing.T, c screenCover) {
 
 // With no cover registered, or one whose switch is not there, nothing changes.
 func TestNoCoverNoChange(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := roomLightsDisplay()
 	d.apply(true, 40, true)
 	useCover(t, nil)
@@ -43,7 +43,7 @@ func TestNoCoverNoChange(t *testing.T) {
 // Closed, the cover puts the screen out, not saved; opened, it lights it again at its brightness. A
 // screen put out by something else stays out when the cover opens.
 func TestTheCoverPutsTheScreenOutAndBack(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := roomLightsDisplay()
 	d.apply(true, 40, true)
 	c := &fakeCover{here: true}
@@ -79,7 +79,7 @@ func TestTheCoverPutsTheScreenOutAndBack(t *testing.T) {
 // A ring by day under a closed cover leaves the screen out, frame after frame, rather than lighting
 // it for the cover to put it out again; once the cover opens, the screen is lit as before.
 func TestARingUnderAClosedCoverStaysDark(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := roomLightsDisplay()
 	d.apply(true, 40, true)
 	c := &fakeCover{here: true, closed: true}

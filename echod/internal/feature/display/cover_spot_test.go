@@ -10,14 +10,12 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"testing"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // The cached lines and rings put the same bytes on the canvas as working them out and blending each
 // pixel, whatever is under them, the first time and every time after.
 func TestCoverCacheDrawsWhatTheDirectWayDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	rng := rand.New(rand.NewPCG(1, 2))
 	noise := func() *image.RGBA {
 		img := image.NewRGBA(image.Rect(0, 0, side, side))

@@ -62,7 +62,7 @@ var (
 // useTurnHost puts a fake host with a red-then-green look by "Glow" in place for the test.
 func useTurnHost(t *testing.T, place string) *fakeTurnHost {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	h := &fakeTurnHost{styles: []addonhost.TurnStyle{{ID: "glow", Name: "Glow"}}}
 	h.frames = addonhost.TurnFrames{Gen: 1, Pack: addonapi.TurnPack{Place: place, Phases: map[string]addonapi.TurnPhase{
 		addonapi.TurnListening: {Frames: []string{"red", "green"}, FPS: 2},

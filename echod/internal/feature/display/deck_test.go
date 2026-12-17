@@ -136,7 +136,7 @@ func TestDeckFrameKey(t *testing.T) {
 
 // The deck is drawn again when the font changes, or the fonts of one's own do.
 func TestDeckFrameKeyFollowsTheFont(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	s := scene{showDeck: true, deck: streamerDeck(true)}
 	k := deckFrameKey(s, false, false)
 	if err := config.Set().Screen().Font("inter"); err != nil {

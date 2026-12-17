@@ -13,7 +13,7 @@ import (
 // Dim after idle takes the screen down to its Dimmest once it has gone the wait untouched, not before,
 // not at night or while something is going on, and a touch brings it straight back.
 func TestIdleDimsAndATouchUndims(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	if err := config.Set().Screen().DimAfterMinutes(5); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestIdleDimsAndATouchUndims(t *testing.T) {
 // The Dim screen button takes the screen down to its Dimmest with Dim after idle at Never, and the
 // next touch brings it straight back; it holds no longer than that, and the sensor follows it.
 func TestDimScreenButtonDimsUntilTouched(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{on: true, ceiling: 100, poke: make(chan struct{}, 1), dimSensor: dimmedSensor()}
 	d.relight(true)
 	full := d.level
@@ -109,7 +109,7 @@ func TestDimScreenButtonDimsUntilTouched(t *testing.T) {
 // screen turned on or its brightness set (apply, which marks usedAt). On a screen that is out it does
 // nothing.
 func TestDimScreenButtonGivesWayToUse(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{on: true, ceiling: 100, poke: make(chan struct{}, 1), dimSensor: dimmedSensor()}
 	start := time.Now()
 	d.idleDimTick(start, true, false, false)
@@ -151,7 +151,7 @@ func TestDimScreenButtonGivesWayToUse(t *testing.T) {
 
 // Dim after idle sets the sensor too.
 func TestScreenDimmedSensorFollowsDimAfterIdle(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	if err := config.Set().Screen().DimAfterMinutes(1); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestScreenDimmedSensorFollowsDimAfterIdle(t *testing.T) {
 // A press that lands after the frame took its now, with the screen in use (a turn going on), is
 // dropped: the screen never starts to fade and Screen dimmed never turns on, then or later.
 func TestDimScreenPressDuringUseIsDropped(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{on: true, ceiling: 100, poke: make(chan struct{}, 1), dimSensor: dimmedSensor()}
 	d.idleDimTick(time.Now().Add(-time.Minute), true, false, false)
 
@@ -192,7 +192,7 @@ func TestDimScreenPressDuringUseIsDropped(t *testing.T) {
 
 // A press the night keeps from dimming is forgotten, not carried out when the night ends.
 func TestDimScreenPressIsNotSavedUpOverNight(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	d := &Display{on: true, ceiling: 100, poke: make(chan struct{}, 1), dimSensor: dimmedSensor()}
 	d.idleDimTick(time.Now().Add(-time.Minute), true, false, false)
 
@@ -213,7 +213,7 @@ func TestDimScreenPressIsNotSavedUpOverNight(t *testing.T) {
 // A hand reaching to wake an idle-dimmed screen shades the light sensor: undimming jumps back to
 // the bright-room level held by dimLux instead of resetting the hold and coming up dark.
 func TestIdleUndimKeepsLuxHold(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	lux := 300.0
 	oldLux := roomLux
 	roomLux = func() (float64, bool) { return lux, true }

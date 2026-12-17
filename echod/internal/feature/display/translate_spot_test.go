@@ -10,7 +10,7 @@ import (
 )
 
 func TestSpotSilentRingDoesNotDependOnEnglishLabel(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	if err := config.Set().Screen().Language("ja"); err != nil {
 		t.Fatal(err)

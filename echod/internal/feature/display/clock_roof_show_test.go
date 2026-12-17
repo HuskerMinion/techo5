@@ -15,8 +15,8 @@ import (
 // At 150% on a Show 5 the digits ran over the weather. The digits are the only words in the text
 // color above the card.
 func TestTheClockNeverReachesTheWeather(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) })
 	scenes := map[string]scene{
 		"clock":         {now: lookNow, phase: "idle", weather: hassSunny()},
 		"clock-next-up": {now: lookNow, phase: "idle", weather: hassSunny(), nextUp: lookCard()},
@@ -50,8 +50,8 @@ func TestTheClockNeverReachesTheWeather(t *testing.T) {
 // "Next:" give way first. At 150% it was cut to "Pu…". The title is the card's only words in the text
 // color on its first line.
 func TestTheNextUpTitleKeepsItsRoom(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { useConfig(t, filepath.Join(t.TempDir(), "state.json")) })
 	card := lookCard()
 	card.ev.Summary = "Pumpkin patch and hayride with the neighbors"
 	s := scene{now: lookNow, phase: "idle", weather: hassSunny(), nextUp: card}

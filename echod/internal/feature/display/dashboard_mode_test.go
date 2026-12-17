@@ -31,7 +31,7 @@ func closedDashcastAddr(t *testing.T) string {
 // dashModeRig sets up a Show Display wired to dashboard.Get().Asked with clean teardown.
 func dashModeRig(t *testing.T) (*Display, *dashboard.Feature) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	f := dashboard.Get()
 	f.ClearOverride()
 	f.Close()

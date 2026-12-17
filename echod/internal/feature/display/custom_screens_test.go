@@ -30,7 +30,7 @@ func fakeScreens(t *testing.T) {
 
 // The custom screens this device has are Idle screen's choices, in their ranks' order, after the clock.
 func TestIdleScreenOptions(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	fakeScreens(t)
 	if got := idleScreenOptions(); !slices.Equal(got, []string{"Clock", "Notes", "Maps"}) {
 		t.Fatalf("options %v", got)
@@ -46,7 +46,7 @@ func TestIdleScreenOptions(t *testing.T) {
 // A custom screen chosen as the idle screen stands in for the clock: not over the music, away for a
 // while once put away by hand, and back after another opened by hand has been left alone.
 func TestIdleScreen(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	fakeScreens(t)
 	d := &Display{poke: make(chan struct{}, 1)}
 	shown := func(nowPlaying bool) customView {
@@ -104,7 +104,7 @@ func TestIdleScreen(t *testing.T) {
 
 // A custom screen draws with the common bar on every panel: a tab for each, the ×, and its own zones.
 func TestCustomScreenDraws(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	fakeScreens(t)
 	for _, size := range []image.Point{{showWide, showHigh}, {1366, 768}} {
 		r := newRenderer(image.NewRGBA(image.Rectangle{Max: size}))
@@ -146,7 +146,7 @@ func TestNoCustomScreenNoScene(t *testing.T) {
 // The dashboard, asked for by Home Assistant while a custom screen is open by hand, comes first: the
 // screen is put away, not left over it until it times out.
 func TestTheDashboardComesFirst(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardDrawn); err != nil {
 		t.Fatal(err)
 	}

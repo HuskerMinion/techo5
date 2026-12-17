@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // A dark room, at 0, 1 or 2 lux, gets exactly the dimmest; brighter rooms rise on the log curve to the
@@ -111,7 +109,7 @@ func TestDayBacklight(t *testing.T) {
 // The light before an alarm rises with the clock, not the room: the settle ticker follows it while it
 // runs, and puts the screen back to its own level once it is over.
 func TestSettleDrivesTheSunrise(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	was := sunriseProgress
 	t.Cleanup(func() { sunriseProgress = was })
 

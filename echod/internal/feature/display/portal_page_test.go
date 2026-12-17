@@ -103,7 +103,7 @@ func TestPortalNoticeOncePerFinding(t *testing.T) {
 // wrap at.
 func TestPortalPagesInOtherLanguages(t *testing.T) {
 	previewFont(t)
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
 	scenes := map[string]scene{

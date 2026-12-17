@@ -16,7 +16,7 @@ import (
 // is left short of the room's level until something else relights the screen - which is what the
 // auto-brightness switch and the brightness arrows were doing.
 func TestAutoBrightnessFinishesWithoutMoreReadings(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 
 	d := &Display{on: true, autoOn: true, ceiling: 100}
 	d.relight(true)
@@ -47,7 +47,7 @@ func TestAutoBrightnessFinishesWithoutMoreReadings(t *testing.T) {
 // Close enough is the target itself: the settled backlight is the room's level, not the step under it
 // that smoothing alone stops on.
 func TestSettleLandsOnTheTarget(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 
 	d := &Display{on: true, autoOn: true, ceiling: 100}
 	d.relight(true)
@@ -71,7 +71,7 @@ func TestSettleLandsOnTheTarget(t *testing.T) {
 // light sensor does not drop the panel straight to the dark-room level, whereas a setting change
 // (relightNow) or the panel turning off and back on resets the hold and follows the room at once.
 func TestRelightJumpKeepsLuxHoldUntilSettingOrPowerChange(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
 	if err := config.Set().Screen().Night(nightNever); err != nil {
 		t.Fatal(err)
 	}

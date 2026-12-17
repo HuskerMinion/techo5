@@ -5,17 +5,21 @@ package display
 import (
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 )
 
 // Choosing a font saves it, tells Home Assistant, and is what the setting row and the picker show; an
 // index past the list changes nothing, and a font this build does not have reads as Go.
 func TestChoosingTheFont(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{}
 	d.fontSel, d.fontOpts = fontSelect(d)
 	if screenFont() != fonts.Go || fontRow().value != "Go" {
@@ -93,7 +97,7 @@ func previewFont(t *testing.T) {
 	if v == "" && dir == "" {
 		return
 	}
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Font(v); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +130,7 @@ func TestTileFacesOfAnOldFontGo(t *testing.T) {
 // Uploaded fonts of the owner's own appear in Screen font across the screen, setup page and Home
 // Assistant, persist across restarts, relist when added or removed, and fall back to Go if deleted (#839).
 func TestOwnFontOfferedRestoredAndRemoved(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	oldDir := fonts.Dir
 	fonts.Dir = filepath.Join(t.TempDir(), "fonts")
 	t.Cleanup(func() { fonts.Dir = oldDir; fonts.Rescan() })
@@ -150,6 +154,7 @@ func TestOwnFontOfferedRestoredAndRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	addonRefreshesAwaited(t)
 	var relists int
 	t.Cleanup(component.Relist.Listen(func(struct{}) { relists++ }))
 
@@ -204,4 +209,39 @@ func TestOwnFontOfferedRestoredAndRemoved(t *testing.T) {
 	if relists == 0 {
 		t.Fatal("removing a custom font did not trigger component.Relist")
 	}
+}
+
+// addonRefreshesAwaited keeps a relist this test asks for from reaching past it. Once the shared
+// Display is built (by any test before this one), each relist has the add-on hosts tell it the add-ons
+// may have changed, and it rebuilds its Clock style, Screen skin and Weather page choices on goroutines
+// of their own, which read the hosts' test hooks a later test changes. Here the hooks have no host, so
+// those goroutines end at once, and the test waits for every one before it ends.
+func addonRefreshesAwaited(t *testing.T) {
+	t.Helper()
+	var called atomic.Int64
+	face, skin, standin := addonFaceHost, addonSkinHost, addonStandInHost
+	addonFaceHost = func() faceHost { called.Add(1); return nil }
+	addonSkinHost = func() skinHost { called.Add(1); return nil }
+	addonStandInHost = func() standinHost { called.Add(1); return nil }
+	var told atomic.Int64
+	count := func(struct{}) { told.Add(1) }
+	stop := []func(){addonhost.FacesChanged.Listen(count), addonhost.SkinsChanged.Listen(count),
+		addonhost.StandInsChanged.Listen(count)}
+	t.Cleanup(func() {
+		for _, f := range stop {
+			f()
+		}
+		// Each of the three listens only on the shared Display, and only where add-ons run.
+		want := int64(0)
+		if shared != nil && addons.Here {
+			want = told.Load()
+		}
+		for end := time.Now().Add(10 * time.Second); called.Load() < want && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		if got := called.Load(); got < want {
+			t.Errorf("%d of the %d add-on refreshes a relist started had not run after 10 s", want-got, want)
+		}
+		addonFaceHost, addonSkinHost, addonStandInHost = face, skin, standin
+	})
 }

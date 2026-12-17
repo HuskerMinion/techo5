@@ -23,7 +23,7 @@ func turned(t *testing.T, v string, when time.Time) {
 
 // With hours set, Night mode turned on or off holds until the hours next start or end the night.
 func TestNightModeOverHours(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Night("22-6"); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestNightModeOverHours(t *testing.T) {
 
 // Left to Home Assistant, the hours do nothing and the switch holds until it is turned again.
 func TestNightModeControlledByHA(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().Night("22-6"); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestNightModeControlledByHA(t *testing.T) {
 // The At night row is there whenever the night can come: with hours that make one, or with the night
 // left to Home Assistant, whose Night mode switch turns it on with the hours off.
 func TestAtNightRowWheneverTheNightCanCome(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	shown := func(night string) bool {
 		rows, _ := categoryRows(sheetView{st: settings{cat: catDisplay, night: night}})
 		for _, r := range rows {

@@ -15,7 +15,7 @@ import (
 // A finger on a locked row or a locked list's choice reaches the PIN pad, not the setting: the gate is
 // wired into the Show's taps, not only into gate itself.
 func TestTheShowsTapsGoThroughTheLock(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := security.Get().SetPIN("2468"); err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ import (
 // when asked, otherwise a window that has not started.
 func spotNoticeDisplay(t *testing.T, night bool) *Display {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	from := time.Now().Hour()
 	if !night {
 		from = (from + 3) % 24

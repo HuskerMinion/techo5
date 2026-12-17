@@ -15,7 +15,7 @@ import (
 // When a dashboard times out (ReturnAfter), dashScene clears any open Drawn/Tessera popup sheets
 // even if an idle dashboard keeps the page up in a sheeted mode.
 func TestDashSceneTimeoutClearsPopups(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Dashboard().Mode(config.DashboardDrawn); err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
@@ -16,7 +15,7 @@ import (
 // the analog face on top, one frame a step of the sky: what the screen draws up to eight times a second
 // (#1006).
 func BenchmarkSpotSky(b *testing.B) {
-	config.Use(filepath.Join(b.TempDir(), "state.json"))
+	useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 	for _, c := range []struct {
 		name, cond string
 		fx         skyFx
