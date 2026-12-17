@@ -76,6 +76,12 @@ func TestTileValueWrapsBeforeItClips(t *testing.T) {
 	if got := r.tileValue(face, boost, mid, true); len(got) != 2 || got[0] != "21° · Boost" || got[1] != "42m to 23°" {
 		t.Errorf("%q in %d: %q, want 21° · Boost and 42m to 23°", boost, mid, got)
 	}
+
+	// A wrap that would cut the value short does not win over the break where its parts meet.
+	super := "20° · Supercalifragilisticexpialidocious"
+	if got := r.tileValue(face, super, mid, true); len(got) != 2 || got[0] != "20°" || !strings.HasPrefix(got[1], "Super") {
+		t.Errorf("%q in %d: %q, want 20° and the rest cut short", super, mid, got)
+	}
 }
 
 // A thermostat's value too long for its line, on a tile filling the screen, is drawn on two lines

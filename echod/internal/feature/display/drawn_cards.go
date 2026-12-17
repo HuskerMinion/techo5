@@ -647,7 +647,9 @@ func (r *paint) tileValue(face font.Face, value string, room int, two bool) []st
 		return []string{head, tail}
 	}
 	lines := r.wrapLines(face, value, room)
-	if len(lines) == 2 && fits(lines) {
+	// Only a wrap that kept the whole value: wrapLines cuts its last line short itself, and a cut wrap is
+	// no better than the cut break where the parts meet below.
+	if len(lines) == 2 && fits(lines) && strings.Join(lines, " ") == strings.Join(strings.Fields(value), " ") {
 		return lines
 	}
 	if sep && r.width(face, head) <= room {
