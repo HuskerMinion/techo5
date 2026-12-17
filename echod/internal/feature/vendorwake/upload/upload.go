@@ -446,7 +446,7 @@ func DefaultFormatProgress(ev ProgressEvent) string {
 		}
 		return fmt.Sprintf("This is for %s.", ev.Device)
 	case StageReading:
-		return fmt.Sprintf("Reading %s of %s MB…", FormatMB(ev.Read), FormatMB(ev.Total))
+		return fmt.Sprintf("Reading %s of %s MB…", FormatMB(PassRead(ev.Read, ev.Total)), FormatMB(ev.Total))
 	case StageCopying:
 		return "Copying the engine files…"
 	case StageVerifying:
@@ -456,6 +456,17 @@ func DefaultFormatProgress(ev ProgressEvent) string {
 	default:
 		return ""
 	}
+}
+
+// PassRead is how far into the file the read is, for the page to say: a block-based update is read
+// through more than once (once to find the files, then again for their blocks), so the bytes fetched
+// in all can pass the file's size, and the count starts again from nothing for each pass rather than
+// saying "Reading 2129 of 1305 MB" (2026-12-17, Show 5 1st gen update file).
+func PassRead(read, total int64) int64 {
+	for total > 0 && read > total {
+		read -= total
+	}
+	return read
 }
 
 // FormatMB formats a byte count as megabytes with one decimal place.

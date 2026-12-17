@@ -279,7 +279,7 @@ func formatVendorWakeProgress(ev upload.ProgressEvent) string {
 		}
 		return trf("web_vw_identified_s", ev.Device)
 	case upload.StageReading:
-		return trf("web_vw_reading_s_s", upload.FormatMB(ev.Read), upload.FormatMB(ev.Total))
+		return trf("web_vw_reading_s_s", upload.FormatMB(upload.PassRead(ev.Read, ev.Total)), upload.FormatMB(ev.Total))
 	case upload.StageCopying:
 		return tr("web_vw_copying")
 	case upload.StageVerifying:
