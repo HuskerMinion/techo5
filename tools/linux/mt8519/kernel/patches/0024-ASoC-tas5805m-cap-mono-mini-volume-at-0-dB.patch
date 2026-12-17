@@ -7,13 +7,23 @@ In mono-mini mode (Echo Pop) "Master Playback Volume" runs 0..158 with
 110 = 0 dB and 1 dB per step, so values above 110 apply up to +24 dB of
 digital gain inside the amp. The stock firmware never goes above 0 dB.
 Report 110 as the control's maximum in mono-mini mode and reject larger
-values, so no userspace caller can boost the amp. Other modes are
+values, and clamp the register value at 0x30 (0 dB), so no caller can
+boost the amp. Other modes are
 unchanged.
 
 ---
 diff --git a/sound/soc/codecs/tas5805m.c b/sound/soc/codecs/tas5805m.c
 --- a/sound/soc/codecs/tas5805m.c
 +++ b/sound/soc/codecs/tas5805m.c
+@@ -227,7 +227,7 @@
+ 	if (tas5805m->mono_mini) {
+ 		int v = max(tas5805m->vol[0], tas5805m->vol[1]);
+ 		uint8_t dig_vol = v == 0 ? 0xff :
+-			clamp_t(int, 0x30 + (TAS5805M_VOLUME_0DB - v) * 2, 0x00, 0xff);
++			clamp_t(int, 0x30 + (TAS5805M_VOLUME_0DB - v) * 2, 0x30, 0xff); /* never above 0 dB */
+ 
+ 		regmap_write(rm, REG_PAGE, 0x00);
+ 		regmap_write(rm, REG_BOOK, 0x00);
 @@ -251,14 +251,29 @@
  		DCTRL2_MODE_PLAY);
  }
