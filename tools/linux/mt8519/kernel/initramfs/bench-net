@@ -145,6 +145,10 @@ grep 'Fingerprint' "$D/hostkey.out"
 rm -f "$D/hostkey.out"
 
 # --- start
+# The rescue network is IPv4 only: the kernel has IPv6 for TECHO5, but here dropbear listens on every address
+# and nothing filters IPv6, so no SLAAC address (global ones included) is taken on this interface.
+v6="$PROC/sys/net/ipv6/conf/$IF/disable_ipv6"
+[ -e "$v6" ] && { echo 1 > "$v6" || fail "cannot turn IPv6 off on $IF"; }
 ip link set "$IF" up || fail "cannot bring $IF up"
 wpa_supplicant -i "$IF" -D nl80211 -c "$D/wpa.conf" > "$D/wpa.log" 2>&1 &
 WPID=$!
