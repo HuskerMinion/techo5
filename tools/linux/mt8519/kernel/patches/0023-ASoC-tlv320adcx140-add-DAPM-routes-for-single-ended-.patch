@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: tlv320adcx140: add DAPM routes for single-ended analog
+ input
+
+CHx_CFG0 bits 6:5 (INSRC) select differential (00), single-ended (01) or
+digital (10) input. The MICxP/MICxM Input Mux enums expose 01 as "Line In",
+but adcx140_audio_map only routes the "Analog" and "Digital" choices, so
+selecting single-ended leaves the channel without a DAPM path. Add the
+"Line In" routes for MIC1..MIC4 P/M. The Echo Pop's ADC5120s run their mics
+single-ended with 10 kOhm input impedance (CHx_CFG0 = 0x24), as the vendor
+driver programs at probe; userspace selects "Line In" and "10 kOhm".
+
+---
+diff --git a/sound/soc/codecs/tlv320adcx140.c b/sound/soc/codecs/tlv320adcx140.c
+--- a/sound/soc/codecs/tlv320adcx140.c
++++ b/sound/soc/codecs/tlv320adcx140.c
+@@ -585,6 +585,16 @@
+ 	{"MIC4P Input Mux", "Analog", "MIC4P"},
+ 	{"MIC4M Input Mux", "Analog", "MIC4M"},
+ 
++	/* INSRC 01 = analog single-ended (the enum text calls it "Line In") */
++	{"MIC1P Input Mux", "Line In", "MIC1P"},
++	{"MIC1M Input Mux", "Line In", "MIC1M"},
++	{"MIC2P Input Mux", "Line In", "MIC2P"},
++	{"MIC2M Input Mux", "Line In", "MIC2M"},
++	{"MIC3P Input Mux", "Line In", "MIC3P"},
++	{"MIC3M Input Mux", "Line In", "MIC3M"},
++	{"MIC4P Input Mux", "Line In", "MIC4P"},
++	{"MIC4M Input Mux", "Line In", "MIC4M"},
++
+ 	{"MIC1P Input Mux", "Digital", "MIC1P"},
+ 	{"MIC1M Input Mux", "Digital", "MIC1M"},
+ 	{"MIC2P Input Mux", "Digital", "MIC2P"},
+-- 
+2.47.0
