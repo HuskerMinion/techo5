@@ -291,6 +291,24 @@ func TestTheDot4IsKeyedApartFromTheOtherDots(t *testing.T) {
 		nil, onlyOut); err != nil {
 		t.Fatalf("brownie-only run failed: %v", err)
 	}
+
+	// The Echo Pop's builds are keyed arm64-churro and are accepted on their own.
+	for name, body := range map[string]string{"echod-arm64-churro": "pop-bin", "techo5-churro-rootfs-1.0.104.tar.gz": "pop-rootfs"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	popOut := filepath.Join(dir, "churro-only.json")
+	if err := run(update.Manifest{Version: "1.0.104"}, from,
+		map[string]string{"arm64-churro": filepath.Join(dir, "echod-arm64-churro")},
+		map[string]string{"arm64-churro": filepath.Join(dir, "techo5-churro-rootfs-1.0.104.tar.gz")},
+		nil, popOut); err != nil {
+		t.Fatalf("churro-only run failed: %v", err)
+	}
+	pop, err := os.ReadFile(popOut)
+	if err != nil || !strings.Contains(string(pop), from+"/echod-arm64-churro") {
+		t.Errorf("churro manifest %q, %v", pop, err)
+	}
 }
 
 // The 2nd gen Show 8's rootfs is keyed apart from the other Shows' even though the two share the arm

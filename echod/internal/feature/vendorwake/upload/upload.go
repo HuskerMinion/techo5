@@ -188,6 +188,7 @@ var boardKeys = map[string]string{
 	"cupcake":        "cupcake",
 	"cannoli":        "cannoli",
 	"brownie":        "brownie",
+	"churro":         "churro",
 }
 
 // BoardFor maps a TECHO5 layout.Board identifier to the board key expected by

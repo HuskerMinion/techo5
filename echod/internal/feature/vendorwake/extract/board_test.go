@@ -30,6 +30,7 @@ func TestCheckBoardValid(t *testing.T) {
 		{"cupcake", "cupcake"},
 		{"cannoli", "cannoli"},
 		{"brownie", "brownie"},
+		{"churro", "churro"},
 	}
 
 	for _, tc := range cases {
@@ -56,6 +57,8 @@ func TestCheckBoardSuffixOnlyWhereListed(t *testing.T) {
 		{"cupcake", "cupcake_puffin"},
 		{"cannoli", "cannoli_puffin"},
 		{"brownie", "brownie_puffin"},
+		{"churro", "churro_puffin"},
+		{"churro", "cannoli"},
 		{"biscuit", "biscuit_other"},
 		{"biscuit_puffin", "biscuit"},
 		{"donut", "donut_other"},

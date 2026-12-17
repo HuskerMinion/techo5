@@ -30,7 +30,8 @@ func init() {
 		return
 	}
 	buttons.Get().Events.Listen(func(e buttons.Event) {
-		if e.Name != buttons.Action || e.Kind != buttons.LongHold {
+		// The action button's long hold, or on a board without one (the Echo Pop) volume up's.
+		if (e.Name != buttons.Action && e.Name != buttons.PairHold) || e.Kind != buttons.LongHold {
 			return
 		}
 		safe.Go("bluetooth pairing button", func() {

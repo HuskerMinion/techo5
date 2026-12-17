@@ -357,13 +357,13 @@ var Families = []string{"show", "spot", "dot"}
 var Boards = map[string][]string{
 	"show": {"cronos", "checkers", "crown", "athena", "skylight", "thinksmart"},
 	"spot": {"rook"},
-	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli"},
+	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli", "churro"},
 }
 
 // newerBoards joined Boards after devices shipped with the first list. A device from before them
 // refuses a catalog that has a version naming one, so such a version requires featureBoards2 and an
 // older device skips just that version.
-var newerBoards = []string{"thinksmart", "brownie", "cannoli"}
+var newerBoards = []string{"thinksmart", "brownie", "cannoli", "churro"}
 
 // featureBoards2 is the feature a version requires when it names one of newerBoards.
 const featureBoards2 = "boards2"

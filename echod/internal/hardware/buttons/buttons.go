@@ -39,6 +39,24 @@ const (
 	Power Name = "power"
 )
 
+// Gestures are events of a made-up name, for a board with no action button (the Echo Pop's): the holds
+// the action button has elsewhere, made of the buttons it does have (gestures_churro.go). Nothing else
+// listens for them but the one thing each stands for.
+const (
+	// SetupHold: the setup page's hold, both volume keys held together. Reported once, as a Hold.
+	SetupHold Name = "setup_hold"
+
+	// PairHold: Bluetooth pairing's hold, volume up held on its own. Reported once, as a LongHold.
+	PairHold Name = "pair_hold"
+)
+
+// resetKey is the button held with volume down to reset the device for someone else: the action button
+// everywhere but where a board has none (gestures_churro.go).
+var resetKey = Action
+
+// ResetKey is the button that goes with volume down in the reset combination.
+func ResetKey() Name { return resetKey }
+
 // LongPress is how long a button must be held to count as held rather than pressed, and
 // RepeatInterval how fast a repeating button ramps while it is down.
 const (

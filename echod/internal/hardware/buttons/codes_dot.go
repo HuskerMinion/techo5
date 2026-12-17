@@ -13,7 +13,7 @@ import (
 const longHoldAfter = 5 * time.Second
 
 // codes are the board's buttons, by evdev key code: the Echo Dot's four, or the Echo Input's two.
-var codes = boardCodes(layout.Cupcake())
+var codes = boardCodes(layout.Cupcake(), layout.Churro())
 
 // boardCodes is the Echo Dot 2's four buttons (the Echo 2nd gen's and the Dot 3's are the same codes),
 // or on the Echo Input (cupcake) its two: the action button (gpio-keys, KEY_HELP) and mute
@@ -24,7 +24,18 @@ var codes = boardCodes(layout.Cupcake())
 // The Echo Dot 5th gen (cannoli) has the Dot's four, the same codes: volume and action on gpio-keys
 // (from its CPLD), mute on gpio-privacy-button (its device tree, cannoli-cheesecake.dtsi). Its SoC
 // keypad (mtk-kpd, event0) declares a power key, but the case has no button for it, so it is not offered.
-func boardCodes(cupcake bool) map[uint16]Name {
+//
+// The Echo Pop (churro) has the three that are on its gpio-keys, KEY_MUTE (113), KEY_VOLUMEDOWN (114) and
+// KEY_VOLUMEUP (115), and no action button: what that button does elsewhere is made of the other three
+// (gestures_churro.go).
+func boardCodes(cupcake, churro bool) map[uint16]Name {
+	if churro {
+		return map[uint16]Name{
+			113: Mute,
+			114: VolumeDown,
+			115: VolumeUp,
+		}
+	}
 	if cupcake {
 		return map[uint16]Name{
 			113: Mute,
@@ -40,8 +51,11 @@ func boardCodes(cupcake bool) map[uint16]Name {
 }
 
 func init() {
-	if layout.Cupcake() {
+	switch {
+	case layout.Cupcake():
 		missing = map[Name]bool{VolumeDown: true, VolumeUp: true}
+	case layout.Churro():
+		missing = map[Name]bool{Action: true}
 	}
 }
 

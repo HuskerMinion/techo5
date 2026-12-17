@@ -244,9 +244,9 @@ func TestTheButtonsHeldTogether(t *testing.T) {
 	pressed = func(n buttons.Name) (bool, time.Time) { at, ok := down[n]; return ok, at }
 	t.Cleanup(func() { pressed = was })
 
-	down[buttons.Action] = now.Add(-20 * time.Second)
+	down[buttons.ResetKey()] = now.Add(-20 * time.Second)
 	if comboHeld(now) {
-		t.Error("the action button alone reset it")
+		t.Error("the reset button alone reset it")
 	}
 	down[buttons.VolumeDown] = now.Add(-5 * time.Second)
 	if comboHeld(now) {

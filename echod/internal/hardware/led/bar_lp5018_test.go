@@ -1,0 +1,106 @@
+package led
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+// makeBar makes n multicolor modules named as the Echo Pop's LP5018 does (lp5018:ledmod_N, with the
+// colon left out of the path as classRing does), each with the multi_index the kernel reads "red green
+// blue" and a multi_intensity.
+func makeBar(t *testing.T, chip string, n int) string {
+	t.Helper()
+	prefix := filepath.Join(t.TempDir(), chip+"-ledmod_")
+	for i := range n {
+		dir := prefix + strconv.Itoa(i)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, v := range map[string]string{"multi_intensity": "0 0 0\n", "multi_index": "red green blue\n",
+			"brightness": "0\n", "max_brightness": "255\n", "trigger": "none\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(v), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return prefix
+}
+
+// The Echo Pop's five LP5018 modules are a bar: taken, in index order, with each LED showing the
+// brightest of the segments it covers (0-1, 2-3, 4-6, 7-8, 9-11) and an unchanged LED not written again.
+func TestTheLP5018BarTakesTwelveSegmentsOnFiveLEDs(t *testing.T) {
+	prefix := makeBar(t, "lp5018", 5)
+	r, ok := newClassRing(prefix)
+	if !ok {
+		t.Fatal("the five-LED bar was not taken")
+	}
+	if !r.Present() || !r.Class() || r.Single() || len(r.classDirs) != 5 {
+		t.Fatalf("not taken for five class devices: %d", len(r.classDirs))
+	}
+
+	frame := make([]byte, Channels)
+	set := func(seg int, rgb ...byte) { copy(frame[3*seg:], rgb) }
+	set(0, 10, 0, 0)
+	set(1, 20, 5, 0) // LED 0: the brightest of each channel
+	set(3, 0, 0, 30) // LED 1
+	set(8, 1, 2, 3)  // LED 3
+	set(11, 7, 8, 9) // LED 4
+	if err := r.SetFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"20 5 0", "0 0 30", "0 0 0", "1 2 3", "7 8 9"} {
+		if got := readAttr(t, prefix+strconv.Itoa(i)+"/multi_intensity"); got != want {
+			t.Errorf("ledmod_%d %q, want %q", i, got, want)
+		}
+		if got := readAttr(t, prefix+strconv.Itoa(i)+"/brightness"); got != "255" {
+			t.Errorf("ledmod_%d brightness %q", i, got)
+		}
+	}
+
+	// Only LED 2 changes: the others keep what was written.
+	if err := os.WriteFile(prefix+"0/multi_intensity", []byte("marker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set(5, 4, 4, 4)
+	if err := r.SetFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAttr(t, prefix+"2/multi_intensity"); got != "4 4 4" {
+		t.Errorf("ledmod_2 %q", got)
+	}
+	if got := readAttr(t, prefix+"0/multi_intensity"); got != "marker" {
+		t.Errorf("an unchanged LED was written again: %q", got)
+	}
+
+	if err := r.SetBootAnimation(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only the bar's own chip and count are taken: an LP5018 with some other number of modules, or five
+// modules of another chip, are an incomplete ring, as before.
+func TestOnlyTheLP5018BarOfFiveIsTaken(t *testing.T) {
+	for _, c := range []struct {
+		chip string
+		n    int
+	}{{"lp5018", 4}, {"lp5018", 8}, {"lp5018", 11}, {"is31fl3246", 5}, {"lp5036", 5}} {
+		if _, ok := newClassRing(makeBar(t, c.chip, c.n)); ok {
+			t.Errorf("%s with %d modules was taken", c.chip, c.n)
+		}
+	}
+	// A full twelve of an LP5018 is still a ring.
+	r, ok := newClassRing(makeBar(t, "lp5018", Segments))
+	if !ok || len(r.classDirs) != Segments {
+		t.Error("twelve LP5018 modules are not the ring")
+	}
+}
+
+// The bar is found by the same scan as the ring, whatever it is called.
+func TestTheBarIsFoundByItsSuffix(t *testing.T) {
+	prefix := makeBar(t, "lp5018", 5)
+	if r, ok := findClassRing(filepath.Dir(prefix)); !ok || len(r.classDirs) != 5 {
+		t.Error("the bar was not found")
+	}
+}

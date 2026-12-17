@@ -37,6 +37,7 @@ var boardDeviceNames = map[string][]string{
 	"cupcake":        {"cupcake"},
 	"cannoli":        {"cannoli"},
 	"brownie":        {"brownie"},
+	"churro":         {"churro"}, // unchecked: the Echo Pop, against no real file yet
 }
 
 // BoardMismatchError is CheckBoard's refusal of a file made for another device. Got is the

@@ -172,7 +172,13 @@ func newClassRing(prefix string) (*Ring, bool) {
 			}
 		}
 	}
-	for n := range Segments {
+	// The ring is the twelve modules, none missing. The one other shape taken is the Echo Pop's bar:
+	// exactly five modules of an LP5018 (barModules), a sixth being what an incomplete ring would have.
+	count := Segments
+	if strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"5/"+attr) {
+		count = barModules
+	}
+	for n := range count {
 		dir := prefix + strconv.Itoa(n)
 		if _, err := os.Stat(dir + "/" + attr); err != nil {
 			return nil, false
@@ -180,6 +186,41 @@ func newClassRing(prefix string) (*Ring, bool) {
 		r.classDirs = append(r.classDirs, dir)
 	}
 	return r, true
+}
+
+// The Echo Pop's light is a bar of barModules RGB LEDs on an LP5018 (barChip in the class devices'
+// names, lp5018:ledmod_0..4), not a ring. Everything still draws twelve segments, and classFrame
+// turns them into the bar's LEDs. Which end of the bar index 0 is on the enclosure has not been
+// looked at: the LEDs are kept in index order.
+const (
+	barModules = 5
+	barChip    = "lp5018"
+)
+
+func present(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// classFrame is the frame the class devices show for twelve segments: the segments themselves on a
+// ring, and on the bar each LED's share of them (LED k takes segments k*12/5 up to (k+1)*12/5), each
+// channel at the brightest any of its segments has it, as mixSegments does for the Echo Input's one
+// LED: what a ring shows at a segment stays as bright on the LED that covers it.
+func (r *Ring) classFrame(vals []byte) []byte {
+	n := len(r.classDirs)
+	if n == Segments {
+		return vals
+	}
+	out := make([]byte, 3*n)
+	for k := range n {
+		from, to := k*Segments/n, (k+1)*Segments/n
+		for seg := from; seg < to; seg++ {
+			for c := range 3 {
+				out[3*k+c] = max(out[3*k+c], vals[3*seg+c])
+			}
+		}
+	}
+	return out
 }
 
 // parseMultiIndex parses a multicolor LED's multi_index (e.g. "red green blue" or "green red blue")
@@ -237,13 +278,18 @@ func (r *Ring) setClass(vals []byte) error {
 	if err := r.lightClass(); err != nil {
 		return err
 	}
+	var was []byte
+	if r.last != nil {
+		was = r.classFrame(r.last)
+	}
+	leds := r.classFrame(vals)
 	for n, dir := range r.classDirs {
 		at := 3 * n
-		if r.last != nil && bytes.Equal(vals[at:at+3], r.last[at:at+3]) {
+		if was != nil && bytes.Equal(leds[at:at+3], was[at:at+3]) {
 			continue
 		}
 		c := fmt.Sprintf("%d %d %d",
-			vals[at+r.classOrder[0]], vals[at+r.classOrder[1]], vals[at+r.classOrder[2]])
+			leds[at+r.classOrder[0]], leds[at+r.classOrder[1]], leds[at+r.classOrder[2]])
 		if err := os.WriteFile(dir+"/"+r.classAttr, []byte(c), 0o644); err != nil {
 			// What was written of this frame is not what last says: let the next frame write it all.
 			r.last = nil
@@ -253,7 +299,7 @@ func (r *Ring) setClass(vals []byte) error {
 	return nil
 }
 
-// Class reports whether the ring is the Echo Dot 5th gen's twelve LED class devices.
+// Class reports whether the ring is LED class devices: the Echo Dot 5th gen's twelve, or the Echo Pop's five.
 func (r *Ring) Class() bool { return r.classDirs != nil }
 
 // newSingle is the Echo Input's one LED at dir, when its three channels are there.

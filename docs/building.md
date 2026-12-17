@@ -113,6 +113,15 @@ go test -tags dot,cannoli,brownie ./...
 GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,cannoli,brownie -o ../bin/echod-arm-brownie ./cmd/echod
 ```
 
+The Echo Pop 1st gen (`churro`, MT8519, arm64) is a work in progress: `-tags dot,cannoli,churro`, the Dot 5th
+gen's build with its own board files. It is not published yet.
+
+```
+cd echod
+go test -tags dot,cannoli,churro ./...
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags dot,cannoli,churro -o ../bin/echod-arm64-churro ./cmd/echod
+```
+
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
 `internal/hardware/mic/device_cannoli.go`, `internal/hardware/speaker/paths_cannoli.go` and

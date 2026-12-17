@@ -3,6 +3,7 @@
 package all
 
 import (
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
@@ -24,22 +25,41 @@ var notOnThisDevice = append([]string{
 	"screen_font", "screen_text_size", "screen_power", "screen_touched", "screen_ignores_room_lights", "tessera_screen",
 	"screen_camera_picture", "screen_camera_strips", "screen_camera_strips_shade",
 	"calendar_opens_on", "calendar_day_timeline", "calendar_coming_up_refined", "calendar_month_details", "calendar_event_icons", "calendar_countdowns", "calendar_week_view", "calendar_chip_size", "calendar_next_up", "calendar_dashboard_events", "calendar_next_up_within", "calendar_weather", "calendar_week_starts_monday",
-}, noProxyConnections()...)
+}, append(noProxyConnections(), noLux()...)...)
 
 // speaker_gain is the codec's driver gain on the Dot (hardware/speaker/paths_dot.go), always there:
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
 // louder_top_volume is put up where a tuning set has a lift for it (hardware/speaker/louder_top.go):
 // the Dot 2nd gen's, not the Dot 3rd gen's (donut), which plays untuned.
-var deviceSpecific = append(append(append(append(append(append([]string{"button_action", "airplay", "airplay_sets_volume", "spotify_connect"}, speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...), boardTemp()...)
+var deviceSpecific = append(append(append(append(append(append(append(actionButton(), "airplay", "airplay_sets_volume", "spotify_connect"), speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...), boardTemp()...)
 
 // speakerGain is speaker_gain where the build's path carries it. On the Echo Dot 4th gen it is the
 // TAS5805M's own control (hardware/speaker/gain.go), put up only where the amplifier is listed on i2c,
 // which a test machine's is not.
+//
+// On the Echo Pop it is off: the amplifier's volume above 0 dB is gain the kernel refuses
+// (hardware/speaker/paths_churro.go).
 func speakerGain() []string {
-	if layout.Brownie() {
+	if layout.Brownie() || layout.Churro() {
 		return nil
 	}
 	return []string{"speaker_gain"}
+}
+
+// button_action is put up where the board has an action button: not on the Echo Pop (hardware/buttons).
+func actionButton() []string {
+	if buttons.Has(buttons.Action) && !buttons.Missing(buttons.Action) {
+		return []string{"button_action"}
+	}
+	return nil
+}
+
+// lux is not put up on the Echo Pop, which has no light sensor (feature/diag/board_dot.go).
+func noLux() []string {
+	if layout.Churro() {
+		return []string{"lux"}
+	}
+	return nil
 }
 
 // audio_output is put up where there is a jack to choose (feature/media): not on the Echo Dot 5th gen.
@@ -63,8 +83,11 @@ func noProxyConnections() []string {
 // presence, presence_detection and presence_sensitivity are put up where the speaker and the microphones
 // can see motion by ultrasound (feature/ultrasound): the Echo Dot 5th gen. So are wake_direction and its
 // switch, send_wake_direction, which need the array's measured geometry (feature/detect/direction.go).
+//
+// The Echo Pop has neither: its speaker and microphones run at 48 kHz, too low for the tone
+// (feature/ultrasound), and its microphones' positions have not been measured.
 func presence() []string {
-	if layout.Cannoli() {
+	if layout.Cannoli() && !layout.Churro() {
 		return []string{"presence", "presence_detection", "presence_sensitivity", "wake_direction", "send_wake_direction"}
 	}
 	return nil

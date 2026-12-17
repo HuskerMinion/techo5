@@ -43,6 +43,9 @@ func main() {
 		// The Echo Dot 4th gen (brownie), likewise ("arm-brownie", internal/update/arch_brownie.go).
 		armBrownie    = flag.String("arm-brownie", "", "the Echo Dot 4th gen build (-tags dot,cannoli,brownie), hashed and measured")
 		rootfsBrownie = flag.String("rootfs-arm-brownie", "", "the Echo Dot 4th gen rootfs tarball, hashed and measured")
+		// The Echo Pop 1st gen (churro) has a 64-bit userspace ("arm64-churro", internal/update/arch_churro.go).
+		arm64Churro  = flag.String("arm64-churro", "", "the Echo Pop 1st gen build (-tags dot,cannoli,churro), hashed and measured")
+		rootfsChurro = flag.String("rootfs-arm64-churro", "", "the Echo Pop 1st gen rootfs tarball, hashed and measured")
 		// The Echo Spot likewise ("arm-spot", internal/update/arch_spot.go).
 		armSpot    = flag.String("arm-spot", "", "the Echo Spot build (-tags spot), hashed and measured")
 		rootfsSpot = flag.String("rootfs-arm-spot", "", "the Echo Spot rootfs tarball, hashed and measured")
@@ -73,13 +76,14 @@ func main() {
 	flag.Parse()
 
 	builds := map[string]string{
-		"arm64":       *arm64,
-		"arm":         *arm,
-		"arm-dot":     *armDot,
-		"arm-donut":   *armDonut,
-		"arm-cannoli": *armCannoli,
-		"arm-brownie": *armBrownie,
-		"arm-spot":    *armSpot,
+		"arm64":        *arm64,
+		"arm":          *arm,
+		"arm-dot":      *armDot,
+		"arm-donut":    *armDonut,
+		"arm-cannoli":  *armCannoli,
+		"arm-brownie":  *armBrownie,
+		"arm64-churro": *arm64Churro,
+		"arm-spot":     *armSpot,
 	}
 	rootfses := map[string]string{
 		"arm":          *rootfs,
@@ -87,6 +91,7 @@ func main() {
 		"arm-donut":    *rootfsDonut,
 		"arm-cannoli":  *rootfsCannoli,
 		"arm-brownie":  *rootfsBrownie,
+		"arm64-churro": *rootfsChurro,
 		"arm-spot":     *rootfsSpot,
 		"arm-athena":   *rootfsAthena,
 		"arm-skylight": *rootfsSkylight,
@@ -210,7 +215,7 @@ func run(m update.Manifest, from string, builds map[string]string, rootfses map[
 		}
 	}
 	if m.Version == "" || from == "" || !hasBuild {
-		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm-spot are required")
+		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-churro/-arm-spot are required")
 	}
 	if err := checkVersion(m.Version); err != nil {
 		return err

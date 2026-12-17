@@ -318,6 +318,10 @@ func (f *Feature) TookPress() bool {
 // network that wants a sign-in, the hold and the taps are the sign-in's, and a tap that let a browser
 // in, or a hold that opened the page to a hotel's network, would be a press meant for something else.
 func (f *Feature) button(e buttons.Event) {
+	if e.Name == buttons.SetupHold {
+		// A device with no action button (the Echo Pop) holds both volume keys for it: the same hold.
+		e = buttons.Event{Name: buttons.Action, Kind: buttons.Hold}
+	}
 	if e.Name != buttons.Action || buttons.Claimed(e) {
 		return
 	}

@@ -47,7 +47,7 @@ func (*Feature) Actions() []*esphome.Action {
 	}}
 }
 
-// comboHold is how long the action button and volume down are held together to reset the device, and
+// comboHold is how long the reset button (buttons.ResetKey: the action button, or mute where there is none) and volume down are held together to reset the device, and
 // comboLook how often the buttons are looked at while the daemon runs.
 const (
 	comboHold = 10 * time.Second
@@ -65,7 +65,7 @@ const homeLook = 5 * time.Second
 // looks at both being down: the hold each one is also reporting (the setup page, Bluetooth pairing,
 // the volume going down) happens on the way, as it would for either alone.
 func (f *Feature) Run(ctx context.Context) error {
-	combo := CanReset() && buttons.Has(buttons.Action) && buttons.Has(buttons.VolumeDown)
+	combo := CanReset() && buttons.Has(buttons.ResetKey()) && buttons.Has(buttons.VolumeDown)
 	t := time.NewTicker(comboLook)
 	defer t.Stop()
 	var looked time.Time
@@ -81,7 +81,7 @@ func (f *Feature) Run(ctx context.Context) error {
 			if !combo || !comboHeld(now) {
 				continue
 			}
-			slog.Warn("action and volume down held for ten seconds: resetting for someone else")
+			slog.Warn("reset buttons held for ten seconds: resetting for someone else", "buttons", buttons.ResetKey())
 			// The ring says it was taken: orange, the color first run is set up in, until the restart.
 			claim := led.Get().Claim(led.PriorityBoot)
 			claim.Show(led.Content{Frame: led.Solid(led.Setup)})
@@ -98,9 +98,9 @@ func (f *Feature) Run(ctx context.Context) error {
 	}
 }
 
-// comboHeld is whether the action button and volume down have both been down for comboHold.
+// comboHeld is whether the reset button and volume down have both been down for comboHold.
 func comboHeld(now time.Time) bool {
-	a, aAt := pressed(buttons.Action)
+	a, aAt := pressed(buttons.ResetKey())
 	v, vAt := pressed(buttons.VolumeDown)
 	if !a || !v {
 		return false
