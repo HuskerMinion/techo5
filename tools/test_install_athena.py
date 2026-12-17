@@ -1861,6 +1861,49 @@ class VendorWakeStep(unittest.TestCase):
         self.assertIn('/data/techo5-linux/dropbear/dropbear_*_host_key', seen_cmds[0])
         self.assertIn('-f /data/techo5-linux/dropbear/dropbear_ed25519_host_key', seen_cmds[0])
 
+    @unittest.skipUnless(shutil.which('sh'), 'needs a POSIX sh')
+    def test_unit_ssh_host_keys_makes_a_key_only_when_there_is_none(self):
+        # Run the command the console is sent under sh, with both key folders moved to temp dirs and a
+        # fake dropbearkey that records each key it makes. A key in either place, or both, is enough:
+        # none is made then. With none anywhere, one is made.
+        seen = []
+
+        class FakeConsole:
+            def run(self, cmd, timeout=4):
+                seen.append(cmd)
+                return 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitKey1\n'
+
+        inst.unit_ssh_host_keys(FakeConsole(), wait=1)
+        cmd = seen[0]
+        for where in ('', 'etc', 'data', 'both'):
+            with self.subTest(keys=where or 'none'):
+                d = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, d)
+                etc, data, bin_ = (os.path.join(d, n) for n in ('etc', 'data', 'bin'))
+                for p in (etc, bin_):
+                    os.makedirs(p)
+                if where in ('etc', 'both'):
+                    open(os.path.join(etc, 'dropbear_rsa_host_key'), 'w').close()
+                if where in ('data', 'both'):
+                    os.makedirs(data)
+                    open(os.path.join(data, 'dropbear_ed25519_host_key'), 'w').close()
+                made = os.path.join(d, 'made')
+                fake = os.path.join(bin_, 'dropbearkey')
+                with open(fake, 'w') as f:
+                    f.write('#!/bin/sh\n'
+                            'if [ "$1" = -t ]; then echo "$4" >> %s; : > "$4"; fi\n' % made)
+                os.chmod(fake, 0o755)
+                local = (cmd.replace('/etc/dropbear', etc)
+                         .replace('/data/techo5-linux/dropbear', data)
+                         .replace('/etc/ssh', os.path.join(d, 'ssh')))
+                subprocess.run(['sh', '-c', local], env={'PATH': bin_ + os.pathsep + os.environ.get('PATH', '')},
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                keys = open(made).read().split() if os.path.exists(made) else []
+                if where:
+                    self.assertEqual(keys, [], 'a key was made with one already in %s' % where)
+                else:
+                    self.assertEqual(keys, [os.path.join(etc, 'dropbear_ed25519_host_key')])
+
     def test_adopt_step_with_fake_ssh_fetches_ranges_and_stops_server(self):
         seen = {}
         notes = []

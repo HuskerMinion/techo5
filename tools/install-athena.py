@@ -2126,8 +2126,14 @@ def parse_ssh_host_keys(output):
 def unit_ssh_host_keys(console, wait=15):
     """Read (or initialize if missing) the unit's SSH host public keys over the USB serial console."""
     deadline = time.time() + wait
+    # A key is made only when there is none in either place: `ls a b` fails when only one of the two
+    # globs matches, which made a second host key on a unit that already had one.
     cmd = (
-        'if ! ls /etc/dropbear/dropbear_*_host_key /data/techo5-linux/dropbear/dropbear_*_host_key >/dev/null 2>&1; then '
+        'have=; '
+        'for f in /etc/dropbear/dropbear_*_host_key /data/techo5-linux/dropbear/dropbear_*_host_key; do '
+        '[ -e "$f" ] && have=1; '
+        'done; '
+        'if [ -z "$have" ]; then '
         'if [ -d /etc/dropbear ] && [ -w /etc/dropbear ]; then '
         'dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/null 2>&1; '
         'else '
