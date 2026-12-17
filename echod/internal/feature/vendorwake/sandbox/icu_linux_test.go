@@ -5,6 +5,7 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -28,6 +29,36 @@ func TestEnsureICUDir(t *testing.T) {
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Fatalf("an existing usr/icu was changed: %v", err)
+	}
+
+	// Under a umask that would leave them 0700, the directories still come out 0755, and an existing
+	// one the helper's user cannot search is opened up: the helper runs as its own user.
+	old := syscall.Umask(0o077)
+	locked := t.TempDir()
+	err := ensureICUDir(locked)
+	syscall.Umask(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"usr", "usr/icu"} {
+		if st, err := os.Stat(filepath.Join(locked, d)); err != nil || st.Mode().Perm() != 0o755 {
+			t.Errorf("%s under umask 077: %v, %v", d, st.Mode().Perm(), err)
+		}
+	}
+	shut := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(shut, "usr", "icu"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(shut, "usr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureICUDir(shut); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"usr", "usr/icu"} {
+		if st, _ := os.Stat(filepath.Join(shut, d)); st.Mode().Perm()&0o005 != 0o005 {
+			t.Errorf("existing %s left at %v", d, st.Mode().Perm())
+		}
 	}
 
 	for _, at := range []string{"usr", "usr/icu"} {
