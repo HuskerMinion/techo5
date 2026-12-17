@@ -77,9 +77,9 @@ const (
 	// ExtractMemoryLimitBytes the child gets where no memory cgroup can cap what
 	// it really uses and RLIMIT_AS stands in: a 32-bit Go program reserves far
 	// more address space than it touches (heap arenas, stacks, the readahead
-	// cache's mappings), and the Echo Show 5 1st gen's 4.9 kernel, with no memory
-	// cgroup, ran out at 512 MiB of address space before reading a file
-	// (2026-12-17). What it really uses stays bounded by the soft limit Go is
+	// cache's mappings), and on the Echo Show 5 1st gen's 4.9 kernel, with no
+	// memory cgroup and under 1 GiB of RAM (so the upload's small budget, a 192 MiB
+	// cap), the child ran out of address space before reading a file (2026-12-17). What it really uses stays bounded by the soft limit Go is
 	// given (debug.SetMemoryLimit, 3/4 of ExtractMemoryLimitBytes) and by the
 	// upload's free-memory budget (upload/budget.go).
 	ExtractAddressSpaceFactor uint64 = 3
