@@ -43,8 +43,10 @@ const (
 
 	// pressWait is how long a browser waiting to be let in has to be answered by a press on the
 	// device, and holdOpen is how long the action button must be held to open the page on a device
-	// with no screen to ask from.
-	pressWait = 60 * time.Second
+	// with no screen to ask from. Three minutes, not one: an owner with a device rooms away, walking
+	// slowly, did not reach it in time (#1059). The answer still has to come from the device itself or
+	// from Home Assistant, so a longer wait lets nobody else in.
+	pressWait = 3 * time.Minute
 	holdOpen  = buttons.LongPress
 
 	// pressGrace is how long after the page has taken a press it still says the press was its own.

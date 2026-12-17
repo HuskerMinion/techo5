@@ -113,7 +113,7 @@ screen, or on a Dot hold the action button. (On a device that is on Tailscale or
 network with **Network → Setup page over VPN only**; see
 [Tailscale](tailscale.md#setup-page-over-vpn-only).) It turns itself off again after seven minutes with nothing
 asked of it, or an hour after it opened. To let a browser in, choose **Ask to be let in** on the page,
-then answer at the device within a minute: tap **Allow** on a device with a screen, or press the action
+then answer at the device within three minutes: tap **Allow** on a device with a screen, or press the action
 button on one without. There's no password: the answer at the device is what proves you are there. If
 nobody answers, the page says so and offers to ask again.
 For a device out of reach, such as a Dot on a shelf, Home Assistant can answer instead: **Setup page
