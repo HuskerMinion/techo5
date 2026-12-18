@@ -2,6 +2,7 @@ package extract
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -70,6 +71,18 @@ func (r *Recording) Holds(words []string) bool {
 		}
 	}
 	return true
+}
+
+// ReplayOrStage replays r to sink, or, when what it holds for words is over lim, runs stage instead: the
+// recording is made at a far larger limit and keeps every regional variant of Alexa, where a stage at lim
+// leaves out the least preferred ones that do not fit (#866). Replay checks the limits before it writes
+// anything, so stage starts on a sink with nothing of the recording in it.
+func ReplayOrStage(r *Recording, sink StageSink, words []string, lim StageLimits, stage func() (Staged, error)) (Staged, error) {
+	staged, err := r.Replay(sink, words, lim)
+	if errors.Is(err, ErrLimit) && stage != nil {
+		return stage()
+	}
+	return staged, err
 }
 
 // Replay writes the recording again to sink with only words' folders besides the rest it holds

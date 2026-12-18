@@ -211,7 +211,20 @@ func handle(req js.Value) {
 			err    error
 		)
 		if cached != nil {
-			staged, err = cached.Replay(sw, words, extract.DefaultStageLimits())
+			// Over the copy's limit as listed, the file is read again so the regional variants of
+			// Alexa that do not fit are left out (#866).
+			staged, err = extract.ReplayOrStage(cached, sw, words, extract.DefaultStageLimits(), func() (extract.Staged, error) {
+				src := newBlobReader(file)
+				again, _, err := extract.OpenSystemWords(src, src.size, extract.DefaultLimits(), nil, words)
+				if err != nil {
+					return extract.Staged{}, err
+				}
+				stage := extract.StageStreamWordsOnly
+				if full {
+					stage = extract.StageStreamWords
+				}
+				return stage(again, sw, locales, words, extract.DefaultStageLimits())
+			})
 		} else {
 			stage := extract.StageStreamWordsOnly
 			if full {
