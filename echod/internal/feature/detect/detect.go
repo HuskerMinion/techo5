@@ -578,7 +578,7 @@ func (d *Detect) Start(ctx context.Context) error {
 	// it gets it back after a restart.
 	vendorwake.TECHO5Build = layout.VersionString()
 	if vendorwake.Offerable() {
-		d.library().SetVendorWords([]wake.Model{vendorWord()})
+		d.library().SetVendorWords(vendorWords())
 	}
 	return d.engine.Start(ctx)
 }
@@ -629,7 +629,7 @@ type refusal struct {
 // wake word" there, and choosing it again was the only way back.
 func (d *Detect) restore() {
 	if vendorwake.Offerable() {
-		d.library().SetVendorWords([]wake.Model{vendorWord()})
+		d.library().SetVendorWords(vendorWords())
 	}
 	turn := voice.Get()
 	saved := func() []string { return voice.SavedWakeWords(d.library().AssistantModels()) }

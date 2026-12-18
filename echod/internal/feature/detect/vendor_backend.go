@@ -1,8 +1,10 @@
 package detect
 
 import (
+	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,9 +14,23 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
-// vendorWord is the wake word Model for the unit's own Amazon engine.
-func vendorWord() wake.Model {
-	return wake.Model{ID: vendorwake.WordID, Phrase: vendorwake.WordPhrase, Languages: []string{"en"}, Kind: wake.KindVendor}
+// vendorWord is the wake word Model for Alexa on the unit's own Amazon engine.
+func vendorWord() wake.Model { return vendorWordFor("ALEXA") }
+
+// vendorWordFor is the wake word Model for one word of the unit's own Amazon engine (its Fire OS folder
+// name, such as COMPUTER).
+func vendorWordFor(word string) wake.Model {
+	return wake.Model{ID: vendorwake.WordIDFor(word), Phrase: vendorwake.PhraseFor(word), Languages: []string{"en"}, Kind: wake.KindVendor}
+}
+
+// vendorWords is the wake word Models the unit's own Amazon engine offers for the device's language:
+// every word its copy holds (vendorwake.OfferedWords).
+func vendorWords() []wake.Model {
+	var out []wake.Model
+	for _, w := range vendorwake.OfferedWords(vendorwake.StoreDir, vendorLocale()) {
+		out = append(out, vendorWordFor(w))
+	}
+	return out
 }
 
 // vendorRunner is what the backend needs of a running vendor engine (vendorwake.Runner).
@@ -22,8 +38,9 @@ type vendorRunner interface {
 	Feed(frame []int16)
 	Ready() bool
 	ActiveLocale() string
-	Heard() bool
-	HeardStop() bool
+	Heard(word string) bool
+	HeardStop(word string) bool
+	WordFailed(word string) (string, bool)
 	Failed() (string, bool)
 	Stop()
 	StopWithin(d time.Duration) bool
@@ -47,20 +64,23 @@ func vendorLocaleFrom(c config.Config) string {
 	return vendorwake.PreferredLocale(vendorwake.StoreDir, lang, c.Home.Place.Country)
 }
 
-// startVendor starts the unit's own Amazon engine for a word and locale; a test replaces it.
-var startVendor = func(_ wake.Model, locale string, after <-chan struct{}) vendorRunner {
-	return vendorwake.Start(vendorwake.StoreDir, locale, after)
+// startVendor starts the unit's own Amazon engine for words (folder names) and a locale; a test
+// replaces it.
+var startVendor = func(words []string, locale string, after <-chan struct{}) vendorRunner {
+	return vendorwake.Start(vendorwake.StoreDir, locale, words, after)
 }
 
-// vendorBackend runs the words of the unit's own Amazon engine (KindVendor). The engine says only
-// whether it accepted the word, so the score is 1 on the frame that brings its acceptance and 0
+// vendorBackend runs the words of the unit's own Amazon engine (KindVendor), all in one engine: one
+// helper with a model set per word, so two Amazon words cost one engine (owner, 2026-12-18). The engine
+// says only whether it accepted a word, so the score is 1 on the frame that brings its acceptance and 0
 // otherwise: it crosses any cutoff once, and the engine's hold, refractory, arbitration, stop word and
 // clips work on it as on any other word. It never near-misses.
 type vendorBackend struct {
 	locale    string
 	effective string
-	models    map[string]wake.Model
-	runners   map[string]vendorRunner
+	models    map[string]wake.Model // the words loaded, by id
+	words     map[string]string     // each loaded id's folder name
+	runner    vendorRunner          // nil while no word is loaded
 	scores    map[string]float64
 	gone      []string
 	stops     []string
@@ -73,14 +93,17 @@ func newVendorBackend() *vendorBackend {
 		locale:    loc,
 		effective: eff,
 		models:    map[string]wake.Model{},
-		runners:   map[string]vendorRunner{},
+		words:     map[string]string{},
 		scores:    map[string]float64{},
 	}
 }
 
-// vendorStops is each let-go word's last engine until it has ended, so the word chosen again waits for
-// it: kept outside the backend, so a backend built while an old one still closes (a word chosen right
-// after a mute) waits too, and two helpers never share the sandbox's uid and memory cgroup.
+// vendorEngineKey is the one key in vendorStops: one engine runs every word.
+const vendorEngineKey = "engine"
+
+// vendorStops is the last engine let go of until it has ended, so the next waits for it: kept outside
+// the backend, so a backend built while an old one still closes (a word chosen right after a mute) waits
+// too, and two helpers never share the sandbox's uid and memory cgroup.
 var vendorStops = struct {
 	mu sync.Mutex
 	m  map[string]<-chan struct{}
@@ -100,9 +123,38 @@ func takeVendorStop(id string) <-chan struct{} {
 	return after
 }
 
+// wordList is the loaded words' folder names, sorted (so the helper's sets keep one order).
+func (b *vendorBackend) wordList() []string {
+	out := make([]string, 0, len(b.words))
+	for _, w := range b.words {
+		out = append(out, w)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// restart lets the running engine go, off the audio path, and starts one for the loaded words once it
+// has ended; with no word loaded none is started.
+func (b *vendorBackend) restart() {
+	if b.runner != nil {
+		putVendorStop(vendorEngineKey, b.runner.Done())
+		go b.runner.Stop()
+		b.runner = nil
+	}
+	clear(b.scores)
+	if len(b.words) == 0 {
+		return
+	}
+	b.runner = startVendor(b.wordList(), b.locale, takeVendorStop(vendorEngineKey))
+}
+
 func (b *vendorBackend) load(m wake.Model) error {
-	if _, ok := b.runners[m.ID]; ok {
+	if _, ok := b.models[m.ID]; ok {
 		return nil
+	}
+	word, ok := vendorwake.WordOf(m.ID)
+	if !ok {
+		return fmt.Errorf("%q is not a word of Amazon's engine", m.ID)
 	}
 	if eff, ok := vendorwake.ResolveKnown(vendorwake.StoreDir, b.locale); ok {
 		b.effective = eff
@@ -110,27 +162,27 @@ func (b *vendorBackend) load(m wake.Model) error {
 		b.effective = ""
 	}
 	b.models[m.ID] = m
-	b.runners[m.ID] = startVendor(m, b.locale, takeVendorStop(m.ID))
+	b.words[m.ID] = word
+	b.restart()
 	return nil
 }
 
-// unload stops an engine off the audio path. A word chosen again while the last one still tidies up
-// finds the copy busy, which the new Runner waits out (vendorwake's busy retry).
+// unload lets a word go; the engine starts again for the words left. A word chosen again while the last
+// engine still tidies up finds the copy busy, which the new Runner waits out (vendorwake's busy retry).
 func (b *vendorBackend) unload(id string) {
-	delete(b.models, id)
-	if r, ok := b.runners[id]; ok {
-		delete(b.runners, id)
-		delete(b.scores, id)
-		putVendorStop(id, r.Done())
-		go r.Stop()
+	if _, ok := b.models[id]; !ok {
+		return
 	}
+	delete(b.models, id)
+	delete(b.words, id)
+	b.restart()
 }
 
-// setLocale restarts running vendor engines under locale (re-adopting that locale if needed) when
-// the effective keyword model set changes. Switching between requested locales that are already
-// known to resolve to the same active model set (for example, de-DE -> fr-FR on an en-US-only unit)
-// updates the remembered locale without restarting the helper. Each replacement Runner waits on the
-// previous Runner's Done via vendorStops so two helpers never share the sandbox uid or memory cgroup.
+// setLocale restarts the engine under locale (re-adopting that locale if needed) when the effective
+// keyword model set changes. Switching between requested locales that are already known to resolve to
+// the same active model set (for example, de-DE -> fr-FR on an en-US-only unit) updates the remembered
+// locale without restarting the helper. The replacement Runner waits on the previous Runner's Done via
+// vendorStops so two helpers never share the sandbox uid or memory cgroup.
 func (b *vendorBackend) setLocale(locale string) bool {
 	locale = strings.TrimSpace(locale)
 	if locale == "" {
@@ -143,7 +195,7 @@ func (b *vendorBackend) setLocale(locale string) bool {
 		}
 		return false
 	}
-	if len(b.runners) == 0 {
+	if b.runner == nil {
 		b.locale = locale
 		if nextKnown {
 			b.effective = nextEff
@@ -163,33 +215,20 @@ func (b *vendorBackend) setLocale(locale string) bool {
 	} else {
 		b.effective = ""
 	}
-	for id, r := range b.runners {
-		delete(b.scores, id)
-		putVendorStop(id, r.Done())
-		go r.Stop()
-		b.runners[id] = startVendor(b.models[id], locale, takeVendorStop(id))
-	}
+	b.restart()
 	return true
 }
 
-// runningEffectiveLocale reports whether every loaded runner is already known to be running eff, so
+// runningEffectiveLocale reports whether the running engine is already known to be running eff, so
 // switching to another requested locale that also resolves to eff does not restart the engine.
 func (b *vendorBackend) runningEffectiveLocale(eff string) bool {
-	if eff == "" || len(b.runners) == 0 {
+	if eff == "" || b.runner == nil {
 		return false
 	}
-	for _, r := range b.runners {
-		if active := r.ActiveLocale(); active != "" {
-			if active != eff {
-				return false
-			}
-			continue
-		}
-		if b.effective != eff {
-			return false
-		}
+	if active := b.runner.ActiveLocale(); active != "" {
+		return active == eff
 	}
-	return true
+	return b.effective == eff
 }
 
 // SetVendorLocale switches any loaded Amazon wake-word engine to locale (re-adopting when needed).
@@ -213,30 +252,54 @@ func (e *Engine) SetVendorLocale(locale string) {
 }
 
 func (b *vendorBackend) feed(frame []int16) (map[string]float64, bool) {
-	for id, r := range b.runners {
-		if why, failed := r.Failed(); failed {
+	r := b.runner
+	if r == nil {
+		return b.scores, true
+	}
+	if why, failed := r.Failed(); failed {
+		for id := range b.models {
 			slog.Error("vendor wake word unloaded", "id", id, "reason", why)
 			vendorWhy.Store(id, why)
-			b.unload(id)
 			b.gone = append(b.gone, id)
-			continue
 		}
-		r.Feed(frame)
-		if !r.Ready() {
-			// Not scored until its helper is up: the slot is not "ready" while Amazon's engine is still
-			// being copied or started.
-			delete(b.scores, id)
-			continue
+		clear(b.models)
+		clear(b.words)
+		b.restart()
+		return b.scores, true
+	}
+	// A word the unit has no copy of is let go of alone; the engine starts again for the rest.
+	var lost bool
+	for id, w := range b.words {
+		if why, failed := r.WordFailed(w); failed {
+			slog.Error("vendor wake word unloaded", "id", id, "reason", why)
+			vendorWhy.Store(id, why)
+			delete(b.models, id)
+			delete(b.words, id)
+			b.gone = append(b.gone, id)
+			lost = true
 		}
-		if r.Heard() {
+	}
+	if lost {
+		b.restart()
+		return b.scores, true
+	}
+	r.Feed(frame)
+	if !r.Ready() {
+		// Not scored until its helper is up: the slot is not "ready" while Amazon's engine is still
+		// being copied or started.
+		clear(b.scores)
+		return b.scores, true
+	}
+	for id, w := range b.words {
+		if r.Heard(w) {
 			b.scores[id] = 1
-		} else {
-			b.scores[id] = 0
-			// Wait for a frame after Heard before taking a follow-up STOP so the wake's
-			// OnDetect is dispatched first if both arrive in the same tick.
-			if r.HeardStop() {
-				b.stops = append(b.stops, id)
-			}
+			continue
+		}
+		b.scores[id] = 0
+		// Wait for a frame after Heard before taking a follow-up STOP so the wake's
+		// OnDetect is dispatched first if both arrive in the same tick.
+		if r.HeardStop(w) {
+			b.stops = append(b.stops, id)
 		}
 	}
 	return b.scores, true
@@ -254,25 +317,20 @@ func (b *vendorBackend) failed() []string {
 	return out
 }
 
-// close stops every engine and waits a moment for them, so helpers do not outlive the daemon's stop:
-// the sandbox's parent-death signal ends any that are still going when it exits.
+// close stops the engine and waits a moment for it, so the helper does not outlive the daemon's stop:
+// the sandbox's parent-death signal ends it if it is still going when it exits.
 func (b *vendorBackend) close() {
 	b.stops = nil
-	var wg sync.WaitGroup
-	for id, r := range b.runners {
-		delete(b.models, id)
-		delete(b.runners, id)
-		delete(b.scores, id)
-		putVendorStop(id, r.Done()) // a backend built before this one has ended waits for it
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if !r.StopWithin(closeWait) {
-				slog.Warn("vendor wake engine still stopping at close", "id", id)
-			}
-		}()
+	clear(b.models)
+	clear(b.words)
+	clear(b.scores)
+	if r := b.runner; r != nil {
+		b.runner = nil
+		putVendorStop(vendorEngineKey, r.Done()) // a backend built before this one has ended waits for it
+		if !r.StopWithin(closeWait) {
+			slog.Warn("vendor wake engine still stopping at close")
+		}
 	}
-	wg.Wait()
 	// Engines let go of earlier (a word changed, or given up on) may still be tidying up: a copy from Fire
 	// OS ends by unmounting it, so the daemon waits for them too, within the same bound.
 	vendorStops.mu.Lock()

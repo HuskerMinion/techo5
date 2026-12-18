@@ -121,11 +121,11 @@ func eventually(t *testing.T, what string, ok func() bool) {
 func TestRunnerAdoptFailureIsReported(t *testing.T) {
 	withAdoptScript(t)
 	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "no engine\n", 6, nil })
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		t.Error("spawned without an adopted engine")
 		return nil, errors.New("no")
 	})
-	r := Start(t.TempDir(), Locale, nil)
+	r := Start(t.TempDir(), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
 	if msg, _ := r.Failed(); !strings.Contains(msg, "no Amazon wake engine") {
@@ -490,14 +490,14 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 			return "", 0, nil
 		})
 		spawnedLocale := make(chan string, 1)
-		swap(t, &spawn, func(_ context.Context, _ string, locale string) (helper, error) {
+		swap(t, &spawn, func(_ context.Context, _ string, sets []WordSet) (helper, error) {
 			select {
-			case spawnedLocale <- locale:
+			case spawnedLocale <- sets[0].Locale:
 			default:
 			}
 			return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
 		})
-		r := Start(store, "fr-FR", nil)
+		r := Start(store, "fr-FR", nil, nil)
 		defer r.Stop()
 		select {
 		case got := <-spawnedLocale:
@@ -519,14 +519,14 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 			return "", 0, nil
 		})
 		spawnedLocale := make(chan string, 1)
-		swap(t, &spawn, func(_ context.Context, _ string, locale string) (helper, error) {
+		swap(t, &spawn, func(_ context.Context, _ string, sets []WordSet) (helper, error) {
 			select {
-			case spawnedLocale <- locale:
+			case spawnedLocale <- sets[0].Locale:
 			default:
 			}
 			return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
 		})
-		r := Start(store, "de-DE", nil)
+		r := Start(store, "de-DE", nil, nil)
 		defer r.Stop()
 		select {
 		case got := <-spawnedLocale:
@@ -548,8 +548,8 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 // Frames reach the helper; an accepted detection is heard once, a turned-down candidate never.
 func TestRunnerFeedsAndHears(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "frames never reached the helper", func() bool {
 		r.Feed(make([]int16, 320))
@@ -559,12 +559,12 @@ func TestRunnerFeedsAndHears(t *testing.T) {
 	})
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 0}
 	time.Sleep(50 * time.Millisecond)
-	if r.Heard() {
+	if r.Heard(wordKeyword) {
 		t.Fatal("a turned-down candidate was heard")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2}
-	eventually(t, "accepted detection not heard", r.Heard)
-	if r.Heard() {
+	eventually(t, "accepted detection not heard", r.heardAlexa)
+	if r.Heard(wordKeyword) {
 		t.Error("heard twice for one detection")
 	}
 }
@@ -574,24 +574,24 @@ func TestRunnerFeedsAndHears(t *testing.T) {
 // word wakes again (bench Dot 5).
 func TestRunnerHearsEachWordOnce(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
 	feedTo(t, r, fh, 160000)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 111040, End: 120000}
-	eventually(t, "first report not heard", r.Heard)
+	eventually(t, "first report not heard", r.heardAlexa)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 118880, End: 136320}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 137000, End: 142000}
-	eventually(t, "STOP after ALEXA not reported", r.HeardStop)
-	if r.Heard() {
+	eventually(t, "STOP after ALEXA not reported", r.heardStopAlexa)
+	if r.Heard(wordKeyword) {
 		t.Fatal("the same word, or its STOP, was heard as a wake again")
 	}
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("STOP reported twice for one detection")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 150560, End: 158400}
-	eventually(t, "the next word not heard", r.Heard)
+	eventually(t, "the next word not heard", r.heardAlexa)
 }
 
 // STOP is reported only once within stopWindowSamples (2 s) after an accepted ALEXA wake; STOP alone,
@@ -599,8 +599,8 @@ func TestRunnerHearsEachWordOnce(t *testing.T) {
 // report is ignored.
 func TestRunnerStopWindow(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 16)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
 	feedTo(t, r, fh, 160000)
@@ -608,7 +608,7 @@ func TestRunnerStopWindow(t *testing.T) {
 	// STOP without a preceding ALEXA is ignored.
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 1000, End: 8000}
 	time.Sleep(50 * time.Millisecond)
-	if r.Heard() || r.HeardStop() {
+	if r.Heard(wordKeyword) || r.HeardStop(wordKeyword) {
 		t.Fatal("STOP alone woke or stopped without a preceding ALEXA")
 	}
 
@@ -616,31 +616,31 @@ func TestRunnerStopWindow(t *testing.T) {
 	// an accepted STOP right at the 2 s window edge: only the accepted STOP fires, once.
 	const wake1End = 32000
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 20000, End: wake1End}
-	eventually(t, "wake 1 not heard", r.Heard)
+	eventually(t, "wake 1 not heard", r.heardAlexa)
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 0, Begin: wake1End + 1000, End: wake1End + 6000}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End - 4000, End: wake1End}
 	time.Sleep(50 * time.Millisecond)
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("candidate STOP or STOP at wakeEnd fired")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 24000, End: wake1End + stopWindowSamples}
-	eventually(t, "STOP at window edge not reported", r.HeardStop)
+	eventually(t, "STOP at window edge not reported", r.heardStopAlexa)
 	// A second STOP for the same wake and a duplicate overlapping ALEXA after it do not fire or re-arm.
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 26000, End: wake1End + stopWindowSamples}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: wake1End - 1000, End: wake1End + 8000}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 9000, End: wake1End + 14000}
 	time.Sleep(50 * time.Millisecond)
-	if r.Heard() || r.HeardStop() {
+	if r.Heard(wordKeyword) || r.HeardStop(wordKeyword) {
 		t.Fatal("second STOP or duplicate ALEXA woke or re-armed STOP")
 	}
 
 	// ALEXA followed by STOP just past the 2 s window (wakeEnd + stopWindowSamples + 1) is ignored.
 	const wake2End = 120000
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 110000, End: wake2End}
-	eventually(t, "wake 2 not heard", r.Heard)
+	eventually(t, "wake 2 not heard", r.heardAlexa)
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake2End + 25000, End: wake2End + stopWindowSamples + 1}
 	time.Sleep(50 * time.Millisecond)
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("STOP outside the 2 s window was reported")
 	}
 }
@@ -651,7 +651,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 	swap(t, &backoffMax, 4*time.Millisecond)
 	var mu sync.Mutex
 	spawns := 0
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		mu.Lock()
 		spawns++
 		mu.Unlock()
@@ -659,7 +659,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 		close(lines) // ends at once, as a crashed helper's output does
 		return &fakeHelper{lines: lines}, nil
 	})
-	r := Start(adoptedStore(t), Locale, nil)
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never gave up", func() bool { _, ok := r.Failed(); return ok })
 	mu.Lock()
@@ -673,7 +673,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 func TestRunnerFeedNeverBlocks(t *testing.T) {
 	withAdoptScript(t)
 	swap(t, &adoptRun, func(ctx context.Context, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
-	r := Start(t.TempDir(), Locale, nil)
+	r := Start(t.TempDir(), Locale, nil, nil)
 	defer r.Stop()
 	start := time.Now()
 	for i := 0; i < 10*frameQueue; i++ {
@@ -706,14 +706,14 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 	})
 	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
 	spawned := make(chan struct{}, 1)
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		select {
 		case spawned <- struct{}{}:
 		default:
 		}
 		return fh, nil
 	})
-	r := Start(store, Locale, nil)
+	r := Start(store, Locale, nil, nil)
 	defer r.Stop()
 	select {
 	case <-spawned:
@@ -728,9 +728,9 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 // A Runner waits for the one before it to end, and is not ready until its helper is up.
 func TestRunnerWaitsForThePreviousAndReportsReady(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
 	prev := make(chan struct{})
-	r := Start(adoptedStore(t), Locale, prev)
+	r := Start(adoptedStore(t), Locale, nil, prev)
 	defer r.Stop()
 	time.Sleep(50 * time.Millisecond)
 	if r.Ready() {
@@ -743,12 +743,12 @@ func TestRunnerWaitsForThePreviousAndReportsReady(t *testing.T) {
 // Stopped while it waits for the previous one, a Runner ends without starting anything, and is done only
 // once the previous one is: a word chosen again after it must still wait for that helper (release review).
 func TestRunnerStoppedWhileWaiting(t *testing.T) {
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		t.Error("spawned")
 		return nil, errors.New("no")
 	})
 	prev := make(chan struct{})
-	r := Start(adoptedStore(t), Locale, prev)
+	r := Start(adoptedStore(t), Locale, nil, prev)
 	if r.StopWithin(100 * time.Millisecond) {
 		t.Fatal("done while the previous one still runs")
 	}
@@ -867,9 +867,9 @@ func TestRunnerNoDropLogWhenHealthy(t *testing.T) {
 		return ticks, func() {}
 	})
 	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
 
-	r := Start(adoptedStore(t), Locale, nil)
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
 	if got := <-gotInterval; got != time.Minute {
@@ -934,9 +934,9 @@ func TestRunnerDropLogPerMinute(t *testing.T) {
 			return nil
 		},
 	}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
 
-	r := Start(adoptedStore(t), Locale, nil)
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	defer release()
 	eventually(t, "never ready", r.Ready)
@@ -1046,7 +1046,7 @@ func TestRunnerRestartWarningIncludesDropCounts(t *testing.T) {
 		spawns     int
 		blockFirst = true
 	)
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		mu.Lock()
 		spawns++
 		n := spawns
@@ -1070,7 +1070,7 @@ func TestRunnerRestartWarningIncludesDropCounts(t *testing.T) {
 		return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
 	})
 
-	r := Start(adoptedStore(t), Locale, nil)
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	defer release()
 	eventually(t, "never ready", r.Ready)
@@ -1212,11 +1212,11 @@ func TestEnsureAdoptedWithoutAdoptScript(t *testing.T) {
 	})
 
 	t.Run("runner reports guidance without spawning when copy absent", func(t *testing.T) {
-		swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+		swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 			t.Error("spawned without an adopted copy")
 			return nil, errors.New("no")
 		})
-		r := Start(t.TempDir(), Locale, nil)
+		r := Start(t.TempDir(), Locale, nil, nil)
 		defer r.Stop()
 		eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
 		if msg, _ := r.Failed(); !strings.Contains(msg, "setup page") {
@@ -1227,3 +1227,7 @@ func TestEnsureAdoptedWithoutAdoptScript(t *testing.T) {
 		}
 	})
 }
+
+// heardAlexa and heardStopAlexa are Heard and HeardStop for the Alexa set, for eventually.
+func (r *Runner) heardAlexa() bool     { return r.Heard(wordKeyword) }
+func (r *Runner) heardStopAlexa() bool { return r.HeardStop(wordKeyword) }

@@ -153,6 +153,17 @@ func vendorWakeLocales() []string {
 	return vendorwake.CandidateLocales(lang, c.Home.Place.Country)
 }
 
+// vendorWakePreferred is the locale the engine runs in for the device's language, from what store holds
+// (the same choice detect makes).
+func vendorWakePreferred(store string) string {
+	c := config.Get()
+	lang := strings.TrimSpace(c.Screen.Language)
+	if lang == "" {
+		lang = c.Brain.Language
+	}
+	return vendorwake.PreferredLocale(store, lang, c.Home.Place.Country)
+}
+
 // vendorWakeUpload upgrades a signed-in setup-page WebSocket and adopts Amazon's
 // Pryon wake-word engine from an owner-selected Fire OS backup or update file
 // streamed on demand over rangefeed.
@@ -240,12 +251,16 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		// Register Amazon's wake word in the live library before asking Home Assistant
 		// to refresh, so a Show or Spot that booted without an adopted copy offers it
 		// right away without a reboot.
-		models().SetVendorWords([]wake.Model{{
-			ID:        vendorwake.WordID,
-			Phrase:    vendorwake.WordPhrase,
-			Languages: []string{"en"},
-			Kind:      wake.KindVendor,
-		}})
+		var words []wake.Model
+		for _, w := range vendorwake.OfferedWords(store, vendorWakePreferred(store)) {
+			words = append(words, wake.Model{
+				ID:        vendorwake.WordIDFor(w),
+				Phrase:    vendorwake.PhraseFor(w),
+				Languages: []string{"en"},
+				Kind:      wake.KindVendor,
+			})
+		}
+		models().SetVendorWords(words)
 		whenIdle.ask() // let Home Assistant refresh what wake words the device can hear
 		dev, _ := upload.BoardFor(board)
 		return rangefeed.Done{

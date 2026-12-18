@@ -51,8 +51,8 @@ func settle(t *testing.T, fh *fakeHelper) {
 func startGateRunner(t *testing.T) (*Runner, *fakeHelper) {
 	t.Helper()
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 16)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	t.Cleanup(r.Stop)
 	eventually(t, "never ready", r.Ready)
 	return r, fh
@@ -67,7 +67,7 @@ func TestRunnerWakesAfterAGarbageEnd(t *testing.T) {
 	feedTo(t, r, fh, 16000)
 
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 8000, End: 1 << 40}
-	eventually(t, "first word not heard", r.Heard)
+	eventually(t, "first word not heard", r.heardAlexa)
 	for _, d := range []sandbox.Detection{
 		{Keyword: "ALEXA", Type: 2, Begin: 9000, End: 1 << 40},
 		{Keyword: "ALEXA", Type: 2, Begin: 10000, End: 18000},
@@ -75,23 +75,23 @@ func TestRunnerWakesAfterAGarbageEnd(t *testing.T) {
 	} {
 		c.add(15 * time.Second)
 		fh.lines <- d
-		eventually(t, "a word 15 s after a garbage end not heard", r.Heard)
+		eventually(t, "a word 15 s after a garbage end not heard", r.heardAlexa)
 	}
 
 	// The same word reported again by an engine whose positions cannot be used: a repeat within
 	// repeatWithinByTime, a new word after it.
 	c.add(15 * time.Second)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 8000, End: 1 << 40}
-	eventually(t, "word not heard", r.Heard)
+	eventually(t, "word not heard", r.heardAlexa)
 	c.add(500 * time.Millisecond)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 8000, End: 1 << 40}
 	settle(t, fh)
-	if r.Heard() {
+	if r.Heard(wordKeyword) {
 		t.Fatal("a report 0.5 s after a wake with unusable positions woke again")
 	}
 	c.add(1100 * time.Millisecond)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 8000, End: 1 << 40}
-	eventually(t, "a word 1.6 s after a wake with unusable positions not heard", r.Heard)
+	eventually(t, "a word 1.6 s after a wake with unusable positions not heard", r.heardAlexa)
 
 	if got := logs.matching(slog.LevelWarn, "vendor wake: engine positions out of range; telling a repeated report apart by time"); len(got) != 1 {
 		t.Fatalf("out-of-range warnings = %d, want 1 per helper", len(got))
@@ -121,9 +121,9 @@ func TestRunnerDoubleReportOneWake(t *testing.T) {
 	feedTo(t, r, fh, 48000)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 20000, End: 30000}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 20000, End: 30000}
-	eventually(t, "word not heard", r.Heard)
+	eventually(t, "word not heard", r.heardAlexa)
 	settle(t, fh)
-	if r.Heard() {
+	if r.Heard(wordKeyword) {
 		t.Fatal("one word reported twice woke twice")
 	}
 }
@@ -135,21 +135,21 @@ func TestRunnerStopAfterAGarbageEnd(t *testing.T) {
 	feedTo(t, r, fh, 48000)
 
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 8000, End: 1 << 40}
-	eventually(t, "word not heard", r.Heard)
+	eventually(t, "word not heard", r.heardAlexa)
 	c.add(800 * time.Millisecond)
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 30000, End: 40000}
-	eventually(t, "STOP after a garbage-end wake not reported", r.HeardStop)
-	if r.Heard() {
+	eventually(t, "STOP after a garbage-end wake not reported", r.heardStopAlexa)
+	if r.Heard(wordKeyword) {
 		t.Fatal("STOP woke")
 	}
 
 	c.add(15 * time.Second)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 8000, End: 1 << 40}
-	eventually(t, "word not heard", r.Heard)
+	eventually(t, "word not heard", r.heardAlexa)
 	c.add(2500 * time.Millisecond)
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 30000, End: 40000}
 	settle(t, fh)
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("STOP 2.5 s after the wake was reported")
 	}
 }
@@ -163,19 +163,19 @@ func TestRunnerZeroLengthPositions(t *testing.T) {
 		feedTo(t, r, fh, 48000)
 		word := sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: pos, End: pos}
 		fh.lines <- word
-		eventually(t, "word not heard", r.Heard)
+		eventually(t, "word not heard", r.heardAlexa)
 		c.add(time.Second)
 		fh.lines <- word
 		settle(t, fh)
-		if r.Heard() {
+		if r.Heard(wordKeyword) {
 			t.Fatalf("%d..%d: the same word 1 s later woke again", pos, pos)
 		}
 		c.add(500 * time.Millisecond)
 		fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: pos, End: pos}
-		eventually(t, "STOP right after a zero-length wake not reported", r.HeardStop)
+		eventually(t, "STOP right after a zero-length wake not reported", r.heardStopAlexa)
 		c.add(15 * time.Second)
 		fh.lines <- word
-		eventually(t, "a fresh word 15 s later not heard", r.Heard)
+		eventually(t, "a fresh word 15 s later not heard", r.heardAlexa)
 	}
 }
 
@@ -187,20 +187,20 @@ func TestRunnerUsablePositionsTwoWords(t *testing.T) {
 	feedTo(t, r, fh, 160000)
 
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 16000, End: 28000}
-	eventually(t, "first word not heard", r.Heard)
+	eventually(t, "first word not heard", r.heardAlexa)
 	c.add(3 * time.Second)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 64000, End: 76000}
-	eventually(t, "second word 3 s later not heard", r.Heard)
+	eventually(t, "second word 3 s later not heard", r.heardAlexa)
 
 	c.add(time.Second)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 70000, End: 90000}
 	settle(t, fh)
-	if r.Heard() {
+	if r.Heard(wordKeyword) {
 		t.Fatal("a report beginning inside the last word, 1 s later, woke")
 	}
 	c.add(1500 * time.Millisecond)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 70000, End: 92000}
-	eventually(t, "a report 2.5 s after the wake was kept out", r.Heard)
+	eventually(t, "a report 2.5 s after the wake was kept out", r.heardAlexa)
 }
 
 // positions are unusable when the end is not past the begin, the word is longer than 3 s, or the end is

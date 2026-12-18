@@ -43,11 +43,12 @@ func (f *fakeVendor) Done() <-chan struct{} {
 	return f.done
 }
 
-func (f *fakeVendor) Feed([]int16)                  { f.fed.Add(1) }
-func (f *fakeVendor) Heard() bool                   { return f.heard.Swap(false) }
-func (f *fakeVendor) HeardStop() bool               { return f.heardStop.Swap(false) }
-func (f *fakeVendor) Stop()                         { f.stopped.Store(true) }
-func (f *fakeVendor) StopWithin(time.Duration) bool { f.stopped.Store(true); return true }
+func (f *fakeVendor) Feed([]int16)                     { f.fed.Add(1) }
+func (f *fakeVendor) Heard(string) bool                { return f.heard.Swap(false) }
+func (f *fakeVendor) HeardStop(string) bool            { return f.heardStop.Swap(false) }
+func (f *fakeVendor) WordFailed(string) (string, bool) { return "", false }
+func (f *fakeVendor) Stop()                            { f.stopped.Store(true) }
+func (f *fakeVendor) StopWithin(time.Duration) bool    { f.stopped.Store(true); return true }
 func (f *fakeVendor) Failed() (string, bool) {
 	if p := f.why.Load(); p != nil {
 		return *p, true
@@ -58,7 +59,7 @@ func (f *fakeVendor) Failed() (string, bool) {
 func useFakeVendor(t *testing.T) *fakeVendor {
 	fv := &fakeVendor{}
 	was := startVendor
-	startVendor = func(wake.Model, string, <-chan struct{}) vendorRunner { return fv }
+	startVendor = func([]string, string, <-chan struct{}) vendorRunner { return fv }
 	t.Cleanup(func() { startVendor = was })
 	return fv
 }
@@ -140,7 +141,7 @@ func TestVendorWordChosenAgainWaitsForTheLast(t *testing.T) {
 	var got <-chan struct{}
 	calls := 0
 	was := startVendor
-	startVendor = func(_ wake.Model, _ string, after <-chan struct{}) vendorRunner {
+	startVendor = func(_ []string, _ string, after <-chan struct{}) vendorRunner {
 		calls++
 		if calls == 1 {
 			return first
@@ -166,7 +167,7 @@ func TestANewVendorBackendWaitsForOneStillClosing(t *testing.T) {
 	var got []<-chan struct{}
 	was := startVendor
 	n := 0
-	startVendor = func(_ wake.Model, _ string, after <-chan struct{}) vendorRunner {
+	startVendor = func(_ []string, _ string, after <-chan struct{}) vendorRunner {
 		got = append(got, after)
 		n++
 		if n == 1 {
@@ -174,7 +175,7 @@ func TestANewVendorBackendWaitsForOneStillClosing(t *testing.T) {
 		}
 		return &fakeVendor{}
 	}
-	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 	a := newVendorBackend()
 	_ = a.load(vendorWord())
@@ -275,11 +276,11 @@ func TestVendorWordUsesConfiguredLanguage(t *testing.T) {
 
 	var got []string
 	was := startVendor
-	startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+	startVendor = func(_ []string, locale string, _ <-chan struct{}) vendorRunner {
 		got = append(got, locale)
 		return &fakeVendor{done: closedDone}
 	}
-	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 	startOnce := func() {
 		b := newVendorBackend()
@@ -326,7 +327,7 @@ func TestVendorWordRestartsOnLanguageChange(t *testing.T) {
 		afters  []<-chan struct{}
 	)
 	was := startVendor
-	startVendor = func(_ wake.Model, locale string, after <-chan struct{}) vendorRunner {
+	startVendor = func(_ []string, locale string, after <-chan struct{}) vendorRunner {
 		mu.Lock()
 		defer mu.Unlock()
 		locales = append(locales, locale)
@@ -336,7 +337,7 @@ func TestVendorWordRestartsOnLanguageChange(t *testing.T) {
 		}
 		return second
 	}
-	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 	e := New(2, mic.New())
 	t.Cleanup(func() { _ = e.Close() })
@@ -407,13 +408,13 @@ func TestVendorWordFollowsConfigLanguageChange(t *testing.T) {
 		locales []string
 	)
 	was := startVendor
-	startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+	startVendor = func(_ []string, locale string, _ <-chan struct{}) vendorRunner {
 		mu.Lock()
 		locales = append(locales, locale)
 		mu.Unlock()
 		return &fakeVendor{done: closedDone}
 	}
-	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 	e := New(2, mic.New())
 	t.Cleanup(func() { _ = e.Close() })
@@ -524,7 +525,7 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			locales []string
 		)
 		was := startVendor
-		startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+		startVendor = func(_ []string, locale string, _ <-chan struct{}) vendorRunner {
 			mu.Lock()
 			locales = append(locales, locale)
 			mu.Unlock()
@@ -532,7 +533,7 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			fv.setActiveLocale("en-US")
 			return fv
 		}
-		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 		e := New(2, mic.New())
 		t.Cleanup(func() { _ = e.Close() })
@@ -579,7 +580,7 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			locales []string
 		)
 		was := startVendor
-		startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+		startVendor = func(_ []string, locale string, _ <-chan struct{}) vendorRunner {
 			mu.Lock()
 			locales = append(locales, locale)
 			mu.Unlock()
@@ -587,7 +588,7 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			fv.setActiveLocale("en-US")
 			return fv
 		}
-		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 		e := New(2, mic.New())
 		t.Cleanup(func() { _ = e.Close() })
@@ -621,7 +622,7 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			locales []string
 		)
 		was := startVendor
-		startVendor = func(_ wake.Model, locale string, _ <-chan struct{}) vendorRunner {
+		startVendor = func(_ []string, locale string, _ <-chan struct{}) vendorRunner {
 			mu.Lock()
 			locales = append(locales, locale)
 			mu.Unlock()
@@ -630,7 +631,7 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			fv.setActiveLocale(eff)
 			return fv
 		}
-		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorWord().ID) })
+		t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
 
 		e := New(2, mic.New())
 		t.Cleanup(func() { _ = e.Close() })
@@ -650,4 +651,112 @@ func TestVendorWordSkipsRestartWhenEffectiveLocaleUnchanged(t *testing.T) {
 			t.Fatalf("started locales = %v, want [es-US es-MX]", got)
 		}
 	})
+}
+
+// wordFake is a vendorRunner that hears per word, for the tests of two words in one engine.
+type wordFake struct {
+	fakeVendor
+	words  []string
+	heardW sync.Map // word -> struct{}
+	failW  sync.Map // word -> reason
+}
+
+func (f *wordFake) Heard(w string) bool { _, ok := f.heardW.LoadAndDelete(w); return ok }
+func (f *wordFake) WordFailed(w string) (string, bool) {
+	v, ok := f.failW.Load(w)
+	if !ok {
+		return "", false
+	}
+	return v.(string), true
+}
+
+// Two Amazon words run in one engine: the second word restarts it with both (after the first has
+// ended), each word scores only its own slot, and letting one go restarts it with the other alone.
+func TestVendorTwoWordsOneEngine(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		started []*wordFake
+		afters  []<-chan struct{}
+	)
+	was := startVendor
+	startVendor = func(words []string, _ string, after <-chan struct{}) vendorRunner {
+		mu.Lock()
+		defer mu.Unlock()
+		f := &wordFake{words: words}
+		f.done = make(chan struct{})
+		started = append(started, f)
+		afters = append(afters, after)
+		return f
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
+
+	b := newVendorBackend()
+	alexa, computer := vendorWordFor("ALEXA"), vendorWordFor("COMPUTER")
+	if computer.ID != "vendor_computer" || computer.Phrase != "Computer (Amazon's engine)" {
+		t.Fatalf("vendorWordFor(COMPUTER) = %+v", computer)
+	}
+	_ = b.load(alexa)
+	_ = b.load(computer)
+	mu.Lock()
+	if len(started) != 2 || !slices.Equal(started[1].words, []string{"ALEXA", "COMPUTER"}) {
+		t.Fatalf("engines started: %d, last words %v; want 2, [ALEXA COMPUTER]", len(started), started[len(started)-1].words)
+	}
+	if afters[1] != started[0].Done() {
+		t.Fatal("the engine with both words does not wait for the first")
+	}
+	both := started[1]
+	mu.Unlock()
+
+	both.heardW.Store("COMPUTER", struct{}{})
+	scores, _ := b.feed(make([]int16, 160))
+	if scores["vendor_computer"] != 1 || scores["vendor_alexa"] != 0 {
+		t.Fatalf("scores = %v, want computer 1, alexa 0", scores)
+	}
+
+	b.unload(computer.ID)
+	mu.Lock()
+	last := started[len(started)-1]
+	mu.Unlock()
+	if !slices.Equal(last.words, []string{"ALEXA"}) {
+		t.Fatalf("after letting Computer go the engine runs %v, want [ALEXA]", last.words)
+	}
+	b.unload(alexa.ID)
+	if b.runner != nil {
+		t.Fatal("an engine still runs with no word loaded")
+	}
+}
+
+// A word the unit has no copy of leaves its slot alone; the other word keeps running.
+func TestVendorWordMissingLeavesTheOther(t *testing.T) {
+	var last *wordFake
+	was := startVendor
+	startVendor = func(words []string, _ string, _ <-chan struct{}) vendorRunner {
+		last = &wordFake{words: words}
+		return last
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
+
+	b := newVendorBackend()
+	_ = b.load(vendorWordFor("ALEXA"))
+	_ = b.load(vendorWordFor("ECHO"))
+	last.failW.Store("ECHO", "Echo (Amazon's engine) is not in this unit's copy of Amazon's engine")
+	b.feed(make([]int16, 160))
+	if gone := b.failed(); !slices.Equal(gone, []string{"vendor_echo"}) {
+		t.Fatalf("failed = %v, want [vendor_echo]", gone)
+	}
+	if !slices.Equal(last.words, []string{"ALEXA"}) {
+		t.Fatalf("engine restarted with %v, want [ALEXA]", last.words)
+	}
+	if why, ok := vendorDropReason("vendor_echo"); !ok || !strings.Contains(why, "Echo") {
+		t.Errorf("drop reason = %q, %v", why, ok)
+	}
+}
+
+// Only ids of Amazon's words load into the vendor backend.
+func TestVendorBackendRefusesOtherIDs(t *testing.T) {
+	useFakeVendor(t)
+	b := newVendorBackend()
+	if err := b.load(wake.Model{ID: "alexa", Kind: wake.KindVendor}); err == nil {
+		t.Fatal("loaded a word that is not Amazon's")
+	}
 }
