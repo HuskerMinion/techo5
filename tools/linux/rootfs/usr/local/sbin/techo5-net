@@ -56,6 +56,25 @@ log() {
 	echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> $RUN/network.log 2>/dev/null
 }
 
+# t5_dhcp_name: the device's configured name as a DNS label for DHCP option 12: lower case,
+# everything but a-z, 0-9 and "-" becomes "-", runs collapsed, at most 63 characters.
+# Falls back to "techo5" while the unit has no name yet.
+t5_dhcp_name() {
+	_t5_f=/data/misc/techo5/name
+	[ -r "$_t5_f" ] || _t5_f=/data/misc/echolocal/name
+	_t5_n=$(tr 'A-Z' 'a-z' < "$_t5_f" 2>/dev/null | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//' | cut -c1-63)
+	[ -n "$_t5_n" ] || _t5_n=techo5
+	echo "$_t5_n"
+}
+
+# t5_dhcp_args: udhcpc options that send the hostname (option 12) and ask the DHCP server to
+# update the DNS name: "-x hostname:<name> -F <name>". Unquoted at the call site so the two
+# options arrive as four words.
+t5_dhcp_args() {
+	_t5_n=$(t5_dhcp_name)
+	echo "-x hostname:$_t5_n -F $_t5_n"
+}
+
 # ipv4 is whether $1 is a dotted IPv4 address written the one way the daemon writes it: no leading
 # zeros, which Go does not read as an address at all (192.168.001.050), and neither does this.
 ipv4() {
@@ -194,11 +213,11 @@ dhcp() {
 			# those 30 s, so no lease is waited for less. Stdio to its log, so a caller reading this
 			# script's output is not held open by it; fd 9 closed as below. Until it shows up, so a run of
 			# this right after, under the same lock, does not start a second one.
-			(udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT") < /dev/null > $ROOT/run/techo5/udhcpc.log 2>&1 9>&- &
+			(udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" $(t5_dhcp_args)) < /dev/null > $ROOT/run/techo5/udhcpc.log 2>&1 9>&- &
 			n=0
 			while [ $n -lt 20 ] && ! pidof udhcpc >/dev/null; do sleep 0.1 2>/dev/null || sleep 1; n=$((n+1)); done
 		else
-			udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" > $ROOT/run/techo5/udhcpc.log 2>&1 9>&-
+			udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" $(t5_dhcp_args) > $ROOT/run/techo5/udhcpc.log 2>&1 9>&-
 		fi
 	fi
 	echo dhcp > $APPLIED
