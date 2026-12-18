@@ -31,9 +31,17 @@ func keepUnknown(out, was map[string]any, t reflect.Type) {
 			continue
 		}
 		inner, ok1 := v.(map[string]any)
-		now, ok2 := out[k].(map[string]any)
-		if ok1 && ok2 {
+		if !ok1 {
+			continue
+		}
+		if now, ok2 := out[k].(map[string]any); ok2 {
 			keepUnknown(now, inner, ft)
+		} else if _, exists := out[k]; !exists {
+			kept := map[string]any{}
+			keepUnknown(kept, inner, ft)
+			if len(kept) > 0 {
+				out[k] = kept
+			}
 		}
 	}
 }

@@ -101,3 +101,39 @@ func TestAFileWithTheBuiltInNetbirdLoads(t *testing.T) {
 		t.Errorf("tailscale = %v", got["tailscale"])
 	}
 }
+
+func TestUnknownKeysKeptInsideOmittedStructSections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	newer := `{
+	  "maintenance": {"future_flag": true},
+	  "setup_page": {"future_step": "wifi"},
+	  "speaker": {"volume": 5}
+	}`
+	if err := os.WriteFile(path, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Set().Speaker().Volume(6); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	maint, _ := got["maintenance"].(map[string]any)
+	if maint["future_flag"] != true {
+		t.Errorf("maintenance unknown key was dropped: %v", got["maintenance"])
+	}
+	setup, _ := got["setup_page"].(map[string]any)
+	if setup["future_step"] != "wifi" {
+		t.Errorf("setup_page unknown key was dropped: %v", got["setup_page"])
+	}
+}
