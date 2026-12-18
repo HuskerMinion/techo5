@@ -97,6 +97,44 @@ func TestPlayerByKeyOrMAC(t *testing.T) {
 	}
 }
 
+// Music Assistant 2.11 gives a native Sendspin player an id of its own and lists its Sendspin
+// protocol as the "native" output: the device's key is only among the protocols the player is made up
+// of (#1079). A player merged into another answers to its old id from the legacy ids. The shapes are
+// those players/all sends (music_assistant_models.player.Player, trimmed), the same for an admin's
+// token and for a user's that may use the player.
+func TestPlayerMusicAssistant211(t *testing.T) {
+	const key = "q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c"
+	const players = `[
+	{"player_id":"pl0a1b2c3d4e5f","provider":"sendspin--Xy12","type":"player","name":"Kitchen Dot","available":true,
+	 "playback_state":"idle","output_protocols":[{"output_protocol_id":"native","name":"Sendspin","protocol_domain":"sendspin",
+	 "is_native":true,"priority":0,"available":true,"derived_from":null}],"active_output_protocol":null,"legacy_ids":[],
+	 "protocols":[{"protocol_id":"` + key + `","domain":"sendspin","provider":"sendspin--Xy12","role":"native","available":true,"active":false}]},
+	{"player_id":"pl99887766aabb","provider":"sendspin--Xy12","type":"player","name":"Den Dot","available":false,
+	 "playback_state":"idle","output_protocols":[{"output_protocol_id":"native","name":"Sendspin","protocol_domain":"sendspin",
+	 "is_native":true,"priority":0,"available":false}],"legacy_ids":["11:22:33:44:55:66"],
+	 "protocols":[{"protocol_id":"zz9","domain":"sendspin","provider":"sendspin--Xy12","role":"native","available":false,"active":false}]},
+	{"player_id":"media_player.desk","provider":"hass_players--Ab","type":"player","name":"Desk","available":true,
+	 "playback_state":"playing","output_protocols":[{"output_protocol_id":"native"},{"output_protocol_id":"chromecast_1"}],
+	 "legacy_ids":[],"protocols":[{"protocol_id":"media_player.desk","domain":"hass_players","provider":"hass_players--Ab","role":"native"},
+	 {"protocol_id":"chromecast_1","domain":"chromecast","provider":"chromecast--Cd","role":"audio"}]}
+	]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(players))
+	}))
+	defer srv.Close()
+	c := Client{URL: srv.URL, Token: "tok"}
+	if p, err := c.Player(context.Background(), key, "aa:bb:cc:dd:ee:ff"); err != nil || p.ID != "pl0a1b2c3d4e5f" || !p.Available || p.State != "idle" {
+		t.Errorf("by the key among the protocols: %+v %v", p, err)
+	}
+	if p, err := c.Player(context.Background(), "nokey", "11:22:33:44:55:66"); err != nil || p.ID != "pl99887766aabb" || p.Available {
+		t.Errorf("by a legacy id: %+v %v", p, err)
+	}
+	// A device none of whose ids any player has is still one the token may not use.
+	if _, err := c.Player(context.Background(), "aa:bb:cc:dd:ee:ff"); err == nil || !strings.Contains(err.Error(), "allowed players") {
+		t.Errorf("a device the token may not use: %v", err)
+	}
+}
+
 // A search can be held to services, which go to Music Assistant as its providers argument; without
 // any, the argument is left out and the whole library is searched.
 func TestSearchProviders(t *testing.T) {
