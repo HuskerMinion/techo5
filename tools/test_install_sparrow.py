@@ -116,7 +116,8 @@ FAKE_MTK = r'''
 import os, sys
 cmds = sys.argv[2] if sys.argv[1] == 'multi' else ''
 emmc = os.environ['FAKE_EMMC']
-print('EMMC CID:        %s')
+if not os.environ.get('FAKE_NO_CID'):
+    print('EMMC CID:        %s')
 for c in cmds.split(';'):
     args = c.split(' ')
     with open(os.environ['FAKE_LOG'], 'a') as log:
@@ -277,6 +278,17 @@ class Install(unittest.TestCase):
         with self.assertRaises(ins.Fail if hasattr(ins, 'Fail') else Exception) as e:
             self.run_install('--name', 'Kitchen')
         self.assertIn('not stock Android', str(e.exception))
+        self.assertEqual(self.writes(), [])
+
+    def test_a_clock_left_in_download_mode_is_told_apart(self):
+        # Caught while still in download mode from an earlier run, it answers without the CID.
+        os.environ['FAKE_NO_CID'] = '1'
+        try:
+            with self.assertRaises(Exception) as e:
+                self.run_install('--name', 'Office')
+        finally:
+            del os.environ['FAKE_NO_CID']
+        self.assertIn('download mode', str(e.exception))
         self.assertEqual(self.writes(), [])
 
     def test_a_backup_made_by_hand_is_taken_with_a_note(self):

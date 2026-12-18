@@ -39,14 +39,17 @@ go back onto this unit only, in the archive. Each step is checked before the nex
   5. confirm   says exactly what is erased and how to go back, and asks once
   6. write     vbmeta_a, the store image into system_a, the archive at the start of userdata, slot a
                made the active one in misc; each read back
-  7. start     unplug the USB cable, plug in the power: the clock starts TECHO5
+  7. start     unplug the USB cable, then the power, and plug the power back in: the clock starts TECHO5
 
 --dry-run runs every check and prints every command that would write, and writes nothing.
 --for-someone-else and --let-home-assistant-add are as on the other boards.
 
 The install itself runs on Windows, Linux and macOS, with Python 3 and mtkclient at the commit the docs
-name; building the image needs Linux or WSL (qemu-user-static with binfmt for arm, uidmap, e2fsprogs, git). BROM: unplug the clock,
-start this, then hold Vol+ and plug the USB cable from the computer in (the clock runs from it).
+name; building the image needs Linux or WSL (qemu-user-static with binfmt for arm, uidmap, e2fsprogs, git). BROM: with the
+clock's power adapter unplugged, plug the USB cable from the computer into it (nothing shows: the cable
+alone does not start it), start this, then hold Vol+ and plug the power adapter in. The clock shows on
+the computer as a MediaTek (MT65xx) port for a few seconds, and mtkclient catches it there; missed, it
+goes on to fastboot (Android Bootloader Interface): unplug the power and try again.
 """
 import argparse
 import glob
@@ -147,8 +150,8 @@ else:
 
 
 class Mtk:
-    """bkerler's mtkclient. Each batch is one connection: the clock is caught in BROM once (unplugged,
-    Vol+ held while the USB cable goes in), its download agent loaded, and every read and write of the
+    """bkerler's mtkclient. Each batch is one connection: the clock is caught in BROM once (USB cable in,
+    Vol+ held while the power adapter goes in), its download agent loaded, and every read and write of the
     batch done over it, by byte offset on the eMMC's user area, so nothing depends on mtkclient's
     reading of the partition table. Once the batch is done the clock has to be caught again."""
 
@@ -164,7 +167,8 @@ class Mtk:
             if not re.match(r'^[A-Za-z0-9_.-]+$', op[3]):
                 raise ValueError('mtkclient file name %r' % op[3])
         if self.batches:
-            note('catch the clock in BROM again: unplug the USB cable, then hold Vol+ and plug it back in')
+            note('catch the clock in BROM again: unplug its power adapter, then hold Vol+ and plug it back in\n'
+                 '   (the USB cable stays in)')
         self.batches += 1
         cmds = ';'.join('%s %d %d %s' % op for op in ops)
         r = subprocess.run([self.python, '-c', MTK_RUNNER, self.mtk_py or '', cmds], cwd=folder,
@@ -355,13 +359,14 @@ def restore_text(parts):
     return '\n'.join([
         "The way back to Lenovo's Android for this clock (docs/install-sparrow.md, \"The way back\").",
         '',
-        'BROM: unplug the clock, start mtkclient, hold Vol+ and plug in the USB cable from the computer.',
+        'BROM: power adapter out, USB cable from the computer in, start mtkclient, then hold Vol+ and plug',
+        'the power adapter in.',
         'In this folder:',
         '',
         '    mtk w system_a,vbmeta_a,misc system_a.bin,vbmeta_a.bin,misc.bin',
         '',
-        'Then unplug the USB cable and plug in the power. Android starts as a new clock: its userdata was',
-        'formatted by TECHO5, so it sets itself up again.',
+        'Then unplug the USB cable, then the power, and plug the power back in. Android starts as a new',
+        'clock: its userdata was formatted by TECHO5, so it sets itself up again.',
         '',
         'Offsets, for mtk wo: system_a %d, vbmeta_a %d, misc %d (bytes).'
         % (by['system_a'].offset, by['vbmeta_a'].offset, by['misc'].offset),
@@ -612,7 +617,9 @@ def main(argv=None):
     os.makedirs(a.work, exist_ok=True)
     mtk = Mtk(a.mtk)
     work = os.path.abspath(a.work)
-    note('looking for the clock in BROM: unplug it, then hold Vol+ and plug in the USB cable from this computer')
+    note('looking for the clock in BROM: power adapter out, the USB cable from this computer in, then hold\n'
+         '   Vol+ and plug the power adapter in (it shows as MT65xx for a few seconds; missed, it goes on to\n'
+         '   fastboot: unplug the power and try again)')
     # The start of the eMMC, in one go: the partition table, and on the Smart Clock misc and seccfg too
     # (both within the first 16 MiB); read again after the table if a layout puts them further out.
     mtk.batch(work, [('ro', 0, HEAD_BYTES, 'sparrow-head.bin')], 'reading the partition table')
@@ -627,7 +634,9 @@ def main(argv=None):
         fail('this is not the partition table of a %s: %s. Nothing was written.' % (BOARD_NAME, why))
     by = {p.name: p for p in parts}
     if not mtk.cid:
-        fail("mtkclient did not say the eMMC's CID, which tells this clock's backup from another's")
+        fail("mtkclient did not say the eMMC's CID, which tells this clock's backup from another's. A clock\n"
+             '   left in download mode by an earlier run answers without it: unplug its power adapter for ten\n'
+             '   seconds, then run this again. Nothing was written.')
     uid = unit_id(mtk.cid)
     note('clock: eMMC %d MiB, %d partitions; backups under the id %s' % (
         (parts[-1].last + 34) >> 11, len(parts), uid))
@@ -700,6 +709,12 @@ def main(argv=None):
     else:
         make_backup(mtk, parts, gpt_head, folder, a.full_backup)
         note('backed up and checked: %s' % folder)
+    if a.backup:
+        # The usual reason for --backup: TECHO5 or a hand-built image is on the clock now. The first
+        # start formats userdata, so what that install kept there goes.
+        note('if TECHO5 is on this clock now, its settings (alarms, screens, wake words you added) are\n'
+             '   not kept: the first start formats userdata. Save wake words of your own first; add\n'
+             '   them again on the setup page after. The name and the Home Assistant key are kept.')
     if folder:
         try:
             stock_system(os.path.join(folder, 'system_a.bin'))
@@ -807,7 +822,8 @@ def main(argv=None):
     print('\nTECHO5 is installed. Now:')
     print('  1. Unplug the USB cable from the clock. Do not leave it in while the clock runs: the clock\'s')
     print('     port powers the cable too.')
-    print('  2. Plug in the clock\'s power adapter. The first start formats userdata and takes a minute or two.')
+    print('  2. Unplug the clock\'s power adapter, then plug it back in (without Vol+). The first start formats')
+    print('     userdata and takes a minute or two.')
     if gift:
         print("This clock starts its own setup; its owner's Home Assistant can add it with nothing typed.")
     elif let_add:

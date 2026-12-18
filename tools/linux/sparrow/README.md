@@ -6,10 +6,11 @@ speaker behind a TAS5805M amplifier, volume keys, a microphone switch and an LTR
 TECHO5 runs on it with the Show build (`layout.Sparrow`, from the device tree) on Lenovo's own
 stock 32-bit 4.4.95 kernel, which stays in `boot_a`.
 
-Status: board hooks upstream (#990). This directory is the next stage: two root filesystem slots in
-`system_a`, as on the Echo Show 8 2nd gen (`../athena`). Tested on two units by two people: first
-boot, an update into the other slot, a failed trial falling back, a power cut during a trial,
-rescue on request, and no good slot. The installer comes next.
+Status: board hooks upstream (#990), two root filesystem slots in `system_a` upstream (#1055), as on
+the Echo Show 8 2nd gen (`../athena`), tested on two units by two people: first boot, an update into
+the other slot, a failed trial falling back, a power cut during a trial, rescue on request, and no
+good slot. The installer, `tools/install-sparrow.py`, is in
+[docs/install-sparrow.md](../../../docs/install-sparrow.md); run on one clock so far.
 
 ## How it boots
 
