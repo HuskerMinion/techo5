@@ -1512,27 +1512,84 @@ func (r *paint) aaLine(x0, y0, x1, y1, w float64, c color.RGBA) {
 }
 
 // aaRing is an arc of a circle of radius rad and width w, from angle a0 to a1 (y points down).
+//
+// Only pixels whose centers lie within half a pixel of the band get any coverage, and blendAt leaves
+// the rest alone, so each row is walked only across the band (ringSpans), and a partial arc only over
+// the box round its sector (sectorBox): the same pixels at the same coverage as walking the whole
+// square round the circle, an angle for every one, which on the Spot cost the settings screen's
+// scroll thumb, an arc a quarter of the way round the edge, 140 ms of a 200 ms frame.
 func (r *paint) aaRing(cx, cy, rad, w, a0, a1 float64, c color.RGBA) {
 	full := a1-a0 >= 2*math.Pi-1e-9
-	for y := int(cy - rad - w - 1); y <= int(cy+rad+w+1); y++ {
-		for x := int(cx - rad - w - 1); x <= int(cx+rad+w+1); x++ {
-			px, py := float64(x)+0.5-cx, float64(y)+0.5-cy
-			if !full {
-				a := math.Atan2(py, px)
-				for a < a0 {
-					a += 2 * math.Pi
+	x0, y0 := int(cx-rad-w-1), int(cy-rad-w-1)
+	x1, y1 := int(cx+rad+w+1), int(cy+rad+w+1)
+	// A pixel the ring covers at all has its center nearer than this to the circle; the margin past
+	// the half pixel is slack for the rounding of the spans below, never a pixel more blended.
+	reach := w/2 + 1.5
+	if !full {
+		bx0, by0, bx1, by1 := sectorBox(max(rad-reach, 0), rad+reach, a0, a1)
+		x0, y0 = max(x0, int(math.Floor(cx+bx0))-2), max(y0, int(math.Floor(cy+by0))-2)
+		x1, y1 = min(x1, int(math.Ceil(cx+bx1))+2), min(y1, int(math.Ceil(cy+by1))+2)
+	}
+	for y := y0; y <= y1; y++ {
+		py := float64(y) + 0.5 - cy
+		for _, sp := range ringSpans(cx, py, rad+reach, rad-reach) {
+			for x := max(sp[0], x0); x <= min(sp[1], x1); x++ {
+				px := float64(x) + 0.5 - cx
+				d := math.Abs(math.Hypot(px, py)-rad) - w/2
+				if d >= 0.5 {
+					continue // clamp01(0.5-d) is 0: nothing to blend
 				}
-				for a > a0+2*math.Pi {
-					a -= 2 * math.Pi
+				if !full {
+					a := math.Atan2(py, px)
+					for a < a0 {
+						a += 2 * math.Pi
+					}
+					for a > a0+2*math.Pi {
+						a -= 2 * math.Pi
+					}
+					if a > a1 {
+						continue
+					}
 				}
-				if a > a1 {
-					continue
-				}
+				r.blendAt(x, y, c, clamp01(0.5-d))
 			}
-			d := math.Abs(math.Hypot(px, py)-rad) - w/2
-			r.blendAt(x, y, c, clamp01(0.5-d))
 		}
 	}
+}
+
+// ringSpans is the stretch of the row at py (from the center, y down) that lies between the circles of
+// radius inner and outer about a center at cx: one span where the row passes outside the hole, two
+// where it crosses it, none where it misses the ring. Each end is a pixel wide of the exact edge.
+func ringSpans(cx, py, outer, inner float64) [][2]int {
+	if math.Abs(py) >= outer {
+		return nil
+	}
+	xo := math.Sqrt(outer*outer - py*py)
+	left, right := int(math.Floor(cx-xo))-1, int(math.Ceil(cx+xo))+1
+	if inner <= 0 || math.Abs(py) >= inner {
+		return [][2]int{{left, right}}
+	}
+	xi := math.Sqrt(inner*inner - py*py)
+	return [][2]int{{left, int(math.Ceil(cx-xi)) + 1}, {int(math.Floor(cx+xi)) - 1, right}}
+}
+
+// sectorBox bounds the sector from angle a0 to a1 (radians, y down, a1 at most a full turn past a0)
+// between radii inner and outer about the origin: its four corners, and the outer circle wherever
+// the sector crosses one of the axes.
+func sectorBox(inner, outer, a0, a1 float64) (x0, y0, x1, y1 float64) {
+	x0, y0, x1, y1 = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	take := func(rr, a float64) {
+		x, y := rr*math.Cos(a), rr*math.Sin(a)
+		x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+	}
+	for _, a := range []float64{a0, a1} {
+		take(inner, a)
+		take(outer, a)
+	}
+	for k := math.Ceil(a0 / (math.Pi / 2)); k*math.Pi/2 <= a1; k++ {
+		take(outer, k*math.Pi/2)
+	}
+	return x0, y0, x1, y1
 }
 
 func (r *paint) aaDisc(cx, cy, rad float64, c color.RGBA) {
