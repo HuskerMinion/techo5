@@ -42,11 +42,23 @@ var (
 	// fireOSDownloads is where Fire OS keeps an update it has downloaded and not installed. On the 2nd
 	// gen Show 8 its userdata is TECHO5's /data too, so what is there is room a rootfs download lacks.
 	fireOSDownloads = "/store/userdata/ota_package"
+
+	// prevBootImage is the boot image update-boot.py (techo5-dot) keeps in the store of an Echo Dot 4th
+	// or 5th gen before it writes boot_b, named from the store root. It stays until --forget-previous
+	// removes it, and takes about 12 MB of a store that has room for one root filesystem only.
+	prevBootImage = "boot_b-prev.img"
 )
 
-// roomHint adds to a refusal for room on /data what Fire OS has left there to download, when it has:
-// the update card is where the owner reads why, and "bytes free" alone does not say what to remove.
+// roomHint adds to a refusal for room on /data what can be removed there to make it: the copy of the
+// previous boot image update-boot.py left in the store, and what Fire OS has left there to download.
+// The update card is where the owner reads why, and "bytes free" alone does not say what to remove.
 func roomHint(err error) error {
+	if fi, ferr := os.Lstat(filepath.Join(storeRoot(), prevBootImage)); ferr == nil && fi.Mode().IsRegular() && fi.Size() >= 1<<20 {
+		err = fmt.Errorf("%w. The store still holds %s (%d MB), the boot image update-boot.py kept before it "+
+			"wrote boot_b: once the new boot_b has started TECHO5, python3 tools/update-boot.py --serial <serial> "+
+			"--address <address> --forget-previous in techo5-dot removes it (the copy on the computer stays)",
+			err, prevBootImage, (fi.Size()+1<<19)>>20)
+	}
 	var size int64
 	filepath.WalkDir(fireOSDownloads, func(_ string, d os.DirEntry, werr error) error {
 		if werr == nil && d.Type().IsRegular() {
