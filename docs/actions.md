@@ -2576,6 +2576,70 @@ action: esphome.office_weather_show
 action: esphome.kitchen_radar_show
 ```
 
+## Show the music library
+
+In YAML, refer to this action as `esphome.<node>_library_show`.
+
+Opens Music Assistant's library on a Show, Skylight or Panel app, over the dashboard, as a card that
+navigates to `#techo5-library` does (see [Music library](dashboards.md#music-library)). It plays on
+this device, as a card that names no media player does. It takes the place of the forecast, the rain
+map and the calendar, and closes them. The dashboard behind it goes back to the clock after
+**Dashboard returns to the clock after**, as one opened by hand does; **Done** closes the library and
+leaves the dashboard.
+Playing something from it closes the library for Now Playing, as it does when a card opened it. At night it lights a screen
+the night has put out, at the night light's level (or at half brightness with no night light), and
+shows over the red night clock, its buttons working as by day; the night comes back once the library
+closes. A screen somebody turned off stays off.
+
+Fails, and leaves the screen as it was, when Music Assistant isn't set up on the device (the setup
+page, **Sound**, **Music Assistant**), when the **Dashboard** setting is not **Drawn** or **Tessera**
+(the library is drawn over the dashboard, so it isn't there with **Streamed** or **Off**), or for a
+tab it doesn't know. The Echo Spot and the Echo Dot have no music library, so they don't offer this
+action.
+
+### tab (Can be empty)
+
+*string*
+
+The tab the library opens on: `artists`, `albums`, `playlists`, `tracks`, `radio`, `podcasts`,
+`audiobooks`, `favorites`, `recent`, `queue` or `browse`. Singular works too (`playlist`), in any
+case. Empty is the first tab, **Artists**. The search isn't one: it opens the on-screen keyboard.
+Home Assistant requires the argument, so pass `""` for the first tab.
+
+```yaml
+action: esphome.kitchen_library_show
+data:
+  tab: playlists
+```
+
+For a spoken request, use a sentence trigger. This automation opens the kitchen Show's library on its
+first tab for "show my music library", and on the tab asked for with "show my playlists" or "show my
+albums". Each trigger's `id` is the tab it opens:
+
+```yaml
+triggers:
+  - trigger: conversation
+    command:
+      - "show [my] [music] library"
+    id: library
+  - trigger: conversation
+    command:
+      - "show [my] playlists"
+    id: playlists
+  - trigger: conversation
+    command:
+      - "show [my] albums"
+    id: albums
+actions:
+  - action: esphome.kitchen_library_show
+    data:
+      tab: "{{ '' if trigger.id == 'library' else trigger.id }}"
+  - set_conversation_response: "Here's your music."
+```
+
+With several screens, give each its own automation with its own action, so the library opens on the
+screen you are talking to.
+
 ## Choose the calendars that pop up
 
 In YAML, refer to this action as `esphome.<node>_calendar_popup_sources`.

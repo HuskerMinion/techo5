@@ -31,7 +31,8 @@ const nightNever = ""
 
 // Actions: screen_night_hours sets the night to any start and end, "19:00" and "09:30"; both empty is
 // no night. screen_weekend_night_hours sets the weekend's the same way; both empty is the same as every
-// other night. The rest put a page up from an automation: the calendar, the forecast, the rain map.
+// other night. The rest put a page up from an automation: the calendar, the forecast, the rain map,
+// the music library.
 func (d *Display) Actions() []*esphome.Action {
 	return []*esphome.Action{{
 		Name: "screen_night_hours",
@@ -76,6 +77,11 @@ func (d *Display) Actions() []*esphome.Action {
 	}, {
 		Name: "radar_show",
 		Run:  func(esphome.Call) (any, error) { return nil, d.weatherShown(true) },
+	}, {
+		// The music library, on a tab: "playlists", "albums"; empty for the first, Artists (#1078).
+		Name: "library_show",
+		Args: []esphome.Arg{{Name: "tab", Type: esphome.ArgString}},
+		Run:  func(c esphome.Call) (any, error) { return nil, d.libraryAsked(c.String("tab")) },
 	}}
 }
 
@@ -121,14 +127,14 @@ func (d *Display) askedAtNight(now time.Time) {
 }
 
 // askedUp is whether a page Home Assistant asked for at night is still up: the hold lasts while the
-// page does, the Radar button or a tap on the calendar keeping it up keeping the hold too, and ends
-// the first time the page is found closed, so a page put up later is not held for it. Called with
-// d.mu held.
+// page does (the music library while it is over the dashboard), the Radar button or a tap on the
+// calendar keeping it up keeping the hold too, and ends the first time the page is found closed, so a
+// page put up later is not held for it. Called with d.mu held.
 func (d *Display) askedUp(now time.Time) bool {
 	if !d.askedNight {
 		return false
 	}
-	if now.Before(d.weatherUntil) || now.Before(d.calUntil) || (d.drawer && d.drawerTab == drawerTodo) {
+	if now.Before(d.weatherUntil) || now.Before(d.calUntil) || (d.drawer && d.drawerTab == drawerTodo) || (d.dash && d.dashLibrary != nil) {
 		return true
 	}
 	d.askedNight = false
