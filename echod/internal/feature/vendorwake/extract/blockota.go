@@ -830,6 +830,9 @@ func (m *MultiPass) Size() int64 {
 	return m.size
 }
 
+// errMaxPasses marks a pass refused because the pass budget is spent (always with ErrLimit).
+var errMaxPasses = errors.New("exceeded max passes")
+
 // Passes returns the number of stream passes executed so far.
 func (m *MultiPass) Passes() int {
 	m.mu.Lock()
@@ -1266,7 +1269,7 @@ func (m *MultiPass) runPassWithHook(onBlock func(blk int64, data []byte) []int64
 	defer m.mu.Unlock()
 
 	if m.passes >= m.maxPasses {
-		return fmt.Errorf("%w: exceeded max passes (%d)", ErrLimit, m.maxPasses)
+		return fmt.Errorf("%w: %w (%d)", ErrLimit, errMaxPasses, m.maxPasses)
 	}
 	if len(m.wanted) == 0 {
 		return fmt.Errorf("%w: pass requested with no wanted blocks", ErrFormat)

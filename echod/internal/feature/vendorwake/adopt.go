@@ -321,6 +321,13 @@ func Adopt(opts Options) (Result, error) {
 		totalBytes += p.size
 	}
 	if totalBytes > maxBytes {
+		var dropped []string
+		planned, adoptedLocales, dropped, totalBytes = dropVariantsToFit(planned, adoptedLocales, opts.Locales, totalBytes, maxBytes)
+		if len(dropped) > 0 {
+			slog.Info("vendor wake: regional variants left out to fit the copy limit", "dropped", dropped, "kept", adoptedLocales)
+		}
+	}
+	if totalBytes > maxBytes {
 		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", totalBytes, maxBytes)
 	}
 
@@ -1102,6 +1109,37 @@ func discoverWords(realSystem, systemDir string, locales []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// dropVariantsToFit leaves regional variants of Alexa out of planned, the least preferred first (in the
+// order of requested), until total fits limit. Alexa in en-US and in the first requested locale that was
+// planned (the one the engine runs in) stay, and so do the words. A Spanish Echo Show holds es-ES, es-US
+// and es-MX, which with en-US and the engine top 80 MiB (#866). It returns the files, the locales and
+// the dropped locales (each sorted) and the new total.
+func dropVariantsToFit(planned []plannedFile, locales, requested []string, total, limit int64) ([]plannedFile, []string, []string, int64) {
+	var order []string
+	for _, raw := range requested {
+		loc := strings.TrimSpace(raw)
+		if loc == requiredLocale || slices.Contains(order, loc) || !slices.Contains(locales, loc) {
+			continue
+		}
+		order = append(order, loc)
+	}
+	var dropped []string
+	for i := len(order) - 1; i > 0 && total > limit; i-- {
+		prefix := path.Join("system", "local", "models", "keyword", order[i], keywordWord) + "/"
+		planned = slices.DeleteFunc(planned, func(p plannedFile) bool {
+			if strings.HasPrefix(p.rel, prefix) {
+				total -= p.size
+				return true
+			}
+			return false
+		})
+		dropped = append(dropped, order[i])
+		locales = slices.DeleteFunc(slices.Clone(locales), func(l string) bool { return l == order[i] })
+	}
+	sort.Strings(dropped)
+	return planned, locales, dropped, total
 }
 
 // planModels collects the keyword model files keywords.Pick chooses: Alexa for en-US (required) and the
