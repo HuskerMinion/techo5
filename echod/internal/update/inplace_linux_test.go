@@ -232,6 +232,28 @@ func TestDirSizeIsApparent(t *testing.T) {
 	}
 }
 
+// A file with several names (echod and its btbridge and ubiblock hard links in a Dot's slot) counts
+// once: counting each name would credit an emptied slot with room it does not free.
+func TestDirSizeCountsAHardLinkedFileOnce(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "usr", "local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "echod"), make([]byte, 7000), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"btbridge", "ubiblock"} {
+		if err := os.Link(filepath.Join(bin, "echod"), filepath.Join(bin, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "b"), []byte("xy"), 0o644)
+	if got := dirSize(dir); got != 7002 {
+		t.Errorf("dirSize %d, want 7002 (echod once, not once per name)", got)
+	}
+}
+
 type oneStoreRig struct {
 	dir      string
 	root     string

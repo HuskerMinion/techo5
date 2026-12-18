@@ -142,7 +142,7 @@ project started on:
 | Audio | ALSA directly on the vendor PCM devices; MAX98396 amplifier controls; echo canceller in `hardware/mic` | `echod/internal/hardware/{speaker,mic}` |
 | Screen | Framebuffer, our own renderer, touch from the input device | `echod/internal/hardware/{screen,touch}`, `feature/display` |
 | Camera | Sensor interface, CSI-2 receiver, ISP timing generator and DMA programmed from userspace through the ISP driver's register windows | `echod/internal/hardware/camera`, `docs/camera-research.md` |
-| Bluetooth | Vendor `/dev/stpbt` bridged to `/dev/vhci` by `cmd/btbridge`; BlueZ and bluez-alsa | `cmd/btbridge`, `echod/internal/lib/{bluez,bluealsa}`, `feature/btaudio` |
+| Bluetooth | Vendor `/dev/stpbt` bridged to `/dev/vhci` by `btbridge`; BlueZ and bluez-alsa | `echod/cmd/internal/btbridge` (`echod/cmd/btbridge` on its own; in the Echo Dots, a hard link to echod through `echod/cmd/internal/multicall`), `echod/internal/lib/{bluez,bluealsa}`, `feature/btaudio` |
 | Home Assistant | ESPHome device API (go-esphome-device), state subscription, device actions, REST with a long-lived token for weather and camera proxies | `feature/api`, `feature/hastate`, `feature/home`, `lib/hass` |
 | Updates | Manifest with binaries and a rootfs; slot devices install through `slotctl` | `echod/internal/update`, `tools/release.ps1`, `echod/cmd/mkmanifest` |
 

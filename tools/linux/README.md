@@ -184,7 +184,7 @@ Windows paths to python and normalize line endings on the way to the device.
 
 The MT7668's Bluetooth half is driven by the vendor `mt76x8_bt.ko`, which
 exposes a raw H4 channel at `/dev/stpbt` rather than a Linux HCI device.
-`btbridge` (cmd/btbridge) sets the factory address (MediaTek vendor command
+`btbridge` (echod/cmd/internal/btbridge) sets the factory address (MediaTek vendor command
 `0xFC1A`, from `/proc/idme/bt_mac_addr`, the one thing Android's HAL did) and
 copies packets between `/dev/stpbt` and the kernel's `/dev/vhci`, so BlueZ sees
 an ordinary `hci0`. `t5_bt_up` (techo5-lib.sh) loads the module, keeps the

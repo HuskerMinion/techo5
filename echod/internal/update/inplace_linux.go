@@ -166,11 +166,24 @@ func gzipUnpackedSize(path string) int64 {
 // frees: no per-file on-flash size can be read (UBIFS reports st_blocks as the size rounded up to 4 KiB,
 // uncompressed, which would credit more than the apparent size), so the apparent size is what there is
 // and the 10% and the margin in need() cover the rest.
+//
+// A file with several names counts once: the Echo Dots' root filesystems carry btbridge and ubiblock as
+// hard links to echod (TECHO5's cmd/internal/multicall), and counting each name would credit an emptied
+// slot with echod's size three times over, room that is not there.
 func dirSize(dir string) int64 {
 	var n int64
+	type inode struct{ dev, ino uint64 }
+	seen := map[inode]bool{}
 	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if fi, e := d.Info(); e == nil {
+				if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+					id := inode{uint64(st.Dev), uint64(st.Ino)}
+					if seen[id] {
+						return nil
+					}
+					seen[id] = true
+				}
 				n += fi.Size()
 			}
 		}

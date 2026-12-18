@@ -1,4 +1,4 @@
-package main
+package btbridge
 
 import (
 	"bytes"

@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package btbridge
 
 // A Broadcom controller on a UART (the Echo Spot's BCM43569A2 on /dev/ttyMT1) comes up at 115200
 // baud running its ROM, without the RAM patch and with no address. Before the kernel stack gets it,
@@ -37,7 +37,7 @@ const (
 
 // openUART opens a tty raw, 8N1 with RTS/CTS, at baud.
 func openUART(path string, baud int) (int, error) {
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NOCTTY, 0)
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}

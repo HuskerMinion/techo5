@@ -1,4 +1,4 @@
-package main
+package btbridge
 
 // h4Framer cuts a byte stream from the controller into whole H4 packets.
 //

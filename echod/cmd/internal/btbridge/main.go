@@ -14,40 +14,52 @@
 // with select(2) and a short timeout, and it is never asked for more than it
 // will give (read.go). A read that fails waits before the next one; anything
 // else ends the bridge after a pause, so init's respawn does not spin.
-package main
+//
+// It is a package so that the Echo Dots' echod can carry it (cmd/internal/multicall: the root filesystem
+// installs /usr/local/bin/btbridge as a hard link to echod, one Go runtime for both); cmd/btbridge
+// builds it on its own, for the Echo Dot 5th gen's rescue Bluetooth payload and the Echo Shows.
+package btbridge
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
+	"unsafe"
 )
 
 const vendorPkt = 0xff // HCI_VENDOR_PKT: vhci control packets, never forwarded
 
-func main() {
-	stpPath := flag.String("stp", "/dev/stpbt", "vendor driver's H4 character device")
-	vhciPath := flag.String("vhci", "/dev/vhci", "kernel virtual HCI device")
-	bdaddr := flag.String("bdaddr", "idme", "public address to give the controller first: 12 hex digits, "+
+// Main runs the bridge with the command line args (without the program name). It returns only for
+// a command line it cannot parse; otherwise the bridge runs until it fails, and then exits the process.
+func Main(args []string) int {
+	fs := flag.NewFlagSet("btbridge", flag.ContinueOnError)
+	stpPath := fs.String("stp", "/dev/stpbt", "vendor driver's H4 character device")
+	vhciPath := fs.String("vhci", "/dev/vhci", "kernel virtual HCI device")
+	bdaddr := fs.String("bdaddr", "idme", "public address to give the controller first: 12 hex digits, "+
 		"\"idme\" for the factory one from /proc/idme/bt_mac_addr, \"\" to leave the firmware's")
-	uart := flag.String("uart", "", "a Broadcom controller on this tty instead of -stp (brcm.go)")
-	hcd := flag.String("hcd", "", "with -uart: the firmware patch (.hcd) to load")
-	baud := flag.Int("baud", 3000000, "with -uart: the speed to run the UART at once patched")
-	maxPage := flag.Int("max-feature-page", -1, "report at most this extended features page to the kernel "+
+	uart := fs.String("uart", "", "a Broadcom controller on this tty instead of -stp (brcm.go)")
+	hcd := fs.String("hcd", "", "with -uart: the firmware patch (.hcd) to load")
+	baud := fs.Int("baud", 3000000, "with -uart: the speed to run the UART at once patched")
+	maxPage := fs.Int("max-feature-page", -1, "report at most this extended features page to the kernel "+
 		"(1 on the Echo Dot, whose controller refuses page 2 after claiming it); -1 leaves replies alone")
-	p192 := flag.Bool("p192-keys", false, "report a phone's P-256 link keys to the kernel as the P-192 kind "+
+	p192 := fs.Bool("p192-keys", false, "report a phone's P-256 link keys to the kernel as the P-192 kind "+
 		"(the Echo Show, whose controller encrypts them with E0; h4.go p192Key)")
-	peripheral := flag.Bool("accept-as-peripheral", false, "accept incoming connections as peripheral, never "+
+	peripheral := fs.Bool("accept-as-peripheral", false, "accept incoming connections as peripheral, never "+
 		"asking for a role switch (the Echo Dot, whose controller then cannot authenticate; h4.go acceptAsPeripheral)")
-	legacyAdv := flag.Bool("legacy-advertising", false, "report no LE extended advertising, scanning or "+
+	legacyAdv := fs.Bool("legacy-advertising", false, "report no LE extended advertising, scanning or "+
 		"connecting to the kernel, so it uses the legacy commands (the Echo Dot 5th gen, whose 5.4 kernel lets "+
 		"an extended advertisement end after 2 s, and whose controller refuses the kernel's extended scan "+
 		"once the BLE proxy scanned with the legacy one; h4.go hideExtAdv, hideExtScan)")
-	flag.Parse()
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	if *bdaddr == "idme" {
 		b, err := os.ReadFile("/proc/idme/bt_mac_addr")
@@ -64,7 +76,7 @@ func main() {
 		}
 		stp = fd
 	} else {
-		fd, err := syscall.Open(*stpPath, syscall.O_RDWR, 0)
+		fd, err := syscall.Open(*stpPath, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
 		if err != nil {
 			die("open %s: %v", *stpPath, err)
 		}
@@ -92,6 +104,7 @@ func main() {
 	go func() { errc <- vhciToStp(vhci, stp, *peripheral) }()
 	go func() { errc <- stpToVhci(stp, vhci, *maxPage, *p192, *legacyAdv) }()
 	die("%v", <-errc)
+	return 1
 }
 
 // vhciToStp forwards packets the kernel stack sends (vhci reads block), one whole packet per read.
@@ -183,14 +196,16 @@ func wait(fd int) {
 	_ = selectRead(fd, 50*time.Millisecond)
 }
 
-// selectRead is select(2) on one descriptor for reading. FdSet.Set picks the word by the platform's
-// own width (32-bit words on arm, 64-bit on arm64 and amd64), where indexing Bits by fd/32 was
-// right only on 32-bit builds.
+// selectRead is select(2) on one descriptor for reading. The descriptor's bit is set in a word of the
+// platform's own width (32-bit words on arm, 64-bit on arm64 and amd64), where indexing Bits by fd/32
+// was right only on 32-bit builds. The syscall package's, not x/sys/unix's: importing only the
+// standard library lets echod's multicall run this before echod's own packages initialize.
 func selectRead(fd int, d time.Duration) bool {
-	var set unix.FdSet
-	set.Set(fd)
-	tv := unix.NsecToTimeval(d.Nanoseconds())
-	n, err := unix.Select(fd+1, &set, nil, nil, &tv)
+	var set syscall.FdSet
+	const word = 8 * unsafe.Sizeof(set.Bits[0])
+	set.Bits[uintptr(fd)/word] |= 1 << (uintptr(fd) % word)
+	tv := syscall.NsecToTimeval(d.Nanoseconds())
+	n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
 	return err == nil && n > 0
 }
 

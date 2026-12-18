@@ -350,7 +350,7 @@ session.
 6. **Bluetooth** (earbuds, user requirement 2026-09-15) — **radio, stack and
    A2DP proven 2026-09-15 13:38**: the kernel rebuilt at the LineageOS commit
    with `CONFIG_BT` + `hci_vhci` (`tools/linux/build-kernel.sh`; the vendor
-   Wi-Fi/BT modules still load), `cmd/btbridge` turning the vendor driver's
+   Wi-Fi/BT modules still load), `btbridge` (echod/cmd/internal/btbridge) turning the vendor driver's
    `/dev/stpbt` into hci0 with the factory address, BlueZ 5.86 + bluez-alsa in
    the rootfs (`t5_bt_up`). A pair of earbuds and a phone paired;
    a tone played to the buds through `bluealsa:DEV=…,PROFILE=a2dp`. Quirks:

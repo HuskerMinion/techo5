@@ -21,7 +21,7 @@ import (
 
 // Secure Connections (#183). The Shows' MediaTek controller has Secure Connections on, makes a P-256
 // link key with a phone, and encrypts with E0 all the same; btbridge passes the key on as the P-192
-// kind so the kernel keeps the phone (#105, cmd/btbridge/h4.go p192Key). Most phones then stay. Some
+// kind so the kernel keeps the phone (#105, cmd/internal/btbridge/h4.go p192Key). Most phones then stay. Some
 // newer ones (a POCO F8 Pro on Android 16) authenticate the link once more in Secure Connections
 // mode, fail with "Authentication Failed" (0x05), and are dropped a second or two after pairing.
 // With Secure Connections off they pair the older way and stay. That is not for every device: it is
