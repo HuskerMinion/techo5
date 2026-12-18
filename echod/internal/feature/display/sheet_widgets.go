@@ -1298,9 +1298,14 @@ func (r *paint) blendAt(x, y int, c color.RGBA, a float64) {
 	if a <= 0 || !(image.Point{x, y}).In(r.dst.Rect) {
 		return
 	}
-	a = math.Min(a, 1)
 	i := r.dst.PixOffset(x, y)
 	p := r.dst.Pix[i : i+4 : i+4]
+	if a >= 1 {
+		// Covered whole, the blend below works out to c itself (c + 0.5, truncated), so it is
+		// written as it is: most of what is blended is inside a shape, not on its edge.
+		p[0], p[1], p[2], p[3] = c.R, c.G, c.B, 255
+		return
+	}
 	p[0] = uint8(float64(p[0])*(1-a) + float64(c.R)*a + 0.5)
 	p[1] = uint8(float64(p[1])*(1-a) + float64(c.G)*a + 0.5)
 	p[2] = uint8(float64(p[2])*(1-a) + float64(c.B)*a + 0.5)
@@ -1347,13 +1352,46 @@ func (r *paint) roundFill(b image.Rectangle, rad float64, top, bottom color.RGBA
 	// Only the corners are worked out a pixel at a time; between them each row is solid. The rows
 	// just outside the top and bottom edges are left alone: no pixel center there is covered.
 	corner := min(int(math.Ceil(rad))+1, b.Dx()/2)
+	// The rows between the curves of the corners (rrDist's qy not positive) cover each pixel by its
+	// column alone: past the straight side, rrDist is qx - rad whatever the row, and inside it, at
+	// most -rad, which with a radius of half a pixel or more is covered whole whatever the row. So
+	// those rows' edges are worked out once, at the first of them, and kept for the rest: the same
+	// coverage, without a square root for each pixel of a card's sides on every row.
+	var keep [2 * 64]float64
+	band := keep[:0]
+	if 2*(corner+2) > len(keep) {
+		band = nil // a corner too large to keep: every row works its own out
+	}
+	banded := false
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
+		py := float64(y) + 0.5
+		inBand := band != nil && rad >= 0.5 && math.Abs(py-(y0+y1)/2)-((y1-y0)/2-rad) <= 0
+		if inBand && !banded {
+			for x := b.Min.X - 1; x < b.Min.X+corner; x++ {
+				band = append(band, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
+			}
+			for x := b.Max.X - corner; x <= b.Max.X; x++ {
+				band = append(band, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
+			}
+			banded = true
+		}
+		i := 0
 		for x := b.Min.X - 1; x < b.Min.X+corner; x++ {
-			r.blendAt(x, y, c, clamp01(0.5-rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)))
+			if inBand {
+				r.blendAt(x, y, c, band[i])
+				i++
+				continue
+			}
+			r.blendAt(x, y, c, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
 		}
 		for x := b.Max.X - corner; x <= b.Max.X; x++ {
-			r.blendAt(x, y, c, clamp01(0.5-rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)))
+			if inBand {
+				r.blendAt(x, y, c, band[i])
+				i++
+				continue
+			}
+			r.blendAt(x, y, c, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
 		}
 		r.span(y, b.Min.X+corner, b.Max.X-corner, c)
 	}

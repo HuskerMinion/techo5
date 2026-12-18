@@ -63,6 +63,11 @@ func (cc *coverCache) apply(r *roundRenderer, k coverKey, c color.RGBA, work fun
 	for _, e := range pix {
 		a := e.cover * ca / 255
 		p := buf[e.off : e.off+4 : e.off+4]
+		if a >= 1 {
+			// Covered whole by an opaque color: the blend below is c itself. Most of a ring is.
+			p[0], p[1], p[2], p[3] = c.R, c.G, c.B, 255
+			continue
+		}
 		p[0] = uint8(float64(p[0])*(1-a) + cr*a)
 		p[1] = uint8(float64(p[1])*(1-a) + cg*a)
 		p[2] = uint8(float64(p[2])*(1-a) + cb*a)
