@@ -128,6 +128,40 @@ func TestCheckManifest(t *testing.T) {
 	}
 }
 
+// An entry of the author's own is checked as a device reads one installed with Install your own add-on,
+// and an addon.json against it: plain http downloads are said to need an entry served the same way, and
+// root, which an add-on of one's own never is, is refused.
+func TestCheckEntry(t *testing.T) {
+	dir := t.TempDir()
+	man := write(t, dir, "addon.json", `{"id":"x-addon","version":"1.0.0","command":["x-addon"],
+	 "ports":[{"proto":"tcp","port":40000,"why":"its page"}],"root":false,"memory_mb":10}`)
+	entry := func(url string, root bool) string {
+		return write(t, dir, "entry.json", `{"id":"x-addon","name":"X","author":"A",
+		 "summary":"Does X.","repo":"https://example.com/x","versions":[{"version":"1.0.0","min_techo5":{"show":"v1.0.0"},
+		 "binaries":{"arm":{"url":"`+url+`","sha256":"`+strings.Repeat("a", 64)+`","size":1}},
+		 "ports":[{"proto":"tcp","port":40000,"why":"its page"}],"root":`+fmt.Sprint(root)+`,"memory_mb":10,"disk_mb":1}]}`)
+	}
+	var b bytes.Buffer
+	if err := checkEntry(&b, entry("https://example.com/x", false), man); err != nil || !strings.Contains(b.String(), "matches its entry") ||
+		strings.Contains(b.String(), "plain http") {
+		t.Errorf("a good entry and its manifest: %v, %s", err, b.String())
+	}
+	b.Reset()
+	if err := checkEntry(&b, entry("http://laptop.local:8000/x", false), ""); err != nil || !strings.Contains(b.String(), "plain http") {
+		t.Errorf("an entry naming a plain http download: %v, %s", err, b.String())
+	}
+	if err := checkEntry(&b, entry("https://example.com/x", true), ""); err == nil {
+		t.Error("an entry asking for root passed")
+	}
+	if err := checkEntry(&b, write(t, dir, "catalog.json", `{"format":2,"serial":1,"addons":[]}`), ""); err == nil {
+		t.Error("a catalog passed as an entry")
+	}
+	other := write(t, dir, "other.json", `{"id":"y-addon","version":"1.0.0","command":["y-addon"],"root":false,"memory_mb":10}`)
+	if err := checkEntry(&b, entry("https://example.com/x", false), other); err == nil {
+		t.Error("another add-on's addon.json passed against the entry")
+	}
+}
+
 func TestPin(t *testing.T) {
 	dir := t.TempDir()
 	f := write(t, dir, "x", "hello")

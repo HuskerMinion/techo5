@@ -85,7 +85,7 @@ func TestOwnAddress(t *testing.T) {
 func TestOwnPlainHTTPOnTheOwnNetworkIsFetched(t *testing.T) {
 	ownRules(t, onlyAt(home))
 	srv := serveOn(t, "127.0.0.1", says(`{"id":"x"}`))
-	b, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10)
+	b, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10)
 	if err != nil || string(b) != `{"id":"x"}` {
 		t.Fatalf("got %q, %v", b, err)
 	}
@@ -97,7 +97,7 @@ func TestOwnPlainHTTPElsewhereIsRefused(t *testing.T) {
 	ownRules(t, onlyAt(home))
 	asked := false
 	srv := serveOn(t, "127.0.0.2", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
-	_, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10)
+	_, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10)
 	if !errors.Is(err, ErrOwnRefused) {
 		t.Fatalf("err = %v, want ErrOwnRefused", err)
 	}
@@ -112,7 +112,7 @@ func TestOwnPlainHTTPIsDecidedByTheAddressResolved(t *testing.T) {
 	ownRules(t, func(netip.Addr) bool { return false })
 	srv := serveOn(t, "127.0.0.1", says("x"))
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	_, err := FetchOwn(context.Background(), "http://localhost:"+port+"/entry.json", 1<<10)
+	_, _, err := FetchOwn(context.Background(), "http://localhost:"+port+"/entry.json", 1<<10)
 	if !errors.Is(err, ErrOwnRefused) {
 		t.Fatalf("err = %v, want ErrOwnRefused", err)
 	}
@@ -127,7 +127,7 @@ func TestOwnRedirectOffTheOwnNetworkIsRefused(t *testing.T) {
 	srv := serveOn(t, "127.0.0.1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, away.URL+"/entry.json", http.StatusFound)
 	}))
-	_, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10)
+	_, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10)
 	if !errors.Is(err, ErrOwnRefused) {
 		t.Fatalf("err = %v, want ErrOwnRefused", err)
 	}
@@ -147,7 +147,7 @@ func TestOwnRedirectOnTheOwnNetworkIsFollowed(t *testing.T) {
 		}
 		_, _ = w.Write([]byte("real"))
 	}))
-	if b, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10); err != nil || string(b) != "real" {
+	if b, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10); err != nil || string(b) != "real" {
 		t.Fatalf("got %q, %v", b, err)
 	}
 }
@@ -161,12 +161,12 @@ func TestOwnHTTPSTrustsTheOwnAuthorityAndNeverGoesOnOverHTTP(t *testing.T) {
 
 	for name, ca := range map[string]issued{"the image's roots": public, "the owner's authority": own} {
 		srv := ca.serveWith(t, says("entry"))
-		if b, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10); err != nil || string(b) != "entry" {
+		if b, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10); err != nil || string(b) != "entry" {
 			t.Errorf("https on %s: %q, %v", name, b, err)
 		}
 	}
 	stranger := issue(t, "stranger").serveWith(t, says("entry"))
-	if _, err := FetchOwn(context.Background(), stranger.URL+"/entry.json", 1<<10); err == nil {
+	if _, _, err := FetchOwn(context.Background(), stranger.URL+"/entry.json", 1<<10); err == nil {
 		t.Error("a certificate nothing vouches for was trusted")
 	}
 
@@ -174,7 +174,7 @@ func TestOwnHTTPSTrustsTheOwnAuthorityAndNeverGoesOnOverHTTP(t *testing.T) {
 	down := own.serveWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, plain.URL+"/entry.json", http.StatusFound)
 	}))
-	if _, err := FetchOwn(context.Background(), down.URL+"/entry.json", 1<<10); !errors.Is(err, ErrOwnRefused) {
+	if _, _, err := FetchOwn(context.Background(), down.URL+"/entry.json", 1<<10); !errors.Is(err, ErrOwnRefused) {
 		t.Errorf("https redirected to http: err = %v, want ErrOwnRefused", err)
 	}
 }
@@ -184,7 +184,7 @@ func TestOwnNeverFetchesFromTheDeviceItself(t *testing.T) {
 	ownRules(t, func(netip.Addr) bool { return true })
 	ownSelf = func(ip net.IP) bool { return ip.IsLoopback() }
 	srv := serveOn(t, "127.0.0.1", says("x"))
-	if _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10); !errors.Is(err, ErrOwnRefused) {
+	if _, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1<<10); !errors.Is(err, ErrOwnRefused) {
 		t.Fatalf("err = %v, want ErrOwnRefused", err)
 	}
 }
@@ -202,7 +202,8 @@ func TestOwnLANRanges(t *testing.T) {
 			t.Errorf("%s is taken for the owner's network", a)
 		}
 	}
-	if !ownSelf(net.ParseIP("127.0.0.1")) || !ownSelf(net.ParseIP("::1")) || !ownSelf(nil) {
+	if !ownSelf(net.ParseIP("127.0.0.1")) || !ownSelf(net.ParseIP("::1")) || !ownSelf(nil) || !ownSelf(net.ParseIP("0.1.2.3")) ||
+		!ownSelf(net.ParseIP("::ffff:127.0.0.1")) || !ownSelf(net.ParseIP("0.0.0.0")) || !ownSelf(net.ParseIP("::")) {
 		t.Error("loopback is not taken for the device itself")
 	}
 }
@@ -211,7 +212,7 @@ func TestOwnLANRanges(t *testing.T) {
 func TestOwnEntryTooLargeIsRefused(t *testing.T) {
 	ownRules(t, onlyAt(home))
 	srv := serveOn(t, "127.0.0.1", says(strings.Repeat("x", 2000)))
-	if _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1000); err == nil {
+	if _, _, err := FetchOwn(context.Background(), srv.URL+"/entry.json", 1000); err == nil {
 		t.Fatal("an entry over the bound was read")
 	}
 }
@@ -289,7 +290,7 @@ func TestOwnErrorsNeverSayTheQuery(t *testing.T) {
 
 	var errs []error
 	for _, base := range []string{gone.URL, away.URL, redirects.URL, big.URL, closedURL} {
-		_, err := FetchOwn(context.Background(), base+"/entry.json?token="+secret, 1000)
+		_, _, err := FetchOwn(context.Background(), base+"/entry.json?token="+secret, 1000)
 		if err == nil {
 			t.Fatalf("%s was fetched", base)
 		}
@@ -317,5 +318,32 @@ func TestOwnErrorsNeverSayTheQuery(t *testing.T) {
 	_, err := get(context.Background(), gone.URL+"/manifest.json?channel=beta", 1000)
 	if err == nil || !strings.Contains(err.Error(), "channel=beta") {
 		t.Errorf("the updater's own error: %v", err)
+	}
+}
+
+// Whether an entry came over plain http is said by the last hop, not the address typed: an entry the
+// owner's network hands on to an https address came over https, from wherever that is, and is held to
+// https downloads (catalog.ParseEntry).
+func TestOwnPlainIsTheLastHops(t *testing.T) {
+	public, own := issue(t, "public"), issue(t, "own")
+	trustBoth(t, public, own)
+	ownRules(t, onlyAt(home))
+	secure := public.serveWith(t, says("entry"))
+	plain := serveOn(t, "127.0.0.1", says("entry"))
+	hop := serveOn(t, "127.0.0.1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, secure.URL+"/entry.json", http.StatusFound)
+	}))
+	for name, c := range map[string]struct {
+		url   string
+		plain bool
+	}{
+		"plain http on the owner's network": {plain.URL + "/entry.json", true},
+		"https":                             {secure.URL + "/entry.json", false},
+		"plain http handing on to https":    {hop.URL + "/entry.json", false},
+	} {
+		b, got, err := FetchOwn(context.Background(), c.url, 1<<10)
+		if err != nil || string(b) != "entry" || got != c.plain {
+			t.Errorf("%s: %q, plain %v, %v; want plain %v", name, b, got, err, c.plain)
+		}
 	}
 }

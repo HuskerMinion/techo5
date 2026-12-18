@@ -3847,17 +3847,36 @@ What is different, because nobody has looked it over:
   [certificate authority of your own](#a-certificate-authority-of-your-own) if you saved one. Plain
   `http://` works only for an address on your own network (a private, link-local or Tailscale address,
   or a `.local` name that resolves to one), so you can serve the entry and the files from a laptop
-  while you work on it: `python3 -m http.server` in the folder is enough. That is decided by the address
+  while you work on it: `python3 -m http.server` in the folder is enough. Shared address space
+  (`100.64.0.0/10`, Tailscale's) counts as your network; IPv6 unique-local (`fc00::/7`) and link-local
+  (`fe80::/10`) addresses do too. The device itself, loopback and multicast never do. That is decided by the address
   the device actually connects to, after every redirect, not by how the address is written, and an
   https address is never redirected to plain http. An entry fetched over https has to name https
   downloads, which may be anywhere, a server on your own network included; one fetched over plain
   http from your network may name plain http ones there too.
 - **Its mark on the screen is its initials.** The catalog's reviewer chooses an add-on's icon; an
   `icon` in your entry is read and not used.
+- **Everything else is as for an entry in the catalog.** The entry is read as a device on this build
+  reads an entry of `catalog-v2.json`: a version whose `requires` names a feature this build doesn't
+  have (`files`, `api1`, a level of the add-on API) or whose `min_techo5` for this kind of device is
+  newer than the device is left out, and an entry with no version left is refused, saying a newer
+  TECHO5 is needed. Its extra files (`"files"`, pinned in the entry) are fetched, checked and run as a
+  catalog add-on's are, and so are its `place` and `category`. If its `addon.json` declares the add-on
+  API (`"api"`), it gets its socket and every capability you agreed to, as a catalog add-on with the
+  same entry would, and nothing more ([addon-api.md](addon-api.md#trying-your-add-on-on-your-own-unit)).
+  It is refused anything a catalog add-on would be refused, on every kind of device that has the card.
+- **Not over a removed catalog add-on's things.** When you remove a catalog add-on and keep what it
+  stores, an entry of your own with the same ID is refused while those are there, even once the
+  catalog stops listing it: they may hold what it signed in with. What your own add-on kept is its
+  own, and comes back when you install it again.
+- **Not one of the programs found on the device.** *Found on this device, not from the catalog* lists
+  programs put on the device by hand, outside TECHO5's add-ons; an add-on of your own is not one of
+  them, is never listed there, and installing one leaves them as they are.
 
 The device remembers only that the add-on is your own and the address of its entry, in the add-on's own
 folder, in a file only TECHO5 itself can read; nothing is added to the device's settings or a settings
-file. Don't put a secret (a token, a signed link) in the entry's address if you can avoid it: the page,
+file. Home Assistant sees only its name, its version, its update and that it is your own, never the
+address. Don't put a secret (a token, a signed link) in the entry's address if you can avoid it: the page,
 the logs and error messages show the address without its query (`?…`), but it is kept whole on the
 device to fetch from again.
 

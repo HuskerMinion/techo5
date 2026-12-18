@@ -2703,6 +2703,26 @@ add-on is removed or drops `wake.detect` while selected); and `seat.sock`/`video
 video streaming writes nothing to eMMC. A fetch that fails
 is said in the log at most once a minute for each add-on.
 
+## Trying your add-on on your own unit
+
+The fake daemon (below) runs your add-on against the device's own server code on your computer. To run
+it on a device of your own before it is in the catalog, write its entry as the catalog would list it
+and install it from the setup page with **Install your own add-on**
+([setup.md, Your own add-ons](setup.md#your-own-add-ons)). It gets the socket and the capabilities its
+entry lists, as a catalog add-on would; it never runs as root, and is updated only from the setup page.
+
+`mkcatalog -entry` checks the entry as a device reads one, and with `-manifest` your `addon.json` against
+it:
+
+```
+cd echod
+go run ./cmd/mkcatalog -entry ../path/to/entry.json -manifest ../path/to/addon.json
+go run ./cmd/mkcatalog -pin https://example.com/my-addon-arm=../path/to/my-addon-arm
+```
+
+`-pin` prints the `url`, `sha256` and `size` for the entry. While you work on it you can serve the entry
+and the files over plain http from your own network, from the folder they are in.
+
 ## The fake daemon
 
 ```

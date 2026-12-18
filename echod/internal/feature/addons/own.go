@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
@@ -54,6 +55,9 @@ var (
 	ErrOwnRoot = errors.New("addons: an add-on of your own never runs as root")
 	// ErrOwnInCatalog is one whose id the catalog has.
 	ErrOwnInCatalog = errors.New("addons: the catalog has an add-on with this id, and an add-on of your own cannot take its place; give yours another id")
+	// ErrOwnKept is one whose id is that of a removed add-on from the catalog whose state and settings
+	// were kept.
+	ErrOwnKept = errors.New("addons: a removed add-on from the catalog kept its settings and what it stores under this id, which an add-on of your own does not take over; give yours another id")
 	// ErrOwnNotSeen is an install of an entry the page is not showing: none was fetched, or the daemon
 	// restarted since.
 	ErrOwnNotSeen = errors.New("addons: the entry is not the one this page showed; give its address again")
@@ -94,11 +98,13 @@ func (m *Manager) ownEntry(ctx context.Context, rawURL string) (string, catalog.
 	if err != nil {
 		return "", catalog.Addon{}, fmt.Errorf("addons: %w", err)
 	}
-	b, err := m.ownFetch(ctx, addr, catalog.MaxEntry)
+	b, plain, err := m.ownFetch(ctx, addr, catalog.MaxEntry)
 	if err != nil {
 		return addr, catalog.Addon{}, fmt.Errorf("addons: fetching the entry: %w", err)
 	}
-	a, err := catalog.ParseEntry(b, update.PlainOwn(addr))
+	// Plain http downloads only for an entry that itself came over plain http at the last hop, from the
+	// owner's network: one an address there handed on to https came from wherever that is.
+	a, err := catalog.ParseEntry(b, plain)
 	if err != nil {
 		return addr, a, fmt.Errorf("addons: refused: %w", err)
 	}
@@ -123,7 +129,8 @@ func (m *Manager) ownVersion(a catalog.Addon) (catalog.Version, error) {
 }
 
 // ownAllowed is whether an add-on of the owner's own with this id can be installed here at all: on a
-// device that runs add-ons as users of their own, under an id the catalog does not have.
+// device that runs add-ons as users of their own, under an id the catalog does not have, and not over
+// what another add-on of that id kept when it was removed.
 func (m *Manager) ownAllowed(id string) error {
 	if !canDrop() {
 		return fmt.Errorf("%w, and this device cannot run it as a user of its own", ErrOwnRoot)
@@ -133,7 +140,27 @@ func (m *Manager) ownAllowed(id string) error {
 			return ErrOwnInCatalog
 		}
 	}
+	if m.keptByCatalog(id) {
+		return ErrOwnKept
+	}
 	return nil
+}
+
+// ownKeptMark is the file a removal that keeps an add-on of the owner's own's state leaves beside it,
+// so the next install of one of the owner's own under that id knows the state is its own.
+const ownKeptMark = "kept-own"
+
+// keptByCatalog is whether id's folder holds what a removed add-on that was not the owner's own kept,
+// its state or its settings, for its next install (Remove). Those are a catalog add-on's, and may hold
+// what it signed in with: an entry nobody looked over does not take them over by naming the same id,
+// as a catalog listing could only by a reviewer's say. What an add-on of the owner's own kept is its
+// own to take up again, as a developer removes and installs theirs over and over.
+func (m *Manager) keptByCatalog(id string) bool {
+	dir := m.dir(id)
+	if exists(filepath.Join(dir, "installed.json")) || exists(filepath.Join(dir, ownKeptMark)) {
+		return false
+	}
+	return exists(filepath.Join(dir, "state")) || exists(filepath.Join(dir, "settings.json"))
 }
 
 // LookOwn fetches the entry at the address the owner typed and keeps it for the setup page to show
@@ -156,6 +183,11 @@ func (m *Manager) LookOwn(ctx context.Context, rawURL string) error {
 	v, err := m.ownVersion(a)
 	if err != nil {
 		return err
+	}
+	// What would refuse the install is said now, as the card says it of a catalog add-on that cannot
+	// run here (Available); memory is checked at the install, as it is for one from the catalog.
+	if v.TmpMB > tmpCapMB() {
+		return fmt.Errorf("addons: it needs %d MB of scratch memory, and this device allows at most %d MB", v.TmpMB, tmpCapMB())
 	}
 	if why := m.capProblem(v.Capabilities); why != "" {
 		return errors.New("addons: it " + why)

@@ -38,18 +38,19 @@ func ownRig(t *testing.T) (*rig, *ownHost) {
 	r := newRig(t)
 	r.serve(catalog.Catalog{Format: 1, Serial: 1, Addons: []catalog.Addon{entry("techo5-plex", r.version("techo5-plex", "0.1.0", nil))}})
 	h := &ownHost{entries: map[string][]byte{}}
-	r.m.ownFetch = func(_ context.Context, url string, max int64) ([]byte, error) {
+	r.m.ownFetch = func(_ context.Context, url string, max int64) ([]byte, bool, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.fetched = append(h.fetched, url)
 		b, ok := h.entries[url]
 		if !ok {
-			return nil, update.ErrNotFound
+			return nil, false, update.ErrNotFound
 		}
 		if int64(len(b)) > max {
-			return nil, errors.New("too large")
+			return nil, false, errors.New("too large")
 		}
-		return b, nil
+		// As update.FetchOwn says it: the last hop's scheme, here the address's, with no redirects.
+		return b, strings.HasPrefix(url, "http://"), nil
 	}
 	r.m.ownDownload = func(ctx context.Context, b update.Binary, to string, progress func(float32)) error {
 		h.mu.Lock()
@@ -751,5 +752,133 @@ func TestOwnUpdateOfferCarriesTheProgramsHash(t *testing.T) {
 	}
 	if u := r.state("mine").Update; u == nil || u.SHA256 != next.Binaries["arm"].SHA256 || len(u.SHA256) != 64 {
 		t.Errorf("offered: %+v", u)
+	}
+}
+
+// An add-on of the owner's own that speaks the add-on API gets it as a catalog add-on with the same
+// entry would: its socket before it starts, as its own user, with the capabilities agreed to and its
+// version's requires, and the API's door lets its user in only while it is installed and switched on.
+func TestOwnAddonGetsTheAPIAsACatalogOneDoes(t *testing.T) {
+	r, h := ownRig(t)
+	api := &fakeAPI{}
+	r.m.SetAPI(api)
+	h.put(t, entry("mine", r.apiVersion("mine", "0.1.0")))
+	installOwn(t, r)
+	r.waitState("mine", StateRunning)
+	sp := r.procs.last().spec
+	if !slices.Contains(sp.Env, "TECHO5_ADDON_API=/run/techo5-addons/mine/api.sock") || sp.Cred == nil || sp.Cred.UID != firstUID {
+		t.Fatalf("environment %q, as %+v", sp.Env, sp.Cred)
+	}
+	api.mu.Lock()
+	g := api.opened[0]
+	api.mu.Unlock()
+	if g.UID != firstUID || !slices.Equal(g.Capabilities(), []string{"commands", "speak", "settings"}) || !slices.Equal(g.Requires, []string{"api1"}) {
+		t.Errorf("grant %+v, capabilities %v", g, g.Capabilities())
+	}
+	if !r.m.InstalledUID(firstUID) || r.m.InstalledUID(0) {
+		t.Error("the API's door does not know the add-on's user, or knows root")
+	}
+	if err := r.m.Stop("mine"); err != nil {
+		t.Fatal(err)
+	}
+	if r.m.InstalledUID(firstUID) {
+		t.Error("the API's door lets in the user of an add-on that is switched off")
+	}
+}
+
+// What a catalog add-on with the same entry would be refused, an add-on of the owner's own is refused
+// too: a TECHO5 newer than this one, or only versions that require what this build does not know.
+func TestOwnIsRefusedWhatACatalogAddonIsRefused(t *testing.T) {
+	r, h := ownRig(t)
+	newer := r.version("mine", "0.1.0", nil)
+	newer.MinTECHO5 = map[string]string{"show": "v99.0.0", "spot": "v99.0.0", "dot": "v99.0.0"}
+	h.put(t, entry("mine", newer))
+	if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+		t.Error("an entry for a newer TECHO5 was shown for install")
+	}
+	b, _ := json.Marshal(entry("mine", r.version("mine", "0.1.0", nil)))
+	h.mu.Lock()
+	h.entries[ownURL] = []byte(strings.Replace(string(b), `{"version":"0.1.0"`, `{"version":"0.1.0","requires":["something-new"]`, 1))
+	h.mu.Unlock()
+	if err := r.m.LookOwn(context.Background(), ownURL); err == nil || !strings.Contains(err.Error(), "newer TECHO5") {
+		t.Errorf("an entry whose only version requires what this build does not know: %v", err)
+	}
+	if _, ok := r.m.OwnSeen(); ok {
+		t.Error("a refused entry is shown for install")
+	}
+}
+
+// What a removed catalog add-on kept, its state and its settings, is not taken over by an entry of the
+// owner's own naming its id once the catalog no longer has it; what an add-on of the owner's own kept
+// is its own again, removed and installed as often as its author likes.
+func TestOwnDoesNotTakeOverACatalogAddonsKeptState(t *testing.T) {
+	r, h := ownRig(t)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	if err := os.WriteFile(filepath.Join(r.dir("techo5-plex"), "settings.json"), []byte(`{"token":"plex"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Remove("techo5-plex", true); err != nil {
+		t.Fatal(err)
+	}
+	r.serve(catalog.Catalog{Format: 1, Serial: 2, Addons: []catalog.Addon{}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.put(t, entry("techo5-plex", r.version("techo5-plex", "0.2.0", nil)))
+	if err := r.m.LookOwn(context.Background(), ownURL); !errors.Is(err, ErrOwnKept) {
+		t.Fatalf("an entry naming the id of a removed catalog add-on with kept state: %v", err)
+	}
+
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
+	installOwn(t, r)
+	r.waitState("mine", StateRunning)
+	kept := filepath.Join(r.dir("mine"), "state", "kept")
+	if err := os.WriteFile(kept, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Remove("mine", true); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(r.dir("mine"), ownKeptMark)) {
+		t.Fatal("the removal did not say whose the kept state was")
+	}
+	installOwn(t, r)
+	r.waitState("mine", StateRunning)
+	if b, _ := os.ReadFile(kept); string(b) != "mine" {
+		t.Error("its own kept state did not come back")
+	}
+	if exists(filepath.Join(r.dir("mine"), ownKeptMark)) {
+		t.Error("the mark outlived the install that took the state up")
+	}
+}
+
+// A record written for an update or a switch keeps the mark and the address: nothing after the install
+// clears them, and a supervisor started again reads them back.
+func TestOwnMarkOutlivesAnUpdateAndARestart(t *testing.T) {
+	r, _ := ownUpdateRig(t, func(r *rig) catalog.Version { return r.version("mine", "0.2.0", nil) })
+	if err := r.m.CheckOwn(context.Background(), "mine"); err != nil {
+		t.Fatal(err)
+	}
+	s := r.state("mine")
+	if s.Update == nil {
+		t.Fatal("no update offered")
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.m.Update(context.Background(), "mine", s.Update.Shown, false, false) }()
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop("mine"); err != nil {
+		t.Fatal(err)
+	}
+	var rec record
+	b, _ := os.ReadFile(filepath.Join(r.dir("mine"), "installed.json"))
+	if err := json.Unmarshal(b, &rec); err != nil || !rec.Own || rec.OwnURL != ownURL || rec.Version != "0.2.0" {
+		t.Fatalf("the record after an update and a stop: %+v, %v", rec, err)
 	}
 }

@@ -276,7 +276,7 @@ type Manager struct {
 
 	// ownFetch and ownDownload fetch the entry of an add-on of the owner's own and the files it names
 	// (own.go), by the rules for an address nothing signs (update.FetchOwn).
-	ownFetch    func(ctx context.Context, url string, max int64) ([]byte, error)
+	ownFetch    func(ctx context.Context, url string, max int64) (b []byte, plain bool, err error)
 	ownDownload func(ctx context.Context, b update.Binary, to string, progress func(float32)) error
 
 	// changed is told when what Home Assistant shows may have changed: an add-on installed or removed
@@ -1419,6 +1419,10 @@ func (m *Manager) install(ctx context.Context, id, version string, agreed bool, 
 	if err := writeWhole(filepath.Join(dir, "uid"), []byte(strconv.Itoa(int(uid))+"\n"), 0o644); err != nil {
 		return err
 	}
+	// Whatever add-on kept the folder's state, it is this one's now (keptByCatalog).
+	if err := os.Remove(filepath.Join(dir, ownKeptMark)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	m.modes(rec, man)
 	if err := m.writeRecord(dir, rec); err != nil {
 		return err
@@ -1826,6 +1830,12 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 				if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 					return err
 				}
+			}
+		}
+		// Whose they were, for the next install of the owner's own under this id (keptByCatalog).
+		if rec.Own {
+			if err := writeWhole(filepath.Join(dir, ownKeptMark), nil, 0o600); err != nil {
+				return err
 			}
 		}
 	} else if err := os.RemoveAll(dir); err != nil {

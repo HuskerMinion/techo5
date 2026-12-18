@@ -124,31 +124,38 @@ var ErrNotFound = errors.New("404 Not Found")
 
 // get fetches a small file through the updater's own client, refusing anything over max bytes.
 func get(ctx context.Context, url string, max int64) ([]byte, error) {
+	b, _, err := getAt(ctx, url, max)
+	return b, err
+}
+
+// getAt is get, also answering the scheme of the address the file came from in the end, after any
+// redirect: FetchOwn needs to know whether the last hop was plain http.
+func getAt(ctx context.Context, url string, max int64) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// at is the address as errors say it: without its query for an add-on of the owner's own (said).
 	at := said(ctx, url)
 	resp, err := clientOf(ctx).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("update: fetching %s: %w", at, saidErr(ctx, err))
+		return nil, "", fmt.Errorf("update: fetching %s: %w", at, saidErr(ctx, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("update: fetching %s: %w", at, ErrNotFound)
+		return nil, "", fmt.Errorf("update: fetching %s: %w", at, ErrNotFound)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("update: fetching %s: %s", at, resp.Status)
+		return nil, "", fmt.Errorf("update: fetching %s: %s", at, resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return nil, fmt.Errorf("update: reading %s: %w", at, err)
+		return nil, "", fmt.Errorf("update: reading %s: %w", at, err)
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("update: %s is larger than %d bytes", at, max)
+		return nil, "", fmt.Errorf("update: %s is larger than %d bytes", at, max)
 	}
-	return b, nil
+	return b, resp.Request.URL.Scheme, nil
 }
 
 func (m Manifest) flat() Binary {

@@ -131,8 +131,17 @@ var ownLAN = func(ip netip.Addr) bool {
 // ownSelf is whether ip is the device itself or no host at all, which nothing is fetched from over
 // either scheme: an entry naming a file at the device's own loopback would have the daemon, as root,
 // ask one of its own services for it. A variable for the tests.
+//
+// 0.0.0.0/8 is "this network": Linux takes 0.0.0.0 for the device itself, and nothing in the rest of
+// it is a host to fetch from.
 var ownSelf = func(ip net.IP) bool {
-	return ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || netguard.OwnIP(ip)
+	return ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || thisNetwork(ip) || netguard.OwnIP(ip)
+}
+
+// thisNetwork is whether ip is in 0.0.0.0/8.
+func thisNetwork(ip net.IP) bool {
+	v4 := ip.To4()
+	return v4 != nil && v4[0] == 0
 }
 
 // ownDial makes the connections for an add-on of the owner's own, each checked as it is made, on the
@@ -244,15 +253,19 @@ func clientOf(ctx context.Context) *http.Client {
 const ownTimeout = 30 * time.Second
 
 // FetchOwn fetches the entry of an add-on of the owner's own from the address they gave, through
-// ownClient, refusing anything over max bytes. Nothing is fetched over https before the clock is set,
-// as certificates cannot be checked against it (ErrClock).
-func FetchOwn(ctx context.Context, rawURL string, max int64) ([]byte, error) {
+// ownClient, refusing anything over max bytes. plain is whether it came over plain http in the end,
+// after every redirect, which only the owner's own network can have served (ownDial): an entry that
+// came over https, from anywhere, even by way of the owner's network, names https downloads only
+// (catalog.ParseEntry). Nothing is fetched over https before the clock is set, as certificates cannot
+// be checked against it (ErrClock).
+func FetchOwn(ctx context.Context, rawURL string, max int64) (b []byte, plain bool, err error) {
 	if !PlainOwn(rawURL) && !clockSet() {
-		return nil, ErrClock
+		return nil, false, ErrClock
 	}
 	ctx, cancel := context.WithTimeout(withClient(ctx, ownClient), ownTimeout)
 	defer cancel()
-	return get(ctx, rawURL, max)
+	b, scheme, err := getAt(ctx, rawURL, max)
+	return b, err == nil && strings.EqualFold(scheme, "http"), err
 }
 
 // DownloadOwn is Download for a file an entry of the owner's own names: fetched through ownClient, kept
