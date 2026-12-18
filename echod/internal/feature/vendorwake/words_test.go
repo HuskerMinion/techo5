@@ -112,7 +112,7 @@ func TestRunnerTwoWordsOneHelper(t *testing.T) {
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
 	sets := <-gotSets
-	if want := []WordSet{{"ALEXA", Locale}, {"COMPUTER", Locale}}; !slices.Equal(sets, want) {
+	if want := []WordSet{{Word: "ALEXA", Locale: Locale}, {Word: "COMPUTER", Locale: Locale}}; !slices.Equal(sets, want) {
 		t.Fatalf("spawned with %v, want %v", sets, want)
 	}
 	feedTo(t, r, fh, 200000)
@@ -152,7 +152,7 @@ func TestRunnerWordNotAdopted(t *testing.T) {
 	defer r.Stop()
 	select {
 	case sets := <-spawned:
-		if want := []WordSet{{"ALEXA", Locale}}; !slices.Equal(sets, want) {
+		if want := []WordSet{{Word: "ALEXA", Locale: Locale}}; !slices.Equal(sets, want) {
 			t.Fatalf("spawned with %v, want %v", sets, want)
 		}
 	case <-time.After(5 * time.Second):
@@ -166,5 +166,93 @@ func TestRunnerWordNotAdopted(t *testing.T) {
 	}
 	if _, failed := r.Failed(); failed {
 		t.Error("the engine was given up on for one missing word")
+	}
+}
+
+// writeOpConfig gives a held set the rules naming the words it wakes on, where Amazon's assembler puts
+// them.
+func writeOpConfig(t *testing.T, store, locale, folder string, names ...string) {
+	t.Helper()
+	var rules []string
+	for _, n := range names {
+		rules = append(rules, `{"name": "`+n+`", "next": "awake"}`)
+	}
+	cfg := `{"initial": "sleep", "awake": {"rules": [{"name": "STOP", "next": "sleep"}]}, "sleep": {"rules": [` + strings.Join(rules, ",") + `]}}`
+	p := filepath.Join(store, DirName, "system/local/models/keyword", locale, folder, "BDPGeneratedFiles/op.cfg.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Hey Disney lives in the Alexa set: it is offered when that set wakes on it, runs in it (one decoder
+// for both), wakes only its own slot, and takes the STOP that follows it.
+func TestHeyDisneyInTheAlexaSet(t *testing.T) {
+	swap(t, &adoptScript, filepath.Join(t.TempDir(), "none"))
+	store := t.TempDir()
+	writeWord(t, store, Locale, "ALEXA")
+	writeWord(t, store, Locale, "COMPUTER")
+	if got := OfferedWords(store, Locale); !slices.Equal(got, []string{"ALEXA", "COMPUTER"}) {
+		t.Fatalf("without the rules OfferedWords = %v", got)
+	}
+	writeOpConfig(t, store, Locale, "ALEXA", "ALEXA", "HEY_DISNEY", "STOP")
+	if got := OfferedWords(store, Locale); !slices.Equal(got, []string{"ALEXA", "COMPUTER", "HEY_DISNEY"}) {
+		t.Fatalf("OfferedWords = %v, want Hey Disney beside Alexa", got)
+	}
+	if got := WordFolder(store, Locale, "HEY_DISNEY"); got != "ALEXA" {
+		t.Fatalf("WordFolder(HEY_DISNEY) = %q", got)
+	}
+	if got := WordLocale(store, "de-DE", "HEY_DISNEY"); got != Locale {
+		t.Fatalf("WordLocale(de-DE, HEY_DISNEY) = %q", got)
+	}
+
+	fh := &fakeHelper{lines: make(chan sandbox.Detection, 8)}
+	gotSets := make(chan []WordSet, 1)
+	swap(t, &spawn, func(_ context.Context, _ string, sets []WordSet) (helper, error) {
+		select {
+		case gotSets <- sets:
+		default:
+		}
+		return fh, nil
+	})
+	r := Start(store, Locale, []string{"HEY_DISNEY", "COMPUTER", "ALEXA"}, nil)
+	defer r.Stop()
+	eventually(t, "never ready", r.Ready)
+	if want := []WordSet{{Word: "ALEXA", Locale: Locale}, {Word: "COMPUTER", Locale: Locale}}; !slices.Equal(<-gotSets, want) {
+		t.Fatal("the Alexa set was not loaded once for both of its words")
+	}
+	feedTo(t, r, fh, 400000)
+
+	fh.lines <- sandbox.Detection{Keyword: "HEY_DISNEY", Type: 2, Begin: 20000, End: 30000, Set: 0}
+	eventually(t, "HEY_DISNEY not heard", func() bool { return r.Heard("HEY_DISNEY") })
+	if r.Heard("ALEXA") || r.Heard("COMPUTER") {
+		t.Fatal("Hey Disney woke another slot")
+	}
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 31000, End: 40000, Set: 0}
+	eventually(t, "Hey Disney's STOP not reported", func() bool { return r.HeardStop("HEY_DISNEY") })
+	if r.HeardStop("ALEXA") {
+		t.Fatal("the STOP went to Alexa, which was not woken")
+	}
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 100000, End: 110000, Set: 0}
+	eventually(t, "ALEXA not heard", func() bool { return r.Heard("ALEXA") })
+	if r.Heard("HEY_DISNEY") {
+		t.Fatal("Alexa woke Hey Disney's slot")
+	}
+
+	// Alexa alone: the set's Hey Disney wakes nothing.
+	r.Stop()
+	fh2 := &fakeHelper{lines: make(chan sandbox.Detection, 8)}
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh2, nil })
+	r2 := Start(store, Locale, []string{"ALEXA"}, nil)
+	defer r2.Stop()
+	eventually(t, "never ready", r2.Ready)
+	feedTo(t, r2, fh2, 200000)
+	fh2.lines <- sandbox.Detection{Keyword: "HEY_DISNEY", Type: 2, Begin: 20000, End: 30000, Set: 0}
+	fh2.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 60000, End: 70000, Set: 0}
+	eventually(t, "ALEXA not heard", func() bool { return r2.Heard("ALEXA") })
+	if r2.Heard("HEY_DISNEY") {
+		t.Fatal("Hey Disney heard though not chosen")
 	}
 }

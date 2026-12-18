@@ -1,6 +1,8 @@
 package vendorwake
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,7 +60,80 @@ func HeldWords(store string) []string {
 	return storeWords(filepath.Join(filepath.Clean(store), DirName))
 }
 
-// WordAdopted is whether the store holds the word's model set for the locale.
+// A model set can wake on more than its own folder's word: the Alexa set of the Echo Shows also wakes on
+// HEY_DISNEY, sharing its STOP model. Such a word is offered whenever its set is held (owner, 2026-12-18:
+// "offer if it exists"), from the set's own rules, and runs in that set: no folder or files of its own.
+
+// maxOpConfig bounds the read of a set's op.cfg.json (Amazon's are under 1 KiB).
+const maxOpConfig = 64 << 10
+
+// SetWords is the words besides its own folder's that the set of folder wakes on in the store, for the
+// locale: the names its op.cfg.json lets wake it from sleep, sorted. STOP is never one.
+func SetWords(store, locale, folder string) []string {
+	if store == "" || !isValidWantLocale(locale) || !validWord(folder) {
+		return nil
+	}
+	dir := filepath.Join(filepath.Clean(store), DirName, "system", "local", "models", "keyword", locale, folder)
+	for _, name := range []string{filepath.Join("BDPGeneratedFiles", "op.cfg.json"), "op.cfg.json"} {
+		if words, ok := readSetWords(filepath.Join(dir, name), folder); ok {
+			return words
+		}
+	}
+	return nil
+}
+
+func readSetWords(path, folder string) ([]string, bool) {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxOpConfig+1))
+	if err != nil || len(data) > maxOpConfig {
+		return nil, false
+	}
+	var cfg struct {
+		Sleep struct {
+			Rules []struct {
+				Name string `json:"name"`
+			} `json:"rules"`
+		} `json:"sleep"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil, false
+	}
+	var out []string
+	for _, r := range cfg.Sleep.Rules {
+		if r.Name != folder && validWord(r.Name) && !slices.Contains(out, r.Name) {
+			out = append(out, r.Name)
+		}
+	}
+	slices.Sort(out)
+	return out, true
+}
+
+// WordFolder is the folder of the set a word runs in, for the locale: its own when the store holds
+// one, else the first held set (by name) that wakes on it; empty when none.
+func WordFolder(store, locale, word string) string {
+	if WordAdopted(store, locale, word) {
+		return word
+	}
+	if !validWord(word) {
+		return ""
+	}
+	for _, f := range adoptedFolders(store, locale) {
+		if slices.Contains(SetWords(store, locale, f), word) {
+			return f
+		}
+	}
+	return ""
+}
+
+// WordAdopted is whether the store holds the word's own model set (its folder) for the locale.
 func WordAdopted(store, locale, word string) bool {
 	if store == "" || !validWord(word) {
 		return false
@@ -71,8 +146,24 @@ func WordAdopted(store, locale, word string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// AdoptedWords lists the words whose model set the store holds for the locale, sorted.
+// AdoptedWords lists the words the store's sets for the locale wake on, their folders' and those inside
+// them (SetWords), sorted.
 func AdoptedWords(store, locale string) []string {
+	folders := adoptedFolders(store, locale)
+	out := slices.Clone(folders)
+	for _, f := range folders {
+		for _, w := range SetWords(store, locale, f) {
+			if !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// adoptedFolders lists the folders whose model set the store holds for the locale, sorted.
+func adoptedFolders(store, locale string) []string {
 	if store == "" || !isValidWantLocale(locale) {
 		return nil
 	}
@@ -99,10 +190,10 @@ func AdoptedWords(store, locale string) []string {
 // word there, else en-US (owner, 2026-12-18: each word once, in the device's language when the source
 // has it, US English otherwise; Spanish and French have no Computer). Empty when neither has it.
 func WordLocale(store, active, word string) string {
-	if active != "" && WordAdopted(store, active, word) {
+	if active != "" && WordFolder(store, active, word) != "" {
 		return active
 	}
-	if WordAdopted(store, Locale, word) {
+	if WordFolder(store, Locale, word) != "" {
 		return Locale
 	}
 	return ""

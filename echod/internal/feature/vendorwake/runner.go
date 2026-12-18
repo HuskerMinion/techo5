@@ -339,10 +339,20 @@ type helper interface {
 	Close() error
 }
 
-// WordSet is one word's model set as the helper loads it: the word's folder and the locale it is taken
-// from (WordLocale).
+// WordSet is one word's model set as the helper loads it: the word, the locale it is taken from
+// (WordLocale), and the folder of the set it runs in when that is not its own (WordFolder: HEY_DISNEY in
+// ALEXA). Words in the same set share one decoder.
 type WordSet struct {
 	Word, Locale string
+	Folder       string // empty: the word's own folder
+}
+
+// folder is the folder of the set the word runs in.
+func (ws WordSet) folder() string {
+	if ws.Folder != "" {
+		return ws.Folder
+	}
+	return ws.Word
 }
 
 // spawn starts one sandboxed helper running every set at once (one engine, a decoder per set; a
@@ -350,7 +360,7 @@ type WordSet struct {
 var spawn = func(ctx context.Context, store string, sets []WordSet) (helper, error) {
 	manifests := make([]string, 0, len(sets))
 	for _, ws := range sets {
-		m, err := sandbox.WordManifest(ws.Locale, ws.Word)
+		m, err := sandbox.WordManifest(ws.Locale, ws.folder())
 		if err != nil {
 			return nil, err
 		}
@@ -653,9 +663,32 @@ func (r *Runner) wordSets(active string) []WordSet {
 		if loc != active {
 			slog.Info("vendor wake: word not in this language; using the en-US model", "word", w, "locale", active)
 		}
-		sets = append(sets, WordSet{Word: w, Locale: loc})
+		ws := WordSet{Word: w, Locale: loc}
+		if f := WordFolder(r.store, loc, w); f != w {
+			ws.Folder = f
+		}
+		sets = append(sets, ws)
 	}
 	return sets
+}
+
+// helperSets is the sets one helper loads for words' sets, each once (words sharing a set share its
+// decoder), and for each the indexes in words of the words it runs.
+func helperSets(words []WordSet) ([]WordSet, [][]int) {
+	var (
+		sets  []WordSet
+		inSet [][]int
+	)
+	for i, ws := range words {
+		j := slices.IndexFunc(sets, func(s WordSet) bool { return s.folder() == ws.folder() && s.Locale == ws.Locale })
+		if j < 0 {
+			sets = append(sets, WordSet{Word: ws.folder(), Locale: ws.Locale})
+			inSet = append(inSet, nil)
+			j = len(sets) - 1
+		}
+		inSet[j] = append(inSet[j], i)
+	}
+	return sets, inSet
 }
 
 // logDrops logs at most one warning per dropLogInterval when queue drops or stalled frames
@@ -691,7 +724,8 @@ func (r *Runner) logDrops(ctx context.Context) {
 }
 
 // once runs one helper until it stops or ctx ends, and says why it stopped.
-func (r *Runner) once(ctx context.Context, sets []WordSet) error {
+func (r *Runner) once(ctx context.Context, words []WordSet) error {
+	sets, inSet := helperSets(words)
 	h, err := spawn(ctx, r.store, sets)
 	if err != nil {
 		return err
@@ -703,9 +737,9 @@ func (r *Runner) once(ctx context.Context, sets []WordSet) error {
 		r.heard[i].Store(false)
 		r.heardStop[i].Store(false)
 	}
-	// Each set's index in r.words, by the helper's set number.
-	idx := make([]int, len(sets))
-	for i, ws := range sets {
+	// Each word's index in r.words, by its place in words.
+	idx := make([]int, len(words))
+	for i, ws := range words {
 		idx[i] = r.wordIndex(ws.Word)
 	}
 	// Frames queued while no helper ran are stale.
@@ -717,9 +751,9 @@ func (r *Runner) once(ctx context.Context, sets []WordSet) error {
 	lines := h.Lines()
 	stalls := 0
 	var (
-		gates  = make([]wordGate, len(sets)) // one per set: each word's repeats and STOP are its own
-		fed    uint64                        // samples written to this helper: no position the engine reports can be far past it
-		warned bool                          // whether this helper's out-of-range positions were logged
+		gates  = make([]wordGate, len(words)) // one per word: each word's repeats and STOP are its own
+		fed    uint64                         // samples written to this helper: no position the engine reports can be far past it
+		warned bool                           // whether this helper's out-of-range positions were logged
 	)
 	for {
 		select {
@@ -735,11 +769,25 @@ func (r *Runner) once(ctx context.Context, sets []WordSet) error {
 			if d.Type != 2 || d.Set < 0 || d.Set >= len(sets) {
 				continue
 			}
-			word := sets[d.Set].Word
-			if d.Keyword != word && d.Keyword != stopKeyword {
+			// The word the report is of, among those run in its set; a STOP goes to the set's word woken
+			// last.
+			k := -1
+			for _, i := range inSet[d.Set] {
+				if d.Keyword == words[i].Word {
+					k = i
+				}
+			}
+			if d.Keyword == stopKeyword {
+				for _, i := range inSet[d.Set] {
+					if gates[i].stopArmed && (k < 0 || gates[i].wakeAt.After(gates[k].wakeAt)) {
+						k = i
+					}
+				}
+			}
+			if k < 0 {
 				continue
 			}
-			gate, wi := &gates[d.Set], idx[d.Set]
+			gate, wi := &gates[k], idx[k]
 			usable := usablePositions(d, fed)
 			if !usable && !warned {
 				warned = true
