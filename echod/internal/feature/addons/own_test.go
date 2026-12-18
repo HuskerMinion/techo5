@@ -574,7 +574,7 @@ func TestOwnEntryIsHeldToTheCatalogsLimits(t *testing.T) {
 		"a hash that is not one":    func(a *catalog.Addon) { m := *a.Versions[0].Manifest; m.SHA256 = "abc"; a.Versions[0].Manifest = &m },
 		"one of TECHO5's own ports": func(a *catalog.Addon) { a.Versions[0].Ports = []catalog.Port{{Proto: "tcp", Port: 6053, Why: "x"}} },
 		"a hidden character in the name": func(a *catalog.Addon) {
-			a.Name = "Mine‮"
+			a.Name = "Mine\u202e"
 		},
 	} {
 		a := good

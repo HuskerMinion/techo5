@@ -112,7 +112,7 @@ func TestParseEntryShape(t *testing.T) {
 		"nothing":                  "",
 		"a catalog":                `{"format":2,"serial":1,"addons":[` + string(good) + `]}`,
 		"more than the size bound": string(good) + strings.Repeat(" ", MaxEntry),
-		"a hidden character":       strings.Replace(string(good), `"name":"Mine"`, `"name":"Mine‮"`, 1),
+		"a hidden character":       strings.Replace(string(good), `"name":"Mine"`, `"name":"Mine\u202e"`, 1),
 		"an id that is not one":    strings.Replace(string(good), `"id":"mine"`, `"id":"../mine"`, 1),
 		"a manifest of a gigabyte": strings.Replace(string(good), `addon.json","sha256":"`+strings.Repeat("a", 64)+`","size":100`, `addon.json","sha256":"`+strings.Repeat("a", 64)+`","size":1073741824`, 1),
 		"a withdrawn field's typo": strings.Replace(string(good), `"id":"mine"`, `"id":"mine","withdrawnn":"x"`, 1),

@@ -54,9 +54,8 @@ func says(body string) http.Handler {
 }
 
 var (
-	home    = netip.MustParseAddr("127.0.0.1")
-	notHome = netip.MustParseAddr("127.0.0.2")
-	onlyAt  = func(a netip.Addr) func(netip.Addr) bool { return func(ip netip.Addr) bool { return ip == a } }
+	home   = netip.MustParseAddr("127.0.0.1")
+	onlyAt = func(a netip.Addr) func(netip.Addr) bool { return func(ip netip.Addr) bool { return ip == a } }
 )
 
 func TestOwnAddress(t *testing.T) {
