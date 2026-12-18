@@ -9,18 +9,23 @@
  * option parsing and EINTR handling are tightened. Nothing of Amazon's is in
  * this file.
  *
- *   pryon_stream [-A bytes] [-m manifest] [-M ntt-mode] [-L level] [-p name=value]... [-c fd] [-k KEYWORD] [-v]
+ *   pryon_stream [-A bytes] [-m manifest]... [-M ntt-mode] [-L level] [-p name=value]... [-c fd] [-k KEYWORD] [-v]
  *
- *   KW <keyword> <type> <begin> <end>   a result: type 2 accept, 0 a candidate
+ *   KW <keyword> <type> <begin> <end> [<set>]
+ *                                       a result: type 2 accept, 0 a candidate
  *                                       the classifier rejected (near miss);
- *                                       begin/end in samples from stream start
- *   RESTART <n> <ok|failed>             the engine ended its decoder and it was
- *                                       recreated (at most once per second while
- *                                       recreation fails)
- *   READY / END <samples>               the decoder is ready; stdin ended
+ *                                       begin/end in samples from stream start;
+ *                                       <set> (0-based, the -m it came from) is
+ *                                       written only when more than one -m is given
+ *   RESTART <n> <ok|failed>             the engine ended a decoder and it was
+ *                                       recreated (at most once per second per
+ *                                       decoder while recreation fails)
+ *   READY / END <samples>               the decoders are ready; stdin ended
  *
  * -A sets RLIMIT_AS (soft and hard, in bytes) before dlopen.
- * -m sets the manifest path inside the chroot (default en-US ALEXA).
+ * -m sets a manifest path inside the chroot (default en-US ALEXA). Given more than
+ *    once (up to MAXSETS), the one engine loads each model set and runs one decoder
+ *    per set on the same audio, so two words cost one engine, not two.
  * -M sets the NTT configuration mode (requires PryonDecoder_SetNttConfiguration).
  * -L sets the maximum Pryon log level written to stderr (default 2; higher
  *    values pass more verbose library messages; -v still forwards all levels).
@@ -53,6 +58,7 @@
 #include <unistd.h>
 
 #define MAXCH 32
+#define MAXSETS 4
 
 typedef struct {
     int32_t encoding, sampleRate, bitsPerSample, numChannels, channelTypes[MAXCH];
@@ -140,13 +146,27 @@ static int set_prop(const char *kv) {
     return 1;
 }
 
+/* One decoder per model set, all fed the same audio. */
+typedef struct {
+    const char *manifest;
+    char ms[16];         /* model set name */
+    char dec[32];        /* current decoder name: "s<set>-dec-<serial>" */
+    uint64_t base;       /* stream sample offset where the current decoder started */
+    uint64_t at;         /* samples pushed to the current decoder */
+    long long next;      /* earliest time (ms) to try recreating a refused decoder */
+    int dead;            /* the decoder is gone and not yet recreated */
+} Set;
+
+static Set sets[MAXSETS];
+static int nsets;
+
 static int ctl = -1;
 static char cbuf[256];
 static size_t clen;
 
 /* Drain any complete "name=value" lines from the non-blocking control fd and
- * push changes to the active decoder. */
-static void read_ctl(const char *dec, int dead) {
+ * push changes to every live decoder. */
+static void read_ctl(void) {
     ssize_t r;
     int changed = 0;
     while (ctl >= 0 && clen < sizeof cbuf - 1) {
@@ -170,12 +190,13 @@ static void read_ctl(const char *dec, int dead) {
     if (clen == sizeof cbuf - 1) {
         clen = 0; /* Drop a line too long for any property. */
     }
-    if (changed && !dead) {
-        push_props(dec);
+    for (int i = 0; changed && i < nsets; i++) {
+        if (!sets[i].dead) {
+            push_props(sets[i].dec);
+        }
     }
 }
 
-static uint64_t base;     /* Stream sample offset where the current decoder started. */
 static int verbose;       /* -v: forward all library log lines to stderr. */
 static int log_level = 2; /* -L: max Pryon log level forwarded to stderr (default 2). */
 
@@ -205,12 +226,32 @@ static void on_log(int level, const char *tag, const char *msg) {
     }
 }
 
+/* The set a decoder name ("s<set>-dec-<serial>") belongs to, or -1. */
+static int set_of(const char *dec) {
+    if (!dec || dec[0] != 's' || dec[1] < '0' || dec[1] >= '0' + MAXSETS || dec[2] != '-') {
+        return -1;
+    }
+    return dec[1] - '0';
+}
+
 static void on_enum(const char *dec, EnumRes *r) {
-    (void)dec;
     if (r->keyword && !strcmp(r->keyword, "_WAKEWORDFREE_")) {
         return; /* Turn-taking's internal pseudo-word. */
     }
-    uint64_t b = __atomic_load_n(&base, __ATOMIC_ACQUIRE);
+    int i = set_of(dec);
+    if (i < 0 || i >= nsets) {
+        return;
+    }
+    uint64_t b = __atomic_load_n(&sets[i].base, __ATOMIC_ACQUIRE);
+    if (nsets > 1) {
+        say("KW %s %d %llu %llu %d\n",
+            r->keyword ? r->keyword : "?",
+            r->type,
+            (unsigned long long)(b + r->begin),
+            (unsigned long long)(b + r->end),
+            i);
+        return;
+    }
     say("KW %s %d %llu %llu\n",
         r->keyword ? r->keyword : "?",
         r->type,
@@ -273,14 +314,10 @@ int main(int argc, char **argv) {
         fflush(stderr);
     }
 
-    const char *manifest = "/system/local/models/keyword/en-US/ALEXA/pryon.manifest";
-    const char *ms = "stream-ms";
     const char *keyword = NULL;
-    char dec[32];
     rlim_t as_limit = 0;
     int as_limit_set = 0;
-    int mode = 0, mode_set = 0, opt, serial = 0, dead = 0, restarts = 0;
-    long long next = 0;
+    int mode = 0, mode_set = 0, opt, serial = 0, restarts = 0;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -292,7 +329,11 @@ int main(int argc, char **argv) {
             }
             as_limit_set = 1;
         } else if (opt == 'm') {
-            manifest = optarg;
+            if (nsets == MAXSETS) {
+                fprintf(stderr, "too many -m model sets (max %d)\n", MAXSETS);
+                return 1;
+            }
+            sets[nsets++].manifest = optarg;
         } else if (opt == 'M') {
             if (parse_int(optarg, &mode) != 0) {
                 fprintf(stderr, "invalid -M value: %s\n", optarg);
@@ -321,12 +362,15 @@ int main(int argc, char **argv) {
             keyword = optarg;
         } else {
             fprintf(stderr,
-                    "usage: %s [-A bytes] [-m manifest] [-M ntt-mode] [-L level] [-p name=value]... [-c fd] [-k KEYWORD] [-v] < s16le-16k-mono\n",
+                    "usage: %s [-A bytes] [-m manifest]... [-M ntt-mode] [-L level] [-p name=value]... [-c fd] [-k KEYWORD] [-v] < s16le-16k-mono\n",
                     argv[0]);
             return 1;
         }
     }
     (void)keyword;
+    if (nsets == 0) {
+        sets[nsets++].manifest = "/system/local/models/keyword/en-US/ALEXA/pryon.manifest";
+    }
 
     if (as_limit_set) {
         struct rlimit rl;
@@ -385,26 +429,29 @@ int main(int argc, char **argv) {
 
     SetLog(on_log);
     SetEnum(on_enum);
-    if (MsNew(ms, manifest, "")) {
-        fprintf(stderr, "model set refused: %s\n", manifest);
-        return 3;
-    }
-
     Fmt fmt;
     FmtDefault(&fmt);
-    snprintf(dec, sizeof dec, "stream-dec-%d", ++serial);
-    if (DecNew(dec, ms, "pryon", fmt, "{}")) {
-        fprintf(stderr, "decoder refused\n");
-        return 3;
+    for (int i = 0; i < nsets; i++) {
+        Set *st = &sets[i];
+        snprintf(st->ms, sizeof st->ms, "stream-ms-%d", i);
+        if (MsNew(st->ms, st->manifest, "")) {
+            fprintf(stderr, "model set refused: %s\n", st->manifest);
+            return 3;
+        }
+        snprintf(st->dec, sizeof st->dec, "s%d-dec-%d", i, ++serial);
+        if (DecNew(st->dec, st->ms, "pryon", fmt, "{}")) {
+            fprintf(stderr, "decoder refused: %s\n", st->manifest);
+            return 3;
+        }
+        if (mode && SetNtt) {
+            SetNtt(st->dec, mode);
+        }
+        push_props(st->dec);
     }
-    if (mode && SetNtt) {
-        SetNtt(dec, mode);
-    }
-    push_props(dec);
     say("READY\n");
 
     int16_t buf[160];
-    uint64_t total = 0, at = 0;
+    uint64_t total = 0;
     for (;;) {
         size_t got = 0;
         while (got < sizeof buf) {
@@ -425,38 +472,44 @@ int main(int argc, char **argv) {
             break;
         }
         total += n;
-        read_ctl(dec, dead);
-        if (!dead && !Push(dec, at, buf, n)) {
-            at += n;
-            continue;
-        }
+        read_ctl();
+        for (int i = 0; i < nsets; i++) {
+            Set *st = &sets[i];
+            if (!st->dead && !Push(st->dec, st->at, buf, n)) {
+                st->at += n;
+                continue;
+            }
 
-        /* Decoder refused the block (burst guard) or was dead: recreate at most once per second. */
-        long long t = now_ms();
-        if (t < next) {
-            continue;
+            /* This decoder refused the block (burst guard) or was dead: recreate it at most once per
+             * second. The others carry on untouched. */
+            long long t = now_ms();
+            if (t < st->next) {
+                continue;
+            }
+            st->next = t + 1000;
+            if (!st->dead) {
+                DecDel(st->dec);
+            }
+            snprintf(st->dec, sizeof st->dec, "s%d-dec-%d", i, ++serial);
+            __atomic_store_n(&st->base, total, __ATOMIC_RELEASE);
+            st->at = 0;
+            st->dead = DecNew(st->dec, st->ms, "pryon", fmt, "{}") != 0;
+            if (!st->dead && mode && SetNtt) {
+                SetNtt(st->dec, mode);
+            }
+            if (!st->dead) {
+                push_props(st->dec);
+            }
+            say("RESTART %d %s\n", ++restarts, st->dead ? "failed" : "ok");
         }
-        next = t + 1000;
-        if (!dead) {
-            DecDel(dec);
-        }
-        snprintf(dec, sizeof dec, "stream-dec-%d", ++serial);
-        __atomic_store_n(&base, total, __ATOMIC_RELEASE);
-        at = 0;
-        dead = DecNew(dec, ms, "pryon", fmt, "{}") != 0;
-        if (!dead && mode && SetNtt) {
-            SetNtt(dec, mode);
-        }
-        if (!dead) {
-            push_props(dec);
-        }
-        say("RESTART %d %s\n", ++restarts, dead ? "failed" : "ok");
     }
 
     say("END %llu\n", (unsigned long long)total);
     sleep(1); /* Allow final asynchronous callbacks to flush before exit. */
-    if (!dead) {
-        DecDel(dec);
+    for (int i = 0; i < nsets; i++) {
+        if (!sets[i].dead) {
+            DecDel(sets[i].dec);
+        }
     }
     /* _exit: the library's static destructors would otherwise abort ("destruction with joinable worker
      * thread") after the stream has ended cleanly. */

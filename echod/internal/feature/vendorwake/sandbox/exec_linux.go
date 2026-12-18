@@ -184,12 +184,15 @@ func execChild(cfg ChildConfig, ops childOps) error {
 	// the adopted vendor linker and libc run before pryon_stream's main sets it
 	// and could skip or undo it, so without a memory cgroup the cap holds for
 	// libpryon only, not against the vendor linker or libc.
-	args := make([]string, 0, 5+2*len(cfg.Properties)+1)
+	args := make([]string, 0, 5+2*len(cfg.ExtraManifests)+2*len(cfg.Properties)+1)
 	args = append(args, "/pryon_stream")
 	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
 		args = append(args, "-A", strconv.FormatUint(cfg.MemoryLimitBytes, 10))
 	}
 	args = append(args, "-m", cfg.Manifest)
+	for _, m := range cfg.ExtraManifests {
+		args = append(args, "-m", m)
+	}
 	for _, prop := range cfg.Properties {
 		args = append(args, "-p", prop)
 	}

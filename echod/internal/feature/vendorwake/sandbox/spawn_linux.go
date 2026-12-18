@@ -495,16 +495,18 @@ func verifyHostInputs(store string, cc ChildConfig) error {
 		return err
 	}
 
-	hostManifest := filepath.Join(filepath.Clean(store), DirName, filepath.FromSlash(strings.TrimPrefix(cc.Manifest, "/")))
-	if err := rejectSymlinkPath(hostManifest); err != nil {
-		return fmt.Errorf("manifest %s (host %s): %w", cc.Manifest, hostManifest, err)
-	}
-	mst, err := os.Lstat(hostManifest)
-	if err != nil {
-		return fmt.Errorf("manifest %s (host %s): %w", cc.Manifest, hostManifest, err)
-	}
-	if !mst.Mode().IsRegular() {
-		return fmt.Errorf("manifest %s is not a regular file", cc.Manifest)
+	for _, m := range append([]string{cc.Manifest}, cc.ExtraManifests...) {
+		hostManifest := filepath.Join(filepath.Clean(store), DirName, filepath.FromSlash(strings.TrimPrefix(m, "/")))
+		if err := rejectSymlinkPath(hostManifest); err != nil {
+			return fmt.Errorf("manifest %s (host %s): %w", m, hostManifest, err)
+		}
+		mst, err := os.Lstat(hostManifest)
+		if err != nil {
+			return fmt.Errorf("manifest %s (host %s): %w", m, hostManifest, err)
+		}
+		if !mst.Mode().IsRegular() {
+			return fmt.Errorf("manifest %s is not a regular file", m)
+		}
 	}
 	return nil
 }

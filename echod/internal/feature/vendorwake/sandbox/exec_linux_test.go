@@ -196,6 +196,28 @@ func TestExecChildTraceStepsInOrder(t *testing.T) {
 	}
 }
 
+func TestExecChildPassesEveryManifest(t *testing.T) {
+	ops := newFakeChildOps()
+	cfg := ChildConfig{
+		StoreSystem:      "/data/misc/techo5/vendor-wake/system",
+		HelperPath:       DefaultHelperPath,
+		Manifest:         "/system/local/models/keyword/en-US/ALEXA/pryon.manifest",
+		ExtraManifests:   []string{"/system/local/models/keyword/en-US/COMPUTER/pryon.manifest"},
+		RootDir:          DefaultRootDir,
+		UID:              DefaultUID,
+		GID:              DefaultGID,
+		ParentPID:        1234,
+		MemoryLimitBytes: DefaultMemoryLimitBytes,
+	}
+	if err := execChild(cfg, ops); !errors.Is(err, errFakeExecReached) {
+		t.Fatalf("execChild err = %v, want errFakeExecReached", err)
+	}
+	wantArgs := []string{"/pryon_stream", "-A", "536870912", "-m", cfg.Manifest, "-m", cfg.ExtraManifests[0]}
+	if !slices.Equal(ops.execArgs, wantArgs) {
+		t.Errorf("execArgs = %v, want %v", ops.execArgs, wantArgs)
+	}
+}
+
 func TestExecChildNoTraceAndNoMemoryLimit(t *testing.T) {
 	ops := newFakeChildOps()
 

@@ -125,8 +125,12 @@ const (
 	// FrameSamples is one 20 ms frame at 16 kHz.
 	FrameSamples = SampleRate / 50
 
-	requiredLocale      = "en-US"
-	keywordWord         = "ALEXA"
+	requiredLocale = "en-US"
+	keywordWord    = "ALEXA"
+
+	// MaxModelSets is how many model sets one helper runs at once (pryon_stream's MAXSETS): one
+	// engine with a decoder per set on the same audio, so two words cost one engine, not two.
+	MaxModelSets        = 4
 	maxChildConfigBytes = 16 * 1024
 	maxPropNameLen      = 31
 	maxKeywordLen       = 32
@@ -150,6 +154,10 @@ type Config struct {
 	// Manifest is the model manifest path inside the chroot, such as
 	// /system/local/models/keyword/en-US/ALEXA/pryon.manifest.
 	Manifest string
+	// ExtraManifests are further model sets the same helper runs beside Manifest (at most
+	// MaxModelSets-1). With any, each KW line says which set it came from (Detection.Set: 0 for
+	// Manifest, 1.. for these in order).
+	ExtraManifests []string
 	// RootDir is the directory where the child mounts its private tmpfs root.
 	// Defaults to DefaultRootDir when empty.
 	RootDir string
@@ -189,26 +197,40 @@ type Config struct {
 // Detection is one keyword result written by pryon_stream on stdout.
 // Type 2 is an accepted detection; type 0 is a candidate rejected by the
 // classifier (near miss). Begin and End are sample offsets from stream start.
+// Set is the model set it came from: 0 for Config.Manifest, 1.. for
+// Config.ExtraManifests in order (always 0 with a single set).
 type Detection struct {
 	Keyword string
 	Type    int
 	Begin   uint64
 	End     uint64
+	Set     int
 }
 
 // DefaultManifest returns the in-chroot Pryon manifest path for the given
 // locale's ALEXA keyword model set.
 func DefaultManifest(locale string) (string, error) {
+	return WordManifest(locale, keywordWord)
+}
+
+// WordManifest returns the in-chroot Pryon manifest path for the given
+// locale's model set of one word (the folder name in Fire OS, such as ALEXA
+// or COMPUTER).
+func WordManifest(locale, word string) (string, error) {
 	loc := strings.TrimSpace(locale)
 	if !isSafeBaseName(loc) {
 		return "", fmt.Errorf("invalid locale %q", locale)
 	}
-	return path.Join("/system/local/models/keyword", loc, keywordWord, "pryon.manifest"), nil
+	if !isValidKeyword(word) {
+		return "", fmt.Errorf("invalid word %q", word)
+	}
+	return path.Join("/system/local/models/keyword", loc, word, "pryon.manifest"), nil
 }
 
 // ParseKWLine parses one line from pryon_stream's stdout protocol.
 // It returns (det, true, nil) for a valid "KW <keyword> <type> <begin> <end>"
-// line, (Detection{}, false, nil) for non-KW lines (READY, RESTART, END, etc.),
+// line (with a sixth field, the model set, when the helper runs more than one),
+// (Detection{}, false, nil) for non-KW lines (READY, RESTART, END, etc.),
 // and an error for malformed KW lines. An end before begin is passed through: the accept still
 // happened, and the Runner judges whether the engine's positions can be used (#866).
 func ParseKWLine(line string) (Detection, bool, error) {
@@ -218,8 +240,8 @@ func ParseKWLine(line string) (Detection, bool, error) {
 	}
 
 	fields := strings.Fields(trimmed)
-	if len(fields) != 5 {
-		return Detection{}, false, fmt.Errorf("malformed KW line %q: expected 5 fields, got %d", trimmed, len(fields))
+	if len(fields) != 5 && len(fields) != 6 {
+		return Detection{}, false, fmt.Errorf("malformed KW line %q: expected 5 or 6 fields, got %d", trimmed, len(fields))
 	}
 	if !isValidKeyword(fields[1]) {
 		return Detection{}, false, fmt.Errorf("%w %q: must match [A-Z0-9_]{1,%d}", ErrInvalidKeyword, fields[1], maxKeywordLen)
@@ -237,11 +259,19 @@ func ParseKWLine(line string) (Detection, bool, error) {
 	if err != nil {
 		return Detection{}, false, fmt.Errorf("malformed KW end in %q: %w", trimmed, err)
 	}
+	set := 0
+	if len(fields) == 6 {
+		set, err = strconv.Atoi(fields[5])
+		if err != nil || set < 0 || set >= MaxModelSets {
+			return Detection{}, false, fmt.Errorf("malformed KW model set in %q", trimmed)
+		}
+	}
 	return Detection{
 		Keyword: fields[1],
 		Type:    typ,
 		Begin:   begin,
 		End:     end,
+		Set:     set,
 	}, true, nil
 }
 
@@ -274,6 +304,7 @@ type ChildConfig struct {
 	StoreSystem      string   `json:"store_system"`
 	HelperPath       string   `json:"helper_path"`
 	Manifest         string   `json:"manifest"`
+	ExtraManifests   []string `json:"extra_manifests,omitempty"`
 	RootDir          string   `json:"root_dir"`
 	UID              int      `json:"uid"`
 	GID              int      `json:"gid"`
@@ -339,6 +370,7 @@ func (c Config) ToChildConfig() (ChildConfig, error) {
 		StoreSystem:      filepath.Join(filepath.Clean(c.Store), DirName, "system"),
 		HelperPath:       filepath.Clean(c.HelperPath),
 		Manifest:         manifest,
+		ExtraManifests:   append([]string(nil), c.ExtraManifests...),
 		RootDir:          filepath.Clean(rootDir),
 		UID:              c.UID,
 		GID:              c.GID,
@@ -371,12 +403,21 @@ func (c ChildConfig) Validate() error {
 	if c.RootDir == "/" {
 		return errors.New("root_dir must not be /")
 	}
-	if strings.ContainsRune(c.Manifest, 0) {
-		return errors.New("manifest contains NUL byte")
+	if err := checkManifest(c.Manifest); err != nil {
+		return err
 	}
-	cleanManifest := path.Clean(c.Manifest)
-	if cleanManifest != c.Manifest || !strings.HasPrefix(cleanManifest, "/system/") {
-		return fmt.Errorf("manifest %q must be a clean path under /system/", c.Manifest)
+	if len(c.ExtraManifests) > MaxModelSets-1 {
+		return fmt.Errorf("too many extra manifests (%d, max %d)", len(c.ExtraManifests), MaxModelSets-1)
+	}
+	seen := map[string]bool{c.Manifest: true}
+	for _, m := range c.ExtraManifests {
+		if err := checkManifest(m); err != nil {
+			return err
+		}
+		if seen[m] {
+			return fmt.Errorf("manifest %q given twice", m)
+		}
+		seen[m] = true
 	}
 	if err := ValidateReservedID("uid", c.UID); err != nil {
 		return err
@@ -406,6 +447,16 @@ func (c ChildConfig) Validate() error {
 		if err := validateProperty(prop); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func checkManifest(m string) error {
+	if strings.ContainsRune(m, 0) {
+		return errors.New("manifest contains NUL byte")
+	}
+	if clean := path.Clean(m); clean != m || !strings.HasPrefix(clean, "/system/") {
+		return fmt.Errorf("manifest %q must be a clean path under /system/", m)
 	}
 	return nil
 }

@@ -140,6 +140,7 @@ type testOptions struct {
 	noMemoryLimit    bool
 	verbose          bool
 	realtime         bool
+	words            []string
 	trace            bool
 	seccompLog       bool
 }
@@ -163,6 +164,7 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	fs.StringVar(&opts.execPath, "exec", "", "path to vendorwake-exec binary (defaults to this executable)")
 	fs.StringVar(&opts.wavPath, "wav", "", "path to a 16 kHz mono 16-bit PCM WAV file (required)")
 	fs.StringVar(&opts.locale, "locale", "en-US", "keyword model locale inside vendor-wake/")
+	wordsFlag := fs.String("words", "ALEXA", fmt.Sprintf("comma-separated words to run at once in the one helper (folder names such as ALEXA,COMPUTER; at most %d)", sandbox.MaxModelSets))
 	fs.IntVar(&opts.uid, "uid", sandbox.DefaultUID, fmt.Sprintf("unprivileged numeric UID/GID for the sandboxed helper (%d-%d)", sandbox.ReservedUIDMin, sandbox.ReservedUIDMax))
 	fs.IntVar(&asLimitMB, "as-limit-mb", defaultASLimitMB, fmt.Sprintf("RLIMIT_AS cap in MiB for pryon_stream (0 = no RLIMIT_AS, max %d)", maxASLimitMB))
 	fs.BoolVar(&opts.trace, "trace", false, "enable sandbox launcher and helper step tracing on stderr (also VENDORWAKE_TRACE=1)")
@@ -170,7 +172,7 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	fs.BoolVar(&opts.realtime, "realtime", false, "stream at real-time pace (20 ms per chunk) instead of as fast as the helper reads")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
+		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--words ALEXA,COMPUTER] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Spawns the sandboxed pryon_stream helper using adopted files from --store,")
 		fmt.Fprintln(stderr, "streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks, faster than real time unless")
@@ -195,6 +197,14 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	}
 	if opts.wavPath == "" {
 		return testOptions{}, errors.New("--wav is required")
+	}
+	for _, w := range strings.Split(*wordsFlag, ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			opts.words = append(opts.words, w)
+		}
+	}
+	if len(opts.words) == 0 || len(opts.words) > sandbox.MaxModelSets {
+		return testOptions{}, fmt.Errorf("--words takes 1 to %d words, got %d", sandbox.MaxModelSets, len(opts.words))
 	}
 	if err := sandbox.ValidateReservedID("--uid", opts.uid); err != nil {
 		return testOptions{}, err
@@ -239,9 +249,13 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "warning: VENDORWAKE_SECCOMP_LOG=1 enabled; seccomp will log and allow unlisted syscalls")
 	}
 
-	manifest, err := sandbox.DefaultManifest(opts.locale)
-	if err != nil {
-		return err
+	var manifests []string
+	for _, w := range opts.words {
+		m, err := sandbox.WordManifest(opts.locale, w)
+		if err != nil {
+			return err
+		}
+		manifests = append(manifests, m)
 	}
 
 	samples, err := sandbox.ReadWAVPCM16(opts.wavPath)
@@ -256,7 +270,8 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 		Store:            opts.storeDir,
 		HelperPath:       opts.helperPath,
 		ExecPath:         execPath,
-		Manifest:         manifest,
+		Manifest:         manifests[0],
+		ExtraManifests:   manifests[1:],
 		UID:              opts.uid,
 		GID:              opts.uid,
 		MemoryLimitBytes: opts.memoryLimitBytes,
@@ -270,8 +285,8 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 	}
 
 	durationSec := float64(len(samples)) / float64(sandbox.SampleRate)
-	fmt.Fprintf(stdout, "%s: %d samples (%.2fs at %d Hz), locale %s, uid %d\n",
-		opts.wavPath, len(samples), durationSec, sandbox.SampleRate, opts.locale, opts.uid)
+	fmt.Fprintf(stdout, "%s: %d samples (%.2fs at %d Hz), locale %s, words %s, uid %d\n",
+		opts.wavPath, len(samples), durationSec, sandbox.SampleRate, opts.locale, strings.Join(opts.words, ","), opts.uid)
 
 	var (
 		accepts    int
@@ -295,8 +310,12 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 			}
 			beginSec := float64(det.Begin) / float64(sandbox.SampleRate)
 			endSec := float64(det.End) / float64(sandbox.SampleRate)
-			fmt.Fprintf(stdout, "  %-9s keyword=%q type=%d begin=%.3fs end=%.3fs (samples %d..%d)\n",
-				kind, det.Keyword, det.Type, beginSec, endSec, det.Begin, det.End)
+			set := "?"
+			if det.Set >= 0 && det.Set < len(opts.words) {
+				set = opts.words[det.Set]
+			}
+			fmt.Fprintf(stdout, "  %-9s keyword=%q type=%d begin=%.3fs end=%.3fs (samples %d..%d) set=%s\n",
+				kind, det.Keyword, det.Type, beginSec, endSec, det.Begin, det.End, set)
 		}
 	}()
 

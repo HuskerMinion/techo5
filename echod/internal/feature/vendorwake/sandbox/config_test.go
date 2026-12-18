@@ -53,12 +53,33 @@ func TestParseKWLine(t *testing.T) {
 		{
 			name:    "too few fields",
 			line:    "KW ALEXA 2 100",
-			wantErr: "expected 5 fields",
+			wantErr: "expected 5 or 6 fields",
 		},
 		{
 			name:    "too many fields",
+			line:    "KW ALEXA 2 100 200 1 extra",
+			wantErr: "expected 5 or 6 fields",
+		},
+		{
+			name:   "model set given (helper running several)",
+			line:   "KW COMPUTER 2 100 200 1",
+			want:   Detection{Keyword: "COMPUTER", Type: 2, Begin: 100, End: 200, Set: 1},
+			wantKW: true,
+		},
+		{
+			name:    "model set not a number",
 			line:    "KW ALEXA 2 100 200 extra",
-			wantErr: "expected 5 fields",
+			wantErr: "malformed KW model set",
+		},
+		{
+			name:    "model set out of range",
+			line:    "KW ALEXA 2 100 200 4",
+			wantErr: "malformed KW model set",
+		},
+		{
+			name:    "negative model set",
+			line:    "KW ALEXA 2 100 200 -1",
+			wantErr: "malformed KW model set",
 		},
 		{
 			name:    "bad type",
@@ -154,6 +175,64 @@ func TestDefaultManifest(t *testing.T) {
 	for _, bad := range []string{"", ".", "..", "../en-US", "en-US/ALEXA", `en-US\ALEXA`} {
 		if _, err := DefaultManifest(bad); err == nil {
 			t.Errorf("DefaultManifest(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestWordManifest(t *testing.T) {
+	got, err := WordManifest("de-DE", "COMPUTER")
+	if err != nil {
+		t.Fatalf("WordManifest(de-DE, COMPUTER) failed: %v", err)
+	}
+	if want := "/system/local/models/keyword/de-DE/COMPUTER/pryon.manifest"; got != want {
+		t.Errorf("WordManifest(de-DE, COMPUTER) = %q, want %q", got, want)
+	}
+	for _, bad := range []string{"", "computer", "../ALEXA", "ALEXA/STOP", ".."} {
+		if _, err := WordManifest("en-US", bad); err == nil {
+			t.Errorf("WordManifest(en-US, %q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestChildConfigExtraManifests(t *testing.T) {
+	alexa, _ := DefaultManifest("en-US")
+	computer, _ := WordManifest("en-US", "COMPUTER")
+	cfg := Config{
+		Store:          "/data/misc/techo5",
+		HelperPath:     "/usr/local/lib/techo5/pryon_stream",
+		Manifest:       alexa,
+		ExtraManifests: []string{computer},
+		UID:            DefaultUID,
+		GID:            DefaultGID,
+	}
+	cc, err := cfg.ToChildConfig()
+	if err != nil {
+		t.Fatalf("ToChildConfig failed: %v", err)
+	}
+	wire, err := EncodeChildConfig(cc)
+	if err != nil {
+		t.Fatalf("EncodeChildConfig failed: %v", err)
+	}
+	decoded, err := DecodeChildConfig(bytes.NewReader(wire))
+	if err != nil {
+		t.Fatalf("DecodeChildConfig failed: %v", err)
+	}
+	if !slices.Equal(decoded.ExtraManifests, []string{computer}) {
+		t.Errorf("ExtraManifests = %v, want [%s]", decoded.ExtraManifests, computer)
+	}
+
+	for name, extra := range map[string][]string{
+		"duplicate": {alexa},
+		"traversal": {"/system/../etc/passwd"},
+		"outside":   {"/data/m"},
+		"too many":  {computer, computer + "2", computer + "3", computer + "4"},
+		"nul byte":  {"/system/m\x00"},
+		"relative":  {"system/m"},
+	} {
+		c := cc
+		c.ExtraManifests = extra
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: Validate accepted extra manifests %q", name, extra)
 		}
 	}
 }
