@@ -1823,18 +1823,21 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 		api.Removed(id)
 	}
 	if keepState {
+		// Whose they were, for the next install of the owner's own under this id (keptByCatalog). Written
+		// before anything goes, so a removal cut off part way still says it.
+		if rec.Own {
+			if err := writeWhole(filepath.Join(dir, ownKeptMark), nil, 0o600); err != nil {
+				return err
+			}
+		}
 		// Its settings are its own, kept with its state for installing it again (feature/addonapi).
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if e.Name() != "state" && e.Name() != "uid" && e.Name() != "settings.json" {
-				if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-					return err
-				}
+			switch e.Name() {
+			case "state", "uid", "settings.json", ownKeptMark:
+				continue
 			}
-		}
-		// Whose they were, for the next install of the owner's own under this id (keptByCatalog).
-		if rec.Own {
-			if err := writeWhole(filepath.Join(dir, ownKeptMark), nil, 0o600); err != nil {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
 		}

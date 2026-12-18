@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -155,10 +156,25 @@ const ownKeptMark = "kept-own"
 // what it signed in with: an entry nobody looked over does not take them over by naming the same id,
 // as a catalog listing could only by a reviewer's say. What an add-on of the owner's own kept is its
 // own to take up again, as a developer removes and installs theirs over and over.
+//
+// It fails closed: only the mark, or a record that reads whole as this id's and says it is the owner's
+// own, makes what is there the owner's. A record that is left over, cannot be read or is another add-on's
+// (a removal cut off before it was gone, with the add-on's own files already removed, so it is not
+// loaded at start) says nothing of whose the state is, and counts as a catalog add-on's.
 func (m *Manager) keptByCatalog(id string) bool {
 	dir := m.dir(id)
-	if exists(filepath.Join(dir, "installed.json")) || exists(filepath.Join(dir, ownKeptMark)) {
+	if exists(filepath.Join(dir, ownKeptMark)) {
 		return false
+	}
+	rec := filepath.Join(dir, "installed.json")
+	if b, err := os.ReadFile(rec); err == nil {
+		var r record
+		if json.Unmarshal(b, &r) == nil && r.ID == id && r.Own {
+			return false
+		}
+		return true
+	} else if exists(rec) {
+		return true
 	}
 	return exists(filepath.Join(dir, "state")) || exists(filepath.Join(dir, "settings.json"))
 }

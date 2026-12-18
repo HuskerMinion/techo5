@@ -855,6 +855,67 @@ func TestOwnDoesNotTakeOverACatalogAddonsKeptState(t *testing.T) {
 	}
 }
 
+// A removal that keeps state and is cut off part way, with the add-on's files gone but its record still
+// there (so it is not loaded at start), leaves a record that proves nothing: an entry of the owner's own
+// under that id is refused while the record is a catalog add-on's, unreadable or another id's, and
+// taken only for a whole record of the owner's own or the mark.
+func TestOwnDoesNotTakeOverAPartlyRemovedCatalogAddon(t *testing.T) {
+	r, h := ownRig(t)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	dir := r.dir("techo5-plex")
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"token":"plex"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catRec, err := os.ReadFile(filepath.Join(dir, "installed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Remove("techo5-plex", true); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(dir, ownKeptMark)) {
+		t.Fatal("a catalog add-on's removal left the mark of the owner's own")
+	}
+	r.serve(catalog.Catalog{Format: 1, Serial: 2, Addons: []catalog.Addon{}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.put(t, entry("techo5-plex", r.version("techo5-plex", "0.2.0", nil)))
+	var own record
+	if err := json.Unmarshal(catRec, &own); err != nil {
+		t.Fatal(err)
+	}
+	own.Own = true
+	ownRec, _ := json.Marshal(own)
+	other := own
+	other.ID = "someone-else"
+	otherRec, _ := json.Marshal(other)
+	for _, c := range []struct {
+		name string
+		rec  []byte
+		ok   bool
+	}{
+		{"the catalog add-on's record", catRec, false},
+		{"an unreadable record", []byte("{not json"), false},
+		{"another id's record of the owner's own", otherRec, false},
+		{"a whole record of the owner's own", ownRec, true},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "installed.json"), c.rec, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := r.m.LookOwn(context.Background(), ownURL)
+		if c.ok && err != nil {
+			t.Errorf("%s: refused: %v", c.name, err)
+		}
+		if !c.ok && !errors.Is(err, ErrOwnKept) {
+			t.Errorf("%s: want ErrOwnKept, got %v", c.name, err)
+		}
+	}
+}
+
 // A record written for an update or a switch keeps the mark and the address: nothing after the install
 // clears them, and a supervisor started again reads them back.
 func TestOwnMarkOutlivesAnUpdateAndARestart(t *testing.T) {
