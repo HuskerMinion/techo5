@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ type fakeSession struct {
 	ended   int
 	goOns   int
 	results []string
+	notes   []string
 	closed  bool
 	events  chan realtime.Event
 }
@@ -40,6 +42,12 @@ func (s *fakeSession) EndOfSpeech() error { s.mu.Lock(); s.ended++; s.mu.Unlock(
 func (s *fakeSession) ToolResult(id, name, out string) error {
 	s.mu.Lock()
 	s.results = append(s.results, name+"="+out)
+	s.mu.Unlock()
+	return nil
+}
+func (s *fakeSession) Note(text string) error {
+	s.mu.Lock()
+	s.notes = append(s.notes, text)
 	s.mu.Unlock()
 	return nil
 }
@@ -564,4 +572,160 @@ func TestAStartForAStoppedTurnOpensNothing(t *testing.T) {
 	// The next turn's start opens one.
 	_ = g.r.startFrom(g.r.generation())
 	g.waitDial(t)
+}
+
+// slowMCP is Home Assistant running a script that takes longer than haToolWait: its call answers once
+// released, and says whether its context was still live then, and how long it was given.
+type slowMCP struct {
+	fakeMCP
+	release  chan struct{}
+	out      string
+	failed   bool
+	finished chan error // the call's context's error when it answered
+	gave     chan time.Duration
+}
+
+func newSlowMCP(out string, failed bool) *slowMCP {
+	return &slowMCP{release: make(chan struct{}), out: out, failed: failed,
+		finished: make(chan error, 1), gave: make(chan time.Duration, 1)}
+}
+
+func (m *slowMCP) Call(ctx context.Context, name string, _ map[string]any) (string, bool, error) {
+	if d, ok := ctx.Deadline(); ok {
+		m.gave <- time.Until(d)
+	} else {
+		m.gave <- 0
+	}
+	<-m.release
+	m.finished <- ctx.Err()
+	return m.out, m.failed, nil
+}
+
+// slowHA is a rig whose Home Assistant is m, with haToolWait short and haCallCap long.
+func slowHA(t *testing.T, m *slowMCP) *rtRig {
+	t.Helper()
+	g := newRTRig(t)
+	g.r.mcpFor = func(string) mcpClient { return m }
+	wasWait, wasCap := haToolWait, haCallCap
+	haToolWait, haCallCap = 30*time.Millisecond, 5*time.Second
+	t.Cleanup(func() { haToolWait, haCallCap = wasWait, wasCap })
+	return g
+}
+
+func (s *fakeSession) snapshot() (results, notes []string, ended int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.results...), append([]string(nil), s.notes...), s.ended
+}
+
+func lateKept(g *rtRig) int {
+	g.r.mu.Lock()
+	defer g.r.mu.Unlock()
+	if g.r.turn == nil {
+		return 0
+	}
+	return len(g.r.turn.late)
+}
+
+// A Home Assistant script slower than haToolWait (#1084) is answered as still running, not as failed; the
+// call goes on in the background with haCallCap, and how it finished goes to the model with the next end
+// of speech in the same session (a follow-up), before the turn's end, once.
+func TestASlowHomeAssistantToolFinishesLate(t *testing.T) {
+	for _, c := range []struct {
+		name, out string
+		failed    bool
+		want      string
+	}{
+		{"success", "Started the truck", false, "Its result: Started the truck)"},
+		{"failure", "The vehicle did not answer", true, "Its result: error: The vehicle did not answer)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newSlowMCP(c.out, c.failed)
+			g := slowHA(t, m)
+			_ = g.r.Start("")
+			s := g.waitDial(t)
+			_ = g.r.End()
+			s.events <- realtime.Event{Kind: realtime.Call, CallID: "c1", Name: "HassTurnOn", Args: `{}`}
+			waitUntilT(t, func() bool { r, _, _ := s.snapshot(); return len(r) == 1 })
+			if r, _, _ := s.snapshot(); r[0] != "HassTurnOn="+stillRunning {
+				t.Fatalf("answered %q, want it still running", r[0])
+			}
+			if gave := <-m.gave; gave < 4*time.Second {
+				t.Errorf("the call was given %v, want haCallCap", gave)
+			}
+
+			// The model says it is under way; the follow-up keeps the session; the script finishes.
+			if err := g.r.resume(g.r.generation()); err != nil {
+				t.Fatal(err)
+			}
+			close(m.release)
+			if err := <-m.finished; err != nil {
+				t.Fatalf("the call was cut off: %v", err)
+			}
+			waitUntilT(t, func() bool { return lateKept(g) == 1 })
+			if _, notes, _ := s.snapshot(); len(notes) != 0 {
+				t.Fatalf("told before the turn's end: %v", notes)
+			}
+			_ = g.r.End()
+			_, notes, ended := s.snapshot()
+			if len(notes) != 1 || !strings.Contains(notes[0], "HassTurnOn") || !strings.Contains(notes[0], c.want) {
+				t.Fatalf("notes %q, want one with %q", notes, c.want)
+			}
+			if ended != 2 {
+				t.Fatalf("ends of speech %d, want 2", ended)
+			}
+			// Told once.
+			_ = g.r.resume(g.r.generation())
+			_ = g.r.End()
+			if _, notes, _ := s.snapshot(); len(notes) != 1 {
+				t.Fatalf("told again: %q", notes)
+			}
+		})
+	}
+}
+
+// A session that ends before the script finishes does not end the call: Home Assistant would stop the
+// script with it. The outcome is only logged, and never goes into a later turn's session.
+func TestASlowHomeAssistantToolOutlivesItsSession(t *testing.T) {
+	m := newSlowMCP("Started the truck", false)
+	g := slowHA(t, m)
+	_ = g.r.Start("")
+	s := g.waitDial(t)
+	_ = g.r.End()
+	s.events <- realtime.Event{Kind: realtime.Call, CallID: "c1", Name: "HassTurnOn", Args: `{}`}
+	waitUntilT(t, func() bool { r, _, _ := s.snapshot(); return len(r) == 1 })
+	<-m.gave
+
+	_ = g.r.Stop()
+	g.r.counting.Wait()
+	_ = g.r.Start("")
+	s2 := g.waitDial(t)
+	waitUntilT(t, func() bool { g.r.mu.Lock(); defer g.r.mu.Unlock(); return g.r.turn != nil })
+
+	close(m.release)
+	if err := <-m.finished; err != nil {
+		t.Fatalf("the call ended with its session: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond) // the outcome is handled on a goroutine of its own
+	if n := lateKept(g); n != 0 {
+		t.Fatalf("an ended session's outcome kept for the next: %d", n)
+	}
+	_ = g.r.End()
+	_, n1, _ := s.snapshot()
+	_, n2, _ := s2.snapshot()
+	if len(n1)+len(n2) != 0 {
+		t.Fatalf("told after its session ended: %q %q", n1, n2)
+	}
+}
+
+// A Home Assistant tool that answers within haToolWait is answered as before, with its own result.
+func TestAQuickHomeAssistantToolIsWaitedFor(t *testing.T) {
+	g := newRTRig(t)
+	_ = g.r.Start("")
+	s := g.waitDial(t)
+	s.events <- realtime.Event{Kind: realtime.Call, CallID: "c1", Name: "HassTurnOn", Args: `{}`}
+	waitUntilT(t, func() bool { r, _, _ := s.snapshot(); return len(r) == 1 })
+	if r, _, _ := s.snapshot(); r[0] != "HassTurnOn=done HassTurnOn" {
+		t.Fatalf("answered %q", r[0])
+	}
 }

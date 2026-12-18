@@ -104,6 +104,17 @@ func (o openAI) toolResult(callID, name, output string) []any {
 	}}}
 }
 
+// note is a message added to the conversation: with turn detection off, nothing answers it until the
+// response EndOfSpeech asks for.
+func (o openAI) note(text string) []any {
+	if text == "" {
+		return nil
+	}
+	return []any{map[string]any{"type": "conversation.item.create", "item": map[string]any{
+		"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": text}},
+	}}}
+}
+
 // goOn asks for the next response: one, after all of a response's calls are answered, since a second
 // while one is going is refused.
 func (o openAI) goOn() []any { return []any{map[string]any{"type": "response.create"}} }

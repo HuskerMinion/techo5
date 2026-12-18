@@ -136,6 +136,15 @@ func (g *gemini) toolResult(callID, name, output string) []any {
 	}}}}
 }
 
+// note is realtime text, inside the user's activity: part of the turn being heard, never an interruption.
+// Outside an activity nothing is sent, since text there would be a turn of its own, answered.
+func (g *gemini) note(text string) []any {
+	if !g.active || text == "" {
+		return nil
+	}
+	return []any{map[string]any{"realtimeInput": map[string]any{"text": text}}}
+}
+
 // hear keeps a piece of what was heard. Gemini sends the words as they are made out, a few letters at a
 // time ("Ho", "w", " are"), and can go on after its answer has begun: they are said as one Heard at the
 // end of the turn (flush), so nothing takes a piece for the whole question.

@@ -31,10 +31,13 @@ const (
 
 	// maxTools is the most tools taken from a server.
 	maxTools = 128
-
-	// callWithin is how long one request may take.
-	callWithin = 15 * time.Second
 )
+
+// callWithin is how long one request may take when its context gives no deadline of its own. A caller
+// that sets one decides: a Home Assistant script can run for a minute or more, and the request is the
+// script's lifeline, since Home Assistant stops a script whose caller hung up (#1084). A variable for the
+// tests.
+var callWithin = 15 * time.Second
 
 // Tool is one of the server's tools.
 type Tool struct {
@@ -67,8 +70,8 @@ type Client struct {
 
 // New is a client for a server's address and token.
 func New(url, token string) *Client {
+	// No Timeout on the client: every request is bounded by its context (post).
 	return &Client{URL: url, Token: token, HTTP: &http.Client{
-		Timeout: callWithin,
 		// The token goes to the address given, never on to one a redirect names.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -197,8 +200,11 @@ func (c *Client) post(ctx context.Context, m request, id int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, callWithin)
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, callWithin)
+		defer cancel()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err

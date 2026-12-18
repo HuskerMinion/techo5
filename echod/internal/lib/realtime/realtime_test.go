@@ -515,3 +515,53 @@ func TestGeminiFollowUpSendsActivityStart(t *testing.T) {
 		t.Fatalf("wire sequence =\n  %s\nwant\n  %s", got, want)
 	}
 }
+
+// A note goes in the conversation and asks for no answer of its own (#1084): for Gemini as realtime text
+// inside the open activity, before its end, never as clientContent, which would cut into an answer being
+// spoken; and nothing at all outside an activity. For OpenAI, a message item with no response.create.
+func TestANoteAsksForNoAnswer(t *testing.T) {
+	f := &fakeServer{script: func(m map[string]any) []string {
+		if _, ok := m["setup"]; ok {
+			return []string{`{"setupComplete":{}}`}
+		}
+		return nil
+	}}
+	addr := f.start(t)
+	s, err := Dial(context.Background(), Config{Provider: Gemini, Endpoint: addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = s.Note("the script finished")
+	_ = s.EndOfSpeech()
+	_ = s.Note("outside a turn: not sent")
+	for i := 0; i < 500 && len(f.sent()) < 4; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	got := f.sent()
+	if len(got) != 4 {
+		t.Fatalf("sent %s", fmtJSON(got))
+	}
+	ri, _ := got[2]["realtimeInput"].(map[string]any)
+	if ri == nil || ri["text"] != "the script finished" {
+		t.Errorf("the note was not realtime text in the turn: %s", fmtJSON(got[2]))
+	}
+	if _, ok := got[3]["realtimeInput"].(map[string]any)["activityEnd"]; !ok {
+		t.Errorf("the turn did not end after the note: %s", fmtJSON(got[3]))
+	}
+	for _, m := range got {
+		if _, ok := m["clientContent"]; ok {
+			t.Errorf("a note as clientContent: %s", fmtJSON(m))
+		}
+	}
+
+	o := openAI{}.note("the script finished")
+	if len(o) != 1 || !strings.Contains(fmtJSON(o[0]), `"type":"conversation.item.create"`) ||
+		!strings.Contains(fmtJSON(o[0]), `"role":"user"`) || strings.Contains(fmtJSON(o[0]), "response.create") {
+		t.Errorf("openai note %s", fmtJSON(o))
+	}
+	if (openAI{}).note("") != nil {
+		t.Error("an empty note sent")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fake is a server like Home Assistant's: a session id from initialize, a token it checks, and answers
@@ -126,5 +127,37 @@ func TestNoRedirect(t *testing.T) {
 	}
 	if got {
 		t.Fatal("the token followed a redirect")
+	}
+}
+
+// A request is bounded by callWithin only when its context sets no deadline: a caller that gives one
+// (realtime voice, for a slow Home Assistant script, #1084) has the request kept open that long.
+func TestACallersDeadlineDecides(t *testing.T) {
+	was := callWithin
+	callWithin = 50 * time.Millisecond
+	t.Cleanup(func() { callWithin = was })
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID *int `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		select {
+		case <-time.After(200 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":"started"}]}}`, *m.ID)
+	}))
+	t.Cleanup(slow.Close)
+
+	if _, _, err := New(slow.URL, "secret").Call(context.Background(), "script__slow", nil); err == nil {
+		t.Fatal("a request with no deadline of its own outlived callWithin")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	text, failed, err := New(slow.URL, "secret").Call(ctx, "script__slow", nil)
+	if err != nil || failed || text != "started" {
+		t.Fatalf("a request within its caller's deadline: %q %v %v", text, failed, err)
 	}
 }

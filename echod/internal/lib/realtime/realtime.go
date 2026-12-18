@@ -87,6 +87,9 @@ type codec interface {
 	audio(pcm16k []int16) any
 	endOfSpeech() []any
 	toolResult(callID, name, output string) []any
+	// note is words for the model's context that ask for no answer of their own, sent while the user's
+	// turn is open (before endOfSpeech): the next answer has them. Nothing where it cannot be said now.
+	note(text string) []any
 	// goOn is what has the model go on once every call's result is in; nothing where it goes on by itself.
 	goOn() []any
 	// ready is whether a message says the session is set up, for a provider that says so (Gemini); a
@@ -254,6 +257,22 @@ func (s *Session) EndOfSpeech() error {
 func (s *Session) ToolResult(callID, name, output string) error {
 	for _, m := range s.codec.toolResult(callID, name, output) {
 		if err := s.write(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Note puts words in the conversation without asking for an answer, for the model to have in the next
+// one: what a call still running when it was answered came to (#1084). It is sent while the person's turn
+// is open, before EndOfSpeech, so it never cuts into an answer being spoken: Gemini's clientContent would
+// (BidiGenerateContentClientContent: "a message here will interrupt any current model generation"), so
+// Gemini has it as realtime text inside the turn's activity, which does not.
+func (s *Session) Note(text string) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	for _, m := range s.codec.note(text) {
+		if err := s.writeLocked(m); err != nil {
 			return err
 		}
 	}
