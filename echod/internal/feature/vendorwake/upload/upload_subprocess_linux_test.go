@@ -124,7 +124,7 @@ func runTestHelperExtract(args []string) error {
 	sw := extractproto.NewStreamWriter(outFile)
 	client := extractproto.NewReadAheadReaderAt(extractproto.NewRangeClient(rangeFile, initMsg.FileSize), initMsg.FileSize)
 
-	fsys, info, err := extract.OpenSystem(client, initMsg.FileSize, extract.DefaultLimits(), nil)
+	fsys, info, err := extract.OpenSystemWords(client, initMsg.FileSize, extract.DefaultLimits(), nil, initMsg.Words)
 	if err != nil {
 		return sw.WriteEnd(extractproto.End{
 			ErrKind: testClassifyErr(err, false),
@@ -154,7 +154,7 @@ func runTestHelperExtract(args []string) error {
 		})
 	}
 
-	staged, err := extract.StageStream(fsys, sw, initMsg.Locales, extract.DefaultStageLimits())
+	staged, err := extract.StageStreamWords(fsys, sw, initMsg.Locales, initMsg.Words, extract.DefaultStageLimits())
 	if err != nil {
 		return sw.WriteEnd(extractproto.End{
 			ErrKind: testClassifyErr(err, true),
@@ -169,6 +169,8 @@ func runTestHelperExtract(args []string) error {
 		ModelFiles: staged.ModelFiles,
 		Bytes:      staged.Bytes,
 		Locales:    staged.Locales,
+		Words:      staged.Words,
+		FoundWords: staged.FoundWords,
 	})
 }
 

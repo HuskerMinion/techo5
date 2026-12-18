@@ -129,7 +129,7 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 	// The readers ask for small pieces; the cache turns them into few, larger range requests.
 	src := extractproto.NewReadAheadReaderAt(client, initMsg.FileSize)
 
-	fsys, info, err := extract.OpenSystem(src, initMsg.FileSize, extract.DefaultLimits(), nil)
+	fsys, info, err := extract.OpenSystemWords(src, initMsg.FileSize, extract.DefaultLimits(), nil, initMsg.Words)
 	if err != nil {
 		return finish(extractproto.End{
 			ErrKind: classifyExtractError(err, false),
@@ -161,7 +161,7 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		return finish(end)
 	}
 
-	staged, err := extract.StageStream(fsys, sw, initMsg.Locales, extract.DefaultStageLimits())
+	staged, err := extract.StageStreamWords(fsys, sw, initMsg.Locales, initMsg.Words, extract.DefaultStageLimits())
 	if err != nil {
 		return finish(extractproto.End{
 			ErrKind: classifyExtractError(err, true),
@@ -176,6 +176,8 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		ModelFiles: staged.ModelFiles,
 		Bytes:      staged.Bytes,
 		Locales:    staged.Locales,
+		Words:      staged.Words,
+		FoundWords: staged.FoundWords,
 	})
 }
 

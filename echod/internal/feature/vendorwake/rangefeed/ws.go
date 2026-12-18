@@ -19,6 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 const (
@@ -46,6 +48,8 @@ type Hello struct {
 	Token string `json:"token"`
 	Size  int64  `json:"size"`
 	Name  string `json:"name,omitempty"`
+	// Words is the words besides Alexa the owner ticked to copy (folder names such as COMPUTER).
+	Words []string `json:"words,omitempty"`
 }
 
 // Progress is sent from the device to the browser as {"op":"progress",...}.
@@ -67,6 +71,16 @@ type Done struct {
 	UnseenBuild  bool     `json:"unseen_build,omitempty"`
 	Locales      []string `json:"locales,omitempty"`
 	Message      string   `json:"message,omitempty"`
+	// Words is the words the file holds besides Alexa, for the owner to tick: each one's folder name,
+	// how it is shown, and whether this device already holds it.
+	Words []DoneWord `json:"words,omitempty"`
+}
+
+// DoneWord is one word a file holds, as Done offers it.
+type DoneWord struct {
+	Word  string `json:"word"`
+	Label string `json:"label"`
+	Held  bool   `json:"held,omitempty"`
 }
 
 // ErrorMsg is sent from the device to the browser as {"op":"error",...} when a job fails.
@@ -570,6 +584,7 @@ type ServeOptions struct {
 type Job struct {
 	Name   string
 	Size   int64
+	Words  []string // the words besides Alexa the owner ticked to copy, checked by readHello
 	Source *Source
 
 	tr *WSTransport
@@ -652,6 +667,7 @@ func ServeConn(ctx context.Context, conn *websocket.Conn, opts ServeOptions, fn 
 	job := &Job{
 		Name:   hello.Name,
 		Size:   hello.Size,
+		Words:  hello.Words,
 		Source: src,
 		tr:     tr,
 	}
@@ -729,6 +745,9 @@ func readHello(ctx context.Context, conn *websocket.Conn, expectedToken string, 
 	}
 	if err := validateFileName(h.Name); err != nil {
 		return Hello{}, err
+	}
+	if _, ok := keywords.Words(h.Words); !ok {
+		return Hello{}, fmt.Errorf("%w: invalid words", ErrFormat)
 	}
 	return h, nil
 }

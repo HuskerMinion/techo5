@@ -22,6 +22,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 const (
@@ -37,8 +39,8 @@ const (
 	MaxTotalBytes     = 80 << 20  // 80 MiB total across all staged files
 	MaxBuildPropBytes = 256 << 10 // 256 KiB cap on build.prop
 	MaxLibs           = 64        // maximum libraries under lib/
-	MaxModelFiles     = 400       // maximum model files under local/models/keyword/*/ALEXA/
-	MaxModelDepth     = 8         // maximum subdirectory depth under ALEXA/
+	MaxModelFiles     = 400       // maximum model files under local/models/keyword/*/<word>/
+	MaxModelDepth     = 8         // maximum subdirectory depth under a word's folder
 	MaxPathLen        = 256       // maximum path length in bytes
 	MaxDirEntries     = 512       // maximum directory entries created on disk
 	MaxLocales        = 256       // maximum locales in Header/Init/End
@@ -142,6 +144,7 @@ type Init struct {
 	FileSize         int64    `json:"file_size"`
 	Board            string   `json:"board"`
 	Locales          []string `json:"locales,omitempty"`
+	Words            []string `json:"words,omitempty"` // words besides Alexa to stage (keywords.Words)
 	RootDir          string   `json:"root_dir,omitempty"`
 	UID              int      `json:"uid,omitempty"`
 	GID              int      `json:"gid,omitempty"`
@@ -168,6 +171,9 @@ func (m Init) Validate() error {
 		if !isSafePathSegment(loc) || len(loc) > 64 {
 			return fmt.Errorf("%w: invalid locale %q", ErrProtocol, loc)
 		}
+	}
+	if _, ok := keywords.Words(m.Words); !ok {
+		return fmt.Errorf("%w: invalid words", ErrProtocol)
 	}
 	if len(m.RootDir) > MaxPathLen || strings.ContainsRune(m.RootDir, 0) {
 		return fmt.Errorf("%w: invalid root_dir", ErrProtocol)
@@ -308,7 +314,12 @@ type End struct {
 	ModelFiles int      `json:"model_files,omitempty"`
 	Bytes      int64    `json:"bytes,omitempty"`
 	Locales    []string `json:"locales,omitempty"`
+	Words      []string `json:"words,omitempty"`       // words besides Alexa staged
+	FoundWords []string `json:"found_words,omitempty"` // words besides Alexa the file holds: what the owner may choose
 }
+
+// MaxFoundWords bounds End's word lists.
+const MaxFoundWords = 64
 
 // Validate checks bounds on all End fields.
 func (e End) Validate() error {
@@ -344,8 +355,21 @@ func (e End) Validate() error {
 			return fmt.Errorf("%w: invalid end locale %q", ErrProtocol, loc)
 		}
 	}
+	for _, list := range [][]string{e.Words, e.FoundWords} {
+		if len(list) > MaxFoundWords {
+			return fmt.Errorf("%w: end words %d exceed %d", ErrLimit, len(list), MaxFoundWords)
+		}
+		for _, w := range list {
+			if !keywords.ValidWord(w) {
+				return fmt.Errorf("%w: invalid end word %q", ErrProtocol, w)
+			}
+		}
+	}
 	return nil
 }
+
+// isModelFolder is whether a keyword folder under a locale may be staged: Alexa, or a word.
+func isModelFolder(name string) bool { return name == keywords.Alexa || keywords.ValidWord(name) }
 
 // EntryCategory classifies a validated staging entry path.
 type EntryCategory int
@@ -398,7 +422,7 @@ func ValidateEntryPath(rel string, isDir bool) (EntryCategory, string, error) {
 		if len(parts) == 4 && parts[0] == "local" && parts[1] == "models" && parts[2] == "keyword" {
 			return CatDir, parts[3], nil
 		}
-		if len(parts) >= 5 && parts[0] == "local" && parts[1] == "models" && parts[2] == "keyword" && parts[4] == "ALEXA" {
+		if len(parts) >= 5 && parts[0] == "local" && parts[1] == "models" && parts[2] == "keyword" && isModelFolder(parts[4]) {
 			subDepth := len(parts) - 5
 			if subDepth > MaxModelDepth {
 				return 0, "", fmt.Errorf("%w: model directory depth %d exceeds %d", ErrLimit, subDepth, MaxModelDepth)
@@ -418,7 +442,7 @@ func ValidateEntryPath(rel string, isDir bool) (EntryCategory, string, error) {
 	if len(parts) == 2 && parts[0] == "lib" {
 		return CatLib, "", nil
 	}
-	if len(parts) >= 6 && parts[0] == "local" && parts[1] == "models" && parts[2] == "keyword" && parts[4] == "ALEXA" {
+	if len(parts) >= 6 && parts[0] == "local" && parts[1] == "models" && parts[2] == "keyword" && isModelFolder(parts[4]) {
 		subDepth := len(parts) - 6
 		if subDepth > MaxModelDepth {
 			return 0, "", fmt.Errorf("%w: model file directory depth %d exceeds %d", ErrLimit, subDepth, MaxModelDepth)

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -240,6 +241,7 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 	var adopted vendorwake.Result
 	err = rangefeed.ServeConn(wsCtx, conn, opts, func(jobCtx context.Context, job *rangefeed.Job) (rangefeed.Done, error) {
 		res, err := upload.RunWithHooks(jobCtx, job, board, store, locales, upload.Hooks{
+			Words:          job.Words,
 			FormatProgress: formatVendorWakeProgress,
 			OnActivity:     touchSession,
 		})
@@ -263,6 +265,10 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		models().SetVendorWords(words)
 		whenIdle.ask() // let Home Assistant refresh what wake words the device can hear
 		dev, _ := upload.BoardFor(board)
+		msg := tr("web_vw_done")
+		if len(job.Words) > 0 {
+			msg = tr("web_vw_words_done")
+		}
 		return rangefeed.Done{
 			Device:       dev,
 			Build:        res.BuildID,
@@ -270,7 +276,8 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 			LinkerSHA256: res.LinkerSHA256,
 			UnseenBuild:  res.UnseenBuild,
 			Locales:      res.Locales,
-			Message:      tr("web_vw_done"),
+			Message:      msg,
+			Words:        vendorWakeDoneWords(res),
 		}, nil
 	})
 	if err != nil {
@@ -282,6 +289,16 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		"pryon_sha256", adopted.PryonSHA256,
 		"linker_sha256", adopted.LinkerSHA256,
 		"unseen_build", adopted.UnseenBuild)
+}
+
+// vendorWakeDoneWords is the words the file holds besides Alexa, for the owner to tick (owner,
+// 2026-12-18: a word is copied only when chosen), with those this device now holds marked.
+func vendorWakeDoneWords(res vendorwake.Result) []rangefeed.DoneWord {
+	var out []rangefeed.DoneWord
+	for _, w := range res.FoundWords {
+		out = append(out, rangefeed.DoneWord{Word: w, Label: vendorwake.PhraseFor(w), Held: slices.Contains(res.Words, w)})
+	}
+	return out
 }
 
 func formatVendorWakeProgress(ev upload.ProgressEvent) string {
@@ -347,30 +364,62 @@ func jsString(s string) string {
 
 // vendorWakeBlock renders the browser-driven Fire OS wake-engine adoption block
 // inside the Wake words section. Callers only invoke it when vendorWakeOfferable
-// is true.
+// is true. A first run copies the engine (with Alexa) and lists the other words
+// the file holds; the owner ticks the ones to copy and a second run, from the same
+// file, copies only those.
 func vendorWakeBlock(w http.ResponseWriter, token string) {
 	fmt.Fprintf(w, `<hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
 	 <p style="margin-top:0"><strong>%s</strong></p>
+	 <p class="note" style="margin-top:.2em">%s</p>
 	 <p class="note" style="margin-top:.2em">%s</p>
 	 <label for="vwfile">%s</label>
 	 <input id="vwfile" type="file">
 	 <p><button type="button" id="vwstart">%s</button>
 	 <button type="button" id="vwcancel" class="quiet" hidden style="margin-left:.5em">%s</button></p>
 	 <p id="vwsays" class="note"></p>
+	 <div id="vwwords" hidden>
+	  <p>%s</p>
+	  <div id="vwwordlist"></div>
+	  <p><button type="button" id="vwcopy">%s</button></p>
+	 </div>
 	 <script>
 	 (() => {
 	   const input = document.getElementById('vwfile');
 	   const start = document.getElementById('vwstart');
 	   const cancel = document.getElementById('vwcancel');
 	   const say = document.getElementById('vwsays');
+	   const wordsBox = document.getElementById('vwwords');
+	   const wordList = document.getElementById('vwwordlist');
+	   const copy = document.getElementById('vwcopy');
+	   const heldNote = %s;
 	   let ws = null;
 	   let finished = false;
 	   const reset = () => {
 	     ws = null;
 	     start.disabled = false;
 	     input.disabled = false;
+	     copy.disabled = false;
 	     cancel.hidden = true;
 	     cancel.disabled = false;
+	   };
+	   const showWords = (words) => {
+	     wordList.textContent = '';
+	     let offer = false;
+	     for (const w of words) {
+	       const row = document.createElement('label');
+	       row.style.display = 'block';
+	       const box = document.createElement('input');
+	       box.type = 'checkbox';
+	       box.value = w.word;
+	       box.checked = !!w.held;
+	       box.disabled = !!w.held;
+	       row.appendChild(box);
+	       row.appendChild(document.createTextNode(' ' + w.label + (w.held ? ' ' + heldNote : '')));
+	       wordList.appendChild(row);
+	       if (!w.held) offer = true;
+	     }
+	     wordsBox.hidden = !offer;
+	     return offer;
 	   };
 	   const sendSlice = async (sock, file, msg) => {
 	     try {
@@ -391,12 +440,13 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	       }
 	     }
 	   };
-	   start.addEventListener('click', () => {
+	   const run = (words) => {
 	     const file = input.files[0];
 	     if (!file) { say.textContent = %s; return; }
 	     finished = false;
 	     start.disabled = true;
 	     input.disabled = true;
+	     copy.disabled = true;
 	     cancel.hidden = false;
 	     cancel.disabled = false;
 	     say.textContent = %s;
@@ -405,7 +455,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	     sock.binaryType = 'arraybuffer';
 	     ws = sock;
 	     sock.addEventListener('open', () => {
-	       sock.send(JSON.stringify({op: 'hello', token: %s, size: file.size, name: file.name}));
+	       sock.send(JSON.stringify({op: 'hello', token: %s, size: file.size, name: file.name, words: words}));
 	     });
 	     sock.addEventListener('message', (ev) => {
 	       if (typeof ev.data !== 'string') return;
@@ -419,7 +469,8 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	         finished = true;
 	         say.textContent = msg.message || %s;
 	         reset();
-	         setTimeout(() => location.reload(), 1500);
+	         // Words left to tick keep the page here; otherwise it shows what the device now offers.
+	         if (!showWords(msg.words || [])) setTimeout(() => location.reload(), 1500);
 	       } else if (msg.op === 'error') {
 	         finished = true;
 	         say.textContent = msg.message || %s;
@@ -433,6 +484,12 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	         reset();
 	       }
 	     });
+	   };
+	   start.addEventListener('click', () => { wordsBox.hidden = true; run([]); });
+	   copy.addEventListener('click', () => {
+	     const words = Array.from(wordList.querySelectorAll('input:checked:not(:disabled)')).map((b) => b.value);
+	     if (!words.length) { say.textContent = %s; return; }
+	     run(words);
 	   });
 	   cancel.addEventListener('click', () => {
 	     if (!ws || finished) return;
@@ -448,9 +505,13 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	 </script>`,
 		tr("web_vw_heading"),
 		tr("web_vw_note"),
+		tr("web_vw_words_language"),
 		tr("web_vw_file_label"),
 		tr("web_vw_start"),
 		tr("web_vw_cancel"),
+		tr("web_vw_words_found"),
+		tr("web_vw_words_copy"),
+		trJS("web_vw_words_held"),
 		trJS("web_vw_err_unreadable"),
 		trJS("web_vw_choose_file"),
 		trJS("web_vw_checking"),
@@ -458,6 +519,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 		trJS("web_vw_done"),
 		trJS("web_vw_err_unreadable"),
 		trJS("web_vw_err_canceled"),
+		trJS("web_vw_words_none"),
 		trJS("web_vw_canceling"),
 	)
 }

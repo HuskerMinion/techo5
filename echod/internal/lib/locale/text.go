@@ -3618,6 +3618,12 @@ var uiEnglish = map[string]string{
 	"web_vw_err_busy":                     "Another file is already being checked. Try again when it finishes.",
 	"web_vw_err_auth":                     "This page is not signed in. Reload the page and try again.",
 	"web_vw_err_unreadable":               "Could not read this file.",
+	"web_vw_words_language":               "Each word is copied in this device's screen language when the file has it in that language, otherwise in US English. For another language, set the Screen language first.",
+	"web_vw_words_found":                  "This file also has these wake words for Amazon's engine. Tick the ones to copy to this device:",
+	"web_vw_words_held":                   "(already on this device)",
+	"web_vw_words_copy":                   "Copy the ticked words",
+	"web_vw_words_none":                   "Tick at least one word first.",
+	"web_vw_words_done":                   "Done. The words are ready to choose as wake words.",
 
 	// The Tessera page: what a tile says it is doing (feature/tessera/view.go).
 	"tessera_running":             "Running",
@@ -6822,6 +6828,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Ja s'està comprovant un altre fitxer. Torneu-ho a provar quan acabi.",
 		"web_vw_err_auth":                     "Aquesta pàgina no té la sessió iniciada. Torneu a carregar la pàgina i proveu-ho de nou.",
 		"web_vw_err_unreadable":               "No s'ha pogut llegir aquest fitxer.",
+		"web_vw_words_language":               "Cada paraula es copia en l'idioma de la pantalla d'aquest dispositiu si el fitxer la té en aquest idioma, i si no, en anglès dels EUA. Per a un altre idioma, canvieu primer l'idioma de la pantalla.",
+		"web_vw_words_found":                  "Aquest fitxer també té aquestes paraules d'activació per al motor d'Amazon. Marqueu les que voleu copiar a aquest dispositiu:",
+		"web_vw_words_held":                   "(ja és en aquest dispositiu)",
+		"web_vw_words_copy":                   "Copia les paraules marcades",
+		"web_vw_words_none":                   "Primer marqueu almenys una paraula.",
+		"web_vw_words_done":                   "Fet. Les paraules ja es poden triar com a paraules d'activació.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -10024,6 +10036,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Ja s'està comprovant un altre fitxer. Torneu-ho a provar quan acabe.",
 		"web_vw_err_auth":                     "Esta pàgina no té la sessió iniciada. Torneu a carregar la pàgina i proveu-ho de nou.",
 		"web_vw_err_unreadable":               "No s'ha pogut llegir este fitxer.",
+		"web_vw_words_language":               "Cada paraula es copia en l'idioma de la pantalla d'este dispositiu si el fitxer la té en eixe idioma, i si no, en anglés dels EUA. Per a un altre idioma, canvieu primer l'idioma de la pantalla.",
+		"web_vw_words_found":                  "Este fitxer també té estes paraules d'activació per al motor d'Amazon. Marqueu les que voleu copiar a este dispositiu:",
+		"web_vw_words_held":                   "(ja és en este dispositiu)",
+		"web_vw_words_copy":                   "Copia les paraules marcades",
+		"web_vw_words_none":                   "Primer marqueu almenys una paraula.",
+		"web_vw_words_done":                   "Fet. Les paraules ja es poden triar com a paraules d'activació.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -13245,6 +13263,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Ya se está comprobando otro archivo. Inténtalo de nuevo cuando termine.",
 		"web_vw_err_auth":                     "Esta página no tiene la sesión iniciada. Recarga la página e inténtalo de nuevo.",
 		"web_vw_err_unreadable":               "No se pudo leer este archivo.",
+		"web_vw_words_language":               "Cada palabra se copia en el idioma de pantalla de este dispositivo si el archivo la tiene en ese idioma; si no, en inglés de EE. UU. Para otro idioma, cambia primero el idioma de pantalla.",
+		"web_vw_words_found":                  "Este archivo también tiene estas palabras de activación para el motor de Amazon. Marca las que quieras copiar a este dispositivo:",
+		"web_vw_words_held":                   "(ya está en este dispositivo)",
+		"web_vw_words_copy":                   "Copiar las palabras marcadas",
+		"web_vw_words_none":                   "Marca al menos una palabra primero.",
+		"web_vw_words_done":                   "Listo. Las palabras ya se pueden elegir como palabras de activación.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -16461,6 +16485,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Un autre fichier est déjà en cours de vérification. Réessayez lorsqu'il aura terminé.",
 		"web_vw_err_auth":                     "Cette page n'est pas connectée. Rechargez la page et réessayez.",
 		"web_vw_err_unreadable":               "Impossible de lire ce fichier.",
+		"web_vw_words_language":               "Chaque mot est copié dans la langue de l'écran de cet appareil si le fichier l'a dans cette langue, sinon en anglais américain. Pour une autre langue, changez d'abord la langue de l'écran.",
+		"web_vw_words_found":                  "Ce fichier contient aussi ces mots d'activation pour le moteur d'Amazon. Cochez ceux à copier sur cet appareil :",
+		"web_vw_words_held":                   "(déjà sur cet appareil)",
+		"web_vw_words_copy":                   "Copier les mots cochés",
+		"web_vw_words_none":                   "Cochez d'abord au moins un mot.",
+		"web_vw_words_done":                   "Terminé. Les mots peuvent maintenant être choisis comme mots d'activation.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -19673,6 +19703,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Xa se está comprobando outro ficheiro. Téntao de novo cando remate.",
 		"web_vw_err_auth":                     "Esta páxina non ten a sesión iniciada. Recarga a páxina e téntao de novo.",
 		"web_vw_err_unreadable":               "Non se puido ler este ficheiro.",
+		"web_vw_words_language":               "Cada palabra cópiase no idioma da pantalla deste dispositivo se o ficheiro a ten nese idioma; se non, en inglés dos EUA. Para outro idioma, cambia primeiro o idioma da pantalla.",
+		"web_vw_words_found":                  "Este ficheiro tamén ten estas palabras de activación para o motor de Amazon. Marca as que queiras copiar a este dispositivo:",
+		"web_vw_words_held":                   "(xa está neste dispositivo)",
+		"web_vw_words_copy":                   "Copiar as palabras marcadas",
+		"web_vw_words_none":                   "Marca polo menos unha palabra primeiro.",
+		"web_vw_words_done":                   "Feito. As palabras xa se poden escoller como palabras de activación.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -22889,6 +22925,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Un altro file è già in fase di controllo. Riprova al termine.",
 		"web_vw_err_auth":                     "Questa pagina non ha effettuato l'accesso. Ricarica la pagina e riprova.",
 		"web_vw_err_unreadable":               "Impossibile leggere questo file.",
+		"web_vw_words_language":               "Ogni parola viene copiata nella lingua dello schermo di questo dispositivo se il file la contiene in quella lingua, altrimenti in inglese americano. Per un'altra lingua, cambia prima la lingua dello schermo.",
+		"web_vw_words_found":                  "Questo file contiene anche queste parole di attivazione per il motore di Amazon. Seleziona quelle da copiare su questo dispositivo:",
+		"web_vw_words_held":                   "(già su questo dispositivo)",
+		"web_vw_words_copy":                   "Copia le parole selezionate",
+		"web_vw_words_none":                   "Seleziona prima almeno una parola.",
+		"web_vw_words_done":                   "Fatto. Le parole ora si possono scegliere come parole di attivazione.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -26895,6 +26937,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                 "Er wordt al een ander bestand gecontroleerd. Probeer het opnieuw zodra dat klaar is.",
 		"web_vw_err_auth":                 "Deze pagina is niet aangemeld. Laad de pagina opnieuw en probeer het nog eens.",
 		"web_vw_err_unreadable":           "Dit bestand kon niet worden gelezen.",
+		"web_vw_words_language":           "Elk woord wordt gekopieerd in de schermtaal van dit apparaat als het bestand het in die taal heeft, anders in Amerikaans-Engels. Stel voor een andere taal eerst de schermtaal in.",
+		"web_vw_words_found":              "Dit bestand heeft ook deze wekwoorden voor de engine van Amazon. Vink aan welke je naar dit apparaat wilt kopiëren:",
+		"web_vw_words_held":               "(al op dit apparaat)",
+		"web_vw_words_copy":               "Aangevinkte woorden kopiëren",
+		"web_vw_words_none":               "Vink eerst minstens één woord aan.",
+		"web_vw_words_done":               "Klaar. De woorden kunnen nu als wekwoord worden gekozen.",
 	},
 	"ja": {
 		"show_microphone_off":                 "マイクオフを表示",
@@ -30057,6 +30105,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "別のファイルをすでに確認中です。終わってからもう一度お試しください。",
 		"web_vw_err_auth":                     "このページはサインインされていません。ページを再読み込みしてもう一度お試しください。",
 		"web_vw_err_unreadable":               "このファイルを読み取れませんでした。",
+		"web_vw_words_language":               "各ウェイクワードは、ファイルにこのデバイスの画面の言語版があればその言語で、なければ米国英語でコピーされます。別の言語にするには、先に画面の言語を変更してください。",
+		"web_vw_words_found":                  "このファイルには Amazon のエンジン用のウェイクワードがほかにもあります。このデバイスにコピーするものにチェックを入れてください:",
+		"web_vw_words_held":                   "(このデバイスにコピー済み)",
+		"web_vw_words_copy":                   "チェックしたワードをコピー",
+		"web_vw_words_none":                   "先に少なくとも 1 つチェックを入れてください。",
+		"web_vw_words_done":                   "完了しました。ウェイクワードとして選べるようになりました。",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -33920,6 +33974,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Eine andere Datei wird bereits geprüft. Versuchen Sie es danach erneut.",
 		"web_vw_err_auth":                     "Diese Seite ist nicht angemeldet. Laden Sie die Seite neu und versuchen Sie es erneut.",
 		"web_vw_err_unreadable":               "Diese Datei konnte nicht gelesen werden.",
+		"web_vw_words_language":               "Jedes Wort wird in der Bildschirmsprache dieses Geräts kopiert, wenn die Datei es in dieser Sprache enthält, sonst in US-Englisch. Für eine andere Sprache zuerst die Bildschirmsprache umstellen.",
+		"web_vw_words_found":                  "Diese Datei enthält auch diese Weckwörter für Amazons Engine. Wähle aus, welche auf dieses Gerät kopiert werden sollen:",
+		"web_vw_words_held":                   "(schon auf diesem Gerät)",
+		"web_vw_words_copy":                   "Ausgewählte Wörter kopieren",
+		"web_vw_words_none":                   "Wähle zuerst mindestens ein Wort aus.",
+		"web_vw_words_done":                   "Fertig. Die Wörter können jetzt als Weckwörter gewählt werden.",
 
 		"tessera_running":             "Läuft",
 		"tessera_tap_to_run":          "Zum Ausführen tippen",
@@ -37121,6 +37181,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Un alt fișier este deja în curs de verificare. Încercați din nou după ce se termină.",
 		"web_vw_err_auth":                     "Această pagină nu este autentificată. Reîncărcați pagina și încercați din nou.",
 		"web_vw_err_unreadable":               "Nu s-a putut citi acest fișier.",
+		"web_vw_words_language":               "Fiecare cuvânt se copiază în limba ecranului acestui dispozitiv dacă fișierul îl are în acea limbă, altfel în engleza americană. Pentru altă limbă, schimbă mai întâi limba ecranului.",
+		"web_vw_words_found":                  "Acest fișier are și aceste cuvinte de trezire pentru motorul Amazon. Bifează-le pe cele de copiat pe acest dispozitiv:",
+		"web_vw_words_held":                   "(deja pe acest dispozitiv)",
+		"web_vw_words_copy":                   "Copiază cuvintele bifate",
+		"web_vw_words_none":                   "Bifează mai întâi cel puțin un cuvânt.",
+		"web_vw_words_done":                   "Gata. Cuvintele pot fi alese acum ca cuvinte de trezire.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -40338,6 +40404,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Başka bir dosya zaten denetleniyor. Bitince tekrar deneyin.",
 		"web_vw_err_auth":                     "Bu sayfada oturum açık değil. Sayfayı yenileyip tekrar deneyin.",
 		"web_vw_err_unreadable":               "Bu dosya okunamadı.",
+		"web_vw_words_language":               "Her sözcük, dosyada bu cihazın ekran dilinde varsa o dilde, yoksa ABD İngilizcesiyle kopyalanır. Başka bir dil için önce ekran dilini değiştirin.",
+		"web_vw_words_found":                  "Bu dosyada Amazon motoru için şu uyandırma sözcükleri de var. Bu cihaza kopyalanacakları işaretleyin:",
+		"web_vw_words_held":                   "(bu cihazda zaten var)",
+		"web_vw_words_copy":                   "İşaretli sözcükleri kopyala",
+		"web_vw_words_none":                   "Önce en az bir sözcük işaretleyin.",
+		"web_vw_words_done":                   "Tamam. Sözcükler artık uyandırma sözcüğü olarak seçilebilir.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",
@@ -43538,6 +43610,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_err_busy":                     "Sprawdzany jest już inny plik. Spróbuj ponownie, gdy zakończy działanie.",
 		"web_vw_err_auth":                     "Ta strona nie jest zalogowana. Odśwież stronę i spróbuj ponownie.",
 		"web_vw_err_unreadable":               "Nie udało się odczytać tego pliku.",
+		"web_vw_words_language":               "Każde słowo jest kopiowane w języku ekranu tego urządzenia, jeśli plik ma je w tym języku, a w przeciwnym razie w amerykańskim angielskim. Aby użyć innego języka, najpierw zmień język ekranu.",
+		"web_vw_words_found":                  "Ten plik ma też te słowa wybudzające dla silnika Amazon. Zaznacz te, które skopiować na to urządzenie:",
+		"web_vw_words_held":                   "(już na tym urządzeniu)",
+		"web_vw_words_copy":                   "Kopiuj zaznaczone słowa",
+		"web_vw_words_none":                   "Najpierw zaznacz co najmniej jedno słowo.",
+		"web_vw_words_done":                   "Gotowe. Słowa można teraz wybrać jako słowa wybudzające.",
 
 		// Waiting for a speaker of the language: empty falls back to English.
 		"tessera_running":             "",

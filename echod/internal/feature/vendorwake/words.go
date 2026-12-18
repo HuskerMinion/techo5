@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
 )
 
@@ -46,19 +47,15 @@ func PhraseFor(word string) string {
 	return strings.Join(parts, " ") + " (Amazon's engine)"
 }
 
-// validWord is whether a folder name can be a word: what the helper's KW lines carry ([A-Z0-9_], at most
-// 32), not STOP (each word's own follow-up) and not the engine's internal pseudo-words (leading _).
-func validWord(w string) bool {
-	if w == "" || len(w) > 32 || w == stopKeyword || w[0] == '_' {
-		return false
+// validWord is whether a folder name can be a word (keywords.ValidWord).
+func validWord(w string) bool { return keywords.ValidWord(w) }
+
+// HeldWords is the words besides Alexa the store's copy holds (by its manifest), sorted.
+func HeldWords(store string) []string {
+	if store == "" {
+		return nil
 	}
-	for i := 0; i < len(w); i++ {
-		c := w[i]
-		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return true
+	return storeWords(filepath.Join(filepath.Clean(store), DirName))
 }
 
 // WordAdopted is whether the store holds the word's model set for the locale.

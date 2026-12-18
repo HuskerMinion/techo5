@@ -9,8 +9,11 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 // ErrIncremental is returned by OpenSystem when an OTA package is an incremental (delta) update
@@ -79,6 +82,14 @@ const (
 // system.new.dat, or patch-only zips), EROFS images, and encrypted backups are refused with
 // ErrUnsupported (ErrIncremental for incremental OTAs).
 func OpenSystem(r io.ReaderAt, size int64, lim Limits, open func(name string) (io.Reader, error)) (FS, SourceInfo, error) {
+	return OpenSystemWords(r, size, lim, open, nil)
+}
+
+// OpenSystemWords is OpenSystem for a copy that also takes words besides Alexa (folder names such as
+// COMPUTER): a TWRP backup, read in one pass, keeps their model folders too, and every word's
+// pryon.manifest so the words it holds can be listed.
+func OpenSystemWords(r io.ReaderAt, size int64, lim Limits, open func(name string) (io.Reader, error), words []string) (FS, SourceInfo, error) {
+	wantTWRPFile := twrpWant(words)
 	lim, err := normalizeExtractLimits(lim)
 	if err != nil {
 		return nil, SourceInfo{}, err
@@ -137,10 +148,10 @@ func OpenSystem(r io.ReaderAt, size int64, lim Limits, open func(name string) (i
 		return nil, SourceInfo{}, fmt.Errorf("%w: encrypted backup is not supported", ErrUnsupported)
 
 	case len(head) >= 2 && head[0] == 0x1f && head[1] == 0x8b:
-		return openTWRPRandomAccess(cr, size, lim)
+		return openTWRPRandomAccess(cr, size, lim, words)
 
 	case twrpHasTarMagic(head):
-		return openTWRPRandomAccess(cr, size, lim)
+		return openTWRPRandomAccess(cr, size, lim, words)
 
 	case len(head) >= 1082 && binary.LittleEndian.Uint16(head[1080:1082]) == openSystemExt4Magic:
 		rawFS, err := OpenExt4(cr, size, lim)
@@ -471,31 +482,51 @@ func openFileZip(zr *zip.Reader, lim Limits, info SourceInfo) (FS, SourceInfo, e
 	return finalizeSystemFS(zfs, info, lim)
 }
 
-// wantTWRPFile selects regular files to retain when scanning a TWRP tar backup in one pass.
-func wantTWRPFile(norm string) bool {
-	p := strings.TrimPrefix(norm, "system/")
-	if p == "build.prop" || p == "bin/linker" || strings.HasPrefix(p, "bin/linker") {
-		return true
+// twrpWant selects regular files to retain when scanning a TWRP tar backup in one pass, for a copy
+// taking words besides Alexa.
+func twrpWant(words []string) func(norm string) bool {
+	isModel := twrpModelPath(words)
+	return func(norm string) bool {
+		p := strings.TrimPrefix(norm, "system/")
+		if p == "build.prop" || p == "bin/linker" || strings.HasPrefix(p, "bin/linker") {
+			return true
+		}
+		if strings.HasPrefix(p, "lib/") {
+			return true
+		}
+		return isModel(p)
 	}
-	if strings.HasPrefix(p, "lib/") {
-		return true
-	}
-	return isTWRPModelPath(p)
 }
 
-func isTWRPModelPath(p string) bool {
-	if !strings.HasPrefix(p, "local/models/keyword/") {
-		return false
+// twrpModelPath is whether a path under the system root is a keyword model file a copy keeps: anything
+// in an Alexa folder or in the folder of a word asked for, and any word's pryon.manifest (one small file
+// per word and language, so the words the backup holds can be listed).
+func twrpModelPath(words []string) func(p string) bool {
+	return func(p string) bool {
+		rest, ok := strings.CutPrefix(p, "local/models/keyword/")
+		if !ok {
+			return false
+		}
+		_, afterLoc, ok := strings.Cut(rest, "/")
+		if !ok {
+			return false
+		}
+		if afterLoc == "ALEXA" || strings.HasPrefix(afterLoc, "ALEXA/") || strings.HasPrefix(afterLoc, "ALEXA.") {
+			return true
+		}
+		word, inner, ok := strings.Cut(afterLoc, "/")
+		if !ok {
+			return false
+		}
+		if inner == "pryon.manifest" && keywords.ValidWord(word) {
+			return true
+		}
+		return slices.Contains(words, word)
 	}
-	rest := strings.TrimPrefix(p, "local/models/keyword/")
-	_, afterLoc, ok := strings.Cut(rest, "/")
-	if !ok {
-		return false
-	}
-	return afterLoc == "ALEXA" || strings.HasPrefix(afterLoc, "ALEXA/") || strings.HasPrefix(afterLoc, "ALEXA.")
 }
 
-func openTWRPRandomAccess(r io.ReaderAt, size int64, lim Limits) (FS, SourceInfo, error) {
+func openTWRPRandomAccess(r io.ReaderAt, size int64, lim Limits, words []string) (FS, SourceInfo, error) {
+	wantTWRPFile := twrpWant(words)
 	openPart := func() (io.Reader, error) {
 		return io.NewSectionReader(r, 0, size), nil
 	}
@@ -510,7 +541,7 @@ func openTWRPRandomAccess(r io.ReaderAt, size int64, lim Limits) (FS, SourceInfo
 	// narrow closure scan that keeps only build.prop, bin/linker*, ALEXA models, and the Pryon
 	// libraries plus their DT_NEEDED closure.
 	if errors.Is(err, ErrLimit) && strings.Contains(err.Error(), "MaxMetadata") {
-		rawFS, narrowErr := openTWRPNarrow(openPart, lim)
+		rawFS, narrowErr := openTWRPNarrow(openPart, lim, words)
 		if narrowErr != nil {
 			return nil, SourceInfo{}, narrowErr
 		}
@@ -520,8 +551,9 @@ func openTWRPRandomAccess(r io.ReaderAt, size int64, lim Limits) (FS, SourceInfo
 	return nil, SourceInfo{}, err
 }
 
-func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits) (FS, error) {
+func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []string) (FS, error) {
 	wantedLibs := make(map[string]bool)
+	isTWRPModelPath := twrpModelPath(words)
 	parts := []func() (io.Reader, error){openPart}
 
 	wantFn := func(norm string) bool {
