@@ -53,7 +53,7 @@ T5CONF_VOL=${T5CONF_VOL:-tee2}
 TECHO5=${TECHO5:-0}
 TECHO5_SLOTCTL=${TECHO5_SLOTCTL:-}
 BUSYBOX=${BUSYBOX:-$REPO/inputs/busybox.static}
-[ -f "$BUSYBOX" ] || BUSYBOX=/srv/dev/repos/techo5/inputs/busybox.static
+[ -f "$BUSYBOX" ] || BUSYBOX=$REPO/../techo5/inputs/busybox.static
 case "$UBI_RW" in ""|0|1) ;; *) echo "invalid UBI_RW=$UBI_RW" >&2; exit 2 ;; esac
 case "$UBI_PROD" in ""|0|1) ;; *) echo "invalid UBI_PROD=$UBI_PROD" >&2; exit 2 ;; esac
 [ "$UBI_PROD" != 1 ] || [ "$FLASH" = 1 ] || { echo "UBI_PROD=1 needs FLASH=1" >&2; exit 2; }
@@ -82,7 +82,7 @@ CACHE=$WORK/cache
 
 # 1. Kernel source: the pinned linux-6.18.56 tarball (same hash the other mainline recipes use)
 if [ -z "${KTREE:-}" ]; then
-	for cand in "$REPO/linux-$KVER.tar.xz" "$REPO/../techo5/linux-$KVER.tar.xz" /srv/dev/repos/techo5/linux-$KVER.tar.xz; do
+	for cand in "$REPO/linux-$KVER.tar.xz" "$REPO/../techo5/linux-$KVER.tar.xz"; do
 		if [ ! -f "$CACHE/linux-$KVER.tar.xz" ] && [ -f "$cand" ] &&
 			echo "$KSHA256  $cand" | sha256sum -c --quiet - 2>/dev/null; then
 			cp "$cand" "$CACHE/linux-$KVER.tar.xz"
