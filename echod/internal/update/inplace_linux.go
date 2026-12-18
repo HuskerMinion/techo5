@@ -108,13 +108,14 @@ var (
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
 	}
-	// churroGuide has no document yet: the Echo Pop's install guide is not written. The in-place install
-	// itself waits on the ramdisk side too (slotctl inplace-apply on boot_b, /run/techo5/inplace), so
-	// until that is done an update on a Pop stops at the check for it (installInPlace).
+	// churroGuide: the Echo Pop installs with its slots on volumes of their own (userdata and system_b),
+	// so its updates go to the other slot; an in-place install waits on the ramdisk side (slotctl
+	// inplace-apply on boot_b, /run/techo5/inplace), and until then stops at the check for it
+	// (installInPlace).
 	churroGuide = boardGuide{
-		doc:        "the Echo Pop install guide (not written yet)",
+		doc:        "docs/install-churro.md",
 		inPlace:    "in place",
-		techo5Only: "TECHO5 only",
+		techo5Only: "How the two boot slots are laid out",
 	}
 )
 

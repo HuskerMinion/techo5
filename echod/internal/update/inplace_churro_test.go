@@ -9,13 +9,13 @@ import (
 )
 
 // The Echo Pop takes the in-place path, as the other one-store Dots do, and no message names another
-// board's guide: its own is not written yet.
+// board's guide: they name the Pop's own (docs/install-churro.md).
 func TestChurroInPlaceDefaults(t *testing.T) {
 	if !inPlaceBoard {
 		t.Fatalf("inPlaceBoard is false (archSuffix=%q)", archSuffix)
 	}
 	g := noRoomGuide()
-	if !strings.Contains(g, "not written yet") || strings.Contains(g, "install-cannoli") ||
+	if !strings.Contains(g, "install-churro") || strings.Contains(g, "install-cannoli") ||
 		strings.Contains(g, "install-brownie") || strings.Contains(g, "athena") {
 		t.Errorf("noRoomGuide: %q", g)
 	}
@@ -25,7 +25,7 @@ func TestChurroInPlaceDefaults(t *testing.T) {
 	inPlaceFlag = filepath.Join(t.TempDir(), "absent")
 	t.Cleanup(func() { inPlaceFlag = oldFlag })
 	err := installInPlace(t.Context(), "/nonexistent", 1, nil)
-	if err == nil || !strings.Contains(err.Error(), "boot_b") || !strings.Contains(err.Error(), "not written yet") ||
+	if err == nil || !strings.Contains(err.Error(), "boot_b") || !strings.Contains(err.Error(), "install-churro") ||
 		strings.Contains(err.Error(), "cannoli") || strings.Contains(err.Error(), "brownie") {
 		t.Errorf("missing ramdisk flag error: %v", err)
 	}
