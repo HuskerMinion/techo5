@@ -170,8 +170,8 @@ func (r *renderer) wifiPage(s scene) {
 	line := tr("not_connected")
 	if w.status.Connected {
 		line = fmt.Sprintf(tr("ui_connected_to_s"), w.status.SSID)
-		if w.status.Address != "" {
-			line += "  ·  " + w.status.Address
+		if a := shownAddress(w.status); a != "" {
+			line += "  ·  " + a
 		}
 	} else if w.status.SSID != "" {
 		line = w.status.SSID + ": " + w.status.State
@@ -420,11 +420,20 @@ func (r *renderer) keyRow(rects []image.Rectangle, labels []string, lit func(i i
 	}
 }
 
+// shownAddress is the address a joined Wi-Fi is shown with: its IPv4 one, or on a network that gives
+// none, its IPv6 one (firstIPv6, #1063); empty with neither.
+func shownAddress(st wifi.Status) string {
+	if st.Address != "" || !st.Connected {
+		return st.Address
+	}
+	return firstIPv6()
+}
+
 // wifiSummary is a line for the connection.
 func wifiSummary(st wifi.Status) string {
 	switch {
-	case st.Connected && st.Address != "":
-		return fmt.Sprintf("%s  ·  %s", st.SSID, st.Address)
+	case st.Connected && shownAddress(st) != "":
+		return fmt.Sprintf("%s  ·  %s", st.SSID, shownAddress(st))
 	case st.Connected:
 		return st.SSID + "  ·  " + tr("ui_wifi_no_address")
 	case st.SSID != "":

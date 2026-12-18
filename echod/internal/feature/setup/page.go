@@ -964,8 +964,9 @@ func (f *Feature) wifiSection(w http.ResponseWriter, token string, scan bool) {
 	sectionOpen(w, "wifi", tr("web_page_wifi"), wifiSummary(st.Connected, st.SSID, len(saved))...)
 	switch {
 	case st.Connected:
-		fmt.Fprintf(w, `<p>%s</p>`, trf("web_page_wifi_on_s_at_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
-		if v6 := ipv6Words(); v6 != "" {
+		at, v6 := wifiAt(st.Address)
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_page_wifi_on_s_at_s", html.EscapeString(st.SSID), at))
+		if v6 != "" {
 			fmt.Fprintf(w, `<p>%s</p>`, v6)
 		}
 	default:

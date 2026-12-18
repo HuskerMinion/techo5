@@ -236,8 +236,9 @@ class Ipv6Only(unittest.TestCase):
         rc, out = self.run_sh('t5_ipv6_only wlan0 && echo V6ONLY || echo NOT')
         self.assertIn('NOT', out)
 
-    def wait(self, **kw):
-        rc, out = self.run_sh('T5_V6_GRACE=5 t5_lease_wait 10; echo "rc=$? ip=$IP slept=$SLEPT"', **kw)
+    def wait(self, early=True, **kw):
+        e = 'T5_V6_EARLY=1 ' if early else ''
+        rc, out = self.run_sh(e + 'T5_V6_GRACE=5 t5_lease_wait 10; echo "rc=$? ip=$IP slept=$SLEPT"', **kw)
         m = re.search(r'rc=(\d) ip=(\S*) slept=(\d+)', out)
         self.assertIsNotNone(m, out)
         return int(m.group(1)), m.group(2), int(m.group(3))
@@ -245,6 +246,80 @@ class Ipv6Only(unittest.TestCase):
     def test_lease_wait_stops_early_on_ipv6_only(self):
         self.proc()
         self.assertEqual(self.wait(), (2, '', 5))
+
+    def test_lease_wait_stops_early_only_when_asked(self):
+        # The rescue and the keeper's restarts (no T5_V6_EARLY) wait for IPv4 as long as before.
+        self.proc()
+        self.assertEqual(self.wait(early=False), (1, '', 10))
+
+    def test_boot_asks_for_the_early_stop_and_waits_beside_the_client(self):
+        with open(os.path.join(HERE, 'linux', 'rootfs', 'etc', 'techo5', 'boot.sh'), encoding='utf-8') as f:
+            boot = f.read()
+        self.assertIn('WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1\nt5_wifi_up', boot)
+        self.assertIn('unset WIFI_WAIT WIFI_LEASE_WAIT T5_V6_EARLY', boot)
+        with open(LIB, encoding='utf-8') as f:
+            lib = f.read()
+        # The client beside the wait, and the wait longer by the client's own 10 tries of 3 s.
+        self.assertIn('T5_DHCP_BG=1 "${T5_NET:-/usr/local/sbin/techo5-net}" up', lib)
+        self.assertIn('t5_lease_wait $(( ${WIFI_LEASE_WAIT:-30} + ${T5_DHCP_TRIES_S:-30} ))', lib)
+
+    def clock(self, body, year=2026, ntpd_running=False):
+        """t5_clock_start/t5_clock_keep with ntpd, timeout, pidof, killall, hwclock and date as functions."""
+        script = r'''
+            NTPD_RUNNING=$RUNNING
+            ntpd() { echo "ntpd $*" >> "$NTPD_CALLS"; [ "$1" = -S ] && NTPD_RUNNING=1; return 0; }
+            timeout() { shift 3; "$@"; }
+            pidof() { [ "$1" = ntpd ] && [ "$NTPD_RUNNING" = 1 ]; }
+            killall() { echo "killall $*" >> "$NTPD_CALLS"; NTPD_RUNNING=0; }
+            hwclock() { :; }
+            date() { if [ "$1" = +%Y ]; then echo "$YEAR"; else command date "$@"; fi; }
+        ''' + body
+        calls = os.path.join(self.tmp.name, 'ntpd-calls')
+        if os.path.exists(calls):
+            os.remove(calls)
+        env = dict(os.environ, YEAR=str(year), RUNNING='1' if ntpd_running else '0', NTPD_CALLS=calls)
+        self._clock_run(script, env)
+        if not os.path.exists(calls):
+            return ''
+        with open(calls) as f:
+            return f.read()
+
+    def _clock_run(self, script, extra):
+        full = r'''
+            log() { echo "log: $*"; }
+            . "$LIB"
+            sleep() { :; }
+        ''' + script
+        env = dict(os.environ, LIB=LIB, T5_PROC_NET=self.net, T5_RUN=os.path.join(self.tmp.name, 'run'), **extra)
+        r = subprocess.run(self.shell + ['-c', full], env=env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_clock_on_ipv6_only(self):
+        # The boot's start: on IPv6 alone (no IPv4) one bounded try and the daemon, as on IPv4.
+        self.proc()
+        out = self.clock('ip() { :; }; if [ -n "$IP" ] || t5_ipv6_only wlan0; then t5_clock_start; fi')
+        self.assertIn('ntpd -n -q', out)
+        self.assertIn('time.cloudflare.com', out)
+        self.assertIn('ntpd -S /etc/techo5/ntp-event.sh', out)
+        # The keeper's minute: started when not running, left alone when it is, started again while
+        # the clock was never set.
+        out = self.clock('t5_clock_keep')
+        self.assertIn('ntpd -S', out)
+        out = self.clock('t5_clock_keep', ntpd_running=True)
+        self.assertNotIn('ntpd', out)
+        out = self.clock('t5_clock_keep', year=2010, ntpd_running=True)
+        self.assertIn('killall ntpd', out)
+        self.assertIn('ntpd -S', out)
+
+    def test_keeper_sets_the_clock_on_both_branches(self):
+        with open(os.path.join(HERE, 'linux', 'rootfs', 'etc', 'techo5', 'boot.sh'), encoding='utf-8') as f:
+            boot = f.read()
+        self.assertIn('if [ -n "$IP" ] || t5_ipv6_only wlan0; then\n\tt5_clock_start\nfi', boot)
+        v4 = boot.index('if [ -n "$(t5_ip)" ] && [ $lost -lt 3 ]; then')
+        v6 = boot.index('if [ $lost -eq 0 ] && t5_ipv6_only wlan0; then')
+        end = boot.index('v6only=\n', v6)
+        self.assertIn('t5_clock_keep', boot[v4:v6])
+        self.assertIn('t5_clock_keep', boot[v6:end])
 
     def test_lease_wait_without_ipv6_waits_it_all(self):
         self.proc(addrs=None, route=None)
@@ -273,6 +348,68 @@ class Ipv6Only(unittest.TestCase):
         r = subprocess.run(['sh', '-n', os.path.join(HERE, 'linux', 'rootfs', 'etc', 'techo5', 'boot.sh')],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class DhcpBesideTheWait(unittest.TestCase):
+    """techo5-net up from the boot (T5_DHCP_BG=1) starts the lease client beside the boot's wait rather
+    than holding it until the client's tries are done (#1063); every other caller still waits for the
+    client as before. A fake client that holds 3 s, and pidof that sees it. Under the host's sh only:
+    busybox sh would run its own udhcpc applet before the fake on PATH."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        self.bin = os.path.join(d, 'bin')
+        os.makedirs(self.bin)
+        self.calls = os.path.join(d, 'calls')
+        self.running = os.path.join(d, 'running')
+        for name, body in (
+                ('udhcpc', 'touch "$RUNNING"; echo "udhcpc $*" >> "$CALLS"; sleep 3; rm -f "$RUNNING"'),
+                ('pidof', '[ "$1" = udhcpc ] && [ -e "$RUNNING" ]')):
+            p = os.path.join(self.bin, name)
+            with open(p, 'w') as f:
+                f.write('#!/bin/sh\n' + body + '\n')
+            os.chmod(p, 0o755)
+        self.root = os.path.join(d, 'root')
+        os.makedirs(os.path.join(self.root, 'run', 'techo5'))
+
+    def tearDown(self):
+        # The held client ends by itself in 3 s; wait it out so the folder can go.
+        import time
+        deadline = time.time() + 5
+        while os.path.exists(self.running) and time.time() < deadline:
+            time.sleep(0.1)
+        self.tmp.cleanup()
+
+    def up(self, bg):
+        import time
+        env = dict(os.environ, PATH=self.bin + ':' + os.environ['PATH'], TECHO5_NET_ROOT=self.root,
+                   TECHO5_NETWORK_CONF=os.path.join(self.tmp.name, 'network.conf'), CALLS=self.calls,
+                   RUNNING=self.running, UDHCPC_SCRIPT='/bin/true')
+        if bg:
+            env['T5_DHCP_BG'] = '1'
+        net = os.path.join(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-net')
+        t = time.time()
+        r = subprocess.run(['sh', net, 'up'], env=env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return time.time() - t
+
+    def test_boot_does_not_wait_for_the_client(self):
+        took = self.up(bg=True)
+        self.assertLess(took, 2, 'techo5-net up (or its output) was held by the client')
+        self.assertTrue(os.path.exists(self.running), 'the client is not running beside the wait')
+        with open(os.path.join(self.root, 'run', 'techo5', 'network-applied')) as f:
+            self.assertEqual(f.read().strip(), 'dhcp')
+        # A second run right after starts no second client.
+        self.up(bg=True)
+        with open(self.calls) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+
+    def test_other_callers_wait_for_the_client_as_before(self):
+        took = self.up(bg=False)
+        self.assertGreaterEqual(took, 3)
+        with open(self.calls) as f:
+            self.assertIn('-b -R -t 10', f.read())
 
 
 @unittest.skipUnless(shutil.which('busybox'), 'needs busybox on the host')

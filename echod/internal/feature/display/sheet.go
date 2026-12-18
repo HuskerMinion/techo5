@@ -504,11 +504,16 @@ func connectionRows(sv sheetView) []settingRow {
 	if st.wifiOK {
 		wifiRow.id, wifiRow.kind, wifiRow.button = "wifi", ctlButton, tr("ui_change")
 	}
+	v6row := st.ipv6 != ""
 	if st.address == "-" {
 		wifiRow.sub = tr("ui_no_address_yet")
+		// No IPv4 address but an IPv6 one (#1063): that is the address, in the Wi-Fi row itself.
+		if v6row {
+			wifiRow.sub, v6row = st.ipv6, false
+		}
 	}
 	rows := []settingRow{wifiRow}
-	if st.ipv6 != "" {
+	if v6row {
 		rows = append(rows, settingRow{label: tr("ipv6_address"), sub: st.ipv6, kind: ctlValue})
 	}
 	if st.addressSet != "" {

@@ -186,7 +186,21 @@ dhcp() {
 	# Its log in root's own scratch folder (techo5-lib.sh, t5_tmp), not /tmp: this runs as root, from
 	# the daemon too, and a link another user left at a fixed name in /tmp would be written through.
 	[ -d $ROOT/run/techo5 ] || mkdir -p -m 0700 $ROOT/run/techo5
-	pidof udhcpc >/dev/null || udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" > $ROOT/run/techo5/udhcpc.log 2>&1 9>&-
+	if ! pidof udhcpc >/dev/null; then
+		if [ "${T5_DHCP_BG:-0}" = 1 ]; then
+			# The boot (techo5-lib.sh t5_wifi_up, #1063): the client starts beside the boot's own wait for
+			# the address rather than holding it until a lease or its 10 tries of 3 s, which the wait
+			# (and its early stop on an IPv6-only network) would only start after. The wait is longer by
+			# those 30 s, so no lease is waited for less. Stdio to its log, so a caller reading this
+			# script's output is not held open by it; fd 9 closed as below. Until it shows up, so a run of
+			# this right after, under the same lock, does not start a second one.
+			(udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT") < /dev/null > $ROOT/run/techo5/udhcpc.log 2>&1 9>&- &
+			n=0
+			while [ $n -lt 20 ] && ! pidof udhcpc >/dev/null; do sleep 0.1 2>/dev/null || sleep 1; n=$((n+1)); done
+		else
+			udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" > $ROOT/run/techo5/udhcpc.log 2>&1 9>&-
+		fi
+	fi
 	echo dhcp > $APPLIED
 }
 

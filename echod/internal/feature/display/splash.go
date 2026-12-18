@@ -78,9 +78,10 @@ var onIPv6 = wifi.OnIPv6
 // noAddress is whether a device joined to its Wi-Fi with status st has no address to be reached at,
 // which opens the Wi-Fi page by itself noAddressWait after the start. A network that gives no IPv4
 // lease but where the device has its own IPv6 address and route is not that (#1063): the device is on
-// its network, and Home Assistant can reach it over IPv6. Only asked when there is no IPv4 address.
+// its network, and Home Assistant can reach it over IPv6. Only while joined, as the network keeper asks
+// it (boot.sh): an IPv6 address can outlast the link it came on. Only asked when there is no IPv4 address.
 func noAddress(st wifi.Status) bool {
-	return st.Address == "" && !onIPv6()
+	return st.Address == "" && !(st.Connected && onIPv6())
 }
 
 // splashGivesWay is whether the splash ends now, elapsed since the start, and why, for the log: Home

@@ -179,8 +179,9 @@ func firstRunForm(w http.ResponseWriter, token, problem string, showKey bool) {
 		st := firstrun.WifiStatus()
 		fmt.Fprintf(w, `<h2>%s</h2>`, tr("web_firstrun_page_wifi"))
 		if st.Connected {
-			fmt.Fprintf(w, `<p>%s</p>`, trf("web_firstrun_page_on_s_at_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
-			if v6 := ipv6Words(); v6 != "" {
+			at, v6 := wifiAt(st.Address)
+			fmt.Fprintf(w, `<p>%s</p>`, trf("web_firstrun_page_on_s_at_s", html.EscapeString(st.SSID), at))
+			if v6 != "" {
 				fmt.Fprintf(w, `<p>%s</p>`, v6)
 			}
 		} else {

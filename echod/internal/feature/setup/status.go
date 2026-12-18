@@ -49,8 +49,9 @@ func statusSection(w http.ResponseWriter) {
 		st := wifi.Current(ctx)
 		cancel()
 		if st.Connected {
-			statusSaid(w, "ok", trf("web_status_wifi_on_s_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
-			if v6 := ipv6Words(); v6 != "" {
+			at, v6 := wifiAt(st.Address)
+			statusSaid(w, "ok", trf("web_status_wifi_on_s_s", html.EscapeString(st.SSID), at))
+			if v6 != "" {
 				statusSaid(w, "ok", v6)
 			}
 		} else {
@@ -95,6 +96,20 @@ func ipv6Words() string {
 		return ""
 	}
 	return trf("web_wifi_ipv6_s", html.EscapeString(strings.Join(a, ", ")))
+}
+
+// wifiAt is what a joined Wi-Fi's line says it is at, escaped, and the IPv6 line to put under it
+// (ipv6Words), empty for none. With an IPv4 address, that and the IPv6 line as before; on a network that
+// gives no IPv4 address (#1063), the IPv6 addresses themselves and no second line; with neither, "no
+// address yet", never an empty "at .".
+func wifiAt(ipv4 string) (at, v6 string) {
+	if ipv4 != "" {
+		return html.EscapeString(ipv4), ipv6Words()
+	}
+	if a := ipv6Addresses(); len(a) > 0 {
+		return html.EscapeString(strings.Join(a, ", ")), ""
+	}
+	return html.EscapeString(tr("ui_wifi_no_address")), ""
 }
 
 // statusAlarms writes what goes off next: the next alarm and the timers running, or that every alarm is

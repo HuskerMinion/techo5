@@ -661,12 +661,15 @@ t5_wifi_up() {
 	[ "$mod" = builtin ] && t5_wifi_country
 	# The address: fixed when the setting says so (techo5-net, which falls back to DHCP if the fixed
 	# one does not work), else a lease.
-	if [ -x /usr/local/sbin/techo5-net ]; then
-		/usr/local/sbin/techo5-net up
+	# The lease client starts beside the wait below rather than before it (T5_DHCP_BG, #1063): run in the
+	# foreground it held this until a lease or its 10 tries of 3 s, and only then did the wait start.
+	# The wait is longer by those 30 s (T5_DHCP_TRIES_S), so no lease is waited for less than before.
+	if [ -x "${T5_NET:-/usr/local/sbin/techo5-net}" ]; then
+		T5_DHCP_BG=1 "${T5_NET:-/usr/local/sbin/techo5-net}" up
 	elif ! pidof udhcpc >/dev/null; then
-		udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
+		(udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}") < /dev/null > $(t5_tmp)/udhcpc.log 2>&1 &
 	fi
-	t5_lease_wait ${WIFI_LEASE_WAIT:-30}
+	t5_lease_wait $(( ${WIFI_LEASE_WAIT:-30} + ${T5_DHCP_TRIES_S:-30} ))
 	case $? in
 	2) log "wifi: no IPv4 lease after ${T5_V6_GRACE:-5}s, but on IPv6; not waiting longer"; return 1 ;;
 	1) log "wifi: associated but no lease"; return 1 ;;
@@ -675,16 +678,18 @@ t5_wifi_up() {
 }
 
 # t5_lease_wait <seconds>: wait up to that long for an IPv4 address on wlan0, left in IP. Returns 0 with
-# one, 1 without. A network with no IPv4 at all (#1063) ends the wait early, returning 2, once it is
-# plainly IPv6 only: an address and a route of its own (t5_ipv6_up), and still no lease after
-# T5_V6_GRACE seconds (5), which a router that hands out both has long answered by. It never waits
-# longer than before. The lease client goes on in the background for a lease that comes later.
+# one, 1 without. Only when the caller asks for it (T5_V6_EARLY=1, the normal boot in boot.sh), a
+# network with no IPv4 at all (#1063) ends the wait early, returning 2, once it is plainly IPv6 only:
+# an address and a route of its own (t5_ipv6_up), and still no lease after T5_V6_GRACE seconds (5),
+# which a router that hands out both has long answered by. The rescue initramfs and the keeper's
+# restarts wait for IPv4 as long as before. The lease client goes on in the background for a lease
+# that comes later.
 t5_lease_wait() {
 	IP=
 	n=0; while [ $n -lt "$1" ]; do
 		IP=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
 		[ -n "$IP" ] && return 0
-		[ $n -ge ${T5_V6_GRACE:-5} ] && t5_ipv6_up wlan0 && return 2
+		[ "${T5_V6_EARLY:-0}" = 1 ] && [ $n -ge ${T5_V6_GRACE:-5} ] && t5_ipv6_up wlan0 && return 2
 		sleep 1; n=$((n+1))
 	done
 	return 1
@@ -942,8 +947,35 @@ t5_ntp() {
 		hwclock -w -u 2>/dev/null
 	fi
 	# Tells echod NTP has set the clock, so Home Assistant's time leaves it alone (feature/timezone).
-	: > /run/techo5/ntp-set 2>/dev/null
+	: > "${T5_RUN:-/run/techo5}/ntp-set" 2>/dev/null
 	log "clock: $(date)"
+}
+
+# t5_clock_start: the boot's clock, once there is a network (boot.sh): one bounded try, 15 s, not the 40
+# later tries get - a network that wants a sign-in on a web page lets no time server through until
+# somebody signs in - and then ntpd, which sets the clock when it can.
+t5_clock_start() {
+	NTP_WAIT=15
+	t5_ntp
+	unset NTP_WAIT
+	ntpd -S /etc/techo5/ntp-event.sh $(t5_ntp_peers) > /dev/null 2>&1
+}
+
+# t5_clock_keep: the network keeper's minute for the clock, on any network it takes as up (an IPv4
+# address, or IPv6 alone, #1063). When Wi-Fi takes longer than the boot script to come up, the clock is
+# set here: without it the clock stays years behind, and the update check, like anything that checks a
+# certificate, needs it right. A clock still before 2020 is one the running ntpd has never set: its
+# servers are not answering, so it is started again, and asks them afresh (#77). Each try is bounded
+# by t5_ntp's 40 s, once a minute at most.
+t5_clock_keep() {
+	if [ "$(date +%Y)" -lt 2020 ] && pidof ntpd >/dev/null; then
+		killall ntpd 2>/dev/null
+		sleep 1
+	fi
+	if ! pidof ntpd >/dev/null; then
+		t5_ntp
+		ntpd -S /etc/techo5/ntp-event.sh $(t5_ntp_peers) > /dev/null 2>&1
+	fi
 }
 
 # t5_dropbear <keydir> [extra args]: SSH on port 22 with host keys kept in

@@ -377,9 +377,11 @@ t5_wifi_p2p_off "$WIFI_MODULE"
 # and the DHCP client, which go on in the background, and the keeper below sets the clock once the
 # address comes; the daemon takes an address that comes late as it takes one from a join on the screen.
 # The full 60 and 30 kept the logo up for a minute and a half when the router gave no lease at all.
-WIFI_WAIT=20 WIFI_LEASE_WAIT=10
+# On a network that gives no IPv4 address at all but where the device has its own IPv6 address and
+# route, the lease wait ends after 5 s (T5_V6_EARLY, t5_lease_wait, #1063): only here, at boot.
+WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
-unset WIFI_WAIT WIFI_LEASE_WAIT
+unset WIFI_WAIT WIFI_LEASE_WAIT T5_V6_EARLY
 # The sign-in hotspot is offered on such a unit only once the driver has said it took the setting, its
 # own "key = value" line as it loads, never on the file alone (feature/portal, here_spot.go).
 if [ -n "${WIFI_DRIVER_CONF:-}" ] && dmesg | grep -qF "${WIFI_DRIVER_CONF%%=*} = ${WIFI_DRIVER_CONF#*=}"; then
@@ -391,13 +393,9 @@ fi
 [ "${WIFI_CONF_WATCH:-}" = 1 ] && t5_wifi_watch $LOGDIR/wpa_supplicant.conf
 
 # SSH is echod's (feature/security): off unless switched on, and only with a key on userdata.
-if [ -n "$IP" ]; then
-	# 15 s, not the 40 later tries get: a network that wants a sign-in on a web page lets no time
-	# server through until somebody signs in, and the ntpd started next sets the clock when it can.
-	NTP_WAIT=15
-	t5_ntp
-	unset NTP_WAIT
-	ntpd -S /etc/techo5/ntp-event.sh $(t5_ntp_peers) > /dev/null 2>&1
+# The clock, on an IPv4 address or on a network with IPv6 alone (#1063, t5_clock_start).
+if [ -n "$IP" ] || t5_ipv6_only wlan0; then
+	t5_clock_start
 fi
 
 # --- Bluetooth (only on a kernel that has it; see t5_bt_up).
@@ -433,19 +431,8 @@ t5_bt_up "$BT_MODULE" /var/log
 					udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > "$(t5_tmp)/udhcpc.log" 2>&1
 				fi
 			fi
-			# The clock is set once there is an address. When Wi-Fi takes longer than the boot
-			# script to come up, that happens here: without it the clock stays years behind,
-			# and the update check, like anything that checks a certificate, needs it right.
-			# A clock still before 2020 is one the running ntpd has never set: its servers
-			# are not answering, so it is started again, and asks them afresh (#77).
-			if [ "$(date +%Y)" -lt 2020 ] && pidof ntpd >/dev/null; then
-				killall ntpd 2>/dev/null
-				sleep 1
-			fi
-			if ! pidof ntpd >/dev/null; then
-				t5_ntp
-				ntpd -S /etc/techo5/ntp-event.sh $(t5_ntp_peers) > /dev/null 2>&1
-			fi
+			# The clock is set once there is an address (t5_clock_keep).
+			t5_clock_keep
 			# A fixed address whose gateway stays silent gives way to DHCP until it answers again
 			# (techo5-net check): without it, a device whose router moved to another subnet, or
 			# whose supplicant hung, would keep an address and a route and never be noticed.
@@ -466,6 +453,9 @@ t5_bt_up "$BT_MODULE" /var/log
 			down=0
 			[ -n "$v6only" ] || log "network: no IPv4 address, but on IPv6; treating it as up"
 			v6only=1
+			# The clock as on IPv4: a time server named by its IPv6 address, or by a name where the
+			# network gives the device a name server, sets it (t5_clock_keep).
+			t5_clock_keep
 			if ! pidof udhcpc >/dev/null; then
 				if [ -x /usr/local/sbin/techo5-net ]; then
 					/usr/local/sbin/techo5-net up
