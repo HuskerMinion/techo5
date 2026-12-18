@@ -474,7 +474,7 @@ cat "$OUT/Image.gz" "$DTB_OUT" > "$OUT/Image.gz-dtb"
 
 esc() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 bin_pat="/home/|$(esc "$WORK")|$(esc "$KTREE")"
-if grep -aoE "$bin_pat" "$OUT/Image" | head -n 5 | grep -q .; then
+if grep -aqE "$bin_pat" "$OUT/Image"; then
 	echo "FAIL: $OUT/Image contains host build path strings" >&2
 	exit 1
 fi
@@ -663,7 +663,7 @@ build_variant() {
 	KREL=$(cat include/config/kernel.release)
 	cp arch/arm64/boot/Image "$OUT/Image-$name"
 	cp arch/arm64/boot/Image.gz "$OUT/Image-$name.gz"
-	if grep -aoE "$bin_pat" "$OUT/Image-$name" | head -n 5 | grep -q .; then
+	if grep -aqE "$bin_pat" "$OUT/Image-$name"; then
 		echo "FAIL: $OUT/Image-$name contains host build path strings" >&2
 		exit 1
 	fi

@@ -156,7 +156,7 @@ make -s "${MAKE_ARGS[@]}" kernelrelease > /dev/null
 
 esc() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 bin_pat="/home/|$(esc "$WORK")|$(esc "$KTREE")"
-if grep -aoE "$bin_pat" "$OUT/Image" | head -n 5 | grep -q .; then
+if grep -aqE "$bin_pat" "$OUT/Image"; then
 	echo "FAIL: $OUT/Image contains host build path strings" >&2
 	exit 1
 fi
