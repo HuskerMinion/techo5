@@ -71,8 +71,18 @@ echo "== building for $TARGET (features: $FEATURES)"
 # Panic messages keep the source paths of every crate, and those are under the builder's home folder:
 # the registry's and this build's. They are remapped to neutral ones, so the binary that ships says
 # nothing about whoever built it (the check after the build makes sure).
+#
+# Built for size, through Cargo's environment rather than by editing the crate's [profile.release]
+# (it has none of its own): the Echo Dot 5th gen's root filesystem must fit beside Fire OS's data to
+# update in place (#1073, techo5-dot#113). opt-level "z", fat LTO, one codegen unit, and panic=abort:
+# no unwinding tables and no unwinding code. Nothing in librespot or the two patches catches a panic
+# itself (no catch_unwind, no JoinError::is_panic). What changes is a panic inside one of its tokio
+# tasks or threads (an audio fetch, one discovery HTTP request, a track's load thread): unwinding
+# ended only that task, often leaving the program half-working; aborting ends the program, which the
+# daemon restarts, as it does whenever librespot stops, and the Spotify app sees the device again.
 RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$WORK=/build --remap-path-prefix=$HOME=/home" \
-CARGO_PROFILE_RELEASE_STRIP=true CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+CARGO_PROFILE_RELEASE_PANIC=abort CARGO_PROFILE_RELEASE_STRIP=true \
 	cargo zigbuild --release --locked --no-default-features --features "$FEATURES" --target "$TARGET"
 mkdir -p "$(dirname "$OUT")"
 if grep -a -q -F "$HOME" "target/$TARGET/release/librespot"; then
