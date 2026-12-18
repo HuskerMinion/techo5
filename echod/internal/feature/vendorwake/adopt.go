@@ -1035,7 +1035,7 @@ func AdoptWords(opts WordsOptions) (Result, error) {
 	res.Words = held
 	res.Files = len(planned)
 	res.Bytes = written
-	slog.Info("vendor-wake: copied words from another model's file", "words", newWords, "build_id", m.BuildID)
+	slog.Info("vendor-wake: copied words alone from a file (another model's, or a word file)", "words", newWords, "build_id", m.BuildID)
 	return res, nil
 }
 

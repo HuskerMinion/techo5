@@ -975,12 +975,21 @@ func runSubprocessExtract(
 		return "", "", nil, false, errors.New("upload: extractor succeeded without sending header")
 	}
 
-	// The child's say on words-only must match what the header showed: a file for this model is never
-	// taken as words-only, nor another model's as a full copy.
-	if stageRes.End.WordsOnly != headerOther {
+	// The child's say on words-only must agree with the header: another model's file is never taken as a
+	// full copy, and a file for this model as words alone only where the device holds an engine to add
+	// them to (a word file: AdoptWords then takes word folders and nothing else from it).
+	if (headerOther && !stageRes.End.WordsOnly) || (stageRes.End.WordsOnly && !headerOther && !otherModel) {
 		return "", "", nil, false, fmt.Errorf("%w: extractor words-only %v for a file of %s", extractproto.ErrProtocol, stageRes.End.WordsOnly, devLabel)
 	}
-	return devLabel, buildLabel, stageRes.End.FoundWords, headerOther, nil
+	// A copy of the engine is held to its own staged build.prop, as one read on the owner's computer is.
+	if !stageRes.End.WordsOnly {
+		h := stageRes.Header
+		if _, err := extract.CheckStagedBoard(stagingDir, extract.SourceInfo{Kind: extract.SourceKind(h.Kind),
+			Device: h.Device, OTADevice: h.OTADevice, Incremental: h.Incremental}, canonicalBoard); err != nil {
+			return "", "", nil, false, err
+		}
+	}
+	return devLabel, buildLabel, stageRes.End.FoundWords, stageRes.End.WordsOnly, nil
 }
 
 // runInProcessExtract is retained ONLY behind the unexported testInProcessExtract
@@ -1050,6 +1059,10 @@ func runInProcessExtract(
 		Total:  totalSize,
 	})
 
+	if !wordsOnly && otherModel && !extract.HoldsEngine(fsys) {
+		// A word file for this model: its words alone, added to the engine the device holds.
+		wordsOnly = true
+	}
 	stage := extract.StageWords
 	if wordsOnly {
 		stage = extract.StageWordsOnly

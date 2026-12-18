@@ -165,6 +165,11 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		return finish(end)
 	}
 
+	// A word file for this model (wake words alone, no engine) adds its words to the engine the device
+	// holds, as another model's file does.
+	if !wordsOnly && initMsg.OtherModelWords && !extract.HoldsEngine(fsys) {
+		wordsOnly = true
+	}
 	stage := extract.StageStreamWords
 	if wordsOnly {
 		stage = extract.StageStreamWordsOnly

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
@@ -1243,7 +1242,7 @@ func stageCopyFile(
 		defer c.Close()
 	}
 
-	out, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	out, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o644)
 	if err != nil {
 		return "", 0, fmt.Errorf("create %s: %w", dstRel, err)
 	}

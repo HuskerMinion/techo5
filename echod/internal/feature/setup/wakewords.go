@@ -88,8 +88,19 @@ func wakeWordsSection(w http.ResponseWriter, token string) {
 	if vendorWakeOwnable() {
 		vendorWakeOwnBlock(w, token)
 	}
+	reader := vendorWakeReaderReady()
+	if reader {
+		vendorWakeReaderBlock(w, token)
+	}
 	if vendorWakeOfferable() {
+		// With the reader, the device-read upload is the fallback the reader's script shows when needed.
+		if reader {
+			fmt.Fprint(w, `<div id="vwdevice">`)
+		}
 		vendorWakeBlock(w, token)
+		if reader {
+			fmt.Fprint(w, `</div>`)
+		}
 	}
 	sectionClose(w)
 }

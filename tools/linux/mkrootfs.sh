@@ -30,6 +30,7 @@
 #   bin/techo5-vdec                                        the video decoder helper (tools/vdec/build.sh), cronos618's, optional
 #   bin/techo5-jpeg                                        the JPEG decoder (tools/jpeg/build.sh), athena's, optional
 #   bin/vendorwake/{pryon_stream,vendorwake-exec}           Amazon's wake engine's helpers (#866), optional
+#   bin/vendorwake/{vendorwake.wasm.gz,wasm_exec.js}        the setup page's reader for them, optional
 #   tools/slotctl tools/bootctl tools/techo5-lib.sh tools/packages-rootfs.txt
 #   overlay/                                               tools/linux/rootfs from the repo
 #   inputs/alpine-minirootfs-*-<arch>.tar.gz               <arch>: -a's, else apk's own (armv7, or
@@ -178,6 +179,12 @@ if [ -e "$IN/bin/vendorwake/pryon_stream" ] && [ -e "$IN/bin/vendorwake/vendorwa
 	install -d "$R/usr/local/lib/techo5"
 	install -m 755 "$IN/bin/vendorwake/pryon_stream" "$R/usr/local/lib/techo5/pryon_stream"
 	install -m 755 "$IN/bin/vendorwake/vendorwake-exec" "$R/usr/local/lib/techo5/vendorwake-exec"
+	# The setup page's reader, served from beside them (feature/setup): read on the owner's computer.
+	for f in vendorwake.wasm.gz wasm_exec.js; do
+		if [ -e "$IN/bin/vendorwake/$f" ]; then
+			install -m 644 "$IN/bin/vendorwake/$f" "$R/usr/local/lib/techo5/$f"
+		fi
+	done
 fi
 
 # The video decoder (feature/video) parses whatever a stream holds, so it runs as a user of its own that owns

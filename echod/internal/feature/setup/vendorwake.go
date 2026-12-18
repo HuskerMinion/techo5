@@ -263,10 +263,6 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		// right away without a reboot.
 		registerVendorWords(store)
 		dev, _ := upload.BoardFor(board)
-		msg := tr("web_vw_done")
-		if len(job.Words) > 0 {
-			msg = tr("web_vw_words_done")
-		}
 		return rangefeed.Done{
 			Device:       dev,
 			Build:        res.BuildID,
@@ -274,7 +270,7 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 			LinkerSHA256: res.LinkerSHA256,
 			UnseenBuild:  res.UnseenBuild,
 			Locales:      res.Locales,
-			Message:      msg,
+			Message:      vendorWakeDoneMessage(res, job.Words),
 			Words:        vendorWakeDoneWords(res),
 		}, nil
 	})
@@ -282,11 +278,37 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("setup page: vendor-wake upload ended with error", "err", err)
 		return
 	}
+	if adopted.WordsOnly {
+		slog.Info("setup page: vendor-wake words from another file", "words", adopted.Words, "found", adopted.FoundWords,
+			"build_id", adopted.BuildID)
+		return
+	}
 	slog.Info("setup page: vendor-wake engine adopted from browser file",
 		"build_id", adopted.BuildID,
 		"pryon_sha256", adopted.PryonSHA256,
 		"linker_sha256", adopted.LinkerSHA256,
 		"unseen_build", adopted.UnseenBuild)
+}
+
+// vendorWakeDoneMessage says what an upload did: Amazon's engine copied, or the words ticked copied. A
+// first pass over a file that gives words alone copied nothing: with words left to tick the list says the
+// rest (no message), else it says the file has none to add.
+func vendorWakeDoneMessage(res vendorwake.Result, asked []string) string {
+	if len(asked) > 0 {
+		return tr("web_vw_words_done")
+	}
+	if !res.WordsOnly {
+		return tr("web_vw_done")
+	}
+	if len(res.FoundWords) == 0 {
+		return tr("web_vw_pc_none")
+	}
+	for _, w := range vendorWakeDoneWords(res) {
+		if !w.Held {
+			return ""
+		}
+	}
+	return tr("web_vw_words_done")
 }
 
 // registerVendorWords offers the words the store now holds in the live library and has Home Assistant
@@ -430,7 +452,8 @@ func formatVendorWakeProgress(ev upload.ProgressEvent) string {
 	case upload.StageVerifying:
 		return tr("web_vw_verifying")
 	case upload.StageDone:
-		return tr("web_vw_done")
+		// The done message says what was copied (vendorWakeDoneMessage).
+		return ""
 	default:
 		return ""
 	}
@@ -586,7 +609,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	         if (msg.message) say.textContent = msg.message;
 	       } else if (msg.op === 'done') {
 	         finished = true;
-	         say.textContent = msg.message || %s;
+	         say.textContent = msg.message || ((msg.words || []).length ? '' : %s);
 	         reset();
 	         // Words left to tick keep the page here; otherwise it shows what the device now offers.
 	         if (!showWords(msg.words || [])) setTimeout(() => location.reload(), 1500);

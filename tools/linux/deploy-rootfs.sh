@@ -104,6 +104,11 @@ done
 # Amazon's wake engine's sandbox launcher (cmd/vendorwake-exec, #866), static armv7 as on the Dots (TECHO5
 # tools/vendorwake/build.sh builds it the same way); pryon_stream, the C helper it runs, comes prebuilt (below).
 (cd "$ROOT/echod" && CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/vendorwake-exec-arm" ./cmd/vendorwake-exec)
+# The setup page's reader: the same extractor as WebAssembly, run in the owner's browser so a large Fire OS
+# file is read on the owner's computer (cmd/vendorwake-wasm), with Go's loader for it.
+(cd "$ROOT/echod" && GOOS=js GOARCH=wasm GOARM= CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/vendorwake.wasm" ./cmd/vendorwake-wasm)
+gzip -9 -n -f "$ROOT/bin/vendorwake.wasm"
+cp "$("$GO" env GOROOT)/lib/wasm/wasm_exec.js" "$ROOT/bin/wasm_exec.js"
 # panelprobe talks to the MT8163 vendor kernel's Panel Master, which answers only a 64-bit caller, so it
 # is the one tool built for arm64 (64-bit on every board but an athena still on Amazon's 32-bit kernel, where it
 # does not run; only the MT8163 boards have Panel Master at all). It is for #494.
@@ -172,6 +177,7 @@ case "$board" in ""|athena|cronos618)
 	mkdir -p "$STAGE/bin/vendorwake"
 	cp "$P" "$STAGE/bin/vendorwake/pryon_stream"
 	cp "$ROOT/bin/vendorwake-exec-arm" "$STAGE/bin/vendorwake/vendorwake-exec"
+	cp "$ROOT/bin/vendorwake.wasm.gz" "$ROOT/bin/wasm_exec.js" "$STAGE/bin/vendorwake/"
 	echo "== vendor wake: pryon_stream sha256 $(sha256sum "$P" | cut -d' ' -f1)"
 	;;
 esac
