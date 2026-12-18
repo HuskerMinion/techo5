@@ -85,6 +85,9 @@ func wakeWordsSection(w http.ResponseWriter, token string) {
 	 </script>`, tr("web_wakewords_model_json"), tr("web_wakewords_model_tflite"), tr("web_wakewords_add"),
 		tr("web_wakewords_add_note"), trJS("web_wakewords_choose_both"), trJS("web_wakewords_sending"), token,
 		trJS("web_wakewords_kept_prefix"), trJS("web_wakewords_not_sent"))
+	if vendorWakeOwnable() {
+		vendorWakeOwnBlock(w, token)
+	}
 	if vendorWakeOfferable() {
 		vendorWakeBlock(w, token)
 	}

@@ -243,6 +243,7 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 		systemDir string
 		storeDir  string
 		locales   []string
+		words     []string
 		dryRun    bool
 	)
 
@@ -260,6 +261,7 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 				SystemDir: systemDir,
 				StoreDir:  storeDir,
 				Locales:   locales,
+				Words:     words,
 				DryRun:    dryRun,
 				// The same string the daemon hands the on-demand copy (vendorwake.TECHO5Build), so the two
 				// agree and neither makes the other rewrite the manifest.
@@ -275,6 +277,11 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 				return nil
 			}
 
+			if !res.DryRun {
+				if err := vendorwake.RecordFoundWords(storeDir, res.FoundWords); err != nil {
+					fmt.Fprintf(out, "vendor-wake: warning: could not record the words found: %v\n", err)
+				}
+			}
 			action := "adopted"
 			switch {
 			case res.UpToDate:
@@ -282,8 +289,8 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 			case res.DryRun:
 				action = "dry-run (would adopt)"
 			}
-			fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
-				action, res.Files, res.Bytes, strings.Join(res.Locales, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+			fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, words %s, found words %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
+				action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
 			if res.UnseenBuild {
 				fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
 					res.PryonSHA256, res.LinkerSHA256)
@@ -295,6 +302,7 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 	c.Flags().StringVar(&systemDir, "system", "", "mounted Fire OS /system directory (read-only)")
 	c.Flags().StringVar(&storeDir, "store", "", "writable device store directory")
 	c.Flags().StringSliceVar(&locales, "locales", nil, "extra comma-separated locales to adopt alongside en-US")
+	c.Flags().StringSliceVar(&words, "words", nil, "comma-separated words besides Alexa to copy (keyword folder names such as COMPUTER); the words the store holds are kept")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "plan and verify without writing to --store")
 	_ = c.MarkFlagRequired("system")
 	_ = c.MarkFlagRequired("store")

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -26,12 +27,18 @@ import (
 
 func init() {
 	routes["/setup/vendor-wake/upload"] = (*Feature).vendorWakeUpload
+	routes["/setup/vendor-wake/own"] = (*Feature).vendorWakeOwn
 }
 
 // Package hooks overridden in tests.
 var (
 	vendorWakeOfferable = upload.Offerable
-	vendorWakeBoard     = func() string { return layout.Board }
+	// vendorWakeOwnable is whether this unit copies Amazon's engine from its own Fire OS (the Dots), and
+	// vendorWakeAdoptOwn runs that copy with the ticked words; tests replace them.
+	vendorWakeOwnable  = vendorwake.OwnFireOS
+	vendorWakeAdoptOwn = vendorwake.AdoptOwn
+	vendorWakeOwnMu    sync.Mutex // one copy from the unit's own Fire OS at a time from this page
+	vendorWakeBoard    = func() string { return layout.Board }
 
 	vwTokenOnce sync.Once
 	vwTokenKey  [32]byte
@@ -253,17 +260,7 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		// Register Amazon's wake word in the live library before asking Home Assistant
 		// to refresh, so a Show or Spot that booted without an adopted copy offers it
 		// right away without a reboot.
-		var words []wake.Model
-		for _, w := range vendorwake.OfferedWords(store, vendorWakePreferred(store)) {
-			words = append(words, wake.Model{
-				ID:        vendorwake.WordIDFor(w),
-				Phrase:    vendorwake.PhraseFor(w),
-				Languages: []string{"en"},
-				Kind:      wake.KindVendor,
-			})
-		}
-		models().SetVendorWords(words)
-		whenIdle.ask() // let Home Assistant refresh what wake words the device can hear
+		registerVendorWords(store)
 		dev, _ := upload.BoardFor(board)
 		msg := tr("web_vw_done")
 		if len(job.Words) > 0 {
@@ -289,6 +286,121 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		"pryon_sha256", adopted.PryonSHA256,
 		"linker_sha256", adopted.LinkerSHA256,
 		"unseen_build", adopted.UnseenBuild)
+}
+
+// registerVendorWords offers the words the store now holds in the live library and has Home Assistant
+// ask again what the device can hear, so a new word is offered with no restart.
+func registerVendorWords(store string) {
+	var words []wake.Model
+	for _, w := range vendorwake.OfferedWords(store, vendorWakePreferred(store)) {
+		words = append(words, wake.Model{
+			ID:        vendorwake.WordIDFor(w),
+			Phrase:    vendorwake.PhraseFor(w),
+			Languages: []string{"en"},
+			Kind:      wake.KindVendor,
+		})
+	}
+	models().SetVendorWords(words)
+	whenIdle.ask()
+}
+
+// vendorWakeOwn copies Amazon's engine from the unit's own Fire OS (a Dot) with the words the owner
+// ticked (form fields "word"), or with none to find out which words that Fire OS holds; it answers with
+// a line for the page.
+func (f *Feature) vendorWakeOwn(w http.ResponseWriter, r *http.Request) {
+	token, in := f.session(r)
+	if !in {
+		http.Error(w, tr("web_wakewords_not_let_in"), http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost || !vendorWakeOwnable() {
+		http.Error(w, tr("web_vw_err_unreadable"), http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err != nil || !sameToken(r.PostForm.Get("token"), vendorWakeToken(token)) {
+		http.Error(w, tr("web_wakewords_not_from_page"), http.StatusForbidden)
+		return
+	}
+	words := r.PostForm["word"]
+	if !vendorWakeOwnMu.TryLock() {
+		http.Error(w, tr("web_vw_own_busy"), http.StatusConflict)
+		return
+	}
+	defer vendorWakeOwnMu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+	defer cancel()
+	store := vendorwake.StoreDir
+	if err := vendorWakeAdoptOwn(ctx, store, words); err != nil {
+		slog.Warn("setup page: copy from the unit's own Fire OS failed", "words", words, "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	slog.Info("setup page: copied from the unit's own Fire OS", "words", words)
+	registerVendorWords(store)
+	if len(words) > 0 {
+		fmt.Fprint(w, tr("web_vw_words_done"))
+		return
+	}
+	fmt.Fprint(w, tr("web_vw_own_looked"))
+}
+
+// vendorWakeOwnBlock renders, on a unit that copies Amazon's engine from its own Fire OS (a Dot), the tick
+// list of the words that Fire OS holds besides Alexa (owner, 2026-12-18: the same tick list as the
+// Shows), or, before any copy, a button that makes one and finds them.
+func vendorWakeOwnBlock(w http.ResponseWriter, token string) {
+	store := vendorwake.StoreDir
+	found, known := vendorwake.OwnFoundWords(store)
+	held := vendorwake.HeldWords(store)
+	fmt.Fprintf(w, `<hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
+	 <p style="margin-top:0"><strong>%s</strong></p>`, tr("web_vw_own_heading"))
+	switch {
+	case !known:
+		fmt.Fprintf(w, `<p class="note" style="margin-top:.2em">%s</p>
+	 <p><button type="button" id="vwownlook">%s</button></p>`, tr("web_vw_own_look_note"), tr("web_vw_own_look"))
+	case len(found) == 0:
+		fmt.Fprintf(w, `<p class="note" style="margin-top:.2em">%s</p>`, tr("web_vw_own_none"))
+	default:
+		fmt.Fprintf(w, `<p class="note" style="margin-top:.2em">%s</p>
+	 <p>%s</p><div id="vwownlist">`, tr("web_vw_words_language"), tr("web_vw_own_found"))
+		for _, word := range found {
+			isHeld := slices.Contains(held, word)
+			extra, attr := "", ""
+			if isHeld {
+				extra, attr = " "+tr("web_vw_words_held"), " checked disabled"
+			}
+			fmt.Fprintf(w, `<label style="display:block"><input type="checkbox" value="%s"%s> %s%s</label>`,
+				html.EscapeString(word), attr, html.EscapeString(vendorwake.PhraseFor(word)), html.EscapeString(extra))
+		}
+		fmt.Fprintf(w, `</div><p><button type="button" id="vwowncopy">%s</button></p>`, tr("web_vw_words_copy"))
+	}
+	fmt.Fprintf(w, `<p id="vwownsays" class="note"></p>
+	 <script>
+	 (() => {
+	   const say = document.getElementById('vwownsays');
+	   const run = async (btn, words) => {
+	     btn.disabled = true;
+	     say.textContent = %s;
+	     const body = new URLSearchParams();
+	     body.append('token', %s);
+	     for (const w of words) body.append('word', w);
+	     try {
+	       const r = await fetch('/setup/vendor-wake/own', {method: 'POST', body});
+	       say.textContent = await r.text();
+	       if (r.ok) setTimeout(() => location.reload(), 1500);
+	       else btn.disabled = false;
+	     } catch (e) { say.textContent = %s; btn.disabled = false; }
+	   };
+	   const look = document.getElementById('vwownlook');
+	   if (look) look.addEventListener('click', () => run(look, []));
+	   const copy = document.getElementById('vwowncopy');
+	   if (copy) copy.addEventListener('click', () => {
+	     const words = Array.from(document.querySelectorAll('#vwownlist input:checked:not(:disabled)')).map((b) => b.value);
+	     if (!words.length) { say.textContent = %s; return; }
+	     run(copy, words);
+	   });
+	 })();
+	 </script>`, trJS("web_vw_own_copying"), jsString(vendorWakeToken(token)), trJS("web_vw_err_unreadable"), trJS("web_vw_words_none"))
 }
 
 // vendorWakeDoneWords is the words the file holds besides Alexa, for the owner to tick (owner,

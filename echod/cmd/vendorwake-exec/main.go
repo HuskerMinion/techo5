@@ -75,7 +75,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 	fmt.Fprintln(w, "      Stream a 16 kHz mono 16-bit PCM WAV file through the sandboxed Pryon helper.")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--dry-run]")
+	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--words W1,W2] [--dry-run]")
 	fmt.Fprintln(w, "      Copy the engine from a read-only Fire OS /system into <store>/vendor-wake (as echod tools")
 	fmt.Fprintln(w, "      vendor-wake-adopt does, without starting a second echod beside the daemon).")
 	fmt.Fprintln(w, "")
@@ -91,6 +91,7 @@ func runAdopt(args []string, out io.Writer) error {
 	system := fs.String("system", "", "mounted Fire OS /system directory (read-only)")
 	store := fs.String("store", "", "writable device store directory")
 	locales := fs.String("locales", "", "extra comma-separated locales to adopt alongside en-US")
+	words := fs.String("words", "", "comma-separated words besides Alexa to copy (keyword folder names such as COMPUTER); the words the store holds are kept")
 	dryRun := fs.Bool("dry-run", false, "plan and verify without writing to --store")
 	build := fs.String("techo5-build", os.Getenv("TECHO5_BUILD"), "TECHO5 build string for the manifest (default: $TECHO5_BUILD, which echod sets)")
 	if err := fs.Parse(args); err != nil {
@@ -105,13 +106,25 @@ func runAdopt(args []string, out io.Writer) error {
 			ls = append(ls, l)
 		}
 	}
-	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, DryRun: *dryRun, TECHO5Build: *build})
+	var ws []string
+	for _, w := range strings.Split(*words, ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			ws = append(ws, w)
+		}
+	}
+	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, Words: ws, DryRun: *dryRun, TECHO5Build: *build})
 	if err != nil {
 		return err
 	}
 	if !res.Found {
 		fmt.Fprintln(out, "no Pryon in this firmware")
 		return nil
+	}
+	if !res.DryRun {
+		// The setup page offers these to tick (the unit's own Fire OS, a Dot).
+		if err := vendorwake.RecordFoundWords(*store, res.FoundWords); err != nil {
+			fmt.Fprintf(out, "vendor-wake: warning: could not record the words found: %v\n", err)
+		}
 	}
 	action := "adopted"
 	switch {
@@ -120,8 +133,8 @@ func runAdopt(args []string, out io.Writer) error {
 	case res.DryRun:
 		action = "dry-run (would adopt)"
 	}
-	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
-		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, words %s, found words %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
+		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
 	if res.UnseenBuild {
 		fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
 			res.PryonSHA256, res.LinkerSHA256)

@@ -248,6 +248,16 @@ func readMissingFile(store, stamp string) (missingRecord, bool) {
 }
 
 func writeMissingFile(store string, rec missingRecord) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", MissingName, err)
+	}
+	return writeStoreFile(store, MissingName, append(data, '\n'))
+}
+
+// writeStoreFile writes a small file inside the store's DirName in place (by a temporary file), never
+// following a symlink, and not at all when it already holds data.
+func writeStoreFile(store, name string, data []byte) error {
 	dir := filepath.Join(store, DirName)
 	st, err := os.Lstat(dir)
 	if err != nil {
@@ -263,14 +273,8 @@ func writeMissingFile(store string, rec missingRecord) error {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
 
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", MissingName, err)
-	}
-	data = append(data, '\n')
-
-	dstPath := filepath.Join(dir, MissingName)
-	tmpPath := filepath.Join(dir, MissingName+".tmp")
+	dstPath := filepath.Join(dir, name)
+	tmpPath := filepath.Join(dir, name+".tmp")
 
 	// Skip writing when the cache on flash already matches so steady-state boots
 	// perform zero writes.

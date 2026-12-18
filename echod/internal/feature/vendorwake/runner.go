@@ -119,8 +119,13 @@ var (
 )
 
 // adoptRun runs AdoptScript; a test replaces it.
-var adoptRun = func(ctx context.Context, locales string) (string, int, error) {
-	cmd := exec.CommandContext(ctx, adoptScript, "--locales", locales)
+var adoptRun = func(ctx context.Context, locales, words string) (string, int, error) {
+	args := []string{"--locales", locales}
+	if words != "" {
+		// Only when asked: a Dot image older than the word lists has a script that refuses the option.
+		args = append(args, "--words", words)
+	}
+	cmd := exec.CommandContext(ctx, adoptScript, args...)
 	// Stopped (the word let go, the timeout, shutdown), the script gets SIGTERM rather than SIGKILL, so
 	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap
 	// ([ring]'s check).
@@ -281,9 +286,13 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 }
 
 func runAdoptScript(ctx context.Context, locales []string) error {
+	return runAdoptScriptWords(ctx, locales, nil)
+}
+
+func runAdoptScriptWords(ctx context.Context, locales, words []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	out, code, err := adoptRun(ctx, strings.Join(locales, ","))
+	out, code, err := adoptRun(ctx, strings.Join(locales, ","), strings.Join(words, ","))
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("copying Amazon's engine from Fire OS took too long")
 	}
@@ -295,6 +304,7 @@ func runAdoptScript(ctx context.Context, locales []string) error {
 	case 0:
 		return nil
 	case 5:
+		noFireOS.Store(true)
 		return errors.New("this unit has no Fire OS left to take Amazon's engine from")
 	case 6:
 		return errors.New("this unit's Fire OS has no Amazon wake engine")

@@ -120,7 +120,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // A unit whose Fire OS has no engine gives up with a reason for the owner, and never spawns.
 func TestRunnerAdoptFailureIsReported(t *testing.T) {
 	withAdoptScript(t)
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "no engine\n", 6, nil })
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { return "no engine\n", 6, nil })
 	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		t.Error("spawned without an adopted engine")
 		return nil, errors.New("no")
@@ -137,12 +137,12 @@ func TestRunnerAdoptFailureIsReported(t *testing.T) {
 func TestEnsureAdopted(t *testing.T) {
 	withAdoptScript(t)
 	store := t.TempDir()
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { return "", 0, nil })
 	if _, err := EnsureAdopted(context.Background(), store, Locale); err == nil {
 		t.Fatal("no manifest after adopting: want an error")
 	}
 	calls := 0
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { calls++; return "", 0, nil })
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { calls++; return "", 0, nil })
 	if got, err := EnsureAdopted(context.Background(), adoptedStore(t), Locale); err != nil || got != Locale || calls != 0 {
 		t.Fatalf("already adopted: locale=%q err=%v calls=%d", got, err, calls)
 	}
@@ -157,7 +157,7 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 		store := t.TempDir()
 		var gotLocales string
 		calls := 0
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			calls++
 			gotLocales = locales
 			writeManifest(t, store, Locale)
@@ -181,7 +181,7 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 	t.Run("requested locale absent falls back to en-US", func(t *testing.T) {
 		store := t.TempDir()
 		var gotLocales string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotLocales = locales
 			writeManifest(t, store, Locale)
 			return "", 0, nil
@@ -194,7 +194,7 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 
 	t.Run("neither requested nor en-US present fails", func(t *testing.T) {
 		store := t.TempDir()
-		swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
+		swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { return "", 0, nil })
 		if active, err := EnsureAdopted(context.Background(), store, "fr-FR"); err == nil {
 			t.Fatalf("expected error, got active=%q", active)
 		}
@@ -209,7 +209,7 @@ func TestEnsureAdoptedUpdatesWantFile(t *testing.T) {
 	store := t.TempDir()
 	wantPath := filepath.Join(store, DirName, WantName)
 	calls := 0
-	swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+	swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 		calls++
 		writeManifest(t, store, Locale)
 		for _, loc := range strings.Split(locales, ",") {
@@ -276,7 +276,7 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 	t.Run("Echo 2 Spanish without manifest adopts and selects es-US", func(t *testing.T) {
 		store := t.TempDir()
 		var gotArgs []string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotArgs = append(gotArgs, locales)
 			writeManifest(t, store, Locale)
 			for _, loc := range strings.Split(locales, ",") {
@@ -316,7 +316,7 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS6575/8349", []string{"en-US"}, []string{"en-US", "es-MX", "es-US"})
 		var gotArgs []string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotArgs = append(gotArgs, locales)
 			for _, loc := range strings.Split(locales, ",") {
 				if loc == "es-MX" || loc == "es-US" {
@@ -338,7 +338,7 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 	t.Run("unlisted region discovered in manifest is adopted on follow-up", func(t *testing.T) {
 		store := t.TempDir()
 		var gotArgs []string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotArgs = append(gotArgs, locales)
 			writeManifest(t, store, Locale)
 			adopted := []string{Locale}
@@ -371,7 +371,7 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS1000/1", []string{Locale}, nil)
 		calls := 0
-		swap(t, &adoptRun, func(_ context.Context, _ string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, _, _ string) (string, int, error) {
 			calls++
 			writeManifest(t, store, Locale)
 			return "", 0, nil
@@ -434,7 +434,7 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS6575/8349", []string{Locale}, []string{Locale})
 		calls := 0
-		swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+		swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) {
 			calls++
 			return "", 0, nil
 		})
@@ -451,7 +451,7 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 	t.Run("transient adopt error is not cached as missing", func(t *testing.T) {
 		store := adoptedStore(t)
 		calls := 0
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			calls++
 			if calls == 1 {
 				return "busy", 4, nil
@@ -480,7 +480,7 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 	withAdoptScript(t)
 	t.Run("uses requested locale", func(t *testing.T) {
 		store := t.TempDir()
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			writeManifest(t, store, Locale)
 			for _, loc := range strings.Split(locales, ",") {
 				if loc == "fr-FR" {
@@ -514,7 +514,7 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 
 	t.Run("falls back to en-US", func(t *testing.T) {
 		store := t.TempDir()
-		swap(t, &adoptRun, func(_ context.Context, _ string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, _, _ string) (string, int, error) {
 			writeManifest(t, store, Locale)
 			return "", 0, nil
 		})
@@ -672,7 +672,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 // Feed never blocks, however far behind the engine is.
 func TestRunnerFeedNeverBlocks(t *testing.T) {
 	withAdoptScript(t)
-	swap(t, &adoptRun, func(ctx context.Context, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
+	swap(t, &adoptRun, func(ctx context.Context, _, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
 	r := Start(t.TempDir(), Locale, nil, nil)
 	defer r.Stop()
 	start := time.Now()
@@ -691,7 +691,7 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 	store := t.TempDir()
 	var mu sync.Mutex
 	tries := 0
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if tries++; tries < 3 {
@@ -772,7 +772,7 @@ func TestAdoptRunStopsTheScriptsGroupGently(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, _, err := adoptRun(ctx, Locale)
+	_, _, err := adoptRun(ctx, Locale, "")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the deadline", err)
 	}
@@ -1166,7 +1166,7 @@ func TestOfferable(t *testing.T) {
 func TestEnsureAdoptedWithoutAdoptScript(t *testing.T) {
 	withoutAdoptScript(t)
 	adoptCalls := 0
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) {
 		adoptCalls++
 		return "", 0, nil
 	})
