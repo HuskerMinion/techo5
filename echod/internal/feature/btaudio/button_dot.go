@@ -3,10 +3,8 @@
 package btaudio
 
 import (
-	"sync/atomic"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -24,44 +22,6 @@ const afterCancel = 250 * time.Millisecond
 // pairedFlash is how long the ring stays solid blue once pairing has worked.
 const pairedFlash = 1500 * time.Millisecond
 
-// The Echo Pop's pairing hold is volume up held for 5 seconds, which ramps the volume the whole time. The
-// level volume up went down at is kept (noteVolume, from the button's edge, which comes before the press
-// acts) and put back when the hold is known to be pairing's, so that it does not leave the speaker at full.
-var (
-	stepAtPress atomic.Int32
-	stepNow     = func() int { return media.Get().Volume() }
-	setStep     = func(step int) { media.Get().SetQuietly(step) }
-)
-
-func init() { stepAtPress.Store(-1) }
-
-// noteVolume keeps the level a press of volume up starts from, and lets it go when the key does.
-func noteVolume(e buttons.Edge) {
-	if e.Name != buttons.VolumeUp {
-		return
-	}
-	if e.Down {
-		stepAtPress.Store(int32(stepNow()))
-		return
-	}
-	stepAtPress.Store(-1)
-}
-
-// restoreVolume undoes the climb of a press of volume up, once: to the level it found, never above the
-// level there is now (something may have turned it down meanwhile). It is set quietly, so the ring's
-// pairing pulse is not hidden by a volume arc, and off the buttons' goroutine, as the speaker and the
-// settings file are slow. The buttons stop the key's ramp first (Controller.Spend).
-func restoreVolume() {
-	step := stepAtPress.Swap(-1)
-	if step < 0 {
-		return
-	}
-	now := stepNow()
-	if to := min(int(step), now); to < now {
-		go setStep(to)
-	}
-}
-
 // On the Echo Dot, holding the action button (buttons.LongHold) turns pairing mode on, or off if it
 // is on, and the ring pulses blue for as long as it or phone pairing is on, however it was turned
 // on.
@@ -69,16 +29,11 @@ func init() {
 	if layout.OnAndroid() {
 		return
 	}
-	if !buttons.Has(buttons.Action) {
-		buttons.Get().Edges.Listen(noteVolume) // the Echo Pop's pairing hold is volume up's
-	}
 	buttons.Get().Events.Listen(func(e buttons.Event) {
-		// The action button's long hold, or on a board without one (the Echo Pop) volume up's.
-		if (e.Name != buttons.Action && e.Name != buttons.PairHold) || e.Kind != buttons.LongHold {
+		// The action button's long hold. The Echo Pop has no action button and no pairing button (as on
+		// its stock firmware): it pairs from Home Assistant and by voice.
+		if e.Name != buttons.Action || e.Kind != buttons.LongHold {
 			return
-		}
-		if e.Name == buttons.PairHold {
-			restoreVolume()
 		}
 		safe.Go("bluetooth pairing button", func() {
 			f := Get()

@@ -58,20 +58,13 @@ func TestSetupHoldIsReportedOncePerChord(t *testing.T) {
 	only(t, g.step(at(14*time.Second)), Event{Name: SetupHold, Kind: Hold})
 }
 
-func TestVolumeUpHeldFiveSecondsPairs(t *testing.T) {
+func TestVolumeUpHeldAloneIsOnlyVolume(t *testing.T) {
 	var g gestures
 	key(&g, VolumeUp, true, 0)
-	if ev := g.step(at(4900 * time.Millisecond)); len(ev) != 0 {
-		t.Fatalf("reported early: %v", ev)
-	}
-	only(t, g.step(at(5100*time.Millisecond)), Event{Name: PairHold, Kind: LongHold})
-	if ev := g.step(at(8 * time.Second)); len(ev) != 0 {
-		t.Errorf("reported twice: %v", ev)
-	}
-	// Volume down pressed after the pairing hold fired does not make it a setup hold as well.
-	key(&g, VolumeDown, true, 9*time.Second)
-	if ev := g.step(at(13 * time.Second)); len(ev) != 0 {
-		t.Errorf("a pairing hold went on to the setup page: %v", ev)
+	for _, d := range []time.Duration{3 * time.Second, 5100 * time.Millisecond, 30 * time.Second} {
+		if ev := g.step(at(d)); len(ev) != 0 {
+			t.Fatalf("volume up held alone reported %v at %v", ev, d)
+		}
 	}
 }
 
@@ -137,8 +130,8 @@ func TestEdgesAreOnePerChange(t *testing.T) {
 	}
 }
 
-// Mute down at any moment of a press of volume up, or already down when it began, makes it neither
-// gesture's.
+// Mute down at any moment of a press of volume up, or already down when it began, disqualifies the setup
+// hold, and volume up alone still reports nothing.
 func TestMuteDisqualifiesBothGestures(t *testing.T) {
 	var g gestures
 	key(&g, VolumeUp, true, 0)
@@ -166,7 +159,8 @@ func TestMuteDisqualifiesBothGestures(t *testing.T) {
 	key(&g, VolumeUp, false, 21*time.Second)
 	key(&g, Mute, false, 21*time.Second)
 	key(&g, VolumeUp, true, 22*time.Second)
-	only(t, g.step(at(27*time.Second)), Event{Name: PairHold, Kind: LongHold})
+	key(&g, VolumeDown, true, 22*time.Second)
+	only(t, g.step(at(25100*time.Millisecond)), Event{Name: SetupHold, Kind: Hold})
 }
 
 // Keys found down when the gestures start (a restart under a hold) never report that press, and a key an
@@ -179,12 +173,14 @@ func TestARestartUnderAHoldReportsNothing(t *testing.T) {
 	}
 	key(&g, VolumeUp, false, 7*time.Second)
 	key(&g, VolumeUp, true, 8*time.Second)
-	only(t, g.step(at(13*time.Second)), Event{Name: PairHold, Kind: LongHold})
+	key(&g, VolumeDown, true, 8*time.Second)
+	only(t, g.step(at(11100*time.Millisecond)), Event{Name: SetupHold, Kind: Hold})
 
 	var h gestures
 	key(&h, VolumeUp, true, 0)
+	key(&h, VolumeDown, true, 0)
 	h.seed(Edge{Name: VolumeUp, Down: true, At: at(time.Second)}) // late: the edge came first
-	only(t, h.step(at(5*time.Second)), Event{Name: PairHold, Kind: LongHold})
+	only(t, h.step(at(3100*time.Millisecond)), Event{Name: SetupHold, Kind: Hold})
 
 	var d gestures
 	d.seed(Edge{Name: VolumeUp, Down: true, At: at(0)})

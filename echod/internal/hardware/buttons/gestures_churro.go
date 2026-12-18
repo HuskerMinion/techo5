@@ -13,17 +13,18 @@ import (
 //
 //   - the setup page: volume up and volume down held together for 3 seconds (SetupHold), which feature/setup
 //     takes as the action button's hold while the page is closed and its tap once it is open;
-//   - Bluetooth pairing: volume up held on its own for 5 seconds (PairHold);
+//   - Bluetooth pairing: no button (owner, 2026-12-18), as on the stock Pop, which pairs from the app and by
+//     voice: a volume key held only changes the volume, as everyone expects of it. Pairing is in Home
+//     Assistant and by voice;
 //   - the reset for someone else: mute and volume down held together for 10 seconds (ResetKey, which
 //     feature/firstrun times itself);
 //   - Wi-Fi setup over BLE: the mute button's long hold, as everywhere (feature/improv).
 //
 // There is no push-to-talk. The volume keys repeat, so the controller reports no long hold for them;
-// the two gestures are made here from the keys' edges (Controller.Edges), so a key pressed and let go
+// the setup hold is made here from the keys' edges (Controller.Edges), so a key pressed and let go
 // between two looks is still seen, and from a look every gestureLook at how long they have been held.
 const (
 	setupHoldFor = 3 * time.Second
-	pairHoldFor  = 5 * time.Second
 	gestureLook  = 100 * time.Millisecond
 )
 
@@ -52,9 +53,10 @@ func runGestures(ctx context.Context, c *Controller) error {
 			return nil
 		case now := <-t.C:
 			for _, e := range g.step(now) {
-				if e.Name == PairHold {
-					// The rest of this press of volume up is the gesture's: no more ramp behind it.
+				if e.Name == SetupHold {
+					// The rest of this chord is the gesture's: no trailing ramp as the two keys are let go.
 					c.Spend(VolumeUp)
+					c.Spend(VolumeDown)
 				}
 				c.Events.Emit(e)
 			}
@@ -62,9 +64,9 @@ func runGestures(ctx context.Context, c *Controller) error {
 	}
 }
 
-// gestures follows the volume keys and mute through one press of volume up, which is all a gesture is
-// made of: a hold that started with volume up. Each is reported once per press of volume up, and one
-// report rules the other out, as does mute being down at any moment of the press.
+// gestures follows the volume keys and mute through one press of volume up, for the setup chord (both
+// volume keys held together). It is reported at most once per press of volume up, and mute being down at
+// any moment of the press rules it out.
 type gestures struct {
 	mu sync.Mutex
 
@@ -72,13 +74,9 @@ type gestures struct {
 	upAt, downAt   time.Time
 	seen           map[Name]bool
 
-	// together is whether volume down was down at any moment of this press of volume up, however short
-	// a moment and whether or not a look fell in it: such a press is the setup page's and never
-	// Bluetooth's.
-	together bool
-	// muted is whether mute was down at any moment of this press: it is neither gesture's.
+	// muted is whether mute was down at any moment of this press of volume up.
 	muted bool
-	// reported is whether this press of volume up has been reported as either gesture.
+	// reported is whether this press of volume up has already been reported.
 	reported bool
 }
 
@@ -112,15 +110,12 @@ func (g *gestures) apply(e Edge) {
 	case VolumeUp:
 		g.up = e.Down
 		if e.Down {
-			g.upAt, g.together, g.muted, g.reported = e.At, g.down, g.mute, false
+			g.upAt, g.muted, g.reported = e.At, g.mute, false
 		}
 	case VolumeDown:
 		g.down = e.Down
 		if e.Down {
 			g.downAt = e.At
-			if g.up {
-				g.together = true
-			}
 		}
 	case Mute:
 		g.mute = e.Down
@@ -147,10 +142,6 @@ func (g *gestures) step(now time.Time) []Event {
 			return []Event{{Name: SetupHold, Kind: Hold}}
 		}
 		return nil
-	}
-	if !g.together && now.Sub(g.upAt) >= pairHoldFor {
-		g.reported = true
-		return []Event{{Name: PairHold, Kind: LongHold}}
 	}
 	return nil
 }

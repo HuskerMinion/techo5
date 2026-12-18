@@ -45,9 +45,6 @@ const (
 const (
 	// SetupHold: the setup page's hold, both volume keys held together. Reported once, as a Hold.
 	SetupHold Name = "setup_hold"
-
-	// PairHold: Bluetooth pairing's hold, volume up held on its own. Reported once, as a LongHold.
-	PairHold Name = "pair_hold"
 )
 
 // resetKey is the button held with volume down to reset the device for someone else: the action button
