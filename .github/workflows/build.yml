@@ -1,6 +1,6 @@
 name: Build release binaries
 
-# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
+# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie, echod-arm64-churro and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
 # and Linux, and the Echo Show 8 2nd gen's U-Boot (the boot layer, job uboot), on GitHub's runners from a tagged
 # commit, and attests that the published binaries were
 # built from that exact source — so anyone can verify a
@@ -92,8 +92,8 @@ jobs:
           # The Echo Dot 4th gen (brownie): the Dot 5th gen's build with its own board files.
           go test -tags dot,cannoli,brownie ./...
           GOOS=linux GOARCH=arm GOARM=7 go vet -tags dot,cannoli,brownie ./...
-          # The Echo Pop 1st gen (churro, work in progress, not built for release yet): the Dot 5th gen's
-          # build with its own board files, on a 64-bit userspace.
+          # The Echo Pop 1st gen (churro): the Dot 5th gen's build with its own board files, on a 64-bit
+          # userspace.
           go test -tags dot,cannoli,churro ./...
           GOOS=linux GOARCH=arm64 go vet -tags dot,cannoli,churro ./...
           go test -tags spot ./...
@@ -127,6 +127,9 @@ jobs:
           go build -tags dot,cannoli -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-cannoli ./cmd/echod
           go build -tags dot,cannoli,brownie -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-brownie ./cmd/echod
           go build -tags spot -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-spot ./cmd/echod
+          # The Echo Pop 1st gen (churro): the Dot 5th gen's build with its own board files, on the
+          # Pop's 64-bit userspace (Linux 6.18).
+          GOARCH=arm64 go build -tags dot,cannoli,churro -trimpath -ldflags "$ldflags" -o ../bin/echod-arm64-churro ./cmd/echod
 
       # The TECHO5 Deck agent, for the computers a Show's deck presses keys on. Named without the
       # version, so a link to the latest release's file never changes.
@@ -145,7 +148,7 @@ jobs:
 
       - name: Checksums
         working-directory: bin
-        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm-spot techo5-deck-* > SHA256SUMS
+        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm64-churro echod-arm-spot techo5-deck-* > SHA256SUMS
 
       # Cryptographically ties these files to this exact workflow run, source commit and tag (Sigstore,
       # keyless). Check by hand with:
@@ -159,6 +162,7 @@ jobs:
             bin/echod-arm-donut
             bin/echod-arm-cannoli
             bin/echod-arm-brownie
+            bin/echod-arm64-churro
             bin/echod-arm-spot
             bin/techo5-deck-*
 
@@ -171,6 +175,7 @@ jobs:
             bin/echod-arm-donut
             bin/echod-arm-cannoli
             bin/echod-arm-brownie
+            bin/echod-arm64-churro
             bin/echod-arm-spot
             bin/techo5-deck-*
             bin/SHA256SUMS
