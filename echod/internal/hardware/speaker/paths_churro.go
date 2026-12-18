@@ -78,8 +78,11 @@ func DetectOutput() Output { return OutputSpeaker }
 // VolumeSteps is the number of volume steps; the range is config's.
 const VolumeSteps = config.VolumeSteps
 
-// volumeCurves is the Echo Dot 5th gen's speaker curve until this board's own (Fire OS's
-// VolumeCurves.xml) has been read: -90 dB (silent) at step 0 up to 0 dB at the top step.
+// volumeCurves is the Echo Pop's own: its Fire OS VolumeCurves.xml speaker music row
+// (0,5,9,18,24,31,36,43,50,54,58,61,65,68,72,77,79,82,86,89,90..100, read 2026-12-17) through the audio
+// policy's default speaker curve, linear in dB between 1:-58, 20:-40, 60:-17 and 100:0, as the Dot 5th gen's
+// (paths_cannoli.go), without the per-speaker-vendor offsets (VolumeGainTuning, at most about 5 dB a step):
+// -90 dB (silent) at step 0 up to 0 dB at the top step.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   churroCurve,
 	OutputHeadphone: churroCurve,
@@ -87,9 +90,9 @@ var volumeCurves = map[Output][VolumeSteps + 1]float64{
 }
 
 var churroCurve = [VolumeSteps + 1]float64{
-	-90, -56.11, -54.21, -52.32, -49.47, -43.79, -38.85, -35.4, -32.52, -29.07,
-	-26.2, -23.9, -21.02, -19.3, -18.15, -16.57, -14.45, -12.75, -10.62, -9.35,
-	-8.5, -7.65, -6.8, -5.95, -5.1, -4.25, -3.4, -2.55, -1.7, -0.85, 0,
+	-90, -54.21, -50.42, -41.89, -37.7, -33.68, -30.8, -26.78, -22.75, -20.45,
+	-18.15, -16.58, -14.88, -13.6, -11.9, -9.78, -8.93, -7.65, -5.95, -4.68,
+	-4.25, -3.83, -3.4, -2.98, -2.55, -2.13, -1.7, -1.28, -0.85, -0.43, 0,
 }
 
 // mute is the attenuation the curves use for step 0.

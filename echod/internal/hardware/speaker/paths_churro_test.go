@@ -70,6 +70,9 @@ func TestThePopStartsFlatAndFollowsItsCurve(t *testing.T) {
 	if g := gainForStep(OutputSpeaker, VolumeSteps); g != 1 {
 		t.Errorf("top step gain %v, want 1", g)
 	}
+	if g := gainForStep(OutputSpeaker, 1); g <= 0 {
+		t.Errorf("step 1 is silent")
+	}
 	for step := 2; step <= VolumeSteps; step++ {
 		if churroCurve[step] <= churroCurve[step-1] {
 			t.Errorf("step %d is no louder than the step below", step)
