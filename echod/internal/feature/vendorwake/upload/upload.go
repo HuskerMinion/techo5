@@ -342,15 +342,19 @@ func RunWithHooks(ctx context.Context, job *rangefeed.Job, board, store string, 
 	if !ok {
 		return vendorwake.Result{}, fmt.Errorf("%w: invalid word in %q", rangefeed.ErrFormat, hooks.Words)
 	}
+	// Another Echo model's file is taken for its words alone, onto the engine copy this unit already
+	// holds (owner, 2026-12-18: the owner's words from their other devices).
+	otherModel := vendorwake.HasEngineCopy(store)
 	var (
 		devLabel   string
 		buildLabel string
 		found      []string
+		wordsOnly  bool
 	)
 	if testInProcessExtract {
-		devLabel, buildLabel, found, err = runInProcessExtract(ctx, reader, totalSize, canonicalBoard, locales, words, stagingDir, emit, job.Source.Fetched)
+		devLabel, buildLabel, found, wordsOnly, err = runInProcessExtract(ctx, reader, totalSize, canonicalBoard, otherModel, locales, words, stagingDir, emit, job.Source.Fetched)
 	} else {
-		devLabel, buildLabel, found, err = runSubprocessExtract(ctx, reader, totalSize, canonicalBoard, locales, words, stagingDir, budget, emit, job.Source.Fetched)
+		devLabel, buildLabel, found, wordsOnly, err = runSubprocessExtract(ctx, reader, totalSize, canonicalBoard, otherModel, locales, words, stagingDir, budget, emit, job.Source.Fetched)
 	}
 	if err != nil {
 		return vendorwake.Result{}, err
@@ -368,14 +372,27 @@ func RunWithHooks(ctx context.Context, job *rangefeed.Job, board, store string, 
 		Total:  totalSize,
 	})
 
-	res, err := vendorwake.Adopt(vendorwake.Options{
-		SystemDir:   stagingDir,
-		StoreDir:    store,
-		Locales:     locales,
-		Words:       words,
-		TECHO5Build: vendorwake.TECHO5Build,
-		Ctx:         ctx,
-	})
+	var res vendorwake.Result
+	if wordsOnly {
+		// Only the words newly asked for: those held stay as they are.
+		res, err = vendorwake.AdoptWords(vendorwake.WordsOptions{
+			WordsDir:    stagingDir,
+			StoreDir:    store,
+			Locales:     locales,
+			Words:       hooks.Words,
+			TECHO5Build: vendorwake.TECHO5Build,
+			Ctx:         ctx,
+		})
+	} else {
+		res, err = vendorwake.Adopt(vendorwake.Options{
+			SystemDir:   stagingDir,
+			StoreDir:    store,
+			Locales:     locales,
+			Words:       words,
+			TECHO5Build: vendorwake.TECHO5Build,
+			Ctx:         ctx,
+		})
+	}
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return vendorwake.Result{}, ctxErr
@@ -719,13 +736,14 @@ func runSubprocessExtract(
 	reader *progressReaderAt,
 	totalSize int64,
 	canonicalBoard string,
+	otherModel bool,
 	locales []string,
 	words []string,
 	stagingDir string,
 	budget MemoryBudget,
 	emit func(ProgressEvent),
 	fetched func() int64,
-) (dev string, build string, found []string, err error) {
+) (dev string, build string, found []string, wordsOnly bool, err error) {
 	var startCfg sandbox.ExtractStartConfig
 	if extractStartConfigOverride != nil {
 		startCfg = extractStartConfigOverride()
@@ -738,13 +756,13 @@ func runSubprocessExtract(
 	rootDir := ExtractRootDir
 	if !startCfg.TestSkipVerify {
 		if err := sandbox.PrepareExtractRoot(rootDir); err != nil {
-			return "", "", nil, fmt.Errorf("upload: prepare extractor root: %w", err)
+			return "", "", nil, false, fmt.Errorf("upload: prepare extractor root: %w", err)
 		}
 	}
 
 	proc, err := sandbox.StartExtractProcess(startCfg)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("upload: start extractor: %w", err)
+		return "", "", nil, false, fmt.Errorf("upload: start extractor: %w", err)
 	}
 
 	// Single cancelable context for the whole extraction (ServeRanges, the range
@@ -798,6 +816,7 @@ func runSubprocessExtract(
 		Board:            canonicalBoard,
 		Locales:          locales,
 		Words:            words,
+		OtherModelWords:  otherModel,
 		RootDir:          rootDir,
 		UID:              sandbox.ExtractUID,
 		GID:              sandbox.ExtractGID,
@@ -810,7 +829,7 @@ func runSubprocessExtract(
 		extCancel()
 		proc.Kill()
 		waitErr := waitProcBounded()
-		return "", "", nil, preferTransportErr(ctx, reader.transportErr(), formatExtractorErr("send extractor init", err, waitErr, proc.StderrTail()))
+		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), formatExtractorErr("send extractor init", err, waitErr, proc.StderrTail()))
 	}
 
 	srvErrCh := make(chan error, 1)
@@ -851,8 +870,9 @@ func runSubprocessExtract(
 	}
 
 	var (
-		devLabel   string
-		buildLabel string
+		devLabel    string
+		buildLabel  string
+		headerOther bool // the header names another model (checked here, not taken from the child)
 	)
 	onHeader := func(hdr extractproto.Header) error {
 		info := extract.SourceInfo{
@@ -865,7 +885,13 @@ func runSubprocessExtract(
 			SystemRoot:  hdr.SystemRoot,
 			Incremental: hdr.Incremental,
 		}
-		if err := extract.CheckBoard(info, canonicalBoard); err != nil {
+		var err error
+		if otherModel {
+			_, err = extract.CheckBoardWords(info, canonicalBoard)
+		} else {
+			err = extract.CheckBoard(info, canonicalBoard)
+		}
+		if err != nil {
 			if errors.Is(err, extract.ErrWrongBoard) {
 				return &WrongBoardError{
 					Got:  sanitizeLabel(mismatchedDevice(err, info)),
@@ -885,6 +911,7 @@ func runSubprocessExtract(
 		if buildLabel == "" {
 			buildLabel = sanitizeLabel(info.DisplayID)
 		}
+		headerOther = extract.CheckBoard(info, canonicalBoard) != nil
 		devLabel = sanitizeLabel(info.Device)
 		if devLabel == "" {
 			devLabel = canonicalBoard
@@ -918,7 +945,7 @@ func runSubprocessExtract(
 		waitErr := waitProcBounded()
 		var wb *WrongBoardError
 		if errors.As(stageErr, &wb) {
-			return "", "", nil, stageErr
+			return "", "", nil, false, stageErr
 		}
 		if srvErr != nil && (errors.Is(srvErr, extractproto.ErrLimit) ||
 			errors.Is(srvErr, extractproto.ErrProtocol) ||
@@ -926,9 +953,9 @@ func runSubprocessExtract(
 			errors.Is(srvErr, rangefeed.ErrTimeout) ||
 			errors.Is(srvErr, rangefeed.ErrClosed) ||
 			errors.Is(srvErr, rangefeed.ErrAuth)) {
-			return "", "", nil, preferTransportErr(ctx, reader.transportErr(), fmt.Errorf("upload: range server: %w", srvErr))
+			return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), fmt.Errorf("upload: range server: %w", srvErr))
 		}
-		return "", "", nil, preferTransportErr(ctx, reader.transportErr(), formatExtractorErr("receive staged output", stageErr, waitErr, proc.StderrTail()))
+		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), formatExtractorErr("receive staged output", stageErr, waitErr, proc.StderrTail()))
 	}
 
 	srvErr := waitSrvBounded()
@@ -936,19 +963,24 @@ func runSubprocessExtract(
 
 	if stageRes.End.ErrKind != extractproto.ErrKindOK {
 		endErr := mapExtractEndError(stageRes.End, canonicalBoard)
-		return "", "", nil, preferTransportErr(ctx, reader.transportErr(), endErr)
+		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), endErr)
 	}
 	if waitErr != nil {
-		return "", "", nil, preferTransportErr(ctx, reader.transportErr(), formatExtractorErr("extractor exit", waitErr, nil, proc.StderrTail()))
+		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), formatExtractorErr("extractor exit", waitErr, nil, proc.StderrTail()))
 	}
 	if srvErr != nil {
-		return "", "", nil, preferTransportErr(ctx, reader.transportErr(), fmt.Errorf("upload: range server: %w", srvErr))
+		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), fmt.Errorf("upload: range server: %w", srvErr))
 	}
 	if !stageRes.HasHeader {
-		return "", "", nil, errors.New("upload: extractor succeeded without sending header")
+		return "", "", nil, false, errors.New("upload: extractor succeeded without sending header")
 	}
 
-	return devLabel, buildLabel, stageRes.End.FoundWords, nil
+	// The child's say on words-only must match what the header showed: a file for this model is never
+	// taken as words-only, nor another model's as a full copy.
+	if stageRes.End.WordsOnly != headerOther {
+		return "", "", nil, false, fmt.Errorf("%w: extractor words-only %v for a file of %s", extractproto.ErrProtocol, stageRes.End.WordsOnly, devLabel)
+	}
+	return devLabel, buildLabel, stageRes.End.FoundWords, headerOther, nil
 }
 
 // runInProcessExtract is retained ONLY behind the unexported testInProcessExtract
@@ -958,30 +990,35 @@ func runInProcessExtract(
 	reader *progressReaderAt,
 	totalSize int64,
 	canonicalBoard string,
+	otherModel bool,
 	locales []string,
 	words []string,
 	stagingDir string,
 	emit func(ProgressEvent),
 	fetched func() int64,
-) (string, string, []string, error) {
+) (string, string, []string, bool, error) {
 	fsys, info, err := extract.OpenSystemWords(reader, totalSize, extract.DefaultLimits(), nil, words)
 	if err != nil {
-		return "", "", nil, preferTransportErr(ctx, reader.transportErr(), err)
+		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), err)
 	}
 
-	if err := extract.CheckBoard(info, canonicalBoard); err != nil {
+	wordsOnly, err := false, extract.CheckBoard(info, canonicalBoard)
+	if otherModel {
+		wordsOnly, err = extract.CheckBoardWords(info, canonicalBoard)
+	}
+	if err != nil {
 		if errors.Is(err, extract.ErrWrongBoard) {
-			return "", "", nil, &WrongBoardError{
+			return "", "", nil, false, &WrongBoardError{
 				Got:  sanitizeLabel(mismatchedDevice(err, info)),
 				Want: canonicalBoard,
 				Err:  err,
 			}
 		}
-		return "", "", nil, err
+		return "", "", nil, false, err
 	}
 	if info.Kind == extract.SourceBlockOTA {
 		if err := reader.src.SetMaxFetchMultiple(int64(extract.BlockOTAMaxPasses + 1)); err != nil {
-			return "", "", nil, err
+			return "", "", nil, false, err
 		}
 	}
 
@@ -1002,7 +1039,7 @@ func runInProcessExtract(
 		Total:  totalSize,
 	})
 	if err := ctx.Err(); err != nil {
-		return "", "", nil, err
+		return "", "", nil, false, err
 	}
 
 	emit(ProgressEvent{
@@ -1013,18 +1050,22 @@ func runInProcessExtract(
 		Total:  totalSize,
 	})
 
-	staged, err := extract.StageWords(fsys, stagingDir, locales, words, extract.DefaultStageLimits())
+	stage := extract.StageWords
+	if wordsOnly {
+		stage = extract.StageWordsOnly
+	}
+	staged, err := stage(fsys, stagingDir, locales, words, extract.DefaultStageLimits())
 	if err != nil {
 		if tErr := preferTransportErr(ctx, reader.transportErr(), err); tErr != err {
-			return "", "", nil, tErr
+			return "", "", nil, false, tErr
 		}
 		if errors.Is(err, extract.ErrNotFound) {
-			return "", "", nil, fmt.Errorf("%w: %w", ErrNoEngine, err)
+			return "", "", nil, false, fmt.Errorf("%w: %w", ErrNoEngine, err)
 		}
-		return "", "", nil, err
+		return "", "", nil, false, err
 	}
 
-	return devLabel, buildLabel, staged.FoundWords, nil
+	return devLabel, buildLabel, staged.FoundWords, wordsOnly, nil
 }
 
 func formatExtractorErr(op string, err, waitErr error, stderrTail string) error {

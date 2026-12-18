@@ -81,6 +81,17 @@ func OwnFoundWords(store string) ([]string, bool) {
 	return out, true
 }
 
+// HasEngineCopy is whether the store holds a copy of Amazon's engine (its manifest lists libpryon.so):
+// words from another Echo model's file can then be added to it.
+func HasEngineCopy(store string) bool {
+	m, ok := readManifestMeta(store)
+	if !ok {
+		return false
+	}
+	pryon, _ := manifestBinaryHashes(m.Files)
+	return pryon != ""
+}
+
 // slotVolumesName is the store file a Dot 4 or 5 converted to TECHO5 only keeps: its Fire OS system
 // volume became TECHO5's second slot, so there is no Fire OS left to copy from (the adopt script exits 5).
 const slotVolumesName = "slot-volumes"

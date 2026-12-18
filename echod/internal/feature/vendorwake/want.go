@@ -212,20 +212,29 @@ func removeWantFile(dir, wantPath string) error {
 // preserveWantFile copies a regular, non-symlink want file from dstDir into stageDir so
 // stageAndReplace keeps the boot-time locale list intact across an OTA or repair swap.
 func preserveWantFile(dstDir, stageDir string) error {
+	if err := preserveSmallFile(dstDir, stageDir, WantName, maxWantBytes); err != nil {
+		return err
+	}
+	// The words the unit's own Fire OS holds stay listed too: the list names the build it is of, so a
+	// copy from another build makes it stale by itself.
+	return preserveSmallFile(dstDir, stageDir, FoundWordsName, maxFoundWordsBytes)
+}
+
+func preserveSmallFile(dstDir, stageDir, name string, limit int) error {
 	dstSt, err := os.Lstat(dstDir)
 	if err != nil || !dstSt.IsDir() || dstSt.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
-	src := filepath.Join(dstDir, WantName)
+	src := filepath.Join(dstDir, name)
 	st, err := os.Lstat(src)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > maxWantBytes {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > int64(limit) {
 		return nil
 	}
-	data, err := readRegularNoFollow(src, maxWantBytes+1)
-	if err != nil || len(data) > maxWantBytes {
+	data, err := readRegularNoFollow(src, int64(limit)+1)
+	if err != nil || len(data) > limit {
 		return nil
 	}
-	return writeFileSync(filepath.Join(stageDir, WantName), data, 0o644)
+	return writeFileSync(filepath.Join(stageDir, name), data, 0o644)
 }
 
 func readRegularNoFollow(p string, limit int64) ([]byte, error) {

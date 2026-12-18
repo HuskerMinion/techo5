@@ -35,10 +35,11 @@ var (
 	vendorWakeOfferable = upload.Offerable
 	// vendorWakeOwnable is whether this unit copies Amazon's engine from its own Fire OS (the Dots), and
 	// vendorWakeAdoptOwn runs that copy with the ticked words; tests replace them.
-	vendorWakeOwnable  = vendorwake.OwnFireOS
-	vendorWakeAdoptOwn = vendorwake.AdoptOwn
-	vendorWakeOwnMu    sync.Mutex // one copy from the unit's own Fire OS at a time from this page
-	vendorWakeBoard    = func() string { return layout.Board }
+	vendorWakeOwnable   = vendorwake.OwnFireOS
+	vendorWakeHasEngine = vendorwake.HasEngineCopy
+	vendorWakeAdoptOwn  = vendorwake.AdoptOwn
+	vendorWakeOwnMu     sync.Mutex // one copy from the unit's own Fire OS at a time from this page
+	vendorWakeBoard     = func() string { return layout.Board }
 
 	vwTokenOnce sync.Once
 	vwTokenKey  [32]byte
@@ -480,9 +481,15 @@ func jsString(s string) string {
 // the file holds; the owner ticks the ones to copy and a second run, from the same
 // file, copies only those.
 func vendorWakeBlock(w http.ResponseWriter, token string) {
+	// With Amazon's engine already copied, a file from the owner's other Echo devices is taken for its
+	// wake words alone.
+	otherNote := ""
+	if vendorWakeHasEngine(vendorwake.StoreDir) {
+		otherNote = " " + tr("web_vw_note_other")
+	}
 	fmt.Fprintf(w, `<hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
 	 <p style="margin-top:0"><strong>%s</strong></p>
-	 <p class="note" style="margin-top:.2em">%s</p>
+	 <p class="note" style="margin-top:.2em">%s%s</p>
 	 <p class="note" style="margin-top:.2em">%s</p>
 	 <label for="vwfile">%s</label>
 	 <input id="vwfile" type="file">
@@ -617,6 +624,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	 </script>`,
 		tr("web_vw_heading"),
 		tr("web_vw_note"),
+		otherNote,
 		tr("web_vw_words_language"),
 		tr("web_vw_file_label"),
 		tr("web_vw_start"),

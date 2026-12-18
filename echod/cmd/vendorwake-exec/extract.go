@@ -151,7 +151,11 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		return fmt.Errorf("write stream header: %w", err)
 	}
 
-	if err := extract.CheckBoard(info, initMsg.Board); err != nil {
+	wordsOnly, err := false, extract.CheckBoard(info, initMsg.Board)
+	if initMsg.OtherModelWords {
+		wordsOnly, err = extract.CheckBoardWords(info, initMsg.Board)
+	}
+	if err != nil {
 		end := extractproto.End{
 			ErrKind:   classifyExtractError(err, false),
 			ErrMsg:    err.Error(),
@@ -161,7 +165,11 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		return finish(end)
 	}
 
-	staged, err := extract.StageStreamWords(fsys, sw, initMsg.Locales, initMsg.Words, extract.DefaultStageLimits())
+	stage := extract.StageStreamWords
+	if wordsOnly {
+		stage = extract.StageStreamWordsOnly
+	}
+	staged, err := stage(fsys, sw, initMsg.Locales, initMsg.Words, extract.DefaultStageLimits())
 	if err != nil {
 		return finish(extractproto.End{
 			ErrKind: classifyExtractError(err, true),
@@ -178,6 +186,7 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		Locales:    staged.Locales,
 		Words:      staged.Words,
 		FoundWords: staged.FoundWords,
+		WordsOnly:  wordsOnly,
 	})
 }
 

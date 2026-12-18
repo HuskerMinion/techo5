@@ -144,7 +144,8 @@ type Init struct {
 	FileSize         int64    `json:"file_size"`
 	Board            string   `json:"board"`
 	Locales          []string `json:"locales,omitempty"`
-	Words            []string `json:"words,omitempty"` // words besides Alexa to stage (keywords.Words)
+	Words            []string `json:"words,omitempty"`             // words besides Alexa to stage (keywords.Words)
+	OtherModelWords  bool     `json:"other_model_words,omitempty"` // a file for another Echo model is taken for its words only
 	RootDir          string   `json:"root_dir,omitempty"`
 	UID              int      `json:"uid,omitempty"`
 	GID              int      `json:"gid,omitempty"`
@@ -315,6 +316,7 @@ type End struct {
 	Bytes      int64    `json:"bytes,omitempty"`
 	Locales    []string `json:"locales,omitempty"`
 	Words      []string `json:"words,omitempty"`       // words besides Alexa staged
+	WordsOnly  bool     `json:"words_only,omitempty"`  // the file is another model's: only words were staged
 	FoundWords []string `json:"found_words,omitempty"` // words besides Alexa the file holds: what the owner may choose
 }
 

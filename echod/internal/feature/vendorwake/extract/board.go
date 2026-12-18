@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -90,6 +91,46 @@ func CheckBoard(info SourceInfo, board string) error {
 		return &BoardMismatchError{Got: ota, Want: board}
 	}
 	return nil
+}
+
+// CheckBoardWords is CheckBoard for a copy that may take only the words from a file made for another
+// Echo model: a file for this board passes as CheckBoard passes it, and one whose device is another
+// Echo TECHO5 knows passes with wordsOnly set. Anything else is refused as CheckBoard refuses it.
+func CheckBoardWords(info SourceInfo, board string) (wordsOnly bool, err error) {
+	err = CheckBoard(info, board)
+	var bm *BoardMismatchError
+	if err == nil || !errors.As(err, &bm) || !knownEchoDevice(bm.Got) {
+		return false, err
+	}
+	// The file names its device consistently (build.prop and an update's own target), as a file for
+	// this board must, and an update names its target at all.
+	if (info.Kind == SourcePayloadZip || info.Kind == SourceBlockOTA || info.Kind == SourceFileZip) && strings.TrimSpace(info.OTADevice) == "" {
+		return false, fmt.Errorf("%w: update file names no target device (missing pre-device in its metadata)", ErrFormat)
+	}
+	if ota := strings.TrimSpace(info.OTADevice); ota != "" && !sameEcho(ota, strings.TrimSpace(info.Device)) {
+		return false, err
+	}
+	return true, nil
+}
+
+// knownEchoDevice is whether dev is a device name some board TECHO5 knows accepts.
+func knownEchoDevice(dev string) bool {
+	for _, names := range boardDeviceNames {
+		if deviceAllowed(names, dev) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameEcho is whether two device names are accepted by a common board.
+func sameEcho(a, b string) bool {
+	for _, names := range boardDeviceNames {
+		if deviceAllowed(names, a) && deviceAllowed(names, b) {
+			return true
+		}
+	}
+	return false
 }
 
 func deviceAllowed(allowed []string, dev string) bool {
