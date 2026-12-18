@@ -19,15 +19,43 @@ const (
 )
 
 // thresholdFor is the motion band's excess over the noise that counts as movement, in dB, for a
-// sensitivity of 1 to 100: 10 dB at 1, 6 at 50, 3 at 100. A still room reads 0 to 2 (the most of
-// three microphones' readings, each a ratio of two averages of a hundred bins; dsp_test.go, with music
-// playing), and somebody walking a couple of meters off tens of dB.
+// sensitivity of 1 to 100: 10 dB at 1, 6 at 50, 3 at 100, on at least two microphones (agree). A still
+// room reads 0 to 2 (each microphone's a ratio of two averages of a hundred bins; dsp_test.go), and
+// somebody walking a couple of meters off tens of dB.
 func thresholdFor(sensitivity int) float64 {
 	s := float64(min(max(sensitivity, 1), 100))
 	if s <= 50 {
 		return 10 - 4*(s-1)/49
 	}
 	return 6 - 3*(s-50)/50
+}
+
+// agree is how many microphones have to see movement in the same block for the block to count, of n
+// that were read: two wherever there are two. Somebody moving changes the path to every microphone at
+// once, and a still person moving their hands reads 4 to 6 dB on all three of an Echo Dot 5th gen's;
+// what one microphone sees alone is that microphone. Raw captures from an Echo Dot 5th gen in an empty
+// kitchen had clicks of 64 to 256 ms at 6 to 10 dB on one microphone with the other two at 0, in
+// almost every 30 s, the same either side of the tone (no Doppler), and with the most of the three
+// taken they were what kept Motion on all night at sensitivity 50 and set it about every three
+// minutes even at 1 (#1077). In the reporter's replay of those captures, asking for two dropped every
+// one of them and still caught a person walking in as fast as before.
+func agree(n int) int {
+	return min(n, 2)
+}
+
+// moved is whether a reading heard movement over threshold: on agree of its microphones where it has
+// each one's (the listener's), on its own motion where it has not.
+func moved(r reading, threshold float64) bool {
+	if len(r.mics) == 0 {
+		return r.motion > threshold
+	}
+	n := 0
+	for _, m := range r.mics {
+		if m > threshold {
+			n++
+		}
+	}
+	return n >= agree(len(r.mics))
 }
 
 // detector turns readings into Motion.
@@ -42,8 +70,7 @@ type detector struct {
 // take one reading at now, and say whether there is motion.
 func (d *detector) take(r reading, now time.Time) bool {
 	d.deaf = r.carrier < minCarrier
-	moved := !d.deaf && r.motion > d.threshold
-	d.recent[d.n%ofBlocks] = moved
+	d.recent[d.n%ofBlocks] = !d.deaf && moved(r, d.threshold)
 	d.n++
 	count := 0
 	for _, m := range d.recent {
