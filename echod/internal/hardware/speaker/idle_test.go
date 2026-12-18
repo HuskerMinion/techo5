@@ -130,6 +130,47 @@ func TestPlayerWanted(t *testing.T) {
 	if p.wanted() {
 		t.Error("audio going to a sink wants the codec's amplifier")
 	}
+	// The ultrasound tone goes to the codec whatever else goes to the sink: it keeps the amplifier
+	// awake, or the microphones hear nothing of it (techo5-dot#129).
+	p.pending, p.bed, p.under, p.bell = nil, nil, nil, nil
+	p.ringing.Store(false)
+	p.Attach(nil)
+	p.SetUltrasound(34000)
+	if !p.wanted() {
+		t.Error("the ultrasound tone does not want the speaker")
+	}
+	p.sink.Store(nil)
+	if !p.wanted() {
+		t.Error("the ultrasound tone does not want the speaker with no sink")
+	}
+	p.SetUltrasound(0)
+	if p.wanted() {
+		t.Error("the speaker is still wanted after the tone stopped")
+	}
+}
+
+// The ultrasound tone wakes a sleeping amplifier as a sound does, and keeps it from going to sleep
+// while it plays: the Echo Dot 4th gen's probe went out into an amplifier in Deep Sleep
+// (techo5-dot#129).
+func TestTheUltrasoundToneKeepsTheAmplifierAwake(t *testing.T) {
+	p := &Player{}
+	wait := ampIdleAfter()
+	t0 := time.Unix(0, 0)
+	p.idle.step(t0, p.wanted(), wait)
+	if act, _ := p.idle.step(t0.Add(wait), p.wanted(), wait); act != ampSleep {
+		t.Fatalf("an idle player did not sleep: %v", act)
+	}
+	p.idle.settled(ampAsleep)
+	p.SetUltrasound(34000)
+	if act, _ := p.idle.step(t0.Add(2*wait), p.wanted(), wait); act != ampWake {
+		t.Fatalf("the tone did not wake the amplifier: %v", act)
+	}
+	p.idle.settled(ampAwake)
+	for i := range 3 {
+		if act, _ := p.idle.step(t0.Add(time.Duration(3+i)*wait), p.wanted(), wait); act != ampNone {
+			t.Fatalf("the amplifier went to sleep under the tone: %v", act)
+		}
+	}
 }
 
 type silentSource struct{}

@@ -213,8 +213,18 @@ func (a *idleAmp) settled(s ampState) {
 func (p *Player) Hold(held bool) { p.claimed.Store(held) }
 
 // wanted is whether anything wants the speaker this period: a claim, or audio in any lane, a ring in
-// progress, a Source attached. Audio going to a sink does not want the codec's amplifier at all.
+// progress, a Source attached, or presence detection's ultrasound tone (SetUltrasound). Audio going to
+// a sink does not want the codec's amplifier at all, but the tone does: it is mixed into what the
+// codec is sent whatever else goes to the sink, and the microphones have to hear it come back.
+//
+// Without the tone here the Echo Dot 4th gen's TAS5805M (amp_brownie.go) slept ampIdleAfter after the
+// last sound and the tone went on into an amplifier in Deep Sleep: every probe heard nothing (-12 to
+// 0 dB against the 25 needed) while the room was quiet, and the same tones were heard 65 to 89 dB
+// over the noise as soon as music had the amplifier awake (techo5-dot#129).
 func (p *Player) wanted() bool {
+	if p.usHz.Load() != 0 {
+		return true
+	}
 	if p.sink.Load() != nil {
 		return false
 	}

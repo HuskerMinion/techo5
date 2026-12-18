@@ -208,6 +208,9 @@ func (f *Feature) watch(ctx context.Context) {
 	for on() {
 		hz := f.probe(ctx, on)
 		if hz == 0 {
+			// The last candidate is still playing: stopped for the wait, so the speaker is not held
+			// awake (speaker's wanted) for a tone nobody listens to.
+			f.use(0)
 			slog.Warn("ultrasound: no tone was heard back; trying again later", "after", reprobe)
 			if !f.pause(ctx, reprobe, on) {
 				return
