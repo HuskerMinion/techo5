@@ -33,6 +33,8 @@ jobs:
             go vet -tags "$tags" ./...
             GOOS=linux GOARCH=arm GOARM=7 go build -tags "$tags" ./...
           done
+          # The owner signs on Windows (sign-catalog.ps1, release.ps1), so these two must build there.
+          GOOS=windows GOARCH=amd64 go build ./cmd/mkcatalog ./cmd/mkmanifest
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "not gofmt'd"; exit 1; }
 
       - name: Translation status (docs/translating.md is what the catalogs say)
