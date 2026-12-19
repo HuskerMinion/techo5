@@ -112,33 +112,74 @@ def ext4(tmp, name, files, label='', size=4 * MiB):
         return f.read()
 
 
+# A stand-in for bkerler's mtkclient at the pinned commit, as far as the installer's runner reaches into
+# it: mtk.py's "multi" runs each command through DaHandler.handle_da_cmds on one connection, and a failed
+# "wo" is only printed (da_wo returns False) before the next command runs. The "eMMC" is an image file.
+# FAKE_CID_LATER: the CID every connection after the first gives (another clock); FAKE_NO_CID: none;
+# FAKE_FAIL_WO: a file whose write fails; FAKE_BAD_RO: a file whose read back comes out changed.
 FAKE_MTK = r'''
 import os, sys
-cmds = sys.argv[2] if sys.argv[1] == 'multi' else ''
-emmc = os.environ['FAKE_EMMC']
-if not os.environ.get('FAKE_NO_CID'):
-    print('EMMC CID:        %s')
-for c in cmds.split(';'):
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mtkclient.Library.DA.mtk_da_handler import DaHandler
+count = os.environ['FAKE_LOG'] + '.connections'
+n = int(open(count).read()) if os.path.exists(count) else 0
+open(count, 'w').write(str(n + 1))
+cid = '' if os.environ.get('FAKE_NO_CID') else (os.environ.get('FAKE_CID_LATER') if n and os.environ.get('FAKE_CID_LATER') else '%s')
+class Da:
+    pass
+class Mtk:
+    pass
+mtk = Mtk()
+mtk.daloader = Da()
+mtk.daloader.da = Da()
+mtk.daloader.da.emmc = Da()
+mtk.daloader.da.emmc.cid = bytes.fromhex(cid) if cid else None
+if cid:
+    print('EMMC CID:        %%s' %% cid)
+class Args:
+    pass
+handler = DaHandler()
+for c in (sys.argv[2] if sys.argv[1] == 'multi' else '').split(';'):
     args = c.split(' ')
-    with open(os.environ['FAKE_LOG'], 'a') as log:
-        log.write(' '.join(args) + '\n')
-    if args[0] == 'ro':
-        off, n, out = int(args[1]), int(args[2]), args[3]
-        with open(emmc, 'rb') as f:
-            f.seek(off)
-            data = f.read(n)
-        with open(out, 'wb') as f:
-            f.write(data)
-    elif args[0] == 'wo':
-        off, n, src = int(args[1]), int(args[2]), args[3]
-        with open(src, 'rb') as f:
-            data = f.read(n)
-        with open(emmc, 'r+b') as f:
-            f.seek(off)
-            f.write(data)
-    else:
-        sys.exit('fake mtk: %%s' %% args[0])
+    a = Args()
+    a.offset, a.length, a.filename, a.parttype = args[1], args[2], args[3], None
+    handler.handle_da_cmds(mtk, args[0], a)
 ''' % CID
+FAKE_HANDLER = r'''
+import os
+class DaHandler:
+    def handle_da_cmds(self, mtk, cmd, args):
+        with open(os.environ['FAKE_LOG'], 'a') as log:
+            log.write(' '.join([cmd, args.offset, args.length, args.filename]) + '\n')
+        off, n = int(args.offset), int(args.length)
+        if cmd == 'ro':
+            with open(os.environ['FAKE_EMMC'], 'rb') as f:
+                f.seek(off)
+                data = f.read(n)
+            if args.filename == os.environ.get('FAKE_BAD_RO'):
+                data = b'X' + data[1:]
+            with open(args.filename, 'wb') as f:
+                f.write(data)
+        elif cmd == 'wo':
+            if self.da_wo(start=off, length=n, filename=args.filename, parttype=None):
+                print('Wrote %s' % args.filename)
+            else:
+                print('Failed to write %s' % args.filename)
+        else:
+            raise SystemExit('fake mtk: %s' % cmd)
+    def da_wo(self, start, length, filename, parttype):
+        if filename == os.environ.get('FAKE_FAIL_WO'):
+            with open(os.environ['FAKE_EMMC'], 'r+b') as f:
+                f.seek(start)
+                f.write(b'cut off')
+            return False
+        with open(filename, 'rb') as src:
+            data = src.read(length)
+        with open(os.environ['FAKE_EMMC'], 'r+b') as f:
+            f.seek(start)
+            f.write(data)
+        return True
+'''
 FAKE_MAIN = 'class ArgHandler:\n    def __init__(self, args, config):\n        pass\n'
 
 
@@ -176,11 +217,15 @@ class Install(unittest.TestCase):
             put('oem_a', oem)
             put('userdata', b'\xa5' * MiB)
         self.mtk = os.path.join(t, 'fake mtkclient', 'mtk.py')
-        os.makedirs(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library'))
+        os.makedirs(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library', 'DA'))
         with open(self.mtk, 'w') as f:
             f.write(FAKE_MTK)
-        for d in ('mtkclient', 'mtkclient/Library'):
+        for d in ('mtkclient', 'mtkclient/Library', 'mtkclient/Library/DA'):
             open(os.path.join(t, 'fake mtkclient', d, '__init__.py'), 'w').close()
+        with open(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library', 'DA', 'mtk_da_handler.py'), 'w') as f:
+            f.write(FAKE_HANDLER)
+        for k in ('FAKE_CID_LATER', 'FAKE_NO_CID', 'FAKE_FAIL_WO', 'FAKE_BAD_RO'):
+            os.environ.pop(k, None)
         with open(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library', 'mtk_main.py'), 'w') as f:
             f.write(FAKE_MAIN)
         os.environ['FAKE_EMMC'] = self.emmc
@@ -290,6 +335,82 @@ class Install(unittest.TestCase):
             del os.environ['FAKE_NO_CID']
         self.assertIn('download mode', str(e.exception))
         self.assertEqual(self.writes(), [])
+
+    def test_another_clock_on_a_later_connection_stops_before_any_command(self):
+        os.environ['FAKE_CID_LATER'] = 'fedcba9876543210fedcba9876543210'
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Office')
+        self.assertIn('not the clock the first connection reached', str(e.exception))
+        self.assertEqual(self.writes(), [])
+        with open(os.environ['FAKE_LOG']) as f:
+            self.assertEqual([ln.split()[0] for ln in f], ['ro'])  # the first connection's read alone
+
+    def test_a_failed_write_stops_the_run_and_misc_is_not_written(self):
+        misc = self.part('misc')
+        os.environ['FAKE_FAIL_WO'] = 'sparrow-w-system.img'
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Office')
+        self.assertIn('failed', str(e.exception))
+        self.assertEqual(self.part('misc'), misc)
+        self.assertNotIn('sparrow-w-misc.bin', [w[3] for w in self.writes()])
+
+    def test_misc_waits_for_every_other_write_to_read_back(self):
+        misc = self.part('misc')
+        os.environ['FAKE_BAD_RO'] = 'sparrow-w-system-rb.bin'
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Office')
+        self.assertIn('did not read back as written', str(e.exception))
+        self.assertEqual(self.part('misc'), misc)
+        self.assertNotIn('sparrow-w-misc.bin', [w[3] for w in self.writes()])
+
+    def test_every_write_is_read_back_whole(self):
+        self.run_install('--name', 'Office')
+        with open(os.environ['FAKE_LOG']) as f:
+            log = [ln.split() for ln in f]
+        for w in [x for x in log if x[0] == 'wo']:
+            self.assertIn(['ro', w[1], w[2]], [x[:3] for x in log if x[0] == 'ro'])
+
+    def test_force_without_avb_unlocked_stops(self):
+        out = io.StringIO()
+        from contextlib import redirect_stdout
+        with self.assertRaises(Exception) as e, redirect_stdout(out):
+            ins.main(['--system', self.store, '--backups', os.path.join(self.tmp, 'backups'),
+                      '--work', os.path.join(self.tmp, 'work'), '--mtk', self.mtk, '--force', '--name', 'Office'])
+        self.assertIn('--avb-unlocked', str(e.exception))
+        self.assertFalse(os.path.exists(os.environ['FAKE_LOG']))
+
+    def test_a_changed_backup_stops_before_writing(self):
+        self.run_install('--name', 'Kitchen', '--dry-run')
+        self.run_install('--name', 'Kitchen')
+        folder = os.path.join(self.tmp, 'backups', 'sparrow-' + ins.unit_id(CID))
+        with open(os.path.join(folder, 'oem_a.bin'), 'r+b') as f:
+            f.write(b'changed')
+        os.remove(os.environ['FAKE_LOG'])
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Office')
+        self.assertIn('SHA256SUMS', str(e.exception))
+        self.assertEqual(self.writes(), [])
+
+    def test_restore_writes_the_backup_back(self):
+        before = {n: self.part(n) for n in ('system_a', 'vbmeta_a', 'misc')}
+        self.run_install('--name', 'Office')
+        self.assertNotEqual(self.part('system_a'), before['system_a'])
+        self.run_install('--restore')
+        for n, data in before.items():
+            self.assertEqual(self.part(n), data, n)
+        self.assertEqual(self.part('userdata', ins.ARCHIVE_BYTES), bytes(ins.ARCHIVE_BYTES))
+        self.assertEqual(self.writes()[-1][3], 'sparrow-r-misc.bin')
+
+    def test_another_mtkclient_commit_is_refused(self):
+        d = os.path.dirname(self.mtk)
+        git = ['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        subprocess.run(git + ['init', '-q'], check=True)
+        subprocess.run(git + ['add', '-A'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'x'], check=True)
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Office')
+        self.assertIn('not %s' % ins.MTK_COMMIT[:12], str(e.exception))
+        self.assertFalse(os.path.exists(os.environ['FAKE_LOG']))
 
     def test_a_backup_made_by_hand_is_taken_with_a_note(self):
         hand = os.path.join(self.tmp, 'hand')

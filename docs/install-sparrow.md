@@ -83,10 +83,17 @@ The dry run makes every check and writes nothing. The install then:
 4. takes the clock's own files out of the backup: its Wi-Fi driver from stock `system_a`, and the
    amplifier and microphone tables from Lenovo's OEM app. They go onto this clock only, never into an
    image;
-5. says what it erases and asks once (type `ERASE`; `--force` for a script);
-6. writes `vbmeta_a` (a linear table in place of verity), the store into `system_a`, a small archive
-   with your settings at the start of userdata, and makes slot a the active one in `misc`; each is
-   read back.
+5. says what it erases and asks once (type `ERASE`; `--force` for a script, which needs
+   `--avb-unlocked` too);
+6. checks the backup against its SHA256SUMS again, then writes `vbmeta_a` (a linear table in place of
+   verity), the store into `system_a` and a small archive with your settings at the start of
+   userdata, and reads each back whole. Only once all three read back as written does it make slot a
+   the active one in `misc`. A write that fails stops the run there.
+
+Every connection checks that it reached the same clock as the first (by the eMMC's CID) before it
+runs anything. The installer also checks that mtkclient is at the pinned commit (a checkout's git
+HEAD, or the commit pip recorded); if nothing records it, it says so and goes on. Reading back the
+store takes as long as writing it: allow about 20 minutes for the write step.
 
 Then unplug the USB cable first, then the power adapter, and plug the power adapter back in without
 Vol+. The first start formats userdata and takes a minute or two; the clock shows its name and
@@ -112,7 +119,27 @@ image built as above goes into the spare slot in `system_a` with `slotctl`
 ([tools/linux/sparrow/README.md](../tools/linux/sparrow/README.md)), and the clock switches to it
 once it has started.
 
+## If the power or USB is lost during the install
+
+Nothing the installer writes touches the clock's preloader, its bootloader or `boot_a`, so the clock
+can always be caught in BROM again, whatever state it was left in:
+
+- Lost before the write step: nothing was written. Run the installer again.
+- Lost during the write step: `misc` is written last and only after the rest has read back, so the
+  clock was not yet pointed at TECHO5. It may not start Android either (its `system_a` may be half
+  written). Catch it again and run the installer again: it takes the backup it already made, and
+  writes everything from the start. Or go back to Android as below.
+- Lost after "the A/B record in misc: written and read back": the install is done.
+
 ## The way back
 
-The backup folder holds `RESTORE.txt`: write `system_a`, `vbmeta_a` and `misc` back with mtkclient,
-catching the clock as above. Android then starts as a new clock (its userdata was formatted).
+```
+python3 tools/install-sparrow.py --restore
+```
+
+catches the clock as above, checks the backup against its SHA256SUMS, and writes `system_a`,
+`vbmeta_a` and `misc` back. It blanks the start of userdata, as the AVB unlock leaves it, so Android
+formats it. Each part is read back whole, and `misc` goes last. Allow about 40 minutes (the whole of
+`system_a` both ways). Android then starts as a new clock. `--backup <folder>` takes a backup made
+elsewhere; `--dry-run` shows what it would write. `RESTORE.txt` in the backup folder has the same
+steps by hand with mtkclient (`--noreconnect`).

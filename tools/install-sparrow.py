@@ -8,6 +8,7 @@ over the SoC's boot ROM (BROM) with bkerler's mtkclient.
     python3 tools/install-sparrow.py --dry-run
     python3 tools/install-sparrow.py --system system_a.img --dry-run
     python3 tools/install-sparrow.py --build-only          (Linux or WSL: the store image alone)
+    python3 tools/install-sparrow.py --restore             (the backup back: the way back to Android)
 
 The clock keeps Lenovo's own kernel (boot_a) and every partition but three: system_a becomes TECHO5's
 slot store, vbmeta_a gets a linear table in place of the verity one, and Android's userdata starts with
@@ -37,8 +38,10 @@ go back onto this unit only, in the archive. Each step is checked before the nex
                out of the app (linux/sparrow/oem-tables.py), vbmeta_a with the linear table
                (linux/sparrow/vbmeta-linear.py)
   5. confirm   says exactly what is erased and how to go back, and asks once
-  6. write     vbmeta_a, the store image into system_a, the archive at the start of userdata, slot a
-               made the active one in misc; each read back
+  6. write     the backup checked against its SHA256SUMS again; vbmeta_a, the store image into
+               system_a and the archive at the start of userdata, each read back whole; then slot a
+               made the active one in misc, only once the rest read back as written. A failed write
+               stops the run, and every connection must reach the clock the first one did (eMMC CID)
   7. start     unplug the USB cable, then the power, and plug the power back in: the clock starts TECHO5
 
 --dry-run runs every check and prints every command that would write, and writes nothing.
@@ -55,6 +58,7 @@ import argparse
 import glob
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -126,14 +130,58 @@ def write_bytes(path, data):
 
 # Runs mtkclient's own "multi" command (several commands over one connection to the clock) with its
 # reconnect at high speed switched off, which "multi" has no switch for: on the clock's USB-A to USB-A
-# link that reconnect hangs (the clock's first port, docs/04). argv: mtk.py (or '' for the installed
-# package), then the commands.
+# link that reconnect hangs (the clock's first port, docs/04). It also holds three checks that mtkclient
+# does not make, before the command they guard and inside the one connection:
+#   - the eMMC's CID, once the download agent has it, against the one the first connection saw, so a
+#     batch never runs on another clock (or one that answered without it);
+#   - a failed write stops the run (at the pinned commit "multi" goes on to the next command);
+#   - a write named in the gates runs only once the files read back before it hash as they should (the
+#     A/B record in misc is written only after every other write has read back as written).
+# argv: mtk.py (or '' for the installed package), the commands, then the checks as JSON.
 MTK_RUNNER = r"""
-import os, runpy, sys
-mtk_py, cmds = sys.argv[1], sys.argv[2]
+import binascii, hashlib, json, os, runpy, sys
+mtk_py, cmds, conf = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 if mtk_py:
     sys.path.insert(0, os.path.dirname(os.path.abspath(mtk_py)))
 import mtkclient.Library.mtk_main as mm
+from mtkclient.Library.DA.mtk_da_handler import DaHandler
+def stop(code, why):
+    print('TECHO5 STOP: ' + why, flush=True)
+    os._exit(code)
+def cid_of(mtk):
+    try:
+        c = mtk.daloader.da.emmc.cid
+    except AttributeError:
+        c = getattr(getattr(mtk, 'config', None), 'cid', None)
+    if isinstance(c, (bytes, bytearray)):
+        c = binascii.hexlify(c).decode()
+    return (c or '').lower()
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+seen = []
+handle = DaHandler.handle_da_cmds
+def checked(self, mtk, cmd, args):
+    if not seen:
+        seen.append(1)
+        want, got = conf.get('cid', ''), cid_of(mtk)
+        if want and got != want:
+            stop(3, 'this is not the clock the first connection reached (eMMC CID %s)' % ('differs' if got else 'not given'))
+    if cmd == 'wo':
+        for path, want in conf.get('gates', {}).get(args.filename, []):
+            if not os.path.exists(path) or sha(path) != want:
+                stop(5, '%s did not read back as written, so %s was not written' % (os.path.basename(path), args.filename))
+    return handle(self, mtk, cmd, args)
+DaHandler.handle_da_cmds = checked
+wo = DaHandler.da_wo
+def da_wo(self, start, length, filename, parttype):
+    if not wo(self, start=start, length=length, filename=filename, parttype=parttype):
+        stop(4, 'writing %s at %d failed' % (filename, start))
+    return True
+DaHandler.da_wo = da_wo
 class NoReconnect(mm.ArgHandler):
     def __init__(self, args, config):
         super().__init__(args, config)
@@ -160,9 +208,11 @@ class Mtk:
         self.cid = None
         self.batches = 0
 
-    def batch(self, folder, ops, what):
+    def batch(self, folder, ops, what, gates=None):
         """ops: ('ro', offset, length, name) or ('wo', offset, length, name), name a file in folder (whose
-        own path may hold spaces: mtkclient splits its commands at spaces, so it runs from there)."""
+        own path may hold spaces: mtkclient splits its commands at spaces, so it runs from there).
+        gates: {name of a 'wo': [(name of an earlier 'ro', its SHA-256), ...]}, checked in the connection
+        before that write runs. From the second batch on, the clock must be the one the first reached."""
         for op in ops:
             if not re.match(r'^[A-Za-z0-9_.-]+$', op[3]):
                 raise ValueError('mtkclient file name %r' % op[3])
@@ -171,12 +221,20 @@ class Mtk:
                  '   (the USB cable stays in)')
         self.batches += 1
         cmds = ';'.join('%s %d %d %s' % op for op in ops)
-        r = subprocess.run([self.python, '-c', MTK_RUNNER, self.mtk_py or '', cmds], cwd=folder,
+        conf = {'cid': self.cid or '',
+                'gates': {w: [[os.path.join(folder, n), h] for n, h in g] for w, g in (gates or {}).items()}}
+        r = subprocess.run([self.python, '-c', MTK_RUNNER, self.mtk_py or '', cmds, json.dumps(conf)], cwd=folder,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         out = r.stdout.decode('utf-8', 'replace')
+        stopped = re.search(r'TECHO5 STOP: (.*)', out)
+        if stopped:
+            fail('stopped in the middle of %s: %s' % (what, stopped.group(1).strip()))
         m = re.search(r'EMMC CID:\s*([0-9a-fA-F]{32})', out)
         if m:
-            self.cid = m.group(1).lower()
+            cid = m.group(1).lower()
+            if self.cid and cid != self.cid:
+                fail('mtkclient reached another clock than the first time (%s)' % what)
+            self.cid = cid
         bad = re.search(r'(?im)^.*\b(error|failed|traceback)\b.*$', out)
         if r.returncode != 0 or bad:
             tail = '\n   '.join(l for l in out.replace('\r', '\n').splitlines()[-8:] if l.strip())
@@ -188,20 +246,6 @@ class Mtk:
                 if got != op[2]:
                     fail('mtkclient read %d bytes at %d, not %d (%s)' % (got, op[1], op[2], what))
         return out
-
-
-def read_back_ops(offset, path, name, check=None):
-    """The reads that check a write: all of it, or check=(head, tail) bytes of each end, for an image too
-    large to read back whole over BROM's link. ('ro', ...) ops, and the bytes each should hold."""
-    size = os.path.getsize(path)
-    spans = [(0, size)] if not check else [(0, min(check[0], size)), (max(0, size - check[1]), min(check[1], size))]
-    ops, want = [], []
-    with open(path, 'rb') as f:
-        for i, (start, n) in enumerate(spans):
-            f.seek(start)
-            want.append(f.read(n))
-            ops.append(('ro', offset + start, n, '%s-rb%d.bin' % (name, i)))
-    return ops, want
 
 
 # ------------------------------------------------------------------------------------------ GPT
@@ -359,11 +403,15 @@ def restore_text(parts):
     return '\n'.join([
         "The way back to Lenovo's Android for this clock (docs/install-sparrow.md, \"The way back\").",
         '',
-        'BROM: power adapter out, USB cable from the computer in, start mtkclient, then hold Vol+ and plug',
-        'the power adapter in.',
-        'In this folder:',
+        'The installer does it, each part read back, from this folder:',
         '',
-        '    mtk w system_a,vbmeta_a,misc system_a.bin,vbmeta_a.bin,misc.bin',
+        '    python3 tools/install-sparrow.py --restore --backup <this folder>',
+        '',
+        'By hand: power adapter out, USB cable from the computer in, start mtkclient, then hold Vol+ and',
+        "plug the power adapter in. In this folder (--noreconnect: mtkclient's reconnect hangs on the",
+        "clock's USB link):",
+        '',
+        '    mtk w system_a,vbmeta_a,misc system_a.bin,vbmeta_a.bin,misc.bin --noreconnect',
         '',
         'Then unplug the USB cable, then the power, and plug the power back in. Android starts as a new',
         'clock: its userdata was formatted by TECHO5, so it sets itself up again.',
@@ -549,6 +597,120 @@ def unpack_system(path, work):
     return out
 
 
+def mtkclient_commit(mtk_py):
+    """The commit of the mtkclient this runs with, or None when nothing says: a checkout's git HEAD, or
+    the commit pip recorded for an install from git (direct_url.json)."""
+    if mtk_py:
+        d = os.path.dirname(os.path.abspath(mtk_py))
+        if not os.path.exists(os.path.join(d, '.git')) or not shutil.which('git'):
+            return None
+        r = subprocess.run(['git', '-C', d, 'rev-parse', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return r.stdout.decode().strip() or None if r.returncode == 0 else None
+    try:
+        from importlib import metadata
+        info = json.loads(metadata.distribution('mtkclient').read_text('direct_url.json') or '{}')
+    except Exception:
+        return None
+    return info.get('vcs_info', {}).get('commit_id')
+
+
+def check_sums(folder):
+    """Every file SHA256SUMS in a backup names still hashes as it did when it was read, checked again just
+    before anything is written: the unit's files come out of it, and it is the way back. '' when it
+    does, None when the folder has no SHA256SUMS (a backup made by hand), else what differs."""
+    try:
+        lines = read_file(os.path.join(folder, 'SHA256SUMS')).decode('ascii').split('\n')
+    except OSError:
+        return None
+    for line in [x for x in lines if x.strip()]:
+        want, name = line.split(None, 1)
+        path = os.path.join(folder, name.strip())
+        if not os.path.exists(path) or sha256_file(path) != want:
+            return '%s in %s is not as SHA256SUMS says' % (name.strip(), folder)
+    return ''
+
+
+def write_checked(mtk, work, plan, what):
+    """plan: (offset, a file in work, what it is), in order. Each is written and read back whole in one
+    connection; the last (the A/B record in misc) is written only once every one before it has read back
+    as written, so a write that fails or is cut off never ends with the clock pointed at it."""
+    ops, checks, gate = [], [], []
+    for i, (off, n, label) in enumerate(plan):
+        path = os.path.join(work, n)
+        rb = n.rsplit('.', 1)[0] + '-rb.bin'
+        want = sha256_file(path)
+        ops += [('wo', off, os.path.getsize(path), n), ('ro', off, os.path.getsize(path), rb)]
+        checks.append((label, rb, want))
+        if i < len(plan) - 1:
+            gate.append((rb, want))
+    try:
+        mtk.batch(work, ops, what, gates={plan[-1][1]: gate})
+        for label, rb, want in checks:
+            if sha256_file(os.path.join(work, rb)) != want:
+                fail('%s did not read back as written; run this again (the backup is kept)' % label)
+            note('%s: written and read back' % label)
+    finally:
+        for _, rb, _ in checks:
+            try:
+                os.remove(os.path.join(work, rb))
+            except OSError:
+                pass
+
+
+def restore(a, mtk, parts, work):
+    """--restore: this clock's backup written back (system_a, vbmeta_a, misc), and the start of userdata
+    blanked as the AVB unlock leaves it, so Android formats it and sets itself up again. Each part is read
+    back whole; misc, which points the clock at slot a's Android again, goes last and only once the rest
+    has read back as written."""
+    step('restore')
+    by = {p.name: p for p in parts}
+    folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + unit_id(mtk.cid)))
+    why = backup_verified(folder, parts, mtk.cid, by_hand=bool(a.backup))
+    if why:
+        fail('%s. Nothing was written.' % why)
+    sums = check_sums(folder)
+    if sums:
+        fail('%s. Nothing was written.' % sums)
+    note('backup: %s (%s)' % (folder, 'checked against its SHA256SUMS' if sums == '' else
+                              'no SHA256SUMS: a backup made by hand, checked by size only'))
+    try:
+        stock_system(os.path.join(folder, 'system_a.bin'))
+    except (Ext4Error, OSError) as e:
+        fail("the backup's system_a is not stock Android (%s). Nothing was written." % e)
+    plan = [(by['vbmeta_a'].offset, 'sparrow-r-vbmeta_a.bin', 'vbmeta_a', 'vbmeta_a.bin'),
+            (by['system_a'].offset, 'sparrow-r-system_a.bin', 'system_a', 'system_a.bin'),
+            (by['userdata'].offset, 'sparrow-r-userdata.bin', 'the start of userdata, blanked', None),
+            (by['misc'].offset, 'sparrow-r-misc.bin', 'misc', 'misc.bin')]
+    if a.dry_run:
+        print('\nDry run: every check passed. A real run would then do this (after the confirm):')
+        for off, n, label, src in plan:
+            print('   would run: mtk wo %d <%s>' % (off, src or 'zeros, %d MiB' % (ARCHIVE_BYTES >> 20)))
+        print('\nNothing was written to the clock.')
+        return
+    confirm(a.force, ["About to write this clock's backup back: system_a, vbmeta_a and misc from %s," % folder,
+                      'and blank the start of userdata. TECHO5 and everything it kept are gone after this;',
+                      "Android starts as a new clock."], word='RESTORE')
+    try:
+        for off, n, label, src in plan:
+            if src:
+                shutil.copyfile(os.path.join(folder, src), os.path.join(work, n))
+            else:
+                write_bytes(os.path.join(work, n), bytes(ARCHIVE_BYTES))
+        note('writing vbmeta_a, system_a (%d MiB), the start of userdata and misc, and reading each back whole,\n'
+             '   in one go (about %d minutes)' % (by['system_a'].size >> 20,
+                                                   max(1, 2 * by['system_a'].size // (600 << 10) // 60)))
+        write_checked(mtk, work, [x[:3] for x in plan], 'restoring')
+    finally:
+        for _, n, _, _ in plan:
+            try:
+                os.remove(os.path.join(work, n))
+            except OSError:
+                pass
+    step('start')
+    print("\nThe backup is back on the clock. Unplug the USB cable, then the power adapter, and plug the power")
+    print('adapter back in (without Vol+). Android formats userdata and sets itself up as a new clock.')
+
+
 # ------------------------------------------------------------------------------------------ main
 
 def main(argv=None):
@@ -572,7 +734,9 @@ def main(argv=None):
     ap.add_argument('--let-home-assistant-add', action='store_true', help=LET_ADD_HELP)
     ap.add_argument('--dry-run', action='store_true', help='run every check, print every command that would write; '
                     'write nothing')
-    ap.add_argument('--force', action='store_true', help='do not ask before writing')
+    ap.add_argument('--force', action='store_true', help='do not ask before writing (needs --avb-unlocked)')
+    ap.add_argument('--restore', action='store_true', help="write this clock's backup back (system_a, vbmeta_a, "
+                    'misc; userdata blanked so Android sets it up again): the way back to Android')
     ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
     ap.add_argument('--work', default=default_dir('TECHO5_WORK', 'build'))
     ap.add_argument('--mtk', default='', help="mtkclient's mtk.py, in a checkout of bkerler's mtkclient (default: the "
@@ -595,12 +759,21 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 1. checks
     step('checks')
+    if a.force and not a.avb_unlocked and not a.restore:
+        fail("--force does not answer the AVB question: pass --avb-unlocked as well, once the clock's verified\n"
+             '   boot is unlocked (the XDA thread: %s)' % XDA)
     if a.mtk and not os.path.exists(a.mtk):
         fail('nothing at %s' % a.mtk)
     if not a.mtk and subprocess.run([sys.executable, '-c', 'import mtkclient.mtk'], stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL).returncode != 0:
         fail("bkerler's mtkclient is not installed in this Python (%s): pip install "
              'git+https://github.com/bkerler/mtkclient@%s, or pass --mtk with a checkout\'s mtk.py' % (sys.executable, MTK_COMMIT))
+    commit = mtkclient_commit(a.mtk)
+    if commit and commit != MTK_COMMIT:
+        fail('mtkclient is at %s, not %s, the commit this installer was checked with (the docs say how to\n'
+             '   install that one)' % (commit[:12], MTK_COMMIT[:12]))
+    note('mtkclient at %s' % (commit[:12] if commit else 'a commit nothing records (an install not from git): '
+                              'make sure it is %s' % MTK_COMMIT[:12]))
     for path in [x for x in (a.system, a.backup) if x]:
         if not os.path.exists(path):
             fail('nothing at %s' % path)
@@ -648,6 +821,9 @@ def main(argv=None):
     else:
         seccfg_data = head[by['seccfg'].offset:by['seccfg'].offset + SECTOR]
         misc_now = head[by['misc'].offset:by['misc'].offset + 4096]
+    if a.restore:
+        restore(a, mtk, parts, work)
+        return
     unlocked = seccfg_unlocked(seccfg_data)
     if unlocked is None:
         fail('seccfg is not one this installer knows. Nothing was written.')
@@ -763,8 +939,13 @@ def main(argv=None):
              'This ERASES Android: its system (system_a) and its user data (userdata: apps, accounts, settings).',
              'It writes vbmeta_a (a linear table in place of verity) and slot a\'s record in misc.',
              "Lenovo's kernel (boot_a), vendor_a, oem_a and every other partition are not written.",
-             'The way back: the backup in %s, written back with mtkclient (RESTORE.txt there).' % folder]
+             'The way back: the backup in %s, written back with --restore (RESTORE.txt there).' % folder]
     confirm(a.force, lines)
+    sums = check_sums(folder)
+    if sums:
+        fail('%s: it is the way back, so nothing is written. Nothing was written.' % sums)
+    if sums is None:
+        note('the backup has no SHA256SUMS (made by hand): checked by size only')
 
     # ------------------------------------------------------------------------------------ 6. write
     step('write')
@@ -789,28 +970,17 @@ def main(argv=None):
         shutil.copyfile(system, os.path.join(work, sys_name))
         files[sys_name] = None
     sys_path = os.path.join(work, sys_name)
-    plan = [(vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a', None),
-            (sa.offset, sys_name, 'the store image', (4 << 20, 1 << 20)),
-            (ud.offset, 'sparrow-w-archive.bin', 'the archive at the start of userdata', None),
-            (mi.offset, 'sparrow-w-misc.bin', "the A/B record in misc", None)]
-    ops, checks = [], []
-    for off, n, what, check in plan:
-        path = os.path.join(work, n)
-        ops.append(('wo', off, os.path.getsize(path), n))
-        rops, want = read_back_ops(off, path, n.rsplit('.', 1)[0], check)
-        ops += rops
-        checks.append((what, rops, want))
-    note('writing vbmeta_a, the store image (%d MiB), the archive and misc, and reading each back, in one go;\n'
-         '   mtkclient shows its progress' % (os.path.getsize(sys_path) >> 20))
+    plan = [(vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a'),
+            (sa.offset, sys_name, 'the store image'),
+            (ud.offset, 'sparrow-w-archive.bin', 'the archive at the start of userdata'),
+            (mi.offset, 'sparrow-w-misc.bin', 'the A/B record in misc')]
+    note('writing vbmeta_a, the store image (%d MiB), the archive and misc, and reading each back whole, in\n'
+         '   one go (about %d minutes); misc is written only once the others read back as written'
+         % (os.path.getsize(sys_path) >> 20, max(1, 2 * os.path.getsize(sys_path) // (600 << 10) // 60)))
     try:
-        mtk.batch(work, ops, 'writing')
-        for what, rops, want in checks:
-            for op, data in zip(rops, want):
-                if read_file(os.path.join(work, op[3])) != data:
-                    fail('%s did not read back as written; run this again (the backup is kept)' % what)
-            note('%s: written and read back' % what)
+        write_checked(mtk, work, plan, 'writing')
     finally:
-        for n in list(files) + [op[3] for _, rops, _ in checks for op in rops]:
+        for n in files:
             try:
                 os.remove(os.path.join(work, n))
             except OSError:
