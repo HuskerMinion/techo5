@@ -37,8 +37,9 @@ func (r *paint) aaRingEveryPixel(cx, cy, rad, w, a0, a1 float64, c color.RGBA) {
 }
 
 // aaRing draws exactly what it did when it worked out every pixel of the square: full rings and arcs,
-// thin and wide, whole and fractional centers, arcs across the axes and the wrap at ±π, and rings
-// that run off the canvas.
+// thin and wide, whole and fractional centers, arcs across the axes and the wrap at ±π, rings that
+// run off the canvas, and small rings whose hole is narrower than the spans' slack (icons at small
+// scales: the sun's disc, the padlock's shackle), where the row's two spans meet.
 func TestAaRingSameAsEveryPixel(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 1063))
 	c := color.RGBA{200, 120, 40, 255}
@@ -47,8 +48,22 @@ func TestAaRingSameAsEveryPixel(t *testing.T) {
 		{240, 240, 206, 32, 0, 2 * math.Pi},           // a critical notification's pulse
 		{100.5, 80.25, 11.5, 1.4, -0.75 * math.Pi, -0.25 * math.Pi},
 		{50, 50, 3.6, 2, math.Pi, 2 * math.Pi},
-		{470, 10, 40, 6, 3, 3 + 1.5*math.Pi}, // off the canvas's corner
-		{240, 240, 1, 8, 0.3, 2},             // wider than its radius: the sector holds the center
+		{470, 10, 40, 6, 3, 3 + 1.5*math.Pi},         // off the canvas's corner
+		{240, 240, 1, 8, 0.3, 2},                     // wider than its radius: the sector holds the center
+		{100.55, 100.52, 2.91, 2.52, 0, 2 * math.Pi}, // a hole narrower than the slack
+		{420.55, 374.52, 2.91, 2.52, 4.69, 10.97},
+		{33.3, 47.8, 0.05, 0.05, 0, 2 * math.Pi},
+		{200, 200.5, 4, 0.6, math.Pi, 2.2 * math.Pi}, // a small padlock shackle
+	}
+	for range 300 {
+		a0, span := rng.Float64()*4*math.Pi-2*math.Pi, rng.Float64()*2.2*math.Pi
+		if rng.IntN(2) == 0 {
+			span = 2 * math.Pi
+		}
+		cases = append(cases, struct{ cx, cy, rad, w, a0, a1 float64 }{
+			rng.Float64()*400 + 40, rng.Float64()*400 + 40, rng.Float64()*7.95 + 0.05, rng.Float64()*5.95 + 0.05,
+			a0, a0 + span,
+		})
 	}
 	for range 300 {
 		a0 := rng.Float64()*4*math.Pi - 2*math.Pi

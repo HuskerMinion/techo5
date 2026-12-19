@@ -1597,7 +1597,8 @@ func (r *paint) aaRing(cx, cy, rad, w, a0, a1 float64, c color.RGBA) {
 
 // ringSpans is the stretch of the row at py (from the center, y down) that lies between the circles of
 // radius inner and outer about a center at cx: one span where the row passes outside the hole, two
-// where it crosses it, none where it misses the ring. Each end is a pixel wide of the exact edge.
+// where it crosses it (one again if the hole is too narrow for two), none where it misses the ring.
+// Each end is a pixel wide of the exact edge.
 func ringSpans(cx, py, outer, inner float64) [][2]int {
 	if math.Abs(py) >= outer {
 		return nil
@@ -1608,7 +1609,13 @@ func ringSpans(cx, py, outer, inner float64) [][2]int {
 		return [][2]int{{left, right}}
 	}
 	xi := math.Sqrt(inner*inner - py*py)
-	return [][2]int{{left, int(math.Ceil(cx-xi)) + 1}, {int(math.Floor(cx+xi)) - 1, right}}
+	leftEnd, rightStart := int(math.Ceil(cx-xi))+1, int(math.Floor(cx+xi))-1
+	if leftEnd >= rightStart {
+		// A hole narrower than the slack: the two spans would overlap, and the pixels they share
+		// would be blended twice. They make one span between them.
+		return [][2]int{{left, right}}
+	}
+	return [][2]int{{left, leftEnd}, {rightStart, right}}
 }
 
 // sectorBox bounds the sector from angle a0 to a1 (radians, y down, a1 at most a full turn past a0)
