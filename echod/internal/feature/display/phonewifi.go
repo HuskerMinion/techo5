@@ -4,6 +4,7 @@ package display
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 )
@@ -33,4 +34,9 @@ func phoneWifiWords(st improv.Status) (say, note, button string) {
 		say, button = tr("ui_improv_unavailable"), tr("done")
 	}
 	return say, note, button
+}
+
+// improvButtonLine is the Bluetooth button's label on one line, where its place has no room for two.
+func improvButtonLine() string {
+	return strings.ReplaceAll(tr("ui_improv_button"), "\n", " ")
 }

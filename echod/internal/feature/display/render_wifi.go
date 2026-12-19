@@ -285,6 +285,11 @@ func (r *renderer) wifiBar() []wifiBarItem {
 // type size when a longer language needs it.
 func (r *renderer) wifiBarLabel(x0, x1, top int, label string) {
 	maxW := x1 - x0 - r.s(20)
+	// Two lines, where a label has a line break (the Bluetooth button's), in the small type.
+	if first, second, two := strings.Cut(label, "\n"); two {
+		r.wifiBarLabel2(x0, x1, top, first, second)
+		return
+	}
 	face, dy := r.body, r.s(45)
 	if r.width(face, label) > maxW {
 		face, dy = r.small, r.s(41)
@@ -294,6 +299,29 @@ func (r *renderer) wifiBarLabel(x0, x1, top int, label string) {
 	}
 	label = r.fitText(face, label, maxW)
 	r.text(face, label, x0+(x1-x0-r.width(face, label))/2, top+dy, cream)
+}
+
+// wifiBarLabel2 draws a label of two lines, centered in x0..x1 of the bottom bar.
+func (r *renderer) wifiBarLabel2(x0, x1, top int, first, second string) {
+	maxW := x1 - x0 - r.s(20)
+	face := r.small
+	if r.width(face, first) > maxW || r.width(face, second) > maxW {
+		face = r.tiny
+	}
+	// The pair of lines is centered in the bar: its top is the cap height of the first line, its bottom the
+	// baseline of the second.
+	m := face.Metrics()
+	capH := m.CapHeight.Ceil()
+	if capH == 0 {
+		capH = m.Ascent.Ceil() * 7 / 10
+	}
+	gap := r.s(8)
+	block := 2*capH + gap
+	base := top + (r.wifiDoneBar()-block)/2 + capH
+	for i, line := range []string{first, second} {
+		line = r.fitText(face, line, maxW)
+		r.text(face, line, x0+(x1-x0-r.width(face, line))/2, base+i*(capH+gap), cream)
+	}
 }
 
 // fitText trims s with an ellipsis when it is wider than maxW in face.

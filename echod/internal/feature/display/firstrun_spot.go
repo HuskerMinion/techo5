@@ -31,7 +31,7 @@ func spotFirstRunButtons(v firstRunView) []frButton {
 		return []frButton{{frLangName(v.lang), "lang"}, frClockButton(v.clock24), {tr("firstrun_next"), "next"}}
 	case frWifi:
 		if !v.wifi.Connected && improv.OnScreen {
-			return []frButton{{tr("ui_improv_button"), "phonewifi"}, {tr("firstrun_next"), "next"}}
+			return []frButton{{improvButtonLine(), "phonewifi"}, {tr("firstrun_next"), "next"}}
 		}
 		return []frButton{{tr("firstrun_next"), "next"}}
 	case frZone:

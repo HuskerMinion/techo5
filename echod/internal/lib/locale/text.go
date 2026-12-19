@@ -3472,7 +3472,7 @@ var uiEnglish = map[string]string{
 	"web_calendar_ha_could_not_keep_s":    "could not keep the calendars: %s",
 
 	// Wi-Fi QR code scanning (display/wifi_qr.go, #577).
-	"ui_improv_button":      "Bluetooth",
+	"ui_improv_button":      "Improv\nvia BLE",
 	"ui_improv_title":       "Wi-Fi over Bluetooth",
 	"ui_improv_how":         "On a phone or computer, open improv-wifi.com or Home Assistant and choose %s.",
 	"ui_improv_starting":    "Starting…",
@@ -6727,7 +6727,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Pensant",
 		"turn_phase_replying":                      "Responent",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nper BLE",
 		"ui_improv_title":       "Wi-Fi per Bluetooth",
 		"ui_improv_how":         "En un telèfon o ordinador, obre improv-wifi.com o Home Assistant i tria %s.",
 		"ui_improv_starting":    "S'està iniciant…",
@@ -9978,7 +9978,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Pensant",
 		"turn_phase_replying":                      "Responent",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nper BLE",
 		"ui_improv_title":       "Wi-Fi per Bluetooth",
 		"ui_improv_how":         "En un telèfon o ordinador, obri improv-wifi.com o Home Assistant i tria %s.",
 		"ui_improv_starting":    "S'està iniciant…",
@@ -13248,7 +13248,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Pensando",
 		"turn_phase_replying":                      "Respondiendo",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\npor BLE",
 		"ui_improv_title":       "Wi-Fi por Bluetooth",
 		"ui_improv_how":         "En un teléfono u ordenador, abre improv-wifi.com o Home Assistant y elige %s.",
 		"ui_improv_starting":    "Iniciando…",
@@ -16513,7 +16513,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Réflexion",
 		"turn_phase_replying":                      "Réponse",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nvia BLE",
 		"ui_improv_title":       "Wi-Fi par Bluetooth",
 		"ui_improv_how":         "Sur un téléphone ou un ordinateur, ouvrez improv-wifi.com ou Home Assistant et choisissez %s.",
 		"ui_improv_starting":    "Démarrage…",
@@ -19774,7 +19774,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Pensando",
 		"turn_phase_replying":                      "Respondendo",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\npor BLE",
 		"ui_improv_title":       "Wi-Fi por Bluetooth",
 		"ui_improv_how":         "Nun teléfono ou ordenador, abre improv-wifi.com ou Home Assistant e escolle %s.",
 		"ui_improv_starting":    "Iniciando…",
@@ -23039,7 +23039,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Sto pensando",
 		"turn_phase_replying":                      "In risposta",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nvia BLE",
 		"ui_improv_title":       "Wi-Fi via Bluetooth",
 		"ui_improv_how":         "Su un telefono o computer, apri improv-wifi.com o Home Assistant e scegli %s.",
 		"ui_improv_starting":    "Avvio…",
@@ -30297,7 +30297,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "考え中",
 		"turn_phase_replying":                      "応答中",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nBLE経由",
 		"ui_improv_title":       "BluetoothでWi-Fi設定",
 		"ui_improv_how":         "スマートフォンかパソコンで improv-wifi.com または Home Assistant を開き、%s を選んでください。",
 		"ui_improv_starting":    "開始しています…",
@@ -34209,7 +34209,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Denkt nach",
 		"turn_phase_replying":                      "Antwortet",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nüber BLE",
 		"ui_improv_title":       "WLAN über Bluetooth",
 		"ui_improv_how":         "Öffne auf einem Handy oder Computer improv-wifi.com oder Home Assistant und wähle %s.",
 		"ui_improv_starting":    "Wird gestartet…",
@@ -37459,7 +37459,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Se gândește",
 		"turn_phase_replying":                      "Răspunde",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nprin BLE",
 		"ui_improv_title":       "Wi-Fi prin Bluetooth",
 		"ui_improv_how":         "Pe un telefon sau calculator, deschide improv-wifi.com sau Home Assistant și alege %s.",
 		"ui_improv_starting":    "Se pornește…",
@@ -40725,7 +40725,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Düşünüyor",
 		"turn_phase_replying":                      "Yanıtlıyor",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nBLE ile",
 		"ui_improv_title":       "Bluetooth ile Wi-Fi",
 		"ui_improv_how":         "Bir telefon veya bilgisayarda improv-wifi.com ya da Home Assistant'ı açın ve %s cihazını seçin.",
 		"ui_improv_starting":    "Başlatılıyor…",
@@ -43974,7 +43974,7 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_thinking":                      "Myślę",
 		"turn_phase_replying":                      "Odpowiadam",
 
-		"ui_improv_button":      "Bluetooth",
+		"ui_improv_button":      "Improv\nprzez BLE",
 		"ui_improv_title":       "Wi-Fi przez Bluetooth",
 		"ui_improv_how":         "Na telefonie lub komputerze otwórz improv-wifi.com albo Home Assistant i wybierz %s.",
 		"ui_improv_starting":    "Uruchamianie…",

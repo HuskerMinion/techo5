@@ -504,7 +504,7 @@ func connectionRows(sv sheetView) []settingRow {
 	if st.wifiOK {
 		wifiRow.id, wifiRow.kind, wifiRow.button = "wifi", ctlButton, tr("ui_change")
 	} else if st.phoneWifi {
-		wifiRow.id, wifiRow.kind, wifiRow.button = "phonewifi", ctlButton, tr("ui_improv_button")
+		wifiRow.id, wifiRow.kind, wifiRow.button = "phonewifi", ctlButton, improvButtonLine()
 	}
 	v6row := st.ipv6 != ""
 	if st.address == "-" {
