@@ -455,7 +455,8 @@ func drawString(dst draw.Image, src image.Image, face font.Face, dot fixed.Point
 // shaped.
 func MeasureString(face font.Face, s string) fixed.Int26_6 {
 	// A Stack keeps the widths of what it measures that is not shaped (width_keep.go); shaped runs
-	// have their own cache, and a shaper that could not open its font is not to be remembered.
+	// have their own cache. Text whose shaper could not open its font is measured unshaped and kept
+	// like the rest: that failure is for good (shapeSource.get tries once), so the width stays right.
 	st, _ := face.(*Stack)
 	var gen uint64
 	if st != nil {
