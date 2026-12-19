@@ -130,6 +130,23 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	if kernel.OnTrial(kernel.Default) {
 		return fmt.Errorf("update: a new kernel is on trial; %s waits until it is over", m.Version)
 	}
+	// Built from the release's pack where the unit and the manifest allow it (delta_linux.go): only the
+	// changed files are downloaded, and no tarball is stored. Any failure leaves the other slot empty and
+	// without a state file, and the tarball path below runs as it always has.
+	if !pair && b.Delta != nil && deltaBoard {
+		err := installDelta(ctx, m, key, b, progress, phase)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		if errors.Is(err, errNoDelta) {
+			slog.Info("update: not building from the delta", "why", err)
+		} else {
+			slog.Warn("update: the delta build failed; fetching the whole rootfs", "version", m.Version, "err", err)
+		}
+	}
 	dir := tarballDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -346,6 +363,9 @@ func RollBack(rolled func()) error {
 	booted := bootedSlot()
 	other := otherSlotIn(storeDir, booted)
 	if err := canRollBack(booted, other); err != nil {
+		return err
+	}
+	if err := otherSlotIntact(other.Name); err != nil {
 		return err
 	}
 	// On the 6.18 pair the other slot boots only on the kernel its modules are for. When the last update
