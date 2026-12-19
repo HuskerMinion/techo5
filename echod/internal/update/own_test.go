@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -21,15 +22,29 @@ import (
 func ownRules(t *testing.T, lan func(netip.Addr) bool) {
 	t.Helper()
 	restoreLAN, restoreSelf, restoreClock, restoreTransport := ownLAN, ownSelf, clockSet, ownClient.Transport
+	// A dial net/http started for a request that has already failed can still be running when the test
+	// ends, reading ownLAN and ownSelf; the rules are put back only once no dial of this test's is.
+	var dialing sync.RWMutex
+	held := func(dial func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+		return func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialing.RLock()
+			defer dialing.RUnlock()
+			return dial(ctx, network, addr)
+		}
+	}
+	plain := &http.Transport{DialContext: held(ownDial(true))}
 	t.Cleanup(func() {
+		plain.CloseIdleConnections()
+		dialing.Lock()
+		defer dialing.Unlock()
 		ownLAN, ownSelf, clockSet, ownClient.Transport = restoreLAN, restoreSelf, restoreClock, restoreTransport
 	})
 	ownLAN = lan
 	ownSelf = func(net.IP) bool { return false }
 	clockSet = func() bool { return true }
 	ownClient.Transport = ownTransport{
-		secure: &publicTransport{own: true, dial: ownDial(false)},
-		plain:  &http.Transport{DialContext: ownDial(true)},
+		secure: &publicTransport{own: true, dial: held(ownDial(false))},
+		plain:  plain,
 	}
 }
 
