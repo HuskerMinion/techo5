@@ -61,7 +61,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	   const list = document.getElementById('vwrlist');
 	   const held = %s, locales = %s, labels = %s, board = %s, token = %s, hasEngine = %t, offerable = %t;
 	   const heldNote = %s, reading = %s, errs = {wrong_board: %s, incremental: %s, unreadable: %s};
-	   const copyWords = %s, copyEngine = %s;
+	   const copyWords = %s, copyEngine = %s, tooMany = %s;
 	   // The device-read upload comes after this section on the page: found once the page is read.
 	   const device = () => document.getElementById('vwdevice');
 	   const reader = document.getElementById('vwreader');
@@ -70,13 +70,22 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	   document.getElementById('vwrdevice').addEventListener('click', () => { reader.hidden = true; if (device()) device().hidden = false; });
 	   let worker = null, file = null, full = false, listId = 0;
 	   input.addEventListener('change', () => { box.hidden = true; listId = 0; });
-	   const busy = (on) => { look.disabled = on; copy.disabled = on; input.disabled = on; };
-	   const ask = (msg) => new Promise((resolve, reject) => {
+	   // Reading takes minutes and sends this device nothing until the copy: while it runs, the page is
+	   // asked to stay open, or its idle time would close it under the read (#1066).
+	   let keeping = null;
+	   const keepOpen = () => { fetch('/setup/vendor-wake/reading?' + new URLSearchParams({token}), {method: 'POST'}).catch(() => {}); };
+	   const busy = (on) => {
+	     look.disabled = on; copy.disabled = on; input.disabled = on;
+	     clearInterval(keeping); keeping = null;
+	     if (on) { keepOpen(); keeping = setInterval(keepOpen, 60000); }
+	   };
+	   // limit is what a copy over the size this device keeps says: the words ticked are more than fit.
+	   const ask = (msg, limit) => new Promise((resolve, reject) => {
 	     if (!worker) worker = new Worker('/setup/vendor-wake/reader.js');
 	     worker.onmessage = (e) => {
 	       const m = e.data;
 	       if (m.op === 'progress') { say.textContent = reading.replace('%%s', Math.round(m.read / 1048576)); return; }
-	       if (m.op === 'error') { console.warn('reader:', m.msg); reject(errs[m.kind] || errs.unreadable); return; }
+	       if (m.op === 'error') { console.warn('reader:', m.msg); reject((m.kind === 'limit' && limit) || errs[m.kind] || errs.unreadable); return; }
 	       resolve(m);
 	     };
 	     worker.onerror = () => reject(errs.unreadable);
@@ -116,7 +125,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	     busy(true);
 	     try {
 	       // A full copy also keeps the words this device holds: the reader stages them again.
-	       const m = await ask({op: 'stream', list: listId, full, words: full ? words.concat(held.filter((w) => !words.includes(w))) : words});
+	       const m = await ask({op: 'stream', list: listId, full, words: full ? words.concat(held.filter((w) => !words.includes(w))) : words}, tooMany);
 	       say.textContent = %s;
 	       const q = new URLSearchParams({token});
 	       if (full) q.append('full', '1');
@@ -138,7 +147,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 		heldJS, localesJS, labelsJS, jsString(vendorWakeBoard()), jsString(vendorWakeToken(token)), hasEngine, offerable,
 		trJS("web_vw_words_held"), trJS("web_vw_pc_reading"),
 		trJS("web_vw_err_wrong_board"), trJS("web_vw_err_incremental"), trJS("web_vw_err_unreadable"),
-		trJS("web_vw_words_copy"), trJS("web_vw_pc_engine_copy"),
+		trJS("web_vw_words_copy"), trJS("web_vw_pc_engine_copy"), trJS("web_vw_err_too_many_words"),
 		trJS("web_vw_choose_file"),
 		trJS("web_vw_pc_need_engine"),
 		trJS("web_vw_pc_none"),

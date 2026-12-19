@@ -35,6 +35,7 @@ func init() {
 	routes["/setup/vendor-wake/reader.wasm"] = (*Feature).vendorWakeReaderFile
 	routes["/setup/vendor-wake/wasm_exec.js"] = (*Feature).vendorWakeReaderFile
 	routes["/setup/vendor-wake/reader.js"] = (*Feature).vendorWakeReaderWorker
+	routes["/setup/vendor-wake/reading"] = (*Feature).vendorWakeReading
 }
 
 // The browser reader's files, installed beside Amazon's engine helper by the images that offer it.
@@ -227,13 +228,7 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 	res, err := receiveBrowserFiles(ctx, body, vendorWakeBoard(), words, full)
 	if err != nil {
 		slog.Warn("setup page: words read on the owner's computer refused", "words", words, "err", err)
-		msg := tr("web_vw_err_unreadable")
-		if errors.Is(err, extract.ErrWrongBoard) {
-			msg = tr("web_vw_err_wrong_board")
-		} else if body.timedOut() {
-			msg = tr("web_vw_err_timeout")
-		}
-		http.Error(w, msg, http.StatusBadRequest)
+		http.Error(w, browserWordsRefusal(err, body.timedOut()), http.StatusBadRequest)
 		return
 	}
 	slog.Info("setup page: read on the owner's computer and copied", "engine", full, "words", words, "held", res.Words,
@@ -245,6 +240,45 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	fmt.Fprint(w, tr("web_vw_words_done"))
+}
+
+// browserWordsRefusal is the page's line for a copy refused: one over the size a copy keeps is the words
+// ticked being more than fit beside Amazon's engine, not a file that could not be read (#1066).
+func browserWordsRefusal(err error, timedOut bool) string {
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.Is(err, extract.ErrWrongBoard):
+		return tr("web_vw_err_wrong_board")
+	case timedOut:
+		return tr("web_vw_err_timeout")
+	case errors.Is(err, extract.ErrLimit), errors.Is(err, extractproto.ErrLimit), errors.As(err, &tooBig):
+		return tr("web_vw_err_too_many_words")
+	}
+	return tr("web_vw_err_unreadable")
+}
+
+// vendorWakeReading is asked by the page now and then while the owner's computer reads a file (POST,
+// token in the query). Reading a large update file there takes minutes and sends this device nothing
+// until the copy, so without it the page's idle time ran out under the read and the copy that followed
+// was refused (#1066). It keeps the page open as any other use of it does, and only for a browser let
+// in with the page's token; the hour the page is open at most still holds.
+func (f *Feature) vendorWakeReading(w http.ResponseWriter, r *http.Request) {
+	token, in := f.session(r)
+	if !in {
+		http.Error(w, tr("web_wakewords_not_let_in"), http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, tr("web_vw_err_unreadable"), http.StatusMethodNotAllowed)
+		return
+	}
+	if !sameToken(r.URL.Query().Get("token"), vendorWakeToken(token)) {
+		http.Error(w, tr("web_wakewords_not_from_page"), http.StatusForbidden)
+		return
+	}
+	f.used()
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
 }
 
 // receiveBrowserFiles stages the reader's stream, checked record by record as the sandboxed

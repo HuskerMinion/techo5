@@ -17,7 +17,8 @@
 //	             this device's own model gives Amazon's engine and Alexa as well): from what the list
 //	             staged when it holds them, so the file is read once, else read again
 //
-// and gets {op: "progress", read} while it reads, or {op: "error", kind, msg}.
+// and gets {op: "progress", read} while it reads, or {op: "error", kind, msg} (kind: wrong_board,
+// incremental, limit or unreadable).
 package main
 
 import (
@@ -58,6 +59,10 @@ func postError(err error) {
 		kind = "wrong_board"
 	case errors.Is(err, extract.ErrIncremental):
 		kind = "incremental"
+	case errors.Is(err, extract.ErrLimit):
+		// Over the size a copy keeps: on a copy, the words ticked are more than fit beside Amazon's
+		// engine (#1066), which the page says, not that the file could not be read.
+		kind = "limit"
 	}
 	post(map[string]any{"op": "error", "kind": kind, "msg": err.Error()})
 }
