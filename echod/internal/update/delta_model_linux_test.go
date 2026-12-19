@@ -1,0 +1,211 @@
+//go:build linux
+
+package update
+
+import (
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
+)
+
+// testEchodSize, when set, makes the test rootfs's echod that many bytes that do not compress, so a test
+// can stand in the Dot 5's 44 MB echod at a scale a test writes quickly.
+var testEchodSize int
+
+func testEchod(version string) string {
+	if testEchodSize == 0 {
+		return "echod " + version
+	}
+	r := rand.New(rand.NewPCG(uint64(len(version)), 7))
+	b := make([]byte, testEchodSize)
+	for i := range b {
+		b[i] = byte(r.Uint32())
+	}
+	return string(b)
+}
+
+// ubifsModel stands in for the store's UBIFS as the Dot 5 bench measured it: data written and not yet
+// synced holds its whole size (uncompressed) until it is written, and takes ratio of it once it is;
+// emptying the spare slot gives back what its tree took (spareFlash), not its apparent bytes.
+type ubifsModel struct {
+	mu         sync.Mutex
+	base       int64   // free before the build
+	ratio      float64 // what written data takes
+	used       int64   // what synced data takes
+	reserved   int64   // written, not yet synced
+	releases   bool    // false: a sync does not give the reservation back (the control)
+	spareDir   string
+	spareFlash int64
+}
+
+func (m *ubifsModel) free(string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f := m.base - m.used - m.reserved
+	if _, err := os.Lstat(m.spareDir); err != nil {
+		f += m.spareFlash
+	}
+	return f
+}
+
+type modelFile struct {
+	m       *ubifsModel
+	f       *os.File
+	pending int64
+}
+
+func (f *modelFile) Write(p []byte) (int, error) {
+	f.m.mu.Lock()
+	f.m.reserved += int64(len(p))
+	f.m.mu.Unlock()
+	f.pending += int64(len(p))
+	return f.f.Write(p)
+}
+
+func (f *modelFile) Sync() error {
+	if f.m.releases {
+		f.m.mu.Lock()
+		f.m.reserved -= f.pending
+		f.m.used += int64(float64(f.pending) * f.m.ratio)
+		f.m.mu.Unlock()
+		f.pending = 0
+	}
+	return f.f.Sync()
+}
+
+func (f *modelFile) Close() error { return f.f.Close() }
+
+// modelRig is newDeltaRig with a 640 KiB echod, the build's room scaled to it, and the store's free
+// space from the model.
+func modelRig(t *testing.T, base int64) (*deltaRig, *ubifsModel) {
+	t.Helper()
+	set(t, &testEchodSize, 640<<10)
+	rig := newDeltaRig(t, "v1.9.0")
+	set(t, &slotMargin, int64(16<<10))
+	set(t, &deltaSyncEvery, int64(16<<10))
+	set(t, &deltaRoomEvery, int64(4<<10))
+	set(t, &fsRatio, func(string) float64 { return 0.75 })
+	set(t, &memAvailable, func() int64 { return 1 << 30 })
+	m := &ubifsModel{base: base, ratio: 0.5, releases: true, spareDir: filepath.Join(rig.root, "slots", "b")}
+	set(t, &freeAt, m.free)
+	set(t, &deltaCreate, func(r *os.Root, name string) (delta.File, error) {
+		f, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		return &modelFile{m: m, f: f}, nil
+	})
+	return rig, m
+}
+
+// Bench case d1: the other slot holds the previous release, a delta-built tree of 640 KiB that took 288
+// KiB (its record says so), and the store is short. Counted by its apparent bytes the build seemed to
+// fit, the slot was emptied, and the build then failed for room: the previous release lost, nothing
+// installed. Now the slot is given up only when the conservative bound says the build fits, and here it
+// does not: nothing is removed.
+func TestBenchD1TheRollbackSlotIsNotGivenUpOnApparentBytes(t *testing.T) {
+	rig, m := modelRig(t, 300<<10)
+	b := filepath.Join(rig.root, "slots", "b")
+	os.MkdirAll(filepath.Join(b, "usr", "local", "bin"), 0o755)
+	os.WriteFile(filepath.Join(b, "usr", "local", "bin", "echod"), []byte(testEchod("v1.6.40")), 0o755)
+	m.spareFlash = 288 << 10
+	os.WriteFile(filepath.Join(rig.root, "slots", "b"+flashSuffix), []byte("294912 655360\n"), 0o644)
+
+	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Fatalf("err %v", err)
+	}
+	keptPrevious(t, rig.root)
+	if _, err := os.Stat(filepath.Join(b, "usr", "local", "bin", "echod")); err != nil {
+		t.Error("the previous release's echod is gone")
+	}
+	// With the tarball path after it: neither the room for its download nor an in-place install is
+	// there, and the slot is still not given up.
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err == nil {
+		t.Fatal("installed with no room")
+	}
+	keptPrevious(t, rig.root)
+	if strings.Contains(rig.calls(), "install") {
+		t.Errorf("slotctl ran: %s", rig.calls())
+	}
+}
+
+// Bench case d2: the other slot is empty and the build fits by what it takes once written, but UBIFS
+// holds a file's whole size while it is written: writing echod took the free space under the margin and
+// the build stopped. Now the file is synced every few KiB (MiB on a unit) and a check that fails syncs
+// and asks again, so the reservation never piles up. The control: a filesystem whose sync gives nothing
+// back still stops the build, safely.
+func TestBenchD2TheBuildIsNotStoppedByRoomOnlyReserved(t *testing.T) {
+	for _, releases := range []bool{true, false} {
+		rig, m := modelRig(t, 650<<10)
+		m.releases = releases
+		os.RemoveAll(filepath.Join(rig.root, "slots", "b"))
+		os.Remove(filepath.Join(rig.root, "slots", "b.state"))
+		m.spareDir = filepath.Join(rig.root, "nothing")
+		err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+		if releases && err != nil {
+			t.Fatalf("a build that fits once written: %v", err)
+		}
+		if !releases && (err == nil || !strings.Contains(err.Error(), "no space left")) {
+			t.Fatalf("control, sync gives nothing back: %v", err)
+		}
+		if releases {
+			if !rootfsOK(filepath.Join(rig.root, "slots", "b")) {
+				t.Error("slot b is not the new tree")
+			}
+			if f := m.free(""); f < slotMargin {
+				t.Errorf("the build ended with %d free, under the margin", f)
+			}
+		}
+	}
+}
+
+// Bench observation after d2: the tarball path's room check passed, the 41 MB download took the store to
+// nothing free, and the in-place install was then refused, so the download was written for nothing. Now
+// a refusal the in-place install would give is known from the index's size before anything is fetched.
+func TestAnInPlaceRefusalIsKnownBeforeTheDownload(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	*rig.bad = true // the delta fails, and the tarball path runs
+	flag := filepath.Join(t.TempDir(), "inplace")
+	os.WriteFile(flag, nil, 0o644)
+	set(t, &inPlaceFlag, flag)
+	tb := rig.m.Rootfs[rootfsArch()].Size
+	*rig.free = tb + 4<<10 // room for the download, none for the tree in place
+	err := installRootfs(t.Context(), rig.m, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "nothing was downloaded") {
+		t.Fatalf("err %v", err)
+	}
+	if names, _ := os.ReadDir(filepath.Join(rig.root, "incoming")); len(names) != 0 {
+		t.Errorf("downloaded: %v", names)
+	}
+	keptPrevious(t, rig.root)
+}
+
+// On UBIFS the tarball's download keeps a tenth more and the margin free; elsewhere it is as before.
+func TestTheTarballDownloadKeepsAMarginOnUBIFS(t *testing.T) {
+	for _, ubifs := range []bool{true, false} {
+		rig := newDeltaRig(t, "v1.9.0")
+		b := rig.m.Rootfs[rootfsArch()]
+		b.Delta = nil
+		rig.m.Rootfs[rootfsArch()] = b
+		set(t, &slotMargin, int64(4<<10))
+		if ubifs {
+			set(t, &fsRatio, func(string) float64 { return 0.75 })
+		} else {
+			set(t, &fsRatio, func(string) float64 { return 1 })
+		}
+		*rig.free = b.Size + b.Size/20 // more than the tarball, less than a tenth more and the margin
+		err := installRootfs(t.Context(), rig.m, nil, nil)
+		if ubifs && (err == nil || !strings.Contains(err.Error(), "bytes free")) {
+			t.Errorf("UBIFS: %v", err)
+		}
+		if !ubifs && err != nil && strings.Contains(err.Error(), "bytes free on") && strings.Contains(err.Error(), "incoming") {
+			t.Errorf("not UBIFS, refused for the download's room: %v", err)
+		}
+	}
+}

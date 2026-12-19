@@ -379,3 +379,22 @@ func (x *Index) Lookup(path string) (Entry, bool) {
 	}
 	return Entry{}, false
 }
+
+// TarSize is about the size of the tar stream the tree's tarball holds (what gzip says it unpacks to):
+// a 512-byte header per entry, one more for a name tar cannot hold in its header, each file's bytes in
+// 512-byte blocks, and the closing blocks rounded to tar's 10 KiB record. What an in-place install is
+// measured against, known from the index before the tarball is downloaded.
+func (x *Index) TarSize() int64 {
+	var n int64
+	for _, e := range x.Entries {
+		n += 512
+		if len(e.Path) > 99 || len(e.Link) > 99 {
+			n += 512 + (int64(len(e.Path)+len(e.Link))+511)/512*512
+		}
+		if e.Type == TypeFile {
+			n += (e.Size + 511) / 512 * 512
+		}
+	}
+	n += 1024
+	return (n + 10239) / 10240 * 10240
+}

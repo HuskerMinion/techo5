@@ -112,7 +112,14 @@ var errNoDelta = errors.New("update: no delta update here")
 // installDelta builds the new slot from the release's pack and switches to it, or fails. It does not
 // reboot: installRootfs's caller does. A failure before the other slot is emptied leaves it untouched; a
 // failure after leaves it empty and without a state file.
-func installDelta(ctx context.Context, m Manifest, key string, b Binary, progress func(float32), phase func(string)) (err error) {
+func installDelta(ctx context.Context, m Manifest, key string, b Binary, progress func(float32), phase func(string)) error {
+	return installDeltaHint(ctx, m, key, b, progress, phase, nil)
+}
+
+// installDeltaHint is installDelta, also telling unpacked (when not nil) how large the release's tarball
+// unpacks, from the index, once the index has been read: the tarball path checks the room for an
+// in-place install with it before it downloads anything.
+func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, progress func(float32), phase func(string), unpacked *int64) (err error) {
 	d := b.Delta
 	if !deltaBoard || d == nil {
 		return errNoDelta
@@ -134,6 +141,9 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	x, err := fetchIndex(ctx, m, key, d)
 	if err != nil {
 		return err
+	}
+	if unpacked != nil {
+		*unpacked = x.TarSize()
 	}
 	slots, err := os.OpenRoot(slotsDir)
 	if err != nil {
@@ -167,12 +177,12 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	}
 	slog.Info("update: delta plan", "version", m.Version, "slot", target, "fetch_files", plan.Fetched,
 		"fetch_bytes", plan.FetchBytes, "linked", plan.Linked, "copied", plan.Copied, "write_bytes", plan.WriteBytes)
-	// The room is what is free now and what emptying the other slot frees (only what it does not share
-	// with the running slot: dirSize).
-	if free := freeAt(slotsDir); free >= 0 {
-		if err := deltaRoom(free+sp.size, slotsDir, plan, spoolNeed(plan, inMemory)); err != nil {
-			return roomHint(err)
-		}
+	// Where to build, and whether the slot a rollback goes to may be given up for it (deltaWhere).
+	spool := spoolNeed(plan, inMemory)
+	free := freeAt(slotsDir)
+	emptyFirst, err := deltaWhere(free, slotsDir, plan, spool, sp)
+	if err != nil {
+		return roomHint(err)
 	}
 
 	// The running slot is the one a rollback goes back to, and it is about to share files with the new
@@ -181,18 +191,23 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		return err
 	}
 
-	// From here on the other slot is the build's: emptied (state file first), then marked as a build.
-	if !sp.empty(ctx, "to build the update in it") {
+	if emptyFirst && !sp.empty(ctx, "to build the update in it") {
 		return fmt.Errorf("%w: the other slot could not be emptied", errNoDelta)
 	}
-	targetDir := sp.dir
+	// The new tree is built beside the other slot, in slots/<x>.next, and takes its place only once it is
+	// proved: until then the other slot keeps the previous release (unless deltaWhere gave it up first).
+	buildName := target + nextSuffix
+	buildDir := filepath.Join(slotsDir, buildName)
 	marker := filepath.Join(slotsDir, target+buildingSuffix)
+	if err := removeOneFS(buildDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("update: clearing %s: %w", buildDir, err)
+	}
 	if err := os.WriteFile(marker, []byte(m.Version+"\n"), 0o644); err != nil {
 		return fmt.Errorf("update: marking slot %s as being built: %w", target, err)
 	}
-	if err := os.Mkdir(targetDir, 0o755); err != nil {
+	if err := os.Mkdir(buildDir, 0o755); err != nil {
 		os.Remove(marker)
-		return fmt.Errorf("update: making slot %s: %w", target, err)
+		return fmt.Errorf("update: making %s: %w", buildDir, err)
 	}
 	syncDir(slotsDir)
 	// handedOff is set once slotctl switch is asked: from then on the verified tree is slotctl's and the
@@ -200,43 +215,49 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	handedOff := false
 	defer func() {
 		if err != nil && !handedOff {
-			// Nothing of it is wanted: the tarball path, or the next try, starts from an empty slot.
-			os.Remove(filepath.Join(slotsDir, target+".state"))
-			if rerr := removeOneFS(targetDir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-				slog.Warn("update: could not empty the slot the delta build left", "slot", target, "err", rerr)
+			// Nothing of the build is wanted; the other slot, if it was kept, is as it was.
+			if rerr := removeOneFS(buildDir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				slog.Warn("update: could not remove what the delta build left", "dir", buildDir, "err", rerr)
 			}
 		}
 		os.Remove(marker)
 		syncDir(slotsDir)
 	}()
 
-	tgt, err := slots.OpenRoot(target)
+	tgt, err := slots.OpenRoot(buildName)
 	if err != nil {
 		return err
 	}
 	defer tgt.Close()
-	ratio := fsRatio(targetDir)
+	ratio := fsRatio(slotsDir)
+	freeBefore := freeAt(slotsDir)
 	bld := &delta.Builder{
-		Index: x, Plan: plan, Target: tgt, Slots: slots, Run: run, RunName: booted, TargetName: target,
+		Index: x, Plan: plan, Target: tgt, Slots: slots, Run: run, RunName: booted, TargetName: buildName,
 		InMemory: func(s delta.Step) bool { return inMemory[s.Offset] },
 		// Before each fetched file: room for it on this filesystem's measure and for its spooled blob,
 		// which stays beside it until it is written, with the margin left over.
 		RoomFor: func(out, spool int64) error {
-			free := freeAt(targetDir)
-			if want := int64(float64(out)*ratio) + spool + slotMargin; free >= 0 && free < want {
+			free := freeAt(slotsDir)
+			if want := int64(float64(out)*ratio) + spool + deltaSyncEvery + slotMargin; free >= 0 && free < want {
 				return fmt.Errorf("update: %d bytes free on the store, and the next file needs about %d: %w", free, want, syscall.ENOSPC)
 			}
 			return nil
 		},
-		RoomEvery: 1 << 20,
+		RoomEvery: deltaRoomEvery,
+		SyncEvery: deltaSyncEvery,
 		// The build stops with the margin still free, checked every MiB written, so the unit's own state
-		// never meets a full store while it runs.
+		// never meets a full store while it runs. A file being written is synced every few MiB, and
+		// again before a check that fails is believed: UBIFS holds room for data not yet written as
+		// though it did not compress, and gives the rest back once it is written.
 		Room: func() error {
-			if free := freeAt(targetDir); free >= 0 && free < slotMargin {
+			if free := freeAt(slotsDir); free >= 0 && free < slotMargin {
 				return fmt.Errorf("update: %d bytes left on the store while building slot %s: %w", free, target, syscall.ENOSPC)
 			}
 			return nil
 		},
+	}
+	if deltaCreate != nil {
+		bld.Create = func(name string) (delta.File, error) { return deltaCreate(tgt, name) }
 	}
 	if err := bld.Prepare(ctx); err != nil {
 		return err
@@ -266,13 +287,26 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	if err := delta.VerifyTree(ctx, tgt, x); err != nil {
 		return err
 	}
-	if !rootfsOK(targetDir) {
+	if !rootfsOK(buildDir) {
 		return fmt.Errorf("update: slot %s was built and is not a TECHO5 Dot rootfs", target)
 	}
 	syncAll()
 	if err := delta.WriteSums(tgt, delta.SumsOf(x)); err != nil {
 		return fmt.Errorf("update: writing %s: %w", delta.SumsFile, err)
 	}
+	syncAll()
+	// What the new tree took on the store, measured, so a later update knows what emptying it gives back.
+	took := int64(-1)
+	if after := freeAt(slotsDir); freeBefore >= 0 && after >= 0 {
+		took = max(freeBefore-after, 0)
+	}
+	// The proved tree takes the other slot's place: its state file first, then the old tree aside and
+	// the new one in, then the old one removed. A power cut at any point leaves no state file on the
+	// slot, which nothing boots, and the next start sweeps what is left (sweepHalfBuilt).
+	if err := swapIn(ctx, sp, buildDir); err != nil {
+		return err
+	}
+	writeFlashRecord(slotsDir, target, took, plan.WriteBytes)
 	// The tree is proved: the building mark goes before the switch, so a power cut between the two never
 	// leaves a mark beside a slot that is on trial.
 	os.Remove(marker)
@@ -292,6 +326,175 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	slog.Warn("update: rootfs built from the delta, ready to reboot into it", "version", m.Version, "slot", target,
 		"fetched", plan.FetchBytes, "slotctl", string(out))
 	return nil
+}
+
+const (
+	// nextSuffix is the directory a new tree is built in (slots/<x>.next) and oldSuffix the one the
+	// previous tree is moved to for the moment of the swap (slots/<x>.old). Nothing boots either name.
+	nextSuffix = ".next"
+	oldSuffix  = ".old"
+	// flashSuffix is a slot's record of what its tree took on the store when it was built by a delta
+	// update (slots/<x>.flash: "<flash bytes> <apparent bytes written>").
+	flashSuffix = ".flash"
+)
+
+var (
+	// deltaRoomEvery and deltaSyncEvery are how often the build asks for room and syncs the file it is
+	// writing (variables so a test can scale them with its files).
+	deltaRoomEvery int64 = 1 << 20
+	deltaSyncEvery int64 = 4 << 20
+	// deltaCreate, when set, opens the files the build writes (a test's model of the filesystem).
+	deltaCreate func(root *os.Root, name string) (delta.File, error)
+)
+
+// deltaNeed is what the build is taken to need on the store, conservatively: the bytes it writes at
+// this filesystem's measure (fsRatio: three quarters on UBIFS, measured at about half on the Dot 5),
+// the largest blob spooled beside its file, a little per file, what one sync interval may hold reserved
+// uncompressed before it is written, and the margin left for the unit's own state.
+func deltaNeed(path string, plan *delta.Plan, spool int64) int64 {
+	files := int64(plan.Fetched + plan.Copied + plan.Linked)
+	return int64(float64(plan.WriteBytes)*fsRatio(path)) + spool + files*deltaPerFile + deltaSyncEvery + slotMargin
+}
+
+// deltaWhere decides where the build goes, and is the rule that keeps the previous release:
+//   - When the build fits in the free space as it is (deltaNeed, conservative), it is built beside the
+//     other slot, which keeps the previous release until the new tree is proved and takes its place.
+//   - When it does not, the other slot is emptied first only if a conservative bound on what emptying it
+//     gives back makes the build fit: what its tree measurably took when a delta update built it (its
+//     .flash record), as a share of its bytes, applied to the bytes no other slot shares (dirSize), at
+//     four fifths. Apparent bytes are never counted as freed: on UBIFS a slot of 44.6 MB gave back 20.1.
+//   - Otherwise nothing is removed and the delta is refused; the previous release stays.
+//
+// free < 0 (unknown) builds beside the other slot and leaves the room to the checks while it writes.
+func deltaWhere(free int64, path string, plan *delta.Plan, spool int64, sp spareSlot) (emptyFirst bool, err error) {
+	needB := deltaNeed(path, plan, spool)
+	if free < 0 || free >= needB {
+		return false, nil
+	}
+	credit := spareCredit(sp)
+	if credit > 0 && free+credit >= needB {
+		slog.Info("update: room for the delta once the other slot is emptied", "free", free, "credit", credit, "need", needB)
+		return true, nil
+	}
+	return false, fmt.Errorf("update: the new slot needs about %d bytes on the store and %d are free (about %d more "+
+		"once slot %s, the previous release, is emptied); nothing was removed", needB, free, credit, sp.name)
+}
+
+// spareCredit is a conservative bound on what emptying the spare slot gives back on the store: 0 unless
+// the slot carries a record of what its tree took when a delta update built it.
+func spareCredit(sp spareSlot) int64 {
+	if sp.missing || sp.size <= 0 {
+		return 0
+	}
+	flash, apparent, ok := readFlashRecord(filepath.Join(sp.root, "slots"), sp.name)
+	if !ok || apparent <= 0 {
+		return 0
+	}
+	ratio := min(float64(flash)/float64(apparent), 1)
+	return int64(float64(sp.size) * ratio * 4 / 5)
+}
+
+func readFlashRecord(slotsDir, name string) (flash, apparent int64, ok bool) {
+	b, err := os.ReadFile(filepath.Join(slotsDir, name+flashSuffix))
+	if err != nil {
+		return 0, 0, false
+	}
+	f := strings.Fields(string(b))
+	if len(f) != 2 {
+		return 0, 0, false
+	}
+	fl, e1 := strconv.ParseInt(f[0], 10, 64)
+	ap, e2 := strconv.ParseInt(f[1], 10, 64)
+	return fl, ap, e1 == nil && e2 == nil && fl >= 0 && ap >= 0
+}
+
+// writeFlashRecord records what a new tree took (took < 0: not measured, no record).
+func writeFlashRecord(slotsDir, name string, took, apparent int64) {
+	p := filepath.Join(slotsDir, name+flashSuffix)
+	os.Remove(p)
+	if took < 0 || apparent <= 0 {
+		return
+	}
+	if err := os.WriteFile(p+".tmp", []byte(fmt.Sprintf("%d %d\n", took, apparent)), 0o644); err == nil {
+		os.Rename(p+".tmp", p)
+	}
+}
+
+// swapIn puts the proved tree at buildDir in the spare slot's place: the slot's state file and record
+// first, then its tree aside (slots/<x>.old), the new tree in, the old tree removed.
+func swapIn(ctx context.Context, sp spareSlot, buildDir string) error {
+	slotsDir := filepath.Join(sp.root, "slots")
+	if err := os.Remove(filepath.Join(slotsDir, sp.name+".state")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("update: removing slot %s's state: %w", sp.name, err)
+	}
+	os.Remove(filepath.Join(slotsDir, sp.name+flashSuffix))
+	syncDir(slotsDir)
+	old := sp.dir + oldSuffix
+	if err := removeOneFS(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("update: clearing %s: %w", old, err)
+	}
+	if _, err := os.Lstat(sp.dir); err == nil {
+		if err := os.Rename(sp.dir, old); err != nil {
+			return fmt.Errorf("update: moving slot %s aside: %w", sp.name, err)
+		}
+	}
+	if err := os.Rename(buildDir, sp.dir); err != nil {
+		return fmt.Errorf("update: putting the new tree in slot %s: %w", sp.name, err)
+	}
+	syncDir(slotsDir)
+	if err := removeOneFS(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("update: could not remove the previous tree", "dir", old, "err", err)
+	}
+	syncDir(slotsDir)
+	return nil
+}
+
+// inPlaceWouldRefuse says, before a tarball of size bytes is downloaded (have of it already there), why
+// installing it would be refused once it is, or nil: when the other slot cannot take the tree unpacked
+// (what is free after the download plus what emptying it conservatively gives back) and an in-place
+// install would be refused for the ramdisk or for room, as installInPlace refuses after the download.
+func inPlaceWouldRefuse(size, have, unpacked int64) error {
+	root := storeRoot()
+	booted := bootedSlot()
+	other := otherSlotIn(root, booted).Name
+	if other == "" {
+		return nil
+	}
+	otherDir := filepath.Join(root, "slots", other)
+	free := freeAt(otherDir)
+	if free < 0 {
+		return nil
+	}
+	credit := dirSize(otherDir)
+	if sp, ok := findSpare(context.Background(), root); ok {
+		credit = spareFreed(sp)
+	}
+	if free+have-size+credit >= need(unpacked) {
+		return nil // the other slot takes it (A/B)
+	}
+	if !oneVolume(root, filepath.Join(root, "slots", booted), otherDir) {
+		return nil // slot volumes: A/B, which reports its own room
+	}
+	if _, err := os.Stat(inPlaceFlag); err != nil {
+		g := inPlaceGuide()
+		return fmt.Errorf("update: this device's boot_b ramdisk cannot finish an in-place update yet; "+
+			"update it first (python3 tools/update-boot.py --serial <serial> --address <address> in techo5-dot; "+
+			"%s, %q), or give the slots volumes of their own (%s); nothing was downloaded", g.doc, g.inPlace, g.volumes())
+	}
+	if err := inPlaceRoom(free+have, dirSize(filepath.Join(root, "slots", booted)), size, unpacked); err != nil {
+		return fmt.Errorf("%w; nothing was downloaded", err)
+	}
+	return nil
+}
+
+// spareFreed is what emptying the spare slot is taken to give back: the conservative bound of its
+// record (spareCredit) for a slot a delta update built, else its bytes as dirSize counts them (a slot a
+// tarball filled, as before).
+func spareFreed(sp spareSlot) int64 {
+	if _, _, ok := readFlashRecord(filepath.Join(sp.root, "slots"), sp.name); ok {
+		return spareCredit(sp)
+	}
+	return sp.size
 }
 
 // errSwitchFailed is a switch to a verified slot that slotctl did not finish. The tree is kept and the
@@ -398,24 +601,6 @@ func fetchIndex(ctx context.Context, m Manifest, key string, d *Delta) (*delta.I
 	return x, nil
 }
 
-// deltaRoom checks free bytes (what the store will have once the other slot is emptied) can take what
-// the build writes: the files, the largest blob spooled beside its file (spool, compressed, so counted
-// whole), a little per file, and the margin. With room by the pessimistic rule every other install uses
-// (need: a tenth more) it goes ahead; failing that, by what the bytes take on this filesystem (fsRatio),
-// since running out of room in the spare slot is harmless and the builder checks the room as it writes.
-func deltaRoom(free int64, path string, plan *delta.Plan, spool int64) error {
-	files := int64(plan.Fetched + plan.Copied + plan.Linked)
-	if free >= need(plan.WriteBytes)+spool+files*deltaPerFile {
-		return nil
-	}
-	est := int64(float64(plan.WriteBytes)*fsRatio(path)) + spool + files*deltaPerFile + slotMargin
-	if free >= est {
-		slog.Info("update: room for the delta by this filesystem's measure only", "free", free, "estimate", est)
-		return nil
-	}
-	return fmt.Errorf("update: the new slot needs about %d bytes for the %d bytes that changed and the store has %d", est, plan.WriteBytes, free)
-}
-
 // rootfsOK is slotctl's rootfs_ok: the files a TECHO5 Dot rootfs always has.
 func rootfsOK(dir string) bool {
 	for _, f := range []string{"sbin/init", "usr/local/bin/echod", "etc/techo5/boot.sh", "etc/inittab"} {
@@ -461,15 +646,30 @@ func sweepHalfBuilt() {
 	defer installing.Unlock()
 	ctx := context.Background()
 	sp, ok := findSpare(ctx, storeRoot())
-	if !ok || sp.state != "none" {
+	if !ok {
 		return
 	}
-	marker := filepath.Join(sp.root, "slots", sp.name+buildingSuffix)
+	slotsDir := filepath.Join(sp.root, "slots")
+	// What a build or a swap left beside the slot: never a name anything boots.
+	for _, d := range []string{sp.dir + nextSuffix, sp.dir + oldSuffix} {
+		if _, err := os.Lstat(d); err == nil {
+			if err := removeOneFS(d); err != nil {
+				slog.Warn("update: could not remove what a delta build left", "dir", d, "err", err)
+				return
+			}
+			slog.Info("update: removed what a delta build left", "dir", d)
+		}
+	}
+	marker := filepath.Join(slotsDir, sp.name+buildingSuffix)
 	if absent(marker) {
+		syncDir(slotsDir)
 		return
 	}
-	if sp.empty(ctx, "a delta build left half built") {
-		os.Remove(marker)
-		syncDir(filepath.Join(sp.root, "slots"))
+	// A marked slot with a state file kept the previous release (the build was beside it): only the mark
+	// goes. One without is a tree the swap put in place before the switch, or an emptied slot.
+	if sp.state == "none" && !sp.empty(ctx, "a delta build left half built") {
+		return
 	}
+	os.Remove(marker)
+	syncDir(slotsDir)
 }

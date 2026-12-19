@@ -49,7 +49,7 @@ func deltaTar(t *testing.T, version string) []byte {
 	add("etc/techo5/boot.sh", tar.TypeReg, 0o755, "#!/bin/sh\n", "")
 	add("etc/techo5-release", tar.TypeReg, 0o644, "techo5 rootfs "+version+" built 2026-12-19T00:00Z\n", "")
 	add("usr/lib/libbig.so", tar.TypeReg, 0o755, strings.Repeat("a library that does not change ", 2000), "")
-	add("usr/local/bin/echod", tar.TypeReg, 0o755, "echod "+version, "")
+	add("usr/local/bin/echod", tar.TypeReg, 0o755, testEchod(version), "")
 	add("usr/local/bin/btbridge", tar.TypeLink, 0, "", "usr/local/bin/echod")
 	tw.Close()
 	zw.Close()
@@ -179,7 +179,20 @@ func TestADeltaUpdateBuildsTheOtherSlotAndSwitches(t *testing.T) {
 	}
 }
 
-func TestAFailedDeltaEmptiesTheSlotAndFetchesTheTarball(t *testing.T) {
+// keptPrevious checks slot b still holds the previous release, good, with nothing the build made left.
+func keptPrevious(t *testing.T, root string) {
+	t.Helper()
+	if st := otherSlotIn(root, "a"); st.State != "good" || st.Version != "v1.6.40" {
+		t.Errorf("slot b is now %+v, want the previous release kept", st)
+	}
+	for _, n := range []string{"b" + nextSuffix, "b" + oldSuffix, "b" + buildingSuffix} {
+		if !absent(filepath.Join(root, "slots", n)) {
+			t.Errorf("%s left", n)
+		}
+	}
+}
+
+func TestAFailedDeltaKeepsThePreviousReleaseAndFetchesTheTarball(t *testing.T) {
 	rig := newDeltaRig(t, "v1.9.0")
 	*rig.bad = true
 	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
@@ -189,10 +202,9 @@ func TestAFailedDeltaEmptiesTheSlotAndFetchesTheTarball(t *testing.T) {
 	if got := rig.calls(); !strings.HasPrefix(got, "install ") || strings.Contains(got, "switch") {
 		t.Errorf("slotctl calls %q, want one install and no switch", got)
 	}
-	// What the delta build had made of slot b is gone (the stand-in slotctl does not unpack).
-	if names, _ := os.ReadDir(filepath.Join(rig.root, "slots", "b")); len(names) != 0 {
-		t.Errorf("slot b still holds %v", names)
-	}
+	// The build was beside slot b, which still holds the previous release (the stand-in slotctl does not
+	// unpack), and nothing the build made is left.
+	keptPrevious(t, rig.root)
 }
 
 // No room for the delta, or an index that cannot be had, leaves the other slot (the rollback) as it was:
@@ -210,7 +222,7 @@ func TestAFailedDeltaBeforeTheBuildLeavesTheOtherSlotAlone(t *testing.T) {
 	rig := newDeltaRig(t, "v1.9.0")
 	*rig.free = 2048
 	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "store has") {
+	if err == nil || !strings.Contains(err.Error(), "nothing was removed") {
 		t.Fatalf("err %v", err)
 	}
 	untouched(t, rig)
@@ -226,8 +238,8 @@ func TestAFailedDeltaBeforeTheBuildLeavesTheOtherSlotAlone(t *testing.T) {
 	untouched(t, rig)
 }
 
-// Running out of room part way through a file stops the build there, empties the slot and leaves it
-// without a state file.
+// Running out of room part way through a file stops the build there; what it made goes, and the previous
+// release beside it stays.
 func TestNoRoomMidFileStopsTheBuild(t *testing.T) {
 	rig := newDeltaRig(t, "v1.9.0")
 	calls := 0
@@ -242,32 +254,40 @@ func TestNoRoomMidFileStopsTheBuild(t *testing.T) {
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Fatalf("err %v, want ENOSPC", err)
 	}
-	if names, _ := os.ReadDir(filepath.Join(rig.root, "slots", "b")); len(names) != 0 {
-		t.Errorf("slot b holds %v", names)
-	}
-	if !absent(filepath.Join(rig.root, "slots", "b.state")) || !absent(filepath.Join(rig.root, "slots", "b"+buildingSuffix)) {
-		t.Error("slot b has a state file or a building mark")
-	}
+	keptPrevious(t, rig.root)
 }
 
-func TestDeltaRoomUsesTheFilesystemsMeasure(t *testing.T) {
+func TestDeltaWhereKeepsThePreviousRelease(t *testing.T) {
 	set(t, &slotMargin, int64(8<<20))
-	plan := &delta.Plan{WriteBytes: 57 << 20, Fetched: 10}
+	set(t, &deltaSyncEvery, int64(4<<20))
 	set(t, &fsRatio, func(string) float64 { return 0.75 })
-	// The #1073 unit: about 60 MB free. 57 MB by the pessimistic rule does not fit; on UBIFS it does.
-	if err := deltaRoom(60<<20, "/x", plan, 0); err != nil {
-		t.Errorf("UBIFS: %v", err)
+	plan := &delta.Plan{WriteBytes: 44 << 20, Fetched: 5}
+	need := deltaNeed("/x", plan, 0)
+	sp := spareSlot{root: t.TempDir(), name: "b", size: 44 << 20}
+	os.MkdirAll(filepath.Join(sp.root, "slots"), 0o755)
+	// Fits in free space: built beside the previous release, which is kept.
+	if first, err := deltaWhere(need, "/x", plan, 0, sp); err != nil || first {
+		t.Errorf("fits: first %v err %v", first, err)
 	}
-	// echod's 16 MB blob spooled beside its file is counted whole: then it does not fit.
-	if err := deltaRoom(60<<20, "/x", plan, 16<<20); err == nil {
-		t.Error("UBIFS with a 16 MB spool took 60 MB")
+	// Short, and the other slot has no record of what it took: its apparent bytes are never counted.
+	if _, err := deltaWhere(need-1, "/x", plan, 0, sp); err == nil || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Errorf("no record: %v", err)
 	}
-	set(t, &fsRatio, func(string) float64 { return 1 })
-	if err := deltaRoom(60<<20, "/x", plan, 0); err == nil {
-		t.Error("ext4 with 60 MB free took 57 MB plus the margin")
+	// Short, with a record: what it took (20.1 of 44.6 MB, as the Dot 5 measured) at four fifths.
+	os.WriteFile(filepath.Join(sp.root, "slots", "b.flash"), []byte(fmt.Sprintf("%d %d\n", 20100000, 44591151)), 0o644)
+	credit := spareCredit(sp)
+	if credit <= 0 || credit > 20100000 {
+		t.Fatalf("credit %d", credit)
 	}
-	if err := deltaRoom(80<<20, "/x", plan, 0); err != nil {
-		t.Errorf("80 MB free: %v", err)
+	if first, err := deltaWhere(need-credit, "/x", plan, 0, sp); err != nil || !first {
+		t.Errorf("fits once emptied: first %v err %v", first, err)
+	}
+	if _, err := deltaWhere(need-credit-1, "/x", plan, 0, sp); err == nil {
+		t.Error("short even once emptied, and still the slot is given up")
+	}
+	// The spool and the sync interval are part of the need.
+	if deltaNeed("/x", plan, 16<<20) != need+16<<20 {
+		t.Error("the spool is not counted")
 	}
 }
 
@@ -474,12 +494,20 @@ func TestAHalfBuiltSlotIsSweptAtStart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(b, "etc", "techo5-release")); err != nil {
 		t.Fatal("a slot with no building mark was emptied")
 	}
+	// A build beside a slot with a state file: only the build's directories and mark go.
 	os.WriteFile(filepath.Join(rig.root, "slots", "b"+buildingSuffix), []byte("v1.9.0\n"), 0o644)
 	os.WriteFile(filepath.Join(rig.root, "slots", "b.state"), []byte("good\n"), 0o644)
+	os.MkdirAll(filepath.Join(b+nextSuffix, "usr"), 0o755)
+	os.MkdirAll(filepath.Join(b+oldSuffix, "usr"), 0o755)
 	sweepHalfBuilt()
 	if _, err := os.Stat(filepath.Join(b, "etc", "techo5-release")); err != nil {
 		t.Fatal("a slot with a state file was emptied")
 	}
+	if !absent(b+nextSuffix) || !absent(b+oldSuffix) || !absent(filepath.Join(rig.root, "slots", "b"+buildingSuffix)) {
+		t.Error("the build's directories or mark are left")
+	}
+	// A marked slot without a state file (swapped in before the switch, or emptied for the build) goes.
+	os.WriteFile(filepath.Join(rig.root, "slots", "b"+buildingSuffix), []byte("v1.9.0\n"), 0o644)
 	os.Remove(filepath.Join(rig.root, "slots", "b.state"))
 	sweepHalfBuilt()
 	if _, err := os.Stat(b); !os.IsNotExist(err) {

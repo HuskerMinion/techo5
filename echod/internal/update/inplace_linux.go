@@ -276,7 +276,13 @@ func installPlan(tar string) (slotPlan, int64, error) {
 	if free < 0 {
 		return planOtherSlot, unpacked, nil
 	}
-	plan := chooseSlotPlan(true, free+dirSize(dir), unpacked)
+	// What emptying the other slot gives back: its bytes, or for a slot a delta update built, the
+	// conservative bound of what its tree took (spareFreed).
+	credit := dirSize(dir)
+	if sp, ok := findSpare(context.Background(), root); ok && sp.name == other {
+		credit = spareFreed(sp)
+	}
+	plan := chooseSlotPlan(true, free+credit, unpacked)
 	if plan == planInPlace && !oneVolume(root, filepath.Join(root, "slots", bootedSlot()), dir) {
 		// The slots have volumes of their own: no in-place update (it could empty the only slot for a
 		// tree that does not fit); the A/B install reports its own ENOSPC cleanly.
@@ -616,6 +622,7 @@ func (sp spareSlot) empty(ctx context.Context, why string) bool {
 	if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
+	os.Remove(filepath.Join(slotsDir, sp.name+flashSuffix)) // what its tree took no longer applies
 	syncDir(slotsDir)
 	if sp.missing {
 		return true
@@ -643,7 +650,7 @@ func emptySpareSlot(ctx context.Context, dir string, enough func(free, otherSize
 		return "", false
 	}
 	free := freeAt(dir)
-	if free < 0 || !enough(free, sp.size) {
+	if free < 0 || !enough(free, spareFreed(sp)) {
 		return "", false
 	}
 	if !sp.empty(ctx, why) {

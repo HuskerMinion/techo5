@@ -131,10 +131,12 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		return fmt.Errorf("update: a new kernel is on trial; %s waits until it is over", m.Version)
 	}
 	// Built from the release's pack where the unit and the manifest allow it (delta_linux.go): only the
-	// changed files are downloaded, and no tarball is stored. Any failure leaves the other slot empty and
-	// without a state file, and the tarball path below runs as it always has.
+	// changed files are downloaded, and no tarball is stored. A failure leaves no state file on the other
+	// slot (which keeps the previous release unless the build had to give it up), and the tarball path
+	// below runs as it always has. unpacked is the tarball's tree size as the delta's index tells it.
+	var unpacked int64
 	if !pair && b.Delta != nil && deltaBoard {
-		err := installDelta(ctx, m, key, b, progress, phase)
+		err := installDeltaHint(ctx, m, key, b, progress, phase, &unpacked)
 		if err == nil {
 			return nil
 		}
@@ -170,14 +172,28 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	// store holding two full slots may only lack room because the other slot has not been emptied yet:
 	// empty that spare slot first when doing so makes enough room for the download.
 	needBytes := b.Size - partial(to, b)
-	if err := room(dir, needBytes); err != nil {
-		if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, needBytes) {
+	// On UBIFS the download is held to a tenth more and the margin: room for data not yet written is
+	// reserved before it is, and the store also holds the unit's own state (the Dot 5 bench saw a download
+	// that fit by the bytes take the store to nothing free for a second).
+	dlNeed := needBytes
+	if fsRatio(dir) < 1 {
+		dlNeed += needBytes/10 + slotMargin
+	}
+	// An install that will be refused once the tarball is here is refused now, before the download
+	// writes it (delta_linux.go, inPlaceWouldRefuse), when the delta's index has said how large it unpacks.
+	if inPlaceBoard && unpacked > 0 {
+		if err := inPlaceWouldRefuse(b.Size, partial(to, b), unpacked); err != nil {
+			return roomHint(err)
+		}
+	}
+	if err := room(dir, dlNeed); err != nil {
+		if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, dlNeed) {
 			return roomHint(err)
 		}
 		// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
 		// and a store whose free space cannot be read is not assumed to have room.
-		if free := freeAt(dir); free < needBytes+slotMargin {
-			return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", free, dir, needBytes+slotMargin))
+		if want := max(dlNeed, needBytes+slotMargin); freeAt(dir) < want {
+			return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", freeAt(dir), dir, want))
 		}
 	}
 	if err := download(ctx, b, to, progress); err != nil {

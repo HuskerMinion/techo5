@@ -40,6 +40,11 @@ type Builder struct {
 	// state), and what was half written is removed.
 	Room      func() error
 	RoomEvery int64 // default 4 MiB
+	// SyncEvery is how often a file being written is synced (fsync), so a filesystem that reserves
+	// room for unwritten data uncompressed (UBIFS) gives back what the data does not take once it is
+	// written. A Room check that fails syncs the file first and asks again, so it never stops a build
+	// on room that is only reserved. Default 4 MiB; negative: never.
+	SyncEvery int64
 	// RoomFor, when set, is asked before a fetched file is written, with its size and the bytes of its
 	// blob spooled beside it while it is written (0 for a blob held in memory); an error stops the build
 	// before anything of the file is written.
@@ -258,13 +263,20 @@ func (b *Builder) inMemory(s Step) bool {
 // and asks the builder's Room every RoomEvery bytes, so a store running out of room stops the build in
 // the middle of a large file rather than after it.
 type guarded struct {
-	to    io.Writer
-	b     *Builder
-	since int64
-	err   error
+	to       io.Writer
+	f        File
+	b        *Builder
+	since    int64 // bytes since the last Room check
+	unsynced int64 // bytes since the last sync
+	err      error
 }
 
-func (b *Builder) guard(w io.Writer) *guarded { return &guarded{to: w, b: b} }
+func (b *Builder) guard(f File) *guarded { return &guarded{to: f, f: f, b: b} }
+
+func (g *guarded) sync() error {
+	g.unsynced = 0
+	return g.f.Sync()
+}
 
 func (g *guarded) Write(p []byte) (int, error) {
 	if g.err != nil {
@@ -276,13 +288,34 @@ func (g *guarded) Write(p []byte) (int, error) {
 		return n, err
 	}
 	g.since += int64(n)
+	g.unsynced += int64(n)
+	if se := g.b.SyncEvery; se >= 0 {
+		if se == 0 {
+			se = 4 << 20
+		}
+		if g.unsynced >= se {
+			if err := g.sync(); err != nil {
+				g.err = err
+				return n, err
+			}
+		}
+	}
 	every := g.b.RoomEvery
 	if every <= 0 {
 		every = 4 << 20
 	}
 	if g.since >= every && g.b.Room != nil {
 		g.since = 0
-		if err := g.b.Room(); err != nil {
+		err := g.b.Room()
+		if err != nil && g.unsynced > 0 {
+			// Room held only for data not yet written may come back once it is: written, then asked again.
+			if serr := g.sync(); serr != nil {
+				g.err = serr
+				return n, serr
+			}
+			err = g.b.Room()
+		}
+		if err != nil {
 			g.err = err
 			return n, err
 		}
