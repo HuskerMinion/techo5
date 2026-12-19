@@ -17,6 +17,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/nowtext"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/triggers"
 )
 
@@ -24,7 +25,7 @@ func init() {
 	voice.SetThink(Get().Think)
 	// Realtime voice runs its model's calls under the same lockout, with the same instructions.
 	voice.SetRealtime(func() voice.ToolGate { return NewTurnGate() },
-		func() string { return instructions(config.Get().Brain, time.Now()) + realtimeInstructions })
+		func(now time.Time) string { return instructions(config.Get().Brain, now) + realtimeInstructions })
 }
 
 // rounds bounds how many times one turn may go back to the model with tool results: a model that
@@ -154,15 +155,9 @@ func instructions(b config.Brain, now time.Time) string {
 	name := config.Get().Device.Name
 	var s strings.Builder
 	fmt.Fprintf(&s, "You are the voice assistant of %q, a smart clock and speaker in someone's home. ", name)
-	fmt.Fprintf(&s, "The date and time right now are %s, %s, time zone %s: they are correct, so use them ", now.Format("Monday, January 2, 2006"), now.Format("3:04 PM"), now.Location())
-	s.WriteString("whenever the time or the date is asked for. The coming days are ")
-	var days []string
-	for i := 1; i <= 7; i++ {
-		d := now.AddDate(0, 0, i)
-		days = append(days, d.Format("Monday January 2"))
-	}
-	s.WriteString(strings.Join(days, ", "))
-	s.WriteString(": use these rather than working a date out. ")
+	// With its offset and today, tomorrow and yesterday named: "time zone Local" was all it had (#1089).
+	s.WriteString(nowtext.Said(now))
+	s.WriteString(" ")
 	if p := config.Get().Home.Place; p.Name != "" {
 		// Without it a search for a store's hours went out with no town, and found other towns' stores.
 		fmt.Fprintf(&s, "This device is in %s. ", p.Name)

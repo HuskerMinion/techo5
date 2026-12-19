@@ -16,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mcp"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/nowtext"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/realtime"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -57,12 +58,15 @@ type ToolGate interface {
 
 var (
 	newGate      func() ToolGate
-	instructions = func() string { return "You are a voice assistant on a smart speaker. Answer briefly." }
+	instructions = func(now time.Time) string {
+		return "You are a voice assistant on a smart speaker. Answer briefly. " + nowtext.Said(now)
+	}
 )
 
 // SetRealtime is feature/assistant handing realtime voice its lockout and its instructions, as SetThink
-// hands the direct pipeline its thinking: it imports this package, so this one cannot import it.
-func SetRealtime(gate func() ToolGate, instr func() string) {
+// hands the direct pipeline its thinking: it imports this package, so this one cannot import it. The
+// instructions are made for the time given, the session's opening (#1089).
+func SetRealtime(gate func() ToolGate, instr func(now time.Time) string) {
 	newGate, instructions = gate, instr
 }
 
@@ -161,6 +165,9 @@ type rtTurn struct {
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
+	// day is the local date the model was last told (nowtext.Day), under the backend's mu: a follow-up
+	// in the same session after midnight tells it the new one (End, #1089).
+	day string
 }
 
 type rtSession interface {
@@ -293,9 +300,10 @@ func (r *rtBackend) open(gen int) {
 			Parameters: ht.InputSchema})
 	}
 
+	told := r.now()
 	sess, err := r.dial(ctx, realtime.Config{
 		Provider: rc.Provider, Key: rc.Key, Endpoint: rc.Endpoint, Model: rc.Model, Voice: rc.Voice,
-		Instructions: instructions(), Functions: fns,
+		Instructions: instructions(told), Functions: fns,
 	})
 	r.mu.Lock()
 	if r.gen != gen {
@@ -311,7 +319,7 @@ func (r *rtBackend) open(gen int) {
 		r.post(event{kind: evError, code: "realtime-failed", msg: err.Error()})
 		return
 	}
-	t.sess, t.at = sess, r.now()
+	t.sess, t.at, t.day = sess, r.now(), nowtext.Day(told)
 	limit := min(realtimeTurn, time.Duration(rc.SecondsLeft(t.at))*time.Second)
 	t.cap = time.AfterFunc(limit, func() {
 		r.mu.Lock()
@@ -340,6 +348,8 @@ func (r *rtBackend) open(gen int) {
 	}
 	t.send.Unlock()
 	slog.Info("realtime: session open", "provider", rc.Provider, "functions", len(fns))
+	// The local date and time the model was told, to tell its answers from the device's clock (#1089).
+	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(told))
 	safe.Go("realtime events", func() { r.pump(t) })
 }
 
@@ -382,13 +392,21 @@ func (r *rtBackend) End() error {
 	r.mu.Lock()
 	late := t.late
 	t.late = nil
+	// A session kept for a follow-up can outlast local midnight (a turn's session runs up to
+	// realtimeTurn): the new date goes in with this end of speech, before the answer (#1089).
+	if now := r.now(); nowtext.Day(now) != t.day {
+		t.day = nowtext.Day(now)
+		late = append(late, nowtext.Changed(now))
+		slog.Info("realtime: the date changed in the session, told the model", "now", nowtext.Stamp(now))
+	}
 	r.mu.Unlock()
 	t.send.Lock()
 	defer t.send.Unlock()
-	// How a call that was still running finished goes in before the turn's end, so the answer has it.
+	// How a call that was still running finished, and a new date, go in before the turn's end, so the
+	// answer has them.
 	for _, n := range late {
 		if err := t.sess.Note(n); err != nil {
-			slog.Warn("realtime: how a Home Assistant tool finished could not be told to the model", "err", err)
+			slog.Warn("realtime: a note could not be told to the model", "err", err)
 		}
 	}
 	return t.sess.EndOfSpeech()
