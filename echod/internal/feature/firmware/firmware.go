@@ -308,7 +308,7 @@ func (u *Firmware) Check(ctx context.Context) {
 	}
 	channel := u.Channel()
 
-	found, err := update.Fetch(ctx, channel)
+	found, err := fetchManifest(ctx, channel)
 	if err != nil {
 		// Checking before the clock is set is ordinary just after boot, and the next check follows.
 		if errors.Is(err, update.ErrClock) {
@@ -363,11 +363,13 @@ func (u *Firmware) Install(ctx context.Context) {
 	u.busy.Add(1)
 	defer u.busy.Add(-1)
 
-	found, err := update.Fetch(ctx, u.Channel())
+	channel := u.Channel()
+	found, err := fetchManifest(ctx, channel)
 	if errors.Is(err, update.ErrExpired) {
 		// The channel's manifest is past its expiry: neither it nor an answer kept from before is installed.
+		// The kept offer goes only if it is still this channel's (a channel chosen meanwhile has its own).
 		slog.Warn("the channel's manifest has expired; nothing is installed", "err", err)
-		u.withdraw()
+		u.expiredOn(channel)
 		return
 	}
 	if err != nil {
@@ -487,6 +489,9 @@ func (u *Firmware) progress(found update.Manifest, at float32) {
 
 // publish is the state with nothing happening, which is also how a failed install stops looking like one
 // that is still running.
+// fetchManifest is update.Fetch (a stand-in in tests).
+var fetchManifest = update.Fetch
+
 func (u *Firmware) publish(found update.Manifest) { u.entity.Set(u.state(found)) }
 
 // expiredOn withdraws the kept offer for an expired manifest of channel, unless the device follows

@@ -1,13 +1,16 @@
 package firmware
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/ygelfand/go-esphome-device/api"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
@@ -132,5 +135,36 @@ func TestAnExpiredAnswerForAChannelLeftKeepsTheOffer(t *testing.T) {
 	defer u.mu.Unlock()
 	if u.found.Version != "" {
 		t.Error("an expired answer for the channel followed kept the offer")
+	}
+}
+
+// Install's own fetch is guarded the same way: an expired answer that arrives after the channel was
+// changed leaves the offer the new channel has.
+func TestAnInstallsExpiredAnswerForAChannelLeftKeepsTheOffer(t *testing.T) {
+	u := Get()
+	following := u.Channel()
+	other := update.Dev
+	if following == update.Dev {
+		other = update.Stable
+	}
+	t.Cleanup(func() {
+		config.Set().Update().Channel(following.Label())
+		u.publish(update.Manifest{Version: layout.Version})
+	})
+	saved := fetchManifest
+	t.Cleanup(func() { fetchManifest = saved })
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		// The owner picks another channel while this fetch is slow; its answer is an expired manifest.
+		config.Set().Update().Channel(other.Label())
+		return update.Manifest{}, fmt.Errorf("%w: test", update.ErrExpired)
+	}
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	u.Install(context.Background())
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version != "v99.0.0" {
+		t.Errorf("an expired answer for %s cleared the offer kept for %s", following.Label(), other.Label())
 	}
 }
