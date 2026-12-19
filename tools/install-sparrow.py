@@ -207,6 +207,7 @@ class Mtk:
         self.mtk_py, self.python = mtk_py, python or sys.executable
         self.cid = None
         self.batches = 0
+        self.replug_wait = int(os.environ.get('TECHO5_REPLUG_WAIT', '15'))
 
     def batch(self, folder, ops, what, gates=None):
         """ops: ('ro', offset, length, name) or ('wo', offset, length, name), name a file in folder (whose
@@ -217,8 +218,17 @@ class Mtk:
             if not re.match(r'^[A-Za-z0-9_.-]+$', op[3]):
                 raise ValueError('mtkclient file name %r' % op[3])
         if self.batches:
-            note('catch the clock in BROM again: unplug its power adapter, then hold Vol+ and plug it back in\n'
-                 '   (the USB cable stays in)')
+            # The clock stays on USB in download mode after a connection until its power goes; mtkclient
+            # started at once can take it there and wait without a word. Time to unplug it first.
+            note('catch the clock in BROM again: unplug its power adapter now (the USB cable stays in)')
+            for left in range(self.replug_wait, 0, -1):
+                sys.stdout.write('\r   looking for it in %2d s ' % left)
+                sys.stdout.flush()
+                time.sleep(1)
+            if self.replug_wait:
+                sys.stdout.write('\n')
+            note('now hold Vol+ and plug the power adapter back in. If nothing happens within about 20\n'
+                 '   seconds, or it goes to fastboot, unplug the power, wait 10 s and plug it in again')
         self.batches += 1
         cmds = ';'.join('%s %d %d %s' % op for op in ops)
         conf = {'cid': self.cid or '',
@@ -444,8 +454,13 @@ def restore_text(parts):
         '',
         '    mtk w system_a,vbmeta_a,misc system_a.bin,vbmeta_a.bin,misc.bin --noreconnect',
         '',
+        'misc.bin starts the slot that was active when the backup was made: if that was b, run',
+        '`fastboot set_active a` afterwards (the installer\'s --restore makes a the active one itself).',
+        '',
         'Then unplug the USB cable, then the power, and plug the power back in. Android starts as a new',
-        'clock: its userdata was formatted by TECHO5, so it sets itself up again.',
+        'clock: its userdata was formatted by TECHO5, so it sets itself up again. On an unlocked clock it',
+        "may stay on Google's dots: Android has started, but the Cast app that draws the setup screen",
+        'stops on an unlocked bootloader.',
         '',
         'Offsets, for mtk wo: system_a %d, vbmeta_a %d, misc %d (bytes).'
         % (by['system_a'].offset, by['vbmeta_a'].offset, by['misc'].offset),
@@ -709,8 +724,9 @@ def confirm_avb():
 def restore(a, mtk, parts, gpt_head, work):
     """--restore: this clock's backup written back (system_a, vbmeta_a, misc), and the start of userdata
     blanked as the AVB unlock leaves it, so Android formats it and sets itself up again. Each part is read
-    back whole; misc, which points the clock at slot a's Android again, goes last and only once the rest
-    has read back as written."""
+    back whole; misc, with slot a made the active one (a backup can hold slot b active, and only slot a
+    is written back), goes only once system_a and vbmeta_a have read back as written, and userdata is
+    blanked after it."""
     step('restore')
     by = {p.name: p for p in parts}
     folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + unit_id(mtk.cid)))
@@ -721,11 +737,17 @@ def restore(a, mtk, parts, gpt_head, work):
     if sums:
         fail('%s. Nothing was written.' % sums)
     note('backup: %s (%s)' % (folder, 'checked against its SHA256SUMS' if sums == '' else
-                              'no SHA256SUMS: a backup made by hand, checked by size only'))
+                              'made by hand: its gpt.bin is this clock\'s; no SHA256SUMS, so its files are\n'
+                              '   checked by size only'))
     try:
         stock_system(os.path.join(folder, 'system_a.bin'))
     except (Ext4Error, OSError) as e:
         fail("the backup's system_a is not stock Android (%s). Nothing was written." % e)
+    # Only slot a is written back, so misc must start it, whichever slot the backup's record had active.
+    misc = ab_active_a(read_file(os.path.join(folder, 'misc.bin')))
+    if misc is None:
+        fail("the backup's misc has no A/B record this knows, so slot a cannot be made the one that\n"
+             'starts. Nothing was written.')
     # misc before userdata is blanked: a cut after it leaves Android pointed at and whole, with a
     # userdata it formats anyway when it does not recognise it.
     plan = [(by['system_a'].offset, 'sparrow-r-system_a.bin', 'system_a', 'system_a.bin'),
@@ -743,11 +765,13 @@ def restore(a, mtk, parts, gpt_head, work):
                       "Android starts as a new clock."], word='RESTORE')
     try:
         for off, n, label, src in plan:
-            if src:
+            if src == 'misc.bin':
+                write_bytes(os.path.join(work, n), misc)
+            elif src:
                 shutil.copyfile(os.path.join(folder, src), os.path.join(work, n))
             else:
                 write_bytes(os.path.join(work, n), bytes(ARCHIVE_BYTES))
-        note('writing vbmeta_a, system_a (%d MiB), the start of userdata and misc, and reading each back whole,\n'
+        note('writing system_a (%d MiB), vbmeta_a, misc and the start of userdata, and reading each back whole,\n'
              '   in one go (about %d minutes)' % (by['system_a'].size >> 20,
                                                    max(1, 2 * by['system_a'].size // (600 << 10) // 60)))
         write_checked(mtk, work, [x[:3] for x in plan], 'restoring', 'sparrow-r-misc.bin')
@@ -759,7 +783,9 @@ def restore(a, mtk, parts, gpt_head, work):
                 pass
     step('start')
     print("\nThe backup is back on the clock. Unplug the USB cable, then the power adapter, and plug the power")
-    print('adapter back in (without Vol+). Android formats userdata and sets itself up as a new clock.')
+    print('adapter back in (without Vol+). Android formats userdata and sets itself up as a new clock. On an')
+    print("unlocked clock it may stay on Google's dots: Android has started, but the Cast app that draws")
+    print('the setup screen stops on an unlocked bootloader.')
 
 
 # ------------------------------------------------------------------------------------------ main
@@ -993,7 +1019,8 @@ def main(argv=None):
     if sums:
         fail('%s: it is the way back, so nothing is written. Nothing was written.' % sums)
     if sums is None:
-        note('the backup has no SHA256SUMS (made by hand): checked by size only')
+        note("the backup was made by hand: its gpt.bin is this clock's; no SHA256SUMS, so its files are\n"
+             '   checked by size only')
 
     # ------------------------------------------------------------------------------------ 6. write
     step('write')
@@ -1024,7 +1051,7 @@ def main(argv=None):
             (vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a'),
             (ud.offset, 'sparrow-w-archive.bin', 'the archive at the start of userdata'),
             (mi.offset, 'sparrow-w-misc.bin', 'the A/B record in misc')]
-    note('writing vbmeta_a, the store image (%d MiB), the archive and misc, and reading each back whole, in\n'
+    note('writing the store image (%d MiB), vbmeta_a, the archive and misc, and reading each back whole, in\n'
          '   one go (about %d minutes); misc is written only once the others read back as written'
          % (os.path.getsize(sys_path) >> 20, max(1, 2 * os.path.getsize(sys_path) // (600 << 10) // 60)))
     try:

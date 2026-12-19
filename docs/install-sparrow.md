@@ -65,6 +65,10 @@ Device Manager): unplug the power adapter, wait ten seconds, and do step 3 again
 nothing.
 
 Once a connection is done the clock has to be caught again the same way; the installer says when.
+After a connection the clock stays on USB in download mode until its power goes, so unplug the power
+adapter as soon as the installer asks: it waits 15 seconds before it looks for the clock again (set
+`TECHO5_REPLUG_WAIT` to change that). If nothing happens about 20 seconds after the power goes back
+in, unplug it, wait ten seconds and try again.
 
 ## Install
 
@@ -141,8 +145,11 @@ python3 tools/install-sparrow.py --restore
 
 catches the clock as above, checks the backup against its SHA256SUMS, and writes `system_a`,
 `vbmeta_a` and `misc` back, then blanks the start of userdata, as the AVB unlock leaves it, so Android
-formats it. Each part is read back whole, and `misc` is written only once `system_a` and `vbmeta_a`
-have read back as written. Allow about 40 minutes (the whole of
-`system_a` both ways). Android then starts as a new clock. `--backup <folder>` takes a backup made
+formats it. Only slot a is written back, so `misc` is written with slot a the active one, whichever
+slot the backup had active (on a clock that has been modded before, it may have been b). Each part
+is read back whole, and `misc` is written only once `system_a` and `vbmeta_a` have read back as
+written. Allow about 40 minutes (the whole of `system_a` both ways). Android then starts as a new
+clock. On an unlocked clock it may stay on Google's coloured dots: Android has started (its slot is
+marked successful), but the Cast app that draws the setup screen stops on an unlocked bootloader. `--backup <folder>` takes a backup made
 elsewhere; `--dry-run` shows what it would write. `RESTORE.txt` in the backup folder has the same
 steps by hand with mtkclient (`--noreconnect`).

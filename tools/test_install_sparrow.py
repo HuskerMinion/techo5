@@ -7,6 +7,7 @@ Lenovo files: the stock partitions are made here with the layout the real ones h
 
     python3 tools/test_install_sparrow.py
 """
+import glob
 import hashlib
 import importlib.util
 import contextlib
@@ -231,6 +232,7 @@ class Install(unittest.TestCase):
             f.write(FAKE_MAIN)
         os.environ['FAKE_EMMC'] = self.emmc
         os.environ['FAKE_LOG'] = os.path.join(t, 'mtk.log')
+        os.environ['TECHO5_REPLUG_WAIT'] = '0'
         self.saved = ins.DM_SECTORS
         ins.DM_SECTORS = SMALL_DM
 
@@ -397,10 +399,26 @@ class Install(unittest.TestCase):
         self.run_install('--name', 'Office')
         self.assertNotEqual(self.part('system_a'), before['system_a'])
         self.run_install('--restore')
-        for n, data in before.items():
-            self.assertEqual(self.part(n), data, n)
+        for n in ('system_a', 'vbmeta_a'):
+            self.assertEqual(self.part(n), before[n], n)
+        # The backup had slot b active; only slot a is written back, so misc now starts a.
+        self.assertEqual(before['misc'][2048:2080], ab([14, 0, 0, 0], [15, 0, 1, 0]))
+        self.assertEqual(self.part('misc'), ins.ab_active_a(before['misc']))
         self.assertEqual(self.part('userdata', ins.ARCHIVE_BYTES), bytes(ins.ARCHIVE_BYTES))
         self.assertEqual([w[3] for w in self.writes()][-2:], ['sparrow-r-misc.bin', 'sparrow-r-userdata.bin'])
+
+    def test_restore_refuses_a_misc_without_an_ab_record(self):
+        self.run_install('--name', 'Office')
+        folder = glob.glob(os.path.join(self.tmp, 'backups', 'sparrow-*'))[0]
+        with open(os.path.join(folder, 'misc.bin'), 'r+b') as f:
+            f.seek(2048)
+            f.write(bytes(32))
+        os.remove(os.path.join(folder, 'SHA256SUMS'))
+        n = len(self.writes())
+        with self.assertRaises(Exception) as e:
+            self.run_install('--restore', '--backup', folder)
+        self.assertIn('no A/B record', str(e.exception))
+        self.assertEqual(len(self.writes()), n)
 
     def test_another_mtkclient_commit_is_refused(self):
         d = os.path.dirname(self.mtk)
