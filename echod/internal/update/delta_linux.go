@@ -333,12 +333,13 @@ func keepRunningSums(run *os.Root, name string, plan *delta.Plan) error {
 	}
 	have, _, err := delta.ReadSums(run)
 	if err != nil {
-		// A list that cannot be read is not added to: it is written again from what is checked now.
-		slog.Warn("update: the running slot's list of shared files is unreadable; writing it again", "slot", name, "err", err)
-		have = nil
+		// A list that is there and cannot be read is the evidence a rollback needs: it is kept as it is,
+		// and nothing more is shared with the slot. Only a slot with no list at all gets a new one.
+		return fmt.Errorf("update: the running slot's list of shared files cannot be read (%v); it is kept as it is "+
+			"and no delta update is built", err)
 	}
 	merged := delta.MergeSums(have, linked)
-	if err == nil && len(merged) == len(have) {
+	if len(merged) == len(have) {
 		return nil // nothing new
 	}
 	if err := delta.WriteSums(run, merged); err != nil {

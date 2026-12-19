@@ -141,6 +141,9 @@ const sumsHeader = "# techo5-files 1"
 // WriteSums writes SumsFile into root: the header (sumsHeader, the count, the sha256 of the lines), then
 // one line per file: "<sha256> <mode, octal> <uid> <gid> <path>".
 func WriteSums(root *os.Root, sums []Sum) error {
+	if len(sums) == 0 {
+		return fmt.Errorf("delta: no files for %s", SumsFile)
+	}
 	var body bytes.Buffer
 	for _, s := range sums {
 		fmt.Fprintf(&body, "%s %o %d %d %s\n", s.SHA256, s.Mode, s.UID, s.GID, s.Path)
@@ -177,6 +180,18 @@ func WriteSums(root *os.Root, sums []Sum) error {
 // a missing or wrong header, a count or digest that does not match, or a line that does not parse is an
 // error, so a list cut short or emptied never reads as a shorter list.
 func ReadSums(root *os.Root) (sums []Sum, found bool, err error) {
+	// Anything at the name is a list that must be read: only nothing at all is "no list". A symlink, a
+	// directory or a dangling link is refused, never taken for an absent list.
+	fi, err := root.Lstat(SumsFile)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, true, fmt.Errorf("delta: %s is not a regular file", SumsFile)
+	}
 	f, err := root.Open(SumsFile)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -199,7 +214,8 @@ func ReadSums(root *os.Root) (sums []Sum, found bool, err error) {
 		rest, has := strings.CutPrefix(string(head), sumsHeader+" ")
 		n, d, two := strings.Cut(rest, " ")
 		c, cerr := strconv.Atoi(n)
-		ok = has && two && cerr == nil && c >= 0 && c <= MaxEntries && usableHash(d)
+		// A list is written only for a slot that shares files: one that lists none is not one of ours.
+		ok = has && two && cerr == nil && c >= 1 && c <= MaxEntries && usableHash(d)
 		count, digest = c, d
 	}
 	if !ok {

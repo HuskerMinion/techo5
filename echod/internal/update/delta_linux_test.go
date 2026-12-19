@@ -651,3 +651,75 @@ func TestRoomIsAskedForBeforeEachFile(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// The running slot's list is evidence for a rollback: one that is there and cannot be read is kept as it
+// is and stops the delta, never replaced by a list of what this build links. ([review]'s sequence.)
+func TestAnUnreadableRunningListIsKeptAndStopsTheDelta(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	set(t, &storeDir, filepath.Dir(rig.root))
+	a := filepath.Join(rig.root, "slots", "a")
+	os.MkdirAll(filepath.Join(a, "bin"), 0o755)
+	other := filepath.Join(a, "bin/other")
+	os.WriteFile(other, []byte("original"), 0o755)
+	os.Chmod(other, 0o755)
+	ra, _ := os.OpenRoot(a)
+	defer ra.Close()
+	s := sha256.Sum256([]byte("original"))
+	if err := delta.WriteSums(ra, []delta.Sum{{Path: "bin/other", SHA256: hex.EncodeToString(s[:]), Mode: 0o755, UID: os.Getuid(), GID: os.Getgid()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherSlotIntact("a"); err != nil {
+		t.Fatalf("intact: %v", err)
+	}
+	os.WriteFile(other, []byte("changed!"), 0o755)
+	if err := otherSlotIntact("a"); err == nil {
+		t.Fatal("a changed file passed")
+	}
+	list := filepath.Join(a, delta.SumsFile)
+	os.Truncate(list, 40)
+	cut, _ := os.ReadFile(list)
+	if err := otherSlotIntact("a"); err == nil {
+		t.Fatal("a cut list passed")
+	}
+	os.WriteFile(filepath.Join(a, "bin/busybox"), []byte("busybox"), 0o755)
+	os.Chmod(filepath.Join(a, "bin/busybox"), 0o755)
+	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Fatalf("err %v", err)
+	}
+	if now, _ := os.ReadFile(list); !bytes.Equal(now, cut) {
+		t.Errorf("the unreadable list was replaced: %q", now)
+	}
+	if err := otherSlotIntact("a"); err == nil {
+		t.Error("a rollback to the slot with a changed file passes after the delta")
+	}
+	if st := otherSlotIn(rig.root, "a"); st.State != "good" || st.Version != "v1.6.40" {
+		t.Errorf("slot b is now %+v", st)
+	}
+}
+
+// Anything at the list's name that is not a regular file, and a list of no files, are refused for a
+// rollback rather than read as no list.
+func TestARollBackListMustBeARealOne(t *testing.T) {
+	ran, reboots := rollbackRig(t, "b", map[string][2]string{"a": {"good", release40}, "b": {"good", release40}}, 0, nil)
+	a := filepath.Join(storeDir, "slots", "a")
+	list := filepath.Join(a, delta.SumsFile)
+	os.Symlink("nowhere", list)
+	if err := RollBack(nil); err == nil {
+		t.Error("a dangling symlink for the list: rolled back")
+	}
+	os.Remove(list)
+	empty := sha256.Sum256(nil)
+	os.WriteFile(list, []byte(fmt.Sprintf("# techo5-files 1 0 %s\n", hex.EncodeToString(empty[:]))), 0o644)
+	if err := RollBack(nil); err == nil {
+		t.Error("a list of no files: rolled back")
+	}
+	ra, _ := os.OpenRoot(a)
+	defer ra.Close()
+	if err := delta.WriteSums(ra, nil); err == nil {
+		t.Error("a list of no files was written")
+	}
+	if ran() || *reboots != 0 {
+		t.Error("slotctl ran or the unit rebooted")
+	}
+}
