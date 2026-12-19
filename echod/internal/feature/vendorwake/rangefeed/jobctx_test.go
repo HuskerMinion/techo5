@@ -181,3 +181,24 @@ func TestWSJobStretchesWhileReading(t *testing.T) {
 		t.Fatalf("ServeConn: %v", err)
 	}
 }
+
+// The job's clock asks how much has been read from its first moment, before the hello has made a
+// Source: that asks a nil Source, which has read nothing ([review] on #866).
+func TestJobProgressBeforeTheSource(t *testing.T) {
+	var source atomic.Pointer[Source]
+	if got := source.Load().Fetched(); got != 0 {
+		t.Fatalf("no source yet: fetched %d", got)
+	}
+	ctx, cancel := newJobContext(context.Background(), 20*time.Millisecond, time.Second, 5*time.Millisecond, func() int64 {
+		return source.Load().Fetched()
+	})
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("ended as %v, want a timeout", ctx.Err())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a job with no source never timed out")
+	}
+}

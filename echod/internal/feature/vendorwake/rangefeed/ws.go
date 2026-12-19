@@ -652,6 +652,8 @@ func ServeConn(ctx context.Context, conn *websocket.Conn, opts ServeOptions, fn 
 	if window == 0 {
 		window = DefaultJobProgressWindow
 	}
+	// The job's clock starts before the hello, so before there is a Source: until one is stored the
+	// count is 0 (Fetched of a nil Source), and the waiting for the hello counts as not reading.
 	var source atomic.Pointer[Source]
 	jobCtx, jobCancel := newJobContext(ctx, jobTimeout, opts.JobMaxTimeout, window, func() int64 {
 		return source.Load().Fetched()
