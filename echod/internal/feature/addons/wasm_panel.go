@@ -24,9 +24,9 @@ import (
 // The Panel runs add-ons as wasm modules inside echod, under wazero. Android does not let the app
 // run a file it downloaded, and there is no root to run a program as, so the containment the Echo
 // gets from the kernel — its own user, its bounded address space, its firewall — has to come from
-// the runtime that runs the add-on instead. wazero is pure Go; where a process may not map
-// executable memory (no Android app may) it runs its interpreter instead of its compiler, chosen
-// at runtime, so the one build serves every panel, arm64 and armeabi-v7a alike.
+// the runtime that runs the add-on instead. wazero is pure Go; an Android app may not execute
+// memory it wrote, so on a Panel wazero always runs its interpreter — never its compiler — and the
+// one build serves every panel, arm64 and armeabi-v7a alike.
 //
 // What a module gets: its memory capped at its manifest's memory_mb — the Echo's address-space
 // limit, as a hard wasm one it cannot grow past; no filesystem at all, no preopens, so it cannot

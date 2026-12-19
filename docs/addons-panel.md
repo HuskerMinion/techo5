@@ -81,8 +81,9 @@ use [`echod/pkg/addonapi`](../echod/pkg/addonapi) as always. Nothing in the clie
 host starts the module with `TECHO5_ADDON_STDIO=1`, and `addonapi.Dial` picks the stdio transport
 when it sees it and no socket is named. The module's `_start` is its `main`, as any wasip1 program.
 
-The daemon's own build carries the host: wazero is pure Go and picks its compiler or interpreter at
-runtime, so the one Panel binary works on every device it supports.
+The daemon's own build carries the host: wazero is pure Go, and an Android app may not execute
+memory it wrote, so on a Panel wazero always runs its interpreter — never its compiler — and the
+one Panel binary works on every device it supports.
 
 ## Where the code is
 
