@@ -329,3 +329,38 @@ func TestAvailableLatchesOnceSampled(t *testing.T) {
 		t.Fatal("available was taken back by a lost reading between rounds")
 	}
 }
+
+// A connection's first stream follows nothing, so its first chunk is not measured against a previous one.
+// It was, against the zero a session starts with: Music Assistant's clock counts from its own start, and
+// the log said the previous stream had ended 24 days ago and the new one overlapped it by as much,
+// which sent a hang that was the network's looking for a cause in the player (techo5-dot#138).
+func TestAConnectionsFirstStreamFollowsNothing(t *testing.T) {
+	const now = 2_111_850_806_000 // a server up 24 days, in its microseconds
+	s := &session{out: newOut(nil)}
+
+	got := attrs(s.firstChunk(now+263_000, now))
+	if _, ok := got["prev_last_lead_ms"]; ok {
+		t.Errorf("first stream of a connection: %v, want no prev_last_lead_ms", got)
+	}
+	if _, ok := got["overlap_ms"]; ok {
+		t.Errorf("first stream of a connection: %v, want no overlap_ms", got)
+	}
+	if got["lead_ms"] != int64(263) {
+		t.Errorf("lead_ms = %v, want 263", got["lead_ms"])
+	}
+
+	// A stream after one this connection played is measured against that one's last chunk.
+	s.lastTS, s.played = now+5_000_000, true
+	got = attrs(s.firstChunk(now+1_000_000, now))
+	if got["prev_last_lead_ms"] != int64(5000) || got["overlap_ms"] != int64(4000) {
+		t.Errorf("a following stream: %v, want prev_last_lead_ms 5000 and overlap_ms 4000", got)
+	}
+}
+
+func attrs(kv []any) map[string]any {
+	m := map[string]any{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i].(string)] = kv[i+1]
+	}
+	return m
+}

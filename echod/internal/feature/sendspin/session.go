@@ -54,8 +54,10 @@ type session struct {
 	dec    decoder
 	chunks int
 
-	// lastTS is the newest chunk's timestamp, kept to measure what a new stream overlaps.
+	// lastTS is the newest chunk's timestamp, kept to measure what a new stream overlaps, and
+	// played says this connection has had one: the first stream of a connection follows nothing.
 	lastTS int64
+	played bool
 	opened bool
 
 	// muted and level are the device's own mute and level, as the player last applied them, whoever
@@ -542,13 +544,9 @@ func (s *session) heard(chunk protocol.AudioChunk) {
 	// follow on or to replace what is still queued. Both look the same at stream/end.
 	if s.opened {
 		s.opened = false
-		slog.Info("sendspin stream first chunk",
-			"lead_ms", (chunk.Timestamp-s.clock.ServerMicrosNow())/1000,
-			"prev_last_lead_ms", (s.lastTS-s.clock.ServerMicrosNow())/1000,
-			"overlap_ms", (s.lastTS-chunk.Timestamp)/1000,
-			"queued_ms", s.out.queuedMs())
+		slog.Info("sendspin stream first chunk", s.firstChunk(chunk.Timestamp, s.clock.ServerMicrosNow())...)
 	}
-	s.lastTS = chunk.Timestamp
+	s.lastTS, s.played = chunk.Timestamp, true
 
 	// lead_ms is when the server wanted this played, against now. We play on arrival instead, so it is
 	// also how far behind the intended point the room is running.
@@ -564,6 +562,21 @@ func (s *session) heard(chunk protocol.AudioChunk) {
 			"drift_ms", drift*1000/speaker.Rate,
 			"corrected", corrected)
 	}
+}
+
+// firstChunk is what the log says of a new stream's first chunk, at ts with the server's clock at now. It
+// is measured against the outgoing stream's last chunk only when this connection has had one. A session
+// starts with lastTS at zero, and the first stream of every connection read as following one that ended
+// when the server's clock started: prev_last_lead_ms was the server's uptime, negative, and overlap_ms
+// with it (techo5-dot#138, -2111850806 against a Music Assistant up 24 days).
+func (s *session) firstChunk(ts, now int64) []any {
+	attrs := []any{"lead_ms", (ts - now) / 1000}
+	if s.played {
+		attrs = append(attrs,
+			"prev_last_lead_ms", (s.lastTS-now)/1000,
+			"overlap_ms", (s.lastTS-ts)/1000)
+	}
+	return append(attrs, "queued_ms", s.out.queuedMs())
 }
 
 // noticed takes what the server says about the track, and which commands the controller role may send.
@@ -920,7 +933,10 @@ drain:
 	}
 
 	if least == math.MaxInt64 {
-		slog.Debug("sendspin time sync", "err", "no reply in the burst")
+		// At Info, not Debug: a burst with no reply is the server, or the network to it, gone quiet, and
+		// it is the one thing in the log that tells that from a room that stopped reading (techo5-dot#138:
+		// the music ran out ten seconds into a stream and nothing came for a minute, not even a pong).
+		slog.Info("sendspin time sync: no reply in the burst", "since_last_round", s.fed.age(time.Now()))
 		return false
 	}
 	s.feed(best.ClientTransmitted, best.ServerReceived, best.ServerTransmitted, arrived)

@@ -151,6 +151,15 @@ func (f *fed) mark(now time.Time) { f.at.Store(int64(now.Sub(fedBase)) + 1) } //
 // ever is whether the filter has had a round at all.
 func (f *fed) ever() bool { return f.at.Load() != 0 }
 
+// age is how long before now the newest round went in, rounded to the second, or 0 before the first.
+func (f *fed) age(now time.Time) time.Duration {
+	at := f.at.Load()
+	if at == 0 {
+		return 0
+	}
+	return (now.Sub(fedBase) - time.Duration(at-1)).Round(time.Second)
+}
+
 // fresh is whether it has had one within staleAfter of now.
 func (f *fed) fresh(now time.Time) bool {
 	at := f.at.Load()
