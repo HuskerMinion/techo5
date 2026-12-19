@@ -55,6 +55,8 @@ type Stack struct {
 	colored bool
 	// glyphs are the masks Glyph made lately (glyph_keep.go).
 	glyphs glyphKeep
+	// widths are the strings MeasureString measured lately (width_keep.go).
+	widths widthKeep
 }
 
 // NewStack makes a Stack of layers, in the order they are tried, with metrics' line metrics (nil for
@@ -75,6 +77,7 @@ func (s *Stack) guard(i int, fn func()) (ok bool) {
 			l := s.layers[i]
 			s.layers = slices.Delete(slices.Clone(s.layers), i, i+1)
 			s.glyphs.drop() // a character's layer may be another one now
+			s.widths.drop() // and its advance with it
 			why := fmt.Sprint(p)
 			slog.Error("fonts: a font panicked while drawing; it is dropped", "err", why)
 			if l.Broke != nil {
