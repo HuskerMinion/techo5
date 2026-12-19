@@ -263,32 +263,39 @@ func TestDeltaWhereKeepsThePreviousRelease(t *testing.T) {
 	set(t, &fsRatio, func(string) float64 { return 0.75 })
 	plan := &delta.Plan{WriteBytes: 44 << 20, Fetched: 5}
 	need := deltaNeed("/x", plan, 0)
-	sp := spareSlot{root: t.TempDir(), name: "b", size: 44 << 20}
-	os.MkdirAll(filepath.Join(sp.root, "slots"), 0o755)
+	root := t.TempDir()
+	slots := filepath.Join(root, "slots")
+	b := filepath.Join(slots, "b")
+	os.MkdirAll(filepath.Join(b, "etc"), 0o755)
+	os.WriteFile(filepath.Join(b, "own"), []byte(testEchod("v1.0.0")+strings.Repeat("words that compress ", 20000)), 0o644)
+	os.WriteFile(filepath.Join(b, delta.SumsFile), []byte("a list\n"), 0o644)
+	sp := spareSlot{root: root, name: "b", dir: b, size: dirSize(b)}
+	est := flashEstimate(b)
 	// Fits in free space: built beside the previous release, which is kept.
 	if first, err := deltaWhere(need, "/x", plan, 0, sp); err != nil || first {
 		t.Errorf("fits: first %v err %v", first, err)
 	}
-	// Short, and the other slot has no record of what it took: its apparent bytes are never counted.
-	if _, err := deltaWhere(need-1, "/x", plan, 0, sp); err == nil || !strings.Contains(err.Error(), "nothing was removed") {
-		t.Errorf("no record: %v", err)
+	// No record: credited by the estimate of its own files now.
+	if got := spareFreed(sp); got != est {
+		t.Errorf("no record: credit %d, want the estimate %d", got, est)
 	}
-	// Short, with a record: what it took (20.1 of 44.6 MB, as the Dot 5 measured) at four fifths.
-	os.MkdirAll(filepath.Join(sp.root, "slots", "b", "etc"), 0o755)
-	os.WriteFile(filepath.Join(sp.root, "slots", "b", delta.SumsFile), []byte("a list\n"), 0o644)
-	// A slot whose tree took 25.1 MB when a delta update built it, its own bytes as they were then.
-	writeFlashRecord(filepath.Join(sp.root, "slots"), "b", flashRecord{took: 25125000, own: sp.size, est: 0})
-	credit := spareCredit(sp)
-	if credit <= 0 || credit > 20100000 {
-		t.Fatalf("credit %d", credit)
+	// A record that took less than the estimate says: its four fifths.
+	recordFlash(slots, "b", est/2)
+	if got := spareFreed(sp); got != est/2*4/5 {
+		t.Errorf("record under the estimate: credit %d, want %d", got, est/2*4/5)
 	}
+	// A record that took more: never above the estimate of the files that are its own now.
+	recordFlash(slots, "b", est*10)
+	if got := spareFreed(sp); got != est {
+		t.Errorf("record over the estimate: credit %d, want %d", got, est)
+	}
+	credit := spareFreed(sp)
 	if first, err := deltaWhere(need-credit, "/x", plan, 0, sp); err != nil || !first {
 		t.Errorf("fits once emptied: first %v err %v", first, err)
 	}
-	if _, err := deltaWhere(need-credit-1, "/x", plan, 0, sp); err == nil {
-		t.Error("short even once emptied, and still the slot is given up")
+	if _, err := deltaWhere(need-credit-1, "/x", plan, 0, sp); err == nil || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Errorf("short even once emptied: %v", err)
 	}
-	// The spool and the sync interval are part of the need.
 	if deltaNeed("/x", plan, 16<<20) != need+16<<20 {
 		t.Error("the spool is not counted")
 	}
