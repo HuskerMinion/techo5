@@ -4,6 +4,7 @@ package addons
 
 import (
 	"context"
+	crand "crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -162,6 +163,15 @@ func runModule(ctx context.Context, code []byte, sp spec, stdin io.Reader, stdou
 		WithStdin(stdin).
 		WithStdout(stdout).
 		WithStderr(sp.Out).
+		// The module's clock and randomness are the host's real ones. wazero defaults to a
+		// frozen wall clock, a nanotime that only advances a millisecond a reading, a sleep
+		// that returns at once and a fixed "random": an add-on with a timer or a poll loop
+		// would spin at full CPU, one that logs would write without limit, and one that draws
+		// a token would draw the same token forever. docs/addons-panel.md.
+		WithSysWalltime().
+		WithSysNanotime().
+		WithSysNanosleep().
+		WithRandSource(crand.Reader).
 		WithArgs(append([]string{filepath.Base(sp.Path)}, sp.Args...)...)
 	for _, kv := range sp.Env {
 		if k, v, ok := strings.Cut(kv, "="); ok {
