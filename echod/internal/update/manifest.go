@@ -59,13 +59,24 @@ type Manifest struct {
 	// Expires is when the manifest stops being believed: mkmanifest -expires stamps it into the copy
 	// that is signed. Without it, an old manifest, signed as well as today's, could be served again to
 	// a unit for as long as it is newer than what the unit runs, and offer a release since replaced.
-	// A manifest without one (every release before it existed) is believed as before, and a daemon
-	// older than the field ignores it.
+	//
+	// A manifest without one is still believed: every release signed before the field existed has none,
+	// and so do the channels whose release scripts do not stamp one yet (the Show's, the Spot's). So the
+	// protection covers manifests signed with an expiry; one signed without stays replayable as before.
+	// A daemon older than the field ignores it.
+	//
+	// It is read against the unit's clock, and only once that clock is set (Fetch fetches nothing
+	// before): a clock that runs far ahead makes a current manifest look expired, and the error says
+	// what the clock reads so it can be put right. A release left unsigned for longer than the window
+	// stops being offered until it is signed again (mkmanifest -sign-key over the same files).
 	Expires time.Time `json:"expires,omitzero"`
 }
 
-// Expired is whether the manifest was stamped with an expiry that now is not before.
-func (m Manifest) Expired(now time.Time) bool { return !m.Expires.IsZero() && !now.Before(m.Expires) }
+// Expired is whether the manifest was stamped with an expiry that now is not before. A clock that is
+// not set says nothing about it.
+func (m Manifest) Expired(now time.Time) bool {
+	return !m.Expires.IsZero() && clockSet() && !now.Before(m.Expires)
+}
 
 // Binary is one build of a release. SHA256 and Size are both checked before anything is written: a
 // length that matches proves nothing, and neither proves the file came from us, which is what signing
@@ -156,7 +167,8 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 		return m, fmt.Errorf("update: reading the manifest at %s: %w", url, err)
 	}
 	if m.Expired(now()) {
-		return m, fmt.Errorf("update: the manifest for %s expired at %s; it has to be signed again before it is offered", m.Version, m.Expires.UTC().Format(time.RFC3339))
+		return m, fmt.Errorf("update: the manifest for %s expired at %s (this unit's clock reads %s); it has to be signed again before it is offered, or the clock put right",
+			m.Version, m.Expires.UTC().Format(time.RFC3339), now().UTC().Format(time.RFC3339))
 	}
 	return m, m.Valid()
 }

@@ -112,3 +112,16 @@ func TestFetchRefusesAnExpiredManifest(t *testing.T) {
 		}
 	}
 }
+
+// An expiry is not read against a clock that is not set.
+func TestAnUnsetClockSaysNothingOfExpiry(t *testing.T) {
+	m := Manifest{Expires: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)}
+	set(t, &clockSet, func() bool { return false })
+	if m.Expired(time.Now()) {
+		t.Error("expired by a clock that is not set")
+	}
+	set(t, &clockSet, func() bool { return true })
+	if !m.Expired(time.Now()) {
+		t.Error("not expired")
+	}
+}
