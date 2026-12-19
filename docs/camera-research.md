@@ -314,3 +314,35 @@ OV02B10, `camera_spot.go` the Spot's. The Spot's path, found with a probe (`cmd/
   is demosaiced (bilinear, gray-world, 0.2/99.5 % levels, gamma 2.2): about 33 % of a core streaming.
 - The Spot's mute is software, so `camera_common.go` checks it every 300 ms while the sensor runs: muted
   powers the sensor down and hands out one black frame; unmuted brings it back.
+
+## The Spot's frame order (2026-12-19)
+
+The live view on a Spot jumped back a few frames and forward again every half second or so. The ISP
+takes IMGO's address for a frame 0.7 to 1 ms after the TG frame counter ticks: from a thread spinning
+on the counter, an address written up to 700 µs after the tick was used for the frame starting then,
+one written from 1 ms on for the frame after (60 frames at each delay, 0 to 10 ms). The loop sleeps a
+millisecond between looks, so its aim landed on either side of that: in 82 frames, 36 slots handed
+out still held a mark written before the slot was aimed at, a picture three ticks old. `stream` no
+longer trusts its aim: a mark in each slot's last 32 bytes, overwritten by the frame's last line, says
+which of the last two slots aimed at the frame went into, and the next aim is the third slot. About
+40 % of frames land in the earlier slot; none is lost. The Show's `stream` (camera.go) aims the same
+way and may have the same fault; not checked on a Show.
+
+## The Spot's frame rate (2026-12-19)
+
+The GC0312 ran at 16.3 frames a second, not 30 (`spotcamcheck`'s "about 31 ticks in 2 s" was that
+rate). `SET_MCLK_PLL` does nothing on rook's kernel: `kd_sensorlist.c` looks its CCF clocks up
+(`Get_ccf_clk`) only when the device tree node has `cmmclk-always-on`, rook's `camera1@15008000` does
+not, and `clk_set_parent` on the handles never looked up returns without doing anything. debugfs's
+clk_summary while streaming: `camtg_sel` 26000000 on the crystal, `univpll_d26` (48 MHz) unused. The
+TG's divide by 2 then gives the sensor 13 MHz. CLKCNT 0 (26 MHz undivided) gives no clock at all: the
+sensor's open fails with EIO and the daemon's start is wedged until it restarts.
+
+The sensor's PLL makes up for it, through `SENSOR_FEATURE_SET_REGISTER` (3011, {u32 address; u32
+value}; GET_REGISTER 3012 reads back): 0xf8 is its multiplier less one, 0x04 in the init table (24 MHz
+x 5, the driver's 15 MHz pixel clock; the PLL registers read 0xf7 0x1b, 0xf8 0x04, 0xf9 0x0e, 0xfa 0x11).
+0x08 (x 9) on 13 MHz puts the PLL at 117 MHz and the frames at 29.3 a second, exactly 9/5 of before,
+with the picture's level and sharpness unchanged. The daemon raises it only when the shortest of the
+first three frame periods is over 45 ms (61 at 13 MHz, about 34 at 24), so a kernel that does switch
+camtg is left alone. A line is now about half as long, so in a dim room the same exposure in lines
+needs more gain before the shutter is lengthened past a frame.
