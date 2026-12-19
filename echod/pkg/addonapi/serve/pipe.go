@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -59,7 +60,9 @@ func streamGrantErr(g Grant) error {
 // asks of the grant at the door, since a stream is the one connection it will ever have.
 //
 // A grant that asks for a capability needing a socket or a folder of its own is refused before
-// anything is registered: see ErrStreamCaps.
+// anything is registered: see ErrStreamCaps. A refusal closes the stream and says why in the
+// daemon's log: a module handed a grant that will never be served would otherwise block on its
+// first write forever, showing as running with an empty log.
 //
 // The grant is registered as Open registers one, under the same lock of the id's: an add-on already
 // open is closed first, and a socket start and a stream start of one id queue rather than race —
@@ -70,17 +73,22 @@ func streamGrantErr(g Grant) error {
 // The stream's Close must end it for later transfers, as NewRW asks of its own: a write that passes
 // its deadline closes the stream to end the connection, and that close is the stream's to make.
 func (s *Server) ServePipe(g Grant, rw io.ReadWriteCloser) error {
+	reject := func(err error) error {
+		slog.Warn("addonapi: a stream grant was refused", "id", g.ID, "uid", g.UID, "err", err)
+		_ = rw.Close() // nothing will ever answer on this stream: end it, do not leave it waiting
+		return err
+	}
 	if g.UID == 0 {
-		return ErrRoot
+		return reject(ErrRoot)
 	}
 	if g.ID == "" {
-		return ErrNoID
+		return reject(ErrNoID)
 	}
 	if s.Allowed != nil && !s.Allowed(g.UID) {
-		return ErrNotAllowed
+		return reject(ErrNotAllowed)
 	}
 	if err := streamGrantErr(g); err != nil {
-		return err
+		return reject(err)
 	}
 	l := s.idLock(g.ID)
 	l.Lock()
