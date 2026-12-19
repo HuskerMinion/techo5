@@ -194,10 +194,9 @@ func ReadSums(root *os.Root) (sums []Sum, found bool, err error) {
 	}
 	f, err := root.Open(SumsFile)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, false, nil
-		}
-		return nil, true, err
+		// It was there a moment ago (Lstat above): gone now or not, it is a list that can't be read,
+		// never "no list", which would let a new one be written in its place.
+		return nil, true, fmt.Errorf("delta: %s: %w", SumsFile, err)
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, MaxIndexRaw+1))
