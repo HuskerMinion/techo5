@@ -49,7 +49,11 @@ The steps:
   Settings later.
 - **Name and room:** the room goes to Home Assistant as the device's suggested area, so it lands in
   that room when it is added. Once Home Assistant has the device, rooms are changed there. Renaming
-  restarts the device's software, and first run comes back on the same step.
+  restarts the device's software, and first run comes back on the same step. The name also goes to
+  your router as the device's network name (its DHCP hostname), so the router's list of devices, and
+  its DNS if the router adds names there, shows it: lower case, with anything but letters a-z and
+  digits made a dash, so a device named Anna's room shows as anna-s-room. A device with no name yet
+  shows as techo5. A new name reaches the router the next time the device restarts.
 - **Home Assistant:** **Add it** lets Home Assistant add the device with nothing typed, for 15
   minutes (Home Assistant 2026.9 or later). It sets a new encryption key, so the one the installer
   printed stops working. **Type the key** shows the address, port and key, with a QR code to scan

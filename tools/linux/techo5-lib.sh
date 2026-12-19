@@ -16,13 +16,16 @@ t5_tmp() {
 	echo "$_t5_r"
 }
 
-# t5_dhcp_name: the device's configured name as a DNS label for DHCP option 12: lower case,
-# everything but a-z, 0-9 and "-" becomes "-", runs collapsed, at most 63 characters.
-# Falls back to "techo5" while the unit has no name yet.
+# t5_dhcp_name: the device's configured name as a DNS label for DHCP option 12: the name file's first
+# line in lower case, every run of anything but a-z and 0-9 one "-", cut to 63 characters and only then
+# no "-" at either end. Byte by byte (LC_ALL=C), so a letter outside ASCII is a "-" whatever the locale.
+# Falls back to "techo5" while the unit has no name yet. lib/wifi's dhcpLabel is the same rule, for the
+# client the daemon starts itself. T5_NAME_FILE is for the tests.
 t5_dhcp_name() {
-	_t5_f=/data/misc/techo5/name
+	_t5_f=${T5_NAME_FILE:-/data/misc/techo5/name}
 	[ -r "$_t5_f" ] || _t5_f=/data/misc/echolocal/name
-	_t5_n=$(tr 'A-Z' 'a-z' < "$_t5_f" 2>/dev/null | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//' | cut -c1-63)
+	_t5_n=$(head -n 1 "$_t5_f" 2>/dev/null | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9]/-/g; s/--*/-/g' |
+		cut -c1-63 | LC_ALL=C sed 's/^-//; s/-$//')
 	[ -n "$_t5_n" ] || _t5_n=techo5
 	echo "$_t5_n"
 }

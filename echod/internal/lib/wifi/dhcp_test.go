@@ -19,13 +19,20 @@ func TestADHCPClientIsStartedWhenNoneRuns(t *testing.T) {
 	dhcpScripts = []string{filepath.Join(dir, "none.sh")}
 	dhcpOwn = filepath.Join(dir, "udhcpc.sh")
 	iface = func() string { return "wlan0" }
+	wn := dhcpNameFile
+	t.Cleanup(func() { dhcpNameFile = wn })
+	dhcpNameFile = filepath.Join(dir, "name")
+	if err := os.WriteFile(dhcpNameFile, []byte("Anna's room\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var ran []string
 	startDHC = func(args ...string) error { ran = args; return nil }
 
 	if !startDHCP() {
 		t.Fatal("no client was started with none running")
 	}
-	want := "-i wlan0 -B -b -R -t 10 -p " + dhcpPid + " -s " + dhcpOwn
+	// The device's name goes with it, as the boot's client sends it (t5_dhcp_args).
+	want := "-i wlan0 -B -b -R -t 10 -p " + dhcpPid + " -x hostname:anna-s-room -F anna-s-room -s " + dhcpOwn
 	if strings.Join(ran, " ") != want {
 		t.Fatalf("started with %q, want %q", strings.Join(ran, " "), want)
 	}
