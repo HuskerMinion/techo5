@@ -18,7 +18,7 @@
 //	             staged when it holds them, so the file is read once, else read again
 //
 // and gets {op: "progress", read} while it reads, or {op: "error", kind, msg} (kind: wrong_board,
-// incremental, limit or unreadable).
+// incremental, limit, no_engine, encrypted or unreadable).
 package main
 
 import (
@@ -63,9 +63,17 @@ func postError(err error) {
 		// Over the size a copy keeps: on a copy, the words ticked are more than fit beside Amazon's
 		// engine (#1066), which the page says, not that the file could not be read.
 		kind = "limit"
+	case errors.Is(err, errNoEngine):
+		kind = "no_engine"
+	case errors.Is(err, extract.ErrUnsupported) && strings.Contains(strings.ToLower(err.Error()), "encrypted"):
+		// As the device says it of a file it reads (upload.ClassifyError).
+		kind = "encrypted"
 	}
 	post(map[string]any{"op": "error", "kind": kind, "msg": err.Error()})
 }
+
+// errNoEngine is a file for this model asked for Amazon's engine that holds none.
+var errNoEngine = fmt.Errorf("%w: this file holds no Amazon wake engine", extract.ErrNotFound)
 
 func jsStrings(v js.Value) []string {
 	if v.IsUndefined() || v.IsNull() {
@@ -158,7 +166,7 @@ func handle(req js.Value) {
 		// A word file for this model: wake words alone, as from another model's file.
 		wordsOnly = true
 		if op == "stream" && full {
-			postError(fmt.Errorf("%w: this file holds no Amazon wake engine", extract.ErrNotFound))
+			postError(errNoEngine)
 			return
 		}
 	}
@@ -216,8 +224,9 @@ func handle(req js.Value) {
 			err    error
 		)
 		if cached != nil {
-			// Over the copy's limit as listed, the file is read again so the regional variants of
-			// Alexa that do not fit are left out (#866).
+			// Over the copy's limit as listed, the regional variants of Alexa that do not fit are left
+			// out of the recording (#866), and what must go over it is refused from the recording: the
+			// file is not read a second time for either (#1066).
 			staged, err = extract.ReplayOrStage(cached, sw, words, extract.DefaultStageLimits(), func() (extract.Staged, error) {
 				src := newBlobReader(file)
 				again, _, err := extract.OpenSystemWords(src, src.size, extract.DefaultLimits(), nil, words)

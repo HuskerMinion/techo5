@@ -60,7 +60,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	   const box = document.getElementById('vwrwords');
 	   const list = document.getElementById('vwrlist');
 	   const held = %s, locales = %s, labels = %s, board = %s, token = %s, hasEngine = %t, offerable = %t;
-	   const heldNote = %s, reading = %s, errs = {wrong_board: %s, incremental: %s, unreadable: %s};
+	   const heldNote = %s, reading = %s, errs = {wrong_board: %s, incremental: %s, unreadable: %s, no_engine: %s, encrypted: %s, lost: %s};
 	   const copyWords = %s, copyEngine = %s, tooMany = %s;
 	   // The device-read upload comes after this section on the page: found once the page is read.
 	   const device = () => document.getElementById('vwdevice');
@@ -131,9 +131,15 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	       if (full) q.append('full', '1');
 	       for (const w of words) q.append('word', w);
 	       const r = await fetch('/setup/vendor-wake/words?' + q, {method: 'POST', body: m.data, headers: {'Content-Type': 'application/octet-stream'}});
-	       say.textContent = await r.text();
+	       const text = await r.text();
+	       // The device's own line is plain text; anything else (the closed page's) is not its answer.
+	       say.textContent = (r.headers.get('Content-Type') || '').startsWith('text/plain') ? text : errs.lost;
 	       if (r.ok) setTimeout(() => location.reload(), 1500);
-	     } catch (e) { say.textContent = typeof e === 'string' ? e : errs.unreadable; } finally { busy(false); }
+	     } catch (e) {
+	       // The reader's errors are its lines; a failed send is the connection to this device lost (the
+	       // page closed under it, the network dropped), not the file unreadable (#1066).
+	       say.textContent = typeof e === 'string' ? e : errs.lost;
+	     } finally { busy(false); }
 	   });
 	 })();
 	 </script>`,
@@ -147,6 +153,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 		heldJS, localesJS, labelsJS, jsString(vendorWakeBoard()), jsString(vendorWakeToken(token)), hasEngine, offerable,
 		trJS("web_vw_words_held"), trJS("web_vw_pc_reading"),
 		trJS("web_vw_err_wrong_board"), trJS("web_vw_err_incremental"), trJS("web_vw_err_unreadable"),
+		trJS("web_vw_err_no_engine"), trJS("web_vw_err_encrypted"), trJS("web_vw_err_lost"),
 		trJS("web_vw_words_copy"), trJS("web_vw_pc_engine_copy"), trJS("web_vw_err_too_many_words"),
 		trJS("web_vw_choose_file"),
 		trJS("web_vw_pc_need_engine"),

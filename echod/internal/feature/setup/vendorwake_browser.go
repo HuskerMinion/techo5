@@ -187,8 +187,14 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 		http.Error(w, tr("web_wakewords_not_let_in"), http.StatusForbidden)
 		return
 	}
-	if r.Method != http.MethodPost || !vendorWakeReaderReady() {
+	if r.Method != http.MethodPost {
 		http.Error(w, tr("web_vw_err_unreadable"), http.StatusMethodNotAllowed)
+		return
+	}
+	// The device no longer takes the copy as the page offered it: the page is older than what changed,
+	// not the file unreadable (#1066).
+	if !vendorWakeReaderReady() {
+		http.Error(w, tr("web_vw_err_reload"), http.StatusConflict)
 		return
 	}
 	q := r.URL.Query()
@@ -202,8 +208,10 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 		http.Error(w, tr("web_vw_words_none"), http.StatusBadRequest)
 		return
 	}
+	// The page offers words alone only to a device that held the engine when it was opened, so the
+	// engine gone since is a page older than what changed too, whichever model the file is for.
 	if (full && !vendorWakeOfferable()) || (!full && !vendorWakeHasEngine(vendorwake.StoreDir)) {
-		http.Error(w, tr("web_vw_err_unreadable"), http.StatusConflict)
+		http.Error(w, tr("web_vw_err_reload"), http.StatusConflict)
 		return
 	}
 	if !vendorWakeOwnMu.TryLock() {
@@ -242,17 +250,27 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 	fmt.Fprint(w, tr("web_vw_words_done"))
 }
 
-// browserWordsRefusal is the page's line for a copy refused: one over the size a copy keeps is the words
-// ticked being more than fit beside Amazon's engine, not a file that could not be read (#1066).
+// errBrowserNoEngine is a full copy whose staged files hold no Amazon wake engine.
+var errBrowserNoEngine = fmt.Errorf("%w: the file holds no Amazon wake engine", upload.ErrNoEngine)
+
+// browserWordsRefusal is the page's line for a copy refused. Only a stream that could not be read says
+// the file could not be: one over the size a copy keeps is the words ticked being more than fit beside
+// Amazon's engine, and a copy whose time ran out, or whose page went away, says that (#1066).
 func browserWordsRefusal(err error, timedOut bool) string {
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.Is(err, extract.ErrWrongBoard):
 		return tr("web_vw_err_wrong_board")
-	case timedOut:
+	case timedOut, errors.Is(err, context.DeadlineExceeded):
 		return tr("web_vw_err_timeout")
 	case errors.Is(err, extract.ErrLimit), errors.Is(err, extractproto.ErrLimit), errors.As(err, &tooBig):
 		return tr("web_vw_err_too_many_words")
+	case errors.Is(err, extract.ErrIncremental):
+		return tr("web_vw_err_incremental")
+	case errors.Is(err, upload.ErrNoEngine):
+		return tr("web_vw_err_no_engine")
+	case errors.Is(err, context.Canceled):
+		return tr("web_vw_err_canceled")
 	}
 	return tr("web_vw_err_unreadable")
 }
@@ -335,7 +353,7 @@ func receiveBrowserFiles(ctx context.Context, body io.Reader, board string, word
 			return vendorwake.Result{}, err
 		}
 		if !res.Found {
-			return vendorwake.Result{}, errors.New("the file holds no Amazon wake engine")
+			return vendorwake.Result{}, errBrowserNoEngine
 		}
 		return res, nil
 	}
