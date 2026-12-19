@@ -32,7 +32,8 @@ import (
 // Installing is only possible here, behind the page's own let-in, never from Home Assistant, a voice
 // command or the screen, so the warning below is always read first, and its box ticked, for every
 // install whether or not the add-on is in the catalog. An update that asks for more than the version
-// before (a new port, root) asks again.
+// before (a new port, root) asks again. An add-on that is not in the catalog is installed here too,
+// from an entry of the owner's own (addons_own.go).
 
 func init() {
 	findKeywords["addons"] = []string{"addon", "addons", "add-on", "plugin", "plex", "extension", "rc.local"}
@@ -311,6 +312,7 @@ func addonsSection(w http.ResponseWriter, token string) {
 
 	addonsInstalled(w, token, f, installed)
 	addonsAvailable(w, token, available)
+	addonsOwn(w, token, f)
 	addonsFound(w, f)
 	addonsCatalogLine(w, token, f)
 	sectionClose(w)
@@ -466,6 +468,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		}
 		addonTranscribing(w, s.ID, addonhost.Get())
 		addonHoldingNote(w, s.ID, addonhost.Get())
+		addonOwnRow(w, token, s)
 		if row.banned {
 			fmt.Fprintf(w, `<p class="note bad">%s</p>`, trf("web_addons_banned_until_s", html.EscapeString(row.bannedUntil.Local().Format("15:04:05"))))
 		}
@@ -500,10 +503,13 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 				fmt.Fprintf(w, ` %s</p></form>`, trf("web_addons_update_cannot_install_s", html.EscapeString(u.Problem)))
 			case len(u.More) > 0:
 				fmt.Fprintf(w, ` %s</p>`, trf("web_addons_update_asks_more_s", html.EscapeString(strings.Join(moreWords(u.More), "; "))))
-				fmt.Fprint(w, `<div class="banner bad">`+addonWarning()+addonsBox(s.Name, s.Author)+`</div>`)
+				addonOwnUpdate(w, s)
+				fmt.Fprint(w, `<div class="banner bad">`+addonWarningFor(s.Own)+addonsBox(s.Name, s.Author)+`</div>`)
 				fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_addons_update"))
 			default:
-				fmt.Fprintf(w, ` %s</p><p><button type="submit">%s</button></p></form>`, tr("web_addons_update_asks_nothing_more"), tr("web_addons_update"))
+				fmt.Fprintf(w, ` %s</p>`, tr("web_addons_update_asks_nothing_more"))
+				addonOwnUpdate(w, s)
+				fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_addons_update"))
 			}
 		}
 
@@ -537,6 +543,10 @@ func addonRowTags(s addons.Status, h interface {
 	screenHolder
 }) string {
 	var tags []string
+	// First, and on every row of one: an add-on of the owner's own is told from the catalog's at a glance.
+	if s.Own {
+		tags = append(tags, tr("web_addons_own_tag"))
+	}
 	if s.AsRoot {
 		tags = append(tags, tr("web_addons_tag_root"))
 	}

@@ -27,6 +27,24 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParsePreservesBracketedLyricText(t *testing.T) {
+	lrc := "[00:12.50] [Chorus]\n[00:15.00][00:30.00] [Intro] hello\n[bad:time] ignored\n"
+	got := Parse(lrc)
+	want := []Line{
+		{12500 * time.Millisecond, "[Chorus]"},
+		{15 * time.Second, "[Intro] hello"},
+		{30 * time.Second, "[Intro] hello"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Parse = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestAt(t *testing.T) {
 	lines := []Line{{5 * time.Second, "one"}, {10 * time.Second, "two"}}
 	for _, c := range []struct {

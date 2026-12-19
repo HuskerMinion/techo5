@@ -533,6 +533,7 @@ var doneSaid = map[string]string{
 	"reached":    "web_page_done_reached",
 	"trusted":    "web_page_done_trusted",
 	"tested":     "web_page_done_tested",
+	"own-read":   "web_addons_own_done_read",
 	"scheduled":  "web_storage_done_scheduled",
 	"restarting": "web_storage_done_restarting",
 	"freed":      "web_libraries_done_freed",
@@ -569,8 +570,12 @@ func doneCode(what string, r *http.Request) string {
 		}
 	case "doorbell-chime":
 		return "chimed"
-	case "update-check":
+	case "update-check", "addon-own-check":
 		return "checked"
+	case "addon-own-look":
+		return "own-read"
+	case "addon-own-forget":
+		return "canceled"
 	case "update-install":
 		return "installing"
 	case "forget", "immich-forget":

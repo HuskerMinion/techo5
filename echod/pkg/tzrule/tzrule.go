@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -22,13 +21,17 @@ var posixRule = regexp.MustCompile(`^[A-Za-z<>+\-0-9,.:/]{3,64}$`)
 
 // TZif is a zoneinfo file whose only content is rule.
 func TZif(rule string) []byte {
+	return tzif(rule, "UTC")
+}
+
+func tzif(rule, placeholder string) []byte {
 	var b bytes.Buffer
 	be := func(v any) { _ = binary.Write(&b, binary.BigEndian, v) }
 	header := func(timecnt uint32) {
 		b.WriteString("TZif2")
 		b.Write(make([]byte, 15))
 		// isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt
-		for _, n := range []uint32{0, 0, 0, timecnt, 1, 4} {
+		for _, n := range []uint32{0, 0, 0, timecnt, 1, uint32(len(placeholder) + 1)} {
 			be(n)
 		}
 	}
@@ -36,7 +39,8 @@ func TZif(rule string) []byte {
 		be(int32(0)) // offset of the placeholder type, used only before the transition
 		b.WriteByte(0)
 		b.WriteByte(0)
-		b.WriteString("UTC\x00")
+		b.WriteString(placeholder)
+		b.WriteByte(0)
 	}
 	// Version 1 block: no transitions, 32-bit times; readers of version 2 skip it.
 	header(0)
@@ -57,18 +61,21 @@ func Load(rule string) (*time.Location, error) {
 	if !posixRule.MatchString(rule) {
 		return nil, errors.New("not a POSIX TZ rule")
 	}
-	loc, err := time.LoadLocationFromTZData(rule, TZif(rule))
+	// Validate against a sentinel abbreviation that posixRule excludes, so a rule
+	// whose own abbreviation is "UTC" is accepted while an unparsed "UTC..." rule fails.
+	const sentinel = "???"
+	probe, err := time.LoadLocationFromTZData(rule, tzif(rule, sentinel))
 	if err != nil {
 		return nil, err
 	}
 	// The abbreviations in force in January and July must come from the rule, not the placeholder.
 	for _, month := range []time.Month{time.January, time.July} {
-		name, _ := time.Date(time.Now().Year(), month, 15, 12, 0, 0, 0, loc).Zone()
-		if name == "UTC" && !strings.HasPrefix(rule, "UTC") {
+		name, _ := time.Date(time.Now().Year(), month, 15, 12, 0, 0, 0, probe).Zone()
+		if name == sentinel {
 			return nil, errors.New("rule not understood")
 		}
 	}
-	return loc, nil
+	return time.LoadLocationFromTZData(rule, TZif(rule))
 }
 
 // Is says whether s has the shape of a POSIX TZ rule (it may still be one Load cannot apply).

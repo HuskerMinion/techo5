@@ -49,10 +49,18 @@ func main() {
 		pin      = flag.String("pin", "", "URL=FILE: print the url, sha256 and size an entry pins FILE by, and nothing else")
 		manifest = flag.String("manifest", "", "an add-on's addon.json to check, against its entry in -in when it has one, and nothing else")
 		file     = flag.String("file", "", "with -pin: the name an extra file is installed under, to print its pin as an entry's \"files\" lists it")
+		own      = flag.String("entry", "", "one add-on's entry, of your own (Install your own add-on), to check as a device reads one, and with -manifest the addon.json against it, and nothing else")
 	)
 	flag.Var(&previous, "previous", "a catalog published now, of either format, whose serial this one has to be above; once for each")
 	flag.Parse()
 
+	if *own != "" {
+		if err := checkEntry(os.Stderr, *own, *manifest); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *manifest != "" {
 		if err := checkManifest(os.Stderr, *manifest, *in); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -267,24 +275,76 @@ func checkManifest(w io.Writer, path, in string) error {
 		if c, err := catalog.ParseKnown(body); err == nil {
 			if a, ok := c.Find(m.ID); ok {
 				if v, ok := a.Version(m.Version); ok {
-					// One addon.json serves every build, so it has to match the entry as each build's
-					// device reads it: the extra files are pinned per build.
-					for _, arch := range catalog.Arches {
-						if _, built := v.Binaries[arch]; !built {
-							continue
-						}
-						if err := m.Matches(m.ID, v, arch); err != nil {
-							return fmt.Errorf("mkcatalog: %s does not match its entry: %w", path, err)
-						}
-					}
-					fmt.Fprintf(w, "mkcatalog: %s is %s %s, and matches its entry\n", path, m.ID, m.Version)
-					return nil
+					return matchEntry(w, path, m, v)
 				}
 			}
 		}
 	}
 	fmt.Fprintf(w, "mkcatalog: %s is %s %s, a manifest a device would take; the catalog has no entry for it yet\n", path, m.ID, m.Version)
 	return nil
+}
+
+// matchEntry checks a manifest against its version's entry. One addon.json serves every build, so it
+// has to match the entry as each build's device reads it: the extra files are pinned per build.
+func matchEntry(w io.Writer, path string, m catalog.Manifest, v catalog.Version) error {
+	for _, arch := range catalog.Arches {
+		if _, built := v.Binaries[arch]; !built {
+			continue
+		}
+		if err := m.Matches(m.ID, v, arch); err != nil {
+			return fmt.Errorf("mkcatalog: %s does not match its entry: %w", path, err)
+		}
+	}
+	fmt.Fprintf(w, "mkcatalog: %s is %s %s, and matches its entry\n", path, m.ID, m.Version)
+	return nil
+}
+
+// checkEntry checks one add-on's entry as a device reads the entry of an add-on of the owner's own
+// (catalog.ParseEntry, docs/setup.md, Your own add-ons), and with a manifest, that addon.json against
+// the entry's version of it. An entry may name plain http downloads only when the device fetches the
+// entry itself over plain http, from the owner's own network, which it says.
+func checkEntry(w io.Writer, path, manifest string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	a, err := catalog.ParseEntry(b, true)
+	if err != nil {
+		return fmt.Errorf("mkcatalog: %s: %w", path, err)
+	}
+	var versions []string
+	for _, v := range a.Versions {
+		versions = append(versions, v.Version)
+	}
+	fmt.Fprintf(w, "mkcatalog: %s is %s (%s), an entry a device would take as your own add-on\n", path, a.ID, strings.Join(versions, ", "))
+	if len(a.Skipped) > 0 {
+		fmt.Fprintf(w, "mkcatalog: this build does not know what %s requires, so a device on it leaves them out\n", strings.Join(a.Skipped, ", "))
+	}
+	if _, err := catalog.ParseEntry(b, false); err != nil {
+		fmt.Fprintf(w, "mkcatalog: it names plain http downloads, so serve the entry itself over plain http from your own network; over https it is refused (%v)\n", err)
+	}
+	if manifest == "" {
+		return nil
+	}
+	mb, err := os.ReadFile(manifest)
+	if err != nil {
+		return err
+	}
+	m, err := catalog.ParseManifest(mb)
+	if err != nil {
+		return err
+	}
+	if m.ID != a.ID {
+		return fmt.Errorf("mkcatalog: %s is %s's, and the entry is %s's", manifest, m.ID, a.ID)
+	}
+	v, ok := a.Version(m.Version)
+	if !ok {
+		return fmt.Errorf("mkcatalog: the entry has no version %s, which %s is", m.Version, manifest)
+	}
+	if m.Root {
+		return fmt.Errorf("mkcatalog: %s asks to run as root, which an add-on of your own never does", manifest)
+	}
+	return matchEntry(w, manifest, m, v)
 }
 
 // printPin writes the url, sha256 and size of a file as an entry pins it; with a name, as an extra

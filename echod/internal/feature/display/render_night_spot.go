@@ -51,14 +51,18 @@ func (r *roundRenderer) nightFace(s roundScene) {
 		nightToneOnto(screen, layer, layer.Rect)
 		return
 	}
-	switch s.redStyle {
-	case nightStyleLED:
-		r.nightLED(s.now, ink)
-	case nightStyleFlip:
-		r.nightFlip(s.now, ink)
-	default:
-		r.nightPlain(s.now, ink)
-	}
+	// The night clock wanders a few pixels as the day faces do (clock_drift_spot.go), against the panel
+	// keeping a shadow of digits that would otherwise stand in one place all night (#1065).
+	r.drifted(spotClockDrift(s.now, false), func() {
+		switch s.redStyle {
+		case nightStyleLED:
+			r.nightLED(s.now, ink)
+		case nightStyleFlip:
+			r.nightFlip(s.now, ink)
+		default:
+			r.nightPlain(s.now, ink)
+		}
+	})
 	if s.muted {
 		// The rim is the only place the mute shows on the Spot (mutedRim), so it is said here too: thin, as
 		// the subtle ring is, and in the night's red, which lights nothing.

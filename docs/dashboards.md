@@ -264,6 +264,8 @@ have it.
 - Or give any card a tap action that navigates to `#techo5-library`. With an `entity` (a media
   player), the library plays on Music Assistant's player for it, found the way the media sheet finds
   it. Without one, it plays on this device.
+- Or from Home Assistant, with the [`library_show` action](actions.md#show-the-music-library), on a
+  tab of your choosing: an automation, or a spoken "show my playlists" with a sentence trigger.
 
 ```yaml
 type: button

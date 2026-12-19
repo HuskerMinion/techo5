@@ -121,7 +121,6 @@ func Parse(lrc string) []Line {
 			}
 			t, ok := stamp(s[1:end])
 			if !ok {
-				times = nil
 				break
 			}
 			times = append(times, t)

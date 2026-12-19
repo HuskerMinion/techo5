@@ -173,6 +173,20 @@ func Saved() (Authority, error) {
 	return describe(c), nil
 }
 
+// PEM is the certificate saved, as PEM, or an error that is fs.ErrNotExist when there is none. For the
+// one place that trusts it beside the image's roots by building a pool of its own (the entry of an
+// add-on of the owner's own, in update), rather than through the daemon's environment.
+func PEM() ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(Dir, file))
+	if err != nil {
+		return nil, err
+	}
+	if block, _ := pem.Decode(b); block == nil || block.Type != "CERTIFICATE" {
+		return nil, errors.New("the saved certificate is not PEM")
+	}
+	return b, nil
+}
+
 // Save checks a certificate authority's certificate, pasted as PEM, and keeps it in place of any saved
 // before. What it refuses is Check's *RefusedError; anything else is the storage's. changed is false when the
 // one saved is this one already and this process trusts it (trusting): nothing is written, and there is

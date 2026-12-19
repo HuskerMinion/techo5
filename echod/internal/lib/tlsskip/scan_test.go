@@ -24,6 +24,7 @@ var notWrapped = map[string]string{
 	"feature/portal/detect.go:newChecker":                        "captive-portal detection must see the network's real certificate",
 	"feature/assistant/web.go:pageClient":                        "public web pages only; the switch is for servers at home",
 	"feature/vendorwake/rangefeed/httprange.go:newHTTPTransport": "plain http:// only (no TLS), created per job",
+	"update/own.go:ownClient":                                    "plain http:// to the owner's own network only (no TLS); its https side is publicTransport, which never takes the switch",
 }
 
 // Every non-test http.Transport literal under echod/internal must either be wrapped with

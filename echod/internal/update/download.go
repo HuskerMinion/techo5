@@ -274,6 +274,9 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	dog := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
 	defer dog.Stop()
 
+	// at is the address as it is said in errors and the log: whole for the updater's own files, and
+	// without its query for a file of an add-on of the owner's own, which may hold a token (said).
+	at := said(ctx, b.URL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.URL, nil)
 	if err != nil {
 		return have, have, final(err)
@@ -281,9 +284,15 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	resp, err := client.Do(req)
+	resp, err := clientOf(ctx).Do(req)
 	if err != nil {
-		return have, have, stalled(ctx, fmt.Errorf("update: fetching %s: %w", b.URL, err))
+		err = saidErr(ctx, err)
+		if errors.Is(err, ErrOwnRefused) {
+			// An address the rules for an add-on of the owner's own turn away is turned away the same
+			// on every try.
+			return have, have, final(fmt.Errorf("update: fetching %s: %w", at, err))
+		}
+		return have, have, stalled(ctx, fmt.Errorf("update: fetching %s: %w", at, err))
 	}
 	defer resp.Body.Close()
 
@@ -296,11 +305,11 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	case code == http.StatusPartialContent && have > 0:
 		from, total, ok := contentRange(resp.Header.Get("Content-Range"))
 		if total >= 0 && total != b.Size {
-			return have, have, final(fmt.Errorf("update: %s is %d bytes, offered as %d", b.URL, total, b.Size))
+			return have, have, final(fmt.Errorf("update: %s is %d bytes, offered as %d", at, total, b.Size))
 		}
 		if !ok || from != have {
 			restart()
-			return have, have, fmt.Errorf("update: asked for %s from byte %d, sent %q: %w", b.URL, have, resp.Header.Get("Content-Range"), errBadResume)
+			return have, have, fmt.Errorf("update: asked for %s from byte %d, sent %q: %w", at, have, resp.Header.Get("Content-Range"), errBadResume)
 		}
 		slog.Info("update: resuming the download", "from", have, "size", b.Size)
 	case code == http.StatusOK:
@@ -312,11 +321,11 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 		}
 	case code == http.StatusRequestedRangeNotSatisfiable:
 		restart()
-		return have, have, fmt.Errorf("update: fetching %s from byte %d: %s: %w", b.URL, have, resp.Status, errBadResume)
+		return have, have, fmt.Errorf("update: fetching %s from byte %d: %s: %w", at, have, resp.Status, errBadResume)
 	case code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500:
-		return have, have, fmt.Errorf("update: fetching %s: %s", b.URL, resp.Status)
+		return have, have, fmt.Errorf("update: fetching %s: %s", at, resp.Status)
 	default:
-		return have, have, final(fmt.Errorf("update: fetching %s: %s", b.URL, resp.Status))
+		return have, have, final(fmt.Errorf("update: fetching %s: %s", at, resp.Status))
 	}
 	if _, err := f.Seek(have, io.SeekStart); err != nil {
 		return have, have, final(err)
@@ -338,7 +347,7 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 		return start, have, final(fmt.Errorf("update: writing %s: %w", f.Name(), w.err))
 	}
 	if err != nil {
-		return start, have, stalled(ctx, fmt.Errorf("update: downloading %s: %w", b.URL, err))
+		return start, have, stalled(ctx, fmt.Errorf("update: downloading %s: %w", at, err))
 	}
 	return start, have, nil
 }
