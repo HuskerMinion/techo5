@@ -1,0 +1,210 @@
+//go:build spot
+
+package display
+
+import (
+	"image"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+)
+
+// roomsSample is two rooms as the dashboard package makes them from a dashboard with two sections.
+func roomsSample() dashboard.Drawn {
+	light := func(name string, on bool, pct float64) dashboard.Tile {
+		t := dashboard.Tile{Entity: "light." + name, Name: name, Icon: "ceiling-light", Value: "Off", On: on,
+			Tap:    &dashboard.Action{Entity: "light." + name, Service: "light.toggle"},
+			Adjust: &dashboard.Adjust{Entity: "light." + name, Kind: "brightness", Value: pct, Min: 0, Max: 100, Step: 1}}
+		if on {
+			t.Value = "On · 65%"
+		}
+		return t
+	}
+	scene := func(name string) dashboard.Tile {
+		return dashboard.Tile{Entity: "scene." + name, Name: name, Icon: "palette-outline", Value: "Scene",
+			Tap: &dashboard.Action{Entity: "scene." + name, Service: "scene.turn_on"}}
+	}
+	office := dashboard.Room{
+		Name: "Office",
+		Sensors: []dashboard.Tile{
+			{Entity: "sensor.t", Icon: "thermometer", Value: "19.9 °C"},
+			{Entity: "sensor.h", Icon: "water-percent", Value: "54%"},
+			{Entity: "binary_sensor.desk", Icon: "motion-sensor-off", Value: "Clear"},
+		},
+		Modes: []dashboard.Tile{scene("workbench"), scene("accent")},
+		Big:   []dashboard.Tile{light("Overhead", true, 65), light("Desk", false, 40)},
+		Small: []dashboard.Tile{scene("workbench"), scene("accent"), light("Overhead", true, 65), scene("reading")},
+	}
+	living := dashboard.Room{Name: "Living Room", Big: []dashboard.Tile{light("Lamp", true, 30)}}
+	return dashboard.Drawn{Rooms: []dashboard.Room{office, living}}
+}
+
+// roomsRig is a Spot display with the rooms page drawn once.
+func roomsRig(t *testing.T) (*Display, dashboard.Drawn) {
+	t.Helper()
+	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	v := roomsSample()
+	d.r.roomPage(v, d.rooms, d.dashAdjust, side/2, side/2, side/2)
+	return d, v
+}
+
+// redraw draws the page again as d now has it, as the next frame would.
+func redraw(d *Display, v dashboard.Drawn) {
+	d.mu.Lock()
+	rv, adj := d.rooms, d.dashAdjust
+	d.mu.Unlock()
+	d.r.roomPage(v, rv, adj, side/2, side/2, side/2)
+}
+
+// keepPNG writes the frame to $TECHO5_ROOMS_PNG/name.png when that is set, to look at.
+func keepPNG(t *testing.T, img image.Image, name string) {
+	dir := os.Getenv("TECHO5_ROOMS_PNG")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func zonesOf(s roomShown, part roomPart) []roomZone {
+	var out []roomZone
+	for _, z := range s.zones {
+		if z.part == part {
+			out = append(out, z)
+		}
+	}
+	return out
+}
+
+func middle(r image.Rectangle) image.Point { return image.Pt((r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2) }
+
+// The page draws each part where a finger can find it: the name (a list of rooms to go to), a button
+// for each mode, the big tile with arrows to the next, a page of three small tiles, and the pill. The
+// rim is lit to the big light's level.
+func TestTheRoomsPageHasItsParts(t *testing.T) {
+	d, _ := roomsRig(t)
+	keepPNG(t, d.r.dst, "office")
+	s := d.r.roomsDrawn()
+	if !s.up || len(s.names) != 2 {
+		t.Fatalf("drawn %+v", s)
+	}
+	for part, want := range map[roomPart]int{roomTitle: 1, roomMode: 2, roomBig: 1, roomPrev: 1, roomNext: 1, roomSmall: 3, roomPill: 1} {
+		if got := len(zonesOf(s, part)); got != want {
+			t.Errorf("part %d: %d zones, want %d", part, got, want)
+		}
+	}
+	if s.smallN != 2 || s.bigN != 2 {
+		t.Errorf("pages of small tiles %d, big tiles %d", s.smallN, s.bigN)
+	}
+	// Along the rim at a quarter of the dial (lit, the light at 65%) and at nine tenths (not).
+	pal := d.r.palette(dashboard.Theme{})
+	at := func(frac float64) image.Point {
+		a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
+		rad := float64(roomRimIn+roomRimOut) / 2
+		return image.Pt(side/2+int(rad*math.Sin(a)), side/2-int(rad*math.Cos(a)))
+	}
+	if p := at(0.25); d.r.dst.RGBAAt(p.X, p.Y) != pal.active {
+		t.Errorf("rim at a quarter is %v, want lit %v", d.r.dst.RGBAAt(p.X, p.Y), pal.active)
+	}
+	if p := at(0.9); d.r.dst.RGBAAt(p.X, p.Y) == pal.active {
+		t.Errorf("rim at nine tenths is lit")
+	}
+}
+
+// A tap on the name opens the list of rooms, and a tap on a room there opens it; the pill closes the
+// list without choosing.
+func TestTheRoomListGoesToAnotherRoom(t *testing.T) {
+	d, v := roomsRig(t)
+	d.roomTap(middle(zonesOf(d.r.roomsDrawn(), roomTitle)[0].r).X, middle(zonesOf(d.r.roomsDrawn(), roomTitle)[0].r).Y)
+	if !d.rooms.list {
+		t.Fatal("the name did not open the list")
+	}
+	redraw(d, v)
+	keepPNG(t, d.r.dst, "list")
+	rows := zonesOf(d.r.roomsDrawn(), roomListRow)
+	if len(rows) != 2 {
+		t.Fatalf("list rows %+v", rows)
+	}
+	p := middle(rows[1].r)
+	d.roomTap(p.X, p.Y)
+	if d.rooms.list || d.rooms.name != "Living Room" {
+		t.Fatalf("after choosing: %+v", d.rooms)
+	}
+	redraw(d, v)
+	keepPNG(t, d.r.dst, "living")
+	if s := d.r.roomsDrawn(); s.bigN != 1 || len(zonesOf(s, roomPrev)) != 0 || len(zonesOf(s, roomTitle)) != 1 {
+		t.Errorf("living room drawn %+v", s)
+	}
+}
+
+// A swipe across the big tile goes to the next one, and back; one across the small tiles to their
+// next page, and no further than the last.
+func TestSwipesTurnTheBigTileAndTheSmallOnes(t *testing.T) {
+	d, v := roomsRig(t)
+	swipe := func(y, from, to int) {
+		d.roomDown(from, y)
+		d.roomMove((from+to)/2, y)
+		d.roomMove(to, y)
+		d.roomRelease(to, y)
+		redraw(d, v)
+	}
+	swipe(282, 330, 200)
+	if d.rooms.big != 1 {
+		t.Fatalf("big tile %d after a swipe left", d.rooms.big)
+	}
+	keepPNG(t, d.r.dst, "desk")
+	swipe(282, 200, 330)
+	if d.rooms.big != 0 {
+		t.Fatalf("big tile %d after a swipe back", d.rooms.big)
+	}
+	swipe(377, 330, 150)
+	swipe(377, 330, 150)
+	if d.rooms.page != 1 {
+		t.Fatalf("small page %d, want the last (1)", d.rooms.page)
+	}
+	if n := len(zonesOf(d.r.roomsDrawn(), roomSmall)); n != 1 {
+		t.Errorf("the last page has %d tiles, want 1", n)
+	}
+}
+
+// A finger along the rim turns the dial: the level follows it, drawn as it goes.
+func TestTheRimSetsTheLevel(t *testing.T) {
+	d, v := roomsRig(t)
+	at := func(frac float64) (int, int) {
+		a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
+		return side/2 + int(223*math.Sin(a)), side/2 - int(223*math.Cos(a))
+	}
+	x, y := at(0.65)
+	d.roomDown(x, y)
+	x, y = at(0.2)
+	d.roomMove(x, y)
+	if d.dashAdjust.entity != "light.Overhead" || d.dashAdjust.value < 18 || d.dashAdjust.value > 22 {
+		t.Fatalf("while turning: %+v", d.dashAdjust)
+	}
+	d.mu.Lock()
+	adj := d.dashAdjust
+	d.mu.Unlock()
+	d.r.roomPage(v, d.rooms, adj, side/2, side/2, side/2)
+	keepPNG(t, d.r.dst, "dial")
+}
+
+func BenchmarkRoomsPage(b *testing.B) {
+	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
+	v := roomsSample()
+	r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, side/2)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, side/2)
+	}
+}

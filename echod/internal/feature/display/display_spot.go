@@ -235,6 +235,12 @@ type Display struct {
 	dashScrollFor string
 	dashDrag      drawnDrag
 	dashAdjust    dashAdjusting
+	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, roomF a finger on
+	// it, and roomsAsked whether the dashboard was asked for last frame: when it is put away, the page
+	// starts again from the first room (drawn_rooms.go).
+	rooms         roomsView
+	roomF         roomFinger
+	roomsAsked    bool
 	dashAwayUntil time.Time
 	dashMoved     bool
 	dashHoldAt    time.Time

@@ -1,0 +1,654 @@
+//go:build !dot
+
+package display
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"log/slog"
+	"math"
+	"strings"
+	"sync"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
+)
+
+// A drawn dashboard a room at a time (Dashboard as Rooms, dashboard/lovelace_rooms.go): one page per
+// room on a circle, which never scrolls. From the top: the room's name, a tap for the list of rooms;
+// the sensor line; the round mode buttons; the big tile, a sideways swipe or ‹ › to the next, with a
+// dial of segments along the rim for its level; the row of small tiles, a page of three at a time;
+// and a pill at the foot for the device's menu. The page is laid out on a circle of radius 240 (the
+// Spot's) and scaled to the circle it is given, so the Show can draw the same page at its side.
+
+// roomsView is which room is up and how it is turned: the Display's, copied into each frame.
+type roomsView struct {
+	name    string // the room up, by name, so a room added before it does not move the page
+	big     int    // its big tile
+	page    int    // its page of small tiles
+	list    bool   // the list of rooms is open
+	listTop int    // the first room the list shows
+}
+
+// roomPart is what a part of the page does when touched.
+type roomPart int
+
+const (
+	roomTitle roomPart = iota + 1
+	roomMode
+	roomBig
+	roomPrev
+	roomNext
+	roomSmall
+	roomPill
+	roomListRow
+)
+
+// roomZone is a part of the page where it was last drawn, for a tap to find.
+type roomZone struct {
+	part  roomPart
+	r     image.Rectangle
+	index int // a room's in the list
+	tile  dashboard.Tile
+}
+
+// roomShown is where the page was last drawn, for the touch goroutine: its circle and its parts, and
+// whether it was drawn at all (a page of cards instead, or none).
+type roomShown struct {
+	up     bool
+	cx, cy int
+	rad    int
+	zones  []roomZone
+	names  []string // the rooms, in order
+	listN  int      // how many the list showed
+	big    *dashboard.Tile
+	smallN int // pages of small tiles
+	bigN   int
+}
+
+// Sizes of the page, on a circle of radius 240.
+const (
+	roomRimSegments = 30
+	roomRimFrom     = -150.0 // the dial's start and end, in degrees clockwise from the top; open at the foot
+	roomRimTo       = 150.0
+	roomRimGap      = 2.2 // degrees between segments
+	roomRimIn       = 212
+	roomRimOut      = 234
+	roomSmallPer    = 3 // small tiles on a page
+	roomListMax     = 5 // rooms the list shows at once
+)
+
+// roomCurrent is the room rv shows in rooms: by name, else the first.
+func roomCurrent(rooms []dashboard.Room, rv roomsView) int {
+	for i, r := range rooms {
+		if r.Name == rv.name {
+			return i
+		}
+	}
+	return 0
+}
+
+// roomLightsOn is how many of a room's lights are on, each counted once: for the list of rooms.
+func roomLightsOn(r dashboard.Room) int {
+	seen := map[string]bool{}
+	n := 0
+	for _, t := range append(append([]dashboard.Tile{}, r.Big...), r.Small...) {
+		if strings.HasPrefix(t.Entity, "light.") && !seen[t.Entity] {
+			seen[t.Entity] = true
+			if t.On {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// roomPage draws the room rv shows of v on the circle at cx, cy of radius rad.
+func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx, cy, rad int) {
+	pal := r.palette(v.Theme)
+	fillCanvas(r.dst, pal.bg)
+	k := float64(rad) / 240
+	px := func(n float64) int { return int(math.Round(n * k)) }
+	at := func(x, y float64) image.Point { return image.Pt(cx+px(x-240), cy+px(y-240)) }
+	shown := roomShown{up: true, cx: cx, cy: cy, rad: rad}
+	for _, room := range v.Rooms {
+		shown.names = append(shown.names, room.Name)
+	}
+
+	i := roomCurrent(v.Rooms, rv)
+	room := v.Rooms[i]
+	shown.bigN = len(room.Big)
+	var big *dashboard.Tile
+	if n := len(room.Big); n > 0 {
+		t := room.Big[min(max(rv.big, 0), n-1)]
+		big = &t
+		shown.big = big
+	}
+
+	// The rim: the big tile's level, or nothing lit for one without a level. While a finger turns it,
+	// the tile says the level under the finger.
+	lit, thumb := 0, -1
+	if big != nil && big.Adjust != nil {
+		a := big.Adjust
+		val := a.Value
+		if adj.entity == a.Entity {
+			val = adj.value
+			big.Value = a.Label(val)
+		} else if a.Kind == "brightness" && !big.On {
+			val = a.Min
+		}
+		frac := 0.0
+		if a.Max > a.Min {
+			frac = min(max((val-a.Min)/(a.Max-a.Min), 0), 1)
+		}
+		lit = int(math.Round(frac * roomRimSegments))
+		thumb = max(lit-1, 0)
+	}
+	unlit := lerp(pal.bg, pal.text, 0.13)
+	r.roomRim(cx, cy, k, lit, thumb, pal.active, lerp(pal.active, pal.text, 0.6), unlit)
+
+	// The name, with a chevron when there are rooms to go to.
+	title := r.textFacePx(true, px(46))
+	name := r.fit(title, room.Name, px(300))
+	nw := r.width(title, name)
+	chev := px(24)
+	if len(v.Rooms) < 2 {
+		chev = 0
+	}
+	tx := cx - (nw+chev)/2
+	base := at(0, 112).Y
+	r.text(title, name, tx, base, pal.accent)
+	if chev > 0 {
+		r.roomIcon("chevron-down", image.Pt(tx+nw+chev/2+px(4), base-px(14)), px(24), pal.sub)
+		shown.zones = append(shown.zones, roomZone{part: roomTitle,
+			r: image.Rect(tx-px(16), base-px(50), tx+nw+chev+px(20), base+px(12))})
+	}
+
+	// The sensor line: as many as fit whole across the circle there.
+	r.roomSensors(room.Sensors, cx, at(0, 155).Y, k, pal)
+
+	// The mode buttons.
+	modes := room.Modes
+	if len(modes) > 4 {
+		modes = modes[:4]
+	}
+	step := px(64)
+	mx := cx - (len(modes)-1)*step/2
+	my := at(0, 200).Y
+	for j, m := range modes {
+		c := image.Pt(mx+j*step, my)
+		fill, ink := lerp(pal.bg, pal.text, 0.16), pal.sub
+		if m.On {
+			fill, ink = pal.active, pal.bg
+		}
+		r.roomDisc(c, px(27), fill)
+		r.roomIcon(m.Icon, c, px(24), ink)
+		shown.zones = append(shown.zones, roomZone{part: roomMode, r: image.Rect(c.X-px(30), c.Y-px(30), c.X+px(30), c.Y+px(30)), tile: m})
+	}
+
+	// The big tile: its round button, its name and what it is doing.
+	if big != nil {
+		nameF, valF := r.textFacePx(false, px(36)), r.textFacePx(false, px(22))
+		textRoom := px(190)
+		bn := r.fit(nameF, big.Name, textRoom)
+		bv := r.fit(valF, big.Value, textRoom)
+		textW := max(r.width(nameF, bn), r.width(valF, bv))
+		disc := px(44)
+		gw := 2*disc + px(16) + textW
+		gx := cx - gw/2
+		gy := at(0, 282).Y
+		c := image.Pt(gx+disc, gy)
+		fill, ink := lerp(pal.bg, pal.text, 0.16), pal.sub
+		if big.On {
+			fill, ink = pal.active, pal.bg
+		}
+		r.roomDisc(c, disc, fill)
+		r.roomIcon(big.Icon, c, px(40), ink)
+		x := gx + 2*disc + px(16)
+		r.text(nameF, bn, x, gy+px(2), pal.text)
+		r.text(valF, bv, x, gy+px(30), pal.sub)
+		shown.zones = append(shown.zones, roomZone{part: roomBig, r: image.Rect(gx-px(8), gy-disc-px(6), gx+gw+px(8), gy+disc+px(6)), tile: *big})
+		if len(room.Big) > 1 {
+			for _, side := range []struct {
+				part roomPart
+				x    float64
+				icon string
+			}{{roomPrev, 76, "chevron-left"}, {roomNext, 404, "chevron-right"}} {
+				p := at(side.x, 282)
+				r.roomIcon(side.icon, p, px(26), lerp(pal.bg, pal.sub, 0.6))
+				shown.zones = append(shown.zones, roomZone{part: side.part, r: image.Rect(p.X-px(28), p.Y-px(36), p.X+px(28), p.Y+px(36))})
+			}
+		}
+	}
+
+	// The small tiles, a page at a time.
+	if n := len(room.Small); n > 0 {
+		pages := (n + roomSmallPer - 1) / roomSmallPer
+		shown.smallN = pages
+		pg := min(max(rv.page, 0), pages-1)
+		row := room.Small[pg*roomSmallPer : min(n, (pg+1)*roomSmallPer)]
+		label := r.textFacePx(false, px(14))
+		for j, t := range row {
+			c := at(152+float64(j)*88, 377)
+			if len(row) < roomSmallPer {
+				// A short page is centered.
+				c.X = cx + (2*j-(len(row)-1))*px(88)/2
+			}
+			b := image.Rect(c.X-px(40), c.Y-px(33), c.X+px(40), c.Y+px(33))
+			card := lerp(pal.bg, pal.text, 0.07)
+			if t.On {
+				card = lerp(card, pal.active, 0.18)
+			}
+			r.roundFill(b, float64(px(14)), card, card)
+			ink := pal.sub
+			if t.On {
+				ink = pal.active
+			}
+			r.roomIcon(t.Icon, image.Pt(c.X, c.Y-px(11)), px(26), ink)
+			words := r.fit(label, t.Name, px(76))
+			r.text(label, words, c.X-r.width(label, words)/2, c.Y+px(23), pal.sub)
+			shown.zones = append(shown.zones, roomZone{part: roomSmall, r: b, tile: t})
+		}
+		if pages > 1 {
+			dot := at(240, 426)
+			for j := 0; j < pages; j++ {
+				p := image.Pt(dot.X+(2*j-(pages-1))*px(12)/2, dot.Y)
+				if j == pg {
+					r.roomDisc(p, px(4), pal.accent)
+				} else {
+					r.roomDisc(p, px(3), lerp(pal.bg, pal.sub, 0.45))
+				}
+			}
+		}
+	}
+
+	// The list of rooms, over the page.
+	if rv.list && len(v.Rooms) > 1 {
+		shown.zones = shown.zones[:0]
+		shown.listN = r.roomList(v.Rooms, i, rv.listTop, cx, cy, k, pal, &shown.zones)
+	}
+
+	// The pill: the device's menu, or the list closed.
+	pill := image.Rect(cx-px(52), at(0, 440).Y, cx+px(52), at(0, 472).Y)
+	r.roundFill(pill, float64(pill.Dy())/2, pal.sub, pal.sub)
+	icon := "chevron-up"
+	if rv.list {
+		icon = "close"
+	}
+	r.roomIcon(icon, image.Pt(pill.Min.X+pill.Dx()/2, pill.Min.Y+pill.Dy()/2), px(24), pal.bg)
+	shown.zones = append(shown.zones, roomZone{part: roomPill, r: pill.Inset(-px(8))})
+
+	r.setRooms(shown)
+}
+
+// roomList draws the list of rooms over the page, room i lit, and says how many it showed.
+func (r *paint) roomList(rooms []dashboard.Room, i, top, cx, cy int, k float64, pal dashPal, zones *[]roomZone) int {
+	px := func(n float64) int { return int(math.Round(n * k)) }
+	bg := color.RGBAModel.Convert(color.NRGBA{pal.bg.R, pal.bg.G, pal.bg.B, 230}).(color.RGBA)
+	washOver(r.dst, r.dst.Rect, bg)
+	head := r.textFacePx(false, px(18))
+	r.text(head, "Rooms", cx-r.width(head, "Rooms")/2, cy-px(148), pal.sub)
+	n := min(len(rooms), roomListMax)
+	top = min(max(top, 0), len(rooms)-n)
+	nameF, boldF, countF := r.textFacePx(false, px(32)), r.textFacePx(true, px(32)), r.textFacePx(false, px(18))
+	step := px(54)
+	first := cy - n*step/2 + px(28)
+	for j := 0; j < n; j++ {
+		ri := top + j
+		base := first + j*step
+		row := image.Rect(cx-px(156), base-px(36), cx+px(156), base+px(12))
+		face, ink := nameF, pal.text
+		if ri == i {
+			r.roundFill(row, float64(row.Dy())/2, lerp(pal.bg, pal.text, 0.14), lerp(pal.bg, pal.text, 0.14))
+			face, ink = boldF, pal.accent
+		}
+		count := ""
+		if on := roomLightsOn(rooms[ri]); on > 0 {
+			count = fmt.Sprintf("%d on", on)
+		}
+		cw := r.width(countF, count)
+		words := r.fit(face, rooms[ri].Name, row.Dx()-px(56)-cw)
+		r.text(face, words, row.Min.X+px(30), base, ink)
+		if count != "" {
+			r.text(countF, count, row.Max.X-px(28)-cw, base-px(2), pal.sub)
+		}
+		*zones = append(*zones, roomZone{part: roomListRow, r: row, index: ri})
+	}
+	return n
+}
+
+// roomSensors draws the sensor line centered at cx on baseline y: icon and words for each, as many as
+// fit whole across the circle.
+func (r *paint) roomSensors(sensors []dashboard.Tile, cx, y int, k float64, pal dashPal) {
+	px := func(n float64) int { return int(math.Round(n * k)) }
+	face := r.textFacePx(false, px(24))
+	isz, gap, room := px(20), px(18), px(340)
+	type item struct {
+		icon, words string
+		w           int
+	}
+	var items []item
+	total := 0
+	for _, s := range sensors {
+		it := item{icon: s.Icon, words: s.Value}
+		if it.icon != "" {
+			it.w = isz + px(4)
+		}
+		it.w += r.width(face, it.words)
+		if it.w == 0 {
+			continue
+		}
+		add := it.w
+		if len(items) > 0 {
+			add += gap
+		}
+		if total+add > room {
+			break
+		}
+		total += add
+		items = append(items, it)
+	}
+	x := cx - total/2
+	for _, it := range items {
+		if it.icon != "" {
+			r.roomIcon(it.icon, image.Pt(x+isz/2, y-px(9)), isz, pal.sub)
+			x += isz + px(4)
+		}
+		r.text(face, it.words, x, y, pal.sub)
+		x += r.width(face, it.words) + gap
+	}
+}
+
+// roomIcon draws an icon centered on c, px tall.
+func (r *paint) roomIcon(name string, c image.Point, size int, col color.RGBA) {
+	face := iconFacePx(size)
+	g, ok := mdi.Rune(name)
+	if face == nil || !ok || name == "" {
+		return
+	}
+	b, adv, ok := face.GlyphBounds(g)
+	if !ok {
+		return
+	}
+	midY := ((b.Min.Y + b.Max.Y) / 2).Round()
+	r.text(face, string(g), c.X-adv.Round()/2, c.Y-midY, col)
+}
+
+// roomDisc fills a circle of radius rad at c.
+func (r *paint) roomDisc(c image.Point, rad int, col color.RGBA) {
+	r.roundFill(image.Rect(c.X-rad, c.Y-rad, c.X+rad, c.Y+rad), float64(rad), col, col)
+}
+
+// The rim's pixels: each pixel of its band once, with the segment it belongs to and how much of it
+// the segment covers, worked out once for a circle and then only colored. Drawing thirty arcs, each
+// walking the square round the circle with an angle a pixel, would cost the frame many times over.
+type rimPixel struct {
+	x, y  int16
+	seg   int8
+	cover uint8
+}
+
+type rimKey struct {
+	cx, cy int
+	k      float64
+}
+
+var rimTables sync.Map // rimKey → []rimPixel
+
+// rimTable is the rim's pixels for a circle at cx, cy scaled by k.
+func rimTable(cx, cy int, k float64) []rimPixel {
+	key := rimKey{cx, cy, k}
+	if t, ok := rimTables.Load(key); ok {
+		return t.([]rimPixel)
+	}
+	in, out := roomRimIn*k, roomRimOut*k
+	span := (roomRimTo - roomRimFrom) / roomRimSegments
+	var t []rimPixel
+	for y := int(float64(cy) - out - 1); y <= int(float64(cy)+out+1); y++ {
+		dy := float64(y) + 0.5 - float64(cy)
+		if math.Abs(dy) > out+1 {
+			continue
+		}
+		// Only across the band: from the outer edge to the inner one, on both sides.
+		xo := math.Sqrt(max((out+1)*(out+1)-dy*dy, 0))
+		xi := math.Sqrt(max((in-1)*(in-1)-dy*dy, 0))
+		for _, run := range [][2]float64{{-xo, -xi}, {xi, xo}} {
+			for x := int(math.Floor(float64(cx) + run[0])); x <= int(math.Ceil(float64(cx)+run[1])); x++ {
+				dx := float64(x) + 0.5 - float64(cx)
+				d := math.Hypot(dx, dy)
+				radial := min(d-in+0.5, out-d+0.5, 1)
+				if radial <= 0 {
+					continue
+				}
+				a := math.Atan2(dx, -dy) * 180 / math.Pi // clockwise from the top
+				pos := (a - roomRimFrom) / span
+				seg := int(math.Floor(pos))
+				if seg < 0 || seg >= roomRimSegments {
+					continue
+				}
+				// How far inside its segment the pixel is, along the rim, in pixels.
+				from := roomRimFrom + float64(seg)*span + roomRimGap/2
+				to := roomRimFrom + float64(seg+1)*span - roomRimGap/2
+				edge := min(a-from, to-a) * math.Pi / 180 * d
+				cover := min(radial, edge+0.5, 1)
+				if cover <= 0 {
+					continue
+				}
+				t = append(t, rimPixel{x: int16(x), y: int16(y), seg: int8(seg), cover: uint8(cover*255 + 0.5)})
+			}
+		}
+	}
+	rimTables.Store(key, t)
+	return t
+}
+
+// roomRim draws the dial: segments up to lit in on, the one at thumb in thumbC, the rest in off.
+func (r *paint) roomRim(cx, cy int, k float64, lit, thumb int, on, thumbC, off color.RGBA) {
+	for _, p := range rimTable(cx, cy, k) {
+		c := off
+		switch {
+		case int(p.seg) == thumb:
+			c = thumbC
+		case int(p.seg) < lit:
+			c = on
+		}
+		r.blendAt(int(p.x), int(p.y), c, float64(p.cover)/255)
+	}
+}
+
+// rimAt is the level the rim gives a finger at x, y, from 0 at the dial's start to 1 at its end, and
+// whether the finger is on the rim at all: within the band, with some slack inside it.
+func (s roomShown) rimAt(x, y int) (float64, bool) {
+	k := float64(s.rad) / 240
+	dx, dy := float64(x-s.cx), float64(y-s.cy)
+	d := math.Hypot(dx, dy)
+	if d < (roomRimIn-26)*k {
+		return 0, false
+	}
+	a := math.Atan2(dx, -dy) * 180 / math.Pi
+	return min(max((a-roomRimFrom)/(roomRimTo-roomRimFrom), 0), 1), true
+}
+
+// setRooms keeps where the page was drawn, for the touch goroutine: under zmu, as the tiles are.
+func (r *paint) setRooms(s roomShown) {
+	r.zmu.Lock()
+	r.roomsAt = s
+	if s.up {
+		r.dashTiles, r.dashContent = nil, 0
+	}
+	r.zmu.Unlock()
+}
+
+// roomsDrawn is what setRooms kept.
+func (r *paint) roomsDrawn() roomShown {
+	r.zmu.Lock()
+	defer r.zmu.Unlock()
+	return r.roomsAt
+}
+
+// roomFinger is a finger on the rooms page: where it came down, and what it is doing.
+type roomFinger struct {
+	at     image.Point
+	down   bool
+	moved  bool
+	rim    bool // turning the dial
+	value  float64
+	adjust *dashboard.Adjust
+}
+
+// roomsUp is whether the page last drawn was the rooms page.
+func (d *Display) roomsUp() bool {
+	return d.r != nil && d.r.roomsDrawn().up
+}
+
+// roomDown is a finger coming down on the page: on the rim, a turn of the dial begins.
+func (d *Display) roomDown(x, y int) {
+	s := d.r.roomsDrawn()
+	f := roomFinger{at: image.Pt(x, y), down: true}
+	d.mu.Lock()
+	list := d.rooms.list
+	d.mu.Unlock()
+	if !list && s.big != nil && s.big.Adjust != nil {
+		if frac, ok := s.rimAt(x, y); ok {
+			a := *s.big.Adjust
+			f.rim, f.adjust = true, &a
+			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
+		}
+	}
+	d.mu.Lock()
+	d.roomF = f
+	d.mu.Unlock()
+}
+
+// roomMove is the finger moving: the dial follows it round, and anything else waits for it to lift.
+func (d *Display) roomMove(x, y int) {
+	s := d.r.roomsDrawn()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := &d.roomF
+	if abs(x-f.at.X) > holdStill || abs(y-f.at.Y) > holdStill {
+		f.moved = true
+	}
+	if f.rim && f.moved {
+		if frac, ok := s.rimAt(x, y); ok {
+			a := f.adjust
+			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
+			d.dashAdjust = dashAdjusting{entity: a.Entity, value: f.value}
+		}
+	}
+}
+
+// roomSwipe is how far across a finger goes to turn to the next big tile or page of small ones.
+const roomSwipe = 50
+
+// roomRelease is the finger lifting at x, y: the dial sets its level; a swipe across the big tile or
+// the small ones turns to the next; one up or down the list of rooms scrolls it. A finger that hardly
+// moved is a tap, at the place it came down (roomTap, from drawnTap).
+func (d *Display) roomRelease(x, y int) {
+	s := d.r.roomsDrawn()
+	d.mu.Lock()
+	f := d.roomF
+	d.roomF = roomFinger{}
+	d.dashAdjust = dashAdjusting{}
+	d.mu.Unlock()
+	if !f.down {
+		return
+	}
+	if f.rim && f.moved {
+		slog.Info("dashboard rooms dial", "entity", f.adjust.Entity, "to", f.value)
+		dashboard.Get().SetLevel(*f.adjust, f.value)
+		return
+	}
+	dx, dy := x-f.at.X, y-f.at.Y
+	w := d.r.s(tapWander)
+	if f.moved && abs(dx) <= w && abs(dy) <= w {
+		d.roomTap(f.at.X, f.at.Y) // a tap that wandered
+		return
+	}
+	if !f.moved {
+		return // a tap: drawnTap does it
+	}
+	k := float64(s.rad) / 240
+	swipe := int(roomSwipe * k)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rooms.list {
+		if abs(dy) > swipe && abs(dy) > abs(dx) {
+			step := 1
+			if dy > 0 {
+				step = -1
+			}
+			d.rooms.listTop = min(max(d.rooms.listTop+step, 0), max(len(s.names)-s.listN, 0))
+		}
+		return
+	}
+	if abs(dx) < swipe || abs(dx) < abs(dy) {
+		return
+	}
+	step := 1
+	if dx > 0 {
+		step = -1 // a finger moving right brings the one before
+	}
+	rel := float64(f.at.Y-s.cy) / k
+	switch {
+	case rel > 0 && rel < 100 && s.bigN > 1:
+		d.rooms.big = (d.rooms.big + step + s.bigN) % s.bigN
+	case rel >= 100 && s.smallN > 1:
+		d.rooms.page = min(max(d.rooms.page+step, 0), s.smallN-1)
+	}
+}
+
+// roomTap is a tap at x, y on the page.
+func (d *Display) roomTap(x, y int) {
+	s := d.r.roomsDrawn()
+	var z *roomZone
+	for i := range s.zones {
+		if image.Pt(x, y).In(s.zones[i].r) {
+			z = &s.zones[i]
+			break
+		}
+	}
+	d.mu.Lock()
+	list := d.rooms.list
+	d.mu.Unlock()
+	if z == nil {
+		if list {
+			d.withRooms(func(rv *roomsView) { rv.list = false })
+		}
+		return
+	}
+	switch z.part {
+	case roomTitle:
+		d.withRooms(func(rv *roomsView) { rv.list, rv.listTop = true, 0 })
+	case roomListRow:
+		if z.index < len(s.names) {
+			name := s.names[z.index]
+			d.withRooms(func(rv *roomsView) { *rv = roomsView{name: name} })
+		}
+	case roomPill:
+		if list {
+			d.withRooms(func(rv *roomsView) { rv.list = false })
+			return
+		}
+		d.roomMenu()
+	case roomPrev, roomNext:
+		step := 1
+		if z.part == roomPrev {
+			step = -1
+		}
+		d.withRooms(func(rv *roomsView) { rv.big = (rv.big + step + s.bigN) % max(s.bigN, 1) })
+	case roomMode, roomBig, roomSmall:
+		t := z.tile
+		slog.Info("dashboard rooms tap", "entity", t.Entity)
+		d.tileTap(&dashTile{r: z.r, action: t.Tap, adjust: t.Adjust, entity: t.Entity, name: t.Name}, x)
+	}
+}
+
+// withRooms changes which room is up, and how, under d.mu, and draws the change.
+func (d *Display) withRooms(f func(rv *roomsView)) {
+	d.mu.Lock()
+	f(&d.rooms)
+	d.mu.Unlock()
+	d.wake()
+}

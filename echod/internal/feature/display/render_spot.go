@@ -96,6 +96,7 @@ type roundScene struct {
 	drawn      dashboard.Drawn
 	dashScroll int
 	dashAdjust dashAdjusting
+	rooms      roomsView
 
 	now            time.Time
 	phase          string // idle, listening, thinking, replying, lingering
