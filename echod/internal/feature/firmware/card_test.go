@@ -87,3 +87,23 @@ func TestUpdateStateWireFields(t *testing.T) {
 		}
 	}
 }
+
+// An offer withdrawn (the channel's manifest expired) leaves the card with the running version as the
+// latest, not the release it offered before.
+func TestAWithdrawnOfferLeavesNoCard(t *testing.T) {
+	u := Get()
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	u.publish(update.Manifest{Version: "v99.0.0", Binaries: map[string]update.Binary{"arm": {URL: "u", SHA256: strings.Repeat("a", 64), Size: 1}}})
+	u.withdraw()
+	t.Cleanup(func() { u.publish(update.Manifest{Version: layout.Version}) })
+	if got := u.entity.Get().LatestVersion; got != layout.Version {
+		t.Errorf("LatestVersion %q after the offer was withdrawn, want the running %q", got, layout.Version)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version != "" {
+		t.Errorf("the kept offer %q stayed", u.found.Version)
+	}
+}

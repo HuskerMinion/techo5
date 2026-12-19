@@ -317,10 +317,8 @@ func (u *Firmware) Check(ctx context.Context) {
 		}
 		slog.Error("checking for an update failed", "channel", channel.Label(), "err", err)
 		if errors.Is(err, update.ErrExpired) {
-			// An expired manifest is no offer: the answer kept from before goes too.
-			u.mu.Lock()
-			u.found = update.Manifest{}
-			u.mu.Unlock()
+			// An expired manifest is no offer: the answer kept from before goes too, and the card says so.
+			u.withdraw()
 		}
 		return
 	}
@@ -369,9 +367,7 @@ func (u *Firmware) Install(ctx context.Context) {
 	if errors.Is(err, update.ErrExpired) {
 		// The channel's manifest is past its expiry: neither it nor an answer kept from before is installed.
 		slog.Warn("the channel's manifest has expired; nothing is installed", "err", err)
-		u.mu.Lock()
-		u.found = update.Manifest{}
-		u.mu.Unlock()
+		u.withdraw()
 		return
 	}
 	if err != nil {
@@ -492,6 +488,15 @@ func (u *Firmware) progress(found update.Manifest, at float32) {
 // publish is the state with nothing happening, which is also how a failed install stops looking like one
 // that is still running.
 func (u *Firmware) publish(found update.Manifest) { u.entity.Set(u.state(found)) }
+
+// withdraw drops the offer kept from an earlier check and tells Home Assistant there is none: the running
+// version as the latest, so the card stops showing a release that will not be installed.
+func (u *Firmware) withdraw() {
+	u.mu.Lock()
+	u.found = update.Manifest{}
+	u.mu.Unlock()
+	u.publish(update.Manifest{Version: layout.Version})
+}
 
 // state names the channel rather than the version, which Home Assistant already shows twice on its own.
 // The channel is the device's, not the release's, so it is not something a manifest could say.
