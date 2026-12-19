@@ -8,6 +8,7 @@
 package mute
 
 import (
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -60,8 +61,8 @@ type Mute struct {
 	Changed hook.Hook[bool]
 
 	// LiftedByButton fires when the mute button, letting the latch go, took a mute set from Home
-	// Assistant or the screen with it (the 2nd gen Show 8 on TECHO5's mainline kernel), so the screen
-	// can say why the microphones are live.
+	// Assistant or the screen with it (the 2nd gen Show 5, the 2nd gen Show 8 on TECHO5's mainline
+	// kernel), so the screen can say why the microphones are live.
 	LiftedByButton hook.Hook[struct{}]
 
 	// mu takes whatever publishes the line one at a time: Home Assistant, the screen, the button, a
@@ -147,8 +148,8 @@ func build() *Mute {
 // external follows a panel's physically silent microphone without saving that hardware position as
 // a software mute. The next boot must follow the slider's actual state, not replay yesterday's cut.
 //
-// It also follows a latch that moved without a press (the 2nd gen Show 8 on TECHO5's mainline kernel,
-// where something drove the latch's enable line). A move made by the button is left to the press: the
+// It also follows a latch that moved without a press (the 2nd gen Show 5, and the 2nd gen Show 8 on
+// TECHO5's mainline kernel, where something drove the latch's enable line). A move made by the button is left to the press: the
 // latch moves as the button goes down, and the tap that follows publishes it, chime and all, from the
 // state before the press, which publishing here first would take from it.
 func (m *Mute) external() {
@@ -186,8 +187,8 @@ func (m *Mute) Entities() []esphome.Entity {
 }
 
 // UnlitMute is whether a mute is on that no mute light shows: the software mute beside the button's
-// latch on the 2nd gen Show 8 on TECHO5's mainline kernel, whose red light is wired to the latch
-// alone. The screen always says such a mute, whatever Show Microphone off is set to.
+// latch on the 2nd gen Show 5 and on the 2nd gen Show 8 on TECHO5's mainline kernel, whose red light is
+// wired to the latch alone. The screen always says such a mute, whatever Show Microphone off is set to.
 func (m *Mute) UnlitMute() bool {
 	if line, ok := m.line.(interface{ SoftwareMuted() bool }); ok {
 		return line.SoftwareMuted()
@@ -224,8 +225,8 @@ func (m *Mute) Restore(c config.Config) {
 	component.RestoreEffect(m.ring, c.Ring.Muted, nil, config.Set().Ring().Muted)
 
 	want := c.Microphone.Muted
-	// A mute to restore is put on even where the line already reads muted: on the 2nd gen Show 8 on
-	// TECHO5's mainline kernel that can be the button's latch alone, and the software mute that was
+	// A mute to restore is put on even where the line already reads muted: on the 2nd gen Show 5 and
+	// the 2nd gen Show 8 on TECHO5's mainline kernel that can be the button's latch alone, and the software mute that was
 	// saved has to be under it for when the button lets the latch go. Everywhere else muting a muted
 	// line changes nothing.
 	if want != was || want {
@@ -253,6 +254,12 @@ func (m *Mute) Set(muted bool) {
 func (m *Mute) set(muted bool) {
 	if err := m.line.Set(muted); err != nil {
 		slog.Error("setting mute failed", "muted", muted, "err", err)
+		// A Show's latch refuses an unmute from Home Assistant or the screen: the button alone lets it
+		// go. The switch is published back as the line reads at once, quietly, rather than left to
+		// Home Assistant to take back its own flip of the switch.
+		if errors.Is(err, privacy.ErrButtonOnly) {
+			m.settled(false)
+		}
 		return
 	}
 	m.settled(true)
@@ -518,9 +525,10 @@ func (m *Mute) keepAs(was bool, what string) {
 	if !was {
 		mic.Rewire()
 	}
-	// Saved as well: where the mute was put back as another kind than it was (the 2nd gen Show 8, whose
-	// button released its latch and whose mute is now the software one), what is kept for the next start
-	// has changed, and left unsaved the microphones would come up live after a restart.
+	// Saved as well: where the mute was put back as another kind than it was (the 2nd gen Show 5 and
+	// Show 8, whose button released its latch and whose mute is now the software one), what is kept
+	// for the next start has changed, and left unsaved the microphones would come up live after a
+	// restart.
 	m.save(was)
 	slog.Info("microphone mute left as it was", "after", what, "muted", was)
 }
@@ -575,9 +583,9 @@ func (m *Mute) announced(muted, asked bool) {
 }
 
 // liftedNote tells the screen (LiftedByButton) that the mute button took a mute set from Home
-// Assistant or the screen with it, where it can (the 2nd gen Show 8 on TECHO5's mainline kernel):
-// pressing the button to let the latch go lifts both, so the microphones are live, and whoever muted
-// it from afar would otherwise find it listening with no word of why.
+// Assistant or the screen with it, where it can (the 2nd gen Show 5, the 2nd gen Show 8 on TECHO5's
+// mainline kernel): pressing the button to let the latch go lifts both, so the microphones are live,
+// and whoever muted it from afar would otherwise find it listening with no word of why.
 func (m *Mute) liftedNote() {
 	line, ok := m.line.(interface{ LiftedByButton() bool })
 	if !ok || !line.LiftedByButton() {
@@ -589,7 +597,8 @@ func (m *Mute) liftedNote() {
 
 // save keeps the mute for the next start: what the line reads, or, where only part of it is the
 // device's to bring back, that part. A panel keeps its software cut and not the slider found silent;
-// the 2nd gen Show 8 on TECHO5's mainline kernel keeps its software mute and not the button's latch.
+// the 2nd gen Show 5 and the 2nd gen Show 8 on TECHO5's mainline kernel keep their software mute and
+// not the button's latch.
 func (m *Mute) save(muted bool) {
 	saved := muted
 	if line, ok := m.line.(interface{ Persisted() bool }); ok {

@@ -215,6 +215,10 @@ button's latch. For a mute nothing on the device can undo, use the button. The c
 either mute: the button's latch cuts it in hardware, and with the software mute on the camera can't
 be started and a running camera view stops within a moment.
 
+The 2nd gen Show 5 has the same two mutes and works the same way
+([install.md](install.md#the-microphone-mute)). On Amazon's own kernel the 2nd gen Show 8 has the
+latch alone: muting from Home Assistant or the screen sets it, and only the button lets it go.
+
 ## Which screen
 
 Amazon built this model with several panels, on two controllers (ILI9881C and JD9365). The boot

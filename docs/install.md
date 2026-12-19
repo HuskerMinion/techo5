@@ -330,6 +330,31 @@ Then:
   [Updating the boot image](#updating-the-boot-image).
 - The old Android integrations for the unit (ShowAssist, the View Assist companion) can be deleted.
 
+## The microphone mute
+
+On the **2nd gen Show 5** the mute works as on the 2nd gen Show 8, on LineageOS's kernel and on
+TECHO5's own kernel alike: two mutes, one on top of the other.
+
+- **The mute button** sets the hardware latch and the red light comes on. Only the button lets it go
+  again: Home Assistant and the screen can't unmute it, and Home Assistant's switch goes straight back
+  on when they try.
+- **Home Assistant** (the **Microphone mute** switch) and **the screen** (the microphone switch in
+  the settings sheet) mute in software: the microphones hand on nothing but silence, and they can
+  switch them back on. The red light stays off for this mute, since it belongs to the button's latch;
+  the screen shows **MICROPHONE OFF** at the top instead, even with **Show Microphone off** turned
+  off. It is kept over a restart.
+- **The button always wins.** Pressed while Home Assistant or the screen has muted the microphones,
+  it sets the latch as well. Pressed again, it lets the latch go and **both mutes come off**: the
+  microphones are live, Home Assistant's switch goes off, and the screen shows a short card saying so.
+
+The table of what each step does, and what the screen shows, is in the 2nd gen Show 8's guide
+([The microphone mute](install-athena.md#the-microphone-mute)); the 2nd gen Show 5 behaves the same.
+The software mute is as strong as the device's own software; for a mute nothing on the device can
+undo, use the button. The camera goes off with either mute.
+
+On the **1st gen Show 5** and the **1st gen Show 8** there is one mute, the latch: muting from Home
+Assistant or the screen sets it (red light), and only the button lets it go.
+
 ## Updating the boot image
 
 A firmware update replaces the root filesystem and leaves the boot image (the kernel) alone. When a

@@ -21,7 +21,9 @@ import (
 // The latch is one-way from software. Measured 2026-09-14: a write of "1" cuts the microphones;
 // a second "1", or a "0", leaves them cut, and only the physical button releases them. That is
 // the privacy design of the hardware rather than a gap in the driver, so Set(false) reports it
-// instead of pretending.
+// instead of pretending. TECHO5 leaves the latch to the button there and puts its own software mute
+// beside it, as on the 2nd gen Show 8 (softLatch, platform_athena.go): platform{} is the 1st gen
+// Show 5's and the 1st gen Show 8's mute, and the 2nd gen Show 8's on Amazon's kernel.
 //
 // The 1st gen (checkers) has the same latch behind Amazon's amazon-gating driver, with the same
 // state and enable files and the red light following the latch, but its button does not set the
@@ -73,9 +75,6 @@ func (platform) Get() (bool, error) { return reads(state, "1") }
 func (platform) HardwareActs(wasMuted bool) bool { return !gating() || wasMuted }
 
 func (platform) Lag() time.Duration { return toggleLag }
-
-// ErrButtonOnly is returned when software asks for a release the hardware reserves for the button.
-var ErrButtonOnly = errors.New("privacy: the microphones can only be unmuted with the button on the device")
 
 // Set engages the latch when asked to mute and waits for it to report the change. Unmuting is
 // the button's alone; asking for it is an error, not a no-op, so whatever asked can say so.
@@ -131,10 +130,15 @@ func platformMute() (Mute, error) {
 		return nil, fmt.Errorf("privacy: this device has no microphone to mute")
 	}
 	if layout.AthenaMainline() {
-		return athenaMute{}, nil
+		return softLatch{athenaButton}, nil
 	}
 	if !present(state) {
 		return nil, fmt.Errorf("privacy: %s is missing", state)
+	}
+	if layout.Cronos() {
+		// The 2nd gen Show 5, on LineageOS's 4.9 kernel and on TECHO5's mainline one alike: the
+		// gpio-privacy latch is the button's, and Home Assistant's and the screen's mute is software.
+		return softLatch{cronosButton}, nil
 	}
 	return platform{}, nil
 }
@@ -155,21 +159,21 @@ func reads(path, value string) (bool, error) {
 // the mute feature. A board whose mute is the software one (boardMute) is seeded as the Spot is, so a
 // mute saved from last time is in force before capture opens. See privacy.Seed.
 //
-// The 2nd gen Show 8 on TECHO5's mainline kernel is seeded too, once: its software mute (athenaMute)
-// is this flag and the converter's channel enables, and the microphones open with the enables off
-// while the flag is set (hardware/mic), so a mute saved from Home Assistant holds from the first frame.
-// Only the first time, because capture seeds again whenever it is restarted, and by then the flag is
-// athenaMute's to keep: a button that has just lifted the mute would otherwise be undone by a restart
-// that read the setting before it was saved.
+// The 2nd gen Show 8 on TECHO5's mainline kernel and the 2nd gen Show 5 are seeded too, once: their
+// software mute (softLatch) is this flag (and on the Show 8 the converter's channel enables, which the
+// microphones open with off while the flag is set, hardware/mic), so a mute saved from Home Assistant
+// holds from the first frame. Only the first time, because capture seeds again whenever it is
+// restarted, and by then the flag is softLatch's to keep: a button that has just lifted the mute would
+// otherwise be undone by a restart that read the setting before it was saved.
 func seedSoftwareCut(muted bool) {
 	if _, soft := boardMute.(software); soft {
 		softwareCut.Store(muted)
 		return
 	}
-	if layout.AthenaMainline() && athenaSeeded.CompareAndSwap(false, true) {
+	if (layout.AthenaMainline() || layout.Cronos()) && latchSeeded.CompareAndSwap(false, true) {
 		softwareCut.Store(muted)
 	}
 }
 
-// athenaSeeded is whether the 2nd gen Show 8's software mute has been seeded.
-var athenaSeeded atomic.Bool
+// latchSeeded is whether a software mute beside a latch has been seeded.
+var latchSeeded atomic.Bool

@@ -21,19 +21,19 @@ type athenaFake struct {
 func newAthenaFake(t *testing.T) *athenaFake {
 	t.Helper()
 	f := &athenaFake{}
-	latch, grace := athenaLatch, athenaKeyGrace
+	latch, grace := athenaLatch, latchKeyGrace
 	athenaLatch = func() (bool, error) { return f.latched, nil }
-	athenaKeyGrace = 0
+	latchKeyGrace = 0
 	SetCodec(func(cut bool) error { f.codec = append(f.codec, cut); return nil },
 		func() (bool, error) { return len(f.codec) > 0 && f.codec[len(f.codec)-1], nil })
 	softwareCut.Store(false)
-	athenaLifted.Store(false)
+	latchLifted.Store(false)
 	t.Cleanup(func() {
-		athenaLatch, athenaKeyGrace = latch, grace
+		athenaLatch, latchKeyGrace = latch, grace
 		codec.Store(nil)
 		codecRead.Store(nil)
 		softwareCut.Store(false)
-		athenaLifted.Store(false)
+		latchLifted.Store(false)
 	})
 	return f
 }
@@ -41,7 +41,7 @@ func newAthenaFake(t *testing.T) *athenaFake {
 // Home Assistant's mute is the converter and the frames, and Home Assistant can lift it again.
 func TestAthenaSoftwareMuteBothWays(t *testing.T) {
 	f := newAthenaFake(t)
-	m := athenaMute{}
+	m := softLatch{athenaButton}
 	if err := m.Set(true); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestAthenaSoftwareMuteBothWays(t *testing.T) {
 // The latch is the button's: Home Assistant cannot let it go, and asking leaves the software mute be.
 func TestAthenaLatchIsTheButtonsAlone(t *testing.T) {
 	f := newAthenaFake(t)
-	m := athenaMute{}
+	m := softLatch{athenaButton}
 	f.latched = true
 	if is, _ := m.Get(); !is {
 		t.Fatal("a set latch read as live")
@@ -85,7 +85,7 @@ func TestAthenaLatchIsTheButtonsAlone(t *testing.T) {
 // Letting the latch go with the button lifts the software mute with it, and says so once.
 func TestAthenaButtonReleaseLiftsTheSoftwareMute(t *testing.T) {
 	f := newAthenaFake(t)
-	m := athenaMute{}
+	m := softLatch{athenaButton}
 	_ = m.Set(true)
 	f.latched = true
 
@@ -95,7 +95,7 @@ func TestAthenaButtonReleaseLiftsTheSoftwareMute(t *testing.T) {
 		{Type: input.EvSw, Code: swMuteDevice, Value: 0}, // second press: the latch lets go
 	}
 	moves := 0
-	athenaFollow(reader(events, func(i int) {
+	latchFollow(athenaButton, reader(events, func(i int) {
 		if i == 2 {
 			f.latched = false
 		}
@@ -121,8 +121,8 @@ func TestAthenaButtonReleaseLiftsTheSoftwareMute(t *testing.T) {
 // A latch let go with no software mute on is only news: nothing is lifted, nothing reported.
 func TestAthenaReleaseWithoutSoftwareMute(t *testing.T) {
 	newAthenaFake(t)
-	m := athenaMute{}
-	athenaFollow(reader([]input.Event{{Type: input.EvSw, Code: swMuteDevice, Value: 0}}, nil), func() {})
+	m := softLatch{athenaButton}
+	latchFollow(athenaButton, reader([]input.Event{{Type: input.EvSw, Code: swMuteDevice, Value: 0}}, nil), func() {})
 	if m.LiftedByButton() {
 		t.Error("a release with nothing to lift was reported as one")
 	}
@@ -132,9 +132,9 @@ func TestAthenaReleaseWithoutSoftwareMute(t *testing.T) {
 // is on again.
 func TestAthenaMuteClearsAPendingLift(t *testing.T) {
 	newAthenaFake(t)
-	m := athenaMute{}
+	m := softLatch{athenaButton}
 	_ = m.Set(true)
-	athenaFollow(reader([]input.Event{{Type: input.EvSw, Code: swMuteDevice, Value: 0}}, nil), func() {})
+	latchFollow(athenaButton, reader([]input.Event{{Type: input.EvSw, Code: swMuteDevice, Value: 0}}, nil), func() {})
 	_ = m.Set(true)
 	if m.LiftedByButton() {
 		t.Error("a lift was reported over a mute that is on again")
@@ -161,7 +161,7 @@ func reader(events []input.Event, before func(int)) func() (input.Event, error) 
 // own reading is what tells another process whether the software mute is on.
 func TestAthenaMuteIsHeldByTheDaemon(t *testing.T) {
 	newAthenaFake(t)
-	if !HeldByTheDaemon(athenaMute{}) {
+	if !HeldByTheDaemon(softLatch{athenaButton}) {
 		t.Fatal("the 2nd gen Show 8's mute was not marked as the daemon's")
 	}
 	if !HeldByTheDaemon(software{}) {
@@ -170,7 +170,7 @@ func TestAthenaMuteIsHeldByTheDaemon(t *testing.T) {
 	if HeldByTheDaemon(platform{}) {
 		t.Error("a latch-only Show was marked as the daemon's")
 	}
-	_ = athenaMute{}.Set(true)
+	_ = softLatch{athenaButton}.Set(true)
 	if cut, known, err := CodecCut(); err != nil || !known || !cut {
 		t.Errorf("converter reads cut=%v known=%v err=%v after a mute", cut, known, err)
 	}
@@ -181,7 +181,7 @@ func TestAthenaMuteIsHeldByTheDaemon(t *testing.T) {
 // again under microphones that are meant to be live.
 func TestAthenaReleaseLowersTheFlagFirst(t *testing.T) {
 	newAthenaFake(t)
-	m := athenaMute{}
+	m := softLatch{athenaButton}
 	_ = m.Set(true)
 	var flagWhenOn []bool
 	SetCodec(func(cut bool) error {
@@ -213,7 +213,7 @@ func TestMuteHeldHere(t *testing.T) {
 }
 
 // The button's lift and a mute from Home Assistant at the same time: whichever lands last, the flag and
-// the converter's channels agree. Without athenaSoft the button could lower the flag, Home Assistant
+// the converter's channels agree. Without latchSoft the button could lower the flag, Home Assistant
 // mute, and the button's own half then switch the channels on under the software mute.
 func TestAthenaLiftRacesAMute(t *testing.T) {
 	newAthenaFake(t)
@@ -226,13 +226,13 @@ func TestAthenaLiftRacesAMute(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}, func() (bool, error) { mu.Lock(); defer mu.Unlock(); return off, nil })
-	m := athenaMute{}
+	m := softLatch{athenaButton}
 	release := []input.Event{{Type: input.EvSw, Code: swMuteDevice, Value: 0}}
 	for i := 0; i < 2000; i++ {
 		_ = m.Set(true)
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); athenaFollow(reader(release, nil), func() {}) }()
+		go func() { defer wg.Done(); latchFollow(athenaButton, reader(release, nil), func() {}) }()
 		go func() { defer wg.Done(); _ = m.Set(true) }()
 		wg.Wait()
 		mu.Lock()

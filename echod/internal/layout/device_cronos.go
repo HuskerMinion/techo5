@@ -102,6 +102,9 @@ func Crown() bool { return Board == boardCrown }
 // Athena is whether this is the 2nd gen Echo Show 8.
 func Athena() bool { return Board == boardAthena }
 
+// Cronos is whether this is the 2nd gen Echo Show 5, on either of its kernels.
+func Cronos() bool { return Board == boardCronos }
+
 // The Skylight hangs on a wall and is read from across a hall: at the layout's own size only its clock
 // could be, the calendar's words coming out about 5 mm tall. Its words start a step larger, and a step
 // larger again is offered; the size chosen on the device or in Home Assistant still decides.

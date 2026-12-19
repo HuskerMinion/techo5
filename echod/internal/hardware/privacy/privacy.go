@@ -5,6 +5,7 @@
 package privacy
 
 import (
+	"errors"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -37,6 +38,11 @@ type LED interface {
 // Microphone is the mute.
 func Microphone() (Mute, error) { return platformMute() }
 
+// ErrButtonOnly is returned when software asks for a release the hardware reserves for the button: a
+// Show's latch, which software can set and never release. Whatever asked can say so, and publish the
+// state the line kept (feature/mute).
+var ErrButtonOnly = errors.New("privacy: the microphones can only be unmuted with the button on the device")
+
 // Light is the mute button's LED.
 func Light() (LED, error) { return platformLight() }
 
@@ -45,9 +51,10 @@ func present(path string) bool {
 	return err == nil
 }
 
-// softwareCut is set by a device whose mute exists only in software (the Echo Spot), and by
-// mainline kernels without gpio-privacy for their software mute over the hardware latch
-// (platform_athena.go, platform_donut.go); nothing else ever sets it.
+// softwareCut is set by a device whose mute exists only in software (the Echo Spot), and for the
+// software mute over a hardware latch: the 2nd gen Show 8 on TECHO5's mainline kernel and the 2nd gen
+// Show 5 (platform_athena.go), and mainline Dots without gpio-privacy (platform_donut.go). Nothing else
+// ever sets it.
 var softwareCut atomic.Bool
 
 // SoftwareCut reports whether the capture source must hand on silence: a software mute is on, or
@@ -78,10 +85,11 @@ func Hush() (release func()) {
 // and powered on, the pre-roll history and wake detection heard the room for that window, and a wake
 // word spoken in it started a turn on a device its owner believed was deaf. Short, and every boot.
 //
-// Only where the cut is software (the Spot, and the software mute over the hardware latch on
-// mainline kernels without gpio-privacy). On stock Shows and Dots the hardware holds the
-// microphones and nothing reads this; setting it there would be worse than useless, because
-// unmuting writes the latch rather than this flag and the frames would stay silent afterwards.
+// Only where the cut is software (the Spot, and the software mute over the hardware latch on the 2nd
+// gen Show 5, the 2nd gen Show 8 on TECHO5's mainline kernel and mainline Dots without gpio-privacy).
+// On the other Shows and Dots the hardware alone holds the microphones and nothing reads this; setting
+// it there would be worse than useless, because unmuting writes the latch rather than this flag and
+// the frames would stay silent afterwards.
 func Seed(muted bool) { seedSoftwareCut(muted) }
 
 // heldHere is whether this process is the daemon, the one that holds the mute. Another process (the
@@ -131,8 +139,8 @@ func CodecCut() (cut, known bool, err error) {
 }
 
 // HeldByTheDaemon reports whether a mute has a part that only the running daemon holds: the Spot's
-// and a panel's software cut, and the software mute beside the latch on the 2nd gen Show 8 on TECHO5's
-// mainline kernel. Another process (the CLI) sees only its own copy of that part, so it must not
+// and a panel's software cut, and the software mute beside the latch on the 2nd gen Show 5 and on the
+// 2nd gen Show 8 on TECHO5's mainline kernel. Another process (the CLI) sees only its own copy of that part, so it must not
 // read it as the device's or set it.
 func HeldByTheDaemon(m Mute) bool {
 	_, ok := m.(interface{ heldByTheDaemon() })

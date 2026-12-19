@@ -374,7 +374,10 @@ silent until reboot. `dumpsys audio` is safe.
   the latch**: a second `1` or a `0` leaves it cut; only the button releases
   it (verified 2026-09-14). The red indicator follows the latch. After
   unmuting, an app that was capturing gets silence until it reopens the
-  capture path.
+  capture path. TECHO5 leaves the latch to the button and mutes from Home
+  Assistant and the screen in software, as on the 2nd gen Show 8 (see
+  [install.md](install.md#the-microphone-mute)); it follows the latch through
+  `gpio-privacy-state`.
 - While the latch is engaged, the vendor audio HAL (`audio.service`) opens and
   holds `pcmC0D22c` even with no client, and reopens it if killed. A daemon
   that owns capture has to take the device before the mute is engaged, or the
