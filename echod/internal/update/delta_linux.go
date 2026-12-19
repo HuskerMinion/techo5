@@ -3,6 +3,8 @@
 package update
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
@@ -22,9 +25,11 @@ import (
 // tarball is stored, so the peak on the store is the changed files, not a tarball and a whole tree, which
 // is what lets the Echo Dot 4th and 5th gen with Fire OS kept take an update beside the running slot.
 //
-// The target slot has no state file from before it is emptied until the whole tree is proved against the
-// index, so no boot path ever takes it half built. Any failure empties it and the update goes on the way
-// it always has, from the tarball.
+// Nothing of the other slot is touched until the index is fetched and checked, the build is planned and
+// the room for it is known to be there: a failure before that leaves the slot a rollback would go to as
+// it was, and the update goes on from the tarball as it always has. From the moment the slot is emptied
+// until the whole tree is proved against the index it has no state file, so no boot path ever takes it
+// half built; any failure empties it, and the tarball path runs.
 
 var (
 	// deltaBoard is true on the boards whose updates may be built from a pack: the Echo Dot 4th and
@@ -44,19 +49,64 @@ var (
 
 	// syncAll flushes every filesystem (a stand-in in tests).
 	syncAll = syscall.Sync
+
+	// memAvailable is MemAvailable from /proc/meminfo in bytes, or -1 (a stand-in in tests).
+	memAvailable = func() int64 {
+		f, err := os.Open("/proc/meminfo")
+		if err != nil {
+			return -1
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			if rest, ok := bytes.CutPrefix(sc.Bytes(), []byte("MemAvailable:")); ok {
+				fields := bytes.Fields(rest)
+				if len(fields) > 0 {
+					if kb, err := strconv.ParseInt(string(fields[0]), 10, 64); err == nil {
+						return kb << 10
+					}
+				}
+			}
+		}
+		return -1
+	}
 )
 
-const ubifsMagic = 0x24051905
+const (
+	ubifsMagic = 0x24051905
+
+	// deltaPerFile is the room a file takes beyond its bytes: its inode and the last block, roughly.
+	deltaPerFile = 4 << 10
+
+	// buildingSuffix marks a slot a delta build has started in (slots/<x>.building), so a start of
+	// the daemon after a power cut can tell a half-built slot from anything else without a state file.
+	buildingSuffix = ".building"
+)
+
+// A blob is hashed before it is decompressed, so it is held whole first: in memory when it is at most
+// memBlobCap and the unit has memFloor to spare beside it, else written into the slot (spooled).
+// echod's blob (about 16 MB) is the one this is for; the Echo Dot 5th gen has about 350 MB.
+var (
+	memBlobCap int64 = 24 << 20
+	memFloor   int64 = 150 << 20
+)
+
+// blobInMemory is whether a blob of n bytes is held in memory rather than spooled.
+func blobInMemory(n int64) bool {
+	if n > memBlobCap {
+		return false
+	}
+	avail := memAvailable()
+	return avail >= 0 && avail >= memFloor+n
+}
 
 // errNoDelta is a unit or manifest the delta path does not serve: the tarball path runs as before,
 // and nothing is said beyond a log line.
 var errNoDelta = errors.New("update: no delta update here")
 
-// deltaPerFile is the room a file takes beyond its bytes: its inode and the last block, roughly.
-const deltaPerFile = 4 << 10
-
-// installDelta builds the new slot from the release's pack and switches to it, or fails with the
-// target slot empty and without a state file. It does not reboot: installRootfs's caller does.
+// installDelta builds the new slot from the release's pack and switches to it, or fails. It does not
+// reboot: installRootfs's caller does. A failure before the other slot is emptied leaves it untouched; a
+// failure after leaves it empty and without a state file.
 func installDelta(ctx context.Context, m Manifest, key string, b Binary, progress func(float32), phase func(string)) (err error) {
 	d := b.Delta
 	if !deltaBoard || d == nil {
@@ -65,38 +115,21 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	if err := d.valid(m.Version, key); err != nil {
 		return err
 	}
-	root := storeRoot()
-	booted := bootedSlot()
-	// The other slot is emptied under the same rules as for a download's room (emptySpareSlot): a good,
-	// active, booted slot; the other good, bad or never installed; one filesystem; nothing mounted in it;
-	// no in-place install staged. Its state file goes first.
-	target, ok := emptySpareSlot(ctx, root, func(int64, int64) bool { return true }, "to build the update in it")
+	// The slot to build in: the other one, under the same rules as for a download's room (findSpare).
+	// Only looked at here.
+	sp, ok := findSpare(ctx, storeRoot())
 	if !ok {
 		return fmt.Errorf("%w: the other slot cannot be used for it", errNoDelta)
 	}
+	root, target := sp.root, sp.name
+	booted := bootedSlot()
 	slotsDir := filepath.Join(root, "slots")
-	targetDir := filepath.Join(slotsDir, target)
 	runDir := filepath.Join(slotsDir, booted)
-	if err := os.Mkdir(targetDir, 0o755); err != nil {
-		return fmt.Errorf("update: making slot %s: %w", target, err)
-	}
-	syncDir(slotsDir)
-	defer func() {
-		if err != nil {
-			// Nothing of it is wanted: the tarball path, or the next try, starts from an empty slot.
-			os.Remove(filepath.Join(slotsDir, target+".state"))
-			if rerr := removeOneFS(targetDir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-				slog.Warn("update: could not empty the slot the delta build left", "slot", target, "err", rerr)
-			}
-			syncDir(slotsDir)
-		}
-	}()
 
 	x, err := fetchIndex(ctx, m, key, d)
 	if err != nil {
 		return err
 	}
-
 	slots, err := os.OpenRoot(slotsDir)
 	if err != nil {
 		return err
@@ -107,24 +140,64 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		return err
 	}
 	defer run.Close()
-	tgt, err := slots.OpenRoot(target)
-	if err != nil {
-		return err
+	var spare *os.Root
+	if !sp.missing {
+		if spare, err = slots.OpenRoot(target); err != nil {
+			return err
+		}
 	}
-	defer tgt.Close()
-
-	plan, err := delta.MakePlan(ctx, x, run, oneVolume(runDir, targetDir))
+	link := oneVolume(runDir, sp.dir)
+	plan, err := delta.MakePlan(ctx, x, run, delta.PlanOptions{Link: link, Spare: spare})
+	if spare != nil {
+		spare.Close()
+	}
 	if err != nil {
 		return err
 	}
 	slog.Info("update: delta plan", "version", m.Version, "slot", target, "fetch_files", plan.Fetched,
 		"fetch_bytes", plan.FetchBytes, "linked", plan.Linked, "copied", plan.Copied, "write_bytes", plan.WriteBytes)
-	if err := deltaRoom(targetDir, plan); err != nil {
-		return roomHint(err)
+	// The room is what is free now and what emptying the other slot frees (only what it does not share
+	// with the running slot: dirSize).
+	if free := freeAt(slotsDir); free >= 0 {
+		if err := deltaRoom(free+sp.size, slotsDir, plan, spoolNeed(plan)); err != nil {
+			return roomHint(err)
+		}
 	}
 
+	// From here on the other slot is the build's: emptied (state file first), then marked as a build.
+	if !sp.empty(ctx, "to build the update in it") {
+		return fmt.Errorf("%w: the other slot could not be emptied", errNoDelta)
+	}
+	targetDir := sp.dir
+	marker := filepath.Join(slotsDir, target+buildingSuffix)
+	if err := os.WriteFile(marker, []byte(m.Version+"\n"), 0o644); err != nil {
+		return fmt.Errorf("update: marking slot %s as being built: %w", target, err)
+	}
+	if err := os.Mkdir(targetDir, 0o755); err != nil {
+		os.Remove(marker)
+		return fmt.Errorf("update: making slot %s: %w", target, err)
+	}
+	syncDir(slotsDir)
+	defer func() {
+		if err != nil {
+			// Nothing of it is wanted: the tarball path, or the next try, starts from an empty slot.
+			os.Remove(filepath.Join(slotsDir, target+".state"))
+			if rerr := removeOneFS(targetDir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				slog.Warn("update: could not empty the slot the delta build left", "slot", target, "err", rerr)
+			}
+		}
+		os.Remove(marker)
+		syncDir(slotsDir)
+	}()
+
+	tgt, err := slots.OpenRoot(target)
+	if err != nil {
+		return err
+	}
+	defer tgt.Close()
 	bld := &delta.Builder{
 		Index: x, Plan: plan, Target: tgt, Slots: slots, Run: run, RunName: booted, TargetName: target,
+		InMemory: blobInMemory,
 		Room: func() error {
 			if free := freeAt(targetDir); free >= 0 && free < slotMargin/2 {
 				return fmt.Errorf("update: %d bytes left on the store while building slot %s: %w", free, target, syscall.ENOSPC)
@@ -164,9 +237,10 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		return fmt.Errorf("update: slot %s was built and is not a TECHO5 Dot rootfs", target)
 	}
 	syncAll()
-	if err := delta.WriteSums(tgt, x); err != nil {
+	if err := delta.WriteSums(tgt, delta.SumsOf(x)); err != nil {
 		return fmt.Errorf("update: writing %s: %w", delta.SumsFile, err)
 	}
+	keepRunningSums(run, booted, plan)
 	syncAll()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -175,9 +249,41 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	if err != nil {
 		return fmt.Errorf("update: slotctl switch %s: %w: %s", target, err, out)
 	}
+	// An earlier try of the tarball path may have left part of a download: no longer wanted.
+	dropParts(filepath.Join(tarballDir(), "techo5-rootfs-*.part"), "")
 	slog.Warn("update: rootfs built from the delta, ready to reboot into it", "version", m.Version, "slot", target,
 		"fetched", plan.FetchBytes, "slotctl", string(out))
 	return nil
+}
+
+// keepRunningSums gives the running slot, the one a rollback goes back to, a list of the files it now
+// shares with the new slot, when it has none (a slot installed from a tarball): their content, mode and
+// owner as they were planned. A rollback checks it (otherSlotIntact). A slot built by a delta update
+// already has its own list, which covers these.
+func keepRunningSums(run *os.Root, name string, plan *delta.Plan) {
+	if _, err := run.Lstat(delta.SumsFile); err == nil {
+		return
+	}
+	sums := plan.LinkedSums()
+	if len(sums) == 0 {
+		return
+	}
+	if err := delta.WriteSums(run, sums); err != nil {
+		slog.Warn("update: could not write the running slot's list of shared files; a rollback to it is not checked",
+			"slot", name, "err", err)
+	}
+}
+
+// spoolNeed is the most a spooled blob takes in the slot at once, beside the file it decompresses to:
+// the largest blob the plan fetches that would not be held in memory now.
+func spoolNeed(plan *delta.Plan) int64 {
+	var most int64
+	for _, s := range plan.Blobs() {
+		if s.Length > most && !blobInMemory(s.Length) {
+			most = s.Length
+		}
+	}
+	return most
 }
 
 // fetchIndex downloads the index the manifest names (its size and sha256 checked by download) and reads
@@ -217,20 +323,17 @@ func fetchIndex(ctx context.Context, m Manifest, key string, d *Delta) (*delta.I
 	return x, nil
 }
 
-// deltaRoom checks the store can take what the build writes. With room by the pessimistic rule every
-// other install uses (need: the bytes, a tenth more, the margin) it goes ahead; failing that, by what the
-// bytes take on this filesystem (fsRatio) with the margin, since running out of room in the spare slot is
-// harmless (the build stops, empties it and says so) and the builder checks the room after every file.
-func deltaRoom(targetDir string, plan *delta.Plan) error {
-	free := freeAt(targetDir)
-	if free < 0 {
-		return nil
-	}
+// deltaRoom checks free bytes (what the store will have once the other slot is emptied) can take what
+// the build writes: the files, the largest blob spooled beside its file (spool, compressed, so counted
+// whole), a little per file, and the margin. With room by the pessimistic rule every other install uses
+// (need: a tenth more) it goes ahead; failing that, by what the bytes take on this filesystem (fsRatio),
+// since running out of room in the spare slot is harmless and the builder checks the room as it writes.
+func deltaRoom(free int64, path string, plan *delta.Plan, spool int64) error {
 	files := int64(plan.Fetched + plan.Copied + plan.Linked)
-	if free >= need(plan.WriteBytes)+files*deltaPerFile {
+	if free >= need(plan.WriteBytes)+spool+files*deltaPerFile {
 		return nil
 	}
-	est := int64(float64(plan.WriteBytes)*fsRatio(targetDir)) + files*deltaPerFile + slotMargin
+	est := int64(float64(plan.WriteBytes)*fsRatio(path)) + spool + files*deltaPerFile + slotMargin
 	if free >= est {
 		slog.Info("update: room for the delta by this filesystem's measure only", "free", free, "estimate", est)
 		return nil
@@ -248,9 +351,10 @@ func rootfsOK(dir string) bool {
 	return true
 }
 
-// otherSlotIntact checks the slot a rollback would boot against the list of its shared files it was
-// built with (delta.SumsFile), when it has one: a slot built by a delta update shares those files'
-// inodes with the slot after it, and a rollback must not go to a tree that changed.
+// otherSlotIntact checks the slot a rollback would boot against its list of shared files
+// (delta.SumsFile): content, mode and owner. A slot built by a delta update has one for all its files
+// under /usr, /lib, /bin and /sbin; a slot installed from a tarball gets one for the files a delta
+// update linked from it. A slot with no list has shared nothing and is not checked.
 func otherSlotIntact(name string) error {
 	if name == "" {
 		return nil
@@ -264,4 +368,30 @@ func otherSlotIntact(name string) error {
 		return fmt.Errorf("update: slot %s is not the tree it was built as (%v); rolling back to it is refused", name, err)
 	}
 	return nil
+}
+
+// sweepHalfBuilt empties a slot a delta build was cut off in (a power cut, a crash): marked as being
+// built, with no state file, neither booted nor active. Nothing boots it, but it holds room the store
+// needs. Run in the background at the daemon's start, and only while no install holds the lock.
+func sweepHalfBuilt() {
+	if !deltaBoard || !slotSystem() {
+		return
+	}
+	if !installing.TryLock() {
+		return
+	}
+	defer installing.Unlock()
+	ctx := context.Background()
+	sp, ok := findSpare(ctx, storeRoot())
+	if !ok || sp.state != "none" {
+		return
+	}
+	marker := filepath.Join(sp.root, "slots", sp.name+buildingSuffix)
+	if absent(marker) {
+		return
+	}
+	if sp.empty(ctx, "a delta build left half built") {
+		os.Remove(marker)
+		syncDir(filepath.Join(sp.root, "slots"))
+	}
 }

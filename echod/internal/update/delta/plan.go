@@ -29,10 +29,11 @@ type Step struct {
 type Plan struct {
 	Steps []Step
 
-	// WriteBytes is what the build writes as file data: the files fetched and the files copied (each blob
-	// once). Linked files write only a name.
+	// WriteBytes is what the build writes as file data: every file fetched or copied, by its size (a
+	// file fetched under two names counts twice, since the second is a copy). Linked files write only
+	// a name.
 	WriteBytes int64
-	// FetchBytes is the compressed bytes of the blobs to download.
+	// FetchBytes is the compressed bytes of the blobs to download, each blob once.
 	FetchBytes int64
 	// Fetched, Linked, Copied count the files by step.
 	Fetched, Linked, Copied int
@@ -52,17 +53,43 @@ func (p *Plan) Blobs() []Step {
 	return out
 }
 
+// PlanOptions says what may be linked.
+type PlanOptions struct {
+	// Link allows hard links to the running slot (both slots on one filesystem).
+	Link bool
+	// Spare is the slot the new tree will be built in, as it is before it is emptied, or nil. A running
+	// file whose other names are all in it (the two slots of an earlier delta update) may still be
+	// linked: those names go with the spare slot before anything is built.
+	Spare *os.Root
+}
+
+// inode names a file across its names.
+type inode struct{ dev, ino uint64 }
+
+// names counts a running-slot inode's names, and whether every one of them may be shared.
+type names struct {
+	n        uint64
+	linkable bool
+}
+
 // MakePlan finds, for each regular file of x, a file in the running slot (run) with the same content:
 // the same path first, then any file of the same size. A candidate is hashed before it is believed (it
-// may have been changed on the unit), and each file is hashed once at most. A match under /usr, /lib,
-// /bin or /sbin (Linkable) whose mode and owner are the entry's, with link true, becomes a hard link; any
-// other match is copied; no match is fetched. Empty files are made, not fetched.
-func MakePlan(ctx context.Context, x *Index, run *os.Root, link bool) (*Plan, error) {
+// may have been changed on the unit), and each file is hashed once at most. A match becomes a hard
+// link only when sharing its inode can never let a write through one slot change the other:
+//   - the new file and every other name the index gives it are under /usr, /lib, /bin or /sbin
+//     (Linkable), and so is every name the running file has in the running slot;
+//   - the running file has no names but those and ones in the spare slot (its link count says so);
+//   - its mode and owner are the entry's.
+//
+// Any other match is copied; no match is fetched. Empty files are made, not fetched.
+func MakePlan(ctx context.Context, x *Index, run *os.Root, o PlanOptions) (*Plan, error) {
 	type local struct {
 		path string
 		fi   fs.FileInfo
 	}
 	bySize := map[int64][]local{}
+	runNames := map[inode]*names{}
+	spareNames := map[inode]uint64{}
 	if run != nil {
 		err := fs.WalkDir(run.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -72,14 +99,50 @@ func MakePlan(ctx context.Context, x *Index, run *os.Root, link bool) (*Plan, er
 				return ctx.Err()
 			}
 			if d.Type().IsRegular() {
-				if fi, err := d.Info(); err == nil && fi.Size() > 0 {
-					bySize[fi.Size()] = append(bySize[fi.Size()], local{p, fi})
+				if fi, err := d.Info(); err == nil {
+					if id, ok := identOf(fi); ok {
+						k := inode{id.dev, id.ino}
+						if runNames[k] == nil {
+							runNames[k] = &names{linkable: true}
+						}
+						runNames[k].n++
+						runNames[k].linkable = runNames[k].linkable && Linkable(p)
+					}
+					if fi.Size() > 0 {
+						bySize[fi.Size()] = append(bySize[fi.Size()], local{p, fi})
+					}
 				}
 			}
 			return nil
 		})
 		if err != nil {
 			return nil, err
+		}
+	}
+	if o.Spare != nil && o.Link {
+		fs.WalkDir(o.Spare.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				if fi, err := d.Info(); err == nil {
+					if id, ok := identOf(fi); ok {
+						spareNames[inode{id.dev, id.ino}]++
+					}
+				}
+			}
+			return nil
+		})
+	}
+	// The tree's own hard links: a file one of whose names may not be shared is never linked.
+	shareable := map[string]bool{}
+	for _, e := range x.Entries {
+		if e.Type == TypeFile {
+			if _, seen := shareable[e.Path]; !seen {
+				shareable[e.Path] = Linkable(e.Path)
+			}
+		}
+	}
+	for _, e := range x.Entries {
+		if e.Type == TypeHardlink && !Linkable(e.Path) {
+			shareable[e.Link] = false
 		}
 	}
 	hashes := map[string]string{}
@@ -98,13 +161,21 @@ func MakePlan(ctx context.Context, x *Index, run *os.Root, link bool) (*Plan, er
 		hashes[p] = h
 		return h
 	}
-	sameMeta := func(e Entry, fi fs.FileInfo) bool {
-		uid, gid, _, ok := owner(fi)
-		return ok && uid == e.UID && gid == e.GID && unixMode(fi.Mode()) == e.Mode
+	mayLink := func(e Entry, c local) bool {
+		id, ok := identOf(c.fi)
+		if !ok || !o.Link || !shareable[e.Path] || !Linkable(c.path) {
+			return false
+		}
+		k := inode{id.dev, id.ino}
+		rn := runNames[k]
+		if rn == nil || !rn.linkable || id.nlink != rn.n+spareNames[k] {
+			return false
+		}
+		return id.uid == e.UID && id.gid == e.GID && unixMode(c.fi.Mode()) == e.Mode
 	}
 
 	p := &Plan{}
-	written := map[int64]bool{} // blobs already counted as written by a fetch or copy
+	written := map[int64]bool{} // blobs already counted as fetched
 	for _, e := range x.Files() {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -129,7 +200,7 @@ func MakePlan(ctx context.Context, x *Index, run *os.Root, link bool) (*Plan, er
 			if hash(c.path) != e.SHA256 {
 				continue
 			}
-			if link && Linkable(e.Path) && Linkable(c.path) && sameMeta(e, c.fi) {
+			if mayLink(e, c) {
 				s.How, s.From = Link, c.path
 				break
 			}

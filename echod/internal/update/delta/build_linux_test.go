@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -61,6 +62,7 @@ type buildOpts struct {
 	create func(*os.Root, string) (File, error)
 	tries  int
 	link   bool
+	memory func(int64) bool
 }
 
 // build makes slot target from r beside slot run, as the daemon does, and verifies it.
@@ -76,7 +78,7 @@ func build(t *testing.T, slots, run, target string, r *release, o buildOpts) (*P
 	tr, _ := sr.OpenRoot(target)
 	defer tr.Close()
 	ctx := context.Background()
-	plan, err := MakePlan(ctx, r.x, rr, o.link)
+	plan, err := MakePlan(ctx, r.x, rr, PlanOptions{Link: o.link})
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +86,7 @@ func build(t *testing.T, slots, run, target string, r *release, o buildOpts) (*P
 	if o.create != nil {
 		b.Create = func(name string) (File, error) { return o.create(tr, name) }
 	}
+	b.InMemory = o.memory
 	if err := b.Prepare(ctx); err != nil {
 		return plan, err
 	}
@@ -162,7 +165,7 @@ func TestAFirstBuildFetchesEverythingAndADeltaOnlyWhatChanged(t *testing.T) {
 	}
 	// No temporary file is left.
 	filepath.Walk(b, func(p string, _ os.FileInfo, _ error) error {
-		if strings.Contains(p, TmpSuffix) {
+		if strings.Contains(p, tmpMark) {
 			t.Errorf("left %s", p)
 		}
 		return nil
@@ -190,7 +193,7 @@ func TestTheRunningSlotDecidesWhatIsFetched(t *testing.T) {
 	defer sr.Close()
 	rr, _ := sr.OpenRoot("a")
 	defer rr.Close()
-	plan, err := MakePlan(context.Background(), v1.x, rr, true)
+	plan, err := MakePlan(context.Background(), v1.x, rr, PlanOptions{Link: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +215,7 @@ func TestTheRunningSlotDecidesWhatIsFetched(t *testing.T) {
 		}
 	}
 	// Without links (slots on two filesystems) everything found is copied.
-	plan, _ = MakePlan(context.Background(), v1.x, rr, false)
+	plan, _ = MakePlan(context.Background(), v1.x, rr, PlanOptions{})
 	if plan.Linked != 0 {
 		t.Errorf("%d links with linking off", plan.Linked)
 	}
@@ -300,7 +303,7 @@ func TestAnExpiredAddressIsAskedForAgain(t *testing.T) {
 	defer sr.Close()
 	tr, _ := sr.OpenRoot("a")
 	rr, _ := sr.OpenRoot("b")
-	plan, _ := MakePlan(context.Background(), v1.x, rr, false)
+	plan, _ := MakePlan(context.Background(), v1.x, rr, PlanOptions{})
 	b := &Builder{Index: v1.x, Plan: plan, Target: tr, Slots: sr, Run: rr, RunName: "b", TargetName: "a"}
 	if err := b.Prepare(context.Background()); err != nil {
 		t.Fatal(err)
@@ -434,7 +437,7 @@ func TestSumsCatchASharedFileChangedLater(t *testing.T) {
 	if found, err := CheckSums(context.Background(), tr); found || err != nil {
 		t.Fatalf("no list yet: found %v err %v", found, err)
 	}
-	if err := WriteSums(tr, v1.x); err != nil {
+	if err := WriteSums(tr, SumsOf(v1.x)); err != nil {
 		t.Fatal(err)
 	}
 	if found, err := CheckSums(context.Background(), tr); !found || err != nil {
@@ -450,5 +453,117 @@ func TestSumsCatchASharedFileChangedLater(t *testing.T) {
 	f.Close()
 	if _, err := CheckSums(context.Background(), tr); err == nil {
 		t.Error("a changed shared file passed")
+	}
+}
+
+// A store running out of room is seen inside a large file, not only after it: the build stops there and
+// leaves no temporary file.
+func TestRoomIsCheckedWhileAFileIsWritten(t *testing.T) {
+	slots := newStore(t)
+	v1 := publish(t, "v1.0.1", nil)
+	sr, _ := os.OpenRoot(slots)
+	defer sr.Close()
+	tr, _ := sr.OpenRoot("a")
+	rr, _ := sr.OpenRoot("b")
+	plan, _ := MakePlan(context.Background(), v1.x, rr, PlanOptions{})
+	full := errors.New("no room")
+	calls := 0
+	b := &Builder{Index: v1.x, Plan: plan, Target: tr, Slots: sr, Run: rr, RunName: "b", TargetName: "a",
+		RoomEvery: 16 << 10, Room: func() error {
+			if calls++; calls >= 3 {
+				return full
+			}
+			return nil
+		}}
+	if err := b.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f := &Fetcher{Client: http.DefaultClient, URL: v1.url, Size: int64(len(v1.pack)), Backoff: time.Millisecond}
+	err := f.Fetch(context.Background(), plan.Blobs(), b.Blob)
+	if !errors.Is(err, full) {
+		t.Fatalf("err %v", err)
+	}
+	if n := v1.hits.Load(); n != 1 {
+		t.Errorf("%d requests: no room is not retried", n)
+	}
+	filepath.Walk(filepath.Join(slots, "a"), func(p string, _ os.FileInfo, _ error) error {
+		if strings.Contains(p, tmpMark) {
+			t.Errorf("left %s", p)
+		}
+		return nil
+	})
+}
+
+// A blob that may not be held in memory is spooled into the slot, and the spool is gone afterwards.
+func TestABlobOverTheMemoryLimitIsSpooled(t *testing.T) {
+	slots := newStore(t)
+	v1 := publish(t, "v1.0.1", nil)
+	var spooled []string
+	_, err := build(t, slots, "b", "a", v1, buildOpts{memory: func(int64) bool { return false }, create: func(r *os.Root, name string) (File, error) {
+		if strings.HasSuffix(name, spoolSuffix) {
+			spooled = append(spooled, name)
+		}
+		return r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spooled) == 0 {
+		t.Error("nothing was spooled with memory refused")
+	}
+}
+
+// Linking is held to what can never let a write through one slot reach the other.
+func TestOnlySafeInodesAreShared(t *testing.T) {
+	slots := newStore(t)
+	v1 := publish(t, "v1.0.1", nil)
+	if _, err := build(t, slots, "b", "a", v1, buildOpts{link: true}); err != nil {
+		t.Fatal(err)
+	}
+	a := filepath.Join(slots, "a")
+	sr, _ := os.OpenRoot(slots)
+	defer sr.Close()
+	rr, _ := sr.OpenRoot("a")
+	defer rr.Close()
+	how := func(x *Index, spare *os.Root) map[string]Step {
+		plan, err := MakePlan(context.Background(), x, rr, PlanOptions{Link: true, Spare: spare})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]Step{}
+		for _, s := range plan.Steps {
+			m[s.Path] = s
+		}
+		return m
+	}
+	// A running file with a second name under /etc is copied: a write through /etc would reach the new slot.
+	os.Link(filepath.Join(a, "usr/lib/setuid"), filepath.Join(a, "etc/setuid-too"))
+	if s := how(v1.x, nil)["usr/lib/setuid"]; s.How != Copy {
+		t.Errorf("a running file also named under /etc: how %d", s.How)
+	}
+	os.Remove(filepath.Join(a, "etc/setuid-too"))
+	// A running file with a name in the spare slot (an earlier delta update) may still be linked: that name
+	// goes before the build. One with a name anywhere else may not.
+	os.MkdirAll(filepath.Join(slots, "b", "usr/lib"), 0o755)
+	os.Link(filepath.Join(a, "usr/lib/setuid"), filepath.Join(slots, "b", "usr/lib/setuid"))
+	spare, _ := sr.OpenRoot("b")
+	defer spare.Close()
+	if s := how(v1.x, spare)["usr/lib/setuid"]; s.How != Link {
+		t.Errorf("a running file shared with the spare slot: how %d", s.How)
+	}
+	if s := how(v1.x, nil)["usr/lib/setuid"]; s.How != Copy {
+		t.Errorf("a running file with a name outside both slots: how %d", s.How)
+	}
+	os.Remove(filepath.Join(slots, "b", "usr/lib/setuid"))
+	// An index whose file has a second name under /etc never links that file.
+	edited := *v1.x
+	edited.Entries = append([]Entry{}, v1.x.Entries...)
+	edited.Entries = append(edited.Entries, Entry{Path: "etc/shared", Type: TypeHardlink, Link: "usr/lib/libbig.so"})
+	sort.Slice(edited.Entries, func(i, j int) bool { return edited.Entries[i].Path < edited.Entries[j].Path })
+	if s := how(&edited, nil)["usr/lib/libbig.so"]; s.How != Copy {
+		t.Errorf("a file the index also names under /etc: how %d", s.How)
+	}
+	if s := how(v1.x, nil)["usr/lib/libbig.so"]; s.How != Link {
+		t.Errorf("the same file without the /etc name: how %d", s.How)
 	}
 }

@@ -122,6 +122,9 @@ func OnTrial() bool {
 // has been asked for — in which case there is no point taking the hardware, and the caller should get
 // out of the way of it.
 func Start() (onTrial, rebooting bool) {
+	// A delta update cut off by a power cut leaves a slot nothing boots but which holds room the store
+	// needs: emptied in the background, never while an install runs (delta_linux.go).
+	go sweepHalfBuilt()
 	if !OnTrial() {
 		return false, false
 	}

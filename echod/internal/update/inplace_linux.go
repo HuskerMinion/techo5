@@ -520,55 +520,64 @@ func makeRoomFromOtherSlot(ctx context.Context, dir string, needBytes int64) boo
 	return ok
 }
 
-// emptySpareSlot empties the other slot of a one-store board under the conditions makeRoomFromOtherSlot
-// lists, when enough (given the free bytes at dir and what the other slot holds) says to. Its state file
-// goes first, so nothing ever boots it half emptied. It returns the slot's name and true once it is
-// empty; a slot with no directory is empty already. why is said in the log.
-func emptySpareSlot(ctx context.Context, dir string, enough func(free, otherSize int64) bool, why string) (string, bool) {
+// spareSlot is the other slot of a one-store board as findSpare found it: one that may be emptied.
+type spareSlot struct {
+	root, name, dir string
+	missing         bool  // no directory at all: empty already
+	size            int64 // what emptying it frees (dirSize)
+	state, version  string
+}
+
+// findSpare checks, without changing anything, that the other slot of a one-store board may be emptied:
+// a store with no in-place install staged and no slot volumes; a good booted slot that is also the active
+// one (no switch pending); the other slot good, bad or never installed, a directory or nothing, on the
+// store's filesystem (and dir's), with nothing mounted in it.
+func findSpare(ctx context.Context, dir string) (spareSlot, bool) {
+	var no spareSlot
 	if !inPlaceBoard || ctx.Err() != nil {
-		return "", false
+		return no, false
 	}
 	root := storeRoot()
 	if _, err := os.Stat(filepath.Join(root, ".techo5-store")); err != nil {
-		return "", false
+		return no, false
 	}
 	if !absent(filepath.Join(root, "inplace.pending")) || !absent(filepath.Join(root, "slot-volumes")) {
-		return "", false
+		return no, false
 	}
 
 	booted := bootedSlot()
 	if booted != "a" && booted != "b" {
-		return "", false
+		return no, false
 	}
 	activeBytes, err := os.ReadFile(filepath.Join(root, "active"))
 	if err != nil {
-		return "", false
+		return no, false
 	}
 	active := strings.TrimSpace(string(activeBytes))
 	if active != "a" && active != "b" {
-		return "", false
+		return no, false
 	}
 	// Never touch a slot when a switch is pending (active != booted): the other slot is active,
 	// and the inactive slot is the running root.
 	if active != booted {
-		return "", false
+		return no, false
 	}
 	bootedState, err := slotState(root, booted)
 	if err != nil || bootedState != "good" {
-		return "", false
+		return no, false
 	}
 
 	other := otherSlotIn(root, booted)
 	if (other.Name != "a" && other.Name != "b") || other.Name == booted || other.Name == active {
-		return "", false
+		return no, false
 	}
 	otherState, err := slotState(root, other.Name)
 	if err != nil {
-		return "", false
+		return no, false
 	}
 	// Refuse if the other slot is on trial or in any unexpected state.
 	if otherState != "good" && otherState != "bad" && otherState != "none" {
-		return "", false
+		return no, false
 	}
 
 	bootedDir := filepath.Join(root, "slots", booted)
@@ -576,59 +585,69 @@ func emptySpareSlot(ctx context.Context, dir string, enough func(free, otherSize
 	fi, err := os.Lstat(otherDir)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if !missing && (err != nil || !fi.IsDir()) {
-		return "", false
+		return no, false
 	}
 	// Emptying the other slot only frees room for dir when root, dir, and both slots share one
 	// filesystem (not separate slot volumes).
 	if !oneVolume(root, dir, bootedDir, otherDir) {
-		return "", false
+		return no, false
 	}
 	if !missing {
 		if err := checkNoMountUnder(otherDir); err != nil {
-			return "", false
+			return no, false
 		}
 	}
-
-	free := freeAt(dir)
-	if free < 0 {
-		return "", false
+	sp := spareSlot{root: root, name: other.Name, dir: otherDir, missing: missing, state: otherState, version: other.Version}
+	if !missing {
+		sp.size = dirSize(otherDir)
 	}
-	otherSize := dirSize(otherDir)
-	if !enough(free, otherSize) {
-		return "", false
-	}
+	return sp, true
+}
 
-	// Remove the other slot's state file before deleting its tree so a power cut or a failed
-	// download/install never leaves the device attempting to boot a half-emptied or empty slot:
-	// with <other>.state absent ("none"), active == booted and booted.state == "good", slotctl
-	// next boots the running slot cleanly.
+// empty empties the spare slot: its state file goes first, synced, so nothing ever boots it half
+// emptied, then its tree. why is said in the log.
+func (sp spareSlot) empty(ctx context.Context, why string) bool {
 	// An update canceled while the slot was being sized leaves it where it is.
 	if ctx.Err() != nil {
-		return "", false
+		return false
 	}
-	slotsDir := filepath.Join(root, "slots")
-	statePath := filepath.Join(slotsDir, other.Name+".state")
+	slotsDir := filepath.Join(sp.root, "slots")
+	statePath := filepath.Join(slotsDir, sp.name+".state")
 	if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", false
+		return false
 	}
 	syncDir(slotsDir)
-
-	if missing {
-		return other.Name, true
+	if sp.missing {
+		return true
 	}
-	if err := removeOneFS(otherDir); err != nil {
+	if err := removeOneFS(sp.dir); err != nil {
 		syncDir(slotsDir)
-		slog.Warn("update: could not finish emptying the other slot",
-			"slot", other.Name, "err", err)
-		return "", false
+		slog.Warn("update: could not finish emptying the other slot", "slot", sp.name, "err", err)
+		return false
 	}
 	syncDir(slotsDir)
-
-	rel := other.Version
+	rel := sp.version
 	if rel == "" {
 		rel = "unknown"
 	}
-	slog.Info("update: emptied the other slot "+why,
-		"slot", other.Name, "release", rel, "freed", otherSize)
-	return other.Name, true
+	slog.Info("update: emptied the other slot "+why, "slot", sp.name, "release", rel, "freed", sp.size)
+	return true
+}
+
+// emptySpareSlot empties the other slot of a one-store board when findSpare allows it and enough
+// (given the free bytes at dir and what the other slot holds) says to. It returns the slot's name and
+// true once it is empty; a slot with no directory is empty already. why is said in the log.
+func emptySpareSlot(ctx context.Context, dir string, enough func(free, otherSize int64) bool, why string) (string, bool) {
+	sp, ok := findSpare(ctx, dir)
+	if !ok {
+		return "", false
+	}
+	free := freeAt(dir)
+	if free < 0 || !enough(free, sp.size) {
+		return "", false
+	}
+	if !sp.empty(ctx, why) {
+		return "", false
+	}
+	return sp.name, true
 }

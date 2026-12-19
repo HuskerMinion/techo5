@@ -22,3 +22,5 @@ func OtherSlot() (Slot, bool) { return Slot{}, false }
 func RollBack(func()) error {
 	return errors.New("update: rollbacks only work on a device that boots from slots")
 }
+
+func sweepHalfBuilt() {}

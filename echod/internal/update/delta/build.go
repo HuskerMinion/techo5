@@ -35,11 +35,15 @@ type Builder struct {
 	// Create opens a new file in the target for writing; a test puts a failing one here. The default
 	// creates it with O_EXCL, mode 0600, until it is proved and renamed.
 	Create func(name string) (File, error)
-	// Room, when set, is asked after each file is written; an error stops the build (no room left for the
-	// rest without eating the margin the unit needs for its own state).
-	Room func() error
-	// MemBlob is the largest blob held in memory to be hashed before it is decompressed; larger ones are
-	// written to the target first. Default 4 MiB.
+	// Room, when set, is asked after every RoomEvery bytes written and after each file; an error stops
+	// the build at once (no room left for the rest without eating the margin the unit needs for its own
+	// state), and what was half written is removed.
+	Room      func() error
+	RoomEvery int64 // default 4 MiB
+	// InMemory says whether a blob of n compressed bytes may be held in memory to be hashed before it is
+	// decompressed; one that may not is written into the target first (spooled). Default: up to MemBlob.
+	InMemory func(n int64) bool
+	// MemBlob is InMemory's default limit. Default 4 MiB.
 	MemBlob int64
 
 	made map[int64]string // blob offset -> the first path built from it
@@ -115,7 +119,11 @@ func (b *Builder) write(e Entry, r io.Reader) error {
 		return Local(fmt.Errorf("delta: writing %s: %w", e.Path, err))
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, e.Size+1))
+	w := b.guard(f)
+	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(r, e.Size+1))
+	if w.err != nil {
+		err = w.err // the unit's own: no room, or a write that failed
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -124,7 +132,7 @@ func (b *Builder) write(e Entry, r io.Reader) error {
 	}
 	if err != nil {
 		b.Target.Remove(tmp)
-		if _, ok := err.(decodeError); ok {
+		if _, ok := err.(decodeError); ok && w.err == nil {
 			return fmt.Errorf("delta: %s: %w: %v", e.Path, ErrMismatch, err)
 		}
 		return Local(fmt.Errorf("delta: writing %s: %w", e.Path, err))
@@ -171,26 +179,22 @@ func (d decoding) Read(p []byte) (int, error) {
 // sha256 is checked before anything is decompressed, then it is decompressed to the file, and every other
 // file of the plan with the same content is copied from that one.
 func (b *Builder) Blob(s Step, r io.Reader) error {
-	mem := b.MemBlob
-	if mem <= 0 {
-		mem = 4 << 20
-	}
 	h := sha256.New()
 	var src io.Reader
-	if s.Length <= mem {
+	if b.inMemory(s.Length) {
 		z, err := io.ReadAll(io.TeeReader(r, h))
 		if err != nil {
 			return err
 		}
 		src = bytes.NewReader(z)
 	} else {
-		spool := s.Path + ".blob" + TmpSuffix
+		spool := s.Path + spoolSuffix
 		f, err := b.create(spool)
 		if err != nil {
 			return Local(fmt.Errorf("delta: spooling %s: %w", s.Path, err))
 		}
 		defer b.Target.Remove(spool)
-		w := &recorded{to: f}
+		w := b.guard(f)
 		_, err = io.Copy(io.MultiWriter(w, h), r)
 		if cerr := f.Close(); w.err == nil && cerr != nil {
 			w.err = cerr
@@ -223,18 +227,51 @@ func (b *Builder) Blob(s Step, r io.Reader) error {
 	return nil
 }
 
-// recorded remembers a failed write, so it can be told from a failed read.
-type recorded struct {
-	to  io.Writer
-	err error
+func (b *Builder) inMemory(n int64) bool {
+	if b.InMemory != nil {
+		return b.InMemory(n)
+	}
+	mem := b.MemBlob
+	if mem <= 0 {
+		mem = 4 << 20
+	}
+	return n <= mem
 }
 
-func (r *recorded) Write(p []byte) (int, error) {
-	n, err := r.to.Write(p)
-	if err != nil {
-		r.err = err
+// guarded is a file being written: it remembers a failed write, so it can be told from a failed read,
+// and asks the builder's Room every RoomEvery bytes, so a store running out of room stops the build in
+// the middle of a large file rather than after it.
+type guarded struct {
+	to    io.Writer
+	b     *Builder
+	since int64
+	err   error
+}
+
+func (b *Builder) guard(w io.Writer) *guarded { return &guarded{to: w, b: b} }
+
+func (g *guarded) Write(p []byte) (int, error) {
+	if g.err != nil {
+		return 0, g.err
 	}
-	return n, err
+	n, err := g.to.Write(p)
+	if err != nil {
+		g.err = err
+		return n, err
+	}
+	g.since += int64(n)
+	every := g.b.RoomEvery
+	if every <= 0 {
+		every = 4 << 20
+	}
+	if g.since >= every && g.b.Room != nil {
+		g.since = 0
+		if err := g.b.Room(); err != nil {
+			g.err = err
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // Finish makes what depends on the fetched files: the other files with a fetched file's content (copied

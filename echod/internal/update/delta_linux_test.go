@@ -9,11 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -193,18 +195,58 @@ func TestAFailedDeltaEmptiesTheSlotAndFetchesTheTarball(t *testing.T) {
 	}
 }
 
-func TestNoRoomForTheDeltaFallsBackWithTheSlotEmpty(t *testing.T) {
+// No room for the delta, or an index that cannot be had, leaves the other slot (the rollback) as it was:
+// nothing of it is touched before the build is known to be possible.
+func TestAFailedDeltaBeforeTheBuildLeavesTheOtherSlotAlone(t *testing.T) {
+	untouched := func(t *testing.T, rig *deltaRig) {
+		t.Helper()
+		if st := otherSlotIn(rig.root, "a"); st.State != "good" || st.Version != "v1.6.40" {
+			t.Errorf("slot b is now %+v", st)
+		}
+		if !absent(filepath.Join(rig.root, "slots", "b"+buildingSuffix)) {
+			t.Error("slot b was marked as being built")
+		}
+	}
 	rig := newDeltaRig(t, "v1.9.0")
 	*rig.free = 2048
 	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "store has") {
 		t.Fatalf("err %v", err)
 	}
-	if _, serr := os.Stat(filepath.Join(rig.root, "slots", "b.state")); !os.IsNotExist(serr) {
-		t.Error("slot b has a state file after a failed build")
+	untouched(t, rig)
+
+	rig = newDeltaRig(t, "v1.9.0")
+	b := rig.m.Rootfs[rootfsArch()]
+	d := *b.Delta
+	d.Index.URL += ".missing"
+	b.Delta = &d
+	if err := installDelta(t.Context(), rig.m, rootfsArch(), b, nil, nil); err == nil {
+		t.Fatal("built without an index")
+	}
+	untouched(t, rig)
+}
+
+// Running out of room part way through a file stops the build there, empties the slot and leaves it
+// without a state file.
+func TestNoRoomMidFileStopsTheBuild(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	calls := 0
+	set(t, &freeAt, func(string) int64 {
+		calls++
+		if calls > 3 { // room at the check before the build, none once it is writing
+			return 100
+		}
+		return 1 << 30
+	})
+	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("err %v, want ENOSPC", err)
 	}
 	if names, _ := os.ReadDir(filepath.Join(rig.root, "slots", "b")); len(names) != 0 {
 		t.Errorf("slot b holds %v", names)
+	}
+	if !absent(filepath.Join(rig.root, "slots", "b.state")) || !absent(filepath.Join(rig.root, "slots", "b"+buildingSuffix)) {
+		t.Error("slot b has a state file or a building mark")
 	}
 }
 
@@ -213,17 +255,47 @@ func TestDeltaRoomUsesTheFilesystemsMeasure(t *testing.T) {
 	plan := &delta.Plan{WriteBytes: 57 << 20, Fetched: 10}
 	set(t, &fsRatio, func(string) float64 { return 0.75 })
 	// The #1073 unit: about 60 MB free. 57 MB by the pessimistic rule does not fit; on UBIFS it does.
-	set(t, &freeAt, func(string) int64 { return 60 << 20 })
-	if err := deltaRoom("/x", plan); err != nil {
+	if err := deltaRoom(60<<20, "/x", plan, 0); err != nil {
 		t.Errorf("UBIFS: %v", err)
 	}
+	// echod's 16 MB blob spooled beside its file is counted whole: then it does not fit.
+	if err := deltaRoom(60<<20, "/x", plan, 16<<20); err == nil {
+		t.Error("UBIFS with a 16 MB spool took 60 MB")
+	}
 	set(t, &fsRatio, func(string) float64 { return 1 })
-	if err := deltaRoom("/x", plan); err == nil {
+	if err := deltaRoom(60<<20, "/x", plan, 0); err == nil {
 		t.Error("ext4 with 60 MB free took 57 MB plus the margin")
 	}
-	set(t, &freeAt, func(string) int64 { return 80 << 20 })
-	if err := deltaRoom("/x", plan); err != nil {
+	if err := deltaRoom(80<<20, "/x", plan, 0); err != nil {
 		t.Errorf("80 MB free: %v", err)
+	}
+}
+
+// A blob is held in memory only up to the cap and with the floor to spare beside it.
+func TestBlobsAreHeldInMemoryOnlyWithRoomToSpare(t *testing.T) {
+	avail := int64(400 << 20)
+	set(t, &memAvailable, func() int64 { return avail })
+	if !blobInMemory(16 << 20) {
+		t.Error("echod's 16 MB blob with 400 MB available was spooled")
+	}
+	if blobInMemory(memBlobCap + 1) {
+		t.Error("a blob over the cap was held in memory")
+	}
+	avail = memFloor + 10<<20
+	if blobInMemory(16 << 20) {
+		t.Error("a 16 MB blob was held with less than the floor beside it")
+	}
+	avail = -1
+	if blobInMemory(1) {
+		t.Error("a blob was held in memory with MemAvailable unknown")
+	}
+	plan := &delta.Plan{Steps: []delta.Step{
+		{Entry: delta.Entry{Path: "a", Type: delta.TypeFile, Size: 50, Offset: 0, Length: 30 << 20}, How: delta.Fetch},
+		{Entry: delta.Entry{Path: "b", Type: delta.TypeFile, Size: 50, Offset: 30 << 20, Length: 1 << 20}, How: delta.Fetch},
+	}}
+	avail = 400 << 20
+	if got := spoolNeed(plan); got != 30<<20 {
+		t.Errorf("spoolNeed %d, want the 30 MB blob over the cap", got)
 	}
 }
 
@@ -265,7 +337,7 @@ func TestRollBackChecksTheSlotsSharedFiles(t *testing.T) {
 	os.MkdirAll(filepath.Join(a, "usr/lib"), 0o755)
 	os.WriteFile(filepath.Join(a, "usr/lib/x.so"), []byte("one"), 0o644)
 	s := sha256.Sum256([]byte("one"))
-	os.WriteFile(filepath.Join(a, delta.SumsFile), []byte(hex.EncodeToString(s[:])+"  usr/lib/x.so\n"), 0o644)
+	os.WriteFile(filepath.Join(a, delta.SumsFile), []byte(fmt.Sprintf("%s 644 %d %d usr/lib/x.so\n", hex.EncodeToString(s[:]), os.Getuid(), os.Getgid())), 0o644)
 	os.WriteFile(filepath.Join(a, "usr/lib/x.so"), []byte("two"), 0o644)
 	if err := RollBack(nil); err == nil || !strings.Contains(err.Error(), "not the tree it was built as") {
 		t.Fatalf("err %v", err)
@@ -327,5 +399,61 @@ func TestInPlaceEmptiesTheOtherSlotFirst(t *testing.T) {
 	os.WriteFile(filepath.Join(rig.root, "slots", "b.state"), []byte("trial 2\n"), 0o644)
 	if err := installInPlace(t.Context(), tar, 1000, nil); err == nil {
 		t.Error("staged with the other slot on trial and full")
+	}
+}
+
+// A running slot installed from a tarball gets a list of the files it shares with the new slot, and a
+// rollback to it checks their content, mode and owner.
+func TestTheRunningSlotKeepsAListOfWhatItShares(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	a := filepath.Join(rig.root, "slots", "a")
+	os.MkdirAll(filepath.Join(a, "usr/lib"), 0o755)
+	lib := filepath.Join(a, "usr/lib/libbig.so")
+	os.WriteFile(lib, []byte(strings.Repeat("a library that does not change ", 2000)), 0o755)
+	os.Chmod(lib, 0o755)
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	fa, _ := os.Lstat(lib)
+	fb, _ := os.Lstat(filepath.Join(rig.root, "slots", "b", "usr/lib/libbig.so"))
+	if !os.SameFile(fa, fb) {
+		t.Fatal("the unchanged library was not linked")
+	}
+	list, err := os.ReadFile(filepath.Join(a, delta.SumsFile))
+	if err != nil || !strings.Contains(string(list), " usr/lib/libbig.so\n") {
+		t.Fatalf("running slot's list: %q %v", list, err)
+	}
+	set(t, &storeDir, filepath.Dir(rig.root))
+	if err := otherSlotIntact("a"); err != nil {
+		t.Errorf("an intact slot: %v", err)
+	}
+	os.Chmod(lib, 0o700)
+	if err := otherSlotIntact("a"); err == nil || !strings.Contains(err.Error(), "mode") {
+		t.Errorf("a shared file whose mode changed: %v", err)
+	}
+}
+
+// A slot a delta build was cut off in is emptied at the next start; anything else is left alone.
+func TestAHalfBuiltSlotIsSweptAtStart(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	b := filepath.Join(rig.root, "slots", "b")
+	os.Remove(filepath.Join(rig.root, "slots", "b.state"))
+	sweepHalfBuilt()
+	if _, err := os.Stat(filepath.Join(b, "etc", "techo5-release")); err != nil {
+		t.Fatal("a slot with no building mark was emptied")
+	}
+	os.WriteFile(filepath.Join(rig.root, "slots", "b"+buildingSuffix), []byte("v1.9.0\n"), 0o644)
+	os.WriteFile(filepath.Join(rig.root, "slots", "b.state"), []byte("good\n"), 0o644)
+	sweepHalfBuilt()
+	if _, err := os.Stat(filepath.Join(b, "etc", "techo5-release")); err != nil {
+		t.Fatal("a slot with a state file was emptied")
+	}
+	os.Remove(filepath.Join(rig.root, "slots", "b.state"))
+	sweepHalfBuilt()
+	if _, err := os.Stat(b); !os.IsNotExist(err) {
+		t.Errorf("the half-built slot is still there: %v", err)
+	}
+	if !absent(filepath.Join(rig.root, "slots", "b"+buildingSuffix)) {
+		t.Error("the building mark is still there")
 	}
 }

@@ -54,8 +54,14 @@ const (
 	maxID        = 1<<31 - 1 // uid and gid
 )
 
-// TmpSuffix is what a file being written carries until it is whole and proved. No entry may end in it.
-const TmpSuffix = ".t5delta-tmp"
+// TmpSuffix is what a file being written carries until it is whole and proved, and spoolSuffix what a
+// blob waiting to be hashed carries. No entry may have tmpMark anywhere in its path, so neither name can
+// be an entry's or another entry's temporary name.
+const (
+	tmpMark     = ".t5delta-"
+	TmpSuffix   = tmpMark + "tmp"
+	spoolSuffix = tmpMark + "blob"
+)
 
 // Header is the first record of an index.
 type Header struct {
@@ -299,8 +305,8 @@ func ValidPath(p string) error {
 		return fmt.Errorf("delta: a path is longer than %d bytes", MaxPath)
 	case p[0] == '/':
 		return fmt.Errorf("delta: %q is an absolute path", p)
-	case strings.HasSuffix(p, TmpSuffix):
-		return fmt.Errorf("delta: %q ends in %s", p, TmpSuffix)
+	case strings.Contains(p, tmpMark):
+		return fmt.Errorf("delta: %q has %s in it, which the builder's own files use", p, tmpMark)
 	}
 	for i := 0; i < len(p); i++ {
 		if c := p[i]; c < 0x20 || c == 0x7f || c == '\\' {

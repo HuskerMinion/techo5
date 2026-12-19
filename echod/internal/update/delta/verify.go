@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -96,13 +98,47 @@ func hashFile(root *os.Root, p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// WriteSums writes SumsFile into the proved tree: the regular files Linkable says may be shared.
-func WriteSums(root *os.Root, x *Index) error {
-	var b bytes.Buffer
+// Sum is one line of a slot's SumsFile: a file that may share its inode with the other slot, with the
+// content, mode and owner it had when the list was written.
+type Sum struct {
+	Path     string
+	SHA256   string
+	Mode     uint32
+	UID, GID int
+}
+
+// SumsOf is the list a tree built from x keeps: its regular files Linkable says may be shared.
+func SumsOf(x *Index) []Sum {
+	var out []Sum
 	for _, e := range x.Files() {
 		if Linkable(e.Path) {
-			fmt.Fprintf(&b, "%s  %s\n", e.SHA256, e.Path)
+			out = append(out, Sum{e.Path, e.SHA256, e.Mode, e.UID, e.GID})
 		}
+	}
+	return out
+}
+
+// LinkedSums is the list for the running slot: the files of it the plan links into the new slot, as they
+// were hashed and checked when they were planned. A slot installed from a tarball has no list of its own,
+// and these are the files of it a rollback depends on.
+func (p *Plan) LinkedSums() []Sum {
+	var out []Sum
+	seen := map[string]bool{}
+	for _, s := range p.Steps {
+		if s.How == Link && !seen[s.From] {
+			seen[s.From] = true
+			out = append(out, Sum{s.From, s.SHA256, s.Mode, s.UID, s.GID})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// WriteSums writes SumsFile into root, one line per file: "<sha256> <mode, octal> <uid> <gid> <path>".
+func WriteSums(root *os.Root, sums []Sum) error {
+	var b bytes.Buffer
+	for _, s := range sums {
+		fmt.Fprintf(&b, "%s %o %d %d %s\n", s.SHA256, s.Mode, s.UID, s.GID, s.Path)
 	}
 	tmp := SumsFile + TmpSuffix
 	root.Remove(tmp)
@@ -129,8 +165,8 @@ func WriteSums(root *os.Root, x *Index) error {
 	return err
 }
 
-// CheckSums checks a slot against its SumsFile. found is false for a slot without one (installed from a
-// tarball), which is not checked.
+// CheckSums checks a slot against its SumsFile: every file listed still a regular file with its content,
+// mode and owner. found is false for a slot without one, which is not checked.
 func CheckSums(ctx context.Context, root *os.Root) (found bool, err error) {
 	f, err := root.Open(SumsFile)
 	if err != nil {
@@ -147,19 +183,35 @@ func CheckSums(ctx context.Context, root *os.Root) (found bool, err error) {
 		if ctx.Err() != nil {
 			return true, ctx.Err()
 		}
-		want, p, ok := strings.Cut(sc.Text(), "  ")
-		if !ok || !usableHash(want) || ValidPath(p) != nil {
-			return true, fmt.Errorf("delta: %s line %d is not a sha256sum line", SumsFile, n+1)
+		n++
+		fields := strings.SplitN(sc.Text(), " ", 5)
+		var s Sum
+		ok := len(fields) == 5
+		if ok {
+			m, e1 := strconv.ParseUint(fields[1], 8, 32)
+			u, e2 := strconv.Atoi(fields[2])
+			g, e3 := strconv.Atoi(fields[3])
+			s = Sum{fields[4], fields[0], uint32(m), u, g}
+			ok = e1 == nil && e2 == nil && e3 == nil
 		}
-		if n++; n > MaxEntries {
+		if !ok || !usableHash(s.SHA256) || ValidPath(s.Path) != nil {
+			return true, fmt.Errorf("delta: %s line %d is not a sums line", SumsFile, n)
+		}
+		if n > MaxEntries {
 			return true, fmt.Errorf("delta: %s lists more than %d files", SumsFile, MaxEntries)
 		}
-		fi, err := root.Lstat(p)
+		fi, err := root.Lstat(s.Path)
 		if err != nil || !fi.Mode().IsRegular() {
-			return true, fmt.Errorf("delta: %s, listed in %s, is not a regular file", p, SumsFile)
+			return true, fmt.Errorf("delta: %s, listed in %s, is not a regular file", s.Path, SumsFile)
 		}
-		if got, err := hashFile(root, p); err != nil || got != want {
-			return true, fmt.Errorf("delta: %s changed since the slot was built", p)
+		if unixMode(fi.Mode()) != s.Mode {
+			return true, fmt.Errorf("delta: %s has mode %o, it had %o", s.Path, unixMode(fi.Mode()), s.Mode)
+		}
+		if uid, gid, _, ok := owner(fi); ok && (uid != s.UID || gid != s.GID) {
+			return true, fmt.Errorf("delta: %s is owned by %d:%d, it was %d:%d", s.Path, uid, gid, s.UID, s.GID)
+		}
+		if got, err := hashFile(root, s.Path); err != nil || got != s.SHA256 {
+			return true, fmt.Errorf("delta: %s changed since the slot was built", s.Path)
 		}
 	}
 	return true, sc.Err()

@@ -7,11 +7,24 @@ import (
 	"syscall"
 )
 
-// owner is a file's uid and gid, and its count of names.
-func owner(fi fs.FileInfo) (uid, gid int, nlink uint64, ok bool) {
+// ident is what the planner needs of a file beyond its FileInfo: its owner, its count of names, and
+// the inode those names share.
+type ident struct {
+	uid, gid int
+	nlink    uint64
+	dev, ino uint64
+}
+
+func identOf(fi fs.FileInfo) (ident, bool) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, 0, 0, false
+		return ident{}, false
 	}
-	return int(st.Uid), int(st.Gid), uint64(st.Nlink), true
+	return ident{int(st.Uid), int(st.Gid), uint64(st.Nlink), uint64(st.Dev), uint64(st.Ino)}, true
+}
+
+// owner is a file's uid and gid, and its count of names.
+func owner(fi fs.FileInfo) (uid, gid int, nlink uint64, ok bool) {
+	id, ok := identOf(fi)
+	return id.uid, id.gid, id.nlink, ok
 }
