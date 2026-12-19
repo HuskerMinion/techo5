@@ -768,9 +768,10 @@ func RunsAsRoot(asks bool) bool {
 // still runs is killed (a program can leave its process group, and would otherwise outlive a stop or a
 // removal, and be there for the next start), and what it left in the shared temporary folders goes.
 // A wasm module leaves nothing of either: it has no processes of its own, and its uid is the app's —
-// killing it would be the daemon killing itself.
+// killing it would be the daemon killing itself. Nor is uid 0 ever an add-on's user (the range starts
+// at firstUID): a record that named it would have the daemon killing every root process there is.
 func cleanUp(c *cred, id string) {
-	if c == nil || wasmHost {
+	if c == nil || c.UID == 0 || wasmHost {
 		return
 	}
 	if err := killUID(c.UID); err != nil {
@@ -1617,6 +1618,11 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 		return fmt.Errorf("addons: %s is not installed", id)
 	case supervising == nil:
 		return ErrNotRunning
+	case a.dev:
+		// A dev add-on is the owner's folder, not the catalog's: there is no version of it to
+		// install, and swapping a catalog version under it would leave the owner's files beside
+		// a record that does not describe them (dev.go).
+		return fmt.Errorf("addons: %s was put on the device by hand; it is not updated from the catalog — replace its files to update it", id)
 	case rec.Own && fromHA:
 		// With the owner on the setup page or not at all, whatever the update asks for.
 		return ErrOwnSetup

@@ -8,6 +8,7 @@ var (
 	Root   = "/data/techo5-addons"
 	RunDir = "/run/techo5-addons"
 
-	// DevRoot is where hand-dropped add-ons to try live, beside the catalog (dev.go).
+	// DevRoot is where hand-dropped add-ons to try would live — but the dev folder is read on a
+	// Panel only, where the daemon is an ordinary app (dev.go); on an Echo nothing reads this.
 	DevRoot = "/data/techo5-addons-dev"
 )
