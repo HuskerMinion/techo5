@@ -55,7 +55,17 @@ type Manifest struct {
 	Title      string `json:"title,omitempty"`
 	Notes      string `json:"notes,omitempty"`
 	ReleaseURL string `json:"release_url,omitempty"`
+
+	// Expires is when the manifest stops being believed: mkmanifest -expires stamps it into the copy
+	// that is signed. Without it, an old manifest, signed as well as today's, could be served again to
+	// a unit for as long as it is newer than what the unit runs, and offer a release since replaced.
+	// A manifest without one (every release before it existed) is believed as before, and a daemon
+	// older than the field ignores it.
+	Expires time.Time `json:"expires,omitzero"`
 }
+
+// Expired is whether the manifest was stamped with an expiry that now is not before.
+func (m Manifest) Expired(now time.Time) bool { return !m.Expires.IsZero() && !now.Before(m.Expires) }
 
 // Binary is one build of a release. SHA256 and Size are both checked before anything is written: a
 // length that matches proves nothing, and neither proves the file came from us, which is what signing
@@ -64,6 +74,39 @@ type Binary struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
+
+	// Delta is, on a rootfs entry only, the same root filesystem as a per-file pack and its index
+	// (internal/update/delta, cmd/mkpack), so a unit can download only the files it does not have. A
+	// daemon without the delta client ignores it and fetches the tarball, as does one whose delta build
+	// fails for any reason.
+	Delta *Delta `json:"delta,omitempty"`
+}
+
+// Delta is the pack and the index of a rootfs. The index is believed through its sha256 here, and the
+// pack's blobs through theirs in the index.
+type Delta struct {
+	Index Binary `json:"index"`
+	Pack  Binary `json:"pack"`
+}
+
+// maxDeltaIndex bounds the index a manifest may offer: it is fetched whole before anything is planned.
+const maxDeltaIndex = 4 << 20
+
+// valid checks a delta entry is whole: an index the device can afford to read and a pack.
+func (d *Delta) valid(version, key string) error {
+	if d == nil {
+		return nil
+	}
+	if err := d.Index.valid(version, key+" delta index"); err != nil {
+		return err
+	}
+	if d.Index.Size > maxDeltaIndex {
+		return fmt.Errorf("update: the %s delta index for %s is %d bytes, more than %d", key, version, d.Index.Size, maxDeltaIndex)
+	}
+	if d.Index.Delta != nil || d.Pack.Delta != nil {
+		return fmt.Errorf("update: the %s delta for %s nests another", key, version)
+	}
+	return d.Pack.valid(version, key+" delta pack")
 }
 
 const flatArch = "arm64"
@@ -112,8 +155,14 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 	if err := json.Unmarshal(body, &m); err != nil {
 		return m, fmt.Errorf("update: reading the manifest at %s: %w", url, err)
 	}
+	if m.Expired(now()) {
+		return m, fmt.Errorf("update: the manifest for %s expired at %s; it has to be signed again before it is offered", m.Version, m.Expires.UTC().Format(time.RFC3339))
+	}
 	return m, m.Valid()
 }
+
+// now is the clock a manifest's expiry is read against (a stand-in in tests).
+var now = time.Now
 
 // channelURL is Channel.URL, a variable so a test can serve the channel itself.
 var channelURL = Channel.URL
@@ -203,6 +252,16 @@ func (m Manifest) Valid() error {
 
 	for a, b := range m.Binaries {
 		if err := b.valid(m.Version, a); err != nil {
+			return err
+		}
+		if b.Delta != nil {
+			return fmt.Errorf("update: the %s binary for %s carries a delta; only a rootfs does", a, m.Version)
+		}
+	}
+	// A rootfs entry is checked whole where it is installed (installRootfs); its delta, which a daemon
+	// with the delta client relies on, is checked here as well, so a release cannot sign a half one.
+	for key, b := range m.Rootfs {
+		if err := b.Delta.valid(m.Version, key); err != nil {
 			return err
 		}
 	}
