@@ -9,6 +9,7 @@ Lenovo files: the stock partitions are made here with the layout the real ones h
 """
 import hashlib
 import importlib.util
+import contextlib
 import io
 import os
 import shutil
@@ -460,6 +461,20 @@ class Checks(unittest.TestCase):
         bad[2 * SECTOR + 60] ^= 1
         with self.assertRaises(ins.GPTError):
             ins.read_gpt(bytes(bad))
+
+    def test_the_avb_question_takes_any_case_and_a_second_try(self):
+        answers = iter(['unlockd', 'Unlocked'])
+        saved = ins.interactive
+        ins.interactive = lambda: True
+        import builtins
+        real = builtins.input
+        builtins.input = lambda prompt='': next(answers)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                ins.confirm_avb()
+        finally:
+            builtins.input = real
+            ins.interactive = saved
 
     def test_seccfg(self):
         self.assertTrue(ins.seccfg_unlocked(seccfg(3)))

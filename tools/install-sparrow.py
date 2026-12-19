@@ -73,7 +73,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import (LET_ADD_HELP, LET_ADD_MARKER, Release, ask_name, ask_wifi,  # noqa: E402
                        check_gift, check_let_add, check_let_add_release, confirm, default_dir,
-                       fail, let_add_done, new_api_key, note, run_main, step,
+                       fail, interactive, let_add_done, new_api_key, note, run_main, step,
                        valid_api_key, wifi_conf, write_private)
 from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
 
@@ -223,9 +223,20 @@ class Mtk:
         cmds = ';'.join('%s %d %d %s' % op for op in ops)
         conf = {'cid': self.cid or '',
                 'gates': {w: [[os.path.join(folder, n), h] for n, h in g] for w, g in (gates or {}).items()}}
-        r = subprocess.run([self.python, '-c', MTK_RUNNER, self.mtk_py or '', cmds, json.dumps(conf)], cwd=folder,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        out = r.stdout.decode('utf-8', 'replace')
+        # mtkclient's own output (its progress bars too) is shown as it comes, and kept for the checks.
+        p = subprocess.Popen([self.python, '-u', '-c', MTK_RUNNER, self.mtk_py or '', cmds, json.dumps(conf)],
+                             cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        chunks = []
+        while True:
+            chunk = p.stdout.read1(4096) if hasattr(p.stdout, 'read1') else p.stdout.read(4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            sys.stdout.write(chunk.decode('utf-8', 'replace'))
+            sys.stdout.flush()
+        p.wait()
+        r = subprocess.CompletedProcess(p.args, p.returncode)
+        out = b''.join(chunks).decode('utf-8', 'replace')
         stopped = re.search(r'TECHO5 STOP: (.*)', out)
         if stopped:
             fail('stopped in the middle of %s: %s' % (what, stopped.group(1).strip()))
@@ -657,6 +668,23 @@ def write_checked(mtk, work, plan, what):
                 pass
 
 
+def confirm_avb():
+    """Asks once (a second time after a typo) whether the clock's verified boot is unlocked, which
+    nothing here can read; any case of UNLOCKED goes on. --avb-unlocked answers it beforehand."""
+    if not interactive():
+        fail('nobody is at the terminal to say whether AVB is unlocked: pass --avb-unlocked once it is')
+    for line in ["The clock's verified boot (AVB) has to be unlocked as well, from the XDA thread:",
+                 '  ' + XDA,
+                 'Nothing here can read that. Without it the clock does not start TECHO5, and the way back',
+                 'is the backup.']:
+        print('   ' + line)
+    for _ in range(2):
+        if input('   Type UNLOCKED to go on: ').strip().upper() == 'UNLOCKED':
+            return
+        print('   That was not UNLOCKED.')
+    fail('stopped; nothing was changed on the unit (--avb-unlocked skips this question)')
+
+
 def restore(a, mtk, parts, work):
     """--restore: this clock's backup written back (system_a, vbmeta_a, misc), and the start of userdata
     blanked as the AVB unlock leaves it, so Android formats it and sets itself up again. Each part is read
@@ -832,10 +860,7 @@ def main(argv=None):
              '   (docs/install-sparrow.md, "Before you start"). Nothing was written.' % XDA)
     note('bootloader unlocked (seccfg)')
     if not a.avb_unlocked and not a.dry_run:
-        confirm(a.force, ["The clock's verified boot (AVB) has to be unlocked as well, from the XDA thread:",
-                          '  ' + XDA,
-                          'Nothing here can read that. Without it the clock does not start TECHO5, and the way back',
-                          'is the backup.'], word='UNLOCKED')
+        confirm_avb()
     folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + uid))
     key_file = a.key_file or os.path.join(folder, 'home-assistant.key')
     wifi = None
