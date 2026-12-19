@@ -9,17 +9,20 @@
 // speaker. Each is restarted if it stops, after a pause that grows while it keeps stopping.
 //
 // A pause, a play and a skip on the device reach an AirPlay sender over DACP, its remote control
-// (dacp.go), so the phone pauses with the speaker and the track stays paused on the screen: until half
-// an hour after the phone ends its session, if it does not play again (airplayKeptFor). A pause on the
-// phone shows there too. Spotify Connect has no such way back, nor has an AirPlay sender whose session
-// names none: a pause on the device stops its track, and the phone plays on to a speaker that drops
-// what it sends until it goes quiet.
+// (dacp.go), or under AirPlay 2 through shairport-sync's own (askShairport), so the phone pauses with
+// the speaker and the track stays paused on the screen: until half an hour after the phone ends its
+// session, if it does not play again (airplayKeptFor). A pause on the phone shows there too. Spotify
+// Connect has no such way back, nor has a classic AirPlay sender whose session names none: a pause on
+// the device stops its track, and the phone plays on to a speaker that drops what it sends until it
+// goes quiet.
 //
 // Where the image carries it, AirPlay is AirPlay 2 (airplay.go), which an iPhone can group with other speakers;
 // otherwise, or when it will not start, it is the classic receiver, which plays on its own.
 //
 // AirPlay has been tried with an iPhone on a Show: playing, pausing and skipping from either end, and
-// stopping. Spotify Connect has been tried on a Show as well.
+// stopping. AirPlay 2 from an iPhone (Apple Music) on an Echo Dot 2nd gen: pause, play and next from
+// Home Assistant reach the phone through shairport-sync's D-Bus remote control; previous, and senders
+// other than Apple Music, not yet. Spotify Connect has been tried on a Show as well.
 package streaming
 
 import (

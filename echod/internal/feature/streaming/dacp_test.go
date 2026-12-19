@@ -741,6 +741,213 @@ func TestADiscEndsOnlyItsOwnSession(t *testing.T) {
 	}
 }
 
+// An AirPlay 2 session as shairport-sync 5.6.3 on a Raspberry Pi told of an iPhone's on 2026-11-29, and
+// the Echo Dot 2nd gen's 5.6.1 the same: no caps, but paus as it pauses, from the phone or asked from
+// here, and pres as it plays again; a skip asked from here is a pause and a play around the new song.
+// The session stays open, and a pause ending it is waited on.
+func TestAnAirPlay2PauseIsPausAndPres(t *testing.T) {
+	timers := keptTimers(t)
+	f := newFollowed()
+	f.follow(airplay2Session("192.0.2.10") + item("core", "minm", "Tush") + item("ssnc", "paus", ""))
+	if !f.pauses[len(f.pauses)-1] || !f.s.open || f.gone != 0 {
+		t.Fatalf("paused %v, open %v, gone %d: paus did not pause the session", f.pauses, f.s.open, f.gone)
+	}
+	f.follow(item("ssnc", "pres", "") + item("ssnc", "prsm", ""))
+	if f.pauses[len(f.pauses)-1] || f.s.starts.count() != 2 {
+		t.Errorf("paused %v, %d starts: pres did not play it again as one start", f.pauses, f.s.starts.count())
+	}
+	f.follow(item("ssnc", "paus", "") + item("ssnc", "pres", "") + item("core", "minm", "Next") + item("ssnc", "prsm", ""))
+	if f.pauses[len(f.pauses)-1] || !slices.Equal(f.titles, []string{"Tush", "Next"}) || f.gone != 0 {
+		t.Errorf("paused %v, titles %q, gone %d: a skip from here was not a pause and a play", f.pauses, f.titles, f.gone)
+	}
+	f.follow(item("ssnc", "paus", "") + item("ssnc", "pend", ""))
+	if len(*timers) != 1 || f.gone != 0 || len(f.titles) != 2 {
+		t.Errorf("%d waits, gone %d, titles %q: the paused session was not kept", len(*timers), f.gone, f.titles)
+	}
+}
+
+// Under AirPlay 2 the sender names no DACP remote, so a command goes to it through shairport-sync's own
+// remote control, while a session is open: not on the classic receiver, not once the session has
+// ended (its pend, shairport-sync starting afresh, the receiver stopping), not for a session another has
+// taken over from, and not where DACP can be asked. A disc from the phone's address is not the session
+// ending. shairport-sync failing is the command not taken.
+func TestAnAirPlay2SenderIsAskedThroughShairportSync(t *testing.T) {
+	keptTimers(t)
+	var called []string
+	fail := error(nil)
+	var f *followed
+	shairportTo(t, func(_ context.Context, method string) error {
+		called = append(called, method)
+		if method == "Pause" && fail == nil {
+			f.s.remote.senderPaused() // the phone pausing, as it says with paus
+		}
+		return fail
+	})
+	ap2 := func() *followed {
+		f = newFollowed()
+		f.s.remote.airplay2Runs(true)
+		return f
+	}
+
+	ap2()
+	if f.s.remote.control(media.TransportPause)() || len(called) != 0 {
+		t.Errorf("told %q before a session was open", called)
+	}
+	f.follow(airplay2Session("192.0.2.10"))
+	for _, tr := range []media.Transport{media.TransportPause, media.TransportPlay, media.TransportToggle,
+		media.TransportNext, media.TransportPrevious} {
+		if !f.s.remote.control(tr)() {
+			t.Errorf("%v not taken", tr)
+		}
+	}
+	if f.s.remote.control(media.TransportStop)() {
+		t.Error("a stop was taken")
+	}
+	if want := []string{"Pause", "Play", "PlayPause", "Next", "Previous"}; !slices.Equal(called, want) {
+		t.Errorf("called %q, want %q", called, want)
+	}
+
+	// shairport-sync failing.
+	called, fail = nil, errors.New("org.freedesktop.DBus.Error.ServiceUnknown")
+	if f.s.remote.control(media.TransportPause)() || len(called) != 1 {
+		t.Errorf("called %q: a failed call was taken", called)
+	}
+	fail = nil
+
+	// A command for a session another has taken over from.
+	called = nil
+	pause := f.s.remote.control(media.TransportPause)
+	f.follow(airplay2Session("198.51.100.7"))
+	if !pause() || len(called) != 0 {
+		t.Errorf("called %q: a command for the last session was passed to the next", called)
+	}
+
+	// A disc from the phone's address, as one of its other connections closes, leaves the session open.
+	called = nil
+	f = ap2()
+	f.follow(airplay2Session("192.0.2.10") + item("ssnc", "disc", "192.0.2.10"))
+	if !f.s.open || !f.s.remote.control(media.TransportPause)() || len(called) != 1 {
+		t.Errorf("open %v, called %q: a disc ended the session", f.s.open, called)
+	}
+
+	// The session ended: by its end, playing or paused, or by shairport-sync starting afresh.
+	for name, end := range map[string]string{
+		"pend":        item("ssnc", "pend", ""),
+		"paused pend": item("ssnc", "paus", "") + item("ssnc", "pend", ""),
+		"svna":        item("ssnc", "svna", ""),
+	} {
+		called = nil
+		f := ap2()
+		f.follow(airplay2Session("192.0.2.10") + end)
+		if f.s.remote.control(media.TransportPlay)() || len(called) != 0 {
+			t.Errorf("%s: called %q after the session ended", name, called)
+		}
+	}
+	// And by the receiver stopping (runAirPlayReceiver).
+	called = nil
+	f = ap2()
+	f.follow(airplay2Session("192.0.2.10"))
+	f.s.remote.forget()
+	if f.s.remote.control(media.TransportPlay)() || len(called) != 0 {
+		t.Errorf("called %q after the receiver stopped", called)
+	}
+
+	// The classic receiver.
+	called = nil
+	f = newFollowed()
+	f.follow(airplay2Session("192.0.2.10"))
+	if f.s.remote.control(media.TransportPause)() || len(called) != 0 {
+		t.Errorf("called %q on the classic receiver", called)
+	}
+
+	// A sender DACP reaches is asked over DACP.
+	allowLoopback(t)
+	var asked []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+	}))
+	t.Cleanup(srv.Close)
+	resolveTo(t, func(context.Context, string) (string, error) { return srv.Listener.Addr().String(), nil })
+	called = nil
+	f = ap2()
+	f.follow(item("ssnc", "clip", "192.0.2.10") + item("ssnc", "snam", "iPhone") + item("ssnc", "acre", "1122334455") +
+		item("ssnc", "daid", "0123456789ABCDEF") + item("ssnc", "pbeg", ""))
+	if !f.s.remote.control(media.TransportPause)() || len(called) != 0 {
+		t.Errorf("called %q for a sender DACP reaches", called)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(asked, []string{"/ctrl-int/1/pause"}) {
+		t.Errorf("asked %q over DACP", asked)
+	}
+}
+
+// shairport-sync's remote control answers a pause at once whether or not the sender acts on it, so a
+// pause through it is taken only once the sender says it has paused (paus) within shairportPauseWait;
+// one that ignores it (a Mac's system audio, some apps) is the pause not taken, and media stops the
+// track here instead, as for a sender nothing reaches. The session ending meanwhile is enough too. Only
+// a pause is waited on.
+func TestAnAirPlay2PauseIsTakenOnlyWhenTheSenderPauses(t *testing.T) {
+	keptTimers(t)
+	was := shairportPauseWait
+	shairportPauseWait = 50 * time.Millisecond
+	t.Cleanup(func() { shairportPauseWait = was })
+	var answer func(*followed)
+	var f *followed
+	shairportTo(t, func(_ context.Context, method string) error {
+		if method == "Pause" && answer != nil {
+			answer(f)
+		}
+		return nil
+	})
+	open := func(a func(*followed)) {
+		f, answer = newFollowed(), a
+		f.s.remote.airplay2Runs(true)
+		f.follow(airplay2Session("192.0.2.10") + item("core", "minm", "Tush"))
+	}
+
+	open(nil)
+	start := time.Now()
+	if f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause the sender ignored was taken")
+	}
+	if took := time.Since(start); took < shairportPauseWait {
+		t.Errorf("gave up after %v, before shairportPauseWait", took)
+	}
+
+	open(func(f *followed) { f.follow(item("ssnc", "paus", "")) })
+	if !f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause the sender took at once was not taken")
+	}
+
+	done := make(chan struct{})
+	open(func(f *followed) {
+		go func() {
+			defer close(done)
+			time.Sleep(shairportPauseWait / 5)
+			f.follow(item("ssnc", "paus", ""))
+		}()
+	})
+	if !f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause the sender took a moment later was not taken")
+	}
+	<-done
+
+	open(func(f *followed) { f.follow(item("ssnc", "pend", "")) })
+	if !f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause whose session ended meanwhile was not taken")
+	}
+
+	open(nil)
+	start = time.Now()
+	if !f.s.remote.control(media.TransportNext)() || time.Since(start) >= shairportPauseWait {
+		t.Error("a skip was waited on")
+	}
+}
+
 // followed is a session as the tests follow it: what it passed on to the track and the screen, and how
 // many times it took the sender as gone.
 type followed struct {
@@ -770,6 +977,15 @@ func pausedAndGone(token, id, addr, title string) string {
 	return item("ssnc", "acre", token) + item("ssnc", "daid", id) + item("ssnc", "clip", addr) + item("ssnc", "pbeg", "") +
 		item("ssnc", "dapo", "\x00\x00\xf0\x9b") + item("ssnc", "prsm", "") + item("core", "minm", title) +
 		item("ssnc", "PICT", "cover") + item("core", "caps", "\x01") + item("core", "caps", "\x02") + item("ssnc", "pend", "")
+}
+
+// airplay2Session is an AirPlay 2 session starting, as shairport-sync 5.6.3 on a Raspberry Pi told of an
+// iPhone's (and the Echo Dot 2nd gen's 5.6.1 the same): the client's address before the sender names
+// itself, and no DACP-ID or token.
+func airplay2Session(addr string) string {
+	return item("ssnc", "conn", addr) + item("ssnc", "clip", addr) + item("ssnc", "cdid", "AA:BB:CC:DD:EE:FF") +
+		item("ssnc", "cmac", "AA:BB:CC:DD:EE:FF") + item("ssnc", "cmod", "iPhone17,1") + item("ssnc", "snam", "iPhone") +
+		item("ssnc", "abeg", "") + item("ssnc", "pbeg", "") + item("ssnc", "styp", "Buffered") + item("ssnc", "svip", "192.0.2.44")
 }
 
 // keptTimers stands in for the timer that ends the wait for a paused sender, for the length of the
@@ -819,4 +1035,12 @@ func resolveTo(t *testing.T, f func(context.Context, string) (string, error)) {
 	was := dacpResolve
 	dacpResolve = f
 	t.Cleanup(func() { dacpResolve = was })
+}
+
+// shairportTo stands in for shairport-sync's remote control for the length of the test.
+func shairportTo(t *testing.T, f func(context.Context, string) error) {
+	t.Helper()
+	was := shairportCall
+	shairportCall = f
+	t.Cleanup(func() { shairportCall = was })
 }
