@@ -20,6 +20,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/feedback"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -384,7 +385,7 @@ func (u *Firmware) Install(ctx context.Context) {
 		slog.Info("install already running; the second request was ignored", "version", found.Version)
 		return
 	}
-	working := led.Get().Busy().Start(led.WorkUpdate)
+	working := updateRing(config.Get())
 	defer working.Done()
 
 	u.progress(found, 0)
@@ -524,4 +525,15 @@ func (u *Firmware) Entities() []esphome.Entity {
 		entities = append(entities, u.rollback, u.other)
 	}
 	return entities
+}
+
+// updateRing starts the chase that says an install is running, unless every ring effect is None
+// (config.RingEffectsNone): somebody who has turned every one of them off keeps the ring dark through
+// an update too, and Home Assistant's update card still shows the progress (techo5-dot#134). Busy work
+// dims in quiet hours on its own. Nil when nothing was started; Done on nil does nothing.
+func updateRing(c config.Config) *led.Task {
+	if wakeword.RingEffectsNone(c) {
+		return nil
+	}
+	return led.Get().Busy().Start(led.WorkUpdate)
 }

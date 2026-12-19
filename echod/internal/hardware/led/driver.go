@@ -209,12 +209,19 @@ func (d *Driver) HoldOnStop(c Color) {
 
 // Close leaves the ring as it should be found. Nothing renders after this: the loop has stopped, so
 // this writes the hardware directly.
+//
+// A held color is a status indication like the work that led to it, so in quiet hours it is held at
+// the same dimmed brightness (techo5-dot#134): nothing runs to dim it later.
 func (d *Driver) Close() error {
 	d.mu.Lock()
 	hold := d.hold
 	d.mu.Unlock()
 
-	return d.ring.SetSegments(Solid(hold))
+	frame := Solid(hold)
+	if d.isQuiet() {
+		frame = dimSegments(frame)
+	}
+	return d.ring.SetSegments(frame)
 }
 
 // Busy is how anything says the device is working on something. Shared, so several things working at

@@ -20,6 +20,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
@@ -165,12 +166,22 @@ func run(ctx context.Context, group *service.Group, restarting *string) error {
 		slog.Info("restarting", "why", why)
 
 		// Something is coming back, so the ring says so rather than going dark for the gap.
-		led.Get().HoldOnStop(led.UpdateColor)
+		led.Get().HoldOnStop(restartHold(config.Get()))
 
 		stop()
 		resident.StopASP()
 		return <-done
 	}
+}
+
+// restartHold is the color the ring holds while echod is gone for a restart: the update teal, or dark
+// when every ring effect is None (config.RingEffectsNone), so a ring kept dark on purpose is not lit by
+// a restart (techo5-dot#134). In quiet hours the driver dims what is held.
+func restartHold(c config.Config) led.Color {
+	if wakeword.RingEffectsNone(c) {
+		return led.Color{}
+	}
+	return led.UpdateColor
 }
 
 // selinuxContext is the domain echod is running in, which decides what it may touch. Logging it makes

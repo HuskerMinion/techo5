@@ -82,3 +82,34 @@ func (w RingWriter) NoWaitWalk(v bool) error {
 func (w RingWriter) Light(v Light) error {
 	return w.st.Update(func(c *Config) { c.Ring.Light = v })
 }
+
+// RingEffectsNone reports whether every ring effect the device offers is None, which is how somebody
+// says they want the ring to show nothing on its own: then a firmware update and the restart after it
+// leave the ring dark too, rather than being the one light left on (techo5-dot#134).
+//
+// "Every ring effect" is every effect select, and nothing else:
+//   - for each of the first slots wake word slots (feature/wakeword offers them all, each with a Wake
+//     button that opens a turn on it whether or not it has a word): the wake word effect, and the
+//     thinking and replying effects. An override left at Default ("") shows the wake word effect, so
+//     it is None when that is. A slot never saved is at its defaults, whose wake word effect is not
+//     None.
+//   - Ring on failure (Trouble), Ring follows the room (Reaction) and Ring while muted (Muted).
+//
+// Not the light entity (Light), which is a light somebody turns on rather than an indication, and not
+// the boot animation, which has its own switch (NoWaitWalk). None is stored as "" on the plain effect
+// lists and as "None" on the overrides, where "" is Default; either spelling counts on both.
+func (c Config) RingEffectsNone(slots int) bool {
+	none := func(effect string) bool { return effect == "" || effect == "None" }
+
+	for _, w := range c.Wake.Slots(slots) {
+		if !none(w.Effect) {
+			return false
+		}
+		for _, phase := range []string{w.ThinkingEffect, w.ReplyingEffect} {
+			if phase != "" && phase != "None" {
+				return false
+			}
+		}
+	}
+	return none(c.Ring.Trouble) && none(c.Ring.Reaction) && none(c.Ring.Muted)
+}

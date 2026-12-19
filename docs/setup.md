@@ -1858,7 +1858,10 @@ Each wake word's own settings are on a sub-device of its own in Home Assistant, 
 - **Wake word threshold (playing)**: its independent threshold during playback (see above).
 - **Wake word tone**: the sound it makes when it wakes.
 - **Wake word effect**, **Thinking effect** and **Replying effect**: what the ring shows (the Dot
-  only: a Show or Spot has no ring).
+  only: a Show or Spot has no ring). With all three set to None for both wake words, and **Ring on
+  failure**, **Ring follows the room** and **Ring while muted** set to None too, a firmware update
+  also leaves the ring dark: no teal chase while it installs and no teal ring through the restart.
+  Otherwise the update ring shows, dimmed during quiet hours.
 - **Reply delivery**: when the device starts on the answer, which always comes at full quality from the
   address Home Assistant serves it at. *Whole file* (the default) fetches it once the agent has
   written it, with a fixed cushion; *Streamed* does the same through the **Reply buffer** you set;

@@ -42,6 +42,10 @@ func Chime(slot int, followUp bool) {
 func ThinkingEffect(slot int) string { return saved(slot).ThinkingEffect }
 func ReplyingEffect(slot int) string { return saved(slot).ReplyingEffect }
 
+// RingEffectsNone is whether every ring effect of c is None (config.RingEffectsNone), counting every
+// slot this device offers.
+func RingEffectsNone(c config.Config) bool { return c.RingEffectsNone(Slots) }
+
 // Tones reports whether the turn makes a sound as it opens, now: a slot set to no tone does not,
 // neither does a follow-up on a slot told not to chime, and neither does any slot in quiet hours. The
 // ring is still shown either way.
