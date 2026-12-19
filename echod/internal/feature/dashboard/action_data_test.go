@@ -44,3 +44,24 @@ func TestAnESPHomeActionIsNotGivenTheCardsEntity(t *testing.T) {
 		}
 	}
 }
+
+// A card's toggle on a scene turns it on, and on a button presses it, as Home Assistant's own frontend
+// does: homeassistant.toggle looks for the domain's toggle, which neither has, and did nothing.
+func TestAToggleOnASceneOrAButtonDoesWhatItCan(t *testing.T) {
+	var card raw
+	if err := json.Unmarshal([]byte(`{"tap_action": {"action": "toggle"}}`), &card); err != nil {
+		t.Fatal(err)
+	}
+	for entity, want := range map[string]string{
+		"scene.office_focus":     "scene.turn_on",
+		"button.doorbell_chime":  "button.press",
+		"input_button.feed_cat":  "input_button.press",
+		"light.office_overhead":  "homeassistant.toggle",
+		"switch.adaptive_office": "homeassistant.toggle",
+	} {
+		a := actionOf(card, entity)
+		if a == nil || a.Service != want || a.Entity != entity {
+			t.Errorf("a toggle on %s calls %+v, want %s", entity, a, want)
+		}
+	}
+}

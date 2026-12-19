@@ -638,7 +638,7 @@ func actionOf(m raw, entity string) *Action {
 		if entity == "" {
 			return &Action{}
 		}
-		return &Action{Entity: entity, Service: "homeassistant.toggle"}
+		return &Action{Entity: entity, Service: toggleService(entity)}
 	case "call-service", "perform-action":
 		service := str(tap, "perform_action")
 		if service == "" {
@@ -667,6 +667,20 @@ func actionOf(m raw, entity string) *Action {
 		return a
 	}
 	return nil
+}
+
+// toggleService is what a card's toggle calls for entity. homeassistant.toggle calls the entity's own
+// domain's toggle, and a scene or a button has none, so a toggle on one did nothing; Home Assistant's
+// frontend turns a scene on and presses a button instead (turnOnOffEntity), and so does the device.
+func toggleService(entity string) string {
+	domain, _, _ := strings.Cut(entity, ".")
+	switch domain {
+	case "scene":
+		return "scene.turn_on"
+	case "button", "input_button":
+		return domain + ".press"
+	}
+	return "homeassistant.toggle"
 }
 
 func listOf(v any) []string {

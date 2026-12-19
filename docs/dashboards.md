@@ -172,7 +172,8 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
 **Drawn dashboards**
 
 - **Tap** a tile or a row to do what it says: lights, switches and fans toggle, covers open or close,
-  players play or pause, scenes and scripts run, a card's own tap action does what it is set to.
+  players play or pause, scenes and scripts run, a card's own tap action does what it is set to (a
+  *Toggle* on a scene turns it on, and on a button presses it, as in Home Assistant).
 - **Slide** a finger along a light, cover, thermostat, fan or media player to set its brightness,
   position, temperature, speed or volume. A fan slides only when it can set its speed, and it moves in
   the steps the fan takes. The tile fills as you slide, and it is set when you let go. A tile
