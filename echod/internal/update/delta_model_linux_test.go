@@ -220,7 +220,7 @@ func TestTheTarballDownloadKeepsAMarginOnUBIFS(t *testing.T) {
 	}
 }
 
-// Bench round 2 ([review]'s overlay): slot b is filled from a tarball, committed, and the unit switched
+// Bench round 2: slot b is filled from a tarball, committed, and the unit switched
 // back to a, the way an install from a computer or an older ramdisk leaves it, with nothing told about a
 // record. stale: b kept a record from the delta-built tree before (640 of 640 KiB), which no longer
 // applies; absent: b has no record and its 1400 KiB give back 630. In both, emptying b does not make the
@@ -326,7 +326,7 @@ func TestALegacySpareFromATarballStillMakesRoom(t *testing.T) {
 	}
 }
 
-// Bench round 3 ([review]'s TestReviewBenchLinks): slot b has a record that holds (its tree took 288
+// Bench round 3 (TestBenchLinks): slot b has a record that holds (its tree took 288
 // KiB for its 640 KiB of own bytes) and also a name for a 760 KiB file of slot a's that compresses to
 // almost nothing. Slot a drops that name (a slot replaced drops its links), so the file becomes b's own:
 // b's own bytes more than double while its list, and so its record, stay as they were. Crediting the new

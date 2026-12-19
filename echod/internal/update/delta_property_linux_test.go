@@ -124,9 +124,9 @@ func randomStore(t *testing.T, seed uint64) {
 	}
 }
 
-// [review]'s TestReviewBenchLinks, kept: a file b shared with a becomes b's own when a drops its link,
+// TestBenchLinks: a file b shared with a becomes b's own when a drops its link,
 // and b's record, measured on its other files, must not lend that file its ratio. The good slot stays.
-func TestReviewBenchLinks(t *testing.T) {
+func TestBenchLinks(t *testing.T) {
 	rig, m := modelRig(t, 140<<10)
 	slots := filepath.Join(rig.root, "slots")
 	b := filepath.Join(slots, "b")
@@ -156,10 +156,10 @@ func TestReviewBenchLinks(t *testing.T) {
 	}
 }
 
-// [review]'s TestReviewMix, kept: b's own files change from an incompressible one (measured) to one that
+// TestOwnFileMix: b's own files change from an incompressible one (measured) to one that
 // compresses to almost nothing, its list unchanged and its own bytes smaller, equal or larger. The credit
 // follows the files that are its own now, and the good slot stays.
-func TestReviewMix(t *testing.T) {
+func TestOwnFileMix(t *testing.T) {
 	for _, inherit := range []int{0, 640, 1280} {
 		t.Run(fmt.Sprint(inherit), func(t *testing.T) {
 			rig, m := modelRig(t, 400<<10)

@@ -691,7 +691,7 @@ func TestRoomIsAskedForBeforeEachFile(t *testing.T) {
 }
 
 // The running slot's list is evidence for a rollback: one that is there and cannot be read is kept as it
-// is and stops the delta, never replaced by a list of what this build links. ([review]'s sequence.)
+// is and stops the delta, never replaced by a list of what this build links.
 func TestAnUnreadableRunningListIsKeptAndStopsTheDelta(t *testing.T) {
 	rig := newDeltaRig(t, "v1.9.0")
 	set(t, &storeDir, filepath.Dir(rig.root))
