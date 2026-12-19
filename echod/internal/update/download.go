@@ -287,9 +287,10 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	resp, err := clientOf(ctx).Do(req)
 	if err != nil {
 		err = saidErr(ctx, err)
-		if errors.Is(err, ErrOwnRefused) {
+		if errors.Is(err, ErrOwnRefused) || errors.Is(err, ErrClock) {
 			// An address the rules for an add-on of the owner's own turn away is turned away the same
-			// on every try.
+			// on every try, and an https hop before the clock is set says so at once, as a direct
+			// https address does, rather than after minutes of retries.
 			return have, have, final(fmt.Errorf("update: fetching %s: %w", at, err))
 		}
 		return have, have, stalled(ctx, fmt.Errorf("update: fetching %s: %w", at, err))
