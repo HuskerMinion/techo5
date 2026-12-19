@@ -127,6 +127,15 @@ func (w *wasmProc) run(code []byte, sp spec) {
 		stream = w.outW
 		go func() {
 			serveErr = sp.Serve(apiStream{in: w.inW, out: w.outR})
+			if serveErr != nil {
+				// The grant was refused at the door (or the server failed): say why in the
+				// add-on's log — a module that never gets an answer would otherwise show as
+				// running with an empty log — and close the stream under it, so a module
+				// waiting on its first write wakes to a closed pipe instead of hanging.
+				fmt.Fprintf(sp.Out, "the add-on API refused this add-on: %v\n", serveErr)
+				w.inW.Close()
+				w.outW.Close()
+			}
 			close(served)
 		}()
 	} else {
@@ -141,7 +150,9 @@ func (w *wasmProc) run(code []byte, sp spec) {
 	}
 	w.mu.Lock()
 	w.err = err
-	if serveErr != nil && err == nil {
+	if serveErr != nil {
+		// A refusal at the door is the reason the add-on is gone: the module only died because
+		// the stream it waited on was closed as refused. Say that, not the wake-up.
 		w.err = serveErr
 	}
 	w.mu.Unlock()

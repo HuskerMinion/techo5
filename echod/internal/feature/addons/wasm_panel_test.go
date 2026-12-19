@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,13 +237,16 @@ func TestWasmStop(t *testing.T) {
 	}
 	var log bytes.Buffer
 	// A Serve that reads and never answers: the module says hello, then waits for the welcome that
-	// only Stop will end.
+	// only Stop will end. The stream ending is the stream's end, not a refusal: Serve answers nil.
 	sp := spec{
 		ID:   "meals",
 		Path: path,
 		Out:  &log,
 		Serve: func(rw io.ReadWriteCloser) error {
 			_, err := io.Copy(io.Discard, rw)
+			if errors.Is(err, io.ErrClosedPipe) {
+				return nil
+			}
 			return err
 		},
 	}
@@ -271,3 +276,61 @@ func TestWasmMissing(t *testing.T) {
 		t.Fatal("a missing module started")
 	}
 }
+
+// A grant the API refuses at the door — one asking for panel, audio.play, video_stream, mic.listen
+// or library.read, which a stream cannot carry — must not leave the module hung: ServePipe closes
+// the stream as it refuses, the module wakes to a dead stream and goes, and the refusal is said in
+// the add-on's log and as the reason it ended. Before, the module blocked on its first write and
+// the card showed it running with an empty log forever.
+func TestWasmRefusedGrantDoesNotHang(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "meals.wasm")
+	if err := os.WriteFile(path, miniHelloWasm(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := serve.New(filepath.Join(dir, "run"), quietDevice{}, nil)
+	// The module's stderr and the refusal note both land in the log, from different goroutines.
+	var mu sync.Mutex
+	var log bytes.Buffer
+	sp := spec{
+		ID:       "meals",
+		Path:     path,
+		MemoryMB: 8,
+		Out:      writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return log.Write(p) }),
+		Env:      []string{addonapi.EnvStdio + "=1", "TECHO5_ADDON=meals"},
+		Serve: func(rw io.ReadWriteCloser) error {
+			return srv.ServePipe(serve.Grant{ID: "meals", UID: 1001, Caps: []string{addonapi.CapPanel}}, rw)
+		},
+	}
+	p, err := runWasm(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a refused grant ended cleanly")
+		}
+		if !errors.Is(err, serve.ErrStreamCaps) {
+			t.Errorf("the module ended with %v, want the refusal", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the module hung on its first write: the refused grant never closed its stream")
+	}
+	mu.Lock()
+	got := log.String()
+	mu.Unlock()
+	if !strings.Contains(got, "refused this add-on") || !strings.Contains(got, addonapi.CapPanel) {
+		t.Errorf("the log does not say the refusal and its reason: %q", got)
+	}
+	if srv.Connected("meals") != 0 {
+		t.Error("the refused grant left a connection behind")
+	}
+}
+
+// writerFunc is an io.Writer from a function, for the log above.
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
