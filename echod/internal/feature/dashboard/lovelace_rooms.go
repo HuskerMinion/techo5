@@ -1,0 +1,260 @@
+//go:build !dot
+
+package dashboard
+
+import "strings"
+
+// A dashboard drawn a room at a time (Dashboard as Rooms): each section of a sections view that has a
+// heading card is a room, a page of its own with no scrolling. What goes where is read from the kinds
+// of card, not their order, so a section is laid out in Home Assistant's editor as the owner likes and
+// still looks like a room in a browser:
+//
+//   - the heading card is the room's name;
+//   - its badges that do nothing when touched are the sensor line, and those with an action (a tap, a
+//     hold or a double tap that is not none, as Home Assistant's own badge decides it is a button) are
+//     round mode buttons;
+//   - the tiles directly in the section are the big tile, one at a time;
+//   - the first grid (or horizontal stack) is the row of small tiles.
+//
+// Anything else in the section is left out of the room, so a graph or a markdown card can stay on the
+// dashboard for the browser without getting in the way here.
+
+// Room is one room of the page.
+type Room struct {
+	Name string
+	// Sensors and Modes are the heading's badges: Value is the words the badge shows (its state, as a
+	// rule), Icon its icon, empty where the badge shows none. A mode's Tap is its badge's tap, nil for
+	// one that only holds or double-taps; a sensor's is always nil.
+	Sensors []Tile
+	Modes   []Tile
+	// Big are the section's own tiles, shown one at a time; Small the tiles of its grid.
+	Big   []Tile
+	Small []Tile
+}
+
+// roomNode is a section compiled as a room.
+type roomNode struct {
+	name    textRef
+	vis     []cond // the section's visibility
+	sensors []badge
+	modes   []badge
+	big     []node
+	small   node
+}
+
+// badge is one of a heading card's badges.
+type badge struct {
+	item   tileItem
+	conds  []cond
+	noIcon bool // show_icon: false
+	// words is what the badge shows beside its icon: "state" (the default), "name", both, or neither.
+	state, name bool
+}
+
+// roomOf compiles a section as a room, nil for a section without a heading card, which is no room.
+func (c *compiler) roomOf(section raw) *roomNode {
+	cards, _ := section["cards"].([]any)
+	var r *roomNode
+	var big []node
+	var small node
+	for _, item := range cards {
+		card, ok := item.(raw)
+		if !ok {
+			continue
+		}
+		kind := str(card, "type")
+		switch {
+		case kind == "heading" && r == nil:
+			title := str(card, "heading")
+			if title == "" {
+				title = str(card, "title")
+			}
+			r = &roomNode{name: c.render(title, "")}
+			// Home Assistant took badges as entities before 2024.11, and still reads them, after the
+			// badges, as it moves them over.
+			for _, key := range []string{"badges", "entities"} {
+				list, _ := card[key].([]any)
+				for _, v := range list {
+					b, ok := c.badgeOf(v)
+					if !ok {
+						continue
+					}
+					if hasActions(v) {
+						r.modes = append(r.modes, b)
+					} else {
+						b.item.action = &Action{}
+						r.sensors = append(r.sensors, b)
+					}
+				}
+			}
+		case entityCards[kind]:
+			if n := c.card(card); n != nil {
+				big = append(big, n)
+			}
+		case (kind == "grid" || kind == "horizontal-stack") && small == nil:
+			small = c.card(card)
+		}
+	}
+	if r == nil {
+		return nil
+	}
+	r.big, r.small = big, small
+	r.vis = c.conditions(section["visibility"], "")
+	return r
+}
+
+// badgeOf compiles one heading badge: an entity's (a bare entity id, or type entity) or a button's.
+func (c *compiler) badgeOf(v any) (badge, bool) {
+	if e, ok := v.(string); ok {
+		c.follow(e)
+		return badge{item: tileItem{entity: e, action: &Action{}}, state: true}, true
+	}
+	m, ok := v.(raw)
+	if !ok {
+		return badge{}, false
+	}
+	b := badge{conds: c.conditions(m["visibility"], str(m, "entity"))}
+	if show, ok := m["show_icon"].(bool); ok && !show {
+		b.noIcon = true
+	}
+	switch str(m, "type") {
+	case "", "entity":
+		e := str(m, "entity")
+		if e == "" {
+			return badge{}, false
+		}
+		c.follow(e)
+		b.item = tileItem{entity: e, name: badgeName(m["name"]), icon: str(m, "icon"), color: cardColorOf(m)}
+		b.state, b.name = badgeWords(m)
+	case "button":
+		b.item = tileItem{name: str(m, "text"), icon: str(m, "icon"), fixed: true}
+		b.name = b.item.name != ""
+		b.noIcon = b.noIcon || b.item.icon == "" // Home Assistant draws a button's icon only when it has one
+	default:
+		return badge{}, false
+	}
+	// A badge does nothing unless it says so: Home Assistant's default is none for all three.
+	b.item.action = actionOf(m, b.item.entity)
+	if b.item.action == nil {
+		b.item.action = &Action{} // none, or what the device cannot do (more-info)
+	}
+	return b, true
+}
+
+// badgeName is a badge's name when it gives one as words; the newer forms (a list of the entity's,
+// device's and area's names) leave the entity's own.
+func badgeName(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// badgeWords is which words an entity badge shows: its content (state, name, or both), or before
+// content was added, show_state and state_content. The state alone when it says nothing.
+func badgeWords(m raw) (state, name bool) {
+	if show, ok := m["show_state"].(bool); ok && !show {
+		return false, false
+	}
+	content, ok := m["content"]
+	if !ok {
+		content, ok = m["state_content"]
+	}
+	if !ok {
+		return true, false
+	}
+	for _, w := range listOf(content) {
+		switch w {
+		case "state":
+			state = true
+		case "name":
+			name = true
+		}
+	}
+	return state, name
+}
+
+// hasActions is whether a badge does anything when touched, as Home Assistant decides it (hasAction):
+// a tap, a hold or a double tap whose action is other than none.
+func hasActions(v any) bool {
+	m, ok := v.(raw)
+	if !ok {
+		return false
+	}
+	for _, key := range []string{"tap_action", "hold_action", "double_tap_action"} {
+		if a, ok := m[key].(raw); ok && str(a, "action") != "" && str(a, "action") != "none" {
+			return true
+		}
+	}
+	return false
+}
+
+// tile is the badge as it is now, false while its conditions hide it.
+func (b badge) tile(l look) (Tile, bool) {
+	if !all(b.conds, l) {
+		return Tile{}, false
+	}
+	t := b.item.tile(l, "")
+	var words []string
+	if b.name && t.Name != "" {
+		words = append(words, t.Name)
+	}
+	if b.state && t.Value != "" {
+		words = append(words, t.Value)
+	}
+	t.Value = strings.Join(words, " · ")
+	if b.noIcon {
+		t.Icon = ""
+	}
+	return t, true
+}
+
+// room is the room as it is now, false while its section's conditions hide it.
+func (r roomNode) room(l look) (Room, bool) {
+	if !all(r.vis, l) {
+		return Room{}, false
+	}
+	out := Room{Name: r.name.get(l.rendered)}
+	for _, b := range r.sensors {
+		if t, ok := b.tile(l); ok {
+			out.Sensors = append(out.Sensors, t)
+		}
+	}
+	for _, b := range r.modes {
+		if t, ok := b.tile(l); ok {
+			out.Modes = append(out.Modes, t)
+		}
+	}
+	// The section's tiles are under its name, as the cards layout has them under its heading: an
+	// entity's own name is shown without the room's in front of it.
+	under := l
+	under.room = out.Name
+	for _, n := range r.big {
+		out.Big = append(out.Big, tilesOf(n, under)...)
+	}
+	if r.small != nil {
+		out.Small = tilesOf(r.small, under)
+	}
+	return out, true
+}
+
+// tilesOf is the tiles a compiled card draws now, leaving out whatever else it draws.
+func tilesOf(n node, l look) []Tile {
+	var out []Tile
+	for _, b := range n.blocks(l) {
+		out = append(out, b.Tiles...)
+	}
+	return out
+}
+
+// rooms is the view as rooms, the ones its conditions show.
+func (l *lovelaceSource) rooms(lk look) []Room {
+	l.mu.Lock()
+	rooms := l.roomNodes
+	l.mu.Unlock()
+	var out []Room
+	for _, r := range rooms {
+		if room, ok := r.room(lk); ok {
+			out = append(out, room)
+		}
+	}
+	return out
+}

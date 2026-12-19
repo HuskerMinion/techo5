@@ -242,8 +242,11 @@ type Element struct {
 // Drawn is the page as it stands.
 type Drawn struct {
 	Sections []Section
-	Theme    Theme
-	Problem  string
+	// Rooms is the page a room at a time, while Dashboard as is Rooms and the dashboard has any (a
+	// section with a heading card); empty, the page is drawn as Sections.
+	Rooms   []Room
+	Theme   Theme
+	Problem string
 	// Connect is a Problem that is the device having no access to Home Assistant: the screen offers
 	// the way to the setup page's Connect to Home Assistant with it (#567).
 	Connect bool
@@ -273,6 +276,11 @@ type needs struct {
 type forecastWant struct{ entity, kind string }
 
 func (w forecastWant) key() string { return w.entity + "|" + w.kind }
+
+// roomSource is a source that can be drawn a room at a time: one of Home Assistant's dashboards.
+type roomSource interface {
+	rooms(l look) []Room
+}
 
 // look is everything a source draws from.
 type look struct {
@@ -1092,8 +1100,9 @@ func (s *session) followPrecision(subscribing, conn context.Context, live *hass.
 // publish rebuilds the page from what has arrived, and says there is something new to draw.
 func (s *session) publish() {
 	s.mu.Lock()
-	sections := s.src.sections(look{states: s.states, rendered: s.rendered, history: s.history, pictures: s.pictures,
-		precision: s.precision, width: s.width, ha: s.ha, forecasts: s.forecasts, now: time.Now()})
+	lk := look{states: s.states, rendered: s.rendered, history: s.history, pictures: s.pictures,
+		precision: s.precision, width: s.width, ha: s.ha, forecasts: s.forecasts, now: time.Now()}
+	sections := s.src.sections(lk)
 	for i := range sections {
 		for j := range sections[i].Blocks {
 			b := &sections[i].Blocks[j]
@@ -1106,6 +1115,18 @@ func (s *session) publish() {
 		}
 	}
 	s.view.Sections = sections
+	s.view.Rooms = nil
+	if r, ok := s.src.(roomSource); ok && config.Get().Dashboard.Rooms {
+		s.view.Rooms = r.rooms(lk)
+		for i := range s.view.Rooms {
+			room := &s.view.Rooms[i]
+			for _, tiles := range [][]Tile{room.Modes, room.Big, room.Small} {
+				for k := range tiles {
+					s.pendingOn(&tiles[k])
+				}
+			}
+		}
+	}
 	s.view.Version++
 	if s.hold != nil && s.ready() {
 		s.hold = nil

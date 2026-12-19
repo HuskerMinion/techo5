@@ -45,6 +45,11 @@ type Dashboard struct {
 	// Layout is how a drawn dashboard's tile sets its badge and words on the Show: empty for the name
 	// beside the badge, or "below", the badge and state along the top and the name under them.
 	Layout string `json:"layout,omitempty"`
+
+	// Rooms draws a drawn dashboard a room at a time rather than as cards: each section of a sections
+	// view that starts with a heading is a room, its name, its sensors and its modes from the heading
+	// and its badges, a big tile from the section's own tiles and a row of small ones from its grid.
+	Rooms bool `json:"rooms,omitempty"`
 }
 
 // DashboardChoice is one dashboard view: how a list names it, and its path.
