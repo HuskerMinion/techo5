@@ -106,7 +106,7 @@ func Make(tarball io.Reader, version, board string, pack io.Writer) (*Made, erro
 		case tar.TypeLink:
 			e.Type, e.Link = TypeHardlink, tarPath(hdr.Linkname)
 			e.Mode, e.UID, e.GID = 0, 0, 0 // the file's own
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg, '\x00': // '\x00' is the old regular-file flag (tar.TypeRegA, deprecated), still seen in old tarballs
 			if hdr.Size > MaxFileSize {
 				return nil, fmt.Errorf("delta: %q is %d bytes", p, hdr.Size)
 			}
