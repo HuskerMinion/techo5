@@ -26,10 +26,13 @@ import (
 // is what lets the Echo Dot 4th and 5th gen with Fire OS kept take an update beside the running slot.
 //
 // Nothing of the other slot is touched until the index is fetched and checked, the build is planned and
-// the room for it is known to be there: a failure before that leaves the slot a rollback would go to as
-// it was, and the update goes on from the tarball as it always has. From the moment the slot is emptied
-// until the whole tree is proved against the index it has no state file, so no boot path ever takes it
-// half built; any failure empties it, and the tarball path runs.
+// the room for it is known to be there: a failure up to that point (no index, a refused one, no room, a
+// cut connection while the index downloads) leaves the slot a rollback would go to as it was, and the
+// update goes on from the tarball as it always has. The changed files are then downloaded into that slot,
+// so it is emptied first: a failure from there on (a connection cut while the pack downloads included)
+// leaves it empty, as the tarball path leaves it once its download is complete. From the moment the slot
+// is emptied until the whole tree is proved against the index it has no state file, so no boot path ever
+// takes it half built; any failure empties it, and the tarball path runs.
 
 var (
 	// deltaBoard is true on the boards whose updates may be built from a pack: the Echo Dot 4th and
@@ -154,12 +157,18 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	if err != nil {
 		return err
 	}
+	// Which blobs are held in memory and which spooled is decided once, here, so the room counted below is
+	// the room the build takes whatever the memory does meanwhile.
+	inMemory := map[int64]bool{}
+	for _, s := range plan.Blobs() {
+		inMemory[s.Offset] = blobInMemory(s.Length)
+	}
 	slog.Info("update: delta plan", "version", m.Version, "slot", target, "fetch_files", plan.Fetched,
 		"fetch_bytes", plan.FetchBytes, "linked", plan.Linked, "copied", plan.Copied, "write_bytes", plan.WriteBytes)
 	// The room is what is free now and what emptying the other slot frees (only what it does not share
 	// with the running slot: dirSize).
 	if free := freeAt(slotsDir); free >= 0 {
-		if err := deltaRoom(free+sp.size, slotsDir, plan, spoolNeed(plan)); err != nil {
+		if err := deltaRoom(free+sp.size, slotsDir, plan, spoolNeed(plan, inMemory)); err != nil {
 			return roomHint(err)
 		}
 	}
@@ -197,9 +206,12 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	defer tgt.Close()
 	bld := &delta.Builder{
 		Index: x, Plan: plan, Target: tgt, Slots: slots, Run: run, RunName: booted, TargetName: target,
-		InMemory: blobInMemory,
+		InMemory:  func(s delta.Step) bool { return inMemory[s.Offset] },
+		RoomEvery: 1 << 20,
+		// The build stops with the margin still free, checked every MiB written, so the unit's own state
+		// never meets a full store while it runs.
 		Room: func() error {
-			if free := freeAt(targetDir); free >= 0 && free < slotMargin/2 {
+			if free := freeAt(targetDir); free >= 0 && free < slotMargin {
 				return fmt.Errorf("update: %d bytes left on the store while building slot %s: %w", free, target, syscall.ENOSPC)
 			}
 			return nil
@@ -241,6 +253,9 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		return fmt.Errorf("update: writing %s: %w", delta.SumsFile, err)
 	}
 	keepRunningSums(run, booted, plan)
+	// The tree is proved: the building mark goes before the switch, so a power cut between the two never
+	// leaves a mark beside a slot that is on trial.
+	os.Remove(marker)
 	syncAll()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -256,30 +271,37 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	return nil
 }
 
-// keepRunningSums gives the running slot, the one a rollback goes back to, a list of the files it now
-// shares with the new slot, when it has none (a slot installed from a tarball): their content, mode and
-// owner as they were planned. A rollback checks it (otherSlotIntact). A slot built by a delta update
-// already has its own list, which covers these.
+// keepRunningSums keeps the running slot's list of the files it shares with the slot being built: the
+// slot a rollback goes back to. A slot installed from a tarball has none until a delta update links from
+// it, and a later build may link files an earlier one did not, so the files this build links are added
+// to whatever list is there (their content, mode and owner as they were planned). A rollback checks it
+// (otherSlotIntact).
 func keepRunningSums(run *os.Root, name string, plan *delta.Plan) {
-	if _, err := run.Lstat(delta.SumsFile); err == nil {
+	linked := plan.LinkedSums()
+	if len(linked) == 0 {
 		return
 	}
-	sums := plan.LinkedSums()
-	if len(sums) == 0 {
-		return
+	have, _, err := delta.ReadSums(run)
+	if err != nil {
+		slog.Warn("update: the running slot's list of shared files is unreadable; writing it again", "slot", name, "err", err)
+		have = nil
 	}
-	if err := delta.WriteSums(run, sums); err != nil {
+	merged := delta.MergeSums(have, linked)
+	if len(merged) == len(have) {
+		return // nothing new
+	}
+	if err := delta.WriteSums(run, merged); err != nil {
 		slog.Warn("update: could not write the running slot's list of shared files; a rollback to it is not checked",
 			"slot", name, "err", err)
 	}
 }
 
 // spoolNeed is the most a spooled blob takes in the slot at once, beside the file it decompresses to:
-// the largest blob the plan fetches that would not be held in memory now.
-func spoolNeed(plan *delta.Plan) int64 {
+// the largest blob the plan fetches that is not held in memory.
+func spoolNeed(plan *delta.Plan, inMemory map[int64]bool) int64 {
 	var most int64
 	for _, s := range plan.Blobs() {
-		if s.Length > most && !blobInMemory(s.Length) {
+		if s.Length > most && !inMemory[s.Offset] {
 			most = s.Length
 		}
 	}

@@ -165,40 +165,73 @@ func WriteSums(root *os.Root, sums []Sum) error {
 	return err
 }
 
-// CheckSums checks a slot against its SumsFile: every file listed still a regular file with its content,
-// mode and owner. found is false for a slot without one, which is not checked.
-func CheckSums(ctx context.Context, root *os.Root) (found bool, err error) {
+// ReadSums reads a slot's SumsFile. found is false for a slot without one.
+func ReadSums(root *os.Root) (sums []Sum, found bool, err error) {
 	f, err := root.Open(SumsFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return false, nil
+			return nil, false, nil
 		}
-		return true, err
+		return nil, true, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(io.LimitReader(f, MaxIndexRaw))
 	sc.Buffer(make([]byte, 0, 4096), maxLine)
-	n := 0
 	for sc.Scan() {
+		s, ok := parseSum(sc.Text())
+		if !ok {
+			return nil, true, fmt.Errorf("delta: %s line %d is not a sums line", SumsFile, len(sums)+1)
+		}
+		if sums = append(sums, s); len(sums) > MaxEntries {
+			return nil, true, fmt.Errorf("delta: %s lists more than %d files", SumsFile, MaxEntries)
+		}
+	}
+	return sums, true, sc.Err()
+}
+
+func parseSum(line string) (Sum, bool) {
+	fields := strings.SplitN(line, " ", 5)
+	if len(fields) != 5 {
+		return Sum{}, false
+	}
+	m, e1 := strconv.ParseUint(fields[1], 8, 32)
+	u, e2 := strconv.Atoi(fields[2])
+	g, e3 := strconv.Atoi(fields[3])
+	s := Sum{fields[4], fields[0], uint32(m), u, g}
+	return s, e1 == nil && e2 == nil && e3 == nil && usableHash(s.SHA256) && ValidPath(s.Path) == nil
+}
+
+// MergeSums is have with every file of add it does not list yet, in path order. A file listed in both
+// keeps have's line: it is what the file was when it was first shared.
+func MergeSums(have, add []Sum) []Sum {
+	seen := map[string]bool{}
+	var out []Sum
+	for _, s := range have {
+		if !seen[s.Path] {
+			seen[s.Path] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range add {
+		if !seen[s.Path] {
+			seen[s.Path] = true
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// CheckSums checks a slot against its SumsFile: every file listed still a regular file with its content,
+// mode and owner. found is false for a slot without one, which is not checked.
+func CheckSums(ctx context.Context, root *os.Root) (found bool, err error) {
+	sums, found, err := ReadSums(root)
+	if !found || err != nil {
+		return found, err
+	}
+	for _, s := range sums {
 		if ctx.Err() != nil {
 			return true, ctx.Err()
-		}
-		n++
-		fields := strings.SplitN(sc.Text(), " ", 5)
-		var s Sum
-		ok := len(fields) == 5
-		if ok {
-			m, e1 := strconv.ParseUint(fields[1], 8, 32)
-			u, e2 := strconv.Atoi(fields[2])
-			g, e3 := strconv.Atoi(fields[3])
-			s = Sum{fields[4], fields[0], uint32(m), u, g}
-			ok = e1 == nil && e2 == nil && e3 == nil
-		}
-		if !ok || !usableHash(s.SHA256) || ValidPath(s.Path) != nil {
-			return true, fmt.Errorf("delta: %s line %d is not a sums line", SumsFile, n)
-		}
-		if n > MaxEntries {
-			return true, fmt.Errorf("delta: %s lists more than %d files", SumsFile, MaxEntries)
 		}
 		fi, err := root.Lstat(s.Path)
 		if err != nil || !fi.Mode().IsRegular() {
@@ -214,5 +247,5 @@ func CheckSums(ctx context.Context, root *os.Root) (found bool, err error) {
 			return true, fmt.Errorf("delta: %s changed since the slot was built", s.Path)
 		}
 	}
-	return true, sc.Err()
+	return true, nil
 }

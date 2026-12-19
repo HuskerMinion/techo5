@@ -40,9 +40,11 @@ type Builder struct {
 	// state), and what was half written is removed.
 	Room      func() error
 	RoomEvery int64 // default 4 MiB
-	// InMemory says whether a blob of n compressed bytes may be held in memory to be hashed before it is
-	// decompressed; one that may not is written into the target first (spooled). Default: up to MemBlob.
-	InMemory func(n int64) bool
+	// InMemory says whether a blob (s, the first file built from it) is held in memory to be hashed
+	// before it is decompressed; one that is not is written into the target first (spooled). The caller
+	// decides once, when it plans, so the room it counted is the room the build takes. Default: blobs up
+	// to MemBlob.
+	InMemory func(s Step) bool
 	// MemBlob is InMemory's default limit. Default 4 MiB.
 	MemBlob int64
 
@@ -181,9 +183,9 @@ func (d decoding) Read(p []byte) (int, error) {
 func (b *Builder) Blob(s Step, r io.Reader) error {
 	h := sha256.New()
 	var src io.Reader
-	if b.inMemory(s.Length) {
-		z, err := io.ReadAll(io.TeeReader(r, h))
-		if err != nil {
+	if b.inMemory(s) {
+		z := make([]byte, s.Length) // the blob's own size: no growing by doubling
+		if _, err := io.ReadFull(io.TeeReader(r, h), z); err != nil {
 			return err
 		}
 		src = bytes.NewReader(z)
@@ -227,15 +229,15 @@ func (b *Builder) Blob(s Step, r io.Reader) error {
 	return nil
 }
 
-func (b *Builder) inMemory(n int64) bool {
+func (b *Builder) inMemory(s Step) bool {
 	if b.InMemory != nil {
-		return b.InMemory(n)
+		return b.InMemory(s)
 	}
 	mem := b.MemBlob
 	if mem <= 0 {
 		mem = 4 << 20
 	}
-	return n <= mem
+	return s.Length <= mem
 }
 
 // guarded is a file being written: it remembers a failed write, so it can be told from a failed read,

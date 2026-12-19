@@ -86,7 +86,9 @@ func build(t *testing.T, slots, run, target string, r *release, o buildOpts) (*P
 	if o.create != nil {
 		b.Create = func(name string) (File, error) { return o.create(tr, name) }
 	}
-	b.InMemory = o.memory
+	if o.memory != nil {
+		b.InMemory = func(s Step) bool { return o.memory(s.Length) }
+	}
 	if err := b.Prepare(ctx); err != nil {
 		return plan, err
 	}

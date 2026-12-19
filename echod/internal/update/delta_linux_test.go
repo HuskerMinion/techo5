@@ -294,7 +294,11 @@ func TestBlobsAreHeldInMemoryOnlyWithRoomToSpare(t *testing.T) {
 		{Entry: delta.Entry{Path: "b", Type: delta.TypeFile, Size: 50, Offset: 30 << 20, Length: 1 << 20}, How: delta.Fetch},
 	}}
 	avail = 400 << 20
-	if got := spoolNeed(plan); got != 30<<20 {
+	decided := map[int64]bool{}
+	for _, b := range plan.Blobs() {
+		decided[b.Offset] = blobInMemory(b.Length)
+	}
+	if got := spoolNeed(plan, decided); got != 30<<20 {
 		t.Errorf("spoolNeed %d, want the 30 MB blob over the cap", got)
 	}
 }
@@ -455,5 +459,60 @@ func TestAHalfBuiltSlotIsSweptAtStart(t *testing.T) {
 	}
 	if !absent(filepath.Join(rig.root, "slots", "b"+buildingSuffix)) {
 		t.Error("the building mark is still there")
+	}
+}
+
+// The build stops with the margin still free, not half of it.
+func TestTheBuildStopsWithTheMarginFree(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	calls := 0
+	set(t, &freeAt, func(string) int64 {
+		if calls++; calls > 1 {
+			return slotMargin - 1 // more than half the margin, less than all of it
+		}
+		return 1 << 30
+	})
+	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("err %v, want ENOSPC", err)
+	}
+}
+
+// The building mark is gone before slotctl switch runs: a power cut between the two leaves no mark
+// beside a slot on trial.
+func TestTheBuildingMarkGoesBeforeTheSwitch(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	seen := filepath.Join(t.TempDir(), "seen")
+	tool := filepath.Join(t.TempDir(), "slotctl")
+	script := fmt.Sprintf("#!/bin/sh\nif [ -e '%s' ]; then echo mark > '%s'; else echo none > '%s'; fi\n",
+		filepath.Join(rig.root, "slots", "b"+buildingSuffix), seen, seen)
+	os.WriteFile(tool, []byte(script), 0o755)
+	set(t, &slotctl, tool)
+	if err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(seen); strings.TrimSpace(string(b)) != "none" {
+		t.Errorf("at the switch the mark was %q", b)
+	}
+}
+
+// The running slot's list grows with what a later build links; what it already listed stays as it was.
+func TestTheRunningSlotsListIsMerged(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "etc"), 0o755)
+	r, _ := os.OpenRoot(d)
+	defer r.Close()
+	h := func(c byte) string { return strings.Repeat(string(c), 64) }
+	step := func(path string, c byte) delta.Step {
+		return delta.Step{Entry: delta.Entry{Path: path, Type: delta.TypeFile, SHA256: h(c), Mode: 0o755}, How: delta.Link, From: path}
+	}
+	keepRunningSums(r, "a", &delta.Plan{Steps: []delta.Step{step("usr/lib/x", 'a')}})
+	keepRunningSums(r, "a", &delta.Plan{Steps: []delta.Step{step("usr/lib/x", 'b'), step("usr/lib/y", 'c')}})
+	sums, found, err := delta.ReadSums(r)
+	if !found || err != nil || len(sums) != 2 {
+		t.Fatalf("%v %v %+v", found, err, sums)
+	}
+	if sums[0].Path != "usr/lib/x" || sums[0].SHA256 != h('a') || sums[1].Path != "usr/lib/y" {
+		t.Errorf("merged list %+v", sums)
 	}
 }
