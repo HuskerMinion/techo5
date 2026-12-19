@@ -317,6 +317,8 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 	if err := inPlaceRoom(freeAt(root)+st.Size(), dirSize(filepath.Join(root, "slots", bootedSlot())), st.Size(), unpacked); err != nil {
 		return roomHint(err)
 	}
+	// The running slot is replaced at the next boot: a record of what its tree took no longer applies.
+	os.Remove(filepath.Join(root, "slots", bootedSlot()+flashSuffix))
 	slog.Warn("update: no room for a second slot; the running slot is replaced at the next boot",
 		"file", tar, "unpacked", unpacked)
 	report(phase, installStep)

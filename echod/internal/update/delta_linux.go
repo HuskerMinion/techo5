@@ -4,6 +4,8 @@ package update
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"bytes"
 	"context"
 	"errors"
@@ -394,28 +396,55 @@ func spareCredit(sp spareSlot) int64 {
 	return int64(float64(sp.size) * ratio * 4 / 5)
 }
 
+// readFlashRecord reads slot name's record. It holds only for the tree it was written for: the record
+// names the sha256 of the slot's list of shared files (delta.SumsFile), which a delta build writes and
+// no tarball carries, so a slot a tarball or an in-place install has filled since (by this daemon, by
+// slotctl, or by an older ramdisk that knows nothing of records) has a record that no longer applies.
 func readFlashRecord(slotsDir, name string) (flash, apparent int64, ok bool) {
 	b, err := os.ReadFile(filepath.Join(slotsDir, name+flashSuffix))
 	if err != nil {
 		return 0, 0, false
 	}
 	f := strings.Fields(string(b))
-	if len(f) != 2 {
+	if len(f) != 3 {
 		return 0, 0, false
 	}
 	fl, e1 := strconv.ParseInt(f[0], 10, 64)
 	ap, e2 := strconv.ParseInt(f[1], 10, 64)
-	return fl, ap, e1 == nil && e2 == nil && fl >= 0 && ap >= 0
+	if e1 != nil || e2 != nil || fl < 0 || ap < 0 {
+		return 0, 0, false
+	}
+	if id, ok := treeIdentity(slotsDir, name); !ok || id != f[2] {
+		return 0, 0, false
+	}
+	return fl, ap, true
 }
 
-// writeFlashRecord records what a new tree took (took < 0: not measured, no record).
+// treeIdentity is the sha256 of slot name's list of shared files, when it has one as a regular file.
+func treeIdentity(slotsDir, name string) (string, bool) {
+	p := filepath.Join(slotsDir, name, delta.SumsFile)
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", false
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), true
+}
+
+// writeFlashRecord records what slot name's tree took (took < 0: not measured, no record), bound to the
+// tree by treeIdentity.
 func writeFlashRecord(slotsDir, name string, took, apparent int64) {
 	p := filepath.Join(slotsDir, name+flashSuffix)
 	os.Remove(p)
-	if took < 0 || apparent <= 0 {
+	id, ok := treeIdentity(slotsDir, name)
+	if took < 0 || apparent <= 0 || !ok {
 		return
 	}
-	if err := os.WriteFile(p+".tmp", []byte(fmt.Sprintf("%d %d\n", took, apparent)), 0o644); err == nil {
+	if err := os.WriteFile(p+".tmp", []byte(fmt.Sprintf("%d %d %s\n", took, apparent, id)), 0o644); err == nil {
 		os.Rename(p+".tmp", p)
 	}
 }
@@ -487,12 +516,19 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 	return nil
 }
 
-// spareFreed is what emptying the spare slot is taken to give back: the conservative bound of its
-// record (spareCredit) for a slot a delta update built, else its bytes as dirSize counts them (a slot a
-// tarball filled, as before).
+// spareFreed is what emptying the spare slot is taken to give back, wherever a slot may be emptied for
+// room: the conservative bound of its record (spareCredit) for a slot a delta update built; for one
+// without a record, nothing on UBIFS and its bytes as dirSize counts them elsewhere.
 func spareFreed(sp spareSlot) int64 {
-	if _, _, ok := readFlashRecord(filepath.Join(sp.root, "slots"), sp.name); ok {
+	slotsDir := filepath.Join(sp.root, "slots")
+	if _, _, ok := readFlashRecord(slotsDir, sp.name); ok {
 		return spareCredit(sp)
+	}
+	// On UBIFS nothing is credited that was not measured: its bytes are no measure of what emptying it
+	// gives back (44.6 MB gave back 20.1 on the Dot 5), and a good slot emptied for room that is not
+	// there is a rollback lost for nothing.
+	if fsRatio(slotsDir) < 1 {
+		return 0
 	}
 	return sp.size
 }

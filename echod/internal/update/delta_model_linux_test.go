@@ -3,8 +3,10 @@
 package update
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -114,7 +116,11 @@ func TestBenchD1TheRollbackSlotIsNotGivenUpOnApparentBytes(t *testing.T) {
 	os.MkdirAll(filepath.Join(b, "usr", "local", "bin"), 0o755)
 	os.WriteFile(filepath.Join(b, "usr", "local", "bin", "echod"), []byte(testEchod("v1.6.40")), 0o755)
 	m.spareFlash = 288 << 10
-	os.WriteFile(filepath.Join(rig.root, "slots", "b"+flashSuffix), []byte("294912 655360\n"), 0o644)
+	os.WriteFile(filepath.Join(b, delta.SumsFile), []byte("the list the build wrote\n"), 0o644)
+	writeFlashRecord(filepath.Join(rig.root, "slots"), "b", 294912, 655360)
+	if _, _, ok := readFlashRecord(filepath.Join(rig.root, "slots"), "b"); !ok {
+		t.Fatal("the record does not hold for its own tree")
+	}
 
 	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "nothing was removed") {
@@ -207,5 +213,69 @@ func TestTheTarballDownloadKeepsAMarginOnUBIFS(t *testing.T) {
 		if !ubifs && err != nil && strings.Contains(err.Error(), "bytes free on") && strings.Contains(err.Error(), "incoming") {
 			t.Errorf("not UBIFS, refused for the download's room: %v", err)
 		}
+	}
+}
+
+// Bench round 2 ([review]'s overlay): slot b is filled from a tarball, committed, and the unit switched
+// back to a, the way an install from a computer or an older ramdisk leaves it, with nothing told about a
+// record. stale: b kept a record from the delta-built tree before (640 of 640 KiB), which no longer
+// applies; absent: b has no record and its 1400 KiB give back 630. In both, emptying b does not make the
+// room, and b is the good rollback slot: it must not be emptied, by the delta path or by the tarball
+// path after it.
+func TestBenchRound2AGoodSlotIsNotEmptiedOnACreditThatDoesNotHold(t *testing.T) {
+	for _, stale := range []bool{true, false} {
+		t.Run(map[bool]string{true: "stale record", false: "no record"}[stale], func(t *testing.T) {
+			rig, m := modelRig(t, 230<<10)
+			m.spareFlash = 288 << 10
+			n := 640 << 10
+			if !stale {
+				m.base, m.spareFlash, n = 80<<10, 630<<10, 1400<<10
+			}
+			slots := filepath.Join(rig.root, "slots")
+			if stale {
+				// The record the earlier delta build wrote, for the tree that was there then.
+				os.MkdirAll(filepath.Join(slots, "b", "etc"), 0o755)
+				os.WriteFile(filepath.Join(slots, "b", delta.SumsFile), []byte("the earlier tree's list\n"), 0o644)
+				writeFlashRecord(slots, "b", 640<<10, 640<<10)
+			}
+			dir := t.TempDir()
+			for _, f := range []string{"sbin/init", "usr/local/bin/echod", "etc/techo5/boot.sh", "etc/inittab", "etc/techo5-release"} {
+				p := filepath.Join(dir, f)
+				os.MkdirAll(filepath.Dir(p), 0o755)
+				body := "test"
+				if strings.HasSuffix(f, "echod") {
+					body = strings.Repeat("x", n)
+				}
+				os.WriteFile(p, []byte(body), 0o644)
+			}
+			tb := filepath.Join(t.TempDir(), "slot.tar")
+			if out, err := exec.Command("tar", "-cf", tb, "-C", dir, ".").CombinedOutput(); err != nil {
+				t.Fatal(err, string(out))
+			}
+			// slotctl install as it unpacks a slot, knowing nothing of records (an older ramdisk's), then
+			// a commit of b and a switch back to a.
+			sh := fmt.Sprintf("S=%s; rm -rf $S/slots/b && mkdir $S/slots/b && tar -xf %s -C $S/slots/b && "+
+				"echo good > $S/slots/b.state && echo a > $S/active", rig.root, tb)
+			if out, err := exec.Command("sh", "-c", sh).CombinedOutput(); err != nil {
+				t.Fatal(err, string(out))
+			}
+			sp, ok := findSpare(t.Context(), rig.root)
+			if !ok || sp.state != "good" {
+				t.Fatal("slot b is not a good spare")
+			}
+			if c := spareFreed(sp); c != 0 {
+				t.Errorf("credit %d for a slot whose giving back was never measured on this tree", c)
+			}
+			err := installRootfs(t.Context(), rig.m, nil, nil)
+			if err == nil {
+				t.Fatal("installed with no room")
+			}
+			if st, _ := slotState(rig.root, "b"); st != "good" {
+				t.Errorf("slot b is %q: the rollback slot was given up (%v)", st, err)
+			}
+			if !rootfsOK(filepath.Join(slots, "b")) {
+				t.Errorf("slot b's tree is gone (%v)", err)
+			}
+		})
 	}
 }

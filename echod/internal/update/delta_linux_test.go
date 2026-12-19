@@ -274,7 +274,9 @@ func TestDeltaWhereKeepsThePreviousRelease(t *testing.T) {
 		t.Errorf("no record: %v", err)
 	}
 	// Short, with a record: what it took (20.1 of 44.6 MB, as the Dot 5 measured) at four fifths.
-	os.WriteFile(filepath.Join(sp.root, "slots", "b.flash"), []byte(fmt.Sprintf("%d %d\n", 20100000, 44591151)), 0o644)
+	os.MkdirAll(filepath.Join(sp.root, "slots", "b", "etc"), 0o755)
+	os.WriteFile(filepath.Join(sp.root, "slots", "b", delta.SumsFile), []byte("a list\n"), 0o644)
+	writeFlashRecord(filepath.Join(sp.root, "slots"), "b", 20100000, 44591151)
 	credit := spareCredit(sp)
 	if credit <= 0 || credit > 20100000 {
 		t.Fatalf("credit %d", credit)

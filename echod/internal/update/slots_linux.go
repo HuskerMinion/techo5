@@ -208,6 +208,10 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		}
 		return err
 	}
+	// The other slot's tree is about to be replaced: a record of what the old one took no longer applies.
+	if other := otherSlotIn(storeRoot(), bootedSlot()).Name; other != "" {
+		os.Remove(filepath.Join(storeRoot(), "slots", other+flashSuffix))
+	}
 	slog.Info("update: installing the rootfs into the other slot", "version", m.Version, "file", to)
 	// A bar stuck at the end of the download is not what is happening now, and the unpack is the step
 	// the device must not lose power in: the display is told so, and told again while it runs, since
