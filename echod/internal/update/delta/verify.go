@@ -134,12 +134,20 @@ func (p *Plan) LinkedSums() []Sum {
 	return out
 }
 
-// WriteSums writes SumsFile into root, one line per file: "<sha256> <mode, octal> <uid> <gid> <path>".
+// sumsHeader starts a SumsFile: the format, how many lines follow and the sha256 of all of them, so a
+// list cut short, emptied or edited is told from a whole one.
+const sumsHeader = "# techo5-files 1"
+
+// WriteSums writes SumsFile into root: the header (sumsHeader, the count, the sha256 of the lines), then
+// one line per file: "<sha256> <mode, octal> <uid> <gid> <path>".
 func WriteSums(root *os.Root, sums []Sum) error {
-	var b bytes.Buffer
+	var body bytes.Buffer
 	for _, s := range sums {
-		fmt.Fprintf(&b, "%s %o %d %d %s\n", s.SHA256, s.Mode, s.UID, s.GID, s.Path)
+		fmt.Fprintf(&body, "%s %o %d %d %s\n", s.SHA256, s.Mode, s.UID, s.GID, s.Path)
 	}
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "%s %d %s\n", sumsHeader, len(sums), sum(body.Bytes()))
+	b.Write(body.Bytes())
 	tmp := SumsFile + TmpSuffix
 	root.Remove(tmp)
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -165,7 +173,9 @@ func WriteSums(root *os.Root, sums []Sum) error {
 	return err
 }
 
-// ReadSums reads a slot's SumsFile. found is false for a slot without one.
+// ReadSums reads a slot's SumsFile. found is false for a slot without one; any other failure to read it,
+// a missing or wrong header, a count or digest that does not match, or a line that does not parse is an
+// error, so a list cut short or emptied never reads as a shorter list.
 func ReadSums(root *os.Root) (sums []Sum, found bool, err error) {
 	f, err := root.Open(SumsFile)
 	if err != nil {
@@ -175,18 +185,47 @@ func ReadSums(root *os.Root) (sums []Sum, found bool, err error) {
 		return nil, true, err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(io.LimitReader(f, MaxIndexRaw))
+	raw, err := io.ReadAll(io.LimitReader(f, MaxIndexRaw+1))
+	if err != nil {
+		return nil, true, err
+	}
+	if len(raw) > MaxIndexRaw {
+		return nil, true, fmt.Errorf("delta: %s is larger than %d bytes", SumsFile, MaxIndexRaw)
+	}
+	head, body, ok := bytes.Cut(raw, []byte("\n"))
+	var count int
+	var digest string
+	if ok {
+		rest, has := strings.CutPrefix(string(head), sumsHeader+" ")
+		n, d, two := strings.Cut(rest, " ")
+		c, cerr := strconv.Atoi(n)
+		ok = has && two && cerr == nil && c >= 0 && c <= MaxEntries && usableHash(d)
+		count, digest = c, d
+	}
+	if !ok {
+		return nil, true, fmt.Errorf("delta: %s has no header", SumsFile)
+	}
+	if sum(body) != digest {
+		return nil, true, fmt.Errorf("delta: %s is not the list that was written (cut short or changed)", SumsFile)
+	}
+	sc := bufio.NewScanner(bytes.NewReader(body))
 	sc.Buffer(make([]byte, 0, 4096), maxLine)
 	for sc.Scan() {
 		s, ok := parseSum(sc.Text())
 		if !ok {
-			return nil, true, fmt.Errorf("delta: %s line %d is not a sums line", SumsFile, len(sums)+1)
+			return nil, true, fmt.Errorf("delta: %s line %d is not a sums line", SumsFile, len(sums)+2)
 		}
-		if sums = append(sums, s); len(sums) > MaxEntries {
-			return nil, true, fmt.Errorf("delta: %s lists more than %d files", SumsFile, MaxEntries)
+		if sums = append(sums, s); len(sums) > count {
+			break
 		}
 	}
-	return sums, true, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, true, err
+	}
+	if len(sums) != count {
+		return nil, true, fmt.Errorf("delta: %s lists %d files, its header says %d", SumsFile, len(sums), count)
+	}
+	return sums, true, nil
 }
 
 func parseSum(line string) (Sum, bool) {

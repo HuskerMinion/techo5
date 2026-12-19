@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
@@ -173,6 +175,12 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		}
 	}
 
+	// The running slot is the one a rollback goes back to, and it is about to share files with the new
+	// slot: its list of them is written first, and without it nothing is shared (the delta is not built).
+	if err := keepRunningSums(run, booted, plan); err != nil {
+		return err
+	}
+
 	// From here on the other slot is the build's: emptied (state file first), then marked as a build.
 	if !sp.empty(ctx, "to build the update in it") {
 		return fmt.Errorf("%w: the other slot could not be emptied", errNoDelta)
@@ -187,8 +195,11 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		return fmt.Errorf("update: making slot %s: %w", target, err)
 	}
 	syncDir(slotsDir)
+	// handedOff is set once slotctl switch is asked: from then on the verified tree is slotctl's and the
+	// state files are read back, never the tree emptied behind slotctl's back.
+	handedOff := false
 	defer func() {
-		if err != nil {
+		if err != nil && !handedOff {
 			// Nothing of it is wanted: the tarball path, or the next try, starts from an empty slot.
 			os.Remove(filepath.Join(slotsDir, target+".state"))
 			if rerr := removeOneFS(targetDir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
@@ -204,9 +215,19 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 		return err
 	}
 	defer tgt.Close()
+	ratio := fsRatio(targetDir)
 	bld := &delta.Builder{
 		Index: x, Plan: plan, Target: tgt, Slots: slots, Run: run, RunName: booted, TargetName: target,
-		InMemory:  func(s delta.Step) bool { return inMemory[s.Offset] },
+		InMemory: func(s delta.Step) bool { return inMemory[s.Offset] },
+		// Before each fetched file: room for it on this filesystem's measure and for its spooled blob,
+		// which stays beside it until it is written, with the margin left over.
+		RoomFor: func(out, spool int64) error {
+			free := freeAt(targetDir)
+			if want := int64(float64(out)*ratio) + spool + slotMargin; free >= 0 && free < want {
+				return fmt.Errorf("update: %d bytes free on the store, and the next file needs about %d: %w", free, want, syscall.ENOSPC)
+			}
+			return nil
+		},
 		RoomEvery: 1 << 20,
 		// The build stops with the margin still free, checked every MiB written, so the unit's own state
 		// never meets a full store while it runs.
@@ -252,7 +273,6 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	if err := delta.WriteSums(tgt, delta.SumsOf(x)); err != nil {
 		return fmt.Errorf("update: writing %s: %w", delta.SumsFile, err)
 	}
-	keepRunningSums(run, booted, plan)
 	// The tree is proved: the building mark goes before the switch, so a power cut between the two never
 	// leaves a mark beside a slot that is on trial.
 	os.Remove(marker)
@@ -260,9 +280,12 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	out, err := exec.CommandContext(ctx, slotctl, "-s", root, "switch", target).CombinedOutput()
+	// Not tied to ctx: slotctl writes the state and then the active slot, and a kill between the two is
+	// exactly what must not happen.
+	handedOff = true
+	out, err := exec.Command(slotctl, "-s", root, "switch", target).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("update: slotctl switch %s: %w: %s", target, err, out)
+		return reconcileSwitch(root, booted, target, fmt.Errorf("slotctl switch %s: %w: %s", target, err, bytes.TrimSpace(out)))
 	}
 	// An earlier try of the tarball path may have left part of a download: no longer wanted.
 	dropParts(filepath.Join(tarballDir(), "techo5-rootfs-*.part"), "")
@@ -271,29 +294,58 @@ func installDelta(ctx context.Context, m Manifest, key string, b Binary, progres
 	return nil
 }
 
-// keepRunningSums keeps the running slot's list of the files it shares with the slot being built: the
-// slot a rollback goes back to. A slot installed from a tarball has none until a delta update links from
+// errSwitchFailed is a switch to a verified slot that slotctl did not finish. The tree is kept and the
+// tarball path does not run: what slotctl wrote is read back instead (reconcileSwitch).
+var errSwitchFailed = errors.New("update: the new slot was built and checked, and the switch to it did not finish")
+
+// reconcileSwitch reads back what a failed slotctl switch left. When the target is active and on trial,
+// the switch happened (slotctl failed after its writes): the update goes on to the reboot. Anything else
+// puts the booted slot back as the active one (slotctl switch to it; it is good), keeps the verified
+// tree in the target slot without a state file, and fails without falling back to the tarball: slotctl
+// next boots the good booted slot whatever was left, and the next update starts the other slot again.
+func reconcileSwitch(root, booted, target string, cause error) error {
+	active, _ := os.ReadFile(filepath.Join(root, "active"))
+	state, serr := slotState(root, target)
+	if strings.TrimSpace(string(active)) == target && serr == nil && strings.HasPrefix(state, "trial") {
+		slog.Warn("update: slotctl switch reported a failure after it switched; the new slot is active on trial",
+			"slot", target, "state", state, "err", cause)
+		return nil
+	}
+	back, berr := exec.Command(slotctl, "-s", root, "switch", booted).CombinedOutput()
+	if berr != nil {
+		return fmt.Errorf("%w (%v); putting slot %s back as active failed too (%v: %s); the next boot falls back to it "+
+			"as the good slot", errSwitchFailed, cause, booted, berr, bytes.TrimSpace(back))
+	}
+	os.Remove(filepath.Join(root, "slots", target+".state"))
+	syncDir(filepath.Join(root, "slots"))
+	return fmt.Errorf("%w (%v); slot %s stays active", errSwitchFailed, cause, booted)
+}
+
+// keepRunningSums keeps the running slot's list of the files it will share with the slot being built:
+// the slot a rollback goes back to. It is written before the build, and a failure stops the build. A slot installed from a tarball has none until a delta update links from
 // it, and a later build may link files an earlier one did not, so the files this build links are added
 // to whatever list is there (their content, mode and owner as they were planned). A rollback checks it
 // (otherSlotIntact).
-func keepRunningSums(run *os.Root, name string, plan *delta.Plan) {
+func keepRunningSums(run *os.Root, name string, plan *delta.Plan) error {
 	linked := plan.LinkedSums()
 	if len(linked) == 0 {
-		return
+		return nil
 	}
 	have, _, err := delta.ReadSums(run)
 	if err != nil {
+		// A list that cannot be read is not added to: it is written again from what is checked now.
 		slog.Warn("update: the running slot's list of shared files is unreadable; writing it again", "slot", name, "err", err)
 		have = nil
 	}
 	merged := delta.MergeSums(have, linked)
-	if len(merged) == len(have) {
-		return // nothing new
+	if err == nil && len(merged) == len(have) {
+		return nil // nothing new
 	}
 	if err := delta.WriteSums(run, merged); err != nil {
-		slog.Warn("update: could not write the running slot's list of shared files; a rollback to it is not checked",
-			"slot", name, "err", err)
+		return fmt.Errorf("update: the running slot's list of the files it would share could not be written (%v); "+
+			"nothing is shared without it, so no delta update", err)
 	}
+	return nil
 }
 
 // spoolNeed is the most a spooled blob takes in the slot at once, beside the file it decompresses to:
@@ -382,8 +434,11 @@ func otherSlotIntact(name string) error {
 		return nil
 	}
 	r, err := os.OpenRoot(filepath.Join(storeRoot(), "slots", name))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil // canRollBack has said what there is to say about a missing slot
+	}
+	if err != nil {
+		return fmt.Errorf("update: slot %s cannot be read to check it (%v); rolling back to it is refused", name, err)
 	}
 	defer r.Close()
 	if found, err := delta.CheckSums(context.Background(), r); found && err != nil {

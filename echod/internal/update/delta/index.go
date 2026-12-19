@@ -204,6 +204,9 @@ func Parse(raw []byte) (*Index, error) {
 		if err := ValidPath(e.Path); err != nil {
 			return nil, err
 		}
+		if e.Path == SumsFile {
+			return nil, fmt.Errorf("delta: the index names %s, which the build writes itself once the tree is proved", SumsFile)
+		}
 		if len(x.Entries) > 0 && e.Path <= prev {
 			return nil, fmt.Errorf("delta: %q is out of order or given twice in the index", e.Path)
 		}

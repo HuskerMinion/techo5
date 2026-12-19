@@ -52,6 +52,11 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 	if err := m.Valid(); err != nil {
 		return err
 	}
+	// Read again here, not only when it was fetched: an install may be asked for with an answer kept
+	// from an earlier check, which can have expired since.
+	if err := m.notExpired(); err != nil {
+		return err
+	}
 	if err := notOlder(m.Version, layout.Version); err != nil {
 		return err
 	}

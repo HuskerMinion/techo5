@@ -138,7 +138,8 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) {
+			// After the switch was asked for, slotctl's state is what it is: no tarball over it.
 			return err
 		}
 		if errors.Is(err, errNoDelta) {

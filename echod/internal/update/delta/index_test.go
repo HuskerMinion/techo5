@@ -73,6 +73,7 @@ func TestParseRefusesWhatCouldEscapeOrOverrun(t *testing.T) {
 		"long line":        index(`{"path":"etc","type":"d","mode":493,"pad":"` + strings.Repeat("x", maxLine) + `"}`),
 		"long path":        index(`{"path":"` + strings.Repeat("x", MaxPath+1) + `","type":"d","mode":493}`),
 		"empty":            nil,
+		"the sums file":    index(d, file(SumsFile, 1, 0, 10)),
 	}
 	for name, raw := range cases {
 		if _, err := Parse(raw); err == nil {

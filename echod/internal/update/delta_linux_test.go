@@ -341,7 +341,12 @@ func TestRollBackChecksTheSlotsSharedFiles(t *testing.T) {
 	os.MkdirAll(filepath.Join(a, "usr/lib"), 0o755)
 	os.WriteFile(filepath.Join(a, "usr/lib/x.so"), []byte("one"), 0o644)
 	s := sha256.Sum256([]byte("one"))
-	os.WriteFile(filepath.Join(a, delta.SumsFile), []byte(fmt.Sprintf("%s 644 %d %d usr/lib/x.so\n", hex.EncodeToString(s[:]), os.Getuid(), os.Getgid())), 0o644)
+	ra, _ := os.OpenRoot(a)
+	defer ra.Close()
+	if err := delta.WriteSums(ra, []delta.Sum{{Path: "usr/lib/x.so", SHA256: hex.EncodeToString(s[:]), Mode: 0o644, UID: os.Getuid(), GID: os.Getgid()}}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := os.ReadFile(filepath.Join(a, delta.SumsFile))
 	os.WriteFile(filepath.Join(a, "usr/lib/x.so"), []byte("two"), 0o644)
 	if err := RollBack(nil); err == nil || !strings.Contains(err.Error(), "not the tree it was built as") {
 		t.Fatalf("err %v", err)
@@ -350,6 +355,29 @@ func TestRollBackChecksTheSlotsSharedFiles(t *testing.T) {
 		t.Error("slotctl ran or the unit rebooted")
 	}
 	os.WriteFile(filepath.Join(a, "usr/lib/x.so"), []byte("one"), 0o644)
+	// A list emptied, cut short or with its header gone is refused, never read as a shorter list; so is
+	// one that cannot be read at all.
+	for name, bad := range map[string][]byte{
+		"empty":       nil,
+		"cut short":   list[:len(list)-20],
+		"no header":   list[bytes.IndexByte(list, '\n')+1:],
+		"header only": list[:bytes.IndexByte(list, '\n')+1],
+	} {
+		os.WriteFile(filepath.Join(a, delta.SumsFile), bad, 0o644)
+		if err := RollBack(nil); err == nil {
+			t.Errorf("%s list: rolled back", name)
+		}
+	}
+	os.Remove(filepath.Join(a, delta.SumsFile))
+	os.Mkdir(filepath.Join(a, delta.SumsFile), 0o755) // there, and not a file that can be read
+	if err := RollBack(nil); err == nil {
+		t.Error("unreadable list: rolled back")
+	}
+	os.Remove(filepath.Join(a, delta.SumsFile))
+	os.WriteFile(filepath.Join(a, delta.SumsFile), list, 0o644)
+	if ran() || *reboots != 0 {
+		t.Error("slotctl ran or the unit rebooted")
+	}
 	if err := RollBack(nil); err != nil {
 		t.Fatalf("an intact slot: %v", err)
 	}
@@ -514,5 +542,112 @@ func TestTheRunningSlotsListIsMerged(t *testing.T) {
 	}
 	if sums[0].Path != "usr/lib/x" || sums[0].SHA256 != h('a') || sums[1].Path != "usr/lib/y" {
 		t.Errorf("merged list %+v", sums)
+	}
+}
+
+// A failed slotctl switch: whatever slotctl wrote is read back. The verified tree is never emptied behind
+// it and the tarball path never runs over it.
+func TestAFailedSwitchIsReconciledNotFallenBackFrom(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		script string // what the stand-in slotctl does for "switch b" before it exits 1
+		ok     bool   // the switch took
+		active string
+	}{
+		// slotctl wrote the trial state and the active slot, then failed (its sync, or a kill after).
+		{"state and active written", `echo "trial 2" > "$S/slots/b.state"; echo b > "$S/active"`, true, "b"},
+		// slotctl wrote the trial state and was stopped before the active slot.
+		{"state written only", `echo "trial 2" > "$S/slots/b.state"`, false, "a"},
+		// slotctl wrote the active slot over a slot with no state (a slot it never marked).
+		{"active written only", `echo b > "$S/active"`, false, "a"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rig := newDeltaRig(t, "v1.9.0")
+			calls := filepath.Join(t.TempDir(), "calls")
+			tool := filepath.Join(t.TempDir(), "slotctl")
+			script := fmt.Sprintf(`#!/bin/sh
+S=%s
+echo "$@" >> %s
+case "$*" in
+*"switch b") %s; exit 1;;
+*"switch a") echo a > "$S/active"; exit 0;;
+*install*) exit 0;;
+esac
+`, rig.root, calls, c.script)
+			os.WriteFile(tool, []byte(script), 0o755)
+			set(t, &slotctl, tool)
+			err := installRootfs(t.Context(), rig.m, nil, nil)
+			if c.ok != (err == nil) {
+				t.Fatalf("err %v", err)
+			}
+			if !c.ok && !errors.Is(err, errSwitchFailed) {
+				t.Errorf("err %v, want errSwitchFailed", err)
+			}
+			log, _ := os.ReadFile(calls)
+			if strings.Contains(string(log), "install") {
+				t.Errorf("the tarball path ran after the switch: %s", log)
+			}
+			active, _ := os.ReadFile(filepath.Join(rig.root, "active"))
+			if strings.TrimSpace(string(active)) != c.active {
+				t.Errorf("active %q, want %s", active, c.active)
+			}
+			// The verified tree stays whole either way.
+			if !rootfsOK(filepath.Join(rig.root, "slots", "b")) {
+				t.Error("the verified tree was removed")
+			}
+			st, _ := slotState(rig.root, "b")
+			if c.ok && st != "trial 2" || !c.ok && st != "none" {
+				t.Errorf("slot b state %q", st)
+			}
+		})
+	}
+}
+
+// An offer kept from an earlier check that has expired since is not installed.
+func TestAnExpiredOfferKeptFromBeforeIsNotInstalled(t *testing.T) {
+	set(t, &clockSet, func() bool { return true })
+	set(t, &now, func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) })
+	m := Manifest{Version: "v99.0.0", Expires: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC),
+		Binaries: map[string]Binary{arch: {URL: "http://127.0.0.1:1/never", SHA256: strings.Repeat("a", 64), Size: 1}}}
+	if err := Install(t.Context(), m, nil, nil); !errors.Is(err, ErrExpired) {
+		t.Fatalf("err %v, want ErrExpired", err)
+	}
+}
+
+// Without the running slot's list of what it shares, nothing is shared: the delta is not built and the
+// other slot is left as it was.
+func TestNoListForTheRunningSlotNoDelta(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	a := filepath.Join(rig.root, "slots", "a")
+	os.MkdirAll(filepath.Join(a, "usr/lib"), 0o755)
+	lib := filepath.Join(a, "usr/lib/libbig.so")
+	os.WriteFile(lib, []byte(strings.Repeat("a library that does not change ", 2000)), 0o755)
+	os.Chmod(lib, 0o755)
+	os.Chmod(filepath.Join(a, "etc"), 0o555)
+	t.Cleanup(func() { os.Chmod(filepath.Join(a, "etc"), 0o755) })
+	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "nothing is shared") {
+		t.Fatalf("err %v", err)
+	}
+	if st := otherSlotIn(rig.root, "a"); st.State != "good" || st.Version != "v1.6.40" {
+		t.Errorf("slot b is now %+v", st)
+	}
+}
+
+// Before a fetched file is written the room for all of it is asked for, so a file larger than what is
+// left stops the build before it starts rather than eating the margin.
+func TestRoomIsAskedForBeforeEachFile(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	set(t, &fsRatio, func(string) float64 { return 1 })
+	calls := 0
+	set(t, &freeAt, func(string) int64 {
+		if calls++; calls > 1 {
+			return slotMargin + 10<<10 // above the margin, below the 62 KB library
+		}
+		return 1 << 30
+	})
+	err := installDelta(t.Context(), rig.m, rootfsArch(), rig.m.Rootfs[rootfsArch()], nil, nil)
+	if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "next file needs") {
+		t.Fatalf("err %v", err)
 	}
 }

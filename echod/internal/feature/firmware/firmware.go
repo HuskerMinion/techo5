@@ -316,6 +316,12 @@ func (u *Firmware) Check(ctx context.Context) {
 			return
 		}
 		slog.Error("checking for an update failed", "channel", channel.Label(), "err", err)
+		if errors.Is(err, update.ErrExpired) {
+			// An expired manifest is no offer: the answer kept from before goes too.
+			u.mu.Lock()
+			u.found = update.Manifest{}
+			u.mu.Unlock()
+		}
 		return
 	}
 
@@ -360,6 +366,14 @@ func (u *Firmware) Install(ctx context.Context) {
 	defer u.busy.Add(-1)
 
 	found, err := update.Fetch(ctx, u.Channel())
+	if errors.Is(err, update.ErrExpired) {
+		// The channel's manifest is past its expiry: neither it nor an answer kept from before is installed.
+		slog.Warn("the channel's manifest has expired; nothing is installed", "err", err)
+		u.mu.Lock()
+		u.found = update.Manifest{}
+		u.mu.Unlock()
+		return
+	}
 	if err != nil {
 		slog.Warn("re-reading the channel failed, using the last check", "err", err)
 		u.mu.Lock()

@@ -569,3 +569,64 @@ func TestOnlySafeInodesAreShared(t *testing.T) {
 		t.Errorf("the same file without the /etc name: how %d", s.How)
 	}
 }
+
+// The fixture of a running file that also has a name under /etc: it is copied, so a write through that
+// /etc name never reaches the new slot.
+func TestAWriteThroughARunningAliasNeverReachesTheNewSlot(t *testing.T) {
+	slots := newStore(t)
+	v1 := publish(t, "v1.0.1", nil)
+	if _, err := build(t, slots, "b", "a", v1, buildOpts{link: true}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := filepath.Join(slots, "a"), filepath.Join(slots, "b")
+	os.Link(filepath.Join(a, "bin/busybox.static"), filepath.Join(a, "etc/mutable"))
+	os.RemoveAll(b)
+	os.Mkdir(b, 0o755)
+	if _, err := build(t, slots, "a", "b", v1, buildOpts{link: true}); err != nil {
+		t.Fatal(err)
+	}
+	if same(t, filepath.Join(a, "bin/busybox.static"), filepath.Join(b, "bin/busybox.static")) {
+		t.Fatal("a file with a running /etc alias was linked")
+	}
+	f, _ := os.OpenFile(filepath.Join(a, "etc/mutable"), os.O_WRONLY, 0)
+	f.WriteAt([]byte("X"), 0)
+	f.Close()
+	if got, _ := os.ReadFile(filepath.Join(b, "bin/busybox.static")); string(got) != "busybox" {
+		t.Errorf("the new slot's busybox reads %q after a write through the running alias", got)
+	}
+}
+
+// Before a fetched file the builder asks for room for it and, when its blob is spooled, for the blob too.
+func TestRoomIsAskedForWithTheSpool(t *testing.T) {
+	slots := newStore(t)
+	v1 := publish(t, "v1.0.1", nil)
+	sr, _ := os.OpenRoot(slots)
+	defer sr.Close()
+	tr, _ := sr.OpenRoot("a")
+	rr, _ := sr.OpenRoot("b")
+	plan, _ := MakePlan(context.Background(), v1.x, rr, PlanOptions{})
+	type ask struct{ out, spool int64 }
+	var asked []ask
+	b := &Builder{Index: v1.x, Plan: plan, Target: tr, Slots: sr, Run: rr, RunName: "b", TargetName: "a",
+		InMemory: func(s Step) bool { return s.Path != "usr/lib/libbig.so" },
+		RoomFor:  func(out, spool int64) error { asked = append(asked, ask{out, spool}); return nil }}
+	if err := b.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f := &Fetcher{Client: http.DefaultClient, URL: v1.url, Size: int64(len(v1.pack)), Backoff: time.Millisecond}
+	if err := f.Fetch(context.Background(), plan.Blobs(), b.Blob); err != nil {
+		t.Fatal(err)
+	}
+	big, _ := v1.x.Lookup("usr/lib/libbig.so")
+	found := false
+	for _, a := range asked {
+		if a.out == big.Size {
+			found = a.spool == big.Length
+		} else if a.spool != 0 {
+			t.Errorf("a blob held in memory was counted as spooled: %+v", a)
+		}
+	}
+	if !found {
+		t.Errorf("libbig's spool was not asked for: %+v", asked)
+	}
+}

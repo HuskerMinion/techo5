@@ -72,6 +72,19 @@ type Manifest struct {
 	Expires time.Time `json:"expires,omitzero"`
 }
 
+// ErrExpired is a signed manifest past its expiry: nothing it offers is installed, from a fresh fetch or
+// from an answer kept since an earlier one.
+var ErrExpired = errors.New("update: the manifest has expired")
+
+// notExpired says why the manifest is no longer believed, or nil.
+func (m Manifest) notExpired() error {
+	if !m.Expired(now()) {
+		return nil
+	}
+	return fmt.Errorf("%w: the manifest for %s expired at %s (this unit's clock reads %s); it has to be signed again before it is offered, or the clock put right",
+		ErrExpired, m.Version, m.Expires.UTC().Format(time.RFC3339), now().UTC().Format(time.RFC3339))
+}
+
 // Expired is whether the manifest was stamped with an expiry that now is not before. A clock that is
 // not set says nothing about it.
 func (m Manifest) Expired(now time.Time) bool {
@@ -166,9 +179,8 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 	if err := json.Unmarshal(body, &m); err != nil {
 		return m, fmt.Errorf("update: reading the manifest at %s: %w", url, err)
 	}
-	if m.Expired(now()) {
-		return m, fmt.Errorf("update: the manifest for %s expired at %s (this unit's clock reads %s); it has to be signed again before it is offered, or the clock put right",
-			m.Version, m.Expires.UTC().Format(time.RFC3339), now().UTC().Format(time.RFC3339))
+	if err := m.notExpired(); err != nil {
+		return Manifest{}, err
 	}
 	return m, m.Valid()
 }

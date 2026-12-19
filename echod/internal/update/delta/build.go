@@ -40,6 +40,10 @@ type Builder struct {
 	// state), and what was half written is removed.
 	Room      func() error
 	RoomEvery int64 // default 4 MiB
+	// RoomFor, when set, is asked before a fetched file is written, with its size and the bytes of its
+	// blob spooled beside it while it is written (0 for a blob held in memory); an error stops the build
+	// before anything of the file is written.
+	RoomFor func(out, spool int64) error
 	// InMemory says whether a blob (s, the first file built from it) is held in memory to be hashed
 	// before it is decompressed; one that is not is written into the target first (spooled). The caller
 	// decides once, when it plans, so the room it counted is the room the build takes. Default: blobs up
@@ -183,7 +187,17 @@ func (d decoding) Read(p []byte) (int, error) {
 func (b *Builder) Blob(s Step, r io.Reader) error {
 	h := sha256.New()
 	var src io.Reader
-	if b.inMemory(s) {
+	mem := b.inMemory(s)
+	if b.RoomFor != nil {
+		spool := s.Length
+		if mem {
+			spool = 0
+		}
+		if err := b.RoomFor(s.Size, spool); err != nil {
+			return Local(err)
+		}
+	}
+	if mem {
 		z := make([]byte, s.Length) // the blob's own size: no growing by doubling
 		if _, err := io.ReadFull(io.TeeReader(r, h), z); err != nil {
 			return err
