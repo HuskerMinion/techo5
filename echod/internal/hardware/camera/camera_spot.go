@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"math"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -53,8 +54,9 @@ const (
 	// socketSub is DUAL_CAMERA_SUB_SENSOR: only that socket runs the GC0312's power sequence on rook.
 	socketSub = 2
 
-	featShutter = 3004 // lines, 6..4095
-	featGain    = 3006 // 1/64
+	featShutter     = 3004 // lines, 6..4095
+	featGain        = 3006 // 1/64
+	featSetRegister = 3011 // {u32 address; u32 value}, written over I2C as it is
 
 	ispMagic   = 'k'
 	nrIspReset = 0
@@ -202,7 +204,8 @@ func open() (*device, error) {
 		return fail(fmt.Errorf("open kd_camera_hw: %w", err))
 	}
 
-	// Sensor master clock: the 48 MHz camtg group divided by 2 (24 MHz, what the driver asks for).
+	// Sensor master clock: the 48 MHz camtg group divided by 2 (24 MHz, what the driver asks for). On
+	// rook's kernel the group is not switched and the sensor gets 13 MHz: see raisePLL.
 	d.mclk = [3]uint32{1, 1, 0}
 	if err := ioctl(d.sens, ioc(3, sensMagic, nrSetMCLK, 12), unsafe.Pointer(&d.mclk[0])); err != nil {
 		return fail(fmt.Errorf("SET_MCLK_PLL: %w", err))
@@ -447,6 +450,7 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	defer cam.mask(regTgVfCon, 1, 0)
 	last := cam.rd(regTgInterSt) >> 16 & 0xFF
 	quiet := time.Now()
+	var clock clockCheck
 	for {
 		select {
 		case <-stop:
@@ -464,6 +468,9 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		}
 		last = cnt
 		quiet = time.Now()
+		if decided, slow, period := clock.tick(quiet, cnt); decided && slow {
+			d.raisePLL(period)
+		}
 		d.tick(&r, aim, frame)
 	}
 }
@@ -538,6 +545,69 @@ func nextSlot(aimed, done, before int) int {
 		}
 	}
 	return (aimed + 1) % slots // unreachable with three slots
+}
+
+// The sensor's clock, and the frame rate with it.
+//
+// SET_MCLK_PLL does nothing on rook's kernel: kd_sensorlist.c looks its clocks up only when the
+// device tree says "cmmclk-always-on", rook's does not, and the clk_set_parent on handles never
+// looked up returns without doing anything. camtg stays on the 26 MHz crystal (debugfs's
+// clk_summary while streaming: camtg_sel 26000000, univpll_d26 unused), the TG's divide by 2 makes
+// 13 MHz of it rather than 24, and the sensor ran at 16 frames a second, not 30. The TG cannot
+// pass the 26 MHz through undivided: with CLKCNT 0 the pad is silent and the sensor's open fails
+// with EIO. So the sensor's own PLL makes up for it: register 0xf8 is its multiplier less one,
+// 0x04 in the driver's init table (24 MHz x 5, the driver's 15 MHz pixel clock); 0x08 (x 9) gives
+// 13 MHz x 9, the PLL at 117 MHz against the 120 it was set up for, and 29.3 frames a second on a
+// Spot (16.3 before, the picture's level and sharpness as before). It is raised only when the
+// first frames show the slow clock, so a kernel that does switch camtg is not overclocked: the
+// shortest of the first frame periods, before exposure has lengthened any, as one after a start can
+// run long (83 ms seen once where the rest were 61).
+const (
+	regPLL        = 0xf8
+	pllSlowClock  = 0x08
+	slowFrame     = 45 * time.Millisecond // a frame at 24 MHz takes 34 ms, at 13 MHz 61
+	clockCheckLen = 3                     // frame periods measured; exposure first acts after aeDelay
+)
+
+// clockCheck measures the first frame periods after a start, for raisePLL.
+type clockCheck struct {
+	at       time.Time // the last tick
+	cnt      uint32    // its count
+	n        int       // single periods measured
+	shortest time.Duration
+	done     bool
+}
+
+// tick takes a tick seen at t with frame count cnt, and reports when the check ends whether the
+// sensor is on the slow clock, with the shortest period seen. A gap of more than one count (a tick
+// the loop did not see) measures nothing.
+func (c *clockCheck) tick(t time.Time, cnt uint32) (decided, slow bool, period time.Duration) {
+	if c.done {
+		return false, false, 0
+	}
+	if !c.at.IsZero() && (cnt-c.cnt)&0xFF == 1 {
+		if p := t.Sub(c.at); c.n == 0 || p < c.shortest {
+			c.shortest = p
+		}
+		c.n++
+	}
+	c.at, c.cnt = t, cnt
+	if c.n < clockCheckLen {
+		return false, false, 0
+	}
+	c.done = true
+	return true, c.shortest > slowFrame, c.shortest
+}
+
+var pllSaid sync.Once
+
+// raisePLL sets the sensor's PLL for 30 frames a second on a 13 MHz clock.
+func (d *device) raisePLL(period time.Duration) {
+	pllSaid.Do(func() {
+		slog.Info("camera: the sensor's clock is 13 MHz (camtg was not switched to 48 MHz); its PLL is raised for 30 frames a second",
+			"frame", period.Round(time.Millisecond))
+	})
+	d.setFeature(featSetRegister, regPLL|pllSlowClock<<32)
 }
 
 // skip reports whether this frame is left unconverted (convertEvery); exposure still sees it.

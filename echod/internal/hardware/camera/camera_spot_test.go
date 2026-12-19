@@ -2,7 +2,10 @@
 
 package camera
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // rggb makes a frame whose red, green and blue sites carry the given levels.
 func rggb(r, g, b byte) []byte {
@@ -137,6 +140,48 @@ func TestNextSlotAvoidsBusySlots(t *testing.T) {
 					t.Errorf("nextSlot(%d, %d, %d) = %d", aimed, done, before, n)
 				}
 			}
+		}
+	}
+}
+
+// Frames 61 ms apart are the 13 MHz clock rook's kernel leaves the sensor on; 33 ms apart are not,
+// even with a long frame after the start or a tick the loop did not see in among them.
+func TestClockCheck(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct {
+		name   string
+		gaps   []time.Duration // between ticks; 0 stands for a tick not seen, two counts in one gap
+		slow   bool
+		period time.Duration
+	}{
+		{"13 MHz", []time.Duration{61 * ms, 61 * ms, 62 * ms}, true, 61 * ms},
+		{"13 MHz, a long first frame", []time.Duration{83 * ms, 61 * ms, 61 * ms}, true, 61 * ms},
+		{"24 MHz", []time.Duration{34 * ms, 33 * ms, 34 * ms}, false, 33 * ms},
+		{"24 MHz, a long first frame", []time.Duration{90 * ms, 34 * ms, 34 * ms}, false, 34 * ms},
+		{"24 MHz, a tick not seen", []time.Duration{34 * ms, 0, 34 * ms, 34 * ms}, false, 34 * ms},
+		{"24 MHz, the first ticks not seen", []time.Duration{0, 0, 0, 34 * ms, 33 * ms, 34 * ms}, false, 33 * ms},
+	} {
+		var cc clockCheck
+		at, cnt := time.Unix(1000, 0), uint32(254) // the count wraps on the way
+		cc.tick(at, cnt)
+		var decided, slow bool
+		var period time.Duration
+		for _, g := range c.gaps {
+			if decided {
+				break
+			}
+			if g == 0 {
+				at, cnt = at.Add(68*ms), cnt+2
+			} else {
+				at, cnt = at.Add(g), cnt+1
+			}
+			decided, slow, period = cc.tick(at, cnt&0xFF)
+		}
+		if !decided || slow != c.slow || period != c.period {
+			t.Errorf("%s: decided %v slow %v period %v, want slow %v period %v", c.name, decided, slow, period, c.slow, c.period)
+		}
+		if again, _, _ := cc.tick(at.Add(61*ms), (cnt+1)&0xFF); again {
+			t.Errorf("%s: decided twice", c.name)
 		}
 	}
 }
