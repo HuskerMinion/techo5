@@ -13,21 +13,32 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
-// servers are Radio Browser's mirrors, tried in turn.
-var servers = []string{"https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info",
-	"https://fi1.api.radio-browser.info", "https://nl1.api.radio-browser.info"}
+// servers are Radio Browser's mirrors, tried in turn. Behind serversMu, as a test's UseServers can put
+// them back while a search another feature started is still running.
+var (
+	serversMu sync.RWMutex
+	servers   = []string{"https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info",
+		"https://fi1.api.radio-browser.info", "https://nl1.api.radio-browser.info"}
+)
 
 var client = &http.Client{Timeout: 12 * time.Second}
 
 // UseServers points the searches at other servers until the returned function is called: for tests
 // elsewhere, which have no business reaching the real directory.
 func UseServers(s ...string) (restore func()) {
+	serversMu.Lock()
+	defer serversMu.Unlock()
 	was := servers
 	servers = s
-	return func() { servers = was }
+	return func() {
+		serversMu.Lock()
+		defer serversMu.Unlock()
+		servers = was
+	}
 }
 
 // Station is one stream.
@@ -76,7 +87,10 @@ func Search(ctx context.Context, q Query) ([]Station, error) {
 		v.Set("geo_distance", fmt.Sprintf("%.0f", q.RadiusKm*1000)) // meters
 	}
 	var last error
-	for _, s := range servers {
+	serversMu.RLock()
+	mirrors := servers
+	serversMu.RUnlock()
+	for _, s := range mirrors {
 		out, err := get(ctx, s+"/json/stations/search?"+v.Encode())
 		if err == nil {
 			return out, nil
