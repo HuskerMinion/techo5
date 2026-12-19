@@ -242,6 +242,8 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 	opts := rangefeed.ServeOptions{
 		ExpectedToken: vendorWakeToken(token),
 		JobTimeout:    rangefeed.DefaultJobTimeout,
+		// A job still reading the file goes on past the 20 minutes, up to the page's own hour (#866).
+		JobMaxTimeout: rangefeed.DefaultJobMaxTimeout,
 		Source:        srcOpts,
 		FormatError:   formatVendorWakeError,
 	}

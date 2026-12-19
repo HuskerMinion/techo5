@@ -2177,11 +2177,18 @@ and nothing is kept.
 needs over your network, so keep the page open and the computer awake until it says **Done**. From a
 backup image it reads only tens of MB. An update file is large (about 1.4 GB for the Echo Show 5 2nd
 gen), and an Echo Show's is block-based, which the device reads through a few times: about 2.5 GB in all
-for that one, so allow several minutes on Wi-Fi. A file can be up to 4 GB, and a job stops after 20
-minutes.
+for that one, so allow several minutes on Wi-Fi. A file can be up to 4 GB. A job that has stopped
+reading the file stops after 20 minutes; one still reading it goes on, up to an hour after the setup
+page was opened.
+
+**Other Amazon wake words.** Once the engine is copied, the page lists the other words the file holds
+(Amazon, Computer, Echo and the rest, where your Fire OS has them) as a tick list. Tick the ones you want
+and copy them from the same file: each then becomes choosable, as **Amazon (Amazon's engine)** for
+example. Only the words you tick are copied, so a word the file holds but you didn't tick isn't offered.
 
 **What it keeps.** Only the engine (Amazon's wake word library, the libraries it needs and the system's
-linker) and the "Alexa" models for US English and the device's language, about 30 to 65 MB: in
+linker), the "Alexa" models for US English and the device's language and the words you ticked, about 30
+to 65 MB with Alexa alone: in
 `/store/techo5/vendor-wake` on the Echo Dots, and in `/data/misc/techo5/vendor-wake` on the Echo Shows
 and Echo Spot (where `/store` is read-only at runtime). The file is read in a confined helper that can't
 write files or reach the network, the files it picks out are checked again before anything is kept, and

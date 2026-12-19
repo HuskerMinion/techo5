@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -568,6 +569,13 @@ type ServeOptions struct {
 	// JobTimeout bounds the entire job from Hello through completion. Zero uses
 	// DefaultJobTimeout (20 minutes).
 	JobTimeout time.Duration
+	// JobMaxTimeout, when longer than JobTimeout, lets a job still reading the file go on past
+	// JobTimeout while each JobProgressWindow brings more bytes, up to JobMaxTimeout (jobctx.go).
+	// Zero keeps the job to JobTimeout.
+	JobMaxTimeout time.Duration
+	// JobProgressWindow is how long a job past JobTimeout may go without reading the file. Zero uses
+	// DefaultJobProgressWindow.
+	JobProgressWindow time.Duration
 	// HelloTimeout bounds waiting for the browser's initial Hello message. Zero uses 10 s.
 	HelloTimeout time.Duration
 	// WriteTimeout bounds each outgoing WebSocket write. Zero uses 10 s.
@@ -619,7 +627,7 @@ func ServeConn(ctx context.Context, conn *websocket.Conn, opts ServeOptions, fn 
 		writeRawClose(conn, websocket.CloseInternalServerErr, "session unavailable")
 		return fmt.Errorf("%w: empty expected token", ErrAuth)
 	}
-	if opts.JobTimeout < 0 || opts.HelloTimeout < 0 || opts.WriteTimeout < 0 {
+	if opts.JobTimeout < 0 || opts.JobMaxTimeout < 0 || opts.JobProgressWindow < 0 || opts.HelloTimeout < 0 || opts.WriteTimeout < 0 {
 		writeRawClose(conn, websocket.CloseInternalServerErr, "invalid configuration")
 		return fmt.Errorf("%w: negative serve timeout", ErrLimit)
 	}
@@ -640,7 +648,14 @@ func ServeConn(ctx context.Context, conn *websocket.Conn, opts ServeOptions, fn 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	jobCtx, jobCancel := context.WithTimeout(ctx, jobTimeout)
+	window := opts.JobProgressWindow
+	if window == 0 {
+		window = DefaultJobProgressWindow
+	}
+	var source atomic.Pointer[Source]
+	jobCtx, jobCancel := newJobContext(ctx, jobTimeout, opts.JobMaxTimeout, window, func() int64 {
+		return source.Load().Fetched()
+	})
 	defer jobCancel()
 
 	hello, err := readHello(jobCtx, conn, opts.ExpectedToken, helloTimeout)
@@ -663,6 +678,8 @@ func ServeConn(ctx context.Context, conn *websocket.Conn, opts ServeOptions, fn 
 		tr.writeClose(code, reason)
 		return err
 	}
+
+	source.Store(src)
 
 	job := &Job{
 		Name:   hello.Name,

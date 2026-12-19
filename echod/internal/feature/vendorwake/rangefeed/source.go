@@ -43,6 +43,10 @@ const (
 	DefaultRequestTimeout = 30 * time.Second
 	// DefaultJobTimeout bounds an entire range-fed extraction job.
 	DefaultJobTimeout = 20 * time.Minute
+	// DefaultJobMaxTimeout is the hard end of a job still reading the file (ServeOptions.JobMaxTimeout).
+	DefaultJobMaxTimeout = time.Hour
+	// DefaultJobProgressWindow is how long a job past its JobTimeout may go without reading the file.
+	DefaultJobProgressWindow = 3 * time.Minute
 
 	// maxBlocksPerFetch caps the number of distinct blocks coalesced into one request
 	// even if a caller configures a tiny custom BlockSize.
