@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
@@ -293,7 +294,8 @@ func (m *Manager) CheckOwn(ctx context.Context, id string) error {
 	m.mu.Lock()
 	a.ownChecked = m.clock.Now()
 	if err != nil {
-		a.ownEntry, a.ownProblem = nil, err.Error()
+		// The card shows this: the address in it goes without its query (a token may be in it).
+		a.ownEntry, a.ownProblem = nil, strings.ReplaceAll(err.Error(), rec.OwnURL, update.MaskAddress(rec.OwnURL))
 	} else {
 		a.ownEntry, a.ownProblem = &entry, ""
 	}

@@ -72,7 +72,7 @@ func onOffWords(id string, states map[string]hass.LiveEntity, ha *haLook) (on, o
 	return on, onOff(e, domain, class, ha)
 }
 
-// gone is an unavailable or unknown entity's state, as its greyed tile says it.
+// gone is an unavailable or unknown entity's state, as its grayed tile says it.
 func gone(state string) string {
 	if state == "unknown" {
 		return say("ui_unknown")

@@ -53,7 +53,7 @@ The steps:
   your router as the device's network name (its DHCP hostname), so the router's list of devices, and
   its DNS if the router adds names there, shows it: lower case, with anything but letters a-z and
   digits made a dash, so a device named Anna's room shows as anna-s-room. A device with no name yet
-  shows as techo5. A new name reaches the router the next time the device restarts.
+  shows as techo5. A renamed device keeps telling the router its old name until it restarts or joins its Wi-Fi again: renaming restarts only the device's software, not the network client that sends the name.
 - **Home Assistant:** **Add it** lets Home Assistant add the device with nothing typed, for 15
   minutes (Home Assistant 2026.9 or later). It sets a new encryption key, so the one the installer
   printed stops working. **Type the key** shows the address, port and key, with a QR code to scan

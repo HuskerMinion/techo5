@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -394,9 +395,11 @@ func (r *rtBackend) End() error {
 	t.late = nil
 	// A session kept for a follow-up can outlast local midnight (a turn's session runs up to
 	// realtimeTurn): the new date goes in with this end of speech, before the answer (#1089).
+	prevDay, dateNote := t.day, ""
 	if now := r.now(); nowtext.Day(now) != t.day {
 		t.day = nowtext.Day(now)
-		late = append(late, nowtext.Changed(now))
+		dateNote = nowtext.Changed(now)
+		late = append(late, dateNote)
 		slog.Info("realtime: the date changed in the session, told the model", "now", nowtext.Stamp(now))
 	}
 	r.mu.Unlock()
@@ -404,10 +407,30 @@ func (r *rtBackend) End() error {
 	defer t.send.Unlock()
 	// How a call that was still running finished, and a new date, go in before the turn's end, so the
 	// answer has them.
+	// A note the provider had no open turn for (Gemini outside an activity) was not sent: it is kept, and
+	// the day is not counted as told, so the next end of speech tries again.
+	var held []string
 	for _, n := range late {
 		if err := t.sess.Note(n); err != nil {
+			if errors.Is(err, realtime.ErrNoteHeld) {
+				held = append(held, n)
+				continue
+			}
 			slog.Warn("realtime: a note could not be told to the model", "err", err)
 		}
+	}
+	if len(held) > 0 {
+		r.mu.Lock()
+		for _, n := range held {
+			if dateNote != "" && n == dateNote {
+				t.day = prevDay
+				continue
+			}
+			if len(t.late) < maxLate {
+				t.late = append(t.late, n)
+			}
+		}
+		r.mu.Unlock()
 	}
 	return t.sess.EndOfSpeech()
 }

@@ -26,6 +26,7 @@ type fakeSession struct {
 	results []string
 	notes   []string
 	closed  bool
+	hold    bool // Note sends nothing, as Gemini's does outside an activity
 	events  chan realtime.Event
 }
 
@@ -47,6 +48,10 @@ func (s *fakeSession) ToolResult(id, name, out string) error {
 }
 func (s *fakeSession) Note(text string) error {
 	s.mu.Lock()
+	if s.hold {
+		s.mu.Unlock()
+		return realtime.ErrNoteHeld
+	}
 	s.notes = append(s.notes, text)
 	s.mu.Unlock()
 	return nil

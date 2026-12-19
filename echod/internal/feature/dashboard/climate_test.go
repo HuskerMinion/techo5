@@ -247,3 +247,25 @@ func TestTitleCapitalizesTheFirstLetter(t *testing.T) {
 		}
 	}
 }
+
+// The mode a thermostat tile shows while it waits for Home Assistant is in Home Assistant's word for it
+// when it has one, so it does not change word when the state comes back.
+func TestThePendingThermostatModeUsesHomeAssistantsWord(t *testing.T) {
+	prev := callService
+	done := make(chan struct{})
+	callService = func(_ *hass.Live, _ context.Context, _, _ string, _ map[string]any) error { close(done); return nil }
+	t.Cleanup(func() { callService = prev })
+
+	f := &Feature{}
+	s := &session{f: f, src: noSource{}, live: &hass.Live{}, states: map[string]hass.LiveEntity{}, pending: map[string]pending{},
+		ha: &haLook{words: map[string]string{"component.climate.entity_component._.state.heat": "Heating (HA)"}}}
+	f.drawn = s
+	f.SetHVACMode("climate.attic", "heat")
+	<-done
+	s.mu.Lock()
+	p, ok := s.pending["climate.attic"]
+	s.mu.Unlock()
+	if !ok || p.value != "Heating (HA)" {
+		t.Fatalf("pending = %+v, %v; want Home Assistant's word", p, ok)
+	}
+}

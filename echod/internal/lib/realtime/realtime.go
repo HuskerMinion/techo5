@@ -263,15 +263,25 @@ func (s *Session) ToolResult(callID, name, output string) error {
 	return nil
 }
 
+// ErrNoteHeld says Note sent nothing: the provider cannot take a note outside the user's turn.
+var ErrNoteHeld = errors.New("realtime: no open turn to put the note in")
+
 // Note puts words in the conversation without asking for an answer, for the model to have in the next
 // one: what a call still running when it was answered came to (#1084). It is sent while the person's turn
 // is open, before EndOfSpeech, so it never cuts into an answer being spoken: Gemini's clientContent would
 // (BidiGenerateContentClientContent: "a message here will interrupt any current model generation"), so
 // Gemini has it as realtime text inside the turn's activity, which does not.
+//
+// ErrNoteHeld is returned when the provider had nowhere to put the note (Gemini with no open activity),
+// so nothing was sent and the caller may keep the note for a later turn.
 func (s *Session) Note(text string) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	for _, m := range s.codec.note(text) {
+	msgs := s.codec.note(text)
+	if len(msgs) == 0 && text != "" {
+		return ErrNoteHeld
+	}
+	for _, m := range msgs {
 		if err := s.writeLocked(m); err != nil {
 			return err
 		}
