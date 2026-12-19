@@ -5,6 +5,7 @@ package update
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -373,7 +374,7 @@ func deltaWhere(free int64, path string, plan *delta.Plan, spool int64, sp spare
 	if free < 0 || free >= needB {
 		return false, nil
 	}
-	credit := spareCredit(sp)
+	credit := spareFreed(sp)
 	if credit > 0 && free+credit >= needB {
 		slog.Info("update: room for the delta once the other slot is emptied", "free", free, "credit", credit, "need", needB)
 		return true, nil
@@ -518,20 +519,96 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 
 // spareFreed is what emptying the spare slot is taken to give back, wherever a slot may be emptied for
 // room: the conservative bound of its record (spareCredit) for a slot a delta update built; for one
-// without a record, nothing on UBIFS and its bytes as dirSize counts them elsewhere.
+// without a record, flashEstimate on UBIFS and its bytes as dirSize counts them elsewhere.
 func spareFreed(sp spareSlot) int64 {
 	slotsDir := filepath.Join(sp.root, "slots")
 	if _, _, ok := readFlashRecord(slotsDir, sp.name); ok {
 		return spareCredit(sp)
 	}
-	// On UBIFS nothing is credited that was not measured: its bytes are no measure of what emptying it
-	// gives back (44.6 MB gave back 20.1 on the Dot 5), and a good slot emptied for room that is not
-	// there is a rollback lost for nothing.
+	// On UBIFS a slot's bytes are no measure of what emptying it gives back (44.6 MB gave back 20.1 on
+	// the Dot 5), and a good slot emptied for room that is not there is a rollback lost for nothing: a
+	// slot no record measured is credited by flashEstimate, never by its bytes.
 	if fsRatio(slotsDir) < 1 {
-		return 0
+		if sp.missing {
+			return 0
+		}
+		return flashEstimate(sp.dir)
 	}
 	return sp.size
 }
+
+// flashEstimate is a conservative estimate of what emptying dir gives back on UBIFS, for a tree no record
+// measured (a slot a tarball filled, as every Dot 4 and 5 spare slot was before delta updates). UBIFS
+// compresses each 4 KiB block of a file on its own; each block of each file whose names are all in dir
+// (as dirSize counts) is compressed alone with DEFLATE at its default level, a block that does not
+// shrink is taken whole, a data node's header is added, and four fifths of the sum is the credit.
+// Checked against the Dot 5 bench: a whole tree (v1.0.200-delta1) estimated at 50.3 MB, credited 40.2,
+// took about 49 MB; a delta slot's own files estimated at 23.2 MB, credited 18.5, gave back 20.1. It reads
+// every such file once (about 5 s for a whole tree on an emulated ARM core), and only when room is short
+// and the spare slot has no record. A variable so a test can stand in for it.
+var flashEstimate = func(dir string) int64 {
+	type inode struct{ dev, ino uint64 }
+	type names struct {
+		path        string
+		nlink, seen uint64
+	}
+	files := map[inode]*names{}
+	var order []inode
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil
+		}
+		k := inode{uint64(st.Dev), uint64(st.Ino)}
+		if files[k] == nil {
+			files[k] = &names{path: p, nlink: uint64(st.Nlink)}
+			order = append(order, k)
+		}
+		files[k].seen++
+		return nil
+	})
+	var total int64
+	var out countWriter
+	zw, _ := flate.NewWriter(&out, flate.DefaultCompression)
+	block := make([]byte, 4096)
+	for _, k := range order {
+		f := files[k]
+		if f.seen < f.nlink {
+			continue // shared with another slot: emptying this one does not free it
+		}
+		r, err := os.Open(f.path)
+		if err != nil {
+			continue
+		}
+		for {
+			n, err := io.ReadFull(r, block)
+			if n > 0 {
+				out = 0
+				zw.Reset(&out)
+				zw.Write(block[:n])
+				zw.Close()
+				total += min(int64(out), int64(n)) + 48
+			}
+			if err != nil {
+				break
+			}
+		}
+		r.Close()
+	}
+	return total * 4 / 5
+}
+
+// countWriter counts what is written to it.
+type countWriter int64
+
+func (c *countWriter) Write(p []byte) (int, error) { *c += countWriter(len(p)); return len(p), nil }
 
 // errSwitchFailed is a switch to a verified slot that slotctl did not finish. The tree is kept and the
 // tarball path does not run: what slotctl wrote is read back instead (reconcileSwitch).

@@ -43,6 +43,7 @@ type ubifsModel struct {
 	releases   bool    // false: a sync does not give the reservation back (the control)
 	spareDir   string
 	spareFlash int64
+	gone       bool
 }
 
 func (m *ubifsModel) free(string) int64 {
@@ -50,6 +51,9 @@ func (m *ubifsModel) free(string) int64 {
 	defer m.mu.Unlock()
 	f := m.base - m.used - m.reserved
 	if _, err := os.Lstat(m.spareDir); err != nil {
+		m.gone = true // once emptied, what it held stays given back, whatever later takes its name
+	}
+	if m.gone {
 		f += m.spareFlash
 	}
 	return f
@@ -263,8 +267,9 @@ func TestBenchRound2AGoodSlotIsNotEmptiedOnACreditThatDoesNotHold(t *testing.T) 
 			if !ok || sp.state != "good" {
 				t.Fatal("slot b is not a good spare")
 			}
-			if c := spareFreed(sp); c != 0 {
-				t.Errorf("credit %d for a slot whose giving back was never measured on this tree", c)
+			// Not measured on this tree: credited by its estimate, never above what it gives back.
+			if c := spareFreed(sp); c > m.spareFlash {
+				t.Errorf("credit %d for a slot that gives back %d", c, m.spareFlash)
 			}
 			err := installRootfs(t.Context(), rig.m, nil, nil)
 			if err == nil {
@@ -277,5 +282,46 @@ func TestBenchRound2AGoodSlotIsNotEmptiedOnACreditThatDoesNotHold(t *testing.T) 
 				t.Errorf("slot b's tree is gone (%v)", err)
 			}
 		})
+	}
+}
+
+// A unit as some Dot 5 units with Fire OS kept are today: two slots on userdata, both filled from
+// tarballs (an A/B update before in-place updates existed), and little free. Emptying the spare is the
+// only way to update, as on main; it is allowed when the estimate of what the spare gives back makes the
+// build fit, so the unit is not left without an update. The spare's files compress as a real tree does
+// (a model of UBIFS giving back what DEFLATE block by block takes).
+func TestALegacySpareFromATarballStillMakesRoom(t *testing.T) {
+	rig, m := modelRig(t, 0)
+	slots := filepath.Join(rig.root, "slots")
+	b := filepath.Join(slots, "b")
+	os.MkdirAll(filepath.Join(b, "usr", "lib"), 0o755)
+	r := rand.New(rand.NewPCG(3, 9))
+	words := []string{"echo", "slot", "update", "rootfs", "kernel", "daemon", "store", "wake", "audio", "net"}
+	var text strings.Builder
+	for text.Len() < 1200<<10 {
+		text.WriteString(words[r.IntN(len(words))])
+		text.WriteByte(byte('a' + r.IntN(26)))
+		text.WriteByte(' ')
+	}
+	os.WriteFile(filepath.Join(b, "usr", "lib", "lib.so"), []byte(text.String()), 0o644)
+	sp, ok := findSpare(t.Context(), rig.root)
+	if !ok {
+		t.Fatal("no spare")
+	}
+	est := flashEstimate(b)
+	m.spareFlash = est * 5 / 4 // what UBIFS gives back: about what DEFLATE block by block takes
+	need := deltaNeed(slots, &delta.Plan{WriteBytes: 717478, Fetched: 7}, 0)
+	m.base = need - est + 20<<10 // short by the plan, and within reach once the spare is emptied
+	if spareFreed(sp) != est {
+		t.Fatalf("credit %d, want the estimate %d", spareFreed(sp), est)
+	}
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatalf("the unit cannot update: %v", err)
+	}
+	if !rootfsOK(b) {
+		t.Error("slot b is not the new tree")
+	}
+	if f := m.free(""); f < slotMargin {
+		t.Errorf("the build ended with %d free, under the margin", f)
 	}
 }
