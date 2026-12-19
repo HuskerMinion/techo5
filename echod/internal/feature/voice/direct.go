@@ -17,8 +17,8 @@ import (
 
 // The direct pipeline: a turn answered without Home Assistant. What was said goes to a Wyoming
 // speech-to-text server, the words to a chat model (Think, which the assistant feature provides), and
-// the answer to a Wyoming text-to-speech server; the audio then plays the way Home Assistant's
-// streamed replies do. See config.Brain.
+// the answer to a Wyoming text-to-speech server; the audio plays as it arrives, the way Home
+// Assistant's streamed replies do. See config.Brain.
 //
 // The utterance is collected whole and sent when the speaker has finished: faster-whisper only
 // transcribes once the audio has stopped anyway, and whole it can be brought up to speaking loudness
@@ -149,24 +149,127 @@ func (d *direct) answer(ctx context.Context, pcm []byte) {
 		d.post(event{kind: evContinue})
 	}
 
-	voice, f, err := wyoming.Synthesize(ctx, b.TTS, reply, b.Voice)
-	if err != nil {
-		fail("tts-failed", err)
-		return
-	}
-	slog.Info("direct turn answered", "heard_ms", heardAt.Milliseconds(), "thought_ms", thoughtAt.Milliseconds(),
-		"spoken_ms", time.Since(start).Milliseconds())
-	voice = media.ToVoiceRate(voice, f.Rate)
-	out := make([]byte, 2*len(voice))
-	for i, s := range voice {
-		out[2*i], out[2*i+1] = byte(s), byte(s>>8)
-	}
+	spokeAt, err := d.say(ctx, b, reply)
 	if ctx.Err() != nil {
 		return
 	}
-	d.post(event{kind: evStreamAudio, audio: out})
+	if err != nil {
+		if spokeAt.IsZero() {
+			fail("tts-failed", err)
+			return
+		}
+		// Part of the answer has been heard, and it ends there, as a reply whose url fails part way does.
+		slog.Warn("the direct reply ended early", "err", err)
+	}
+	slog.Info("direct turn answered", "heard_ms", heardAt.Milliseconds(), "thought_ms", thoughtAt.Milliseconds(),
+		"speaking_ms", spokeAt.Sub(start).Milliseconds(), "spoken_ms", time.Since(start).Milliseconds())
 	d.post(event{kind: evStreamEnd})
 	d.post(event{kind: evRunEnd})
+}
+
+// speechEvery is how often the speech that has arrived is handed to the conversation. A fast server
+// sends a long answer in a burst of small chunks, and one event for each would overrun the queue they
+// wait in while another sound finishes (chunkQueue).
+const speechEvery = 100 * time.Millisecond
+
+// directStall is how long the speech may stop arriving, once it has begun, before the answer ends with
+// what came: the turn's own limit is done with at the first of it. A server that speaks sentence by
+// sentence pauses between them, but not for this long. A variable so the tests need not wait for it.
+var directStall = 20 * time.Second
+
+var errSpeechStalled = errors.New("the speech stopped arriving")
+
+// say has the answer spoken and posts the speech as it arrives. It returns when the first of it was
+// posted, zero if none was.
+func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeAt time.Time, err error) {
+	ctx, cancel := context.WithCancelCause(turn)
+	defer cancel(nil)
+
+	pieces := make(chan []int16)
+	var failed error // written before pieces is closed, read after
+	safe.Go("direct speech", func() {
+		defer close(pieces)
+		failed = speech(ctx, b, reply, func(pcm []int16) error {
+			select {
+			case pieces <- pcm:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	})
+
+	var held []byte
+	var posted time.Time
+	var due <-chan time.Time // set while something is held for its turn
+	flush := func() {
+		due = nil
+		if turn.Err() != nil {
+			return
+		}
+		d.post(event{kind: evStreamAudio, audio: held})
+		held, posted = nil, time.Now()
+		if spokeAt.IsZero() {
+			spokeAt = posted
+		}
+	}
+	stall := time.NewTimer(directStall)
+	stall.Stop()
+	defer stall.Stop()
+	for {
+		select {
+		case pcm, ok := <-pieces:
+			if !ok {
+				if cause := context.Cause(ctx); cause != nil {
+					failed = cause
+				}
+				// A server with nothing to say is an answer too, and a silent one ends as any other does.
+				if len(held) > 0 || (failed == nil && spokeAt.IsZero()) {
+					flush()
+				}
+				return spokeAt, failed
+			}
+			stall.Reset(directStall)
+			for _, s := range pcm {
+				held = append(held, byte(s), byte(s>>8))
+			}
+			if wait := speechEvery - time.Since(posted); wait <= 0 {
+				flush()
+			} else if due == nil {
+				due = time.After(wait)
+			}
+		case <-due:
+			flush()
+		case <-stall.C:
+			cancel(errSpeechStalled)
+		}
+	}
+}
+
+// speech hands each the answer as the text-to-speech server speaks it, at the voice rate.
+func speech(ctx context.Context, b config.Brain, reply string, each func([]int16) error) error {
+	var rater *media.VoiceRater
+	give := func(pcm []int16) error {
+		if len(pcm) == 0 {
+			return nil
+		}
+		return each(pcm)
+	}
+	err := wyoming.Synthesize(ctx, b.TTS, reply, b.Voice, func(pcm []int16, f wyoming.Format) error {
+		if rater == nil {
+			r, err := media.NewVoiceRater(f.Rate)
+			if err != nil {
+				return err
+			}
+			rater = r
+		}
+		return give(rater.Run(pcm))
+	})
+	if rater == nil {
+		return err
+	}
+	// What the filter still holds was spoken, whether or not the rest came.
+	return errors.Join(err, give(rater.Finish()))
 }
 
 // transcribe sends the utterance, brought up to speaking loudness, and returns the words.
