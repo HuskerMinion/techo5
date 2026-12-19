@@ -424,15 +424,28 @@ func setupParallel(s, ana *mmio) {
 	s.mask(regSeninfTopCtrl, 0xF00, 1<<10)
 }
 
-// stream is the Show's: the DMA runs over the slots, aimed at the next one on every TG frame tick.
+// stream runs the DMA over the slots, aimed at another one on every TG frame tick, and hands out
+// each frame from the slot it landed in.
+//
+// The ISP takes IMGO's address for a frame 0.7 to 1 ms after the counter ticks (measured on a Spot:
+// written by a thread spinning on the counter, the address is used for the frame starting then up to
+// 700 µs after the tick, and for the frame after that from 1 ms on). A loop that sleeps a millisecond
+// between looks at the counter writes on either side of that, and about half the frames went into
+// the slot aimed at a tick earlier; the slot handed out then held the frame from three ticks before,
+// and the picture jumped back and forth. Rather than racing the ISP, each slot carries a mark in its
+// last bytes from the moment it is aimed at (and again once its frame has been handed out); the
+// frame's last line overwrites it, so at each tick the frame just finished is in whichever of the
+// last two slots aimed at lost its mark. The next aim is the third slot, never the one the ISP may be
+// filling now nor the one being handed out. A tick where neither lost its mark hands out nothing.
 func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	cam := d.cam
-	cur := 0
-	cam.wr(regImgoBase, d.mva)
+	aim := func(slot int) { cam.wr(regImgoBase, d.mva+uint32(slot*frameBytes)) }
+	r := ring{aimed: 0, before: -1}
+	d.mark(r.aimed)
+	aim(r.aimed)
 	cam.mask(regTgVfCon, 0, 1)
 	defer cam.mask(regTgVfCon, 1, 0)
 	last := cam.rd(regTgInterSt) >> 16 & 0xFF
-	first := true
 	quiet := time.Now()
 	for {
 		select {
@@ -451,15 +464,80 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		}
 		last = cnt
 		quiet = time.Now()
-		done := cur
-		cur = (cur + 1) % slots
-		cam.wr(regImgoBase, d.mva+uint32(cur*frameBytes))
-		if first {
-			first = false
-			continue
-		}
-		frame(d.buf[done*frameBytes : (done+1)*frameBytes])
+		d.tick(&r, aim, frame)
 	}
+}
+
+// ring is where stream has aimed the DMA: the slot aimed at last, and the one aimed at before it (-1
+// before there is one).
+type ring struct{ aimed, before int }
+
+// tick is stream's work at a frame tick: aim at the next slot, then hand out the frame that just
+// ended, if one did, from the slot it landed in.
+func (d *device) tick(r *ring, aim func(slot int), frame func(bayer []byte)) {
+	done := landed(r.aimed, r.before, d.filled)
+	next := nextSlot(r.aimed, done, r.before)
+	d.mark(next)
+	aim(next)
+	r.before, r.aimed = r.aimed, next
+	if done < 0 {
+		return // the first tick, an empty first pass, or a frame whose tick the loop did not see
+	}
+	frame(d.slot(done))
+	d.mark(done) // a later frame landing here again is then told from this one
+}
+
+// markLen is how many bytes at the end of a slot carry its mark; markByte is the mark's i-th byte, a
+// pattern no row of a picture is going to repeat by chance.
+const markLen = 32
+
+func markByte(i int) byte { return byte(0x5A ^ i*41) }
+
+func (d *device) slot(i int) []byte { return d.buf[i*frameBytes : (i+1)*frameBytes] }
+
+// mark writes the mark into slot i's last bytes, for the DMA's last line to overwrite.
+func (d *device) mark(i int) {
+	tail := d.slot(i)[frameBytes-markLen:]
+	for j := range tail {
+		tail[j] = markByte(j)
+	}
+}
+
+// filled reports whether a frame has ended in slot i since it was marked.
+func (d *device) filled(i int) bool {
+	for j, v := range d.slot(i)[frameBytes-markLen:] {
+		if v != markByte(j) {
+			return true
+		}
+	}
+	return false
+}
+
+// landed is the slot the frame that just ended went into: the one aimed at last if it was filled
+// (the aim was in time), else the one aimed at before it (it was not, and the ISP kept the older
+// address), else -1.
+func landed(aimed, before int, filled func(int) bool) int {
+	switch {
+	case filled(aimed):
+		return aimed
+	case before >= 0 && filled(before):
+		return before
+	}
+	return -1
+}
+
+// nextSlot is the slot to aim at next: not aimed, which the ISP may be filling now if this aim is late,
+// nor done, being handed out; with nothing done, not before either. -1 stands for no slot.
+func nextSlot(aimed, done, before int) int {
+	if done < 0 {
+		done = before
+	}
+	for i := 1; i < slots; i++ {
+		if n := (aimed + i) % slots; n != done {
+			return n
+		}
+	}
+	return (aimed + 1) % slots // unreachable with three slots
 }
 
 // skip reports whether this frame is left unconverted (convertEvery); exposure still sees it.

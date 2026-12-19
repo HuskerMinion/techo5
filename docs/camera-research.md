@@ -314,3 +314,16 @@ OV02B10, `camera_spot.go` the Spot's. The Spot's path, found with a probe (`cmd/
   is demosaiced (bilinear, gray-world, 0.2/99.5 % levels, gamma 2.2): about 33 % of a core streaming.
 - The Spot's mute is software, so `camera_common.go` checks it every 300 ms while the sensor runs: muted
   powers the sensor down and hands out one black frame; unmuted brings it back.
+
+## The Spot's frame order (2026-12-19)
+
+The live view on a Spot jumped back a few frames and forward again every half second or so. The ISP
+takes IMGO's address for a frame 0.7 to 1 ms after the TG frame counter ticks: from a thread spinning
+on the counter, an address written up to 700 µs after the tick was used for the frame starting then,
+one written from 1 ms on for the frame after (60 frames at each delay, 0 to 10 ms). The loop sleeps a
+millisecond between looks, so its aim landed on either side of that: in 82 frames, 36 slots handed
+out still held a mark written before the slot was aimed at, a picture three ticks old. `stream` no
+longer trusts its aim: a mark in each slot's last 32 bytes, overwritten by the frame's last line, says
+which of the last two slots aimed at the frame went into, and the next aim is the third slot. About
+40 % of frames land in the earlier slot; none is lost. The Show's `stream` (camera.go) aims the same
+way and may have the same fault; not checked on a Show.
