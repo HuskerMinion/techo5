@@ -107,3 +107,30 @@ func TestAWithdrawnOfferLeavesNoCard(t *testing.T) {
 		t.Errorf("the kept offer %q stayed", u.found.Version)
 	}
 }
+
+// An expired manifest for a channel the device no longer follows leaves the newer channel's offer alone.
+func TestAnExpiredAnswerForAChannelLeftKeepsTheOffer(t *testing.T) {
+	u := Get()
+	t.Cleanup(func() { u.publish(update.Manifest{Version: layout.Version}) })
+	following := u.Channel()
+	other := update.Dev
+	if following == update.Dev {
+		other = update.Stable
+	}
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	u.expiredOn(other)
+	u.mu.Lock()
+	kept := u.found.Version
+	u.mu.Unlock()
+	if kept != "v99.0.0" {
+		t.Errorf("an expired answer for %s cleared %s's offer", other.Label(), following.Label())
+	}
+	u.expiredOn(following)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version != "" {
+		t.Error("an expired answer for the channel followed kept the offer")
+	}
+}
