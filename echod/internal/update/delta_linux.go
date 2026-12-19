@@ -309,7 +309,7 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	if err := swapIn(ctx, sp, buildDir); err != nil {
 		return err
 	}
-	writeFlashRecord(slotsDir, target, took, plan.WriteBytes)
+	recordFlash(slotsDir, target, took)
 	// The tree is proved: the building mark goes before the switch, so a power cut between the two never
 	// leaves a mark beside a slot that is on trial.
 	os.Remove(marker)
@@ -383,42 +383,63 @@ func deltaWhere(free int64, path string, plan *delta.Plan, spool int64, sp spare
 		"once slot %s, the previous release, is emptied); nothing was removed", needB, free, credit, sp.name)
 }
 
-// spareCredit is a conservative bound on what emptying the spare slot gives back on the store: 0 unless
-// the slot carries a record of what its tree took when a delta update built it.
+// spareCredit is a conservative bound on what emptying the spare slot gives back on the store, from its
+// record (0 without one that holds). The record keeps what the slot's tree took when a delta update built
+// it (took), the bytes it then held that no other slot shared (own, as dirSize counts) and flashEstimate
+// of those (est). What it measured is credited at most at four fifths of took, and less when fewer of its
+// bytes are its own now (some shared since). Files that have become its own since (another slot dropped
+// a name they had, as a slot that was replaced drops its links) were never measured: they are credited
+// by what flashEstimate gives the slot now beyond est, never by the ratio measured on other files.
 func spareCredit(sp spareSlot) int64 {
 	if sp.missing || sp.size <= 0 {
 		return 0
 	}
-	flash, apparent, ok := readFlashRecord(filepath.Join(sp.root, "slots"), sp.name)
-	if !ok || apparent <= 0 {
+	r, ok := readFlashRecord(filepath.Join(sp.root, "slots"), sp.name)
+	if !ok || r.own <= 0 {
 		return 0
 	}
-	ratio := min(float64(flash)/float64(apparent), 1)
-	return int64(float64(sp.size) * ratio * 4 / 5)
+	measured := r.took * 4 / 5
+	if sp.size < r.own {
+		measured = int64(float64(measured) * float64(sp.size) / float64(r.own))
+	}
+	var grown int64
+	if sp.size > r.own {
+		grown = max(flashEstimate(sp.dir)-r.est, 0)
+	}
+	return measured + grown
+}
+
+// flashRecord is a slot's slots/<x>.flash: what its tree took when a delta update built it, the bytes it
+// then held of its own, flashEstimate of them, and the tree it is for (treeIdentity).
+type flashRecord struct {
+	took, own, est int64
 }
 
 // readFlashRecord reads slot name's record. It holds only for the tree it was written for: the record
 // names the sha256 of the slot's list of shared files (delta.SumsFile), which a delta build writes and
 // no tarball carries, so a slot a tarball or an in-place install has filled since (by this daemon, by
 // slotctl, or by an older ramdisk that knows nothing of records) has a record that no longer applies.
-func readFlashRecord(slotsDir, name string) (flash, apparent int64, ok bool) {
+func readFlashRecord(slotsDir, name string) (flashRecord, bool) {
+	var r flashRecord
 	b, err := os.ReadFile(filepath.Join(slotsDir, name+flashSuffix))
 	if err != nil {
-		return 0, 0, false
+		return r, false
 	}
 	f := strings.Fields(string(b))
-	if len(f) != 3 {
-		return 0, 0, false
+	if len(f) != 4 {
+		return r, false
 	}
-	fl, e1 := strconv.ParseInt(f[0], 10, 64)
-	ap, e2 := strconv.ParseInt(f[1], 10, 64)
-	if e1 != nil || e2 != nil || fl < 0 || ap < 0 {
-		return 0, 0, false
+	var errs [3]error
+	r.took, errs[0] = strconv.ParseInt(f[0], 10, 64)
+	r.own, errs[1] = strconv.ParseInt(f[1], 10, 64)
+	r.est, errs[2] = strconv.ParseInt(f[2], 10, 64)
+	if errs[0] != nil || errs[1] != nil || errs[2] != nil || r.took < 0 || r.own < 0 || r.est < 0 {
+		return r, false
 	}
-	if id, ok := treeIdentity(slotsDir, name); !ok || id != f[2] {
-		return 0, 0, false
+	if id, ok := treeIdentity(slotsDir, name); !ok || id != f[3] {
+		return r, false
 	}
-	return fl, ap, true
+	return r, true
 }
 
 // treeIdentity is the sha256 of slot name's list of shared files, when it has one as a regular file.
@@ -436,16 +457,21 @@ func treeIdentity(slotsDir, name string) (string, bool) {
 	return hex.EncodeToString(sum[:]), true
 }
 
-// writeFlashRecord records what slot name's tree took (took < 0: not measured, no record), bound to the
-// tree by treeIdentity.
-func writeFlashRecord(slotsDir, name string, took, apparent int64) {
+// recordFlash records what slot name's tree took (took < 0: not measured, no record), with the bytes it
+// holds of its own and their flashEstimate as they are now, bound to the tree by treeIdentity.
+func recordFlash(slotsDir, name string, took int64) {
+	dir := filepath.Join(slotsDir, name)
+	writeFlashRecord(slotsDir, name, flashRecord{took: took, own: dirSize(dir), est: flashEstimate(dir)})
+}
+
+func writeFlashRecord(slotsDir, name string, r flashRecord) {
 	p := filepath.Join(slotsDir, name+flashSuffix)
 	os.Remove(p)
 	id, ok := treeIdentity(slotsDir, name)
-	if took < 0 || apparent <= 0 || !ok {
+	if r.took < 0 || r.own <= 0 || !ok {
 		return
 	}
-	if err := os.WriteFile(p+".tmp", []byte(fmt.Sprintf("%d %d %s\n", took, apparent, id)), 0o644); err == nil {
+	if err := os.WriteFile(p+".tmp", []byte(fmt.Sprintf("%d %d %d %s\n", r.took, r.own, r.est, id)), 0o644); err == nil {
 		os.Rename(p+".tmp", p)
 	}
 }
@@ -522,7 +548,7 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 // without a record, flashEstimate on UBIFS and its bytes as dirSize counts them elsewhere.
 func spareFreed(sp spareSlot) int64 {
 	slotsDir := filepath.Join(sp.root, "slots")
-	if _, _, ok := readFlashRecord(slotsDir, sp.name); ok {
+	if _, ok := readFlashRecord(slotsDir, sp.name); ok {
 		return spareCredit(sp)
 	}
 	// On UBIFS a slot's bytes are no measure of what emptying it gives back (44.6 MB gave back 20.1 on

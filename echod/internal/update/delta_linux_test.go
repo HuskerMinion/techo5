@@ -276,7 +276,8 @@ func TestDeltaWhereKeepsThePreviousRelease(t *testing.T) {
 	// Short, with a record: what it took (20.1 of 44.6 MB, as the Dot 5 measured) at four fifths.
 	os.MkdirAll(filepath.Join(sp.root, "slots", "b", "etc"), 0o755)
 	os.WriteFile(filepath.Join(sp.root, "slots", "b", delta.SumsFile), []byte("a list\n"), 0o644)
-	writeFlashRecord(filepath.Join(sp.root, "slots"), "b", 20100000, 44591151)
+	// A slot whose tree took 25.1 MB when a delta update built it, its own bytes as they were then.
+	writeFlashRecord(filepath.Join(sp.root, "slots"), "b", flashRecord{took: 25125000, own: sp.size, est: 0})
 	credit := spareCredit(sp)
 	if credit <= 0 || credit > 20100000 {
 		t.Fatalf("credit %d", credit)

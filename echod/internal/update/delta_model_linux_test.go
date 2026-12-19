@@ -121,8 +121,8 @@ func TestBenchD1TheRollbackSlotIsNotGivenUpOnApparentBytes(t *testing.T) {
 	os.WriteFile(filepath.Join(b, "usr", "local", "bin", "echod"), []byte(testEchod("v1.6.40")), 0o755)
 	m.spareFlash = 288 << 10
 	os.WriteFile(filepath.Join(b, delta.SumsFile), []byte("the list the build wrote\n"), 0o644)
-	writeFlashRecord(filepath.Join(rig.root, "slots"), "b", 294912, 655360)
-	if _, _, ok := readFlashRecord(filepath.Join(rig.root, "slots"), "b"); !ok {
+	recordFlash(filepath.Join(rig.root, "slots"), "b", 294912) // the tree took 288 KiB
+	if _, ok := readFlashRecord(filepath.Join(rig.root, "slots"), "b"); !ok {
 		t.Fatal("the record does not hold for its own tree")
 	}
 
@@ -240,7 +240,7 @@ func TestBenchRound2AGoodSlotIsNotEmptiedOnACreditThatDoesNotHold(t *testing.T) 
 				// The record the earlier delta build wrote, for the tree that was there then.
 				os.MkdirAll(filepath.Join(slots, "b", "etc"), 0o755)
 				os.WriteFile(filepath.Join(slots, "b", delta.SumsFile), []byte("the earlier tree's list\n"), 0o644)
-				writeFlashRecord(slots, "b", 640<<10, 640<<10)
+				recordFlash(slots, "b", 640<<10)
 			}
 			dir := t.TempDir()
 			for _, f := range []string{"sbin/init", "usr/local/bin/echod", "etc/techo5/boot.sh", "etc/inittab", "etc/techo5-release"} {
@@ -323,5 +323,48 @@ func TestALegacySpareFromATarballStillMakesRoom(t *testing.T) {
 	}
 	if f := m.free(""); f < slotMargin {
 		t.Errorf("the build ended with %d free, under the margin", f)
+	}
+}
+
+// Bench round 3 ([review]'s TestReviewBenchLinks): slot b has a record that holds (its tree took 288
+// KiB for its 640 KiB of own bytes) and also a name for a 760 KiB file of slot a's that compresses to
+// almost nothing. Slot a drops that name (a slot replaced drops its links), so the file becomes b's own:
+// b's own bytes more than double while its list, and so its record, stay as they were. Crediting the new
+// bytes at the old files' measured share would count far more than emptying b gives back (340 KiB);
+// they are credited by their estimate instead, and the good slot is kept.
+func TestBenchRound3FilesThatBecameASlotsOwnAreNotCreditedByAnotherFilesRatio(t *testing.T) {
+	rig, m := modelRig(t, 140<<10)
+	slots := filepath.Join(rig.root, "slots")
+	b := filepath.Join(slots, "b")
+	m.spareFlash = 340 << 10
+	aFile := filepath.Join(slots, "a", "shared")
+	if err := os.WriteFile(aFile, []byte(strings.Repeat("q", 760<<10)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(aFile, filepath.Join(b, "shared")); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(b, "own"), []byte(testEchod("old")), 0o644)
+	os.WriteFile(filepath.Join(b, delta.SumsFile), []byte("unchanged list\n"), 0o644)
+	recordFlash(slots, "b", 288<<10*5/4) // what was measured: 288 KiB credited of b's own bytes
+	sp, _ := findSpare(t.Context(), rig.root)
+	before := spareFreed(sp)
+	if err := os.Remove(aFile); err != nil {
+		t.Fatal(err)
+	}
+	sp, _ = findSpare(t.Context(), rig.root)
+	after := spareFreed(sp)
+	if after > m.spareFlash {
+		t.Errorf("credit %d (was %d) for a slot that gives back %d", after, before, m.spareFlash)
+	}
+	err := installRootfs(t.Context(), rig.m, nil, nil)
+	if err == nil {
+		t.Fatal("installed with no room")
+	}
+	if st, _ := slotState(rig.root, "b"); st != "good" {
+		t.Errorf("slot b is %q: the rollback slot was given up (%v)", st, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(b, "own")); string(got) != testEchod("old") {
+		t.Error("slot b's own file is gone")
 	}
 }
