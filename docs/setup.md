@@ -3214,7 +3214,8 @@ was joined. Send the network's name and passphrase. Spaces a phone's keyboard ad
 forgiven: a name no network around has is taken without them if one has it that way, and a
 passphrase that does not join with them is tried once without. The Dot joins it, keeps the networks
 it knew as well, and hands back its address. A passphrase it cannot join with leaves it on the network it
-had, and it says so with the failure tone. It stops offering Improv after five minutes with nothing
+had, and it says so with the failure tone. Once it has joined, the setup page is opened, so the link the
+phone is handed works; getting in still takes a press on the device. It stops offering Improv after five minutes with nothing
 sent, after fifteen minutes in any case, and ten seconds after a network was joined. Improv itself is
 not encrypted, which is why it is only offered this briefly. While it is offered, the Bluetooth proxy
 pauses, and Home Assistant sees its scanner stopped; it carries on by itself afterwards.
@@ -3233,6 +3234,9 @@ device's name, and what is happening: waiting for a network, joining, joined, or
 Send the network's name and passphrase; the device joins it, keeps the networks it knew as well, and says
 **Connected**. **Identify** in the phone's page blinks the screen (a frame on a Show, a ring on a Spot),
 and plays the pairing tone.
+
+Once it has joined, the setup page is opened and its address is shown, so the **Next** link
+the phone is handed works; getting in still takes a confirmation on the device.
 
 The offer ends with **Cancel** or **Done**, or when the page is left, after five minutes with nothing
 sent and after fifteen minutes in any case. While it is offered, the Bluetooth proxy pauses, as on a Dot.

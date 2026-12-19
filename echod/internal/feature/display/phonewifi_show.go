@@ -39,9 +39,10 @@ func (d *Display) phoneWifiChanged() {
 	d.wake()
 }
 
-// phoneWifiTap is a finger on the page, which only its button answers.
+// phoneWifiTap is a finger on the page, which only its buttons answer.
 func (d *Display) phoneWifiTap(x, y int) {
-	if !image.Pt(x, y).In(d.r.portalCancelRect()) {
+	at, done := image.Pt(x, y), d.r.portalCancelRect()
+	if !at.In(done) {
 		return
 	}
 	d.mu.Lock()

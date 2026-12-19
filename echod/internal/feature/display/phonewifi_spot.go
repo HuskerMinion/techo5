@@ -43,26 +43,30 @@ func (d *Display) phoneWifiView() *improv.Status {
 // phoneWifiGesture is a finger on the page, which takes every finger while it is up. It reports whether
 // the page was up.
 func (d *Display) phoneWifiGesture(g touch.Gesture) bool {
-	if d.phoneWifiView() == nil {
+	st := d.phoneWifiView()
+	if st == nil {
 		return false
 	}
-	// The same pill the sign-in page's answers are (portalPillSpot), and a finger's margin round it.
-	if g.Kind != touch.Tap || g.Y < askYesY-40 || g.Y > askYesY+40 {
+	if g.Kind != touch.Tap {
 		return true
 	}
-	d.mu.Lock()
-	d.phoneWifi = nil
-	d.mu.Unlock()
-	improv.Close()
-	d.wake()
+	// The same pills the sign-in page's answers are (portalPillSpot), and a finger's margin round them.
+	on := func(cy int) bool { return g.Y >= cy-30 && g.Y <= cy+30 }
+	switch {
+	case on(askYesY):
+		d.mu.Lock()
+		d.phoneWifi = nil
+		d.mu.Unlock()
+		improv.Close()
+		d.wake()
+	}
 	return true
 }
 
 func (r *roundRenderer) phoneWifiFace(st improv.Status) {
 	say, note, button := phoneWifiWords(st)
-	// The note is one line here; while a network is being joined, or did not, it takes the place of
-	// how to send one, to be read in full.
-	if st.Phase == improv.Joining || st.Phase == improv.Failed {
+	// The note is one line here; while a network is being joined, or did not, and once joined, it takes the place of what was said, to be read in full.
+	if st.Phase == improv.Joining || st.Phase == improv.Failed || st.Phase == improv.Joined {
 		say, note = note, ""
 	}
 	// Identify: a ring round the rim, blinking.
@@ -78,6 +82,6 @@ func (r *roundRenderer) phoneWifiFace(st improv.Status) {
 		}
 	}
 	y := r.portalWordsSpot(tr("ui_improv_title"), say, 118)
-	r.portalNoteSpot(note, y+8, askYesY-36)
+	r.portalNoteSpot(note, y+8, askNoY-36)
 	r.portalPillSpot(askYesY, button, btnSecondary)
 }

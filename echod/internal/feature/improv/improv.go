@@ -21,6 +21,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
@@ -437,6 +438,9 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			}
 			url := r.url
 			slog.Info("improv: joined", "setup", url)
+			// The setup page is opened here, before the phone is handed its address, so the link works.
+			// Getting into it still takes a press on the device.
+			openSetup()
 			// The result goes before the state: the web SDK behind improv-wifi.com draws its last page on
 			// Provisioned and does not draw it again, so an address that comes after gets no link.
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
@@ -549,6 +553,7 @@ var (
 	improvScan     = wifi.Scan
 	improvJoin     = wifi.Join
 	improvSetupURL = setupURL
+	openSetup      = func() { setup.Get().Open() }
 )
 
 // run is the characteristics' side of a session: what they hold, and changing it.

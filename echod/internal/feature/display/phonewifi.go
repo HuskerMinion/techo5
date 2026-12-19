@@ -11,7 +11,8 @@ import (
 
 // The page that takes a Wi-Fi network from a phone or computer over Bluetooth (feature/improv): its
 // words, which the Show and the Spot draw each in their own way. The tap that opens it is what lets a
-// network be taken, and leaving it ends the offer.
+// network be taken, and leaving it ends the offer. Once joined the setup page is open, and its address
+// is shown; getting in still takes a press on the device.
 
 // phoneWifiWords is what the page says for st: what to do, how it stands, and what its button is.
 func phoneWifiWords(st improv.Status) (say, note, button string) {
@@ -30,6 +31,7 @@ func phoneWifiWords(st improv.Status) (say, note, button string) {
 		note = tr("ui_improv_failed")
 	case improv.Joined:
 		say, button = tr("wifi_connected"), tr("done")
+		note = fmt.Sprintf(tr("ui_setup_open_url"), setupURL())
 	case improv.Unavailable:
 		say, button = tr("ui_improv_unavailable"), tr("done")
 	}
