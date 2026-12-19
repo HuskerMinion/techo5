@@ -210,3 +210,38 @@ func TestReviewMix(t *testing.T) {
 		})
 	}
 }
+
+// The spare slot is estimated once per install attempt, however many checks ask (the delta's, then the
+// tarball path's), and not at all when the build fits without emptying it. On a Dot 5 one estimate of a
+// whole tree takes about half a minute.
+func TestTheSpareIsEstimatedOncePerAttempt(t *testing.T) {
+	// Short of room, a spare from a tarball (no record): the delta asks, refuses; the tarball path asks.
+	rig, m := modelRig(t, 80<<10)
+	b := filepath.Join(rig.root, "slots", "b")
+	os.MkdirAll(filepath.Join(b, "usr", "share"), 0o755)
+	os.WriteFile(filepath.Join(b, "usr", "share", "text"), []byte(strings.Repeat("q", 1400<<10)), 0o644)
+	m.spareFlash = 630 << 10
+	before := estimateRuns.Load()
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err == nil {
+		t.Fatal("installed with no room")
+	}
+	if n := estimateRuns.Load() - before; n != 1 {
+		t.Errorf("the spare was estimated %d times in one attempt", n)
+	}
+	// A second attempt estimates again (nothing is kept between attempts).
+	before = estimateRuns.Load()
+	installRootfs(t.Context(), rig.m, nil, nil)
+	if n := estimateRuns.Load() - before; n != 1 {
+		t.Errorf("the second attempt estimated %d times", n)
+	}
+
+	// Room enough without emptying the spare: no estimate at all.
+	rig, _ = modelRig(t, 4<<20)
+	before = estimateRuns.Load()
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := estimateRuns.Load() - before; n != 0 {
+		t.Errorf("the spare was estimated %d times though the build fitted beside it", n)
+	}
+}

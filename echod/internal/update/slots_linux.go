@@ -104,6 +104,7 @@ func slotSystem() bool {
 // slotctl checks the rootfs is athena's too (T5_BOARD in its device.conf against the store's board)
 // before it empties the other slot.
 func installRootfs(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
+	defer beginEstimates()()
 	// The 2nd gen Show 5 on its 6.18 kernel runs from the pair 618/618b, which only its own init boots
 	// (slotctl works on that pair when it is the booted root; slots a and b are the 4.9 kernel's way back
 	// and are never touched). Any other root outside a and b is nobody's: nothing is fetched or written.

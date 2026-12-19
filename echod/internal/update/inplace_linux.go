@@ -278,9 +278,13 @@ func installPlan(tar string) (slotPlan, int64, error) {
 	}
 	// What emptying the other slot gives back: its bytes, or for a slot a delta update built, the
 	// conservative bound of what its tree took (spareFreed).
-	credit := dirSize(dir)
-	if sp, ok := findSpare(context.Background(), root); ok && sp.name == other {
-		credit = spareFreed(sp)
+	// Only asked for when the free space alone does not take the tree (it can take a while).
+	var credit int64
+	if free < need(unpacked) {
+		credit = dirSize(dir)
+		if sp, ok := findSpare(context.Background(), root); ok && sp.name == other {
+			credit = spareFreed(sp)
+		}
 	}
 	plan := chooseSlotPlan(true, free+credit, unpacked)
 	if plan == planInPlace && !oneVolume(root, filepath.Join(root, "slots", bootedSlot()), dir) {
@@ -305,7 +309,7 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 	// over-credits files the running slot shares with the other one (a slot built by a delta update). So
 	// the other slot is emptied first: with it empty, nothing is shared.
 	if !otherSlotEmpty(root) {
-		if _, ok := emptySpareSlot(ctx, root, func(int64, int64) bool { return true }, "before an in-place update"); !ok || !otherSlotEmpty(root) {
+		if _, ok := emptySpareSlot(ctx, root, func(int64, func() int64) bool { return true }, "before an in-place update"); !ok || !otherSlotEmpty(root) {
 			return fmt.Errorf("update: an in-place update needs the other slot empty, and slot %s could not be emptied; "+
 				"nothing was changed", otherSlotIn(root, bootedSlot()).Name)
 		}
@@ -522,8 +526,9 @@ func makeRoomFromOtherSlot(ctx context.Context, dir string, needBytes int64) boo
 	if needBytes <= 0 {
 		return false
 	}
-	_, ok := emptySpareSlot(ctx, dir, func(free, otherSize int64) bool {
-		return otherSize > 0 && free+otherSize >= needBytes+slotMargin
+	_, ok := emptySpareSlot(ctx, dir, func(free int64, credit func() int64) bool {
+		c := credit()
+		return c > 0 && free+c >= needBytes+slotMargin
 	}, "to make room for the download")
 	return ok
 }
@@ -646,13 +651,14 @@ func (sp spareSlot) empty(ctx context.Context, why string) bool {
 // emptySpareSlot empties the other slot of a one-store board when findSpare allows it and enough
 // (given the free bytes at dir and what the other slot holds) says to. It returns the slot's name and
 // true once it is empty; a slot with no directory is empty already. why is said in the log.
-func emptySpareSlot(ctx context.Context, dir string, enough func(free, otherSize int64) bool, why string) (string, bool) {
+func emptySpareSlot(ctx context.Context, dir string, enough func(free int64, credit func() int64) bool, why string) (string, bool) {
 	sp, ok := findSpare(ctx, dir)
 	if !ok {
 		return "", false
 	}
 	free := freeAt(dir)
-	if free < 0 || !enough(free, spareFreed(sp)) {
+	// What emptying it gives back is worked out only if enough asks (it can take a while).
+	if free < 0 || !enough(free, func() int64 { return spareFreed(sp) }) {
 		return "", false
 	}
 	if !sp.empty(ctx, why) {

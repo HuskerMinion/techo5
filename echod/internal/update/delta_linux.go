@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
@@ -498,12 +500,16 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 	if free < 0 {
 		return nil
 	}
+	// What emptying the other slot gives back is only asked for when it matters (it can take a while).
+	if free+have-size >= need(unpacked) {
+		return nil // the other slot takes it as it is (A/B)
+	}
 	credit := dirSize(otherDir)
 	if sp, ok := findSpare(context.Background(), root); ok {
 		credit = spareFreed(sp)
 	}
 	if free+have-size+credit >= need(unpacked) {
-		return nil // the other slot takes it (A/B)
+		return nil // the other slot takes it once emptied (A/B)
 	}
 	if !oneVolume(root, filepath.Join(root, "slots", booted), otherDir) {
 		return nil // slot volumes: A/B, which reports its own room
@@ -538,12 +544,71 @@ func spareFreed(sp spareSlot) int64 {
 // shrink is taken whole, a data node's header is added, and four fifths of the sum is the credit.
 // Checked against the Dot 5 bench: a whole tree (v1.0.200-delta1) estimated at 50.3 MB, credited 40.2,
 // took about 49 MB; a delta slot's own files estimated at 23.2 MB, credited 18.5, gave back 20.1. It reads
-// every such file once (about 5 s for a whole tree on an emulated ARM core), and only when room is short
-// and the spare slot has no record. A variable so a test can stand in for it.
+// every such file once (about 27 s for a whole tree on a Dot 5 at work), only when room is short, and once
+// per install attempt (beginEstimates). A variable so a test can stand in for it.
 var flashEstimate = func(dir string) int64 {
+	files := ownFiles(dir)
+	key := dir + "\x00" + files.fingerprint()
+	estimateMu.Lock()
+	if v, ok := estimateMemo[key]; ok && estimateMemo != nil {
+		estimateMu.Unlock()
+		return v
+	}
+	estimateMu.Unlock()
+	v := estimateOwn(files)
+	estimateMu.Lock()
+	if estimateMemo != nil {
+		estimateMemo[key] = v
+	}
+	estimateMu.Unlock()
+	return v
+}
+
+// Within one install attempt an estimate is worked out once per slot as it is: the room checks of the
+// delta and of the tarball path after it ask for the same slot, and on a Dot 5 a whole tree takes about
+// half a minute to estimate. The key is the slot's own files as they are (each one's inode, size, change
+// time and path), so a slot whose files changed is estimated again. Outside an attempt nothing is kept.
+var (
+	estimateMu   sync.Mutex
+	estimateMemo map[string]int64
+	estimateRuns atomic.Int64 // estimates worked out, for tests
+)
+
+// beginEstimates starts an install attempt's memory of estimates; the function it returns ends it.
+func beginEstimates() (end func()) {
+	estimateMu.Lock()
+	estimateMemo = map[string]int64{}
+	estimateMu.Unlock()
+	return func() {
+		estimateMu.Lock()
+		estimateMemo = nil
+		estimateMu.Unlock()
+	}
+}
+
+// ownFile is one file whose names are all in a slot.
+type ownFile struct {
+	path           string
+	dev, ino, size uint64
+	ctime, mtime   int64
+}
+
+type ownList []ownFile
+
+// fingerprint names the list exactly: every file's identity, size, times and path.
+func (l ownList) fingerprint() string {
+	h := sha256.New()
+	for _, f := range l {
+		fmt.Fprintf(h, "%d %d %d %d %d %s\n", f.dev, f.ino, f.size, f.ctime, f.mtime, f.path)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ownFiles is the regular files of dir whose names are all in it (as dirSize counts), in walk order.
+func ownFiles(dir string) ownList {
 	type inode struct{ dev, ino uint64 }
 	type names struct {
-		path        string
+		f           ownFile
 		nlink, seen uint64
 	}
 	files := map[inode]*names{}
@@ -562,21 +627,31 @@ var flashEstimate = func(dir string) int64 {
 		}
 		k := inode{uint64(st.Dev), uint64(st.Ino)}
 		if files[k] == nil {
-			files[k] = &names{path: p, nlink: uint64(st.Nlink)}
+			files[k] = &names{f: ownFile{path: p, dev: k.dev, ino: k.ino, size: uint64(st.Size),
+				ctime: st.Ctim.Nano(), mtime: st.Mtim.Nano()}, nlink: uint64(st.Nlink)}
 			order = append(order, k)
 		}
 		files[k].seen++
 		return nil
 	})
+	var out ownList
+	for _, k := range order {
+		if f := files[k]; f.seen >= f.nlink {
+			out = append(out, f.f)
+		}
+	}
+	return out
+}
+
+// estimateOwn is flashEstimate's work on a list of files: each 4 KiB block compressed alone, a node
+// header added per block, four fifths of the sum.
+func estimateOwn(files ownList) int64 {
+	estimateRuns.Add(1)
 	var total int64
 	var out countWriter
 	zw, _ := flate.NewWriter(&out, flate.DefaultCompression)
 	block := make([]byte, 4096)
-	for _, k := range order {
-		f := files[k]
-		if f.seen < f.nlink {
-			continue // shared with another slot: emptying this one does not free it
-		}
+	for _, f := range files {
 		r, err := os.Open(f.path)
 		if err != nil {
 			continue
