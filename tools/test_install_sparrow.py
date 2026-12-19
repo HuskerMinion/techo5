@@ -400,7 +400,7 @@ class Install(unittest.TestCase):
         for n, data in before.items():
             self.assertEqual(self.part(n), data, n)
         self.assertEqual(self.part('userdata', ins.ARCHIVE_BYTES), bytes(ins.ARCHIVE_BYTES))
-        self.assertEqual(self.writes()[-1][3], 'sparrow-r-misc.bin')
+        self.assertEqual([w[3] for w in self.writes()][-2:], ['sparrow-r-misc.bin', 'sparrow-r-userdata.bin'])
 
     def test_another_mtkclient_commit_is_refused(self):
         d = os.path.dirname(self.mtk)
@@ -413,12 +413,35 @@ class Install(unittest.TestCase):
         self.assertIn('not %s' % ins.MTK_COMMIT[:12], str(e.exception))
         self.assertFalse(os.path.exists(os.environ['FAKE_LOG']))
 
-    def test_a_backup_made_by_hand_is_taken_with_a_note(self):
+    def hand_backup(self, gpt=True):
         hand = os.path.join(self.tmp, 'hand')
         os.makedirs(hand)
         for n in ins.BACKUP_PARTS:
             with open(os.path.join(hand, n + '.bin'), 'wb') as f:
                 f.write(self.part(n))
+        if gpt:  # as mtkclient's rl writes it: sectors 0 to 32
+            with open(self.emmc, 'rb') as src, open(os.path.join(hand, 'gpt.bin'), 'wb') as f:
+                f.write(src.read(33 * SECTOR))
+        return hand
+
+    def test_a_backup_made_by_hand_of_another_clock_is_refused(self):
+        hand = self.hand_backup()
+        with open(os.path.join(hand, 'gpt.bin'), 'r+b') as f:
+            f.seek(SECTOR + 56)
+            f.write(uuid.uuid4().bytes_le)
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Kitchen', '--backup', hand)
+        self.assertIn('another clock', str(e.exception))
+        self.assertEqual(self.writes(), [])
+
+    def test_a_backup_made_by_hand_without_gpt_is_refused(self):
+        with self.assertRaises(Exception) as e:
+            self.run_install('--name', 'Kitchen', '--backup', self.hand_backup(gpt=False))
+        self.assertIn('gpt.bin', str(e.exception))
+        self.assertEqual(self.writes(), [])
+
+    def test_a_backup_made_by_hand_is_taken_with_a_note(self):
+        hand = self.hand_backup()
         with open(self.emmc, 'r+b') as f:
             f.seek(self.at['system_a'] * SECTOR)
             f.write(rd(self.store))

@@ -38,8 +38,8 @@ go back onto this unit only, in the archive. Each step is checked before the nex
                out of the app (linux/sparrow/oem-tables.py), vbmeta_a with the linear table
                (linux/sparrow/vbmeta-linear.py)
   5. confirm   says exactly what is erased and how to go back, and asks once
-  6. write     the backup checked against its SHA256SUMS again; vbmeta_a, the store image into
-               system_a and the archive at the start of userdata, each read back whole; then slot a
+  6. write     the backup checked against its SHA256SUMS again; the store image into system_a,
+               vbmeta_a and the archive at the start of userdata, each read back whole; then slot a
                made the active one in misc, only once the rest read back as written. A failed write
                stops the run, and every connection must reach the clock the first one did (eMMC CID)
   7. start     unplug the USB cable, then the power, and plug the power back in: the clock starts TECHO5
@@ -234,6 +234,7 @@ class Mtk:
             chunks.append(chunk)
             sys.stdout.write(chunk.decode('utf-8', 'replace'))
             sys.stdout.flush()
+        p.stdout.close()
         p.wait()
         r = subprocess.CompletedProcess(p.args, p.returncode)
         out = b''.join(chunks).decode('utf-8', 'replace')
@@ -246,8 +247,10 @@ class Mtk:
             if self.cid and cid != self.cid:
                 fail('mtkclient reached another clock than the first time (%s)' % what)
             self.cid = cid
-        bad = re.search(r'(?im)^.*\b(error|failed|traceback)\b.*$', out)
-        if r.returncode != 0 or bad:
+        # Not every line with "error" in it is one (mtkclient logs retries and harmless warnings): a
+        # failed write stops the runner above, every read is checked by its size below, and the writes
+        # by their read back. Only a crash or a non-zero exit is taken from the output itself.
+        if r.returncode != 0 or re.search(r'(?m)^Traceback \(most recent call last\)', out):
             tail = '\n   '.join(l for l in out.replace('\r', '\n').splitlines()[-8:] if l.strip())
             fail('mtkclient failed (%s):\n   %s' % (what, tail))
         for op in ops:
@@ -359,11 +362,19 @@ def unit_id(cid):
     return hashlib.sha256(bytes.fromhex(cid)).hexdigest()[:12]
 
 
-def backup_verified(folder, parts, cid, by_hand=False):
+def disk_guid(gpt):
+    """The disk GUID in a primary GPT's header (sector 1), set when the eMMC was partitioned and kept by
+    every write this installer or mtkclient makes; None if there is no header."""
+    if len(gpt) < 2 * SECTOR or gpt[SECTOR:SECTOR + 8] != b'EFI PART':
+        return None
+    return gpt[SECTOR + 56:SECTOR + 72]
+
+
+def backup_verified(folder, parts, cid, gpt_head, by_hand=False):
     """'' when folder holds a verified backup of this unit (its CID, and every part the size the
     partition table says), else why not. by_hand takes a folder of <partition>.bin files made some other
-    way (mtkclient's rl, as docs/04 of the clock's first port did) on the sizes alone: nothing in it
-    says which clock it came from."""
+    way (mtkclient's rl, as docs/04 of the clock's first port did), which says which clock it came from
+    only through its gpt.bin: its disk GUID must be this clock's."""
     try:
         marker = read_file(os.path.join(folder, 'verified')).decode('ascii', 'replace')
     except OSError:
@@ -374,6 +385,15 @@ def backup_verified(folder, parts, cid, by_hand=False):
         m = re.search(r'unit=([0-9a-f]{12})', marker)
         if not m or (cid and m.group(1) != unit_id(cid)):
             return 'the backup in %s is of another unit' % folder
+    else:
+        try:
+            theirs = disk_guid(read_file(os.path.join(folder, 'gpt.bin')))
+        except OSError:
+            theirs = None
+        if theirs is None:
+            return ('%s has no gpt.bin (mtkclient\'s rl writes one) to tell which clock it came from' % folder)
+        if theirs != disk_guid(gpt_head):
+            return 'the backup in %s is of another clock (its gpt.bin\'s disk GUID is not this one\'s)' % folder
     by = {p.name: p for p in parts}
     for n in BACKUP_PARTS:
         path = os.path.join(folder, n + '.bin')
@@ -641,21 +661,22 @@ def check_sums(folder):
     return ''
 
 
-def write_checked(mtk, work, plan, what):
+def write_checked(mtk, work, plan, what, gated):
     """plan: (offset, a file in work, what it is), in order. Each is written and read back whole in one
-    connection; the last (the A/B record in misc) is written only once every one before it has read back
+    connection; gated (the A/B record in misc) is written only once every write before it has read back
     as written, so a write that fails or is cut off never ends with the clock pointed at it."""
     ops, checks, gate = [], [], []
-    for i, (off, n, label) in enumerate(plan):
+    for off, n, label in plan:
         path = os.path.join(work, n)
         rb = n.rsplit('.', 1)[0] + '-rb.bin'
         want = sha256_file(path)
         ops += [('wo', off, os.path.getsize(path), n), ('ro', off, os.path.getsize(path), rb)]
         checks.append((label, rb, want))
-        if i < len(plan) - 1:
-            gate.append((rb, want))
+        if n == gated:
+            gates = {n: list(gate)}
+        gate.append((rb, want))
     try:
-        mtk.batch(work, ops, what, gates={plan[-1][1]: gate})
+        mtk.batch(work, ops, what, gates=gates)
         for label, rb, want in checks:
             if sha256_file(os.path.join(work, rb)) != want:
                 fail('%s did not read back as written; run this again (the backup is kept)' % label)
@@ -685,7 +706,7 @@ def confirm_avb():
     fail('stopped; nothing was changed on the unit (--avb-unlocked skips this question)')
 
 
-def restore(a, mtk, parts, work):
+def restore(a, mtk, parts, gpt_head, work):
     """--restore: this clock's backup written back (system_a, vbmeta_a, misc), and the start of userdata
     blanked as the AVB unlock leaves it, so Android formats it and sets itself up again. Each part is read
     back whole; misc, which points the clock at slot a's Android again, goes last and only once the rest
@@ -693,7 +714,7 @@ def restore(a, mtk, parts, work):
     step('restore')
     by = {p.name: p for p in parts}
     folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + unit_id(mtk.cid)))
-    why = backup_verified(folder, parts, mtk.cid, by_hand=bool(a.backup))
+    why = backup_verified(folder, parts, mtk.cid, gpt_head, by_hand=bool(a.backup))
     if why:
         fail('%s. Nothing was written.' % why)
     sums = check_sums(folder)
@@ -705,10 +726,12 @@ def restore(a, mtk, parts, work):
         stock_system(os.path.join(folder, 'system_a.bin'))
     except (Ext4Error, OSError) as e:
         fail("the backup's system_a is not stock Android (%s). Nothing was written." % e)
-    plan = [(by['vbmeta_a'].offset, 'sparrow-r-vbmeta_a.bin', 'vbmeta_a', 'vbmeta_a.bin'),
-            (by['system_a'].offset, 'sparrow-r-system_a.bin', 'system_a', 'system_a.bin'),
-            (by['userdata'].offset, 'sparrow-r-userdata.bin', 'the start of userdata, blanked', None),
-            (by['misc'].offset, 'sparrow-r-misc.bin', 'misc', 'misc.bin')]
+    # misc before userdata is blanked: a cut after it leaves Android pointed at and whole, with a
+    # userdata it formats anyway when it does not recognise it.
+    plan = [(by['system_a'].offset, 'sparrow-r-system_a.bin', 'system_a', 'system_a.bin'),
+            (by['vbmeta_a'].offset, 'sparrow-r-vbmeta_a.bin', 'vbmeta_a', 'vbmeta_a.bin'),
+            (by['misc'].offset, 'sparrow-r-misc.bin', 'misc', 'misc.bin'),
+            (by['userdata'].offset, 'sparrow-r-userdata.bin', 'the start of userdata, blanked', None)]
     if a.dry_run:
         print('\nDry run: every check passed. A real run would then do this (after the confirm):')
         for off, n, label, src in plan:
@@ -727,7 +750,7 @@ def restore(a, mtk, parts, work):
         note('writing vbmeta_a, system_a (%d MiB), the start of userdata and misc, and reading each back whole,\n'
              '   in one go (about %d minutes)' % (by['system_a'].size >> 20,
                                                    max(1, 2 * by['system_a'].size // (600 << 10) // 60)))
-        write_checked(mtk, work, [x[:3] for x in plan], 'restoring')
+        write_checked(mtk, work, [x[:3] for x in plan], 'restoring', 'sparrow-r-misc.bin')
     finally:
         for _, n, _, _ in plan:
             try:
@@ -850,7 +873,7 @@ def main(argv=None):
         seccfg_data = head[by['seccfg'].offset:by['seccfg'].offset + SECTOR]
         misc_now = head[by['misc'].offset:by['misc'].offset + 4096]
     if a.restore:
-        restore(a, mtk, parts, work)
+        restore(a, mtk, parts, gpt_head, work)
         return
     unlocked = seccfg_unlocked(seccfg_data)
     if unlocked is None:
@@ -895,7 +918,7 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 3. backup
     step('backup')
-    why = backup_verified(folder, parts, mtk.cid, by_hand=bool(a.backup))
+    why = backup_verified(folder, parts, mtk.cid, gpt_head, by_hand=bool(a.backup))
     if not why and a.backup and not os.path.exists(os.path.join(folder, 'verified')):
         note('--backup: %s was not made by this installer; its partitions are the right sizes, but nothing\n'
              '   in it says it is this clock\'s. Its unit files go onto this clock.' % folder)
@@ -995,15 +1018,17 @@ def main(argv=None):
         shutil.copyfile(system, os.path.join(work, sys_name))
         files[sys_name] = None
     sys_path = os.path.join(work, sys_name)
-    plan = [(vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a'),
-            (sa.offset, sys_name, 'the store image'),
+    # system_a before vbmeta_a, as the review asked: the short vbmeta_a write then comes right before
+    # the archive and misc, so the time with a new vbmeta_a over an unfinished system_a is none.
+    plan = [(sa.offset, sys_name, 'the store image'),
+            (vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a'),
             (ud.offset, 'sparrow-w-archive.bin', 'the archive at the start of userdata'),
             (mi.offset, 'sparrow-w-misc.bin', 'the A/B record in misc')]
     note('writing vbmeta_a, the store image (%d MiB), the archive and misc, and reading each back whole, in\n'
          '   one go (about %d minutes); misc is written only once the others read back as written'
          % (os.path.getsize(sys_path) >> 20, max(1, 2 * os.path.getsize(sys_path) // (600 << 10) // 60)))
     try:
-        write_checked(mtk, work, plan, 'writing')
+        write_checked(mtk, work, plan, 'writing', 'sparrow-w-misc.bin')
     finally:
         for n in files:
             try:

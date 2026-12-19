@@ -85,9 +85,9 @@ The dry run makes every check and writes nothing. The install then:
    image;
 5. says what it erases and asks once (type `ERASE`; `--force` for a script, which needs
    `--avb-unlocked` too);
-6. checks the backup against its SHA256SUMS again, then writes `vbmeta_a` (a linear table in place of
-   verity), the store into `system_a` and a small archive with your settings at the start of
-   userdata, and reads each back whole. Only once all three read back as written does it make slot a
+6. checks the backup against its SHA256SUMS again, then writes the store into `system_a`,
+   `vbmeta_a` (a linear table in place of verity) and a small archive with your settings at the
+   start of userdata, and reads each back whole. Only once all three read back as written does it make slot a
    the active one in `misc`. A write that fails stops the run there.
 
 Every connection checks that it reached the same clock as the first (by the eMMC's CID) before it
@@ -103,7 +103,9 @@ Options as on the other boards: `--wifi MyNetwork` (the passphrase is asked for)
 `--ssh-key ~/.ssh/id_ed25519.pub`, `--for-someone-else`, `--let-home-assistant-add`.
 
 A clock that ran TECHO5 or a hand-built image before has no stock `system_a` left to take the Wi-Fi
-driver from: pass `--backup` with the folder of a backup made before that. Its TECHO5 settings
+driver from: pass `--backup` with the folder of a backup made before that. A backup made by hand
+with mtkclient (`rl`) needs its `gpt.bin`: the installer takes it only if its disk GUID is this
+clock's. Its TECHO5 settings
 (alarms, screens, wake words you added) are not kept, since the first start formats userdata: save
 wake words of your own first and add them again on the setup page after. The name and the Home
 Assistant key are kept.
@@ -138,8 +140,9 @@ python3 tools/install-sparrow.py --restore
 ```
 
 catches the clock as above, checks the backup against its SHA256SUMS, and writes `system_a`,
-`vbmeta_a` and `misc` back. It blanks the start of userdata, as the AVB unlock leaves it, so Android
-formats it. Each part is read back whole, and `misc` goes last. Allow about 40 minutes (the whole of
+`vbmeta_a` and `misc` back, then blanks the start of userdata, as the AVB unlock leaves it, so Android
+formats it. Each part is read back whole, and `misc` is written only once `system_a` and `vbmeta_a`
+have read back as written. Allow about 40 minutes (the whole of
 `system_a` both ways). Android then starts as a new clock. `--backup <folder>` takes a backup made
 elsewhere; `--dry-run` shows what it would write. `RESTORE.txt` in the backup folder has the same
 steps by hand with mtkclient (`--noreconnect`).
