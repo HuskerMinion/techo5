@@ -13,7 +13,7 @@ func TestTheWaitWalkGivesUp(t *testing.T) {
 	for _, walkFor := range []time.Duration{0, 4 * FrameInterval} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		start := time.Now()
-		err := Splash(ctx, ringInDir(t), never, nil, walkFor)
+		err := Splash(ctx, ringInDir(t), never, nil, walkFor, SplashLook{})
 		took := time.Since(start)
 		cancel()
 		if err != nil {
@@ -28,7 +28,7 @@ func TestTheWaitWalkGivesUp(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*FrameInterval)
 	defer cancel()
 	start := time.Now()
-	if err := Splash(ctx, ringInDir(t), never, func() bool { return true }, 0); err != nil {
+	if err := Splash(ctx, ringInDir(t), never, func() bool { return true }, 0, SplashLook{}); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took < 15*FrameInterval {

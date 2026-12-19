@@ -84,8 +84,10 @@ func (w RingWriter) Light(v Light) error {
 }
 
 // RingEffectsNone reports whether every ring effect the device offers is None, which is how somebody
-// says they want the ring to show nothing on its own: then a firmware update and the restart after it
-// leave the ring dark too, rather than being the one light left on (techo5-dot#134).
+// says they want the ring to show nothing on its own: then a firmware update, the restart after it and
+// the boot splash after any start or restart (the walk and the comet) leave the ring dark too, rather
+// than being the one light left on; first run's orange still shows on a device that needs setting up
+// (techo5-dot#134).
 //
 // "Every ring effect" is every effect select, and nothing else:
 //   - for each of the first slots wake word slots (feature/wakeword offers them all, each with a Wake
@@ -96,8 +98,9 @@ func (w RingWriter) Light(v Light) error {
 //   - Ring on failure (Trouble), Ring follows the room (Reaction) and Ring while muted (Muted).
 //
 // Not the light entity (Light), which is a light somebody turns on rather than an indication, and not
-// the boot animation, which has its own switch (NoWaitWalk). None is stored as "" on the plain effect
-// lists and as "None" on the overrides, where "" is Default; either spelling counts on both.
+// the switch that leaves out the boot walk alone (NoWaitWalk), which is a choice of its own and keeps
+// working either way. None is stored as "" on the plain effect lists and as "None" on the overrides,
+// where "" is Default; either spelling counts on both.
 func (c Config) RingEffectsNone(slots int) bool {
 	none := func(effect string) bool { return effect == "" || effect == "None" }
 

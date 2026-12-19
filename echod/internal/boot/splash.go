@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -27,7 +28,14 @@ func walkFor() time.Duration {
 // Not a service: it finishes, and nothing waits on it or restarts it. It holds the boot claim, which
 // outranks everything, so nothing has to be withheld while it runs — the light entity and the saved
 // volume can arrive whenever they like and sit underneath until the claim goes away.
+//
+// It follows the ring effects as the update ring does (splashLook): with every one of them None there
+// is no splash and no claim at all, unless the device still needs setting up.
 func startSplash(ctx context.Context, leds *led.Driver, ready, setup func() bool) {
+	look := splashLook(config.Get(), leds.Quiet)
+	if !showSplash(look, setup) {
+		return
+	}
 	safe.Go("splash", func() {
 		claim := leds.Claim(led.PriorityBoot)
 		defer claim.Release()
@@ -35,7 +43,7 @@ func startSplash(ctx context.Context, leds *led.Driver, ready, setup func() bool
 		// Buffered and sent to without blocking, so finishing cannot wedge the driver.
 		done := make(chan struct{}, 1)
 		claim.Show(led.Content{Animate: func(actx context.Context, r *led.Ring) error {
-			err := led.Splash(actx, r, ready, setup, walkFor())
+			err := led.Splash(actx, r, ready, setup, walkFor(), look)
 			select {
 			case done <- struct{}{}:
 			default:
@@ -48,4 +56,18 @@ func startSplash(ctx context.Context, leds *led.Driver, ready, setup func() bool
 		case <-ctx.Done():
 		}
 	})
+}
+
+// splashLook is what the ring effects chosen make of the boot splash (techo5-dot#134), as for the
+// update ring: dark, with neither the walk nor the comet, when every ring effect is None
+// (config.RingEffectsNone), and dimmed in quiet hours, which quiet reports, at the scale every status
+// indication dims to.
+func splashLook(c config.Config, quiet func() bool) led.SplashLook {
+	return led.SplashLook{Dark: wakeword.RingEffectsNone(c), Quiet: quiet}
+}
+
+// showSplash is whether the splash has anything to show: always, unless it is dark, when only first
+// run's orange is left, for a device that needs setting up.
+func showSplash(look led.SplashLook, setup func() bool) bool {
+	return !look.Dark || (setup != nil && setup())
 }

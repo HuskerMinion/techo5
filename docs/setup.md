@@ -1861,7 +1861,9 @@ Each wake word's own settings are on a sub-device of its own in Home Assistant, 
   only: a Show or Spot has no ring). With all three set to None for both wake words, and **Ring on
   failure**, **Ring follows the room** and **Ring while muted** set to None too, a firmware update
   also leaves the ring dark: no teal chase while it installs and no teal ring through the restart.
-  Otherwise the update ring shows, dimmed during quiet hours.
+  So does a start or restart: no walk while it waits for Home Assistant and no comet when it
+  connects (a Dot that still needs setting up still breathes orange). Otherwise the update ring and
+  the start-up ring show, dimmed during quiet hours.
 - **Reply delivery**: when the device starts on the answer, which always comes at full quality from the
   address Home Assistant serves it at. *Whole file* (the default) fetches it once the agent has
   written it, with a fixed cushion; *Streamed* does the same through the **Reply buffer** you set;
@@ -3200,6 +3202,8 @@ it is running, but can't answer a wake word yet. When Home Assistant connects, a
 goes dark. With no Home Assistant, the walk stops by itself after five minutes. For a Dot used without Home
 Assistant, such as an AirPlay speaker, turn the walk off on the setup page under **System → Ring while
 starting**. While first run is still to do, the ring breathes orange instead, for as long as it takes.
+During quiet hours all of it is dimmed, and with every ring effect set to None (see **Wake word effect**)
+there is no walk and no comet at all; the orange of first run still shows.
 
 ### Another Wi-Fi on an Echo Dot
 

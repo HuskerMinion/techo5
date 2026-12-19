@@ -132,6 +132,11 @@ func (d *Driver) isQuiet() bool {
 	return d.quiet != nil && d.quiet()
 }
 
+// Quiet reports whether quiet hours are on as the driver sees them, for something that draws on the
+// ring itself (Content.Animate, which the driver cannot dim) and dims in quiet hours as the driver's
+// own status indications do, such as the boot splash (SplashLook).
+func (d *Driver) Quiet() bool { return d.isQuiet() }
+
 func (d *Driver) currentTime() time.Time {
 	if d.now != nil {
 		return d.now()
@@ -148,7 +153,9 @@ func (d *Driver) deadlineCtx(ctx context.Context, until time.Time) (context.Cont
 
 // dimsInQuiet reports whether p is a status indication that dims during quiet hours (techo5-dot#83).
 // Explicit light brightness (PriorityBase), timer/sunrise wake lights (PriorityTimer), ringing alarms
-// or calls (PriorityAlarm), and boot confirmation (PriorityBoot) keep full brightness.
+// or calls (PriorityAlarm), and the boot claim (PriorityBoot) are not dimmed by the driver. The boot
+// splash is an animation drawing on the ring itself, so it dims itself at the same scale
+// (SplashLook.Quiet, techo5-dot#134); first run's reset orange stays at full.
 func dimsInQuiet(p Priority) bool {
 	switch p {
 	case PriorityRoom, PriorityMute, PriorityBusy, PriorityTurn, PriorityNotice, PriorityTrouble:

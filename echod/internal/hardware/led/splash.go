@@ -33,12 +33,17 @@ const (
 // since the device still cannot answer: a Dot used as an AirPlay speaker with no Home Assistant would
 // otherwise walk for as long as it is on (techo5-dot#39). Zero leaves the walk out. The orange of
 // first run is not limited: it is what the device is waiting for somebody to do.
-func Splash(ctx context.Context, r *Ring, ready, setup func() bool, walkFor time.Duration) error {
+//
+// look is how the ring effects chosen shape it (SplashLook).
+func Splash(ctx context.Context, r *Ring, ready, setup func() bool, walkFor time.Duration, look SplashLook) error {
 	fade := func() error {
 		// ctx may be done by now, so the fade needs its own.
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
-		return fadeOut(fctx, r, 250*time.Millisecond)
+		return fadeOut(fctx, r, 250*time.Millisecond, look.Quiet)
+	}
+	if look.Dark {
+		return darkSplash(ctx, r, ready, setup, look.Quiet)
 	}
 	if ready != nil {
 		waiting, needs := walk(HomeAssistant), breathe(Palette{Setup})
@@ -58,17 +63,63 @@ func Splash(ctx context.Context, r *Ring, ready, setup func() bool, walkFor time
 			}
 			return waiting(elapsed)
 		}
-		if err := until(ctx, r, frame, func() bool { return gaveUp || ready() }); err != nil {
+		if err := until(ctx, r, splashFrame(frame, look.Quiet), func() bool { return gaveUp || ready() }); err != nil {
 			return err
 		}
 		if gaveUp && !ready() {
 			return fade()
 		}
 	}
-	if err := play(ctx, r, SplashConfirm, comet(Palette{HomeAssistant})); err != nil {
+	if err := play(ctx, r, SplashConfirm, quietFrame(comet(Palette{HomeAssistant}), look.Quiet)); err != nil {
 		return err
 	}
 	return fade()
+}
+
+// SplashLook is what the ring effects somebody has chosen make of the splash (techo5-dot#134).
+type SplashLook struct {
+	// Dark is every ring effect None (config.RingEffectsNone): the splash shows neither the walk nor
+	// the comet, and only first run's orange, which says the device is waiting to be set up and is
+	// not a ring effect, still shows.
+	Dark bool
+
+	// Quiet reports quiet hours, during which the splash is dimmed as every status indication is
+	// (dimSegments). Nil never dims.
+	Quiet func() bool
+}
+
+// darkSplash is the splash with every ring effect None: the ring stays dark, and only breathes first
+// run's orange while setup reports true, until it stops or ready does.
+func darkSplash(ctx context.Context, r *Ring, ready, setup, quiet func() bool) error {
+	if setup != nil && setup() {
+		needs := breathe(Palette{Setup})
+		frame := func(elapsed time.Duration) []Color {
+			if !setup() {
+				return nil
+			}
+			return needs(elapsed)
+		}
+		done := func() bool { return !setup() || (ready != nil && ready()) }
+		if err := until(ctx, r, splashFrame(frame, quiet), done); err != nil {
+			return err
+		}
+	}
+	return r.Off()
+}
+
+// splashFrame is quietFrame for a frame that may come back nil, which until reads as the frame saying
+// it is done and so must stay nil.
+func splashFrame(frame Frame, quiet func() bool) Frame {
+	if quiet == nil {
+		return frame
+	}
+	return func(elapsed time.Duration) []Color {
+		out := frame(elapsed)
+		if out != nil && quiet() {
+			return dimSegments(out)
+		}
+		return out
+	}
 }
 
 // until animates frame until ready reports true, or ctx is canceled. A frame that comes back nil is
@@ -106,10 +157,14 @@ func walk(base Color) Frame {
 	}
 }
 
-func fadeOut(ctx context.Context, r *Ring, d time.Duration) error {
+func fadeOut(ctx context.Context, r *Ring, d time.Duration, quiet func() bool) error {
 	steps := int(d / FrameInterval)
 	for i := steps; i > 0; i-- {
-		if err := r.SetSegments(around(Palette{HomeAssistant}, float64(i)/float64(steps))); err != nil {
+		frame := around(Palette{HomeAssistant}, float64(i)/float64(steps))
+		if quiet != nil && quiet() {
+			frame = dimSegments(frame)
+		}
+		if err := r.SetSegments(frame); err != nil {
 			return err
 		}
 		select {
