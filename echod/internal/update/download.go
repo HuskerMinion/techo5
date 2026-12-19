@@ -279,7 +279,7 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	at := said(ctx, b.URL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.URL, nil)
 	if err != nil {
-		return have, have, final(err)
+		return have, have, final(saidErr(ctx, err))
 	}
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))

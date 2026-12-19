@@ -62,11 +62,13 @@ func Main(args []string, stderr io.Writer) int {
 	defer f.Close()
 
 	var req [128]byte
-	cmd, arg := uintptr(iocVolRemoveBlock), uintptr(0)
+	var errno syscall.Errno
 	if args[0] == "create" {
-		cmd, arg = iocVolCreateBlock, uintptr(unsafe.Pointer(&req))
+		// The pointer is converted in the call itself, as unsafe.Pointer's rules ask, so req stays reachable.
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), iocVolCreateBlock, uintptr(unsafe.Pointer(&req)))
+	} else {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(iocVolRemoveBlock), 0)
 	}
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), cmd, arg)
 	switch {
 	case errno == 0:
 	case errno == syscall.EEXIST && args[0] == "create":

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // ownRules puts the rules for an add-on of the owner's own in a test's hands: lan is whether an address
@@ -276,6 +277,8 @@ func TestMaskAddress(t *testing.T) {
 		"https://user:s3cret@example.net/entry.json?token=abc": "https://example.net/entry.json?…",
 		"http://laptop.local:8000/entry.json#s3cret":           "http://laptop.local:8000/entry.json",
 		"https://exa mple.net/entry.json?token=s3cret":         "https://exa mple.net/entry.json?…",
+		"https://user:s3cret@exa mple.net/entry.json?t=1":      "https://exa mple.net/entry.json?…",
+		"https://user:s3cret@exa mple.net/entry.json":          "https://exa mple.net/entry.json",
 	} {
 		got := MaskAddress(in)
 		if got != want {
@@ -359,5 +362,20 @@ func TestOwnPlainIsTheLastHops(t *testing.T) {
 		if err != nil || string(b) != "entry" || got != c.plain {
 			t.Errorf("%s: %q, plain %v, %v; want plain %v", name, b, got, err, c.plain)
 		}
+	}
+}
+
+// A redirect from plain http to https is refused before any TLS while the clock is not set, as the
+// first address on https is (ErrClock).
+func TestOwnRedirectToHTTPSNeedsClock(t *testing.T) {
+	ownRules(t, func(netip.Addr) bool { return true })
+	clockSet = func() bool { return false }
+	srv := serveOn(t, "127.0.0.1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://example.net/entry.json", http.StatusFound)
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, err := FetchOwn(ctx, srv.URL+"/entry.json", 1<<16); !errors.Is(err, ErrClock) {
+		t.Errorf("redirect to https with no clock: err = %v, want ErrClock", err)
 	}
 }

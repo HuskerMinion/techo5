@@ -72,10 +72,26 @@ func MaskAddress(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		// Not one this package would fetch; nothing after the first '?' is shown all the same.
-		if i := strings.IndexAny(raw, "?#"); i >= 0 {
-			return raw[:i] + "?…"
+		head, cut := raw, false
+		if i := strings.IndexAny(head, "?#"); i >= 0 {
+			head, cut = head[:i], true
 		}
-		return raw
+		// Nor a login: whatever stands before the last '@' of the authority goes.
+		start := 0
+		if i := strings.Index(head, "://"); i >= 0 {
+			start = i + 3
+		}
+		end := len(head)
+		if i := strings.IndexByte(head[start:], '/'); i >= 0 {
+			end = start + i
+		}
+		if i := strings.LastIndexByte(head[start:end], '@'); i >= 0 {
+			head = head[:start] + head[start+i+1:]
+		}
+		if cut {
+			return head + "?…"
+		}
+		return head
 	}
 	had := u.RawQuery != "" || u.ForceQuery
 	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
@@ -182,6 +198,13 @@ type ownTransport struct {
 func (t ownTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch strings.ToLower(req.URL.Scheme) {
 	case "https":
+		// A redirect from plain http can arrive here first: certificates cannot be checked before the clock is set.
+		if !clockSet() {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, ErrClock
+		}
 		return t.secure.RoundTrip(req)
 	case "http":
 		return t.plain.RoundTrip(req)

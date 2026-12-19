@@ -133,7 +133,7 @@ func get(ctx context.Context, url string, max int64) ([]byte, error) {
 func getAt(ctx context.Context, url string, max int64) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", saidErr(ctx, err)
 	}
 	// at is the address as errors say it: without its query for an add-on of the owner's own (said).
 	at := said(ctx, url)
