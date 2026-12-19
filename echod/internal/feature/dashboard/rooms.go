@@ -175,31 +175,31 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 	toggle := func(service string) *Action { return &Action{Entity: e.ID, Service: service} }
 	switch domain {
 	case "light":
-		t.Value, t.Tap = onOff(e.State), toggle("light.toggle")
+		t.Value, t.Tap = onOff(e, domain, class, ha), toggle("light.toggle")
 		if on {
 			if b, ok := e.Attrs["brightness"].(float64); ok {
-				t.Value = fmt.Sprintf("On · %d%%", int(math.Round(b/255*100)))
+				t.Value = fmt.Sprintf("%s · %d%%", t.Value, int(math.Round(b/255*100)))
 			}
 		}
 	case "switch", "input_boolean", "siren", "automation":
-		t.Value, t.Tap = onOff(e.State), toggle(domain+".toggle")
+		t.Value, t.Tap = onOff(e, domain, class, ha), toggle(domain+".toggle")
 	case "fan":
 		// Worded like a light's brightness: the speed is what a running fan's tile is looked at for,
 		// and its bar already shows it. fanNow has a percentage only while the fan is on, so a fan
 		// that is off reads "Off", and one with no speeds just "On".
-		t.Value, t.Tap = onOff(e.State), toggle("fan.toggle")
+		t.Value, t.Tap = onOff(e, domain, class, ha), toggle("fan.toggle")
 		if n := fanNow(e); n.HasSpeed && n.Percentage > 0 {
-			t.Value = fmt.Sprintf("On · %d%%", int(math.Round(n.Percentage)))
+			t.Value = fmt.Sprintf("%s · %d%%", t.Value, int(math.Round(n.Percentage)))
 		}
 	case "cover":
-		t.Value, t.Tap = title(e.State), toggle("cover.toggle")
+		t.Value, t.Tap = stateWord(e, domain, class, ha), toggle("cover.toggle")
 		if p, ok := e.Attrs["current_position"].(float64); ok && e.State == "open" && p < 100 {
-			t.Value = fmt.Sprintf("Open · %d%%", int(p))
+			t.Value = fmt.Sprintf("%s · %d%%", t.Value, int(p))
 		}
 	case "climate":
 		t.Value = climateValue(e, ha)
 	case "media_player":
-		t.Value = title(e.State)
+		t.Value = stateWord(e, domain, class, ha)
 		// Idle too: Music Assistant stops a group it cannot pause, and a play then takes its queue up
 		// again (transportTo); a speaker with nothing to go on simply does nothing.
 		if e.State == "playing" || e.State == "paused" || e.State == "idle" {
@@ -210,7 +210,7 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 			t.Value = title
 		}
 	case "lock":
-		t.Value = title(e.State)
+		t.Value = stateWord(e, domain, class, ha)
 		t.On = e.State != "locked"
 	case "binary_sensor":
 		// Home Assistant's words for the class or the integration's key ("Not charging", "OK"), then the
@@ -221,7 +221,7 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 			t.Value = binaryWords(class, e.State == "on")
 		}
 	case "scene", "script", "button", "input_button":
-		t.Value = title(domain)
+		t.Value = say(map[string]string{"scene": "tile_scene", "script": "tile_script", "button": "tile_button", "input_button": "tile_input_button"}[domain])
 		service := map[string]string{"scene": "scene.turn_on", "script": "script.turn_on", "button": "button.press", "input_button": "input_button.press"}[domain]
 		t.Tap, t.On = toggle(service), false
 	case "weather":
@@ -259,15 +259,12 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 		}
 		t.On = false
 	default:
-		if w, ok := ha.word(e, domain, class); ok {
-			t.Value = w // a vacuum's "Docked", a person's "Away", a select's option, in Home Assistant's words
-		} else {
-			t.Value = title(e.State)
-		}
+		// A vacuum's "Docked", a person's "Away", a select's option: Home Assistant's words first (stateWord).
+		t.Value = stateWord(e, domain, class, ha)
 	}
 	t.Adjust = adjustOf(e, domain)
 	if e.State == "unavailable" || e.State == "unknown" {
-		t.Value, t.Gone, t.On, t.Tap, t.Adjust = title(e.State), true, false, nil, nil
+		t.Value, t.Gone, t.On, t.Tap, t.Adjust = gone(e.State), true, false, nil, nil
 	}
 	// The state's own icon first, then Home Assistant's for the entity (haLook), then the device's table.
 	if own, _ := e.Attrs["icon"].(string); own == "" {
@@ -279,23 +276,27 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 	return t
 }
 
-// binaryWords is a binary sensor's state as its kind says it.
+// binaryWords is a binary sensor's state as its kind says it, in the screen's language: the catalog's
+// words for it, Tessera's where they mean the same.
 func binaryWords(class string, on bool) string {
 	words := map[string][2]string{
-		"door": {"Open", "Closed"}, "window": {"Open", "Closed"}, "garage_door": {"Open", "Closed"},
-		"opening": {"Open", "Closed"}, "lock": {"Unlocked", "Locked"}, "motion": {"Detected", "Clear"},
-		"occupancy": {"Detected", "Clear"}, "presence": {"Home", "Away"}, "moisture": {"Wet", "Dry"},
-		"smoke": {"Detected", "Clear"}, "battery": {"Low", "Normal"}, "connectivity": {"Connected", "Disconnected"},
-		"problem": {"Problem", "OK"}, "plug": {"Plugged in", "Unplugged"}, "power": {"On", "Off"},
+		"door": {"tessera_open", "tessera_closed"}, "window": {"tessera_open", "tessera_closed"},
+		"garage_door": {"tessera_open", "tessera_closed"}, "opening": {"tessera_open", "tessera_closed"},
+		"lock": {"tessera_unlocked", "tessera_locked"}, "motion": {"tessera_detected", "tessera_clear"},
+		"occupancy": {"tessera_detected", "tessera_clear"}, "presence": {"tessera_home", "tessera_away"},
+		"moisture": {"tessera_wet", "tessera_dry"}, "smoke": {"tessera_detected", "tessera_clear"},
+		"battery": {"tessera_low", "tessera_normal"}, "connectivity": {"tessera_connected", "tessera_disconnected"},
+		"problem": {"tessera_problem", "tessera_ok"}, "plug": {"tile_plugged_in", "tile_unplugged"},
+		"power": {"tessera_on", "tessera_off"},
 	}
 	w, ok := words[class]
 	if !ok {
-		w = [2]string{"On", "Off"}
+		w = [2]string{"tessera_on", "tessera_off"}
 	}
 	if on {
-		return w[0]
+		return say(w[0])
 	}
-	return w[1]
+	return say(w[1])
 }
 
 // shownNumber is a reading with the decimals Home Assistant shows the entity's number with, or as
@@ -372,13 +373,6 @@ func withoutRoom(name, room string) string {
 	return string(unicode.ToUpper(r)) + rest[size:]
 }
 
-func onOff(s string) string {
-	if s == "on" {
-		return "On"
-	}
-	return "Off"
-}
-
 // title is a name made readable: its underscores spaces, its first letter a capital, "heat_cool" as
 // "Heat cool".
 func title(s string) string {
@@ -402,7 +396,7 @@ func climateValue(e hass.LiveEntity, ha *haLook) string {
 	if hasCur {
 		parts = append(parts, fmt.Sprintf("%.0f%s", cur, unit))
 	}
-	what := title(e.State)
+	what := climateWord(e, e.State, ha)
 	if p, _ := e.Attrs["preset_mode"].(string); p != "" && p != "none" && e.State != "off" {
 		what = title(p)
 		if w, ok := ha.attrWord(e, "climate", "preset_mode", p); ok {
@@ -411,9 +405,9 @@ func climateValue(e hass.LiveEntity, ha *haLook) string {
 	}
 	switch {
 	case e.State == "off":
-		parts = append(parts, "Off")
+		parts = append(parts, climateWord(e, "off", ha))
 	case hasTarget:
-		parts = append(parts, fmt.Sprintf("%s to %.0f%s", what, target, unit))
+		parts = append(parts, fmt.Sprintf(say("tile_mode_to"), what, fmt.Sprintf("%.0f%s", target, unit)))
 	default:
 		parts = append(parts, what)
 	}

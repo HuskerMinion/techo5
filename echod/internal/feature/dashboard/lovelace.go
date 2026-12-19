@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
 // A dashboard of Home Assistant's own, drawn card by card. A sections view's sections, and a masonry
@@ -517,7 +517,7 @@ func over(d hass.Day, hourly bool, now time.Time) bool {
 // weatherNow is a weather entity's condition in words and its temperature, as its tile says them: the
 // words the clock says it in, which are the device's own, not Home Assistant's.
 func weatherNow(e hass.LiveEntity) (cond, temp string) {
-	cond = home.ConditionWords(e.State)
+	cond = locale.Sky(e.State, screenLang())
 	if v, ok := e.Attrs["temperature"].(float64); ok {
 		unit, _ := e.Attrs["temperature_unit"].(string)
 		temp = trimNumber(v) + "°"
@@ -796,7 +796,10 @@ func (n rowsNode) blocks(l look) []Block {
 			continue
 		}
 		t := it.tile(l, room)
-		t.Switch = t.Tap != nil && strings.HasSuffix(t.Tap.Service, "toggle") && (t.Value == "On" || t.Value == "Off" || strings.HasPrefix(t.Value, "On ·"))
+		if t.Tap != nil && strings.HasSuffix(t.Tap.Service, "toggle") {
+			on, off := onOffWords(t.Tap.Entity, l.states, l.ha)
+			t.Switch = t.Value == on || t.Value == off || strings.HasPrefix(t.Value, on+" ·")
+		}
 		cur.Rows = append(cur.Rows, t)
 	}
 	if len(cur.Rows) > 0 {
@@ -936,7 +939,13 @@ func (g gaugeNode) blocks(l look) []Block {
 	}
 	v, err := strconv.ParseFloat(e.State, 64)
 	if err != nil {
-		return []Block{{Gauge: &Gauge{Name: name, Value: title(e.State)}}}
+		// No number to show: the state in words, in the screen's language as a tile says it.
+		domain, _, _ := strings.Cut(g.entity, ".")
+		word := stateWord(e, domain, "", l.ha)
+		if e.State == "unavailable" || e.State == "unknown" {
+			word = gone(e.State)
+		}
+		return []Block{{Gauge: &Gauge{Name: name, Value: word}}}
 	}
 	unit := g.unit
 	if unit == "" {

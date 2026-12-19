@@ -878,18 +878,10 @@ func TestAStatesWordsAreItsDomains(t *testing.T) {
 }
 
 // Every key a tile's words are looked up by is in the English catalog: a key that is not is drawn as
-// it is written.
+// it is written. The states' own keys are locale.State's, checked in lib/locale.
 func TestTileWordKeysAreInTheCatalog(t *testing.T) {
 	keys := []string{"tessera_running", "tessera_tap_to_run", "tessera_tap_to_press", "tessera_unavailable",
 		"tessera_tap_again_to_unlock", "tessera_tap_again_to_open"}
-	for _, k := range stateKeys {
-		keys = append(keys, k)
-	}
-	for _, m := range domainStateKeys {
-		for _, k := range m {
-			keys = append(keys, k)
-		}
-	}
 	for _, class := range []string{"door", "motion", "moisture", "lock", "battery", "connectivity", "problem", "smoke", ""} {
 		keys = append(keys, binaryKey(class, true), binaryKey(class, false))
 	}

@@ -34,7 +34,7 @@ type Tile struct {
 	Entity string
 	Name   string
 	Icon   string // an mdi name
-	Value  string // what it is doing, in words: "On · 60%", "Closed", "72°"
+	Value  string // what it is doing, in words in the screen's language: "On · 60%", "Closed", "72°"
 	On     bool   // lit, open, playing: drawn in the accent color
 	Gone   bool   // unavailable
 	Tap    *Action
@@ -1097,19 +1097,21 @@ func (s *session) pendingOn(t *Tile) {
 			t.Adjust.Value = p.level
 		}
 	}
+	// On and off in the words the tile says them in (onOff): the screen's language.
+	on, off := onOffWords(entity, s.states, s.ha)
 	switch {
 	case p.flip:
 		t.On = !t.On
 		switch t.Value {
-		case "On":
-			t.Value = "Off"
-		case "Off":
-			t.Value = "On"
+		case on:
+			t.Value = off
+		case off:
+			t.Value = on
 		default:
 			if t.On {
-				t.Value = "On"
+				t.Value = on
 			} else {
-				t.Value = "Off"
+				t.Value = off
 			}
 		}
 	case p.value != "":
@@ -1118,9 +1120,9 @@ func (s *session) pendingOn(t *Tile) {
 		}
 		t.Value = p.value
 		if t.Adjust != nil && t.Adjust.Kind == "brightness" {
-			t.Value = "On · " + p.value
+			t.Value = on + " · " + p.value
 			if !p.on {
-				t.Value = "Off"
+				t.Value = off
 			}
 		}
 	}

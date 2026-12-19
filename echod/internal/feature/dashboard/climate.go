@@ -163,7 +163,7 @@ func (f *Feature) SetHVACMode(entity, mode string) {
 	}
 	on := mode == "heat" || mode == "cool" || mode == "heat_cool"
 	s.call(entity, "climate", "set_hvac_mode", map[string]any{"entity_id": entity, "hvac_mode": mode},
-		&pending{value: title(mode), on: on})
+		&pending{value: climateWord(hass.LiveEntity{ID: entity}, mode, nil), on: on})
 }
 
 // SetPresetMode puts a thermostat on one of its presets: eco, away, or a Wiser room's boost for an

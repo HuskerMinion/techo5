@@ -3717,6 +3717,16 @@ var uiEnglish = map[string]string{
 	"tessera_disconnected":        "Disconnected",
 	"tessera_problem":             "Problem",
 	"tessera_ok":                  "OK",
+
+	// The drawn dashboard's tiles: a thermostat's mode and target, and the words a tile says that are
+	// not a state of the entity's (feature/dashboard/rooms.go). Its states are Tessera's words above.
+	"tile_mode_to":      "%s to %s",
+	"tile_scene":        "Scene",
+	"tile_script":       "Script",
+	"tile_button":       "Button",
+	"tile_input_button": "Input button",
+	"tile_plugged_in":   "Plugged in",
+	"tile_unplugged":    "Unplugged",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -6965,6 +6975,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s a %s",
+		"tile_scene":        "Escena",
+		"tile_script":       "Script",
+		"tile_button":       "Botó",
+		"tile_input_button": "Botó d'entrada",
+		"tile_plugged_in":   "Endollat",
+		"tile_unplugged":    "Desendollat",
 	},
 	"ca-valencia": {
 		"show_microphone_off":                 "Mostra Micròfon apagat",
@@ -10211,6 +10230,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s a %s",
+		"tile_scene":        "Escena",
+		"tile_script":       "Script",
+		"tile_button":       "Botó",
+		"tile_input_button": "Botó d'entrada",
+		"tile_plugged_in":   "Endollat",
+		"tile_unplugged":    "Desendollat",
 	},
 	"es": {
 		"show_microphone_off":                 "Mostrar Micrófono apagado",
@@ -13476,6 +13504,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s a %s",
+		"tile_scene":        "Escena",
+		"tile_script":       "Script",
+		"tile_button":       "Botón",
+		"tile_input_button": "Botón de entrada",
+		"tile_plugged_in":   "Enchufado",
+		"tile_unplugged":    "Desenchufado",
 	},
 	"fr": {
 		"show_microphone_off":                 "Afficher Micro désactivé",
@@ -16736,6 +16773,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s à %s",
+		"tile_scene":        "Scène",
+		"tile_script":       "Script",
+		"tile_button":       "Bouton",
+		"tile_input_button": "Bouton d'entrée",
+		"tile_plugged_in":   "Branché",
+		"tile_unplugged":    "Débranché",
 	},
 	"gl": {
 		"show_microphone_off":                 "Mostrar Micrófono apagado",
@@ -19992,6 +20038,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s a %s",
+		"tile_scene":        "Escena",
+		"tile_script":       "Script",
+		"tile_button":       "Botón",
+		"tile_input_button": "Botón de entrada",
+		"tile_plugged_in":   "Enchufado",
+		"tile_unplugged":    "Desenchufado",
 	},
 	"it": {
 		"show_microphone_off":                 "Mostra Microfono disattivato",
@@ -23252,6 +23307,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s a %s",
+		"tile_scene":        "Scena",
+		"tile_script":       "Script",
+		"tile_button":       "Pulsante",
+		"tile_input_button": "Pulsante di input",
+		"tile_plugged_in":   "Collegato",
+		"tile_unplugged":    "Scollegato",
 	},
 	"nl": {
 		"show_microphone_off":                 "Microfoon uit tonen",
@@ -27248,6 +27312,15 @@ var uiTranslations = map[string]map[string]string{
 		"web_vw_own_copying":              "Kopiëren uit de Fire OS van dit apparaat…",
 		"web_vw_own_looked":               "Klaar. Hieronder staan de wekwoorden die de Fire OS van dit apparaat heeft.",
 		"web_vw_own_busy":                 "Er loopt al een kopie. Probeer het over een minuut opnieuw.",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s naar %s",
+		"tile_scene":        "Scène",
+		"tile_script":       "Script",
+		"tile_button":       "Knop",
+		"tile_input_button": "Invoerknop",
+		"tile_plugged_in":   "Ingeplugd",
+		"tile_unplugged":    "Uitgeplugd",
 	},
 	"ja": {
 		"show_microphone_off":                 "マイクオフを表示",
@@ -30508,6 +30581,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s %sに",
+		"tile_scene":        "シーン",
+		"tile_script":       "スクリプト",
+		"tile_button":       "ボタン",
+		"tile_input_button": "入力ボタン",
+		"tile_plugged_in":   "接続済み",
+		"tile_unplugged":    "未接続",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -34414,6 +34496,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "Getrennt",
 		"tessera_problem":             "Problem",
 		"tessera_ok":                  "OK",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s auf %s",
+		"tile_scene":        "Szene",
+		"tile_script":       "Skript",
+		"tile_button":       "Taste",
+		"tile_input_button": "Eingabetaste",
+		"tile_plugged_in":   "Eingesteckt",
+		"tile_unplugged":    "Ausgesteckt",
 	},
 	"ro": {
 		"show_microphone_off":                 "Afișează Microfon oprit",
@@ -37660,6 +37751,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s la %s",
+		"tile_scene":        "Scenă",
+		"tile_script":       "Script",
+		"tile_button":       "Buton",
+		"tile_input_button": "Buton de intrare",
+		"tile_plugged_in":   "Conectat",
+		"tile_unplugged":    "Deconectat",
 	},
 	"tr": {
 		"show_microphone_off":                 "Mikrofon kapalı yazısını göster",
@@ -40921,6 +41021,15 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s: %s",
+		"tile_scene":        "Sahne",
+		"tile_script":       "Betik",
+		"tile_button":       "Düğme",
+		"tile_input_button": "Giriş düğmesi",
+		"tile_plugged_in":   "Takılı",
+		"tile_unplugged":    "Takılı değil",
 	},
 	"pl": {
 		"show_microphone_off":                 "Pokaż Mikrofon wyłączony",
@@ -44165,5 +44274,14 @@ var uiTranslations = map[string]map[string]string{
 		"tessera_disconnected":        "",
 		"tessera_problem":             "",
 		"tessera_ok":                  "",
+
+		// The drawn dashboard's tiles (feature/dashboard/rooms.go).
+		"tile_mode_to":      "%s do %s",
+		"tile_scene":        "Scena",
+		"tile_script":       "Skrypt",
+		"tile_button":       "Przycisk",
+		"tile_input_button": "Przycisk wejściowy",
+		"tile_plugged_in":   "Podłączony",
+		"tile_unplugged":    "Odłączony",
 	},
 }
