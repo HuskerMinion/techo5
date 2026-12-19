@@ -559,7 +559,7 @@ func newConversation(vs *esphome.VoiceSatellite) *conversation {
 		now:     time.Now,
 	}
 	c.ha = ha{vs: vs, watch: c.startWatch, startWake: c.startWithWake, send: c.sendChannels}
-	c.direct = newDirect(c.post)
+	c.direct = newDirect(c.postSure)
 	c.realtime = newRealtime(c.postSure)
 	c.be = c.ha
 
@@ -705,8 +705,8 @@ func (c *conversation) post(e event) {
 	}
 }
 
-// postSure is post for what must arrive (an answer's speech and its end, from realtime voice): it waits a
-// while for room rather than dropping it. Never from the conversation's own goroutine, which empties the
+// postSure is post for what must arrive (an answer's speech and its end, from realtime or direct voice): it
+// waits a while for room rather than dropping it. Never from the conversation's own goroutine, which empties the
 // queue.
 func (c *conversation) postSure(e event) {
 	select {
