@@ -75,7 +75,7 @@ const (
 	CmdWiFiSettings Command = 0x01 // [ssid len][ssid][passphrase len][passphrase]
 	CmdIdentify     Command = 0x02 // no data: make the device noticeable
 	CmdDeviceInfo   Command = 0x03 // no data: firmware, version, hardware, name
-	CmdScan         Command = 0x04 // no data: one result per network heard, then an empty one
+	CmdScan         Command = 0x04 // no data: one result, with a name, signal and security for each network heard
 )
 
 // Capabilities is the capabilities characteristic, a bit per optional command.
