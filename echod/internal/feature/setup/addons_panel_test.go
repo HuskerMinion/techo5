@@ -22,6 +22,9 @@ func TestThePanelShowsTheAddonsCard(t *testing.T) {
 	if !strings.Contains(body, `id="sec-addons"`) || !strings.Contains(body, "<form") {
 		t.Errorf("the Panel's add-ons card:\n%s", body)
 	}
+	if strings.Contains(body, tr("web_addons_own_title")) {
+		t.Errorf("a Panel offers no add-on of the owner's own:\n%s", body)
+	}
 	if !strings.Contains(body, "WebAssembly") {
 		t.Errorf("the empty Panel card does not explain itself:\n%s", body)
 	}

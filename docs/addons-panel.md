@@ -50,9 +50,11 @@ byte-for-byte the same [API](addon-api.md).
 
 The catalog does not offer wasm artifacts yet — no catalog entry names the Panel as a family — so
 the way to run an add-on on a Panel today is the dev folder: a folder the daemon reads at startup
-for add-ons the owner put on the device by hand. It is a Panel thing only: on an Echo the daemon is
-root, and a hand-dropped add-on would run as root with no consent card, so the dev folder is not
-read there at all (dev.go).
+for add-ons the owner put on the device by hand. The card has no "Install your own add-on" section
+either: that path (setup page, `own.go`) fetches a program and runs it as a user of its own, which
+Android does not allow; a Panel runs catalog modules and the dev folder. It is a Panel thing only:
+on an Echo the daemon is root, and a hand-dropped add-on would run as root with no consent card, so
+the dev folder is not read there at all (dev.go).
 
 ```
 addons-dev/<id>/addon.json   the manifest, read as the catalog's pinned one is
