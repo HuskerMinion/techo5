@@ -69,7 +69,8 @@ was put away, or any device Home Assistant has had.
 Install it with the installer's `--for-someone-else`: no Wi-Fi, no Home Assistant key and no name go
 on it, and it starts in first run from the beginning, whatever it was before: its first start clears
 everything an earlier owner left, as a reset does (the list below). A Show or a Spot with no
-Wi-Fi goes past the welcome card to **Language and clock**, then **Wi-Fi**; a Panel has no Wi-Fi step, since
+Wi-Fi goes past the welcome card to **Language and clock**, then **Wi-Fi** (where **Bluetooth** takes a
+network from a phone, see [Another Wi-Fi on a Show or a Spot](#another-wi-fi-on-a-show-or-a-spot)); a Panel has no Wi-Fi step, since
 its tablet joins the network itself. A Dot or an Echo 2nd
 gen with no Wi-Fi gets its network over Bluetooth with Improv
 ([Another Wi-Fi on an Echo Dot](#another-wi-fi-on-an-echo-dot)): its ring breathes orange while it
@@ -3221,6 +3222,21 @@ pauses, and Home Assistant sees its scanner stopped; it carries on by itself aft
 On the stock 3.18 kernel of the Echo Dot 2nd gen and the Echo 2nd gen, bluetoothd cannot advertise
 by itself. The Dot then advertises Improv through the same radio the Bluetooth proxy uses, and
 bluetoothd still serves it, so it works the same.
+
+### Another Wi-Fi on a Show or a Spot
+
+A Show or a Spot can take a network over Bluetooth too, with [Improv Wi-Fi](https://www.improv-wifi.com),
+from Home Assistant or from [improv-wifi.com](https://www.improv-wifi.com) in Chrome or Edge. On its
+**Wi-Fi** page, and on the Wi-Fi step of first run, tap **Bluetooth**. That tap is the press Improv asks
+for, so nobody else in Bluetooth range can move the device onto a network of theirs. The page shows the
+device's name, and what is happening: waiting for a network, joining, joined, or why it did not work.
+Send the network's name and passphrase; the device joins it, keeps the networks it knew as well, and says
+**Connected**. **Identify** in the phone's page blinks the screen (a frame on a Show, a ring on a Spot),
+and plays the pairing tone.
+
+The offer ends with **Cancel** or **Done**, or when the page is left, after five minutes with nothing
+sent and after fifteen minutes in any case. While it is offered, the Bluetooth proxy pauses, as on a Dot.
+A device whose Bluetooth does not work says so on the page.
 
 ### A certificate authority of your own
 

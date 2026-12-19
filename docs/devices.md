@@ -87,7 +87,7 @@ Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not
 | Dashboards (Drawn, Streamed, Tessera) | `✓` (all three) | `✓` (all three) | `✓` (all three) | `✓` (all three) | `✓` (Drawn + Streamed; no Tessera) | `✗` | `✗` | `✗` | `✓` (all three) | `echod/internal/feature/dashboard/dashboard.go`, `tessera_show.go`, `tessera/tessera.go` |
 | Cast (`_techo5cast._tcp`) & Deck (OBS / PC) | `✓` | `✓` | `✓` | `✓` | `✗` | `✗` | `✗` | `✗` | `✓` | `echod/internal/feature/cast/feature.go`, `deck/deck.go` |
 | Tailscale VPN | `✓` | `✓` (mainline 64-bit; `✗` on Amazon 4.4 32-bit) | `✓` | `✓` | `✓` | `✗` | `✗` | `✗` | `✗` | `echod/internal/feature/tailscale/tailscale.go` |
-| Improv BLE Wi-Fi setup | `✗` | `✗` | `✗` | `✗` | `✗` | `✓` | `✓` | `✓` (`cannoli`; `✗` on `brownie` yet) | `✗` | `echod/internal/feature/improv/here*.go` |
+| Improv BLE Wi-Fi setup | `✓` from the Wi-Fi page (Bluetooth button) | `✓` from the Wi-Fi page (Bluetooth button) | `✓` from the Wi-Fi page (Bluetooth button) | `✓` from the Wi-Fi page (Bluetooth button) | `✓` from the Wi-Fi page (Bluetooth button) | `✓` | `✓` | `✓` (`cannoli`; `✗` on `brownie` yet) | `✗` | `echod/internal/feature/improv/here*.go`, `screen*.go` |
 | Prefer 5 GHz Wi-Fi switch | `✓` | `✓` | `✓` | `✓` | `✓` | `✗` | `✗` | `✗` | `✗` | `echod/internal/feature/wifiband/wifiband.go`, `keeper*.go` |
 | Echo Wall Clock bridge | `✓` | `✓` (mainline) | `✓` | `✓` | `✓` | `✓` | `✓` | `✓` (`cannoli`; `✗` on `brownie` yet) | `✗` | `echod/internal/feature/wallclock/wallclock.go` |
 | Internal stereo speaker switch | `✗` | `✓` (mono default) | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `echod/internal/hardware/speaker/speaker.go` |
