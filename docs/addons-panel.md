@@ -44,15 +44,17 @@ byte-for-byte the same [API](addon-api.md).
 
 The catalog does not offer wasm artifacts yet — no catalog entry names the Panel as a family — so
 the way to run an add-on on a Panel today is the dev folder: a folder the daemon reads at startup
-for add-ons the owner put on the device by hand.
+for add-ons the owner put on the device by hand. It is a Panel thing only: on an Echo the daemon is
+root, and a hand-dropped add-on would run as root with no consent card, so the dev folder is not
+read there at all (dev.go).
 
 ```
 addons-dev/<id>/addon.json   the manifest, read as the catalog's pinned one is
 addons-dev/<id>/<program>    the wasm module its command names, beside it
 ```
 
-It lives in the app's own files folder (`/data/data/<the app>/files/addons-dev` on a Panel;
-`/data/techo5-addons-dev` on an Echo), and each folder in it is loaded as an installed add-on is:
+It lives in the app's own files folder (`/data/data/<the app>/files/addons-dev`), and each folder
+in it is loaded as an installed add-on is:
 the same supervisor, the same card, the same API grant, the same log. Putting the folder there is
 the owner's agreement to what the manifest asks — there is no box to tick for a file they copied
 in themselves — so everything the manifest declares is granted, except a manifest that asks to run

@@ -21,12 +21,24 @@ import (
 // there is the owner's agreement to it, and there is no box to tick for a file the owner copied in
 // themselves. It is not the catalog: nothing is downloaded, nothing is pinned, nothing is updated,
 // and on a Panel only wasm runs, since nothing else can run there. docs/addons-panel.md.
+//
+// The dev folder is a Panel thing only (loadDev): a dev add-on runs with the daemon's own uid, and
+// on an Echo that is root — with no signature check and no consent card, and with keep() killing
+// every process of that uid around each start, the daemon's own included.
 
 // loadDev reads the dev folder, after the installed add-ons and before any is started. A folder
 // whose addon.json does not read is left alone and said in the log, as an installed one's is; a
 // folder whose id clashes with an installed add-on is skipped — what the manager installed wins,
 // and the log says so.
 func (m *Manager) loadDev() {
+	if !wasmHost {
+		// Only on a Panel: a dev add-on is given the daemon's uid, which on an Echo is 0, and
+		// keep() kills every process of the add-on's uid before each start and after each exit
+		// — on root that is sshd, echod and the rest, and the device would restart its daemon
+		// until the folder was gone. A Panel has no root to lose: the module runs inside the
+		// daemon under the runtime's cap, and none of that is in play (wasm_panel.go).
+		return
+	}
 	entries, err := os.ReadDir(DevRoot)
 	if err != nil {
 		return // no dev folder: nothing to do
