@@ -88,9 +88,10 @@ func Get() *Feature {
 
 func (f *Feature) Name() string { return "addons" }
 
-// Supported is whether add-ons run on this device: not on a Panel (Here), and on a Dot only while it
-// runs TECHO5's Linux, which has rc.local and the firewall this needs, rather than Fire OS.
-func Supported() bool { return Here && !layout.OnAndroid() }
+// Supported is whether add-ons run on this device: on a Dot only while it runs TECHO5's Linux,
+// which has rc.local and the firewall this needs, rather than Fire OS (Run checks) — and on a Panel
+// only as wasm modules, which is how the Panel runs them at all (wasmHost).
+func Supported() bool { return Here && (!layout.OnAndroid() || wasmHost) }
 
 // Run is the supervisor's, on a device that runs add-ons.
 func (f *Feature) Run(ctx context.Context) error {

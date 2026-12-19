@@ -33,6 +33,8 @@ type cred struct {
 
 // spec is one start of an add-on's program.
 type spec struct {
+	// ID is the add-on's id, as its folder and its catalog entry name it.
+	ID   string
 	Path string
 	Args []string
 	Dir  string
@@ -40,11 +42,24 @@ type spec struct {
 	Cred *cred
 	Out  io.Writer // its standard output and error, both
 
+	// Serve, when not nil, is what the add-on's standard input and output are instead of the
+	// program's own: the Panel runs the add-on as a wasm module and bridges its stdio to the API
+	// this answers (wasm_panel.go). The stream is a ReadWriteCloser because ServePipe asks its Close
+	// to end the connection. MemoryMB is its manifest's memory cap, which on an Echo bounds the
+	// address space and on the Panel bounds the wasm linear memory.
+	Serve    func(io.ReadWriteCloser) error
+	MemoryMB int
+
 	// Limits, for an add-on that does not run as root: at most NProc processes and threads for its user,
 	// and at most AddressMB of address space each (0 for none).
 	NProc     int
 	AddressMB int
 }
+
+// maxModuleMB bounds the size of a wasm module the Panel host will read: the interpreter's own
+// cost grows with the module — measured at about 24 times its size — so an unbounded module is
+// an unbounded daemon. A variable for tests. docs/addons-panel.md.
+var maxModuleMB = 32
 
 // process is a started program.
 type process interface {
