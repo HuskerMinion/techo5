@@ -292,6 +292,9 @@ func addonsSection(w http.ResponseWriter, token string) {
 	}
 	sectionOpen(w, "addons", tr("web_addons_title"), summary...)
 	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, tr("web_addons_intro"))
+	if note := addonsPanelNote(len(installed), free); note != "" {
+		fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, note)
+	}
 
 	if j, on := f.Busy(); on {
 		key := addonsBusyWords[j.What]
