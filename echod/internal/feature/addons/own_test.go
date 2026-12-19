@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,7 +18,16 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
+
+// ownStream is a stream that carries nothing, for the Panel's shape of the API grant: the supervisor
+// hands the stream to Serve, and what the test checks is that it wired one with the grant.
+type ownStream struct{}
+
+func (ownStream) Read([]byte) (int, error)    { return 0, io.EOF }
+func (ownStream) Write(p []byte) (int, error) { return len(p), nil }
+func (ownStream) Close() error                { return nil }
 
 // ownHost stands for wherever the owner keeps the entry of an add-on of their own: entries by address,
 // and a count of what was fetched through the rules for such an add-on rather than the catalog's.
@@ -135,12 +145,14 @@ func TestOwnInstallsLikeACatalogAddonAndStaysMarked(t *testing.T) {
 	if h.downloads != 2 {
 		t.Errorf("%d files came by the rules for an add-on of the owner's own, want its manifest and its program", h.downloads)
 	}
-	sp := r.procs.last().spec
-	if sp.Cred == nil || sp.Cred.UID != firstUID {
-		t.Errorf("runs as %+v, want a user of its own", sp.Cred)
-	}
-	if got := r.tables.rules(tools[0], chain); !slices.Equal(got, plexRules) {
-		t.Errorf("ports open: %q", got)
+	if !wasmHost {
+		sp := r.procs.last().spec
+		if sp.Cred == nil || sp.Cred.UID != firstUID {
+			t.Errorf("runs as %+v, want a user of its own", sp.Cred)
+		}
+		if got := r.tables.rules(tools[0], chain); !slices.Equal(got, plexRules) {
+			t.Errorf("ports open: %q", got)
+		}
 	}
 	s := r.state("mine")
 	if !s.Own || s.OwnURL != ownURL || s.AsRoot || s.InCatalog || s.Icon != "" || s.Repo != "" {
@@ -265,6 +277,9 @@ func TestOwnNeverRunsAsRoot(t *testing.T) {
 // One installed is not started as root either, should the device it is on stop being able to run it
 // as another user: the record's mark decides, not the files.
 func TestOwnInstalledIsNotStartedAsRoot(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel runs the module inside the daemon under the runtime's cap, with no per-add-on user to drop to")
+	}
 	r, h := ownRig(t)
 	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
 	installOwn(t, r)
@@ -766,14 +781,35 @@ func TestOwnAddonGetsTheAPIAsACatalogOneDoes(t *testing.T) {
 	installOwn(t, r)
 	r.waitState("mine", StateRunning)
 	sp := r.procs.last().spec
-	if !slices.Contains(sp.Env, "TECHO5_ADDON_API=/run/techo5-addons/mine/api.sock") || sp.Cred == nil || sp.Cred.UID != firstUID {
+	if wasmHost {
+		// A Panel carries the API over the add-on's standard input and output, with no socket and no
+		// other user: Serve gets this start's grant.
+		if sp.Serve == nil {
+			t.Fatal("the add-on was started with no stream to the API")
+		}
+		if !slices.Contains(sp.Env, addonapi.EnvStdio+"=1") {
+			t.Errorf("environment %q", sp.Env)
+		}
+		if slices.ContainsFunc(sp.Env, func(e string) bool { return strings.HasPrefix(e, addonapi.EnvSocket+"=") }) {
+			t.Errorf("a Panel names no socket: %q", sp.Env)
+		}
+		if err := sp.Serve(ownStream{}); err != nil {
+			t.Fatalf("serving the stream: %v", err)
+		}
+		if got := api.saw(); !slices.Contains(got, "serve mine") {
+			t.Errorf("the stream was not served with the grant: %v", got)
+		}
+	} else if !slices.Contains(sp.Env, "TECHO5_ADDON_API=/run/techo5-addons/mine/api.sock") || sp.Cred == nil || sp.Cred.UID != firstUID {
 		t.Fatalf("environment %q, as %+v", sp.Env, sp.Cred)
 	}
 	api.mu.Lock()
 	g := api.opened[0]
 	api.mu.Unlock()
-	if g.UID != firstUID || !slices.Equal(g.Capabilities(), []string{"commands", "speak", "settings"}) || !slices.Equal(g.Requires, []string{"api1"}) {
+	if (!wasmHost && g.UID != firstUID) || !slices.Equal(g.Capabilities(), []string{"commands", "speak", "settings"}) || !slices.Equal(g.Requires, []string{"api1"}) {
 		t.Errorf("grant %+v, capabilities %v", g, g.Capabilities())
+	}
+	if wasmHost && g.Dir != r.dir("mine") {
+		t.Errorf("grant's folder %q, want %q", g.Dir, r.dir("mine"))
 	}
 	if !r.m.InstalledUID(firstUID) || r.m.InstalledUID(0) {
 		t.Error("the API's door does not know the add-on's user, or knows root")
