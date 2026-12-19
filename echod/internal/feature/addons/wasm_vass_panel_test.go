@@ -32,6 +32,7 @@ func TestWasmVassEndToEnd(t *testing.T) {
 	if path == "" {
 		t.Skip("TECHO5_VASS_WASM does not name a techo5-vass wasm module")
 	}
+	t.Cleanup(func() { finishWasm(path) })
 	dir := t.TempDir()
 	srv := serve.New(filepath.Join(dir, "run"), screenDevice{}, nil)
 	var log bytes.Buffer

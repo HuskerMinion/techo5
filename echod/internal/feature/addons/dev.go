@@ -69,8 +69,14 @@ func (m *Manager) loadDev() {
 			slog.Warn("addons: a dev add-on asks to run as root, which this device cannot do; not started", "id", id)
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(dir, man.Command[0])); err != nil {
+		st, err := os.Stat(filepath.Join(dir, man.Command[0]))
+		if err != nil {
 			slog.Warn("addons: a dev add-on's program is not beside its addon.json; not started", "id", id, "program", man.Command[0])
+			continue
+		}
+		if st.Size() > int64(maxModuleMB)<<20 {
+			slog.Warn("addons: a dev add-on's module is bigger than the Panel runs; not started",
+				"id", id, "mb", st.Size()>>20, "max_mb", maxModuleMB)
 			continue
 		}
 		m.mu.Lock()
