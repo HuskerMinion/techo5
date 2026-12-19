@@ -9,10 +9,7 @@
 // what root would have made: not a link, owned by root, and not writable by anyone else.
 package rootonly
 
-import (
-	"os"
-	"syscall"
-)
+import "os"
 
 // Owner is the user a path has to belong to: root. A variable, so a test running as somebody else can
 // make paths that pass.
@@ -28,11 +25,6 @@ func File(path string) bool {
 func Dir(path string) bool {
 	st, err := os.Lstat(path)
 	return err == nil && st.IsDir() && owned(st)
-}
-
-func owned(st os.FileInfo) bool {
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	return ok && int(sys.Uid) == Owner && st.Mode().Perm()&0o022 == 0
 }
 
 // MkdirAll makes path, a folder of Owner's with mode perm, and reports whether it is one: made now, or
