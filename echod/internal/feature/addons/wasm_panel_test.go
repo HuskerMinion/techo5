@@ -189,6 +189,7 @@ func TestWasmHelloRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, miniHelloWasm(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { finishWasm(path) })
 	srv := serve.New(filepath.Join(dir, "run"), quietDevice{}, nil)
 	var log bytes.Buffer
 	sp := spec{
@@ -235,6 +236,7 @@ func TestWasmStop(t *testing.T) {
 	if err := os.WriteFile(path, miniHelloWasm(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { finishWasm(path) })
 	var log bytes.Buffer
 	// A Serve that reads and never answers: the module says hello, then waits for the welcome that
 	// only Stop will end. The stream ending is the stream's end, not a refusal: Serve answers nil.
@@ -288,6 +290,7 @@ func TestWasmRefusedGrantDoesNotHang(t *testing.T) {
 	if err := os.WriteFile(path, miniHelloWasm(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { finishWasm(path) })
 	srv := serve.New(filepath.Join(dir, "run"), quietDevice{}, nil)
 	// The module's stderr and the refusal note both land in the log, from different goroutines.
 	var mu sync.Mutex

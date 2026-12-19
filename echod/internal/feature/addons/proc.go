@@ -56,6 +56,11 @@ type spec struct {
 	AddressMB int
 }
 
+// maxModuleMB bounds the size of a wasm module the Panel host will read: the interpreter's own
+// cost grows with the module — measured at about 24 times its size — so an unbounded module is
+// an unbounded daemon. A variable for tests. docs/addons-panel.md.
+var maxModuleMB = 32
+
 // process is a started program.
 type process interface {
 	// Wait returns once it has exited.

@@ -123,6 +123,7 @@ func runMiniModule(t *testing.T, code []byte) string {
 	if err := os.WriteFile(path, code, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { finishWasm(path) })
 	var log bytes.Buffer
 	p, err := runWasm(spec{ID: "mini", Path: path, MemoryMB: 8, Out: &log})
 	if err != nil {

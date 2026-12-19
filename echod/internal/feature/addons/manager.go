@@ -838,6 +838,10 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		Out:      lf,
 		MemoryMB: man.MemoryMB,
 	}
+	// On a Panel the compiled module lives as long as this loop keeps the add-on: every restart
+	// finds the decode ready, and when this returns — stopped, given up on, or the daemon going
+	// down — it is freed. On Linux this is nothing (wasm_panel.go, start_other.go).
+	defer finishWasm(sp.Path)
 	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires, Place: rec.Place,
 		Dir: dir, BinDir: a.binDir(), UploadsDir: filepath.Join(dir, UploadsName)}
 	if c != nil {
@@ -891,8 +895,14 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 	wait, quick := restartFirst, 0
 	for {
 		// A device short of memory now may not be in a minute: this is a failure to start like any
-		// other, tried again after the backoff and given up on with the rest.
-		if ok, why := fits(man.MemoryMB + man.TmpMB); !ok {
+		// other, tried again after the backoff and given up on with the rest. On a Panel the module
+		// costs more than its cap — the interpreter's decode of it is the bulk of it — and the dev
+		// path has no install-time check behind it, so this is the bound that holds there too.
+		need := man.MemoryMB + man.TmpMB
+		if wasmHost {
+			need = wasmNeedMB(man.MemoryMB, sp.Path)
+		}
+		if ok, why := fits(need); !ok {
 			lf.Note("not started: " + why)
 			m.set(a, StateNoMemory, why)
 			exited(a)

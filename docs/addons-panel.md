@@ -14,7 +14,13 @@ Echo `exec`s the add-on's binary, the Panel starts a wasm module:
 
 - **Memory** is capped at the manifest's `memory_mb`, as a hard wasm limit the module cannot grow
   past: the same bound the Echo's address-space limit gives a program, and an add-on that wants
-  more dies on its own, alone, and is restarted with the usual backoff.
+  more dies on its own, alone, and is restarted with the usual backoff. The interpreter's own cost
+  grows with the module — measured on a Panel at about 24 times its size — so the host keeps what
+  bounds it honest: a module is compiled once and its decode reused across the add-on's restarts
+  and freed when the supervisor is done with it; a module bigger than 32 MB is not read at all;
+  and the memory check before a start weighs the cap plus the estimated decode against the
+  device's free memory, which is also the bound that holds for a dev folder add-on, since it has
+  no install-time check behind it.
 - **No filesystem.** The module gets no preopens: it cannot read the app's folder, another add-on's
   settings, or anything else on the device. What it may keep is what it is granted through the API.
 - **No sockets, no ports.** A module has no network at all — its only stream is the one to the

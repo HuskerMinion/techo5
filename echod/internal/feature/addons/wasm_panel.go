@@ -10,8 +10,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
@@ -41,10 +44,11 @@ func wasmPages(mb int) uint32 {
 	return pages
 }
 
-// runWasm starts one add-on: it reads the module and runs it until it exits, Stop is asked, or
-// ctx ends. It answers as soon as the module is running, as spawn does.
+// runWasm starts one add-on: it compiles the module (or finds it already compiled from this
+// add-on's last run) and runs it until it exits, Stop is asked, or ctx ends. It answers as soon as
+// the module is running, as spawn does.
 func runWasm(sp spec) (process, error) {
-	code, err := os.ReadFile(sp.Path)
+	img, err := compileWasm(sp)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +56,7 @@ func runWasm(sp spec) (process, error) {
 	w.inR, w.inW = io.Pipe()   // host → module
 	w.outR, w.outW = io.Pipe() // module → host
 	w.ctx, w.cancel = context.WithCancel(context.Background())
-	go w.run(code, sp)
+	go w.run(img, sp)
 	return w, nil
 }
 
@@ -114,8 +118,9 @@ func (s apiStream) Close() error {
 	return nil
 }
 
-func (w *wasmProc) run(code []byte, sp spec) {
+func (w *wasmProc) run(img *wasmImage, sp spec) {
 	defer close(w.done)
+	defer releaseWasm(sp.Path) // this instance's hold on the compiled module goes when it is gone
 	// The module's standard input and output are the API when there is one: the host reads what the
 	// module writes and writes what the module reads, and spec.Serve answers — the same frames, the
 	// same server, that a socket carries on an Echo. Without an API, stdout is its log, as a
@@ -141,7 +146,7 @@ func (w *wasmProc) run(code []byte, sp spec) {
 	} else {
 		w.inR.Close() // nothing to read from
 	}
-	err := runModule(w.ctx, code, sp, w.inR, stream)
+	err := runInstance(w.ctx, img, sp, w.inR, stream)
 	// The module is gone: close the stream so the API connection ends and the serving returns.
 	w.inW.Close()
 	w.outW.Close()
@@ -158,16 +163,138 @@ func (w *wasmProc) run(code []byte, sp spec) {
 	w.mu.Unlock()
 }
 
-// runModule instantiates the module and runs its _start, which is where a wasip1 program begins;
-// it returns when the module has exited, been closed, or failed to start.
-func runModule(ctx context.Context, code []byte, sp spec, stdin io.Reader, stdout io.Writer) error {
+// The compiled module is kept while the supervisor keeps the add-on: decoding a Go module under
+// the interpreter is the expensive part — for a 6.75 MB module, about 165 MB of heap and the
+// bulk of a start — so a restart, and a crash-loop, pay it once and not every time. finishWasm
+// ends the keep: the runtime closes, the decode goes back to the Go heap, and FreeOSMemory
+// hands it to the OS, which is what keeps a crash-looping add-on's plateau from staying there.
+
+// interpreterFactor is what the interpreter costs beyond the module's own cap, in multiples of
+// the module's size: measured on a Panel (Portal, Android 10), a 6.75 MB Go module took about
+// 165 MB of heap to decode. The estimate is what the memory check before a start weighs; the
+// size cap (maxModuleMB) is the hard bound.
+const interpreterFactor = 24
+
+// wasmNeedMB is what running the module at path is expected to cost the daemon: its cap plus
+// the interpreter's decode of it. A module that cannot be measured is taken at its cap alone.
+func wasmNeedMB(memoryMB int, path string) int {
+	st, err := os.Stat(path)
+	if err != nil {
+		return memoryMB
+	}
+	return memoryMB + int((st.Size()+1<<20-1)>>20)*interpreterFactor
+}
+
+// wasmImage is one add-on's compiled module: its runtime (the memory cap is a runtime bound, so
+// each cap is its own runtime), the decode, and who is still holding it — the running instances
+// by their count, the supervisor by its absence of done.
+type wasmImage struct {
+	r    wazero.Runtime
+	cm   wazero.CompiledModule
+	size int64
+	mod  time.Time
+	refs int
+	done bool // the supervisor is finished with this add-on
+}
+
+var (
+	wasmImagesMu sync.Mutex
+	wasmImages   = map[string]*wasmImage{} // by module path
+
+	// wasmCompiles counts real compiles: a test checks a crash-looping add-on pays the
+	// decode once, not once per restart.
+	wasmCompiles atomic.Int64
+)
+
+// compileWasm reads the module and answers its compiled image, compiling it only if the folder
+// has not changed since the one on hand: a restart of the same file reuses the decode. The size
+// cap is checked here, so no path — catalog or dev folder — runs a module of any size.
+func compileWasm(sp spec) (*wasmImage, error) {
+	st, err := os.Stat(sp.Path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > int64(maxModuleMB)<<20 {
+		return nil, fmt.Errorf("the module is %d MB, and the Panel runs none bigger than %d MB", st.Size()>>20, maxModuleMB)
+	}
+	wasmImagesMu.Lock()
+	defer wasmImagesMu.Unlock()
+	if img := wasmImages[sp.Path]; img != nil && img.size == st.Size() && img.mod.Equal(st.ModTime()) {
+		img.refs++
+		return img, nil
+	}
+	code, err := os.ReadFile(sp.Path)
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.Background()
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(wasmPages(sp.MemoryMB)).
 		WithCloseOnContextDone(true))
-	defer r.Close(ctx)
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
-		return fmt.Errorf("making wasi: %w", err)
+		r.Close(ctx)
+		return nil, fmt.Errorf("making wasi: %w", err)
 	}
+	cm, err := r.CompileModule(ctx, code)
+	if err != nil {
+		r.Close(ctx)
+		return nil, err
+	}
+	wasmCompiles.Add(1)
+	if old := wasmImages[sp.Path]; old != nil {
+		// The file changed under us — an update, or a dev folder edited in place. The
+		// supervisor never runs two instances of one path at once, so nothing waits on the
+		// old decode any more.
+		closeWasmImage(old)
+	}
+	img := &wasmImage{r: r, cm: cm, size: st.Size(), mod: st.ModTime(), refs: 1}
+	wasmImages[sp.Path] = img
+	return img, nil
+}
+
+// releaseWasm lets go of one instance's hold on the compiled module.
+func releaseWasm(path string) {
+	wasmImagesMu.Lock()
+	defer wasmImagesMu.Unlock()
+	img := wasmImages[path]
+	if img == nil {
+		return
+	}
+	img.refs--
+	if img.refs <= 0 && img.done {
+		closeWasmImage(img)
+		delete(wasmImages, path)
+	}
+}
+
+// finishWasm is the supervisor saying it is done with an add-on — stopped, given up on, or the
+// daemon going down. The compiled module goes with it: what the decode held is most of the
+// daemon's heap, and an add-on that is not running must not keep the panel paying for it. On
+// Linux there is nothing compiled to free (start_other.go).
+func finishWasm(path string) {
+	wasmImagesMu.Lock()
+	defer wasmImagesMu.Unlock()
+	img := wasmImages[path]
+	if img == nil {
+		return
+	}
+	img.done = true
+	if img.refs <= 0 {
+		closeWasmImage(img)
+		delete(wasmImages, path)
+	}
+}
+
+func closeWasmImage(img *wasmImage) {
+	img.r.Close(context.Background())
+	// The decode was heap the interpreter took and Go keeps: measured on a Panel, what stayed
+	// held after a crash-looping add-on until a debug.FreeOSMemory. The plateau was this.
+	debug.FreeOSMemory()
+}
+
+// runInstance starts a fresh instance of the compiled module and returns when it has exited,
+// been closed, or failed to start: _start is where a wasip1 program begins.
+func runInstance(ctx context.Context, img *wasmImage, sp spec, stdin io.Reader, stdout io.Writer) error {
 	env := wazero.NewModuleConfig().
 		WithName(sp.ID).
 		WithStartFunctions("_start").
@@ -189,7 +316,10 @@ func runModule(ctx context.Context, code []byte, sp spec, stdin io.Reader, stdou
 			env = env.WithEnv(k, v)
 		}
 	}
-	_, err := r.InstantiateWithConfig(ctx, code, env)
+	m, err := img.r.InstantiateModule(ctx, img.cm, env)
+	if m != nil {
+		defer m.Close(ctx) // the instance's memory goes with it; the decode stays for the next
+	}
 	var exit *sys.ExitError
 	if errors.As(err, &exit) {
 		if exit.ExitCode() == 0 {
