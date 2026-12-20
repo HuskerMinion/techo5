@@ -30,10 +30,16 @@ func characterLinesBy(measure func(string) int, word string, width int) []string
 	var before rune
 	for i, c := range word {
 		if i > start && !unicode.IsMark(c) && measure(word[start:i+len(string(c))]) > width {
-			// A closing mark (。、」) never starts a line: the character before it goes down with it.
+			// A closing mark (。、」) never starts a line: the character before it goes down with it, and
+			// before a run of them (。」) the character before the whole run, where the line keeps anything.
 			cut := i
-			if strings.ContainsRune(noLineStart, c) && prev > start {
-				cut = prev
+			if strings.ContainsRune(noLineStart, c) {
+				cut = closingCut(word, start, i)
+				if cut <= start && prev > start {
+					cut = prev
+				} else if cut <= start {
+					cut = i
+				}
 			}
 			// Nor is a Latin word or a number (6053, Assistant) cut in two, where there is a cut before it.
 			if l, _ := utf8.DecodeLastRuneInString(word[:cut]); ok > start && ok < cut && !japaneseRune(l) {
@@ -53,6 +59,21 @@ func characterLinesBy(measure func(string) int, word string, width int) []string
 		before = c
 	}
 	return append(lines, word[start:])
+}
+
+// closingCut is where to cut word before i, where a closing mark would start the next line: at the
+// start of the character before the closing marks that end at i (and their combining marks), so it
+// goes down with them. start when the line holds nothing else.
+func closingCut(word string, start, i int) int {
+	j := i
+	for j > start {
+		r, n := utf8.DecodeLastRuneInString(word[start:j])
+		j -= n
+		if !unicode.IsMark(r) && !strings.ContainsRune(noLineStart, r) {
+			return j
+		}
+	}
+	return start
 }
 
 // japaneseRune is whether c is Japanese: kana, kanji, Japanese punctuation or a full-width form.

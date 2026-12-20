@@ -121,6 +121,24 @@ func TestReplyWrapCutsJapaneseBetweenCharacters(t *testing.T) {
 	}
 }
 
+// A run of closing marks (。」) stays whole with the character before it: none of them starts a line.
+func TestReplyWrapKeepsClosingRunTogether(t *testing.T) {
+	r := testRenderer()
+	f := basicfont.Face7x13
+	reply := "「今日は晴れです。」「明日は雨です。」"
+	for _, c := range []struct{ maxW, spacing int }{{63, 0}, {87, 3}} {
+		lines := r.wrapSpaced(f, reply, c.maxW, c.spacing)
+		if len(lines) < 2 || strings.Join(lines, "") != reply {
+			t.Fatalf("spacing %d lost or did not wrap the reply: %q", c.spacing, lines)
+		}
+		for _, line := range lines {
+			if first, _ := utf8.DecodeRuneInString(line); strings.ContainsRune(noLineStart, first) {
+				t.Errorf("spacing %d: line starts with a closing mark: %q", c.spacing, lines)
+			}
+		}
+	}
+}
+
 func TestReplyWrapEnglishUnchanged(t *testing.T) {
 	r := testRenderer()
 	f := basicfont.Face7x13
