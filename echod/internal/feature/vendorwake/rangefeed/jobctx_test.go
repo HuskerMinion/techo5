@@ -183,7 +183,7 @@ func TestWSJobStretchesWhileReading(t *testing.T) {
 }
 
 // The job's clock asks how much has been read from its first moment, before the hello has made a
-// Source: that asks a nil Source, which has read nothing ([review] on #866).
+// Source: that asks a nil Source, which has read nothing (#866).
 func TestJobProgressBeforeTheSource(t *testing.T) {
 	var source atomic.Pointer[Source]
 	if got := source.Load().Fetched(); got != 0 {

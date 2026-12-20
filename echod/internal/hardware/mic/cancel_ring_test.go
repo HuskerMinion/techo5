@@ -9,7 +9,7 @@ import (
 
 // A cold canceller (the first call after a boot) hears the device's own ring, the default Old phone
 // bell or the chime, then the call comes up and the far end talks with nobody in the room: the far
-// end's voice must never pass for someone near ([ring]'s review of v1.6.72; probes by [ring]).
+// end's voice must never pass for someone near.
 func TestTheRingNeverMakesTheFarEndPassForNear(t *testing.T) {
 	type tc struct {
 		sec, gap float64

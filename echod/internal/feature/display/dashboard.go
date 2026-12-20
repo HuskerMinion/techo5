@@ -279,7 +279,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 			d.dashAlarm.clear()
 			d.dashAlarm = nil
 		} else if keepAlarm && d.dashAlarm == looked {
-			// Kept while covered, but not what was typed on it, as when the screen sleeps ([ring]'s check).
+			// Kept while covered, but not what was typed on it, as when the screen sleeps.
 			looked.mu.Lock()
 			looked.code, looked.action = "", ""
 			looked.mu.Unlock()

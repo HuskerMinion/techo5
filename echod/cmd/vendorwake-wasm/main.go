@@ -92,7 +92,7 @@ var amazonWords = []string{"AMAZON", "COMPUTER", "ECHO", "HEY_DISNEY"}
 
 // listed is what the last list staged, for the file, board, locales and kind it was read for. id is the
 // number the list reply carried: the page sends it back with the words ticked. A File posted to a worker
-// arrives as a new object each time, so the file itself cannot say it is the one listed ([review] P2).
+// arrives as a new object each time, so the file itself cannot say it is the one listed.
 var listed struct {
 	id      int
 	file    js.Value

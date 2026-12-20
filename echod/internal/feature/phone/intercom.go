@@ -633,18 +633,27 @@ func chime(ctx context.Context) bool {
 }
 
 // knownDevice reports whether a caller is a device this one already knows, calling from that
-// device's own address, and one that could call at all (callable). A variable, so a test can stand in
-// for the devices announcing themselves.
-var knownDevice = func(name, from string) bool {
-	if from == "" {
+// device's own address, and one that could call at all (callable).
+func knownDevice(name, from string) bool { return (*knownDeviceFn.Load())(name, from) }
+
+// knownDeviceFn is what knownDevice asks: held atomically, so a test can stand in for the devices
+// announcing themselves while a call it started is still being handled (a delayed Drop In's
+// goroutine reads it after the test may have ended and put the real one back).
+var knownDeviceFn atomic.Pointer[func(name, from string) bool]
+
+func init() {
+	f := func(name, from string) bool {
+		if from == "" {
+			return false
+		}
+		for _, pe := range callable() {
+			if strings.EqualFold(pe.Name, name) && pe.Address == from {
+				return true
+			}
+		}
 		return false
 	}
-	for _, pe := range callable() {
-		if strings.EqualFold(pe.Name, name) && pe.Address == from {
-			return true
-		}
-	}
-	return false
+	knownDeviceFn.Store(&f)
 }
 
 // findPeer is the device in the house with this name, however it is capitalized, among those a call

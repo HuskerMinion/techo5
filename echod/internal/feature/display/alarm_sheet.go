@@ -294,7 +294,7 @@ func alarmLocked(now time.Time) time.Duration {
 	defer g.mu.Unlock()
 	left := g.until.Sub(now)
 	if !g.until.IsZero() && left <= 0 {
-		// Over: forgotten, and kept so, so the next start does not lock the keypad again ([ring]'s check).
+		// Over: forgotten, and kept so, so the next start does not lock the keypad again.
 		// The tries and the next lockout's length stay until a code is accepted.
 		g.until = time.Time{}
 		saveAlarmGuardLocked()

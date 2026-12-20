@@ -50,7 +50,7 @@ func TestTileValueWrapsBeforeItClips(t *testing.T) {
 		}
 	}
 
-	// A word too wide for a line is cut on its line, never drawn past the tile ([review] on 520fd0529).
+	// A word too wide for a line is cut on its line, never drawn past the tile.
 	digits := "123456789012345 kWh"
 	tight := r.width(face, "1234567890") + 2
 	got = r.tileValue(face, digits, tight, true)
@@ -67,7 +67,7 @@ func TestTileValueWrapsBeforeItClips(t *testing.T) {
 	}
 
 	// Where its parts meet is where it breaks only when the second part fits too; otherwise between
-	// words when that fits on two, so the target is not cut off ([review] on 520fd0529).
+	// words when that fits on two, so the target is not cut off.
 	boost := "21° · Boost 42m to 23°"
 	mid := r.width(face, "21° · Boost") + 2
 	if r.width(face, "Boost 42m to 23°") <= mid {

@@ -9,7 +9,7 @@ import (
 )
 
 // A store on a read-only mount is not ready, whether it exists or would be made there: a Show whose
-// /data came up read-only is not offered an upload that could only fail at the end ([review], 149c61dd3).
+// /data came up read-only is not offered an upload that could only fail at the end.
 func TestStoreOnAReadOnlyMountIsNotReady(t *testing.T) {
 	var fs unix.Statfs_t
 	if err := unix.Statfs("/sys", &fs); err != nil || fs.Flags&unix.ST_RDONLY == 0 {

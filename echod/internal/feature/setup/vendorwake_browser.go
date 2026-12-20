@@ -54,7 +54,7 @@ var (
 
 // deadlineBody is the request body with the connection's read deadline under it: http.MaxBytesReader
 // hides the deadline, so without it the stream's idle timeout never reached the socket and a stalled
-// upload held the copy forever ([review] P2). Each deadline set is capped at the copy's own end (ctx),
+// upload held the copy forever. Each deadline set is capped at the copy's own end (ctx),
 // and when ctx ends a blocked read is woken at once.
 type deadlineBody struct {
 	r     io.Reader
@@ -106,7 +106,7 @@ func (b *deadlineBody) SetReadDeadline(t time.Time) error {
 func (b *deadlineBody) timedOut() bool { return b.hit.Load() }
 
 // stop ends the watch and clears the deadline for the reply. When the callback has already started,
-// stop waits for it to finish, so its deadline cannot land after the clear ([review] P2).
+// stop waits for it to finish, so its deadline cannot land after the clear.
 func (b *deadlineBody) stop() {
 	if !b.after() {
 		<-b.woken
@@ -220,7 +220,7 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 	}
 	defer vendorWakeOwnMu.Unlock()
 	// The same one-job slot, lock and free-memory check as an upload the device reads, so the two never
-	// run together on a 1 GB Dot ([review] P2).
+	// run together on a 1 GB Dot.
 	release, err := vendorWakeAdmit(maxBrowserWordsBody)
 	if err != nil {
 		slog.Warn("setup page: copy read on the owner's computer not started", "err", err)

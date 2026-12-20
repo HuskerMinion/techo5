@@ -718,7 +718,7 @@ func TestTailnetGuardRules(t *testing.T) {
 		}
 	}
 	// INPUT unreadable for many rounds: a copy goes on top each round, but no more than guardBlindMax,
-	// and the first readable round leaves one ([ring]'s check).
+	// and the first readable round leaves one.
 	ft.failS = true
 	for i := 0; i < guardBlindMax+10; i++ {
 		f.guardTailnet()

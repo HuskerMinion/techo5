@@ -18,9 +18,7 @@ func TestDelayedDropInAnswers(t *testing.T) {
 	if err := config.Set().Home().IntercomAutoAnswerDelay(2); err != nil {
 		t.Fatal(err)
 	}
-	known := knownDevice
-	knownDevice = func(name, from string) bool { return from == peer.Address }
-	t.Cleanup(func() { knownDevice = known })
+	standInKnown(t, func(name, from string) bool { return from == peer.Address })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -77,9 +75,7 @@ func TestDelayedDropInRechecksPermissions(t *testing.T) {
 			if err := config.Set().Home().IntercomAutoAnswerDelay(2); err != nil {
 				t.Fatal(err)
 			}
-			known := knownDevice
-			knownDevice = func(name, from string) bool { return from == peer.Address }
-			t.Cleanup(func() { knownDevice = known })
+			standInKnown(t, func(name, from string) bool { return from == peer.Address })
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			l, err := dialDevice(ctx, peer, intercomKey())
@@ -132,9 +128,7 @@ func TestDelayedDropInRejectsUnknownPeer(t *testing.T) {
 			if err := config.Set().Home().IntercomAutoAnswerDelay(2); err != nil {
 				t.Fatal(err)
 			}
-			known := knownDevice
-			knownDevice = tc.known
-			t.Cleanup(func() { knownDevice = known })
+			standInKnown(t, tc.known)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			l, err := dialDevice(ctx, peer, intercomKey())
@@ -168,9 +162,7 @@ func TestDelayedDropInCancellation(t *testing.T) {
 		if err := config.Set().Home().IntercomAutoAnswerDelay(2); err != nil {
 			t.Fatal(err)
 		}
-		known := knownDevice
-		knownDevice = func(name, from string) bool { return from == peer.Address }
-		t.Cleanup(func() { knownDevice = known })
+		standInKnown(t, func(name, from string) bool { return from == peer.Address })
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		l, err := dialDevice(ctx, peer, intercomKey())
@@ -196,9 +188,7 @@ func TestDelayedDropInCancellation(t *testing.T) {
 		if err := config.Set().Home().IntercomAutoAnswerDelay(2); err != nil {
 			t.Fatal(err)
 		}
-		known := knownDevice
-		knownDevice = func(name, from string) bool { return from == peer.Address }
-		t.Cleanup(func() { knownDevice = known })
+		standInKnown(t, func(name, from string) bool { return from == peer.Address })
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		l, err := dialDevice(ctx, peer, intercomKey())

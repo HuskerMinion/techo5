@@ -25,7 +25,7 @@ type savedAlarmGuard struct {
 	NextMS int64 `json:"next_ms"`
 	Until  int64 `json:"until_unix_ms"`
 	// LeftMS is what was left of the lockout when it was kept: a clock that starts early (before the
-	// network sets it) makes Until look far off, and this bounds it ([ring]'s check).
+	// network sets it) makes Until look far off, and this bounds it.
 	LeftMS int64 `json:"left_ms"`
 }
 

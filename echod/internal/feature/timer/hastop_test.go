@@ -138,7 +138,7 @@ func TestARefusedStopLooksTheListUpAgain(t *testing.T) {
 }
 
 // Home Assistant restarting during a later look-up keeps the list found before, so Stop does not
-// disappear for minutes (a Gemini review finding).
+// disappear for minutes.
 func TestAFailedLookUpKeepsTheListFoundBefore(t *testing.T) {
 	f := houseWithOurList()
 	useHAFake(t, f)

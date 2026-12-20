@@ -11,7 +11,7 @@ import (
 
 // From an update file the engine's libraries are found wave by wave after the models are planned: the
 // regional variants are copied last, as far as what is left of the limit allows, so a big library found
-// late leaves out a variant rather than failing the copy (#866, [review] on 2185e96e3).
+// late leaves out a variant rather than failing the copy (#866).
 func TestStageBlockOTADropsVariantsAfterLateLibrary(t *testing.T) {
 	bp := []byte("ro.product.device=checkers\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")
 	variant := bytes.Repeat([]byte("V"), 3000)
@@ -69,7 +69,7 @@ func TestStageBlockOTADropsVariantsAfterLateLibrary(t *testing.T) {
 	}
 
 	// The pass budget spent by the engine and the required models: the variants are left out, with no
-	// folder of theirs behind, and the copy the core made stands ([review] on d488b033f).
+	// folder of theirs behind, and the copy the core made stands.
 	coreFS := open()
 	if _, err := Stage(coreFS, t.TempDir(), []string{"es-ES"}, DefaultStageLimits()); err != nil {
 		t.Fatalf("Stage core only: %v", err)

@@ -380,7 +380,7 @@ func TestVoiceReplyingAudio(t *testing.T) {
 
 // A second question Home Assistant asks while the first is still sounding drops Audio to false before
 // its own sound starts: an add-on without voice.transcripts is told the fall, so the next rise reads as
-// the new question's sound rather than a repeat ([ring]'s review of #962).
+// the new question's sound rather than a repeat (#962).
 func TestVoiceReplyingAudioFallIsNews(t *testing.T) {
 	r := newRig(t, voiceGrant(addonapi.CapVoiceEvents))
 	c := r.dial()

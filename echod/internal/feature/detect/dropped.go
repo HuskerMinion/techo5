@@ -42,7 +42,7 @@ func (d *Detect) wakeDropped(slot int, id string, now time.Time) {
 	// The unit's own Amazon engine is not put back by itself: what stopped it (no engine in Fire OS, or
 	// one that keeps crashing) is not fixed by trying again, and trying again would copy from Fire OS again.
 	// Keyed on the id's prefix, not on the reason being there: with the word in both slots the first
-	// drop takes the reason, and the second must still not be put back ([ring]'s check).
+	// drop takes the reason, and the second must still not be put back.
 	if strings.HasPrefix(id, wake.VendorPrefix) {
 		d.dropMu.Lock()
 		if d.vendorOff == nil {

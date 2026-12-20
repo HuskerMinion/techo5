@@ -76,7 +76,7 @@ Smart Clock, and the Panel. The Spot is left out for now: its round sheets are s
 - **Golden screens:** new screens for the sheet disarmed, armed and triggered, the keypad, and the
   lockout.
 - **Flash:** none. Nothing is saved.
-- **Estimate:** a day or two, then the usual [ring] and Gemini checks and the owner's look at the
+- **Estimate:** a day or two, then the usual review checks and the owner's look at the
   screens.
 
 ## Owner's decisions (2026-12-13)

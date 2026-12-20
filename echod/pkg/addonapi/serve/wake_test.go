@@ -1071,7 +1071,7 @@ func TestWakeStaleGrantCannotDropOrUnregister(t *testing.T) {
 // An add-on reopened under the same id starts with none of an earlier grant's words, even when that
 // grant's own drop never ran (a restart that installed the new grant first, or an update that no
 // longer asks for wake.detect): Open drops them before the new grant can register, so a word nothing
-// can report or unregister is never left loaded in the owner's slot ([ring]'s review).
+// can report or unregister is never left loaded in the owner's slot.
 func TestOpenDropsTheEarlierGrantsWords(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("the API refuses root")

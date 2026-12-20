@@ -47,6 +47,13 @@ func house(t *testing.T) (*Phone, announce.Peer) {
 	return p, announce.Peer{Name: "Kitchen", Address: host, Port: n}
 }
 
+// standInKnown makes knownDevice ask f until the test ends.
+func standInKnown(t *testing.T, f func(name, from string) bool) {
+	t.Helper()
+	old := knownDeviceFn.Swap(&f)
+	t.Cleanup(func() { knownDeviceFn.Store(old) })
+}
+
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
@@ -197,9 +204,7 @@ func TestIntercomDropInAnswersItself(t *testing.T) {
 	if err := config.Set().Home().DropIn(true); err != nil {
 		t.Fatal(err)
 	}
-	known := knownDevice
-	knownDevice = func(name, from string) bool { return from == peer.Address }
-	t.Cleanup(func() { knownDevice = known })
+	standInKnown(t, func(name, from string) bool { return from == peer.Address })
 	got, l := firstAnswer(t, peer)
 	if got != msgRinging {
 		t.Fatalf("first answer %q", got)
@@ -229,11 +234,9 @@ func TestIntercomRingtonePreservesDefaultDropIn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	known := knownDevice
-	knownDevice = func(name, from string) bool {
+	standInKnown(t, func(name, from string) bool {
 		return from == peer.Address
-	}
-	t.Cleanup(func() { knownDevice = known })
+	})
 
 	got, l := firstAnswer(t, peer)
 	if got != msgRinging {
@@ -270,9 +273,7 @@ func TestIntercomDropInOnlyForAKnownDevice(t *testing.T) {
 	if err := config.Set().Home().DropIn(true); err != nil {
 		t.Fatal(err)
 	}
-	known := knownDevice
-	knownDevice = func(name, from string) bool { return false }
-	t.Cleanup(func() { knownDevice = known })
+	standInKnown(t, func(name, from string) bool { return false })
 
 	got, l := firstAnswer(t, peer)
 	if got != msgRinging {

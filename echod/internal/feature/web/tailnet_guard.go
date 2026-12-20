@@ -243,11 +243,11 @@ func guardFirst(tool string) bool {
 	if rules == nil {
 		// Only put a copy on top: taking the others out first would leave a moment with no jump, and
 		// none at all if this insert then fails. A second copy further down is harmless, and the next
-		// round that can read INPUT keeps one ([ring]'s check). While INPUT stays unreadable, at most
+		// round that can read INPUT keeps one. While INPUT stays unreadable, at most
 		// guardBlindMax copies go in this way, so a lock that never clears does not grow INPUT for ever.
 		if blindTops[tool] >= guardBlindMax {
 			// No more copies; but a jump that is gone (INPUT flushed meanwhile) is not reported as in
-			// place: -C needs no -S, and false lets the caller build the guard again ([ring]'s check).
+			// place: -C needs no -S, and false lets the caller build the guard again.
 			return doorRun(tool, "-C", "INPUT", "-j", guardChain) == nil
 		}
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
@@ -290,7 +290,7 @@ func guardFirst(tool string) bool {
 		}
 		if len(rules) == 0 || rules[0] != jump {
 			// Something went on top meanwhile (tailscaled puts its own jump first as it starts): not
-			// first now, so the next round puts it first again ([ring]'s check).
+			// first now, so the next round puts it first again.
 			return false
 		}
 	}

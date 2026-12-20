@@ -127,8 +127,7 @@ var adoptRun = func(ctx context.Context, locales, words string) (string, int, er
 	}
 	cmd := exec.CommandContext(ctx, adoptScript, args...)
 	// Stopped (the word let go, the timeout, shutdown), the script gets SIGTERM rather than SIGKILL, so
-	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap
-	// ([ring]'s check).
+	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap.
 	// The script and what it starts are one process group, all sent SIGTERM: the copy ends at once and
 	// the script's trap cleans up straight after (a lone shell would wait for its foreground copy).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -18,7 +18,7 @@ import (
 
 // A browser that stops sending mid-upload is cut off at the stream's idle timeout, and one that keeps
 // dripping is cut off at the copy's own end: the connection's read deadline reaches the socket through
-// http.MaxBytesReader ([review] P2).
+// http.MaxBytesReader.
 func TestDeadlineBodyStall(t *testing.T) {
 	oldIdle := browserWordsReadTimeout
 	t.Cleanup(func() { browserWordsReadTimeout = oldIdle })
@@ -94,7 +94,7 @@ func TestDeadlineBodyStall(t *testing.T) {
 }
 
 // A copy that ends just as its own end fires leaves no deadline behind: stop waits for the waking
-// callback, so the body can still be read and the next request on the connection is served ([review] P2).
+// callback, so the body can still be read and the next request on the connection is served.
 func TestDeadlineBodyStopWaits(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(r.Context())

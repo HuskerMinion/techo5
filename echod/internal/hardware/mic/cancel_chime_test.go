@@ -9,7 +9,7 @@ import (
 
 // A cold canceller hears a two-tone chime (the ring of a call), then far-end speech only, with nobody
 // in the room: the chime, which a filter cancels in milliseconds without learning the room, must not
-// make the far end's voice pass for someone near (from [ring]'s review of v1.6.72).
+// make the far end's voice pass for someone near.
 func TestAChimeBeforeFarEndSpeechIsNoNearVoice(t *testing.T) {
 	for _, chimeSec := range []float64{0, 0.02, 0.35, 1.0} {
 		c := newCanceller()
