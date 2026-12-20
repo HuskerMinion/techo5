@@ -172,19 +172,25 @@ func newClassRing(prefix string) (*Ring, bool) {
 			}
 		}
 	}
-	// The ring is the twelve modules, none missing. The one other shape taken is the Echo Pop's bar: an
-	// LP5018 (it drives six RGB modules) with five or six of them listed, of which the first five are
-	// the bar's. Any other count of an LP5018, and any count of another chip, is an incomplete ring.
-	count := Segments
-	if strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"6/"+attr) && present(prefix+"4/"+attr) {
+	// The ring is all its consecutive modules: the Echo Dot 5th gen's twelve on one LP5036, or the Echo
+	// 4th gen's (laser) twenty-four across two (one chip's ledmod_0..11, the other's ledmod_12..23, named
+	// contiguously). classFrame maps the twelve drawn segments onto however many LEDs there are — two per
+	// segment at twenty-four. The one smaller shape is the Echo Pop's bar: an LP5018 driving six RGB
+	// modules, of which only the first five are the bar's.
+	count := 0
+	for count < 2*Segments && present(prefix+strconv.Itoa(count)+"/"+attr) {
+		count++
+	}
+	isBar := strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"6/"+attr) && present(prefix+"4/"+attr)
+	if isBar {
 		count = barModules
 	}
+	// Fewer than a full ring of segments (the bar aside) is an incomplete ring: not ours to drive.
+	if count < Segments && !isBar {
+		return nil, false
+	}
 	for n := range count {
-		dir := prefix + strconv.Itoa(n)
-		if _, err := os.Stat(dir + "/" + attr); err != nil {
-			return nil, false
-		}
-		r.classDirs = append(r.classDirs, dir)
+		r.classDirs = append(r.classDirs, prefix+strconv.Itoa(n))
 	}
 	return r, true
 }
@@ -215,7 +221,12 @@ func (r *Ring) classFrame(vals []byte) []byte {
 	out := make([]byte, 3*n)
 	for k := range n {
 		from, to := k*Segments/n, (k+1)*Segments/n
-		for seg := from; seg < to; seg++ {
+		if to == from {
+			// More LEDs than segments (the Echo 4th gen's twenty-four): this LED shows the one
+			// segment at `from`, so each segment lights its run of LEDs.
+			to = from + 1
+		}
+		for seg := from; seg < to && seg < Segments; seg++ {
 			for c := range 3 {
 				out[3*k+c] = max(out[3*k+c], vals[3*seg+c])
 			}
