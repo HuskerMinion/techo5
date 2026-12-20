@@ -20,6 +20,7 @@ import struct
 import sys
 import tarfile
 import tempfile
+import shlex
 import signal
 import unittest
 
@@ -109,6 +110,9 @@ class FakeUnit:
         self.cid = CID
         self.cid_after_reboot = None
         self.fail_cmds = set()
+        self.quiesce_rc = 0
+        self.corrupt_unit_writes = False
+        self.pin_breaks = False
         self.on_exec = None
         self.on_dd = None
         self.sig_at_dd = []
@@ -145,6 +149,8 @@ class FakeUnit:
 
     def pin_to(self, dest):
         self.pin_calls.append(dest)
+        if self.pin_breaks:
+            self.fail_cmds.add('uname -r')
 
     def exec(self, cmd, stdin=None, stdout=None, timeout=None, shield=False):
         self.commands.append(cmd)
@@ -161,6 +167,8 @@ class FakeUnit:
         return rc, out if isinstance(out, bytes) else out.encode()
 
     def dispatch(self, cmd, data, stdout):
+        if cmd.startswith('echo $$ > %s; exec ' % inst.DD_PIDFILE):
+            cmd = cmd.split('exec ', 1)[1]
         fs = self.fs
         if cmd == 'uname -r':
             if self.rebooted:
@@ -192,8 +200,8 @@ class FakeUnit:
             return 0, str(inst.PART_SECTORS)
         if cmd.startswith('dd if=/dev/mmcblk0p8 bs=4096 count=1'):
             return 0, (ZERO4K if self.misc == 'zero' else hashlib.sha256(b'x').hexdigest()) + '  -'
-        if cmd.startswith('for i in 1 2 3'):
-            return 0, ''
+        if cmd == inst.QUIESCE_SCRIPT:
+            return self.quiesce_rc, ''
         if cmd == "grep ' /data ' /proc/mounts":
             return 0, '/dev/mmcblk0p16 /data ext4 rw 0 0'
         if 'skip=1080' in cmd:
@@ -299,6 +307,8 @@ class FakeUnit:
             if self.fail_rollback_from_unit:
                 return 1, ''
             src = fs[m.group(1)]
+            if self.corrupt_unit_writes:
+                src = src[:-1] + b'Z'
             self.write_event('part', 'from-unit', len(src))
             self.part[:len(src)] = src
             return 0, ''
@@ -339,7 +349,7 @@ class Base(unittest.TestCase):
         return 0, 'ok'
 
     def args(self, **kw):
-        d = dict(host='nohost.invalid', ssh_key=None, host618=None, release='latest',
+        d = dict(host='nohost.invalid', ssh_key=None, ssh_host_key=None, host618=None, release='latest',
                  boot_image=self.boot, boot_sha256=sha(IMG618), rootfs=self.rootfs, rootfs_sha256=sha(open(self.rootfs, 'rb').read()),
                  dry_run=False, yes=True, abort=False, wait_seconds=60, backups=self.backups,
                  work=os.path.join(self.dir, 'work'), ssh='ssh')
@@ -733,7 +743,7 @@ class Abort(Base):
 
     def test_abort_refuses_unpinned_copy(self):
         self.unit.fs[inst.WAY_BACK] = b'junk'
-        self.refused('not a pinned 4.9 image', abort=True)
+        self.refused('no verified 4.9 image', abort=True)
         self.no_unit_writes()
 
     def test_abort_on_618_points_to_restore(self):
@@ -1163,15 +1173,190 @@ class Ssh(unittest.TestCase):
         self.assertFalse(self.run_args(u)['kw'].get('start_new_session'))
 
 
+class AbortRaces(Base):
+    def prep(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.part[:len(IMG618)] = IMG618
+
+    def confirm_hook(self, hook):
+        p = unittest.mock.patch.object(inst, 'confirm_go', lambda *a, **k: hook())
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_source_replaced_during_the_question(self):
+        self.prep()
+        self.confirm_hook(lambda: self.unit.fs.__setitem__(inst.WAY_BACK, b'12345'))
+        self.refused('no verified 4.9 image', abort=True)       # the unit's copy is no longer pinned and there is no host copy
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+
+    def test_source_swapped_for_another_pinned_size(self):
+        self.prep()
+        self.confirm_hook(lambda: self.unit.fs.__setitem__(inst.WAY_BACK, IMG49 + b'\0'))
+        self.refused(abort=True)
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_partition_changes_during_the_question(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
+        self.confirm_hook(lambda: self.unit.part.__setitem__(slice(0, 100), b'\xaa' * 100))
+        self.go(abort=True)
+        self.assertEqual(bytes(self.unit.part[:len(IMG49)]), IMG49)
+        self.assertNotIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_no_state_removed_without_a_good_read_back(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
+        self.unit.corrupt_unit_writes = True
+        self.unit.part[:len(IMG618)] = IMG618
+        self.refused('does not read back', abort=True)
+        self.assertIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_read_back_even_when_no_write_was_needed(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
+        self.confirm_hook(lambda: self.unit.part.__setitem__(slice(0, 8), b'XXXXXXXX'))
+        self.unit.corrupt_unit_writes = True
+        self.refused('does not read back', abort=True)
+        self.assertIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_other_unit_after_the_question(self):
+        self.prep()
+        self.confirm_hook(lambda: setattr(self.unit, 'cid', 'ff' * 16))
+        self.refused('not the one the checks ran on', abort=True)
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_writer_still_running_blocks_abort(self):
+        self.prep()
+        self.unit.quiesce_rc = 1
+        self.refused('no earlier write', abort=True)
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_unpinned_unit_copy_falls_back_to_this_computers(self):
+        self.unit.after_reboot = [None]
+        self.refused('LOOK AT THE SCREEN', wait_seconds=6)
+        self.unit.rebooted = False
+        self.unit.fs[inst.WAY_BACK] = b'junk'
+        self.unit.events = []
+        self.go(abort=True)
+        self.assertEqual(bytes(self.unit.part[:len(IMG49)]), IMG49)
+        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['from-host'])
+        self.assertIn('using this computer', self.out.getvalue())
+
+
+class PutBack(Base):
+    def test_identity_changed_after_a_failed_write(self):
+        self.unit.corrupt_boot_write = 1
+        self.unit.on_dd = lambda: setattr(self.unit, 'cid', 'ee' * 16)
+        self.refused('Do NOT reboot')
+        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['from-host'])
+
+    def test_quiesce_is_scoped_and_fails_closed(self):
+        self.unit.corrupt_boot_write = 1
+        self.unit.quiesce_rc = 1
+        self.refused('Do NOT reboot')
+        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['from-host'])
+        self.assertFalse([c for c in self.unit.commands if 'killall' in c or 'pkill' in c])
+        self.assertIn('kill -9 $p', inst.QUIESCE_SCRIPT)
+        self.assertNotIn('killall', inst.QUIESCE_SCRIPT)
+        self.assertNotIn('pidof', inst.QUIESCE_SCRIPT)
+
+    def test_state_removal_status_lost_is_not_reported_as_removed(self):
+        self.unit.corrupt_boot_write = 1
+        rm = 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot; sync'.format(d=inst.KDIR)
+        self.unit.fail_cmds = {rm}
+        msg = self.refused('could not be removed')
+        self.assertIn('--abort', msg)
+        self.assertIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_state_still_there_after_rm(self):
+        self.unit.corrupt_boot_write = 1
+        orig = self.unit.dispatch
+
+        def keep(cmd, data, stdout):
+            if cmd.startswith('rm -f %s/state' % inst.KDIR):
+                return 0, ''
+            return orig(cmd, data, stdout)
+        self.unit.dispatch = keep
+        self.refused('could not be removed')
+
+
+class AbortCommand(Base):
+    def test_carries_every_option(self):
+        i = self.inst(ssh_key='/k/my key', backups='/b/my backups', host618='198.51.100.9', ssh='/usr/bin/ssh2',
+                      ssh_host_key='ssh-ed25519 AAAA')
+        self.assertEqual(shlex.split(i.abort_command()), [
+            'python3', 'tools/install-cronos618.py', '--host', 'nohost.invalid', '--ssh-key', '/k/my key',
+            '--ssh-host-key', 'ssh-ed25519 AAAA', '--host618', '198.51.100.9', '--backups', '/b/my backups',
+            '--ssh', '/usr/bin/ssh2', '--abort'])
+        self.assertEqual(shlex.split(self.inst(ssh_key=None, backups='/b').abort_command())[-3:], ['--backups', '/b', '--abort'])
+
+
+class Follow(Base):
+    def test_usr_alternates_only_when_merged(self):
+        sha_of = lambda: sha(open(self.rootfs, 'rb').read())
+        init = ('sbin/init',)
+        make_rootfs(self.rootfs, drop=init, extra={'usr/sbin/init': b'x'})
+        self.refused('sbin/init', rootfs_sha256=sha_of())
+        make_rootfs(self.rootfs, drop=init, extra={'usr/sbin/init': b'x'}, symlinks={'sbin': 'usr/sbin'})
+        self.go(rootfs_sha256=sha_of())
+        mods = ('lib/modules/6.18.5/extra/mt76x8_wlan.ko', 'lib/modules/6.18.5/modules.dep')
+        under = {'usr/lib/modules/6.18.5/extra/mt76x8_wlan.ko': b'ko', 'usr/lib/modules/6.18.5/modules.dep': b''}
+        make_rootfs(self.rootfs, drop=mods, extra=under)
+        self.refused('mt76x8_wlan.ko', rootfs_sha256=sha_of())
+        make_rootfs(self.rootfs, drop=mods, extra=under, symlinks={'lib': 'usr/lib'})
+        self.unit.rebooted = False
+        self.unit.part = bytearray(PART49)
+        self.unit.fs.pop(inst.KDIR + '/state', None)
+        self.go(rootfs_sha256=sha_of())
+        make_rootfs(self.rootfs, drop=mods, extra=under, symlinks={'lib': 'elsewhere'})       # a link to somewhere else
+        self.refused('mt76x8_wlan.ko', rootfs_sha256=sha_of())
+
+    def test_shield_flags_per_platform(self):
+        with unittest.mock.patch.object(inst.os, 'name', 'nt'):
+            kw = inst.shield_kwargs()
+        self.assertEqual(set(kw), {'creationflags'})
+        self.assertTrue(kw['creationflags'] & 0x200)                 # CREATE_NEW_PROCESS_GROUP
+        self.assertTrue(kw['creationflags'] & 0x08000000)            # CREATE_NO_WINDOW
+        with unittest.mock.patch.object(inst.os, 'name', 'posix'):
+            self.assertEqual(inst.shield_kwargs(), {'start_new_session': True})
+
+    def test_help_names_release_files(self):
+        src = open(os.path.join(HERE, 'install-cronos618.py')).read()
+        self.assertNotIn('rootfs-cronos618.tar.gz', src)
+        self.assertNotIn("release's boot-cronos.img", src)
+        self.assertIn('techo5-boot-cronos618-<version>.img', inst.__doc__)
+        self.assertIn('techo5-rootfs-cronos618-<version>.tar.gz', inst.__doc__)
+
+    def test_changed_address_is_said_plainly(self):
+        d = os.path.join(self.backups, 'SER123')
+        os.makedirs(d)
+        open(os.path.join(d, 'known_hosts'), 'w').write('198.51.100.7 ssh-ed25519 AAAA\n')
+        self.unit.pin_breaks = True
+        msg = self.refused('new address')
+        self.assertIn('--ssh-host-key', msg)
+        self.assertIn('known_hosts', msg)
+        self.no_unit_writes()
+
+
 class RealShell(Base):
     """The remote command strings run for real under sh, in a temp root with the device paths rewritten."""
 
     def rewrite(self, root, cmd):
-        cmd = re.sub(r'(?<![\w./-])(/store|/data|/tmp/|/dev/mmcblk0p9)', lambda m: root + m.group(1), cmd)
+        cmd = re.sub(r'(?<![\w./-])(/store|/data|/tmp/|/dev/[\w/.-]+|/sys/[\w/.*-]+|/proc/[\w/.$-]+)',
+                     lambda m: root + m.group(1), cmd)
+        # nothing may still point at the real machine: every /dev, /sys and /proc path is in the fixture
+        stripped = cmd
+        for real in ('/dev/', '/sys/', '/proc/'):
+            stripped = stripped.replace(root + real, '')
+        for real in ('/dev/', '/sys/', '/proc/'):
+            self.assertNotIn(real, stripped, cmd)
         return cmd.replace('conv=fsync', 'conv=fsync,notrunc')
 
     def sandbox(self, root):
         os.makedirs(root + '/dev')
+        open(root + '/dev/null', 'w').close()
+        open(root + '/dev/mmcblk0p8', 'wb').write(b'\0' * 8192)
         os.makedirs(root + '/store/slots')
         os.makedirs(root + '/data')
         os.makedirs(root + '/tmp')
@@ -1185,7 +1370,8 @@ class RealShell(Base):
     def run_log(self, root, log):
         env = dict(os.environ, PATH=root + '/bin:' + os.environ['PATH'])
         for cmd, stdin in log:
-            if not cmd.startswith(('mkdir -p', 'cat > ', 'printf ', 'cp ', 'set -e\nro()', 'rm -f', 'dd of=', 'dd if=')):
+            if not cmd.startswith(('mkdir -p', 'cat > ', 'printf ', 'cp ', 'set -e\nro()', 'rm -f', 'dd of=', 'dd if=',
+                                   'echo $$ > ' + inst.DD_PIDFILE, 'f=' + inst.DD_PIDFILE)):
                 continue
             if stdin and not os.path.exists(stdin):      # a temporary file of the run (the FPGA program)
                 continue
@@ -1193,6 +1379,30 @@ class RealShell(Base):
                 r = subprocess.run(['sh', '-c', self.rewrite(root, cmd)], stdin=fin, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, env=env, timeout=60)
             self.assertEqual(r.returncode, 0, '%s\n%s' % (cmd, r.stdout.decode()))
+
+    def test_quiesce_kills_only_our_writer(self):
+        root = os.path.join(self.dir, 'root2')
+        self.sandbox(root)
+        script = inst.QUIESCE_SCRIPT.replace(inst.DD_PIDFILE, root + inst.DD_PIDFILE).replace(
+            'of=/dev/mmcblk0p9', 'of=%s/dev/mmcblk0p9' % root)
+        pidfile = root + inst.DD_PIDFILE
+        run = lambda: subprocess.run(['sh', '-c', script], timeout=60, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(run().returncode, 0)                       # no pid file: nothing running
+        sleeper = lambda extra: subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', extra])
+        other = sleeper('unrelated')
+        self.addCleanup(other.kill)
+        open(pidfile, 'w').write('%d\n' % other.pid)
+        self.assertEqual(run().returncode, 0)                       # a process that is not our writer: left alone
+        self.assertIsNone(other.poll())
+        self.assertFalse(os.path.exists(pidfile))
+        ours = sleeper('of=%s/dev/mmcblk0p9' % root)
+        self.addCleanup(ours.kill)
+        open(pidfile, 'w').write('%d\n' % ours.pid)
+        self.assertEqual(run().returncode, 0)
+        ours.wait(timeout=10)
+        self.assertIsNotNone(ours.poll())
+        open(pidfile, 'w').write('junk\n')
+        self.assertNotEqual(run().returncode, 0)                    # unknown: fails closed
 
     def test_install_and_abort_commands(self):
         self.go()
