@@ -3,7 +3,6 @@
 package display
 
 import (
-	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -53,22 +52,7 @@ func (r *paint) wrapSpaced(face font.Face, s string, maxW, spacing int) []string
 	if spacing == 0 {
 		lines = r.wrap(face, s, maxW)
 	} else {
-		var line string
-		for _, word := range strings.Fields(s) {
-			try := word
-			if line != "" {
-				try = line + " " + word
-			}
-			if line != "" && r.widthSpaced(face, try, spacing) > maxW {
-				lines = append(lines, line)
-				line = word
-				continue
-			}
-			line = try
-		}
-		if line != "" {
-			lines = append(lines, line)
-		}
+		lines = wrapBy(func(t string) int { return r.widthSpaced(face, t, spacing) }, s, maxW)
 	}
 
 	wrapSpacedCache.mu.Lock()

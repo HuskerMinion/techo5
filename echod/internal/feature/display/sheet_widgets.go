@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
@@ -292,27 +291,10 @@ func (r *paint) width(face font.Face, s string) int {
 	return fonts.MeasureString(face, s).Ceil()
 }
 
-// wrap breaks text into lines no wider than maxW, on spaces; a single word wider than the line is
-// left to overflow rather than split.
+// wrap breaks text into lines no wider than maxW, on spaces, and inside a Japanese run, which has
+// none (wrapBy); a single Latin word wider than the line is left to overflow rather than split.
 func (r *paint) wrap(face font.Face, s string, maxW int) []string {
-	var lines []string
-	var line string
-	for _, word := range strings.Fields(s) {
-		try := word
-		if line != "" {
-			try = line + " " + word
-		}
-		if line != "" && r.width(face, try) > maxW {
-			lines = append(lines, line)
-			line = word
-			continue
-		}
-		line = try
-	}
-	if line != "" {
-		lines = append(lines, line)
-	}
-	return lines
+	return wrapBy(func(t string) int { return r.width(face, t) }, s, maxW)
 }
 
 // shift lightens (positive) or darkens (negative) a color by d per channel.

@@ -96,3 +96,42 @@ func TestJapaneseRunsOnAfterALatinWord(t *testing.T) {
 		t.Errorf("lost characters: %q", got)
 	}
 }
+
+func TestReplyWrapCutsJapaneseBetweenCharacters(t *testing.T) {
+	r := testRenderer()
+	f := basicfont.Face7x13
+	reply := "今日の東京の天気は晴れで、最高気温は二十度の予定です。夜になると少し冷えるので、上着を持って出かけてください。"
+	const maxW = 150
+	for _, spacing := range []int{0, 3} {
+		lines := r.wrapSpaced(f, reply, maxW, spacing)
+		if len(lines) < 2 || strings.Join(lines, "") != reply {
+			t.Fatalf("spacing %d lost or did not wrap the reply: %q", spacing, lines)
+		}
+		for _, line := range lines {
+			if w := r.widthSpaced(f, line, spacing); w > maxW {
+				t.Errorf("spacing %d: line %q is %d wide, over %d", spacing, line, w, maxW)
+			}
+			if first, _ := utf8.DecodeRuneInString(line); strings.ContainsRune(noLineStart, first) {
+				t.Errorf("spacing %d: line starts with a closing mark: %q", spacing, line)
+			}
+		}
+	}
+	if got := r.wrap(f, reply, maxW); strings.Join(got, "") != reply || len(got) < 2 {
+		t.Errorf("wrap did not break the Japanese reply: %q", got)
+	}
+}
+
+func TestReplyWrapEnglishUnchanged(t *testing.T) {
+	r := testRenderer()
+	f := basicfont.Face7x13
+	want := []string{"one two", "three"}
+	if got := r.wrap(f, "one two three", 49); !reflect.DeepEqual(got, want) {
+		t.Errorf("wrap changed English: %q", got)
+	}
+	if got := r.wrapSpaced(f, "one two three", 49, 0); !reflect.DeepEqual(got, want) {
+		t.Errorf("wrapSpaced changed English: %q", got)
+	}
+	if got := r.wrapSpaced(f, "one two three", 55, 1); !reflect.DeepEqual(got, want) {
+		t.Errorf("wrapSpaced with spacing changed English: %q", got)
+	}
+}

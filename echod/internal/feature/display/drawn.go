@@ -185,46 +185,12 @@ func (r *paint) iconFace(size int) font.Face {
 	return fc
 }
 
-// wrapLines breaks text into lines no wider than w.
+// wrapLines breaks text into lines no wider than w (wrapBy, which cuts a Japanese run between its
+// characters), the last one cut short to fit if a single word is wider than the line.
 func (r *paint) wrapLines(face font.Face, text string, w int) []string {
-	var lines []string
-	line := ""
-	for _, word := range strings.Fields(text) {
-		if parts := r.characterLines(face, word, w); len(parts) > 0 {
-			if line != "" {
-				// The Japanese run goes on from the words before it as far as the line has room
-				// ("Home" is not left alone on a line before "Assistantで…").
-				if n := r.runOn(face, line, word, w); n > 0 {
-					line, word = line+" "+word[:n], word[n:]
-					if parts = r.characterLines(face, word, w); len(parts) == 0 {
-						lines = append(lines, line)
-						line = word
-						continue
-					}
-				}
-				lines = append(lines, line)
-			}
-			lines = append(lines, parts[:len(parts)-1]...)
-			line = parts[len(parts)-1]
-			continue
-		}
-		try := word
-		if line != "" {
-			try = line + " " + word
-		}
-		if line != "" && r.width(face, try) > w {
-			// A Japanese run is cut between its characters rather than at the space before it.
-			if n := r.runOn(face, line, word, w); n > 0 {
-				line, word = line+" "+word[:n], word[n:]
-			}
-			lines = append(lines, line)
-			line = word
-			continue
-		}
-		line = try
-	}
-	if line != "" {
-		lines = append(lines, r.fit(face, line, w))
+	lines := wrapBy(func(s string) int { return r.width(face, s) }, text, w)
+	if n := len(lines); n > 0 {
+		lines[n-1] = r.fit(face, lines[n-1], w)
 	}
 	return lines
 }

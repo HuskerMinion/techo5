@@ -249,7 +249,7 @@ func (r *renderer) calWrap(f font.Face, s string, w int) []string {
 	var lines []string
 	line := ""
 	for _, word := range words {
-		if parts := r.characterLines(f, word, w); len(parts) > 0 {
+		if parts := characterLinesBy(func(s string) int { return r.width(f, s) }, word, w); len(parts) > 0 {
 			if line != "" {
 				lines = append(lines, line)
 			}
