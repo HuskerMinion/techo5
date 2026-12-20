@@ -54,8 +54,9 @@ Ways back, strongest last:
   * 6.18 does not answer at all (dark screen, restarting over and over): it will not fix itself. Use the
     rescue in docs/install.md#cronos-618-rescue. In short: unplug the power, hold the volume-down button
     alone, plug the micro-USB cable into a computer while still holding it (the unit is then in fastboot),
-    and flash backups/<serial>/way-back-4.9.img to the boot partition (backups/<serial>/boot-p9-full.img,
-    the whole 16 MiB, is the fallback); then run --abort on 4.9.
+    and flash the 4.9 image back: `fastboot flash boot backups/<serial>/way-back-4.9.img`, then
+    `fastboot reboot` (backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback); then run
+    --abort on 4.9.
   * last resort: the unlock's own recovery, as in docs/install.md.
 
 Never written: MISC, recovery, lk, expdb, swdl, slots a and b, /store/active. Only the boot partition, the
@@ -90,8 +91,9 @@ ROOTFS_KEY = 'arm-cronos618'
 RESCUE_LINK = 'docs/install.md#cronos-618-rescue'
 RESCUE = ('A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
           'started. Use the rescue in %s: unplug the power, hold the volume-down button alone, plug in the '
-          'micro-USB cable (fastboot), flash backups/<serial>/way-back-4.9.img to the boot partition '
-          '(backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback), then run --abort on 4.9.' % RESCUE_LINK)
+          'micro-USB cable (fastboot), run `fastboot flash boot backups/<serial>/way-back-4.9.img` and '
+          '`fastboot reboot` (backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback), then run '
+          '--abort on 4.9.' % RESCUE_LINK)
 
 KERNEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'linux', 'mt8163', 'kernel')
 CHECK_BOOT = os.path.join(KERNEL_DIR, 'check-boot.py')
