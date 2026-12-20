@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# TECHO5 echod - the Echo 4th gen (laser) Home Assistant voice satellite daemon.
+name="echod"
+description="TECHO5 echo daemon (ESPHome-native Home Assistant voice satellite)"
+
+command="/usr/local/sbin/echod"
+command_args="run"
+command_background=false
+supervisor="supervise-daemon"
+pidfile="/run/echod.pid"
+output_log="/var/log/echod.log"
+error_log="/var/log/echod.log"
+
+# Restart on crash, backing off a little, forever.
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need techo5-audio
+	after techo5-net techo5-wifi avahi-daemon chronyd
+}
