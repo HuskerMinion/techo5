@@ -1164,12 +1164,12 @@ func (p *Player) Run(ctx context.Context) error {
 		if up != nil {
 			hw = up.S16LE(to, hw[:0])
 			to = hw
-			if !laserActive() {
-				// Over the card's rate, above everything Rate can carry, and only into the copy the
-				// upsampler made: the sink and the echo reference never hear it. Not on the Echo 4th
-				// gen, whose frame is no longer stereo here.
-				tone.mix(hw, Channels, cur.rate, p.Ultrasound(), p.ultraLevel())
-			}
+			// Over the card's rate, above everything Rate can carry, after the tuning and its limiters
+			// (on the Echo 4th gen expandOutput has already run them), and only into the copy the
+			// upsampler made: the sink and the echo reference never hear it. hwOutChannels so it lands
+			// on every lane the card has -- on the Echo 4th gen that is four, and the tweeters are the
+			// ones that carry 30 kHz, the woofer cannot.
+			tone.mix(hw, hwOutChannels, cur.rate, p.Ultrasound(), p.ultraLevel())
 		}
 		if cur.bits == 32 {
 			wide = widenS16(to, wide[:0])
