@@ -61,9 +61,20 @@ type vwDoneWord struct {
 func runVendorWakeJob(t *testing.T, srv *httptest.Server, c *http.Cookie, img []byte, words []string) (string, []vwDoneWord) {
 	t.Helper()
 	token := vendorWakeToken(c.Value)
-	conn, _, err := dialVendorWake(srv, c, srv.URL)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
+	// The handler frees its one upload slot after it has sent the done frame, so a dial right after a
+	// finished job can meet 409 "busy" for a moment; wait for the slot, as the page's retry would.
+	var conn *websocket.Conn
+	var err error
+	for try := 0; ; try++ {
+		var resp *http.Response
+		conn, resp, err = dialVendorWake(srv, c, srv.URL)
+		if err == nil {
+			break
+		}
+		if resp == nil || resp.StatusCode != http.StatusConflict || try >= 200 {
+			t.Fatalf("dial: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	defer conn.Close()
 	deadline := time.Now().Add(15 * time.Second)
