@@ -3,6 +3,7 @@ package firmware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -166,5 +167,40 @@ func TestAnInstallsExpiredAnswerForAChannelLeftKeepsTheOffer(t *testing.T) {
 	defer u.mu.Unlock()
 	if u.found.Version != "v99.0.0" {
 		t.Errorf("an expired answer for %s cleared the offer kept for %s", following.Label(), other.Label())
+	}
+}
+
+// CheckNow says when a check got no answer, so the setup page's "Check now" reports the failure rather
+// than "Nothing newer is waiting", and the answer from before stays offered.
+func TestCheckNowReportsAFailedFetch(t *testing.T) {
+	if !update.Published() {
+		t.Skip("a build that publishes no releases never fetches")
+	}
+	u := Get()
+	saved := fetchManifest
+	t.Cleanup(func() {
+		fetchManifest = saved
+		u.publish(update.Manifest{Version: layout.Version})
+	})
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		return update.Manifest{}, errors.New("test: no route to the channel")
+	}
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	if err := u.CheckNow(context.Background()); err == nil {
+		t.Error("CheckNow = nil after a fetch that failed")
+	}
+	u.mu.Lock()
+	kept := u.found.Version
+	u.mu.Unlock()
+	if kept != "v99.0.0" {
+		t.Errorf("a failed check left %q offered, want the answer from before", kept)
+	}
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		return update.Manifest{Version: layout.Version}, nil
+	}
+	if err := u.CheckNow(context.Background()); err != nil {
+		t.Errorf("CheckNow = %v after a fetch that worked", err)
 	}
 }

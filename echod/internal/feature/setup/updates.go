@@ -89,7 +89,9 @@ func saveUpdates(what string, auto bool) string {
 	case "update-check":
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		fw.Check(ctx)
+		if err := fw.CheckNow(ctx); err != nil {
+			return trf("web_updates_check_failed_s", err.Error())
+		}
 	case "update-auto":
 		fw.SetAutoInstall(auto)
 	}
