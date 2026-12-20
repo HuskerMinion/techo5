@@ -175,7 +175,7 @@ func Get() *Feature {
 			drawnLayout: &esphome.Select{
 				Base: esphome.Base{
 					ObjectID: "screen_dashboard_drawn_layout",
-					Name:     "Drawn dashboard layout",
+					Name:     "On-device dashboard layout",
 					Icon:     "mdi:floor-plan",
 					Category: esphome.CategoryConfig,
 				},

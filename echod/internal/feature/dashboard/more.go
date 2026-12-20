@@ -189,7 +189,7 @@ func (f *Feature) ChooseHandle(on bool) error {
 	return nil
 }
 
-// drawnLayoutChoices are the Drawn dashboard layout setting's labels and what each saves.
+// drawnLayoutChoices are the On-device dashboard layout setting's labels and what each saves.
 var drawnLayoutChoices = []struct {
 	label string
 	value string
@@ -197,7 +197,7 @@ var drawnLayoutChoices = []struct {
 	{"Cards", ""}, {"Rooms", config.DrawnRooms},
 }
 
-// DrawnLayoutChoices are the Drawn dashboard layout setting's labels, in order.
+// DrawnLayoutChoices are the On-device dashboard layout setting's labels, in order.
 func DrawnLayoutChoices() []string {
 	out := make([]string, len(drawnLayoutChoices))
 	for i, c := range drawnLayoutChoices {
@@ -216,7 +216,7 @@ func drawnLayoutLabel(v string) string {
 	return drawnLayoutChoices[0].label
 }
 
-// DrawnLayout is the Drawn dashboard layout setting's label now.
+// DrawnLayout is the On-device dashboard layout setting's label now.
 func DrawnLayout() string { return drawnLayoutLabel(config.Get().Dashboard.DrawnLayout) }
 
 // ChooseDrawnLayout lays a drawn dashboard out as its cards or a room at a time, by the setting's label,

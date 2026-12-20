@@ -429,7 +429,7 @@ narrow screens, so one dashboard can show more on a phone than on the Show.
 
 ### A room at a time (Spot)
 
-With **Drawn dashboard layout** set to **Rooms** (the device's **Configuration** card, or the setup
+With **On-device dashboard layout** set to **Rooms** (the device's **Configuration** card, or the setup
 page's **Screen** tab; **Cards** is the page of cards above), the Spot draws a drawn dashboard one
 room at a time, on a page that never scrolls. Each section of a sections view that has a **heading**
 card is a room. What goes where comes from the kind

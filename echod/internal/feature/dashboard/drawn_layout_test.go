@@ -10,7 +10,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
-// Drawn dashboard layout is a select on every screen, Cards or Rooms: saved from the setup page or from
+// On-device dashboard layout is a select on every screen, Cards or Rooms: saved from the setup page or from
 // Home Assistant, a layout it does not offer refused, and one saved by a later version read as Cards.
 func TestTheDrawnLayoutIsASelect(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
@@ -20,7 +20,7 @@ func TestTheDrawnLayoutIsASelect(t *testing.T) {
 		found = found || e == f.drawnLayout
 	}
 	if !found || f.drawnLayout.ObjectID != "screen_dashboard_drawn_layout" {
-		t.Fatal("no Drawn dashboard layout select among the entities")
+		t.Fatal("no On-device dashboard layout select among the entities")
 	}
 	if got := f.drawnLayout.Options; !slices.Equal(got, []string{"Cards", "Rooms"}) {
 		t.Fatalf("options %v", got)
