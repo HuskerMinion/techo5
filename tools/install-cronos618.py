@@ -1109,7 +1109,7 @@ class Install:
         rc, _ = self.unit.exec(cmd, stdin=stdin, timeout=600, shield=True)
         if rc == 0:
             # dd has ended: its record goes, so a later process with the same pid is never taken for it.
-            self.unit.exec('rm -f %s' % DD_PIDFILE)
+            self.unit.exec('rm -f %s' % DD_PIDFILE, timeout=30)   # best effort: a stale record only makes quiesce careful
         if rc != 0 and not self.quiesce():
             # An error, a lost connection or a timeout does not say whether the write is still going: until it is
             # positively stopped nothing is read back, restored or removed.
