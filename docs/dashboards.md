@@ -429,9 +429,10 @@ narrow screens, so one dashboard can show more on a phone than on the Show.
 
 ### A room at a time (Spot)
 
-With **Dashboard as rooms** on (the device's **Configuration** card, or the setup page's **Screen**
-tab), the Spot draws a drawn dashboard one room at a time, on a page that never scrolls. Each
-section of a sections view that has a **heading** card is a room. What goes where comes from the kind
+With **Drawn dashboard layout** set to **Rooms** (the device's **Configuration** card, or the setup
+page's **Screen** tab; **Cards** is the page of cards above), the Spot draws a drawn dashboard one
+room at a time, on a page that never scrolls. Each section of a sections view that has a **heading**
+card is a room. What goes where comes from the kind
 of card, not its order:
 
 | In the section | On the Spot |
@@ -442,6 +443,7 @@ of card, not its order:
 | Tiles directly in the section | The big tile in the middle, one at a time: ‹ › or a swipe across it goes to the next. A tap does its tap. The dial along the rim sets its level (a light's brightness, a cover's position, a thermostat's temperature, a fan's speed or a player's volume): slide a finger along the rim, and the level is sent as it turns (about every half second, so you can watch the room follow) and once more where you let go. |
 | The first grid (or horizontal stack) | A row of small tiles, three at a time; a swipe across them goes to the next three. |
 | The section's background (*Background* in the section's settings) | The room's ground: its color over the page at its opacity, as Home Assistant draws it, whatever skin is worn. Without a color, the page's card color. |
+| A card's visibility | Kept: a card Home Assistant hides, by an entity's state, a number, the time of day or the weekday, is not there on the device either. A condition about the person signed in (user, location) does not hide anything, as the device signs in as nobody in particular. |
 | Anything else | Left out here, so a graph or a markdown card can stay on the dashboard for the browser. |
 
 Badge and section visibility work as in Home Assistant. A badge for a CO₂ level that is shown only

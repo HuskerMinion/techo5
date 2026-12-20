@@ -74,8 +74,9 @@ type Feature struct {
 	layout *esphome.Select
 	// handle shows the handle on the drawn page's left edge (#564).
 	handle *esphome.Switch
-	// rooms draws a drawn dashboard a room at a time (lovelace_rooms.go).
-	rooms *esphome.Switch
+	// drawnLayout is how a drawn dashboard is laid out: its cards, or a room at a time
+	// (lovelace_rooms.go).
+	drawnLayout *esphome.Select
 
 	mu        sync.Mutex
 	stream    *stream  // while the page is up in streamed mode
@@ -171,13 +172,14 @@ func Get() *Feature {
 					Category: esphome.CategoryConfig,
 				},
 			},
-			rooms: &esphome.Switch{
+			drawnLayout: &esphome.Select{
 				Base: esphome.Base{
-					ObjectID: "screen_dashboard_rooms",
-					Name:     "Dashboard as rooms",
+					ObjectID: "screen_dashboard_drawn_layout",
+					Name:     "Drawn dashboard layout",
 					Icon:     "mdi:floor-plan",
 					Category: esphome.CategoryConfig,
 				},
+				Options: DrawnLayoutChoices(),
 			},
 			board: &esphome.Select{
 				Base: esphome.Base{
@@ -209,7 +211,7 @@ func Get() *Feature {
 			f.setMode(f.Mode())
 		}
 		f.handle.OnCommand = func(on bool) { _ = f.ChooseHandle(on) }
-		f.rooms.OnCommand = func(on bool) { _ = f.ChooseRooms(on) }
+		f.drawnLayout.OnCommand = func(v string) { _ = f.ChooseDrawnLayout(v) }
 		shared = f
 	})
 	return shared
@@ -218,7 +220,7 @@ func Get() *Feature {
 func (f *Feature) Name() string { return "dashboard" }
 
 func (f *Feature) Entities() []esphome.Entity {
-	es := []esphome.Entity{f.mode, f.idle, f.kiosk, f.board, f.back, f.rooms}
+	es := []esphome.Entity{f.mode, f.idle, f.kiosk, f.board, f.back, f.drawnLayout}
 	if hasTiles {
 		es = append(es, f.tiles, f.layout, f.handle)
 	}
@@ -231,7 +233,7 @@ func (f *Feature) Restore(c config.Config) {
 	slog.Info("restored", "what", f.idle.ObjectID, "using", c.Dashboard.Idle)
 	f.kiosk.Set(c.Dashboard.Kiosk)
 	f.handle.Set(!c.Dashboard.HideHandle)
-	f.rooms.Set(c.Dashboard.Rooms)
+	f.drawnLayout.Set(drawnLayoutLabel(c.Dashboard.DrawnLayout))
 	opts, chosen := boardOptions(c.Dashboard)
 	f.boardOpts.Restore(opts)
 	f.board.Set(chosen)

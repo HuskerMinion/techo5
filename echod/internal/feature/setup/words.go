@@ -44,6 +44,8 @@ func opt(english string) string {
 // shared table.
 var pageOnly = map[string]string{
 	"Drawn on the device":     "option_drawn_on_device",
+	"Cards":                   "option_layout_cards",
+	"Rooms":                   "option_layout_rooms",
 	"Streamed":                "option_streamed",
 	"Voice: first wake word":  "option_voice_first_wake_word",
 	"Voice: second wake word": "option_voice_second_wake_word",

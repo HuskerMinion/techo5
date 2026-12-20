@@ -126,14 +126,18 @@ func dashboardPanelSection(w http.ResponseWriter, token string) {
 		handle = `<p><label><input type="checkbox" name="handle" value="yes" style="width:auto"` + checked(dashboard.Handle()) +
 			`> ` + tr("web_dashboard_show_handle") + `</label> <span class="note">` + tr("web_dashboard_handle_hidden") + `</span></p>`
 	}
-	rooms := `<p><label><input type="checkbox" name="rooms" value="yes" style="width:auto"` + checked(dashboard.Rooms()) +
-		`> ` + tr("web_dashboard_rooms") + `</label> <span class="note">` + tr("web_dashboard_rooms_note") + `</span></p>`
+	var rooms strings.Builder
+	fmt.Fprintf(&rooms, `<label for="dashdrawn">%s</label><select id="dashdrawn" name="drawn_layout">`, tr("web_dashboard_drawn_layout"))
+	for _, l := range dashboard.DrawnLayoutChoices() {
+		fmt.Fprintf(&rooms, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == dashboard.DrawnLayout()), html.EscapeString(opt(l)))
+	}
+	fmt.Fprintf(&rooms, `</select><p class="note">%s</p>`, tr("web_dashboard_drawn_layout_note"))
 	fmt.Fprintf(w, `</select>
 	 <p><label><input type="checkbox" name="idle" value="yes" style="width:auto"%s> %s</label></p>
 	 %s
 	 %s
 	 <p class="note">%s%s %s</p>
-	 %s`, idle, tr("web_dashboard_idle"), rooms, handle, tr("web_dashboard_modes_note"), tesseraNote, tr("web_dashboard_back_note"), tokenNote())
+	 %s`, idle, tr("web_dashboard_idle"), rooms.String(), handle, tr("web_dashboard_modes_note"), tesseraNote, tr("web_dashboard_back_note"), tokenNote())
 	alsoOnRow(w, token, "dashpanel")
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
@@ -188,8 +192,12 @@ func saveDashboardPanel(r *http.Request) string {
 			return trf("web_dashboard_could_not_save_s", err.Error())
 		}
 	}
-	if on := r.PostFormValue("rooms") == "yes"; on != dashboard.Rooms() {
-		if err := f.ChooseRooms(on); err != nil {
+	// A form from before the setting, or one that leaves it out, leaves it as it is.
+	if posted, ok := r.PostForm["drawn_layout"]; ok && len(posted) > 0 && posted[0] != dashboard.DrawnLayout() {
+		if !slices.Contains(dashboard.DrawnLayoutChoices(), posted[0]) {
+			return tr("web_dashboard_not_a_layout")
+		}
+		if err := f.ChooseDrawnLayout(posted[0]); err != nil {
 			return trf("web_dashboard_could_not_save_s", err.Error())
 		}
 	}

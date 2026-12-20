@@ -46,11 +46,18 @@ type Dashboard struct {
 	// beside the badge, or "below", the badge and state along the top and the name under them.
 	Layout string `json:"layout,omitempty"`
 
-	// Rooms draws a drawn dashboard a room at a time rather than as cards: each section of a sections
-	// view that starts with a heading is a room, its name, its sensors and its modes from the heading
-	// and its badges, a big tile from the section's own tiles and a row of small ones from its grid.
-	Rooms bool `json:"rooms,omitempty"`
+	// DrawnLayout is how a drawn dashboard is laid out: empty for its cards, or DrawnRooms, a room at
+	// a time: each section of a sections view that starts with a heading is a room, its name, its
+	// sensors and its modes from the heading and its badges, a big tile from the section's own tiles
+	// and a row of small ones from its grid.
+	DrawnLayout string `json:"drawn_layout,omitempty"`
 }
+
+// DrawnRooms is the DrawnLayout that draws a dashboard a room at a time.
+const DrawnRooms = "rooms"
+
+// AsRooms is whether a drawn dashboard is drawn a room at a time.
+func (d Dashboard) AsRooms() bool { return d.DrawnLayout == DrawnRooms }
 
 // DashboardChoice is one dashboard view: how a list names it, and its path.
 type DashboardChoice struct {
@@ -133,9 +140,9 @@ func (w DashboardWriter) Layout(v string) error {
 	return w.st.Update(func(c *Config) { c.Dashboard.Layout = v })
 }
 
-// Rooms draws a drawn dashboard a room at a time.
-func (w DashboardWriter) Rooms(on bool) error {
-	return w.st.Update(func(c *Config) { c.Dashboard.Rooms = on })
+// DrawnLayout sets how a drawn dashboard is laid out: "" for its cards, or DrawnRooms.
+func (w DashboardWriter) DrawnLayout(v string) error {
+	return w.st.Update(func(c *Config) { c.Dashboard.DrawnLayout = v })
 }
 
 // Return is how long a dashboard opened by hand stays up untouched; ok is false when it
