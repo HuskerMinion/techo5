@@ -409,7 +409,10 @@ func newDetect() *Detect {
 		voice.Get().CandidateStarting(slot)
 	}
 
-	d = &Detect{engine: e, busy: newWakeBusy(led.Get().Busy(), e.Ready), base: base}
+	d = &Detect{engine: e, busy: newWakeBusy(led.Get().Busy(), func(slot int) bool {
+		// Engines down with the microphones score nothing until they come back: nothing to wait for.
+		return e.Ready(slot) || e.Quieted()
+	}), base: base}
 	d.ducker = newDucker()
 	followCallWords(e)
 	d.ducker.watch(e)
@@ -473,6 +476,9 @@ func newDetect() *Detect {
 		cut := muted && mute.Get().CutHere()
 		was := e.Quieted()
 		e.Quiet(cut)
+		if cut {
+			d.busy.quiet()
+		}
 		// The stop word is spared while an alarm or timer rings: it has to stop when told, and the sound
 		// could otherwise hold it for as long as ten seconds. With nothing ringing it settles too, or
 		// the unmute sound could be heard as "stop" and cut itself short, and music with it.

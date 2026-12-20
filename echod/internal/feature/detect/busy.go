@@ -74,6 +74,16 @@ func (w *wakeBusy) scored(slot int) {
 	w.settle()
 }
 
+// quiet is the engines going down with the microphones: no slot scores until they come back, so nothing
+// is waited for. Without it a start with the microphones cut walked the ring for its full minute.
+func (w *wakeBusy) quiet() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.pending = map[int]bool{}
+	w.settle()
+}
+
 // settle ends the indication once nothing is outstanding. Held with mu.
 func (w *wakeBusy) settle() {
 	if w.task == nil || !w.waiting || len(w.pending) > 0 {

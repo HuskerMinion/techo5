@@ -97,3 +97,27 @@ func TestWakeBusyBeginTwiceIsOneIndication(t *testing.T) {
 		t.Error("still showing after the slot scored")
 	}
 }
+
+// The microphones cut while a selection warms up (techo5-dot#142: every start with them muted): the
+// engines are down and score nothing, so the ring stops rather than walking for its full minute.
+func TestWakeBusyStopsWhenTheMicrophonesAreCut(t *testing.T) {
+	w, busy := fixture(t, warm{})
+
+	w.begin()
+	w.waitFor([]int{0, 1})
+	w.quiet()
+	if busy.Running() {
+		t.Error("still showing with the engines down for a cut microphone")
+	}
+
+	// Cut while the selection was still being acted on: the slots it then names are not waited for.
+	quieted := false
+	w = newWakeBusy(busy, func(int) bool { return quieted })
+	w.begin()
+	quieted = true
+	w.quiet()
+	w.waitFor([]int{0})
+	if busy.Running() {
+		t.Error("waiting on a slot whose engine is down")
+	}
+}
