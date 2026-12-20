@@ -504,6 +504,70 @@ class DhcpName(unittest.TestCase):
         self.assertEqual(self.functions(LIB), self.functions(self.NET))
 
 
+class NtpOffered(unittest.TestCase):
+    """The time servers a network offers (DHCP option 42): the lease script and t5_ntp_peers keep only
+    addresses a server can have, and count the four after that check."""
+    shell = ['sh']
+    UDHCPC = os.path.join(HERE, 'linux', 'rootfs', 'etc', 'techo5', 'udhcpc.sh')
+    BAD = '0.0.0.0 224.0.0.1 255.255.255.255 127.0.0.1 256.1.1.1 01.2.3.4 1.2.3 0.1.2.3'
+    GOOD = ['192.0.2.1', '192.0.2.2', '192.0.2.3', '192.0.2.4']
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run_dir = os.path.join(self.tmp.name, 'run')
+        os.makedirs(self.run_dir)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sh(self, script, **env):
+        e = dict(os.environ, T5_RUN=self.run_dir, **env)
+        r = subprocess.run(self.shell + ['-c', script], env=e, capture_output=True, text=True,
+                           cwd=self.tmp.name, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_ip_rule(self):
+        for ip, ok in [('192.0.2.1', True), ('10.0.0.1', True), ('223.255.255.254', True), ('1.0.0.0', True),
+                       ('0.0.0.0', False), ('0.1.2.3', False), ('224.0.0.1', False),
+                       ('255.255.255.255', False), ('127.0.0.1', False), ('256.1.1.1', False),
+                       ('01.2.3.4', False), ('1.2.3', False), ('1.2.3.4.5', False), ('1.2..4', False),
+                       ('1.2.3.', False), ('', False), ('ntp.example', False), ('1.2.3.4a', False)]:
+            out = self.sh('. "%s"; t5_ntp_ip "%s" && echo ok || echo no' % (LIB, ip))
+            self.assertEqual(out.strip(), 'ok' if ok else 'no', ip)
+
+    def test_lease_script_drops_them_before_the_cap(self):
+        with open(self.UDHCPC, encoding='utf-8') as f:
+            src = f.read().replace('RESOLV=/run/resolv.conf', 'RESOLV=' + self.run_dir + '/resolv.conf').replace('/run/techo5', self.run_dir).replace('/data/misc/techo5/ntp-server', '/nonexistent')
+        script = os.path.join(self.tmp.name, 'udhcpc.sh')
+        with open(script, 'w') as f:
+            f.write(src)
+        bindir = os.path.join(self.tmp.name, 'bin')
+        os.makedirs(bindir)
+        for n in ('ifconfig', 'route', 'killall'):
+            with open(os.path.join(bindir, n), 'w') as f:
+                f.write('#!/bin/sh\nexit 0\n')
+            os.chmod(os.path.join(bindir, n), 0o755)
+        self.sh('%s %s bound' % (' '.join(self.shell), script), interface='lo', ip='198.51.100.5',
+                subnet='255.255.255.0', ntpsrv=self.BAD + ' ' + ' '.join(self.GOOD) + ' 192.0.2.5',
+                PATH=bindir + ':' + os.environ['PATH'])
+        with open(os.path.join(self.run_dir, 'ntp-dhcp')) as f:
+            self.assertEqual(f.read().split(), self.GOOD)
+
+    def test_reader_drops_them_before_the_cap(self):
+        with open(os.path.join(self.run_dir, 'ntp-dhcp'), 'w') as f:
+            f.write('\n'.join(self.BAD.split() + ['-q', '$(x)'] + self.GOOD + ['192.0.2.5']) + '\n')
+        out = self.sh('. "%s"; NTP_SERVER=; t5_ntp_peers' % LIB).split()
+        self.assertEqual(out[:8], sum([['-p', a] for a in self.GOOD], []))
+        self.assertEqual(out[8:10], ['-p', 'time.cloudflare.com'])
+        self.assertNotIn('192.0.2.5', out)
+
+
+@unittest.skipUnless(shutil.which('busybox'), 'needs busybox on the host')
+class NtpOfferedBusybox(NtpOffered):
+    shell = ['busybox', 'sh']
+
+
 @unittest.skipUnless(shutil.which('busybox'), 'needs busybox on the host')
 class DhcpNameBusybox(DhcpName):
     shell = ['busybox', 'sh']

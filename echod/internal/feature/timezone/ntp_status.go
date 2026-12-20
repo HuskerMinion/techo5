@@ -24,9 +24,10 @@ const (
 	FromDefault = "default"
 )
 
-// defaultServers are the internet servers every device asks last (techo5-lib.sh t5_ntp_peers), and the
-// only ones when nothing else is set or offered.
-var defaultServers = []string{"time.cloudflare.com", "time.google.com", "0.pool.ntp.org", "1.pool.ntp.org", "2.pool.ntp.org"}
+// defaultServers are the internet servers every device asks last (techo5-lib.sh t5_ntp_peers, and
+// etc/techo5/ntp.sh on a Dot), and the only ones when nothing else is set or offered. The first four
+// are the same everywhere; each board adds its own tail (boardDefaultServers).
+var defaultServers = append([]string{"time.cloudflare.com", "time.google.com", "0.pool.ntp.org", "1.pool.ntp.org"}, boardDefaultServers...)
 
 // maxDHCPServers is how many offered servers are kept, so a network cannot make ntpd ask for a long
 // list; the DHCP script keeps the same number.
@@ -43,11 +44,21 @@ func DHCPServers() []string {
 	return parseDHCPServers(string(b))
 }
 
+// usableServer is the rule the shell's t5_ntp_ip applies as well, so the card and ntpd list the same
+// servers: IPv4 (netip refuses leading zeros), not 0/8, 127/8, or 224.0.0.0 and above.
+func usableServer(a netip.Addr) bool {
+	if !a.Is4() {
+		return false
+	}
+	first := a.As4()[0]
+	return first != 0 && first != 127 && first < 224
+}
+
 func parseDHCPServers(s string) []string {
 	var out []string
 	for _, f := range strings.Fields(s) {
 		a, err := netip.ParseAddr(f)
-		if err != nil || !a.Is4() || a.IsUnspecified() || a.IsMulticast() {
+		if err != nil || !usableServer(a) {
 			continue
 		}
 		out = append(out, a.String())

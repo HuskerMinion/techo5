@@ -944,6 +944,23 @@ t5_wifi_prefer5() {
 	echo $((now + 1800)) > /run/techo5/prefer5-after
 }
 
+# t5_ntp_ip: whether $1 is an address a time server can have: four decimal octets, 0-255, no leading
+# zeros; not 0/8, 127/8, or 224.0.0.0 and above (multicast, reserved, broadcast). The DHCP scripts and the
+# setup page's reader (feature/timezone DHCPServers) apply the same rule.
+t5_ntp_ip() {
+	case "$1" in "" | *[!0-9.]* | .* | *. | *..*) return 1 ;; esac
+	_t5_ifs=$IFS; IFS=.
+	set -- $1
+	IFS=$_t5_ifs
+	[ $# -eq 4 ] || return 1
+	_t5_first=$1
+	for _t5_o in "$@"; do
+		case "$_t5_o" in 0) continue ;; 0* | ????*) return 1 ;; esac
+		[ "$_t5_o" -le 255 ] || return 1
+	done
+	[ "$_t5_first" -ne 0 ] && [ "$_t5_first" -ne 127 ] && [ "$_t5_first" -lt 224 ]
+}
+
 # t5_ntp_peers: the time servers, as ntpd's -p arguments. Several: busybox ntpd
 # takes one address for each name, so pool.ntp.org alone is one pool member, and
 # one that never answers left the clock at 2010 until the next reboot (#77).
@@ -954,7 +971,17 @@ t5_wifi_prefer5() {
 t5_ntp_peers() {
 	t5_own_ntp=$(head -n 1 /data/misc/techo5/ntp-server 2>/dev/null | tr -cd 'A-Za-z0-9.:-')
 	t5_dhcp_ntp=
-	[ -n "$t5_own_ntp" ] || t5_dhcp_ntp=$(head -n 4 "${T5_RUN:-/run/techo5}/ntp-dhcp" 2>/dev/null | tr -cd '0-9.\n')
+	if [ -z "$t5_own_ntp" ]; then
+		# Anything but digits and dots becomes a blank, so it cannot join two lines into an address; the
+		# valid addresses are counted, so a bad one does not use up one of the four.
+		t5_ntp_n=0
+		for t5_ntp_s in $(head -n 16 "${T5_RUN:-/run/techo5}/ntp-dhcp" 2>/dev/null | tr -c '0-9.' ' '); do
+			t5_ntp_ip "$t5_ntp_s" || continue
+			t5_dhcp_ntp="$t5_dhcp_ntp $t5_ntp_s"
+			t5_ntp_n=$((t5_ntp_n + 1))
+			[ $t5_ntp_n -lt 4 ] || break
+		done
+	fi
 	for s in $t5_own_ntp $t5_dhcp_ntp $NTP_SERVER time.cloudflare.com time.google.com 0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org; do
 		printf ' -p %s' "$s"
 	done

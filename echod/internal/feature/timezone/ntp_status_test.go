@@ -27,6 +27,28 @@ func put(t *testing.T, path, s string) {
 }
 
 // What the network offers is read as addresses only, at most four: the shell hands the file to ntpd.
+// Unusable addresses never use up one of the four, and the shell's t5_ntp_ip says the same.
+func TestDHCPServersDropUnusableAddresses(t *testing.T) {
+	statusDir(t)
+	put(t, dhcpServersFile, "0.0.0.0\n0.1.2.3\n224.0.0.1\n255.255.255.255\n127.0.0.1\n256.1.1.1\n01.2.3.4\n1.2.3\n192.0.2.1\n192.0.2.2\n223.255.255.254\n198.51.100.1\n198.51.100.2\n")
+	want := []string{"192.0.2.1", "192.0.2.2", "223.255.255.254", "198.51.100.1"}
+	if got := DHCPServers(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// The default list is the board's own: a Dot's ends at 1.pool.ntp.org, the others' at 2.pool.ntp.org.
+func TestDefaultServersEndWhereTheBoardsListEnds(t *testing.T) {
+	got := defaultServers
+	if len(got) < 4 || got[0] != "time.cloudflare.com" || got[3] != "1.pool.ntp.org" {
+		t.Fatalf("got %v", got)
+	}
+	hasLast := len(got) == 5 && got[4] == "2.pool.ntp.org"
+	if hasLast != (len(boardDefaultServers) == 1) {
+		t.Fatalf("got %v with board tail %v", got, boardDefaultServers)
+	}
+}
+
 func TestDHCPServersKeepAddressesOnly(t *testing.T) {
 	statusDir(t)
 	put(t, dhcpServersFile, "192.0.2.1\n-q\n0.0.0.0\nntp.example\n224.0.0.1\n198.51.100.7 2001:db8::1\n192.0.2.9\n192.0.2.10\n192.0.2.11\n")

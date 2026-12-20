@@ -98,6 +98,12 @@ func TestDHCPScriptKeepsOfferedTimeServers(t *testing.T) {
 	if b, _ := os.ReadFile(file); string(b) != "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n" {
 		t.Fatalf("file: %q", b)
 	}
+	// Addresses a server cannot have are dropped before the four are counted.
+	offer("0.0.0.0 224.0.0.1 255.255.255.255 127.0.0.1 256.1.1.1 01.2.3.4 1.2.3 192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4 192.0.2.5")
+	if b, _ := os.ReadFile(file); string(b) != "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n" {
+		t.Fatalf("file with unusable addresses first: %q", b)
+	}
+	offer("192.0.2.1 -q ntp.example 192.0.2.2 192.0.2.3 192.0.2.4 192.0.2.5")
 	old := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(file, old, old)
 	offer("192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4")
