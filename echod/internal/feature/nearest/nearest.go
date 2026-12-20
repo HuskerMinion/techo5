@@ -107,8 +107,11 @@ const (
 	// bodyWithin is how long a signed-looking claim has to arrive whole: one is a few hundred bytes.
 	bodyWithin = 2 * time.Second
 
-	// maxPeers bounds the devices one wake word is told to, which mDNS alone decides.
-	maxPeers = 16
+	// maxPeers bounds the devices one wake word is told to, which mDNS alone decides. Well above a real
+	// home: at 16, a house of 19 (peers are in name order) never told its last three about a wake word, so
+	// a device named early and one named late both answered whenever the late one heard it worse
+	// (2026-12-20, two Shows of the owner's 19 devices; #1090).
+	maxPeers = 64
 
 	// unsurePrefix makes an unsure claim's word: the wake word asked about, behind it.
 	unsurePrefix = "unsure:"
@@ -384,9 +387,7 @@ func build() *Nearest {
 		},
 	}
 	n.fanout = func(peers []announce.Peer, mine *pending) {
-		if len(peers) > maxPeers {
-			peers = peers[:maxPeers]
-		}
+		peers = capPeers(peers)
 		for _, p := range peers {
 			safe.Go("nearest claim", func() {
 				there := post(p, mine.claim)
@@ -418,17 +419,13 @@ func build() *Nearest {
 		}
 	}
 	n.tell = func(peers []announce.Peer, c claim) {
-		if len(peers) > maxPeers {
-			peers = peers[:maxPeers]
-		}
+		peers = capPeers(peers)
 		for _, p := range peers {
 			safe.Go("nearest unsure claim", func() { post(p, c) })
 		}
 	}
 	n.tellTurn = func(peers []announce.Peer, ts turnState) {
-		if len(peers) > maxPeers {
-			peers = peers[:maxPeers]
-		}
+		peers = capPeers(peers)
 		for _, p := range peers {
 			safe.Go("nearest turn state", func() { postTurn(p, ts) })
 		}
@@ -1686,6 +1683,17 @@ func claimControl(_, address string, _ syscall.RawConn) error {
 		}
 	}
 	return fmt.Errorf("nearest device: %s is a tailnet or CGNAT address, not on this network", host)
+}
+
+// capPeers keeps the first maxPeers of peers, and says so in the log (at most once every warnEvery)
+// when it leaves any out: those devices are not told, and may answer the same wake word.
+func capPeers(peers []announce.Peer) []announce.Peer {
+	if len(peers) <= maxPeers {
+		return peers
+	}
+	warn(time.Now(), "nearest device: more devices than are told about a wake word; the rest are left out",
+		"devices", len(peers), "told", maxPeers, "first_left_out", peers[maxPeers].Name)
+	return peers[:maxPeers]
 }
 
 // client sends claims. Connections are kept between wakes, so the next claim does not wait on a new
