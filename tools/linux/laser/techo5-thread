@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# TECHO5 laser: Qorvo GP712 802.15.4 radio (Thread/Zigbee). Adopts the GP712 host-MAC
+# modules from system_a, loads them, and creates the /dev/gp nodes, leaving the radio
+# ready. The Thread border router (otbr-agent) is a separate, later step.
+# The real work is in /usr/local/sbin/techo5-thread.sh.
+description="TECHO5 laser GP712 802.15.4 radio (Thread)"
+
+depend() {
+	after modules techo5-audio
+}
+
+start() {
+	# Backgrounded like techo5-audio: on first boot it may mount system_a to adopt the
+	# modules, so keep the login prompt instant.
+	ebegin "Starting TECHO5 GP712 radio in background"
+	/bin/sh /usr/local/sbin/techo5-thread.sh >/dev/null 2>&1 &
+	eend 0
+}
