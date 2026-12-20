@@ -376,6 +376,20 @@ func (p *Phone) intercomIn(w http.ResponseWriter, r *http.Request) {
 	fire("ringing", p.State())
 
 	rctx, stopRing := context.WithCancel(ctx)
+	// The ring, the chime and a delayed Drop In run beside the call; the handler stops them and waits
+	// for them before it returns, so none of them outlives the call it was for and acts on the next.
+	var workers sync.WaitGroup
+	defer func() {
+		stopRing()
+		workers.Wait()
+	}()
+	beside := func(name string, f func()) {
+		workers.Add(1)
+		safe.Go(name, func() {
+			defer workers.Done()
+			f()
+		})
+	}
 	tone := ringTone()
 	if dropIn {
 		// Drop In: a chime rather than a ring, and then it is answered by itself. The call page says
@@ -391,7 +405,7 @@ func (p *Phone) intercomIn(w http.ResponseWriter, r *http.Request) {
 			delay = 0 // a hand-edited or unknown value: the immediate Drop In, as the setting then shows
 		}
 		if delay == 0 {
-			safe.Go("intercom: chime", func() {
+			beside("intercom: chime", func() {
 				if chime(rctx) {
 					p.answerIf(answered)
 					return
@@ -401,7 +415,7 @@ func (p *Phone) intercomIn(w http.ResponseWriter, r *http.Request) {
 				}
 			})
 		} else {
-			safe.Go("intercom: delayed drop in", func() {
+			beside("intercom: delayed drop in", func() {
 				// Ring while waiting; the delay starts with the incoming call, not the WAV.
 				ringCtx, endRing := context.WithCancel(rctx)
 				ringFinished := make(chan struct{})
@@ -470,7 +484,7 @@ func (p *Phone) intercomIn(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	} else {
-		safe.Go("intercom: ring", func() { ring(rctx, tone) })
+		beside("intercom: ring", func() { ring(rctx, tone) })
 	}
 	timeout := time.NewTimer(intercomRingFor)
 	defer timeout.Stop()
