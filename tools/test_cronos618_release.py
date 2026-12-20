@@ -63,3 +63,22 @@ class FpgaProgram(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Cronos49PinCheck(unittest.TestCase):
+    """release.ps1 refuses a 2nd gen Show 5 4.9 boot image the kernel package does not pin."""
+
+    def test_release_checks_the_boot_image_against_pinned_cronos49(self):
+        ps1 = RELEASE
+        self.assertIn('pinnedCronos49', ps1)
+        self.assertIn('internal/update/kernel/image.go', ps1)
+
+    def test_every_released_4_9_image_is_pinned(self):
+        with open(os.path.join(HERE, '..', 'echod', 'internal', 'update', 'kernel', 'image.go'), encoding='utf-8') as f:
+            go = f.read()
+        block = go[go.index('var pinnedCronos49'):]
+        block = block[:block.index('}')]
+        for h in ('7e9ce93a54fc613cbfab5d15929aa06bfd6f63c2c432d6f8261b3599fc3cd791',
+                  '3af79f059e23ca89a0529b158c009752babd9b3ef0f761ed1f0846016c93aff1',
+                  '795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531'):
+            self.assertIn('"%s"' % h, block)

@@ -658,6 +658,7 @@ try {
     # must not ship. The check is for the file entry (its name ends in a NUL), not the init script that
     # mentions it.
     $noKey = "import gzip,lzma,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs=struct.unpack('<3I',b[8:20]); ps=struct.unpack('<I',b[36:40])[0]; r0=ps+((ks+ps-1)//ps)*ps; r=b[r0:r0+rs]; d=gzip.decompress(r) if r[:2]==b'\x1f\x8b' else lzma.decompress(r); sys.exit(1 if b'root/.ssh/authorized_keys'+bytes(1) in d else 0)"
+    $pinned49 = "import hashlib,re,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs,_,ss=struct.unpack('<5I',b[8:28]); ps=struct.unpack('<I',b[36:40])[0]; r=lambda n:(n+ps-1)//ps*ps; h=hashlib.sha256(b[:ps+r(ks)+r(rs)+r(ss)]).hexdigest(); g=open(sys.argv[2]).read(); m=g[g.index('var pinnedCronos49'):]; m=m[:m.index('}')]; q=chr(34); sys.exit(0 if q+h+q in m else 1)"
     $bootAssets = @()
     foreach ($img in @(@{ Path = $Boot; Name = "techo5-boot-$Version.img" },
                        @{ Path = $CheckersBoot; Name = "techo5-boot-checkers-$Version.img" },
@@ -665,6 +666,13 @@ try {
         if (-not $img.Path) { continue }
         python -c $noKey $img.Path
         if ($LASTEXITCODE -ne 0) { throw "$($img.Path) carries an SSH key: build it with build-image.sh --no-key" }
+        # The 2nd gen Show 5's 4.9 boot image must be one the daemon's kernel package and the 6.18 installer
+        # know (pinnedCronos49, echod/internal/update/kernel/image.go, hashed at the image's own extent): a
+        # unit installed from this release can otherwise never go to 6.18 or come back to 4.9 from it.
+        if ($img.Name -eq "techo5-boot-$Version.img") {
+            python -I -c $pinned49 $img.Path (Join-Path $PSScriptRoot '../echod/internal/update/kernel/image.go')
+            if ($LASTEXITCODE -ne 0) { throw "$($img.Path) is a 4.9 boot image the kernel package does not pin: add its sha256 (at its own extent) to pinnedCronos49 in echod/internal/update/kernel/image.go and to the 6.18 installer's pins" }
+        }
         $named = Join-Path $bin $img.Name
         Copy-Item $img.Path $named -Force
         $bootAssets += $named

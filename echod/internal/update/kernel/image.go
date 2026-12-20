@@ -304,6 +304,12 @@ var pinnedCronos49 = map[string]string{
 	// bytes of the 16 MiB partition whose own sha256 is 730937455bba...; host backup
 	// session-tools/out/cronos-618-trial/boot-p9-host.img.
 	"795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531": "cronos 4.9 boot image (desk unit)",
+	// The other two 4.9 boot images every release that shipped one published as techo5-boot-<tag>.img
+	// (each hashed at its own extent from the release assets, 2026-12-20; the same ramdisk in all three):
+	// a cronos installed from one of those releases holds one of them. 795b5632 above is v1.6.66 to
+	// v1.6.84's. A release with another 4.9 boot image adds it here (release.ps1 refuses one that is not).
+	"7e9ce93a54fc613cbfab5d15929aa06bfd6f63c2c432d6f8261b3599fc3cd791": "cronos 4.9 boot image (releases v1.6.1 to v1.6.59)",
+	"3af79f059e23ca89a0529b158c009752babd9b3ef0f761ed1f0846016c93aff1": "cronos 4.9 boot image (releases v1.6.60 to v1.6.65)",
 }
 
 // cronosMayOverwrite says whether a cronos boot partition holds something a kernel may be written
