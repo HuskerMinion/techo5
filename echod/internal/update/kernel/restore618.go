@@ -122,7 +122,7 @@ func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 	if _, e := os.Stat(filepath.Join(SlotStore, slot)); e != nil {
 		return nil, "", fmt.Errorf("slot %s is not on the store", slot)
 	}
-	if k := strings.TrimSpace(string(st)); k != "good" {
+	if k := shWord(st); k != "good" {
 		if k == "" {
 			k = "unknown"
 		}
@@ -195,11 +195,11 @@ func RestoreTo618(p Paths) error {
 	if err != nil {
 		return fmt.Errorf("the store's active slot cannot be read (%w); not going to 6.18 without knowing which slot a failed trial returns to", err)
 	}
-	if a := strings.TrimSpace(string(act)); a != from {
+	if a := shWord(act); a != from {
 		return fmt.Errorf("slot %s is active next boot, not the running %s; a switch is pending", a, from)
 	}
-	if st, _ := os.ReadFile(filepath.Join(SlotStore, from+".state")); strings.TrimSpace(string(st)) != "good" {
-		return fmt.Errorf("the running slot %s is %q, not good: a failed 6.18 trial could not return to it", from, strings.TrimSpace(string(st)))
+	if st, _ := os.ReadFile(filepath.Join(SlotStore, from+".state")); shWord(st) != "good" {
+		return fmt.Errorf("the running slot %s is %q, not good: a failed 6.18 trial could not return to it", from, shWord(st))
 	}
 	s, err := p.readState()
 	if err != nil {
@@ -231,7 +231,7 @@ func RestoreTo618(p Paths) error {
 	}
 	// The slot: the one active618 names first, then the other.
 	order := []string{"618", "618b"}
-	if b, err := os.ReadFile(filepath.Join(storeDir, "active618")); err == nil && strings.TrimSpace(string(b)) == "618b" {
+	if b, err := os.ReadFile(filepath.Join(storeDir, "active618")); err == nil && shWord(b) == "618b" {
 		order = []string{"618b", "618"}
 	}
 	var slot, sum string
@@ -281,12 +281,21 @@ func RestoreTo618(p Paths) error {
 		undo()
 		return fmt.Errorf("slot %s could not be made the next 6.18 slot: %w", slot, err)
 	}
-	if b, err := os.ReadFile(filepath.Join(storeDir, "active618")); err != nil || strings.TrimSpace(string(b)) != slot {
+	if b, err := os.ReadFile(filepath.Join(storeDir, "active618")); err != nil || shWord(b) != slot {
 		undo()
-		return fmt.Errorf("slot %s was not made the next 6.18 slot: active618 reads %q (%v)", slot, strings.TrimSpace(string(b)), err)
+		return fmt.Errorf("slot %s was not made the next 6.18 slot: active618 reads %q (%v)", slot, shWord(b), err)
 	}
 	// 4. the owner's choice.
-	had, wasBad := p.Chose49(), p.bad()[sum]
+	// Whether the choice is there, from a checked Lstat: anything but "not there" is an error, not a choice
+	// that is absent (removeFileErr below then has a path it can really remove).
+	var had bool
+	switch _, err := os.Lstat(p.file(chose49)); {
+	case err == nil:
+		had = true
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("the 4.9 choice (%s) cannot be read: %w", chose49, err)
+	}
+	wasBad := p.bad()[sum]
 	if wasBad {
 		if err := p.clearBad(sum); err != nil {
 			undo()
@@ -337,3 +346,8 @@ func (p Paths) clearBad(shipped string) error {
 	}
 	return writeFile(p.file("bad"), keep.Bytes())
 }
+
+// shWord is a store file's word as slotctl reads it: its state() and active() take the file through a
+// shell command substitution, which drops trailing newlines and nothing else, so "good " or "good\r" is
+// not good to slotctl and must not be here either.
+func shWord(b []byte) string { return strings.TrimRight(string(b), "\n") }

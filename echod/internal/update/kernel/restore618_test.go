@@ -251,6 +251,11 @@ func TestRestoreTo618Refusals(t *testing.T) {
 		}, "its sum says"},
 		{"running slot not good", func(r *rig618) { os.WriteFile(filepath.Join(SlotStore, "a.state"), []byte("trial 0\n"), 0o644) }, "not good"},
 		{"running slot has no state", func(r *rig618) { os.Remove(filepath.Join(SlotStore, "a.state")) }, "not good"},
+		// slotctl reads a state through a command substitution: trailing newlines go, nothing else, so these
+		// are not good to it and must not be here ([review]).
+		{"running slot good with a trailing space", func(r *rig618) { os.WriteFile(filepath.Join(SlotStore, "a.state"), []byte("good \n"), 0o644) }, "not good"},
+		{"running slot good with CRLF", func(r *rig618) { os.WriteFile(filepath.Join(SlotStore, "a.state"), []byte("good\r\n"), 0o644) }, "not good"},
+		{"active with CRLF", func(r *rig618) { os.WriteFile(filepath.Join(r.store, "active"), []byte("a\r\n"), 0o644) }, "switch is pending"},
 		{"active unreadable", func(r *rig618) { os.Remove(filepath.Join(r.store, "active")) }, "cannot be read"},
 		{"active is a directory", func(r *rig618) {
 			os.Remove(filepath.Join(r.store, "active"))
