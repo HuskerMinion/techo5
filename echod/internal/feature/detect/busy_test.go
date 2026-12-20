@@ -121,3 +121,25 @@ func TestWakeBusyStopsWhenTheMicrophonesAreCut(t *testing.T) {
 		t.Error("waiting on a slot whose engine is down")
 	}
 }
+
+// A start that comes back muted: the load names its slots first and the mute is read after it, with no
+// change of mute to tell anyone (techo5-dot#142). The read goes through the same quietFor as a change,
+// so the warm-up the load began does not wait on engines that are down.
+func TestWakeBusyEndsOnAStartThatComesBackMuted(t *testing.T) {
+	e := New(2, nil)
+	busy := led.NewDriver(nil).Busy()
+	d := &Detect{engine: e, busy: newWakeBusy(busy, func(slot int) bool { return e.Ready(slot) || e.Quieted() })}
+
+	d.busy.begin()
+	d.busy.waitFor([]int{0})
+	if !busy.Running() {
+		t.Fatal("nothing showing while the loaded slot warms up")
+	}
+	d.quietFor(true)
+	if busy.Running() {
+		t.Error("warm-up still showing after the start read the microphones as cut")
+	}
+	if !e.Quieted() {
+		t.Error("engines not quieted for the cut microphones")
+	}
+}

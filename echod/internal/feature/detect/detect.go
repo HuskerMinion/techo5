@@ -475,10 +475,7 @@ func newDetect() *Detect {
 	mute.Get().Changed.Listen(func(muted bool) {
 		cut := muted && mute.Get().CutHere()
 		was := e.Quieted()
-		e.Quiet(cut)
-		if cut {
-			d.busy.quiet()
-		}
+		d.quietFor(cut)
 		// The stop word is spared while an alarm or timer rings: it has to stop when told, and the sound
 		// could otherwise hold it for as long as ten seconds. With nothing ringing it settles too, or
 		// the unmute sound could be heard as "stop" and cut itself short, and music with it.
@@ -535,7 +532,7 @@ func newDetect() *Detect {
 		// A device that was muted when it was switched off comes back muted, and the hook below only
 		// fires on a change, so the state has to be read once here as well.
 		if muted, err := mute.Get().Muted(); err == nil {
-			e.Quiet(muted && mute.Get().CutHere())
+			d.quietFor(muted && mute.Get().CutHere())
 		}
 		return nil
 	}
@@ -940,6 +937,16 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 		onChanged()
 	}
 	return accepted
+}
+
+// quietFor takes the engines down while the microphones are cut, or brings them back, and a warm-up the
+// ring is showing stops waiting on engines that will score nothing: at a change of mute and at a start
+// that comes back muted alike (techo5-dot#142).
+func (d *Detect) quietFor(cut bool) {
+	d.engine.Quiet(cut)
+	if cut {
+		d.busy.quiet()
+	}
 }
 
 // scored is a word's peak, the Hold after it fired (Engine.OnScored). Last wake score, and the score in
