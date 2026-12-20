@@ -1162,6 +1162,68 @@ class Chose(Base):
         self.assertIn('could not clear the earlier 4.9 choice', self.out.getvalue())
 
 
+class Round3Chose(Base):
+    def test_one_snapshot_before_the_question(self):
+        self.unit.fs[inst.KDIR + '/chose-4.9'] = b''
+
+        def answer(prompt):
+            self.unit.fs['/store/slots/a.state'] = b'trial 0'
+            self.unit.fs['/store/slots/b.state'] = b'bad'
+            return 'CHOOSE-6.18'
+        with unittest.mock.patch.object(inst, 'interactive', lambda: True), unittest.mock.patch('builtins.input', answer):
+            self.refused('changed')
+        self.no_unit_writes()
+        self.assertEqual(bytes(self.unit.part), PART49)
+
+    def test_printed_steps_are_safe_under_sh(self):
+        i = self.inst()
+        i.boot_sha = sha(IMG618)
+        i.clear_choice = True
+        steps = i.choice_steps()
+        self.assertEqual(len(steps), 2)
+        text = i.pending_choice_text()
+        for st in steps:
+            self.assertIn(st, text)
+
+        def run(files):
+            root = os.path.join(self.dir, 'r%d' % len(os.listdir(self.dir)))
+            k = root + inst.KDIR
+            os.makedirs(k)
+            for n, c in files.items():
+                path = os.path.join(k, n)
+                if c is None:
+                    os.makedirs(path)
+                else:
+                    open(path, 'w').write(c)
+            for n in ('and', 'grep', 'rm'):                      # unrelated files, named like words of the text
+                open(os.path.join(k, n), 'w').write('keep')
+            for st in steps:
+                self.assertEqual(subprocess.run(['sh', '-c', st.replace(inst.KDIR, k)], stdout=subprocess.PIPE,
+                                                stderr=subprocess.STDOUT, timeout=30).returncode, 0, st)
+            return k
+        other = 'a' * 64
+        k = run({'chose-4.9': '', 'bad': '%s\n%s\n' % (other, sha(IMG618))})
+        self.assertFalse(os.path.exists(k + '/chose-4.9'))
+        self.assertEqual(open(k + '/bad').read(), other + '\n')
+        self.assertEqual(sorted(os.listdir(k)), ['and', 'bad', 'grep', 'rm'])
+        k = run({'chose-4.9': '', 'bad': sha(IMG618) + '\n'})                  # nothing left: the file goes
+        self.assertEqual(sorted(os.listdir(k)), ['and', 'grep', 'rm'])
+        k = run({'chose-4.9': '', 'bad': None})                                # grep cannot read it: untouched
+        self.assertTrue(os.path.isdir(k + '/bad'))
+        self.assertEqual(sorted(os.listdir(k)), ['and', 'bad', 'grep', 'rm'])
+        k = run({'chose-4.9': ''})                                             # no bad file at all
+        self.assertEqual(sorted(os.listdir(k)), ['and', 'grep', 'rm'])
+
+    def test_help_says_the_current_behavior(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            inst.parse_args(['--help'])
+        text = ' '.join(out.getvalue().split())
+        self.assertIn('--choose-618', text)
+        self.assertNotIn('cannot take it back', text)
+        self.assertIn('cleared once 6.18 answers', text)
+
+
 class ExactState(Base):
     def test_only_trailing_newlines_are_good(self):
         for bad in (b'good ', b'good\r\n', b'good\t\n', b'good \n', b' good'):

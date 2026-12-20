@@ -523,11 +523,10 @@ class Install:
         return int(f[3])
 
     def store_record(self):
-        """The record of what slots a and b and /store/active hold, compared before and after."""
-        parts = []
-        for p in ('/store/active', '/store/slots/a.state', '/store/slots/b.state'):
-            parts.append('%s=%s' % (p, self.strict_text('cat %s' % p)))
-        return ' '.join(parts)
+        """The record of what /store/active and slots a and b hold (read as slotctl reads them): one snapshot,
+        taken once before any question and compared again after every question and before every write."""
+        return tuple(self.strict_text('cat %s' % p) for p in
+                     ('/store/active', '/store/slots/a.state', '/store/slots/b.state'))
 
     def kernel_state_gone(self):
         return not self.exists(KDIR + '/state')
@@ -766,10 +765,11 @@ class Install:
             fail("/data has an ext4 'encrypt' or 'casefold' feature that the 6.18 kernel cannot mount")
         note('MISC: first 4 KiB zero; /data: ext4 (%s), no encrypt or casefold feature' % ('/dev/' + DATA_PART))
         # TECHO5 runs from slot a or b, healthy, and nothing is on trial.
-        active = self.strict_text('cat /store/active')
+        self.record = self.store_record()
+        active, state_a, state_b = self.record
         if active not in ('a', 'b'):
             fail("/store/active says '%s': TECHO5 is not running from slot a or b. Install it with install-show.py first" % active)
-        st = self.strict_text('cat /store/slots/%s.state' % active)
+        st = state_a if active == 'a' else state_b
         if st != 'good':
             fail("slot %s is '%s', not good: wait until it settles or fix it first" % (active, st or 'unreadable'))
         note('TECHO5 runs from slot %s (state good); no kernel state in %s, nothing on trial' % (active, KDIR))
@@ -788,8 +788,7 @@ class Install:
             fail("4.9's shutdown does not end with umount -a -r: the first 6.18 boot might not see the FPGA "
                  'program. Nothing was written')
         note("shutdown ends with umount -a -r (the unit's plain reboot flushes /data)")
-        self.record = self.store_record()
-        note('slots: %s' % self.record)
+        note('slots: active=%s a=%s b=%s' % self.record)
         # Room: the same rules as cronos-618-slot.sh used.
         sfree = self.free_kb('/store')
         if sfree * 1024 <= self.rootfs_unpacked * 2:
@@ -904,16 +903,27 @@ class Install:
                 print('   ' + l)
             if input('   Type CHOOSE-6.18 to go on: ').strip() != 'CHOOSE-6.18':
                 fail('stopped; nothing was changed on the unit')
+        # The answer may have taken a while: the slots must still be what the checks saw and validated.
+        if self.record and self.store_record() != self.record:
+            fail('slots a/b or /store/active changed while this waited for the answer; nothing was written')
         self.clear_choice = True
+
+    def choice_steps(self):
+        """The two commands that clear the earlier 4.9 choice by hand, each safe to copy on its own: the second
+        keeps every other entry, removes the file only when nothing is left (grep status 1) and leaves it alone on
+        an error (status 2)."""
+        bad = KDIR + '/bad'
+        return ['rm -f %s/chose-4.9' % KDIR,
+                "if grep -vx '%s' %s > %s.new; then mv %s.new %s; elif [ $? -eq 1 ]; then rm -f %s %s.new; "
+                "else rm -f %s.new; fi" % (self.boot_sha, bad, bad, bad, bad, bad, bad, bad)]
 
     def pending_choice_text(self):
         """For a message when 6.18 did not answer: the earlier choice is still recorded, and how to clear it."""
         if not self.clear_choice:
             return ''
-        return (' The earlier 4.9 choice is still recorded (%s/chose-4.9, and this kernel in %s/bad). If the unit went '
-                'back to 4.9 it keeps that choice. Once 6.18 runs, clear it on the unit with: rm -f %s/chose-4.9 and '
-                'grep -v %s %s/bad > %s/bad.new; mv %s/bad.new %s/bad'
-                % (KDIR, KDIR, KDIR, self.boot_sha, KDIR, KDIR, KDIR, KDIR))
+        return ('\nThe earlier 4.9 choice is still recorded (%s/chose-4.9, and this kernel in %s/bad). If the unit went '
+                'back to 4.9 it keeps that choice. Once 6.18 runs, clear it on the unit with these two commands, one '
+                'after the other:\n  1. %s\n  2. %s' % ((KDIR, KDIR) + tuple(self.choice_steps())))
 
     def clear_chose_records(self):
         """Once 6.18 answers: the chose-4.9 mark and this kernel's line in the bad list go, each checked. Every other
@@ -1541,9 +1551,9 @@ def parse_args(argv=None):
     ap.add_argument('--dry-run', action='store_true', help='run every read-only check and say what would be written; write nothing')
     ap.add_argument('--yes', action='store_true', help='do not ask before the first write (for scripts)')
     ap.add_argument('--choose-618', action='store_true',
-                    help='answers the CHOOSE-6.18 question for a script: the unit chose 4.9 before (or this kernel '
-                         'failed on it) and restore --to-6.18 cannot take it back; the records are cleared once the '
-                         '6.18 kernel is written')
+                    help='answers the CHOOSE-6.18 question for a script. A unit that chose 4.9 before (or on which '
+                         'this 6.18 kernel failed) is always asked; going on is the choice of 6.18, and those records '
+                         'are cleared once 6.18 answers after the reboot (kept if it never does)')
     ap.add_argument('--abort', action='store_true', help='on 4.9: put the verified 4.9 boot image back and remove the kernel trial')
     ap.add_argument('--wait-seconds', type=int, default=WAIT_SECONDS, help='how long to wait for 6.18 after the reboot (default %d)' % WAIT_SECONDS)
     ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
@@ -1564,6 +1574,8 @@ def main(argv=None):
     unit = SshUnit(a.host, a.ssh_key, a.ssh, host_key=a.ssh_host_key)
     # Another address after the reboot has no key of its own to check: it is trusted on first sight, and the
     # eMMC id read there must be the unit's.
+    # With --host618 the cleanup of an earlier 4.9 choice writes over this accept-new connection, but only after
+    # the eMMC id read there matched this unit's (check()).
     unit618 = SshUnit(a.host618, a.ssh_key, a.ssh) if a.host618 else unit
     try:
         Install(a, unit, unit618).go()
