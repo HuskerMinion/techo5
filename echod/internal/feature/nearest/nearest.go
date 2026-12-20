@@ -186,6 +186,7 @@ type pending struct {
 
 	// peers is how many devices were told of it, for the log.
 	peers int
+	told  int // the peers a claim goes to: peers, up to maxPeers
 
 	// clarity is how clearly this device heard it, before the offset and any lead: what Confirm
 	// below nearest-device score is measured against (#503), so an offset set to lean the decision
@@ -909,6 +910,7 @@ func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity floa
 		slot:    slot,
 		clarity: clarity,
 		peers:   len(peers),
+		told:    min(len(peers), maxPeers),
 		lost:    lost,
 	}
 	n.mu.Lock()
@@ -1048,7 +1050,7 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 			"word", word, "score", round(mine.Score), "clarity", round(mine.clarity),
 			"waited", now.Sub(mine.at).Round(time.Millisecond), "held", !mine.held.IsZero(), "peers", mine.peers,
 			"chimed_early", !chimed.IsZero(), "over_turn", overTurn,
-			"claims_in_window", inWindow, "sent", fmt.Sprintf("%d/%d", posted, mine.peers),
+			"claims_in_window", inWindow, "sent", fmt.Sprintf("%d/%d", posted, mine.told),
 		}
 		if mine.provisional {
 			args = append(args, "provisional", true)
