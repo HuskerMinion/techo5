@@ -418,6 +418,15 @@ func New() *Player {
 		slog.Info("this board plays without the driver tuning for now", "board", layout.Board)
 		return p
 	}
+	if LaserMultiDriver {
+		// The Echo 4th gen has three drivers on two amplifiers: it renders them through the vendor's
+		// own multi-driver tuning in the output stage (output_laser.go), not the generic single-driver
+		// chain. Its latency feeds the software echo reference's timing.
+		if laserSetup() {
+			p.tuneLate.Store(laserDelayNS())
+		}
+		return p
+	}
 	t, err := loadDriverTuning()
 	if err != nil {
 		slog.Error("the driver tuning is not available, playing untuned", "err", err)
@@ -1093,10 +1102,12 @@ func (p *Player) Run(ctx context.Context) error {
 		up, hw = nil, nil
 		p.upLate.Store(0)
 		if f.rate != Rate || hwTrimDB != 0 {
-			up = audio.NewUpsampler(f.rate/Rate, upsampleTaps, Channels, math.Pow(10, hwTrimDB/20))
+			// hwOutChannels is Channels on every board but the Echo 4th gen, where the output stage has
+			// already widened the stereo into the card's four-channel frame before the upsampler runs.
+			up = audio.NewUpsampler(f.rate/Rate, upsampleTaps, hwOutChannels, math.Pow(10, hwTrimDB/20))
 			// Its filter is linear phase: half its length late, at the card's rate.
 			p.upLate.Store(int64(float64(f.rate/Rate*upsampleTaps-1) / 2 / float64(f.rate) * float64(time.Second)))
-			hw = make([]byte, 0, len(buf)*f.rate/Rate)
+			hw = make([]byte, 0, len(buf)*f.rate/Rate*hwOutChannels/Channels)
 			slog.Info("playback at the card's own rate", "rate", f.rate, "trim_db", hwTrimDB)
 		}
 	}
@@ -1144,21 +1155,26 @@ func (p *Player) Run(ctx context.Context) error {
 			to = silence
 		}
 		sent := to
+		// On a board whose card has more output lanes than the stereo mix (the Echo 4th gen, with a
+		// woofer on its own amplifier), turn the period into the card's multichannel frame here, at
+		// Rate and before the upsampler, because the vendor tuning that does it is designed at Rate;
+		// every other board returns it unchanged (expandOutput, output_*.go). The echo reference above
+		// keeps the stereo program (sent), with the tuning's delay added to its timing below.
+		to = expandOutput(to, Rate)
 		if up != nil {
 			hw = up.S16LE(to, hw[:0])
 			to = hw
-			// Over the card's rate, above everything Rate can carry, and only into the copy the
-			// upsampler made: the sink and the echo reference never hear it.
-			tone.mix(hw, Channels, cur.rate, p.Ultrasound(), p.ultraLevel())
+			if !laserActive() {
+				// Over the card's rate, above everything Rate can carry, and only into the copy the
+				// upsampler made: the sink and the echo reference never hear it. Not on the Echo 4th
+				// gen, whose frame is no longer stereo here.
+				tone.mix(hw, Channels, cur.rate, p.Ultrasound(), p.ultraLevel())
+			}
 		}
 		if cur.bits == 32 {
 			wide = widenS16(to, wide[:0])
 			to = wide
 		}
-		// On a board whose card has more output lanes than the stereo mix (the Echo 4th gen, with a
-		// woofer on its own amplifier), turn the period into the card's multichannel frame, splitting
-		// it with a crossover; every other board returns it unchanged (expandOutput, output_*.go).
-		to = expandOutput(to, cur.rate)
 		if err := p.send(ctx, pb, to); err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -1181,9 +1197,14 @@ func (p *Player) Run(ctx context.Context) error {
 		if err == nil && d >= 0 {
 			p.ring.Store(&ringReading{written: w, frames: int64(d), at: at})
 			if softRef && echoref.InUse() {
-				// sent is post-tuning: only the upsampler, the ring ahead of it, and OutputExtra sit
-				// between sent and the speaker.
-				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+time.Duration(p.upLate.Load())))
+				// sent is post-tuning on the generic chain: only the upsampler, the ring ahead of it,
+				// and OutputExtra sit between sent and the speaker. On the Echo 4th gen the multi-driver
+				// tuning runs after sent, so its delay sits there too (p.tuneLate).
+				late := OutputExtra + time.Duration(p.upLate.Load())
+				if laserActive() {
+					late += time.Duration(p.tuneLate.Load())
+				}
+				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+late))
 			}
 		} else {
 			p.ring.Store(nil)
@@ -1462,6 +1483,15 @@ func (p *Player) fill(buf []byte) {
 			}
 			p.applied = want
 		}
+	}
+	// The Echo 4th gen renders in the output stage, not through p.chains, so tell its vendor tuning the
+	// dial position and temperature here instead.
+	if laserActive() {
+		share := float64(step) / VolumeSteps
+		if p.level != nil {
+			share = p.level[max(0, min(step, VolumeSteps))]
+		}
+		laserSetVolume(share, int(p.heat.Load()))
 	}
 
 	minStep := topLimitStep()

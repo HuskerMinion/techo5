@@ -251,6 +251,15 @@ type limits struct {
 // readLimits reads the "Multiband Limiter" and "Fullband Limiter" sections out of an AFE.cfg, which is
 // too large and too loosely written to want to parse whole.
 func readLimits(path string) (limits, error) {
+	return readLimitsNamed(path, "Multiband Limiter", "Fullband Limiter", true)
+}
+
+// readLimitsNamed is readLimits with the section names given, for a board (the Echo 4th gen, laser)
+// whose AFE.cfg carries a limiter per driver group under its own names ("Multiband Limiter LR" /
+// "Full Band Limiter LR", and the woofer's). wantThrottle reads the volume/temperature throttling
+// tables as readLimits does; a board whose throttling is laid out differently passes false and the
+// limiters keep the file's ceilings.
+func readLimitsNamed(path, mbName, fbName string, wantThrottle bool) (limits, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return limits{}, err
@@ -260,7 +269,7 @@ func readLimits(path string) (limits, error) {
 	for _, s := range []struct {
 		name string
 		into any
-	}{{"Multiband Limiter", &l.Multiband}, {"Fullband Limiter", &l.Fullband}} {
+	}{{mbName, &l.Multiband}, {fbName, &l.Fullband}} {
 		sec, err := section(b, s.name)
 		if err != nil {
 			return limits{}, fmt.Errorf("%s: %w", path, err)
@@ -270,8 +279,15 @@ func readLimits(path string) (limits, error) {
 		}
 	}
 
-	m, f := l.Multiband, l.Fullband
+	m := &l.Multiband
 	n := m.NumBands
+	// The vendor's filter bank is "always 4 bands and 3 cut-off frequencies": a group that uses fewer
+	// bands (the laser woofer's three) still lists the full set of cut-offs, so keep the n-1 the bands
+	// need and drop the rest.
+	if n >= 1 && len(m.Crossovers) > n-1 {
+		m.Crossovers = m.Crossovers[:n-1]
+	}
+	f := l.Fullband
 	switch {
 	case m.Bypass || f.Bypass:
 		// Bypassed limiters under a 17 dB bass lift would put it all on the driver.
@@ -299,8 +315,10 @@ func readLimits(path string) (limits, error) {
 	if f.ThresholdDB > 0 || f.ThresholdDB < -20 || f.ReleaseMs <= 0 {
 		return limits{}, fmt.Errorf("%s: the full-band limiter at %g dB, %g ms", path, f.ThresholdDB, f.ReleaseMs)
 	}
-	if err := readThrottling(b, &l); err != nil {
-		return limits{}, fmt.Errorf("%s: %w", path, err)
+	if wantThrottle {
+		if err := readThrottling(b, &l); err != nil {
+			return limits{}, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	return l, nil
 }
