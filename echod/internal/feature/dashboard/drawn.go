@@ -328,6 +328,9 @@ type session struct {
 	states   map[string]hass.LiveEntity
 	rendered map[int]string
 	pending  map[string]pending
+	// levels is the entities with a level call on its way, each with the newest level asked since
+	// (nil for none): callLevel's.
+	levels   map[string]*levelAsk
 	history  map[string][]point
 	graphs   map[string]int // entity to hours shown, for trimming its history
 	pictures map[string]shot
@@ -701,7 +704,7 @@ func (f *Feature) SetLevel(a Adjust, v float64) {
 		return
 	}
 	// A player's volume says nothing about whether it is playing: the tile keeps that.
-	s.call(a.Entity, domain, service, data, &pending{value: a.Label(v), on: v > a.Min, keepOn: a.Kind == "volume",
+	s.callLevel(a.Entity, levelAsk{domain, service, data}, &pending{value: a.Label(v), on: v > a.Min, keepOn: a.Kind == "volume",
 		kind: a.Kind, level: v})
 	// Drawn again once the hold is over, so a level Home Assistant never confirmed does not stay on the
 	// bar until something else redraws the page.
@@ -718,6 +721,64 @@ func (f *Feature) SetLevel(a Adjust, v float64) {
 // call runs a service for a tile, showing what it asked for until Home Assistant says otherwise.
 func (s *session) call(entity, domain, service string, data map[string]any, p *pending) {
 	s.callVia(entity, domain, service, data, p, nil)
+}
+
+// levelAsk is a level call: the service and what it is given.
+type levelAsk struct {
+	domain, service string
+	data            map[string]any
+}
+
+// callLevel is call for a level: one call to an entity's level at a time, and only the newest asked
+// since waiting behind it. A dial sends its level as it turns, and calls each on a goroutine of its
+// own can reach Home Assistant in either order: an older level landing last would leave the light
+// where the finger had already left it, and the levels in between are past by the time they could go.
+func (s *session) callLevel(entity string, ask levelAsk, p *pending) {
+	s.mu.Lock()
+	live := s.live
+	s.asked(entity, p)
+	_, busy := s.levels[entity]
+	if live != nil {
+		if s.levels == nil {
+			s.levels = map[string]*levelAsk{}
+		}
+		if busy {
+			s.levels[entity] = &ask
+		} else {
+			s.levels[entity] = nil
+		}
+	}
+	s.mu.Unlock()
+	s.publish()
+	if live == nil || busy {
+		return
+	}
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), tapWait(ask.domain, ask.service))
+			err := callService(live, ctx, ask.domain, ask.service, ask.data)
+			cancel()
+			s.mu.Lock()
+			next := s.levels[entity]
+			if next == nil {
+				delete(s.levels, entity)
+			} else {
+				s.levels[entity] = nil
+			}
+			if err != nil && next == nil {
+				delete(s.pending, entity)
+			}
+			s.mu.Unlock()
+			if err != nil {
+				slog.Warn("dashboard: a level failed", "service", ask.domain+"."+ask.service, "err", err)
+				s.publish()
+			}
+			if next == nil {
+				return
+			}
+			ask = *next
+		}
+	}()
 }
 
 // callService runs a service on Home Assistant; a variable so that a test can see what a tap asks for,
