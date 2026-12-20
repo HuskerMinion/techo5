@@ -235,7 +235,22 @@ class FakeUnit:
             return (0, sha(fs[m.group(1)]) + '  ' + m.group(1)) if m.group(1) in fs else (1, '')
         m = re.match(r'wc -c < (\S+)$', cmd)
         if m:
-            return 0, str(len(fs[m.group(1)]))
+            return (0, str(len(fs[m.group(1)]))) if m.group(1) in fs else (1, '')
+        m = re.match(r'sha256sum < (\S+)$', cmd)
+        if m:
+            return (0, sha(fs[m.group(1)]) + '  -') if m.group(1) in fs else (1, '')
+        m = re.match(r'\[ -f (\S+) \]$', cmd)
+        if m:
+            return (0 if m.group(1) in fs else 1), ''
+        m = re.match(r'cat (\S+\.state) 2>/dev/null \|\| true$', cmd)
+        if m:
+            return 0, fs.get(m.group(1), b'')
+        m = re.match(r'\{ \[ -x (\S+)/sbin/init \] \|\| \[ -L \S+ \]; \} && ', cmd)
+        if m:
+            d = m.group(1)
+            need = ('/sbin/init', '/usr/share/techo5/kernel/boot-cronos.img', '/usr/share/techo5/kernel/boot-cronos.img.sha256',
+                    '/etc/techo5/kernel-release')
+            return (0 if all(d + n in fs for n in need) else 1), ''
         if cmd.startswith('mkdir -p'):
             self.write_event('mkdir', cmd)
             return 0, ''
@@ -246,7 +261,7 @@ class FakeUnit:
                 data = data[:-1] + b'X'
             self.write_file(path, data)
             return 0, ''
-        m = re.match(r"printf '%s\\n' '(.*)' > (\S+)\.part && sync && mv -f \2\.part \2$", cmd)
+        m = re.match(r"printf '%s\\n' '(.*)' > (\S+)\.part && sync && mv -f \2\.part \2$", cmd, re.S)
         if m:
             self.write_file(m.group(2), m.group(1).encode() + b'\n')
             return 0, ''
@@ -937,18 +952,6 @@ class MoreRefusals(Base):
         self.unit.cid_after_reboot = 'ee' * 16
         self.refused('another eMMC id')
 
-    def test_chose_4_9_is_not_overwritten(self):
-        self.unit.fs[inst.KDIR + '/chose-4.9'] = b''
-        self.refused('restore --to-6.18')
-        self.no_unit_writes()
-        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
-
-    def test_bad_kernel_is_not_overwritten(self):
-        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % sha(IMG618)).encode()
-        self.refused('restore --to-6.18')
-        self.no_unit_writes()
-        self.assertIn(inst.KDIR + '/bad', self.unit.fs)
-
     def test_daemon_must_know_the_units_4_9_image(self):
         make_rootfs(self.rootfs, daemon=b'x' + inst.DAEMON_MARK)
         self.refused('does not know this unit', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
@@ -983,6 +986,122 @@ class MoreRefusals(Base):
     def test_dry_run_runs_no_sync(self):
         self.go(dry_run=True)
         self.assertFalse([c for c in self.unit.commands if 'sync' in c or 'drop_caches' in c])
+
+
+class Chose(Base):
+    def whole_slot(self):
+        fs = self.unit.fs
+        fs['/store/slots/618.state'] = b'good'
+        for n in ('/sbin/init', '/usr/share/techo5/kernel/boot-cronos.img', '/usr/share/techo5/kernel/boot-cronos.img.sha256',
+                  '/etc/techo5/kernel-release'):
+            fs['/store/slots/618' + n] = b'x'
+        fs[inst.FWDIR + '/' + FW_NAME] = FW
+
+    def marks(self, chose=True, bad=True):
+        if chose:
+            self.unit.fs[inst.KDIR + '/chose-4.9'] = b''
+        if bad:
+            self.unit.fs[inst.KDIR + '/bad'] = ('%s\n%s\n' % ('a' * 64, sha(IMG618))).encode()
+
+    def test_whole_slot_and_fpga_points_to_restore(self):
+        self.whole_slot()
+        for chose, bad in ((True, False), (False, True)):
+            self.unit.fs.pop(inst.KDIR + '/chose-4.9', None)
+            self.unit.fs.pop(inst.KDIR + '/bad', None)
+            self.marks(chose, bad)
+            self.refused('restore --to-6.18', choose_618=True)
+            self.no_unit_writes()
+        self.assertIn(inst.KDIR + '/bad', self.unit.fs)
+
+    def test_slot_but_no_fpga_goes_the_typed_way(self):
+        self.whole_slot()
+        del self.unit.fs[inst.FWDIR + '/' + FW_NAME]
+        self.marks()
+        self.refused('--choose-618')
+        self.no_unit_writes()
+
+    def test_slot_not_good_or_incomplete_goes_the_typed_way(self):
+        for damage in ('state', 'init'):
+            self.whole_slot()
+            if damage == 'state':
+                self.unit.fs['/store/slots/618.state'] = b'trial 2'
+            else:
+                del self.unit.fs['/store/slots/618/sbin/init']
+            self.unit.fs.pop(inst.KDIR + '/chose-4.9', None)
+            self.marks()
+            self.refused('--choose-618')
+
+    def test_no_slot_without_the_word_is_refused(self):
+        self.marks()
+        self.refused('--choose-618')
+        self.no_unit_writes()
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_typed_word_text_and_wrong_word(self):
+        self.marks()
+        with unittest.mock.patch.object(inst, 'interactive', lambda: True), \
+                unittest.mock.patch('builtins.input', lambda prompt: 'no') as _:
+            self.refused('nothing was changed')
+        self.no_unit_writes()
+        with unittest.mock.patch.object(inst, 'interactive', lambda: True), \
+                unittest.mock.patch('builtins.input', lambda prompt: 'CHOOSE-6.18'):
+            self.go()
+        out = self.out.getvalue()
+        self.assertIn('chose 4.9 before', out)
+        self.assertIn('clears that earlier choice', out)
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+
+    def test_flag_answers_and_records_go_after_a_good_flash(self):
+        self.marks()
+        self.go(choose_618=True)
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertEqual(self.unit.fs[inst.KDIR + '/bad'].split(), [b'a' * 64])
+        kinds = [e[0] for e in self.unit.events]
+        rm_at = max(n for n, e in enumerate(self.unit.events) if e[0] == 'rm' and 'chose-4.9' in e[1])
+        self.assertGreater(rm_at, kinds.index('part'))
+        self.assertIn('earlier 4.9 choice is cleared', self.out.getvalue())
+
+    def test_only_bad_entry_removes_the_file_when_empty(self):
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % sha(IMG618)).encode()
+        self.go(choose_618=True)
+        self.assertNotIn(inst.KDIR + '/bad', self.unit.fs)
+
+    def test_records_kept_when_the_flash_fails(self):
+        self.marks()
+        self.unit.corrupt_boot_write = 1
+        self.refused('4.9 image is back', choose_618=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertIn(sha(IMG618).encode(), self.unit.fs[inst.KDIR + '/bad'])
+
+    def test_records_kept_by_a_stop_before_the_flash(self):
+        self.marks()
+        self.unit.fail_cmds = {'sync; sleep 2; sync'}
+        self.unit.on_exec = lambda cmd: (_ for _ in ()).throw(KeyboardInterrupt) if cmd.startswith('cp ') else None
+        self.refused('do NOT reboot', choose_618=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_records_kept_by_abort(self):
+        self.marks()
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
+        self.go(abort=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertIn(inst.KDIR + '/bad', self.unit.fs)
+
+    def test_dry_run_notes_and_writes_nothing(self):
+        self.marks()
+        self.go(dry_run=True)
+        self.no_unit_writes()
+        out = self.out.getvalue()
+        self.assertIn('CHOOSE-6.18', out)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_a_failed_clear_is_a_note_not_a_failure(self):
+        self.marks(bad=False)
+        orig = self.unit.dispatch
+        self.unit.dispatch = lambda c, d, s: (1, '') if c.startswith('rm -f %s/chose-4.9' % inst.KDIR) else orig(c, d, s)
+        self.go(choose_618=True)
+        self.assertIn('could not clear the earlier 4.9 choice', self.out.getvalue())
 
 
 class Interrupt(Base):

@@ -398,6 +398,7 @@ class Install:
         self.cid = ''
         self.wrote = False
         self.rebooting = False
+        self.clear_choice = False
         self.daemon_pins = set()
         self.version = ''
         self.record = ''
@@ -818,16 +819,86 @@ class Install:
             fail('the unit at this address is not the one the checks ran on (serial or eMMC id changed). '
                  'Nothing more was written; look at it, and run --abort if the unit is the right one')
 
-    def check_chose(self):
-        """A unit that chose 4.9 on purpose, or whose 6.18 kernel failed before, is not put on 6.18 by this
-        installer: `techo5 tools kernel restore --to-6.18` (newer releases) is the way, and it clears those
-        records itself. They are never deleted here."""
-        way = ('This unit chose 4.9 on purpose, or this 6.18 kernel failed its trial on it before (%s). Do not '
-               'install over that: use, on the unit, techo5 tools kernel restore --to-6.18')
+    def chose_records(self):
+        """What says this unit should stay on 4.9: the owner's chose-4.9 mark, and this kernel in the bad list."""
+        found = []
         if self.exists(KDIR + '/chose-4.9'):
-            fail(way % (KDIR + '/chose-4.9 exists'))
+            found.append(KDIR + '/chose-4.9 exists')
         if self.exists(KDIR + '/bad') and self.boot_sha in self.text('cat %s/bad' % KDIR).split():
-            fail(way % ('this kernel is in %s/bad' % KDIR))
+            found.append('this kernel is in %s/bad' % KDIR)
+        return found
+
+    def restore_would_work(self):
+        """Whether `techo5 tools kernel restore --to-6.18` can take this unit back: a whole 6.18 slot that
+        committed good (its release init, its carried boot-cronos.img and .sha256) and the stored mic FPGA program,
+        as that command checks. None when it cannot, else the slot."""
+        name, length, sha = self.load_known_fpga()
+        fw = '%s/%s' % (FWDIR, name)
+        if not (self.ok('[ -f %s ]' % fw) and self.text('wc -c < %s' % fw).strip() == str(length)
+                and self.text('sha256sum < %s' % fw).split()[:1] == [sha]):
+            return None
+        for s in ('618', '618b'):
+            d = '/store/slots/%s' % s
+            if self.text('cat %s.state 2>/dev/null || true' % d).strip() != 'good':
+                continue
+            if self.ok('{ [ -x %s/sbin/init ] || [ -L %s/sbin/init ]; } && '
+                       '[ -f %s/usr/share/techo5/kernel/boot-cronos.img ] && '
+                       '[ -f %s/usr/share/techo5/kernel/boot-cronos.img.sha256 ] && [ -f %s/etc/techo5/kernel-release ]'
+                       % (d, d, d, d, d)):
+                return s
+        return None
+
+    def check_chose(self):
+        """A unit that chose 4.9 on purpose, or whose 6.18 kernel failed before, is not put on 6.18 behind its back.
+        When `techo5 tools kernel restore --to-6.18` would work, that is the way, and it clears those records
+        itself. When it would not (no whole good 6.18 slot, or no stored FPGA program), running this installer is
+        the owner's choice of 6.18: a typed confirmation (--choose-618 for scripts), and the records are removed
+        only once the 6.18 kernel is written and read back, so a stop, a failure or --abort keeps them."""
+        found = self.chose_records()
+        self.clear_choice = False
+        if not found:
+            return
+        why = '; '.join(found)
+        slot = self.restore_would_work()
+        if slot:
+            fail('This unit chose 4.9 on purpose, or this 6.18 kernel failed its trial on it before (%s). Its 6.18 '
+                 'slot %s is still whole: use, on the unit, techo5 tools kernel restore --to-6.18' % (why, slot))
+        lines = ['This unit chose 4.9 before, or this 6.18 kernel failed its trial on it (%s),' % why,
+                 'and techo5 tools kernel restore --to-6.18 cannot take it back (no whole 6.18 slot or no stored',
+                 'FPGA program). Going on clears that earlier choice once the 6.18 kernel is written.']
+        if self.dry:
+            for l in lines:
+                note(l)
+            note('dry run: a real run asks to type CHOOSE-6.18 (or --choose-618) here')
+        elif not getattr(self.a, 'choose_618', False):
+            if not interactive():
+                fail('%s\nNobody is at the terminal to answer: pass --choose-618 to go on without asking, or use '
+                     'a unit whose 6.18 slot is whole' % '\n'.join(lines))
+            for l in lines:
+                print('   ' + l)
+            if input('   Type CHOOSE-6.18 to go on: ').strip() != 'CHOOSE-6.18':
+                fail('stopped; nothing was changed on the unit')
+        self.clear_choice = True
+
+    def clear_chose_records(self):
+        """After the 6.18 kernel is written and read back: the chose-4.9 mark and this kernel's bad entry go, each
+        checked. A failure here leaves a 6.18 unit whose updates refuse until they are gone: said, not fatal."""
+        try:
+            self.run('rm -f %s/chose-4.9 && sync' % KDIR, 'removing the chose-4.9 mark')
+            if self.exists(KDIR + '/bad'):
+                keep = [l for l in self.text('cat %s/bad' % KDIR).split() if l != self.boot_sha]
+                if keep:
+                    self.put_text(KDIR + '/bad', '\n'.join(keep))
+                else:
+                    self.run('rm -f %s/bad && sync' % KDIR, 'removing the bad list')
+            left = self.chose_records()
+        except Fail as e:
+            left = [str(e)]
+        if left:
+            note('could not clear the earlier 4.9 choice (%s): 6.18 runs, but its updates refuse until it is gone; '
+                 'on the unit remove %s/chose-4.9 and this kernel\'s line in %s/bad' % ('; '.join(left), KDIR, KDIR))
+        else:
+            note('the earlier 4.9 choice is cleared')
 
     def read_partition(self, dest):
         """The boot partition into a file, checked: 16 MiB, a boot image, one this installer pins."""
@@ -1068,7 +1139,8 @@ class Install:
                  % (KDIR, KDIR, self.state_line()))
             return
         self.verify_identity()
-        self.check_chose()
+        if not self.clear_choice and self.chose_records():
+            self.check_chose()
         if self.exists(KDIR + '/state'):
             fail('%s/state exists; run --abort first' % KDIR)
         try:
@@ -1185,6 +1257,8 @@ class Install:
                 fail('the write failed AND the 4.9 image could not be put back; the boot partition is unknown. '
                      'Do NOT reboot. Run --abort (%s); if that fails too: %s' % (self.abort_command(), RESCUE))
         note('flash OK: read-back matches %s. The unit has not been rebooted yet' % self.boot_sha[:12])
+        if self.clear_choice:
+            self.clear_chose_records()
 
     # -------------------------------------------------------------- 8. reboot, wait, 9. check
 
@@ -1414,6 +1488,10 @@ def parse_args(argv=None):
     ap.add_argument('--rootfs-sha256', help='the SHA-256 you expect of --rootfs')
     ap.add_argument('--dry-run', action='store_true', help='run every read-only check and say what would be written; write nothing')
     ap.add_argument('--yes', action='store_true', help='do not ask before the first write (for scripts)')
+    ap.add_argument('--choose-618', action='store_true',
+                    help='answers the CHOOSE-6.18 question for a script: the unit chose 4.9 before (or this kernel '
+                         'failed on it) and restore --to-6.18 cannot take it back; the records are cleared once the '
+                         '6.18 kernel is written')
     ap.add_argument('--abort', action='store_true', help='on 4.9: put the verified 4.9 boot image back and remove the kernel trial')
     ap.add_argument('--wait-seconds', type=int, default=WAIT_SECONDS, help='how long to wait for 6.18 after the reboot (default %d)' % WAIT_SECONDS)
     ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
