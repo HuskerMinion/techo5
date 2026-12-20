@@ -47,8 +47,12 @@ const (
 	CancelOnMix = true
 
 	laserMicDevice = 8 // UL8, eTDM1's static capture tap
-	// laserMicChannels: slots 0..5, the six microphones. The two aux slots (6,7) are not read.
-	laserMicChannels = 6
+	// laserMicChannels is the full eTDM1 frame width, 8. eTDM1-in is a FIXED 8-slot, 32-bit DSP_A frame
+	// (the DT pins it), so the capture MUST be opened at 8 channels: asking for 6 does not narrow the
+	// DMA, it misaligns it (every other slot lands in the wrong channel -> alternating full-scale
+	// garbage, measured 2026-12-20). The stream is therefore 8 wide and micUse (Mics=6) takes the first
+	// six -- slots 0..5, the microphones; the two aux slots (6,7) are opened but left out of the frame.
+	laserMicChannels = 8
 	laserMicRate     = 96000
 )
 
@@ -88,9 +92,10 @@ var laserControls = []athenaControl{
 	{"Ch3 Digital Capture Vol B", 201},
 }
 
-// laserKernel captures the six microphones on UL8 (micChannels of them) and carries the software
-// reference in the two channels after them (RefFirst, Refs): there is no loopback device or in-stream
-// reference to open (refDevice -1, streamRef nil), so softRef holds throughout.
+// laserKernel captures UL8's full 8-slot frame (micChannels) and uses the first Mics of it (micUse);
+// the software reference is carried in the two output channels after the microphones (RefFirst, Refs):
+// there is no loopback device or in-stream reference to open (refDevice -1, streamRef nil), so softRef
+// holds throughout.
 var laserKernel = athenaKernel{
 	micDevice:   laserMicDevice,
 	micChannels: laserMicChannels,
