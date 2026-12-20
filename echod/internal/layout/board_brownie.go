@@ -1,4 +1,4 @@
-//go:build dot && cannoli && brownie
+//go:build dot && cannoli && brownie && !laser
 
 package layout
 

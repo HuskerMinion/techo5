@@ -1,0 +1,213 @@
+//go:build dot && cannoli && brownie && laser
+
+package speaker
+
+import (
+	"encoding/binary"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
+)
+
+// The card is DLM, four slots at 96 kHz, with Fire OS's routes, and DL2 taken off the amplifiers.
+func TestLaserPlaysThroughDLM(t *testing.T) {
+	f := formatFor(OutputSpeaker)
+	if f.rate != 96000 || f.chans() != 4 || PlaybackDevice != 0 {
+		t.Errorf("rate %d, %d channels, device %d", f.rate, f.chans(), PlaybackDevice)
+	}
+	want := []kctl{
+		{name: "O04 I22 Switch", level: 1}, {name: "O05 I23 Switch", level: 1},
+		{name: "O06 I24 Switch", level: 1}, {name: "O07 I25 Switch", level: 1},
+		{name: "O04 I40 Switch", level: 0}, {name: "O05 I41 Switch", level: 0},
+	}
+	if !slices.EqualFunc(f.open, want, func(a, b kctl) bool { return a.name == b.name && a.level == b.level }) {
+		t.Errorf("routes %v", f.open)
+	}
+	slots, plain := boardSplit()
+	if !slices.Equal(slots, []int{0, 1, 2, -1}) || plain == nil || plain.Drivers() != 3 {
+		t.Errorf("slots %v", slots)
+	}
+}
+
+// The curve is the board's music row through the audio policy's default speaker curve.
+func TestTheLaserCurveIsItsOwnRow(t *testing.T) {
+	pts := [][2]float64{{1, -58}, {20, -40}, {60, -17}, {100, 0}}
+	for s, idx := range builtinMusicRows["laser"] {
+		want := float64(mute)
+		if idx >= 1 {
+			for k := 1; k < len(pts); k++ {
+				if float64(idx) <= pts[k][0] {
+					a, b := pts[k-1], pts[k]
+					want = a[1] + (float64(idx)-a[0])*(b[1]-a[1])/(b[0]-a[0])
+					break
+				}
+			}
+		}
+		if got := laserCurve[s]; math.Abs(got-want) > 0.006 {
+			t.Errorf("step %d (index %d): %g dB, want %.2f", s, idx, got, want)
+		}
+	}
+}
+
+// stereoTone is a period of a tone on both channels at level, as fill leaves it for the card.
+func stereoTone(hz, level float64, at int) []byte {
+	b := make([]byte, period*Channels*2)
+	for j := range period {
+		v := int16(level * full * math.Sin(2*math.Pi*hz*float64(at+j)/Rate))
+		binary.LittleEndian.PutUint16(b[j*4:], uint16(v))
+		binary.LittleEndian.PutUint16(b[j*4+2:], uint16(v))
+	}
+	return b
+}
+
+// slotRMS is each slot's level in dB of full scale, from the card's periods.
+func slotRMS(periods [][]byte, channels int) []float64 {
+	sum := make([]float64, channels)
+	n := 0
+	for _, p := range periods {
+		for i := 0; i+2*channels <= len(p); i += 2 * channels {
+			for c := range channels {
+				v := float64(int16(binary.LittleEndian.Uint16(p[i+2*c:]))) / full
+				sum[c] += v * v
+			}
+			n++
+		}
+	}
+	out := make([]float64, channels)
+	for c := range out {
+		out[c] = 10 * math.Log10(sum[c]/float64(n)+1e-30)
+	}
+	return out
+}
+
+// Untuned, the crossover alone splits the band: bass to the woofer, treble to the tweeters, and the
+// fourth slot silent.
+func TestTheLaserUntunedSplitsTheBand(t *testing.T) {
+	p := New()
+	if p.split != nil {
+		t.Skip("this machine has a tuning where the speaker looks")
+	}
+	for _, c := range []struct {
+		hz          float64
+		loud, quiet []int
+	}{{100, []int{2}, []int{0, 1}}, {8000, []int{0, 1}, []int{2}}} {
+		var out [][]byte
+		for k := range 20 {
+			out = append(out, p.spreadDrivers(stereoTone(c.hz, 0.1, k*period), 4, false, nil))
+		}
+		rms := slotRMS(out[10:], 4)
+		for _, l := range c.loud {
+			for _, q := range c.quiet {
+				if rms[l]-rms[q] < 30 {
+					t.Errorf("%g Hz: slot %d at %.1f dB, slot %d at %.1f", c.hz, l+1, rms[l], q+1, rms[q])
+				}
+			}
+		}
+		if rms[3] > -200 {
+			t.Errorf("%g Hz: the fourth slot at %.1f dB", c.hz, rms[3])
+		}
+	}
+}
+
+// A tuning laid out as the Echo 4th gen's (testdata/laser-tuning, flat but for made-up crossovers and
+// limiters, or the unit's own where ASP_LASER_DIR names a copy of its audio-algorithms): a period of music
+// goes through it to the drivers, and the card gets the drivers rather than the crossover alone, also after
+// the tuning is switched off and on again.
+func TestTheLaserTunedPeriodReachesTheDrivers(t *testing.T) {
+	dir := os.Getenv("ASP_LASER_DIR")
+	if dir == "" {
+		dir = filepath.Join("testdata", "laser-tuning")
+	}
+	tun, err := asp.LoadSet(dir, asp.Laser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New()
+	p.attachTuning(tun)
+	if p.split == nil || !p.hasTuning() || p.tuneDelay <= 0 {
+		t.Fatalf("the tuning did not attach: split %v, delay %v", p.split != nil, p.tuneDelay)
+	}
+	p.on.Store(true)
+	p.outNow.Store(OutputSpeaker)
+	p.SetVolume(VolumeSteps / 2)
+	buf := make([]byte, period*Channels*2)
+	// play sends n periods of a tone on the given sides (0 left, 1 right) and returns what the card gets.
+	play := func(hz float64, n int, sides []int, reset int) [][]byte {
+		var out [][]byte
+		for k := range n {
+			if k == reset {
+				p.SetASP(false)
+				p.SetASP(true)
+			}
+			tone := stereoTone(hz, 0.3, k*period)
+			samples := make([]int16, period*Channels)
+			for i := range samples {
+				if slices.Contains(sides, i%Channels) {
+					samples[i] = int16(binary.LittleEndian.Uint16(tone[i*2:]))
+				}
+			}
+			p.mu.Lock()
+			p.pending = append(p.pending, samples...) // Play drops it without a device
+			p.mu.Unlock()
+			p.driven = false
+			p.fill(buf)
+			if !p.driven {
+				t.Fatal("a tuned period did not go through the split")
+			}
+			out = append(out, p.spreadDrivers(buf, 4, true, nil))
+		}
+		return out
+	}
+	rms := slotRMS(play(100, 30, []int{0, 1}, 10)[15:], 4)
+	if rms[2] < -40 || rms[2]-rms[0] < 20 || rms[2]-rms[1] < 20 {
+		t.Errorf("100 Hz tuned: slots at %.1f dB", rms)
+	}
+	// Each side stays its own through the tuning: one side alone plays on its own tweeter only.
+	for side := range 2 {
+		rms = slotRMS(play(8000, 30, []int{side}, -1)[15:], 4)
+		if rms[side] < -40 || rms[side]-rms[1-side] < 20 {
+			t.Errorf("8 kHz on side %d alone, tuned: slots at %.1f dB", side+1, rms)
+		}
+	}
+}
+
+// The idle gate reaches both amplifiers, the tweeters' and the woofer's, for a sleep and for a wake, and
+// one that fails does not keep the other from being written.
+func TestTheLaserIdleGateMovesBothAmplifiers(t *testing.T) {
+	type write struct {
+		addr uint8
+		play bool
+	}
+	var got []write
+	var failing uint8
+	was, wasGlob := ampSetAt, brownieMAX98396Glob
+	ampSetAt = func(addr uint8, play bool) error {
+		got = append(got, write{addr, play})
+		if addr == failing {
+			return errors.New("no answer")
+		}
+		return nil
+	}
+	brownieMAX98396Glob = filepath.Join(t.TempDir(), "none")
+	t.Cleanup(func() { ampSetAt, brownieMAX98396Glob = was, wasGlob })
+	if idleGate == nil || !idleGate.set(false) || !idleGate.set(true) {
+		t.Fatal("the gate did not move the amplifiers")
+	}
+	if want := []write{{0x2c, false}, {0x2d, false}, {0x2c, true}, {0x2d, true}}; !slices.Equal(got, want) {
+		t.Errorf("the gate wrote %v, want %v", got, want)
+	}
+	for _, failing = range []uint8{0x2c, 0x2d} {
+		got = nil
+		if idleGate.set(true) {
+			t.Errorf("a wake with %#02x failing counted as made", failing)
+		}
+		if len(got) != 2 {
+			t.Errorf("with %#02x failing the gate wrote %v", failing, got)
+		}
+	}
+}

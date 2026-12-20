@@ -1,4 +1,4 @@
-//go:build !(dot && cannoli) || churro
+//go:build !(dot && cannoli) || churro || laser
 
 package mic
 

@@ -215,19 +215,35 @@ func brownieIdleGate() *ampGate {
 	return &ampGate{state: tas5805m{}}
 }
 
-// tas5805m is the idle gate's state (idleGate): Deep Sleep, or Play again.
-type tas5805m struct{}
+// tas5805m is the idle gate's state (idleGate): Deep Sleep, or Play again, for the amplifier at ampAddr
+// and, on a board with two (the Echo 4th gen, paths_laser.go), the one at second as well.
+type tas5805m struct{ second uint8 }
 
-func (tas5805m) set(play bool) error {
+// set moves every amplifier, also after one of them failed: the gate counts a sleep that failed as
+// asleep and a wake that failed as not made (ampSleep, ampWake), and either way its next wake goes to
+// each of them again, where one already playing is left alone (ampSetState).
+func (t tas5805m) set(play bool) error {
 	if brownieMAX98396() {
 		return nil
 	}
-	b, err := i2c.Open(ampBus, ampAddr, true)
+	err := ampSetAt(ampAddr, play)
+	if t.second != 0 {
+		err = errors.Join(err, ampSetAt(t.second, play))
+	}
+	return err
+}
+
+// ampSetAt is ampSetState on the amplifier at addr; a variable for the tests, which have no bus.
+var ampSetAt = func(addr uint8, play bool) error {
+	b, err := i2c.Open(ampBus, addr, true)
 	if err != nil {
 		return err
 	}
 	defer b.Close()
-	return ampSetState(b, play)
+	if err := ampSetState(b, play); err != nil {
+		return fmt.Errorf("the amplifier at %#02x: %w", addr, err)
+	}
+	return nil
 }
 
 // ampSetState moves the amplifier to Deep Sleep or to Play, and for Play waits until it says it is

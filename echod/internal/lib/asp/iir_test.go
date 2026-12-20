@@ -607,6 +607,30 @@ func TestAnExcursionLimiterWithoutItsModelIsRefused(t *testing.T) {
 	}
 }
 
+// A limiter of three bands keeps three crossovers only on the Echo 4th gen (readLimitsNamed's fewerBands):
+// the Dot 5's set refuses such a file, as before the Echo 4th gen's set was added.
+func TestADot5LimiterOfThreeBandsIsRefused(t *testing.T) {
+	afe := fmt.Sprintf(cannoliAFE, "false")
+	for _, r := range [][2]string{
+		{`"Num Bands"         : 4,`, `"Num Bands"         : 3,`},
+		{`[0.0, 0.0, 0.0, 0.0]`, `[0.0, 0.0, 0.0]`},
+		{`[500.0, 300.0, 200.0, 200.0]`, `[500.0, 300.0, 200.0]`},
+		{`[-2.0, -1.0, -1.0, -1.0]`, `[-2.0, -1.0, -1.0]`},
+	} {
+		if !strings.Contains(afe, r[0]) {
+			t.Fatalf("cannoliAFE has no %s", r[0])
+		}
+		afe = strings.ReplaceAll(afe, r[0], r[1])
+	}
+	dir := cannoliDir(t, []iirSection{flat}, nil)
+	if err := os.WriteFile(filepath.Join(dir, Cannoli.Limits), []byte(afe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSet(dir, Cannoli); err == nil {
+		t.Error("a three-band limiter with three crossovers loaded")
+	}
+}
+
 // The real Echo Dot 4th gen tuning (ECHOLOCAL_VENDOR_DIR, ECHOLOCAL_VENDOR_SET=cannoli), whose AFE.cfg
 // turns the excursion limiter on: with the driver EQ's bass lift on it, the loudest bass there is comes
 // out with the modeled cone at the file's threshold, no further past it than the vendor's own limiter

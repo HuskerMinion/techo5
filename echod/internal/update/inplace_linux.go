@@ -30,7 +30,8 @@ import (
 var (
 	// inPlaceBoard is true on the boards whose store may hold one slot only. Every other board
 	// keeps the A/B install.
-	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie" || archSuffix == "-churro"
+	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie" || archSuffix == "-laser" ||
+		archSuffix == "-churro"
 
 	// inPlaceSuffix names which in-place board this binary was built for, as a variable so a test
 	// can exercise each board's guide text without rebuilding.
@@ -108,6 +109,13 @@ var (
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
 	}
+	// laserGuide: the Echo 4th gen installs as the Echo Dot 4th gen does, Fire OS kept in slot A and the
+	// store on userdata, under a guide of its own in techo5-dot.
+	laserGuide = boardGuide{
+		doc:        "docs/install-laser.md",
+		inPlace:    "Updates with Fire OS kept (in place)",
+		techo5Only: "TECHO5 only",
+	}
 	// churroGuide: the Echo Pop installs with its slots on volumes of their own (userdata and system_b),
 	// so its updates go to the other slot; an in-place install waits on the ramdisk side (slotctl
 	// inplace-apply on boot_b, /run/techo5/inplace), and until then stops at the check for it
@@ -126,6 +134,8 @@ func inPlaceGuide() boardGuide {
 		return brownieGuide
 	case "-churro":
 		return churroGuide
+	case "-laser":
+		return laserGuide
 	}
 	return cannoliGuide
 }

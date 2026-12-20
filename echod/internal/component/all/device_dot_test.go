@@ -4,6 +4,7 @@ package all
 
 import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
@@ -90,16 +91,21 @@ func noProxyConnections() []string {
 }
 
 // presence, presence_detection and presence_sensitivity are put up where the speaker and the microphones
-// can see motion by ultrasound (feature/ultrasound): the Echo Dot 5th gen. So are wake_direction and its
-// switch, send_wake_direction, which need the array's measured geometry (feature/detect/direction.go).
+// can see motion by ultrasound (feature/ultrasound): the Echo Dot 5th gen's family. wake_direction and its
+// switch, send_wake_direction, are put up where the array's geometry was measured (mic.HasDirection,
+// feature/detect/direction.go): not on the Echo 4th gen yet.
 //
 // The Echo Pop has neither: its speaker and microphones run at 48 kHz, too low for the tone
 // (feature/ultrasound), and its microphones' positions have not been measured.
 func presence() []string {
+	var ids []string
 	if layout.Cannoli() && !layout.Churro() {
-		return []string{"presence", "presence_detection", "presence_sensitivity", "wake_direction", "send_wake_direction"}
+		ids = append(ids, "presence", "presence_detection", "presence_sensitivity")
 	}
-	return nil
+	if mic.HasDirection() {
+		ids = append(ids, "wake_direction", "send_wake_direction")
+	}
+	return ids
 }
 
 // headphone_jack_sleep is put up where there is a jack (hardware/speaker/jack.go): not on the Echo Input.
