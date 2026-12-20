@@ -712,7 +712,10 @@ stays on the unit beside it, and the installer keeps the unit's 4.9 boot image i
 - **Back to 6.18 later:** on 4.9, `techo5 tools kernel restore --to-6.18`, then reboot. It puts back the
   6.18 kernel from the 6.18 system still on the unit, on trial: if 6.18 does not settle within three
   starts, the unit goes back to 4.9 by itself. If no 6.18 system is left on the unit, run the installer
-  again.
+  again: on a unit where you chose 4.9 it asks you to type `CHOOSE-6.18` first (`--choose-618` in a
+  script), and clears that choice once 6.18 answers. If 6.18 did not answer before the installer ended, it
+  prints a `--finish-choice` command: run it once the unit is on 6.18, and it clears the choice after
+  checking that it is the same unit.
 - **During the install, before the switch or while 4.9 still answers:**
   `python3 tools/install-cronos618.py --host <address> --abort`.
 
