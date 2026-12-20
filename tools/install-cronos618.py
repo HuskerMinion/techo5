@@ -166,7 +166,9 @@ QUIESCE_SCRIPT = (
     '  [ -e /proc/$p ] || { rm -f $f; exit 0; }\n'
     "  c=$(tr '\\000' ' ' < /proc/$p/cmdline) || exit 1\n"
     '  if [ -n "$c" ]; then\n'
-    "    case \"$c\" in *'of=%s'*) kill -9 $p 2>/dev/null;; *) rm -f $f; exit 0;; esac\n"
+    # The writer is dd (or the shell about to exec it) with exactly this of= as a whole argument: the
+    # spaces around it keep of=/dev/mmcblk0p90 or a longer path from passing for it.
+    "    case \" $c \" in *' of=%s '*) kill -9 $p 2>/dev/null;; *) rm -f $f; exit 0;; esac\n"
     '  fi\n'
     '  sleep 1\n'
     'done\n'
@@ -1105,6 +1107,9 @@ class Install:
         else:
             cmd = pre + 'dd of=%s bs=1048576 conv=fsync' % BOOT_DEV
         rc, _ = self.unit.exec(cmd, stdin=stdin, timeout=600, shield=True)
+        if rc == 0:
+            # dd has ended: its record goes, so a later process with the same pid is never taken for it.
+            self.unit.exec('rm -f %s' % DD_PIDFILE)
         if rc != 0 and not self.quiesce():
             # An error, a lost connection or a timeout does not say whether the write is still going: until it is
             # positively stopped nothing is read back, restored or removed.

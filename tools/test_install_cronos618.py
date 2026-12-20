@@ -406,7 +406,10 @@ class HappyPath(Base):
         self.assertLess(state_at, part_at)
         self.assertEqual(kinds.count('part'), 1)
         self.assertEqual(kinds[-1], 'reboot')
-        self.assertEqual([k for k in kinds[part_at:]], ['part', 'reboot'][:len(kinds[part_at:])])
+        # after the boot write only the writer record goes (/tmp) and then the reboot
+        self.assertEqual([k for k in kinds[part_at:]], ['part', 'rm', 'reboot'][:len(kinds[part_at:])])
+        rm_after = [e for e in u.events[u.events.index(next(e for e in u.events if e[0] == 'part')):] if e[0] == 'rm']
+        self.assertTrue(all(inst.DD_PIDFILE in e[1] for e in rm_after), rm_after)
         # results
         self.assertEqual(bytes(u.part[:len(IMG618)]), IMG618)
         self.assertEqual(u.fs[inst.WAY_BACK], IMG49)
@@ -1510,6 +1513,11 @@ class RealShell(Base):
         self.assertEqual(run().returncode, 0)                       # a process that is not our writer: left alone
         self.assertIsNone(other.poll())
         self.assertFalse(os.path.exists(pidfile))
+        near = sleeper('of=%s/dev/mmcblk0p90' % root)               # a longer path is not our writer
+        self.addCleanup(near.kill)
+        open(pidfile, 'w').write('%d\n' % near.pid)
+        self.assertEqual(run().returncode, 0)
+        self.assertIsNone(near.poll())
         ours = sleeper('of=%s/dev/mmcblk0p9' % root)
         self.addCleanup(ours.kill)
         open(pidfile, 'w').write('%d\n' % ours.pid)
