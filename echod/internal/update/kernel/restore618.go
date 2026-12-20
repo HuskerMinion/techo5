@@ -250,6 +250,17 @@ func RestoreTo618(p Paths) error {
 		return fmt.Errorf("no whole 6.18 slot is left on the store (%s); run the 6.18 installer", strings.Join(why, "; "))
 	}
 
+	// Whether the owner's choice is there, from a checked Lstat, before anything is written: anything but
+	// "not there" stops here, with nothing staged ([review]), and removeFileErr below then has a path it can
+	// really remove.
+	var had bool
+	switch _, err := os.Lstat(p.file(chose49)); {
+	case err == nil:
+		had = true
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("the 4.9 choice (%s) cannot be read: %w", chose49, err)
+	}
+
 	// 1. keep the 4.9 image and the slot to go back to.
 	if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
 		if err := writeFile(p.file("way-back-4.9.img"), prev); err != nil {
@@ -286,15 +297,6 @@ func RestoreTo618(p Paths) error {
 		return fmt.Errorf("slot %s was not made the next 6.18 slot: active618 reads %q (%v)", slot, shWord(b), err)
 	}
 	// 4. the owner's choice.
-	// Whether the choice is there, from a checked Lstat: anything but "not there" is an error, not a choice
-	// that is absent (removeFileErr below then has a path it can really remove).
-	var had bool
-	switch _, err := os.Lstat(p.file(chose49)); {
-	case err == nil:
-		had = true
-	case !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("the 4.9 choice (%s) cannot be read: %w", chose49, err)
-	}
 	wasBad := p.bad()[sum]
 	if wasBad {
 		if err := p.clearBad(sum); err != nil {

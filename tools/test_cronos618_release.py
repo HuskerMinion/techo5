@@ -61,9 +61,6 @@ class FpgaProgram(unittest.TestCase):
         self.assertNotEqual(self.run_check(['./usr/local/bin/techo5', './lib/firmware/i2s_to_spi_4ch_v208.bin']), 0)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class Cronos49PinCheck(unittest.TestCase):
     """release.ps1 refuses a 2nd gen Show 5 4.9 boot image the kernel package does not pin."""
@@ -82,3 +79,7 @@ class Cronos49PinCheck(unittest.TestCase):
                   '3af79f059e23ca89a0529b158c009752babd9b3ef0f761ed1f0846016c93aff1',
                   '795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531'):
             self.assertIn('"%s"' % h, block)
+
+
+if __name__ == '__main__':
+    unittest.main()
