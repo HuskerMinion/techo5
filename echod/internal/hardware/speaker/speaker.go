@@ -1155,6 +1155,10 @@ func (p *Player) Run(ctx context.Context) error {
 			wide = widenS16(to, wide[:0])
 			to = wide
 		}
+		// On a board whose card has more output lanes than the stereo mix (the Echo 4th gen, with a
+		// woofer on its own amplifier), turn the period into the card's multichannel frame, splitting
+		// it with a crossover; every other board returns it unchanged (expandOutput, output_*.go).
+		to = expandOutput(to, cur.rate)
 		if err := p.send(ctx, pb, to); err != nil {
 			if ctx.Err() != nil {
 				return nil

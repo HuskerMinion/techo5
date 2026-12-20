@@ -20,27 +20,38 @@ const (
 	OutputBoth      Output = "both"
 )
 
-// The Echo Dot 4th gen (brownie) plays the way the Echo Dot 5th gen does (paths_cannoli.go), on brownie's
-// MT8512: DL2 Playback (mt-snd-card's device 1, DAPM inputs I40/I41) through the interconnect into
-// O04/O05, the eTDM2 output, I2S at a fixed 96 kHz, two channels, 32 bits (the device tree's
-// etdm2-out-force-*), to a TI TAS5805M at i2c 0-002c or, on some hardware revisions (techo5-dot#121), a
-// Maxim MAX98396 at i2c 0-003d. Read on a TAS5805M unit (2026-12-04, slot-B Linux): with "O04 I40 Switch"
-// and "O05 I41 Switch" on (off from boot) a tone through DL2 at 96 kHz plays from the speaker, at the
-// amplifier's "Master TAS5805m Playback Volume A" of 110 (0 dB, where the driver leaves it; the level
-// brownie's DriverTuning was measured at). On MAX98396 units, the amplifier boots with "Speaker Safe Mode A"
-// enabled (-30 dB cap); its Fire OS calibration from the stock Echo Dot 4th gen /system/vendor/etc/mixer_paths.xml
-// ("normal-playback speaker-maxim" path, paired in that file with the TI path at 110) is written, read back,
-// and only then taken out of safe mode by amp_brownie.go.
+// The Echo 4th gen (laser, MT8512) has three drivers on two TI TAS5805M amplifiers across one
+// four-channel eTDM2 output (the device tree forces etdm2-out to 4 channels / 96 kHz / 32 bits, two
+// codecs tas5805m_1/tas5805m_2 at i2c 0-002c and 0-002d): amplifier A on interconnect O04/O05 ("Master
+// TAS5805m Playback Volume A") drives the two tweeters, amplifier B on O06/O07 (Volume B) the woofer,
+// confirmed by the microphone array (2026-12-20). The multichannel downlink front end, DLM (mt-snd-card's
+// device 0, DAPM inputs I22/I23/I24/I25), feeds all four slots: its four channels reach O04/O05/O06/O07 as
+// the Fire OS "normal-playback speaker" path has them, with "Speaker_Power_Enable" on (off from boot) to
+// power amp B and its boost rail. A tone through DLM at 96 kHz plays from all three drivers (woofer test
+// 2026-12-20). The brownie clone this was forked from drove only DL2 -> O04/O05 (amp A), so the woofer was
+// never fed and there was no sub; laser instead opens DLM and expandOutput (output_laser.go) splits the
+// stereo mix into the four-channel frame with a crossover. The amplifiers keep the driver's 0 dB default
+// (Volume 110, as brownie's DriverTuning was measured at).
 
-// brownieDL2Route routes DL2 (I40/I41) into eTDM2 (O04/O05); applied at init and on every stream open.
-var brownieDL2Route = []kctl{
-	{name: "O04 I40 Switch", level: 1},
-	{name: "O05 I41 Switch", level: 1},
+// laserSpeakerRoute routes DLM (I22/I23/I24/I25) into eTDM2 (O04/O05/O06/O07) and powers the speaker
+// amplifiers; applied at init and on every stream open.
+var laserSpeakerRoute = []kctl{
+	{name: "Speaker_Power_Enable", level: 1},
+	{name: "O04 I22 Switch", level: 1}, // DLM ch0 -> amp A left tweeter
+	{name: "O05 I23 Switch", level: 1}, // DLM ch1 -> amp A right tweeter
+	{name: "O06 I24 Switch", level: 1}, // DLM ch2 -> amp B woofer
+	{name: "O07 I25 Switch", level: 1}, // DLM ch3 -> amp B woofer
 }
 
 var initSequence = []kctl{
-	brownieDL2Route[0],
-	brownieDL2Route[1],
+	laserSpeakerRoute[0],
+	laserSpeakerRoute[1],
+	laserSpeakerRoute[2],
+	laserSpeakerRoute[3],
+	laserSpeakerRoute[4],
+	// Leave the brownie DL2 stereo route off: laser feeds the tweeters from DLM (I22/I23), not DL2.
+	{name: "O04 I40 Switch", level: 0, ifPresent: true},
+	{name: "O05 I41 Switch", level: 0, ifPresent: true},
 	{name: "O04 I20 Switch", level: 0, ifPresent: true},
 	{name: "O05 I21 Switch", level: 0, ifPresent: true},
 }
@@ -132,7 +143,7 @@ const softRef = true
 
 // speakerFormat is eTDM2's own rate, 96 kHz, so the AFE has nothing to convert on the way out; the FE
 // gets 16-bit samples and the back end widens them to its 32-bit slots.
-var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: brownieDL2Route}
+var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: laserSpeakerRoute}
 
 // formatFor is the one format, whatever the output is called.
 func formatFor(Output) cardFormat { return speakerFormat }
@@ -193,9 +204,10 @@ const HasJack = false
 // HasBoth is false: one output.
 const HasBoth = false
 
-// PlaybackDevice is DL2 Playback on mt-snd-card (see initSequence).
+// PlaybackDevice is DLM Playback (the multichannel downlink, mt-snd-card's device 0), which feeds all
+// four eTDM2 slots (see initSequence); not DL2 (device 1), which reaches only O04/O05.
 const (
-	PlaybackDevice = 1
+	PlaybackDevice = 0
 	hwTrimDB       = 0.0
 )
 
