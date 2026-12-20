@@ -22,6 +22,7 @@
   <a href="#stock-vs-techo5">Stock vs TECHO5</a> ·
   <a href="#install">Install</a> ·
   <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#community-projects">Community</a> ·
   <a href="#made-possible-by">Credits</a> ·
   <a href="https://github.com/HuskerMinion/techo5-athena">TECHO5 ATHENA</a> ·
   <a href="https://github.com/HuskerMinion/techo5-dot">TECHO5 Dot</a> ·
@@ -894,6 +895,29 @@ Bluetooth speaker mode (not yet on the Dot 4th gen), signed updates. **[TECHO5 S
 (1st gen), on its round screen. All three run the same daemon source, built per device.
 **[TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena)** tells the story of the 2nd gen
 Echo Show 8 port, which lives here in this repository.
+
+## Community projects
+
+Things people have built on or around TECHO5 and shared in
+[Show and tell](https://github.com/HuskerMinion/techo5/discussions/categories/show-and-tell). They are
+their authors' own projects, with their own licenses and support; add-ons are listed in the add-on
+catalog on each device's setup page instead.
+
+- [techo5-controller](https://github.com/gsotti/techo5-controller) (gsotti,
+  [D1108](https://github.com/HuskerMinion/techo5/discussions/1108)): one dashboard for a whole fleet:
+  settings set once for every device, a model or a group, drift detection, and an audit log.
+- [mira-app](https://github.com/miraassist/mira-app) (miraassist,
+  [D829](https://github.com/HuskerMinion/techo5/discussions/829)): an LLM voice agent behind TECHO5
+  satellites, with its own wake word and a character per Echo.
+- [Techo5-Deck-Menu](https://github.com/aptonline/Techo5-Deck-Menu) (aptonline,
+  [D697](https://github.com/HuskerMinion/techo5/discussions/697)): a macOS menu bar app for
+  [TECHO5 Deck](docs/deck.md).
+- [WakeWordStudio_ha](https://github.com/Wadim-dev/WakeWordStudio_ha) (Wadim-dev,
+  [D583](https://github.com/HuskerMinion/techo5/discussions/583)): a Home Assistant integration for
+  training wake words to use on TECHO5.
+- [house-ava](https://github.com/chaoticdopey/house-ava) (chaoticdopey,
+  [D250](https://github.com/HuskerMinion/techo5/discussions/250)): an Alexa replacement that runs on
+  TECHO5 without Home Assistant.
 
 ## Made possible by
 
