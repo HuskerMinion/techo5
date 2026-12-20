@@ -316,6 +316,9 @@ func pairInstallOK(booted, key string) error {
 	if key != "arm-cronos618" {
 		return fmt.Errorf("update: the 6.18 pair takes the arm-cronos618 rootfs, not %s", key)
 	}
+	if kernel.Chose49(kernel.Default) {
+		return errors.New("update: 4.9 was chosen by the owner (chose-4.9); no 6.18 slot is installed until `techo5 tools kernel restore --to-6.18`")
+	}
 	// Before slotctl install empties the other slot: that slot holds the kernel the previous image (prev.img)
 	// belongs to, which a kernel rollback needs, and a failed or unreadable kernel state is not one to build on.
 	if k := kernel.StateKind(kernel.Default); k == "trial" || k == "failed" || k == "unreadable" {

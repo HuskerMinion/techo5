@@ -112,11 +112,31 @@ func newKernelCmd() *cobra.Command {
 			return nil
 		},
 	}
-	var to49 bool
+	var to49, to618 bool
 	restore := &cobra.Command{
 		Use:   "restore",
 		Short: "Put the kernel the last update replaced back (from the USB shell), and never write this one again",
 		RunE: func(*cobra.Command, []string) error {
+			if to49 && to618 {
+				return errors.New("--to-4.9 and --to-6.18 are exclusive")
+			}
+			if to618 {
+				// On 4.9 layout says nothing is mainline, so paths() has none: the cronos's are taken here.
+				if layout.CronosMainline() || layout.Board != "cronos" {
+					return errors.New("--to-6.18 runs on a 2nd gen Show 5 that boots 4.9 from slot a or b")
+				}
+				p := kernel.CronosDefault
+				dev, err := kernel.PartitionDevice(p.Board.Partition())
+				if err != nil {
+					return err
+				}
+				p.Boot = dev
+				if err := kernel.RestoreTo618(p); err != nil {
+					return err
+				}
+				kernel.Log("the 6.18 kernel is written and on trial; rebooting into it (a failed trial puts 4.9 and its slot back)")
+				return reboot(bootreason.Restart)
+			}
 			p, err := paths()
 			if err != nil {
 				return err
@@ -136,6 +156,7 @@ func newKernelCmd() *cobra.Command {
 		},
 	}
 	restore.Flags().BoolVar(&to49, "to-4.9", false, "2nd gen Show 5: write the kept 4.9 boot image back and boot 4.9 on its own slots")
+	restore.Flags().BoolVar(&to618, "to-6.18", false, "2nd gen Show 5 on 4.9: write the kept 6.18 slot's kernel on trial and boot it (4.9 and its slot come back if it fails)")
 	// stage is the update of the 2nd gen Show 5's 6.18 pair done by hand (the host's cronos-618-slot.sh
 	// uses it the way the daemon's updater does): the kernel the new slot carries, on trial, with the
 	// slot it replaces named so that a failed trial puts back both. Written, not rebooted: the caller

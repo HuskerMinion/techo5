@@ -584,8 +584,9 @@ func TestRestoreTo49WritesThePinnedImageAndNothingElse(t *testing.T) {
 	if !bytes.HasPrefix(part, old49) || len(part) != len(cur)+16384 {
 		t.Fatal("the 4.9 image is not in place, or the partition changed size")
 	}
-	if r.state() != "" || !r.p.bad()[sha(cur)] {
-		t.Fatalf("state %q, bad %v", r.state(), r.p.bad())
+	// A kernel that had settled is not bad: only the owner's choice is recorded.
+	if r.state() != "" || r.p.bad()[sha(cur)] || !r.p.Chose49() {
+		t.Fatalf("state %q, bad %v, chose %v", r.state(), r.p.bad(), r.p.Chose49())
 	}
 }
 

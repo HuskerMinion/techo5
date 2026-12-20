@@ -58,6 +58,8 @@ usage: slotctl [-s store] <command>
   switch <a|b>            boot this slot next; a bad slot goes back on trial (with the boot
                           layer, any slot switched to is on trial until it commits again)
   rollback                mark the booted slot bad and boot the other, good, one next
+  use618 <618|618b>       from the 4.9 kernel: make a good 6.18 slot the one the 6.18 init boots next
+                          (writes active618 only; for `techo5 tools kernel restore --to-6.18`)
   follow                  with the boot layer: name the slot it booted active, after it fell
                           back from the active one (run at every boot)
   rescue [off]            stay in the initramfs at the next boot (one boot only)
@@ -491,6 +493,21 @@ cmd_switch() {
 	bootctl_q set-active $s
 }
 
+# use618 runs on the 4.9 kernel (booted a or b): it names the 6.18 slot the 6.18 init boots next, in
+# active618 and nowhere else (a, b and active are not touched). The slot must be whole and good: it
+# committed on 6.18 before.
+cmd_use618() {
+	[ "$FAM" = ab ] || die "use618 runs from the 4.9 kernel's slots a and b, not from the 6.18 pair"
+	s=$1
+	case "$s" in 618|618b) ;; *) usage;; esac
+	[ -d "$STORE/slots/$s" ] || die "slot $s is empty"
+	[ "$(state $s)" = good ] || die "slot $s is $(state $s), not good; nothing is changed"
+	writable
+	put "$STORE/active618" "$s"
+	done_writing
+	echo "slotctl: the 6.18 kernel boots slot $s next"
+}
+
 cmd_rollback() {
 	s=$(booted)
 	[ -n "$s" ] || die "not booted from a slot"
@@ -631,7 +648,7 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || usage
 cmd=$1; shift
-case "$cmd" in install|switch|rollback|commit|next|status|follow) pick_family "$cmd";; esac
+case "$cmd" in install|switch|rollback|commit|next|status|follow|use618) pick_family "$cmd";; esac
 case "$cmd" in
 status) cmd_status;;
 next) cmd_next;;
@@ -639,6 +656,7 @@ install) cmd_install "$@";;
 commit) cmd_commit;;
 switch) cmd_switch "$@";;
 rollback) cmd_rollback;;
+use618) cmd_use618 "$@";;
 follow) cmd_follow;;
 rescue) cmd_rescue "$@";;
 rw) writable; WAS_RO=; echo "slotctl: $STORE writable";;

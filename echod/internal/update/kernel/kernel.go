@@ -46,6 +46,8 @@
 //	            it active again (Prepare, revertSlot); removed when the kernel settles
 //	way-back-4.9.img  cronos: the pinned 4.9 image, kept once the first 6.18 update replaced it in
 //	            prev.img (nothing writes it back by itself; it is the host's way back to 4.9)
+//	chose-4.9   cronos: the owner chose 4.9 (restore --to-4.9); while it is there no 6.18 kernel is
+//	            written, by Prepare or anything else; restore --to-6.18 (RestoreTo618) removes it
 //	bad         shipped kernels that failed their trial, one sha256 a line
 //	writing     cronos: a write of the kernel's partition began and has not read back whole yet; while
 //	            it is there, the partition may be written over with a checked image (writeBoot);
@@ -115,6 +117,7 @@ type Paths struct {
 	ShippedSum string // its sha256, hex (sha256sum's format is taken too)
 	Boot       string // the partition the kernel is in (Board.Partition)
 	Dir        string // the state directory
+	Fw         string // cronos: where the mic FPGA program is kept (install-fpga-fw.sh), for RestoreTo618
 }
 
 // Default are athena's paths. Boot is found by its partition name at run time (PartitionDevice).
@@ -139,6 +142,7 @@ var CronosDefault = Paths{
 	Shipped:    "/usr/share/techo5/kernel/boot-cronos.img",
 	ShippedSum: "/usr/share/techo5/kernel/boot-cronos.img.sha256",
 	Dir:        Default.Dir,
+	Fw:         "/data/techo5-linux/fw",
 }
 
 // Log takes the lines worth keeping in the boot log.
@@ -512,6 +516,9 @@ func Status(p Paths) string {
 	} else {
 		b.WriteString("slot's kernel: none\n")
 	}
+	if p.Board == Cronos && p.Chose49() {
+		b.WriteString("choice: 4.9 chosen by the owner; no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`\n")
+	}
 	for s := range p.bad() {
 		fmt.Fprintf(&b, "bad: %s\n", s)
 	}
@@ -612,6 +619,9 @@ func Apply(p Paths) (reboot bool, err error) {
 		return false, nil
 	}
 	if p.Board == Cronos {
+		if p.Chose49() {
+			Log("4.9 was chosen by the owner; no 6.18 kernel is written")
+		}
 		// Not here, after the slot committed: that slot would have had to boot a kernel it has no
 		// modules for. Prepare writes the kernel when the slot is installed (see Prepare).
 		return false, nil
@@ -901,6 +911,21 @@ func (p Paths) revertToSlotShipping() (string, error) {
 // 6.18 pair or already runs prev.
 func (p Paths) revertTo(prev string) error {
 	cur, _ := os.ReadFile(BootedSlotFile)
+	if prev == "a" || prev == "b" {
+		// The 4.9 pair: a trial begun by RestoreTo618 goes back to the slot it came from. slotctl on 6.18
+		// never touches a, b or their active file, and RestoreTo618 left them as they were, so the 4.9
+		// init boots that slot again once the 4.9 kernel is back. Checked, not changed: the store is the
+		// 4.9 kernel's to write.
+		if c := strings.TrimSpace(string(cur)); c != "618" && c != "618b" {
+			return nil
+		}
+		act, err := os.ReadFile(filepath.Join(filepath.Dir(SlotStore), "active"))
+		if err == nil && strings.TrimSpace(string(act)) != prev {
+			return fmt.Errorf("slot %s is the active 4.9 slot, not %s", strings.TrimSpace(string(act)), prev)
+		}
+		Log("slot %s is the active 4.9 slot", prev)
+		return nil
+	}
 	if c := strings.TrimSpace(string(cur)); (c != "618" && c != "618b") || c == prev {
 		return nil
 	}
@@ -928,6 +953,10 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	}
 	if prevSlot != "618" && prevSlot != "618b" {
 		return false, fmt.Errorf("the slot to go back to is %q, not 618 or 618b", prevSlot)
+	}
+	if p.Chose49() {
+		Log("4.9 was chosen by the owner (chose-4.9); no 6.18 kernel is written")
+		return false, errChose49
 	}
 	s, err := p.readState()
 	if err != nil {
@@ -1009,11 +1038,23 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	return true, nil
 }
 
+// errChose49 is what Prepare says while the owner's choice of 4.9 stands.
+var errChose49 = errors.New("4.9 was chosen by the owner (techo5 tools kernel restore --to-4.9); no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`")
+
+const chose49 = "chose-4.9"
+
+// Chose49 is whether the owner chose 4.9 (RestoreTo49 left its mark): nothing writes a 6.18 kernel then.
+func (p Paths) Chose49() bool { return p.exists(chose49) }
+
+// Chose49 says it of the unit's kernel state, for callers outside this package (the update's pre-check).
+func Chose49(p Paths) bool { return p.Chose49() }
+
 // RestoreTo49 writes the pinned 4.9 boot image back (way-back-4.9.img, or prev.img while that still is
 // the 4.9 image) and leaves everything else: slots a and b are not touched, so the 4.9 kernel boots its
 // own slot. The image must hash, over its own length, to a pinned one; the usual write guard applies
-// (only over a 6.18 image or a pinned 4.9 one). The kernel on trial, if any, is marked bad and the
-// trial dropped. The caller reboots.
+// (only over a 6.18 image or a pinned 4.9 one). The owner's choice is marked first (chose-4.9: no 6.18
+// kernel is written until RestoreTo618 clears it). A kernel on trial, if any, is marked bad and the
+// trial dropped; one that had settled is not marked, as nothing is wrong with it. The caller reboots.
 func RestoreTo49(p Paths) error {
 	if p.Board != Cronos {
 		return errors.New("only a 2nd gen Show 5 goes back to 4.9")
@@ -1042,10 +1083,17 @@ func RestoreTo49(p Paths) error {
 	if err != nil {
 		return err
 	}
-	// The state goes first: a power cut between the two leaves the trial dropped and the 6.18 image still
-	// there (a restore that can be run again), never 4.9 on the partition with a "trial" state that would
-	// block slot updates there (OnTrial).
-	if s.shipped != "" {
+	// Order, for a power cut at any point: the choice first (a cut after it leaves the 6.18 kernel
+	// running and nothing writing another: run again), then the state (a cut leaves the trial dropped
+	// and the 6.18 image still there, never 4.9 on the partition with a "trial" state that would block
+	// slot updates there, OnTrial), then the image.
+	had := p.Chose49()
+	if !had {
+		if err := writeFile(p.file(chose49), []byte("the owner chose 4.9\n")); err != nil {
+			return fmt.Errorf("marking the choice of 4.9: %w", err)
+		}
+	}
+	if (s.kind == "trial" || s.kind == "failed") && s.shipped != "" {
 		if err := p.markBad(s.shipped); err != nil {
 			return err
 		}
@@ -1055,6 +1103,9 @@ func RestoreTo49(p Paths) error {
 	}
 	if err := p.writeBoot(img); err != nil {
 		p.writeState(s)
+		if !had {
+			p.removeFile(chose49)
+		}
 		return err
 	}
 	p.removeFile("prev-slot")
