@@ -45,6 +45,9 @@ func main() {
 		// The Echo Dot 4th gen (brownie), likewise ("arm-brownie", internal/update/arch_brownie.go).
 		armBrownie    = flag.String("arm-brownie", "", "the Echo Dot 4th gen build (-tags dot,cannoli,brownie), hashed and measured")
 		rootfsBrownie = flag.String("rootfs-arm-brownie", "", "the Echo Dot 4th gen rootfs tarball, hashed and measured")
+		// The Echo 4th gen (laser), likewise ("arm-laser", internal/update/arch_laser.go).
+		armLaser    = flag.String("arm-laser", "", "the Echo 4th gen build (-tags dot,cannoli,brownie,laser), hashed and measured")
+		rootfsLaser = flag.String("rootfs-arm-laser", "", "the Echo 4th gen rootfs tarball, hashed and measured")
 		// The Echo Pop 1st gen (churro) has a 64-bit userspace ("arm64-churro", internal/update/arch_churro.go).
 		arm64Churro  = flag.String("arm64-churro", "", "the Echo Pop 1st gen build (-tags dot,cannoli,churro), hashed and measured")
 		rootfsChurro = flag.String("rootfs-arm64-churro", "", "the Echo Pop 1st gen rootfs tarball, hashed and measured")
@@ -93,6 +96,7 @@ func main() {
 		"arm-donut":    *armDonut,
 		"arm-cannoli":  *armCannoli,
 		"arm-brownie":  *armBrownie,
+		"arm-laser":    *armLaser,
 		"arm64-churro": *arm64Churro,
 		"arm-spot":     *armSpot,
 	}
@@ -102,6 +106,7 @@ func main() {
 		"arm-donut":     *rootfsDonut,
 		"arm-cannoli":   *rootfsCannoli,
 		"arm-brownie":   *rootfsBrownie,
+		"arm-laser":     *rootfsLaser,
 		"arm64-churro":  *rootfsChurro,
 		"arm-spot":      *rootfsSpot,
 		"arm-athena":    *rootfsAthena,
@@ -269,7 +274,7 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 		}
 	}
 	if m.Version == "" || from == "" || !hasBuild {
-		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-churro/-arm-spot are required")
+		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm-laser/-arm64-churro/-arm-spot are required")
 	}
 	if err := checkVersion(m.Version); err != nil {
 		return err
