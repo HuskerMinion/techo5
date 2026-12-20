@@ -115,6 +115,68 @@ func TestBrownieBoardSelectsRevisionFromSysfs(t *testing.T) {
 	})
 }
 
+// An ES7210 at 2-0040 picks the ES profile: the suspend flags off, boost 4, direct gain 192, the
+// ascending routes, no TI controls and no gain control, and the TI and AK5704 revisions stay as they were.
+func TestBrownieBoardES7210(t *testing.T) {
+	oldAKM, oldES := cannoliAKMGlob, brownieES7210Glob
+	t.Cleanup(func() { cannoliAKMGlob, brownieES7210Glob = oldAKM, oldES })
+	akmDir := t.TempDir()
+	cannoliAKMGlob = filepath.Join(akmDir, "*-0010")
+
+	brownieES7210Glob = filepath.Join(t.TempDir(), "*-0040")
+	if brownieES7210() || brownieBoard() != &cannoliKernel {
+		t.Fatal("an unbound ES7210 changed the TI revision")
+	}
+
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "2-0040"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brownieES7210Glob = filepath.Join(dir, "*-0040")
+	k := brownieBoard()
+	if !brownieES7210() || k != &brownieES7210Kernel {
+		t.Fatalf("brownieBoard() = %p, want brownieES7210Kernel (%p)", k, &brownieES7210Kernel)
+	}
+	if k.micDevice != cannoliKernel.micDevice || k.micChannels != cannoliKernel.micChannels ||
+		k.mics() != Mics || k.micRates[0] != 96000 || len(k.streamRef) != 2 ||
+		len(k.refControls) != len(cannoliKernel.refControls) {
+		t.Fatal("the ES7210 capture does not share the TI stream geometry")
+	}
+	if k.gainControl != "" {
+		t.Errorf("gainControl %q, want empty: the profile's gain stands", k.gainControl)
+	}
+	want := map[string]uint32{
+		"ADC12_SUSPEND": 0, "ADC34_SUSPEND": 0,
+		"PGA1_setting": 4, "PGA2_setting": 4, "PGA3_setting": 4, "PGA4_setting": 4,
+		"ADC1_DIRECT_GAIN": 192, "ADC2_DIRECT_GAIN": 192, "ADC3_DIRECT_GAIN": 192, "ADC4_DIRECT_GAIN": 192,
+		"O26 I42 Switch": 1, "O27 I43 Switch": 1, "O28 I44 Switch": 1, "O29 I45 Switch": 1,
+	}
+	for _, c := range k.controls {
+		v, ok := want[c.name]
+		if !ok || v != c.value {
+			t.Errorf("control %s = %d", c.name, c.value)
+		}
+		if athenaChannelEnable(c.name) {
+			t.Errorf("%s would be taken for a channel enable by the software mute", c.name)
+		}
+		delete(want, c.name)
+	}
+	if len(want) != 0 {
+		t.Errorf("controls not written: %v", want)
+	}
+
+	// The AK5704 wins if both were ever bound, and the TI kernel keeps its own list.
+	if err := os.Mkdir(filepath.Join(akmDir, "2-0010"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if brownieBoard() != &cannoliAKMKernel {
+		t.Error("the AK5704 revision changed")
+	}
+	if cannoliKernel.gainControl == "" || cannoliKernel.controls[0].name != "ADC Reset A" {
+		t.Error("the TI or AK5704 revision changed")
+	}
+}
+
 // The shared AK5704 gain helpers work identically on the brownie build.
 func TestBrownieAK5704GainHelpers(t *testing.T) {
 	for _, c := range []struct {

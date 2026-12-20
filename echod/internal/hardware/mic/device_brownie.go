@@ -13,7 +13,8 @@ package mic
 // ch4/ch5 the playback. Fire OS hands eTDM1 to the DSP instead and reads the microphones through its
 // own card (snd-voice-dsp-card); opening UL9 there while that runs overruns the DMA and panics the
 // kernel, so this path is only for TECHO5's boot, where nothing else holds it.
-// Which channel is which microphone on the top is not known yet.
+// Which channel is which microphone on the top is not known yet. Other revisions have an Everest ES7210
+// at i2c 2-0040 instead (brownieES7210Kernel, es7210_brownie.go), on the same eTDM1 slots.
 const (
 	Channels      = 6
 	CaptureDevice = cannoliMicDevice
@@ -115,6 +116,9 @@ var cannoliAKMKernel = ak5704Kernel(cannoliKernel, cannoliAKMControls)
 func brownieBoard() *athenaKernel {
 	if cannoliAKM() {
 		return &cannoliAKMKernel
+	}
+	if brownieES7210() {
+		return &brownieES7210Kernel
 	}
 	return &cannoliKernel
 }
