@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -29,7 +30,12 @@ func TestForecastReadsTheAnswer(t *testing.T) {
 		if r.URL.Query().Get("temperature_unit") != "fahrenheit" {
 			t.Errorf("asked in %q", r.URL.Query().Get("temperature_unit"))
 		}
-		_, _ = w.Write([]byte(`{"current":{"temperature_2m":44.8,"weather_code":51,"is_day":0},
+		if r.URL.Query().Get("precipitation_unit") != "inch" || !strings.Contains(r.URL.Query().Get("hourly"), "precipitation_probability") {
+			t.Errorf("asked for precipitation_unit=%q hourly=%q", r.URL.Query().Get("precipitation_unit"), r.URL.Query().Get("hourly"))
+		}
+		_, _ = w.Write([]byte(`{"current":{"temperature_2m":44.8,"weather_code":51,"is_day":0,"relative_humidity_2m":81},
+		 "hourly":{"time":["2026-09-29T10:00","2026-09-29T11:00","2026-09-29T12:00"],"temperature_2m":[44,45.5,46],
+		 "weather_code":[61,3,null],"is_day":[1,1,1],"precipitation_probability":[70,null,10],"precipitation":[0.04,null,0]},
 		 "daily":{"time":["2026-09-29","2026-09-30"],"weather_code":[81,85],"temperature_2m_max":[54.1,40],
 		 "temperature_2m_min":[41,35.7],"precipitation_probability_max":[41,null]}}`))
 	}))
@@ -44,6 +50,21 @@ func TestForecastReadsTheAnswer(t *testing.T) {
 	}
 	if now.Condition != "rainy" || now.Temp != 44.8 {
 		t.Errorf("now = %+v", now)
+	}
+	if !now.HasHumid || now.Humidity != 81 || len(now.Hours) != 3 {
+		t.Fatalf("humidity or hours: %+v", now)
+	}
+	if h := now.Hours[0]; h.Condition != "rainy" || h.Rain != 70 || !h.HasPrecip || h.Precip != 0.04 {
+		t.Errorf("hour 0 = %+v", h)
+	}
+	if h := now.Hours[1]; h.Condition != "cloudy" || h.Rain != -1 || h.HasPrecip {
+		t.Errorf("hour 1 (gaps left unknown) = %+v", h)
+	}
+	if h := now.Hours[2]; h.Condition != "" || h.Rain != 10 || !h.HasPrecip {
+		t.Errorf("hour 2 = %+v", h)
+	}
+	if PrecipUnit(true) != "in" || PrecipUnit(false) != "mm" {
+		t.Error("precipitation unit")
 	}
 	if len(days) != 2 || days[0].High != 54.1 || days[0].Rain != 41 || days[1].Condition != "snowy" || days[1].Rain != -1 {
 		t.Errorf("days = %+v", days)

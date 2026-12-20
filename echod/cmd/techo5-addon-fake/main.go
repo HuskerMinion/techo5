@@ -94,7 +94,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	if _, ok := display.AddonScreens[draw.size]; draw.to != "" && !ok {
 		return fmt.Errorf("-size %q: the PNG is drawn for show5, show8 or spot", draw.size)
 	}
-	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw,
+	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw, weatherTemp: 63,
 		state: fakeState(family), alarms: []addonapi.DeviceAlarm{}, locale: fakeLocale, radioStations: defaultFakeStations()}
 	if values != "" {
 		vb, err := os.ReadFile(values)
@@ -169,7 +169,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, face1, radio1, look1, mic1, wake1, audio1, videostream1 and category1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, face1, radio1, look1, mic1, wake1, audio1, videostream1 and category1 would be
 	if err != nil {
 		return err
 	}
@@ -248,6 +248,9 @@ type fake struct {
 	state  addonapi.DeviceState
 	alarms []addonapi.DeviceAlarm
 	locale addonapi.Locale
+	// weatherTemp is the temperature the fake's weather has now, and weatherOff is whether it has no forecast.
+	weatherTemp float64
+	weatherOff  bool
 
 	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
 	radioStations []addonapi.RadioStation
@@ -627,6 +630,7 @@ const help = `the keyboard's commands:
   select ID [1|2]       select a registered add-on wake word in slot 1 (default) or 2 and send wake.active
   unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
+  weather [TEMP|off]    the weather changes: a new temperature now, or no forecast (the weather event, to an add-on granted weather.read)
   button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
                         double_press or triple_press (to an add-on granted buttons)
   state FIELD VALUE     the device's state changes: muted, night, dnd, quiet or home on|off, volume 0..1,
@@ -746,6 +750,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.voiceKeys(rest)
 		case "select", "unselect":
 			d.wake.keys(verb, rest)
+		case "weather":
+			d.weatherKeys(rest)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":
 			d.deviceKeys(verb, rest)
 		case "ha", "actions", "calls":

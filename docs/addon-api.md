@@ -97,6 +97,7 @@ Each is one line on the consent screen, word for word:
 | `sound` | Plays short sounds on this device. | `sound.play` |
 | `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
 | `volume.set` | Changes the volume of this device and mutes or unmutes its speaker. | `volume.set` (requires `volume1`) |
+| `weather.read` | Reads this device's weather and forecast: now, today's high and low, and the next few hours. | `weather.get`; the `weather` event (requires `weather1`) |
 | `timers` | Sets timers that ring on this device (silent in quiet hours). | `timer.start`, `timer.cancel`, `timer.list` |
 | `keepawake` | Keeps the screen on while you use it. | `awake.hold`, `awake.renew`, `awake.release` |
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
@@ -2378,6 +2379,72 @@ A request for the volume and mute the device already has changes nothing: nothin
 shown. A request with both mutes before it sets the level, and sets the level before it unmutes. At most 4
 times a second after a burst of 10 (`rate_limited` past that, counting as a strike toward the ban).
 
+## Weather (`weather1`)
+
+With `weather.read` an add-on reads the weather and forecast the device already has, so a home face or
+any other add-on can show what the device's own clock shows, with or without Home Assistant. It is read
+only: nothing is fetched for the add-on, and the device's location, the weather entity's name, the
+provider's address and any key are never given. A version that uses `weather.read` requires `weather1`
+beside `api1`, so a device built before `weather1` skips the version rather than refusing the catalog.
+It works on every device family (Shows, Spot and Dots), screen or not. Its consent line is an ordinary
+one: *Reads this device's weather and forecast: now, today's high and low, and the next few hours.*
+
+```json
+{"id": "daytimer", "api": 1, "capabilities": ["weather.read", "screen.face"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1", "weather1"], "api": 1, "capabilities": ["weather.read", "screen.face"], "...": "..."}
+```
+
+### weather.get and the weather event
+
+`weather.get` takes `{}` and answers the weather now. The `weather` event sends the same again, all of it,
+when the device's forecast changes.
+
+```json
+{
+  "available": true,
+  "units": "F",
+  "updated": "2026-12-20T14:05:12-06:00",
+  "source": "device",
+  "current": {"condition": "partlycloudy", "temperature": 41.2, "humidity": 63},
+  "today": {"high": 46, "low": 33, "rain_chance": 20},
+  "hours": [
+    {"time": "2026-12-20T15:00:00-06:00", "temperature": 42, "condition": "partlycloudy", "rain_chance": 10},
+    {"time": "2026-12-20T16:00:00-06:00", "temperature": 41, "condition": "rainy", "rain_chance": 60,
+     "precipitation": {"amount": 0.02, "unit": "in"}},
+    {"time": "2026-12-20T17:00:00-06:00", "temperature": 39, "condition": "rainy", "rain_chance": 70,
+     "precipitation": {"amount": 0.04, "unit": "in"}}
+  ]
+}
+```
+
+| Field | Means |
+| --- | --- |
+| `available` | `false`, with nothing else in the answer, when the device has no forecast (weather is off, nothing fetched yet) or the one it has was fetched more than 3 hours ago |
+| `units` | `"F"` or `"C"`: the unit of every temperature in the answer (the unit the forecast came in, which is the device's Units setting for the device's own forecast) |
+| `updated` | when the forecast was fetched (RFC 3339, the device's time zone) |
+| `source` | `"home_assistant"` or `"device"`: which provider it came from (Home Assistant's weather entity, or the device's own forecast for a device with no Home Assistant). Nothing more about it |
+| `current.condition` | Home Assistant's condition names: `sunny`, `clear-night`, `partlycloudy`, `cloudy`, `rainy`, `pouring`, `snowy`, `snowy-rainy`, `fog`, `lightning-rainy`, `hail`, `exceptional`, ... (the night form is given at night, as the clock draws it) |
+| `current.temperature` | the temperature now, a number |
+| `current.humidity` | relative humidity in percent |
+| `today.high`, `today.low` | today's high and low |
+| `today.rain_chance` | today's chance of rain in percent |
+| `hours` | the next 3 hourly entries after now (fewer when the source gives fewer, left out when it gives none) |
+| `hours[].time` | the start of the hour (RFC 3339) |
+| `hours[].temperature`, `condition`, `rain_chance` | as for now and today |
+| `hours[].precipitation` | the liquid-equivalent amount expected in the hour, `{"amount": 0.04, "unit": "in"}`; the unit is `"mm"` or `"in"` as the source gives it |
+
+A field that is not known is left out, never filled with a zero, so `0` always means zero. Which fields
+are there depends on the source: the device's own forecast gives all of them; a Home Assistant weather
+entity gives what its integration does (humidity, hourly rain chance and amounts vary, and an hourly
+forecast is optional).
+
+The `weather` event goes to every add-on granted `weather.read` when the device fetches a new forecast, at
+most once a minute (a change inside that minute is held, and the latest one sent when it has passed), and
+never the same weather twice in a row. The device fetches the forecast about as often as its own clock
+does; an add-on does not make it fetch more. When the forecast goes stale the add-on is not told, so it
+should treat a `weather.get` that says `available: false`, or an `updated` older than it likes, as no
+weather. Add-ons also run on Dots, which have no screen: nothing here needs one.
+
 ## Room audio (`mic1`)
 
 With `mic.listen` an add-on receives the same 16 kHz mono room audio stream TECHO5 sends to wake
@@ -2735,8 +2802,8 @@ not as root), grants every capability the manifest lists, logs every request and
 done, and takes from the keyboard what a device would send: `command NAME [JSON]`, `press NAME`,
 `entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
 [CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
-`shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`, and
-`help` lists them all. `-settings values.json`
+`shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
+changes the fake's forecast and sends `weather`; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 

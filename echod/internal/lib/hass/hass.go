@@ -401,6 +401,10 @@ type Day struct {
 	HasHigh, HasLow bool
 	// Night is a twice-daily forecast's night (is_daytime false); a daily one has none.
 	Night bool
+	// Precip is the precipitation an entry expects (liquid-equivalent, in the entity's precipitation
+	// unit) when HasPrecip.
+	Precip    float64
+	HasPrecip bool
 }
 
 // forecastEntry is one entry of a forecast as Home Assistant sends it, from weather.get_forecasts or
@@ -411,6 +415,7 @@ type forecastEntry struct {
 	Temperature   *float64 `json:"temperature"`
 	Templow       *float64 `json:"templow"`
 	Precipitation *float64 `json:"precipitation_probability"`
+	Amount        *float64 `json:"precipitation"`
 	IsDaytime     *bool    `json:"is_daytime"`
 }
 
@@ -531,6 +536,9 @@ func forecastDays(list []forecastEntry, step time.Duration) []Day {
 		}
 		if f.Precipitation != nil {
 			d.Rain = int(*f.Precipitation)
+		}
+		if f.Amount != nil {
+			d.Precip, d.HasPrecip = *f.Amount, true
 		}
 		d.Night = f.IsDaytime != nil && !*f.IsDaytime
 		days = append(days, d)

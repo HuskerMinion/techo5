@@ -143,6 +143,8 @@ type Server struct {
 	// twice (an alarm's and a timer's listeners both, say) is sent once.
 	alarmsMu   sync.Mutex
 	alarmsLast []byte
+	// weather is the weather event's state (WeatherChanged).
+	weather weatherFeed
 	// Dir is where each add-on's folder is made (DefaultDir).
 	Dir    string
 	Device Device

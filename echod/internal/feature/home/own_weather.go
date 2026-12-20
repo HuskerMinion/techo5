@@ -39,11 +39,12 @@ func (f *Feature) refreshOwnWeather() {
 	}
 	hours := make([]hass.Day, len(now.Hours))
 	for i, h := range now.Hours {
-		hours[i] = hass.Day{When: h.When, High: h.Temp, HasHigh: true}
+		hours[i] = hass.Day{When: h.When, Condition: h.Condition, High: h.Temp, HasHigh: true, Rain: h.Rain, Precip: h.Precip, HasPrecip: h.HasPrecip}
 	}
 	f.mu.Lock()
 	f.own, f.ownAt = now, time.Now()
-	f.forecast, f.hourly, f.fetched = out, hours, time.Now()
+	f.forecast, f.hourly, f.fetched, f.fetchedOwn = out, hours, time.Now(), true
+	f.ownF = h.Fahrenheit()
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 }

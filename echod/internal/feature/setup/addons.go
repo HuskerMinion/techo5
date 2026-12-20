@@ -130,6 +130,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapButtons:          "web_addon_cap_buttons",
 	addonapi.CapDeviceState:      "web_addon_cap_device_state",
 	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
+	addonapi.CapWeatherRead:      "web_addon_cap_weather_read",
 }
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an

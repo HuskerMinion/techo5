@@ -92,3 +92,12 @@ func TestHoursWithoutTimesAreAnHourApart(t *testing.T) {
 		t.Errorf("%v apart", d)
 	}
 }
+
+// An entry's expected precipitation amount is kept, and one without it has none.
+func TestForecastKeepsPrecipitationAmount(t *testing.T) {
+	amount := 1.5
+	days := forecastDays([]forecastEntry{{Datetime: "2026-10-01T10:00:00Z", Amount: &amount}, {Datetime: "2026-10-01T11:00:00Z"}}, forecastStep("hourly"))
+	if !days[0].HasPrecip || days[0].Precip != 1.5 || days[1].HasPrecip {
+		t.Errorf("days = %+v", days)
+	}
+}

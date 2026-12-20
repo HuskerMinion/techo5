@@ -29,16 +29,23 @@ type Place struct {
 	Zone     string // IANA time zone
 }
 
-// Hour is one hour of temperature from the hourly forecast.
+// Hour is one hour of the hourly forecast: its temperature, and what else the same request gave for it
+// (zero values, and Rain -1, where it gave none).
 type Hour struct {
-	When time.Time
-	Temp float64
+	When      time.Time
+	Temp      float64
+	Condition string  // as Now's
+	Rain      int     // chance of precipitation, percent; -1 unknown
+	Precip    float64 // precipitation in the hour (rain, showers and snow as water), in PrecipUnit
+	HasPrecip bool
 }
 
 // Now is the weather at this moment, with optional hourly temperatures for rolling 24-hour ranges.
 type Now struct {
 	Condition string // Home Assistant's condition names: sunny, clear-night, partlycloudy, ...
 	Temp      float64
+	Humidity  float64 // percent, when HasHumid
+	HasHumid  bool
 	Hours     []Hour
 }
 
@@ -116,24 +123,30 @@ func Forecast(ctx context.Context, lat, lon float64, fahrenheit bool, days int) 
 		unit = "fahrenheit"
 	}
 	q := url.Values{
-		"latitude":         {strconv.FormatFloat(lat, 'f', 4, 64)},
-		"longitude":        {strconv.FormatFloat(lon, 'f', 4, 64)},
-		"current":          {"temperature_2m,weather_code,is_day"},
-		"hourly":           {"temperature_2m"},
-		"daily":            {"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"},
-		"temperature_unit": {unit},
-		"timezone":         {"auto"},
-		"forecast_days":    {strconv.Itoa(days)},
+		"latitude":           {strconv.FormatFloat(lat, 'f', 4, 64)},
+		"longitude":          {strconv.FormatFloat(lon, 'f', 4, 64)},
+		"current":            {"temperature_2m,weather_code,is_day,relative_humidity_2m"},
+		"hourly":             {"temperature_2m,weather_code,is_day,precipitation_probability,precipitation"},
+		"daily":              {"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"},
+		"temperature_unit":   {unit},
+		"precipitation_unit": {precipName(fahrenheit)},
+		"timezone":           {"auto"},
+		"forecast_days":      {strconv.Itoa(days)},
 	}
 	var out struct {
 		Current struct {
-			Temp  float64 `json:"temperature_2m"`
-			Code  int     `json:"weather_code"`
-			IsDay int     `json:"is_day"`
+			Temp     float64  `json:"temperature_2m"`
+			Code     int      `json:"weather_code"`
+			IsDay    int      `json:"is_day"`
+			Humidity *float64 `json:"relative_humidity_2m"`
 		} `json:"current"`
 		Hourly struct {
-			Time []string   `json:"time"`
-			Temp []*float64 `json:"temperature_2m"`
+			Time   []string   `json:"time"`
+			Temp   []*float64 `json:"temperature_2m"`
+			Code   []*int     `json:"weather_code"`
+			IsDay  []*int     `json:"is_day"`
+			Rain   []*float64 `json:"precipitation_probability"`
+			Precip []*float64 `json:"precipitation"`
 		} `json:"hourly"`
 		Daily struct {
 			Time []string   `json:"time"`
@@ -158,9 +171,23 @@ func Forecast(ctx context.Context, lat, lon float64, fahrenheit bool, days int) 
 		if err != nil {
 			continue
 		}
-		hours = append(hours, Hour{When: when, Temp: *out.Hourly.Temp[i]})
+		h := Hour{When: when, Temp: *out.Hourly.Temp[i], Rain: -1}
+		if i < len(out.Hourly.Code) && out.Hourly.Code[i] != nil {
+			day := i < len(out.Hourly.IsDay) && out.Hourly.IsDay[i] != nil && *out.Hourly.IsDay[i] == 1
+			h.Condition = Condition(*out.Hourly.Code[i], day)
+		}
+		if i < len(out.Hourly.Rain) && out.Hourly.Rain[i] != nil {
+			h.Rain = int(*out.Hourly.Rain[i])
+		}
+		if i < len(out.Hourly.Precip) && out.Hourly.Precip[i] != nil {
+			h.Precip, h.HasPrecip = *out.Hourly.Precip[i], true
+		}
+		hours = append(hours, h)
 	}
 	now := Now{Condition: Condition(out.Current.Code, out.Current.IsDay == 1), Temp: out.Current.Temp, Hours: hours}
+	if out.Current.Humidity != nil {
+		now.Humidity, now.HasHumid = *out.Current.Humidity, true
+	}
 	d := out.Daily
 	var ds []Day
 	for i, t := range d.Time {
@@ -178,6 +205,22 @@ func Forecast(ctx context.Context, lat, lon float64, fahrenheit bool, days int) 
 		ds = append(ds, Day{When: when, Condition: Condition(d.Code[i], true), High: d.Max[i], Low: d.Min[i], Rain: rain})
 	}
 	return now, ds, nil
+}
+
+// PrecipUnit is the unit of Hour.Precip for a Forecast asked with fahrenheit as given: inches with
+// Fahrenheit, millimeters otherwise.
+func PrecipUnit(fahrenheit bool) string {
+	if fahrenheit {
+		return "in"
+	}
+	return "mm"
+}
+
+func precipName(fahrenheit bool) string {
+	if fahrenheit {
+		return "inch"
+	}
+	return "mm"
 }
 
 // Condition is a WMO weather code as Home Assistant names the condition, which is what the screen draws.

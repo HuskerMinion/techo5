@@ -204,6 +204,10 @@ type Feature struct {
 	forecast  []hass.Day
 	hourly    []hass.Day
 	fetched   time.Time
+	// fetchedOwn is whether that forecast was the device's own (own_weather.go) and not Home Assistant's.
+	fetchedOwn bool
+	// ownF is whether the device's own forecast was asked for in Fahrenheit, as it was fetched.
+	ownF bool
 	// own is the weather now as the device fetched it itself (own_weather.go), for a device with no
 	// Home Assistant; ownAt is when.
 	own   openmeteo.Now
@@ -353,7 +357,7 @@ func (f *Feature) refreshForecast() {
 	// Hourly forecast is optional: integrations without hourly support fall back to daily.
 	hours, _ := hass.Get().HourlyForecast(entity)
 	f.mu.Lock()
-	f.forecast, f.hourly, f.fetched = days, hours, time.Now()
+	f.forecast, f.hourly, f.fetched, f.fetchedOwn = days, hours, time.Now(), false
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 }
@@ -602,7 +606,8 @@ func (f *Feature) want(h config.Home) {
 	var keys []hastate.Key
 	if w := h.WeatherEntity(); w != "" {
 		keys = append(keys, hastate.Key{Entity: w}, hastate.Key{Entity: w, Attribute: "temperature"},
-			hastate.Key{Entity: w, Attribute: "temperature_unit"}, hastate.Key{Entity: w, Attribute: "friendly_name"})
+			hastate.Key{Entity: w, Attribute: "temperature_unit"}, hastate.Key{Entity: w, Attribute: "friendly_name"},
+			hastate.Key{Entity: w, Attribute: "humidity"}, hastate.Key{Entity: w, Attribute: "precipitation_unit"})
 	}
 	// Where the rain map and weather alerts are centered: home, or the zone this device was given.
 	zone := h.HomeZone()

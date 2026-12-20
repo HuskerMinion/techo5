@@ -1053,6 +1053,54 @@ func TestVolumeSetVersion(t *testing.T) {
 	}
 }
 
+// weather.read (weather1) runs on every device family, requires both api1 and weather1, and is skipped by
+// devices built before weather1 rather than refusing the catalog.
+func TestWeatherReadVersion(t *testing.T) {
+	weather := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapWeatherRead)
+		v.Requires = append(v.Requires, addonapi.LevelWeather1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		v.MinTECHO5["dot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	weather(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a weather.read version on show, spot and dot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no weather1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1} },
+		"weather1 without weather.read": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapWeatherRead })
+		},
+		"weather1 without api1": func(v *Version) { v.Requires = []string{addonapi.LevelWeather1} },
+	} {
+		c := valid()
+		a := meals()
+		weather(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device before weather1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelWeather1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where weather1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where weather1 is unknown as %+v", a)
+	}
+}
+
 // screen.face (face1) requires api1, screen1 and face1, runs on Shows and Spot only (refused on
 // Dots), requires screen, and never goes with screen.hold or panel. addon.json's optional "face"
 // object is accepted only with screen.face.
