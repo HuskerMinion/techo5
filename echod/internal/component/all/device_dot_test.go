@@ -40,7 +40,7 @@ var deviceSpecific = append(append(append(append(append(append(append(actionButt
 // On the Echo Pop it is off: the amplifier's volume above 0 dB is gain the kernel refuses
 // (hardware/speaker/paths_churro.go).
 func speakerGain() []string {
-	if layout.Brownie() || layout.Churro() {
+	if layout.Brownie() || layout.Churro() || layout.Laser() {
 		return nil
 	}
 	return []string{"speaker_gain"}

@@ -22,3 +22,6 @@ func Brownie() bool { return false }
 // Churro is whether this is the Echo Pop 1st gen, which has a build of its own (board_churro.go): never
 // on this one.
 func Churro() bool { return false }
+
+// Laser is whether this is the Echo 4th gen: always, on its own build.
+func Laser() bool { return true }
