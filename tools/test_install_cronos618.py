@@ -157,6 +157,7 @@ class FakeUnit:
         self.pin_alias = alias
         if self.on_pin:
             self.on_pin()
+        self.pin_wrote = not os.path.exists(dest)
         if not os.path.exists(dest):                 # the first run keeps the host key it saw
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             open(dest, 'w').write('host key\n')
@@ -404,7 +405,7 @@ class Base(unittest.TestCase):
     def only_host_key_kept(self):
         """Nothing of a backup was written: at most the kept SSH host key (made when the unit is identified)."""
         names = [f for _, _, fs in os.walk(self.backups) for f in fs]
-        self.assertEqual([f for f in names if f != 'known_hosts'], [])
+        self.assertEqual([f for f in names if f not in ('known_hosts', 'host-alias')], [])
 
     def no_unit_writes(self):
         self.assertEqual(self.unit.events, [], 'the unit was written')
@@ -1430,6 +1431,49 @@ class FinishChoice(Base):
         self.assertEqual(look(alias), 0)                 # what ssh looks up for the 6.18 address
         self.assertNotEqual(look('198.51.100.9'), 0)     # and why it needs the alias
         self.assertEqual(open(kept).read(), '198.51.100.7 %s %s\n' % (pub[0], pub[1]))
+
+    def test_a_retry_at_a_new_address_moves_the_alias_with_the_pin(self):
+        d = os.path.join(self.backups, 'SER123')
+        os.makedirs(d)
+        open(os.path.join(d, 'unit-id'), 'w').write(CID + '\n')
+        open(os.path.join(d, 'host-alias'), 'w').write('198.51.100.6\n')
+        open(os.path.join(d, 'known_hosts'), 'w').write('198.51.100.6 ssh-ed25519 OLDOLD\n')
+        fake = self.unit
+
+        class Bound(inst.SshUnit):
+            def exec(self, cmd, **kw):
+                return fake.exec(cmd, **kw)
+        b7 = Bound('198.51.100.7', None, 'ssh', host_key='ssh-ed25519 GIVENKEY')
+        self.addCleanup(b7.close)
+        i = inst.Install(self.args(host='198.51.100.7'), b7, sleep=lambda n: None, clock=lambda: 0.0)
+        self.unit.after_reboot = ['4.9.337', None, None, '6.18.5']
+        with contextlib.redirect_stdout(self.out):
+            i.go()
+        self.assertEqual(open(os.path.join(d, 'known_hosts')).read(), '198.51.100.7 ssh-ed25519 GIVENKEY\n')
+        self.assertEqual(open(os.path.join(d, 'host-alias')).read(), '198.51.100.7\n')
+        self.assertFalse([f for f in os.listdir(d) if f.endswith('.part')])
+        # and the finish at another address looks the key up under the new alias
+        b9 = Bound('198.51.100.9', None, 'ssh')
+        self.addCleanup(b9.close)
+        off = FakeUnit(self.backups)
+        off.unreachable = True
+        j = inst.Install(self.args(host='198.51.100.7', finish_choice=True, host618='198.51.100.9'), off, unit618=b9,
+                         sleep=lambda n: None, clock=lambda: 0.0)
+        with contextlib.redirect_stdout(self.out):
+            j.go()
+        self.assertIn('HostKeyAlias=198.51.100.7', b9.ssh_args())
+
+    def test_update_false_never_copies_even_if_the_file_vanishes_after_the_check(self):
+        u = inst.SshUnit('198.51.100.9', None, 'ssh')
+        self.addCleanup(u.close)
+        gone = os.path.join(self.dir, 'x', 'known_hosts')
+        with unittest.mock.patch.object(inst.os.path, 'isfile', lambda p: True), \
+                unittest.mock.patch.object(inst.os.path, 'exists', lambda p: p != gone and os.path.lexists(p)):
+            try:
+                u.pin_to(gone, update=False)
+            except Fail:
+                pass
+        self.assertFalse(os.path.exists(gone))
 
     def test_pin_to_fails_closed_when_the_kept_file_is_gone(self):
         u = inst.SshUnit('198.51.100.9', None, 'ssh')

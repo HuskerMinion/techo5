@@ -327,27 +327,27 @@ class SshUnit:
         return a
 
     def pin_to(self, dest, update=True, alias=None):
-        """From now on strict against dest (backups/<serial>/known_hosts): the first run's file moves there,
-        a later run's earlier file is used as it is, so a changed key is a refusal."""
+        """From now on strict against dest (backups/<serial>/known_hosts). With update=False (read only) the existing
+        file is selected and nothing is ever written or copied: a missing one is a refusal. With update=True the first
+        run's file is moved there, a key given for this address replaces an older file, and a later run's earlier file
+        is used as it is, so a changed key is a refusal. pin_wrote says whether the file was written now."""
+        self.pin_wrote = False
         if alias and alias != self.host:
             self.host_alias = alias
-        if not update and not os.path.isfile(dest):
-            fail('the kept SSH host key file %s is gone; nothing was changed' % dest)
-        if self.given_key and update:
+        if not update:
+            if not os.path.isfile(dest):
+                fail('the kept SSH host key file %s is gone; nothing was changed' % dest)
+            self.known_hosts, self.strict = dest, True
+            self.close()
+            return
+        if self.given_key or not os.path.exists(dest):
             # The key given for this address is the pin, over any older file (an earlier address's line goes).
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copyfile(self.known_hosts, dest)
             if os.name != 'nt':
                 os.chmod(dest, 0o600)
-            self.known_hosts = dest
-        elif os.path.exists(dest):
-            self.known_hosts = dest
-        else:
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copyfile(self.known_hosts, dest)
-            if os.name != 'nt':
-                os.chmod(dest, 0o600)
-            self.known_hosts = dest
+            self.pin_wrote = True
+        self.known_hosts = dest
         self.strict = True
         self.close()
 
@@ -835,6 +835,8 @@ class Install:
         had = os.path.exists(kept)
         if update:
             pin(kept)
+            if getattr(self.unit, 'pin_wrote', False):
+                self.keep_host_alias(os.path.dirname(kept))       # the pin and its address change together
         else:
             pin(kept, update=False, alias=alias)
         rc, _ = self.unit.exec('uname -r', timeout=PROBE_SECONDS * 2)
@@ -853,6 +855,16 @@ class Install:
                      'same unit, give its key with --ssh-host-key "<type> <base64>" (read it off the unit), or '
                      'remove that file (or just its line) and run this again' % (kept, self.a.host))
             fail('the unit stopped answering right after it was identified; nothing was written')
+
+    def keep_host_alias(self, folder):
+        """backups/<serial>/host-alias = the address the kept SSH host key is recorded under (this run's), written
+        by a temporary file and a rename, and read back. --finish-choice looks the key up under it."""
+        path = os.path.join(folder, 'host-alias')
+        with open(path + '.part', 'w') as f:
+            f.write(self.a.host + '\n')
+        os.replace(path + '.part', path)
+        if open(path).read() != self.a.host + '\n':
+            fail('%s does not read back' % path)
 
     def verify_identity(self):
         """Before each step that writes: still the same unit, still on 4.9 (the host key is strict by now)."""
