@@ -172,10 +172,11 @@ athena|skylight|thinksmart|cronos618)
 	echo "== ffmpeg64: sha256 $(sha256sum "$F64" | cut -d' ' -f1)"
 	;;
 esac
-# athena's, the Skylight's and the 6.18 Show 5 2nd gen's (cronos618) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
+# athena's, the Skylight's, the 6.18 Show 5 2nd gen's (cronos618) and the 6.18 Echo Spot's (rook618, the same
+# MT8163 Mali-T720 under panfrost) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
 # tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72 or G52 where the kernel has panfrost, and on the cores
 # where it has not (hardware/screen). Shipped when both are there; one without the other is a mistake.
-if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ]; then
+if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ] || [ "$board" = rook618 ]; then
 	G=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm.tar.gz
 	if [ -e "$G" ] && [ -e "$M" ]; then
 		# An ELF32 for ARM (class 1, e_machine 40), like the rest of the userspace

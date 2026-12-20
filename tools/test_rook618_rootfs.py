@@ -165,11 +165,12 @@ class Rook618(unittest.TestCase):
         self.assertIn('cp "$KERNEL_ID_TGZ" "$STAGE/inputs/kernel-id.tar.gz"', m.group(1))
         self.assertIn("wireless-regdb", m.group(1))
         self.assertNotIn("MODULES_TGZ", m.group(1))
-        # no 64-bit ffmpeg, no panfrost or kbase GPU helper, no video decoder for rook618 in S5
+        # no 64-bit ffmpeg and no video decoder for rook618 yet; the panfrost GPU helper as on cronos618, never the kbase one
         f64 = re.search(r'^([a-z0-9|]+)\)\n\tF64=', dep, re.M)
         self.assertNotIn("rook618", f64.group(1).split("|"))
         gpu = re.search(r'^if (.*); then\n\tG=\$ROOT/bin/techo5-gpu-arm M=\$ROOT/bin/techo5-mesa-arm\.tar\.gz', dep, re.M)
-        self.assertNotIn("rook618", gpu.group(1))
+        self.assertIsNotNone(gpu, "the panfrost Mesa branch moved")
+        self.assertIn('"$board" = rook618', gpu.group(1))
         self.assertIn('if [ -z "$board" ]; then\n\tG=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm-kbase.tar.gz', dep)
         # the late KERNEL_IMAGE board list takes the Spot on 6.18 too (S6)
         self.assertIn("athena|skylight|thinksmart|cronos618|rook618) ;;", dep)
