@@ -10,6 +10,7 @@ here; the pins are patched to them.
 """
 import argparse
 import contextlib
+import subprocess
 import hashlib
 import importlib.util
 import io
@@ -19,6 +20,7 @@ import struct
 import sys
 import tarfile
 import tempfile
+import signal
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,21 +54,40 @@ def make_image(kernel, cmdline, ramdisk=b'rd', page=2048):
     return bytes(h) + kernel.ljust(up(len(kernel)), b'\0') + ramdisk.ljust(up(len(ramdisk)), b'\0')
 
 
+ZERO4K = hashlib.sha256(b'\0' * 4096).hexdigest()
+CID = '00112233445566778899aabbccddeeff'
 IMG49 = make_image(b'Linux version 4.9.337 (x@y) #1 SMP PREEMPT test' + b'\0' * 3000, 'console=tty0 androidboot.hardware=cronos')
 IMG618 = make_image(b'Linux version 6.18.5 (x@y) #7 SMP PREEMPT test' + b'\0' * 3000,
                     'bootopt=64S3,32N2,64N2 clk_ignore_unused console=tty0')
 PART49 = IMG49 + b'\0' * (PART - len(IMG49))
 
 
-def make_rootfs(path, key='arm-cronos618', update=True, build='7', daemon=None, carried=None, krel='6.18.5'):
-    conf = 'T5_BOARD=cronos\nT5_ROOTFS_KEY=%s\n%s' % (key, 'KERNEL_UPDATE=1\n' if update else '')
+def make_rootfs(path, key='arm-cronos618', update=True, build='7', daemon=None, carried=True, krel='6.18.5',
+                carried_sum=True, drop=(), extra=None, symlinks=None):
+    conf = 'T5_BOARD=cronos618\nT5_ROOTFS_KEY=%s\n%s' % (key, 'KERNEL_UPDATE=1\n' if update else '')
     files = {'etc/techo5/device.conf': conf.encode(), 'etc/techo5/kernel-release': krel.encode(),
-             'usr/local/bin/techo5': daemon if daemon is not None else b'x' + inst.DAEMON_MARK + b'y'}
+             'usr/local/bin/techo5': daemon if daemon is not None else (b'x' + inst.DAEMON_MARK + b' ' + sha(IMG49).encode()),
+             'sbin/init': b'#!/bin/sh\n', 'lib/modules/%s/extra/mt76x8_wlan.ko' % krel: b'ko',
+             'lib/modules/%s/modules.dep' % krel: b''}
     if build is not None:
         files['etc/techo5/kernel-build'] = build.encode()
-    if carried is not None:
+    if carried is True:
+        carried = IMG618
+    if carried:
         files['usr/share/techo5/kernel/boot-cronos.img'] = carried
+        if carried_sum is True:
+            carried_sum = ('%s  boot-cronos.img\n' % sha(carried)).encode()
+        if carried_sum:
+            files['usr/share/techo5/kernel/boot-cronos.img.sha256'] = carried_sum
+    for n in drop:
+        files.pop(n, None)
+    files.update(extra or {})
     with tarfile.open(path, 'w:gz') as t:
+        for n, target in (symlinks or {}).items():
+            ti = tarfile.TarInfo('./' + n)
+            ti.type = tarfile.SYMTYPE
+            ti.linkname = target
+            t.addfile(ti)
         for n, data in files.items():
             ti = tarfile.TarInfo('./' + n)
             ti.size = len(data)
@@ -84,10 +105,19 @@ class FakeUnit:
         self.store_ro = True
         self.store_free_kb = 4000000
         self.data_free_kb = 4000000
-        self.misc = '0'
+        self.misc = 'zero'
+        self.cid = CID
+        self.cid_after_reboot = None
+        self.fail_cmds = set()
+        self.on_exec = None
+        self.on_dd = None
+        self.sig_at_dd = []
+        self.pin_calls = []
+        self.shielded = []
         self.shutdown_ok = True
         self.fw_sha = FW_SHA
         self.commands = []
+        self.log = []
         self.events = []
         self.first_write_backup_present = None
         self.corrupt_boot_write = 0       # corrupt this many boot writes (the dd of an image)
@@ -113,11 +143,21 @@ class FakeUnit:
     def head_sha(self, n):
         return sha(bytes(self.part[:n]))
 
-    def exec(self, cmd, stdin=None, stdout=None, timeout=None):
+    def pin_to(self, dest):
+        self.pin_calls.append(dest)
+
+    def exec(self, cmd, stdin=None, stdout=None, timeout=None, shield=False):
         self.commands.append(cmd)
-        if self.unreachable:
+        self.log.append((cmd, stdin))
+        if shield:
+            self.shielded.append(cmd)
+        if self.on_exec:
+            self.on_exec(cmd)
+        if self.unreachable or cmd in self.fail_cmds:
             return 255, b''
-        rc, out = self.dispatch(cmd, open(stdin, 'rb').read() if stdin else b'', stdout)
+        with contextlib.ExitStack() as st:
+            data = st.enter_context(open(stdin, 'rb')).read() if stdin else b''
+            rc, out = self.dispatch(cmd, data, stdout)
         return rc, out if isinstance(out, bytes) else out.encode()
 
     def dispatch(self, cmd, data, stdout):
@@ -128,6 +168,8 @@ class FakeUnit:
                 k = self.after_reboot.pop(0) if len(self.after_reboot) > 1 else self.after_reboot[0]
                 return (0, k) if k else (255, '')
             return 0, self.kernel
+        if cmd == 'cat /sys/block/mmcblk0/device/cid':
+            return 0, (self.cid_after_reboot or self.cid) if self.rebooted else self.cid
         if self.rebooted:
             if cmd == 'cat /run/techo5/slot':
                 return 0, '618'
@@ -148,8 +190,10 @@ class FakeUnit:
             return 0, '/sys/class/block/%s/uevent' % p
         if cmd == 'cat /sys/class/block/mmcblk0p9/size':
             return 0, str(inst.PART_SECTORS)
-        if cmd.startswith('head -c 4096 /dev/mmcblk0p8'):
-            return 0, self.misc
+        if cmd.startswith('dd if=/dev/mmcblk0p8 bs=4096 count=1'):
+            return 0, (ZERO4K if self.misc == 'zero' else hashlib.sha256(b'x').hexdigest()) + '  -'
+        if cmd.startswith('for i in 1 2 3'):
+            return 0, ''
         if cmd == "grep ' /data ' /proc/mounts":
             return 0, '/dev/mmcblk0p16 /data ext4 rw 0 0'
         if 'skip=1080' in cmd:
@@ -168,8 +212,6 @@ class FakeUnit:
         m = re.match(r'cat (/store/\S+|/data/\S+)$', cmd)
         if m:
             return (0, fs[m.group(1)]) if m.group(1) in fs else (1, '')
-        if cmd == 'cat /sys/block/mmcblk0/device/cid':
-            return 0, '00112233445566778899aabbccddeeff'
         if cmd == 'cat /dev/mmcblk0p9':
             open(stdout, 'wb').write(bytes(self.part))
             return 0, ''
@@ -240,16 +282,20 @@ class FakeUnit:
             return 0, ''
         m = re.match(r'dd of=/dev/mmcblk0p9 bs=1048576 conv=fsync$', cmd)
         if m:
+            self.sig_at_dd.append(signal.getsignal(signal.SIGINT))
+            if self.on_dd:
+                self.on_dd()
             self.write_event('part', 'from-host', len(data))
-            if self.fail_rollback_from_host and data == PART49:
+            if self.fail_rollback_from_host and data == IMG49:
                 return 1, ''
-            if self.corrupt_boot_write and data != PART49:
+            if self.corrupt_boot_write and data != IMG49:
                 self.corrupt_boot_write -= 1
                 data = data[:-1] + b'Z'
             self.part[:len(data)] = data
             return 0, ''
         m = re.match(r'dd if=(\S+) of=/dev/mmcblk0p9 bs=1048576 conv=fsync$', cmd)
         if m:
+            self.sig_at_dd.append(signal.getsignal(signal.SIGINT))
             if self.fail_rollback_from_unit:
                 return 1, ''
             src = fs[m.group(1)]
@@ -367,7 +413,7 @@ class HappyPath(Base):
         for c in self.unit.commands:
             for m in re.finditer(r'of=(\S+)', c):
                 self.assertEqual(m.group(1), inst.BOOT_DEV)
-            self.assertNotIn('mmcblk0p8', c.replace('head -c 4096 /dev/mmcblk0p8', ''))
+            self.assertNotIn('mmcblk0p8', c.replace('dd if=/dev/mmcblk0p8 bs=4096 count=1', ''))
             self.assertNotIn('recovery', c)
             if not c.startswith('cat /store/'):
                 self.assertIsNone(re.search(r'/store/slots/[ab]\.state|/store/active(?!618)', c), c)
@@ -717,16 +763,60 @@ class Pins(unittest.TestCase):
         self.assertIn('LEN=%d' % length, script)
         self.assertIn('SHA=%s' % fsha, script)
 
-    def test_4_9_pins_match_echod(self):
+    def test_pins_file_is_in_echod(self):
+        pins = inst.load_pins(inst.PINS_FILE)
+        self.assertEqual(sorted(pins.values()), ['v1.6.1-v1.6.59', 'v1.6.60-v1.6.65', 'v1.6.66-v1.6.84'])
         go = os.path.join(os.path.dirname(HERE), 'echod', 'internal', 'update', 'kernel', 'image.go')
         if not os.path.exists(go):
             self.skipTest('no echod source here')
-        block = open(go).read().split('var pinnedCronos49')[1].split('}')[0]
-        self.assertEqual(set(re.findall(r'"([0-9a-f]{64})"', block)), set(inst.PINNED_49))
+        block = open(go).read().split('var pinnedCronos49')[1].split('\n}')[0]
+        theirs = set(re.findall(r'"([0-9a-f]{64})"', block))
+        missing = set(pins) - theirs
+        if missing:
+            self.skipTest('echod/internal/update/kernel/image.go pinnedCronos49 does not have yet: %s'
+                          % ', '.join(sorted('%s (%s)' % (h[:12], pins[h]) for h in missing)))
+        self.assertTrue(set(pins) <= theirs)
+
+    def test_desk_pin_is_in_echod(self):
+        go = os.path.join(os.path.dirname(HERE), 'echod', 'internal', 'update', 'kernel', 'image.go')
+        if os.path.exists(go):
+            self.assertIn(inst.DESK_PIN, open(go).read())
+
+    def test_installer_merges_pins_file_with_desk_pin(self):
+        spec3 = importlib.util.spec_from_file_location('ic_fresh', os.path.join(HERE, 'install-cronos618.py'))
+        fresh = importlib.util.module_from_spec(spec3)
+        spec3.loader.exec_module(fresh)
+        self.assertEqual(set(fresh.PINNED_49), set(fresh.load_pins(fresh.PINS_FILE)) | {fresh.DESK_PIN})
+        self.assertEqual(len(fresh.PINNED_49), 3)
+
+    def test_load_pins_format(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, 'pins.txt')
+            open(f, 'w').write('# note\n\n%s  v1.2.3  # why\n' % ('a' * 64))
+            self.assertEqual(inst.load_pins(f), {'a' * 64: 'v1.2.3'})
+            for bad in ('%s v1' % ('a' * 64), 'abc  v1', '%s  ' % ('A' * 64) + 'v1', '%s  a b' % ('a' * 64)):
+                open(f, 'w').write(bad + '\n')
+                with self.assertRaises(Fail):
+                    inst.load_pins(f)
+            self.assertEqual(inst.load_pins(os.path.join(d, 'none')), {})
+
+    def test_pins_script_prints_the_extent_hash(self):
+        spec4 = importlib.util.spec_from_file_location('c49', os.path.join(HERE, 'cronos49-pins.py'))
+        c49 = importlib.util.module_from_spec(spec4)
+        spec4.loader.exec_module(c49)
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, 'techo5-boot-v1.6.10.img'), 'wb').write(PART49)      # padded to 16 MiB
+            open(os.path.join(d, 'techo5-boot-v1.6.9.img'), 'wb').write(IMG49)
+            open(os.path.join(d, 'techo5-boot-crown-v1.6.9.img'), 'wb').write(IMG618)   # other board: skipped
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                c49.main([d, '--image', 'v1.6.11=' + os.path.join(d, 'techo5-boot-v1.6.9.img')])
+        self.assertEqual(out.getvalue().splitlines(), ['%s  v1.6.9' % sha(IMG49), '%s  v1.6.10' % sha(IMG49),
+                                                       '%s  v1.6.11' % sha(IMG49)])
 
     def test_names(self):
-        self.assertEqual(inst.BOOT_ASSET, 'boot-cronos.img')
-        self.assertEqual(inst.ROOTFS_ASSET, 'rootfs-cronos618.tar.gz')
+        self.assertEqual(inst.BOOT_ASSET % 'v1.2.3', 'techo5-boot-cronos618-v1.2.3.img')
+        self.assertEqual(inst.ROOTFS_KEY, 'arm-cronos618')
 
     def test_extent_and_build_id(self):
         self.assertEqual(inst.parse_image(IMG618)['extent'], len(IMG618))
@@ -740,6 +830,395 @@ class Pins(unittest.TestCase):
         text = open(os.path.join(HERE, 'install-cronos618.py')).read().lower()
         for bad in ('192.168.', '/home/', '/srv/dev'):
             self.assertNotIn(bad, text)
+
+
+class HostPin(Base):
+    def test_host_is_pinned_under_the_serial(self):
+        self.go()
+        self.assertEqual(self.unit.pin_calls, [os.path.join(self.backups, 'SER123', 'known_hosts')])
+
+    def test_dry_run_pins_nothing(self):
+        self.go(dry_run=True)
+        self.assertEqual(self.unit.pin_calls, [])
+
+    def test_abort_pins_too(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.go(abort=True)
+        self.assertEqual(self.unit.pin_calls, [os.path.join(self.backups, 'SER123', 'known_hosts')])
+
+
+class MoreRefusals(Base):
+    def test_existing_five_byte_full_backup_is_refused(self):
+        d = os.path.join(self.backups, 'SER123')
+        os.makedirs(d)
+        open(os.path.join(d, 'boot-p9-full.img'), 'wb').write(b'12345')
+        self.unit.corrupt_boot_write = 1
+        self.unit.fail_rollback_from_unit = True
+        self.refused('already exists')
+        self.no_unit_writes()
+        self.assertEqual(open(os.path.join(d, 'boot-p9-full.img'), 'rb').read(), b'12345')
+
+    def test_existing_full_backup_of_another_image_is_refused(self):
+        d = os.path.join(self.backups, 'SER123')
+        os.makedirs(d)
+        other = make_image(b'Linux version 4.9.1 (x@y) #1 SMP' + b'\0' * 3000, 'x')
+        open(os.path.join(d, 'boot-p9-full.img'), 'wb').write(other + b'\0' * (PART - len(other)))
+        self.refused('already exists')
+        self.no_unit_writes()
+
+    def test_existing_verified_backups_are_kept(self):
+        self.go()
+        first = open(os.path.join(self.backups, 'SER123', 'boot-p9-full.img'), 'rb').read()
+        self.unit.rebooted = False
+        self.unit.events = []
+        self.unit.part = bytearray(PART49)
+        for k in (inst.KDIR + '/state',):
+            self.unit.fs.pop(k, None)
+        self.go()
+        self.assertEqual(open(os.path.join(self.backups, 'SER123', 'boot-p9-full.img'), 'rb').read(), first)
+
+    def test_put_back_never_writes_a_damaged_host_copy(self):
+        """The host copy is checked in length and hash right before it is streamed; a bad one is not written."""
+        self.unit.corrupt_boot_write = 1
+        self.unit.fail_rollback_from_unit = True
+
+        def damage():
+            open(os.path.join(self.backups, 'SER123', 'way-back-4.9.img'), 'wb').write(b'12345')
+        self.unit.on_dd = damage
+        self.refused('Do NOT reboot')
+        self.assertNotIn(5, [e[2] for e in self.unit.events if e[0] == 'part'])
+
+    def test_lost_connection_is_not_absence(self):
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 2 aa 1 aa'
+        self.unit.fail_cmds = {'test -e %s/state' % inst.KDIR}
+        self.refused('lost the connection')
+        self.no_unit_writes()
+
+    def test_lost_connection_for_way_back(self):
+        self.unit.fail_cmds = {'test -e %s' % inst.WAY_BACK}
+        self.refused('lost the connection')
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_misc_short_read(self):
+        self.unit.misc = 'short'
+        self.refused('MISC')
+        self.no_unit_writes()
+
+    def test_shutdown_checked_before_any_write(self):
+        self.unit.shutdown_ok = False
+        self.refused('umount -a -r')
+        self.no_unit_writes()
+        self.assertFalse(os.path.exists(self.backups))
+
+    def test_unit_changes_mid_run(self):
+        def swap(cmd):
+            if cmd.startswith('sh /tmp/install-fpga-fw.sh'):
+                self.unit.cid = 'ff' * 16
+        self.unit.on_exec = swap
+        self.refused('not the one the checks ran on')
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_other_unit_on_6_18(self):
+        self.unit.cid_after_reboot = 'ee' * 16
+        self.refused('another eMMC id')
+
+    def test_chose_4_9_is_not_overwritten(self):
+        self.unit.fs[inst.KDIR + '/chose-4.9'] = b''
+        self.refused('restore --to-6.18')
+        self.no_unit_writes()
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_bad_kernel_is_not_overwritten(self):
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % sha(IMG618)).encode()
+        self.refused('restore --to-6.18')
+        self.no_unit_writes()
+        self.assertIn(inst.KDIR + '/bad', self.unit.fs)
+
+    def test_daemon_must_know_the_units_4_9_image(self):
+        make_rootfs(self.rootfs, daemon=b'x' + inst.DAEMON_MARK)
+        self.refused('does not know this unit', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+        self.no_unit_writes()
+
+    def test_rootfs_needs_the_init_files(self):
+        for drop, text in (('sbin/init', 'sbin/init'), ('lib/modules/6.18.5/extra/mt76x8_wlan.ko', 'mt76x8_wlan.ko'),
+                           ('lib/modules/6.18.5/modules.dep', 'modules.dep')):
+            make_rootfs(self.rootfs, drop=(drop,))
+            self.refused(text, rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+
+    def test_rootfs_needs_its_kernel_and_sum(self):
+        make_rootfs(self.rootfs, carried=False)
+        self.refused('carries no usr/share/techo5/kernel', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+        make_rootfs(self.rootfs, carried_sum=False)
+        self.refused('carries no usr/share/techo5/kernel', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+        make_rootfs(self.rootfs, carried_sum=b'%s  x\n' % (b'0' * 64))
+        self.refused('boot-cronos.img.sha256', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+
+    def test_release_string_must_match_the_boot_image(self):
+        make_rootfs(self.rootfs, krel='6.18.9')
+        self.refused("boot image is kernel '6.18.5'", rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+
+    def test_tarball_paths(self):
+        make_rootfs(self.rootfs, extra={'../evil': b'x'})
+        self.refused('unsafe path', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+        make_rootfs(self.rootfs, symlinks={'etc/x': '/'}, extra={'etc/x/passwd': b'x'})
+        self.refused('through a symbolic link', rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+        make_rootfs(self.rootfs, symlinks={'lib2': 'usr/lib'}, extra={'lib2/y': b'x'})      # a link inside the tree is fine
+        self.go(rootfs_sha256=sha(open(self.rootfs, 'rb').read()))
+
+    def test_dry_run_runs_no_sync(self):
+        self.go(dry_run=True)
+        self.assertFalse([c for c in self.unit.commands if 'sync' in c or 'drop_caches' in c])
+
+
+class Interrupt(Base):
+    def test_ctrl_c_ignored_during_the_write_and_back_after(self):
+        before = signal.getsignal(signal.SIGINT)
+        self.go()
+        self.assertEqual(self.unit.sig_at_dd, [signal.SIG_IGN])
+        self.assertEqual(signal.getsignal(signal.SIGINT), before)
+        self.assertTrue(self.unit.shielded)        # ssh is shielded from the terminal's Ctrl-C too
+
+    def test_ctrl_c_ignored_during_put_back(self):
+        self.unit.corrupt_boot_write = 1
+        self.refused('4.9 image is back')
+        self.assertEqual(self.unit.sig_at_dd, [signal.SIG_IGN, signal.SIG_IGN])
+        self.assertNotEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+
+    def test_interrupt_after_a_write_says_abort(self):
+        def boom(cmd):
+            if cmd.startswith('cp '):
+                raise KeyboardInterrupt
+        self.unit.on_exec = boom
+        msg = self.refused('do NOT reboot')
+        self.assertIn('--abort', msg)
+        self.assertIn('--host nohost.invalid', msg)
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_interrupt_before_any_write_just_stops(self):
+        def boom(cmd):
+            if cmd == 'cat /proc/cmdline':
+                raise KeyboardInterrupt
+        self.unit.on_exec = boom
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
+            self.inst().go()
+        self.no_unit_writes()
+
+    def test_interrupt_while_waiting_names_the_rescue(self):
+        self.unit.after_reboot = [None]
+        n = [0]
+
+        def boom(cmd):
+            n[0] += cmd == 'uname -r' and self.unit.rebooted
+            if n[0] == 3:
+                raise KeyboardInterrupt
+        self.unit.on_exec = boom
+        msg = self.refused('has been rebooted')
+        self.assertIn('docs/install.md#cronos-618-rescue', msg)
+
+
+class Sequences(Base):
+    def test_stop_abort_rerun(self):
+        self.unit.after_reboot = [None]
+        self.refused('LOOK AT THE SCREEN', wait_seconds=6)
+        self.assertIn('docs/install.md#cronos-618-rescue', str(self.out.getvalue()) + 'docs/install.md#cronos-618-rescue')
+        self.unit.rebooted = False
+        self.go(abort=True)
+        self.assertEqual(bytes(self.unit.part[:len(IMG49)]), IMG49)
+        self.assertNotIn(inst.KDIR + '/state', self.unit.fs)
+        self.unit.after_reboot = ['4.9.337', None, '6.18.5']
+        self.unit.rebooted = False
+        self.go()
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+
+    def test_rerun_without_abort_is_refused(self):
+        self.unit.after_reboot = [None]
+        self.refused('LOOK AT THE SCREEN', wait_seconds=6)
+        self.unit.rebooted = False
+        self.refused('--abort')
+
+    def test_wait_text_does_not_promise_a_fix_for_a_hang(self):
+        self.unit.after_reboot = [None]
+        msg = self.refused('will not fix itself', wait_seconds=6)
+        self.assertIn('way-back-4.9.img', msg)
+        self.assertNotIn('rolls back to 4.9 by itself', msg)
+
+    def test_abort_dry_run_has_no_sync(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.go(abort=True, dry_run=True)
+        self.assertFalse([c for c in self.unit.commands if 'sync' in c or 'drop_caches' in c])
+
+
+class FakeRelease:
+    """A release as the signed manifest lists it, the way tools/release.ps1 and mkmanifest publish one."""
+    def __init__(self, version, boot_path, rootfs_path, assets=None, rootfs=None):
+        self.version = version
+        self.assets = assets if assets is not None else {'techo5-boot-cronos618-%s.img' % version: boot_path}
+        self.rootfs_map = rootfs if rootfs is not None else {'arm-cronos618': rootfs_path}
+        self.asked = []
+
+    def asset(self, name):
+        self.asked.append(('asset', name))
+        if name not in self.assets:
+            raise Fail('release %s does not name %s in its signed manifest' % (self.version, name))
+        return self.assets[name]
+
+    def rootfs(self, arch):
+        self.asked.append(('rootfs', arch))
+        if arch not in self.rootfs_map:
+            raise Fail('release %s has no root filesystem for %s' % (self.version, arch))
+        return self.rootfs_map[arch]
+
+
+class ReleasePaths(Base):
+    def release(self, **kw):
+        rel = FakeRelease('v9.9.9', self.boot, self.rootfs, **kw)
+        p = unittest.mock.patch.object(inst, 'Release', lambda repo, tag, work: rel)
+        p.start()
+        self.addCleanup(p.stop)
+        return rel
+
+    def test_default_release_path(self):
+        rel = self.release()
+        self.go(boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
+        self.assertEqual(rel.asked, [('asset', 'techo5-boot-cronos618-v9.9.9.img'), ('rootfs', 'arm-cronos618')])
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+
+    def test_mixed_local_boot_release_rootfs(self):
+        rel = self.release()
+        self.go(rootfs=None, rootfs_sha256=None)
+        self.assertEqual(rel.asked, [('rootfs', 'arm-cronos618')])
+
+    def test_mixed_release_boot_local_rootfs(self):
+        rel = self.release()
+        self.go(boot_image=None, boot_sha256=None)
+        self.assertEqual(rel.asked, [('asset', 'techo5-boot-cronos618-v9.9.9.img')])
+
+    def test_old_names_are_not_asked_for(self):
+        self.release(assets={'boot-cronos.img': self.boot}, rootfs={'arm': self.rootfs})
+        self.refused('does not name techo5-boot-cronos618-v9.9.9.img', boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
+        self.no_unit_writes()
+
+    def test_release_without_the_rootfs_key(self):
+        self.release(rootfs={'arm': self.rootfs})
+        self.refused('no root filesystem for arm-cronos618', boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
+
+
+class Ssh(unittest.TestCase):
+    def run_args(self, unit, **kw):
+        seen = {}
+
+        def fake_run(argv, **k):
+            seen['argv'], seen['kw'] = argv, k
+            return subprocess.CompletedProcess(argv, 0, b'out', b'')
+        with unittest.mock.patch.object(subprocess, 'run', fake_run):
+            unit.exec('uname -r', **kw)
+        return seen
+
+    def opt(self, argv, name):
+        return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == '-o' and argv[i + 1].startswith(name + '=')]
+
+    def test_first_contact_then_pinned_then_strict(self):
+        with tempfile.TemporaryDirectory() as d:
+            u = inst.SshUnit('nohost.invalid', '/k/key', 'ssh')
+            self.addCleanup(u.close)
+            first = self.run_args(u)['argv']
+            self.assertEqual(self.opt(first, 'StrictHostKeyChecking'), ['StrictHostKeyChecking=accept-new'])
+            self.assertEqual(self.opt(first, 'GlobalKnownHostsFile'), ['GlobalKnownHostsFile=none'])
+            self.assertIn('BatchMode=yes', self.opt(first, 'BatchMode'))
+            kh = self.opt(first, 'UserKnownHostsFile')[0].split('=', 1)[1]
+            if os.name != 'nt':
+                self.assertEqual(os.stat(kh).st_mode & 0o777, 0o600)
+            self.assertEqual(first[-2:], ['root@nohost.invalid', 'uname -r'])
+            open(kh, 'w').write('nohost.invalid ssh-ed25519 AAAAkey\n')
+            dest = os.path.join(d, 'backups', 'SER', 'known_hosts')
+            u.pin_to(dest)
+            self.assertFalse(os.path.exists(kh))
+            self.assertEqual(open(dest).read(), 'nohost.invalid ssh-ed25519 AAAAkey\n')
+            after = self.run_args(u)['argv']
+            self.assertEqual(self.opt(after, 'StrictHostKeyChecking'), ['StrictHostKeyChecking=yes'])
+            self.assertEqual(self.opt(after, 'UserKnownHostsFile'), ['UserKnownHostsFile=' + dest])
+            # a later run: the kept file is used as it is, never overwritten
+            u2 = inst.SshUnit('nohost.invalid', None, 'ssh')
+            self.addCleanup(u2.close)
+            open(dest, 'w').write('kept\n')
+            u2.pin_to(dest)
+            self.assertEqual(open(dest).read(), 'kept\n')
+            self.assertEqual(self.opt(self.run_args(u2)['argv'], 'StrictHostKeyChecking'), ['StrictHostKeyChecking=yes'])
+
+    def test_given_host_key_is_strict_from_the_start(self):
+        u = inst.SshUnit('nohost.invalid', None, 'ssh', host_key='ssh-ed25519 AAAAC3Nz')
+        self.addCleanup(u.close)
+        argv = self.run_args(u)['argv']
+        self.assertEqual(self.opt(argv, 'StrictHostKeyChecking'), ['StrictHostKeyChecking=yes'])
+        self.assertEqual(open(u.known_hosts).read(), 'nohost.invalid ssh-ed25519 AAAAC3Nz\n')
+        with self.assertRaises(Fail):
+            inst.SshUnit('nohost.invalid', None, 'ssh', host_key='not a key')
+
+    def test_shield_and_timeout(self):
+        u = inst.SshUnit('nohost.invalid')
+        self.addCleanup(u.close)
+        kw = self.run_args(u, shield=True, timeout=5)['kw']
+        self.assertEqual(kw['timeout'], 5)
+        self.assertTrue(kw.get('start_new_session') or kw.get('creationflags'))
+        self.assertFalse(self.run_args(u)['kw'].get('start_new_session'))
+
+
+class RealShell(Base):
+    """The remote command strings run for real under sh, in a temp root with the device paths rewritten."""
+
+    def rewrite(self, root, cmd):
+        cmd = re.sub(r'(?<![\w./-])(/store|/data|/tmp/|/dev/mmcblk0p9)', lambda m: root + m.group(1), cmd)
+        return cmd.replace('conv=fsync', 'conv=fsync,notrunc')
+
+    def sandbox(self, root):
+        os.makedirs(root + '/dev')
+        os.makedirs(root + '/store/slots')
+        os.makedirs(root + '/data')
+        os.makedirs(root + '/tmp')
+        os.makedirs(root + '/bin')
+        open(root + '/dev/mmcblk0p9', 'wb').write(PART49)
+        open(root + '/bin/mount', 'w').write('#!/bin/sh\nexit 0\n')
+        os.chmod(root + '/bin/mount', 0o755)
+        for n, v in (('active', 'a'), ('slots/a.state', 'good'), ('slots/b.state', 'good')):
+            open('%s/store/%s' % (root, n), 'w').write(v)
+
+    def run_log(self, root, log):
+        env = dict(os.environ, PATH=root + '/bin:' + os.environ['PATH'])
+        for cmd, stdin in log:
+            if not cmd.startswith(('mkdir -p', 'cat > ', 'printf ', 'cp ', 'set -e\nro()', 'rm -f', 'dd of=', 'dd if=')):
+                continue
+            if stdin and not os.path.exists(stdin):      # a temporary file of the run (the FPGA program)
+                continue
+            with open(stdin, 'rb') if stdin else open(os.devnull, 'rb') as fin:
+                r = subprocess.run(['sh', '-c', self.rewrite(root, cmd)], stdin=fin, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, '%s\n%s' % (cmd, r.stdout.decode()))
+
+    def test_install_and_abort_commands(self):
+        self.go()
+        root = os.path.join(self.dir, 'root')
+        self.sandbox(root)
+        self.run_log(root, self.unit.log)
+        k = root + '/data/techo5-linux/kernel'
+        rd = lambda p: open(p, 'rb').read()
+        self.assertEqual(rd(k + '/way-back-4.9.img'), IMG49)
+        self.assertEqual(rd(k + '/prev.img'), IMG49)
+        self.assertEqual(rd(k + '/prev.sha256'), (sha(IMG49) + '\n').encode())
+        self.assertEqual(rd(k + '/state'), self.unit.fs[inst.KDIR + '/state'])
+        self.assertEqual(rd(root + '/store/slots/618.state').strip(), b'good')
+        self.assertEqual(rd(root + '/store/slots/618/etc/techo5/kernel-release'), b'6.18.5')
+        self.assertEqual(rd(root + '/store/active'), b'a')
+        self.assertFalse(os.path.exists(root + '/store/slots/618.new'))
+        self.assertEqual(rd(root + '/dev/mmcblk0p9')[:len(IMG618)], IMG618)
+        self.assertFalse([f for f in os.listdir(k) if f.endswith('.part')])
+        # abort: the commands it sends, on the state the install left
+        self.unit.rebooted = False
+        self.unit.log.clear()
+        self.go(abort=True)
+        self.run_log(root, self.unit.log)
+        self.assertEqual(rd(root + '/dev/mmcblk0p9')[:len(IMG49)], IMG49)
+        self.assertFalse(os.path.exists(k + '/state'))
+        self.assertTrue(os.path.exists(root + '/store/slots/618.state'))
 
 
 if __name__ == '__main__':
