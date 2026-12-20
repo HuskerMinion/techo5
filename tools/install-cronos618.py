@@ -817,11 +817,11 @@ class Install:
         serial = re.sub(r'[^A-Za-z0-9_-]', '', serial or cid[:16]) or 'unit'
         return serial, cid.lower()
 
-    def pin_host(self):
+    def pin_host(self, force=False):
         """The host key seen on first contact is kept in backups/<serial>/known_hosts (a real run), and every
         later connection must match it. A key kept from an earlier run that differs is a refusal."""
         pin = getattr(self.unit, 'pin_to', None)
-        if self.dry or pin is None:
+        if (self.dry and not force) or pin is None:
             return
         kept = os.path.join(self.a.backups, self.serial, 'known_hosts')
         had = os.path.exists(kept)
@@ -908,34 +908,22 @@ class Install:
             fail('slots a/b or /store/active changed while this waited for the answer; nothing was written')
         self.clear_choice = True
 
-    def choice_steps(self):
-        """The two commands that clear the earlier 4.9 choice by hand, each safe to copy on its own: the second
-        keeps every other entry, removes the file only when nothing is left (grep status 1) and leaves it alone on
-        an error (status 2)."""
-        bad = KDIR + '/bad'
-        return ['rm -f %s/chose-4.9' % KDIR,
-                "if grep -vx '%s' %s > %s.new; then mv %s.new %s; elif [ $? -eq 1 ]; then rm -f %s %s.new; "
-                "else rm -f %s.new; fi" % (self.boot_sha, bad, bad, bad, bad, bad, bad, bad)]
-
     def pending_choice_text(self):
-        """For a message when 6.18 did not answer: the earlier choice is still recorded, and how to clear it."""
+        """For a message when 6.18 did not answer: the earlier choice is still recorded, and the one command that
+        clears it (no shell is ever printed for editing the unit's state files)."""
         if not self.clear_choice:
             return ''
         return ('\nThe earlier 4.9 choice is still recorded (%s/chose-4.9, and this kernel in %s/bad). If the unit went '
-                'back to 4.9 it keeps that choice. Once 6.18 runs, clear it on the unit with these two commands, one '
-                'after the other:\n  1. %s\n  2. %s' % ((KDIR, KDIR) + tuple(self.choice_steps())))
+                'back to 4.9 it keeps that choice. Once 6.18 runs, finish it with this command, which checks that it '
+                'is the same unit running 6.18 and clears only that choice:\n  %s' % (KDIR, KDIR, self.reach_command('--finish-choice')))
 
     def clear_chose_records(self):
-        """Once 6.18 answers: the chose-4.9 mark and this kernel's line in the bad list go, each checked. Every other
-        line is kept: the list is read checked, every line must be a hash, the remaining set is written and read back
-        and must equal what was meant. A failure leaves the file as it was and is a note, not a failure."""
+        """The chose-4.9 mark and this kernel's line in the bad list go, each checked; True when both are gone. The
+        bad list is read first (checked) and every line must be a hash; if that fails nothing at all is removed. Every
+        other entry is kept: the remaining set is written and read back and must equal what was meant. A failure is
+        said, not hidden."""
         errors = []
-        try:
-            self.run('rm -f %s/chose-4.9 && sync' % KDIR, 'removing the chose-4.9 mark')
-            if self.exists(KDIR + '/chose-4.9'):
-                fail('%s/chose-4.9 is still there' % KDIR)
-        except Fail as e:
-            errors.append(str(e))
+        remain = lines = None
         try:
             bad = self.read_checked(KDIR + '/bad')
             if bad is not None:
@@ -943,7 +931,17 @@ class Install:
                 if any(not SHA_RE.match(l) for l in lines):
                     fail('%s/bad holds a line that is not a hash; it is left as it is' % KDIR)
                 remain = [l for l in lines if l != self.boot_sha]
-                if len(remain) != len(lines):
+        except Fail as e:
+            errors.append(str(e))
+        if not errors:
+            try:
+                self.run('rm -f %s/chose-4.9 && sync' % KDIR, 'removing the chose-4.9 mark')
+                if self.exists(KDIR + '/chose-4.9'):
+                    fail('%s/chose-4.9 is still there' % KDIR)
+            except Fail as e:
+                errors.append(str(e))
+            try:
+                if lines is not None and len(remain) != len(lines):
                     if remain:
                         self.put_text(KDIR + '/bad', '\n'.join(remain))
                         back = self.read_checked(KDIR + '/bad')
@@ -953,13 +951,14 @@ class Install:
                         self.run('rm -f %s/bad && sync' % KDIR, 'removing the bad list')
                         if self.exists(KDIR + '/bad'):
                             fail('%s/bad is still there' % KDIR)
-        except Fail as e:
-            errors.append(str(e))
+            except Fail as e:
+                errors.append(str(e))
         if errors:
-            note('could not clear the earlier 4.9 choice (%s): 6.18 runs, but its updates refuse until it is gone; on '
-                 'the unit remove %s/chose-4.9 and this kernel\'s line (%s) in %s/bad' % ('; '.join(errors), KDIR, self.boot_sha, KDIR))
+            note('could not clear the earlier 4.9 choice (%s): 6.18 runs, but its updates refuse until it is gone; run '
+                 'again with --finish-choice once that is fixed' % '; '.join(errors))
         else:
             note('the earlier 4.9 choice is cleared')
+        return not errors
 
     def read_partition(self, dest):
         """The boot partition into a file, checked: 16 MiB, a boot image, one this installer pins."""
@@ -989,6 +988,15 @@ class Install:
             folder = self.tmp.name
         else:
             os.makedirs(folder, exist_ok=True)
+            # The eMMC id of this unit, kept beside its backups: --finish-choice (on 6.18, where the command line has
+            # no serial) finds the unit's folder by it, and refuses any other unit.
+            uid = os.path.join(folder, 'unit-id')
+            if os.path.exists(uid):
+                if open(uid).read().split()[:1] != [self.cid]:
+                    fail('%s names another unit than the one that answers: this folder is not this unit\'s. Nothing was written' % uid)
+            else:
+                with open(uid, 'w') as f:
+                    f.write(self.cid + '\n')
         full = os.path.join(folder, 'boot-p9-full.img')
         way = os.path.join(folder, 'way-back-4.9.img')
         part_file = full + '.new'
@@ -1142,6 +1150,8 @@ class Install:
                  'and compare slots a/b and /store/active before and after' % (os.path.basename(self.rootfs), SLOT))
             return
         self.verify_identity()
+        if self.store_record() != self.record:
+            fail('slots a/b or /store/active changed since the checks; nothing was changed in the slots')
         note('copying the root filesystem to the unit (%d MiB)' % (self.rootfs_size // 1048576))
         self.put(self.rootfs, STAGE, 'the root filesystem')
         if self.unit_sha(STAGE) != self.rootfs_sha:
@@ -1486,21 +1496,87 @@ class Install:
         self.serial, self.cid = self.unit_ident(cmdline)
         self.pin_host()
 
-    def abort_command(self):
-        """The command that reaches the same unit and backups again, with --abort."""
+    def reach_command(self, flag):
+        """This tool's command line that reaches the same unit and backups again, with one more flag."""
         a = self.a
         parts = ['python3', 'tools/install-cronos618.py', '--host', a.host]
-        for flag, val in (('--ssh-key', a.ssh_key), ('--ssh-host-key', getattr(a, 'ssh_host_key', None)),
-                          ('--host618', getattr(a, 'host618', None)), ('--backups', a.backups),
-                          ('--ssh', a.ssh if a.ssh != 'ssh' else None)):
+        for opt, val in (('--ssh-key', a.ssh_key), ('--ssh-host-key', getattr(a, 'ssh_host_key', None)),
+                         ('--host618', getattr(a, 'host618', None)), ('--backups', a.backups),
+                         ('--ssh', a.ssh if a.ssh != 'ssh' else None)):
             if val:
-                parts += [flag, val]
-        return ' '.join(shlex.quote(x) for x in parts) + ' --abort'
+                parts += [opt, val]
+        return ' '.join(shlex.quote(x) for x in parts) + ' ' + flag
+
+    def abort_command(self):
+        """The command that reaches the same unit and backups again, with --abort."""
+        return self.reach_command('--abort')
+
+    def finish_choice(self):
+        """On 6.18, after the install: clear the earlier 4.9 choice (the chose-4.9 mark, this kernel's line in the
+        bad list) that the install kept. Only for the unit this computer installed: the SSH host key is the one kept
+        in backups/<serial>/known_hosts, the eMMC id is the one recorded there, it runs 6.18 from slot 618 or 618b,
+        and the kernel is the one that slot carries, written to the boot partition and named by the kernel state.
+        Any doubt is a refusal and nothing is changed."""
+        step('finish-choice')
+        rc, out = self.unit.exec('uname -r', timeout=PROBE_SECONDS * 2)
+        if rc != 0:
+            fail('cannot reach the unit over SSH (host %s)' % self.a.host)
+        k = out.decode().strip()
+        if not k.startswith('6.'):
+            fail("the unit runs kernel '%s', not 6.18: the earlier 4.9 choice is cleared only once 6.18 runs" % k)
+        slot = self.strict_text('cat /run/techo5/slot')
+        if slot not in ('618', '618b'):
+            fail("the unit runs slot '%s', not 618 or 618b" % slot)
+        cid = self.text('cat /sys/block/mmcblk0/device/cid').lower()
+        if not re.match(r'^[0-9a-f]{16,}$', cid):
+            fail("cannot read this unit's eMMC id; nothing was changed")
+        found = []
+        if os.path.isdir(self.a.backups):
+            for name in sorted(os.listdir(self.a.backups)):
+                f = os.path.join(self.a.backups, name, 'unit-id')
+                if os.path.isfile(f) and open(f).read().split()[:1] == [cid]:
+                    found.append(name)
+        if len(found) != 1:
+            fail("this unit's eMMC id is not recorded in exactly one folder of %s (found %d): it was not installed "
+                 'by this tool from this computer, or with an older version. Nothing was changed' % (self.a.backups, len(found)))
+        self.serial, self.cid = found[0], cid
+        kept = os.path.join(self.a.backups, self.serial, 'known_hosts')
+        if not os.path.exists(kept):
+            fail('no SSH host key kept in %s: it cannot be checked that this is the same unit. Nothing was changed' % kept)
+        self.pin_host(force=True)
+        note('the unit is the one recorded in backups/%s (eMMC id, SSH host key); it runs %s from slot %s' % (self.serial, k, slot))
+        sumtxt = self.read_checked('/store/slots/%s/usr/share/techo5/kernel/boot-cronos.img.sha256' % slot)
+        sha = (sumtxt or '').split()[:1]
+        if not sha or not SHA_RE.match(sha[0]):
+            fail("slot %s carries no readable boot-cronos.img.sha256; nothing was changed" % slot)
+        state = (self.read_checked(KDIR + '/state') or '').split()
+        if len(state) == 5 and state[0] == 'trial':
+            written, length, shipped = state[2], state[3], state[4]
+        elif len(state) == 4 and state[0] == 'good':
+            written, length, shipped = state[1], state[2], state[3]
+        else:
+            fail('the kernel state is not one this tool knows (%r); nothing was changed' % ' '.join(state))
+        if shipped != sha[0] or not length.isdigit() or self.boot_head_sha(int(length)) != written:
+            fail("the kernel the unit runs (kernel state, boot partition) is not the kernel of slot %s; nothing was "
+                 'changed' % slot)
+        self.boot_sha = sha[0]
+        todo = self.chose_records()
+        if not todo:
+            note('nothing to clear: no earlier 4.9 choice is recorded for this kernel')
+            return
+        if self.dry:
+            note('dry run: would remove %s' % '; '.join(todo))
+            return
+        if not self.clear_chose_records():
+            fail('the earlier 4.9 choice could not be cleared whole; nothing else was changed')
 
     def go(self):
         a = self.a
         if a.abort:
             self.abort()
+            return
+        if getattr(a, 'finish_choice', False):
+            self.finish_choice()
             return
         step('checks')
         self.resolve_assets()
@@ -1512,6 +1588,9 @@ class Install:
                 'This unit (%s) goes from TECHO5 on Linux 4.9 to TECHO5 on Linux 6.18, with a plain reboot at the end.' % self.serial,
                 'It will keep the 4.9 boot image in %s and on the unit, add the 618 slot, and write the' % os.path.join(a.backups, self.serial),
                 'boot partition. Slots a and b stay. The unit can go back to 4.9 (see --help).'], word='INSTALL')
+            # The answer may have taken a while: the slots must still be what the checks saw, before any write.
+            if self.store_record() != self.record:
+                fail('slots a/b or /store/active changed while this waited for the answer; nothing was written')
         try:
             self.backup()
             self.vendor()
@@ -1554,12 +1633,18 @@ def parse_args(argv=None):
                     help='answers the CHOOSE-6.18 question for a script. A unit that chose 4.9 before (or on which '
                          'this 6.18 kernel failed) is always asked; going on is the choice of 6.18, and those records '
                          'are cleared once 6.18 answers after the reboot (kept if it never does)')
+    ap.add_argument('--finish-choice', action='store_true',
+                    help='on 6.18, after an install that was asked about an earlier 4.9 choice: clear that choice (the '
+                         'chose-4.9 mark and this kernel in the bad list) once the unit is verified to be the one this '
+                         'computer installed; with --dry-run it only says what it would remove')
     ap.add_argument('--abort', action='store_true', help='on 4.9: put the verified 4.9 boot image back and remove the kernel trial')
     ap.add_argument('--wait-seconds', type=int, default=WAIT_SECONDS, help='how long to wait for 6.18 after the reboot (default %d)' % WAIT_SECONDS)
     ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
     ap.add_argument('--work', default=default_dir('TECHO5_WORK', 'build'))
     ap.add_argument('--ssh', default='ssh', help='the ssh program')
     a = ap.parse_args(argv)
+    if a.finish_choice and a.abort:
+        ap.error('--finish-choice and --abort do not go together')
     if bool(a.boot_image) != bool(a.boot_sha256):
         ap.error('--boot-image and --boot-sha256 go together')
     if bool(a.rootfs) != bool(a.rootfs_sha256):

@@ -153,6 +153,9 @@ class FakeUnit:
 
     def pin_to(self, dest):
         self.pin_calls.append(dest)
+        if not os.path.exists(dest):                 # the first run keeps the host key it saw
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            open(dest, 'w').write('host key\n')
         if self.pin_breaks:
             self.fail_cmds.add('uname -r')
 
@@ -394,6 +397,11 @@ class Base(unittest.TestCase):
             self.assertIn(text, str(cm.exception))
         return str(cm.exception)
 
+    def only_host_key_kept(self):
+        """Nothing of a backup was written: at most the kept SSH host key (made when the unit is identified)."""
+        names = [f for _, _, fs in os.walk(self.backups) for f in fs]
+        self.assertEqual([f for f in names if f != 'known_hosts'], [])
+
     def no_unit_writes(self):
         self.assertEqual(self.unit.events, [], 'the unit was written')
         self.assertEqual(bytes(self.unit.part), PART49)
@@ -481,7 +489,7 @@ class HappyPath(Base):
     def test_confirm_needed_without_yes(self):
         self.refused('nobody is at the terminal', yes=False)
         self.no_unit_writes()
-        self.assertFalse(os.path.exists(self.backups))
+        self.only_host_key_kept()
 
     def test_rootfs_gets_slot_618_only(self):
         self.go()
@@ -493,7 +501,7 @@ class DryRun(Base):
     def test_writes_nothing(self):
         self.go(dry_run=True)
         self.no_unit_writes()
-        self.assertFalse(os.path.exists(self.backups))
+        self.only_host_key_kept()
         self.assertNotIn('dd of=', ' '.join(self.unit.commands))
         self.assertFalse([c for c in self.unit.commands if c.startswith(('mkdir', 'rm ', 'cat >', 'printf'))])
         self.assertIn('Dry run done', self.out.getvalue())
@@ -941,7 +949,7 @@ class MoreRefusals(Base):
         self.unit.shutdown_ok = False
         self.refused('umount -a -r')
         self.no_unit_writes()
-        self.assertFalse(os.path.exists(self.backups))
+        self.only_host_key_kept()
 
     def test_unit_changes_mid_run(self):
         def swap(cmd):
@@ -1086,8 +1094,10 @@ class Chose(Base):
         self.marks()
         self.unit.after_reboot = [None]
         msg = self.refused('LOOK AT THE SCREEN', choose_618=True, wait_seconds=6)
-        self.assertIn('rm -f %s/chose-4.9' % inst.KDIR, msg)
-        self.assertIn(sha(IMG618), msg)
+        self.assertIn('--finish-choice', msg)
+        self.assertIn('--host nohost.invalid', msg)
+        for word in ('rm -f', 'grep', ' mv ', 'edit '):
+            self.assertNotIn(word, msg)
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
         self.assertIn(sha(IMG618).encode(), self.unit.fs[inst.KDIR + '/bad'])
 
@@ -1175,45 +1185,6 @@ class Round3Chose(Base):
         self.no_unit_writes()
         self.assertEqual(bytes(self.unit.part), PART49)
 
-    def test_printed_steps_are_safe_under_sh(self):
-        i = self.inst()
-        i.boot_sha = sha(IMG618)
-        i.clear_choice = True
-        steps = i.choice_steps()
-        self.assertEqual(len(steps), 2)
-        text = i.pending_choice_text()
-        for st in steps:
-            self.assertIn(st, text)
-
-        def run(files):
-            root = os.path.join(self.dir, 'r%d' % len(os.listdir(self.dir)))
-            k = root + inst.KDIR
-            os.makedirs(k)
-            for n, c in files.items():
-                path = os.path.join(k, n)
-                if c is None:
-                    os.makedirs(path)
-                else:
-                    open(path, 'w').write(c)
-            for n in ('and', 'grep', 'rm'):                      # unrelated files, named like words of the text
-                open(os.path.join(k, n), 'w').write('keep')
-            for st in steps:
-                self.assertEqual(subprocess.run(['sh', '-c', st.replace(inst.KDIR, k)], stdout=subprocess.PIPE,
-                                                stderr=subprocess.STDOUT, timeout=30).returncode, 0, st)
-            return k
-        other = 'a' * 64
-        k = run({'chose-4.9': '', 'bad': '%s\n%s\n' % (other, sha(IMG618))})
-        self.assertFalse(os.path.exists(k + '/chose-4.9'))
-        self.assertEqual(open(k + '/bad').read(), other + '\n')
-        self.assertEqual(sorted(os.listdir(k)), ['and', 'bad', 'grep', 'rm'])
-        k = run({'chose-4.9': '', 'bad': sha(IMG618) + '\n'})                  # nothing left: the file goes
-        self.assertEqual(sorted(os.listdir(k)), ['and', 'grep', 'rm'])
-        k = run({'chose-4.9': '', 'bad': None})                                # grep cannot read it: untouched
-        self.assertTrue(os.path.isdir(k + '/bad'))
-        self.assertEqual(sorted(os.listdir(k)), ['and', 'bad', 'grep', 'rm'])
-        k = run({'chose-4.9': ''})                                             # no bad file at all
-        self.assertEqual(sorted(os.listdir(k)), ['and', 'grep', 'rm'])
-
     def test_help_says_the_current_behavior(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
@@ -1222,6 +1193,128 @@ class Round3Chose(Base):
         self.assertIn('--choose-618', text)
         self.assertNotIn('cannot take it back', text)
         self.assertIn('cleared once 6.18 answers', text)
+
+
+class InstallRecheck(Base):
+    def test_slots_changed_during_the_install_question_writes_nothing(self):
+        def hook(*a, **k):
+            self.unit.fs['/store/slots/a.state'] = b'trial 0'
+            self.unit.fs['/store/slots/b.state'] = b'bad'
+        with unittest.mock.patch.object(inst, 'confirm_go', hook):
+            self.refused('changed while this waited')
+        self.no_unit_writes()
+        self.only_host_key_kept()
+
+    def test_slots_changed_just_before_the_slot_step(self):
+        def hook(cmd):
+            if cmd.startswith('sh /tmp/install-fpga-fw.sh'):
+                self.unit.fs['/store/slots/b.state'] = b'bad'
+        self.unit.on_exec = hook
+        self.refused('changed since the checks')
+        self.assertNotIn('slot618', [e[0] for e in self.unit.events])
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+
+class FinishChoice(Base):
+    def installed(self, **kw):
+        """A real run on 6.18 whose clean-up of the earlier choice failed, so that it is still recorded."""
+        self.unit.fs[inst.KDIR + '/chose-4.9'] = b''
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n%s\n' % ('a' * 64, sha(IMG618))).encode()
+        orig = self.unit.dispatch
+        self.unit.dispatch = lambda c, d, s: (1, '') if c.startswith('rm -f %s/chose-4.9' % inst.KDIR) else orig(c, d, s)
+        self.go(choose_618=True)
+        self.unit.dispatch = orig
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n%s\n' % ('a' * 64, sha(IMG618))).encode()    # both still recorded
+        self.unit.events = []
+        self.unit.commands.clear()
+        self.unit.pin_calls = []
+        self.out.truncate(0)
+        self.out.seek(0)
+
+    def finish(self, **kw):
+        return self.go(finish_choice=True, **kw)
+
+    def test_happy_path(self):
+        self.installed()
+        self.finish()
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertEqual(self.unit.fs[inst.KDIR + '/bad'], ('%s\n' % ('a' * 64)).encode())
+        self.assertEqual(self.unit.pin_calls, [os.path.join(self.backups, 'SER123', 'known_hosts')])
+        self.assertIn('earlier 4.9 choice is cleared', self.out.getvalue())
+        self.assertFalse([e for e in self.unit.events if e[0] == 'part'])
+
+    def test_unit_id_is_recorded_by_the_install(self):
+        self.go()
+        self.assertEqual(open(os.path.join(self.backups, 'SER123', 'unit-id')).read(), CID + '\n')
+
+    def test_another_unit_is_refused(self):
+        self.installed()
+        self.unit.cid = 'ee' * 16
+        self.unit.cid_after_reboot = None
+        with self.assertRaises(Fail) as cm:
+            self.finish()
+        self.assertIn('not recorded in exactly one folder', str(cm.exception))
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_changed_host_key_is_refused(self):
+        self.installed()
+        self.unit.pin_breaks = True
+        self.refused('host keys kept in', finish_choice=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_not_on_6_18(self):
+        self.installed()
+        self.unit.rebooted = False
+        self.refused('not 6.18', finish_choice=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_kernel_is_not_this_slots(self):
+        self.installed()
+        self.unit.fs[inst.KDIR + '/state'] = ('good %s %d %s\n' % (sha(IMG618), len(IMG618), 'c' * 64)).encode()
+        self.refused('not the kernel of slot', finish_choice=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.unit.fs[inst.KDIR + '/state'] = ('good %s %d %s\n' % ('d' * 64, len(IMG618), sha(IMG618))).encode()
+        self.refused('not the kernel of slot', finish_choice=True)
+
+    def test_unreadable_bad_changes_nothing(self):
+        self.installed()
+        self.unit.rc1_cmds = {'cat %s/bad' % inst.KDIR}
+        self.refused('could not read', finish_choice=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertIn(sha(IMG618).encode(), self.unit.fs[inst.KDIR + '/bad'])
+        self.assertFalse([e for e in self.unit.events if e[0] in ('rm', 'put')])
+
+    def test_a_line_that_is_not_a_hash_changes_nothing(self):
+        self.installed()
+        self.unit.fs[inst.KDIR + '/bad'] = ('zzz\n%s\n' % sha(IMG618)).encode()
+        self.refused('could not be cleared', finish_choice=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertEqual(self.unit.fs[inst.KDIR + '/bad'], ('zzz\n%s\n' % sha(IMG618)).encode())
+
+    def test_dry_run_says_and_writes_nothing(self):
+        self.installed()
+        self.go(finish_choice=True, dry_run=True)
+        self.assertFalse([e for e in self.unit.events if e[0] in ('rm', 'put', 'part')])
+        self.assertIn('would remove', self.out.getvalue())
+        self.assertIn('chose-4.9', self.out.getvalue())
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_nothing_recorded_is_fine(self):
+        self.installed()
+        del self.unit.fs[inst.KDIR + '/chose-4.9']
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % ('a' * 64)).encode()
+        self.finish()
+        self.assertIn('nothing to clear', self.out.getvalue())
+
+    def test_no_kept_host_key(self):
+        self.installed()
+        os.remove(os.path.join(self.backups, 'SER123', 'known_hosts'))
+        self.refused('no SSH host key kept', finish_choice=True)
+
+    def test_flags_exclude_each_other(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            inst.parse_args(['--host', 'nohost.invalid', '--finish-choice', '--abort'])
 
 
 class ExactState(Base):
