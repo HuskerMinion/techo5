@@ -885,7 +885,38 @@ func timeServerSection(w http.ResponseWriter, token string) {
 	 <p class="note">%s</p>
 	 <p><button type="submit">%s</button></p></form>`, tr("web_page_time_server_label"), html.EscapeString(server),
 		trf("web_page_time_server_note_s", serverWhen()), tr("web_save"))
+	for _, line := range timeServerStatus(timezone.Peers, timezone.Status) {
+		fmt.Fprintf(w, `<p class="note">%s</p>`, html.EscapeString(line))
+	}
 	sectionClose(w)
+}
+
+// timeServerStatus is the card's read-only lines: the servers asked first and where they came from, the
+// last sync with the offset measured then, and why the latest attempt failed, if it did. The sources are
+// passed in so the tests need no files.
+func timeServerStatus(peers func() ([]string, string), status func() timezone.SyncStatus) []string {
+	servers, from := peers()
+	src := map[string]string{
+		timezone.FromSetHere: "web_page_ntp_from_set",
+		timezone.FromDHCP:    "web_page_ntp_from_dhcp",
+		timezone.FromDefault: "web_page_ntp_from_default",
+	}[from]
+	if src == "" {
+		src = "web_page_ntp_from_default"
+	}
+	lines := []string{trf("web_page_ntp_using_ss", strings.Join(servers, ", "), tr(src))}
+	st := status()
+	if st.Synced {
+		lines = append(lines, trf("web_page_ntp_synced_ss", st.At.Local().Format("2006-01-02 15:04"), timezone.FormatOffset(st.Offset)))
+	}
+	if st.Err != "" {
+		why := "web_page_ntp_err_lost"
+		if st.Err == timezone.ErrNoServer {
+			why = "web_page_ntp_err_none"
+		}
+		lines = append(lines, trf("web_page_ntp_error_ss", st.ErrAt.Local().Format("2006-01-02 15:04"), tr(why)))
+	}
+	return lines
 }
 
 // serverWhenKeys are the words timezone.ServerWhen has on each build, by the key they are translated

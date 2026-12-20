@@ -71,11 +71,12 @@ t5_dhcp_name() {
 }
 
 # t5_dhcp_args: udhcpc options that send the hostname (option 12) and ask the DHCP server to
-# update the DNS name: "-x hostname:<name> -F <name>". Unquoted at the call site so the two
-# options arrive as four words.
+# update the DNS name: "-x hostname:<name> -F <name>", and to send the network's time servers
+# (option 42, "-O ntpsrv", which the udhcpc script keeps for the clock). Unquoted at the call site so
+# the options arrive as six words.
 t5_dhcp_args() {
 	_t5_n=$(t5_dhcp_name)
-	echo "-x hostname:$_t5_n -F $_t5_n"
+	echo "-x hostname:$_t5_n -F $_t5_n -O ntpsrv"
 }
 
 # ipv4 is whether $1 is a dotted IPv4 address written the one way the daemon writes it: no leading

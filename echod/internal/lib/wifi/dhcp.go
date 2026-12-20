@@ -53,6 +53,26 @@ bound | renew)
 		route add default gw "${router%% *}" dev "$interface"
 	fi
 	[ -n "$dns" ] && { for s in $dns; do echo "nameserver $s"; done > /etc/resolv.conf; }
+	# NTP servers the network offered (option 42), kept in RAM for the clock and the setup page's time server card. Only dotted addresses
+	# are kept, four at most: the file ends up as ntpd's arguments, and a network's answer is not trusted
+	# to be only addresses. A renew with the same servers changes nothing.
+	ntp=
+	n=0
+	for s in $ntpsrv; do
+		case "$s" in *[!0-9.]* | "") continue ;; esac
+		[ $n -lt 4 ] || break
+		ntp="$ntp $s"
+		n=$((n+1))
+	done
+	ntp=$(echo $ntp)
+	if [ "$ntp" != "$(echo $(cat /run/techo5/ntp-dhcp 2>/dev/null))" ]; then
+		mkdir -p /run/techo5
+		if [ -n "$ntp" ]; then
+			for s in $ntp; do echo "$s"; done > /run/techo5/ntp-dhcp.tmp && mv -f /run/techo5/ntp-dhcp.tmp /run/techo5/ntp-dhcp
+		else
+			rm -f /run/techo5/ntp-dhcp
+		fi
+	fi
 	;;
 esac
 `
@@ -152,10 +172,10 @@ func startDHCP() bool {
 	// never sent them at all; broadcast, they arrived at once (2026-11-30). Every udhcpc TECHO5 starts
 	// asks so (techo5-lib.sh, boot.sh, techo5-net). -x hostname and -F send the device's name, as
 	// those do (t5_dhcp_args), so a client started here does not drop the name from the router's
-	// list of leases and its DNS.
+	// list of leases and its DNS. -O ntpsrv asks for the network's time servers (option 42).
 	host := dhcpHostname()
 	if err := startDHC("-i", iface(), "-B", "-b", "-R", "-t", "10", "-p", dhcpPid,
-		"-x", "hostname:"+host, "-F", host, "-s", script); err != nil {
+		"-x", "hostname:"+host, "-F", host, "-O", "ntpsrv", "-s", script); err != nil {
 		slog.Warn("wifi: starting the DHCP client failed", "err", err)
 		return false
 	}

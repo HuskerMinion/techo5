@@ -31,11 +31,12 @@ t5_dhcp_name() {
 }
 
 # t5_dhcp_args: udhcpc options that send the hostname (option 12) and ask the DHCP server to
-# update the DNS name: "-x hostname:<name> -F <name>". Unquoted at the call site so the two
-# options arrive as four words.
+# update the DNS name: "-x hostname:<name> -F <name>", and to send the network's time servers
+# (option 42, "-O ntpsrv", which the udhcpc script keeps for the clock). Unquoted at the call site so
+# the options arrive as six words.
 t5_dhcp_args() {
 	_t5_n=$(t5_dhcp_name)
-	echo "-x hostname:$_t5_n -F $_t5_n"
+	echo "-x hostname:$_t5_n -F $_t5_n -O ntpsrv"
 }
 
 # t5_private_logs dir name...: the named logs in dir, made root's alone (0600) before anything is
@@ -948,9 +949,13 @@ t5_wifi_prefer5() {
 # one that never answers left the clock at 2010 until the next reboot (#77).
 # The home's own time server, set on the setup page (echod feature/timezone), is asked first, then
 # NTP_SERVER from device.conf. The file holds one name or address, checked when it was saved.
+# With none set there, the servers the network offered (DHCP option 42, saved in RAM by the udhcpc
+# script, only dotted addresses) come first; a server set on the page always wins.
 t5_ntp_peers() {
 	t5_own_ntp=$(head -n 1 /data/misc/techo5/ntp-server 2>/dev/null | tr -cd 'A-Za-z0-9.:-')
-	for s in $t5_own_ntp $NTP_SERVER time.cloudflare.com time.google.com 0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org; do
+	t5_dhcp_ntp=
+	[ -n "$t5_own_ntp" ] || t5_dhcp_ntp=$(head -n 4 "${T5_RUN:-/run/techo5}/ntp-dhcp" 2>/dev/null | tr -cd '0-9.\n')
+	for s in $t5_own_ntp $t5_dhcp_ntp $NTP_SERVER time.cloudflare.com time.google.com 0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org; do
 		printf ' -p %s' "$s"
 	done
 }
@@ -960,7 +965,12 @@ t5_ntp_peers() {
 # must not hold the boot. The RTC keeps UTC: the kernel reads it as UTC at boot,
 # so local time written there started a warm reboot hours off.
 t5_ntp() {
-	timeout -s KILL ${NTP_WAIT:-40} ntpd -n -q $(t5_ntp_peers) > $(t5_tmp)/ntpd.log 2>&1 || { log "clock: ntp failed"; return 1; }
+	timeout -s KILL ${NTP_WAIT:-40} ntpd -n -q $(t5_ntp_peers) > $(t5_tmp)/ntpd.log 2>&1 || {
+		log "clock: ntp failed"
+		# For the setup page's time server card (RAM only).
+		echo "$(date +%s) none" > "${T5_RUN:-/run/techo5}/ntp-err" 2>/dev/null
+		return 1
+	}
 	# A board that can go back to an older kernel reading the RTC its own way (device.conf RTC_GUARD=1:
 	# the Show 5 2nd gen on 6.18, which 4.9 reads after a rollback) writes it only once it has been proven
 	# to agree (marker file /etc/techo5/rtc-proven). Every other board writes it, as echod does

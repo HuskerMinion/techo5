@@ -488,7 +488,7 @@ class DhcpName(unittest.TestCase):
         with open(self.name, 'w') as f:
             f.write('$(touch pwned) x\n')
         self.assertEqual(self.run_sh(script, 'set -- $(t5_dhcp_args); echo $#; echo "$@"'),
-                         '4\n-x hostname:touch-pwned-x -F touch-pwned-x\n')
+                         '6\n-x hostname:touch-pwned-x -F touch-pwned-x -O ntpsrv\n')
         os.remove(self.name)
         self.assertEqual(self.run_sh(script, 't5_dhcp_name'), 'techo5\n')
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, 'pwned')))

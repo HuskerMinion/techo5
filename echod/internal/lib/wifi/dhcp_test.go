@@ -2,10 +2,12 @@ package wifi
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A device that booted with no network has no DHCP client: one is started, with the boot's arguments
@@ -32,7 +34,7 @@ func TestADHCPClientIsStartedWhenNoneRuns(t *testing.T) {
 		t.Fatal("no client was started with none running")
 	}
 	// The device's name goes with it, as the boot's client sends it (t5_dhcp_args).
-	want := "-i wlan0 -B -b -R -t 10 -p " + dhcpPid + " -x hostname:anna-s-room -F anna-s-room -s " + dhcpOwn
+	want := "-i wlan0 -B -b -R -t 10 -p " + dhcpPid + " -x hostname:anna-s-room -F anna-s-room -O ntpsrv -s " + dhcpOwn
 	if strings.Join(ran, " ") != want {
 		t.Fatalf("started with %q, want %q", strings.Join(ran, " "), want)
 	}
@@ -63,4 +65,47 @@ func TestStoppingTheDHCPClientLeavesAnotherProcessAlone(t *testing.T) {
 		t.Fatal("the test binary was taken for udhcpc")
 	}
 	stopDHCP() // would end this test with SIGTERM if it signaled
+}
+
+// The Dot's DHCP script keeps the time servers the network offered (option 42) in RAM: addresses only,
+// four at most, and a renew with the same servers leaves the file as it was.
+func TestDHCPScriptKeepsOfferedTimeServers(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"ifconfig", "route"} {
+		if err := os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := filepath.Join(dir, "run")
+	script := filepath.Join(dir, "udhcpc.sh")
+	if err := os.WriteFile(script, []byte(strings.ReplaceAll(dhcpScript, "/run/techo5", run)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	offer := func(ntpsrv string) {
+		t.Helper()
+		cmd := exec.Command("sh", script, "bound")
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "interface=wlan0", "ip=198.51.100.5", "subnet=255.255.255.0", "ntpsrv=" + ntpsrv}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("script: %v %s", err, out)
+		}
+	}
+	file := filepath.Join(run, "ntp-dhcp")
+	offer("192.0.2.1 -q ntp.example 192.0.2.2 192.0.2.3 192.0.2.4 192.0.2.5")
+	if b, _ := os.ReadFile(file); string(b) != "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n" {
+		t.Fatalf("file: %q", b)
+	}
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(file, old, old)
+	offer("192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4")
+	if fi, _ := os.Stat(file); !fi.ModTime().Equal(old.Truncate(time.Second)) && fi.ModTime().After(old.Add(time.Minute)) {
+		t.Fatal("a renew with the same servers rewrote the file")
+	}
+	offer("")
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("a lease with no time servers left the file: %v", err)
+	}
 }

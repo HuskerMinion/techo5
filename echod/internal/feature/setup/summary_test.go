@@ -3,6 +3,7 @@ package setup
 import (
 	"fmt"
 	"html"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/timezone"
 )
 
 // cardSummary is a card's title and the line beside it.
@@ -168,5 +170,27 @@ func TestSummaryLines(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
 		}
+	}
+}
+
+// The time server card says which servers are in use and where they came from, the last sync and the
+// last failure, and nothing about a sync that never happened.
+func TestTimeServerStatusLines(t *testing.T) {
+	at := time.Date(2026, 12, 20, 9, 30, 0, 0, time.Local)
+	peers := func() ([]string, string) { return []string{"192.0.2.1", "192.0.2.2"}, timezone.FromDHCP }
+	got := timeServerStatus(peers, func() timezone.SyncStatus { return timezone.SyncStatus{} })
+	if len(got) != 1 || got[0] != "Time servers in use: 192.0.2.1, 192.0.2.2 (from DHCP)" {
+		t.Fatalf("no sync yet: %q", got)
+	}
+	got = timeServerStatus(peers, func() timezone.SyncStatus {
+		return timezone.SyncStatus{Synced: true, At: at, Offset: 0.0123, Err: timezone.ErrLost, ErrAt: at.Add(time.Hour)}
+	})
+	want := []string{
+		"Time servers in use: 192.0.2.1, 192.0.2.2 (from DHCP)",
+		"Last sync: 2026-12-20 09:30, offset +12 ms",
+		"Last error, 2026-12-20 10:30: lost sync with the time server",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q", got)
 	}
 }
