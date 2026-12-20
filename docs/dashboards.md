@@ -439,8 +439,9 @@ of card, not its order:
 | The heading card | The room's name, at the top. A tap lists the rooms, with how many lights each has on; a tap on one opens it. |
 | The heading's badges with no action | The line under the name: each badge's icon and what it shows (its state, its name, or both, as its content says). |
 | The heading's badges with an action (a tap, a hold or a double tap that is not *Nothing*) | Round buttons, up to four, lit while their entity is on. A tap does the badge's tap action; a hold or a double tap does nothing yet. |
-| Tiles directly in the section | The big tile in the middle, one at a time: ‹ › or a swipe across it goes to the next. A tap does its tap. The dial along the rim sets its level (a light's brightness, a cover's position, a thermostat's temperature, a fan's speed or a player's volume): slide a finger along the rim, and the level is set when you let go. |
+| Tiles directly in the section | The big tile in the middle, one at a time: ‹ › or a swipe across it goes to the next. A tap does its tap. The dial along the rim sets its level (a light's brightness, a cover's position, a thermostat's temperature, a fan's speed or a player's volume): slide a finger along the rim, and the level is sent as it turns (about every half second, so you can watch the room follow) and once more where you let go. |
 | The first grid (or horizontal stack) | A row of small tiles, three at a time; a swipe across them goes to the next three. |
+| The section's background (*Background* in the section's settings) | The room's ground: its color over the page at its opacity, as Home Assistant draws it, whatever skin is worn. Without a color, the page's card color. |
 | Anything else | Left out here, so a graph or a markdown card can stay on the dashboard for the browser. |
 
 Badge and section visibility work as in Home Assistant. A badge for a CO₂ level that is shown only

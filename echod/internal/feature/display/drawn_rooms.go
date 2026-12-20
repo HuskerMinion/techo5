@@ -175,7 +175,6 @@ func roomLightsOn(r dashboard.Room) int {
 // sliding into place).
 func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx, cy, rad int, now time.Time) {
 	pal := r.palette(v.Theme)
-	fillCanvas(r.dst, pal.bg)
 	k := float64(rad) / 240
 	px := func(n float64) int { return int(math.Round(n * k)) }
 	at := func(x, y float64) image.Point { return image.Pt(cx+px(x-240), cy+px(y-240)) }
@@ -186,6 +185,8 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 
 	i := roomCurrent(v.Rooms, rv)
 	room := v.Rooms[i]
+	pal.bg = roomGround(pal, room.Background)
+	fillCanvas(r.dst, pal.bg)
 	shown.bigN = len(room.Big)
 	var big *dashboard.Tile
 	if n := len(room.Big); n > 0 {
@@ -354,6 +355,24 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 	shown.zones = append(shown.zones, roomZone{part: roomPill, r: pill.Inset(-px(8))})
 
 	r.setRooms(shown)
+}
+
+// roomGround is the page's ground for a room with background b: the section's color laid over the
+// page's at its opacity, as Home Assistant lays it over the view. Whatever else the page draws is mixed
+// from the ground, so the unlit dial and the cards follow it. It is the room's own choice, so it is
+// drawn whatever skin is worn.
+func roomGround(pal dashPal, b dashboard.RoomBackground) color.RGBA {
+	if !b.Set {
+		return pal.bg
+	}
+	c := pal.card
+	switch {
+	case b.Accent:
+		c = pal.accent
+	case b.Color.A != 0:
+		c = b.Color
+	}
+	return lerp(pal.bg, c, b.Opacity)
 }
 
 // shrunk is the face to draw words in to fit room: the largest of from down to least, in steps of two

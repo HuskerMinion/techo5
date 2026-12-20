@@ -307,3 +307,26 @@ func BenchmarkRoomsPage(b *testing.B) {
 		r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad, time.Now())
 	}
 }
+
+// A section with a background tints its room's ground: the section's color over the page's at its
+// opacity, the unlit dial following it; a room without one keeps the page's own.
+func TestASectionsBackgroundTintsItsRoom(t *testing.T) {
+	d, v := roomsRig(t)
+	pal := d.r.palette(dashboard.Theme{})
+	plain := d.r.dst.RGBAAt(side/2, 236) // between the big tile and the small ones: ground
+	if plain != pal.bg {
+		t.Fatalf("ground %v, want the page's %v", plain, pal.bg)
+	}
+	purple := dashboard.RoomBackground{Set: true, Color: rgb(0x6e41ab), Opacity: 0.3}
+	v.Rooms[0].Background = purple
+	redraw(d, v)
+	if got, want := d.r.dst.RGBAAt(side/2, 236), lerp(pal.bg, purple.Color, 0.3); got != want {
+		t.Errorf("tinted ground %v, want %v", got, want)
+	}
+	keepPNG(t, d.r.dst, "tinted")
+	v.Rooms[0].Background = dashboard.RoomBackground{Set: true, Opacity: 0.5}
+	redraw(d, v)
+	if got, want := d.r.dst.RGBAAt(side/2, 236), lerp(pal.bg, pal.card, 0.5); got != want {
+		t.Errorf("a background with no color: %v, want the card color's %v", got, want)
+	}
+}

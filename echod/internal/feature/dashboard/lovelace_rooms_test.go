@@ -4,6 +4,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"image/color"
 	"strings"
 	"testing"
 
@@ -186,6 +187,34 @@ func TestRoomAndBadgeVisibility(t *testing.T) {
 	rooms = l.rooms(lk)
 	if len(rooms) != 2 || len(rooms[0].Sensors) != 2 {
 		t.Fatalf("with the humidity high and the desk lamp on: %+v", rooms)
+	}
+}
+
+// A section's background comes with its room: its color and opacity, the opacity 50% when not given,
+// none for one without, and the theme's color for primary or accent; one it cannot read is none.
+func TestASectionsBackgroundComesWithItsRoom(t *testing.T) {
+	l := compileRooms(t, `{"sections": [
+	  {"background": {"color": "deep-orange", "opacity": 30}, "cards": [{"type": "heading", "heading": "Orange"}]},
+	  {"background": {"color": "#204060"}, "cards": [{"type": "heading", "heading": "Hex"}]},
+	  {"background": true, "cards": [{"type": "heading", "heading": "Plain"}]},
+	  {"background": {"color": "primary"}, "cards": [{"type": "heading", "heading": "Theme"}]},
+	  {"background": {"color": "nonsense"}, "cards": [{"type": "heading", "heading": "Unread"}]},
+	  {"cards": [{"type": "heading", "heading": "None"}]}]}`)
+	rooms := l.rooms(officeLook())
+	want := []RoomBackground{
+		{Set: true, Color: haColors["deep-orange"], Opacity: 0.3},
+		{Set: true, Color: color.RGBA{0x20, 0x40, 0x60, 255}, Opacity: 0.5},
+		{Set: true, Opacity: 0.5},
+		{Set: true, Accent: true, Opacity: 0.5},
+		{}, {},
+	}
+	if len(rooms) != len(want) {
+		t.Fatalf("rooms %d, want %d", len(rooms), len(want))
+	}
+	for i, w := range want {
+		if rooms[i].Background != w {
+			t.Errorf("%s: %+v, want %+v", rooms[i].Name, rooms[i].Background, w)
+		}
 	}
 }
 

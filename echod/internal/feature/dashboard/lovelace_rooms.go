@@ -4,6 +4,7 @@ package dashboard
 
 import (
 	"context"
+	"image/color"
 	"log/slog"
 	"strings"
 	"unicode"
@@ -41,6 +42,8 @@ type Room struct {
 	// Big are the section's own tiles, shown one at a time; Small the tiles of its grid.
 	Big   []Tile
 	Small []Tile
+	// Background is the section's own background, when it has one.
+	Background RoomBackground
 }
 
 // roomNode is a section compiled as a room.
@@ -51,6 +54,48 @@ type roomNode struct {
 	modes   []badge
 	big     []node
 	small   node
+	bg      RoomBackground
+}
+
+// RoomBackground is a section's background as Home Assistant draws it: a color laid over the page at
+// an opacity. Set false is none. A section that asks for a background without a color has Color unset
+// (alpha 0) and is drawn in the page's card color, as Home Assistant draws one in its theme's; Accent
+// is one in the theme's primary or accent color.
+type RoomBackground struct {
+	Set     bool
+	Color   color.RGBA
+	Accent  bool
+	Opacity float64 // 0 to 1
+}
+
+// sectionBackground reads a section's background: true, or {color, opacity}, the opacity in percent and
+// 50 when not given (the frontend's DEFAULT_SECTION_BACKGROUND_OPACITY).
+func sectionBackground(v any) RoomBackground {
+	b := RoomBackground{Set: true, Opacity: 0.5}
+	switch x := v.(type) {
+	case bool:
+		if !x {
+			return RoomBackground{}
+		}
+	case raw:
+		if n, ok := x["opacity"].(float64); ok {
+			b.Opacity = min(max(n/100, 0), 1)
+		}
+		switch name, _ := x["color"].(string); strings.ToLower(strings.TrimSpace(name)) {
+		case "":
+		case "primary", "accent":
+			b.Accent = true
+		default:
+			c, ok := CardColor(x["color"])
+			if !ok {
+				return RoomBackground{} // a color it cannot read: the page as it would be without one
+			}
+			b.Color = c
+		}
+	default:
+		return RoomBackground{}
+	}
+	return b
 }
 
 // badge is one of a heading card's badges.
@@ -111,6 +156,7 @@ func (c *compiler) roomOf(section raw) *roomNode {
 	}
 	r.big, r.small = big, small
 	r.vis = c.conditions(section["visibility"], "")
+	r.bg = sectionBackground(section["background"])
 	return r
 }
 
@@ -223,7 +269,7 @@ func (r roomNode) room(l look, here string) (Room, bool) {
 	if !all(r.vis, l) {
 		return Room{}, false
 	}
-	out := Room{Name: r.name.get(l.rendered)}
+	out := Room{Name: r.name.get(l.rendered), Background: r.bg}
 	out.Here = here != "" && sameName(out.Name, here)
 	for _, b := range r.sensors {
 		if t, ok := b.tile(l); ok {
