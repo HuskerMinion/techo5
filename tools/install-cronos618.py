@@ -322,10 +322,10 @@ class SshUnit:
             a += ['-i', self.key, '-o', 'IdentitiesOnly=yes']
         return a
 
-    def pin_to(self, dest):
+    def pin_to(self, dest, update=True):
         """From now on strict against dest (backups/<serial>/known_hosts): the first run's file moves there,
         a later run's earlier file is used as it is, so a changed key is a refusal."""
-        if self.given_key:
+        if self.given_key and update:
             # The key given for this address is the pin, over any older file (an earlier address's line goes).
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copyfile(self.known_hosts, dest)
@@ -817,7 +817,7 @@ class Install:
         serial = re.sub(r'[^A-Za-z0-9_-]', '', serial or cid[:16]) or 'unit'
         return serial, cid.lower()
 
-    def pin_host(self, force=False):
+    def pin_host(self, force=False, update=True):
         """The host key seen on first contact is kept in backups/<serial>/known_hosts (a real run), and every
         later connection must match it. A key kept from an earlier run that differs is a refusal."""
         pin = getattr(self.unit, 'pin_to', None)
@@ -825,7 +825,10 @@ class Install:
             return
         kept = os.path.join(self.a.backups, self.serial, 'known_hosts')
         had = os.path.exists(kept)
-        pin(kept)
+        if update:
+            pin(kept)
+        else:
+            pin(kept, update=False)
         rc, _ = self.unit.exec('uname -r', timeout=PROBE_SECONDS * 2)
         if rc != 0:
             if had:
@@ -1511,25 +1514,53 @@ class Install:
         """The command that reaches the same unit and backups again, with --abort."""
         return self.reach_command('--abort')
 
-    def finish_choice(self):
-        """On 6.18, after the install: clear the earlier 4.9 choice (the chose-4.9 mark, this kernel's line in the
-        bad list) that the install kept. Only for the unit this computer installed: the SSH host key is the one kept
-        in backups/<serial>/known_hosts, the eMMC id is the one recorded there, it runs 6.18 from slot 618 or 618b,
-        and the kernel is the one that slot carries, written to the boot partition and named by the kernel state.
-        Any doubt is a refusal and nothing is changed."""
-        step('finish-choice')
+    KERNEL_618 = re.compile(r'^6\.18\.[0-9]+(-[A-Za-z0-9._+-]+)?$')
+
+    def finish_probe(self):
+        """(kernel, slot, eMMC id) of the unit that answers on 6.18, each checked on its own."""
         rc, out = self.unit.exec('uname -r', timeout=PROBE_SECONDS * 2)
         if rc != 0:
-            fail('cannot reach the unit over SSH (host %s)' % self.a.host)
+            fail('cannot reach the unit over SSH (host %s)' % (getattr(self.a, 'host618', None) or self.a.host))
         k = out.decode().strip()
-        if not k.startswith('6.'):
-            fail("the unit runs kernel '%s', not 6.18: the earlier 4.9 choice is cleared only once 6.18 runs" % k)
+        if not self.KERNEL_618.match(k):
+            fail("the unit runs kernel '%s', not TECHO5's 6.18: the earlier 4.9 choice is cleared only once 6.18 runs" % k)
         slot = self.strict_text('cat /run/techo5/slot')
         if slot not in ('618', '618b'):
             fail("the unit runs slot '%s', not 618 or 618b" % slot)
         cid = self.text('cat /sys/block/mmcblk0/device/cid').lower()
         if not re.match(r'^[0-9a-f]{16,}$', cid):
             fail("cannot read this unit's eMMC id; nothing was changed")
+        return k, slot, cid
+
+    @staticmethod
+    def parse_kernel_state(text):
+        """(written sha, length, shipped sha) of a kernel state, strictly as echod's kernel package reads it: a
+        trial with tries 0..3, or good with its length; every hash 64 hex, the length positive and no longer than the
+        boot partition. Anything else is a refusal."""
+        f = text.split()
+        if len(f) == 5 and f[0] == 'trial' and f[1] in ('0', '1', '2', '3'):
+            written, length, shipped = f[2], f[3], f[4]
+        elif len(f) == 4 and f[0] == 'good':
+            written, length, shipped = f[1], f[2], f[3]
+        else:
+            fail('the kernel state is not one this tool knows (%r); nothing was changed' % ' '.join(f))
+        if not (SHA_RE.match(written) and SHA_RE.match(shipped) and length.isdigit() and 0 < int(length) <= PART_BYTES):
+            fail('the kernel state has a hash or a length that is not valid (%r); nothing was changed' % ' '.join(f))
+        return written, int(length), shipped
+
+    def finish_choice(self):
+        """On 6.18, after the install: clear the earlier 4.9 choice (the chose-4.9 mark, this kernel's line in the
+        bad list) that the install kept. Only for the unit this computer installed: it is found by its eMMC id in
+        backups/<serial>/unit-id, the SSH host key must be the one kept in backups/<serial>/known_hosts (that file is
+        only read here, never changed, also with --ssh-host-key; it is replaced by hand), and kernel, slot and id are
+        read again over that checked connection and must be the same. It runs 6.18 from slot 618 or 618b, and the
+        kernel is the one that slot carries, named by the kernel state and found on the boot partition. With
+        --host618 the unit is reached at that address. Any doubt is a refusal and nothing is changed."""
+        step('finish-choice')
+        if getattr(self.a, 'host618', None):
+            self.unit = self.unit618
+        first = self.finish_probe()
+        k, slot, cid = first
         found = []
         if os.path.isdir(self.a.backups):
             for name in sorted(os.listdir(self.a.backups)):
@@ -1543,20 +1574,20 @@ class Install:
         kept = os.path.join(self.a.backups, self.serial, 'known_hosts')
         if not os.path.exists(kept):
             fail('no SSH host key kept in %s: it cannot be checked that this is the same unit. Nothing was changed' % kept)
-        self.pin_host(force=True)
+        self.pin_host(force=True, update=False)
+        if self.finish_probe() != first:
+            fail('over the connection checked against the kept host key the unit is not the one first seen (kernel, '
+                 'slot or eMMC id differ); nothing was changed')
         note('the unit is the one recorded in backups/%s (eMMC id, SSH host key); it runs %s from slot %s' % (self.serial, k, slot))
         sumtxt = self.read_checked('/store/slots/%s/usr/share/techo5/kernel/boot-cronos.img.sha256' % slot)
         sha = (sumtxt or '').split()[:1]
         if not sha or not SHA_RE.match(sha[0]):
             fail("slot %s carries no readable boot-cronos.img.sha256; nothing was changed" % slot)
-        state = (self.read_checked(KDIR + '/state') or '').split()
-        if len(state) == 5 and state[0] == 'trial':
-            written, length, shipped = state[2], state[3], state[4]
-        elif len(state) == 4 and state[0] == 'good':
-            written, length, shipped = state[1], state[2], state[3]
-        else:
-            fail('the kernel state is not one this tool knows (%r); nothing was changed' % ' '.join(state))
-        if shipped != sha[0] or not length.isdigit() or self.boot_head_sha(int(length)) != written:
+        state = self.read_checked(KDIR + '/state')
+        if state is None:
+            fail('the unit has no kernel state: it cannot be told which kernel runs; nothing was changed')
+        written, length, shipped = self.parse_kernel_state(state)        # valid before anything uses it
+        if shipped != sha[0] or self.boot_head_sha(length) != written:
             fail("the kernel the unit runs (kernel state, boot partition) is not the kernel of slot %s; nothing was "
                  'changed' % slot)
         self.boot_sha = sha[0]
@@ -1569,7 +1600,6 @@ class Install:
             return
         if not self.clear_chose_records():
             fail('the earlier 4.9 choice could not be cleared whole; nothing else was changed')
-
     def go(self):
         a = self.a
         if a.abort:
@@ -1661,7 +1691,8 @@ def main(argv=None):
     # eMMC id read there must be the unit's.
     # With --host618 the cleanup of an earlier 4.9 choice writes over this accept-new connection, but only after
     # the eMMC id read there matched this unit's (check()).
-    unit618 = SshUnit(a.host618, a.ssh_key, a.ssh) if a.host618 else unit
+    unit618 = (SshUnit(a.host618, a.ssh_key, a.ssh, host_key=a.ssh_host_key if a.finish_choice else None)
+               if a.host618 else unit)
     try:
         Install(a, unit, unit618).go()
     finally:

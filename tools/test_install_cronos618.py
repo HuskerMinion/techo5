@@ -113,6 +113,7 @@ class FakeUnit:
         self.quiesce_rc = 0
         self.corrupt_unit_writes = False
         self.pin_breaks = False
+        self.on_pin = None
         self.dd_ambiguous = False
         self.rc1_cmds = set()
         self.slot_state_bytes = b'good'
@@ -151,8 +152,10 @@ class FakeUnit:
     def head_sha(self, n):
         return sha(bytes(self.part[:n]))
 
-    def pin_to(self, dest):
+    def pin_to(self, dest, update=True):
         self.pin_calls.append(dest)
+        if self.on_pin:
+            self.on_pin()
         if not os.path.exists(dest):                 # the first run keeps the host key it saw
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             open(dest, 'w').write('host key\n')
@@ -1266,7 +1269,7 @@ class FinishChoice(Base):
     def test_not_on_6_18(self):
         self.installed()
         self.unit.rebooted = False
-        self.refused('not 6.18', finish_choice=True)
+        self.refused("not TECHO5's 6.18", finish_choice=True)
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
 
     def test_kernel_is_not_this_slots(self):
@@ -1315,6 +1318,86 @@ class FinishChoice(Base):
     def test_flags_exclude_each_other(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             inst.parse_args(['--host', 'nohost.invalid', '--finish-choice', '--abort'])
+
+    def test_dry_run_and_real_run_never_rewrite_the_kept_host_key(self):
+        self.installed()
+        kept = os.path.join(self.backups, 'SER123', 'known_hosts')
+        open(kept, 'w').write('nohost.invalid ssh-ed25519 KEPTKEY\n')
+        fake = self.unit
+
+        class Bound(inst.SshUnit):                  # the real SshUnit.pin_to, over the fake unit's commands
+            def exec(self, cmd, **kw):
+                return fake.exec(cmd, **kw)
+        for dry in (True, False):
+            bound = Bound('nohost.invalid', None, 'ssh', host_key='ssh-ed25519 GIVENKEY')
+            self.addCleanup(bound.close)
+            i = inst.Install(self.args(finish_choice=True, dry_run=dry), bound,
+                             sleep=lambda n: None, clock=lambda: 0.0)
+            with contextlib.redirect_stdout(self.out):
+                i.go()
+            self.assertEqual(open(kept).read(), 'nohost.invalid ssh-ed25519 KEPTKEY\n')
+            self.assertEqual(bound.known_hosts, kept)
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)         # the real run did clear it
+
+    def test_kernel_family_is_exact(self):
+        for k in ('6.12.5', '6.180.1', '6.18', '6.18.x', '6.18.5 extra'):
+            self.setUp()
+            self.addCleanup(self.tearDown)
+            self.installed()
+            self.unit.after_reboot = [k]
+            self.refused("not TECHO5's 6.18", finish_choice=True)
+            self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.setUp()
+        self.addCleanup(self.tearDown)
+        self.installed()
+        self.unit.after_reboot = ['6.18.56-mt8163-show']
+        self.finish()
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_a_bad_state_is_refused_before_anything_reads_with_it(self):
+        empty = hashlib.sha256(b'').hexdigest()
+        slot_sha = sha(IMG618)
+        for bad in ('good %s 0 %s' % (empty, slot_sha), 'trial bogus', 'trial 4 %s %d %s' % (slot_sha, len(IMG618), slot_sha),
+                    'good %s %d %s' % (slot_sha, PART + 1, slot_sha), 'good zz %d %s' % (len(IMG618), slot_sha),
+                    'good %s %d' % (slot_sha, len(IMG618)), 'good %s -5 %s' % (slot_sha, slot_sha)):
+            self.setUp()
+            self.addCleanup(self.tearDown)
+            self.installed()
+            self.unit.fs[inst.KDIR + '/state'] = (bad + '\n').encode()
+            self.unit.commands.clear()
+            self.refused('kernel state', finish_choice=True)
+            self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs, bad)
+            self.assertFalse([c for c in self.unit.commands if c.startswith('head -c')], bad)
+
+    def test_trial_state_with_valid_tries_works(self):
+        self.installed()
+        self.unit.fs[inst.KDIR + '/state'] = ('trial 0 %s %d %s\n' % (sha(IMG618), len(IMG618), sha(IMG618))).encode()
+        self.finish()
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_the_unit_is_read_again_over_the_checked_connection(self):
+        for what in ('cid', 'kernel'):
+            self.setUp()
+            self.addCleanup(self.tearDown)
+            self.installed()
+            if what == 'cid':
+                self.unit.on_pin = lambda: setattr(self.unit, 'cid_after_reboot', 'ee' * 16)
+            else:
+                self.unit.on_pin = lambda: setattr(self.unit, 'after_reboot', ['6.18.9'])
+            self.refused('not the one first seen', finish_choice=True)
+            self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_the_6_18_address_is_used_when_the_old_one_is_offline(self):
+        self.installed()
+        off = FakeUnit(self.backups)
+        off.unreachable = True
+        i = inst.Install(self.args(finish_choice=True, host618='198.51.100.9'), off, unit618=self.unit,
+                         sleep=lambda n: None, clock=lambda: 0.0)
+        with contextlib.redirect_stdout(self.out):
+            i.go()
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertEqual(self.unit.pin_calls, [os.path.join(self.backups, 'SER123', 'known_hosts')])
+        self.assertEqual(off.pin_calls, [])
 
 
 class ExactState(Base):
