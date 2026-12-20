@@ -1,4 +1,4 @@
-//go:build !dot || !cannoli || brownie || churro
+//go:build !dot || !cannoli || brownie || churro || laser
 
 package diag
 
