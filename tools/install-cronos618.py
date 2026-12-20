@@ -52,11 +52,12 @@ Ways back, strongest last:
   * 6.18 runs and you want 4.9:  on the unit, techo5 tools kernel restore --to-4.9, then reboot
   * rebooting to recovery from 6.18 is a plain reboot (it does not need any key combination)
   * 6.18 does not answer at all (dark screen, restarting over and over): it will not fix itself. Use the
-    rescue in docs/install.md#cronos-618-rescue. In short: unplug the power, hold the volume-down button
-    alone, plug the micro-USB cable into a computer while still holding it (the unit is then in fastboot),
-    and flash the 4.9 image back: `fastboot flash boot backups/<serial>/way-back-4.9.img`, then
-    `fastboot reboot` (backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback); then run
-    --abort on 4.9.
+    rescue in docs/install.md#cronos-618-rescue. In short: connect the micro-USB cable to the computer
+    first, unplug the power, hold the volume-down button alone and plug the power back in, holding it until
+    the screen shows FASTBOOT mode (`fastboot getvar product` says CRONOS); then
+    `fastboot flash boot backups/<serial>/way-back-4.9.img` and `fastboot continue` (not `fastboot
+    reboot`, which comes back to fastboot here; backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the
+    fallback); then run --abort on 4.9.
   * last resort: the unlock's own recovery, as in docs/install.md.
 
 Never written: MISC, recovery, lk, expdb, swdl, slots a and b, /store/active. Only the boot partition, the
@@ -90,10 +91,10 @@ BOOT_ASSET = 'techo5-boot-cronos618-%s.img'
 ROOTFS_KEY = 'arm-cronos618'
 RESCUE_LINK = 'docs/install.md#cronos-618-rescue'
 RESCUE = ('A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
-          'started. Use the rescue in %s: unplug the power, hold the volume-down button alone, plug in the '
-          'micro-USB cable (fastboot), run `fastboot flash boot backups/<serial>/way-back-4.9.img` and '
-          '`fastboot reboot` (backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback), then run '
-          '--abort on 4.9.' % RESCUE_LINK)
+          'started. Use the rescue in %s: connect the micro-USB cable to the computer first, unplug the power, '
+          'hold the volume-down button alone and plug the power back in until the screen shows FASTBOOT mode, '
+          'run `fastboot flash boot backups/<serial>/way-back-4.9.img` and `fastboot continue` (not fastboot '
+          'reboot; backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback), then run --abort on 4.9.' % RESCUE_LINK)
 
 KERNEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'linux', 'mt8163', 'kernel')
 CHECK_BOOT = os.path.join(KERNEL_DIR, 'check-boot.py')
