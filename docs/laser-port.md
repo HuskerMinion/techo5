@@ -19,11 +19,24 @@ The board brings its own OpenRC services up from that root after the kernel hand
 
 - **Networking** — USB-RNDIS gadget (a fallback path over the USB-C port) and Wi-Fi
   (the MT7663, WPA2), with SSH (dropbear) for access.
-- **Audio** — the `mtsndcard` sound card: speaker playback (all three drivers, see
-  below) and the raw 6-microphone array.
+- **Audio** — the `mtsndcard` sound card: speaker playback through the full three-driver
+  vendor tuning (see below) and the raw 6-microphone array.
 - **echod** — runs as an ESPHome-native Home Assistant voice satellite: it is
   discovered over mDNS, pairs with Home Assistant, exposes its entities, and streams
   the microphone array through its capture path.
+- **Wake word** — local, on-device ("Okay Nabu", microWakeWord), verified end to end
+  into Home Assistant Assist.
+- **Speaker EQ** — the vendor's own three-driver tuning (crossover, per-driver EQ and the
+  limiters that protect the woofer), adopted from the device at runtime.
+- **LED ring** — the 24-LED ring (two LP5036 drivers) under echod's control, as a Home
+  Assistant light.
+- **Motion** — presence detection by ultrasound (a 28–40 kHz tone out the tweeters,
+  Doppler on the mics), exposed as a Home Assistant Motion sensor.
+- **Light** — the ambient light sensor (TSL2572) streamed to Home Assistant as lux.
+- **Cold boot** — the whole stack comes up unattended from a true power-loss boot in
+  ~90 s (see Persistence).
+- **Thread (radio)** — the Qorvo GP712 802.15.4 radio is up on Linux; the border router
+  is still a work in progress (see below).
 
 ## Audio bring-up
 
@@ -135,33 +148,90 @@ original symptom.
 echod mixes in stereo internally, and that assumption runs through the whole playback
 pipeline, so rather than widen it everywhere, the `laser` speaker path opens the
 four-channel DLM front end and expands each stereo period into the four-channel frame
-right before the write, splitting it with a 4th-order Linkwitz-Riley crossover at
-350 Hz: high-passed left/right to the tweeters, low-passed mono sum to the woofer. Every
-other board keeps the identity (stereo) path. See
-`echod/internal/hardware/speaker/output_laser.go` and `paths_laser.go`.
+before the upsampler. The expansion runs the speaker through the vendor's own
+three-driver tuning (`echod/internal/lib/asp/laser.go`, driven from `output_laser.go`): a
+volume-dependent EQ, a per-driver crossover (Linkwitz-Riley near 1600 Hz — tweeters
+high-passed, woofer low-passed), per-driver driver-EQ, and two limiter groups (the
+tweeters linked, the woofer on its own) that hold the woofer off its excursion under the
+EQ's bass lift — the same chain Fire OS runs. Its config files are Amazon's and are
+adopted from the device at runtime (`/vendor/etc/audio-algorithms`); if they are absent
+the path falls back to a plain 350 Hz crossover so the woofer still plays, untuned. Every
+other board keeps the identity (stereo) path.
 
-Verified on the unit: a 20 Hz–16 kHz sweep played through echod's real player path now
-shows strong 80–350 Hz in the mic capture (~−4 dB, versus ~−86 dB when only the tweeters
-were driven).
+The ultrasound presence tone (below) is mixed in after the tuning and its limiters, above
+the upsampler, across all four card lanes — the tweeters carry it, the woofer cannot.
+
+Verified on the unit: a 20 Hz–16 kHz sweep plays clean through the real player path with
+no clipping (the limiter holds), both driver bands radiate, and it was signed off by ear.
+
+## Wake word
+
+Wake-word detection runs on-device with the open microWakeWord engine echod already
+carries; the default model is "Okay Nabu". The model lives under echod's state directory
+and is advertised to Home Assistant, which streams the utterance to Assist on a hit.
+(Amazon's own Pryon wake engine is not used.)
+
+## LED ring
+
+A 24-LED ring driven by two LP5036 chips (`/sys/class/leds/lp5036:ledmod_0..23`). echod's
+board-agnostic class-ring driver counts the modules and drives all 24; the ring is
+exposed to Home Assistant as a light. Index 0 sits at the back over the power socket and
+the modules run clockwise, which matches echod's ring convention, so no remapping is
+needed.
+
+## Motion & light sensors
+
+- **Motion** — the 4th gen has no PIR; it senses presence by ultrasound. echod emits a
+  28–40 kHz tone out the tweeters and watches the microphone array for the Doppler
+  sidebands a moving person adds. It is off by default and turned on from Home Assistant,
+  where it appears as a Motion binary sensor with a sensitivity control.
+- **Light** — the ambient sensor is a TSL2572 (I2C, an IIO device). echod reads its lux
+  and streams it to Home Assistant as a light sensor. (There is also a TMP112 board
+  temperature sensor on the same bus, not yet used.)
+
+## Thread / 802.15.4 (work in progress)
+
+The radio is a Qorvo GP712 (with a QPF4230A front-end and Wi-Fi coexistence) on SPI
+(`/spi@1100a000/spi@0`, `qorvo,gp712`). It is not a mainline Linux `ieee802154` device:
+Qorvo's driver is a host-MAC split across four out-of-tree GPL modules
+(`gp712_{osal,osaloem,regaccess,mac}`). Because TECHO5 runs on the board's own kernel,
+those modules load directly (as the DSP HAL does) — `tools/linux/laser/techo5-thread.sh`
+adopts them from the stock partition, loads them, and creates the `/dev/gp` char nodes.
+**The radio is up and persisted**: it reports its firmware version and the node appears
+every boot.
+
+The border router is the open piece. The stack is a standard OpenThread RCP:
+`otbr-agent` ↔ Spinel ↔ `ot-rcp` ↔ GP712. Both `otbr-agent` (with the REST API for Home
+Assistant) and `ot-rcp` build cleanly from the public OpenThread / Qorvo sources
+(cross-compiled, static). The open problem is the RCP handshake: Qorvo's userspace lib is
+version-locked to its kernel driver, so the stock partition's `ot-rcp` (matched to the
+loaded driver) is the one that drives this chip — and getting that `ot-rcp` and a mainline
+`otbr-agent` to complete the Spinel handshake on this userspace is not solved yet. Zigbee
+is out of scope by choice; Matter-over-Thread would follow the border router.
 
 ## Persistence
 
-Two OpenRC services, in the `default` runlevel
+OpenRC services in the `default` runlevel
 ([`tools/linux/laser/`](../tools/linux/laser/)):
 
-- `techo5-audio` runs the bring-up script above once at boot;
+- `techo5-audio` runs the audio bring-up script above once at boot (and adopts the DSP
+  firmware/HAL and the vendor speaker tuning from the stock partition if they are not
+  already in place);
+- `techo5-thread` loads the GP712 radio and creates its nodes;
 - `echod` runs the daemon under `supervise-daemon` (auto-respawn on crash), after the
   sound card and network are up.
 
+The audio bring-up races the ADSP clock, which is not ready until ~70 s of boot, so the
+script retries the firmware load on a fast cadence until the card registers and then, if
+echod has already started without a card, restarts it so it attaches. A true power-loss
+cold boot was validated: the whole stack — Wi-Fi, Home Assistant link, audio (with the
+late card), speaker EQ, wake word, motion and light — comes back unattended in ~90 s.
+
 ## Still open
 
-- **Wake word** — no local wake word yet. Options are adopting the stock vendor
-  wake-word engine and models from the device's own Fire OS partition, or the
-  microWakeWord models echod already supports.
-- **Speaker EQ** — playback is flat; the vendor driver-EQ config has not been adopted,
-  so echod logs "playing untuned". The crossover frequency (350 Hz) is an estimate from
-  the measured driver responses and is easy to retune.
-- **LED ring** — not yet driven; mapping it will also pin the microphone geometry's
-  absolute rotation and chirality.
+- **Thread border router** — the GP712 radio is up; the `otbr-agent`↔`ot-rcp` Spinel
+  handshake is the remaining work (see above).
 - **3.5 mm jack** — the 4th gen has an audio output jack; how it is routed on this card
   has not been read yet.
+- **Zigbee / Matter** — Zigbee is out of scope by choice; Matter-over-Thread would
+  follow a working border router.
