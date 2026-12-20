@@ -113,6 +113,8 @@ class FakeUnit:
         self.quiesce_rc = 0
         self.corrupt_unit_writes = False
         self.pin_breaks = False
+        self.dd_ambiguous = False
+        self.quiesce_seq = []
         self.on_exec = None
         self.on_dd = None
         self.sig_at_dd = []
@@ -167,7 +169,7 @@ class FakeUnit:
         return rc, out if isinstance(out, bytes) else out.encode()
 
     def dispatch(self, cmd, data, stdout):
-        if cmd.startswith('echo $$ > %s; exec ' % inst.DD_PIDFILE):
+        if cmd.startswith('echo $$ > %s && exec ' % inst.DD_PIDFILE):
             cmd = cmd.split('exec ', 1)[1]
         fs = self.fs
         if cmd == 'uname -r':
@@ -201,7 +203,7 @@ class FakeUnit:
         if cmd.startswith('dd if=/dev/mmcblk0p8 bs=4096 count=1'):
             return 0, (ZERO4K if self.misc == 'zero' else hashlib.sha256(b'x').hexdigest()) + '  -'
         if cmd == inst.QUIESCE_SCRIPT:
-            return self.quiesce_rc, ''
+            return (self.quiesce_seq.pop(0) if self.quiesce_seq else self.quiesce_rc), ''
         if cmd == "grep ' /data ' /proc/mounts":
             return 0, '/dev/mmcblk0p16 /data ext4 rw 0 0'
         if 'skip=1080' in cmd:
@@ -300,7 +302,7 @@ class FakeUnit:
                 self.corrupt_boot_write -= 1
                 data = data[:-1] + b'Z'
             self.part[:len(data)] = data
-            return 0, ''
+            return (255 if self.dd_ambiguous else 0), ''
         m = re.match(r'dd if=(\S+) of=/dev/mmcblk0p9 bs=1048576 conv=fsync$', cmd)
         if m:
             self.sig_at_dd.append(signal.getsignal(signal.SIGINT))
@@ -311,7 +313,7 @@ class FakeUnit:
                 src = src[:-1] + b'Z'
             self.write_event('part', 'from-unit', len(src))
             self.part[:len(src)] = src
-            return 0, ''
+            return (255 if self.dd_ambiguous else 0), ''
         raise AssertionError('the installer sent a command the fake unit does not know:\n%s' % cmd)
 
 
@@ -1263,7 +1265,7 @@ class PutBack(Base):
 
     def test_state_removal_status_lost_is_not_reported_as_removed(self):
         self.unit.corrupt_boot_write = 1
-        rm = 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot; sync'.format(d=inst.KDIR)
+        rm = inst.clear_state_cmd()
         self.unit.fail_cmds = {rm}
         msg = self.refused('could not be removed')
         self.assertIn('--abort', msg)
@@ -1339,6 +1341,44 @@ class Follow(Base):
         self.no_unit_writes()
 
 
+class Round3(Base):
+    def test_ambiguous_dd_in_abort_needs_a_confirmed_stop(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
+        self.unit.part[:len(IMG618)] = IMG618
+        self.unit.dd_ambiguous = True
+        self.unit.quiesce_seq = [0, 1]
+        self.refused('Do NOT reboot', abort=True)
+        self.assertIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_ambiguous_dd_in_flash_needs_a_confirmed_stop(self):
+        self.unit.dd_ambiguous = True
+        self.unit.quiesce_seq = [1]
+        self.refused('Do NOT reboot')
+        self.assertNotIn('reboot', [e[0] for e in self.unit.events])
+        self.assertEqual(len([e for e in self.unit.events if e[0] == 'part']), 1)
+
+    def test_given_host_key_replaces_a_stale_pin(self):
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, 'known_hosts')
+            open(dest, 'w').write('198.51.100.7 ssh-ed25519 OLDOLD\n')
+            u = inst.SshUnit('198.51.100.9', None, 'ssh', host_key='ssh-ed25519 NEWNEW')
+            self.addCleanup(u.close)
+            u.pin_to(dest)
+            self.assertEqual(open(dest).read(), '198.51.100.9 ssh-ed25519 NEWNEW\n')
+            self.assertEqual(u.known_hosts, dest)
+
+    def test_merged_usr_target_is_compared_exactly(self):
+        sha_of = lambda: sha(open(self.rootfs, 'rb').read())
+        for target in ('/usr/sbin', '../usr/sbin', 'usr/sbin/', 'xusr/sbin', '//usr/sbin'):
+            make_rootfs(self.rootfs, drop=('sbin/init',), extra={'usr/sbin/init': b'x'}, symlinks={'sbin': target})
+            if target == 'usr/sbin/':
+                continue                         # a trailing slash names the same directory
+            self.refused('sbin/init', rootfs_sha256=sha_of())
+        make_rootfs(self.rootfs, drop=('sbin/init',), extra={'usr/sbin/init': b'x'}, symlinks={'sbin': './usr/sbin'})
+        self.go(rootfs_sha256=sha_of())
+
+
 class RealShell(Base):
     """The remote command strings run for real under sh, in a temp root with the device paths rewritten."""
 
@@ -1380,6 +1420,81 @@ class RealShell(Base):
                                    stderr=subprocess.STDOUT, env=env, timeout=60)
             self.assertEqual(r.returncode, 0, '%s\n%s' % (cmd, r.stdout.decode()))
 
+    def log_cmd(self, prefix):
+        return [(c, s) for c, s in self.unit.log if c.startswith(prefix)][0]
+
+    def test_pid_record_failure_blocks_the_write(self):
+        self.go()
+        cmd, stdin = self.log_cmd('echo $$ > ')
+        root = os.path.join(self.dir, 'root3')
+        self.sandbox(root)
+        os.makedirs(root + inst.DD_PIDFILE)                         # the pid file cannot be written
+        with open(stdin, 'rb') as fin:
+            r = subprocess.run(['sh', '-c', self.rewrite(root, cmd)], stdin=fin, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(open(root + '/dev/mmcblk0p9', 'rb').read(), PART49)
+
+    def test_unclearable_pid_file_stops_before_the_write(self):
+        orig = self.unit.dispatch
+
+        def stuck(cmd, data, stdout):
+            if cmd.startswith('rm -f %s' % inst.DD_PIDFILE):
+                return 1, ''
+            return orig(cmd, data, stdout)
+        self.unit.dispatch = stuck
+        self.refused()
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def quiesce_in(self, root, proc_setup):
+        script = inst.QUIESCE_SCRIPT.replace(inst.DD_PIDFILE, root + inst.DD_PIDFILE).replace(
+            '/proc/', root + '/proc/').replace('of=/dev/mmcblk0p9', 'of=%s/dev/mmcblk0p9' % root)
+        os.makedirs(root + '/proc/4242', exist_ok=True)
+        open(root + inst.DD_PIDFILE, 'w').write('4242\n')
+        proc_setup(root + '/proc/4242')
+        r = subprocess.run(['sh', '-c', script], timeout=60, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return r.returncode, os.path.exists(root + inst.DD_PIDFILE)
+
+    def test_quiesce_unreadable_cmdline_is_uncertain(self):
+        root = os.path.join(self.dir, 'root4')
+        self.sandbox(root)
+        rc, kept = self.quiesce_in(root, lambda d: None)               # /proc/4242 exists, no cmdline at all
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(kept)
+        root = os.path.join(self.dir, 'root5')
+        self.sandbox(root)
+        rc, kept = self.quiesce_in(root, lambda d: os.makedirs(d + '/cmdline'))    # unreadable (a directory)
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(kept)
+
+    def test_quiesce_positively_stale_pid_is_cleared(self):
+        root = os.path.join(self.dir, 'root6')
+        self.sandbox(root)
+        rc, kept = self.quiesce_in(root, lambda d: open(d + '/cmdline', 'w').write('sleep\x0060\x00'))
+        self.assertEqual(rc, 0)
+        self.assertFalse(kept)
+        root = os.path.join(self.dir, 'root7')
+        self.sandbox(root)
+        script = inst.QUIESCE_SCRIPT.replace(inst.DD_PIDFILE, root + inst.DD_PIDFILE).replace('/proc/', root + '/proc/')
+        os.makedirs(root + '/proc')
+        open(root + inst.DD_PIDFILE, 'w').write('4242\n')
+        self.assertEqual(subprocess.run(['sh', '-c', script], timeout=60).returncode, 0)     # gone
+        self.assertFalse(os.path.exists(root + inst.DD_PIDFILE))
+
+    def test_state_removal_failure_propagates(self):
+        self.unit.fs[inst.WAY_BACK] = IMG49
+        self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
+        self.go(abort=True)
+        cmd, _ = self.log_cmd('rm -f %s/state' % inst.KDIR)
+        root = os.path.join(self.dir, 'root8')
+        self.sandbox(root)
+        k = root + '/data/techo5-linux/kernel'
+        os.makedirs(k + '/prev-slot')                                  # cannot be removed by rm -f
+        open(k + '/prev-slot/x', 'w').write('x')
+        open(k + '/state', 'w').write('trial')
+        r = subprocess.run(['sh', '-c', self.rewrite(root, cmd)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+
     def test_quiesce_kills_only_our_writer(self):
         root = os.path.join(self.dir, 'root2')
         self.sandbox(root)
@@ -1398,8 +1513,9 @@ class RealShell(Base):
         ours = sleeper('of=%s/dev/mmcblk0p9' % root)
         self.addCleanup(ours.kill)
         open(pidfile, 'w').write('%d\n' % ours.pid)
-        self.assertEqual(run().returncode, 0)
-        ours.wait(timeout=10)
+        q = subprocess.Popen(['sh', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        ours.wait(timeout=10)                                       # reaped here, as sshd's shell reaps the real dd
+        self.assertEqual(q.wait(timeout=30), 0)
         self.assertIsNotNone(ours.poll())
         open(pidfile, 'w').write('junk\n')
         self.assertNotEqual(run().returncode, 0)                    # unknown: fails closed

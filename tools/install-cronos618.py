@@ -155,15 +155,28 @@ PROBE_SECONDS = 8
 # Our own writer to the boot partition: its pid goes into this file (in RAM) before dd takes over the
 # process, so that it can be stopped exactly, never by name.
 DD_PIDFILE = '/tmp/t5-install-dd.pid'
+# Stop our writer, by the pid it recorded and nothing else. Exit 0 only when that is certain: no pid file, the
+# process gone, a process whose command line is readable and is not our dd, or our dd killed and gone. A pid
+# that cannot be read, a command line that cannot be read, a process that will not die: status 1 and the pid
+# file stays as evidence.
 QUIESCE_SCRIPT = (
     'f=%s; [ -e $f ] || exit 0; p=$(cat $f) || exit 1\n'
     'case "$p" in \'\'|*[!0-9]*) exit 1;; esac\n'
     'for i in 1 2 3 4 5 6 7 8 9 10; do\n'
-    '  [ -d /proc/$p ] || { rm -f $f; exit 0; }\n'
-    "  tr '\\000' ' ' < /proc/$p/cmdline | grep -q 'of=%s' || { rm -f $f; exit 0; }\n"
-    '  kill -9 $p 2>/dev/null; sleep 1\n'
+    '  [ -e /proc/$p ] || { rm -f $f; exit 0; }\n'
+    "  c=$(tr '\\000' ' ' < /proc/$p/cmdline) || exit 1\n"
+    '  if [ -n "$c" ]; then\n'
+    "    case \"$c\" in *'of=%s'*) kill -9 $p 2>/dev/null;; *) rm -f $f; exit 0;; esac\n"
+    '  fi\n'
+    '  sleep 1\n'
     'done\n'
-    '[ ! -d /proc/$p ]' % (DD_PIDFILE, '/dev/' + 'mmcblk0p9'))
+    '[ ! -e /proc/$p ] && { rm -f $f; exit 0; }\n'
+    'exit 1' % (DD_PIDFILE, '/dev/' + 'mmcblk0p9'))
+
+
+def clear_state_cmd():
+    """Removes the kernel trial state files; its status is rm's, so a file that cannot be removed shows."""
+    return 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot && sync'.format(d=KDIR)
 
 SHA_RE = re.compile(r'^[0-9a-f]{64}$')
 
@@ -280,6 +293,7 @@ class SshUnit:
         self.host, self.key, self.ssh = host, key, ssh
         self.temp = None
         self.strict = False
+        self.given_key = bool(host_key)
         if known_hosts:
             self.known_hosts, self.strict = known_hosts, True
         else:
@@ -309,7 +323,14 @@ class SshUnit:
     def pin_to(self, dest):
         """From now on strict against dest (backups/<serial>/known_hosts): the first run's file moves there,
         a later run's earlier file is used as it is, so a changed key is a refusal."""
-        if os.path.exists(dest):
+        if self.given_key:
+            # The key given for this address is the pin, over any older file (an earlier address's line goes).
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(self.known_hosts, dest)
+            if os.name != 'nt':
+                os.chmod(dest, 0o600)
+            self.known_hosts = dest
+        elif os.path.exists(dest):
             self.known_hosts = dest
         else:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -610,7 +631,7 @@ class Install:
                 # The init checks $root/sbin/init and $root/lib/modules/<release>/...: a file under usr/ counts
                 # only when sbin or lib is a symbolic link to it, as in a merged-usr tree.
                 def merged(top):
-                    return links.get(top, '').lstrip('./').rstrip('/') == 'usr/' + top
+                    return links.get(top, '') in ('usr/' + top, './usr/' + top)
 
                 def init_has(path):
                     top = path.split('/')[0]
@@ -1075,12 +1096,20 @@ class Install:
     def dd_boot(self, stdin=None, source=None):
         """One write of an image into the boot partition (the only place this tool ever writes), shielded
         from Ctrl-C; the caller has checked the exact input."""
-        pre = 'echo $$ > %s; exec ' % DD_PIDFILE        # dd takes over this very process: the pid is dd's
+        # The pid file must be clear and writable first, and the write only starts when the pid is recorded:
+        # dd takes over this very process, so the pid is dd's.
+        self.run('rm -f %s' % DD_PIDFILE, 'clearing the writer record')
+        pre = 'echo $$ > %s && exec ' % DD_PIDFILE
         if source:
             cmd = pre + 'dd if=%s of=%s bs=1048576 conv=fsync' % (source, BOOT_DEV)
         else:
             cmd = pre + 'dd of=%s bs=1048576 conv=fsync' % BOOT_DEV
         rc, _ = self.unit.exec(cmd, stdin=stdin, timeout=600, shield=True)
+        if rc != 0 and not self.quiesce():
+            # An error, a lost connection or a timeout does not say whether the write is still going: until it is
+            # positively stopped nothing is read back, restored or removed.
+            fail('could not confirm that the write to the boot partition has stopped; the partition may be part '
+                 'written. Do NOT reboot. Run --abort (%s); if that fails: %s' % (self.abort_command(), RESCUE))
         return rc
 
     def put_back(self):
@@ -1107,8 +1136,7 @@ class Install:
 
     def clear_state(self):
         """The kernel trial state removed, and positively gone (a removal whose status is lost proves nothing)."""
-        rc, _ = self.unit.exec('rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot; sync'.format(d=KDIR),
-                               timeout=120)
+        rc, _ = self.unit.exec(clear_state_cmd(), timeout=120)
         try:
             return rc == 0 and not self.exists(KDIR + '/state')
         except Fail:
