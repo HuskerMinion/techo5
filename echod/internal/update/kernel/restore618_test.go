@@ -63,13 +63,6 @@ func (r *rig618) slot(name, state string, img []byte) {
 	}
 }
 
-func (r *rig618) untouched(what string) {
-	r.t.Helper()
-	if !r.holds(r.old49) || r.state() != "" || len(r.made) != 0 {
-		r.t.Fatalf("%s: the unit was touched (state %q, slots made %v)", what, r.state(), r.made)
-	}
-}
-
 func TestRestoreTo49WritesTheChoiceAndMarksBadOnlyOnTrial(t *testing.T) {
 	old49 := mkCronosImage(t, "4.9", cronos49Cmdline, false)
 	pin(t, old49)
