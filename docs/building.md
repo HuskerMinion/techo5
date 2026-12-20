@@ -464,6 +464,18 @@ The Show release also carries the Show 8 2nd gen (athena) and Skylight files: `-
 `tools/linux/thinksmart/release-images.sh` prints with it), and athena's U-Boot from CI as `-AthenaUBoot`
 and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
 
+The Show 5 2nd gen on Linux 6.18 (cronos) goes in the same release as `-Cronos618Rootfs`, `-Cronos618Boot` and
+`-Cronos618Source`, all three or none (a release without them leaves the units on 6.18 where they are). Build them from one
+kernel build: `BOARD=cronos LLVM=1 tools/linux/mt8163/kernel/build.sh` writes `boot-cronos.img`, `rootfs-modules-cronos.tar.gz`
+and `linux-<kver>-techo5-mt8163-source.tar.xz` (its `check-boot.py --system` runs inside), then
+`MODULES_TGZ=<out>/rootfs-modules-cronos.tar.gz KERNEL_IMAGE=<out>/boot-cronos.img tools/linux/cronos618/build-rootfs.sh --version vX.Y.Z OUT.tar.gz`
+(with `bin/` holding the same daemon, ffmpeg, GPU helper and Mesa as the other Shows' rootfs). `release.ps1` checks the rootfs is
+`T5_BOARD=cronos618` with update key `arm-cronos618`, carries exactly that boot image and its modules, has the GPU helper and no JPEG
+decoder, and holds no mic FPGA program (that is cut from each unit's own 4.9 kernel and never shipped); it runs `check-boot.py
+--board cronos --system` and `check-source.py`, and publishes `techo5-rootfs-cronos618-<version>.tar.gz`,
+`techo5-boot-cronos618-<version>.img` and `linux-<kver>-techo5-cronos618-<version>-source.tar.xz`, with the rootfs under
+`arm-cronos618` in the signed manifest. `python3 tools/test_cronos618_release.py` covers the script's names.
+
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each
 goes on the same release under its own name, `-Boot` for the 2nd gen Show 5, `-CheckersBoot` for the

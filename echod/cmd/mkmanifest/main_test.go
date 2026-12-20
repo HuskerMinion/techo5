@@ -346,6 +346,52 @@ func TestTheAthenaRootfsIsKeyedApart(t *testing.T) {
 	}
 }
 
+// The Show 5 2nd gen on 6.18 has a rootfs of its own too ("arm-cronos618"): the 4.9 Shows' rootfs carries
+// 4.9 modules and would not come up on it. Without the flag a release publishes no such key.
+func TestTheCronos618RootfsIsKeyedApart(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"echod-arm": "show", "techo5-rootfs-0.0.8.tar.gz": "s", "techo5-rootfs-cronos618-0.0.8.tar.gz": "c"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(rootfs map[string]string) update.Manifest {
+		out := filepath.Join(dir, "manifest.json")
+		if err := run(update.Manifest{Version: "0.0.8"}, "https://example/download/0.0.8",
+			map[string]string{"arm": filepath.Join(dir, "echod-arm")}, rootfs, nil, out); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m update.Manifest
+		if err := json.Unmarshal(encoded, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := read(map[string]string{"arm": filepath.Join(dir, "techo5-rootfs-0.0.8.tar.gz"), "arm-cronos618": filepath.Join(dir, "techo5-rootfs-cronos618-0.0.8.tar.gz")})
+	if got := m.Rootfs["arm-cronos618"].URL; got != "https://example/download/0.0.8/techo5-rootfs-cronos618-0.0.8.tar.gz" {
+		t.Errorf("cronos618 rootfs at %q", got)
+	}
+	if m.Rootfs["arm-cronos618"].SHA256 == "" || m.Rootfs["arm"].SHA256 == m.Rootfs["arm-cronos618"].SHA256 {
+		t.Error("the cronos618 entry is not its own file's hash")
+	}
+	// The flag given by its own name and by -rootfs is refused, and an empty one publishes nothing.
+	extra := rootfsFiles{}
+	if err := extra.Set("arm-cronos618=" + filepath.Join(dir, "techo5-rootfs-cronos618-0.0.8.tar.gz")); err != nil {
+		t.Fatal(err)
+	}
+	if err := withRootfs(map[string]string{"arm-cronos618": "named.tar.gz"}, extra); err == nil {
+		t.Error("arm-cronos618 given by its own flag and by -rootfs was taken")
+	}
+	m = read(map[string]string{"arm": filepath.Join(dir, "techo5-rootfs-0.0.8.tar.gz"), "arm-cronos618": ""})
+	if _, ok := m.Rootfs["arm-cronos618"]; ok {
+		t.Error("a release without a cronos618 rootfs published the key")
+	}
+}
+
 // The boot images, kernels and rescue bundles an installer downloads are named in the manifest so the
 // release key's signature covers them. Before this they were checked against the release's SHA256SUMS,
 // which nothing signs, so anything that could hand an installer a manifest of its own could hand it a
