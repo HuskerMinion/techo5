@@ -878,7 +878,7 @@
 		};
 
 		ccorr: ccorr@1400d000 {
-			compatible = "mediatek,mt8163-disp-ccorr", "mediatek,mt8192-disp-ccorr";
+			compatible = "mediatek,mt8163-disp-ccorr", "mediatek,mt8183-disp-ccorr";
 			reg = <0 0x1400d000 0 0x1000>;
 			interrupts = <GIC_SPI 190 IRQ_TYPE_LEVEL_LOW>;
 			power-domains = <&spm MT8163_POWER_DOMAIN_MM>;

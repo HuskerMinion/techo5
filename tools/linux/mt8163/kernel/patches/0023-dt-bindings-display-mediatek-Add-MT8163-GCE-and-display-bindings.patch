@@ -28,14 +28,17 @@ diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,aal.yam
 diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml
 --- a/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml
 +++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,ccorr.yaml
-@@ -29,6 +29,7 @@
+@@ -25,7 +25,9 @@
+           - mediatek,mt8183-disp-ccorr
+           - mediatek,mt8192-disp-ccorr
+       - items:
+-          - const: mediatek,mt8365-disp-ccorr
++          - enum:
++              - mediatek,mt8163-disp-ccorr
++              - mediatek,mt8365-disp-ccorr
            - const: mediatek,mt8183-disp-ccorr
        - items:
            - enum:
-+              - mediatek,mt8163-disp-ccorr
-               - mediatek,mt8186-disp-ccorr
-               - mediatek,mt8188-disp-ccorr
-               - mediatek,mt8195-disp-ccorr
 diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml
 --- a/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml
 +++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,color.yaml
