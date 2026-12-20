@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"math"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -53,8 +54,9 @@ const (
 	// socketSub is DUAL_CAMERA_SUB_SENSOR: only that socket runs the GC0312's power sequence on rook.
 	socketSub = 2
 
-	featShutter = 3004 // lines, 6..4095
-	featGain    = 3006 // 1/64
+	featShutter     = 3004 // lines, 6..4095
+	featGain        = 3006 // 1/64
+	featSetRegister = 3011 // {u32 address; u32 value}, written over I2C as it is
 
 	ispMagic   = 'k'
 	nrIspReset = 0
@@ -202,7 +204,8 @@ func open() (*device, error) {
 		return fail(fmt.Errorf("open kd_camera_hw: %w", err))
 	}
 
-	// Sensor master clock: the 48 MHz camtg group divided by 2 (24 MHz, what the driver asks for).
+	// Sensor master clock: the 48 MHz camtg group divided by 2 (24 MHz, what the driver asks for). On
+	// rook's kernel the group is not switched and the sensor gets 13 MHz: see raisePLL.
 	d.mclk = [3]uint32{1, 1, 0}
 	if err := ioctl(d.sens, ioc(3, sensMagic, nrSetMCLK, 12), unsafe.Pointer(&d.mclk[0])); err != nil {
 		return fail(fmt.Errorf("SET_MCLK_PLL: %w", err))
@@ -424,16 +427,30 @@ func setupParallel(s, ana *mmio) {
 	s.mask(regSeninfTopCtrl, 0xF00, 1<<10)
 }
 
-// stream is the Show's: the DMA runs over the slots, aimed at the next one on every TG frame tick.
+// stream runs the DMA over the slots, aimed at another one on every TG frame tick, and hands out
+// each frame from the slot it landed in.
+//
+// The ISP takes IMGO's address for a frame 0.7 to 1 ms after the counter ticks (measured on a Spot:
+// written by a thread spinning on the counter, the address is used for the frame starting then up to
+// 700 µs after the tick, and for the frame after that from 1 ms on). A loop that sleeps a millisecond
+// between looks at the counter writes on either side of that, and about half the frames went into
+// the slot aimed at a tick earlier; the slot handed out then held the frame from three ticks before,
+// and the picture jumped back and forth. Rather than racing the ISP, each slot carries a mark in its
+// last bytes from the moment it is aimed at (and again once its frame has been handed out); the
+// frame's last line overwrites it, so at each tick the frame just finished is in whichever of the
+// last two slots aimed at lost its mark. The next aim is the third slot, never the one the ISP may be
+// filling now nor the one being handed out. A tick where neither lost its mark hands out nothing.
 func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	cam := d.cam
-	cur := 0
-	cam.wr(regImgoBase, d.mva)
+	aim := func(slot int) { cam.wr(regImgoBase, d.mva+uint32(slot*frameBytes)) }
+	r := ring{aimed: 0, before: -1}
+	d.mark(r.aimed)
+	aim(r.aimed)
 	cam.mask(regTgVfCon, 0, 1)
 	defer cam.mask(regTgVfCon, 1, 0)
 	last := cam.rd(regTgInterSt) >> 16 & 0xFF
-	first := true
 	quiet := time.Now()
+	var clock clockCheck
 	for {
 		select {
 		case <-stop:
@@ -451,15 +468,146 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		}
 		last = cnt
 		quiet = time.Now()
-		done := cur
-		cur = (cur + 1) % slots
-		cam.wr(regImgoBase, d.mva+uint32(cur*frameBytes))
-		if first {
-			first = false
-			continue
+		if decided, slow, period := clock.tick(quiet, cnt); decided && slow {
+			d.raisePLL(period)
 		}
-		frame(d.buf[done*frameBytes : (done+1)*frameBytes])
+		d.tick(&r, aim, frame)
 	}
+}
+
+// ring is where stream has aimed the DMA: the slot aimed at last, and the one aimed at before it (-1
+// before there is one).
+type ring struct{ aimed, before int }
+
+// tick is stream's work at a frame tick: aim at the next slot, then hand out the frame that just
+// ended, if one did, from the slot it landed in.
+func (d *device) tick(r *ring, aim func(slot int), frame func(bayer []byte)) {
+	done := landed(r.aimed, r.before, d.filled)
+	next := nextSlot(r.aimed, done, r.before)
+	d.mark(next)
+	aim(next)
+	r.before, r.aimed = r.aimed, next
+	if done < 0 {
+		return // the first tick, an empty first pass, or a frame whose tick the loop did not see
+	}
+	frame(d.slot(done))
+	d.mark(done) // a later frame landing here again is then told from this one
+}
+
+// markLen is how many bytes at the end of a slot carry its mark; markByte is the mark's i-th byte, a
+// pattern no row of a picture is going to repeat by chance.
+const markLen = 32
+
+func markByte(i int) byte { return byte(0x5A ^ i*41) }
+
+func (d *device) slot(i int) []byte { return d.buf[i*frameBytes : (i+1)*frameBytes] }
+
+// mark writes the mark into slot i's last bytes, for the DMA's last line to overwrite.
+func (d *device) mark(i int) {
+	tail := d.slot(i)[frameBytes-markLen:]
+	for j := range tail {
+		tail[j] = markByte(j)
+	}
+}
+
+// filled reports whether a frame has ended in slot i since it was marked.
+func (d *device) filled(i int) bool {
+	for j, v := range d.slot(i)[frameBytes-markLen:] {
+		if v != markByte(j) {
+			return true
+		}
+	}
+	return false
+}
+
+// landed is the slot the frame that just ended went into: the one aimed at last if it was filled
+// (the aim was in time), else the one aimed at before it (it was not, and the ISP kept the older
+// address), else -1.
+func landed(aimed, before int, filled func(int) bool) int {
+	switch {
+	case filled(aimed):
+		return aimed
+	case before >= 0 && filled(before):
+		return before
+	}
+	return -1
+}
+
+// nextSlot is the slot to aim at next: not aimed, which the ISP may be filling now if this aim is late,
+// nor done, being handed out; with nothing done, not before either. -1 stands for no slot.
+func nextSlot(aimed, done, before int) int {
+	if done < 0 {
+		done = before
+	}
+	for i := 1; i < slots; i++ {
+		if n := (aimed + i) % slots; n != done {
+			return n
+		}
+	}
+	return (aimed + 1) % slots // unreachable with three slots
+}
+
+// The sensor's clock, and the frame rate with it.
+//
+// SET_MCLK_PLL does nothing on rook's kernel: kd_sensorlist.c looks its clocks up only when the
+// device tree says "cmmclk-always-on", rook's does not, and the clk_set_parent on handles never
+// looked up returns without doing anything. camtg stays on the 26 MHz crystal (debugfs's
+// clk_summary while streaming: camtg_sel 26000000, univpll_d26 unused), the TG's divide by 2 makes
+// 13 MHz of it rather than 24, and the sensor ran at 16 frames a second, not 30. The TG cannot
+// pass the 26 MHz through undivided: with CLKCNT 0 the pad is silent and the sensor's open fails
+// with EIO. So the sensor's own PLL makes up for it: register 0xf8 is its multiplier less one,
+// 0x04 in the driver's init table (24 MHz x 5, the driver's 15 MHz pixel clock); 0x08 (x 9) gives
+// 13 MHz x 9, the PLL at 117 MHz against the 120 it was set up for, and 29.3 frames a second on a
+// Spot (16.3 before, the picture's level and sharpness as before). It is raised only when the
+// first frames show the slow clock, so a kernel that does switch camtg is not overclocked: the
+// shortest of the first frame periods, before exposure has lengthened any, as one after a start can
+// run long (83 ms seen once where the rest were 61).
+const (
+	regPLL        = 0xf8
+	pllSlowClock  = 0x08
+	slowFrame     = 45 * time.Millisecond // a frame at 24 MHz takes 34 ms, at 13 MHz 61
+	clockCheckLen = 3                     // frame periods measured; exposure first acts after aeDelay
+)
+
+// clockCheck measures the first frame periods after a start, for raisePLL.
+type clockCheck struct {
+	at       time.Time // the last tick
+	cnt      uint32    // its count
+	n        int       // single periods measured
+	shortest time.Duration
+	done     bool
+}
+
+// tick takes a tick seen at t with frame count cnt, and reports when the check ends whether the
+// sensor is on the slow clock, with the shortest period seen. A gap of more than one count (a tick
+// the loop did not see) measures nothing.
+func (c *clockCheck) tick(t time.Time, cnt uint32) (decided, slow bool, period time.Duration) {
+	if c.done {
+		return false, false, 0
+	}
+	if !c.at.IsZero() && (cnt-c.cnt)&0xFF == 1 {
+		if p := t.Sub(c.at); c.n == 0 || p < c.shortest {
+			c.shortest = p
+		}
+		c.n++
+	}
+	c.at, c.cnt = t, cnt
+	if c.n < clockCheckLen {
+		return false, false, 0
+	}
+	c.done = true
+	return true, c.shortest > slowFrame, c.shortest
+}
+
+var pllSaid sync.Once
+
+// raisePLL sets the sensor's PLL for 30 frames a second on a 13 MHz clock.
+func (d *device) raisePLL(period time.Duration) {
+	pllSaid.Do(func() {
+		slog.Info("camera: the sensor's clock is 13 MHz (camtg was not switched to 48 MHz); its PLL is raised for 30 frames a second",
+			"frame", period.Round(time.Millisecond))
+	})
+	d.setFeature(featSetRegister, regPLL|pllSlowClock<<32)
 }
 
 // skip reports whether this frame is left unconverted (convertEvery); exposure still sees it.
