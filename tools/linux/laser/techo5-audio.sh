@@ -15,25 +15,27 @@
 #   only answer once the DSP is up, too.
 #
 #   There is a *second* failure that bites even after the blob is reachable: the
-#   first reload at ~5s races the ADSP clock and fails with
+#   ADSP clock is not ready for a long time into our boot, so every reload until
+#   then fails with
 #     [ADSP] adsp_clock_power_on fail! / mt8512_dsp_fw_reload: Load DSP FW fail: -17
-#   on both warm and cold boot. Re-triggering the reload (reading the reload node
-#   again, which also stops any half-started DSP) clears it after a try or two,
-#   once the clock is up: "[ADSP] HIFIxDSP start to run now / DSP FW Load Complete".
+#   Measured on a USB-powered power-key boot: the clock first powers on only at
+#   ~70s of uptime; reloads before that all fail. So we must retry the reload
+#   *past* that, quickly, until one finally runs ("HIFIxDSP start to run now").
 #
 # What we do, after switch_root (rootfs now present):
 #   1. Adopt dsp_firmware.bin + the DSP HAL modules from Fire OS system_a (the
 #      blobs are Amazon's and are never shipped in this repo).
 #   2. Load dsp_hal.ko (+ mt8512-dsp-hal-pcm.ko, to match Fire OS).
-#   3. Re-trigger the DSP firmware load, retrying until it actually runs; then
-#      bind the ADC i2c bus (i2c-ipi) and the adf-pcm FE, and let the card
-#      register. We retry the whole trigger until "mtsndcard" appears and STOP the
-#      moment it does -- re-reading the reload node under a running DSP knocks it
-#      back down.
+#   3. Re-trigger the DSP firmware load, retrying *fast* until it actually runs
+#      (the ADSP clock can take ~70s of uptime to power on); then bind the ADC
+#      i2c bus (i2c-ipi) and the adf-pcm FE, and let the card register. We stop
+#      re-reading the reload node the moment the card appears -- re-reading it
+#      under a running DSP knocks it back down.
 #   4. Create the /dev/snd/* nodes (no udev/mdev hotplug running) and set a sane
-#      default route (DLM -> ETDM2-out -> the two TAS5805M amps) + amp volume, so a
-#      bare aplay works; echod sets its own route (incl. the woofer crossover) when
-#      it opens the stream.
+#      default route (DLM -> ETDM2-out -> the two TAS5805M amps) + amp volume.
+#   5. If echod is already running (it starts early, before the card exists,
+#      because this service backgrounds), restart it so it attaches to the card
+#      that just came up. Otherwise it would sit cardless until the next restart.
 KREL=$(uname -r)
 MODDIR=/lib/modules/$KREL
 FWDIR=/lib/firmware
@@ -63,6 +65,28 @@ if [ ! -f "$FWDIR/dsp_firmware.bin" ] || [ ! -f "$MODDIR/dsp_hal.ko" ]; then
 	umount /mnt/sysa 2>/dev/null || true
 fi
 
+# 1b. Adopt the speaker tuning (the vendor's three-driver DSP EQ: Volume EQ, per-driver driver EQ by
+#     speaker vendor, crossover and the limiter config in AFE.cfg) from system_a if it is not already
+#     on the vendor path, so echod's lib/asp LaserTuning plays the tuned output rather than its plain
+#     crossover fallback. /vendor is on the persistent rootfs, so this normally runs only once; it
+#     self-heals a wiped copy. These files are Amazon's and are never shipped in the repo.
+AADIR=/vendor/etc/audio-algorithms
+if [ ! -f "$AADIR/AFE.cfg" ]; then
+	log "adopting speaker tuning from system_a"
+	mkdir -p "$AADIR" /mnt/sysa
+	mount -t ext4 -o ro "$SYSA" /mnt/sysa 2>/dev/null || mount -o ro "$SYSA" /mnt/sysa 2>/dev/null
+	SAA=/mnt/sysa/system/vendor/etc/audio-algorithms
+	for f in AFE.cfg UserEQ.cfg \
+		VolEQ_10.cfg VolEQ_20.cfg VolEQ_30.cfg VolEQ_40.cfg VolEQ_50.cfg \
+		VolEQ_60.cfg VolEQ_70.cfg VolEQ_80.cfg VolEQ_90.cfg VolEQ_100.cfg \
+		DEQ_Left.cfg DEQ_Right.cfg DEQ_Woofer.cfg \
+		GGEC_DEQ_Left.cfg GGEC_DEQ_Right.cfg GGEC_DEQ_Woofer.cfg \
+		Crossover_Singleton_Left.cfg Crossover_Singleton_Right.cfg Crossover_Singleton_Woofer.cfg; do
+		cp -f "$SAA/$f" "$AADIR/" 2>/dev/null || true
+	done
+	umount /mnt/sysa 2>/dev/null || true
+fi
+
 # 2. Load the DSP HAL (provides the IPC the adf-pcm component uses to talk to the DSP).
 if ! grep -q '^dsp_hal ' /proc/modules 2>/dev/null; then
 	insmod "$MODDIR/dsp_hal.ko" 2>/dev/null || { log "dsp_hal load failed"; exit 0; }
@@ -71,8 +95,11 @@ if ! grep -q '^mt8512_dsp_hal_pcm ' /proc/modules 2>/dev/null; then
 	insmod "$MODDIR/mt8512-dsp-hal-pcm.ko" 2>/dev/null || true
 fi
 
-# 3. Boot the audio DSP (retrying past the clock-power-on race) and register the card.
+# 3. Boot the audio DSP (retrying fast, past the long clock-power-on wait) and
+#    register the card.
 runs() { dmesg 2>/dev/null | grep -c 'HIFIxDSP start to run now'; }
+
+card_up() { grep -q 'mtsndcard' /proc/asound/cards 2>/dev/null; }
 
 bind_and_card() {
 	# Mics (TLV320ADC5140 x2) hang off the DSP's own I2C controller; they only
@@ -84,34 +111,42 @@ bind_and_card() {
 	if [ -d "$ADFDRV" ] && [ ! -e "$ADFDRV/adsp_pcm" ]; then
 		echo adsp_pcm > "$ADFDRV/bind" 2>/dev/null || true
 	fi
-	i=0; while [ $i -lt 10 ]; do
-		grep -q 'mtsndcard' /proc/asound/cards 2>/dev/null && return 0
+	i=0; while [ $i -lt 5 ]; do
+		card_up && return 0
 		sleep 1; i=$((i + 1))
 	done
 	return 1
 }
 
 if [ -r "$FWLOAD" ]; then
+	# Retry fast (every ~2s) for up to ~200s: the ADSP clock can take ~70s of
+	# uptime to power on, and we want to catch the first moment it does rather
+	# than up to a slow attempt-interval later.
 	attempt=0
-	while [ $attempt -lt 8 ]; do
-		grep -q 'mtsndcard' /proc/asound/cards 2>/dev/null && break
-		log "booting audio DSP (attempt $((attempt + 1)))"
+	while [ $attempt -lt 100 ]; do
+		card_up && break
+		attempt=$((attempt + 1))
+		[ $((attempt % 5)) -eq 1 ] && log "booting audio DSP (try $attempt, up $(cut -d. -f1 /proc/uptime)s)"
 		before=$(runs)
 		cat "$FWLOAD" > /dev/null 2>&1 || true
-		# Wait for a *fresh* run marker from this trigger (count, so a stale marker
-		# from an earlier attempt does not fool us) before binding.
-		j=0; while [ $j -lt 12 ]; do
-			[ "$(runs)" -gt "$before" ] && break
+		# Did this trigger actually start the DSP? (a fresh run marker)
+		j=0; ok=0
+		while [ $j -lt 3 ]; do
+			if [ "$(runs)" -gt "$before" ]; then ok=1; break; fi
 			sleep 1; j=$((j + 1))
 		done
-		bind_and_card && break
-		attempt=$((attempt + 1))
+		if [ $ok -eq 1 ]; then
+			bind_and_card && break
+		else
+			# Clock still not up: short pause, then try again.
+			sleep 2
+		fi
 	done
 else
 	log "warning: $FWLOAD not present"
 fi
 
-if ! grep -q 'mtsndcard' /proc/asound/cards 2>/dev/null; then
+if ! card_up; then
 	log "sound card did not register"
 	exit 0
 fi
@@ -144,13 +179,6 @@ amixer -c0 sset "O07 I25" on >/dev/null 2>&1 || true
 # Mic array (TLV320ADC5140 x2 on the DSP's i2c-ipi bus). The ADCs stream onto the
 # ETDM1-in TDM once reset is DE-asserted (the "ADC Reset" control asserts reset at 1
 # and releases it at 0 -- the opposite of what Fire OS's mixer_paths default suggests).
-# Raw capture: the codec feeds a *static* DAPM route "ETDM1 Capture -> UL8", so
-#   arecord -D hw:0,8 -f S32_LE -c 8 -r 96000
-# taps the 8-slot frame directly (slots 0-5 = the six mics). ETDM1-in is fixed at
-# 96 kHz / 8ch / 32-bit (DSP_A) in the DT, so the capture MUST be -c 8 -r 96000
-# -f S32_LE or the memif read is rate/frame-misaligned and full of full-scale
-# glitches. echod sets the per-mic slot offsets (parking the two aux channels off the
-# mic slots to clear the slot-3 collision) when it opens capture.
 amixer -c0 sset "ADC Reset A" 0 >/dev/null 2>&1 || true
 amixer -c0 sset "ADC Reset B" 0 >/dev/null 2>&1 || true
 for c in 1 2 3; do
@@ -160,5 +188,13 @@ for c in 1 2 3; do
 	amixer -c0 sset "Ch$c Digital Capture Vol B" 201 >/dev/null 2>&1 || true
 done
 
-log "sound card up: $(sed -n 's/^ *0 \[\([^ ]*\).*/\1/p' /proc/asound/cards) (aplay -D hw:0,0 speaker / arecord -D hw:0,8 -f S32_LE -c8 -r96000 mics)"
+log "sound card up at $(cut -d. -f1 /proc/uptime)s: $(sed -n 's/^ *0 \[\([^ ]*\).*/\1/p' /proc/asound/cards)"
+
+# 5. echod starts early (before the card exists, because this service backgrounds),
+#    so it comes up with no speaker/mic. Now that the card is here, restart it so it
+#    attaches -- but only if it is already running (don't race its own startup).
+if rc-service echod status >/dev/null 2>&1 && pgrep -f '/usr/local/sbin/echod run' >/dev/null 2>&1; then
+	log "restarting echod so it attaches to the card"
+	rc-service echod restart >/dev/null 2>&1 || true
+fi
 exit 0
