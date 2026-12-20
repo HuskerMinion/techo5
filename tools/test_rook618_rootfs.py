@@ -57,6 +57,8 @@ class Rook618(unittest.TestCase):
         self.assertIn("\nKERNEL_SLOT_PAIR=1\n", txt)
         self.assertNotIn("No KERNEL_UPDATE", txt)
         self.assertRegex(txt, r"(?m)^RTC_GUARD=1$")
+        # proven on the desk Spot: 6.18 writes the RTC after NTP (the guard stays for a board that is not)
+        self.assertTrue((LINUX / "rook618/overlay/etc/techo5/rtc-proven").is_file())
         # sourced the way boot.sh does, with sysfs's partition names faked
         with tempfile.TemporaryDirectory() as td:
             for n, name in ((9, "boot"), (11, "system"), (13, "userdata")):
@@ -91,7 +93,7 @@ class Rook618(unittest.TestCase):
 
     def test_overlay_has_no_blobs(self):
         files = sorted(str(p.relative_to(OVER)) for p in OVER.rglob("*") if p.is_file())
-        self.assertEqual(files, ["etc/mdev.conf", "etc/techo5/device.conf"])
+        self.assertEqual(files, ["etc/mdev.conf", "etc/techo5/device.conf", "etc/techo5/rtc-proven"])
 
     def test_build_rootfs_refusals(self):
         env = {k: v for k, v in os.environ.items() if k not in ("KERNEL_IMAGE", "KERNEL_ID_TGZ", "ALLOW_NO_KERNEL", "HOST")}
