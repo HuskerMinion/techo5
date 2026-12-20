@@ -128,6 +128,9 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	}
 	// A kernel on trial (athena, update/kernel) has its tries to use first: a new slot on trial with it
 	// would share its boots, and a bad kernel would take the slot down with it.
+	if kernel.BackTo618Unfinished(kernel.Default) {
+		return fmt.Errorf("update: going back to 6.18 did not finish; run 'techo5 tools kernel restore --to-6.18' again, or 'techo5 tools kernel clear' to stay on 4.9; %s waits until then", m.Version)
+	}
 	if kernel.OnTrial(kernel.Default) {
 		return fmt.Errorf("update: a new kernel is on trial; %s waits until it is over", m.Version)
 	}

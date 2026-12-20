@@ -156,6 +156,17 @@ type state struct {
 	shipped string
 }
 
+// BackTo618Unfinished is whether a way back to 6.18 (RestoreTo618) began and the unit still boots 4.9:
+// a kernel trial whose slot to go back to is a 4.9 one.
+func BackTo618Unfinished(p Paths) bool {
+	if !OnTrial(p) {
+		return false
+	}
+	b, err := os.ReadFile(p.file("prev-slot"))
+	s := strings.TrimSpace(string(b))
+	return err == nil && (s == "a" || s == "b")
+}
+
 // OnTrial is whether a kernel is on trial now: a system update waits until it is over, so that a bad
 // kernel does not take a new slot down with it (update.installRootfs).
 func OnTrial(p Paths) bool {
@@ -753,6 +764,15 @@ func Restore(p Paths) error {
 // the trial was seeded) where a leftover "trial" blocks every slot update (OnTrial). The caller must
 // be running that old kernel; the files kept for a restore (prev.img, bad) stay.
 func Clear(p Paths) error {
+	// A way back to 6.18 left part done (restore --to-6.18, prev-slot a or b) was the owner leaving 4.9
+	// chosen until then: clearing it keeps 4.9, so the mark that holds updates off 6.18 comes back.
+	if back, err := os.ReadFile(p.file("prev-slot")); err == nil {
+		if s := strings.TrimSpace(string(back)); s == "a" || s == "b" {
+			if err := writeFile(p.file(chose49), []byte("cleared a way back to 6.18 left part done\n")); err != nil {
+				return err
+			}
+		}
+	}
 	for _, n := range []string{"state", "noroute", "retry", "prev-slot"} {
 		if err := os.Remove(p.file(n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

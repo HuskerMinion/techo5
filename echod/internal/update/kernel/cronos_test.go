@@ -809,3 +809,28 @@ func TestARestoreWhoseSlotSwitchFailsStopsBeforeTheReboot(t *testing.T) {
 		}
 	}
 }
+
+// A way back to 6.18 cut off before its kernel was written (prev-slot a 4.9 slot) says so, and clearing it
+// keeps 4.9 chosen, so updates stay off 6.18; a 6.18 trial (prev-slot 618) is neither.
+func TestClearOfAnUnfinishedWayBackTo618KeepsFourNineChosen(t *testing.T) {
+	r := newCronosRig(t, mkCronosImage(t, "4.9", cronos49Cmdline, false), []byte("prev"))
+	s := sha([]byte("x"))
+	r.p.writeState(state{kind: "trial", tries: 3, written: s, length: 5, shipped: s})
+	writeFile(r.p.file("prev-slot"), []byte("618\n"))
+	if BackTo618Unfinished(r.p) {
+		t.Fatal("a 6.18 slot's trial read as a way back from 4.9")
+	}
+	writeFile(r.p.file("prev-slot"), []byte("b\n"))
+	if !BackTo618Unfinished(r.p) {
+		t.Fatal("the unfinished way back is not told")
+	}
+	if err := Clear(r.p); err != nil {
+		t.Fatal(err)
+	}
+	if !r.p.exists(chose49) {
+		t.Fatal("clear dropped the owner's choice of 4.9")
+	}
+	if BackTo618Unfinished(r.p) || OnTrial(r.p) {
+		t.Fatal("the trial is still there")
+	}
+}
