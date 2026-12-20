@@ -55,8 +55,8 @@ and keeps itself up to date from its releases. Install the APK and add it in Hom
 **Almost every Echo with a public unlock runs it.** [amonet](https://github.com/R0rt1z2/amonet) and
 kamakiri open the 2016–2021 MediaTek Echos, saiyaku-athena opens the Show 8 2nd gen, and
 [firebreak](https://github.com/Gamer92000/firebreak) opens the 2022 Echo Dot 5th gen and, through its
-Echo 4th gen route adapted, the 2020 Echo Dot 4th gen. The Echo 4th gen itself (`laser`) has an unlock
-but no port yet. All of them run the same daemon:
+Echo 4th gen route, the 2020 Echo 4th gen and, with that route adapted, the 2020 Echo Dot 4th gen. All
+of them run the same daemon:
 
 | Device | Model | Repository | Status |
 |---|---|---|---|
@@ -70,6 +70,7 @@ but no port yet. All of them run the same daemon:
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen), same release, its own daemon build | Working on two units |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input), the Echo Dot 3rd gen's release and daemon build | Working on one unit |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen), its own daemon build; the installer builds its image from Amazon's update | Working on one unit |
+| **Echo, 4th gen** (2020, `laser`) | L4S3RE | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-4th-gen), its own daemon build; the installer builds its image from Amazon's update, as the Dot 4th gen's does | Working on one unit |
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen), its own daemon build, built per unit from its backup | In daily use on several units |
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-pop), the Echo Dot 5th gen's daemon build for its own 64-bit Linux 6.18 kernel; no rooting first | Working on one unit |
 | **Lenovo ThinkSmart View** | CD-18781Y | this one, its own image, ported by [@tfitts](https://github.com/tfitts) and installed over EDL from stock Android ([docs/install-thinksmart.md](docs/install-thinksmart.md)) | Working on two units (community reports, [#655](https://github.com/HuskerMinion/techo5/issues/655)); its images come with every release since v1.6.72 |

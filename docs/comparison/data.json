@@ -8090,6 +8090,11 @@
      "TECHO5 Dot: firebreak unlock, then tools/install-cannoli.py; its own daemon build; several units across board revisions",
      "https://github.com/HuskerMinion/techo5-dot/blob/ac451fd3b94e/README.md#echo-dot-5th-gen"
     ],
+    "echo-4": [
+     "progress",
+     "TECHO5 Dot: tools/install-laser.py from stock Fire OS (the Dot 4's route on firebreak's Laser loader; USB wires on the pads once), Fire OS kept in slot A; two tweeters and a woofer with Fire OS's own tuning, six microphones; no Bluetooth yet; one unit, not in a release yet",
+     ""
+    ],
     "echo-dot-4-clock": [
      "progress",
      "Port in progress: the Dot 4 board with its LED clock display; not in a release yet",
