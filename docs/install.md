@@ -405,6 +405,7 @@ come from, and what plays a station, depends on the Home Assistant token:
   the list looks like somebody else's country. The integration is optional: if it is not set up, the
   device asks radio-browser.info itself, as below, for stations near the place set on its setup
   page, or near Home Assistant's location when no place is set there.
+  The hosts the device reaches are in [What a TECHO5 device contacts on the internet](network.md).
 - **Without it**, the device asks radio-browser.info itself, for stations near the place set on its
   setup page, and plays the stream itself, with no Home Assistant in the path. Only MP3 stations are
   listed then, the kind the device plays on its own, unless the device's Music Assistant connection

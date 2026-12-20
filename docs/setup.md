@@ -15,6 +15,9 @@ network over plain HTTP or RTSP, as most home devices' do: they are made for a h
 trust. Somebody on it who records a login can try passwords against it, so give each a long password
 you use nowhere else.
 
+If you filter outbound traffic, [What a TECHO5 device contacts on the internet](network.md) lists the
+hosts each feature uses and which can be turned off.
+
 ## First run
 
 The first time a TECHO5 device starts, it walks whoever plugged it in through seven steps: **Language
