@@ -10,9 +10,11 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
+	"golang.org/x/image/font"
 )
 
 // A drawn dashboard a room at a time (Dashboard as Rooms, dashboard/lovelace_rooms.go): one page per
@@ -29,6 +31,65 @@ type roomsView struct {
 	page    int    // its page of small tiles
 	list    bool   // the list of rooms is open
 	listTop int    // the first room the list shows
+
+	bigSlide, pageSlide roomSlide // the last turn of each, for the slide into place
+}
+
+// roomSlide is a turn of the big tile or the small ones, which slides the new one in from the side it
+// came from: dir is +1 for the next (in from the right), -1 for the one before, 0 for none.
+type roomSlide struct {
+	dir int
+	at  time.Time
+}
+
+// roomSlideFor is how long a slide takes: long enough to say which way the row went, short enough not
+// to hold up the next swipe. roomSlideFrame is the loop's pace while one runs.
+const (
+	roomSlideFor   = 220 * time.Millisecond
+	roomSlideFrame = 20 * time.Millisecond
+)
+
+// progress is how far the slide has come at now: shift, from dir (just begun) to 0 (in place), as a
+// fraction of the distance it slides; and fade, from 0 to 1, how much of its color it has yet.
+func (s roomSlide) progress(now time.Time) (shift, fade float64) {
+	if s.dir == 0 {
+		return 0, 1
+	}
+	t := float64(now.Sub(s.at)) / float64(roomSlideFor)
+	if t >= 1 || t < 0 {
+		return 0, 1
+	}
+	e := 1 - (1-t)*(1-t)*(1-t) // quick, then settling
+	return float64(s.dir) * (1 - e), 0.25 + 0.75*e
+}
+
+// sliding is whether either row is still sliding at now, for the loop to keep drawing it.
+func (rv roomsView) sliding(now time.Time) bool {
+	for _, s := range []roomSlide{rv.bigSlide, rv.pageSlide} {
+		if s.dir != 0 && now.Sub(s.at) < roomSlideFor {
+			return true
+		}
+	}
+	return false
+}
+
+// turnBig turns to the big tile step along of n, round from the last to the first.
+func (rv *roomsView) turnBig(step, n int, now time.Time) {
+	if n < 2 {
+		return
+	}
+	rv.big = (rv.big + step + n) % n
+	rv.bigSlide = roomSlide{dir: step, at: now}
+}
+
+// turnPage turns to the page of small tiles step along of pages; there is none past either end.
+func (rv *roomsView) turnPage(step, pages int, now time.Time) {
+	to := min(max(rv.page+step, 0), pages-1)
+	if to == rv.page {
+		return
+	}
+	rv.page = to
+	rv.pageSlide = roomSlide{dir: step, at: now}
 }
 
 // roomPart is what a part of the page does when touched.
@@ -110,8 +171,9 @@ func roomLightsOn(r dashboard.Room) int {
 	return n
 }
 
-// roomPage draws the room rv shows of v on the circle at cx, cy of radius rad.
-func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx, cy, rad int) {
+// roomPage draws the room rv shows of v on the circle at cx, cy of radius rad, as it is at now (a row
+// sliding into place).
+func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx, cy, rad int, now time.Time) {
 	pal := r.palette(v.Theme)
 	fillCanvas(r.dst, pal.bg)
 	k := float64(rad) / 240
@@ -155,8 +217,7 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 	r.roomRim(cx, cy, k, lit, thumb, pal.active, lerp(pal.active, pal.text, 0.6), unlit)
 
 	// The name, with a chevron when there are rooms to go to.
-	title := r.textFacePx(true, px(46))
-	name := r.fit(title, room.Name, px(300))
+	title, name := r.shrunk(true, room.Name, px(300), px(46), px(36))
 	nw := r.width(title, name)
 	chev := px(24)
 	if len(v.Rooms) < 2 {
@@ -195,25 +256,29 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 
 	// The big tile: its round button, its name and what it is doing.
 	if big != nil {
-		nameF, valF := r.textFacePx(false, px(36)), r.textFacePx(false, px(22))
 		textRoom := px(190)
-		bn := r.fit(nameF, big.Name, textRoom)
-		bv := r.fit(valF, big.Value, textRoom)
+		nameF, bn := r.shrunk(false, big.Name, textRoom, px(36), px(28))
+		valF, bv := r.shrunk(false, big.Value, textRoom, px(22), px(18))
 		textW := max(r.width(nameF, bn), r.width(valF, bv))
 		disc := px(44)
 		gw := 2*disc + px(16) + textW
 		gx := cx - gw/2
 		gy := at(0, 282).Y
-		c := image.Pt(gx+disc, gy)
+		// Sliding in: drawn off to the side it came from and faded toward the page, its zone where it
+		// will settle.
+		shift, fade := rv.bigSlide.progress(now)
+		dx := int(math.Round(shift * float64(px(56))))
+		in := func(c color.RGBA) color.RGBA { return lerp(pal.bg, c, fade) }
+		c := image.Pt(gx+disc+dx, gy)
 		fill, ink := lerp(pal.bg, pal.text, 0.16), pal.sub
 		if big.On {
 			fill, ink = pal.active, pal.bg
 		}
-		r.roomDisc(c, disc, fill)
-		r.roomIcon(big.Icon, c, px(40), ink)
-		x := gx + 2*disc + px(16)
-		r.text(nameF, bn, x, gy+px(2), pal.text)
-		r.text(valF, bv, x, gy+px(30), pal.sub)
+		r.roomDisc(c, disc, in(fill))
+		r.roomIcon(big.Icon, c, px(40), in(ink))
+		x := gx + 2*disc + px(16) + dx
+		r.text(nameF, bn, x, gy+px(2), in(pal.text))
+		r.text(valF, bv, x, gy+px(30), in(pal.sub))
 		shown.zones = append(shown.zones, roomZone{part: roomBig, r: image.Rect(gx-px(8), gy-disc-px(6), gx+gw+px(8), gy+disc+px(6)), tile: *big})
 		if len(room.Big) > 1 {
 			for _, side := range []struct {
@@ -234,7 +299,9 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 		shown.smallN = pages
 		pg := min(max(rv.page, 0), pages-1)
 		row := room.Small[pg*roomSmallPer : min(n, (pg+1)*roomSmallPer)]
-		label := r.textFacePx(false, px(14))
+		shift, fade := rv.pageSlide.progress(now)
+		dx := int(math.Round(shift * float64(px(72))))
+		in := func(c color.RGBA) color.RGBA { return lerp(pal.bg, c, fade) }
 		for j, t := range row {
 			c := at(152+float64(j)*88, 377)
 			if len(row) < roomSmallPer {
@@ -246,14 +313,15 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 			if t.On {
 				card = lerp(card, pal.active, 0.18)
 			}
-			r.roundFill(b, float64(px(14)), card, card)
+			drawn := b.Add(image.Pt(dx, 0))
+			r.roundFill(drawn, float64(px(14)), in(card), in(card))
 			ink := pal.sub
 			if t.On {
 				ink = pal.active
 			}
-			r.roomIcon(t.Icon, image.Pt(c.X, c.Y-px(11)), px(26), ink)
-			words := r.fit(label, t.Name, px(76))
-			r.text(label, words, c.X-r.width(label, words)/2, c.Y+px(23), pal.sub)
+			r.roomIcon(t.Icon, image.Pt(c.X+dx, c.Y-px(11)), px(26), in(ink))
+			label, words := r.shrunk(false, t.Name, px(76), px(14), px(12))
+			r.text(label, words, c.X+dx-r.width(label, words)/2, c.Y+px(23), in(pal.sub))
 			shown.zones = append(shown.zones, roomZone{part: roomSmall, r: b, tile: t})
 		}
 		if pages > 1 {
@@ -286,6 +354,19 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 	shown.zones = append(shown.zones, roomZone{part: roomPill, r: pill.Inset(-px(8))})
 
 	r.setRooms(shown)
+}
+
+// shrunk is the face to draw words in to fit room: the largest of from down to least, in steps of two
+// pixels, that holds them whole, or at least with the words cut to fit. A long name is better a little
+// smaller than missing its end, but not so small it cannot be read across the room.
+func (r *paint) shrunk(bold bool, words string, room, from, least int) (font.Face, string) {
+	for px := from; px > least; px -= 2 {
+		if f := r.textFacePx(bold, px); r.width(f, words) <= room {
+			return f, words
+		}
+	}
+	f := r.textFacePx(bold, least)
+	return f, r.fit(f, words, room)
 }
 
 // roomList draws the list of rooms over the page, room i lit, and says how many it showed.
@@ -501,7 +582,17 @@ type roomFinger struct {
 	rim    bool // turning the dial
 	value  float64
 	adjust *dashboard.Adjust
+	sent   float64   // the level last sent while turning, so the room can be watched as it changes
+	sentAt time.Time // when; zero for none yet
 }
+
+// roomDialEvery is how often a dial being turned sends its level on the way, rather than only when the
+// finger lifts: often enough to watch the room follow it, seldom enough not to bury a light (a Zigbee
+// group especially) in levels it is already past.
+const roomDialEvery = 600 * time.Millisecond
+
+// roomSetLevel sends a dial's level; a variable so that a test can see what is sent, and when.
+var roomSetLevel = func(a dashboard.Adjust, v float64) { dashboard.Get().SetLevel(a, v) }
 
 // roomsUp is whether the page last drawn was the rooms page.
 func (d *Display) roomsUp() bool {
@@ -531,17 +622,27 @@ func (d *Display) roomDown(x, y int) {
 func (d *Display) roomMove(x, y int) {
 	s := d.r.roomsDrawn()
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	f := &d.roomF
 	if abs(x-f.at.X) > holdStill || abs(y-f.at.Y) > holdStill {
 		f.moved = true
 	}
+	var send *dashboard.Adjust
+	var level float64
 	if f.rim && f.moved {
 		if frac, ok := s.rimAt(x, y); ok {
 			a := f.adjust
 			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
 			d.dashAdjust = dashAdjusting{entity: a.Entity, value: f.value}
+			if now := time.Now(); (f.sentAt.IsZero() || f.value != f.sent) && now.Sub(f.sentAt) >= roomDialEvery {
+				f.sent, f.sentAt = f.value, now
+				send, level = a, f.value
+			}
 		}
+	}
+	d.mu.Unlock()
+	if send != nil {
+		slog.Info("dashboard rooms dial", "entity", send.Entity, "to", level, "turning", true)
+		roomSetLevel(*send, level)
 	}
 }
 
@@ -562,8 +663,10 @@ func (d *Display) roomRelease(x, y int) {
 		return
 	}
 	if f.rim && f.moved {
-		slog.Info("dashboard rooms dial", "entity", f.adjust.Entity, "to", f.value)
-		dashboard.Get().SetLevel(*f.adjust, f.value)
+		if f.sentAt.IsZero() || f.value != f.sent {
+			slog.Info("dashboard rooms dial", "entity", f.adjust.Entity, "to", f.value)
+			roomSetLevel(*f.adjust, f.value)
+		}
 		return
 	}
 	dx, dy := x-f.at.X, y-f.at.Y
@@ -599,9 +702,9 @@ func (d *Display) roomRelease(x, y int) {
 	rel := float64(f.at.Y-s.cy) / k
 	switch {
 	case rel > 0 && rel < 100 && s.bigN > 1:
-		d.rooms.big = (d.rooms.big + step + s.bigN) % s.bigN
+		d.rooms.turnBig(step, s.bigN, time.Now())
 	case rel >= 100 && s.smallN > 1:
-		d.rooms.page = min(max(d.rooms.page+step, 0), s.smallN-1)
+		d.rooms.turnPage(step, s.smallN, time.Now())
 	}
 }
 
@@ -643,7 +746,7 @@ func (d *Display) roomTap(x, y int) {
 		if z.part == roomPrev {
 			step = -1
 		}
-		d.withRooms(func(rv *roomsView) { rv.big = (rv.big + step + s.bigN) % max(s.bigN, 1) })
+		d.withRooms(func(rv *roomsView) { rv.turnBig(step, s.bigN, time.Now()) })
 	case roomMode, roomBig, roomSmall:
 		t := z.tile
 		slog.Info("dashboard rooms tap", "entity", t.Entity)

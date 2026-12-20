@@ -253,7 +253,7 @@ const roomsRad = rimIn - 2
 // dashFace draws the dashboard over the round panel.
 func (r *roundRenderer) dashFace(s roundScene) {
 	if s.dashMode == config.DashboardDrawn && len(s.drawn.Rooms) > 0 {
-		r.roomPage(s.drawn, s.rooms, s.dashAdjust, r.w/2, r.h/2, roomsRad)
+		r.roomPage(s.drawn, s.rooms, s.dashAdjust, r.w/2, r.h/2, roomsRad, s.now)
 		return
 	}
 	r.setRooms(roomShown{})

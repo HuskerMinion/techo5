@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 )
@@ -49,7 +50,7 @@ func roomsRig(t *testing.T) (*Display, dashboard.Drawn) {
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	d := &Display{r: r, poke: make(chan struct{}, 1)}
 	v := roomsSample()
-	d.r.roomPage(v, d.rooms, d.dashAdjust, side/2, side/2, roomsRad)
+	d.r.roomPage(v, d.rooms, d.dashAdjust, side/2, side/2, roomsRad, time.Now())
 	return d, v
 }
 
@@ -58,7 +59,7 @@ func redraw(d *Display, v dashboard.Drawn) {
 	d.mu.Lock()
 	rv, adj := d.rooms, d.dashAdjust
 	d.mu.Unlock()
-	d.r.roomPage(v, rv, adj, side/2, side/2, roomsRad)
+	d.r.roomPage(v, rv, adj, side/2, side/2, roomsRad, time.Now())
 }
 
 // keepPNG writes the frame to $TECHO5_ROOMS_PNG/name.png when that is set, to look at.
@@ -196,16 +197,113 @@ func TestTheRimSetsTheLevel(t *testing.T) {
 	d.mu.Lock()
 	adj := d.dashAdjust
 	d.mu.Unlock()
-	d.r.roomPage(v, d.rooms, adj, side/2, side/2, roomsRad)
+	d.r.roomPage(v, d.rooms, adj, side/2, side/2, roomsRad, time.Now())
 	keepPNG(t, d.r.dst, "dial")
+}
+
+// A dial being turned sends its level on the way, at most every roomDialEvery, so the room can be
+// watched following the finger; the level where the finger lifts goes too, unless it was the last sent.
+func TestTheDialSendsAsItTurns(t *testing.T) {
+	d, _ := roomsRig(t)
+	var sent []float64
+	was := roomSetLevel
+	roomSetLevel = func(_ dashboard.Adjust, v float64) { sent = append(sent, v) }
+	t.Cleanup(func() { roomSetLevel = was })
+	at := func(frac float64) (int, int) {
+		a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
+		rad := float64(roomRimIn+roomRimOut) / 2 * roomsRad / 240
+		return side/2 + int(rad*math.Sin(a)), side/2 - int(rad*math.Cos(a))
+	}
+	x, y := at(0.65)
+	d.roomDown(x, y)
+	x, y = at(0.2)
+	d.roomMove(x, y) // the first level goes at once
+	x, y = at(0.3)
+	d.roomMove(x, y) // too soon after it
+	if len(sent) != 1 || sent[0] < 18 || sent[0] > 22 {
+		t.Fatalf("sent while turning %v, want one near 20", sent)
+	}
+	d.roomRelease(x, y)
+	if len(sent) != 2 || sent[1] < 28 || sent[1] > 32 {
+		t.Fatalf("sent %v, want the level where it lifted (near 30) last", sent)
+	}
+
+	// Lifted where the last level sent was: nothing more to send.
+	sent = nil
+	x, y = at(0.65)
+	d.roomDown(x, y)
+	x, y = at(0.5)
+	d.roomMove(x, y)
+	d.roomRelease(x, y)
+	if len(sent) != 1 {
+		t.Errorf("sent %v, want the one level once", sent)
+	}
+}
+
+// A turn of the big tile or of the small ones slides the new one in from the side it came from, and
+// the loop draws quickly until it is in place.
+func TestATurnSlidesInFromItsSide(t *testing.T) {
+	d, v := roomsRig(t)
+	d.roomDown(330, 282)
+	d.roomMove(200, 282)
+	d.roomRelease(200, 282)
+	slide := d.rooms.bigSlide
+	if slide.dir != 1 || !d.rooms.sliding(slide.at) {
+		t.Fatalf("after a swipe left: %+v", slide)
+	}
+	if shift, fade := slide.progress(slide.at); shift != 1 || fade >= 1 {
+		t.Errorf("at its start: shift %v fade %v, want 1 and faded", shift, fade)
+	}
+	if shift, fade := slide.progress(slide.at.Add(roomSlideFor)); shift != 0 || fade != 1 {
+		t.Errorf("once over: shift %v fade %v", shift, fade)
+	}
+	if d.rooms.sliding(slide.at.Add(roomSlideFor)) {
+		t.Error("still sliding once over")
+	}
+	d.r.roomPage(v, d.rooms, dashAdjusting{}, side/2, side/2, roomsRad, slide.at.Add(roomSlideFor/4))
+	keepPNG(t, d.r.dst, "sliding")
+
+	// Back the other way: in from the left. A page of small tiles past the last is no turn at all.
+	d.withRooms(func(rv *roomsView) { rv.turnBig(-1, 2, time.Now()) })
+	if d.rooms.bigSlide.dir != -1 {
+		t.Errorf("the one before slides %d", d.rooms.bigSlide.dir)
+	}
+	d.withRooms(func(rv *roomsView) { rv.turnPage(-1, 2, time.Now()) })
+	if d.rooms.pageSlide.dir != 0 {
+		t.Error("a turn before the first page slid")
+	}
+}
+
+// A long name is drawn a little smaller to fit whole, down to a least size, and cut only past it.
+func TestALongNameShrinksThenIsCut(t *testing.T) {
+	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
+	room := 190
+	if f, w := r.shrunk(false, "Desk", room, 36, 28); w != "Desk" || f != r.textFacePx(false, 36) {
+		t.Errorf("a short name: %q, not at full size", w)
+	}
+	long := "Overhead Office"
+	if r.width(r.textFacePx(false, 36), long) <= room {
+		t.Skip("the font fits it at full size")
+	}
+	f, w := r.shrunk(false, long, room, 36, 28)
+	if r.width(f, w) > room {
+		t.Errorf("%q is %d wide, room %d", w, r.width(f, w), room)
+	}
+	if r.width(r.textFacePx(false, 28), long) <= room && w != long {
+		t.Errorf("%q cut, though it fits at the least size", w)
+	}
+	f, w = r.shrunk(false, "Overhead Office Lights And The Lamp Beside The Door", room, 36, 28)
+	if f != r.textFacePx(false, 28) || w == "" || r.width(f, w) > room {
+		t.Errorf("a name too long for any size: %q", w)
+	}
 }
 
 func BenchmarkRoomsPage(b *testing.B) {
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	v := roomsSample()
-	r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad)
+	r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad, time.Now())
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad)
+		r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad, time.Now())
 	}
 }
