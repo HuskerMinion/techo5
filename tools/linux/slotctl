@@ -503,8 +503,13 @@ cmd_use618() {
 	[ -d "$STORE/slots/$s" ] || die "slot $s is empty"
 	[ "$(state $s)" = good ] || die "slot $s is $(state $s), not good; nothing is changed"
 	writable
-	put "$STORE/active618" "$s"
+	# a failed put (a directory where the temporary file goes, a full store) or a selector that does not
+	# read back as $s is a failure, reported after the store is put back as it was
+	u_ok=1
+	put "$STORE/active618" "$s" || u_ok=
+	[ -n "$u_ok" ] && [ "$(head -n 1 "$STORE/active618" 2>/dev/null)" = "$s" ] || u_ok=
 	done_writing
+	[ -n "$u_ok" ] || die "could not make slot $s the next 6.18 slot: $STORE/active618 is $(head -n 1 "$STORE/active618" 2>/dev/null || echo unreadable)"
 	echo "slotctl: the 6.18 kernel boots slot $s next"
 }
 

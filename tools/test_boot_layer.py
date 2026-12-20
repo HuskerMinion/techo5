@@ -512,6 +512,16 @@ class Slotctl(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn('not from the 6.18 pair', out)
 
+    def test_use618_fails_and_leaves_the_old_selector_when_the_write_cannot_land(self):
+        """a directory where active618.tmp goes: put fails, use618 must exit non-zero, old slot kept."""
+        self.pair(s618='good', s618b='good', active='618')
+        self.slotctl('a', 'use618 618', cmdline='console=ttyS0')
+        sh('mkdir -p %s/store/active618.tmp' % self.d)
+        rc, out = self.slotctl('a', 'use618 618b', cmdline='console=ttyS0', ok=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn('could not make slot 618b', out)
+        self.assertEqual(self.a618(), '618')
+
     def test_the_pair_install_goes_to_the_other_slot_and_never_touches_a_b(self):
         self.pair()
         tgz = self.tarball618('r618.tar.gz')

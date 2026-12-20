@@ -40,7 +40,7 @@ func newKernelCmd() *cobra.Command {
 		Use:   "status",
 		Short: "The kernel's trial state and the kernel this slot carries",
 		RunE: func(*cobra.Command, []string) error {
-			p, err := paths()
+			p, err := statusPaths(paths, layout.Board == "cronos" && !layout.CronosMainline())
 			if err != nil {
 				return err
 			}
@@ -207,6 +207,21 @@ func newKernelCmd() *cobra.Command {
 	}
 	c.AddCommand(status, boot, settled, noroute, apply, restore, stage, clear)
 	return c
+}
+
+// statusPaths is paths() for `kernel status`, which also answers on a 2nd gen Show 5 that runs 4.9:
+// there layout says nothing is mainline, so paths() has none, yet the state directory (the choice of
+// 4.9, a way back to 6.18 begun) is the same one. Every other board is as paths() has it.
+func statusPaths(paths func() (kernel.Paths, error), cronos49 bool) (kernel.Paths, error) {
+	p, err := paths()
+	if err != nil && cronos49 {
+		p = kernel.CronosDefault
+		if dev, derr := kernel.PartitionDevice(p.Board.Partition()); derr == nil {
+			p.Boot = dev
+		}
+		return p, nil
+	}
+	return p, err
 }
 
 // kernelPaths is whose kernel this unit updates, by the board it is: the 2nd gen Show 8 and the 2nd

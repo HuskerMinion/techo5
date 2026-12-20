@@ -2,11 +2,14 @@ package kernel
 
 import (
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -40,8 +43,80 @@ func (p Paths) fpgaThere() error {
 	return nil
 }
 
+// bannerRe is the "Linux version <release> ... #<build> " banner a kernel carries (the same one
+// tools/linux/mt8163/kernel/kernel-build-id.py reads).
+var bannerRe = regexp.MustCompile(`Linux version (\S+)[^\n\x00]*?#([0-9]+) `)
+
+// kernelBanner is the release (uname -r) and build id (the "#N" of uname -v) of the kernel inside a
+// boot image: what the 6.18 init compares the slot's root with after that kernel boots.
+func kernelBanner(im *image) (release, build string, err error) {
+	if im.kernelSize == 0 || im.kernelAt+int(im.kernelSize) > len(im.data) {
+		return "", "", errors.New("the image holds no kernel")
+	}
+	k := im.data[im.kernelAt : im.kernelAt+int(im.kernelSize)]
+	if len(k) > 2 && k[0] == 0x1f && k[1] == 0x8b {
+		zr, e := gzip.NewReader(bytes.NewReader(k))
+		if e != nil {
+			return "", "", e
+		}
+		zr.Multistream(false) // the device tree behind the Image.gz is ignored
+		b, e := io.ReadAll(io.LimitReader(zr, 128<<20))
+		if e != nil {
+			return "", "", e
+		}
+		k = b
+	}
+	m := bannerRe.FindSubmatch(k)
+	if m == nil {
+		return "", "", errors.New("the kernel has no Linux version banner")
+	}
+	return string(m[1]), string(m[2]), nil
+}
+
+// rootFor checks a slot's root the way sl_slot_check (tools/linux/mt8163/kernel/sysinit/sysinit-lib.sh)
+// does once the 6.18 kernel runs: the 6.18 init rejects a slot that fails it before userspace is there
+// to roll back, which leaves only the USB rescue. Every test here is that function's, in its order.
+func rootFor(root, release, build string) error {
+	if release == "" || strings.ContainsAny(release, "/\x00") || release == ".." {
+		return fmt.Errorf("the kernel's release %q is not usable", release)
+	}
+	if fi, err := os.Lstat(filepath.Join(root, "sbin/init")); err != nil || (fi.Mode()&os.ModeSymlink == 0 && (!fi.Mode().IsRegular() || fi.Mode()&0o111 == 0)) {
+		return errors.New("slot has no /sbin/init")
+	}
+	got, _ := os.ReadFile(filepath.Join(root, "etc/techo5/kernel-release"))
+	if strings.TrimRight(string(got), "\n") != release {
+		return fmt.Errorf("slot is not for kernel %s (kernel-release: %s)", release, strings.TrimRight(string(got), "\n"))
+	}
+	ok := false
+	conf, _ := os.ReadFile(filepath.Join(root, "etc/techo5/device.conf"))
+	for _, l := range strings.Split(string(conf), "\n") {
+		if l == "T5_ROOTFS_KEY=arm-cronos618" {
+			ok = true
+		}
+	}
+	if !ok {
+		return errors.New("slot is not an arm-cronos618 root")
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "etc/techo5/kernel-build")); err == nil {
+		first, _, _ := strings.Cut(string(b), "\n")
+		if strings.NewReplacer(" ", "", "\r", "", "\t", "").Replace(first) != build {
+			return fmt.Errorf("slot is for kernel build #%s and this kernel is #%s", strings.TrimSpace(first), build)
+		}
+	} else if build != "" && build != "1" {
+		return fmt.Errorf("slot predates kernel build ids and this kernel is build #%s", build)
+	}
+	mods := filepath.Join(root, "lib/modules", release)
+	for _, f := range []string{"extra/mt76x8_wlan.ko", "modules.dep"} {
+		if fi, err := os.Stat(filepath.Join(mods, f)); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("slot has no %s for %s", filepath.Base(f), release)
+		}
+	}
+	return nil
+}
+
 // slot618 checks one 6.18 slot on the store: committed good before (slotctl's state file says good),
-// and carrying its boot-cronos.img with a matching sha256. It returns the image and its sum.
+// carrying its boot-cronos.img with a matching sha256 that is TECHO5's 6.18 image, and a root the 6.18
+// init will accept with that kernel (rootFor). It returns the image and its sum.
 func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 	st, _ := os.ReadFile(filepath.Join(SlotStore, slot+".state"))
 	if _, e := os.Stat(filepath.Join(SlotStore, slot)); e != nil {
@@ -63,6 +138,17 @@ func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 	if !ok {
 		return nil, "", fmt.Errorf("slot %s carries no boot-cronos.img", slot)
 	}
+	f, err := parseImage(img)
+	if err != nil || !f.idOK() || !cronosBoot(f) {
+		return nil, "", fmt.Errorf("slot %s's kernel is not TECHO5's 6.18 image; not writing it", slot)
+	}
+	rel, build, err := kernelBanner(f)
+	if err != nil {
+		return nil, "", fmt.Errorf("slot %s's kernel: %w", slot, err)
+	}
+	if err := rootFor(filepath.Join(SlotStore, slot), rel, build); err != nil {
+		return nil, "", fmt.Errorf("slot %s would not boot on its own kernel (the 6.18 init rejects it): %w", slot, err)
+	}
 	return img, sum, nil
 }
 
@@ -71,17 +157,23 @@ func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 // 4.9 slot it came from to go back to. It refuses (touching nothing) unless: this is a cronos running
 // 4.9 from slot a or b, with no switch pending; the kernel state is none or good (a trial or failed
 // state refuses, except the leftover of an interrupted run of this command, which the partition shows
-// by not holding the trial's image); the boot partition holds a pinned 4.9 image; a 6.18 slot (618 or
-// 618b) is whole on the store, committed good before (slotctl's state file says good) and carries
-// boot-cronos.img with a matching sha256; and the mic FPGA program is stored. The caller reboots.
+// by not holding the trial's image); the store's active file is readable and names the running slot,
+// whose state is good (the slot a failed trial returns to); the boot partition holds a pinned 4.9
+// image; a 6.18 slot (618 or 618b, the other one when the first does not qualify) is whole on the
+// store, committed good before, carries boot-cronos.img with a matching sha256, and has a root the
+// 6.18 init accepts with that kernel (slot618: /sbin/init, device.conf, kernel-release and build id,
+// modules; the init rejects anything less before userspace can roll back); and the mic FPGA program
+// is stored. All of it is checked before the first write. The caller reboots.
 //
 // Order, so that a power cut at any point leaves something bootable and a state this can run again on:
 //  1. the 4.9 image on the partition is kept as prev.img (and as way-back-4.9.img when none is yet);
 //     the slot to go back to goes in prev-slot. Harmless alone: with no trial nothing reads them.
 //  2. the state becomes the trial, before the image (as RestoreTo49 does): a cut leaves 4.9 on the
 //     partition with a trial that does not match it; Boot drops that, and this runs again.
-//  3. the 6.18 slot is made next (slotctl use618; active618 only). A cut here leaves 4.9 booting.
-//  4. chose-4.9 and that kernel's bad entry go (the owner now chooses 6.18).
+//  3. the 6.18 slot is made next (slotctl use618; active618 only), and active618 is read back. A cut
+//     or failure here leaves 4.9 booting.
+//  4. chose-4.9 and that kernel's bad entry go (the owner now chooses 6.18); a choice that cannot be
+//     removed stops here, with the earlier steps undone.
 //  5. the 6.18 image is written, with writeBoot's guard and read-back. A failure puts the 4.9 image
 //     back, the state and the marks as they were.
 //
@@ -97,8 +189,17 @@ func RestoreTo618(p Paths) error {
 		return fmt.Errorf("this unit is not running 4.9 from slot a or b (it runs %q); --to-6.18 starts from 4.9", from)
 	}
 	storeDir := filepath.Dir(SlotStore)
-	if act, err := os.ReadFile(filepath.Join(storeDir, "active")); err == nil && strings.TrimSpace(string(act)) != from {
-		return fmt.Errorf("slot %s is active next boot, not the running %s; a switch is pending", strings.TrimSpace(string(act)), from)
+	// The running slot must be the active one, readably, and committed good: it is the slot a failed
+	// trial returns to (slotctl next marks a slot that is not good bad on the way back).
+	act, err := os.ReadFile(filepath.Join(storeDir, "active"))
+	if err != nil {
+		return fmt.Errorf("the store's active slot cannot be read (%w); not going to 6.18 without knowing which slot a failed trial returns to", err)
+	}
+	if a := strings.TrimSpace(string(act)); a != from {
+		return fmt.Errorf("slot %s is active next boot, not the running %s; a switch is pending", a, from)
+	}
+	if st, _ := os.ReadFile(filepath.Join(SlotStore, from+".state")); strings.TrimSpace(string(st)) != "good" {
+		return fmt.Errorf("the running slot %s is %q, not good: a failed 6.18 trial could not return to it", from, strings.TrimSpace(string(st)))
 	}
 	s, err := p.readState()
 	if err != nil {
@@ -148,9 +249,6 @@ func RestoreTo618(p Paths) error {
 	if slot == "" {
 		return fmt.Errorf("no whole 6.18 slot is left on the store (%s); run the 6.18 installer", strings.Join(why, "; "))
 	}
-	if f, err := parseImage(img); err != nil || !f.idOK() || !cronosBoot(f) {
-		return fmt.Errorf("slot %s's kernel is not TECHO5's 6.18 image; not writing it", slot)
-	}
 
 	// 1. keep the 4.9 image and the slot to go back to.
 	if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
@@ -183,6 +281,10 @@ func RestoreTo618(p Paths) error {
 		undo()
 		return fmt.Errorf("slot %s could not be made the next 6.18 slot: %w", slot, err)
 	}
+	if b, err := os.ReadFile(filepath.Join(storeDir, "active618")); err != nil || strings.TrimSpace(string(b)) != slot {
+		undo()
+		return fmt.Errorf("slot %s was not made the next 6.18 slot: active618 reads %q (%v)", slot, strings.TrimSpace(string(b)), err)
+	}
 	// 4. the owner's choice.
 	had, wasBad := p.Chose49(), p.bad()[sum]
 	if wasBad {
@@ -191,9 +293,6 @@ func RestoreTo618(p Paths) error {
 			return err
 		}
 	}
-	if had {
-		p.removeFile(chose49)
-	}
 	back := func() {
 		undo()
 		if had {
@@ -201,6 +300,14 @@ func RestoreTo618(p Paths) error {
 		}
 		if wasBad {
 			p.markBad(sum)
+		}
+	}
+	if had {
+		// The choice must really be gone before the write: a 6.18 image beside a standing choice is
+		// the state RestoreTo618 exists to end.
+		if err := p.removeFileErr(chose49); err != nil {
+			back()
+			return fmt.Errorf("the choice of 4.9 (%s) could not be removed: %w", p.file(chose49), err)
 		}
 	}
 	syncAll()

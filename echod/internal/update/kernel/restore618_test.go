@@ -37,7 +37,11 @@ func newRig618(t *testing.T) *rig618 {
 	os.MkdirAll(SlotStore, 0o755)
 	os.WriteFile(BootedSlotFile, []byte("a\n"), 0o644)
 	os.WriteFile(filepath.Join(d, "active"), []byte("a\n"), 0o644)
-	Make618Next = func(slot string) error { r.made = append(r.made, slot); return nil }
+	os.WriteFile(filepath.Join(SlotStore, "a.state"), []byte("good\n"), 0o644)
+	Make618Next = func(slot string) error {
+		r.made = append(r.made, slot)
+		return os.WriteFile(filepath.Join(r.store, "active618"), []byte(slot+"\n"), 0o644)
+	}
 	fw := []byte("fpga program")
 	fpgaLen, fpgaSum = len(fw), sha(fw)
 	r.p.Fw = filepath.Join(d, "fw")
@@ -57,6 +61,9 @@ func (r *rig618) slot(name, state string, img []byte) {
 	if img != nil {
 		os.WriteFile(filepath.Join(k, "boot-cronos.img"), img, 0o644)
 		os.WriteFile(filepath.Join(k, "boot-cronos.img.sha256"), []byte(sha(img)+"  boot-cronos.img\n"), 0o644)
+	}
+	if img != nil {
+		r.root(name)
 	}
 	if state != "" {
 		os.WriteFile(filepath.Join(SlotStore, name+".state"), []byte(state+"\n"), 0o644)
@@ -132,6 +139,24 @@ func TestPrepareAndApplyRefuseWhileTheChoiceStands(t *testing.T) {
 	if ok, err := Prepare(r.p, slotWith(t, next), "618"); err != nil || !ok {
 		t.Fatalf("Prepare without the mark = %v, %v", ok, err)
 	}
+}
+
+// root fills a slot with what sl_slot_check wants of an arm-cronos618 root for the test kernel.
+func (r *rig618) root(name string) {
+	r.t.Helper()
+	d := filepath.Join(SlotStore, name)
+	put := func(rel, body string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(d, rel)), 0o755)
+		if err := os.WriteFile(filepath.Join(d, rel), []byte(body), mode); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	put("sbin/init", "#!/bin/sh\n", 0o755)
+	put("etc/techo5/kernel-release", testRelease+"\n", 0o644)
+	put("etc/techo5/kernel-build", testBuild+"\n", 0o644)
+	put("etc/techo5/device.conf", "T5_BOARD=cronos\nT5_ROOTFS_KEY=arm-cronos618\n", 0o644)
+	put("lib/modules/"+testRelease+"/extra/mt76x8_wlan.ko", "ko", 0o644)
+	put("lib/modules/"+testRelease+"/modules.dep", "dep", 0o644)
 }
 
 func TestRestoreTo618HappyPath(t *testing.T) {
@@ -224,6 +249,13 @@ func TestRestoreTo618Refusals(t *testing.T) {
 		{"slot kernel hash wrong", func(r *rig618) {
 			os.WriteFile(filepath.Join(SlotStore, "618/usr/share/techo5/kernel/boot-cronos.img.sha256"), []byte(strings.Repeat("0", 64)+"\n"), 0o644)
 		}, "its sum says"},
+		{"running slot not good", func(r *rig618) { os.WriteFile(filepath.Join(SlotStore, "a.state"), []byte("trial 0\n"), 0o644) }, "not good"},
+		{"running slot has no state", func(r *rig618) { os.Remove(filepath.Join(SlotStore, "a.state")) }, "not good"},
+		{"active unreadable", func(r *rig618) { os.Remove(filepath.Join(r.store, "active")) }, "cannot be read"},
+		{"active is a directory", func(r *rig618) {
+			os.Remove(filepath.Join(r.store, "active"))
+			os.Mkdir(filepath.Join(r.store, "active"), 0o755)
+		}, "cannot be read"},
 		{"slot kernel is 4.9", func(r *rig618) { r.slot("618", "good", mkCronosImage(t, "4.9x", cronos49Cmdline, false)) }, "slot 618"},
 	}
 	for _, c := range cases {
@@ -372,5 +404,101 @@ func TestTheRevertToA4Dot9SlotSaysWhenItIsNotActive(t *testing.T) {
 	writeFile(r.p.file("prev-slot"), []byte("a\n"))
 	if _, err := r.p.revertSlot(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A slot with a good state and a kernel but no root the 6.18 init accepts must not be written: the init
+// rejects it before userspace can roll back (sysinit-lib.sh sl_slot_check).
+func TestRestoreTo618RefusesASlotTheInitWouldReject(t *testing.T) {
+	breaks := map[string]func(root string){
+		"slot has no /sbin/init": func(d string) { os.Remove(filepath.Join(d, "sbin/init")) },
+		"is not for kernel":      func(d string) { os.WriteFile(filepath.Join(d, "etc/techo5/kernel-release"), []byte("6.18.1\n"), 0o644) },
+		"not an arm-cronos618 root": func(d string) {
+			os.WriteFile(filepath.Join(d, "etc/techo5/device.conf"), []byte("T5_BOARD=cronos\n"), 0o644)
+		},
+		"kernel build #3":           func(d string) { os.WriteFile(filepath.Join(d, "etc/techo5/kernel-build"), []byte("3\n"), 0o644) },
+		"predates kernel build ids": func(d string) { os.Remove(filepath.Join(d, "etc/techo5/kernel-build")) },
+		"no mt76x8_wlan.ko":         func(d string) { os.Remove(filepath.Join(d, "lib/modules/"+testRelease+"/extra/mt76x8_wlan.ko")) },
+		"no modules.dep":            func(d string) { os.Remove(filepath.Join(d, "lib/modules/"+testRelease+"/modules.dep")) },
+		"has no /sbin/init":         func(d string) { os.Chmod(filepath.Join(d, "sbin/init"), 0o644) },
+	}
+	for want, brk := range breaks {
+		// the only slot: refused, nothing written
+		r := newRig618(t)
+		brk(filepath.Join(SlotStore, "618"))
+		before := r.boot()
+		err := RestoreTo618(r.p)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v", want, err)
+		}
+		if !bytes.Equal(r.boot(), before) || len(r.made) != 0 || r.state() != "" {
+			t.Errorf("%s: refused but wrote something", want)
+		}
+		// 618 first by active618 but broken: 618b, whole, is used
+		r = newRig618(t)
+		k2 := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
+		r.slot("618b", "good", k2)
+		brk(filepath.Join(SlotStore, "618"))
+		if err := RestoreTo618(r.p); err != nil || !r.holds(k2) || len(r.made) != 1 || r.made[0] != "618b" {
+			t.Errorf("%s: fall through: %v, made %v", want, err, r.made)
+		}
+	}
+	// a symlinked /sbin/init is as good as the init's -L
+	r := newRig618(t)
+	os.Remove(filepath.Join(SlotStore, "618/sbin/init"))
+	os.Symlink("../bin/busybox", filepath.Join(SlotStore, "618/sbin/init"))
+	if err := RestoreTo618(r.p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// slotctl said yes but active618 does not name the slot: refused, the earlier steps undone.
+func TestRestoreTo618RefusesWhenActive618DoesNotRead(t *testing.T) {
+	r := newRig618(t)
+	Make618Next = func(string) error { return nil } // exits 0, writes nothing
+	os.WriteFile(filepath.Join(r.store, "active618"), []byte("618b\n"), 0o644)
+	before := r.boot()
+	err := RestoreTo618(r.p)
+	if err == nil || !strings.Contains(err.Error(), "active618 reads") {
+		t.Fatalf("error %v", err)
+	}
+	if !bytes.Equal(r.boot(), before) || r.state() != "" {
+		t.Fatal("the partition or the state changed")
+	}
+	if _, e := os.Stat(r.p.file("prev-slot")); e == nil {
+		t.Fatal("prev-slot left")
+	}
+}
+
+// A choice of 4.9 that cannot be removed (a non-empty directory) stops the way to 6.18 before the write.
+func TestRestoreTo618RefusesWhenTheChoiceCannotBeRemoved(t *testing.T) {
+	r := newRig618(t)
+	os.MkdirAll(filepath.Join(r.p.file(chose49), "x"), 0o755)
+	r.p.markBad(sha(r.k618))
+	before := r.boot()
+	err := RestoreTo618(r.p)
+	if err == nil || !strings.Contains(err.Error(), "could not be removed") {
+		t.Fatalf("error %v", err)
+	}
+	if !bytes.Equal(r.boot(), before) || r.state() != "" || !r.p.Chose49() || !r.p.bad()[sha(r.k618)] {
+		t.Fatal("the partition, state, choice or bad mark changed")
+	}
+	if _, e := os.Stat(r.p.file("prev-slot")); e == nil {
+		t.Fatal("prev-slot left")
+	}
+}
+
+// Status says an unfinished way back to 6.18, and the choice of 4.9.
+func TestStatusSaysTheChoiceAndAnUnfinishedWayBackTo618(t *testing.T) {
+	r := newRig618(t)
+	writeFile(r.p.file(chose49), []byte("x\n"))
+	if s := Status(r.p); !strings.Contains(s, "4.9 chosen") {
+		t.Fatalf("no choice in %q", s)
+	}
+	r.p.removeFile(chose49)
+	r.p.writeState(state{kind: "trial", tries: 2, written: sha(r.k618), length: len(r.k618), shipped: sha(r.k618)})
+	writeFile(r.p.file("prev-slot"), []byte("a\n"))
+	if s := Status(r.p); !strings.Contains(s, "way back to 6.18") {
+		t.Fatalf("no way back in %q", s)
 	}
 }

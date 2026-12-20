@@ -1,6 +1,8 @@
 package echod
 
 import (
+	"errors"
+
 	"strings"
 	"testing"
 
@@ -53,5 +55,18 @@ func TestKernelRestoreFlagsAreExclusive(t *testing.T) {
 	c.SilenceUsage, c.SilenceErrors = true, true
 	if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "boots 4.9") {
 		t.Fatalf("--to-6.18 off a cronos: %v", err)
+	}
+}
+
+// kernel status on a 2nd gen Show 5 that runs 4.9 reads the same state directory as on 6.18 (so it can
+// show the choice of 4.9), and no other board gets paths it did not have.
+func TestKernelStatusPathsOnCronosRunning49(t *testing.T) {
+	none := func() (kernel.Paths, error) { return kernel.Paths{}, errors.New("no mainline kernel") }
+	p, err := statusPaths(none, true)
+	if err != nil || p.Board != kernel.Cronos || p.Dir != kernel.CronosDefault.Dir {
+		t.Fatalf("cronos on 4.9: %v, %v", p, err)
+	}
+	if _, err := statusPaths(none, false); err == nil {
+		t.Fatal("a board with no mainline kernel got status paths")
 	}
 }

@@ -487,6 +487,18 @@ func (p Paths) removeFile(name string) {
 	}
 }
 
+// removeFileErr removes a state file and says whether it is gone (a missing file is gone).
+func (p Paths) removeFileErr(name string) error {
+	err := os.Remove(p.file(name))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil {
+		syncDir(p.Dir)
+	}
+	return nil
+}
+
 // NoRoute says this boot of the kernel on trial had everything it needs to settle but a network: the
 // daemon up, the hardware there, and never a default route. The boot has used its try all the same.
 func NoRoute(p Paths) error {
@@ -529,6 +541,9 @@ func Status(p Paths) string {
 	}
 	if p.Board == Cronos && p.Chose49() {
 		b.WriteString("choice: 4.9 chosen by the owner; no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`\n")
+	}
+	if p.Board == Cronos && BackTo618Unfinished(p) {
+		b.WriteString("way back to 6.18: begun and not finished (the kernel is on trial and its slot to go back to is a 4.9 one)\n")
 	}
 	for s := range p.bad() {
 		fmt.Fprintf(&b, "bad: %s\n", s)

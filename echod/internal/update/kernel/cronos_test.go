@@ -19,9 +19,15 @@ const (
 
 // mkCronosImage is a header version 0 boot image (kernel, ramdisk, no second stage) with its id as
 // mkbootimg makes it, or, with goodID false, as the 4.9 cronos image has it: not matching.
+// testRelease and testBuild are the banner every test image carries (see kernelBanner).
+const (
+	testRelease = "6.18.56-techo5"
+	testBuild   = "7"
+)
+
 func mkCronosImage(t *testing.T, tag, cmdline string, goodID bool) []byte {
 	t.Helper()
-	k := append([]byte("arm kernel "+tag+" "), bytes.Repeat([]byte{0x5a}, 5000)...)
+	k := append([]byte("arm kernel "+tag+" Linux version "+testRelease+" (b@h) #"+testBuild+" SMP "), bytes.Repeat([]byte{0x5a}, 5000)...)
 	r := []byte("ramdisk " + tag)
 	img := make([]byte, page+pad(len(k), page)+pad(len(r), page))
 	copy(img, "ANDROID!")
