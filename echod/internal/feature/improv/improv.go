@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -410,8 +411,10 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			}
 			url := r.url
 			slog.Info("improv: joined", "setup", url)
-			s.setState(proto.Provisioned)
+			// The result goes before the state: the web SDK behind improv-wifi.com draws its last page on
+			// Provisioned and does not draw it again, so an address that comes after gets no link.
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
+			s.setState(proto.Provisioned)
 			// Stop taking pairings at once now that it is provisioned. The bond the central made
 			// stays until the window closes (Close removes it): removing it now would disconnect a
 			// central still reading the result during doneHold.
@@ -615,14 +618,7 @@ func (s *run) command(ctx context.Context, b []byte) (proto.WiFi, bool) {
 		if err != nil {
 			slog.Warn("improv: scan failed", "err", err)
 		}
-		for _, n := range nets {
-			secured := "NO"
-			if n.Secured {
-				secured = "YES"
-			}
-			s.result(proto.Result(proto.CmdScan, n.SSID, strconv.Itoa(n.Signal), secured))
-		}
-		s.result(proto.Result(proto.CmdScan))
+		s.result(scanResult(nets))
 	default:
 		s.setError(proto.ErrUnknownCommand)
 	}
@@ -705,4 +701,30 @@ func resetTimer(t *time.Timer, d time.Duration) {
 		}
 	}
 	t.Reset(d)
+}
+
+// scanResult is the one result a scan is answered with: for each network its name, its signal and how
+// it is secured, the strongest first. A result holds 255 bytes, so the weakest are left out when there
+// are more than fit; a network is never cut in half.
+func scanResult(nets []wifi.Network) []byte {
+	sort.SliceStable(nets, func(i, j int) bool { return nets[i].Signal > nets[j].Signal })
+	var strs []string
+	size := 0
+	for _, n := range nets {
+		auth := "NO"
+		if n.Secured {
+			auth = "WPA2"
+		}
+		trio := []string{n.SSID, strconv.Itoa(n.Signal), auth}
+		need := 0
+		for _, t := range trio {
+			need += 1 + len(t)
+		}
+		if len(n.SSID) > 255 || size+need > 255 {
+			continue
+		}
+		size += need
+		strs = append(strs, trio...)
+	}
+	return proto.Result(proto.CmdScan, strs...)
 }
