@@ -152,8 +152,9 @@ class FakeUnit:
     def head_sha(self, n):
         return sha(bytes(self.part[:n]))
 
-    def pin_to(self, dest, update=True):
+    def pin_to(self, dest, update=True, alias=None):
         self.pin_calls.append(dest)
+        self.pin_alias = alias
         if self.on_pin:
             self.on_pin()
         if not os.path.exists(dest):                 # the first run keeps the host key it saw
@@ -1263,7 +1264,7 @@ class FinishChoice(Base):
     def test_changed_host_key_is_refused(self):
         self.installed()
         self.unit.pin_breaks = True
-        self.refused('host keys kept in', finish_choice=True)
+        self.refused('host key kept in', finish_choice=True)
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
 
     def test_not_on_6_18(self):
@@ -1386,6 +1387,65 @@ class FinishChoice(Base):
                 self.unit.on_pin = lambda: setattr(self.unit, 'after_reboot', ['6.18.9'])
             self.refused('not the one first seen', finish_choice=True)
             self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_alias_for_the_other_address_only(self):
+        self.installed()
+        self.assertEqual(open(os.path.join(self.backups, 'SER123', 'host-alias')).read(), 'nohost.invalid\n')
+        fake = self.unit
+
+        class Bound(inst.SshUnit):
+            def exec(self, cmd, **kw):
+                return fake.exec(cmd, **kw)
+        other = Bound('198.51.100.9', None, 'ssh')
+        same = Bound('nohost.invalid', None, 'ssh')
+        self.addCleanup(other.close)
+        self.addCleanup(same.close)
+        off = FakeUnit(self.backups)
+        off.unreachable = True
+        i = inst.Install(self.args(finish_choice=True, host618='198.51.100.9'), off, unit618=other,
+                         sleep=lambda n: None, clock=lambda: 0.0)
+        with contextlib.redirect_stdout(self.out):
+            i.go()
+        self.assertIn('HostKeyAlias=nohost.invalid', other.ssh_args())
+        self.assertNotIn('HostKeyAlias', ' '.join(same.ssh_args()))
+        self.installed2 = None
+
+    def test_alias_lookup_finds_the_kept_line(self):
+        import shutil as sh_
+        if not sh_.which('ssh-keygen'):
+            self.skipTest('no ssh-keygen')
+        d = os.path.join(self.dir, 'kh')
+        os.makedirs(d)
+        key = os.path.join(d, 'k')
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key], check=True, timeout=60)
+        pub = open(key + '.pub').read().split()
+        kept = os.path.join(d, 'known_hosts')
+        open(kept, 'w').write('198.51.100.7 %s %s\n' % (pub[0], pub[1]))
+        u = inst.SshUnit('198.51.100.9', None, 'ssh')
+        self.addCleanup(u.close)
+        u.pin_to(kept, update=False, alias='198.51.100.7')
+        args = u.ssh_args()
+        alias = [a for a in args if a.startswith('HostKeyAlias=')][0].split('=', 1)[1]
+        look = lambda h: subprocess.run(['ssh-keygen', '-F', h, '-f', kept], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
+        self.assertEqual(look(alias), 0)                 # what ssh looks up for the 6.18 address
+        self.assertNotEqual(look('198.51.100.9'), 0)     # and why it needs the alias
+        self.assertEqual(open(kept).read(), '198.51.100.7 %s %s\n' % (pub[0], pub[1]))
+
+    def test_pin_to_fails_closed_when_the_kept_file_is_gone(self):
+        u = inst.SshUnit('198.51.100.9', None, 'ssh')
+        self.addCleanup(u.close)
+        gone = os.path.join(self.dir, 'nothing', 'known_hosts')
+        with self.assertRaises(Fail):
+            u.pin_to(gone, update=False)
+        self.assertFalse(os.path.exists(gone))
+
+    def test_changed_key_message_names_an_accurate_next_step(self):
+        self.installed()
+        self.unit.pin_breaks = True
+        msg = self.refused('host key kept in', finish_choice=True)
+        self.assertNotIn('--ssh-host-key', msg)
+        self.assertNotIn('remove that file', msg)
+        self.assertIn('by hand', msg)
 
     def test_the_6_18_address_is_used_when_the_old_one_is_offline(self):
         self.installed()

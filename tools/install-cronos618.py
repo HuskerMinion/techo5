@@ -296,6 +296,7 @@ class SshUnit:
         self.temp = None
         self.strict = False
         self.given_key = bool(host_key)
+        self.host_alias = None
         if known_hosts:
             self.known_hosts, self.strict = known_hosts, True
         else:
@@ -318,13 +319,20 @@ class SshUnit:
              '-o', 'StrictHostKeyChecking=%s' % ('yes' if self.strict else 'accept-new'),
              '-o', 'UserKnownHostsFile=' + kh, '-o', 'GlobalKnownHostsFile=none',
              '-o', 'LogLevel=ERROR', '-o', 'ServerAliveInterval=15']
+        if self.host_alias:
+            # The kept key was recorded under another address (the unit's address on 4.9): look it up by that name.
+            a += ['-o', 'HostKeyAlias=' + self.host_alias]
         if self.key:
             a += ['-i', self.key, '-o', 'IdentitiesOnly=yes']
         return a
 
-    def pin_to(self, dest, update=True):
+    def pin_to(self, dest, update=True, alias=None):
         """From now on strict against dest (backups/<serial>/known_hosts): the first run's file moves there,
         a later run's earlier file is used as it is, so a changed key is a refusal."""
+        if alias and alias != self.host:
+            self.host_alias = alias
+        if not update and not os.path.isfile(dest):
+            fail('the kept SSH host key file %s is gone; nothing was changed' % dest)
         if self.given_key and update:
             # The key given for this address is the pin, over any older file (an earlier address's line goes).
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -817,7 +825,7 @@ class Install:
         serial = re.sub(r'[^A-Za-z0-9_-]', '', serial or cid[:16]) or 'unit'
         return serial, cid.lower()
 
-    def pin_host(self, force=False, update=True):
+    def pin_host(self, force=False, update=True, alias=None):
         """The host key seen on first contact is kept in backups/<serial>/known_hosts (a real run), and every
         later connection must match it. A key kept from an earlier run that differs is a refusal."""
         pin = getattr(self.unit, 'pin_to', None)
@@ -828,9 +836,16 @@ class Install:
         if update:
             pin(kept)
         else:
-            pin(kept, update=False)
+            pin(kept, update=False, alias=alias)
         rc, _ = self.unit.exec('uname -r', timeout=PROBE_SECONDS * 2)
         if rc != 0:
+            if not update:
+                fail('the SSH host key kept in %s does not match this connection (%s%s), or the unit stopped '
+                     'answering. This tool never changes that file. If it is the same unit and its key really changed, '
+                     'check the key on the unit itself, replace that file by hand with the line "<address> <type> <key>" '
+                     'you verified, and run this again. Nothing was changed.'
+                     % (kept, self.a.host618 or self.a.host if getattr(self.a, 'host618', None) else self.a.host,
+                        (', looked up as %s' % alias) if alias else ''))
             if had:
                 fail('the SSH host keys kept in %s from an earlier run do not match this connection. They are kept '
                      'by address, so the likeliest cause is that this unit has a new address (%s) since then; '
@@ -993,6 +1008,10 @@ class Install:
             os.makedirs(folder, exist_ok=True)
             # The eMMC id of this unit, kept beside its backups: --finish-choice (on 6.18, where the command line has
             # no serial) finds the unit's folder by it, and refuses any other unit.
+            alias_file = os.path.join(folder, 'host-alias')
+            if not os.path.exists(alias_file):          # the address the kept SSH host key is recorded under
+                with open(alias_file, 'w') as f:
+                    f.write(self.a.host + '\n')
             uid = os.path.join(folder, 'unit-id')
             if os.path.exists(uid):
                 if open(uid).read().split()[:1] != [self.cid]:
@@ -1574,7 +1593,13 @@ class Install:
         kept = os.path.join(self.a.backups, self.serial, 'known_hosts')
         if not os.path.exists(kept):
             fail('no SSH host key kept in %s: it cannot be checked that this is the same unit. Nothing was changed' % kept)
-        self.pin_host(force=True, update=False)
+        alias = None
+        try:
+            alias = open(os.path.join(self.a.backups, self.serial, 'host-alias')).read().split()[0]
+        except (OSError, IndexError):
+            if getattr(self.a, 'host618', None) and self.a.host != self.a.host618:
+                alias = self.a.host            # an install made before the alias was recorded: the address it used
+        self.pin_host(force=True, update=False, alias=alias)
         if self.finish_probe() != first:
             fail('over the connection checked against the kept host key the unit is not the one first seen (kernel, '
                  'slot or eMMC id differ); nothing was changed')
@@ -1600,6 +1625,7 @@ class Install:
             return
         if not self.clear_chose_records():
             fail('the earlier 4.9 choice could not be cleared whole; nothing else was changed')
+
     def go(self):
         a = self.a
         if a.abort:
