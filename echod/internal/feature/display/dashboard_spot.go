@@ -245,10 +245,15 @@ func (d *Display) dashGestureSpot(g touch.Gesture) {
 	}
 }
 
+// roomsRad is the circle the rooms page is laid out on: inside the status ring (rimIn), which stays
+// drawn over the dashboard to say listening, muted or a timer's time left. Laid out on the whole
+// panel, the page's dial ran under the ring and half of it was hidden.
+const roomsRad = rimIn - 2
+
 // dashFace draws the dashboard over the round panel.
 func (r *roundRenderer) dashFace(s roundScene) {
 	if s.dashMode == config.DashboardDrawn && len(s.drawn.Rooms) > 0 {
-		r.roomPage(s.drawn, s.rooms, s.dashAdjust, r.w/2, r.h/2, min(r.w, r.h)/2)
+		r.roomPage(s.drawn, s.rooms, s.dashAdjust, r.w/2, r.h/2, roomsRad)
 		return
 	}
 	r.setRooms(roomShown{})

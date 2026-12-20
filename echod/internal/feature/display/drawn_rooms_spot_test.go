@@ -49,7 +49,7 @@ func roomsRig(t *testing.T) (*Display, dashboard.Drawn) {
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	d := &Display{r: r, poke: make(chan struct{}, 1)}
 	v := roomsSample()
-	d.r.roomPage(v, d.rooms, d.dashAdjust, side/2, side/2, side/2)
+	d.r.roomPage(v, d.rooms, d.dashAdjust, side/2, side/2, roomsRad)
 	return d, v
 }
 
@@ -58,7 +58,7 @@ func redraw(d *Display, v dashboard.Drawn) {
 	d.mu.Lock()
 	rv, adj := d.rooms, d.dashAdjust
 	d.mu.Unlock()
-	d.r.roomPage(v, rv, adj, side/2, side/2, side/2)
+	d.r.roomPage(v, rv, adj, side/2, side/2, roomsRad)
 }
 
 // keepPNG writes the frame to $TECHO5_ROOMS_PNG/name.png when that is set, to look at.
@@ -111,7 +111,7 @@ func TestTheRoomsPageHasItsParts(t *testing.T) {
 	pal := d.r.palette(dashboard.Theme{})
 	at := func(frac float64) image.Point {
 		a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
-		rad := float64(roomRimIn+roomRimOut) / 2
+		rad := float64(roomRimIn+roomRimOut) / 2 * roomsRad / 240
 		return image.Pt(side/2+int(rad*math.Sin(a)), side/2-int(rad*math.Cos(a)))
 	}
 	if p := at(0.25); d.r.dst.RGBAAt(p.X, p.Y) != pal.active {
@@ -183,7 +183,8 @@ func TestTheRimSetsTheLevel(t *testing.T) {
 	d, v := roomsRig(t)
 	at := func(frac float64) (int, int) {
 		a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
-		return side/2 + int(223*math.Sin(a)), side/2 - int(223*math.Cos(a))
+		rad := float64(roomRimIn+roomRimOut) / 2 * roomsRad / 240
+		return side/2 + int(rad*math.Sin(a)), side/2 - int(rad*math.Cos(a))
 	}
 	x, y := at(0.65)
 	d.roomDown(x, y)
@@ -195,16 +196,16 @@ func TestTheRimSetsTheLevel(t *testing.T) {
 	d.mu.Lock()
 	adj := d.dashAdjust
 	d.mu.Unlock()
-	d.r.roomPage(v, d.rooms, adj, side/2, side/2, side/2)
+	d.r.roomPage(v, d.rooms, adj, side/2, side/2, roomsRad)
 	keepPNG(t, d.r.dst, "dial")
 }
 
 func BenchmarkRoomsPage(b *testing.B) {
 	r := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
 	v := roomsSample()
-	r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, side/2)
+	r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, side/2)
+		r.roomPage(v, roomsView{}, dashAdjusting{}, side/2, side/2, roomsRad)
 	}
 }
