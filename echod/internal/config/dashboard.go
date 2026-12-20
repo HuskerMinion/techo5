@@ -133,6 +133,11 @@ func (w DashboardWriter) Layout(v string) error {
 	return w.st.Update(func(c *Config) { c.Dashboard.Layout = v })
 }
 
+// Rooms draws a drawn dashboard a room at a time.
+func (w DashboardWriter) Rooms(on bool) error {
+	return w.st.Update(func(c *Config) { c.Dashboard.Rooms = on })
+}
+
 // Return is how long a dashboard opened by hand stays up untouched; ok is false when it
 // stays until it is put away.
 func (d Dashboard) Return() (after time.Duration, ok bool) {

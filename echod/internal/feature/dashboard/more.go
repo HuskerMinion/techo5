@@ -187,6 +187,25 @@ func (f *Feature) ChooseHandle(on bool) error {
 	return nil
 }
 
+// ChooseRooms draws a drawn dashboard a room at a time, or as its cards again, from Home Assistant or
+// the setup page. Its sections are compiled as rooms only while it is on (lovelaceSource.load), so the
+// page is read again.
+func (f *Feature) ChooseRooms(on bool) error {
+	if err := config.Set().Dashboard().Rooms(on); err != nil {
+		slog.Error("saving the dashboard rooms setting failed", "err", err)
+		f.rooms.Set(config.Get().Dashboard.Rooms)
+		return err
+	}
+	f.rooms.Set(on)
+	slog.Info("dashboard: rooms", "on", on)
+	f.CloseDrawn()
+	f.Changed.Emit(struct{}{})
+	return nil
+}
+
+// Rooms is whether a drawn dashboard is drawn a room at a time.
+func Rooms() bool { return config.Get().Dashboard.Rooms }
+
 // Handle is whether the dashboard's edge handle is shown.
 func Handle() bool { return !config.Get().Dashboard.HideHandle }
 

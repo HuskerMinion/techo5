@@ -126,11 +126,14 @@ func dashboardPanelSection(w http.ResponseWriter, token string) {
 		handle = `<p><label><input type="checkbox" name="handle" value="yes" style="width:auto"` + checked(dashboard.Handle()) +
 			`> ` + tr("web_dashboard_show_handle") + `</label> <span class="note">` + tr("web_dashboard_handle_hidden") + `</span></p>`
 	}
+	rooms := `<p><label><input type="checkbox" name="rooms" value="yes" style="width:auto"` + checked(dashboard.Rooms()) +
+		`> ` + tr("web_dashboard_rooms") + `</label> <span class="note">` + tr("web_dashboard_rooms_note") + `</span></p>`
 	fmt.Fprintf(w, `</select>
 	 <p><label><input type="checkbox" name="idle" value="yes" style="width:auto"%s> %s</label></p>
 	 %s
+	 %s
 	 <p class="note">%s%s %s</p>
-	 %s`, idle, tr("web_dashboard_idle"), handle, tr("web_dashboard_modes_note"), tesseraNote, tr("web_dashboard_back_note"), tokenNote())
+	 %s`, idle, tr("web_dashboard_idle"), rooms, handle, tr("web_dashboard_modes_note"), tesseraNote, tr("web_dashboard_back_note"), tokenNote())
 	alsoOnRow(w, token, "dashpanel")
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
@@ -182,6 +185,11 @@ func saveDashboardPanel(r *http.Request) string {
 	}
 	if on := r.PostFormValue("idle") == "yes"; on != f.Idle() {
 		if err := f.ChooseIdle(on); err != nil {
+			return trf("web_dashboard_could_not_save_s", err.Error())
+		}
+	}
+	if on := r.PostFormValue("rooms") == "yes"; on != dashboard.Rooms() {
+		if err := f.ChooseRooms(on); err != nil {
 			return trf("web_dashboard_could_not_save_s", err.Error())
 		}
 	}
