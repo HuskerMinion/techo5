@@ -348,6 +348,7 @@ func stubSessionHooks(t *testing.T, fp *fakePeripheral) {
 	origScan := improvScan
 	origJoin := improvJoin
 	origURL := improvSetupURL
+	origOpenSetup := openSetup
 	t.Cleanup(func() {
 		openPeripheral = origOpen
 		offerAdvert = origOffer
@@ -360,6 +361,7 @@ func stubSessionHooks(t *testing.T, fp *fakePeripheral) {
 		improvScan = origScan
 		improvJoin = origJoin
 		improvSetupURL = origURL
+		openSetup = origOpenSetup
 	})
 
 	openPeripheral = func(_ dbus.ObjectPath, _ string, cs []bluez.CharSpec, _ bluez.AdvertSpec) (peripheral, error) {
@@ -382,7 +384,12 @@ func stubSessionHooks(t *testing.T, fp *fakePeripheral) {
 	improvScan = func(context.Context) ([]wifi.Network, error) { return nil, nil }
 	improvJoin = func(context.Context, string, string) error { return nil }
 	improvSetupURL = func(context.Context) string { return "http://198.51.100.10:8080/" }
+	setupOpened.Store(0)
+	openSetup = func() { setupOpened.Add(1) }
 }
+
+// setupOpened counts the setup page put up for the address a join hands back.
+var setupOpened atomic.Int32
 
 func TestSessionEnablesAndDisablesPairing(t *testing.T) {
 	t.Run("joined", func(t *testing.T) {
@@ -407,6 +414,10 @@ func TestSessionEnablesAndDisablesPairing(t *testing.T) {
 		}
 		if got := fp.rec.last(proto.StateUUID); !bytes.Equal(got, []byte{byte(proto.Provisioned)}) {
 			t.Fatalf("state % x, want Provisioned", got)
+		}
+		// The address handed back is the setup page's, so the page was put up for it.
+		if n := setupOpened.Load(); n != 1 {
+			t.Fatalf("setup page opened %d times on a join, want 1", n)
 		}
 	})
 

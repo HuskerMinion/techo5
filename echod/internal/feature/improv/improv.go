@@ -21,6 +21,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
@@ -411,6 +412,12 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 			}
 			url := r.url
 			slog.Info("improv: joined", "setup", url)
+			// The address handed back is the setup page's, so the page is put up for it: off, it
+			// answered nothing and the phone's link went nowhere. The page still lets nobody in
+			// without the press on the device, as it always does.
+			if url != "" {
+				openSetup()
+			}
 			// The result goes before the state: the web SDK behind improv-wifi.com draws its last page on
 			// Provisioned and does not draw it again, so an address that comes after gets no link.
 			s.result(proto.Result(proto.CmdWiFiSettings, url))
@@ -624,6 +631,9 @@ func (s *run) command(ctx context.Context, b []byte) (proto.WiFi, bool) {
 	}
 	return proto.WiFi{}, false
 }
+
+// openSetup puts the setup page up for the address Improv hands back (a variable for the tests).
+var openSetup = func() { setup.Get().Open() }
 
 // setupURL is the setup page at the address the device now has: where the phone is sent next.
 // A join is done once the network is associated, and the lease comes after: it waits up to leaseWait
