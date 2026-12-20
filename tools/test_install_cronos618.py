@@ -114,6 +114,8 @@ class FakeUnit:
         self.corrupt_unit_writes = False
         self.pin_breaks = False
         self.dd_ambiguous = False
+        self.rc1_cmds = set()
+        self.slot_state_bytes = b'good'
         self.quiesce_seq = []
         self.on_exec = None
         self.on_dd = None
@@ -169,6 +171,8 @@ class FakeUnit:
         return rc, out if isinstance(out, bytes) else out.encode()
 
     def dispatch(self, cmd, data, stdout):
+        if cmd in self.rc1_cmds:
+            return 1, ''
         if cmd.startswith('echo $$ > %s && exec ' % inst.DD_PIDFILE):
             cmd = cmd.split('exec ', 1)[1]
         fs = self.fs
@@ -189,7 +193,6 @@ class FakeUnit:
                 return 0, '[ 3.1] FPGA revision 208'
             if cmd == 'cat %s/state' % inst.KDIR:
                 return 0, fs.get(inst.KDIR + '/state', b'').decode()
-            return 1, ''
         if cmd.startswith('cat /proc/device-tree/compatible'):
             return 0, 'amazon,cronos mediatek,mt8163 '
         if cmd == 'cat /proc/cmdline':
@@ -292,7 +295,7 @@ class FakeUnit:
                 for mem in t:
                     if mem.isfile():
                         fs['%s/%s' % (inst.SLOT, mem.name[2:])] = t.extractfile(mem).read()
-            fs[inst.SLOT + '.state'] = b'good'
+            fs[inst.SLOT + '.state'] = self.slot_state_bytes
             return 0, ''
         m = re.match(r'grep -qx (\S+) (\S+)$', cmd)
         if m:
@@ -991,7 +994,7 @@ class MoreRefusals(Base):
 class Chose(Base):
     def whole_slot(self):
         fs = self.unit.fs
-        fs['/store/slots/618.state'] = b'good'
+        fs['/store/slots/618.state'] = b'good\n'
         for n in ('/sbin/init', '/usr/share/techo5/kernel/boot-cronos.img', '/usr/share/techo5/kernel/boot-cronos.img.sha256',
                   '/etc/techo5/kernel-release'):
             fs['/store/slots/618' + n] = b'x'
@@ -1003,84 +1006,118 @@ class Chose(Base):
         if bad:
             self.unit.fs[inst.KDIR + '/bad'] = ('%s\n%s\n' % ('a' * 64, sha(IMG618))).encode()
 
-    def test_whole_slot_and_fpga_points_to_restore(self):
+    def typed(self, word='CHOOSE-6.18'):
+        return (unittest.mock.patch.object(inst, 'interactive', lambda: True),
+                unittest.mock.patch('builtins.input', lambda prompt: word))
+
+    def test_the_marks_always_ask_and_never_refuse_on_a_slot(self):
+        for slot in (False, True):
+            for chose, bad in ((True, False), (False, True)):
+                self.setUp()
+                self.addCleanup(self.tearDown)
+                if slot:
+                    self.whole_slot()
+                self.marks(chose, bad)
+                self.refused('--choose-618')                       # asked, not told to use another tool
+                self.no_unit_writes()
+                self.assertNotIn('restore --to-6.18 may', str(self.out.getvalue()))
+
+    def test_whole_slot_with_the_flag_goes_on(self):
         self.whole_slot()
-        for chose, bad in ((True, False), (False, True)):
-            self.unit.fs.pop(inst.KDIR + '/chose-4.9', None)
-            self.unit.fs.pop(inst.KDIR + '/bad', None)
-            self.marks(chose, bad)
-            self.refused('restore --to-6.18', choose_618=True)
-            self.no_unit_writes()
-        self.assertIn(inst.KDIR + '/bad', self.unit.fs)
+        self.marks()
+        self.go(choose_618=True)
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
 
-    def test_slot_but_no_fpga_goes_the_typed_way(self):
+    def test_the_hint_line_only_with_a_slot(self):
+        self.marks()
+        a, b = self.typed()
+        with a, b:
+            self.go()
+        self.assertNotIn('may be quicker', self.out.getvalue())
+        self.assertIn('Going on is your choice of 6.18', self.out.getvalue())
+        self.setUp()
+        self.addCleanup(self.tearDown)
         self.whole_slot()
-        del self.unit.fs[inst.FWDIR + '/' + FW_NAME]
         self.marks()
-        self.refused('--choose-618')
-        self.no_unit_writes()
+        a, b = self.typed()
+        with a, b:
+            self.go()
+        self.assertIn('restore --to-6.18 may be quicker: stop here to use it', self.out.getvalue())
 
-    def test_slot_not_good_or_incomplete_goes_the_typed_way(self):
-        for damage in ('state', 'init'):
-            self.whole_slot()
-            if damage == 'state':
-                self.unit.fs['/store/slots/618.state'] = b'trial 2'
-            else:
-                del self.unit.fs['/store/slots/618/sbin/init']
-            self.unit.fs.pop(inst.KDIR + '/chose-4.9', None)
-            self.marks()
-            self.refused('--choose-618')
-
-    def test_no_slot_without_the_word_is_refused(self):
+    def test_wrong_word(self):
         self.marks()
-        self.refused('--choose-618')
-        self.no_unit_writes()
-        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
-
-    def test_typed_word_text_and_wrong_word(self):
-        self.marks()
-        with unittest.mock.patch.object(inst, 'interactive', lambda: True), \
-                unittest.mock.patch('builtins.input', lambda prompt: 'no') as _:
+        a, b = self.typed('no')
+        with a, b:
             self.refused('nothing was changed')
         self.no_unit_writes()
-        with unittest.mock.patch.object(inst, 'interactive', lambda: True), \
-                unittest.mock.patch('builtins.input', lambda prompt: 'CHOOSE-6.18'):
-            self.go()
-        out = self.out.getvalue()
-        self.assertIn('chose 4.9 before', out)
-        self.assertIn('clears that earlier choice', out)
-        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
 
-    def test_flag_answers_and_records_go_after_a_good_flash(self):
+    def test_dry_run_notes_and_writes_nothing(self):
+        self.whole_slot()
         self.marks()
-        self.go(choose_618=True)
-        self.assertNotIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.go(dry_run=True)
+        self.no_unit_writes()
+        self.assertIn('CHOOSE-6.18', self.out.getvalue())
+        self.assertIn('may be quicker', self.out.getvalue())
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_cleared_once_6_18_answers_through_its_connection(self):
+        class Proxy:
+            def __init__(self, unit):
+                self.unit, self.calls = unit, []
+
+            def exec(self, cmd, **kw):
+                self.calls.append(cmd)
+                return self.unit.exec(cmd, **kw)
+        self.marks()
+        proxy = Proxy(self.unit)
+        i = inst.Install(self.args(choose_618=True), self.unit, unit618=proxy,
+                         sleep=lambda n: self.clock.__setitem__(0, self.clock[0] + n), clock=lambda: self.clock[0])
+        with contextlib.redirect_stdout(self.out):
+            i.go()
+        rm = 'rm -f %s/chose-4.9 && sync' % inst.KDIR
+        self.assertIn(rm, proxy.calls)
+        at = max(n for n, e in enumerate(self.unit.events) if e[0] == 'rm' and 'chose-4.9' in e[1])
+        self.assertGreater(at, [e[0] for e in self.unit.events].index('reboot'))
         self.assertEqual(self.unit.fs[inst.KDIR + '/bad'].split(), [b'a' * 64])
-        kinds = [e[0] for e in self.unit.events]
-        rm_at = max(n for n, e in enumerate(self.unit.events) if e[0] == 'rm' and 'chose-4.9' in e[1])
-        self.assertGreater(rm_at, kinds.index('part'))
         self.assertIn('earlier 4.9 choice is cleared', self.out.getvalue())
 
-    def test_only_bad_entry_removes_the_file_when_empty(self):
-        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % sha(IMG618)).encode()
-        self.go(choose_618=True)
-        self.assertNotIn(inst.KDIR + '/bad', self.unit.fs)
+    def test_kept_when_6_18_never_answers(self):
+        self.marks()
+        self.unit.after_reboot = [None]
+        msg = self.refused('LOOK AT THE SCREEN', choose_618=True, wait_seconds=6)
+        self.assertIn('rm -f %s/chose-4.9' % inst.KDIR, msg)
+        self.assertIn(sha(IMG618), msg)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+        self.assertIn(sha(IMG618).encode(), self.unit.fs[inst.KDIR + '/bad'])
 
-    def test_records_kept_when_the_flash_fails(self):
+    def test_kept_when_it_rolled_back_to_4_9(self):
+        self.marks()
+        self.unit.after_reboot = ['4.9.337', None, '4.9.337']
+        msg = self.refused('6.18 did not start', choose_618=True)
+        self.assertIn('keeps that choice', msg)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_kept_when_another_unit_answers(self):
+        self.marks()
+        self.unit.cid_after_reboot = 'ee' * 16
+        self.refused('another eMMC id', choose_618=True)
+        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+
+    def test_kept_when_the_flash_fails(self):
         self.marks()
         self.unit.corrupt_boot_write = 1
         self.refused('4.9 image is back', choose_618=True)
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
         self.assertIn(sha(IMG618).encode(), self.unit.fs[inst.KDIR + '/bad'])
 
-    def test_records_kept_by_a_stop_before_the_flash(self):
+    def test_kept_by_a_stop_before_the_flash(self):
         self.marks()
-        self.unit.fail_cmds = {'sync; sleep 2; sync'}
         self.unit.on_exec = lambda cmd: (_ for _ in ()).throw(KeyboardInterrupt) if cmd.startswith('cp ') else None
         self.refused('do NOT reboot', choose_618=True)
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
 
-    def test_records_kept_by_abort(self):
+    def test_kept_by_abort(self):
         self.marks()
         self.unit.fs[inst.WAY_BACK] = IMG49
         self.unit.fs[inst.KDIR + '/state'] = b'trial 3 a 1 a'
@@ -1088,20 +1125,77 @@ class Chose(Base):
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
         self.assertIn(inst.KDIR + '/bad', self.unit.fs)
 
-    def test_dry_run_notes_and_writes_nothing(self):
-        self.marks()
-        self.go(dry_run=True)
-        self.no_unit_writes()
-        out = self.out.getvalue()
-        self.assertIn('CHOOSE-6.18', out)
-        self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
+    def test_only_this_kernel_leaves_the_bad_list(self):
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % sha(IMG618)).encode()
+        self.go(choose_618=True)
+        self.assertNotIn(inst.KDIR + '/bad', self.unit.fs)
 
-    def test_a_failed_clear_is_a_note_not_a_failure(self):
+    def test_a_failed_read_of_bad_stops_before_the_decision(self):
+        self.unit.fs[inst.KDIR + '/bad'] = ('%s\n' % sha(IMG618)).encode()
+        self.unit.rc1_cmds = {'cat %s/bad' % inst.KDIR}
+        self.refused('could not read')
+        self.no_unit_writes()
+
+    def test_a_failed_read_in_the_cleanup_keeps_the_list(self):
+        self.marks()
+        orig = self.unit.on_exec
+
+        def after_flash(cmd):
+            if cmd.startswith('(sleep 3'):
+                self.unit.rc1_cmds = {'cat %s/bad' % inst.KDIR}
+        self.unit.on_exec = after_flash
+        self.go(choose_618=True)
+        self.assertEqual(self.unit.fs[inst.KDIR + '/bad'], ('%s\n%s\n' % ('a' * 64, sha(IMG618))).encode())
+        self.assertIn('could not clear the earlier 4.9 choice', self.out.getvalue())
+
+    def test_a_line_that_is_not_a_hash_keeps_the_list(self):
+        self.unit.fs[inst.KDIR + '/bad'] = ('zzz\n%s\n' % sha(IMG618)).encode()
+        self.go(choose_618=True)
+        self.assertEqual(self.unit.fs[inst.KDIR + '/bad'], ('zzz\n%s\n' % sha(IMG618)).encode())
+        self.assertIn('could not clear', self.out.getvalue())
+
+    def test_a_failed_chose_removal_is_a_note(self):
         self.marks(bad=False)
         orig = self.unit.dispatch
         self.unit.dispatch = lambda c, d, s: (1, '') if c.startswith('rm -f %s/chose-4.9' % inst.KDIR) else orig(c, d, s)
         self.go(choose_618=True)
         self.assertIn('could not clear the earlier 4.9 choice', self.out.getvalue())
+
+
+class ExactState(Base):
+    def test_only_trailing_newlines_are_good(self):
+        for bad in (b'good ', b'good\r\n', b'good\t\n', b'good \n', b' good'):
+            self.setUp()
+            self.addCleanup(self.tearDown)
+            self.unit.fs['/store/slots/a.state'] = bad
+            self.refused('not good')
+            self.no_unit_writes()
+        for ok in (b'good', b'good\n', b'good\n\n'):
+            self.setUp()
+            self.addCleanup(self.tearDown)
+            self.unit.fs['/store/slots/a.state'] = ok
+            self.go()
+
+    def test_active_must_be_exact(self):
+        for bad in (b'a ', b'a\r\n', b'a\t'):
+            self.setUp()
+            self.addCleanup(self.tearDown)
+            self.unit.fs['/store/active'] = bad
+            self.refused('not running from slot a or b')
+            self.no_unit_writes()
+
+    def test_record_recheck_is_exact(self):
+        def hook(cmd):
+            if cmd.startswith('cp '):
+                self.unit.fs['/store/slots/b.state'] = b'good\r\n'
+        self.unit.on_exec = hook
+        self.refused('slots a/b or /store/active changed')
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
+    def test_618_state_is_checked_exactly(self):
+        self.unit.slot_state_bytes = b'good \n'
+        self.refused('not good')
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
 
 
 class Interrupt(Base):

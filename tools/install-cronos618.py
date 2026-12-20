@@ -439,6 +439,33 @@ class Install:
             fail('lost the connection to the unit: %s' % cmd.split('\n')[0][:70])
         return out.decode('utf-8', 'replace').strip() if rc == 0 else ''
 
+    def strict_text(self, cmd):
+        """Output the way slotctl reads a one-line file ($(cat f)): trailing newlines go, nothing else, so 'good '
+        or 'good<CR>' are not 'good'. '' when the command fails; a lost connection stops the run."""
+        rc, out = self.unit.exec(cmd, timeout=120)
+        if rc == 255:
+            fail('lost the connection to the unit: %s' % cmd.split('\n')[0][:70])
+        return out.decode('utf-8', 'replace').rstrip('\n') if rc == 0 else ''
+
+    def read_checked(self, path):
+        """A file's content, or None when it is positively absent; a read that fails any other way stops the
+        run (a failed read is not an empty file)."""
+        if not self.exists(path):
+            return None
+        rc, out = self.unit.exec('cat %s' % path, timeout=120)
+        if rc != 0:
+            fail('could not read %s on the unit (status %d); nothing was changed' % (path, rc))
+        return out.decode('utf-8', 'replace')
+
+    @contextlib.contextmanager
+    def using(self, unit):
+        """Run the helpers (run, ok, text, exists, ...) on another connection for a while: the unit on 6.18."""
+        old, self.unit = self.unit, unit
+        try:
+            yield
+        finally:
+            self.unit = old
+
     def put(self, local, remote, what):
         """A file onto the unit through a temporary name, renamed once whole."""
         rc, _ = self.unit.exec('cat > %s.part && sync && mv -f %s.part %s' % (remote, remote, remote),
@@ -499,7 +526,7 @@ class Install:
         """The record of what slots a and b and /store/active hold, compared before and after."""
         parts = []
         for p in ('/store/active', '/store/slots/a.state', '/store/slots/b.state'):
-            parts.append('%s=%s' % (p, self.text('cat %s' % p)))
+            parts.append('%s=%s' % (p, self.strict_text('cat %s' % p)))
         return ' '.join(parts)
 
     def kernel_state_gone(self):
@@ -739,10 +766,10 @@ class Install:
             fail("/data has an ext4 'encrypt' or 'casefold' feature that the 6.18 kernel cannot mount")
         note('MISC: first 4 KiB zero; /data: ext4 (%s), no encrypt or casefold feature' % ('/dev/' + DATA_PART))
         # TECHO5 runs from slot a or b, healthy, and nothing is on trial.
-        active = self.text('cat /store/active')
+        active = self.strict_text('cat /store/active')
         if active not in ('a', 'b'):
             fail("/store/active says '%s': TECHO5 is not running from slot a or b. Install it with install-show.py first" % active)
-        st = self.text('cat /store/slots/%s.state' % active)
+        st = self.strict_text('cat /store/slots/%s.state' % active)
         if st != 'good':
             fail("slot %s is '%s', not good: wait until it settles or fix it first" % (active, st or 'unreadable'))
         note('TECHO5 runs from slot %s (state good); no kernel state in %s, nothing on trial' % (active, KDIR))
@@ -820,18 +847,20 @@ class Install:
                  'Nothing more was written; look at it, and run --abort if the unit is the right one')
 
     def chose_records(self):
-        """What says this unit should stay on 4.9: the owner's chose-4.9 mark, and this kernel in the bad list."""
+        """What says this unit should stay on 4.9: the owner's chose-4.9 mark, and this kernel in the bad list.
+        Reads are checked: a file that cannot be read stops the run, it is not "no entry"."""
         found = []
         if self.exists(KDIR + '/chose-4.9'):
             found.append(KDIR + '/chose-4.9 exists')
-        if self.exists(KDIR + '/bad') and self.boot_sha in self.text('cat %s/bad' % KDIR).split():
+        bad = self.read_checked(KDIR + '/bad')
+        if bad is not None and self.boot_sha in bad.split():
             found.append('this kernel is in %s/bad' % KDIR)
         return found
 
-    def restore_would_work(self):
-        """Whether `techo5 tools kernel restore --to-6.18` can take this unit back: a whole 6.18 slot that
-        committed good (its release init, its carried boot-cronos.img and .sha256) and the stored mic FPGA program,
-        as that command checks. None when it cannot, else the slot."""
+    def slot_still_there(self):
+        """Loosely: a good 618/618b slot and the stored FPGA program are on the unit. Only a hint: whether
+        `techo5 tools kernel restore --to-6.18` would really take it back is that command's to say, and a
+        guess here would only recreate the circle of each tool sending the owner to the other."""
         name, length, sha = self.load_known_fpga()
         fw = '%s/%s' % (FWDIR, name)
         if not (self.ok('[ -f %s ]' % fw) and self.text('wc -c < %s' % fw).strip() == str(length)
@@ -839,7 +868,7 @@ class Install:
             return None
         for s in ('618', '618b'):
             d = '/store/slots/%s' % s
-            if self.text('cat %s.state 2>/dev/null || true' % d).strip() != 'good':
+            if self.strict_text('cat %s.state 2>/dev/null || true' % d) != 'good':
                 continue
             if self.ok('{ [ -x %s/sbin/init ] || [ -L %s/sbin/init ]; } && '
                        '[ -f %s/usr/share/techo5/kernel/boot-cronos.img ] && '
@@ -849,54 +878,76 @@ class Install:
         return None
 
     def check_chose(self):
-        """A unit that chose 4.9 on purpose, or whose 6.18 kernel failed before, is not put on 6.18 behind its back.
-        When `techo5 tools kernel restore --to-6.18` would work, that is the way, and it clears those records
-        itself. When it would not (no whole good 6.18 slot, or no stored FPGA program), running this installer is
-        the owner's choice of 6.18: a typed confirmation (--choose-618 for scripts), and the records are removed
-        only once the 6.18 kernel is written and read back, so a stop, a failure or --abort keeps them."""
+        """A unit that chose 4.9 on purpose, or whose 6.18 kernel failed before, is not put on 6.18 behind its back:
+        running this installer is the owner's choice of 6.18, asked as a typed CHOOSE-6.18 (--choose-618 for
+        scripts). It never refuses on a guess about another tool; when a 6.18 slot is still on the unit the question
+        says that `restore --to-6.18` may be quicker. The records are removed only once 6.18 answers (check()),
+        so a stop, a failure, a rollback or --abort keeps them."""
         found = self.chose_records()
         self.clear_choice = False
         if not found:
             return
-        why = '; '.join(found)
-        slot = self.restore_would_work()
+        lines = ['This unit chose 4.9 before, or this 6.18 kernel failed its trial on it (%s).' % '; '.join(found),
+                 'Going on is your choice of 6.18: that earlier choice is cleared once 6.18 answers after the reboot.']
+        slot = self.slot_still_there()
         if slot:
-            fail('This unit chose 4.9 on purpose, or this 6.18 kernel failed its trial on it before (%s). Its 6.18 '
-                 'slot %s is still whole: use, on the unit, techo5 tools kernel restore --to-6.18' % (why, slot))
-        lines = ['This unit chose 4.9 before, or this 6.18 kernel failed its trial on it (%s),' % why,
-                 'and techo5 tools kernel restore --to-6.18 cannot take it back (no whole 6.18 slot or no stored',
-                 'FPGA program). Going on clears that earlier choice once the 6.18 kernel is written.']
+            lines.append('A 6.18 slot is still on the unit; on the unit, techo5 tools kernel restore --to-6.18 may be '
+                         'quicker: stop here to use it.')
         if self.dry:
             for l in lines:
                 note(l)
             note('dry run: a real run asks to type CHOOSE-6.18 (or --choose-618) here')
         elif not getattr(self.a, 'choose_618', False):
             if not interactive():
-                fail('%s\nNobody is at the terminal to answer: pass --choose-618 to go on without asking, or use '
-                     'a unit whose 6.18 slot is whole' % '\n'.join(lines))
+                fail('%s\nNobody is at the terminal to answer: pass --choose-618 to go on without asking' % '\n'.join(lines))
             for l in lines:
                 print('   ' + l)
             if input('   Type CHOOSE-6.18 to go on: ').strip() != 'CHOOSE-6.18':
                 fail('stopped; nothing was changed on the unit')
         self.clear_choice = True
 
+    def pending_choice_text(self):
+        """For a message when 6.18 did not answer: the earlier choice is still recorded, and how to clear it."""
+        if not self.clear_choice:
+            return ''
+        return (' The earlier 4.9 choice is still recorded (%s/chose-4.9, and this kernel in %s/bad). If the unit went '
+                'back to 4.9 it keeps that choice. Once 6.18 runs, clear it on the unit with: rm -f %s/chose-4.9 and '
+                'grep -v %s %s/bad > %s/bad.new; mv %s/bad.new %s/bad'
+                % (KDIR, KDIR, KDIR, self.boot_sha, KDIR, KDIR, KDIR, KDIR))
+
     def clear_chose_records(self):
-        """After the 6.18 kernel is written and read back: the chose-4.9 mark and this kernel's bad entry go, each
-        checked. A failure here leaves a 6.18 unit whose updates refuse until they are gone: said, not fatal."""
+        """Once 6.18 answers: the chose-4.9 mark and this kernel's line in the bad list go, each checked. Every other
+        line is kept: the list is read checked, every line must be a hash, the remaining set is written and read back
+        and must equal what was meant. A failure leaves the file as it was and is a note, not a failure."""
+        errors = []
         try:
             self.run('rm -f %s/chose-4.9 && sync' % KDIR, 'removing the chose-4.9 mark')
-            if self.exists(KDIR + '/bad'):
-                keep = [l for l in self.text('cat %s/bad' % KDIR).split() if l != self.boot_sha]
-                if keep:
-                    self.put_text(KDIR + '/bad', '\n'.join(keep))
-                else:
-                    self.run('rm -f %s/bad && sync' % KDIR, 'removing the bad list')
-            left = self.chose_records()
+            if self.exists(KDIR + '/chose-4.9'):
+                fail('%s/chose-4.9 is still there' % KDIR)
         except Fail as e:
-            left = [str(e)]
-        if left:
-            note('could not clear the earlier 4.9 choice (%s): 6.18 runs, but its updates refuse until it is gone; '
-                 'on the unit remove %s/chose-4.9 and this kernel\'s line in %s/bad' % ('; '.join(left), KDIR, KDIR))
+            errors.append(str(e))
+        try:
+            bad = self.read_checked(KDIR + '/bad')
+            if bad is not None:
+                lines = [l for l in bad.split('\n') if l != '']
+                if any(not SHA_RE.match(l) for l in lines):
+                    fail('%s/bad holds a line that is not a hash; it is left as it is' % KDIR)
+                remain = [l for l in lines if l != self.boot_sha]
+                if len(remain) != len(lines):
+                    if remain:
+                        self.put_text(KDIR + '/bad', '\n'.join(remain))
+                        back = self.read_checked(KDIR + '/bad')
+                        if back is None or back.split('\n') != remain + ['']:
+                            fail('%s/bad does not read back as the remaining entries' % KDIR)
+                    else:
+                        self.run('rm -f %s/bad && sync' % KDIR, 'removing the bad list')
+                        if self.exists(KDIR + '/bad'):
+                            fail('%s/bad is still there' % KDIR)
+        except Fail as e:
+            errors.append(str(e))
+        if errors:
+            note('could not clear the earlier 4.9 choice (%s): 6.18 runs, but its updates refuse until it is gone; on '
+                 'the unit remove %s/chose-4.9 and this kernel\'s line (%s) in %s/bad' % ('; '.join(errors), KDIR, self.boot_sha, KDIR))
         else:
             note('the earlier 4.9 choice is cleared')
 
@@ -1119,7 +1170,7 @@ class Install:
             fail('/store is not read-only again; check it before anything else')
         if self.store_record() != self.record:
             fail("slots a/b or /store/active changed: now '%s', was '%s'" % (self.store_record(), self.record))
-        if self.text('cat %s.state' % SLOT) != 'good':
+        if self.strict_text('cat %s.state' % SLOT) != 'good':
             fail('%s.state is not good' % SLOT)
         if not self.ok('grep -qx KERNEL_UPDATE=1 %s/etc/techo5/device.conf' % SLOT):
             fail('slot 618 does not turn the kernel trial on: no rollback would ever run')
@@ -1257,8 +1308,6 @@ class Install:
                 fail('the write failed AND the 4.9 image could not be put back; the boot partition is unknown. '
                      'Do NOT reboot. Run --abort (%s); if that fails too: %s' % (self.abort_command(), RESCUE))
         note('flash OK: read-back matches %s. The unit has not been rebooted yet' % self.boot_sha[:12])
-        if self.clear_choice:
-            self.clear_chose_records()
 
     # -------------------------------------------------------------- 8. reboot, wait, 9. check
 
@@ -1294,12 +1343,12 @@ class Install:
                     return
                 if k.startswith('4.'):
                     fail('the unit answered on kernel %s: 6.18 did not start (or the trial rolled back). 4.9 is '
-                         'running; look at %s/state on the unit, and run --abort (%s) if it is still there'
-                         % (k, KDIR, self.abort_command()))
+                         'running; look at %s/state on the unit, and run --abort (%s) if it is still there.%s'
+                         % (k, KDIR, self.abort_command(), self.pending_choice_text()))
             self.sleep(POLL_SECONDS)
         fail('nothing answered within %d seconds. LOOK AT THE SCREEN. A boot that gets as far as the system and '
              'does not settle is put back to 4.9 by itself after three tries (give it time, then run this '
-             'again to check). %s' % (limit, RESCUE))
+             'again to check). %s%s' % (limit, RESCUE, self.pending_choice_text()))
 
     def check(self):
         step('check')
@@ -1322,10 +1371,13 @@ class Install:
             fail('the unit that answers on 6.18 has another eMMC id than the unit that was installed: not the same unit. '
                  'Nothing more was done')
         if not r['kernel'].startswith('6.18'):
-            fail("the unit runs kernel '%s', not 6.18" % r['kernel'])
+            fail("the unit runs kernel '%s', not 6.18.%s" % (r['kernel'], self.pending_choice_text()))
         if r['slot'] != '618':
-            fail("the unit runs slot '%s', not 618" % r['slot'])
+            fail("the unit runs slot '%s', not 618.%s" % (r['slot'], self.pending_choice_text()))
         note('kernel %s, slot 618' % r['kernel'])
+        if self.clear_choice:
+            with self.using(u):
+                self.clear_chose_records()
         note('kernel trial: %s' % (r['state'] or 'none (already settled)'))
         if r['daemon']:
             note('daemon running (pid %s)' % r['daemon'].split()[0])
