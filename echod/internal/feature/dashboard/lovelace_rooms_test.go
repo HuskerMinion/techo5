@@ -188,3 +188,33 @@ func TestRoomAndBadgeVisibility(t *testing.T) {
 		t.Fatalf("with the humidity high and the desk lamp on: %+v", rooms)
 	}
 }
+
+// The room the page starts on is the device's own: the area Home Assistant has the device with this
+// device's address in, matched to a heading ignoring case and punctuation. A stale entry with the same
+// address and no area does not hide the real one.
+func TestTheDevicesOwnRoomIsHere(t *testing.T) {
+	areas := []hass.Area{{ID: "office", Name: "Office"}, {ID: "living_room", Name: "Living-room"}}
+	devices := []hass.Device{
+		{ID: "stale", Connections: [][]string{{"mac", "aa:bb:cc:00:11:22"}}},
+		{ID: "other", Area: "office", Connections: [][]string{{"mac", "11:11:11:11:11:11"}}},
+		{ID: "spot", Area: "living_room", Connections: [][]string{{"mac", "AA:BB:CC:00:11:22"}}},
+	}
+	here := areaOf(areas, devices, "aa:bb:cc:00:11:22")
+	if here != "Living-room" {
+		t.Fatalf("this device is in %q", here)
+	}
+	if areaOf(areas, devices, "") != "" || areaOf(areas, devices, "99:99:99:99:99:99") != "" {
+		t.Error("an unknown address has an area")
+	}
+	l := compileRooms(t, `{"sections": [
+	  {"cards": [{"type": "heading", "heading": "Office"}]},
+	  {"cards": [{"type": "heading", "heading": "Living Room"}]}]}`)
+	l.here = here
+	rooms := l.rooms(officeLook())
+	if rooms[0].Here || !rooms[1].Here {
+		t.Errorf("here: %v %v", rooms[0].Here, rooms[1].Here)
+	}
+	if sameName("", "") || !sameName("Living Room", "living_room") || sameName("Office", "Office 2") {
+		t.Error("sameName")
+	}
+}

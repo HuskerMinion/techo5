@@ -2,7 +2,15 @@
 
 package dashboard
 
-import "strings"
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"unicode"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+)
 
 // A dashboard drawn a room at a time (Dashboard as Rooms): each section of a sections view that has a
 // heading card is a room, a page of its own with no scrolling. What goes where is read from the kinds
@@ -22,6 +30,9 @@ import "strings"
 // Room is one room of the page.
 type Room struct {
 	Name string
+	// Here is the room whose name is the device's own area in Home Assistant: the one the page starts
+	// on, so each screen opens on its own room.
+	Here bool
 	// Sensors and Modes are the heading's badges: Value is the words the badge shows (its state, as a
 	// rule), Icon its icon, empty where the badge shows none. A mode's Tap is its badge's tap, nil for
 	// one that only holds or double-taps; a sensor's is always nil.
@@ -208,11 +219,12 @@ func (b badge) tile(l look) (Tile, bool) {
 }
 
 // room is the room as it is now, false while its section's conditions hide it.
-func (r roomNode) room(l look) (Room, bool) {
+func (r roomNode) room(l look, here string) (Room, bool) {
 	if !all(r.vis, l) {
 		return Room{}, false
 	}
 	out := Room{Name: r.name.get(l.rendered)}
+	out.Here = here != "" && sameName(out.Name, here)
 	for _, b := range r.sensors {
 		if t, ok := b.tile(l); ok {
 			out.Sensors = append(out.Sensors, t)
@@ -248,13 +260,73 @@ func tilesOf(n node, l look) []Tile {
 // rooms is the view as rooms, the ones its conditions show.
 func (l *lovelaceSource) rooms(lk look) []Room {
 	l.mu.Lock()
-	rooms := l.roomNodes
+	rooms, here := l.roomNodes, l.here
 	l.mu.Unlock()
 	var out []Room
 	for _, r := range rooms {
-		if room, ok := r.room(lk); ok {
+		if room, ok := r.room(lk, here); ok {
 			out = append(out, room)
 		}
 	}
 	return out
+}
+
+// ownMAC is the address the hardware recorded for this device, empty when it cannot be read; a test's
+// own.
+var ownMAC = func() string {
+	mac, err := layout.FactoryMAC()
+	if err != nil {
+		return ""
+	}
+	return mac
+}
+
+// hereArea is the name of the area Home Assistant has this device in, empty when it has none or cannot
+// say: the device found by the address its hardware recorded, as the home feature finds its speaker.
+func hereArea(ctx context.Context, live *hass.Live) string {
+	mac := ownMAC()
+	if mac == "" {
+		return ""
+	}
+	areas, _, devices, _, err := live.Registries(ctx)
+	if err != nil {
+		slog.Debug("dashboard: asking Home Assistant which area this device is in", "err", err)
+		return ""
+	}
+	return areaOf(areas, devices, mac)
+}
+
+// areaOf is the name of the area of the device with this address. A device Home Assistant added twice
+// leaves an entry behind with the address still on it; the one with an area is the one that counts.
+func areaOf(areas []hass.Area, devices []hass.Device, mac string) string {
+	for _, d := range devices {
+		if d.Area == "" {
+			continue
+		}
+		for _, c := range d.Connections {
+			if len(c) == 2 && c[0] == "mac" && strings.EqualFold(c[1], mac) {
+				for _, a := range areas {
+					if a.ID == d.Area {
+						return a.Name
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// sameName is whether a room's heading names an area, ignoring case, spaces and punctuation: "Living
+// room" is the Living Room area.
+func sameName(a, b string) bool {
+	norm := func(s string) string {
+		var out strings.Builder
+		for _, r := range strings.ToLower(s) {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				out.WriteRune(r)
+			}
+		}
+		return out.String()
+	}
+	return norm(a) != "" && norm(a) == norm(b)
 }

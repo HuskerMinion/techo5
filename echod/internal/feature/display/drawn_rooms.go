@@ -79,10 +79,16 @@ const (
 	roomListMax     = 5 // rooms the list shows at once
 )
 
-// roomCurrent is the room rv shows in rooms: by name, else the first.
+// roomCurrent is the room rv shows in rooms: by name; with none chosen (or one gone), the device's own
+// room, else the first.
 func roomCurrent(rooms []dashboard.Room, rv roomsView) int {
 	for i, r := range rooms {
-		if r.Name == rv.name {
+		if rv.name != "" && r.Name == rv.name {
+			return i
+		}
+	}
+	for i, r := range rooms {
+		if r.Here {
 			return i
 		}
 	}

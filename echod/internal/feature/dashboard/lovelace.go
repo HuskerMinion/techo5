@@ -42,6 +42,7 @@ type lovelaceSource struct {
 	// roomNodes are its sections as rooms, compiled only while Dashboard as is Rooms (config's
 	// Dashboard.Rooms), which reads the dashboard again when it changes.
 	roomNodes []roomNode
+	here      string // the area this device is in, for the room the page starts on
 }
 
 func newLovelace(path string) *lovelaceSource {
@@ -122,8 +123,13 @@ func (l *lovelaceSource) load(ctx context.Context, live *hass.Live) (needs, erro
 			sects[0][0], c.need.pictures = n, []wanted{w}
 		}
 	}
+	// Which room is this device's: asked before the lock, as Home Assistant may take a moment.
+	here := ""
+	if len(rooms) > 0 {
+		here = hereArea(ctx, live)
+	}
 	l.mu.Lock()
-	l.sects, l.fallback, l.roomNodes = sects, nil, rooms
+	l.sects, l.fallback, l.roomNodes, l.here = sects, nil, rooms, here
 	l.mu.Unlock()
 	return c.need, nil
 }
