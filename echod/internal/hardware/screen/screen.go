@@ -45,6 +45,7 @@ const (
 	BacklightMax = 255
 
 	fbioGetVScreenInfo = 0x4600
+	fbioPutVScreenInfo = 0x4601
 	fbioGetFScreenInfo = 0x4602
 	fbioPanDisplay     = 0x4606
 	fbioBlank          = 0x4611 // the argument is the level itself; 0 is FB_BLANK_UNBLANK
@@ -144,6 +145,7 @@ type Device struct {
 	// when an add-on takes the panel.
 	yieldMu        sync.Mutex
 	yielded        bool
+	yieldedFB      bool // a framebuffer client can change the virtual height under our mapping
 	videoSuspended bool // true while an add-on's DRM lease is suspended for echod hardware video
 	revoked        bool
 	granted        []savedNode
