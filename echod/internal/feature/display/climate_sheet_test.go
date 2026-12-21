@@ -564,12 +564,12 @@ func TestATappedPresetStaysLitWhileItRuns(t *testing.T) {
 		t.Errorf("an hour and five minutes on, %q is lit", got)
 	}
 
-	// Tapped again, then cancelled elsewhere: on no preset, nothing is lit.
+	// Tapped again, then canceled elsewhere: on no preset, nothing is lit.
 	_, zones, _ = drawnClimate(t, d)
 	tapPart(t, d, zones, climatePartPreset, 3)
 	at, says = at.Add(time.Minute), "none"
 	if got := lit(); got != "" {
-		t.Errorf("cancelled, %q is lit", got)
+		t.Errorf("canceled, %q is lit", got)
 	}
 
 	// A preset Home Assistant says, one of the chips, is the one lit, once the tap is not just made.
