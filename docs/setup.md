@@ -6,6 +6,7 @@ later, and most of it is optional.
 
 Photos, weather, cameras, the screen and the settings lock are for devices with a screen: the Show
 and the Spot. On a Dot, steps 1, 5, 7, 10, 11 and 13 apply, and so does **Wi-Fi quiet hours**, under [Night](#night).
+An Echo Dot 4th gen with clock also has [its clock display](#the-clock-on-an-echo-dot-4th-gen-with-clock).
 
 In the examples the device is named `office`. Use your own device's name: the actions are
 `esphome.<node>_...` and the entities `switch.<node>_...` and so on.
@@ -3217,6 +3218,40 @@ Assistant, such as an AirPlay speaker, turn the walk off on the setup page under
 starting**. While first run is still to do, the ring breathes orange instead, for as long as it takes.
 During quiet hours all of it is dimmed, and with every ring effect set to None (see **Wake word effect**)
 there is no walk and no comet at all; the orange of first run still shows.
+
+### The clock on an Echo Dot 4th gen with clock
+
+The Echo Dot 4th gen with clock runs the Echo Dot 4th gen's build, and its LED clock is found when the
+device starts. It shows the time as hours and minutes with a steady colon, in the device's time zone,
+and dashes until the clock has been set from the network. The upper dot at the right-hand end is lit
+while a timer is running, and the lower one while an alarm is set (the next alarm, a snoozed one
+included; reminders are left out). While a timer runs, the clock shows the soonest one's time left
+instead of the time: minutes and seconds under an hour (*04:59*), hours and minutes from an hour up
+(*1:30*, with no leading zero). While a timer rings, it shows *00:00*, blinking once a second. Four
+settings in Home Assistant, under the device's configuration:
+
+- **Clock display** (a switch, on at first): off leaves the whole readout dark, dots and all.
+- **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is; with adaptive
+  brightness on, how bright it gets in a well-lit room.
+- **Clock display adaptive brightness** (a switch, on at first): the clock follows the room's light from
+  the Dot's light sensor, at the brightness above from about 200 lux up and dimmer as the room gets
+  darker, down to the lowest level meant to stay visible in a dark room. The light is averaged over a
+  few seconds, so the clock follows a light switched on or off within a few seconds while a moment's
+  shadow barely moves it. The clock fades from one level to the next over a second, for this, quiet
+  hours and the brightness above alike. Off, the clock stays at the brightness above. On a unit whose
+  light sensor isn't found, it works as off, and the log says so.
+- **Clock format** (*12-hour* at first, or *24-hour*): *12-hour* leaves the hour's leading zero dark
+  (*9:05*), *24-hour* shows it (*09:05*). It is the same setting as a Show's clock format.
+
+During quiet hours the clock is dimmed to 15% of the brightness, as the ring's status lights are; with
+adaptive brightness on too, the dimmer of the two is used. Nothing dims it while a timer or an alarm
+rings.
+
+A Dot without the clock has none of these settings, and neither does one whose clock is on another LED
+chip than the TI LP5036 measured on one unit (2026-12-21): its clock stays dark. For a look at the
+readout itself, with SSH on, `echod tools clock show 12:34` writes it (`--timer` and `--alarm` light
+the dots), `echod tools clock walk` lights one LED at a time, and `echod tools clock off` darkens it.
+The daemon writes over it at its next change, within a minute while **Clock display** is on.
 
 ### Another Wi-Fi on an Echo Dot
 
