@@ -181,10 +181,7 @@ func TestRefusals(t *testing.T) {
 		}, "not of one return"},
 		"local record":       {func(r *rig) { r.auth = strings.Replace(r.auth, "kind=manifest", "kind=local", 1) }, "not for a downloaded"},
 		"another board":      {func(r *rig) { r.sign("v1.0.113", "arm-cannoli", "2027-01-01T00:00:00Z", 1) }, "names no brownie"},
-		"older release":      {func(r *rig) { r.sign("v1.0.112", "arm-brownie", "2027-01-01T00:00:00Z", 1) }, "older than"},
-		"odd version":        {func(r *rig) { r.sign("v1.0.113-rc1", "arm-brownie", "2027-01-01T00:00:00Z", 1) }, "older than"},
 		"no size on flash":   {func(r *rig) { r.sign("v1.0.113", "arm-brownie", "2027-01-01T00:00:00Z", 0) }, "names no brownie"},
-		"no floor":           {func(r *rig) { floor = "" }, "refuses every one"},
 		"tar swapped":        {func(r *rig) { r.tar = tarball(r.t, tree[:5]) }, "not the one the release signed"},
 		"tar cut":            {func(r *rig) { r.tar = r.tar[:len(r.tar)-9] }, "not the one the release signed"},
 		"tar longer":         {func(r *rig) { r.tar = append(r.tar, 0) }, "not the one the release signed"},
@@ -208,11 +205,34 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+func TestTheOldestReleaseCountsOnlyForANewReturn(t *testing.T) {
+	for _, c := range []struct{ floor, version, want string }{
+		{"v1.0.113", "v1.0.112", "older than"}, {"v1.0.113", "v1.0.113-rc1", "older than"}, {"", "v1.0.113", "refuses every one"},
+		{"v1.0.113", "v1.0.113", ""}, {"v1.0.113", "v1.1.0", ""},
+	} {
+		r := newRig(t, tree)
+		floor = c.floor
+		r.sign(c.version, "arm-brownie", "2027-01-01T00:00:00Z", 1)
+		r.write()
+		if _, err := r.run("check", "-new", r.store); (c.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v", c, err)
+		}
+		for _, args := range [][]string{{"check", r.store}, {"list", r.store}, {"unpack", r.store, t.TempDir()}} {
+			if _, err := r.run(args...); err != nil {
+				t.Errorf("%+v %s: %v", c, args[0], err)
+			}
+		}
+		if _, err := r.run("ready"); (err == nil) != (c.floor != "") {
+			t.Errorf("%+v ready: %v", c, err)
+		}
+	}
+}
+
 func TestExpiryOnlyOnTrustedTimeAndOnlyInCheck(t *testing.T) {
 	r := newRig(t, tree)
 	r.sign("v1.0.113", "arm-brownie", "2026-12-01T00:00:00Z", 1)
 	r.write()
-	if _, err := r.run("check", "-trusted-time", r.store); err == nil || !strings.Contains(err.Error(), "expired") {
+	if _, err := r.run("check", "-new", "-trusted-time", r.store); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("trusted: %v", err)
 	}
 	for _, args := range [][]string{{"check", r.store}, {"list", r.store}, {"unpack", r.store, t.TempDir()}} {
@@ -222,7 +242,7 @@ func TestExpiryOnlyOnTrustedTimeAndOnlyInCheck(t *testing.T) {
 	}
 	r.sign("v1.0.113", "arm-brownie", "2027-01-01T00:00:00Z", 1)
 	r.write()
-	if _, err := r.run("check", "-trusted-time", r.store); err != nil {
+	if _, err := r.run("check", "-new", "-trusted-time", r.store); err != nil {
 		t.Error(err)
 	}
 }
@@ -286,7 +306,7 @@ func TestTheTarballIsReadOnceAndNotAgain(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, a := range [][]string{{}, {"check"}, {"check", "-trusted-time"}, {"list", "-trusted-time", "x"}, {"unpack", "x"}, {"run", "x"}, {"check", "a", "b"}} {
+	for _, a := range [][]string{{}, {"check"}, {"check", "-new"}, {"check", "-trusted-time", "x"}, {"ready", "x"}, {"list", "-trusted-time", "x"}, {"unpack", "x"}, {"run", "x"}, {"check", "a", "b"}} {
 		if err := run(a, io.Discard, before); err == nil {
 			t.Errorf("%q was taken", a)
 		}

@@ -464,7 +464,6 @@ class Return(T.Base):
                 rd + 'auth', self.e.get(rd + 'auth').split('manifest_sha256=')[1].split('\n')[0].encode(), sha(open(path('manifest.json'), 'rb').read()).encode())),
             'another transaction': lambda: self.edit(rd + 'auth', b'id=t1', b'id=t2'),
             'another board': lambda: self.release(key='arm-cannoli'),
-            'an older release': lambda: self.release(version='v1.0.112'),
             'another file list': lambda: self.edit(rd + 'auth', b'tree_list_sha256=', b'tree_list_sha256=0'),
         }
 
@@ -489,6 +488,29 @@ class Return(T.Base):
                 r = self.sh()
                 self.assertIn('RESCUE: the staged 4.9 system does not verify', r.stdout)
                 self.assertRescueUntouched(r, before)
+
+    def test_an_older_release_stops_only_before_slot_a(self):
+        for phase, done in (('armed', False), ('a-installing', True)):
+            self.to_replacement_start()
+            self.release(version='v1.0.112')
+            self.e.put('return-49/phase', phase + ' id=t1 entry=wireless reuse=replacement')
+            before = self.slot_files()
+            r = self.sh()
+            if done:
+                self.assertEqual(self.phase(), 'boot-written', r.stdout)
+            else:
+                self.assertCancelled(r)
+                self.assertIn('older than', open(self.log + '.say').read())
+                self.assertEqual(self.slot_files(), before)
+
+    def test_a_verifier_that_takes_no_release_is_not_offered(self):
+        if not self.tool:
+            self.skipTest('needs Go, for the real t5-sigverify (set GO)')
+        self.assertIn('sig_verifier', self.sh('return_tools_list').stdout)
+        bare = os.path.join(self.d.name, 'bare')
+        subprocess.run([GO, 'build', '-buildvcs=false', '-o', bare, './cmd/t5-sigverify'], check=True,
+                       cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'echod'), env=dict(os.environ, CGO_ENABLED='0'))
+        self.assertEqual(self.sh('SIG_VERIFIER=%s; return_tools_list' % bare).stdout.split(), ['boot_b_writer', 'channel_tool'])
 
     def test_the_space_check_goes_by_the_signed_size(self):
         img = os.path.join(self.e.fakes, 'df')

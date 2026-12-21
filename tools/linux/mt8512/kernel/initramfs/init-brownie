@@ -229,7 +229,7 @@ rp_tools_missing() {
 	[ -x $FIT_WRITER ] || { echo "boot_b writer ($FIT_WRITER)"; return; }
 	[ "$1" = reuse ] && return
 	if [ "$(rp_entry)" = streamed ]; then [ -x $CHANNEL_TOOL ] || echo "installer channel tool ($CHANNEL_TOOL)"
-	else [ -x $SIG_VERIFIER ] || echo "signature verifier ($SIG_VERIFIER)"; fi
+	else rp_sig_ready || echo "signature verifier ($SIG_VERIFIER)"; fi
 }
 
 rp_line() { $BB sed -n 1p $S/return-49/phase 2>/dev/null; }
@@ -353,16 +353,18 @@ rp_tree_check() {
 
 # Authorization of a downloaded tar (9.3, 9.3b): t5-sigverify has the release key and the oldest release allowed built in. It
 # checks the signature, the binding (one id in auth, phase and gate; the manifest's hash), the release, and the tarball's size,
-# hash and contents against the signed entry. The expiry counts only here, before slot a is touched, and only on trusted time
-# (this ramdisk has no clock, so in practice the one who staged the files checked it). The local 9.3a authorization has no tar and
+# hash and contents against the signed entry. The oldest release and the expiry count only here (-new), before slot a is touched,
+# and the expiry only on trusted time (this ramdisk has no clock, so in practice the one who staged the files checked it). The local 9.3a authorization has no tar and
 # needs none of it.
+# a build that names no oldest release refuses every download, so it does not count as having the tool
+rp_sig_ready() { [ -x $SIG_VERIFIER ] && $SIG_VERIFIER ready 2>/dev/null; }
 rp_sig() { $SIG_VERIFIER "$@" 2> ${TMPDIR:-/tmp}/sig.err; }
 rp_sig_err() { $BB tail -n 1 ${TMPDIR:-/tmp}/sig.err 2>/dev/null; }
 TIME_TRUSTED=${TIME_TRUSTED:-/run/techo5/time-trusted}
 rp_auth_signed() {
 	local t=
 	[ ! -e $TIME_TRUSTED ] || t=-trusted-time
-	rp_sig check $t $S > ${TMPDIR:-/tmp}/signed
+	rp_sig check -new $t $S > ${TMPDIR:-/tmp}/signed
 }
 # TODO(U31): the installer-only entry: the hello bound to the transaction id over the rescue network or the USB console,
 # and the tree stream from the computer. Until then no hello is ever answered and no stream exists.
@@ -503,7 +505,7 @@ rp_write_fit() {
 # return_tools_list: what this ramdisk can do for the return, published to /run/techo5/return-tools for slotctl return49
 return_tools_list() {
 	[ -x $FIT_WRITER ] && echo boot_b_writer
-	[ -x $SIG_VERIFIER ] && echo sig_verifier
+	rp_sig_ready && echo sig_verifier
 	[ -x $CHANNEL_TOOL ] && echo channel_tool
 	return 0
 }

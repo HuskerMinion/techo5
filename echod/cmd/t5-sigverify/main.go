@@ -5,12 +5,14 @@
 // files it works from were staged on writable storage, so hashes staged beside them prove nothing. This tool
 // believes only a manifest the release key signed, and takes the tarball's hash and size from there.
 //
-//	t5-sigverify check  [-trusted-time] STORE   check everything, print what the manifest says
-//	t5-sigverify list   STORE                   check everything, print the tree's file list
-//	t5-sigverify unpack STORE DIR               check everything, unpack into the empty DIR
+//	t5-sigverify ready                                 whether this build can take any release (exit status)
+//	t5-sigverify check  [-new [-trusted-time]] STORE   check everything, print what the manifest says
+//	t5-sigverify list   STORE                          check everything, print the tree's file list
+//	t5-sigverify unpack STORE DIR                      check everything, unpack into the empty DIR
 //
-// check runs before anything is destroyed; list and unpack also run after, so they never look at the expiry:
-// by then finishing is the only safe way.
+// -new is for a return that has destroyed nothing yet: only then does the oldest release allowed count, and
+// with -trusted-time the manifest's expiry. Later, finishing is the only safe way, also with a boot image
+// that was repaired and asks for a newer release.
 //
 // The tarball is read into memory once, at the size the manifest gives, and hashed there. Everything after
 // that, the listing and the unpacking, reads that copy and never the file again: no byte that has not been
@@ -70,6 +72,8 @@ type manifest struct {
 	Expires time.Time         `json:"expires"`
 }
 
+var errNoFloor = errors.New("this build names no oldest release for a return, so it refuses every one")
+
 func main() {
 	if err := run(os.Args[1:], os.Stdout, time.Now()); err != nil {
 		fmt.Fprintln(os.Stderr, "t5-sigverify:", err)
@@ -78,14 +82,24 @@ func main() {
 }
 
 func run(args []string, out io.Writer, now time.Time) error {
-	usage := errors.New("usage: t5-sigverify check [-trusted-time] STORE | list STORE | unpack STORE DIR")
+	usage := errors.New("usage: t5-sigverify ready | check [-new [-trusted-time]] STORE | list STORE | unpack STORE DIR")
+	least, set := version(floor)
+	if len(args) == 1 && args[0] == "ready" {
+		if !set {
+			return errNoFloor
+		}
+		return nil
+	}
 	if len(args) < 2 {
 		return usage
 	}
 	cmd, args := args[0], args[1:]
-	trusted := false
-	if cmd == "check" && args[0] == "-trusted-time" {
-		trusted, args = true, args[1:]
+	var fresh, trusted bool
+	if cmd == "check" && args[0] == "-new" {
+		fresh, args = true, args[1:]
+		if len(args) > 0 && args[0] == "-trusted-time" {
+			trusted, args = true, args[1:]
+		}
 	}
 	if want := map[string]int{"check": 1, "list": 1, "unpack": 2}[cmd]; want == 0 || len(args) != want {
 		return usage
@@ -93,6 +107,14 @@ func run(args []string, out io.Writer, now time.Time) error {
 	m, entry, auth, err := authorized(args[0])
 	if err != nil {
 		return err
+	}
+	if fresh {
+		if !set {
+			return errNoFloor
+		}
+		if have, ok := version(m.Version); !ok || less(have, least) {
+			return fmt.Errorf("release %q is older than %s, the first that can finish a return", m.Version, floor)
+		}
 	}
 	if trusted && !m.Expires.IsZero() && !now.Before(m.Expires) {
 		return fmt.Errorf("the manifest for %s expired at %s", m.Version, m.Expires.UTC().Format(time.RFC3339))
@@ -169,14 +191,6 @@ func authorized(store string) (m manifest, entry binary, auth map[string]string,
 	}
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return bad("the manifest is not readable: %v", e)
-	}
-	have, ok := version(m.Version)
-	least, set := version(floor)
-	if !set {
-		return bad("this build names no oldest release for a return, so it refuses every one")
-	}
-	if !ok || less(have, least) {
-		return bad("release %q is older than %s, the first that can finish a return", m.Version, floor)
 	}
 	entry = m.Rootfs[rootfs]
 	if len(entry.SHA256) != 64 || entry.Size <= 0 || entry.TreeFlashBytes <= 0 {
