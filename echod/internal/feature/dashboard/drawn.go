@@ -1177,7 +1177,7 @@ func (s *session) publish() {
 	}
 	s.view.Sections = sections
 	s.view.Rooms = nil
-	if r, ok := s.src.(roomSource); ok && config.Get().Dashboard.AsRooms() {
+	if r, ok := s.src.(roomSource); ok && hasRooms && config.Get().Dashboard.AsRooms() {
 		s.view.Rooms = r.rooms(lk)
 		for i := range s.view.Rooms {
 			room := &s.view.Rooms[i]

@@ -138,6 +138,10 @@ func layoutSelect(f *Feature) *esphome.Select {
 // Show does.
 func HasTiles() bool { return hasTiles }
 
+// HasRooms is whether this device offers the On-device dashboard layout setting: on the Spot, the only
+// screen Rooms is drawn on.
+func HasRooms() bool { return hasRooms }
+
 // Modes is the ways this device shows a dashboard, in the order a list shows them: Tessera only where
 // the device can be a Tessera screen.
 func Modes() []config.DashboardMode {

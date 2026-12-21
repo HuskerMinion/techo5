@@ -220,7 +220,10 @@ func Get() *Feature {
 func (f *Feature) Name() string { return "dashboard" }
 
 func (f *Feature) Entities() []esphome.Entity {
-	es := []esphome.Entity{f.mode, f.idle, f.kiosk, f.board, f.back, f.drawnLayout}
+	es := []esphome.Entity{f.mode, f.idle, f.kiosk, f.board, f.back}
+	if hasRooms {
+		es = append(es, f.drawnLayout)
+	}
 	if hasTiles {
 		es = append(es, f.tiles, f.layout, f.handle)
 	}

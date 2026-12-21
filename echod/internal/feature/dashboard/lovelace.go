@@ -84,7 +84,7 @@ func (l *lovelaceSource) load(ctx context.Context, live *hass.Live) (needs, erro
 	c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
 	var sects [][]node
 	var rooms []roomNode
-	asRooms := config.Get().Dashboard.AsRooms()
+	asRooms := hasRooms && config.Get().Dashboard.AsRooms()
 	if b := c.badges(view["badges"]); b != nil {
 		sects = append(sects, []node{b})
 	}
