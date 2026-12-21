@@ -23,6 +23,7 @@ import unittest
 import uuid
 import zipfile
 import zlib
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -38,6 +39,7 @@ def load(path, name):
 
 ins = load(os.path.join(HERE, 'install-sparrow.py'), 'install_sparrow')
 ts = load(os.path.join(HERE, 'test_sparrow.py'), 'test_sparrow_shapes')
+import techo5lib  # noqa: E402
 from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
 
 MKE2FS = shutil.which('mke2fs')
@@ -634,6 +636,34 @@ class Checks(unittest.TestCase):
 
 
 @unittest.skipUnless(MKE2FS, 'needs mke2fs')
+class UserNamespace(unittest.TestCase):
+    def said(self, code, sysctl):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'sysctl')
+            if sysctl is not None:
+                with open(path, 'w') as f:
+                    f.write(sysctl + '\n')
+            with mock.patch.object(ins, 'USERNS_SYSCTL', path), \
+                    mock.patch.object(ins.subprocess, 'run', return_value=mock.Mock(returncode=code)):
+                try:
+                    ins.check_userns()
+                except techo5lib.Fail as e:
+                    return str(e)
+            return None
+
+    def test_a_namespace_with_rights_passes_whatever_the_rule_says(self):
+        self.assertIsNone(self.said(0, '1'))
+
+    def test_the_apparmor_rule_is_named(self):
+        self.assertIn('--build-only', self.said(1, '1'))
+        self.assertIn('sysctl', self.said(1, '1'))
+
+    def test_another_refusal_does_not_blame_apparmor(self):
+        for v in ('0', None):
+            self.assertNotIn('AppArmor', self.said(1, v))
+            self.assertIn('user namespaces', self.said(1, v))
+
+
 class Ext4Reader(unittest.TestCase):
     def test_files_read_back_from_each_kind_of_image(self):
         files = {'/a/b/c.ko': os.urandom(2500 * KiB), '/small': b'hi', '/mid': os.urandom(70 * KiB)}

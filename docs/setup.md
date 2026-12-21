@@ -1524,6 +1524,11 @@ device's fonts folder over SSH ([Set the SSH authorized keys](actions.md#set-the
   camera stills come back, or restart.
   The v1.0.1 boot image fixes it ([updating the boot image](install.md#updating-the-boot-image)); with
   it, holding the button mutes like a tap. The 2nd gen Show 5 is not affected.
+- **Presence detection on the Echo Dot 4th and 5th gen** (off by default; the same switch, sensor and
+  sensitivity in Home Assistant): the Dot plays a tone too high to hear and listens for somebody moving
+  in the room. **Motion** turns off 30 seconds after the last movement. Nothing is measured while the
+  Dot plays anything else. Keep it away from things that move air: with several computers a few feet
+  away, their fans held Motion on all the time, and the same Dot worked as it should in a quiet room.
 - **Person detection** (Show and Spot, off by default; the **Person detection** switch in
   Home Assistant, which works only with Presence detection on): tells a person from anything else
   that moves, such as a curtain, a pet or the light changing, and can see somebody sitting still.

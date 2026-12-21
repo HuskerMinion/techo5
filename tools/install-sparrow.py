@@ -740,6 +740,29 @@ def check_store_image(path, dm_sectors):
             pass
 
 
+USERNS_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
+
+
+def check_userns():
+    """The build sets file owners as root inside a user namespace. Ubuntu 23.10 and newer can make one that
+    holds no rights (AppArmor), and the build would then stop in the middle of unpacking."""
+    r = subprocess.run(['unshare', '-Ur', 'chroot', '/', '/bin/true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode == 0:
+        return
+    try:
+        with open(USERNS_SYSCTL) as f:
+            restricted = f.read().strip() == '1'
+    except OSError:
+        restricted = False
+    if restricted:
+        fail('this computer does not let the image build work in a user namespace (Ubuntu\'s AppArmor rule).\n'
+             '   Build the image on another Linux computer with\n'
+             '   python3 tools/install-sparrow.py --build-only\n'
+             '   then run the install here with --system and the image it names. Or lift the rule until the next restart:\n'
+             '   sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0')
+    fail('building the image needs user namespaces, and this computer does not allow them (unshare -Ur failed)')
+
+
 def build_store(rel, work, inputs):
     """TECHO5's store image for the clock, built on this computer from the release's Show root filesystem.
     Linux only (WSL counts): the build runs Alpine's armv7 tools under qemu in a user namespace."""
@@ -753,6 +776,7 @@ def build_store(rel, work, inputs):
     if not os.path.exists('/proc/sys/fs/binfmt_misc/qemu-arm'):
         fail('building the image runs armv7 programs, and this computer has no qemu-arm binfmt: install\n'
              '   qemu-user-static (Debian and Ubuntu: sudo apt install qemu-user-static binfmt-support)')
+    check_userns()
     env = dict(os.environ, APK=os.path.join(inputs, 'apk.static'), PATH='/usr/bin:/bin:' + os.environ.get('PATH', ''))
 
     def sh(what, *cmd):

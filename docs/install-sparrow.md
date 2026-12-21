@@ -48,7 +48,9 @@ The installer reads `seccfg` and stops if it says locked. It cannot read the AVB
   UsbDk driver, as its README says.
 - To build the image: Linux or WSL (x86_64) with `qemu-user-static` (binfmt for arm), `uidmap`,
   `e2fsprogs` and `git`. On Windows, build in WSL with `--build-only`, then install from Windows
-  with `--system`.
+  with `--system`. Newer Ubuntu versions block the build with an AppArmor rule. The installer says so
+  before it starts. Build on another computer with `--build-only`, or lift the rule until the next
+  restart: `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 
 ## Catching the clock in BROM
 
