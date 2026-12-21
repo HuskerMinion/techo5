@@ -10,12 +10,17 @@
 //	t5-sigverify unpack STORE DIR               check everything, unpack into the empty DIR
 //
 // check runs before anything is destroyed; list and unpack also run after, so they never look at the expiry:
-// by then finishing is the only safe way. The unpacked bytes are hashed again as they are read.
+// by then finishing is the only safe way.
+//
+// The tarball is read into memory once, at the size the manifest gives, and hashed there. Everything after
+// that, the listing and the unpacking, reads that copy and never the file again: no byte that has not been
+// checked reaches the disk, whatever happens to the file.
 package main
 
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -49,6 +54,8 @@ const (
 	rootfs = "arm-brownie"
 	// maxSmall bounds the files read whole: the manifest, its signature and the records.
 	maxSmall = 1 << 20
+	// maxTarball bounds the tarball, which is held in memory: a release's is about 44 MB, a Dot 4 has 512.
+	maxTarball = 128 << 20
 )
 
 type binary struct {
@@ -90,14 +97,11 @@ func run(args []string, out io.Writer, now time.Time) error {
 	if trusted && !m.Expires.IsZero() && !now.Before(m.Expires) {
 		return fmt.Errorf("the manifest for %s expired at %s", m.Version, m.Expires.UTC().Format(time.RFC3339))
 	}
-	f, err := os.Open(filepath.Join(args[0], "return-49", "tree.tar"))
+	tarball, err := signedTarball(filepath.Join(args[0], "return-49", "tree.tar"), entry)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	// Every pass reads this one open file and hashes what it reads, so the bytes that are listed or unpacked
-	// are the signed ones, whatever happens to the name.
-	list, err := walk(f, entry, nil)
+	list, err := walk(tarball, nil)
 	if err != nil {
 		return err
 	}
@@ -111,7 +115,7 @@ func run(args []string, out io.Writer, now time.Time) error {
 	case "list":
 		w.WriteString(list)
 	case "unpack":
-		if err := unpack(f, entry, args[1]); err != nil {
+		if err := unpack(tarball, args[1]); err != nil {
 			return err
 		}
 	}
@@ -181,6 +185,30 @@ func authorized(store string) (m manifest, entry binary, auth map[string]string,
 	return m, entry, auth, nil
 }
 
+// signedTarball is the staged tarball's bytes, once they are the ones the release signed.
+func signedTarball(p string, entry binary) ([]byte, error) {
+	if entry.Size > maxTarball {
+		return nil, fmt.Errorf("the release's %s system is too large (%d bytes)", board, entry.Size)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, entry.Size)
+	if _, err = io.ReadFull(f, b); err == nil {
+		// one more byte, and the file is longer than the signed one
+		if n, _ := f.Read(make([]byte, 1)); n == 0 {
+			if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) == entry.SHA256 {
+				return b, nil
+			}
+		}
+	} else if !errors.Is(err, io.ErrUnexpectedEOF) && err != io.EOF {
+		return nil, err
+	}
+	return nil, errors.New("the staged tarball is not the one the release signed")
+}
+
 func readSmall(p string) ([]byte, error) {
 	f, err := os.Open(p)
 	if err != nil {
@@ -232,23 +260,17 @@ func less(a, b [3]int) bool {
 	return false
 }
 
-// walk reads the tarball from its start, checks its size and hash against the signed entry, and returns the
-// file list the ramdisk makes of an unpacked tree (rp_tree_list): sorted, "<sha256>  <path>" for a file and
+// walk reads the checked tarball and returns the file list the ramdisk makes of an unpacked tree (rp_tree_list): sorted, "<sha256>  <path>" for a file and
 // "l  <path>  <target>" for a symlink. Folders are not in it. put, when set, gets each entry as it is read:
 // the names it gets have passed the checks here, so what is listed and what is written cannot differ.
 //
 // Only folders, files, symlinks and hard links to an earlier file are taken, each name once, and only below a
 // folder the tarball itself made.
-func walk(f io.ReadSeeker, entry binary, put func(h *tar.Header, name, link string, r io.Reader) error) (string, error) {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return "", err
-	}
-	sum := sha256.New()
-	in := &counter{r: io.TeeReader(f, sum)}
+func walk(tarball []byte, put func(h *tar.Header, name, link string, r io.Reader) error) (string, error) {
 	kind := map[string]byte{".": tar.TypeDir}
 	rows := map[string]string{} // by "./path", what the ramdisk sorts
 	err := func() error {
-		z, err := gzip.NewReader(in)
+		z, err := gzip.NewReader(bytes.NewReader(tarball))
 		if err != nil {
 			return err
 		}
@@ -328,14 +350,8 @@ func walk(f io.ReadSeeker, entry binary, put func(h *tar.Header, name, link stri
 		_, err = io.Copy(io.Discard, z) // the padding after the last entry, and the gzip checksum
 		return err
 	}()
-	if err == nil {
-		_, err = io.Copy(io.Discard, in)
-	}
 	if err != nil {
 		return "", fmt.Errorf("the staged tarball: %w", err)
-	}
-	if in.n != entry.Size || hex.EncodeToString(sum.Sum(nil)) != entry.SHA256 {
-		return "", errors.New("the staged tarball is not the one the release signed")
 	}
 	names := make([]string, 0, len(rows))
 	for n := range rows {
@@ -347,17 +363,6 @@ func walk(f io.ReadSeeker, entry binary, put func(h *tar.Header, name, link stri
 		b.WriteString(rows[n] + "\n")
 	}
 	return b.String(), nil
-}
-
-type counter struct {
-	r io.Reader
-	n int64
-}
-
-func (c *counter) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
 }
 
 // clean is a tarball name without its "./" and a folder's last slash. Anything that would have to be
@@ -374,7 +379,7 @@ func clean(name string) (string, error) {
 }
 
 // unpack writes the tree into dir, which must be an empty folder.
-func unpack(f io.ReadSeeker, entry binary, dir string) error {
+func unpack(tarball []byte, dir string) error {
 	if have, err := os.ReadDir(dir); err != nil || len(have) != 0 {
 		return fmt.Errorf("%s is not an empty folder", dir)
 	}
@@ -389,7 +394,7 @@ func unpack(f io.ReadSeeker, entry binary, dir string) error {
 		at   time.Time
 	}
 	var dirs []stamp
-	_, err = walk(f, entry, func(h *tar.Header, name, link string, r io.Reader) error {
+	_, err = walk(tarball, func(h *tar.Header, name, link string, r io.Reader) error {
 		switch h.Typeflag {
 		case tar.TypeSymlink:
 			if err := root.Symlink(link, name); err != nil {

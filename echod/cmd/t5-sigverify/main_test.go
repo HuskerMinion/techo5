@@ -186,8 +186,8 @@ func TestRefusals(t *testing.T) {
 		"no size on flash":   {func(r *rig) { r.sign("v1.0.113", "arm-brownie", "2027-01-01T00:00:00Z", 0) }, "names no brownie"},
 		"no floor":           {func(r *rig) { floor = "" }, "refuses every one"},
 		"tar swapped":        {func(r *rig) { r.tar = tarball(r.t, tree[:5]) }, "not the one the release signed"},
-		"tar cut":            {func(r *rig) { r.tar = r.tar[:len(r.tar)-9] }, "staged tarball"},
-		"tar longer":         {func(r *rig) { r.tar = append(r.tar, 0) }, "staged tarball"},
+		"tar cut":            {func(r *rig) { r.tar = r.tar[:len(r.tar)-9] }, "not the one the release signed"},
+		"tar longer":         {func(r *rig) { r.tar = append(r.tar, 0) }, "not the one the release signed"},
 		"another list named": {func(r *rig) { r.auth = r.auth[:len(r.auth)-3] + "zz\n" }, "file list"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -258,13 +258,30 @@ func TestTarballsNotTaken(t *testing.T) {
 	}
 }
 
-// The file is swapped under its name, and changed in place, between the check and the writing.
-func TestTheBytesUnpackedAreHashedAgain(t *testing.T) {
+// Whatever reads the file after the check reads the copy that was checked.
+func TestTheTarballIsReadOnceAndNotAgain(t *testing.T) {
 	r := newRig(t, tree)
+	r.write()
+	p := filepath.Join(r.store, "return-49", "tree.tar")
 	entry := binary{SHA256: hexsum(r.tar), Size: int64(len(r.tar))}
-	other := tarball(t, append(append([]ent{}, tree...), ent{tar.TypeReg, "./evil", "x", 0o755}))
-	if err := unpack(bytes.NewReader(other), entry, t.TempDir()); err == nil || !strings.Contains(err.Error(), "not the one the release signed") {
+	b, err := signedTarball(p, entry)
+	if err != nil {
 		t.Fatal(err)
+	}
+	other := tarball(t, append(append([]ent{}, tree...), ent{tar.TypeReg, "./evil", "x", 0o755}))
+	if err := os.WriteFile(p, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := unpack(b, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "evil")); err == nil {
+		t.Error("the changed file was unpacked")
+	}
+	entry.Size = maxTarball + 1
+	if _, err := signedTarball(p, entry); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Error(err)
 	}
 }
 
