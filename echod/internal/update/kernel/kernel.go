@@ -878,7 +878,8 @@ func (b Board) toWrite(cur *image, img []byte) (out []byte, what string, err err
 
 // BootedSlotFile names the booted root slot (the init writes it), and RevertSlot makes the slot the
 // kernel update left behind the active one again: slotctl rollback marks the booted slot bad and names
-// the other, good, one active. Variables, so a test can use its own.
+// the other, good, one active. It is boot-class and runs without withLock: it must not run under
+// update.LockStore (it would wait on its own parent). Variables, so a test can use its own.
 var (
 	BootedSlotFile = "/run/techo5/slot"
 	SlotStore      = "/store/slots"

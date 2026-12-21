@@ -806,3 +806,24 @@ func TestSweepSkipsWhileLockHeld(t *testing.T) {
 		t.Error("the sweep did not run once the lock was free")
 	}
 }
+
+// On a flat (non-Dot) read-only store the sweep still runs as before and creates nothing.
+func TestSweepOnReadOnlyFlatStoreRuns(t *testing.T) {
+	rig := newDeltaRig(t, "v1.9.0")
+	flat := storeDir
+	ents, _ := os.ReadDir(rig.root)
+	for _, e := range ents {
+		os.Rename(filepath.Join(rig.root, e.Name()), filepath.Join(flat, e.Name()))
+	}
+	next := filepath.Join(flat, "slots", "b"+nextSuffix)
+	os.MkdirAll(filepath.Join(next, "usr"), 0o755)
+	os.Chmod(flat, 0o555)
+	defer os.Chmod(flat, 0o755)
+	sweepHalfBuilt()
+	if !absent(next) {
+		t.Error("the sweep did not run on the flat store")
+	}
+	if _, err := os.Lstat(filepath.Join(flat, lockName)); err == nil {
+		t.Error("a lock file was created")
+	}
+}

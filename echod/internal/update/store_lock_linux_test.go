@@ -72,13 +72,14 @@ func TestWritersRefuseUnderTheGate(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			ran, reboots := rollbackRig(t, "b", map[string][2]string{"a": good, "b": good}, 0, nil)
-			writeGate(t, storeDir)
-			before := snapshot(t, storeDir)
+			dotLayout(t)
+			writeGate(t, storeRoot())
+			before := snapshot(t, storeRoot())
 			err := c.run()
 			if !errors.Is(err, ErrMoveInProgress) || !strings.Contains(err.Error(), "updates wait until it finishes") {
 				t.Fatalf("err = %v, want ErrMoveInProgress", err)
 			}
-			if ran() || *reboots != 0 || !sameTree(before, snapshot(t, storeDir)) {
+			if ran() || *reboots != 0 || !sameTree(before, snapshot(t, storeRoot())) {
 				t.Errorf("refused, yet ran=%v reboots=%d or the store changed", ran(), *reboots)
 			}
 		})
@@ -89,10 +90,11 @@ func TestWritersRefuseUnderTheGate(t *testing.T) {
 func TestGateIsRecheckedUnderTheLock(t *testing.T) {
 	good := [2]string{"good", release40}
 	rollbackRig(t, "b", map[string][2]string{"a": good, "b": good}, 0, nil)
+	dotLayout(t)
 	old := lockWait
 	lockWait = 5 * time.Second
 	defer func() { lockWait = old }()
-	other, err := os.OpenFile(filepath.Join(storeDir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
+	other, err := os.OpenFile(filepath.Join(storeRoot(), lockName), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +102,7 @@ func TestGateIsRecheckedUnderTheLock(t *testing.T) {
 	syscall.Flock(int(other.Fd()), syscall.LOCK_EX)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		writeGate(t, storeDir)
+		writeGate(t, storeRoot())
 		syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
 	}()
 	if err := RollBack(nil); !errors.Is(err, ErrMoveInProgress) {
@@ -113,16 +115,17 @@ func TestGateIsRecheckedUnderTheLock(t *testing.T) {
 func TestLockHeldElsewhereFailsClosed(t *testing.T) {
 	good := [2]string{"good", release40}
 	ran, reboots := rollbackRig(t, "b", map[string][2]string{"a": good, "b": good}, 0, nil)
+	dotLayout(t)
 	old := lockWait
 	lockWait = 300 * time.Millisecond
 	defer func() { lockWait = old }()
-	other, err := os.OpenFile(filepath.Join(storeDir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
+	other, err := os.OpenFile(filepath.Join(storeRoot(), lockName), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close()
 	syscall.Flock(int(other.Fd()), syscall.LOCK_EX)
-	before := snapshot(t, storeDir)
+	before := snapshot(t, storeRoot())
 	for name, run := range map[string]func() error{
 		"rollback": func() error { return RollBack(nil) },
 		"install":  func() error { return Install(context.Background(), Manifest{Version: "9.9.9"}, nil, nil) },
@@ -136,7 +139,7 @@ func TestLockHeldElsewhereFailsClosed(t *testing.T) {
 			t.Errorf("%s: waited %v, want about 300ms", name, d)
 		}
 	}
-	if ran() || *reboots != 0 || !sameTree(before, snapshot(t, storeDir)) {
+	if ran() || *reboots != 0 || !sameTree(before, snapshot(t, storeRoot())) {
 		t.Errorf("fail closed, yet ran=%v reboots=%d or the store changed", ran(), *reboots)
 	}
 }
@@ -146,26 +149,77 @@ func TestLockHeldElsewhereFailsClosed(t *testing.T) {
 func TestChildGetsTheLockAsFd3(t *testing.T) {
 	good := [2]string{"good", release40}
 	rollbackRig(t, "b", map[string][2]string{"a": good, "b": good}, 0, nil)
+	dotLayout(t)
 	rec := filepath.Join(t.TempDir(), "fd")
 	fdTool(t, rec)
 	if err := RollBack(nil); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(rec)
-	want := "fd=3\n" + filepath.Join(storeDir, lockName)
+	want := "fd=3\n" + filepath.Join(storeRoot(), lockName)
 	if strings.TrimSpace(string(b)) != want {
 		t.Fatalf("child saw %q, want %q", b, want)
 	}
-	fi, err := os.Stat(filepath.Join(storeDir, lockName))
+	fi, err := os.Stat(filepath.Join(storeRoot(), lockName))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("lock file: %v %v", fi, err)
 	}
-	f, _ := os.Open(filepath.Join(storeDir, lockName))
+	f, _ := os.Open(filepath.Join(storeRoot(), lockName))
 	defer f.Close()
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Errorf("the lock was not released: %v", err)
 	}
 	if heldLock != nil {
 		t.Error("heldLock not cleared")
+	}
+}
+
+// dotLayout moves the rig's store under storeDir/techo5 with its marker, as the Dot's ramdisk binds it.
+func dotLayout(t *testing.T) {
+	t.Helper()
+	ents, err := os.ReadDir(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(storeDir, "techo5")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if err := os.Rename(filepath.Join(storeDir, e.Name()), filepath.Join(root, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".techo5-store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// On any other layout (the Show and Spot store, read-only while running) there is no gate and no lock:
+// the writers go on as before and nothing is created.
+func TestNonDotLayoutHasNoGateOrLock(t *testing.T) {
+	good := [2]string{"good", release40}
+	rec := filepath.Join(t.TempDir(), "fd")
+	rollbackRig(t, "b", map[string][2]string{"a": good, "b": good}, 0, nil)
+	fdTool(t, rec)
+	os.Chmod(storeDir, 0o555)
+	defer os.Chmod(storeDir, 0o755)
+	if err := RollBack(nil); err != nil {
+		t.Fatalf("rollback on a read-only flat store: %v", err)
+	}
+	b, _ := os.ReadFile(rec)
+	if strings.TrimSpace(string(b)) != "fd=" {
+		t.Errorf("child saw %q, want no lock descriptor", b)
+	}
+	if _, err := os.Lstat(filepath.Join(storeDir, lockName)); err == nil {
+		t.Error("a lock file was created")
+	}
+	if GateUp() {
+		t.Error("GateUp on a flat store")
+	}
+	if rel, err := lockStore(); err != nil || heldLock != nil {
+		t.Errorf("lockStore: %v held=%v", err, heldLock)
+	} else {
+		rel()
 	}
 }

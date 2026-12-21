@@ -37,7 +37,7 @@ func gateUp(root string) bool {
 }
 
 // GateUp reports whether a move to 6.18 is in progress.
-func GateUp() bool { return gateUp(storeRoot()) }
+func GateUp() bool { return storeRoot() != storeDir && gateUp(storeRoot()) }
 
 // lockStore refuses while the gate is up, takes $S/.update.lock exclusively (waiting up to lockWait),
 // and reads the gate again under the lock. The returned function releases the lock; the file stays
@@ -47,6 +47,11 @@ func lockStore() (func(), error) { return lockStoreWait(lockWait) }
 // lockStoreWait is lockStore with its own bound on the wait.
 func lockStoreWait(wait time.Duration) (func(), error) {
 	root := storeRoot()
+	if root == storeDir {
+		// Not the Dot layout (/store/techo5 with its marker): the Show and Spot store is mounted
+		// read-only while running, so the lock file cannot be made there. No gate, no lock.
+		return func() {}, nil
+	}
 	if gateUp(root) {
 		return nil, ErrMoveInProgress
 	}
@@ -90,7 +95,7 @@ func LockStore() (*os.File, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return heldLock, rel, nil
+	return heldLock, rel, nil // nil file on a layout with no lock
 }
 
 // withLock gives a slotctl child the lock as descriptor 3 (T5_LOCK_FD=3) while one is held.
