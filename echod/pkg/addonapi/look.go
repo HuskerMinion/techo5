@@ -232,8 +232,13 @@ func (c *sceneCheck) slot(s *Slot, depth int) error {
 			return badScene("slot %q color %q is not a #rrggbb hex color", s.ID, s.Color)
 		}
 	}
-	if s.Press && s.Block.Type != BlockImage {
-		return badScene("slot %q sets press, which only an image slot may set", s.ID)
+	if s.Press {
+		if s.Block.Type != BlockImage {
+			return badScene("slot %q sets press, which only an image slot may set", s.ID)
+		}
+		if c.pressed++; c.pressed > MaxPressedImages {
+			return badScene("a scene may have at most %d image slots that take a tap", MaxPressedImages)
+		}
 	}
 	// A slot and its direct block may share the same id (for example, slot id "play" holding
 	// button id "play"); sceneCheck.block recognizes that pair without reporting a duplicate id.

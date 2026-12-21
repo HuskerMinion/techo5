@@ -192,6 +192,10 @@ const (
 	// it is refused for: ten of them, 0 to 9, are a PIN pad, which is the device's own and must not be
 	// passed for on a page or a card.
 	MaxDigitRun = 10
+	// MaxPressedImages is the most canvas image slots that take a tap (Slot.Press, look2) one scene may
+	// have. The device cannot read a picture, so each is taken for a key drawn like a digit by the PIN-pad
+	// checks below as well: a handful of the add-on's own controls, never a keypad of pictures.
+	MaxPressedImages = 4
 	// MaxKeypadRows and MinKeypadDigits: a scene is refused for MaxKeypadRows rows of three keys
 	// (buttons or chips of one or two characters) in one column, card or list section, at least
 	// MinKeypadDigits of whose keys read as digits (digitLike). Nine keys in three columns, mostly
@@ -375,13 +379,14 @@ var iconName = iconPattern
 
 // sceneCheck is one scene being checked: its target's limits, and what it has counted so far.
 type sceneCheck struct {
-	card   bool
-	line   bool // the card in FormLine
-	timer  func(string) bool
-	ids    map[string]bool
-	slotID string // direct canvas slot's id, so slot.id == slot.block.id is not flagged as duplicate
-	blocks int
-	images int
+	card    bool
+	line    bool // the card in FormLine
+	timer   func(string) bool
+	ids     map[string]bool
+	slotID  string // direct canvas slot's id, so slot.id == slot.block.id is not flagged as duplicate
+	blocks  int
+	images  int
+	pressed int // canvas image slots that take a tap (look2)
 }
 
 func tooLarge(format string, a ...any) *Error { return Errorf(CodeTooLarge, format, a...) }
@@ -782,6 +787,9 @@ func digitKeys(root *Block) error {
 			}
 		}
 		for i := range b.Slots {
+			if b.Slots[i].Press {
+				n++ // a picture may be drawn like a digit
+			}
 			if err := walk(&b.Slots[i].Block); err != nil {
 				return err
 			}
@@ -863,7 +871,7 @@ func canvasDigitKeypad(slots []Slot) bool {
 	var keys []Slot
 	for _, s := range slots {
 		b := &s.Block
-		if (b.Type == BlockButton || b.Type == BlockChip) && keyLabel(b.Label) {
+		if (b.Type == BlockButton || b.Type == BlockChip) && keyLabel(b.Label) || s.Press {
 			keys = append(keys, s)
 		}
 	}
@@ -886,7 +894,8 @@ func canvasDigitKeypad(slots []Slot) bool {
 		if j-i >= 3 {
 			rows++
 			for _, k := range keys[i:j] {
-				if digitLike(k.Block.Label) {
+				// A picture that takes a tap is taken for a digit: the device cannot read it.
+				if k.Press || digitLike(k.Block.Label) {
 					digits++
 				}
 			}

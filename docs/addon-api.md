@@ -1711,6 +1711,10 @@ your own control instead, such as "NEXT" lit in an LED panel's dots, put it as a
 grown to the device's button size around it, as for any tappable slot. A version that sets `press`
 lists `"look2"` in `"requires"` beside `"look1"`: firmware from before it refuses the key.
 
+The device can't read a picture, so a scene may have at most 4 of them that take a tap, and the PIN-pad
+checks count each one as a key drawn like a digit. They are for a few controls of your own, never a
+keypad.
+
 ```json
 {"id": "next", "box": [0.82, 0.82, 0.16, 0.15], "press": true,
  "block": {"type": "image", "name": "next_leds"}}
