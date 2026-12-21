@@ -293,6 +293,29 @@ class Mtk:
                         print('\n   !!! WRITING TO THE CLOCK: DO NOT UNPLUG ANYTHING until this says it is done.\n',
                               flush=True)
                 if not connected and timeout and time.time() - started > timeout:
+                    # What mtkclient said before the deadline may still wait in the queue: read it all, and
+                    # if it reached the clock after all, go on with it rather than stop it mid-write.
+                    ended = False
+                    while True:
+                        try:
+                            more = q.get_nowait()
+                        except queue.Empty:
+                            break
+                        if more == b'':
+                            ended = True
+                            break
+                        piece = more.decode('utf-8', 'replace')
+                        text += piece
+                        log.write(piece)
+                        log.flush()
+                    if CONNECTED.search(text):
+                        if ended:
+                            break
+                        continue
+                    if ended:
+                        p.stdout.close()
+                        p.wait()
+                        return None
                     p.kill()
                     p.wait()
                     while q.get() != b'':

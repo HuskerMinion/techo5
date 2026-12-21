@@ -518,6 +518,61 @@ class Install(unittest.TestCase):
         self.assertIn('-u none', str(e.exception))
 
 
+class ReconnectDeadline(unittest.TestCase):
+    """mtkclient's output that reached the queue before the reconnect deadline is read before the
+    connection is stopped: one that has started writing is never stopped mid-write."""
+
+    def run_with(self, chunks):
+        import queue
+        import unittest.mock as mock
+
+        class LateQueue(queue.Queue):
+            # Its first get finds nothing, as when the output lands just as the deadline passes.
+            first = True
+
+            def get(self, block=True, timeout=None):
+                if LateQueue.first and timeout is not None:
+                    LateQueue.first = False
+                    import time as _t
+                    _t.sleep(0.3)  # the pump has put every chunk by now
+                    raise queue.Empty
+                return super().get(block, timeout)
+
+        class Proc:
+            returncode = 0
+
+            def __init__(self):
+                self.stdout = io.BytesIO(b''.join(chunks))
+                self.killed = False
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self):
+                return 0
+
+        proc = Proc()
+        clock = iter([0.0] + [1000.0] * 100)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        m = ins.Mtk(None, verbose=True)
+        with mock.patch.object(ins.subprocess, 'Popen', return_value=proc), \
+                mock.patch('queue.Queue', LateQueue), \
+                mock.patch.object(ins.time, 'time', side_effect=lambda: next(clock)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            got = m.run(tmp, 'wo', {}, [('wo', 0, 1, 'sparrow-w-x.bin')], ins.Mtk.RECONNECT)
+        return proc, got
+
+    def test_a_write_queued_at_the_deadline_goes_on(self):
+        proc, got = self.run_with([b'DaHandler - Writing sector 0\n'])
+        self.assertFalse(proc.killed, 'stopped a connection that had started writing')
+        self.assertIsNotNone(got)
+
+    def test_nothing_from_the_clock_by_the_deadline_is_stopped(self):
+        proc, got = self.run_with([b'waiting for the device\n'])
+        self.assertIsNone(got)
+
+
 class Checks(unittest.TestCase):
     def test_the_clock_layout_is_known_and_another_is_not(self):
         head, _, _ = gpt_for(LAYOUT)
