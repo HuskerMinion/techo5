@@ -263,6 +263,10 @@ type needs struct {
 	precision map[string]int
 	listing   []hass.Registered
 	forecasts []forecastWant
+	// clock is a card shown only at some times (a time condition): the page is looked at again each
+	// minute, and at the moments in turns, as nothing from Home Assistant says when its time comes.
+	clock bool
+	turns []int // seconds into the day a time condition turns at, when that is within a minute
 }
 
 // forecastWant is a weather entity's forecast of a kind (daily, hourly, twice_daily) a card shows.
@@ -287,6 +291,8 @@ type look struct {
 	// room is the heading the cards are under in their section, often a room: an entity's own name
 	// is shown without it in front, as on the Rooms dashboard (withoutRoom).
 	room string
+	// now is the time the page is drawn at, for a card shown only at some times; zero for the clock's.
+	now time.Time
 }
 
 // source is where a drawn dashboard comes from.
@@ -924,6 +930,9 @@ func (s *session) once() error {
 	for _, w := range need.forecasts {
 		s.followForecast(fctx, ctx, live, w)
 	}
+	if need.clock {
+		s.followClock(ctx, live, need.turns)
+	}
 	// A dashboard saved in Home Assistant's editor is read again: the connection is closed, and run
 	// opens a new one, which loads it as it now is.
 	if l, ok := s.src.(*lovelaceSource); ok {
@@ -991,6 +1000,37 @@ func (s *session) followForecast(subscribing, conn context.Context, live *hass.L
 	})
 }
 
+// followClock draws the page again at the start of each minute while the connection lasts, for the
+// cards a time condition shows, and at turns, the times one gives to the second: nothing from Home
+// Assistant says when one comes.
+func (s *session) followClock(conn context.Context, live *hass.Live, turns []int) {
+	safe.Go("dashboard clock", func() {
+		for {
+			select {
+			case <-conn.Done():
+				return
+			case <-live.Done():
+				return
+			case <-time.After(untilTurn(time.Now(), turns)):
+			}
+			s.publishSoon()
+		}
+	})
+}
+
+// untilTurn is how long from now to the next time a time condition may turn: the start of the next
+// minute, or a moment in turns (seconds into the day) before it.
+func untilTurn(now time.Time, turns []int) time.Duration {
+	next := now.Truncate(time.Minute).Add(time.Minute)
+	for _, at := range turns {
+		t := time.Date(now.Year(), now.Month(), now.Day(), at/3600, at/60%60, at%60, 0, now.Location())
+		if t.After(now) && t.Before(next) {
+			next = t
+		}
+	}
+	return next.Sub(now)
+}
+
 // forecastRead reads a forecast once; a variable so that a test can stand in for Home Assistant.
 var forecastRead = func(live *hass.Live, ctx context.Context, entity, kind string) ([]hass.Day, error) {
 	return live.GetForecast(ctx, entity, kind)
@@ -1048,7 +1088,7 @@ func (s *session) followPrecision(subscribing, conn context.Context, live *hass.
 func (s *session) publish() {
 	s.mu.Lock()
 	sections := s.src.sections(look{states: s.states, rendered: s.rendered, history: s.history, pictures: s.pictures,
-		precision: s.precision, width: s.width, ha: s.ha, forecasts: s.forecasts})
+		precision: s.precision, width: s.width, ha: s.ha, forecasts: s.forecasts, now: time.Now()})
 	for i := range sections {
 		for j := range sections[i].Blocks {
 			b := &sections[i].Blocks[j]

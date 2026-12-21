@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -638,7 +639,7 @@ func actionOf(m raw, entity string) *Action {
 		if entity == "" {
 			return &Action{}
 		}
-		return &Action{Entity: entity, Service: "homeassistant.toggle"}
+		return &Action{Entity: entity, Service: toggleService(entity)}
 	case "call-service", "perform-action":
 		service := str(tap, "perform_action")
 		if service == "" {
@@ -667,6 +668,20 @@ func actionOf(m raw, entity string) *Action {
 		return a
 	}
 	return nil
+}
+
+// toggleService is what a card's toggle calls for entity. homeassistant.toggle calls the entity's own
+// domain's toggle, and a scene or a button has none, so a toggle on one did nothing; Home Assistant's
+// frontend turns a scene on and presses a button instead (turnOnOffEntity), and so does the device.
+func toggleService(entity string) string {
+	domain, _, _ := strings.Cut(entity, ".")
+	switch domain {
+	case "scene":
+		return "scene.turn_on"
+	case "button", "input_button":
+		return domain + ".press"
+	}
+	return "homeassistant.toggle"
 }
 
 func listOf(v any) []string {
@@ -1042,13 +1057,17 @@ func (g galleryNode) blocks(l look) []Block {
 // entity is about the card's own entity, as in Home Assistant; where the card has none (a section, a
 // conditional card) it is never met, so what it hides stays hidden rather than showing by mistake.
 type cond struct {
-	kind       string // state, numeric_state, screen, and, or, not, always, never
+	kind       string // state, numeric_state, screen, time, and, or, not, always, never
 	entity     string
 	state, not []string
 	above      *float64
 	below      *float64
 	minW, maxW int // a screen condition's widths; 0 for no limit
 	subs       []cond
+	// A time condition's: after and before as seconds into the day, -1 for none; the weekdays it
+	// holds on, none for every day.
+	after, before int
+	weekdays      []time.Weekday
 }
 
 // conditions reads a list of conditions, in either of the forms Home Assistant writes them: a
@@ -1090,6 +1109,18 @@ func (c *compiler) conditions(v any, host string) []cond {
 			}
 		case "screen":
 			cd.minW, cd.maxW = widths(str(m, "media_query"))
+		case "time":
+			var ok bool
+			if cd, ok = timeCond(m); !ok {
+				cd = cond{kind: "never"} // one the frontend's own check would refuse
+			}
+			c.need.clock = true
+			// after turns at its second; before holds through its own, and turns at the next.
+			for _, at := range []int{cd.after, cd.before + 1} {
+				if at%60 > 0 && cd.kind == "time" {
+					c.need.turns = append(c.need.turns, at)
+				}
+			}
 		case "and", "or", "not":
 			cd.subs = c.conditions(m["conditions"], host)
 		default:
@@ -1127,6 +1158,86 @@ func number64(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// weekdayNames are a time condition's weekdays, as Home Assistant writes them.
+var weekdayNames = map[string]time.Weekday{"sun": time.Sunday, "mon": time.Monday, "tue": time.Tuesday,
+	"wed": time.Wednesday, "thu": time.Thursday, "fri": time.Friday, "sat": time.Saturday}
+
+// timeCond reads a time condition: after and before as HH:MM or HH:MM:SS, and weekdays (mon, tue, ...).
+// It is false for one the frontend's validator refuses: a time it cannot read, a weekday it does not
+// know, or after and before the same.
+func timeCond(m raw) (cond, bool) {
+	cd := cond{kind: "time", after: -1, before: -1}
+	for _, f := range []struct {
+		key string
+		to  *int
+	}{{"after", &cd.after}, {"before", &cd.before}} {
+		v := str(m, f.key)
+		if v == "" {
+			continue
+		}
+		secs, ok := secondsOfDay(v)
+		if !ok {
+			return cond{}, false
+		}
+		*f.to = secs
+	}
+	if cd.after >= 0 && cd.after == cd.before {
+		return cond{}, false
+	}
+	for _, w := range listOf(m["weekdays"]) {
+		d, ok := weekdayNames[w]
+		if !ok {
+			return cond{}, false
+		}
+		cd.weekdays = append(cd.weekdays, d)
+	}
+	return cd, true
+}
+
+// secondsOfDay reads HH:MM or HH:MM:SS, digits only, as the frontend's isValidTimeString does.
+func secondsOfDay(v string) (int, bool) {
+	parts := strings.Split(v, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, false
+	}
+	limits := []int{23, 59, 59}
+	secs := 0
+	for i, mult := range []int{3600, 60, 1} {
+		n := 0
+		if i < len(parts) {
+			if parts[i] == "" || strings.Trim(parts[i], "0123456789") != "" {
+				return 0, false
+			}
+			var err error
+			if n, err = strconv.Atoi(parts[i]); err != nil || n > limits[i] {
+				return 0, false
+			}
+		}
+		secs += n * mult
+	}
+	return secs, true
+}
+
+// inTime is whether now is in a time condition's days and hours, as the frontend's checkTimeInRange
+// has it: after and before both inclusive, and a before earlier than after running past midnight.
+func (cd cond) inTime(now time.Time) bool {
+	if len(cd.weekdays) > 0 && !slices.Contains(cd.weekdays, now.Weekday()) {
+		return false
+	}
+	at := now.Hour()*3600 + now.Minute()*60 + now.Second()
+	switch {
+	case cd.after >= 0 && cd.before >= 0 && cd.before < cd.after:
+		return at >= cd.after || at <= cd.before
+	case cd.after >= 0 && cd.before >= 0:
+		return at >= cd.after && at <= cd.before
+	case cd.after >= 0:
+		return at >= cd.after
+	case cd.before >= 0:
+		return at <= cd.before
+	}
+	return true
 }
 
 var mediaWidth = regexp.MustCompile(`\((min|max)-width:\s*(\d+)px\)`)
@@ -1167,6 +1278,12 @@ func (cd cond) met(l look) bool {
 			return true
 		}
 		return (cd.minW == 0 || l.width >= cd.minW) && (cd.maxW == 0 || l.width <= cd.maxW)
+	case "time":
+		now := l.now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		return cd.inTime(now)
 	case "and":
 		return all(cd.subs, l)
 	case "or":

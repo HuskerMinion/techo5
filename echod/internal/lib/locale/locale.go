@@ -199,6 +199,9 @@ var langs = map[string]*words{
 // but the month is "Styczeń 2026".
 var plMonths = [12]string{"styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"}
 
+// Russian headings say "Январь 2026", while a date says "5 января".
+var ruMonths = [12]string{"январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"}
+
 // phrases are the few words written beside a date: today, as the forecast heads its first day, and
 // the next alarm after the clock's date.
 //
@@ -309,6 +312,9 @@ func MonthYear(t time.Time, lang string) string {
 	}
 	if lang == "pl" {
 		return up(plMonths[t.Month()-1]) + " " + strconv.Itoa(t.Year())
+	}
+	if lang == "ru" {
+		return up(ruMonths[t.Month()-1]) + " " + strconv.Itoa(t.Year())
 	}
 	if w, ok := langs[lang]; ok {
 		return up(w.months[t.Month()-1]) + " " + strconv.Itoa(t.Year())

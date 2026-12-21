@@ -203,3 +203,22 @@ func TestYearsAgoAndOnThisDay(t *testing.T) {
 		t.Errorf("OnThisDay unexpected: %q %q %q", OnThisDay("en"), OnThisDay("de"), OnThisDay("ru"))
 	}
 }
+
+func TestRussianMonthHeading(t *testing.T) {
+	for _, tc := range []struct {
+		month       time.Month
+		title, date string
+	}{
+		{time.January, "Январь 2026", "5 января"},
+		{time.May, "Май 2026", "5 мая"},
+		{time.December, "Декабрь 2026", "5 декабря"},
+	} {
+		at := time.Date(2026, tc.month, 5, 0, 0, 0, 0, time.UTC)
+		if got := MonthYear(at, "ru"); got != tc.title {
+			t.Errorf("heading = %q, want %q", got, tc.title)
+		}
+		if got := MonthDay(at, "ru"); got != tc.date {
+			t.Errorf("date = %q, want %q", got, tc.date)
+		}
+	}
+}

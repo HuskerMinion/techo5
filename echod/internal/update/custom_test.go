@@ -85,9 +85,28 @@ func TestTheCustomServerIsAskedFirst(t *testing.T) {
 	}
 
 	customSig, _ = SignCustom(customBody, releaseSeed)
-	if _, err := fetch(); err == nil {
-		t.Error("a custom manifest signed by another key was taken")
+	if _, err := fetch(); err == nil || !strings.Contains(err.Error(), "not signed by the custom key") {
+		t.Errorf("a custom manifest signed by another key: %v", err)
 	}
+
+	// The release's own manifest and signature, replayed at the custom URL, are not the custom
+	// server's: the release key never stands in for the stamped one, nor the bare bytes for the domain.
+	customBody, customSig = releaseBody, releaseSig
+	if m, err := fetch(); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("a release manifest replayed at the custom URL: %q, %v", m.Version, err)
+	}
+	customBody, customSig = manifest("1.0.105-custom.1"), ""
+	customSig, _ = SignCustom(customBody, customSeed)
+
+	// A stamped key that is not an ed25519 public key fails the check, naming the custom key, rather
+	// than leaving the device to the channel or taking an unchecked manifest.
+	for _, bad := range []string{"not base64!", "AAAA"} {
+		customKey = bad
+		if m, err := fetch(); err == nil || !strings.Contains(err.Error(), "no usable custom key") {
+			t.Errorf("stamped key %q: %q, %v", bad, m.Version, err)
+		}
+	}
+	customKey = customPub
 
 	// An expiry the custom server's signer stamped holds as a release's does, and an expired manifest is not a reason
 	// to ask the channel either.
