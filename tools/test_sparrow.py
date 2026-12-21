@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline tests for the Lenovo Smart Clock's store tools: tools/linux/sparrow/vbmeta-linear.py, which
 swaps the clock's dm-verity table for a linear one, and oem-tables.py, which takes the amplifier and
-microphone tables out of Lenovo's OEM app, and the init's A/B-record writer (sparrow_ab_good), run with
-/bin/sh. No unit, no Lenovo files: the vbmeta, the dex and the misc record are made here with the layout
+microphone tables out of Lenovo's OEM app, and the init's A/B-record writer (sparrow_ab_good) and its
+reading of the installer's archive at the start of userdata, run with /bin/sh. No unit, no Lenovo files: the vbmeta, the dex and the misc record are made here with the layout
 the real ones have.
 
     python3 tools/test_sparrow.py
@@ -13,6 +13,7 @@ import os
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -303,6 +304,48 @@ class AbRecord(unittest.TestCase):
                     ab_record([0, 0, 0, 0], [14, 0, 0, 0])):
             r, rec = self.run_it(bad)
             self.assertEqual((r.returncode, rec), (1, bad), r.stdout)
+
+
+class InstallerArchive(unittest.TestCase):
+    """The block that looks at the start of userdata: the installer's tar archive is unpacked and the
+    partition marked for a new filesystem; a blank one is marked; anything else is left alone."""
+
+    def setUp(self):
+        src = open(INIT).read()
+        start = src.index('INSTALLED=\nNEW_DATA=')
+        end = src.index('\nfi\n', start) + 4
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = os.path.join(self.tmp.name, 'install')
+        self.block = src[start:end].replace('/tmp/install', self.out)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_on(self, head):
+        dev = os.path.join(self.tmp.name, 'userdata')
+        with open(dev, 'wb') as f:
+            f.write(head + bytes(8 << 20))
+        script = 'crumb() { echo "$*"; }\nDATA_DEV="$1"\n' + self.block + '\necho "[$INSTALLED] [$NEW_DATA]"'
+        r = subprocess.run(['/bin/sh', '-c', script, 'sh', dev], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip().splitlines()[-1]
+
+    def test_the_archive_is_unpacked_and_userdata_gets_a_new_filesystem(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT) as t:
+            for name, data in (('settings/name', b'Kitchen\n'), ('lenovo/amp_init.bin', b'\1' * 3332),
+                               ('lenovo/modules/wlan_drv_gen4_mt7668.ko', b'\2' * (2 << 20))):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        self.assertEqual(self.run_on(buf.getvalue()), "[1] [it holds the installer's archive]")
+        self.assertEqual(open(os.path.join(self.out, 'settings', 'name')).read(), 'Kitchen\n')
+        self.assertEqual(os.path.getsize(os.path.join(self.out, 'lenovo', 'modules', 'wlan_drv_gen4_mt7668.ko')), 2 << 20)
+
+    def test_a_blank_userdata_is_marked_and_a_filesystem_is_left_alone(self):
+        self.assertEqual(self.run_on(b''), '[] [it is blank (all zeros)]')
+        self.assertEqual(self.run_on(bytes(1024) + b'\x53\xef'), '[] []')
+        self.assertFalse(os.path.exists(self.out))
 
 
 if __name__ == '__main__':
