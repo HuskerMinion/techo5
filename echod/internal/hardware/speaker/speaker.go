@@ -172,6 +172,18 @@ type Player struct {
 	// and the driver gets their mix. Nil elsewhere.
 	linked *asp.Linked
 	lanes  [][]float32
+	// slots is which driver each of the card's channels plays, where the board splits its source
+	// between drivers (boardSplit, the Echo 4th gen): then split is the tuning that does it, plain the
+	// crossover alone for playing untuned, drivers each driver's period, and driven whether this period's
+	// came from split. All nil, and driven false, on every other board.
+	slots   []int
+	split   *asp.Split
+	plain   *asp.Split
+	drivers [][]float32
+	driven  bool
+	// plainIn is the untuned period's left and right, for plain; spread is the card's period.
+	plainIn [][]float32
+	spread  []byte
 	// heat is how hard the unit's thermal policy says to throttle the speaker, as the kernel's
 	// audio_cooler state, 0 to 3 (heat_cannoli.go); the write loop hands it to the chains.
 	heat atomic.Int32
@@ -410,6 +422,13 @@ func New() *Player {
 		slog.Info("speaker stereo", "on", p.stereo.Load())
 	}
 	p.outNow.Store(detected)
+	if slots, plain := boardSplit(); slots != nil {
+		p.slots, p.plain = slots, plain
+		for range plain.Drivers() {
+			p.drivers = append(p.drivers, make([]float32, period))
+		}
+		p.plainIn = [][]float32{make([]float32, period), make([]float32, period)}
+	}
 	p.voice, p.resampling = NewResampler(config.ResampleSinc)
 	p.SetVolume(VolumeSteps)
 	p.on.Store(config.DefaultASP)
@@ -510,7 +529,21 @@ func (p *Player) attachTuning(t *asp.Tuning) {
 	if p.canStereo {
 		lanes = Channels
 	}
-	if t.MixAfter() && !p.canStereo {
+	if t.DriverCount() > 0 {
+		// A tuning that splits its source between drivers plays only where the board puts them in
+		// slots of their own, and takes left and right whole.
+		s, err := t.Split(period)
+		switch {
+		case err != nil:
+			slog.Error("the driver tuning will not run, playing untuned", "err", err)
+			return
+		case p.slots == nil || s.Drivers() != len(p.drivers):
+			slog.Error("the driver tuning's drivers are not this board's, playing untuned", "drivers", s.Drivers())
+			return
+		}
+		p.split = s
+		lanes = Channels
+	} else if t.MixAfter() && !p.canStereo {
 		if l, err := t.Linked(period, Channels); err != nil {
 			slog.Warn("the tuning's channels will be mixed before it", "err", err)
 		} else {
@@ -520,8 +553,8 @@ func (p *Player) attachTuning(t *asp.Tuning) {
 	}
 	for range lanes {
 		p.lanes = append(p.lanes, make([]float32, period))
-		if p.linked != nil {
-			continue // the lanes go through linked alone
+		if p.linked != nil || p.split != nil {
+			continue // the lanes go through linked or split alone
 		}
 		c, err := t.Chain(period)
 		if err != nil {
@@ -536,7 +569,9 @@ func (p *Player) attachTuning(t *asp.Tuning) {
 		// Which vendor's driver EQ a unit took (lib/asp readSpeakerVendor) is otherwise nowhere to be read.
 		slog.Info("the driver tuning", "driver_eq", f)
 	}
-	if p.linked != nil {
+	if p.split != nil {
+		p.tuneDelay = time.Duration(p.split.Delay()) * time.Second / Rate
+	} else if p.linked != nil {
 		p.tuneDelay = time.Duration(p.linked.Delay()) * time.Second / Rate
 	} else {
 		p.tuneDelay = time.Duration(p.chains[0].Delay()) * time.Second / Rate
@@ -1093,10 +1128,10 @@ func (p *Player) Run(ctx context.Context) error {
 		up, hw = nil, nil
 		p.upLate.Store(0)
 		if f.rate != Rate || hwTrimDB != 0 {
-			up = audio.NewUpsampler(f.rate/Rate, upsampleTaps, Channels, math.Pow(10, hwTrimDB/20))
+			up = audio.NewUpsampler(f.rate/Rate, upsampleTaps, f.chans(), math.Pow(10, hwTrimDB/20))
 			// Its filter is linear phase: half its length late, at the card's rate.
 			p.upLate.Store(int64(float64(f.rate/Rate*upsampleTaps-1) / 2 / float64(f.rate) * float64(time.Second)))
-			hw = make([]byte, 0, len(buf)*f.rate/Rate)
+			hw = make([]byte, 0, len(buf)*f.rate/Rate*f.chans()/Channels)
 			slog.Info("playback at the card's own rate", "rate", f.rate, "trim_db", hwTrimDB)
 		}
 	}
@@ -1127,6 +1162,7 @@ func (p *Player) Run(ctx context.Context) error {
 		// An amplifier waking from its idle sleep (idle.go) is not ready for what is queued: the queue
 		// waits, and the card gets silence, until it is.
 		// Nor is a headphone path coming back from its own idle sleep (jack.go).
+		p.driven = false
 		hold := p.gate != nil && p.idleStep()
 		if HasJack && p.jackStep() {
 			hold = true
@@ -1138,18 +1174,26 @@ func (p *Player) Run(ctx context.Context) error {
 		}
 		spectrum.Speaker.PushStereo(buf)
 		to := buf
+		sinking := false
 		if s := p.sink.Load(); s != nil {
 			// The sink gets the audio; the codec keeps its pace on silence.
 			s.push(buf)
 			to = silence
+			sinking = true
 		}
 		sent := to
+		if ch := cur.chans(); ch != Channels {
+			// A card with a slot per driver: the sink, the spectrum and the echo reference keep the
+			// stereo period, the card gets the drivers.
+			p.spread = p.spreadDrivers(to, ch, p.driven && !sinking, p.spread[:0])
+			to = p.spread
+		}
 		if up != nil {
 			hw = up.S16LE(to, hw[:0])
 			to = hw
 			// Over the card's rate, above everything Rate can carry, and only into the copy the
 			// upsampler made: the sink and the echo reference never hear it.
-			tone.mix(hw, Channels, cur.rate, p.Ultrasound(), p.ultraLevel())
+			tone.mix(hw, cur.chans(), cur.rate, p.Ultrasound(), p.ultraLevel())
 		}
 		if cur.bits == 32 {
 			wide = widenS16(to, wide[:0])
@@ -1178,7 +1222,8 @@ func (p *Player) Run(ctx context.Context) error {
 			p.ring.Store(&ringReading{written: w, frames: int64(d), at: at})
 			if softRef && echoref.InUse() {
 				// sent is post-tuning: only the upsampler, the ring ahead of it, and OutputExtra sit
-				// between sent and the speaker.
+				// between sent and the speaker, but for a split board's crossover and limiters
+				// (spreadDrivers), which come after it.
 				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+time.Duration(p.upLate.Load())))
 			}
 		} else {
@@ -1333,7 +1378,8 @@ func (p *Player) fill(buf []byte) {
 	sinking := p.sink.Load() != nil
 	out := p.Output()
 	speaker := (out == OutputSpeaker || out == OutputBoth) && !sinking
-	stereo := p.stereo.Load()
+	// A board with a slot per driver takes left and right whole: its tweeters are a side each.
+	stereo := p.stereo.Load() || p.slots != nil
 	mono := speaker && !stereo
 	mixAfter := mono && p.linked != nil
 
@@ -1446,6 +1492,10 @@ func (p *Player) fill(buf []byte) {
 			p.linked.Volume(share)
 			p.linked.Throttle(heat)
 		}
+		if p.split != nil {
+			p.split.Volume(share)
+			p.split.Throttle(heat)
+		}
 		want, _ := p.tone.Load().(asp.Tone)
 		want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
 		want = toneFor(want, p.tuning.FlatAlerts(), p.speaking.Load() > 0, ringing, p.clearer.Load())
@@ -1455,6 +1505,9 @@ func (p *Player) fill(buf []byte) {
 			}
 			if p.linked != nil {
 				p.linked.SetTone(want)
+			}
+			if p.split != nil {
+				p.split.SetTone(want)
 			}
 			p.applied = want
 		}
@@ -1547,7 +1600,22 @@ func (p *Player) fill(buf []byte) {
 	// Without a curve of its own, the volume attenuates what the tuning produced: the compressor
 	// then works on full-scale music at every volume. Each driver has independent limiter state;
 	// in mono the second chain, where there is one, waits, and is reset when stereo comes back.
-	if mixAfter {
+	if p.split != nil {
+		if stale {
+			p.split.Reset()
+		}
+		// The lanes keep the content stage's left and right, for the sink, the spectrum and the
+		// echo reference; the drivers go to the card (spreadDrivers).
+		_ = p.split.Process(p.lanes[:Channels], p.drivers)
+		p.driven = true
+		if from.post != 1 || post != 1 {
+			for _, d := range p.drivers {
+				for j := range d {
+					d[j] *= ramped(from.post, post, j)
+				}
+			}
+		}
+	} else if mixAfter {
 		if stale {
 			p.linked.Reset()
 		}
@@ -1774,7 +1842,7 @@ func (p *Player) SetStereo(on bool) bool {
 }
 
 // hasTuning is whether the tuning loaded: per lane, or linked over both.
-func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil }
+func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil || p.split != nil }
 
 // SetASP turns the driver tuning on or off and reports what it settled on, which is off on a device
 // whose tuning never loaded.
@@ -2428,4 +2496,29 @@ func (p *Player) initializeMixer() {
 			}
 		}
 	}
+}
+
+// spreadDrivers appends the card's period for a board with a slot per driver (slots) to out: each slot
+// its driver, from the tuning where this period went through it (driven), and otherwise from stereo,
+// the period as it would go to a two-channel card, through the crossover alone, so the tweeters never
+// get the whole band. A slot without a driver is silent.
+func (p *Player) spreadDrivers(stereo []byte, channels int, driven bool, out []byte) []byte {
+	if !driven {
+		l, r := p.plainIn[0], p.plainIn[1]
+		for j := range period {
+			l[j] = float32(int16(binary.LittleEndian.Uint16(stereo[j*4:]))) / full
+			r[j] = float32(int16(binary.LittleEndian.Uint16(stereo[j*4+2:]))) / full
+		}
+		_ = p.plain.Process(p.plainIn, p.drivers)
+	}
+	for j := range period {
+		for c := range channels {
+			var v int16
+			if c < len(p.slots) && p.slots[c] >= 0 {
+				v = clamp16(p.drivers[p.slots[c]][j] * full)
+			}
+			out = binary.LittleEndian.AppendUint16(out, uint16(v))
+		}
+	}
+	return out
 }

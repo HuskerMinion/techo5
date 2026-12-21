@@ -30,6 +30,7 @@ func TestCheckBoardValid(t *testing.T) {
 		{"cupcake", "cupcake"},
 		{"cannoli", "cannoli"},
 		{"brownie", "brownie"},
+		{"laser", "laser"},
 		{"churro", "churro"},
 	}
 

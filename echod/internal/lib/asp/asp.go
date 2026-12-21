@@ -82,6 +82,10 @@ type Set struct {
 	// 0.5 L + 0.5 R after the limiters), so wide stereo is held down by its louder side. Elsewhere a
 	// mono driver's tuning gets the mix.
 	MixAfter bool
+
+	// Drivers is a set whose chain splits the source between several drivers (drivers.go, the Echo 4th
+	// gen's); nil for every other set, which plays one driver per channel.
+	Drivers *Drivers
 }
 
 // Bucket is one EQ file and the fraction of full volume it reaches up to.
@@ -284,6 +288,14 @@ type Tuning struct {
 	driverFile string
 	volEQ      [][]iirSection
 	limits     limits
+
+	// A set with Drivers' (drivers.go): the content EQ per source channel, the matrix mixer, each
+	// driver's EQ and the file it came from, and each limiter group's settings.
+	content     [][]iirSection
+	mixer       mixerSpec
+	driverEQ    [][]iirSection
+	driverFiles []string
+	groupLimits []limits
 }
 
 // Load reads the tuning a directory holds, normally StoreVendorDir or VendorDir: whichever set it
@@ -331,7 +343,7 @@ func VendorSet(dir, name string) (*Tuning, error) {
 	if name == "" {
 		return Load(dir)
 	}
-	for _, s := range []Set{Dot, Show, Crown, Spot, Radar, Donut, Cannoli} {
+	for _, s := range []Set{Dot, Show, Crown, Spot, Radar, Donut, Cannoli, Laser} {
 		if s.Name == name {
 			return LoadSet(dir, s)
 		}
@@ -346,6 +358,12 @@ func LoadSet(dir string, set Set) (*Tuning, error) {
 	if set.UserEQ != "" {
 		// Not loading is not fatal: the tuning plays, and the listener's control is TECHO5's own.
 		t.user, t.userErr = readUserEQ(filepath.Join(dir, set.UserEQ))
+	}
+	if set.Drivers != nil {
+		if err := t.loadDrivers(dir); err != nil {
+			return nil, err
+		}
+		return t, nil
 	}
 	if set.IIR != "" {
 		if err := t.loadCannoli(dir); err != nil {
@@ -388,7 +406,7 @@ func (t *Tuning) FlatAlerts() bool { return t.set.FlatAlerts }
 // MixAfter reports whether the vendor mixes a single driver's channels after the tuning (Set.MixAfter).
 func (t *Tuning) MixAfter() bool { return t.set.MixAfter }
 
-// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut" or "cannoli".
+// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut", "cannoli" or "laser".
 func (t *Tuning) Name() string { return t.set.Name }
 
 // Dir is the directory this tuning was loaded from.
@@ -440,6 +458,9 @@ type dynamics interface {
 func (t *Tuning) Chain(block int) (*Chain, error) {
 	if block <= 0 {
 		return nil, fmt.Errorf("asp: a block is %d samples", block)
+	}
+	if t.set.Drivers != nil {
+		return nil, fmt.Errorf("asp: the %s tuning plays through Split", t.set.Name)
 	}
 	if t.set.IIR != "" {
 		top := len(t.volEQ) - 1
@@ -673,6 +694,12 @@ func (c *Chain) trimOut(x []float32) {
 // though it were the first. A chain that stopped being used has a history of whatever was playing
 // then, and starting from silence is better than smearing that across what is playing now.
 func (c *Chain) Reset() {
+	c.resetFront()
+	c.comp.reset()
+}
+
+// resetFront drops the history of what front runs.
+func (c *Chain) resetFront() {
 	c.tone.reset()
 	if c.fir != nil {
 		c.fir.reset()
@@ -683,5 +710,4 @@ func (c *Chain) Reset() {
 	for _, f := range c.peq {
 		f.z1, f.z2 = 0, 0
 	}
-	c.comp.reset()
 }

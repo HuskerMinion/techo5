@@ -1,4 +1,4 @@
-//go:build dot && cannoli && brownie
+//go:build dot && cannoli && brownie && !laser
 
 package speaker
 
@@ -778,5 +778,24 @@ func TestBrownieTAS5805MUnchangedNoMAXControlsTouched(t *testing.T) {
 		if slices.Contains(m.found, ctl) {
 			t.Errorf("TAS5805M board looked up MAX98396 control %q (found=%v)", ctl, m.found)
 		}
+	}
+}
+
+// The Dot 4's gate moves its one amplifier, at 0-002c, and no other address.
+func TestTheDot4IdleGateMovesItsOneAmplifier(t *testing.T) {
+	var got []uint8
+	was, wasGlob := ampSetAt, brownieMAX98396Glob
+	ampSetAt = func(addr uint8, play bool) error {
+		got = append(got, addr)
+		return nil
+	}
+	brownieMAX98396Glob = filepath.Join(t.TempDir(), "none")
+	t.Cleanup(func() { ampSetAt, brownieMAX98396Glob = was, wasGlob })
+	g := brownieIdleGate()
+	if g == nil || !g.set(false) || !g.set(true) {
+		t.Fatal("the gate did not move the amplifier")
+	}
+	if !slices.Equal(got, []uint8{0x2c, 0x2c}) {
+		t.Errorf("the gate wrote to %#02x", got)
 	}
 }

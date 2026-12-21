@@ -292,6 +292,45 @@ func TestTheDot4IsKeyedApartFromTheOtherDots(t *testing.T) {
 		t.Fatalf("brownie-only run failed: %v", err)
 	}
 
+	// The Echo 4th gen (laser) is the Dot 4's platform on another board: keyed arm-laser, never arm-brownie,
+	// and accepted on its own.
+	for name, body := range map[string]string{"echod-arm-laser": "echo4-bin", "techo5-laser-rootfs-1.0.104.tar.gz": "echo4-rootfs"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	laserOut := filepath.Join(dir, "laser.json")
+	if err := run(update.Manifest{Version: "1.0.104"}, from,
+		map[string]string{
+			"arm-brownie": filepath.Join(dir, "echod-arm-brownie"),
+			"arm-laser":   filepath.Join(dir, "echod-arm-laser"),
+		},
+		map[string]string{
+			"arm-brownie": filepath.Join(dir, "techo5-brownie-rootfs-1.0.104.tar.gz"),
+			"arm-laser":   filepath.Join(dir, "techo5-laser-rootfs-1.0.104.tar.gz"),
+		},
+		nil, laserOut); err != nil {
+		t.Fatalf("laser run failed: %v", err)
+	}
+	encoded, err = os.ReadFile(laserOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lm update.Manifest
+	if err := json.Unmarshal(encoded, &lm); err != nil {
+		t.Fatal(err)
+	}
+	if got := lm.Binaries["arm-laser"].URL; got != from+"/echod-arm-laser" {
+		t.Errorf("laser binary at %q, want %q", got, from+"/echod-arm-laser")
+	}
+	if got := lm.Rootfs["arm-laser"].URL; got != from+"/techo5-laser-rootfs-1.0.104.tar.gz" {
+		t.Errorf("laser rootfs at %q, want %q", got, from+"/techo5-laser-rootfs-1.0.104.tar.gz")
+	}
+	if lm.Binaries["arm-laser"].SHA256 == lm.Binaries["arm-brownie"].SHA256 ||
+		lm.Rootfs["arm-laser"].SHA256 == lm.Rootfs["arm-brownie"].SHA256 {
+		t.Error("laser and brownie entries carry the same hash")
+	}
+
 	// The Echo Pop's builds are keyed arm64-churro and are accepted on their own.
 	for name, body := range map[string]string{"echod-arm64-churro": "pop-bin", "techo5-churro-rootfs-1.0.104.tar.gz": "pop-rootfs"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

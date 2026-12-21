@@ -251,6 +251,13 @@ type limits struct {
 // readLimits reads the "Multiband Limiter" and "Fullband Limiter" sections out of an AFE.cfg, which is
 // too large and too loosely written to want to parse whole.
 func readLimits(path string) (limits, error) {
+	return readLimitsNamed(path, "Multiband Limiter", "Fullband Limiter", false)
+}
+
+// readLimitsNamed is readLimits for the sections called multiband and fullband: the Echo 4th gen has a
+// pair per group of drivers (drivers.go). fewerBands lets a limiter of fewer than four bands keep the
+// filter bank's three crossovers, as only the Echo 4th gen's files do.
+func readLimitsNamed(path, multiband, fullband string, fewerBands bool) (limits, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return limits{}, err
@@ -260,7 +267,7 @@ func readLimits(path string) (limits, error) {
 	for _, s := range []struct {
 		name string
 		into any
-	}{{"Multiband Limiter", &l.Multiband}, {"Fullband Limiter", &l.Fullband}} {
+	}{{multiband, &l.Multiband}, {fullband, &l.Fullband}} {
 		sec, err := section(b, s.name)
 		if err != nil {
 			return limits{}, fmt.Errorf("%s: %w", path, err)
@@ -272,6 +279,14 @@ func readLimits(path string) (limits, error) {
 
 	m, f := l.Multiband, l.Fullband
 	n := m.NumBands
+	if fewerBands && n > 0 && n < 4 && len(m.Crossovers) == 3 {
+		// The Echo 4th gen's woofer limiter has three bands and, as its file says the filter bank always
+		// has, three crossovers. The first two are taken as its bands' edges. How the vendor's library
+		// treats the third has not been read; it is at 7.5 kHz, far above where the woofer is crossed
+		// over, so either way plays the same.
+		m.Crossovers = m.Crossovers[:n-1]
+		l.Multiband.Crossovers = m.Crossovers
+	}
 	switch {
 	case m.Bypass || f.Bypass:
 		// Bypassed limiters under a 17 dB bass lift would put it all on the driver.
@@ -648,4 +663,9 @@ func (t *Tuning) volBucket(of float64) int {
 
 // DriverFile is the driver EQ file the tuning loaded, which names the speaker vendor where the unit
 // had one of its own; empty for a FIR set.
-func (t *Tuning) DriverFile() string { return t.driverFile }
+func (t *Tuning) DriverFile() string {
+	if len(t.driverFiles) > 0 {
+		return strings.Join(t.driverFiles, ",")
+	}
+	return t.driverFile
+}

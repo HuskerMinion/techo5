@@ -172,12 +172,17 @@ func newClassRing(prefix string) (*Ring, bool) {
 			}
 		}
 	}
-	// The ring is the twelve modules, none missing. The one other shape taken is the Echo Pop's bar: an
+	// The ring is the twelve modules, none missing. Two other shapes are taken: the Echo Pop's bar, an
 	// LP5018 (it drives six RGB modules) with five or six of them listed, of which the first five are
-	// the bar's. Any other count of an LP5018, and any count of another chip, is an incomplete ring.
+	// the bar's; and the Echo 4th gen's ring of twenty-four LP5036 modules. Any other count is taken as a
+	// ring of twelve, as before there was a ring of twenty-four.
 	count := Segments
 	if strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"6/"+attr) && present(prefix+"4/"+attr) {
 		count = barModules
+	}
+	// The Echo 4th gen's ring is twenty-four modules on two LP5036s (ledmod_0 to _11 and _12 to _23).
+	if strings.Contains(filepath.Base(prefix), laserChip) && present(prefix+"23/"+attr) && !present(prefix+"24/"+attr) {
+		count = laserModules
 	}
 	for n := range count {
 		dir := prefix + strconv.Itoa(n)
@@ -198,19 +203,54 @@ const (
 	barChip    = "lp5018"
 )
 
+// The Echo 4th gen's ring is laserModules RGB LEDs on two LP5036s (laserChip in the class devices' names,
+// lp5036:ledmod_0..23). Walked on one unit (2026-12-20): the numbers run counterclockwise seen from above,
+// the other way from the segments, continuing from the first chip (_0 to _11) onto the second (_12 to _23).
+// The ring is flat across the back, over the power socket and the jack, where three LEDs sit in a row:
+// ledmod_0 at one end and _23 and _22 after it. The frame treats all twenty-four as 15 degrees apart.
+const (
+	laserModules = 24
+	laserChip    = "lp5036"
+)
+
+// laserFrame is the Echo 4th gen's frame for twelve segments. Its LED k is at p = (24-k) mod 24 steps of
+// 15 degrees clockwise from ledmod_0, where the segments are 30 degrees apart: an LED at an even p is
+// segment p/2's own, and one at an odd p, halfway between two segments, shows each channel's average of
+// the two, so a segment lit alone still points where it is, with a half-bright LED either side of it.
+func laserFrame(vals []byte) []byte {
+	out := make([]byte, 3*laserModules)
+	for k := range laserModules {
+		p := (laserModules - k) % laserModules
+		seg := p / 2
+		for c := range 3 {
+			v := vals[3*seg+c]
+			if p%2 == 1 {
+				next := (seg + 1) % Segments
+				v = byte((int(v) + int(vals[3*next+c]) + 1) / 2)
+			}
+			out[3*k+c] = v
+		}
+	}
+	return out
+}
+
 func present(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
 
 // classFrame is the frame the class devices show for twelve segments: the segments themselves on a
-// ring, and on the bar each LED's share of them (LED k takes segments k*12/5 up to (k+1)*12/5), each
+// ring of twelve, the Echo 4th gen's twenty-four as laserFrame places them, and on the bar each LED's
+// share of them (LED k takes segments k*12/5 up to (k+1)*12/5), each
 // channel at the brightest any of its segments has it, as mixSegments does for the Echo Input's one
 // LED: what a ring shows at a segment stays as bright on the LED that covers it.
 func (r *Ring) classFrame(vals []byte) []byte {
 	n := len(r.classDirs)
 	if n == Segments {
 		return vals
+	}
+	if n == laserModules {
+		return laserFrame(vals)
 	}
 	out := make([]byte, 3*n)
 	for k := range n {
@@ -300,7 +340,8 @@ func (r *Ring) setClass(vals []byte) error {
 	return nil
 }
 
-// Class reports whether the ring is LED class devices: the Echo Dot 5th gen's twelve, or the Echo Pop's five.
+// Class reports whether the ring is LED class devices: the Echo Dot 5th gen's twelve, the Echo 4th gen's
+// twenty-four, or the Echo Pop's five.
 func (r *Ring) Class() bool { return r.classDirs != nil }
 
 // newSingle is the Echo Input's one LED at dir, when its three channels are there.

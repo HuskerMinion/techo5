@@ -27,7 +27,7 @@ jobs:
       - name: Build and vet
         working-directory: echod
         run: |
-          for tags in "" dot dot,donut dot,cannoli dot,cannoli,brownie dot,cannoli,churro spot panel; do
+          for tags in "" dot dot,donut dot,cannoli dot,cannoli,brownie dot,cannoli,brownie,laser dot,cannoli,churro spot panel; do
             echo "== tags: ${tags:-show}"
             go build -tags "$tags" ./...
             go vet -tags "$tags" ./...

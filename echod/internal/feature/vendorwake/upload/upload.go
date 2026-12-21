@@ -188,6 +188,7 @@ var boardKeys = map[string]string{
 	"cupcake":        "cupcake",
 	"cannoli":        "cannoli",
 	"brownie":        "brownie",
+	"laser":          "laser",
 	"churro":         "churro",
 }
 

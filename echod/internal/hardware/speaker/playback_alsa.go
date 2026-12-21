@@ -74,7 +74,7 @@ func openStream(m *alsa.Mixer, f cardFormat) (*alsa.Playback, error) {
 		format = alsa.FormatS24_LE
 	}
 	cfg := alsa.Config{
-		Channels:   Channels,
+		Channels:   f.chans(),
 		Rate:       f.rate,
 		Format:     format,
 		Bits:       f.bits,

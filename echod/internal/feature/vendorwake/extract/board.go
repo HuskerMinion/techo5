@@ -37,6 +37,7 @@ var boardDeviceNames = map[string][]string{
 	"cupcake":        {"cupcake"},
 	"cannoli":        {"cannoli"},
 	"brownie":        {"brownie"},
+	"laser":          {"laser"},  // unchecked: the Echo 4th gen, against no real file yet
 	"churro":         {"churro"}, // unchecked: the Echo Pop, against no real file yet
 }
 
