@@ -849,6 +849,9 @@ Show 5, Dot or Spot, with the unlock guides linked, what to check after each ste
 Windows, Linux and macOS. Once it's in Home Assistant, **[Setting it up](docs/setup.md)** covers
 photos, weather, cameras, music and the night settings, in order.
 
+**Have an Echo Show 5 or a 1st gen Show 8? The short version is [Putting TECHO5 on an Echo Show](docs/show-quick-start.md)**:
+four steps, from the unlock to Home Assistant.
+
 You need a Show 5 **unlocked, with LineageOS 18.1 running or its zip at hand** (the installer can put it on
 straight from TWRP, see [Getting started](docs/getting-started.md)) — 2nd gen with
 [amonet-cronos](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-2nd-gen-2021-cronos.4772596/)
