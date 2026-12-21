@@ -950,6 +950,9 @@ Things people have built on or around TECHO5 and shared in
 their authors' own projects, with their own licenses and support; add-ons are listed in the add-on
 catalog on each device's setup page instead.
 
+- [techo5-openhab](https://github.com/patrik-dev/techo5-openhab) (patrik-dev,
+  [D1112](https://github.com/HuskerMinion/techo5/discussions/1112)): an Echo Show for openHAB instead of
+  Home Assistant. It starts from rc.local and hands the Show back to TECHO5 if something goes wrong.
 - [techo5-controller](https://github.com/gsotti/techo5-controller) (gsotti,
   [D1108](https://github.com/HuskerMinion/techo5/discussions/1108)): one dashboard for a whole fleet:
   settings set once for every device, a model or a group, drift detection, and an audit log.
