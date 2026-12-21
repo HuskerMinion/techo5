@@ -35,9 +35,12 @@ const (
 // Doppler shift of 2v/c of the tone: 50 to 280 Hz at 32 kHz, and an arm or a turn of the head is
 // slower. Above motionTo nobody moves fast enough to be there, so what is in noiseFrom..noiseTo is the
 // noise the motion band is measured against: whatever leaks through from the music or the room
-// raises both together.
+// raises both together. The band starts above the 15.6 Hz bin: moving air from an open window 40 cm
+// away (curtains, the draft over the unit) puts its energy at 7 to 30 Hz around the tone, mostly in
+// that bin, and held Motion on; replayed from 20 Hz a window read 0 % at every sensitivity while a
+// person still filled half the blocks (#1077). Under 20 Hz is about 9 cm/s, slower than anyone moving.
 const (
-	motionFrom = 12.0
+	motionFrom = 20.0
 	motionTo   = 400.0
 	noiseFrom  = 500.0
 	noiseTo    = 900.0

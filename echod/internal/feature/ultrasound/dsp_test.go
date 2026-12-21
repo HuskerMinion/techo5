@@ -130,3 +130,18 @@ func TestThresholdsGoDownWithSensitivity(t *testing.T) {
 		t.Errorf("thresholds %.1f, %.1f, %.1f", thresholdFor(1), thresholdFor(50), thresholdFor(100))
 	}
 }
+
+// Moving air from an open window puts most of its energy in the 15.6 Hz bin beside the tone, which held
+// Motion on (#1077; his replay of real captures from 20 Hz read a window at 0 %): the motion band starts at
+// the next bin, 23.4 Hz, and a slow walk (60 Hz) still reads as movement at the least sensitive setting.
+func TestTheMotionBandLeavesTheDraftBinOut(t *testing.T) {
+	if first := math.Ceil(motionFrom / binHz); first != 3 {
+		t.Fatalf("the motion band starts at bin %v (%.1f Hz), not bin 3 (%.1f Hz)", first, first*binHz, 3*binHz)
+	}
+	walk := readings(t, 32000, room(32000, 4, 60, 4))
+	for _, r := range walk {
+		if r.motion < thresholdFor(1) {
+			t.Fatalf("a slow walk at 60 Hz reads only %.1f dB", r.motion)
+		}
+	}
+}
