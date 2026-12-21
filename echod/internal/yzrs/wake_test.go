@@ -104,9 +104,10 @@ func TestStandbyToggle(t *testing.T) {
 	off := image.NewRGBA(image.Rect(0, 0, 960, 480))
 	on := image.NewRGBA(image.Rect(0, 0, 960, 480))
 	f := Frame{Now: fixtureTime, Mode: ModeVoice}
-	r.Draw(off, f)
+	// drawScreen: the unshifted picture, so the switch is where it is tapped.
+	r.drawScreen(off, f)
 	f.Standby = true
-	r.Draw(on, f)
+	r.drawScreen(on, f)
 	inside, outside := 0, 0
 	for y := 0; y < 480; y++ {
 		for x := 0; x < 960; x++ {

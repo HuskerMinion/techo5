@@ -1,15 +1,12 @@
 package yzrs
 
 import (
-	"bytes"
-	"image"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"golang.org/x/image/font"
 )
 
 func post(n int, ago time.Duration, from, kind, text string) Post {
@@ -113,35 +110,6 @@ func TestPlainTextAndMissingGlyphs(t *testing.T) {
 	}
 }
 
-func TestWrapLinesLimits(t *testing.T) {
-	r, err := NewRenderer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	long := strings.Repeat("日本語の長い文章です。", 30)
-	for _, limit := range []int{railLines, museLines} {
-		lines := wrapLines(long, r.body, 268, limit)
-		if len(lines) != limit || !strings.HasSuffix(lines[limit-1], "…") {
-			t.Fatalf("%d-line limit: %q", limit, lines)
-		}
-		for _, ln := range lines {
-			if font.MeasureString(r.body, ln).Ceil() > 268 {
-				t.Fatalf("line too wide: %q", ln)
-			}
-			if strings.HasPrefix(ln, "。") {
-				t.Fatalf("line starts with a closing mark: %q", ln)
-			}
-		}
-	}
-	if lines := wrapLines("一行目\n二行目", r.body, 268, 3); len(lines) != 2 || lines[1] != "二行目" {
-		t.Fatalf("line break lost: %q", lines)
-	}
-	if lines := wrapLines("短い", r.body, 268, 3); len(lines) != 1 || strings.HasSuffix(lines[0], "…") {
-		t.Fatalf("short text clipped: %q", lines)
-	}
-}
-
 func TestRelativeTime(t *testing.T) {
 	now := time.Date(2026, 12, 3, 22, 30, 0, 0, JST)
 	for _, tc := range []struct {
@@ -157,122 +125,6 @@ func TestRelativeTime(t *testing.T) {
 	} {
 		if got := relativeTime(tc.ts, now); got != tc.want {
 			t.Fatalf("relativeTime(%v) = %q, want %q", tc.ts, got, tc.want)
-		}
-	}
-}
-
-func TestTimelineRailAndMuseDrawing(t *testing.T) {
-	r, err := NewRenderer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	for _, icon := range []*image.RGBA{r.museIcon, r.userIcon} {
-		b := opaqueBounds(icon)
-		if icon.Bounds().Dx() != iconSize || max(b.Dx(), b.Dy()) < iconSize-2 {
-			t.Fatalf("icon not about %dpx: %v", iconSize, b)
-		}
-	}
-	posts := SampleTimeline(fixtureTime)
-	draw := func(f Frame) *image.RGBA {
-		img := image.NewRGBA(image.Rect(0, 0, 960, 480))
-		r.Draw(img, f)
-		return img
-	}
-	base := Frame{Now: fixtureTime, Data: View{Status: "LIVE"}}
-	empty := draw(base)
-	base.Timeline = posts
-	full := draw(base)
-	// On CLOCK the posts only change the navy rail, and never in terracotta.
-	for y := 0; y < 480; y++ {
-		for x := 0; x < 960; x++ {
-			if empty.RGBAAt(x, y) != full.RGBAAt(x, y) && x < railLeft {
-				t.Fatalf("timeline drew in the clock zone at %d,%d", x, y)
-			}
-			if x >= railLeft && full.RGBAAt(x, y) == rust {
-				t.Fatalf("terracotta on the navy rail at %d,%d", x, y)
-			}
-		}
-	}
-	scrolled := base
-	scrolled.Scroll = 1
-	if bytes.Equal(full.Pix, draw(scrolled).Pix) {
-		t.Fatal("scrolling did not move the rail")
-	}
-	// MUSE: navy, the same posts full screen, and a visible PTT state.
-	base.Mode = ModeMuse
-	base.Voice = PTTView{Connected: true, Phase: "IDLE"}
-	idle := draw(base)
-	for _, phase := range []string{"LISTENING", "TRANSCRIBING"} {
-		base.Voice.Phase = phase
-		if bytes.Equal(idle.Pix, draw(base).Pix) {
-			t.Fatalf("PTT phase %s not visible on MUSE", phase)
-		}
-	}
-	// The dot alone shows the connection.
-	base.Voice = PTTView{Connected: false, Phase: "IDLE"}
-	off := draw(base)
-	base.Voice.Connected = true
-	on := draw(base)
-	dotBox := image.Rect(connectionDot.X-8, connectionDot.Y-8, connectionDot.X+9, connectionDot.Y+9)
-	header := image.Rect(130, 12, 400, 52)
-	for y := 0; y < 480; y++ {
-		for x := 0; x < 960; x++ {
-			p := image.Pt(x, y)
-			if on.RGBAAt(x, y) != off.RGBAAt(x, y) && !p.In(dotBox) && !p.In(header) {
-				t.Fatalf("connection changed pixels outside the dot at %d,%d", x, y)
-			}
-		}
-	}
-}
-
-func TestPhase2TouchTargets(t *testing.T) {
-	for i := range Modes {
-		b := NavBounds(i)
-		if b.Max.X > railLeft || b.Min.X < hudLeft+hudWidth {
-			t.Fatalf("tab %d leaves the clock zone: %v", i, b)
-		}
-	}
-	for _, dir := range []int{-1, 1} {
-		b := ScrollBounds(dir)
-		if b.Min.X < railLeft || !b.Min.Add(image.Pt(2, 2)).In(image.Rect(railLeft, 0, 960, 480)) {
-			t.Fatalf("scroll button outside the rail: %v", b)
-		}
-		if got, ok := ScrollAt(b.Min.X+5, b.Min.Y+5); !ok || got != dir {
-			t.Fatal("scroll button not tappable")
-		}
-		if _, ok := ModeAt(b.Min.X+5, b.Min.Y+5); ok {
-			t.Fatal("scroll button overlaps a tab")
-		}
-		if b.Overlaps(image.Rect(846, 0, 960, 60)) {
-			t.Fatal("scroll button overlaps SETUP")
-		}
-	}
-	if _, ok := ScrollAt(railArea.Min.X+50, railArea.Min.Y+50); ok {
-		t.Fatal("a card is a scroll target")
-	}
-	// Taps that missed on the device (2026-12-03) now reach the nearest target.
-	for _, tc := range []struct {
-		x, y, mode int
-	}{{306, 472, ModeClock}, {603, 425, ModeVoice}, {353, 400, ModeMuse}, {352, 400, ModeClock}} {
-		if m, ok := ModeAt(tc.x, tc.y); !ok || m != tc.mode {
-			t.Fatalf("tap %d,%d gave %d %v, want %d", tc.x, tc.y, m, ok, tc.mode)
-		}
-	}
-	if d, ok := ScrollAt(785, 470); !ok || d != -1 {
-		t.Fatal("tap beside the newer button missed")
-	}
-	if d, ok := ScrollAt(950, 405); !ok || d != 1 {
-		t.Fatal("tap beside the older button missed")
-	}
-	// Touch areas never overlap each other, the timeline cards or SETUP.
-	for y := 0; y < 480; y++ {
-		for x := 0; x < 960; x++ {
-			_, tab := ModeAt(x, y)
-			_, scroll := ScrollAt(x, y)
-			if tab && scroll || (tab || scroll) && (image.Pt(x, y).In(railArea) || image.Pt(x, y).In(image.Rect(846, 0, 960, 60))) {
-				t.Fatalf("touch areas overlap at %d,%d", x, y)
-			}
 		}
 	}
 }

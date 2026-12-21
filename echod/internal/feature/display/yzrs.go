@@ -3,12 +3,10 @@
 package display
 
 import (
-	"image"
 	"sync"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	feature "github.com/HuskerMinion/techo5/echod/internal/feature/yzrs"
-	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	core "github.com/HuskerMinion/techo5/echod/internal/yzrs"
 )
 
@@ -38,16 +36,12 @@ func (r *renderer) drawYZRS(s scene) bool {
 	return true
 }
 func (d *Display) yzrsTap(x, y int) {
-	// Phase 2: the 更新 button is gone; the timeline has newer/older buttons.
-	if dir, ok := core.ScrollAt(x, y); ok {
-		feature.Get().Scroll(dir)
-	}
 	feature.Get().TapWake(x, y)
 	feature.Get().TapStandby(x, y)
 	if mode, ok := core.ModeAt(x, y); ok {
 		feature.Get().Select(mode)
 	}
-	if image.Pt(x, y).In(image.Rect(846, 0, 960, 60)) {
+	if core.SetupAt(x, y) {
 		d.showSheet(true)
 	}
 	d.wake()
@@ -59,24 +53,4 @@ func (d *Display) yzrsTap(x, y int) {
 func yzrsStandby() bool {
 	f := feature.Get()
 	return f.Enabled() && f.StandbyOn()
-}
-
-// yzrsSwipe takes a vertical swipe that starts on the YZRS timeline below the top
-// band (phase 3A). It reports false for anything else, which stays upstream's:
-// the sheet from the top band, the deck from the bottom edge, the volume elsewhere.
-// Swipes arrive per notch with the point the finger went down, and a finger that
-// moved is never a tap, so no tab, SETUP or button fires from a swipe.
-func (d *Display) yzrsSwipe(g touch.Gesture) bool {
-	if g.Y < topEdge {
-		return false
-	}
-	dir := 1 // finger up: older posts come up
-	if g.Kind == touch.SwipeDown {
-		dir = -1
-	}
-	if !feature.Get().Swipe(g.X, g.Y, dir) {
-		return false
-	}
-	d.wake()
-	return true
 }

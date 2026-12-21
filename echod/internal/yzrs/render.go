@@ -1,61 +1,71 @@
 package yzrs
 
 import (
-	"bytes"
 	"embed"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
-	"image/png"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
-	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
-//go:embed assets/MPLUS1p-Regular.ttf assets/Inter-SemiBold.ttf assets/Inter-Medium.ttf assets/bird-techo5.png assets/bird-a1-inverse.png assets/ya-mark-inverse.png
+//go:embed assets/MPLUS1p-Regular.ttf assets/Inter-SemiBold.ttf assets/Inter-Medium.ttf assets/ya-mark-inverse.png assets/yzrs-garbage.json
 var assets embed.FS
 
-// Phase 2 (2026-12): TODAY is retired and the AI tab became MUSE. Only the
-// display changed; every lane is still received, validated and stored.
-var Modes = [3]string{"CLOCK", "MUSE", "VOICE"}
+// 2026-12-21: the MUSE tab and the right-hand timeline rail are retired. Only
+// the display changed; every lane (timeline included) is still received,
+// validated and stored.
+var Modes = [2]string{"CLOCK", "VOICE"}
 
 const (
 	ModeClock = iota
-	ModeMuse
 	ModeVoice
 )
 
-// hudLeft/hudWidth now only bound the bottom-left Vault status block. The left
-// Claude/Times rail was removed from the display in phase 1 (2026-12); the
-// claude and times lanes are still received, validated and stored.
+// hudLeft/hudWidth bound the bottom-left Vault status block.
 const hudLeft, hudWidth = 36, 176
 
-// Tab content spans the full width now that the left rail is gone.
-const contentLeft, contentWidth = 48, 864
+// Burn-in guard (2026-12-21): nothing is drawn to the right of contentRight.
+// From fadeLeft to the edge the finished frame fades to black, and the whole
+// picture drifts by up to pixelShiftMax pixels (see Draw).
+const (
+	contentLeft, contentRight = 48, 872
+	contentWidth              = contentRight - contentLeft
+	fadeLeft                  = 880
+	pixelShiftMax             = 2
+)
 
-// clockSize makes the digit glyph about 140px tall (Inter SemiBold "0").
-const clockSize = 190
+// CLOCK layout: the clock zone on the left, the garbage panel on the right.
+const (
+	zoneLeft, zoneRight   = 36, 568
+	panelLeft, panelRight = 584, contentRight
+)
+
+// clockSize makes the digit glyph about 130px tall (Inter SemiBold "0").
+const clockSize = 180
 
 // clockBaseline, dateBaseline and weatherBaseline lay out the CLOCK tab.
-const clockBaseline, dateBaseline, weatherBaseline = 232, 284, 334
+const clockBaseline, dateBaseline, weatherBaseline = 226, 280, 332
 
-// birdFrame is the outer size of the bird's square frame on screen. The source
-// image (109x108, frame about 77px) is only ever scaled down, never enlarged.
-const birdFrame, birdSourceFrame = 64, 77
-
-// birdOrigin places the scaled bird so its frame sits in the top-left corner,
-// beak pointing right towards the clock.
-var birdOrigin = image.Pt(14, -9)
+// markSize is the on-screen size of the small ya mark beside the title.
+const markSize = 30
 
 type Renderer struct {
 	normal, small, body, large, latin, latinSmall, title font.Face
-	bird, museIcon, userIcon                             *image.RGBA
-	timeline                                             timelineCache
+	kind, row, rowLatin                                  font.Face
+	mark                                                 *image.RGBA
+	garbage                                              *GarbageCalendar
+
+	// Draw composes on canvas, then copies it shifted onto the target.
+	mu     sync.Mutex
+	canvas *image.RGBA
 }
 
 func NewRenderer() (*Renderer, error) {
@@ -83,25 +93,27 @@ func NewRenderer() (*Renderer, error) {
 	if e != nil {
 		return nil, e
 	}
-	bird, e := loadBird()
+	mark, e := loadIcon("ya-mark-inverse.png", markSize)
 	if e != nil {
 		return nil, e
 	}
-	museIcon, e := loadIcon("bird-a1-inverse.png")
-	if e != nil {
-		return nil, e
+	r := &Renderer{mark: mark, canvas: image.NewRGBA(image.Rect(0, 0, 960, 480))}
+	// The calendar is checked by a test. If it ever failed to load, the panel
+	// says the data needs updating instead of taking the whole screen down.
+	if raw, e := assets.ReadFile("assets/yzrs-garbage.json"); e == nil {
+		if g, e := parseGarbage(raw); e == nil {
+			r.garbage = g
+		} else {
+			slog.Warn("yzrs garbage calendar unreadable")
+		}
 	}
-	userIcon, e := loadIcon("ya-mark-inverse.png")
-	if e != nil {
-		return nil, e
-	}
-	r := &Renderer{bird: bird, museIcon: museIcon, userIcon: userIcon}
 	for _, spec := range []struct {
 		source *opentype.Font
 		size   float64
 		target *font.Face
 	}{
 		{f, 24, &r.normal}, {f, 16, &r.small}, {f, 22, &r.body}, {clockFont, clockSize, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall}, {f, 64, &r.title},
+		{f, 20, &r.kind}, {f, 18, &r.row}, {labelFont, 18, &r.rowLatin},
 	} {
 		face, err := opentype.NewFace(spec.source, &opentype.FaceOptions{Size: spec.size, DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
@@ -113,30 +125,11 @@ func NewRenderer() (*Renderer, error) {
 	return r, nil
 }
 func (r *Renderer) Close() {
-	for _, face := range []font.Face{r.normal, r.small, r.body, r.large, r.latin, r.latinSmall, r.title} {
+	for _, face := range []font.Face{r.normal, r.small, r.body, r.large, r.latin, r.latinSmall, r.title, r.kind, r.row, r.rowLatin} {
 		if face != nil {
 			face.Close()
 		}
 	}
-}
-
-// loadBird decodes the techo5 bird mark (navy on transparent, cut from the
-// official logo sheet) and scales it once so its frame is birdFrame pixels.
-func loadBird() (*image.RGBA, error) {
-	raw, e := assets.ReadFile("assets/bird-techo5.png")
-	if e != nil {
-		return nil, e
-	}
-	src, e := png.Decode(bytes.NewReader(raw))
-	if e != nil {
-		return nil, e
-	}
-	b := src.Bounds()
-	w := (b.Dx()*birdFrame + birdSourceFrame/2) / birdSourceFrame
-	h := (b.Dy()*birdFrame + birdSourceFrame/2) / birdSourceFrame
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
-	return dst, nil
 }
 
 // Keep complete mixed/Japanese strings on the accepted Japanese face.
@@ -146,27 +139,30 @@ func (r *Renderer) faceFor(text string, face font.Face) font.Face {
 			return face
 		}
 	}
-	if face == r.normal {
+	switch face {
+	case r.normal:
 		return r.latin
-	}
-	if face == r.small {
+	case r.small:
 		return r.latinSmall
+	case r.row:
+		return r.rowLatin
 	}
 	return face
 }
 func (r *Renderer) HasGlyph(ch rune) bool { _, _, ok := r.normal.GlyphBounds(ch); return ok }
 
-// Yajirushi palette B (owner decision 2026-12-01). Every other colour below is
-// a tint of sumi ink over kinari paper, so no new hue is introduced. Shu
-// (#b5451b) is not used. From phase 2 the navy ground carries the timeline
-// (see timeline_render.go for its kinari tints).
-var paper = color.RGBA{0xf0, 0xeb, 0xe3, 255} // kinari ground
-var navy = color.RGBA{0x1b, 0x25, 0x30, 255}  // clock, headings, active tab, status
-var rust = color.RGBA{0xa6, 0x5f, 0x3f, 255}  // terracotta accent and selection
-var ink = color.RGBA{0x1c, 0x1a, 0x16, 255}   // sumi body text
-var muted = blendColor(ink, paper, 35)        // secondary text
-var rule = blendColor(ink, paper, 80)         // tile borders, empty ring track
-var tile = blendColor(ink, paper, 95)         // tile and button fill
+// Yajirushi palette B on a dark ground (owner decision 2026-12-21): text is
+// kinari paper, the accent is terracotta, lightened so it reads on the dark
+// ground. Every other colour is a tint of paper over ground, so no new hue is
+// introduced.
+var ground = color.RGBA{0x12, 0x18, 0x1f, 255}   // deep navy-sumi ground
+var paper = color.RGBA{0xf0, 0xeb, 0xe3, 255}    // kinari text
+var rust = color.RGBA{0xd9, 0x7e, 0x57, 255}     // terracotta for lines, marks and accents
+var rustDeep = color.RGBA{0xa9, 0x4f, 0x30, 255} // terracotta fill behind paper text
+var paperDim = blendColor(paper, ground, 38)     // secondary text
+var rule = blendColor(paper, ground, 80)         // borders, quiet dividers
+var tile = blendColor(paper, ground, 92)         // button fill
+var tabOn = blendColor(rustDeep, ground, 62)     // selected tab fill: dark, tinted terracotta
 
 func blendColor(a, b color.RGBA, weight int) color.RGBA {
 	return color.RGBA{
@@ -254,106 +250,136 @@ type Frame struct {
 	Voice    PTTView
 	Deck     string
 	Weather  Weather
-	Timeline []Post      // newest first
-	Scroll   int         // index of the first post shown
 	Route    RouteNotice // where the last keyword utterance went (phase 2B)
 	WakeOn   bool        // phase 3B: the wake word is listened for
 	WakeWord string      // phase 3B: the phrase on trial, for the VOICE tab
 	Standby  bool        // 2026-12-09: the screen is kept dark until tapped
 }
 
+// shiftWave is one coordinate of the burn-in drift; the two axes read it a
+// quarter turn apart, so the picture walks a small circle, one step a minute.
+var shiftWave = [8]int{0, 1, 2, 1, 0, -1, -2, -1}
+
+// pixelShift is how far the whole picture is moved at a time: at most
+// pixelShiftMax in each direction, a new position every minute. Touch areas
+// stay where they are; they are larger than the shift.
+func pixelShift(now time.Time) image.Point {
+	m := int(now.Unix() / 60)
+	return image.Pt(shiftWave[m%8], shiftWave[(m+2)%8])
+}
+
+// edgeFade[i] is how much of column fadeLeft+i is taken away (255 = black).
+var edgeFade = func() (a [960 - fadeLeft]uint8) {
+	n := len(a)
+	for i := range a {
+		t := float64(i+1) / float64(n)
+		a[i] = uint8(255*t*t*(3-2*t) + 0.5) // smoothstep: soft start, black at the edge
+	}
+	return
+}()
+
+// fadeEdge darkens the right edge towards black. It runs after the shift, so
+// the fade itself never moves.
+func fadeEdge(dst draw.Image) {
+	b := dst.Bounds()
+	if img, ok := dst.(*image.RGBA); ok {
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := max(fadeLeft, b.Min.X); x < min(960, b.Max.X); x++ {
+				keep := 255 - int(edgeFade[x-fadeLeft])
+				i := img.PixOffset(x, y)
+				img.Pix[i] = uint8(int(img.Pix[i]) * keep / 255)
+				img.Pix[i+1] = uint8(int(img.Pix[i+1]) * keep / 255)
+				img.Pix[i+2] = uint8(int(img.Pix[i+2]) * keep / 255)
+			}
+		}
+		return
+	}
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := max(fadeLeft, b.Min.X); x < min(960, b.Max.X); x++ {
+			keep := uint32(255 - int(edgeFade[x-fadeLeft]))
+			c := color.RGBAModel.Convert(dst.At(x, y)).(color.RGBA)
+			dst.Set(x, y, color.RGBA{uint8(uint32(c.R) * keep / 255), uint8(uint32(c.G) * keep / 255), uint8(uint32(c.B) * keep / 255), 255})
+		}
+	}
+}
+
 // Draw uses the same native raster path in the daemon and the PC screenshot tool.
 // Target dimensions are deliberately fixed: the accepted Show 5 design is 960 × 480.
+// The picture is composed off screen, copied shifted by pixelShift, and only then
+// is the right edge faded to black.
 func (r *Renderer) Draw(dst draw.Image, f Frame) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.drawScreen(r.canvas, f)
+	rect(dst, image.Rect(0, 0, 960, 480), ground)
+	draw.Draw(dst, r.canvas.Bounds().Add(pixelShift(f.Now)), r.canvas, image.Point{}, draw.Src)
+	fadeEdge(dst)
+}
+
+func (r *Renderer) drawScreen(dst draw.Image, f Frame) {
 	now := f.Now.In(JST)
 	mode := f.Mode
 	if mode < 0 || mode >= len(Modes) {
 		mode = ModeClock
 	}
-	// Two zones on CLOCK: kinari clock on the left, navy timeline on the right.
-	// MUSE is navy throughout, VOICE kinari throughout.
-	fg, dim := navy, muted
-	switch mode {
-	case ModeClock:
-		rect(dst, image.Rect(0, 0, railLeft, 480), paper)
-		rect(dst, image.Rect(railLeft, 0, 960, 480), navy)
-	case ModeMuse:
-		rect(dst, image.Rect(0, 0, 960, 480), navy)
-		fg, dim = paper, paperDim
-	default:
-		rect(dst, image.Rect(0, 0, 960, 480), paper)
-	}
-	switch mode {
-	case ModeClock:
-		// The bird is the face of the CLOCK screen; the name moves beside it.
-		draw.Draw(dst, r.bird.Bounds().Add(birdOrigin), r.bird, image.Point{}, draw.Over)
-		r.text(dst, 108, 42, 140, "YZRS / TECHO5", r.small, navy)
-		r.text(dst, 256, 42, railLeft-272, "PERSONAL DASHBOARD", r.small, muted)
-	case ModeVoice:
-		r.text(dst, hudLeft, 40, hudWidth, "YZRS / TECHO5", r.small, navy)
-		r.text(dst, 256, 42, 430, "PERSONAL DASHBOARD", r.small, muted)
-	}
-	// The connection dot and SETUP share the top right on every tab.
-	onNavy := mode != ModeVoice
-	r.drawConnection(dst, f.Voice.Connected, onNavy)
-	setupColor := color.Color(muted)
-	if onNavy {
-		setupColor = paperDim
-	}
-	r.text(dst, 856, 42, 86, "SETUP", r.small, setupColor)
-	r.text(dst, hudLeft, 422, hudWidth, vaultHUDStatus(f.Data.Status), r.small, fg)
+	rect(dst, image.Rect(0, 0, 960, 480), ground)
+	// The header is the same on both tabs.
+	draw.Draw(dst, r.mark.Bounds().Add(image.Pt(hudLeft, 14)), r.mark, image.Point{}, draw.Over)
+	r.text(dst, hudLeft+markSize+10, 42, 150, "YZRS / TECHO5", r.small, paper)
+	r.text(dst, 256, 42, 430, "PERSONAL DASHBOARD", r.small, paperDim)
+	// The connection dot and SETUP share the top right, inside contentRight.
+	r.drawConnection(dst, f.Voice.Connected)
+	r.text(dst, setupLabelX, 42, contentRight-setupLabelX, "SETUP", r.small, paperDim)
+	r.text(dst, hudLeft, 422, hudWidth, vaultHUDStatus(f.Data.Status), r.small, paper)
 	if f.Data.Snapshot != nil {
-		r.text(dst, hudLeft, 445, hudWidth, snapshotLabel(f.Data.Snapshot), r.small, dim)
+		r.text(dst, hudLeft, 445, hudWidth, snapshotLabel(f.Data.Snapshot), r.small, paperDim)
 	}
 	switch mode {
 	case ModeClock:
-		r.center(dst, 0, clockBaseline, railLeft, now.Format("15:04"), r.large, navy)
-		r.center(dst, 0, dateBaseline, railLeft, now.Format("2006年01月02日")+"  "+[]string{"日", "月", "火", "水", "木", "金", "土"}[now.Weekday()]+"曜日", r.normal, muted)
-		r.drawWeather(dst, f.Weather, now, railLeft)
-		r.drawRail(dst, f)
-	case ModeMuse:
-		r.drawMuse(dst, f)
+		zoneWidth := zoneRight - zoneLeft
+		r.center(dst, zoneLeft, clockBaseline, zoneWidth, now.Format("15:04"), r.large, paper)
+		r.center(dst, zoneLeft, dateBaseline, zoneWidth, now.Format("2006年01月02日")+"  "+weekdayJP[now.Weekday()]+"曜日", r.normal, paperDim)
+		r.drawWeather(dst, f.Weather, now, zoneLeft, zoneRight)
+		rect(dst, image.Rect(panelLeft-12, 76, panelLeft-11, 466), rule)
+		r.drawGarbage(dst, now)
 	case ModeVoice:
-		r.text(dst, contentLeft, 100, contentWidth, "VOICE / WINDOWS PTT", r.normal, navy)
+		r.text(dst, contentLeft, 100, contentWidth, "VOICE / WINDOWS PTT", r.normal, rust)
 		phase := f.Voice.Phase
 		if phase == "" {
 			phase = "IDLE"
 		}
-		r.text(dst, contentLeft, 165, contentWidth, phase, r.normal, ink)
+		r.text(dst, contentLeft, 165, contentWidth, phase, r.normal, paper)
 		status := "PC CLIENT UNAVAILABLE"
 		if f.Voice.Connected {
 			status = "PC CLIENT ACTIVE"
 		}
-		r.text(dst, contentLeft, 215, contentWidth, status, r.normal, muted)
-		r.text(dst, contentLeft, 260, contentWidth, "F8 を押して話す / 離して文字起こし", r.normal, ink)
-		r.text(dst, contentLeft, 310, contentWidth, "VOICE は Windows クライアントを起動します。", r.normal, muted)
+		r.text(dst, contentLeft, 215, contentWidth, status, r.normal, paperDim)
+		r.text(dst, contentLeft, 260, contentWidth, "F8 を押して話す / 離して文字起こし", r.normal, paper)
+		r.text(dst, contentLeft, 310, contentWidth, "VOICE は Windows クライアントを起動します。", r.normal, paperDim)
 		if label, ok := routeLabel(f.Route, f.Now); ok {
 			line := label
 			if f.Route.Text != "" {
 				line += "：" + f.Route.Text
 			}
 			// Short of the standby switch's caption on the right (2026-12-09).
-			r.text(dst, contentLeft, 356, standbyToggle.Min.X-contentLeft-24, line, r.normal, navy)
+			r.text(dst, contentLeft, 356, standbyToggle.Min.X-contentLeft-24, line, r.normal, rust)
 		}
 		r.drawWakeToggle(dst, f)
 		r.drawStandbyToggle(dst, f)
 	}
 	for i, name := range Modes {
 		box := NavBounds(i)
-		border, fill, iconColor, labelColor := rule, tile, muted, ink
-		if mode == ModeMuse {
-			border, fill, iconColor, labelColor = railRule, navyTile, paperDim, paper
-		}
+		iconColor, labelColor := paperDim, paperDim
 		if i == mode {
+			// Dark face, terracotta frame, kinari letters.
 			roundedRect(dst, box.Inset(-2), 14, rust)
-			border, fill, iconColor, labelColor = rust, paper, navy, navy
-			if mode == ModeMuse {
-				fill, iconColor, labelColor = navy, paper, paper
-			}
+			roundedRect(dst, box, 12, tabOn)
+			iconColor, labelColor = rust, paper
+		} else {
+			roundedRect(dst, box, 12, rule)
+			roundedRect(dst, box.Inset(1), 11, tile)
 		}
-		roundedRect(dst, box, 12, border)
-		roundedRect(dst, box.Inset(1), 11, fill)
-		drawNavIcon(dst, i, (box.Min.X+box.Max.X)/2, box.Min.Y+29, iconColor, fill)
+		drawNavIcon(dst, i, (box.Min.X+box.Max.X)/2, box.Min.Y+29, iconColor)
 		r.center(dst, box.Min.X, box.Min.Y+69, box.Dx(), name, r.small, labelColor)
 	}
 	if f.Voice.Wake {
@@ -361,13 +387,15 @@ func (r *Renderer) Draw(dst draw.Image, f Frame) {
 	}
 }
 
+var weekdayJP = [7]string{"日", "月", "火", "水", "木", "金", "土"}
+
 // NavBounds is the drawn tile; its touch area (navHit) is a little larger. The
-// three tabs stay inside the clock zone so they never cover the timeline.
+// two tabs sit to the left, right of the Vault status block.
 func NavBounds(mode int) image.Rectangle { return image.Rect(236+mode*124, 380, 346+mode*124, 466) }
 
 // navHit is where a tab answers a touch: the tile plus half of each gap, down to
-// the bottom edge of the screen, and for the last tab up to the rail. Taps just
-// outside a tile's edge were missed on the device (2026-12-03).
+// the bottom edge of the screen. Taps just outside a tile's edge were missed on
+// the device (2026-12-03).
 func navHit(mode int) image.Rectangle {
 	b := NavBounds(mode)
 	left, right := b.Min.X-7, b.Max.X+7
@@ -375,7 +403,7 @@ func navHit(mode int) image.Rectangle {
 		left = b.Min.X - 14
 	}
 	if mode == len(Modes)-1 {
-		right = railLeft
+		right = b.Max.X + 14
 	}
 	return image.Rect(left, b.Min.Y-8, right, 480)
 }

@@ -52,9 +52,9 @@ func main() {
 		check(png.Encode(f, img))
 		check(f.Close())
 	}
-	// Phase 2A: the timeline shows the same dummy posts as the device.
+	// 2026-12-21: two tabs, dark ground, garbage calendar; no timeline on screen.
 	base := yzrs.Frame{Now: now, Data: view, Voice: yzrs.PTTView{Connected: *connected, Phase: "IDLE"}, Deck: "UNAVAILABLE",
-		Timeline: yzrs.SampleTimeline(now)}
+		Weather: yzrs.Weather{Condition: "sunny", Temp: "13°C", Updated: now}}
 	for i, name := range yzrs.Modes {
 		frame := base
 		frame.Mode = i
@@ -91,44 +91,41 @@ func main() {
 		if view.Snapshot == nil {
 			check(fmt.Errorf("cases requires a validated snapshot fixture"))
 		}
+		at := func(name string, local time.Time, mutate func(*yzrs.Frame)) {
+			frame := base
+			frame.Now = local
+			frame.Weather = yzrs.Weather{Condition: "clear-night", Temp: "13°C", Updated: local}
+			if mutate != nil {
+				mutate(&frame)
+			}
+			render(name, frame)
+		}
+		day := func(y int, m time.Month, d, h, min int) time.Time { return time.Date(y, m, d, h, min, 0, 0, yzrs.JST) }
 		frame := base
-		frame.Scroll = 2
-		render("CLOCK-scrolled", frame)
-		frame = base
-		frame.Timeline = nil
-		render("CLOCK-empty-timeline", frame)
-		frame = base
 		frame.Voice.Connected = false
 		frame.Data.Status = "OFFLINE / LKG"
 		render("CLOCK-offline-lkg", frame)
-		for _, at := range []struct{ name, clock string }{{"CLOCK-0000", "00:00"}, {"CLOCK-2359", "23:59"}} {
-			frame = base
-			hm, _ := time.ParseInLocation("15:04", at.clock, yzrs.JST)
-			local := now.In(yzrs.JST)
-			frame.Now = time.Date(local.Year(), local.Month(), local.Day(), hm.Hour(), hm.Minute(), 0, 0, yzrs.JST)
-			frame.Timeline = yzrs.SampleTimeline(frame.Now)
-			frame.Weather = yzrs.Weather{Condition: "partlycloudy", Temp: "12°C", Updated: frame.Now.Add(-50 * time.Minute)}
-			render(at.name, frame)
+		// Garbage: before and after the 08:00 deadline, a three-kind day, the
+		// New Year exceptions, and dates outside the calendar (no guessing).
+		at("CLOCK-garbage-0759", day(2026, 12, 21, 7, 59), nil)
+		at("CLOCK-garbage-0800", day(2026, 12, 21, 8, 0), nil)
+		at("CLOCK-garbage-2304", day(2026, 12, 21, 23, 4), nil)
+		at("CLOCK-garbage-fri-three-kinds", day(2026, 12, 25, 6, 30), nil)
+		at("CLOCK-garbage-newyear", day(2026, 12, 30, 9, 0), nil)
+		at("CLOCK-garbage-last-days", day(2027, 3, 29, 9, 0), nil)
+		at("CLOCK-garbage-out-of-range", day(2027, 4, 3, 9, 0), nil)
+		at("CLOCK-0000", day(2026, 12, 22, 0, 0), nil)
+		at("CLOCK-2359", day(2026, 12, 22, 23, 59), nil)
+		// Pixel shift: consecutive minutes drift the whole picture.
+		for m := 0; m < 8; m += 4 {
+			at(fmt.Sprintf("CLOCK-shift-%d", m), day(2026, 12, 21, 12, m), nil)
 		}
 		frame = base
-		frame.Mode = yzrs.ModeMuse
-		frame.Voice = yzrs.PTTView{Connected: true, Phase: "LISTENING"}
-		render("MUSE-listening", frame)
-		frame.Voice.Phase = "TRANSCRIBING"
-		render("MUSE-transcribing", frame)
-		frame.Voice = yzrs.PTTView{Phase: "IDLE"}
-		render("MUSE-disconnected", frame)
 		frame.Voice = yzrs.PTTView{Connected: true, Phase: "IDLE"}
-		frame.Scroll = 6
-		render("MUSE-long-post", frame)
-		frame = base
-		frame.Mode = yzrs.ModeMuse
-		frame.Voice = yzrs.PTTView{Connected: true, Phase: "IDLE"}
-		frame.Route = yzrs.RouteNotice{Dest: "muse", Text: "明日の天気は？", At: now.Add(-3 * time.Second)}
-		render("MUSE-route-notice", frame)
-		frame.Mode = yzrs.ModeVoice
 		frame.Route = yzrs.RouteNotice{Dest: "memo", Text: "棚の奥行きは300mmで足りる", At: now.Add(-3 * time.Second)}
-		render("VOICE-route-notice", frame)
+		frame.Mode = yzrs.ModeVoice
+		frame.WakeOn, frame.WakeWord, frame.Standby = true, "Hey Jarvis", true
+		render("VOICE-route-notice-toggles-on", frame)
 		frame = base
 		frame.Mode = yzrs.ModeVoice
 		frame.Voice = yzrs.PTTView{Connected: true, Phase: "LISTENING"}
@@ -136,6 +133,9 @@ func main() {
 		render("VOICE-listening-fixture", frame)
 		frame.Voice.Phase = "TRANSCRIBING"
 		render("VOICE-transcribing-fixture", frame)
+		frame = base
+		frame.Voice = yzrs.PTTView{Connected: true, Phase: "LISTENING", Wake: true}
+		render("CLOCK-wake-listening-sign", frame)
 	}
 	fmt.Println("960x480 native frames rendered")
 }

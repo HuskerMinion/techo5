@@ -242,31 +242,6 @@ func replaceMissing(s string, has func(rune) bool) (string, int) {
 	return b.String(), count
 }
 
-// SampleTimeline is the dummy data for phase 2A. The device shows it only while
-// it has no received posts; it is never saved. Reception arrives in phase 2B.
-func SampleTimeline(now time.Time) []Post {
-	at := func(ago time.Duration, n uint64) (string, time.Time) {
-		ts := now.Add(-ago).Truncate(time.Second)
-		return ULID(ts, n), ts
-	}
-	var posts []Post
-	add := func(ago time.Duration, from, kind, text string) {
-		id, ts := at(ago, uint64(len(posts)+1))
-		posts = append(posts, Post{ID: id, TS: ts, From: from, Kind: kind, Text: text})
-	}
-	add(20*time.Second, "system", "event", "表示確認用のサンプル投稿です（フェーズ2A）。本物の投稿は2Bで届きます。")
-	add(4*time.Minute, "muse", "chat", "おかえりなさい。今日の **予定** は2件です。\n・14:00 打ち合わせ\n・18:30 買い物")
-	add(9*time.Minute, "user", "chat", "ミューズ、明日の朝に工具箱の整理をリマインドして")
-	add(52*time.Minute, "muse", "reminder", "リマインド：A1 mini のノズル掃除をする時間です。")
-	add(3*time.Hour, "system", "event", "A1 mini：印刷が完了しました（製図テンプレート v4、2時間14分）")
-	add(5*time.Hour, "user", "memo", "メモ：棚の奥行きは 300mm で足りる 👍")
-	add(26*time.Hour, "muse", "chat", "昨日の続きです。長い返事は右のレールでは3行まで、MUSE タブでは8行まで表示して、残りは省略記号で切ります。"+
-		"たとえば、この文章はわざと長くしてあります。改行のない長い段落でも、画面の幅に合わせて折り返されることを確かめるためのものです。"+
-		"ここから先は右レールでは見えません。MUSE タブで全体を読めるかどうかを確かめてください。最後の一文です。")
-	add(50*time.Hour, "system", "event", "cc：棚の寸法の監査が終わりました")
-	return posts
-}
-
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 // ULID encodes a millisecond time and an 80-bit tail in Crockford base32. The

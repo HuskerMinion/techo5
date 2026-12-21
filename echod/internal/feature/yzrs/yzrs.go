@@ -43,12 +43,8 @@ type Feature struct {
 	cfg          Settings
 	store        *core.Store
 	timeline     *core.Timeline
-	sample       []core.Post
 	ptt          *core.PTT
 	mode         int
-	scroll       int
-	scrollID     string // the post the timeline was left on, so new posts do not move it
-	scrolledAt   time.Time
 	route        core.RouteNotice
 	wakeWord     string // phase 3B: the phrase the wake listener runs
 	actionBusy   bool
@@ -115,23 +111,12 @@ func (f *Feature) Run(ctx context.Context) error {
 	store.Restore(time.Now())
 	timeline := core.NewTimeline(layout.StateDir + "/yzrs-timeline.json")
 	timeline.Restore(time.Now())
-	// Phase 2A has no reception yet: show dummy posts, never saved, only while
-	// the cache is empty. Phase 2B adds reception over the /ptt link.
-	var sample []core.Post
-	if len(timeline.Posts()) == 0 {
-		sample = core.SampleTimeline(time.Now())
-	}
 	if ptt != nil {
 		// Phase 2B: the PC bridge pushes posts and route notices on the /ptt link.
-		ptt.OnTimeline = func(posts []core.Post, sync bool) {
+		// 2026-12-21: the timeline is stored but no longer shown on screen.
+		ptt.OnTimeline = func(posts []core.Post, _ bool) {
 			if err := timeline.Add(time.Now(), posts...); err != nil {
 				slog.Warn("yzrs timeline cache write failed")
-			}
-			if sync {
-				// The bridge is the source now; the dummy posts never come back.
-				f.mu.Lock()
-				f.sample = nil
-				f.mu.Unlock()
 			}
 		}
 		ptt.OnRoute = func(dest, text string) {
@@ -145,7 +130,6 @@ func (f *Feature) Run(ctx context.Context) error {
 	f.ctx = inner
 	f.store = store
 	f.timeline = timeline
-	f.sample = sample
 	f.ptt = ptt
 	f.enabled = true
 	f.mu.Unlock()
@@ -185,20 +169,15 @@ func (f *Feature) Run(ctx context.Context) error {
 func (f *Feature) Frame(now time.Time) core.Frame {
 	f.mu.RLock()
 	st, p, mode, status, cfg := f.store, f.ptt, f.mode, f.actionStatus, f.cfg
-	scroll, scrollID, scrolledAt, route, wakeWord := f.scroll, f.scrollID, f.scrolledAt, f.route, f.wakeWord
+	route, wakeWord := f.route, f.wakeWord
 	f.mu.RUnlock()
 	v := core.Frame{Now: now, Mode: mode, Data: core.View{Status: "NO DATA"}, Deck: status}
 	if st != nil {
 		v.Data = st.View(now)
 	}
-	v.Timeline = f.posts()
 	v.Route = route
 	v.WakeOn, v.WakeWord = f.WakeOn(), wakeWord
 	v.Standby = f.StandbyOn()
-	// A scrolled timeline returns to the newest post after a quiet while.
-	if now.Sub(scrolledAt) < scrollHold {
-		v.Scroll = core.ScrollIndex(v.Timeline, scrollID, scroll)
-	}
 	if p != nil {
 		v.Voice = p.View()
 	}
@@ -219,44 +198,6 @@ func privateIPv4(s string) bool {
 	return ip != nil && ip.To4() != nil && ip.IsPrivate()
 }
 
-// scrollHold is how long the timeline stays scrolled back after the last tap or
-// swipe (60 seconds, owner decision 2026-12-04; it was 3 minutes).
-const scrollHold = 60 * time.Second
-
-func (f *Feature) posts() []core.Post {
-	f.mu.RLock()
-	tl, sample := f.timeline, f.sample
-	f.mu.RUnlock()
-	if tl != nil {
-		if posts := tl.Posts(); len(posts) > 0 {
-			return posts
-		}
-	}
-	return sample
-}
-
-// Scroll moves the timeline by one post: -1 newer, +1 older. VOICE has no
-// timeline, so its taps there do nothing.
-func (f *Feature) Scroll(dir int) {
-	posts := f.posts()
-	now := time.Now()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.mode == core.ModeVoice {
-		return
-	}
-	at := 0
-	if now.Sub(f.scrolledAt) < scrollHold {
-		at = core.ScrollIndex(posts, f.scrollID, f.scroll)
-	}
-	f.scroll = min(max(at+dir, 0), max(len(posts)-1, 0))
-	f.scrollID = ""
-	if f.scroll > 0 {
-		f.scrollID = posts[f.scroll].ID
-	}
-	f.scrolledAt = now
-}
-
 // TapWake switches the wake word when a tap on the tab on screen is on its switch.
 func (f *Feature) TapWake(x, y int) bool {
 	f.mu.RLock()
@@ -266,20 +207,6 @@ func (f *Feature) TapWake(x, y int) bool {
 		return false
 	}
 	f.ToggleWake()
-	return true
-}
-
-// Swipe scrolls by one post when a vertical swipe starts on the timeline of the
-// tab on screen, and reports whether it did. Finger up shows older posts (+1),
-// down newer (-1), as a list moves under the finger. Phase 3A.
-func (f *Feature) Swipe(x, y, dir int) bool {
-	f.mu.RLock()
-	mode := f.mode
-	f.mu.RUnlock()
-	if !core.TimelineAt(mode, x, y) {
-		return false
-	}
-	f.Scroll(dir)
 	return true
 }
 
@@ -327,7 +254,6 @@ func (f *Feature) Select(mode int) {
 	}
 	f.mu.Lock()
 	f.mode = mode
-	f.scroll, f.scrollID = 0, ""
 	f.mu.Unlock()
 	if mode == core.ModeVoice {
 		f.EnsureVoice()

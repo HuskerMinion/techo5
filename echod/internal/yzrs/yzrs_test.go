@@ -194,11 +194,11 @@ func TestNativeJapaneseRenderer(t *testing.T) {
 	}
 	raw := fixture(t)
 	s, _ := Parse(raw, fixtureTime)
-	// Grounds: CLOCK kinari and navy, MUSE navy, VOICE kinari.
-	for i, want := range [][2]color.RGBA{{paper, navy}, {navy, navy}, {paper, paper}} {
+	// Both tabs are dark; the bottom-right corner is faded to black.
+	for i := range Modes {
 		dst := image.NewRGBA(image.Rect(0, 0, 960, 480))
 		r.Draw(dst, Frame{Now: fixtureTime, Mode: i, Data: View{Snapshot: s, Status: "LIVE"}})
-		if dst.RGBAAt(0, 479) != want[0] || dst.RGBAAt(959, 479) != want[1] {
+		if dst.RGBAAt(0, 479) != ground || dst.RGBAAt(959, 479) != (color.RGBA{0, 0, 0, 255}) {
 			t.Fatalf("ground was not drawn on mode %d", i)
 		}
 	}
@@ -355,7 +355,7 @@ func BenchmarkNativeFrame(b *testing.B) {
 		b.Fatal(e)
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, 960, 480))
-	f := Frame{Now: fixtureTime, Mode: 1, Data: View{Snapshot: s, Status: "LIVE"}}
+	f := Frame{Now: fixtureTime, Mode: ModeVoice, Data: View{Snapshot: s, Status: "LIVE"}}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {

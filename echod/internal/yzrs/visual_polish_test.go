@@ -38,70 +38,63 @@ func TestVisualFontCoverageAndFit(t *testing.T) {
 			t.Errorf("HUD clips %q: %d", text, width)
 		}
 	}
-	// Phase 1 size kept in phase 2: the digit glyph itself (not the font size)
-	// must be 130-150px tall, now centred in the kinari clock zone.
+	// The digit glyph itself (not the font size) must be 120-150px tall, and
+	// every clock reading must sit inside the clock zone, between the header and
+	// the date line.
 	zero, _ := font.BoundString(r.large, "0")
-	if h := (zero.Max.Y - zero.Min.Y).Ceil(); h < 130 || h > 150 {
-		t.Errorf("clock digit height %dpx, want 130-150", h)
+	if h := (zero.Max.Y - zero.Min.Y).Ceil(); h < 120 || h > 150 {
+		t.Errorf("clock digit height %dpx, want 120-150", h)
 	}
-	birdBottom := birdOrigin.Y + r.bird.Bounds().Dy()
 	for _, text := range []string{"00:00", "08:35", "11:11", "12:34", "17:38", "23:59"} {
 		bounds, advance := font.BoundString(r.large, text)
-		left := max(0, (railLeft-advance.Ceil())/2)
-		// Curved digits may extend below the baseline; validate the actual
-		// clock area between the header and the date line.
-		if left+bounds.Min.X.Floor() < 12 || left+bounds.Max.X.Ceil() > railLeft-12 ||
-			clockBaseline+bounds.Min.Y.Floor() < max(80, birdBottom) || clockBaseline+bounds.Max.Y.Ceil() >= dateBaseline-24 {
+		left := zoneLeft + max(0, (zoneRight-zoneLeft-advance.Ceil())/2)
+		// Curved digits may extend below the baseline.
+		if left+bounds.Min.X.Floor() < zoneLeft-4 || left+bounds.Max.X.Ceil() > zoneRight+4 ||
+			clockBaseline+bounds.Min.Y.Floor() < 70 || clockBaseline+bounds.Max.Y.Ceil() >= dateBaseline-24 {
 			t.Errorf("clock glyph bounds do not fit: %q %v", text, bounds)
 		}
 	}
 }
 
-func TestBirdMarkSizeAndPalette(t *testing.T) {
+// 2026-12-21: no bird; the small ya mark (kinari on the dark ground) is the
+// header mark on both tabs, and the left side below the weather stays empty.
+func TestHeaderMarkAndLeftSide(t *testing.T) {
 	r, err := NewRenderer()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	// The bird is only ever scaled down from the sheet crop, to a 64px frame.
-	if b := r.bird.Bounds(); b.Dx() > 109 || b.Dx() < 85 || b.Dy() < 85 {
-		t.Fatalf("bird scaled to %v", b)
+	if b := r.mark.Bounds(); b.Dx() != markSize || b.Dy() != markSize {
+		t.Fatalf("header mark is %v", b)
 	}
+	for _, mode := range []int{ModeClock, ModeVoice} {
+		img := image.NewRGBA(image.Rect(0, 0, 960, 480))
+		r.drawScreen(img, Frame{Now: fixtureTime, Mode: mode, Data: View{Status: "NO DATA"}})
+		seen := false
+		for y := 10; y < 50 && !seen; y++ {
+			for x := hudLeft; x < hudLeft+markSize; x++ {
+				if img.RGBAAt(x, y) != ground {
+					seen = true
+					break
+				}
+			}
+		}
+		if !seen {
+			t.Fatalf("header mark missing on mode %d", mode)
+		}
+		if img.RGBAAt(5, 300) != ground {
+			t.Fatal("the left margin is not the ground")
+		}
+	}
+	// Under the weather line the left side is empty down to the Vault block.
 	img := image.NewRGBA(image.Rect(0, 0, 960, 480))
-	r.Draw(img, Frame{Now: fixtureTime, Data: View{Status: "NO DATA"}})
-	if img.RGBAAt(5, 300) != paper || img.RGBAAt(railLeft-1, 470) != paper || img.RGBAAt(railLeft, 470) != navy {
-		t.Fatal("CLOCK is not kinari on the left and navy on the right")
-	}
-	// The phase 1 left rail stays gone: under the weather line the left side is
-	// empty down to the status block and the tabs.
+	r.drawScreen(img, Frame{Now: fixtureTime, Data: View{Status: "NO DATA"}})
 	for y := 350; y < 410; y++ {
 		for x := 24; x < 220; x++ {
-			if img.RGBAAt(x, y) != paper {
+			if img.RGBAAt(x, y) != ground {
 				t.Fatalf("left rail remnant at %d,%d", x, y)
 			}
 		}
-	}
-	other := image.NewRGBA(img.Bounds())
-	r.Draw(other, Frame{Now: fixtureTime, Mode: ModeVoice, Data: View{Status: "NO DATA"}})
-	// The bird is the CLOCK face only: below the name label other tabs stay clear.
-	for y := 50; y < 78; y++ {
-		for x := 0; x < 100; x++ {
-			if other.RGBAAt(x, y) != paper {
-				t.Fatalf("bird drawn outside CLOCK at %d,%d", x, y)
-			}
-		}
-	}
-	birdSeen := false
-	for y := 50; y < 78 && !birdSeen; y++ {
-		for x := 0; x < 100; x++ {
-			if img.RGBAAt(x, y) != paper {
-				birdSeen = true
-				break
-			}
-		}
-	}
-	if !birdSeen {
-		t.Fatal("bird missing from CLOCK")
 	}
 }
 
