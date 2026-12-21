@@ -69,7 +69,7 @@ func fetchCustom(ctx context.Context) (Manifest, error) {
 		// Not wrapped: a manifest without its signature is a failure, never "nothing here".
 		return m, fmt.Errorf("update: the custom server's manifest has no signature: %v", err)
 	}
-	if err := verify(append([]byte(CustomDomain), body...), sig, customKey); err != nil {
+	if err := verifyBy(append([]byte(CustomDomain), body...), sig, customKey, "custom"); err != nil {
 		return m, fmt.Errorf("update: the custom server's manifest: %w", err)
 	}
 	if err := decodeManifest(body, url, &m); err != nil {
