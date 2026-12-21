@@ -13,8 +13,9 @@ import (
 // The 2nd gen Show 5 (cronos) on TECHO5's 6.18 kernel: the MAX98396 speaker amplifier is set by the daemon,
 // not by Amazon's HAL, and its power-on defaults are loud (Digital Volume 0 dB, Speaker Volume +15 dB).
 // Before any audio is fed the daemon writes the levels below and reads every one back; if one differs, or the
-// card has no MAX98396 controls (a TAS5805M or RT5616 board, not brought up on 6.18 yet), nothing plays.
-// On close the amplifier goes back to its minimum. (NOTES-CRONOS-SPEAKER.md, S3-S5.)
+// card has no MAX98396 controls, the TAS5805M setup is tried (cronosTASSet); with neither, nothing plays.
+// On close the MAX98396 goes back to its minimum; a TAS5805M board stays at the driver's level (0 dB plus the saved
+// speaker gain), as on 4.9. (NOTES-CRONOS-SPEAKER.md, S3-S5.)
 //
 // The operating levels are 4.9's own (Amazon's driver: safe mode off, Digital 0 dB, Speaker +15 dB), so a
 // volume step sounds the same on both kernels. With safe mode ON the chip plays at a fixed -18 dB and ignores
@@ -35,8 +36,9 @@ const (
 	cronosAmpPoll = time.Second
 )
 
-// errAmpUnsupported is a mainline cronos card without the MAX98396's controls.
-var errAmpUnsupported = errors.New("speaker: no MAX98396 controls on this card (amplifier not supported on 6.18 yet)")
+// errAmpUnsupported is a mainline cronos card without the MAX98396's controls (cronosAmpSet), or without either
+// supported amplifier (cronosTASSet). The 2nd gen Show 5 ships with one or the other.
+var errAmpUnsupported = errors.New("speaker: no MAX98396 or TAS5805M controls on this card (amplifier not supported on 6.18)")
 
 // ampMixer is what the amplifier setup needs from a mixer.
 type ampMixer interface {
@@ -108,6 +110,30 @@ func cronosAmpSet(m ampMixer, digital uint32) error {
 				return fmt.Errorf("speaker: %q value %d reads %d, not %d", l.name, i, g, l.v)
 			}
 		}
+	}
+	return nil
+}
+
+// cronosTASSet is the 6.18 setup of a cronos with the TAS5805M instead of the MAX98396 (techo5#1134). The 6.18
+// tas5805m driver loads its own profile (cronos-mono, -10.5 dB analog) and plays at its digital default, 110 =
+// 0 dB, the same level 4.9 starts at. The daemon only checks the control has the TAS5805M's scale (gainControlOn:
+// 110 is 0 dB, 1 dB steps), writes 0 dB and reads it back; the saved speaker gain is applied on top afterwards
+// (applySpeakerGain), as on 4.9. A card with neither amplifier is errAmpUnsupported; a mixer
+// that could not be read says nothing about the board, so that error goes back for a retry.
+func cronosTASSet(m ampMixer) error {
+	c, err := gainControlOn(m)
+	if ok, sure := gainAnswer(err); !ok {
+		if sure {
+			return errAmpUnsupported
+		}
+		return fmt.Errorf("speaker: amplifier controls: %w", err)
+	}
+	if err := m.Set(c, gainUnity); err != nil {
+		return fmt.Errorf("speaker: writing %q: %w", gainControl, err)
+	}
+	got, err := m.Get(c)
+	if err != nil || len(got) == 0 || got[0] != gainUnity {
+		return fmt.Errorf("speaker: %q reads %v (%v), not %d", gainControl, got, err, gainUnity)
 	}
 	return nil
 }

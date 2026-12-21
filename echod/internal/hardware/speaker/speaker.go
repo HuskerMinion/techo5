@@ -1057,11 +1057,19 @@ func (p *Player) Run(ctx context.Context) error {
 		if cronosMixer == nil {
 			return errors.New("speaker: the mixer is not held")
 		}
-		if err := cronosAmpSet(cronosMixer, cronosAmpDigital); err != nil {
+		err := cronosAmpSet(cronosMixer, cronosAmpDigital)
+		tas := false
+		if errors.Is(err, errAmpUnsupported) {
+			// No MAX98396: a TAS5805M board plays through the 6.18 tas5805m driver (techo5#1134).
+			if err = cronosTASSet(cronosMixer); err == nil {
+				tas = true
+			}
+		}
+		if err != nil {
 			// Nothing is fed: the amplifier's levels are not what they must be, or it is not one we set up.
 			_ = cronosAmpQuietNow(cronosMixer)
 			if errors.Is(err, errAmpUnsupported) {
-				// A board whose amplifier 6.18 does not drive yet: that will not change, so stay silent.
+				// A board with neither amplifier 6.18 drives: that will not change, so stay silent.
 				slog.Error("speaker: amplifier not supported; staying silent", "err", err)
 				<-ctx.Done()
 				return nil
@@ -1070,9 +1078,13 @@ func (p *Player) Run(ctx context.Context) error {
 			slog.Error("speaker: amplifier setup failed; silent until the player restarts", "err", err)
 			return err
 		}
-		slog.Info("speaker: amplifier set", "digital_control", cronosAmpDigital, "db", -63.5+0.5*float64(cronosAmpDigital),
-			"speaker_control", cronosAmpSpeaker, "safe_mode", false)
-		ampFault = make(chan error, 1)
+		if tas {
+			slog.Info("speaker: amplifier set", "amp", "TAS5805M", "control", gainControl, "value", gainUnity, "db", 0)
+		} else {
+			slog.Info("speaker: amplifier set", "digital_control", cronosAmpDigital, "db", -63.5+0.5*float64(cronosAmpDigital),
+				"speaker_control", cronosAmpSpeaker, "safe_mode", false)
+			ampFault = make(chan error, 1) // the MAX98396 levels are watched under playback; the TAS5805M's are the driver's
+		}
 	}
 	if !p.mainline && boardAmpSetup != nil {
 		if err := boardAmpSetup(heldAmpMixer(p)); err != nil {

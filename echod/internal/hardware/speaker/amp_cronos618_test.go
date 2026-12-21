@@ -229,3 +229,80 @@ func TestCronosAmpEmptyReadbackFails(t *testing.T) {
 		}
 	}
 }
+
+// fakeTASAmp is a cronos TAS5805M mixer: only the driver's gain control, 110 = 0 dB.
+type fakeTASAmp struct {
+	vals    map[string]uint32
+	ctl     alsa.Control
+	writes  []string
+	findErr error
+	stuck   bool
+}
+
+func newFakeTASAmp() *fakeTASAmp {
+	return &fakeTASAmp{vals: map[string]uint32{gainControl: 104},
+		ctl: alsa.Control{Name: gainControl, Type: alsa.TypeInteger, Count: 1, Min: 0, Max: 158, Step: 1}}
+}
+
+func (f *fakeTASAmp) Find(name string) (alsa.Control, error) {
+	if f.findErr != nil {
+		return alsa.Control{}, f.findErr
+	}
+	if name != gainControl {
+		return alsa.Control{}, fmt.Errorf("%w named %q", alsa.ErrNoControl, name)
+	}
+	return f.ctl, nil
+}
+
+func (f *fakeTASAmp) Get(c alsa.Control) ([]uint32, error) { return []uint32{f.vals[c.Name]}, nil }
+
+func (f *fakeTASAmp) Set(c alsa.Control, v uint32) error {
+	f.writes = append(f.writes, fmt.Sprintf("%s=%d", c.Name, v))
+	if !f.stuck {
+		f.vals[c.Name] = v
+	}
+	return nil
+}
+
+func TestCronosTAS5805M(t *testing.T) {
+	// The MAX98396 setup says unsupported and writes nothing; the TAS5805M setup writes 0 dB and reads it back.
+	f := newFakeTASAmp()
+	if err := cronosAmpSet(f, cronosAmpDigital); !errors.Is(err, errAmpUnsupported) || len(f.writes) != 0 {
+		t.Fatalf("MAX98396 setup on a TAS5805M card: err %v, writes %v", err, f.writes)
+	}
+	if err := cronosTASSet(f); err != nil || f.vals[gainControl] != gainUnity {
+		t.Fatalf("TAS5805M setup: err %v, value %d", err, f.vals[gainControl])
+	}
+	if want := []string{gainControl + "=110"}; fmt.Sprint(f.writes) != fmt.Sprint(want) {
+		t.Fatalf("writes %v, want %v", f.writes, want)
+	}
+	// A write that does not stick is an error (retried), not silence for good.
+	f = newFakeTASAmp()
+	f.stuck = true
+	if err := cronosTASSet(f); err == nil || errors.Is(err, errAmpUnsupported) {
+		t.Fatalf("a stuck gain: err %v", err)
+	}
+	// A control of another shape (not the TAS5805M's scale) is unsupported, and nothing is written.
+	f = newFakeTASAmp()
+	f.ctl.Max = 100
+	if err := cronosTASSet(f); !errors.Is(err, errAmpUnsupported) || len(f.writes) != 0 {
+		t.Fatalf("another scale: err %v, writes %v", err, f.writes)
+	}
+	// Neither amplifier: unsupported, nothing written.
+	m := newFakeMaxAmp()
+	m.missing = "Safe Mode Switch"
+	if err := cronosTASSet(m); !errors.Is(err, errAmpUnsupported) || len(m.writes) != 0 {
+		t.Fatalf("no amplifier: err %v, writes %v", err, m.writes)
+	}
+	// A mixer that cannot be read says nothing about the board: an error to retry, not unsupported.
+	f = newFakeTASAmp()
+	f.findErr = errors.New("ioctl failed")
+	if err := cronosTASSet(f); err == nil || errors.Is(err, errAmpUnsupported) {
+		t.Fatalf("unreadable mixer: err %v", err)
+	}
+	// The quiet path leaves a TAS5805M card alone.
+	f = newFakeTASAmp()
+	if err := cronosAmpQuietNow(f); !errors.Is(err, errAmpUnsupported) || len(f.writes) != 0 {
+		t.Fatalf("quiet on TAS5805M: err %v, writes %v", err, f.writes)
+	}
+}
