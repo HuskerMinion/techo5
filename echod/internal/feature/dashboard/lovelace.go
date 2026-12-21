@@ -1115,6 +1115,12 @@ func (c *compiler) conditions(v any, host string) []cond {
 				cd = cond{kind: "never"} // one the frontend's own check would refuse
 			}
 			c.need.clock = true
+			// after turns at its second; before holds through its own, and turns at the next.
+			for _, at := range []int{cd.after, cd.before + 1} {
+				if at%60 > 0 && cd.kind == "time" {
+					c.need.turns = append(c.need.turns, at)
+				}
+			}
 		case "and", "or", "not":
 			cd.subs = c.conditions(m["conditions"], host)
 		default:

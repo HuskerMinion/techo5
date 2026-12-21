@@ -264,8 +264,9 @@ type needs struct {
 	listing   []hass.Registered
 	forecasts []forecastWant
 	// clock is a card shown only at some times (a time condition): the page is looked at again each
-	// minute, as nothing from Home Assistant says when its time comes.
+	// minute, and at the moments in turns, as nothing from Home Assistant says when its time comes.
 	clock bool
+	turns []int // seconds into the day a time condition turns at, when that is within a minute
 }
 
 // forecastWant is a weather entity's forecast of a kind (daily, hourly, twice_daily) a card shows.
@@ -930,7 +931,7 @@ func (s *session) once() error {
 		s.followForecast(fctx, ctx, live, w)
 	}
 	if need.clock {
-		s.followClock(ctx, live)
+		s.followClock(ctx, live, need.turns)
 	}
 	// A dashboard saved in Home Assistant's editor is read again: the connection is closed, and run
 	// opens a new one, which loads it as it now is.
@@ -1000,22 +1001,34 @@ func (s *session) followForecast(subscribing, conn context.Context, live *hass.L
 }
 
 // followClock draws the page again at the start of each minute while the connection lasts, for the
-// cards a time condition shows: their times are written to the minute, as a rule, and nothing from
-// Home Assistant says when one comes.
-func (s *session) followClock(conn context.Context, live *hass.Live) {
+// cards a time condition shows, and at turns, the times one gives to the second: nothing from Home
+// Assistant says when one comes.
+func (s *session) followClock(conn context.Context, live *hass.Live, turns []int) {
 	safe.Go("dashboard clock", func() {
 		for {
-			now := time.Now()
 			select {
 			case <-conn.Done():
 				return
 			case <-live.Done():
 				return
-			case <-time.After(now.Truncate(time.Minute).Add(time.Minute).Sub(now)):
+			case <-time.After(untilTurn(time.Now(), turns)):
 			}
 			s.publishSoon()
 		}
 	})
+}
+
+// untilTurn is how long from now to the next time a time condition may turn: the start of the next
+// minute, or a moment in turns (seconds into the day) before it.
+func untilTurn(now time.Time, turns []int) time.Duration {
+	next := now.Truncate(time.Minute).Add(time.Minute)
+	for _, at := range turns {
+		t := time.Date(now.Year(), now.Month(), now.Day(), at/3600, at/60%60, at%60, 0, now.Location())
+		if t.After(now) && t.Before(next) {
+			next = t
+		}
+	}
+	return next.Sub(now)
 }
 
 // forecastRead reads a forecast once; a variable so that a test can stand in for Home Assistant.

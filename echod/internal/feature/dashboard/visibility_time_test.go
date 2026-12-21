@@ -4,6 +4,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 )
@@ -49,5 +50,32 @@ func TestATimeConditionHoldsInItsHours(t *testing.T) {
 		if !c.need.clock {
 			t.Errorf("%s: the page is not looked at again as time passes", tc.cond)
 		}
+	}
+}
+
+// A time given to the second is looked at then, not at the next minute: a card shown from 10:00:10 to
+// 10:00:20 is drawn at both ends.
+func TestATimeWithSecondsIsLookedAtThen(t *testing.T) {
+	var m any
+	if err := json.Unmarshal([]byte(`{"condition": "or", "conditions": [
+		{"condition": "time", "after": "10:00:10", "before": "10:00:20"},
+		{"condition": "time", "after": "18:00"}, {"condition": "time", "after": "bad:10"}]}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+	conds := c.conditions([]any{m}, "")
+	now := time.Date(2026, 12, 21, 9, 59, 30, 0, time.Local)
+	var shown []string
+	for range 5 {
+		now = now.Add(untilTurn(now, c.need.turns))
+		s := now.Format("15:04:05")
+		if all(conds, look{now: now}) {
+			s += " shown"
+		}
+		shown = append(shown, s)
+	}
+	want := []string{"10:00:00", "10:00:10 shown", "10:00:21", "10:01:00", "10:02:00"}
+	if !slices.Equal(shown, want) {
+		t.Errorf("looked at %q, want %q", shown, want)
 	}
 }
