@@ -71,10 +71,24 @@ func fakeClimate(t *testing.T) (set *[][3]any, modes *[][2]string) {
 	return set, modes
 }
 
+// climateWake is a redraw the sheet asked for, after how long (climateAfter); climateWakes holds them
+// while fakeClimatePresets stands in, so no test leaves a timer running.
+type climateWake struct {
+	after time.Duration
+	then  func()
+}
+
+var climateWakes []climateWake
+
 // fakeClimatePresets is fakeClimate with the presets it asks for too.
 func fakeClimatePresets(t *testing.T) (set *[][3]any, modes, presets *[][2]string) {
 	set, modes, presets = &[][3]any{}, &[][2]string{}, &[][2]string{}
-	prevNow, prevSet, prevMode, prevPreset := climateNow, climateSet, climateMode, climatePreset
+	prevNow, prevSet, prevMode, prevPreset, prevAfter := climateNow, climateSet, climateMode, climatePreset, climateAfter
+	climateWakes = nil
+	climateAfter = func(after time.Duration, then func()) *time.Timer {
+		climateWakes = append(climateWakes, climateWake{after, then})
+		return nil
+	}
 	climateNow = func(entity string) (dashboard.ClimateNow, bool) {
 		c, ok := climateStates[entity]
 		return c, ok
@@ -82,7 +96,10 @@ func fakeClimatePresets(t *testing.T) (set *[][3]any, modes, presets *[][2]strin
 	climateSet = func(entity string, low, high float64) { *set = append(*set, [3]any{entity, low, high}) }
 	climateMode = func(entity, mode string) { *modes = append(*modes, [2]string{entity, mode}) }
 	climatePreset = func(entity, preset string) { *presets = append(*presets, [2]string{entity, preset}) }
-	t.Cleanup(func() { climateNow, climateSet, climateMode, climatePreset = prevNow, prevSet, prevMode, prevPreset })
+	t.Cleanup(func() {
+		climateNow, climateSet, climateMode, climatePreset, climateAfter = prevNow, prevSet, prevMode, prevPreset, prevAfter
+		climateWakes = nil
+	})
 	return set, modes, presets
 }
 
@@ -475,5 +492,232 @@ func TestAPresetThatMovedSinceItWasDrawnIsNotAsked(t *testing.T) {
 	tapPart(t, d, zones, climatePartPreset, 3)
 	if len(*presets) != 0 {
 		t.Errorf("a tap on a moved preset asked %v, want nothing", *presets)
+	}
+}
+
+// A preset tapped on a sheet is lit at once, and stays lit while what it set runs though Home Assistant
+// names it otherwise (a Wiser room's "Boost 59m" for the Boost 1h tapped), the sheet put away and
+// opened again too; it goes out when Home Assistant says the room is on no preset, and once the
+// preset has run as long as its name says. A preset Home Assistant says it is on, one of the chips, is
+// the one lit.
+func TestATappedPresetStaysLitWhileItRuns(t *testing.T) {
+	fakeClimatePresets(t)
+	at := time.Date(2026, 12, 15, 21, 0, 0, 0, time.Local)
+	prevClock, prevNow := climateClock, climateNow
+	climateClock = func() time.Time { return at }
+	says := "none"
+	climateNow = func(entity string) (dashboard.ClimateNow, bool) {
+		c, ok := prevNow(entity)
+		if entity == "climate.study" {
+			c.Preset = says
+		}
+		return c, ok
+	}
+	t.Cleanup(func() { climateClock, climateNow = prevClock, prevNow })
+
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.study", "Study") {
+		t.Fatal("the study's sheet did not open")
+	}
+	lit := func() string { return d.climateViewNow().lit }
+	if got := lit(); got != "" {
+		t.Fatalf("on no preset, %q is lit", got)
+	}
+	img, zones, _ := drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 3) // Boost 1h
+	if got := lit(); got != "boost_1h" {
+		t.Fatalf("just tapped, %q is lit, want boost_1h", got)
+	}
+
+	// Home Assistant says the boost, in words none of the chips has; the chip tapped is drawn lit, as
+	// the mode the room is in is.
+	at, says = at.Add(5*time.Minute), "Boost 55m"
+	if got := lit(); got != "boost_1h" {
+		t.Fatalf("five minutes into the boost, %q is lit, want boost_1h", got)
+	}
+	img, zones, _ = drawnClimate(t, d)
+	fill := func(kind, index int) color.RGBA {
+		for _, z := range zones {
+			if z.kind == kind && z.index == index {
+				return img.RGBAAt(z.r.Min.X+z.r.Dx()/8, z.r.Min.Y+z.r.Dy()/2)
+			}
+		}
+		t.Fatalf("no part %d/%d", kind, index)
+		return color.RGBA{}
+	}
+	if boost, other, mode := fill(climatePartPreset, 3), fill(climatePartPreset, 2), fill(climatePartMode, 1); boost != mode || other == mode {
+		t.Errorf("Boost 1h %v and Boost 30m %v, want Boost 1h lit as the mode it is in %v and the other not", boost, other, mode)
+	}
+
+	// Put away and opened again, it is still lit.
+	d.mu.Lock()
+	d.dashClimate = nil
+	d.mu.Unlock()
+	d.openClimate("climate.study", "Study")
+	if got := lit(); got != "boost_1h" {
+		t.Errorf("opened again, %q is lit, want boost_1h", got)
+	}
+
+	// Past its hour, a boost Home Assistant still says (one set elsewhere since) does not light it.
+	at = at.Add(time.Hour)
+	if got := lit(); got != "" {
+		t.Errorf("an hour and five minutes on, %q is lit", got)
+	}
+
+	// Tapped again, then cancelled elsewhere: on no preset, nothing is lit.
+	_, zones, _ = drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 3)
+	at, says = at.Add(time.Minute), "none"
+	if got := lit(); got != "" {
+		t.Errorf("cancelled, %q is lit", got)
+	}
+
+	// A preset Home Assistant says, one of the chips, is the one lit, once the tap is not just made.
+	d.openClimate("climate.loft", "")
+	_, zones, _ = drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 2) // away
+	if got := lit(); got != "away" {
+		t.Errorf("just tapped on the loft, %q is lit, want away", got)
+	}
+	at = at.Add(time.Minute)
+	if got := lit(); got != "eco" {
+		t.Errorf("a minute on, with Home Assistant still saying eco, %q is lit, want eco", got)
+	}
+}
+
+func TestAPresetSaysHowLongItLasts(t *testing.T) {
+	for preset, want := range map[string]time.Duration{
+		"boost_30m": 30 * time.Minute, "boost_1h": time.Hour, "boost_3h": 3 * time.Hour,
+		"boost_90min": 90 * time.Minute, "boost_45mins": 45 * time.Minute, "boost_30_minutes": 30 * time.Minute,
+		"Boost 2 hours": 2 * time.Hour, "boost_1hr": time.Hour, "boost_2hrs": 2 * time.Hour, "boost_1h30m": 90 * time.Minute,
+		"eco": 0, "boost": 0, "away": 0, "comfort_2": 0,
+	} {
+		got, ok := presetLasts(preset)
+		if got != want || ok != (want != 0) {
+			t.Errorf("presetLasts(%q) = %v, %v; want %v", preset, got, ok, want)
+		}
+	}
+}
+
+// followTap walks a tap through what Home Assistant says after it, a step at a time, and says which
+// chip is lit at each.
+func followTap(tap climateTap, steps []climateStep) []string {
+	var lit []string
+	for _, s := range steps {
+		c := dashboard.ClimateNow{State: "heat", Presets: []string{"none", "eco", "away", "boost_30m", "boost_1h", "boost_2h"}, Preset: s.says}
+		if s.state != "" {
+			c.State = s.state
+		}
+		var l string
+		l, tap = tap.follow(c, tap.at.Add(s.at))
+		lit = append(lit, l)
+	}
+	return lit
+}
+
+// climateStep is what Home Assistant says a thermostat is on, so long after a tap.
+type climateStep struct {
+	at    time.Duration
+	says  string
+	state string // "" for heat
+}
+
+// A preset whose name says no length goes out once Home Assistant says anything else after it, and
+// stays out: it does not come back lit when the same words come back.
+func TestAPresetWithNoLengthGoesOutWhenItChanges(t *testing.T) {
+	tap := climateTap{preset: "away", at: time.Date(2026, 12, 17, 9, 0, 0, 0, time.Local), before: ""}
+	got := followTap(tap, []climateStep{
+		{5 * time.Second, "Away until 18:00", ""},
+		{time.Hour, "Away until 18:00", ""},
+		{2 * time.Hour, "Holiday", ""},
+		{3 * time.Hour, "Away until 18:00", ""},
+	})
+	if want := []string{"away", "away", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("lit %q, want %q", got, want)
+	}
+	// Turned off, it goes out too.
+	got = followTap(tap, []climateStep{{5 * time.Second, "Away until 18:00", ""}, {time.Minute, "Away until 18:00", "off"}, {2 * time.Minute, "Away until 18:00", ""}})
+	if want := []string{"away", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("turned off and on, lit %q, want %q", got, want)
+	}
+}
+
+// A tap Home Assistant doesn't take goes out once the 10 seconds are up: the room still says the boost
+// set at the wall, counting down, as before the tap. One it does take, over a boost already running,
+// says more time than before, and stays lit.
+func TestARefusedPresetTapGoesOut(t *testing.T) {
+	tap := climateTap{preset: "boost_1h", at: time.Date(2026, 12, 17, 9, 0, 0, 0, time.Local), before: "Boost 42m"}
+	got := followTap(tap, []climateStep{
+		{3 * time.Second, "Boost 42m", ""},
+		{8 * time.Second, "Boost 41m", ""},
+		{11 * time.Second, "Boost 41m", ""},
+		{20 * time.Minute, "Boost 21m", ""},
+	})
+	if want := []string{"boost_1h", "boost_1h", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("refused, lit %q, want %q", got, want)
+	}
+	got = followTap(tap, []climateStep{
+		{3 * time.Second, "Boost 59m", ""},
+		{11 * time.Second, "Boost 59m", ""},
+		{2 * time.Minute, "Boost 58m", ""},
+	})
+	if want := []string{"boost_1h", "boost_1h", "boost_1h"}; !slices.Equal(got, want) {
+		t.Errorf("taken over a boost running, lit %q, want %q", got, want)
+	}
+	// Nothing said at all, as when Home Assistant is away: out once the 10 seconds are up.
+	got = followTap(climateTap{preset: "away", at: tap.at}, []climateStep{{5 * time.Second, "", ""}, {11 * time.Second, "", ""}})
+	if want := []string{"away", ""}; !slices.Equal(got, want) {
+		t.Errorf("unanswered, lit %q, want %q", got, want)
+	}
+}
+
+// A boost counting down stays lit through its hours and minutes ("Boost 1h 59m", "Boost 58m"), and goes
+// out when the same boost is said with more time left (set again, elsewhere) or ends.
+func TestABoostCountingDownStaysLitUntilItEnds(t *testing.T) {
+	tap := climateTap{preset: "boost_2h", at: time.Date(2026, 12, 17, 9, 0, 0, 0, time.Local), before: "none"}
+	got := followTap(tap, []climateStep{
+		{4 * time.Second, "Boost 1h 59m", ""},
+		{time.Hour + time.Minute, "Boost 58m", ""},
+		{time.Hour + 2*time.Minute, "Boost 2h", ""},
+		{time.Hour + 3*time.Minute, "Boost 1h 59m", ""},
+	})
+	if want := []string{"boost_2h", "boost_2h", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("set again elsewhere, lit %q, want %q", got, want)
+	}
+	// Run out, the room says none, one of its chips, which is the one lit.
+	got = followTap(tap, []climateStep{{4 * time.Second, "Boost 1h 59m", ""}, {2 * time.Hour, "none", ""}})
+	if want := []string{"boost_2h", "none"}; !slices.Equal(got, want) {
+		t.Errorf("run out, lit %q, want %q", got, want)
+	}
+}
+
+// A tapped chip can go out with nothing from Home Assistant to draw the sheet again (a tap it never
+// answers), so a tap asks for the sheet to be drawn again once the 10 seconds are up, and once what a
+// preset's name says it lasts is over.
+func TestTheSheetIsDrawnAgainWhenATappedChipMayGoOut(t *testing.T) {
+	fakeClimatePresets(t)
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+	if !d.openClimate("climate.study", "Study") {
+		t.Fatal("the study's sheet did not open")
+	}
+	_, zones, _ := drawnClimate(t, d)
+	tapPart(t, d, zones, climatePartPreset, 3) // Boost 1h
+	var afters []time.Duration
+	for _, w := range climateWakes {
+		afters = append(afters, w.after)
+	}
+	want := []time.Duration{climateTapFresh + 50*time.Millisecond, time.Hour + time.Minute + 50*time.Millisecond}
+	if !slices.Equal(afters, want) {
+		t.Fatalf("drawn again after %v, want %v", afters, want)
+	}
+	select {
+	case <-d.poke:
+	default:
+	}
+	climateWakes[0].then()
+	select {
+	case <-d.poke:
+	default:
+		t.Error("the redraw asked for does not wake the screen")
 	}
 }

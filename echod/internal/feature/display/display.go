@@ -288,6 +288,7 @@ type Display struct {
 	dashColor     *dashboard.LightColor // the color sheet, while it is up
 	dashMedia     *mediaSheet           // the media sheet, while it is up
 	dashClimate   *climateSheet         // the thermostat sheet, while it is up
+	climateTaps   map[string]climateTap // the preset last tapped on each thermostat's sheet (follow)
 	dashFan       *fanSheet             // the fan sheet, while it is up
 	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
 	dashVacuum    *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
