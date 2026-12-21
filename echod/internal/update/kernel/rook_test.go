@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -672,5 +673,29 @@ func TestRecorded49Refusals(t *testing.T) {
 	writeFile(cr.p.file(unit49File), []byte(sha(c)+"\n"))
 	if cr.p.valid49(c) || cr.p.mayOverwrite(c) == nil {
 		t.Error("a cronos took a recorded image; it has pins only")
+	}
+}
+
+// A return to 4.9 cut off after its mark leaves 6.18 running with 4.9 chosen: no 6.18 kernel is written, what is
+// said names no command the Spot lacks, and running the return again finishes it.
+func TestRookChosen49NamesItsOwnWayAndFinishes(t *testing.T) {
+	old49 := mkRook49Image(t, "4.9")
+	pinRook(t, old49)
+	first := mkRookImage(t, "6.18.a")
+	r := newRookRig(t, first, old49)
+	if err := writeFile(r.p.file(chose49), []byte("the owner chose 4.9\n")); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := Prepare(r.p, rookSlotWith(t, mkRookImage(t, "6.18.b")), "618")
+	if ok || !errors.Is(err, errChose49) || !r.holds(first) || r.state() != "" {
+		t.Fatalf("Prepare = %v, %v; state %q", ok, err, r.state())
+	}
+	for what, said := range map[string]string{"Prepare": err.Error(), "Status": Status(r.p)} {
+		if !strings.Contains(said, "6.18 installer") || strings.Contains(said, "--to-6.18") {
+			t.Fatalf("%s says: %s", what, said)
+		}
+	}
+	if err := RestoreTo49(r.p); err != nil || !r.holds(old49) || !r.p.Chose49() {
+		t.Fatalf("running it again: %v, chose %v", err, r.p.Chose49())
 	}
 }

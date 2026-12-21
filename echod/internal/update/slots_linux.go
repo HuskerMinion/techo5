@@ -129,6 +129,11 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	}
 	// A kernel on trial (athena, update/kernel) has its tries to use first: a new slot on trial with it
 	// would share its boots, and a bad kernel would take the slot down with it.
+	if !pair && layout.Board == rookBoard && kernel.OnTrial(kernel.Default) {
+		// A Spot on 4.9 has a kernel trial only from the 6.18 installer, cut off after it seeded one. The trial
+		// never settles here, and the Show 5's restore --to-6.18 below is no command of the Spot's.
+		return fmt.Errorf("update: a move to 6.18 was begun and not finished; run the Linux 6.18 installer from a computer with --abort to stay on 4.9, and then once more without it if you want 6.18; %s waits until then", m.Version)
+	}
 	if kernel.BackTo618Unfinished(kernel.Default) {
 		// On 6.18 this is the trial 'restore --to-6.18' started, running as it should: both commands below refuse
 		// there, and the update only has to wait for the trial to settle.
@@ -282,6 +287,9 @@ var runningBuild = func() string {
 	return string(bytes.TrimSpace(b))
 }
 
+// rookBoard is the Echo Spot's name in layout.Board.
+const rookBoard = "rook"
+
 // pair618Board is a board that runs TECHO5's 6.18 kernel from the slot pair 618/618b: its kernel's
 // paths, and the rootfs key its pair takes.
 type pair618Board struct {
@@ -363,7 +371,7 @@ func pairInstallOK(booted, key string) error {
 	if kernel.Chose49(kernel.Default) {
 		// Seen on 6.18 only when 'restore --to-4.9' was cut off after its mark and before the 4.9 image went back
 		// (it writes the mark first): running it again finishes going to 4.9.
-		return errors.New("update: 4.9 was chosen by the owner (chose-4.9); no 6.18 slot is installed until `techo5 tools kernel restore --to-6.18`, or run `techo5 tools kernel restore --to-4.9` again to finish going to 4.9")
+		return fmt.Errorf("update: 4.9 was chosen by the owner (chose-4.9); no 6.18 slot is installed until %s, or run `techo5 tools kernel restore --to-4.9` again to finish going to 4.9", b.kernel.Board.To618())
 	}
 	// Before slotctl install empties the other slot: that slot holds the kernel the previous image (prev.img)
 	// belongs to, which a kernel rollback needs, and a failed or unreadable kernel state is not one to build on.

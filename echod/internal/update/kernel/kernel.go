@@ -53,8 +53,9 @@
 //	            it active again (Prepare, revertSlot); removed when the kernel settles
 //	way-back-4.9.img  6.18 pair: the pinned 4.9 image, kept once the first 6.18 update replaced it in
 //	            prev.img (nothing writes it back by itself; it is the host's way back to 4.9)
-//	chose-4.9   cronos: the owner chose 4.9 (restore --to-4.9); while it is there no 6.18 kernel is
-//	            written, by Prepare or anything else; restore --to-6.18 (RestoreTo618) removes it
+//	chose-4.9   6.18 pair: the owner chose 4.9 (restore --to-4.9); while it is there no 6.18 kernel is
+//	            written, by Prepare or anything else; removed by restore --to-6.18 (RestoreTo618,
+//	            cronos) or by the host's installer
 //	bad         shipped kernels that failed their trial, one sha256 a line
 //	writing     6.18 pair: a write of the kernel's partition began and has not read back whole yet; while
 //	            it is there, the partition may be written over with a checked image (writeBoot);
@@ -129,15 +130,20 @@ type boardSpec struct {
 	// boot618 tells TECHO5's 6.18 image for the board.
 	boot618 func(*image) bool
 	what    string // the board, for people
+	// to618 is how the owner of a unit that chose 4.9 gets 6.18 again, as the messages say it (6.18 pair).
+	to618 string
 }
 
 var boardSpecs = map[Board]boardSpec{
 	Athena:   {partition: "boot", image: "boot-athena.img", what: "the 2nd gen Show 8"},
 	Skylight: {partition: "recovery", image: "boot-skylight.img", what: "the Skylight Calendar"},
 	Cronos: {partition: "boot", image: "boot-cronos.img", pair618: true, pinned49: &pinnedCronos49,
-		boot618: cronos618Boot, what: "the 2nd gen Show 5"},
+		boot618: cronos618Boot, what: "the 2nd gen Show 5",
+		to618: "`techo5 tools kernel restore --to-6.18`"},
 	Rook: {partition: "boot", image: "boot-rook.img", pair618: true, pinned49: &pinnedRook49, unit49: true,
-		boot618: rookBoot, what: "the Echo Spot"},
+		boot618: rookBoot, what: "the Echo Spot",
+		// RestoreTo618 is the Show 5's only: a Spot on 4.9 is moved by the installer again.
+		to618: "the Linux 6.18 installer is run again from a computer"},
 }
 
 func (b Board) spec() boardSpec { return boardSpecs[b] }
@@ -166,6 +172,9 @@ func (b Board) is618(im *image) bool {
 	f := b.spec().boot618
 	return f != nil && f(im)
 }
+
+// To618 is how a unit of the board that chose 4.9 gets 6.18 again, for a message that says "until ...".
+func (b Board) To618() string { return b.spec().to618 }
 
 // slotImage is where a slot's root filesystem carries the board's kernel, relative to the slot.
 func (b Board) slotImage() string { return "usr/share/techo5/kernel/" + b.spec().image }
@@ -607,8 +616,8 @@ func Status(p Paths) string {
 	} else {
 		b.WriteString("slot's kernel: none\n")
 	}
-	if p.Board == Cronos && p.Chose49() {
-		b.WriteString("choice: 4.9 chosen by the owner; no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`\n")
+	if p.Board.pair618() && p.Chose49() {
+		fmt.Fprintf(&b, "choice: 4.9 chosen by the owner; no 6.18 kernel is written until %s\n", p.Board.To618())
 	}
 	if p.Board == Cronos && BackTo618Unfinished(p) {
 		b.WriteString("way back to 6.18: begun and not finished (the kernel is on trial and its slot to go back to is a 4.9 one)\n")
@@ -1060,7 +1069,7 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	}
 	if p.Chose49() {
 		Log("4.9 was chosen by the owner (chose-4.9); no 6.18 kernel is written")
-		return false, errChose49
+		return false, fmt.Errorf("%w; no 6.18 kernel is written until %s", errChose49, p.Board.To618())
 	}
 	s, err := p.readState()
 	if err != nil {
@@ -1128,8 +1137,8 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	return true, nil
 }
 
-// errChose49 is what Prepare says while the owner's choice of 4.9 stands.
-var errChose49 = errors.New("4.9 was chosen by the owner (techo5 tools kernel restore --to-4.9); no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`")
+// errChose49 is what Prepare says while the owner's choice of 4.9 stands, with the board's way to 6.18 after it.
+var errChose49 = errors.New("4.9 was chosen by the owner (techo5 tools kernel restore --to-4.9)")
 
 const chose49 = "chose-4.9"
 
@@ -1211,8 +1220,9 @@ func (p Paths) keep49Before(prev []byte) error {
 // the 4.9 image) and leaves everything else: slots a and b are not touched, so the 4.9 kernel boots its
 // own slot. The image must hash, over its own length, to a pinned one; the usual write guard applies
 // (only over a 6.18 image or a pinned 4.9 one). The owner's choice is marked first (chose-4.9: no 6.18
-// kernel is written until RestoreTo618 clears it). A kernel on trial, if any, is marked bad and the
-// trial dropped; one that had settled is not marked, as nothing is wrong with it. The caller reboots.
+// kernel is written until RestoreTo618, or the host's installer, clears it). A kernel on trial, if any,
+// is marked bad and the trial dropped; one that had settled is not marked, as nothing is wrong with it.
+// The caller reboots.
 func RestoreTo49(p Paths) error {
 	if !p.Board.pair618() {
 		return errors.New("only a 2nd gen Show 5 or an Echo Spot on 6.18 goes back to 4.9")

@@ -398,3 +398,42 @@ func TestAPair618SpotRollBackComparesItsOwnImage(t *testing.T) {
 		}
 	}
 }
+
+// A return to 4.9 cut off after its mark: the update is refused before anything runs, and says the way out the
+// board has. Only the Show 5 has restore --to-6.18; a Spot is moved by the installer.
+func TestAPair618InstallAfterChoosing49NamesTheBoardsOwnWay(t *testing.T) {
+	const cmd618 = "restore --to-6.18"
+	for _, c := range []struct {
+		name string
+		rig  func(*testing.T) *pairRig
+		want string
+		not  string
+	}{
+		{"cronos", func(t *testing.T) *pairRig {
+			return newPairRig(t, "618", map[string]string{"618": "good"}, "618", "")
+		}, cmd618, "installer"},
+		{"rook", func(t *testing.T) *pairRig {
+			return rookRig(t, "618", map[string]string{"618": "good"}, "618")
+		}, "6.18 installer", cmd618},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := c.rig(t)
+			old := kernel.Default.Dir
+			kernel.Default.Dir = t.TempDir()
+			t.Cleanup(func() { kernel.Default.Dir = old })
+			if err := os.WriteFile(filepath.Join(kernel.Default.Dir, "chose-4.9"), []byte("the owner chose 4.9\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := installRootfs(context.Background(), r.m, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "restore --to-4.9` again") {
+				t.Fatalf("installRootfs: %v, want it to say %q and the way to finish", err, c.want)
+			}
+			if strings.Contains(err.Error(), c.not) {
+				t.Fatalf("installRootfs: %v, names %q, which is another board's", err, c.not)
+			}
+			if r.calls() != "" || len(*r.kernel) != 0 {
+				t.Fatalf("something ran: slotctl %q kernel %q", r.calls(), *r.kernel)
+			}
+		})
+	}
+}
