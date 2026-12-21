@@ -99,13 +99,23 @@ func TestGateIsRecheckedUnderTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	syscall.Flock(int(other.Fd()), syscall.LOCK_EX)
+	fd := int(other.Fd())
+	syscall.Flock(fd, syscall.LOCK_EX)
+	// The gate goes up while the lock is held, then the lock is let go. The goroutine is waited for
+	// before the descriptor is closed.
+	root := storeRoot()
+	done := make(chan error, 1)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		writeGate(t, storeRoot())
-		syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
+		err := os.WriteFile(filepath.Join(root, gateName), []byte("state=go\n"), 0o644)
+		syscall.Flock(fd, syscall.LOCK_UN)
+		done <- err
 	}()
-	if err := RollBack(nil); !errors.Is(err, ErrMoveInProgress) {
+	err = RollBack(nil)
+	if gerr := <-done; gerr != nil {
+		t.Fatal(gerr)
+	}
+	if !errors.Is(err, ErrMoveInProgress) {
 		t.Fatalf("err = %v, want ErrMoveInProgress", err)
 	}
 }
@@ -207,8 +217,11 @@ func TestNonDotLayoutHasNoGateOrLock(t *testing.T) {
 	if err := RollBack(nil); err != nil {
 		t.Fatalf("rollback on a read-only flat store: %v", err)
 	}
+	// No lock descriptor named, and descriptor 3 is not the store's lock. Descriptor 3 may be open for
+	// some other reason: a test run under a build lock of its own hands that one down.
 	b, _ := os.ReadFile(rec)
-	if strings.TrimSpace(string(b)) != "fd=" {
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if lines[0] != "fd=" || (len(lines) > 1 && lines[1] == filepath.Join(storeDir, lockName)) {
 		t.Errorf("child saw %q, want no lock descriptor", b)
 	}
 	if _, err := os.Lstat(filepath.Join(storeDir, lockName)); err == nil {
