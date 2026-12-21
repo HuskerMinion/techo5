@@ -135,3 +135,35 @@ func TestAnUpdateWithoutSoundUploadDeletesTheSounds(t *testing.T) {
 		t.Errorf("more than the sounds went: %v", err)
 	}
 }
+
+// Sounds kept from an earlier install go when the version started does not ask for sound.upload, and
+// stay when it asks for it, even before the box is ticked.
+func TestKeptUploadsGoWithAVersionThatTakesNone(t *testing.T) {
+	r := newHostRig(t)
+	dir := filepath.Join(r.root, "meals", "uploads")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dir, "rain.wav")
+	if err := os.WriteFile(kept, monoWAV(16000, 1600), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := r.g
+	g.UploadsDir = dir
+	g.Man = mealsManifest()
+	g.Man.Capabilities = append(g.Man.Capabilities, addonapi.CapSound, addonapi.CapSoundUpload)
+	if _, err := r.h.Open(g); err != nil {
+		t.Fatal(err)
+	}
+	r.h.Close("meals")
+	if _, err := os.Stat(kept); err != nil {
+		t.Error("a version that asks for sound.upload lost the kept sounds")
+	}
+	g.Man = mealsManifest()
+	if _, err := r.h.Open(g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		t.Error("a version that takes no sounds kept them where nothing shows them")
+	}
+}

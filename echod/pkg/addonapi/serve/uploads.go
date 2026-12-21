@@ -89,6 +89,7 @@ func SaveUpload(dir, name string, r io.Reader) error {
 	if err := uploadsDir(dir); err != nil {
 		return err
 	}
+	sweepTemps(dir)
 	have, err := ListUploads(dir)
 	if err != nil {
 		return err
@@ -159,6 +160,25 @@ func RemoveUploads(dir string) error {
 	uploadsMu.Lock()
 	defer uploadsMu.Unlock()
 	return os.RemoveAll(dir)
+}
+
+// WithUploadsLocked runs f with no upload or deletion under way, for removing an add-on's folder: an
+// upload that comes after finds the add-on gone (uploadsDir) and writes nothing.
+func WithUploadsLocked(f func() error) error {
+	uploadsMu.Lock()
+	defer uploadsMu.Unlock()
+	return f()
+}
+
+// sweepTemps deletes upload files a power cut or a failed rename left half written (".<name>.new"): the
+// list skips them and the quota does not count them, so nothing else would.
+func sweepTemps(dir string) {
+	stale, _ := filepath.Glob(filepath.Join(dir, ".*.new"))
+	for _, f := range stale {
+		if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() {
+			_ = os.Remove(f)
+		}
+	}
 }
 
 // uploadsDir makes the folder, root's and 0700, or checks the one there is a folder and not a link.

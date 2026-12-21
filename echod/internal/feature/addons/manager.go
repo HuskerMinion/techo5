@@ -22,6 +22,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safename"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
 
 // Root is where add-ons live: one folder each, on userdata, so they outlive updates and nothing of
@@ -1852,7 +1853,8 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 				return err
 			}
 		}
-	} else if err := os.RemoveAll(dir); err != nil {
+	} else if err := serve.WithUploadsLocked(func() error { return os.RemoveAll(dir) }); err != nil {
+		// No sound uploaded on the setup page lands in the folder while it goes.
 		return err
 	}
 	m.mu.Lock()

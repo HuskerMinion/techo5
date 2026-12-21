@@ -263,3 +263,56 @@ func TestUploadsWithNoFolder(t *testing.T) {
 		t.Error("kept with no folder")
 	}
 }
+
+// A half-written upload a power cut left behind is swept at the next upload, and a link with that
+// name is left alone.
+func TestAStaleUploadIsSwept(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "uploads")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, ".old.wav.new")
+	if err := os.WriteFile(stale, make([]byte, 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "keep")
+	if err := os.WriteFile(outside, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, ".link.wav.new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveUpload(dir, "rain.wav", bytes.NewReader(wavBytes(16000, 8000))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(stale); err == nil {
+		t.Error("the half-written upload is still there")
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Errorf("the sweep followed a link: %v", err)
+	}
+}
+
+// While WithUploadsLocked runs, no upload lands; one after it finds the add-on gone.
+func TestNoUploadDuringRemoval(t *testing.T) {
+	addon := filepath.Join(t.TempDir(), "meals")
+	dir := filepath.Join(addon, "uploads")
+	if err := os.MkdirAll(addon, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	err := WithUploadsLocked(func() error {
+		go func() { done <- SaveUpload(dir, "rain.wav", bytes.NewReader(wavBytes(16000, 8000))) }()
+		time.Sleep(50 * time.Millisecond)
+		return os.RemoveAll(addon)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Error("an upload landed for a removed add-on")
+	}
+	if _, err := os.Lstat(addon); err == nil {
+		t.Error("the removed add-on's folder came back")
+	}
+}

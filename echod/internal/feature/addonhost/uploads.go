@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"slices"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -77,4 +79,21 @@ func (h *Host) dropUploads(g addons.APIGrant) {
 	if err := serve.RemoveUploads(g.UploadsDir); err != nil {
 		slog.Warn("addonhost: the sounds uploaded for an add-on were not deleted", "addon", g.ID, "err", err)
 	}
+}
+
+// dropStrayUploads deletes sounds kept from an earlier install (removed keeping what it keeps) when the
+// version installed now does not ask for sound.upload at all: its card has no sounds form, so they could
+// not be seen or deleted. A version that asks for it keeps them, granted yet or not.
+func (h *Host) dropStrayUploads(g addons.APIGrant) {
+	if g.UploadsDir == "" || slices.Contains(g.Man.Capabilities, addonapi.CapSoundUpload) {
+		return
+	}
+	if _, err := os.Lstat(g.UploadsDir); err != nil {
+		return
+	}
+	if err := serve.RemoveUploads(g.UploadsDir); err != nil {
+		slog.Warn("addonhost: the sounds kept for an add-on were not deleted", "addon", g.ID, "err", err)
+		return
+	}
+	slog.Info("addonhost: sounds kept from an earlier install deleted: this version takes none", "addon", g.ID)
 }
