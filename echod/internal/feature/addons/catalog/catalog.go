@@ -833,6 +833,10 @@ func (v Version) mayRequire(f string) bool {
 		return slices.Contains(v.Capabilities, addonapi.CapTurnStyle)
 	case addonapi.LevelCard1:
 		return slices.Contains(v.Capabilities, addonapi.CapScreen)
+	case addonapi.LevelLook2:
+		// A picture that takes a tap is in a canvas scene, which the catalog cannot see: a version with
+		// looks may say it needs one.
+		return v.Looks
 	case addonapi.LevelCategory1:
 		// Only the manifest lists categories, so the catalog cannot infer it; Manifest.Matches holds
 		// the manifest to it.

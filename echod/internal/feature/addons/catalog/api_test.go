@@ -1690,3 +1690,14 @@ func TestScreenStandInVersion(t *testing.T) {
 		t.Errorf("manifest matching screen.standin entry: %v", err)
 	}
 }
+
+// look2 (a canvas picture that takes a tap) is in a scene the catalog never sees, so a version may
+// require it when it sends canvas scenes (looks), and not otherwise.
+func TestLook2Required(t *testing.T) {
+	if !(Version{Looks: true}).mayRequire(addonapi.LevelLook2) {
+		t.Error("a version with looks may not require look2")
+	}
+	if (Version{}).mayRequire(addonapi.LevelLook2) {
+		t.Error("a version without looks may require look2")
+	}
+}
