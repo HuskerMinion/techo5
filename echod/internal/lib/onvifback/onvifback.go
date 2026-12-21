@@ -463,6 +463,7 @@ func readMessage(br *bufio.Reader) (first string, hdr map[string]string, body st
 		return "", nil, "", errors.New("the camera's answer is not RTSP")
 	}
 	hdr = map[string]string{}
+	var challenges []string
 	for n := 0; ; n++ {
 		if n == maxHeaders {
 			return "", nil, "", errors.New("the camera's answer has too many headers")
@@ -480,9 +481,16 @@ func readMessage(br *bufio.Reader) (first string, hdr map[string]string, body st
 			continue
 		}
 		k = strings.ToLower(strings.TrimSpace(k))
+		if k == "www-authenticate" {
+			challenges = append(challenges, strings.TrimSpace(v))
+			continue
+		}
 		if _, seen := hdr[k]; !seen {
 			hdr[k] = strings.TrimSpace(v)
 		}
+	}
+	if len(challenges) > 0 {
+		hdr["www-authenticate"] = pickChallenge(challenges)
 	}
 	if n, err := strconv.Atoi(hdr["content-length"]); err == nil && n > 0 {
 		if n > 1<<20 {
@@ -495,6 +503,37 @@ func readMessage(br *bufio.Reader) (first string, hdr map[string]string, body st
 		body = string(buf)
 	}
 	return first, hdr, body, nil
+}
+
+// pickChallenge is the login a camera offers that this device answers, out of every WWW-Authenticate
+// line it sent: the first Digest with MD5 (or no algorithm named), else the first Digest, else the first
+// line, so learn says why it is refused. A camera may offer Basic before Digest (a TP-Link Tapo C220
+// does, #1125); taking only the first line refused it as asking for the password unprotected, though
+// it also offered the digest this device gives. Basic is still never answered.
+func pickChallenge(challenges []string) string {
+	firstDigest := ""
+	for _, c := range challenges {
+		scheme, rest, _ := strings.Cut(c, " ")
+		if !strings.EqualFold(scheme, "Digest") {
+			continue
+		}
+		if firstDigest == "" {
+			firstDigest = c
+		}
+		alg := ""
+		for _, part := range splitParams(rest) {
+			if k, v, ok := strings.Cut(part, "="); ok && strings.EqualFold(strings.TrimSpace(k), "algorithm") {
+				alg = strings.Trim(strings.TrimSpace(v), `"`)
+			}
+		}
+		if alg == "" || strings.EqualFold(alg, "MD5") {
+			return c
+		}
+	}
+	if firstDigest != "" {
+		return firstDigest
+	}
+	return challenges[0]
 }
 
 // maxHeaders is the most header lines an answer may have; a camera sends a dozen.

@@ -29,6 +29,8 @@ type fakeCamera struct {
 	sdp     string
 	shy     int // descriptions to answer without the backchannel first, as a hub waking its camera does
 	packets []rtpHead
+	// basicFirst offers Basic before the digest in a 401, as a TP-Link Tapo C220 does (#1125).
+	basicFirst bool
 }
 
 // rtpHead is what the camera read in a packet's header.
@@ -110,7 +112,16 @@ func (c *fakeCamera) serve(t *testing.T) {
 		h := func(v string) string { s := md5.Sum([]byte(v)); return hex.EncodeToString(s[:]) }
 		want := h(h("admin:"+realm+":secret") + ":" + nonce + ":" + h(method+":"+uri))
 		if m == nil || m[1] != want {
-			fmt.Fprintf(conn, "RTSP/1.0 401 Unauthorized\r\nCSeq: %s\r\nWWW-Authenticate: Digest realm=\"%s\", nonce=\"%s\"\r\n\r\n", cseq, realm, nonce)
+			if strings.HasPrefix(strings.ToLower(auth), "basic") {
+				t.Errorf("sent the password in the clear: %q", auth)
+			}
+			c.mu.Lock()
+			basic := ""
+			if c.basicFirst {
+				basic = "WWW-Authenticate: Basic realm=\"" + realm + "\"\r\n"
+			}
+			c.mu.Unlock()
+			fmt.Fprintf(conn, "RTSP/1.0 401 Unauthorized\r\nCSeq: %s\r\n%sWWW-Authenticate: Digest realm=\"%s\", nonce=\"%s\"\r\n\r\n", cseq, basic, realm, nonce)
 			continue
 		}
 		switch method {
@@ -204,6 +215,38 @@ func TestTalkingToACamera(t *testing.T) {
 	defer cam.mu.Unlock()
 	if got := strings.Join(cam.methods, " "); !strings.HasPrefix(got, "DESCRIBE DESCRIBE SETUP PLAY") {
 		t.Errorf("the camera was sent %s", got)
+	}
+}
+
+// A camera that offers Basic before Digest (a Tapo C220, #1125) is answered with the digest, never Basic.
+func TestBasicOfferedBeforeDigest(t *testing.T) {
+	cam := newFakeCamera(t, camSDP)
+	cam.mu.Lock()
+	cam.basicFirst = true
+	cam.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := Open(ctx, "rtsp://"+cam.ln.Addr().String()+"/stream1", "admin", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+}
+
+// Of several challenges the first Digest with MD5 is taken; with none usable, the reason learn gives.
+func TestPickChallenge(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{`Basic realm="c"`, `Digest realm="c", nonce="n"`}, `Digest realm="c", nonce="n"`},
+		{[]string{`Digest realm="c", nonce="n", algorithm=SHA-256`, `Digest realm="c", nonce="m", algorithm="MD5"`}, `Digest realm="c", nonce="m", algorithm="MD5"`},
+		{[]string{`Basic realm="c"`, `Digest realm="c", nonce="n", algorithm=SHA-256`}, `Digest realm="c", nonce="n", algorithm=SHA-256`},
+		{[]string{`Basic realm="c"`}, `Basic realm="c"`},
+	} {
+		if got := pickChallenge(c.in); got != c.want {
+			t.Errorf("%q: %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 
