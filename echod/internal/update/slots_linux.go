@@ -378,7 +378,7 @@ func OtherSlot() (Slot, bool) {
 	if !slotSystem() {
 		return Slot{}, false
 	}
-	return otherSlotIn(storeDir, bootedSlot()), true
+	return otherSlotIn(storeRoot(), bootedSlot()), true
 }
 
 // RollBack boots the other slot's release in place of this one: slotctl marks the booted slot bad and
@@ -396,7 +396,7 @@ func RollBack(rolled func()) error {
 		return errors.New("update: this device does not boot from slots, so there is nothing to roll back to")
 	}
 	booted := bootedSlot()
-	other := otherSlotIn(storeDir, booted)
+	other := otherSlotIn(storeRoot(), booted)
 	if err := canRollBack(booted, other); err != nil {
 		return err
 	}
