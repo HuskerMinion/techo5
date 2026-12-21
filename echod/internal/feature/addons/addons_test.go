@@ -444,6 +444,10 @@ func TestRemove(t *testing.T) {
 	if !exists(filepath.Join(state, "state.json")) {
 		t.Error("the kept state did not survive the reinstall")
 	}
+	// This version asks for no sound.upload, so the sounds kept for it go at the install.
+	if exists(uploaded) {
+		t.Error("kept sounds stayed with a version that takes none")
+	}
 
 	if err := r.m.Remove("techo5-plex", false); err != nil {
 		t.Fatal(err)

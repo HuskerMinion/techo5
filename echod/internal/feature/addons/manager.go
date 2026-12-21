@@ -1432,6 +1432,14 @@ func (m *Manager) install(ctx context.Context, id, version string, agreed bool, 
 	if err := os.Remove(filepath.Join(dir, ownKeptMark)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// Sounds a removal kept go when the version installed now does not ask for sound.upload at all: its
+	// card has no sounds form, so they could be neither seen nor deleted. Here at install and not when it
+	// starts, since an update's trial starts it too, and a trial that rolls back must find them as they were.
+	if !slices.Contains(man.Capabilities, addonapi.CapSoundUpload) {
+		if err := serve.RemoveUploads(filepath.Join(dir, UploadsName)); err != nil {
+			return err
+		}
+	}
 	m.modes(rec, man)
 	if err := m.writeRecord(dir, rec); err != nil {
 		return err
