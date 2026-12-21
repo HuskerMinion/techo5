@@ -707,11 +707,16 @@ A 2nd gen Show 5 (`cronos`) running TECHO5 on 4.9 can move to TECHO5's own Linux
 stays on the unit beside it, and the installer keeps the unit's 4.9 boot image in its backup folder
 (`backups/<serial>/way-back-4.9.img`) and on the unit, so there are always ways back:
 
-- **From 6.18, any time:** `techo5 tools kernel restore --to-4.9`, then reboot. The unit boots its 4.9
-  system again and remembers that you chose 4.9: no update moves it to 6.18 by itself.
-- **Back to 6.18 later:** on 4.9, `techo5 tools kernel restore --to-6.18`, then reboot. It puts back the
-  6.18 kernel from the 6.18 system still on the unit, on trial: if 6.18 does not settle within three
-  starts, the unit goes back to 4.9 by itself. If no 6.18 system is left on the unit, run the installer
+- **From 6.18, any time:** `techo5 tools kernel restore --to-4.9`. The unit restarts into its 4.9
+  system and remembers that you chose 4.9: no update moves it to 6.18 by itself.
+- **Back to 6.18 later:** on 4.9, `techo5 tools kernel restore --to-6.18`. It puts back the 6.18 kernel
+  from the 6.18 system still on the unit, on trial, and restarts: if 6.18 does not settle within three
+  starts, the unit goes back to 4.9 by itself. The 4.9 system is the release the unit had when it moved
+  to 6.18; if it is older than v1.6.85, it has no `--to-6.18` yet, so run the 6.18 system's own copy:
+  ```
+  S=$(cat /store/active618 2>/dev/null || echo 618); /store/slots/$S/usr/local/bin/techo5 tools kernel restore --to-6.18
+  ```
+  If no 6.18 system is left on the unit, run the installer
   again: on a unit where you chose 4.9 it asks you to type `CHOOSE-6.18` first (`--choose-618` in a
   script), and clears that choice once 6.18 answers. If 6.18 did not answer before the installer ended, it
   prints a `--finish-choice` command: run it once the unit is on 6.18, and it clears the choice after

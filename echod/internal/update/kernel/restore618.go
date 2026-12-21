@@ -24,11 +24,29 @@ var (
 // Make618Next makes slot (618 or 618b) the one the 6.18 init boots next, from the 4.9 side (slotctl
 // use618: it writes active618 only, never a, b or active). A variable, so a test can use its own.
 var Make618Next = func(slot string) error {
-	out, err := exec.Command("/usr/local/sbin/slotctl", "use618", slot).CombinedOutput()
+	out, err := exec.Command("/bin/sh", slotctlFor(slot), "use618", slot).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("slotctl use618 %s: %w: %s", slot, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// systemSlotctl is the running 4.9 system's own slotctl.
+var systemSlotctl = "/usr/local/sbin/slotctl"
+
+// slotctlFor is the slotctl that makes slot next: the 6.18 slot's own copy when it knows use618, else the 4.9
+// system's. The 4.9 system is whatever release the unit had when it moved to 6.18, and one older than use618
+// (before v1.6.85) has a slotctl without it; the 6.18 slot the unit goes back to is newer and carries one that
+// has it. slotctl is the same shell script on both kernels, run with /bin/sh (a store mounted noexec, a lost
+// mode bit), and use618 needs nothing beside it. Only a regular file is taken, not a link out of the slot.
+func slotctlFor(slot string) string {
+	own := filepath.Join(SlotStore, slot, "usr/local/sbin/slotctl")
+	if fi, err := os.Lstat(own); err == nil && fi.Mode().IsRegular() {
+		if b, err := os.ReadFile(own); err == nil && bytes.Contains(b, []byte("cmd_use618")) {
+			return own
+		}
+	}
+	return systemSlotctl
 }
 
 // fpgaThere checks the FPGA program is in place and whole.

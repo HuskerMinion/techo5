@@ -507,3 +507,45 @@ func TestStatusSaysTheChoiceAndAnUnfinishedWayBackTo618(t *testing.T) {
 		t.Fatalf("no way back in %q", s)
 	}
 }
+
+// The slot's own slotctl makes it next when it knows use618 (a 4.9 system older than use618 has a slotctl
+// without it); a slot without one, one that does not know it, or a link falls back to the system's.
+func TestSlotctlForPrefersTheSlotsOwn(t *testing.T) {
+	oldS := SlotStore
+	SlotStore = filepath.Join(t.TempDir(), "slots")
+	t.Cleanup(func() { SlotStore = oldS })
+	dir := filepath.Join(SlotStore, "618b", "usr/local/sbin")
+	own := filepath.Join(dir, "slotctl")
+	if got := slotctlFor("618b"); got != systemSlotctl {
+		t.Fatalf("no slotctl in the slot: got %s, want %s", got, systemSlotctl)
+	}
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(own, []byte("#!/bin/sh\ncmd_status() { :; }\n"), 0o755)
+	if got := slotctlFor("618b"); got != systemSlotctl {
+		t.Fatalf("a slotctl without use618: got %s, want %s", got, systemSlotctl)
+	}
+	os.WriteFile(own, []byte("#!/bin/sh\ncmd_use618() { :; }\n"), 0o644)
+	if got := slotctlFor("618b"); got != own {
+		t.Fatalf("a slotctl with use618: got %s, want %s", got, own)
+	}
+	os.Remove(own)
+	other := filepath.Join(t.TempDir(), "slotctl")
+	os.WriteFile(other, []byte("#!/bin/sh\ncmd_use618() { :; }\n"), 0o755)
+	if err := os.Symlink(other, own); err != nil {
+		t.Skip(err)
+	}
+	if got := slotctlFor("618b"); got != systemSlotctl {
+		t.Fatalf("a link: got %s, want %s", got, systemSlotctl)
+	}
+}
+
+// The real slotctl in this tree is what a 6.18 slot carries, and slotctlFor takes it.
+func TestSlotctlForKnowsTheTreesSlotctl(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tools", "linux", "slotctl"))
+	if err != nil {
+		t.Skip(err)
+	}
+	if !bytes.Contains(b, []byte("cmd_use618")) {
+		t.Fatal("tools/linux/slotctl has no cmd_use618: slotctlFor would never take a slot's own")
+	}
+}
