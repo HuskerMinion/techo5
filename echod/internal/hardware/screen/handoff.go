@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -129,6 +130,7 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	}
 
 	info := d.detectPanel(panelSysRoot, panelDevRoot)
+	d.yieldedFB = info.Kind == "fbdev"
 
 	seen := map[string]bool{}
 	var candidates []string
@@ -231,6 +233,32 @@ func (d *Device) Revoke() {
 	d.granted = nil
 }
 
+// Xorg's fbdev driver can leave just one visible page in the virtual mode (480x960
+// instead of 480x2880 on checkers). We still have the original pages mapped and
+// pan between them. Repair only that loss of rows, never a different display mode.
+func restorePageHeight(want varInfo, pages int, mode func(uintptr, *varInfo) error) error {
+	if pages <= 1 || want.Yres == 0 || uint64(want.YresVirtual) < uint64(want.Yres)*uint64(pages) {
+		return nil
+	}
+	var now varInfo
+	if err := mode(fbioGetVScreenInfo, &now); err != nil {
+		return err
+	}
+	if now.Xres != want.Xres || now.Yres != want.Yres || now.XresVirtual != want.XresVirtual ||
+		now.BitsPerPixel != want.BitsPerPixel || uint64(now.YresVirtual) >= uint64(want.Yres)*uint64(pages) {
+		return nil
+	}
+	now.YresVirtual = want.YresVirtual
+	now.Xoffset, now.Yoffset, now.Activate = 0, 0, 0 // FB_ACTIVATE_NOW; pageOnShow reads the new offset
+	if err := mode(fbioPutVScreenInfo, &now); err != nil {
+		return err
+	}
+	if now.YresVirtual < want.YresVirtual {
+		return errors.New("framebuffer driver clamped the virtual height")
+	}
+	return nil
+}
+
 // Reclaim restores ownership of every panel node, marks every framebuffer page stale so the next
 // frame writes all rows afresh, unblanks DRM fbdev emulation where needed, and starts techo5-gpu
 // again on boards that use it.
@@ -249,6 +277,14 @@ func (d *Device) Reclaim() {
 	}
 	d.granted = nil
 
+	if d.yieldedFB && d.f != nil && d.out == nil && !wasVideo {
+		if err := restorePageHeight(d.v, d.pages, func(req uintptr, v *varInfo) error {
+			return ioctl(d.f.Fd(), req, unsafe.Pointer(v))
+		}); err != nil {
+			slog.Warn("screen: could not restore framebuffer pages after handoff", "err", err)
+		}
+	}
+	d.yieldedFB = false
 	d.shadow = nil
 	d.stale = make([]bool, max(d.pages, 1))
 	for i := range d.stale {
