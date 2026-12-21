@@ -396,11 +396,22 @@ func TestRemove(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, "state.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	uploaded := filepath.Join(r.dir("techo5-plex"), UploadsName, "rain.wav")
+	if err := os.MkdirAll(filepath.Dir(uploaded), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uploaded, []byte("RIFF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.m.Remove("techo5-plex", true); err != nil {
 		t.Fatal(err)
 	}
 	if !exists(filepath.Join(state, "state.json")) || exists(filepath.Join(r.dir("techo5-plex"), "bin")) {
 		t.Error("keeping the state kept the wrong things")
+	}
+	// The sounds uploaded for it are kept with its state and settings.
+	if !exists(uploaded) {
+		t.Error("keeping the state did not keep the sounds uploaded for it")
 	}
 	if len(r.m.Installed()) != 0 || len(r.tables.rules(tools[0], chain)) != 0 {
 		t.Error("still installed, or its ports still open")
@@ -437,8 +448,8 @@ func TestRemove(t *testing.T) {
 	if err := r.m.Remove("techo5-plex", false); err != nil {
 		t.Fatal(err)
 	}
-	if exists(r.dir("techo5-plex")) {
-		t.Error("the folder is still there")
+	if exists(r.dir("techo5-plex")) || exists(uploaded) {
+		t.Error("the folder, or a sound uploaded for it, is still there")
 	}
 }
 
@@ -477,6 +488,14 @@ func updateStaysUp(t *testing.T, slowFirewall bool) {
 	if s := r.state("techo5-plex"); s.Update == nil || s.Update.Version != "0.2.0" || len(s.Update.More) != 0 {
 		t.Fatalf("offered: %+v", s.Update)
 	}
+	// A sound uploaded for it stays through the update: only bin and addon.json are replaced.
+	uploaded := filepath.Join(r.dir("techo5-plex"), UploadsName, "rain.wav")
+	if err := os.MkdirAll(filepath.Dir(uploaded), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uploaded, []byte("RIFF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- r.m.Update(context.Background(), "techo5-plex", r.offered("techo5-plex"), false, true) }()
 	eventually(t, "the new version to start", func() bool {
@@ -500,6 +519,9 @@ func updateStaysUp(t *testing.T, slowFirewall bool) {
 	}
 	if exists(filepath.Join(r.dir("techo5-plex"), ".old")) || exists(filepath.Join(r.dir("techo5-plex"), ".new")) {
 		t.Error("the old or the staged version was left behind")
+	}
+	if b, err := os.ReadFile(uploaded); err != nil || string(b) != "RIFF" {
+		t.Errorf("the sound uploaded for it did not last through the update: %v", err)
 	}
 }
 

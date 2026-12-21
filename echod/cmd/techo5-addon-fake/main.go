@@ -8,7 +8,7 @@
 // Home Assistant calls logged. Its scenes and skin are checked as the device checks them, and said in
 // the log.
 //
-//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-mic file.wav] [-- program args...]
+//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-mic file.wav] [-uploads DIR] [-- program args...]
 //
 // With a program after --, it runs it with TECHO5_ADDON_API set, as the device does; without, it
 // prints the export line to run the add-on by hand. Type help for the keyboard's commands.
@@ -46,6 +46,7 @@ func main() {
 	var libs libraryFlags
 	flag.Var(&libs, "library", "serve a local folder as one of the add-on's libraries, as use=DIR (may be repeated)")
 	micWav := flag.String("mic", "", "loop a mono 16-bit WAV file into the add-on's mic.sock when it calls mic.start")
+	flag.StringVar(&fakeUploadsDir, "uploads", "", "keep the sounds uploaded for a sound.upload add-on in this folder (default: a temporary one)")
 	delay := flag.Int("audio-delay", int(fakeAudioDelay.Milliseconds()), "the delay_ms audio.state tells an audio.play add-on, in milliseconds (0 leaves it out)")
 	flag.Parse()
 	fakeAudioDelay = time.Duration(max(*delay, 0)) * time.Millisecond // a device never says a negative delay
@@ -166,10 +167,20 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	fw := newFakeWake(d)
 	d.wake = fw
 	s.SetWake(fw)
+	// The folder the keyboard's upload keeps sounds in, as the setup page would (upload.go).
+	d.uploadsDir = fakeUploadsDir
+	if d.uploadsDir == "" {
+		dir, err := os.MkdirTemp("", "techo5-addon-uploads")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		d.uploadsDir = filepath.Join(dir, "uploads")
+	}
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
-		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
+		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, face1, radio1, look1, mic1, wake1, audio1, videostream1 and category1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, upload1, face1, radio1, look1, mic1, wake1, audio1, videostream1 and category1 would be
 	if err != nil {
 		return err
 	}
@@ -251,6 +262,8 @@ type fake struct {
 	// weatherTemp is the temperature the fake's weather has now, and weatherOff is whether it has no forecast.
 	weatherTemp float64
 	weatherOff  bool
+	// uploadsDir is where the keyboard's upload keeps the add-on's sounds (upload.go).
+	uploadsDir string
 
 	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
 	radioStations []addonapi.RadioStation
@@ -631,6 +644,9 @@ const help = `the keyboard's commands:
   unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
   weather [TEMP|off]    the weather changes: a new temperature now, or no forecast (the weather event, to an add-on granted weather.read)
+  upload FILE           upload a WAV for the add-on, as its card on the setup page would (the uploads event, to an add-on granted sound.upload)
+  unupload NAME         delete a sound uploaded for the add-on, as its card would
+  uploads               list the sounds uploaded for the add-on
   button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
                         double_press or triple_press (to an add-on granted buttons)
   state FIELD VALUE     the device's state changes: muted, night, dnd, quiet or home on|off, volume 0..1,
@@ -752,6 +768,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.wake.keys(verb, rest)
 		case "weather":
 			d.weatherKeys(rest)
+		case "upload", "unupload", "uploads":
+			d.uploadKeys(verb, rest, m)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":
 			d.deviceKeys(verb, rest)
 		case "ha", "actions", "calls":

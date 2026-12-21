@@ -1091,3 +1091,13 @@ low, and the next 3 hours, with units and when it was fetched. It reads what hom
 Assistant's weather entity or, with no Home Assistant, the device's own forecast, and fetches nothing
 more. The device's location and the provider's details are never given. Shipped in the next release; see
 `addon-api.md`, "Weather (`weather1`)".
+
+## Sounds you upload (`upload1`)
+
+Issue #962: a Thinking Sounds add-on should play the owner's own sounds, not only the ones its release
+pinned. `upload1` adds the capability `sound.upload` (an ordinary consent line, only beside `sound`): the
+add-on's card on the setup page gets Upload and Delete for WAV files, checked as pinned sounds are, at
+most 32 and 4 MB for each add-on, kept in a root-owned folder beside its state (`<id>/uploads`), through
+its updates, and removed with it. The add-on lists them with `uploads.list` and the `uploads` event and
+plays one with `sound.play`'s `upload`. Storage is written only at upload and delete. Custom animations
+are not part of this stage. See `addon-api.md`, "Sounds you upload (`upload1`)".

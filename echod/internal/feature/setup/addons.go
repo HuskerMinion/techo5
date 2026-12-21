@@ -131,6 +131,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapDeviceState:      "web_addon_cap_device_state",
 	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
 	addonapi.CapWeatherRead:      "web_addon_cap_weather_read",
+	addonapi.CapSoundUpload:      "web_addon_cap_sound_upload",
 }
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
@@ -515,6 +516,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		}
 
 		addonSettings(w, token, s)
+		addonSounds(w, token, s.ID)
 		addonLibraries(w, token, s)
 
 		if lines := f.Tail(s.ID, 20); len(lines) > 0 {

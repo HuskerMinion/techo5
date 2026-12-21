@@ -91,10 +91,12 @@ type Dropped struct {
 	Dropped int `json:"dropped"`
 }
 
-// Sound is sound.play: one of Sounds by Name, or a WAV among the add-on's extra files by File.
+// Sound is sound.play: one of Sounds by Name, a WAV among the add-on's extra files by File, or, with
+// sound.upload (upload1), a sound the owner uploaded for it by Upload. Exactly one of the three.
 type Sound struct {
-	Name string `json:"name,omitempty"`
-	File string `json:"file,omitempty"`
+	Name   string `json:"name,omitempty"`
+	File   string `json:"file,omitempty"`
+	Upload string `json:"upload,omitempty"`
 }
 
 // TimerStart is timer.start.

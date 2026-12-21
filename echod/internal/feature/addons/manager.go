@@ -34,6 +34,8 @@ import (
 //	<id>/installed.json  what was installed and what the owner agreed to, 0600 root: the daemon's alone
 //	<id>/uid             the user id it runs as, kept with a state folder that outlives a removal
 //	<id>/state/          0700, the add-on's own user's: kept across updates, its home, {state} in its arguments
+//	<id>/uploads/        0700 root: sounds the owner uploaded for it (sound.upload), 0600 root each, kept
+//	                     across updates, written only by the device (addonapi/serve, uploads.go)
 //	<id>/log, log.1      what it writes, capped and rotated, root's and 0640
 //
 // The extra files are in bin/ with the program so that everything an update replaces is two names,
@@ -44,6 +46,10 @@ import (
 // 0700 (it holds the Wi-Fi's password and the SSH host keys), and a user other than root could not get
 // through it to its add-on.
 var Root = "/data/techo5-addons"
+
+// UploadsName is the folder in an add-on's that holds the sounds the owner uploaded for it: root's, beside
+// its state folder rather than in it, so the daemon never writes into a folder the add-on could change.
+const UploadsName = "uploads"
 
 // RunDir is where per-add-on runtime sockets and scratch tmpfs folders (/run/techo5-addons/<id>/tmp)
 // live in RAM.
@@ -186,6 +192,8 @@ type APIGrant struct {
 	Man    catalog.Manifest
 	Agreed catalog.Asks
 	BinDir string
+	// UploadsDir is where the sounds the owner uploads for it are kept, with sound.upload (UploadsName).
+	UploadsDir string
 	// Requires is its catalog version's requires (record.Requires).
 	Requires []string
 	// Place is the device page its entities go on (record.Place); empty is the device's own.
@@ -238,7 +246,7 @@ func (m *Manager) APIGrantOf(id string) (APIGrant, bool) {
 		return APIGrant{}, false
 	}
 	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, Requires: a.rec.Requires, Place: a.rec.Place,
-		BinDir: filepath.Join(m.dir(id), "bin")}, true
+		BinDir: filepath.Join(m.dir(id), "bin"), UploadsDir: filepath.Join(m.dir(id), UploadsName)}, true
 }
 
 // APIGrants is every installed add-on's that speaks the API, by id.
@@ -780,7 +788,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		Out:  lf,
 	}
 	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires, Place: rec.Place,
-		BinDir: filepath.Join(dir, "bin")}
+		BinDir: filepath.Join(dir, "bin"), UploadsDir: filepath.Join(dir, UploadsName)}
 	if c != nil {
 		if slices.Contains(grant.Capabilities(), addonapi.CapPanel) {
 			// A browser and its compositor run dozens of threads across several processes, and 64-bit
@@ -1720,14 +1728,15 @@ func (m *Manager) notifyUpdated(rec record, man catalog.Manifest, dir string) {
 		return
 	}
 	u.Updated(APIGrant{
-		ID:       rec.ID,
-		Name:     rec.Name,
-		UID:      rec.UID,
-		Man:      man,
-		Agreed:   rec.Agreed,
-		Requires: slices.Clone(rec.Requires),
-		Place:    rec.Place,
-		BinDir:   filepath.Join(dir, "bin"),
+		ID:         rec.ID,
+		Name:       rec.Name,
+		UID:        rec.UID,
+		Man:        man,
+		Agreed:     rec.Agreed,
+		Requires:   slices.Clone(rec.Requires),
+		Place:      rec.Place,
+		BinDir:     filepath.Join(dir, "bin"),
+		UploadsDir: filepath.Join(dir, UploadsName),
 	})
 }
 
@@ -1788,8 +1797,9 @@ func merged(a, b catalog.Asks) catalog.Asks {
 }
 
 // Remove stops an add-on, kills whatever its user still runs, takes its ports out of the firewall and
-// deletes its folder. With keepState its state folder stays, and the user id that owns it, for the
-// next install of it to carry on with.
+// deletes its folder, the sounds uploaded for it included. With keepState its state folder stays, and
+// the user id that owns it, its settings and the sounds uploaded for it, for the next install of it to
+// carry on with.
 func (m *Manager) Remove(id string, keepState bool) (err error) {
 	m.mu.Lock()
 	a, ok := m.addons[id]
@@ -1830,11 +1840,12 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 				return err
 			}
 		}
-		// Its settings are its own, kept with its state for installing it again (feature/addonapi).
+		// Its settings are its own, kept with its state for installing it again (feature/addonapi), and so
+		// are the sounds the owner uploaded for it.
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			switch e.Name() {
-			case "state", "uid", "settings.json", ownKeptMark:
+			case "state", "uid", "settings.json", UploadsName, ownKeptMark:
 				continue
 			}
 			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {

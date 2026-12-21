@@ -95,6 +95,7 @@ Each is one line on the consent screen, word for word:
 | `events` | Sends events of its own to Home Assistant. | `event.fire` |
 | `speak` | Says words on this device. | `speak`, `speak.cancel` |
 | `sound` | Plays short sounds on this device. | `sound.play` |
+| `sound.upload` | Plays sounds you upload for it on this page. | `uploads.list`; the `uploads` event; `sound.play`'s `upload` (requires `upload1`; only beside `sound`; Shows, Spot and Dots) |
 | `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
 | `volume.set` | Changes the volume of this device and mutes or unmutes its speaker. | `volume.set` (requires `volume1`) |
 | `weather.read` | Reads this device's weather and forecast: now, today's high and low, and the next few hours. | `weather.get`; the `weather` event (requires `weather1`) |
@@ -255,7 +256,7 @@ at all is answered with id 0.
 | `rate_limited` | past a rate limit |
 | `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions; for library ops, no folder chosen or share unreachable |
-| `not_found` | a library path does not exist (`library1`), or `radio.play` names a station not on the device's radio list (`radio1`) |
+| `not_found` | a library path does not exist (`library1`), `radio.play` names a station not on the device's radio list (`radio1`), or `sound.play`'s `upload` names a sound not uploaded for it (`upload1`) |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
 ## Limits
@@ -323,7 +324,9 @@ Drops the add-on's words not yet said: `{"dropped": 2}`.
 
 `{"name": "chime"}` plays one of `chime`, `done`, `error` and `tick` over whatever is playing;
 `{"file": "ding.wav"}` plays a WAV among the add-on's extra files, pinned by the catalog: mono, 16-bit
-PCM, 8 to 48 kHz, at most 5 seconds and 512 KB. At most one a second; `busy` in quiet hours.
+PCM, 8 to 48 kHz, at most 5 seconds and 512 KB. With `sound.upload`, `{"upload": "rain.wav"}` plays a
+sound the owner uploaded for it (see [Sounds you upload](#sounds-you-upload-upload1)). Exactly one of
+the three. At most one a second; `busy` in quiet hours.
 
 ### timer.start, timer.cancel, timer.list
 
@@ -2444,6 +2447,63 @@ never the same weather twice in a row. The device fetches the forecast about as 
 does; an add-on does not make it fetch more. When the forecast goes stale the add-on is not told, so it
 should treat a `weather.get` that says `available: false`, or an `updated` older than it likes, as no
 weather. Add-ons also run on Dots, which have no screen: nothing here needs one.
+
+## Sounds you upload (`upload1`)
+
+With `sound.upload` the owner can give an add-on sounds of their own: the add-on's card on the setup page
+gets *Its sounds*, a list with a Delete for each and an Upload for a WAV file, behind the page's let-in
+and its token like every form there. A thinking-sound or chime add-on can then play the owner's sounds
+rather than only the ones its release pinned. A version that uses `sound.upload` requires `upload1`
+beside `api1`, and lists `sound` too (playing them is `sound.play`), so a device built before `upload1`
+skips the version rather than refusing the catalog. It works on every device family (Shows, Spot and
+Dots). Its consent line is an ordinary one: *Plays sounds you upload for it on this page.*
+
+```json
+{"id": "thinking-sounds", "api": 1, "capabilities": ["sound", "sound.upload", "voice.events"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "voice1", "upload1"], "api": 1, "capabilities": ["sound", "sound.upload", "voice.events"], "...": "..."}
+```
+
+Each sound is checked when it is uploaded exactly as a pinned sound is before it plays: a WAVE file of
+mono, 16-bit PCM, 8 to 48 kHz, at most 5 seconds and 512 KB (`addonapi.ParseWAV`). Nothing is converted;
+the card says what it takes. Its name is the file's, made a sound's name: lowercase letters, digits,
+`-` and `_`, ending in `.wav`, at most 48 characters (`Thinking Sound #2.WAV` is kept as
+`thinking-sound--2.wav`); a file of the same name replaces it. An add-on may have at most 32 sounds,
+4 MB in all (`addonapi.MaxUploads`, `addonapi.UploadQuota`); an upload past either is refused whole.
+
+They are kept in the add-on's own folder, `/data/techo5-addons/<id>/uploads/`, beside its state folder
+rather than in it: the folder and each sound are root's, mode `0700` and `0600`, written only by the
+device, so the add-on can neither change them nor point one at another file, and the device reads each
+one again, through no link, before it plays it. The add-on never reads them itself; it lists them and
+plays them by name. They stay through the add-on's updates, are deleted by an update that no longer has
+`sound.upload`, and go when the add-on is removed; removing it with *Also delete what it keeps* unticked
+keeps them, with its settings, for installing it again.
+
+Storage is written only when the owner uploads or deletes a sound (a temporary file synced and renamed
+over the name, so a power cut leaves the old sound or the new): at most 4 MB for each add-on, once,
+and nothing on a timer or from the add-on.
+
+### uploads.list and the uploads event
+
+`uploads.list` takes `{}` and answers every sound uploaded for the add-on, by name, with how much of its
+quota they use. The `uploads` event sends the same again, all of it, each time the owner uploads or
+deletes one.
+
+```json
+{"uploads": [{"name": "hmm.wav", "bytes": 96044}, {"name": "rain.wav", "bytes": 480044}],
+ "used": 576088, "quota": 4194304, "max": 32}
+```
+
+`sound.play` `{"upload": "rain.wav"}` plays one; a name not uploaded is `not_found`, a name that is not a
+sound's name is `bad_request`, and without `sound.upload` it is `denied`. An add-on served over a stream
+with no folder for them answers `unavailable`. In Go: `Client.Uploads` and `Client.PlayUpload`;
+`addonapi.ValidUploadName` and `addonapi.UploadName` check and make names as the device does.
+
+### Testing uploads with the fake daemon
+
+`techo5-addon-fake` stands in for the card from the keyboard: `upload FILE` keeps a WAV as the page would,
+under the name the page would give it, checked the same way and held to the same quota, and sends the
+`uploads` event; `unupload NAME` deletes one; `uploads` lists them. They are kept in `-uploads DIR`, or
+in a temporary folder emptied when the fake ends.
 
 ## Room audio (`mic1`)
 

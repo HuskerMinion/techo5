@@ -298,7 +298,7 @@ func TestServePipeFaceStatus(t *testing.T) {
 // add-on has no folder, so one of those would be a relative audio.sock in the daemon's working
 // directory. A grant asking for one is refused at the door, per family.
 func TestServePipeRefusesSocketCaps(t *testing.T) {
-	for _, one := range []string{addonapi.CapPanel, addonapi.CapAudioPlay, addonapi.CapVideoStream, addonapi.CapMicListen, addonapi.CapLibraryRead} {
+	for _, one := range []string{addonapi.CapPanel, addonapi.CapAudioPlay, addonapi.CapVideoStream, addonapi.CapMicListen, addonapi.CapLibraryRead, addonapi.CapSoundUpload} {
 		t.Run(one, func(t *testing.T) {
 			s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
 			s.Now = time.Now

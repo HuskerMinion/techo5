@@ -79,6 +79,7 @@ var needs = map[string]string{
 	addonapi.OpDeviceStatus:       addonapi.CapDeviceState,
 	addonapi.OpAlarmsList:         addonapi.CapAlarmsRead,
 	addonapi.OpWeatherGet:         addonapi.CapWeatherRead,
+	addonapi.OpUploadsList:        addonapi.CapSoundUpload,
 	addonapi.OpMicStart:           addonapi.CapMicListen,
 	addonapi.OpMicStop:            addonapi.CapMicListen,
 	addonapi.OpMicStatus:          addonapi.CapMicListen,
@@ -413,6 +414,12 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		}
 		return s.weatherGet()
 
+	case addonapi.OpUploadsList:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		return s.uploadsList(c.a)
+
 	case addonapi.OpVoiceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {
 			return nil, err
@@ -487,8 +494,14 @@ func (s *Server) sayAll(a *addon) {
 // sound plays one of the fixed sounds, or a WAV of the add-on's own files.
 func (s *Server) sound(a *addon, so addonapi.Sound) error {
 	g := a.grant
-	if (so.Name == "") == (so.File == "") {
-		return bad("sound.play names one of %s, or one of the add-on's files", strings.Join(addonapi.Sounds, ", "))
+	named := 0
+	for _, n := range []string{so.Name, so.File, so.Upload} {
+		if n != "" {
+			named++
+		}
+	}
+	if named != 1 {
+		return bad("sound.play names one of %s, one of the add-on's files, or one sound uploaded for it", strings.Join(addonapi.Sounds, ", "))
 	}
 	if s.Device.Quiet() {
 		return addonapi.Errorf(addonapi.CodeBusy, "it is quiet hours on this device")
@@ -506,6 +519,15 @@ func (s *Server) sound(a *addon, so addonapi.Sound) error {
 		w, err := readWAV(filepath.Join(g.BinDir, so.File))
 		if err != nil {
 			return bad("%v", err)
+		}
+		wav = &w
+	}
+	if so.Upload != "" {
+		// Only a name in its own uploads folder, which only the device writes, read again here through no
+		// link (uploads.go).
+		w, err := uploadedWAV(g, so.Upload)
+		if err != nil {
+			return err
 		}
 		wav = &w
 	}

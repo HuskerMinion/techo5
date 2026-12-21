@@ -73,6 +73,9 @@ type Grant struct {
 	// it may play.
 	Files  []string
 	BinDir string
+	// UploadsDir is the folder the sounds the owner uploaded for it are in, with sound.upload (upload1):
+	// one the device alone writes (uploads.go). Empty for an add-on that has none.
+	UploadsDir string
 	// HARead is what it reads from Home Assistant (entity ids, and entity:attribute), and HACall the
 	// actions it may ask Home Assistant to run, as its addon.json lists them and the owner agreed.
 	HARead []string

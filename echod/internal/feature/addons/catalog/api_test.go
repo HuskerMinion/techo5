@@ -1101,6 +1101,65 @@ func TestWeatherReadVersion(t *testing.T) {
 	}
 }
 
+// sound.upload (upload1) runs on every device family, requires api1 and upload1, needs sound beside it,
+// and is skipped by devices built before upload1 rather than refusing the catalog.
+func TestSoundUploadVersion(t *testing.T) {
+	upload := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapSound, addonapi.CapSoundUpload)
+		v.Requires = append(v.Requires, addonapi.LevelUpload1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		v.MinTECHO5["dot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	upload(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a sound.upload version on show, spot and dot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no upload1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1} },
+		"upload1 without sound.upload": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapSoundUpload })
+		},
+		"sound.upload without sound": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapSound })
+		},
+		"upload1 without api1": func(v *Version) { v.Requires = []string{addonapi.LevelUpload1} },
+	} {
+		c := valid()
+		a := meals()
+		upload(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device before upload1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelUpload1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where upload1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where upload1 is unknown as %+v", a)
+	}
+
+	// addon.json is held to the same: sound.upload only beside sound.
+	if err := ValidCapabilities([]string{addonapi.CapSoundUpload}); err == nil {
+		t.Error("sound.upload alone was taken")
+	}
+	if err := ValidCapabilities([]string{addonapi.CapSound, addonapi.CapSoundUpload}); err != nil {
+		t.Errorf("sound and sound.upload: %v", err)
+	}
+}
+
 // screen.face (face1) requires api1, screen1 and face1, runs on Shows and Spot only (refused on
 // Dots), requires screen, and never goes with screen.hold or panel. addon.json's optional "face"
 // object is accepted only with screen.face.

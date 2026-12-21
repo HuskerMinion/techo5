@@ -179,7 +179,7 @@ func (h *Host) Name() string { return "add-on API" }
 func (h *Host) Open(g addons.APIGrant) (string, error) {
 	h.ensureEntities(g)
 	path, err := h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
-		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
+		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir, UploadsDir: g.UploadsDir,
 		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
 		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn})
 	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
@@ -201,11 +201,13 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 func (h *Host) Close(id string) { h.srv.Close(id) }
 
 // Updated is an add-on update that has committed (after its trial passed, or while stopped). If
-// the new version no longer holds wake.detect, any saved wake word slots owned by it are cleared.
+// the new version no longer holds wake.detect, any saved wake word slots owned by it are cleared; if it
+// no longer holds sound.upload, the sounds uploaded for it are deleted.
 func (h *Host) Updated(g addons.APIGrant) {
 	if !has(g.Capabilities(), addonapi.CapWakeDetect) {
 		h.wakeClearSaved(g.ID)
 	}
+	h.dropUploads(g)
 }
 
 // Removed is an add-on gone from the device: its timers are canceled, and what it played stopped, and

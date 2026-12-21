@@ -592,7 +592,7 @@ func doneCode(what string, r *http.Request) string {
 		return "restarting"
 	case "house-join":
 		return "joining"
-	case "font-remove", "sound-remove", "wakeword-remove", "wakeword-remove-stock", "library-remove":
+	case "font-remove", "sound-remove", "wakeword-remove", "wakeword-remove-stock", "library-remove", "addon-sound-delete":
 		return "removed"
 	case "wakeword-restore":
 		return "restored"

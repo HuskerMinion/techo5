@@ -41,6 +41,10 @@ func streamGrantErr(g Grant) error {
 			}
 		}
 	}
+	// Uploaded sounds are read from a folder the grant names; with none, there is nowhere to read them.
+	if slices.Contains(g.Caps, addonapi.CapSoundUpload) && g.UploadsDir == "" {
+		return fmt.Errorf("%w: %s with no folder for the sounds", ErrStreamCaps, addonapi.CapSoundUpload)
+	}
 	return nil
 }
 
