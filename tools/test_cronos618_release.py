@@ -7,6 +7,7 @@ FPGA program in a rootfs tarball. No kernel is built.
 """
 import io
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -56,6 +57,19 @@ class ReleaseScript(unittest.TestCase):
             conf = f.read()
         self.assertIn('T5_BOARD=cronos618\n', conf)
         self.assertIn('T5_ROOTFS_KEY=arm-cronos618\n', conf)
+
+
+class Quoting(unittest.TestCase):
+    def test_no_variable_runs_into_a_colon_in_a_double_quoted_string(self):
+        # "$Name: ..." is read by PowerShell as a drive-qualified variable and refuses to parse
+        # (InvalidVariableReferenceWithDrive); it must be "${Name}: ...". $env:, $script: and the like are fine.
+        bad = []
+        for n, line in enumerate(RELEASE.splitlines(), 1):
+            for q in re.findall(r'"[^"]*"', line):
+                for m in re.finditer(r'\$([A-Za-z_][A-Za-z0-9_]*):', q):
+                    if m.group(1).lower() not in ('env', 'script', 'global', 'local', 'private', 'using', 'variable', 'function'):
+                        bad.append('%d: %s' % (n, q))
+        self.assertEqual(bad, [])
 
 
 class FpgaProgram(unittest.TestCase):

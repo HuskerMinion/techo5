@@ -571,3 +571,23 @@ func TestSlotctlForKnowsTheTreesSlotctl(t *testing.T) {
 		t.Fatal("tools/linux/slotctl has no cmd_use618: slotctlFor would never take a slot's own")
 	}
 }
+
+// A prev-slot that is there and cannot be read (a directory in its place) is refused before anything is
+// written: a failed run could not put it back as it was.
+func TestRestoreTo618RefusesAnUnreadablePrevSlot(t *testing.T) {
+	r := newRig618(t)
+	before := bytes.Clone(r.boot())
+	if err := os.MkdirAll(r.p.file("prev-slot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := RestoreTo618(r.p)
+	if err == nil || !strings.Contains(err.Error(), "prev-slot") {
+		t.Fatalf("err %v", err)
+	}
+	if !bytes.Equal(r.boot(), before) || len(r.made) != 0 || r.state() != "" {
+		t.Fatal("refused but changed something")
+	}
+	if _, e := os.Stat(r.p.file("prev.img")); e == nil {
+		t.Fatal("refused but wrote prev.img")
+	}
+}

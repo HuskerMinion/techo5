@@ -281,10 +281,17 @@ func RestoreTo618(p Paths) error {
 
 	// prev-slot as it is now, put back as it was if a later step fails: a retry over a trial an interrupted run
 	// left has one, and that trial needs it (BackTo618Unfinished, Clear) until it is settled or dropped.
+	// A prev-slot that is there and cannot be read stops here, before anything is written: putting it back
+	// as it was needs to know what it was.
 	oldPrev, oldPrevErr := os.ReadFile(p.file("prev-slot"))
+	if oldPrevErr != nil && !errors.Is(oldPrevErr, os.ErrNotExist) {
+		return fmt.Errorf("the slot to go back to (prev-slot) cannot be read: %w; nothing is written", oldPrevErr)
+	}
 	putPrevBack := func() {
 		if oldPrevErr == nil {
-			writeFile(p.file("prev-slot"), oldPrev)
+			if err := writeFile(p.file("prev-slot"), oldPrev); err != nil {
+				Log("prev-slot could not be put back as it was: %v", err)
+			}
 			return
 		}
 		p.removeFile("prev-slot")

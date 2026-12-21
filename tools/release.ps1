@@ -330,7 +330,7 @@ if ($Cronos618Rootfs) {
     New-Item -ItemType Directory -Path $carriedImg | Out-Null
     try {
         & tar -xzf $Cronos618Rootfs -C $carriedImg ./usr/share/techo5/kernel/boot-cronos.img
-        if ($LASTEXITCODE -ne 0) { throw "$Cronos618Rootfs: usr/share/techo5/kernel/boot-cronos.img could not be read" }
+        if ($LASTEXITCODE -ne 0) { throw "${Cronos618Rootfs}: usr/share/techo5/kernel/boot-cronos.img could not be read" }
         $gotImg = (Get-FileHash -Algorithm SHA256 (Join-Path $carriedImg 'usr/share/techo5/kernel/boot-cronos.img')).Hash.ToLower()
     } finally { Remove-Item -Recurse -Force $carriedImg }
     if ($gotImg -ne $want) { throw "$Cronos618Rootfs carries a boot-cronos.img of $gotImg, not -Cronos618Boot's ${want} (its .sha256 says otherwise)" }
@@ -438,8 +438,12 @@ if ($Cronos618Source) {
     $modDir = Join-Path ([System.IO.Path]::GetTempPath()) ("techo5-wifi-" + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $modDir | Out-Null
     try {
-        & tar -xzf $Cronos618Rootfs -C $modDir --wildcards './lib/modules/*/extra/mt76x8_wlan.ko' ./usr/share/licenses/mt76x8_wlan/LICENSE
-        if ($LASTEXITCODE -ne 0) { throw "$Cronos618Rootfs: its mt76x8_wlan.ko or usr/share/licenses/mt76x8_wlan/LICENSE could not be read" }
+        # The module's name read from the listing, then extracted by that exact name: no --wildcards, which
+        # Windows' tar (bsdtar) does not take.
+        $koName = @(& tar -tzf $Cronos618Rootfs) | Where-Object { $_ -match '^(\./)?lib/modules/[^/]+/extra/mt76x8_wlan\.ko$' } | Select-Object -First 1
+        if (-not $koName) { throw "$Cronos618Rootfs carries no lib/modules/<release>/extra/mt76x8_wlan.ko" }
+        & tar -xzf $Cronos618Rootfs -C $modDir $koName ./usr/share/licenses/mt76x8_wlan/LICENSE
+        if ($LASTEXITCODE -ne 0) { throw "${Cronos618Rootfs}: its mt76x8_wlan.ko or usr/share/licenses/mt76x8_wlan/LICENSE could not be read" }
         $ko = Get-ChildItem -Recurse -File -Path (Join-Path $modDir 'lib') -Filter mt76x8_wlan.ko | Select-Object -First 1
         $gotMod = (Get-FileHash -Algorithm SHA256 $ko.FullName).Hash.ToLower()
     } finally { Remove-Item -Recurse -Force $modDir }
