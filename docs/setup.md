@@ -2167,51 +2167,69 @@ Or, through Home Assistant:
 
 ### Alexa with Amazon's own engine
 
-**Alexa (Amazon's engine)** is one more choice of wake word on devices that have the wake engine
-helpers: "Alexa" heard by Amazon's own wake word engine instead of microWakeWord, run sandboxed on the
-device. TECHO5 ships none of Amazon's files and downloads none. The Echo Dots have it (a Dot that still
-has Fire OS on it copies the engine from its own Fire OS when you choose it,
-[#866](https://github.com/HuskerMinion/techo5/issues/866)), and from this release the Echo Show 5 1st
-and 2nd gen, Echo Show 8 1st and 2nd gen and Echo Spot have it too when you supply your own unit's Fire
-OS backup or update file.
+Want "Alexa" heard the way a stock Echo hears it? Pick **Alexa (Amazon's engine)** as your wake word.
+It runs Amazon's own wake word engine on the device instead of microWakeWord, locked down in a sandbox.
 
-On a Show or Spot (or a Dot without its Fire OS), bring your own file on the setup page under the wake
-words: **Amazon's engine for Alexa: use your own Fire OS files**. The block shows only on images that
-have the wake engine helpers. Once it finishes, **Alexa (Amazon's engine)** becomes choosable in Home
-Assistant without a reboot. Choose one of these, then **Start**:
+TECHO5 doesn't ship or download any of Amazon's files. The engine comes from your own device's Fire OS,
+so you bring the file.
 
-- **This device's own Fire OS backup**: of its system, made before TECHO5 went on it (the
-  installer's backup, or a TWRP backup).
-- **Amazon's full update file for this model**: the `update-kindle-<model>-….bin` Amazon publishes
-  for it. Where to get it is up to you; TECHO5 doesn't point to one.
+**Echo Dots** that still have Fire OS on them copy the engine by themselves when you pick it
+([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
 
-The file must be for this model. The device checks the model the file names, both in the update's own
-details and in the system inside it, and refuses one made for another model with **This file is for
-athena; this is a cronos.** (the Fire OS names: cronos is the Echo Show 5 2nd gen, athena the Echo Show
-8 2nd gen). An incremental update, an encrypted backup or a file with no engine in it is refused too,
-and nothing is kept.
+**Echo Shows and the Echo Spot** (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) need a file from you.
+So does a Dot that no longer has Fire OS.
 
-**What it reads, and how long it takes.** The file stays in your browser: the device reads the parts it
-needs over your network, so keep the page open and the computer awake until it says **Done**. From a
-backup image it reads only tens of MB. An update file is large (about 1.4 GB for the Echo Show 5 2nd
-gen), and an Echo Show's is block-based, which the device reads through a few times: about 2.5 GB in all
-for that one, so allow several minutes on Wi-Fi. A file can be up to 4 GB. A job that has stopped
-reading the file stops after 20 minutes; one still reading it goes on, up to an hour after the setup
-page was opened.
+#### Getting the engine onto a Show or Spot
 
-**Other Amazon wake words.** Once the engine is copied, the page lists the other words the file holds
-(Amazon, Computer, Echo and the rest, where your Fire OS has them) as a tick list. Tick the ones you want
-and copy them from the same file: each then becomes choosable, as **Amazon (Amazon's engine)** for
-example. Only the words you tick are copied, so a word the file holds but you didn't tick isn't offered.
+You need one of these, for this exact model:
 
-**What it keeps.** Only the engine (Amazon's wake word library, the libraries it needs and the system's
-linker), the "Alexa" models for US English and the device's language and the words you ticked, about 30
-to 65 MB with Alexa alone: in
-`/store/techo5/vendor-wake` on the Echo Dots, and in `/data/misc/techo5/vendor-wake` on the Echo Shows
-and Echo Spot (where `/store` is read-only at runtime). The file is read in a confined helper that can't
-write files or reach the network, the files it picks out are checked again before anything is kept, and
-nothing is sent anywhere else. A language whose model Amazon keeps in a shared folder (French and
-Italian on the Echo Show 5 2nd gen, for example) gets that model too.
+- the Fire OS backup made when you installed TECHO5 (the installer's backup, or a TWRP backup), or
+- Amazon's full update file for this model (`update-kindle-<model>-….bin`). Where you get it is up to
+  you. TECHO5 doesn't point to one.
+
+Then:
+
+1. Open the device's setup page and find **Amazon's engine and wake words, read on this computer**
+   under the wake words.
+2. Choose your file and click **Read the file on this computer**. Your computer does the reading, so
+   even a big update file only takes seconds.
+3. Click **Copy Amazon's engine and the ticked words** and wait for it to finish.
+4. Pick **Alexa (Amazon's engine)** as the wake word in Home Assistant. No reboot needed.
+
+The file never leaves your network. The device only gets the parts it keeps.
+
+You can also use **Have this device read the file instead**. The device then
+reads it over your network, which takes a lot longer: several minutes for an update file. Keep the
+page open and the computer awake until it says **Done**.
+
+#### Other Amazon wake words
+
+Your file may hold more words than Alexa, like Amazon, Computer or Echo. After reading it, the page lists
+them with tick boxes. Tick the ones you want and they get copied along with the engine. Each one shows
+up as its own choice, like **Amazon (Amazon's engine)**.
+
+Have words on one Echo that another doesn't? Use **Save these wake words to this computer** on the first
+one. That saves a small word file (no engine in it). Then choose that file on the other Echo, once it has
+Amazon's engine, to add the words there.
+
+#### When the file is refused
+
+| What the page says | What it means |
+| --- | --- |
+| This file is for athena; this is a cronos. | The file is for a different model. The engine has to come from this model's file (cronos is the Show 5 2nd gen, athena the Show 8 2nd gen). Once the engine is on, another Echo's file can still add its extra words. |
+| This is an incremental update. | Use a full update file or a backup instead. |
+| This file has no wake words besides Alexa. | Nothing extra to copy. Alexa itself still works. |
+
+An encrypted backup, or a file with no engine in it, is refused too. Nothing is kept from a refused file.
+
+#### What ends up on the device
+
+Only the engine and the models you need: the "Alexa" models for US English and the device's language,
+plus any words you ticked. That's about 30 to 65 MB with Alexa alone. It lives in
+`/store/techo5/vendor-wake` on the Dots and `/data/misc/techo5/vendor-wake` on the Shows and the Spot.
+
+The file is read by a locked-down helper that can't write files or reach the network. Everything it picks
+out is checked again before it's kept, and nothing is sent anywhere.
 
 ### The volume down word
 
