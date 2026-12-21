@@ -34,7 +34,7 @@
 
 > **New in v1.6.85: the Echo Show 5 2nd gen on TECHO5's own Linux 6.18 kernel.**
 > One command moves a 2nd gen Show 5 to 6.18, with the GPU drawing the screen and hardware video, and one
-> command takes it back to 4.9. Add-ons can read the weather, the clock uses your router's time servers, and
+> command takes it back to 4.9. Add-ons can read the weather, the clock asks your router's time servers first, and
 > Dot 4 and Dot 5 updates download only the files that changed.
 > [What's new](#whats-new).
 
@@ -108,7 +108,7 @@ The bigger changes of September to December 2026. Every release lists the rest.
   kernel that doesn't settle within three starts goes back to 4.9 by itself
   ([install guide](docs/install.md#the-2nd-gen-show-5-on-linux-618)); an add-on allowed to read the weather
   gets the forecast the device shows ([#973](https://github.com/HuskerMinion/techo5/issues/973), thanks
-  caboosesw); with no time server set, the clock uses the NTP servers your router offers over DHCP and the
+  caboosesw); with no time server set, the clock asks the NTP servers your router offers over DHCP first and the
   Time server card says when it last synced ([#1098](https://github.com/HuskerMinion/techo5/issues/1098),
   [#1099](https://github.com/HuskerMinion/techo5/issues/1099), thanks kquinsland01); Echo Dot 4th and 5th gen
   updates download only the files that changed and build the new version beside the running one; the Spot's
