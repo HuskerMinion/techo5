@@ -25,18 +25,21 @@ import (
 // same driver with the same two files (drivers/input/keyboard/gpio_privacy.c in its GPL tree, enable
 // refusing 0 the same way); its lines are on the CPLD (SLG4BZ45575): the state on MUTE_STATE_L, the
 // button on BTN_MUTE_L and the cut on SW_MUTE_SET, a 50 ms pulse. Its state and button are two input
-// devices, gpio-privacy-state (SW_MUTE_DEVICE) and gpio-privacy-button (KEY_MUTE).
+// devices, gpio-privacy-state (SW_MUTE_DEVICE) and gpio-privacy-button (KEY_MUTE). The Echo Dot 4th gen
+// (brownie) uses gpio-privacy on Amazon's 4.9 kernel and gpio-keys SW_MUTE_DEVICE (GPIO 13
+// MUTE_STATUS_OD_L) on TECHO5's mainline 6.18 kernel.
 //
-// On a mainline kernel without gpio-privacy, the CPLD mute latch state is exposed on "gpio-keys" as
+// On a mainline kernel without gpio-privacy, the hardware mute latch state is exposed on "gpio-keys" as
 // SW_MUTE_DEVICE (0x0e). There, mainlineLatch reads the hardware latch from evdev and layers a
 // software mute on top so Home Assistant can toggle mute on and off while the physical button still
 // controls the real hardware latch and lifts any software mute on release.
 const (
 	gpioDir      = "/sys/devices/platform/gpio-privacy"
-	gpioState    = gpioDir + "/state"
-	gpioCut      = gpioDir + "/enable"
 	swMuteDevice = 0x0e
 )
+
+// gpioPrivacyDir is gpioDir; tests replace it to exercise both 4.9 (present) and mainline (absent) paths.
+var gpioPrivacyDir = gpioDir
 
 // errButtonOnly is Set asked to release a mute that only the button can release.
 var errButtonOnly = errors.New("privacy: this Echo releases its mute only with the button")
@@ -44,7 +47,7 @@ var errButtonOnly = errors.New("privacy: this Echo releases its mute only with t
 // latch is the gpio-privacy mute.
 type latch struct{}
 
-func (latch) Get() (bool, error) { return reads(gpioState, "1") }
+func (latch) Get() (bool, error) { return reads(gpioPrivacyDir+"/state", "1") }
 
 // HardwareActs is true either way: the press has changed the latch before its key event arrives.
 func (latch) HardwareActs(bool) bool { return true }
@@ -62,7 +65,7 @@ func (l latch) Set(muted bool) error {
 	case is == muted:
 		return nil
 	case muted:
-		return write(gpioCut, "1")
+		return write(gpioPrivacyDir+"/enable", "1")
 	}
 	return errButtonOnly
 }
@@ -103,6 +106,34 @@ func (mainlineLatch) Get() (bool, error) {
 }
 
 func (mainlineLatch) Latched() (bool, error) { return donutLatch() }
+
+// latchSet pulses the board's MUTE_SET line where software can reach it (latchset_brownie.go), and
+// latchSettle is how long the latch is given to show it took.
+var (
+	latchSet    func() error
+	latchSettle = 500 * time.Millisecond
+)
+
+// SetLatch sets the button's latch from software, as a press would, where the board has the line for
+// it: the first answer says whether it has. The latch only sets this way; the button alone releases
+// it (measured on the Echo Dot 4th gen, 2026-12-21).
+func (mainlineLatch) SetLatch() (bool, error) {
+	if latchSet == nil {
+		return false, nil
+	}
+	if err := latchSet(); err != nil {
+		return true, err
+	}
+	for waited := time.Duration(0); ; waited += 25 * time.Millisecond {
+		if on, err := donutLatch(); err == nil && on {
+			return true, nil
+		}
+		if waited >= latchSettle {
+			return true, errors.New("privacy: the mute latch did not set")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 func (mainlineLatch) heldByTheDaemon() {}
 
@@ -217,7 +248,7 @@ func (noLED) SetBright(bool) error  { return nil }
 func (noLED) Bright() (bool, error) { return true, nil }
 
 func useMainlineLatch() bool {
-	return layout.Cannoli() && !layout.Brownie() && !present(gpioDir)
+	return layout.Cannoli() && !present(gpioPrivacyDir)
 }
 
 func platformMute() (Mute, error) {

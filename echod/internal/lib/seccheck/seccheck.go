@@ -473,7 +473,7 @@ func checkKernelConfig(env Env, isMainline bool, rep *Report, add func(string, s
 		bl = loaded
 		hasBaseline = true
 	} else if env.RequireMainline {
-		bl = DefaultMainlineBaseline()
+		bl = defaultMainlineBaselineForBoard(env.board())
 		hasBaseline = true
 	}
 
@@ -834,6 +834,12 @@ func slotctlRunning(env Env) bool {
 	return false
 }
 
+// isRawNANDUBIBoard reports whether board stores its slots and userdata on UBIFS over raw NAND
+// rather than ext4 on eMMC: the Echo Dot 4th gen (brownie) and Echo Pop 1st gen (churro).
+func isRawNANDUBIBoard(board string) bool {
+	return board == "brownie" || board == "churro"
+}
+
 func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) {
 	all, top, err := parseMounts(env.path("proc/mounts"))
 	if err != nil {
@@ -850,16 +856,23 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 
 	otaActive := false
 	rootMnt, ok := top["/"]
-	// The Echo Pop (churro) boots a slot that is a directory of the store on UBIFS (the Dots' slot layout):
-	// its root and the store are read-write by design, written only by root (boot.sh, slotctl). So there the
-	// root must be on UBIFS, and neither / nor /store has to be read-only (otaActive below); the tmpfs,
-	// debugfs and world-writable checks after this still apply as on every board.
-	ubiSlots := env.board() == "churro"
+	// Raw-NAND UBI Dot boards (Echo Dot 4th gen brownie, Echo Pop 1st gen churro) boot a slot that is a
+	// directory of the store on UBIFS: root and /store are read-write UBIFS with noatime by design,
+	// written only by root (boot.sh, slotctl). The tmpfs, debugfs and world-writable checks after this
+	// still apply as on every board.
+	ubiSlots := isRawNANDUBIBoard(env.board())
 	if !ok {
 		fails = append(fails, "/ missing from /proc/mounts")
 	} else if ubiSlots {
 		if rootMnt.fstype != "ubifs" {
 			fails = append(fails, fmt.Sprintf("/ is %s (want the slot on ubifs)", rootMnt.fstype))
+		} else {
+			if rootMnt.dev != "ubi0:userdata" && rootMnt.dev != "ubi0:system_b" {
+				fails = append(fails, fmt.Sprintf("/ source is %s (want ubi0:userdata or ubi0:system_b)", rootMnt.dev))
+			}
+			if !rootMnt.hasOpt("noatime") {
+				fails = append(fails, "/ missing noatime")
+			}
 		}
 		otaActive = true // the store is read-write too: the same slot layout
 	} else if !rootMnt.hasOpt("ro") {
@@ -869,10 +882,23 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 		}
 	}
 
-	if storeMnt, hasStore := top["/store"]; hasStore && !storeMnt.hasOpt("ro") {
-		if !otaActive && !slotctlRunning(env) {
+	if storeMnt, hasStore := top["/store"]; hasStore {
+		if ubiSlots {
+			if storeMnt.fstype != "ubifs" {
+				fails = append(fails, fmt.Sprintf("/store is %s (want ubifs)", storeMnt.fstype))
+			} else {
+				if storeMnt.dev != "ubi0:userdata" {
+					fails = append(fails, fmt.Sprintf("/store source is %s (want ubi0:userdata)", storeMnt.dev))
+				}
+				if !storeMnt.hasOpt("noatime") {
+					fails = append(fails, "/store missing noatime")
+				}
+			}
+		} else if !storeMnt.hasOpt("ro") && !otaActive && !slotctlRunning(env) {
 			fails = append(fails, "/store is not mounted ro")
 		}
+	} else if ubiSlots {
+		fails = append(fails, "/store missing from /proc/mounts")
 	}
 
 	for _, ramDir := range []string{"/run", "/tmp", "/var/log", "/var/tmp", "/dev/shm"} {
@@ -945,8 +971,9 @@ func checkUserdataEmmcMounts(env Env, strictMainline bool, add func(string, stri
 
 	var fails []string
 	dataMnt, hasData := top["/data"]
-	// The Echo Pop (churro): /data is UBIFS on raw NAND (UBI wear-levels it; no commit= or discard options).
-	ubiData := env.board() == "churro"
+	// Raw-NAND UBI Dot boards (brownie, churro): /data is UBIFS on raw NAND (UBI wear-levels it; no
+	// commit= or discard options).
+	ubiData := isRawNANDUBIBoard(env.board())
 	if !hasData {
 		fails = append(fails, "/data is not mounted")
 	} else if ubiData {
@@ -1082,7 +1109,9 @@ func checkEmmcStat(env Env, isMainline, hasBaseline bool, add func(string, strin
 		}
 	}
 	if flashDev == "" {
-		if hasBaseline || env.RequireMainline {
+		if isRawNANDUBIBoard(env.board()) {
+			add("emmc_stat", "emmc", Skip, "raw NAND / UBI board (no eMMC block device)")
+		} else if hasBaseline || env.RequireMainline {
 			add("emmc_stat", "emmc", Fail, "no eMMC device (sys/block/mmcblk*/device/type == MMC)")
 		} else {
 			add("emmc_stat", "emmc", Skip, "no eMMC block device present")

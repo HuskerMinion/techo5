@@ -823,7 +823,7 @@ var sweepLockWait = 2 * time.Second
 // built, with no state file, neither booted nor active. Nothing boots it, but it holds room the store
 // needs. Run in the background at the daemon's start, and only while no install holds the lock.
 func sweepHalfBuilt() {
-	if !deltaBoard || !slotSystem() {
+	if !deltaBoard || !slotSystem() || imageMode() { // an image store is reconciled, never swept
 		return
 	}
 	if !installing.TryLock() {

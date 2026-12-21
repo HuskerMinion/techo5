@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] spi: mtk-snfi: gate READ_EMPTY overwrite on ECC read failure
+
+On MT8512 SNFI, NFI_STA bit 12 (READ_EMPTY) reads back set (0x000f1020)
+even on valid, ECC-clean non-empty pages, causing upstream
+mtk_snand_read_page_cache() to overwrite every read buffer with 0xff.
+
+Match the vendor nandx driver behavior by only applying the READ_EMPTY
+empty-page overwrite when empty_page_check is enabled, the operation
+used hardware ECC (op->data.ecc), and ECC decoding actually failed
+(snf->ecc_stats.failed).
+
+---
+diff --git a/drivers/spi/spi-mtk-snfi.c b/drivers/spi/spi-mtk-snfi.c
+index 111111111111..222222222222 100644
+--- a/drivers/spi/spi-mtk-snfi.c
++++ b/drivers/spi/spi-mtk-snfi.c
+@@ -1014,7 +1014,8 @@ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 	}
+ 
+ 	// copy data back
+-	if (nfi_read32(snf, NFI_STA) & READ_EMPTY) {
++	if (snf->caps->empty_page_check && op->data.ecc &&
++	    snf->ecc_stats.failed && (nfi_read32(snf, NFI_STA) & READ_EMPTY)) {
+ 		memset(op->data.buf.in, 0xff, op->data.nbytes);
+ 		snf->ecc_stats.bitflips = 0;
+ 		snf->ecc_stats.failed = 0;

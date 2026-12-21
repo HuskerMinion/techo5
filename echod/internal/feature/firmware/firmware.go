@@ -50,6 +50,9 @@ type Firmware struct {
 	rollback *esphome.Button
 	other    *esphome.TextSensor
 
+	// image is the owner's actions on a Dot 4 with image slots (image618.go).
+	image *imageEntities
+
 	mu    sync.Mutex
 	found update.Manifest
 	// appOffered is what a panel's app last said its release server offers, newer than this build, or
@@ -88,6 +91,16 @@ func (u *Firmware) Installing() (bool, float32) {
 func (u *Firmware) Failed() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.failed == "" {
+		// A Dot 4 on 6.18 whose image-slot store needs the owner (an update installed but never switched to,
+		// or a store no row describes) says so on the card; the buttons of image618.go act on it.
+		if st := update.CurrentImageStatus(); st.Mode {
+			switch st.Phase {
+			case update.ImageChoice, update.ImageBlocked, update.ImageFrozen:
+				return st.Message
+			}
+		}
+	}
 	return u.failed
 }
 
@@ -127,6 +140,7 @@ func build() *Firmware {
 	u := &Firmware{}
 	u.buildAuto()
 	u.buildRollback()
+	u.buildImage()
 
 	u.entity = &esphome.Update{
 		Base: esphome.Base{
@@ -422,6 +436,10 @@ func (u *Firmware) Install(ctx context.Context) {
 		slog.Info("install already running; the second request was ignored", "version", found.Version)
 		return
 	}
+	if u.consentNeeded(found, err) {
+		slog.Info("the update waits for the owner's consent", "version", found.Version)
+		return
+	}
 	if err != nil {
 		slog.Error("installing an update failed", "version", found.Version, "err", err)
 
@@ -452,6 +470,9 @@ func (u *Firmware) Install(ctx context.Context) {
 // goes away, and the restart itself. It goes to the on-device dialog, and the version fields are kept
 // current for whoever reads them.
 func (u *Firmware) phaseReport(found update.Manifest, phase string) {
+	if text, _ := update.MigrationNotice(); text != "" {
+		u.setNotice(text) // D1: what the update removes, for the owner watching the card
+	}
 	u.mu.Lock()
 	u.at, u.phase, u.target = 1, phase, found.Version
 	listener := u.progressListener
@@ -563,7 +584,7 @@ func (u *Firmware) Entities() []esphome.Entity {
 	if _, ok := update.OtherSlot(); ok {
 		entities = append(entities, u.rollback, u.other)
 	}
-	return entities
+	return append(entities, u.imageEntityList()...)
 }
 
 // updateRing starts the chase that says an install is running, unless every ring effect is None

@@ -84,6 +84,11 @@ func Run(ctx context.Context) error {
 	// than only by an install. Writes nothing when nothing differs.
 	update.Ensure()
 
+	// A Dot 4 on 6.18 keeps its slots as images: an update cut between its durable writes is classified under
+	// the update lock (a pending switch is left for the owner to resume or cancel, never decided here). Does
+	// nothing on any other board or store.
+	update.ReconcileImage(ctx)
+
 	// restarting is the reason echod is going away, and empty means it is not.
 	var restarting string
 

@@ -3,6 +3,8 @@
 package all
 
 import (
+	"runtime"
+
 	"github.com/HuskerMinion/techo5/echod/internal/feature/clockdisplay"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
@@ -66,10 +68,10 @@ func actionButton() []string {
 	return nil
 }
 
-// bluetooth_secure_connections is not put up on the Echo Pop, which has them off for good
-// (feature/btaudio/secureconn.go).
+// bluetooth_secure_connections is not put up on the Echo Pop, nor on the Echo Dot 4th gen on mainline
+// 6.18 (arm64), which have them off for good (feature/btaudio/secureconn.go).
 func noSecureConnections() []string {
-	if layout.Churro() {
+	if layout.Churro() || layout.Brownie() && runtime.GOARCH == "arm64" {
 		return []string{"bluetooth_secure_connections"}
 	}
 	return nil

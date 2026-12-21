@@ -114,8 +114,16 @@ var (
 
 // SetCodec is how hardware/mic hands over the converter's channel switch and its reading.
 func SetCodec(cut func(bool) error, read func() (bool, error)) {
-	codec.Store(&cut)
-	codecRead.Store(&read)
+	if cut == nil {
+		codec.Store(nil)
+	} else {
+		codec.Store(&cut)
+	}
+	if read == nil {
+		codecRead.Store(nil)
+	} else {
+		codecRead.Store(&read)
+	}
 }
 
 //lint:ignore U1000 used by mainline latch backends (platform_athena.go, platform_donut.go) which some builds leave out
