@@ -94,6 +94,11 @@ type Player struct {
 	// next try is heard; see feature/detect/nearmiss.go.
 	nearMiss *esphome.Switch
 
+	// replyHush and replySteps are which near misses turn the device's own reply down for a few seconds,
+	// and how far; also feature/detect/nearmiss.go.
+	replyHush  *esphome.Select
+	replySteps *esphome.Number
+
 	// haSounds is the Home Assistant satellites' recorded sounds for muting and a finished timer, or
 	// TECHO5's own notes (hardware/speaker/clips.go).
 	haSounds *esphome.Switch
@@ -409,6 +414,24 @@ func build() *Player {
 				Category: esphome.CategoryConfig,
 			},
 		},
+		replyHush: &esphome.Select{
+			Base: esphome.Base{
+				ObjectID: "reply_hush_on_near_miss",
+				Name:     "Quieter reply after a near miss",
+				Icon:     "mdi:account-voice-off",
+				Category: esphome.CategoryConfig,
+			},
+		},
+		replySteps: &esphome.Number{
+			Base: esphome.Base{
+				ObjectID: "reply_hush_steps",
+				Name:     "Quieter reply by",
+				Icon:     "mdi:volume-minus",
+				Category: esphome.CategoryConfig,
+			},
+			Min: 1, Max: VolumeSteps, Step: 1, Unit: "steps",
+			Mode: esphome.NumberBox,
+		},
 	}
 	p.quiet = newQuiet()
 	p.night = newNight()
@@ -447,7 +470,7 @@ func build() *Player {
 
 	// The player itself stays on the device: it is what people reach for. These are how it behaves.
 	bases := []*esphome.Base{&p.resampling.Base, &p.onTurn.Base, &p.duck.Base, &p.jack.Base, &p.asp.Base,
-		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
+		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.replyHush.Base, &p.replySteps.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
 	if speaker.HasJack {
 		bases = append(bases, &p.output.Base)
 	}
@@ -520,6 +543,18 @@ func build() *Player {
 	// the next one rather than in the middle of this one.
 	component.Bind(p.onTurn, onTurns(), func(v config.OnTurn) config.OnTurn { return v },
 		config.Set().Media().OnTurn)
+
+	// Nothing to apply either: a near miss reads both when it turns a reply down.
+	component.Bind(p.replyHush, replyHushes(), func(v config.ReplyHushOn) config.ReplyHushOn { return v },
+		config.Set().Media().ReplyHushOn)
+	p.replySteps.OnCommand = func(v float32) {
+		steps := replyHushSteps(int(v))
+		p.replySteps.Set(float32(steps))
+		if err := config.Set().Media().ReplyHushSteps(steps); err != nil {
+			slog.Error("saving a setting failed", "setting", p.replySteps.ObjectID, "err", err)
+		}
+		slog.Info("setting changed", "setting", p.replySteps.ObjectID, "using", steps)
+	}
 
 	// Not saved and not restored: it is a sound somebody asked for, and a device that came back from an
 	// update hissing in a dark room would be a fault as far as anyone in it is concerned.
@@ -713,7 +748,7 @@ func (p *Player) SetLouderSpeech(on bool) {
 
 func (p *Player) Entities() []esphome.Entity {
 	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp, p.bass, p.treble,
-		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
+		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.replyHush, p.replySteps, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
 	// Asked as the entities are listed (once, as the API starts): the mixer if it opens by then,
 	// which leaves out a board that turned out not to have the amplifier, or still may have it.
@@ -814,6 +849,9 @@ func (p *Player) Restore(c config.Config) {
 
 	p.nearMiss.Set(c.Media.DuckOnNearMiss)
 	slog.Info("restored", "what", p.nearMiss.ObjectID, "using", c.Media.DuckOnNearMiss)
+	component.Restore(p.replyHush, c.Media.ReplyHushOn, func(v config.ReplyHushOn) config.ReplyHushOn { return v })
+	p.replySteps.Set(float32(replyHushSteps(c.Media.ReplyHushSteps)))
+	slog.Info("restored", "what", p.replySteps.ObjectID, "using", replyHushSteps(c.Media.ReplyHushSteps))
 	p.haSounds.Set(!c.Speaker.ClassicSounds)
 	slog.Info("restored", "what", p.haSounds.ObjectID, "using", !c.Speaker.ClassicSounds)
 	p.louder.Set(c.Speaker.LouderSpeech)
@@ -871,6 +909,15 @@ func (p *Player) applyTone() {
 
 // onTurns is what music may do about a turn.
 func onTurns() []config.OnTurn { return []config.OnTurn{config.OnTurnDuck, config.OnTurnPause} }
+
+// replyHushes is which near misses may turn a reply down.
+func replyHushes() []config.ReplyHushOn {
+	return []config.ReplyHushOn{config.ReplyHushWakeOrStop, config.ReplyHushStop, config.ReplyHushOff}
+}
+
+// replyHushSteps keeps how far a reply goes down to the volume's steps: at least one, or the setting
+// would be off by another name.
+func replyHushSteps(v int) int { return max(1, min(v, VolumeSteps)) }
 
 // noiseOff is the way out of the list, and what the entities read whenever the speaker is doing
 // anything else.

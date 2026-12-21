@@ -31,7 +31,7 @@ type group struct {
 // echo canceling, noise reduction, leveling), how readily and how long they listen (wake word thresholds,
 // the confirming threshold, follow-ups, how long one listens, the end of speech, the room's
 // sensitivity), and how readily a stop word stops something (stop and cancel off, or stopping at every
-// sound), as the remote API holds them. The signs that the device is listening or muted (wake tones and
+// sound) and how far a reply goes down for one, as the remote API holds them. The signs that the device is listening or muted (wake tones and
 // effects, the follow-up tone, the mute light's brightness), which another device must never be able to
 // turn off, and quiet hours, which silence the wake tone. How loud an alarm rings, and how far replies and calls sit from the volume, which another device
 // could turn down to nothing; severe weather alerts, which it could turn off. Do not disturb for

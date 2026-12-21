@@ -115,7 +115,7 @@ func contains(list []string, s string) bool {
 
 // neverShared is settings kept off the share list on purpose, beyond what the test above finds: what the
 // microphones hear and how readily they listen, the signs that they are listening or muted, how readily a
-// stop word stops something, how loud an alarm rings and how loud replies and calls sit (which another
+// stop word stops something, how far a reply goes down for one, how loud an alarm rings and how loud replies and calls sit (which another
 // device could turn down to nothing), do not disturb, which photos and events a screen
 // shows, and which outside services are told where the house is or what is playing (share/catalog.go).
 var neverShared = []string{
@@ -125,7 +125,7 @@ var neverShared = []string{
 	"follow_ups_1", "follow_ups_2", "follow_up_1", "follow_up_2", "follow_up_tone_1", "follow_up_tone_2",
 	"wake_tone_1", "wake_tone_2", "wake_effect_1", "wake_effect_2", "volume", "ring_volume", "voice_volume", "call_volume", "intercom_do_not_disturb",
 	"slideshow_mode", "immich_favorites", "calendar_popups", "weather_source", "radar_source", "lyrics",
-	"quiet_hours", "weather_alerts", "screen_microphone_off",
+	"quiet_hours", "weather_alerts", "screen_microphone_off", "reply_hush_on_near_miss", "reply_hush_steps",
 }
 
 func TestNeverSharedIsNotOnTheList(t *testing.T) {

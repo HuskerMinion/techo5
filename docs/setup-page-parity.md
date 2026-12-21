@@ -69,6 +69,7 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 | Home Assistant sounds | Screen (Sound & Voice -> Home Assistant sounds); Home Assistant (`home_assistant_sounds`) | Sound | To do |
 | Clearer speech | Home Assistant (`clearer_speech`) | Sound | To do |
 | Media duck level and duck on near miss | Home Assistant (`media_duck_level`, `duck_on_near_miss`) | Sound | To do |
+| Quieter reply after a near miss, and by how much | Home Assistant (`reply_hush_on_near_miss`, `reply_hush_steps`) | Sound | To do |
 | Sleep timer | Screen (Sound & Voice -> Sleep timer); Home Assistant (sleep timer entity) | Sound | To do |
 | Music Assistant player (Sendspin) on/off | Screen (Sound & Voice -> Music Assistant player); Home Assistant (Sendspin switch); setup page only configures server and delay | Sound | To do |
 | Bluetooth audio pair, connect, disconnect, and forget | Screen (Connections -> Bluetooth); setup page only exposes Bluetooth volume and Secure Connections | Sound | To do |

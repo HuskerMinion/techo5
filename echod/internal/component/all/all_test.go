@@ -183,6 +183,8 @@ var registered = []string{
 	"reply_buffer_2",
 	"reply_delivery_1",
 	"reply_delivery_2",
+	"reply_hush_on_near_miss",
+	"reply_hush_steps",
 	"replying_effect_1",
 	"replying_effect_2",
 	"restart",

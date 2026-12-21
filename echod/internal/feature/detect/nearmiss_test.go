@@ -3,6 +3,8 @@ package detect
 import (
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // fakeTimer stands in for time.AfterFunc: the test fires it, so a four second duck costs no time.
@@ -27,20 +29,23 @@ type deck struct {
 	hushes  int
 
 	replying bool
+	replyOn  config.ReplyHushOn
 	quieted  []bool
 }
 
 func newDeck() *deck {
-	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true}
+	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true, replyOn: config.DefaultReplyHushOn}
 	k.d = &ducker{
-		enabled:   func() bool { return k.on },
-		playing:   func() bool { return k.playing },
-		duck:      func(on bool) { k.ducked = append(k.ducked, on) },
-		ringing:   func() bool { return k.ringing },
-		hush:      func() { k.hushes++ },
-		replying:  func() bool { return k.replying },
-		hushReply: func(on bool) { k.quieted = append(k.quieted, on) },
-		now:       func() time.Time { return k.clock },
+		enabled:    func() bool { return k.on },
+		playing:    func() bool { return k.playing },
+		duck:       func(on bool) { k.ducked = append(k.ducked, on) },
+		ringing:    func() bool { return k.ringing },
+		hush:       func() { k.hushes++ },
+		replying:   func() bool { return k.replying },
+		replyOn:    func() config.ReplyHushOn { return k.replyOn },
+		replySteps: func() int { return config.DefaultReplyHushSteps },
+		hushReply:  func(on bool) { k.quieted = append(k.quieted, on) },
+		now:        func() time.Time { return k.clock },
 		after: func(_ time.Duration, f func()) interface{ Reset(time.Duration) bool } {
 			k.timer = &fakeTimer{fire: f}
 			return k.timer
@@ -243,5 +248,39 @@ func TestAStaleTimerDoesNotUndoANewHush(t *testing.T) {
 	k.timer.fire()
 	if len(k.ducked) != 2 || k.ducked[1] {
 		t.Fatalf("the duck did not end when it ran out: %v", k.ducked)
+	}
+}
+
+// The setting decides which near misses turn a reply down: a wake word or the stop word, the stop word
+// alone, or none, the faint stop that a ring's floor lets through included.
+func TestReplyHushFollowsTheSetting(t *testing.T) {
+	for _, tc := range []struct {
+		on         config.ReplyHushOn
+		wake, stop bool
+	}{
+		{config.ReplyHushWakeOrStop, true, true},
+		{config.ReplyHushStop, false, true},
+		{config.ReplyHushOff, false, false},
+	} {
+		k := newDeck()
+		k.playing, k.replying, k.replyOn = false, true, tc.on
+		k.d.heard(0, 0.7)
+		if got := len(k.quieted) > 0; got != tc.wake {
+			t.Errorf("%s: a wake word near miss turned the reply down: %v, want %v", tc.on, got, tc.wake)
+		}
+
+		k = newDeck()
+		k.playing, k.replying, k.replyOn = false, true, tc.on
+		k.d.heard(StopSlot, 0.7)
+		if got := len(k.quieted) > 0; got != tc.stop {
+			t.Errorf("%s: a stop near miss turned the reply down: %v, want %v", tc.on, got, tc.stop)
+		}
+
+		k = newDeck()
+		k.playing, k.replying, k.replyOn = false, true, tc.on
+		k.d.faint(StopSlot, ringStopFloor)
+		if got := len(k.quieted) > 0; got != tc.stop {
+			t.Errorf("%s: a faint stop turned the reply down: %v, want %v", tc.on, got, tc.stop)
+		}
 	}
 }
