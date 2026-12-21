@@ -44,6 +44,11 @@ import (
 // older firmware skips it rather than refusing its canvas scenes at runtime.
 const LevelLook1 = "look1"
 
+// LevelLook2 is a canvas image slot that takes a tap (Slot.Press): a tap on it sends touch with the slot's
+// id, so an add-on can draw its own control (an LED panel's "NEXT") and have it pressed. A version that
+// sets press on a slot requires look2 beside look1: firmware from before it refuses the key.
+const LevelLook2 = "look2"
+
 // MaxLookBudget is the most a look pack's PNG and JPEG files may take decoded in RAM all together:
 // 8 MB, matching MaxImageBudget.
 const MaxLookBudget = MaxImageBudget
@@ -93,6 +98,10 @@ type Slot struct {
 	Box   [4]float64 `json:"box"`
 	Block Block      `json:"block"`
 	Color string     `json:"color,omitempty"`
+	// Press makes an image slot take a tap (look2): the tap sends touch with the slot's id, as a
+	// button's does with its own. Only an image slot may set it. The picture is drawn at the slot's
+	// box; what takes the finger is grown to the device's button size around it, as any tappable slot.
+	Press bool `json:"press,omitempty"`
 }
 
 // Canvas constructs a root canvas block with background image name (from image.put, "" for none),
@@ -222,6 +231,9 @@ func (c *sceneCheck) slot(s *Slot, depth int) error {
 		if _, ok := skinpack.ParseHexColor(s.Color); !ok {
 			return badScene("slot %q color %q is not a #rrggbb hex color", s.ID, s.Color)
 		}
+	}
+	if s.Press && s.Block.Type != BlockImage {
+		return badScene("slot %q sets press, which only an image slot may set", s.ID)
 	}
 	// A slot and its direct block may share the same id (for example, slot id "play" holding
 	// button id "play"); sceneCheck.block recognizes that pair without reporting a duplicate id.

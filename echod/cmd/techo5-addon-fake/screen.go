@@ -207,7 +207,7 @@ func (d *fake) screenKeys(verb, rest string) {
 		on := arg(1, addonapi.OnPage)
 		sc, _ := d.srv.Scene(d.id, on) // the fake's finger is on the scene as it is now
 		if len(args) == 0 || !d.srv.Touch(d.id, on, args[0], sc.Rev) {
-			d.say("touch takes the id of a button or a chip on the %s in view: touch ID [page|card]", on)
+			d.say("touch takes the id of a button, a chip or a pressed image slot on the %s in view: touch ID [page|card]", on)
 		}
 	case "change":
 		// A tap on a stepper's − or + (the number it makes it), on a toggle (on or off) or on one of page

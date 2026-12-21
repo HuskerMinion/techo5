@@ -65,6 +65,13 @@ func (p *paint) layoutCanvasFor(root *addonapi.Block, room image.Rectangle, surf
 		}
 		start := len(l.out.boxes)
 		l.within(box, func() { l.place(&s.Block, box) })
+		if s.Press && s.Block.Type == addonapi.BlockImage {
+			// An image that takes a tap (look2): the picture stays at its own box, and what takes the
+			// finger is a box of its own over it, grown to the button size as a tappable slot's is.
+			// It is drawn as nothing, and sends touch with the slot's id.
+			hit := growTappableBox(box, room, l.m.button, p.round, zones)
+			l.out.boxes = append(l.out.boxes, sceneBox{r: hit, tap: s.ID, hit: true, clip: room})
+		}
 		if s.Block.Type == addonapi.BlockText {
 			var parsed color.RGBA
 			hasColor := false

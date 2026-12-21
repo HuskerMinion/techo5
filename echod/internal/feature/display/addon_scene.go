@@ -157,6 +157,7 @@ type sceneBox struct {
 	lead      bool            // a list row's icon at its start
 	whole     bool            // a list row's picture at its start: shown, in a scroll, only whole
 	in        image.Rectangle // in a list, the item it belongs to, in the list's content: shown with it, whole
+	hit       bool            // only takes a tap, drawn as nothing: a canvas image slot's (Slot.Press, look2)
 	// Canvas text slot fields (look1, addon_canvas.go).
 	canvasText   bool       // text slot inside a canvas: checked at 4.5:1 against background
 	hasTextColor bool       // explicit #rrggbb color on a canvas text slot
@@ -1255,6 +1256,9 @@ func (p *paint) drawScene(s *sceneLayout, scrolls []int, off image.Point, pal sc
 
 // drawBox draws one box at r.
 func (p *paint) drawBox(box *sceneBox, r, room image.Rectangle, fk fontKey, m sceneMetrics, pal scenePalette, timers sceneTimers, pics scenePics, bgImg *image.RGBA) {
+	if box.hit {
+		return
+	}
 	b := box.b
 	// Its parts' places (a timer's time, a stepper's number, a toggle's switch) moved as the box was, as
 	// a list or a scrolling column moves it.

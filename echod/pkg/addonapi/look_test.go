@@ -357,3 +357,35 @@ func TestCanvasSceneMethods(t *testing.T) {
 		t.Fatalf("patched canvas failed ValidCanvas: %v", err)
 	}
 }
+
+// An image slot that takes a tap (look2): allowed only on an image slot, a tap target by the slot's id,
+// and kept through a patch of the slot's picture.
+func TestCanvasPressedImageSlot(t *testing.T) {
+	next := CanvasSlot("next", 0.82, 0.82, 0.16, 0.15, ImageNamed("next_leds"))
+	next.Press = true
+	c := Canvas("bg", "c64", next, CanvasSlot("art", 0.10, 0.40, 0.20, 0.20, ImageNamed("art")))
+	if err := ValidCanvas(c, LookOptions{}, nil); err != nil {
+		t.Fatalf("pressed image slot refused: %v", err)
+	}
+	if !c.TapTarget("next") {
+		t.Fatal("TapTarget(next) = false, want true for a pressed image slot")
+	}
+	if c.TapTarget("art") {
+		t.Fatal("TapTarget(art) = true: an image slot without press takes no tap")
+	}
+	patched, ok, err := c.Patched("next", ImageNamed("next_lit"))
+	if err != nil || !ok || !patched.Slots[0].Press || !patched.TapTarget("next") {
+		t.Fatalf("Patched lost press: ok=%v err=%v slot=%+v", ok, err, patched.Slots[0])
+	}
+
+	text := CanvasSlot("label", 0.10, 0.10, 0.30, 0.10, Title("Hi"))
+	text.Press = true
+	if err := ValidCanvas(Canvas("", "", text), LookOptions{}, nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("press on a text slot: want bad_request, got %v", err)
+	}
+	btn := CanvasSlot("go", 0.40, 0.40, 0.20, 0.15, Button("go", "Go", ""))
+	btn.Press = true
+	if err := ValidCanvas(Canvas("", "", btn), LookOptions{}, nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("press on a button slot: want bad_request, got %v", err)
+	}
+}

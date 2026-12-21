@@ -1236,7 +1236,17 @@ func (b *Block) TapTarget(id string) bool {
 	if f, ok := b.Find(id); ok && (f.Type == BlockButton || f.Type == BlockChip) {
 		return true
 	}
-	return b.isItem(id)
+	return b.isItem(id) || b.pressedSlot(id)
+}
+
+// pressedSlot is whether id is one of the canvas's image slots that take a tap (Slot.Press, look2).
+func (b *Block) pressedSlot(id string) bool {
+	for i := range b.Slots {
+		if b.Slots[i].Press && b.Slots[i].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // isItem is whether id is one of the scene's list items.

@@ -480,3 +480,60 @@ func TestCanvasTextBackingCapsMaxLinesToBoxHeight(t *testing.T) {
 		}
 	}
 }
+
+// A pressed image slot (look2): its picture stays at the slot's own box, an invisible box grown to the
+// button size takes the tap and sends the slot's id, and that box draws nothing.
+func TestCanvasPressedImageSlot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		w, h  int
+		round bool
+	}{
+		{"show5", 960, 480, false},
+		{"spot", 480, 480, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img := image.NewRGBA(image.Rect(0, 0, tc.w, tc.h))
+			p := &paint{dst: img, w: tc.w, h: tc.h, round: tc.round}
+			if !tc.round {
+				p.sNum, p.sDen = tc.w, 960
+			}
+			m := p.sceneMetrics()
+			s := addonapi.CanvasSlot("next", 0.47, 0.62, 0.06, 0.04, addonapi.ImageNamed("leds"))
+			s.Press = true
+			root := addonapi.Canvas("", "", s)
+			room := image.Rect(0, 0, tc.w, tc.h)
+			lay := p.layoutScene(&root, room, false, nil)
+			own := slotPixelRect(room, s.Box)
+			var hit *sceneBox
+			for i := range lay.boxes {
+				b := &lay.boxes[i]
+				if b.hit {
+					hit = b
+				} else if b.b != nil && b.b.Type == addonapi.BlockImage && b.r != own {
+					t.Errorf("the picture was laid out at %v, want its own box %v", b.r, own)
+				}
+			}
+			if hit == nil || hit.tap != "next" {
+				t.Fatalf("no tap box for the pressed slot: %+v", hit)
+			}
+			if hit.r.Dx() < m.button || hit.r.Dy() < m.button {
+				t.Errorf("tap box %dx%d, want at least %dx%d", hit.r.Dx(), hit.r.Dy(), m.button, m.button)
+			}
+			c := image.Pt(own.Min.X+own.Dx()/2, own.Min.Y+own.Dy()/2)
+			if id, step, b := lay.tapStepAt(c, 0, nil, image.Point{}); id != "next" || step != 0 || b != nil {
+				t.Errorf("tapStepAt = %q, %d, %v; want next, 0, nil (a touch)", id, step, b)
+			}
+			before := append([]uint8(nil), img.Pix...)
+			p.drawBox(hit, hit.r, room, lay.font, m, scenePalette{}, nil, nil, nil)
+			if string(before) != string(img.Pix) {
+				t.Error("the tap box drew something")
+			}
+
+			plain := addonapi.Canvas("", "", addonapi.CanvasSlot("art", 0.47, 0.62, 0.06, 0.04, addonapi.ImageNamed("leds")))
+			if id := p.layoutScene(&plain, room, false, nil).tapAt(c, 0, nil, image.Point{}); id != "" {
+				t.Errorf("an image slot without press took a tap: %q", id)
+			}
+		})
+	}
+}
