@@ -149,7 +149,24 @@ func Claim(fn func(Event) bool) (cancel func()) {
 }
 
 // Claimed is whether anything registered with Claim takes e for itself.
+//
+// While the controller is telling its listeners about e, the answer is the one it settled before the
+// first of them ran (decided), so every listener gets the same one: a claim that turns on what the
+// device is doing (a turn running, say) would otherwise answer the listener that ends the turn one way
+// and the one after it the other. An event nobody is being told about, as a test or a stand-in makes
+// one, is asked afresh.
 func Claimed(e Event) bool {
+	decisions.mu.Lock()
+	d, ok := decisions.now[e]
+	decisions.mu.Unlock()
+	if ok {
+		return d.claimed
+	}
+	return claimedNow(e)
+}
+
+// claimedNow asks every claim about e.
+func claimedNow(e Event) bool {
 	claims.mu.Lock()
 	fns := make([]func(Event) bool, 0, len(claims.fns))
 	for _, fn := range claims.fns {
@@ -162,6 +179,43 @@ func Claimed(e Event) bool {
 		}
 	}
 	return false
+}
+
+// decisions are the answers Claimed gives for the events being told right now (send), by the event.
+// Two readers telling the same event at the same moment share the entry, counted in n.
+var decisions struct {
+	mu  sync.Mutex
+	now map[Event]decision
+}
+
+type decision struct {
+	claimed bool
+	n       int
+}
+
+// send tells the listeners about e, with the claim on it settled first (Claimed).
+func (c *Controller) send(e Event) {
+	claimed := claimedNow(e)
+	decisions.mu.Lock()
+	if decisions.now == nil {
+		decisions.now = map[Event]decision{}
+	}
+	d := decisions.now[e]
+	d.claimed = d.claimed || claimed
+	d.n++
+	decisions.now[e] = d
+	decisions.mu.Unlock()
+	defer func() {
+		decisions.mu.Lock()
+		if d := decisions.now[e]; d.n <= 1 {
+			delete(decisions.now, e)
+		} else {
+			d.n--
+			decisions.now[e] = d
+		}
+		decisions.mu.Unlock()
+	}()
+	c.Events.Emit(e)
 }
 
 // Edge is a button going down or coming up.
@@ -364,7 +418,7 @@ func (c *Controller) emit(name Name, kind Kind) {
 	if (kind == Repeat || kind == Hold || kind == LongHold) && c.isSpent(name) {
 		return
 	}
-	c.Events.Emit(Event{Name: name, Kind: kind})
+	c.send(Event{Name: name, Kind: kind})
 
 	// A second and a third tap are gestures of their own, reported after the tap that completed them.
 	// Volume repeats while it is held and its taps are steps rather than gestures, so it is left out.
@@ -394,9 +448,9 @@ func (c *Controller) emit(name Name, kind Kind) {
 
 	switch run {
 	case 2:
-		c.Events.Emit(Event{Name: name, Kind: DoubleTap})
+		c.send(Event{Name: name, Kind: DoubleTap})
 	case 3:
-		c.Events.Emit(Event{Name: name, Kind: TripleTap})
+		c.send(Event{Name: name, Kind: TripleTap})
 	}
 }
 

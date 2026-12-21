@@ -28,6 +28,7 @@ var needs = map[string]string{
 	addonapi.OpToneSet:            addonapi.CapSoundTone,
 	addonapi.OpToneClear:          addonapi.CapSoundTone,
 	addonapi.OpVolumeSet:          addonapi.CapVolumeSet,
+	addonapi.OpButtonsClaim:       addonapi.CapButtonsClaim,
 	addonapi.OpTimerStart:         addonapi.CapTimers,
 	addonapi.OpTimerCancel:        addonapi.CapTimers,
 	addonapi.OpTimerList:          addonapi.CapTimers,
@@ -396,6 +397,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.toneOp(c, req)
 	case addonapi.OpVolumeSet:
 		return s.volumeOp(c, req)
+	case addonapi.OpButtonsClaim:
+		return s.claimOp(c, req)
 
 	case addonapi.OpDeviceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {

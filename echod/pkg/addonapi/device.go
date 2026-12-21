@@ -103,6 +103,8 @@ const (
 type ButtonEvent struct {
 	Button string `json:"button"`
 	Press  string `json:"press"`
+	// Claimed is true for a press this add-on claimed (buttons.claim): the device left it to it.
+	Claimed bool `json:"claimed,omitempty"`
 }
 
 // Screen states, DeviceState's Screen.

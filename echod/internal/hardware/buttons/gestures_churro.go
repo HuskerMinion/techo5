@@ -58,7 +58,7 @@ func runGestures(ctx context.Context, c *Controller) error {
 					c.Spend(VolumeUp)
 					c.Spend(VolumeDown)
 				}
-				c.Events.Emit(e)
+				c.send(e)
 			}
 		}
 	}
