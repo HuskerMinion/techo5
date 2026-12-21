@@ -475,7 +475,7 @@ if [ "$BOARD" = cronos ] && [ -n "${EFF_AMZSRC:-}" ]; then
 	mkdir -p "$L"
 	tar -xJOf "$WSRC" "mt76x8_wlan-$BOARD-source/README.TECHO5" > "$L/README.TECHO5"
 	tar -xJOf "$WSRC" "mt76x8_wlan-$BOARD-source/driver/os/linux/gl_init.c" |
-		awk '/^\/\*/{on=1} on{print} on&&/\*\//{exit}' > "$L/LICENSE"
+		awk 'done{next} /^\/\*/{on=1} on{print} on&&/\*\//{done=1}' > "$L/LICENSE"
 	grep -q 'BSD LICENSE' "$L/LICENSE" && grep -q 'GNU General Public License' "$L/LICENSE" ||
 		{ echo "the MT7668 driver's license header (os/linux/gl_init.c) is not the dual GPL-2.0/BSD one" >&2; exit 1; }
 	chmod 0644 "$L/README.TECHO5" "$L/LICENSE"
