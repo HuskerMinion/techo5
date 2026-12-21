@@ -186,12 +186,14 @@ func (t *Transcriber) Finish() (string, error) {
 // Close gives up on an utterance.
 func (t *Transcriber) Close() { t.c.close() }
 
-// Synthesize speaks text in voice ("" for the server's default), and returns the samples and their
-// format as the server sent them.
-func Synthesize(ctx context.Context, addr, text, voice string) ([]int16, Format, error) {
+// Synthesize speaks text in voice ("" for the server's default), and hands the samples to each as the
+// server sends them, with their format: one that speaks sentence by sentence is heard from its first
+// sentence. It returns once the server has said that was all, or with the first error, its own or
+// each's; what was handed on before one stands.
+func Synthesize(ctx context.Context, addr, text, voice string, each func([]int16, Format) error) error {
 	c, err := dial(ctx, addr)
 	if err != nil {
-		return nil, Format{}, err
+		return err
 	}
 	defer c.close()
 	req := map[string]any{"text": text}
@@ -199,40 +201,59 @@ func Synthesize(ctx context.Context, addr, text, voice string) ([]int16, Format,
 		req["voice"] = map[string]string{"name": voice}
 	}
 	if err := c.send("synthesize", req, nil); err != nil {
-		return nil, Format{}, err
+		return err
 	}
 	var f Format
-	var pcm []byte
+	var held []byte // half a sample, when a chunk ends inside one
+	total := 0
 	for {
 		typ, data, payload, err := c.recv()
 		if err != nil {
-			return nil, Format{}, err
+			return err
 		}
 		switch typ {
 		case "audio-start":
-			f = formatOf(data)
-		case "audio-chunk":
-			if f.Rate == 0 {
-				f = formatOf(data)
+			if cf := formatOf(data); cf != f {
+				f, held = cf, held[:0]
 			}
-			pcm = append(pcm, payload...)
-			if len(pcm) > maxBody {
-				return nil, Format{}, errors.New("wyoming: speech too long")
+		case "audio-chunk":
+			// Each chunk says its format; one at another rate than the last is speech at that rate.
+			if cf := formatOf(data); cf.Rate != 0 && cf != f {
+				f, held = cf, held[:0]
+			}
+			if err := f.speech(); err != nil {
+				return err
+			}
+			if total += len(payload); total > maxBody {
+				return errors.New("wyoming: speech too long")
+			}
+			held = append(held, payload...)
+			out := make([]int16, len(held)/2)
+			for i := range out {
+				out[i] = int16(binary.LittleEndian.Uint16(held[2*i:]))
+			}
+			held = append(held[:0], held[2*len(out):]...)
+			if len(out) == 0 {
+				continue
+			}
+			if err := each(out, f); err != nil {
+				return err
 			}
 		case "audio-stop":
-			if f.Width != 2 || f.Channels != 1 || f.Rate <= 0 {
-				return nil, Format{}, fmt.Errorf("wyoming: speech in %+v, not 16-bit mono", f)
-			}
-			out := make([]int16, len(pcm)/2)
-			for i := range out {
-				out[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:]))
-			}
-			return out, f, nil
+			return f.speech()
 		case "error":
 			msg, _ := data["text"].(string)
-			return nil, Format{}, fmt.Errorf("wyoming: %s", msg)
+			return fmt.Errorf("wyoming: %s", msg)
 		}
 	}
+}
+
+// speech is whether a server's speech is in a format that can be played.
+func (f Format) speech() error {
+	if f.Width != 2 || f.Channels != 1 || f.Rate <= 0 {
+		return fmt.Errorf("wyoming: speech in %+v, not 16-bit mono", f)
+	}
+	return nil
 }
 
 // Voices asks a text-to-speech server which voices it can speak in now, and returns their names,

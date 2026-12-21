@@ -130,6 +130,9 @@ type event struct {
 	msg   string
 	at    time.Time
 
+	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk).
+	taken *atomic.Int64
+
 	// reply is which reply an evPlaying or evCutOff is about (reply.id). One from a reply that was
 	// stopped, or from anything that is not a reply, must not take the turn's deadline away or end
 	// the turn after it.
@@ -559,7 +562,7 @@ func newConversation(vs *esphome.VoiceSatellite) *conversation {
 		now:     time.Now,
 	}
 	c.ha = ha{vs: vs, watch: c.startWatch, startWake: c.startWithWake, send: c.sendChannels}
-	c.direct = newDirect(c.post)
+	c.direct = newDirect(c.postSure)
 	c.realtime = newRealtime(c.postSure)
 	c.be = c.ha
 
@@ -705,8 +708,8 @@ func (c *conversation) post(e event) {
 	}
 }
 
-// postSure is post for what must arrive (an answer's speech and its end, from realtime voice): it waits a
-// while for room rather than dropping it. Never from the conversation's own goroutine, which empties the
+// postSure is post for what must arrive (an answer's speech and its end, from realtime or direct voice): it
+// waits a while for room rather than dropping it. Never from the conversation's own goroutine, which empties the
 // queue.
 func (c *conversation) postSure(e event) {
 	select {
@@ -1069,7 +1072,7 @@ func (c *conversation) turnEvent(e event) {
 		if c.phase != phaseReplying {
 			c.speak("")
 		}
-		c.reply.stream.send(e.audio)
+		c.reply.stream.send(e.audio, e.taken)
 
 	case evStreamEnd:
 		// Everything Home Assistant is going to send has been sent. What the errand is still holding
