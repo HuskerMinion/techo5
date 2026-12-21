@@ -130,6 +130,9 @@ type event struct {
 	msg   string
 	at    time.Time
 
+	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk).
+	taken *atomic.Int64
+
 	// reply is which reply an evPlaying or evCutOff is about (reply.id). One from a reply that was
 	// stopped, or from anything that is not a reply, must not take the turn's deadline away or end
 	// the turn after it.
@@ -1069,7 +1072,7 @@ func (c *conversation) turnEvent(e event) {
 		if c.phase != phaseReplying {
 			c.speak("")
 		}
-		c.reply.stream.send(e.audio)
+		c.reply.stream.send(e.audio, e.taken)
 
 	case evStreamEnd:
 		// Everything Home Assistant is going to send has been sent. What the errand is still holding

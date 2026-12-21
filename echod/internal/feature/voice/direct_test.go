@@ -19,6 +19,14 @@ import (
 // connection closes when it returns. gone is closed once the device has hung up.
 func ttsServer(t *testing.T, speak func(say func(typ string, pcm []byte), gone <-chan struct{})) config.Brain {
 	t.Helper()
+	return ttsServerAt(t, func(say func(string, int, []byte), gone <-chan struct{}) {
+		speak(func(typ string, pcm []byte) { say(typ, speaker.VoiceRate, pcm) }, gone)
+	})
+}
+
+// ttsServerAt is ttsServer for a server that says what rate each event is at.
+func ttsServerAt(t *testing.T, speak func(say func(typ string, rate int, pcm []byte), gone <-chan struct{})) config.Brain {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -42,9 +50,9 @@ func ttsServer(t *testing.T, speak func(say func(typ string, pcm []byte), gone <
 		_, _ = io.CopyN(io.Discard, r, h.DataLength)
 		gone := make(chan struct{})
 		go func() { _, _ = io.Copy(io.Discard, r); close(gone) }()
-		speak(func(typ string, pcm []byte) {
+		speak(func(typ string, rate int, pcm []byte) {
 			_, _ = fmt.Fprintf(c, `{"type":%q,"data":{"rate":%d,"width":2,"channels":1},"payload_length":%d}`+"\n",
-				typ, speaker.VoiceRate, len(pcm))
+				typ, rate, len(pcm))
 			_, _ = c.Write(pcm)
 		}, gone)
 	}()
@@ -56,6 +64,10 @@ type posts struct {
 	mu    sync.Mutex
 	audio [][]byte
 	first chan struct{}
+
+	// playing says the reply's errand takes each piece as it comes; otherwise none is taken, as while
+	// another sound finishes.
+	playing bool
 }
 
 func newPosts() *posts { return &posts{first: make(chan struct{})} }
@@ -65,6 +77,9 @@ func (p *posts) post(e event) {
 	defer p.mu.Unlock()
 	if e.kind != evStreamAudio {
 		return
+	}
+	if p.playing && e.taken != nil {
+		e.taken.Add(1)
 	}
 	if p.audio = append(p.audio, e.audio); len(p.audio) == 1 {
 		close(p.first)
@@ -251,5 +266,83 @@ func TestADirectAnswerPlaysAsOneReply(t *testing.T) {
 	}
 	if c.reply.stream == nil || !c.reply.stream.ended {
 		t.Fatal("the reply was not told that was all")
+	}
+}
+
+// fastEvery has the direct reply hand over pieces every millisecond for one test, so one that overruns the
+// errand's queue shows without a wait of seconds.
+func fastEvery(t *testing.T) {
+	was := speechEvery
+	speechEvery = time.Millisecond
+	t.Cleanup(func() { speechEvery = was })
+}
+
+// A long burst while the errand takes nothing - another sound finishing - stops at speechAhead pieces,
+// and the rest goes over as one: nothing is dropped from a full queue (#1096).
+func TestADirectAnswerWaitsForTheErrand(t *testing.T) {
+	fastEvery(t)
+	const chunks = 400
+	p := newPosts()
+	b := ttsServer(t, func(say func(string, []byte), _ <-chan struct{}) {
+		for range chunks {
+			say("audio-chunk", make([]byte, 320))
+			time.Sleep(2 * time.Millisecond)
+		}
+		say("audio-stop", nil)
+	})
+	if _, err := newDirect(p.post).say(context.Background(), b, "A long story."); err != nil {
+		t.Fatal(err)
+	}
+	events, n := p.got()
+	if events > speechAhead+1 || events >= chunkQueue {
+		t.Errorf("%d pieces handed over with none taken, want at most %d", events, speechAhead+1)
+	}
+	if n != chunks*320 {
+		t.Errorf("%d bytes posted, want all %d", n, chunks*320)
+	}
+}
+
+// While the errand keeps up, pieces keep going over at their pace.
+func TestADirectAnswerFlowsWhileTaken(t *testing.T) {
+	fastEvery(t)
+	const chunks = 400
+	p := newPosts()
+	p.playing = true
+	b := ttsServer(t, func(say func(string, []byte), _ <-chan struct{}) {
+		for range chunks {
+			say("audio-chunk", make([]byte, 320))
+			time.Sleep(2 * time.Millisecond)
+		}
+		say("audio-stop", nil)
+	})
+	if _, err := newDirect(p.post).say(context.Background(), b, "A long story."); err != nil {
+		t.Fatal(err)
+	}
+	if events, n := p.got(); events <= speechAhead+1 || n != chunks*320 {
+		t.Errorf("%d pieces of %d bytes, want more than %d and all %d", events, n, speechAhead+1, chunks*320)
+	}
+}
+
+// A server that changes rate part way is brought to the voice rate from there at its new rate, not
+// through the first rate's filter: the speech keeps its length, so it plays at the right speed (#1096).
+func TestADirectAnswerChangingRate(t *testing.T) {
+	const first, second = speaker.VoiceRate, 2 * speaker.VoiceRate
+	b := ttsServerAt(t, func(say func(string, int, []byte), _ <-chan struct{}) {
+		say("audio-start", first, nil)
+		say("audio-chunk", first, make([]byte, 2*first/2)) // half a second
+		say("audio-start", second, nil)
+		say("audio-chunk", second, make([]byte, 2*second/4)) // a quarter
+		say("audio-chunk", second, make([]byte, 2*second/4)) // and another
+		say("audio-stop", second, nil)
+	})
+	got := 0
+	if err := speech(context.Background(), b, "One. Two.", func(pcm []int16) error {
+		got += len(pcm)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := speaker.VoiceRate; got != want {
+		t.Fatalf("%d samples at the voice rate, want %d: a second of speech", got, want)
 	}
 }

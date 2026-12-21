@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
@@ -18,7 +19,7 @@ const chunkQueue = 64
 // stream is a reply arriving over the API, chunk by chunk, played as it goes. It belongs to the errand
 // that plays it: the conversation writes chunks and reads the counters once the claim is done.
 type stream struct {
-	chunks chan []byte
+	chunks chan chunk
 
 	// speech is the cushion the reply plays through, which an announcement plays through too: its
 	// Buffer is how much to collect before playing any of it. Home Assistant paces itself to stay 384
@@ -38,9 +39,16 @@ type stream struct {
 	playingAt time.Time
 }
 
+// chunk is a piece of the reply. taken, when the sender keeps count, is told once the errand has the piece:
+// a sender that can outrun the errand (direct voice) holds back by it, so the queue never overflows.
+type chunk struct {
+	data  []byte
+	taken *atomic.Int64
+}
+
 func newStream(splices, underruns uint64, buffer time.Duration) *stream {
 	s := &stream{
-		chunks:      make(chan []byte, chunkQueue),
+		chunks:      make(chan chunk, chunkQueue),
 		splicesAt:   splices,
 		underrunsAt: underruns,
 	}
@@ -57,12 +65,12 @@ func newStream(splices, underruns uint64, buffer time.Duration) *stream {
 // send hands a chunk to whoever is playing it. A queue this deep only fills if audio is arriving
 // faster than it plays, in which case a dropped chunk is the least of it. A chunk after the end is
 // dropped: the queue is closed, and a send on it would end the conversation.
-func (s *stream) send(data []byte) {
+func (s *stream) send(data []byte, taken *atomic.Int64) {
 	if s.ended {
 		return
 	}
 	select {
-	case s.chunks <- data:
+	case s.chunks <- chunk{data, taken}:
 	default:
 		slog.Warn("reply chunk dropped", "bytes", len(data))
 	}
@@ -84,12 +92,15 @@ func (s *stream) play(ctx context.Context, p *speaker.Player, started func()) er
 		select {
 		case <-ctx.Done():
 			return nil
-		case data, ok := <-s.chunks:
+		case c, ok := <-s.chunks:
 			if !ok {
 				s.finish(p)
 				return nil
 			}
-			s.take(data, speaker.VoiceRate, p, started)
+			s.take(c.data, speaker.VoiceRate, p, started)
+			if c.taken != nil {
+				c.taken.Add(1)
+			}
 		}
 	}
 }

@@ -113,3 +113,25 @@ func TestSynthesizeSaysWhatWentWrong(t *testing.T) {
 		})
 	}
 }
+
+// A server that changes rate part way says so with the chunk, and the speech from there is handed on
+// with that rate.
+func TestSynthesizeFollowsARateChange(t *testing.T) {
+	other := Format{Rate: 48000, Width: 2, Channels: 1}
+	addr := server(t, func(c *conn) {
+		_ = c.send("audio-start", speechFormat, nil)
+		_ = c.send("audio-chunk", speechFormat, []byte{1, 0})
+		_ = c.send("audio-chunk", other, []byte{2, 0})
+		_ = c.send("audio-stop", nil, nil)
+	})
+	var rates []int
+	if err := Synthesize(context.Background(), addr, "Hi.", "", func(_ []int16, f Format) error {
+		rates = append(rates, f.Rate)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{24000, 48000}; !slices.Equal(rates, want) {
+		t.Fatalf("rates %v, want %v", rates, want)
+	}
+}

@@ -213,10 +213,13 @@ func Synthesize(ctx context.Context, addr, text, voice string, each func([]int16
 		}
 		switch typ {
 		case "audio-start":
-			f = formatOf(data)
+			if cf := formatOf(data); cf != f {
+				f, held = cf, held[:0]
+			}
 		case "audio-chunk":
-			if f.Rate == 0 {
-				f = formatOf(data)
+			// Each chunk says its format; one at another rate than the last is speech at that rate.
+			if cf := formatOf(data); cf.Rate != 0 && cf != f {
+				f, held = cf, held[:0]
 			}
 			if err := f.speech(); err != nil {
 				return err

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -169,8 +170,14 @@ func (d *direct) answer(ctx context.Context, pcm []byte) {
 
 // speechEvery is how often the speech that has arrived is handed to the conversation. A fast server
 // sends a long answer in a burst of small chunks, and one event for each would overrun the queue they
-// wait in while another sound finishes (chunkQueue).
-const speechEvery = 100 * time.Millisecond
+// wait in while another sound finishes (chunkQueue). A variable so the tests need not wait for it.
+var speechEvery = 100 * time.Millisecond
+
+// speechAhead is how many pieces may be handed over and not yet taken by the reply's errand. Past it, what
+// arrives is held and goes over as one larger piece once the errand catches up: the errand's queue drops
+// what it has no room for, and a server much faster than speech, or a reply waiting for another sound to
+// finish, would otherwise fill it. Half the queue leaves room for the last piece, which goes regardless.
+const speechAhead = chunkQueue / 2
 
 // directStall is how long the speech may stop arriving, once it has begun, before the answer ends with
 // what came: the turn's own limit is done with at the first of it. A server that speaks sentence by
@@ -202,12 +209,19 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	var held []byte
 	var posted time.Time
 	var due <-chan time.Time // set while something is held for its turn
-	flush := func() {
+	var sent int64           // pieces handed over, of which taken have reached the errand
+	var taken atomic.Int64
+	flush := func(last bool) {
 		due = nil
 		if turn.Err() != nil {
 			return
 		}
-		d.post(event{kind: evStreamAudio, audio: held})
+		if !last && sent-taken.Load() >= speechAhead {
+			due = time.After(speechEvery) // look again; what arrives meanwhile joins what is held
+			return
+		}
+		d.post(event{kind: evStreamAudio, audio: held, taken: &taken})
+		sent++
 		held, posted = nil, time.Now()
 		if spokeAt.IsZero() {
 			spokeAt = posted
@@ -225,7 +239,7 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 				}
 				// A server with nothing to say is an answer too, and a silent one ends as any other does.
 				if len(held) > 0 || (failed == nil && spokeAt.IsZero()) {
-					flush()
+					flush(true)
 				}
 				return spokeAt, failed
 			}
@@ -233,22 +247,28 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 			for _, s := range pcm {
 				held = append(held, byte(s), byte(s>>8))
 			}
+			if due != nil {
+				continue // it goes when due
+			}
 			if wait := speechEvery - time.Since(posted); wait <= 0 {
-				flush()
-			} else if due == nil {
+				flush(false)
+			} else {
 				due = time.After(wait)
 			}
 		case <-due:
-			flush()
+			flush(false)
 		case <-stall.C:
 			cancel(errSpeechStalled)
 		}
 	}
 }
 
-// speech hands each the answer as the text-to-speech server speaks it, at the voice rate.
+// speech hands each the answer as the text-to-speech server speaks it, at the voice rate. A server that
+// changes rate part way gets a new rater from there, the old one's tail handed on first: one rater runs
+// on at the rate it began with, and the rest would play at the wrong speed.
 func speech(ctx context.Context, b config.Brain, reply string, each func([]int16) error) error {
 	var rater *media.VoiceRater
+	var rate int
 	give := func(pcm []int16) error {
 		if len(pcm) == 0 {
 			return nil
@@ -256,12 +276,17 @@ func speech(ctx context.Context, b config.Brain, reply string, each func([]int16
 		return each(pcm)
 	}
 	err := wyoming.Synthesize(ctx, b.TTS, reply, b.Voice, func(pcm []int16, f wyoming.Format) error {
-		if rater == nil {
+		if rater == nil || f.Rate != rate {
+			if rater != nil {
+				if err := give(rater.Finish()); err != nil {
+					return err
+				}
+			}
 			r, err := media.NewVoiceRater(f.Rate)
 			if err != nil {
 				return err
 			}
-			rater = r
+			rater, rate = r, f.Rate
 		}
 		return give(rater.Run(pcm))
 	})
