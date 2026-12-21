@@ -49,6 +49,16 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 	}
 	defer installing.Unlock()
 
+	// A slot device writes the store: not while a move to 6.18 holds it, and never without the update
+	// lock, which the slotctl children inherit. Before the download, so a refused update fetches nothing.
+	if slotSystem() {
+		release, err := lockStore()
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+
 	if err := m.Valid(); err != nil {
 		return err
 	}

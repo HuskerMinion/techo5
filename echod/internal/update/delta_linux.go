@@ -322,7 +322,7 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	// Not tied to ctx: slotctl writes the state and then the active slot, and a kill between the two is
 	// exactly what must not happen.
 	handedOff = true
-	out, err := exec.Command(slotctl, "-s", root, "switch", target).CombinedOutput()
+	out, err := withLock(exec.Command(slotctl, "-s", root, "switch", target)).CombinedOutput()
 	if err != nil {
 		return reconcileSwitch(root, booted, target, fmt.Errorf("slotctl switch %s: %w: %s", target, err, bytes.TrimSpace(out)))
 	}
@@ -696,7 +696,7 @@ func reconcileSwitch(root, booted, target string, cause error) error {
 			"slot", target, "state", state, "err", cause)
 		return nil
 	}
-	back, berr := exec.Command(slotctl, "-s", root, "switch", booted).CombinedOutput()
+	back, berr := withLock(exec.Command(slotctl, "-s", root, "switch", booted)).CombinedOutput()
 	if berr != nil {
 		return fmt.Errorf("%w (%v); putting slot %s back as active failed too (%v: %s); the next boot falls back to it "+
 			"as the good slot", errSwitchFailed, cause, booted, berr, bytes.TrimSpace(back))

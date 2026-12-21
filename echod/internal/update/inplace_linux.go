@@ -336,7 +336,7 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 	slog.Warn("update: no room for a second slot; the running slot is replaced at the next boot",
 		"file", tar, "unpacked", unpacked)
 	report(phase, installStep)
-	out, err := exec.CommandContext(ctx, slotctl, "-s", root, "inplace", tar).CombinedOutput()
+	out, err := withLock(exec.CommandContext(ctx, slotctl, "-s", root, "inplace", tar)).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("update: slotctl inplace: %w: %s", err, bytes.TrimSpace(out))
 	}

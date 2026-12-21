@@ -227,7 +227,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	// slotctl says nothing at all until it returns.
 	report(phase, installStep)
 	stop := stillInstalling(phase)
-	cmd := exec.CommandContext(ctx, slotctl, "install", to)
+	cmd := withLock(exec.CommandContext(ctx, slotctl, "install", to))
 	out, err := cmd.CombinedOutput()
 	stop()
 	os.Remove(to)
@@ -248,7 +248,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		next := pairOther(booted)
 		written, perr := prepareKernel(filepath.Join(storeDir, "slots", next), booted)
 		if perr != nil {
-			if back, serr := exec.CommandContext(ctx, slotctl, "switch", booted).CombinedOutput(); serr != nil {
+			if back, serr := withLock(exec.CommandContext(ctx, slotctl, "switch", booted)).CombinedOutput(); serr != nil {
 				return fmt.Errorf("update: the new slot's kernel could not be written (%w) and slot %s could not be made active again (%v: %s); "+
 					"the init boots slot %s, the one that fits the kernel", perr, booted, serr, bytes.TrimSpace(back), booted)
 			}
@@ -395,6 +395,11 @@ func RollBack(rolled func()) error {
 	if !slotSystem() {
 		return errors.New("update: this device does not boot from slots, so there is nothing to roll back to")
 	}
+	release, err := lockStore()
+	if err != nil {
+		return err
+	}
+	defer release()
 	booted := bootedSlot()
 	other := otherSlotIn(storeRoot(), booted)
 	if err := canRollBack(booted, other); err != nil {
@@ -415,7 +420,7 @@ func RollBack(rolled func()) error {
 			runningKernel(), runningBuild(), other.Name)
 	}
 	slog.Warn("update: rolling back to the other slot", "from", booted, "to", other.Name, "version", other.Version)
-	out, err := exec.Command(slotctl, "rollback").CombinedOutput()
+	out, err := withLock(exec.Command(slotctl, "rollback")).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("update: slotctl rollback: %w: %s", err, bytes.TrimSpace(out))
 	}

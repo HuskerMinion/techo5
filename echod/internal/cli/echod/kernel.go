@@ -10,6 +10,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/busy"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/bootreason"
+	"github.com/HuskerMinion/techo5/echod/internal/update"
 	"github.com/HuskerMinion/techo5/echod/internal/update/kernel"
 )
 
@@ -125,6 +126,13 @@ func newKernelCmd() *cobra.Command {
 				if layout.CronosMainline() || layout.Board != "cronos" {
 					return errors.New("--to-6.18 runs on a 2nd gen Show 5 that boots 4.9 from slot a or b")
 				}
+				// It writes a 6.18 slot's kernel and boot volume: not while a move to 6.18 runs, and under the update lock.
+				lock, release, err := update.LockStore()
+				if err != nil {
+					return err
+				}
+				defer release()
+				kernel.LockFile = lock
 				p := kernel.CronosDefault
 				dev, err := kernel.PartitionDevice(p.Board.Partition())
 				if err != nil {

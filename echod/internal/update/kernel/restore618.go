@@ -21,10 +21,18 @@ var (
 	fpgaSum  = "0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b"
 )
 
+// LockFile is the store's update lock while a restore command holds it; slotctl gets it as descriptor 3.
+var LockFile *os.File
+
 // Make618Next makes slot (618 or 618b) the one the 6.18 init boots next, from the 4.9 side (slotctl
 // use618: it writes active618 only, never a, b or active). A variable, so a test can use its own.
 var Make618Next = func(slot string) error {
-	out, err := exec.Command("/bin/sh", slotctlFor(slot), "use618", slot).CombinedOutput()
+	cmd := exec.Command("/bin/sh", slotctlFor(slot), "use618", slot)
+	if LockFile != nil {
+		cmd.ExtraFiles = []*os.File{LockFile}
+		cmd.Env = append(os.Environ(), "T5_LOCK_FD=3")
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("slotctl use618 %s: %w: %s", slot, err, strings.TrimSpace(string(out)))
 	}
