@@ -148,7 +148,9 @@ TRIES = 3
 MIN_DATA_KB = 40960
 ZERO_4K = hashlib.sha256(b'\0' * 4096).hexdigest()
 CMDLINE_STOP = 1000                  # LK's buffer takes 1015 characters of the 4.9 command line
-DAEMON_MARK = b'only a 2nd gen Show 5 back on its 4.9 kernel clears'
+# Words of `kernel clear` (echod/internal/cli/echod/kernel.go), in every daemon that has the kernel rollback: the part
+# that stayed the same when the message came to name the Echo Spot too.
+DAEMON_MARK = b' back on its 4.9 kernel clears a kernel trial state'
 WAIT_SECONDS = 1500
 POLL_SECONDS = 3
 PROBE_SECONDS = 8

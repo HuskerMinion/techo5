@@ -433,6 +433,16 @@ class Base(unittest.TestCase):
 import unittest.mock  # noqa: E402
 
 
+class DaemonMark(unittest.TestCase):
+    def test_the_mark_is_in_the_daemons_source_and_in_released_daemons(self):
+        # The installer tells a daemon with the kernel rollback by these words: reworded in kernel.go alone, every new
+        # release would be refused as too old.
+        with open(os.path.join(HERE, '..', 'echod', 'internal', 'cli', 'echod', 'kernel.go'), 'rb') as f:
+            self.assertIn(inst.DAEMON_MARK, f.read())
+        released = b'only a 2nd gen Show 5 back on its 4.9 kernel clears a kernel trial state'      # up to 391e18d07
+        self.assertIn(inst.DAEMON_MARK, released)
+
+
 class HappyPath(Base):
     def test_install(self):
         i = self.go()
