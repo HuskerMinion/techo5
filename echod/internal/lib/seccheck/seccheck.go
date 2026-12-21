@@ -840,6 +840,25 @@ func isRawNANDUBIBoard(board string) bool {
 	return board == "brownie" || board == "churro"
 }
 
+// imageSlotFails checks the root of an Echo Dot 4th gen whose slots are SquashFS images (init-brownie's
+// mount_slot): an overlay of the read-only image and a tmpfs, both kept mounted under /.t5, so nothing
+// written to / reaches the flash.
+func imageSlotFails(root mountEntry, top map[string]mountEntry) []string {
+	var fails []string
+	for _, o := range []string{"lowerdir=/.t5/lower", "upperdir=/.t5/upper/u"} {
+		if !root.hasOpt(o) {
+			fails = append(fails, "/ is an overlay without "+o)
+		}
+	}
+	if m, ok := top["/.t5/lower"]; !ok || m.fstype != "squashfs" || !m.hasOpt("ro") {
+		fails = append(fails, "/.t5/lower is not a read-only squashfs mount")
+	}
+	if m, ok := top["/.t5/upper"]; !ok || m.fstype != "tmpfs" {
+		fails = append(fails, "/.t5/upper is not a tmpfs mount")
+	}
+	return fails
+}
+
 func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) {
 	all, top, err := parseMounts(env.path("proc/mounts"))
 	if err != nil {
@@ -860,11 +879,13 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 	// directory of the store on UBIFS: root and /store are read-write UBIFS with noatime by design,
 	// written only by root (boot.sh, slotctl). The tmpfs, debugfs and world-writable checks after this
 	// still apply as on every board.
-	ubiSlots := isRawNANDUBIBoard(env.board())
+	ubiSlots, imageRoot := isRawNANDUBIBoard(env.board()), false
 	if !ok {
 		fails = append(fails, "/ missing from /proc/mounts")
 	} else if ubiSlots {
-		if rootMnt.fstype != "ubifs" {
+		if imageRoot = env.board() == "brownie" && rootMnt.fstype == "overlay"; imageRoot {
+			fails = append(fails, imageSlotFails(rootMnt, top)...)
+		} else if rootMnt.fstype != "ubifs" {
 			fails = append(fails, fmt.Sprintf("/ is %s (want the slot on ubifs)", rootMnt.fstype))
 		} else {
 			if rootMnt.dev != "ubi0:userdata" && rootMnt.dev != "ubi0:system_b" {
@@ -922,6 +943,10 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 
 	if len(fails) > 0 {
 		add("mounts_root_and_tmpfs", "emmc", Fail, strings.Join(fails, "; "))
+		return
+	}
+	if imageRoot {
+		add("mounts_root_and_tmpfs", "emmc", Pass, "/ a read-only image with its changes in RAM; /run, /tmp, /var/log, /var/tmp, /dev/shm on tmpfs; no debugfs")
 		return
 	}
 	if ubiSlots {

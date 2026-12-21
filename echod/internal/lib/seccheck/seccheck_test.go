@@ -930,3 +930,45 @@ func TestRequireMainlineWithoutBaselineRawNANDMonolithic(t *testing.T) {
 		t.Fatalf("expected CONFIG_MODULES=y without STRICT_MODULE_RWX to FAIL kernel_config, got %+v", it)
 	}
 }
+
+// The Echo Dot 4th gen's image slots: the root is an overlay of the read-only image and a tmpfs. Any part of it
+// that would let writes to / reach the flash, or the same root on another board, fails.
+func TestBrownieImageSlotRoot(t *testing.T) {
+	const (
+		rootLine  = "overlay / overlay rw,relatime,lowerdir=/.t5/lower,upperdir=/.t5/upper/u,workdir=/.t5/upper/w 0 0"
+		lowerLine = "/dev/ubiblock0_5 /.t5/lower squashfs ro,relatime 0 0"
+		upperLine = "tmpfs /.t5/upper tmpfs rw,relatime,size=65536k,mode=700 0 0"
+	)
+	rest := []string{
+		"ubi0:userdata /data ubifs rw,noatime 0 0",
+		"ubi0:userdata /store ubifs rw,noatime 0 0",
+		"tmpfs /run tmpfs rw,mode=755 0 0",
+		"tmpfs /tmp tmpfs rw 0 0",
+		"tmpfs /var/log tmpfs rw,mode=755 0 0",
+		"tmpfs /var/tmp tmpfs rw 0 0",
+		"tmpfs /dev/shm tmpfs rw 0 0",
+	}
+	for name, c := range map[string]struct {
+		board, root, lower, upper string
+		want                      Status
+		detail                    string
+	}{
+		"image slot":     {"brownie", rootLine, lowerLine, upperLine, Pass, "read-only image"},
+		"writable lower": {"brownie", rootLine, strings.Replace(lowerLine, " ro,", " rw,", 1), upperLine, Fail, "/.t5/lower"},
+		"no lower":       {"brownie", rootLine, "", upperLine, Fail, "/.t5/lower"},
+		"upper on flash": {"brownie", rootLine, lowerLine, "ubi0:userdata /.t5/upper ubifs rw,noatime 0 0", Fail, "/.t5/upper"},
+		"other upperdir": {"brownie", strings.Replace(rootLine, "upperdir=/.t5/upper/u", "upperdir=/data/u", 1), lowerLine, upperLine, Fail, "upperdir="},
+		"the Echo Pop":   {"churro", rootLine, lowerLine, upperLine, Fail, "want the slot on ubifs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, env, _ := buildHealthyFixture(t)
+			env.Board = c.board
+			lines := append([]string{c.root, c.lower, c.upper}, rest...)
+			writeFile(t, root, "proc/mounts", strings.Join(lines, "\n")+"\n", 0o444)
+			it := itemByID(t, Run(context.Background(), env), "mounts_root_and_tmpfs")
+			if it.Status != c.want || !strings.Contains(it.Detail, c.detail) {
+				t.Errorf("got %+v, want %v with %q", it, c.want, c.detail)
+			}
+		})
+	}
+}
