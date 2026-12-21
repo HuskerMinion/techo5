@@ -771,3 +771,21 @@ If fastboot does not come up at all, the unlock's own recovery (see
 To go back to LineageOS: boot TWRP from `recovery` (run `/usr/local/bin/rebootto recovery` on the USB
 serial console or over SSH), flash the LineageOS zip (which rewrites `system`) and the LineageOS boot
 image.
+
+## The older route: the daemon beside LineageOS
+
+Before the Linux image, the daemon ran as an init service on LineageOS 18.1. That still works, on a
+unit with USB debugging and rooted debugging enabled:
+
+```powershell
+cd echod
+$env:GOOS='linux'; $env:GOARCH='arm'; $env:GOARM='7'; $env:CGO_ENABLED='0'
+go build -trimpath -ldflags '-s -w' -o ../bin/echod-arm ./cmd/echod
+cd ..
+.\tools\install-cronos.ps1 -Serial <adb serial> -Name "Kitchen" -KeyFile .\kitchen.psk
+```
+
+The installer puts the daemon in place as an init service, switches Android to its null audio HAL
+(the daemon owns the microphone and speaker), provisions the name, API key and wake word models, and
+reboots. Home Assistant then discovers the device as an ESPHome node; paste the key when asked.
+Android and any app on the screen keep running, silently.
