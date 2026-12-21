@@ -18,12 +18,12 @@ import (
 // starServer is a Music Assistant that plays queueItem on queue q1 and holds libItem in its library; it
 // records the commands it is sent.
 type starServer struct {
-	mu                  sync.Mutex
-	queueItem, libItem  string
-	queueName           string // the queue's own name for its item, "Song" when empty
-	commands            []string
-	args                []map[string]any
-	refuseAdd, notFound bool
+	mu                 sync.Mutex
+	queueItem, libItem string
+	queueName          string // the queue's own name for its item, "Song" when empty
+	commands           []string
+	args               []map[string]any
+	refuseAdd          bool
 }
 
 func (s *starServer) calls() ([]string, []map[string]any) {
