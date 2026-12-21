@@ -429,8 +429,14 @@ class Install(unittest.TestCase):
         self.assertIn('ACTION NEEDED', out)
         self.assertIn('found the clock', out)
         self.assertIn('100%', out)
-        # mtkclient ends its lines with \r\n on Windows: reads still count, so the line moves on
-        self.assertIn('writing vbmeta_a', out)
+        # mtkclient ends its lines with \r\n on Windows: each finished read and write still counts, so the
+        # line moves on. Counted from the text itself: which labels the screen shows depends on how the
+        # output happens to arrive, and under load a step can pass between two looks at it.
+        crlf = ('Dumped offset 0x0 with length 0x1000 as sparrow-r-misc.bin.\r\n'
+                'Wrote sparrow-w-vbmeta.bin to offset 0x2000 with length 0x1000\r\n'
+                'Wrote sparrow-w-misc.bin to offset 0x0 with length 0x1000\r\n'
+                'Wrote sparrow-w-oem.bin\r\n')
+        self.assertEqual(len(ins.DONE_OP.findall(crlf)), 4)
         self.assertNotIn('EMMC CID', out)
         with open(os.path.join(self.tmp, 'work', 'mtkclient.log')) as f:
             self.assertIn('EMMC CID', f.read())
