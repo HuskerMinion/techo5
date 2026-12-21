@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
@@ -215,6 +216,37 @@ func TestASectionsBackgroundComesWithItsRoom(t *testing.T) {
 		if rooms[i].Background != w {
 			t.Errorf("%s: %+v, want %+v", rooms[i].Name, rooms[i].Background, w)
 		}
+	}
+}
+
+// A tile Home Assistant hides is not there on the device either, among the big tiles or the small
+// ones: by an entity's state, or by the time of day.
+func TestAHiddenTileIsNotThere(t *testing.T) {
+	l := compileRooms(t, `{"sections": [{"cards": [
+	  {"type": "heading", "heading": "Living Room"},
+	  {"type": "tile", "entity": "light.overhead_office"},
+	  {"type": "tile", "entity": "light.office_desk",
+	   "visibility": [{"condition": "state", "entity": "light.office_desk", "state": "on"}]},
+	  {"type": "grid", "cards": [
+	    {"type": "tile", "entity": "scene.office_workbench_light"},
+	    {"type": "button", "entity": "script.bedtime_snack", "name": "Bedtime Snack",
+	     "visibility": [{"condition": "time", "after": "19:00", "before": "23:00"}]}]}]}]}`)
+	lk := officeLook()
+	lk.now = time.Date(2026, 12, 20, 12, 0, 0, 0, time.Local)
+	rooms := l.rooms(lk)
+	if len(rooms) != 1 || len(rooms[0].Big) != 1 || len(rooms[0].Small) != 1 {
+		t.Fatalf("at noon with the desk lamp off: %+v", rooms)
+	}
+	states := map[string]hass.LiveEntity{}
+	for k, v := range officeStates {
+		states[k] = v
+	}
+	states["light.office_desk"] = hass.LiveEntity{ID: "light.office_desk", State: "on", Attrs: map[string]any{}}
+	lk.states = states
+	lk.now = time.Date(2026, 12, 20, 20, 0, 0, 0, time.Local)
+	rooms = l.rooms(lk)
+	if len(rooms[0].Big) != 2 || len(rooms[0].Small) != 2 || rooms[0].Small[1].Name != "Bedtime Snack" {
+		t.Fatalf("in the evening with the desk lamp on: big %+v small %+v", rooms[0].Big, rooms[0].Small)
 	}
 }
 
