@@ -46,6 +46,11 @@ tidying up after a call and not enough for a schedule.
 Nothing about the wire protocol changed for any of this: an Echo add-on and a Panel add-on speak
 byte-for-byte the same [API](addon-api.md).
 
+The card is the same card, so what the owner does from it works here too — including the sounds they
+upload for an add-on granted `sound.upload`: the WAVs sit in the add-on's folder in the app's files,
+which the daemon alone writes, and the module only names one to play. It never reads that folder; it
+has no filesystem to read it with.
+
 ## Trying one: the dev folder
 
 The catalog does not offer wasm artifacts yet — no catalog entry names the Panel as a family — so
