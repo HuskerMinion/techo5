@@ -464,3 +464,64 @@ func capBitSet(raw string, bit int, defaultWordBits int) bool {
 	}
 	return v&(1<<uint(bit%wb)) != 0
 }
+
+// AVRCPNode finds the event node BlueZ makes for a connected Bluetooth device's AVRCP passthrough keys
+// (a speaker's Vol+, Vol- and Play/Pause): a virtual uinput node named "<device name> (AVRCP)" whose
+// uniq is the device's address. BluetoothHID leaves these nodes out; this reads only the one of the
+// device given, matching its address (uniq) when BlueZ reports one, else its name. Of several (BlueZ
+// makes a new node at each connect, and an old one can linger) the newest, the highest event number,
+// is the live one. When the node has no entry under devRoot (a rootfs whose mdev did not see it), the
+// entry is made in devRoot from the node's major:minor in sysfs, on devtmpfs, so nothing is written to
+// the flash. It returns "" when there is no such node (yet).
+func AVRCPNode(sysRoot, devRoot, name, address string) string {
+	paths, err := filepath.Glob(filepath.Join(sysRoot, "class", "input", "event*"))
+	if err != nil {
+		return ""
+	}
+	best, bestN := "", -1
+	for _, sysEvent := range paths {
+		base := filepath.Base(sysEvent)
+		n, err := strconv.Atoi(strings.TrimPrefix(base, "event"))
+		if err != nil || n <= bestN {
+			continue
+		}
+		realSys, err := filepath.EvalSymlinks(sysEvent)
+		if err != nil || !strings.Contains(filepath.ToSlash(realSys), "/devices/virtual/input/") {
+			continue
+		}
+		nameBytes, _ := os.ReadFile(filepath.Join(sysEvent, "device", "name"))
+		got := strings.TrimSpace(string(nameBytes))
+		if !strings.HasSuffix(got, " (AVRCP)") {
+			continue
+		}
+		uniqBytes, _ := os.ReadFile(filepath.Join(sysEvent, "device", "uniq"))
+		uniq := strings.TrimSpace(string(uniqBytes))
+		if uniq != "" && address != "" {
+			if !strings.EqualFold(uniq, address) {
+				continue
+			}
+		} else if !strings.EqualFold(strings.TrimSuffix(got, " (AVRCP)"), name) {
+			continue
+		}
+		best, bestN = base, n
+	}
+	if best == "" {
+		return ""
+	}
+	node := filepath.Join(devRoot, "input", best)
+	if _, err := os.Stat(node); err != nil {
+		devBytes, err := os.ReadFile(filepath.Join(sysRoot, "class", "input", best, "dev"))
+		if err != nil {
+			return ""
+		}
+		var major, minor uint32
+		if _, err := fmt.Sscanf(strings.TrimSpace(string(devBytes)), "%d:%d", &major, &minor); err != nil {
+			return ""
+		}
+		_ = os.MkdirAll(filepath.Dir(node), 0o755)
+		if err := mknodChar(node, major, minor); err != nil {
+			return ""
+		}
+	}
+	return node
+}

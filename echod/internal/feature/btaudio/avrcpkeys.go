@@ -1,0 +1,201 @@
+//go:build linux
+
+package btaudio
+
+import (
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/bluez"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+)
+
+// A speaker the device plays to has buttons of its own. With no media player of ours registered on
+// BlueZ, bluetoothd turns the AVRCP passthrough keys the speaker sends (Vol+, Vol-, Play/Pause) into
+// key presses on a virtual uinput node named "<speaker> (AVRCP)", and nothing read it (#1128). While a
+// speaker is the output, that one node is read here, and its keys do what the device's own buttons and
+// Home Assistant's media player do. The volume goes through media.Adjust, so the speaker's level
+// follows as for any change of the device's volume (speakervol.go). Nothing is written to the flash
+// beyond what a volume button writes.
+
+// Linux key codes BlueZ's AVRCP uinput node sends.
+const (
+	keyPlayPause   = 164
+	keyVolumeDown  = 114
+	keyVolumeUp    = 115
+	keyNextSong    = 163
+	keyPreviousSng = 165
+	keyPlayCD      = 200
+	keyPauseCD     = 201
+	keyPlay        = 207
+	keyPause       = 119
+)
+
+// volumeEvery is the least time between two volume steps from a speaker's buttons (about 5 a second).
+const volumeEvery = 200 * time.Millisecond
+
+type avrcpAction int
+
+const (
+	avrcpNone avrcpAction = iota
+	avrcpVolUp
+	avrcpVolDown
+	avrcpToggle
+	avrcpPlay
+	avrcpPause
+	avrcpNext
+	avrcpPrev
+)
+
+// avrcpActionFor is what a key event on the AVRCP node asks for. Only a press acts, apart from a
+// volume key's repeat while it is held; a release and a repeat of anything else do nothing.
+func avrcpActionFor(ev input.Event) avrcpAction {
+	if ev.Type != input.EvKey || (ev.Value != 1 && ev.Value != 2) {
+		return avrcpNone
+	}
+	switch ev.Code {
+	case keyVolumeUp:
+		return avrcpVolUp
+	case keyVolumeDown:
+		return avrcpVolDown
+	}
+	if ev.Value != 1 {
+		return avrcpNone
+	}
+	switch ev.Code {
+	case keyPlayPause:
+		return avrcpToggle
+	case keyPlay, keyPlayCD:
+		return avrcpPlay
+	case keyPause, keyPauseCD:
+		return avrcpPause
+	case keyNextSong:
+		return avrcpNext
+	case keyPreviousSng:
+		return avrcpPrev
+	}
+	return avrcpNone
+}
+
+// avrcpLimit says whether a volume action at now is let through, at most one in volumeEvery. last is
+// the time of the one let through before.
+func avrcpLimit(a avrcpAction, now time.Time, last *time.Time) bool {
+	if a != avrcpVolUp && a != avrcpVolDown {
+		return true
+	}
+	if !last.IsZero() && now.Sub(*last) < volumeEvery {
+		return false
+	}
+	*last = now
+	return true
+}
+
+// keySource is an open AVRCP node; a test stands in for it.
+type keySource interface {
+	Read() (input.Event, error)
+	Close() error
+}
+
+// Variables for the tests.
+var (
+	findAVRCP = func(name, address string) string { return input.AVRCPNode("/sys", "/dev", name, address) }
+	openAVRCP = func(path string) (keySource, error) { return input.Open(path) }
+	doAVRCP   = performAVRCP
+)
+
+// performAVRCP does what a speaker's key asks of the device, through the calls its own buttons and
+// Home Assistant use.
+func performAVRCP(a avrcpAction) {
+	m := media.Get()
+	switch a {
+	case avrcpVolUp:
+		m.Adjust(1)
+	case avrcpVolDown:
+		m.Adjust(-1)
+	case avrcpToggle:
+		m.Transport(media.TransportToggle)
+	case avrcpPlay:
+		m.Transport(media.TransportPlay)
+	case avrcpPause:
+		m.Transport(media.TransportPause)
+	case avrcpNext, avrcpPrev:
+		// Only where there is a track to skip to (a remote's, a phone's): not a skip of nothing.
+		if !m.SkipReaches() {
+			return
+		}
+		if a == avrcpNext {
+			m.Transport(media.TransportNext)
+		} else {
+			m.Transport(media.TransportPrevious)
+		}
+	}
+}
+
+// avrcpReader reads the AVRCP node of the speaker that is the output, if any.
+type avrcpReader struct {
+	mu   sync.Mutex
+	addr string
+	src  keySource
+}
+
+// avrcpFor is called at each look with the speaker the stream plays to, nil for none: it stops
+// reading a node that is no longer the output's, and finds and opens the node of the one that is
+// (BlueZ makes it a moment after the connect, so a look that finds none tries again at the next).
+func (f *Feature) avrcpFor(d *bluez.Device) {
+	r := &f.keys
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if d == nil || (r.src != nil && !strings.EqualFold(r.addr, d.Address)) {
+		if r.src != nil {
+			_ = r.src.Close()
+			r.src, r.addr = nil, ""
+		}
+		if d == nil {
+			return
+		}
+	}
+	if r.src != nil {
+		return
+	}
+	path := findAVRCP(d.Name, d.Address)
+	if path == "" {
+		return
+	}
+	src, err := openAVRCP(path)
+	if err != nil {
+		slog.Debug("bluetooth: opening a speaker's key node", "path", path, "err", err)
+		return
+	}
+	r.src, r.addr = src, d.Address
+	slog.Info("bluetooth: reading the speaker's own buttons", "device", displayName(*d), "node", path)
+	safe.Go("bluetooth speaker keys", func() { f.readKeys(src) })
+}
+
+// readKeys acts on the keys src reports until it fails (the node gone, or closed here), then lets go
+// of it so the next look finds the node again.
+func (f *Feature) readKeys(src keySource) {
+	var last time.Time
+	for {
+		ev, err := src.Read()
+		if err != nil {
+			break
+		}
+		a := avrcpActionFor(ev)
+		if a == avrcpNone || !avrcpLimit(a, time.Now(), &last) {
+			continue
+		}
+		slog.Info("bluetooth: a speaker's own button", "key", ev.Code, "value", ev.Value)
+		doAVRCP(a)
+	}
+	_ = src.Close()
+	f.keys.mu.Lock()
+	if f.keys.src == src {
+		f.keys.src, f.keys.addr = nil, ""
+	}
+	f.keys.mu.Unlock()
+	f.wake()
+}

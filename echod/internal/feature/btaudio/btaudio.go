@@ -127,6 +127,7 @@ func sameState(a, b State) bool {
 }
 
 type Feature struct {
+	keys       avrcpReader // the speaker's own buttons (avrcpkeys.go)
 	pairing    *esphome.Switch
 	phonePair  *esphome.Switch
 	status     *esphome.TextSensor
@@ -635,6 +636,14 @@ func (f *Feature) refresh() {
 		if s != nil && want != nil && s.Path == want.Path {
 			f.speakerLook(al, *want, s, f.canAbs(want.Device), false)
 		}
+	}
+	f.mu.Lock()
+	open := f.stream != nil
+	f.mu.Unlock()
+	if want != nil && open {
+		f.avrcpFor(&wantDev)
+	} else {
+		f.avrcpFor(nil)
 	}
 	if want == nil {
 		f.mu.Lock()

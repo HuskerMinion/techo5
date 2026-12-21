@@ -96,3 +96,47 @@ func TestBluetoothHIDDiscoveryExcludesUinputAndClassifiesDevices(t *testing.T) {
 		t.Fatalf("uevent fallback node = %+v", got[2])
 	}
 }
+
+func TestAVRCPNodeMatchesOutputDeviceOnly(t *testing.T) {
+	root := t.TempDir()
+	sysRoot := filepath.Join(root, "sys")
+	devRoot := filepath.Join(root, "dev")
+	_ = os.MkdirAll(filepath.Join(sysRoot, "class", "input"), 0o755)
+	_ = os.MkdirAll(filepath.Join(devRoot, "input"), 0o755)
+	make1 := func(event, realRel, name, uniq string) {
+		real := filepath.Join(sysRoot, realRel)
+		_ = os.MkdirAll(filepath.Join(real, "device"), 0o755)
+		_ = os.WriteFile(filepath.Join(real, "device", "name"), []byte(name+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(real, "device", "uniq"), []byte(uniq+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(real, "dev"), []byte("13:77\n"), 0o644)
+		if err := os.Symlink(real, filepath.Join(sysRoot, "class", "input", event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	make1("event3", "devices/virtual/input/input3/event3", "Boom (AVRCP)", "aa:bb:cc:dd:ee:01")
+	make1("event4", "devices/virtual/input/input4/event4", "Other (AVRCP)", "aa:bb:cc:dd:ee:02")
+	make1("event5", "devices/virtual/input/input5/event5", "Boom (AVRCP)", "aa:bb:cc:dd:ee:01") // newer, same device
+	make1("event6", "devices/platform/x/input/input6/event6", "Boom (AVRCP)", "aa:bb:cc:dd:ee:01")
+	var made []string
+	old := mknodChar
+	defer func() { mknodChar = old }()
+	mknodChar = func(p string, major, minor uint32) error {
+		if major != 13 || minor != 77 {
+			t.Errorf("dev %d:%d", major, minor)
+		}
+		made = append(made, filepath.Base(p))
+		return os.WriteFile(p, nil, 0o600)
+	}
+	if got := AVRCPNode(sysRoot, devRoot, "Boom", "AA:BB:CC:DD:EE:01"); filepath.Base(got) != "event5" {
+		t.Fatalf("got %q, want event5 (newest of the device, not a non-virtual node)", got)
+	}
+	if len(made) != 1 || made[0] != "event5" {
+		t.Fatalf("node made: %v", made)
+	}
+	if got := AVRCPNode(sysRoot, devRoot, "Other", ""); filepath.Base(got) != "event4" {
+		t.Fatalf("name match: %q", got)
+	}
+	if got := AVRCPNode(sysRoot, devRoot, "Nobody", "aa:bb:cc:dd:ee:99"); got != "" {
+		t.Fatalf("matched another device: %q", got)
+	}
+}

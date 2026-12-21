@@ -1,0 +1,141 @@
+//go:build linux
+
+package btaudio
+
+import (
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/bluez"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
+)
+
+func key(code uint16, v int32) input.Event {
+	return input.Event{Type: input.EvKey, Code: code, Value: v}
+}
+
+func TestAVRCPActionFor(t *testing.T) {
+	cases := []struct {
+		ev   input.Event
+		want avrcpAction
+	}{
+		{key(keyVolumeUp, 1), avrcpVolUp},
+		{key(keyVolumeUp, 2), avrcpVolUp},
+		{key(keyVolumeUp, 0), avrcpNone},
+		{key(keyVolumeDown, 1), avrcpVolDown},
+		{key(keyPlayPause, 1), avrcpToggle},
+		{key(keyPlayPause, 2), avrcpNone},
+		{key(keyPlay, 1), avrcpPlay},
+		{key(keyPlayCD, 1), avrcpPlay},
+		{key(keyPause, 1), avrcpPause},
+		{key(keyPauseCD, 1), avrcpPause},
+		{key(keyNextSong, 1), avrcpNext},
+		{key(keyPreviousSng, 1), avrcpPrev},
+		{key(30, 1), avrcpNone},
+		{input.Event{Type: input.EvSyn, Code: keyVolumeUp, Value: 1}, avrcpNone},
+	}
+	for _, c := range cases {
+		if got := avrcpActionFor(c.ev); got != c.want {
+			t.Errorf("%+v: got %v want %v", c.ev, got, c.want)
+		}
+	}
+}
+
+func TestAVRCPLimit(t *testing.T) {
+	var last time.Time
+	t0 := time.Unix(1000, 0)
+	if !avrcpLimit(avrcpVolUp, t0, &last) {
+		t.Fatal("first step refused")
+	}
+	if avrcpLimit(avrcpVolUp, t0.Add(100*time.Millisecond), &last) {
+		t.Fatal("step within 200ms let through")
+	}
+	if !avrcpLimit(avrcpToggle, t0.Add(110*time.Millisecond), &last) {
+		t.Fatal("play/pause limited")
+	}
+	if !avrcpLimit(avrcpVolDown, t0.Add(200*time.Millisecond), &last) {
+		t.Fatal("step after 200ms refused")
+	}
+}
+
+type fakeKeys struct {
+	ch     chan input.Event
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newFakeKeys() *fakeKeys {
+	return &fakeKeys{ch: make(chan input.Event, 16), closed: make(chan struct{})}
+}
+func (k *fakeKeys) Read() (input.Event, error) {
+	select {
+	case ev := <-k.ch:
+		return ev, nil
+	case <-k.closed:
+		return input.Event{}, errors.New("closed")
+	}
+}
+func (k *fakeKeys) Close() error { k.once.Do(func() { close(k.closed) }); return nil }
+
+func TestAVRCPReaderFollowsOutput(t *testing.T) {
+	src := newFakeKeys()
+	var mu sync.Mutex
+	var got []avrcpAction
+	var found []string
+	oldF, oldO, oldD := findAVRCP, openAVRCP, doAVRCP
+	defer func() { findAVRCP, openAVRCP, doAVRCP = oldF, oldO, oldD }()
+	nodeUp := false
+	findAVRCP = func(name, addr string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		found = append(found, name+"|"+addr)
+		if !nodeUp {
+			return ""
+		}
+		return "/dev/input/event9"
+	}
+	openAVRCP = func(string) (keySource, error) { return src, nil }
+	doAVRCP = func(a avrcpAction) { mu.Lock(); got = append(got, a); mu.Unlock() }
+
+	f := &Feature{poke: make(chan struct{}, 8)}
+	d := &bluez.Device{Name: "Speaker", Address: "AA:BB:CC:DD:EE:FF"}
+	f.avrcpFor(d) // no node yet: nothing read
+	if f.keys.src != nil {
+		t.Fatal("opened with no node")
+	}
+	mu.Lock()
+	nodeUp = true
+	mu.Unlock()
+	f.avrcpFor(d)
+	if f.keys.src == nil {
+		t.Fatal("node not opened once it appeared")
+	}
+	src.ch <- key(keyVolumeUp, 1)
+	src.ch <- key(keyPlayPause, 1)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(got) != 2 || got[0] != avrcpVolUp || got[1] != avrcpToggle {
+		t.Fatalf("actions %v", got)
+	}
+	mu.Unlock()
+	f.avrcpFor(nil) // the output went: the node is let go
+	select {
+	case <-src.closed:
+	default:
+		t.Fatal("node not closed when the output went")
+	}
+	if f.keys.src != nil {
+		t.Fatal("source kept")
+	}
+}
