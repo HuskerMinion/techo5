@@ -107,6 +107,7 @@ Each is one line on the consent screen, word for word:
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `radio.control` | Sees this device's radio stations and plays them on its radio. | `radio.list`, `radio.play`, `radio.stop`, `radio.status`; the `radio.state` event (requires `radio1`; the Shows and the Spot; refused on the Dots) |
 | `audio.play` | Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm). | `audio.state` events; `audio.sock`, beside the socket in `TECHO5_ADDON_API`, takes what `panel`'s does (S16_LE, 48000 Hz, stereo) for as long as the add-on runs, on every device, the Dots too. The PCM is not checked: anything but S16_LE, 48000 Hz, stereo plays as noise at the user's volume. Connect to play, close when quiet; after 3 s with nothing sent the speaker is given back to what was playing, and the next audio takes it again, with the connection left open. While `audio.state` says the stream is held, it keeps its place however long it is quiet. Quiet hours do not silence it: as for music, the night volume (none unless one is set) turns the device down once as they start and holds what a phone's or a room's volume slider may raise it to afterwards; the device's own buttons still go higher. Not with `panel` (requires `audio1`). |
+| `nowplaying` | Shows what it plays on this device and gets the play, pause and skip buttons pressed for it. | `nowplaying.set`, `transport.reply`; the `transport` event (requires `nowplaying1`; only beside `audio.play`) |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
@@ -265,7 +266,7 @@ at all is answered with id 0.
 
 - 64 KB a message; one that says it is longer is answered `too_large` and skipped, and one claiming
   more than 1 MB is hung up on. An `image.put` (with `screen`), `turn.frame` (with `turn.style`) or
-  `skin.file` (with `screen.skin`) may be up to 345 KB, 353,624 bytes (256 KB of image in base64, and 4 KB for
+  `skin.file` (with `screen.skin`) or `nowplaying.set` (with `nowplaying`) may be up to 345 KB, 353,624 bytes (256 KB of image in base64, and 4 KB for
   the rest of the request); a connection has one of those read and answered at a time, the next waiting for it.
 - 20 requests a second on a connection, with a burst of 40, counted as each message arrives, before
   it is read.
@@ -383,6 +384,76 @@ Answers what the add-on's latest media is doing, as a `media.state` event says i
 started that still plays, else how the latest ended, else `{"state": "idle"}` when it has started
 nothing since the daemon started. It never says anything about media the add-on did not start.
 
+### nowplaying.set
+
+With `nowplaying` (`nowplaying1`), what an `audio.play` add-on plays, for the now playing screen, the
+`now_playing_*` sensors and the transport buttons, as the device's own sources have them:
+
+```json
+{"source": "Lyrion", "title": "So What", "artist": "Miles Davis", "album": "Kind of Blue",
+ "playing": true, "position": 12.5, "duration": 545, "art_data": "…"}
+```
+
+Each set is the whole of the track and replaces the last one; `{}` clears it. Every field is optional.
+A field that is `null` counts as left out; one of the wrong type, or one not listed here, is
+`bad_request`. `source` is the name shown, the add-on's own when left out or only spaces. `position` and
+`duration` are seconds, from 0 to 10,000,000, for the progress bar: send a set on a new track, pause,
+resume and seek, not every second: at most 4 times a second after a burst of 10 (`rate_limited` past
+that). A position past the duration is not checked. The cover is `art`
+(an https URL, at most 2048 bytes) or `art_data` (the picture itself, a JPEG, PNG or WebP of at most
+256 KB, in base64, for a source on the local network that serves covers over http), not both; a message
+with `art_data` may be as long as an `image.put`. An `art` that is not `https://` or is too long, or both
+covers at once, is `bad_request`; an `art_data` past 256 KB is `too_large`. Whether `art` is an address
+that answers and `art_data` a picture shows only when the device reads it: the set is taken, and the
+track has no cover. Names (`source`, `title`, `artist`, `album`) are at most 256 characters, not bytes,
+or `too_large`. They are a file's tags, so what is not seen in them is taken out, not refused, before
+they are counted: control characters (a line break too) and the characters a page's words may not hold
+(zero-width, direction marks and the like); bytes that are not UTF-8 become U+FFFD. A device without a
+screen (the Dots) shows nothing; the track is there for Home Assistant, and a pause or a stop by voice or
+from Home Assistant reaches the add-on the same way.
+
+The device fetches `art` itself: over https, through at most three redirects that stay https, from the
+internet or the LAN but never from the device's own addresses, loopback or a link-local address, and at
+most 256 KB of it, as for `art_data`. The server's certificate is checked, unless the owner has turned
+**Skip certificate checks** on, which covers this fetch too. A cover that could not be fetched is
+asked for again when the track starts anew (another title, the same one from the start, or the track back
+on the screen), not at every set; a larger one, or one on a server whose certificate the device does not
+accept while it checks, goes as `art_data`.
+
+What the device takes on the add-on's word:
+
+- `source` is free text: it is shown on the screen and is the `now_playing_source` sensor's state as
+  given, cleaned like the other names; the device does not check it against the add-on's own name.
+- While the track says `playing`, the device counts as playing music: the nightly automatic update and
+  other work that waits for a quiet device wait, as they do for the device's own music. An add-on's audio
+  without a track does not count.
+
+The device keeps the last set and shows it for as long as this add-on's audio is the one playing, or is
+paused:
+
+- A set before the audio changes nothing until the audio is heard.
+- Other music takes it off the screen. When the add-on gets the speaker back, so does its track, with
+  whatever it was last set to.
+- When the audio stops for 3 seconds while the set still says `playing`, the track goes too. So does a
+  track said to be playing, by a set after a pause or by an `ok` to a play, whose audio is not heard
+  within 3 seconds; it is back when the audio is heard.
+- A call or a voice turn changes nothing.
+- A paused track stays up, so play remains reachable. It ends when other music starts, or after 30
+  minutes paused, as the device's own paused track does; the add-on is not told, and playing again brings
+  it back. A cast or a Snapcast room may leave it up, as they do the device's own paused track.
+- `{}` clears it, and so does the add-on's last connection closing.
+
+When the add-on's track comes up, the device's own track ends, as it does when a phone starts AirPlay:
+replaced, not stopped (for media an add-on started, `media.state` says `replaced`, not `device`), and a
+phone that was sending is not told, as when one receiver takes over from another.
+
+### transport.reply
+
+Answers a `transport` event: `{"call": 3, "ok": true}`, or `"ok": false` when the source cannot do it;
+an `ok` left out is `false`. It is `bad_request` when no transport command waits for that `call`: one
+never asked, answered already, past its 4 seconds, or a `command`'s or a settings test's call, which it
+does not answer.
+
 ## Events
 
 ### command
@@ -430,6 +501,33 @@ and `held` is then `false`. When the other music stops, the stream gets the spea
 as the device's own music does, and `held` turns `false`: be ready to play again then, however long it
 was held. To take the speaker back sooner, open a new connection to `audio.sock`. A stream that has
 sent nothing yet is not held.
+
+### transport
+
+`{"call": 3, "command": "pause"}`: a button for the add-on's track was pressed on the screen, with the
+device's buttons, by voice or from Home Assistant, with the `nowplaying` capability. `command` is `play`,
+`pause`, `stop`, `next` or `previous`. Answer with `transport.reply` within 4 seconds. Like a `command`,
+it goes only to the connection that said hello first.
+
+- `pause`: the device has silenced the add-on's audio already, and the progress bar stands still. On
+  `ok` the track stays up, paused, also when the add-on closed `audio.sock` before it answered. On a
+  refusal or no answer the track ends, as for a sender a pause does not reach.
+- `stop`: silent at once, and the track ends whatever the answer.
+- `play`: on `ok` the audio is heard again and the track shows playing at once, the progress bar running
+  on from where it stood; no set is needed for that. Send the audio within 3 seconds, or the track goes
+  until it comes.
+- `next`, `previous`: passed on; a refusal changes nothing.
+
+The silence is the add-on's, not one connection's: a new `audio.sock` connection is silent too. Without
+a play on the device, the audio stays silent until the add-on starts anew: it has sent nothing to
+`audio.sock` for 3 seconds, has had no `audio.sock` connection for 3 seconds, or `playing` goes from
+false to true. Audio sent after such 3 seconds is heard without a set, also after a stop, and the
+track then shows playing: the device shows what is heard. It stays paused if the add-on's own set
+said so: one that says not `playing` with no pause or stop on the device before it, or that names
+another track after the add-on has answered. A set that says `playing` does not lift a pause or a
+stop that is not answered yet. An `ok` to a pause or a stop counts as false, so the next set that
+says `playing` is a new start, and a play in the source's own app soon after a pause on the device
+is heard. A live source that refused the pause and only names its next song stays silent.
 
 ### media.state
 
@@ -3030,6 +3128,11 @@ does, and `media.state` is sent with the device's own timing. From the keyboard,
 `media paused` or `media buffering`, each with a position in seconds if wanted, `media duration
 SECONDS`, and an end, `media ended`, `media device`, `media replaced` or `media error`, say what it
 does next.
+
+What an `audio.play` add-on says it plays (`nowplaying.set`) is written in the log, every set as it
+comes: the fake has no speaker to tell whose audio is heard. From the keyboard, `transport COMMAND`
+(`play`, `pause`, `stop`, `next` or `previous`) sends the `transport` event and writes the add-on's
+answer. In Go, `Client.SetNowPlaying` and `Client.ReplyTransport` are the ops.
 
 Home Assistant is faked too. `ha ENTITY[:ATTRIBUTE] VALUE` is Home Assistant sending a value the add-on
 reads, which reaches it as `ha.state` and is what `ha.get` answers. Each call the add-on makes is written

@@ -53,6 +53,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"calendar.read":     "Reads the calendars this device shows: the titles and times of events now and in the next two weeks.",
 		"sound.upload":      "Plays sounds you upload for it on this page.",
 		"audio.play":        "Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm).",
+		"nowplaying":        "Shows what it plays on this device and gets the play, pause and skip buttons pressed for it.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities

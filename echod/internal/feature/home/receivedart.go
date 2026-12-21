@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The cover a receiver this device runs gives for its song. Spotify Connect names one with each new
@@ -38,6 +39,21 @@ func ReceivedArt(from, u string) {
 		u = ""
 	}
 	receive(from, u, func(ctx context.Context) (*image.RGBA, *image.RGBA, error) { return fetchArt(ctx, u, false) })
+}
+
+// ReceivedArtGuarded is ReceivedArt for a cover whose address is not a receiver's own word but somebody
+// else's (an add-on's): fetched by guardedArtClient, so never from the device itself wherever a redirect
+// leads, and of at most addonapi.MaxImage bytes, as a picture an add-on sends is.
+func ReceivedArtGuarded(from, u string) {
+	if !hasScreen {
+		return
+	}
+	if !strings.HasPrefix(u, "https://") {
+		u = ""
+	}
+	receive(from, u, func(ctx context.Context) (*image.RGBA, *image.RGBA, error) {
+		return fetchArtWith(ctx, guardedArtClient, addonapi.MaxImage, u, false)
+	})
 }
 
 // ReceivedPicture takes the cover a receiver sent for its song as the encoded picture itself, as

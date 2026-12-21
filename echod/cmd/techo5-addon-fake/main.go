@@ -180,7 +180,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, videostream1 and category1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1 and category1 would be
 	if err != nil {
 		return err
 	}
@@ -493,6 +493,18 @@ func (d *fake) statusLocked() addonapi.MediaState {
 	return st
 }
 
+// NowPlaying says what the add-on says it plays. The fake shows every set as it comes: it has no speaker
+// to tell whose audio is heard.
+func (d *fake) NowPlaying(_ string, n addonapi.NowPlaying) error {
+	if n.Empty() {
+		d.say("nothing is now playing")
+		return nil
+	}
+	d.say("now playing: %q by %q, album %q, source %q, playing %v, %.0f of %.0f s, art %q (%d bytes)",
+		n.Title, n.Artist, n.Album, n.Source, n.Playing, n.Position, n.Duration, n.Art, len(n.ArtData))
+	return nil
+}
+
 func (d *fake) MediaStatus(string) addonapi.MediaState {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -637,6 +649,7 @@ const help = `the keyboard's commands:
   media REASON          the add-on's media ends: ended, device (the Stop button), replaced (other media), error
   radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT
                         drive the fake built-in radio and send radio.state (radio.control)
+  transport COMMAND     a button pressed for what the add-on says it plays: play, pause, stop, next or previous (the transport event)
   audio hold|release    something else takes the speaker from the add-on's audio.play stream, or gives it back (audio.state)
   voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
   voice audio           the reply's audio has reached the speaker (while replying; sends replying with audio: true)
@@ -766,6 +779,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.radioKeys(rest)
 		case "audio":
 			d.audio.keys(rest)
+		case "transport":
+			d.say("transport %s: the add-on answered ok: %v", rest, d.srv.Transport(d.id, rest))
 		case "voice":
 			d.voiceKeys(rest)
 		case "select", "unselect":

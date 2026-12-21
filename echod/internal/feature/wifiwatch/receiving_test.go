@@ -16,6 +16,7 @@ func TestOnlyNetworkSendersHoldTheWatchersOff(t *testing.T) {
 		"DLNA":                            true,
 		media.BluetoothPrefix + "A Phone": false,
 		"Video":                           false,
+		media.AddonPrefix + "a-player":    false,
 		"":                                false,
 	} {
 		if got := overNetwork(name); got != want {
