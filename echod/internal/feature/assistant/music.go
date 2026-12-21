@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
@@ -175,9 +176,35 @@ var anyService = map[string]bool{"any": true, "anything": true, "anywhere": true
 // setting, which is an instance id, is used as it is: Music Assistant's search takes either.
 func musicSource(ctx context.Context, c musicassistant.Client, said string) (from musicassistant.Provider, unknown string) {
 	said = strings.TrimSpace(said)
-	if anyService[strings.ToLower(said)] {
+	if anyService[strings.ToLower(said)] || isTheServer(said) {
 		said = ""
 	}
+	from, unknown = musicSourceFrom(ctx, c, said)
+	if isTheServer(from.Name) {
+		// A provider Music Assistant lists under its own name is the whole library, not one service: no service,
+		// so the answer is "playing ..." rather than "nothing by that name on Music Assistant" (#1079)
+		from = musicassistant.Provider{}
+	}
+	return from, unknown
+}
+
+// isTheServer is whether a service name means Music Assistant itself, which is all of its services at once.
+func isTheServer(name string) bool {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	switch b.String() {
+	case "musicassistant", "ma":
+		return true
+	}
+	return false
+}
+
+// musicSourceFrom is musicSource once a name for no service in particular is taken out of said.
+func musicSourceFrom(ctx context.Context, c musicassistant.Client, said string) (from musicassistant.Provider, unknown string) {
 	setting := config.Get().MusicAssistant.Source
 	if said == "" && setting == "" {
 		return musicassistant.Provider{}, ""

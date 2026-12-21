@@ -52,7 +52,8 @@ func TestMusicSource(t *testing.T) {
 			return
 		}
 		w.Write([]byte(`[{"instance_id":"ytmusic--a1","domain":"ytmusic","name":"YouTube Music","available":true},
-			{"instance_id":"spotify--b2","domain":"spotify","name":"Spotify","available":true}]`))
+			{"instance_id":"spotify--b2","domain":"spotify","name":"Spotify","available":true},
+			{"instance_id":"library--c3","domain":"library","name":"Music Assistant","available":true}]`))
 	}))
 	defer srv.Close()
 	c := musicassistant.Client{URL: srv.URL, Token: "tok"}
@@ -68,6 +69,8 @@ func TestMusicSource(t *testing.T) {
 	check("nothing named, no setting", "", "", "")
 	check("named", "YouTube Music", "ytmusic--a1", "")
 	check("named, not on this server", "Tidal", "", "Tidal")
+	check("Music Assistant itself is no service (#1079)", "Music Assistant", "", "")
+	check("MA is no service either", "MA", "", "")
 
 	if err := config.Set().MusicAssistant().SetSource("spotify--b2"); err != nil {
 		t.Fatal(err)
@@ -76,6 +79,14 @@ func TestMusicSource(t *testing.T) {
 	check("named over the setting", "youtube music", "ytmusic--a1", "")
 	check("an unknown name keeps the setting", "the kitchen", "spotify--b2", "the kitchen")
 	check("any service at all", "Any", "spotify--b2", "")
+	check("Music Assistant itself keeps the setting, as any does", "music assistant", "spotify--b2", "")
+	if err := config.Set().MusicAssistant().SetSource("library--c3"); err != nil {
+		t.Fatal(err)
+	}
+	check("a setting that is the server under its own name is no service", "", "", "")
+	if err := config.Set().MusicAssistant().SetSource("spotify--b2"); err != nil {
+		t.Fatal(err)
+	}
 
 	forbid = true
 	check("not listed: the setting as it is", "", "spotify--b2", "")
