@@ -54,6 +54,16 @@ func runIPCChild() int {
 		_, _ = os.Stdout.Write([]byte{0x11})
 		return 2
 	}
+	if mode == "echo-a5" || mode == "echo-a6" {
+		ready := ReadyByte
+		if mode == "echo-a6" {
+			ready = ReadyStateByte
+		}
+		if _, err := os.Stdout.Write([]byte{ready}); err != nil {
+			return 5
+		}
+		return runEchoChild(mode == "echo-a6", int(binary.LittleEndian.Uint32(header[12:16])))
+	}
 	if _, err := os.Stdout.Write([]byte{ReadyByte}); err != nil {
 		return 5
 	}
@@ -86,6 +96,35 @@ func runIPCChild() int {
 		frame := bytes.Repeat([]byte{byte(n + 1)}, OutputBytes)
 		if n == 0 {
 			clear(frame[:128])
+		}
+		if _, err := os.Stdout.Write(frame); err != nil {
+			return 0
+		}
+	}
+}
+
+// runEchoChild answers each exchange with a frame whose first four bytes are the first four bytes it
+// read (the state header for 0xA6, else the start of the PCM), and byte 4 is 1 when
+// TECHO5_ASP_STATE=1 is in its environment.
+func runEchoChild(state bool, payloadSize int) int {
+	for {
+		head := make([]byte, 4)
+		if state {
+			if _, err := io.ReadFull(os.Stdin, head); err != nil {
+				return 0
+			}
+		}
+		payload := make([]byte, payloadSize)
+		if _, err := io.ReadFull(os.Stdin, payload); err != nil {
+			return 0
+		}
+		if !state {
+			copy(head, payload)
+		}
+		frame := make([]byte, OutputBytes)
+		copy(frame, head)
+		if os.Getenv("TECHO5_ASP_STATE") == "1" {
+			frame[4] = 1
 		}
 		if _, err := os.Stdout.Write(frame); err != nil {
 			return 0

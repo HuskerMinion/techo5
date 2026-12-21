@@ -173,6 +173,37 @@ Native input buffers are borrowed from capture. Processing must finish before th
 helper cannot rely on their contents being retained by TECHO5. The returned output has independent
 storage.
 
+## Knowing what the device is doing
+
+A helper can ask to be told when the speaker is playing and when a voice turn is under way. That lets it
+treat its playback reference or its own gain differently while the device talks.
+
+It is a small opt-in. TECHO5 starts every helper with `TECHO5_ASP_STATE=1` in its environment. A helper
+that wants the state answers READY with `0xA6` instead of `0xA5`. That is the whole handshake.
+
+After `0xA6`, every exchange starts with a 4-byte header, then the native PCM buffers as before. The
+helper reads the header first and the buffers second, and still answers with 640 bytes.
+
+| Bytes | Field |
+|---|---|
+| 0 to 1 | Flags, little-endian |
+| 2 to 3 | Reserved, zero |
+
+| Flag | Meaning |
+|---|---|
+| `0x0001` | The speaker is playing. Same as `MicFlagSpeakerPlaying` in the [add-on mic frame](addon-api.md). |
+| `0x0002` | A voice turn is active. Same as `MicFlagVoiceTurn` there. |
+| `0x0004` | The turn is in its listening phase. |
+| `0x0008` | An answer or announcement is being said. |
+
+The flags describe the device when that exchange's capture block was read, as closely as the daemon can
+tell. Bits that are not listed are zero now and may be used later, so ignore them.
+
+A helper that answers `0xA5` sees exactly what it saw before: no header, same bytes. Any other READY
+byte is refused, and so is `0xA6` from a helper that was not started with the variable. The header sits
+inside the same 80 ms exchange as the buffers. Mute, SoftwareCut and calls work as they did, and a
+failed exchange ends the session the same way.
+
 ## Secure launcher
 
 TECHO5 looks for the helper executable at this fixed path:
@@ -202,7 +233,8 @@ The child receives:
 - **stdout:** READY and processed PCM frames.
 - **stderr:** the daemon's standard error stream.
 
-The helper runs with a restricted environment containing `LANG=C` and `LC_ALL=C`.
+The helper runs with a restricted environment containing `LANG=C`, `LC_ALL=C` and `TECHO5_ASP_STATE=1`.
+The last one is explained in [Knowing what the device is doing](#knowing-what-the-device-is-doing).
 
 A helper installation must satisfy this contract. TECHO5 itself does not provide an installer for
 external helpers.

@@ -489,6 +489,9 @@ func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chime
 // is.
 func (v *Voice) Busy() bool { return v.turn.Busy() }
 
+// Replying reports whether the turn's answer is being said.
+func (v *Voice) Replying() bool { return v.turn.Phase() == phaseReplying }
+
 // Listening reports whether a voice turn is currently listening to the microphone. While listening,
 // a reported add-on wake word is part of the user's command and is ignored rather than interrupting.
 func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening }

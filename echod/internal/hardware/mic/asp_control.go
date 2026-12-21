@@ -32,6 +32,22 @@ type aspProcess interface {
 	Close() error
 }
 
+// aspStateProcess is a session that can take the state flags (asp.Session). Test fakes need not.
+type aspStateProcess interface {
+	ExchangeState(context.Context, uint16, [][]byte) ([]byte, error)
+}
+
+// SetASPState installs the source of the state flags (asp.State* bits) a 0xA6 External helper
+// gets with each exchange. A 0xA5 helper never sees them.
+func (s *Source) SetASPState(f func() uint16) { s.aspState.Store(&f) }
+
+func (s *Source) aspFlags() uint16 {
+	if f := s.aspState.Load(); f != nil && *f != nil {
+		return (*f)()
+	}
+	return 0
+}
+
 type aspAttempt struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -258,7 +274,14 @@ func (s *Source) captureNative(block NativeBlock) *aspResponse {
 	p := a.process
 	s.mu.Unlock()
 
-	pcm, err := p.Exchange(a.ctx, block.Buffers)
+	var pcm []byte
+	var err error
+	if sp, ok := p.(aspStateProcess); ok {
+		// Read as the capture block is handed over, the nearest the daemon can tell to when it was read.
+		pcm, err = sp.ExchangeState(a.ctx, s.aspFlags(), block.Buffers)
+	} else {
+		pcm, err = p.Exchange(a.ctx, block.Buffers)
+	}
 	if err != nil {
 		s.failASP(a, fmt.Errorf("PCM exchange: %w", err), true)
 		return nil

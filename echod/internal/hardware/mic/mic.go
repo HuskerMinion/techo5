@@ -48,6 +48,10 @@ const (
 // Source is the capture stream. Listeners receive mono frames; a listener that cannot keep up
 // misses frames rather than stalling the reader.
 type Source struct {
+	// aspState gives the daemon's state flags (asp.State*) for a 0xA6 External helper. It is set by
+	// the boot code, which can see the voice and speaker packages this one cannot import.
+	aspState atomic.Pointer[func() uint16]
+
 	// The hardware, taken by Start and let go by Close. Nil in between: the handle outlives the
 	// device so that a restart can take it again without every listener being rebuilt.
 	devMu sync.Mutex

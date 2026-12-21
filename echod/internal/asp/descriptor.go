@@ -15,6 +15,9 @@ const (
 	ChannelSize             = 8
 	MaxDescriptorSize       = HeaderSize + 255*BufferSize + 255*ChannelSize
 	ReadyByte         byte  = 0xa5
+	ReadyStateByte    byte  = 0xa6 // READY of a helper that opted in to the state header
+	StateHeaderSize         = 4
+	StateEnv                = "TECHO5_ASP_STATE=1"
 	OutputBytes             = 640
 	FormatS16         uint8 = 1
 	FormatS24_3       uint8 = 2
@@ -146,4 +149,19 @@ func Encode(d Descriptor) ([]byte, error) {
 		p += ChannelSize
 	}
 	return out, nil
+}
+
+// State flags in bytes 0..1 of the per-exchange header of a 0xA6 session.
+const (
+	StateSpeakerPlaying uint16 = 0x0001 // addonapi.MicFlagSpeakerPlaying
+	StateVoiceTurn      uint16 = 0x0002 // addonapi.MicFlagVoiceTurn
+	StateListening      uint16 = 0x0004
+	StateReplying       uint16 = 0x0008
+)
+
+// StateHeader encodes the 4-byte little-endian header: flags, then two reserved zero bytes.
+func StateHeader(flags uint16) [StateHeaderSize]byte {
+	var h [StateHeaderSize]byte
+	binary.LittleEndian.PutUint16(h[:], flags)
+	return h
 }

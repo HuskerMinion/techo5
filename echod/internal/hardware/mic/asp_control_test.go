@@ -651,3 +651,25 @@ func TestPartialHardwareReadIsNotExternalGeometryFallback(t *testing.T) {
 	default:
 	}
 }
+
+type aspStateFake struct {
+	*aspTestProcess
+	got []uint16
+}
+
+func (p *aspStateFake) ExchangeState(ctx context.Context, flags uint16, b [][]byte) ([]byte, error) {
+	p.got = append(p.got, flags)
+	return p.aspTestProcess.Exchange(ctx, b)
+}
+
+func TestStateFlagsReachAStateSession(t *testing.T) {
+	p := &aspStateFake{aspTestProcess: aspTestFake(5)}
+	s := aspTestSource(t, func(context.Context, asp.Descriptor) (aspProcess, error) { return p, nil })
+	flags := asp.StateSpeakerPlaying | asp.StateListening
+	s.SetASPState(func() uint16 { return flags })
+	s.captureNative(aspTestBlock())
+	aspTestAwait(t, func() bool { return aspTestReady(s) })
+	if s.captureNative(aspTestBlock()) == nil || len(p.got) != 1 || p.got[0] != flags {
+		t.Fatalf("flags seen by the session: %v", p.got)
+	}
+}

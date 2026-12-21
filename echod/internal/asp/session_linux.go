@@ -139,6 +139,7 @@ type Session struct {
 	stopOnce    sync.Once
 	waitErr     error // published by closing done
 	stopContext func() bool
+	stateful    bool // READY was 0xA6: each exchange starts with a state header
 }
 
 func (s *Session) stop() {
@@ -200,7 +201,7 @@ func Start(ctx context.Context, descriptor Descriptor) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secure External ASP: %w", err)
 	}
-	return startPinned(ctx, startCtx, p, descriptor, wire, []string{"LANG=C", "LC_ALL=C"})
+	return startPinned(ctx, startCtx, p, descriptor, wire, []string{"LANG=C", "LC_ALL=C", StateEnv})
 }
 
 // startPinned consumes its verified FDs on all paths. No caller-controlled
@@ -275,7 +276,15 @@ func startPinned(ctx, startup context.Context, p *pinnedLaunch, d Descriptor, wi
 		s.Close()
 		return nil, fmt.Errorf("startup: %w", e)
 	}
-	if ready[0] != ReadyByte {
+	switch ready[0] {
+	case ReadyByte:
+	case ReadyStateByte:
+		if !hasEnv(env, StateEnv) {
+			s.Close()
+			return nil, fmt.Errorf("READY byte %#x without the state opt-in", ready[0])
+		}
+		s.stateful = true
+	default:
 		s.Close()
 		return nil, fmt.Errorf("invalid READY byte %#x", ready[0])
 	}
@@ -299,6 +308,18 @@ func startOnLockedThread(cmd *exec.Cmd, exited <-chan struct{}) error {
 	return <-started
 }
 
+func hasEnv(env []string, kv string) bool {
+	for _, e := range env {
+		if e == kv {
+			return true
+		}
+	}
+	return false
+}
+
+// Stateful reports whether the helper answered READY with 0xA6 and so gets a state header.
+func (s *Session) Stateful() bool { return s != nil && s.stateful }
+
 func writeFull(w io.Writer, b []byte) error {
 	for len(b) > 0 {
 		n, err := w.Write(b)
@@ -320,7 +341,14 @@ func writeFull(w io.Writer, b []byte) error {
 // never aliases future exchanges. One 80ms deadline spans the gate, ALL writes
 // and the read, including the first frame after READY.
 // Cancellation is terminal for the session, including when blocked on an OS pipe.
-func (s *Session) Exchange(ctx context.Context, buffers [][]byte) (_ []byte, retErr error) {
+func (s *Session) Exchange(ctx context.Context, buffers [][]byte) ([]byte, error) {
+	return s.ExchangeState(ctx, 0, buffers)
+}
+
+// ExchangeState is Exchange with the state flags (State* bits) for a 0xA6 helper. A 0xA5 helper
+// never sees them: its wire bytes are exactly those of Exchange. For 0xA6 the 4-byte header is
+// written first, under the same deadline as the buffers.
+func (s *Session) ExchangeState(ctx context.Context, flags uint16, buffers [][]byte) (_ []byte, retErr error) {
 	if s == nil {
 		return nil, errors.New("nil session")
 	}
@@ -373,6 +401,16 @@ func (s *Session) Exchange(ctx context.Context, buffers [][]byte) (_ []byte, ret
 	// A timer/cancel closes actual pipes, not merely a detached context.
 	cancelExchangeStop := context.AfterFunc(ex, s.stop)
 	defer cancelExchangeStop()
+	if s.stateful {
+		h := StateHeader(flags)
+		if err := writeFull(s.in, h[:]); err != nil {
+			s.stop()
+			if ex.Err() != nil {
+				return nil, ex.Err()
+			}
+			return nil, fmt.Errorf("write state header: %w", err)
+		}
+	}
 	for _, b := range buffers {
 		if err := writeFull(s.in, b); err != nil {
 			s.stop()

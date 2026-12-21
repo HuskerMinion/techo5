@@ -14,16 +14,20 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/android/prop"
 	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
+	"github.com/HuskerMinion/techo5/echod/internal/asp"
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	_ "github.com/HuskerMinion/techo5/echod/internal/component/all"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
@@ -145,6 +149,7 @@ func run(ctx context.Context, group *service.Group, restarting *string) error {
 	defer stop()
 	resident := mic.Get()
 	resident.BindASP(inner)
+	resident.SetASPState(aspStateFlags)
 	// Required-service early errors enter Group.stop without ctx cancellation;
 	// the hook cancels a blocked exchange BEFORE Group waits for Run.
 	group.SetBeforeWait(resident.StopASP)
@@ -193,4 +198,26 @@ func selinuxContext() string {
 		return "unknown"
 	}
 	return strings.TrimRight(string(b), "\x00\n")
+}
+
+// aspStateFlags is what a 0xA6 External ASP helper is told with each exchange. It lives here because
+// the mic package cannot import the voice, media and speaker packages that know. The first two bits
+// are the add-on mic frame's (addonhost micFrameFlags); replying is the turn's reply phase or an
+// answer or announcement being said.
+func aspStateFlags() uint16 {
+	var f uint16
+	if speaker.Get().Sounding() || speaker.Sound().Busy() || ring.IsSounding() {
+		f |= asp.StateSpeakerPlaying
+	}
+	v := voice.Get()
+	if v.Busy() {
+		f |= asp.StateVoiceTurn
+	}
+	if v.Listening() {
+		f |= asp.StateListening
+	}
+	if v.Replying() || media.Get().Speaking() {
+		f |= asp.StateReplying
+	}
+	return f
 }
