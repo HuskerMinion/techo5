@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"log/slog"
 	"sync"
 	"time"
@@ -113,11 +112,12 @@ func (d *ducker) heard(slot int, peak float64) {
 	if (slot == StopSlot || isWakeSlot(slot)) && d.ringing() {
 		d.hushRing(slot, peak)
 	}
-	// A reply is the same: "stop" or "Alexa, stop" said over the device's own voice, and a long answer
-	// from a language model is the thing most worth stopping (#901).
-	// On the Lenovo Smart Clock the canceller leaves enough of the reply that the reply itself scores as
-	// a near miss of the wake word, so only the stop word turns a reply down there.
-	if (slot == StopSlot || (isWakeSlot(slot) && !layout.Sparrow())) && d.replying() {
+	// A reply is the stop word's: "stop" said over the device's own voice, and a long answer from a
+	// language model is the thing most worth stopping (#901). Not a wake word's near miss: what the
+	// canceller leaves of the reply itself scores as one with a voice close to the wake word (the Lenovo
+	// Smart Clock first; a Show 5 2nd gen turned 7 of 71 replies down for nothing, #1116), and "Alexa,
+	// stop" says the stop word too. A wake word that fires still stops the reply, as before.
+	if slot == StopSlot && d.replying() {
 		d.quietReply(slot, peak)
 	}
 	// The command words are listened for only while music plays, and their near misses are mostly the

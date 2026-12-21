@@ -2477,7 +2477,8 @@ your own**, on a device with microphones.
   the floor they were judged by at the end of the log line (`floor=0.35`), and the cutoff in force when
   the word peaked (for a "stop" said just as an answer ends, the one for playback). While the device's own alarm, timer or
   reply sounds, the stop word's floor is 0.20 instead, and a near miss from there hushes the ring or turns the
-  reply down for a moment so the next "stop" is heard. Otherwise they are only listed and logged: they don't
+  reply down for a moment so the next "stop" is heard. A wake word's near miss over the reply doesn't turn it
+  down: with a voice close to the wake word, the reply itself can score as one. Otherwise they are only listed and logged: they don't
   duck the music or get kept as a wake clip, as a near miss from 0.5 up still does.
 - **Watch** draws each word's highest score in the last two seconds as a bar, with a line where its
   cutoff is, and adds what is heard as it happens. Scores just after a wake or an unmute, while the device
