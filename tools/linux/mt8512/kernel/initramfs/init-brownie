@@ -214,8 +214,9 @@ choose_slot() {
 # the writers that stage them are echod, slotctl return49 and the installer):
 #   phase     line 1: "<phase> [id=X] [entry=wireless|streamed] [reuse=verified|replacement] [old_active=.. old_astate=..]"
 #   attempts  ramdisk tries used (absent = 0); out at RP_MAX
-#   auth      key=value: fit_sha256, fit_size, tar_sha256 (replacement path), tree_list_sha256, kind=local|manifest
+#   auth      key=value: id, board, fit_sha256, fit_size, tree_list_sha256, kind=local|manifest, manifest_sha256 (kind=manifest)
 #   fit.img   the staged 4.9 boot FIT          tree.tar  the staged 4.9 rootfs (replacement path, kept until done)
+#   manifest.json, manifest.json.sig           the release's own, as downloaded (kind=manifest): only these say what tree.tar must be
 #   tree.list file list of the 4.9 tree ("<sha256>  <path>", "l  <path>  <target>"), its sha256 is auth's tree_list_sha256
 RP_MAX=${RP_MAX:-3}
 FIT_WRITER=${FIT_WRITER:-/sbin/t5-ubiwrite}
@@ -301,15 +302,19 @@ rp_refuse() {
 	RETURN_HANDBACK=1
 }
 
-# rp_space_ok: 9.3 item 5, free space measured again before a slot is touched (auth's need_bytes is what must be available now)
+# rp_space_ok: 9.3 item 5, free space measured again before a slot is touched. The signed manifest says what the tree takes on
+# flash; RP_MARGIN (the installer's MARGIN and GROWTH_RESERVE) stays free beside it. Slot a's image goes first and gives its size
+# back: a SquashFS image does not compress further. A folder in slot a counts for nothing, its size on flash is not known.
+RP_MARGIN=${RP_MARGIN:-19388608}
 rp_space_ok() {
-	local need avail
-	need=$(rp_auth need_bytes)
+	local need avail img
+	need=$($BB sed -n 's/^tree_flash_bytes=//p' ${TMPDIR:-/tmp}/signed 2>/dev/null)
 	case "$need" in ''|*[!0-9]*) return 1;; esac
+	img=0; [ ! -f $S/slots/a.img ] || img=$(rp_size $S/slots/a.img)
 	set -- $($BB df -k $S 2>/dev/null | $BB tail -n 1)
 	case "$4" in ''|*[!0-9]*) return 1;; esac
-	avail=$(( $4 * 1024 ))
-	[ "$avail" -ge "$need" ]
+	avail=$(( $4 * 1024 + ${img:-0} ))
+	[ "$avail" -ge $((need + RP_MARGIN)) ]
 }
 
 rp_assets_ok() {
@@ -329,22 +334,36 @@ rp_tree_list() {
 		else echo "x  $p"; fi
 	  done )
 }
-# rp_tree_ok: slot a's tree equals the recorded list, and the list is the one auth names
+# rp_want_list: the list slot a must equal. A downloaded tree: read from the signed tarball again, never from a staged file.
+# A tree kept from before the move: the list recorded then, which auth names.
+rp_want_list() {
+	if [ "$(rp_auth kind)" = manifest ]; then rp_sig list $S; return; fi
+	[ -f $S/return-49/tree.list ] && [ "$(rp_sha $S/return-49/tree.list)" = "$(rp_auth tree_list_sha256)" ] && $BB cat $S/return-49/tree.list
+}
+# rp_tree_ok: slot a's tree equals that list (looked at once per boot)
 RP_TREE=
 rp_tree_ok() {
 	[ -n "$RP_TREE" ] && return $((RP_TREE - 1))
 	rp_tree_check; RP_TREE=$(($? + 1)); return $((RP_TREE - 1))
 }
 rp_tree_check() {
-	[ -d $S/slots/a ] && [ -f $S/return-49/tree.list ] && [ "$(rp_sha $S/return-49/tree.list)" = "$(rp_auth tree_list_sha256)" ] || return 1
-	rp_tree_list $S/slots/a > ${TMPDIR:-/tmp}/tree.now 2>/dev/null && $BB cmp -s ${TMPDIR:-/tmp}/tree.now $S/return-49/tree.list
+	[ -d $S/slots/a ] && rp_want_list > ${TMPDIR:-/tmp}/tree.want && [ -s ${TMPDIR:-/tmp}/tree.want ] || return 1
+	rp_tree_list $S/slots/a > ${TMPDIR:-/tmp}/tree.now 2>/dev/null && $BB cmp -s ${TMPDIR:-/tmp}/tree.now ${TMPDIR:-/tmp}/tree.want
 }
 
-# Authorization of a downloaded tar (9.3): signature, hashes, binding, expiry on trusted time. The ramdisk has no
-# signature tool and no pinned release key yet, so this refuses (nothing is written). The local 9.3a authorization
-# has no tar and needs none of it.
-# TODO(U27): offline signature + binding check of return-49/auth in the ramdisk; TODO(U40): the pinned release key.
-rp_auth_signed() { return 1; }
+# Authorization of a downloaded tar (9.3, 9.3b): t5-sigverify has the release key and the oldest release allowed built in. It
+# checks the signature, the binding (one id in auth, phase and gate; the manifest's hash), the release, and the tarball's size,
+# hash and contents against the signed entry. The expiry counts only here, before slot a is touched, and only on trusted time
+# (this ramdisk has no clock, so in practice the one who staged the files checked it). The local 9.3a authorization has no tar and
+# needs none of it.
+rp_sig() { $SIG_VERIFIER "$@" 2> ${TMPDIR:-/tmp}/sig.err; }
+rp_sig_err() { $BB tail -n 1 ${TMPDIR:-/tmp}/sig.err 2>/dev/null; }
+TIME_TRUSTED=${TIME_TRUSTED:-/run/techo5/time-trusted}
+rp_auth_signed() {
+	local t=
+	[ ! -e $TIME_TRUSTED ] || t=-trusted-time
+	rp_sig check $t $S > ${TMPDIR:-/tmp}/signed
+}
 # TODO(U31): the installer-only entry: the hello bound to the transaction id over the rescue network or the USB console,
 # and the tree stream from the computer. Until then no hello is ever answered and no stream exists.
 rp_hello() { return 1; }
@@ -354,7 +373,7 @@ rp_stream_tree() { return 1; }
 
 # rp_reuse_possible: slot a is still the install-time 4.9 tree (legacy: a directory, no a.img, state good) and it verifies (S0, 9.3a)
 rp_reuse_possible() {
-	[ -d $S/slots/a ] && [ ! -e $S/slots/a.img ] && [ "$(first_word $S/slots/a.state)" = good ] && rp_tree_ok
+	[ "$(rp_auth kind)" != manifest ] && [ -d $S/slots/a ] && [ ! -e $S/slots/a.img ] && [ "$(first_word $S/slots/a.state)" = good ] && rp_tree_ok
 }
 
 # rp_exhausted PH: attempts are out. The ONE dispatch rule of 9.1, in its order. Returns 0 to hand back to the normal
@@ -386,21 +405,21 @@ rp_exhausted() {
 	esac
 }
 
-# rp_install_tree: a-installing. State installing (the phase was synced before we got here), a emptied, the staged tar unpacked,
-# the tree checked against the signed list hash and the list recorded.
+# rp_install_tree: a-installing. Everything staged is checked again first (a resume may find slot a half unpacked; the expiry no
+# longer counts), then state installing (the phase was synced before we got here), a emptied, the tarball unpacked by the tool that
+# checked it, and the tree on the store compared with the tarball's own list.
 rp_install_tree() {
 	local f
-	[ "$(rp_sha $S/return-49/tree.tar)" = "$(rp_auth tar_sha256)" ] && [ -n "$(rp_auth tar_sha256)" ] || rescue "staged tree.tar missing or not the one auth names"
+	rp_sig check $S > ${TMPDIR:-/tmp}/signed || rescue "the staged 4.9 system does not verify ($(rp_sig_err))"
 	rp_put $S/slots/a.state installing || rescue "cannot write a.state"
 	for f in a.img a.img.part a.meta; do $BB rm -f $S/slots/$f; done
 	$BB sync
 	$BB rm -rf $S/slots/a && $BB mkdir -p $S/slots/a && $BB sync || rescue "cannot empty slot a"
-	$BB tar -xf $S/return-49/tree.tar -C $S/slots/a 2> /tmp/untar.err || rescue "unpacking the 4.9 tree failed ($($BB cat /tmp/untar.err))"
+	rp_sig unpack $S $S/slots/a || rescue "unpacking the 4.9 tree failed ($(rp_sig_err))"
 	$BB sync
 	RP_TREE=
-	rp_tree_list $S/slots/a > ${TMPDIR:-/tmp}/tree.gen || rescue "cannot list the unpacked tree"
-	[ "$(rp_sha ${TMPDIR:-/tmp}/tree.gen)" = "$(rp_auth tree_list_sha256)" ] || rescue "unpacked tree does not match the signed file list"
-	$BB cp ${TMPDIR:-/tmp}/tree.gen $S/return-49/tree.list.new && $BB mv -f $S/return-49/tree.list.new $S/return-49/tree.list && $BB sync ||
+	rp_tree_ok || rescue "unpacked tree does not match the signed tarball"
+	$BB cp ${TMPDIR:-/tmp}/tree.want $S/return-49/tree.list.new && $BB mv -f $S/return-49/tree.list.new $S/return-49/tree.list && $BB sync ||
 		rescue "cannot record the tree list"
 }
 
@@ -518,10 +537,8 @@ rp_run() {
 				if [ "$(rp_entry)" = streamed ]; then
 					rp_stream_tree || { rp_refuse "the installer stream is not available (TODO(U31))"; return 0; }
 				else
-					rp_auth_signed || { rp_refuse "the staged tar is not authorized (TODO(U27), TODO(U40))"; return 0; }
-					[ -n "$(rp_auth tar_sha256)" ] && [ "$(rp_sha $S/return-49/tree.tar)" = "$(rp_auth tar_sha256)" ] ||
-						{ rp_refuse "the staged tree.tar is missing or not the one auth names"; return 0; }
-					rp_space_ok || { rp_refuse "not enough free space for the 4.9 tree (auth need_bytes)"; return 0; }
+					rp_auth_signed || { rp_refuse "the staged 4.9 system does not verify ($(rp_sig_err))"; return 0; }
+					rp_space_ok || { rp_refuse "not enough free space for the 4.9 tree"; return 0; }
 				fi
 				rp_set a-installing replacement
 			fi;;

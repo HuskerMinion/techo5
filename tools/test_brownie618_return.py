@@ -3,11 +3,14 @@ attempts-out dispatch, the records-started replay and the refusals. Fake stores 
 reboot and the boot_b writer are PATH fakes. A "cut" is modeled by the store as it was at each sync (the fake sync copies it),
 then a fresh boot of the hook on that copy. Nothing here touches a device.
 Run: python3 -m unittest tools/test_brownie618_return.py"""
+import base64
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,8 +34,69 @@ def tree_list():
     return ''.join(rows[k] + '\n' for k in sorted(rows)).encode()
 
 
+# ed25519 signing (RFC 8032, 5.1.6) with a key made up here, so that the real t5-sigverify can be run on made-up releases
+P = 2 ** 255 - 19
+L = 2 ** 252 + 27742317777372353535851937790883648493
+D = -121665 * pow(121666, P - 2, P) % P
+BASE = (15112221349535400772501151409588531511454012693041857206046113283949847762202,
+        46316835694926478169428394003475163141307993866256225615783033603165251855960)
+SEED = hashlib.sha256(b'made up for the tests').digest()
+
+
+def ed_mul(k, q):
+    out = (0, 1)
+    while k:
+        if k & 1:
+            out = ed_add(out, q)
+        q, k = ed_add(q, q), k >> 1
+    return out
+
+
+def ed_add(a, b):
+    t = D * a[0] * b[0] * a[1] * b[1]
+    return ((a[0] * b[1] + b[0] * a[1]) * pow(1 + t, P - 2, P) % P, (a[1] * b[1] + a[0] * b[0]) * pow(1 - t, P - 2, P) % P)
+
+
+def ed_enc(q):
+    return (q[1] | (q[0] & 1) << 255).to_bytes(32, 'little')
+
+
+def ed_num(*parts):
+    return int.from_bytes(hashlib.sha512(b''.join(parts)).digest(), 'little')
+
+
+def ed_secret():
+    h = hashlib.sha512(SEED).digest()
+    return int.from_bytes(h[:32], 'little') & ((1 << 254) - 8) | (1 << 254), h[32:]
+
+
+def ed_sign(msg):
+    a, prefix = ed_secret()
+    pub, n = ed_enc(ed_mul(a, BASE)), ed_num(prefix, msg) % L
+    big = ed_enc(ed_mul(n, BASE))
+    return big + ((n + ed_num(big, pub, msg) * a) % L).to_bytes(32, 'little')
+
+
+GO = os.environ.get('GO') or shutil.which('go')
+FLOOR = 'v1.0.113'
+
+
 @unittest.skipUnless(os.path.exists(T.SLOTCTL), 'slotctl (techo5-dot) not found; set TECHO5_SLOTCTL')
 class Return(T.Base):
+    @classmethod
+    def setUpClass(cls):
+        """The real verifier, for this computer, with the made-up key."""
+        super().setUpClass()
+        cls.tool = None
+        if GO:
+            d = tempfile.mkdtemp(prefix='t5-sigverify-')
+            cls.addClassCleanup(shutil.rmtree, d, True)
+            cls.tool = os.path.join(d, 't5-sigverify')
+            key = base64.b64encode(ed_enc(ed_mul(ed_secret()[0], BASE))).decode()
+            subprocess.run([GO, 'build', '-buildvcs=false', '-ldflags', '-X main.releaseKey=%s -X main.floor=%s' % (key, FLOOR),
+                            '-o', cls.tool, './cmd/t5-sigverify'], check=True,
+                           cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'echod'), env=dict(os.environ, CGO_ENABLED='0'))
+
     def setUp(self):
         super().setUp()
         e = self.e
@@ -57,7 +121,8 @@ class Return(T.Base):
              '[ "$FAKE_MODE" = silentbad ] && printf X | dd of="%s" conv=notrunc 2>/dev/null\nexit 0\n'
              % (self.log, self.bootb, self.bootb))
         fake('slotctl', 'echo "slotctl $*" >> "%s"\nexec sh "%s" "$@"\n' % (self.log, T.SLOTCTL))
-        fake('sigverify', 'exit 0\n')
+        if self.tool:
+            fake('sigverify', 'echo "sigverify $1" >> "%s"\nexec "%s" "$@"\n' % (self.log, self.tool))
         fake('chan', 'exit 0\n')
         self.bb = os.path.join(e.fakes, 'bb')
 
@@ -94,11 +159,11 @@ class Return(T.Base):
         open(os.path.join(rd, 'tree.list'), 'wb').write(tree_list())
         if tar:
             subprocess.run(['tar', '-czf', os.path.join(rd, 'tree.tar'), '-C', os.path.join(e.store, 'slots', 'a'), '.'], check=True)
-            tar_sha = sha(open(os.path.join(rd, 'tree.tar'), 'rb').read())
+            if not self.tool:
+                self.skipTest('needs Go, for the real t5-sigverify (set GO)')
+            self.release()
         else:
-            tar_sha = ''
-        e.put('return-49/auth', 'kind=local\nneed_bytes=1\nfit_sha256=%s\nfit_size=%d\ntree_list_sha256=%s\ntar_sha256=%s'
-              % (sha(FIT), len(FIT), sha(tree_list()), tar_sha))
+            e.put('return-49/auth', 'kind=local\nid=t1\nfit_sha256=%s\nfit_size=%d\ntree_list_sha256=%s' % (sha(FIT), len(FIT), sha(tree_list())))
         line = '%s id=t1 entry=%s' % (phase, entry)
         if phase not in ('armed',):
             line += ' reuse=%s' % reuse
@@ -109,6 +174,23 @@ class Return(T.Base):
             e.put('migrating-618', 'id=t1\ndirection=return\nstate=active')
         if mode is not None:
             e.put('return-49-mode', mode)
+
+    def release(self, version=FLOOR, flash=1, expires='2020-01-01T00:00:00Z', key='arm-brownie'):
+        """The staged release: its manifest signed over the staged tar as it is now, and auth naming that manifest"""
+        rd = os.path.join(self.e.store, 'return-49')
+        tar = open(os.path.join(rd, 'tree.tar'), 'rb').read()
+        m = json.dumps({'version': version, 'expires': expires, 'rootfs': {key: {
+            'url': 'x', 'sha256': sha(tar), 'size': len(tar), 'tree_flash_bytes': flash}}}).encode()
+        open(os.path.join(rd, 'manifest.json'), 'wb').write(m)
+        open(os.path.join(rd, 'manifest.json.sig'), 'wb').write(base64.b64encode(ed_sign(m)) + b'\n')
+        self.e.put('return-49/auth', 'kind=manifest\nid=t1\nboard=brownie\nmanifest_sha256=%s\nfit_sha256=%s\nfit_size=%d\ntree_list_sha256=%s'
+                   % (sha(m), sha(FIT), len(FIT), sha(tree_list())))
+
+    def edit(self, name, old, new):
+        p = os.path.join(self.e.store, name)
+        b = open(p, 'rb').read()
+        self.assertIn(old, b)
+        open(p, 'wb').write(b.replace(old, new, 1))
 
     def to_replacement_start(self, **kw):
         """a-installing start of the download branch: slot a is an a.img slot with its image state, the tree is only in the tar"""
@@ -121,7 +203,7 @@ class Return(T.Base):
     def sh(self, script='return_mode_hook; echo "ret=$? handback=[$RETURN_HANDBACK]"', store_env=None):
         e = self.e
         pre = ('BB=%s\nS=%s\nsay() { echo "$*" >> %s.say; }\nrescue() { echo "RESCUE: $1"; exit 77; }\nvolnode() { echo %s; }\nvolbytes() { if [ -n "${T5_VOLBYTES:-}" ]; then echo $T5_VOLBYTES; else wc -c < $1 2>/dev/null | tr -d " "; fi; }\n'
-               'SLOTCTL=%s\nKABI_FILE=%s\nTRIES_MAX=5\nFIT_WRITER=%s\nSIG_VERIFIER=%s\nCHANNEL_TOOL=%s\n. %s\n%s\n'
+               'SLOTCTL=%s\nKABI_FILE=%s\nTRIES_MAX=5\nRP_MARGIN=0\nTIME_TRUSTED=/nonexistent\nFIT_WRITER=%s\nSIG_VERIFIER=%s\nCHANNEL_TOOL=%s\n. %s\n%s\n'
                % (self.bb, e.store, self.log, self.bootb, os.path.join(e.fakes, 'slotctl'), e.abi,
                   os.path.join(e.fakes, 'ubiwrite'), os.path.join(e.fakes, 'sigverify'),
                   os.path.join(e.fakes, 'chan'), self.region, getattr(self, 'extra_pre', '')))
@@ -340,7 +422,6 @@ class Return(T.Base):
             self.assertNotIn('slotctl', self.calls())
 
     def test_the_phase_is_synced_before_any_slot_a_mutation_on_the_replacement_path(self):
-        self.extra_pre = 'rp_auth_signed() { return 0; }'
         self.to_replacement_start()
         self.e.put('return-49/phase', 'armed id=t1 entry=wireless')
         orig_state = self.e.get('slots/a.state')
@@ -356,7 +437,6 @@ class Return(T.Base):
         self.assertTrue(self.fit_on_bootb())
 
     def test_every_cut_of_the_replacement_path_resumes(self):
-        self.extra_pre = 'rp_auth_signed() { return 0; }'
         def check(r):
             self.assertIn('reboot did not happen', r.stdout)
             self.assertEqual(self.phase(), 'boot-written')
@@ -367,45 +447,119 @@ class Return(T.Base):
             self.e.put('return-49/phase', 'armed id=t1 entry=wireless')
         self.resume_from_every_snapshot(scen, check)
 
-    def test_the_download_branch_is_canceled_without_the_authorization_stub(self):
-        self.to_replacement_start()
-        self.e.put('return-49/phase', 'armed id=t1 entry=wireless')
-        before = self.slot_files()
-        r = self.sh()
-        self.assertCancelled(r)
-        self.assertIn('TODO(U27)', open(self.log + '.say').read())
-        self.assertEqual(self.slot_files(), before)       # nothing destroyed: a.img and the state are as they were
-        self.assertTrue(os.path.exists(os.path.join(self.e.store, 'slots/a.img')))
+    def bad_releases(self):
+        """What is staged wrongly, by name: each one must stop the return, in armed and in a-installing"""
+        rd = 'return-49/'
+        path = lambda n: os.path.join(self.e.store, rd + n)
 
-    def test_a_bad_tar_or_too_little_space_is_caught_at_armed_not_in_a_installing(self):
-        self.extra_pre = 'rp_auth_signed() { return 0; }'
-        def auth_sub(old, new):
-            p = os.path.join(self.e.store, 'return-49/auth')
-            open(p, 'w').write(open(p).read().replace(old, new))
-        for name, mut in (('missing tar', lambda: os.remove(os.path.join(self.e.store, 'return-49/tree.tar'))),
-                          ('wrong tar', lambda: open(os.path.join(self.e.store, 'return-49/tree.tar'), 'ab').write(b'x')),
-                          ('no space', lambda: auth_sub('need_bytes=1', 'need_bytes=999999999999999')),
-                          ('no need_bytes', lambda: auth_sub('need_bytes=1\n', ''))):
+        def swapped():
+            subprocess.run(['tar', '-czf', path('tree.tar'), '-C', self.e.fakes, '.'], check=True)
+        return {
+            'missing tar': lambda: os.remove(path('tree.tar')),
+            'longer tar': lambda: open(path('tree.tar'), 'ab').write(b'x'),
+            'another tar': swapped,
+            'no signature': lambda: os.remove(path('manifest.json.sig')),
+            'manifest changed': lambda: self.edit(rd + 'manifest.json', b'v1.0.113', b'v1.0.114'),
+            'manifest changed and named': lambda: (self.edit(rd + 'manifest.json', b'v1.0.113', b'v1.0.114'), self.edit(
+                rd + 'auth', self.e.get(rd + 'auth').split('manifest_sha256=')[1].split('\n')[0].encode(), sha(open(path('manifest.json'), 'rb').read()).encode())),
+            'another transaction': lambda: self.edit(rd + 'auth', b'id=t1', b'id=t2'),
+            'another board': lambda: self.release(key='arm-cannoli'),
+            'an older release': lambda: self.release(version='v1.0.112'),
+            'another file list': lambda: self.edit(rd + 'auth', b'tree_list_sha256=', b'tree_list_sha256=0'),
+        }
+
+    def test_a_download_that_does_not_verify_is_canceled_at_armed(self):
+        for name, spoil in self.bad_releases().items():
             with self.subTest(name):
                 self.to_replacement_start()
                 self.e.put('return-49/phase', 'armed id=t1 entry=wireless')
-                mut()
+                spoil()
                 before = self.slot_files()
                 self.assertCancelled(self.sh())
-                self.assertEqual(self.slot_files(), before)
+                self.assertIn('does not verify (t5-sigverify: ', open(self.log + '.say').read())
+                self.assertEqual(self.slot_files(), before)       # nothing destroyed: a.img and the state are as they were
 
-    def test_a_replacement_with_a_wrong_tar_never_empties_slot_a(self):
-        self.extra_pre = 'rp_auth_signed() { return 0; }'
+    def test_a_download_that_does_not_verify_never_empties_slot_a(self):
+        for name, spoil in self.bad_releases().items():
+            with self.subTest(name):
+                self.to_replacement_start()
+                self.e.put('return-49/phase', 'a-installing id=t1 entry=wireless reuse=replacement')
+                spoil()
+                before = self.e.dump()
+                r = self.sh()
+                self.assertIn('RESCUE: the staged 4.9 system does not verify', r.stdout)
+                self.assertRescueUntouched(r, before)
+
+    def test_the_space_check_goes_by_the_signed_size(self):
+        img = os.path.join(self.e.fakes, 'df')
+        for avail, image, flash, ok in ((100, 0, 100 * 1024, True), (100, 0, 100 * 1024 + 1, False),
+                                        (60, 40 * 1024, 100 * 1024, True), (60, 40 * 1024 - 1, 100 * 1024, False), (100, 0, 10 ** 15, False)):
+            with self.subTest(avail=avail, image=image, flash=flash):
+                self.to_replacement_start()
+                self.release(flash=flash)
+                self.e.put('return-49/phase', 'armed id=t1 entry=wireless')
+                open(img, 'w').write('#!/bin/sh\necho head\necho "ubi0:userdata 999 9 %d 9%% /data"\n' % avail)
+                os.chmod(img, 0o755)
+                with open(os.path.join(self.e.store, 'slots/a.img'), 'wb') as f:
+                    f.truncate(image)
+                before = self.slot_files()
+                r = self.sh()
+                os.remove(img)
+                if ok:
+                    self.assertEqual(self.phase(), 'boot-written', r.stdout)
+                else:
+                    self.assertCancelled(r)
+                    self.assertIn('not enough free space', open(self.log + '.say').read())
+                    self.assertEqual(self.slot_files(), before)
+
+    def test_an_expired_release_stops_only_before_slot_a_and_only_on_trusted_time(self):
+        clock = os.path.join(self.d.name, 'time-trusted')
+        open(clock, 'w').close()
+        for phase, trusted, done in (('armed', False, True), ('armed', True, False), ('a-installing', False, True), ('a-installing', True, True)):
+            with self.subTest(phase=phase, trusted=trusted):
+                self.to_replacement_start()                         # the release of build() expired in 2020
+                self.e.put('return-49/phase', phase + ' id=t1 entry=wireless reuse=replacement')
+                self.extra_pre = 'TIME_TRUSTED=' + clock if trusted else ''
+                r = self.sh()
+                if done:
+                    self.assertEqual(self.phase(), 'boot-written', r.stdout)
+                else:
+                    self.assertCancelled(r)
+
+    def test_an_unpack_that_was_cut_starts_over(self):
         self.to_replacement_start()
         self.e.put('return-49/phase', 'a-installing id=t1 entry=wireless reuse=replacement')
-        open(os.path.join(self.e.store, 'return-49/tree.tar'), 'ab').write(b'x')
-        before = self.e.dump()
-        r = self.sh()
-        self.assertEqual(r.returncode, 77)
-        before.pop('return-49/attempts', None)
-        after = self.e.dump()
-        after.pop('return-49/attempts', None)
-        self.assertEqual(after, before)
+        self.e.put('slots/a.state', 'installing')
+        os.remove(os.path.join(self.e.store, 'slots/a.img'))
+        self.tree({'half': b'x', 'etc/x': b'cut'})
+        self.sh()
+        self.assertEqual(self.phase(), 'boot-written')
+        self.assertFalse(os.path.exists(os.path.join(self.e.store, 'slots/a/half')))
+        self.assertEqual(open(os.path.join(self.e.store, 'slots/a/etc/x'), 'rb').read(), b'x')
+        self.assertEqual(self.e.get('return-49/tree.list'), tree_list().decode().strip())
+
+    def test_a_staged_file_list_does_not_vouch_for_a_downloaded_tree(self):
+        # slot a changed after the unpack, and tree.list and auth changed to match it: the tarball still decides
+        for phase in ('a-valid', 'records-started'):
+            self.to_replacement_start()
+            self.tree({'etc/x': b'evil'})
+            self.e.put('slots/a.state', 'installing')
+            lst = tree_list().replace(sha(b'x').encode(), sha(b'evil').encode())
+            open(os.path.join(self.e.store, 'return-49/tree.list'), 'wb').write(lst)
+            self.edit('return-49/auth', sha(tree_list()).encode(), sha(lst).encode())
+            self.e.put('return-49/phase', phase + ' id=t1 entry=wireless reuse=replacement')
+            before = self.e.dump()
+            r = self.sh()
+            self.assertIn('does not verify', r.stdout)
+            self.assertRescueUntouched(r, before)
+
+    def test_a_download_is_never_taken_for_a_kept_tree(self):
+        self.build('armed', tar=True)           # slot a holds a good 4.9 tree that equals the staged list
+        self.e.put('return-49/phase', 'armed id=t1 entry=wireless')
+        self.sh()
+        self.assertEqual(self.phase(), 'boot-written')
+        self.assertIn('reuse=replacement', self.e.get('return-49/phase'))
+        self.assertIn('sigverify unpack', self.calls())
 
     def test_streamed_entry_stubs_fail_safe(self):
         # armed streamed: no hello answered (TODO(U31)): nothing but the attempt count is written, a normal boot follows
@@ -638,7 +792,7 @@ class Return(T.Base):
                 else:
                     self.to_replacement_start(entry=entry)
                     self.e.put('return-49/phase', 'armed id=t1 entry=%s' % entry)
-                self.extra_pre = 'rp_hello() { return 0; }\nrp_auth_signed() { return 0; }\n%s=/nonexistent' % tool
+                self.extra_pre = 'rp_hello() { return 0; }\n%s=/nonexistent' % tool
                 slots = {k: v for k, v in self.e.dump().items() if k.startswith('slots/') or k in ('active', 'tries')}
                 r = self.sh()
                 self.assertIn('lacks the', open(self.log + '.say').read())
@@ -826,12 +980,12 @@ class Busybox(unittest.TestCase):
         region = text[text.index('# --- t5-return begin'):text.index('# --- t5-return end')]
         for cmd in ('sed -n 1p /dev/null', 'sed -n s/a/b/p /dev/null', 'grep -Eq x /dev/null', 'cmp -s /dev/null /dev/null',
                     'sort /dev/null', 'find . ! -type d', 'readlink /nonexistent', 'wc -c /dev/null', 'tr -d x /dev/null',
-                    'cut -d x -f1 /dev/null', 'head -c 1 /dev/null', 'dd if=/dev/null bs=4096 count=0', 'tar -tf /dev/null',
+                    'cut -d x -f1 /dev/null', 'head -c 1 /dev/null', 'dd if=/dev/null bs=4096 count=0',
                     'sha256sum /dev/null', 'rmdir /nonexistent'):
             r = subprocess.run([self.BB] + cmd.split(), capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertNotIn('unrecognized option', r.stderr, cmd)
             self.assertNotIn('invalid option', r.stderr, cmd)
-        for word in ('reboot -f', 'tar -xf', 'grep -Eq', 'cmp -s', 'find . ! -type d'):
+        for word in ('reboot -f', 'grep -Eq', 'cmp -s', 'find . ! -type d'):
             self.assertIn(word, region)
         # the marker regex also works with the ramdisk grep
         line = 'records-started id=t1 entry=wireless reuse=verified old_active=b old_astate=good old_tries=1'

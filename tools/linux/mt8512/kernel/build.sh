@@ -25,6 +25,9 @@
 #               kernel (2-CPU -rw device tree, t5-ubiattach -DT5_UBI_PROD with live TECHO5 UBI lock self-tests)
 #   TECHO5      0/empty (default) or 1 (needs UBI_PROD=1 and TECHO5_SLOTCTL): also build boot-brownie-techo5.fit
 #               (/init = initramfs/init-brownie, slot a on userdata + optional slot b on system_b)
+#   GO          the Go toolchain, for the TECHO5 ramdisk's t5-sigverify (default: go)
+#   T5_RETURN_FLOOR  the oldest 4.9 release the ramdisk may put back from a download, e.g. v1.0.113: the first with the return's
+#               other half. Unset: t5-sigverify refuses every downloaded release (a kept 4.9 tree still works)
 #   T5_KERNEL_ABI  the kernel ABI number written to /etc/t5-kernel-abi of the TECHO5 ramdisk (default 1, TODO(U12))
 #   FLASH       0/empty (default) or 1: also build initramfs-flash.cpio.xz and boot-brownie-flash.fit
 #   T5CONF_VOL  UBI volume that holds the config blob (default tee2; or system_b)
@@ -406,6 +409,13 @@ if [ "$FLASH" = 1 ]; then
 		# the boot_b writer is t5-ubiattach under another name (it picks its mode from argv[0])
 		ln -sf t5-ubiattach "$RFT/sbin/t5-ubiwrite"
 		sed 's/\r$//' "$TECHO5_SLOTCTL" > "$RFT/sbin/slotctl" && chmod 0755 "$RFT/sbin/slotctl"
+		# checks a downloaded 4.9 system before slot a is emptied (init-brownie, rp_auth_signed)
+		case "${T5_RETURN_FLOOR:-}" in
+		'') echo "note: T5_RETURN_FLOOR is not set: this ramdisk refuses a downloaded way back" >&2;;
+		*) printf '%s\n' "$T5_RETURN_FLOOR" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "T5_RETURN_FLOOR must read like v1.0.113" >&2; exit 1; };;
+		esac
+		(cd "$REPO/echod" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "${GO:-go}" build -trimpath -buildvcs=false \
+			-ldflags "-s -w -buildid= -X main.floor=${T5_RETURN_FLOOR:-}" -o "$RFT/sbin/t5-sigverify" ./cmd/t5-sigverify)
 		mkdir -p "$RFT/data" "$RFT/newroot"
 		# The kernel ABI number the init's identity check and slotctl compare with a slot's minimum (design 6.2).
 		# TODO(U12): no source of truth exists yet (the kernel-update tool owns the ABI rule); until then it is this
