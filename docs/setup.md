@@ -2012,6 +2012,11 @@ turned down while it speaks and carries on afterwards. The device uses its own H
 for this. Leave the box empty to go back to this device. Anything that is not a `media_player.` id is
 refused.
 
+The same setting is the **Replies play on** text entity in Home Assistant (a configuration entity, empty
+for this device), so an automation can send replies to another player only while it's on, for example an
+amplifier: set it to the player when the amplifier turns on and clear it when it turns off. A value the
+page would refuse changes nothing there either.
+
 What goes and what stays:
 
 - Replies from Home Assistant's voice assistant go to the player.

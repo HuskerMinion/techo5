@@ -106,6 +106,8 @@ type Feature struct {
 
 	// tailnetOnly is "Setup page over the tailnet only" (tailnetonly.go).
 	tailnetOnly *esphome.Switch
+	// replyPlayer is "Replies play on", the page's Replies play on as a Home Assistant entity (replyplayer.go).
+	replyPlayer *esphome.Text
 	// https is the setup page over HTTPS (webtls.go).
 	https httpsEntities
 
@@ -169,6 +171,7 @@ func build() *Feature {
 	f.buildRemote()
 	f.buildTailnetOnly()
 	f.buildHTTPS()
+	f.buildReplyPlayer()
 	return f
 }
 
@@ -178,9 +181,9 @@ func (f *Feature) Entities() []esphome.Entity {
 	// Let in from Home Assistant and Setup page asking work in the device's own home on every device;
 	// Remote setup is the tailnet's, and a device with no Tailscale has nothing to offer it over.
 	if !hasTailnet() {
-		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking, f.https.sw, f.https.state}
+		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking, f.https.sw, f.https.state, f.replyPlayer}
 	}
-	return []esphome.Entity{f.sw, f.remote.sw, f.tailnetOnly, f.remote.btn, f.remote.asking, f.https.sw, f.https.state}
+	return []esphome.Entity{f.sw, f.remote.sw, f.tailnetOnly, f.remote.btn, f.remote.asking, f.https.sw, f.https.state, f.replyPlayer}
 }
 
 // On is whether the page is being served at all.

@@ -43,7 +43,10 @@ func (f *Feature) buildTailnetOnly() {
 }
 
 // Restore puts the switch where the device was left.
-func (f *Feature) Restore(c config.Config) { f.tailnetOnly.Set(c.SetupPage.TailnetOnly) }
+func (f *Feature) Restore(c config.Config) {
+	f.tailnetOnly.Set(c.SetupPage.TailnetOnly)
+	f.replyPlayer.Set(c.Brain.ReplyPlayer)
+}
 
 // SetTailnetOnly turns the setting on or off and says so to Home Assistant. Off lets go of the browsers
 // that were let in over the tailnet unless Remote setup is still on for them.

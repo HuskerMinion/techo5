@@ -8,6 +8,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	esphome "github.com/ygelfand/go-esphome-device"
 )
 
 // replyPlayerSection is where the assistant's spoken replies play: this device, or another Home
@@ -50,5 +51,35 @@ func saveReplyPlayer(v string) string {
 	if voice.Wanted() != was {
 		whenIdle.ask()
 	}
+	if replyPlayerEntity != nil {
+		replyPlayerEntity.Set(config.Get().Brain.ReplyPlayer)
+	}
 	return ""
+}
+
+// replyPlayerEntity is the feature's Replies play on entity, for a save from the page to show in Home
+// Assistant too (nil until the feature is made, and in tests that make none).
+var replyPlayerEntity *esphome.Text
+
+// buildReplyPlayer makes "Replies play on" (D1118): the same setting as the page's, so an automation can
+// send replies to another player only while it is on. Empty is this device. A value the page would refuse
+// is refused the same way, and the entity goes back to what is kept.
+func (f *Feature) buildReplyPlayer() {
+	f.replyPlayer = &esphome.Text{
+		Base: esphome.Base{
+			ObjectID: "reply_player",
+			Name:     "Replies play on",
+			Icon:     "mdi:speaker-wireless",
+			Category: esphome.CategoryConfig,
+		},
+		MaxLength: 100,
+		Mode:      esphome.TextPlain,
+		OnCommand: func(v string) {
+			if problem := saveReplyPlayer(v); problem != "" {
+				slog.Warn("Home Assistant: replies play on was not changed", "why", problem)
+			}
+			f.replyPlayer.Set(config.Get().Brain.ReplyPlayer)
+		},
+	}
+	replyPlayerEntity = f.replyPlayer
 }
