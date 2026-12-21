@@ -164,6 +164,14 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 	ctx, cancel := context.WithTimeout(ctx, manifestTimeout)
 	defer cancel()
 
+	// A custom server, on a build that has one, is asked first (custom.go).
+	if HasCustom() {
+		m, err := fetchCustom(ctx)
+		if !errors.Is(err, errNoCustomBuild) {
+			return m, err
+		}
+	}
+
 	url := channelURL(c)
 	body, err := get(ctx, url, maxManifest)
 	if err != nil {
@@ -176,13 +184,20 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 	if err := verify(body, sig, releaseKey); err != nil {
 		return m, err
 	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return m, fmt.Errorf("update: reading the manifest at %s: %w", url, err)
+	if err := decodeManifest(body, url, &m); err != nil {
+		return m, err
 	}
 	if err := m.notExpired(); err != nil {
 		return Manifest{}, err
 	}
 	return m, m.Valid()
+}
+
+func decodeManifest(body []byte, url string, m *Manifest) error {
+	if err := json.Unmarshal(body, m); err != nil {
+		return fmt.Errorf("update: reading the manifest at %s: %w", url, err)
+	}
+	return nil
 }
 
 // now is the clock a manifest's expiry is read against (a stand-in in tests).
