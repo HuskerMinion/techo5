@@ -43,13 +43,17 @@ var (
 
 // imageMode is whether this unit is a Dot 4 on 6.18 whose store holds image slots. It is the one question
 // that sends an update down this path instead of slotctl install; on every other board and store it is false.
+// Amazon's 4.9 kernel is never image mode: a unit on its way back to 4.9 boots it with the marker still there.
 func imageMode() bool {
-	if !imageBoard() || !slotSystem() {
+	if !imageBoard() || !slotSystem() || kernel49() {
 		return false
 	}
 	_, err := os.Stat(filepath.Join(storeRoot(), imageMarker))
 	return err == nil
 }
+
+// kernel49 is whether the running kernel is Amazon's 4.9 (slotctl's mode618 asks the same).
+func kernel49() bool { return strings.HasPrefix(runningKernel(), "4.") }
 
 // CurrentImageStatus is what the last reconciliation found, for the update card.
 func CurrentImageStatus() ImageStatus {

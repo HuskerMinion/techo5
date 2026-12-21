@@ -100,12 +100,30 @@ exit 0
 	set(t, &slotctl, tool)
 	set(t, &abiFile, filepath.Join(dir, "abi"))
 	set(t, &imageBoard, func() bool { return true })
+	set(t, &runningKernel, func() string { return "6.18.56-mt8512" })
 	set(t, &lockWait, 200*time.Millisecond)
 	set(t, &freeAt, func(string) int64 { return 100 << 20 })
 	set(t, &imageReboot, func() error { r.rebooted++; return nil })
 	set(t, &rollbackReboot, func() error { r.rebooted++; return nil })
 	set(t, &busyWait, time.Millisecond)
 	return r
+}
+
+// A unit on its way back to 4.9 boots Amazon's kernel with the 6.18 marker still in the store: not image mode, so
+// the 4.9 daemon neither reconciles nor writes images there.
+func TestThe49KernelIsNeverImageMode(t *testing.T) {
+	r := newImgRig(t, "b", map[string]string{"b": "good"}, 2*testLEB)
+	if !imageMode() {
+		t.Fatal("6.18 with the marker is not image mode")
+	}
+	set(t, &runningKernel, func() string { return "4.9.77+" })
+	if imageMode() {
+		t.Error("4.9 with the marker is image mode")
+	}
+	ReconcileImage(context.Background())
+	if b, _ := os.ReadFile(r.log); len(b) != 0 {
+		t.Errorf("4.9 ran slotctl on the image store: %s", b)
+	}
 }
 
 func (r *imgRig) serve(w http.ResponseWriter, req *http.Request) {
