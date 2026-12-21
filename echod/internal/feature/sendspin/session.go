@@ -773,7 +773,7 @@ func (s *session) state(step int) {
 // encryption still reads those.
 func (s *session) stateFor(available bool, step int) clientState {
 	p := playerState{
-		Volume:             step * 100 / speaker.VolumeSteps,
+		Volume:             stepToPercent(step),
 		Muted:              s.muted.Load(),
 		OutputDelayMs:      0,
 		RequiredLeadTimeMs: requiredLeadTimeMs,

@@ -489,7 +489,20 @@ func (o *out) queuedMs() int {
 // stops at the night volume, as Spotify's does, and the level reported back moves the slider to it.
 func (o *out) setVolume(volume int) {
 	p := media.Get()
-	p.Set(p.CapRaise(max(0, min(volume, 100)) * speaker.VolumeSteps / 100))
+	p.Set(p.CapRaise(percentToStep(volume)))
+}
+
+// percentToStep and stepToPercent turn the wire's 0-100 into the device's steps and back, both rounded: a
+// server that puts back the level it was told (Music Assistant after an announcement) then lands on the
+// same step. Truncating both ways sent step 5 as 16 and took 16 back as step 4 (#1121).
+func percentToStep(volume int) int {
+	v := max(0, min(volume, 100))
+	return (v*speaker.VolumeSteps + 50) / 100
+}
+
+func stepToPercent(step int) int {
+	s := max(0, min(step, speaker.VolumeSteps))
+	return (s*100 + speaker.VolumeSteps/2) / speaker.VolumeSteps
 }
 
 func (o *out) setMuted(muted bool) { media.Get().Mute(muted) }
