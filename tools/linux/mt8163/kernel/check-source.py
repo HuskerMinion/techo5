@@ -92,6 +92,14 @@ MARKERS = {
 }
 
 # Files required in the source tarball (added by Stage A1 + A2 + A3 + A5 patches/DTS + upstream hardening.config).
+ROOK_REVISIONS = [
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtsi",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-evt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-dvt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-pvt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-proto.dts",
+]
+
 OURS = [
     "kernel/configs/hardening.config",
     "include/dt-bindings/clock/mediatek,mt8163-apmixedsys.h",
@@ -200,7 +208,7 @@ def check(source, img, config=None, baseline=None):
                         errors.append("escaping symlink target on %s: %s" % (name, ln))
             if m.isfile() and BUILT.search(rest):
                 errors.append("build output: %s" % name)
-            if m.isfile() and (rest in MARKERS or rest in OURS or rest in (CONFIG, "Makefile")):
+            if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in (CONFIG, "Makefile")):
                 found[rest] = t.extractfile(m).read()
 
     if top is None:
@@ -246,6 +254,16 @@ def check(source, img, config=None, baseline=None):
             bdata = check_hardening.load_baseline(baseline)
         else:
             bdata = baseline
+        if bdata.get("board") == "rook":
+            for path in ROOK_REVISIONS:
+                if path not in found:
+                    errors.append("%s is missing" % path)
+            makefile = found.get("arch/arm64/boot/dts/mediatek/Makefile", b"")
+            for path in ROOK_REVISIONS:
+                if path.endswith(".dts"):
+                    target = path.rsplit("/", 1)[1][:-4] + ".dtb"
+                    if target.encode() not in makefile:
+                        errors.append("missing rook DTB target %s" % target)
         herrs, _, _ = check_hardening.evaluate(cfg, bdata)
         errors.extend(herrs)
 

@@ -9,6 +9,8 @@ import "github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 // channels, so the device opens only as 16 kHz, S24_3LE, 6 channels: ch0 to ch3 the microphones, ch4
 // and ch5 the playback loopback, left then right. Measured on LineageOS 18.1 (techo5-spot
 // docs/hardware.md): a room at -68 dBFS on every microphone, a 0.1 FS tone at -27 dBFS on the loopback.
+// On TECHO5's 6.18 kernel the same frame is card mt8163rook's "Microphones" stream, hw:0,1, found by
+// name (captureDevice in mic.go).
 const (
 	Channels      = 6
 	CaptureDevice = 22
@@ -55,6 +57,17 @@ const vendorBeamformerSkipped = false
 
 // resetsOnMute is false: the mute here leaves the converter alone.
 func resetsOnMute() bool { return false }
+
+// fallbackDevice is the capture device on card Card where captureDevice does not use a named one: 22
+// on LineageOS's 4.9, and on TECHO5's 6.18, only when no mt8163rook card is found at all, the card's
+// second PCM (hw:0,1, after MultiMedia1_Playback at 0). A mt8163rook card without a "Microphones"
+// stream is an error, not this.
+func fallbackDevice(mainline bool) int {
+	if mainline {
+		return 1
+	}
+	return CaptureDevice
+}
 
 // openDevice is the one capture device, which carries the loopback beside the microphones.
 func openDevice() (capture, error) { return openPlain() }

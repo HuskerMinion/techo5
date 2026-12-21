@@ -1,7 +1,8 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: MIT
 #
-# TECHO5 release init for the Echo Show 5 2nd gen (cronos) on Linux 6.18 (MT8163).
+# TECHO5 release init for the Echo Show 5 2nd gen (cronos) and the Echo Spot 1st gen (rook) on Linux 6.18
+# (MT8163). The ramdisk's /board says which (build.sh writes it), and the device tree must agree.
 #
 # PID 1 from the initramfs in the boot partition. It boots the full TECHO5 system from the 6.18 rootfs pair on
 # the store, /store/slots/618 and 618b (/store/active618 names the one to boot), and nothing else:
@@ -12,10 +13,12 @@
 #      boot.sh checks and mounts it read-write with commit=60 as on the 4.9 system;
 #   4. the slot is chosen (sl_choose_slot, read-only) and checked against this kernel (kernel-release, key, modules), the firmware view
 #      /run/fw is staged and firmware_class pointed at it, display and audio modules (where the kernel
-#      has them as modules) are loaded from the slot's tree;
+#      has them as modules) are loaded from the slot's tree; on the Spot, whose Wi-Fi and Bluetooth are
+#      built in and probe before that view exists, the radios get their nudge (sl_rook_radios);
 #   5. mounts are moved into the slot, the watchdog is handed to busybox's daemon, switch_root.
-# Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded by
-# the rootfs's boot.sh from the slot's module tree (techo5-lib.sh t5_wifi_up, t5_bt_up).
+# On cronos, Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded
+# by the rootfs's boot.sh from the slot's module tree (techo5-lib.sh t5_wifi_up, t5_bt_up). The Spot's kernel
+# has no modules.
 #
 # The same eMMC protections as the 4.9 system: the store and the root are read-only, logs, run and tmp
 # are RAM, no swap, no pstore copy to flash, noatime on everything. This init writes nothing to the
@@ -101,9 +104,12 @@ fail() {
 
 # Board check: the image says what it is built for; the device tree must agree.
 BAKED_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
-[ "$BAKED_BOARD" = cronos ] || fail "this init is for cronos (image says: ${BAKED_BOARD:-nothing})"
-grep -aq 'amazon,cronos' /proc/device-tree/compatible 2>/dev/null ||
-	fail "the device tree is not a cronos: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)"
+case "$BAKED_BOARD" in
+cronos|rook) ;;
+*) fail "this init is for cronos or rook (image says: ${BAKED_BOARD:-nothing})" ;;
+esac
+grep -aq "amazon,$BAKED_BOARD" /proc/device-tree/compatible 2>/dev/null ||
+	fail "the device tree is not a $BAKED_BOARD: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)"
 
 # Partitions by name; the eMMC may probe late.
 i=0
@@ -142,16 +148,22 @@ else
 	log "WARN: userdata did not mount read-only; no FPGA program"
 fi
 beat
-sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no MT7668 firmware in the store; Wi-Fi will not start"
+if [ "$BAKED_BOARD" = rook ]; then FW_NAME=BCM43569A2; FPGA_HOW="install-fpga-fw.sh --board rook"; else FW_NAME=MT7668; FPGA_HOW=install-fpga-fw.sh; fi
+sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no $FW_NAME firmware in the store; Wi-Fi will not start"
 [ "$DATA_UP" = 1 ] && umount /data 2>/dev/null
 blockdev --setrw "$DATA_DEV" 2>/dev/null
+# The Spot: brcmfmac and hci_bcm are built in and probed before /run/fw existed; they get their nudge now
+# (sysfs only, nothing on the eMMC; neither outcome stops the boot).
+if [ "$BAKED_BOARD" = rook ]; then
+	sl_rook_radios
+fi
 # A unit without the verified FPGA program has no microphones. That alone must not make the unit
 # loop through resets, so the boot goes on and says so in /run/techo5/no-fpga (a try counter that
 # refuses to commit a kernel without it belongs to the persistent-install work, B2).
 mkdir -p /run/techo5
 if [ "$SL_FPGA" != ok ]; then
 	echo "$SL_FPGA" > /run/techo5/no-fpga
-	log "WARN: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw (install-fpga-fw.sh, from the 4.9 system); microphones will not work"
+	log "WARN: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw ($FPGA_HOW, from the 4.9 system); microphones will not work"
 fi
 beat
 
@@ -164,9 +176,39 @@ echo "$SL_SLOT_NAME" > /run/techo5/slot
 sync
 log "switching root to slot $SL_SLOT_NAME"
 # Nothing from the initramfs may keep running; busybox's watchdog daemon takes over right after.
+# kill only signals: the feeder (and its sleep) may still hold the device for a moment, and busybox's open
+# is exclusive. So: wait (2 s at most) until nobody holds it, start busybox's daemon, and confirm it holds
+# the device (one more try). Without a holder the hardware keeps counting from the feeder's last ping, and
+# techo5-run's first guard is the next chance; the log says so.
+wd_holders() {
+	for f in /proc/[0-9]*/fd/*; do
+		[ "$(readlink "$f" 2>/dev/null)" = /dev/watchdog ] && echo "$f"
+	done
+}
+# wd_busybox: whether a holder is busybox's watchdog daemon (by its command line). Only that counts as
+# the hand-over done: a dying holder from before the kill does not.
+wd_busybox() {
+	for f in $(wd_holders); do
+		p=${f#/proc/}; p=${p%%/*}
+		a0=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 1p)
+		a1=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 2p)
+		[ "${a0##*/}" = busybox ] && [ "$a1" = watchdog ] && return 0
+	done
+	return 1
+}
 kill -9 -1 2>/dev/null
 if [ -c /dev/watchdog ]; then
-	$BB watchdog -T 31 -t 5 /dev/watchdog 2>/dev/null || true
+	for try in 1 2; do
+		# a stale holder first lets go (2 s at most), then busybox's daemon, confirmed by its own hold
+		n=0
+		while [ $n -lt 20 ] && [ -n "$(wd_holders)" ]; do sleep 0.1; n=$((n + 1)); done
+		[ -z "$(wd_holders)" ] || log "WARN: /dev/watchdog still held after 2 s (try $try)"
+		$BB watchdog -T 31 -t 5 /dev/watchdog 2>/dev/null || true
+		n=0
+		while [ $n -lt 20 ] && ! wd_busybox; do sleep 0.1; n=$((n + 1)); done
+		wd_busybox && break
+		log "WARN: busybox's watchdog daemon does not hold /dev/watchdog (try $try)"
+	done
 fi
 for m in store run tmp dev sys proc; do
 	mkdir -p "/newroot/$m"

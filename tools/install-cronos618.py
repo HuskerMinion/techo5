@@ -100,6 +100,7 @@ RESCUE = ('A dark or restarting screen will not fix itself: the kernel trial is 
 KERNEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'linux', 'mt8163', 'kernel')
 CHECK_BOOT = os.path.join(KERNEL_DIR, 'check-boot.py')
 EXTRACT_FPGA = os.path.join(KERNEL_DIR, 'extract_fpga.py')
+FPGA_NAME = 'i2s_to_spi_4ch_v208.bin'   # this board's program; extract_fpga.py also pins the Echo Spot's
 INSTALL_FPGA_FW = os.path.join(KERNEL_DIR, 'install-fpga-fw.sh')
 
 # The 4.9 TECHO5 cronos boot images the rollback may put back, by SHA-256 of the image at its own length
@@ -1140,7 +1141,8 @@ class Install:
         mod = importlib.util.module_from_spec(spec)
         sys.dont_write_bytecode = True
         spec.loader.exec_module(mod)
-        (name, (length, sha)), = mod.KNOWN.items()
+        name = FPGA_NAME
+        length, sha = mod.KNOWN[name]
         return name, length, sha
 
     def extract_fpga(self, boot_file, outdir):

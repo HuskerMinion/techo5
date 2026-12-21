@@ -1653,6 +1653,81 @@ t5_watchdog() {
 	fi
 }
 
+# The daemon takes the watchdog over (WATCHDOG_HANDOVER=1, device.conf: cronos618, rook618). The 6.18
+# release init leaves busybox's watchdog daemon feeding /dev/watchdog across switch_root; the daemon (echod,
+# hwdog) has to hold the device itself, so that a daemon that freezes resets the board, as on 4.9. techo5-run
+# stops busybox's daemon right before it execs the daemon (t5_wdog_handover), and starts it again whenever
+# nobody holds the device (t5_wdog_guard): at each start of techo5-run (after a crash or a stop on purpose
+# closed the device) and once more a while after the exec (t5_wdog_guard_later), for a daemon that never
+# opens it. Release kernels have no nowayout: busybox's daemon writes the magic 'V' and closes on SIGTERM,
+# so the hardware stops until the daemon opens it; the hand-over keeps that gap to the daemon's start.
+# T5_WDOG_DEV moves the device (tests).
+
+# t5_wdog_holders: the processes that hold the watchdog device open, by their open files in /proc.
+t5_wdog_holders() {
+	_d=${T5_WDOG_DEV:-/dev/watchdog}
+	for _f in /proc/[0-9]*/fd/*; do
+		[ "$(readlink "$_f" 2>/dev/null)" = "$_d" ] || continue
+		_p=${_f#/proc/}; echo "${_p%%/*}"
+	done | sort -u
+}
+
+# t5_wdog_busybox: the pids of busybox's watchdog daemons. By the command line, from /proc: the init's
+# daemon is "/bin/busybox watchdog ..." (its name is busybox, so pidof/pgrep -x watchdog miss it), and its
+# pidfile was in the initramfs, gone after switch_root.
+# Only among the processes that hold the device: nothing else named watchdog is ever signaled.
+t5_wdog_busybox() {
+	for _p in $(t5_wdog_holders); do
+		_a0=$(tr '\0' '\n' < "/proc/$_p/cmdline" 2>/dev/null | sed -n 1p)
+		_a1=$(tr '\0' '\n' < "/proc/$_p/cmdline" 2>/dev/null | sed -n 2p)
+		case "${_a0##*/}" in
+		watchdog) echo "$_p" ;;
+		busybox) [ "$_a1" = watchdog ] && echo "$_p" ;;
+		esac
+	done
+}
+
+# t5_wdog_handover: stop busybox's watchdog daemons and wait (2 s at most) until they are gone, so the
+# daemon's own open does not find the device busy. Returns 1 if one is still there.
+t5_wdog_handover() {
+	_pids=$(t5_wdog_busybox)
+	[ -n "$_pids" ] || return 0
+	kill -TERM $_pids 2>/dev/null
+	_n=0
+	while [ $_n -lt 20 ]; do
+		[ -z "$(t5_wdog_busybox)" ] && { log "watchdog: busybox's daemon stopped; the daemon takes the watchdog"; return 0; }
+		sleep 0.1; _n=$((_n+1))
+	done
+	log "watchdog: busybox's daemon did not stop"
+	return 1
+}
+
+# t5_wdog_guard: if nobody holds the watchdog device, busybox's daemon feeds it again (31 s timeout, every 5 s).
+t5_wdog_guard() {
+	_d=${T5_WDOG_DEV:-/dev/watchdog}
+	[ -e "$_d" ] || return 0
+	[ -z "$(t5_wdog_holders)" ] || return 0
+	${BB:-busybox} watchdog -T 31 -t 5 "$_d" 2>/dev/null
+	# busybox daemonizes before it opens the device: the launcher's exit says nothing; the holder does.
+	_n=0
+	while [ $_n -lt 20 ] && [ -z "$(t5_wdog_holders)" ]; do sleep 0.1; _n=$((_n+1)); done
+	if [ -n "$(t5_wdog_busybox)" ]; then
+		log "watchdog: nobody held it; busybox's daemon feeds it again"
+	elif [ -n "$(t5_wdog_holders)" ]; then
+		log "watchdog: the daemon took it first"
+	else
+		log "watchdog: busybox's watchdog did not take the device"
+	fi
+}
+
+# t5_wdog_guard_later secs pid: t5_wdog_guard once, secs from now, in the background, as a child of init's (so
+# the daemon about to be exec'd never has it as a child to reap), and only while pid (techo5-run's own, which
+# the exec keeps for the daemon) still runs: once that daemon is gone, the next techo5-run guards for itself,
+# and a late guard could take the device from the next daemon in the moment before it opens it.
+t5_wdog_guard_later() {
+	( (sleep "$1"; kill -0 "$2" 2>/dev/null && t5_wdog_guard) </dev/null >/dev/null 2>&1 & )
+}
+
 # t5_store_has_vdec_libs: whether the store already holds the unit's own hardware video decoder libraries
 # (/store/vendor/vdec: libmtk_drvb.so, libvcodec_utility.so, libvcodecdrv.so) and their SHA-256 manifest,
 # /store/vendor/vdec.sha256, naming exactly those three, with every file a regular file (no symlinks) whose

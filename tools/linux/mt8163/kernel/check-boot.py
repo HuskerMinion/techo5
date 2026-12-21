@@ -25,16 +25,18 @@ Checks:
   (including .bss image_size) ends below stock BL31 (0x43000000), complete embedded
   IKCONFIG stream present (with IKCFG_ED trailer) and passing check-hardening.py
   against hardening-baseline-rook.json, valid FDT v17+ structure, and required stock LK
-  DT properties (/version = "evt", /compatible contains "amazon,rook", /chosen/bootargs).
+  DT properties (five rook /version values, /compatible contains "amazon,rook", /chosen/bootargs).
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
-- --system (cronos only): a release image carries the real release init (sysinit/init) instead of
-  an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
-  board = cronos, SOURCES and empty mount-point directories), the cmdline rules of a release image
+- --system (cronos and rook; crown and checkers never): a release image carries the real release init
+  (sysinit/init) instead of an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
+  board = the board checked, SOURCES and empty mount-point directories), the cmdline rules of a release image
   still apply, and init and the library may not contain a debug shell, a serial login, a network
   listener or a hard-coded key. With --bench it asks a trial image for system mode: /system-mode and
-  /lib/sysinit-lib.sh are required and every other trial rule stays in force.
+  /lib/sysinit-lib.sh are required, /board names the board, and every other trial rule stays in
+  force. A Spot (rook) bench image carries /system-mode only when checked with --system, and its
+  system-mode ramdisk carries no FPGA bitstream (lib/techo5-fw).
 - With --kernel-of OTHER.img, verifies that the kernel+DTB payload is identical.
 """
 import argparse
@@ -300,6 +302,7 @@ CHECKERS_LK_VERSIONS = (
     b"pvt\0",
 )
 
+ROOK_LK_VERSIONS = (b"hvt\0", b"evt\0", b"dvt\0", b"pvt\0", b"proto\0")
 SHOW_BOARD_SPECS = {
     "cronos": (CRONOS_LK_VERSIONS, b"amazon,cronos"),
     "crown": (CROWN_LK_VERSIONS, b"amazon,crown"),
@@ -307,7 +310,7 @@ SHOW_BOARD_SPECS = {
 }
 
 
-# --system release ramdisk: the only entries it may hold (cronos).
+# --system release ramdisk: the only entries it may hold (cronos, rook).
 SYSTEM_RELEASE_ENTRIES = (
     "", "init", "board", "SOURCES", "bin", "bin/busybox", "lib", "lib/sysinit-lib.sh",
     "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot",
@@ -531,7 +534,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    want(not system or eff_board == "cronos", "--system is for the cronos board only (board: %s)" % eff_board)
+    want(not system or eff_board in ("cronos", "rook"),
+         "--system is for the cronos or rook board only (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -581,6 +585,40 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                     "Show first-boot trial kernel has sound and %s=y (must be a module or off)"
                     % sym.decode("ascii"),
                 )
+
+    # Spot bench images: cpufreq.off=1 unless built as a cpufreq trial (build.sh CPUFREQ_TRIAL=1, which
+    # passes --cpufreq-trial), and then none; its DTBs are the release ones (check_rook_cpu_opp).
+    rook_bench = bench and eff_board == "rook"
+    if rook_bench:
+        if cpufreq_trial:
+            want("cpufreq.off" not in kv_last, "Spot cpufreq trial cmdline must not carry cpufreq.off")
+        else:
+            want(kv_last.get("cpufreq.off") == "1", "Spot bench cmdline missing effective cpufreq.off=1")
+
+    def check_rook_cpu_opp(idx, fdt):
+        """A Spot cpufreq trial runs the release table: nothing above Amazon's 1.3 GHz, which it must
+        reach, no OPP asking Vproc for more than 1.30 V, and Amazon's voltage at 1.216 and 1.3 GHz."""
+        if not (rook_bench and cpufreq_trial):
+            return
+        prefix = "/" + pack.TRIAL_CPU_OPP_TABLE + "/"
+        nodes = {p: v for p, v in fdt.items() if p.startswith(prefix)}
+        want(bool(nodes), "DTB[%d] Spot cpufreq trial has no %s OPP nodes" % (idx, pack.TRIAL_CPU_OPP_TABLE))
+        top = 0
+        for path, props in nodes.items():
+            if props.get("status", b"okay\0").split(b"\0")[0] not in (b"okay", b"ok"):
+                continue
+            hz, uv = props.get("opp-hz", b""), props.get("opp-microvolt", b"")
+            want(len(hz) == 8 and len(uv) >= 4, "DTB[%d] CPU OPP %s lacks opp-hz or opp-microvolt" % (idx, path))
+            if len(hz) != 8 or len(uv) < 4:
+                continue
+            rate, volts = struct.unpack(">Q", hz)[0], struct.unpack(">I", uv[:4])[0]
+            top = max(top, rate)
+            want(rate <= pack.TRIAL_CPU_FULL_HZ, "DTB[%d] CPU OPP %s is above 1.3 GHz" % (idx, path))
+            want(volts <= 1300000, "DTB[%d] CPU OPP %s asks for %d uV, above 1.30 V" % (idx, path, volts))
+            if rate in pack.TRIAL_CPU_FULL_VOLTS:
+                want(volts == pack.TRIAL_CPU_FULL_VOLTS[rate],
+                     "DTB[%d] CPU OPP %s is %d uV, Amazon runs it at %d" % (idx, path, volts, pack.TRIAL_CPU_FULL_VOLTS[rate]))
+        want(top == pack.TRIAL_CPU_FULL_HZ, "DTB[%d] Spot cpufreq trial tops out at %d Hz, not 1.3 GHz" % (idx, top))
 
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
@@ -679,21 +717,11 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
 
     try:
         dtb_blobs = pack.split_fdt_blobs(dtb)
-        if eff_board == "rook":
-            want(len(dtb_blobs) == 1, "rook requires 1 appended DTB, found %d" % len(dtb_blobs))
-            fdt = parse_fdt_props(dtb_blobs[0])
-            check_common_fdt(0, fdt)
-            root_props = fdt.get("/", {})
-            compat = [s for s in root_props.get("compatible", b"").split(b"\0") if s]
-            want(b"amazon,rook" in compat, "DTB /compatible missing amazon,rook: %r" % (compat,))
-            want(
-                root_props.get("version") == b"evt\0",
-                "DTB /version is %r, stock LK requires 'evt'" % (root_props.get("version"),),
-            )
-            chosen = fdt.get("/chosen", {})
-            want("bootargs" in chosen, "DTB /chosen/bootargs missing (stock LK requires it)")
-        elif eff_board in SHOW_BOARD_SPECS:
-            want_vers, want_compat = SHOW_BOARD_SPECS[eff_board]
+        if eff_board == "rook" or eff_board in SHOW_BOARD_SPECS:
+            if eff_board == "rook":
+                want_vers, want_compat = ROOK_LK_VERSIONS, b"amazon,rook"
+            else:
+                want_vers, want_compat = SHOW_BOARD_SPECS[eff_board]
             want(
                 len(dtb_blobs) == len(want_vers),
                 "%s requires %d appended DTBs for stock LK revisions, found %d"
@@ -703,9 +731,14 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             for idx, blob in enumerate(dtb_blobs):
                 fdt = parse_fdt_props(blob)
                 check_common_fdt(idx, fdt)
-                check_show_emmc(idx, fdt)
-                check_trial_sound(idx, fdt)
-                check_trial_cpu_opp(idx, fdt)
+                if eff_board == "rook":
+                    want(fdt.get("/memory", {}).get("device_type") == b"memory\0",
+                         "DTB[%d] missing exact /memory node for stock rook LK" % idx)
+                    check_rook_cpu_opp(idx, fdt)
+                else:
+                    check_show_emmc(idx, fdt)
+                    check_trial_sound(idx, fdt)
+                    check_trial_cpu_opp(idx, fdt)
                 root_props = fdt.get("/", {})
                 compat = [s for s in root_props.get("compatible", b"").split(b"\0") if s]
                 want(
@@ -791,7 +824,16 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             if system:
                 want("system-mode" in ents, "system-mode trial ramdisk missing /system-mode")
                 want("lib/sysinit-lib.sh" in ents, "system-mode trial ramdisk missing /lib/sysinit-lib.sh")
-                want("board" in ents and ents["board"][1].strip() == b"cronos", "system-mode trial ramdisk /board is not cronos")
+                want("board" in ents and ents["board"][1].strip() == eff_board.encode(),
+                     "system-mode trial ramdisk /board is not %s" % eff_board)
+            if eff_board == "rook":
+                # The Spot: system mode only when checked as such, and then without the bench bitstream
+                # (the system uses the unit's own verified copy from /data, sysinit-lib.sh).
+                want(system or "system-mode" not in ents,
+                     "Spot bench ramdisk carries /system-mode but is not checked with --system")
+                if system:
+                    want(not any(k == "lib/techo5-fw" or k.startswith("lib/techo5-fw/") for k in ents),
+                         "Spot system-mode ramdisk carries the bench FPGA bitstream (lib/techo5-fw)")
         elif system:
             unknown = sorted(k for k in ents if k not in SYSTEM_RELEASE_ENTRIES)
             want(not unknown, "release system ramdisk has unexpected entries: %s" % ", ".join(unknown[:5]))
@@ -806,8 +848,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                 errors.extend(system_code_errors("lib/sysinit-lib.sh", ents["lib/sysinit-lib.sh"][1].decode("utf-8", errors="replace")))
             if "bin/busybox" in ents:
                 want(ents["bin/busybox"][1][:4] == b"\x7fELF", "release /bin/busybox is not ELF")
-            if "board" in ents:
-                want(ents["board"][1].strip() == b"cronos", "release /board is not cronos")
+            want("board" not in ents or ents["board"][1].strip() == eff_board.encode(),
+                 "release /board is not %s" % eff_board)
             for dname in ("bin", "lib", "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot"):
                 if dname in ents:
                     want((ents[dname][0] & 0o170000) == 0o040000, "release /%s is not a directory" % dname)
@@ -839,7 +881,7 @@ def main(argv):
         help="target MT8163 board",
     )
     ap.add_argument("--system", action="store_true",
-                    help="cronos: release image with the release init, or (with --bench) a trial with system mode")
+                    help="cronos or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos bench image of the speaker trial (MAX98396 module, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
@@ -847,7 +889,8 @@ def main(argv):
     ap.add_argument(
         "--cpufreq-trial",
         action="store_true",
-        help="Show bench trial with cpufreq running (no cpufreq.off=1); the trial-DT OPP cap still applies",
+        help="bench trial with cpufreq running (no cpufreq.off=1); on the Show boards the trial-DT OPP cap "
+        "still applies, on the Spot the release table must top out at 1.3 GHz and 1.30 V",
     )
     ap.add_argument(
         "--cpufreq-full",

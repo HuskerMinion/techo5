@@ -837,7 +837,9 @@ class Pins(unittest.TestCase):
         spec2 = importlib.util.spec_from_file_location('extract_fpga', inst.EXTRACT_FPGA)
         mod = importlib.util.module_from_spec(spec2)
         spec2.loader.exec_module(mod)
-        (name, (length, fsha)), = mod.KNOWN.items()
+        name = inst.FPGA_NAME
+        length, fsha = mod.KNOWN[name]
+        self.assertEqual(name, 'i2s_to_spi_4ch_v208.bin')
         script = open(inst.INSTALL_FPGA_FW).read()
         self.assertIn('NAME=%s' % name, script)
         self.assertIn('LEN=%d' % length, script)

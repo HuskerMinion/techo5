@@ -1,5 +1,3 @@
-//go:build !dot && !spot && !panel
-
 package layout
 
 import (
@@ -49,9 +47,22 @@ func TestParseIdme(t *testing.T) {
 }
 
 func TestMainlineRelease(t *testing.T) {
-	for rel, want := range map[string]bool{"4.4.146+": false, "6.18.56-techo5-athena\n": true, "6.18.56-dirty": true, "": false} {
+	for rel, want := range map[string]bool{"4.4.146+": false, "6.18.56-techo5-athena\n": true, "6.18.56-dirty": true, "4.9.190-perf+": false, "6.18.56-mt8163": true, "": false} {
 		if got := mainlineRelease(rel); got != want {
 			t.Errorf("mainlineRelease(%q) = %v, want %v", rel, got, want)
+		}
+	}
+}
+
+// An item whose size runs past the end of the area, however large, is not found: the bound is checked
+// without adding the size to an offset, which on a 32-bit build could wrap. Made-up record.
+func TestParseIdmeHugeSize(t *testing.T) {
+	img := idmeImage([][2]string{{"serial", "TESTSERIAL000003"}})
+	for _, size := range []uint32{0x7fffffff, 0x7ffffff0, 0xffffffff} {
+		b := append([]byte(nil), img...)
+		binary.LittleEndian.PutUint32(b[0x10+16:], size)
+		if v, ok := parseIdme(b, "serial"); ok {
+			t.Errorf("size %#x: parseIdme = %q, want not found", size, v)
 		}
 	}
 }

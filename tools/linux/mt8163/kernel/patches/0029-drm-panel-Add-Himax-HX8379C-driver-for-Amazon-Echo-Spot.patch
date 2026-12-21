@@ -122,7 +122,7 @@ new file mode 100644
 +	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 +	usleep_range(2000, 3000);
 +	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-+	msleep(20);
++	msleep(120);	/* LK leaves it in sleep-out: 120 ms before commands */
 +}
 +
 +static int hx8379c_prepare(struct drm_panel *panel)

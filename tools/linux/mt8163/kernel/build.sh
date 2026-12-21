@@ -26,11 +26,14 @@
 #                   bench/init and busybox (one-shot trial initramfs). On Show boards this is a
 #                   first-boot trial image with its own kernel (mt8163-trial-show.config: no
 #                   sound), its own MT7668 module and trial DTBs (eMMC at 52 MHz high speed)
-#   SYSTEM          0/empty (default) or 1 (requires BENCH=1, Show boards): the bench/trial ramdisk also
+#   SYSTEM          0/empty (default) or 1 (requires BENCH=1): the bench/trial ramdisk also
 #                   carries /system-mode and /lib/sysinit-lib.sh, so after the restore-first the trial
 #                   boots the FULL system from /store/slots/618 (bench/init, system mode); the image is
-#                   boot-$BOARD-bench-system.img. BOARD=cronos release images always carry the real
-#                   release init (sysinit/init) instead of an empty ramdisk.
+#                   boot-$BOARD-bench-system.img. On the Echo Spot (BOARD=rook) it is the release kernel
+#                   with bench/init-rook in system mode (no restore-first: the Spot's trial runs from
+#                   recovery), /board, and no FPGA bitstream (the unit's own copy in /data is used).
+#                   BOARD=cronos and BOARD=rook release images always carry the real release init
+#                   (sysinit/init) instead of an empty ramdisk.
 #   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos): also
 #                   pack boot-cronos-bench-speaker.img, the speaker trial S1 (NOTES-CRONOS-SPEAKER.md):
 #                   the trial DTBs keep /sound amzn,dac-codec (pack.py --trial-speaker), the ramdisk
@@ -106,8 +109,8 @@ esac
 case "${SYSTEM:-0}" in
 ""|0) ;;
 1)
-	if [ "${BENCH:-0}" != 1 ] || [ "$BOARD" = rook ]; then
-		echo "SYSTEM=1 requires BENCH=1 and a Show board" >&2
+	if [ "${BENCH:-0}" != 1 ]; then
+		echo "SYSTEM=1 requires BENCH=1" >&2
 		exit 2
 	fi
 	;;
@@ -232,7 +235,7 @@ kernel_build_id() { # <final .config>
 	[ -n "$amz" ] || amz=$REPO/build/refs/amz-mt7668/p
 	h=$({
 		echo "$KSHA256 $BOARD llvm=$USE_LLVM"
-		cat "$HERE"/patches/*.patch "$1"
+		cat "${PATCHES[@]}" "$1"
 		if [ "$BOARD" = cronos ] && [ -d "$amz" ]; then
 			(cd "$amz" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
 		fi
@@ -295,8 +298,8 @@ EOF
 	chmod 0644 "$dest/SOURCES"
 }
 
-# system_release_ramdisk DIR: the cronos release initramfs: busybox, sysinit/init, the shared library
-# and the board name. No modules (the slot carries them), no firmware, no keys, no shell.
+# system_release_ramdisk DIR: the release initramfs of cronos and rook: busybox, sysinit/init, the shared
+# library and the board name. No modules (the slot carries them), no firmware, no keys, no shell.
 system_release_ramdisk() {
 	local B=$1
 	mkdir -p -m 0755 "$B/bin" "$B/lib" "$B/dev" "$B/proc" "$B/sys" "$B/run" "$B/tmp" "$B/store" "$B/data" "$B/newroot"
@@ -325,9 +328,13 @@ else
 fi
 
 # 2. Apply numbered patches (idempotent via patch-stack stamp when reusing KTREE) and copy DTS files
-PATCH_STAMP=$(sha256sum "$HERE"/patches/*.patch | sha256sum | awk '{print $1}')
+PATCHES=("$HERE"/patches/00*.patch "$HERE"/patches/0100-*.patch)
+if [ "$BOARD" = rook ]; then
+	PATCHES+=("$HERE"/patches/011*.patch)
+fi
+PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
-	for p in "$HERE"/patches/*.patch; do
+	for p in "${PATCHES[@]}"; do
 		patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"
 	done
 	printf '%s\n' "$PATCH_STAMP" > "$KTREE/.techo5-patches-stamp"
@@ -348,6 +355,8 @@ sed -i 's/^\(CONFIG_[A-Za-z0-9_]*\)=m$/# \1 is not set/' .config
 FRAGMENTS=("$HERE/mt8163.config")
 if [ "$BOARD" != rook ]; then
 	FRAGMENTS+=("$HERE/mt8163-show.config")
+else
+	FRAGMENTS+=("$HERE/mt8163-rook.config")
 fi
 if [ "$BOARD" = cronos ]; then
 	FRAGMENTS+=("$HERE/mt8163-cronos.config")
@@ -399,8 +408,10 @@ python3 "$HERE/check-hardening.py" \
 # 4. Build Image.gz, board DTB(s) (and modules/Module.symvers on Shows), and check host paths
 if [ "$BOARD" = rook ]; then
 	DTB_OUT=$OUT/mt8163-amazon-rook.dtb
-	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz mediatek/mt8163-amazon-rook.dtb
-	cp arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtb "$DTB_OUT"
+	# LK selects by /version. The unsuffixed tree is retail HVT.
+	rook_dtbs=(mediatek/mt8163-amazon-rook{,-evt,-dvt,-pvt,-proto}.dtb)
+	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz "${rook_dtbs[@]}"
+	cat "${rook_dtbs[@]/#/arch/arm64/boot/dts/}" > "$DTB_OUT"
 	EXTRA_SUM_FILES=()
 else
 	case "$BOARD" in
@@ -442,6 +453,21 @@ else
 fi
 
 KREL=$(cat include/config/kernel.release)
+
+# rook: the kernel has no modules, so the 6.18 root filesystem (tools/linux/rook618) learns which kernel it
+# is for from this small tarball instead: etc/techo5/kernel-release and etc/techo5/kernel-build, the same two
+# files the cronos module tarball carries (mkrootfs.sh keeps them; the 6.18 init checks them).
+if [ "$BOARD" = rook ]; then
+	RKID=$WORK/rootfs-kernelid
+	rm -rf "$RKID" && mkdir -p -m 0755 "$RKID/etc/techo5"
+	echo "$KREL" > "$RKID/etc/techo5/kernel-release"
+	echo "$RELEASE_KBUILD_ID" > "$RKID/etc/techo5/kernel-build"
+	chmod 0644 "$RKID/etc/techo5/kernel-release" "$RKID/etc/techo5/kernel-build"
+	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
+		--format=gnu -cf - -C "$RKID" etc | gzip -n -9 > "$OUT/rootfs-kernelid-rook.tar.gz"
+	EXTRA_SUM_FILES+=("rootfs-kernelid-rook.tar.gz")
+	rm -rf "$RKID"
+fi
 
 # cronos: the module tree of the 6.18 root filesystem (tools/linux/cronos618): the Wi-Fi driver (Stage M0)
 # and the Bluetooth modules (btmtk.ko, then btmtksdio.ko, loaded after wlan0), debug sections off.
@@ -502,9 +528,9 @@ BENCH_IMG=boot-$BOARD-bench.img
 R=$WORK/ramdisk
 rm -rf "$R" && mkdir -p -m 0755 "$R"
 CHECK_REL=()
-if [ "$BOARD" = cronos ]; then
-	# cronos: the real release init (sysinit/init) boots the full system from /store/slots/618.
-	# Everything else stays an empty ramdisk, and such an image must not be flashed.
+if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then
+	# cronos and rook: the real release init (sysinit/init) boots the full system from the 6.18 slot pair
+	# (/store/slots/618, 618b). Everything else stays an empty ramdisk, and such an image must not be flashed.
 	system_release_ramdisk "$R"
 	CHECK_REL=(--system)
 fi
@@ -521,8 +547,8 @@ IMAGES="$BOOT_IMG"
 # Stock LK overflows its command line buffers when the header command line is too long and
 # then hangs before the kernel starts (the Spot's try 5). pack.py refuses more than 268
 # characters on rook and 150 on the Show boards; check-boot.py checks the packed image.
-# The rook lines are the Spot's (205 and 244 characters with pack.CMDLINE).
-BENCH_CMDLINE="loglevel=7 rdinit=/init watchdog.open_timeout=90 mtk_wdt.nowayout=1"
+# The rook lines are the Spot's (220 and 244 characters with pack.CMDLINE).
+BENCH_CMDLINE="loglevel=7 cpufreq.off=1 rdinit=/init watchdog.open_timeout=90 mtk_wdt.nowayout=1"
 DIAG_CMDLINE="mt8163_earlyfb cpufreq.off=1 loglevel=8 panic=30 rdinit=/init watchdog.open_timeout=90 mtk_wdt.nowayout=1"
 PACK_TRIAL=()
 PACK_FULL=()
@@ -538,12 +564,13 @@ if [ "$BOARD" != rook ]; then
 	DIAG_CMDLINE="mt8163_earlyfb panic=30 rdinit=/init cpufreq.off=1"
 	PACK_TRIAL=(--trial-dt --trial-cmdline)
 fi
-# CPUFREQ_TRIAL=1 (Show boards): the bench image runs the cpufreq governor (no cpufreq.off=1),
-# inside the trial-DT OPP cap (pack.TRIAL_CPU_MAX_HZ); check-boot.py --cpufreq-trial checks it.
-# The diag image keeps cpufreq.off=1.
+# CPUFREQ_TRIAL=1: the bench image runs the cpufreq governor (no cpufreq.off=1). On the Show boards
+# it stays inside the trial-DT OPP cap (pack.TRIAL_CPU_MAX_HZ); check-boot.py --cpufreq-trial checks it.
+# On the Spot the bench image carries the release DTBs, so Amazon's whole table up to 1.3 GHz, which
+# the Spot's own 4.9 runs every day; its Vproc (SYM827 VSEL1, GPIO34 hogged) was checked on the unit in
+# trial 16 first, and /run/cpufreq-check steps the speeds by hand. The diag image keeps cpufreq.off=1.
 CHECK_BENCH_EXTRA=()
 if [ "${CPUFREQ_TRIAL:-0}" = 1 ]; then
-	[ "$BOARD" != rook ] || { echo "CPUFREQ_TRIAL=1 is for the Show boards" >&2; exit 1; }
 	BENCH_CMDLINE="${BENCH_CMDLINE/ cpufreq.off=1/}"
 	case " $BENCH_CMDLINE " in *" cpufreq.off="*) echo "CPUFREQ_TRIAL: cpufreq.off still set" >&2; exit 1 ;; esac
 	CHECK_BENCH_EXTRA=(--cpufreq-trial)
@@ -595,8 +622,27 @@ bench_ramdisk() {
 		cp "$moddir/lib/modules/$KREL/modules.dep" "$moddir/lib/modules/$KREL/modules.alias" \
 			"$moddir/lib/modules/$KREL/modules.builtin" "$B/lib/modules/$KREL/"
 	fi
-	sed 's/\r$//' "$HERE/bench/init" > "$B/init" && chmod 0755 "$B/init"
-	if [ "$BOARD" != rook ] && [ "${SYSTEM:-0}" = 1 ] && [ "${3:-}" = system ]; then
+	if [ "$BOARD" = rook ]; then
+		sed 's/\r$//' "$HERE/bench/init-rook" > "$B/init" && chmod 0755 "$B/init"
+	fi
+	# Try 12: the microphone FPGA bitstream, which the 4.9 kernel has built in and which is on no
+	# partition. Amazon's GPL source release carries it (Echo Spot 3.18 and Echo Show 8 4.9 trees,
+	# the same file). The init puts it in /run/fw for the kernel's firmware lookup. Bench image only:
+	# the system image uses the unit's own copy in /data (install-fpga-fw.sh --board rook, sysinit-lib.sh).
+	if [ "$BOARD" = rook ] && [ "${3:-}" != system ]; then
+		FPGA_FW_FILE=${FPGA_FW_FILE:-/srv/dev/vendor-src/amazon/unpacked/amz-src/spot/p/kernel/mediatek/mt8163/3.18/firmware/i2s_to_spi_6ch_v183.bin}
+		FPGA_FW_SHA256=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+		[ -f "$FPGA_FW_FILE" ] || { echo "missing FPGA bitstream $FPGA_FW_FILE (set FPGA_FW_FILE=...)" >&2; exit 1; }
+		[ "$(sha256sum "$FPGA_FW_FILE" | cut -d' ' -f1)" = "$FPGA_FW_SHA256" ] ||
+			{ echo "FPGA bitstream $FPGA_FW_FILE is not i2s_to_spi_6ch_v183.bin ($FPGA_FW_SHA256)" >&2; exit 1; }
+		mkdir -p -m 0755 "$B/lib/techo5-fw"
+		cp "$FPGA_FW_FILE" "$B/lib/techo5-fw/i2s_to_spi_6ch_v183.bin"
+		chmod 0644 "$B/lib/techo5-fw/i2s_to_spi_6ch_v183.bin"
+	fi
+	if [ "$BOARD" != rook ]; then
+		sed 's/\r$//' "$HERE/bench/init" > "$B/init" && chmod 0755 "$B/init"
+	fi
+	if [ "${SYSTEM:-0}" = 1 ] && [ "${3:-}" = system ]; then
 		mkdir -p -m 0755 "$B/lib"
 		sed 's/\r$//' "$HERE/sysinit/sysinit-lib.sh" > "$B/lib/sysinit-lib.sh" && chmod 0644 "$B/lib/sysinit-lib.sh"
 		printf '%s\n' "full system from /store/slots/618" > "$B/system-mode"
@@ -610,8 +656,9 @@ bench_ramdisk() {
 		chmod 0644 "$B/speaker-trial"
 	fi
 	# A Show ramdisk names its board, so the init's safety behavior (restore first, hold) does not
-	# depend on the device tree at run time. The Spot's ramdisk has no /board.
-	if [ "$BOARD" != rook ]; then
+	# depend on the device tree at run time. The Spot's bench ramdisk has no /board; its system-mode
+	# ramdisk has one (the library picks the Spot's FPGA pin and slot key by it).
+	if [ "$BOARD" != rook ] || [ "${3:-}" = system ]; then
 		printf '%s\n' "$BOARD" > "$B/board"
 		chmod 0644 "$B/board"
 	fi
@@ -743,9 +790,22 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" = rook ]; then
 		--cmdline-append "$BENCH_CMDLINE" \
 		"$OUT/Image.gz" "$DTB_OUT" "$OUT/bench.cpio.gz" \
 		"$OUT/$BENCH_IMG"
-	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" \
+	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" \
 		--kernel-of "$OUT/$BOOT_IMG" "$OUT/$BENCH_IMG"
 	IMAGES="$IMAGES $BENCH_IMG"
+	if [ "${SYSTEM:-0}" = 1 ]; then
+		# Stage S5: the same release kernel, DTBs and command line, with bench/init-rook in system mode:
+		# the full TECHO5 system from /store/slots/618, supervised, one-shot from recovery as every trial.
+		SYSTEM_IMG=boot-$BOARD-bench-system.img
+		bench_ramdisk "" "$OUT/bench-system.cpio.gz" system
+		python3 "$HERE/pack.py" --board "$BOARD" \
+			--cmdline-append "$BENCH_CMDLINE" \
+			"$OUT/Image.gz" "$DTB_OUT" "$OUT/bench-system.cpio.gz" \
+			"$OUT/$SYSTEM_IMG"
+		python3 "$HERE/check-boot.py" --bench --system --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" \
+			--kernel-of "$OUT/$BOOT_IMG" "$OUT/$SYSTEM_IMG"
+		IMAGES="$IMAGES $SYSTEM_IMG"
+	fi
 fi
 
 # 7. Reproducible GPL source tarball
@@ -852,14 +912,31 @@ fi
 # 10. Optional screen-diagnostic bench image (DIAG=1): compiles out mediatek-drm, the panel driver,
 # the DSI PHY, display PWM/backlight and M4U/SMI so the bootloader's lit scanout stays untouched,
 # and enables mt8163_lk_earlyfb (stage banner, the kernel log as a real console on the scanout,
-# heartbeat, watchdog and stage pills; no fbcon, no console=tty0). Same hardening baseline and
+# heartbeat, watchdog and stage pills; no fbcon, no console=tty0). Rook alone enables debugfs in this variant. Same
 # boot image checks; on Show boards it also carries the trial fragment and trial DTBs.
 if [ "${DIAG:-0}" = 1 ]; then
 	DIAG_FRAGS=("${TRIAL_FRAGS[@]}" "$HERE/mt8163-diag.config")
+	DIAG_BASELINE=$BASELINE
 	if [ "$BOARD" != rook ]; then
 		DIAG_FRAGS+=("$HERE/mt8163-diag-show.config")
+	else
+		DIAG_FRAGS+=("$HERE/mt8163-diag-rook.config")
+		# The diag image alone has debugfs (GPIO, pin and UART register dumps over SSH): its
+		# baseline is the release one with that single rule waived. The release image is
+		# checked against the unchanged baseline above.
+		DIAG_BASELINE=$OUT/hardening-baseline-diag.json
+		python3 - "$BASELINE" "$DIAG_BASELINE" <<'PYEOF'
+import json, sys
+b = json.load(open(sys.argv[1], encoding="utf-8"))
+assert b["expected_results"]["CONFIG_DEBUG_FS"] == "PASS"
+b["expected_results"]["CONFIG_DEBUG_FS"] = "WAIVED"
+b.setdefault("waivers", {})["CONFIG_DEBUG_FS"] = (
+    "screen-diagnostic bench image only: debugfs for GPIO, pin and UART register dumps"
+)
+json.dump(b, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PYEOF
 	fi
-	build_variant diag "${DIAG_FRAGS[@]}"
+	BASELINE=$DIAG_BASELINE build_variant diag "${DIAG_FRAGS[@]}"
 	DIAG_RD=$OUT/bench.cpio.gz
 	if [ "$BOARD" != rook ]; then
 		DIAG_RD=$OUT/bench-diag.cpio.gz
@@ -870,7 +947,7 @@ if [ "${DIAG:-0}" = 1 ]; then
 	python3 "$HERE/pack.py" --board "$BOARD" "${PACK_TRIAL[@]}" \
 		--cmdline-append "$DIAG_CMDLINE" \
 		"$OUT/Image-diag.gz" "$DTB_OUT" "$DIAG_RD" "$OUT/$DIAG_IMG"
-	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "$OUT/$DIAG_IMG"
+	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$DIAG_BASELINE" "$OUT/$DIAG_IMG"
 	IMAGES="$IMAGES $DIAG_IMG"
 fi
 

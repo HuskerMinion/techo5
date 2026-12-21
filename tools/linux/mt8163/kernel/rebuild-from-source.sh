@@ -154,8 +154,10 @@ cmp -s .config techo5-mt8163.config || {
 
 if [ "$BOARD" = rook ]; then
 	DTB_NAME=mt8163-amazon-rook.dtb
-	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz mediatek/mt8163-amazon-rook.dtb
-	cp arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtb "$ROUT/$DTB_NAME"
+	# LK selects by /version. The unsuffixed tree is retail HVT.
+	rook_dtbs=(mediatek/mt8163-amazon-rook{,-evt,-dvt,-pvt,-proto}.dtb)
+	nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image.gz "${rook_dtbs[@]}"
+	cat "${rook_dtbs[@]/#/arch/arm64/boot/dts/}" > "$ROUT/$DTB_NAME"
 else
 	case "$BOARD" in
 	cronos)   BOARD_DTBS=("${CRONOS_DTBS[@]}") ;;
@@ -181,11 +183,11 @@ cat "$ROUT/Image.gz" "$ROUT/$DTB_NAME" > "$ROUT/Image.gz-dtb"
 cp .config "$ROUT/kernel.config"
 
 # Pack the empty release ramdisk identically to build.sh to verify boot-$BOARD.img byte-for-byte.
-# The cronos release ramdisk is the init, its library and busybox (not part of the kernel source
+# The cronos and rook release ramdisk is the init, its library and busybox (not part of the kernel source
 # tarball): the ramdisk of the original build is reused as it is, and the image check below still
 # proves that the rebuilt kernel and DTBs produce the same boot image with it.
-if [ "$BOARD" = cronos ]; then
-	[ -f "$ORIG_OUT/ramdisk.cpio.gz" ] || { echo "no $ORIG_OUT/ramdisk.cpio.gz (the cronos release ramdisk)" >&2; exit 1; }
+if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then
+	[ -f "$ORIG_OUT/ramdisk.cpio.gz" ] || { echo "no $ORIG_OUT/ramdisk.cpio.gz (the $BOARD release ramdisk)" >&2; exit 1; }
 	cp "$ORIG_OUT/ramdisk.cpio.gz" "$ROUT/ramdisk.cpio.gz"
 else
 RRD=$RWORK/ramdisk

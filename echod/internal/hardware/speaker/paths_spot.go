@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
 
@@ -30,8 +31,19 @@ const (
 )
 
 // DRAMHold keeps the DL1 driver off its SRAM ring, which faults on this kernel build on the Show
-// (paths_cronos.go). Held on the Spot as a precaution until the SRAM path is proven safe here.
-const DRAMHold = "/dev/snd/pcmC0D1c"
+// (paths_cronos.go). Held on the Spot as a precaution until the SRAM path is proven safe here. Not on
+// TECHO5's 6.18 kernel, where pcmC0D1c is the microphones' capture (hw:0,1): holding it would keep the
+// microphones from opening, or the player from starting.
+var DRAMHold = spotDRAMHold(layout.SpotMainline())
+
+// spotDRAMHold is DRAMHold as a function of whether the kernel is mainline, so both are testable on
+// any host.
+func spotDRAMHold(mainline bool) string {
+	if mainline {
+		return ""
+	}
+	return "/dev/snd/pcmC0D1c"
+}
 
 // startFull is the Show's (paths_cronos.go): the same DL1 driver and the same restart after an
 // underrun.
@@ -239,13 +251,26 @@ const HasJack = true
 // the routes have not been tried together on this board.
 const HasBoth = false
 
-// PlaybackDevice is the codec's playback PCM, which the card takes at Rate as it is: hwRate is Rate
-// and nothing is trimmed after the volume (see paths_cronos.go for the board where neither holds).
+// PlaybackDevice is the codec's playback PCM: device 23 on 4.9, and on 6.18 card mt8163rook's
+// MultiMedia1_Playback at device 0. The daemon finds the 6.18 one by name (namedPlaybackCard); this is
+// what tools such as `echod tools play` default to.
+var PlaybackDevice = spotPlaybackDevice(layout.SpotMainline())
+
+// spotPlaybackDevice is PlaybackDevice as a function of whether the kernel is mainline, so both are
+// testable on any host.
+func spotPlaybackDevice(mainline bool) int {
+	if mainline {
+		return 0
+	}
+	return 23
+}
+
+// The card takes Rate as it is: hwRate is Rate and nothing is trimmed after the volume (see
+// paths_cronos.go for the board where neither holds).
 const (
-	PlaybackDevice = 23
-	hwRate         = Rate
-	hwTrimDB       = 0.0
-	hwBits         = Bits
+	hwRate   = Rate
+	hwTrimDB = 0.0
+	hwBits   = Bits
 )
 
 // ownVolumeTable is whether the unit's AFE.cfg volume table is used in place of firstCurves: only

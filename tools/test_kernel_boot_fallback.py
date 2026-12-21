@@ -87,7 +87,7 @@ class KernelBootFallback(unittest.TestCase):
         T5_REBOOT="{fake}/reboot"
         T5_REBOOT_FORCE="{fake}/reboot -f"  # never the real one, whatever happens to the fake above
         T5_BOARD={board}
-        {"KERNEL_SLOT_PAIR=1" if board == "cronos618" else ""}
+        {"KERNEL_SLOT_PAIR=1" if board in ("cronos618", "rook618") else ""}
         T5_KTMP="{self.t}/kread"
         {extra}
         t5_kernel_boot
@@ -174,6 +174,47 @@ class KernelBootFallback(unittest.TestCase):
         self.assertEqual(rec.read_bytes()[: len(self.prev)], self.prev)
         self.assertEqual(self.part.read_bytes(), b"\x00" * PART_SIZE)
         self.assertNotIn("slotctl rollback", self.calls_made())
+
+    def test_rook618_uses_the_boot_partition_and_its_slot_pair(self):
+        """The Echo Spot on 6.18 (device.conf KERNEL_SLOT_PAIR=1, as cronos618): the previous kernel goes back to
+        boot, under the writing mark, recovery (TWRP on the Spot) is never touched, and prev-slot is rolled back."""
+        rec = self.t / "dev" / "mmcblk0p8"
+        rec_bytes = b"\x5a" * PART_SIZE
+        rec.write_bytes(rec_bytes)
+        self.state(0, shipped="d" * 64)
+        (self.kd / "prev-slot").write_text("618\n")
+        res = self.run_boot(board="rook618")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        part = self.part.read_bytes()
+        self.assertEqual(part[: len(self.prev)], self.prev)
+        self.assertEqual(len(part), PART_SIZE)
+        self.assertEqual(rec.read_bytes(), rec_bytes, "recovery must not be touched")
+        self.assertFalse((self.kd / "writing").exists())
+        self.assertFalse((self.kd / "prev-slot").exists())
+        self.assertFalse((self.kd / "state").exists())
+        self.assertIn("d" * 64, (self.kd / "bad").read_text().split())
+        calls = self.calls_made()
+        self.assertIn("slotctl rollback", calls)
+        self.assertIn("reboot ", calls)
+
+    def test_rook618_half_write_under_the_mark_is_restored(self):
+        self.state(2)
+        (self.kd / "writing").write_text("x\n")
+        other = bytearray(self.part.read_bytes())
+        other[:8] = b"ANDROID?"
+        self.part.write_bytes(bytes(other))
+        res = self.run_boot(board="rook618")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.part.read_bytes()[: len(self.prev)], self.prev)
+        self.assertIn("reboot ", self.calls_made())
+
+    def test_rook618_device_conf_opts_in_like_cronos618(self):
+        """The flags the fallback reads are in the Spot's 6.18 device.conf, as in cronos618's."""
+        for board in ("rook618", "cronos618"):
+            conf = (REPO / "tools" / "linux" / board / "overlay" / "etc" / "techo5" / "device.conf").read_text()
+            self.assertIn("\nKERNEL_SLOT_PAIR=1\n", conf, board)
+            self.assertIn("\nKERNEL_UPDATE=1\n", conf, board)
+            self.assertIn("\nT5_BOARD=%s\n" % board, conf, board)
 
     def test_not_on_trial_does_nothing(self):
         (self.kd / "state").write_text(f"good {sha(self.trial)} {len(self.trial)} {'5'*64}\n")
