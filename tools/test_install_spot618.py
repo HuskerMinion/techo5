@@ -50,6 +50,13 @@ class FakeSpot(base.FakeUnit):
             return 0, str(self.fw_files)
         if cmd.startswith('find /store/vendor/firmware'):
             raise AssertionError('the Show 5 firmware was looked for on a Spot')
+        m = re.match(r'\{ \[ -x (\S+)/sbin/init \]', cmd)
+        if m:                                   # a 6.18 slot that is whole, with the Spot's own image name
+            names = re.findall(r'\[ -f (\S+) \]', cmd)
+            want = [m.group(1) + '/' + n for n in (ROOK.slot_boot, ROOK.slot_boot + '.sha256', 'etc/techo5/kernel-release')]
+            if names != want:
+                raise AssertionError('the slot check looks for %s' % names)
+            return (0 if all(n in self.fs for n in names) else 1), ''
         if cmd == "grep -lx 'PARTNAME=userdata' /sys/class/block/mmcblk0p*/uevent":
             return 0, '/sys/class/block/mmcblk0p13/uevent'
         if cmd == "grep ' /data ' /proc/mounts":
@@ -137,6 +144,15 @@ class Install(Base):
         self.assertNotIn(('slot618',), self.unit.events)
         self.assertEqual(self.unit.part, on_part(SPOT49))
 
+    def test_a_record_that_does_not_read_back_stops_before_the_slot(self):
+        def spoil(cmd):
+            if cmd == 'cat ' + OWN:
+                self.unit.fs[OWN] = b'junk\n'
+        self.unit.on_exec = spoil
+        self.refused('does not read back')
+        self.assertNotIn(('slot618',), self.unit.events)
+        self.assertEqual(self.unit.part, on_part(SPOT49))
+
     def test_a_record_that_is_lost_stops_the_flash(self):
         def lose(cmd):
             if cmd.startswith('cp ') and OWN in self.unit.fs:       # prev.img is being made: after the record
@@ -155,6 +171,7 @@ class Choice(Base):
             u.fs[inst.SLOT + f] = b'x'
         u.fs[inst.SLOT + '.state'] = b'good'
         u.fs['%s/%s' % (inst.FWDIR, base.FW_NAME)] = base.FW
+        self.assertEqual(self.inst().slot_still_there(), '618')         # so only the table keeps the command out
         self.go(dry_run=True)
         self.assertIn('This unit chose 4.9 before', self.out.getvalue())
         self.assertNotIn('--to-6.18', self.out.getvalue())
@@ -190,6 +207,13 @@ class Abort(Base):
         self.assertEqual(bytes(self.unit.part), before)
         self.assertIn(inst.KDIR + '/state', self.unit.fs)
 
+    def test_abort_refuses_what_is_not_a_spot(self):
+        self.stopped_after_flash()
+        self.unit.product_ok = False
+        before = bytes(self.unit.part)
+        self.refused('T5_PRODUCT="Echo Spot Linux"', abort=True)
+        self.assertEqual(bytes(self.unit.part), before)
+
     def test_the_commands_it_prints_are_the_spots(self):
         self.assertIn('tools/install-spot618.py', self.inst().abort_command())
 
@@ -204,6 +228,13 @@ class Table(unittest.TestCase):
             self.assertRegex(f.read(), r'rook\)\n\tNAME=' + re.escape(ROOK.fpga_name))
         with open(os.path.join(HERE, 'linux', 'rook618', 'overlay', 'etc', 'techo5', 'device.conf')) as f:
             self.assertIn('T5_ROOTFS_KEY=%s\n' % ROOK.rootfs_key, f.read())
+
+    def test_check_boot_is_asked_about_a_spot(self):
+        with unittest.mock.patch.object(inst.subprocess, 'run', return_value=unittest.mock.Mock(returncode=0, stdout=b'')) as run:
+            inst.Install.check_boot(unittest.mock.Mock(board=ROOK), 'x.img')
+        args = run.call_args[0][0]
+        self.assertEqual(args[args.index('--board') + 1], 'rook')
+        self.assertTrue(args[args.index('--baseline') + 1].endswith('hardening-baseline-rook-llvm.json'))
 
     def test_help_and_arguments(self):
         with contextlib.redirect_stdout(base.io.StringIO()) as out, self.assertRaises(SystemExit):
