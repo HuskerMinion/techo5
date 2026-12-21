@@ -761,3 +761,48 @@ func TestARollBackListMustBeARealOne(t *testing.T) {
 		t.Error("slotctl ran or the unit rebooted")
 	}
 }
+
+func sweepRigWithNext(t *testing.T) (*deltaRig, string) {
+	rig := newDeltaRig(t, "v1.9.0")
+	next := filepath.Join(rig.root, "slots", "b"+nextSuffix)
+	os.MkdirAll(filepath.Join(next, "usr"), 0o755)
+	return rig, next
+}
+
+// The start-up sweep leaves the store alone while the 6.18 gate is up.
+func TestSweepSkipsWhileGateUp(t *testing.T) {
+	rig, next := sweepRigWithNext(t)
+	writeGate(t, storeRoot())
+	sweepHalfBuilt()
+	if absent(next) {
+		t.Fatal("the sweep deleted slots/b.next with the gate up")
+	}
+	_ = rig
+}
+
+// The start-up sweep returns promptly and deletes nothing while another process holds the lock.
+func TestSweepSkipsWhileLockHeld(t *testing.T) {
+	_, next := sweepRigWithNext(t)
+	old := sweepLockWait
+	sweepLockWait = 100 * time.Millisecond
+	defer func() { sweepLockWait = old }()
+	other, err := os.OpenFile(filepath.Join(storeRoot(), lockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	syscall.Flock(int(other.Fd()), syscall.LOCK_EX)
+	start := time.Now()
+	sweepHalfBuilt()
+	if time.Since(start) > 3*time.Second {
+		t.Error("the sweep did not return promptly")
+	}
+	if absent(next) {
+		t.Fatal("the sweep deleted slots/b.next while the lock was held")
+	}
+	syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
+	sweepHalfBuilt()
+	if !absent(next) {
+		t.Error("the sweep did not run once the lock was free")
+	}
+}

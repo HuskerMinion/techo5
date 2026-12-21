@@ -42,7 +42,10 @@ func GateUp() bool { return gateUp(storeRoot()) }
 // lockStore refuses while the gate is up, takes $S/.update.lock exclusively (waiting up to lockWait),
 // and reads the gate again under the lock. The returned function releases the lock; the file stays
 // open until then.
-func lockStore() (func(), error) {
+func lockStore() (func(), error) { return lockStoreWait(lockWait) }
+
+// lockStoreWait is lockStore with its own bound on the wait.
+func lockStoreWait(wait time.Duration) (func(), error) {
 	root := storeRoot()
 	if gateUp(root) {
 		return nil, ErrMoveInProgress
@@ -51,7 +54,7 @@ func lockStore() (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("update: opening the update lock: %w", err)
 	}
-	deadline := time.Now().Add(lockWait)
+	deadline := time.Now().Add(wait)
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
