@@ -32,15 +32,16 @@
 
 ---
 
-> **New in v1.6.80: "Alexa (Amazon's engine)" on the Echo Shows, and your own wake word replaced in place.**
-> A Show can use Amazon's own wake engine from its own Fire OS backup or Amazon's update file for the model,
-> Tessera tiles speak the screen's language, and the setup page gives three minutes to let yourself in.
+> **New in v1.6.85: the Echo Show 5 2nd gen on TECHO5's own Linux 6.18 kernel.**
+> One command moves a 2nd gen Show 5 to 6.18, with the GPU drawing the screen and hardware video, and one
+> command takes it back to 4.9. Add-ons can read the weather, the clock uses your router's time servers, and
+> Dot 4 and Dot 5 updates download only the files that changed.
 > [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
 (both generations of each), the **Echo Spot**, the **Echo Dot** 2nd, 3rd, 4th and 5th gen, the **Echo
-2nd gen** and the **Echo Input**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
+2nd gen**, the **Echo Input** and the **Echo Pop**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
 15** wall calendar. It replaces Fire OS and Alexa (or the device's own Android) with a small Alpine
 Linux image and one Go daemon: a touch screen of its own on the Shows, the Spot, the ThinkSmart View and
 the Skylight, and its light ring on the Dots. It started on the Show 5, which is where the name comes
@@ -60,7 +61,7 @@ but no port yet. All of them run the same daemon:
 
 | Device | Model | Repository | Status |
 |---|---|---|---|
-| <img src="docs/images/badges/cronos.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 2nd gen** (2021, `cronos`) | C76N8S | this one | In daily use |
+| <img src="docs/images/badges/cronos.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 2nd gen** (2021, `cronos`) | C76N8S | this one; an optional move to TECHO5's own Linux 6.18 kernel ([docs/install.md](docs/install.md#the-2nd-gen-show-5-on-linux-618)) | In daily use |
 | <img src="docs/images/badges/checkers.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 1st gen** (2019, `checkers`) | H23K37 | this one, same binary; hardware notes in [techo5-checkers](https://github.com/HuskerMinion/techo5-checkers) | In daily use |
 | <img src="docs/images/badges/crown.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 1st gen** (2019, `crown`) | C7H6N3 | this one, same binary | In daily use |
 | <img src="docs/images/badges/athena.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 2nd gen** (2021, `athena`) | A8H3N2 | this one, same daemon on its own 64-bit mainline kernel; the story in [TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena) | In daily use on two units |
@@ -100,6 +101,48 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🐧 **The Echo Show 5 2nd gen on Linux 6.18, weather for add-ons, your network's time servers, smaller Dot
+  updates** (v1.6.85, spot-v1.4.85, dot-v1.0.112). `tools/install-cronos618.py` moves a 2nd gen Show 5 already
+  running TECHO5 to TECHO5's own Linux 6.18 kernel, with the GPU drawing the screen and hardware video; the 4.9
+  system stays beside it, `techo5 tools kernel restore --to-4.9` (and `--to-6.18`) goes either way, and a 6.18
+  kernel that doesn't settle within three starts goes back to 4.9 by itself
+  ([install guide](docs/install.md#the-2nd-gen-show-5-on-linux-618)); an add-on allowed to read the weather
+  gets the forecast the device shows ([#973](https://github.com/HuskerMinion/techo5/issues/973), thanks
+  caboosesw); with no time server set, the clock uses the NTP servers your router offers over DHCP and the
+  Time server card says when it last synced ([#1098](https://github.com/HuskerMinion/techo5/issues/1098),
+  [#1099](https://github.com/HuskerMinion/techo5/issues/1099), thanks kquinsland01); Echo Dot 4th and 5th gen
+  updates download only the files that changed and build the new version beside the running one; the Spot's
+  camera runs at about 29 frames a second, where it was about 16
+  ([#1088](https://github.com/HuskerMinion/techo5/pull/1088), thanks samphonic); nearest device shares a wake
+  word with up to 64 other devices ([#1090](https://github.com/HuskerMinion/techo5/issues/1090), thanks
+  robertregina59); and [docs/network.md](docs/network.md) lists every internet host a device contacts
+  ([#1102](https://github.com/HuskerMinion/techo5/issues/1102)).
+- 🧩 **Install your own add-on, your music library on the screen, names on your router** (v1.6.84,
+  spot-v1.4.84, dot-v1.0.111). The setup page's Add-ons card installs an add-on you made or were given from its
+  address, after showing what it asks for; it never runs as root
+  ([#966](https://github.com/HuskerMinion/techo5/issues/966)); Home Assistant can put the Music Assistant
+  library up on a Show (`library_show`, [D1078](https://github.com/HuskerMinion/techo5/discussions/1078));
+  the Echo Show 5 2nd gen gets a software mute beside the button's hardware latch
+  ([#1083](https://github.com/HuskerMinion/techo5/issues/1083)); devices send their name as their DHCP
+  hostname ([#1010](https://github.com/HuskerMinion/techo5/pull/1010), thanks meerkatzenwildschein);
+  dashboard tiles say what their entities are doing in the screen's language
+  ([#1093](https://github.com/HuskerMinion/techo5/issues/1093), thanks matzZz); the night clock wanders a few
+  pixels against image retention ([#1065](https://github.com/HuskerMinion/techo5/issues/1065), thanks
+  gurrier); the Spot draws its ring and rounded shapes anti-aliased
+  ([#1085](https://github.com/HuskerMinion/techo5/pull/1085), thanks samphonic); and the Dots' system image
+  is smaller, leaving more room for Dot 4 and Dot 5 updates
+  ([#1073](https://github.com/HuskerMinion/techo5/issues/1073)).
+- 🍿 **The Echo Pop, Amazon's other wake words, IPv6-only Wi-Fi** (v1.6.81 to v1.6.83, spot-v1.4.81 to
+  spot-v1.4.83, dot-v1.0.108 to dot-v1.0.110). The Echo Pop 1st gen is supported on TECHO5's own Linux 6.18
+  kernel, installed from stock with a backup first
+  ([docs/install-churro.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md));
+  "Alexa (Amazon's engine)" works on the Echo Show 8 2nd gen
+  ([#866](https://github.com/HuskerMinion/techo5/issues/866), thanks mactron254, stoney66 and doctorwho68)
+  and can take Amazon's other wake words too (Computer, Echo, Amazon and the rest a Fire OS holds), ticked
+  from a list your browser reads from the file in about 40 seconds, or from another Echo's file; a device on
+  a Wi-Fi with no IPv4 stays connected over its own IPv6 address
+  ([#1063](https://github.com/HuskerMinion/techo5/issues/1063), thanks samphonic); and a Tessera value too
+  long for its line goes on two lines ([#1061](https://github.com/HuskerMinion/techo5/pull/1061), thanks chroma28).
 - 🗣️ **Amazon's wake engine on the Echo Shows, wake words replaced in place** (v1.6.80, spot-v1.4.80,
   dot-v1.0.107, Panel 0.1.505092). A Show can use "Alexa (Amazon's engine)", taken on the device from its own
   Fire OS backup or Amazon's full update file for the same model, with nothing shipped or downloaded
