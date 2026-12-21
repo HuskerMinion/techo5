@@ -22,10 +22,10 @@ Show root filesystem (checked against the release's signed manifest), with the c
 - the screen and touch;
 - the speaker and both microphones, the wake word, the microphone switch;
 - the volume buttons;
-- Wi-Fi (2.4 GHz);
+- Wi-Fi, 2.4 and 5 GHz: it joins on 2.4 GHz and moves to a strong 5 GHz radio within a few minutes;
 - updates into the spare of two slots in `system_a` (`slotctl`), with a rescue system.
 
-What doesn't yet: Bluetooth and 5 GHz Wi-Fi. It has no camera. The hardware notes and how the clock
+What doesn't yet: Bluetooth. It has no camera. The hardware notes and how the clock
 boots are in [tools/linux/sparrow/README.md](../tools/linux/sparrow/README.md).
 
 ## Before you start: unlock the clock

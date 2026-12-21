@@ -923,6 +923,73 @@ class WifiCfgMac(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------ the command line
 
+class WifiPrefer5(unittest.TestCase):
+    """techo5-lib.sh's t5_wifi_prefer5 and t5_wifi_unpin against a made-up supplicant and driver. The
+    network has one 2.4 GHz radio, and two 5 GHz radios on one channel. A driver that takes the channel
+    list moves on freq_list alone; the Smart Clock's needs the radio's address (WIFI_PIN_BSSID)."""
+
+    FAKES = r"""
+        rm -rf /t /run/techo5; mkdir -p /t /run/techo5
+        echo 2412 > /t/freq
+        log() { echo "log: $*"; }
+        sleep() { :; }
+        . /src/techo5-lib.sh
+        iw() { echo "	freq: $(cat /t/freq)"; echo "	signal: -40 dBm"; }
+        wpa_cli() {
+            shift 4
+            case "$1" in
+            status) echo ssid=Home; echo wpa_state=COMPLETED ;;
+            list_networks) printf 'id\tssid\tbssid\tflags\n0\tHome\tany\t[CURRENT]\n' ;;
+            scan_results)
+                printf 'bssid\tfrequency\tsignal\tflags\tssid\n'
+                printf '02:00:00:00:00:01\t2412\t-36\t[ESS]\tHome\n'
+                printf '02:00:00:00:00:02\t5180\t-64\t[ESS]\tHome\n'
+                printf '02:00:00:00:00:03\t5180\t-50\t[ESS]\tHome\n'
+                printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n' ;;
+            set_network) echo "set $3 $4" >> /t/calls; echo "$4" > "/t/$3" ;;
+            reassociate)
+                echo reassociate >> /t/calls
+                case "$DRIVER $(cat /t/bssid 2>/dev/null)" in
+                "list "* | "name 02:00:00:00:00:03") cat /t/freq_list > /t/freq ;;
+                esac ;;
+            esac
+        }
+    """
+
+    def run_keeper(self, script):
+        rc, out = sh(self.FAKES + script + '\necho "freq $(cat /t/freq)"; cat /t/calls')
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def test_a_driver_that_takes_the_channel_list_gets_no_address(self):
+        out = self.run_keeper('DRIVER=list; t5_wifi_prefer5; t5_wifi_unpin')
+        self.assertIn('freq 5180\n', out)
+        self.assertNotIn('set bssid', out)
+
+    def test_the_strongest_radio_on_the_channel_is_pinned_and_unpinned(self):
+        out = self.run_keeper('DRIVER=name; WIFI_PIN_BSSID=1; t5_wifi_prefer5; cat /run/techo5/prefer5-pin; t5_wifi_unpin')
+        self.assertIn('0 5180\n', out)
+        self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nset bssid 02:00:00:00:00:03\nreassociate\n'
+                                     'set freq_list \nset bssid any\n'), out)
+
+    def test_a_move_that_fails_takes_the_address_off(self):
+        out = self.run_keeper('DRIVER=never; WIFI_PIN_BSSID=1; t5_wifi_prefer5; ls /run/techo5')
+        self.assertIn('back to every band for 30 minutes', out)
+        self.assertIn('freq 2412\n', out)
+        self.assertNotIn('prefer5-pin', out)
+        self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
+
+    def test_a_pinned_radio_that_is_gone_is_let_go(self):
+        out = self.run_keeper('DRIVER=name; WIFI_PIN_BSSID=1; echo "0 5180" > /run/techo5/prefer5-pin; '
+                              't5_wifi_joined() { return 1; }; : > /t/freq; t5_wifi_prefer5; ls /run/techo5; '
+                              'echo again; t5_wifi_prefer5; ls /run/techo5')
+        first, out = out.split('again\n')
+        self.assertIn('prefer5-pin.miss', first)
+        self.assertIn('not associated while pinned to 5180 MHz', out)
+        self.assertNotIn('prefer5-pin', out)
+        self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
+
+
 class CommandLine(unittest.TestCase):
     """techo5-lib.sh's t5_ab_slot and t5_boot_layer (the inits' and boot.sh's switch), t5_watchdog, and
     boot.sh's on_trial."""
