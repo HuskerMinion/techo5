@@ -349,6 +349,18 @@ class FakeUnit:
         raise AssertionError('the installer sent a command the fake unit does not know:\n%s' % cmd)
 
 
+class BootChecker(unittest.TestCase):
+    def test_selects_cronos_llvm_baseline(self):
+        installer = inst.Install(argparse.Namespace(), unit=None)
+        result = subprocess.CompletedProcess(args=[], returncode=0, stdout=b'OK')
+        with unittest.mock.patch.object(inst.subprocess, 'run', return_value=result) as run:
+            self.assertEqual(installer.check_boot('boot.img'), (0, 'OK'))
+        run.assert_called_once_with(
+            [sys.executable, inst.CHECK_BOOT, '--board', 'cronos', '--system',
+             '--baseline', os.path.join(inst.KERNEL_DIR, 'hardening-baseline-cronos-llvm.json'), 'boot.img'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

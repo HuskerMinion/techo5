@@ -614,10 +614,11 @@ class Install:
         self.boot_bytes = b
 
     def check_boot(self, path):
-        """tools/linux/mt8163/kernel/check-boot.py --board cronos --system: (status, output)."""
+        """Run check-boot.py with the shipped Cronos LLVM baseline: (status, output)."""
         if not os.path.isfile(CHECK_BOOT):
             fail('%s is missing; run this from a complete techo5 checkout' % CHECK_BOOT)
-        p = subprocess.run([sys.executable, CHECK_BOOT, '--board', 'cronos', '--system', path],
+        p = subprocess.run([sys.executable, CHECK_BOOT, '--board', 'cronos', '--system',
+                            '--baseline', os.path.join(KERNEL_DIR, 'hardening-baseline-cronos-llvm.json'), path],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return p.returncode, p.stdout.decode('utf-8', 'replace')
 
