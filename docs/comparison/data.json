@@ -5066,7 +5066,7 @@
    "devices": [
     "Echo Show 5 gen 1/2 (gen 2 can move to TECHO5's own Linux 6.18 kernel, with the 4.9 system kept beside it, v1.6.85), Show 8 gen 1/2, Spot gen 1, Dot gen 2, Dot gen 3 2018 (two units), Dot gen 4 (brownie, one unit; boards with the AK5704 microphone chip and MAX98396 amplifier too, v1.6.79, techo5-dot#121; boards with the ES7210 microphone chip, dot-v1.0.112, techo5-dot#144), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo Input 2018 (cupcake, one unit; no speaker, line out), Echo Pop 1st gen (churro, one unit; on TECHO5's own Linux 6.18 kernel, installed from stock, dot-v1.0.110), Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, working on two units per community reports, #655; installed over EDL from the release's images, updated with each release, since v1.6.72), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Moderness MB1001 wall panel, Meta Portal (2nd gen); in progress: Fire HD 8 8th gen (Panel issue #1)",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.85/README.md#L63-L79"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.85/README.md#L62-L79"
    ],
    "on-device": [
     "Echos and Skylight: no Android/Fire OS, Alpine Linux with the echod daemon; tablets and Portal: Android app with echod inside; no separate server needed (dashcast optional for streamed dashboards)",
@@ -5074,7 +5074,7 @@
     "https://github.com/HuskerMinion/techo5/blob/v1.6.85/docs/overview.md"
    ],
    "install": [
-    "Unlock (amonet; saiyaku for Show 8 gen 2; kamakiri-donut kit for Dot gen 3; kamakiri-cupcake kit over micro-USB, no soldering, for the Echo Input; firebreak for Dot gen 5, whose installer takes a unit already rooted keeping Fire OS 8888 as well as 8349 (techo5-dot, with dot-v1.0.107); for Dot gen 4, tools/install-brownie.py unlocks it from stock Fire OS through firebreak's Laser route, with USB wires on its pads once); Show 5 and Show 8 gen 1 need LineageOS 18.1 drivers; USB; Python installer on Windows/Linux/macOS (--for-someone-else on every installer); Echo gen 2 and Dot gen 3 need soldering to pads; ThinkSmart View: EDL from stock Android; Skylight: no unlock, adb on stock firmware; tablets and Portal: no unlock, adb install of the Panel app",
+    "Unlock (amonet; saiyaku for Show 8 gen 2; kamakiri-donut kit for Dot gen 3; kamakiri-cupcake kit over micro-USB, no soldering, for the Echo Input; firebreak for Dot gen 5, whose installer takes a unit already rooted keeping Fire OS 8888 as well as 8349 (techo5-dot, with dot-v1.0.107); for Dot gen 4, tools/install-brownie.py unlocks it from stock Fire OS through firebreak's Laser route, with USB wires on its pads once); Echo Pop: tools/install-churro.py from stock, no rooting first, on units with the factory 2023 boot chain only (techo5-dot, dot-v1.0.110); Show 5 and Show 8 gen 1 need LineageOS 18.1 drivers; USB; Python installer on Windows/Linux/macOS (--for-someone-else on every installer); Echo gen 2 and Dot gen 3 need soldering to pads; ThinkSmart View: EDL from stock Android; Skylight: no unlock, adb on stock firmware; tablets and Portal: no unlock, adb install of the Panel app",
     "",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.85/docs/getting-started.md"
    ],
@@ -5115,7 +5115,7 @@
    ],
    "wake-word": [
     "Yes",
-    "microWakeWord; \"Alexa (Amazon's engine)\" is also a choice where the wake engine helpers are in the image: the Echo Dots (dot-v1.0.103) and the Echo 2nd gen (dot-v1.0.105), and from v1.6.80 the Echo Show 5 (1st and 2nd gen), Show 8 (1st gen) and Spot, taken on the device from the unit's own Fire OS backup or Amazon's full update file for the same model, with nothing shipped or downloaded; the Show 8 2nd gen installer can take it from its own backup where that Fire OS has it (tested on a Show 5 1st gen, not yet on a Spot); on the Show 8 2nd gen from v1.6.82; Amazon's other wake words a Fire OS file holds (Computer, Echo, Amazon and the rest) as a tick list, the file read by the browser on the computer, and words added from another Echo model's file or a saved word file (v1.6.83)",
+    "microWakeWord; \"Alexa (Amazon's engine)\" is also a choice where the wake engine helpers are in the image: the Echo Dots (dot-v1.0.103) and the Echo 2nd gen (dot-v1.0.105), and from v1.6.80 the Echo Show 5 (1st and 2nd gen), Show 8 (1st gen) and Spot, taken on the device from the unit's own Fire OS backup or Amazon's full update file for the same model, with nothing shipped or downloaded (tested on a Show 5 1st gen, not yet on a Spot); on the Show 8 2nd gen from v1.6.82, from its own backup or update file, and its installer can take it from its backup where that Fire OS has it; Amazon's other wake words a Fire OS file holds (Computer, Echo, Amazon and the rest) as a tick list, the file read by the browser on the computer, and words added from another Echo model's file or a saved word file (v1.6.83)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.85/docs/setup.md#alexa-with-amazons-own-engine"
    ],
    "custom-wake": [
@@ -5471,7 +5471,7 @@
    "night-mode": [
     "Yes",
     "the night clock's own digits can be set dimmer or brighter, 1 to 5, in the settings sheet and in Home Assistant (v1.6.79, #1037); the night clock's time wanders a few pixels over the night against image retention (v1.6.84, #1065)",
-    "https://github.com/HuskerMinion/techo5/releases/tag/v1.6.79"
+    "https://github.com/HuskerMinion/techo5/releases/tag/v1.6.84"
    ],
    "auto-brightness": [
     "Yes",
@@ -8055,7 +8055,7 @@
     "echo-show-5-2": [
      "lineage",
      "LineageOS 18.1 (2026-09-04 build) installed first for its drivers; a unit running TECHO5 can move to TECHO5's own Linux 6.18 kernel, the 4.9 system kept beside it (v1.6.85)",
-     "https://github.com/HuskerMinion/techo5/blob/v1.6.42/docs/getting-started.md#L18"
+     "https://github.com/HuskerMinion/techo5/blob/v1.6.85/docs/install.md#the-2nd-gen-show-5-on-linux-618"
     ],
     "echo-show-8-1": [
      "lineage",
@@ -8684,6 +8684,13 @@
      ],
      "a": "No",
      "n": "Panel app leaves Bluetooth audio to Android."
+    },
+    {
+     "devs": [
+      "echo-pop"
+     ],
+     "a": "Yes",
+     "n": "A Bluetooth A2DP speaker for phones; on the Echo Pop, pairing a phone and playing its music tried on one unit."
     }
    ],
    "bluetooth-out": [
@@ -8720,6 +8727,13 @@
      ],
      "a": "No",
      "n": "Panel app leaves Bluetooth audio to Android."
+    },
+    {
+     "devs": [
+      "echo-pop"
+     ],
+     "a": "Partly",
+     "n": "The Echo Dot 5th gen's Bluetooth code on its own 6.18 kernel; playing to a Bluetooth speaker not tried on the Echo Pop yet."
     }
    ],
    "line-out": [
@@ -8748,6 +8762,13 @@
      ],
      "a": "No",
      "n": "3.5 mm line-out jack is not yet supported on Echo Dot 4th gen."
+    },
+    {
+     "devs": [
+      "echo-pop"
+     ],
+     "a": "No",
+     "n": "The Echo Pop has no 3.5 mm jack; the speaker is its only output."
     }
    ],
    "airplay": [
@@ -8778,6 +8799,13 @@
      ],
      "a": "No",
      "n": "Not supported in the Panel app."
+    },
+    {
+     "devs": [
+      "echo-pop"
+     ],
+     "a": "Partly",
+     "n": "The same AirPlay 2 receiver as the other Dots (off by default); not tried on the Echo Pop yet."
     }
    ],
    "speaker-gain": [
@@ -8807,6 +8835,13 @@
      ],
      "a": "No",
      "n": "Not supported on Echo Show 5 1st gen or Echo Show 8 1st gen."
+    },
+    {
+     "devs": [
+      "echo-pop"
+     ],
+     "a": "No",
+     "n": "No Speaker gain on the Echo Pop: its amplifier is never driven above 0 dB."
     }
    ],
    "ui-scale": [
@@ -8864,6 +8899,13 @@
      ],
      "a": "No",
      "n": "Not yet on the Echo Dot 4th gen."
+    },
+    {
+     "devs": [
+      "echo-pop"
+     ],
+     "a": "Partly",
+     "n": "The Echo Dot 5th gen's proxy code on the Pop's own 6.18 kernel; not tried on the Echo Pop yet."
     }
    ],
    "update-channels": [
