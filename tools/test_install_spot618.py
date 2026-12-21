@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Offline tests for install-spot618.py: no unit, no network, no ssh.
+
+    python3 -m unittest tools/test_install_spot618.py
+
+The steps are install-cronos618.py's and are tested with it. Here the same simulated unit answers as an Echo Spot,
+for what the Spot's table changes: the board check, its own 4.9 image, the firmware files, the FPGA program.
+"""
+import contextlib
+import importlib.util
+import os
+import re
+import sys
+import unittest
+import unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_install_cronos618 as base  # noqa: E402
+
+spec = importlib.util.spec_from_file_location('install_spot618', os.path.join(HERE, 'install-spot618.py'))
+spot = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(spot)
+inst = spot.shared = base.inst          # one copy of the shared code: the one the fakes and patches know
+ROOK = spot.ROOK
+sha = base.sha
+OWN = inst.KDIR + '/' + inst.OWN_49
+KERNEL49 = b'Linux version 4.9.337 (x@y) #1 SMP PREEMPT test' + b'\0' * 3000
+SPOT49 = base.make_image(KERNEL49, 'bootopt=64S3,32N2,64N2 buildvariant=userdebug techo5=linux')
+LINEAGE = base.make_image(KERNEL49, 'bootopt=64S3,32N2,64N2 buildvariant=userdebug')
+PRODUCT = """grep -qx 'T5_PRODUCT="Echo Spot Linux"' /etc/techo5/device.conf"""
+
+
+def on_part(img):
+    return bytearray(img + b'\0' * (base.PART - len(img)))
+
+
+class FakeSpot(base.FakeUnit):
+    def __init__(self, backups):
+        super().__init__(backups)
+        self.lcm = 'lcm=1-hx8379c_wvga_dsi_vdo'
+        self.product_ok = True
+        self.fw_files = 3
+        self.part = on_part(SPOT49)
+
+    def dispatch(self, cmd, data, stdout):
+        if cmd == PRODUCT:
+            return (0 if self.product_ok else 1), ''
+        if cmd == ROOK.wifi_count:
+            return 0, str(self.fw_files)
+        if cmd.startswith('find /store/vendor/firmware'):
+            raise AssertionError('the Show 5 firmware was looked for on a Spot')
+        if cmd == "grep -lx 'PARTNAME=userdata' /sys/class/block/mmcblk0p*/uevent":
+            return 0, '/sys/class/block/mmcblk0p13/uevent'
+        if cmd == "grep ' /data ' /proc/mounts":
+            return 0, '/dev/mmcblk0p13 /data ext4 rw 0 0'
+        if cmd.startswith('sh /run/install-fpga-fw.sh'):
+            if not cmd.startswith('sh /run/install-fpga-fw.sh --board rook /run/'):
+                raise AssertionError('install-fpga-fw.sh ran without --board rook: %s' % cmd)
+            cmd = cmd.replace('--board rook ', '')
+        return super().dispatch(cmd, data, stdout)
+
+
+class Base(base.Base):
+    def setUp(self):
+        super().setUp()
+        self.unit = FakeSpot(self.backups)
+        self.write_rootfs()
+
+    def write_rootfs(self, daemon=None, key='arm-rook618'):
+        img = base.IMG618
+        base.make_rootfs(self.rootfs, key=key, carried=False, daemon=daemon or b'x unit-4.9.sha256 x',
+                         drop=[n for n in ('lib/modules/6.18.5/extra/mt76x8_wlan.ko', 'lib/modules/6.18.5/modules.dep')],
+                         extra={ROOK.slot_boot: img, ROOK.slot_boot + '.sha256': (sha(img) + '  boot-rook.img\n').encode()})
+
+    def inst(self, **kw):
+        def sleep(n):
+            self.clock[0] += n
+        return inst.Install(self.args(**kw), self.unit, sleep=sleep, clock=lambda: self.clock[0], board=ROOK)
+
+    def no_unit_writes(self, part=SPOT49):
+        self.assertEqual(self.unit.events, [], 'the unit was written')
+        self.assertEqual(self.unit.part, on_part(part))
+
+
+class Install(Base):
+    def test_install_keeps_and_records_the_spots_own_49(self):
+        self.go()
+        u = self.unit
+        self.assertEqual(u.head_sha(len(base.IMG618)), sha(base.IMG618))
+        self.assertEqual(u.fs[inst.WAY_BACK], SPOT49)
+        self.assertEqual(u.fs[inst.KDIR + '/prev.img'], SPOT49)
+        self.assertEqual(u.fs[OWN], (sha(SPOT49) + '\n').encode())        # exactly what echod's unit49 reads
+        with open(os.path.join(self.backups, 'SER123', inst.OWN_49)) as f:
+            self.assertEqual(f.read(), sha(SPOT49) + '\n')
+        puts = [e[1] for e in u.events if e[0] == 'put']
+        self.assertLess(puts.index(inst.WAY_BACK), puts.index(OWN))
+        self.assertLess(puts.index(OWN), puts.index(inst.KDIR + '/state'))
+        self.assertEqual(u.events[-1][0], 'reboot')
+
+    def test_dry_run_writes_nothing(self):
+        self.go(dry_run=True)
+        self.no_unit_writes()
+
+    def test_what_is_not_a_spot_is_refused(self):
+        for lcm in ('lcm=1-st7701s_wsvga_dsi_vdo_cronos_glassa', 'lcm=1-other'):
+            self.unit = FakeSpot(self.backups)
+            self.unit.lcm = lcm
+            self.refused('Echo Spot 1st gen only')
+            self.no_unit_writes()
+        self.unit = FakeSpot(self.backups)
+        self.unit.product_ok = False
+        self.refused('T5_PRODUCT="Echo Spot Linux"')
+        self.no_unit_writes()
+
+    def test_a_partition_without_techo5s_49_image_is_refused(self):
+        newer = base.make_image(b'Linux version 4.19.1 (x@y) #1 SMP test' + b'\0' * 3000, 'techo5=linux')
+        for img, text in ((LINEAGE, 'no techo5=linux'), (newer, 'not 4.9')):
+            self.unit = FakeSpot(self.backups)
+            self.unit.part = on_part(img)
+            self.refused(text)
+            self.no_unit_writes(img)
+
+    def test_a_daemon_that_cannot_read_the_record_is_refused(self):
+        self.write_rootfs(daemon=b'x' + inst.DAEMON_MARK)
+        self.refused('no kernel rollback code')
+        self.no_unit_writes()
+
+    def test_the_show5s_rootfs_is_refused(self):
+        self.write_rootfs(key='arm-cronos618')
+        self.refused('not a rook 6.18 root filesystem')
+        self.no_unit_writes()
+
+    def test_missing_firmware_is_refused_before_the_slot(self):
+        self.unit.fw_files = 2
+        self.refused('BCM43569A2')
+        self.assertNotIn(('slot618',), self.unit.events)
+        self.assertEqual(self.unit.part, on_part(SPOT49))
+
+    def test_a_record_that_is_lost_stops_the_flash(self):
+        def lose(cmd):
+            if cmd.startswith('cp ') and OWN in self.unit.fs:       # prev.img is being made: after the record
+                del self.unit.fs[OWN]
+        self.unit.on_exec = lose
+        self.refused('could not go back to 4.9')
+        self.assertEqual(self.unit.part, on_part(SPOT49))
+
+
+class Choice(Base):
+    def test_the_question_never_names_the_show5s_command(self):
+        # A Spot back on 4.9 by choice, both 6.18 slots still there.
+        u = self.unit
+        u.fs[inst.KDIR + '/chose-4.9'] = b''
+        for f in ('/sbin/init', '/' + ROOK.slot_boot, '/' + ROOK.slot_boot + '.sha256', '/etc/techo5/kernel-release'):
+            u.fs[inst.SLOT + f] = b'x'
+        u.fs[inst.SLOT + '.state'] = b'good'
+        u.fs['%s/%s' % (inst.FWDIR, base.FW_NAME)] = base.FW
+        self.go(dry_run=True)
+        self.assertIn('This unit chose 4.9 before', self.out.getvalue())
+        self.assertNotIn('--to-6.18', self.out.getvalue())
+        self.go(choose_618=True)
+        self.assertNotIn(inst.KDIR + '/chose-4.9', u.fs)
+
+
+class Abort(Base):
+    def stopped_after_flash(self):
+        self.go()
+        self.unit.rebooted = False
+        self.unit.events = []
+
+    def test_abort_puts_the_recorded_49_back(self):
+        self.stopped_after_flash()
+        self.go(abort=True)
+        self.assertEqual(self.unit.head_sha(len(SPOT49)), sha(SPOT49))
+        self.assertNotIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_abort_uses_this_computers_copy_when_the_units_is_damaged(self):
+        self.stopped_after_flash()
+        self.unit.fs[inst.WAY_BACK] = b'damaged'
+        self.unit.fs[OWN] = b'junk\n'
+        self.go(abort=True)
+        self.assertEqual(self.unit.head_sha(len(SPOT49)), sha(SPOT49))
+
+    def test_abort_writes_nothing_without_a_record(self):
+        self.stopped_after_flash()
+        del self.unit.fs[OWN]
+        os.remove(os.path.join(self.backups, 'SER123', inst.OWN_49))
+        before = bytes(self.unit.part)
+        self.refused('not a pinned 4.9 image', abort=True)
+        self.assertEqual(bytes(self.unit.part), before)
+        self.assertIn(inst.KDIR + '/state', self.unit.fs)
+
+    def test_the_commands_it_prints_are_the_spots(self):
+        self.assertIn('tools/install-spot618.py', self.inst().abort_command())
+
+
+class Table(unittest.TestCase):
+    def test_the_table_agrees_with_the_code_it_names(self):
+        with open(os.path.join(HERE, '..', 'echod', 'internal', 'update', 'kernel', 'image.go')) as f:
+            self.assertIn('unit49File = "%s"' % inst.OWN_49, f.read())
+        self.assertIn(ROOK.fpga_name, inst.Install.load_known_fpga(unittest.mock.Mock(board=ROOK)))
+        self.assertTrue(os.path.isfile(os.path.join(inst.KERNEL_DIR, ROOK.baseline)))
+        with open(os.path.join(inst.KERNEL_DIR, 'install-fpga-fw.sh')) as f:
+            self.assertRegex(f.read(), r'rook\)\n\tNAME=' + re.escape(ROOK.fpga_name))
+        with open(os.path.join(HERE, 'linux', 'rook618', 'overlay', 'etc', 'techo5', 'device.conf')) as f:
+            self.assertIn('T5_ROOTFS_KEY=%s\n' % ROOK.rootfs_key, f.read())
+
+    def test_help_and_arguments(self):
+        with contextlib.redirect_stdout(base.io.StringIO()) as out, self.assertRaises(SystemExit):
+            spot.shared.main(['--help'], ROOK, spot.__doc__)
+        self.assertIn('Move an Echo Spot 1st gen', out.getvalue())
+        self.assertNotIn('Show 5', out.getvalue())
+
+
+def load_tests(loader, tests, pattern):
+    """Only this file's cases: the imported module's run with their own file."""
+    suite = unittest.TestSuite()
+    for case in (Install, Choice, Abort, Table):
+        suite.addTests(loader.loadTestsFromTestCase(case))
+    return suite
+
+
+if __name__ == '__main__':
+    unittest.main()

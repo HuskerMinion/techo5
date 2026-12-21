@@ -85,17 +85,20 @@ import signal
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import Fail, Release, default_dir, fail, hash_file, interactive, note, run_main, step  # noqa: E402
 
-REPO = 'HuskerMinion/techo5'
 # How the release names its 6.18 files (tools/release.ps1, echod/cmd/mkmanifest): the boot image is a signed
 # asset, the root filesystem is the manifest's rootfs entry under this key.
 BOOT_ASSET = 'techo5-boot-cronos618-%s.img'
 ROOTFS_KEY = 'arm-cronos618'
-RESCUE_LINK = 'docs/install.md#cronos-618-rescue'
-RESCUE = ('A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
-          'started. Use the rescue in %s: connect the micro-USB cable to the computer first, unplug the power, '
-          'hold the volume-down button alone and plug the power back in until the screen shows FASTBOOT mode, '
-          'run `fastboot flash boot backups/<serial>/way-back-4.9.img` and `fastboot continue` (not fastboot '
-          'reboot; backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback), then run --abort on 4.9.' % RESCUE_LINK)
+
+
+def rescue_text(link):
+    """What to do with a unit that 6.18 left dark, with the board's guide."""
+    return ('A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
+            'started. Use the rescue in %s: connect the micro-USB cable to the computer first, unplug the power, '
+            'hold the volume-down button alone and plug the power back in until the screen shows FASTBOOT mode, '
+            'run `fastboot flash boot backups/<serial>/way-back-4.9.img` and `fastboot continue` (not fastboot '
+            'reboot; backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback), then run --abort on 4.9.' % link)
+
 
 KERNEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'linux', 'mt8163', 'kernel')
 CHECK_BOOT = os.path.join(KERNEL_DIR, 'check-boot.py')
@@ -138,10 +141,12 @@ PART_SECTORS = 32768                 # the same in 512-byte sectors
 BOOT_PART = 'mmcblk0p9'              # the only device path ever written
 BOOT_DEV = '/dev/' + BOOT_PART
 MISC_PART = 'mmcblk0p8'
-DATA_PART = 'mmcblk0p16'
 KDIR = '/data/techo5-linux/kernel'
 FWDIR = '/data/techo5-linux/fw'
 WAY_BACK = KDIR + '/way-back-4.9.img'
+# The sha256 of the unit's own 4.9 image, on a board where each unit has its own (unit49File in echod's kernel
+# package): the daemon takes that image as it takes a pinned one.
+OWN_49 = 'unit-4.9.sha256'
 STAGE = '/data/techo5-linux/slot618.tar.gz'
 SLOT = '/store/slots/618'
 TRIES = 3
@@ -178,6 +183,54 @@ QUIESCE_SCRIPT = (
     'done\n'
     '[ ! -e /proc/$p ] && { rm -f $f; exit 0; }\n'
     'exit 1' % (DD_PIDFILE, '/dev/' + 'mmcblk0p9'))
+
+
+class Board:
+    """What the installer needs to know of a board: one table a board, everything else is shared, so a fix reaches
+    every board. CRONOS is below; the Echo Spot's is in install-spot618.py."""
+
+    def __init__(self, **kw):
+        self.key = kw.pop('key')                    # the board as check-boot.py and install-fpga-fw.sh name it
+        self.name = kw.pop('name')                  # for people
+        self.script = kw.pop('script')              # this tool's path, for the commands it prints
+        self.installer = kw.pop('installer')        # what put TECHO5 on 4.9 there
+        self.repo = kw.pop('repo')                  # whose releases carry the board's 6.18 files
+        self.boot_asset = kw.pop('boot_asset')
+        self.rootfs_key = kw.pop('rootfs_key')
+        self.rescue_link = kw.pop('rescue_link')
+        self.data_part = kw.pop('data_part')
+        self.fpga_name = kw.pop('fpga_name')        # the board's program among those extract_fpga.py pins
+        self.daemon_mark = kw.pop('daemon_mark')    # words only a daemon that can roll this board back has
+        self.modules = kw.pop('modules')            # files under lib/modules/<release>/ the 6.18 init insists on
+        self.wifi_count = kw.pop('wifi_count')      # counts the unit's own Wi-Fi firmware files in the store
+        self.wifi_need = kw.pop('wifi_need')        # how many of them there must be
+        self.wifi_what = kw.pop('wifi_what')
+        # {sha256: name} of the board's 4.9 images, or None where each unit's image is its own (unit49).
+        self.pins = kw.pop('pins')
+        self.panel_ok = kw.pop('panel_ok')          # whether an lcm= word is this board's panel
+        self.to618 = kw.pop('to618')                # whether `techo5 tools kernel restore --to-6.18` runs on the board
+        self.product = kw.pop('product', None)      # T5_PRODUCT of the running 4.9 system, where the panel is not enough
+        if kw:
+            raise TypeError('unknown board fields: %s' % ', '.join(sorted(kw)))
+        self.rescue = rescue_text(self.rescue_link)
+        self.boot_name = 'boot-%s.img' % self.key
+        self.slot_boot = 'usr/share/techo5/kernel/' + self.boot_name
+        self.baseline = 'hardening-baseline-%s-llvm.json' % self.key
+
+    @property
+    def unit49(self):
+        """Whether the 4.9 boot image is built per unit, so that no release can pin it."""
+        return self.pins is None
+
+
+CRONOS = Board(
+    key='cronos', name='Echo Show 5 2nd gen', script='tools/install-cronos618.py', installer='install-show.py',
+    repo='HuskerMinion/techo5', boot_asset=BOOT_ASSET, rootfs_key=ROOTFS_KEY,
+    rescue_link='docs/install.md#cronos-618-rescue', data_part='mmcblk0p16', fpga_name=FPGA_NAME,
+    daemon_mark=DAEMON_MARK, modules=('extra/mt76x8_wlan.ko', 'modules.dep'),
+    wifi_count='find /store/vendor/firmware -type f -name "WIFI_RAM_CODE*" 2>/dev/null | wc -l',
+    wifi_need=1, wifi_what='WIFI_RAM_CODE*', pins=PINNED_49, to618=True,
+    panel_ok=lambda w: '_cronos_' in w and 'checkers' not in w and 'crown' not in w)
 
 
 def clear_state_cmd():
@@ -395,8 +448,10 @@ def confirm_go(yes, lines, word):
 
 
 class Install:
-    def __init__(self, a, unit, unit618=None, sleep=time.sleep, clock=time.monotonic):
+    def __init__(self, a, unit, unit618=None, sleep=time.sleep, clock=time.monotonic, board=CRONOS):
         self.a = a
+        self.board = board
+        self.pins = board.pins if board.pins is not None else {}     # on a unit49 board: this unit's own, once read
         self.unit = unit
         self.unit618 = unit618 or unit
         self.sleep = sleep
@@ -551,7 +606,7 @@ class Install:
         a = self.a
         rel = None
         if not (a.boot_image and a.rootfs):
-            rel = Release(REPO, a.release, a.work)
+            rel = Release(self.board.repo, a.release, a.work)
             self.version = rel.version
             note('release %s' % rel.version)
         if a.boot_image:
@@ -559,7 +614,7 @@ class Install:
             want = (a.boot_sha256 or '').lower()
             note('boot image: your own, %s' % self.boot)
         else:
-            name = BOOT_ASSET % rel.version
+            name = self.board.boot_asset % rel.version
             self.boot = rel.asset(name)
             want = ''
             note('boot image %s checked against the signed manifest' % name)
@@ -568,9 +623,9 @@ class Install:
             wantfs = (a.rootfs_sha256 or '').lower()
             note('root filesystem: your own, %s' % self.rootfs)
         else:
-            self.rootfs = rel.rootfs(ROOTFS_KEY)
+            self.rootfs = rel.rootfs(self.board.rootfs_key)
             wantfs = ''
-            note('root filesystem %s checked against the signed manifest (%s)' % (os.path.basename(self.rootfs), ROOTFS_KEY))
+            note('root filesystem %s checked against the signed manifest (%s)' % (os.path.basename(self.rootfs), self.board.rootfs_key))
         self.check_boot_image(want)
         self.check_rootfs(wantfs)
 
@@ -617,11 +672,11 @@ class Install:
         self.boot_bytes = b
 
     def check_boot(self, path):
-        """Run check-boot.py with the shipped Cronos LLVM baseline: (status, output)."""
+        """Run check-boot.py with the board's shipped LLVM baseline: (status, output)."""
         if not os.path.isfile(CHECK_BOOT):
             fail('%s is missing; run this from a complete techo5 checkout' % CHECK_BOOT)
-        p = subprocess.run([sys.executable, CHECK_BOOT, '--board', 'cronos', '--system',
-                            '--baseline', os.path.join(KERNEL_DIR, 'hardening-baseline-cronos-llvm.json'), path],
+        p = subprocess.run([sys.executable, CHECK_BOOT, '--board', self.board.key, '--system',
+                            '--baseline', os.path.join(KERNEL_DIR, self.board.baseline), path],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return p.returncode, p.stdout.decode('utf-8', 'replace')
 
@@ -669,8 +724,8 @@ class Install:
                 krel = read('etc/techo5/kernel-release')
                 kbuild = read('etc/techo5/kernel-build')
                 daemon = read('usr/local/bin/techo5')
-                carried = read('usr/share/techo5/kernel/boot-cronos.img')
-                carried_sum = read('usr/share/techo5/kernel/boot-cronos.img.sha256')
+                carried = read(self.board.slot_boot)
+                carried_sum = read(self.board.slot_boot + '.sha256')
                 krel_s = (krel or b'').decode('utf-8', 'replace').strip()
                 # The init checks $root/sbin/init and $root/lib/modules/<release>/...: a file under usr/ counts
                 # only when sbin or lib is a symbolic link to it, as in a merged-usr tree.
@@ -680,17 +735,16 @@ class Install:
                 def init_has(path):
                     top = path.split('/')[0]
                     return has(path) or (merged(top) and has('usr/' + path))
-                need = {
-                    'sbin/init': init_has('sbin/init'),
-                    'lib/modules/%s/extra/mt76x8_wlan.ko' % krel_s: init_has('lib/modules/%s/extra/mt76x8_wlan.ko' % krel_s),
-                    'lib/modules/%s/modules.dep' % krel_s: init_has('lib/modules/%s/modules.dep' % krel_s),
-                }
+                need = {'sbin/init': init_has('sbin/init')}
+                for f in self.board.modules:
+                    f = 'lib/modules/%s/%s' % (krel_s, f)
+                    need[f] = init_has(f)
         except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
             fail('the root filesystem is not a readable .tar.gz: %s' % e)
         self.rootfs_unpacked = total
         lines = [x.strip() for x in (conf or b'').decode('utf-8', 'replace').split('\n')]
-        if 'T5_ROOTFS_KEY=' + ROOTFS_KEY not in lines:
-            fail('this is not a cronos 6.18 root filesystem (T5_ROOTFS_KEY=%s is missing)' % ROOTFS_KEY)
+        if 'T5_ROOTFS_KEY=' + self.board.rootfs_key not in lines:
+            fail('this is not a %s 6.18 root filesystem (T5_ROOTFS_KEY=%s is missing)' % (self.board.key, self.board.rootfs_key))
         if 'KERNEL_UPDATE=1' not in lines:
             fail('the root filesystem does not turn the kernel trial on (KERNEL_UPDATE=1): no rollback would ever run')
         if not krel_s:
@@ -699,10 +753,10 @@ class Install:
         for n, present in need.items():
             if not present:
                 fail('the root filesystem has no %s: the 6.18 init would refuse the slot' % n)
-        if daemon is None or DAEMON_MARK not in daemon:
+        if daemon is None or self.board.daemon_mark not in daemon:
             fail("the root filesystem's daemon has no kernel rollback code (too old for this installer)")
         # The daemon puts a 4.9 image back only if it knows it: its pin list holds the images as plain strings.
-        self.daemon_pins = {h for h in PINNED_49 if h.encode() in daemon}
+        self.daemon_pins = {h for h in self.pins if h.encode() in daemon}
         # The init skips a slot whose kernel build id is not the booted kernel's, and the kernel must be the
         # slot's own: one build, one release string.
         if not build_fits((kbuild or b'').decode().strip(), self.build_id):
@@ -712,13 +766,13 @@ class Install:
             fail("the boot image is kernel '%s' but the root filesystem is for kernel '%s' (etc/techo5/kernel-release)"
                  % (self.build_version or 'unknown', krel_s))
         if carried is None or carried_sum is None:
-            fail('the root filesystem carries no usr/share/techo5/kernel/boot-cronos.img with its .sha256: it is not '
-                 'a release root filesystem (the daemon could not keep the kernel)')
+            fail('the root filesystem carries no %s with its .sha256: it is not '
+                 'a release root filesystem (the daemon could not keep the kernel)' % self.board.slot_boot)
         if sha256_bytes(carried) != self.boot_sha:
-            fail('the root filesystem carries a different boot-cronos.img than the one to be written: '
-                 'use the two files of one release')
+            fail('the root filesystem carries a different %s than the one to be written: '
+                 'use the two files of one release' % self.board.boot_name)
         if carried_sum.decode('utf-8', 'replace').split()[:1] != [self.boot_sha]:
-            fail('the root filesystem\'s boot-cronos.img.sha256 is not the hash of the boot image to be written')
+            fail("the root filesystem's %s.sha256 is not the hash of the boot image to be written" % self.board.boot_name)
         note('root filesystem OK: kernel %s, %d MiB unpacked' % (self.kernel_release, total // 1048576))
 
     def check_unit(self):
@@ -727,7 +781,7 @@ class Install:
         if rc != 0:
             fail('cannot reach the unit as root over SSH (host %s). Switch SSH on in the unit\'s settings, '
                  'check --host, and give --ssh-key the private key whose public half you installed with '
-                 'install-show.py --ssh-key' % a.host)
+                 '%s --ssh-key' % (a.host, self.board.installer))
         kver = out.decode().strip()
         if kver.startswith('6.'):
             fail('the unit already runs kernel %s. To go back to 4.9 use, on the unit: techo5 tools kernel '
@@ -737,13 +791,14 @@ class Install:
         note('kernel: %s' % kver)
         compat = self.text("cat /proc/device-tree/compatible /sys/firmware/devicetree/base/compatible 2>/dev/null | tr '\\000' ' '")
         if ' mediatek,mt8163 ' not in ' %s ' % compat:
-            fail("the device tree says '%s', not mediatek,mt8163: this is not an Echo Show 5 2nd gen" % compat)
+            fail("the device tree says '%s', not mediatek,mt8163: this is not an %s" % (compat, self.board.name))
         cmdline = self.run('cat /proc/cmdline', 'reading the kernel command line')
         words = cmdline.split()
         lcm = [w for w in words if w.startswith('lcm=')]
-        if len(lcm) != 1 or '_cronos_' not in lcm[0] or 'checkers' in lcm[0] or 'crown' in lcm[0]:
-            fail("the panel is %r, not a cronos panel: this installer is for the Echo Show 5 2nd gen only" % (lcm,))
-        note('board: cronos (%s)' % lcm[0])
+        if len(lcm) != 1 or not self.board.panel_ok(lcm[0]):
+            fail("the panel is %r, not a %s panel: this installer is for the %s only" % (lcm, self.board.key, self.board.name))
+        self.check_product()
+        note('board: %s (%s)' % (self.board.key, lcm[0]))
         if len(cmdline) >= CMDLINE_STOP:
             fail('the unit\'s kernel command line is %d characters; the boot loader takes 1015. Reboot the unit '
                  'plainly (not from recovery) and run this again' % len(cmdline))
@@ -768,22 +823,22 @@ class Install:
                  'Reboot the unit plainly and run this again')
         udata = self.part_by_name('userdata')
         mnt = self.text("grep ' /data ' /proc/mounts").split(' ')[0]
-        if udata != DATA_PART or mnt != '/dev/' + DATA_PART:
-            fail('/data is %r on %s, expected /dev/%s' % (mnt, udata, DATA_PART))
-        magic = self.text('dd if=/dev/%s bs=1 skip=1080 count=2 2>/dev/null | od -An -tu2' % DATA_PART).strip()
+        if udata != self.board.data_part or mnt != '/dev/' + self.board.data_part:
+            fail('/data is %r on %s, expected /dev/%s' % (mnt, udata, self.board.data_part))
+        magic = self.text('dd if=/dev/%s bs=1 skip=1080 count=2 2>/dev/null | od -An -tu2' % self.board.data_part).strip()
         if magic != '61267':
             fail('/data has no ext4 superblock (magic %r)' % magic)
-        inc = self.text('dd if=/dev/%s bs=1 skip=1120 count=4 2>/dev/null | od -An -tu4' % DATA_PART).strip()
+        inc = self.text('dd if=/dev/%s bs=1 skip=1120 count=4 2>/dev/null | od -An -tu4' % self.board.data_part).strip()
         if not inc.isdigit():
             fail('cannot read the ext4 feature flags of /data')
         if int(inc) & 0x10000 or int(inc) & 0x20000:
             fail("/data has an ext4 'encrypt' or 'casefold' feature that the 6.18 kernel cannot mount")
-        note('MISC: first 4 KiB zero; /data: ext4 (%s), no encrypt or casefold feature' % ('/dev/' + DATA_PART))
+        note('MISC: first 4 KiB zero; /data: ext4 (%s), no encrypt or casefold feature' % ('/dev/' + self.board.data_part))
         # TECHO5 runs from slot a or b, healthy, and nothing is on trial.
         self.record = self.store_record()
         active, state_a, state_b = self.record
         if active not in ('a', 'b'):
-            fail("/store/active says '%s': TECHO5 is not running from slot a or b. Install it with install-show.py first" % active)
+            fail("/store/active says '%s': TECHO5 is not running from slot a or b. Install it with %s first" % (active, self.board.installer))
         st = state_a if active == 'a' else state_b
         if st != 'good':
             fail("slot %s is '%s', not good: wait until it settles or fix it first" % (active, st or 'unreadable'))
@@ -907,9 +962,8 @@ class Install:
             if self.strict_text('cat %s.state 2>/dev/null || true' % d) != 'good':
                 continue
             if self.ok('{ [ -x %s/sbin/init ] || [ -L %s/sbin/init ]; } && '
-                       '[ -f %s/usr/share/techo5/kernel/boot-cronos.img ] && '
-                       '[ -f %s/usr/share/techo5/kernel/boot-cronos.img.sha256 ] && [ -f %s/etc/techo5/kernel-release ]'
-                       % (d, d, d, d, d)):
+                       '[ -f %s/%s ] && [ -f %s/%s.sha256 ] && [ -f %s/etc/techo5/kernel-release ]'
+                       % (d, d, d, self.board.slot_boot, d, self.board.slot_boot, d)):
                 return s
         return None
 
@@ -925,7 +979,7 @@ class Install:
             return
         lines = ['This unit chose 4.9 before, or this 6.18 kernel failed its trial on it (%s).' % '; '.join(found),
                  'Going on is your choice of 6.18: that earlier choice is cleared once 6.18 answers after the reboot.']
-        slot = self.slot_still_there()
+        slot = self.slot_still_there() if self.board.to618 else None
         if slot:
             lines.append('A 6.18 slot is still on the unit; on the unit, techo5 tools kernel restore --to-6.18 may be '
                          'quicker: stop here to use it.')
@@ -997,6 +1051,39 @@ class Install:
             note('the earlier 4.9 choice is cleared')
         return not errors
 
+    def check_product(self):
+        """The running 4.9 system names the board too, where the panel alone does not say enough."""
+        if self.board.product and not self.ok("grep -qx 'T5_PRODUCT=\"%s\"' /etc/techo5/device.conf" % self.board.product):
+            fail('/etc/techo5/device.conf on the unit does not say T5_PRODUCT="%s": this installer is for the %s only'
+                 % (self.board.product, self.board.name))
+
+    def know_own_49(self, im, ext, sha):
+        """On a board whose 4.9 boot image is built per unit: the image in the partition is this unit's own way back
+        when it is shaped as TECHO5's 4.9 one (the same rule as techo549 in echod, plus the kernel's banner)."""
+        if 'techo5=linux' not in im['cmdline'].split():
+            fail("the boot partition's image has no techo5=linux on its command line: it is not TECHO5's 4.9 boot "
+                 'image. Nothing was written')
+        if not image_version(ext).startswith('4.9.'):
+            fail("the boot partition's image is kernel '%s', not 4.9. Nothing was written" % (image_version(ext) or 'unknown'))
+        self.pins = {sha: "this unit's own 4.9 image"}
+
+    def record_own_49(self, sha):
+        """The unit's record of its own 4.9 image, without which the 6.18 daemon would not put it back."""
+        path = KDIR + '/' + OWN_49
+        self.put_text(path, sha)
+        self.drop_caches()
+        if self.read_checked(path) != sha + '\n':
+            fail('%s on the unit does not read back; nothing was flashed' % path)
+        note("recorded the unit's own 4.9 image in %s" % path)
+
+    def load_own_49(self):
+        """For --abort: the 4.9 images an earlier run recorded for this unit, on this computer and on the unit."""
+        texts = [self.read_checked(KDIR + '/' + OWN_49)]
+        kept = os.path.join(self.a.backups, self.serial, OWN_49)
+        if os.path.isfile(kept):
+            texts.append(open(kept).read())
+        self.pins = {t.strip(): "this unit's own 4.9 image" for t in texts if t and SHA_RE.match(t.strip())}
+
     def read_partition(self, dest):
         """The boot partition into a file, checked: 16 MiB, a boot image, one this installer pins."""
         rc, _ = self.unit.exec('cat %s' % BOOT_DEV, stdout=dest, timeout=1200)
@@ -1010,11 +1097,13 @@ class Install:
             fail('the boot image in the partition claims %d bytes' % im['extent'])
         ext = b[:im['extent']]
         sha = sha256_bytes(ext)
-        if sha not in PINNED_49:
+        if self.board.unit49:
+            self.know_own_49(im, ext, sha)
+        if sha not in self.pins:
             fail("the boot partition holds an image this installer does not know (%s, %d bytes): it is not "
                  "a 4.9 TECHO5 boot image from a release, so it could not be put back by the rollback. Nothing "
-                 "was written. If you installed TECHO5 with install-show.py from a release, report this hash "
-                 "on the issue tracker" % (sha, im['extent']))
+                 "was written. If you installed TECHO5 with %s from a release, report this hash "
+                 "on the issue tracker" % (sha, im['extent'], self.board.installer))
         return b, ext, sha
 
     def backup(self):
@@ -1042,7 +1131,7 @@ class Install:
         way = os.path.join(folder, 'way-back-4.9.img')
         part_file = full + '.new'
         b, ext, sha = self.read_partition(part_file)
-        if sha not in self.daemon_pins:
+        if not self.board.unit49 and sha not in self.daemon_pins:
             os.remove(part_file)
             fail("the 6.18 daemon in this root filesystem does not know this unit's 4.9 image (%s), so it could "
                  "not roll back to it. Use a newer release's files. Nothing was written" % sha[:12])
@@ -1085,6 +1174,11 @@ class Install:
                 f.write(ext)
             os.replace(way + '.part', way)
         self.verify_input(way, len(ext), sha)
+        if self.board.unit49:
+            kept = os.path.join(folder, OWN_49)
+            with open(kept + '.part', 'w') as f:
+                f.write(sha + '\n')
+            os.replace(kept + '.part', kept)
         self.full_file, self.way_file = full, way
         note('kept on this computer: %s, %s' % (full, way))
         # And on the unit, once; an existing one must be the pinned image already.
@@ -1106,6 +1200,8 @@ class Install:
         if not (self.boot_head_sha(len(ext)) == hash_file(way) == self.unit_sha(WAY_BACK) == sha):
             fail('the three copies of the 4.9 image do not agree; stopping before anything else is written')
         note('three copies agree: partition, %s, unit %s (%s)' % (way, WAY_BACK, sha[:12]))
+        if self.board.unit49:
+            self.record_own_49(sha)
 
     def verify_input(self, path, length, sha):
         """The exact file about to be streamed into the boot partition: its length and SHA-256, checked
@@ -1116,7 +1212,7 @@ class Install:
     # -------------------------------------------------------------- 3. vendor
 
     def vendor(self):
-        # install-show.py already put this unit's own vendor tree (speaker tuning, Wi-Fi and Bluetooth
+        # The 4.9 installer already put this unit's own vendor tree (speaker tuning, Wi-Fi and Bluetooth
         # firmware and drivers) into /store/vendor, and echod's 4.9 boot copies it into every slot; the
         # 6.18 init reads the firmware from /store/vendor too (sysinit-lib.sh sl_stage_fw) and the
         # audio tuning from the same tree. So nothing is written here, only checked.
@@ -1128,12 +1224,12 @@ class Install:
         theirs = self.text(cmd % ('/store/slots/%s/vendor' % act))
         if not ours:
             fail('/store/vendor/etc/audio-algorithms is empty or missing: 6.18 would play untuned. Install '
-                 'TECHO5 on this unit again with install-show.py (it keeps the unit\'s own tuning)')
+                 'TECHO5 on this unit again with %s (it keeps the unit\'s own tuning)' % self.board.installer)
         if ours != theirs:
             fail("/store/vendor's speaker tuning differs from slot %s's: look at the unit before going on" % act)
-        fw = self.text('find /store/vendor/firmware -type f -name "WIFI_RAM_CODE*" 2>/dev/null | wc -l')
-        if not fw.isdigit() or int(fw) == 0:
-            fail('/store/vendor/firmware has no WIFI_RAM_CODE*: 6.18 Wi-Fi needs it')
+        fw = self.text(self.board.wifi_count)
+        if not fw.isdigit() or int(fw) < self.board.wifi_need:
+            fail('/store/vendor/firmware has no %s: 6.18 Wi-Fi needs it' % self.board.wifi_what)
         note('vendor OK: %d tuning files, %s Wi-Fi firmware files' % (len(ours.split('\n')), fw))
 
     # -------------------------------------------------------------- 4. fpga
@@ -1143,7 +1239,7 @@ class Install:
         mod = importlib.util.module_from_spec(spec)
         sys.dont_write_bytecode = True
         spec.loader.exec_module(mod)
-        name = FPGA_NAME
+        name = self.board.fpga_name
         length, sha = mod.KNOWN[name]
         return name, length, sha
 
@@ -1174,8 +1270,8 @@ class Install:
             # swapped by any program on the unit between the copy and the run (4.9 has no protected_regular).
             self.put(f, '/run/' + name, 'the FPGA program')
             self.put(INSTALL_FPGA_FW, '/run/install-fpga-fw.sh', 'install-fpga-fw.sh')
-            rc, _ = self.unit.exec('sh /run/install-fpga-fw.sh /run/%s; rc=$?; rm -f /run/%s /run/install-fpga-fw.sh; exit $rc'
-                                   % (name, name), timeout=300)
+            rc, _ = self.unit.exec('sh /run/install-fpga-fw.sh %s/run/%s; rc=$?; rm -f /run/%s /run/install-fpga-fw.sh; exit $rc'
+                                   % ('' if self.board.key == 'cronos' else '--board %s ' % self.board.key, name, name), timeout=300)
             if rc != 0:
                 fail('install-fpga-fw.sh refused on the unit: the unit stays on 4.9')
             if self.unit_sha('%s/%s' % (FWDIR, name)) != sha:
@@ -1223,7 +1319,7 @@ class Install:
             'mv @S@.state.part @S@.state\n'
             'sync\n'
             'test "$(cat @S@.state)" = good'
-        ).replace('@S@', SLOT).replace('@STAGE@', STAGE).replace('@KEY@', ROOTFS_KEY)
+        ).replace('@S@', SLOT).replace('@STAGE@', STAGE).replace('@KEY@', self.board.rootfs_key)
         rc, _ = self.unit.exec(script, timeout=1200)
         self.unit.exec('rm -f %s' % STAGE)
         if rc != 0:
@@ -1302,7 +1398,7 @@ class Install:
             # An error, a lost connection or a timeout does not say whether the write is still going: until it is
             # positively stopped nothing is read back, restored or removed.
             fail('could not confirm that the write to the boot partition has stopped; the partition may be part '
-                 'written. Do NOT reboot. Run --abort (%s); if that fails: %s' % (self.abort_command(), RESCUE))
+                 'written. Do NOT reboot. Run --abort (%s); if that fails: %s' % (self.abort_command(), self.board.rescue))
         return rc
 
     def put_back(self):
@@ -1358,6 +1454,8 @@ class Install:
             fail('the seeded kernel state is gone or changed; nothing was written')
         if self.unit_sha(KDIR + '/prev.img') != self.way_sha:
             fail('prev.img is gone or changed; nothing was written')
+        if self.board.unit49 and self.read_checked(KDIR + '/' + OWN_49) != self.way_sha + '\n':
+            fail('%s/%s is gone or changed: 6.18 could not go back to 4.9; nothing was written' % (KDIR, OWN_49))
         self.verify_input(self.boot, self.boot_size, self.boot_sha)
         note('writing %d bytes to %s (Ctrl-C is ignored until the read-back is done)' % (self.boot_size, BOOT_DEV))
         with no_interrupt():
@@ -1371,7 +1469,7 @@ class Install:
                              'not be removed. Do NOT reboot. Run --abort (%s)' % self.abort_command())
                     fail('the write failed; the 4.9 image is back and verified and the kernel state removed. Nothing changed')
                 fail('the write failed AND the 4.9 image could not be put back; the boot partition is unknown. '
-                     'Do NOT reboot. Run --abort (%s); if that fails too: %s' % (self.abort_command(), RESCUE))
+                     'Do NOT reboot. Run --abort (%s); if that fails too: %s' % (self.abort_command(), self.board.rescue))
         note('flash OK: read-back matches %s. The unit has not been rebooted yet' % self.boot_sha[:12])
 
     # -------------------------------------------------------------- 8. reboot, wait, 9. check
@@ -1413,7 +1511,7 @@ class Install:
             self.sleep(POLL_SECONDS)
         fail('nothing answered within %d seconds. LOOK AT THE SCREEN. A boot that gets as far as the system and '
              'does not settle is put back to 4.9 by itself after three tries (give it time, then run this '
-             'again to check). %s%s' % (limit, RESCUE, self.pending_choice_text()))
+             'again to check). %s%s' % (limit, self.board.rescue, self.pending_choice_text()))
 
     def check(self):
         step('check')
@@ -1455,7 +1553,7 @@ class Install:
         print('\nDone. This unit now runs TECHO5 on Linux 6.18 (slot 618).')
         print('The kernel is on trial: it commits as good after about 5 minutes of a healthy run (daemon up,')
         print('hardware found, a network route). A boot that starts the system but never settles is put back to 4.9')
-        print('by itself after three tries; a dark or restarting screen is not, and needs the rescue (%s).' % RESCUE_LINK)
+        print('by itself after three tries; a dark or restarting screen is not, and needs the rescue (%s).' % self.board.rescue_link)
         print('To go back to 4.9 later: on the unit, techo5 tools kernel restore --to-4.9, then reboot.')
 
     # -------------------------------------------------------------- abort
@@ -1500,7 +1598,7 @@ class Install:
         # No state is removed before the partition reads back as the pinned 4.9 image, written or not.
         if self.safe_head_sha(length) != sha:
             fail('the boot partition does not read back as the 4.9 image; the kernel trial state was left as it is. '
-                 'Do NOT reboot. %s' % RESCUE)
+                 'Do NOT reboot. %s' % self.board.rescue)
         if not self.clear_state():
             fail('the kernel trial state could not be removed (or is still there); run --abort again')
         note('abort OK: the boot partition is the verified 4.9 image (read back), the kernel trial state is removed')
@@ -1513,13 +1611,13 @@ class Install:
             length = self.text('wc -c < %s' % WAY_BACK)
             if length.isdigit():
                 sha = self.unit_sha(WAY_BACK)
-                if sha in PINNED_49:
+                if sha in self.pins:
                     return 'unit', way, int(length), sha
             note("%s on the unit is not a pinned 4.9 image (or cannot be sized); using this computer's copy" % WAY_BACK)
         if not os.path.isfile(way):
-            fail('no verified 4.9 image to put back (none on the unit, and none in backups/%s). %s' % (self.serial, RESCUE))
+            fail('no verified 4.9 image to put back (none on the unit, and none in backups/%s). %s' % (self.serial, self.board.rescue))
         length, sha = os.path.getsize(way), hash_file(way)
-        if sha not in PINNED_49:
+        if sha not in self.pins:
             fail('the kept 4.9 image (%s, %d bytes) is not a pinned 4.9 image; not writing it' % (sha[:12], length))
         return 'host', way, length, sha
 
@@ -1533,18 +1631,21 @@ class Install:
         if not k.startswith('4.9.'):
             fail("the unit's kernel is '%s', need 4.9" % k)
         cmdline = self.run('cat /proc/cmdline', 'reading the command line')
-        if not any('_cronos_' in w for w in cmdline.split() if w.startswith('lcm=')):
-            fail('this is not a cronos (Echo Show 5 2nd gen)')
+        if not any(self.board.panel_ok(w) for w in cmdline.split() if w.startswith('lcm=')):
+            fail('this is not a %s (%s)' % (self.board.key, self.board.name))
+        self.check_product()
         part = self.part_by_name('boot')
         if part != BOOT_PART or self.run('cat /sys/class/block/%s/size' % BOOT_PART, 'size') != str(PART_SECTORS):
             fail('the boot partition is not %s with %d sectors' % (BOOT_PART, PART_SECTORS))
         self.serial, self.cid = self.unit_ident(cmdline)
         self.pin_host()
+        if self.board.unit49:
+            self.load_own_49()
 
     def reach_command(self, flag):
         """This tool's command line that reaches the same unit and backups again, with one more flag."""
         a = self.a
-        parts = ['python3', 'tools/install-cronos618.py', '--host', a.host]
+        parts = ['python3', self.board.script, '--host', a.host]
         for opt, val in (('--ssh-key', a.ssh_key), ('--ssh-host-key', getattr(a, 'ssh_host_key', None)),
                          ('--host618', getattr(a, 'host618', None)), ('--backups', a.backups),
                          ('--ssh', a.ssh if a.ssh != 'ssh' else None)):
@@ -1627,10 +1728,10 @@ class Install:
             fail('over the connection checked against the kept host key the unit is not the one first seen (kernel, '
                  'slot or eMMC id differ); nothing was changed')
         note('the unit is the one recorded in backups/%s (eMMC id, SSH host key); it runs %s from slot %s' % (self.serial, k, slot))
-        sumtxt = self.read_checked('/store/slots/%s/usr/share/techo5/kernel/boot-cronos.img.sha256' % slot)
+        sumtxt = self.read_checked('/store/slots/%s/%s.sha256' % (slot, self.board.slot_boot))
         sha = (sumtxt or '').split()[:1]
         if not sha or not SHA_RE.match(sha[0]):
-            fail("slot %s carries no readable boot-cronos.img.sha256; nothing was changed" % slot)
+            fail('slot %s carries no readable %s.sha256; nothing was changed' % (slot, self.board.boot_name))
         state = self.read_checked(KDIR + '/state')
         if state is None:
             fail('the unit has no kernel state: it cannot be told which kernel runs; nothing was changed')
@@ -1683,7 +1784,7 @@ class Install:
         except KeyboardInterrupt:
             if self.rebooting:
                 fail('stopped while waiting: the unit has been rebooted. Look at its screen. If it is back on 4.9, '
-                     'run %s; if it is dark or restarting: %s' % (self.abort_command(), RESCUE))
+                     'run %s; if it is dark or restarting: %s' % (self.abort_command(), self.board.rescue))
             if self.wrote:
                 fail('stopped. The unit may be part way through the install: do NOT reboot it. Put it back with: %s'
                      % self.abort_command())
@@ -1695,14 +1796,14 @@ class Install:
             print('\nDry run done: every check passed. Run again without --dry-run to install.')
 
 
-def parse_args(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def parse_args(argv=None, board=CRONOS, doc=None):
+    ap = argparse.ArgumentParser(description=doc or __doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--host', required=True, help="the unit's address (it must run TECHO5 on 4.9 with SSH on)")
-    ap.add_argument('--ssh-key', help='the private key whose public half the unit accepts (install-show.py --ssh-key)')
+    ap.add_argument('--ssh-key', help='the private key whose public half the unit accepts (%s --ssh-key)' % board.installer)
     ap.add_argument('--ssh-host-key', help='the unit\'s SSH host key, "<type> <base64>" (read it off the unit), to trust it from the first connection')
     ap.add_argument('--host618', help='where to look for the unit on 6.18 (default: the same address)')
     ap.add_argument('--release', default='latest', help='a release tag, or latest')
-    ap.add_argument('--boot-image', help="a 6.18 boot image you built (needs --boot-sha256) instead of the release's techo5-boot-cronos618-<version>.img")
+    ap.add_argument('--boot-image', help="a 6.18 boot image you built (needs --boot-sha256) instead of the release's " + board.boot_asset % '<version>')
     ap.add_argument('--boot-sha256', help='the SHA-256 you expect of --boot-image')
     ap.add_argument('--rootfs', help="a 6.18 root filesystem .tar.gz you built (needs --rootfs-sha256) instead of the release's")
     ap.add_argument('--rootfs-sha256', help='the SHA-256 you expect of --rootfs')
@@ -1733,8 +1834,8 @@ def parse_args(argv=None):
     return a
 
 
-def main(argv=None):
-    a = parse_args(argv)
+def main(argv=None, board=CRONOS, doc=None):
+    a = parse_args(argv, board, doc)
     unit = SshUnit(a.host, a.ssh_key, a.ssh, host_key=a.ssh_host_key)
     # Another address after the reboot has no key of its own to check: it is trusted on first sight, and the
     # eMMC id read there must be the unit's.
@@ -1743,7 +1844,7 @@ def main(argv=None):
     unit618 = (SshUnit(a.host618, a.ssh_key, a.ssh, host_key=a.ssh_host_key if a.finish_choice else None)
                if a.host618 else unit)
     try:
-        Install(a, unit, unit618).go()
+        Install(a, unit, unit618, board=board).go()
     finally:
         unit.close()
         unit618.close()
