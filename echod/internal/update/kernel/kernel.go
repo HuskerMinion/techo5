@@ -110,7 +110,8 @@ const (
 	// Rook is the Echo Spot on TECHO5's Linux 6.18: Cronos's story on another board (the boot
 	// partition, the slot's image as it is, written by Prepare with its slot, Apply doing nothing).
 	// Its 4.9 boot image is built per unit (install-spot.py, from the unit's own LineageOS boot image),
-	// so a pin in pinnedRook49 covers one unit only.
+	// so a pin in pinnedRook49 covers one unit only; any other Spot's is the one its 6.18 installer
+	// recorded on the unit (unit49File).
 	Rook
 )
 
@@ -123,6 +124,8 @@ type boardSpec struct {
 	pair618 bool
 	// pinned49 are the board's 4.9 boot images by their sha256 (a pointer: tests swap the map).
 	pinned49 *map[string]string
+	// unit49: the 4.9 image is built per unit, so the one the 6.18 installer recorded counts too.
+	unit49 bool
 	// boot618 tells TECHO5's 6.18 image for the board.
 	boot618 func(*image) bool
 	what    string // the board, for people
@@ -133,7 +136,7 @@ var boardSpecs = map[Board]boardSpec{
 	Skylight: {partition: "recovery", image: "boot-skylight.img", what: "the Skylight Calendar"},
 	Cronos: {partition: "boot", image: "boot-cronos.img", pair618: true, pinned49: &pinnedCronos49,
 		boot618: cronos618Boot, what: "the 2nd gen Show 5"},
-	Rook: {partition: "boot", image: "boot-rook.img", pair618: true, pinned49: &pinnedRook49,
+	Rook: {partition: "boot", image: "boot-rook.img", pair618: true, pinned49: &pinnedRook49, unit49: true,
 		boot618: rookBoot, what: "the Echo Spot"},
 }
 
@@ -428,11 +431,11 @@ func (p Paths) writeBoot(img []byte) error {
 		if err != nil {
 			return err
 		}
-		if err := p.Board.mayOverwrite(part); err != nil {
+		if err := p.mayOverwrite(part); err != nil {
 			if !p.exists("writing") {
 				return fmt.Errorf("the boot partition: %w; not writing it", err)
 			}
-			if ierr := p.Board.mayOverwrite(img); ierr != nil {
+			if ierr := p.mayOverwrite(img); ierr != nil {
 				return fmt.Errorf("the boot partition, left half written: the image to write: %w; not writing it", ierr)
 			}
 			Log("the boot partition holds a write of ours that did not finish; writing a checked image over it")
@@ -863,7 +866,7 @@ func Clear(p Paths) error {
 	// past the guard, and a partition that holds something unknown after a rescue can only ever get a
 	// checked image from it.
 	if p.exists("writing") {
-		if part, err := p.readBoot(); err == nil && p.Board.mayOverwrite(part) == nil {
+		if part, err := p.readBoot(); err == nil && p.mayOverwrite(part) == nil {
 			if err := os.Remove(p.file("writing")); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -891,7 +894,7 @@ func (p Paths) restore() error {
 	}
 	// The 4.9 image on the 6.18 pair's boards has a header id that does not verify (its builder's
 	// own); it is accepted by its sha256 over its own length, when that is one pinned for the board.
-	pinned := p.Board.pair618() && p.Board.pinned49(sha(prev)) != "" && len(prev) == im.extent
+	pinned := p.Board.pair618() && p.valid49(prev)
 	if !pinned && !im.idOK() {
 		return errors.New("the kept previous kernel is not a whole boot image; not writing it")
 	}
@@ -1087,7 +1090,7 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	if bytes.Equal(part[:cur.extent], img) {
 		return false, nil
 	}
-	if err := p.Board.mayOverwrite(part); err != nil {
+	if err := p.mayOverwrite(part); err != nil {
 		return false, fmt.Errorf("the %s partition: %w; not touching it", p.Board.Partition(), err)
 	}
 	prev := part[:cur.extent]
@@ -1154,7 +1157,7 @@ func (p Paths) readKept(name string) (b []byte, exists bool, err error) {
 // RestoreTo49's own check (valid49). When it does not (missing, damaged, unpinned) and a verified 4.9
 // image is at hand (the partition's, or the one the install seeded in prev.img), that image is written
 // to way-back-4.9.img and read back before anything else changes. With neither, prev.img must hold
-// something this code can tell (Board.knownPrev): anything else may be the unit's own 4.9 image with
+// something this code can tell (Paths.knownPrev): anything else may be the unit's own 4.9 image with
 // no pin for it (the Spot's is built per unit), its only copy on the unit, and nothing is written.
 // A kept file that cannot be read (other than missing) refuses.
 func (p Paths) keep49Before(prev []byte) error {
@@ -1166,14 +1169,14 @@ func (p Paths) keep49Before(prev []byte) error {
 	if err != nil {
 		return fmt.Errorf("%w; nothing is written until it can be read", err)
 	}
-	if wayThere && p.Board.valid49(way) {
+	if wayThere && p.valid49(way) {
 		return nil
 	}
 	var seed []byte
 	switch {
-	case p.Board.valid49(prev):
+	case p.valid49(prev):
 		seed = prev
-	case oldThere && p.Board.valid49(old):
+	case oldThere && p.valid49(old):
 		seed = old
 	}
 	if seed != nil {
@@ -1184,12 +1187,12 @@ func (p Paths) keep49Before(prev []byte) error {
 			return fmt.Errorf("keeping the 4.9 kernel: %w", err)
 		}
 		back, _, err := p.readKept("way-back-4.9.img")
-		if err != nil || !bytes.Equal(back, seed) || !p.Board.valid49(back) {
+		if err != nil || !bytes.Equal(back, seed) || !p.valid49(back) {
 			return fmt.Errorf("keeping the 4.9 kernel: way-back-4.9.img does not read back as written (%v); nothing more is written", err)
 		}
 		return nil
 	}
-	if oldThere && !p.Board.knownPrev(old) {
+	if oldThere && !p.knownPrev(old) {
 		return fmt.Errorf("prev.img (%s) is neither TECHO5's 6.18 kernel for %s nor a pinned 4.9 boot image, "+
 			"and no pinned 4.9 image is kept apart (way-back-4.9.img): it may be this unit's only 4.9 kernel, so nothing is "+
 			"written over it until its 4.9 image is pinned", sha(old), p.Board.spec().what)
@@ -1221,7 +1224,7 @@ func RestoreTo49(p Paths) error {
 		if err != nil {
 			continue
 		}
-		if !p.Board.valid49(b) {
+		if !p.valid49(b) {
 			if n == "way-back-4.9.img" {
 				why = errors.New("way-back-4.9.img is not a pinned 4.9 image; not writing it")
 			}

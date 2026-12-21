@@ -223,7 +223,7 @@ func TestRookImageIsToldByItsDeviceTree(t *testing.T) {
 func TestCronosRefusesARookImage(t *testing.T) {
 	rook := mkRookImage(t, "6.18 spot")
 	cur := mkCronosImage(t, "6.18.a", cronos618Cmdline, true)
-	if err := Cronos.mayOverwrite(rook); err == nil {
+	if err := (Paths{Board: Cronos}).mayOverwrite(rook); err == nil {
 		t.Fatal("a cronos may overwrite a Spot image")
 	}
 	// Not written over: a partition holding a Spot image.
@@ -611,5 +611,66 @@ func TestPrepareUsesAValidWayBackAsBefore(t *testing.T) {
 				t.Fatal("the new kernel is not in the partition")
 			}
 		})
+	}
+}
+
+// A Spot whose 4.9 image is no built-in pin, moved to 6.18 by the installer, which recorded the image's sum:
+// the first update keeps that image apart, and the way back writes it.
+func TestRookGoesBackToItsOwnRecorded49(t *testing.T) {
+	old49 := mkRook49Image(t, "4.9 of another Spot")
+	first, next := mkRookImage(t, "6.18.a"), mkRookImage(t, "6.18.b")
+	r := newRookRig(t, first, old49)
+	if r.p.valid49(old49) {
+		t.Fatal("an unrecorded 4.9 image counts as the unit's own")
+	}
+	writeFile(r.p.file(unit49File), []byte(sha(old49)+"\n"))
+	if ok, err := Prepare(r.p, rookSlotWith(t, next), "618"); err != nil || !ok {
+		t.Fatalf("Prepare = %v, %v", ok, err)
+	}
+	if b, _ := os.ReadFile(r.p.file("way-back-4.9.img")); !bytes.Equal(b, old49) {
+		t.Fatal("the 4.9 image was not kept apart")
+	}
+	if err := RestoreTo49(r.p); err != nil || !r.holds(old49) {
+		t.Fatalf("RestoreTo49 = %v; 4.9 in the partition: %v", err, r.holds(old49))
+	}
+	// A failed first trial puts it back as well (prev.img is the 4.9 image then).
+	r = newRookRig(t, first, old49)
+	writeFile(r.p.file(unit49File), []byte(sha(old49)+"\n"))
+	if err := r.p.restore(); err != nil || !r.holds(old49) {
+		t.Fatalf("restore = %v", err)
+	}
+}
+
+// What the record does not vouch for: another image, a damaged one, one not shaped as TECHO5's 4.9 image
+// whatever its sum, a record that is not exactly one sum, and any image on a cronos.
+func TestRecorded49Refusals(t *testing.T) {
+	old49 := mkRook49Image(t, "4.9")
+	lineage := mkImageWithKernel([]byte("kernel"), "l", strings.Replace(cronos49Cmdline, " techo5=linux", "", 1), false)
+	r := newRookRig(t, mkRookImage(t, "6.18"), nil)
+	put := func(s string) { writeFile(r.p.file(unit49File), []byte(s)) }
+	put(sha(old49) + "\n")
+	damaged := bytes.Clone(old49)
+	damaged[page+20] ^= 1
+	for name, img := range map[string][]byte{"another": mkRook49Image(t, "other"), "damaged": damaged,
+		"longer": append(bytes.Clone(old49), 0), "not an image": []byte("x")} {
+		if r.p.valid49(img) {
+			t.Errorf("%s: taken as the unit's 4.9 image", name)
+		}
+	}
+	put(sha(lineage) + "\n")
+	if r.p.valid49(lineage) {
+		t.Error("a LineageOS image was taken as TECHO5's 4.9 image")
+	}
+	for _, s := range []string{"", "\n", sha(old49)[:63], sha(old49) + " x\n", sha(old49) + "\n" + sha(lineage) + "\n", sha(old49) + "\r\n"} {
+		put(s)
+		if r.p.valid49(old49) {
+			t.Errorf("record %q was taken", s)
+		}
+	}
+	c := mkCronosImage(t, "4.9 unpinned", cronos49Cmdline, false)
+	cr := newCronosRig(t, mkCronosImage(t, "6.18", cronos618Cmdline, true), c)
+	writeFile(cr.p.file(unit49File), []byte(sha(c)+"\n"))
+	if cr.p.valid49(c) || cr.p.mayOverwrite(c) == nil {
+		t.Error("a cronos took a recorded image; it has pins only")
 	}
 }

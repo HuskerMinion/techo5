@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 )
 
@@ -315,8 +317,8 @@ var pinnedCronos49 = map[string]string{
 // pinnedRook49 are the 4.9 boot images of Echo Spots the kernel package may put back and write over,
 // by the sha256 of the image at its own length, as pinnedCronos49 is. The Spot's 4.9 image is built
 // per unit (install-spot.py builds it from the unit's own LineageOS boot image, its header and kernel,
-// with the release's rescue initramfs), so a pin covers one unit only: another Spot needs its own
-// line, or a fleet rule, before it takes a 6.18 update.
+// with the release's rescue initramfs), so a pin covers one unit only: any other Spot's image
+// is known by the sum its 6.18 installer recorded on it (unit49File).
 var pinnedRook49 = map[string]string{
 	// The desk Spot's boot partition on 4.9, 13,015,040 bytes (header extent: kernel 7,014,198 and
 	// ramdisk 5,997,696 at 2048-byte pages) of the 16 MiB partition whose own sha256 is cbc5b2467dcf...;
@@ -325,40 +327,69 @@ var pinnedRook49 = map[string]string{
 }
 
 // cronosMayOverwrite says whether a cronos boot partition holds something a kernel may be written
-// over (Board.mayOverwrite for Cronos).
-func cronosMayOverwrite(part []byte) error { return Cronos.mayOverwrite(part) }
+// over (Paths.mayOverwrite for Cronos).
+func cronosMayOverwrite(part []byte) error { return Paths{Board: Cronos}.mayOverwrite(part) }
 
 // mayOverwrite says whether the board's boot partition holds something a kernel may be written over:
 // TECHO5's 6.18 image for the board (id right), or a 4.9 image pinned for the board at its own length.
-func (b Board) mayOverwrite(part []byte) error {
+func (p Paths) mayOverwrite(part []byte) error {
 	im, err := parseImage(part)
 	if err != nil {
 		return err
 	}
-	if b.pinned49(sha(part[:im.extent])) != "" {
+	if p.valid49(part[:im.extent]) {
 		return nil
 	}
-	if b.is618(im) && im.idOK() {
+	if p.Board.is618(im) && im.idOK() {
 		return nil
 	}
 	return errors.New("it holds neither TECHO5's 6.18 kernel nor a pinned 4.9 boot image")
 }
 
-// valid49 is whether img is a 4.9 boot image pinned for the board, at exactly its own length: what
+// valid49 is whether img is a 4.9 boot image pinned for the board, or this unit's own recorded one (unit49File), at exactly its own length: what
 // RestoreTo49 writes back, and what Prepare trusts as way-back-4.9.img.
-func (b Board) valid49(img []byte) bool {
-	im, err := parseImage(img)
-	return err == nil && len(img) == im.extent && b.pinned49(sha(img)) != ""
-}
-
-// knownPrev is whether a kept previous image (prev.img, at its own length) is one the board's way back
-// can tell: a 4.9 image pinned for the board, or TECHO5's 6.18 image for it with its id right.
-func (b Board) knownPrev(img []byte) bool {
+func (p Paths) valid49(img []byte) bool {
 	im, err := parseImage(img)
 	if err != nil || len(img) != im.extent {
 		return false
 	}
-	return b.valid49(img) || (b.is618(im) && im.idOK())
+	sum := sha(img)
+	return p.Board.pinned49(sum) != "" || (sum == p.unit49() && techo549(im))
+}
+
+// unit49File holds the sha256 of this unit's own 4.9 boot image, at its own length, on a board whose
+// 4.9 image is built per unit (the Echo Spot). The 6.18 installer writes it, once it has read the image
+// from the boot partition and checked it against the copy it keeps on the computer; nothing here writes
+// it. It keeps a damaged or foreign image from being written back, as a pin does; it is no defense
+// against root on the unit, who can write the boot partition anyway.
+const unit49File = "unit-4.9.sha256"
+
+// unit49 is the sum in unit49File, or "" when the board has none or the file is not exactly one sum.
+func (p Paths) unit49() string {
+	if !p.Board.spec().unit49 || p.Dir == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p.file(unit49File))
+	if s := strings.TrimSuffix(string(b), "\n"); err == nil && isSum(s) {
+		return s
+	}
+	return ""
+}
+
+// techo549 is whether im is shaped as the 4.9 image install-spot.py builds: header version 0, 2048-byte
+// pages, and TECHO5's own word on the command line, which no 6.18 image and no LineageOS image carries.
+func techo549(im *image) bool {
+	return im.version == 0 && im.page == 2048 && slices.Contains(im.cmdline(), "techo5=linux")
+}
+
+// knownPrev is whether a kept previous image (prev.img, at its own length) is one the board's way back
+// can tell: a 4.9 image pinned for the board, or TECHO5's 6.18 image for it with its id right.
+func (p Paths) knownPrev(img []byte) bool {
+	im, err := parseImage(img)
+	if err != nil || len(img) != im.extent {
+		return false
+	}
+	return p.valid49(img) || (p.Board.is618(im) && im.idOK())
 }
 
 // checkShippedCronos is checkShipped618 for Cronos.
