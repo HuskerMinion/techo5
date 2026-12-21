@@ -2333,8 +2333,16 @@ func (d *Display) styleSwipe() bool {
 	return styleSwipeOn() && idle && up && !sheet && !camera && d.onClock() && !d.answerUp(time.Now())
 }
 
-// favorite saves what is playing to favorites, and marks the star once it is saved.
+// favorite saves what is playing to favorites, and marks the star once it is saved. A track Music
+// Assistant has said about is added to its favorites or, with the star filled, taken out (star_ma.go).
 func (d *Display) favorite() {
+	if handled, _, err := maStarPress(favKey(home.Get().Radio())); handled {
+		if err != nil {
+			slog.Warn("changing the favorite failed", "err", err)
+		}
+		d.wake()
+		return
+	}
 	if err := home.Get().FavoriteNow(); err != nil {
 		slog.Warn("saving to favorites failed", "err", err)
 		return
@@ -3691,6 +3699,10 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.faved = d.favedKey != "" && d.favedKey == favKey(s.radio)
 	if s.nowPlaying || s.strip {
+		// Music Assistant's own word on the track, when it has one (star_ma.go).
+		if known, fav := d.maStarNow(s.radio, favKey(s.radio)); known {
+			s.faved = fav
+		}
 		// The Library button, on the page and in the strip both.
 		s.libraryWord = nowPlayingLibraryWord()
 		s.queue = queueShown(s.libraryWord, s.radio)

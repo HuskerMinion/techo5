@@ -139,6 +139,8 @@ type roundScene struct {
 	radioSel   int
 	radar      home.RadarView
 	radarOn    bool
+	// faved is whether the music face's star is filled (display_spot_strip.go).
+	faved bool
 
 	camera     home.CameraView
 	showCamera bool

@@ -26,21 +26,35 @@ func onStar(x, y int) bool {
 	return dx*dx+dy*dy <= (starR+8)*(starR+8)
 }
 
-// favoriteSpot saves what is playing to favorites, and fills the star in once it is saved.
+// favoriteSpot saves what is playing to favorites, and fills the star in once it is saved. A track Music
+// Assistant has said about is added to its favorites or, with the star filled, taken out (star_ma.go).
 func (d *Display) favoriteSpot() {
+	if handled, _, err := maStarPress(spotStarKey(home.Get().Radio())); handled {
+		if err != nil {
+			slog.Warn("changing the favorite failed", "err", err)
+		}
+		d.wake()
+		return
+	}
 	if err := home.Get().FavoriteNow(); err != nil {
 		slog.Warn("saving to favorites failed", "err", err)
 		return
 	}
-	rd := home.Get().Radio()
-	spotFaved.Store(rd.Title + "\x00" + rd.Now)
+	spotFaved.Store(spotStarKey(home.Get().Radio()))
 	d.wake()
 }
 
-// spotStarFilled is whether the star was pressed for this track.
-func spotStarFilled(rd home.Radio) bool {
+// spotStarKey is the track the star is pressed for.
+func spotStarKey(rd home.Radio) string { return rd.Title + "\x00" + rd.Now }
+
+// spotStarFilled is whether the star is filled for this track: Music Assistant's favorite when it has
+// said about the track (star_ma.go), else whether the star was pressed for it.
+func (d *Display) spotStarFilled(rd home.Radio) bool {
+	if known, fav := d.maStarNow(rd, spotStarKey(rd)); known {
+		return fav
+	}
 	k, _ := spotFaved.Load().(string)
-	return k != "" && k == rd.Title+"\x00"+rd.Now
+	return k != "" && k == spotStarKey(rd)
 }
 
 // starMark fills a five-pointed star as a fan of triangles from its middle.

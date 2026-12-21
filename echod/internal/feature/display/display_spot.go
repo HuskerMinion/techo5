@@ -2076,6 +2076,9 @@ func (d *Display) frame() (next time.Duration) {
 		s.nowPlaying = false
 	}
 	d.noteModes(s.nowPlaying, s.radio.Modes)
+	if s.nowPlaying {
+		s.faved = d.spotStarFilled(s.radio)
+	}
 	if s.nowPlaying || (s.menuOpen && s.menuMode == modeRadio) {
 		if rows := radioRows(s.radio, s.playing || s.paused); s.radioSel >= len(rows) || s.radioSel < 0 {
 			s.radioSel = min(max(s.radioSel, 0), max(len(rows)-1, 0))

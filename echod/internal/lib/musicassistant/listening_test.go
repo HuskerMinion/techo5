@@ -155,6 +155,24 @@ func TestTheQueuesListeningCalls(t *testing.T) {
 	if (QueueNow{MediaType: "track"}).SpokenWord() {
 		t.Error("a track was taken for spoken word")
 	}
+	if now.Favorite {
+		t.Error("an item the queue does not mark was taken for a favorite")
+	}
+}
+
+// The queue's item carries whether it is one of the library's favorites.
+func TestNowCarriesTheFavorite(t *testing.T) {
+	c, _ := listenServer(t, map[string]string{
+		"player_queues/get": `{"queue_id":"q1","active":true,"state":"playing",
+			"current_item":{"queue_item_id":"x","name":"Song","media_item":{"item_id":"9","provider":"library","media_type":"track","uri":"library://track/9","name":"Song","favorite":true}}}`,
+	})
+	now, err := c.Now(context.Background(), "q1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !now.Favorite || now.MediaType != "track" || now.URI != "library://track/9" {
+		t.Errorf("now = %+v", now)
+	}
 }
 
 // An audiobook's details are read as the server sends them: narrators as names or artists, the

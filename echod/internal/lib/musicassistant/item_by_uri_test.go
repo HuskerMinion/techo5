@@ -45,3 +45,37 @@ func TestItemByURI(t *testing.T) {
 		t.Errorf("mapping 1: %+v", it.Mappings[1])
 	}
 }
+
+// EntryByURI reads the library's own item for a service's address, with its favorite and library URI,
+// which removing the favorite takes; a favorite the server sends as null (cleared) is no favorite.
+func TestEntryByURIFavorite(t *testing.T) {
+	answer := `{"item_id":"52","provider":"library","name":"Song","uri":"library://track/52","media_type":"track","favorite":true}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var c struct {
+			Command string         `json:"command"`
+			Args    map[string]any `json:"args"`
+		}
+		_ = json.Unmarshal(body, &c)
+		if c.Command != "music/item_by_uri" || c.Args["uri"] != "plex--a1://track/7" {
+			t.Errorf("asked %q with %v", c.Command, c.Args)
+		}
+		io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+	c := Client{URL: srv.URL, Token: "t"}
+	e, err := c.EntryByURI(context.Background(), "plex--a1://track/7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.Favorite || e.URI != "library://track/52" || e.MediaType != "track" {
+		t.Errorf("entry = %+v", e)
+	}
+	if id, ok := LibraryID(e); !ok || id != "52" {
+		t.Errorf("library id = %q, %v", id, ok)
+	}
+	answer = `{"item_id":"52","provider":"library","uri":"library://track/52","media_type":"track","favorite":null}`
+	if e, err = c.EntryByURI(context.Background(), "plex--a1://track/7"); err != nil || e.Favorite {
+		t.Errorf("a cleared favorite: %+v, %v", e, err)
+	}
+}

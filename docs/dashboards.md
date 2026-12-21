@@ -312,6 +312,11 @@ grayed out, and a line at the top says so.
   an episode for the same, its details, Play next and Add to queue.
 - While an audiobook or a podcast episode plays, Now Playing and the music strip have back and
   forward 30 seconds in place of previous and next, and a speed button (0.75× to 2×).
+- While Music Assistant music plays on the device, the star on Now Playing and the music strip (and
+  on the Echo Spot's music face) shows whether the track is one of Music Assistant's favorites, for
+  the user the device's token belongs to, and is filled when it is. Tap an empty star to add the track
+  to the favorites, and a filled one to take it out. For other music, and for a player followed from
+  another room, the star saves what plays as before and fills in once saved.
 
 **What it needs**
 

@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"log/slog"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -117,22 +116,6 @@ func (d *Display) spokenWord(rd home.Radio, paused bool, now time.Time) (bool, f
 	}
 	on := q.SpokenWord() && q.Active && q.State == want && s.named
 	return on, max(q.Speed, 0.5)
-}
-
-// spokenNames is whether title, what the page shows playing, names the queue's item: its name or the
-// queue's name for it, either holding the other (a chapter's title can carry the book's, or the other
-// way round), ignoring case.
-func spokenNames(q musicassistant.QueueNow, title string) bool {
-	t := strings.ToLower(strings.TrimSpace(title))
-	if t == "" {
-		return false
-	}
-	for _, n := range []string{q.Name, q.ItemName} {
-		if n = strings.ToLower(strings.TrimSpace(n)); n != "" && (strings.Contains(n, t) || strings.Contains(t, n)) {
-			return true
-		}
-	}
-	return false
 }
 
 // spokenWhere is the player and queue the last answer was for.

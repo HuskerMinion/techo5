@@ -112,6 +112,16 @@ func (c Client) ItemByURI(ctx context.Context, uri string) (Item, error) {
 	return out, err
 }
 
+// EntryByURI is the item the server knows by uri as an entry. For a service's address
+// ("plex--a1://track/7") the server answers with the library's own item when the library holds it, so
+// its Favorite is the library's (this token's user's) and its URI the library's, which removing a
+// favorite needs (SetFavorite).
+func (c Client) EntryByURI(ctx context.Context, uri string) (Entry, error) {
+	var out Entry
+	err := c.do(ctx, "music/item_by_uri", map[string]any{"uri": uri}, &out)
+	return out, err
+}
+
 // From is whether the item is on the service with this instance id or domain, by where it is held,
 // the services it is mapped to, or its URI's scheme (a service's own items are "ytmusic--a1://...").
 // An instance id is its domain, "--" and a suffix, so a domain alone matches its instances too.

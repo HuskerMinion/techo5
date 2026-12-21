@@ -556,11 +556,14 @@ template:
 
 Then pass `sensor.radio_now` as `now` in `home_radio`.
 
-**The star on the player.** Tapping the star while a station plays saves it to your favorites. The
-device does that by calling a script named exactly `script.radio_favorite_add_station`, with one
-field, `station` (the station's name), using the Home Assistant token. Nothing creates the script;
-without it the screen says "Couldn't save the station" and names the script, and the log says
-`saving to favorites failed` with a `400`. This one adds the station to the favorites `input_select`:
+**The star on the player.** For Music Assistant music on a device with Music Assistant set up, the
+star shows and toggles Music Assistant's favorite for the track instead (see
+[Music library](dashboards.md#music-library)). Otherwise, tapping the star while a station plays
+saves it to your favorites. The device does that by calling a script named exactly
+`script.radio_favorite_add_station`, with one field, `station` (the station's name), using the Home
+Assistant token. Nothing creates the script; without it the screen says "Couldn't save the station"
+and names the script, and the log says `saving to favorites failed` with a `400`. This one adds the
+station to the favorites `input_select`:
 
 ```yaml
 radio_favorite_add_station:

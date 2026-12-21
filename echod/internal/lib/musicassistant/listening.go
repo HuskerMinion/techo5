@@ -118,6 +118,10 @@ type QueueNow struct {
 	MediaType, URI, Name, ItemName string
 	// Speed is how fast it plays, 1 for as recorded.
 	Speed float64
+	// Favorite is whether the item is one of the library's favorites as the queue has it, which is as
+	// it was when the item was queued, and false for a service's own item that the library holds:
+	// EntryByURI on URI has the library's word for it now.
+	Favorite bool
 }
 
 // SpokenWord is whether what plays is an audiobook or a podcast episode, which skip and speed are for.
@@ -148,6 +152,7 @@ func (c Client) Now(ctx context.Context, queueID string) (QueueNow, error) {
 		var e Entry
 		_ = e.UnmarshalJSON(q.Current.MediaItem)
 		out.MediaType, out.URI, out.Name, out.ItemName = e.MediaType, e.URI, e.Name, q.Current.Name
+		out.Favorite = e.Favorite
 		if out.MediaType == "" {
 			out.MediaType = q.Current.MediaType
 		}
