@@ -3,10 +3,16 @@
 package all
 
 import (
+	"github.com/HuskerMinion/techo5/echod/internal/feature/clockdisplay"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
+
+// The clock display's entities are put up where the Echo Dot 4th gen with clock's readout is found at run
+// time (feature/clockdisplay), on any Dot build. A test machine has none: the inventory is taken as on a
+// unit that has one, so a clock display that stopped registering is caught.
+func init() { clockdisplay.Here = func() bool { return true } }
 
 // notOnThisDevice is what the Echo Dot does not put up: it has no screen and no camera.
 var notOnThisDevice = append([]string{
@@ -31,7 +37,12 @@ var notOnThisDevice = append([]string{
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
 // louder_top_volume is put up where a tuning set has a lift for it (hardware/speaker/louder_top.go):
 // the Dot 2nd gen's, not the Dot 3rd gen's (donut), which plays untuned.
-var deviceSpecific = append(append(append(append(append(append(append(actionButton(), "airplay", "airplay_sets_volume", "spotify_connect"), speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...), boardTemp()...)
+var deviceSpecific = append(append(append(append(append(append(append(append(actionButton(), "airplay", "airplay_sets_volume", "spotify_connect"), speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...), boardTemp()...), clockDisplay...)
+
+// clockDisplay is the Echo Dot 4th gen with clock's readout (feature/clockdisplay): on, brightness,
+// adaptive brightness, and its 12 or 24 hours, the screen's setting, which the Dot has no
+// screen_clock_format for.
+var clockDisplay = []string{"clock_display", "clock_display_brightness", "clock_display_adaptive_brightness", "clock_display_format"}
 
 // speakerGain is speaker_gain where the build's path carries it. On the Echo Dot 4th gen it is the
 // TAS5805M's own control (hardware/speaker/gain.go), put up only where the amplifier is listed on i2c,

@@ -26,6 +26,7 @@ import (
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/camstream"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/cjkfont"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/clap"
+	_ "github.com/HuskerMinion/techo5/echod/internal/feature/clockdisplay"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/deck"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/detect"
