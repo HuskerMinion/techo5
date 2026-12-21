@@ -33,6 +33,7 @@ type weatherFeed struct {
 	at   time.Time
 	held *addonapi.Weather // the latest since, waiting for weatherEvery to pass
 	wait *time.Timer
+	gen  uint64 // the timer's own number: one that fired after it was stopped finds another and does nothing
 }
 
 // weatherGet is weather.get's answer.
@@ -68,15 +69,22 @@ func (s *Server) WeatherChanged(w addonapi.Weather) {
 	held := w
 	f.held = &held
 	if f.wait == nil {
-		f.wait = time.AfterFunc(max(weatherEvery-now.Sub(f.at), 0), s.weatherFlush)
+		f.gen++
+		gen := f.gen
+		f.wait = time.AfterFunc(max(weatherEvery-now.Sub(f.at), 0), func() { s.weatherFlush(gen) })
 	}
 	f.mu.Unlock()
 }
 
 // weatherFlush sends the weather held back for weatherEvery, unless it came back to what was sent.
-func (s *Server) weatherFlush() {
+func (s *Server) weatherFlush(gen uint64) {
 	f := &s.weather
 	f.mu.Lock()
+	if f.wait == nil || f.gen != gen {
+		// stopped by ForgetWeather after it fired, perhaps with another wait armed since: that one is not ours
+		f.mu.Unlock()
+		return
+	}
 	held := f.held
 	f.held, f.wait = nil, nil
 	if held == nil {

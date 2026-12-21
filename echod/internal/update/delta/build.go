@@ -238,7 +238,9 @@ func (b *Builder) Blob(s Step, r io.Reader) error {
 	}
 	d, err := NewDecoder(src)
 	if err != nil {
-		return err
+		// zstd reads nothing until the first Read: this is the decoder's own setup, a local failure, not a
+		// download the fetcher should try again (a blob that will not decompress is decodeError, in write)
+		return Local(err)
 	}
 	defer d.Close()
 	if err := b.write(s.Entry, decoding{d}); err != nil {

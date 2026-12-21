@@ -15,7 +15,7 @@ import (
 
 // fakeWeather is the fake's weather now: Fahrenheit, from the device's own provider, a few hours around
 // the time of the day it is.
-func (d *fake) fakeWeather(temp float64, off bool, now time.Time) addonapi.Weather {
+func (d *fake) fakeWeather(temp float64, off bool, units string, now time.Time) addonapi.Weather {
 	if off {
 		return addonapi.Weather{}
 	}
@@ -29,7 +29,7 @@ func (d *fake) fakeWeather(temp float64, off bool, now time.Time) addonapi.Weath
 		}
 		return w
 	}
-	return addonapi.Weather{Available: true, Units: d.locale.Units, Updated: now.Add(-10 * time.Minute).Format(time.RFC3339),
+	return addonapi.Weather{Available: true, Units: units, Updated: now.Add(-10 * time.Minute).Format(time.RFC3339),
 		Source:  addonapi.WeatherDevice,
 		Current: &addonapi.WeatherCurrent{Condition: "partlycloudy", Temperature: &temp, Humidity: &humidity},
 		Today:   &addonapi.WeatherToday{High: &hi, Low: &lo, RainChance: &rain},
@@ -39,9 +39,9 @@ func (d *fake) fakeWeather(temp float64, off bool, now time.Time) addonapi.Weath
 // Weather is the fake device's weather (serve.WeatherReader).
 func (d *fake) Weather() addonapi.Weather {
 	d.mu.Lock()
-	temp, off := d.weatherTemp, d.weatherOff
+	temp, off, units := d.weatherTemp, d.weatherOff, d.locale.Units // the locale command changes it under d.mu
 	d.mu.Unlock()
-	return d.fakeWeather(temp, off, time.Now())
+	return d.fakeWeather(temp, off, units, time.Now())
 }
 
 var _ serve.WeatherReader = (*fake)(nil)

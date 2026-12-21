@@ -311,6 +311,28 @@ func TestRestoreTo618FailureLeavesTheUnitAsItWas(t *testing.T) {
 }
 
 // A power cut after any step leaves 4.9 or a 6.18 kernel on trial, and the command runs again.
+func TestRestoreTo618RetryThatFailsKeepsTheLeftoverTrialsSlot(t *testing.T) {
+	// a run cut off after its state, then run again in the same boot, and this time the slot step fails: the
+	// leftover trial keeps the prev-slot it had (the update hold and Clear read it), not a trial without one
+	r := newRig618(t)
+	writeFile(r.p.file(chose49), []byte("x\n"))
+	writeFile(r.p.file("prev.img"), r.old49)
+	writeFile(r.p.file("prev.sha256"), []byte(sha(r.old49)+"\n"))
+	writeFile(r.p.file("prev-slot"), []byte("a\n"))
+	r.p.writeState(state{kind: "trial", tries: Tries, written: sha(r.k618), length: len(r.k618), shipped: sha(r.k618)})
+	Make618Next = func(string) error { return errors.New("store is read-only") }
+	if err := RestoreTo618(r.p); err == nil {
+		t.Fatal("went on without a slot")
+	}
+	b, err := os.ReadFile(r.p.file("prev-slot"))
+	if err != nil || string(b) != "a\n" || readState(t, r.p).kind != "trial" || !r.holds(r.old49) {
+		t.Fatalf("prev-slot %q (%v), state %q", b, err, readState(t, r.p).kind)
+	}
+	if !BackTo618Unfinished(r.p) {
+		t.Fatal("the leftover trial no longer reads as an unfinished way back to 6.18")
+	}
+}
+
 func TestRestoreTo618PowerCutBetweenSteps(t *testing.T) {
 	for _, step := range []string{"after files", "after state", "after slot"} {
 		r := newRig618(t)

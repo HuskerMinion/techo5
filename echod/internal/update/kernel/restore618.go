@@ -279,6 +279,17 @@ func RestoreTo618(p Paths) error {
 		return fmt.Errorf("the 4.9 choice (%s) cannot be read: %w", chose49, err)
 	}
 
+	// prev-slot as it is now, put back as it was if a later step fails: a retry over a trial an interrupted run
+	// left has one, and that trial needs it (BackTo618Unfinished, Clear) until it is settled or dropped.
+	oldPrev, oldPrevErr := os.ReadFile(p.file("prev-slot"))
+	putPrevBack := func() {
+		if oldPrevErr == nil {
+			writeFile(p.file("prev-slot"), oldPrev)
+			return
+		}
+		p.removeFile("prev-slot")
+	}
+
 	// 1. keep the 4.9 image and the slot to go back to.
 	if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
 		if err := writeFile(p.file("way-back-4.9.img"), prev); err != nil {
@@ -296,14 +307,14 @@ func RestoreTo618(p Paths) error {
 	}
 	// 2. the trial, before the image.
 	if err := p.writeState(state{kind: "trial", tries: Tries, written: sha(img), length: len(img), shipped: sum}); err != nil {
-		p.removeFile("prev-slot")
+		putPrevBack()
 		return err
 	}
 	p.removeFile("noroute")
 	p.removeFile("retry")
 	undo := func() {
 		p.writeState(s)
-		p.removeFile("prev-slot")
+		putPrevBack()
 	}
 	// 3. the slot next.
 	if err := Make618Next(slot); err != nil {

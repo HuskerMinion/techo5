@@ -96,3 +96,34 @@ func TestWeatherEventIsCoalesced(t *testing.T) {
 		t.Errorf("after forgetting: %+v %v", w, err)
 	}
 }
+
+// A flush whose timer ForgetWeather stopped too late (it had fired and waited for the lock) finds another
+// wait armed since and leaves it alone: the new held weather goes at its own time, not at once.
+func TestAStaleWeatherFlushLeavesTheNextWaitAlone(t *testing.T) {
+	old := weatherEvery
+	weatherEvery = time.Hour
+	defer func() { weatherEvery = old }()
+	r := newRig(t, voiceGrant(addonapi.CapWeatherRead))
+	c := r.dial()
+	r.s.WeatherChanged(sampleWeather(60))
+	if err := nextEvent(t, c, addonapi.EventWeather).Decode(new(addonapi.Weather)); err != nil {
+		t.Fatal(err)
+	}
+	r.s.WeatherChanged(sampleWeather(61)) // held, a wait armed
+	r.s.weather.mu.Lock()
+	stale := r.s.weather.gen
+	r.s.weather.mu.Unlock()
+	r.s.ForgetWeather()
+	r.s.WeatherChanged(sampleWeather(62)) // sent at once (forgotten)
+	if err := nextEvent(t, c, addonapi.EventWeather).Decode(new(addonapi.Weather)); err != nil {
+		t.Fatal(err)
+	}
+	r.s.WeatherChanged(sampleWeather(63)) // held again, a new wait armed
+	r.s.weatherFlush(stale)               // the old timer's callback, late
+	noEvent(t, c, addonapi.EventWeather, 150*time.Millisecond)
+	r.s.weather.mu.Lock()
+	defer r.s.weather.mu.Unlock()
+	if r.s.weather.wait == nil || r.s.weather.held == nil {
+		t.Fatal("the stale flush took the new wait's weather")
+	}
+}
