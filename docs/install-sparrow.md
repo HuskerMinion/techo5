@@ -64,11 +64,16 @@ and mtkclient catches it there. Missed, it goes on to fastboot ("Android Bootloa
 Device Manager): unplug the power adapter, wait ten seconds, and do step 3 again. A miss writes
 nothing.
 
-Once a connection is done the clock has to be caught again the same way; the installer says when.
-After a connection the clock stays on USB in download mode until its power goes, so unplug the power
-adapter as soon as the installer asks: it waits 15 seconds before it looks for the clock again (set
-`TECHO5_REPLUG_WAIT` to change that). If nothing happens about 20 seconds after the power goes back
-in, unplug it, wait ten seconds and try again.
+You catch the clock once. After each connection it stays on USB in download mode, and the
+installer's next connection takes it up there, so leave both cables in. If the clock does not answer
+within 45 seconds, nothing has been sent: the installer stops looking, shows an ACTION NEEDED box
+(unplug the power adapter, then catch it again), and only starts looking again once you have
+unplugged it.
+
+Each step you have to do is in an ACTION NEEDED box. While it writes, the installer says DO NOT
+UNPLUG ANYTHING and shows one progress line; mtkclient's own output (including its hint for phones,
+which does not fit the clock) goes to `mtkclient.log` in the work folder, or to the screen too with
+`--verbose`.
 
 ## Install
 

@@ -126,6 +126,9 @@ from mtkclient.Library.DA.mtk_da_handler import DaHandler
 count = os.environ['FAKE_LOG'] + '.connections'
 n = int(open(count).read()) if os.path.exists(count) else 0
 open(count, 'w').write(str(n + 1))
+if n == 1 and os.environ.get('FAKE_HANG_ONCE'):
+    import time
+    time.sleep(600)
 cid = '' if os.environ.get('FAKE_NO_CID') else (os.environ.get('FAKE_CID_LATER') if n and os.environ.get('FAKE_CID_LATER') else '%s')
 class Da:
     pass
@@ -148,7 +151,7 @@ for c in (sys.argv[2] if sys.argv[1] == 'multi' else '').split(';'):
     handler.handle_da_cmds(mtk, args[0], a)
 ''' % CID
 FAKE_HANDLER = r'''
-import os
+import os, sys
 class DaHandler:
     def handle_da_cmds(self, mtk, cmd, args):
         with open(os.environ['FAKE_LOG'], 'a') as log:
@@ -162,6 +165,7 @@ class DaHandler:
                 data = b'X' + data[1:]
             with open(args.filename, 'wb') as f:
                 f.write(data)
+            sys.stdout.write('Dumped offset 0x%x with length 0x%x as %s.\r\n' % (off, n, args.filename))
         elif cmd == 'wo':
             if self.da_wo(start=off, length=n, filename=args.filename, parttype=None):
                 print('Wrote %s' % args.filename)
@@ -226,7 +230,7 @@ class Install(unittest.TestCase):
             open(os.path.join(t, 'fake mtkclient', d, '__init__.py'), 'w').close()
         with open(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library', 'DA', 'mtk_da_handler.py'), 'w') as f:
             f.write(FAKE_HANDLER)
-        for k in ('FAKE_CID_LATER', 'FAKE_NO_CID', 'FAKE_FAIL_WO', 'FAKE_BAD_RO'):
+        for k in ('FAKE_CID_LATER', 'FAKE_NO_CID', 'FAKE_FAIL_WO', 'FAKE_BAD_RO', 'FAKE_HANG_ONCE'):
             os.environ.pop(k, None)
         with open(os.path.join(t, 'fake mtkclient', 'mtkclient', 'Library', 'mtk_main.py'), 'w') as f:
             f.write(FAKE_MAIN)
@@ -419,6 +423,33 @@ class Install(unittest.TestCase):
             self.run_install('--restore', '--backup', folder)
         self.assertIn('no A/B record', str(e.exception))
         self.assertEqual(len(self.writes()), n)
+
+    def test_the_screen_shows_steps_and_progress_and_mtkclient_goes_to_its_log(self):
+        out = self.run_install('--name', 'Office')
+        self.assertIn('ACTION NEEDED', out)
+        self.assertIn('found the clock', out)
+        self.assertIn('100%', out)
+        # mtkclient ends its lines with \r\n on Windows: reads still count, so the line moves on
+        self.assertIn('writing vbmeta_a', out)
+        self.assertNotIn('EMMC CID', out)
+        with open(os.path.join(self.tmp, 'work', 'mtkclient.log')) as f:
+            self.assertIn('EMMC CID', f.read())
+        # the second connection takes the clock up again without a catch: connect, then start it
+        self.assertEqual(out.count('ACTION NEEDED'), 2)
+
+    def test_a_reconnect_that_does_not_answer_asks_for_a_catch_and_writes_nothing_before(self):
+        os.environ['FAKE_HANG_ONCE'] = '1'
+        saved, ins.Mtk.RECONNECT = ins.Mtk.RECONNECT, 2
+        try:
+            out = self.run_install('--name', 'Office')
+        finally:
+            ins.Mtk.RECONNECT = saved
+            del os.environ['FAKE_HANG_ONCE']
+        self.assertIn('The clock did not answer', out)
+        self.assertEqual(out.count('ACTION NEEDED'), 4)
+        with open(os.environ['FAKE_LOG'] + '.connections') as f:
+            self.assertGreaterEqual(int(f.read()), 3)
+        self.assertEqual(self.part('misc')[2048:2080], ab([15, 7, 0, 0], [14, 0, 1, 0]))
 
     def test_another_mtkclient_commit_is_refused(self):
         d = os.path.dirname(self.mtk)

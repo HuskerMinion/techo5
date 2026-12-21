@@ -197,17 +197,139 @@ else:
 """
 
 
-class Mtk:
-    """bkerler's mtkclient. Each batch is one connection: the clock is caught in BROM once (USB cable in,
-    Vol+ held while the power adapter goes in), its download agent loaded, and every read and write of the
-    batch done over it, by byte offset on the eMMC's user area, so nothing depends on mtkclient's
-    reading of the partition table. Once the batch is done the clock has to be caught again."""
+def action(*lines):
+    """Something the person at the clock has to do now, set apart from everything else on screen."""
+    bar = '   ' + '-' * 72
+    print('\n' + bar)
+    print('   >>> ACTION NEEDED')
+    for line in lines:
+        print('       ' + line)
+    print(bar, flush=True)
 
-    def __init__(self, mtk_py, python=None):
-        self.mtk_py, self.python = mtk_py, python or sys.executable
+
+# A connection has reached the clock once mtkclient says so, or once a command is running on it (a clock
+# still in download mode from the connection before is taken up without the "detected" line).
+CONNECTED = re.compile(r'Device detected|EMMC CID:|DaHandler - Writing|Dumped offset|Wrote ')
+PROGRESS = re.compile(r'(\d+(?:\.\d+)?)% (Read|Write)')
+DONE_OP = re.compile(r'(?:Wrote|Dumped offset .* as) (\S+?)(?: to offset|\.?\r?$)', re.M)
+
+
+def friendly(name):
+    """What a batch's file is, for the progress line."""
+    n = re.sub(r'^sparrow-(?:[wr]-)?', '', name)
+    n = re.sub(r'(?:-rb)?(?:\.bin)?(?:\.img)?(?:\.partial)?$', '', n)
+    if n.startswith('techo5-system') or n == 'system':
+        return 'the TECHO5 image'
+    return {'head': 'the partition table', 'archive': 'the settings', 'vbmeta': 'vbmeta_a',
+            'userdata': 'the start of userdata'}.get(n, n)
+
+
+class Mtk:
+    """bkerler's mtkclient. Each batch is one connection: the clock is caught in BROM (USB cable in, Vol+
+    held while the power adapter goes in), its download agent loaded, and every read and write of the
+    batch done over it, by byte offset on the eMMC's user area, so nothing depends on mtkclient's reading
+    of the partition table.
+
+    After a batch the clock stays on USB in download mode, and the next batch takes it up there without
+    a new catch. Where that does not answer within RECONNECT seconds, nothing has been sent to the clock:
+    mtkclient is stopped, the person is asked to catch the clock again, and a new one is started only
+    then, so no write can begin while they are told to unplug it.
+
+    mtkclient's own output goes to mtkclient.log in the work folder (--verbose shows it too); the screen
+    gets one line saying what is being done, and how far along it is."""
+
+    RECONNECT = 45
+
+    def __init__(self, mtk_py, python=None, verbose=False):
+        self.mtk_py, self.python, self.verbose = mtk_py, python or sys.executable, verbose
         self.cid = None
         self.batches = 0
         self.replug_wait = int(os.environ.get('TECHO5_REPLUG_WAIT', '15'))
+
+    def run(self, folder, cmds, conf, ops, timeout):
+        """One mtkclient connection. Returns (exit code, output), or None when it reached no clock within
+        timeout seconds (then it was stopped before anything was sent)."""
+        import queue
+        import threading
+        p = subprocess.Popen([self.python, '-u', '-c', MTK_RUNNER, self.mtk_py or '', cmds, json.dumps(conf)],
+                             cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        q = queue.Queue()
+
+        def pump():
+            while True:
+                chunk = p.stdout.read1(4096) if hasattr(p.stdout, 'read1') else p.stdout.read(4096)
+                q.put(chunk)
+                if not chunk:
+                    return
+        threading.Thread(target=pump, daemon=True).start()
+        log = open(os.path.join(folder, 'mtkclient.log'), 'a', encoding='utf-8')
+        log.write('\n==== %s  mtk multi %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), cmds))
+        text, connected, started, done, shown = '', False, time.time(), 0, ''
+        try:
+            while True:
+                try:
+                    chunk = q.get(timeout=1)
+                except queue.Empty:
+                    chunk = None
+                if chunk == b'':
+                    break
+                if chunk:
+                    piece = chunk.decode('utf-8', 'replace')
+                    text += piece
+                    log.write(piece)
+                    log.flush()
+                    if self.verbose:
+                        sys.stdout.write(piece)
+                        sys.stdout.flush()
+                if not connected and CONNECTED.search(text):
+                    connected, since = True, time.time()
+                    if self.verbose:
+                        pass
+                    elif self.batches:
+                        note('connected.')
+                    else:
+                        note('found the clock. Let go of Vol+, and leave both cables in.')
+                    if any(op[0] == 'wo' for op in ops):
+                        print('\n   !!! WRITING TO THE CLOCK: DO NOT UNPLUG ANYTHING until this says it is done.\n',
+                              flush=True)
+                if not connected and timeout and time.time() - started > timeout:
+                    p.kill()
+                    p.wait()
+                    while q.get() != b'':
+                        pass
+                    p.stdout.close()
+                    return None
+                if connected and not self.verbose and ops:
+                    done = min(len(DONE_OP.findall(text)), len(ops))
+                    tail = text[-400:].replace('\r', '\n')
+                    m = list(PROGRESS.finditer(tail))
+                    part = float(m[-1].group(1)) / 100 if m and done < len(ops) else 0.0
+                    total = sum(op[2] for op in ops) or 1
+                    got = sum(op[2] for op in ops[:done]) + (ops[done][2] * part if done < len(ops) else 0)
+                    pct = 100.0 * got / total
+                    if done < len(ops):
+                        kind, name = ops[done][0], ops[done][3]
+                        what = ('writing ' if kind == 'wo' else 'checking ' if name.endswith('-rb.bin')
+                                else 'reading ') + friendly(name)
+                    else:
+                        what = 'done'
+                    spent = time.time() - since
+                    left = ' about %d min left' % max(1, round(spent * (100 - pct) / pct / 60)) \
+                        if 3 < pct < 100 and spent > 20 else ''
+                    line = '   [%-20s] %3d%%  %s%s' % ('#' * int(pct / 5), pct, what, left)
+                    if line != shown:
+                        sys.stdout.write('\r' + line.ljust(78))
+                        sys.stdout.flush()
+                        shown = line
+            p.stdout.close()
+            p.wait()
+            if shown:
+                if p.returncode == 0 and 'TECHO5 STOP' not in text:
+                    sys.stdout.write('\r' + ('   [%s] 100%%  done' % ('#' * 20)).ljust(78))
+                sys.stdout.write('\n')
+            return p.returncode, text
+        finally:
+            log.close()
 
     def batch(self, folder, ops, what, gates=None):
         """ops: ('ro', offset, length, name) or ('wo', offset, length, name), name a file in folder (whose
@@ -217,37 +339,38 @@ class Mtk:
         for op in ops:
             if not re.match(r'^[A-Za-z0-9_.-]+$', op[3]):
                 raise ValueError('mtkclient file name %r' % op[3])
-        if self.batches:
-            # The clock stays on USB in download mode after a connection until its power goes; mtkclient
-            # started at once can take it there and wait without a word. Time to unplug it first.
-            note('catch the clock in BROM again: unplug its power adapter now (the USB cable stays in)')
-            for left in range(self.replug_wait, 0, -1):
-                sys.stdout.write('\r   looking for it in %2d s ' % left)
-                sys.stdout.flush()
-                time.sleep(1)
-            if self.replug_wait:
-                sys.stdout.write('\n')
-            note('now hold Vol+ and plug the power adapter back in. If nothing happens within about 20\n'
-                 '   seconds, or it goes to fastboot, unplug the power, wait 10 s and plug it in again')
-        self.batches += 1
         cmds = ';'.join('%s %d %d %s' % op for op in ops)
         conf = {'cid': self.cid or '',
                 'gates': {w: [[os.path.join(folder, n), h] for n, h in g] for w, g in (gates or {}).items()}}
-        # mtkclient's own output (its progress bars too) is shown as it comes, and kept for the checks.
-        p = subprocess.Popen([self.python, '-u', '-c', MTK_RUNNER, self.mtk_py or '', cmds, json.dumps(conf)],
-                             cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        chunks = []
-        while True:
-            chunk = p.stdout.read1(4096) if hasattr(p.stdout, 'read1') else p.stdout.read(4096)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            sys.stdout.write(chunk.decode('utf-8', 'replace'))
-            sys.stdout.flush()
-        p.stdout.close()
-        p.wait()
-        r = subprocess.CompletedProcess(p.args, p.returncode)
-        out = b''.join(chunks).decode('utf-8', 'replace')
+        if self.batches:
+            note('connecting to the clock again (it is still connected: leave both cables in)')
+            got = self.run(folder, cmds, conf, ops, self.RECONNECT)
+            if got is None:
+                action("The clock did not answer. Catch it again:",
+                       "1. Unplug the clock's power adapter now. Leave the USB cable in.",
+                       *(["2. Press Enter here once it is unplugged."] if interactive() else
+                         ["2. Wait: this goes on in %d seconds." % self.replug_wait]))
+                if interactive():
+                    input('')
+                else:
+                    time.sleep(self.replug_wait)
+                action("3. Now hold Vol+ and plug the power adapter back in. Keep holding.",
+                       "If this does not say \"connected\" within 20 seconds, you missed it. Nothing",
+                       "was written: unplug the power, wait 10 seconds and do step 3 again. (On Windows a",
+                       "missed clock shows in Device Manager as \"Android Bootloader Interface\".)")
+                got = self.run(folder, cmds, conf, ops, 0)
+        else:
+            action("Connect the clock:",
+                   "1. Unplug the clock's power adapter.",
+                   "2. Plug the USB cable from this computer into the clock.",
+                   "3. Hold Vol+ and plug the power adapter back in. Keep holding.",
+                   "If this does not say \"found the clock\" within 20 seconds, you missed it. Nothing",
+                   "was written: unplug the power, wait 10 seconds and do step 3 again. (On Windows a",
+                   "missed clock shows in Device Manager as \"Android Bootloader Interface\".)")
+            note('waiting for the clock ...')
+            got = self.run(folder, cmds, conf, ops, 0)
+        self.batches += 1
+        code, out = got
         stopped = re.search(r'TECHO5 STOP: (.*)', out)
         if stopped:
             fail('stopped in the middle of %s: %s' % (what, stopped.group(1).strip()))
@@ -260,9 +383,10 @@ class Mtk:
         # Not every line with "error" in it is one (mtkclient logs retries and harmless warnings): a
         # failed write stops the runner above, every read is checked by its size below, and the writes
         # by their read back. Only a crash or a non-zero exit is taken from the output itself.
-        if r.returncode != 0 or re.search(r'(?m)^Traceback \(most recent call last\)', out):
+        if code != 0 or re.search(r'(?m)^Traceback \(most recent call last\)', out):
             tail = '\n   '.join(l for l in out.replace('\r', '\n').splitlines()[-8:] if l.strip())
-            fail('mtkclient failed (%s):\n   %s' % (what, tail))
+            fail('mtkclient failed (%s):\n   %s\n   (all of its output: %s)'
+                 % (what, tail, os.path.join(folder, 'mtkclient.log')))
         for op in ops:
             if op[0] == 'ro':
                 path = os.path.join(folder, op[3])
@@ -782,10 +906,13 @@ def restore(a, mtk, parts, gpt_head, work):
             except OSError:
                 pass
     step('start')
-    print("\nThe backup is back on the clock. Unplug the USB cable, then the power adapter, and plug the power")
-    print('adapter back in (without Vol+). Android formats userdata and sets itself up as a new clock. On an')
-    print("unlocked clock it may stay on Google's dots: Android has started, but the Cast app that draws")
-    print('the setup screen stops on an unlocked bootloader.')
+    print('\nDONE: the backup is back on the clock.')
+    action('Start the clock:',
+           '1. Unplug the USB cable from the clock first.',
+           "2. Unplug the clock's power adapter, then plug it back in (without Vol+).",
+           'Android formats userdata and sets itself up as a new clock. On an unlocked clock it may stay',
+           "on Google's coloured dots: Android has started, but the Cast app that draws the setup screen",
+           'stops on an unlocked bootloader.')
 
 
 # ------------------------------------------------------------------------------------------ main
@@ -816,6 +943,8 @@ def main(argv=None):
                     'misc; userdata blanked so Android sets it up again): the way back to Android')
     ap.add_argument('--backups', default=default_dir('TECHO5_BACKUPS', 'backups'))
     ap.add_argument('--work', default=default_dir('TECHO5_WORK', 'build'))
+    ap.add_argument('--verbose', action='store_true', help="show mtkclient's own output too (it always goes to "
+                    'mtkclient.log in the work folder)')
     ap.add_argument('--mtk', default='', help="mtkclient's mtk.py, in a checkout of bkerler's mtkclient (default: the "
                     'mtkclient package installed in the Python this runs with)')
     a = ap.parse_args(argv)
@@ -865,11 +994,8 @@ def main(argv=None):
             fail('%s does not look like one SSH public key' % a.ssh_key)
         note('SSH key: %s (SSH is switched on)' % a.ssh_key)
     os.makedirs(a.work, exist_ok=True)
-    mtk = Mtk(a.mtk)
+    mtk = Mtk(a.mtk, verbose=a.verbose)
     work = os.path.abspath(a.work)
-    note('looking for the clock in BROM: power adapter out, the USB cable from this computer in, then hold\n'
-         '   Vol+ and plug the power adapter in (it shows as MT65xx for a few seconds; missed, it goes on to\n'
-         '   fastboot: unplug the power and try again)')
     # The start of the eMMC, in one go: the partition table, and on the Smart Clock misc and seccfg too
     # (both within the first 16 MiB); read again after the table if a layout puts them further out.
     mtk.batch(work, [('ro', 0, HEAD_BYTES, 'sparrow-head.bin')], 'reading the partition table')
@@ -1066,11 +1192,12 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 7. start
     step('start')
-    print('\nTECHO5 is installed. Now:')
-    print('  1. Unplug the USB cable from the clock. Do not leave it in while the clock runs: the clock\'s')
-    print('     port powers the cable too.')
-    print('  2. Unplug the clock\'s power adapter, then plug it back in (without Vol+). The first start formats')
-    print('     userdata and takes a minute or two.')
+    print('\nDONE: TECHO5 is installed.')
+    action('Start the clock:',
+           '1. Unplug the USB cable from the clock first. Never leave it in while the clock runs: the',
+           "   clock's port powers the cable too.",
+           "2. Unplug the clock's power adapter, then plug it back in (without Vol+). The first start",
+           '   formats userdata and takes a minute or two.')
     if gift:
         print("This clock starts its own setup; its owner's Home Assistant can add it with nothing typed.")
     elif let_add:
