@@ -376,6 +376,20 @@ Linux kernel patches for the Echo Show 8 2nd gen, tools/linux/athena/kernel
   picker, src/panel/panel-athena-select.c (GPL-2.0), is TECHO5's own: it chooses the unit's screen
   from the name the bootloader passes.
 
+Linux kernel for the Echo Show 5 2nd gen on 6.18, tools/linux/mt8163/kernel
+  Patches to Linux 6.18.56 for MediaTek MT8163 (tools/linux/mt8163/kernel/patches), the board device
+  trees (dts/) and the build's configuration, all GPL-2.0 like the kernel (the device trees GPL-2.0 OR
+  MIT). Releases ship it as Linux 6.18.56 for arm64 in techo5-boot-cronos618-<version>.img and in the
+  6.18 root filesystem (usr/share/techo5/kernel/boot-cronos.img), under the GPL-2.0; its source is
+  published with each release as linux-6.18.56-techo5-cronos618-<version>-source.tar.xz.
+  The root filesystem also carries mt76x8_wlan.ko, MediaTek's MT7668 Wi-Fi driver from Amazon's GPL
+  source release for the device (Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2), most of its files
+  under MediaTek's dual GPL-2.0 / BSD license (Copyright (C) 2016 MediaTek Inc.), with TECHO5's patches
+  (tools/linux/mainline/mt7668/patches, GPL-2.0) porting it to Linux 6.18. Its license text is in the
+  image as usr/share/licenses/mt76x8_wlan/LICENSE, and its complete source as compiled is published with
+  each release as mt76x8-wlan-techo5-cronos618-<version>-source.tar.xz. The Wi-Fi and Bluetooth firmware
+  and the microphone FPGA program are not shipped: each unit's own are used from its store.
+
 Linux kernel for the Skylight Calendar 15, tools/linux/skylight/kernel
   Releases ship Linux 6.18.56 for arm64 in techo5-boot-skylight-<version>.img and the installer
   image techo5-installer-skylight-<version>.img, under the GPL-2.0. Its source is published with each

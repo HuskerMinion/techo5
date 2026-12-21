@@ -131,6 +131,7 @@ class FakeUnit:
         self.first_write_backup_present = None
         self.corrupt_boot_write = 0       # corrupt this many boot writes (the dd of an image)
         self.corrupt_way_back = False
+        self.cut_puts = set()
         self.fail_rollback_from_unit = False
         self.fail_rollback_from_host = False
         self.after_reboot = ['4.9.337', None, None, '6.18.5']
@@ -265,11 +266,16 @@ class FakeUnit:
         if cmd.startswith('mkdir -p'):
             self.write_event('mkdir', cmd)
             return 0, ''
-        m = re.match(r'cat > (\S+)\.part && sync && mv -f \1\.part \1$', cmd)
+        m = re.match(r'cat > (\S+)\.part && \[ "\$\(wc -c < \1\.part\)" -eq (\d+) \] && sync && mv -f \1\.part \1$', cmd)
         if m:
             path = m.group(1)
             if self.corrupt_way_back and path == inst.WAY_BACK:
                 data = data[:-1] + b'X'
+            if path in self.cut_puts:          # the connection drops part way: cat ends as if the file had
+                data = data[:len(data) // 2]
+            if len(data) != int(m.group(2)):
+                self.fs[path + '.part'] = data
+                return 1, ''
             self.write_file(path, data)
             return 0, ''
         m = re.match(r"printf '%s\\n' '(.*)' > (\S+)\.part && sync && mv -f \2\.part \2$", cmd, re.S)
@@ -286,7 +292,7 @@ class FakeUnit:
                     del fs[p]
             self.write_event('rm', cmd)
             return 0, ''
-        if cmd.startswith('sh /tmp/install-fpga-fw.sh'):
+        if cmd.startswith('sh /run/install-fpga-fw.sh'):
             src = cmd.split()[2].rstrip(';')
             if sha(fs[src]) != self.fw_sha:
                 return 1, ''
@@ -437,7 +443,7 @@ class HappyPath(Base):
         self.assertLess(state_at, part_at)
         self.assertEqual(kinds.count('part'), 1)
         self.assertEqual(kinds[-1], 'reboot')
-        # after the boot write only the writer record goes (/tmp) and then the reboot
+        # after the boot write only the writer record goes (/run) and then the reboot
         self.assertEqual([k for k in kinds[part_at:]], ['part', 'rm', 'reboot'][:len(kinds[part_at:])])
         rm_after = [e for e in u.events[u.events.index(next(e for e in u.events if e[0] == 'part')):] if e[0] == 'rm']
         self.assertTrue(all(inst.DD_PIDFILE in e[1] for e in rm_after), rm_after)
@@ -496,9 +502,15 @@ class HappyPath(Base):
         self.no_unit_writes()
         self.only_host_key_kept()
 
+    def test_nothing_root_runs_or_records_is_in_tmp(self):
+        # /tmp is anyone's on the unit (4.9 has no protected_regular): a file root runs or trusts there could be
+        # planted or swapped; the FPGA staging and the writer record live in /run, a tmpfs only root writes
+        self.go()
+        self.assertFalse([c for c in self.unit.commands if '/tmp/' in c])
+
     def test_rootfs_gets_slot_618_only(self):
         self.go()
-        self.assertTrue(all(p.startswith(('/data/', '/store/slots/618', '/tmp/')) for p in self.unit.fs if p not in
+        self.assertTrue(all(p.startswith(('/data/', '/store/slots/618', '/run/')) for p in self.unit.fs if p not in
                             ('/store/active', '/store/slots/a.state', '/store/slots/b.state')))
 
 
@@ -667,6 +679,16 @@ class Refusals(Base):
         self.assertEqual(bytes(self.unit.part), PART49)
         self.assertNotIn('part', [e[0] for e in self.unit.events])
 
+    def test_way_back_cut_part_way_is_not_renamed(self):
+        # a connection cut during the copy ends cat as if the file had ended: the length check keeps the short
+        # file from taking the final name, where it would block every later run
+        self.unit.cut_puts.add(inst.WAY_BACK)
+        self.refused('copying the 4.9 image to the unit failed')
+        self.assertNotIn(inst.WAY_BACK, self.unit.fs)
+        self.assertNotIn(inst.WAY_BACK + '.part', self.unit.fs)
+        self.assertEqual(bytes(self.unit.part), PART49)
+        self.assertNotIn('part', [e[0] for e in self.unit.events])
+
     def test_existing_way_back_must_match(self):
         self.unit.fs[inst.WAY_BACK] = b'something else'
         self.refused('not overwritten')
@@ -811,7 +833,7 @@ class Pins(unittest.TestCase):
 
     def test_pins_file_is_in_echod(self):
         pins = inst.load_pins(inst.PINS_FILE)
-        self.assertEqual(sorted(pins.values()), ['v1.6.1-v1.6.59', 'v1.6.60-v1.6.65', 'v1.6.66-v1.6.84'])
+        self.assertEqual(sorted(pins.values()), ['v1.6.1-v1.6.59', 'v1.6.60-v1.6.65', 'v1.6.66-v1.6.85'])
         go = os.path.join(os.path.dirname(HERE), 'echod', 'internal', 'update', 'kernel', 'image.go')
         if not os.path.exists(go):
             self.skipTest('no echod source here')
@@ -958,7 +980,7 @@ class MoreRefusals(Base):
 
     def test_unit_changes_mid_run(self):
         def swap(cmd):
-            if cmd.startswith('sh /tmp/install-fpga-fw.sh'):
+            if cmd.startswith('sh /run/install-fpga-fw.sh'):
                 self.unit.cid = 'ff' * 16
         self.unit.on_exec = swap
         self.refused('not the one the checks ran on')
@@ -1212,7 +1234,7 @@ class InstallRecheck(Base):
 
     def test_slots_changed_just_before_the_slot_step(self):
         def hook(cmd):
-            if cmd.startswith('sh /tmp/install-fpga-fw.sh'):
+            if cmd.startswith('sh /run/install-fpga-fw.sh'):
                 self.unit.fs['/store/slots/b.state'] = b'bad'
         self.unit.on_exec = hook
         self.refused('changed since the checks')
@@ -1941,7 +1963,7 @@ class RealShell(Base):
     """The remote command strings run for real under sh, in a temp root with the device paths rewritten."""
 
     def rewrite(self, root, cmd):
-        cmd = re.sub(r'(?<![\w./-])(/store|/data|/tmp/|/dev/[\w/.-]+|/sys/[\w/.*-]+|/proc/[\w/.$-]+)',
+        cmd = re.sub(r'(?<![\w./-])(/store|/data|/tmp/|/run/|/dev/[\w/.-]+|/sys/[\w/.*-]+|/proc/[\w/.$-]+)',
                      lambda m: root + m.group(1), cmd)
         # nothing may still point at the real machine: every /dev, /sys and /proc path is in the fixture
         stripped = cmd
@@ -1958,6 +1980,7 @@ class RealShell(Base):
         os.makedirs(root + '/store/slots')
         os.makedirs(root + '/data')
         os.makedirs(root + '/tmp')
+        os.makedirs(root + '/run')
         os.makedirs(root + '/bin')
         open(root + '/dev/mmcblk0p9', 'wb').write(PART49)
         open(root + '/bin/mount', 'w').write('#!/bin/sh\nexit 0\n')

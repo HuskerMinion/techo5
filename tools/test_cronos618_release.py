@@ -29,14 +29,27 @@ def tarball(path, names):
 class ReleaseScript(unittest.TestCase):
     def test_the_params_and_names(self):
         for want in ('[string]$Cronos618Rootfs', '[string]$Cronos618Boot', '[string]$Cronos618Source',
+                     '[string]$Cronos618WifiSource', 'mt76x8-wlan-techo5-cronos618-$Version-source.tar.xz',
+                     'mt76x8_wlan-cronos-source/README.TECHO5', 'usr/share/licenses/mt76x8_wlan/LICENSE',
                      'techo5-rootfs-cronos618-$Version.tar.gz', 'techo5-boot-cronos618-$Version.img',
                      'linux-$kver-techo5-cronos618-$Version-source.tar.xz', '-rootfs-arm-cronos618',
                      'T5_BOARD=cronos618', 'T5_ROOTFS_KEY=arm-cronos618', 'boot-cronos.img.sha256',
                      '--board cronos --system', 'i2s_to_spi'):
             self.assertIn(want, RELEASE)
 
-    def test_the_three_go_together_and_stay_optional(self):
-        self.assertIn('-notin 0, 3', RELEASE)
+    def test_the_four_go_together_and_stay_optional(self):
+        self.assertIn('-notin 0, 4', RELEASE)
+
+    def test_the_wifi_source_name_matches_the_build(self):
+        # build.sh writes the module's source under the name release.ps1 reads, and the notice it puts in the rootfs
+        with open(os.path.join(HERE, 'linux', 'mt8163', 'kernel', 'build.sh')) as f:
+            build = f.read()
+        self.assertIn('mt76x8_wlan-$BOARD-source.tar.xz', build)
+        self.assertIn('usr/share/licenses/mt76x8_wlan', build)
+        with open(os.path.join(HERE, 'linux', 'mainline', 'mt7668', 'build-modules.sh')) as f:
+            mods = f.read()
+        self.assertIn('$MODULE_NAME-$BOARD-source', mods)
+        self.assertIn('module sha256: $MOD_SHA', mods)
 
     def test_the_rootfs_script_matches(self):
         with open(os.path.join(HERE, 'linux', 'cronos618', 'overlay', 'etc', 'techo5', 'device.conf')) as f:

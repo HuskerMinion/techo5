@@ -9,7 +9,12 @@
 #
 #   BOARD=cronos ARCH=arm64 KOUT=/path/to/kout \
 #     AMZSRC=/path/to/unpacked/p AMZ_TARBALL=Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2 \
-#     tools/linux/mainline/mt7668/build-modules.sh -o <modules dir> [-t modules.tar.gz]
+#     tools/linux/mainline/mt7668/build-modules.sh -o <modules dir> [-t modules.tar.gz] [-s source.tar.xz]
+#
+# -s writes the module's complete source as it is compiled: Amazon's driver tree with the patches applied
+# and the build's .config, and README.TECHO5 naming the tarball it came from, the patches and the script
+# (a release publishes it beside a module it ships: the driver is MediaTek's dual BSD/GPL code, the patches
+# GPL-2.0). The kernel it builds against is the kernel's own source asset.
 #
 # Environment:
 #   BOARD          checkers (Echo Show 5 1st gen), cronos (Echo Show 5 2nd gen),
@@ -59,8 +64,9 @@ unset CFLAGS_MODULE KCFLAGS
 
 OUT=
 TGZ=
+SRCTXZ=
 usage() {
-	echo "usage: BOARD=<board> [ARCH=arm|arm64] KOUT=<dir> AMZSRC=<dir> AMZ_TARBALL=<name> $0 -o <modules dir> [-t modules.tar.gz]" >&2
+	echo "usage: BOARD=<board> [ARCH=arm|arm64] KOUT=<dir> AMZSRC=<dir> AMZ_TARBALL=<name> $0 -o <modules dir> [-t modules.tar.gz] [-s source.tar.xz]" >&2
 	exit 1
 }
 die() {
@@ -72,6 +78,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	-o) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
 	-t) [ $# -ge 2 ] || usage; TGZ=$2; shift 2 ;;
+	-s) [ $# -ge 2 ] || usage; SRCTXZ=$2; shift 2 ;;
 	*) echo "unknown argument: $1" >&2; usage ;;
 	esac
 done
@@ -289,6 +296,15 @@ fi
 PATCH_SUMMARY="${APPLIED_NAMES[*]}${WPA3_TAG}"
 PATCH_HASH_SUMMARY="${APPLIED_HASHES[*]}"
 
+# The source as it is about to be compiled (nothing built in it yet), for -s; packed once the build passed.
+SRCSNAP=
+if [ -n "$SRCTXZ" ]; then
+	SRCSNAP=$WORK/$BOARD-$ARCH-wifi-source/$MODULE_NAME-$BOARD-source
+	rm -rf "$(dirname "$SRCSNAP")"
+	mkdir -p "$SRCSNAP"
+	cp -a "$W/." "$SRCSNAP/driver/"
+fi
+
 if [ -f "$CHECK_HARDENING" ]; then
 	scan_log=$WORK/$BOARD-$ARCH-hardening-scan.log
 	if ! python3 -B "$CHECK_HARDENING" --scan-only --scan-dir "$W" > "$scan_log" 2>&1; then
@@ -378,6 +394,39 @@ MOD_SHA=$(sha256sum "$X/$MODULE_NAME.ko" | cut -d' ' -f1)
 chmod 644 "$X/$MODULE_NAME.manifest.new"
 mv -f "$X/$MODULE_NAME.manifest.new" "$X/$MODULE_NAME.manifest"
 echo "$X/$MODULE_NAME.ko: $(stat -c %s "$X/$MODULE_NAME.ko") bytes (vermagic: $VM)"
+
+if [ -n "$SRCTXZ" ]; then
+	{
+		echo "The complete source of $MODULE_NAME.ko as TECHO5 builds it for $BOARD ($ARCH, Linux $RELEASE)."
+		echo
+		echo "driver/ is MediaTek's MT7668 Wi-Fi driver from Amazon's GPL source release $AMZ_TARBALL"
+		echo "($SOURCE_REL; tree sha256 $WIFI_SRC_SHA before patching), with TECHO5's patches applied"
+		echo "and the build's configuration in driver/.config. MediaTek's files carry their own license"
+		echo "headers (most are dual GPL-2.0 / BSD); TECHO5's patches are GPL-2.0."
+		echo
+		echo "patches: $PATCH_SUMMARY"
+		echo "patch sha256: $PATCH_HASH_SUMMARY"
+		echo "module sha256: $MOD_SHA"
+		echo
+		echo "Built out of tree against the kernel of the same release (its source is published beside it) by"
+		echo "tools/linux/mainline/mt7668/build-modules.sh in https://github.com/HuskerMinion/techo5:"
+		echo "make -C <kernel> M=driver modules, with ARCH=$ARCH and LLVM=$USE_LLVM."
+	} > "$SRCSNAP/README.TECHO5"
+	mkdir -p "$(dirname "$SRCTXZ")"
+	_star=$WORK/$BOARD-$ARCH-wifi-source.tar
+	rm -f "$_star"
+	if ! LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --format=gnu -cf "$_star" -C "$(dirname "$SRCSNAP")" "$(basename "$SRCSNAP")"; then
+		rm -f "$_star"
+		die "tar failed packing $SRCTXZ"
+	fi
+	if ! xz -9 -T1 -c "$_star" > "$SRCTXZ.new"; then
+		rm -f "$_star" "$SRCTXZ.new"
+		die "xz failed packing $SRCTXZ"
+	fi
+	rm -rf "$_star" "$(dirname "$SRCSNAP")"
+	mv -f "$SRCTXZ.new" "$SRCTXZ"
+	echo "packed $SRCTXZ"
+fi
 
 if [ -n "$TGZ" ]; then
 	mkdir -p "$(dirname "$TGZ")"

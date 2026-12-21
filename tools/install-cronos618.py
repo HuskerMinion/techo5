@@ -153,8 +153,9 @@ POLL_SECONDS = 3
 PROBE_SECONDS = 8
 
 # Our own writer to the boot partition: its pid goes into this file (in RAM) before dd takes over the
-# process, so that it can be stopped exactly, never by name.
-DD_PIDFILE = '/tmp/t5-install-dd.pid'
+# process, so that it can be stopped exactly, never by name. In /run (a tmpfs only root can write), not /tmp:
+# in /tmp, which anyone can write, a program on the unit could put its own file there first.
+DD_PIDFILE = '/run/t5-install-dd.pid'
 # Stop our writer, by the pid it recorded and nothing else. Exit 0 only when that is certain: no pid file, the
 # process gone, a process whose command line is readable and is not our dd, or our dd killed and gone. A pid
 # that cannot be read, a command line that cannot be read, a process that will not die: status 1 and the pid
@@ -475,9 +476,11 @@ class Install:
             self.unit = old
 
     def put(self, local, remote, what):
-        """A file onto the unit through a temporary name, renamed once whole."""
-        rc, _ = self.unit.exec('cat > %s.part && sync && mv -f %s.part %s' % (remote, remote, remote),
-                               stdin=local, timeout=1200)
+        """A file onto the unit through a temporary name, renamed only once it is whole: a connection cut part way
+        ends cat as if the file had ended, so the length is checked before the rename."""
+        n = os.path.getsize(local)
+        rc, _ = self.unit.exec('cat > %s.part && [ "$(wc -c < %s.part)" -eq %d ] && sync && mv -f %s.part %s'
+                               % (remote, remote, n, remote, remote), stdin=local, timeout=1200)
         if rc != 0:
             self.unit.exec('rm -f %s.part' % remote)
             fail('copying %s to the unit failed' % what)
@@ -1115,7 +1118,8 @@ class Install:
         # audio tuning from the same tree. So nothing is written here, only checked.
         step('vendor')
         act = self.text('cat /store/active')
-        cmd = 'cd %s/etc/audio-algorithms 2>/dev/null && find . -type f | sort | xargs sha256sum'
+        # xargs -r: with no files sha256sum would hash its empty stdin and an empty folder would read as one file
+        cmd = 'cd %s/etc/audio-algorithms 2>/dev/null && find . -type f | sort | xargs -r sha256sum'
         ours = self.text(cmd % '/store/vendor')
         theirs = self.text(cmd % ('/store/slots/%s/vendor' % act))
         if not ours:
@@ -1161,9 +1165,11 @@ class Install:
                 note('dry run: the real run stores it in %s' % FWDIR)
                 return
             self.verify_identity()
-            self.put(f, '/tmp/' + name, 'the FPGA program')
-            self.put(INSTALL_FPGA_FW, '/tmp/install-fpga-fw.sh', 'install-fpga-fw.sh')
-            rc, _ = self.unit.exec('sh /tmp/install-fpga-fw.sh /tmp/%s; rc=$?; rm -f /tmp/%s /tmp/install-fpga-fw.sh; exit $rc'
+            # Staged in /run (a tmpfs only root can write), never /tmp: a script root runs from /tmp could be
+            # swapped by any program on the unit between the copy and the run (4.9 has no protected_regular).
+            self.put(f, '/run/' + name, 'the FPGA program')
+            self.put(INSTALL_FPGA_FW, '/run/install-fpga-fw.sh', 'install-fpga-fw.sh')
+            rc, _ = self.unit.exec('sh /run/install-fpga-fw.sh /run/%s; rc=$?; rm -f /run/%s /run/install-fpga-fw.sh; exit $rc'
                                    % (name, name), timeout=300)
             if rc != 0:
                 fail('install-fpga-fw.sh refused on the unit: the unit stays on 4.9')

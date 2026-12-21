@@ -60,10 +60,13 @@ param(
     # techo5-boot-cronos618-<version>.img; -Cronos618Source is its out/linux-<kver>-techo5-mt8163-source.tar.xz,
     # for the GPL, published as linux-<kver>-techo5-cronos618-<version>-source.tar.xz. A release without them leaves
     # the Show 5s on 6.18 where they are. No mic FPGA program is in any of them: it is cut from each unit's own
-    # 4.9 kernel and never shipped.
+    # 4.9 kernel and never shipped. -Cronos618WifiSource is the same build's out/mt76x8_wlan-cronos-source.tar.xz,
+    # the complete source of the MT7668 Wi-Fi module the rootfs carries (MediaTek's dual GPL-2.0/BSD driver with
+    # TECHO5's GPL-2.0 patches), published as mt76x8-wlan-techo5-cronos618-<version>-source.tar.xz; all four together.
     [string]$Cronos618Rootfs = '',
     [string]$Cronos618Boot = '',
     [string]$Cronos618Source = '',
+    [string]$Cronos618WifiSource = '',
     # The Skylight Calendar 15 rootfs tarball: deploy-rootfs.sh --out with
     # DEVICE_OVERLAY=tools/linux/skylight/overlay EXTRA_PACKAGES=busybox-extras KERNEL_IMAGE=<-SkylightBoot>.
     # The Show's binary on a rootfs of its own, keyed arm-skylight in the manifest and published as
@@ -174,9 +177,9 @@ if (($AthenaImage -and -not $AthenaBoot) -or ($AthenaBoot -and -not $AthenaImage
 }
 # The Show 5 2nd gen on 6.18 ships whole or not at all: its rootfs carries the boot image's kernel and modules,
 # and a kernel is published only with its source (the GPL).
-$cronos618Set = @($Cronos618Rootfs, $Cronos618Boot, $Cronos618Source)
-if (@($cronos618Set | Where-Object { $_ }).Count -notin 0, 3) {
-    throw "Cronos618Rootfs, Cronos618Boot and Cronos618Source go together: the rootfs carries the boot image's kernel and modules, and the kernel is published only with its source (the GPL)"
+$cronos618Set = @($Cronos618Rootfs, $Cronos618Boot, $Cronos618Source, $Cronos618WifiSource)
+if (@($cronos618Set | Where-Object { $_ }).Count -notin 0, 4) {
+    throw "Cronos618Rootfs, Cronos618Boot, Cronos618Source and Cronos618WifiSource go together: the rootfs carries the boot image's kernel and modules, and the kernel and the Wi-Fi module are published only with their source (the GPL)"
 }
 # A root filesystem must not carry LineageOS's vendor tree: it is Amazon's and the chip makers', not ours to
 # publish. Each unit mounts its own (tools/linux/rootfs/etc/techo5/boot.sh).
@@ -185,7 +188,12 @@ foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cr
     # Nor a development kernel's modules and firmware (mkrootfs.sh's inputs/kernel.tar.gz): a released
     # rootfs has no lib/modules, and lib/firmware holds only wireless-regdb's regulatory database, which
     # the mainline kernels read from there.
-    if ($t -eq $Cronos618Rootfs) { continue }
+    if ($t -eq $Cronos618Rootfs) {
+        # Its kernel's modules are its own (checked below against the boot image's build); lib/firmware is held to
+        # the regulatory database as everywhere else.
+        if (& tar -tzf $t | Where-Object { $_ -match '^(\./)?lib/firmware/.' -and $_ -notmatch '^(\./)?lib/firmware/regulatory\.db(\.p7s)?$' } | Select-Object -First 1) { throw "$t carries firmware besides the regulatory database" }
+        continue
+    }
     if (& tar -tzf $t | Where-Object { $_ -match '^(\./)?lib/(modules|firmware)/.' -and $_ -notmatch '^(\./)?lib/firmware/regulatory\.db(\.p7s)?$' } | Select-Object -First 1) { throw "$t carries kernel modules or firmware; build it without inputs/kernel.tar.gz" }
 }
 # The plain -Rootfs is the one every Show without a rootfs of its own updates from: a board's own
@@ -317,6 +325,15 @@ if ($Cronos618Rootfs) {
     $want = (Get-FileHash -Algorithm SHA256 $Cronos618Boot).Hash.ToLower()
     $got = (("$kernelSum".Trim()) -split '\s+')[0].ToLower()
     if ($got -ne $want) { throw "$Cronos618Rootfs carries kernel $got, but -Cronos618Boot is ${want}: build the rootfs with KERNEL_IMAGE=$Cronos618Boot" }
+    # The image itself, not only the .sha256 beside it: the update writes these bytes to the boot partition.
+    $carriedImg = Join-Path ([System.IO.Path]::GetTempPath()) ("techo5-cronos618-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $carriedImg | Out-Null
+    try {
+        & tar -xzf $Cronos618Rootfs -C $carriedImg ./usr/share/techo5/kernel/boot-cronos.img
+        if ($LASTEXITCODE -ne 0) { throw "$Cronos618Rootfs: usr/share/techo5/kernel/boot-cronos.img could not be read" }
+        $gotImg = (Get-FileHash -Algorithm SHA256 (Join-Path $carriedImg 'usr/share/techo5/kernel/boot-cronos.img')).Hash.ToLower()
+    } finally { Remove-Item -Recurse -Force $carriedImg }
+    if ($gotImg -ne $want) { throw "$Cronos618Rootfs carries a boot-cronos.img of $gotImg, not -Cronos618Boot's ${want} (its .sha256 says otherwise)" }
     $names = @(& tar -tzf $Cronos618Rootfs) -replace '^\./', ''
     foreach ($n in 'usr/share/techo5/kernel/boot-cronos.img', 'etc/techo5/kernel-release', 'etc/techo5/kernel-build', 'usr/local/bin/techo5') {
         if ($names -notcontains $n) { throw "$Cronos618Rootfs has no ${n}: build it with tools/linux/cronos618/build-rootfs.sh (MODULES_TGZ and KERNEL_IMAGE of one kernel build)" }
@@ -331,7 +348,7 @@ if ($Cronos618Rootfs) {
     if (-not $gpu) { throw "$Cronos618Rootfs has no GPU helper: build bin/techo5-gpu-arm and bin/techo5-mesa-arm.tar.gz before deploy-rootfs.sh" }
     if ($names -notcontains 'usr/share/licenses/mesa/MIT') { throw "$Cronos618Rootfs carries Mesa without its licenses (usr/share/licenses/mesa)" }
     if ($names -contains 'usr/local/bin/techo5-jpeg') { throw "$Cronos618Rootfs carries the JPEG decoder, which only athena's rootfs does" }
-    if ($names -notcontains 'usr/share/licenses/wireless-regdb/LICENSE' -and -not ($names | Where-Object { $_ -match '^usr/share/licenses/wireless-regdb/' } | Select-Object -First 1)) {
+    if ($names -notcontains 'usr/share/licenses/wireless-regdb/LICENSE' -and -not ($names | Where-Object { $_ -match '^usr/share/licenses/wireless-regdb/.' } | Select-Object -First 1)) {
         throw "$Cronos618Rootfs carries the regulatory database without its license (usr/share/licenses/wireless-regdb)"
     }
     # The mic FPGA program (i2s_to_spi_4ch_v208.bin, 30962 bytes) is cut from each unit's own 4.9 kernel and never
@@ -412,6 +429,21 @@ if ($Cronos618Source) {
     $kver = ($out | Where-Object { $_ -match '^kver (\d+\.\d+\.\d+)$' } | Select-Object -Last 1) -replace '^kver ', ''
     if (-not $kver) { throw "check-source.py named no kernel version" }
     $cronos618SourceName = "linux-$kver-techo5-cronos618-$Version-source.tar.xz"
+    # The Wi-Fi module's source is the source of the very module the rootfs carries: its README.TECHO5 names the
+    # module's sha256, and the rootfs carries the module's notice.
+    $wifiReadme = @(& tar -xJOf $Cronos618WifiSource mt76x8_wlan-cronos-source/README.TECHO5 2>$null)
+    if (-not $wifiReadme) { throw "$Cronos618WifiSource is not build.sh's mt76x8_wlan-cronos-source.tar.xz (no README.TECHO5)" }
+    if (-not (@(& tar -tJf $Cronos618WifiSource) | Where-Object { $_ -match '^mt76x8_wlan-cronos-source/driver/os/linux/gl_init\.c$' })) { throw "$Cronos618WifiSource holds no driver tree" }
+    $wantMod = (($wifiReadme | Where-Object { $_ -match '^module sha256: ' } | Select-Object -First 1) -replace '^module sha256: ', '').Trim().ToLower()
+    $modDir = Join-Path ([System.IO.Path]::GetTempPath()) ("techo5-wifi-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $modDir | Out-Null
+    try {
+        & tar -xzf $Cronos618Rootfs -C $modDir --wildcards './lib/modules/*/extra/mt76x8_wlan.ko' ./usr/share/licenses/mt76x8_wlan/LICENSE
+        if ($LASTEXITCODE -ne 0) { throw "$Cronos618Rootfs: its mt76x8_wlan.ko or usr/share/licenses/mt76x8_wlan/LICENSE could not be read" }
+        $ko = Get-ChildItem -Recurse -File -Path (Join-Path $modDir 'lib') -Filter mt76x8_wlan.ko | Select-Object -First 1
+        $gotMod = (Get-FileHash -Algorithm SHA256 $ko.FullName).Hash.ToLower()
+    } finally { Remove-Item -Recurse -Force $modDir }
+    if (-not $wantMod -or $gotMod -ne $wantMod) { throw "$Cronos618Rootfs carries mt76x8_wlan.ko $gotMod, but $Cronos618WifiSource is the source of ${wantMod}: both from one kernel build" }
 }
 $athenaSourceName = $null
 if ($AthenaKernelSource) {
@@ -658,7 +690,7 @@ try {
     # must not ship. The check is for the file entry (its name ends in a NUL), not the init script that
     # mentions it.
     $noKey = "import gzip,lzma,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs=struct.unpack('<3I',b[8:20]); ps=struct.unpack('<I',b[36:40])[0]; r0=ps+((ks+ps-1)//ps)*ps; r=b[r0:r0+rs]; d=gzip.decompress(r) if r[:2]==b'\x1f\x8b' else lzma.decompress(r); sys.exit(1 if b'root/.ssh/authorized_keys'+bytes(1) in d else 0)"
-    $pinned49 = "import hashlib,re,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs,_,ss=struct.unpack('<5I',b[8:28]); ps=struct.unpack('<I',b[36:40])[0]; r=lambda n:(n+ps-1)//ps*ps; h=hashlib.sha256(b[:ps+r(ks)+r(rs)+r(ss)]).hexdigest(); g=open(sys.argv[2]).read(); m=g[g.index('var pinnedCronos49'):]; m=m[:m.index('}')]; q=chr(34); sys.exit(0 if q+h+q in m else 1)"
+    $pinned49 = "import hashlib,re,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs,_,ss=struct.unpack('<5I',b[8:28]); ps=struct.unpack('<I',b[36:40])[0]; r=lambda n:(n+ps-1)//ps*ps; h=hashlib.sha256(b[:ps+r(ks)+r(rs)+r(ss)]).hexdigest(); g=open(sys.argv[2]).read(); m=g[g.index('var pinnedCronos49'):]; m=m[:m.index('}')]; q=chr(34); t=[l.split()[0] for l in open(sys.argv[3]) if l.strip() and not l.startswith('#')]; sys.exit(0 if q+h+q in m and h in t else 1)"
     $bootAssets = @()
     foreach ($img in @(@{ Path = $Boot; Name = "techo5-boot-$Version.img" },
                        @{ Path = $CheckersBoot; Name = "techo5-boot-checkers-$Version.img" },
@@ -670,8 +702,8 @@ try {
         # know (pinnedCronos49, echod/internal/update/kernel/image.go, hashed at the image's own extent): a
         # unit installed from this release can otherwise never go to 6.18 or come back to 4.9 from it.
         if ($img.Name -eq "techo5-boot-$Version.img") {
-            python -I -c $pinned49 $img.Path (Join-Path $PSScriptRoot '../echod/internal/update/kernel/image.go')
-            if ($LASTEXITCODE -ne 0) { throw "$($img.Path) is a 4.9 boot image the kernel package does not pin: add its sha256 (at its own extent) to pinnedCronos49 in echod/internal/update/kernel/image.go and to the 6.18 installer's pins" }
+            python -I -c $pinned49 $img.Path (Join-Path $PSScriptRoot '../echod/internal/update/kernel/image.go') (Join-Path $PSScriptRoot 'cronos49-pins.txt')
+            if ($LASTEXITCODE -ne 0) { throw "$($img.Path) is a 4.9 boot image the kernel package or the 6.18 installer does not pin: add its sha256 (at its own extent) to pinnedCronos49 in echod/internal/update/kernel/image.go and to tools/cronos49-pins.txt (tools/cronos49-pins.py)" }
         }
         $named = Join-Path $bin $img.Name
         Copy-Item $img.Path $named -Force
@@ -894,6 +926,9 @@ if ($athenaSourceName) {
 if ($cronos618SourceName) {
     $named = Join-Path $bin $cronos618SourceName
     Copy-Item $Cronos618Source $named -Force
+    $args += $named
+    $named = Join-Path $bin "mt76x8-wlan-techo5-cronos618-$Version-source.tar.xz"
+    Copy-Item $Cronos618WifiSource $named -Force
     $args += $named
 }
 if ($ubootSourceNamed) { $args += $ubootSourceNamed }

@@ -464,8 +464,9 @@ The Show release also carries the Show 8 2nd gen (athena) and Skylight files: `-
 `tools/linux/thinksmart/release-images.sh` prints with it), and athena's U-Boot from CI as `-AthenaUBoot`
 and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
 
-The Show 5 2nd gen on Linux 6.18 (cronos) goes in the same release as `-Cronos618Rootfs`, `-Cronos618Boot` and
-`-Cronos618Source`, all three or none (a release without them leaves the units on 6.18 where they are). Build them from one
+The Show 5 2nd gen on Linux 6.18 (cronos) goes in the same release as `-Cronos618Rootfs`, `-Cronos618Boot`,
+`-Cronos618Source` and `-Cronos618WifiSource` (build.sh's `mt76x8_wlan-cronos-source.tar.xz`, the Wi-Fi module's complete source,
+published as `mt76x8-wlan-techo5-cronos618-<version>-source.tar.xz`), all four or none (a release without them leaves the units on 6.18 where they are). Build them from one
 kernel build: `BOARD=cronos LLVM=1 tools/linux/mt8163/kernel/build.sh` writes `boot-cronos.img`, `rootfs-modules-cronos.tar.gz`
 and `linux-<kver>-techo5-mt8163-source.tar.xz` (its `check-boot.py --system` runs inside), then
 `MODULES_TGZ=<out>/rootfs-modules-cronos.tar.gz KERNEL_IMAGE=<out>/boot-cronos.img tools/linux/cronos618/build-rootfs.sh --version vX.Y.Z OUT.tar.gz`

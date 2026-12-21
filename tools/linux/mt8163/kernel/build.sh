@@ -429,10 +429,15 @@ else
 	fi
 	if [ -n "$EFF_AMZSRC" ]; then
 		AMZ_TARBALL=${AMZ_TARBALL:-Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2}
+		# cronos ships the module in its 6.18 rootfs: its complete source (the patched driver tree as compiled)
+		# goes beside it, for the release to publish (release.ps1 -Cronos618WifiSource).
+		WIFI_SRC_ARGS=()
+		[ "$BOARD" = cronos ] && WIFI_SRC_ARGS=(-s "$OUT/mt76x8_wlan-$BOARD-source.tar.xz")
 		BOARD="$BOARD" ARCH=arm64 LLVM="$USE_LLVM" KOUT="$KTREE" AMZSRC="$EFF_AMZSRC" AMZ_TARBALL="$AMZ_TARBALL" \
 			JOBS="$JOBS" "$REPO/tools/linux/mainline/mt7668/build-modules.sh" \
-			-o "$OUT/modules" -t "$OUT/modules-$BOARD.tar.gz"
+			-o "$OUT/modules" -t "$OUT/modules-$BOARD.tar.gz" "${WIFI_SRC_ARGS[@]}"
 		EXTRA_SUM_FILES+=("modules-$BOARD.tar.gz")
+		[ "$BOARD" = cronos ] && EXTRA_SUM_FILES+=("mt76x8_wlan-$BOARD-source.tar.xz")
 	fi
 fi
 
@@ -462,9 +467,21 @@ if [ "$BOARD" = cronos ] && [ -n "${EFF_AMZSRC:-}" ]; then
 	[ -f "$vko" ] || { echo "$vko was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; exit 1; }
 	"${STRIP_KO[@]}" -o "$RMOD/lib/modules/$KREL/extra/mtk-vcodec-legacy.ko" "$vko"
 	chmod 0644 "$RMOD/lib/modules/$KREL/extra/"*.ko
+	# The Wi-Fi module's notice: MediaTek's license header (dual GPL-2.0 / BSD, whose BSD side asks for the
+	# notice with a binary) and README.TECHO5 from its source tarball, which says where its source is.
+	WSRC=$OUT/mt76x8_wlan-$BOARD-source.tar.xz
+	[ -f "$WSRC" ] || { echo "no $WSRC: build-modules.sh -s writes it" >&2; exit 1; }
+	L=$RMOD/usr/share/licenses/mt76x8_wlan
+	mkdir -p "$L"
+	tar -xJOf "$WSRC" "mt76x8_wlan-$BOARD-source/README.TECHO5" > "$L/README.TECHO5"
+	tar -xJOf "$WSRC" "mt76x8_wlan-$BOARD-source/driver/os/linux/gl_init.c" |
+		awk '/^\/\*/{on=1} on{print} on&&/\*\//{exit}' > "$L/LICENSE"
+	grep -q 'BSD LICENSE' "$L/LICENSE" && grep -q 'GNU General Public License' "$L/LICENSE" ||
+		{ echo "the MT7668 driver's license header (os/linux/gl_init.c) is not the dual GPL-2.0/BSD one" >&2; exit 1; }
+	chmod 0644 "$L/README.TECHO5" "$L/LICENSE"
 	find "$RMOD" -type d -exec chmod 0755 {} +
 	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
-		--format=gnu -cf - -C "$RMOD" etc lib | gzip -n -9 > "$OUT/rootfs-modules-$BOARD.tar.gz"
+		--format=gnu -cf - -C "$RMOD" etc lib usr | gzip -n -9 > "$OUT/rootfs-modules-$BOARD.tar.gz"
 	EXTRA_SUM_FILES+=("rootfs-modules-$BOARD.tar.gz")
 	rm -rf "$RMOD"
 fi

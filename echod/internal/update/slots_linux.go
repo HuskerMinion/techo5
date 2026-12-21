@@ -129,6 +129,11 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	// A kernel on trial (athena, update/kernel) has its tries to use first: a new slot on trial with it
 	// would share its boots, and a bad kernel would take the slot down with it.
 	if kernel.BackTo618Unfinished(kernel.Default) {
+		// On 6.18 this is the trial 'restore --to-6.18' started, running as it should: both commands below refuse
+		// there, and the update only has to wait for the trial to settle.
+		if isCronosMainline() {
+			return fmt.Errorf("update: 6.18 is on trial after 'techo5 tools kernel restore --to-6.18'; %s waits until it settles (five healthy minutes after it starts), or 'techo5 tools kernel restore --to-4.9' goes back to 4.9", m.Version)
+		}
 		return fmt.Errorf("update: going back to 6.18 did not finish; run 'techo5 tools kernel restore --to-6.18' again, or 'techo5 tools kernel clear' to stay on 4.9; %s waits until then", m.Version)
 	}
 	if kernel.OnTrial(kernel.Default) {
@@ -320,7 +325,9 @@ func pairInstallOK(booted, key string) error {
 		return fmt.Errorf("update: the 6.18 pair takes the arm-cronos618 rootfs, not %s", key)
 	}
 	if kernel.Chose49(kernel.Default) {
-		return errors.New("update: 4.9 was chosen by the owner (chose-4.9); no 6.18 slot is installed until `techo5 tools kernel restore --to-6.18`")
+		// Seen on 6.18 only when 'restore --to-4.9' was cut off after its mark and before the 4.9 image went back
+		// (it writes the mark first): running it again finishes going to 4.9.
+		return errors.New("update: 4.9 was chosen by the owner (chose-4.9); no 6.18 slot is installed until `techo5 tools kernel restore --to-6.18`, or run `techo5 tools kernel restore --to-4.9` again to finish going to 4.9")
 	}
 	// Before slotctl install empties the other slot: that slot holds the kernel the previous image (prev.img)
 	// belongs to, which a kernel rollback needs, and a failed or unreadable kernel state is not one to build on.

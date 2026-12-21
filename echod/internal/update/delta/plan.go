@@ -57,9 +57,10 @@ func (p *Plan) Blobs() []Step {
 type PlanOptions struct {
 	// Link allows hard links to the running slot (both slots on one filesystem).
 	Link bool
-	// Spare is the slot the new tree will be built in, as it is before it is emptied, or nil. A running
-	// file whose other names are all in it (the two slots of an earlier delta update) may still be
-	// linked: those names go with the spare slot before anything is built.
+	// Spare is the spare slot as it is now, or nil. A running file whose other names are all in it (the
+	// two slots of an earlier delta update) may still be linked: the new tree is built beside the spare
+	// (.next) and takes its place, so those names go with the spare when it is replaced, or earlier if
+	// it is emptied to make room; the link count counts them either way.
 	Spare *os.Root
 }
 
