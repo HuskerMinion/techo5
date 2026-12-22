@@ -729,6 +729,8 @@ stays on the unit beside it, and the installer keeps the unit's 4.9 boot image i
 
 On 6.18, "restart into recovery" or "into the bootloader" is a plain restart.
 
+An Echo Spot has its own guide: [Moving an Echo Spot to Linux 6.18](spot-618.md).
+
 <a id="cronos-618-rescue"></a>
 ### If 6.18 does not start (rescue)
 
