@@ -35,6 +35,9 @@ type Screen interface {
 	// waits behind whatever is more pressing (a ring, a call, a turn, the settings, any screen the
 	// device reserves), as the dashboard and Cast do: the display decides when, if at all.
 	Open(id string)
+	// OpenAnswer is Open for a page brought up in answer to answer.entities: it shows what the answer
+	// is about, so the display gives it the screen and leaves out the turn's picture and words.
+	OpenAnswer(id string)
 	// Hold is the add-on bringing its page up and holding the screen on it (screen.hold), in answer to
 	// Home Assistant: touches go only to its page and swipes go nowhere, until Release, Close, Dropped,
 	// or the owner ending the hold with the volume buttons or on the setup page.
@@ -57,6 +60,7 @@ type NopScreen struct{}
 func (NopScreen) PageChanged(string) {}
 func (NopScreen) CardChanged(string) {}
 func (NopScreen) Open(string)        {}
+func (NopScreen) OpenAnswer(string)  {}
 func (NopScreen) Hold(string)        {}
 func (NopScreen) Release(string)     {}
 func (NopScreen) Close(string)       {}
@@ -127,6 +131,19 @@ type screenState struct {
 	homeAskedAt  time.Time
 	tappedAt     time.Time
 	askedInVoice bool
+	// answerAsked is that the last thing to ask for the page was an answer (Answer): the screen.open
+	// it allows does not count against the opens bucket, and where the answer is the voice turn's
+	// (answerVoice) it opens an answer's page (Screen.OpenAnswer).
+	answerAsked, answerVoice bool
+	// ownAskedAt and ownAskedInVoice are askedAt and askedInVoice without the answers: what allows
+	// panel.take, which an answer does not, and which a later answer does not take away.
+	ownAskedAt      time.Time
+	ownAskedInVoice bool
+	// answered is the entities of the last answer told, sorted: a touch is for those, not for others.
+	answered []string
+	// touchedAt is the last time a person touched one of the add-on's own blocks (Touch, Change): answer.call
+	// is allowed for addonapi.ScreenOpenWindow after it.
+	touchedAt time.Time
 	// standinAt is when the device sent page.show (ShowStandIn, standin1): for
 	// addonapi.StandInOpenWindow after it the add-on may screen.open its page once, without counting
 	// against the opens bucket, since the device asked for it.
@@ -137,7 +154,19 @@ const maxVoiceAskHold = 30 * time.Second
 
 func (sc *screenState) clearAsked() {
 	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
-	sc.standinAt = time.Time{}
+	sc.standinAt, sc.touchedAt = time.Time{}, time.Time{}
+	sc.answerAsked, sc.ownAskedAt, sc.ownAskedInVoice = false, time.Time{}, false
+}
+
+// ownAskedOpen is askedOpen for what was asked other than by an answer.
+func (sc *screenState) ownAskedOpen(now time.Time, inVoice bool) bool {
+	if sc.ownAskedAt.IsZero() {
+		return false
+	}
+	if now.Sub(sc.ownAskedAt) <= addonapi.ScreenOpenWindow {
+		return true
+	}
+	return sc.ownAskedInVoice && inVoice && now.Sub(sc.ownAskedAt) <= maxVoiceAskHold
 }
 
 // standinOpen is whether page.show was sent within addonapi.StandInOpenWindow of now.
@@ -418,15 +447,23 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		holding := s.holdingLocked()
 		owner := s.panelOwnerLocked()
 		otherHolds := (holding != "" && holding != a.grant.ID) || (owner != "" && owner != a.grant.ID) || s.panelTaking != ""
-		// The device asked for the page (page.show): that open is not the add-on's own, and does not
-		// count against its bucket.
-		ok := has && asked && !otherHolds && (standin || a.screen.opens.take(now))
+		// The device asked for the page (page.show), or an answer did: that open is not the add-on's
+		// own, and does not count against its bucket. Each allows one.
+		answer := a.screen.answerAsked && !standin
+		voice := answer && a.screen.answerVoice
+		ok := has && asked && !otherHolds && (standin || answer || a.screen.opens.take(now))
 		if ok {
+			a.screen.answerAsked = false
 			a.screen.standinAt = time.Time{}
 			// Used up: one person's action brings the page up once, and consumes any Home Assistant
 			// ask with it so one command cannot run screen.open and screen.hold too; tappedAt stays
-			// so a card tap that opens the page and starts media can still answer both.
-			a.screen.askedAt, a.screen.homeAskedAt, a.screen.askedInVoice = time.Time{}, time.Time{}, false
+			// so a card tap that opens the page and starts media can still answer both. An answer's
+			// open uses up the answer alone: what a command or a tap still allows stays.
+			a.screen.askedAt = time.Time{}
+			if !answer {
+				a.screen.homeAskedAt, a.screen.askedInVoice = time.Time{}, false
+				a.screen.ownAskedAt, a.screen.ownAskedInVoice = time.Time{}, false
+			}
 		}
 		s.mu.Unlock()
 		switch {
@@ -443,7 +480,11 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "screen.open %d at once, then once every %v",
 				addonapi.ScreenOpenBurst, addonapi.ScreenOpenEvery)
 		}
-		sink.Open(a.grant.ID)
+		if voice {
+			sink.OpenAnswer(a.grant.ID)
+		} else {
+			sink.Open(a.grant.ID)
+		}
 		return nil, nil
 
 	case addonapi.OpScreenHold:
@@ -818,6 +859,7 @@ func (s *Server) Touch(id, on, block string, rev uint64) bool {
 		return false
 	}
 	s.Asked(id)
+	s.touched(id)
 	s.Emit(id, addonapi.EventTouch, addonapi.TouchEvent{ID: block, On: on})
 	return true
 }
@@ -873,6 +915,7 @@ func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 		return false
 	}
 	s.Asked(id)
+	s.touched(id)
 	s.Emit(id, addonapi.EventChange, addonapi.ChangeEvent{ID: block, On: on, Value: value})
 	return true
 }
@@ -886,6 +929,16 @@ func (s *Server) Asked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, false
+		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice = false, now, false
+	}
+	s.mu.Unlock()
+}
+
+// touched is a person's finger on one of the add-on's blocks.
+func (s *Server) touched(id string) {
+	s.mu.Lock()
+	if a := s.addons[id]; a != nil {
+		a.screen.touchedAt = s.Now()
 	}
 	s.mu.Unlock()
 }
@@ -914,6 +967,7 @@ func (s *Server) homeAsked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.homeAskedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, time.Time{}, inVoice
+		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice = false, now, inVoice
 	}
 	s.mu.Unlock()
 }
@@ -924,7 +978,8 @@ func (s *Server) homeAsked(id string) {
 func (s *Server) textAsked(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.askedAt = s.Now()
+		now := s.Now()
+		a.screen.askedAt, a.screen.answerAsked, a.screen.ownAskedAt = now, false, now
 	}
 	s.mu.Unlock()
 }
@@ -933,14 +988,21 @@ func (s *Server) finishVoiceAsks() {
 	s.mu.Lock()
 	now := s.Now()
 	for _, a := range s.addons {
+		if a.screen.ownAskedInVoice {
+			if !a.screen.ownAskedAt.IsZero() && now.Sub(a.screen.ownAskedAt) <= maxVoiceAskHold {
+				a.screen.ownAskedAt = now
+			}
+			a.screen.ownAskedInVoice = false
+		}
 		if !a.screen.askedInVoice {
 			continue
 		}
 		if !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= maxVoiceAskHold {
 			a.screen.askedAt = now
-			if !a.screen.homeAskedAt.IsZero() {
-				a.screen.homeAskedAt = now
-			}
+		}
+		// Also with askedAt used up by an answer's open.
+		if !a.screen.homeAskedAt.IsZero() && now.Sub(a.screen.homeAskedAt) <= maxVoiceAskHold {
+			a.screen.homeAskedAt = now
 		}
 		a.screen.askedInVoice = false
 	}

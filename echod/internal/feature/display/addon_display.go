@@ -30,7 +30,11 @@ type addonUI struct {
 	// under way or its answer was still up: in answer to somebody, so the turns after it (a follow-up
 	// question about it, above all) draw over it too, until it is put away. A page opened by hand waits
 	// behind the next turn.
-	voiced  bool
+	voiced bool
+	// answer is the page having been opened for an answer (screen.open after answer.entities): during a
+	// turn it has the screen to itself, with the turn's light but no picture and no words, and a new
+	// request takes the screen from it (changed).
+	answer  bool
 	touched time.Time // when it was opened or last touched
 	scrolls [maxSceneLists]int
 	// scrollSet is the scene (serve.Scene.Set) the scrolls are of: a new scene.set starts its lists at
@@ -641,6 +645,10 @@ func (k addonSink) Open(id string) {
 	k.bringUp(id, false)
 }
 
+func (k addonSink) OpenAnswer(id string) {
+	k.bringUpFor(id, false, true)
+}
+
 func (k addonSink) Hold(id string) {
 	k.bringUp(id, true)
 }
@@ -651,13 +659,17 @@ func (k addonSink) Release(id string) {
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
+		d.addon.answer = false
 	}
 	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
 	d.mu.Unlock()
 	d.wake()
 }
 
-func (k addonSink) bringUp(id string, hold bool) {
+func (k addonSink) bringUp(id string, hold bool) { k.bringUpFor(id, hold, false) }
+
+// bringUpFor is bringUp saying whether the page is an answer's (addonUI.answer).
+func (k addonSink) bringUpFor(id string, hold, answer bool) {
 	d := k.d
 	if hold {
 		d.holdAddon(id, addonName(id))
@@ -670,6 +682,9 @@ func (k addonSink) bringUp(id string, hold bool) {
 		d.openAddon(id, addonName(id))
 	}
 	d.mu.Lock()
+	if d.addon.page == id {
+		d.addon.answer = answer
+	}
 	// Put up by the add-on in answer to somebody: during a turn, or with its words still up, the turns
 	// after it draw over it (addonPageInTurnLocked). Only here, never on a tap in the drawer or on the card.
 	if d.addon.page == id && d.turnUnderwayLocked(time.Now()) {
@@ -709,7 +724,7 @@ func (k addonSink) Close(id string) {
 	d.mu.Lock()
 	up := d.addon.page == id
 	if up {
-		d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
+		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer = "", time.Time{}, false, false
 	}
 	d.mu.Unlock()
 	if up {
@@ -731,7 +746,7 @@ func (d *Display) closeAddon() {
 // Display.mu is let go. Under Display.mu.
 func (d *Display) closeAddonLocked() string {
 	id := d.addon.page
-	d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
+	d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer = "", time.Time{}, false, false
 	return id
 }
 
@@ -902,7 +917,7 @@ func (d *Display) addonPageGone(id string, touched time.Time) bool {
 	}
 	d.mu.Lock()
 	if d.addon.page == id {
-		d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
+		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer = "", time.Time{}, false, false
 	}
 	d.mu.Unlock()
 	return true

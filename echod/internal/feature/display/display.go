@@ -1207,6 +1207,11 @@ func (d *Display) changed(s voice.State) {
 		if wasIdle && d.addon.voiced && now.Sub(d.viewAt) > voicedFollowUp {
 			d.addon.voiced = false
 		}
+		// An answer's page has no room for a new request: that turn takes the screen as usual, and the
+		// page waits behind it unless it is opened again.
+		if newTurn && d.addon.answer {
+			d.addon.voiced = false
+		}
 	}
 	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.

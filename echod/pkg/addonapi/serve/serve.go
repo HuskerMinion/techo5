@@ -169,6 +169,9 @@ type Server struct {
 	// HA is Home Assistant as add-ons with ha.read and ha.call reach it, through the device: nil answers
 	// their ops unavailable.
 	HA HA
+	// AnswerControl runs an answer.call, and says no to what may not be run: nil answers the op
+	// unavailable.
+	AnswerControl func(ctx context.Context, call addonapi.AnswerCall) error
 	// NoTurnScreen is a device with a light ring and no screen (a Dot): an add-on's turn frames are
 	// taken and let go, so one add-on serves every device, and only its pack's ring look is kept.
 	NoTurnScreen bool

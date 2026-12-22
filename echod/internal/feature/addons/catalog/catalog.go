@@ -72,11 +72,12 @@ const (
 // every device, and "category1", an entity's category (Entity.Category), which an older device would
 // refuse the manifest for, "text1", a text entity, a domain an older device does not know, and
 // "place1", the page of the device the entities are on (Version.Place), "upload1", sounds the owner
-// uploads for the add-on on its card (sound.upload), on every device, and "calendar1", reading the
-// calendars this device shows (calendar.read), on every device. A version that
+// uploads for the add-on on its card (sound.upload), on every device, "calendar1", reading the
+// calendars this device shows (calendar.read), on every device, and "answer1", the entities an answer
+// is about (answer.entities, answer.control), on every device. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, addonapi.LevelAnswer1, featureBoards2, featureBoards3, featureBoards4}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -746,6 +747,9 @@ func (v Version) uses() []string {
 		slices.Contains(v.Capabilities, addonapi.CapHARead) || slices.Contains(v.Capabilities, addonapi.CapHACall) ||
 		len(v.HARead) > 0 || len(v.HACall) > 0 {
 		f = append(f, addonapi.LevelVoice1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapAnswerEntities) {
+		f = append(f, addonapi.LevelAnswer1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenHold) {
 		f = append(f, addonapi.LevelHold1)

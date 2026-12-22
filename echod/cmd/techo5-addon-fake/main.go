@@ -32,6 +32,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/display"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/answerfilter"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -132,6 +133,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	d.srv = s
 	d.ha = newFakeHA(d)
 	s.HA = d.ha
+	s.AnswerControl = d.answerCall
 	// A dot has no screen, and refuses the screen's, libraries' and radio's ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
@@ -254,6 +256,9 @@ type fake struct {
 
 	// What the device's voice is doing, as the keyboard says it: its phase and the turn's words so far.
 	voice addonapi.VoiceEvent
+	ask   uint64 // the number of the last answer (answer.entities)
+	// told is the attributes of each of its entities, as the keyboard gave them, for answer.call.
+	told map[string]map[string]any
 
 	// Stage 4: the device's state, its alarms and its locale, as the keyboard sets them (device.go).
 	state  addonapi.DeviceState
@@ -624,6 +629,83 @@ func (d *fake) voiceKeys(rest string) {
 	d.say("the voice is %s", steps[len(steps)-1].State)
 }
 
+// answerKeys is the keyboard's answer command: the entities an answer is about and their states, told to
+// an add-on granted answer.entities as a device tells it, and only what a device would (lib/answerfilter).
+func (d *fake) answerKeys(rest string) {
+	verb, more, _ := strings.Cut(rest, " ")
+	if verb != "state" {
+		ids := strings.Fields(strings.ReplaceAll(rest, ",", " "))
+		for _, id := range ids {
+			if !answerfilter.Known(id) {
+				d.say("a device tells an add-on nothing of %s", id)
+				return
+			}
+		}
+		if len(ids) == 0 || len(ids) > addonapi.MaxAnswerEntities {
+			d.say("answer takes 1 to %d entities, or state ENTITY STATE [JSON]", addonapi.MaxAnswerEntities)
+			return
+		}
+		d.mu.Lock()
+		d.ask++
+		d.told = map[string]map[string]any{}
+		for _, id := range ids {
+			d.told[id] = nil
+		}
+		a := addonapi.AnswerEntities{Ask: d.ask, Voice: d.voice.State != "" && d.voice.State != addonapi.VoiceIdle, Entities: ids, Seconds: 20}
+		d.mu.Unlock()
+		d.srv.Answer(a)
+		d.say("answer %d is about %s", a.Ask, strings.Join(ids, ", "))
+		return
+	}
+	id, more, _ := strings.Cut(strings.TrimSpace(more), " ")
+	state, raw, _ := strings.Cut(strings.TrimSpace(more), " ")
+	attrs := map[string]any{}
+	if raw = strings.TrimSpace(raw); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &attrs); err != nil {
+			d.say("the attributes are a JSON object: %v", err)
+			return
+		}
+	}
+	if state == "" || !answerfilter.Allowed(id, attrs) {
+		d.say("a device tells an add-on nothing of %q with these attributes (a sensor needs its device_class)", id)
+		return
+	}
+	area, _ := attrs["area"].(string)
+	d.mu.Lock()
+	ask := d.ask
+	if _, ok := d.told[id]; ok {
+		d.told[id] = attrs
+	}
+	d.mu.Unlock()
+	if ask == 0 {
+		d.say("there is no answer yet; answer ENTITY... makes one")
+		return
+	}
+	d.srv.AnswerState(addonapi.AnswerState{Ask: ask, Entity: id, State: answerfilter.Text(state), Attrs: answerfilter.Attrs(id, attrs), Area: answerfilter.Text(area)})
+	d.say("%s is %s", id, state)
+}
+
+// answerCall is answer.call, held to what a device would run. It changes nothing: what comes of it is the
+// keyboard's to say (answer state).
+func (d *fake) answerCall(_ context.Context, call addonapi.AnswerCall) error {
+	d.mu.Lock()
+	attrs, ok := d.told[call.Entity]
+	ask := d.ask
+	d.mu.Unlock()
+	switch {
+	case call.Ask != ask:
+		return addonapi.Errorf(addonapi.CodeUnavailable, "the answer is over, or another took its place")
+	case !ok:
+		return addonapi.Errorf(addonapi.CodeDenied, "%q is not one of the answer's entities", call.Entity)
+	}
+	data, err := answerfilter.Control(call.Entity, call.Action, call.Data, attrs)
+	if err != nil {
+		return addonapi.Errorf(addonapi.CodeDenied, "%v", err)
+	}
+	d.say("has Home Assistant run %s.%s on %s %v", answerfilter.Domain(call.Entity), call.Action, call.Entity, data)
+	return nil
+}
+
 const help = `the keyboard's commands:
   command NAME [JSON]   call a command from Home Assistant, as addon_command does, and wait for its answer
   press NAME            press a command's button, which waits for nothing
@@ -643,6 +725,8 @@ const help = `the keyboard's commands:
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
   voice reply WORDS     the reply in this turn, likewise
   voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done." (then with audio), then idle, and its turn event
+  answer ENTITY...      an answer is about these entities (answer.entities)
+  answer state ENTITY STATE [JSON] one of them is in this state, with these attributes (answer.state)
   select ID [1|2]       select a registered add-on wake word in slot 1 (default) or 2 and send wake.active
   unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
@@ -768,6 +852,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.audio.keys(rest)
 		case "voice":
 			d.voiceKeys(rest)
+		case "answer":
+			d.answerKeys(rest)
 		case "select", "unselect":
 			d.wake.keys(verb, rest)
 		case "weather":

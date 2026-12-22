@@ -69,6 +69,8 @@ type Host struct {
 	watch deviceWatch // stage 4's looks at the device (device1.go)
 	mic   hostMic     // room audio tap and Home Assistant sensor (mic.go)
 	wake  *hostWake   // add-on wake words (wake.go)
+
+	answers *answers // the entities an answer is about (answer.go)
 }
 
 var (
@@ -166,6 +168,8 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	h.srv.AudioDelay = panelRingFrames*time.Second/speaker.Rate + speaker.OutputLatency
 	h.ha = newHALink()
 	h.srv.HA = h.ha
+	h.answers = h.newAnswers()
+	h.srv.AnswerControl = h.answers.control
 	timer.Get().Owned.Listen(h.timerEvent)
 	hastate.Get().Changed.Listen(func(u hastate.Update) { h.srv.HAChanged(u.Entity, u.Attribute, u.Value) })
 	component.Subscribed.Listen(func(struct{}) { h.ha.subscribed() })

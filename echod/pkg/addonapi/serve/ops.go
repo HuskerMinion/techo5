@@ -64,6 +64,7 @@ var needs = map[string]string{
 	addonapi.OpVoiceStatus:        addonapi.CapVoiceEvents,
 	addonapi.OpHAGet:              addonapi.CapHARead,
 	addonapi.OpHACall:             addonapi.CapHACall,
+	addonapi.OpAnswerCall:         addonapi.CapAnswerControl,
 	addonapi.OpTurnFrame:          addonapi.CapTurnStyle,
 	addonapi.OpTurnPack:           addonapi.CapTurnStyle,
 	addonapi.OpTurnClear:          addonapi.CapTurnStyle,
@@ -437,6 +438,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.voiceStatus(), nil
 	case addonapi.OpHAGet, addonapi.OpHACall:
 		return s.haOp(c, req)
+	case addonapi.OpAnswerCall:
+		return s.answerOp(c, req)
 	case addonapi.OpLibraryStatus, addonapi.OpLibraryList, addonapi.OpLibraryStat,
 		addonapi.OpLibraryOpen, addonapi.OpLibraryClose, addonapi.OpLibraryForget:
 		return s.libraryOp(c, req)

@@ -380,6 +380,14 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapSoundUpload) && !slices.Contains(caps, addonapi.CapSound) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapSoundUpload, addonapi.CapSound)
 	}
+	// An answer is part of a turn, so whoever is told of it is told of turns.
+	if slices.Contains(caps, addonapi.CapAnswerEntities) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapAnswerEntities, addonapi.CapVoiceEvents)
+	}
+	// What is done with an answer's entities is done from the add-on's page, with those it was told of.
+	if slices.Contains(caps, addonapi.CapAnswerControl) && (!slices.Contains(caps, addonapi.CapAnswerEntities) || !slices.Contains(caps, addonapi.CapScreen)) {
+		return fmt.Errorf("the capability %s needs %s and %s", addonapi.CapAnswerControl, addonapi.CapAnswerEntities, addonapi.CapScreen)
+	}
 	// Add-on wake word detection runs over the mic1 audio stream, so wake.detect requires mic.listen
 	// and never stands on its own.
 	if slices.Contains(caps, addonapi.CapWakeDetect) && !slices.Contains(caps, addonapi.CapMicListen) {
