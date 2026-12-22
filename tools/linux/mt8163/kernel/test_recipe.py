@@ -1562,6 +1562,43 @@ def test_emmc_and_trial_init_rules() -> None:
     for bad in ("v4l2-ctl", "VIDIOC", "ffmpeg", "dd ", "of=", "STREAMON", "cat /dev/video"):
         assert bad not in cam_fn, f"bench/init camera_probe must stay read-only: {bad}"
     assert not re.search(r">\s*/dev/(?!null)", cam_fn), "bench/init camera_probe must not write to a device node"
+    # the sensor follows the board: checkers probes its OV9734 at 0x36, cronos (and the rest) the OV02B10
+    cam_sel = init_txt[init_txt.index("CAM_SENSOR=ov02b10\n"):init_txt.index("CAM_LOADED=0\n")]
+    for b, want_sel in (("cronos", "ov02b10|003c|mt8163_seninf ov02b10 mt8163_cam"),
+                        ("crown", "ov02b10|003c|mt8163_seninf ov02b10 mt8163_cam"),
+                        ("checkers", "ov9734|0036|mt8163_seninf ov9734 mt8163_cam")):
+        r = subprocess.run(["sh", "-c", f'SHOW_BOARD={b}\n{cam_sel}echo "$CAM_SENSOR|$CAM_ADDR|$CAM_MODS"'],
+                           capture_output=True, text=True)
+        assert r.stdout.strip() == want_sel, (b, r.stdout, r.stderr)
+    assert 'grep -q "$CAM_SENSOR" ' in cam_fn and '/sys/bus/i2c/devices/*-"$CAM_ADDR"' in cam_fn
+    assert "reg = <0x36>;" in (HERE / "dts" / "mt8163-amazon-checkers.dtsi").read_text().split("ov9734: camera@36 {", 1)[1]
+    # build.sh's trial ramdisk keeps the board's own sensor and the capture modules, never a speaker codec
+    prune = build_txt[build_txt.index("# No speaker codec or amplifier driver in a trial ramdisk"):
+                      build_txt.index('/sbin/depmod -b "$mtmp" "$KREL"')]
+    mods = ("mt8163_seninf", "mt8163-cam", "ov02b10", "ov9734", "snd-soc-rt5616", "snd-soc-max98396")
+    for b, kept in (("cronos", {"mt8163_seninf", "mt8163-cam", "ov02b10"}),
+                    ("checkers", {"mt8163_seninf", "mt8163-cam", "ov9734"}), ("crown", set())):
+        with tempfile.TemporaryDirectory(prefix="techo5-prune-") as ptd:
+            kdir = Path(ptd) / "lib/modules/k/kernel"
+            kdir.mkdir(parents=True)
+            for m in mods:
+                (kdir / f"{m}.ko").write_text("x")
+            r = subprocess.run(["bash", "-c", f"set -euo pipefail\nBOARD={b}\nmtmp={ptd}\nKREL=k\n{prune}"],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            assert {p.stem for p in kdir.iterdir()} == kept, (b, sorted(p.name for p in kdir.iterdir()))
+    # no speaker trial on checkers: even with the marker, its DT never gets the amplifier module
+    prep_fn = init_txt[init_txt.index("speaker_prepare() {"):]
+    prep_fn = prep_fn[:prep_fn.index("\n}\n") + 3]
+    with tempfile.TemporaryDirectory(prefix="techo5-spk-") as std:
+        std = Path(std)
+        (std / "marker").write_text("x")
+        (std / "compatible").write_bytes(b"amazon,checkers\0mediatek,mt8163\0")
+        fn = prep_fn.replace("[ -f /speaker-trial ]", f"[ -f {std}/marker ]").replace(
+            "/proc/device-tree/compatible", f"{std}/compatible").replace("/run/speaker-state", f"{std}/state")
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\ninsmod() {{ echo INSMOD; }}\n{fn}speaker_prepare'],
+                           capture_output=True, text=True)
+        assert "INSMOD" not in r.stdout and (std / "state").read_text() == "refused\n", (r.stdout, r.stderr)
     cam_cfg = (HERE / "mt8163-trial-camera-show.config").read_text()
     assert "CONFIG_VIDEO_OV02B10=m" in cam_cfg and "CONFIG_VIDEO_OV9734=m" in cam_cfg
     build_txt = (HERE / "build.sh").read_text()

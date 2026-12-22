@@ -768,9 +768,12 @@ build_variant() {
 		# enable the amplifier (the trial DT has no amzn,dac-codec either, pack.py --trial-dt).
 		find "$mtmp/lib/modules/$KREL/kernel" \( -name 'snd-soc-max98396.ko*' -o -name 'snd-soc-tas5805m.ko*' \
 			-o -name 'snd-soc-rt5616.ko*' -o -name 'snd-soc-rl6231.ko*' \) -delete
-		# The camera ISP modules stay out of the ramdisk, except on cronos: its bench/init
-		# camera probe (read-only, no streaming) loads SENINF, the OV02B10 and the CAM driver.
-		if [ "$BOARD" != cronos ]; then
+		# The camera ISP modules stay out of the ramdisk, except on cronos and checkers: their
+		# bench/init camera probe (read-only, no streaming) loads SENINF, the board's sensor
+		# (cronos OV02B10, checkers OV9734) and the CAM driver.
+		if [ "$BOARD" = checkers ]; then
+			find "$mtmp/lib/modules/$KREL/kernel" -name 'ov02b10.ko*' -delete
+		elif [ "$BOARD" != cronos ]; then
 			find "$mtmp/lib/modules/$KREL/kernel" \( -name '*mt8163*cam*.ko*' -o -name 'mt8163_seninf.ko*' \
 				-o -name 'mtk_isp*.ko*' -o -name 'ov02b10.ko*' -o -name 'ov9734.ko*' \) -delete
 		else
