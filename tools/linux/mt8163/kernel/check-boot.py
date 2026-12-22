@@ -329,7 +329,7 @@ SYSTEM_FORBIDDEN_CODE = (
 # it in GPIO mode: a gpio-hog sets its level and direction only (MT8163 adds the pin range after hogs run).
 VPROC_VSEL_GPIO = 34
 VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)
-VSEL_PIN_STATE_BOARDS = ("rook",)
+VSEL_PIN_STATE_BOARDS = ("rook", "cronos")
 
 
 def node_available(fdt, path):
