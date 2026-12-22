@@ -2190,7 +2190,10 @@ So does a Dot that no longer has Fire OS.
 
 #### Getting the engine onto a Show or Spot
 
-You need one of these, for this exact model:
+The engine has to come from this exact model. Extra words don't: they can come from another Echo's file
+later ([Other Amazon wake words](#other-amazon-wake-words)).
+
+For the engine, you need one of these:
 
 - the Fire OS backup made when you installed TECHO5 (the installer's backup, or a TWRP backup), or
 - Amazon's full update file for this model (`update-kindle-<model>-….bin`). Where you get it is up to
@@ -2216,6 +2219,13 @@ page open and the computer awake until it says **Done**.
 Your file may hold more words than Alexa, like Amazon, Computer or Echo. After reading it, the page lists
 them with tick boxes. Tick the ones you want and they get copied along with the engine. Each one shows
 up as its own choice, like **Amazon (Amazon's engine)**.
+
+**Your file has no other words?** An Echo Dot's file usually holds only Alexa. Once the Dot has Amazon's
+engine, choose the full update file of an Echo Show instead, on the Dot's own setup page. Only the words
+you tick are copied; nothing else in the file is used. Someone put Computer on an Echo Dot 3 this way.
+
+The words on the device are listed above **Save these wake words to this computer**. You pick one as the
+wake word in Home Assistant.
 
 Have words on one Echo that another doesn't? Use **Save these wake words to this computer** on the first
 one. That saves a small word file (no engine in it). Then choose that file on the other Echo, once it has
