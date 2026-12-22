@@ -669,6 +669,36 @@ class Slotctl(unittest.TestCase):
         self.assertEqual((self.state('618b'), self.a618()), ('good', '618b'))
         self.ab_untouched()
 
+    def test_the_pair_install_of_the_1st_gen_show5(self):
+        """checkers618 takes an arm-checkers618 root and neither sibling's; cronos618 and rook618 take none of its."""
+        boards = ('cronos618', 'checkers618', 'rook618')
+        tars = {b: self.tarball618(b + '.tgz', key='arm-' + b, board=b) for b in boards}
+        mixed = [self.tarball618('mk.tgz', key='arm-checkers618', board='cronos618'),
+                 self.tarball618('mb.tgz', key='arm-cronos618', board='checkers618'),
+                 self.tarball618('mn.tgz', key='arm-checkers618', board='checkers618', krel='')]
+        for running in boards:
+            self.pair(board=running)
+            before = self.tree()
+            for tgz in [t for b, t in tars.items() if b != running] + mixed:
+                rc, out = self.pc('618', 'install %s' % tgz, ok=False)
+                self.assertNotEqual(rc, 0, (running, tgz, out))
+                self.assertEqual(self.tree(), before, (running, tgz))
+        self.pair(board='checkers618')
+        rc, out = self.pc('618', 'install %s' % tars['checkers618'])
+        self.assertIn('slot 618b', out)
+        self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
+        self.ab_untouched()
+
+    def test_a_1st_gen_618_root_never_goes_into_a_4_9_slot(self):
+        for name, key, board in (('c.tgz', 'arm-checkers618', 'checkers618'), ('k.tgz', 'arm', 'checkers618'),
+                                 ('b.tgz', 'arm-checkers618', 'checkers')):
+            tgz = self.tarball618(name, key=key, board=board)
+            before = self.tree()
+            rc, out = self.slotctl('b', 'install %s' % tgz, cmdline='console=ttyS0', ok=False)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn('6.18 slots', out)
+            self.assertEqual(self.tree(), before)
+
     def test_the_pair_next_after_the_init_skipped_the_active_slot(self):
         """The init booted 618 because 618b (active) had no tries left: 618b is marked bad, 618 active."""
         self.pair(s618b='trial 0', active='618b')
