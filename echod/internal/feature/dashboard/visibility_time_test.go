@@ -79,3 +79,17 @@ func TestATimeWithSecondsIsLookedAtThen(t *testing.T) {
 		t.Errorf("looked at %q, want %q", shown, want)
 	}
 }
+
+// In the hour a clock set back repeats, the time comes twice, and is looked at both times.
+func TestATimeWithSecondsInARepeatedHour(t *testing.T) {
+	loc, err := time.LoadLocation("America/Denver")
+	if err != nil {
+		t.Skip(err)
+	}
+	first := time.Date(2026, 11, 1, 1, 30, 0, 0, loc)
+	for _, now := range []time.Time{first, first.Add(time.Hour)} {
+		if got := untilTurn(now, []int{1*3600 + 30*60 + 10}); got != 10*time.Second {
+			t.Errorf("from %v: %v, want 10s", now, got)
+		}
+	}
+}

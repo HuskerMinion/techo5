@@ -592,6 +592,19 @@ func TestNoPINPadOfLookalikes(t *testing.T) {
 		}
 	}
 	icon := func(id, i string) Block { return Button(id, "", i) }
+	var drawn []Block
+	for i := range 10 {
+		drawn = append(drawn, icon(fmt.Sprintf("n%d", i), fmt.Sprintf("mdi:numeric-%d-circle-outline", i)))
+	}
+	refusesPad(t, "ten digit icons", OnPage, Row(drawn...))
+	refusesPad(t, "a keypad of digit icons", OnPage, Column(Row(drawn[0:3]...), Row(drawn[3:6]...), Row(drawn[6:9]...)))
+	var plain []Block
+	for i := range 9 {
+		plain = append(plain, icon(fmt.Sprintf("p%d", i), "mdi:circle"))
+	}
+	if err := ValidScene(OnPage, Column(Row(plain[0:3]...), Row(plain[3:6]...), Row(plain[6:9]...)), nil); err != nil {
+		t.Errorf("a grid of icons that are not digits: %v", err)
+	}
 	dpad := Column(Row(icon("a", "mdi:blank"), Button("up", "\u2191", ""), icon("b", "mdi:blank")),
 		Row(Button("left", "\u2190", ""), Button("ok", "OK", ""), Button("right", "\u2192", "")),
 		Row(icon("c", "mdi:blank"), Button("down", "\u2193", ""), icon("d", "mdi:blank")))

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -377,5 +378,20 @@ func TestOwnRedirectToHTTPSNeedsClock(t *testing.T) {
 	defer cancel()
 	if _, _, err := FetchOwn(ctx, srv.URL+"/entry.json", 1<<16); !errors.Is(err, ErrClock) {
 		t.Errorf("redirect to https with no clock: err = %v, want ErrClock", err)
+	}
+}
+
+// The address in an error carries no login, whoever's server it is.
+func TestSaidHidesALogin(t *testing.T) {
+	ctx := context.Background()
+	if got := said(ctx, "https://me:secret@198.51.100.7/x?a=1"); strings.Contains(got, "secret") || strings.Contains(got, "me@") {
+		t.Errorf("said shows the login: %q", got)
+	}
+	if got := said(ctx, "https://example.com/x?a=1"); got != "https://example.com/x?a=1" {
+		t.Errorf("an address with no login was changed: %q", got)
+	}
+	err := saidErr(ctx, &url.Error{Op: "Get", URL: "https://me:secret@198.51.100.7/x", Err: errors.New("down")})
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("the error shows the login: %v", err)
 	}
 }

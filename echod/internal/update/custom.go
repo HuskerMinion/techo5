@@ -54,6 +54,8 @@ func SignCustom(manifest []byte, seed string) (string, error) {
 
 // fetchCustom is Fetch from the custom server. errNoCustomBuild is its saying it has nothing for this
 // device, the only answer that lets the channel be asked.
+// That answer is not signed: over plain http somebody on the network can fake it, and the device is then
+// offered the channel's own signed releases. A server that must not be bypassed so needs https.
 func fetchCustom(ctx context.Context) (Manifest, error) {
 	var m Manifest
 	url := CustomManifestURL()

@@ -102,7 +102,8 @@ cp /etc/resolv.conf "$R/etc/resolv.conf"
 say "apk add (rescue tools)"
 "$APK" --root "$R" --arch armv7 --no-cache add dropbear iw wireless-tools e2fsprogs e2fsprogs-extra busybox-extras >/dev/null
 # wpa_supplicant 2.9 and its 1.1 libraries, as in the slots (tools/linux/README.md).
-"$APK" --root "$R" --arch armv7 --no-cache add "$INPUTS"/apks312/wpa_supplicant-2.9-*.apk \
+# --force-non-repository: apk refuses a package file when the root is on a tmpfs (a work folder in /tmp).
+"$APK" --root "$R" --arch armv7 --no-cache --force-non-repository add "$INPUTS"/apks312/wpa_supplicant-2.9-*.apk \
 	"$INPUTS"/apks312/libssl1.1-*.apk "$INPUTS"/apks312/libcrypto1.1-*.apk >/dev/null
 "$APK" --root "$R" --arch armv7 info -v 2>/dev/null | sort > "$R/etc/techo5-packages"
 rm -f "$R/etc/resolv.conf"

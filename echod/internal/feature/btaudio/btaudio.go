@@ -463,6 +463,7 @@ func (f *Feature) Close() error {
 	clear(f.received)
 	clear(f.unopened)
 	f.mu.Unlock()
+	f.avrcpFor(nil) // a speaker's own buttons act no more
 	if ma != nil {
 		if wasPairing || wasPhone {
 			_ = ma.Pairing(false)

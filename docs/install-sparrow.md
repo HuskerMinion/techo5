@@ -9,10 +9,11 @@ kernel (`boot_a`) stays.
 The installer is one Python script. It works over the SoC's boot ROM (BROM) with bkerler's mtkclient,
 and only on the partition table it knows.
 
-> **Read this first.** The installer has been run on one clock (2026-12-17), from a clock that had
-> run hand-built images before. It erases Android's system and user data. It takes a backup first and
-> stops if anything is not as it expects, but a clock can still end up not starting. Do it on a clock
-> you can afford to lose. This is a hobby project, not a product.
+> **Read this first.** The installer has been run on two clocks: one that had run hand-built images
+> before (2026-12-17) and one that still had Lenovo's Android (2026-12-21). It erases Android's
+> system and user data. It takes a backup first and stops if anything is not as it expects, but a
+> clock can still end up not starting. Do it on a clock you can afford to lose. This is a hobby
+> project, not a product.
 
 Releases carry no Smart Clock image yet: the installer builds it on your computer from the release's
 Show root filesystem (checked against the release's signed manifest), with the clock's few additions.
@@ -48,7 +49,9 @@ The installer reads `seccfg` and stops if it says locked. It cannot read the AVB
   UsbDk driver, as its README says.
 - To build the image: Linux or WSL (x86_64) with `qemu-user-static` (binfmt for arm), `uidmap`,
   `e2fsprogs` and `git`. On Windows, build in WSL with `--build-only`, then install from Windows
-  with `--system`.
+  with `--system`. Newer Ubuntu versions block the build with an AppArmor rule. The installer says so
+  before it starts. Build on another computer with `--build-only`, or lift the rule until the next
+  restart: `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 
 ## Catching the clock in BROM
 
@@ -69,6 +72,9 @@ installer's next connection takes it up there, so leave both cables in. If the c
 within 45 seconds, nothing has been sent: the installer stops looking, shows an ACTION NEEDED box
 (unplug the power adapter, then catch it again), and only starts looking again once you have
 unplugged it.
+
+If you stopped an earlier run and the next one can't read the clock's eMMC ID, unplug the power
+adapter for ten seconds and catch the clock again.
 
 Each step you have to do is in an ACTION NEEDED box. While it writes, the installer says DO NOT
 UNPLUG ANYTHING and shows one progress line; mtkclient's own output (including its hint for phones,

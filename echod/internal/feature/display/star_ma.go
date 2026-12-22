@@ -72,6 +72,12 @@ const maStarTries = 3
 func (d *Display) maStarNow(rd home.Radio, key string) (known, fav bool) {
 	c, set := maStarClient()
 	if !set || rd.Followed || rd.Title == "" || key == "" {
+		if rd.Followed {
+			// Another room's music: what is kept of the same track here must not answer a press.
+			maStar.mu.Lock()
+			maStar.key, maStar.known = "", false
+			maStar.mu.Unlock()
+		}
 		return false, false
 	}
 	maStar.mu.Lock()

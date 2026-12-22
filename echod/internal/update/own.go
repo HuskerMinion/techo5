@@ -108,6 +108,15 @@ func said(ctx context.Context, raw string) string {
 	if hasClient(ctx) {
 		return MaskAddress(raw)
 	}
+	return noLogin(raw)
+}
+
+// noLogin is raw without a login in it, which a custom update server's address may have: errors reach the
+// log and Home Assistant.
+func noLogin(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		return MaskAddress(raw)
+	}
 	return raw
 }
 
@@ -116,8 +125,12 @@ func said(ctx context.Context, raw string) string {
 // redirected to, which is where a signed link's token is.
 func saidErr(ctx context.Context, err error) error {
 	var ue *url.Error
-	if hasClient(ctx) && errors.As(err, &ue) {
-		ue.URL = MaskAddress(ue.URL)
+	if errors.As(err, &ue) {
+		if hasClient(ctx) {
+			ue.URL = MaskAddress(ue.URL)
+		} else {
+			ue.URL = noLogin(ue.URL)
+		}
 	}
 	return err
 }

@@ -1019,11 +1019,16 @@ func (s *session) followClock(conn context.Context, live *hass.Live, turns []int
 }
 
 // untilTurn is how long from now to the next time a time condition may turn: the start of the next
-// minute, or a moment in turns (seconds into the day) before it.
+// minute, or a moment in turns (seconds into the day) before it. The moment is counted from this minute,
+// so that it comes both times in the hour a clock set back repeats.
 func untilTurn(now time.Time, turns []int) time.Duration {
-	next := now.Truncate(time.Minute).Add(time.Minute)
+	minute := now.Truncate(time.Minute)
+	next := minute.Add(time.Minute)
 	for _, at := range turns {
-		t := time.Date(now.Year(), now.Month(), now.Day(), at/3600, at/60%60, at%60, 0, now.Location())
+		if at/60 != now.Hour()*60+now.Minute() {
+			continue
+		}
+		t := minute.Add(time.Duration(at%60) * time.Second)
 		if t.After(now) && t.Before(next) {
 			next = t
 		}

@@ -735,9 +735,10 @@ each read as a single digit is refused (`bad_request`, saying so): that is a PIN
 has 1 to 9, then back, 0 and OK), and the PIN pad is the device's own. A digit in any script counts
 (fullwidth, Arabic-Indic, circled, Roman numerals), as does a keycap ("1️⃣": variation selectors and the
 enclosing keycap are not counted), a digit in one pair of brackets ("(0)", "[1]"), and a letter or mark
-drawn like one: O, o, Q, D, l, I and |, and the Greek and Cyrillic look-alikes of O and I. A keypad of
+drawn like one: O, o, Q, D, l, I and |, and the Greek and Cyrillic look-alikes of O and I. So does a button or chip with
+no label whose icon draws a digit or such a letter (`mdi:numeric-7-circle`, `mdi:alpha-o`). A keypad of
 digits is refused too, short of ten: three or more rows, in one column, card or list section, of
-exactly three buttons or chips (spacers and icon-only buttons aside) labeled with one or two characters
+exactly three buttons or chips (spacers and buttons with other icons and no label aside) labeled with one or two characters
 each, six or more of whose keys read as digits in the sense above. A page's name bar chips count as a
 row ahead of its root's own rows (and of each of a root list's sections), since they can be drawn as a
 row at the top of the page. So a calculator's digit keys are

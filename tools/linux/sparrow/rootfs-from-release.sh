@@ -42,7 +42,7 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 R=$W/root
 mkdir -p "$R"
-tar -xzf "$SRC" -C "$R"
+tar --numeric-owner -xzf "$SRC" -C "$R"
 [ -x "$R/usr/local/bin/techo5" ] && [ -s "$R/etc/techo5-release" ] || { echo "rootfs-from-release: $SRC is not a TECHO5 root filesystem" >&2; exit 1; }
 if [ -e "$R/etc/techo5/device.conf" ]; then
 	echo "rootfs-from-release: $SRC has a device.conf already: it is a board's, not the Show's" >&2; exit 1

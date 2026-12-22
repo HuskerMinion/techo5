@@ -2,6 +2,17 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🔊 **The Echo 4th gen, the Echo Dot 4th gen with clock, your own sounds for add-ons** (v1.6.86,
+  spot-v1.4.86, dot-v1.0.113). TECHO5 runs on the Echo 4th gen
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md)) and on the Echo Dot
+  4th gen with clock ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md)),
+  both thanks to A-x-0. The 1st gen Lenovo Smart Clock has an installer, thanks to jegoforth
+  ([guide](install-sparrow.md)). An add-on you allow can play WAV files you upload
+  ([#962](https://github.com/HuskerMinion/techo5/issues/962), thanks Noursme). The Now Playing star shows and changes your Music Assistant favorites
+  ([#1120](https://github.com/HuskerMinion/techo5/issues/1120), thanks jokerigno). With your own text-to-speech server, a reply starts playing while the rest is
+  still being made ([#1096](https://github.com/HuskerMinion/techo5/pull/1096), thanks coo-ona). The buttons on a Bluetooth speaker control the device
+  where its kernel allows it ([#1128](https://github.com/HuskerMinion/techo5/issues/1128), thanks dr-nero). Presence on the Dot 4 and Dot 5 ignores more moving
+  air ([#1077](https://github.com/HuskerMinion/techo5/issues/1077), thanks mactron254).
 - 🐧 **The Echo Show 5 2nd gen on Linux 6.18, weather for add-ons, your network's time servers, smaller Dot
   updates** (v1.6.85, spot-v1.4.85, dot-v1.0.112). `tools/install-cronos618.py` moves a 2nd gen Show 5 already
   running TECHO5 to TECHO5's own Linux 6.18 kernel, with the GPU drawing the screen and hardware video; the 4.9
@@ -452,8 +463,8 @@ Every bigger change from September to December 2026, newest first. Each [release
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/show8/dashboard-drawn.png"><img src="docs/screenshots/show8/dashboard-drawn.png" alt="A dashboard drawn by the Echo Show 8 itself: tiles for a lamp, a fan, a scene, a porch light, a lock, the heat and the weather"></a></td>
-<td width="50%"><a href="docs/screenshots/show8/dashboard-streamed.png"><img src="docs/screenshots/show8/dashboard-streamed.png" alt="The same dashboard streamed to the Echo Show 8 exactly as Home Assistant draws it, with a five-day forecast"></a></td>
+<td width="50%"><a href="screenshots/show8/dashboard-drawn.png"><img src="screenshots/show8/dashboard-drawn.png" alt="A dashboard drawn by the Echo Show 8 itself: tiles for a lamp, a fan, a scene, a porch light, a lock, the heat and the weather"></a></td>
+<td width="50%"><a href="screenshots/show8/dashboard-streamed.png"><img src="screenshots/show8/dashboard-streamed.png" alt="The same dashboard streamed to the Echo Show 8 exactly as Home Assistant draws it, with a five-day forecast"></a></td>
 </tr>
 <tr>
 <td><strong>Drawn on the device</strong>: instant, no server</td>
@@ -482,8 +493,8 @@ Which to use, how to set it up and what each can do: **[docs/dashboards.md](dash
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/now-playing-cover.png"><img src="docs/screenshots/now-playing-cover.png" alt="Now playing from Music Assistant, with the album's cover behind the song"></a></td>
-<td width="50%"><a href="docs/screenshots/spot/now-playing-cover.png"><img src="docs/screenshots/spot/now-playing-cover.png" alt="Now playing on the Echo Spot, with the album cover in a circle" width="300"></a></td>
+<td width="50%"><a href="screenshots/now-playing-cover.png"><img src="screenshots/now-playing-cover.png" alt="Now playing from Music Assistant, with the album's cover behind the song"></a></td>
+<td width="50%"><a href="screenshots/spot/now-playing-cover.png"><img src="screenshots/spot/now-playing-cover.png" alt="Now playing on the Echo Spot, with the album cover in a circle" width="300"></a></td>
 </tr>
 <tr>
 <td colspan="2"><strong>Cover art for Music Assistant</strong> (v0.8.13). Music from Music Assistant, your own library included, now shows its album cover on the now-playing screen, the way radio stations already did. Music Assistant sends the picture itself, so there's nothing to set up. On the Spot it sits in a circle over the song.</td>

@@ -105,6 +105,8 @@ var (
 	findAVRCP = func(name, address string) string { return input.AVRCPNode("/sys", "/dev", name, address) }
 	openAVRCP = func(path string) (keySource, error) { return input.Open(path) }
 	doAVRCP   = performAVRCP
+	// avrcpRetry is the wait before a node is opened again when it failed sooner than this.
+	avrcpRetry = 5 * time.Second
 )
 
 // performAVRCP does what a speaker's key asks of the device, through the calls its own buttons and
@@ -179,6 +181,7 @@ func (f *Feature) avrcpFor(d *bluez.Device) {
 // of it so the next look finds the node again.
 func (f *Feature) readKeys(src keySource) {
 	var last time.Time
+	opened := time.Now()
 	for {
 		ev, err := src.Read()
 		if err != nil {
@@ -192,6 +195,9 @@ func (f *Feature) readKeys(src keySource) {
 		doAVRCP(a)
 	}
 	_ = src.Close()
+	if time.Since(opened) < avrcpRetry {
+		time.Sleep(avrcpRetry) // a node that fails at once is not opened and logged again at once
+	}
 	f.keys.mu.Lock()
 	if f.keys.src == src {
 		f.keys.src, f.keys.addr = nil, ""
