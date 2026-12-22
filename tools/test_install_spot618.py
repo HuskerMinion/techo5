@@ -41,6 +41,10 @@ class FakeSpot(base.FakeUnit):
     def __init__(self, backups):
         super().__init__(backups)
         self.lcm = 'lcm=1-hx8379c_wvga_dsi_vdo'
+        self.revision = 'hvt'                    # as the released 4.9 image's hvt tree gives them
+        self.i2c = {'0-0018': 'tlv320aic3101', '0-001a': 'tlv320aic3101', '0-0021': 'kd_camera_hw2', '0-0044': 'alsps',
+                    '0-005d': 'goodix_touch', '1-0060': 'sym827-regulator', '2-0018': 'tlv320aic32x4'}
+        self.dmesg = ['[    1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 12', '[    2.0] [HX8379c] panel id 3']
         self.product_ok = True
         self.fw_files = 3
         self.part = on_part(SPOT49)
@@ -164,6 +168,48 @@ class Install(Base):
         self.assertEqual(self.unit.part, on_part(SPOT49))
 
 
+class Parts(Base):
+    def report(self):
+        with open(os.path.join(self.backups, 'SER123', inst.PARTS_REPORT)) as f:
+            return f.read()
+
+    def test_the_tested_spot_only_gets_new_lines(self):
+        self.go()
+        self.assertNotIn('WARNING', self.out.getvalue())
+        for w in ('hx8379c', 'hvt', 'die 1 rev 12', 'tlv320aic32x4', 'goodix_touch', 'gc0312'):
+            self.assertIn(w, self.report())
+        self.assertIn('result: tested on 6.18', self.report())
+        self.assertIn('install-spot618.py', self.report())
+
+    def test_another_cpu_supply_stops(self):
+        self.unit.dmesg[0] = 'DIE_ID = 1, DIE_REV = 9'
+        msg = self.refused('not supported')
+        self.assertIn('https://github.com/HuskerMinion/techo5-spot/issues', msg)
+        self.no_unit_writes()
+
+    def test_another_glass_or_revision_is_built_not_tested(self):
+        for attr, val in (('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 1']), ('dmesg', self.unit.dmesg[:1]),
+                          ('revision', 'evt')):
+            self.unit = FakeSpot(self.backups)
+            setattr(self.unit, attr, val)
+            with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+                self.refused('--untested-parts')
+            self.no_unit_writes()
+            self.assertIn('built, not tested', self.report())
+
+    def test_the_show5s_parts_are_not_the_spots(self):
+        self.unit.i2c['2-0018'] = 'max98396'
+        self.refused('not supported')
+        self.no_unit_writes()
+
+    def test_the_table_has_every_revision_of_the_6_18_kernel(self):
+        t = {p.key: p.table for p in ROOK.hardware}
+        dts = os.path.join(inst.KERNEL_DIR, 'dts')
+        revs = {re.search(r'version = "(\w+)";', open(os.path.join(dts, n)).read()).group(1)
+                for n in os.listdir(dts) if n.startswith('mt8163-amazon-rook') and n.endswith('.dts')}
+        self.assertEqual(set(t['revision']), revs)
+
+
 class Choice(Base):
     def test_the_question_never_names_the_show5s_command(self):
         # A Spot back on 4.9 by choice, both 6.18 slots still there.
@@ -259,7 +305,7 @@ class Table(unittest.TestCase):
 def load_tests(loader, tests, pattern):
     """Only this file's cases: the imported module's run with their own file."""
     suite = unittest.TestSuite()
-    for case in (Install, Choice, Abort, Table):
+    for case in (Install, Parts, Choice, Abort, Table):
         suite.addTests(loader.loadTestsFromTestCase(case))
     return suite
 

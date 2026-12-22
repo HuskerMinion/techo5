@@ -9,6 +9,12 @@ The unit must already run TECHO5 on its 4.9 kernel (installed with install-show.
 (install-show.py --ssh-key) so that this computer can reach it as root with that key. Nothing is erased:
 the 4.9 system stays on its slots a and b, and the 6.18 system goes into a third slot, 618.
 
+Hardware parts: before anything is written, also in a dry run, the screen, CPU supply, speaker amp, microphone
+ADC, light sensor, camera, touch chip and board revision are read from the running 4.9 system and shown. Parts
+tested on 6.18 go on. A part 6.18 has but no real unit has run asks for a typed UNTESTED. A part 6.18 does not
+support stops the run, and the unit stays on 4.9. A real run saves backups/<serial>/parts-report.txt, without
+serials, addresses or names.
+
 What it does, each step checked before the next, and refusing with a plain message on any mismatch:
 
   1. checks   the unit is a cronos on 4.9, running TECHO5 from slot a or b, nothing on trial, SSH as
@@ -185,6 +191,82 @@ QUIESCE_SCRIPT = (
     'exit 1' % (DD_PIDFILE, '/dev/' + 'mmcblk0p9'))
 
 
+# ------------------------------------------------------------------------------------- hardware parts
+#
+# The 6.18 rule: every part a unit can have is tested, built but not tested, or not supported, and the installer says
+# which before it writes anything. Each board has its own table (Board.hardware): a value found on the unit that is
+# not in its row's table is not supported.
+
+TESTED, BUILT, NOT = 'tested', 'built', 'not supported'
+RESULT_TEXT = {TESTED: 'tested on 6.18', BUILT: 'built, not tested', NOT: 'not supported'}
+PARTS_REPORT = 'parts-report.txt'
+
+# All of these only read. The CPU supply's chip version is printed once by the 4.9 driver as the kernel starts. The
+# chip is never asked again: its bus is left alone. Where the log has rotated the line away, the copies of earlier
+# kernel logs that 4.9 keeps on /data (boot.sh, the Wi-Fi reset) still have it.
+REVISION_CMD = "cat /proc/device-tree/version 2>/dev/null | tr -d '\\000'"
+I2C_CMD = ('for d in /sys/bus/i2c/devices/*-*; do [ -f "$d/name" ] || continue; b=; [ -e "$d/driver" ] && b=bound; '
+           'echo "${d##*/} $(cat "$d/name") $b"; done')
+LOG_LINES = r'DIE_ID = |\[HX8379c\] panel id '
+LOG_CMD = "dmesg | grep -aE '%s'" % LOG_LINES
+SAVED_LOG_CMD = ("cat /data/techo5-linux/crash/*console* /data/techo5-linux/wifi-fail/*.txt 2>/dev/null | "
+                 "grep -aE '%s'" % LOG_LINES)
+
+# What a value of each kind looks like. Anything else is called unreadable and never printed or saved, so that nothing
+# personal that turns up where a part's name should be gets into a report.
+SHAPES = {'panel': r'[a-z0-9]{4,12}_[a-z]{3,6}_dsi_vdo(_[a-z0-9_]{1,30})?', 'revision': r'[a-z]{3,5}(_[0-9]{1,2}){0,2}',
+          'chip': r'[a-z]{2,10}[0-9]{2,5}[a-z]?([_-][a-z0-9]{1,8}){0,2}|alsps|goodix_touch',
+          'cpu': r'die [0-9]{1,2} rev [0-9]{1,2}', 'glass': r'panel id [0-3]'}
+
+
+class Part:
+    """One row of a board's table. read(facts) gives the value found (None: not there); table says what each known
+    value is. shape names the pattern a value must have to be shown."""
+
+    def __init__(self, key, label, read, table, shape, missing=NOT):
+        self.key, self.label, self.read, self.table = key, label, read, table
+        self.shape, self.missing = shape, missing
+
+    def judge(self, facts):
+        """(value to show, result)."""
+        value = self.read(facts)
+        if value is None:
+            return 'not found', self.missing
+        if value in self.table:
+            return value, self.table[value]
+        if not all(re.fullmatch(SHAPES[self.shape], v) for v in value.split(' + ')):
+            return 'unreadable', NOT
+        return value, NOT
+
+
+def lcm_name(facts):
+    return facts['lcm']
+
+
+def board_revision(facts):
+    return facts['revision']
+
+
+def i2c_chips(*addresses):
+    """The names of the I2C parts 4.9 lists at these bus-address places, in that order."""
+    def read(facts):
+        names = [facts['i2c'][a] for a in addresses if a in facts['i2c']]
+        return ' + '.join(names) if names else None
+    return read
+
+
+def cpu_supply(facts):
+    return None if facts['die'] is None else 'die %d rev %d' % facts['die']
+
+
+def panel_glass(facts):
+    return None if facts['glass'] is None else 'panel id %d' % facts['glass']
+
+
+# The SYM827 the 6.18 driver takes (patch 0010). Amazon's 4.9 driver takes any version and sets it up by it.
+CPU_SUPPLY = Part('cpu', 'CPU supply (SYM827)', cpu_supply, {'die 1 rev 12': TESTED}, 'cpu')
+
+
 class Board:
     """What the installer needs to know of a board: one table a board, everything else is shared, so a fix reaches
     every board. CRONOS is below; the Echo Spot's is in install-spot618.py."""
@@ -205,6 +287,7 @@ class Board:
         self.wifi_count = kw.pop('wifi_count')      # counts the unit's own Wi-Fi firmware files in the store
         self.wifi_need = kw.pop('wifi_need')        # how many of them there must be
         self.wifi_what = kw.pop('wifi_what')
+        self.hardware = kw.pop('hardware')          # the board's parts table: every board has its own
         # {sha256: name} of the board's 4.9 images, or None where each unit's image is its own (unit49).
         self.pins = kw.pop('pins')
         self.panel_ok = kw.pop('panel_ok')          # whether an lcm= word is this board's panel
@@ -223,13 +306,41 @@ class Board:
         return self.pins is None
 
 
+CRONOS_REVISIONS = {r: BUILT for r in ('proto', 'hvt', 'evt', 'dvt', 'dvt_3_1', 'dvt_3_2', 'dvt_3_3',
+                                       'pvt', 'pvt_4_1', 'pvt_4_2')}
+CRONOS_REVISIONS['pvt_4_3'] = TESTED
+
+
+def cronos_camera(facts):
+    """4.9 lists the camera only as MediaTek's imgsensor: which sensor it is follows from the board revision."""
+    rev = facts['revision']
+    return None if rev not in CRONOS_REVISIONS else 'ov9734' if rev == 'proto' else 'ov02b10'
+
+
+CRONOS_PANEL = 'st7701s_wsvga_dsi_vdo_cronos_st_'
+CRONOS_HARDWARE = (
+    Part('panel', 'screen', lcm_name, {
+        CRONOS_PANEL + 'truly': TESTED, CRONOS_PANEL + 'kd_boe': BUILT, CRONOS_PANEL + 'kd_inx': BUILT,
+        CRONOS_PANEL + 'kd_hsd': BUILT, 'gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe': NOT}, 'panel'),
+    Part('revision', 'board revision', board_revision, CRONOS_REVISIONS, 'revision'),
+    CPU_SUPPLY,
+    # The RT5616 boards: neither the 4.9 nor the 6.18 daemon sets that codec up on a 2nd gen Show 5.
+    Part('amp', 'speaker amp', i2c_chips('2-001b', '2-002c', '2-003d'),
+         {'max98396': TESTED, 'tas5805m': BUILT, 'rt5616': NOT, 'rt5616e': NOT}, 'chip'),
+    Part('mic', 'microphone ADC', i2c_chips('0-0018'), {'tlv320aic3101': TESTED}, 'chip'),
+    Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': TESTED}, 'chip'),
+    Part('touch', 'touch (Goodix)', i2c_chips('2-005d'), {'gt9xx': TESTED}, 'chip'),
+    Part('camera', 'camera (by board revision)', cronos_camera, {'ov02b10': TESTED, 'ov9734': BUILT}, 'chip'),
+)
+
+
 CRONOS = Board(
     key='cronos', name='Echo Show 5 2nd gen', script='tools/install-cronos618.py', installer='install-show.py',
     repo='HuskerMinion/techo5', boot_asset=BOOT_ASSET, rootfs_key=ROOTFS_KEY,
     rescue_link='docs/install.md#cronos-618-rescue', data_part='mmcblk0p16', fpga_name=FPGA_NAME,
     daemon_mark=DAEMON_MARK, modules=('extra/mt76x8_wlan.ko', 'modules.dep'),
     wifi_count='find /store/vendor/firmware -type f -name "WIFI_RAM_CODE*" 2>/dev/null | wc -l',
-    wifi_need=1, wifi_what='WIFI_RAM_CODE*', pins=PINNED_49, to618=True,
+    wifi_need=1, wifi_what='WIFI_RAM_CODE*', pins=PINNED_49, to618=True, hardware=CRONOS_HARDWARE,
     panel_ok=lambda w: '_cronos_' in w and 'checkers' not in w and 'crown' not in w)
 
 
@@ -471,6 +582,7 @@ class Install:
         self.record = ''
         self.way_sha = ''
         self.way_len = 0
+        self.report = ''
         self.way_file = ''
         self.full_file = ''
         self.fw = None
@@ -798,7 +910,7 @@ class Install:
         if len(lcm) != 1 or not self.board.panel_ok(lcm[0]):
             fail("the panel is %r, not a %s panel: this installer is for the %s only" % (lcm, self.board.key, self.board.name))
         self.check_product()
-        note('board: %s (%s)' % (self.board.key, lcm[0]))
+        note('board: %s' % self.board.key)
         if len(cmdline) >= CMDLINE_STOP:
             fail('the unit\'s kernel command line is %d characters; the boot loader takes 1015. Reboot the unit '
                  'plainly (not from recovery) and run this again' % len(cmdline))
@@ -834,6 +946,7 @@ class Install:
         if int(inc) & 0x10000 or int(inc) & 0x20000:
             fail("/data has an ext4 'encrypt' or 'casefold' feature that the 6.18 kernel cannot mount")
         note('MISC: first 4 KiB zero; /data: ext4 (%s), no encrypt or casefold feature' % ('/dev/' + self.board.data_part))
+        self.check_parts(lcm[0], kver)
         # TECHO5 runs from slot a or b, healthy, and nothing is on trial.
         self.record = self.store_record()
         active, state_a, state_b = self.record
@@ -868,6 +981,102 @@ class Install:
         if dfree < MIN_DATA_KB or dfree * 1024 <= need:
             fail('/data has %d MiB free; this needs %d MiB' % (dfree // 1024, need // 1048576 + 1))
         note('room: /store %d MiB, /data %d MiB free' % (sfree // 1024, dfree // 1024))
+
+    # -------------------------------------------------------------- hardware parts
+
+    def read_facts(self, lcm):
+        """What the running 4.9 system shows of the unit's parts. Only reads."""
+        m = re.match(r'lcm=(?:[0-9]+-)?([A-Za-z0-9_]+)$', lcm)
+        i2c = {}
+        for line in self.text(I2C_CMD).split('\n'):
+            f = line.split()
+            if len(f) >= 2 and re.fullmatch(r'[0-9]+-[0-9a-f]{4}', f[0]):
+                i2c[f[0]] = f[1]
+        die = glass = None
+        for cmd in (LOG_CMD, SAVED_LOG_CMD):
+            log = self.text(cmd)
+            dies = re.findall(r'DIE_ID = ([0-9]{1,2}), DIE_REV = ([0-9]{1,2})\b', log)
+            ids = re.findall(r'\[HX8379c\] panel id ([0-3])\b', log)
+            if die is None and dies:
+                die = (int(dies[-1][0]), int(dies[-1][1]))
+            if glass is None and ids:
+                glass = int(ids[-1])
+            if die is not None and glass is not None:
+                break
+        return {'lcm': m.group(1) if m else lcm, 'revision': self.text(REVISION_CMD) or None, 'i2c': i2c,
+                'die': die, 'glass': glass}
+
+    def check_parts(self, lcm, kver):
+        """Every part of the board's table, before anything is written: tested goes on, built but not tested asks,
+        not supported stops."""
+        b = self.board
+        issues = 'https://github.com/%s/issues' % b.repo
+        facts = self.read_facts(lcm)
+        if facts['die'] is None:
+            fail("the CPU supply's chip version (the DIE_ID line) is not in the kernel log or in the kept copies of it, "
+                 'and it is not guessed: a wrong one could set a wrong processor voltage. Restart the Echo (it stays on '
+                 '4.9), which prints the line again, and run this again. Nothing was written')
+        found = [(p.label,) + p.judge(facts) for p in b.hardware]
+        results = [r for _, _, r in found]
+        worst = NOT if NOT in results else BUILT if BUILT in results else TESTED
+        note('parts:')
+        for label, value, result in found:
+            note('  %s: %s (%s)' % (label, value, RESULT_TEXT[result]))
+        report = self.report = self.parts_report(found, worst, kver)
+        # A unit that goes no further, or may not, has its report saved now; a tested one with its backup.
+        where = self.save_report() if worst != TESTED else None
+        note('result: %s%s' % (RESULT_TEXT[worst], ', report in %s' % where if where else ''))
+        if self.dry:
+            print(report)
+        if worst == NOT:
+            fail('this %s has hardware that is not supported on 6.18 (%s), so it stays on 4.9. Nothing was written. To '
+                 'have it looked at, send %s to %s'
+                 % (b.name, '; '.join('%s: %s' % (l, v) for l, v, r in found if r == NOT),
+                    where or 'the report above', issues))
+        if worst == BUILT:
+            self.confirm_untested(found, where, issues)
+
+    def parts_report(self, found, worst, kver):
+        """The report: parts, versions and results. Only values that passed the table or its shape are in it: no
+        serial, address, name or id of the unit."""
+        with open(os.path.abspath(__file__), 'rb') as f:
+            tool = sha256_bytes(f.read())[:12]
+        kernel = kver if re.fullmatch(r'4\.9\.[0-9]+(-g[0-9a-f]+)?', kver) else '4.9'
+        release = self.version if re.fullmatch(r'[A-Za-z0-9._-]{1,30}', self.version) else 'your own files'
+        lines = ['TECHO5 Linux 6.18 parts report', 'board: %s (%s)' % (self.board.key, self.board.name),
+                 'installer: %s, shared code %s' % (self.board.script, tool), 'release: %s' % release,
+                 '4.9 kernel: %s' % kernel, 'result: %s' % RESULT_TEXT[worst], '']
+        lines += ['%s: %s - %s' % (label, value, RESULT_TEXT[result]) for label, value, result in found]
+        return '\n'.join(lines) + '\n'
+
+    def save_report(self):
+        """Beside the unit's backup; a dry run writes nothing there and only shows it."""
+        if self.dry or not self.report:
+            return None
+        folder = os.path.join(self.a.backups, self.serial)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, PARTS_REPORT)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(self.report)
+        return path
+
+    def confirm_untested(self, found, where, issues):
+        lines = ['WARNING: 6.18 has what these parts need, but they have never been run on a real unit:']
+        lines += ['  %s: %s' % (label, value) for label, value, result in found if result == BUILT]
+        lines += ['The way back to 4.9: on the unit, techo5 tools kernel restore --to-4.9; if 6.18 never answers,',
+                  '  %s; if the screen stays dark, the rescue in %s.' % (self.abort_command(), self.board.rescue_link),
+                  'Please send %s, and say what worked, at %s' % (where or 'the report above', issues)]
+        for l in lines:
+            note(l)
+        if self.dry:
+            note('dry run: a real run asks to type UNTESTED (or --untested-parts) here')
+            return
+        if getattr(self.a, 'untested_parts', False):
+            return
+        if not interactive():
+            fail('nobody is at the terminal to accept untested parts: pass --untested-parts to go on. Nothing was written')
+        if input('   Type UNTESTED to go on: ').strip() != 'UNTESTED':
+            fail('stopped; nothing was changed on the unit')
 
     # -------------------------------------------------------------- 2. backup
 
@@ -1127,6 +1336,7 @@ class Install:
             else:
                 with open(uid, 'w') as f:
                     f.write(self.cid + '\n')
+            note('hardware parts report: %s' % self.save_report())
         full = os.path.join(folder, 'boot-p9-full.img')
         way = os.path.join(folder, 'way-back-4.9.img')
         part_file = full + '.new'
@@ -1813,6 +2023,9 @@ def parse_args(argv=None, board=CRONOS, doc=None):
                     help='answers the CHOOSE-6.18 question for a script. A unit that chose 4.9 before (or on which '
                          'this 6.18 kernel failed) is always asked; going on is the choice of 6.18, and those records '
                          'are cleared once 6.18 answers after the reboot (kept if it never does)')
+    ap.add_argument('--untested-parts', action='store_true',
+                    help='answers the question asked when the unit has a part that 6.18 has but no real unit has run, '
+                         'for a script (--yes does not answer it)')
     ap.add_argument('--finish-choice', action='store_true',
                     help='on 6.18, after an install that was asked about an earlier 4.9 choice: clear that choice (the '
                          'chose-4.9 mark and this kernel in the bad list) once the unit is verified to be the one this '
