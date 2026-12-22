@@ -52,13 +52,12 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  		previous_fpga_ts = fpga_ts;
  		frame_count = raw_frames;
  		if (frame_count > priv->frames_per_packet) {
-@@ -631,6 +647,13 @@
+@@ -631,6 +647,12 @@
  		return -EINVAL;
  
  	mutex_lock(&priv->fw_lock);
 +#ifdef CONFIG_TECHO5_PIN_REPORT
-+	if (reload_fpga) {
-+		reload_fpga = false;
++	if (xchg(&reload_fpga, false)) {
 +		priv->fw_loaded = false;
 +		dev_info(&priv->spi->dev, "loading the FPGA again on request\n");
 +	}

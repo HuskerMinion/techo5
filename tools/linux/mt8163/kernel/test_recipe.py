@@ -3015,20 +3015,21 @@ def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
     """checkers: the microphone enable follows the mute latch (0131), and only trial kernels can reload the FPGA (0132)."""
     src = (patched / "drivers/misc/amazon_gating.c").read_text()
     work = c_function(src, "amazon_gating_state_work")
-    # an unreadable pin is muted; a transition in progress is left to priv_update, which looks again when it is done
-    assert "(val == UNGATED) ? UNGATED : GATED" in work
-    assert "priv->req_state != NONE || priv->cur_state == ONGOING" in work
-    assert "schedule_work(&priv->state_work)" in c_function(src, "amazon_gating_update_work")
-    probe = c_function(src, "amazon_gating_probe")
-    assert '"gpio-privacy-state" : "gating-state"' in probe
-    stop = c_function(src, "amazon_gating_cancel_works")
-    assert stop.index("priv->state_irq = -EINVAL") < stop.index("cancel_work_sync(&priv->priv_update)")
+    # it only tells the listeners, newest last: the button handler's own state must stay as it is, or a long
+    # press on a muted unit unmutes on the press and mutes again on the release
+    assert work.index("mutex_lock(&priv->notify_lock)") < work.index("gating_hw_state()") < work.index("srcu_notifier_call_chain(")
+    assert "if (state != UNGATED)\n\t\t\tstate = GATED;" in work  # an unreadable pin is muted
+    assert "cur_state" not in work and "req_state" not in work and "schedule_work" not in work
+    update = c_function(src, "amazon_gating_update_work")
+    assert update.index("mutex_lock(&priv->notify_lock)") < update.index("srcu_notifier_call_chain(")
+    assert update.rindex("srcu_notifier_call_chain(") < update.index("mutex_unlock(&priv->notify_lock)")
+    assert '"gpio-privacy-state" : "gating-state"' in c_function(src, "amazon_gating_probe")
 
     src = (patched / "sound/soc/mediatek/mt8163/mt8163-amzn-show.c").read_text()
     # raised only on a released latch, and before the ADC is reset by set_pll
     hw = c_function(src, "mt8163_show_spi_capture_hw_params")
     assert hw.index("gating_hw_state() == UNGATED") < hw.index("snd_soc_dai_set_pll(")
-    assert "mt8163_show_set_mic(priv, action == UNGATED)" in c_function(src, "mt8163_show_gating_notify")
+    assert "mt8163_show_set_mic(priv, action == UNGATED, " in c_function(src, "mt8163_show_gating_notify")
     assert src.count("mt8163_show_set_mic(priv,") == 3
     assert src.count("gpiod_set_value_cansleep(priv->mic_enable_gpiod, 0)") == 2  # error path and removal: off
 
