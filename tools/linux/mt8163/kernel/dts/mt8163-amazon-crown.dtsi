@@ -162,6 +162,19 @@
 		clock-output-names = "show_mclk_24m576";
 	};
 
+	/*
+	 * Speaker amplifier enable (GPIO 35): low is ON and high is off, as Amazon's 4.9 has it. This node
+	 * is here to apply the pin's own state early, in every tree: GPIO mode, output high, before the sound
+	 * driver asks for the line. The pin controller cannot hold this state itself: pinctrl-mtk-common sets
+	 * an output level through its gpio_chip, which does not exist yet when it claims its own pins.
+	 */
+	regulator-extamp-off {
+		compatible = "regulator-fixed";
+		regulator-name = "extamp-off-pins";
+		pinctrl-names = "default";
+		pinctrl-0 = <&extamp_off_pins>;
+	};
+
 	sound: sound {
 		compatible = "amzn,mt8163-show-sound";
 		pinctrl-names = "default";
@@ -714,6 +727,18 @@
 };
 
 &pio {
+	/*
+	 * Speaker amplifier held off in trial images only. Disabled here, where the sound driver drives the
+	 * line (extamp-gpios). pack.py --trial-dt takes extamp-gpios away and turns this hog on.
+	 */
+	extamp-off-hog {
+		gpio-hog;
+		gpios = <35 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "extamp-off";
+		status = "disabled";
+	};
+
 	/* TLV320AIC3101 RESET# released from boot, as Amazon's 4.9 leaves it. */
 	aic3101_reset_hog: aic3101-reset-hog {
 		gpio-hog;
@@ -736,6 +761,14 @@
 		};
 	};
 
+	/* Speaker amplifier off (see regulator-extamp-off): the only state that names GPIO 35. */
+	extamp_off_pins: extamp-off-pins {
+		pins {
+			pinmux = <MT8163_PIN_35_KPROW2__FUNC_GPIO35>;
+			output-high;
+		};
+	};
+
 	aud_pins_default: aud-board-pins {
 		pins_i2s {
 			pinmux = <MT8163_PIN_18_PCM_CLK__FUNC_I2S0_BCK0>,
@@ -746,7 +779,6 @@
 
 		pins_ctrl {
 			pinmux = <MT8163_PIN_24_EINT2__FUNC_GPIO24>,
-				 <MT8163_PIN_35_KPROW2__FUNC_GPIO35>,
 				 <MT8163_PIN_46_EINT14__FUNC_GPIO46>,
 				 <MT8163_PIN_51_EINT19__FUNC_GPIO51>;
 		};

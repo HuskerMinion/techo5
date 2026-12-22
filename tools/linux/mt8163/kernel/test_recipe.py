@@ -2831,6 +2831,93 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     print("PASS: pack.py, check-boot.py, and check-source.py round-trip, bounds, and isolation tests")
 
 
+def compile_board_trees(ktree: Path, patched: Path, board: str) -> bytes | None:
+    """The board's device trees compiled and concatenated in build.sh's order, or None without cpp and dtc."""
+    if not (shutil.which("cpp") and shutil.which("dtc")):
+        return None
+    listed = (HERE / "build.sh").read_text().split(f"{board.upper()}_DTBS=(", 1)[1].split("\n)", 1)[0].split()
+    blobs = []
+    for name in listed:
+        pre = subprocess.run(
+            ["cpp", "-nostdinc", "-undef", "-D__DTS__", "-x", "assembler-with-cpp", "-I", str(patched / "include"),
+             "-I", str(ktree / "include"), "-I", str(HERE / "dts"), str(HERE / "dts" / name.replace(".dtb", ".dts"))],
+            capture_output=True, check=True,
+        ).stdout
+        blobs.append(subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", "-", "-"], input=pre,
+                                    capture_output=True, check=True).stdout)
+    return b"".join(blobs)
+
+
+def test_show_amp(ktree: Path, patched: Path) -> None:
+    """checkers and crown: the speaker amplifier enable (GPIO 35, low is on) is held high, on the real trees."""
+    pack = load_module("mt8163_pack_amp", HERE / "pack.py")
+    chk = load_module("mt8163_check_boot_amp", HERE / "check-boot.py")
+    bench_rd = build_cpio_gz([(".", 0o040755, b""), ("init", 0o100755, b"#!/bin/busybox sh\n")])
+    empty_rd = build_cpio_gz([(".", 0o040755, b"")])
+    image_gz = build_synthetic_image_gz(config_bytes=build_compliant_sample_config())
+    for board in ("checkers", "crown"):
+        dtb = compile_board_trees(ktree, patched, board)
+        if dtb is None:
+            print("SKIP: speaker amplifier checks on the real trees (no cpp or dtc on this host)")
+            return
+        release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
+        trial_dtb = pack.trial_dtb(dtb)
+        trial = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(trial_dtb)]
+        speaker = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb, speaker=True))]
+        assert len(trial_dtb) == len(dtb)
+        for idx, (rel, tri, spk) in enumerate(zip(release, trial, speaker)):
+            assert chk.amp_errors(idx, rel, hold=False) == [], chk.amp_errors(idx, rel, hold=False)
+            assert chk.amp_errors(idx, tri, hold=True) == [], chk.amp_errors(idx, tri, hold=True)
+            # a speaker trial keeps the line for the driver, so its hog stays off
+            assert not [p for p, _ in chk.gpio_hogs(spk, 35) if chk.node_available(spk, p)]
+            assert any("not hogged high" in e for e in chk.amp_errors(idx, rel, hold=True))
+            assert any("hog is active" in e for e in chk.amp_errors(idx, tri, hold=False))
+
+        tree = trial[0]
+        pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
+        hog, state, amp = pio + "/extamp-off-hog", pio + "/extamp-off-pins/pins", "/regulator-extamp-off"
+        high = (struct.pack(">II", 35, 0),)
+
+        def bad(base, hold, path, key, value, why):
+            fdt = {p: dict(v) for p, v in base.items()}
+            if value is None:
+                del fdt[path][key]
+            else:
+                fdt.setdefault(path, {})[key] = value
+            got = chk.amp_errors(0, fdt, hold=hold)
+            assert any(why in e for e in got), (board, path, key, value, got)
+
+        assert tree[hog]["gpios"] == high[0]
+        for key, value in (("output-high", None), ("output-low", b""), ("input", b""), ("status", b"disabled\0"),
+                           ("gpios", struct.pack(">II", 35, 1))):
+            bad(tree, True, hog, key, value, "not hogged high")
+        for base, hold in ((tree, True), (release[0], False)):
+            bad(base, hold, state, "output-high", None, "pin state")
+            bad(base, hold, state, "output-low", b"", "pin state")
+            bad(base, hold, amp, "status", b"disabled\0", "pin state")
+            bad(base, hold, amp, "pinctrl-0", None, "pin state")
+            # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
+            bad(base, hold, pio, "pinctrl-0", base[amp]["pinctrl-0"], "pin state")
+            # a second consumer of the pin's mux would fail its probe
+            bad(base, hold, "/sound", "pinctrl-1", base[amp]["pinctrl-0"], "pin state")
+            bad(base, hold, "/sound", "amzn,active-low-extamp-switch", None, "active-low-extamp-switch")
+        bad(release[0], False, "/sound", "extamp-gpios", None, "does not give the line")
+        bad(release[0], False, "/sound", "extamp-gpios", release[0]["/sound"]["extamp-gpios"][:-1] + b"\x01",
+            "does not give the line")
+
+        # check() itself: a release, a trial packed by pack.py, and the two the wrong way round
+        def amp_of(blob, bench, rd):
+            img = pack.pack(image_gz, blob, rd, cmdline=pack.TRIAL_CMDLINE + " panic=5 rdinit=/init cpufreq.off=1"
+                            if bench else pack.CMDLINE, board=board)
+            return [e for e in chk.check(img, bench=bench, board=board) if "GPIO 35" in e]
+
+        assert amp_of(dtb, False, empty_rd) == [], amp_of(dtb, False, empty_rd)
+        assert amp_of(trial_dtb, True, bench_rd) == [], amp_of(trial_dtb, True, bench_rd)
+        assert any("not hogged high" in e for e in amp_of(dtb, True, bench_rd))
+        assert any("hog is active" in e for e in amp_of(trial_dtb, False, empty_rd))
+    print("PASS: checkers and crown speaker amplifier held off: trial hog, pin state, release tree (real trees)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify Stage A1 MT8163 kernel recipe locally.")
     ap.add_argument(
@@ -2852,6 +2939,7 @@ def main() -> int:
         test_rook_system_build()
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
+        test_show_amp(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()

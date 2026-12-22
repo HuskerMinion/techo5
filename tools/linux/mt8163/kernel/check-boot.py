@@ -15,6 +15,8 @@ Checks:
   image with mt8163_earlyfb may not carry console=tty0 (it shut the screen console out).
 - Every cpu node's enable-method is "mediatek,mt8163-smp" (plain "psci" leaves cores 1..3
   without power), and on the Show boards /aliases/mmc0 names the eMMC host.
+- checkers and crown: the speaker amplifier enable (GPIO 35, low is on) is muxed output-high from the
+  first pin setup; trial trees also hog it high, and in no other tree is that hog active.
 - First-boot trial images of the Show boards (--bench): cpufreq.off=1 on the cmdline, the
   eMMC host capped at 52 MHz with no HS200/HS400 property, and no sound core in IKCONFIG.
   Their command line starts from pack.TRIAL_CMDLINE, carries a panic= of its own, and the
@@ -42,6 +44,7 @@ Checks:
 import argparse
 import importlib.util
 import os
+import re
 import struct
 import sys
 import zlib
@@ -112,6 +115,11 @@ CPU_ENABLE_METHOD = b"mediatek,mt8163-smp\0"
 # The CPU supply (vproc_errors).
 VPROC_MIN_UV, VPROC_MAX_UV = 1150000, 1300000
 VPROC_VSEL_GPIO = 34
+
+# The speaker amplifier enable of the RT5616 Shows (amp_errors): GPIO 35, low is ON.
+AMP_BOARDS = ("checkers", "crown")
+AMP_GPIO = 35
+AMP_PINMUX = struct.pack(">I", AMP_GPIO << 8)  # MT8163_PIN_35_KPROW2__FUNC_GPIO35
 
 
 def gunzip_all(data):
@@ -388,6 +396,61 @@ def vproc_errors(idx, fdt):
     for cpu, cprops in fdt.items():
         if cpu.startswith("/cpus/cpu@") and (handle is None or cprops.get("proc-supply") != handle):
             errs.append("DTB[%d] %s proc-supply is not the SYM827" % (idx, cpu))
+    return errs
+
+
+def amp_errors(idx, fdt, hold):
+    """The speaker amplifier on GPIO 35 is ON when the line is low, so a tree must never leave it to chance.
+    Every tree muxes the pin to GPIO, output high, from a device of its own that probes before the sound
+    driver. With hold (a trial tree, whose /sound has no extamp-gpios) a gpio-hog also keeps the line high;
+    without it (release and speaker trial) the sound driver must get the line, so no hog may be active."""
+    errs = []
+
+    def err(msg):
+        errs.append("DTB[%d] GPIO 35 (speaker amplifier, low is on): %s" % (idx, msg))
+
+    snd = fdt.get("/sound", {})
+    if "amzn,active-low-extamp-switch" not in snd:
+        err("/sound has no amzn,active-low-extamp-switch")
+    pios = [p for p, v in fdt.items() if b"mediatek,mt8163-pinctrl" in v.get("compatible", b"").split(b"\0")]
+    if len(pios) != 1:
+        err("%d pin controllers, expected 1" % len(pios))
+        return errs
+    pio = pios[0]
+    states = {v["phandle"]: p for p, v in fdt.items() if p.rsplit("/", 1)[0] == pio and "phandle" in v}
+    uses = []  # (consumer, property, pin group) for every available node whose pin state names the pin
+    for path, props in fdt.items():
+        if not node_available(fdt, path):
+            continue
+        for name, value in props.items():
+            if not re.fullmatch(r"pinctrl-[0-9]+", name):
+                continue
+            for at in range(0, len(value) - 3, 4):
+                state = states.get(value[at:at + 4])
+                for sub, sprops in fdt.items():
+                    mux = sprops.get("pinmux", b"")
+                    if state is not None and sub.startswith(state + "/") and AMP_GPIO in [
+                            struct.unpack_from(">I", mux, m)[0] >> 8 for m in range(0, len(mux) - 3, 4)]:
+                        uses.append((path, name, sub))
+    ok = len(uses) == 1
+    if ok:
+        consumer, name, sub = uses[0]
+        cprops, sprops = fdt[consumer], fdt[sub]
+        # not the controller itself: pinctrl-mtk-common would set the level through a gpio_chip it has not made yet
+        ok = (consumer != pio and name == "pinctrl-0" and cprops.get("pinctrl-names") == b"default\0"
+              and cprops.get("compatible") == b"regulator-fixed\0" and sprops["pinmux"] == AMP_PINMUX
+              and "output-high" in sprops and "output-low" not in sprops and "input-enable" not in sprops)
+    if not ok:
+        err("not held high by one pin state of its own (GPIO mode, output-high, on a regulator-fixed node): %s"
+            % (", ".join("%s %s -> %s" % u for u in uses) or "no pin state"))
+    if hold:
+        if not hog_holds_high(fdt, AMP_GPIO):
+            err("not hogged high in a trial tree")
+    else:
+        if any(node_available(fdt, p) for p, _ in gpio_hogs(fdt, AMP_GPIO)):
+            err("a hog is active: only a trial tree may have it (the sound driver needs the line)")
+        if snd.get("extamp-gpios") != fdt[pio].get("phandle", b"") + struct.pack(">II", AMP_GPIO, 0):
+            err("/sound does not give the line to the driver, active high (extamp-gpios)")
     return errs
 
 
@@ -807,6 +870,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                     check_show_emmc(idx, fdt)
                     check_trial_sound(idx, fdt)
                     check_trial_cpu_opp(idx, fdt)
+                    if eff_board in AMP_BOARDS or "amzn,active-low-extamp-switch" in fdt.get("/sound", {}):
+                        errors.extend(amp_errors(idx, fdt, hold=show_trial and not speaker_trial))
                 root_props = fdt.get("/", {})
                 compat = [s for s in root_props.get("compatible", b"").split(b"\0") if s]
                 want(

@@ -86,6 +86,10 @@ TRIAL_SOUND_DROP_PROPS = ("amzn,dac-codec", "extamp-gpios")
 # the card gets its playback link, and still loses the amplifier switch line, which on the RT5616 boards
 # enables the external amplifier and is absent from the MAX98396 board's DT anyway.
 TRIAL_SPEAKER_DROP_PROPS = ("extamp-gpios",)
+# checkers and crown: the speaker amplifier enable (GPIO 35) is ON when low, so taking extamp-gpios away is not
+# enough. Their trees carry a disabled gpio-hog that drives it high, and --trial-dt enables it by removing its
+# status. Not for a speaker trial, where the sound driver needs the line.
+TRIAL_AMP_HOG = "extamp-off-hog"
 
 # A first-boot trial runs the CPUs no faster than 1.133 GHz at 1.20 V (the lowest 1.20 V OPP in Amazon's
 # table), even when cpufreq.off=1 is dropped and the built-in governor starts at probe: every CPU OPP
@@ -239,8 +243,8 @@ def split_fdt_blobs(dtb):
 
 def trial_fdt(blob, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ):
     """Return one FDT blob with its eMMC host capped at 52 MHz, its SDIO host at 50 MHz without UHS, and
-    its top-level sound node without a speaker codec or amplifier line, and every CPU OPP above 1.133 GHz
-    marked unavailable (same size)."""
+    its top-level sound node without a speaker codec or amplifier line, the amplifier hog of checkers and crown
+    enabled, and every CPU OPP above 1.133 GHz marked unavailable (same size)."""
     (
         magic, totalsize, off_struct, off_strings, _, version, _, _, size_strings, size_struct,
     ) = struct.unpack_from(">10I", blob, 0)
@@ -291,6 +295,8 @@ def trial_fdt(blob, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ):
                     # The 8-byte opp-hz becomes an 8-byte status = "fail" (same size, node unavailable).
                     struct.pack_into(">I", out, tpos + 8, status_off)
                     out[vpos:vpos + 8] = b"fail\0\0\0\0"
+            elif stack and stack[-1] == TRIAL_AMP_HOG and pname == "status" and not speaker:
+                out[tpos:pos] = nop * ((pos - tpos) // 4)
             elif stack and stack[-1] == TRIAL_SOUND_NODE and len(stack) == 2 and pname in (TRIAL_SPEAKER_DROP_PROPS if speaker else TRIAL_SOUND_DROP_PROPS):
                 out[tpos:pos] = nop * ((pos - tpos) // 4)
             elif cfg:
