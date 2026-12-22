@@ -10,6 +10,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 )
 
@@ -73,7 +74,7 @@ func init() {
 // Missed writes down a ring that fell due at due and never sounded.
 func Missed(what, label string, due time.Time) {
 	m := MissedRing{What: what, Label: label, Due: due}
-	slog.Info("a ring was missed", "what", what, "label", label, "was due", due.Format(time.RFC3339))
+	slog.Info("a ring was missed", "what", what, "label", activity.Said(label), "was due", due.Format(time.RFC3339))
 
 	missed.mu.Lock()
 	missed.list = append(missed.list, m)
