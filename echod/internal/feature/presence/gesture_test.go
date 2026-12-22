@@ -10,6 +10,9 @@ import (
 // A palm on the lens (dark and smooth for a second, then the room again) is a cover; a dark room
 // (grainy), a cover held too long, and a flicker too short to be a hand are not.
 func TestACoverIsAPalmOnTheLens(t *testing.T) {
+	if coverVsRoom > 0 {
+		t.Skip("made of a Show camera's numbers; the Echo Spot's are in cover_spot_test.go")
+	}
 	r := rand.New(rand.NewPCG(9, 10))
 	palm := func() []uint8 {
 		g := make([]uint8, gridW*gridH)
