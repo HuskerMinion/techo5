@@ -1191,10 +1191,44 @@ t5_bt_up() {
 	t5_bt_stack "$logdir"
 }
 
+# The kernel's own Bluetooth stack as modules (BT_STACK=modules, device.conf: sparrow), for a stock kernel
+# built without one: bluetooth.ko, hci_vhci.ko and rfcomm.ko from the root filesystem's module tree, built
+# for that kernel (tools/linux/sparrow/build-bt-modules.sh). As in t5_bt_modules, nothing loads until wlan0
+# exists, since the chip is shared with Wi-Fi. Without the vendor driver $1 there is no radio to bridge, and
+# nothing is loaded.
+t5_bt_stack_modules() {
+	[ -e "$1" ] || { log "bt: driver not found at $1"; return 1; }
+	[ -e "${T5_VHCI:-/dev/vhci}" ] && return 0
+	d=${T5_MODULES:-/lib/modules/$(uname -r)}/extra
+	for m in bluetooth hci_vhci rfcomm; do
+		[ -f "$d/$m.ko" ] || { log "bt: no $m.ko in $d"; return 1; }
+	done
+	n=0; while [ $n -lt "${BT_WIFI_WAIT:-30}" ] && ! ip link show wlan0 >/dev/null 2>&1; do sleep 1; n=$((n+1)); done
+	ip link show wlan0 >/dev/null 2>&1 || { log "bt: no wlan0, so no Wi-Fi firmware running; Bluetooth not loaded"; return 1; }
+	for m in bluetooth hci_vhci rfcomm; do
+		grep -q "^$m " "${T5_PROC_MODULES:-/proc/modules}" && continue
+		insmod "$d/$m.ko" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod $m.ko failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
+	done
+	mdev -s
+	log "bt: bluetooth.ko, hci_vhci.ko and rfcomm.ko loaded after wlan0"
+}
+
+# A Bluetooth address for a unit whose controller has none and that keeps no factory one (BT_ADDR=wifi,
+# device.conf: sparrow, whose Android made one up at first boot): Wi-Fi's with the locally administered
+# bit flipped, so it is the same at every boot and no other maker's. 12 hex digits, or nothing.
+t5_bt_wifi_addr() {
+	_t5_a=$(tr -d ':\n' < "${T5_SYS_NET:-/sys/class/net}/wlan0/address" 2>/dev/null)
+	case "$_t5_a" in ""|000000000000|*[!0-9a-fA-F]*) return 0 ;; esac
+	[ ${#_t5_a} -eq 12 ] || return 0
+	_t5_r=${_t5_a#??}
+	printf '%02x%s\n' $(( 0x${_t5_a%"$_t5_r"} ^ 2 )) "$_t5_r"
+}
+
 # hci0 from the vendor driver through btbridge and vhci (t5_bt_up).
 t5_bt_bridge() {
 	mod=$1; logdir=${2:-$(t5_tmp)}
 	t5_private_logs "$logdir" btbridge.log
+	if [ "${BT_STACK:-}" = modules ]; then t5_bt_stack_modules "$mod" || return 1; fi
 	[ -e /dev/vhci ] || { log "bt: no /dev/vhci (kernel without Bluetooth); skipping"; return 1; }
 	# BT_UART (device.conf): a Broadcom controller on a tty, which btbridge patches and brings up itself
 	# (the Echo Spot); otherwise the MediaTek driver module and its /dev/stpbt.
@@ -1208,7 +1242,8 @@ t5_bt_bridge() {
 	fi
 	command -v btbridge >/dev/null || { log "bt: no btbridge"; return 1; }
 	# The factory address from IDME; the firmware otherwise comes up with a random one.
-	addr=$(tr -d '\n\0' < /proc/idme/bt_mac_addr 2>/dev/null)
+	addr=$(tr -d "\n\0" 2>/dev/null < /proc/idme/bt_mac_addr)
+	[ -z "$addr" ] && [ "${BT_ADDR:-}" = wifi ] && addr=$(t5_bt_wifi_addr)
 	if [ -n "${BT_UART:-}" ]; then
 		# After each restart of the bridge, t5_bt_again, as on the Shows below.
 		(while true; do

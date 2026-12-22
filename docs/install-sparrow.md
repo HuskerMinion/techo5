@@ -24,9 +24,10 @@ Show root filesystem (checked against the release's signed manifest), with the c
 - the speaker and both microphones, the wake word, the microphone switch;
 - the volume buttons;
 - Wi-Fi, 2.4 and 5 GHz: it joins on 2.4 GHz and moves to a strong 5 GHz radio within a few minutes;
+- Bluetooth: a phone playing to the clock (see [Bluetooth](#bluetooth) below);
 - updates into the spare of two slots in `system_a` (`slotctl`), with a rescue system.
 
-What doesn't yet: Bluetooth. It has no camera. The hardware notes and how the clock
+It has no camera. The hardware notes and how the clock
 boots are in [tools/linux/sparrow/README.md](../tools/linux/sparrow/README.md).
 
 ## Before you start: unlock the clock
@@ -128,6 +129,16 @@ Assistant key are kept.
 ### Add it to Home Assistant
 
 ESPHome finds it. The key is in `backups/sparrow-<id>/home-assistant.key`.
+
+### Bluetooth
+
+Lenovo's kernel has no Bluetooth stack, so the image needs one built for it. Before the install, run
+`tools/linux/sparrow/build-bt-modules.sh` where the image is built (it compiles that kernel's source
+and wants `gcc-9-aarch64-linux-gnu`): the installer's build then takes the modules it leaves in
+`build/sparrow-bt-modules`. An image built without them runs without Bluetooth.
+
+If a phone pairs and drops after a second, turn off **Bluetooth Secure Connections**, forget the clock on
+the phone and pair again ([setup.md](setup.md)). A Galaxy Z Flip7 did that once here and stayed with it off.
 
 ## Updates
 
