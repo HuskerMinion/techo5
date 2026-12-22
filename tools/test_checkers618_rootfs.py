@@ -40,6 +40,20 @@ def write_tar(path, files):
             t.addfile(ti, io.BytesIO(data))
 
 
+def write_mesa(path, files):
+    """As build-mesa.sh packs it: "./" itself and the directories are entries of their own."""
+    with tarfile.open(path, "w:gz") as t:
+        for d in ("./", "./usr/", "./usr/lib/"):
+            ti = tarfile.TarInfo(d)
+            ti.type = tarfile.DIRTYPE
+            ti.mode = 0o755
+            t.addfile(ti)
+        for name, data in files.items():
+            ti = tarfile.TarInfo("./" + name)
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+
+
 def names(path):
     with tarfile.open(path) as t:
         return sorted(m.name[2:] if m.name.startswith("./") else m.name for m in t if not m.isdir())
@@ -199,7 +213,7 @@ class Tree:
         (inputs / "alpine-minirootfs-3-armv7.tar.gz").write_bytes(b"alpine")
         for n, data in BINS.items():
             if data is None:
-                write_tar(self.root / "bin" / n, {"usr/lib/libEGL.so.1": b"egl", "usr/lib/libgbm.so.1": b"gbm"})
+                write_mesa(self.root / "bin" / n, {"usr/lib/libEGL.so.1": b"egl", "usr/lib/libgbm.so.1": b"gbm"})
             else:
                 (self.root / "bin" / n).write_bytes(data)
         fake = self.td / "fakebin"

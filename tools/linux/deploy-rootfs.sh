@@ -180,7 +180,7 @@ PY
 		done
 	done
 	# Every file of the Mesa the GPU helper loads.
-	mesa=$(tar -tzf "$bin/techo5-mesa-arm.tar.gz" | sed 's|^\./||' | grep -v '/$') ||
+	mesa=$(tar -tzf "$bin/techo5-mesa-arm.tar.gz" | sed 's|^\./||' | grep -v -e '/$' -e '^$') ||
 		{ echo "bin/techo5-mesa-arm.tar.gz is not a readable .tar.gz with files in it" >&2; rm -f "$1"; exit 1; }
 	while IFS= read -r f; do
 		grep -qxF -- "$f" <<<"$list" || missing="$missing $f"
