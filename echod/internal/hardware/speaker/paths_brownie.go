@@ -4,6 +4,8 @@ package speaker
 
 import (
 	"math"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -12,7 +14,7 @@ import (
 )
 
 // Output is one of the device's audio outputs: the internal speaker, the 3.5 mm line-out / headphone
-// jack (enabled on TECHO5's mainline 6.18 arm64 kernel), or both at once.
+// jack, or (on TECHO5's mainline 6.18 arm64 kernel only, HasBoth) both at once.
 type Output string
 
 const (
@@ -48,10 +50,9 @@ var brownieDL2Route = []kctl{
 	{name: "O05 I41 Switch", level: 1},
 }
 
-// initSequence initializes the speaker and (on mainline 6.18) the GASRC3 96->48 kHz + INT ADDA
-// (mt8512-codec) + external line-out op-amp controls. Every jack control is ifPresent so 4.9 arm
-// kernels stay unaffected.
-var initSequence = []kctl{
+// brownieInit618 initializes the speaker and, on mainline 6.18, the GASRC3 96->48 kHz + INT ADDA
+// (mt8512-codec) + external line-out op-amp controls.
+var brownieInit618 = []kctl{
 	{name: "LineOut_Mute", level: 1, ifPresent: true},
 	{name: "LineOut_Enable", level: 0, ifPresent: true},
 	{name: "LineOut_Gain_Enable", level: 0, ifPresent: true},
@@ -66,11 +67,11 @@ var initSequence = []kctl{
 	{name: brownieMaster, level: brownieMasterUnity, ifPresent: true},
 }
 
-// pathSequence switches DL2 between the internal speaker (eTDM2 O04/O05), the 3.5 mm line-out /
+// browniePaths618 switches DL2, on mainline 6.18, between the internal speaker (eTDM2 O04/O05), the 3.5 mm line-out /
 // headphone jack (GASRC3 O48/O49 -> INT ADDA O20/O21 + op-amp GPIOs), or both. Every transition
 // enables the target back-end switch(es) before disabling the inactive back-end switch(es) so DPCM
 // never sees DL2 with zero active back ends.
-var pathSequence = map[Output][]kctl{
+var browniePaths618 = map[Output][]kctl{
 	OutputSpeaker: {
 		{name: "O04 I40 Switch", level: 1},
 		{name: "O05 I41 Switch", level: 1},
@@ -122,8 +123,15 @@ func speakerGainControls(int) []kctl { return nil }
 // jackPoll is how often the headphone jack switch is sampled.
 const jackPoll = 500 * time.Millisecond
 
-// detectJackSwitch reads SW_HEADPHONE_INSERT from mainline gpio-keys. Tests replace it.
-var detectJackSwitch = func() (bool, error) {
+// jackState is the 4.9 kernel's jack switch, 1 while something is plugged in: an attribute of Amazon's
+// accdet driver (accdet_amzn.c), since that kernel has no /sys/class/switch/h2w.
+var jackState = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged"
+
+// detectJackSwitch is whether something is in the jack: SW_HEADPHONE_INSERT of mainline's gpio-keys, or
+// jackState on 4.9. Tests replace it.
+var detectJackSwitch = byKernel(jackSwitch618, jackSwitch49)
+
+func jackSwitch618() (bool, error) {
 	dev, err := input.Find("gpio-keys")
 	if err != nil {
 		return false, err
@@ -132,12 +140,14 @@ var detectJackSwitch = func() (bool, error) {
 	return dev.Switch(swHeadphoneInsert)
 }
 
-// DetectOutput picks the output to use. On 4.9 arm kernels (HasJack == false) or when gpio-keys is
-// absent / reports nothing plugged in, it falls back to the speaker.
+func jackSwitch49() (bool, error) {
+	b, err := os.ReadFile(jackState)
+	return err == nil && strings.TrimSpace(string(b)) == "1", err
+}
+
+// DetectOutput picks the output to use. A switch that cannot be read means no jack detection, so assume
+// the speaker.
 func DetectOutput() Output {
-	if !HasJack {
-		return OutputSpeaker
-	}
 	inserted, err := detectJackSwitch()
 	if err != nil || !inserted {
 		return OutputSpeaker
@@ -152,7 +162,7 @@ const VolumeSteps = config.VolumeSteps
 // and Both paths, and the smooth untuned Dot/Spot 3.5 mm jack curve on OutputHeadphone.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   brownieCurve,
-	OutputHeadphone: brownieHeadphoneCurve,
+	OutputHeadphone: byKernel(brownieHeadphoneCurve, brownieJackCurve),
 	OutputBoth:      brownieCurve,
 }
 
@@ -166,6 +176,16 @@ var brownieHeadphoneCurve = [VolumeSteps + 1]float64{
 	-100, -39, -38, -36, -34, -33, -31, -29, -27, -26,
 	-25, -24, -23, -21, -20, -19, -18, -17, -15, -14,
 	-13, -12, -11, -9, -8, -7, -6, -4, -3, -2, 0,
+}
+
+// brownieJackCurve is Fire OS's for the jack, used on 4.9: VolumeCurves.xml's <lineout><music>, the same 31 levels as
+// the speaker's, through default_volume_tables.xml's DEFAULT_DEVICE_CATEGORY_HEADSET_VOLUME_CURVE,
+// between its points 1:-49.5, 33:-33.5, 66:-17 and 100:0.
+var brownieJackCurve = [VolumeSteps + 1]float64{
+	-90, -48.5, -47.5, -46.5, -45, -42, -39, -36, -33.5, -30.5,
+	-28, -26, -23.5, -22, -21, -19.5, -17, -15, -12.5, -11,
+	-10, -9, -8, -7, -6, -5, -4, -3, -2, -1,
+	0,
 }
 
 // mute is the attenuation the curves use for step 0.
@@ -208,8 +228,27 @@ const softRef = true
 // gets 16-bit samples and the back end widens them to its 32-bit slots.
 var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: brownieDL2Route}
 
-// formatFor is the one format, whatever the output is called.
-func formatFor(Output) cardFormat { return speakerFormat }
+// brownieJackFormat49 is the jack's on 4.9: 48 kHz, the most the SoC's codec takes, with nothing converting in
+// front of it as GASRC3 does on 6.18. The player opens the stream again when the output moves between the two.
+var brownieJackFormat49 = cardFormat{rate: Rate, bits: Bits, open: brownieJackRoute49}
+
+// formatFor is the speaker's format on every output on 6.18, and on 4.9 the jack's own on the jack.
+func formatFor(out Output) cardFormat {
+	if brownieMainline() {
+		return speakerFormat
+	}
+	return brownieFormat49(out)
+}
+
+func brownieFormat49(out Output) cardFormat {
+	if out == OutputHeadphone {
+		return brownieJackFormat49
+	}
+	return brownieSpeakerFormat49
+}
+
+// brownieSpeakerFormat49 is speakerFormat with the jack's route taken down as it opens.
+var brownieSpeakerFormat49 = cardFormat{rate: 2 * Rate, bits: Bits, open: brownieSpeakerRoute49}
 
 // MediaService is the init service that owns the playback device on Fire OS: Amazon's mixer daemon.
 const MediaService = "mixer"
@@ -260,13 +299,11 @@ var builtinMusicRows = map[string][VolumeSteps + 1]int{
 		86, 88, 90, 92, 94, 96, 98, 100},
 }
 
-// HasJack is true on TECHO5's mainline 6.18 arm64 kernel, where the 3.5 mm line-out / headphone
-// jack is routed via GASRC3 + INT ADDA and detected via gpio-keys SW_HEADPHONE_INSERT, and false on
-// Amazon's 4.9 arm kernel so 4.9 stays speaker-only.
-var HasJack = brownieMainline()
+// HasJack is true: the 3.5 mm output is the SoC codec's line out, on both kernels.
+const HasJack = true
 
-// HasBoth is true wherever the 3.5 mm jack is enabled: DL2 can feed both eTDM2 (speaker) and
-// GASRC3 -> INT ADDA (line-out) at once.
+// HasBoth is true on mainline 6.18, where GASRC3 converts for the line out while DL2 feeds the speaker. On
+// 4.9 the speaker's back end runs at 96 kHz alone and the jack's codec takes 48 at most.
 var HasBoth = brownieMainline()
 
 // PlaybackDevice is DL2 Playback on mt-snd-card (see initSequence).
