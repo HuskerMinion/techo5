@@ -488,19 +488,20 @@ func (a *Alarms) ParseWake(s string) (config.WakeWith, error) {
 // SetWake sets what the device's alarm id wakes with, from Home Assistant (alarm_wake_with).
 func (a *Alarms) SetWake(id string, w config.WakeWith) error {
 	id = strings.TrimSpace(id)
-	for _, al := range config.Get().Alarms.List {
-		if al.ID != id {
-			continue
-		}
+	var refused error
+	err := a.Update(id, func(al *config.Alarm) {
 		if w.Music() && (al.Remind || al.Silent || al.LightOnly) {
-			return errors.New("alarms: only an alarm that rings wakes with music, not a reminder, a silent alarm or a light-only one")
+			refused = errors.New("alarms: only an alarm that rings wakes with music, not a reminder, a silent alarm or a light-only one")
+			return
 		}
 		al.Wake = w
-		if err := a.Put(al); err != nil {
-			return err
-		}
-		slog.Info("alarm wake with set from home assistant", "id", id, "wake_with", w.String())
-		return nil
+	})
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("alarms: no alarm %.64q on this device", id)
+	if refused != nil {
+		return refused
+	}
+	slog.Info("alarm wake with set from home assistant", "id", id, "wake_with", w.String())
+	return nil
 }
