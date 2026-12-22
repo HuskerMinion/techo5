@@ -137,7 +137,13 @@ type BinaryPair struct {
 // linker) SHA-256 pairs. Adoption NEVER blocks on this table: an unseen pair
 // still succeeds, sets Result.UnseenBuild = true, and logs a warning with both
 // SHA-256 digests.
-var knownPryonBuilds = map[BinaryPair]bool{}
+var knownPryonBuilds = map[BinaryPair]bool{
+	// Echo Dot 4 (brownie), Fire OS NS6575/8349: woke 5 of 5 on the device, 2026-12-22.
+	{
+		PryonSHA256:  "6c6d5b86b1273b27d5bfb316480d2f7f8877bcbe6929f8fdba0843699662c148",
+		LinkerSHA256: "73dc93e06a9ce0a76b5353f2c282f1ac3dd0dccd0e8e7f06fc20e5433ef4a3dc",
+	}: true,
+}
 
 // Manifest records the adopted firmware build, locales, and per-file checksums
 // so later boots can verify the store in place without rewriting flash.
