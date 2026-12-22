@@ -1,0 +1,45 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: dsi: let the MT8163's frame end before the power off reset
+
+MT8163 has no VM_DONE interrupt, so mtk_dsi_switch_to_cmd_mode() does not
+wait. Commands wait for DSI_BUSY on their own, but the power off does not:
+it reset the engine in the middle of a frame. Amazon's 4.9 driver waits for
+DSI_BUSY to clear when it stops video mode. Do the same, for 50 ms at most.
+
+Seen on checkers: after one of six screen off and on cycles there were no
+display interrupts ("vblank wait timed out") until the next cycle. That this
+is the cause is likely, not proven.
+
+Origin: TECHO5 checkers 6.18 speed trial 1 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -757,6 +757,8 @@
+ 
+ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
+ {
++	u32 val;
++
+ 	if (WARN_ON(dsi->refcount == 0))
+ 		return;
+ 
+@@ -773,6 +775,17 @@
+ 	mtk_dsi_stop(dsi);
+ 
+ 	mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
++
++	/*
++	 * Without a VM_DONE interrupt nothing has waited for the current frame.
++	 * Let it end before the reset, as the vendor driver does. 50 ms is three
++	 * frames; after that, reset anyway.
++	 */
++	if (dsi->driver_data->no_vm_done_irq &&
++	    readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY),
++			       100, 50000))
++		dev_warn(dsi->host.dev, "still busy at power off, resetting\n");
++
+ 	mtk_dsi_reset_engine(dsi);
+ 	mtk_dsi_lane0_ulp_mode_enter(dsi);
+ 	mtk_dsi_clk_ulp_mode_enter(dsi);
