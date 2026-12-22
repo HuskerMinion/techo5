@@ -72,6 +72,9 @@ func TestTheFoldersLetTheAddonsUserIn(t *testing.T) {
 
 // A user id once given out is never given to another add-on, removed or not.
 func TestUserIDsAreNeverGivenTwice(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel gives out no user ids: the module runs inside the daemon")
+	}
 	r := newRig(t)
 	a := r.version("first", "1.0.0", nil)
 	b := r.version("second", "1.0.0", nil)
@@ -100,6 +103,9 @@ func TestUserIDsAreNeverGivenTwice(t *testing.T) {
 // Stopping or removing an add-on kills every process its user still runs, the ones that left its
 // process group too, and sweeps what it left in the shared temporary folders.
 func TestStopKillsEverythingTheUserRuns(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel has no user's processes to kill: a wasm module has none of its own")
+	}
 	r, _ := plexRig(t)
 	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
 		t.Fatal(err)
@@ -402,6 +408,9 @@ func TestTooMuchStorageStopsIt(t *testing.T) {
 
 // A firewall tool that is missing for good is said once, not reported repaired every minute.
 func TestABrokenFirewallIsSaidOnce(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel has no firewall to be broken")
+	}
 	r, _ := plexRig(t)
 	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
 		t.Fatal(err)
@@ -419,6 +428,9 @@ func TestABrokenFirewallIsSaidOnce(t *testing.T) {
 
 // Whatever an older daemon left in the add-ons' chain goes at the start, add-ons installed or not.
 func TestTheChainIsEmptiedAtTheStart(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel has no firewall chain to empty")
+	}
 	r := newRig(t)
 	for _, tool := range tools {
 		_ = r.tables.run(tool, "-N", chain)
