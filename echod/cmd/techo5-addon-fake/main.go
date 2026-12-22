@@ -652,7 +652,7 @@ const help = `the keyboard's commands:
   unupload NAME         delete a sound uploaded for the add-on, as its card would
   uploads               list the sounds uploaded for the add-on
   button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
-                        double_press or triple_press (to an add-on granted buttons)
+                        double_press or triple_press (to an add-on granted buttons; a claimed one goes to its add-on)
   state FIELD VALUE     the device's state changes: muted, night, dnd, quiet or home on|off, volume 0..1,
                         screen on|dim|off, wifi DBM|off (device.state)
   alarm HH:MM [DAYS]    an alarm is set on the device, repeating on DAYS (mon tue ...) if given (alarms.read)

@@ -247,18 +247,20 @@ type addon struct {
 
 	soundAt    time.Time
 	events     bucket
-	states     bucket             // every entity's sets together
-	sets       map[string]*bucket // each entity's
-	shown      map[string]string  // each entity's last state, as JSON, so one set again is not sent on
-	timerOp    bucket             // timer.start and timer.cancel together
-	plays      bucket             // media.play
-	radioPlays bucket             // radio.play
-	toneSets   bucket             // tone.set
-	volumeSets bucket             // volume.set
-	wakeReg    bucket             // wake.register and wake.unregister together
-	wakeRep    bucket             // wake.report
-	wakeStop   bucket             // wake.report with stop
-	timerMu    sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
+	states     bucket                   // every entity's sets together
+	sets       map[string]*bucket       // each entity's
+	shown      map[string]string        // each entity's last state, as JSON, so one set again is not sent on
+	timerOp    bucket                   // timer.start and timer.cancel together
+	plays      bucket                   // media.play
+	radioPlays bucket                   // radio.play
+	toneSets   bucket                   // tone.set
+	volumeSets bucket                   // volume.set
+	claimSets  bucket                   // buttons.claim
+	claims     []addonapi.ButtonGesture // what buttons.claim took; under mu
+	wakeReg    bucket                   // wake.register and wake.unregister together
+	wakeRep    bucket                   // wake.report
+	wakeStop   bucket                   // wake.report with stop
+	timerMu    sync.Mutex               // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
 	calls    map[uint64]*pending
@@ -477,6 +479,7 @@ func (s *Server) newAddon(g Grant) *addon {
 		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
 		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
 		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
+		claimSets:  bucket{rate: addonapi.ClaimsPerSecond, burst: addonapi.ClaimBurst},
 		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
 		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
 		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
@@ -737,6 +740,9 @@ func (c *conn) close() {
 		var micRing *micRing
 		if last {
 			micConn, micRing = c.s.micClearLocked(c.a)
+			// Under the lock that takes the connection out, not with the drops below: by then the add-on
+			// may be back on a new connection, with claims of its own.
+			c.a.claims = nil
 		}
 		c.s.mu.Unlock()
 		if micRing != nil {

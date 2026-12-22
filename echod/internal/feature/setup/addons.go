@@ -104,6 +104,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapSound:            "web_addon_cap_sound",
 	addonapi.CapSoundTone:        "web_addon_cap_sound_tone",
 	addonapi.CapVolumeSet:        "web_addon_cap_volume_set",
+	addonapi.CapButtonsClaim:     "web_addon_cap_buttons_claim",
 	addonapi.CapTimers:           "web_addon_cap_timers",
 	addonapi.CapKeepAwake:        "web_addon_cap_keepawake",
 	addonapi.CapSettings:         "web_addon_cap_settings",

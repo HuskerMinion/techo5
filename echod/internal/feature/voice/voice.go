@@ -170,6 +170,11 @@ func OwnsPress(fn func() bool) {
 	owner.fn = fn
 }
 
+// PressOwned is whether a press of the action button now would be somebody else's (OwnsPress): the
+// setup page, a house word or first run waiting for one. An add-on's claim on the button stands back
+// for it (addonhost).
+func PressOwned() bool { return pressOwned() }
+
 // pressOwned is whether the press now being handled is somebody else's.
 func pressOwned() bool {
 	owner.mu.Lock()

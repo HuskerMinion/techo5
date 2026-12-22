@@ -139,6 +139,8 @@ func Get() *Host {
 		// Both volume buttons held together end an add-on's hold on the screen, and a short tap on
 		// Action sends Back to an add-on that owns the panel.
 		buttons.Claim(shared.actionClaimed)
+		// Presses of the action button an add-on claimed (claim1).
+		shared.startClaims()
 		buttons.Get().Events.Listen(shared.buttonEvent)
 		// Stage 4: turns, near misses, buttons, the device's state, its alarms, its locale, reboots.
 		shared.startDevice()
