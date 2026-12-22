@@ -82,8 +82,10 @@ VPROC_NODES = [
         "fcs,suspend-voltage-selector": struct.pack(">I", 0),
         "regulator-min-microvolt": struct.pack(">I", 1150000),
         "regulator-max-microvolt": struct.pack(">I", 1300000),
+        "phandle": struct.pack(">I", 0x60),
     }),
-    ("/sym827-vsel-hog", {"gpio-hog": b"", "gpios": struct.pack(">II", 34, 0), "output-high": b""}),
+    ("/pio", {"compatible": b"mediatek,mt8163-pinctrl\0", "gpio-controller": b"", "phandle": struct.pack(">I", 0x10)}),
+    ("/pio/sym827-vsel-hog", {"gpio-hog": b"", "gpios": struct.pack(">II", 34, 0), "output-high": b""}),
 ]
 
 
@@ -128,13 +130,19 @@ def build_synthetic_fdt(
         st.extend(struct.pack(">I", 1) + b"memory\0\0")
         st.extend(struct.pack(">III", 3, 7, add_str("device_type")) + b"memory\0\0")
         st.extend(struct.pack(">I", 2))
+    depth = 0
     for path, props in VPROC_NODES:
-        st.extend(struct.pack(">I", 1) + path.strip("/").encode("ascii") + b"\0")
+        parts = path.strip("/").split("/")
+        while depth >= len(parts):
+            st.extend(struct.pack(">I", 2))
+            depth -= 1
+        st.extend(struct.pack(">I", 1) + parts[-1].encode("ascii") + b"\0")
         pad4(st)
+        depth += 1
         for k, v in props.items():
             st.extend(struct.pack(">III", 3, len(v), add_str(k)) + v)
             pad4(st)
-        st.extend(struct.pack(">I", 2))
+    st.extend(struct.pack(">I", 2) * depth)
     if close_nodes:
         st.extend(struct.pack(">I", 2))
     if include_end:
@@ -2221,7 +2229,8 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     assert any("tops out at 1216000000 Hz" in e for e in cf_check(rook_cf_dtb(amazon_opps[:-1])))
 
     def cronos_dtb(method=b"mediatek,mt8163-smp\0", alias=b"/soc/mmc@11230000\0", sound=True,
-                   vproc=VPROC_NODES) -> bytes:
+                   vproc=VPROC_NODES, supply=struct.pack(">I", 0x60)) -> bytes:
+        cpu = {"enable-method": method, **({"proc-supply": supply} if supply else {})}
         blobs = []
         for ver in chk_boot.CRONOS_LK_VERSIONS:
             blobs.append(fdt_nodes([
@@ -2229,8 +2238,8 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                 ("/aliases", {"mmc0": alias}),
                 ("/chosen", {"bootargs": b"\0"}),
                 ("/cpus", {}),
-                ("/cpus/cpu@0", {"enable-method": method}),
-                ("/cpus/cpu@1", {"enable-method": method}),
+                ("/cpus/cpu@0", cpu),
+                ("/cpus/cpu@1", cpu),
                 ("/memory", {"device_type": b"memory\0"}),
                 ("/psci", {"cpu_on": struct.pack(">I", 0x84000003)}),
             ] + vproc + [
@@ -2272,20 +2281,39 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     show_dtb = cronos_dtb()
 
     # The CPU supply: each part of it wrong on its own is refused, and so is a tree without it.
-    def vproc_bad(reg=None, hog=None):
-        nodes = [(VPROC_NODES[0][0], {**VPROC_NODES[0][1], **(reg or {})}),
-                 (VPROC_NODES[1][0], {k: v for k, v in {**VPROC_NODES[1][1], **(hog or {})}.items() if v is not None})]
-        blob = pack.split_fdt_blobs(cronos_dtb(vproc=nodes))[0]
+    u32 = lambda n: struct.pack(">I", n)
+    (reg_path, reg_props), pio_node, (hog_path, hog_props) = VPROC_NODES
+
+    def vproc_of(nodes, **kw):
+        blob = pack.split_fdt_blobs(cronos_dtb(vproc=nodes, **kw))[0]
         return chk_boot.vproc_errors(0, chk_boot.parse_fdt_props(blob))
 
-    u32 = lambda n: struct.pack(">I", n)
+    def vproc_bad(reg=None, hog=None):
+        return vproc_of([(reg_path, {**reg_props, **(reg or {})}), pio_node,
+                         (hog_path, {k: v for k, v in {**hog_props, **(hog or {})}.items() if v is not None})])
+
     assert vproc_bad() == []
     assert any("suspend-voltage-selector" in e for e in vproc_bad({"fcs,suspend-voltage-selector": u32(1)}))
     assert any("range is 600000" in e for e in vproc_bad({"regulator-min-microvolt": u32(600000)}))
     assert any("to 1387500" in e for e in vproc_bad({"regulator-max-microvolt": u32(1387500)}))
+    # the kernel reads input and output-low before output-high, and skips a disabled node
     for hog in ({"output-high": None}, {"gpio-hog": None}, {"gpios": struct.pack(">II", 35, 0)},
-                {"gpios": struct.pack(">II", 34, 1)}):
+                {"gpios": struct.pack(">II", 34, 1)}, {"output-low": b""}, {"input": b""},
+                {"status": b"disabled\0"}):
         assert any("GPIO 34" in e for e in vproc_bad(hog=hog)), hog
+    off = {"status": b"disabled\0"}
+    assert any("SYM827" in e and "disabled" in e for e in vproc_bad(reg=off))
+    # a disabled parent, a hog outside the pin controller, a second hog on the line
+    assert any("GPIO 34" in e for e in vproc_of([(reg_path, reg_props), (pio_node[0], {**pio_node[1], **off}),
+                                                 (hog_path, hog_props)]))
+    assert any("SYM827" in e and "disabled" in e
+               for e in vproc_of([("/i2c", off), ("/i2c" + reg_path, reg_props), pio_node, (hog_path, hog_props)]))
+    assert any("GPIO 34" in e for e in vproc_of([(reg_path, reg_props), pio_node, ("/sym827-vsel-hog", hog_props)]))
+    assert any("GPIO 34" in e for e in vproc_of([(reg_path, reg_props), pio_node, (hog_path, hog_props),
+                                                 ("/pio/other-hog", {"gpio-hog": b"", "gpios": hog_props["gpios"], "output-low": b""})]))
+    # every CPU has to run from it
+    for supply in (None, u32(0x61)):
+        assert any("proc-supply" in e for e in vproc_of(VPROC_NODES, supply=supply)), supply
     no_vproc = pack.pack(image_gz, cronos_dtb(vproc=[]), empty_rd)
     assert any("SYM827 CPU supply" in e for e in chk_boot.check(no_vproc, bench=False, board="cronos"))
     # The memory node and PSCI id the stock bootloader needs are asked of every Show, not cronos alone.
@@ -2828,6 +2856,7 @@ def main() -> int:
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
         test_sysinit.test_rook_fpga()
+        test_sysinit.test_checkers_fpga()
         test_sysinit.test_rook_lib()
         test_sysinit.test_rook_system_mode()
     finally:

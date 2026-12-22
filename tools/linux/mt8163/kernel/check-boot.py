@@ -329,6 +329,41 @@ SYSTEM_FORBIDDEN_CODE = (
 )
 
 
+def node_available(fdt, path):
+    """Whether the kernel sees the node: neither it nor any parent has a status other than okay."""
+    parts = [p for p in path.split("/") if p]
+    for n in range(len(parts) + 1):
+        st = fdt.get("/" + "/".join(parts[:n]), {}).get("status")
+        if st is not None and st.split(b"\0")[0] not in (b"okay", b"ok"):
+            return False
+    return True
+
+
+def gpio_hogs(fdt, pin):
+    """Every gpio-hog node that names the pin, available or not: [(path, props)]."""
+    hogs = []
+    for path, props in fdt.items():
+        cells = props.get("gpios", b"")
+        if "gpio-hog" in props and pin in [struct.unpack_from(">I", cells, at)[0] for at in range(0, len(cells) - 7, 8)]:
+            hogs.append((path, props))
+    return hogs
+
+
+def hog_holds_high(fdt, pin):
+    """Whether the kernel drives the pin high from a hog: exactly one hog names it, available, directly
+    under the pin controller (gpiolib reads no other), active high, output-high and nothing that wins over
+    it (gpiolib-of reads input, then output-low, before output-high)."""
+    hogs = gpio_hogs(fdt, pin)
+    if len(hogs) != 1:
+        return False
+    path, props = hogs[0]
+    parent = fdt.get(path.rsplit("/", 1)[0] or "/", {})
+    return (node_available(fdt, path) and "gpio-controller" in parent
+            and b"mediatek,mt8163-pinctrl" in parent.get("compatible", b"").split(b"\0")
+            and props["gpios"] == struct.pack(">II", pin, 0)
+            and "output-high" in props and "output-low" not in props and "input" not in props)
+
+
 def vproc_errors(idx, fdt):
     """The CPU supply as Amazon's 4.9 runs it on every MT8163 Echo: the SYM827's VSEL pin (GPIO 34) held
     high, so VSEL1 is the run register (fcs,suspend-voltage-selector 0 leaves VSEL0 for sleep), and a
@@ -345,10 +380,14 @@ def vproc_errors(idx, fdt):
     lo, hi = u32(props, "regulator-min-microvolt"), u32(props, "regulator-max-microvolt")
     if (lo, hi) != (VPROC_MIN_UV, VPROC_MAX_UV):
         errs.append("DTB[%d] %s range is %s to %s uV, must be %d to %d" % (idx, path, lo, hi, VPROC_MIN_UV, VPROC_MAX_UV))
-    hogs = [v for v in fdt.values() if "gpio-hog" in v and len(v.get("gpios", b"")) == 8
-            and struct.unpack(">II", v["gpios"])[0] == VPROC_VSEL_GPIO]
-    if len(hogs) != 1 or "output-high" not in hogs[0] or struct.unpack(">II", hogs[0]["gpios"])[1] != 0:
+    if not node_available(fdt, path):
+        errs.append("DTB[%d] %s (the SYM827) or a parent of it is disabled" % (idx, path))
+    if not hog_holds_high(fdt, VPROC_VSEL_GPIO):
         errs.append("DTB[%d] GPIO %d (SYM827 VSEL) is not hogged high" % (idx, VPROC_VSEL_GPIO))
+    handle = props.get("phandle")
+    for cpu, cprops in fdt.items():
+        if cpu.startswith("/cpus/cpu@") and (handle is None or cprops.get("proc-supply") != handle):
+            errs.append("DTB[%d] %s proc-supply is not the SYM827" % (idx, cpu))
     return errs
 
 
