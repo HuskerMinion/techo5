@@ -10,6 +10,7 @@ the other boards' builds still go on without their optional parts.
 Nothing here builds a daemon, touches the network or a device.
 """
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -468,42 +469,136 @@ class TrialSlot(unittest.TestCase):
 
 
 class HeldStart(unittest.TestCase):
-    """A marker on /data holds the daemon for exactly one start of a 1st gen Show 5 on 6.18."""
+    """A marker on /data holds the daemon at every start of a 1st gen Show 5 on 6.18 until a person lifts the
+    hold; boot.sh's own restarts and a power cut do not use it up, and a kernel on trial still runs out of tries."""
 
-    def block(self):
+    MARK = "data/techo5-linux/hold-until-lifted"
+
+    def parts(self):
+        """boot.sh's hold, display restart, slot trial and kernel trial, in the order the file has them."""
         boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
-        found = re.findall(r'\nif \[ "\$\{T5_BOARD:-\}" = checkers618 \] && \[ -e "\$LOGDIR/hold-once" \]; then\n.*?\nfi\n',
-                           boot, re.S)
-        self.assertEqual(len(found), 1, "boot.sh has no one-time hold")
-        # after /data is mounted and /run/techo5 made: boot.sh ends before init starts the daemon
-        self.assertLess(boot.index("\nmkdir -p /run/lock /run/techo5 $LOGDIR"), boot.index(found[0]))
-        self.assertLess(boot.index("\nt5_data_commit\n"), boot.index(found[0]))
-        run = (LINUX / "rootfs/usr/local/sbin/techo5-run").read_text()
-        self.assertIn("while [ -e /run/techo5/hold ]; do sleep 5; done", run)
-        return found[0]
+        patterns = (r'\nif \[ "\$\{T5_BOARD:-\}" = checkers618 \] && \[ -e "\$LOGDIR/hold-until-lifted" \]; then\n.*?\nfi\n',
+                    r"\nif grep -qE 'amazon,\(cronos\|checkers\)' /proc/device-tree/compatible 2>/dev/null &&\n"
+                    r"\t\[ -d /sys/bus/platform/drivers/mediatek-drm \]; then\n.*?\nfi\n",
+                    r"\nTRIAL_SETTLE=\$\{TRIAL_SETTLE:-300\}\n.*?\n\) &\n",
+                    r'\nBUSY_LIMIT=.*?\nif \[ -n "\$\{KERNEL_UPDATE:-\}" \]; then\n.*?\nfi\n')
+        found = [list(re.finditer(p, boot, re.S)) for p in patterns]
+        self.assertEqual([len(f) for f in found], [1, 1, 1, 1], "boot.sh: hold, display, slot and kernel blocks")
+        self.assertEqual(found, sorted(found, key=lambda f: f[0].start()))
+        self.assertLess(boot.index("\nmkdir -p /run/lock /run/techo5 $LOGDIR"), found[0][0].start())
+        self.assertLess(boot.index("\nt5_data_commit\n"), found[0][0].start())
+        return "".join(f[0].group(0) for f in found)
 
-    def start(self, td, board):
-        """One start: /run is new, /data is what it was."""
+    def unit(self, td, board="checkers618"):
+        for d in ("data/techo5-linux/kernel", "proc/sys/kernel", "proc/device-tree", "sys/class/mmcblk0p9",
+                  "sys/bus/platform/drivers/mediatek-drm", "store/slots", "dev", "etc/techo5", "bin"):
+            (td / d).mkdir(parents=True)
+        (td / "proc/uptime").write_text("1000.00 1.00\n")
+        (td / "proc/device-tree/compatible").write_bytes(b"amazon,checkers\0mediatek,mt8163\0")
+        (td / "proc/cmdline").write_text("console=tty0\n")
+        (td / "etc/techo5/device.conf").write_text("T5_BOARD=%s\n" % board)
+        (td / "sys/class/mmcblk0p9/uevent").write_text("PARTNAME=boot\n")
+        (td / "sys/class/mmcblk0p9/size").write_text("2048\n")
+        (td / "bin/techo5").write_text("#!/bin/sh\nexit 1\n")        # no `tools kernel` for this board
+        (td / "bin/reboot").write_text('#!/bin/sh\necho kernel-fallback >> "%s/reboots"\n' % td)
+        (td / "bin/slotctl").write_text("#!/bin/sh\n")
+        for n in ("techo5", "reboot", "slotctl"):
+            (td / "bin" / n).chmod(0o755)
+
+    def start(self, td, board="checkers618"):
+        """One start of the unit: /run is new, /data is what it was. Returns (held, reboots of this start)."""
         run = td / "run/techo5"
-        shutil.rmtree(run, ignore_errors=True)
+        shutil.rmtree(td / "run", ignore_errors=True)
         run.mkdir(parents=True)
-        body = self.block().replace("/run/techo5/", "%s/" % run)
-        r = sh('LOGDIR=%s\nlog() { echo "$*"; }\nsync() { :; }\n%s\n%s' %
-               (td / "data", "T5_BOARD=%s" % board if board else "unset T5_BOARD", body))
+        (run / "slot").write_text("618\n")
+        (td / "reboots").write_text("")
+        body = re.sub(r"(?<![\w}])/(proc|sys|data|run|store)/", lambda m: "%s/%s/" % (td, m.group(1)), self.parts())
+        fakes = ('log() { echo "$*"; }\nsync() { :; }\nuname() { echo 6.18.56; }\npidof() { return 1; }\nip() { return 1; }\n'
+                 't5_ab_slot() { return 1; }\nbootctl() { return 1; }\nrounds=0\n'
+                 'sleep() { rounds=$((rounds+1)); [ $rounds -lt 4 ] || exit 0; }\n'
+                 'reboot() { echo restart >> "%s/reboots"; exit 0; }\n' % td)
+        env = ('LOGDIR=%(td)s/data/techo5-linux\nT5_BOARD=%(board)s\nKERNEL_UPDATE=1\nKERNEL_SLOT_PAIR=1\nT5_TEST=1\n'
+               'T5_KERNEL_DIR=%(td)s/data/techo5-linux/kernel\nT5_DAEMON=%(td)s/bin/techo5\nT5_BOOT_LOG=%(td)s/boot.log\n'
+               'T5_SYS_BLOCK=%(td)s/sys/class\nT5_DEV_DIR=%(td)s/dev\nT5_DROP_CACHES=%(td)s/drop\n'
+               'T5_SLOT_FILE=%(td)s/run/techo5/slot\nT5_SLOTCTL=%(td)s/bin/slotctl\nT5_REBOOT=%(td)s/bin/reboot\n'
+               'T5_REBOOT_FORCE=%(td)s/bin/reboot\nT5_KTMP=%(td)s/kread\n') % {"td": td, "board": board}
+        r = sh(fakes + env + body + "\nwait\n")
         self.assertEqual(r.returncode, 0, r.stderr)
-        return (run / "hold").exists()
+        return (run / "hold").exists(), (td / "reboots").read_text().split()
 
-    def test_exactly_one_start_is_held(self):
-        for board in ("checkers618", "cronos618", "rook618", ""):
+    def run_daemon_script(self, td, lift):
+        """techo5-run as it is, up to the daemon; with lift, a person removes the hold while it waits."""
+        run = (LINUX / "rootfs/usr/local/sbin/techo5-run").read_text()
+        last = "exec /usr/local/bin/techo5 run >> $LOG 2>&1\n"
+        self.assertIn(last, run)
+        run = run.replace(last, "echo DAEMON\n").replace("\nPATH=/usr/local/sbin", "\n: PATH=/usr/local/sbin")
+        run = run.replace("/usr/local/bin/techo5", "%s/bin/techo5" % td)
+        run = re.sub(r"(?<![\w}])/(data|run|etc)/", lambda m: "%s/%s/" % (td, m.group(1)), run)
+        wait = "rm %s/run/techo5/hold" % td if lift else "exit 7"
+        r = sh("sleep() { [ ! -e %s/run/techo5/hold ] || { %s; }; }\nip() { echo inet; }\nsync() { :; }\n%s" % (td, wait, run))
+        return r.returncode, "DAEMON" in r.stdout
+
+    def test_every_start_is_held_and_the_tries_still_run_out(self):
+        old, new = b"ANDROID!" + b"4.9 kernel " * 100, b"6.18 kernel " * 100
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.unit(td)
+            kd = td / "data/techo5-linux/kernel"
+            (td / "dev/mmcblk0p9").write_bytes(new.ljust(1 << 20, b"\0"))
+            (kd / "prev.img").write_bytes(old)
+            (kd / "prev.sha256").write_text(sha(old) + "\n")
+            (kd / "state").write_text("trial 3 %s %d %s\n" % (sha(new), len(new), sha(new)))
+            (td / "store/slots/618.state").write_text("good\n")
+            (td / self.MARK).write_text("")
+            # the display restart boot.sh makes itself, before anything else
+            (td / "proc/cmdline").write_text("console=tty0 fps=6000\n")
+            for n in (1, 2):
+                self.assertEqual(self.start(td), (True, ["restart"]), "display restart %d" % n)
+                self.assertTrue((td / self.MARK).exists())
+            (td / "proc/cmdline").write_text("console=tty0\n")
+            # those two starts ended before the kernel's count; then 900 s restarts take the three tries
+            for left in (2, 1, 0):
+                self.assertEqual(self.start(td), (True, ["restart"]), "%d tries left" % left)
+                self.assertTrue((kd / "state").read_text().startswith("trial %d " % left), (kd / "state").read_text())
+                self.assertTrue((td / self.MARK).exists())
+            held, reboots = self.start(td)
+            self.assertTrue(held)
+            self.assertIn("kernel-fallback", reboots)
+            self.assertEqual((td / "dev/mmcblk0p9").read_bytes()[:len(old)], old, "4.9 is not back")
+            self.assertTrue((td / self.MARK).exists())
+            # a slot on trial restarts at 900 s held too
+            (td / "store/slots/618.state").write_text("trial 2\n")
+            self.assertEqual(self.start(td), (True, ["restart"]))
+            self.assertTrue((td / self.MARK).exists())
+
+    def test_only_a_person_lifting_the_hold_removes_the_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.unit(td)
+            (td / self.MARK).write_text("")
+            self.assertEqual(self.start(td), (True, []))
+            self.assertEqual(self.run_daemon_script(td, lift=False), (7, False))
+            self.assertTrue((td / self.MARK).exists(), "used up while still held")
+            self.assertEqual(self.run_daemon_script(td, lift=True), (0, True))
+            self.assertFalse((td / self.MARK).exists())
+            self.assertEqual(self.start(td), (False, []))
+            # made while the system runs: a restart of the daemon does not use it up
+            (td / self.MARK).write_text("")
+            self.assertEqual(self.run_daemon_script(td, lift=False), (0, True))
+            self.assertTrue((td / self.MARK).exists())
+            self.assertEqual(self.start(td), (True, []))
+
+    def test_other_boards_and_4_9_are_as_before(self):
+        for board in ("cronos618", "rook618", ""):
             with self.subTest(board or "no T5_BOARD"), tempfile.TemporaryDirectory() as td:
                 td = Path(td)
-                (td / "data").mkdir()
-                self.assertFalse(self.start(td, board), "held without a marker")
-                (td / "data/hold-once").write_text("")
-                mine = board == "checkers618"
-                self.assertEqual(self.start(td, board), mine)
-                self.assertEqual((td / "data/hold-once").exists(), not mine)
-                self.assertFalse(self.start(td, board), "held a second time")
+                self.unit(td, board)
+                (td / self.MARK).write_text("")
+                self.assertEqual(self.start(td, board), (False, []))
+                (td / "run/techo5/hold").write_text("")          # held by hand, then lifted
+                self.assertEqual(self.run_daemon_script(td, lift=True), (0, True))
+                self.assertTrue((td / self.MARK).exists())
 
 
 class SharedBootScript(unittest.TestCase):
