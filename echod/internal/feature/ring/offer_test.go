@@ -221,3 +221,66 @@ func TestAHushIsNotAnOffer(t *testing.T) {
 		t.Error("the alarm did not come back after the hush expired")
 	}
 }
+
+// answering stands in for a voice turn (Answers).
+func answering(t *testing.T, on *bool) {
+	t.Helper()
+	was := state.answers
+	Answers(func() bool { return *on })
+	t.Cleanup(func() { Answers(was) })
+}
+
+// A "snooze" said in time whose words come back after OfferFor still finds the alarm (#1170): the offer
+// stands while the turn is on, and ends with it when the words were something else.
+func TestTheOfferWaitsForATurnsWords(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	at(t, &now)
+	on := true
+	answering(t, &on)
+	var e engines
+	e.register(true)
+
+	done := Sounding()
+	defer done()
+	Silence()
+
+	now = now.Add(OfferFor + 2*time.Second)
+	if Lapsed() || !Offered() || !Quiet() {
+		t.Fatalf("with a turn on: lapsed %v, offered %v, quiet %v", Lapsed(), Offered(), Quiet())
+	}
+	on = false
+	if !Lapsed() || Offered() || !Quiet() {
+		t.Errorf("with the turn over: lapsed %v, offered %v, quiet %v", Lapsed(), Offered(), Quiet())
+	}
+	on = true
+	SnoozeFor(5)
+	if e.snoozed != 1 || Lapsed() || Offered() {
+		t.Errorf("snoozed %d times, lapsed %v, offered %v", e.snoozed, Lapsed(), Offered())
+	}
+}
+
+// A turn that hangs does not hold a silenced ring for good, and a turn over before OfferFor takes nothing
+// off the offer.
+func TestAHungTurnDoesNotHoldTheOffer(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	at(t, &now)
+	on := false
+	answering(t, &on)
+
+	done := Sounding()
+	defer done()
+	Silence()
+	now = now.Add(OfferFor - time.Millisecond)
+	if !Offered() || Lapsed() {
+		t.Fatal("the offer ended early with no turn on")
+	}
+	on = true
+	now = time.Unix(1_000_000, 0).Add(answerFor - time.Millisecond)
+	if !Offered() || Lapsed() {
+		t.Fatal("the offer ended with the turn on")
+	}
+	now = now.Add(time.Millisecond)
+	if Offered() || !Lapsed() {
+		t.Error("a hung turn holds the offer past answerFor")
+	}
+}
