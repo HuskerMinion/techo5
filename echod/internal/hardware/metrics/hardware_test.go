@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -337,5 +339,24 @@ func TestThermalZoneReadsNamedZone(t *testing.T) {
 
 	if got := r.ThermalZone("missing"); got.Known {
 		t.Errorf("missing zone = %+v, want unknown", got)
+	}
+}
+
+// text reads past one buffer, trims, and says which file was missing or could not be read: a zone whose
+// file fails is skipped, whatever the error.
+func TestTextReadsWithPlainCalls(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("0123456789", 1000)
+	if err := os.WriteFile(filepath.Join(dir, "long"), []byte(long+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := text(filepath.Join(dir, "long")); err != nil || got != long {
+		t.Errorf("long file: %d bytes, %v", len(got), err)
+	}
+	if _, err := text(filepath.Join(dir, "none")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing file: %v", err)
+	}
+	if _, err := text(dir); err == nil {
+		t.Error("a directory read without an error")
 	}
 }
