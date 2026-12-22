@@ -513,6 +513,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
     ikcfg = None
     try:
         ikcfg = extract_ikconfig(vmlinux)
+        want(bench or b"\nCONFIG_TECHO5_PIN_REPORT=y\n" not in (ikcfg or b""),
+             "release kernel carries the trial pin report (CONFIG_TECHO5_PIN_REPORT)")
         if ikcfg is None:
             errors.append("kernel Image is missing embedded IKCONFIG (CONFIG_IKCONFIG=y required)")
         else:
