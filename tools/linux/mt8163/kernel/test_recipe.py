@@ -3064,6 +3064,10 @@ def test_checkers_dsi_video_start(ktree: Path, patched: Path) -> None:
     # the registers are off limits once the screen is being turned off
     off = c_function(src, "mtk_output_dsi_disable")
     assert off.index("mtk_dsi_trial_stopping()") < off.index("dsi->enabled = false")
+    stop = c_function(src, "mtk_dsi_trial_stopping")
+    assert stop.index("cancel_delayed_work_sync(") < stop.index("mutex_lock(") < stop.index("mtk_dsi_trial_on = NULL")
+    # the recorder must not hold up what follows the start: that could hide the fault
+    assert "sleep" not in c_function(src, "mtk_dsi_trial_started")
 
 
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:

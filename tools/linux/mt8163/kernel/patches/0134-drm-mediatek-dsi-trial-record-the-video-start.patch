@@ -12,25 +12,27 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 ---
 --- a/drivers/gpu/drm/mediatek/mtk_dsi.c
 +++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
-@@ -804,15 +804,129 @@
+@@ -804,15 +804,138 @@
  	}
  }
  
 +#ifdef CONFIG_TECHO5_PIN_REPORT
 +/*
 + * Trial kernels only. dsi_nogap=1 leaves out the wait before the video start.
-+ * Registers are saved about 1 and 20 ms after each start; nothing is read
-+ * between the high speed request and the start. dsi_trial=1 prints them and
-+ * two live sets, dsi_trial=2 only starts the DSI again.
++ * A work item saves registers about 1 and 20 ms after each start; the start
++ * itself is not held up. dsi_trial=1 saves two live sets, =2 only starts the
++ * DSI again, =3 prints everything saved.
 + */
-+#define TRIAL_WORDS	22
++#define TRIAL_WORDS	23
 +static bool mtk_dsi_nogap;
 +module_param_named(dsi_nogap, mtk_dsi_nogap, bool, 0600);
 +
++static void mtk_dsi_trial_work(struct work_struct *work);
++static DECLARE_DELAYED_WORK(mtk_dsi_trial_dwork, mtk_dsi_trial_work);
 +static DEFINE_MUTEX(mtk_dsi_trial_lock);
 +static struct mtk_dsi *mtk_dsi_trial_on;	/* set while the video runs */
 +static void __iomem *mtk_dsi_trial_ovl, *mtk_dsi_trial_rdma, *mtk_dsi_trial_mutex;
-+static u32 mtk_dsi_trial_saved[2][TRIAL_WORDS];
++static u32 mtk_dsi_trial_saved[4][TRIAL_WORDS];
 +
 +static void mtk_dsi_trial_read(struct mtk_dsi *dsi, u32 *v)
 +{
@@ -38,7 +40,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +				       0x148, 0x14c, 0x160, 0x164 };
 +	static const u16 ovl_off[] = { 0x00, 0x08, 0x0c, 0x240 };
 +	static const u16 rdma_off[] = { 0x04, 0x10, 0xf0, 0xf4 };
-+	static const u16 mutex_off[] = { 0x04, 0x20, 0x30 };
++	static const u16 mutex_off[] = { 0x04, 0x20, 0x2c, 0x30 };
 +	int i;
 +
 +	for (i = 0; i < ARRAY_SIZE(dsi_off); i++)
@@ -54,7 +56,18 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +static void mtk_dsi_trial_print(struct mtk_dsi *dsi, const char *when, const u32 *v)
 +{
 +	dev_info(dsi->host.dev, "trial %s: dsi %*phN ovl %*phN rdma %*phN mutex %*phN\n",
-+		 when, 44, v, 16, v + 11, 16, v + 15, 12, v + 19);
++		 when, 44, v, 16, v + 11, 16, v + 15, 16, v + 19);
++}
++
++static void mtk_dsi_trial_work(struct work_struct *work)
++{
++	mutex_lock(&mtk_dsi_trial_lock);
++	if (mtk_dsi_trial_on) {
++		mtk_dsi_trial_read(mtk_dsi_trial_on, mtk_dsi_trial_saved[0]);
++		usleep_range(19000, 20000);
++		mtk_dsi_trial_read(mtk_dsi_trial_on, mtk_dsi_trial_saved[1]);
++	}
++	mutex_unlock(&mtk_dsi_trial_lock);
 +}
 +
 +static void mtk_dsi_trial_started(struct mtk_dsi *dsi, u64 ns, bool nogap)
@@ -66,19 +79,17 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +		mtk_dsi_trial_rdma = ioremap(0x14009000, 0x1000);
 +	if (!mtk_dsi_trial_mutex)
 +		mtk_dsi_trial_mutex = ioremap(0x14015000, 0x1000);
-+	usleep_range(1000, 1200);
-+	mtk_dsi_trial_read(dsi, mtk_dsi_trial_saved[0]);
-+	usleep_range(19000, 20000);
-+	mtk_dsi_trial_read(dsi, mtk_dsi_trial_saved[1]);
++	memset(mtk_dsi_trial_saved, 0, sizeof(mtk_dsi_trial_saved));
 +	mtk_dsi_trial_on = dsi;
 +	mutex_unlock(&mtk_dsi_trial_lock);
-+	dev_info(dsi->host.dev, "trial start: nogap=%d %llu ns busy=%d,%d\n", nogap, ns,
-+		 !!(mtk_dsi_trial_saved[0][1] & DSI_BUSY),
-+		 !!(mtk_dsi_trial_saved[1][1] & DSI_BUSY));
++	schedule_delayed_work(&mtk_dsi_trial_dwork, msecs_to_jiffies(1));
++	dev_info(dsi->host.dev, "trial start: nogap=%d %llu ns\n", nogap, ns);
 +}
 +
++/* Before the clocks stop: no read is running after this, and none starts. */
 +static void mtk_dsi_trial_stopping(void)
 +{
++	cancel_delayed_work_sync(&mtk_dsi_trial_dwork);
 +	mutex_lock(&mtk_dsi_trial_lock);
 +	mtk_dsi_trial_on = NULL;
 +	mutex_unlock(&mtk_dsi_trial_lock);
@@ -86,30 +97,28 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +
 +static int mtk_dsi_trial_set(const char *val, const struct kernel_param *kp)
 +{
-+	u32 live[2][TRIAL_WORDS];
++	static const char * const when[] = { "+1ms", "+20ms", "live1", "live2" };
 +	struct mtk_dsi *dsi;
-+	int what, ret = kstrtoint(val, 0, &what);
++	int i, what, ret = kstrtoint(val, 0, &what);
 +
 +	if (ret)
 +		return ret;
-+	if (what != 1 && what != 2)
-+		return -EINVAL;
 +
 +	mutex_lock(&mtk_dsi_trial_lock);
 +	dsi = mtk_dsi_trial_on;
 +	if (!dsi) {
 +		ret = -ENODEV;
++	} else if (what == 1) {
++		mtk_dsi_trial_read(dsi, mtk_dsi_trial_saved[2]);
++		usleep_range(5000, 6000);
++		mtk_dsi_trial_read(dsi, mtk_dsi_trial_saved[3]);
 +	} else if (what == 2) {
 +		mtk_dsi_start(dsi);
-+		dev_info(dsi->host.dev, "trial: DSI started again\n");
++	} else if (what == 3) {
++		for (i = 0; i < ARRAY_SIZE(when); i++)
++			mtk_dsi_trial_print(dsi, when[i], mtk_dsi_trial_saved[i]);
 +	} else {
-+		mtk_dsi_trial_read(dsi, live[0]);
-+		usleep_range(5000, 6000);
-+		mtk_dsi_trial_read(dsi, live[1]);
-+		mtk_dsi_trial_print(dsi, "+1ms", mtk_dsi_trial_saved[0]);
-+		mtk_dsi_trial_print(dsi, "+20ms", mtk_dsi_trial_saved[1]);
-+		mtk_dsi_trial_print(dsi, "live1", live[0]);
-+		mtk_dsi_trial_print(dsi, "live2", live[1]);
++		ret = -EINVAL;
 +	}
 +	mutex_unlock(&mtk_dsi_trial_lock);
 +	return ret;
@@ -142,7 +151,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	/*
  	 * MT8163: let the clock lane reach high speed before the start. The
  	 * read makes sure the request has left the CPU.
-@@ -823,6 +937,9 @@
+@@ -823,6 +946,9 @@
  	}
  
  	mtk_dsi_start(dsi);
@@ -152,7 +161,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	dsi->enabled = true;
  }
-@@ -832,6 +949,9 @@
+@@ -832,6 +958,9 @@
  	if (!dsi->enabled)
  		return;
  
