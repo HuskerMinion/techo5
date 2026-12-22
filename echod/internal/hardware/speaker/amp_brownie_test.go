@@ -447,9 +447,9 @@ func withFakeBrownieMixer(t *testing.T, m *fakeBrownieMixer) {
 }
 
 func wantBrownieMAX98396OpenOps() []string {
-	return []string{
-		"set O04 I40 Switch=1",
-		"set O05 I41 Switch=1",
+	// On 6.18 DL2's routes are in the init and the speaker's path; on 4.9 they are the stream's (formatFor).
+	routes := byKernel([]string{"set O04 I40 Switch=1", "set O05 I41 Switch=1"}, nil)
+	return slices.Concat(routes, []string{
 		"set O04 I20 Switch=0",
 		"set O05 I21 Switch=0",
 		"set Speaker Safe Mode A=1", // quiet on open (initializeMixer)
@@ -466,9 +466,7 @@ func wantBrownieMAX98396OpenOps() []string {
 		"get Ramp Up Switch A=1",
 		"set Speaker Safe Mode A=0",
 		"get Speaker Safe Mode A=0",
-		"set O04 I40 Switch=1", // pathSequence[OutputSpeaker]
-		"set O05 I41 Switch=1",
-	}
+	}, routes)
 }
 
 // (a) Normal open on a MAX98396 Echo Dot 4th gen writes the stock speaker-maxim levels, reads each
@@ -787,7 +785,9 @@ func TestBrownieTAS5805MUnchangedNoMAXControlsTouched(t *testing.T) {
 		t.Fatalf("Close failed on TAS5805M board: %v", err)
 	}
 
-	if m.vals["O04 I40 Switch"] != 1 || m.vals["O05 I41 Switch"] != 1 ||
+	// On 4.9 DL2's routes are the stream's, written as it opens (formatFor), which this fake playback never does.
+	routed := byKernel[uint32](1, 0)
+	if m.vals["O04 I40 Switch"] != routed || m.vals["O05 I41 Switch"] != routed ||
 		m.vals["O04 I20 Switch"] != 0 || m.vals["O05 I21 Switch"] != 0 {
 		t.Errorf("DL2/I20/I21 switches unexpected: %+v", m.vals)
 	}

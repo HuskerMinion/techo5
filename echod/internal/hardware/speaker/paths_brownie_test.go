@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -17,20 +18,20 @@ import (
 // Echo Dot 5th gen's: step 15 is level 61, the bucket up to 70.
 func TestTheDot4HasBuiltInLevels(t *testing.T) { builtInLevelsAre(t, 0.61) }
 
-// Playback opens at eTDM2's 96 kHz with both DL2 interconnect switches routed on every open.
-func TestTheDot4PlaysAt96kHzAndRoutesDL2OnOpen(t *testing.T) {
-	for _, out := range []Output{OutputSpeaker, OutputHeadphone} {
+// On 6.18 there is one format for every output: GASRC3 converts for the jack.
+func TestTheDot4PlaysAt96kHzOnMainline(t *testing.T) {
+	origArch := brownieArch
+	t.Cleanup(func() { brownieArch = origArch })
+	brownieArch = "arm64"
+	for _, out := range []Output{OutputSpeaker, OutputHeadphone, OutputBoth} {
 		f := formatFor(out)
-		if f.rate != 96000 || f.bits != Bits {
-			t.Errorf("%s: %d Hz, %d bits", out, f.rate, f.bits)
+		if f.rate != 96000 || f.bits != Bits || !reflect.DeepEqual(f.open, brownieDL2Route) {
+			t.Errorf("%s: %+v", out, f)
 		}
-		on := map[string]bool{}
-		for _, c := range f.open {
-			on[c.name] = c.level == 1
-		}
-		if !on["O04 I40 Switch"] || !on["O05 I41 Switch"] {
-			t.Errorf("%s: DL2 is not routed into eTDM2 on open: %+v", out, f.open)
-		}
+	}
+	brownieArch = "arm"
+	if formatFor(OutputHeadphone).rate != 48000 {
+		t.Error("on 4.9 the jack does not play at 48 kHz")
 	}
 }
 
@@ -113,8 +114,10 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 			"O04 I20 Switch":                    1,
 			"O05 I21 Switch":                    1,
 			"Master TAS5805m Playback Volume A": 255,
+			"LineOut_Mute":                      1,
+			"LineOut_Enable":                    1,
 		})
-		if !applyTo(m, initSequence) {
+		if !applyTo(m, brownieSpeakerFormat49.open) || !applyTo(m, brownieInit49) {
 			t.Fatal("initSequence failed on TAS5805M brownie")
 		}
 		if m.written["O04 I40 Switch"] != 1 || m.written["O05 I41 Switch"] != 1 {
@@ -126,7 +129,7 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 		if v, ok := m.written["O05 I21 Switch"]; !ok || v != 0 {
 			t.Errorf("O05 I21 Switch = %d (written=%v), want 0", v, ok)
 		}
-		if !applyTo(m, pathSequence[OutputSpeaker]) {
+		if !applyTo(m, browniePaths49[OutputSpeaker]) {
 			t.Fatal("speaker path failed on TAS5805M brownie")
 		}
 		if _, touched := m.written["Master TAS5805m Playback Volume A"]; touched {
@@ -142,7 +145,7 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 			"O05 I21 Switch":         1,
 			"Master Playback Volume": 158,
 		})
-		if !applyTo(m, initSequence) {
+		if !applyTo(m, brownieInit618) {
 			t.Fatal("initSequence failed on mainline 6.18 TAS5805M brownie")
 		}
 		if m.written["O04 I40 Switch"] != 1 || m.written["O05 I41 Switch"] != 1 {
@@ -152,7 +155,7 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 			t.Errorf("initSequence Master Playback Volume = %d, want 110 (0 dB)", got)
 		}
 		delete(m.written, "Master Playback Volume")
-		if !applyTo(m, pathSequence[OutputSpeaker]) {
+		if !applyTo(m, browniePaths618[OutputSpeaker]) {
 			t.Fatal("speaker path failed on mainline 6.18 TAS5805M brownie")
 		}
 		if got := m.written["Master Playback Volume"]; got != 110 {
@@ -167,18 +170,20 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 			"O04 I20 Switch":      1,
 			"O05 I21 Switch":      1,
 			"Speaker Safe Mode A": 1,
+			"LineOut_Mute":        1,
+			"LineOut_Enable":      1,
 			"Speaker Volume A":    17,
 			"Digital Volume A":    127,
 			"DC Blocker Switch A": 1,
 			"Ramp Up Switch A":    1,
 		})
-		if !applyTo(m, initSequence) {
+		if !applyTo(m, brownieSpeakerFormat49.open) || !applyTo(m, brownieInit49) {
 			t.Fatal("initSequence failed on MAX98396 brownie")
 		}
 		if m.written["O04 I40 Switch"] != 1 || m.written["O05 I41 Switch"] != 1 {
 			t.Errorf("DL2 switches not enabled: %+v", m.written)
 		}
-		if !applyTo(m, pathSequence[OutputSpeaker]) {
+		if !applyTo(m, browniePaths49[OutputSpeaker]) {
 			t.Fatal("speaker path failed on MAX98396 brownie")
 		}
 		for _, ctl := range []string{
@@ -195,10 +200,10 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 	})
 }
 
-func TestTheDot4HasJackAndHasBothFollowMainlineArch(t *testing.T) {
+func TestTheDot4HasAJackAndBothOnMainline(t *testing.T) {
 	want := runtime.GOARCH == "arm64"
-	if HasJack != want || HasBoth != want {
-		t.Errorf("GOARCH=%s: HasJack=%v HasBoth=%v, want %v", runtime.GOARCH, HasJack, HasBoth, want)
+	if !HasJack || HasBoth != want {
+		t.Errorf("GOARCH=%s: HasJack=%v HasBoth=%v, want true and %v", runtime.GOARCH, HasJack, HasBoth, want)
 	}
 	if JackSleepPossible() != HasJack {
 		t.Errorf("JackSleepPossible()=%v, want %v", JackSleepPossible(), HasJack)
@@ -221,22 +226,9 @@ func TestTheDot4HasJackAndHasBothFollowMainlineArch(t *testing.T) {
 }
 
 func TestTheDot4DetectOutput(t *testing.T) {
-	origHasJack := HasJack
 	origDetect := detectJackSwitch
-	t.Cleanup(func() {
-		HasJack = origHasJack
-		detectJackSwitch = origDetect
-	})
+	t.Cleanup(func() { detectJackSwitch = origDetect })
 
-	// 4.9 arm: speaker-only even if the switch would report inserted.
-	HasJack = false
-	detectJackSwitch = func() (bool, error) { return true, nil }
-	if got := DetectOutput(); got != OutputSpeaker {
-		t.Errorf("HasJack=false: DetectOutput() = %q, want %q", got, OutputSpeaker)
-	}
-
-	// Mainline 6.18 arm64: follows SW_HEADPHONE_INSERT.
-	HasJack = true
 	detectJackSwitch = func() (bool, error) { return true, nil }
 	if got := DetectOutput(); got != OutputHeadphone {
 		t.Errorf("inserted: DetectOutput() = %q, want %q", got, OutputHeadphone)
@@ -247,7 +239,7 @@ func TestTheDot4DetectOutput(t *testing.T) {
 		t.Errorf("removed: DetectOutput() = %q, want %q", got, OutputSpeaker)
 	}
 
-	detectJackSwitch = func() (bool, error) { return false, errors.New("no gpio-keys") }
+	detectJackSwitch = func() (bool, error) { return false, errors.New("no jack switch") }
 	if got := DetectOutput(); got != OutputSpeaker {
 		t.Errorf("missing input device: DetectOutput() = %q, want %q", got, OutputSpeaker)
 	}
@@ -275,7 +267,7 @@ func brownieMainline618Controls() map[string]int64 {
 func TestTheDot4MainlineJackRoutingOrderAndHeadphoneOff(t *testing.T) {
 	t.Run("initSequence", func(t *testing.T) {
 		m := newBrownieFakeMixer(brownieMainline618Controls())
-		if !applyTo(m, initSequence) {
+		if !applyTo(m, brownieInit618) {
 			t.Fatal("initSequence failed on mainline 6.18 mixer")
 		}
 		if m.written["LineOut_Mute"] != 1 || m.written["LineOut_Enable"] != 0 || m.written["LineOut_Gain_Enable"] != 0 {
@@ -296,8 +288,8 @@ func TestTheDot4MainlineJackRoutingOrderAndHeadphoneOff(t *testing.T) {
 
 	t.Run("OutputSpeaker_enables_active_BE_before_disabling_jack_BE", func(t *testing.T) {
 		m := newBrownieFakeMixer(brownieMainline618Controls())
-		if !applyTo(m, pathSequence[OutputSpeaker]) {
-			t.Fatal("pathSequence[OutputSpeaker] failed")
+		if !applyTo(m, browniePaths618[OutputSpeaker]) {
+			t.Fatal("browniePaths618[OutputSpeaker] failed")
 		}
 		o04On := m.opIndex("O04 I40 Switch", 1)
 		o05On := m.opIndex("O05 I41 Switch", 1)
@@ -313,8 +305,8 @@ func TestTheDot4MainlineJackRoutingOrderAndHeadphoneOff(t *testing.T) {
 
 	t.Run("OutputHeadphone_enables_jack_BE_before_disabling_speaker_BE", func(t *testing.T) {
 		m := newBrownieFakeMixer(brownieMainline618Controls())
-		if !applyTo(m, pathSequence[OutputHeadphone]) {
-			t.Fatal("pathSequence[OutputHeadphone] failed")
+		if !applyTo(m, browniePaths618[OutputHeadphone]) {
+			t.Fatal("browniePaths618[OutputHeadphone] failed")
 		}
 		o48On := m.opIndex("O48 I40 Switch", 1)
 		o49On := m.opIndex("O49 I41 Switch", 1)
@@ -340,8 +332,8 @@ func TestTheDot4MainlineJackRoutingOrderAndHeadphoneOff(t *testing.T) {
 
 	t.Run("OutputBoth_enables_both_BEs_and_unmutes_lineout", func(t *testing.T) {
 		m := newBrownieFakeMixer(brownieMainline618Controls())
-		if !applyTo(m, pathSequence[OutputBoth]) {
-			t.Fatal("pathSequence[OutputBoth] failed")
+		if !applyTo(m, browniePaths618[OutputBoth]) {
+			t.Fatal("browniePaths618[OutputBoth] failed")
 		}
 		for _, sw := range []string{
 			"O04 I40 Switch", "O05 I41 Switch",
@@ -390,18 +382,24 @@ func TestTheDot4MainlineJackRoutingOrderAndHeadphoneOff(t *testing.T) {
 }
 
 func TestTheDot4HeadphoneVolumeCurve(t *testing.T) {
+	for name, c := range map[string][VolumeSteps + 1]float64{"6.18": brownieHeadphoneCurve, "4.9": brownieJackCurve} {
+		if c == brownieCurve || c[VolumeSteps] != 0 || c[0] > mute {
+			t.Errorf("%s: the jack's curve is %v", name, c)
+		}
+		for i := 1; i < len(c); i++ {
+			if c[i] <= c[i-1] {
+				t.Errorf("%s: step %d (%v dB) is not over step %d (%v dB)", name, i, c[i], i-1, c[i-1])
+			}
+		}
+	}
+	if want := byKernel(brownieHeadphoneCurve, brownieJackCurve); volumeCurves[OutputHeadphone] != want {
+		t.Error("the jack does not play by this kernel's curve")
+	}
 	if g := gainForStep(OutputHeadphone, 0); g != 0 {
 		t.Errorf("headphone step 0 gain = %v, want 0", g)
 	}
-	wantStep1 := float32(math.Pow(10, -39.0/20))
-	if g := gainForStep(OutputHeadphone, 1); math.Abs(float64(g-wantStep1)) > 1e-6 {
-		t.Errorf("headphone step 1 gain = %v, want %v (-39 dB)", g, wantStep1)
-	}
 	if g := gainForStep(OutputHeadphone, VolumeSteps); math.Abs(float64(g-1)) > 1e-6 {
 		t.Errorf("headphone top step gain = %v, want 1", g)
-	}
-	if volumeCurves[OutputHeadphone] == volumeCurves[OutputSpeaker] {
-		t.Error("OutputHeadphone should use the 3.5 mm jack curve, not the speaker curve")
 	}
 	if volumeCurves[OutputBoth] != volumeCurves[OutputSpeaker] {
 		t.Error("OutputBoth should keep the speaker curve")
