@@ -211,9 +211,9 @@ Want a wake word that isn't in the list? Train one with
 ## Built on EchoLocal
 
 TECHO5 started from **[EchoLocal](https://github.com/ygelfand/echolocal)** by Yuri Gelfand (MIT), which
-turns the Echo Dot 2 into an ESPHome Home Assistant satellite with one Go program. TECHO5's `echod` is
-that program, ported to the Show and grown from there. Much of it is still EchoLocal's code: the wake
-word engine, the audio client and the service framework. See [NOTICE](NOTICE) for the full attribution.
+first made the Echo Dot 2 an ESPHome Home Assistant satellite with one Go program. TECHO5's `echod` began
+as that program, ported to the Show, and has since been developed far beyond it. Parts of EchoLocal's
+code remain, and its license is in [NOTICE](NOTICE).
 
 ## Sister projects
 
