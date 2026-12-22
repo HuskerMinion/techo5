@@ -499,6 +499,7 @@ func KeepOwn(c *Config, from Config) {
 	}
 	c.Speaker.GainDB = from.Speaker.GainDB
 	c.Microphone.Muted = from.Microphone.Muted
+	c.Microphone.MutedByButton = from.Microphone.MutedByButton
 
 	c.Alarms.Snoozed = slices.Clone(from.Alarms.Snoozed)
 	// Which occurrence is left out is the device's own, like a snooze: it is what this device is in

@@ -8,10 +8,11 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
 )
 
-// Output is one of the device's audio outputs. The Echo Dot 5th gen has the speaker alone (no jack this
-// generation), so OutputHeadphone and OutputBoth only name the same path for the code that asks.
+// Output is one of the device's audio outputs: the internal speaker, the 3.5 mm line-out / headphone
+// jack (enabled on TECHO5's mainline 6.18 arm64 kernel), or both at once.
 type Output string
 
 const (
@@ -32,32 +33,82 @@ const (
 // ("normal-playback speaker-maxim" path, paired in that file with the TI path at 110) is written, read back,
 // and only then taken out of safe mode by amp_brownie.go.
 
+// brownieMaster caps mainline Linux's tas5805m.c ("Master Playback Volume", 0..158 with 110 at 0 dB)
+// at 0 dB; absent and skipped on Amazon's 4.9 kernel ("Master TAS5805m Playback Volume A", already 110)
+// and on MAX98396 revisions.
+const (
+	brownieMaster      = "Master Playback Volume"
+	brownieMasterUnity = 110
+	swHeadphoneInsert  = 0x02 // SW_HEADPHONE_INSERT on mainline gpio-keys
+)
+
 // brownieDL2Route routes DL2 (I40/I41) into eTDM2 (O04/O05); applied at init and on every stream open.
 var brownieDL2Route = []kctl{
 	{name: "O04 I40 Switch", level: 1},
 	{name: "O05 I41 Switch", level: 1},
 }
 
+// initSequence initializes the speaker and (on mainline 6.18) the GASRC3 96->48 kHz + INT ADDA
+// (mt8512-codec) + external line-out op-amp controls. Every jack control is ifPresent so 4.9 arm
+// kernels stay unaffected.
 var initSequence = []kctl{
+	{name: "LineOut_Mute", level: 1, ifPresent: true},
+	{name: "LineOut_Enable", level: 0, ifPresent: true},
+	{name: "LineOut_Gain_Enable", level: 0, ifPresent: true},
+	{name: "GASRC3 Input Mux", value: "Gasrc_2ch", ifPresent: true},
+	{name: "GASRC3 Output Mux", value: "Gasrc_2ch", ifPresent: true},
+	{name: "O48 I40 Switch", level: 1, ifPresent: true},
+	{name: "O49 I41 Switch", level: 1, ifPresent: true},
 	brownieDL2Route[0],
 	brownieDL2Route[1],
 	{name: "O04 I20 Switch", level: 0, ifPresent: true},
 	{name: "O05 I21 Switch", level: 0, ifPresent: true},
+	{name: brownieMaster, level: brownieMasterUnity, ifPresent: true},
 }
 
-// cannoliSpeaker is the one path: TAS5805M boards keep the driver's 0 dB default (110, no control
-// written), and MAX98396 boards set and verify their stock Dot 4 speaker-maxim levels before clearing
-// "Speaker Safe Mode A" (amp_brownie.go).
-var cannoliSpeaker = []kctl{}
-
+// pathSequence switches DL2 between the internal speaker (eTDM2 O04/O05), the 3.5 mm line-out /
+// headphone jack (GASRC3 O48/O49 -> INT ADDA O20/O21 + op-amp GPIOs), or both. Every transition
+// enables the target back-end switch(es) before disabling the inactive back-end switch(es) so DPCM
+// never sees DL2 with zero active back ends.
 var pathSequence = map[Output][]kctl{
-	OutputSpeaker:   cannoliSpeaker,
-	OutputHeadphone: cannoliSpeaker,
-	OutputBoth:      cannoliSpeaker,
+	OutputSpeaker: {
+		{name: "O04 I40 Switch", level: 1},
+		{name: "O05 I41 Switch", level: 1},
+		{name: brownieMaster, level: brownieMasterUnity, ifPresent: true},
+		{name: "O20 I38 Switch", level: 0, ifPresent: true},
+		{name: "O21 I39 Switch", level: 0, ifPresent: true},
+	},
+	OutputHeadphone: {
+		{name: "O48 I40 Switch", level: 1},
+		{name: "O49 I41 Switch", level: 1},
+		{name: "O20 I38 Switch", level: 1},
+		{name: "O21 I39 Switch", level: 1},
+		{name: "O04 I40 Switch", level: 0},
+		{name: "O05 I41 Switch", level: 0},
+		{name: "LineOut_Gain_Enable", level: 0},
+		{name: "LineOut_Enable", level: 1},
+		{name: "LineOut_Mute", level: 0},
+	},
+	OutputBoth: {
+		{name: "O04 I40 Switch", level: 1},
+		{name: "O05 I41 Switch", level: 1},
+		{name: brownieMaster, level: brownieMasterUnity, ifPresent: true},
+		{name: "O48 I40 Switch", level: 1},
+		{name: "O49 I41 Switch", level: 1},
+		{name: "O20 I38 Switch", level: 1},
+		{name: "O21 I39 Switch", level: 1},
+		{name: "LineOut_Gain_Enable", level: 0},
+		{name: "LineOut_Enable", level: 1},
+		{name: "LineOut_Mute", level: 0},
+	},
 }
 
-// headphoneOff is nothing: there is no jack to leave.
-var headphoneOff = []kctl{}
+// headphoneOff mutes the external line-out op-amp before disabling it (pop-free). Both controls are
+// ifPresent so 4.9 arm kernels without the line-out controls skip them cleanly.
+var headphoneOff = []kctl{
+	{name: "LineOut_Mute", level: 1, ifPresent: true},
+	{name: "LineOut_Enable", level: 0, ifPresent: true},
+}
 
 // gainOnPath is off: no Speaker gain is offered on brownie (see mayHaveTAS5805M).
 const gainOnPath = false
@@ -68,23 +119,40 @@ func withSpeakerGain(seq []kctl, _ Output, _ int) []kctl { return seq }
 // speakerGainControls is nothing: gain.go writes the amplifier's level.
 func speakerGainControls(int) []kctl { return nil }
 
-// jackPoll is how often the jack would be sampled; there is none (DetectOutput).
-const jackPoll = time.Second
+// jackPoll is how often the headphone jack switch is sampled.
+const jackPoll = 500 * time.Millisecond
 
-// DetectOutput is always the speaker: there is no jack.
-func DetectOutput() Output { return OutputSpeaker }
+// detectJackSwitch reads SW_HEADPHONE_INSERT from mainline gpio-keys. Tests replace it.
+var detectJackSwitch = func() (bool, error) {
+	dev, err := input.Find("gpio-keys")
+	if err != nil {
+		return false, err
+	}
+	defer dev.Close()
+	return dev.Switch(swHeadphoneInsert)
+}
+
+// DetectOutput picks the output to use. On 4.9 arm kernels (HasJack == false) or when gpio-keys is
+// absent / reports nothing plugged in, it falls back to the speaker.
+func DetectOutput() Output {
+	if !HasJack {
+		return OutputSpeaker
+	}
+	inserted, err := detectJackSwitch()
+	if err != nil || !inserted {
+		return OutputSpeaker
+	}
+	return OutputHeadphone
+}
 
 // VolumeSteps is the number of volume steps; the range is config's.
 const VolumeSteps = config.VolumeSteps
 
-// volumeCurves is Fire OS's own speaker music curve for this board (8349 system.img): VolumeCurves.xml's
-// <speaker><music> gives each of the 31 steps an index from 0 to 100 (builtinMusicRows), quieter through
-// the middle than the Echo Dot 5th gen's, and default_volume_tables.xml's
-// DEFAULT_DEVICE_CATEGORY_SPEAKER_VOLUME_CURVE turns an index into dB between its points 1:-58, 20:-40,
-// 60:-17 and 100:0, linearly. VolumeGainTuning's per-speaker-vendor offsets are left out.
+// volumeCurves is Fire OS's own speaker music curve for this board (8349 system.img) on the speaker
+// and Both paths, and the smooth untuned Dot/Spot 3.5 mm jack curve on OutputHeadphone.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   brownieCurve,
-	OutputHeadphone: brownieCurve,
+	OutputHeadphone: brownieHeadphoneCurve,
 	OutputBoth:      brownieCurve,
 }
 
@@ -92,6 +160,12 @@ var brownieCurve = [VolumeSteps + 1]float64{
 	-90, -56.11, -54.21, -52.32, -49.47, -43.79, -38.85, -35.4, -32.52, -29.07,
 	-26.2, -23.9, -21.02, -19.3, -18.15, -16.57, -14.45, -12.75, -10.62, -9.35,
 	-8.5, -7.65, -6.8, -5.95, -5.1, -4.25, -3.4, -2.55, -1.7, -0.85, 0,
+}
+
+var brownieHeadphoneCurve = [VolumeSteps + 1]float64{
+	-100, -39, -38, -36, -34, -33, -31, -29, -27, -26,
+	-25, -24, -23, -21, -20, -19, -18, -17, -15, -14,
+	-13, -12, -11, -9, -8, -7, -6, -4, -3, -2, 0,
 }
 
 // mute is the attenuation the curves use for step 0.
@@ -186,12 +260,14 @@ var builtinMusicRows = map[string][VolumeSteps + 1]int{
 		86, 88, 90, 92, 94, 96, 98, 100},
 }
 
-// HasJack is false for now. The Echo Dot 4th gen has a 3.5 mm audio output, but how it is routed on this
-// card (and whether the kernel reports it) has not been read yet, so the speaker is the only output.
-const HasJack = false
+// HasJack is true on TECHO5's mainline 6.18 arm64 kernel, where the 3.5 mm line-out / headphone
+// jack is routed via GASRC3 + INT ADDA and detected via gpio-keys SW_HEADPHONE_INSERT, and false on
+// Amazon's 4.9 arm kernel so 4.9 stays speaker-only.
+var HasJack = brownieMainline()
 
-// HasBoth is false: one output.
-const HasBoth = false
+// HasBoth is true wherever the 3.5 mm jack is enabled: DL2 can feed both eTDM2 (speaker) and
+// GASRC3 -> INT ADDA (line-out) at once.
+var HasBoth = brownieMainline()
 
 // PlaybackDevice is DL2 Playback on mt-snd-card (see initSequence).
 const (

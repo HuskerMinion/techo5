@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
@@ -205,11 +206,21 @@ func brownieMAX98396SafeOn(m ampMixer) error {
 	return brownieMAX98396Verify(m, c, brownieMAX98396SafeMode, 1)
 }
 
-// brownieIdleGate returns the TAS5805M I2C sleep/wake gate on TAS5805M units, and nil on MAX98396
-// units: the MAX98396 driver powers the amplifier with the stream and exposes no idle/sleep mixer
-// control (as on the Echo Dot 5th gen, paths_cannoli.go), so it is left always on.
+// brownieArch is runtime.GOARCH ("arm" on Amazon's 32-bit 4.9 kernel, "arm64" on TECHO5's 64-bit
+// mainline 6.18 kernel). A variable so tests can verify both kernels on any host.
+var brownieArch = runtime.GOARCH
+
+func brownieMainline() bool {
+	return brownieArch == "arm64"
+}
+
+// brownieIdleGate returns the TAS5805M I2C sleep/wake gate on 4.9 TAS5805M units, and nil on mainline
+// 6.18 units (where upstream tas5805m_trigger manages mute/sleep asynchronously under tas5805m->lock on
+// a workqueue, so raw I2C_SLAVE_FORCE writes from userspace would race with the driver) as well as on
+// MAX98396 units (where the driver powers the amplifier with the stream and exposes no idle/sleep
+// control, as on the Echo Dot 5th gen, paths_cannoli.go).
 func brownieIdleGate() *ampGate {
-	if brownieMAX98396() {
+	if brownieMainline() || brownieMAX98396() {
 		return nil
 	}
 	return &ampGate{state: tas5805m{}}
@@ -223,7 +234,7 @@ type tas5805m struct{ second uint8 }
 // asleep and a wake that failed as not made (ampSleep, ampWake), and either way its next wake goes to
 // each of them again, where one already playing is left alone (ampSetState).
 func (t tas5805m) set(play bool) error {
-	if brownieMAX98396() {
+	if brownieMainline() || brownieMAX98396() {
 		return nil
 	}
 	err := ampSetAt(ampAddr, play)

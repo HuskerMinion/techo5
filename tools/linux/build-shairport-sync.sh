@@ -1,17 +1,20 @@
 #!/bin/bash
 # build-shairport-sync.sh — cross-compile shairport-sync with AirPlay 2, and nqptp, the clock it needs, for the
-# devices: armv7, musl. Runs in WSL (or any Linux) with zig as the cross compiler, against an Alpine armv7 root
-# that holds the libraries shairport-sync links to:
+# devices: musl, armv7 by default, or arm64 with -a arm64 (the images whose userland is 64-bit: the Echo Dot
+# 4th gen and the Echo Pop on Linux 6.18). Runs in WSL (or any Linux) with zig as the cross compiler, against
+# an Alpine root of that architecture that holds the libraries shairport-sync links to:
 #
 #   sudo apt install autoconf automake libtool pkg-config xxd libplist-utils   # or your distribution's
-#   tools/linux/build-shairport-sync.sh [-o DIR]
+#   tools/linux/build-shairport-sync.sh [-a armv7|arm64] [-o DIR]
+#
+# It writes techo5-shairport-sync-arm and techo5-nqptp-arm, or with -a arm64 the two named -arm64.
 #
 # Alpine's shairport-sync is built without AirPlay 2, and Alpine has no nqptp, so the image's classic receiver
 # (packages-rootfs.txt) can't be grouped with other speakers on an iPhone. These two can: the daemon runs them
 # where the image carries them, and the classic one where it doesn't or they won't start (feature/streaming).
 #
 # Built rather than emulated, as build-librespot.sh is: a cross build is far faster than one under QEMU, and
-# needs no binfmt. zig compiles for armv7 musl; the Alpine root (the minirootfs from TECHO5_INPUTS, with
+# needs no binfmt. zig compiles for musl; the Alpine root (the minirootfs from TECHO5_INPUTS, with
 # Alpine's -dev packages added by apk, which checks them against the index's signature) gives it the
 # headers and libraries to link to, the same ones the image carries.
 #
@@ -51,15 +54,15 @@
 # not survive the rootfs tarball.)
 #
 # Environment:
-#   TECHO5_INPUTS  where the Alpine armv7 minirootfs is (default: inputs/ in this repository)
+#   TECHO5_INPUTS  where the Alpine minirootfs of the architecture is (default: inputs/ in this repository;
+#                  with -a arm64, inputs-churro/, the name of techo5-dot's aarch64 inputs)
 #   APK            a static apk for this machine (default ~/apk/apk.static, as build-ffmpeg.sh uses)
-#   WORK           scratch (default ~/shairport-sync-build; ROOTS=fresh makes its Alpine root again)
+#   WORK           scratch (default ~/shairport-sync-build, or ~/shairport-sync-build-arm64; each holds one
+#                  architecture's Alpine root, so give each its own; ROOTS=fresh makes it again)
 #   J              parallel jobs (default: the number of CPUs)
 set -euo pipefail
 ROOT=${TECHO5_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}
-INPUTS=${TECHO5_INPUTS:-$ROOT/inputs}
 APK=${APK:-$HOME/apk/apk.static}
-WORK=${WORK:-$HOME/shairport-sync-build}
 J=${J:-$(nproc)}
 OUT=$ROOT/bin
 SPS_VERSION=5.6.3
@@ -70,12 +73,30 @@ FF_VERSION=8.1.2
 FF_SHA256=464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c
 # What shairport-sync is linked against, from Alpine.
 DEV_PACKAGES="musl-dev libplist-dev libsodium-dev libgcrypt-dev util-linux-dev libconfig-dev popt-dev openssl-dev avahi-dev soxr-dev"
+ALPINE=armv7
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-o) OUT=$2; shift 2;;
+	-a) ALPINE=${2:-}; shift 2;;
 	*) echo "unknown argument: $1" >&2; exit 1;;
 	esac
 done
+# What differs between the two: Alpine's name, zig's and configure's target, FFmpeg's name, the compilers'
+# names, the outputs' suffix, and the folders used by default.
+case "$ALPINE" in
+armv7)
+	TRIPLE=arm-linux-musleabihf FFARCH=arm SUFFIX=arm CCBIN=armcc CXXBIN=armcxx
+	INPUTS=${TECHO5_INPUTS:-$ROOT/inputs}
+	WORK=${WORK:-$HOME/shairport-sync-build}
+	;;
+arm64|aarch64)
+	ALPINE=aarch64
+	TRIPLE=aarch64-linux-musl FFARCH=aarch64 SUFFIX=arm64 CCBIN=a64cc CXXBIN=a64cxx
+	INPUTS=${TECHO5_INPUTS:-$ROOT/inputs-churro}
+	WORK=${WORK:-$HOME/shairport-sync-build-arm64}
+	;;
+*) echo "-a takes armv7 or arm64, not '$ALPINE'" >&2; exit 1;;
+esac
 
 for z in "$HOME"/zig/zig-*/; do [ -x "$z/zig" ] && PATH="$z:$PATH"; done
 command -v zig >/dev/null || { echo "zig is not on PATH" >&2; exit 1; }
@@ -85,13 +106,18 @@ done
 
 SYS=$WORK/sysroot
 mkdir -p "$WORK/dl" "$WORK/bin"
+# A WORK folder made for the other architecture would hand this build that one's libraries.
+if [ "${ROOTS:-}" != fresh ] && [ -e "$SYS/etc/apk/arch" ] && [ "$(cat "$SYS/etc/apk/arch")" != "$ALPINE" ]; then
+	echo "$SYS is not an Alpine $ALPINE root: give another WORK, or ROOTS=fresh" >&2
+	exit 1
+fi
 if [ "${ROOTS:-}" = fresh ] || [ ! -e "$SYS/usr/include/plist/plist.h" ]; then
-	echo "== making the Alpine armv7 root at $SYS"
+	echo "== making the Alpine $ALPINE root at $SYS"
 	[ -x "$APK" ] || { echo "no static apk at $APK" >&2; exit 1; }
 	rm -rf "$SYS"; mkdir -p "$SYS"
-	tar -xzf "$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz | head -1)" -C "$SYS"
+	tar -xzf "$(ls "$INPUTS"/alpine-minirootfs-*-"$ALPINE".tar.gz | head -1)" -C "$SYS"
 	# Unpacked as this user, so apk is told to leave ownership as it is.
-	"$APK" --root "$SYS" --arch armv7 --usermode --no-scripts --no-cache add $DEV_PACKAGES
+	"$APK" --root "$SYS" --arch "$ALPINE" --usermode --no-scripts --no-cache add $DEV_PACKAGES
 fi
 
 fetch() { # name url sha256
@@ -103,17 +129,17 @@ fetch shairport-sync-$SPS_VERSION.tar.gz https://github.com/mikebrady/shairport-
 fetch nqptp-$NQPTP_VERSION.tar.gz https://github.com/mikebrady/nqptp/archive/refs/tags/$NQPTP_VERSION.tar.gz $NQPTP_SHA256
 fetch ffmpeg-$FF_VERSION.tar.xz https://ffmpeg.org/releases/ffmpeg-$FF_VERSION.tar.xz $FF_SHA256
 
-# zig as the compilers configure is given: armv7 musl for the Echos' Cortex-A53s (build-ffmpeg.sh builds for
-# them too), with the Alpine root's headers and libraries. LDFLAGS=-s strips the binaries as they link.
-cat > "$WORK/bin/armcc" <<EOF
+# zig as the compilers configure is given: musl for the Echos' Cortex-A53s (build-ffmpeg.sh builds for them
+# too), with the Alpine root's headers and libraries. LDFLAGS=-s strips the binaries as they link.
+cat > "$WORK/bin/$CCBIN" <<EOF
 #!/bin/sh
-exec zig cc -target arm-linux-musleabihf -mcpu=cortex_a53 -isystem "$SYS/usr/include" -L"$SYS/usr/lib" "\$@"
+exec zig cc -target $TRIPLE -mcpu=cortex_a53 -isystem "$SYS/usr/include" -L"$SYS/usr/lib" "\$@"
 EOF
-sed 's/zig cc/zig c++/' "$WORK/bin/armcc" > "$WORK/bin/armcxx"
-chmod +x "$WORK/bin/armcc" "$WORK/bin/armcxx"
-export PATH="$WORK/bin:$PATH" CC=armcc CXX=armcxx AR="zig ar" RANLIB="zig ranlib" LDFLAGS=-s
+sed 's/zig cc/zig c++/' "$WORK/bin/$CCBIN" > "$WORK/bin/$CXXBIN"
+chmod +x "$WORK/bin/$CCBIN" "$WORK/bin/$CXXBIN"
+export PATH="$WORK/bin:$PATH" CC=$CCBIN CXX=$CXXBIN AR="zig ar" RANLIB="zig ranlib" LDFLAGS=-s
 export ZIG_GLOBAL_CACHE_DIR=$WORK/zig-cache ZIG_LOCAL_CACHE_DIR=$WORK/zig-cache
-HOSTS="--host=arm-linux-musleabihf --build=$(uname -m)-linux-gnu"
+HOSTS="--host=$TRIPLE --build=$(uname -m)-linux-gnu"
 # A cross configure can't run malloc(0) to see that it returns memory, so it would link nqptp to an
 # rpl_malloc nothing provides. musl's does.
 export ac_cv_func_malloc_0_nonnull=yes ac_cv_func_realloc_0_nonnull=yes
@@ -127,8 +153,8 @@ echo "== ffmpeg $FF_VERSION: ALAC and AAC decoders and swresample, static"
 unpack ffmpeg-$FF_VERSION.tar.xz ffmpeg
 FF=$WORK/ffmpeg-out
 rm -rf "$FF"
-(cd "$WORK/ffmpeg" && ./configure --prefix="$FF" --enable-cross-compile --target-os=linux --arch=arm --enable-neon \
-	--cc=armcc --ar="zig ar" --ranlib="zig ranlib" --strip=true --pkg-config=pkg-config \
+(cd "$WORK/ffmpeg" && ./configure --prefix="$FF" --enable-cross-compile --target-os=linux --arch="$FFARCH" --enable-neon \
+	--cc="$CCBIN" --ar="zig ar" --ranlib="zig ranlib" --strip=true --pkg-config=pkg-config \
 	--disable-autodetect --disable-everything --disable-doc --disable-debug --disable-programs \
 	--disable-avdevice --disable-avfilter --disable-swscale --disable-network \
 	--enable-static --disable-shared --enable-pthreads \
@@ -165,8 +191,8 @@ for b in shairport-sync nqptp; do
 	fi
 done
 mkdir -p "$OUT"
-for b in shairport-sync nqptp; do cp "$WORK/$b/$b" "$OUT/techo5-$b-arm"; done
-file "$OUT/techo5-shairport-sync-arm" "$OUT/techo5-nqptp-arm" 2>/dev/null || true
-ls -la "$OUT/techo5-shairport-sync-arm" "$OUT/techo5-nqptp-arm"
+for b in shairport-sync nqptp; do cp "$WORK/$b/$b" "$OUT/techo5-$b-$SUFFIX"; done
+file "$OUT/techo5-shairport-sync-$SUFFIX" "$OUT/techo5-nqptp-$SUFFIX" 2>/dev/null || true
+ls -la "$OUT/techo5-shairport-sync-$SUFFIX" "$OUT/techo5-nqptp-$SUFFIX"
 echo "built: shairport-sync $SPS_VERSION with AirPlay 2, nqptp $NQPTP_VERSION (smi$nv)"
-sha256sum "$OUT/techo5-shairport-sync-arm" "$OUT/techo5-nqptp-arm"
+sha256sum "$OUT/techo5-shairport-sync-$SUFFIX" "$OUT/techo5-nqptp-$SUFFIX"

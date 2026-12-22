@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wifi: mt76: mt7615: retry patch semaphore when held by
+ btmtksdio
+
+On MT7663S SDIO combo chips with both mt7663s and btmtksdio built-in, both
+drivers probe concurrently and contend for the shared ROM patch semaphore.
+If btmtksdio holds the semaphore while downloading mt7663pr2h.bin (~1.1 s),
+mt7615_load_patch() fails immediately with -EAGAIN.
+
+Retry acquiring the patch semaphore up to 30 times (100 ms apart, 3 s max)
+before failing so Wi-Fi and Bluetooth reliably initialize together on boot.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
+index 91c9d787d..85f98fd62 100644
+--- a/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
++++ b/drivers/net/wireless/mediatek/mt76/mt7615/mcu.c
+@@ -1228,7 +1228,7 @@ static int mt7615_load_patch(struct mt7615_dev *dev, u32 addr, const char *name)
+ {
+ 	const struct mt7615_patch_hdr *hdr;
+ 	const struct firmware *fw = NULL;
+-	int len, ret, sem;
++	int len, ret, sem, retry;
+ 
+ 	ret = firmware_request_nowarn(&fw, name, dev->mt76.dev);
+ 	if (ret)
+@@ -1240,7 +1240,13 @@ static int mt7615_load_patch(struct mt7615_dev *dev, u32 addr, const char *name)
+ 		goto release_fw;
+ 	}
+ 
+-	sem = mt76_connac_mcu_patch_sem_ctrl(&dev->mt76, true);
++	for (retry = 0; retry < 30; retry++) {
++		sem = mt76_connac_mcu_patch_sem_ctrl(&dev->mt76, true);
++		if (sem == PATCH_IS_DL || sem == PATCH_NOT_DL_SEM_SUCCESS)
++			break;
++		msleep(100);
++	}
++
+ 	switch (sem) {
+ 	case PATCH_IS_DL:
+ 		goto release_fw;

@@ -114,16 +114,39 @@ func TestAmpSetStateOnTheDriversPage(t *testing.T) {
 	}
 }
 
-// The board's gate is the state alone: nothing for the mixer either way.
+// The 4.9 board's gate is the state alone (nothing for the mixer either way), while mainline 6.18
+// (arm64) disables the raw I2C idle gate so userspace never races tas5805m.c's trigger workqueue.
 func TestBrownieIdleGate(t *testing.T) {
-	if idleGate == nil || idleGate.state == nil {
-		t.Fatal("no idle gate")
+	oldGlob := brownieMAX98396Glob
+	oldArch := brownieArch
+	t.Cleanup(func() {
+		brownieMAX98396Glob = oldGlob
+		brownieArch = oldArch
+	})
+	brownieMAX98396Glob = filepath.Join(t.TempDir(), "max98396", "[0-9]*-*")
+
+	brownieArch = "arm"
+	g := brownieIdleGate()
+	if g == nil || g.state == nil {
+		t.Fatal("no idle gate on 4.9 arm TAS5805M brownie")
 	}
-	if seq := idleGate.sleep(); len(seq) != 0 {
+	if seq := g.sleep(); len(seq) != 0 {
 		t.Errorf("sleep writes the mixer: %+v", seq)
 	}
-	if on, unmute := idleGate.wake(true); len(on) != 0 || len(unmute) != 0 {
+	if on, unmute := g.wake(true); len(on) != 0 || len(unmute) != 0 {
 		t.Errorf("wake writes the mixer: on %+v, unmute %+v", on, unmute)
+	}
+
+	brownieArch = "arm64"
+	if g64 := brownieIdleGate(); g64 != nil {
+		t.Fatalf("mainline 6.18 arm64 brownie returned non-nil idle gate: %+v", g64)
+	}
+	var amp tas5805m
+	if err := amp.set(false); err != nil {
+		t.Errorf("tas5805m.set(false) on arm64 returned %v, want nil", err)
+	}
+	if err := amp.set(true); err != nil {
+		t.Errorf("tas5805m.set(true) on arm64 returned %v, want nil", err)
 	}
 }
 
@@ -183,7 +206,12 @@ func TestAmpSetStateCatchesTheDriversState(t *testing.T) {
 // and skip raw TAS5805M I2C writes.
 func TestBrownieAmpRevisionFromSysfs(t *testing.T) {
 	old := brownieMAX98396Glob
-	t.Cleanup(func() { brownieMAX98396Glob = old })
+	oldArch := brownieArch
+	t.Cleanup(func() {
+		brownieMAX98396Glob = old
+		brownieArch = oldArch
+	})
+	brownieArch = "arm"
 
 	t.Run("tas5805m_no_driver_dir", func(t *testing.T) {
 		brownieMAX98396Glob = filepath.Join(t.TempDir(), "max98396", "[0-9]*-*")
@@ -438,6 +466,8 @@ func wantBrownieMAX98396OpenOps() []string {
 		"get Ramp Up Switch A=1",
 		"set Speaker Safe Mode A=0",
 		"get Speaker Safe Mode A=0",
+		"set O04 I40 Switch=1", // pathSequence[OutputSpeaker]
+		"set O05 I41 Switch=1",
 	}
 }
 

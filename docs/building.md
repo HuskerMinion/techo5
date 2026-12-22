@@ -324,6 +324,10 @@ are missing; a release built from a worktree needs them copied into its `bin/`. 
 iPhone group it with other AirPlay 2 speakers; where they can't run, the daemon keeps the classic receiver
 from Alpine. Its sources are checked against the SHA-256s in the script, and it prints the binaries' own.
 
+The Echo Dot 4th gen and the Echo Pop on Linux 6.18 have a 64-bit userland, so theirs are built with
+`-a arm64`, as `bin/techo5-shairport-sync-arm64` and `bin/techo5-nqptp-arm64`, against the aarch64 Alpine
+minirootfs in `inputs-churro/`. techo5-dot's `build-dot-rootfs.py` takes them by those names.
+
 ## The video decoder
 
 Every image carries a small ffmpeg for the video player and live cameras. It is not optional:

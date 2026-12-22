@@ -51,7 +51,9 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 
 	// A slot device writes the store: not while a move to 6.18 holds it, and never without the update
 	// lock, which the slotctl children inherit. Before the download, so a refused update fetches nothing.
-	if slotSystem() {
+	// An image store (installImage) takes the lock and checks the gate itself: a second lock here would wait on
+	// this one.
+	if slotSystem() && !imageMode() {
 		release, err := lockStore()
 		if err != nil {
 			return err
@@ -75,7 +77,13 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 	// swap only needs this process replaced, which the supervisor does without the device going down.
 	reboot := slotSystem()
 	if reboot {
-		if err := installRootfs(ctx, m, progress, phase); err != nil {
+		// A Dot 4 on 6.18 with image slots never takes the tree path: slotctl install refuses there, and echod
+		// does not even try (INSTALLER-618 10.2).
+		install := installRootfs
+		if imageMode() {
+			install = installImage
+		}
+		if err := install(ctx, m, progress, phase); err != nil {
 			return err
 		}
 	} else {
