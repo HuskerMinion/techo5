@@ -86,7 +86,7 @@ func TestCronosNextVblank(t *testing.T) {
 			{36, 1229, true, 36, false},                    // 1229 + 7 = 1236 still fits the default
 			{36, 1230, true, 38, true},                     // 1237 rounds up to 1238
 		} {
-			got, set := nextVblank(tc.cur, tc.shutter, tc.grow)
+			got, set := nextVblank(tc.cur, tc.shutter, cronosV4L2.margin, cronosV4L2.extra, tc.grow)
 			if got != tc.want || set != tc.wantSet {
 				t.Errorf("cur %d shutter %d grow %v: got %d %v, want %d %v", tc.cur, tc.shutter, tc.grow, got, set, tc.want, tc.wantSet)
 			}
