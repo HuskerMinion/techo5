@@ -64,7 +64,9 @@ revision, CPU supply, speaker codec, microphones, light sensor, camera and touch
 | Built, not tested | 6.18 has what the part needs, but nobody has run it. | Install as a tester, if you want to. |
 | Not supported | 6.18 can't use it, or it isn't safe to try. | Stay on 4.9 and open an issue. |
 
-The CPU supply is never tried: a wrong guess there can damage the unit.
+The CPU supply is never tried: a wrong guess there can damage the unit. The Spot only says which one it has
+for a while after it starts. If the installer can't find it, restart the Spot and run the installer again within
+a few minutes.
 
 The `--dry-run` in step 1 shows your results without writing anything.
 

@@ -65,7 +65,8 @@ T, B = shared.TESTED, shared.BUILT
 # One table a part (see install-cronos618.py). The names and places are what the Spot's 4.9 device trees give.
 ROOK_HARDWARE = (
     shared.Part('panel', 'screen', shared.lcm_name, {'hx8379c_wvga_dsi_vdo': T}, 'panel'),
-    # One name for four makers' glass; the straps the 4.9 driver logs tell them apart. 6.18 reads them itself and has
+    # One name for four makers' glass; the straps tell them apart. The bootloader puts the id on the command line
+    # (nt35521_id=), and the 4.9 driver logs it. 6.18 reads them itself and has
     # all four (patch 0029). The tested unit has id 3; a log without the line is not guessed to be that one.
     shared.Part('glass', 'screen glass', shared.panel_glass,
                 {'panel id 0': B, 'panel id 1': B, 'panel id 2': B, 'panel id 3': T}, 'glass', missing=B),

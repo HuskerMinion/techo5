@@ -12,7 +12,9 @@ the 4.9 system stays on its slots a and b, and the 6.18 system goes into a third
 Hardware parts: before anything is written, also in a dry run, the screen, CPU supply, speaker amp, microphone
 ADC, light sensor, camera, touch chip and board revision are read from the running 4.9 system and shown. Parts
 tested on 6.18 go on. A part 6.18 has but no real unit has run asks for a typed UNTESTED. A part 6.18 does not
-support stops the run, and the unit stays on 4.9; the CPU supply is never tried. Refusals and warnings carry a
+support stops the run, and the unit stays on 4.9; the CPU supply is never tried. Its version is read from the
+kernel log, which keeps the line only for a while after a start (run this soon after a restart if it is missing);
+a real run keeps what it read in the unit's backup folder, tied to the eMMC id. Refusals and warnings carry a
 link that opens a new issue. A real run saves backups/<serial>/parts-report.txt, without
 serials, addresses or names.
 
@@ -205,6 +207,8 @@ TESTED, BUILT, NOT = 'tested', 'built', 'not supported'
 SAME = 'same'
 RESULT_TEXT = {TESTED: 'tested on 6.18', SAME: 'same parts as the tested one', BUILT: 'built, not tested', NOT: 'not supported'}
 PARTS_REPORT = 'parts-report.txt'
+# The CPU supply's version, once read, kept beside the unit's backup: 4.9 prints it once, at start.
+CPU_SEEN = 'cpu-supply'
 
 # All of these only read. The CPU supply's chip version is printed once by the 4.9 driver as the kernel starts. The
 # chip is never asked again: its bus is left alone. Where the log has rotated the line away, the copies of earlier
@@ -221,7 +225,7 @@ SAVED_LOG_CMD = ("cat /data/techo5-linux/crash/*console* /data/techo5-linux/wifi
 # personal that turns up where a part's name should be gets into a report.
 SHAPES = {'panel': r'[a-z0-9]{4,12}_[a-z]{3,6}_dsi_vdo(_[a-z0-9_]{1,30})?', 'revision': r'[a-z]{3,5}(_[0-9]{1,2}){0,2}',
           'chip': r'[a-z]{2,10}[0-9]{2,5}[a-z]?([_-][a-z0-9]{1,8}){0,2}|alsps|goodix_touch',
-          'cpu': r'die [0-9]{1,2} rev [0-9]{1,2}', 'glass': r'panel id [0-3]'}
+          'cpu': r'die [0-9]{1,2} rev [0-9]{1,3}', 'glass': r'panel id [0-3]'}
 
 
 # Said with every refusal and failed read of the CPU supply: it is never tried.
@@ -999,7 +1003,7 @@ class Install:
         if int(inc) & 0x10000 or int(inc) & 0x20000:
             fail("/data has an ext4 'encrypt' or 'casefold' feature that the 6.18 kernel cannot mount")
         note('MISC: first 4 KiB zero; /data: ext4 (%s), no encrypt or casefold feature' % ('/dev/' + self.board.data_part))
-        self.check_parts(lcm[0], kver)
+        self.check_parts(lcm[0], kver, words)
         # TECHO5 runs from slot a or b, healthy, and nothing is on trial.
         self.record = self.store_record()
         active, state_a, state_b = self.record
@@ -1037,7 +1041,7 @@ class Install:
 
     # -------------------------------------------------------------- hardware parts
 
-    def read_facts(self, lcm):
+    def read_facts(self, lcm, words):
         """What the running 4.9 system shows of the unit's parts. Only reads."""
         m = re.match(r'lcm=(?:[0-9]+-)?([A-Za-z0-9_]+)$', lcm)
         i2c = {}
@@ -1045,37 +1049,65 @@ class Install:
             f = line.split()
             if len(f) >= 2 and re.fullmatch(r'[0-9]+-[0-9a-f]{4}', f[0]):
                 i2c[f[0]] = f[1]
-        die = glass = None
-        for cmd in (LOG_CMD, SAVED_LOG_CMD):
+        die = die_from = glass = None
+        # The bootloader tells the kernel which glass it found (nt35521_id=), so that comes before the log.
+        for w in words:
+            if re.fullmatch(r'nt35521_id=[0-3]', w):
+                glass = int(w[-1])
+        for cmd, source in ((LOG_CMD, "this start's kernel log"), (SAVED_LOG_CMD, 'a kept copy of an earlier kernel log')):
             log = self.text(cmd)
-            dies = re.findall(r'DIE_ID = ([0-9]{1,2}), DIE_REV = ([0-9]{1,2})\b', log)
+            dies = re.findall(r'DIE_ID = ([0-9]{1,2}), DIE_REV = ([0-9]{1,3})\b', log)
             ids = re.findall(r'\[HX8379c\] panel id ([0-3])\b', log)
             if die is None and dies:
-                die = (int(dies[-1][0]), int(dies[-1][1]))
+                die, die_from = (int(dies[-1][0]), int(dies[-1][1])), source
             if glass is None and ids:
                 glass = int(ids[-1])
             if die is not None and glass is not None:
                 break
+        if die is None:
+            die = self.kept_die()
+            die_from = die and "this computer's record of an earlier run"
         return {'lcm': m.group(1) if m else lcm, 'revision': self.text(REVISION_CMD) or None, 'i2c': i2c,
-                'die': die, 'glass': glass}
+                'die': die, 'die_from': die_from, 'glass': glass}
 
-    def check_parts(self, lcm, kver):
+    def kept_die(self):
+        """What an earlier real run read on this unit (the same eMMC id), or None."""
+        try:
+            with open(os.path.join(self.a.backups, self.serial, CPU_SEEN), encoding='ascii') as f:
+                m = re.fullmatch(r'([0-9a-f]+) ([0-9]{1,2}) ([0-9]{1,3})\n', f.read())
+        except (OSError, UnicodeError):
+            return None
+        return (int(m.group(2)), int(m.group(3))) if m and m.group(1) == self.cid else None
+
+    def keep_die(self, die):
+        if self.dry:
+            return
+        folder = os.path.join(self.a.backups, self.serial)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, CPU_SEEN)
+        with open(path + '.part', 'w', encoding='ascii') as f:
+            f.write('%s %d %d\n' % (self.cid, die[0], die[1]))
+        os.replace(path + '.part', path)
+
+    def check_parts(self, lcm, kver, words):
         """Every part of the board's table, before anything is written: tested goes on, built but not tested asks,
         not supported stops."""
         b = self.board
-        facts = self.read_facts(lcm)
+        facts = self.read_facts(lcm, words)
         if facts['die'] is None:
             fail("the CPU supply's chip version (the DIE_ID line) is not in the kernel log or in the kept copies of it, "
-                 'and it is not guessed. %s Restart the Echo (it stays on 4.9), which prints the line again, and run '
-                 'this again. Nothing was written. If the line is still missing, please open an issue:\n  %s'
+                 'and it is not guessed. %s Restart the Echo (it stays on 4.9), then run this again within a few '
+                 'minutes: 4.9 prints the line once, at start, and its small log soon moves past it. A real run keeps '
+                 'it for next time. Nothing was written. If the line is still missing, please open an issue:\n  %s'
                  % (CPU_RULE, issue_url(self)))
+        self.keep_die(facts['die'])
         found = [(p.label,) + p.judge(facts) for p in b.hardware]
         results = [r for _, _, r in found]
         worst = NOT if NOT in results else BUILT if BUILT in results else TESTED
         note('parts:')
         for label, value, result in found:
             note('  %s: %s (%s)' % (label, value, RESULT_TEXT[result]))
-        report = self.report = self.parts_report(found, worst, kver)
+        report = self.report = self.parts_report(found, worst, kver, facts)
         # A unit that goes no further, or may not, has its report saved now; a tested one with its backup.
         where = self.save_report() if worst != TESTED else None
         note('result: %s%s' % (RESULT_TEXT[worst], ', report in %s' % where if where else ''))
@@ -1093,13 +1125,14 @@ class Install:
         if worst == BUILT:
             self.confirm_untested(found, where)
 
-    def parts_report(self, found, worst, kver):
+    def parts_report(self, found, worst, kver, facts):
         """The report: parts, versions and results. Only values that passed the table or its shape are in it: no
         serial, address, name or id of the unit."""
         kernel = kver if re.fullmatch(r'4\.9\.[0-9]+(-g[0-9a-f]+)?', kver) else '4.9'
         lines = ['TECHO5 Linux 6.18 parts report', 'board: %s (%s)' % (self.board.key, self.board.name),
                  'installer: %s' % installer_line(self.board), 'release: %s' % release_word(self.version),
-                 '4.9 kernel: %s' % kernel, 'result: %s' % RESULT_TEXT[worst], '']
+                 '4.9 kernel: %s' % kernel, 'result: %s' % RESULT_TEXT[worst],
+                 'cpu supply read from: %s' % facts['die_from'], '']
         lines += ['%s: %s - %s' % (label, value, RESULT_TEXT[result]) for label, value, result in found]
         return '\n'.join(lines) + '\n'
 

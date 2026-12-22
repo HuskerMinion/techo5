@@ -438,9 +438,10 @@ class Base(unittest.TestCase):
         return str(cm.exception)
 
     def only_host_key_kept(self):
-        """Nothing of a backup was written: at most the kept SSH host key (made when the unit is identified)."""
+        """Nothing of a backup was written: at most the kept SSH host key (made when the unit is identified) and the
+        CPU supply's version once read."""
         names = [f for _, _, fs in os.walk(self.backups) for f in fs]
-        self.assertEqual([f for f in names if f not in ('known_hosts', 'host-alias')], [])
+        self.assertEqual([f for f in names if f not in ('known_hosts', 'host-alias', inst.CPU_SEEN)], [])
 
     def no_unit_writes(self):
         self.assertEqual(self.unit.events, [], 'the unit was written')
@@ -618,6 +619,41 @@ class Parts(Base):
         msg = self.refused('Restart')
         self.assertIn('DIE_ID', msg)
         self.no_unit_writes()
+
+    def test_a_cpu_supply_once_read_is_kept_for_the_same_unit(self):
+        cache = os.path.join(self.backups, 'SER123', 'cpu-supply')
+        self.go(dry_run=True)
+        self.assertFalse(os.path.exists(cache))                      # a dry run writes nothing
+        self.go()
+        with open(cache) as f:
+            self.assertEqual(f.read(), '%s 1 12\n' % CID)
+        self.unit = FakeUnit(self.backups)
+        self.assertIn("cpu supply read from: this start's kernel log", self.report_of())
+        self.unit = FakeUnit(self.backups)
+        self.unit.dmesg = []
+        i = self.inst()
+        i.serial, i.cid = 'SER123', CID
+        with contextlib.redirect_stdout(self.out):
+            facts = i.read_facts('lcm=1-x', [])
+        self.assertEqual((facts['die'], facts['die_from']), ((1, 12), "this computer's record of an earlier run"))
+        i.cid = 'f' * 32                                             # another unit in the same folder
+        self.assertIsNone(i.read_facts('lcm=1-x', [])['die'])
+
+    def report_of(self):
+        i = self.inst()
+        i.serial, i.cid, i.version = 'SER123', CID, 'v1.0.0'
+        with contextlib.redirect_stdout(self.out):
+            facts = i.read_facts(self.unit.lcm, [])
+        return i.parts_report([], inst.TESTED, '4.9.337', facts)
+
+    def test_a_three_digit_die_rev_is_read(self):
+        self.unit.dmesg = ['[ 1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 255']
+        self.stops('die 1 rev 255')
+
+    def test_the_cpu_stop_says_to_restart_and_run_again_soon(self):
+        self.unit.dmesg = []
+        msg = self.refused('Restart')
+        self.assertIn('within a few minutes', msg)
 
     def test_the_gc9503np_panel_stops(self):
         self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'

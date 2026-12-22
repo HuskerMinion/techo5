@@ -207,6 +207,17 @@ class Parts(Base):
             self.no_unit_writes()
             self.assertIn('built, not tested', self.report())
 
+    def test_the_glass_id_on_the_command_line_counts_before_the_log(self):
+        self.unit.dmesg = self.unit.dmesg[:1]
+        self.unit.cmdline_extra = 'nt35521_id=3'
+        self.go()
+        self.assertIn('screen glass: panel id 3 - tested', self.report())
+        self.unit = FakeSpot(self.backups)
+        self.unit.cmdline_extra = 'nt35521_id=1'                     # over the log's 3
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.refused('--untested-parts')
+        self.assertIn('screen glass: panel id 1 - built, not tested', self.report())
+
     def test_a_spot_refusal_and_warning_link_the_spots_issues(self):
         self.unit.dmesg[0] = 'DIE_ID = 1, DIE_REV = 9'
         msg = self.refused('not supported')
