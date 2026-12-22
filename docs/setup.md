@@ -3742,8 +3742,7 @@ the setup connection; try again once Wi-Fi setup has finished.
 Tested on a Show 8 (1st gen, crown) and an Echo Dot 2nd gen (biscuit). It should work on the other
 boards whose Bluetooth is the daemon's — checkers, cronos, athena, the ThinkSmart View, the Spot, the
 Echo 2nd gen, the Dot 3rd gen, the Echo Input and the Echo Dot 5th gen — but not on the Panel, whose
-Bluetooth is Android's, and not on an Echo Dot 4th gen on the 4.9 system, which has no Bluetooth. The
-Skylight and an Echo Dot 4th gen on Linux 6.18 have not been tried.
+Bluetooth is Android's. The Skylight and the Echo Dot 4th gen have not been tried.
 
 ## More
 
