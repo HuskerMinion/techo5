@@ -236,13 +236,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 91, (
-        "Expected 91 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0133 for checkers), found {len(patches)}"
+    assert len(patches) == 92, (
+        "Expected 92 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0134 for checkers), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3044,13 +3044,26 @@ def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
     assert "TECHO5_PIN_REPORT=y" not in (HERE / "mt8163-checkers.config").read_text()
 
 
-def test_checkers_dsi_power_off(ktree: Path, patched: Path) -> None:
-    """checkers: the DSI's frame ends before the power off resets the engine (0133), with a limit, and before the clocks stop."""
-    off = c_function((patched / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text(), "mtk_dsi_poweroff")
-    wait = off.index("readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY),")
-    assert off.index("mtk_dsi_switch_to_cmd_mode(") < wait < off.index("mtk_dsi_reset_engine(dsi)") < off.index("clk_disable_unprepare(")
-    assert "100, 50000))" in off
-    assert off.index("dsi->driver_data->no_vm_done_irq &&") < wait
+def test_checkers_dsi_video_start(ktree: Path, patched: Path) -> None:
+    """checkers: the DSI waits between the high speed request and the video start (0133); only trial kernels
+    can leave the wait out or read the registers (0134)."""
+    src = (patched / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
+    release, guard = [], False
+    for line in src.splitlines():
+        if line.startswith("#ifdef CONFIG_TECHO5_PIN_REPORT"):
+            guard = True
+        elif line.startswith("#endif"):
+            guard = False
+        elif not guard:
+            release.append(line)
+    rel = "\n".join(release) + "\n"
+    assert "trial" not in rel and "nogap" not in rel
+    on = c_function(rel, "mtk_output_dsi_enable")
+    assert on.index("mtk_dsi_clk_hs_mode(dsi, 1)") < on.index("no_vm_done_irq") < on.index(
+        "readl(dsi->regs + DSI_PHY_LCCON)") < on.index("usleep_range(100, 200)") < on.index("mtk_dsi_start(dsi)")
+    # the registers are off limits once the screen is being turned off
+    off = c_function(src, "mtk_output_dsi_disable")
+    assert off.index("mtk_dsi_trial_stopping()") < off.index("dsi->enabled = false")
 
 
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
@@ -3063,7 +3076,7 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
                              ("cronos", "1", False), ("crown", "0", False), ("rook", "0", False), ("rook", "1", False)):
         got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
                              check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
-        for num in ("0130-", "0131-", "0132-", "0133-"):
+        for num in ("0130-", "0131-", "0132-", "0133-", "0134-"):
             assert any(n.startswith(num) for n in got.stdout.split()) == has, (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
@@ -3293,7 +3306,7 @@ def main() -> int:
         test_show_amp(ktree, patched)
         test_checkers_lineout(ktree, patched)
         test_checkers_mute_latch(ktree, patched)
-        test_checkers_dsi_power_off(ktree, patched)
+        test_checkers_dsi_video_start(ktree, patched)
         test_vsel_pin(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()

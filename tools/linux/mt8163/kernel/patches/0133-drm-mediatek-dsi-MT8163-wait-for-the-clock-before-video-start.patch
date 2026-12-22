@@ -1,0 +1,34 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: dsi: MT8163: wait for the high speed clock before the video start
+
+The video start was written right after the request that takes the clock lane
+to high speed. Amazon's 4.9 driver has other work between the two. Leave at
+least 100 us.
+
+Seen on checkers: after one of six screen off and on cycles no frame came
+("vblank wait timed out") and the screen stayed dark until the next cycle,
+although every panel command had finished. That the missing gap is the cause
+is a theory; the trial in the next patch tests it.
+
+Origin: TECHO5 checkers 6.18 speed trial 1 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -813,6 +813,15 @@
+ 	mtk_dsi_set_mode(dsi);
+ 	mtk_dsi_clk_hs_mode(dsi, 1);
+ 
++	/*
++	 * MT8163: let the clock lane reach high speed before the start. The
++	 * read makes sure the request has left the CPU.
++	 */
++	if (dsi->driver_data->no_vm_done_irq) {
++		readl(dsi->regs + DSI_PHY_LCCON);
++		usleep_range(100, 200);
++	}
++
+ 	mtk_dsi_start(dsi);
+ 
+ 	dsi->enabled = true;
