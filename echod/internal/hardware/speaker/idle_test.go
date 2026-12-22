@@ -252,6 +252,33 @@ func TestAmpSleepOvertaken(t *testing.T) {
 	}
 }
 
+// A sleep that waited for pathMu while something else moved the amplifier on leaves the state to it:
+// marked awake over an amplifier that is off, the next sound would play silently. That is a resting
+// gate's ampRest (6.18 checkers) or a failed wake (any gate), and a wake still on its way.
+func TestAmpSleepLeavesALaterState(t *testing.T) {
+	writesWork(t, true)
+	rest := *testGate
+	rest.rest = true
+	p := &Player{gate: &rest, out: OutputSpeaker}
+	p.idle.state = ampSleeping
+	if !p.ampRest() {
+		t.Fatal("nothing wants the speaker, and the gate did not rest")
+	}
+	p.ampSleep() // the one that was waiting
+	if !p.idle.is(ampAsleep) {
+		t.Error("after a rest, the waiting sleep counts the amplifier awake")
+	}
+
+	for _, s := range []ampState{ampAsleep, ampWaking} {
+		p = &Player{gate: testGate, out: OutputSpeaker}
+		p.idle.state = s
+		p.ampSleep()
+		if p.idle.state != s {
+			t.Errorf("a late sleep changed state %d to %d", s, p.idle.state)
+		}
+	}
+}
+
 // A wake whose writes fail leaves the amplifier asleep, so the next period tries again with the audio
 // held, until wakeTries have failed; then the audio is let out anyway.
 func TestAmpWakeFails(t *testing.T) {

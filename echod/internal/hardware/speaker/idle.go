@@ -263,13 +263,17 @@ func (p *Player) idleStep() bool {
 // output, the line-out's mute is the headphone path's and is left alone, and the amplifier stays as
 // it is; and not while a switch to the jack drains, which writes the path itself after (setOutput).
 // Declining counts as awake, so it is tried again ampIdleAfter later. So does a sleep overtaken while it
-// waited for pathMu: by a wake (amp, from a path change) or by something wanting the speaker again,
-// which would otherwise go out through an amplifier switched off under it. A sleep whose writes fail
-// leaves the amplifier on, so it counts as awake too.
+// waited for pathMu by something wanting the speaker again, which would otherwise go out through an
+// amplifier switched off under it. Where the state moved on while it waited (a path change woke the
+// amplifier, ampRest or a failed wake left it off, a wake is on its way), it writes nothing and leaves
+// the state alone: awake over an amplifier that is off, the next sound would play silently.
 func (p *Player) ampSleep() {
 	p.pathMu.Lock()
 	defer p.pathMu.Unlock()
-	if p.out != OutputSpeaker || p.draining || !p.idle.is(ampSleeping) || p.wanted() {
+	if !p.idle.is(ampSleeping) {
+		return
+	}
+	if p.out != OutputSpeaker || p.draining || p.wanted() {
 		p.idle.settled(ampAwake)
 		return
 	}
