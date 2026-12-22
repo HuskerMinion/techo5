@@ -121,6 +121,22 @@ func TestASpotsCoverTakesTheLight(t *testing.T) {
 		})
 	}
 	other := func() []uint8 { return grid(func(x, y int) float64 { return 130 - view(y, x) }) }
+	evening := func() []uint8 { // another view, under half the room's light, and enough for a hand to take
+		return grid(func(x, y int) float64 { return (130 - view(y, x)) * 0.4 })
+	}
+	moved := func() []uint8 { // the room with some of it changed
+		return grid(func(x, y int) float64 {
+			if x < 6 {
+				return 130 - view(x, y)
+			}
+			return view(x, y)
+		})
+	}
+	var m coverDetector
+	m.step(room(), 1)
+	if like := likeness(moved(), m.scene); like < coverGone || like >= coverDarkBack {
+		t.Fatalf("the changed room is %.2f like the old one, want %.2f to %.2f", like, coverGone, coverDarkBack)
+	}
 	type part struct {
 		f func() []uint8
 		n int // frames, eight a second
@@ -146,6 +162,8 @@ func TestASpotsCoverTakesTheLight(t *testing.T) {
 		{"a hand for five and a half seconds", []part{{room, 16}, {hand, 44}, {room, 16}}, 0},
 		{"a hand that slides in slowly", []part{{room, 16}, {half, 4}, {hand, 12}, {half, 3}, {room, 8}}, 1},
 		{"a hand after the room changed", []part{{room, 16}, {other, 32}, {hand, 12}, {other, 8}}, 1},
+		{"a hand after the room went dimmer for good", []part{{room, 16}, {evening, 64}, {hand, 12}, {evening, 16}}, 1},
+		{"a hand after some of the room changed", []part{{room, 16}, {moved, 32}, {hand, 12}, {moved, 40}}, 1},
 		{"a room as smooth as one after a light came on", []part{{room, 16}, {glare, 12}, {room, 16}}, 0},
 	} {
 		var c coverDetector
