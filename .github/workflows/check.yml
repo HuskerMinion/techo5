@@ -57,6 +57,11 @@ jobs:
           python3 -B tools/linux/mt8163/kernel/test_sysinit.py
           python3 -B tools/test_install_cronos618.py
 
+      - name: Echo Show 5 1st gen on Linux 6.18 (rootfs variant, installer)
+        run: |
+          python3 -B tools/test_checkers618_rootfs.py
+          python3 -B tools/test_install_checkers618.py
+
       - name: Echo Spot on Linux 6.18 (rootfs variant, installer)
         run: |
           python3 -B tools/test_rook618_rootfs.py
