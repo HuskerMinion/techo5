@@ -64,7 +64,9 @@ ROOK = shared.Board(
     daemon_mark=shared.OWN_49.encode(),
     modules=(),                                     # Wi-Fi and Bluetooth are built into the Spot's kernel
     # The three files 6.18 asks for: Wi-Fi firmware, its settings, and the Bluetooth patch.
-    wifi_count='ls %s/bcm43569a2-firmware.bin %s/bcm43569a2.nvm %s/BCM43569A2*.hcd 2>/dev/null | wc -l' % (FW, FW, FW),
+    # Each kind counts once, so a second .hcd file cannot stand in for a missing one of the others.
+    wifi_count='{ ls %s/bcm43569a2-firmware.bin; ls %s/bcm43569a2.nvm; ls %s/BCM43569A2*.hcd | head -n 1; } '
+               '2>/dev/null | wc -l' % (FW, FW, FW),
     wifi_need=3, wifi_what='complete BCM43569A2 set (bcm43569a2-firmware.bin, bcm43569a2.nvm, BCM43569A2*.hcd)',
     to618=False,                                    # that command is the Show 5's: a Spot is moved by this tool again
     pins=None,                                      # install-spot.py builds each Spot's 4.9 image from its own

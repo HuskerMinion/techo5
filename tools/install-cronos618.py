@@ -50,7 +50,7 @@ prints what would be written. Nothing is written on the unit or in backups/.
 Ways back, strongest last:
   * not yet rebooted, or 6.18 never started and 4.9 answers:  python3 tools/install-cronos618.py
     --host ... --abort (on 4.9: the verified 4.9 image back into the boot partition, the kernel trial removed)
-  * 6.18 runs and you want 4.9:  on the unit, techo5 tools kernel restore --to-4.9, then reboot
+  * 6.18 runs and you want 4.9:  on the unit, techo5 tools kernel restore --to-4.9 (it restarts by itself)
   * rebooting to recovery from 6.18 is a plain reboot (it does not need any key combination)
   * 6.18 does not answer at all (dark screen, restarting over and over): it will not fix itself. Use the
     rescue in docs/install.md#cronos-618-rescue. In short: connect the micro-USB cable to the computer
@@ -785,7 +785,7 @@ class Install:
         kver = out.decode().strip()
         if kver.startswith('6.'):
             fail('the unit already runs kernel %s. To go back to 4.9 use, on the unit: techo5 tools kernel '
-                 'restore --to-4.9 (then reboot)' % kver)
+                 'restore --to-4.9 (it restarts by itself)' % kver)
         if not kver.startswith('4.9.'):
             fail("the unit's kernel is '%s'; this needs the working TECHO5 4.9 kernel" % kver)
         note('kernel: %s' % kver)
@@ -1554,7 +1554,7 @@ class Install:
         print('The kernel is on trial: it commits as good after about 5 minutes of a healthy run (daemon up,')
         print('hardware found, a network route). A boot that starts the system but never settles is put back to 4.9')
         print('by itself after three tries; a dark or restarting screen is not, and needs the rescue (%s).' % self.board.rescue_link)
-        print('To go back to 4.9 later: on the unit, techo5 tools kernel restore --to-4.9, then reboot.')
+        print('To go back to 4.9 later: on the unit, techo5 tools kernel restore --to-4.9 (it restarts by itself).')
 
     # -------------------------------------------------------------- abort
 

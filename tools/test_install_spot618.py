@@ -10,7 +10,9 @@ import contextlib
 import importlib.util
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 
@@ -235,6 +237,17 @@ class Table(unittest.TestCase):
         args = run.call_args[0][0]
         self.assertEqual(args[args.index('--board') + 1], 'rook')
         self.assertTrue(args[args.index('--baseline') + 1].endswith('hardening-baseline-rook-llvm.json'))
+
+    def test_wifi_count_wants_one_of_each_kind(self):
+        both = ['BCM43569A2_a.hcd', 'BCM43569A2_b.hcd']
+        for files, want in ((['bcm43569a2-firmware.bin', 'bcm43569a2.nvm'] + both, '3'),
+                            (['bcm43569a2-firmware.bin'] + both, '2'), (['bcm43569a2.nvm'] + both, '2'),
+                            (['bcm43569a2-firmware.bin', 'bcm43569a2.nvm'], '2'), ([], '0')):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as d:
+                for f in files:
+                    open(os.path.join(d, f), 'w').close()
+                out = subprocess.run(['sh', '-c', ROOK.wifi_count.replace(spot.FW, d)], stdout=subprocess.PIPE)
+                self.assertEqual(out.stdout.decode().strip(), want)
 
     def test_help_and_arguments(self):
         with contextlib.redirect_stdout(base.io.StringIO()) as out, self.assertRaises(SystemExit):
