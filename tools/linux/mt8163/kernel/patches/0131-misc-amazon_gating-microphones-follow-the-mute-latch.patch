@@ -1,0 +1,245 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] misc: amazon_gating, ASoC: mt8163-amzn-show: microphones follow the mute latch
+
+A checkers that started muted read exact zeros from every microphone, also
+after an unmute and in a new stream (6.18 trial 1); started unmuted, the
+microphones work (trial 2). The card holds the microphone enable (GPIO 46)
+low on a muted start, and only the button handler raised it, from one look
+at the latch 50 ms after the button's release. Amazon's 4.9 driver leaves
+the bootloader's high level alone on a muted start.
+
+Whether GPIO 46 stayed low in trial 1 wasn't recorded, so this is the likely
+cause, not a proven one. Not run on a unit yet.
+
+Follow the latch's own pin with an interrupt on gating boards too, as on the
+gpio-privacy ones, and match the enable to the latch at each capture's
+hw_params, before the ADC is reset and set up. It is only raised while the
+latch reads released, and each change is logged.
+
+Origin: TECHO5 checkers 6.18 trials 1 and 2 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/misc/amazon_gating.c
++++ b/drivers/misc/amazon_gating.c
+@@ -301,6 +301,45 @@
+ 	priv->cur_state = cur_state;
+ 	priv->req_state = NONE;
+ 	mutex_unlock(&priv->mutex);
++
++	/* A pin change while this work ran was left alone: look once more. */
++	if (priv->state_irq >= 0)
++		schedule_work(&priv->state_work);
++}
++
++/*
++ * Gating boards: follow the latch itself. The button handler samples the pin
++ * once, a debounce after the release; if the latch lets go later than that,
++ * the listeners would keep the microphones off although the unit is unmuted.
++ */
++static void amazon_gating_state_work(struct work_struct *work)
++{
++	struct amazon_gating_priv *priv =
++		container_of(work, struct amazon_gating_priv, state_work);
++	enum gating_state new_state;
++	int val;
++
++	mutex_lock(&priv->mutex);
++	val = gpiod_get_value_cansleep(priv->state_gpio);
++	/* An unreadable pin counts as muted. */
++	new_state = (val == UNGATED) ? UNGATED : GATED;
++	if (priv->req_state != NONE || priv->cur_state == ONGOING ||
++	    priv->cur_state == new_state) {
++		mutex_unlock(&priv->mutex);
++		return;
++	}
++	priv->cur_state = new_state;
++	if (new_state == UNGATED)
++		priv->req_state = UNGATED;
++	mutex_unlock(&priv->mutex);
++
++	dev_info(priv->dev, "mute latch %s\n",
++		 new_state == UNGATED ? "released" : "engaged");
++
++	if (new_state == UNGATED)
++		schedule_work(&priv->priv_update);
++	else
++		srcu_notifier_call_chain(&amazon_gating_nh, GATED, NULL);
+ }
+ 
+ static void amazon_handle_privacy_button(struct amazon_gating_priv *priv,
+@@ -670,6 +709,9 @@
+ 
+ 	cancel_delayed_work_sync(&priv->button_work);
+ 	cancel_delayed_work_sync(&priv->auto_toggle_work);
++	/* The IRQs are gone; keep priv_update from queueing state_work again. */
++	priv->state_irq = -EINVAL;
++	cancel_work_sync(&priv->priv_update);
+ 	cancel_work_sync(&priv->state_work);
+ 	cancel_work_sync(&priv->priv_update);
+ 
+@@ -699,7 +741,8 @@
+ 	mutex_init(&priv->mutex);
+ 	mutex_init(&priv->pulse_lock);
+ 	mutex_init(&priv->notify_lock);
+-	INIT_WORK(&priv->state_work, amazon_privacy_state_work);
++	INIT_WORK(&priv->state_work, mode == AMAZON_GATING_MODE_PRIVACY ?
++		  amazon_privacy_state_work : amazon_gating_state_work);
+ 	INIT_WORK(&priv->priv_update, amazon_gating_update_work);
+ 	INIT_DELAYED_WORK(&priv->button_work, amazon_gating_button_work);
+ 	INIT_DELAYED_WORK(&priv->auto_toggle_work,
+@@ -777,25 +820,24 @@
+ 
+ 	device_init_wakeup(dev, priv->wakeup_capable);
+ 
+-	if (mode == AMAZON_GATING_MODE_PRIVACY) {
+-		priv->state_irq = gpiod_to_irq(priv->state_gpio);
+-		if (priv->state_irq < 0) {
+-			ret = dev_err_probe(dev, priv->state_irq,
+-					    "failed to map state GPIO IRQ\n");
+-			goto err_wakeup;
+-		}
+-
+-		ret = devm_request_irq(dev, priv->state_irq,
+-				       amazon_privacy_state_irq,
+-				       IRQF_TRIGGER_RISING |
+-				       IRQF_TRIGGER_FALLING,
+-				       "gpio-privacy-state", priv);
+-		if (ret) {
+-			ret = dev_err_probe(dev, ret,
+-					    "failed to request state IRQ\n");
+-			goto err_wakeup;
+-		}
+-	}
++	ret = gpiod_to_irq(priv->state_gpio);
++	if (ret < 0) {
++		ret = dev_err_probe(dev, ret, "failed to map state GPIO IRQ\n");
++		goto err_wakeup;
++	}
++	priv->state_irq = ret;
++
++	ret = devm_request_irq(dev, priv->state_irq, amazon_privacy_state_irq,
++			       IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
++			       (mode == AMAZON_GATING_MODE_PRIVACY) ?
++			       "gpio-privacy-state" : "gating-state", priv);
++	if (ret) {
++		ret = dev_err_probe(dev, ret, "failed to request state IRQ\n");
++		goto err_wakeup;
++	}
++	/* A change between the first read above and the IRQ. */
++	if (mode == AMAZON_GATING_MODE_GATING)
++		schedule_work(&priv->state_work);
+ 
+ 	priv->button_irq = gpiod_to_irq(priv->button_gpio);
+ 	if (priv->button_irq < 0) {
+--- a/sound/soc/mediatek/mt8163/mt8163-amzn-show.c
++++ b/sound/soc/mediatek/mt8163/mt8163-amzn-show.c
+@@ -24,6 +24,7 @@
+  *                                checkers)
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/device/class.h>
+ #include <linux/gpio/consumer.h>
+@@ -79,6 +80,8 @@
+ 	bool continuous_clks_on;
+ 
+ 	struct gpio_desc *mic_enable_gpiod;
++	struct mutex mic_lock;	/* mic_enable_gpiod and mic_on */
++	bool mic_on;
+ 	struct notifier_block gating_nb;
+ 	bool gating_nb_registered;
+ 
+@@ -180,6 +183,18 @@
+ 	return 0;
+ }
+ 
++/* Called with mic_lock held. Returns true if the microphones were just turned on. */
++static bool mt8163_show_set_mic(struct mt8163_show_priv *priv, bool on)
++{
++	if (!priv->mic_enable_gpiod || priv->mic_on == on)
++		return false;
++
++	gpiod_set_value_cansleep(priv->mic_enable_gpiod, on);
++	priv->mic_on = on;
++	dev_info(priv->card.dev, "microphone enable %s\n", on ? "on" : "off");
++	return on;
++}
++
+ /*
+  * checkers-0001: keep mic-enable-gpios (GPIO 46) LOW whenever the hardware
+  * privacy latch is GATED (or transitioning via ONGOING), only asserting HIGH
+@@ -191,9 +206,9 @@
+ 	struct mt8163_show_priv *priv =
+ 		container_of(nb, struct mt8163_show_priv, gating_nb);
+ 
+-	if (priv->mic_enable_gpiod)
+-		gpiod_set_value_cansleep(priv->mic_enable_gpiod,
+-					 action == UNGATED ? 1 : 0);
++	mutex_lock(&priv->mic_lock);
++	mt8163_show_set_mic(priv, action == UNGATED);
++	mutex_unlock(&priv->mic_lock);
+ 
+ 	return NOTIFY_OK;
+ }
+@@ -334,6 +349,7 @@
+ 					     struct snd_pcm_hw_params *params)
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct mt8163_show_priv *priv = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+ 	unsigned int channels = params_channels(params);
+ 	unsigned int rx_mask = (channels > 4) ? SHOW_ADC_TDM_RX_MASK_6CH :
+@@ -341,6 +357,21 @@
+ 	int width = snd_pcm_format_width(params_format(params));
+ 	int ret;
+ 
++	/*
++	 * Match the enable line to the latch before the ADC is reset and set
++	 * up below, so a missed unmute doesn't outlive the next stream.
++	 */
++	if (priv->mic_enable_gpiod) {
++		bool turned_on;
++
++		mutex_lock(&priv->mic_lock);
++		turned_on = mt8163_show_set_mic(priv,
++						gating_hw_state() == UNGATED);
++		mutex_unlock(&priv->mic_lock);
++		if (turned_on)
++			msleep(20);
++	}
++
+ 	ret = snd_soc_component_set_sysclk(codec_dai->component,
+ 					   AIC3101_PLL_ADC_FS,
+ 					   AIC3101_PLL_ADC_FS_CLKIN_MCLK,
+@@ -546,6 +577,7 @@
+ 		return -ENOMEM;
+ 
+ 	mutex_init(&priv->amp_lock);
++	mutex_init(&priv->mic_lock);
+ 	priv->active_low_extamp =
+ 		of_property_read_bool(dev->of_node,
+ 				      "amzn,active-low-extamp-switch");
+@@ -604,6 +636,8 @@
+ 	if (priv->mic_enable_gpiod) {
+ 		int gstate = gating_hw_state();
+ 
++		priv->card.dev = dev;
++
+ 		if (gstate == -ENODEV && IS_ENABLED(CONFIG_AMAZON_GATING)) {
+ 			ret = -EPROBE_DEFER;
+ 			goto err_put_nodes;
+@@ -619,9 +653,9 @@
+ 		if (!ret)
+ 			priv->gating_nb_registered = true;
+ 
+-		gstate = gating_hw_state();
+-		gpiod_set_value_cansleep(priv->mic_enable_gpiod,
+-					 gstate == UNGATED ? 1 : 0);
++		mutex_lock(&priv->mic_lock);
++		mt8163_show_set_mic(priv, gating_hw_state() == UNGATED);
++		mutex_unlock(&priv->mic_lock);
+ 	}
+ 
+ 	mt8163_show_init_links(priv, afe_node, spi_node, dac_node, adc_node,

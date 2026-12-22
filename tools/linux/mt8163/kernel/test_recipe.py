@@ -236,13 +236,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 88, (
-        "Expected 88 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130 for checkers' line-out), found {len(patches)}"
+    assert len(patches) == 90, (
+        "Expected 90 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0132 for checkers), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3011,6 +3011,38 @@ def c_function(src: str, name: str) -> str:
     return src[start:src.index("\n}\n", start) + 3]
 
 
+def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
+    """checkers: the microphone enable follows the mute latch (0131), and only trial kernels can reload the FPGA (0132)."""
+    src = (patched / "drivers/misc/amazon_gating.c").read_text()
+    work = c_function(src, "amazon_gating_state_work")
+    # an unreadable pin is muted; a transition in progress is left to priv_update, which looks again when it is done
+    assert "(val == UNGATED) ? UNGATED : GATED" in work
+    assert "priv->req_state != NONE || priv->cur_state == ONGOING" in work
+    assert "schedule_work(&priv->state_work)" in c_function(src, "amazon_gating_update_work")
+    probe = c_function(src, "amazon_gating_probe")
+    assert '"gpio-privacy-state" : "gating-state"' in probe
+    stop = c_function(src, "amazon_gating_cancel_works")
+    assert stop.index("priv->state_irq = -EINVAL") < stop.index("cancel_work_sync(&priv->priv_update)")
+
+    src = (patched / "sound/soc/mediatek/mt8163/mt8163-amzn-show.c").read_text()
+    # raised only on a released latch, and before the ADC is reset by set_pll
+    hw = c_function(src, "mt8163_show_spi_capture_hw_params")
+    assert hw.index("gating_hw_state() == UNGATED") < hw.index("snd_soc_dai_set_pll(")
+    assert "mt8163_show_set_mic(priv, action == UNGATED)" in c_function(src, "mt8163_show_gating_notify")
+    assert src.count("mt8163_show_set_mic(priv,") == 3
+    assert src.count("gpiod_set_value_cansleep(priv->mic_enable_gpiod, 0)") == 2  # error path and removal: off
+
+    src = (patched / "sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c").read_text()
+    guard = False
+    for line in src.splitlines():
+        if line.startswith("#ifdef CONFIG_TECHO5_PIN_REPORT"):
+            guard = True
+        elif line.startswith("#endif"):
+            guard = False
+        assert guard or "reload_fpga" not in line, line
+    assert "TECHO5_PIN_REPORT=y" not in (HERE / "mt8163-checkers.config").read_text()
+
+
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
     -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
@@ -3021,7 +3053,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
                              ("cronos", "1", False), ("crown", "0", False), ("rook", "0", False), ("rook", "1", False)):
         got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
                              check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
-        assert any(n.startswith("0130-") for n in got.stdout.split()) == has, (board, diag, got.stdout)
+        for num in ("0130-", "0131-", "0132-"):
+            assert any(n.startswith(num) for n in got.stdout.split()) == has, (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
     probe = c_function(src, "rt5616_i2c_probe")
@@ -3249,6 +3282,7 @@ def main() -> int:
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
         test_checkers_lineout(ktree, patched)
+        test_checkers_mute_latch(ktree, patched)
         test_vsel_pin(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
