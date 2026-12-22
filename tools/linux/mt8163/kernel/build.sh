@@ -339,6 +339,10 @@ if [ "$BOARD" = checkers ] || { [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; }; 
 	# Spot only a DIAG=1 build has it, so a release build's patches and build id are unchanged.
 	PATCHES+=("$HERE"/patches/012*.patch)
 fi
+if [ "$BOARD" = checkers ]; then
+	# The RT5616's line-out as Amazon's 4.9 sets it up here (amzn,differential-lineout on the codec node).
+	PATCHES+=("$HERE"/patches/013*.patch)
+fi
 PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
 	for p in "${PATCHES[@]}"; do

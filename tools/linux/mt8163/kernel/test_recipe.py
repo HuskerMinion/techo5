@@ -236,12 +236,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 87, (
-        f"Expected 87 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's diagnostic build), found {len(patches)}"
+    assert len(patches) == 88, (
+        "Expected 88 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130 for checkers' line-out), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -2927,6 +2928,184 @@ def test_show_amp(ktree: Path, patched: Path) -> None:
     print("PASS: checkers and crown speaker amplifier held off: trial hog, pin state, release tree (real trees)")
 
 
+LINEOUT_PROP = "amzn,differential-lineout"
+
+LINEOUT_HARNESS = r'''
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "rt5616.h"
+
+typedef unsigned short u16;
+#define SND_SOC_DAPM_POST_PMU 2
+#define SND_SOC_DAPM_PRE_PMD 4
+struct rt5616_priv;
+struct snd_kcontrol;
+struct regmap { int unused; };
+struct snd_soc_component { struct rt5616_priv *priv; };
+struct snd_soc_dapm_context { struct snd_soc_component *component; };
+struct snd_soc_dapm_widget { struct snd_soc_dapm_context *dapm; };
+struct rt5616_priv { struct regmap *regmap; bool diff_lineout; };
+
+static unsigned int regs[0x400];
+
+/* One line per write: register, value after it, and the stereo DAC mixer at that moment. */
+static void put(unsigned int reg, unsigned int val)
+{
+	regs[reg & 0x3ff] = val;
+	printf("%x %x %x\n", reg, val, regs[RT5616_STO_DAC_MIXER]);
+}
+static void snd_soc_component_update_bits(struct snd_soc_component *c, unsigned int reg, unsigned int mask,
+					  unsigned int val)
+{
+	put(reg, (regs[reg & 0x3ff] & ~mask) | (val & mask));
+}
+static void regmap_update_bits(struct regmap *map, unsigned int reg, unsigned int mask, unsigned int val)
+{
+	put(reg, (regs[reg & 0x3ff] & ~mask) | (val & mask));
+}
+static void snd_soc_component_write(struct snd_soc_component *c, unsigned int reg, unsigned int val)
+{
+	put(reg, val);
+}
+static struct snd_soc_component *snd_soc_dapm_to_component(struct snd_soc_dapm_context *d) { return d->component; }
+static struct rt5616_priv *snd_soc_component_get_drvdata(struct snd_soc_component *c) { return c->priv; }
+static void msleep(unsigned int ms) { }
+
+@DRIVER@
+
+int main(int argc, char **argv)
+{
+	static struct regmap map;
+	static struct rt5616_priv priv = { .regmap = &map };
+	static struct snd_soc_component component = { &priv };
+	static struct snd_soc_dapm_context dapm = { &component };
+	static struct snd_soc_dapm_widget w = { &dapm };
+	int i;
+
+	priv.diff_lineout = !strcmp(argv[1], "1");
+	regs[RT5616_STO_DAC_MIXER] = 0x5252;	/* the reset value: every gain bit 0 dB */
+	for (i = 2; i < argc; i++) {
+		printf("= %s\n", argv[i]);
+		if (!strcmp(argv[i], "probe"))
+			rt5616_diff_lineout_init(&priv);
+		else if (!strcmp(argv[i], "lout_up"))
+			rt5616_lout_event(&w, NULL, SND_SOC_DAPM_POST_PMU);
+		else if (!strcmp(argv[i], "lout_down"))
+			rt5616_lout_event(&w, NULL, SND_SOC_DAPM_PRE_PMD);
+		else if (!strcmp(argv[i], "hp_up"))
+			rt5616_hp_event(&w, NULL, SND_SOC_DAPM_POST_PMU);
+		else if (!strcmp(argv[i], "hp_down"))
+			rt5616_hp_event(&w, NULL, SND_SOC_DAPM_PRE_PMD);
+		else if (!strcmp(argv[i], "forget"))
+			regs[RT5616_STO_DAC_MIXER] = 0x5252;
+		printf("mixer %x\n", regs[RT5616_STO_DAC_MIXER]);
+	}
+	return 0;
+}
+'''
+
+
+def c_function(src: str, name: str) -> str:
+    start = src.index(f"static int {name}(" if f"static int {name}(" in src else f"static void {name}(")
+    return src[start:src.index("\n}\n", start) + 3]
+
+
+def test_checkers_lineout(ktree: Path, patched: Path) -> None:
+    """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
+    -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
+    # build.sh: only checkers gets the patch, so no other board's build id changes
+    bsh = (HERE / "build.sh").read_text()
+    pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
+    for board, diag, has in (("checkers", "0", True), ("checkers", "1", True), ("cronos", "0", False),
+                             ("cronos", "1", False), ("crown", "0", False), ("rook", "0", False), ("rook", "1", False)):
+        got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
+                             check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
+        assert any(n.startswith("0130-") for n in got.stdout.split()) == has, (board, diag, got.stdout)
+
+    src = (patched / "sound/soc/codecs/rt5616.c").read_text()
+    probe = c_function(src, "rt5616_i2c_probe")
+    assert f'device_property_read_bool(&i2c->dev,\n\t\t\t\t\t\t     "{LINEOUT_PROP}")' in probe
+    # after the only reset and the register patch, so nothing undoes it; through the cache, which resume restores
+    assert src.count("RT5616_RESET, 0)") == 1
+    assert probe.index("RT5616_RESET, 0)") < probe.index("regmap_register_patch") < probe.index(
+        "rt5616_diff_lineout_init(rt5616);")
+    assert "regcache_sync(rt5616->regmap);" in c_function(src, "rt5616_resume")
+
+    cc = shutil.which("cc")
+    if cc is None:
+        print("SKIP: line-out register sequence (no C compiler on this host)")
+    else:
+        driver = "".join(c_function(src, n) for n in ("rt5616_hp_event", "rt5616_lout_event", "rt5616_diff_lineout_init"))
+        with tempfile.TemporaryDirectory() as td:
+            c, exe = Path(td) / "lineout.c", Path(td) / "lineout"
+            body = re.search(r"^#define RT5616_STO_DAC_M6DB(?:.*\\\n)*.*\n", src, re.M)
+            assert body, "no RT5616_STO_DAC_M6DB"
+            pr = "".join(re.findall(r"^#define RT5616_PR_.*\n", src, re.M))  # the private register space
+            c.write_text(LINEOUT_HARNESS.replace("@DRIVER@", pr + body.group(0) + driver))
+            subprocess.run([cc, "-Wall", "-Werror", "-Wno-unused-parameter", "-Wno-unused-function", "-I",
+                            str(ktree / "sound/soc/codecs"), "-o", str(exe), str(c)], check=True, capture_output=True,
+                           text=True)
+
+            def run(prop, *steps):
+                out = subprocess.run([str(exe), prop, *steps], capture_output=True, text=True, check=True).stdout
+                chunks = [ch.split("\n") for ch in out.split("= ")[1:]]
+                return [(ch[0], [tuple(int(x, 16) for x in ln.split()) for ln in ch[1:] if ln and ln[0] != "m"],
+                         int(next(ln for ln in ch if ln.startswith("mixer ")).split()[1], 16)) for ch in chunks]
+
+            m6, zero = 0x7373, 0x5252
+            steps = ("probe", "lout_up", "hp_up", "hp_down", "hp_up", "lout_down", "hp_down", "lout_up", "lout_down")
+            got = run("1", *steps)
+            assert [s[2] for s in got] == [m6, m6, zero, m6, zero, zero, m6, m6, m6], [(s[0], hex(s[2])) for s in got]
+            assert (0x05, 0x8000, zero) in got[0][1], "probe: EN_DFO in LOUT_CTRL2"
+            assert not any(w[0] == 0x05 for s in got[1:] for w in s[1]), "no event touches LOUT_CTRL2"
+
+            # the events set their level before either output unmutes, whatever the mixer held
+            for step, reg, level in (("lout_up", 0x03, m6), ("hp_up", 0x02, zero)):
+                (_, writes, _), = run("1", "forget" if step == "lout_up" else "probe", step)[1:]
+                unmute = [w for w in writes if w[0] == reg]
+                assert unmute and all(w[2] == level for w in unmute), (step, writes)
+            # headphones go back to -6 dB only after they are muted
+            writes = run("1", "probe", "hp_up", "hp_down")[2][1]
+            assert [w[0] for w in writes].index(0x02) < [w[2] for w in writes].index(m6), writes
+
+            # without the property the driver does what it did
+            for _, writes, mixer in run("0", *steps):
+                assert mixer == zero and not any(w[0] in (0x05, 0x2a) for w in writes), writes
+
+    chk = load_module("mt8163_check_boot_lineout", HERE / "check-boot.py")
+    pack = load_module("mt8163_pack_lineout", HERE / "pack.py")
+    dtb = compile_board_trees(ktree, patched, "checkers")
+    if dtb is None:
+        print("SKIP: line-out property on the real trees (no cpp or dtc on this host)")
+        return
+    for tree in (dtb, pack.trial_dtb(dtb)):
+        for idx, blob in enumerate(pack.split_fdt_blobs(tree)):
+            fdt = chk.parse_fdt_props(blob)
+            assert chk.lineout_errors(idx, fdt) == [], chk.lineout_errors(idx, fdt)
+            node, = [p for p, v in fdt.items() if b"realtek,rt5616" in v.get("compatible", b"").split(b"\0")]
+            for change in ("property", "node"):
+                bad = {p: dict(v) for p, v in fdt.items()}
+                if change == "property":
+                    del bad[node][LINEOUT_PROP]
+                else:
+                    del bad[node]
+                assert chk.lineout_errors(idx, bad), (idx, change)
+    for blob in pack.split_fdt_blobs(compile_board_trees(ktree, patched, "crown")):
+        assert not any(LINEOUT_PROP in v for v in chk.parse_fdt_props(blob).values()), "crown is single-ended (hw_mode 0)"
+
+    # check() refuses a whole image without it
+    image_gz = build_synthetic_image_gz(config_bytes=build_compliant_sample_config())
+    empty_rd = build_cpio_gz([(".", 0o040755, b"")])
+    renamed = dtb.replace(LINEOUT_PROP.encode(), LINEOUT_PROP[:-1].encode() + b"X")
+    assert renamed != dtb
+    for blob, refused in ((dtb, False), (renamed, True)):
+        img = pack.pack(image_gz, blob, empty_rd, cmdline=pack.CMDLINE, board="checkers")
+        errs = [e for e in chk.check(img, bench=False, board="checkers") if "line-out" in e]
+        assert bool(errs) == refused, (refused, errs)
+    print("PASS: checkers line-out as Amazon's 4.9: differential, -6 dB on the speaker, 0 dB on headphones, image refused without it")
+
+
 def test_vsel_pin(ktree: Path, patched: Path) -> None:
     """checkers, cronos and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
     state on the SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on
@@ -3069,6 +3248,7 @@ def main() -> int:
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
+        test_checkers_lineout(ktree, patched)
         test_vsel_pin(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()

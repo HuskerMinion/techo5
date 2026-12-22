@@ -490,6 +490,18 @@ def amp_errors(idx, fdt, hold):
     return errs
 
 
+def lineout_errors(idx, fdt):
+    """checkers wires the RT5616's line-out differentially to the amplifier (Amazon's hw_mode 1). The codec
+    node must say so, or the driver leaves the line-out single-ended and up to 6 dB hotter than 4.9."""
+    nodes = [(p, v) for p, v in fdt.items() if b"realtek,rt5616" in v.get("compatible", b"").split(b"\0")]
+    if len(nodes) != 1:
+        return ["DTB[%d] speaker line-out: %d RT5616 codec nodes, expected 1" % (idx, len(nodes))]
+    path, props = nodes[0]
+    if "amzn,differential-lineout" not in props:
+        return ["DTB[%d] speaker line-out: %s has no amzn,differential-lineout" % (idx, path)]
+    return []
+
+
 def system_code_errors(name, text):
     """Debug-access findings in an init script (comments and blank lines ignored)."""
     errs = []
@@ -791,6 +803,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
         errors.extend(vproc_errors(idx, fdt, eff_board))
+        if eff_board == "checkers":
+            errors.extend(lineout_errors(idx, fdt))
         for path, props in fdt.items():
             if path.startswith("/cpus/cpu@"):
                 want(

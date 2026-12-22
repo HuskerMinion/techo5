@@ -434,6 +434,8 @@
 		reg = <0x1b>;
 		clocks = <&show_mclk_24m576>;
 		clock-names = "mclk";
+		/* Amazon's hw_mode = <1>: differential line-out, -6 dB per DAC into the mixer while it plays. */
+		amzn,differential-lineout;
 	};
 
 	/*
