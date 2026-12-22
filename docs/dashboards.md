@@ -215,6 +215,11 @@ it away. A password shows as stars, and in a text area Done doesn't add a new li
 server from TECHO5 v1.6.37 or newer; an older one shows no keyboard. The keyboard has English letters
 and symbols only, and a field in a frame from another site on the page doesn't bring it up.
 
+On the Echo Show (and the Skylight and Panel builds), timers running on the device are drawn over the foot of a streamed dashboard, at the
+left: a chip for each of the first three, soonest first, with its name and the time left, and "+n" for
+the rest. A tap on them opens Alarms & Timers, where each can be stopped. Paused timers aren't shown.
+Nothing is needed from the dashcast server: the chips are drawn by the device, over the picture.
+
 ## Alarms
 
 On the Echo Show and the Echo Spot, a card can open the device's alarms: give it a tap action that

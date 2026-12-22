@@ -360,6 +360,8 @@ func (d *Display) dashGesture(g touch.Gesture) {
 			d.dashKey(d.r.keyAt(g.X, g.Y, d.dashKeyboardSymbols()))
 		case d.handleTapped(g.X, g.Y, streamed) && !d.colorOpen() && !d.libraryUp():
 			d.leaveDashboard()
+		case streamed && d.r.timersTapped(image.Pt(g.X, g.Y)) && d.OpenSheet("alarms"):
+			slog.Info("screen: timers by touch, over the dashboard")
 		case streamed:
 			f.Touch("tap", g.X, g.Y)
 		case tess:
@@ -603,6 +605,7 @@ func (r *renderer) dashboardPage(s scene) {
 	r.dashHandle(s)
 	if msg != "" && !drawn {
 		r.text(r.small, msg, (r.w-r.width(r.small, msg))/2, r.h/2, dim)
+		r.dashTimers(s, r.h)
 		return
 	}
 	foot := r.h
@@ -616,4 +619,5 @@ func (r *renderer) dashboardPage(s scene) {
 		// In the corner at the foot, over that line: a page's own header is along its top.
 		r.staleChip(image.Pt(r.w-r.margin, foot-r.s(12)), true) // its shadow clear of the line too
 	}
+	r.dashTimers(s, foot)
 }
