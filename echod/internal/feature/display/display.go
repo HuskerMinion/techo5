@@ -4100,6 +4100,9 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // a frame wakes it as it arrives
 	}
 	if s.showDash {
+		if len(nowPlayingTimers(s)) > 0 {
+			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
+		}
 		return time.Second // a streamed picture wakes it as it arrives
 	}
 	if ring.any() || call.Phase != phone.Idle {

@@ -305,6 +305,14 @@ func (b *vendorBackend) feed(frame []int16) (map[string]float64, bool) {
 	return b.scores, true
 }
 
+// endedAt is when the word last heard for id ended, or the zero time when the engine did not say.
+func (b *vendorBackend) endedAt(id string) time.Time {
+	if r, ok := b.runner.(interface{ EndedAt(word string) time.Time }); ok {
+		return r.EndedAt(b.words[id])
+	}
+	return time.Time{}
+}
+
 func (b *vendorBackend) stopped() []string {
 	out := b.stops
 	b.stops = nil

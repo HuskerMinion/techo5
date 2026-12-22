@@ -387,6 +387,7 @@ func RunWithHooks(ctx context.Context, job *rangefeed.Job, board, store string, 
 		})
 	} else {
 		res, err = vendorwake.Adopt(vendorwake.Options{
+			FromFile:    true,
 			SystemDir:   stagingDir,
 			StoreDir:    store,
 			Locales:     locales,

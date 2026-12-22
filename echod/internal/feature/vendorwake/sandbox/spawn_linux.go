@@ -683,6 +683,7 @@ func (h *Helper) readStdout(r io.Reader) {
 	var (
 		restarts       uint64 // RESTART lines since the last warning
 		lastRestartLog time.Time
+		lastInvalidLog time.Time
 	)
 
 	canLog := func(line string) bool {
@@ -715,8 +716,12 @@ func (h *Helper) readStdout(r io.Reader) {
 		det, isKW, err := ParseKWLine(line)
 		if err != nil {
 			if errors.Is(err, ErrInvalidKeyword) {
-				if h.droppedInvalidKW.Add(1) == 1 {
-					h.logger.Warn("vendor-wake helper emitted invalid keyword; dropping line", "err", err)
+				// The first, then at most one per restartLogInterval with the count: a single line hid that
+				// every word was being dropped (#866).
+				total := h.droppedInvalidKW.Add(1)
+				if now := time.Now(); lastInvalidLog.IsZero() || now.Sub(lastInvalidLog) >= restartLogInterval {
+					h.logger.Warn("vendor-wake helper emitted invalid keyword; dropping line", "err", err, "dropped_total", total)
+					lastInvalidLog = now
 				}
 				continue
 			}

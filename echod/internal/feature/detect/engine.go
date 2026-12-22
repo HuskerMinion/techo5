@@ -183,6 +183,8 @@ type slot struct {
 	// is playing, and a threshold read then carries the canceller's slack (thresholdFor), which is not
 	// what the word had to reach.
 	crossCutoff float64
+	// wordEnded is when the word of the crossing ended, zero when its engine does not say (endBackend).
+	wordEnded time.Time
 
 	// candidate is an utterance over Candidate and under the threshold so far: when it went over, and
 	// the highest it has reached.
@@ -430,6 +432,18 @@ func (e *Engine) Detection(n int) (probability, cutoff float64) {
 		return 0, 0
 	}
 	return e.slots[n].crossing, e.slots[n].crossCutoff
+}
+
+// WordEnded is when the word of a slot's latest detection ended, or the zero time when its engine does not
+// say: only Amazon's does.
+func (e *Engine) WordEnded(n int) time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if n < 0 || n >= len(e.slots) {
+		return time.Time{}
+	}
+	return e.slots[n].wordEnded
 }
 
 // Margin is how far a slot's latest detection crossed over the cutoff it was judged against, so that words
@@ -794,6 +808,10 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 	// Feedback fires now; the peak is only for the log, and the slot settles when the hold ends.
 	s.holding, s.holdEnds = true, now.Add(Hold)
 	s.crossing, s.peak, s.crossCutoff = score, score, cutoff
+	s.wordEnded = time.Time{}
+	if b, ok := e.backends[s.model.Kind].(endBackend); ok {
+		s.wordEnded = b.endedAt(s.model.ID)
+	}
 	for _, k := range e.keepers {
 		k.fired(n)
 	}

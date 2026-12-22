@@ -58,6 +58,15 @@ returns to the clock after** sets how long one you opened stays up.
 
 The rest of this page has the details.
 
+## Timers over the dashboard
+
+On a Show, the Skylight and the Panel, running timers show at the bottom right of the dashboard, each
+with its name and the time left. Up to three show, the next to finish first, as many as the corner has
+room for; a "+N more" counts the rest. Tap one to open **Alarms & Timers**. They go away when no timer is
+running. This works the same for drawn, streamed and Tessera dashboards.
+
+On a Spot, the ring around the edge of the screen shows the time left, as it does on the clock.
+
 ## Drawn: the Home Assistant token
 
 A drawn dashboard needs no server, but the device reads your dashboards from Home Assistant itself,
@@ -214,11 +223,6 @@ so a card's search follows along. **Done** presses Enter and puts the keyboard a
 it away. A password shows as stars, and in a text area Done doesn't add a new line. This needs a dashcast
 server from TECHO5 v1.6.37 or newer; an older one shows no keyboard. The keyboard has English letters
 and symbols only, and a field in a frame from another site on the page doesn't bring it up.
-
-On the Echo Show (and the Skylight and Panel builds), timers running on the device are drawn over the foot of a streamed dashboard, at the
-left: a chip for each of the first three, soonest first, with its name and the time left, and "+n" for
-the rest. A tap on them opens Alarms & Timers, where each can be stopped. Paused timers aren't shown.
-Nothing is needed from the dashcast server: the chips are drawn by the device, over the picture.
 
 ## Alarms
 
