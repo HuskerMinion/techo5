@@ -679,7 +679,9 @@ class Slotctl(unittest.TestCase):
 
     def choose(self):
         """The init's slot chooser (sysinit-lib.sh) over this store, every slot passing the kernel check."""
-        rc, out = sh('sed "s|/store/|{d}/store/|g" /src/sysinit-lib.sh > {d}/sysinit-lib.sh && '
+        # The library takes its board from /board and defines nothing without one.
+        rc, out = sh('echo cronos > {d}/board && sed -e "s|/store/|{d}/store/|g" -e "s| /board | {d}/board |" '
+                     '/src/sysinit-lib.sh > {d}/sysinit-lib.sh && '
                      '. {d}/sysinit-lib.sh && sl_slot_check() {{ return 0; }} && sl_choose_slot && echo "$SL_SLOT_NAME"'
                      .format(d=self.d))
         self.assertEqual(rc, 0, out)
