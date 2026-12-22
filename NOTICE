@@ -4,9 +4,11 @@ echod
   Derived from EchoLocal, https://github.com/ygelfand/echolocal
   Copyright (c) 2026 Yuri Gelfand — MIT License
   echod/ began as EchoLocal's daemon, vendored whole (commit 80228c1, "vendor the EchoLocal daemon as
-  echod/ and port it to cronos"), and has since been developed far beyond it. Parts of EchoLocal's code
-  remain in it.
-  EchoLocal's license applies to those parts:
+  echod/ and port it to cronos"), and has grown a great deal since. Most of EchoLocal's original
+  code is still in it: the wake word engine (internal/lib/wake), the ALSA client (internal/lib/alsa) and
+  the service framework (internal/service), each since added to; the voice satellite, media player, wake
+  word selection and component registry, grown from EchoLocal's own; and many other files.
+  EchoLocal's license applies to that code:
 
   MIT License
 
