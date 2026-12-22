@@ -549,7 +549,6 @@ func (s *Server) closeAddon(a *addon) {
 	s.turnDrop(a)
 	s.skinDrop(a)
 	s.toneDrop(a)
-	s.claimDrop(a)
 	s.haClose(a)
 	s.libraryClose(a)
 	s.radioClose()
@@ -741,6 +740,9 @@ func (c *conn) close() {
 		var micRing *micRing
 		if last {
 			micConn, micRing = c.s.micClearLocked(c.a)
+			// Under the lock that takes the connection out, not with the drops below: by then the add-on
+			// may be back on a new connection, with claims of its own.
+			c.a.claims = nil
 		}
 		c.s.mu.Unlock()
 		if micRing != nil {
@@ -756,7 +758,6 @@ func (c *conn) close() {
 			c.s.turnDrop(c.a)
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)
-			c.s.claimDrop(c.a)
 			c.s.libraryDrop(c.a)
 			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)

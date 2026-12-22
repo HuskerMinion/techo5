@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -148,7 +150,65 @@ func Claim(fn func(Event) bool) (cancel func()) {
 	}
 }
 
-// Claimed is whether anything registered with Claim takes e for itself.
+// lasts are what takes an event only when nothing on the device does (ClaimLast), and waits what says a
+// press is one the device is waiting for (Await), each by the number it was given.
+var (
+	lasts registry[func(Event) string]
+	waits registry[func(Event) bool]
+)
+
+// registry is a set of functions somebody registered, each until it is taken back.
+type registry[F any] struct {
+	mu   sync.Mutex
+	next int
+	fns  map[int]F
+}
+
+func (r *registry[F]) add(fn F) (cancel func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fns == nil {
+		r.fns = map[int]F{}
+	}
+	id := r.next
+	r.next++
+	r.fns[id] = fn
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.fns, id)
+	}
+}
+
+func (r *registry[F]) all() []F {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Collect(maps.Values(r.fns))
+}
+
+// ClaimLast registers something from outside the device that may take an event, an add-on's claim on the
+// button (feature/addonhost): fn names who takes it, or "" for nobody. It is asked only when nothing
+// registered with Claim takes the event, so one press never has two owners. As with Claim, fn must not
+// wait on anything. cancel takes it back.
+func ClaimLast(fn func(Event) string) (cancel func()) { return lasts.add(fn) }
+
+// Await registers something on the device that may be waiting for a press while the button's other
+// listeners act on it as ever, so it is no Claim: Wi-Fi setup over Bluetooth, where any press lets the
+// phone in. What takes the presses from outside the device (ClaimLast) stands back for it (Awaited).
+// cancel takes it back.
+func Await(fn func(Event) bool) (cancel func()) { return waits.add(fn) }
+
+// Awaited is whether something registered with Await is waiting for e.
+func Awaited(e Event) bool {
+	for _, fn := range waits.all() {
+		if fn(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// Claimed is whether anything registered with Claim or ClaimLast takes e for itself.
 //
 // While the controller is telling its listeners about e, the answer is the one it settled before the
 // first of them ran (decided), so every listener gets the same one: a claim that turns on what the
@@ -156,17 +216,30 @@ func Claim(fn func(Event) bool) (cancel func()) {
 // and the one after it the other. An event nobody is being told about, as a test or a stand-in makes
 // one, is asked afresh.
 func Claimed(e Event) bool {
+	claimed, _ := decided(e)
+	return claimed
+}
+
+// ClaimedBy is who took e through ClaimLast, or "" when nobody did or something on the device has it.
+// The answer is the settled one, as Claimed's is.
+func ClaimedBy(e Event) string {
+	_, by := decided(e)
+	return by
+}
+
+// decided is the answer send settled for e, or a fresh one for an event nobody is being told about.
+func decided(e Event) (claimed bool, by string) {
 	decisions.mu.Lock()
 	d, ok := decisions.now[e]
 	decisions.mu.Unlock()
 	if ok {
-		return d.claimed
+		return d.claimed, d.by
 	}
 	return claimedNow(e)
 }
 
-// claimedNow asks every claim about e.
-func claimedNow(e Event) bool {
+// claimedNow asks every claim about e, the device's own first.
+func claimedNow(e Event) (claimed bool, by string) {
 	claims.mu.Lock()
 	fns := make([]func(Event) bool, 0, len(claims.fns))
 	for _, fn := range claims.fns {
@@ -175,10 +248,15 @@ func claimedNow(e Event) bool {
 	claims.mu.Unlock()
 	for _, fn := range fns {
 		if fn(e) {
-			return true
+			return true, ""
 		}
 	}
-	return false
+	for _, fn := range lasts.all() {
+		if by := fn(e); by != "" {
+			return true, by
+		}
+	}
+	return false, ""
 }
 
 // decisions are the answers Claimed gives for the events being told right now (send), by the event.
@@ -190,18 +268,21 @@ var decisions struct {
 
 type decision struct {
 	claimed bool
+	by      string // who took it through ClaimLast
 	n       int
 }
 
 // send tells the listeners about e, with the claim on it settled first (Claimed).
 func (c *Controller) send(e Event) {
-	claimed := claimedNow(e)
+	claimed, by := claimedNow(e)
 	decisions.mu.Lock()
 	if decisions.now == nil {
 		decisions.now = map[Event]decision{}
 	}
 	d := decisions.now[e]
-	d.claimed = d.claimed || claimed
+	if d.n == 0 {
+		d.claimed, d.by = claimed, by
+	}
 	d.n++
 	decisions.now[e] = d
 	decisions.mu.Unlock()

@@ -2429,7 +2429,9 @@ the Spot, the Echo Pop) refuse nothing but never have a press to leave.
 The add-on's claims become exactly this list, and the answer is the list in force; `{"claims": []}` gives
 every press back. `press` is `press`, `double_press`, `triple_press`, `hold` or `long_hold`, as the
 `button` event names them. A long hold comes after the same press's hold, which has acted by then, so
-`long_hold` is claimed only together with `hold`. A list that names another button, an unknown press or one
+`long_hold` is claimed only together with `hold`. The first press of a double or triple likewise acts on
+its own, and would start a turn, so `double_press` and `triple_press` are claimed only together with
+`press`. A list that names another button, an unknown press or one
 press twice is refused with `bad_request`, and one that names a press another add-on holds with `busy`;
 either way nothing changes. At most 2 times a second after a burst of 10.
 
@@ -2439,9 +2441,12 @@ own state and claims again after `hello`.
 
 The device keeps a press something on it is waiting for, and the add-on is not told it as claimed then: a
 call ringing or up (the button answers and hangs up), a ringing alarm or timer, a turn running or an
-announcement playing (a press ends them), talking through a camera or recording takes, a video, and the
-setup page, a house word or first run waiting for a press to let someone in. A `hold` or `long_hold` is
-the add-on's only while Home Assistant is connected: without it, the hold is the way to the setup page.
+announcement playing (a press ends them), talking through a camera or recording takes, a video, the
+setup page, a house word or first run waiting for a press to let someone in, Wi-Fi setup over Bluetooth
+waiting for one to let the phone in, and the sign-in a Dot on a hotel's network takes presses for. A
+`press` is also the device's while the wake light an alarm left on is up and no music plays: it turns
+the light off. A `hold` or `long_hold` is the add-on's only while Home Assistant is connected: without it,
+the hold is the way to the setup page.
 
 Each press of a double or triple is reported on its own first, so an add-on that claims `press` and not
 `double_press` leaves a quick second press to the device: on a Dot, two taps start or stop the radio kept

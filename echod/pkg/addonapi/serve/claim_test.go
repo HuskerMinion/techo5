@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -51,11 +52,11 @@ func TestButtonsClaim(t *testing.T) {
 		t.Errorf("hold claimed by %q, want nobody", id)
 	}
 	// A new list replaces the old one.
-	if _, err := c.ClaimButtons(ctx(t), doublePress); err != nil {
+	if _, err := c.ClaimButtons(ctx(t), singlePress); err != nil {
 		t.Fatal(err)
 	}
-	if id := r.s.ClaimedBy(addonapi.ButtonAction, addonapi.PressPress); id != "" {
-		t.Errorf("press still claimed by %q after a list without it", id)
+	if id := r.s.ClaimedBy(addonapi.ButtonAction, addonapi.PressDouble); id != "" {
+		t.Errorf("double press still claimed by %q after a list without it", id)
 	}
 	got, err = c.ClaimButtons(ctx(t))
 	if err != nil || got.Claims == nil || len(got.Claims) != 0 || r.s.AnyClaims() {
@@ -63,7 +64,8 @@ func TestButtonsClaim(t *testing.T) {
 	}
 }
 
-// Only the action button's presses can be claimed, each once, and a long hold only with its hold.
+// Only the action button's presses can be claimed, each once, a long hold only with its hold, and a double
+// or triple press only with the press each of them starts with.
 func TestButtonsClaimRefusesBadRequests(t *testing.T) {
 	r := newRig(t, voiceGrant(addonapi.CapButtonsClaim))
 	c := r.dial()
@@ -73,6 +75,9 @@ func TestButtonsClaimRefusesBadRequests(t *testing.T) {
 		"an unknown press":   {{Button: addonapi.ButtonAction, Press: "quadruple_press"}},
 		"twice":              {singlePress, singlePress},
 		"long hold, no hold": {{Button: addonapi.ButtonAction, Press: addonapi.PressLong}},
+		"double, no press":   {doublePress},
+		"triple, no press":   {{Button: addonapi.ButtonAction, Press: addonapi.PressTriple}},
+		"both, no press":     {doublePress, {Button: addonapi.ButtonAction, Press: addonapi.PressTriple}},
 	} {
 		if _, err := c.ClaimButtons(ctx(t), gs...); code(err) != addonapi.CodeBadRequest {
 			t.Errorf("%s: %v, want bad_request", name, err)
@@ -84,6 +89,9 @@ func TestButtonsClaimRefusesBadRequests(t *testing.T) {
 	if _, err := c.ClaimButtons(ctx(t), addonapi.ButtonGesture{Button: addonapi.ButtonAction, Press: addonapi.PressHold},
 		addonapi.ButtonGesture{Button: addonapi.ButtonAction, Press: addonapi.PressLong}); err != nil {
 		t.Errorf("hold and long hold together: %v", err)
+	}
+	if _, err := c.ClaimButtons(ctx(t), singlePress, addonapi.ButtonGesture{Button: addonapi.ButtonAction, Press: addonapi.PressTriple}); err != nil {
+		t.Errorf("press and triple press together: %v", err)
 	}
 }
 
@@ -125,6 +133,76 @@ func TestButtonsClaimGoesWithTheConnection(t *testing.T) {
 	r.s.Close("meals")
 	if id := r.s.ClaimedBy(addonapi.ButtonAction, addonapi.PressPress); id != "" {
 		t.Errorf("press still claimed by %q after the add-on stopped", id)
+	}
+}
+
+// theConn is the one connection the rig's add-on has now.
+func theConn(t *testing.T, r *rig) *conn {
+	t.Helper()
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	conns := r.s.addons["meals"].conns
+	if len(conns) != 1 {
+		t.Fatalf("%d connections, want 1", len(conns))
+	}
+	for c := range conns {
+		return c
+	}
+	return nil
+}
+
+// A claim handled just after its connection closed takes nothing: there is no close left to clear it, and
+// it would keep the press from every other add-on.
+func TestButtonsClaimAfterTheConnectionClosed(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapButtonsClaim))
+	r.dial()
+	c := theConn(t, r)
+	c.close()
+	b, err := json.Marshal(addonapi.ButtonsClaim{Claims: []addonapi.ButtonGesture{singlePress}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.claimOp(c, addonapi.Request{Op: addonapi.OpButtonsClaim, Args: b}); code(err) != addonapi.CodeUnavailable {
+		t.Errorf("claim on a closed connection: %v, want unavailable", err)
+	}
+	if r.s.AnyClaims() {
+		t.Error("the claim outlived its connection")
+	}
+	other := openOther(t, r, "other", addonapi.CapButtonsClaim)
+	if _, err := other.ClaimButtons(ctx(t), singlePress); err != nil {
+		t.Errorf("another add-on's claim: %v", err)
+	}
+}
+
+// A close still letting go of what its connection held leaves alone the claims the add-on has made on a
+// new connection meanwhile.
+func TestSlowCloseKeepsTheNewConnectionsClaims(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapButtonsClaim, addonapi.CapKeepAwake))
+	first := r.dial()
+	if _, err := first.HoldAwake(ctx(t), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	old := theConn(t, r)
+	// The close lets the screen go through the device, which is made to take its time.
+	r.d.mu.Lock()
+	closed := make(chan struct{})
+	go func() { defer close(closed); old.close() }()
+	eventually(t, "the old connection to be out", func() bool {
+		r.s.mu.Lock()
+		defer r.s.mu.Unlock()
+		return len(r.s.addons["meals"].conns) == 0
+	})
+	var err error
+	func() {
+		defer r.d.mu.Unlock()
+		_, err = r.dial().ClaimButtons(ctx(t), singlePress)
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-closed
+	if id := r.s.ClaimedBy(addonapi.ButtonAction, addonapi.PressPress); id != "meals" {
+		t.Errorf("press claimed by %q after the old connection's close was done, want meals", id)
 	}
 }
 

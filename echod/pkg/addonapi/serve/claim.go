@@ -9,8 +9,8 @@ import (
 
 // Button claims ("claim1"). The server keeps who claimed which press and answers ClaimedBy; whether
 // the device then leaves a press to the add-on is the device's to decide (it keeps a press something on
-// it is waiting for). Claims are in RAM only and go with the add-on's last connection, when it stops
-// and when it is removed.
+// it is waiting for). Claims are in RAM only and go with the add-on's last connection (conn.close), so
+// also when it stops and when it is removed.
 
 // claimOp answers buttons.claim: the add-on's claims become exactly the list, and the answer is that
 // list. A press another add-on has claimed is refused as busy, and nothing changes.
@@ -31,6 +31,11 @@ func (s *Server) claimOp(c *conn, req addonapi.Request) (any, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The connection may have closed since the request came in, and its claims with it (conn.close): one
+	// written now would have nothing left to clear it.
+	if s.addons[c.a.grant.ID] != c.a || !c.a.conns[c] {
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the connection has closed")
+	}
 	for _, g := range bc.Claims {
 		for id, other := range s.addons {
 			if other != c.a && slices.Contains(other.claims, g) {
@@ -43,16 +48,6 @@ func (s *Server) claimOp(c *conn, req addonapi.Request) (any, error) {
 		c.a.claims = []addonapi.ButtonGesture{}
 	}
 	return addonapi.ButtonsClaim{Claims: c.a.claims}, nil
-}
-
-// claimDrop gives back every press the add-on claimed.
-func (s *Server) claimDrop(a *addon) {
-	if a == nil {
-		return
-	}
-	s.mu.Lock()
-	a.claims = nil
-	s.mu.Unlock()
 }
 
 // ClaimedBy is the add-on that claimed the press, or "" when none has. Only an add-on still granted

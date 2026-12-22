@@ -134,18 +134,14 @@ func turnReport(r activity.Report) addonapi.TurnReport {
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 // buttonReport tells the add-ons granted buttons what Home Assistant is told of a press, and the add-on
-// a claimed press was left to that it was (buttons.claim). Whether it was left to one was settled
-// before any listener acted on it (buttons.Claimed), so this only asks which add-on holds the claim.
+// a claimed press was left to that it was (buttons.claim). Which one that is was settled before any
+// listener acted on the press (buttons.ClaimedBy); it is none when something on the device took it.
 func (h *Host) buttonReport(e buttons.Event) {
 	name, kind, ok := featbuttons.Reported(e)
 	if !ok {
 		return
 	}
-	claimant := ""
-	if e.Name == buttons.Action && buttons.Claimed(e) {
-		claimant = h.srv.ClaimedBy(name, kind)
-	}
-	h.srv.Button(addonapi.ButtonEvent{Button: name, Press: kind}, claimant)
+	h.srv.Button(addonapi.ButtonEvent{Button: name, Press: kind}, buttons.ClaimedBy(e))
 }
 
 // granted is whether any open add-on was granted c.

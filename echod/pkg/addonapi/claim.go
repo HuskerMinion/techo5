@@ -45,7 +45,9 @@ type ButtonsClaim struct {
 }
 
 // ValidButtonsClaim checks a buttons.claim's arguments. A long hold comes only after the same press's
-// hold, which has already acted by then, so it is claimed only together with the hold.
+// hold, which has already acted by then, so it is claimed only together with the hold. A double or triple
+// press likewise comes after its first press, which would have started a turn on the device, so either is
+// claimed only together with the press.
 func ValidButtonsClaim(c ButtonsClaim) error {
 	seen := map[ButtonGesture]bool{}
 	for _, g := range c.Claims {
@@ -66,6 +68,11 @@ func ValidButtonsClaim(c ButtonsClaim) error {
 	}
 	if seen[ButtonGesture{ClaimButton, PressLong}] && !seen[ButtonGesture{ClaimButton, PressHold}] {
 		return bad("long_hold is claimed only together with hold")
+	}
+	for _, p := range []string{PressDouble, PressTriple} {
+		if seen[ButtonGesture{ClaimButton, p}] && !seen[ButtonGesture{ClaimButton, PressPress}] {
+			return bad("%s is claimed only together with press", p)
+		}
 	}
 	return nil
 }
