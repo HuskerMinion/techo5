@@ -535,6 +535,29 @@ def test_bench_fpga() -> None:
     print("PASS: bench/init FPGA program by board: firmware-name, pinned hash, unknown board refused")
 
 
+def test_missing_sourced_file() -> None:
+    """A shell ends on "." of a missing file before "|| fail" runs, so every init tests for the file first
+    and takes its own failure path."""
+    sites = 0
+    for p in sorted([*(HERE / "sysinit").iterdir(), *(HERE / "bench").iterdir()]):
+        lines = p.read_text().splitlines()
+        for no, ln in enumerate(lines):
+            m = re.match(r"\s*\.\s+(\S+)", ln)
+            if not m:
+                continue
+            sites += 1
+            path = m.group(1)
+            # the statement in front of the "." and the "." itself, with the file gone and the failure paths named
+            stub = 'fail() { echo "PLANNED $*"; exit 9; }\ncleanup_and_reboot() { fail "$@"; }\n'
+            test = lines[no - 1] if lines[no - 1].lstrip().startswith("[ ") else ""
+            code = (test + "\n" + ln).replace(path, "/nonexistent/techo5-lib")
+            r = subprocess.run(["sh", "-c", stub + code + "\necho WENT-ON"], capture_output=True, text=True)
+            assert r.returncode == 9 and "PLANNED" in r.stdout and "/nonexistent/techo5-lib" in r.stdout, \
+                f"{p.name}:{no + 1}: a missing {path} skips the failure path: {r.returncode} {r.stdout!r} {r.stderr!r}"
+    assert sites >= 3, sites
+    print(f"PASS: a missing library takes each init's failure path ({sites} places)")
+
+
 def test_rook_lib() -> None:
     """sysinit-lib.sh on the Spot: the pin and key by /board, the slot check, the firmware view, the radios."""
     lib_text = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
@@ -1115,6 +1138,7 @@ if __name__ == "__main__":
     test_rook_fpga()
     test_checkers_fpga()
     test_bench_fpga()
+    test_missing_sourced_file()
     test_rook_lib()
     test_rook_system_mode()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")

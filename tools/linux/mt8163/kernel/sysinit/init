@@ -100,7 +100,8 @@ fail() {
 	while true; do sleep 60; done
 }
 
-# It refuses a board it has no values for.
+# It refuses a board it has no values for. The file is tested for first: a "." that finds none ends the shell.
+[ -r /lib/sysinit-lib.sh ] || fail "no /lib/sysinit-lib.sh in the ramdisk"
 . /lib/sysinit-lib.sh || fail "${SL_WHY:-cannot load /lib/sysinit-lib.sh}"
 
 # Board check: the image says what it is built for; the device tree must agree.

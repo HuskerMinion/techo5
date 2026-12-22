@@ -1191,6 +1191,7 @@ system_mode_main() {
 		log "REFUSED: system mode: the backup is the trial image (backup_is_trial_image_suspect); bench mode only. Rescue: cold Volume-down + fastboot of the host stock image."
 		return 0
 	fi
+	[ -r /lib/sysinit-lib.sh ] || cleanup_and_reboot "FALLBACK: system mode: no /lib/sysinit-lib.sh in the ramdisk"
 	. /lib/sysinit-lib.sh || cleanup_and_reboot "FALLBACK: system mode: ${SL_WHY:-cannot load /lib/sysinit-lib.sh}"
 	log "SYSTEM MODE: the full system from slot $SL_SLOT_NAME, window ${LIMIT}s (touch /run/stay for more, /run/trial-exit to leave)"
 	start_usb_shell
