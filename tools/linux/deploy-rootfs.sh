@@ -196,6 +196,10 @@ if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ];
 	elif [ -e "$G" ] || [ -e "$M" ]; then
 		echo "bin/techo5-gpu-arm and bin/techo5-mesa-arm.tar.gz go together: build both (tools/gpu/build.sh, tools/linux/build-mesa.sh)" >&2
 		exit 1
+	elif [ "$board" = cronos618 ]; then
+		# Its hardware video is drawn by the GPU helper too (techo5-vdec below).
+		echo "bin/techo5-gpu-arm and bin/techo5-mesa-arm.tar.gz are missing: build them with tools/gpu/build.sh and tools/linux/build-mesa.sh; the $board image carries them" >&2
+		exit 1
 	else
 		echo "== no GPU helper (bin/techo5-gpu-arm, bin/techo5-mesa-arm.tar.gz): the screen is drawn on the cores"
 	fi
@@ -219,18 +223,15 @@ if [ -z "$board" ]; then
 	fi
 fi
 # The 6.18 Show 5 2nd gen's hardware video decoder helper (tools/vdec/build.sh, armv7, static): it runs the unit's
-# own decoder libraries, which are not in the image (adopted into the store at boot, boot.sh). Optional: without
-# it the video player decodes in software.
+# own decoder libraries, which are not in the image (adopted into the store at boot, boot.sh). Not optional: v1.6.85
+# and v1.6.86 went out without it, and every video on those units was decoded on the cores.
 if [ "$board" = cronos618 ]; then
 	V=$ROOT/bin/techo5-vdec-arm
-	if [ -e "$V" ]; then
-		[ "$(od -An -tx1 -j4 -N1 "$V" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$V" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$V" \
-			|| { echo "bin/techo5-vdec-arm is not a static armv7 binary: build it with tools/vdec/build.sh" >&2; exit 1; }
-		cp "$V" "$STAGE/bin/techo5-vdec"
-		echo "== vdec: sha256 $(sha256sum "$V" | cut -d' ' -f1)"
-	else
-		echo "== no video decoder helper (bin/techo5-vdec-arm): video is decoded on the cores"
-	fi
+	[ -e "$V" ] || { echo "bin/techo5-vdec-arm is missing: build it with tools/vdec/build.sh (--cross on x86_64); the $board image carries it" >&2; exit 1; }
+	[ "$(od -An -tx1 -j4 -N1 "$V" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$V" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$V" \
+		|| { echo "bin/techo5-vdec-arm is not a static armv7 binary: build it with tools/vdec/build.sh" >&2; exit 1; }
+	cp "$V" "$STAGE/bin/techo5-vdec"
+	echo "== vdec: sha256 $(sha256sum "$V" | cut -d' ' -f1)"
 fi
 if [ "$board" = athena ]; then
 	# The JPEG decoder (tools/jpeg/build.sh, armv7, static, libjpeg-turbo in it): photos and camera pictures

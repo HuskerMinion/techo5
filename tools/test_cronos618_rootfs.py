@@ -313,6 +313,9 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertIsNotNone(d, "the vdec branch of deploy-rootfs.sh moved")
         self.assertIn('cp "$V" "$STAGE/bin/techo5-vdec"', d.group(1))
         self.assertIn("-j18 -N2", d.group(1))  # checked to be an ELF32 for ARM, static
+        # Missing stops the build: v1.6.85 and v1.6.86 went out without it, and only a line in the log said so.
+        self.assertRegex(d.group(1), r'^\t\[ -e "\$V" \] \|\| \{ echo "[^"]*is missing[^"]*" >&2; exit 1; \}')
+        self.assertRegex(dep, r'elif \[ "\$board" = cronos618 \]; then\n(?:\t\t#.*\n)*\t\techo "[^"]*are missing[^"]*" >&2\n\t\texit 1')
         self.assertNotIn("techo5-vdec", "".join(l for l in dep.splitlines() if "athena" in l and "board" in l))
 
 
