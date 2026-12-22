@@ -213,10 +213,28 @@ class Parts(Base):
         self.go()
         self.assertIn('screen glass: panel id 3 - tested', self.report())
         self.unit = FakeSpot(self.backups)
-        self.unit.cmdline_extra = 'nt35521_id=1'                     # over the log's 3
+        self.unit.cmdline_extra = 'nt35521_id=1'
+        self.unit.dmesg = self.unit.dmesg[:1]                        # no line in the log to differ from
         with unittest.mock.patch.object(inst, 'interactive', lambda: False):
             self.refused('--untested-parts')
         self.assertIn('screen glass: panel id 1 - built, not tested', self.report())
+
+    def test_a_glass_id_the_command_line_and_the_log_disagree_on_is_not_tested(self):
+        for cmdline, log in ((3, 1), (1, 3)):
+            self.unit = FakeSpot(self.backups)
+            self.unit.cmdline_extra = 'nt35521_id=%d' % cmdline
+            self.unit.dmesg = [self.unit.dmesg[0], '[HX8379c] panel id %d' % log]
+            with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+                self.refused('--untested-parts')
+            self.no_unit_writes()
+            self.assertIn('screen glass: panel id %d on the command line, %d in the log - built, not tested'
+                          % (cmdline, log), self.report())
+        # A kept copy of an earlier start's log is not this start's: the command line counts.
+        self.unit = FakeSpot(self.backups)
+        self.unit.cmdline_extra = 'nt35521_id=3'
+        self.unit.dmesg, self.unit.saved_log = self.unit.dmesg[:1], ['[HX8379c] panel id 1']
+        self.go()
+        self.assertIn('screen glass: panel id 3 - tested', self.report())
 
     def test_a_spot_refusal_and_warning_link_the_spots_issues(self):
         self.unit.dmesg[0] = 'DIE_ID = 1, DIE_REV = 9'

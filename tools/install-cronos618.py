@@ -316,7 +316,11 @@ def cpu_supply(facts):
 
 
 def panel_glass(facts):
-    return None if facts['glass'] is None else 'panel id %d' % facts['glass']
+    if facts['glass'] is None:
+        return None
+    if facts['glass_log'] not in (None, facts['glass']):    # the board's table names each such pair
+        return 'panel id %d on the command line, %d in the log' % (facts['glass'], facts['glass_log'])
+    return 'panel id %d' % facts['glass']
 
 
 # The SYM827 the 6.18 driver takes (patch 0010). Amazon's 4.9 driver takes any version and sets it up by it.
@@ -1054,7 +1058,7 @@ class Install:
             f = line.split()
             if len(f) >= 2 and re.fullmatch(r'[0-9]+-[0-9a-f]{4}', f[0]):
                 i2c[f[0]] = f[1]
-        die = die_from = glass = None
+        die = die_from = glass = glass_log = None
         # The bootloader tells the kernel which glass it found (nt35521_id=), so that comes before the log.
         for w in words:
             if re.fullmatch(r'nt35521_id=[0-3]', w):
@@ -1063,6 +1067,8 @@ class Install:
             log = self.text(cmd)
             dies = re.findall(r'DIE_ID = ([0-9]{1,2}), DIE_REV = ([0-9]{1,3})\b', log)
             ids = re.findall(r'\[HX8379c\] panel id ([0-3])\b', log)
+            if ids and cmd == LOG_CMD:
+                glass_log = int(ids[-1])         # this start's, to hold against the command line
             if die is None and dies:
                 die, die_from = (int(dies[-1][0]), int(dies[-1][1])), source
             if glass is None and ids:
@@ -1073,7 +1079,8 @@ class Install:
             die = self.kept_die()
             die_from = die and "this computer's record of an earlier run"
         return {'lcm': m.group(1) if m else lcm, 'revision': self.text(REVISION_CMD) or None, 'i2c': i2c,
-                'die': die, 'die_from': die_from, 'glass': glass}
+                'die': die, 'die_from': die_from, 'glass': glass,
+                'glass_log': glass_log}
 
     def kept_die(self):
         """What an earlier real run read on this unit (the same eMMC id), or None."""
