@@ -109,6 +109,11 @@ EMMC_NODE_SUFFIX = "/" + pack.TRIAL_EMMC_NODE
 CPU_ENABLE_METHOD = b"mediatek,mt8163-smp\0"
 
 
+# The CPU supply (vproc_errors).
+VPROC_MIN_UV, VPROC_MAX_UV = 1150000, 1300000
+VPROC_VSEL_GPIO = 34
+
+
 def gunzip_all(data):
     """Decompress one gzip member; return (decompressed, trailing bytes)."""
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -322,6 +327,29 @@ SYSTEM_FORBIDDEN_CODE = (
     "sh -i", "sh -l", "/dev/console", "authorized_keys", "ssh-", "BEGIN ", "init=/bin/sh",
     "usb_gadget", "configfs",
 )
+
+
+def vproc_errors(idx, fdt):
+    """The CPU supply as Amazon's 4.9 runs it on every MT8163 Echo: the SYM827's VSEL pin (GPIO 34) held
+    high, so VSEL1 is the run register (fcs,suspend-voltage-selector 0 leaves VSEL0 for sleep), and a
+    range of 1.15 to 1.30 V, Amazon's own operating points. With the selector the other way round the
+    kernel writes the register the chip is not using, and the CPU changes speed at a voltage nobody set."""
+    errs = []
+    u32 = lambda props, name: (struct.unpack(">I", props[name])[0] if len(props.get(name, b"")) == 4 else None)
+    regs = [(p, v) for p, v in fdt.items() if b"silergy,sym827" in v.get("compatible", b"").split(b"\0")]
+    if len(regs) != 1:
+        return ["DTB[%d] has %d SYM827 CPU supply nodes, expected 1" % (idx, len(regs))]
+    path, props = regs[0]
+    if u32(props, "fcs,suspend-voltage-selector") != 0:
+        errs.append("DTB[%d] %s fcs,suspend-voltage-selector is not 0 (VSEL1 must be the run register)" % (idx, path))
+    lo, hi = u32(props, "regulator-min-microvolt"), u32(props, "regulator-max-microvolt")
+    if (lo, hi) != (VPROC_MIN_UV, VPROC_MAX_UV):
+        errs.append("DTB[%d] %s range is %s to %s uV, must be %d to %d" % (idx, path, lo, hi, VPROC_MIN_UV, VPROC_MAX_UV))
+    hogs = [v for v in fdt.values() if "gpio-hog" in v and len(v.get("gpios", b"")) == 8
+            and struct.unpack(">II", v["gpios"])[0] == VPROC_VSEL_GPIO]
+    if len(hogs) != 1 or "output-high" not in hogs[0] or struct.unpack(">II", hogs[0]["gpios"])[1] != 0:
+        errs.append("DTB[%d] GPIO %d (SYM827 VSEL) is not hogged high" % (idx, VPROC_VSEL_GPIO))
+    return errs
 
 
 def system_code_errors(name, text):
@@ -622,6 +650,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
 
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
+        errors.extend(vproc_errors(idx, fdt))
         for path, props in fdt.items():
             if path.startswith("/cpus/cpu@"):
                 want(
@@ -750,9 +779,9 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                 seen_vers.append(ver)
                 chosen = fdt.get("/chosen", {})
                 want("bootargs" in chosen, "DTB[%d] /chosen/bootargs missing" % idx)
-                if eff_board == "cronos":
-                    # Stock LK edits /memory by exact node name and the stock
-                    # cronos BL31 answers PSCI CPU_ON on the SMC32 id only.
+                if eff_board in SHOW_BOARD_SPECS:
+                    # Stock LK edits /memory by exact node name, and the stock BL31 answers PSCI
+                    # CPU_ON on the SMC32 id (Amazon's 4.9 device trees use it on every Show).
                     want("/memory" in fdt, "DTB[%d] has no /memory node (stock LK edits it by name)" % idx)
                     psci = fdt.get("/psci", {})
                     want(

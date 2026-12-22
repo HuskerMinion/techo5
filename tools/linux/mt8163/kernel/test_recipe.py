@@ -75,6 +75,18 @@ def mutate_config(cfg_bytes: bytes, sym: str, new_val: str | None) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+# The CPU supply every image must carry (check-boot.py vproc_errors), for the synthetic device trees.
+VPROC_NODES = [
+    ("/regulator@60", {
+        "compatible": b"silergy,sym827\0",
+        "fcs,suspend-voltage-selector": struct.pack(">I", 0),
+        "regulator-min-microvolt": struct.pack(">I", 1150000),
+        "regulator-max-microvolt": struct.pack(">I", 1300000),
+    }),
+    ("/sym827-vsel-hog", {"gpio-hog": b"", "gpios": struct.pack(">II", 34, 0), "output-high": b""}),
+]
+
+
 def build_synthetic_fdt(
     root_props: dict[str, bytes],
     chosen_props: dict[str, bytes],
@@ -115,6 +127,13 @@ def build_synthetic_fdt(
     if b"amazon,rook" in root_props.get("compatible", b""):
         st.extend(struct.pack(">I", 1) + b"memory\0\0")
         st.extend(struct.pack(">III", 3, 7, add_str("device_type")) + b"memory\0\0")
+        st.extend(struct.pack(">I", 2))
+    for path, props in VPROC_NODES:
+        st.extend(struct.pack(">I", 1) + path.strip("/").encode("ascii") + b"\0")
+        pad4(st)
+        for k, v in props.items():
+            st.extend(struct.pack(">III", 3, len(v), add_str(k)) + v)
+            pad4(st)
         st.extend(struct.pack(">I", 2))
     if close_nodes:
         st.extend(struct.pack(">I", 2))
@@ -809,6 +828,34 @@ def test_dts(ktree: Path, patched: Path) -> None:
         bhog = btxt.split("aic3101_reset_hog: aic3101-reset-hog {", 1)[1].split("};", 1)[0]
         assert "gpio-hog;" in bhog and "gpios = <24 GPIO_ACTIVE_HIGH>;" in bhog and "output-high;" in bhog, \
             f"{board} AIC3101 RESET# must be held high by a gpio-hog on GPIO 24"
+    # checkers: the start-up and supply rules cronos proved on a unit, each also in Amazon's checkers source.
+    ctxt = (dts_dir / "mt8163-amazon-checkers.dtsi").read_text(encoding="utf-8")
+    assert re.search(r"^\tmemory \{", ctxt, re.M) and "memory@40000000" not in ctxt, \
+        "checkers dtsi needs a node named exactly 'memory' (stock LK skips memory@40000000)"
+    assert "cpu_on = <0x84000003>;" in ctxt, "checkers PSCI cpu_on must be the SMC32 id"
+    assert "minirdump@444f0000" in ctxt
+    assert "no-map;" in ctxt.split("ramoops@44410000 {", 1)[1].split("};", 1)[0], "checkers ramoops must be no-map"
+    cvproc = ctxt.split("sym827_vproc: regulator@60 {", 1)[1].split("};", 1)[0]
+    assert "fcs,suspend-voltage-selector = <0>;" in cvproc, "checkers Vproc must run from VSEL1"
+    assert "regulator-min-microvolt = <1150000>;" in cvproc and "regulator-max-microvolt = <1300000>;" in cvproc
+    chog = ctxt.split("sym827-vsel-hog {", 1)[1].split("};", 1)[0]
+    assert "gpio-hog;" in chog and "gpios = <34 GPIO_ACTIVE_HIGH>;" in chog and "output-high;" in chog
+    assert "/delete-property/ interrupts;" in ctxt.split("&watchdog {", 1)[1].split("};", 1)[0]
+    assert 'status = "disabled";' in ctxt.split("&mt6323keys {", 1)[1].split("};", 1)[0]
+    for kname, kgpio in (("key-volume-up", "36"), ("key-volume-down", "37")):
+        knode = ctxt.split(kname + " {", 1)[1].split("};", 1)[0]
+        assert f"gpios = <&pio {kgpio} GPIO_ACTIVE_LOW>;" in knode and "debounce-interval = <50>;" in knode \
+            and "wakeup-source;" in knode, f"checkers {kname}: GPIO {kgpio} low and wakeup as Amazon, 50 ms as cronos"
+    csdio = ctxt.split("&mmc2 {", 1)[1].split("};", 1)[0]
+    assert "max-frequency = <50000000>;" in csdio and "sd-uhs" not in csdio, "checkers Wi-Fi SDIO stays at 50 MHz high speed"
+    # Amazon builds one FPGA program into the checkers kernel, v193 (checkers_defconfig CONFIG_EXTRA_FIRMWARE).
+    assert 'firmware-name = "i2s_to_spi_4ch_v193.bin";' in ctxt and "v208.bin" not in ctxt, "checkers FPGA program is v193"
+    assert '"i2s-mclk-off"' in ctxt and "pinctrl-3 = <&aud_pins_i2s_mclk_off>;" in ctxt
+    cspi = ctxt.split("spi_pins_default: spi-pins {", 1)[1].split("};", 1)[0]
+    assert "MTK_DRIVE_6mA" in cspi and "input-schmitt-enable;" in cspi, "checkers SPI pins: 6 mA with schmitt (Amazon's &spi_pads)"
+    assert 'model = "mt8163-checkers";' in ctxt, "checkers needs its own sound card name"
+    for vnode in ("&vdecsys {", "&larb1 {", "&vcodec {"):
+        assert 'status = "okay";' in ctxt.split(vnode, 1)[1].split("};", 1)[0], f"checkers {vnode} must be on"
     # bench/init: read-only peripheral report at a timed hook (multiple of 15 s), backgrounded.
     init_p = (HERE / "bench" / "init").read_text(encoding="utf-8")
     prep = init_p.split("peripheral_report() {", 1)[1].split("\n}\n", 1)[0]
@@ -2097,6 +2144,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                 ("/", {"compatible": b"amazon,rook\0mediatek,mt8163\0", "version": rev}),
                 ("/chosen", {"bootargs": b"\0"}),
                 ("/memory", {"device_type": b"memory\0"}),
+            ] + VPROC_NODES + [
                 ("/opp-table-cpu", {"compatible": b"operating-points-v2\0"}),
             ] + [
                 (f"/opp-table-cpu/opp-{hz}", {"opp-hz": struct.pack(">Q", hz), "opp-microvolt": struct.pack(">I", uv)})
@@ -2117,7 +2165,8 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                for e in cf_check(rook_cf_dtb(amazon_opps[:3] + ((1216000000, 1200000), amazon_opps[4]))))
     assert any("tops out at 1216000000 Hz" in e for e in cf_check(rook_cf_dtb(amazon_opps[:-1])))
 
-    def cronos_dtb(method=b"mediatek,mt8163-smp\0", alias=b"/soc/mmc@11230000\0", sound=True) -> bytes:
+    def cronos_dtb(method=b"mediatek,mt8163-smp\0", alias=b"/soc/mmc@11230000\0", sound=True,
+                   vproc=VPROC_NODES) -> bytes:
         blobs = []
         for ver in chk_boot.CRONOS_LK_VERSIONS:
             blobs.append(fdt_nodes([
@@ -2129,6 +2178,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                 ("/cpus/cpu@1", {"enable-method": method}),
                 ("/memory", {"device_type": b"memory\0"}),
                 ("/psci", {"cpu_on": struct.pack(">I", 0x84000003)}),
+            ] + vproc + [
                 ("/opp-table-cpu", {"compatible": b"operating-points-v2\0", "status": b"okay\0"}),
             ] + [
                 (f"/opp-table-cpu/opp-{hz}", {"opp-hz": struct.pack(">Q", hz), "opp-microvolt": struct.pack(">I", uv)})
@@ -2165,6 +2215,31 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
         return b"".join(blobs)
 
     show_dtb = cronos_dtb()
+
+    # The CPU supply: each part of it wrong on its own is refused, and so is a tree without it.
+    def vproc_bad(reg=None, hog=None):
+        nodes = [(VPROC_NODES[0][0], {**VPROC_NODES[0][1], **(reg or {})}),
+                 (VPROC_NODES[1][0], {k: v for k, v in {**VPROC_NODES[1][1], **(hog or {})}.items() if v is not None})]
+        blob = pack.split_fdt_blobs(cronos_dtb(vproc=nodes))[0]
+        return chk_boot.vproc_errors(0, chk_boot.parse_fdt_props(blob))
+
+    u32 = lambda n: struct.pack(">I", n)
+    assert vproc_bad() == []
+    assert any("suspend-voltage-selector" in e for e in vproc_bad({"fcs,suspend-voltage-selector": u32(1)}))
+    assert any("range is 600000" in e for e in vproc_bad({"regulator-min-microvolt": u32(600000)}))
+    assert any("to 1387500" in e for e in vproc_bad({"regulator-max-microvolt": u32(1387500)}))
+    for hog in ({"output-high": None}, {"gpio-hog": None}, {"gpios": struct.pack(">II", 35, 0)},
+                {"gpios": struct.pack(">II", 34, 1)}):
+        assert any("GPIO 34" in e for e in vproc_bad(hog=hog)), hog
+    no_vproc = pack.pack(image_gz, cronos_dtb(vproc=[]), empty_rd)
+    assert any("SYM827 CPU supply" in e for e in chk_boot.check(no_vproc, bench=False, board="cronos"))
+    # The memory node and PSCI id the stock bootloader needs are asked of every Show, not cronos alone.
+    for show in ("crown", "checkers"):
+        vers, compat = chk_boot.SHOW_BOARD_SPECS[show]
+        blobs = [fdt_nodes([("/", {"compatible": compat + b"\0", "version": v}), ("/chosen", {"bootargs": b"\0"}),
+                            ("/memory@40000000", {}), ("/psci", {"cpu_on": u32(0xC4000003)})] + VPROC_NODES) for v in vers]
+        errs = chk_boot.check(pack.pack(image_gz, b"".join(blobs), empty_rd), bench=False, board=show)
+        assert any("no /memory node" in e for e in errs) and any("/psci cpu_on" in e for e in errs), (show, errs)
     cronos_base = json.loads((HERE / "hardening-baseline-cronos-llvm.json").read_text())
     quiet_cfg = mutate_config(mutate_config(sample_cfg, "CONFIG_SOUND", None), "CONFIG_SND", None)
     for line in ("CONFIG_WATCHDOG_NOWAYOUT=y", "CONFIG_WATCHDOG_OPEN_TIMEOUT=90"):
