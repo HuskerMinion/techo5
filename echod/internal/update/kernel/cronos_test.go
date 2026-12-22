@@ -28,6 +28,10 @@ const (
 func mkCronosImage(t *testing.T, tag, cmdline string, goodID bool) []byte {
 	t.Helper()
 	k := append([]byte("arm kernel "+tag+" Linux version "+testRelease+" (b@h) #"+testBuild+" SMP "), bytes.Repeat([]byte{0x5a}, 5000)...)
+	if cmdline == cronos618Cmdline {
+		// The 6.18 image carries its board's device tree behind the kernel.
+		k = append(k, mkFDT("amazon,cronos", "mediatek,mt8163")...)
+	}
 	r := []byte("ramdisk " + tag)
 	img := make([]byte, page+pad(len(k), page)+pad(len(r), page))
 	copy(img, "ANDROID!")

@@ -755,6 +755,33 @@ before the system starts, does not fix itself. Then:
 If fastboot does not come up at all, the unlock's own recovery (see
 [Unlock the bootloader first](#unlock-the-bootloader-first)) is the last way back.
 
+## The 1st gen Show 5 on Linux 6.18
+
+This is not released yet, and it is still being tested. A 1st gen Show 5 (`checkers`) running TECHO5 on
+4.9 will move with `tools/install-checkers618.py`. For now it only runs with `--dry-run`, which checks the
+unit and writes nothing. Every other run is refused until the way back to 4.9 is proven on this model.
+The rest of this section is how it works once that is done. The 4.9 system stays on the unit beside it. The installer
+keeps the unit's own 4.9 boot image in its backup folder (`backups/<serial>/way-back-4.9.img`) and on the
+unit.
+
+- **From 6.18:** `techo5 tools kernel restore --to-4.9`. The unit restarts into its 4.9 system.
+- **Back to 6.18:** run the installer again. `restore --to-6.18` is for the 2nd gen only. On a unit where
+  you chose 4.9, the installer asks you to type `CHOOSE-6.18` first (`--choose-618` in a script), and clears
+  that choice once 6.18 answers. If 6.18 did not answer before the installer ended, it prints a
+  `--finish-choice` command: run it once the unit is on 6.18.
+- **During the install, while 4.9 still answers:**
+  `python3 tools/install-checkers618.py --host <address> --abort`.
+
+<a id="checkers-618-rescue"></a>
+### If 6.18 does not start on a 1st gen Show 5 (rescue)
+
+A system that starts but never settles goes back to 4.9 by itself after three tries. A screen that stays
+dark, or a unit that keeps restarting before the system starts, does not fix itself.
+
+**The way back by hand has not been proven on this model yet.** Do not count on the 2nd gen's button
+steps above. Before you start, check that `backups/<serial>/` holds `way-back-4.9.img` and
+`boot-p9-full.img` (the whole boot partition), and keep them.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |

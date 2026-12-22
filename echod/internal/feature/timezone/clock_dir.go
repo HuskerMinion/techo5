@@ -30,7 +30,7 @@ func setSystemClock(t time.Time) error {
 	if err := unix.Settimeofday(&tv); err != nil {
 		return err
 	}
-	if rtcWritable(layout.CronosMainline() || layout.SpotMainline()) {
+	if rtcWritable(layout.ShowMainline() || layout.SpotMainline()) {
 		_ = exec.Command("hwclock", "-w", "-u").Run()
 	}
 	return nil

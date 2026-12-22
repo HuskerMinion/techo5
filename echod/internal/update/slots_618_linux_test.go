@@ -152,7 +152,7 @@ func TestAPair618InstallIsRefusedBeforeAnythingIsFetched(t *testing.T) {
 		{"the running slot is on trial", "618b", map[string]string{"618": "good", "618b": "trial 2"}, "618b", nil, "not good"},
 		{"the running slot is bad", "618", map[string]string{"618": "bad"}, "618", nil, "not good"},
 		{"a switch is pending", "618", map[string]string{"618": "good", "618b": "good"}, "618b", nil, "pending"},
-		{"not a 6.18 Show 5", "618", map[string]string{"618": "good"}, "618", func(*pairRig) { onPair618 = func() (pair618Board, bool) { return pair618Board{}, false } }, "not a 2nd gen Show 5"},
+		{"not a 6.18 Show 5", "618", map[string]string{"618": "good"}, "618", func(*pairRig) { onPair618 = func() (pair618Board, bool) { return pair618Board{}, false } }, "not a Show 5"},
 		{"another board's key", "618", map[string]string{"618": "good"}, "618", func(*pairRig) { boardRootfs = "" }, "arm-cronos618"},
 	}
 	for _, c := range cases {

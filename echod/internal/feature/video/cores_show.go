@@ -23,7 +23,7 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // player's scaling adds little: it keeps the 1080p30 every board has for all three.
 func init() {
 	switch {
-	case layout.CronosMainline():
+	case layout.ShowMainline():
 		coresMost["hevc"] = p720 * 30
 	case layout.AthenaMainline():
 		coresMost["vp8"], coresMost["vp9"] = p1080*120, p1080*120

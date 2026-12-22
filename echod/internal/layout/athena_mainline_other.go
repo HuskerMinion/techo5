@@ -21,3 +21,9 @@ func HasMicrophone() bool { return true }
 
 // CronosMainline: never here.
 func CronosMainline() bool { return false }
+
+// CheckersMainline: never here.
+func CheckersMainline() bool { return false }
+
+// ShowMainline: never here.
+func ShowMainline() bool { return false }

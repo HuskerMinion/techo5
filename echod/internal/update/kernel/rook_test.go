@@ -205,7 +205,7 @@ func TestRookImageIsToldByItsDeviceTree(t *testing.T) {
 	if _, err := checkShipped618(Rook, two); err != nil {
 		t.Fatalf("two trees: %v", err)
 	}
-	// A cronos takes its own image, with or without a tree of its own, and never the Spot's.
+	// A cronos takes its own image, with its tree, and never the Spot's or one with no tree.
 	if _, err := checkShippedCronos(cronos); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,8 @@ func TestRookImageIsToldByItsDeviceTree(t *testing.T) {
 	if _, err := checkShippedCronos(withTree); err != nil {
 		t.Fatalf("a cronos image with its tree: %v", err)
 	}
-	for name, img := range map[string][]byte{"rook": rook, "two trees, the Spot's second": two} {
+	for name, img := range map[string][]byte{"rook": rook, "two trees, the Spot's second": two,
+		"no tree": mkImageWithKernel(k, "n", cronos618Cmdline, true)} {
 		if _, err := checkShippedCronos(img); err == nil {
 			t.Errorf("%s: passed as the cronos 6.18 kernel", name)
 		}
@@ -490,6 +491,7 @@ type waybackBoard struct {
 
 var waybackBoards = []waybackBoard{
 	{"rook", newRookRig, mkRookImage, mkRook49Image, rookSlotWith, pinRook},
+	{"checkers", newCheckersRig, mkCheckersImage, mkCheckers49Image, checkersSlotWith, pinCheckers},
 	{"cronos", newCronosRig,
 		func(t *testing.T, tag string) []byte { return mkCronosImage(t, tag, cronos618Cmdline, true) },
 		func(t *testing.T, tag string) []byte { return mkCronosImage(t, tag, cronos49Cmdline, false) },

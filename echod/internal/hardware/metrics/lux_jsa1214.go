@@ -12,7 +12,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
-// The 2nd gen Show 5's JSA1214 on TECHO5's mainline kernel. The mainline driver (jsa1212.c) runs the
+// The Show 5s' JSA1214 on TECHO5's mainline kernel (checkers too: see onePoint). The mainline driver (jsa1212.c) runs the
 // sensor on its widest range (0-2048, scale 0.5) and reports raw counts times that scale, which is
 // not lux on this device: the cover glass and the unit's own factory calibration are missing. Amazon's
 // 4.9 driver (drivers/misc/mediatek/alsps/jsa1214/jsa1214.c, stk_alscode2lux) runs it on range 4
@@ -28,6 +28,9 @@ type jsa1214Cal struct {
 	black    bool   // capColor '0'
 	scaler   uint32 // percent, 1..999, default 100
 	oldCurve bool   // productid2 other than '0': Amazon's older (transmittance) formula
+	// onePoint is the 1st gen Show 5 (checkers): its device tree does not set
+	// is_supported_two_point_als_cali, so the whole of value is one calibration count.
+	onePoint bool
 }
 
 // parseJSA1214Cal reads idme's alscal and productid2 as Amazon's idme.c does. ok is false when the
@@ -71,7 +74,7 @@ func (c jsa1214Cal) amazonRange() float64 {
 
 // lux is Amazon's stk_alscode2lux for a raw reading taken at the kernel's scale (full-scale/4096):
 // the counts are first rescaled to what the sensor would read on Amazon's range. cronos's DT sets
-// is_supported_two_point_als_cali and no als_compensation (100).
+// is_supported_two_point_als_cali and no als_compensation (100); checkers's sets neither (onePoint).
 func (c jsa1214Cal) lux(raw, scale float64) (float64, bool) {
 	if raw < 0 || scale <= 0 || math.IsNaN(raw) || math.IsInf(raw, 0) || math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return 0, false
@@ -85,6 +88,13 @@ func (c jsa1214Cal) lux(raw, scale float64) (float64, bool) {
 		// alscode*137.5, then <<3: alscode*1100 (integer steps as Amazon's).
 		code := counts + (counts << 7) + (counts << 3) + (counts >> 1)
 		return float64((code << 3) / t), true
+	}
+	if c.onePoint {
+		cal := uint64(c.value)
+		if cal == 0 || cal > 65535 {
+			cal = 2 // CALI_DEFAULT_DATA
+		}
+		return float64(counts * 400 / cal * uint64(c.scaler) / 100), true
 	}
 	high := uint64(c.value & 0xFFFF)
 	low := uint64(c.value >> 16)
@@ -109,14 +119,15 @@ var (
 	jsa1214OK   bool
 )
 
-// jsa1214Calibration is this unit's calibration, read from idme once; ok only on a 6.18 cronos with a
-// readable alscal.
+// jsa1214Calibration is this unit's calibration, read from idme once; ok only on a 6.18 Show 5 with
+// a readable alscal.
 func jsa1214Calibration() (jsa1214Cal, bool) {
 	jsa1214Once.Do(func() {
-		if !layout.CronosMainline() {
+		if !layout.ShowMainline() {
 			return
 		}
 		jsa1214Unit, jsa1214OK = parseJSA1214Cal(layout.Idme("alscal"), layout.Idme("productid2"))
+		jsa1214Unit.onePoint = layout.CheckersMainline()
 	})
 	return jsa1214Unit, jsa1214OK
 }
@@ -129,7 +140,7 @@ func (c jsa1214Cal) amazonScale() string {
 	return "0.062500"
 }
 
-// PrepareLux puts a 6.18 cronos's JSA1214 on the range its factory calibration was taken on, for the
+// PrepareLux puts a 6.18 Show 5's JSA1214 on the range its factory calibration was taken on, for the
 // resolution Amazon's driver had in a dark room. It does nothing anywhere else. A kernel that cannot
 // change the range keeps its own, and the readings stay right, only coarser: lux() takes the scale
 // the kernel reports with every reading.
