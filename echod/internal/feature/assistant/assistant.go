@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
@@ -101,7 +102,8 @@ func (a *Assistant) Think(ctx context.Context, heard string) (string, error) {
 				c.Reasoning = lookupReasoning
 			}
 			result := g.Run(call)
-			slog.Info("assistant: tool", "name", call.Function.Name, "args", call.Function.Arguments, "result", result)
+			slog.Info("assistant: tool", "name", call.Function.Name, "args", activity.Said(call.Function.Arguments),
+				"result", activity.Said(result))
 			r := llm.Message{Role: "tool", ToolCallID: call.ID, Name: call.Function.Name, Content: result}
 			msgs = append(msgs, r)
 			added = append(added, r)

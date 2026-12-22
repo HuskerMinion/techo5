@@ -646,7 +646,7 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 		var tc llm.ToolCall
 		tc.Function.Name, tc.Function.Arguments = name, args
 		out := t.gate.Run(tc)
-		slog.Info("realtime: tool", "name", name, "args", args, "result", out)
+		slog.Info("realtime: tool", "name", name, "args", activity.Said(args), "result", activity.Said(out))
 		return out
 	}
 	readOnly := ht.ReadOnly() || readOnlyTools[name]
@@ -679,7 +679,7 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 	// bring in now, as the call's own answer would have: it can come into this turn later (End).
 	t.gate.Saw(bringsOutsideWords(name))
 	slog.Info("realtime: Home Assistant tool still running; answered for now, waiting on in the background",
-		"name", name, "args", args, "waited", haToolWait)
+		"name", name, "args", activity.Said(args), "waited", haToolWait)
 	safe.Go("realtime home assistant late", func() { r.late(t, name, args, <-done) })
 	return stillRunning
 }
@@ -722,7 +722,7 @@ func (h haAnswer) result() string {
 
 // log logs a call: the answer can be the whole house, named, so its length is logged, not the answer.
 func (h haAnswer) log(msg, name, args string) {
-	attrs := []any{"name", name, "args", args, "result_bytes", len(h.out), "failed", h.failed,
+	attrs := []any{"name", name, "args", activity.Said(args), "result_bytes", len(h.out), "failed", h.failed,
 		"took", h.took.Round(time.Millisecond)}
 	if h.err != nil {
 		attrs = append(attrs, "err", h.err)
