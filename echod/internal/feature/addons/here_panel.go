@@ -15,7 +15,6 @@ const Here = true
 const wasmHost = true
 
 // family is no family: no catalog entry names the Panel yet. A catalog add-on is offered to a
-// family that runs programs; when the catalog learns a wasm artifact kind (COORDINATION-android-
-// addons.md), the Panel's family will be named there. Until then the Panel runs what the owner
-// drops in the dev folder (dev.go).
+// family that runs programs; when the catalog learns a wasm artifact kind, the Panel's family will be
+// named there. Until then the Panel runs what the owner drops in the dev folder (dev.go).
 const family = ""

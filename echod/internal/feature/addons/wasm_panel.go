@@ -292,6 +292,21 @@ func closeWasmImage(img *wasmImage) {
 	debug.FreeOSMemory()
 }
 
+// sleepUntilDone is a module's sleep: the time it asked for, or until ctx ends if that is sooner.
+func sleepUntilDone(ctx context.Context) sys.Nanosleep {
+	return func(ns int64) {
+		if ns <= 0 {
+			return
+		}
+		t := time.NewTimer(time.Duration(ns))
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+		}
+	}
+}
+
 // runInstance starts a fresh instance of the compiled module and returns when it has exited,
 // been closed, or failed to start: _start is where a wasip1 program begins.
 func runInstance(ctx context.Context, img *wasmImage, sp spec, stdin io.Reader, stdout io.Writer) error {
@@ -308,7 +323,9 @@ func runInstance(ctx context.Context, img *wasmImage, sp spec, stdin io.Reader, 
 		// a token would draw the same token forever. docs/addons-panel.md.
 		WithSysWalltime().
 		WithSysNanotime().
-		WithSysNanosleep().
+		// The sleep is the real one too, but one Stop can end: WithSysNanosleep is time.Sleep, and a
+		// module asleep for an hour would hold Stop, and the daemon's own stop, for that hour.
+		WithNanosleep(sleepUntilDone(ctx)).
 		WithRandSource(crand.Reader).
 		WithArgs(append([]string{filepath.Base(sp.Path)}, sp.Args...)...)
 	for _, kv := range sp.Env {
@@ -318,7 +335,7 @@ func runInstance(ctx context.Context, img *wasmImage, sp spec, stdin io.Reader, 
 	}
 	m, err := img.r.InstantiateModule(ctx, img.cm, env)
 	if m != nil {
-		defer m.Close(ctx) // the instance's memory goes with it; the decode stays for the next
+		defer m.Close(context.Background()) // not ctx: Stop has ended that one; the instance's memory goes with it; the decode stays for the next
 	}
 	var exit *sys.ExitError
 	if errors.As(err, &exit) {

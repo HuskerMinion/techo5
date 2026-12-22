@@ -188,6 +188,10 @@ echod (dependency)
   github.com/pion/opus — MIT License, Copyright (c) 2018 (the MIT terms as quoted above)
   Opus decoding for Ogg Opus streams (feature/media) and Sendspin audio.
 
+echod (dependency, TECHO5 Panel only)
+  github.com/tetratelabs/wazero v1.12.0 — Apache License 2.0, Copyright 2020-2023 wazero authors
+  Runs add-ons on the Panel as WebAssembly modules (feature/addons).
+
 echod (findings)
   EchoMuse, https://github.com/wilbowes/EchoMuse — MIT License, Copyright (c) 2026 Wil Bowes
   The Echo 2nd gen's parametric EQ (echod/internal/lib/asp/peq.go) uses the vendor's own filter

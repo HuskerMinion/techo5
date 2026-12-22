@@ -104,5 +104,5 @@ one Panel binary works on every device it supports.
 
 The research behind the choice — why exec is impossible on Android 10+, why the alternatives
 (termux-style, a second process, a VM) do not fit an app — was argued out with a standalone
-prototype before any of this was written; the argument is in `COORDINATION-android-addons.md` and
-the prototype lives beside it.
+prototype before any of this was written:
+see [#1030](https://github.com/HuskerMinion/techo5/issues/1030).

@@ -5,6 +5,7 @@ package addons
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,7 +25,6 @@ type miniType struct{ params, results []byte }
 
 var (
 	miniI32 = []byte{0x7f}
-	miniI64 = []byte{0x7e}
 )
 
 // miniImport is one wasip1 import; its index in the module is its index in the imports list.
@@ -252,6 +252,48 @@ func TestWasmRealSleep(t *testing.T) {
 	}
 	if elapsed > time.Duration(nSleeps)*each*3 {
 		t.Errorf("%d sleeps of %v took %v: far past the sleep it was asked for", nSleeps, each, elapsed)
+	}
+}
+
+// A module asleep for a minute ends as soon as it is stopped, not when it would have woken.
+func TestWasmStopEndsASleep(t *testing.T) {
+	sub := make([]byte, 48) // as in TestWasmRealSleep
+	binary.LittleEndian.PutUint64(sub[24:], uint64(time.Minute))
+	var c miniCode
+	c.i32(1024)
+	c.i32(2048)
+	c.i32(1)
+	c.i32(2100)
+	c.call(0)
+	c.drop()
+	c.i32(0)
+	c.call(1)
+	code := miniWasm([]miniType{
+		{params: []byte{0x7f, 0x7f, 0x7f, 0x7f}, results: miniI32}, // poll_oneoff
+		{params: miniI32}, // proc_exit
+	}, []miniImport{{"poll_oneoff", 0}, {"proc_exit", 1}}, miniOneLocal, c.Bytes(),
+		map[uint32][]byte{1024: sub})
+	path := filepath.Join(t.TempDir(), "asleep.wasm")
+	if err := os.WriteFile(path, code, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { finishWasm(path) })
+	p, err := runWasm(spec{ID: "asleep", Path: path, MemoryMB: 8, Out: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = p.Wait(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the module was gone before it was stopped")
+	case <-time.After(200 * time.Millisecond):
+	}
+	p.Stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stopping a sleeping module waited for its sleep")
 	}
 }
 
