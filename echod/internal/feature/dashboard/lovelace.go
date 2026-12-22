@@ -91,19 +91,13 @@ func (l *lovelaceSource) load(ctx context.Context, live *hass.Live) (needs, erro
 	if sections, ok := view["sections"].([]any); ok {
 		for _, s := range sections {
 			if sm, ok := s.(raw); ok {
-				if asRooms {
-					if r := c.roomOf(sm); r != nil {
-						rooms = append(rooms, *r)
-					}
+				nodes, r := c.section(sm, asRooms)
+				if r != nil {
+					rooms = append(rooms, *r)
 				}
-				nodes := c.cards(sm["cards"])
-				if len(nodes) == 0 {
-					continue
+				if len(nodes) > 0 {
+					sects = append(sects, nodes)
 				}
-				if vis := c.conditions(sm["visibility"], ""); len(vis) > 0 {
-					nodes = []node{condNode{conds: vis, child: group(nodes)}}
-				}
-				sects = append(sects, nodes)
 			}
 		}
 	}
@@ -235,6 +229,42 @@ func (t textRef) get(rendered map[int]string) string {
 		return strings.TrimSpace(rendered[t.template])
 	}
 	return t.plain
+}
+
+// section compiles a section of a sections view: its cards, nil when it draws none, and with asRooms
+// the room it is, nil for none. Each card is compiled once, for the cards and the room alike:
+// compiling a card asks for its templates, forecasts and pictures, and a second time would ask for
+// them all twice.
+func (c *compiler) section(sm raw, asRooms bool) ([]node, *roomNode) {
+	compiled := c.cardsEach(sm["cards"])
+	vis := c.conditions(sm["visibility"], "")
+	var r *roomNode
+	if asRooms {
+		r = c.roomOf(sm, compiled, vis)
+	}
+	var nodes []node
+	for _, n := range compiled {
+		if n != nil {
+			nodes = append(nodes, n)
+		}
+	}
+	if len(nodes) > 0 && len(vis) > 0 {
+		nodes = []node{condNode{conds: vis, child: group(nodes)}}
+	}
+	return nodes, r
+}
+
+// cardsEach compiles each of a list of cards, in order: one node for each item, nil for one that draws
+// nothing or is not a card.
+func (c *compiler) cardsEach(v any) []node {
+	list, _ := v.([]any)
+	out := make([]node, len(list))
+	for i, item := range list {
+		if card, ok := item.(raw); ok {
+			out[i] = c.card(card)
+		}
+	}
+	return out
 }
 
 func (c *compiler) cards(v any) []node {

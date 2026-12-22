@@ -22,7 +22,7 @@ func compileRooms(t *testing.T, view string) *lovelaceSource {
 	l := &lovelaceSource{}
 	c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
 	for _, s := range v["sections"].([]any) {
-		if r := c.roomOf(s.(raw)); r != nil {
+		if _, r := c.section(s.(raw), true); r != nil {
 			l.roomNodes = append(l.roomNodes, *r)
 		}
 	}
@@ -277,5 +277,41 @@ func TestTheDevicesOwnRoomIsHere(t *testing.T) {
 	}
 	if sameName("", "") || !sameName("Living Room", "living_room") || sameName("Office", "Office 2") {
 		t.Error("sameName")
+	}
+}
+
+// A section read as a room is compiled once: what its cards ask of Home Assistant (a template, a
+// forecast, a picture) is asked once, as it is with the cards layout alone.
+func TestASectionReadAsARoomAsksOnce(t *testing.T) {
+	var sm raw
+	if err := json.Unmarshal([]byte(`{"type": "grid", "cards": [
+	  {"type": "heading", "heading": "{{ 'Office' }}"},
+	  {"type": "tile", "entity": "light.desk"},
+	  {"type": "grid", "cards": [
+	    {"type": "tile", "entity": "light.lamp"},
+	    {"type": "weather-forecast", "entity": "weather.home", "forecast_type": "daily"},
+	    {"type": "picture", "image": "/local/office.jpg"}
+	  ]}
+	]}`), &sm); err != nil {
+		t.Fatal(err)
+	}
+	asked := func(asRooms bool) needs {
+		c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+		nodes, r := c.section(sm, asRooms)
+		if len(nodes) == 0 || (r != nil) != asRooms {
+			t.Fatalf("asRooms %v: %d cards, room %v", asRooms, len(nodes), r)
+		}
+		return c.need
+	}
+	cards, rooms := asked(false), asked(true)
+	if len(rooms.templates) != len(cards.templates) || len(rooms.forecasts) != len(cards.forecasts) ||
+		len(rooms.pictures) != len(cards.pictures) {
+		t.Errorf("as rooms: %d templates, %d forecasts, %d pictures; as cards %d, %d, %d",
+			len(rooms.templates), len(rooms.forecasts), len(rooms.pictures),
+			len(cards.templates), len(cards.forecasts), len(cards.pictures))
+	}
+	if len(cards.templates) != 1 || len(cards.forecasts) != 1 || len(cards.pictures) != 1 {
+		t.Errorf("as cards: %d templates, %d forecasts, %d pictures, want one of each",
+			len(cards.templates), len(cards.forecasts), len(cards.pictures))
 	}
 }

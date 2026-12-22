@@ -107,25 +107,23 @@ type badge struct {
 	state, name bool
 }
 
-// roomOf compiles a section as a room, nil for a section without a heading card, which is no room.
-func (c *compiler) roomOf(section raw) *roomNode {
+// roomOf makes a section a room, nil for a section without a heading card, which is no room. compiled
+// is its cards as the cards layout compiled them, one for each (cardsEach), and vis its visibility: the
+// room is made of them rather than compiling the section a second time.
+func (c *compiler) roomOf(section raw, compiled []node, vis []cond) *roomNode {
 	cards, _ := section["cards"].([]any)
 	var r *roomNode
 	var big []node
 	var small node
-	for _, item := range cards {
+	for i, item := range cards {
 		card, ok := item.(raw)
-		if !ok {
+		if !ok || i >= len(compiled) {
 			continue
 		}
 		kind := str(card, "type")
 		switch {
 		case kind == "heading" && r == nil:
-			title := str(card, "heading")
-			if title == "" {
-				title = str(card, "title")
-			}
-			r = &roomNode{name: c.render(title, "")}
+			r = &roomNode{name: headingText(compiled[i])}
 			// Home Assistant took badges as entities before 2024.11, and still reads them, after the
 			// badges, as it moves them over.
 			for _, key := range []string{"badges", "entities"} {
@@ -144,20 +142,32 @@ func (c *compiler) roomOf(section raw) *roomNode {
 				}
 			}
 		case entityCards[kind]:
-			if n := c.card(card); n != nil {
+			if n := compiled[i]; n != nil {
 				big = append(big, n)
 			}
 		case (kind == "grid" || kind == "horizontal-stack") && small == nil:
-			small = c.card(card)
+			small = compiled[i]
 		}
 	}
 	if r == nil {
 		return nil
 	}
 	r.big, r.small = big, small
-	r.vis = c.conditions(section["visibility"], "")
+	r.vis = vis
 	r.bg = sectionBackground(section["background"])
 	return r
+}
+
+// headingText is the words of a compiled heading card, the room's name: the heading's own, under the
+// card's visibility if it has any (a room is named whether or not its heading shows).
+func headingText(n node) textRef {
+	if cn, ok := n.(condNode); ok {
+		n = cn.child
+	}
+	if h, ok := n.(headingNode); ok {
+		return h.text
+	}
+	return textRef{}
 }
 
 // badgeOf compiles one heading badge: an entity's (a bare entity id, or type entity) or a button's.
