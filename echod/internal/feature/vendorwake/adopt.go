@@ -119,6 +119,7 @@ type Options struct {
 	Words       []string         // words to copy besides Alexa (folder names such as COMPUTER), each once (keywords.Pick); the words the store already holds are kept when the source has them
 	DropWords   []string         // words the store holds that this copy lets go of
 	DryRun      bool             // validate and plan without writing to StoreDir
+	FromFile    bool             // the source is a file the owner brought, not the unit's own Fire OS: the copy is kept over boots
 	MaxBytes    int64            // maximum total adopted bytes; defaults to DefaultMaxBytes when <= 0
 	Inspector   ELFInspector     // defaults to the bounded ELF reader when nil
 	TECHO5Build string           // current TECHO5 build identifier (layout.VersionString()), recorded in the manifest; callers pass it
@@ -188,6 +189,28 @@ type plannedFile struct {
 // closure, the 32-bit bionic linker, and the requested ALEXA keyword model sets
 // into <StoreDir>/vendor-wake as a mini root for the helper's chroot.
 func Adopt(opts Options) (Result, error) {
+	res, err := adopt(opts)
+	if err == nil && res.Found && opts.FromFile && !opts.DryRun {
+		stopFollowingFireOS(opts.StoreDir)
+	}
+	return res, err
+}
+
+// followFireOSName is the store file with which a Dot's boot script copies the engine from the unit's own Fire
+// OS again whenever the copy differs from it (techo5-vendor-wake-adopt touches it).
+const followFireOSName = "vendor-wake.on"
+
+// stopFollowingFireOS keeps an engine the owner brought from a file: the next boot would put the unit's own
+// back, which may be the one that did not work (#866). Copying from the unit's Fire OS again turns it on again.
+func stopFollowingFireOS(storeDir string) {
+	if err := os.Remove(filepath.Join(filepath.Clean(storeDir), followFireOSName)); err == nil {
+		slog.Info("vendor-wake: the engine from the file is kept; no longer copied from this unit's Fire OS at boot")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("vendor-wake: the next boot may copy this unit's own engine over the one from the file", "err", err)
+	}
+}
+
+func adopt(opts Options) (Result, error) {
 	if opts.SystemDir == "" {
 		return Result{}, errors.New("system directory is required")
 	}

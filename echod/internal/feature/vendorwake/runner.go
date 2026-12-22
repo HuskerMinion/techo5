@@ -405,6 +405,28 @@ const (
 	dropLogInterval = time.Minute
 )
 
+// namelessCap is how many reports with no keyword, and not one with, before the engine is given up on. Fire
+// OS 6.5.5.9's (NS6559, #866) hears the word but names it nowhere this helper reads, so it never wakes.
+// What the engine does decides, not its age: the Echo 2nd gen's (NS6563) is as old and works.
+const namelessCap = 10
+
+var errNameless = errors.New("the engine reports words without saying which")
+
+// crashedItself is whether a helper died of its own code, as Fire OS 6.5.4's engine does before it is ready
+// (#866), rather than the sandbox failing to start it, which another copy of the engine would not mend.
+func crashedItself(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "segmentation fault") || strings.Contains(err.Error(), "illegal instruction"))
+}
+
+// newerEngine is why this copy of the engine is no use and what to do, for the owner.
+func (r *Runner) newerEngine(what string) string {
+	from := ""
+	if m, ok := readManifestMeta(r.store); ok && m.BuildID != "" {
+		from = " (Fire OS " + m.BuildID + ")"
+	}
+	return "this copy of Amazon's engine" + from + " " + what + ". Copy it from a newer full Fire OS update file for this model"
+}
+
 // startSettle is how long a new Runner waits before it copies or spawns (a variable for tests).
 var startSettle = 300 * time.Millisecond
 
@@ -424,23 +446,24 @@ var newDropTicker = func(d time.Duration) (<-chan time.Time, func()) {
 // once (one helper, a decoder per word): adopted if need be, sandboxed, restarted when it stops. Feed and
 // Heard never block.
 type Runner struct {
-	store, locale string
-	words         []string
-	frames        chan []int16
-	heard         []atomic.Bool               // per word, in words' order
-	endedAt       []atomic.Pointer[time.Time] // per word: when the word last heard ended (EndedAt), nil when not known
-	heardStop     []atomic.Bool
-	wordFailure   []atomic.Pointer[string] // per word: why it could not be listened for
-	ready         atomic.Bool
-	dropped       atomic.Uint64
-	stalled       atomic.Uint64
-	sent          atomic.Uint64
-	activeLocale  atomic.Pointer[string]
-	failure       atomic.Pointer[string]
-	wakeLog       wakeLog // used only by the run goroutine
-	cancel        context.CancelFunc
-	done          chan struct{}
-	pool          sync.Pool
+	store, locale  string
+	words          []string
+	frames         chan []int16
+	heard          []atomic.Bool               // per word, in words' order
+	endedAt        []atomic.Pointer[time.Time] // per word: when the word last heard ended (EndedAt), nil when not known
+	heardStop      []atomic.Bool
+	wordFailure    []atomic.Pointer[string] // per word: why it could not be listened for
+	ready          atomic.Bool
+	started, named bool // whether any helper came up, and any report had a keyword (the run goroutine's)
+	dropped        atomic.Uint64
+	stalled        atomic.Uint64
+	sent           atomic.Uint64
+	activeLocale   atomic.Pointer[string]
+	failure        atomic.Pointer[string]
+	wakeLog        wakeLog // used only by the run goroutine
+	cancel         context.CancelFunc
+	done           chan struct{}
+	pool           sync.Pool
 }
 
 // Start begins adopting (when needed) and running the engine for words (folder names such as ALEXA and
@@ -661,6 +684,11 @@ func (r *Runner) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errNameless) {
+			slog.Error("vendor wake: the engine's reports have no keyword", "reports", namelessCap)
+			r.fail(r.newerEngine("hears words but can't say which"))
+			return
+		}
 		now := time.Now()
 		if now.Sub(started) > crashWindow {
 			crashes, pause = nil, backoffMin
@@ -672,6 +700,11 @@ func (r *Runner) run(ctx context.Context) {
 			}
 		}
 		crashes = append(kept, now)
+		if len(crashes) >= crashCap && !r.started && crashedItself(err) {
+			slog.Error("vendor wake: the engine never started", "tries", len(crashes), "last", err)
+			r.fail(r.newerEngine("doesn't start here"))
+			return
+		}
 		if len(crashes) >= crashCap {
 			r.fail(fmt.Sprintf("Amazon's engine stopped %d times in %v (last: %v)", len(crashes), crashWindow, err))
 			return
@@ -774,6 +807,8 @@ func (r *Runner) once(ctx context.Context, words []WordSet) error {
 		return err
 	}
 	defer h.Close()
+	r.started = true
+	nameless, _ := h.(interface{ DroppedInvalidKeywords() uint64 })
 	// A detection the last helper made as it stopped is not this one's: it would wake the device the
 	// moment this helper is ready.
 	for i := range r.words {
@@ -806,6 +841,7 @@ func (r *Runner) once(ctx context.Context, words []WordSet) error {
 			if !ok {
 				return errors.New("the helper ended its output")
 			}
+			r.named = true
 			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the set's own
 			// word wakes: each set also spots STOP right after its word, which is handled as "<word>, stop"
 			// rather than a second wake (wordGate).
@@ -851,6 +887,10 @@ func (r *Runner) once(ctx context.Context, words []WordSet) error {
 				r.wakeLog.wake(d, usable, repeats, now)
 			}
 		case f := <-r.frames:
+			if !r.named && nameless != nil && nameless.DroppedInvalidKeywords() >= namelessCap {
+				r.pool.Put(&f)
+				return errNameless
+			}
 			n := uint64(len(f))
 			err := h.Write(f)
 			r.pool.Put(&f)

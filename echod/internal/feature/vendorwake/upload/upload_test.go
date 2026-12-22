@@ -416,6 +416,11 @@ func TestRunAdoptSuccess(t *testing.T) {
 	storeDir := newTestStore(t)
 
 	img := buildValidSystemTar(t, "cronos", "7500123", "PS7500/123", "de-DE")
+	// A Dot copying its own Fire OS's engine at boot: an engine from a file ends that (#866).
+	follow := filepath.Join(storeDir, "vendor-wake.on")
+	if err := os.WriteFile(follow, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	job := newTestJob(t, ctx, &fakeTransport{data: img}, int64(len(img)))
 
@@ -431,6 +436,9 @@ func TestRunAdoptSuccess(t *testing.T) {
 		t.Fatalf("RunWithHooks: %v", err)
 	}
 	assertStagingEmpty(t, stagingRoot)
+	if _, err := os.Lstat(follow); !os.IsNotExist(err) {
+		t.Errorf("vendor-wake.on is still there (%v): the next boot would copy the unit's own engine back", err)
+	}
 
 	if !res.Found {
 		t.Fatal("Result.Found = false, want true")

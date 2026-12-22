@@ -2231,6 +2231,14 @@ Amazon's engine, to add the words there.
 
 An encrypted backup, or a file with no engine in it, is refused too. Nothing is kept from a refused file.
 
+#### When it never wakes
+
+Some older Fire OS engines don't work with TECHO5. One from Fire OS 6.5.5.9 heard "Alexa" but never woke a
+Show 8 1st gen, and one from 6.5.4 crashed on an Echo Dot 3. The device then turns the word off, and
+**Wake word problem** in Home Assistant says to copy the engine from a newer file.
+
+Use Amazon's full update file for the same model, with a newer Fire OS. 6574.1 worked on that Show 8.
+
 #### What ends up on the device
 
 Only the engine and the models you need: the "Alexa" models for US English and the device's language,
