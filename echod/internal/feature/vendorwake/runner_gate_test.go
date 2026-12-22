@@ -271,6 +271,9 @@ func TestWordEnd(t *testing.T) {
 		{"positions unusable", false, 10000 * ms, 10150 * ms, 0, -1},
 		{"ahead of the audio", true, 10151 * ms, 10150 * ms, 0, -1},
 		{"long past", true, 1000 * ms, 10150 * ms, 0, -1},
+		{"at the limit", true, 10000 * ms, 10600 * ms, 0, maxEndAge},
+		{"past the limit", true, 10000 * ms, 10600*ms + 1, 0, -1},
+		{"near zero, so long ago that the time wraps round to 100 ms", true, 0, 18446744074 + 100*ms, 0, -1},
 	} {
 		got := wordEnd(l.usable, l.end, l.fed, l.queued, now)
 		switch {

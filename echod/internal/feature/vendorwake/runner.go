@@ -556,10 +556,12 @@ func wordEnd(usable bool, end, fed, queued uint64, now time.Time) *time.Time {
 	if !usable || end > fed {
 		return nil
 	}
-	age := time.Duration(fed-end+queued) * time.Second / sandbox.SampleRate
-	if age > maxEndAge {
+	// Compared as samples: as a time, an end near zero after a week of audio would overflow.
+	behind := fed - end + queued
+	if behind > uint64(maxEndAge*sandbox.SampleRate/time.Second) {
 		return nil
 	}
+	age := time.Duration(behind) * time.Second / sandbox.SampleRate
 	at := now.Add(-age)
 	return &at
 }
