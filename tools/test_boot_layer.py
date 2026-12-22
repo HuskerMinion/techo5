@@ -1218,7 +1218,7 @@ class WatchdogHandover(unittest.TestCase):
                 with open(os.path.join(root, 'device.conf')) as f:
                     if 'WATCHDOG_HANDOVER=1\n' in f.read():
                         have.add(os.path.relpath(root, LINUX).split(os.sep)[0])
-        self.assertEqual(have, {'cronos618', 'rook618'})
+        self.assertEqual(have, {'cronos618', 'checkers618', 'rook618'})
 
     def test_the_hand_over_is_the_last_step_before_the_exec(self):
         with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run')) as f:

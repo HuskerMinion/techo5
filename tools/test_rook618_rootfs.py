@@ -175,7 +175,7 @@ class Rook618(unittest.TestCase):
         self.assertIn('"$board" = rook618', gpu.group(1))
         self.assertIn('if [ -z "$board" ]; then\n\tG=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm-kbase.tar.gz', dep)
         # the late KERNEL_IMAGE board list takes the Spot on 6.18 too (S6)
-        self.assertIn("athena|skylight|thinksmart|cronos618|rook618) ;;", dep)
+        self.assertIn("athena|skylight|thinksmart|cronos618|checkers618|rook618) ;;", dep)
 
     def _kernel_step(self, td, board, kid_build="4242", img_build="4242", check_rc=0, kid_name="kernel-build"):
         """deploy-rootfs.sh's KERNEL_IMAGE step alone: a synthetic boot image, the kernel id (rook618) or module
@@ -306,7 +306,7 @@ class Rook618(unittest.TestCase):
                 self.assertNotIn("rook618", p.read_text(errors="ignore"), p)
         # the cronos618 build is as it was: modules, its own key
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        self.assertIn('if [ "$board" = cronos618 ]; then\n\t[ -n "${MODULES_TGZ:-}" ]', dep)
+        self.assertIn('if [ "$board" = cronos618 ] || [ "$board" = checkers618 ]; then\n\t[ -n "${MODULES_TGZ:-}" ]', dep)
         self.assertIn("T5_ROOTFS_KEY=arm-cronos618", (LINUX / "cronos618/overlay/etc/techo5/device.conf").read_text())
 
 

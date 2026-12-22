@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Offline checks for the Echo Show 5 1st gen (checkers) 6.18 root filesystem (tools/linux/checkers618).
+
+    python3 -B tools/test_checkers618_rootfs.py
+
+Covers: device.conf and the mdev rules, build-rootfs.sh's refusals, and whole deploy-rootfs.sh runs on a copy of the
+tree with made-up programs: a checkers618 build stops for every missing part and checks the finished tarball, while
+the other boards' builds still go on without their optional parts.
+Nothing here builds a daemon, touches the network or a device.
+"""
+import gzip
+import io
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+LINUX = Path(__file__).resolve().parent / "linux"
+OVER = LINUX / "checkers618" / "overlay"
+
+
+def sh(script, env=None):
+    return subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=env)
+
+
+def write_tar(path, files):
+    with tarfile.open(path, "w:gz") as t:
+        for name, data in files.items():
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+
+
+def names(path):
+    with tarfile.open(path) as t:
+        return sorted(m.name[2:] if m.name.startswith("./") else m.name for m in t if not m.isdir())
+
+
+class Conf(unittest.TestCase):
+    def test_device_conf(self):
+        conf = OVER / "etc/techo5/device.conf"
+        txt = conf.read_text()
+        self.assertNotIn("\r", txt)
+        for line in ("T5_BOARD=checkers618", "T5_ROOTFS_KEY=arm-checkers618", "KERNEL_UPDATE=1", "KERNEL_SLOT_PAIR=1",
+                     "RTC_GUARD=1", "VENDOR_VDEC_STORE=1", "WATCHDOG_HANDOVER=1"):
+            self.assertIn("\n%s\n" % line, txt)
+        self.assertFalse((OVER / "etc/techo5/rtc-proven").exists(), "no checkers has shown its clock yet")
+        r = sh(f'uname() {{ echo 6.18.56-mt8163-show; }}\n. {conf}\n'
+               'echo "$T5_BOARD|$T5_ROOTFS_KEY|$WIFI_MODULE|$BT_MODULE|$HW_WAIT"')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(),
+                         "checkers618|arm-checkers618|/lib/modules/6.18.56-mt8163-show/extra/mt76x8_wlan.ko|modules|"
+                         "/dev/snd/controlC0 /sys/class/backlight/display-backlight/brightness")
+        # the key the 6.18 init of this board checks, and the node the backlight really has
+        self.assertIn("SL_ROOTFS_KEY=arm-checkers618", (LINUX / "mt8163/kernel/sysinit/sysinit-lib.sh").read_text())
+        self.assertIn("display-backlight {", (LINUX / "mt8163/kernel/dts/mt8163-amazon-checkers.dtsi").read_text())
+
+    def test_mdev(self):
+        base = (LINUX / "rootfs/etc/mdev.conf").read_text()
+        mine = (OVER / "etc/mdev.conf").read_text()
+        self.assertTrue(mine.startswith(base), "the checkers618 mdev.conf must start with the shared one")
+        for rule in ("dri/.*", "video[0-9]*", "media[0-9]*", "snd/.*", "Vcodec"):
+            self.assertRegex(mine, r"(?m)^" + re.escape(rule) + r"\s+0:0 \d+$")
+
+    def test_overlay_has_no_blobs(self):
+        files = sorted(str(p.relative_to(OVER)) for p in OVER.rglob("*") if p.is_file())
+        self.assertEqual(files, ["etc/mdev.conf", "etc/techo5/device.conf"])
+
+    def test_build_rootfs_refusals(self):
+        drop = ("KERNEL_IMAGE", "MODULES_TGZ", "ALLOW_NO_KERNEL", "HOST")
+        env = {k: v for k, v in os.environ.items() if k not in drop}
+        script = str(LINUX / "checkers618" / "build-rootfs.sh")
+        self.assertTrue(os.access(script, os.X_OK))
+        r = subprocess.run(["bash", script, "/nonexistent/out.tar.gz"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("rootfs-modules-checkers.tar.gz", r.stderr)
+        r = subprocess.run(["bash", script, "/nonexistent/out.tar.gz"], env=dict(env, MODULES_TGZ="/x/m.tgz"),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("boot-checkers.img", r.stderr)
+
+
+def elf(bits, machine):
+    b = bytearray(64)
+    b[:4] = b"\x7fELF"
+    b[4] = 1 if bits == 32 else 2
+    struct.pack_into("<H", b, 18, machine)
+    return bytes(b)
+
+
+ELF32, ELF64 = elf(32, 40), elf(64, 183)
+# bin/ of a tree with everything built.
+BINS = {
+    "techo5-aec-arm": ELF32, "techo5-librespot-arm": ELF32, "techo5-shairport-sync-arm": ELF32,
+    "techo5-nqptp-arm": ELF32, "techo5-ffmpeg-arm": ELF32, "techo5-ffmpeg-arm64": ELF64,
+    "tailscaled-arm64": ELF64, "tailscaled-arm64.LICENSE": b"BSD\n", "pryon_stream-arm": ELF32,
+    "techo5-gpu-arm": ELF32, "techo5-vdec-arm": ELF32, "techo5-mesa-arm.tar.gz": None,
+}
+MODS = ("mt76x8_wlan.ko", "btmtk.ko", "btmtksdio.ko", "mtk-vcodec-legacy.ko")
+KREL = "6.18.56-mt8163-show"
+
+# Stands for WSL: it lays out the staged files with mkrootfs.sh's own steps (binaries, wake helpers, overlay, Mesa,
+# modules), without Alpine. T5_LOSE names a path that goes missing on the way.
+FAKE_WSL = r'''#!/usr/bin/env python3
+import os, re, shutil, subprocess, sys
+args = sys.argv[1:]
+if "-c" in args:
+    sys.exit(0)
+stage, version = args[-3], args[-2]
+txt = open(os.path.join(stage, "tools/mkrootfs.sh")).read()
+bins = txt[txt.index("# Our binaries and scripts."):txt.index("# The sign-in hotspot's DHCP and DNS")]
+mods = re.search(r'\nif \[ -f "\$IN/inputs/modules.tar.gz" \]; then\n.*?\nfi\n', txt, re.S).group(0)
+R = os.path.join(os.environ["T5_FAKE"], "root")
+shutil.rmtree(R, ignore_errors=True)
+for d in ("etc/techo5", "usr/share/licenses/wireless-regdb", "lib/firmware"):
+    os.makedirs(os.path.join(R, d))
+for f in ("lib/firmware/regulatory.db", "lib/firmware/regulatory.db.p7s", "usr/share/licenses/wireless-regdb/LICENSE",
+          "etc/group", "etc/passwd"):
+    open(os.path.join(R, f), "w").close()
+script = """set -e
+say() { :; }
+IN=%s
+R=%s
+%s
+cp -r "$IN/overlay/." "$R/"
+[ ! -f "$IN/inputs/techo5-mesa.tar.gz" ] || tar -xzf "$IN/inputs/techo5-mesa.tar.gz" -C "$R"
+%s
+""" % (stage, R, bins, mods)
+r = subprocess.run(["sh", "-c", script], stdout=sys.stderr)
+if r.returncode:
+    sys.exit(r.returncode)
+lose = os.environ.get("T5_LOSE")
+if lose:
+    os.remove(os.path.join(R, lose))
+out = os.path.join(os.environ["T5_FAKE"], "rootfs.tar.gz")
+subprocess.run(["tar", "-czf", out, "-C", R, "."], check=True)
+print(out)
+'''
+
+FAKE_GO = r'''#!/bin/sh
+if [ "$1" = env ]; then echo "$T5_FAKE/goroot"; exit 0; fi
+while [ $# -gt 0 ]; do
+	[ "$1" = -o ] && { echo "go $GOARCH" > "$2"; exit 0; }
+	shift
+done
+exit 1
+'''
+
+
+class Tree:
+    """A copy of the parts of the repository deploy-rootfs.sh reads, with made-up programs in bin/."""
+
+    def __init__(self, td, deploy=None):
+        self.td = Path(td)
+        self.root = self.td / "repo"
+        L = self.root / "tools/linux"
+        L.mkdir(parents=True)
+        for d in ("checkers618", "cronos618", "rook618", "athena", "rootfs", "licenses"):
+            shutil.copytree(LINUX / d, L / d, symlinks=True)
+        for f in ("deploy-rootfs.sh", "slotctl", "bootctl", "techo5-lib.sh", "mkrootfs.sh", "packages-rootfs.txt",
+                  "wsl-build.sh"):
+            shutil.copy(LINUX / f, L / f)
+        if deploy is not None:
+            (L / "deploy-rootfs.sh").write_text(deploy)
+        k = L / "mt8163/kernel"
+        k.mkdir(parents=True)
+        shutil.copy(LINUX / "mt8163/kernel/kernel-build-id.py", k / "kernel-build-id.py")
+        (k / "check-boot.py").write_text("import json, os, sys\n"
+                                         "open(os.environ['T5_FAKE'] + '/checks', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        (self.root / "NOTICE").write_text("notice\n")
+        (self.root / "bin").mkdir()
+        (self.root / "echod").mkdir()
+        inputs = self.root / "inputs"
+        (inputs / "models").mkdir(parents=True)
+        (inputs / "models/word.tflite").write_bytes(b"model")
+        (inputs / "models/word.json").write_bytes(b"{}")
+        (inputs / "apks312").mkdir()
+        for n in ("wpa_supplicant-2.9-r0.apk", "libssl1.1-1.apk", "libcrypto1.1-1.apk"):
+            (inputs / "apks312" / n).write_bytes(b"apk")
+        (inputs / "alpine-minirootfs-3-armv7.tar.gz").write_bytes(b"alpine")
+        for n, data in BINS.items():
+            if data is None:
+                write_tar(self.root / "bin" / n, {"usr/lib/libEGL.so.1": b"egl", "usr/lib/libgbm.so.1": b"gbm"})
+            else:
+                (self.root / "bin" / n).write_bytes(data)
+        fake = self.td / "fakebin"
+        fake.mkdir()
+        for name, text in (("uname", "#!/bin/sh\necho MINGW64_NT-10.0\n"), ("cygpath", '#!/bin/sh\necho "$2"\n'),
+                           ("wsl.exe", FAKE_WSL), ("go", FAKE_GO), ("git", "#!/bin/sh\necho abc1234\n"),
+                           ("depmod", "#!/bin/sh\nexit 0\n")):
+            (fake / name).write_text(text)
+            (fake / name).chmod(0o755)
+        (self.td / "goroot/lib/wasm").mkdir(parents=True)
+        (self.td / "goroot/lib/wasm/wasm_exec.js").write_text("js")
+        self.modules(MODS)
+        k = gzip.compress(b"\0" * 9 + b"Linux version %s (a@b) (clang) #4242 SMP PREEMPT 2026\n" % KREL.encode()) + b"DTB"
+        hdr = bytearray(2048)
+        hdr[0:8] = b"ANDROID!"
+        struct.pack_into("<I", hdr, 8, len(k))
+        struct.pack_into("<I", hdr, 36, 2048)
+        self.img = self.td / "boot.img"
+        self.img.write_bytes(bytes(hdr) + k)
+        self.out = self.td / "out.tar.gz"
+        kid = self.td / "kid.tgz"
+        write_tar(kid, {"etc/techo5/kernel-release": (KREL + "\n").encode(), "etc/techo5/kernel-build": b"4242\n"})
+        self.kid = kid
+
+    def modules(self, mods, build=True):
+        files = {"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in mods}
+        if build:
+            files["etc/techo5/kernel-build"] = b"4242\n"
+        self.mtgz = self.td / "modules.tgz"
+        write_tar(self.mtgz, files)
+
+    def run(self, board, args=None, **env_over):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("HOST", "KERNEL_IMAGE", "KERNEL_ID_TGZ", "MODULES_TGZ", "BUILD_TAGS", "PREBUILT_DAEMON",
+                            "VENDOR_TGZ", "EXTRA_PACKAGES", "TECHO5_INPUTS", "T5_LOSE", "GO")}
+        env.update(PATH="%s:%s" % (self.td / "fakebin", env["PATH"]), T5_FAKE=str(self.td), GO="go",
+                   VERSION="v9.9.9", BUILD_DATE="2026-01-01T00:00:00Z")
+        if board:
+            env["DEVICE_OVERLAY"] = str(self.root / "tools/linux" / board / "overlay")
+        if board in ("checkers618", "cronos618"):
+            env.update(MODULES_TGZ=str(self.mtgz), KERNEL_IMAGE=str(self.img))
+        if board == "rook618":
+            env.update(KERNEL_ID_TGZ=str(self.kid), KERNEL_IMAGE=str(self.img), BUILD_TAGS="spot")
+        env.update(env_over)
+        if self.out.exists():
+            self.out.unlink()
+        return subprocess.run(["bash", str(self.root / "tools/linux/deploy-rootfs.sh")] +
+                              (args if args is not None else ["--out", str(self.out)]),
+                              env=env, capture_output=True, text=True, timeout=120)
+
+
+class CheckersBuild(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.t = Tree(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stops(self, text, board="checkers618", **env):
+        r = self.t.run(board, **env)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn(text, r.stderr)
+        self.assertFalse(self.t.out.exists(), "an image was left behind")
+        return r
+
+    def test_the_whole_image(self):
+        r = self.t.run("checkers618")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        have = names(self.t.out)
+        for f in ("usr/local/bin/techo5-vdec", "usr/local/bin/techo5-gpu", "usr/lib/libEGL.so.1",
+                  "usr/local/bin/techo5-ffmpeg64", "usr/local/bin/techo5-aec", "usr/local/bin/techo5-librespot",
+                  "usr/local/lib/techo5/pryon_stream", "usr/share/techo5/kernel/boot-checkers.img",
+                  "usr/share/techo5/kernel/boot-checkers.img.sha256", "lib/modules/%s/extra/mtk-vcodec-legacy.ko" % KREL,
+                  "etc/techo5/kernel-release", "etc/techo5/kernel-build"):
+            self.assertIn(f, have)
+        self.assertTrue([n for n in have if n.startswith("usr/share/licenses/mesa/")], have)
+        with tarfile.open(self.t.out) as tar:
+            conf = tar.extractfile("./etc/techo5/device.conf").read().decode()
+        self.assertIn("\nT5_BOARD=checkers618\n", conf)
+        # checked as a released checkers image, with its own baseline
+        first = json.loads((self.t.td / "checks").read_text().splitlines()[0])
+        self.assertEqual(first[:3], ["--board", "checkers", "--system"])
+        self.assertTrue(first[4].endswith("hardening-baseline-checkers-llvm.json"), first)
+
+    def test_every_missing_program_stops_the_build(self):
+        for n in BINS:
+            with self.subTest(n):
+                p = self.t.root / "bin" / n
+                kept = p.read_bytes()
+                p.unlink()
+                r = self.stops("bin/%s (" % n)
+                self.assertNotIn("== building", r.stdout, "found only after the build had started")
+                p.write_bytes(kept)
+
+    def test_several_missing_parts_are_all_named(self):
+        for n in ("techo5-vdec-arm", "techo5-gpu-arm", "techo5-mesa-arm.tar.gz"):
+            (self.t.root / "bin" / n).unlink()
+        r = self.stops("no optional parts")
+        for n in ("tools/vdec/build.sh", "tools/gpu/build.sh", "tools/linux/build-mesa.sh"):
+            self.assertIn(n, r.stderr)
+
+    def test_missing_models_and_modules_stop_the_build(self):
+        (self.t.root / "inputs/models/word.tflite").unlink()
+        self.stops("wake word models")
+        (self.t.root / "inputs/models/word.tflite").write_bytes(b"model")
+        for m in MODS:
+            with self.subTest(m):
+                self.t.modules([x for x in MODS if x != m])
+                self.stops("extra/%s in MODULES_TGZ" % m)
+        self.t.modules(MODS, build=False)
+        self.stops("kernel's id")
+        self.stops("rootfs-modules-checkers.tar.gz", MODULES_TGZ=str(self.t.td / "no-such.tgz"))
+        self.t.modules(MODS)
+        self.stops("KERNEL_IMAGE=", KERNEL_IMAGE=str(self.t.td / "no-such.img"))
+
+    def test_a_part_lost_while_the_image_is_made_stops_the_build(self):
+        for f in ("usr/local/bin/techo5-vdec", "usr/local/bin/techo5-gpu", "usr/lib/libgbm.so.1",
+                  "usr/local/lib/techo5/vendorwake-exec", "usr/share/techo5/kernel/boot-checkers.img",
+                  "lib/modules/%s/extra/btmtk.ko" % KREL):
+            with self.subTest(f):
+                r = self.stops("the built checkers618 image lacks:", T5_LOSE=f)
+                self.assertIn(f.split("/")[-1], r.stderr)
+
+    def test_without_a_kernel_image_when_told(self):
+        r = self.t.run("checkers618", KERNEL_IMAGE="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("usr/share/techo5/kernel/boot-checkers.img", names(self.t.out))
+
+    def test_only_a_tarball_kept_here(self):
+        for args in (["--install"], ["--on-device"], ["--out", str(self.t.out), "--install"]):
+            r = self.t.run("checkers618", args=args, HOST="nohost.invalid")
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("--out only", r.stderr)
+
+    def test_the_spot_daemon_is_refused(self):
+        self.stops("BUILD_TAGS must be empty", BUILD_TAGS="spot")
+
+    def test_another_boards_kernel_id_is_refused(self):
+        k = self.t.td / "other.tgz"
+        write_tar(k, dict({"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in MODS},
+                          **{"etc/techo5/kernel-build": b"4243\n"}))
+        self.stops("not from the same build", MODULES_TGZ=str(k))
+
+    def test_an_unknown_618_board_is_refused(self):
+        conf = self.t.root / "tools/linux/checkers618/overlay/etc/techo5/device.conf"
+        conf.write_text(conf.read_text().replace("T5_BOARD=checkers618", "T5_BOARD=crown618"))
+        self.stops("unknown 6.18 board 'crown618'")
+
+
+class OtherBoardsUnchanged(unittest.TestCase):
+    """The boards that were here before still build without their optional parts, as they did."""
+
+    def test_cronos618_and_rook618_go_on_without_optional_parts(self):
+        optional = ("techo5-aec-arm", "techo5-librespot-arm", "techo5-gpu-arm", "techo5-mesa-arm.tar.gz",
+                    "techo5-vdec-arm")
+        with tempfile.TemporaryDirectory() as td:
+            t = Tree(td)
+            for n in optional:
+                (t.root / "bin" / n).unlink()
+            r = t.run("cronos618")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("== no video decoder helper", r.stdout)
+            self.assertIn("== no GPU helper", r.stdout)
+            have = names(t.out)
+            self.assertIn("usr/share/techo5/kernel/boot-cronos.img", have)
+            self.assertNotIn("usr/local/bin/techo5-vdec", have)
+            r = t.run("rook618")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("== no GPU helper", r.stdout)
+            self.assertIn("usr/share/techo5/kernel/boot-rook.img", names(t.out))
+
+    def test_cronos618_still_takes_its_parts(self):
+        with tempfile.TemporaryDirectory() as td:
+            t = Tree(td)
+            r = t.run("cronos618")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            have = names(t.out)
+            for f in ("usr/local/bin/techo5-vdec", "usr/local/bin/techo5-gpu", "usr/local/bin/techo5-ffmpeg64",
+                      "usr/local/lib/techo5/pryon_stream"):
+                self.assertIn(f, have)
+            checks = json.loads((t.td / "checks").read_text().splitlines()[0])
+            self.assertEqual(checks[:3], ["--board", "cronos", "--system"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
