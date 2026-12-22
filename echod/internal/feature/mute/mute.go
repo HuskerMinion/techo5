@@ -80,6 +80,9 @@ type Mute struct {
 
 	// store is where save writes, unless a test stands in for it: the setting.
 	store func(saved bool)
+
+	// storeButton is where save writes who muted, unless a test stands in for it: the setting.
+	storeButton func(byButton bool)
 }
 
 var (
@@ -218,6 +221,10 @@ func (m *Mute) Restore(c config.Config) {
 	was, err := m.line.Get()
 	if err != nil {
 		slog.Error("reading mute state failed", "err", err)
+		// A mute made with the button still comes back, in hardware or in software.
+		if m.restoreButtonMute(c.Microphone.MutedByButton) {
+			m.sw.Set(true)
+		}
 		return
 	}
 
@@ -234,6 +241,7 @@ func (m *Mute) Restore(c config.Config) {
 			slog.Error("setting mute failed", "muted", want, "err", err)
 		}
 	}
+	m.restoreButtonMute(c.Microphone.MutedByButton)
 	m.settled(false)
 	slog.Info("restored", "what", "microphone mute", "muted", m.sw.Get(), "asked", want)
 
@@ -607,13 +615,90 @@ func (m *Mute) save(muted bool) {
 	if line, ok := m.line.(interface{ Saved() bool }); ok {
 		saved = line.Saved()
 	}
+	byButton, latch := m.latchedNow()
+	if _, is := m.line.(buttonLatch); is && !latch && muted && !saved {
+		// The latch could not be read, but the line read muted with no software mute under it: the
+		// mute is the latch's.
+		byButton, latch = true, true
+	}
+	m.persist(saved, byButton, latch)
+}
+
+// persist writes the mute, and who made it where the line has a button latch to tell by, in one write.
+func (m *Mute) persist(saved, byButton, latch bool) {
 	if m.store != nil {
 		m.store(saved)
+		if latch && m.storeButton != nil {
+			m.storeButton(byButton)
+		}
 		return
 	}
-	if err := config.Set().Microphone().Muted(saved); err != nil {
+	var err error
+	if latch {
+		err = config.Set().Microphone().MuteState(saved, byButton)
+	} else {
+		err = config.Set().Microphone().Muted(saved)
+	}
+	if err != nil {
 		slog.Error("saving mute state failed", "err", err)
 	}
+}
+
+// buttonLatch is a line whose button latch reads apart from the rest of it and that software can set
+// again where the board has the line for it (the Echo Dot 4th gen's MUTE_SET); SetLatch's first answer
+// says whether it has.
+type buttonLatch interface {
+	Latched() (bool, error)
+	SetLatch() (bool, error)
+}
+
+// latchedNow is who muted, for saving beside the mute: whether the button's latch is on now. The
+// second answer is false where the line has no latch to read apart, or it cannot be read.
+func (m *Mute) latchedNow() (byButton, ok bool) {
+	line, is := m.line.(buttonLatch)
+	if !is {
+		return false, false
+	}
+	latched, err := line.Latched()
+	if err != nil {
+		slog.Error("reading the mute latch failed", "err", err)
+		return false, false
+	}
+	return latched, true
+}
+
+// restoreButtonMute puts a mute made with the button back in hardware when the latch did not survive
+// the device going off: a reboot keeps it, a power cut does not. Where the board cannot set the
+// latch nothing changes; where setting it fails the microphones are cut in software instead, so a
+// Dot muted with the button never comes back live.
+//
+// It reports whether it cut the microphones in software.
+func (m *Mute) restoreButtonMute(byButton bool) (cutInSoftware bool) {
+	line, ok := m.line.(buttonLatch)
+	if !ok || !byButton {
+		return false
+	}
+	if latched, err := line.Latched(); err == nil && latched {
+		return false
+	}
+	can, err := line.SetLatch()
+	switch {
+	case !can:
+		return false
+	case err != nil:
+		slog.Error("microphone mute: setting the button's mute again failed; cutting the microphones in software", "err", err)
+		if err := m.line.Set(true); err != nil {
+			slog.Error("setting mute failed", "muted", true, "err", err)
+		}
+		// Saved, and still as the button's: capture seeds the software mute from the saved one when it
+		// opens (privacy.Seed, after this), which would lift an unsaved one, and the next start tries
+		// the latch again.
+		m.persist(true, true, true)
+		return true
+	default:
+		slog.Info("microphone mute: the button's mute put back in hardware after the power was off")
+	}
+	return false
 }
 
 // pollInterval is how often await looks while it waits.

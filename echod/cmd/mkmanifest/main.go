@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -42,9 +43,12 @@ func main() {
 		// The Echo Dot 5th gen (cannoli), likewise ("arm-cannoli", internal/update/arch_cannoli.go).
 		armCannoli    = flag.String("arm-cannoli", "", "the Echo Dot 5th gen build (-tags dot,cannoli), hashed and measured")
 		rootfsCannoli = flag.String("rootfs-arm-cannoli", "", "the Echo Dot 5th gen rootfs tarball, hashed and measured")
-		// The Echo Dot 4th gen (brownie), likewise ("arm-brownie", internal/update/arch_brownie.go).
-		armBrownie    = flag.String("arm-brownie", "", "the Echo Dot 4th gen build (-tags dot,cannoli,brownie), hashed and measured")
-		rootfsBrownie = flag.String("rootfs-arm-brownie", "", "the Echo Dot 4th gen rootfs tarball, hashed and measured")
+		// The Echo Dot 4th gen (brownie), likewise ("arm-brownie" on 4.9, "arm64-brownie" on mainline 6.18;
+		// internal/update/arch_brownie.go).
+		armBrownie         = flag.String("arm-brownie", "", "the Echo Dot 4th gen 32-bit build (-tags dot,cannoli,brownie), hashed and measured")
+		rootfsBrownie      = flag.String("rootfs-arm-brownie", "", "the Echo Dot 4th gen 32-bit rootfs tarball, hashed and measured")
+		arm64Brownie       = flag.String("arm64-brownie", "", "the Echo Dot 4th gen 64-bit 6.18 build (-tags dot,cannoli,brownie), hashed and measured")
+		rootfsArm64Brownie = flag.String("rootfs-arm64-brownie", "", "the Echo Dot 4th gen 64-bit 6.18 rootfs tarball, hashed and measured")
 		// The Echo 4th gen (laser), likewise ("arm-laser", internal/update/arch_laser.go).
 		armLaser    = flag.String("arm-laser", "", "the Echo 4th gen build (-tags dot,cannoli,brownie,laser), hashed and measured")
 		rootfsLaser = flag.String("rootfs-arm-laser", "", "the Echo 4th gen rootfs tarball, hashed and measured")
@@ -52,8 +56,16 @@ func main() {
 		arm64Churro  = flag.String("arm64-churro", "", "the Echo Pop 1st gen build (-tags dot,cannoli,churro), hashed and measured")
 		rootfsChurro = flag.String("rootfs-arm64-churro", "", "the Echo Pop 1st gen rootfs tarball, hashed and measured")
 		// The Echo Spot likewise ("arm-spot", internal/update/arch_spot.go).
-		armSpot    = flag.String("arm-spot", "", "the Echo Spot build (-tags spot), hashed and measured")
-		rootfsSpot = flag.String("rootfs-arm-spot", "", "the Echo Spot rootfs tarball, hashed and measured")
+		// The Echo Dot 4th gen's 6.18 SquashFS image (internal/update/image618.go): published under the key
+		// arm64-brownie618, with the lowest kernel ABI it boots on and what its tree takes on flash.
+		imageBrownie618     = flag.String("rootfs-arm64-brownie618", "", "the Echo Dot 4th gen 6.18 SquashFS image, hashed and measured under arm64-brownie618")
+		minABIBrownie618    = flag.Int("brownie618-min-kernel-abi", 0, "the lowest kernel ABI the 6.18 image boots on (required with -rootfs-arm64-brownie618)")
+		treeFlashBrownie618 = flag.Int64("brownie618-tree-flash-bytes", 0, "what the 6.18 image's unpacked tree takes on flash, measured at release")
+		// The 4.9 tree's flash use, which a unit's first 6.18 update needs to work out the way back (without it the
+		// update is refused). Bytes as the kernel's LZO stores them, not du and not mkfs.ubifs, which compresses harder.
+		treeFlashBrownie = flag.Int64("brownie-tree-flash-bytes", 0, "an upper bound of what the Echo Dot 4th gen 4.9 tree takes on flash (goes with -rootfs-arm-brownie; required with -rootfs-arm64-brownie618)")
+		armSpot          = flag.String("arm-spot", "", "the Echo Spot build (-tags spot), hashed and measured")
+		rootfsSpot       = flag.String("rootfs-arm-spot", "", "the Echo Spot rootfs tarball, hashed and measured")
 		// The 2nd gen Echo Show 8 (athena) runs the Show's arm binary but a rootfs of its own, for
 		// Amazon's kernel and its vendor partition ("arm-athena", internal/update/arch_cronos.go).
 		rootfsAthena = flag.String("rootfs-arm-athena", "", "the Echo Show 8 2nd gen (athena) rootfs tarball, hashed and measured")
@@ -90,28 +102,31 @@ func main() {
 	flag.Parse()
 
 	builds := map[string]string{
-		"arm64":        *arm64,
-		"arm":          *arm,
-		"arm-dot":      *armDot,
-		"arm-donut":    *armDonut,
-		"arm-cannoli":  *armCannoli,
-		"arm-brownie":  *armBrownie,
-		"arm-laser":    *armLaser,
-		"arm64-churro": *arm64Churro,
-		"arm-spot":     *armSpot,
+		"arm64":         *arm64,
+		"arm":           *arm,
+		"arm-dot":       *armDot,
+		"arm-donut":     *armDonut,
+		"arm-cannoli":   *armCannoli,
+		"arm-brownie":   *armBrownie,
+		"arm64-brownie": *arm64Brownie,
+		"arm-laser":     *armLaser,
+		"arm64-churro":  *arm64Churro,
+		"arm-spot":      *armSpot,
 	}
 	rootfses := map[string]string{
-		"arm":           *rootfs,
-		"arm-dot":       *rootfsDot,
-		"arm-donut":     *rootfsDonut,
-		"arm-cannoli":   *rootfsCannoli,
-		"arm-brownie":   *rootfsBrownie,
-		"arm-laser":     *rootfsLaser,
-		"arm64-churro":  *rootfsChurro,
-		"arm-spot":      *rootfsSpot,
-		"arm-athena":    *rootfsAthena,
-		"arm-skylight":  *rootfsSkylight,
-		"arm-cronos618": *rootfsCronos618,
+		"arm":              *rootfs,
+		"arm-dot":          *rootfsDot,
+		"arm-donut":        *rootfsDonut,
+		"arm-cannoli":      *rootfsCannoli,
+		"arm-brownie":      *rootfsBrownie,
+		"arm64-brownie":    *rootfsArm64Brownie,
+		"arm64-brownie618": *imageBrownie618,
+		"arm-laser":        *rootfsLaser,
+		"arm64-churro":     *rootfsChurro,
+		"arm-spot":         *rootfsSpot,
+		"arm-athena":       *rootfsAthena,
+		"arm-skylight":     *rootfsSkylight,
+		"arm-cronos618":    *rootfsCronos618,
 	}
 	if err := withRootfs(rootfses, extraRootfs); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -123,6 +138,11 @@ func main() {
 	}
 	if *expires > 0 {
 		m.Expires = now().Add(*expires).UTC().Truncate(time.Second)
+	}
+	var err error
+	if rootfsExtras, err = brownieExtras(rootfses, *minABIBrownie618, *treeFlashBrownie618, *treeFlashBrownie); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	if err := runDelta(m, *from, builds, rootfses, deltas, assets, *out); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -162,6 +182,27 @@ func (d deltaFiles) Set(v string) error {
 	}
 	d[key] = [2]string{idx, pack}
 	return nil
+}
+
+// rootfsExtra is what a rootfs entry carries beyond its hash and size: the 6.18 image's kernel ABI floor and
+// the flash its tree takes. A package variable so run keeps its signature.
+type rootfsExtra struct {
+	minKernelABI   int
+	treeFlashBytes int64
+}
+
+var rootfsExtras map[string]rootfsExtra
+
+// brownieExtras is what the Echo Dot 4th gen's two entries carry. A release with the 6.18 image but not the 4.9
+// rootfs and its flash size is refused here: every unit on 4.9 would refuse its first 6.18 update.
+func brownieExtras(rootfses map[string]string, minABI618 int, tree618, tree49 int64) (map[string]rootfsExtra, error) {
+	if rootfses["arm64-brownie618"] != "" && (rootfses["arm-brownie"] == "" || tree49 <= 0) {
+		return nil, errors.New("mkmanifest: -rootfs-arm64-brownie618 needs the 4.9 rootfs beside it (-rootfs-arm-brownie) and its -brownie-tree-flash-bytes")
+	}
+	return map[string]rootfsExtra{
+		"arm64-brownie618": {minKernelABI: minABI618, treeFlashBytes: tree618},
+		"arm-brownie":      {treeFlashBytes: tree49},
+	}, nil
 }
 
 // assetFiles collects the repeated -asset flag. A file is named in the manifest under its base name,
@@ -274,7 +315,7 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 		}
 	}
 	if m.Version == "" || from == "" || !hasBuild {
-		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm-laser/-arm64-churro/-arm-spot are required")
+		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-brownie/-arm-laser/-arm64-churro/-arm-spot are required")
 	}
 	if err := checkVersion(m.Version); err != nil {
 		return err
@@ -310,6 +351,9 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 				return err
 			}
 			b.Delta = d
+		}
+		if x, ok := rootfsExtras[arch]; ok {
+			b.MinKernelABI, b.TreeFlashBytes = x.minKernelABI, x.treeFlashBytes
 		}
 		if m.Rootfs == nil {
 			m.Rootfs = make(map[string]update.Binary)

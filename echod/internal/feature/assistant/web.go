@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/radiobrowser"
 )
@@ -260,7 +261,7 @@ func readPage(addr, want string) (string, error) {
 	var answered *pageStatus
 	if r := config.Get().Brain.Reader; r != "" && ((err == nil && len(text) < thinPage) || errors.As(err, &answered)) {
 		if h, rerr := renderPage(r, u); rerr != nil {
-			slog.Info("assistant: the page reader could not read it", "host", u.Host, "err", rerr)
+			slog.Info("assistant: the page reader could not read it", "host", activity.Said(u.Host), "err", rerr)
 		} else if t, d := readable(h); len(t) > len(text) {
 			text, data, err = t, d, nil
 		}

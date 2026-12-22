@@ -3127,7 +3127,7 @@ the world setting stays. Other devices keep their Wi-Fi driver's own setting.
 
 ### Staying on one band
 
-Every few minutes a Show, the Spot, a Skylight or a ThinkSmart View looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
+Every few minutes a Show, the Spot, a Skylight, a ThinkSmart View or a Smart Clock looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
 On a mesh that steers its devices between its own units, the radio it moves to can be one it cannot join: the
 link is gone until it gives up after half a minute, and tries again half an hour later. A song or a stream does
 not ride that out. The Dots don't do this.
@@ -3732,8 +3732,8 @@ the setup connection; try again once Wi-Fi setup has finished.
 Tested on a Show 8 (1st gen, crown) and an Echo Dot 2nd gen (biscuit). It should work on the other
 boards whose Bluetooth is the daemon's — checkers, cronos, athena, the ThinkSmart View, the Spot, the
 Echo 2nd gen, the Dot 3rd gen, the Echo Input and the Echo Dot 5th gen — but not on the Panel, whose
-Bluetooth is Android's, and not yet on the Echo Dot 4th gen, whose Bluetooth does not work yet. The Skylight
-has not been tried.
+Bluetooth is Android's, and not on an Echo Dot 4th gen on the 4.9 system, which has no Bluetooth. The
+Skylight and an Echo Dot 4th gen on Linux 6.18 have not been tried.
 
 ## More
 

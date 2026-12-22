@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * Amazon Echo Dot 4th Gen ("brownie", MediaTek MT8512) device tree for Linux 6.18.
+ *
+ * Derived from Amazon's GPL 4.9 brownie-mt8512 / brownie-mt8512-nand-dvt device
+ * trees and adapted to mainline Linux 6.18 bindings and TECHO5 flash-safety rules:
+ *   - All 8 SPI-NAND partitions are read-only by default and end at 0x1fe00000
+ *     (before the 2 MiB factory BBT tail). Only mt8512-amazon-brownie-rw.dts
+ *     drops read-only on ubi0.
+ *   - Physical I2C2 (i2c@1001e000, pins 68/69) is enabled directly on the AP
+ *     (HiFi DSP left unstarted) for TLV320ADC5140 (0x4c) and TSL2572 (0x39).
+ *   - No earlycon in /chosen/bootargs.
+ */
+/dts-v1/;
+/include/ "mt8512.dtsi"
+
+/ {
+	model = "Amazon Echo Dot 4th Gen (brownie)";
+	compatible = "amazon,brownie",
+		     "amzn,brownie-mt8512-nand-dvt",
+		     "amzn,brownie-mt8512-nand-pvt",
+		     "amzn,brownie-mt8512-nand-mp",
+		     "mediatek,mt8512";
+
+	aliases {
+		serial0 = &uart0;
+		i2c0 = &i2c0;
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+		/* No earlycon: UART earlycon is not confirmed safe on this board. */
+		bootargs = "console=ttyS0,921600n8 loglevel=7 clk_ignore_unused panic=5 rdinit=/init";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x1fa00000>;
+	};
+
+	firmware {
+		optee {
+			compatible = "linaro,optee-tz";
+			method = "smc";
+		};
+	};
+
+	/*
+	 * Firmware and crash-log reservations from mt8512.dtsi + mt8512-amzn.dtsi.
+	 * minirdump@444f0000 (no-map) covers 0x444f0020..0x444f002f, used as the
+	 * BL31 MTK_SIP_KERNEL_BOOT_AARCH64 (0xc2000200) scratch slots for arm64 SMP.
+	 */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		atf-logbuf@42fc0000 {
+			reg = <0 0x42fc0000 0 0x40000>;
+			no-map;
+		};
+
+		atf@43000000 {
+			reg = <0 0x43000000 0 0x30000>;
+			no-map;
+		};
+
+		optee@43030000 {
+			reg = <0 0x43030000 0 0x200000>;
+			no-map;
+		};
+
+		optee-shm@43230000 {
+			reg = <0 0x43230000 0 0x40000>;
+			no-map;
+		};
+
+		ram_console@44400000 {
+			reg = <0 0x44400000 0 0x10000>;
+			no-map;
+		};
+
+		pstore@44410000 {
+			compatible = "ramoops";
+			reg = <0 0x44410000 0 0xe0000>;
+			no-map;
+			console-size = <0x10000>;
+			pmsg-size = <0x10000>;
+			record-size = <0x1000>;
+			ftrace-size = <0x1000>;
+		};
+
+		minirdump@444f0000 {
+			reg = <0 0x444f0000 0 0x10000>;
+			no-map;
+		};
+
+		adsp_mem_region@56000000 {
+			reg = <0 0x56000000 0 0x00f00000>;
+			no-map;
+		};
+	};
+
+	sdio_fixed_3v3: regulator-sdio-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "sdio_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		regulator-always-on;
+	};
+
+	sdio_fixed_1v8_io: regulator-sdio-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "sdio_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		enable-active-high;
+		regulator-always-on;
+	};
+
+	/* MT7663 chip reset on PIN_25_RSTNB (active-low reset, driven high after power-on). */
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&pio 25 1>;	/* GPIO 25 GPIO_ACTIVE_LOW */
+		post-power-on-delay-ms = <200>;
+		power-off-delay-us = <100000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_rst_pins>;
+	};
+
+	/* Ring LED supply enable on GPIO 34 (active-high). */
+	led_power: regulator-led-power {
+		compatible = "regulator-fixed";
+		regulator-name = "led_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 34 0>;		/* GPIO 34 GPIO_ACTIVE_HIGH */
+		startup-delay-us = <10000>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&led_power_pins>;
+	};
+
+	/*
+	 * TLV320ADC5140 reset/enable line on GPIO 17 (active-high = out of reset).
+	 * Kept always-on so the ADC responds at 0x4c on physical I2C2 before and
+	 * independently of ASoC sound-card binding.
+	 */
+	reset_adc: regulator-adc-reset {
+		compatible = "regulator-fixed";
+		regulator-name = "reset_adc";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&pio 17 0>;		/* GPIO 17 GPIO_ACTIVE_HIGH */
+		startup-delay-us = <10000>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&adc_reset_default>;
+	};
+
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		autorepeat;
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_default>;
+
+		volumeup_button: button-volumeup {
+			label = "volumeup";
+			linux,input-type = <1>;		/* EV_KEY */
+			linux,code = <115>;		/* KEY_VOLUMEUP */
+			debounce-interval = <50>;
+			wakeup-source;
+			gpios = <&pio 40 1>;		/* GPIO 40 GPIO_ACTIVE_LOW */
+		};
+
+		volumedown_button: button-volumedown {
+			label = "volumedown";
+			linux,input-type = <1>;		/* EV_KEY */
+			linux,code = <114>;		/* KEY_VOLUMEDOWN */
+			debounce-interval = <50>;
+			wakeup-source;
+			gpios = <&pio 41 1>;		/* GPIO 41 GPIO_ACTIVE_LOW */
+		};
+
+		action_button: button-action {
+			label = "action";
+			linux,input-type = <1>;		/* EV_KEY */
+			linux,code = <138>;		/* KEY_HELP / action */
+			debounce-interval = <50>;
+			wakeup-source;
+			gpios = <&pio 42 1>;		/* GPIO 42 GPIO_ACTIVE_LOW */
+		};
+
+		mute_button: button-mute {
+			label = "mute";
+			linux,input-type = <1>;		/* EV_KEY */
+			linux,code = <113>;		/* KEY_MUTE */
+			debounce-interval = <50>;
+			wakeup-source;
+			gpios = <&pio 43 1>;		/* GPIO 43 GPIO_ACTIVE_LOW */
+		};
+
+		mute_switch: switch-mute-state {
+			label = "mute_state";
+			linux,input-type = <5>;		/* EV_SW */
+			linux,code = <14>;		/* SW_MUTE_DEVICE */
+			debounce-interval = <50>;
+			gpios = <&pio 13 1>;		/* GPIO 13 GPIO_ACTIVE_LOW */
+		};
+
+		jack_switch: jack-switch {
+			label = "headphone_jack";
+			linux,input-type = <5>;		/* EV_SW */
+			linux,code = <2>;		/* SW_HEADPHONE_INSERT */
+			debounce-interval = <50>;
+			gpios = <&pio 20 1>;		/* GPIO 20 GPIO_ACTIVE_LOW */
+		};
+	};
+
+	/*
+	 * Silego SLG46R43476/SLG46R43993 hardware microphone mute/privacy latch:
+	 *   GPIO 4  (out, active-high): MUTE_SET pulse (50 ms)
+	 *   GPIO 13 (in,  active-low):  MUTE_STATUS_OD_L (exposed via gpio_keys above)
+	 *   GPIO 43 (in,  active-low):  MUTE_BTN_OD_L (exposed via gpio_keys above)
+	 * Disabled because mainline 6.18 has no gpio-privacy driver; userspace may
+	 * pulse GPIO 4 via /dev/gpiochip0 if software-initiated mute latch set is needed.
+	 */
+	gpio_privacy: gpio-privacy {
+		compatible = "gpio-privacy";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_privacy_default>;
+		enable-gpio = <&pio 4 0>;		/* GPIO 4 GPIO_ACTIVE_HIGH */
+		enable-gpio-toggle-duration = <50>;
+		status = "disabled";
+	};
+
+	therm0: thermistor-0 {
+		compatible = "murata,ncp03wf104";
+		#thermal-sensor-cells = <0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <100000>;
+		pulldown-ohm = <0>;
+		io-channels = <&auxadc 0>;
+	};
+
+	therm1: thermistor-1 {
+		compatible = "murata,ncp03wf104";
+		#thermal-sensor-cells = <0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <100000>;
+		pulldown-ohm = <0>;
+		io-channels = <&auxadc 1>;
+	};
+
+	therm2: thermistor-2 {
+		compatible = "murata,ncp03wf104";
+		#thermal-sensor-cells = <0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <100000>;
+		pulldown-ohm = <0>;
+		io-channels = <&auxadc 2>;
+	};
+
+	/* Internal MT8512 ADDA codec for the 3.5 mm line-out / headphone jack. */
+	mt8512_audio_codec: audio-codec {
+		compatible = "mediatek,mt8512-codec";
+		#sound-dai-cells = <0>;
+		mediatek,afe-regmap = <&afe>;
+		mediatek,apmixedsys-regmap = <&apmixedsys>;
+		mediatek,downlink-nle-support = <1>;
+		clocks = <&topckgen 68>;		/* CLK_TOP_AUD_INTBUS_SEL */
+		clock-names = "bus";
+		status = "okay";
+	};
+
+	/*
+	 * Audio card wiring from brownie-mt8512.dtsi (ETDM1 in: 4ch 96 kHz 32-bit
+	 * dsp_b from TLV320ADC5140; ETDM2 out: 2ch 96 kHz 32-bit i2s to TAS5805M;
+	 * INT ADDA out: 48 kHz via GASRC3 96->48 kHz to 3.5 mm line-out jack).
+	 * Direct AFE DPCM topology exposes DL2 on hw:0,1 and UL9 on hw:0,9.
+	 */
+	sound: sound {
+		compatible = "mediatek,mt8512-brownie";
+		mediatek,platform = <&afe>;
+		mediatek,etdm1-in-audio-codec = <&tlv320adc5140>;
+		mediatek,etdm1-in-codec-dai-name = "tlv320adcx140-codec";
+		mediatek,etdm1-in-format = "dsp_b";
+		/* Upstream tlv320adcx140 pre-inverts BCLK for DSP_B; IB_NF would cancel it. */
+		mediatek,etdm1-in-bck-inverse = <0>;
+		mediatek,etdm1-in-mclk-multiplier = <256>;
+		mediatek,etdm1-in-master-clock = <0>;
+		mediatek,etdm1-in-fix-channels = <4>;
+		mediatek,etdm1-in-fix-rate = <96000>;
+		mediatek,etdm1-in-fix-bit-width = <32>;
+		mediatek,etdm2-out-audio-codec = <&tas5805m>;
+		mediatek,etdm2-out-codec-dai-name = "tas5805m-amplifier";
+		mediatek,etdm2-out-master-clock = <1>;
+		mediatek,etdm2-out-format = "i2s";
+		mediatek,etdm2-out-fix-rate = <96000>;
+		mediatek,etdm2-out-fix-channels = <2>;
+		mediatek,etdm2-out-fix-bit-width = <32>;
+		mediatek,int-adda-audio-codec = <&mt8512_audio_codec>;
+		mediatek,int-adda-codec-dai-name = "mt8512-codec-dai";
+		mediatek,int-adda-fix-rate = <48000>;
+		lineout-mute-gpios = <&pio 10 0>;	/* GPIO 10 GPIO_ACTIVE_HIGH */
+		lineout-gain-gpios = <&pio 15 0>;	/* GPIO 15 GPIO_ACTIVE_HIGH */
+		lineout-enable-gpios = <&pio 18 0>;	/* GPIO 18 GPIO_ACTIVE_HIGH */
+		pinctrl-names = "default";
+		pinctrl-0 = <&aud_pins_default>;
+		status = "okay";
+	};
+};
+
+&cpu0 {
+	cpu-supply = <&mt6395_vproc>;
+};
+
+&cpu1 {
+	cpu-supply = <&mt6395_vproc>;
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pin>;
+	status = "okay";
+};
+
+&auxadc {
+	status = "okay";
+};
+
+&pio {
+	/* PIN_52_URXD0__FUNC_URXD0 (0x3401), PIN_53_UTXD0__FUNC_UTXD0 (0x3501) */
+	uart0_pin: uart0-pin {
+		pins_rx {
+			pinmux = <0x3401>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		pins_tx {
+			pinmux = <0x3501>;
+		};
+	};
+	/* PIN_64_SDA0__FUNC_SDA0_0 (0x4001), PIN_65_SCL0__FUNC_SCL0_0 (0x4101) */
+	i2c0_pin: i2c0-pin {
+		pins_bus {
+			pinmux = <0x4001 0x4101>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	/* PIN_66_SDA1__FUNC_SDA1_0 (0x4201), PIN_67_SCL1__FUNC_SCL1_0 (0x4301) */
+	i2c1_pin: i2c1-pin {
+		pins_bus {
+			pinmux = <0x4201 0x4301>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	/* PIN_68_SDA2__FUNC_SDA2_0 (0x4401), PIN_69_SCL2__FUNC_SCL2_0 (0x4501) */
+	i2c2_pin: i2c2-pin {
+		pins_bus {
+			pinmux = <0x4401 0x4501>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	/* PIN_62_PMIC_INT__FUNC_GPIO62 (0x3e00) */
+	pmic_pins_eint: pmic-pins-eint {
+		pins_pmic {
+			pinmux = <0x3e00>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	/* PIN_34_SOC2WAN_RESET__FUNC_GPIO34 (0x2200) */
+	led_power_pins: led-pwr-pins {
+		pins_fixed_regulator {
+			pinmux = <0x2200>;
+			bias-pull-up;
+		};
+	};
+
+	/* PIN_17_GPIO17__FUNC_GPIO17 (0x1100) */
+	adc_reset_default: adcreset {
+		pins_cmd_dat {
+			pinmux = <0x1100>;
+			output-high;
+			bias-pull-up;
+		};
+	};
+
+	/* PIN_111_I2SO_DAT3__FUNC_GPIO111 (0x6f00): TSL2572 ALS interrupt */
+	sirq_pin: sirq-pin {
+		pins_dat {
+			pinmux = <0x6f00>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	/*
+	 * Buttons: GPIO 40 (vol+), GPIO 41 (vol-), GPIO 43 (mute btn) pull-up R1R0_01 (101);
+	 * GPIO 42 (action, buffered) pull-down; GPIO 13 (MUTE_STATUS_OD_L) pull-up.
+	 */
+	gpio_keys_default: gpiodefault {
+		pins_cmd_dat {
+			pinmux = <0x2800 0x2900 0x2b00>;
+			input-enable;
+			bias-pull-up = <101>;
+		};
+
+		pins_cmd_dat1 {
+			pinmux = <0x2a00>;
+			input-enable;
+			bias-pull-down;
+		};
+
+		pins_mute_state {
+			pinmux = <0x0d00>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		/* PIN_20_GPIO20__FUNC_GPIO20 (0x1400): 3.5 mm headphone jack detect */
+		pins_jack {
+			pinmux = <0x1400>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	/* Privacy latch: GPIO 13 (MUTE_STATUS_OD_L) pull-up + input, GPIO 4 (MUTE_SET). */
+	gpio_privacy_default: privacydefault {
+		pins_state {
+			pinmux = <0x0d00>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		pins_enable {
+			pinmux = <0x0400>;
+		};
+	};
+
+	/* PIN_25_RSTNB__FUNC_GPIO25 (0x1900): MT7663 chip reset */
+	wifi_rst_pins: wifi-rst-pins {
+		pins_rst {
+			pinmux = <0x1900>;
+			output-low;
+		};
+	};
+
+	/*
+	 * MSDC1 SDIO pins (70: CMD, 71: CLK, 72..75: DAT0..3) + PIN_44_PWM0__FUNC_GPIO44
+	 * from brownie-mt8512-nand-dvt.dts. Drive 6 mA, R1R0_01 (101) / R1R0_10 (102).
+	 */
+	mmc1_pins_default: mmc1default {
+		pins_cmd_dat {
+			pinmux = <0x4801 0x4901 0x4a01 0x4b01 0x4601>;
+			input-enable;
+			drive-strength = <6>;
+			bias-pull-up = <101>;
+		};
+
+		pins_clk {
+			pinmux = <0x4701>;
+			drive-strength = <6>;
+			bias-pull-down = <102>;
+		};
+
+		pins_wifi_reset {
+			pinmux = <0x2c00>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	mmc1_pins_uhs: mmc1uhs {
+		pins_cmd_dat {
+			pinmux = <0x4801 0x4901 0x4a01 0x4b01 0x4601>;
+			input-enable;
+			drive-strength = <6>;
+			bias-pull-up = <101>;
+		};
+
+		pins_clk {
+			pinmux = <0x4701>;
+			drive-strength = <6>;
+			bias-pull-down = <102>;
+		};
+	};
+
+	/*
+	 * SPI-NAND pins: PIN_76..79 FUNC 3 (SPI_DAT0..3_NAND),
+	 * PIN_80 FUNC 3 (SPI_CSB_NAND), PIN_82 FUNC 3 (SPI_CLK_NAND).
+	 */
+	nandc_pins_default: nandcdefault {
+		pins_dat {
+			pinmux = <0x4c03 0x4d03 0x4e03 0x4f03>;
+			input-enable;
+		};
+
+		pins_cmd {
+			pinmux = <0x5003 0x5203>;
+			bias-pull-up;
+		};
+	};
+
+	/*
+	 * Audio pins: PIN_92 TDMIN_MCLK (4 mA), PIN_88..91 PCM,
+	 * PIN_96..98 TDMIN_BCK/LRCK/DI, PIN_105/106/108 I2SO_BCK/LRCK/DAT0,
+	 * PIN_10/15/18 line-out mute/gain/enable GPIOs.
+	 */
+	aud_pins_default: audiodefault {
+		pins_mclk {
+			pinmux = <0x5c02>;
+			drive-strength = <4>;
+		};
+
+		pins_dat {
+			pinmux = <0x5802 0x5902 0x5a02 0x5b02 0x6002 0x6102 0x6202 0x6901 0x6a01 0x6c01>;
+		};
+
+		pins_lineout {
+			pinmux = <0x0a00 0x0f00 0x1200>;
+		};
+	};
+};
+
+&i2c0 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pin>;
+	status = "okay";
+
+	tas5805m: tas5805m@2c {
+		compatible = "ti,tas5805m";
+		reg = <0x2c>;
+		#sound-dai-cells = <0>;
+		pdn-gpios = <&pio 19 0>;	/* GPIO 19 GPIO_ACTIVE_HIGH */
+		ti,mono-mini;
+		ana-gain = <0x10>;
+		status = "okay";
+	};
+
+	/*
+	 * 12-LED RGB light ring (LP5036 at 0x31).
+	 * Logical ring positions ledmod_0..11 map to LP5036 hardware modules
+	 * 3..11, 0..2 (ti,led-module in brownie-mt8512.dtsi). Within each module,
+	 * rgb-map = <1 0 2> means OUT+0 = Green (color 2), OUT+1 = Red (color 1),
+	 * OUT+2 = Blue (color 3).
+	 */
+	lp5036: lp5036@31 {
+		compatible = "ti,lp5036";
+		reg = <0x31>;
+		vled-supply = <&led_power>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		multi-led@3 { #address-cells = <1>; #size-cells = <0>; reg = <3>; color = <9>; label = "ledmod_0"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@4 { #address-cells = <1>; #size-cells = <0>; reg = <4>; color = <9>; label = "ledmod_1"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@5 { #address-cells = <1>; #size-cells = <0>; reg = <5>; color = <9>; label = "ledmod_2"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@6 { #address-cells = <1>; #size-cells = <0>; reg = <6>; color = <9>; label = "ledmod_3"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@7 { #address-cells = <1>; #size-cells = <0>; reg = <7>; color = <9>; label = "ledmod_4"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@8 { #address-cells = <1>; #size-cells = <0>; reg = <8>; color = <9>; label = "ledmod_5"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@9 { #address-cells = <1>; #size-cells = <0>; reg = <9>; color = <9>; label = "ledmod_6"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@a { #address-cells = <1>; #size-cells = <0>; reg = <10>; color = <9>; label = "ledmod_7"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@b { #address-cells = <1>; #size-cells = <0>; reg = <11>; color = <9>; label = "ledmod_8"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@0 { #address-cells = <1>; #size-cells = <0>; reg = <0>; color = <9>; label = "ledmod_9"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@1 { #address-cells = <1>; #size-cells = <0>; reg = <1>; color = <9>; label = "ledmod_10"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@2 { #address-cells = <1>; #size-cells = <0>; reg = <2>; color = <9>; label = "ledmod_11"; led@0 { reg = <0>; color = <2>; }; led@1 { reg = <1>; color = <1>; }; led@2 { reg = <2>; color = <3>; }; };
+	};
+};
+
+&i2c1 {
+	clock-frequency = <1000000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pin>;
+	status = "okay";
+
+	mt6395: mt6395@62 {
+		compatible = "mediatek,mt6395-regulator";
+		reg = <0x62>;
+		mt6395,irq-gpios = <&pio 62 0>;	/* GPIO 62 GPIO_ACTIVE_HIGH */
+		pinctrl-names = "default";
+		pinctrl-0 = <&pmic_pins_eint>;
+
+		mt6395_vproc: mt6395_buck1 {
+			regulator-name = "VPROC";
+			regulator-min-microvolt = <600000>;
+			regulator-max-microvolt = <1393750>;
+			regulator-ramp-delay = <20000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+
+		mt6395_vccio: mt6395_buck2 {
+			regulator-name = "VCCIO";
+			regulator-min-microvolt = <1100000>;
+			regulator-max-microvolt = <1100000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+
+		mt6395_vio18: mt6395_buck3 {
+			regulator-name = "VIO18";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+
+		mt6395_vio33: mt6395_buck4 {
+			regulator-name = "VIO33";
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+
+		mt6395_ldo1: mt6395_ldo1 {
+			regulator-name = "mt6395_ldo1";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+	};
+};
+
+&i2c2 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pin>;
+	status = "okay";
+
+	tsl2572: tsl2572@39 {
+		compatible = "amstaos,tsl2572";
+		reg = <0x39>;
+		interrupt-parent = <&pio>;
+		interrupts = <111 8>;		/* GPIO 111 IRQ_TYPE_LEVEL_LOW */
+		pinctrl-names = "default";
+		pinctrl-0 = <&sirq_pin>;
+		wakeup-source;
+		status = "okay";
+	};
+
+	tlv320adc5140: tlv320adc5140@4c {
+		compatible = "ti,tlv320adc5140";
+		reg = <0x4c>;
+		#sound-dai-cells = <0>;
+		ti,gpio-config = <10 2>;	/* GPIO1 = MCLK input (0xa2) */
+		status = "okay";
+	};
+};
+
+&snfi {
+	pinctrl-names = "default";
+	pinctrl-0 = <&nandc_pins_default>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <52000000>;
+		spi-tx-bus-width = <4>;
+		spi-rx-bus-width = <4>;
+		nand-ecc-engine = <&snfi>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/*
+			 * Mirrors stock mtd0..mtd7 and ends at 0x1fe00000 before the 2 MiB
+			 * factory SPI-NAND bad-block-table tail (512 MiB chip = 0x20000000).
+			 * All 8 partitions are read-only here; only mt8512-amazon-brownie-rw.dts
+			 * drops read-only on ubi0. Enforced by check-dts.py.
+			 */
+			partition@0 { label = "brhgptlk_0"; reg = <0x00000000 0x00040000>; read-only; };
+			partition@40000 { label = "reserve_0"; reg = <0x00040000 0x000c0000>; read-only; };
+			partition@100000 { label = "brhgptlk_1"; reg = <0x00100000 0x00040000>; read-only; };
+			partition@140000 { label = "reserve_1"; reg = <0x00140000 0x000c0000>; read-only; };
+			partition@200000 { label = "brhgptlk_2"; reg = <0x00200000 0x00040000>; read-only; };
+			partition@240000 { label = "reserve_2"; reg = <0x00240000 0x000c0000>; read-only; };
+			partition@300000 { label = "brhgptlk_3"; reg = <0x00300000 0x00040000>; read-only; };
+			ubi0_part: partition@340000 { label = "ubi0"; reg = <0x00340000 0x1fac0000>; read-only; };
+		};
+	};
+};
+
+/* MT7663 SDIO Wi-Fi (mt7663s) + Bluetooth (btmtksdio) on MSDC1. */
+&mmc1 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc1_pins_default>;
+	pinctrl-1 = <&mmc1_pins_uhs>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	no-mmc;
+	no-sd;
+	vmmc-supply = <&sdio_fixed_3v3>;
+	vqmmc-supply = <&sdio_fixed_1v8_io>;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	assigned-clocks = <&topckgen 66>;		/* CLK_TOP_MSDC30_1_SEL */
+	assigned-clock-parents = <&topckgen 49>;	/* CLK_TOP_MSDCPLL_D2 (200 MHz) */
+	status = "okay";
+};
+
+&u3phy0 {
+	status = "okay";
+};
+
+&ssusb {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	mediatek,force-vbus;
+	vusb33-supply = <&mt6395_vio33>;
+	status = "okay";
+};
+
+&afe {
+	mediatek,etdm1-in-force-on;
+	mediatek,etdm1-in-force-format = "dsp_b";
+	mediatek,etdm1-in-force-mclk-freq = <24576000>;
+	mediatek,etdm1-in-force-bck-inverse;
+	mediatek,etdm1-in-force-rate = <96000>;
+	mediatek,etdm1-in-force-channels = <4>;
+	mediatek,etdm1-in-force-bit-width = <32>;
+	mediatek,etdm1-in-force-master-clock = <0>;
+	mediatek,etdm2-out-force-on;
+	mediatek,etdm2-out-force-format = "i2s";
+	mediatek,etdm2-out-force-rate = <96000>;
+	mediatek,etdm2-out-force-channels = <2>;
+	mediatek,etdm2-out-force-bit-width = <32>;
+	mediatek,gasrc3-fix-rate = <96000 48000>;
+	status = "okay";
+};

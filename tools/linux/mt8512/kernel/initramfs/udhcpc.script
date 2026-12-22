@@ -1,0 +1,31 @@
+#!/bin/sh
+# busybox udhcpc event script for the bench: address, route and DNS only, all in RAM.
+[ -n "$interface" ] || exit 0
+case "$1" in
+deconfig)
+	# A plain renew never comes through here; this is a lost lease or a start.
+	ip addr flush dev "$interface" 2>/dev/null
+	ip link set "$interface" up
+	;;
+bound|renew)
+	cur=$(ip -4 addr show dev "$interface" | sed -n 's/^ *inet \([0-9.]*\/[0-9]*\).*/\1/p' | head -n 1)
+	new="$ip/${mask:-24}"
+	if [ "$cur" != "$new" ]; then
+		ip addr flush dev "$interface" 2>/dev/null
+		ip addr add "$new" dev "$interface"
+	fi
+	# The gateway is tracked on its own: replace it when it differs or is missing.
+	gw=$(ip route show default dev "$interface" | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -n 1)
+	if [ -n "$router" ]; then
+		for r in $router; do
+			[ "$gw" = "$r" ] || { ip route del default 2>/dev/null; ip route add default via "$r" dev "$interface"; }
+			break
+		done
+	elif [ -n "$gw" ]; then
+		ip route del default dev "$interface" 2>/dev/null   # the lease no longer has a router
+	fi
+	: > /run/resolv.conf
+	for d in $dns; do echo "nameserver $d" >> /run/resolv.conf; done
+	;;
+esac
+exit 0

@@ -10,8 +10,14 @@
   <img src="https://img.shields.io/badge/Android-none-3a2c22" alt="No Android">
   <img src="https://img.shields.io/badge/Alexa-none-3a2c22" alt="No Alexa">
   <img src="https://img.shields.io/badge/Home%20Assistant-ESPHome%20API-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant">
+  <a href="https://awesome.alexgaoth.com/#q=techo5"><img src="https://img.shields.io/badge/listed%20in-awesome--reverse--engineered-ffb000?labelColor=0e0f0d" alt="Listed in Awesome Reverse-Engineered"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://buymeacoffee.com/huskerminion"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/241911"><img src="https://trendshift.io/api/badge/repositories/241911" alt="TECHO5 on GitHub Trending: Repository of the Day" width="250" height="55"></a>
+  <a href="https://trendshift.io/repositories/241911"><img src="https://trendshift.io/api/badge/trendshift/repositories/241911/daily?language=Go" alt="TECHO5 on Trendshift: Go Repository of the Day" width="250" height="55"></a>
 </p>
 
 <p align="center">
@@ -93,6 +99,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen) | In daily use on several units |
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-pop) | Working on one unit |
 | **Lenovo ThinkSmart View** | CD-18781Y | [install-thinksmart.md](docs/install-thinksmart.md) | Working on two units (ported by [@tfitts](https://github.com/tfitts)) |
+| **Lenovo Smart Clock, 1st gen** (`sparrow`) | CD-24501F | [install-sparrow.md](docs/install-sparrow.md) | Working on two units; the installer builds the image on your computer (ported by [@jegoforth](https://github.com/jegoforth)) |
 | **Skylight Calendar 15**, no unlock | 150-CAL | [install-skylight.md](docs/install-skylight.md) | Working on one unit; screen and speaker, no microphone |
 | **Meta Portal**, no unlock | Portal (2nd gen) | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on one |
 | **Android tablets**, no unlock | Android 7.1 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on a Fire HD 8, a Galaxy Tab S6 Lite and a wall panel |
@@ -172,6 +179,7 @@ Show 8 and the Echo Spot.
 | Echo Dot 3rd and 4th gen, Echo Input | 4 |
 | Echo Dot 5th gen | 3 |
 | Lenovo ThinkSmart View | 2 |
+| Lenovo Smart Clock, 1st gen | 2 |
 
 The wake word runs on the device. After that, what you say goes to your Home Assistant pipeline, so
 misheard words are mostly down to your speech-to-text, not the mics. Echo cancellation lets it hear you

@@ -142,3 +142,25 @@ func TestHeldBack(t *testing.T) {
 		}
 	}
 }
+
+// An image-mode store (6.18) may write "good txn=<id>" or "trial 2 txn=<id>": only the state counts.
+func TestStateFileTransactionTokenIsIgnored(t *testing.T) {
+	for _, c := range []struct{ raw, want string }{
+		{"good txn=u1", "good"},
+		{"good", "good"},
+		{"trial 2 txn=u1", "trial 2"},
+		{"trial txn=u1", "trial"},
+		{"bad txn=u1", "bad"},
+		{"installing txn=u1", "installing"},
+		{"  good  \n", "good"},
+	} {
+		dir := store(t, map[string][2]string{"b": {c.raw, release40}})
+		if got := otherSlotIn(dir, "a").State; got != c.want {
+			t.Errorf("%q: state %q, want %q", c.raw, got, c.want)
+		}
+	}
+	dir := store(t, map[string][2]string{"b": {"good txn=u1", release40}})
+	if err := canRollBack("a", otherSlotIn(dir, "a")); err != nil {
+		t.Errorf("a committed slot with a token refused: %v", err)
+	}
+}

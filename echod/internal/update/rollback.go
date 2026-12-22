@@ -83,12 +83,22 @@ func otherSlotIn(store, booted string) Slot {
 	}
 	s := Slot{Name: name, State: "none"}
 	if b, err := os.ReadFile(filepath.Join(store, "slots", name+".state")); err == nil {
-		if st := strings.TrimSpace(string(b)); st != "" {
+		if st := stateWord(string(b)); st != "" {
 			s.State = st
 		}
 	}
 	if b, err := os.ReadFile(filepath.Join(store, "slots", name, "etc", "techo5-release")); err == nil {
 		s.Version = releaseVersion(string(b))
+	}
+	if s.Version == "" {
+		// An image slot has no tree to read; its release is in slots/<name>.meta (6.18 image mode).
+		if b, err := os.ReadFile(filepath.Join(store, "slots", name+".meta")); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				if v, ok := strings.CutPrefix(line, "release="); ok {
+					s.Version = strings.TrimSpace(v)
+				}
+			}
+		}
 	}
 	if b, err := os.ReadFile(filepath.Join(store, "slots", name, "etc", "techo5", "kernel-release")); err == nil {
 		s.Kernel = strings.TrimSpace(string(b))
@@ -97,6 +107,19 @@ func otherSlotIn(store, booted string) Slot {
 		s.Build = strings.TrimSpace(string(b))
 	}
 	return s
+}
+
+// stateWord is the state in a slots/<name>.state line: the first word, plus the tries left for a trial.
+// The image-mode store (6.18) may add a "txn=<id>" token after it, which is never part of the state.
+func stateWord(raw string) string {
+	f := strings.Fields(raw)
+	if len(f) == 0 {
+		return ""
+	}
+	if f[0] == "trial" && len(f) > 1 && !strings.HasPrefix(f[1], "txn=") {
+		return "trial " + f[1]
+	}
+	return f[0]
 }
 
 // releaseVersion is the version in an etc/techo5-release line ("techo5 rootfs v1.6.40 built

@@ -94,6 +94,21 @@ func avrcpLimit(a avrcpAction, now time.Time, last *time.Time) bool {
 	return true
 }
 
+// playGrace is how long after a speaker's node is opened its Play stays only that: some speakers send one
+// by themselves as they connect, which must not pause what is already playing.
+const playGrace = 5 * time.Second
+
+// avrcpPlayKey is what a speaker's Play asks for. A speaker with one Play/Pause button may send Play for
+// every press (a Bose SoundLink, #1128), since BlueZ has no player of ours to tell it the music is playing:
+// so while something plays, Play is Pause. Not on a speaker that has sent a Pause of its own, which has
+// both, nor just after it connected.
+func avrcpPlayKey(playing, hasPause bool, open time.Duration) avrcpAction {
+	if playing && !hasPause && open >= playGrace {
+		return avrcpPause
+	}
+	return avrcpPlay
+}
+
 // keySource is an open AVRCP node; a test stands in for it.
 type keySource interface {
 	Read() (input.Event, error)
@@ -105,6 +120,13 @@ var (
 	findAVRCP = func(name, address string) string { return input.AVRCPNode("/sys", "/dev", name, address) }
 	openAVRCP = func(path string) (keySource, error) { return input.Open(path) }
 	doAVRCP   = performAVRCP
+	// avrcpPlaying is whether something is playing now, here or through a remote (Music Assistant).
+	avrcpPlaying = func() bool {
+		m := media.Get()
+		here, herePaused := m.Playing()
+		remote, remotePaused := m.RemotePlaying()
+		return (here && !herePaused) || (remote && !remotePaused)
+	}
 	// avrcpRetry is the wait before a node is opened again when it failed sooner than this.
 	avrcpRetry = 5 * time.Second
 )
@@ -182,6 +204,7 @@ func (f *Feature) avrcpFor(d *bluez.Device) {
 func (f *Feature) readKeys(src keySource) {
 	var last time.Time
 	opened := time.Now()
+	hasPause := false
 	for {
 		ev, err := src.Read()
 		if err != nil {
@@ -191,7 +214,13 @@ func (f *Feature) readKeys(src keySource) {
 		if a == avrcpNone || !avrcpLimit(a, time.Now(), &last) {
 			continue
 		}
-		slog.Info("bluetooth: a speaker's own button", "key", ev.Code, "value", ev.Value)
+		switch a {
+		case avrcpPause:
+			hasPause = true
+		case avrcpPlay:
+			a = avrcpPlayKey(avrcpPlaying(), hasPause, time.Since(opened))
+		}
+		slog.Info("bluetooth: a speaker's own button", "key", ev.Code, "value", ev.Value, "pauses", a == avrcpPause)
 		doAVRCP(a)
 	}
 	_ = src.Close()

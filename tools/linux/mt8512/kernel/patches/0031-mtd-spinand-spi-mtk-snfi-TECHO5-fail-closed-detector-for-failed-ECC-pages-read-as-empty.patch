@@ -1,0 +1,272 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] spi: mtk-snfi, mtd: spinand: TECHO5 fail-closed check of failed-ECC pages read as empty
+
+Patch 0024 returns an all-0xff success when a failed ECC read has READ_EMPTY
+set. If the page is not really erased, UBI attach can then classify it as free
+or queue it for erase before any userspace check, bypassing the copy guards.
+
+The overwrite is now decided by a raw re-read of the same page (still in the
+chip cache register): no ECC, no auto-format, data plus spare of every sector.
+The page counts as erased only if each sector has at most 2 zero bits over its
+512 data and spare bytes (the per-sector blank rule of the physical blank
+check; the allowance covers the known weak erased bits of this part). The
+raw data is evaluated in place in the controller bounce buffer (zeroed first,
+so a short or missed DMA shows up as zero bits); nothing is allocated on the
+read path.
+
+- Verified blank: 0xff is delivered exactly as before, counter
+  empty_gate_blank.
+- Not blank, raw read failed, short or impossible: no 0xff success. The
+  failed-ECC result (-EBADMSG) is kept, the fatal latch is set with the
+  chip row at pr_crit, and the SPI-NAND core refuses every program and erase
+  (-EROFS) from then on via spinand_write_enable_op(), so neither UBI attach
+  nor runtime can change flash. The program-load path in the controller
+  refuses too.
+
+The check lives in the controller driver because the READ_EMPTY flag and the
+cache register are only visible there, and the raw read needs no extra page
+load. The chokepoint for refusing program and erase is the SPI-NAND core's
+write enable, which every program and erase needs. Zero hits only covers the
+pages that were read.
+---
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -374,6 +374,17 @@ int spinand_write_enable_op(struct spinand_device *spinand)
+ {
+ 	struct spi_mem_op op = SPINAND_WR_EN_1S_0_0_OP;
+ 
++	/*
++	 * TECHO5: every page program and block erase needs the write enable
++	 * latch first, so refusing it here, after the fatal latch is set,
++	 * stops all flash mutation (UBI attach repair, erase workers, writes).
++	 */
++	if (t5safety_is_fatal()) {
++		t5safety_count(T5S_REFUSED_OPS);
++		pr_crit_ratelimited("t5safety: refusing flash program/erase (fatal latch set)\n");
++		return -EROFS;
++	}
++
+ 	return spi_mem_exec_op(spinand->spimem, &op);
+ }
+ 
+diff --git a/drivers/spi/spi-mtk-snfi.c b/drivers/spi/spi-mtk-snfi.c
+--- a/drivers/spi/spi-mtk-snfi.c
++++ b/drivers/spi/spi-mtk-snfi.c
+@@ -82,6 +82,9 @@
+ #include <linux/spi/spi.h>
+ #include <linux/spi/spi-mem.h>
+ #include <linux/mtd/nand.h>
++#include <linux/mtd/t5safety.h>
++#include <linux/bitops.h>
++#include <linux/slab.h>
+ 
+ // NFI registers
+ #define NFI_CNFG 0x000
+@@ -330,6 +333,8 @@ struct mtk_snand {
+ 	struct mtk_ecc_stats ecc_stats;
+ 	struct nand_ecc_engine ecc_eng;
+ 	bool autofmt;
++	bool empty_suspect;	/* TECHO5: READ_EMPTY on a failed-ECC page, verify raw */
++	u32 last_row;		/* TECHO5: row of the last PAGE READ (log only) */
+ 	u8 *buf;
+ 	size_t buf_len;
+ };
+@@ -886,6 +891,7 @@ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 	u32 rd_mode, rd_bytes, val;
+ 	dma_addr_t buf_dma;
+ 
++	snf->empty_suspect = false;
+ 	if (snf->autofmt) {
+ 		u32 last_bit;
+ 		u32 mask;
+@@ -1016,29 +1022,37 @@ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 		}
+ 	}
+ 
+-	// copy data back
++	/*
++	 * TECHO5: READ_EMPTY on a failed-ECC page used to make this function
++	 * overwrite the buffer with 0xff and report success (patch 0024).
++	 * That is only safe when the page really is erased, so the decision
++	 * moves to mtk_snand_verify_empty(), which re-reads the same page raw.
++	 * Here the data is copied as read and the page is only flagged.
++	 */
+ 	if (snf->caps->empty_page_check && op->data.ecc &&
+-	    snf->ecc_stats.failed && (nfi_read32(snf, NFI_STA) & READ_EMPTY)) {
+-		memset(op->data.buf.in, 0xff, op->data.nbytes);
+-		snf->ecc_stats.bitflips = 0;
+-		snf->ecc_stats.failed = 0;
+-		snf->ecc_stats.corrected = 0;
+-	} else {
+-		if (buf == op->data.buf.in) {
+-			u32 cap_len = snf->buf_len - snf->nfi_cfg.page_size;
+-			u32 req_left = op->data.nbytes - snf->nfi_cfg.page_size;
+-
+-			if (req_left)
+-				memcpy(op->data.buf.in + snf->nfi_cfg.page_size,
+-				       buf_fdm,
+-				       cap_len < req_left ? cap_len : req_left);
+-		} else if (rd_offset < snf->buf_len) {
+-			u32 cap_len = snf->buf_len - rd_offset;
+-
+-			if (op->data.nbytes < cap_len)
+-				cap_len = op->data.nbytes;
+-			memcpy(op->data.buf.in, snf->buf + rd_offset, cap_len);
+-		}
++	    snf->ecc_stats.failed && (nfi_read32(snf, NFI_STA) & READ_EMPTY))
++		snf->empty_suspect = true;
++
++	if (!op->data.nbytes) {
++		/*
++		 * TECHO5: zero bytes requested (mtk_snand_verify_empty): the
++		 * DMA above has filled snf->buf, nothing is copied to the
++		 * caller, and op->data.buf.in is never touched.
++		 */
++	} else if (buf == op->data.buf.in) {
++		u32 cap_len = snf->buf_len - snf->nfi_cfg.page_size;
++		u32 req_left = op->data.nbytes - snf->nfi_cfg.page_size;
++
++		if (req_left)
++			memcpy(op->data.buf.in + snf->nfi_cfg.page_size,
++			       buf_fdm,
++			       cap_len < req_left ? cap_len : req_left);
++	} else if (rd_offset < snf->buf_len) {
++		u32 cap_len = snf->buf_len - rd_offset;
++
++		if (op->data.nbytes < cap_len)
++			cap_len = op->data.nbytes;
++		memcpy(op->data.buf.in, snf->buf + rd_offset, cap_len);
+ 	}
+ cleanup2:
+ 	if (op->data.ecc)
+@@ -1068,6 +1082,10 @@ cleanup:
+ static int mtk_snand_write_page_cache(struct mtk_snand *snf,
+ 				      const struct spi_mem_op *op)
+ {
++	if (t5safety_is_fatal()) {
++		t5safety_count(T5S_REFUSED_OPS);
++		return -EROFS;
++	}
+ 	// the address part to be sent by the controller
+ 	u32 op_addr = op->addr.val;
+ 	// where to start copying data from bounce buffer
+@@ -1297,18 +1315,108 @@ static int mtk_snand_adjust_op_size(struct spi_mem *mem, struct spi_mem_op *op)
+ 	return 0;
+ }
+ 
++/*
++ * TECHO5 (fail-closed 12-18 signature detector). The READ_EMPTY flag reads
++ * back set on some pages that are not erased, and patch 0024 then turned a
++ * failed ECC read into an all-0xff success. Before that is allowed, read the
++ * same page again, raw (no ECC, no auto-format), and require every sector
++ * (512 data bytes plus its spare bytes, parity included) to have at most
++ * T5_BLANK_BITS zero bits, the per-sector rule of the physical blank check
++ * that the weak erased bits of this part fit into. The page is still in the
++ * chip's cache register, so this is a second read from cache, no new page load.
++ *
++ * Not blank, or the raw read failed, or came back short (the bounce buffer
++ * is zeroed first, so bytes that were never delivered count as zero bits):
++ * the failed-ECC result stays as it is (-EBADMSG) and the fatal latch is set,
++ * which makes the SPI-NAND core refuse every program and erase from here on.
++ */
++#define T5_BLANK_BITS	2
++#define T5_SPI_NAND_PAGE_READ	0x13	/* load page to cache; only used to log the row */
++
++static void mtk_snand_verify_empty(struct mtk_snand *snf, const struct spi_mem_op *op)
++{
++	size_t sec = snf->caps->sector_size + snf->nfi_cfg.spare_size;
++	size_t want = sec * snf->nfi_cfg.nsectors;
++	struct spi_mem_op rop = *op;
++	u32 mask = (1U << fls(snf->nfi_cfg.page_size + snf->nfi_cfg.oob_size)) - 1;
++	bool saved_autofmt = snf->autofmt;
++	unsigned int s, zmax = 0, z, i;
++	const u8 *raw = snf->buf;
++	int ret;
++
++	/*
++	 * No allocation here (this runs under the SPI-NAND I/O lock): the raw
++	 * read lands in the controller's own bounce buffer, which is evaluated
++	 * in place. Asking for zero bytes (and no caller buffer) makes the read
++	 * function skip its copy to the caller before either copy path, so the
++	 * data stays in snf->buf; the DMA size comes from nfi_cfg and buf_len,
++	 * not from the requested byte count.
++	 */
++	if (snf->buf_len < want) {
++		t5safety_count(T5S_RAW_FAIL);
++		t5safety_fatal("snfi row %u: failed-ECC page with READ_EMPTY, raw verify impossible (bounce buffer %zu < %zu)",
++			       snf->last_row, snf->buf_len, want);
++		return;
++	}
++
++	memset(snf->buf, 0, snf->buf_len);
++	rop.data.ecc = false;
++	rop.data.buf.in = NULL;
++	rop.data.nbytes = 0;
++	rop.addr.val = op->addr.val & ~mask;
++	snf->autofmt = false;
++	ret = mtk_snand_read_page_cache(snf, &rop);
++	snf->autofmt = saved_autofmt;
++	snf->empty_suspect = false;
++	if (ret) {
++		t5safety_count(T5S_RAW_FAIL);
++		t5safety_fatal("snfi row %u: failed-ECC page with READ_EMPTY, raw verify read failed (%d)",
++			       snf->last_row, ret);
++		return;
++	}
++
++	for (s = 0; s < snf->nfi_cfg.nsectors; s++) {
++		z = 0;
++		for (i = 0; i < sec; i++)
++			z += 8 - hweight8(raw[s * sec + i]);
++		if (z > zmax)
++			zmax = z;
++	}
++
++	if (zmax > T5_BLANK_BITS) {
++		t5safety_count(T5S_EMPTY_NONBLANK);
++		t5safety_fatal("snfi row %u: failed-ECC page with READ_EMPTY is NOT erased (raw: up to %u zero bits in a sector, limit %d)",
++			       snf->last_row, zmax, T5_BLANK_BITS);
++		return;
++	}
++
++	/* verified blank: deliver the erased page exactly as 0024 did */
++	memset(op->data.buf.in, 0xff, op->data.nbytes);
++	snf->ecc_stats.bitflips = 0;
++	snf->ecc_stats.failed = 0;
++	snf->ecc_stats.corrected = 0;
++	t5safety_count(T5S_EMPTY_BLANK);
++	pr_info_ratelimited("t5safety: snfi row %u: failed-ECC page with READ_EMPTY verified blank (raw, max %u zero bits per sector)\n",
++			    snf->last_row, zmax);
++}
++
+ static int mtk_snand_exec_op(struct spi_mem *mem, const struct spi_mem_op *op)
+ {
+ 	struct mtk_snand *ms = spi_controller_get_devdata(mem->spi->controller);
+ 
+ 	if (mtk_snand_is_page_ops(op)) {
+-		if (op->data.dir == SPI_MEM_DATA_IN)
+-			return mtk_snand_read_page_cache(ms, op);
+-		else
+-			return mtk_snand_write_page_cache(ms, op);
+-	} else {
+-		return mtk_snand_mac_io(ms, op);
++		if (op->data.dir == SPI_MEM_DATA_IN) {
++			int ret = mtk_snand_read_page_cache(ms, op);
++
++			if (!ret && ms->empty_suspect)
++				mtk_snand_verify_empty(ms, op);
++			return ret;
++		}
++		return mtk_snand_write_page_cache(ms, op);
+ 	}
++	if (op->cmd.opcode == T5_SPI_NAND_PAGE_READ && op->addr.nbytes == 3)
++		ms->last_row = op->addr.val;
++	return mtk_snand_mac_io(ms, op);
+ }
+ 
+ static const struct spi_controller_mem_ops mtk_snand_mem_ops = {
+-- 
+2.47.0

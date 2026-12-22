@@ -4,13 +4,13 @@ The Lenovo Smart Clock (CD-24501F) is a 4 inch Android Things clock: a MediaTek 
 Cortex-A35 cores, 1 GB), a 480x800 portrait panel, two microphones behind a TLV320 ADC, a
 speaker behind a TAS5805M amplifier, volume keys, a microphone switch and an LTR-578 light sensor.
 TECHO5 runs on it with the Show build (`layout.Sparrow`, from the device tree) on Lenovo's own
-stock 32-bit 4.4.95 kernel, which stays in `boot_a`.
+stock 64-bit 4.4.95 kernel, which stays in `boot_a`; the root filesystem is 32-bit.
 
 Status: board hooks upstream (#990), two root filesystem slots in `system_a` upstream (#1055), as on
 the Echo Show 8 2nd gen (`../athena`), tested on two units by two people: first boot, an update into
 the other slot, a failed trial falling back, a power cut during a trial, rescue on request, and no
 good slot. The installer, `tools/install-sparrow.py`, is in
-[docs/install-sparrow.md](../../../docs/install-sparrow.md); run on one clock so far.
+[docs/install-sparrow.md](../../../docs/install-sparrow.md); run on two clocks so far.
 
 ## How it boots
 

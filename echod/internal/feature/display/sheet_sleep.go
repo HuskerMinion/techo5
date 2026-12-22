@@ -39,19 +39,19 @@ func sleepLabel(d time.Duration) string {
 	return fmt.Sprintf(tr("ui_d_minutes"), int(d/time.Minute))
 }
 
-// sleepIndex is the choice in force: the shortest one still longer than what is left, since the row
+// sleepIndex is the choice in force: the shortest one at least as long as what is left, since the row
 // counts down while it runs.
 func sleepIndex() int {
 	left := media.Get().Sleep().Left()
 	if left == 0 {
 		return 0
 	}
-	for i := len(sleepChoices) - 1; i > 0; i-- {
-		if sleepChoices[i] <= left {
+	for i, d := range sleepChoices {
+		if d >= left {
 			return i
 		}
 	}
-	return 1
+	return len(sleepChoices) - 1
 }
 
 // sleepValue is what the row shows: how long the music has, or Off.

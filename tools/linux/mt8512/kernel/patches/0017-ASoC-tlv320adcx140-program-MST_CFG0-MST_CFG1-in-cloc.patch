@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: tlv320adcx140: program MST_CFG0/MST_CFG1 in
+ clock-provider mode
+
+On Echo Dot 5th Gen boards fitted with the TI TLV320ADC5140 microphone ADC,
+the ADC runs as the ETDM1 BCLK/FSYNC clock provider (SND_SOC_DAIFMT_CBP_CFP)
+driven by AFE MCLK on GPIO1 (ti,gpio-config = <10 2>).
+
+Mainline Linux 6.12 tlv320adcx140 sets ADCX140_BCLK_FSYNC_MASTER in MST_CFG0
+but does not implement set_sysclk() to configure MCLK_FREQ_SEL (MST_CFG0[2:0])
+or program FS_MODE (MST_CFG0[3]), FSYNC rate, and BCLK/FSYNC ratio (MST_CFG1)
+in hw_params(), leaving the ADC at its power-on defaults (13 MHz MCLK, 48 kHz,
+256 BCLKs/frame) and causing capture to read zeros on TI-ADC boards.
+
+Cache the MCLK rate in adcx140_set_dai_sysclk() (keeping consumer mode and
+freq == 0 harmless) and program MST_CFG0/MST_CFG1 inside adcx140_hw_params()
+while the ADC/PLL is powered down whenever clock-provider mode is active.
+
+Based on hardware findings from elsbrock/pinna (GPL-2.0, patch 0233 on
+Echo Dot 5th Gen C2N6L4).
+
+Signed-off-by: Louis <louis@dnge.de>
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/sound/soc/codecs/tlv320adcx140.c b/sound/soc/codecs/tlv320adcx140.c
+index 1565727ca..33e92f8e0 100644
+--- a/sound/soc/codecs/tlv320adcx140.c
++++ b/sound/soc/codecs/tlv320adcx140.c
+@@ -32,7 +32,10 @@ struct adcx140_priv {
+ 	bool phase_calib_on;
+ 
+ 	unsigned int dai_fmt;
++	unsigned int slots;
+ 	unsigned int slot_width;
++	unsigned int mclk_freq;
++	bool clock_provider;
+ };
+ 
+ static const char * const gpo_config_names[] = {
+@@ -719,6 +722,84 @@ static void adcx140_pwr_ctrl(struct adcx140_priv *adcx140, bool power_state)
+ 			   ADCX140_PWR_CTRL_MSK, pwr_ctrl);
+ }
+ 
++static int adcx140_set_provider_rate(struct snd_soc_component *component,
++				     struct adcx140_priv *adcx140,
++				     struct snd_pcm_hw_params *params)
++{
++	static const unsigned int mclks[] = {
++		12000000, 12288000, 13000000, 16000000,
++		19200000, 19680000, 24000000, 24576000,
++	};
++	static const unsigned int rates_48k[] = {
++		8000, 16000, 24000, 32000, 48000, 96000, 192000, 384000, 768000,
++	};
++	static const unsigned int rates_44k1[] = {
++		7350, 14700, 22050, 29400, 44100, 88200, 176400, 352800, 705600,
++	};
++	static const unsigned int ratios[] = {
++		16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048,
++	};
++	unsigned int rate = params_rate(params);
++	unsigned int bclks;
++	unsigned int fs, ratio, sel;
++	u8 cfg0_mask = ADCX140_FS_MODE_BIT;
++	u8 cfg0_val = 0;
++	int ret;
++
++	if (adcx140->slots && adcx140->slot_width)
++		bclks = adcx140->slots * adcx140->slot_width;
++	else
++		bclks = params_channels(params) *
++			(adcx140->slot_width ?: params_physical_width(params));
++
++	if (adcx140->mclk_freq) {
++		for (sel = 0; sel < ARRAY_SIZE(mclks); sel++)
++			if (mclks[sel] == adcx140->mclk_freq)
++				break;
++		if (sel == ARRAY_SIZE(mclks)) {
++			dev_err(component->dev,
++				"Unsupported clock provider MCLK %u Hz\n",
++				adcx140->mclk_freq);
++			return -EINVAL;
++		}
++		cfg0_mask |= ADCX140_MCLK_FREQ_SEL_MSK;
++		cfg0_val |= sel;
++	}
++
++	for (fs = 0; fs < ARRAY_SIZE(rates_48k); fs++)
++		if (rates_48k[fs] == rate)
++			break;
++
++	if (fs == ARRAY_SIZE(rates_48k)) {
++		for (fs = 0; fs < ARRAY_SIZE(rates_44k1); fs++)
++			if (rates_44k1[fs] == rate)
++				break;
++		if (fs == ARRAY_SIZE(rates_44k1))
++			goto err_unsupported;
++		cfg0_val |= ADCX140_FS_MODE_BIT;
++	}
++
++	for (ratio = 0; ratio < ARRAY_SIZE(ratios); ratio++)
++		if (ratios[ratio] == bclks)
++			break;
++	if (ratio == ARRAY_SIZE(ratios))
++		goto err_unsupported;
++
++	ret = snd_soc_component_update_bits(component, ADCX140_MST_CFG0,
++					    cfg0_mask, cfg0_val);
++	if (ret < 0)
++		return ret;
++
++	return snd_soc_component_write(component, ADCX140_MST_CFG1,
++				       (fs << ADCX140_FS_RATE_SHIFT) | ratio);
++
++err_unsupported:
++	dev_err(component->dev,
++		"Unsupported clock provider config: %u Hz, %u BCLKs/frame\n",
++		rate, bclks);
++	return -EINVAL;
++}
++
+ static int adcx140_hw_params(struct snd_pcm_substream *substream,
+ 			     struct snd_pcm_hw_params *params,
+ 			     struct snd_soc_dai *dai)
+@@ -726,6 +807,7 @@ static int adcx140_hw_params(struct snd_pcm_substream *substream,
+ 	struct snd_soc_component *component = dai->component;
+ 	struct adcx140_priv *adcx140 = snd_soc_component_get_drvdata(component);
+ 	u8 data = 0;
++	int ret;
+ 
+ 	switch (params_physical_width(params)) {
+ 	case 16:
+@@ -751,6 +833,14 @@ static int adcx140_hw_params(struct snd_pcm_substream *substream,
+ 	snd_soc_component_update_bits(component, ADCX140_ASI_CFG0,
+ 			    ADCX140_WORD_LEN_MSK, data);
+ 
++	if (adcx140->clock_provider) {
++		ret = adcx140_set_provider_rate(component, adcx140, params);
++		if (ret) {
++			adcx140_pwr_ctrl(adcx140, true);
++			return ret;
++		}
++	}
++
+ 	adcx140_pwr_ctrl(adcx140, true);
+ 
+ 	return 0;
+@@ -818,6 +908,7 @@ static int adcx140_set_dai_fmt(struct snd_soc_dai *codec_dai,
+ 		iface_reg1 |= ADCX140_BCLKINV_BIT;
+ 
+ 	adcx140->dai_fmt = fmt & SND_SOC_DAIFMT_FORMAT_MASK;
++	adcx140->clock_provider = !!(iface_reg2 & ADCX140_BCLK_FSYNC_MASTER);
+ 
+ 	adcx140_pwr_ctrl(adcx140, false);
+ 
+@@ -865,14 +956,31 @@ static int adcx140_set_dai_tdm_slot(struct snd_soc_dai *codec_dai,
+ 		return -EINVAL;
+ 	}
+ 
++	adcx140->slots = slots;
+ 	adcx140->slot_width = slot_width;
+ 
+ 	return 0;
+ }
+ 
++static int adcx140_set_dai_sysclk(struct snd_soc_dai *dai, int clk_id,
++				  unsigned int freq, int dir)
++{
++	struct adcx140_priv *adcx140 = snd_soc_component_get_drvdata(dai->component);
++
++	/*
++	 * Cache the MCLK rate and program MST_CFG0[2:0] inside hw_params()
++	 * while the ADC/PLL is powered down and only when acting as clock
++	 * provider (consumer mode and freq == 0 remain no-ops).
++	 */
++	adcx140->mclk_freq = freq;
++
++	return 0;
++}
++
+ static const struct snd_soc_dai_ops adcx140_dai_ops = {
+ 	.hw_params	= adcx140_hw_params,
+ 	.set_fmt	= adcx140_set_dai_fmt,
++	.set_sysclk	= adcx140_set_dai_sysclk,
+ 	.set_tdm_slot	= adcx140_set_dai_tdm_slot,
+ };
+ 
+diff --git a/sound/soc/codecs/tlv320adcx140.h b/sound/soc/codecs/tlv320adcx140.h
+index 27a1f1012..24ff6e7bf 100644
+--- a/sound/soc/codecs/tlv320adcx140.h
++++ b/sound/soc/codecs/tlv320adcx140.h
+@@ -103,6 +103,9 @@
+ #define ADCX140_FSYNCINV_BIT	BIT(3)
+ #define ADCX140_INV_MSK		(ADCX140_BCLKINV_BIT | ADCX140_FSYNCINV_BIT)
+ #define ADCX140_BCLK_FSYNC_MASTER	BIT(7)
++#define ADCX140_FS_MODE_BIT		BIT(3)
++#define ADCX140_MCLK_FREQ_SEL_MSK	GENMASK(2, 0)
++#define ADCX140_FS_RATE_SHIFT		4
+ #define ADCX140_I2S_MODE_BIT	BIT(6)
+ #define ADCX140_LEFT_JUST_BIT	BIT(7)
+ #define ADCX140_ASI_FORMAT_MSK	(ADCX140_I2S_MODE_BIT | ADCX140_LEFT_JUST_BIT)
