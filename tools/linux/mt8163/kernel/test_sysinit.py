@@ -1153,6 +1153,26 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
     print("PASS: check-boot.py --system (release init ramdisk whitelist, no debug shell, trial system mode)")
 
 
+def test_rook_pin_report() -> None:
+    """bench/init-rook copies the diagnostic kernel's pin report lines into the trial log and the report."""
+    init = (HERE / "bench" / "init-rook").read_text()
+    m = re.search(r"\npin_report\(\) \{.*?\n\}\n", init, re.S)
+    assert m, "bench/init-rook has no pin_report"
+    fake = ('dmesg() { echo "[    0.10] techo5-pins: early gpio34 mode=1"; echo "[   20.00] techo5-pins: late sym827 vsel0=0x2c";\n'
+            'echo "[   21.00] mt8163-a1-trial: techo5-pins: early copied before"; echo "[1.0] other"; }\n')
+    for when, want in (("early", "techo5-pins: early gpio34 mode=1\n"), ("late", "techo5-pins: late sym827 vsel0=0x2c\n")):
+        r = subprocess.run(["sh", "-c", 'log() { echo "$*"; }\n%s%spin_report %s\n' % (fake, m.group(0), when)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == want, (when, r.stdout, r.stderr)
+    assert init.index("\npin_report early\n") > init.index("\nstage init\n")
+    # the late lines come 20 s after the kernel's start: the bench loop's first hook after that
+    loop = init.split("\nelapsed=0\n", 1)[1]
+    assert '[ "$elapsed" = 30 ] && pin_report late\n' in loop
+    report = init.split("\nwrite_trial_report() {\n", 1)[1].split("\n}\n", 1)[0]
+    assert "grep -a 'techo5-pins: '" in report and report.index("techo5-pins") < report.index("--- meminfo ---")
+    print("PASS: bench/init-rook copies the pin report into the trial log and report")
+
+
 if __name__ == "__main__":
     test_extract_and_install()
     test_init_static_and_lib()
@@ -1163,4 +1183,5 @@ if __name__ == "__main__":
     test_missing_sourced_file()
     test_rook_lib()
     test_rook_system_mode()
+    test_rook_pin_report()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")

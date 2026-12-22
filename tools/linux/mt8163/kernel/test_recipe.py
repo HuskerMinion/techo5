@@ -83,9 +83,13 @@ VPROC_NODES = [
         "regulator-min-microvolt": struct.pack(">I", 1150000),
         "regulator-max-microvolt": struct.pack(">I", 1300000),
         "phandle": struct.pack(">I", 0x60),
+        "pinctrl-names": b"default\0",
+        "pinctrl-0": struct.pack(">I", 0x61),
     }),
     ("/pio", {"compatible": b"mediatek,mt8163-pinctrl\0", "gpio-controller": b"", "phandle": struct.pack(">I", 0x10)}),
     ("/pio/sym827-vsel-hog", {"gpio-hog": b"", "gpios": struct.pack(">II", 34, 0), "output-high": b""}),
+    ("/pio/sym827-vsel-pins", {"phandle": struct.pack(">I", 0x61)}),
+    ("/pio/sym827-vsel-pins/pins", {"pinmux": struct.pack(">I", 34 << 8), "output-high": b""}),
 ]
 
 
@@ -233,7 +237,7 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
     assert len(patches) == 87, (
-        f"Expected 87 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials), found {len(patches)}"
+        f"Expected 87 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's diagnostic build), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
@@ -2282,7 +2286,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
 
     # The CPU supply: each part of it wrong on its own is refused, and so is a tree without it.
     u32 = lambda n: struct.pack(">I", n)
-    (reg_path, reg_props), pio_node, (hog_path, hog_props) = VPROC_NODES
+    (reg_path, reg_props), pio_node, (hog_path, hog_props), *state_nodes = VPROC_NODES
 
     def vproc_of(nodes, **kw):
         blob = pack.split_fdt_blobs(cronos_dtb(vproc=nodes, **kw))[0]
@@ -2290,7 +2294,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
 
     def vproc_bad(reg=None, hog=None):
         return vproc_of([(reg_path, {**reg_props, **(reg or {})}), pio_node,
-                         (hog_path, {k: v for k, v in {**hog_props, **(hog or {})}.items() if v is not None})])
+                         (hog_path, {k: v for k, v in {**hog_props, **(hog or {})}.items() if v is not None})] + state_nodes)
 
     assert vproc_bad() == []
     assert any("suspend-voltage-selector" in e for e in vproc_bad({"fcs,suspend-voltage-selector": u32(1)}))
@@ -2835,7 +2839,12 @@ def compile_board_trees(ktree: Path, patched: Path, board: str) -> bytes | None:
     """The board's device trees compiled and concatenated in build.sh's order, or None without cpp and dtc."""
     if not (shutil.which("cpp") and shutil.which("dtc")):
         return None
-    listed = (HERE / "build.sh").read_text().split(f"{board.upper()}_DTBS=(", 1)[1].split("\n)", 1)[0].split()
+    bsh = (HERE / "build.sh").read_text()
+    if board == "rook":
+        revs = bsh.split("rook_dtbs=(mediatek/mt8163-amazon-rook{", 1)[1].split("}", 1)[0].split(",")
+        listed = [f"mt8163-amazon-rook{r}.dtb" for r in revs]
+    else:
+        listed = bsh.split(f"{board.upper()}_DTBS=(", 1)[1].split("\n)", 1)[0].split()
     blobs = []
     for name in listed:
         pre = subprocess.run(
@@ -2918,69 +2927,75 @@ def test_show_amp(ktree: Path, patched: Path) -> None:
     print("PASS: checkers and crown speaker amplifier held off: trial hog, pin state, release tree (real trees)")
 
 
-def test_show_vsel_pin(ktree: Path, patched: Path) -> None:
-    """checkers: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin state on the
-    SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on MT8163."""
+def test_vsel_pin(ktree: Path, patched: Path) -> None:
+    """checkers, cronos and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
+    state on the SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on
+    MT8163."""
     pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
     chk = load_module("mt8163_check_boot_vsel", HERE / "check-boot.py")
-    dtb = compile_board_trees(ktree, patched, "checkers")
-    if dtb is None:
-        print("SKIP: CPU supply select pin checks on the real trees (no cpp or dtc on this host)")
-        return
-    release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
-    trial = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb))]
-    for idx, fdt in enumerate(release + trial):
-        assert chk.vproc_errors(idx, fdt, "checkers") == [], chk.vproc_errors(idx, fdt, "checkers")
+    assert chk.VSEL_PIN_STATE_BOARDS == ("checkers", "cronos", "rook")
+    for board in chk.VSEL_PIN_STATE_BOARDS:
+        dtb = compile_board_trees(ktree, patched, board)
+        if dtb is None:
+            print("SKIP: CPU supply select pin checks on the real trees (no cpp or dtc on this host)")
+            return
+        release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
+        trial = [] if board == "rook" else [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb))]
+        for idx, fdt in enumerate(release + trial):
+            assert chk.vproc_errors(idx, fdt, board) == [], (board, chk.vproc_errors(idx, fdt, board))
 
-    tree = release[0]
-    pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
-    reg = next(p for p, v in tree.items() if b"silergy,sym827" in v.get("compatible", b""))
-    state = pio + "/sym827-vsel-pins/pins"
+        tree = release[0]
+        pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
+        reg = next(p for p, v in tree.items() if b"silergy,sym827" in v.get("compatible", b""))
+        state = pio + "/sym827-vsel-pins/pins"
 
-    def bad(path, key, value, why="GPIO 34"):
-        fdt = {p: dict(v) for p, v in tree.items()}
-        if value is None:
-            del fdt[path][key]
-        else:
-            fdt.setdefault(path, {})[key] = value
-        for board in ("checkers",):
+        def bad(path, key, value):
+            fdt = {p: dict(v) for p, v in tree.items()}
+            if value is None:
+                del fdt[path][key]
+            else:
+                fdt.setdefault(path, {})[key] = value
             got = chk.vproc_errors(0, fdt, board)
-            assert any(why in e for e in got), (path, key, value, got)
+            assert any("GPIO 34" in e for e in got), (board, path, key, value, got)
 
-    assert tree[state]["pinmux"] == struct.pack(">I", 34 << 8)
-    bad(state, "output-high", None)
-    bad(state, "output-low", b"")
-    bad(state, "input-enable", b"")
-    bad(state, "pinmux", struct.pack(">I", 34 << 8 | 1))        # KPROW1, not GPIO
-    bad(state, "pinmux", struct.pack(">I", 33 << 8))
-    bad(reg, "pinctrl-0", None)
-    bad(reg, "pinctrl-names", b"idle\0")
-    # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
-    bad(pio, "pinctrl-0", tree[reg]["pinctrl-0"])
-    # a second user of the pin's mux would fail its probe
-    bad("/sound", "pinctrl-1", tree[reg]["pinctrl-0"])
-    # the state on another node does not apply before the SYM827 probes
-    moved = {p: dict(v) for p, v in tree.items()}
-    moved["/sound"]["pinctrl-1"] = moved[reg].pop("pinctrl-0")
-    assert any("GPIO 34" in e for e in chk.vproc_errors(0, moved, "checkers"))
+        assert tree[state]["pinmux"] == struct.pack(">I", 34 << 8)
+        bad(state, "output-high", None)
+        bad(state, "output-low", b"")
+        bad(state, "input-enable", b"")
+        bad(state, "pinmux", struct.pack(">I", 34 << 8 | 1))        # KPROW1, not GPIO
+        bad(state, "pinmux", struct.pack(">I", 33 << 8))
+        bad(reg, "pinctrl-0", None)
+        bad(reg, "pinctrl-names", b"idle\0")
+        # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
+        bad(pio, "pinctrl-0", tree[reg]["pinctrl-0"])
+        # a second user of the pin's mux would fail its probe
+        bad("/sound", "pinctrl-1", tree[reg]["pinctrl-0"])
+        # the state on another node does not apply before the SYM827 probes
+        moved = {p: dict(v) for p, v in tree.items()}
+        moved["/sound"]["pinctrl-1"] = moved[reg].pop("pinctrl-0")
+        assert any("GPIO 34" in e for e in chk.vproc_errors(0, moved, board))
 
-    def vsel_of(blob):
-        img = pack.pack(build_synthetic_image_gz(config_bytes=build_compliant_sample_config()), blob,
-                        build_cpio_gz([(".", 0o040755, b"")]), cmdline=pack.CMDLINE, board="checkers")
-        return [e for e in chk.check(img, board="checkers") if "GPIO 34" in e]
+        stripped = {p: dict(v) for p, v in tree.items()}
+        del stripped[reg]["pinctrl-0"]
+        assert any("GPIO 34" in e for e in chk.vproc_errors(0, stripped, board))
+        # crown is left as it is: a tree with no pin state is not refused for it there
+        assert chk.vproc_errors(0, stripped, "crown") == []
 
-    assert vsel_of(dtb) == [], vsel_of(dtb)
-    stripped = {p: dict(v) for p, v in tree.items()}
-    del stripped[reg]["pinctrl-0"]
-    # a board whose tree has no pin state yet is not refused for it here
-    assert chk.vproc_errors(0, stripped, "cronos") == []
-    assert any("GPIO 34" in e for e in chk.vproc_errors(0, stripped, "checkers"))
-    print("PASS: checkers GPIO 34 pin state on the SYM827 node (real trees)")
+        def vsel_of(blob):
+            img = pack.pack(build_synthetic_image_gz(config_bytes=build_compliant_sample_config()), blob,
+                            build_cpio_gz([(".", 0o040755, b"")]), cmdline=pack.CMDLINE, board=board)
+            return [e for e in chk.check(img, board=board) if "GPIO 34" in e]
+
+        assert vsel_of(dtb) == [], vsel_of(dtb)
+        # check() itself reports it: the same trees with the state's property renamed away
+        assert vsel_of(dtb.replace(b"output-high\0", b"output-hgih\0")), board
+        print("PASS: %s GPIO 34 pin state on the SYM827 node (real trees)" % board)
 
 
 def test_pin_report(patched: Path) -> None:
-    """Trial kernels of checkers log what GPIO34/35 and the SYM827 are set to (patch 0120, read only), and no
-    release image may carry it."""
+    """The checkers trial kernels and the Spot's diagnostic kernel (DIAG=1) log what GPIO34/35 and the SYM827
+    are set to (patch 0120, read only). The Spot's release kernel is built without the patch, and no release
+    image may carry the report."""
     chk = load_module("mt8163_check_boot_pins", HERE / "check-boot.py")
     src = (patched / "drivers/soc/mediatek/techo5-pin-report.c").read_text()
     for bad in ("regmap_write", "regmap_update_bits", "_write_byte", "i2c_transfer", "writel", "gpiod_"):
@@ -2998,19 +3013,21 @@ def test_pin_report(patched: Path) -> None:
     entry = kconfig.split("config TECHO5_PIN_REPORT\n", 1)[1].split("\nconfig ", 1)[0]
     assert "default" not in entry
 
-    # only the checkers trial configuration turns it on
+    # only those two configurations turn it on, and only checkers and a Spot DIAG=1 build apply the patch
     with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
-    assert with_it == ["mt8163-trial-checkers.config"], with_it
+    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config"], with_it
     bsh = (HERE / "build.sh").read_text()
     pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
     frags = bsh[bsh.index("TRIAL_FRAGS=()\n"):bsh.index('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]')]
-    for board in ("cronos", "crown", "checkers", "rook"):
-        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\n%s\n%s\n"
-                            'printf "%%s\\n" "${PATCHES[@]##*/}" "${TRIAL_FRAGS[@]##*/}"\n' % (HERE, board, pat, frags)],
+    for board, diag, patched_in in (("rook", "1", True), ("rook", "0", False), ("rook", "", False),
+                                    ("checkers", "0", True), ("checkers", "1", True), ("cronos", "1", False),
+                                    ("cronos", "0", False), ("crown", "1", False)):
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nDIAG=%s\n%s\n%s\n"
+                            'printf "%%s\\n" "${PATCHES[@]##*/}" "${TRIAL_FRAGS[@]##*/}"\n' % (HERE, board, diag, pat, frags)],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         got = r.stdout.split()
-        assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == (board == "checkers"), (board, got)
+        assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
 
     # check-boot: a release image with it is refused, a trial image is not
@@ -3018,14 +3035,15 @@ def test_pin_report(patched: Path) -> None:
     on = mutate_config(cfg, "CONFIG_TECHO5_PIN_REPORT", "y")
     rd = build_cpio_gz([(".", 0o040755, b""), ("init", 0o100755, b"#!/bin/busybox sh\n")])
 
-    def pin_errs(config, **kw):
+    def pin_errs(board, config, **kw):
         img = chk.pack.pack(build_synthetic_image_gz(config_bytes=config), build_synthetic_fdt({}, {}), rd,
-                            cmdline=chk.pack.CMDLINE, board="checkers")
-        return [e for e in chk.check(img, board="checkers", **kw) if "TECHO5_PIN_REPORT" in e]
+                            cmdline=chk.pack.CMDLINE, board=board)
+        return [e for e in chk.check(img, board=board, **kw) if "TECHO5_PIN_REPORT" in e]
 
-    assert pin_errs(cfg) == [] and pin_errs(on, bench=True) == []
-    assert pin_errs(on) and pin_errs(on, system=True)
-    print("PASS: trial pin report: read only, checkers trial only, refused in a release image")
+    for board in ("checkers", "rook"):
+        assert pin_errs(board, cfg) == [] and pin_errs(board, on, bench=True) == []
+        assert pin_errs(board, on) and pin_errs(board, on, system=True)
+    print("PASS: trial pin report: read only, checkers trial and Spot diagnostic only, refused in a release image")
 
 
 def main() -> int:
@@ -3044,14 +3062,14 @@ def main() -> int:
         test_no_world_writable_nodes()
         test_dts(ktree, patched)
         test_kconfig(ktree, patched)
+        test_pin_report(patched)
         test_hardening_baseline()
         test_rook_trial(patched)
         test_rook_system_build()
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
-        test_show_vsel_pin(ktree, patched)
-        test_pin_report(patched)
+        test_vsel_pin(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
@@ -3062,6 +3080,7 @@ def main() -> int:
         test_sysinit.test_missing_sourced_file()
         test_sysinit.test_rook_lib()
         test_sysinit.test_rook_system_mode()
+        test_sysinit.test_rook_pin_report()
     finally:
         shutil.rmtree(patched, ignore_errors=True)
         shutil.rmtree(HERE / "__pycache__", ignore_errors=True)

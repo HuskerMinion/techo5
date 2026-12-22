@@ -313,9 +313,17 @@ emmc_written() {
 	case "$sn" in ''|*[!0-9]*) echo unknown ;; *) echo $((sn - SECTORS_START)) ;; esac
 }
 
+# pin_report early|late: the pin report lines of a diagnostic kernel (CONFIG_TECHO5_PIN_REPORT: GPIO34,
+# GPIO35 and the SYM827) into the trial log. Nothing where the kernel has none.
+pin_report() {
+	dmesg 2>/dev/null | grep -a "techo5-pins: $1 " | grep -av 'mt8163-a1-trial' | sed 's/^[^]]*] //' |
+		while read -r pr_line; do log "$pr_line"; done
+}
+
 (umask 077; : > /run/trial.log)
 beat
 stage init
+pin_report early
 
 # Heartbeat-gated hardware watchdog feeder: holds /dev/watchdog open (31 s hardware timeout
 # on mtk-wdt, mtk_wdt.nowayout=1) and writes a keepalive byte every 5 s ONLY while PID 1
@@ -471,6 +479,8 @@ write_trial_report() {
 			echo "wifi_security: $(timeout 5 chroot /rootfs wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -E '^(wpa_state|key_mgmt|pairwise_cipher|group_cipher|pmf)=' | tr '\n' ' ')"
 		fi
 		echo "listening_tcp_hex: $(awk 'NR>1 && $4=="0A" {print $2}' /proc/net/tcp /proc/net/tcp6 2>/dev/null | tr '\n' ' ')"
+		echo "--- pins (GPIO34, GPIO35, SYM827; diagnostic kernels that report them) ---"
+		dmesg 2>/dev/null | grep -a 'techo5-pins: ' | grep -av 'mt8163-a1-trial'
 		echo "--- meminfo ---"
 		head -5 /proc/meminfo 2>/dev/null
 		echo "--- mounts ---"
@@ -2079,6 +2089,7 @@ while true; do
 	beat
 	elapsed=$((elapsed + 15))
 	bt_up_check "$elapsed"
+	[ "$elapsed" = 30 ] && pin_report late
 	cur_ip=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
 	if [ -n "$cur_ip" ] &&
 		ip route show default 2>/dev/null | grep -q '^default ' &&

@@ -334,8 +334,9 @@ PATCHES=("$HERE"/patches/00*.patch "$HERE"/patches/0100-*.patch)
 if [ "$BOARD" = rook ]; then
 	PATCHES+=("$HERE"/patches/011*.patch)
 fi
-if [ "$BOARD" = checkers ]; then
-	# The trial kernels' pin report (off unless mt8163-trial-checkers.config turns it on).
+if [ "$BOARD" = checkers ] || { [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; }; then
+	# The pin report (off unless mt8163-trial-checkers.config or mt8163-diag-rook.config turns it on). On the
+	# Spot only a DIAG=1 build has it, so a release build's patches and build id are unchanged.
 	PATCHES+=("$HERE"/patches/012*.patch)
 fi
 PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
