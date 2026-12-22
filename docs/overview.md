@@ -6,7 +6,8 @@ is the state.
 ## What a TECHO5 is
 
 An Amazon Echo (the Show 5 and Show 8, both generations, the Spot, the Dot 2nd to 5th gen, the Echo 2nd
-gen and the Echo Input), a Lenovo ThinkSmart View or a Skylight Calendar 15 running our own Linux image
+gen and the Echo Input), a Lenovo ThinkSmart View, a 1st gen Lenovo Smart Clock or a Skylight Calendar 15
+running our own Linux image
 instead of the vendor's system, or an Android tablet or Meta Portal running the same daemon inside an
 app (TECHO5 Panel). One Go daemon, `echod`, does everything the device does; it is built per device
 family (the Spot, the Dots and the Panel have build tags of their own, see [devices.md](devices.md)), and

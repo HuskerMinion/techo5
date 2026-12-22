@@ -17,11 +17,13 @@ and only on the partition table it knows.
 
 Releases carry no Smart Clock image yet: the installer builds it on your computer from the release's
 Show root filesystem (checked against the release's signed manifest), with the clock's few additions.
+The move to 5 GHz Wi-Fi came after v1.6.86: an image built from that release stays on 2.4 GHz.
 
 ## What works
 
 - the screen and touch;
 - the speaker and both microphones, the wake word, the microphone switch;
+- the light sensor, for the screen's brightness and in Home Assistant;
 - the volume buttons;
 - Wi-Fi, 2.4 and 5 GHz: it joins on 2.4 GHz and moves to a strong 5 GHz radio within a few minutes;
 - updates into the spare of two slots in `system_a` (`slotctl`), with a rescue system.
@@ -132,9 +134,19 @@ ESPHome finds it. The key is in `backups/sparrow-<id>/home-assistant.key`.
 ## Updates
 
 Releases carry no Smart Clock image yet, so the device's own updates find nothing for it. A newer
-image built as above goes into the spare slot in `system_a` with `slotctl`
-([tools/linux/sparrow/README.md](../tools/linux/sparrow/README.md)), and the clock switches to it
-once it has started.
+release goes in by hand, into the spare slot in `system_a`, with your settings kept. Build it where you
+built the image (Linux or WSL), then send the root filesystem the build leaves in `build/`, not the
+store image:
+
+```
+python3 tools/install-sparrow.py --build-only
+scp -O build/sparrow-rootfs-<version>.tar.gz root@<clock>:/data/techo5-linux/
+ssh root@<clock> 'PATH=/usr/local/sbin:$PATH; slotctl install /data/techo5-linux/sparrow-rootfs-<version>.tar.gz && reboot'
+```
+
+(SSH needs `--ssh-key` at install time, or a key sent from Home Assistant with `ssh_keys` and the SSH
+switch on.) The new slot is on trial until the daemon has run for five minutes; if it doesn't get there
+in three starts, the clock goes back to the old one. Delete the file from the clock afterwards.
 
 ## If the power or USB is lost during the install
 

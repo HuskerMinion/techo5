@@ -2,8 +2,8 @@
 
 From a stock Amazon Echo to one running TECHO5, step by step, for the devices covered below. The Echo Dot
 4th and 5th gen have their guides in the [TECHO5 Dot README](https://github.com/HuskerMinion/techo5-dot), the
-Lenovo ThinkSmart View in [install-thinksmart.md](install-thinksmart.md) and the Panel app in
-[panel.md](panel.md). Each
+Lenovo ThinkSmart View in [install-thinksmart.md](install-thinksmart.md), the 1st gen Lenovo Smart Clock
+in [install-sparrow.md](install-sparrow.md) and the Panel app in [panel.md](panel.md). Each
 step links to the guide that does it; this page is the order to do them in, and what to check before
 moving on.
 
@@ -51,6 +51,11 @@ Dot as well, each with its own install, see the TECHO5 Dot README
 unlock: an installer works over adb from its stock firmware, after a full backup of the unit. It has
 no microphone, so it's a screen and a speaker. It has its own guide:
 [install-skylight.md](install-skylight.md).
+
+**Not an Echo: the Lenovo Smart Clock, 1st gen (CD-24501F).** TECHO5 runs on this bedside clock on
+Lenovo's own kernel. Its bootloader and verified boot have to be unlocked first, and the installer
+builds the image on your computer, which needs Linux or WSL for that part. It has its own guide:
+[install-sparrow.md](install-sparrow.md).
 
 ## What every device needs
 
@@ -346,7 +351,7 @@ is built on, runs on the unlocked Dot's Fire OS 6 with its own installer, and is
 
 ## Giving a device to someone else
 
-Every installer (`install-show.py`, `install-athena.py`, `install-skylight.py`, `install-thinksmart.py`, `install-dot.py`, `install-spot.py`) takes `--for-someone-else`; a Dot installed that way gets its network over Bluetooth with Improv. It asks for no Wi-Fi network, name or key, and writes none, and the device's first start clears anything an earlier owner left (the list is in the [setup guide](setup.md#giving-a-device-to-someone-else)). It leaves a small marker on the device, which then starts its own setup (on a Show the screen shows it as soon as the install ends, and it can be unplugged and given away as it is; the others start it the next time they are powered on). The new owner's Home Assistant can add it with nothing typed. Backups, the image and the first boot are the same as usual. It cannot be used with `--name`, `--wifi`, `--key-file` or `--ssh-key`.
+Every installer (`install-show.py`, `install-athena.py`, `install-skylight.py`, `install-thinksmart.py`, `install-sparrow.py`, `install-dot.py`, `install-spot.py`) takes `--for-someone-else`; a Dot installed that way gets its network over Bluetooth with Improv. It asks for no Wi-Fi network, name or key, and writes none, and the device's first start clears anything an earlier owner left (the list is in the [setup guide](setup.md#giving-a-device-to-someone-else)). It leaves a small marker on the device, which then starts its own setup (on a Show the screen shows it as soon as the install ends, and it can be unplugged and given away as it is; the others start it the next time they are powered on). The new owner's Home Assistant can add it with nothing typed. Backups, the image and the first boot are the same as usual. It cannot be used with `--name`, `--wifi`, `--key-file` or `--ssh-key`.
 
 ```
 python3 tools/install-show.py --for-someone-else
@@ -354,7 +359,7 @@ python3 tools/install-show.py --for-someone-else
 
 ## Letting Home Assistant add it with nothing typed
 
-`install-show.py`, `install-athena.py`, `install-skylight.py` and `install-thinksmart.py` take `--let-home-assistant-add` for a device you install for yourself. Name, Wi-Fi and SSH key are written as usual, but no Home Assistant key: none is printed or kept in `backups/<serial>/`, and a key an earlier install left on the device is removed. On its first start with a network, the device lets a Home Assistant add it for 30 minutes: choose **Add** under Discovered, with nothing to type, and Home Assistant sets the key. If nobody adds it in time, the window shuts with a random key, and the setup page's **Let a Home Assistant add this device** (Network) opens another. SSH, with `--ssh-key`, starts once Home Assistant has added the device: the device keeps SSH off while it has no key. Home Assistant sends the key it sets over your network unencrypted, as it does for ESPHome devices, so use it on a network you trust. Adding a device with nothing typed needs a recent Home Assistant (tested with 2026.9). It cannot be used with `--key-file` or `--for-someone-else`.
+`install-show.py`, `install-athena.py`, `install-skylight.py`, `install-thinksmart.py` and `install-sparrow.py` take `--let-home-assistant-add` for a device you install for yourself. Name, Wi-Fi and SSH key are written as usual, but no Home Assistant key: none is printed or kept in `backups/<serial>/`, and a key an earlier install left on the device is removed. On its first start with a network, the device lets a Home Assistant add it for 30 minutes: choose **Add** under Discovered, with nothing to type, and Home Assistant sets the key. If nobody adds it in time, the window shuts with a random key, and the setup page's **Let a Home Assistant add this device** (Network) opens another. SSH, with `--ssh-key`, starts once Home Assistant has added the device: the device keeps SSH off while it has no key. Home Assistant sends the key it sets over your network unencrypted, as it does for ESPHome devices, so use it on a network you trust. Adding a device with nothing typed needs a recent Home Assistant (tested with 2026.9). It cannot be used with `--key-file` or `--for-someone-else`.
 
 ```
 python3 tools/install-show.py --name "Kitchen" --let-home-assistant-add

@@ -494,8 +494,8 @@ image).
 ### The TECHO5 boot logo on each model
 
 Every screen model in the table shows TECHO5's logo at power-on, before the daemon's own splash: from
-its bootloader, or on the Skylight from the kernel. The ThinkSmart View is not in the table: its
-installer writes no logo. All of it is our work, with our own tools:
+its bootloader, or on the Skylight from the kernel. The ThinkSmart View and the
+Smart Clock are not in the table: their installers write no logo. All of it is our work, with our own tools:
 
 | Model | Where the logo lives | Done on our units | Written by |
 | --- | --- | --- | --- |
