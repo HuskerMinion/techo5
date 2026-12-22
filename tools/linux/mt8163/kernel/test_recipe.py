@@ -479,7 +479,8 @@ def test_patches(ktree: Path) -> Path:
         # both ship their Wi-Fi module in the rootfs: its source archive, the module tree and the kernel id
         assert 'case "$BOARD" in cronos|checkers) WIFI_SRC_ARGS=' in bsh
         assert 'case "$BOARD" in cronos|checkers) EXTRA_SUM_FILES+=' in bsh
-        assert bsh.count('{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && ') == 2
+        both = '{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && '
+        assert f'if {both}[ -d "$amz" ]; then' in bsh and f'if {both}[ -n "${{EFF_AMZSRC:-}}" ]; then' in bsh
 
         # 0006: pinctrl MSDC2 IES pins 85..90, pin 154 SMT bit 7, and clean pin 79
         pinfunc_h = (tmp_dir / "include/dt-bindings/pinctrl/mt8163-pinfunc.h").read_text()
@@ -1311,8 +1312,17 @@ def test_rook_system_build() -> None:
         assert rc == 2 and "SYSTEM=1 requires BENCH=1" in out, (env, out)
     rc, out = opt_rc(BOARD="cronos", SYSTEM="1", BENCH="1")
     assert rc == 0, out
-    rc, out = opt_rc(BOARD="rook", SPEAKER_TRIAL="1", BENCH="1")
-    assert rc == 2 and "BOARD=cronos" in out, out
+    for b in ("rook", "checkers", "crown"):
+        rc, out = opt_rc(BOARD=b, SPEAKER_TRIAL="1", BENCH="1")
+        assert rc == 2 and "BOARD=cronos" in out, (b, out)
+    # CPUFREQ_FULL=1: cronos and checkers, only with CPUFREQ_TRIAL=1
+    full = bsh[bsh.index('if [ "${CPUFREQ_FULL:-0}" = 1 ]; then'):]
+    full = full[:full.index("\nfi\n") + 4]
+    for b, trial, ok in (("cronos", "1", True), ("checkers", "1", True), ("crown", "1", False), ("rook", "1", False),
+                         ("checkers", "0", False)):
+        r = subprocess.run(["bash", "-c", f"set -euo pipefail\nBOARD={b}\nCPUFREQ_FULL=1\nCPUFREQ_TRIAL={trial}\n"
+                            f"CHECK_BENCH_EXTRA=()\n{full}echo OK\n"], capture_output=True, text=True)
+        assert (r.returncode == 0) == ok, (b, trial, r.stdout, r.stderr)
 
     # The Spot's step 6: the system image is the same kernel, DTBs and command line, checked with
     # --bench --system --board and --kernel-of the release image, after the bench image.
@@ -2389,7 +2399,15 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     cf_lowv = pack.pack(quiet_gz, bytes(lowv), bench_rd, cmdline=cf_cmdline, trial_dt=True, board="cronos",
                         trial_cpu_full=True)
     assert any("Amazon runs it at 1300000" in e for e in full_errs(cf_lowv)), full_errs(cf_lowv)
-    for bad in (dict(board="rook"), dict(trial_dt=False, board="cronos")):
+    # checkers (the same SYM827 setup) may ask for the whole table too; crown and rook may not
+    assert pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_dt=True, board="checkers",
+                     trial_cpu_full=True) == cf_full
+    cli = [sys.executable, "-I", str(HERE / "check-boot.py"), "--bench", "--cpufreq-trial", "--cpufreq-full"]
+    for b, ok in (("cronos", True), ("checkers", True), ("crown", False), ("rook", False)):
+        r = subprocess.run(cli + ["--board", b, str(HERE / "check-boot.py")], capture_output=True, text=True)
+        assert ("--cpufreq-full needs" not in r.stderr) == ok, (b, r.stderr)
+    for bad in (dict(board="rook"), dict(board="crown"), dict(trial_dt=False, board="cronos"),
+                dict(trial_dt=False, board="checkers")):
         try:
             pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_cpu_full=True,
                       **{"trial_dt": True, **bad})
@@ -2543,6 +2561,16 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     assert sp_al.index("speaker_prepare") < sp_al.index("for m in $AUDIO_MODS") < sp_al.index("speaker_levels")
     sp_build = (HERE / "build.sh").read_text(encoding="utf-8")
     assert "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos" in sp_build
+    # no speaker trial on checkers: refused by build.sh, pack.py and check-boot.py alike
+    try:
+        pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=trial_cmdline, trial_dt=True, board="checkers",
+                  trial_speaker=True)
+        raise AssertionError("--trial-speaker accepted checkers")
+    except ValueError as e:
+        assert "--trial-speaker" in str(e), e
+    assert any("--speaker-trial is for a cronos" in e for e in chk_boot.check(
+        pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=trial_cmdline, trial_dt=True, board="checkers"),
+        bench=True, baseline=cronos_base, board="checkers", speaker_trial=True))
     assert '--trial-speaker' in sp_build and 'check-boot.py" --bench --speaker-trial' in sp_build
     psci_only = pack.pack(quiet_gz, cronos_dtb(method=b"psci\0"), bench_rd, cmdline=trial_cmdline, trial_dt=True)
     assert any("mediatek,mt8163-smp" in e for e in show_errs(psci_only))

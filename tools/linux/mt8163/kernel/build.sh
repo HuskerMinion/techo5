@@ -42,6 +42,8 @@
 #                   first). With SYSTEM=1 the system image carries the same (speaker trial S3): its init
 #                   sets the amplifier to its minimum, read back, and starts the system only if that holds,
 #                   so the daemon never meets the amplifier at its power-on defaults.
+#                   cronos only: it is built around the MAX98396. checkers (RT5616 codec, external amplifier)
+#                   has no speaker trial; its trial images stay capture only.
 #   BUSYBOX         static busybox for BENCH=1 (default: inputs/busybox.static, Alpine armv7)
 #   AMZSRC          optional Amazon unpacked p/ tree for BOARD=cronos MT7668 mt76x8_wlan.ko build
 #   AMZ_TARBALL     Amazon GPL tarball basename recorded in the MT7668 module manifest
@@ -577,12 +579,12 @@ if [ "${CPUFREQ_TRIAL:-0}" = 1 ]; then
 	case " $BENCH_CMDLINE " in *" cpufreq.off="*) echo "CPUFREQ_TRIAL: cpufreq.off still set" >&2; exit 1 ;; esac
 	CHECK_BENCH_EXTRA=(--cpufreq-trial)
 fi
-# CPUFREQ_FULL=1 (cronos, with CPUFREQ_TRIAL=1): the trial DTs keep Amazon's whole OPP table up to 1.3 GHz
+# CPUFREQ_FULL=1 (cronos or checkers, with CPUFREQ_TRIAL=1): the trial DTs keep Amazon's whole OPP table up to 1.3 GHz
 # (pack.py --trial-cpu-full) for the one trial that measures 1.216 and 1.3 GHz under load; check-boot.py
 # --cpufreq-full refuses anything above 1.3 GHz and a table that does not reach it.
 if [ "${CPUFREQ_FULL:-0}" = 1 ]; then
-	[ "$BOARD" = cronos ] && [ "${CPUFREQ_TRIAL:-0}" = 1 ] ||
-		{ echo "CPUFREQ_FULL=1 needs BOARD=cronos and CPUFREQ_TRIAL=1" >&2; exit 1; }
+	{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ "${CPUFREQ_TRIAL:-0}" = 1 ] ||
+		{ echo "CPUFREQ_FULL=1 needs BOARD=cronos or checkers, and CPUFREQ_TRIAL=1" >&2; exit 1; }
 	PACK_FULL=(--trial-cpu-full)
 	CHECK_BENCH_EXTRA+=(--cpufreq-full)
 fi

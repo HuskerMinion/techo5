@@ -674,7 +674,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             want(bad_prop not in snd, "DTB[%d] trial /sound node still has %s" % (idx, bad_prop))
 
     def check_trial_cpu_opp(idx, fdt):
-        """A trial DTB has no usable CPU OPP above 1.133 GHz (the built-in governor starts at probe); a cronos
+        """A trial DTB has no usable CPU OPP above 1.133 GHz (the built-in governor starts at probe); a
         --cpufreq-full trial none above Amazon's own top rate, 1.3 GHz, and it must reach that rate."""
         if not show_trial:
             return
@@ -924,7 +924,7 @@ def main(argv):
     ap.add_argument(
         "--cpufreq-full",
         action="store_true",
-        help="cronos cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
+        help="cronos or checkers cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
     )
     ap.add_argument("image", help="boot image to check")
     args = ap.parse_args(argv[1:])
@@ -938,8 +938,8 @@ def main(argv):
 
     if args.cpufreq_trial and not args.bench:
         ap.error("--cpufreq-trial needs --bench")
-    if args.cpufreq_full and not (args.cpufreq_trial and args.board == "cronos"):
-        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos")
+    if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers")):
+        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos or checkers")
     errors = check(img, bench=args.bench, kernel_of=other, baseline=args.baseline, board=args.board,
                    cpufreq_trial=args.cpufreq_trial, cpufreq_full=args.cpufreq_full, system=args.system, speaker_trial=args.speaker_trial)
     for e in errors:
