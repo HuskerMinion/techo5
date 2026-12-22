@@ -155,7 +155,29 @@ def stage_patched_subset() -> Path:
         raise
 
 
-def build_fdt(root_props: dict[str, bytes], chosen_props: dict[str, bytes]) -> bytes:
+def supply_nodes() -> list:
+    """The CPU supply every MT8163 tree must carry, with its pin controller: the recipe test's own nodes."""
+    return load_mod("a3_test_recipe", KERNEL_DIR / "test_recipe.py").VPROC_NODES
+
+
+def amp_nodes() -> list:
+    """supply_nodes() and, on checkers and crown, the speaker amplifier held off until the sound driver has it."""
+    pin = struct.pack(">I", 35 << 8)  # GPIO 35 in GPIO mode
+    return supply_nodes() + [
+        ("/pio/extamp-off-pins", {"phandle": struct.pack(">I", 0x62)}),
+        ("/pio/extamp-off-pins/pins", {"pinmux": pin, "output-high": b""}),
+        ("/regulator-extamp-off", {"compatible": b"regulator-fixed\0", "pinctrl-names": b"default\0",
+                                   "pinctrl-0": struct.pack(">I", 0x62)}),
+        ("/sound", {"amzn,active-low-extamp-switch": b"", "extamp-gpios": struct.pack(">III", 0x10, 35, 0)}),
+    ]
+
+
+# checkers alone: the codec node that says its line-out is differential.
+CHECKERS_CODEC_NODE = ("/codec@1b", {"compatible": b"realtek,rt5616\0", "amzn,differential-lineout": b""})
+
+
+def build_fdt(root_props: dict[str, bytes], chosen_props: dict[str, bytes], nodes: list = ()) -> bytes:
+    """A synthetic tree: root, /chosen, the few nodes every check reads, and nodes (path, props), parents first."""
     strings = bytearray()
     offs: dict[str, int] = {}
 
@@ -192,6 +214,19 @@ def build_fdt(root_props: dict[str, bytes], chosen_props: dict[str, bytes]) -> b
             st.extend(struct.pack(">III", 3, len(v), s_off(k)) + v)
             pad4(st)
         st.extend(struct.pack(">I", 2))
+    depth = 0
+    for path, props in nodes:
+        parts = path.strip("/").split("/")
+        while depth >= len(parts):
+            st.extend(struct.pack(">I", 2))
+            depth -= 1
+        st.extend(struct.pack(">I", 1) + parts[-1].encode("ascii") + b"\0")
+        pad4(st)
+        depth += 1
+        for k, v in props.items():
+            st.extend(struct.pack(">III", 3, len(v), s_off(k)) + v)
+            pad4(st)
+    st.extend(struct.pack(">I", 2) * depth)
     st.extend(struct.pack(">II", 2, 9))
     rsv = struct.pack(">QQ", 0, 0)
     off_rsv = 40
@@ -472,6 +507,7 @@ class TestStageA3MultiDtbAndCronosHardening(unittest.TestCase):
             build_fdt(
                 {"compatible": b"amazon,cronos\0mediatek,mt8163\0", "version": ver.encode("ascii") + b"\0"},
                 {"bootargs": b"\0"},
+                supply_nodes(),
             )
             for ver in CRONOS_REVISIONS.values()
         )
@@ -504,6 +540,7 @@ class TestStageA3MultiDtbAndCronosHardening(unittest.TestCase):
             build_fdt(
                 {"compatible": b"amazon,cronos\0mediatek,mt8163\0", "version": ver.encode("ascii") + b"\0"},
                 {"bootargs": b"\0"},
+                supply_nodes(),
             )
             for ver in list(CRONOS_REVISIONS.values())[:-1]
         )
@@ -518,6 +555,18 @@ class TestStageA3MultiDtbAndCronosHardening(unittest.TestCase):
             any("pvt_4_3" in e or "version" in e for e in bad_errs),
             f"check-boot.py failed to catch missing pvt_4_3 DTB: {bad_errs}",
         )
+
+        # Negative: trees without the CPU supply MUST fail
+        bare = b"".join(
+            build_fdt(
+                {"compatible": b"amazon,cronos\0mediatek,mt8163\0", "version": ver.encode("ascii") + b"\0"},
+                {"bootargs": b"\0"},
+            )
+            for ver in CRONOS_REVISIONS.values()
+        )
+        bare_errs = chk_boot.check(pack.pack(image_gz, bare, empty_rd), bench=False,
+                                   baseline=str(cronos_base_path), board="cronos")
+        self.assertTrue(any("SYM827" in e for e in bare_errs), bare_errs)
 
         # Negative: trailing non-FDT garbage appended after valid FDTs MUST fail pack.py!
         with self.assertRaises(ValueError):
@@ -781,12 +830,13 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
             '"goodix,gt911"',
             '"omnivision,ov9734"',
             '"realtek,rt5616"',
-            "i2s_to_spi_4ch_v208.bin",
+            'firmware-name = "i2s_to_spi_4ch_v193.bin";',  # Amazon's checkers_defconfig; v208 is cronos's
             "tlv320aic3101@18",
             "mic-enable-gpios = <&pio 46 GPIO_ACTIVE_HIGH>;",
             "hp-det-gpios = <&pio 26 GPIO_ACTIVE_LOW>;",
         ):
             self.assertIn(needle, chk_common, f"checkers.dtsi missing {needle}")
+        self.assertNotIn("i2s_to_spi_4ch_v208.bin", chk_common)
 
         for fn, want_ver in CHECKERS_REVISIONS.items():
             p = dts_dir / fn
@@ -831,6 +881,7 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
             raw_img[128:128 + len(ik)] = ik
             image_gz = gzip.compress(bytes(raw_img), mtime=0)
 
+            nodes = amp_nodes() + ([CHECKERS_CODEC_NODE] if board == "checkers" else [])
             dtbs_5 = b"".join(
                 build_fdt(
                     {
@@ -838,6 +889,7 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
                         "version": ver.encode("ascii") + b"\0",
                     },
                     {"bootargs": b"\0"},
+                    nodes,
                 )
                 for ver in rev_map.values()
             )
@@ -860,6 +912,23 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
                 board=board,
             )
             self.assertEqual(boot_errs, [], f"{board} 5-DTB boot.img failed check-boot.py: {boot_errs}")
+
+            # Negative: the same trees with the supply alone MUST fail for the amplifier, and checkers' for the codec
+            bare = b"".join(
+                build_fdt(
+                    {
+                        "compatible": f"amazon,{board}\0amzn,{board}\0mediatek,mt8163\0".encode("ascii"),
+                        "version": ver.encode("ascii") + b"\0",
+                    },
+                    {"bootargs": b"\0"},
+                    supply_nodes(),
+                )
+                for ver in rev_map.values()
+            )
+            bare_errs = chk_boot.check(pack.pack(image_gz, bare, empty_rd), bench=False,
+                                       baseline=str(llvm_base_path), board=board)
+            self.assertTrue(any("GPIO 35" in e for e in bare_errs), bare_errs)
+            self.assertEqual(any("line-out" in e for e in bare_errs), board == "checkers", bare_errs)
 
 
 if __name__ == "__main__":
