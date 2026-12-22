@@ -12,7 +12,8 @@ the 4.9 system stays on its slots a and b, and the 6.18 system goes into a third
 Hardware parts: before anything is written, also in a dry run, the screen, CPU supply, speaker amp, microphone
 ADC, light sensor, camera, touch chip and board revision are read from the running 4.9 system and shown. Parts
 tested on 6.18 go on. A part 6.18 has but no real unit has run asks for a typed UNTESTED. A part 6.18 does not
-support stops the run, and the unit stays on 4.9. A real run saves backups/<serial>/parts-report.txt, without
+support stops the run, and the unit stays on 4.9; the CPU supply is never tried. Refusals and warnings carry a
+link that opens a new issue. A real run saves backups/<serial>/parts-report.txt, without
 serials, addresses or names.
 
 What it does, each step checked before the next, and refusing with a plain message on any mismatch:
@@ -82,6 +83,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
 import zlib
 import contextlib
 import shlex
@@ -220,6 +222,48 @@ SAVED_LOG_CMD = ("cat /data/techo5-linux/crash/*console* /data/techo5-linux/wifi
 SHAPES = {'panel': r'[a-z0-9]{4,12}_[a-z]{3,6}_dsi_vdo(_[a-z0-9_]{1,30})?', 'revision': r'[a-z]{3,5}(_[0-9]{1,2}){0,2}',
           'chip': r'[a-z]{2,10}[0-9]{2,5}[a-z]?([_-][a-z0-9]{1,8}){0,2}|alsps|goodix_touch',
           'cpu': r'die [0-9]{1,2} rev [0-9]{1,2}', 'glass': r'panel id [0-3]'}
+
+
+# Said with every refusal and failed read of the CPU supply: it is never tried.
+CPU_RULE = 'The CPU supply is never tried: a wrong guess there can damage the Echo.'
+WHY_NOT = {'panel': 'TECHO5 on 6.18 does not support this screen', 'revision': 'TECHO5 does not know this board revision',
+           'cpu': 'only die 1 rev 12 is known to be safe', 'amp': 'TECHO5 cannot play sound through this part'}
+
+
+def issue_url(install):
+    """A link that opens a new issue with the form filled in. It holds nothing read from the unit."""
+    b = install.board
+    body = '\n'.join(['Device: %s (%s)' % (b.name, b.key), 'Installer: %s' % installer_line(b),
+                      'Release: %s' % release_word(install.version), '', 'Worked or not:', 'What did not work:', '',
+                      'Parts report (paste the text of %s here, not what the terminal printed):' % PARTS_REPORT, ''])
+    return 'https://github.com/%s/issues/new?%s' % (b.repo, urllib.parse.urlencode(
+        {'title': 'Linux 6.18 on %s: hardware report' % b.name, 'body': body}, quote_via=urllib.parse.quote))
+
+
+def installer_line(board):
+    with open(os.path.abspath(__file__), 'rb') as f:
+        return '%s, shared code %s' % (board.script, sha256_bytes(f.read())[:12])
+
+
+def release_word(version):
+    return version if re.fullmatch(r'[A-Za-z0-9._-]{1,30}', version or '') else 'your own files'
+
+
+def paste_what(where):
+    if where:
+        return ('The report file is %s\nPaste the text of that file, not what this terminal printed: the terminal '
+                'shows the backup folder, which is named after your serial number.' % where)
+    return ('Paste only the report printed above (it starts with "TECHO5 Linux 6.18 parts report"), not the rest of '
+            'the terminal output, which can show your serial number.')
+
+
+def tester_ask(install):
+    where = os.path.join(install.a.backups, install.serial, PARTS_REPORT)
+    return '\n'.join([
+        'This install was on hardware nobody has tested. Please tell us: worked or not.',
+        'Check first: it starts; the screen and touch work; sound plays; the microphones hear you; Wi-Fi stays '
+        'connected; an update from Home Assistant works; a restart comes back.',
+        paste_what(where), 'Open an issue:', '  ' + issue_url(install)])
 
 
 class Part:
@@ -590,6 +634,8 @@ class Install:
         self.way_sha = ''
         self.way_len = 0
         self.report = ''
+        self.untested = False           # an untested part was accepted
+        self.tester = False             # and the install went past its last question: ask how it went
         self.way_file = ''
         self.full_file = ''
         self.fw = None
@@ -1017,12 +1063,12 @@ class Install:
         """Every part of the board's table, before anything is written: tested goes on, built but not tested asks,
         not supported stops."""
         b = self.board
-        issues = 'https://github.com/%s/issues' % b.repo
         facts = self.read_facts(lcm)
         if facts['die'] is None:
             fail("the CPU supply's chip version (the DIE_ID line) is not in the kernel log or in the kept copies of it, "
-                 'and it is not guessed: a wrong one could set a wrong processor voltage. Restart the Echo (it stays on '
-                 '4.9), which prints the line again, and run this again. Nothing was written')
+                 'and it is not guessed. %s Restart the Echo (it stays on 4.9), which prints the line again, and run '
+                 'this again. Nothing was written. If the line is still missing, please open an issue:\n  %s'
+                 % (CPU_RULE, issue_url(self)))
         found = [(p.label,) + p.judge(facts) for p in b.hardware]
         results = [r for _, _, r in found]
         worst = NOT if NOT in results else BUILT if BUILT in results else TESTED
@@ -1036,22 +1082,23 @@ class Install:
         if self.dry:
             print(report)
         if worst == NOT:
-            fail('this %s has hardware that is not supported on 6.18 (%s), so it stays on 4.9. Nothing was written. To '
-                 'have it looked at, send %s to %s'
-                 % (b.name, '; '.join('%s: %s' % (l, v) for l, v, r in found if r == NOT),
-                    where or 'the report above', issues))
+            bad = [(p.key, l, v) for p, (l, v, r) in zip(b.hardware, found) if r == NOT]
+            lines = ['  %s: %s. %s.' % (l, v, 'It could not be read' if v == 'not found'
+                                        else WHY_NOT.get(k, 'TECHO5 does not know this part')) for k, l, v in bad]
+            if any(k == 'cpu' for k, _, _ in bad):
+                lines.append(CPU_RULE)
+            fail('this %s has hardware that is not supported on 6.18, so it stays on 4.9:\n%s\nNothing was written. '
+                 'There is no option to install anyway. Please open an issue so we can build it in.\n%s\n  %s'
+                 % (b.name, '\n'.join(lines), paste_what(where), issue_url(self)))
         if worst == BUILT:
-            self.confirm_untested(found, where, issues)
+            self.confirm_untested(found, where)
 
     def parts_report(self, found, worst, kver):
         """The report: parts, versions and results. Only values that passed the table or its shape are in it: no
         serial, address, name or id of the unit."""
-        with open(os.path.abspath(__file__), 'rb') as f:
-            tool = sha256_bytes(f.read())[:12]
         kernel = kver if re.fullmatch(r'4\.9\.[0-9]+(-g[0-9a-f]+)?', kver) else '4.9'
-        release = self.version if re.fullmatch(r'[A-Za-z0-9._-]{1,30}', self.version) else 'your own files'
         lines = ['TECHO5 Linux 6.18 parts report', 'board: %s (%s)' % (self.board.key, self.board.name),
-                 'installer: %s, shared code %s' % (self.board.script, tool), 'release: %s' % release,
+                 'installer: %s' % installer_line(self.board), 'release: %s' % release_word(self.version),
                  '4.9 kernel: %s' % kernel, 'result: %s' % RESULT_TEXT[worst], '']
         lines += ['%s: %s - %s' % (label, value, RESULT_TEXT[result]) for label, value, result in found]
         return '\n'.join(lines) + '\n'
@@ -1067,23 +1114,30 @@ class Install:
             f.write(self.report)
         return path
 
-    def confirm_untested(self, found, where, issues):
-        lines = ['WARNING: 6.18 has what these parts need, but they have never been run on a real unit:']
+    def confirm_untested(self, found, where):
+        lines = ['WARNING: nobody has run 6.18 on this:']
         lines += ['  %s: %s' % (label, value) for label, value, result in found if result == BUILT]
-        lines += ['The way back to 4.9: on the unit, techo5 tools kernel restore --to-4.9; if 6.18 never answers,',
+        lines += ['What could go wrong: that part may not work (a dark screen, no sound, no touch), or 6.18 may not '
+                  'start.',
+                  'What you lose: nothing is erased. The boot partition is replaced (your 4.9 image is kept, on the '
+                  'unit and on this computer) and 6.18 goes into its own slot, 618. The 4.9 system stays.',
+                  'The way back to 4.9: on the unit, techo5 tools kernel restore --to-4.9; if 6.18 never answers,',
                   '  %s; if the screen stays dark, the rescue in %s.' % (self.abort_command(), self.board.rescue_link),
-                  'Please send %s, and say what worked, at %s' % (where or 'the report above', issues)]
+                  'We want to hear how it goes, good or bad.', paste_what(where), 'Open an issue:',
+                  '  ' + issue_url(self)]
         for l in lines:
             note(l)
         if self.dry:
             note('dry run: a real run asks to type UNTESTED (or --untested-parts) here')
             return
         if getattr(self.a, 'untested_parts', False):
+            self.untested = True
             return
         if not interactive():
             fail('nobody is at the terminal to accept untested parts: pass --untested-parts to go on. Nothing was written')
         if input('   Type UNTESTED to go on: ').strip() != 'UNTESTED':
             fail('stopped; nothing was changed on the unit')
+        self.untested = True
 
     # -------------------------------------------------------------- 2. backup
 
@@ -1988,6 +2042,7 @@ class Install:
             # The answer may have taken a while: the slots must still be what the checks saw, before any write.
             if self.store_record() != self.record:
                 fail('slots a/b or /store/active changed while this waited for the answer; nothing was written')
+        self.tester = self.untested and not self.dry
         try:
             self.backup()
             self.vendor()
@@ -2063,8 +2118,20 @@ def main(argv=None, board=CRONOS, doc=None):
     # the eMMC id read there matched this unit's (check()).
     unit618 = (SshUnit(a.host618, a.ssh_key, a.ssh, host_key=a.ssh_host_key if a.finish_choice else None)
                if a.host618 else unit)
+    install = None
     try:
-        Install(a, unit, unit618, board=board).go()
+        install = Install(a, unit, unit618, board=board)
+        install.go()
+    except BaseException as e:
+        if install and install.tester:
+            if isinstance(e, Fail):
+                e.args = ('%s\n%s' % (e, tester_ask(install)),)
+            else:
+                print(tester_ask(install), flush=True)
+        raise
+    else:
+        if install.tester:
+            print(tester_ask(install), flush=True)
     finally:
         unit.close()
         unit618.close()

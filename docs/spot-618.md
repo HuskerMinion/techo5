@@ -53,6 +53,40 @@ Leave the Spot alone for about five minutes after it comes back. The new kernel 
 If the system starts but never settles, the Spot goes back to 4.9 by itself after three tries. That can
 take 45 minutes. I haven't seen it happen on a Spot yet.
 
+## If your hardware isn't supported yet
+
+Spots don't all have the same parts. The installer reads yours before it writes anything: the screen, board
+revision, CPU supply, speaker codec, microphones, light sensor, camera and touch chip.
+
+| Result | What it means | What you can do |
+| --- | --- | --- |
+| Tested | It runs on a real Spot. | Install. |
+| Built, not tested | 6.18 has what the part needs, but nobody has run it. | Install as a tester, if you want to. |
+| Not supported | 6.18 can't use it, or it isn't safe to try. | Stay on 4.9 and open an issue. |
+
+The CPU supply is never tried: a wrong guess there can damage the unit.
+
+The `--dry-run` in step 1 shows your results without writing anything.
+
+To test a part that is built but not tested, run the installer without `--dry-run`. It tells you what could
+go wrong and asks you to type `UNTESTED`. In a script, pass `--untested-parts` instead.
+
+Nothing is erased, and your 4.9 system stays on the Spot. To go back, run this on the Spot:
+
+```
+/usr/local/bin/techo5 tools kernel restore --to-4.9
+```
+
+If 6.18 never answers, see [If something goes wrong](#if-something-goes-wrong).
+
+Please tell us how it went, worked or not. Check that it starts, the screen and touch work, it plays sound and
+hears you, stays on Wi-Fi, takes an update from Home Assistant and comes back after a restart.
+
+[Open an issue](https://github.com/HuskerMinion/techo5-spot/issues/new) and paste the text of
+`parts-report.txt` into it. It is in your `backups` folder, in the folder for your Spot. Don't paste what the
+terminal printed: it can show your serial number. The installer also prints a link with the form filled in. A
+dry run saves no file, so paste only the report it prints.
+
 ## Going back to 4.9
 
 Log in to the Spot as `root` over SSH and run:

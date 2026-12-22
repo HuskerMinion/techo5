@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -205,6 +206,28 @@ class Parts(Base):
                 self.refused('--untested-parts')
             self.no_unit_writes()
             self.assertIn('built, not tested', self.report())
+
+    def test_a_spot_refusal_and_warning_link_the_spots_issues(self):
+        self.unit.dmesg[0] = 'DIE_ID = 1, DIE_REV = 9'
+        msg = self.refused('not supported')
+        for w in ('can damage the Echo', 'https://github.com/HuskerMinion/techo5-spot/issues/new?'):
+            self.assertIn(w, msg)
+        self.unit = FakeSpot(self.backups)
+        self.unit.revision = 'evt'
+        self.go(untested_parts=True)
+        out = self.out.getvalue()
+        for w in ('What could go wrong', 'nothing is erased', 'good or bad', 'techo5-spot/issues/new?'):
+            self.assertIn(w, out)
+        url = urllib.parse.unquote(inst.issue_url(self.inst()))
+        self.assertIn('install-spot618.py', url)
+        self.assertIn('Echo Spot', url)
+
+    def test_the_spot_guide_says_what_to_do(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'spot-618.md'), encoding='utf-8') as f:
+            part = f.read().split("## If your hardware isn't supported yet", 1)[1].split('\n## ', 1)[0]
+        for w in ('Tested', 'Built, not tested', 'Not supported', '--dry-run', 'UNTESTED', '--untested-parts',
+                  'restore --to-4.9', 'parts-report.txt', 'https://github.com/HuskerMinion/techo5-spot/issues/new'):
+            self.assertIn(w, part)
 
     def test_the_show5s_parts_are_not_the_spots(self):
         self.unit.i2c['2-0018'] = 'max98396'

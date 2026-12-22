@@ -23,6 +23,7 @@ import tempfile
 import shlex
 import signal
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('install_cronos618', os.path.join(HERE, 'install-cronos618.py'))
@@ -651,6 +652,81 @@ class Parts(Base):
         self.assertIn('result: tested on 6.18', self.report())
         table = {p.key: p.table for p in inst.CRONOS.hardware}['revision']
         self.assertEqual([r for r, v in table.items() if v == inst.SAME], ['pvt_4_1'])
+
+    def test_not_supported_says_why_and_links_a_new_issue(self):
+        self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
+        msg = self.stops('gc9503np')
+        for w in ('does not support this screen', 'open an issue', 'so we can build it in',
+                  'https://github.com/HuskerMinion/techo5/issues/new?', 'not what this terminal printed'):
+            self.assertIn(w, msg)
+        msg = self.stops('gc9503np', dry_run=True)
+        self.assertIn('Paste only the report printed above', msg)
+
+    def test_the_cpu_supply_rule_is_said_with_the_issue_link(self):
+        for dmesg in (['[ 1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 8'], []):
+            self.unit.dmesg = dmesg
+            msg = self.refused()
+            for w in ('can damage the Echo', 'https://github.com/HuskerMinion/techo5/issues/new?'):
+                self.assertIn(w, msg)
+            self.no_unit_writes()
+
+    def test_a_tester_is_told_what_could_go_wrong_and_how_to_go_back(self):
+        self.built()
+        self.go(dry_run=True)
+        out = self.out.getvalue()
+        for w in ('nobody has run 6.18 on this', 'What could go wrong', 'What you lose', 'nothing is erased',
+                  'The way back', 'good or bad', 'https://github.com/HuskerMinion/techo5/issues/new?'):
+            self.assertIn(w, out)
+
+    def main_output(self, **kw):
+        out, made = io.StringIO(), self.inst(**kw)           # made before Install is stood in for
+        with unittest.mock.patch.object(inst, 'parse_args', lambda *a: self.args(**kw)), \
+                unittest.mock.patch.object(inst, 'SshUnit', lambda *a, **k: self.unit), \
+                unittest.mock.patch.object(inst, 'Install', lambda a, u, u618, board: made), \
+                contextlib.redirect_stdout(out):
+            self.unit.close = lambda: None
+            try:
+                inst.main([])
+            except Fail as e:
+                print('error: %s' % e)
+        return out.getvalue()
+
+    def test_the_last_lines_after_an_untested_install_ask_for_the_report(self):
+        self.built()
+        out = self.main_output(untested_parts=True)
+        tail = out.rstrip().splitlines()[-7:]
+        for w in ('worked or not', 'it starts', 'sound', 'microphones', 'Wi-Fi', 'update', 'restart',
+                  inst.PARTS_REPORT, 'issues/new?'):
+            self.assertIn(w, '\n'.join(tail))
+
+    def test_a_failed_untested_install_asks_too_and_a_tested_one_does_not(self):
+        self.built()
+        with unittest.mock.patch.object(inst.Install, 'reboot', lambda s: inst.fail('the unit did not answer')):
+            out = self.main_output(untested_parts=True)
+        self.assertIn('the unit did not answer', out)
+        self.assertIn('worked or not', out.split('the unit did not answer')[1])
+        self.unit = FakeUnit(self.backups)
+        self.assertNotIn('worked or not', self.main_output())
+
+    def test_the_issue_link_holds_nothing_from_the_unit(self):
+        i = self.inst()
+        i.version = 'v1.6.86'
+        url = inst.issue_url(i)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        self.assertIn('Echo Show 5 2nd gen', q['title'][0])
+        for w in ('cronos', 'tools/install-cronos618.py', 'v1.6.86', 'Worked or not', 'Parts report'):
+            self.assertIn(w, q['body'][0])
+        for bit in ('SER123', 'nohost.invalid', CID, self.dir):
+            self.assertNotIn(bit, urllib.parse.unquote(url))
+        i.version = self.dir
+        self.assertIn('your own files', urllib.parse.unquote(inst.issue_url(i)))
+
+    def test_the_guide_says_what_to_do(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'install.md'), encoding='utf-8') as f:
+            part = f.read().split("### If your hardware isn't supported yet", 1)[1].split('\n## ', 1)[0]
+        for w in ('Tested', 'Built, not tested', 'Not supported', '--dry-run', 'UNTESTED', '--untested-parts',
+                  'restore --to-4.9', 'parts-report.txt', 'https://github.com/HuskerMinion/techo5/issues/new'):
+            self.assertIn(w, part)
 
     def built(self):
         self.unit.revision = 'dvt_3_1'

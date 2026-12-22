@@ -731,6 +731,44 @@ On 6.18, "restart into recovery" or "into the bootloader" is a plain restart.
 
 An Echo Spot has its own guide: [Moving an Echo Spot to Linux 6.18](spot-618.md).
 
+### If your hardware isn't supported yet
+
+Show 5s don't all have the same parts. The installer reads yours before it writes anything: the screen, board
+revision, CPU supply, speaker amp, microphones, light sensor, camera and touch chip.
+
+| Result | What it means | What you can do |
+| --- | --- | --- |
+| Tested | It runs on a real Show 5. | Install. |
+| Built, not tested | 6.18 has what the part needs, but nobody has run it. | Install as a tester, if you want to. |
+| Not supported | 6.18 can't use it, or it isn't safe to try. | Stay on 4.9 and open an issue. |
+
+The CPU supply is never tried: a wrong guess there can damage the unit.
+
+To see your results without writing anything:
+
+```
+python3 tools/install-cronos618.py --host <address> --ssh-key ~/.ssh/<your key> --dry-run
+```
+
+To test a part that is built but not tested, run it without `--dry-run`. It tells you what could go wrong and
+asks you to type `UNTESTED`. In a script, pass `--untested-parts` instead.
+
+Nothing is erased. Your 4.9 system stays on the unit. To go back, run this on the Show:
+
+```
+techo5 tools kernel restore --to-4.9
+```
+
+If 6.18 never answers, use `--abort`, or the [rescue](#cronos-618-rescue) if the screen stays dark.
+
+Please tell us how it went, worked or not. Check that it starts, the screen and touch work, it plays sound and
+hears you, stays on Wi-Fi, takes an update from Home Assistant and comes back after a restart.
+
+[Open an issue](https://github.com/HuskerMinion/techo5/issues/new) and paste the text of `parts-report.txt`
+into it. It is in your `backups` folder, in the folder for your Show. Don't paste what the terminal printed:
+it can show your serial number. The installer also prints a link with the form filled in. A dry run saves no
+file, so paste only the report it prints.
+
 <a id="cronos-618-rescue"></a>
 ### If 6.18 does not start (rescue)
 
