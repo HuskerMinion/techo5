@@ -419,6 +419,45 @@ class TrialSlot(unittest.TestCase):
         self.assertIn('EXTRA_SUM_FILES+=("rootfs-modules-checkers-trial.tar.gz")', step9)
 
 
+class HeldStart(unittest.TestCase):
+    """A marker on /data holds the daemon for exactly one start of a 1st gen Show 5 on 6.18."""
+
+    def block(self):
+        boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
+        found = re.findall(r'\nif \[ "\$\{T5_BOARD:-\}" = checkers618 \] && \[ -e "\$LOGDIR/hold-once" \]; then\n.*?\nfi\n',
+                           boot, re.S)
+        self.assertEqual(len(found), 1, "boot.sh has no one-time hold")
+        # after /data is mounted and /run/techo5 made: boot.sh ends before init starts the daemon
+        self.assertLess(boot.index("\nmkdir -p /run/lock /run/techo5 $LOGDIR"), boot.index(found[0]))
+        self.assertLess(boot.index("\nt5_data_commit\n"), boot.index(found[0]))
+        run = (LINUX / "rootfs/usr/local/sbin/techo5-run").read_text()
+        self.assertIn("while [ -e /run/techo5/hold ]; do sleep 5; done", run)
+        return found[0]
+
+    def start(self, td, board):
+        """One start: /run is new, /data is what it was."""
+        run = td / "run/techo5"
+        shutil.rmtree(run, ignore_errors=True)
+        run.mkdir(parents=True)
+        body = self.block().replace("/run/techo5/", "%s/" % run)
+        r = sh('LOGDIR=%s\nlog() { echo "$*"; }\nsync() { :; }\n%s\n%s' %
+               (td / "data", "T5_BOARD=%s" % board if board else "unset T5_BOARD", body))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return (run / "hold").exists()
+
+    def test_exactly_one_start_is_held(self):
+        for board in ("checkers618", "cronos618", "rook618", ""):
+            with self.subTest(board or "no T5_BOARD"), tempfile.TemporaryDirectory() as td:
+                td = Path(td)
+                (td / "data").mkdir()
+                self.assertFalse(self.start(td, board), "held without a marker")
+                (td / "data/hold-once").write_text("")
+                mine = board == "checkers618"
+                self.assertEqual(self.start(td, board), mine)
+                self.assertEqual((td / "data/hold-once").exists(), not mine)
+                self.assertFalse(self.start(td, board), "held a second time")
+
+
 class SharedBootScript(unittest.TestCase):
     """boot.sh's three settings for a Show 5 on a mainline kernel run on both, and on no other board."""
 
