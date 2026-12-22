@@ -473,7 +473,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 		r.wakeWordAudio.Store(true)
 		r.ring = append(filledSamples(mic.Rate, 100), filledSamples(2*mic.Rate, 200)...)
 		r.live = taggedFrames(2, 400)
-		r.wakeCrossed(0, 0.91, 0.85, r.at)
+		r.wakeCrossed(0, 0.91, 0.85, r.at, time.Time{})
 
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
@@ -509,7 +509,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 		r.wakeWordAudio.Store(true)
 		r.ring = append(filledSamples(mic.Rate, 100), filledSamples(2*mic.Rate, 200)...)
 		r.live = taggedFrames(2, 400)
-		r.wakeCrossed(0, 0.93, 0.85, r.at)
+		r.wakeCrossed(0, 0.93, 0.85, r.at, time.Time{})
 
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
@@ -540,7 +540,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 		partSamples := 1500 * mic.Rate / 1000
 		r.ring = filledSamples(partSamples, 250)
 		r.live = taggedFrames(2, 400)
-		r.wakeCrossed(0, 0.89, 0.85, r.at)
+		r.wakeCrossed(0, 0.89, 0.85, r.at, time.Time{})
 
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
@@ -581,7 +581,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 				un()
 			}
 		}
-		r.wakeCrossed(0, 0.89, 0.85, r.at)
+		r.wakeCrossed(0, 0.89, 0.85, r.at, time.Time{})
 
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
@@ -610,7 +610,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 		r.live = taggedFrames(1, 400)
 
 		detectedAt := r.at.Add(-delay)
-		r.wakeCrossed(0, 0.90, 0.85, detectedAt)
+		r.wakeCrossed(0, 0.90, 0.85, detectedAt, time.Time{})
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: detectedAt, waited: delay})
 		r.drain()
 
@@ -627,7 +627,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 		r.wakeWordAudio.Store(true)
 		r.ring = filledSamples(2*mic.Rate, 200)
 		r.live = taggedFrames(1, 400)
-		r.wakeCrossed(1, 0.94, 0.80, r.at)
+		r.wakeCrossed(1, 0.94, 0.80, r.at, time.Time{})
 
 		r.handle(event{kind: evStart, slot: 1, woke: true, at: r.at})
 		r.drain()
@@ -672,7 +672,7 @@ func TestWakeAudioDelayedStart(t *testing.T) {
 	r.live = taggedFrames(2, 400)
 
 	detectedAt := r.at.Add(-delay)
-	r.wakeCrossed(0, 0.92, 0.85, detectedAt)
+	r.wakeCrossed(0, 0.92, 0.85, detectedAt, time.Time{})
 	r.handle(event{kind: evStart, slot: 0, woke: true, at: detectedAt, waited: delay})
 	r.drain()
 
@@ -723,7 +723,7 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 
 		// watchTick + 1500 ms later: subtracting the watchTick margin clamps wake audio to 1500 ms.
 		r.at = r.at.Add(watchTick + 1500*time.Millisecond)
-		r.wakeCrossed(0, 0.90, 0.85, r.at)
+		r.wakeCrossed(0, 0.90, 0.85, r.at, time.Time{})
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
 
@@ -753,7 +753,7 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 		// 1500 ms after busyAt leaves only 500 ms after the watchTick margin, below wakeAudioMin:
 		// fall back to a plain start so wake audio never reaches into the last second of a call or mute.
 		r.at = r.at.Add(1500 * time.Millisecond)
-		r.wakeCrossed(0, 0.90, 0.85, r.at)
+		r.wakeCrossed(0, 0.90, 0.85, r.at, time.Time{})
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
 
@@ -783,7 +783,7 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 
 		// 300 ms later is inside watchTick: fall back to a plain start with no wake prefix.
 		r.at = r.at.Add(300 * time.Millisecond)
-		r.wakeCrossed(0, 0.90, 0.85, r.at)
+		r.wakeCrossed(0, 0.90, 0.85, r.at, time.Time{})
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
 
@@ -985,7 +985,7 @@ func TestExcludedTurnsSendNoWakeAudio(t *testing.T) {
 		r.wakeWordAudio.Store(true)
 		r.ring = filledSamples(2*mic.Rate, 200)
 		r.live = taggedFrames(1, 400)
-		r.wakeCrossed(0, 0.95, 0.85, r.at)
+		r.wakeCrossed(0, 0.95, 0.85, r.at, time.Time{})
 		return r
 	}
 
@@ -1534,7 +1534,7 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 		}))
 
 		r.scored(0, 0.91, r.at)
-		r.wakeCrossed(0, 0.91, 0.85, r.at)
+		r.wakeCrossed(0, 0.91, 0.85, r.at, time.Time{})
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		turnID := r.turn.ID()
 
@@ -1661,7 +1661,7 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 
 	t.Run("same connection with flag 8 still sends", func(t *testing.T) {
 		_, r, _, sent := setup(t)
-		r.wakeCrossed(0, 0.91, 0.85, r.at)
+		r.wakeCrossed(0, 0.91, 0.85, r.at, time.Time{})
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
 		if len(*sent) != 1 {
@@ -1862,7 +1862,7 @@ func TestWakeAudioSkippedOverATurn(t *testing.T) {
 		r.wakeWordAudio.Store(true)
 		r.ring = filledSamples(2*mic.Rate, 200)
 		r.live = taggedFrames(1, 400)
-		r.wakeCrossed(0, 0.92, 0.85, r.at)
+		r.wakeCrossed(0, 0.92, 0.85, r.at, time.Time{})
 		v := &Voice{vs: r.vs, turn: r.conversation}
 		return v, r, &logs
 	}
@@ -1961,7 +1961,7 @@ func TestWakeAudioSkippedOverATurn(t *testing.T) {
 func TestCrossingEntryForAddonTokenNeverConsumesLocal(t *testing.T) {
 	c := &conversation{}
 	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	c.wakeCrossed(0, 0.91, 0.85, t0)
+	c.wakeCrossed(0, 0.91, 0.85, t0, time.Time{})
 
 	if cr, ok := c.crossingEntryFor(0, t0, 42); ok || cr.probability != 0 {
 		t.Fatalf("add-on token matched local crossing: cr=%+v ok=%v, want no match", cr, ok)

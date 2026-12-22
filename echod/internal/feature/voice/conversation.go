@@ -1775,6 +1775,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			replyHold = followUpHold(sinceEnd, out, sinking)
 		} else {
 			history = historyFor(slot, n.followUp, n.confirmed, n.waited, heard)
+			if !cr.ended.IsZero() && !n.confirmed && (!wakeword.Tones(slot, n.followUp) || prerollWithSound()) {
+				history = endHistory(c.now().Sub(cr.ended))
+			}
 		}
 		if !n.chimed.IsZero() {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
@@ -1792,7 +1795,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			"chimed_early", !n.chimed.IsZero(), "wake_audio", false, "reason", "said over a turn")
 	default:
 		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", n.followUp, "on_ha", n.continued,
-			"chimed_early", !n.chimed.IsZero())
+			"chimed_early", !n.chimed.IsZero(), "history_ms", history.Milliseconds(), "word_end_known", !cr.ended.IsZero())
 	}
 	return true
 }
@@ -2718,6 +2721,20 @@ func historyFor(slot int, followUp, confirmed bool, waited, heard time.Duration)
 		return min(max(waited, heard), mic.History+waited)
 	}
 	return mic.History + waited
+}
+
+// wordEndMargin is how much of the audio before a word's reported end is kept: a frame, for one that was
+// on its way when the engine reported it. The engine's end itself is early if anything: on a Dot 5, 32
+// words with a request run straight on ended 0 to 295 ms after it (58 ms at the median), and none more
+// than 5 ms before (2026-12-22).
+const wordEndMargin = 20 * time.Millisecond
+
+// endHistory is how far back a turn's history reaches when the engine said the word ended since ago: to
+// that end, in place of the fixed mic.History. That was longer than the engine takes to report the word,
+// so the end of a word said fast went to speech-to-text with the request ("so lights", #1155). It also
+// covers a turn that opened late, however long it waited.
+func endHistory(since time.Duration) time.Duration {
+	return min(max(since, 0)+wordEndMargin, mic.Held)
 }
 
 // sinceChime is a turn's history, history, for a wake word whose sound played chimed ago, at the word

@@ -1678,6 +1678,10 @@ before that moment and be lost. Turn this on to reach back a quarter of a second
 with no wake sound does. It only takes effect with **Microphone echo cancellation** on, and the end of
 the wake word then reaches speech-to-text with the request.
 
+With one of Amazon's wake words the device knows when the word ended. A request with no wake sound, or
+with this switch on, then starts there instead of a quarter of a second back. The Echo 2nd gen's older
+engine does not say, so there it stays a quarter of a second.
+
 On the setup page (Sound) or in Home Assistant, **Night volume** turns the device down to that
 level as quiet hours start, if it is louder, and back to where it was as they end. Turned up or down
 during the night, it stays where it was put. Changing Night volume during the night moves the device to

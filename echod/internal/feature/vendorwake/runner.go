@@ -427,7 +427,8 @@ type Runner struct {
 	store, locale string
 	words         []string
 	frames        chan []int16
-	heard         []atomic.Bool // per word, in words' order
+	heard         []atomic.Bool               // per word, in words' order
+	endedAt       []atomic.Pointer[time.Time] // per word: when the word last heard ended (EndedAt), nil when not known
 	heardStop     []atomic.Bool
 	wordFailure   []atomic.Pointer[string] // per word: why it could not be listened for
 	ready         atomic.Bool
@@ -459,6 +460,7 @@ func Start(store, locale string, words []string, after <-chan struct{}) *Runner 
 	r := &Runner{
 		store: store, locale: locale, words: words,
 		heard: make([]atomic.Bool, len(words)), heardStop: make([]atomic.Bool, len(words)),
+		endedAt:     make([]atomic.Pointer[time.Time], len(words)),
 		wordFailure: make([]atomic.Pointer[string], len(words)),
 		frames:      make(chan []int16, frameQueue), cancel: cancel, done: make(chan struct{}),
 	}
@@ -530,6 +532,36 @@ func (r *Runner) Heard(word string) bool {
 		return r.heard[i].Swap(false)
 	}
 	return false
+}
+
+// EndedAt is when the word last heard ended, by the engine's own positions, or the zero time when they
+// could not say: an engine whose positions are unusable (the Echo 2nd gen's older one), or an end that is
+// ahead of the audio or long past. Read it after Heard, whose word it is of.
+func (r *Runner) EndedAt(word string) time.Time {
+	if i := r.wordIndex(word); i >= 0 {
+		if at := r.endedAt[i].Load(); at != nil {
+			return *at
+		}
+	}
+	return time.Time{}
+}
+
+// maxEndAge is the longest a word may have ended before the engine reports it. A Dot 5 reports it 130 to
+// 165 ms after (2026-12-22); an end further back than this is not the end of the word just heard.
+const maxEndAge = 600 * time.Millisecond
+
+// wordEnd is when a word ended, reported at now with end its place in the stream, of which fed samples
+// were written to the helper and queued more wait; nil when that cannot be the word just heard.
+func wordEnd(usable bool, end, fed, queued uint64, now time.Time) *time.Time {
+	if !usable || end > fed {
+		return nil
+	}
+	age := time.Duration(fed-end+queued) * time.Second / sandbox.SampleRate
+	if age > maxEndAge {
+		return nil
+	}
+	at := now.Add(-age)
+	return &at
 }
 
 // HeardStop is whether the engine accepted the word's STOP within stopWindowSamples after the word
@@ -812,6 +844,7 @@ func (r *Runner) once(ctx context.Context, words []WordSet) error {
 			}
 			repeats := gate.repeats
 			if gate.word(d, usable, now) {
+				r.endedAt[wi].Store(wordEnd(usable, d.End, fed, uint64(len(r.frames)*FrameSamples), now))
 				r.heard[wi].Store(true)
 				r.wakeLog.wake(d, usable, repeats, now)
 			}
