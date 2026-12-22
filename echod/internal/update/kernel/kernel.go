@@ -114,6 +114,11 @@ const (
 	// so a pin in pinnedRook49 covers one unit only; any other Spot's is the one its 6.18 installer
 	// recorded on the unit (unit49File).
 	Rook
+	// Checkers is the 1st gen Show 5 on TECHO5's Linux 6.18: Rook's story on the Show 5's partitions (the
+	// boot partition, the slot's image as it is, written by Prepare with its slot). No 4.9 image is
+	// pinned for it: nothing has shown that every unit runs the same one, so the way back is the one its
+	// 6.18 installer recorded on the unit (unit49File).
+	Checkers
 )
 
 // boardSpec is what the code needs to know of a board, one row a board (boardSpecs).
@@ -129,6 +134,8 @@ type boardSpec struct {
 	unit49 bool
 	// boot618 tells TECHO5's 6.18 image for the board.
 	boot618 func(*image) bool
+	// rootKey is the T5_ROOTFS_KEY of the board's 6.18 root (6.18 pair).
+	rootKey string
 	what    string // the board, for people
 	// to618 is how the owner of a unit that chose 4.9 gets 6.18 again, as the messages say it (6.18 pair).
 	to618 string
@@ -138,11 +145,14 @@ var boardSpecs = map[Board]boardSpec{
 	Athena:   {partition: "boot", image: "boot-athena.img", what: "the 2nd gen Show 8"},
 	Skylight: {partition: "recovery", image: "boot-skylight.img", what: "the Skylight Calendar"},
 	Cronos: {partition: "boot", image: "boot-cronos.img", pair618: true, pinned49: &pinnedCronos49,
-		boot618: cronos618Boot, what: "the 2nd gen Show 5",
+		boot618: cronos618Boot, rootKey: "arm-cronos618", what: "the 2nd gen Show 5",
 		to618: "`techo5 tools kernel restore --to-6.18`"},
 	Rook: {partition: "boot", image: "boot-rook.img", pair618: true, pinned49: &pinnedRook49, unit49: true,
-		boot618: rookBoot, what: "the Echo Spot",
+		boot618: rookBoot, rootKey: "arm-rook618", what: "the Echo Spot",
 		// RestoreTo618 is the Show 5's only: a Spot on 4.9 is moved by the installer again.
+		to618: "the Linux 6.18 installer is run again from a computer"},
+	Checkers: {partition: "boot", image: "boot-checkers.img", pair618: true, pinned49: &pinnedCheckers49, unit49: true,
+		boot618: checkers618Boot, rootKey: "arm-checkers618", what: "the 1st gen Show 5",
 		to618: "the Linux 6.18 installer is run again from a computer"},
 }
 
@@ -156,7 +166,7 @@ func (b Board) Partition() string {
 	return "boot"
 }
 
-// pair618 is whether the board's kernel goes with a slot of the 6.18 pair (Cronos, Rook).
+// pair618 is whether the board's kernel goes with a slot of the 6.18 pair (Cronos, Rook, Checkers).
 func (b Board) pair618() bool { return b.spec().pair618 }
 
 // pinned49 is the name of a 4.9 boot image pinned for the board with this sha256, or "".
@@ -219,6 +229,14 @@ var RookDefault = Paths{
 	Board:      Rook,
 	Shipped:    "/usr/share/techo5/kernel/boot-rook.img",
 	ShippedSum: "/usr/share/techo5/kernel/boot-rook.img.sha256",
+	Dir:        Default.Dir,
+}
+
+// CheckersDefault are the 1st gen Show 5's on 6.18, with the same state directory.
+var CheckersDefault = Paths{
+	Board:      Checkers,
+	Shipped:    "/usr/share/techo5/kernel/boot-checkers.img",
+	ShippedSum: "/usr/share/techo5/kernel/boot-checkers.img.sha256",
 	Dir:        Default.Dir,
 }
 
@@ -1049,8 +1067,8 @@ func (p Paths) revertTo(prev string) error {
 	return nil
 }
 
-// Prepare, on a 2nd gen Show 5 or an Echo Spot running 6.18, makes the kernel that the slot at slotDir
-// carries (the rootfs's usr/share/techo5/kernel/boot-cronos.img, or boot-rook.img) the one the next
+// Prepare, on a Show 5 or an Echo Spot running 6.18, makes the kernel that the slot at slotDir
+// carries (the rootfs's usr/share/techo5/kernel/boot-cronos.img, boot-checkers.img or boot-rook.img) the one the next
 // boot starts, on trial, with the slot it replaces named in prev-slot so that a failed trial puts back
 // both (revertSlot). It is for the update of the 6.18 pair, called after the new slot is installed and active, before the reboot:
 // the new slot's modules fit only its own kernel, so the kernel is written with the switch, not after
@@ -1062,7 +1080,7 @@ func (p Paths) revertTo(prev string) error {
 // changed and the slot alone is on trial. An error leaves the partition as it was.
 func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	if !p.Board.pair618() {
-		return false, errors.New("only the kernel of a 2nd gen Show 5 or an Echo Spot on 6.18 is prepared with its slot")
+		return false, errors.New("only the kernel of a Show 5 or an Echo Spot on 6.18 is prepared with its slot")
 	}
 	if prevSlot != "618" && prevSlot != "618b" {
 		return false, fmt.Errorf("the slot to go back to is %q, not 618 or 618b", prevSlot)
@@ -1225,7 +1243,7 @@ func (p Paths) keep49Before(prev []byte) error {
 // The caller reboots.
 func RestoreTo49(p Paths) error {
 	if !p.Board.pair618() {
-		return errors.New("only a 2nd gen Show 5 or an Echo Spot on 6.18 goes back to 4.9")
+		return errors.New("only a Show 5 or an Echo Spot on 6.18 goes back to 4.9")
 	}
 	var img []byte
 	var why error = errors.New("there is no kept 4.9 image (way-back-4.9.img)")

@@ -102,7 +102,7 @@ func kernelBanner(im *image) (release, build string, err error) {
 // rootFor checks a slot's root the way sl_slot_check (tools/linux/mt8163/kernel/sysinit/sysinit-lib.sh)
 // does once the 6.18 kernel runs: the 6.18 init rejects a slot that fails it before userspace is there
 // to roll back, which leaves only the USB rescue. Every test here is that function's, in its order.
-func rootFor(root, release, build string) error {
+func rootFor(root, release, build, key string) error {
 	if release == "" || strings.ContainsAny(release, "/\x00") || release == ".." {
 		return fmt.Errorf("the kernel's release %q is not usable", release)
 	}
@@ -116,12 +116,12 @@ func rootFor(root, release, build string) error {
 	ok := false
 	conf, _ := os.ReadFile(filepath.Join(root, "etc/techo5/device.conf"))
 	for _, l := range strings.Split(string(conf), "\n") {
-		if l == "T5_ROOTFS_KEY=arm-cronos618" {
+		if key != "" && l == "T5_ROOTFS_KEY="+key {
 			ok = true
 		}
 	}
 	if !ok {
-		return errors.New("slot is not an arm-cronos618 root")
+		return fmt.Errorf("slot is not an %s root", key)
 	}
 	if b, err := os.ReadFile(filepath.Join(root, "etc/techo5/kernel-build")); err == nil {
 		first, _, _ := strings.Cut(string(b), "\n")
@@ -141,7 +141,7 @@ func rootFor(root, release, build string) error {
 }
 
 // slot618 checks one 6.18 slot on the store: committed good before (slotctl's state file says good),
-// carrying its boot-cronos.img with a matching sha256 that is TECHO5's 6.18 image, and a root the 6.18
+// carrying the board's boot image with a matching sha256 that is TECHO5's 6.18 image, and a root the 6.18
 // init will accept with that kernel (rootFor). It returns the image and its sum.
 func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 	st, _ := os.ReadFile(filepath.Join(SlotStore, slot+".state"))
@@ -155,14 +155,14 @@ func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 		return nil, "", fmt.Errorf("slot %s is %s, not good: it has not committed on 6.18", slot, k)
 	}
 	q := p
-	q.Shipped = filepath.Join(SlotStore, slot, "usr/share/techo5/kernel/boot-cronos.img")
+	q.Shipped = filepath.Join(SlotStore, slot, p.Board.slotImage())
 	q.ShippedSum = q.Shipped + ".sha256"
 	img, sum, ok, err := q.shipped()
 	if err != nil {
 		return nil, "", fmt.Errorf("slot %s: %w", slot, err)
 	}
 	if !ok {
-		return nil, "", fmt.Errorf("slot %s carries no boot-cronos.img", slot)
+		return nil, "", fmt.Errorf("slot %s carries no %s", slot, p.Board.spec().image)
 	}
 	f, err := parseImage(img)
 	if err != nil || !f.idOK() || !p.Board.is618(f) {
@@ -172,7 +172,7 @@ func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("slot %s's kernel: %w", slot, err)
 	}
-	if err := rootFor(filepath.Join(SlotStore, slot), rel, build); err != nil {
+	if err := rootFor(filepath.Join(SlotStore, slot), rel, build, p.Board.spec().rootKey); err != nil {
 		return nil, "", fmt.Errorf("slot %s would not boot on its own kernel (the 6.18 init rejects it): %w", slot, err)
 	}
 	return img, sum, nil
