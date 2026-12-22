@@ -130,7 +130,8 @@ type event struct {
 	msg   string
 	at    time.Time
 
-	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk).
+	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk), or
+	// once it is dropped on the way there (dropped).
 	taken *atomic.Int64
 
 	// reply is which reply an evPlaying or evCutOff is about (reply.id). One from a reply that was
@@ -704,6 +705,7 @@ func (c *conversation) post(e event) {
 	select {
 	case c.events <- e:
 	default:
+		e.dropped()
 		slog.Warn("conversation event dropped", "kind", e.kind, "phase", c.Phase())
 	}
 }
@@ -715,7 +717,16 @@ func (c *conversation) postSure(e event) {
 	select {
 	case c.events <- e:
 	case <-time.After(postWait):
+		e.dropped()
 		slog.Warn("conversation event dropped after waiting", "kind", e.kind, "phase", c.Phase())
+	}
+}
+
+// dropped counts a chunk that will never reach the reply's errand as taken: its sender would otherwise go
+// on holding room for it (speechAhead).
+func (e event) dropped() {
+	if e.taken != nil {
+		e.taken.Add(1)
 	}
 }
 
@@ -806,6 +817,7 @@ func (c *conversation) dropQuestion() {
 
 func (c *conversation) turnEvent(e event) {
 	if c.lateRun && c.phase != phaseIdle && ofRun(e.kind) {
+		e.dropped()
 		slog.Debug("an event of the run before this turn's, dropped", "kind", e.kind, "phase", c.phase)
 		return
 	}
@@ -1067,12 +1079,15 @@ func (c *conversation) turnEvent(e event) {
 	case evStreamAudio:
 		// Retired as soon as a url arrives.
 		if c.phase == phaseIdle || c.reply.url != "" || c.staleStream {
+			e.dropped()
 			return
 		}
 		if c.phase != phaseReplying {
 			c.speak("")
 		}
-		c.reply.stream.send(e.audio, e.taken)
+		if !c.reply.stream.send(e.audio, e.taken) {
+			e.dropped()
+		}
 
 	case evStreamEnd:
 		// Everything Home Assistant is going to send has been sent. What the errand is still holding
