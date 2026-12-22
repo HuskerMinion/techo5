@@ -12,7 +12,10 @@ The Show must already run TECHO5 on its 4.9 kernel (installed with install-show.
 this computer can reach it as root with that key. Nothing is erased: the 4.9 system stays on its slots a and b,
 and the 6.18 system goes into a third slot, 618.
 
-Run it with --dry-run first. It makes every check and writes nothing. A real run then:
+Run it with --dry-run first. It makes every check and writes nothing.
+
+FOR NOW ONLY --dry-run WORKS. Every other run is refused until the way back to 4.9 has been proven on a
+1st gen Show 5 (RESCUE_PROVEN below). Once it has, a real run:
 
   1. checks the Show, the release files and the free space. A root filesystem without the video decoder helper,
      the GPU helper or any other of its programs is refused
@@ -59,8 +62,15 @@ def load_shared():
 
 shared = load_shared()
 
+# Set only when the way back by hand has been proven on a unit of this model.
+RESCUE_PROVEN = False
+
 
 def main(argv=None):
+    a = shared.parse_args(argv, shared.CHECKERS, __doc__)
+    if not (RESCUE_PROVEN or a.dry_run):
+        shared.fail('nothing was done: the rescue (the way back when a 1st gen Show 5 stays dark or keeps restarting) '
+                    'is not proven on this model yet, so only --dry-run runs')
     shared.main(argv, shared.CHECKERS, __doc__)
 
 

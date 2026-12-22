@@ -92,6 +92,9 @@ esac
 # nothing is optional. Released images for another board went out without the video decoder helper because this
 # script only said so in passing, so for this one every part is looked for before anything is built, and the
 # finished tarball is listed again (t5_checkers_parts). Only a tarball kept with --out can be checked that way.
+# A part is there only with something in it, and techo5-ffmpeg64 must be a build with the filter hardware video
+# needs: releases carried an older one.
+CHECKERS_MODELS="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal marvin home_assistant"
 if [ "$dboard" = checkers618 ]; then
 	[ -n "$KEEP" ] && [ -z "$INSTALL" ] ||
 		{ echo "the checkers618 image is built with --out only (the finished tarball is checked); then install it with tools/install-checkers618.py, or slotctl on a unit on 6.18" >&2; exit 1; }
@@ -107,8 +110,12 @@ if [ "$dboard" = checkers618 ]; then
 		[ -s "$bin/${f%%:*}" ] || missing="$missing
   bin/${f%%:*} (${f#*:})"
 	done
-	ls "$INPUTS"/models/*.tflite >/dev/null 2>&1 || missing="$missing
-  wake word models in $INPUTS/models (tools/fetch-inputs.py)"
+	for m in $CHECKERS_MODELS; do
+		for f in "$m.tflite" "$m.json"; do
+			[ -s "$INPUTS/models/$f" ] || missing="$missing
+  wake word model $f in $INPUTS/models (tools/fetch-inputs.py)"
+		done
+	done
 	[ -z "${KERNEL_IMAGE:-}" ] || [ -s "$KERNEL_IMAGE" ] || missing="$missing
   KERNEL_IMAGE=$KERNEL_IMAGE (the 6.18 kernel build's boot-checkers.img)"
 	if [ -z "${MODULES_TGZ:-}" ] || [ ! -f "$MODULES_TGZ" ]; then
@@ -124,13 +131,36 @@ if [ "$dboard" = checkers618 ]; then
   etc/techo5/kernel-build in MODULES_TGZ (the kernel's id)"
 	fi
 	[ -z "$missing" ] || { echo "the checkers618 image has no optional parts; missing:$missing" >&2; exit 1; }
+	grep -qa h264_mp4toannexb "$bin/techo5-ffmpeg-arm64" ||
+		{ echo "bin/techo5-ffmpeg-arm64 has no h264_mp4toannexb filter, so hardware video would not play: build it again with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
 fi
 
 # t5_checkers_parts TARBALL: the finished checkers618 image holds every part, else it is removed and the build
 # fails (mkrootfs.sh copies most of these only when they were staged). Nothing for any other board.
 t5_checkers_parts() {
 	[ "$dboard" = checkers618 ] || return 0
-	list=$(tar -tzf "$1" | sed 's|^\./||') || { echo "the built image could not be listed: $1" >&2; rm -f "$1"; exit 1; }
+	py=$(command -v python3 || command -v python) || { echo "checking the checkers618 image needs python" >&2; rm -f "$1"; exit 1; }
+	# The names that have something in them: a file of a size above zero, or a link that ends in one.
+	list=$("$py" - "$1" <<'PY'
+import posixpath, sys, tarfile
+with tarfile.open(sys.argv[1]) as t:
+    members = {(x.name[2:] if x.name.startswith("./") else x.name): x for x in t}
+def full(name, hops=0):
+    parts = name.split("/")
+    for i in range(len(parts)):
+        here = "/".join(parts[:i + 1])
+        x = members.get(here)
+        if x is not None and x.issym():
+            base = "" if x.linkname.startswith("/") else posixpath.dirname(here)
+            to = posixpath.normpath(posixpath.join(base, x.linkname.lstrip("/"), *parts[i + 1:]))
+            return hops < 16 and full(to, hops + 1)
+    x = members.get(name)
+    if x is not None and x.islnk():
+        return hops < 16 and full(x.linkname[2:] if x.linkname.startswith("./") else x.linkname, hops + 1)
+    return x is not None and x.isfile() and x.size > 0
+sys.stdout.write("".join(n + "\n" for n, x in members.items() if not x.isdir() and full(n)))
+PY
+	) || { echo "the built image could not be listed: $1" >&2; rm -f "$1"; exit 1; }
 	missing=
 	for f in usr/local/bin/{techo5,fbprobe,audioprobe,rebootto,btbridge,panelprobe,techo5-aec,techo5-librespot,techo5-shairport-sync,techo5-nqptp,techo5-ffmpeg,techo5-ffmpeg64,techo5-gpu,techo5-vdec,tailscaled} \
 		usr/local/lib/techo5/{pryon_stream,vendorwake-exec,vendorwake.wasm.gz,wasm_exec.js} \
@@ -144,7 +174,11 @@ t5_checkers_parts() {
 	for f in extra/mt76x8_wlan.ko extra/btmtk.ko extra/btmtksdio.ko extra/mtk-vcodec-legacy.ko; do
 		grep -Eqx "(usr/)?lib/modules/[^/]+/$f" <<<"$list" || missing="$missing $f"
 	done
-	grep -Eqx 'usr/share/techo5/models/[^/]+\.tflite' <<<"$list" || missing="$missing wake-word-models"
+	for m in $CHECKERS_MODELS; do
+		for f in "usr/share/techo5/models/$m.tflite" "usr/share/techo5/models/$m.json"; do
+			grep -qx "$f" <<<"$list" || missing="$missing $f"
+		done
+	done
 	# Every file of the Mesa the GPU helper loads.
 	mesa=$(tar -tzf "$bin/techo5-mesa-arm.tar.gz" | sed 's|^\./||' | grep -v '/$') ||
 		{ echo "bin/techo5-mesa-arm.tar.gz is not a readable .tar.gz with files in it" >&2; rm -f "$1"; exit 1; }
@@ -152,6 +186,9 @@ t5_checkers_parts() {
 		grep -qxF -- "$f" <<<"$list" || missing="$missing $f"
 	done <<<"$mesa"
 	[ -z "$missing" ] || { echo "the built checkers618 image lacks:$missing" >&2; rm -f "$1"; exit 1; }
+	{ tar -xzOf "$1" ./usr/local/bin/techo5-ffmpeg64 2>/dev/null || tar -xzOf "$1" usr/local/bin/techo5-ffmpeg64; } |
+		grep -ac h264_mp4toannexb >/dev/null ||
+		{ echo "the built checkers618 image's techo5-ffmpeg64 has no h264_mp4toannexb filter: build bin/techo5-ffmpeg-arm64 again with tools/linux/build-ffmpeg-arm64.sh" >&2; rm -f "$1"; exit 1; }
 }
 
 [ -n "$HOST" ] || [ -n "$KEEP" ] || { echo "HOST is not set: HOST=<the device's address> $0 ..., or $0 --out rootfs.tar.gz" >&2; exit 1; }

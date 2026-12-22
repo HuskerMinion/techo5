@@ -35,6 +35,7 @@ CRONOS_LCM = 'lcm=1-st7701s_wsvga_dsi_vdo_cronos_glassa'
 CROWN_LCM = 'lcm=1-jd9365_wxga_dsi_vdo_crown'
 SPOT_LCM = 'lcm=1-hx8379c_wvga_dsi_vdo'
 KREL = '6.18.5'
+FFMPEG64 = 'usr/local/bin/techo5-ffmpeg64'
 MODULES = ['lib/modules/%s/extra/%s' % (KREL, n) for n in ('btmtk.ko', 'btmtksdio.ko', 'mtk-vcodec-legacy.ko')]
 
 
@@ -64,18 +65,22 @@ class Base(base.Base):
         self.unit = FakeShow(self.backups)
         self.write_rootfs()
 
-    def write_rootfs(self, daemon=None, key='arm-checkers618', conf=None, drop=()):
+    def write_rootfs(self, daemon=None, key='arm-checkers618', conf=None, drop=(), replace=None, symlinks=None):
         img = base.IMG618
         if conf is None:
             conf = 'T5_BOARD=checkers618\nT5_ROOTFS_KEY=%s\nKERNEL_UPDATE=1\nRTC_GUARD=1\nVENDOR_VDEC_STORE=1\n' % key
         extra = {'etc/techo5/device.conf': conf.encode(), CHECKERS.slot_boot: img,
                  CHECKERS.slot_boot + '.sha256': (sha(img) + '  boot-checkers.img\n').encode()}
         extra.update({n: b'ko' for n in MODULES})
-        extra.update({n: b'bin' for n in CHECKERS.parts})
+        extra.update({n.replace('*', '26'): b'bin' for n in CHECKERS.parts})
+        extra[FFMPEG64] = b'\x7fELF h264_mp4toannexb'
         for n in drop:
+            extra.pop(n.replace('*', '26'), None)
+        extra.update(replace or {})
+        for n in symlinks or {}:
             extra.pop(n, None)
         base.make_rootfs(self.rootfs, carried=False, daemon=daemon or b'x unit-4.9.sha256 arm-checkers618 x',
-                         drop=drop, extra=extra)
+                         drop=drop, extra=extra, symlinks=symlinks)
 
     def inst(self, board=CHECKERS, **kw):
         def sleep(n):
@@ -141,6 +146,30 @@ class Install(Base):
                 self.assertIn(part, self.refused())
                 self.no_unit_writes()
 
+    def test_an_empty_part_is_refused(self):
+        for part in CHECKERS.parts:
+            with self.subTest(part):
+                self.write_rootfs(replace={part.replace('*', '26'): b''})
+                self.assertIn(part, self.refused())
+                self.no_unit_writes()
+
+    def test_a_part_may_be_a_link_to_a_file_with_something_in_it(self):
+        real = {'usr/lib/libEGL.so.1.0.0': b'egl'}
+        self.write_rootfs(replace=real, symlinks={'usr/lib/libEGL.so.1': 'libEGL.so.1.0.0'})
+        self.go(dry_run=True)
+        for target, files in (('libEGL.so.1.0.0', {'usr/lib/libEGL.so.1.0.0': b''}), ('nowhere', {}),
+                              ('libEGL.so.1', {})):
+            with self.subTest(target):
+                self.write_rootfs(replace=files, symlinks={'usr/lib/libEGL.so.1': target})
+                self.assertIn('usr/lib/libEGL.so.1', self.refused(dry_run=True))
+
+    def test_an_ffmpeg64_without_the_hardware_video_filter_is_refused(self):
+        self.write_rootfs(replace={FFMPEG64: b'\x7fELF h264 extract_extradata'})
+        text = self.refused()
+        self.assertIn('h264_mp4toannexb', text)
+        self.assertIn('tools/linux/build-ffmpeg-arm64.sh', text)
+        self.no_unit_writes()
+
     def test_a_daemon_that_does_not_know_the_board_is_refused(self):
         for daemon in (b'x unit-4.9.sha256 x', b'x arm-checkers618 x', b'x' + inst.DAEMON_MARK):
             self.write_rootfs(daemon=daemon)
@@ -172,6 +201,26 @@ class TheOtherInstallersRefuseIt(Base):
                 self.no_unit_writes()
 
 
+class Rescue(unittest.TestCase):
+    """No real run until the way back is proven on this model; a dry run works."""
+
+    def test_real_runs_are_refused(self):
+        self.assertIs(checkers.RESCUE_PROVEN, False)
+        for extra in ([], ['--yes'], ['--abort'], ['--finish-choice']):
+            with self.subTest(extra), unittest.mock.patch.object(checkers.shared, 'main') as main:
+                with self.assertRaises(base.Fail) as cm:
+                    checkers.main(['--host', 'nohost.invalid'] + extra)
+                self.assertIn('rescue', str(cm.exception))
+                main.assert_not_called()
+
+    def test_a_dry_run_and_a_proven_model_go_on(self):
+        for proven, argv in ((False, ['--dry-run']), (True, [])):
+            with self.subTest(proven=proven), unittest.mock.patch.object(checkers.shared, 'main') as main, \
+                    unittest.mock.patch.object(checkers, 'RESCUE_PROVEN', proven):
+                checkers.main(['--host', 'nohost.invalid'] + argv)
+                self.assertIs(main.call_args[0][1], CHECKERS)
+
+
 class Table(unittest.TestCase):
     def test_the_table_agrees_with_the_code_it_names(self):
         fpga = inst.Install.load_known_fpga(unittest.mock.Mock(board=CHECKERS))
@@ -188,9 +237,24 @@ class Table(unittest.TestCase):
     def test_every_part_is_one_the_image_build_looks_for(self):
         with open(os.path.join(HERE, 'linux', 'deploy-rootfs.sh')) as f:
             check = f.read()
-        check = check[check.index('t5_checkers_parts() {'):check.index('[ -n "$HOST" ] || [ -n "$KEEP" ]')]
+        check = check[check.index('CHECKERS_MODELS='):check.index('[ -n "$HOST" ] || [ -n "$KEEP" ]')]
         for part in CHECKERS.parts:
-            self.assertRegex(check, r'[{,/ ]%s[},\s]' % re.escape(part.rsplit('/', 1)[1]))
+            if part.startswith('usr/local/'):
+                self.assertRegex(check, r'[{,/ ]%s[},\s]' % re.escape(part.rsplit('/', 1)[1]))
+        # the Mesa files are the ones build-mesa.sh's tarball is checked file by file against, plus these
+        self.assertIn('techo5-mesa-arm.tar.gz', check)
+        self.assertIn('lib/firmware/regulatory.db', check)
+        self.assertIn('lib/firmware/regulatory.db', CHECKERS.parts)
+        for mesa in ('usr/lib/libEGL.so.1', 'usr/lib/libGLESv2.so.2', 'usr/lib/libgbm.so.1', 'usr/lib/gbm/dri_gbm.so',
+                     'usr/lib/libgallium-*.so'):
+            self.assertIn(mesa, CHECKERS.parts)
+        spec_f = importlib.util.spec_from_file_location('fetch_inputs', os.path.join(HERE, 'fetch-inputs.py'))
+        fetch = importlib.util.module_from_spec(spec_f)
+        spec_f.loader.exec_module(fetch)
+        models = tuple(fetch.MODELS) + tuple(fetch.EXTRA_MODELS)
+        self.assertEqual(re.search(r'CHECKERS_MODELS="([^"]*)"', check).group(1).split(), list(models))
+        self.assertEqual([p for p in CHECKERS.parts if '/models/' in p],
+                         ['usr/share/techo5/models/%s.%s' % (m, e) for m in models for e in ('tflite', 'json')])
 
     def test_cronos_is_as_it_was(self):
         c = inst.CRONOS
@@ -212,7 +276,7 @@ class Table(unittest.TestCase):
 
     def test_main_uses_the_checkers_table(self):
         with unittest.mock.patch.object(checkers.shared, 'main') as main:
-            checkers.main(['--host', 'nohost.invalid'])
+            checkers.main(['--host', 'nohost.invalid', '--dry-run'])
         self.assertIs(main.call_args[0][1], CHECKERS)
 
 

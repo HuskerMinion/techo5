@@ -97,10 +97,13 @@ def elf(bits, machine):
 
 
 ELF32, ELF64 = elf(32, 40), elf(64, 183)
+FFMPEG64 = ELF64 + b"h264_mp4toannexb\0"
+MODELS = ("okay_nabu", "hey_jarvis", "hey_mycroft", "alexa", "computer", "jarvis", "hey_friday", "glados", "hal",
+          "marvin", "home_assistant")
 # bin/ of a tree with everything built.
 BINS = {
     "techo5-aec-arm": ELF32, "techo5-librespot-arm": ELF32, "techo5-shairport-sync-arm": ELF32,
-    "techo5-nqptp-arm": ELF32, "techo5-ffmpeg-arm": ELF32, "techo5-ffmpeg-arm64": ELF64,
+    "techo5-nqptp-arm": ELF32, "techo5-ffmpeg-arm": ELF32, "techo5-ffmpeg-arm64": FFMPEG64,
     "tailscaled-arm64": ELF64, "tailscaled-arm64.LICENSE": b"BSD\n", "pryon_stream-arm": ELF32,
     "techo5-gpu-arm": ELF32, "techo5-vdec-arm": ELF32, "techo5-mesa-arm.tar.gz": None,
 }
@@ -124,7 +127,7 @@ for d in ("etc/techo5", "usr/share/licenses/wireless-regdb", "lib/firmware"):
     os.makedirs(os.path.join(R, d))
 for f in ("lib/firmware/regulatory.db", "lib/firmware/regulatory.db.p7s", "usr/share/licenses/wireless-regdb/LICENSE",
           "etc/group", "etc/passwd"):
-    open(os.path.join(R, f), "w").close()
+    open(os.path.join(R, f), "w").write("data" if f.endswith(".db") else "")
 script = """set -e
 say() { :; }
 IN=%s
@@ -140,6 +143,12 @@ if r.returncode:
 lose = os.environ.get("T5_LOSE")
 if lose:
     os.remove(os.path.join(R, lose))
+empty = os.environ.get("T5_EMPTY")
+if empty:
+    open(os.path.join(R, empty), "w").close()
+old = os.environ.get("T5_OLD")
+if old:
+    open(os.path.join(R, old), "w").write("an old build")
 out = os.path.join(os.environ["T5_FAKE"], "rootfs.tar.gz")
 subprocess.run(["tar", "-czf", out, "-C", R, "."], check=True)
 print(out)
@@ -180,8 +189,9 @@ class Tree:
         (self.root / "echod").mkdir()
         inputs = self.root / "inputs"
         (inputs / "models").mkdir(parents=True)
-        (inputs / "models/word.tflite").write_bytes(b"model")
-        (inputs / "models/word.json").write_bytes(b"{}")
+        for m in MODELS:
+            (inputs / "models" / (m + ".tflite")).write_bytes(b"model " + m.encode())
+            (inputs / "models" / (m + ".json")).write_bytes(b"{}")
         (inputs / "apks312").mkdir()
         for n in ("wpa_supplicant-2.9-r0.apk", "libssl1.1-1.apk", "libcrypto1.1-1.apk"):
             (inputs / "apks312" / n).write_bytes(b"apk")
@@ -223,7 +233,7 @@ class Tree:
     def run(self, board, args=None, **env_over):
         env = {k: v for k, v in os.environ.items()
                if k not in ("HOST", "KERNEL_IMAGE", "KERNEL_ID_TGZ", "MODULES_TGZ", "BUILD_TAGS", "PREBUILT_DAEMON",
-                            "VENDOR_TGZ", "EXTRA_PACKAGES", "TECHO5_INPUTS", "T5_LOSE", "GO")}
+                            "VENDOR_TGZ", "EXTRA_PACKAGES", "TECHO5_INPUTS", "T5_LOSE", "T5_EMPTY", "T5_OLD", "GO")}
         env.update(PATH="%s:%s" % (self.td / "fakebin", env["PATH"]), T5_FAKE=str(self.td), GO="go",
                    VERSION="v9.9.9", BUILD_DATE="2026-01-01T00:00:00Z")
         if board:
@@ -292,9 +302,15 @@ class CheckersBuild(unittest.TestCase):
             self.assertIn(n, r.stderr)
 
     def test_missing_models_and_modules_stop_the_build(self):
-        (self.t.root / "inputs/models/word.tflite").unlink()
-        self.stops("wake word models")
-        (self.t.root / "inputs/models/word.tflite").write_bytes(b"model")
+        for f in ("okay_nabu.tflite", "marvin.tflite", "alexa.json"):
+            with self.subTest(f):
+                p = self.t.root / "inputs/models" / f
+                kept = p.read_bytes()
+                p.unlink()
+                self.stops("wake word model %s" % f)
+                p.write_bytes(b"")
+                self.stops("wake word model %s" % f)
+                p.write_bytes(kept)
         for m in MODS:
             with self.subTest(m):
                 self.t.modules([x for x in MODS if x != m])
@@ -312,6 +328,38 @@ class CheckersBuild(unittest.TestCase):
             with self.subTest(f):
                 r = self.stops("the built checkers618 image lacks:", T5_LOSE=f)
                 self.assertIn(f.split("/")[-1], r.stderr)
+
+    def test_empty_parts_stop_the_build(self):
+        for n in BINS:
+            with self.subTest(n):
+                p = self.t.root / "bin" / n
+                kept = p.read_bytes()
+                p.write_bytes(b"")
+                self.stops("bin/%s (" % n)
+                p.write_bytes(kept)
+        files = {"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in MODS}
+        files["etc/techo5/kernel-build"] = b"4242\n"
+        files["lib/modules/%s/extra/btmtk.ko" % KREL] = b""
+        write_tar(self.t.mtgz, files)
+        self.stops("lacks")
+
+    def test_a_part_left_empty_while_the_image_is_made_stops_the_build(self):
+        for f in ("usr/local/bin/techo5-vdec", "usr/lib/libgbm.so.1", "usr/local/lib/techo5/pryon_stream",
+                  "lib/firmware/regulatory.db", "usr/share/techo5/models/hal.tflite",
+                  "lib/modules/%s/extra/mt76x8_wlan.ko" % KREL):
+            with self.subTest(f):
+                r = self.stops("the built checkers618 image lacks:", T5_EMPTY=f)
+                self.assertIn(f.split("/")[-1], r.stderr)
+
+    def test_an_ffmpeg64_without_the_hardware_video_filter_stops_the_build(self):
+        r = self.stops("h264_mp4toannexb", T5_OLD="usr/local/bin/techo5-ffmpeg64")
+        self.assertIn("tools/linux/build-ffmpeg-arm64.sh", r.stderr)
+        (self.t.root / "bin/techo5-ffmpeg-arm64").write_bytes(ELF64)
+        r = self.stops("h264_mp4toannexb")
+        self.assertIn("tools/linux/build-ffmpeg-arm64.sh", r.stderr)
+        self.assertNotIn("== building", r.stdout)
+        # the other boards are not asked
+        self.assertEqual(self.t.run("cronos618").returncode, 0)
 
     def test_without_a_kernel_image_when_told(self):
         r = self.t.run("checkers618", KERNEL_IMAGE="")

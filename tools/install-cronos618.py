@@ -78,6 +78,8 @@ import tempfile
 import time
 import zlib
 import contextlib
+import fnmatch
+import posixpath
 import shlex
 import shutil
 import signal
@@ -206,6 +208,8 @@ class Board:
         # Files the root filesystem must carry, and device.conf lines beyond the key and KERNEL_UPDATE=1.
         self.parts = kw.pop('parts', ())
         self.conf_lines = kw.pop('conf_lines', ())
+        # (file, bytes it must contain, the script that builds it)
+        self.holds = kw.pop('holds', ())
         self.modules = kw.pop('modules')            # files under lib/modules/<release>/ the 6.18 init insists on
         self.wifi_count = kw.pop('wifi_count')      # counts the unit's own Wi-Fi firmware files in the store
         self.wifi_need = kw.pop('wifi_need')        # how many of them there must be
@@ -238,6 +242,31 @@ CRONOS = Board(
     wifi_need=1, wifi_what='WIFI_RAM_CODE*', pins=PINNED_49, to618=True,
     panel_ok=lambda w: '_cronos_' in w and 'checkers' not in w and 'crown' not in w)
 
+def unfit_parts(t, members, parts, holds):
+    """(parts the root filesystem lacks, what is wrong inside one). A part is there only with something in it: a
+    file of a size above zero, or a link that ends in one. A * in a part's name stands for any text."""
+    def find(name, hops=0):
+        names = name.split('/')
+        for i in range(len(names)):
+            here = '/'.join(names[:i + 1])
+            m = members.get(here)
+            if m is not None and m.issym():
+                base = '' if m.linkname.startswith('/') else posixpath.dirname(here)
+                to = posixpath.normpath(posixpath.join(base, m.linkname.lstrip('/'), *names[i + 1:]))
+                return find(to, hops + 1) if hops < 16 else None
+        m = members.get(name)
+        if m is not None and m.islnk():
+            to = m.linkname[2:] if m.linkname.startswith('./') else m.linkname
+            return find(to, hops + 1) if hops < 16 else None
+        return m if m is not None and m.isfile() and m.size > 0 else None
+
+    lacking = [p for p in parts if not any(find(n) for n in members
+                                           if n.count('/') == p.count('/') and fnmatch.fnmatchcase(n, p))]
+    wrong = ['%s has no %s: build it again with %s' % (name, word.decode(), how) for name, word, how in holds
+             if find(name) and word not in t.extractfile(find(name)).read()]
+    return lacking, wrong
+
+
 # The 1st gen Show 5. Its releases, 4.9 installer, partitions and Wi-Fi chip are the 2nd gen's; its mic FPGA
 # program, panel and names are its own. Each unit's own 4.9 image is its way back (pins=None): nothing has shown
 # that every checkers runs the same one. No release ships an optional part for it, so the root filesystem is
@@ -255,7 +284,13 @@ CHECKERS = Board(
     parts=tuple('usr/local/bin/' + n for n in (
         'techo5-vdec', 'techo5-gpu', 'techo5-ffmpeg', 'techo5-ffmpeg64', 'techo5-aec', 'techo5-librespot',
         'techo5-shairport-sync', 'techo5-nqptp', 'tailscaled')) +
-    tuple('usr/local/lib/techo5/' + n for n in ('pryon_stream', 'vendorwake-exec', 'vendorwake.wasm.gz', 'wasm_exec.js')),
+    tuple('usr/local/lib/techo5/' + n for n in ('pryon_stream', 'vendorwake-exec', 'vendorwake.wasm.gz', 'wasm_exec.js')) +
+    ('usr/lib/libEGL.so.1', 'usr/lib/libGLESv2.so.2', 'usr/lib/libgbm.so.1', 'usr/lib/gbm/dri_gbm.so',
+     'usr/lib/libgallium-*.so', 'lib/firmware/regulatory.db') +
+    tuple('usr/share/techo5/models/%s.%s' % (m, e) for m in (
+        'okay_nabu', 'hey_jarvis', 'hey_mycroft', 'alexa', 'computer', 'jarvis', 'hey_friday', 'glados', 'hal', 'marvin',
+        'home_assistant') for e in ('tflite', 'json')),
+    holds=(('usr/local/bin/techo5-ffmpeg64', b'h264_mp4toannexb', 'tools/linux/build-ffmpeg-arm64.sh'),),
     rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
            'started. The way back by hand has not been proven on a 1st gen Show 5 yet: see '
            'tools/install-checkers618.py --help, and keep backups/<serial>/way-back-4.9.img (the 4.9 boot image) and '
@@ -768,7 +803,7 @@ class Install:
                 for f in self.board.modules:
                     f = 'lib/modules/%s/%s' % (krel_s, f)
                     need[f] = init_has(f)
-                lacking = [f for f in self.board.parts if not (f in members and (members[f].isfile() or members[f].islnk()))]
+                lacking, wrong = unfit_parts(t, members, self.board.parts, self.board.holds)
         except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
             fail('the root filesystem is not a readable .tar.gz: %s' % e)
         self.rootfs_unpacked = total
@@ -782,6 +817,8 @@ class Install:
                 fail('this is not a %s 6.18 root filesystem (%s is missing)' % (self.board.key, line))
         if lacking:
             fail('the root filesystem lacks %s: it was not built whole, and is not installed' % ', '.join(lacking))
+        if wrong:
+            fail('the root filesystem is not installed: %s' % '; '.join(wrong))
         if not krel_s:
             fail('the root filesystem has no etc/techo5/kernel-release')
         self.kernel_release = krel_s
