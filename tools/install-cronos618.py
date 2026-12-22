@@ -187,7 +187,8 @@ QUIESCE_SCRIPT = (
 
 class Board:
     """What the installer needs to know of a board: one table a board, everything else is shared, so a fix reaches
-    every board. CRONOS is below; the Echo Spot's is in install-spot618.py."""
+    every board. CRONOS and CHECKERS (the 1st gen Show 5, install-checkers618.py) are below; the Echo Spot's is
+    in install-spot618.py."""
 
     def __init__(self, **kw):
         self.key = kw.pop('key')                    # the board as check-boot.py and install-fpga-fw.sh name it
@@ -200,7 +201,11 @@ class Board:
         self.rescue_link = kw.pop('rescue_link')
         self.data_part = kw.pop('data_part')
         self.fpga_name = kw.pop('fpga_name')        # the board's program among those extract_fpga.py pins
-        self.daemon_mark = kw.pop('daemon_mark')    # words only a daemon that can roll this board back has
+        # Words only a daemon that can roll this board back has: bytes, or a tuple that must all be there.
+        self.daemon_mark = kw.pop('daemon_mark')
+        # Files the root filesystem must carry, and device.conf lines beyond the key and KERNEL_UPDATE=1.
+        self.parts = kw.pop('parts', ())
+        self.conf_lines = kw.pop('conf_lines', ())
         self.modules = kw.pop('modules')            # files under lib/modules/<release>/ the 6.18 init insists on
         self.wifi_count = kw.pop('wifi_count')      # counts the unit's own Wi-Fi firmware files in the store
         self.wifi_need = kw.pop('wifi_need')        # how many of them there must be
@@ -210,9 +215,10 @@ class Board:
         self.panel_ok = kw.pop('panel_ok')          # whether an lcm= word is this board's panel
         self.to618 = kw.pop('to618')                # whether `techo5 tools kernel restore --to-6.18` runs on the board
         self.product = kw.pop('product', None)      # T5_PRODUCT of the running 4.9 system, where the panel is not enough
+        rescue = kw.pop('rescue', None)             # where the Show 5 2nd gen's buttons are not this board's
         if kw:
             raise TypeError('unknown board fields: %s' % ', '.join(sorted(kw)))
-        self.rescue = rescue_text(self.rescue_link)
+        self.rescue = rescue or rescue_text(self.rescue_link)
         self.boot_name = 'boot-%s.img' % self.key
         self.slot_boot = 'usr/share/techo5/kernel/' + self.boot_name
         self.baseline = 'hardening-baseline-%s-llvm.json' % self.key
@@ -231,6 +237,29 @@ CRONOS = Board(
     wifi_count='find /store/vendor/firmware -type f -name "WIFI_RAM_CODE*" 2>/dev/null | wc -l',
     wifi_need=1, wifi_what='WIFI_RAM_CODE*', pins=PINNED_49, to618=True,
     panel_ok=lambda w: '_cronos_' in w and 'checkers' not in w and 'crown' not in w)
+
+# The 1st gen Show 5. Its releases, 4.9 installer, partitions and Wi-Fi chip are the 2nd gen's; its mic FPGA
+# program, panel and names are its own. Each unit's own 4.9 image is its way back (pins=None): nothing has shown
+# that every checkers runs the same one. No release ships an optional part for it, so the root filesystem is
+# refused without any of them.
+CHECKERS = Board(
+    key='checkers', name='Echo Show 5 1st gen', script='tools/install-checkers618.py', installer='install-show.py',
+    repo='HuskerMinion/techo5', boot_asset='techo5-boot-checkers618-%s.img', rootfs_key='arm-checkers618',
+    rescue_link='tools/install-checkers618.py --help', data_part='mmcblk0p16', fpga_name='i2s_to_spi_4ch_v193.bin',
+    daemon_mark=(OWN_49.encode(), b'arm-checkers618'),
+    modules=('extra/mt76x8_wlan.ko', 'extra/btmtk.ko', 'extra/btmtksdio.ko', 'extra/mtk-vcodec-legacy.ko',
+             'modules.dep'),
+    wifi_count=CRONOS.wifi_count, wifi_need=1, wifi_what=CRONOS.wifi_what, pins=None, to618=False,
+    panel_ok=lambda w: '_checkers_' in w and 'cronos' not in w and 'crown' not in w,
+    conf_lines=('T5_BOARD=checkers618', 'RTC_GUARD=1', 'VENDOR_VDEC_STORE=1'),
+    parts=tuple('usr/local/bin/' + n for n in (
+        'techo5-vdec', 'techo5-gpu', 'techo5-ffmpeg', 'techo5-ffmpeg64', 'techo5-aec', 'techo5-librespot',
+        'techo5-shairport-sync', 'techo5-nqptp', 'tailscaled')) +
+    tuple('usr/local/lib/techo5/' + n for n in ('pryon_stream', 'vendorwake-exec', 'vendorwake.wasm.gz', 'wasm_exec.js')),
+    rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
+           'started. The way back by hand has not been proven on a 1st gen Show 5 yet: see '
+           'tools/install-checkers618.py --help, and keep backups/<serial>/way-back-4.9.img (the 4.9 boot image) and '
+           'boot-p9-full.img (the whole boot partition).')
 
 
 def clear_state_cmd():
@@ -739,6 +768,7 @@ class Install:
                 for f in self.board.modules:
                     f = 'lib/modules/%s/%s' % (krel_s, f)
                     need[f] = init_has(f)
+                lacking = [f for f in self.board.parts if not (f in members and (members[f].isfile() or members[f].islnk()))]
         except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
             fail('the root filesystem is not a readable .tar.gz: %s' % e)
         self.rootfs_unpacked = total
@@ -747,13 +777,19 @@ class Install:
             fail('this is not a %s 6.18 root filesystem (T5_ROOTFS_KEY=%s is missing)' % (self.board.key, self.board.rootfs_key))
         if 'KERNEL_UPDATE=1' not in lines:
             fail('the root filesystem does not turn the kernel trial on (KERNEL_UPDATE=1): no rollback would ever run')
+        for line in self.board.conf_lines:
+            if line not in lines:
+                fail('this is not a %s 6.18 root filesystem (%s is missing)' % (self.board.key, line))
+        if lacking:
+            fail('the root filesystem lacks %s: it was not built whole, and is not installed' % ', '.join(lacking))
         if not krel_s:
             fail('the root filesystem has no etc/techo5/kernel-release')
         self.kernel_release = krel_s
         for n, present in need.items():
             if not present:
                 fail('the root filesystem has no %s: the 6.18 init would refuse the slot' % n)
-        if daemon is None or self.board.daemon_mark not in daemon:
+        marks = self.board.daemon_mark
+        if daemon is None or any(m not in daemon for m in (marks if isinstance(marks, tuple) else (marks,))):
             fail("the root filesystem's daemon has no kernel rollback code (too old for this installer)")
         # The daemon puts a 4.9 image back only if it knows it: its pin list holds the images as plain strings.
         self.daemon_pins = {h for h in self.pins if h.encode() in daemon}
