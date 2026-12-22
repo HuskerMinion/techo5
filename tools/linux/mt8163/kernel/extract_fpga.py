@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Extract the mic FPGA program from a cronos or Echo Spot (rook) 4.9 boot image (host side).
+"""Extract the mic FPGA program from a cronos, checkers or Echo Spot (rook) 4.9 boot image (host side).
 
     extract_fpga.py BOOT.img OUT_DIR
 
-The program (cronos: i2s_to_spi_4ch_v208.bin, an iCE40UL640 bitstream; the Spot:
-i2s_to_spi_6ch_v183.bin, an iCE40UL1K bitstream) is Amazon's. It is never shipped in a TECHO5
+The program (cronos: i2s_to_spi_4ch_v208.bin, an iCE40UL640 bitstream; checkers:
+i2s_to_spi_4ch_v193.bin, an iCE40UL1K bitstream; the Spot: i2s_to_spi_6ch_v183.bin, also iCE40UL1K)
+is Amazon's. It is never shipped in a TECHO5
 image, rootfs or repository: only its SHA-256, length and part are pinned here.
 Amazon's 4.9 kernel has it compiled in (CONFIG_EXTRA_FIRMWARE), so it sits inside the
 gzip-compressed kernel of the unit's own boot image. This tool
@@ -33,6 +34,11 @@ KNOWN = {
         30962,
         "0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b",
     ),
+    # The Echo Show 5 1st gen's (checkers): the one program Amazon's checkers_defconfig builds in.
+    "i2s_to_spi_4ch_v193.bin": (
+        30961,
+        "d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145",
+    ),
     # The Echo Spot's (rook): Amazon's GPL source release carries the same file (Echo Spot 3.18 tree).
     "i2s_to_spi_6ch_v183.bin": (
         30964,
@@ -43,6 +49,7 @@ HEADER = b"\xff\x00Lattice\x00"
 # The part each program's header names; a program not listed here is an iCE40UL640 one.
 PART = b"Part: iCE40UL640-SWG16"
 PARTS = {
+    "i2s_to_spi_4ch_v193.bin": b"Part: iCE40UL1K-SWG16",
     "i2s_to_spi_6ch_v183.bin": b"Part: iCE40UL1K-SWG16",
 }
 BOOT_MAGIC = b"ANDROID!"

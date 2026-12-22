@@ -466,6 +466,36 @@ def test_rook_fpga() -> None:
     print("PASS: Spot FPGA program: v183 pin and part, extraction by part, install-fpga-fw.sh --board")
 
 
+def test_checkers_fpga() -> None:
+    """checkers' FPGA program: the v193 pin and part (extract_fpga.py), install-fpga-fw.sh --board checkers."""
+    ef = load("extract_fpga_checkers", HERE / "extract_fpga.py")
+    assert ef.KNOWN["i2s_to_spi_4ch_v193.bin"] == (CHK_LEN, CHK_SHA)
+    assert ef.part_of("i2s_to_spi_4ch_v193.bin") == b"Part: iCE40UL1K-SWG16"
+    inst = (HERE / "install-fpga-fw.sh").read_text()
+    assert CHK_SHA in inst and f"LEN={CHK_LEN}" in inst
+    # a synthetic program behind the part checkers' header names, pinned in v193's place
+    bits = fake_bitstream(n=CHK_LEN, seed=b"c", part=b"iCE40UL1K-SWG16")
+    ef.KNOWN["i2s_to_spi_4ch_v193.bin"] = (len(bits), hashlib.sha256(bits).hexdigest())
+    pad = b"\x55" * 3001
+    assert ef.extract(android_img(pad + bits + pad)) == ("i2s_to_spi_4ch_v193.bin", bits)
+    with tempfile.TemporaryDirectory(prefix="techo5-chkfpga-") as td:
+        src = Path(td) / "src.bin"
+        src.write_bytes(bits)
+        sha = hashlib.sha256(bits).hexdigest()
+        env = dict(os.environ, T5_FW_DIR=str(Path(td) / "fw"), T5_FPGA_TEST="1",
+                   T5_FPGA_LEN=str(len(bits)), T5_FPGA_SHA=sha)
+        run = ["sh", str(HERE / "install-fpga-fw.sh"), "--board", "checkers", str(src)]
+        r = subprocess.run(run, capture_output=True, text=True, env=env)
+        assert r.returncode == 0 and "OK " in r.stdout, r
+        assert (Path(td) / "fw" / "i2s_to_spi_4ch_v193.bin").read_bytes() == bits
+        assert (Path(td) / "fw" / "i2s_to_spi_4ch_v193.bin.sha256").read_text() == f"{sha}  i2s_to_spi_4ch_v193.bin\n"
+        # without the test switch the real pin applies
+        env2 = {k: v for k, v in env.items() if k != "T5_FPGA_TEST"}
+        r = subprocess.run(run, capture_output=True, text=True, env=env2)
+        assert r.returncode == 1, r
+    print("PASS: checkers FPGA program: v193 pin and part, extraction, install-fpga-fw.sh --board checkers")
+
+
 def test_rook_lib() -> None:
     """sysinit-lib.sh on the Spot: the pin and key by /board, the slot check, the firmware view, the radios."""
     lib_text = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
@@ -1037,6 +1067,7 @@ if __name__ == "__main__":
     test_extract_and_install()
     test_init_static_and_lib()
     test_rook_fpga()
+    test_checkers_fpga()
     test_rook_lib()
     test_rook_system_mode()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")
