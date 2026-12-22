@@ -232,12 +232,12 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 86, (
-        f"Expected 86 MT8163 patches (77 shared and 0110..0118 for rook), found {len(patches)}"
+    assert len(patches) == 87, (
+        f"Expected 87 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -1460,7 +1460,7 @@ def test_emmc_and_trial_init_rules() -> None:
     assert step, "bench/init main loop step not found"
     for hook in re.findall(r'\[ "\$elapsed" = (\d+) \]', init_txt):
         assert int(hook) % int(step.group(1)) == 0, f"bench/init hook at {hook} s never runs (step {step.group(1)} s)"
-    assert '[ "$elapsed" = 30 ] && ( vproc_report idle ) &' in init_txt
+    assert '[ "$elapsed" = 30 ] && ( pin_report late; vproc_report idle ) &' in init_txt
     # System mode (review REVIEW-CRONOS-SYSTEM1-BOOT M2/M5/M6): refuses on a suspect backup, times its
     # window by uptime and ends 60 s before HARD_CAP, and reports writes per partition.
     sysm = init_txt.split("system_mode_main() {", 1)[1].split("\n}\n", 1)[0]
@@ -2978,6 +2978,56 @@ def test_show_vsel_pin(ktree: Path, patched: Path) -> None:
     print("PASS: checkers GPIO 34 pin state on the SYM827 node (real trees)")
 
 
+def test_pin_report(patched: Path) -> None:
+    """Trial kernels of checkers log what GPIO34/35 and the SYM827 are set to (patch 0120, read only), and no
+    release image may carry it."""
+    chk = load_module("mt8163_check_boot_pins", HERE / "check-boot.py")
+    src = (patched / "drivers/soc/mediatek/techo5-pin-report.c").read_text()
+    for bad in ("regmap_write", "regmap_update_bits", "_write_byte", "i2c_transfer", "writel", "gpiod_"):
+        assert bad not in src, "the pin report writes: " + bad
+    assert "postcore_initcall_sync(t5_pin_report_init);" in src, "early must run before the pin controller"
+    # the register offsets are the pin controller driver's own
+    drv = (HERE / "patches" / "0006-pinctrl-mediatek-Add-support-for-MT8163.patch").read_text()
+    for name, field in (("T5_DIR", "dir_offset"), ("T5_DOUT", "dout_offset"), ("T5_DIN", "din_offset"),
+                        ("T5_MODE", "pinmux_offset")):
+        want = int(re.search(r"\.%s = (0x[0-9a-f]+)," % field, drv).group(1), 16)
+        assert int(re.search(r"#define %s\s+(0x[0-9a-f]+)" % name, src).group(1), 16) == want, name
+    assert "MTK_PIN_IES_SMT_SPEC(34, 38, 0x900, 10)," in drv
+    assert "#define T5_IES_34_38\t0x900\n" in src and "#define T5_IES_34_38_BIT\t10\n" in src
+    kconfig = (patched / "drivers/soc/mediatek/Kconfig").read_text()
+    entry = kconfig.split("config TECHO5_PIN_REPORT\n", 1)[1].split("\nconfig ", 1)[0]
+    assert "default" not in entry
+
+    # only the checkers trial configuration turns it on
+    with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
+    assert with_it == ["mt8163-trial-checkers.config"], with_it
+    bsh = (HERE / "build.sh").read_text()
+    pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
+    frags = bsh[bsh.index("TRIAL_FRAGS=()\n"):bsh.index('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]')]
+    for board in ("cronos", "crown", "checkers", "rook"):
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\n%s\n%s\n"
+                            'printf "%%s\\n" "${PATCHES[@]##*/}" "${TRIAL_FRAGS[@]##*/}"\n' % (HERE, board, pat, frags)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        got = r.stdout.split()
+        assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == (board == "checkers"), (board, got)
+        assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
+
+    # check-boot: a release image with it is refused, a trial image is not
+    cfg = build_compliant_sample_config()
+    on = mutate_config(cfg, "CONFIG_TECHO5_PIN_REPORT", "y")
+    rd = build_cpio_gz([(".", 0o040755, b""), ("init", 0o100755, b"#!/bin/busybox sh\n")])
+
+    def pin_errs(config, **kw):
+        img = chk.pack.pack(build_synthetic_image_gz(config_bytes=config), build_synthetic_fdt({}, {}), rd,
+                            cmdline=chk.pack.CMDLINE, board="checkers")
+        return [e for e in chk.check(img, board="checkers", **kw) if "TECHO5_PIN_REPORT" in e]
+
+    assert pin_errs(cfg) == [] and pin_errs(on, bench=True) == []
+    assert pin_errs(on) and pin_errs(on, system=True)
+    print("PASS: trial pin report: read only, checkers trial only, refused in a release image")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify Stage A1 MT8163 kernel recipe locally.")
     ap.add_argument(
@@ -3001,12 +3051,14 @@ def main() -> int:
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
         test_show_vsel_pin(ktree, patched)
+        test_pin_report(patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
         test_sysinit.test_rook_fpga()
         test_sysinit.test_checkers_fpga()
         test_sysinit.test_bench_fpga()
+        test_sysinit.test_bench_pin_report()
         test_sysinit.test_missing_sourced_file()
         test_sysinit.test_rook_lib()
         test_sysinit.test_rook_system_mode()

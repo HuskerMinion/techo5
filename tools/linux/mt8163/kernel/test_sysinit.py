@@ -535,6 +535,27 @@ def test_bench_fpga() -> None:
     print("PASS: bench/init FPGA program by board: firmware-name, pinned hash, unknown board refused")
 
 
+def test_bench_pin_report() -> None:
+    """bench/init copies the trial kernel's pin report lines into the trial log and the trial report."""
+    bench = (HERE / "bench" / "init").read_text()
+    m = re.search(r"\npin_report\(\) \{.*?\n\}\n", bench, re.S)
+    assert m, "bench/init has no pin_report"
+    fake = ('dmesg() { echo "[    0.10] techo5-pins: early gpio34 mode=1"; echo "[   20.00] techo5-pins: late sym827 vsel0=0x2c";\n'
+            'echo "[   21.00] mt8163-a1-trial: techo5-pins: early copied before"; echo "[1.0] other"; }\n')
+    for when, want in (("early", "techo5-pins: early gpio34 mode=1\n"), ("late", "techo5-pins: late sym827 vsel0=0x2c\n")):
+        r = subprocess.run(["sh", "-c", 'log() { echo "$*"; }\n%s%spin_report %s\n' % (fake, m.group(0), when)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == want, (when, r.stdout, r.stderr)
+    assert "\nstage init\n" in bench and bench.index("\npin_report early\n") > bench.index("\nstage init\n")
+    report = bench.split("\nwrite_trial_report() {\n", 1)[1].split("\n}\n", 1)[0]
+    assert "grep -a 'techo5-pins: '" in report
+    idle = [ln for ln in bench.splitlines() if ln.startswith('\t[ "$elapsed" = 30 ] && ( pin_report late;')]
+    assert idle, "the bench loop does not copy the late lines"
+    system = bench.split("\nsystem_mode_main() {\n", 1)[1].split("\n}\n", 1)[0]
+    assert "pin_report late" in system
+    print("PASS: bench/init copies the pin report into the trial result")
+
+
 def test_missing_sourced_file() -> None:
     """A shell ends on "." of a missing file before "|| fail" runs, so every init tests for the file first
     and takes its own failure path."""
@@ -1138,6 +1159,7 @@ if __name__ == "__main__":
     test_rook_fpga()
     test_checkers_fpga()
     test_bench_fpga()
+    test_bench_pin_report()
     test_missing_sourced_file()
     test_rook_lib()
     test_rook_system_mode()

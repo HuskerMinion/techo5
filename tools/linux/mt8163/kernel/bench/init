@@ -158,9 +158,17 @@ emmc_parts() {
 	echo "${ep_o# }"
 }
 
+# pin_report early|late: the pin report lines of a trial kernel (CONFIG_TECHO5_PIN_REPORT: GPIO34, GPIO35
+# and the SYM827) into the trial log. Nothing where the kernel has none.
+pin_report() {
+	dmesg 2>/dev/null | grep -a "techo5-pins: $1 " | grep -av 'mt8163-a1-trial' | sed 's/^[^]]*] //' |
+		while read -r pr_line; do log "$pr_line"; done
+}
+
 (umask 077; : > /run/trial.log)
 beat
 stage init
+pin_report early
 
 # Heartbeat-gated hardware watchdog feeder: holds /dev/watchdog open (31 s hardware timeout
 # on mtk-wdt, mtk_wdt.nowayout=1) and writes a keepalive byte every 5 s ONLY while PID 1
@@ -603,6 +611,8 @@ write_trial_report() {
 			echo "input_devices: $(grep -E '^(N: Name=|H: Handlers=)' /proc/bus/input/devices 2>/dev/null | tr '\n' '; ')"
 			echo "hci_devices: $(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')"
 		fi
+		echo "--- pins (GPIO34, GPIO35, SYM827; trial kernels that report them) ---"
+		dmesg 2>/dev/null | grep -a 'techo5-pins: ' | grep -av 'mt8163-a1-trial'
 		echo "--- meminfo ---"
 		head -5 /proc/meminfo 2>/dev/null
 		echo "--- mounts ---"
@@ -1269,6 +1279,7 @@ system_mode_main() {
 		if [ "$sm_t" -ge 60 ] && [ "$sm_pr" != 1 ]; then
 			sm_pr=1
 			( peripheral_report "system-${sm_t}s" ) &
+			pin_report late
 		fi
 		[ "$sm_t" -ge 135 ] && camera_probe
 		if [ $((sm_t - sm_last)) -ge 30 ]; then
@@ -2214,7 +2225,7 @@ while true; do
 	fi
 	# In the background: a sysfs read on a wedged DRM driver must not hold PID 1 (review).
 	[ "$elapsed" = 15 ] && ( display_report "${elapsed}s" ) &
-	[ "$elapsed" = 30 ] && ( vproc_report idle ) &
+	[ "$elapsed" = 30 ] && ( pin_report late; vproc_report idle ) &
 	[ "$elapsed" = 60 ] && ( cpu_burst ) &
 	[ "$elapsed" = 120 ] && ( vproc_report 120s ) &
 	[ "$elapsed" = 30 ] && audio_load

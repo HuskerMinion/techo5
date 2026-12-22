@@ -334,6 +334,10 @@ PATCHES=("$HERE"/patches/00*.patch "$HERE"/patches/0100-*.patch)
 if [ "$BOARD" = rook ]; then
 	PATCHES+=("$HERE"/patches/011*.patch)
 fi
+if [ "$BOARD" = checkers ]; then
+	# The trial kernels' pin report (off unless mt8163-trial-checkers.config turns it on).
+	PATCHES+=("$HERE"/patches/012*.patch)
+fi
 PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
 	for p in "${PATCHES[@]}"; do
@@ -871,6 +875,9 @@ fi
 TRIAL_FRAGS=()
 if [ "$BOARD" != rook ]; then
 	TRIAL_FRAGS=("$HERE/mt8163-trial-show.config")
+fi
+if [ "$BOARD" = checkers ]; then
+	TRIAL_FRAGS+=("$HERE/mt8163-trial-checkers.config")
 fi
 if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 	TRIAL_DISP_FRAGS=()
