@@ -186,6 +186,7 @@ var boardKeys = map[string]string{
 	"donut_puffin":   "donut_puffin",
 	"radar":          "radar",
 	"cupcake":        "cupcake",
+	"crumpet":        "crumpet",
 	"cannoli":        "cannoli",
 	"brownie":        "brownie",
 	"laser":          "laser",
