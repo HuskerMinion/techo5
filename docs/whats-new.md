@@ -2,6 +2,17 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🔊 **The Echo 4th gen, the Echo Dot 4th gen with clock, your own sounds for add-ons** (v1.6.86,
+  spot-v1.4.86, dot-v1.0.113). TECHO5 runs on the Echo 4th gen
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md)) and on the Echo Dot
+  4th gen with clock ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md)),
+  both thanks to A-x-0. The 1st gen Lenovo Smart Clock has an installer, thanks to jegoforth
+  ([guide](install-sparrow.md)). An add-on you allow can play WAV files you upload
+  ([#962](https://github.com/HuskerMinion/techo5/issues/962), thanks Noursme). The Now Playing star shows and changes your Music Assistant favorites
+  ([#1120](https://github.com/HuskerMinion/techo5/issues/1120), thanks jokerigno). With your own text-to-speech server, a reply starts playing while the rest is
+  still being made ([#1096](https://github.com/HuskerMinion/techo5/pull/1096), thanks coo-ona). The buttons on a Bluetooth speaker control the device
+  where its kernel allows it ([#1128](https://github.com/HuskerMinion/techo5/issues/1128), thanks dr-nero). Presence on the Dot 4 and Dot 5 ignores more moving
+  air ([#1077](https://github.com/HuskerMinion/techo5/issues/1077), thanks mactron254).
 - 🐧 **The Echo Show 5 2nd gen on Linux 6.18, weather for add-ons, your network's time servers, smaller Dot
   updates** (v1.6.85, spot-v1.4.85, dot-v1.0.112). `tools/install-cronos618.py` moves a 2nd gen Show 5 already
   running TECHO5 to TECHO5's own Linux 6.18 kernel, with the GPU drawing the screen and hardware video; the 4.9
