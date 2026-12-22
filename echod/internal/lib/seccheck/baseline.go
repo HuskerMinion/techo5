@@ -451,7 +451,7 @@ func ParseKernelConfig(text string) map[string]string {
 }
 
 // defaultMainlineBaselineForBoard adjusts DefaultMainlineBaseline for raw-NAND UBI boards
-// (brownie, churro) where storage is MTD/UBI/UBIFS rather than eMMC/ext4.
+// (brownie, churro, crumpet) where storage is MTD/UBI/UBIFS rather than eMMC/ext4.
 func defaultMainlineBaselineForBoard(board string) Baseline {
 	bl := DefaultMainlineBaseline()
 	if isRawNANDUBIBoard(board) {

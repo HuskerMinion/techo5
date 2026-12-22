@@ -835,9 +835,35 @@ func slotctlRunning(env Env) bool {
 }
 
 // isRawNANDUBIBoard reports whether board stores its slots and userdata on UBIFS over raw NAND
-// rather than ext4 on eMMC: the Echo Dot 4th gen (brownie) and Echo Pop 1st gen (churro).
+// rather than ext4 on eMMC: the Echo Dot 4th gen (brownie), Echo Pop 1st gen (churro) and the Echo Dot
+// 3rd gen's 2019 refresh (crumpet).
 func isRawNANDUBIBoard(board string) bool {
-	return board == "brownie" || board == "churro"
+	return board == "brownie" || board == "churro" || board == "crumpet"
+}
+
+// ubiRootSource is whether dev is a volume a raw-NAND UBI board's slots are mounted from, with the
+// ones it may be for a failure's text.
+func ubiRootSource(board, dev string) (want string, ok bool) {
+	if board == "crumpet" {
+		return crumpetSource(dev)
+	}
+	return "ubi0:userdata or ubi0:system_b", dev == "ubi0:userdata" || dev == "ubi0:system_b"
+}
+
+// ubiStoreSource is ubiRootSource for the store.
+func ubiStoreSource(board, dev string) (want string, ok bool) {
+	if board == "crumpet" {
+		return crumpetSource(dev)
+	}
+	return "ubi0:userdata", dev == "ubi0:userdata"
+}
+
+// crumpetSource is both for the 2019 Echo Dot 3rd gen, which keeps its slots and its store in Fire OS's
+// spare system volume. init-crumpet finds that volume by its name, so the UBI device's number is not
+// checked (ubi1 on the unit this was read on).
+func crumpetSource(dev string) (want string, ok bool) {
+	ubi, volume, _ := strings.Cut(dev, ":")
+	return "system_b on a ubi device", strings.HasPrefix(ubi, "ubi") && volume == "system_b"
 }
 
 // imageSlotFails checks the root of an Echo Dot 4th gen whose slots are SquashFS images (init-brownie's
@@ -875,8 +901,8 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 
 	otaActive := false
 	rootMnt, ok := top["/"]
-	// Raw-NAND UBI Dot boards (Echo Dot 4th gen brownie, Echo Pop 1st gen churro) boot a slot that is a
-	// directory of the store on UBIFS: root and /store are read-write UBIFS with noatime by design,
+	// Raw-NAND UBI Dot boards (Echo Dot 4th gen brownie, Echo Pop 1st gen churro, the Echo Dot 3rd gen's
+	// 2019 refresh crumpet) boot a slot that is a directory of the store on UBIFS: root and /store are read-write UBIFS with noatime by design,
 	// written only by root (boot.sh, slotctl). The tmpfs, debugfs and world-writable checks after this
 	// still apply as on every board.
 	ubiSlots, imageRoot := isRawNANDUBIBoard(env.board()), false
@@ -888,8 +914,8 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 		} else if rootMnt.fstype != "ubifs" {
 			fails = append(fails, fmt.Sprintf("/ is %s (want the slot on ubifs)", rootMnt.fstype))
 		} else {
-			if rootMnt.dev != "ubi0:userdata" && rootMnt.dev != "ubi0:system_b" {
-				fails = append(fails, fmt.Sprintf("/ source is %s (want ubi0:userdata or ubi0:system_b)", rootMnt.dev))
+			if want, ok := ubiRootSource(env.board(), rootMnt.dev); !ok {
+				fails = append(fails, fmt.Sprintf("/ source is %s (want %s)", rootMnt.dev, want))
 			}
 			if !rootMnt.hasOpt("noatime") {
 				fails = append(fails, "/ missing noatime")
@@ -908,8 +934,8 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 			if storeMnt.fstype != "ubifs" {
 				fails = append(fails, fmt.Sprintf("/store is %s (want ubifs)", storeMnt.fstype))
 			} else {
-				if storeMnt.dev != "ubi0:userdata" {
-					fails = append(fails, fmt.Sprintf("/store source is %s (want ubi0:userdata)", storeMnt.dev))
+				if want, ok := ubiStoreSource(env.board(), storeMnt.dev); !ok {
+					fails = append(fails, fmt.Sprintf("/store source is %s (want %s)", storeMnt.dev, want))
 				}
 				if !storeMnt.hasOpt("noatime") {
 					fails = append(fails, "/store missing noatime")
@@ -996,7 +1022,7 @@ func checkUserdataEmmcMounts(env Env, strictMainline bool, add func(string, stri
 
 	var fails []string
 	dataMnt, hasData := top["/data"]
-	// Raw-NAND UBI Dot boards (brownie, churro): /data is UBIFS on raw NAND (UBI wear-levels it; no
+	// Raw-NAND UBI Dot boards (brownie, churro, crumpet): /data is UBIFS on raw NAND (UBI wear-levels it; no
 	// commit= or discard options).
 	ubiData := isRawNANDUBIBoard(env.board())
 	if !hasData {

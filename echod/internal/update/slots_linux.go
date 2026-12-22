@@ -152,8 +152,9 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) {
-			// After the switch was asked for, slotctl's state is what it is: no tarball over it.
+		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) {
+			// After the switch was asked for, slotctl's state is what it is: no tarball over it. And the
+			// tarball of a release that is not for this device is not for it either.
 			return err
 		}
 		if errors.Is(err, errNoDelta) {
@@ -209,6 +210,11 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		}
 	}
 	if err := download(ctx, b, to, progress); err != nil {
+		return err
+	}
+	// One build can serve several boards, and an older release of it not this one (boardfit_linux.go).
+	if err := tarballServes(to, m.Version); err != nil {
+		os.Remove(to)
 		return err
 	}
 	// A store with room for one slot only (the Echo Dot 4th or 5th gen with Fire OS kept) cannot take a
