@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -393,10 +394,30 @@ func (r Reader) path(p string) string {
 	return r.Root + "/" + p
 }
 
+// text reads a small kernel file with plain read calls, not os.File's. sysfs files accept epoll, so Go
+// hands them to its poller, and one that answers EAGAIN (the Meta Portal's cam_thermal while the
+// camera is held) is waited on forever: the HA API's start read the temperatures and never got past
+// it. Here EAGAIN is an error like any other, and the zone is skipped.
 func text(path string) (string, error) {
-	body, err := os.ReadFile(path)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return "", err
+		return "", &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer syscall.Close(fd)
+	var body []byte
+	buf := make([]byte, 4096)
+	for len(body) < 1<<20 {
+		n, err := syscall.Read(fd, buf)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return "", &fs.PathError{Op: "read", Path: path, Err: err}
+		}
+		if n <= 0 {
+			break
+		}
+		body = append(body, buf[:n]...)
 	}
 	return strings.TrimSpace(string(body)), nil
 }
