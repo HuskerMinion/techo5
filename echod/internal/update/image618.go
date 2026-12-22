@@ -31,6 +31,10 @@ const (
 	maxImageAttempts = 3
 )
 
+// slotMargin is what stays free on the partition after an install: the logs, the state and
+// UBIFS's own bookkeeping.
+var slotMargin int64 = 8 << 20
+
 // ImagePhase is what the update card has to say about an image-mode store.
 type ImagePhase string
 

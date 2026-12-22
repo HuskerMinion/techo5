@@ -181,7 +181,6 @@ func (r *imgRig) manifest() Manifest {
 
 // fakeVol is the system_b volume in memory.
 type fakeVol struct {
-	mu        sync.Mutex
 	lebs      [][]byte
 	order     []string // "quiesce", "change 3", "restore"
 	busyAt    int      // LEB whose change answers EBUSY (-1: none)

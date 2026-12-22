@@ -21,7 +21,6 @@ type migRig struct {
 	*imgRig
 	avail, s49old, wayBack, userdata, used int64
 	statErr, usageErr                      error
-	removed                                []string
 }
 
 // newMigRig: a Dot 4 running 6.18 from b, slot a the 4.9 tree and the way-back set on userdata. The

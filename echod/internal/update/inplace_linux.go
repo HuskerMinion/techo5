@@ -41,10 +41,6 @@ var (
 	// whose boot_b is older than that has no way to finish one, and is told to update it instead.
 	inPlaceFlag = "/run/techo5/inplace"
 
-	// slotMargin is what stays free on the partition after an install: the logs, the state and
-	// UBIFS's own bookkeeping.
-	slotMargin int64 = 8 << 20
-
 	// procMounts is the mount table checked before emptying a spare slot (a stand-in in tests).
 	procMounts = "/proc/mounts"
 )
