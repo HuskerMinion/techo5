@@ -240,6 +240,19 @@ func decided(e Event) (claimed bool, by string) {
 
 // claimedNow asks every claim about e, the device's own first.
 func claimedNow(e Event) (claimed bool, by string) {
+	if claimedHere(e) {
+		return true, ""
+	}
+	for _, fn := range lasts.all() {
+		if by := fn(e); by != "" {
+			return true, by
+		}
+	}
+	return false, ""
+}
+
+// claimedHere asks the device's own claims (Claim) about e.
+func claimedHere(e Event) bool {
 	claims.mu.Lock()
 	fns := make([]func(Event) bool, 0, len(claims.fns))
 	for _, fn := range claims.fns {
@@ -248,15 +261,39 @@ func claimedNow(e Event) (claimed bool, by string) {
 	claims.mu.Unlock()
 	for _, fn := range fns {
 		if fn(e) {
-			return true, ""
+			return true
 		}
 	}
-	for _, fn := range lasts.all() {
-		if by := fn(e); by != "" {
+	return false
+}
+
+// settle is who has e, for send. A long hold goes where the hold of the same press went, whatever came or
+// ended in between: what took the hold through ClaimLast has the long hold too, and one the device kept
+// is not offered outside it, so whatever the hold started here is undone here. The device's own claims
+// are still asked about a long hold it kept: they may take a hold and leave holding on to another
+// listener (feature/portal, and Bluetooth pairing after it).
+func (c *Controller) settle(e Event) (claimed bool, by string) {
+	if e.Kind == LongHold {
+		c.mu.Lock()
+		by, held := c.holds[e.Name]
+		c.mu.Unlock()
+		switch {
+		case held && by != "":
 			return true, by
+		case held:
+			return claimedHere(e), ""
 		}
 	}
-	return false, ""
+	claimed, by = claimedNow(e)
+	if e.Kind == Hold {
+		c.mu.Lock()
+		if c.holds == nil {
+			c.holds = map[Name]string{}
+		}
+		c.holds[e.Name] = by
+		c.mu.Unlock()
+	}
+	return claimed, by
 }
 
 // decisions are the answers Claimed gives for the events being told right now (send), by the event.
@@ -274,7 +311,7 @@ type decision struct {
 
 // send tells the listeners about e, with the claim on it settled first (Claimed).
 func (c *Controller) send(e Event) {
-	claimed, by := claimedNow(e)
+	claimed, by := c.settle(e)
 	decisions.mu.Lock()
 	if decisions.now == nil {
 		decisions.now = map[Event]decision{}
@@ -346,6 +383,10 @@ type Controller struct {
 	// spent are the buttons whose press has been taken whole by a gesture (Spend): what they would go
 	// on to report while they are still down is dropped.
 	spent map[Name]bool
+
+	// holds is who took the hold of each button's current press through ClaimLast, "" when the device
+	// kept it, for that press's long hold (settle). A new press starts without one.
+	holds map[Name]string
 }
 
 var (
@@ -556,6 +597,7 @@ func (c *Controller) mark(name Name, down bool) {
 		c.down[name]++
 		c.went[name] = time.Now()
 		if c.down[name] == 1 {
+			delete(c.holds, name)
 			edge = &Edge{Name: name, Down: true, At: c.went[name]}
 		}
 	} else if c.down[name] > 0 {

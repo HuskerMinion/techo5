@@ -106,3 +106,66 @@ func TestAwait(t *testing.T) {
 		t.Error("still awaited after it was taken back")
 	}
 }
+
+// A long hold goes where the hold of the same press went, whichever way the claim changed in between:
+// one press is never split between the device and what is outside it.
+func TestLongHoldGoesWithItsHold(t *testing.T) {
+	for _, tc := range []struct{ name, hold, later string }{
+		{"the device kept the hold, then the claim starts", "", "keys"},
+		{"the add-on had the hold, then the claim ends", "keys", ""},
+		{"the add-on had the hold, then another claims", "keys", "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := tc.hold
+			defer ClaimLast(func(e Event) string {
+				if e.Name == Action {
+					return owner
+				}
+				return ""
+			})()
+			c := &Controller{}
+			got := map[Kind]string{}
+			defer c.Events.Listen(func(e Event) {
+				if Claimed(e) != (ClaimedBy(e) != "") {
+					t.Errorf("%v: claimed %v by %q", e, Claimed(e), ClaimedBy(e))
+				}
+				got[e.Kind] = ClaimedBy(e)
+			})()
+
+			c.mark(Action, true)
+			c.emit(Action, Hold)
+			owner = tc.later
+			c.emit(Action, LongHold)
+			c.mark(Action, false)
+			if got[Hold] != tc.hold || got[LongHold] != tc.hold {
+				t.Errorf("hold went to %q and long hold to %q, want both %q", got[Hold], got[LongHold], tc.hold)
+			}
+
+			// The next press is decided anew.
+			c.mark(Action, true)
+			c.emit(Action, Hold)
+			c.emit(Action, LongHold)
+			c.mark(Action, false)
+			if got[Hold] != tc.later || got[LongHold] != tc.later {
+				t.Errorf("next press: hold went to %q and long hold to %q, want both %q", got[Hold], got[LongHold], tc.later)
+			}
+		})
+	}
+}
+
+// A hold something on the device claimed says nothing about its long hold there: the sign-in on a Dot
+// takes the hold and leaves holding on to Bluetooth pairing. Nothing outside the device gets it, though.
+func TestLongHoldAfterAHoldTheDeviceClaimed(t *testing.T) {
+	defer Claim(func(e Event) bool { return e == Event{Name: Action, Kind: Hold} })()
+	defer ClaimLast(func(Event) string { return "keys" })()
+	c := &Controller{}
+	defer c.Events.Listen(func(e Event) {
+		if by := ClaimedBy(e); by != "" || Claimed(e) != (e.Kind == Hold) {
+			t.Errorf("%v: claimed %v by %q", e, Claimed(e), by)
+		}
+	})()
+	c.mark(Action, true)
+	c.emit(Action, Hold)
+	c.emit(Action, LongHold)
+	c.mark(Action, false)
+}

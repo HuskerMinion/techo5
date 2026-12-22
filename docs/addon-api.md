@@ -2428,8 +2428,10 @@ the Spot, the Echo Pop) refuse nothing but never have a press to leave.
 
 The add-on's claims become exactly this list, and the answer is the list in force; `{"claims": []}` gives
 every press back. `press` is `press`, `double_press`, `triple_press`, `hold` or `long_hold`, as the
-`button` event names them. A long hold comes after the same press's hold, which has acted by then, so
-`long_hold` is claimed only together with `hold`. The first press of a double or triple likewise acts on
+`button` event names them. A long hold comes after the same press's hold and always goes where that hold
+went: an add-on that has the hold has the long hold too, as `"claimed": true` and whether or not it lists
+`long_hold`, also when its claim ends in between, so on a Dot holding on does not start Bluetooth pairing.
+A hold the device kept stays the device's. `long_hold` is claimed only together with `hold`. The first press of a double or triple likewise acts on
 its own, and would start a turn, so `double_press` and `triple_press` are claimed only together with
 `press`. A list that names another button, an unknown press or one
 press twice is refused with `bad_request`, and one that names a press another add-on holds with `busy`;
