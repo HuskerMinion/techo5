@@ -15,13 +15,38 @@ func TestTheRoomUpIsTheOneChosenElseTheDevicesOwn(t *testing.T) {
 	if i := roomCurrent(rooms, roomsView{}); i != 1 {
 		t.Errorf("none chosen: room %d, want the device's own (1)", i)
 	}
-	if i := roomCurrent(rooms, roomsView{name: "Kitchen"}); i != 2 {
+	if i := roomCurrent(rooms, roomsView{chosen: &roomChoice{name: "Kitchen"}}); i != 2 {
 		t.Errorf("Kitchen chosen: room %d", i)
 	}
-	if i := roomCurrent(rooms, roomsView{name: "Garage"}); i != 1 {
+	if i := roomCurrent(rooms, roomsView{chosen: &roomChoice{name: "Garage"}}); i != 1 {
 		t.Errorf("a room gone: room %d, want the device's own", i)
 	}
 	if i := roomCurrent(rooms[:1], roomsView{}); i != 0 {
 		t.Errorf("no room of its own: room %d, want the first", i)
+	}
+}
+
+// Two rooms with the same name are two rooms to go to, and so are rooms whose headings have no words:
+// each is chosen as which of the rooms with its name it is.
+func TestRoomsWithTheSameNameCanEachBeChosen(t *testing.T) {
+	rooms := []dashboard.Room{{Name: "Office"}, {Name: ""}, {Name: "Office"}, {Name: ""}, {Name: "Kitchen"}}
+	var names []string
+	for _, r := range rooms {
+		names = append(names, r.Name)
+	}
+	for i := range rooms {
+		c := roomChoiceAt(names, i)
+		if got := roomCurrent(rooms, roomsView{chosen: &c}); got != i {
+			t.Errorf("room %d (%q) chosen: room %d up", i, rooms[i].Name, got)
+		}
+	}
+	// The second Office gone: the device's own room, not the first Office.
+	c := roomChoiceAt(names, 2)
+	rooms[4].Here = true
+	if got := roomCurrent(rooms[:2], roomsView{chosen: &c}); got != 0 {
+		t.Errorf("a room gone with none of its own left: room %d, want the first", got)
+	}
+	if got := roomCurrent(append(rooms[:2:2], rooms[4]), roomsView{chosen: &c}); got != 2 {
+		t.Errorf("a room gone: room %d, want the device's own (2)", got)
 	}
 }

@@ -139,7 +139,7 @@ func TestTheRoomListGoesToAnotherRoom(t *testing.T) {
 	}
 	p := middle(rows[1].r)
 	d.roomTap(p.X, p.Y)
-	if d.rooms.list || d.rooms.name != "Living Room" {
+	if d.rooms.list || roomCurrent(v.Rooms, d.rooms) != 1 {
 		t.Fatalf("after choosing: %+v", d.rooms)
 	}
 	redraw(d, v)
@@ -413,5 +413,24 @@ func TestARoomThermostatIsNotSteppedByATap(t *testing.T) {
 	}
 	if len(set) != 0 {
 		t.Errorf("taps set the thermostat to %v", set)
+	}
+}
+
+// A second room with the same name as another opens from the list, as one with no name does.
+func TestTheListOpensASecondRoomOfTheSameName(t *testing.T) {
+	d, v := roomsRig(t)
+	v.Rooms = append(v.Rooms, dashboard.Room{Name: "Office", Big: v.Rooms[1].Big}, dashboard.Room{Big: v.Rooms[1].Big})
+	for _, want := range []int{2, 3} {
+		d.withRooms(func(rv *roomsView) { rv.list, rv.listTop = true, 0 })
+		redraw(d, v)
+		rows := zonesOf(d.r.roomsDrawn(), roomListRow)
+		if len(rows) != 4 {
+			t.Fatalf("list rows %+v", rows)
+		}
+		p := middle(rows[want].r)
+		d.roomTap(p.X, p.Y)
+		if got := roomCurrent(v.Rooms, d.rooms); got != want {
+			t.Errorf("chose row %d, room %d up", want, got)
+		}
 	}
 }

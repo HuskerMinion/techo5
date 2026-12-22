@@ -26,13 +26,32 @@ import (
 
 // roomsView is which room is up and how it is turned: the Display's, copied into each frame.
 type roomsView struct {
-	name    string // the room up, by name, so a room added before it does not move the page
-	big     int    // its big tile
-	page    int    // its page of small tiles
-	list    bool   // the list of rooms is open
-	listTop int    // the first room the list shows
+	chosen  *roomChoice // the room chosen from the list; nil for none, the device's own room
+	big     int         // its big tile
+	page    int         // its page of small tiles
+	list    bool        // the list of rooms is open
+	listTop int         // the first room the list shows
 
 	bigSlide, pageSlide roomSlide // the last turn of each, for the slide into place
+}
+
+// roomChoice is a room chosen from the list: by its name, so a room added before it does not move the
+// page, and which of the rooms with that name it is, counting from 0. Two sections can have the same
+// heading, or headings with no words, and the second of them is a room to go to too.
+type roomChoice struct {
+	name string
+	nth  int
+}
+
+// roomChoiceAt is the choice of room i of the rooms named names, in order.
+func roomChoiceAt(names []string, i int) roomChoice {
+	c := roomChoice{name: names[i]}
+	for _, n := range names[:i] {
+		if n == c.name {
+			c.nth++
+		}
+	}
+	return c
 }
 
 // roomSlide is a turn of the big tile or the small ones, which slides the new one in from the side it
@@ -140,12 +159,19 @@ const (
 	roomListMax     = 5 // rooms the list shows at once
 )
 
-// roomCurrent is the room rv shows in rooms: by name; with none chosen (or one gone), the device's own
-// room, else the first.
+// roomCurrent is the room rv shows in rooms: the one chosen; with none chosen (or one gone), the
+// device's own room, else the first.
 func roomCurrent(rooms []dashboard.Room, rv roomsView) int {
-	for i, r := range rooms {
-		if rv.name != "" && r.Name == rv.name {
-			return i
+	if c := rv.chosen; c != nil {
+		nth := 0
+		for i, r := range rooms {
+			if r.Name != c.name {
+				continue
+			}
+			if nth == c.nth {
+				return i
+			}
+			nth++
 		}
 	}
 	for i, r := range rooms {
@@ -350,7 +376,7 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 	pill := image.Rect(cx-px(52), at(0, 440).Y, cx+px(52), at(0, 472).Y)
 	r.roundFill(pill, float64(pill.Dy())/2, pal.sub, pal.sub)
 	icon := "chevron-up"
-	if rv.list {
+	if rv.list && len(v.Rooms) > 1 {
 		icon = "close"
 	}
 	r.roomIcon(icon, image.Pt(pill.Min.X+pill.Dx()/2, pill.Min.Y+pill.Dy()/2), px(24), pal.bg)
@@ -396,7 +422,8 @@ func (r *paint) roomList(rooms []dashboard.Room, i, top, cx, cy int, k float64, 
 	bg := color.RGBAModel.Convert(color.NRGBA{pal.bg.R, pal.bg.G, pal.bg.B, 230}).(color.RGBA)
 	washOver(r.dst, r.dst.Rect, bg)
 	head := r.textFacePx(false, px(18))
-	r.text(head, "Rooms", cx-r.width(head, "Rooms")/2, cy-px(148), pal.sub)
+	heading := tr("dashboard_rooms_head")
+	r.text(head, heading, cx-r.width(head, heading)/2, cy-px(148), pal.sub)
 	n := min(len(rooms), roomListMax)
 	top = min(max(top, 0), len(rooms)-n)
 	nameF, boldF, countF := r.textFacePx(false, px(32)), r.textFacePx(true, px(32)), r.textFacePx(false, px(18))
@@ -413,7 +440,7 @@ func (r *paint) roomList(rooms []dashboard.Room, i, top, cx, cy int, k float64, 
 		}
 		count := ""
 		if on := roomLightsOn(rooms[ri]); on > 0 {
-			count = fmt.Sprintf("%d on", on)
+			count = fmt.Sprintf(tr("dashboard_rooms_on"), on)
 		}
 		cw := r.width(countF, count)
 		words := r.fit(face, rooms[ri].Name, row.Dx()-px(56)-cw)
@@ -759,8 +786,8 @@ func (d *Display) roomTap(x, y int) {
 		d.withRooms(func(rv *roomsView) { rv.list, rv.listTop = true, 0 })
 	case roomListRow:
 		if z.index < len(s.names) {
-			name := s.names[z.index]
-			d.withRooms(func(rv *roomsView) { *rv = roomsView{name: name} })
+			c := roomChoiceAt(s.names, z.index)
+			d.withRooms(func(rv *roomsView) { *rv = roomsView{chosen: &c} })
 		}
 	case roomPill:
 		if list {

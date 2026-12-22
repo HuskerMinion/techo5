@@ -150,6 +150,11 @@ func (d *Display) dashSceneSpot(s *roundScene) {
 		if _, content := d.r.dash(); content > 0 {
 			d.dashScroll = min(d.dashScroll, max(content-d.r.h, 0))
 		}
+		if len(s.drawn.Rooms) < 2 {
+			// The list of rooms is drawn only with rooms to go to. Left open with one room, it would
+			// still count as open where it is not drawn, and keep the dial and the swipes from working.
+			d.rooms.list = false
+		}
 		s.dashScroll, s.dashAdjust, s.rooms = d.dashScroll, d.dashAdjust, d.rooms
 		d.mu.Unlock()
 	}
