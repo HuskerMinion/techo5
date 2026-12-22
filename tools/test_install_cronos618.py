@@ -640,8 +640,20 @@ class Parts(Base):
         amp = {p.key: p.table for p in inst.CRONOS.hardware}['amp']
         self.assertEqual(amp['tas5805m'], inst.TESTED)
 
-    def built(self):
+    def test_a_revision_with_the_same_parts_as_the_tested_one_asks_nothing(self):
         self.unit.revision = 'pvt_4_1'
+        del self.unit.i2c['2-003d']
+        self.unit.i2c['2-002c'] = 'tas5805m'
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.go()                                    # no question, no flag
+        self.assertNotIn('WARNING', self.out.getvalue())
+        self.assertIn('board revision: pvt_4_1 - same parts as the tested one', self.report())
+        self.assertIn('result: tested on 6.18', self.report())
+        table = {p.key: p.table for p in inst.CRONOS.hardware}['revision']
+        self.assertEqual([r for r, v in table.items() if v == inst.SAME], ['pvt_4_1'])
+
+    def built(self):
+        self.unit.revision = 'dvt_3_1'
         del self.unit.i2c['2-003d']
         self.unit.i2c['2-002c'] = 'tas5805m'
 
@@ -655,7 +667,7 @@ class Parts(Base):
                 self.refused('nothing was changed')
             self.no_unit_writes()
         out = self.out.getvalue()
-        for w in ('WARNING', 'tas5805m', 'kernel restore --to-4.9', '--abort', inst.PARTS_REPORT,
+        for w in ('WARNING', 'dvt_3_1', 'kernel restore --to-4.9', '--abort', inst.PARTS_REPORT,
                   'https://github.com/HuskerMinion/techo5/issues'):
             self.assertIn(w, out)
         self.assertIn('built, not tested', self.report())      # kept to send even when the answer was no
@@ -713,7 +725,7 @@ class Parts(Base):
         for p in inst.CRONOS.hardware:
             self.assertTrue(p.table, p.label)
             for value, result in p.table.items():
-                self.assertIn(result, (inst.TESTED, inst.BUILT, inst.NOT), '%s %s' % (p.label, value))
+                self.assertIn(result, (inst.TESTED, inst.SAME, inst.BUILT, inst.NOT), '%s %s' % (p.label, value))
 
     def test_the_table_has_every_revision_and_glass_of_the_6_18_kernel(self):
         t = {p.key: p.table for p in inst.CRONOS.hardware}

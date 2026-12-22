@@ -69,8 +69,10 @@ ROOK_HARDWARE = (
     # all four (patch 0029). The tested unit has id 3; a log without the line is not guessed to be that one.
     shared.Part('glass', 'screen glass', shared.panel_glass,
                 {'panel id 0': B, 'panel id 1': B, 'panel id 2': B, 'panel id 3': T}, 'glass', missing=B),
+    # Compiled 6.18 trees against hvt: dvt, pvt and proto differ in names only; evt has the two volume keys on
+    # each other's pins.
     shared.Part('revision', 'board revision', shared.board_revision,
-                {'hvt': T, 'evt': B, 'dvt': B, 'pvt': B, 'proto': B}, 'revision'),
+                {'hvt': T, 'evt': B, 'dvt': shared.SAME, 'pvt': shared.SAME, 'proto': shared.SAME}, 'revision'),
     shared.CPU_SUPPLY,
     shared.Part('speaker', 'speaker codec', shared.i2c_chips('2-0018'), {'tlv320aic32x4': T}, 'chip'),
     shared.Part('mic', 'microphone ADCs', shared.i2c_chips('0-0018', '0-001a'),

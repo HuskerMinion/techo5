@@ -198,7 +198,10 @@ QUIESCE_SCRIPT = (
 # not in its row's table is not supported.
 
 TESTED, BUILT, NOT = 'tested', 'built', 'not supported'
-RESULT_TEXT = {TESTED: 'tested on 6.18', BUILT: 'built, not tested', NOT: 'not supported'}
+# A board revision only: its device tree differs from the tested revision's in names, or in nothing but a part
+# that has its own row here and is tested. It goes on like a tested one and the report says which it is.
+SAME = 'same'
+RESULT_TEXT = {TESTED: 'tested on 6.18', SAME: 'same parts as the tested one', BUILT: 'built, not tested', NOT: 'not supported'}
 PARTS_REPORT = 'parts-report.txt'
 
 # All of these only read. The CPU supply's chip version is printed once by the 4.9 driver as the kernel starts. The
@@ -309,6 +312,9 @@ class Board:
 CRONOS_REVISIONS = {r: BUILT for r in ('proto', 'hvt', 'evt', 'dvt', 'dvt_3_1', 'dvt_3_2', 'dvt_3_3',
                                        'pvt', 'pvt_4_1', 'pvt_4_2')}
 CRONOS_REVISIONS['pvt_4_3'] = TESTED
+# Compiled 6.18 trees against pvt_4_3: pvt_4_1 differs in the TAS5805M in place of the MAX98396 and nothing
+# else. The others add temperature sensors, or have the RT5616 codec, another camera or mic FPGA program.
+CRONOS_REVISIONS['pvt_4_1'] = SAME
 
 
 def cronos_camera(facts):

@@ -187,6 +187,15 @@ class Parts(Base):
         self.assertIn('https://github.com/HuskerMinion/techo5-spot/issues', msg)
         self.no_unit_writes()
 
+    def test_revisions_that_differ_only_in_names_ask_nothing(self):
+        for rev in ('dvt', 'pvt', 'proto'):
+            self.unit = FakeSpot(self.backups)
+            self.unit.revision = rev
+            with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+                self.go()
+            self.assertNotIn('WARNING', self.out.getvalue())
+            self.assertIn('board revision: %s - same parts as the tested one' % rev, self.report())
+
     def test_another_glass_or_revision_is_built_not_tested(self):
         for attr, val in (('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 1']), ('dmesg', self.unit.dmesg[:1]),
                           ('revision', 'evt')):
