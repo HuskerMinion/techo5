@@ -398,11 +398,13 @@
 	status = "okay";
 
 	/*
-	 * Vproc, as on cronos. Amazon's 4.9 sym827-regulator.c (the same file for both Shows) drives
-	 * GPIO34 high (checkers.dtsi: vsel-gpio = <&pio 34 0>) and then reads and writes VSEL1, so
-	 * VSEL1 (suspend-voltage-selector 0 here: sleep register VSEL0) is the run register and the
-	 * pin is hogged high in &pio below. The range is Amazon's OPP range (mt_cpufreq.c): nothing
-	 * below 1.15 V, nothing above 1.30 V.
+	 * Vproc, as on cronos. Our tree runs from VSEL1 (suspend-voltage-selector 0 here: sleep register
+	 * VSEL0), so GPIO34 is hogged high in &pio below. Amazon's 4.9 sym827-regulator.c (the same file for
+	 * both Shows; checkers.dtsi: vsel-gpio = <&pio 34 0>) does that only for some chip versions:
+	 * sym827_hw_component_detect drives the pin high and uses VSEL1 for a nonzero DIE_ID, or for DIE_ID 0
+	 * with DIE_REV 0, and leaves VSEL alone for DIE_ID 0 with another DIE_REV. Our tree needs DIE_ID 1
+	 * and DIE_REV 12, checked on 4.9 before the first 6.18 start. The range is Amazon's OPP range
+	 * (mt_cpufreq.c): nothing below 1.15 V, nothing above 1.30 V.
 	 */
 	sym827_vproc: regulator@60 {
 		compatible = "silergy,sym827";
