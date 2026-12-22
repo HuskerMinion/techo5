@@ -135,3 +135,33 @@ func TestSynthesizeFollowsARateChange(t *testing.T) {
 		t.Fatalf("rates %v, want %v", rates, want)
 	}
 }
+
+// A chunk that says only its rate keeps the width and channels said before it: it is a change of rate,
+// not speech in a format that cannot be played.
+func TestSynthesizeKeepsWhatAChunkLeavesOut(t *testing.T) {
+	addr := server(t, func(c *conn) {
+		_ = c.send("audio-start", speechFormat, nil)
+		_ = c.send("audio-chunk", map[string]any{"rate": speechFormat.Rate}, []byte{1, 0, 2})
+		_ = c.send("audio-chunk", nil, []byte{0})
+		_ = c.send("audio-chunk", map[string]any{"rate": 48000}, []byte{3, 0})
+		_ = c.send("audio-stop", nil, nil)
+	})
+	var formats []Format
+	var samples []int16
+	if err := Synthesize(context.Background(), addr, "Hi.", "", func(pcm []int16, f Format) error {
+		formats = append(formats, f)
+		samples = append(samples, pcm...)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other := speechFormat
+	other.Rate = 48000
+	if want := []Format{speechFormat, speechFormat, other}; !slices.Equal(formats, want) {
+		t.Errorf("formats %v, want %v", formats, want)
+	}
+	// The sample split over the first two chunks is whole: the same rate said again is no change.
+	if want := []int16{1, 2, 3}; !slices.Equal(samples, want) {
+		t.Errorf("samples %v, want %v", samples, want)
+	}
+}

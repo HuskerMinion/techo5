@@ -213,12 +213,12 @@ func Synthesize(ctx context.Context, addr, text, voice string, each func([]int16
 		}
 		switch typ {
 		case "audio-start":
-			if cf := formatOf(data); cf != f {
+			if cf := f.with(formatOf(data)); cf != f {
 				f, held = cf, held[:0]
 			}
 		case "audio-chunk":
 			// Each chunk says its format; one at another rate than the last is speech at that rate.
-			if cf := formatOf(data); cf.Rate != 0 && cf != f {
+			if cf := f.with(formatOf(data)); cf != f {
 				f, held = cf, held[:0]
 			}
 			if err := f.speech(); err != nil {
@@ -246,6 +246,20 @@ func Synthesize(ctx context.Context, addr, text, voice string, each func([]int16
 			return fmt.Errorf("wyoming: %s", msg)
 		}
 	}
+}
+
+// with is f with what next says of itself: what it leaves out stays as it was.
+func (f Format) with(next Format) Format {
+	if next.Rate != 0 {
+		f.Rate = next.Rate
+	}
+	if next.Width != 0 {
+		f.Width = next.Width
+	}
+	if next.Channels != 0 {
+		f.Channels = next.Channels
+	}
+	return f
 }
 
 // speech is whether a server's speech is in a format that can be played.
