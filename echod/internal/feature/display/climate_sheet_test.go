@@ -664,6 +664,15 @@ func TestARefusedPresetTapGoesOut(t *testing.T) {
 	if want := []string{"boost_1h", "boost_1h", "boost_1h"}; !slices.Equal(got, want) {
 		t.Errorf("taken over a boost running, lit %q, want %q", got, want)
 	}
+	// A shorter boost over a longer one is taken too, though it reads as less time left.
+	got = followTap(climateTap{preset: "boost_30m", at: tap.at, before: "Boost 45m"}, []climateStep{
+		{3 * time.Second, "Boost 29m", ""},
+		{11 * time.Second, "Boost 29m", ""},
+		{2 * time.Minute, "Boost 28m", ""},
+	})
+	if want := []string{"boost_30m", "boost_30m", "boost_30m"}; !slices.Equal(got, want) {
+		t.Errorf("a shorter boost, lit %q, want %q", got, want)
+	}
 	// Nothing said at all, as when Home Assistant is away: out once the 10 seconds are up.
 	got = followTap(climateTap{preset: "away", at: tap.at}, []climateStep{{5 * time.Second, "", ""}, {11 * time.Second, "", ""}})
 	if want := []string{"away", ""}; !slices.Equal(got, want) {

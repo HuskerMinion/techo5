@@ -441,7 +441,9 @@ class Install(unittest.TestCase):
         self.assertEqual(len(ins.DONE_OP.findall(crlf)), 4)
         self.assertNotIn('EMMC CID', out)
         with open(os.path.join(self.tmp, 'work', 'mtkclient.log')) as f:
-            self.assertIn('EMMC CID', f.read())
+            log = f.read()
+        self.assertIn('EMMC CID', log)
+        self.assertNotRegex(log, r'EMMC CID:\s*[0-9a-fA-F]{32}')  # the unit's own number
         # the second connection takes the clock up again without a catch: connect, then start it
         self.assertEqual(out.count('ACTION NEEDED'), 2)
 

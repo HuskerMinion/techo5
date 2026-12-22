@@ -3,6 +3,7 @@ package input
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -470,7 +471,7 @@ func capBitSet(raw string, bit int, defaultWordBits int) bool {
 // uniq is the device's address. BluetoothHID leaves these nodes out; this reads only the one of the
 // device given, matching its address (uniq) when BlueZ reports one, else its name. Of several (BlueZ
 // makes a new node at each connect, and an old one can linger) the newest, the highest event number,
-// is the live one. When the node has no entry under devRoot (a rootfs whose mdev did not see it), the
+// is the live one; two connected devices of one name and no uniq are not told apart. When the node has no entry under devRoot (a rootfs whose mdev did not see it), the
 // entry is made in devRoot from the node's major:minor in sysfs, on devtmpfs, so nothing is written to
 // the flash. It returns "" when there is no such node (yet).
 func AVRCPNode(sysRoot, devRoot, name, address string) string {
@@ -519,7 +520,7 @@ func AVRCPNode(sysRoot, devRoot, name, address string) string {
 			return ""
 		}
 		_ = os.MkdirAll(filepath.Dir(node), 0o755)
-		if err := mknodChar(node, major, minor); err != nil {
+		if err := mknodChar(node, major, minor); err != nil && !errors.Is(err, os.ErrExist) {
 			return ""
 		}
 	}

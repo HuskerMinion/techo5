@@ -183,7 +183,9 @@ type Player struct {
 	driven  bool
 	// plainIn is the untuned period's left and right, for plain; spread is the card's period.
 	plainIn [][]float32
-	spread  []byte
+	// wasDriven is whether the last period spread went through the tuning.
+	wasDriven bool
+	spread    []byte
 	// heat is how hard the unit's thermal policy says to throttle the speaker, as the kernel's
 	// audio_cooler state, 0 to 3 (heat_cannoli.go); the write loop hands it to the chains.
 	heat atomic.Int32
@@ -2516,6 +2518,9 @@ func (p *Player) initializeMixer() {
 // get the whole band. A slot without a driver is silent.
 func (p *Player) spreadDrivers(stereo []byte, channels int, driven bool, out []byte) []byte {
 	if !driven {
+		if p.wasDriven {
+			p.plain.Reset() // what its filters held is from before the tuning took over
+		}
 		l, r := p.plainIn[0], p.plainIn[1]
 		for j := range period {
 			l[j] = float32(int16(binary.LittleEndian.Uint16(stereo[j*4:]))) / full
@@ -2523,6 +2528,7 @@ func (p *Player) spreadDrivers(stereo []byte, channels int, driven bool, out []b
 		}
 		_ = p.plain.Process(p.plainIn, p.drivers)
 	}
+	p.wasDriven = driven
 	for j := range period {
 		for c := range channels {
 			var v int16

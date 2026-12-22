@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -763,18 +764,19 @@ func isBidiControl(r rune) bool {
 //     or mark drawn like one ("O" for 0, "l" for 1);
 //   - no keypad of digits: MaxKeypadRows rows of three keys each, in one column, card or list section,
 //     every key a button or chip labeled with one or two characters (keyLabel), with MinKeypadDigits or
-//     more of the keys digit-like. Icon-only keys (no label) are not keys. A page's name bar chips
+//     more of the keys digit-like. Icon-only keys (no label) are not keys,
+//     unless the icon draws a digit (digitIcon), which counts as one in both checks. A page's name bar chips
 //     (Block.Bar) are a row of keys ahead of the root's own (barFirst): where they do not fit in the bar
 //     they are drawn as a row at the top of the page, over the root's rows.
 func digitKeys(root *Block) error {
 	n := 0
 	var walk func(b *Block) error
 	walk = func(b *Block) error {
-		if (b.Type == BlockButton || b.Type == BlockChip) && digitLike(b.Label) {
+		if (b.Type == BlockButton || b.Type == BlockChip) && digitKey(b) {
 			n++
 		}
 		for i := range b.Bar {
-			if digitLike(b.Bar[i].Label) {
+			if digitKey(&b.Bar[i]) {
 				n++
 			}
 		}
@@ -840,11 +842,11 @@ func digitKeypad(blocks []Block) bool {
 		for _, k := range blocks[i].Children {
 			isKey := k.Type == BlockButton || k.Type == BlockChip
 			switch {
-			case k.Type == BlockSpacer, isKey && len(bareLabel(k.Label)) == 0:
+			case k.Type == BlockSpacer, isKey && len(bareLabel(k.Label)) == 0 && !digitKey(&k):
 				continue
-			case isKey && keyLabel(k.Label):
+			case isKey && (keyLabel(k.Label) || digitKey(&k)):
 				keys++
-				if digitLike(k.Label) {
+				if digitKey(&k) {
 					inRow++
 				}
 			default:
@@ -871,7 +873,7 @@ func canvasDigitKeypad(slots []Slot) bool {
 	var keys []Slot
 	for _, s := range slots {
 		b := &s.Block
-		if (b.Type == BlockButton || b.Type == BlockChip) && keyLabel(b.Label) || s.Press {
+		if (b.Type == BlockButton || b.Type == BlockChip) && (keyLabel(b.Label) || digitKey(b)) || s.Press {
 			keys = append(keys, s)
 		}
 	}
@@ -895,7 +897,7 @@ func canvasDigitKeypad(slots []Slot) bool {
 			rows++
 			for _, k := range keys[i:j] {
 				// A picture that takes a tap is taken for a digit: the device cannot read it.
-				if k.Press || digitLike(k.Block.Label) {
+				if k.Press || digitKey(&k.Block) {
 					digits++
 				}
 			}
@@ -931,6 +933,15 @@ var nearDigits = map[rune]bool{
 	'\u039f': true, '\u03bf': true, // Greek omicron
 	'\u041e': true, '\u043e': true, // Cyrillic o
 	'\u0399': true, '\u0406': true, '\u04c0': true, // Greek iota, Cyrillic i and palochka
+}
+
+// digitIcon is an icon that draws one digit ("mdi:numeric-7-circle") or a letter that passes for one
+// ("mdi:alpha-o" for 0).
+var digitIcon = regexp.MustCompile(`^mdi:(numeric-[0-9]|roman-numeral-([1-9]|10)|alpha-[oqdil])(-(box|circle|multiple|outline))*$`)
+
+// digitKey is whether a button or chip reads as one digit: by its label, or with no label by its icon.
+func digitKey(b *Block) bool {
+	return digitLike(b.Label) || len(bareLabel(b.Label)) == 0 && digitIcon.MatchString(b.Icon)
 }
 
 // digitLike is a label that reads as one digit on a key: a digit or other number character in any
