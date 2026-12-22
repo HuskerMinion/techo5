@@ -879,6 +879,36 @@ fi
 if [ "$BOARD" = checkers ]; then
 	TRIAL_FRAGS+=("$HERE/mt8163-trial-checkers.config")
 fi
+# trial_rootfs_modules SYSTEM_IMG OUT.tar.gz: the module tree of a rootfs slot for the one-shot full-system
+# run (checkers), as rootfs-modules-checkers.tar.gz but from the trial kernel in SYSTEM_IMG, with its build
+# id, so that slot fits that kernel and no other. Run while KTREE holds the trial build. It carries no boot
+# image: build the slot with MODULES_TGZ=<this> ALLOW_NO_KERNEL=1 tools/linux/checkers618/build-rootfs.sh.
+# Never published.
+trial_rootfs_modules() {
+	local R=$WORK/rootfs-modules-trial x=lib/modules/$KREL/extra id f ko rko=
+	id=$(python3 "$HERE/kernel-build-id.py" "$1")
+	case "$id" in ''|*[!0-9]*) echo "no kernel build id in $1" >&2; return 1 ;; esac
+	[ "$id" != "$RELEASE_KBUILD_ID" ] || { echo "the trial kernel has the release kernel's build id $id" >&2; return 1; }
+	rm -rf "$R" && mkdir -p -m 0755 "$R/$x" "$R/etc/techo5"
+	echo "$id" > "$R/etc/techo5/kernel-build"
+	for ko in "$OUT/modules-trial/$x/$BOARD/mt76x8_wlan.ko" "$OUT/modules-trial/$x/mt76x8_wlan.ko"; do
+		[ -f "$ko" ] && { rko=$ko; break; }
+	done
+	[ -n "$rko" ] || { echo "no mt76x8_wlan.ko of the trial kernel in $OUT/modules-trial" >&2; return 1; }
+	cp "$rko" "$R/$x/mt76x8_wlan.ko"
+	for f in btmtk btmtksdio; do
+		cp "$OUT/modules-trial/$x/$f.ko" "$R/$x/$f.ko"
+	done
+	f=drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.ko
+	[ -f "$f" ] || { echo "$f was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; return 1; }
+	"${STRIP_KO[@]}" -o "$R/$x/mtk-vcodec-legacy.ko" "$f"
+	find "$R" -type d -exec chmod 0755 {} +
+	chmod 0644 "$R/etc/techo5/kernel-build" "$R/$x/"*.ko
+	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
+		--format=gnu -cf - -C "$R" etc lib | gzip -n -9 > "$2"
+	rm -rf "$R"
+}
+
 if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 	TRIAL_DISP_FRAGS=()
 	[ "$BOARD" != rook ] && TRIAL_DISP_FRAGS=("$HERE/mt8163-trial-display-show.config" \
@@ -908,6 +938,10 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 		python3 "$HERE/check-boot.py" --bench --system "${SPK_CHECK[@]}" --board "$BOARD" --baseline "$BASELINE" \
 			"${CHECK_BENCH_EXTRA[@]}" "$OUT/$SYSTEM_IMG"
 		IMAGES="$IMAGES $SYSTEM_IMG"
+		if [ "$BOARD" = checkers ] && [ -n "${EFF_AMZSRC:-}" ]; then
+			trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-checkers-trial.tar.gz"
+			EXTRA_SUM_FILES+=("rootfs-modules-checkers-trial.tar.gz")
+		fi
 	fi
 	if [ "${SPEAKER_TRIAL:-0}" = 1 ]; then
 		# The same trial kernel, DTBs that keep the speaker codec, and the MAX98396 module for the

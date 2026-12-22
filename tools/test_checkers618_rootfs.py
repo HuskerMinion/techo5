@@ -339,6 +339,86 @@ class CheckersBuild(unittest.TestCase):
         self.stops("unknown 6.18 board 'crown618'")
 
 
+class TrialSlot(unittest.TestCase):
+    """The one-shot full-system run: build.sh makes a module archive for the trial kernel, the rootfs takes it
+    without a boot image, and the slot is taken by that kernel's build alone."""
+
+    def make_archive(self, t, trial_id="7777", release_id="4242"):
+        bsh = (LINUX / "mt8163/kernel/build.sh").read_text()
+        fn = re.search(r"\ntrial_rootfs_modules\(\) \{.*?\n\}\n", bsh, re.S)
+        self.assertTrue(fn, "build.sh has no trial_rootfs_modules")
+        work = t.td / "kwork"
+        shutil.rmtree(work, ignore_errors=True)
+        extra = work / "out/modules-trial/lib/modules" / KREL / "extra"
+        (extra / "checkers").mkdir(parents=True)
+        (extra / "checkers/mt76x8_wlan.ko").write_bytes(b"trial wifi")
+        for n in ("btmtk.ko", "btmtksdio.ko"):
+            (extra / n).write_bytes(b"trial " + n.encode())
+        vdir = work / "ktree/drivers/media/platform/mediatek/vcodec-legacy"
+        vdir.mkdir(parents=True)
+        (vdir / "mtk-vcodec-legacy.ko").write_bytes(b"trial vcodec")
+        kern = gzip.compress(b"Linux version %s (a@b) (clang) #%s SMP PREEMPT\n" % (KREL.encode(), trial_id.encode()))
+        hdr = bytearray(2048)
+        hdr[0:8] = b"ANDROID!"
+        struct.pack_into("<I", hdr, 8, len(kern))
+        struct.pack_into("<I", hdr, 36, 2048)
+        (work / "system.img").write_bytes(bytes(hdr) + kern)
+        out = work / "rootfs-modules-checkers-trial.tar.gz"
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nfstrip() { cp \"$3\" \"$2\"; }\nSTRIP_KO=(fstrip)\n"
+                            "HERE=%s\nBOARD=checkers\nWORK=%s\nOUT=%s/out\nKREL=%s\nRELEASE_KBUILD_ID=%s\n"
+                            "KBUILD_BUILD_TIMESTAMP='2026-12-12 10:00:00 UTC'\ncd %s/ktree\n%s\ntrial_rootfs_modules %s %s\n"
+                            % (LINUX / "mt8163/kernel", work, work, KREL, release_id, work, fn.group(0),
+                               work / "system.img", out)], capture_output=True, text=True)
+        return r, out
+
+    def test_the_slot_fits_the_trial_kernel_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            t = Tree(td)
+            r, out = self.make_archive(t)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            x = "lib/modules/%s/extra/" % KREL
+            self.assertEqual(names(out), sorted(["etc/techo5/kernel-build"] + [x + m for m in MODS]))
+            with tarfile.open(out) as tar:
+                self.assertEqual(tar.extractfile("etc/techo5/kernel-build").read(), b"7777\n")
+                self.assertEqual(tar.extractfile(x + "mt76x8_wlan.ko").read(), b"trial wifi")
+            t.mtgz = out
+            # with the release boot image the two are not one build
+            res = t.run("checkers618", MODULES_TGZ=str(out))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("not from the same build", res.stderr)
+            res = t.run("checkers618", MODULES_TGZ=str(out), KERNEL_IMAGE="", ALLOW_NO_KERNEL="1")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("usr/share/techo5/kernel/boot-checkers.img", names(t.out))
+            # the 6.18 init's own slot check
+            slot = Path(td) / "slot"
+            with tarfile.open(t.out) as tar:
+                tar.extractall(slot, filter="tar")
+            (slot / "sbin").mkdir(exist_ok=True)
+            (slot / "sbin/init").write_text("#!/bin/sh\n")
+            (slot / "sbin/init").chmod(0o755)
+            (slot / "lib/modules" / KREL / "modules.dep").write_text("")
+            lib = LINUX / "mt8163/kernel/sysinit/sysinit-lib.sh"
+            fn = re.search(r"\nsl_kernel_build_fits\(\) \{.*?\n\}\n.*?\nsl_slot_check\(\) \{.*?\n\}\n",
+                           lib.read_text(), re.S).group(0)
+            for build, ok in (("7777", True), ("4242", False)):
+                got = sh('uname() { case "$1" in -r) echo %s ;; -v) echo "#%s SMP" ;; esac; }\nSL_BOARD=checkers\n'
+                         'SL_ROOTFS_KEY=arm-checkers618\n%s\nsl_slot_check %s || { echo "$SL_WHY"; exit 1; }\n'
+                         % (KREL, build, fn, slot))
+                self.assertEqual(got.returncode == 0, ok, got.stdout + got.stderr)
+
+    def test_a_trial_kernel_with_the_release_id_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out = self.make_archive(Tree(td), trial_id="4242")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(out.exists())
+
+    def test_build_sh_makes_it_with_the_system_trial_image(self):
+        bsh = (LINUX / "mt8163/kernel/build.sh").read_text()
+        step9 = bsh[bsh.index("# 9. Show first-boot trial image"):bsh.index("# 10. Optional screen-diagnostic")]
+        self.assertIn('trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-checkers-trial.tar.gz"', step9)
+        self.assertIn('EXTRA_SUM_FILES+=("rootfs-modules-checkers-trial.tar.gz")', step9)
+
+
 class SharedBootScript(unittest.TestCase):
     """boot.sh's three settings for a Show 5 on a mainline kernel run on both, and on no other board."""
 
