@@ -42,11 +42,11 @@ case "$(cat /run/techo5/slot 2>/dev/null)" in
 	log "ERROR: slotctl next failed; the slot's try was not taken and no slot state can change. /store mount: $(grep ' /store ' /proc/mounts | cut -d' ' -f3-4); block device read-only: $(blockdev --getro "$(grep ' /store ' /proc/mounts | cut -d' ' -f1)" 2>/dev/null)"
 	echo "<3>techo5-boot: ERROR: /store cannot be remounted read-write (noload mount or read-only device?)" > /dev/kmsg; };;
 esac
-# On the 2nd gen Show 5's mainline kernel, an RCU stall is a wedged core: panic, and the kernel's
+# On the Show 5s' mainline kernel (cronos, checkers), an RCU stall is a wedged core: panic, and the kernel's
 # panic timeout reboots (as do its lockup detectors), rather than a unit that hangs for good. The Show 8
 # 2nd gen's kernel does the same from its own command line (tools/linux/athena/kernel/pack.py). Amazon's
 # and LineageOS's kernels (4.x) are left as they are.
-if grep -q 'amazon,cronos' /proc/device-tree/compatible 2>/dev/null &&
+if grep -qE 'amazon,(cronos|checkers)' /proc/device-tree/compatible 2>/dev/null &&
 	[ "$(uname -r | cut -d. -f1)" -ge 6 ] 2>/dev/null; then
 	echo 1 > /proc/sys/kernel/panic_on_rcu_stall 2>/dev/null
 fi
@@ -216,15 +216,16 @@ mdev -s
 chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx 2>/dev/null
 mkdir -p /dev/graphics
 [ -e /dev/fb0 ] && ln -sf /dev/fb0 /dev/graphics/fb0
-# The 2nd gen Show 5 on mainline (mtk-cpufreq, schedutil): let schedutil change the CPU frequency at
+# The Show 5s on mainline (mtk-cpufreq, schedutil): let schedutil change the CPU frequency at
 # most every 10 ms rather than every 1 ms. The driver gives no transition latency, so the default is
 # 1 ms, and every change costs I2C to the sym827 (cpufreq's Vproc): the switch runs the cores on the
 # 1092 MHz intermediate clock, whose OPP is 1.2 V, so even a change between two 1.15 V OPPs raises
 # and lowers the voltage. At 1 ms the daemon's idle load made 4 000-4 400 I2C interrupts a second
 # and kept sugov:0 at 13-15% of a core; at 10 ms, about 400-600 and 1.5-2.5%. The wake word's
 # per-frame time got shorter, and the camera stream kept its rate at 4 and 20 ms. Amazon's kernel has
-# neither the driver nor the governor.
-if grep -q 'amazon,cronos' /proc/device-tree/compatible 2>/dev/null &&
+# neither the driver nor the governor. All measured on the 2nd gen; the 1st gen (checkers) has the same
+# SoC, driver and regulator, and has not been measured.
+if grep -qE 'amazon,(cronos|checkers)' /proc/device-tree/compatible 2>/dev/null &&
 	[ "$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver 2>/dev/null)" = mtk-cpufreq ] &&
 	[ -w /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us ]; then
 	echo 10000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us ||
@@ -245,13 +246,15 @@ if grep -q 'amzn,athena' /proc/device-tree/compatible 2>/dev/null &&
 			log "cpufreq: ondemand not set on ${p##*/}"
 	done
 fi
-# The 2nd gen Show 5 on mainline (mediatek-drm): on about one boot in twenty the bootloader times out
+# The Show 5s on mainline (mediatek-drm): on about one boot in twenty (2nd gen) the bootloader times out
 # (its boot takes over 10 s rather than 4.2) and leaves the display engine unstarted, which the kernel
 # cannot recover: the panel gets no frames and the screen is drawn on the cores. Such a boot says so
 # on the command line (the bootloader's fps=6000, against 6206 or 6226 on a good one), so it is
 # restarted at once, at most twice in a row (the count in /data is cleared by any good boot) so a
 # unit that always boots this way still comes up. Amazon's and LineageOS's kernels are left alone.
-if grep -q 'amazon,cronos' /proc/device-tree/compatible 2>/dev/null &&
+# fps=6000 is what Amazon's display driver takes when the bootloader measured no rate (mtkfb.c, both
+# Show 5s); how often a 1st gen's bootloader does that has not been seen.
+if grep -qE 'amazon,(cronos|checkers)' /proc/device-tree/compatible 2>/dev/null &&
 	[ -d /sys/bus/platform/drivers/mediatek-drm ]; then
 	stalls=/data/techo5-linux/display-stall-reboots
 	if grep -qw 'fps=6000' /proc/cmdline; then

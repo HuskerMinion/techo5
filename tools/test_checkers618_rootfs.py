@@ -339,6 +339,52 @@ class CheckersBuild(unittest.TestCase):
         self.stops("unknown 6.18 board 'crown618'")
 
 
+class SharedBootScript(unittest.TestCase):
+    """boot.sh's three settings for a Show 5 on a mainline kernel run on both, and on no other board."""
+
+    BOARDS = {"cronos": True, "checkers": True, "rook": False, "crown": False, "athena": False, "biscuit": False}
+
+    def run_blocks(self, board, cmdline="console=tty0 fps=6000", stalls=0):
+        boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
+        blocks = re.findall(r"\nif grep -qE? 'amazon,[^\n]*/proc/device-tree/compatible[^\n]*&&\n.*?\nfi\n", boot, re.S)
+        show5 = [b for b in blocks if "athena" not in b]
+        self.assertEqual(len(show5), 3)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "proc/sys/kernel").mkdir(parents=True)
+            (td / "proc/device-tree").mkdir()
+            (td / "proc/device-tree/compatible").write_bytes(b"amazon,%s\0mediatek,mt8163\0" % board.encode())
+            (td / "proc/cmdline").write_text(cmdline + "\n")
+            policy = td / "sys/devices/system/cpu/cpufreq/policy0"
+            (policy / "schedutil").mkdir(parents=True)
+            (policy / "scaling_driver").write_text("mtk-cpufreq\n")
+            (policy / "schedutil/rate_limit_us").write_text("1000\n")
+            (td / "sys/bus/platform/drivers/mediatek-drm").mkdir(parents=True)
+            (td / "data/techo5-linux").mkdir(parents=True)
+            count = td / "data/techo5-linux/display-stall-reboots"
+            if stalls:
+                count.write_text("%d\n" % stalls)
+            body = "".join(show5)
+            body = re.sub(r"(?<![\w}])/(proc|sys|data)/", lambda m: "%s/%s/" % (td, m.group(1)), body)
+            r = sh("LOGDIR=%s\nlog() { echo \"$*\"; }\nuname() { echo 6.18.56; }\nsync() { :; }\nsleep() { :; }\n"
+                   "reboot() { echo REBOOT; }\n%s" % (td, body))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            stall = td / "proc/sys/kernel/panic_on_rcu_stall"
+            return (stall.exists(), (policy / "schedutil/rate_limit_us").read_text().strip(), "REBOOT" in r.stdout,
+                    count.read_text().strip() if count.exists() else "")
+
+    def test_each_board(self):
+        for board, is_show5 in self.BOARDS.items():
+            with self.subTest(board):
+                self.assertEqual(self.run_blocks(board),
+                                 (True, "10000", True, "1") if is_show5 else (False, "1000", False, ""))
+
+    def test_the_stall_restart_stops_after_two_and_a_good_boot_clears_it(self):
+        for board in ("cronos", "checkers"):
+            self.assertEqual(self.run_blocks(board, stalls=2)[2:], (False, "2"))
+            self.assertEqual(self.run_blocks(board, cmdline="fps=5893", stalls=1)[2:], (False, ""))
+
+
 class OtherBoardsUnchanged(unittest.TestCase):
     """The boards that were here before still build without their optional parts, as they did."""
 
