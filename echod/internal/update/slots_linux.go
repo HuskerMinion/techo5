@@ -252,7 +252,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		// with the switch, on trial with the slot, and a failed trial puts both back. A failure here
 		// leaves the old kernel and puts the old slot active again (it is good, the unit runs it).
 		next := pairOther(booted)
-		written, perr := prepareKernel(filepath.Join(storeDir, "slots", next), booted)
+		written, perr := prepareKernel(filepath.Join(storeRoot(), "slots", next), booted)
 		if perr != nil {
 			if back, serr := withLock(exec.CommandContext(ctx, slotctl, "switch", booted)).CombinedOutput(); serr != nil {
 				return fmt.Errorf("update: the new slot's kernel could not be written (%w) and slot %s could not be made active again (%v: %s); "+

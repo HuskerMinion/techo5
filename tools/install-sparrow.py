@@ -224,6 +224,16 @@ def friendly(name):
             'userdata': 'the start of userdata'}.get(n, n)
 
 
+def mask_cid(path):
+    """mtkclient prints the eMMC's CID, the unit's own number; people post this log when they ask for help."""
+    with open(path, encoding='utf-8', newline='') as f:
+        text = f.read()
+    clean = re.sub(r'(EMMC CID:\s*)[0-9a-fA-F]{32}', r'\1<hidden>', text)
+    if clean != text:
+        with open(path, 'w', encoding='utf-8', newline='') as f:
+            f.write(clean)
+
+
 class Mtk:
     """bkerler's mtkclient. Each batch is one connection: the clock is caught in BROM (USB cable in, Vol+
     held while the power adapter goes in), its download agent loaded, and every read and write of the
@@ -353,6 +363,7 @@ class Mtk:
             return p.returncode, text
         finally:
             log.close()
+            mask_cid(log.name)
 
     def batch(self, folder, ops, what, gates=None):
         """ops: ('ro', offset, length, name) or ('wo', offset, length, name), name a file in folder (whose
@@ -722,7 +733,7 @@ def check_store_image(path, dm_sectors):
     with open(path, 'rb') as f:
         f.seek(1024)
         sb = f.read(1024)
-    if struct.unpack_from('<H', sb, 0x38)[0] != 0xEF53 or sb[0x78:0x88].rstrip(b'\0') != STORE_LABEL:
+    if len(sb) < 1024 or struct.unpack_from('<H', sb, 0x38)[0] != 0xEF53 or sb[0x78:0x88].rstrip(b'\0') != STORE_LABEL:
         fail('%s is not a TECHO5 store image (ext4 labeled techo5-store)' % path)
     with open(path, 'rb') as f:
         e = Ext4(f)
@@ -740,6 +751,29 @@ def check_store_image(path, dm_sectors):
             pass
 
 
+USERNS_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
+
+
+def check_userns():
+    """The build sets file owners as root inside a user namespace. Ubuntu 23.10 and newer can make one that
+    holds no rights (AppArmor), and the build would then stop in the middle of unpacking."""
+    r = subprocess.run(['unshare', '-Ur', 'chroot', '/', '/bin/true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode == 0:
+        return
+    try:
+        with open(USERNS_SYSCTL) as f:
+            restricted = f.read().strip() == '1'
+    except OSError:
+        restricted = False
+    if restricted:
+        fail('this computer does not let the image build work in a user namespace (Ubuntu\'s AppArmor rule).\n'
+             '   Build the image on another Linux computer with\n'
+             '   python3 tools/install-sparrow.py --build-only\n'
+             '   then run the install here with --system and the image it names. Or lift the rule until the next restart:\n'
+             '   sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0')
+    fail('building the image needs user namespaces, and this computer does not allow them (unshare -Ur failed)')
+
+
 def build_store(rel, work, inputs):
     """TECHO5's store image for the clock, built on this computer from the release's Show root filesystem.
     Linux only (WSL counts): the build runs Alpine's armv7 tools under qemu in a user namespace."""
@@ -753,6 +787,7 @@ def build_store(rel, work, inputs):
     if not os.path.exists('/proc/sys/fs/binfmt_misc/qemu-arm'):
         fail('building the image runs armv7 programs, and this computer has no qemu-arm binfmt: install\n'
              '   qemu-user-static (Debian and Ubuntu: sudo apt install qemu-user-static binfmt-support)')
+    check_userns()
     env = dict(os.environ, APK=os.path.join(inputs, 'apk.static'), PATH='/usr/bin:/bin:' + os.environ.get('PATH', ''))
 
     def sh(what, *cmd):
@@ -837,6 +872,8 @@ def write_checked(mtk, work, plan, what, gated):
         if n == gated:
             gates = {n: list(gate)}
         gate.append((rb, want))
+    # mtkclient makes the read-back copies, and one holds the Home Assistant key and the Wi-Fi settings.
+    old = os.umask(0o077)
     try:
         mtk.batch(work, ops, what, gates=gates)
         for label, rb, want in checks:
@@ -844,6 +881,7 @@ def write_checked(mtk, work, plan, what, gated):
                 fail('%s did not read back as written; run this again (the backup is kept)' % label)
             note('%s: written and read back' % label)
     finally:
+        os.umask(old)
         for _, rb, _ in checks:
             try:
                 os.remove(os.path.join(work, rb))
@@ -1099,6 +1137,11 @@ def main(argv=None):
              '   in it says it is this clock\'s. Its unit files go onto this clock.' % folder)
     elif not why:
         note('a verified backup of this clock is there already: %s' % folder)
+        if a.full_backup and any(p.name != 'userdata' and not os.path.exists(os.path.join(folder, p.name + '.bin'))
+                                 for p in parts):
+            # Never written over: it may be the only copy of the clock's Android.
+            note('--full-backup: that backup holds only some partitions, and it is kept as it is. For a full\n'
+                 '   one, move that folder somewhere safe and run this again.')
     elif a.backup:
         fail('--backup: %s. Without a verified backup nothing is written.' % why)
     elif a.dry_run:
@@ -1150,8 +1193,8 @@ def main(argv=None):
     ud, sa, vb, mi = by['userdata'], by['system_a'], by['vbmeta_a'], by['misc']
     if a.dry_run:
         print('\nDry run: every check passed. A real run would then do this (after the confirm):')
-        print('   would run: mtk wo %d <vbmeta_a with the linear table>' % vb.offset)
         print('   would run: mtk wo %d %s' % (sa.offset, system))
+        print('   would run: mtk wo %d <vbmeta_a with the linear table>' % vb.offset)
         print('   would run: mtk wo %d <the archive: settings and this clock\'s files, %d MiB>' % (ud.offset, ARCHIVE_BYTES >> 20))
         print('   would run: mtk wo %d <misc, slot a active>' % mi.offset)
         print('\nNothing was written to the clock.')
@@ -1220,7 +1263,8 @@ def main(argv=None):
            '1. Unplug the USB cable from the clock first. Never leave it in while the clock runs: the',
            "   clock's port powers the cable too.",
            "2. Unplug the clock's power adapter, then plug it back in (without Vol+). The first start",
-           '   formats userdata and takes a minute or two.')
+           '   formats userdata and takes a minute or two. Do not unplug it until the clock face shows:',
+           '   a power cut in that time means running this installer again.')
     if gift:
         print("This clock starts its own setup; its owner's Home Assistant can add it with nothing typed.")
     elif let_add:

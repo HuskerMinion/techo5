@@ -151,6 +151,16 @@ func presetCountsDown(was, now string) bool {
 	return okw && okn && n <= w
 }
 
+// presetDrop is how much less time now has left than was, 0 where either names none.
+func presetDrop(was, now string) time.Duration {
+	w, okw := presetSpan(was)
+	n, okn := presetSpan(now)
+	if !okw || !okn {
+		return 0
+	}
+	return w - n
+}
+
 // follow is the preset whose chip is lit on c's sheet at now, and the tap as it stands after c says
 // what it says (keep it). Just after the tap, the chip tapped, before Home Assistant has said what it
 // did. Then the one Home Assistant says it is on, when that is one of the chips. Else the chip tapped,
@@ -167,15 +177,16 @@ func (t climateTap) follow(c dashboard.ClimateNow, now time.Time) (string, clima
 		return listed, t
 	}
 	on := c.PresetOn()
+	since := now.Sub(t.at)
 	switch {
-	case !t.answered && !presetCountsDown(t.before, on):
+	case !t.answered && (!presetCountsDown(t.before, on) || presetDrop(t.before, on) > since+time.Minute):
+		// A shorter boost over a longer one lost more time than has passed: it is the tap's own.
 		t.answered, t.seen = true, on
 	case t.answered && presetCountsDown(t.seen, on):
 		t.seen = on
 	case t.answered:
 		t.spent = true
 	}
-	since := now.Sub(t.at)
 	if since >= 0 && since < climateTapFresh && !t.spent {
 		return t.preset, t
 	}

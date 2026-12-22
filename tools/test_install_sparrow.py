@@ -23,6 +23,7 @@ import unittest
 import uuid
 import zipfile
 import zlib
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -38,6 +39,7 @@ def load(path, name):
 
 ins = load(os.path.join(HERE, 'install-sparrow.py'), 'install_sparrow')
 ts = load(os.path.join(HERE, 'test_sparrow.py'), 'test_sparrow_shapes')
+import techo5lib  # noqa: E402
 from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
 
 MKE2FS = shutil.which('mke2fs')
@@ -323,6 +325,17 @@ class Install(unittest.TestCase):
             self.assertEqual(t.extractfile('settings/name').read(), b'Office\n')
             self.assertEqual(t.extractfile('lenovo/modules/wlan_drv_gen4_mt7668.ko').read(), self.ko)
 
+    def test_a_full_backup_never_writes_over_the_one_there(self):
+        self.run_install('--name', 'Kitchen')
+        folder = [os.path.join(self.tmp, 'backups', d) for d in os.listdir(os.path.join(self.tmp, 'backups'))][0]
+        with open(os.path.join(folder, 'system_a.bin'), 'rb') as f:
+            stock = f.read()
+        os.remove(os.environ['FAKE_LOG'])
+        out = self.run_install('--name', 'Office', '--full-backup')
+        self.assertIn('it is kept as it is', out)
+        with open(os.path.join(folder, 'system_a.bin'), 'rb') as f:
+            self.assertEqual(f.read(), stock)
+
     def test_a_clock_already_running_techo5_needs_the_old_backup(self):
         with open(self.emmc, 'r+b') as f:
             f.seek(self.at['system_a'] * SECTOR)
@@ -439,7 +452,9 @@ class Install(unittest.TestCase):
         self.assertEqual(len(ins.DONE_OP.findall(crlf)), 4)
         self.assertNotIn('EMMC CID', out)
         with open(os.path.join(self.tmp, 'work', 'mtkclient.log')) as f:
-            self.assertIn('EMMC CID', f.read())
+            log = f.read()
+        self.assertIn('EMMC CID', log)
+        self.assertNotRegex(log, r'EMMC CID:\s*[0-9a-fA-F]{32}')  # the unit's own number
         # the second connection takes the clock up again without a catch: connect, then start it
         self.assertEqual(out.count('ACTION NEEDED'), 2)
 
@@ -634,6 +649,34 @@ class Checks(unittest.TestCase):
 
 
 @unittest.skipUnless(MKE2FS, 'needs mke2fs')
+class UserNamespace(unittest.TestCase):
+    def said(self, code, sysctl):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'sysctl')
+            if sysctl is not None:
+                with open(path, 'w') as f:
+                    f.write(sysctl + '\n')
+            with mock.patch.object(ins, 'USERNS_SYSCTL', path), \
+                    mock.patch.object(ins.subprocess, 'run', return_value=mock.Mock(returncode=code)):
+                try:
+                    ins.check_userns()
+                except techo5lib.Fail as e:
+                    return str(e)
+            return None
+
+    def test_a_namespace_with_rights_passes_whatever_the_rule_says(self):
+        self.assertIsNone(self.said(0, '1'))
+
+    def test_the_apparmor_rule_is_named(self):
+        self.assertIn('--build-only', self.said(1, '1'))
+        self.assertIn('sysctl', self.said(1, '1'))
+
+    def test_another_refusal_does_not_blame_apparmor(self):
+        for v in ('0', None):
+            self.assertNotIn('AppArmor', self.said(1, v))
+            self.assertIn('user namespaces', self.said(1, v))
+
+
 class Ext4Reader(unittest.TestCase):
     def test_files_read_back_from_each_kind_of_image(self):
         files = {'/a/b/c.ko': os.urandom(2500 * KiB), '/small': b'hi', '/mid': os.urandom(70 * KiB)}

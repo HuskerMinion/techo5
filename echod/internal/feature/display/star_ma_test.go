@@ -213,4 +213,12 @@ func TestStarNoWordForAnotherTrack(t *testing.T) {
 	if known, _ := d.maStarNow(home.Radio{Title: "Song", Followed: true}, "Song\x00"); known {
 		t.Error("a word on another room's player")
 	}
+	// The same track, known here and now playing in another room: the press is not answered from here.
+	maStar.mu.Lock()
+	maStar.key, maStar.known, maStar.fav = "Song\x00", true, true
+	maStar.mu.Unlock()
+	d.maStarNow(home.Radio{Title: "Song", Followed: true}, "Song\x00")
+	if handled, _, _ := maStarPress("Song\x00"); handled {
+		t.Error("a press on another room's track was answered with this room's word")
+	}
 }

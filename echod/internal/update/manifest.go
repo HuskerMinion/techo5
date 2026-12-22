@@ -195,7 +195,7 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 
 func decodeManifest(body []byte, url string, m *Manifest) error {
 	if err := json.Unmarshal(body, m); err != nil {
-		return fmt.Errorf("update: reading the manifest at %s: %w", url, err)
+		return fmt.Errorf("update: reading the manifest at %s: %w", noLogin(url), err)
 	}
 	return nil
 }
