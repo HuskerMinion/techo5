@@ -496,6 +496,45 @@ def test_checkers_fpga() -> None:
     print("PASS: checkers FPGA program: v193 pin and part, extraction, install-fpga-fw.sh --board checkers")
 
 
+def test_bench_fpga() -> None:
+    """bench/init stages each Show's own FPGA program: the tree's firmware-name, extract_fpga.py's pin."""
+    ef = load("extract_fpga_bench", HERE / "extract_fpga.py")
+    bench = (HERE / "bench" / "init").read_text()
+    m = re.search(r"\nstage_fpga\(\) \{.*?\n\}\n", bench, re.S)
+    assert m, "bench/init has no stage_fpga BOARD (it must choose the program by board)"
+    assert 'stage_fpga "$SHOW_BOARD" /data/techo5-linux/fw /run/fw\n' in bench
+    lib = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    for board in ("cronos", "checkers", "crown"):
+        dts = (HERE / "dts" / f"mt8163-amazon-{board}.dtsi").read_text()
+        (name,) = re.findall(r'\tfirmware-name = "(i2s_to_spi_[^"]+)";', dts)
+        sha = ef.KNOWN[name][1]
+        with tempfile.TemporaryDirectory(prefix="techo5-benchfpga-") as td:
+            data, fw = Path(td) / "data", Path(td) / "fw"
+            data.mkdir()
+            fw.mkdir()
+            for other in ef.KNOWN:
+                (data / other).write_bytes(b"x")
+            # a sha256sum that answers with this board's pin for its own file only
+            fake = f'sha256sum() {{ case "$1" in */{name}) echo "{sha}  $1" ;; *) echo "0  $1" ;; esac; }}\n'
+            sh = f'log() {{ echo "$*"; }}\n{fake}{m.group(0)}stage_fpga {board} {data} {fw}\n'
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0 and sorted(os.listdir(fw)) == [name], (board, r, os.listdir(fw))
+            assert os.readlink(fw / name) == str(data / name)
+            (fw / name).unlink()
+            # the same file with other content is not used
+            r = subprocess.run(["sh", "-c", sh.replace(fake, 'sha256sum() { echo "0  $1"; }\n')], capture_output=True, text=True)
+            assert "does not match the pinned hash" in r.stdout and not os.listdir(fw), (board, r)
+            # an unknown board is refused: nothing staged, and it says so
+            for bad in ("rook", "biscuit", "''"):
+                r = subprocess.run(["sh", "-c", sh.replace(f"stage_fpga {board} ", f"stage_fpga {bad} ")],
+                                   capture_output=True, text=True)
+                assert r.returncode != 0 and "no FPGA program pinned" in r.stdout and not os.listdir(fw), (bad, r)
+        if board != "crown":  # the release library has no crown
+            block = lib.split(f"\n{board})\n", 1)[1].split(";;", 1)[0]
+            assert f"SL_FPGA_NAME={name}\n" in block and f"SL_FPGA_SHA={sha}\n" in block, board
+    print("PASS: bench/init FPGA program by board: firmware-name, pinned hash, unknown board refused")
+
+
 def test_rook_lib() -> None:
     """sysinit-lib.sh on the Spot: the pin and key by /board, the slot check, the firmware view, the radios."""
     lib_text = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
@@ -1075,6 +1114,7 @@ if __name__ == "__main__":
     test_init_static_and_lib()
     test_rook_fpga()
     test_checkers_fpga()
+    test_bench_fpga()
     test_rook_lib()
     test_rook_system_mode()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")

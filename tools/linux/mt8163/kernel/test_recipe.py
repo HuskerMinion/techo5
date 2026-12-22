@@ -2945,6 +2945,7 @@ def main() -> int:
         test_sysinit.test_init_static_and_lib()
         test_sysinit.test_rook_fpga()
         test_sysinit.test_checkers_fpga()
+        test_sysinit.test_bench_fpga()
         test_sysinit.test_rook_lib()
         test_sysinit.test_rook_system_mode()
     finally:

@@ -313,6 +313,40 @@ if [ "$IS_SHOW" = 1 ]; then
 	TRIAL_LOG=/data/techo5-linux/mainline-a3-$SHOW_BOARD-trial.log
 fi
 
+# stage_fpga BOARD DATADIR FWDIR: the microphone FPGA's program (Amazon's, from its GPL kernel tarball,
+# built into the 4.9 kernel there) linked into the firmware view. Boot images carry no firmware, so it is
+# staged on the unit beforehand and used only if it matches the pinned hash; without it the capture test
+# reports it missing. Each Show has its own program: the name is its device tree's firmware-name, the hash
+# the one extract_fpga.py pins (test_sysinit.py holds them together; sysinit-lib.sh is only in a system
+# mode ramdisk, so it cannot be the source here). A board without one is refused.
+stage_fpga() {
+	case "$1" in
+	cronos)
+		FPGA_NAME=i2s_to_spi_4ch_v208.bin
+		FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+		;;
+	checkers)
+		FPGA_NAME=i2s_to_spi_4ch_v193.bin
+		FPGA_SHA=d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145
+		;;
+	crown)
+		FPGA_NAME=i2s_to_spi_6ch_v183.bin
+		FPGA_SHA=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+		;;
+	*)
+		log "WARN: no FPGA program pinned for board '$1'; none staged"
+		return 1
+		;;
+	esac
+	if [ -f "$2/$FPGA_NAME" ]; then
+		if [ "$(sha256sum "$2/$FPGA_NAME" 2>/dev/null | cut -d' ' -f1)" = "$FPGA_SHA" ]; then
+			ln -sf "$2/$FPGA_NAME" "$3/$FPGA_NAME" 2>/dev/null
+		else
+			log "WARN: $2/$FPGA_NAME does not match the pinned hash; not used"
+		fi
+	fi
+}
+
 # Print the /dev node of the one partition whose GPT name is $1 (nothing if none or several).
 part_by_name() {
 	pbn_n=0
@@ -1502,18 +1536,7 @@ if [ "$IS_SHOW" = 1 ]; then
 		echo "RegP2pIfAtProbe 0"
 	} > /run/fw/wifi.cfg
 	chmod 0644 /run/fw/wifi.cfg
-	# The microphone FPGA's program (Amazon's, from its GPL kernel tarball, built into the 4.9
-	# kernel there): boot images carry no firmware, so it is staged on the unit beforehand and
-	# used only if it matches the pinned hash. Without it the capture test reports it missing.
-	FPGA_DATA=/data/techo5-linux/fw/i2s_to_spi_4ch_v208.bin
-	FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
-	if [ -f "$FPGA_DATA" ]; then
-		if [ "$(sha256sum "$FPGA_DATA" 2>/dev/null | cut -d' ' -f1)" = "$FPGA_SHA" ]; then
-			ln -sf "$FPGA_DATA" /run/fw/i2s_to_spi_4ch_v208.bin 2>/dev/null
-		else
-			log "WARN: $FPGA_DATA does not match the pinned hash; not used"
-		fi
-	fi
+	stage_fpga "$SHOW_BOARD" /data/techo5-linux/fw /run/fw
 	printf '%s' /run/fw > /sys/module/firmware_class/parameters/path 2>/dev/null
 	log "staged MT7668 firmware view at /run/fw from $FW_DIR (RegP2pIfAtProbe 0)"
 	beat
