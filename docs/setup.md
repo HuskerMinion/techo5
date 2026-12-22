@@ -3127,7 +3127,7 @@ the world setting stays. Other devices keep their Wi-Fi driver's own setting.
 
 ### Staying on one band
 
-Every few minutes a Show, the Spot, a Skylight or a ThinkSmart View looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
+Every few minutes a Show, the Spot, a Skylight, a ThinkSmart View or a Smart Clock looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
 On a mesh that steers its devices between its own units, the radio it moves to can be one it cannot join: the
 link is gone until it gives up after half a minute, and tries again half an hour later. A song or a stream does
 not ride that out. The Dots don't do this.
