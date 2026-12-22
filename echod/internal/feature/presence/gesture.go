@@ -28,6 +28,7 @@ type coverDetector struct {
 	rough  float64   // that room's roughness over its brightness, averaged the same way
 	since  float64   // seconds, when the picture was first covered; 0 while it is not
 	frames int       // covered frames so far
+	odd    float64   // seconds, when the picture stopped being that room; 0 while it is (coverOdd)
 	dark   darkCover // the Echo Spot's other look of a hand (cover_spot.go)
 }
 
@@ -66,6 +67,7 @@ func (c *coverDetector) step(g []uint8, t float64) bool {
 	if coverDark > 0 && c.since == 0 {
 		switch c.dark.step(mean, float64(slices.Max(g)), like, t) {
 		case darkWatching:
+			c.odd = 0
 			return false
 		case darkCovered:
 			return true
@@ -77,14 +79,20 @@ func (c *coverDetector) step(g []uint8, t float64) bool {
 	}
 	if c.since == 0 {
 		if c.covered(like, rough) && mean < coverBright && mean > 4 {
-			c.since, c.frames = t, 1
+			c.since, c.frames, c.odd = t, 1, 0
 			return false
 		}
 		if c.back(like, rough) {
 			c.learn(g)
 			c.rough += (rough - c.rough) * 0.2
 			c.dark.room += (mean - c.dark.room) * 0.2
-		} else if like < coverGone {
+			c.odd = 0
+		} else if coverOdd > 0 && c.odd == 0 {
+			c.odd = t
+		} else if coverOdd > 0 && t-c.odd < coverOdd {
+			// A hand on its way to the lens, or somebody passing: the room is still the one it was.
+		} else if coverOdd > 0 || like < coverGone {
+			c.odd = 0
 			// The room changed and stayed changed (a light, the device moved): learn the new one.
 			c.relearn(g)
 			c.rough, c.dark.room = rough, mean
@@ -179,7 +187,7 @@ func roughness(g []uint8) float64 {
 // darkCover sees a hand by the dark it makes: the picture falls under coverDark of the room's brightness
 // and is not the room, for coverShortest to coverDarkLongest, and then the light and the room come back.
 // Most of that time even its brightest square must be under that: a hand on the lens hides everything, while
-// a room whose light went out still has something that shines, and a hand held off the lens lets light in.
+// a room whose light went out usually still has something that shines, and a hand held off the lens lets light in.
 // How long is counted in the dark alone: the camera's exposure needs up to three seconds to settle after
 // a hand, and the room is not itself until then. Only where coverDark is set (cover_spot.go).
 type darkCover struct {

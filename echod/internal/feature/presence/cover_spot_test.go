@@ -98,6 +98,19 @@ func TestASpotsCoverTakesTheLight(t *testing.T) {
 			return float64(y) / 4
 		})
 	}
+	night := func() []uint8 { return grid(func(x, y int) float64 { return view(x, y) * 0.22 }) } // under coverDarkRoom
+	none := func() []uint8 { return grid(func(x, y int) float64 { return 0 }) }
+	half := func() []uint8 { // the hand is over the upper part of the lens
+		return grid(func(x, y int) float64 {
+			if y < gridH/3 {
+				return 4
+			}
+			return 160 - view(x, y)
+		})
+	}
+	glare := func() []uint8 {
+		return grid(func(x, y int) float64 { return 90 + float64(x)*1.5 + float64((x+y)%2)*8 })
+	}
 	off := func() []uint8 { return grid(func(x, y int) float64 { return float64(x) * 1.6 }) } // light gets in beside the hand
 	lean := func() []uint8 {
 		return grid(func(x, y int) float64 {
@@ -129,7 +142,11 @@ func TestASpotsCoverTakesTheLight(t *testing.T) {
 		{"somebody leaning in", []part{{room, 16}, {lean, 12}, {room, 16}}, 0},
 		{"the light out for two seconds", []part{{room, 16}, {lamp, 16}, {room, 16}}, 0},
 		{"a hand held off the lens", []part{{room, 16}, {off, 16}, {room, 16}}, 0},
-		{"a hand in a dark room", []part{{hand, 40}, {room, 0}, {hand, 40}}, 0},
+		{"a hand in a dark room", []part{{night, 16}, {none, 12}, {night, 16}}, 0},
+		{"a hand for five and a half seconds", []part{{room, 16}, {hand, 44}, {room, 16}}, 0},
+		{"a hand that slides in slowly", []part{{room, 16}, {half, 4}, {hand, 12}, {half, 3}, {room, 8}}, 1},
+		{"a hand after the room changed", []part{{room, 16}, {other, 32}, {hand, 12}, {other, 8}}, 1},
+		{"a room as smooth as one after a light came on", []part{{room, 16}, {glare, 12}, {room, 16}}, 0},
 	} {
 		var c coverDetector
 		at, seen := 100.0, 0

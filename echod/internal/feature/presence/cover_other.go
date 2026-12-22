@@ -6,6 +6,7 @@ package presence
 const (
 	coverVsRoom = 0.0
 	coverLit    = 0.0
+	coverOdd    = 0.0
 )
 
 const (

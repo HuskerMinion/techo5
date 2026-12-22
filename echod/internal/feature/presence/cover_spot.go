@@ -15,10 +15,12 @@ package presence
 // All eight such covers were seen, three of them with the screen at 10%. A cover of ten seconds, leaning
 // in, a wave, taps, swipes, two light switches and a hand held 10 cm away were not: the brightest square
 // was 3 to 29 under a hand on the lens, 42 and up under the one 10 cm away, and over 130 with the light
-// out. In a dark room a cover cannot be seen.
+// out. In a dark room a cover cannot be seen, in a dim one it may not be, and a light put out for a few
+// seconds in a room where nothing else shines could count.
 const (
 	coverVsRoom = 0.6
 	coverLit    = 0.06
+	coverOdd    = 1.5 // seconds the picture is not the room before it is taken for a new one
 
 	coverDark        = 0.5  // share of the room's brightness under which the picture has gone dark
 	coverDarkRoom    = 20.0 // a room darker than this has no light for a hand to take
