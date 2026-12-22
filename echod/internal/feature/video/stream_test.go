@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -562,5 +563,28 @@ func TestExternalPlayRefusedDuringSeekWait(t *testing.T) {
 	f.StopID(id)
 	if st := f.State(); st.Waiting {
 		t.Fatalf("wait not ended by StopID: %+v", st)
+	}
+}
+
+// A demuxer that ends with nothing out (an ffmpeg without the filters, as v1.6.86 shipped) ends the stream
+// with what it said, not with "EOF".
+func TestPlayStreamSaysWhyTheDemuxerEnded(t *testing.T) {
+	f := hwFake(t, "nofilter", &fakeHW{}, nil)
+	ended := make(chan struct{})
+	var endErr error
+	if _, err := f.PlayStream(StreamRequest{
+		Codec: "h264", Container: "fmp4", Width: 854, Height: 480, FPS: 30,
+		Input: io.NopCloser(bytes.NewReader([]byte("ftypmoov"))),
+		OnEnd: func(_ uint64, err error, _ bool) {
+			endErr = err
+			close(ended)
+		},
+	}); err != nil {
+		t.Fatalf("PlayStream: %v", err)
+	}
+	<-ended
+	f.runs.Wait()
+	if endErr == nil || !strings.Contains(endErr.Error(), "Bitstream filter not found") {
+		t.Fatalf("OnEnd err = %v, want what the demuxer said", endErr)
 	}
 }

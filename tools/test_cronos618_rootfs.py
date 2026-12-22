@@ -271,6 +271,10 @@ class GpuAndVideoInRootfs(unittest.TestCase):
         f64 = re.search(r'^([a-z0-9|]+)\)\n\tF64=', src, re.M)
         self.assertIsNotNone(f64, 'the ffmpeg64 case branch moved')
         self.assertIn('cronos618', f64.group(1).split('|'))
+        # An ffmpeg that cannot unpack a stream for the decoder stops the build, before it is copied.
+        m = re.search(r'if \[ "\$board" = cronos618 \] && ! \{ grep -aq h264_mp4toannexb "\$F64" && grep -aq hevc_mp4toannexb "\$F64"; \}; then\n'
+                      r'\t\techo "[^"]*" >&2; exit 1\n\tfi\n\tcp "\$F64"', src)
+        self.assertIsNotNone(m, 'an old ffmpeg no longer stops the build')
         gpu = re.search(r'^if (.*); then\n\tG=\$ROOT/bin/techo5-gpu-arm M=\$ROOT/bin/techo5-mesa-arm\.tar\.gz', src, re.M)
         self.assertIsNotNone(gpu, 'the panfrost Mesa branch moved')
         self.assertIn('"$board" = cronos618', gpu.group(1))

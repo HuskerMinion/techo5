@@ -168,6 +168,10 @@ func (s *session) playStream() (error, bool) {
 
 	r.mkv = NewMKVReader(dec.video)
 	if err := r.mkv.Header(); err != nil {
+		if errors.Is(err, io.EOF) && s.ctx.Err() == nil {
+			<-dec.done // it ended with nothing out: what it said is why
+			err = dec.why()
+		}
 		return err, false
 	}
 	if (r.codec == vdec.H264) != (r.mkv.Codec() == codecAVC) {

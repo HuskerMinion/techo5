@@ -57,6 +57,9 @@ func fakeFFmpeg() {
 		// The hardware path's demuxer: packets in Matroska on fd 3 (or what is not Matroska).
 		if v := os.Getenv("TECHO5_FAKE_MKV"); v == "silent" {
 			select {} // says nothing, ever
+		} else if v == "nofilter" {
+			os.Stderr.WriteString("Error opening output files: Bitstream filter not found\n")
+			os.Exit(8)
 		} else if v == "garbage" {
 			_, _ = video.Write([]byte("this is not matroska, not at all, no"))
 		} else {

@@ -317,7 +317,12 @@ func (s *session) run(insecure bool) {
 		src.end()
 		soundTurns.Unlock()
 	}
-	s.ended(s, s.scrub(err), itself)
+	err = s.scrub(err)
+	if s.stream && err != nil {
+		// The add-on is told "error" and plays it itself, and nothing on the screen says so.
+		slog.Warn("video: the hardware stream failed", "id", s.id, "err", err)
+	}
+	s.ended(s, err, itself)
 }
 
 // aspect0 is how the session's picture takes the screen.

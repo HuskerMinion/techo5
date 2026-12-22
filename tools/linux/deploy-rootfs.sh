@@ -159,6 +159,10 @@ athena|skylight|thinksmart|cronos618)
 	[ -e "$F64" ] || { echo "bin/techo5-ffmpeg-arm64 is missing: build it with tools/linux/build-ffmpeg-arm64.sh (in WSL); the $board image carries it" >&2; exit 1; }
 	# An ELF64 for AArch64 (e_machine 183) with no interpreter: nothing of the 32-bit userspace can be linked.
 	[ "$(od -An -tx1 -j4 -N1 "$F64" | tr -d ' ')" = 02 ] && [ "$(od -An -tu2 -j18 -N2 "$F64" | tr -d ' ')" = 183 ] 		&& ! grep -q 'ld-musl-\|ld-linux-' "$F64" 		|| { echo "bin/techo5-ffmpeg-arm64 is not a static aarch64 binary: build it with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
+	# cronos618's hardware video is unpacked by it: v1.6.85 and v1.6.86 carried a build from before these filters.
+	if [ "$board" = cronos618 ] && ! { grep -aq h264_mp4toannexb "$F64" && grep -aq hevc_mp4toannexb "$F64"; }; then
+		echo "bin/techo5-ffmpeg-arm64 is an old build with no h264_mp4toannexb or hevc_mp4toannexb: build it with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1
+	fi
 	cp "$F64" "$STAGE/bin/techo5-ffmpeg64"
 	echo "== ffmpeg64: sha256 $(sha256sum "$F64" | cut -d' ' -f1)"
 	;;
