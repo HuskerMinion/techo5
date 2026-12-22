@@ -42,6 +42,7 @@ Checks:
 import argparse
 import importlib.util
 import os
+import re
 import struct
 import sys
 import zlib
@@ -322,6 +323,84 @@ SYSTEM_FORBIDDEN_CODE = (
     "sh -i", "sh -l", "/dev/console", "authorized_keys", "ssh-", "BEGIN ", "init=/bin/sh",
     "usb_gadget", "configfs",
 )
+
+
+# The CPU supply's VSEL line (GPIO 34, MT8163_PIN_34_KPROW1__FUNC_GPIO34) and the boards whose trees must put
+# it in GPIO mode: a gpio-hog sets its level and direction only (MT8163 adds the pin range after hogs run).
+VPROC_VSEL_GPIO = 34
+VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)
+VSEL_PIN_STATE_BOARDS = ("rook",)
+
+
+def node_available(fdt, path):
+    """Whether the kernel sees the node: neither it nor any parent has a status other than okay."""
+    parts = [p for p in path.split("/") if p]
+    for n in range(len(parts) + 1):
+        st = fdt.get("/" + "/".join(parts[:n]), {}).get("status")
+        if st is not None and st.split(b"\0")[0] not in (b"okay", b"ok"):
+            return False
+    return True
+
+
+def pin_controllers(fdt):
+    return [p for p, v in fdt.items() if b"mediatek,mt8163-pinctrl" in v.get("compatible", b"").split(b"\0")]
+
+
+def pin_state_uses(fdt, pio, pin):
+    """(consumer, property, pin group) for every available node whose pin state names the pin."""
+    states = {v["phandle"]: p for p, v in fdt.items() if p.rsplit("/", 1)[0] == pio and "phandle" in v}
+    uses = []
+    for path, props in fdt.items():
+        if not node_available(fdt, path):
+            continue
+        for name, value in props.items():
+            if not re.fullmatch(r"pinctrl-[0-9]+", name):
+                continue
+            for at in range(0, len(value) - 3, 4):
+                state = states.get(value[at:at + 4])
+                for sub, sprops in fdt.items():
+                    mux = sprops.get("pinmux", b"")
+                    if state is not None and sub.startswith(state + "/") and pin in [
+                            struct.unpack_from(">I", mux, m)[0] >> 8 for m in range(0, len(mux) - 3, 4)]:
+                        uses.append((path, name, sub))
+    return uses
+
+
+def pin_held_high(fdt, pio, uses, pinmux, is_consumer):
+    """Whether uses is one default state of a device is_consumer accepts (never the pin controller itself:
+    pinctrl-mtk-common would set the level through a gpio_chip it has not made yet) that puts the pin, and
+    nothing else, in GPIO mode, output high."""
+    if len(uses) != 1:
+        return False
+    consumer, name, sub = uses[0]
+    cprops, sprops = fdt[consumer], fdt[sub]
+    return (consumer != pio and name == "pinctrl-0" and cprops.get("pinctrl-names") == b"default\0"
+            and is_consumer(cprops) and sprops["pinmux"] == pinmux
+            and "output-high" in sprops and "output-low" not in sprops and "input-enable" not in sprops)
+
+
+def uses_text(uses):
+    return ", ".join("%s %s -> %s" % u for u in uses) or "no pin state"
+
+
+def vsel_pin_errors(idx, fdt, board):
+    """A board of VSEL_PIN_STATE_BOARDS must put the SYM827's VSEL line in GPIO mode, output high, by a
+    default pin state on the SYM827's own node, applied before its driver probes. With the pin left in
+    another function the CPU stays on VSEL0 while the driver changes VSEL1."""
+    regs = [(p, v) for p, v in fdt.items() if b"silergy,sym827" in v.get("compatible", b"").split(b"\0")]
+    if board not in VSEL_PIN_STATE_BOARDS or not regs:
+        return []
+    if len(regs) != 1:
+        return ["DTB[%d] has %d SYM827 CPU supply nodes, expected 1" % (idx, len(regs))]
+    path, props = regs[0]
+    pios = pin_controllers(fdt)
+    if len(pios) != 1:
+        return ["DTB[%d] GPIO %d: %d pin controllers, expected 1" % (idx, VPROC_VSEL_GPIO, len(pios))]
+    uses = pin_state_uses(fdt, pios[0], VPROC_VSEL_GPIO)
+    if node_available(fdt, path) and pin_held_high(fdt, pios[0], uses, VPROC_PINMUX, lambda c: c is props):
+        return []
+    return ["DTB[%d] GPIO %d (SYM827 VSEL) is not put in GPIO mode, output high, by one pin state on %s: %s"
+            % (idx, VPROC_VSEL_GPIO, path, uses_text(uses))]
 
 
 def system_code_errors(name, text):
@@ -733,6 +812,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             for idx, blob in enumerate(dtb_blobs):
                 fdt = parse_fdt_props(blob)
                 check_common_fdt(idx, fdt)
+                errors.extend(vsel_pin_errors(idx, fdt, eff_board))
                 if eff_board == "rook":
                     want(fdt.get("/memory", {}).get("device_type") == b"memory\0",
                          "DTB[%d] missing exact /memory node for stock rook LK" % idx)
