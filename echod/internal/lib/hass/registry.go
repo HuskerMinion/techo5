@@ -89,29 +89,44 @@ func (l *Live) DisplayListing(ctx context.Context) ([]Registered, error) {
 
 // Registries is the house's areas, floors, devices and entities.
 func (l *Live) Registries(ctx context.Context) (areas []Area, floors []Floor, devices []Device, entities []Registered, err error) {
-	get := func(kind string, into any) error {
-		raw, err := l.Call(ctx, map[string]any{"type": kind})
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal(raw, into)
-	}
-	if err = get("config/area_registry/list", &areas); err != nil {
+	if err = l.list(ctx, "config/area_registry/list", &areas); err != nil {
 		return
 	}
 	// Older Home Assistant has no floors; the areas stand without them.
-	_ = get("config/floor_registry/list", &floors)
-	if err = get("config/device_registry/list", &devices); err != nil {
+	_ = l.list(ctx, "config/floor_registry/list", &floors)
+	if err = l.list(ctx, "config/device_registry/list", &devices); err != nil {
 		return
 	}
 	var display struct {
 		Entities []Registered `json:"entities"`
 	}
-	if err = get("config/entity_registry/list_for_display", &display); err != nil {
+	if err = l.list(ctx, "config/entity_registry/list_for_display", &display); err != nil {
 		return
 	}
 	entities = display.Entities
 	return
+}
+
+// AreasAndDevices is the area and device registries alone: for a caller that wants to know which area
+// a device is in, without the floors or the entity listing Registries reads too, which in a large house
+// is by far the biggest of them.
+func (l *Live) AreasAndDevices(ctx context.Context) (areas []Area, devices []Device, err error) {
+	if err = l.list(ctx, "config/area_registry/list", &areas); err != nil {
+		return nil, nil, err
+	}
+	if err = l.list(ctx, "config/device_registry/list", &devices); err != nil {
+		return nil, nil, err
+	}
+	return areas, devices, nil
+}
+
+// list reads one of Home Assistant's registries, by its list command, into into.
+func (l *Live) list(ctx context.Context, kind string, into any) error {
+	raw, err := l.Call(ctx, map[string]any{"type": kind})
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, into)
 }
 
 // RegistryEntity is an entity as the full entity registry lists it, with the device it belongs to and the

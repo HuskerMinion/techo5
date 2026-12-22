@@ -344,7 +344,7 @@ func hereArea(ctx context.Context, live *hass.Live) string {
 	if mac == "" {
 		return ""
 	}
-	areas, _, devices, _, err := live.Registries(ctx)
+	areas, devices, err := live.AreasAndDevices(ctx)
 	if err != nil {
 		slog.Debug("dashboard: asking Home Assistant which area this device is in", "err", err)
 		return ""
