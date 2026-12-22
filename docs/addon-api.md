@@ -796,7 +796,8 @@ every limit; a patch of an id the scene does not have is `bad_request`.
 
 `screen.open` asks for the add-on's page to be brought up, in answer to somebody: so "start cooking"
 opens the recipe. It is allowed only for 5 seconds after a person asked something of the add-on, which
-is one of its commands sent to it (from Home Assistant, by voice, or by its button), or a tap on its
+is one of its commands sent to it (from Home Assistant, by voice, or by its button), one of its switch
+or text entities set from Home Assistant (a text from TECHO5 after v1.6.86), or a tap on its
 tile, its card or one of its blocks (a command that comes during a voice turn keeps that window open
 until the turn ends, at most 30 seconds, and it starts again when the voice goes back to `idle`);
 at any other time it is answered `busy`, and nothing is brought

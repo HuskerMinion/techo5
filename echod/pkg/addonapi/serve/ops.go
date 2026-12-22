@@ -866,12 +866,20 @@ func (s *Server) Test(ctx context.Context, id string, values map[string]any) (bo
 
 // EntityCommand tells an add-on Home Assistant set one of its entities or pressed one of its buttons.
 // A switch turned on or off from Home Assistant is Home Assistant asking the add-on, so for a moment
-// it may bring its page up or hold the screen (screen.open, screen.hold), as a command allows.
+// it may bring its page up or hold the screen (screen.open, screen.hold), as a command allows. A text
+// set from Home Assistant allows bringing the page up, and never holding the screen.
 func (s *Server) EntityCommand(id string, ev addonapi.EntityCommand) {
 	if g, ok := s.Grant(id); ok {
-		if ent, found := addonapi.FindEntity(g.Entities, ev.ID); found && ent.Domain == addonapi.DomainSwitch {
-			if _, isBool := ev.State.(bool); isBool {
-				s.homeAsked(id)
+		if ent, found := addonapi.FindEntity(g.Entities, ev.ID); found {
+			switch ev.State.(type) {
+			case bool:
+				if ent.Domain == addonapi.DomainSwitch {
+					s.homeAsked(id)
+				}
+			case string:
+				if ent.Domain == addonapi.DomainText {
+					s.textAsked(id)
+				}
 			}
 		}
 	}

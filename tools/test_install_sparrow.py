@@ -676,6 +676,12 @@ class UserNamespace(unittest.TestCase):
             self.assertNotIn('AppArmor', self.said(1, v))
             self.assertIn('user namespaces', self.said(1, v))
 
+    def test_a_computer_without_unshare_is_told_what_to_install(self):
+        with mock.patch.object(ins.subprocess, 'run', side_effect=FileNotFoundError('unshare')):
+            with self.assertRaises(techo5lib.Fail) as caught:
+                ins.check_userns()
+        self.assertIn('util-linux', str(caught.exception))
+
 
 class Ext4Reader(unittest.TestCase):
     def test_files_read_back_from_each_kind_of_image(self):

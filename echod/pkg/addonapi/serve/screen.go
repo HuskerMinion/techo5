@@ -918,6 +918,17 @@ func (s *Server) homeAsked(id string) {
 	s.mu.Unlock()
 }
 
+// textAsked is Home Assistant setting one of the add-on's text entities: for
+// addonapi.ScreenOpenWindow after it the add-on may bring its page up (screen.open) to show what was
+// written. It never allows holding the screen (homeAsked) or media during quiet hours (Asked).
+func (s *Server) textAsked(id string) {
+	s.mu.Lock()
+	if a := s.addons[id]; a != nil {
+		a.screen.askedAt = s.Now()
+	}
+	s.mu.Unlock()
+}
+
 func (s *Server) finishVoiceAsks() {
 	s.mu.Lock()
 	now := s.Now()
