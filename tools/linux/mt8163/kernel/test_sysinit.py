@@ -28,6 +28,8 @@ PIN_LEN = 30962
 # The Echo Spot's (rook) program: i2s_to_spi_6ch_v183.bin, an iCE40UL1K bitstream.
 ROOK_SHA = "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8"
 ROOK_LEN = 30964
+CHK_SHA = "d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145"
+CHK_LEN = 30961
 
 
 def load(name, path):
@@ -147,7 +149,7 @@ def test_extract_and_install() -> None:
 
 
 def board_check(init: str) -> None:
-    """The release init's board check, run: /board cronos or rook, and the device tree's compatible agrees."""
+    """The release init's board check, run: /board cronos, checkers or rook, and the device tree's compatible agrees."""
     blk = init[init.index("# Board check:"):init.index("# Partitions by name")]
     with tempfile.TemporaryDirectory(prefix="techo5-board-") as td:
         bf, cf = Path(td) / "board", Path(td) / "compatible"
@@ -165,12 +167,15 @@ def board_check(init: str) -> None:
 
         assert run(b"cronos\n", b"amazon,cronos\0mediatek,mt8163\0") == "OK cronos"
         assert run(b"rook\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
+        assert run(b"checkers\n", b"amazon,checkers\0mediatek,mt8163\0") == "OK checkers"
+        assert "not a checkers" in run(b"checkers\n", b"amazon,cronos\0mediatek,mt8163\0")
+        assert "not a cronos" in run(b"cronos\n", b"amazon,checkers\0mediatek,mt8163\0")
         assert run(b"rook\r\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
         assert "not a rook" in run(b"rook\n", b"amazon,cronos\0mediatek,mt8163\0")
         assert "not a cronos" in run(b"cronos\n", b"amazon,rook\0mediatek,mt8163\0")
-        assert "for cronos or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
+        assert "for cronos, checkers or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
         assert "image says: nothing" in run(None, b"amazon,cronos\0")
-        assert "for cronos or rook" in run(b"\n", b"amazon,cronos\0")
+        assert "for cronos, checkers or rook" in run(b"\n", b"amazon,cronos\0")
 
 
 def test_init_static_and_lib() -> None:
@@ -208,7 +213,7 @@ def test_init_static_and_lib() -> None:
         assert code.index(a) < code.index(b), f"{a} must come before {b}"
     assert "/run/wdt.hb" in code and "WDT_STALL_MAX" in code
     # the board: cronos or rook, from /board, and the device tree must say the same
-    assert "cronos|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
+    assert "cronos|checkers|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
     # the Spot's radios get their nudge after the firmware view and the userdata release, before the hand-over;
     # only on the Spot
     for a, b in (("sl_stage_fw", "sl_rook_radios"), ('blockdev --setrw "$DATA_DEV"', "sl_rook_radios"),
@@ -250,8 +255,24 @@ def test_init_static_and_lib() -> None:
             if dep:
                 (m / "modules.dep").write_text("")
 
+        board_f = Path(td) / "board"
+        board_f.write_text("cronos\n")
+
+        def lib_at(name, board, extra=()):
+            """The library with /board pointed at a file in the temp tree."""
+            txt = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+            assert "head -n 1 /board " in txt
+            txt = txt.replace("head -n 1 /board ", f"head -n 1 {board} ")
+            for a, b in extra:
+                txt = txt.replace(a, b)
+            lp = Path(td) / name
+            lp.write_text(txt)
+            return lp
+
+        lib_c = lib_at("lib-cronos.sh", board_f)
+
         def run(expect_ok):
-            sh = (f'uname() {{ case "$1" in -v) echo "$KB";; *) echo 6.18.56-test;; esac; }}\nKB="{KBV[0]}"\nlog() {{ :; }}\n. {lib_p}\n'
+            sh = (f'uname() {{ case "$1" in -v) echo "$KB";; *) echo 6.18.56-test;; esac; }}\nKB="{KBV[0]}"\nlog() {{ :; }}\n. {lib_c}\n'
                   f'if sl_slot_check "{root}"; then echo OK; else echo "NO: $SL_WHY"; fi\n')
             r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
             ok = r.stdout.startswith("OK")
@@ -298,9 +319,7 @@ def test_init_static_and_lib() -> None:
                 (chose / "active618").write_text(active + "\n")
 
         def pick():
-            lib2 = (HERE / "sysinit" / "sysinit-lib.sh").read_text().replace("/store/", f"{chose}/")
-            lp = Path(td) / "lib2.sh"
-            lp.write_text(lib2)
+            lp = lib_at("lib2.sh", board_f, extra=(("/store/", f"{chose}/"),))
             sh = (f'uname() {{ case "$1" in -v) echo "#1 SMP PREEMPT x";; *) echo 6.18.56-test;; esac; }}\nlog() {{ :; }}\n. {lp}\n'
                   'if sl_choose_slot; then echo "$SL_SLOT_NAME"; else echo "NONE: $SL_WHY"; fi\n')
             return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
@@ -324,12 +343,12 @@ def test_init_static_and_lib() -> None:
         f = Path(td) / "f.bin"
         f.write_bytes(bits)
         pin = f'SL_FPGA_LEN={len(bits)}\nSL_FPGA_SHA={hashlib.sha256(bits).hexdigest()}\n'
-        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_c}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
         assert r.stdout.strip() == "OK", r
         f.write_bytes(bits[:-1] + b"?")
-        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_c}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
         assert r.stdout.strip() == "NO", r
-        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\nsl_fpga_ok {Path(td) / "missing"} && echo OK || echo NO'], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_c}\nsl_fpga_ok {Path(td) / "missing"} && echo OK || echo NO'], capture_output=True, text=True)
         assert r.stdout.strip() == "NO"
 
     # system mode in the trial init: after restore-first, supervised, window kept, no reboot command
@@ -346,6 +365,36 @@ def test_init_static_and_lib() -> None:
         assert needle in sm, f"system mode lost: {needle}"
     assert "slotctl" not in sm and "/store/slots/a" not in sm and "/store/slots/b" not in sm
     assert 'kill -9 "$SYS_PID"' in b, "cleanup_and_reboot must stop the system supervisor"
+    with tempfile.TemporaryDirectory(prefix="techo5-boards-") as td:
+        td = Path(td)
+        board = td / "board"
+        txt = lib.replace("head -n 1 /board ", f"head -n 1 {board} ")
+        (td / "lib.sh").write_text(txt)
+
+        def load_lib(board_text):
+            if board_text is None:
+                board.unlink(missing_ok=True)
+            else:
+                board.write_text(board_text)
+            sh = (f'if . {td}/lib.sh; then echo "OK|$SL_FPGA_NAME|$SL_FPGA_LEN|$SL_FPGA_SHA|$SL_ROOTFS_KEY|$SL_FPGA_HOW";\n'
+                  'else echo "NO|$SL_WHY"; type sl_stage_fw >/dev/null 2>&1 && echo defined; echo "${SL_FPGA_SHA}${SL_ROOTFS_KEY}"; fi')
+            return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
+
+        # one case per board, each with its own values
+        assert load_lib("cronos\n") == f"OK|i2s_to_spi_4ch_v208.bin|{PIN_LEN}|{PIN_SHA}|arm-cronos618|install-fpga-fw.sh"
+        assert load_lib("checkers\n") == (f"OK|i2s_to_spi_4ch_v193.bin|{CHK_LEN}|{CHK_SHA}|arm-checkers618|"
+                                          "install-fpga-fw.sh --board checkers")
+        assert load_lib("rook\n") == (f"OK|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|"
+                                      "install-fpga-fw.sh --board rook")
+        # an unknown or empty board: a status, a reason, no values, no functions, never cronos's
+        for b in ("crown\n", "", "\n", None, "rookx\n", "checkersx\n"):
+            out = load_lib(b)
+            assert out.startswith("NO|unknown board") and "defined" not in out and "618" not in out.split("(expected")[0], (b, out)
+            assert len(out.splitlines()) == 1, (b, out)
+    # every caller checks that status: the release init stops at fail(), the trial init goes back to 4.9
+    assert '. /lib/sysinit-lib.sh || fail "' in init
+    assert '. /lib/sysinit-lib.sh || cleanup_and_reboot "FALLBACK:' in sm
+    assert init.index("\nfail() {") < init.index(". /lib/sysinit-lib.sh ||")
     print("PASS: release init static rules, slot check, trial system mode wiring")
 
 
@@ -445,14 +494,13 @@ def test_rook_lib() -> None:
             assert r.returncode == 0, r.stderr
             return r.stdout
 
-        # the pin and key follow /board: rook's only with "rook"; anything else (cronos, none) keeps cronos'
+        # the pin and key follow /board: rook's only with "rook", cronos' only with "cronos"
         show = 'echo "$SL_BOARD|$SL_FPGA_NAME|$SL_FPGA_LEN|$SL_FPGA_SHA|$SL_ROOTFS_KEY|$SL_FPGA_DATA"'
         assert sh_out(lib_for("rook\n"), show).strip() == (
             f"rook|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|/data/techo5-linux/fw/i2s_to_spi_6ch_v183.bin")
         assert sh_out(lib_for("rook\r\n"), show).startswith("rook|i2s_to_spi_6ch_v183.bin|")
-        for b in ("cronos\n", "crown\n", "", None, "rookx\n"):
-            out = sh_out(lib_for(b), show).strip()
-            assert out.split("|")[1:5] == ["i2s_to_spi_4ch_v208.bin", str(PIN_LEN), PIN_SHA, "arm-cronos618"], (b, out)
+        out = sh_out(lib_for("cronos\n"), show).strip()
+        assert out.split("|")[1:5] == ["i2s_to_spi_4ch_v208.bin", str(PIN_LEN), PIN_SHA, "arm-cronos618"], out
 
         # sl_slot_check on rook: key arm-rook618, kernel release and build id; no module tree needed
         root = td / "618"

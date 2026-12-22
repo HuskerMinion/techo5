@@ -1149,7 +1149,7 @@ system_mode_main() {
 		log "REFUSED: system mode: the backup is the trial image (backup_is_trial_image_suspect); bench mode only. Rescue: cold Volume-down + fastboot of the host stock image."
 		return 0
 	fi
-	. /lib/sysinit-lib.sh
+	. /lib/sysinit-lib.sh || cleanup_and_reboot "FALLBACK: system mode: ${SL_WHY:-cannot load /lib/sysinit-lib.sh}"
 	log "SYSTEM MODE: the full system from slot $SL_SLOT_NAME, window ${LIMIT}s (touch /run/stay for more, /run/trial-exit to leave)"
 	start_usb_shell
 	if [ ! -b "$STORE_DEV" ]; then
@@ -1167,7 +1167,7 @@ system_mode_main() {
 	log "system mode: slot $SLOT ro at /rootfs ($(cat /rootfs/etc/techo5-release 2>/dev/null))"
 	mount_data || true
 	sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no MT7668 firmware in the store; Wi-Fi will not start"
-	[ "$SL_FPGA" = ok ] || cleanup_and_reboot "FALLBACK: system mode: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw (install-fpga-fw.sh from the 4.9 system)"
+	[ "$SL_FPGA" = ok ] || cleanup_and_reboot "FALLBACK: system mode: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw ($SL_FPGA_HOW, from the 4.9 system)"
 	beat
 	# Userdata goes to the rootfs's boot.sh (fsck, then read-write). The device is writable again.
 	if [ "$DATA_READY" = 1 ]; then
