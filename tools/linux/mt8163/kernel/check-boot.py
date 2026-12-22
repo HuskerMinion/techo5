@@ -115,6 +115,9 @@ CPU_ENABLE_METHOD = b"mediatek,mt8163-smp\0"
 # The CPU supply (vproc_errors).
 VPROC_MIN_UV, VPROC_MAX_UV = 1150000, 1300000
 VPROC_VSEL_GPIO = 34
+VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)  # MT8163_PIN_34_KPROW1__FUNC_GPIO34
+# The boards whose trees must also put the pin in GPIO mode: a gpio-hog sets its level and direction only.
+VSEL_PIN_STATE_BOARDS = ("checkers",)
 
 # The speaker amplifier enable of the RT5616 Shows (amp_errors): GPIO 35, low is ON.
 AMP_BOARDS = ("checkers", "crown")
@@ -372,11 +375,57 @@ def hog_holds_high(fdt, pin):
             and "output-high" in props and "output-low" not in props and "input" not in props)
 
 
-def vproc_errors(idx, fdt):
+def pin_controllers(fdt):
+    return [p for p, v in fdt.items() if b"mediatek,mt8163-pinctrl" in v.get("compatible", b"").split(b"\0")]
+
+
+def pin_state_uses(fdt, pio, pin):
+    """(consumer, property, pin group) for every available node whose pin state names the pin."""
+    states = {v["phandle"]: p for p, v in fdt.items() if p.rsplit("/", 1)[0] == pio and "phandle" in v}
+    uses = []
+    for path, props in fdt.items():
+        if not node_available(fdt, path):
+            continue
+        for name, value in props.items():
+            if not re.fullmatch(r"pinctrl-[0-9]+", name):
+                continue
+            for at in range(0, len(value) - 3, 4):
+                state = states.get(value[at:at + 4])
+                for sub, sprops in fdt.items():
+                    mux = sprops.get("pinmux", b"")
+                    if state is not None and sub.startswith(state + "/") and pin in [
+                            struct.unpack_from(">I", mux, m)[0] >> 8 for m in range(0, len(mux) - 3, 4)]:
+                        uses.append((path, name, sub))
+    return uses
+
+
+def pin_held_high(fdt, pio, uses, pinmux, is_consumer):
+    """Whether uses is one default state of a device is_consumer accepts (never the pin controller itself:
+    pinctrl-mtk-common would set the level through a gpio_chip it has not made yet) that puts the pin, and
+    nothing else, in GPIO mode, output high."""
+    if len(uses) != 1:
+        return False
+    consumer, name, sub = uses[0]
+    cprops, sprops = fdt[consumer], fdt[sub]
+    return (consumer != pio and name == "pinctrl-0" and cprops.get("pinctrl-names") == b"default\0"
+            and is_consumer(cprops) and sprops["pinmux"] == pinmux
+            and "output-high" in sprops and "output-low" not in sprops and "input-enable" not in sprops)
+
+
+def uses_text(uses):
+    return ", ".join("%s %s -> %s" % u for u in uses) or "no pin state"
+
+
+def vproc_errors(idx, fdt, board=None):
     """The CPU supply as Amazon's 4.9 runs it on every MT8163 Echo: the SYM827's VSEL pin (GPIO 34) held
     high, so VSEL1 is the run register (fcs,suspend-voltage-selector 0 leaves VSEL0 for sleep), and a
     range of 1.15 to 1.30 V, Amazon's own operating points. With the selector the other way round the
-    kernel writes the register the chip is not using, and the CPU changes speed at a voltage nobody set."""
+    kernel writes the register the chip is not using, and the CPU changes speed at a voltage nobody set.
+
+    On MT8163 the hog leaves the pin in whatever function the bootloader chose (the pin range is added
+    after hogs run), so for VSEL_PIN_STATE_BOARDS a default pin state on the SYM827's own node, applied
+    before its driver probes, must put it in GPIO mode, output high. Any tree that has such a state at
+    all is held to the same form."""
     errs = []
     u32 = lambda props, name: (struct.unpack(">I", props[name])[0] if len(props.get(name, b"")) == 4 else None)
     regs = [(p, v) for p, v in fdt.items() if b"silergy,sym827" in v.get("compatible", b"").split(b"\0")]
@@ -392,6 +441,15 @@ def vproc_errors(idx, fdt):
         errs.append("DTB[%d] %s (the SYM827) or a parent of it is disabled" % (idx, path))
     if not hog_holds_high(fdt, VPROC_VSEL_GPIO):
         errs.append("DTB[%d] GPIO %d (SYM827 VSEL) is not hogged high" % (idx, VPROC_VSEL_GPIO))
+    pios = pin_controllers(fdt)
+    if len(pios) != 1:
+        errs.append("DTB[%d] %d pin controllers, expected 1" % (idx, len(pios)))
+    else:
+        uses = pin_state_uses(fdt, pios[0], VPROC_VSEL_GPIO)
+        if (uses or board in VSEL_PIN_STATE_BOARDS) and not (
+                pin_held_high(fdt, pios[0], uses, VPROC_PINMUX, lambda c: c is props)):
+            errs.append("DTB[%d] GPIO %d (SYM827 VSEL) is not put in GPIO mode, output high, by one pin state "
+                        "on %s: %s" % (idx, VPROC_VSEL_GPIO, path, uses_text(uses)))
     handle = props.get("phandle")
     for cpu, cprops in fdt.items():
         if cpu.startswith("/cpus/cpu@") and (handle is None or cprops.get("proc-supply") != handle):
@@ -412,37 +470,15 @@ def amp_errors(idx, fdt, hold):
     snd = fdt.get("/sound", {})
     if "amzn,active-low-extamp-switch" not in snd:
         err("/sound has no amzn,active-low-extamp-switch")
-    pios = [p for p, v in fdt.items() if b"mediatek,mt8163-pinctrl" in v.get("compatible", b"").split(b"\0")]
+    pios = pin_controllers(fdt)
     if len(pios) != 1:
         err("%d pin controllers, expected 1" % len(pios))
         return errs
     pio = pios[0]
-    states = {v["phandle"]: p for p, v in fdt.items() if p.rsplit("/", 1)[0] == pio and "phandle" in v}
-    uses = []  # (consumer, property, pin group) for every available node whose pin state names the pin
-    for path, props in fdt.items():
-        if not node_available(fdt, path):
-            continue
-        for name, value in props.items():
-            if not re.fullmatch(r"pinctrl-[0-9]+", name):
-                continue
-            for at in range(0, len(value) - 3, 4):
-                state = states.get(value[at:at + 4])
-                for sub, sprops in fdt.items():
-                    mux = sprops.get("pinmux", b"")
-                    if state is not None and sub.startswith(state + "/") and AMP_GPIO in [
-                            struct.unpack_from(">I", mux, m)[0] >> 8 for m in range(0, len(mux) - 3, 4)]:
-                        uses.append((path, name, sub))
-    ok = len(uses) == 1
-    if ok:
-        consumer, name, sub = uses[0]
-        cprops, sprops = fdt[consumer], fdt[sub]
-        # not the controller itself: pinctrl-mtk-common would set the level through a gpio_chip it has not made yet
-        ok = (consumer != pio and name == "pinctrl-0" and cprops.get("pinctrl-names") == b"default\0"
-              and cprops.get("compatible") == b"regulator-fixed\0" and sprops["pinmux"] == AMP_PINMUX
-              and "output-high" in sprops and "output-low" not in sprops and "input-enable" not in sprops)
-    if not ok:
+    uses = pin_state_uses(fdt, pio, AMP_GPIO)
+    if not pin_held_high(fdt, pio, uses, AMP_PINMUX, lambda c: c.get("compatible") == b"regulator-fixed\0"):
         err("not held high by one pin state of its own (GPIO mode, output-high, on a regulator-fixed node): %s"
-            % (", ".join("%s %s -> %s" % u for u in uses) or "no pin state"))
+            % uses_text(uses))
     if hold:
         if not hog_holds_high(fdt, AMP_GPIO):
             err("not hogged high in a trial tree")
@@ -752,7 +788,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
 
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
-        errors.extend(vproc_errors(idx, fdt))
+        errors.extend(vproc_errors(idx, fdt, eff_board))
         for path, props in fdt.items():
             if path.startswith("/cpus/cpu@"):
                 want(

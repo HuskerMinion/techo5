@@ -2918,6 +2918,66 @@ def test_show_amp(ktree: Path, patched: Path) -> None:
     print("PASS: checkers and crown speaker amplifier held off: trial hog, pin state, release tree (real trees)")
 
 
+def test_show_vsel_pin(ktree: Path, patched: Path) -> None:
+    """checkers: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin state on the
+    SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on MT8163."""
+    pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
+    chk = load_module("mt8163_check_boot_vsel", HERE / "check-boot.py")
+    dtb = compile_board_trees(ktree, patched, "checkers")
+    if dtb is None:
+        print("SKIP: CPU supply select pin checks on the real trees (no cpp or dtc on this host)")
+        return
+    release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
+    trial = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb))]
+    for idx, fdt in enumerate(release + trial):
+        assert chk.vproc_errors(idx, fdt, "checkers") == [], chk.vproc_errors(idx, fdt, "checkers")
+
+    tree = release[0]
+    pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
+    reg = next(p for p, v in tree.items() if b"silergy,sym827" in v.get("compatible", b""))
+    state = pio + "/sym827-vsel-pins/pins"
+
+    def bad(path, key, value, why="GPIO 34"):
+        fdt = {p: dict(v) for p, v in tree.items()}
+        if value is None:
+            del fdt[path][key]
+        else:
+            fdt.setdefault(path, {})[key] = value
+        for board in ("checkers",):
+            got = chk.vproc_errors(0, fdt, board)
+            assert any(why in e for e in got), (path, key, value, got)
+
+    assert tree[state]["pinmux"] == struct.pack(">I", 34 << 8)
+    bad(state, "output-high", None)
+    bad(state, "output-low", b"")
+    bad(state, "input-enable", b"")
+    bad(state, "pinmux", struct.pack(">I", 34 << 8 | 1))        # KPROW1, not GPIO
+    bad(state, "pinmux", struct.pack(">I", 33 << 8))
+    bad(reg, "pinctrl-0", None)
+    bad(reg, "pinctrl-names", b"idle\0")
+    # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
+    bad(pio, "pinctrl-0", tree[reg]["pinctrl-0"])
+    # a second user of the pin's mux would fail its probe
+    bad("/sound", "pinctrl-1", tree[reg]["pinctrl-0"])
+    # the state on another node does not apply before the SYM827 probes
+    moved = {p: dict(v) for p, v in tree.items()}
+    moved["/sound"]["pinctrl-1"] = moved[reg].pop("pinctrl-0")
+    assert any("GPIO 34" in e for e in chk.vproc_errors(0, moved, "checkers"))
+
+    def vsel_of(blob):
+        img = pack.pack(build_synthetic_image_gz(config_bytes=build_compliant_sample_config()), blob,
+                        build_cpio_gz([(".", 0o040755, b"")]), cmdline=pack.CMDLINE, board="checkers")
+        return [e for e in chk.check(img, board="checkers") if "GPIO 34" in e]
+
+    assert vsel_of(dtb) == [], vsel_of(dtb)
+    stripped = {p: dict(v) for p, v in tree.items()}
+    del stripped[reg]["pinctrl-0"]
+    # a board whose tree has no pin state yet is not refused for it here
+    assert chk.vproc_errors(0, stripped, "cronos") == []
+    assert any("GPIO 34" in e for e in chk.vproc_errors(0, stripped, "checkers"))
+    print("PASS: checkers GPIO 34 pin state on the SYM827 node (real trees)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify Stage A1 MT8163 kernel recipe locally.")
     ap.add_argument(
@@ -2940,6 +3000,7 @@ def main() -> int:
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
+        test_show_vsel_pin(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
