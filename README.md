@@ -16,6 +16,11 @@
 </p>
 
 <p align="center">
+  <a href="https://trendshift.io/repositories/241911"><img src="https://trendshift.io/api/badge/repositories/241911" alt="TECHO5 on GitHub Trending: Repository of the Day" width="250" height="55"></a>
+  <a href="https://trendshift.io/repositories/241911"><img src="https://trendshift.io/api/badge/trendshift/repositories/241911/daily?language=Go" alt="TECHO5 on Trendshift: Go Repository of the Day" width="250" height="55"></a>
+</p>
+
+<p align="center">
   <a href="#what-it-does">What it does</a> ·
   <a href="#supported-devices">Devices</a> ·
   <a href="#install">Install</a> ·
