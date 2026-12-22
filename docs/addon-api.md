@@ -99,6 +99,7 @@ Each is one line on the consent screen, word for word:
 | `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
 | `volume.set` | Changes the volume of this device and mutes or unmutes its speaker. | `volume.set` (requires `volume1`) |
 | `weather.read` | Reads this device's weather and forecast: now, today's high and low, and the next few hours. | `weather.get`; the `weather` event (requires `weather1`) |
+| `calendar.read` | Reads the calendars this device shows: the titles and times of events now and in the next two weeks. | `calendar.get`; the `calendar` event (requires `calendar1`) |
 | `timers` | Sets timers that ring on this device (silent in quiet hours). | `timer.start`, `timer.cancel`, `timer.list` |
 | `keepawake` | Keeps the screen on while you use it. | `awake.hold`, `awake.renew`, `awake.release` |
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
@@ -2466,6 +2467,52 @@ does; an add-on does not make it fetch more. When the forecast goes stale the ad
 should treat a `weather.get` that says `available: false`, or an `updated` older than it likes, as no
 weather. Add-ons also run on Dots, which have no screen: nothing here needs one.
 
+## Calendar (`calendar1`)
+
+With `calendar.read` an add-on reads upcoming events from the calendars this device already shows, with
+or without Home Assistant. It is read only. Nothing is given about which calendar an event is on: never
+a calendar's name, entity ID, feed address, description, location or color. Events from calendars hidden
+on this screen are left out. A version that uses `calendar.read` requires `calendar1` beside `api1`, so
+a device built before `calendar1` skips the version rather than refusing the catalog. It works on every
+device family (Shows, Spot and Dots). Its consent line is an ordinary one: *Reads the calendars this
+device shows: the titles and times of events now and in the next two weeks.*
+
+```json
+{"id": "daytimer", "api": 1, "capabilities": ["calendar.read", "screen.face"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1", "calendar1"], "api": 1, "capabilities": ["calendar.read", "screen.face"], "...": "..."}
+```
+
+### calendar.get and the calendar event
+
+`calendar.get` takes `{}` and answers the upcoming events now. The `calendar` event sends the same
+again, all of it, when the device's calendar changes.
+
+```json
+{
+  "available": true,
+  "until": "2027-01-03T00:00:00-06:00",
+  "events": [
+    {"title": "Dentist", "start": "2026-12-20T15:00:00-06:00", "end": "2026-12-20T16:00:00-06:00"},
+    {"title": "Holiday", "start": "2026-12-25", "end": "2026-12-26", "all_day": true}
+  ]
+}
+```
+
+| Field | Means |
+| --- | --- |
+| `available` | `false`, with nothing else in the answer, when the device shows no calendar or has not read it yet |
+| `until` | the end of the 14 days covered, today being the first: a midnight (RFC 3339, the device's time zone) |
+| `more` | `true` when more than 50 events matched and some were left out; left out otherwise |
+| `events` | events not yet over now that begin before `until`, earliest first, at most 50. Left out when `available` is `true` and nothing is coming up |
+| `events[].title` | the event's title; left out if empty |
+| `events[].start`, `end` | for timed events, RFC 3339 in the device's time zone. For all-day events, dates (`"2006-01-02"`), with `end` the day after the last day (as in iCalendar and Home Assistant) |
+| `events[].all_day` | `true` for an all-day event; left out otherwise |
+
+The `calendar` event goes to every add-on granted `calendar.read` when the device's calendar changes, at
+most once a minute (a change inside that minute is held, and the latest one sent when it has passed),
+and never the same calendar twice in a row. The device reads its calendars again about every 15 minutes.
+Don't count on an event being sent the moment something ends: drop it yourself once its `end` passes. In Go: `Client.CalendarGet`.
+
 ## Sounds you upload (`upload1`)
 
 With `sound.upload` the owner can give an add-on sounds of their own: the add-on's card on the setup page
@@ -2881,7 +2928,8 @@ done, and takes from the keyboard what a device would send: `command NAME [JSON]
 `entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
 [CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
 `shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
-changes the fake's forecast and sends `weather`; `help` lists them all. `-settings values.json`
+changes the fake's forecast and sends `weather`; `calendar [TITLE|off]` changes the fake's calendar and
+sends `calendar`; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 

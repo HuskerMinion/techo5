@@ -118,8 +118,8 @@ func TestAStaleWeatherFlushLeavesTheNextWaitAlone(t *testing.T) {
 	if err := nextEvent(t, c, addonapi.EventWeather).Decode(new(addonapi.Weather)); err != nil {
 		t.Fatal(err)
 	}
-	r.s.WeatherChanged(sampleWeather(63)) // held again, a new wait armed
-	r.s.weatherFlush(stale)               // the old timer's callback, late
+	r.s.WeatherChanged(sampleWeather(63))                                                       // held again, a new wait armed
+	r.s.weather.flush(stale, r.s.Now, func(addonapi.Weather) { t.Error("the old timer sent") }) // the old timer's callback, late
 	noEvent(t, c, addonapi.EventWeather, 150*time.Millisecond)
 	r.s.weather.mu.Lock()
 	defer r.s.weather.mu.Unlock()

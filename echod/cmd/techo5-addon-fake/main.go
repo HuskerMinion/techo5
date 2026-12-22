@@ -95,7 +95,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	if _, ok := display.AddonScreens[draw.size]; draw.to != "" && !ok {
 		return fmt.Errorf("-size %q: the PNG is drawn for show5, show8 or spot", draw.size)
 	}
-	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw, weatherTemp: 63,
+	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw, weatherTemp: 63, calendarTitle: "Dentist",
 		state: fakeState(family), alarms: []addonapi.DeviceAlarm{}, locale: fakeLocale, radioStations: defaultFakeStations()}
 	if values != "" {
 		vb, err := os.ReadFile(values)
@@ -180,7 +180,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, videostream1 and category1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, videostream1 and category1 would be
 	if err != nil {
 		return err
 	}
@@ -262,6 +262,9 @@ type fake struct {
 	// weatherTemp is the temperature the fake's weather has now, and weatherOff is whether it has no forecast.
 	weatherTemp float64
 	weatherOff  bool
+	// calendarTitle is the title of the fake's next event, and calendarOff is whether it has no calendar.
+	calendarTitle string
+	calendarOff   bool
 	// uploadsDir is where the keyboard's upload keeps the add-on's sounds (upload.go).
 	uploadsDir string
 
@@ -644,6 +647,7 @@ const help = `the keyboard's commands:
   unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
   weather [TEMP|off]    the weather changes: a new temperature now, or no forecast (the weather event, to an add-on granted weather.read)
+  calendar [TITLE|off]  the calendar changes: a new title for the next event, or no calendar (the calendar event, to an add-on granted calendar.read)
   upload FILE           upload a WAV for the add-on, as its card on the setup page would (the uploads event, to an add-on granted sound.upload)
   unupload NAME         delete a sound uploaded for the add-on, as its card would
   uploads               list the sounds uploaded for the add-on
@@ -768,6 +772,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.wake.keys(verb, rest)
 		case "weather":
 			d.weatherKeys(rest)
+		case "calendar":
+			d.calendarKeys(rest)
 		case "upload", "unupload", "uploads":
 			d.uploadKeys(verb, rest, m)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":

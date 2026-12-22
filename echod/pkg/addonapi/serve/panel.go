@@ -264,7 +264,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		switch {
 		case !asked:
 			return nil, addonapi.Errorf(addonapi.CodeBusy,
-				"panel.take is only in answer to a person: within %v of one of the add-on's commands or switches, or a tap on its tile, its card or its page",
+				"panel.take is only in answer to a person: within %v of one of the add-on's commands, switches or texts, or a tap on its tile, its card or its page",
 				addonapi.ScreenOpenWindow)
 		case otherHolds, otherPanel, busySame:
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "another add-on is holding the screen")

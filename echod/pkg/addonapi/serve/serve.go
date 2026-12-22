@@ -147,7 +147,9 @@ type Server struct {
 	alarmsMu   sync.Mutex
 	alarmsLast []byte
 	// weather is the weather event's state (WeatherChanged).
-	weather weatherFeed
+	weather feed[addonapi.Weather]
+	// calendar is the calendar event's state (CalendarChanged).
+	calendar feed[addonapi.Calendar]
 	// Dir is where each add-on's folder is made (DefaultDir).
 	Dir    string
 	Device Device

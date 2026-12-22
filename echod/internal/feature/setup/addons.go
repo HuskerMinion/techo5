@@ -131,6 +131,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapDeviceState:      "web_addon_cap_device_state",
 	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
 	addonapi.CapWeatherRead:      "web_addon_cap_weather_read",
+	addonapi.CapCalendarRead:     "web_addon_cap_calendar_read",
 	addonapi.CapSoundUpload:      "web_addon_cap_sound_upload",
 }
 

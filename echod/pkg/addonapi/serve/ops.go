@@ -79,6 +79,7 @@ var needs = map[string]string{
 	addonapi.OpDeviceStatus:       addonapi.CapDeviceState,
 	addonapi.OpAlarmsList:         addonapi.CapAlarmsRead,
 	addonapi.OpWeatherGet:         addonapi.CapWeatherRead,
+	addonapi.OpCalendarGet:        addonapi.CapCalendarRead,
 	addonapi.OpUploadsList:        addonapi.CapSoundUpload,
 	addonapi.OpMicStart:           addonapi.CapMicListen,
 	addonapi.OpMicStop:            addonapi.CapMicListen,
@@ -413,6 +414,12 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 			return nil, err
 		}
 		return s.weatherGet()
+
+	case addonapi.OpCalendarGet:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		return s.calendarGet()
 
 	case addonapi.OpUploadsList:
 		if err := args(req, &addonapi.None{}); err != nil {
