@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 )
@@ -164,18 +165,22 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	vendorWakeSaveWordsLine(w, held, token)
 }
 
-// vendorWakeSaveWordsLine offers the words this device holds besides Alexa as a word file for the owner's
-// other Echo devices (vendorWakeSaveWords).
+// vendorWakeSaveWordsLine names the words this device holds besides Alexa and offers them as a word file for
+// the owner's other Echo devices (vendorWakeSaveWords). It is the one place that shows a word that came from
+// another Echo's file: the list of a Dot's own Fire OS leaves those out (#1162).
 func vendorWakeSaveWordsLine(w http.ResponseWriter, held []string, token string) {
 	q := url.Values{"token": {vendorWakeToken(token)}}
+	var names []string
 	for _, word := range held {
 		if word != "ALEXA" {
 			q.Add("word", word)
+			names = append(names, vendorwake.PhraseFor(word))
 		}
 	}
 	if !q.Has("word") {
 		return
 	}
-	fmt.Fprintf(w, `<p class="note"><a href="/setup/vendor-wake/words/save?%s" download>%s</a><br>%s</p>`,
-		html.EscapeString(q.Encode()), html.EscapeString(tr("web_vw_save_words")), html.EscapeString(tr("web_vw_save_note")))
+	fmt.Fprintf(w, `<p class="note" id="vwheld"><strong>%s</strong><br>
+	 <a href="/setup/vendor-wake/words/save?%s" download>%s</a><br>%s</p>`,
+		html.EscapeString(strings.Join(names, ", ")), html.EscapeString(q.Encode()), html.EscapeString(tr("web_vw_save_words")), html.EscapeString(tr("web_vw_save_note")))
 }

@@ -34,6 +34,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -439,7 +440,7 @@ func (f *Feature) send(m Message) {
 	}
 	m.From = config.Get().Device.Name
 	peers := Peers()
-	slog.Info("announcing", "text", m.Text, "seconds", seconds(m.Voice), "to", len(peers))
+	slog.Info("announcing", "text", activity.Said(m.Text), "seconds", seconds(m.Voice), "to", len(peers))
 	deliver(word, peers, m)
 	f.show(m)
 }

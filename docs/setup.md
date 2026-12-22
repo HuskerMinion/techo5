@@ -2190,7 +2190,10 @@ So does a Dot that no longer has Fire OS.
 
 #### Getting the engine onto a Show or Spot
 
-You need one of these, for this exact model:
+The engine has to come from this exact model. Extra words don't: they can come from another Echo's file
+later ([Other Amazon wake words](#other-amazon-wake-words)).
+
+For the engine, you need one of these:
 
 - the Fire OS backup made when you installed TECHO5 (the installer's backup, or a TWRP backup), or
 - Amazon's full update file for this model (`update-kindle-<model>-….bin`). Where you get it is up to
@@ -2216,6 +2219,13 @@ page open and the computer awake until it says **Done**.
 Your file may hold more words than Alexa, like Amazon, Computer or Echo. After reading it, the page lists
 them with tick boxes. Tick the ones you want and they get copied along with the engine. Each one shows
 up as its own choice, like **Amazon (Amazon's engine)**.
+
+**Your file has no other words?** An Echo Dot's file usually holds only Alexa. Once the Dot has Amazon's
+engine, choose the full update file of an Echo Show instead, on the Dot's own setup page. Only the words
+you tick are copied; nothing else in the file is used. Someone put Computer on an Echo Dot 3 this way.
+
+The words on the device are listed above **Save these wake words to this computer**. You pick one as the
+wake word in Home Assistant.
 
 Have words on one Echo that another doesn't? Use **Save these wake words to this computer** on the first
 one. That saves a small word file (no engine in it). Then choose that file on the other Echo, once it has
@@ -3732,8 +3742,7 @@ the setup connection; try again once Wi-Fi setup has finished.
 Tested on a Show 8 (1st gen, crown) and an Echo Dot 2nd gen (biscuit). It should work on the other
 boards whose Bluetooth is the daemon's — checkers, cronos, athena, the ThinkSmart View, the Spot, the
 Echo 2nd gen, the Dot 3rd gen, the Echo Input and the Echo Dot 5th gen — but not on the Panel, whose
-Bluetooth is Android's, and not on an Echo Dot 4th gen on the 4.9 system, which has no Bluetooth. The
-Skylight and an Echo Dot 4th gen on Linux 6.18 have not been tried.
+Bluetooth is Android's. The Skylight and the Echo Dot 4th gen have not been tried.
 
 ## More
 

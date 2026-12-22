@@ -3,9 +3,8 @@
 package display
 
 import (
-	"log/slog"
-
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 )
 
 // The Quiet hours row, beside the sleep timer on Sound & Voice.
@@ -53,12 +52,10 @@ func quietLabels() []string {
 	return out
 }
 
-// chooseQuiet puts the i'th preset in force.
+// chooseQuiet puts the i'th preset in force, as Home Assistant does, so its select follows. Its
+// choices are the presets in the same order.
 func chooseQuiet(i int) {
-	if i < 0 || i >= len(quietPresets) {
-		return
-	}
-	if err := config.Set().Speaker().QuietHours(quietPresets[i]); err != nil {
-		slog.Error("saving a setting failed", "setting", "quiet_hours", "err", err)
+	if opts := media.Get().QuietChoices(); i >= 0 && i < len(opts) {
+		media.Get().SetQuiet(opts[i])
 	}
 }

@@ -247,6 +247,39 @@ func TestServePipeDoorChecks(t *testing.T) {
 	})
 }
 
+// A refused grant must not leave its stream waiting: ServePipe closes the stream and says the
+// refusal in the log on its way out, so a module blocked on its first write wakes to a dead
+// stream instead of hanging forever as "running" with an empty log.
+func TestServePipeRefusalClosesTheStream(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tweak func(*Grant)
+		want  error
+	}{
+		{"root", func(g *Grant) { g.UID = 0 }, ErrRoot},
+		{"no id", func(g *Grant) { g.ID = "" }, ErrNoID},
+		{"socket cap", func(g *Grant) { g.Caps = append(g.Caps, addonapi.CapPanel) }, ErrStreamCaps},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(filepath.Join(t.TempDir(), "run"), newFakeDevice(), func(uint32) bool { return true })
+			aEnd, hEnd := pipePair()
+			g := pipeGrant()
+			tc.tweak(&g)
+			if err := s.ServePipe(g, hEnd); !errors.Is(err, tc.want) {
+				t.Fatalf("refusal: %v, want %v", err, tc.want)
+			}
+			// The add-on's end is dead: a write fails and a read ends, which is what wakes a
+			// module waiting on its first frame.
+			if _, err := aEnd.Write([]byte("hello")); err == nil {
+				t.Error("the stream took a write after the grant was refused")
+			}
+			if _, err := aEnd.Read(make([]byte, 16)); err != nil && !errors.Is(err, io.EOF) {
+				t.Errorf("the add-on's read: %v, want the end of the stream", err)
+			}
+		})
+	}
+}
+
 // A stream-served add-on with screen.face gets face.status the way Open gives it: the state of the
 // face as it is now, at the door — and face.state reaches it as the face is chosen and shown.
 func TestServePipeFaceStatus(t *testing.T) {

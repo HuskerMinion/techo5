@@ -755,7 +755,7 @@ func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
 func (p *Player) QuietChoices() []string { return p.quiet.Options }
 func (p *Player) SetQuiet(choice string) { p.quiet.OnCommand(choice) }
 
-// Quiet is read from what is saved: the settings screen saves its choice there directly.
+// Quiet is read from what is saved.
 func (p *Player) Quiet() string {
 	cur := config.Get().Speaker.QuietHours
 	for _, w := range quietWindows {

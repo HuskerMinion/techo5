@@ -65,6 +65,11 @@ var AnimationScripts = []string{StartAnimation, StopAnimation}
 // and four microphones, with no speaker (the 3.5 mm line out and Bluetooth are its outputs), one RGB
 // LED in place of the ring and no volume keys. What differs is asked of Cupcake.
 //
+// The 2019 refresh of the Echo Dot 3rd gen (crumpet) runs the Dot 3's build as it is: the same sound card,
+// TAS2770, two TLV320ADC3101s, IS31FL3236 ring, keys and mute latch. What differs is below the daemon:
+// 256 MB of memory, a 32-bit kernel, and NAND under UBI in place of the eMMC, with room for a second root
+// filesystem slot only where it shares files with the first, which the updater asks Crumpet about.
+//
 // The Echo Dot 5th gen (2022, cannoli) is built apart again (-tags dot,cannoli): an MT8519 on Amazon's
 // 5.4 kernel, its microphones read off UL9 on the speaker's card (card 0) with the HiFi5 DSP left out, a
 // MAX98396 amplifier and an ISSI IS31FL3246 ring, so its capture, speaker and ring are its own; the
@@ -76,6 +81,7 @@ const (
 	boardRadar   = "radar"
 	boardDonut   = "donut"
 	boardCupcake = "cupcake"
+	boardCrumpet = "crumpet"
 
 	// deviceTypePath is the factory's product id, which Amazon's kernel serves from idme on Fire OS and
 	// on the Linux image alike. It can end in a NUL.
@@ -85,18 +91,23 @@ const (
 	radarTypeID   = "A7WXQPH584YP"
 	donutTypeID   = "A32DOYMUN6DTXA"
 	cupcakeTypeID = "A1JJ0KFC4ZPNJ3"
+	crumpetTypeID = "A1RABVCI4QCIKC"
 )
 
 // Radar is whether this is the Echo 2nd gen.
 func Radar() bool { return Board == boardRadar }
 
-// Donut is whether this is the Echo Dot 3rd gen's platform (MT8516): the Echo Dot 3rd gen itself, or the
-// Echo Input, which is the same board without a speaker. Cupcake tells the two apart.
-func Donut() bool { return Board == boardDonut || Board == boardCupcake }
+// Donut is whether this is the Echo Dot 3rd gen's platform (MT8516): the Echo Dot 3rd gen itself, its 2019
+// refresh (crumpet), which has the same parts, or the Echo Input, which is the same board without a
+// speaker. Cupcake tells the Echo Input apart.
+func Donut() bool { return Board == boardDonut || Board == boardCrumpet || Board == boardCupcake }
 
 // Cupcake is whether this is the Echo Input: the Dot 3's board with a line out in place of the speaker,
 // one LED in place of the ring and no volume keys.
 func Cupcake() bool { return Board == boardCupcake }
+
+// Crumpet is whether this is the Echo Dot 3rd gen's 2019 refresh: the Dot 3's hardware on NAND.
+func Crumpet() bool { return Board == boardCrumpet }
 
 func boardInfo(board string) (string, string, string) {
 	switch board {
@@ -106,6 +117,8 @@ func boardInfo(board string) (string, string, string) {
 		return boardDonut, "Echo Dot 3 (donut)", "Echo Dot"
 	case boardCupcake:
 		return boardCupcake, "Echo Input (cupcake)", "Echo Input"
+	case boardCrumpet:
+		return boardCrumpet, "Echo Dot 3 2019 (crumpet)", "Echo Dot"
 	}
 	return boardBiscuit, "Echo Dot 2 (biscuit)", "Echo Dot"
 }
@@ -145,7 +158,7 @@ func boardDoubt(typeID string, readErr error, product string, android bool) stri
 }
 
 // dotBoard names the board from idme's product id or, failing that, Fire OS's product name
-// (biscuit_puffin, radar_puffin, donut_puffin; the Echo Input's is plain cupcake). ok is false where
+// (biscuit_puffin, radar_puffin, donut_puffin; plain cupcake and crumpet). ok is false where
 // neither is one we know, and the board is then the Dot's.
 func dotBoard(typeID, product string) (board string, ok bool) {
 	switch cleanID(typeID) {
@@ -157,6 +170,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
 		return boardDonut, true
 	case cupcakeTypeID:
 		return boardCupcake, true
+	case crumpetTypeID:
+		return boardCrumpet, true
 	}
 	switch name, _, _ := strings.Cut(cleanID(product), "_"); name {
 	case boardRadar:
@@ -167,6 +182,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
 		return boardDonut, true
 	case boardCupcake:
 		return boardCupcake, true
+	case boardCrumpet:
+		return boardCrumpet, true
 	}
 	return boardBiscuit, false
 }

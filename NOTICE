@@ -4,11 +4,10 @@ echod
   Derived from EchoLocal, https://github.com/ygelfand/echolocal
   Copyright (c) 2026 Yuri Gelfand — MIT License
   echod/ began as EchoLocal's daemon, vendored whole (commit 80228c1, "vendor the EchoLocal daemon as
-  echod/ and port it to cronos") and developed from there. Much of it is still EchoLocal's code: the wake
-  word engine (internal/lib/wake), the ALSA client (internal/lib/alsa) and the service framework
-  (internal/service) almost unchanged, the voice satellite, media player, wake word selection and
-  component registry grown from EchoLocal's own, and many other files unchanged apart from the module
-  path.
+  echod/ and port it to cronos"), and has grown a great deal since. Most of EchoLocal's original
+  code is still in it: the wake word engine (internal/lib/wake), the ALSA client (internal/lib/alsa) and
+  the service framework (internal/service), each since added to; the voice satellite, media player, wake
+  word selection and component registry, grown from EchoLocal's own; and many other files.
   EchoLocal's license applies to that code:
 
   MIT License
@@ -187,6 +186,10 @@ echod (dependency)
 echod (dependency)
   github.com/pion/opus — MIT License, Copyright (c) 2018 (the MIT terms as quoted above)
   Opus decoding for Ogg Opus streams (feature/media) and Sendspin audio.
+
+echod (dependency, TECHO5 Panel only)
+  github.com/tetratelabs/wazero v1.12.0 — Apache License 2.0, Copyright 2020-2023 wazero authors
+  Runs add-ons on the Panel as WebAssembly modules (feature/addons).
 
 echod (findings)
   EchoMuse, https://github.com/wilbowes/EchoMuse — MIT License, Copyright (c) 2026 Wil Bowes

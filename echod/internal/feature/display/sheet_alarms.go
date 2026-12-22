@@ -381,8 +381,9 @@ func (d *Display) alarmRowTap(id string, p part, opt int) bool {
 				d.mu.Unlock()
 				return true
 			}
-			a.On = !a.On
-			if err := alarm.Get().Put(a); err != nil {
+			// Decided at the tap, not flipped inside Update: a one-off may ring while Update waits for its turn.
+			on := !a.On
+			if err := alarm.Get().Update(key, func(al *config.Alarm) { al.On = on }); err != nil {
 				slog.Warn("saving an alarm failed", "err", err)
 			}
 		}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
@@ -184,7 +185,7 @@ func (d *Display) popupTick(now time.Time) {
 	shown[popupKey(e)] = true
 	keepPopupShown(shown, now)
 
-	slog.Info("calendar: pop-up", "summary", e.Summary, "starts", e.Start.Format(time.Kitchen), "night", night)
+	slog.Info("calendar: pop-up", "summary", activity.Said(e.Summary), "starts", e.Start.Format(time.Kitchen), "night", night)
 	component.Fire.Emit(component.Event{Name: CalendarEvent, Data: map[string]string{
 		"event": "popup", "summary": e.Summary, "calendar": e.Calendar,
 		"start": e.Start.Format(time.RFC3339), "device": config.Get().Device.Name,
