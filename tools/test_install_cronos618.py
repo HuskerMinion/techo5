@@ -655,6 +655,19 @@ class Parts(Base):
         msg = self.refused('Restart')
         self.assertIn('within a few minutes', msg)
 
+    def test_the_serial_folder_is_masked_in_every_line_about_the_report(self):
+        self.built()
+        out = self.main_output(untested_parts=True)
+        self.unit = FakeUnit(self.backups)
+        self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
+        out += self.refused()
+        lines = [l for l in out.splitlines() if 'parts-report' in l]
+        self.assertGreater(len(lines), 3)
+        for line in lines:
+            self.assertNotIn('SER123', line)
+        self.assertIn('<serial>', ' '.join(lines))
+        self.assertIn("Send the file's contents, not this window", out)
+
     def test_the_gc9503np_panel_stops(self):
         self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
         self.stops('gc9503np')
@@ -693,7 +706,7 @@ class Parts(Base):
         self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
         msg = self.stops('gc9503np')
         for w in ('does not support this screen', 'open an issue', 'so we can build it in',
-                  'https://github.com/HuskerMinion/techo5/issues/new?', 'not what this terminal printed'):
+                  'https://github.com/HuskerMinion/techo5/issues/new?', 'not this window'):
             self.assertIn(w, msg)
         msg = self.stops('gc9503np', dry_run=True)
         self.assertIn('Paste only the report printed above', msg)

@@ -253,16 +253,21 @@ def release_word(version):
     return version if re.fullmatch(r'[A-Za-z0-9._-]{1,30}', version or '') else 'your own files'
 
 
+def report_shown(backups):
+    """Where the report is, as printed: the unit's folder is named after its serial number, which is left out."""
+    return os.path.join(backups, '<serial>', PARTS_REPORT)
+
+
 def paste_what(where):
     if where:
-        return ('The report file is %s\nPaste the text of that file, not what this terminal printed: the terminal '
-                'shows the backup folder, which is named after your serial number.' % where)
+        return ('The report file is %s (<serial> is the folder named after your serial number).\n'
+                "Send the file's contents, not this window: this window can show your serial number." % where)
     return ('Paste only the report printed above (it starts with "TECHO5 Linux 6.18 parts report"), not the rest of '
             'the terminal output, which can show your serial number.')
 
 
 def tester_ask(install):
-    where = os.path.join(install.a.backups, install.serial, PARTS_REPORT)
+    where = report_shown(install.a.backups)
     return '\n'.join([
         'This install was on hardware nobody has tested. Please tell us: worked or not.',
         'Check first: it starts; the screen and touch work; sound plays; the microphones hear you; Wi-Fi stays '
@@ -1145,7 +1150,7 @@ class Install:
         path = os.path.join(folder, PARTS_REPORT)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(self.report)
-        return path
+        return report_shown(self.a.backups)
 
     def confirm_untested(self, found, where):
         lines = ['WARNING: nobody has run 6.18 on this:']
