@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"log/slog"
 	"time"
 
@@ -28,7 +29,7 @@ import (
 
 // nightHoursSet is the night hours in force: the hours set, or defaultNight on a Spot with none. "off"
 // is no night (nightNever).
-func nightHoursSet() string { return cmpOr(config.Get().Screen.Night, defaultNight) }
+func nightHoursSet() string { return cmp.Or(config.Get().Screen.Night, defaultNight) }
 
 // nightNever is the night hours that are no night: empty is the default hours here.
 const nightNever = "off"

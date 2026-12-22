@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -292,7 +293,7 @@ func (d *Display) setWeekendNight(v string) {
 		slog.Error("saving the weekend night hours failed", "err", err)
 		return
 	}
-	slog.Info("screen: weekend night hours", "hours", cmpOr(v, "as other nights"))
+	slog.Info("screen: weekend night hours", "hours", cmp.Or(v, "as other nights"))
 	d.nightHoursChanged()
 	d.wake()
 }
@@ -339,7 +340,7 @@ func (d *Display) setNight(v string) {
 		slog.Error("saving the night hours failed", "err", err)
 		return
 	}
-	slog.Info("screen: night hours", "hours", cmpOr(v, "never"))
+	slog.Info("screen: night hours", "hours", cmp.Or(v, "never"))
 	if config.Get().Screen.NightByHA {
 		d.setNightByHA(false) // shows the hours too
 		return

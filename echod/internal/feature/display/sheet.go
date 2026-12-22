@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -529,7 +530,7 @@ func connectionRows(sv sheetView) []settingRow {
 	case !bt.Available:
 		rows = append(rows, settingRow{label: tr("bluetooth_audio"), sub: tr("not_available_on_this_build"), kind: ctlValue})
 	case bt.Connected != "":
-		rows = append(rows, settingRow{id: "bt", label: bt.Connected, sub: cmpOr(btStatus(bt.Status), tr("ui_bluetooth_audio_connected")), kind: ctlButton, button: tr("ui_disconnect")})
+		rows = append(rows, settingRow{id: "bt", label: bt.Connected, sub: cmp.Or(btStatus(bt.Status), tr("ui_bluetooth_audio_connected")), kind: ctlButton, button: tr("ui_disconnect")})
 	case bt.Remembered != "":
 		// What it is doing, while it does something; otherwise plainly not connected.
 		row := settingRow{id: "bt", label: bt.Remembered, sub: tr("bluetooth_audio"), kind: ctlButton, value: tr("not_connected"), button: tr("connect")}
@@ -538,9 +539,9 @@ func connectionRows(sv sheetView) []settingRow {
 		}
 		rows = append(rows, row)
 	default:
-		rows = append(rows, settingRow{label: tr("bluetooth_audio"), sub: cmpOr(btStatus(bt.Status), tr("ui_earbuds_or_a_speaker")), kind: ctlValue, value: tr("ui_none_yet")})
+		rows = append(rows, settingRow{label: tr("bluetooth_audio"), sub: cmp.Or(btStatus(bt.Status), tr("ui_earbuds_or_a_speaker")), kind: ctlValue, value: tr("ui_none_yet")})
 	}
-	if name := cmpOr(bt.Connected, bt.Remembered); bt.Available && name != "" {
+	if name := cmp.Or(bt.Connected, bt.Remembered); bt.Available && name != "" {
 		rows = append(rows, forgetRow(sv, name))
 	}
 	if bt.Available {
@@ -1700,7 +1701,7 @@ var wakeWordShown struct {
 }
 
 func wakeWordLabel(m wake.Model) string {
-	return cmpOr(m.Phrase, strings.ReplaceAll(m.ID, "_", " "))
+	return cmp.Or(m.Phrase, strings.ReplaceAll(m.ID, "_", " "))
 }
 
 func resolveWakeWordChoice(opt int, drawn string, models []wake.Model) string {

@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"html"
@@ -76,7 +77,7 @@ func alarmsSection(w http.ResponseWriter, token string) {
 				state = tr("web_alarms_state_off")
 			}
 			fmt.Fprintf(w, `<p style="margin:.3rem 0"><span class="chip">%s</span> <strong>%s</strong> %s <span class="where">· %s</span></p>`,
-				tr("web_alarms_alarm"), html.EscapeString(when), html.EscapeString(cmpOr(f.Label, f.Entity)), state)
+				tr("web_alarms_alarm"), html.EscapeString(when), html.EscapeString(cmp.Or(f.Label, f.Entity)), state)
 		}
 		sectionClose(w)
 	}
@@ -90,7 +91,7 @@ func timerDrawer(w http.ResponseWriter, token string, c timer.Countdown) {
 		where = tr("web_alarms_this_device")
 	}
 	fmt.Fprintf(w, `<details><summary><span class="chip tim">%s</span><span class="when">%s</span><span class="what">%s</span><span class="where">%s</span></summary><div class="body">`,
-		tr("web_alarms_timer"), timeLeft(c.Left), html.EscapeString(cmpOr(c.Name, tr("web_alarms_timer"))), trf("web_alarms_left_s", where))
+		tr("web_alarms_timer"), timeLeft(c.Left), html.EscapeString(cmp.Or(c.Name, tr("web_alarms_timer"))), trf("web_alarms_left_s", where))
 	switch {
 	case c.Silent:
 		// A silent timer is an automation's wait, shown here: the automation cancels it when the wait is
@@ -374,7 +375,7 @@ func addFromPage(r *http.Request) string {
 		if err != nil {
 			return err.Error()
 		}
-		timer.Get().Start(cmpOr(label, "Timer"), d)
+		timer.Get().Start(cmp.Or(label, "Timer"), d)
 		slog.Info("setup page: a timer was set", "for", d)
 	case "reminder":
 		when := at
@@ -600,11 +601,4 @@ func capitalize(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
