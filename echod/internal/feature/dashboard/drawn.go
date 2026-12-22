@@ -322,9 +322,12 @@ type session struct {
 	f   *Feature
 	src source
 
-	mu       sync.Mutex
-	live     *hass.Live
-	stopped  bool
+	mu      sync.Mutex
+	live    *hass.Live
+	stopped bool
+	// renewed is closed, and a new one made, each time live changes or the session stops: what a call
+	// waiting for a connection waits on (liveFor).
+	renewed  chan struct{}
 	states   map[string]hass.LiveEntity
 	rendered map[int]string
 	pending  map[string]pending
@@ -729,10 +732,59 @@ type levelAsk struct {
 	data            map[string]any
 }
 
+// renew wakes whatever waits for the connection to change (liveFor). s.mu is held.
+func (s *session) renew() {
+	if s.renewed != nil {
+		close(s.renewed)
+		s.renewed = nil
+	}
+}
+
+// liveEnded is whether a connection has ended; a variable so that a test, whose connections are not
+// real ones, can end one.
+var liveEnded = func(l *hass.Live) bool {
+	select {
+	case <-l.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// liveFor is the session's connection now, for a call to go on: one that has ended is waited past, for
+// the one run opens next, for as long as wait. Nil once the session is closed, or with none in time.
+func (s *session) liveFor(wait time.Duration) *hass.Live {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		if s.stopped {
+			s.mu.Unlock()
+			return nil
+		}
+		if s.renewed == nil {
+			s.renewed = make(chan struct{})
+		}
+		live, renewed := s.live, s.renewed
+		s.mu.Unlock()
+		if live != nil && !liveEnded(live) {
+			return live
+		}
+		select {
+		case <-renewed:
+		case <-timer.C:
+			return nil
+		}
+	}
+}
+
 // callLevel is call for a level: one call to an entity's level at a time, and only the newest asked
 // since waiting behind it. A dial sends its level as it turns, and calls each on a goroutine of its
 // own can reach Home Assistant in either order: an older level landing last would leave the light
 // where the finger had already left it, and the levels in between are past by the time they could go.
+// Each call goes on the connection of the moment (liveFor), not the one there was when the first was
+// asked: one that ended under a waiting level is followed by the next, and once the session is closed
+// what was waiting is let go.
 func (s *session) callLevel(entity string, ask levelAsk, p *pending) {
 	s.mu.Lock()
 	live := s.live
@@ -755,8 +807,20 @@ func (s *session) callLevel(entity string, ask levelAsk, p *pending) {
 	}
 	go func() {
 		for {
-			ctx, cancel := context.WithTimeout(context.Background(), tapWait(ask.domain, ask.service))
-			err := callService(live, ctx, ask.domain, ask.service, ask.data)
+			wait := tapWait(ask.domain, ask.service)
+			conn := s.liveFor(wait)
+			if conn == nil {
+				// Closed, or no connection in time: nothing waiting can be sent.
+				s.mu.Lock()
+				delete(s.levels, entity)
+				delete(s.pending, entity)
+				s.mu.Unlock()
+				slog.Info("dashboard: a level was not sent, with no connection", "service", ask.domain+"."+ask.service)
+				s.publish()
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			err := callService(conn, ctx, ask.domain, ask.service, ask.data)
 			cancel()
 			s.mu.Lock()
 			next := s.levels[entity]
@@ -830,6 +894,7 @@ func (s *session) close() {
 
 	s.mu.Lock()
 	s.stopped = true
+	s.renew()
 	live := s.live
 	if s.soon != nil {
 		s.soon.Stop()
@@ -910,6 +975,7 @@ func (s *session) once() error {
 		return nil
 	}
 	s.live = live
+	s.renew()
 	s.mu.Unlock()
 
 	lctx, lcancel := context.WithTimeout(ctx, 30*time.Second)
