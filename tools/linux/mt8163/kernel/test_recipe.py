@@ -2719,6 +2719,20 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             f"check-source.py failed to require kernel/configs/hardening.config: {errs}"
         )
 
+        # every checkers board revision tree is required in the tarball
+        for rev in ("proto", "hvt", "evt", "dvt"):
+            rel = f"arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-{rev}.dts"
+            assert rel in chk_src.OURS, rel
+            short_ours = chk_src.OURS
+            chk_src.OURS = [p for p in short_ours if p != rel]
+            try:
+                cut_tar = Path(td) / f"no-checkers-{rev}.tar.xz"
+                write_synth_tar(cut_tar, sample_cfg)
+            finally:
+                chk_src.OURS = short_ours
+            errs, _ = chk_src.check(str(cut_tar), default_img, config=sample_cfg)
+            assert any(rel in e for e in errs), (rel, errs)
+
         # Negative (N8): truncated/non-ANDROID boot image passed to check-source.py must not crash
         errs, _ = chk_src.check(str(tar_path), b"short", config=sample_cfg)
         assert errs, "check-source.py accepted truncated boot image"

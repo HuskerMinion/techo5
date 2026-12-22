@@ -135,6 +135,10 @@ OURS = [
     "arch/arm64/boot/dts/mediatek/mt8163-amazon-crown.dts",
     "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers.dtsi",
     "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-proto.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-hvt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-evt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-dvt.dts",
 ]
 
 CONFIG = "techo5-mt8163.config"
