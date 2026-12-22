@@ -25,26 +25,31 @@ const settingsFile = "settings.json"
 
 // settingsStore reads and writes the files, one at a time.
 type settingsStore struct {
-	root func() string // the add-ons' folder (addons.Root)
+	root func() string // the add-ons' folder (addons.Root), for a grant that names no folder of its own
 	mu   sync.Mutex
 }
 
-func (s *settingsStore) path(id string) (string, error) {
+// path is an add-on's settings file, in its own folder: Root/<id> for one the manager installed,
+// the dev folder's for one the owner dropped in (addons.APIGrant.Dir).
+func (s *settingsStore) path(dir, id string) (string, error) {
 	if !catalog.ValidID(id) {
 		return "", fmt.Errorf("addonhost: %q is not an add-on", id)
 	}
-	return filepath.Join(s.root(), id, settingsFile), nil
+	if dir == "" {
+		dir = filepath.Join(s.root(), id)
+	}
+	return filepath.Join(dir, settingsFile), nil
 }
 
 // load is the add-on's settings as saved, holding only what its schema declares and in the shape each
 // field takes: what an older version saved under a key since dropped, or of a type since changed, is
 // left out rather than handed on.
-func (s *settingsStore) load(id string, schema *addonapi.Settings) map[string]any {
+func (s *settingsStore) load(dir, id string, schema *addonapi.Settings) map[string]any {
 	out := map[string]any{}
 	if schema == nil {
 		return out
 	}
-	p, err := s.path(id)
+	p, err := s.path(dir, id)
 	if err != nil {
 		return out
 	}
@@ -68,8 +73,8 @@ func (s *settingsStore) load(id string, schema *addonapi.Settings) map[string]an
 
 // save writes values when they differ from what is saved, and says whether they did. The file goes in
 // whole, through a temporary one renamed over it, so a power cut leaves the old settings or the new.
-func (s *settingsStore) save(id string, values map[string]any) (bool, error) {
-	p, err := s.path(id)
+func (s *settingsStore) save(dir, id string, values map[string]any) (bool, error) {
+	p, err := s.path(dir, id)
 	if err != nil {
 		return false, err
 	}

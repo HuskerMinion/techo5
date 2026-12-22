@@ -180,7 +180,7 @@ func (a *Alarms) leaveOut(token SkipToken, now func() time.Time) error {
 		}
 		al := c.List[i]
 		if !skippableAlarm(*c, al) {
-			return fmt.Errorf("alarms: %q has no occurrence that can be left out", al.Label)
+			return fmt.Errorf("alarms: alarm %.64q has no occurrence that can be left out", token.ID)
 		}
 		// The same request already holds. Answer it as done, without a second mark or another write:
 		// a double tap or a retry after the file was saved must not become an error.
@@ -196,12 +196,12 @@ func (a *Alarms) leaveOut(token SkipToken, now func() time.Time) error {
 			if ok {
 				shown = next.Format(time.RFC3339)
 			}
-			return fmt.Errorf("alarms: %q next rings at %s, not at the time shown (%s); ask again",
-				al.Label, shown, token.At.Format(time.RFC3339))
+			return fmt.Errorf("alarms: alarm %.64q next rings at %s, not at the time shown (%s); ask again",
+				token.ID, shown, token.At.Format(time.RFC3339))
 		}
 		if !inWindow(c.SunriseFor(al), next, at) {
-			return fmt.Errorf("alarms: %q is not coming up now, so %s cannot be left out; ask again",
-				al.Label, next.Format(time.RFC3339))
+			return fmt.Errorf("alarms: alarm %.64q is not coming up now, so %s cannot be left out; ask again",
+				token.ID, next.Format(time.RFC3339))
 		}
 		// Kept until the alarm goes, never dropped as its moment passes: a look or an absence may
 		// still ask about that moment afterwards, and a mark taken away in between would let the

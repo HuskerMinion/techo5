@@ -9,6 +9,7 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -18,7 +19,7 @@ import (
 // announce plays what Home Assistant asks for, then reports back. It runs off the connection's
 // read loop: fetching and playing must not block it.
 func (t *conversation) announce(a esphome.Announce) {
-	slog.Info("announce", "text", a.Text, "start_conversation", a.StartConversation)
+	slog.Info("announce", "text", activity.Said(a.Text), "start_conversation", a.StartConversation)
 	// One that asks for an answer is a question to whoever is here: its words go on the screen.
 	asks := a.StartConversation && a.Text != ""
 	var questionID uint64
