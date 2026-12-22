@@ -636,6 +636,10 @@ class Parts(Base):
         del self.unit.i2c['2-003d']
         self.stops('speaker amp', 'not found')
 
+    def test_the_tas5805m_is_tested(self):
+        amp = {p.key: p.table for p in inst.CRONOS.hardware}['amp']
+        self.assertEqual(amp['tas5805m'], inst.TESTED)
+
     def built(self):
         self.unit.revision = 'pvt_4_1'
         del self.unit.i2c['2-003d']

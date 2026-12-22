@@ -325,8 +325,9 @@ CRONOS_HARDWARE = (
     Part('revision', 'board revision', board_revision, CRONOS_REVISIONS, 'revision'),
     CPU_SUPPLY,
     # The RT5616 boards: neither the 4.9 nor the 6.18 daemon sets that codec up on a 2nd gen Show 5.
+    # TAS5805M tested: a field user confirmed the speaker on the released v1.6.86 (techo5 #1134, 2026-12-22).
     Part('amp', 'speaker amp', i2c_chips('2-001b', '2-002c', '2-003d'),
-         {'max98396': TESTED, 'tas5805m': BUILT, 'rt5616': NOT, 'rt5616e': NOT}, 'chip'),
+         {'max98396': TESTED, 'tas5805m': TESTED, 'rt5616': NOT, 'rt5616e': NOT}, 'chip'),
     Part('mic', 'microphone ADC', i2c_chips('0-0018'), {'tlv320aic3101': TESTED}, 'chip'),
     Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': TESTED}, 'chip'),
     Part('touch', 'touch (Goodix)', i2c_chips('2-005d'), {'gt9xx': TESTED}, 'chip'),
