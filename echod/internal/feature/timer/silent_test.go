@@ -53,8 +53,8 @@ func TestASilentTimerIsNotSavedAndDefaultsToTheUsualColor(t *testing.T) {
 	ts.mu.Lock()
 	shown := ts.shown
 	ts.mu.Unlock()
-	if len(shown) == 0 || shown[0] != countdownColor {
-		t.Fatalf("the ring shows %v, want %v", shown, countdownColor)
+	if len(shown) == 0 || shown[0] != defaultCountdown {
+		t.Fatalf("the ring shows %v, want %v", shown, defaultCountdown)
 	}
 }
 

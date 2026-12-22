@@ -10,7 +10,7 @@ import (
 
 // parseColor reads the color a silent timer is drawn in, as an automation would write it: "#ff8c00",
 // "ff8c00", "#f80", or "255, 140, 0" (what Home Assistant's color selector gives). Empty is the zero
-// color, which the ring draws as countdownColor.
+// color, which the ring draws in Timer countdown color.
 func parseColor(s string) (led.Color, error) {
 	in := s
 	s = strings.TrimSpace(s)

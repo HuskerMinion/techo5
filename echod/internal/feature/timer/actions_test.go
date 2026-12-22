@@ -41,7 +41,7 @@ func TestHomeAssistantCancelsOnlyTheDevicesOwnTimers(t *testing.T) {
 func TestHomeAssistantCancelsTheDevicesOwnTimerByItsLabel(t *testing.T) {
 	ts := build()
 	ts.Event(started("kettle", 180))
-	wait := ts.StartSilent("Mira wartet", time.Minute, countdownColor)
+	wait := ts.StartSilent("Mira wartet", time.Minute, defaultCountdown)
 	tea := ts.Start("Tea", 3*time.Minute)
 	ts.Start("Tea", 4*time.Minute)
 	t.Cleanup(func() { _ = ts.cancelFromHA("all") })

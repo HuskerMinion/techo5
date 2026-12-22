@@ -982,6 +982,14 @@ HTTP.
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
   assistants → Expose**), so "lights on" in its room doesn't light the ring too. A Home Assistant that
   already had it exposed keeps it that way until you change it there.
+- **Timer countdown color** and **Ringing color** (every device with a light ring, in Home Assistant): the
+  color and brightness of a running timer, and of anything that rings: timers, alarms and critical
+  notifications. **Ringing color** also has the effect, **Pulse** unless you choose another. The ring shows a
+  new color or effect for two seconds. They are lights in Home Assistant, for its color picker, and turning
+  them off changes nothing. A silent timer with a color of its own keeps it.
+- **Timer countdown style** (every device with a ring of LEDs, in Home Assistant): **Circular** shrinks the
+  countdown around the ring, and it ends near the back of the device. **Mirrored** shrinks it on both sides,
+  and it ends in the middle of the front.
 - **Light ring that follows the music** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation, in
   Home Assistant): choose **Follows the Music** in **Ring follows the room**, the same select that
   lights the ring from the sound of the room. While music plays (music, radio, AirPlay, Spotify or
