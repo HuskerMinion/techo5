@@ -280,7 +280,8 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 		x := gx + 2*disc + px(16) + dx
 		r.text(nameF, bn, x, gy+px(2), in(pal.text))
 		r.text(valF, bv, x, gy+px(30), in(pal.sub))
-		shown.zones = append(shown.zones, roomZone{part: roomBig, r: image.Rect(gx-px(8), gy-disc-px(6), gx+gw+px(8), gy+disc+px(6)), tile: *big})
+		// The arrows' zones go before the tile's, as a tap takes the first zone it is in: a long name
+		// widens the tile's over their inner edge.
 		if len(room.Big) > 1 {
 			for _, side := range []struct {
 				part roomPart
@@ -292,6 +293,7 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 				shown.zones = append(shown.zones, roomZone{part: side.part, r: image.Rect(p.X-px(28), p.Y-px(36), p.X+px(28), p.Y+px(36))})
 			}
 		}
+		shown.zones = append(shown.zones, roomZone{part: roomBig, r: image.Rect(gx-px(8), gy-disc-px(6), gx+gw+px(8), gy+disc+px(6)), tile: *big})
 	}
 
 	// The small tiles, a page at a time.
@@ -564,8 +566,11 @@ func (r *paint) roomRim(cx, cy int, k float64, lit, thumb int, on, thumbC, off c
 }
 
 // rimAt is the level the rim gives a finger at x, y, from 0 at the dial's start to 1 at its end, and
-// whether the finger is on the rim at all: within the band, with some slack inside it.
-func (s roomShown) rimAt(x, y int) (float64, bool) {
+// whether the finger is on the rim at all: within the band, with some slack inside it. A finger coming
+// down (down) must come down on the dial itself, not in the gap at its foot, where the menu's pill is
+// and a swipe up from it would set the level to one end. One already turning it that goes past an end
+// stays at that end.
+func (s roomShown) rimAt(x, y int, down bool) (float64, bool) {
 	k := float64(s.rad) / 240
 	dx, dy := float64(x-s.cx), float64(y-s.cy)
 	d := math.Hypot(dx, dy)
@@ -573,6 +578,9 @@ func (s roomShown) rimAt(x, y int) (float64, bool) {
 		return 0, false
 	}
 	a := math.Atan2(dx, -dy) * 180 / math.Pi
+	if down && (a < roomRimFrom || a > roomRimTo) {
+		return 0, false
+	}
 	return min(max((a-roomRimFrom)/(roomRimTo-roomRimFrom), 0), 1), true
 }
 
@@ -626,7 +634,7 @@ func (d *Display) roomDown(x, y int) {
 	list := d.rooms.list
 	d.mu.Unlock()
 	if !list && s.big != nil && s.big.Adjust != nil {
-		if frac, ok := s.rimAt(x, y); ok {
+		if frac, ok := s.rimAt(x, y, true); ok {
 			a := *s.big.Adjust
 			f.rim, f.adjust = true, &a
 			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
@@ -648,7 +656,7 @@ func (d *Display) roomMove(x, y int) {
 	var send *dashboard.Adjust
 	var level float64
 	if f.rim && f.moved {
-		if frac, ok := s.rimAt(x, y); ok {
+		if frac, ok := s.rimAt(x, y, false); ok {
 			a := f.adjust
 			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
 			d.dashAdjust = dashAdjusting{entity: a.Entity, value: f.value}
@@ -767,7 +775,13 @@ func (d *Display) roomTap(x, y int) {
 		}
 		d.withRooms(func(rv *roomsView) { rv.turnBig(step, s.bigN, time.Now()) })
 	case roomMode, roomBig, roomSmall:
+		// Only a tile's own tap is done. The cards layout's fallbacks for a tile with none are left out:
+		// a thermostat's steps its temperature by the third of the tile tapped, for the − and + drawn
+		// there, which the room does not draw.
 		t := z.tile
+		if t.Tap == nil {
+			return
+		}
 		slog.Info("dashboard rooms tap", "entity", t.Entity)
 		d.tileTap(&dashTile{r: z.r, action: t.Tap, adjust: t.Adjust, entity: t.Entity, name: t.Name}, x)
 	}

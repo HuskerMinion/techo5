@@ -330,3 +330,88 @@ func TestASectionsBackgroundTintsItsRoom(t *testing.T) {
 		t.Errorf("a background with no color: %v, want the card color's %v", got, want)
 	}
 }
+
+// A finger that comes down in the gap at the dial's foot, where the menu's pill is, does not turn the
+// dial: a swipe up from the pill leaves the light as it was. One that comes down on the dial and goes
+// past its end stays at that end.
+func TestTheDialIgnoresAFingerInItsGap(t *testing.T) {
+	d, _ := roomsRig(t)
+	var sent []float64
+	was := roomSetLevel
+	roomSetLevel = func(_ dashboard.Adjust, v float64) { sent = append(sent, v) }
+	t.Cleanup(func() { roomSetLevel = was })
+	pill := middle(zonesOf(d.r.roomsDrawn(), roomPill)[0].r)
+	if _, ok := d.r.roomsDrawn().rimAt(pill.X, pill.Y, false); !ok {
+		t.Fatal("the pill is not in reach of the rim: the test proves nothing")
+	}
+	d.roomDown(pill.X, pill.Y)
+	for _, dx := range []int{-30, 30} { // up and to either side, toward each end of the dial
+		d.roomMove(pill.X+dx/2, pill.Y-10)
+		d.roomMove(pill.X+dx, pill.Y-20)
+	}
+	d.roomRelease(pill.X+30, pill.Y-20)
+	if len(sent) != 0 {
+		t.Errorf("a swipe from the pill sent %v", sent)
+	}
+
+	at := func(frac float64) (int, int) {
+		a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
+		rad := float64(roomRimIn+roomRimOut) / 2 * roomsRad / 240
+		return side/2 + int(rad*math.Sin(a)), side/2 - int(rad*math.Cos(a))
+	}
+	x, y := at(0.05)
+	d.roomDown(x, y)
+	x, y = at(-0.05) // past the start, into the gap
+	d.roomMove(x, y)
+	d.roomRelease(x, y)
+	if len(sent) != 1 || sent[0] != 0 {
+		t.Errorf("turned past the start: sent %v, want [0]", sent)
+	}
+}
+
+// A long name widens the big tile's zone over the inner edge of the ‹ › arrows; a tap there turns to
+// the next tile rather than toggling this one.
+func TestTheArrowsAreTappedBeforeALongBigTile(t *testing.T) {
+	d, v := roomsRig(t)
+	v.Rooms[0].Big[0].Name = "Overhead Office Lights By The Window"
+	v.Rooms[0].Big[0].Value = "On · 65% · Warm white"
+	redraw(d, v)
+	s := d.r.roomsDrawn()
+	big, next := zonesOf(s, roomBig)[0].r, zonesOf(s, roomNext)[0].r
+	both := big.Intersect(next)
+	if both.Empty() {
+		t.Fatalf("the big tile %v does not reach the arrow %v: the test proves nothing", big, next)
+	}
+	p := middle(both)
+	d.roomTap(p.X, p.Y)
+	if d.rooms.big != 1 {
+		t.Errorf("a tap on the arrow's inner edge left the big tile at %d", d.rooms.big)
+	}
+}
+
+// A thermostat with no tap of its own is not stepped by a tap on its left or right third, as the cards
+// layout steps it: the room draws no − or + to tap. A badge that only holds does nothing either.
+func TestARoomThermostatIsNotSteppedByATap(t *testing.T) {
+	d, v := roomsRig(t)
+	var set []float64
+	prevSet, prevNow := climateSet, climateNow
+	climateSet = func(_ string, low, _ float64) { set = append(set, low) }
+	climateNow = func(string) (dashboard.ClimateNow, bool) {
+		return dashboard.ClimateNow{State: "heat", HasTarget: true, Target: 21, Step: 0.5}, true
+	}
+	t.Cleanup(func() { climateSet, climateNow = prevSet, prevNow })
+	thermostat := dashboard.Tile{Entity: "climate.office", Name: "Heating", Icon: "thermostat", Value: "21 °C"}
+	v.Rooms[0].Big = []dashboard.Tile{thermostat}
+	v.Rooms[0].Modes = []dashboard.Tile{thermostat}
+	redraw(d, v)
+	s := d.r.roomsDrawn()
+	for _, part := range []roomPart{roomBig, roomMode} {
+		r := zonesOf(s, part)[0].r
+		for _, x := range []int{r.Min.X + 2, r.Max.X - 2} {
+			d.roomTap(x, middle(r).Y)
+		}
+	}
+	if len(set) != 0 {
+		t.Errorf("taps set the thermostat to %v", set)
+	}
+}
