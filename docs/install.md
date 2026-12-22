@@ -758,12 +758,17 @@ If fastboot does not come up at all, the unlock's own recovery (see
 ## The 1st gen Show 5 on Linux 6.18
 
 This is not released yet, and it is still being tested. A 1st gen Show 5 (`checkers`) running TECHO5 on
-4.9 moves with `tools/install-checkers618.py`. The 4.9 system stays on the unit beside it. The installer
+4.9 will move with `tools/install-checkers618.py`. For now it only runs with `--dry-run`, which checks the
+unit and writes nothing. Every other run is refused until the way back to 4.9 is proven on this model.
+The rest of this section is how it works once that is done. The 4.9 system stays on the unit beside it. The installer
 keeps the unit's own 4.9 boot image in its backup folder (`backups/<serial>/way-back-4.9.img`) and on the
 unit.
 
 - **From 6.18:** `techo5 tools kernel restore --to-4.9`. The unit restarts into its 4.9 system.
-- **Back to 6.18:** run the installer again. `--to-6.18` is for the 2nd gen only.
+- **Back to 6.18:** run the installer again. `restore --to-6.18` is for the 2nd gen only. On a unit where
+  you chose 4.9, the installer asks you to type `CHOOSE-6.18` first (`--choose-618` in a script), and clears
+  that choice once 6.18 answers. If 6.18 did not answer before the installer ended, it prints a
+  `--finish-choice` command: run it once the unit is on 6.18.
 - **During the install, while 4.9 still answers:**
   `python3 tools/install-checkers618.py --host <address> --abort`.
 
