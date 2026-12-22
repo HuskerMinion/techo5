@@ -1044,6 +1044,13 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
     assert any("firmware" in e for e in errs(rd(extra=[("./lib/firmware/x", stat.S_IFREG | 0o644, b"x")])))
     assert any("--system is for the cronos" in e for e in chk_boot.check(
         pack.pack(quiet_gz, show_dtb, rd()), bench=False, baseline=cronos_base, board="crown", system=True))
+    # checkers takes --system too (these DTBs are cronos', so other errors stay); its /board must say so
+    def chk_errs(board):
+        return chk_boot.check(pack.pack(quiet_gz, show_dtb, rd(board=board)), bench=False, baseline=cronos_base,
+                              board="checkers", system=True)
+
+    assert not [e for e in chk_errs(b"checkers\n") if "--system is for" in e or "/board" in e or "ramdisk" in e]
+    assert any("/board is not checkers" in e for e in chk_errs(b"cronos\n"))
     # release cmdline rules still hold for a system image
     assert any("rdinit" in e or "release cmdline" in e for e in errs(rd(), cmdline=pack.CMDLINE + " rdinit=/init"))
     # system-mode trial: the marker and the library are required, every trial rule stays
