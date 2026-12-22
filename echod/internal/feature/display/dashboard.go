@@ -36,6 +36,7 @@ const (
 	edgeLeft
 	edgeTop
 	edgeRight
+	edgeTimers // not an edge: the running timers' chip over the page (dash_timers.go), which is not the page's
 )
 
 // dashForgotten is whether a dashboard opened by hand and last touched at touched has been left long
@@ -358,6 +359,8 @@ func (d *Display) dashGesture(g touch.Gesture) {
 		switch {
 		case keys:
 			d.dashKey(d.r.keyAt(g.X, g.Y, d.dashKeyboardSymbols()))
+		case d.r.timersTapped(image.Pt(g.X, g.Y)):
+			d.openDashTimers()
 		case d.handleTapped(g.X, g.Y, streamed) && !d.colorOpen() && !d.libraryUp():
 			d.leaveDashboard()
 		case streamed:
@@ -385,6 +388,8 @@ func (d *Display) dashGesture(g touch.Gesture) {
 			from = edgeLeft
 		case !keys && !sheetUp && g.X >= d.r.w-bezel:
 			from = edgeRight
+		case !keys && d.r.timersTapped(image.Pt(g.X, g.Y)):
+			from = edgeTimers
 		case onTile || sheetUp:
 		case g.X < edge:
 			from = edgeLeft
@@ -458,6 +463,11 @@ func (d *Display) dashGesture(g touch.Gesture) {
 		case edgeTop:
 			if g.Y-start.Y > far {
 				d.askFirst(func() { d.showSheet(true) })
+			}
+		case edgeTimers:
+			// A slow press on the chip, lifted on it, is a tap on it.
+			if d.r.timersTapped(image.Pt(g.X, g.Y)) {
+				d.openDashTimers()
 			}
 		}
 	}
@@ -558,8 +568,12 @@ func (r *renderer) drawnDashboard(s scene) {
 	defer func() { r.dashSlideshow = nil }()
 	r.dashPage(s.drawn, s.dashScroll, s.dashAdjust, r.dst.Rect, s.dashTiles, s.dashLayout)
 	if !s.dashSheetUp() {
-		r.pressTile(r.palette(s.drawn.Theme)) // under a sheet a finger is on the sheet
+		timers := r.planDashTimers(s, r.h)
+		if !r.pressOnTimers(timers) {
+			r.pressTile(r.palette(s.drawn.Theme)) // under a sheet a finger is on the sheet
+		}
 		r.dashHandle(s)
+		r.drawNowPlayingTimers(timers)
 	}
 	r.colorSheet(s.dashColor, s.drawn.Theme)
 	r.mediaSheet(s.dashMedia, s.drawn.Theme)
@@ -578,8 +592,12 @@ func (r *renderer) dashboardPage(s scene) {
 	case config.DashboardTessera:
 		r.tesseraPage(s.tessera, s.tessOn, s.tessPage, s.dashAdjust, s.now)
 		if !s.dashSheetUp() {
-			r.pressTile(r.palette(dashboard.Theme{}))
+			timers := r.planDashTimers(s, r.h)
+			if !r.pressOnTimers(timers) {
+				r.pressTile(r.palette(dashboard.Theme{}))
+			}
 			r.dashHandle(s)
+			r.drawNowPlayingTimers(timers)
 		}
 		r.colorSheet(s.dashColor, dashboard.Theme{})
 		r.mediaSheet(s.dashMedia, dashboard.Theme{})
@@ -603,6 +621,7 @@ func (r *renderer) dashboardPage(s scene) {
 	r.dashHandle(s)
 	if msg != "" && !drawn {
 		r.text(r.small, msg, (r.w-r.width(r.small, msg))/2, r.h/2, dim)
+		r.drawNowPlayingTimers(r.planDashTimers(s, r.h))
 		return
 	}
 	foot := r.h
@@ -614,6 +633,7 @@ func (r *renderer) dashboardPage(s scene) {
 	}
 	if drawn && dashStale(v, s.now) {
 		// In the corner at the foot, over that line: a page's own header is along its top.
-		r.staleChip(image.Pt(r.w-r.margin, foot-r.s(12)), true) // its shadow clear of the line too
+		foot = r.staleChip(image.Pt(r.w-r.margin, foot-r.s(12)), true).Min.Y // its shadow clear of the line too
 	}
+	r.drawNowPlayingTimers(r.planDashTimers(s, foot))
 }

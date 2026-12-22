@@ -58,6 +58,15 @@ returns to the clock after** sets how long one you opened stays up.
 
 The rest of this page has the details.
 
+## Timers over the dashboard
+
+On a Show, the Skylight and the Panel, a running timer shows at the bottom right of the dashboard, with
+its name and the time left. With more than one, you see the next to finish and how many more there are.
+Tap it to open **Alarms & Timers**. It goes away when no timer is running. This works the same for drawn,
+streamed and Tessera dashboards.
+
+On a Spot, the ring around the edge of the screen shows the time left, as it does on the clock.
+
 ## Drawn: the Home Assistant token
 
 A drawn dashboard needs no server, but the device reads your dashboards from Home Assistant itself,

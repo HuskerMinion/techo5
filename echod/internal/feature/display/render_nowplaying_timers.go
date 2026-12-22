@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"image"
+	"image/color"
 	"slices"
 	"strings"
 
@@ -54,6 +55,7 @@ type nowPlayingTimersPlan struct {
 	moreFace font.Face
 	bounds   image.Rectangle
 	gap      int
+	night    bool // drawn in the night's red (dash_timers.go)
 }
 
 // clearX returns the rightmost x coordinate left-aligned text in the vertical band [y0, y1] may
@@ -299,12 +301,17 @@ func (r *renderer) drawNowPlayingTimers(plan nowPlayingTimersPlan) {
 	}
 	border := lerp(ember, dim, 0.45)
 	track := lerp(ember, dim, 0.35)
-	nameCol := lerp(dim, cream, 0.6)
+	nameCol, timeCol, doneCol := lerp(dim, cream, 0.6), cream, amber
+	if plan.night {
+		bg = color.RGBA{0, 0, 0, 0xff}
+		border, track = nightTone(border), nightTone(track)
+		nameCol, timeCol, doneCol = nightTone(nameCol), nightTone(timeCol), nightTone(doneCol)
+	}
 	pressPad := r.s(3)
 
 	for _, c := range plan.chips {
 		on := r.press.on && r.press.at.In(c.box.Inset(-pressPad))
-		fill := r.pressTinted(on, bg, cream)
+		fill := r.pressTinted(on, bg, timeCol)
 		rad := float64(c.box.Dy()) / 2
 		r.roundFill(c.box, rad, fill, fill)
 		r.roundStroke(c.box, rad, r.sk(), border)
@@ -318,7 +325,7 @@ func (r *renderer) drawNowPlayingTimers(plan nowPlayingTimersPlan) {
 			done = 1 - timerFrac(c.timer)
 		}
 		if done > 0 {
-			r.arcBand(cx, cy, ringRad, c.strokeW, 0, 360*done, amber)
+			r.arcBand(cx, cy, ringRad, c.strokeW, 0, 360*done, doneCol)
 		}
 
 		base := (c.box.Min.Y+c.box.Max.Y)/2 + capHeight(c.timeFace)/2
@@ -327,12 +334,12 @@ func (r *renderer) drawNowPlayingTimers(plan nowPlayingTimersPlan) {
 			r.text(c.nameFace, c.name, x, base, nameCol)
 			x += r.width(c.nameFace, c.name) + c.wordGap
 		}
-		r.text(c.timeFace, c.left, x, base, cream)
+		r.text(c.timeFace, c.left, x, base, timeCol)
 	}
 
 	if !plan.moreBox.Empty() {
 		on := r.press.on && r.press.at.In(plan.moreBox.Inset(-pressPad))
-		fill := r.pressTinted(on, bg, cream)
+		fill := r.pressTinted(on, bg, timeCol)
 		rad := float64(plan.moreBox.Dy()) / 2
 		r.roundFill(plan.moreBox, rad, fill, fill)
 		r.roundStroke(plan.moreBox, rad, r.sk(), border)
