@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 say() { echo "build-inputs: $*"; }
-mini=$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz 2>/dev/null | head -1)
+mini=$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz 2>/dev/null | head -1) || true
 [ -n "$mini" ] || { echo "build-inputs: no alpine-minirootfs-*-armv7.tar.gz in $INPUTS (as mkstore.sh)" >&2; exit 1; }
 
 if [ -z "$INNER" ]; then

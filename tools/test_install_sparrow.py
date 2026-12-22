@@ -325,6 +325,17 @@ class Install(unittest.TestCase):
             self.assertEqual(t.extractfile('settings/name').read(), b'Office\n')
             self.assertEqual(t.extractfile('lenovo/modules/wlan_drv_gen4_mt7668.ko').read(), self.ko)
 
+    def test_a_full_backup_never_writes_over_the_one_there(self):
+        self.run_install('--name', 'Kitchen')
+        folder = [os.path.join(self.tmp, 'backups', d) for d in os.listdir(os.path.join(self.tmp, 'backups'))][0]
+        with open(os.path.join(folder, 'system_a.bin'), 'rb') as f:
+            stock = f.read()
+        os.remove(os.environ['FAKE_LOG'])
+        out = self.run_install('--name', 'Office', '--full-backup')
+        self.assertIn('it is kept as it is', out)
+        with open(os.path.join(folder, 'system_a.bin'), 'rb') as f:
+            self.assertEqual(f.read(), stock)
+
     def test_a_clock_already_running_techo5_needs_the_old_backup(self):
         with open(self.emmc, 'r+b') as f:
             f.seek(self.at['system_a'] * SECTOR)

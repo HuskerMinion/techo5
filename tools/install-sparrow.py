@@ -733,7 +733,7 @@ def check_store_image(path, dm_sectors):
     with open(path, 'rb') as f:
         f.seek(1024)
         sb = f.read(1024)
-    if struct.unpack_from('<H', sb, 0x38)[0] != 0xEF53 or sb[0x78:0x88].rstrip(b'\0') != STORE_LABEL:
+    if len(sb) < 1024 or struct.unpack_from('<H', sb, 0x38)[0] != 0xEF53 or sb[0x78:0x88].rstrip(b'\0') != STORE_LABEL:
         fail('%s is not a TECHO5 store image (ext4 labeled techo5-store)' % path)
     with open(path, 'rb') as f:
         e = Ext4(f)
@@ -1137,6 +1137,11 @@ def main(argv=None):
              '   in it says it is this clock\'s. Its unit files go onto this clock.' % folder)
     elif not why:
         note('a verified backup of this clock is there already: %s' % folder)
+        if a.full_backup and any(p.name != 'userdata' and not os.path.exists(os.path.join(folder, p.name + '.bin'))
+                                 for p in parts):
+            # Never written over: it may be the only copy of the clock's Android.
+            note('--full-backup: that backup holds only some partitions, and it is kept as it is. For a full\n'
+                 '   one, move that folder somewhere safe and run this again.')
     elif a.backup:
         fail('--backup: %s. Without a verified backup nothing is written.' % why)
     elif a.dry_run:
@@ -1188,8 +1193,8 @@ def main(argv=None):
     ud, sa, vb, mi = by['userdata'], by['system_a'], by['vbmeta_a'], by['misc']
     if a.dry_run:
         print('\nDry run: every check passed. A real run would then do this (after the confirm):')
-        print('   would run: mtk wo %d <vbmeta_a with the linear table>' % vb.offset)
         print('   would run: mtk wo %d %s' % (sa.offset, system))
+        print('   would run: mtk wo %d <vbmeta_a with the linear table>' % vb.offset)
         print('   would run: mtk wo %d <the archive: settings and this clock\'s files, %d MiB>' % (ud.offset, ARCHIVE_BYTES >> 20))
         print('   would run: mtk wo %d <misc, slot a active>' % mi.offset)
         print('\nNothing was written to the clock.')

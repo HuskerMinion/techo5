@@ -108,7 +108,7 @@ mini=$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz | head -1)
 # One base only, as mkrootfs.sh: an old one beside a new one would be taken first.
 [ "$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz | wc -l)" -eq 1 ] || { echo "mkstore: more than one alpine-minirootfs-*-armv7.tar.gz in $INPUTS: keep only the one techo5lib.py names" >&2; exit 1; }
 say "base: $(basename "$mini")"
-tar -xzf "$mini" -C "$R"
+tar --numeric-owner -xzf "$mini" -C "$R"
 cp /etc/resolv.conf "$R/etc/resolv.conf"
 say "apk add (rescue tools)"
 "$APK" --root "$R" --arch armv7 --no-cache add dropbear iw wireless-tools e2fsprogs e2fsprogs-extra busybox-extras >/dev/null
@@ -156,7 +156,7 @@ install -d -m 1777 "$R/tmp"
 say "store: slot a from $(basename "$ROOTFS"), $STATE"
 echo board=sparrow > "$R/.techo5-store"
 install -d "$R/slots/a"
-tar -xzf "$ROOTFS" -C "$R/slots/a"
+tar --numeric-owner -xzf "$ROOTFS" -C "$R/slots/a"
 for f in sbin/init usr/local/bin/techo5 etc/techo5/boot.sh etc/inittab store; do
 	[ -e "$R/slots/a/$f" ] || [ -L "$R/slots/a/$f" ] || { echo "mkstore: not a techo5 rootfs: $f missing" >&2; exit 1; }
 done
