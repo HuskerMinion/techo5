@@ -1549,8 +1549,8 @@ device's fonts folder over SSH ([Set the SSH authorized keys](actions.md#set-the
   three seconds. It stops a ringing alarm or timer, and Home Assistant gets an `esphome.techo5_gesture`
   event (`gesture: cover`, `device`) for automations. A hand held a few inches away is not counted:
   the camera cannot tell it from somebody leaning in. On the Spot, hold it for a second or two, and the
-  room needs some light: in a dark room it can't see a cover, and in a dim one it may miss some. While Gestures is on the camera looks eight
-  times a second, which costs a little more than presence alone.
+  room needs some light: in a dark room it can't see a cover, and in a dim one it may miss some. While
+  Gestures is on the camera looks eight times a second, which costs a little more than presence alone.
 - **Clap gesture** (every device, off by default; the **Clap gesture** switch in Home
   Assistant): two sharp claps 0.15 to 0.7 seconds apart, then quiet, send Home Assistant an
   `esphome.techo5_gesture` event with `gesture: double_clap` and the `device`, for an automation to
