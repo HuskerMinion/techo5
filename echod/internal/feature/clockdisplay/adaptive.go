@@ -13,7 +13,7 @@ import (
 //	fraction = clamp(log10(1+lux) / log10(1+adaptiveFullLux), 0, 1)
 //
 // The fraction is of how bright the readout looks: the value is the ceiling times
-// fraction^adaptiveGamma, with adaptiveMinLevel as the floor. The curve was calibrated on Ganache
+// fraction^adaptiveGamma, and never less than the readout can be seen at (segclock.Clock.MinLevel). The curve was calibrated on Ganache
 // using the LP5036's module brightness control.
 const (
 	// adaptiveFullLux is the room light at which, and above which, the readout is at the brightness set.
@@ -22,10 +22,6 @@ const (
 	// adaptiveGamma turns the fraction of how bright the readout looks into the fraction of the value
 	// written: scaled as the fraction is (a gamma of 1), a readout at half the value looks hardly dimmer.
 	adaptiveGamma = 2.0
-
-	// adaptiveMinLevel is the lowest global brightness in a dark room, as measured on Ganache.
-	// A brightness set below it is kept.
-	adaptiveMinLevel = 7
 
 	// adaptiveStep is the hysteresis: the fraction in use moves only when the smoothed light asks for one
 	// at least this far from it, or for dark or full, so a reading that wavers does not make the readout
@@ -46,10 +42,10 @@ func fractionOf(x float64) float64 {
 }
 
 // adaptiveLevel is the brightness value for a lit LED that looks fraction as bright as one at ceiling, never
-// below adaptiveMinLevel unless the ceiling itself is.
-func adaptiveLevel(ceiling int, fraction float64) int {
+// below least unless the ceiling itself is.
+func adaptiveLevel(ceiling, least int, fraction float64) int {
 	v := int(math.Round(float64(ceiling) * math.Pow(fraction, adaptiveGamma)))
-	return min(max(v, adaptiveMinLevel), ceiling)
+	return min(max(v, least), ceiling)
 }
 
 // roomLight follows the room's light for adaptive brightness: readings averaged with a time constant of

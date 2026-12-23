@@ -31,6 +31,10 @@ const (
 	// intensity fixed gives a useful range of visible levels at the low end of the module brightness.
 	segmentIntensity = 111
 	minBrightness    = 7
+
+	// minFrame is the least frame value that is sure to be seen, on a readout dimmed by the frame alone:
+	// the driver scales what it is given.
+	minFrame = 0x10
 )
 
 // LEDs is how many values a frame holds: one per LED id, most of them lit by nothing.
@@ -180,6 +184,14 @@ func (c *Clock) Show(f Frame) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.showLocked(f)
+}
+
+// MinLevel is the least level ShowFace lights the readout at that is sure to be seen in a dark room.
+func (c *Clock) MinLevel() int {
+	if c.brightnessPath == "" {
+		return minFrame
+	}
+	return minBrightness
 }
 
 // ShowFace uses the LP5036's module brightness for dimming, with a fixed segment intensity.

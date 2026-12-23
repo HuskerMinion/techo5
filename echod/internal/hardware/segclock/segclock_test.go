@@ -170,6 +170,21 @@ func TestShowSkipsIdenticalFrames(t *testing.T) {
 	}
 }
 
+// A readout with no brightness attribute is dimmed by the frame, and not as low.
+func TestShowFaceWithoutModuleBrightness(t *testing.T) {
+	c := New(filepath.Join(t.TempDir(), "frame"))
+	face := Face{Text: "1234", Colon: true}
+	if err := c.ShowFace(face, 40); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(c.Path()); err != nil || string(got) != face.Frame(40).String() {
+		t.Fatalf("frame = %q, %v", got, err)
+	}
+	if c.MinLevel() != 16 {
+		t.Errorf("least level %d, want 16", c.MinLevel())
+	}
+}
+
 func TestShowFaceUsesModuleBrightness(t *testing.T) {
 	dir := t.TempDir()
 	brightness := filepath.Join(dir, "brightness")

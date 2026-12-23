@@ -41,13 +41,18 @@ func TestAdaptiveCurve(t *testing.T) {
 		{102, 0, 7},     // a dark room
 		{3, 0, 3},       // a brightness set under the least visible level is kept
 	} {
-		if got := adaptiveLevel(c.ceiling, c.frac); got != c.want {
+		if got := adaptiveLevel(c.ceiling, 7, c.frac); got != c.want {
 			t.Errorf("adaptiveLevel(%d, %v) = %d, want %d", c.ceiling, c.frac, got, c.want)
 		}
 	}
 
+	// A readout with no module brightness keeps the least frame value that is sure to be seen.
+	if got := adaptiveLevel(102, 16, 0); got != 16 {
+		t.Errorf("by the frame alone, in the dark: %d, want 16", got)
+	}
+
 	// At 40%, 102 from 500 lux up, and dimmer at 100.
-	lvl := func(lux float64) byte { return level(40, false, true, fractionOf(math.Log10(1+lux)), false) }
+	lvl := func(lux float64) byte { return level(40, 7, false, true, fractionOf(math.Log10(1+lux)), false) }
 	if lvl(500) != 102 || lvl(1000) != 102 || lvl(100) >= 102 {
 		t.Errorf("at 100, 500 and 1000 lux: %d, %d and %d; want under 102, then 102", lvl(100), lvl(500), lvl(1000))
 	}
@@ -61,7 +66,7 @@ func TestAdaptiveCurve(t *testing.T) {
 		{80, 64},
 		{513, 128},
 	} {
-		if got := level(50, false, true, fractionOf(math.Log10(1+c.lux)), false); got != c.want {
+		if got := level(50, 7, false, true, fractionOf(math.Log10(1+c.lux)), false); got != c.want {
 			t.Errorf("at %.0f lux: brightness %d, want %d", c.lux, got, c.want)
 		}
 	}
@@ -124,7 +129,7 @@ func TestTheRoomDimsTheReadout(t *testing.T) {
 	if wait := d.step(clock); wait > luxEvery+slack {
 		t.Errorf("waits %v with adaptive brightness on, want at most %v", wait, luxEvery+slack)
 	}
-	if got, want := shown(t, path), frameOf(" 900", true, false, false, adaptiveMinLevel); got != want {
+	if got, want := shown(t, path), frameOf(" 900", true, false, false, 16); got != want {
 		t.Errorf("a dark room:\n got %q\nwant %q", got, want)
 	}
 	w.now = w.now.Add(luxEvery / 2)
@@ -277,7 +282,7 @@ func TestOffAndOnStartsFromTheRoom(t *testing.T) {
 	d.sw.OnCommand(true)
 	w.now = w.now.Add(luxEvery)
 	d.step(clock)
-	if got, want := shown(t, path), frameOf(" 900", true, false, false, 7); got != want {
+	if got, want := shown(t, path), frameOf(" 900", true, false, false, 16); got != want {
 		t.Errorf("on again in a dark room:\n got %q\nwant %q", got, want)
 	}
 }
