@@ -560,7 +560,7 @@ def test_missing_sourced_file() -> None:
     """A shell ends on "." of a missing file before "|| fail" runs, so every init tests for the file first
     and takes its own failure path."""
     sites = 0
-    for p in sorted([*(HERE / "sysinit").iterdir(), *(HERE / "bench").iterdir()]):
+    for p in sorted([*(HERE / "sysinit").iterdir(), *(p for p in (HERE / "bench").rglob("*") if p.is_file())]):
         lines = p.read_text().splitlines()
         for no, ln in enumerate(lines):
             m = re.match(r"\s*\.\s+(\S+)", ln)

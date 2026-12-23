@@ -34,7 +34,7 @@
 #                   recovery), /board, and no FPGA bitstream (the unit's own copy in /data is used).
 #                   BOARD=cronos, checkers and rook release images always carry the real release init
 #                   (sysinit/init) instead of an empty ramdisk.
-#   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos): also
+#   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos or checkers): also
 #                   pack boot-cronos-bench-speaker.img, the speaker trial S1 (NOTES-CRONOS-SPEAKER.md):
 #                   the trial DTBs keep /sound amzn,dac-codec (pack.py --trial-speaker), the ramdisk
 #                   carries /speaker-trial and the MAX98396 module at /lib/speaker (outside the modules
@@ -42,8 +42,9 @@
 #                   first). With SYSTEM=1 the system image carries the same (speaker trial S3): its init
 #                   sets the amplifier to its minimum, read back, and starts the system only if that holds,
 #                   so the daemon never meets the amplifier at its power-on defaults.
-#                   cronos only: it is built around the MAX98396. checkers (RT5616 codec, external amplifier)
-#                   has no speaker trial; its trial images stay capture only.
+#                   That is cronos, around the MAX98396. checkers (RT5616 codec, amplifier on GPIO35): only
+#                   boot-checkers-bench-speaker.img, whose /lib/speaker holds the codec's modules, a read-only
+#                   probe module, speaker-check and its tone (bench/speaker); its system image stays capture only.
 #   BUSYBOX         static busybox for BENCH=1 (default: inputs/busybox.static, Alpine armv7)
 #   AMZSRC          optional Amazon unpacked p/ tree for BOARD=cronos MT7668 mt76x8_wlan.ko build
 #   AMZ_TARBALL     Amazon GPL tarball basename recorded in the MT7668 module manifest
@@ -97,8 +98,8 @@ esac
 case "${SPEAKER_TRIAL:-0}" in
 ""|0) ;;
 1)
-	if [ "${BENCH:-0}" != 1 ] || [ "$BOARD" != cronos ]; then
-		echo "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos" >&2
+	if [ "${BENCH:-0}" != 1 ] || { [ "$BOARD" != cronos ] && [ "$BOARD" != checkers ]; }; then
+		echo "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos or checkers" >&2
 		exit 2
 	fi
 	;;
@@ -668,6 +669,17 @@ bench_ramdisk() {
 		printf '%s\n' "speaker trial: amplifier at its minimum, read back, before any playback" > "$B/speaker-trial"
 		chmod 0644 "$B/speaker-trial"
 	fi
+	if [ "$BOARD" = checkers ] && [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "${3:-}" = speaker ]; then
+		mkdir -p -m 0755 "$B/lib/speaker"
+		cp "$OUT/speaker-amp/snd-soc-rl6231.ko" "$OUT/speaker-amp/snd-soc-rt5616.ko" \
+			"$OUT/speaker-amp/techo5-spk-probe.ko" "$B/lib/speaker/"
+		sed 's/\r$//' "$HERE/bench/speaker/speaker-check" > "$B/lib/speaker/speaker-check"
+		python3 "$HERE/bench/speaker/make-tone.py" "$B/lib/speaker/speaker-tone.raw"
+		(cd "$B/lib/speaker" && sha256sum speaker-tone.raw > speaker-tone.sha256)
+		chmod 0644 "$B/lib/speaker/"*
+		printf '%s\n' "speaker trial: amplifier off and every level at its minimum, read back, before any playback" > "$B/speaker-trial"
+		chmod 0644 "$B/speaker-trial"
+	fi
 	# A Show ramdisk names its board, so the init's safety behavior (restore first, hold) does not
 	# depend on the device tree at run time. The Spot's bench ramdisk has no /board; its system-mode
 	# ramdisk has one (the library picks the Spot's FPGA pin and slot key by it).
@@ -768,7 +780,18 @@ build_variant() {
 			DEPMOD=/sbin/depmod modules_install
 		find "$mtmp/lib/modules/$KREL/kernel" -name 'panfrost.ko*' -delete
 		# The speaker trial keeps one copy of the MAX98396 module aside, for its own ramdisk only.
-		if [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "$name" = trial ]; then
+		# On checkers, the RT5616's two modules and the probe module built against this kernel.
+		if [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "$name" = trial ] && [ "$BOARD" = checkers ]; then
+			rm -rf "$OUT/speaker-amp" "$WORK/spk-probe" && mkdir -p "$OUT/speaker-amp"
+			find "$mtmp/lib/modules/$KREL/kernel" \( -name 'snd-soc-rt5616.ko' -o -name 'snd-soc-rl6231.ko' \) \
+				-exec cp {} "$OUT/speaker-amp/" \;
+			cp -r "$HERE/bench/speaker/probe" "$WORK/spk-probe"
+			make -s "${MAKE_ARGS[@]}" M="$WORK/spk-probe" modules
+			"${STRIP_KO[@]}" -o "$OUT/speaker-amp/techo5-spk-probe.ko" "$WORK/spk-probe/techo5-spk-probe.ko"
+			for f in snd-soc-rl6231 snd-soc-rt5616 techo5-spk-probe; do
+				[ -f "$OUT/speaker-amp/$f.ko" ] || { echo "SPEAKER_TRIAL: no $f.ko" >&2; exit 1; }
+			done
+		elif [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "$name" = trial ]; then
 			mkdir -p "$OUT/speaker-amp"
 			find "$mtmp/lib/modules/$KREL/kernel" -name 'snd-soc-max98396.ko' -exec cp {} "$OUT/speaker-amp/" \;
 			[ -f "$OUT/speaker-amp/snd-soc-max98396.ko" ] || { echo "SPEAKER_TRIAL: no snd-soc-max98396.ko" >&2; exit 1; }
@@ -933,7 +956,7 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 		bench_ramdisk "$OUT/modules-trial" "$OUT/bench-system.cpio.gz" system
 		SPK_CHECK=()
 		SPK_PACK=()
-		if [ "${SPEAKER_TRIAL:-0}" = 1 ]; then
+		if [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "$BOARD" = cronos ]; then
 			SPK_CHECK=(--speaker-trial)
 			SPK_PACK=(--trial-speaker)
 		fi
@@ -949,7 +972,7 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 		fi
 	fi
 	if [ "${SPEAKER_TRIAL:-0}" = 1 ]; then
-		# The same trial kernel, DTBs that keep the speaker codec, and the MAX98396 module for the
+		# The same trial kernel, DTBs that keep the speaker codec, and the codec's module(s) for the
 		# init's explicit load; bench mode only (no /system-mode in this ramdisk).
 		SPEAKER_IMG=boot-$BOARD-bench-speaker.img
 		bench_ramdisk "$OUT/modules-trial" "$OUT/bench-speaker.cpio.gz" speaker

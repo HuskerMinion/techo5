@@ -42,6 +42,7 @@ Checks:
 - With --kernel-of OTHER.img, verifies that the kernel+DTB payload is identical.
 """
 import argparse
+import hashlib
 import importlib.util
 import os
 import re
@@ -87,6 +88,14 @@ TRIAL_SOUND_FORBIDDEN_MODULES = ("snd-soc-max98396", "snd-soc-tas5805m", "snd-so
 # keys the speaker setup on; /sound keeps amzn,dac-codec and still has no amplifier switch line.
 SPEAKER_TRIAL_MARKER = "speaker-trial"
 SPEAKER_TRIAL_MODULE = "lib/speaker/snd-soc-max98396.ko"
+# checkers: bench mode only (never --system). The RT5616's modules, the probe that reads GPIO35 and the codec,
+# the check script and its tone, whose bytes are compared with make-tone.py's. /sound keeps the codec and the
+# amplifier line, which the sound driver starts high (off).
+SPEAKER_TRIAL_FILES = {
+    "cronos": (SPEAKER_TRIAL_MODULE,),
+    "checkers": ("lib/speaker/snd-soc-rl6231.ko", "lib/speaker/snd-soc-rt5616.ko", "lib/speaker/techo5-spk-probe.ko",
+                 "lib/speaker/speaker-check", "lib/speaker/speaker-tone.raw", "lib/speaker/speaker-tone.sha256"),
+}
 
 # Boot images must never embed SSH keys or proprietary Wi-Fi/BT firmware or NVRAM.
 FORBIDDEN_NAMES = (".ssh", "authorized_keys", "firmware", "brcm", ".hcd", "nvram", ".nvm")
@@ -502,6 +511,22 @@ def lineout_errors(idx, fdt):
     return []
 
 
+def speaker_tone_errors(ents):
+    """The checkers speaker trial plays exactly make-tone.py's tone, by the hash its script checks."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench", "speaker", "make-tone.py")
+    spec = importlib.util.spec_from_file_location("speaker_make_tone", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    tone = mod.tone()
+    errs = []
+    if ents.get("lib/speaker/speaker-tone.raw", (0, b""))[1] != tone:
+        errs.append("speaker trial: speaker-tone.raw is not make-tone.py's tone")
+    want_sum = ("%s  speaker-tone.raw\n" % hashlib.sha256(tone).hexdigest()).encode()
+    if ents.get("lib/speaker/speaker-tone.sha256", (0, b""))[1] != want_sum:
+        errs.append("speaker trial: speaker-tone.sha256 is not the tone's hash")
+    return errs
+
+
 def system_code_errors(name, text):
     """Debug-access findings in an init script (comments and blank lines ignored)."""
     errs = []
@@ -521,8 +546,9 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         if not cond:
             errors.append(msg)
 
-    want(not speaker_trial or (bench and board == "cronos"),
-         "--speaker-trial is for a cronos bench image only")
+    want(not speaker_trial or (bench and board in SPEAKER_TRIAL_FILES),
+         "--speaker-trial is for a cronos or checkers bench image only")
+    want(not (speaker_trial and system and board == "checkers"), "the checkers speaker trial has no system mode")
 
     if len(img) < pack.PAGE_SIZE:
         return ["shorter than one page"]
@@ -821,7 +847,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         snd = fdt.get("/sound", {})
         if speaker_trial:
             want("amzn,dac-codec" in snd, "DTB[%d] speaker trial /sound has no amzn,dac-codec" % idx)
-            for bad_prop in pack.TRIAL_SPEAKER_DROP_PROPS:
+            for bad_prop in pack.TRIAL_SPEAKER_DROP.get(eff_board, pack.TRIAL_SPEAKER_DROP_PROPS):
                 want(bad_prop not in snd, "DTB[%d] speaker trial /sound node still has %s" % (idx, bad_prop))
             return
         for bad_prop in pack.TRIAL_SOUND_DROP_PROPS:
@@ -986,12 +1012,15 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
              % SPEAKER_TRIAL_MARKER)
         if speaker_trial:
             want(SPEAKER_TRIAL_MARKER in ents, "speaker trial ramdisk missing /%s" % SPEAKER_TRIAL_MARKER)
-            want(SPEAKER_TRIAL_MODULE in ents, "speaker trial ramdisk missing /%s" % SPEAKER_TRIAL_MODULE)
+            for sname in SPEAKER_TRIAL_FILES.get(board, ()):
+                want(sname in ents, "speaker trial ramdisk missing /%s" % sname)
+            if board == "checkers":
+                errors.extend(speaker_tone_errors(ents))
         for ename in ents:
             if trial_sound:
                 base = ename.rsplit("/", 1)[-1]
                 for bad in TRIAL_SOUND_FORBIDDEN_MODULES:
-                    allowed = speaker_trial and ename == SPEAKER_TRIAL_MODULE
+                    allowed = speaker_trial and ename in SPEAKER_TRIAL_FILES.get(board, ())
                     want(allowed or not base.startswith(bad), "trial ramdisk carries a speaker codec module: %s" % ename)
             low = ename.lower()
             for bad in FORBIDDEN_NAMES:
@@ -1068,7 +1097,7 @@ def main(argv):
     ap.add_argument("--system", action="store_true",
                     help="cronos, checkers or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
-                    help="cronos bench image of the speaker trial (MAX98396 module, /sound keeps the codec)")
+                    help="cronos or checkers bench image of the speaker trial (codec modules in /lib/speaker, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
     ap.add_argument("--kernel-of", default=None, help="require identical kernel+DTB to this image")
     ap.add_argument(

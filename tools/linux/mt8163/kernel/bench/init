@@ -1121,8 +1121,8 @@ camera_probe() {
 # Speaker trials (NOTES-CRONOS-SPEAKER.md; only with /speaker-trial in the ramdisk). Bench mode (S1, S2): run
 # from audio_load. System mode (S3): run before boot.sh, and the full system starts only if the state is "ok",
 # so the daemon never meets the amplifier at its power-on defaults; the daemon then sets its own level, read
-# back (echod amp_cronos618.go). cronos only: checkers (RT5616) has no speaker trial, its images carry no
-# /speaker-trial. The card keeps its playback link (the trial DTB keeps
+# back (echod amp_cronos618.go). checkers (RT5616 and an amplifier on GPIO35) has its own speaker trial, bench
+# mode only: checkers_spk_prepare and checkers_spk_levels below. On cronos the card keeps its playback link (the trial DTB keeps
 # amzn,dac-codec), so it waits for the MAX98396 driver; this loads it by insmod from /lib/speaker (outside
 # the modules tree: nothing else can load it) and, as soon as the card is up, puts the amplifier at its
 # minimum and reads it back: Digital Volume 0 (-63.5 dB: the ALSA control is inverted against register
@@ -1130,8 +1130,36 @@ camera_probe() {
 # a playback stream) stays off: S1 cannot make sound. /run/speaker-state ends "ok" only if every value read
 # back as set and no amplifier reset followed the writes; anything else is "refused".
 SPK_CARD=mt8163cronos
+checkers_spk_prepare() {
+	for sp_m in snd-soc-rl6231 snd-soc-rt5616 techo5-spk-probe; do
+		insmod "/lib/speaker/$sp_m.ko" 2>/run/speaker-insmod.err && continue
+		log "speaker: insmod $sp_m failed: $(head -c 120 /run/speaker-insmod.err); no speaker trial"
+		echo refused > /run/speaker-state
+		return 0
+	done
+	(umask 077; cp /lib/speaker/speaker-check /run/speaker-check
+	cp /lib/speaker/speaker-tone.raw /lib/speaker/speaker-tone.sha256 /run/)
+	log "speaker: RT5616 and probe modules loaded"
+}
+
+# The amplifier off first, then everything at its minimum, read back from the chip (speaker-check silent, S1).
+checkers_spk_levels() {
+	sp_i=0
+	while ! grep -q 'mt8163checkers' /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
+		beat
+		sleep 1
+		sp_i=$((sp_i + 1))
+	done
+	beat
+	if timeout 60 chroot /rootfs sh /run/speaker-check silent > /run/speaker-silent.log 2>&1; then sp_state=ok; else sp_state=refused; fi
+	while IFS= read -r sp_l; do log "speaker: $(printf '%s' "$sp_l" | cut -c1-420)"; done < /run/speaker-silent.log
+	echo "$sp_state" > /run/speaker-state
+	log "speaker: state $sp_state"
+}
+
 speaker_prepare() {
 	[ -f /speaker-trial ] || return 0
+	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_prepare; return 0; fi
 	# The board's own revision, from the DTB the bootloader picked for it: only v4.3 has the MAX98396
 	# amplifier node. No unit's idme value is written into this script.
 	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null; then
@@ -1156,6 +1184,7 @@ spk_ctl() {
 speaker_levels() {
 	[ -f /speaker-trial ] || return 0
 	[ "$(cat /run/speaker-state 2>/dev/null)" = refused ] && return 0
+	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_levels; return 0; fi
 	sp_i=0
 	while ! grep -q "\[$SPK_CARD" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
 		beat
