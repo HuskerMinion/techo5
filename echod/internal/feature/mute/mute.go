@@ -50,6 +50,9 @@ type Mute struct {
 	line       privacy.Mute
 	led        privacy.LED
 
+	// dimmer takes the place of led and brightness where the light has a range.
+	dimmer *dimmer
+
 	// ring is the animation to show while the microphones are cut, and claim is where it goes. The
 	// select lives here rather than with the other settings because choosing one has to take effect
 	// immediately: being muted has no next occurrence to wait for, it is already happening.
@@ -132,6 +135,10 @@ func build() *Mute {
 		Options: []string{dim, bright},
 	}
 	m.brightness.OnCommand = m.setBrightness
+	if light := privacy.LightDimmer(); light != nil {
+		m.dimmer = newDimmer(light, config.Set().Microphone().LEDLevel)
+		followRoom(m.dimmer)
+	}
 
 	var err error
 	if m.line, err = privacy.Microphone(); err != nil {
@@ -183,10 +190,14 @@ func (m *Mute) CutHere() bool {
 func (m *Mute) Name() string { return "microphone mute" }
 
 func (m *Mute) Entities() []esphome.Entity {
-	if !led.HasRing {
-		return []esphome.Entity{m.sw, m.brightness}
+	var brightness esphome.Entity = m.brightness
+	if m.dimmer != nil {
+		brightness = m.dimmer.slider
 	}
-	return []esphome.Entity{m.sw, m.ring, m.brightness}
+	if !led.HasRing {
+		return []esphome.Entity{m.sw, brightness}
+	}
+	return []esphome.Entity{m.sw, m.ring, brightness}
 }
 
 // UnlitMute is whether a mute is on that no mute light shows: the software mute beside the button's
@@ -245,6 +256,10 @@ func (m *Mute) Restore(c config.Config) {
 	m.settled(false)
 	slog.Info("restored", "what", "microphone mute", "muted", m.sw.Get(), "asked", want)
 
+	if m.dimmer != nil {
+		m.dimmer.restore(c.Microphone.LEDLevel)
+		return
+	}
 	m.applyBrightness(c.Microphone.LEDBright)
 	slog.Info("restored", "what", m.brightness.ObjectID, "using", label(c.Microphone.LEDBright))
 }

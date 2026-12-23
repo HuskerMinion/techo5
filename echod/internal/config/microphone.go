@@ -10,6 +10,9 @@ type Microphone struct {
 	MutedByButton bool `json:"muted_by_button,omitempty"`
 	LEDBright     bool `json:"led_bright"`
 
+	// LEDLevel is the brightness in percent of a mute light with a range.
+	LEDLevel int `json:"led_level"`
+
 	// Gain is the analog gain on the array's converters, in dB.
 	Gain int `json:"gain"`
 
@@ -74,6 +77,7 @@ const (
 	// nothing saying so, is worse than either.
 	DefaultMuted     = false
 	DefaultLEDBright = true
+	DefaultLEDLevel  = 100
 
 	// Analog gain on the array in dB, where the vendor ran it.
 	DefaultMicGain = 20
@@ -106,6 +110,7 @@ func defaultMicrophone() Microphone {
 		ASP:          ASPBuiltin,
 		Muted:        DefaultMuted,
 		LEDBright:    DefaultLEDBright,
+		LEDLevel:     DefaultLEDLevel,
 		Gain:         DefaultMicGain,
 		Leveling:     DefaultLeveling,
 		Mixing:       DefaultMixing,
@@ -144,6 +149,10 @@ func (w MicrophoneWriter) Muted(v bool) error {
 // MuteState saves the mute and who made it in one write.
 func (w MicrophoneWriter) MuteState(muted, byButton bool) error {
 	return w.st.Update(func(c *Config) { c.Microphone.Muted, c.Microphone.MutedByButton = muted, byButton })
+}
+
+func (w MicrophoneWriter) LEDLevel(percent int) error {
+	return w.st.Update(func(c *Config) { c.Microphone.LEDLevel = percent })
 }
 
 func (w MicrophoneWriter) LEDBright(v bool) error {
