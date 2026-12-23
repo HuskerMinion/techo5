@@ -222,8 +222,9 @@ func (c *Clock) ShowFace(f Face, level byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// The two are written one after the other. Whichever goes down is first, so that crossing minFrame
-	// does not flash.
-	down := segments < c.lastSegments
+	// does not flash. On a dark readout it is the module brightness, whatever the segments last had.
+	dark := c.last != nil && *c.last == Frame{}
+	down := !dark && segments < c.lastSegments
 	if down {
 		if err := c.showLocked(f.Frame(segments)); err != nil {
 			return err

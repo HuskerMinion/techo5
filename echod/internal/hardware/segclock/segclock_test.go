@@ -291,6 +291,43 @@ func TestCrossingDoesNotFlash(t *testing.T) {
 	}
 }
 
+// Lit again dim after being dark, the module brightness is written before the segments, whatever they had
+// before: the other way round they would show for a moment under full brightness.
+func TestLitDimFromDarkDoesNotFlash(t *testing.T) {
+	face := Face{Text: "1234"}
+	for what, darken := range map[string]func(*Clock) error{
+		"level 0":       func(c *Clock) error { return c.ShowFace(face, 0) },
+		"Off":           func(c *Clock) error { return c.Off() },
+		"an empty face": func(c *Clock) error { return c.ShowFace(Face{}, 255) },
+	} {
+		dir := t.TempDir()
+		brightness := filepath.Join(dir, "brightness")
+		if err := os.WriteFile(brightness, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c := New(filepath.Join(dir, "frame"))
+		if err := c.ShowFace(face, 255); err != nil {
+			t.Fatal(err)
+		}
+		if err := darken(c); err != nil {
+			t.Fatal(err)
+		}
+		// A directory in the brightness's place fails its write: the frame must still be dark.
+		if err := os.Remove(brightness); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(brightness, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if c.ShowFace(face, 5) == nil {
+			t.Fatalf("%s: a failed write was not reported", what)
+		}
+		if got, _ := os.ReadFile(c.Path()); string(got) != (Frame{}).String() {
+			t.Errorf("after %s the segments were lit before the brightness was down: %q", what, got)
+		}
+	}
+}
+
 // device makes an I2C device directory as sysfs lists it, with the files given and, if driver is not
 // empty, a driver link.
 func device(t *testing.T, root, name string, files map[string]string, driver string) string {
