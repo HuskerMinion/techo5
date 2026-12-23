@@ -42,6 +42,12 @@ func TestWhatMayBeDone(t *testing.T) {
 		{"input_boolean.a", "turn_on", nil, m{"entity_id": []any{"input_boolean.b"}}, ""},
 		{"humidifier.a", "turn_on", nil, m{"entity_id": []any{"humidifier.b"}}, ""},
 		{"climate.a", "set_hvac_mode", m{"hvac_mode": "heat"}, m{"entity_id": []any{"climate.b"}, "hvac_modes": []any{"heat"}}, ""},
+		// Zigbee2MQTT and ZHA groups name theirs elsewhere.
+		{"light.a", "turn_on", nil, m{"group_entities": []any{"light.b"}}, ""},
+		{"light.a", "turn_off", nil, m{"group_entities": []any{"light.b"}}, ""},
+		{"switch.a", "turn_on", nil, m{"group_entities": []any{"switch.b"}}, ""},
+		{"cover.a", "close_cover", nil, m{"group_entities": []any{"cover.b"}}, "map[]"},
+		{"cover.a", "open_cover", nil, m{"group_entities": []any{"cover.b"}, "device_class": "shutter"}, ""},
 		{"climate.a", "set_temperature", m{"temperature": 21.5}, stat, "map[temperature:21.5]"},
 		{"climate.a", "set_temperature", m{"target_temp_low": 19.0, "target_temp_high": 24.0}, stat, "map[target_temp_high:24 target_temp_low:19]"},
 		{"climate.a", "set_hvac_mode", m{"hvac_mode": "heat"}, stat, "map[hvac_mode:heat]"},

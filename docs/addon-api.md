@@ -2124,8 +2124,10 @@ once for 5 seconds after `answer.entities`, and where it came during a voice tur
 the turn ends. So: set the page with what `answer.state` said, call `screen.open`, and after `seconds` call
 `screen.close`. Call `screen.open` for each answer, also with the page still up: that is what keeps it on
 the screen, with only the turn's light over it (under a turn screen that takes the whole screen), when
-the answer came in a new turn. An answer does not allow `screen.hold` or `panel.take`, and the red night
-clock stays as it is. A touch before a new answer does not count for its `answer.call`.
+the answer came in a new turn. An answer does not allow `screen.hold` or `panel.take`. At night its page
+lifts the red night clock, as [any page somebody asked for](#screenopen-screenclose) does, and the night
+takes the screen back by its usual rules. A touch before a new answer does not count for its
+`answer.call`.
 
 ### answer.call
 
@@ -2152,9 +2154,11 @@ answer needs a new touch, also one about the same entities. `entity` is one `ans
 | `climate` | `set_temperature` (`temperature`, or `target_temp_low` and `target_temp_high`, from its `min_temp` to its `max_temp`), `set_hvac_mode` (`hvac_mode`, one of its `hvac_modes`) |
 | `media_player` | `media_play`, `media_pause`, `volume_set` (`volume_level`, 0 to 1) |
 
-A group (an entity with an `entity_id` attribute, which lists its members) is `denied` every action but a
-cover group's `close_cover` and `stop_cover`, since its members were not in the answer; a group that does
-not name its members, as a radio gateway may make one, cannot be told from a single entity.
+A group is `denied` every action but a cover group's `close_cover` and `stop_cover`, since its members
+were not in the answer. It is known by its members, which Home Assistant lists in `entity_id`, or in
+`group_entities` for Zigbee2MQTT and ZHA groups (and for a light made of segments, which is refused too).
+Home Assistant before 2026.4 does not list the members of those, so there they are taken for single
+entities.
 
 Anything else is `denied`: locks, alarms, valves, scenes and scripts cannot be used this way. The calls count
 with `ha.call`'s: 5 at once, then one a second (`rate_limited`), and 4 waiting (`busy`). A row of taps on a

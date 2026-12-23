@@ -66,8 +66,9 @@ func Control(id, action string, data, attrs map[string]any) (map[string]any, err
 	}
 	// Closing and stopping a cover lets nobody in, so it is all a group or an unknown cover is given.
 	shuts := domain == "cover" && (action == "close_cover" || action == "stop_cover")
-	// A group names its members, and those were not in the answer: a garage door may be among them.
-	if !shuts && attrs["entity_id"] != nil {
+	// A group names its members, and those were not in the answer: a garage door may be among them. They are
+	// in entity_id, or in group_entities for Zigbee2MQTT and ZHA groups and for a light made of segments.
+	if !shuts && (attrs["entity_id"] != nil || attrs["group_entities"] != nil) {
 		return nil, fmt.Errorf("%q is a group whose members were not in the answer", id)
 	}
 	if domain == "cover" && !shuts {
