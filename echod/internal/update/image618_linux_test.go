@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1258,5 +1259,32 @@ func TestAFreshSlotBRefusedSpendsNothing(t *testing.T) {
 	}
 	if v.changes() != 0 {
 		t.Error("LEBs changed")
+	}
+}
+
+// A server that cuts every connection and never resumes does not have the volume written over and over.
+func TestSlotBIsNotRewrittenWithoutEnd(t *testing.T) {
+	size := 4 * testLEB
+	r, v := bRig(t, size, 8)
+	set(t, &firstBackoff, time.Millisecond)
+	set(t, &mostBackoff, time.Millisecond)
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.Header().Set("Content-Length", strconv.Itoa(size)) // it says all, sends two LEBs and closes
+		w.Write(r.body[:2*testLEB])
+	}))
+	defer srv.Close()
+	m := r.manifest()
+	bin := m.Rootfs[rootfsKey618]
+	bin.URL = srv.URL
+	m.Rootfs[rootfsKey618] = bin
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := installImage(ctx, m, nil, nil); !errors.Is(err, errBadResume) {
+		t.Fatalf("ended with %v", err)
+	}
+	if v.changes() > 2*(badResumes+1) || asked > 2*(badResumes+1) {
+		t.Errorf("%d LEB writes in %d requests", v.changes(), asked)
 	}
 }

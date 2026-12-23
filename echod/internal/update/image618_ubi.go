@@ -202,6 +202,9 @@ func (w *watched) Close() error {
 // the download carries on from the next byte. The tail LEBs past the image are never touched, so after a
 // shorter image they hold stale bytes that no hash and no mount reads.
 func writeImageB(ctx context.Context, vol ubiVolume, b Binary, checkpoint string, progress func(float32), restarted func(), begin func() error) error {
+	// The same bound as a tarball's download: a link that trickles does not hold the update forever.
+	ctx, cancel := context.WithTimeout(ctx, downloadCap)
+	defer cancel()
 	lebSize, lebCount, err := vol.Geometry()
 	if err != nil {
 		return err
@@ -245,7 +248,7 @@ func writeImageB(ctx context.Context, vol ubiVolume, b Binary, checkpoint string
 	}
 	report()
 
-	wait, failed := firstBackoff, 0
+	wait, failed, refused := firstBackoff, 0, 0
 	for done < total {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -260,7 +263,11 @@ func writeImageB(ctx context.Context, vol ubiVolume, b Binary, checkpoint string
 			return err
 		}
 		if errors.Is(err, errBadResume) {
-			// A server that will not resume from the middle: once from the beginning, which the checkpoint allows.
+			// A server that will not resume from the middle: from the beginning, which the checkpoint allows, but
+			// only badResumes times. One that also cuts every connection would have the flash written without end.
+			if refused++; refused > badResumes {
+				return err
+			}
 			slog.Warn("update: the server will not resume; starting the b write over", "err", err)
 			done = 0
 			sum.Reset()
@@ -271,6 +278,9 @@ func writeImageB(ctx context.Context, vol ubiVolume, b Binary, checkpoint string
 		}
 		if done > before {
 			failed, wait = 0, firstBackoff
+			if before > 0 {
+				refused = 0 // it resumed
+			}
 		}
 		if failed++; failed >= tries {
 			return err
