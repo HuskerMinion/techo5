@@ -657,7 +657,7 @@ bench_ramdisk() {
 	# the same file). The init puts it in /run/fw for the kernel's firmware lookup. Bench image only:
 	# the system image uses the unit's own copy in /data (install-fpga-fw.sh --board rook, sysinit-lib.sh).
 	if [ "$BOARD" = rook ] && [ "${3:-}" != system ]; then
-		FPGA_FW_FILE=${FPGA_FW_FILE:-/srv/dev/vendor-src/amazon/unpacked/amz-src/spot/p/kernel/mediatek/mt8163/3.18/firmware/i2s_to_spi_6ch_v183.bin}
+		: "${FPGA_FW_FILE:?set FPGA_FW_FILE to firmware/i2s_to_spi_6ch_v183.bin of the Spot GPL tree}"
 		FPGA_FW_SHA256=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
 		[ -f "$FPGA_FW_FILE" ] || { echo "missing FPGA bitstream $FPGA_FW_FILE (set FPGA_FW_FILE=...)" >&2; exit 1; }
 		[ "$(sha256sum "$FPGA_FW_FILE" | cut -d' ' -f1)" = "$FPGA_FW_SHA256" ] ||

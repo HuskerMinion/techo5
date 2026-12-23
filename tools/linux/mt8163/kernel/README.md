@@ -152,7 +152,7 @@ Patch numbers are coordinated across all MT8163 mainline lanes so merge trees ha
 
 Only `BOARD=rook` applies patches `0110` through `0118`. They add the revision targets, BCM43569 USB download checks, Bluetooth startup timing and address handling, UART diagnostics and a one-time TMP103 bus scan on probe failure. Patch `0100` already provides the 1968 RTC year base.
 
-For `BENCH=1`, set `FPGA_FW_FILE` to the local Spot GPL tree's `firmware/i2s_to_spi_6ch_v183.bin` if the default path is unavailable. The build checks its SHA-256 and copies it only into the Spot trial ramdisk. Keep that image local. Wi-Fi and Bluetooth firmware come from the unit's vendor store.
+For `BENCH=1`, set `FPGA_FW_FILE` to the local Spot GPL tree's `firmware/i2s_to_spi_6ch_v183.bin`. The build checks its SHA-256 and copies it only into the Spot trial ramdisk. Keep that image local. Wi-Fi and Bluetooth firmware come from the unit's vendor store.
 
 The trial keeps userdata read-only without journal replay, disables CPU frequency scaling and removes the RTC device nodes. Its report stays in RAM. The optional `/run/try12-checks` script checks the PMIC mute button, input devices, microphone levels and Bluetooth discovery. Only `DIAG=1` adds a screen diagnostic image with root-only debugfs and a separate `hardening-baseline-diag.json`. The normal bench image shares the release kernel.
 
