@@ -88,13 +88,14 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/checkers.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 1st gen** (2019, `checkers`) | H23K37 | [Quick start](docs/show-quick-start.md) | In daily use |
 | <img src="docs/images/badges/crown.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 1st gen** (2019, `crown`) | C7H6N3 | [Quick start](docs/show-quick-start.md) | In daily use |
 | <img src="docs/images/badges/athena.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 2nd gen** (2021, `athena`) | A8H3N2 | [install-athena.md](docs/install-athena.md) | In daily use on two units |
-| <img src="docs/images/badges/rook.png" alt="" width="36" align="absmiddle"> **Echo Spot, 1st gen** (2017, `rook`) | VN94DQ | [TECHO5 Spot](https://github.com/HuskerMinion/techo5-spot) | In daily use |
+| <img src="docs/images/badges/rook.png" alt="" width="36" align="absmiddle"> **Echo Spot, 1st gen** (2017, `rook`) | VN94DQ | [TECHO5 Spot](https://github.com/HuskerMinion/techo5-spot) | In daily use; optional Linux 6.18 ([guide](docs/spot-618.md)) |
 | <img src="docs/images/badges/biscuit.png" alt="" width="36" align="absmiddle"> **Echo Dot, 2nd gen** (2016, `biscuit`) | RS03QR | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) | In daily use |
 | <img src="docs/images/badges/radar.png" alt="" width="36" align="absmiddle"> **Echo, 2nd gen** (2017, `radar`) | XC56PY | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-2nd-gen) | Working on one unit |
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen) | Working on two units |
+| **Echo Dot, 3rd gen, 2019 model** (`crumpet`) | C78MP8 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen-2019) | Working on four units (ported by [@Jer0](https://github.com/Jer0)) |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input) | Working on one unit |
-| <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen) | Working on one unit |
-| <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen with clock** (2020, `ganache`) | B7W644 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen-with-clock) | Working on three units |
+| <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen) | Working on two units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618)) |
+| <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen with clock** (2020, `ganache`) | B7W644 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen-with-clock) | Working on four units |
 | **Echo, 4th gen** (2020, `laser`) | L4S3RE | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-4th-gen) | Working on one unit |
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen) | In daily use on several units |
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-pop) | Working on one unit |
@@ -127,15 +128,17 @@ the night settings. Every step by hand, and the fixes for what can go wrong, are
 
 ## What's new
 
-**v1.6.86** (with spot-v1.4.86 and dot-v1.0.113):
+**v1.6.87** (with spot-v1.4.87 and dot-v1.0.114):
 
-- Two new devices: the Echo 4th gen ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md))
-  and the Echo Dot 4th gen with clock ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md)).
-- The 1st gen Lenovo Smart Clock has an installer. It has been run on two clocks.
-  ([guide](docs/install-sparrow.md))
-- Add-ons you allow can play sounds you upload.
-- The Now Playing star shows and changes your Music Assistant favorites.
-- With your own text-to-speech server, a reply starts playing sooner.
+- The Echo Spot and the Echo Dot 4th gen without a clock can move to TECHO5's own Linux 6.18. It's a
+  choice, and there is a way back. ([Spot guide](docs/spot-618.md),
+  [Dot 4 guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618))
+- Bluetooth and the 3.5 mm jack work on the Echo Dot 4th gen, with or without a clock.
+- TECHO5 runs on the 2019 model of the Echo Dot 3rd gen.
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md))
+- A running timer shows over a dashboard, and you can swipe back through a long answer.
+- Add-ons you allow can read the titles and times on your calendar.
+- You choose the ring's colors for timers and alarms.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.

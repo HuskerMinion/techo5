@@ -17,7 +17,7 @@ and only on the partition table it knows.
 
 Releases carry no Smart Clock image yet: the installer builds it on your computer from the release's
 Show root filesystem (checked against the release's signed manifest), with the clock's few additions.
-The move to 5 GHz Wi-Fi came after v1.6.86: an image built from that release stays on 2.4 GHz.
+The move to 5 GHz Wi-Fi came with v1.6.87: an image built from an older release stays on 2.4 GHz.
 
 ## What works
 
