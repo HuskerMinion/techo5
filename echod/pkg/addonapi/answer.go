@@ -12,8 +12,8 @@ const CapAnswerEntities = "answer.entities"
 
 // CapAnswerControl ("answer1") lets the add-on do a few things with the entities of the last answer
 // (OpAnswerCall): switch a light, set a thermostat. Only right after somebody touched one of its blocks on
-// this device's screen, and never what lets somebody in. It is in bold, and needs CapAnswerEntities and
-// CapScreen.
+// this device's screen. Nothing Home Assistant has as a lock, a valve, a door, a gate or a window is
+// opened; what a switch is wired to is not known. It is in bold, and needs CapAnswerEntities and CapScreen.
 const CapAnswerControl = "answer.control"
 
 // OpAnswerCall runs an action on one of the last answer's entities (AnswerCall).

@@ -7,8 +7,9 @@ import (
 )
 
 // What an add-on may do with the entities of an answer (answer.control): a list of what is allowed, as what
-// is told is. Nothing here opens a lock, a valve, a door, a gate or a window, disarms an alarm, or starts a
-// scene or a script, which can do any of that.
+// is told is. Nothing Home Assistant has as a lock, a valve, a door, a gate or a window is opened, no alarm
+// is disarmed, and no scene or script is started, which can do any of that; what a switch is wired to is
+// not known.
 
 // want is one value an action takes: a number in a range, or one of a list of words the entity names.
 type want struct {

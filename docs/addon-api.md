@@ -119,7 +119,7 @@ Each is one line on the consent screen, word for word:
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `answer.entities` | **Is told which Home Assistant entities an answer is about, whichever they are, the rooms they are in, and the state they are in for two minutes: lights, locks, temperatures and the like, never cameras, people or calendars, and never what was said.** | the `answer.entities` and `answer.state` events (requires `voice1` and `answer1`; only beside `voice.events`; never sent on the Dots) |
-| `answer.control` | **Controls the Home Assistant entities an answer is about when somebody touches its page or card, and is told their state for as long as that goes on: lights, switches, fans, heating, blinds and volume. Never locks, alarms, scenes or scripts, and it opens nothing Home Assistant has as a door, garage, gate or window.** | `answer.call` (requires `answer1`; only beside `answer.entities` and `screen`) |
+| `answer.control` | **Controls the Home Assistant entities an answer is about when somebody touches its page or card, and is told their state for as long as that goes on: lights, switches, fans, humidifiers, heating and cooling, blinds, playback and volume. Never locks, alarms, scenes or scripts, and it opens nothing Home Assistant has as a door, garage, gate or window.** | `answer.call` (requires `answer1`; only beside `answer.entities` and `screen`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
 | `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -258,7 +258,7 @@ at all is answered with id 0.
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
-| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
+| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `answer.call`, nobody has just touched the add-on's page or card for this answer; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions; for library ops, no folder chosen or share unreachable |
 | `not_found` | a library path does not exist (`library1`), `radio.play` names a station not on the device's radio list (`radio1`), or `sound.play`'s `upload` names a sound not uploaded for it (`upload1`) |
 | `internal` | the device could not do it (the reason stays in the device's log) |
@@ -799,7 +799,8 @@ every limit; a patch of an id the scene does not have is `bad_request`.
 #### screen.open, screen.close
 
 `screen.open` asks for the add-on's page to be brought up, in answer to somebody: so "start cooking"
-opens the recipe. It is allowed only for 5 seconds after a person asked something of the add-on, which
+opens the recipe. It is allowed only for 5 seconds after an answer it is told of
+([`answer.entities`](#showing-it)) or after a person asked something of the add-on, which
 is one of its commands sent to it (from Home Assistant, by voice, or by its button), one of its switch
 or text entities set from Home Assistant (a text from TECHO5 after v1.6.86), or a tap on its
 tile, its card or one of its blocks (a command that comes during a voice turn keeps that window open
@@ -821,13 +822,14 @@ shows right away with the turn drawn over it: its light, picture and captions, w
 is set to. The page keeps its taps, and a turn that follows straight on (a follow-up question about
 the list, say) is drawn over it too. A turn begun later, from a quiet screen, is a new request: the page
 waits behind it, as a page opened by hand from the drawer or the card always does.
+It is `bad_request` with no page set.
 A page that a `screen.open` brings up in answer to a voice turn's [`answer.entities`](#showing-it) is the
 exception under a **Turn screen** that takes the whole screen: it shows what the answer is about, so only
 the turn's light is drawn over it, with no picture and no words (a failed request still says so), and any
 new request takes the screen from it, the page waiting behind. Cue light, Cue and captions, Rainbow and an
 add-on's look with `over` are drawn over it as chosen.
-`bad_request` with no page set. `screen.close` asks for it to be put away (and ends a `screen.hold` if
-the add-on was holding the screen).
+`screen.close` asks for the page to be put away (and ends a `screen.hold` if the add-on was holding the
+screen).
 
 #### screen.hold, screen.release
 
@@ -2074,14 +2076,14 @@ Nothing of the voice is kept for an add-on, logged or written, so nothing is lef
 
 ## Answers (`answer1`)
 
-With `answer.entities` an add-on is told which Home Assistant entities an answer is about, so it can
-show them: the light just switched on, the temperature somebody asked for. Home Assistant says which,
-with the device's [`show_entities`](actions.md#showing-the-entities-an-answer-is-about) action, or, for
-a sentence it answers without a language model, when the device asks it what the words are about; the
-device reads their states itself, over its own signed-in connection, and hands on values only. The
-entities are not listed in `addon.json`, as `ha.read`'s are, because nobody knows beforehand what will
-be asked; that is why the line on the consent screen is in bold. It is refused without `voice.events`,
-and a version that uses it requires `answer1` beside `api1` and `voice1`.
+With `answer.entities` an add-on is told which Home Assistant entities an answer is about, so it can show
+them: the light just switched on, the temperature somebody asked for. Home Assistant says which, with the
+device's [`show_entities`](actions.md#showing-the-entities-an-answer-is-about) action, or when the device
+asks it what a sentence's words are about, whether or not a language model answers; the device reads their
+states itself, over its own signed-in connection, and hands on values only. The entities are not listed in
+`addon.json`, as `ha.read`'s are, because nobody knows beforehand what will be asked; that is why the line
+on the consent screen is in bold. It is refused without `voice.events`, and a version that uses it requires
+`answer1` beside `api1` and `voice1`.
 
 ### answer.entities
 
@@ -2119,15 +2121,15 @@ come before the light has answered.
 
 ### Showing it
 
-An answer counts as somebody asking: an add-on with `screen` may [bring its page up](#screenopen-screenclose)
-once for 5 seconds after `answer.entities`, and where it came during a voice turn, until 5 seconds after
-the turn ends. So: set the page with what `answer.state` said, call `screen.open`, and after `seconds` call
-`screen.close`. Call `screen.open` for each answer, also with the page still up: that is what keeps it on
-the screen, with only the turn's light over it (under a turn screen that takes the whole screen), when
-the answer came in a new turn. An answer does not allow `screen.hold` or `panel.take`. At night its page
-lifts the red night clock, as [any page somebody asked for](#screenopen-screenclose) does, and the night
-takes the screen back by its usual rules. A touch before a new answer does not count for its
-`answer.call`.
+An answer counts as somebody asking: an add-on with `screen` may [bring its page
+up](#screenopen-screenclose) once for 5 seconds after `answer.entities`, and where it came during a voice
+turn, until the turn ends, at most 30 seconds, and for 5 seconds from then. So: set the page with what
+`answer.state` said, call `screen.open`, and after `seconds` call `screen.close`. Call `screen.open` for
+each answer, also with the page still up: that is what keeps it on the screen, with only the turn's light
+over it (under a turn screen that takes the whole screen), when the answer came in a new turn. An answer
+does not allow `screen.hold` or `panel.take`. At night its page lifts the red night clock, as [any page
+somebody asked for](#screenopen-screenclose) does, and the night takes the screen back by its usual rules. A
+touch before a new answer does not count for its `answer.call`.
 
 ### answer.call
 
@@ -2138,11 +2140,12 @@ takes the screen back by its usual rules. A touch before a new answer does not c
 With `answer.control` beside `answer.entities` and `screen`, the add-on's page can have switches that work.
 It answers once Home Assistant has run the action; the new state comes as an `answer.state`. It is for 5
 seconds after somebody touched one of the add-on's blocks on this device's screen (`touch`, `change`), and
-`busy` at any other time: an add-on does nothing with an answer by itself. A touch belongs to the last answer, and only on a block that was set or patched after that answer came:
-one on what is still drawn for the answer before counts for neither. `ask` is that answer's number
-(`busy` otherwise). So set the page anew for each answer, also one about the same entities, and each needs
-a new touch. `entity` is one `answer.entities` named
-(`denied` otherwise), while the answer is followed (`unavailable` otherwise).
+`busy` at any other time: an add-on does nothing with an answer by itself. A touch belongs to the last
+answer, and only on a block that was set or patched after that answer came: one on what is still drawn for
+the answer before counts for neither. `ask` is that answer's number (`busy` otherwise). So set the page
+anew for each answer, also one about the same entities, and each needs a new touch. `entity` is one
+`answer.entities` named (`denied` otherwise), while the answer is followed (`unavailable` otherwise), also
+for an automation's answer.
 `action` goes without the domain, which is the entity's:
 
 | Entity | Actions, with their `data` |
@@ -2192,8 +2195,9 @@ most 200 characters and a list at most 16 values.
 
 `answer light.example sensor.example_temperature` is an answer about two entities, and
 `answer state sensor.example_temperature 21.5 {"device_class": "temperature", "unit_of_measurement": "°C"}`
-what one of them says. An `"area"` among them is its room. An `answer.call` is checked as a device checks it
-and logged, and changes nothing: the next `answer state` is yours to type.
+what one of them says. An `"area"` among them is its room. An `answer.call` is checked for its touch,
+answer, entity and action and logged, and changes nothing; an answer never runs out
+there: the next `answer state` is yours to type.
 
 ## Stage 3: Home Assistant
 
