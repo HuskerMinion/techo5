@@ -2640,6 +2640,29 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
         errs, _ = chk_src.check(str(trial_tar), default_img, config=sample_cfg, trial=True)
         assert errs == [], errs
 
+        # Negative: a Spot tree without the GPIO34 pin state has the same configuration but is not this kernel's source.
+        # Only the rook baseline asks: the released cronos source has no pin state.
+        rook_dtsi = (HERE / "dts/mt8163-amazon-rook.dtsi").read_bytes()
+        assert chk_src.rook_vsel_errors(rook_dtsi) == []
+        for gone in (b"pinctrl-0 = <&sym827_vsel_pins>;", b"sym827_vsel_pins: ",
+                     b"pinmux = <MT8163_PIN_34_KPROW1__FUNC_GPIO34>;"):
+            assert rook_dtsi.count(gone) == 1, gone
+            for new in (b"", b"/* " + gone + b" */"):
+                assert chk_src.rook_vsel_errors(rook_dtsi.replace(gone, new)), (gone, new)
+        head, tail = rook_dtsi.split(b"sym827_vsel_pins: ", 1)
+        assert chk_src.rook_vsel_errors(head + b"sym827_vsel_pins: " + tail.replace(b"output-high;", b"output-low;", 1))
+        assert chk_src.rook_vsel_errors(b"")
+        real_vsel = chk_src.rook_vsel_errors
+        chk_src.rook_vsel_errors = lambda dtsi: ["asked"]
+        try:
+            errs, _ = chk_src.check(str(tar_path), default_img, config=sample_cfg)
+            assert errs == ["asked"], errs
+            cronos_base = str(HERE / "hardening-baseline-cronos-llvm.json")
+            errs, _ = chk_src.check(str(tar_path), default_img, config=sample_cfg, baseline=cronos_base)
+            assert "asked" not in errs, errs
+        finally:
+            chk_src.rook_vsel_errors = real_vsel
+
         sym_tar = Path(td) / "bad-symlink.tar.xz"
         write_synth_tar(sym_tar, sample_cfg, symlink=("Documentation/escape", "../../etc/passwd"))
         errs, _ = chk_src.check(str(sym_tar), default_img)

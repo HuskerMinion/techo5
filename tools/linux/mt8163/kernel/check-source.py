@@ -16,6 +16,8 @@ Checks:
   with zero regressions.
 - No trial code: a tree with the pin report (patch 0120, in every diagnostic and screen trial build) is refused
   unless --trial says that nothing of it will be released.
+- Spot (rook baseline): mt8163-amazon-rook.dtsi puts GPIO34, the CPU supply's VSEL line, in GPIO mode. The kernel
+  configuration does not tell an older tree without it apart; check-boot.py asks the same of the boot image.
 
 Prints "kver <version>" last.
 """
@@ -150,6 +152,19 @@ BUILT = re.compile(
 TOP = re.compile(r"^linux-(\d+\.\d+\.\d+)-techo5-mt8163$")
 
 
+def rook_vsel_errors(dtsi):
+    """The SYM827 node uses a pin state that makes pin 34 a GPIO, output high."""
+    text = re.sub(rb"/\*.*?\*/|//[^\n]*", b"", dtsi, flags=re.S)
+    node = re.search(rb"\bregulator@60\s*\{([^{}]*)", text)
+    ref = node and re.search(rb"\bpinctrl-0\s*=\s*<&(\w+)>\s*;", node.group(1))
+    named = node and re.search(rb'\bpinctrl-names\s*=\s*"default"\s*;', node.group(1))
+    state = ref and re.search(rb"\b" + ref.group(1) + rb"\s*:\s*[\w-]+\s*\{\s*[\w-]+\s*\{([^{}]*)\}", text)
+    if (named and state and re.search(rb"\bpinmux\s*=\s*<MT8163_PIN_34_\w+__FUNC_GPIO34>\s*;", state.group(1))
+            and re.search(rb"(^|;)\s*output-high\s*;", state.group(1))):
+        return []
+    return ["mt8163-amazon-rook.dtsi does not put GPIO34 (SYM827 VSEL) in GPIO mode, output high: an older tree"]
+
+
 def embedded_config(img):
     """Extract complete IKCONFIG from the boot image's compressed kernel, or return None."""
     if len(img) < 40 or img[:8] != b"ANDROID!":
@@ -265,6 +280,7 @@ def check(source, img, config=None, baseline=None, trial=False):
             for path in ROOK_REVISIONS:
                 if path not in found:
                     errors.append("%s is missing" % path)
+            errors.extend(rook_vsel_errors(found.get("arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtsi", b"")))
             makefile = found.get("arch/arm64/boot/dts/mediatek/Makefile", b"")
             for path in ROOK_REVISIONS:
                 if path.endswith(".dts"):
