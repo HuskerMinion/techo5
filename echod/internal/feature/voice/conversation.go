@@ -81,6 +81,7 @@ const (
 	evStart          eventKind = iota // a wake word fired, or something asked for a turn
 	evHeard                           // Home Assistant has heard enough
 	evReplyText                       // a reply is coming
+	evReplyProgress                   // the cumulative realtime transcript is still growing
 	evReplyURL                        // the reply can be fetched whole
 	evStreamStart                     // reply audio is about to arrive over the API
 	evStreamAudio                     // a chunk of it
@@ -998,6 +999,18 @@ func (c *conversation) turnEvent(e event) {
 		// never by a transcript, which can be of part of the question.
 		if c.phase == phaseListening && !rt {
 			c.think()
+		}
+
+	case evReplyProgress:
+		// Realtime sends transcript fragments while its audio is playing. Keep those words on
+		// the screen without logging incomplete replies or restarting the audio/page clock.
+		if c.phase == phaseIdle {
+			return
+		}
+		shown := withoutTags(e.text)
+		if c.shown.Reply != shown {
+			c.shown.Reply = shown
+			Changed.Emit(c.shown)
 		}
 
 	case evReplyText:
