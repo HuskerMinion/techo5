@@ -23,6 +23,7 @@ var answerTimes = []struct {
 	{"5 seconds", 0},
 	{"10 seconds", 10},
 	{"20 seconds", 20},
+	{"60 seconds", 60},
 	{"Until tapped", -1},
 }
 
