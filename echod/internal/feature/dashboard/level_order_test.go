@@ -5,7 +5,9 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -162,5 +164,122 @@ func TestAWaitingLevelStopsWithTheSession(t *testing.T) {
 	defer s.mu.Unlock()
 	if _, busy := s.levels[a.Entity]; busy {
 		t.Error("a level is still waiting")
+	}
+}
+
+// callsRig is a session whose service calls are seen in order, as service and brightness ("turn_on 20"),
+// the first waiting for release.
+func callsRig(t *testing.T) (s *session, a Adjust, release chan struct{}, calls func() []string) {
+	var mu sync.Mutex
+	var got []string
+	release = make(chan struct{})
+	prev := callService
+	callService = func(_ *hass.Live, _ context.Context, _, service string, data map[string]any) error {
+		if b, ok := data["brightness_pct"]; ok {
+			service = fmt.Sprint(service, " ", b)
+		}
+		mu.Lock()
+		got = append(got, service)
+		first := len(got) == 1
+		mu.Unlock()
+		if first {
+			<-release
+		}
+		return nil
+	}
+	t.Cleanup(func() { callService = prev })
+	f := &Feature{}
+	s = &session{f: f, src: noSource{}, live: &hass.Live{}, states: map[string]hass.LiveEntity{}, pending: map[string]pending{}}
+	f.drawn = s
+	a = Adjust{Entity: "light.office", Kind: "brightness", Min: 0, Max: 100, Step: 1}
+	calls = func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+	return s, a, release, calls
+}
+
+// A tap that turns a light off drops the level waiting to go to it: sent after the tap, it would turn
+// the light back on. What the tap asked is what the tile goes on showing.
+func TestATapDropsTheWaitingLevel(t *testing.T) {
+	for _, tap := range []Action{
+		{Entity: "light.office", Service: "light.toggle"},
+		{Entity: "light.office", Service: "light.turn_off"},
+		{Entity: "script.leave", Service: "light.turn_off", Data: map[string]any{"entity_id": []any{"light.hall", "light.office"}}},
+	} {
+		s, a, release, calls := callsRig(t)
+		s.f.SetLevel(a, 20)
+		time.Sleep(50 * time.Millisecond) // the first on its way
+		s.f.SetLevel(a, 80)               // waits behind it
+		s.f.Tap(tap)
+		time.Sleep(50 * time.Millisecond)
+		close(release)
+		waitLevels(s, a.Entity)
+		_, service, _ := strings.Cut(tap.Service, ".")
+		if got, want := calls(), []string{"turn_on 20", service}; !slices.Equal(got, want) {
+			t.Errorf("%s: called %v, want %v", tap.Service, got, want)
+		}
+		s.mu.Lock()
+		if p, ok := s.pending[a.Entity]; service == "toggle" && (!ok || !p.flip) {
+			t.Errorf("the tap is no longer shown: %+v", p)
+		}
+		s.mu.Unlock()
+
+		// The light takes levels again after it.
+		s.f.SetLevel(a, 50)
+		time.Sleep(50 * time.Millisecond)
+		waitLevels(s, a.Entity)
+		if got := calls(); got[len(got)-1] != "turn_on 50" {
+			t.Errorf("%s: a level after the tap was not sent: %v", tap.Service, got)
+		}
+	}
+}
+
+// A level waiting for a new connection is dropped by a tap as one waiting behind a call is.
+func TestATapDropsALevelWaitingForAConnection(t *testing.T) {
+	s, a, release, sent, ended, mu := levelRig(t)
+	close(release)
+	mu.Lock()
+	ended[s.live] = true
+	mu.Unlock()
+	s.f.SetLevel(a, 80)
+	time.Sleep(50 * time.Millisecond) // looking for a connection
+	s.mu.Lock()
+	s.dropLevel("toggle", map[string]any{"entity_id": a.Entity})
+	s.live = &hass.Live{}
+	s.renew()
+	s.mu.Unlock()
+	waitLevels(s, a.Entity)
+	if _, levels := sent(); len(levels) != 0 {
+		t.Errorf("sent %v after the tap, want nothing", levels)
+	}
+}
+
+// Only a tap about the same thing drops the level: a color picked, a player paused or another light
+// tapped leaves it to be sent.
+func TestATapOnSomethingElseKeepsTheWaitingLevel(t *testing.T) {
+	light := levelAsk{"light", "turn_on", map[string]any{"brightness_pct": 80}}
+	for _, c := range []struct {
+		name    string
+		waiting levelAsk
+		service string
+		data    map[string]any
+		dropped bool
+	}{
+		{"toggled", light, "toggle", map[string]any{"entity_id": "x"}, true},
+		{"another toggled", light, "toggle", map[string]any{"entity_id": "y"}, false},
+		{"a color", light, "turn_on", map[string]any{"entity_id": "x", "hs_color": []float64{1, 2}}, false},
+		{"another brightness", light, "turn_on", map[string]any{"entity_id": "x", "brightness_pct": 5}, true},
+		{"slid off, tapped on", levelAsk{"light", "turn_off", nil}, "turn_on", map[string]any{"entity_id": "x"}, true},
+		{"paused", levelAsk{"media_player", "volume_set", nil}, "media_play_pause", map[string]any{"entity_id": "x"}, false},
+		{"a volume from its sheet", levelAsk{"media_player", "volume_set", nil}, "volume_set", map[string]any{"entity_id": "x"}, true},
+		{"a cover closed", levelAsk{"cover", "set_cover_position", nil}, "close_cover", map[string]any{"entity_id": "x"}, true},
+	} {
+		s := &session{levels: map[string]*levelAsk{"x": &c.waiting}}
+		s.dropLevel(c.service, c.data)
+		if got := s.levels["x"] == nil; got != c.dropped {
+			t.Errorf("%s: dropped %v, want %v", c.name, got, c.dropped)
+		}
 	}
 }

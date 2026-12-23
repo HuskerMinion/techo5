@@ -331,8 +331,8 @@ type session struct {
 	states   map[string]hass.LiveEntity
 	rendered map[int]string
 	pending  map[string]pending
-	// levels is the entities with a level call on its way, each with the newest level asked since
-	// (nil for none): callLevel's.
+	// levels is the entities whose level callLevel is seeing to, each with the newest level asked and
+	// not yet sent (nil for none).
 	levels   map[string]*levelAsk
 	history  map[string][]point
 	graphs   map[string]int // entity to hours shown, for trimming its history
@@ -778,25 +778,86 @@ func (s *session) liveFor(wait time.Duration) *hass.Live {
 	}
 }
 
+// dropLevel lets go of a level that waits to be sent to an entity a tap's service is now called for, when
+// the tap is about the same thing (outdates): sent after the tap, it would undo it, a light tapped off
+// coming back on. A level already on its way to Home Assistant cannot be called back; the tap follows it.
+// With s.mu held.
+func (s *session) dropLevel(service string, data map[string]any) {
+	for _, entity := range targets(data) {
+		if ask := s.levels[entity]; ask != nil && outdates(service, data, *ask) {
+			s.levels[entity] = nil // the entry stays: callLevel's loop is still running for it
+		}
+	}
+}
+
+// targets is the entities a service's data names: one, or a list as a card's own target gives it.
+func targets(data map[string]any) []string {
+	switch v := data["entity_id"].(type) {
+	case string:
+		return []string{v}
+	case []string:
+		return v
+	case []any:
+		var out []string
+		for _, e := range v {
+			if id, ok := e.(string); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// outdates is whether calling service with data settles what the waiting level was to set: turning the
+// entity off or over, moving a cover, or setting the same level some other way. A color for a light or a
+// pause for a player leaves the brightness or the volume waiting, which is still wanted.
+func outdates(service string, data map[string]any, waiting levelAsk) bool {
+	switch service {
+	case "toggle", "turn_off", "open_cover", "close_cover", "stop_cover":
+		return true
+	case "turn_on":
+		if waiting.service == "turn_off" {
+			return true // slid to nothing, then tapped on
+		}
+		for _, k := range []string{"brightness", "brightness_pct", "percentage"} {
+			if _, has := data[k]; has {
+				return true
+			}
+		}
+		return false
+	}
+	return service == waiting.service
+}
+
+// dropPendingLevel stops showing a level that will not come to be. What a tap has asked of the entity
+// since is the tap's, and stays. With s.mu held.
+func (s *session) dropPendingLevel(entity string) {
+	if s.pending[entity].kind != "" {
+		delete(s.pending, entity)
+	}
+}
+
 // callLevel is call for a level: one call to an entity's level at a time, and only the newest asked
 // since waiting behind it. A dial sends its level as it turns, and calls each on a goroutine of its
 // own can reach Home Assistant in either order: an older level landing last would leave the light
 // where the finger had already left it, and the levels in between are past by the time they could go.
 // Each call goes on the connection of the moment (liveFor), not the one there was when the first was
 // asked: one that ended under a waiting level is followed by the next, and once the session is closed
-// what was waiting is let go.
+// what was waiting is let go. A level stays in s.levels until the moment it is sent, so that a tap can
+// let go of it (dropLevel).
 func (s *session) callLevel(entity string, ask levelAsk, p *pending) {
 	s.mu.Lock()
 	live := s.live
 	s.asked(entity, p)
 	_, busy := s.levels[entity]
+	now := !busy && live != nil && !liveEnded(live) // sent at once, on live
 	if live != nil {
 		if s.levels == nil {
 			s.levels = map[string]*levelAsk{}
 		}
-		if busy {
-			s.levels[entity] = &ask
-		} else {
+		s.levels[entity] = &ask
+		if now {
 			s.levels[entity] = nil
 		}
 	}
@@ -808,41 +869,59 @@ func (s *session) callLevel(entity string, ask levelAsk, p *pending) {
 	go func() {
 		for {
 			wait := tapWait(ask.domain, ask.service)
-			conn := s.liveFor(wait)
-			if conn == nil {
-				// Closed, or no connection in time: nothing waiting can be sent.
-				s.mu.Lock()
-				delete(s.levels, entity)
-				delete(s.pending, entity)
-				s.mu.Unlock()
-				slog.Info("dashboard: a level was not sent, with no connection", "service", ask.domain+"."+ask.service)
-				s.publish()
-				return
+			conn := live
+			if !now {
+				if conn, ask = s.nextLevel(entity, ask); conn == nil {
+					return
+				}
 			}
+			now = false
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			err := callService(conn, ctx, ask.domain, ask.service, ask.data)
 			cancel()
 			s.mu.Lock()
-			next := s.levels[entity]
-			if next == nil {
+			done := s.levels[entity] == nil
+			if done {
 				delete(s.levels, entity)
-			} else {
-				s.levels[entity] = nil
-			}
-			if err != nil && next == nil {
-				delete(s.pending, entity)
+				if err != nil {
+					s.dropPendingLevel(entity)
+				}
 			}
 			s.mu.Unlock()
 			if err != nil {
 				slog.Warn("dashboard: a level failed", "service", ask.domain+"."+ask.service, "err", err)
 				s.publish()
 			}
-			if next == nil {
+			if done {
 				return
 			}
-			ask = *next
 		}
 	}()
+}
+
+// nextLevel waits for a connection for the level waiting to go to entity, and takes that level to be
+// sent on it: the newest by then. No connection when there is nothing to send: a tap let go of the level
+// meanwhile, or none came in time. last is the level sent before it, or the first of all.
+func (s *session) nextLevel(entity string, last levelAsk) (*hass.Live, levelAsk) {
+	conn := s.liveFor(tapWait(last.domain, last.service))
+	s.mu.Lock()
+	next := s.levels[entity]
+	if next != nil && conn != nil {
+		s.levels[entity] = nil
+		s.mu.Unlock()
+		return conn, *next
+	}
+	delete(s.levels, entity)
+	if next != nil {
+		s.dropPendingLevel(entity)
+	}
+	s.mu.Unlock()
+	if next != nil {
+		// Closed, or no connection in time.
+		slog.Info("dashboard: a level was not sent, with no connection", "service", next.domain+"."+next.service)
+		s.publish()
+	}
+	return nil, last
 }
 
 // callService runs a service on Home Assistant; a variable so that a test can see what a tap asks for,
@@ -856,6 +935,7 @@ var callService = func(live *hass.Live, ctx context.Context, domain, service str
 func (s *session) callVia(entity, domain, service string, data map[string]any, p *pending, route func() string) {
 	s.mu.Lock()
 	live := s.live
+	s.dropLevel(service, data)
 	s.asked(entity, p)
 	s.mu.Unlock()
 	s.publish()
