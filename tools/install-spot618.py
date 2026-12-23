@@ -73,10 +73,10 @@ ROOK_HARDWARE = (
                 dict({'panel id 0': B, 'panel id 1': B, 'panel id 2': B, 'panel id 3': T},
                      **{'panel id %d on the command line, %d in the log' % (a, b): B
                         for a in range(4) for b in range(4) if a != b}), 'glass', missing=B),
-    # Compiled 6.18 trees against hvt: dvt, pvt and proto differ in names only; evt has the two volume keys on
-    # each other's pins.
+    # The tested unit is an evt. hvt, dvt, pvt and proto differ from it in names and in the two volume keys, which are
+    # on each other's pins; nobody has pressed those keys on 6.18 on such a unit.
     shared.Part('revision', 'board revision', shared.board_revision,
-                {'hvt': T, 'evt': B, 'dvt': shared.SAME, 'pvt': shared.SAME, 'proto': shared.SAME}, 'revision'),
+                {'evt': T, 'hvt': B, 'dvt': B, 'pvt': B, 'proto': B}, 'revision'),
     shared.CPU_SUPPLY,
     shared.Part('speaker', 'speaker codec', shared.i2c_chips('2-0018'), {'tlv320aic32x4': T}, 'chip'),
     shared.Part('mic', 'microphone ADCs', shared.i2c_chips('0-0018', '0-001a'),

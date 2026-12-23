@@ -42,7 +42,7 @@ class FakeSpot(base.FakeUnit):
     def __init__(self, backups):
         super().__init__(backups)
         self.lcm = 'lcm=1-hx8379c_wvga_dsi_vdo'
-        self.revision = 'hvt'                    # as the released 4.9 image's hvt tree gives them
+        self.revision = 'evt'                    # as the desk Spot's bootloader picks it
         self.i2c = {'0-0018': 'tlv320aic3101', '0-001a': 'tlv320aic3101', '0-0021': 'kd_camera_hw2', '0-0044': 'alsps',
                     '0-005d': 'goodix_touch', '1-0060': 'sym827-regulator', '2-0018': 'tlv320aic32x4'}
         self.dmesg = ['[    1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 12', '[    2.0] [HX8379c] panel id 3']
@@ -177,7 +177,7 @@ class Parts(Base):
     def test_the_tested_spot_only_gets_new_lines(self):
         self.go()
         self.assertNotIn('WARNING', self.out.getvalue())
-        for w in ('hx8379c', 'hvt', 'die 1 rev 12', 'tlv320aic32x4', 'goodix_touch', 'gc0312'):
+        for w in ('hx8379c', 'evt', 'die 1 rev 12', 'tlv320aic32x4', 'goodix_touch', 'gc0312'):
             self.assertIn(w, self.report())
         self.assertIn('result: tested on 6.18', self.report())
         self.assertIn('install-spot618.py', self.report())
@@ -188,18 +188,15 @@ class Parts(Base):
         self.assertIn('https://github.com/HuskerMinion/techo5-spot/issues', msg)
         self.no_unit_writes()
 
-    def test_revisions_that_differ_only_in_names_ask_nothing(self):
-        for rev in ('dvt', 'pvt', 'proto'):
-            self.unit = FakeSpot(self.backups)
-            self.unit.revision = rev
-            with unittest.mock.patch.object(inst, 'interactive', lambda: False):
-                self.go()
-            self.assertNotIn('WARNING', self.out.getvalue())
-            self.assertIn('board revision: %s - same parts as the tested one' % rev, self.report())
+    def test_the_tested_revision_asks_nothing(self):
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.go()
+        self.assertNotIn('WARNING', self.out.getvalue())
+        self.assertIn('board revision: evt - tested on 6.18', self.report())
 
     def test_another_glass_or_revision_is_built_not_tested(self):
         for attr, val in (('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 1']), ('dmesg', self.unit.dmesg[:1]),
-                          ('revision', 'evt')):
+                          ('revision', 'hvt'), ('revision', 'dvt'), ('revision', 'pvt'), ('revision', 'proto')):
             self.unit = FakeSpot(self.backups)
             setattr(self.unit, attr, val)
             with unittest.mock.patch.object(inst, 'interactive', lambda: False):
@@ -242,7 +239,7 @@ class Parts(Base):
         for w in ('can damage the Echo', 'https://github.com/HuskerMinion/techo5-spot/issues/new?'):
             self.assertIn(w, msg)
         self.unit = FakeSpot(self.backups)
-        self.unit.revision = 'evt'
+        self.unit.revision = 'hvt'
         self.go(untested_parts=True)
         out = self.out.getvalue()
         for w in ('What could go wrong', 'nothing is erased', 'good or bad', 'techo5-spot/issues/new?'):
