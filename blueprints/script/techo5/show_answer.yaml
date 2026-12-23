@@ -6,9 +6,9 @@ blueprint:
     A tool for a voice assistant that uses a language model: it shows the lights, temperatures or windows an answer is about on the device that was spoken to.
 
     - <ha-icon icon="mdi:robot-outline"></ha-icon> **The assistant calls it** with the names it has from the home, or an area and what is measured there
-    - <ha-icon icon="mdi:devices"></ha-icon> **Only the device in the voice turn** shows anything; the others leave the call alone
+    - <ha-icon icon="mdi:devices"></ha-icon> **Only a device in a voice turn** shows anything; the others leave the call alone
     - <ha-icon icon="mdi:puzzle-outline"></ha-icon> **An add-on on the device** draws them, one with the `answer.entities` capability; without one nothing is shown
-    - <ha-icon icon="mdi:home-assistant"></ha-icon> **Sentences Home Assistant knows** need no script, even when a language model answers; this is for freer phrasings
+    - <ha-icon icon="mdi:home-assistant"></ha-icon> **Sentences Home Assistant knows** need no script while Send voice text is on, even when a language model answers; this is for freer phrasings
 
     <ha-alert alert-type="info" title="Before you start">Every input can stay empty. Expose the script to Assist, and if its description is empty after saving, paste this one: <i>Shows devices and readings on the screen of the device spoken to. Call it after switching something and whenever asked for a state or a reading, then answer.</i> All steps are in <a href="https://github.com/HuskerMinion/techo5/blob/main/docs/actions.md#showing-the-entities-an-answer-is-about">the guide</a>.</ha-alert>
 
@@ -43,7 +43,7 @@ blueprint:
     never:
       name: Never show
       description: >-
-        Optional. Entities left out whatever is asked, such as a screen's backlight that counts as a light. The script also finds entities that are not exposed to Assist: add here any you do not want on the screen.
+        Optional. Entities the script leaves out, such as a screen's backlight that counts as a light. The script also finds entities that are not exposed to Assist: add here any you do not want on the screen. A sentence Home Assistant knows can still show them.
       default: []
       selector:
         entity:
@@ -79,7 +79,7 @@ fields:
   kind:
     name: Kind
     description: >-
-      When no name is known. A reading, together with area. Or window, door or light: every open window, open door or light that is on, in the area, or without one in the whole home.
+      When no name is known. A reading, together with area. Or window, door or light: open windows, open doors or lights that are on, at most 6, in the area, or without one in the whole home.
     required: false
     selector:
       select:
@@ -132,18 +132,23 @@ sequence:
           {%- set ns.ids = ns.ids + ns.hits -%}
         {%- endfor -%}
         {%- if ns.ids | length == 0 and cls in ['window','door','light'] -%}
-          {#- A group and what is in it would be there twice: the group stands for lights, the parts for windows. -#}
-          {%- for s in states.light if cls == 'light' and s.attributes.entity_id is iterable and s.attributes.entity_id is not string -%}
-            {%- set ns.members = ns.members + s.attributes.entity_id | list -%}
-          {%- endfor -%}
+          {#- A group and what is in it would be there twice: the group stands for lights, the parts for windows.
+              A group that is not shown itself stands for nothing. -#}
           {%- for s in (states.light if cls == 'light' else states.binary_sensor) if s.state == 'on'
               and (cls == 'light' or s.attributes.device_class == cls or cls == 'door' and s.attributes.device_class == 'garage_door')
-              and (cls == 'light' or s.attributes.entity_id is not defined)
               and (where == '' or (area_name(s.entity_id) or '') | lower == where)
-              and s.entity_id not in never and s.entity_id not in ns.members
+              and s.entity_id not in never
               and not is_hidden_entity(s.entity_id) and not is_device_attr(s.entity_id, 'manufacturer', 'TECHO5') -%}
-            {%- set ns.ids = ns.ids + [s.entity_id] -%}
+            {%- for key in ['entity_id', 'group_entities'] if cls == 'light' and s.attributes[key] is defined -%}
+              {%- if s.attributes[key] is iterable and s.attributes[key] is not string -%}
+                {%- set ns.members = ns.members + s.attributes[key] | list -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if cls == 'light' or s.attributes.entity_id is not defined and s.attributes.group_entities is not defined -%}
+              {%- set ns.ids = ns.ids + [s.entity_id] -%}
+            {%- endif -%}
           {%- endfor -%}
+          {%- set ns.ids = ns.ids | reject('in', ns.members) | list -%}
         {%- elif ns.ids | length == 0 and cls != '' and where != '' -%}
           {%- for s in states.sensor if s.attributes.device_class == cls and (area_name(s.entity_id) or '') | lower == where
               and s.state not in ['unknown','unavailable'] and s.entity_id not in never and not is_hidden_entity(s.entity_id) -%}

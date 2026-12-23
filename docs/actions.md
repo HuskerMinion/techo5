@@ -2482,7 +2482,7 @@ A call to a device without the action stops the script, and the devices after it
 yours runs an older release without it, choose the others under **Devices**.
 
 The script also finds entities that are not exposed to Assist; add any you do not want on the screen under
-**Never show**.
+**Never show**. A sentence Home Assistant knows can still show them.
 
 ### The action
 
