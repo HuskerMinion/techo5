@@ -42,7 +42,7 @@ Shows, Dots, the Spot and more. See [Supported devices](#supported-devices).
 **No unlock needed:** [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) is an Android app
 with the same software inside, for the Meta Portal and Android tablets.
 
-It's a hobby project, not a product. Keep your backups and expect a few rough edges. :-)
+I plan to support it for a long time. Keep your backups and expect a few rough edges. :-)
 
 <p align="center">
   <img src="docs/screenshots/sunrise-show.gif" alt="The screen turning into a sunrise over the twenty minutes before an alarm: a dark red sky warming through orange to a pale gold, a sun climbing into it, the time readable throughout" width="560">

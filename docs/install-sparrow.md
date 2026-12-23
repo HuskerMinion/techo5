@@ -12,8 +12,7 @@ and only on the partition table it knows.
 > **Read this first.** The installer has been run on two clocks: one that had run hand-built images
 > before (2026-12-17) and one that still had Lenovo's Android (2026-12-21). It erases Android's
 > system and user data. It takes a backup first and stops if anything is not as it expects, but a
-> clock can still end up not starting. Do it on a clock you can afford to lose. This is a hobby
-> project, not a product.
+> clock can still end up not starting. Do it on a clock you can afford to lose.
 
 Releases carry no Smart Clock image yet: the installer builds it on your computer from the release's
 Show root filesystem (checked against the release's signed manifest), with the clock's few additions.

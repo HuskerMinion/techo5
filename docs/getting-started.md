@@ -9,8 +9,7 @@ moving on.
 
 > **Read this first.** Unlocking an Echo uses bootloader exploits. It can brick the device, it voids
 > whatever warranty is left, and it wipes the device's data. Do it on a unit you can afford to lose,
-> keep it on mains power the whole time, and never unplug it while anything is being written. These
-> are hobby projects, not products.
+> keep it on mains power the whole time, and never unplug it while anything is being written.
 
 ## Which Echo do you have?
 
