@@ -206,7 +206,7 @@ heard() {
 
 # one_tone RAW yes|no: one stream at this DAC1 step, the amplifier on inside its silence (or left off).
 one_tone() {
-	[ "$(cut -d. -f1 /proc/uptime)" -le 600 ] || stop "too late in this start"
+	[ "$(cut -d. -f1 /proc/uptime)" -le 560 ] || stop "too late in this start"
 	is_off "$(probe)" || stop "the amplifier is not off before the stream"
 	echo "$1" > "$R/allow"
 	ctl "DAC1 Playback Volume" "$1,$1"
@@ -300,8 +300,9 @@ if [ "$MODE" = tone ]; then
 	echo 0 > "$R/allow"
 	res "speaker heard at DAC1 raw $at"
 	sleep 6 # the codec powers down 5 seconds after the stream
+	guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
 	s=$(probe)
-	[ $(($(reg r03 "$s") & 0x8080)) -eq $((0x8080)) ] || fail "the line-out is not muted after the stream: $(f r03 "$s")"
+	want r03 "$s" 0x8080 0x8080 # want, not reg: an unreadable register is -1, which has every bit set
 	finish
 fi
 

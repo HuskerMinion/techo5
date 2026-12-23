@@ -1538,7 +1538,7 @@ def test_emmc_and_trial_init_rules() -> None:
     m_scr = re.search(r"\nscreen_test\(\)\s*\{.*?\n\}", init_txt, re.S)
     assert m_scr and "fb0/blank" in m_scr.group(0) and "/dev/mmcblk" not in m_scr.group(0)
     assert "echo 4 >" in m_scr.group(0) and "echo 0 >" in m_scr.group(0) and "screen_state" in init_txt
-    assert 'dropbear -F -E -s -p 22 $DB_KEYS' in init_txt
+    assert 'dropbear -F -E -s -p 22 $DB_KEEP $DB_KEYS' in init_txt
     # - the self-check follows the trial's ro,noload mount (the Spot's try 6 failed on commit=60)
     assert 'add_err "/data missing norecovery ($data_opts)"' in init_txt
     # - the RCU-stall sysctl is set here, since the Show trial command line cannot carry it
@@ -1631,6 +1631,17 @@ def test_emmc_and_trial_init_rules() -> None:
             sfile = std / "run/speaker-state"
             assert (sfile.read_text() if sfile.exists() else None) == want_state
             assert (std / "run/speaker-check").exists() == (want_state is None) or want_state, r.stderr
+    # the checkers speaker trial leaves with the amplifier off, before anything slow and again after the kill
+    # pass, and its dropbear drops a dead link (behavior: bench/speaker/test_speaker_check.py)
+    assert """checkers_spk_trial() { [ -f /speaker-trial ] && [ "$(cat /board 2>/dev/null)" = checkers ]; }""" in init_txt
+    leave_fn = init_txt[init_txt.index("\ncleanup_and_reboot() {"):]
+    leave_fn = leave_fn[:leave_fn.index("\n}\n")]
+    off, term, restore, kill, again, unmount = [leave_fn.index(s) for s in (
+        "spk_amp_off", "spk_bounded spk_term", "restore_boot_slot || true", "killall -9 dropbear",
+        "spk_amp_off\n\tfi\n\tfor m in", "for m in $CHROOT_MOUNTS")]
+    assert off < term < restore < kill < again < unmount
+    assert leave_fn.count("if checkers_spk_trial && ") == 2 and leave_fn.count("spk_amp_off") == 2
+    assert 'if checkers_spk_trial; then DB_KEEP="-K 15"; fi' in init_txt and init_txt.count("-K 15") == 1
     cam_cfg = (HERE / "mt8163-trial-camera-show.config").read_text()
     assert "CONFIG_VIDEO_OV02B10=m" in cam_cfg and "CONFIG_VIDEO_OV9734=m" in cam_cfg
     build_txt = (HERE / "build.sh").read_text()
