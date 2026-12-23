@@ -8,6 +8,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 )
 
 // Wiring a Home Assistant select to a setting, which several features do the same way: one to a
@@ -108,6 +109,9 @@ func SettleEffect(sel *esphome.Select, name string) string {
 	return name
 }
 
+// EffectSaved fires after a ring effect was chosen and saved.
+var EffectSaved hook.Hook[struct{}]
+
 // BindEffect offers the catalog on a select and saves what is chosen. apply is for a choice
 // something has to be told about as it happens, such as the room reaction, which holds a claim; it
 // is nil for the rest, where whoever shows the animation looks the name up when the moment comes.
@@ -122,6 +126,7 @@ func BindEffect(sel *esphome.Select, choices []string, apply func(string), save 
 		if err := save(settled); err != nil {
 			slog.Error("saving a setting failed", "setting", sel.ObjectID, "err", err)
 		}
+		EffectSaved.Emit(struct{}{})
 		slog.Info("setting changed", "setting", sel.ObjectID, "using", sel.Get())
 	}
 }
@@ -158,6 +163,7 @@ func BindOverride(sel *esphome.Select, choices []string, save func(string) error
 		if err := save(settled); err != nil {
 			slog.Error("saving a setting failed", "setting", sel.ObjectID, "err", err)
 		}
+		EffectSaved.Emit(struct{}{})
 		slog.Info("setting changed", "setting", sel.ObjectID, "using", sel.Get())
 	}
 }

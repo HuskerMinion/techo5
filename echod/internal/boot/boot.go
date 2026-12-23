@@ -95,6 +95,7 @@ func Run(ctx context.Context) error {
 	// The boot animation runs until Home Assistant has a pipeline listening, which is the point the
 	// device can actually answer. It only takes a claim, so it can be asked for before the ring is up.
 	startSplash(ctx, led.Get(), voice.Get().Ready, firstrun.Pending)
+	keepRingDarkFile()
 
 	// Everything the device remembers, put back in the order the components registered and before
 	// anything is listening: how the device behaves is not Home Assistant's business. Silent —
