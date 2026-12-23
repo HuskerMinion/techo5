@@ -99,6 +99,9 @@ Log in to the Spot as `root` over SSH and run:
 
 The Spot restarts into 4.9 by itself. It remembers your choice, so no update moves it to 6.18 again.
 
+On 6.18, `rebootto recovery` and `rebootto bootloader` only restart the Spot. If it doesn't start, use
+[the rescue](#the-rescue).
+
 Want 6.18 back later? Run the installer again. It asks you to type `CHOOSE-6.18` first. It
 asks the same if 6.18 failed its trial before.
 
