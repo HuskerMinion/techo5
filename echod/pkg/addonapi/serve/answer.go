@@ -18,7 +18,7 @@ func (s *Server) AnswerWanted() bool { return len(s.answerAddons()) > 0 }
 // Answer says which entities an answer is about. Somebody asked for them, or an automation did, so each
 // add-on told may bring its page up for a moment after (screen.open), as after one of its commands; not
 // hold the screen, which only a command of its own allows, nor take the panel. A touch before an answer
-// does not count for it (answer.call).
+// does not count for it, nor one on a block not set or patched since (answer.call).
 func (s *Server) Answer(a addonapi.AnswerEntities) {
 	if len(a.Entities) > addonapi.MaxAnswerEntities {
 		a.Entities = a.Entities[:addonapi.MaxAnswerEntities]
@@ -26,8 +26,17 @@ func (s *Server) Answer(a addonapi.AnswerEntities) {
 	inVoice := a.Voice && s.voiceActive()
 	for _, id := range s.answerAddons() {
 		s.mu.Lock()
-		if x := s.addons[id]; x != nil {
+		x := s.addons[id]
+		s.mu.Unlock()
+		if x != nil {
+			// A patch still waiting on a home face was sent before this answer: it is committed first, so
+			// that it does not count as drawn since.
+			s.flushFacePatch(x)
+		}
+		s.mu.Lock()
+		if x = s.addons[id]; x != nil {
 			x.screen.answer, x.screen.touchedAt = a.Ask, time.Time{}
+			x.screen.answerRev = x.screen.rev
 			x.screen.askedAt, x.screen.answerAsked, x.screen.answerVoice = s.Now(), true, a.Voice
 			x.screen.askedInVoice = x.screen.askedInVoice || inVoice
 		}

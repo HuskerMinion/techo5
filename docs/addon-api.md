@@ -2138,9 +2138,10 @@ takes the screen back by its usual rules. A touch before a new answer does not c
 With `answer.control` beside `answer.entities` and `screen`, the add-on's page can have switches that work.
 It answers once Home Assistant has run the action; the new state comes as an `answer.state`. It is for 5
 seconds after somebody touched one of the add-on's blocks on this device's screen (`touch`, `change`), and
-`busy` at any other time: an add-on does nothing with an answer by itself. A touch belongs to the answer
-that was the last one when it was made: `ask` is that answer's number (`busy` otherwise), and each new
-answer needs a new touch, also one about the same entities. `entity` is one `answer.entities` named
+`busy` at any other time: an add-on does nothing with an answer by itself. A touch belongs to the last answer, and only on a block that was set or patched after that answer came:
+one on what is still drawn for the answer before counts for neither. `ask` is that answer's number
+(`busy` otherwise). So set the page anew for each answer, also one about the same entities, and each needs
+a new touch. `entity` is one `answer.entities` named
 (`denied` otherwise), while the answer is followed (`unavailable` otherwise).
 `action` goes without the domain, which is the entity's:
 

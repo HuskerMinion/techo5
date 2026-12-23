@@ -141,11 +141,14 @@ type screenState struct {
 	// panel.take and screen.hold, which an answer does not, and which a later answer does not take away.
 	ownAskedAt      time.Time
 	ownAskedInVoice bool
-	// answer is the number of the last answer told.
-	answer uint64
-	// touchedAt is the last time a person touched one of the add-on's own blocks (Touch, Change), and
-	// touchedAsk the answer that was the last one then: answer.call is allowed for that answer alone, for
-	// addonapi.ScreenOpenWindow after the touch. A new answer drops the touch.
+	// answer is the number of the last answer told, and answerRev what rev was when it came: a block set
+	// or patched at a later revision was drawn since.
+	answer    uint64
+	answerRev uint64
+	// touchedAt is the last time a person touched one of the add-on's own blocks (Touch, Change) that was
+	// drawn since the last answer, and touchedAsk that answer's number: answer.call is allowed for it
+	// alone, for addonapi.ScreenOpenWindow after the touch. A new answer drops the touch, and so does one
+	// on a block still as it was before the answer.
 	touchedAt  time.Time
 	touchedAsk uint64
 	// standinAt is when the device sent page.show (ShowStandIn, standin1): for
@@ -239,6 +242,9 @@ func (t *tapRevs) patched(root *addonapi.Block, id string, rev uint64) {
 		}
 	}
 }
+
+// since is the revision from which block is as it is now.
+func (t *tapRevs) since(block string) uint64 { return max(t.set, t.changed[block]) }
 
 // current is whether a tap on block, read off the layout of revision rev, is a tap on what is there now.
 func (t *tapRevs) current(block string, rev, now uint64) bool {
@@ -850,20 +856,20 @@ func (s *Server) Touch(id, on, block string, rev uint64) bool {
 		return false
 	}
 	s.mu.Lock()
-	current := false
+	current, since := false, uint64(0)
 	if a := s.addons[id]; a != nil {
 		taps := &a.screen.pageTaps
 		if on == addonapi.OnCard {
 			taps = &a.screen.cardTaps
 		}
-		current = taps.current(block, rev, sc.Rev)
+		current, since = taps.current(block, rev, sc.Rev), taps.since(block)
 	}
 	s.mu.Unlock()
 	if !current {
 		return false
 	}
 	s.Asked(id)
-	s.touched(id)
+	s.touched(id, since)
 	s.Emit(id, addonapi.EventTouch, addonapi.TouchEvent{ID: block, On: on})
 	return true
 }
@@ -906,20 +912,20 @@ func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 		return false
 	}
 	s.mu.Lock()
-	current := false
+	current, since := false, uint64(0)
 	if a := s.addons[id]; a != nil {
 		taps := &a.screen.pageTaps
 		if on == addonapi.OnCard {
 			taps = &a.screen.cardTaps
 		}
-		current = taps.current(block, rev, sc.Rev)
+		current, since = taps.current(block, rev, sc.Rev), taps.since(block)
 	}
 	s.mu.Unlock()
 	if !current {
 		return false
 	}
 	s.Asked(id)
-	s.touched(id)
+	s.touched(id, since)
 	s.Emit(id, addonapi.EventChange, addonapi.ChangeEvent{ID: block, On: on, Value: value})
 	return true
 }
@@ -938,11 +944,16 @@ func (s *Server) Asked(id string) {
 	s.mu.Unlock()
 }
 
-// touched is a person's finger on one of the add-on's blocks.
-func (s *Server) touched(id string) {
+// touched is a person's finger on one of the add-on's blocks, as it is since revision since. It counts
+// for the last answer only when that is after the answer came: what is still drawn for the answer
+// before counts for neither.
+func (s *Server) touched(id string, since uint64) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.touchedAt, a.screen.touchedAsk = s.Now(), a.screen.answer
+		a.screen.touchedAt = time.Time{}
+		if since > a.screen.answerRev {
+			a.screen.touchedAt, a.screen.touchedAsk = s.Now(), a.screen.answer
+		}
 	}
 	s.mu.Unlock()
 }

@@ -92,7 +92,13 @@ func TestAnAnswerIsControlledByTouch(t *testing.T) {
 	if err := c.AnswerCall(ctx(t), call); code(err) != addonapi.CodeBusy || ran != 0 {
 		t.Errorf("untouched: %v, ran %d", err, ran)
 	}
-	r.s.touched("meals")
+	r.s.Shown("meals", addonapi.OnPage, true)
+	if err := c.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
+		t.Fatal(err)
+	}
+	if !touch(r, "meals", addonapi.OnPage, "next") {
+		t.Fatal("the tap was not sent")
+	}
 	if err := c.AnswerCall(ctx(t), call); err != nil || ran != 1 {
 		t.Errorf("after a touch: %v, ran %d", err, ran)
 	}
