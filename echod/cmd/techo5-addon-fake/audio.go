@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,11 +63,32 @@ func (f *fakeAudio) stream(ctx context.Context, _ string, r io.Reader, held func
 	}
 }
 
-// keys is "audio hold" and "audio release": something else takes the speaker, and gives it back.
+// delay is serve.Server.AudioDelay.
+func (f *fakeAudio) delay() time.Duration {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	return fakeAudioDelay
+}
+
+// keys is "audio hold" and "audio release": something else takes the speaker, and gives it back; and
+// "audio delay MS": the output's delay changes.
 func (f *fakeAudio) keys(rest string) {
+	if ms, ok := strings.CutPrefix(strings.TrimSpace(rest), "delay "); ok {
+		n, err := strconv.Atoi(strings.TrimSpace(ms))
+		if err != nil || n < 0 {
+			f.d.say("audio delay takes milliseconds, 0 to leave it out")
+			return
+		}
+		f.d.mu.Lock()
+		fakeAudioDelay = time.Duration(n) * time.Millisecond
+		f.d.mu.Unlock()
+		f.d.srv.AudioDelayChanged()
+		f.d.say("the output's delay is %d ms", n)
+		return
+	}
 	hold := strings.TrimSpace(rest) == "hold"
 	if !hold && strings.TrimSpace(rest) != "release" {
-		f.d.say("audio takes hold or release")
+		f.d.say("audio takes hold, release or delay MS")
 		return
 	}
 	f.tell.Lock()
@@ -83,5 +105,5 @@ func (f *fakeAudio) keys(rest string) {
 	}
 	held(hold)
 	f.tell.Unlock()
-	f.d.say("audio.state held %v, delay_ms %s", hold, map[bool]string{true: fmt.Sprint(fakeAudioDelay.Milliseconds()), false: "left out"}[fakeAudioDelay > 0])
+	f.d.say("audio.state held %v, delay_ms %s", hold, map[bool]string{true: fmt.Sprint(f.delay().Milliseconds()), false: "left out"}[f.delay() > 0])
 }

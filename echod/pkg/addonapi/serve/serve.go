@@ -175,8 +175,9 @@ type Server struct {
 	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket. held is
 	// called when the device holds the stream or gives it back, for audio.state.
 	Audio func(ctx context.Context, id string, r io.Reader, held func(bool))
-	// AudioDelay is how long what Audio has read takes to be heard, for audio.state.
-	AudioDelay time.Duration
+	// AudioDelay is how long what Audio has read takes to be heard, for audio.state; nil where the server
+	// cannot say. AudioDelayChanged tells the add-ons of a new figure.
+	AudioDelay func() time.Duration
 
 	mu                sync.Mutex
 	addons            map[string]*addon
@@ -303,6 +304,7 @@ type addon struct {
 
 	audioMu   sync.Mutex // keeps audio.state events in order; taken before Server.mu
 	audioHeld bool       // the last audio.state; under audioMu
+	audioMs   int        // the delay_ms it told; under audioMu
 }
 
 // pending is a call waiting for the add-on's reply: a command's, or a settings test's, which is
@@ -923,7 +925,14 @@ func (c *conn) worker() {
 			c.send(resp)
 			if req.Op == addonapi.OpHello && c.a.grant.Has(addonapi.CapAudioPlay) && c.s.Audio != nil {
 				c.a.audioMu.Lock()
-				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(c.s.audioState(c.a.audioHeld))})
+				st := c.s.audioState(c.a.audioHeld)
+				if st.DelayMs != c.a.audioMs {
+					// Not told yet (AudioDelayChanged is still on its way): the other connections hear it now too.
+					c.a.audioMs = st.DelayMs
+					c.s.Emit(c.a.grant.ID, addonapi.EventAudioState, st)
+				} else {
+					c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(st)})
+				}
 				c.a.audioMu.Unlock()
 			}
 		}

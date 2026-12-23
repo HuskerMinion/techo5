@@ -166,10 +166,17 @@ func TestALinkedTuningBuildsNoLaneChains(t *testing.T) {
 	if p.tuneLate.Load() != int64(p.tuneDelay) {
 		t.Errorf("playing tuned, the latency counts %v", time.Duration(p.tuneLate.Load()))
 	}
+	// OnLate tells a change once, not every period.
+	var told int
+	p.OnLate.Listen(func(struct{}) { told++ })
 	p.SetASP(false)
 	p.fill(buf)
 	if p.tuneLate.Load() != 0 {
 		t.Errorf("with tuning off, the latency still counts %v", time.Duration(p.tuneLate.Load()))
+	}
+	p.fill(buf)
+	if told != 1 {
+		t.Errorf("tuning off was told %d times, want once", told)
 	}
 }
 

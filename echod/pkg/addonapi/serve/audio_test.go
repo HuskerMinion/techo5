@@ -217,7 +217,9 @@ func TestAudioState(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	s := New(dir, &fakeDevice{}, nil)
-	s.AudioDelay = 192 * time.Millisecond
+	var delay atomic.Int64
+	delay.Store(191_999_999) // the Dot's two buffers, each cut to a nanosecond: 192 ms
+	s.AudioDelay = func() time.Duration { return time.Duration(delay.Load()) }
 	s.Chown = func(string, int) error { return nil }
 	s.PeerUID = func(net.Conn) (uint32, error) { return 30000, nil }
 	tells := make(chan func(bool), 1)
@@ -288,6 +290,26 @@ func TestAudioState(t *testing.T) {
 		t.Fatalf("the replaced stream told: %s %s", ev.Event, ev.Data)
 	case <-time.After(200 * time.Millisecond):
 	}
+
+	// A new figure is told, to every connection; the same figure again is not.
+	second := hello(path)
+	want(second, `{"held":true,"delay_ms":192}`, "another connection")
+	delay.Store(int64(213 * time.Millisecond))
+	s.AudioDelayChanged()
+	want(c, `{"held":true,"delay_ms":213}`, "a new delay")
+	want(second, `{"held":true,"delay_ms":213}`, "a new delay, the other connection")
+	delay.Add(int64(400 * time.Microsecond))
+	s.AudioDelayChanged()
+	select {
+	case ev := <-c.Events():
+		t.Fatalf("the same delay told again: %s %s", ev.Event, ev.Data)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// A hello that finds a new figure before AudioDelayChanged runs tells the other connections too.
+	delay.Store(int64(214 * time.Millisecond))
+	want(hello(path), `{"held":true,"delay_ms":214}`, "a hello ahead of the change")
+	want(c, `{"held":true,"delay_ms":214}`, "told by that hello")
 
 	other := hello(open("y", addonapi.CapMedia))
 	select {
