@@ -13,8 +13,8 @@ import (
 //	fraction = clamp(log10(1+lux) / log10(1+adaptiveFullLux), 0, 1)
 //
 // The fraction is of how bright the readout looks, not of the value written: an LED driven at half looks
-// only a little dimmer, so the value is the ceiling times fraction^adaptiveGamma, and never less than
-// adaptiveMinLevel.
+// only a little dimmer, so the value is the ceiling times fraction^adaptiveGamma, and never less than the
+// least the readout can be seen at (segclock.Clock.MinLevel).
 const (
 	// adaptiveFullLux is the room light at which, and above which, the readout is at the brightness set.
 	adaptiveFullLux = 200.0
@@ -22,11 +22,6 @@ const (
 	// adaptiveGamma turns the fraction of how bright the readout looks into the fraction of the value
 	// written: scaled as the fraction is (a gamma of 1), a readout at half the value looks hardly dimmer.
 	adaptiveGamma = 2.2
-
-	// adaptiveMinLevel is the least frame value adaptive brightness dims a lit LED to, and what a dark
-	// room gets: about the lowest that is sure to be seen once the driver has scaled it. A brightness set
-	// below it is kept.
-	adaptiveMinLevel = 0x10
 
 	// adaptiveStep is the hysteresis: the fraction in use moves only when the smoothed light asks for one
 	// at least this far from it, or for dark or full, so a reading that wavers does not make the readout
@@ -46,11 +41,11 @@ func fractionOf(x float64) float64 {
 	return min(max(x/math.Log10(1+adaptiveFullLux), 0), 1)
 }
 
-// adaptiveLevel is the frame value for a lit LED that looks fraction as bright as one at ceiling, never
-// below adaptiveMinLevel unless the ceiling itself is.
-func adaptiveLevel(ceiling int, fraction float64) int {
+// adaptiveLevel is the level for a lit LED that looks fraction as bright as one at ceiling, never
+// below least unless the ceiling itself is.
+func adaptiveLevel(ceiling, least int, fraction float64) int {
 	v := int(math.Round(float64(ceiling) * math.Pow(fraction, adaptiveGamma)))
-	return min(max(v, adaptiveMinLevel), ceiling)
+	return min(max(v, least), ceiling)
 }
 
 // roomLight follows the room's light for adaptive brightness: readings averaged with a time constant of

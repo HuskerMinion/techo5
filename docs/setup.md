@@ -3286,8 +3286,9 @@ instead of the time: minutes and seconds under an hour (*04:59*), hours and minu
 settings in Home Assistant, under the device's configuration:
 
 - **Clock display** (a switch, on at first): off leaves the whole readout dark, dots and all.
-- **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is; with adaptive
-  brightness on, how bright it gets in a well-lit room.
+- **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is, from very dim to the
+  brightest it can be. With adaptive brightness on, this is how bright it gets in a well-lit room, so
+  turn it up or down until it suits you there; it still goes very dim in a dark room.
 - **Clock display adaptive brightness** (a switch, on at first): the clock follows the room's light from
   the Dot's light sensor, at the brightness above from about 200 lux up and dimmer as the room gets
   darker, down to the lowest level meant to stay visible in a dark room. The light is averaged over a
