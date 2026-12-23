@@ -9,11 +9,13 @@ import "slices"
 // 1). Pages are counted in characters, the way the voice gets through them (#333). A page with more
 // after it ends in "…", as the Spot's do.
 func replyPage(lines []string, fit int, said float64) []string {
-	if fit <= 0 {
-		return nil
-	}
-	if len(lines) <= fit {
-		return lines
+	return replyPageAt(lines, fit, replyPageOn(lines, fit, said))
+}
+
+// replyPageOn is the page the voice is on, from 0.
+func replyPageOn(lines []string, fit int, said float64) int {
+	if fit <= 0 || len(lines) <= fit {
+		return 0
 	}
 	total := 0
 	for _, l := range lines {
@@ -30,6 +32,16 @@ func replyPage(lines []string, fit int, said float64) []string {
 			chars += len([]rune(l))
 		}
 	}
+	return start / fit
+}
+
+// replyPageAt is the lines of one page, from 0; past either end it is the last or the first.
+func replyPageAt(lines []string, fit, index int) []string {
+	if fit <= 0 || len(lines) == 0 {
+		return nil
+	}
+	index = max(0, min(index, (len(lines)-1)/fit))
+	start := index * fit
 	page := slices.Clone(lines[start:min(start+fit, len(lines))])
 	if start+fit < len(lines) {
 		page[len(page)-1] += " …"
