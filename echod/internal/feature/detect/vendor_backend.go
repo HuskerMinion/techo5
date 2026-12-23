@@ -43,7 +43,6 @@ type vendorRunner interface {
 	WordFailed(word string) (string, bool)
 	Failed() (string, bool)
 	Stop()
-	StopWithin(d time.Duration) bool
 	Done() <-chan struct{}
 }
 
@@ -325,22 +324,19 @@ func (b *vendorBackend) failed() []string {
 	return out
 }
 
-// close stops the engine and waits a moment for it, so the helper does not outlive the daemon's stop:
-// the sandbox's parent-death signal ends it if it is still going when it exits.
+// close stops the engine without waiting for it, which takes about a second: a backend built after this one
+// waits for its engine (vendorStops), and so does the daemon's stop (awaitVendorStops).
 func (b *vendorBackend) close() {
 	b.stops = nil
 	clear(b.models)
 	clear(b.words)
-	clear(b.scores)
-	if r := b.runner; r != nil {
-		b.runner = nil
-		putVendorStop(vendorEngineKey, r.Done()) // a backend built before this one has ended waits for it
-		if !r.StopWithin(closeWait) {
-			slog.Warn("vendor wake engine still stopping at close")
-		}
-	}
-	// Engines let go of earlier (a word changed, or given up on) may still be tidying up: a copy from Fire
-	// OS ends by unmounting it, so the daemon waits for them too, within the same bound.
+	b.restart()
+}
+
+// awaitVendorStops waits for the engines that still stop, for at most closeWait, so that no helper outlives the
+// daemon's stop: a copy from Fire OS ends by unmounting it. The sandbox's parent-death signal ends a helper
+// that takes longer.
+func awaitVendorStops() {
 	vendorStops.mu.Lock()
 	waiting := maps.Clone(vendorStops.m)
 	vendorStops.mu.Unlock()
@@ -356,7 +352,7 @@ func (b *vendorBackend) close() {
 	}
 }
 
-// closeWait bounds close's wait for the engines.
+// closeWait bounds the wait for the engines.
 const closeWait = 5 * time.Second
 
 // vendorWhy is why each vendor word was last given up on, for the problem shown to the owner

@@ -48,7 +48,6 @@ func (f *fakeVendor) Heard(string) bool                { return f.heard.Swap(fal
 func (f *fakeVendor) HeardStop(string) bool            { return f.heardStop.Swap(false) }
 func (f *fakeVendor) WordFailed(string) (string, bool) { return "", false }
 func (f *fakeVendor) Stop()                            { f.stopped.Store(true) }
-func (f *fakeVendor) StopWithin(time.Duration) bool    { f.stopped.Store(true); return true }
 func (f *fakeVendor) Failed() (string, bool) {
 	if p := f.why.Load(); p != nil {
 		return *p, true
@@ -222,6 +221,48 @@ func TestANewVendorBackendWaitsForOneStillClosing(t *testing.T) {
 		t.Fatalf("the new engine does not wait for the closing one: %v", got)
 	}
 	close(old.done)
+}
+
+// slowVendor is an engine that takes until done is closed to end.
+type slowVendor struct{ fakeVendor }
+
+func (s *slowVendor) Stop() { <-s.done }
+
+// A mute does not wait for the engine to end, and an unmute in that time starts an engine that does.
+func TestAMuteDoesNotWaitForTheVendorEngine(t *testing.T) {
+	slow := &slowVendor{fakeVendor{done: make(chan struct{})}}
+	var after []<-chan struct{}
+	was := startVendor
+	startVendor = func(_ []string, _ string, last <-chan struct{}) vendorRunner {
+		after = append(after, last)
+		if len(after) == 1 {
+			return slow
+		}
+		return &fakeVendor{}
+	}
+	t.Cleanup(func() { startVendor = was; takeVendorStop(vendorEngineKey) })
+
+	e := New(2, mic.New())
+	if err := e.Use(0, vendorWord()); err != nil {
+		t.Fatal(err)
+	}
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		e.Quiet(true)
+		e.Quiet(false)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Error("the mute waited for the engine")
+	}
+	close(slow.done)
+	<-returned
+	if len(after) != 2 || after[1] != slow.Done() {
+		t.Errorf("the engine after the unmute does not wait for the last one: %v", after)
+	}
+	_ = e.Close()
 }
 
 // A follow-up STOP from the vendor engine is routed through Engine.OnVendorStop rather than as a
