@@ -701,6 +701,7 @@ func TestHideDropsInFlightShowSeen(t *testing.T) {
 		t.Fatalf("shown %v, want [%s]", got, wide2)
 	}
 
+	forgetReady(f)
 	started, release := arm(wide1)
 	defer release()
 	done := make(chan bool, 1)
