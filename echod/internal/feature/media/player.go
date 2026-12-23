@@ -1003,7 +1003,7 @@ func (p *Player) announce(url string) {
 		p.Sounding(false)
 
 		if err := claim.Err(); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("playing the announcement failed", "url", url, "err", err) // a stop is not a failure
+			slog.Error("playing the announcement failed", "url", safeURL(url), "err", safeErr(err, url)) // a stop is not a failure
 		}
 	})
 }

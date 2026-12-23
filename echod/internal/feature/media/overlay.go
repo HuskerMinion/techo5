@@ -329,7 +329,7 @@ func (p *Player) playOverWith(what string, token OverToken, muted bool, read ove
 	safe.Go("sound over the music", func() {
 		<-claim.Done()
 		if err := claim.Err(); err != nil {
-			slog.Warn("the sound over the music ended badly", "url", what, "err", err)
+			slog.Warn("the sound over the music ended badly", "url", safeURL(what), "err", safeErr(err, what))
 		}
 
 		p.overMu.Lock()
@@ -369,7 +369,7 @@ func (p *Player) overURL(url string) bool {
 	p.overMu.Unlock()
 
 	if ask.dropped {
-		slog.Info("a sound asked for over the music was let go before its stream arrived", "url", url)
+		slog.Info("a sound asked for over the music was let go before its stream arrived", "url", safeURL(url))
 		return true
 	}
 	p.playOver(url, ask.token, ask.muted)

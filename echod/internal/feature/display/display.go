@@ -254,11 +254,12 @@ type Display struct {
 	// know when a frame begun after its placeholders went in has been drawn.
 	frameStarts, frameDone atomic.Uint64
 
-	view      voice.State
-	viewAt    time.Time
-	turnBegan time.Time // when the current or most recent voice turn started (addonPageInTurn)
-	volume    int
-	volAt     time.Time
+	view       voice.State
+	viewAt     time.Time
+	reviewPage int       // the finished answer's page swiped to, from 1; 0 is the one the voice ended on; under mu
+	turnBegan  time.Time // when the current or most recent voice turn started (addonPageInTurn)
+	volume     int
+	volAt      time.Time
 	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
 	// than this device's steps (volume_swipe.go).
 	volFollowed bool
@@ -1217,6 +1218,9 @@ func (d *Display) changed(s voice.State) {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
+	if s.Phase != "idle" || d.view.Reply != s.Reply {
+		d.reviewPage = 0
+	}
 	d.view = s
 	d.viewAt = now
 	// A question about the weather brings the forecast page up once the answer is done, for a
@@ -1957,6 +1961,10 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// An add-on's card over the clock: its chips, the way to its page, and a swipe to put it away.
 	if d.addonCardGesture(g) {
+		return
+	}
+	// A finished Classic answer turns its pages with sideways swipes. A tap still puts it away.
+	if d.reviewAnswerGesture(g, now) {
 		return
 	}
 	// An add-on home face: edge swipes keep opening the sheet, drawer and dashboard as on the clock;
@@ -3331,6 +3339,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Lock()
 	on, view, at := d.on, d.view, d.viewAt
+	reviewPage := d.reviewPage
 	volume, volAt, volFollowed := d.volume, d.volAt, d.volFollowed
 	touched := d.touchedAt
 	d.mu.Unlock()
@@ -3525,7 +3534,7 @@ func (d *Display) frame() (next time.Duration) {
 		return 80 * time.Millisecond
 	}
 
-	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call}
+	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call, reviewPage: reviewPage}
 	s.atDoor = call.Phase != phone.Idle && doorbell.Get().AtDoor(now)
 	s.callBar = callBarOn(call)
 	s.snooze = config.Get().Alarms.Snooze()
@@ -4163,4 +4172,37 @@ func (d *Display) frame() (next time.Duration) {
 		return d.calmNext
 	}
 	return activeFrame
+}
+
+// reviewAnswerGesture turns the pages of a finished Classic answer with more than one, by what the last
+// frame drew, and starts its time on the screen again, so it does not go away while it is read. Swipes
+// in from the sides are still the drawer's and the dashboard's.
+func (d *Display) reviewAnswerGesture(g touch.Gesture, now time.Time) bool {
+	if g.Kind != touch.SwipeLeft && g.Kind != touch.SwipeRight {
+		return false
+	}
+	if d.r == nil || !d.answerUp(now) || g.X < d.r.drawerEdge() || g.X >= d.r.w-d.r.drawerEdge() {
+		return false
+	}
+	pages, at := int(d.r.reviewPages.Load()), int(d.r.reviewAt.Load())
+	if pages <= 1 {
+		return false
+	}
+	d.mu.Lock()
+	if d.view.Phase != "idle" || d.quiet || now.Before(d.weatherUntil) || now.Sub(d.viewAt) >= linger() {
+		d.mu.Unlock()
+		return false
+	}
+	step := 1
+	if g.Kind == touch.SwipeRight {
+		step = -1
+	}
+	if d.reviewPage > 0 {
+		at = d.reviewPage // a second swipe before the first is drawn
+	}
+	d.reviewPage = max(1, min(at+step, pages))
+	d.viewAt = now
+	d.mu.Unlock()
+	d.wake()
+	return true
 }

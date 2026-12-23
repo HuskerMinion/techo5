@@ -23,6 +23,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
@@ -220,6 +221,11 @@ func build() *Voice {
 	// after it starts from its end (busyAt).
 	phone.Get().Changed.Listen(func(phone.State) { v.turn.post(event{kind: evWatch}) })
 
+	// A recorded announcement asked for right after this device spoke a reply or an announcement
+	// starts where the speech ended, with no tone of its own (#970). announce cannot import this
+	// package, so it is handed the answer.
+	announce.SetQuietSince(v.QuietSince)
+
 	wakeword.Requested.Listen(v.Start)
 	wakeword.CancelRequested.Listen(func(struct{}) { v.CancelRequest() })
 
@@ -254,6 +260,14 @@ func build() *Voice {
 }
 
 func (v *Voice) Name() string { return "conversation" }
+
+// QuietSince is when the room was last clear of this device's own speech, which is a reply or an
+// announcement from Home Assistant and nothing else that sounds (not a ring, a timer, a chime or the
+// failure tone): now while one is still playing, the end of it plus what the speaker and the room
+// still carry afterwards (#960's rule, which can be a moment ahead of now), and zero if none has
+// been spoken since the daemon started. The microphones' history from that time on has none of the
+// speech in it. It is safe to call from any goroutine.
+func (v *Voice) QuietSince() time.Time { return v.turn.spokeSince() }
 
 // Actions is voice_effect (ShowEffect).
 func (v *Voice) Actions() []*esphome.Action {

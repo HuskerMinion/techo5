@@ -41,13 +41,18 @@ func TestAdaptiveCurve(t *testing.T) {
 		{102, 0, 16},    // a dark room
 		{10, 0, 10},     // a brightness set under the least visible level is kept
 	} {
-		if got := adaptiveLevel(c.ceiling, c.frac); got != c.want {
+		if got := adaptiveLevel(c.ceiling, 16, c.frac); got != c.want {
 			t.Errorf("adaptiveLevel(%d, %v) = %d, want %d", c.ceiling, c.frac, got, c.want)
 		}
 	}
 
+	// With module brightness the readout goes under that, down to 1.
+	if got := adaptiveLevel(102, 1, 0); got != 1 {
+		t.Errorf("with module brightness, in the dark: %d, want 1", got)
+	}
+
 	// At 40%, 102 from 200 lux up, and dimmer at 100.
-	lvl := func(lux float64) byte { return level(40, false, true, fractionOf(math.Log10(1+lux)), false) }
+	lvl := func(lux float64) byte { return level(40, 16, false, true, fractionOf(math.Log10(1+lux)), false) }
 	if lvl(200) != 102 || lvl(1000) != 102 || lvl(100) >= 102 {
 		t.Errorf("at 100, 200 and 1000 lux: %d, %d and %d; want under 102, then 102", lvl(100), lvl(200), lvl(1000))
 	}
@@ -110,7 +115,7 @@ func TestTheRoomDimsTheReadout(t *testing.T) {
 	if wait := d.step(clock); wait > luxEvery+slack {
 		t.Errorf("waits %v with adaptive brightness on, want at most %v", wait, luxEvery+slack)
 	}
-	if got, want := shown(t, path), frameOf(" 900", true, false, false, adaptiveMinLevel); got != want {
+	if got, want := shown(t, path), frameOf(" 900", true, false, false, 16); got != want {
 		t.Errorf("a dark room:\n got %q\nwant %q", got, want)
 	}
 	w.now = w.now.Add(luxEvery / 2)

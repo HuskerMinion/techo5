@@ -827,3 +827,25 @@ func TestSweepOnReadOnlyFlatStoreRuns(t *testing.T) {
 		t.Error("a lock file was created")
 	}
 }
+
+// The Dot 5 of techo5-dot#167: Fire OS kept, one slot filled, Amazon's wake engine in the store, 55288 KiB
+// free. The delta from v1.0.112 to v1.0.113 writes 57.1 MB, about 29 MB of flash, and has to go through; so
+// does the one after it, once the other slot, now a delta's, is emptied.
+func TestDeltaFitsBesideOneSlot(t *testing.T) {
+	set(t, &fsRatio, func(string) float64 { return ubifsRatio })
+	plan := &delta.Plan{WriteBytes: 57_097_664, Fetched: 11, Linked: 1116}
+	const free = 55288 << 10
+	if first, err := deltaWhere(free, "/x", plan, 0, spareSlot{name: "b", missing: true}); err != nil || first {
+		t.Fatalf("beside the running slot: empty first %v, %v", first, err)
+	}
+	const took = 29_000_000
+	set(t, &flashEstimate, func(string) int64 { return took * 4 / 5 })
+	sp := spareSlot{root: t.TempDir(), name: "b", dir: t.TempDir(), size: 57_097_664}
+	if first, err := deltaWhere(free-took, "/x", plan, 0, sp); err != nil || !first {
+		t.Fatalf("the next one: empty first %v, %v", first, err)
+	}
+	// Room for the flash it really takes, but not for the margins: refused, and nothing is removed.
+	if _, err := deltaWhere(took, "/x", plan, 0, spareSlot{name: "b", missing: true}); err == nil {
+		t.Fatal("a delta without its margins was let through")
+	}
+}

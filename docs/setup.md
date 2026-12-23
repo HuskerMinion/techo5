@@ -858,7 +858,8 @@ HTTP.
   a Spot with a Boneco H400 through the Boneco integration; the Show has not made an LE connection yet.
   Tried on an Echo Dot 5th gen with a Xiaomi Flower Care plant sensor, whose battery Home Assistant
   reads over a connection; the scan goes on during and after it, and Wi-Fi was unaffected. The older
-  Dots scan only, with no switch. Pairing through the Dot 5th gen is offered but has not been tried.
+  Dots scan only, with no switch. Pairing through the Dot 5th gen was tried with a Philips Hue
+  Bluetooth bulb through the Philips Hue BLE integration.
 - **Bluetooth, the rest of it.** A phone playing to the device has one volume, the device's: its
   volume slider moves the device's volume, and the device's buttons and Home Assistant move the
   slider (night volume still caps a raise from the phone), unless **Bluetooth sets the volume** is
@@ -3284,8 +3285,9 @@ instead of the time: minutes and seconds under an hour (*04:59*), hours and minu
 settings in Home Assistant, under the device's configuration:
 
 - **Clock display** (a switch, on at first): off leaves the whole readout dark, dots and all.
-- **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is; with adaptive
-  brightness on, how bright it gets in a well-lit room.
+- **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is, from very dim to the
+  brightest it can be. With adaptive brightness on, this is how bright it gets in a well-lit room, so
+  turn it up or down until it suits you there; it still goes very dim in a dark room.
 - **Clock display adaptive brightness** (a switch, on at first): the clock follows the room's light from
   the Dot's light sensor, at the brightness above from about 200 lux up and dimmer as the room gets
   darker, down to the lowest level meant to stay visible in a dark room. The light is averaged over a

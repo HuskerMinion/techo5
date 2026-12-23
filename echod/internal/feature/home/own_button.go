@@ -56,7 +56,8 @@ func (f *Feature) PlayStream(name, url string) bool { return f.playStream(name, 
 // playStream is PlayStream; with gen, only while the station's generation still is *gen (play).
 func (f *Feature) playStream(name, url string, gen *uint64) bool {
 	if !playableURL(url) {
-		slog.Warn("home: that is not a stream address", "station", name, "url", url)
+		// Not the address: one typed wrong can hold a login where nothing finds it.
+		slog.Warn("home: that is not a stream address", "station", name)
 		return false
 	}
 	f.mu.Lock()
