@@ -18,7 +18,8 @@ import (
 // at home, pills over the rain map, and a page with an alert's full text, opened from either. The
 // page goes from one alert to the next with its ‹ › buttons or a sideways swipe, is swiped up or down
 // through a long one, and is put away with Close or by leaving it a minute. Anything else opened (the forecast, the calendar, "go home")
-// puts it away too.
+// puts it away too. While none at home is orange or red, the page has Mark as read too: it puts the page
+// away and leaves the badge off until the alerts at home change (home.MarkAlertsRead).
 
 // alertShow is how long the alert page stays without a touch.
 const alertShow = time.Minute
@@ -66,7 +67,16 @@ func (d *Display) alertScene(s *scene, now time.Time) {
 
 // alertGesture is a touch on the alert page. Every touch keeps it up a while longer.
 func (d *Display) alertGesture(g touch.Gesture) {
-	n := len(home.Get().Alerts().Here)
+	v := home.Get().Alerts()
+	n := len(v.Here)
+	if g.Kind == touch.Tap && d.r != nil && d.r.alertTapped(image.Pt(g.X, g.Y), n, alertReadOffered(v)) == alertTapRead {
+		// Outside d.mu: marking them read tells home's listeners, the screen among them.
+		home.Get().MarkAlertsRead()
+		d.mu.Lock()
+		d.alertUntil = time.Time{}
+		d.mu.Unlock()
+		return
+	}
 	limit := 0
 	if d.r != nil {
 		limit = d.r.alertScrollLimit()
@@ -91,7 +101,7 @@ func (d *Display) alertGesture(g touch.Gesture) {
 		if d.r == nil {
 			return
 		}
-		switch d.r.alertTapped(image.Pt(g.X, g.Y), n) {
+		switch d.r.alertTapped(image.Pt(g.X, g.Y), n, alertReadOffered(v)) {
 		case alertTapClose:
 			d.alertUntil = time.Time{}
 			slog.Info("screen: alert put away")
@@ -114,14 +124,22 @@ const (
 	alertTapClose
 	alertTapPrev
 	alertTapNext
+	alertTapRead
 )
 
-// alertTapped is what a tap at p lands on with n alerts at home: Close, or with more than one, the
-// ‹ › beside it, each a little larger than drawn, as the calendar's are.
-func (r *renderer) alertTapped(p image.Point, n int) alertTap {
+// alertReadOffered is whether the alert page offers Mark as read: the alerts at home may be marked
+// read, and are not already.
+func alertReadOffered(v home.AlertView) bool { return !v.Read && home.AlertsReadable(v.Here) }
+
+// alertTapped is what a tap at p lands on with n alerts at home: Close, Mark as read when read is
+// offered, or with more than one, the ‹ › beside them, each a little larger than drawn, as the
+// calendar's are.
+func (r *renderer) alertTapped(p image.Point, n int, read bool) alertTap {
 	switch {
 	case p.In(r.alertCloseButton()):
 		return alertTapClose
+	case read && p.In(r.alertReadButton(n)):
+		return alertTapRead
 	case n < 2:
 		return alertTapNone
 	case p.In(r.alertPrevButton().Inset(-r.s(6))):
@@ -153,6 +171,18 @@ func (r *renderer) alertNextButton() image.Rectangle {
 // alertPrevButton is the page's ‹, left of ›.
 func (r *renderer) alertPrevButton() image.Rectangle {
 	return r.alertArrowBox("‹", r.alertNextButton().Min.X-r.s(14))
+}
+
+// alertReadButton is the page's Mark as read, left of the ‹ › with n alerts at home, else of Close:
+// as wide as Close, or its label and room either side when that is wider.
+func (r *renderer) alertReadButton(n int) image.Rectangle {
+	c := r.alertCloseButton()
+	right := c.Min.X - r.s(14)
+	if n > 1 {
+		right = r.alertPrevButton().Min.X - r.s(14)
+	}
+	w := max(c.Dx(), r.width(r.faces().button, tr("ui_alert_mark_read"))+r.s(48))
+	return image.Rect(right-w, c.Min.Y, right, c.Max.Y)
 }
 
 // alertArrowBox is an arrow button ending at right on Close's row, as wide as the calendar's
@@ -223,14 +253,19 @@ func (r *renderer) alertPage(s scene) {
 		r.text(r.tiny, l.s, x, top+i*step, l.c)
 	}
 
-	// The program's buttons: Close, and with more than one alert the ‹ › that go round them (a
-	// sideways swipe still does). The footer says which this is, short of the buttons.
+	// The program's buttons: Close, with more than one alert the ‹ › that go round them (a sideways
+	// swipe still does), and Mark as read while it is offered. The footer says which this is, short of
+	// the buttons.
 	n := len(s.alerts.Here)
+	read := alertReadOffered(s.alerts)
 	right := r.alertCloseButton().Min.X
 	foot := ""
 	if n > 1 {
 		foot = fmt.Sprintf(tr("ui_alert_n_of_n"), s.alertIdx+1, n)
 		right = r.alertPrevButton().Min.X
+	}
+	if read {
+		right = r.alertReadButton(n).Min.X
 	}
 	if first < most {
 		if foot != "" {
@@ -242,6 +277,9 @@ func (r *renderer) alertPage(s scene) {
 	if n > 1 {
 		r.calIconButtonAt(r.alertPrevButton(), "chevron-left")
 		r.calIconButtonAt(r.alertNextButton(), "chevron-right")
+	}
+	if read {
+		r.labelButton(r.alertReadButton(n), tr("ui_alert_mark_read"), btnSecondary)
 	}
 	r.labelButton(r.alertCloseButton(), tr("close"), btnSecondary)
 }
@@ -310,10 +348,10 @@ func (r *renderer) micPillRight(s scene) int {
 // alertBadge is the clock's word that something is in force: the most severe alert's name, and how
 // many more, in its color at the top right, with a warning mark. It keeps clear of the header's
 // "microphone off" pill in the middle. With the weather at the top right it sits beside the weather,
-// or under it when the room beside it is too little for a word.
+// or under it when the room beside it is too little for a word. None while the alerts are marked read.
 func (r *renderer) alertBadge(s scene) {
 	here := s.alerts.Here
-	if len(here) == 0 {
+	if len(here) == 0 || s.alerts.Read {
 		return
 	}
 	a := here[0]
