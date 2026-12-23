@@ -355,11 +355,13 @@ actions:
   - action: light.turn_on
     target:
       entity_id: light.bedroom
-    data:
-      brightness_pct: "{{ states('sensor.kitchen_echo_wake_light_brightness') | int }}"
-      rgb_color: >-
-        {% set c = states('sensor.kitchen_echo_wake_light_color') %}
-        {{ [c[1:3] | int(base=16), c[3:5] | int(base=16), c[5:7] | int(base=16)] }}
+    data: >-
+      {% set c = states('sensor.kitchen_echo_wake_light_color') | trim %}
+      {% set data = dict(brightness_pct=states('sensor.kitchen_echo_wake_light_brightness') | int) %}
+      {% if c | regex_match('^#[0-9a-fA-F]{6}$') %}
+        {% set data = dict(data, rgb_color=[c[1:3] | int(base=16), c[3:5] | int(base=16), c[5:7] | int(base=16)]) %}
+      {% endif %}
+      {{ data }}
 ```
 
 **Replace `kitchen_echo` with your device's own prefix, and `light.bedroom` with your light.**
