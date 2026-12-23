@@ -35,9 +35,15 @@ Dots don't carry it: they stay in the house.
 
 Do this while the device is still at home, where you can stand at it.
 
-1. **Make sure Home Assistant's link to the device has an encryption key** (the API encryption key
-   you added it with). Without one the device won't turn Tailscale on: over the tailnet, its Home
-   Assistant connection would be open in the clear.
+1. **Add the device to Home Assistant at home first.** Until the device has an encryption key, it refuses Home Assistant over the tailnet. Otherwise, anyone on your tailnet could add it first. Home Assistant may call this an invalid key. The device also won't turn Tailscale on without a key.
+
+   | Your case | What to do |
+   | --- | --- |
+   | It's in your Home Assistant with a key | Go on to step 2. |
+   | You have its key, but Home Assistant isn't on the same network | Go on, and type that key in step 4. The installer keeps it in `backups/<serial>/home-assistant.key`. |
+   | You don't have its key | On the setup page, go to **Network** and choose **Let a Home Assistant add this device**. Within 15 minutes, add it by its home address and leave the key empty. |
+
+   Don't open that window if you already have a key that works. It removes the key, and a Home Assistant that has the device loses it.
 2. **Make an auth key.** In the Tailscale admin console, **Settings → Keys → Generate auth key**.
    Make it **pre-approved**, **single-use**, with a short expiry, and give it the tag **`tag:techo5`**
    (add the tag to your access rules first, below). A tagged device doesn't expire off the tailnet, so
