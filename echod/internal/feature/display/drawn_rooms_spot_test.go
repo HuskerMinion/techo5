@@ -434,3 +434,58 @@ func TestTheListOpensASecondRoomOfTheSameName(t *testing.T) {
 		}
 	}
 }
+
+// A swipe often begins at the screen's edge, on the dial: going inward it turns the big tile or the small
+// ones, and leaves the level alone. One that goes along the rim is a turn of the dial, and stays one when
+// it cuts the corner later.
+func TestASwipeInFromTheRimTurnsTheTile(t *testing.T) {
+	d, v := roomsRig(t)
+	var sent []float64
+	was := roomSetLevel
+	roomSetLevel = func(_ dashboard.Adjust, v float64) { sent = append(sent, v) }
+	t.Cleanup(func() { roomSetLevel = was })
+	swipe := func(y, from, to int) {
+		t.Helper()
+		if _, ok := d.r.roomsDrawn().rimAt(from, y, true); !ok {
+			t.Fatalf("%d,%d is not on the rim: the test proves nothing", from, y)
+		}
+		d.roomDown(from, y)
+		step := 15
+		if to < from {
+			step = -step
+		}
+		for x := from + step; abs(to-x) > abs(step); x += step {
+			d.roomMove(x, y)
+			if d.dashAdjust.entity != "" {
+				t.Fatalf("a swipe at %d,%d turns the dial: %+v", x, y, d.dashAdjust)
+			}
+		}
+		d.roomMove(to, y)
+		d.roomRelease(to, y)
+		redraw(d, v)
+	}
+	swipe(282, 450, 250) // in from the right edge
+	if d.rooms.big != 1 {
+		t.Errorf("big tile %d after a swipe in from the right, want 1", d.rooms.big)
+	}
+	swipe(282, 30, 230) // and from the left
+	if d.rooms.big != 0 {
+		t.Errorf("big tile %d after a swipe in from the left, want 0", d.rooms.big)
+	}
+	swipe(377, 405, 200) // the small tiles, where the rim slants
+	if d.rooms.page != 1 {
+		t.Errorf("small page %d after a swipe in from the right, want 1", d.rooms.page)
+	}
+	if len(sent) != 0 {
+		t.Errorf("swipes sent levels %v", sent)
+	}
+
+	// Down along the rim from the right, then straight across.
+	d.roomDown(450, 240)
+	d.roomMove(448, 270)
+	d.roomMove(420, 330)
+	d.roomRelease(420, 330)
+	if len(sent) == 0 || d.rooms.big != 0 {
+		t.Errorf("a turn of the dial sent %v and left the big tile at %d", sent, d.rooms.big)
+	}
+}

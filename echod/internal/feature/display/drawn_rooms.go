@@ -611,6 +611,21 @@ func (s roomShown) rimAt(x, y int, down bool) (float64, bool) {
 	return min(max((a-roomRimFrom)/(roomRimTo-roomRimFrom), 0), 1), true
 }
 
+// goesInward is whether a finger that came down on the rim at from and is now at to left it for the
+// middle of the page, a swipe, rather than going along it, a turn of the dial: how much nearer the
+// middle it is, against how far round it went. A swipe across the small tiles, low on the circle, leaves
+// the rim at a slant, so one going in by two thirds of what it goes round is a swipe already.
+func (s roomShown) goesInward(from, to image.Point) bool {
+	polar := func(p image.Point) (d, a float64) {
+		dx, dy := float64(p.X-s.cx), float64(p.Y-s.cy)
+		return math.Hypot(dx, dy), math.Atan2(dx, -dy)
+	}
+	d0, a0 := polar(from)
+	d1, a1 := polar(to)
+	round := math.Abs(math.Remainder(a1-a0, 2*math.Pi)) * d0
+	return (d0-d1)*3 > round*2
+}
+
 // setRooms keeps where the page was drawn, for the touch goroutine: under zmu, as the tiles are.
 func (r *paint) setRooms(s roomShown) {
 	r.zmu.Lock()
@@ -653,7 +668,8 @@ func (d *Display) roomsUp() bool {
 	return d.r != nil && d.r.roomsDrawn().up
 }
 
-// roomDown is a finger coming down on the page: on the rim, a turn of the dial begins.
+// roomDown is a finger coming down on the page: on the rim, it may be a turn of the dial, which roomMove
+// decides by the way it sets off.
 func (d *Display) roomDown(x, y int) {
 	s := d.r.roomsDrawn()
 	f := roomFinger{at: image.Pt(x, y), down: true}
@@ -677,8 +693,13 @@ func (d *Display) roomMove(x, y int) {
 	s := d.r.roomsDrawn()
 	d.mu.Lock()
 	f := &d.roomF
-	if abs(x-f.at.X) > holdStill || abs(y-f.at.Y) > holdStill {
+	if !f.moved && (abs(x-f.at.X) > holdStill || abs(y-f.at.Y) > holdStill) {
 		f.moved = true
+		// Which way it set off says what it is, once and for all: a swipe begins at the screen's edge as
+		// often as not, which is where the dial is.
+		if f.rim && s.goesInward(f.at, image.Pt(x, y)) {
+			f.rim = false
+		}
 	}
 	var send *dashboard.Adjust
 	var level float64
