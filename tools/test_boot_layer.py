@@ -1046,6 +1046,51 @@ class WifiPrefer5(unittest.TestCase):
         self.assertIn('not associated while pinned to 5180 MHz', out)
         self.assertNotIn('prefer5-pin', out)
         self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
+class BtStackModules(unittest.TestCase):
+    """techo5-lib.sh's t5_bt_stack_modules and t5_bt_wifi_addr (sparrow: a stock kernel without Bluetooth)."""
+
+    def run_it(self, driver=True, modules=('bluetooth', 'hci_vhci', 'rfcomm'), wlan=True, loaded='', fail=''):
+        sh('rm -rf /b; mkdir -p /b/m/extra /b/run')
+        put('/b/loaded', loaded.encode())
+        for m in modules:
+            put('/b/m/extra/%s.ko' % m, b'x')
+        if driver:
+            put('/b/btmtksdio.ko', b'x')
+        return sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_tmp() { echo /b/run; }; mdev() { echo mdev; }; '
+                  'ip() { %s; }; insmod() { echo "insmod $1"; case "$1" in *"/%s.ko") echo no >&2; return 1;; esac; }; '
+                  'BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
+                  't5_bt_stack_modules /b/btmtksdio.ko; echo rc=$?' % ('true' if wlan else 'false', fail or '-'))[1]
+
+    def test_loaded_in_order_once_wifi_is_there(self):
+        out = self.run_it()
+        self.assertEqual([x.split('/')[-1] for x in out.splitlines() if x.startswith('insmod')],
+                         ['bluetooth.ko', 'hci_vhci.ko', 'rfcomm.ko'])
+        self.assertIn('mdev', out)
+        self.assertIn('rc=0', out)
+
+    def test_nothing_loads_without_the_driver_the_modules_or_wifi(self):
+        for kw in ({'driver': False}, {'modules': ('bluetooth', 'hci_vhci')}, {'wlan': False}):
+            out = self.run_it(**kw)
+            self.assertNotIn('insmod', out, kw)
+            self.assertIn('rc=1', out, kw)
+
+    def test_a_loaded_module_is_not_loaded_again(self):
+        out = self.run_it(loaded='bluetooth 400000 0 - Live 0x0\n')
+        self.assertNotIn('extra/bluetooth.ko', out)
+        self.assertIn('hci_vhci.ko', out)
+
+    def test_a_refused_module_stops_it(self):
+        out = self.run_it(fail='bluetooth')
+        self.assertIn('insmod bluetooth.ko failed: no', out)
+        self.assertNotIn('hci_vhci.ko', out)
+        self.assertIn('rc=1', out)
+
+    def test_the_address_from_wifi(self):
+        for wifi, want in (('00:0c:43:26:60:1f', '020c4326601f'), ('a4:12:00:00:00:01', 'a61200000001'),
+                           ('02:00:00:00:00:01', '000000000001'), ('00:00:00:00:00:00', ''), ('junk', '')):
+            put('/b/net/wlan0/address', (wifi + '\n').encode())
+            out = sh('. /src/techo5-lib.sh; T5_SYS_NET=/b/net t5_bt_wifi_addr')[1]
+            self.assertEqual(out.strip(), want, wifi)
 
 
 class CommandLine(unittest.TestCase):
