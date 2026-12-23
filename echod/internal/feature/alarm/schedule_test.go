@@ -1,6 +1,7 @@
 package alarm
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -58,6 +59,54 @@ func TestNextKeepsWallTimeAcrossDST(t *testing.T) {
 	got, _ := daily.next(time.Date(2026, 11, 1, 1, 0, 0, 0, testZone))
 	if got.Hour() != 7 || got.Minute() != 30 || got.Day() != 1 {
 		t.Errorf("next = %v, want 7:30 on 1 November", got)
+	}
+}
+
+// The clocks go forward over an alarm's time: that day it rings once, at the moment time.Date makes of
+// it, and from the day after at its own time again.
+func TestAnAlarmInTheHourTheClocksSkip(t *testing.T) {
+	const sunday, saturday = 1 << time.Sunday, 1 << time.Saturday
+	for _, tc := range []struct {
+		name, zone string
+		month      time.Month
+		day        int // the day the clocks go forward
+		hour, min  int
+		days       uint8
+		want       []string // the rings from noon two days before to noon two days after
+	}{
+		{"Zurich", "Europe/Zurich", 3, 29, 2, 30, config.DaysEvery, []string{"28 02:30", "29 03:30", "30 02:30", "31 02:30"}},
+		{"New York", "America/New_York", 3, 8, 2, 30, config.DaysEvery, []string{"07 02:30", "08 01:30", "09 02:30", "10 02:30"}},
+		// Here the clocks go forward at midnight.
+		{"Cairo", "Africa/Cairo", 4, 24, 0, 0, config.DaysEvery, []string{"23 00:00", "24 01:00", "25 00:00", "26 00:00"}},
+		{"Santiago", "America/Santiago", 9, 6, 0, 30, config.DaysEvery, []string{"05 00:30", "05 23:30", "07 00:30", "08 00:30"}},
+		{"Santiago on Sundays", "America/Santiago", 9, 6, 0, 30, sunday, []string{"05 23:30"}},
+		{"Santiago on Saturdays", "America/Santiago", 9, 6, 0, 30, saturday, []string{"05 00:30"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Skip(err)
+			}
+			if on := time.Date(2026, tc.month, tc.day, tc.hour, tc.min, 0, 0, loc); on.Hour() == tc.hour {
+				t.Skipf("the clocks do not skip %02d:%02d on that day in this zone database", tc.hour, tc.min)
+			}
+			s := source{hour: tc.hour, min: tc.min, days: tc.days}
+			var rang []string
+			end := time.Date(2026, tc.month, tc.day+2, 12, 0, 0, 0, loc)
+			for last := time.Date(2026, tc.month, tc.day-2, 12, 0, 0, 0, loc); last.Before(end); last = last.Add(look) {
+				if now := last.Add(look); len(due([]source{s}, last, now)) > 0 {
+					rang = append(rang, now.Format("02 15:04"))
+				}
+			}
+			if !slices.Equal(rang, tc.want) {
+				t.Errorf("rang at %q, want %q", rang, tc.want)
+			}
+			// What the screen and Home Assistant are told that afternoon.
+			noon := time.Date(2026, tc.month, tc.day, 12, 0, 0, 0, loc)
+			if got, ok := s.next(noon); !ok || got.Hour() != tc.hour || got.Minute() != tc.min {
+				t.Errorf("next that noon = %v %v, want one at %02d:%02d", got, ok, tc.hour, tc.min)
+			}
+		})
 	}
 }
 
