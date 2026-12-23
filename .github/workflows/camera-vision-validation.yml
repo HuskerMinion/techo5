@@ -1,0 +1,44 @@
+name: Camera vision prototype validation
+on:
+  push:
+    branches: [camera-vision-prototype]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27'
+          cache-dependency-path: echod/go.sum
+      - name: Apply experimental source patch
+        run: |
+          git apply --check camera-vision-prototype.patch
+          git apply camera-vision-prototype.patch
+          git add echod
+          git diff --cached --name-only -- '*.go' | xargs -r gofmt -w
+          git add echod
+          git diff --cached --check
+          git diff --cached --binary > /tmp/formatted-camera-vision.patch
+      - name: Provider-independent session and image request tests
+        working-directory: echod
+        run: go test -race -v ./internal/lib/vision
+      - name: Compile camera, voice and UI tests
+        working-directory: echod
+        run: go test -run '^$' ./internal/feature/assistant ./internal/feature/home ./internal/feature/voice ./internal/feature/display ./internal/feature/setup ./internal/config
+      - name: Build Show, Spot and Dot
+        working-directory: echod
+        run: |
+          go build ./cmd/echod
+          go build -tags spot ./cmd/echod
+          go build -tags dot ./cmd/echod
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: formatted-camera-vision-patch
+          path: /tmp/formatted-camera-vision.patch
+          if-no-files-found: warn
+          retention-days: 7
