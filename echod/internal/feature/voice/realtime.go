@@ -489,12 +489,16 @@ func (r *rtBackend) pump(t *rtTurn) {
 		case realtime.Saying:
 			r.mu.Lock()
 			t.saying.WriteString(e.Text)
+			said := strings.TrimSpace(t.saying.String())
 			r.mu.Unlock()
+			r.postFor(t, event{kind: evReplyProgress, text: said})
 		case realtime.Said:
 			r.mu.Lock()
 			t.saying.Reset()
 			t.saying.WriteString(e.Text)
+			said := strings.TrimSpace(t.saying.String())
 			r.mu.Unlock()
+			r.postFor(t, event{kind: evReplyProgress, text: said})
 		case realtime.Audio:
 			pcm := media.ToVoiceRate(e.PCM, e.Rate)
 			out := make([]byte, 2*len(pcm))
