@@ -120,7 +120,7 @@ func TestLevel(t *testing.T) {
 		{5, true, 10}, // 13 dimmed would be 2: kept at 10
 		{3, true, 8},  // already at or below 10: left as it is
 	} {
-		if got := level(c.percent, c.quiet, false, 0, false); got != c.want {
+		if got := level(c.percent, 7, c.quiet, false, 0, false); got != c.want {
 			t.Errorf("level(%d, quiet %v) = %d, want %d", c.percent, c.quiet, got, c.want)
 		}
 	}
@@ -136,14 +136,14 @@ func TestQuietAndAdaptiveTakeTheLower(t *testing.T) {
 		want           byte
 	}{
 		{40, false, false, 1, 102},
-		{40, false, false, 0.5, 22},
-		{40, true, false, 0.5, 15},    // quiet's 15 under adaptive's 22
-		{40, true, false, 0.1, 15},    // quiet's 15 under adaptive's least, 16
-		{100, true, false, 0.35, 25},  // adaptive's 25 under quiet's 38
-		{100, false, false, 0.05, 16}, // never under the least visible level
-		{40, true, true, 0.1, 102},    // ringing
+		{40, false, false, 0.5, 26},
+		{40, true, false, 0.5, 15},   // quiet's 15 under adaptive's 26
+		{40, true, false, 0.1, 7},    // adaptive's 7 under quiet's 15
+		{100, true, false, 0.35, 31}, // adaptive's 31 under quiet's 38
+		{100, false, false, 0.05, 7}, // never under the least visible level
+		{40, true, true, 0.1, 102},   // ringing
 	} {
-		if got := level(c.percent, c.quiet, true, c.frac, c.ringing); got != c.want {
+		if got := level(c.percent, 7, c.quiet, true, c.frac, c.ringing); got != c.want {
 			t.Errorf("level(%d%%, quiet %v, fraction %v, ringing %v) = %d, want %d",
 				c.percent, c.quiet, c.frac, c.ringing, got, c.want)
 		}

@@ -26,6 +26,15 @@ const (
 
 	// frameAttr is the attribute the frame is written to, in the device's directory.
 	frameAttr = "frame"
+
+	// The LP5036 has a separate brightness for each group of three channels. Keeping the segment
+	// intensity fixed gives a useful range of visible levels at the low end of the module brightness.
+	segmentIntensity = 111
+	minBrightness    = 7
+
+	// minFrame is the least frame value that is sure to be seen, on a readout dimmed by the frame alone:
+	// the driver scales what it is given.
+	minFrame = 0x10
 )
 
 // LEDs is how many values a frame holds: one per LED id, most of them lit by nothing.
@@ -143,20 +152,29 @@ func Check(text string) error {
 	return nil
 }
 
-// Clock is the readout: the frame attribute it is written through.
+// Clock is the readout: the frame and, when available, the module brightness attribute.
 type Clock struct {
-	path string
+	path           string
+	brightnessPath string
 
 	mu sync.Mutex
 	// last is what was written, so a frame identical to it is skipped: the readout holds a frame with
 	// nothing driving it, and a clock redrawn every second would otherwise be an I2C write every second.
 	// Nil until the first write, since what is on the readout before that is not ours to assume.
-	last *Frame
+	last           *Frame
+	lastBrightness *byte
 }
 
 // New is the readout written through the frame attribute at path: for the tests, and the tools'
 // --path.
-func New(path string) *Clock { return &Clock{path: path} }
+func New(path string) *Clock {
+	c := &Clock{path: path}
+	brightness := filepath.Join(filepath.Dir(path), "brightness")
+	if isFile(brightness) {
+		c.brightnessPath = brightness
+	}
+	return c
+}
 
 // Path is the frame attribute it writes.
 func (c *Clock) Path() string { return c.path }
@@ -165,6 +183,48 @@ func (c *Clock) Path() string { return c.path }
 func (c *Clock) Show(f Frame) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.showLocked(f)
+}
+
+// MinLevel is the least level ShowFace lights the readout at that is sure to be seen in a dark room.
+func (c *Clock) MinLevel() int {
+	if c.brightnessPath == "" {
+		return minFrame
+	}
+	return minBrightness
+}
+
+// ShowFace uses the LP5036's module brightness for dimming, with a fixed segment intensity.
+// The intensity and minimum module brightness were tested on a Ganache in dark and lit rooms.
+func (c *Clock) ShowFace(f Face, level byte) error {
+	if c.brightnessPath == "" {
+		return c.Show(f.Frame(level))
+	}
+	if level == 0 {
+		return c.Show(Frame{})
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	level = max(level, minBrightness)
+	if err := c.setBrightnessLocked(level); err != nil {
+		return err
+	}
+	return c.showLocked(f.Frame(segmentIntensity))
+}
+
+func (c *Clock) setBrightnessLocked(level byte) error {
+	if c.lastBrightness == nil || *c.lastBrightness != level {
+		value := fmt.Sprintf("%02X", level)
+		if err := os.WriteFile(c.brightnessPath, []byte(strings.Repeat(value, LEDs/3)+"\n"), 0o644); err != nil {
+			c.lastBrightness = nil
+			return err
+		}
+		c.lastBrightness = &level
+	}
+	return nil
+}
+
+func (c *Clock) showLocked(f Frame) error {
 	if c.last != nil && *c.last == f {
 		return nil
 	}
@@ -177,8 +237,19 @@ func (c *Clock) Show(f Frame) error {
 	return nil
 }
 
-// Off darkens the whole readout.
-func (c *Clock) Off() error { return c.Show(Frame{}) }
+// Off darkens the whole readout and restores full module brightness if this clock controlled it.
+// The next daemon, including one that uses only frame values, can start with the driver's full scale.
+func (c *Clock) Off() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.showLocked(Frame{}); err != nil {
+		return err
+	}
+	if c.lastBrightness != nil {
+		return c.setBrightnessLocked(255)
+	}
+	return nil
+}
 
 // Find is the readout this device has, nil on a device with none this package drives.
 func Find() *Clock { return find(DevicesDir) }
