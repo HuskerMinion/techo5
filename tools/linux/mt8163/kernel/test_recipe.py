@@ -3239,6 +3239,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
             assert [s[2] for s in got] == [m6, m6, zero, m6, zero, zero, m6, m6, m6], [(s[0], hex(s[2])) for s in got]
             assert (0x05, 0x8000, zero) in got[0][1], "probe: EN_DFO in LOUT_CTRL2"
             assert not any(w[0] == 0x05 for s in got[1:] for w in s[1]), "no event touches LOUT_CTRL2"
+            assert [w[:2] for w in got[0][1] if w[0] == 0xc1] == [(0xc1, 0x0004)], "probe: GPIO1 an output, low"
+            assert not any(w[0] == 0xc1 for s in got[1:] for w in s[1]), "no event touches GPIO1"
 
             # the events set their level before either output unmutes, whatever the mixer held
             for step, reg, level in (("lout_up", 0x03, m6), ("hp_up", 0x02, zero)):
@@ -3251,7 +3253,7 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
 
             # without the property the driver does what it did
             for _, writes, mixer in run("0", *steps):
-                assert mixer == zero and not any(w[0] in (0x05, 0x2a) for w in writes), writes
+                assert mixer == zero and not any(w[0] in (0x05, 0x2a, 0xc1) for w in writes), writes
 
     chk = load_module("mt8163_check_boot_lineout", HERE / "check-boot.py")
     pack = load_module("mt8163_pack_lineout", HERE / "pack.py")
