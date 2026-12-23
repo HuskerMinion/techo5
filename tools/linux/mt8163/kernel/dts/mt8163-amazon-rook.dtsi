@@ -383,6 +383,8 @@
 	sym827_vproc: regulator@60 {
 		compatible = "silergy,sym827";
 		reg = <0x60>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sym827_vsel_pins>;
 		fcs,suspend-voltage-selector = <0>;
 		regulator-name = "sym827-vproc";
 		regulator-min-microvolt = <1150000>;
@@ -782,6 +784,14 @@
 		gpios = <34 GPIO_ACTIVE_HIGH>;
 		output-high;
 		line-name = "sym827-vsel";
+	};
+
+	/* The hog does not set the pin's function on MT8163: this state does, before the SYM827 probes. */
+	sym827_vsel_pins: sym827-vsel-pins {
+		pins {
+			pinmux = <MT8163_PIN_34_KPROW1__FUNC_GPIO34>;
+			output-high;
+		};
 	};
 
 	als_pins: als-pins {

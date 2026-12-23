@@ -205,12 +205,12 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 86, (
-        f"Expected 86 MT8163 patches (77 shared and 0110..0118 for rook), found {len(patches)}"
+    assert len(patches) == 87, (
+        f"Expected 87 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for its diagnostic build), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -2641,6 +2641,140 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     print("PASS: pack.py, check-boot.py, and check-source.py round-trip, bounds, and isolation tests")
 
 
+def compile_board_trees(ktree: Path, patched: Path, board: str) -> bytes | None:
+    """The board's device trees compiled and concatenated in build.sh's order, or None without cpp and dtc."""
+    if not (shutil.which("cpp") and shutil.which("dtc")):
+        return None
+    bsh = (HERE / "build.sh").read_text()
+    if board == "rook":
+        revs = bsh.split("rook_dtbs=(mediatek/mt8163-amazon-rook{", 1)[1].split("}", 1)[0].split(",")
+        listed = [f"mt8163-amazon-rook{r}.dtb" for r in revs]
+    else:
+        listed = bsh.split(f"{board.upper()}_DTBS=(", 1)[1].split("\n)", 1)[0].split()
+    blobs = []
+    for name in listed:
+        pre = subprocess.run(
+            ["cpp", "-nostdinc", "-undef", "-D__DTS__", "-x", "assembler-with-cpp", "-I", str(patched / "include"),
+             "-I", str(ktree / "include"), "-I", str(HERE / "dts"), str(HERE / "dts" / name.replace(".dtb", ".dts"))],
+            capture_output=True, check=True,
+        ).stdout
+        blobs.append(subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", "-", "-"], input=pre,
+                                    capture_output=True, check=True).stdout)
+    return b"".join(blobs)
+
+
+def test_vsel_pin(ktree: Path, patched: Path, boards=("rook", "cronos")) -> None:
+    """GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin state on the SYM827's own
+    node, on the real trees. A gpio-hog alone does not set the pin's function on MT8163."""
+    pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
+    chk = load_module("mt8163_check_boot_vsel", HERE / "check-boot.py")
+    for board in boards:
+        dtb = compile_board_trees(ktree, patched, board)
+        if dtb is None:
+            print("SKIP: CPU supply select pin checks on the real trees (no cpp or dtc on this host)")
+            return
+        release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
+        trees = release + ([] if board == "rook" else
+                           [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb))])
+        for idx, fdt in enumerate(trees):
+            assert chk.vsel_pin_errors(idx, fdt, board) == [], chk.vsel_pin_errors(idx, fdt, board)
+
+        tree = release[0]
+        pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
+        reg = next(p for p, v in tree.items() if b"silergy,sym827" in v.get("compatible", b""))
+        state = pio + "/sym827-vsel-pins/pins"
+
+        def bad(path, key, value):
+            fdt = {p: dict(v) for p, v in tree.items()}
+            if value is None:
+                del fdt[path][key]
+            else:
+                fdt.setdefault(path, {})[key] = value
+            got = chk.vsel_pin_errors(0, fdt, board)
+            assert any("GPIO 34" in e for e in got), (board, path, key, value, got)
+
+        assert tree[state]["pinmux"] == struct.pack(">I", 34 << 8)
+        bad(state, "output-high", None)
+        bad(state, "output-low", b"")
+        bad(state, "input-enable", b"")
+        bad(state, "pinmux", struct.pack(">I", 34 << 8 | 1))        # KPROW1, not GPIO
+        bad(state, "pinmux", struct.pack(">I", 33 << 8))
+        bad(reg, "pinctrl-0", None)
+        bad(reg, "pinctrl-names", b"idle\0")
+        bad(reg, "status", b"disabled\0")
+        # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
+        bad(pio, "pinctrl-0", tree[reg]["pinctrl-0"])
+        # a second user of the pin's mux would fail its probe
+        bad("/sound", "pinctrl-1", tree[reg]["pinctrl-0"])
+        # the state on another node does not apply before the SYM827 probes
+        moved = {p: dict(v) for p, v in tree.items()}
+        moved["/sound"]["pinctrl-1"] = moved[reg].pop("pinctrl-0")
+        assert any("GPIO 34" in e for e in chk.vsel_pin_errors(0, moved, board))
+
+        stripped = {p: dict(v) for p, v in tree.items()}
+        del stripped[reg]["pinctrl-0"]
+        assert any("GPIO 34" in e for e in chk.vsel_pin_errors(0, stripped, board))
+        assert chk.vsel_pin_errors(0, stripped, "crown") == [], "crown is left as it is"
+
+        def vsel_of(blob):
+            img = pack.pack(build_synthetic_image_gz(config_bytes=build_compliant_sample_config()), blob,
+                            build_cpio_gz([(".", 0o040755, b"")]), cmdline=pack.CMDLINE, board=board)
+            return [e for e in chk.check(img, board=board) if "GPIO 34" in e]
+
+        assert vsel_of(dtb) == [], vsel_of(dtb)
+        # check() itself reports it: the same trees with the state's property renamed away
+        assert vsel_of(dtb.replace(b"output-high\0", b"output-hgih\0")), board
+        print("PASS: %s GPIO 34 pin state on the SYM827 node (real trees)" % board)
+
+
+def test_pin_report(patched: Path) -> None:
+    """The Spot's diagnostic kernel (DIAG=1) logs what GPIO34/35 and the SYM827 are set to (patch 0120, read only);
+    its release kernel is built without the patch, and no release image may carry it."""
+    chk = load_module("mt8163_check_boot_pins", HERE / "check-boot.py")
+    src = (patched / "drivers/soc/mediatek/techo5-pin-report.c").read_text()
+    for bad in ("regmap_write", "regmap_update_bits", "_write_byte", "i2c_transfer", "writel", "gpiod_"):
+        assert bad not in src, "the pin report writes: " + bad
+    assert "postcore_initcall_sync(t5_pin_report_init);" in src, "early must run before the pin controller"
+    # the register offsets are the pin controller driver's own
+    drv = (HERE / "patches" / "0006-pinctrl-mediatek-Add-support-for-MT8163.patch").read_text()
+    for name, field in (("T5_DIR", "dir_offset"), ("T5_DOUT", "dout_offset"), ("T5_DIN", "din_offset"),
+                        ("T5_MODE", "pinmux_offset")):
+        want = int(re.search(r"\.%s = (0x[0-9a-f]+)," % field, drv).group(1), 16)
+        assert int(re.search(r"#define %s\s+(0x[0-9a-f]+)" % name, src).group(1), 16) == want, name
+    assert "MTK_PIN_IES_SMT_SPEC(34, 38, 0x900, 10)," in drv
+    assert "#define T5_IES_34_38\t0x900\n" in src and "#define T5_IES_34_38_BIT\t10\n" in src
+    kconfig = (patched / "drivers/soc/mediatek/Kconfig").read_text()
+    entry = kconfig.split("config TECHO5_PIN_REPORT\n", 1)[1].split("\nconfig ", 1)[0]
+    assert "default" not in entry
+
+    # only the Spot's diagnostic configuration turns it on, and only that build applies the patch
+    with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
+    assert with_it == ["mt8163-diag-rook.config"], with_it
+    bsh = (HERE / "build.sh").read_text()
+    pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
+    for board, diag, want in (("rook", "1", True), ("rook", "0", False), ("rook", "", False), ("cronos", "1", False),
+                              ("crown", "0", False), ("checkers", "1", False)):
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nDIAG=%s\n%s\n"
+                            'printf "%%s\\n" "${PATCHES[@]##*/}"\n' % (HERE, board, diag, pat)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in r.stdout.split()) == want, (board, diag)
+
+    # check-boot: a release image with it is refused, a trial image is not
+    cfg = build_compliant_sample_config()
+    on = mutate_config(cfg, "CONFIG_TECHO5_PIN_REPORT", "y")
+    rd = build_cpio_gz([(".", 0o040755, b""), ("init", 0o100755, b"#!/bin/busybox sh\n")])
+
+    def pin_errs(config, **kw):
+        img = chk.pack.pack(build_synthetic_image_gz(config_bytes=config), build_synthetic_fdt({}, {}), rd,
+                            cmdline=chk.pack.CMDLINE, board="rook")
+        return [e for e in chk.check(img, board="rook", **kw) if "TECHO5_PIN_REPORT" in e]
+
+    assert pin_errs(cfg) == [] and pin_errs(on, bench=True) == []
+    assert pin_errs(on) and pin_errs(on, system=True)
+    print("PASS: trial pin report: read only, Spot diagnostic only, refused in a release image")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify Stage A1 MT8163 kernel recipe locally.")
     ap.add_argument(
@@ -2657,6 +2791,8 @@ def main() -> int:
         test_no_world_writable_nodes()
         test_dts(ktree, patched)
         test_kconfig(ktree, patched)
+        test_pin_report(patched)
+        test_vsel_pin(ktree, patched)
         test_hardening_baseline()
         test_rook_trial(patched)
         test_rook_system_build()
@@ -2668,6 +2804,7 @@ def main() -> int:
         test_sysinit.test_rook_fpga()
         test_sysinit.test_rook_lib()
         test_sysinit.test_rook_system_mode()
+        test_sysinit.test_rook_pin_report()
     finally:
         shutil.rmtree(patched, ignore_errors=True)
         shutil.rmtree(HERE / "__pycache__", ignore_errors=True)
