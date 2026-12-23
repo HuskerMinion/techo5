@@ -49,7 +49,7 @@ ip addr add 198.51.100.1/24 dev far0; ip link set wlan0 up
 python3 "$T/server.py" "$ANSWERS" "$T/server.log" > "$T/ready" & srv=$!
 for i in $(seq 50); do [ -s "$T/ready" ] && break; sleep 0.1; done
 export PATH="$T/bin:$PATH" T5_DHCP_UNICAST="$T/keep/dhcp-unicast" T5_KMSG="$T/kmsg"
-b=-B; [ -e "$T5_DHCP_UNICAST" ] && b=
+mkdir /run/techo5; b=-B; [ -e "$T5_DHCP_UNICAST" ] && b=
 udhcpc -i wlan0 $b -b -R -t 2 -T 1 -A 4 -p /run/udhcpc.pid -s "$T/hook.sh" -x hostname:kitchen -F kitchen -O ntpsrv > "$T/client.log" 2>&1 || true
 eval "$MIDWAY"
 for i in $(seq "$WAIT"); do ifconfig wlan0 | grep -q 'inet addr' && break; sleep 1; done
@@ -93,10 +93,13 @@ def run(answers, kept=False, wait=14, midway='', carrier=1):
         put(hook, 'hook.sh'); os.chmod(p('hook.sh'), 0o755)
         env = dict(os.environ, T=t, ANSWERS=answers, WAIT=str(wait), MIDWAY=midway, CARRIER=str(carrier))
         r = subprocess.run(['unshare', '-Urnmp', '--fork', '--mount-proc', 'bash', '-c', CASE], env=env, capture_output=True, text=True, timeout=90)
+        flags = text(p('restart')).strip() if os.path.exists(p('restart')) else ''
         read = lambda n: text(p(n)).strip() if os.path.exists(p(n)) else ''
-        return dict(address=read('address'), clients=read('clients'), cmdline=read('cmdline'), kmsg=read('kmsg'), asked=read('server.log').splitlines(),
+        return dict(restart=flags, address=read('address'), clients=read('clients'), cmdline=read('cmdline'), kmsg=read('kmsg'), asked=read('server.log').splitlines(),
                     kept=os.path.exists(p('keep', 'dhcp-unicast')), err=r.stderr, rc=r.returncode)
 
+
+GONE = 'p=$(cat /run/udhcpc.pid); for i in $(seq 900); do [ -d /proc/$p ] || break; sleep 0.01; done'
 
 CASES = {
     'both': dict(answers='both'),
@@ -107,6 +110,17 @@ CASES = {
     'none': dict(answers='none', wait=16),
     'fixed address meanwhile': dict(answers='plain', wait=9, midway='killall udhcpc; sleep 1'),
     'not joined': dict(answers='plain', wait=9, carrier=0),
+    # As techo5-net does it, the moment the old client is gone: under its lock.
+    'fixed address at the change': dict(answers='plain', wait=1, midway=GONE + """
+        exec 7> /run/techo5/network.lock; flock 7
+        killall udhcpc 2>/dev/null || true; for i in $(seq 30); do pidof udhcpc > /dev/null || break; sleep 0.1; done
+        ifconfig wlan0 198.51.100.50 netmask 255.255.255.0; echo static > /run/techo5/network-applied; exec 7>&-; sleep 4"""),
+    # As the daemon does it (RestartDHCP), without the lock: the way is kept already.
+    'restarted at the change': dict(answers='plain', midway=GONE + """
+        b=-B; [ -e "$T5_DHCP_UNICAST" ] && b=; echo "restart$b" > "$T/restart"
+        pidof udhcpc > /dev/null || udhcpc -i wlan0 $b -b -R -t 2 -T 1 -A 4 -p /run/udhcpc.pid -s "$T/hook.sh" -x hostname:kitchen -F kitchen -O ntpsrv > /dev/null 2>&1"""),
+    'link lost at the question': dict(answers='plain', wait=5, midway="""
+        for i in $(seq 100); do grep -q '^discover 0' "$T/server.log" && break; sleep 0.05; done; ip link set far0 down"""),
 }
 
 
@@ -164,6 +178,20 @@ class Retry(unittest.TestCase):
     def test_nothing_is_asked_when_not_joined(self):
         r = self.r['not joined']
         self.assertEqual((r['asked'], r['kept']), ([], False), r)
+
+
+    def test_an_address_set_by_hand_at_the_change_stays(self):
+        r = self.r['fixed address at the change']
+        self.assertEqual((r['rc'], r['address'], r['clients'], r['kept']), (0, '198.51.100.50', '0', True), r)
+
+    def test_a_restart_at_the_change_asks_the_new_way(self):
+        r = self.one('restarted at the change', '198.51.100.7', True, False)
+        self.assertEqual(r['restart'], 'restart', r)
+
+    def test_a_link_lost_at_the_question_changes_nothing(self):
+        r = self.r['link lost at the question']
+        self.assertEqual((r['rc'], r['address'], r['kept']), (0, '', False), r)
+        self.assertIn(' -B ', r['cmdline'], r)
 
 
 class Wiring(unittest.TestCase):
