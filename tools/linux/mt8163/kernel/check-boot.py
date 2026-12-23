@@ -126,7 +126,7 @@ VPROC_MIN_UV, VPROC_MAX_UV = 1150000, 1300000
 VPROC_VSEL_GPIO = 34
 VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)  # MT8163_PIN_34_KPROW1__FUNC_GPIO34
 # The boards whose trees must also put the pin in GPIO mode: a gpio-hog sets its level and direction only.
-VSEL_PIN_STATE_BOARDS = ("checkers", "cronos", "rook")
+VSEL_PIN_STATE_BOARDS = ("checkers", "rook")
 
 # The speaker amplifier enable of the RT5616 Shows (amp_errors): GPIO 35, low is ON.
 AMP_BOARDS = ("checkers", "crown")

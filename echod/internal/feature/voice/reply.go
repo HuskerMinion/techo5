@@ -64,15 +64,18 @@ func newStream(splices, underruns uint64, buffer time.Duration) *stream {
 
 // send hands a chunk to whoever is playing it. A queue this deep only fills if audio is arriving
 // faster than it plays, in which case a dropped chunk is the least of it. A chunk after the end is
-// dropped: the queue is closed, and a send on it would end the conversation.
-func (s *stream) send(data []byte, taken *atomic.Int64) {
+// dropped: the queue is closed, and a send on it would end the conversation. It says whether the chunk
+// went in.
+func (s *stream) send(data []byte, taken *atomic.Int64) bool {
 	if s.ended {
-		return
+		return false
 	}
 	select {
 	case s.chunks <- chunk{data, taken}:
+		return true
 	default:
 		slog.Warn("reply chunk dropped", "bytes", len(data))
+		return false
 	}
 }
 
@@ -115,7 +118,7 @@ func (s *stream) fetch(ctx context.Context, p *speaker.Player, url string, start
 	}
 	s.finish(p)
 	if err != nil && s.bytes > 0 {
-		slog.Warn("the early reply ended early", "err", err, "bytes", s.bytes)
+		slog.Warn("the early reply ended early", "err", media.ShownErr(err, url), "bytes", s.bytes)
 		return nil
 	}
 	return err

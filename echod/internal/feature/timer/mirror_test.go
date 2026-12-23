@@ -233,7 +233,7 @@ func TestAStandInFinishingRingsOnce(t *testing.T) {
 // For a silent timer and an add-on's, nothing is asked of Home Assistant.
 func TestNothingIsAddedForSilentOrAddonTimers(t *testing.T) {
 	ts, a := mirroring(t, listOn)
-	ts.StartSilent("Waiting", 5*time.Minute, countdownColor)
+	ts.StartSilent("Waiting", 5*time.Minute, defaultCountdown)
 	ts.StartOwned("meals", "Meals", "rice", 5*time.Minute)
 	if calls := a.all(); len(calls) != 0 {
 		t.Errorf("asked %+v for a silent timer and an add-on's", calls)

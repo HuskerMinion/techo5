@@ -32,7 +32,8 @@ func init() {
 	buttons.Get().Events.Listen(func(e buttons.Event) {
 		// The action button's long hold. The Echo Pop has no action button and no pairing button (as on
 		// its stock firmware): it pairs from Home Assistant and by voice.
-		if e.Name != buttons.Action || e.Kind != buttons.LongHold {
+		// A long hold an add-on claimed (buttons.Claim) is the add-on's.
+		if e.Name != buttons.Action || e.Kind != buttons.LongHold || buttons.Claimed(e) {
 			return
 		}
 		safe.Go("bluetooth pairing button", func() {

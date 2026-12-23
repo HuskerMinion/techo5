@@ -26,6 +26,21 @@ const (
 
 	// frameAttr is the attribute the frame is written to, in the device's directory.
 	frameAttr = "frame"
+
+	// brightnessAttr is the attribute beside it with a brightness for each group of three LEDs (a module).
+	brightnessAttr = "brightness"
+
+	// minFrame is the least frame value that is sure to be seen, on a readout dimmed by the frame alone:
+	// the driver scales what it is given.
+	minFrame = 0x10
+
+	// Below minFrame the module brightness dims instead, over segments held at dimSegments. The driver
+	// leaves the chip on its logarithmic scale, so even steps of it look even. minModule is about as dim
+	// as Fire OS has the clock at night. dimModule is where segments at dimSegments look as bright as
+	// ones at minFrame under full brightness: matched by eye on one unit (2026-12-23).
+	dimSegments = 111
+	minModule   = 7
+	dimModule   = 180
 )
 
 // LEDs is how many values a frame holds: one per LED id, most of them lit by nothing.
@@ -143,20 +158,32 @@ func Check(text string) error {
 	return nil
 }
 
-// Clock is the readout: the frame attribute it is written through.
+// Clock is the readout: the frame and, when available, the module brightness attribute.
 type Clock struct {
-	path string
+	path           string
+	brightnessPath string
 
 	mu sync.Mutex
 	// last is what was written, so a frame identical to it is skipped: the readout holds a frame with
 	// nothing driving it, and a clock redrawn every second would otherwise be an I2C write every second.
 	// Nil until the first write, since what is on the readout before that is not ours to assume.
 	last *Frame
+	// lastBrightness is the module brightness written, nil until the first and after a failed write, and
+	// lastSegments the value the lit segments were last given with it.
+	lastBrightness *byte
+	lastSegments   byte
 }
 
 // New is the readout written through the frame attribute at path: for the tests, and the tools'
 // --path.
-func New(path string) *Clock { return &Clock{path: path} }
+func New(path string) *Clock {
+	c := &Clock{path: path}
+	brightness := filepath.Join(filepath.Dir(path), brightnessAttr)
+	if isFile(brightness) {
+		c.brightnessPath = brightness
+	}
+	return c
+}
 
 // Path is the frame attribute it writes.
 func (c *Clock) Path() string { return c.path }
@@ -165,6 +192,67 @@ func (c *Clock) Path() string { return c.path }
 func (c *Clock) Show(f Frame) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.showLocked(f)
+}
+
+// MinLevel is the least level ShowFace lights the readout at that is sure to be seen in a dark room.
+func (c *Clock) MinLevel() int {
+	if c.brightnessPath == "" {
+		return minFrame
+	}
+	return 1
+}
+
+// drive is what a level from 1 to 255 is written as: the lit segments' value and the module brightness.
+func drive(level byte) (segments, module byte) {
+	if level >= minFrame {
+		return level, 255
+	}
+	// Level 1 is minModule, and the step from 15 to minFrame is one like the others.
+	return dimSegments, byte(minModule + (int(level)-1)*(dimModule-minModule)/(minFrame-1))
+}
+
+// ShowFace shows f with its lit LEDs at level: 0 dark, 1 very dim, 255 the driver's full scale. A readout
+// with no module brightness is dimmed by the frame alone.
+func (c *Clock) ShowFace(f Face, level byte) error {
+	if c.brightnessPath == "" || level == 0 {
+		return c.Show(f.Frame(level))
+	}
+	segments, module := drive(level)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The two are written one after the other. Whichever goes down is first, so that crossing minFrame
+	// does not flash. On a dark readout it is the module brightness, whatever the segments last had.
+	dark := c.last != nil && *c.last == Frame{}
+	down := !dark && segments < c.lastSegments
+	if down {
+		if err := c.showLocked(f.Frame(segments)); err != nil {
+			return err
+		}
+	}
+	if err := c.setBrightnessLocked(module); err != nil {
+		return err
+	}
+	c.lastSegments = segments
+	if down {
+		return nil
+	}
+	return c.showLocked(f.Frame(segments))
+}
+
+func (c *Clock) setBrightnessLocked(level byte) error {
+	if c.lastBrightness == nil || *c.lastBrightness != level {
+		value := fmt.Sprintf("%02X", level)
+		if err := os.WriteFile(c.brightnessPath, []byte(strings.Repeat(value, LEDs/3)+"\n"), 0o644); err != nil {
+			c.lastBrightness = nil
+			return err
+		}
+		c.lastBrightness = &level
+	}
+	return nil
+}
+
+func (c *Clock) showLocked(f Frame) error {
 	if c.last != nil && *c.last == f {
 		return nil
 	}
@@ -177,8 +265,19 @@ func (c *Clock) Show(f Frame) error {
 	return nil
 }
 
-// Off darkens the whole readout.
-func (c *Clock) Off() error { return c.Show(Frame{}) }
+// Off darkens the whole readout and restores full module brightness if this clock controlled it.
+// The next daemon, including one that uses only frame values, can start with the driver's full scale.
+func (c *Clock) Off() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.showLocked(Frame{}); err != nil {
+		return err
+	}
+	if c.lastBrightness != nil {
+		return c.setBrightnessLocked(255)
+	}
+	return nil
+}
 
 // Find is the readout this device has, nil on a device with none this package drives.
 func Find() *Clock { return find(DevicesDir) }

@@ -5,8 +5,11 @@ package privacy
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
 )
 
@@ -104,4 +107,90 @@ func TestMainlineLatchSoftAndHard(t *testing.T) {
 			t.Fatalf("codecCalls[%d] = %v, want %v (all: %v)", i, codecCalls[i], wantCodec[i], codecCalls)
 		}
 	}
+}
+
+func TestPlatformMuteSelectsGpioPrivacyOrMainlineLatch(t *testing.T) {
+	wasDir := gpioPrivacyDir
+	t.Cleanup(func() {
+		gpioPrivacyDir = wasDir
+		softwareCut.Store(false)
+	})
+
+	t.Run("gpio_privacy_present_4_9", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "state"), []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		enablePath := filepath.Join(dir, "enable")
+		if err := os.WriteFile(enablePath, []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gpioPrivacyDir = dir
+		softwareCut.Store(false)
+
+		if useMainlineLatch() {
+			t.Fatal("useMainlineLatch() = true with gpio-privacy directory present")
+		}
+		m, err := platformMute()
+		if err != nil {
+			t.Fatalf("platformMute: %v", err)
+		}
+		if _, ok := m.(latch); !ok {
+			t.Fatalf("platformMute() = %T, want latch", m)
+		}
+		if HeldByTheDaemon(m) {
+			t.Fatal("gpio-privacy latch reported HeldByTheDaemon = true")
+		}
+		Seed(true)
+		if SoftwareCut() {
+			t.Fatal("Seed(true) set SoftwareCut on 4.9 gpio-privacy path")
+		}
+		if got, err := m.Get(); err != nil || got {
+			t.Fatalf("latch.Get() = (%v, %v), want (false, nil)", got, err)
+		}
+		if err := m.Set(true); err != nil {
+			t.Fatalf("latch.Set(true): %v", err)
+		}
+		b, err := os.ReadFile(enablePath)
+		if err != nil || string(b) != "1" {
+			t.Fatalf("enable = %q (%v), want %q", string(b), err, "1")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "state"), []byte("1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Set(false); !errors.Is(err, errButtonOnly) {
+			t.Fatalf("latch.Set(false) while muted = %v, want errButtonOnly", err)
+		}
+	})
+
+	t.Run("gpio_privacy_absent_mainline_6_18", func(t *testing.T) {
+		gpioPrivacyDir = filepath.Join(t.TempDir(), "absent-gpio-privacy")
+		softwareCut.Store(false)
+
+		wantMainline := layout.Cannoli()
+		if got := useMainlineLatch(); got != wantMainline {
+			t.Fatalf("useMainlineLatch() = %v, want %v (Brownie=%v, Cannoli=%v)",
+				got, wantMainline, layout.Brownie(), layout.Cannoli())
+		}
+		m, err := platformMute()
+		if err != nil {
+			t.Fatalf("platformMute: %v", err)
+		}
+		if wantMainline {
+			if _, ok := m.(mainlineLatch); !ok {
+				t.Fatalf("platformMute() = %T, want mainlineLatch", m)
+			}
+			if !HeldByTheDaemon(m) {
+				t.Fatal("mainlineLatch reported HeldByTheDaemon = false")
+			}
+			Seed(true)
+			if !SoftwareCut() {
+				t.Fatal("Seed(true) did not set SoftwareCut on mainline 6.18 path")
+			}
+		} else {
+			if _, ok := m.(latch); !ok {
+				t.Fatalf("platformMute() = %T, want latch", m)
+			}
+		}
+	})
 }

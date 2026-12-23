@@ -143,6 +143,16 @@ func sweepRootfs(to string, b Binary) {
 // The file appears at to only once it is whole and its hash is right. Until then it is kept beside it,
 // so the next try, or the next install, carries on from where this one stopped.
 func download(ctx context.Context, b Binary, to string, progress func(float32)) error {
+	return downloadWith(ctx, b, to, progress, nil, nil)
+}
+
+// downloadWith is download that also tells restarted, when not nil, each time bytes already fetched are given up
+// and the file starts again from byte 0 (a refused range, a resume that fails its hash): the 6.18 image update
+// counts those as attempts (INSTALLER-618 10.3).
+//
+// begin, when not nil, is called each time the body of a response accepted for a start from byte 0 is about to
+// be read, before any byte is written; an error from it stops the download with that error, nothing written.
+func downloadWith(ctx context.Context, b Binary, to string, progress func(float32), restarted func(), begin func() error) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadCap)
 	defer cancel()
 
@@ -153,7 +163,7 @@ func download(ctx context.Context, b Binary, to string, progress func(float32)) 
 	refused, lastTry := 0, false
 	for failed := 1; ; failed++ {
 		before := partial(to, b)
-		err := fetch(ctx, b, part, progress)
+		err := fetch(ctx, b, part, progress, restarted, begin)
 		if err == nil {
 			return os.Rename(part, to)
 		}
@@ -167,6 +177,7 @@ func download(ctx context.Context, b Binary, to string, progress func(float32)) 
 			if refused++; refused >= badResumes {
 				slog.Warn("update: the server will not resume; one more try from the beginning", "err", err)
 				os.Remove(part)
+				notify(restarted)
 				lastTry = true
 			}
 		case before > 0:
@@ -204,7 +215,7 @@ func Download(ctx context.Context, b Binary, to string, progress func(float32)) 
 }
 
 // fetch is one try: it carries on from whatever is in part and checks the whole file at the end.
-func fetch(ctx context.Context, b Binary, part string, progress func(float32)) error {
+func fetch(ctx context.Context, b Binary, part string, progress func(float32), restarted func(), begin func() error) error {
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o755)
 	if err != nil {
 		return final(err)
@@ -218,6 +229,7 @@ func fetch(ctx context.Context, b Binary, part string, progress func(float32)) e
 	}
 	if have > b.Size {
 		have = 0
+		notify(restarted)
 	}
 	if have > 0 {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -226,6 +238,7 @@ func fetch(ctx context.Context, b Binary, part string, progress func(float32)) e
 		if _, err := io.CopyN(sum, f, have); err != nil {
 			sum.Reset()
 			have = 0
+			notify(restarted)
 		}
 	}
 	if err := f.Truncate(have); err != nil {
@@ -234,7 +247,7 @@ func fetch(ctx context.Context, b Binary, part string, progress func(float32)) e
 
 	start := have
 	if have < b.Size {
-		if start, have, err = receive(ctx, b, f, sum, have, progress); err != nil {
+		if start, have, err = receive(ctx, b, f, sum, have, progress, restarted, begin); err != nil {
 			return err
 		}
 	} else if progress != nil {
@@ -257,6 +270,7 @@ func fetch(ctx context.Context, b Binary, part string, progress func(float32)) e
 		if start > 0 {
 			// The kept bytes may be what is wrong. Once more from nothing settles it.
 			f.Truncate(0)
+			notify(restarted)
 			return fmt.Errorf("%w; starting over from the beginning", err)
 		}
 		return final(err)
@@ -266,7 +280,7 @@ func fetch(ctx context.Context, b Binary, part string, progress func(float32)) e
 
 // receive asks for the file from byte have on, and appends what arrives to f and to sum. It returns
 // where it really started (a server that ignores the range sends it all again) and how much f holds.
-func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int64, progress func(float32)) (int64, int64, error) {
+func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int64, progress func(float32), restarted func(), begin func() error) (int64, int64, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// The watchdog covers the whole try, the connection and the response headers included: a server
@@ -298,6 +312,10 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	defer resp.Body.Close()
 
 	restart := func() error {
+		notify(restarted)
+		if err := ctx.Err(); err != nil { // the restart hook may have stopped the attempt
+			return err
+		}
 		sum.Reset()
 		have = 0
 		return f.Truncate(0)
@@ -327,6 +345,12 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 		return have, have, fmt.Errorf("update: fetching %s: %s", at, resp.Status)
 	default:
 		return have, have, final(fmt.Errorf("update: fetching %s: %s", at, resp.Status))
+	}
+	if have == 0 && begin != nil {
+		// A start from byte 0 with a good response: the caller saves its attempt before the first byte goes down.
+		if err := begin(); err != nil {
+			return have, have, final(err)
+		}
 	}
 	if _, err := f.Seek(have, io.SeekStart); err != nil {
 		return have, have, final(err)
@@ -452,4 +476,11 @@ func (c *counter) Read(p []byte) (int, error) {
 		c.report(at)
 	}
 	return n, err
+}
+
+// notify calls f when there is one.
+func notify(f func()) {
+	if f != nil {
+		f()
+	}
 }

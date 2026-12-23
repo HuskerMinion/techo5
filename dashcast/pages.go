@@ -73,7 +73,7 @@ func parsePages(s string) ([]webPage, error) {
 		addr, opts, _ := strings.Cut(rest, "|")
 		addr = strings.TrimSpace(addr)
 		u, err := url.Parse(addr)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 			return nil, fmt.Errorf("%q: its address has to be http:// or https://, with no user in it", name)
 		}
 		// A browser writes a host's origin in its ASCII form (xn--...), and the page is kept on that.

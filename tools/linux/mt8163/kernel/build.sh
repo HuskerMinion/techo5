@@ -50,6 +50,12 @@
 #   AMZ_TARBALL     Amazon GPL tarball basename recorded in the MT7668 module manifest
 #   VERIFY_REBUILD  when 1 (default), rebuild from the generated source tarball alone and
 #                   compare SHA-256 hashes; set to 0 only to skip the second compile locally
+#   SCREEN_TRIAL    0/empty (default) or 1 (requires BENCH=1, BOARD=rook): also build
+#                   boot-rook-bench-screen.img, the bench image with a kernel of its own: the release
+#                   configuration plus the pin report and the display start recorder, with the full DSI reset and
+#                   the late display mutex switchable at run time (patches 0120, 0133-0135, 0140). These patches
+#                   are in the whole tree of such a build, so its boot-rook.img and source are renamed to
+#                   not-for-release-*, and check-source.py refuses that source.
 #   DIAG            0/empty (default) or 1 (requires BENCH=1): also build boot-$BOARD-bench-diag.img,
 #                   which compiles out mediatek-drm and the panel driver so the bootloader's lit
 #                   scanout stays untouched and a pinned banner + text console are painted on it
@@ -95,6 +101,19 @@ case "${DIAG:-0}" in
 	;;
 esac
 
+case "${SCREEN_TRIAL:-0}" in
+0) ;;
+1)
+	if [ "${BENCH:-0}" != 1 ] || [ "$BOARD" != rook ] || [ "${DIAG:-0}" = 1 ]; then
+		echo "SCREEN_TRIAL=1 requires BENCH=1 and BOARD=rook, without DIAG=1" >&2
+		exit 2
+	fi
+	;;
+*)
+	echo "invalid SCREEN_TRIAL=${SCREEN_TRIAL} (expected empty, 0, or 1)" >&2
+	exit 2
+	;;
+esac
 case "${SPEAKER_TRIAL:-0}" in
 ""|0) ;;
 1)
@@ -343,6 +362,9 @@ fi
 if [ "$BOARD" = checkers ]; then
 	# The RT5616's line-out as Amazon's 4.9 sets it up here (amzn,differential-lineout on the codec node).
 	PATCHES+=("$HERE"/patches/013*.patch)
+fi
+if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
+	PATCHES+=("$HERE"/patches/012*.patch "$HERE"/patches/013[345]-*.patch "$HERE"/patches/0140-*.patch)
 fi
 PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
@@ -644,7 +666,7 @@ bench_ramdisk() {
 	# the same file). The init puts it in /run/fw for the kernel's firmware lookup. Bench image only:
 	# the system image uses the unit's own copy in /data (install-fpga-fw.sh --board rook, sysinit-lib.sh).
 	if [ "$BOARD" = rook ] && [ "${3:-}" != system ]; then
-		FPGA_FW_FILE=${FPGA_FW_FILE:-/srv/dev/vendor-src/amazon/unpacked/amz-src/spot/p/kernel/mediatek/mt8163/3.18/firmware/i2s_to_spi_6ch_v183.bin}
+		: "${FPGA_FW_FILE:?set FPGA_FW_FILE to firmware/i2s_to_spi_6ch_v183.bin of the Spot GPL tree}"
 		FPGA_FW_SHA256=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
 		[ -f "$FPGA_FW_FILE" ] || { echo "missing FPGA bitstream $FPGA_FW_FILE (set FPGA_FW_FILE=...)" >&2; exit 1; }
 		[ "$(sha256sum "$FPGA_FW_FILE" | cut -d' ' -f1)" = "$FPGA_FW_SHA256" ] ||
@@ -880,8 +902,13 @@ if [ -n "$names" ] || [ "$ours" != "$theirs" ]; then
 	exit 1
 fi
 
+# A diagnostic or screen trial tree carries trial code: check-source.py refuses it for a release.
+TRIAL_TREE=()
+if [ "$BOARD" = rook ] && { [ "${DIAG:-0}" = 1 ] || [ "${SCREEN_TRIAL:-0}" = 1 ]; }; then
+	TRIAL_TREE=(--trial)
+fi
 for img in $IMAGES; do
-	python3 "$HERE/check-source.py" \
+	python3 "$HERE/check-source.py" "${TRIAL_TREE[@]}" \
 		--config "$OUT/kernel.config" \
 		--baseline "$BASELINE" \
 		"$SRCTAR" "$OUT/$img"
@@ -985,6 +1012,17 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 	fi
 fi
 
+# The Spot's screen trial image (SCREEN_TRIAL=1): the bench ramdisk and command line, a kernel that records.
+# Its configuration differs from the release one only by the pin report, so it is held to the same baseline.
+if [ "${SCREEN_TRIAL:-0}" = 1 ]; then
+	build_variant screen "$HERE/mt8163-trial-screen-rook.config"
+	SCREEN_IMG=boot-$BOARD-bench-screen.img
+	python3 "$HERE/pack.py" --board "$BOARD" --cmdline-append "$BENCH_CMDLINE" \
+		"$OUT/Image-screen.gz" "$DTB_OUT" "$OUT/bench.cpio.gz" "$OUT/$SCREEN_IMG"
+	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" "$OUT/$SCREEN_IMG"
+	IMAGES="$IMAGES $SCREEN_IMG"
+fi
+
 # 10. Optional screen-diagnostic bench image (DIAG=1): compiles out mediatek-drm, the panel driver,
 # the DSI PHY, display PWM/backlight and M4U/SMI so the bootloader's lit scanout stays untouched,
 # and enables mt8163_lk_earlyfb (stage banner, the kernel log as a real console on the scanout,
@@ -1027,7 +1065,17 @@ PYEOF
 	IMAGES="$IMAGES $DIAG_IMG"
 fi
 
+# The release image and source of a trial tree have the trial's patches in them: keep neither under the name a
+# release takes.
+SRC_FILE=$SRCNAME-source.tar.xz
+if [ "${#TRIAL_TREE[@]}" -gt 0 ]; then
+	mv "$OUT/$BOOT_IMG" "$OUT/not-for-release-$BOOT_IMG"
+	mv "$OUT/$SRC_FILE" "$OUT/not-for-release-$SRC_FILE"
+	IMAGES="not-for-release-$IMAGES"
+	SRC_FILE=not-for-release-$SRC_FILE
+fi
+
 cd "$OUT"
 sha256sum $IMAGES Image Image.gz Image.gz-dtb "$(basename "$DTB_OUT")" \
-	kernel.config "$REPORT_NAME" "${EXTRA_SUM_FILES[@]}" "$SRCNAME-source.tar.xz" > SHA256SUMS
+	kernel.config "$REPORT_NAME" "${EXTRA_SUM_FILES[@]}" "$SRC_FILE" > SHA256SUMS
 cat SHA256SUMS

@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: spinand: macronix: MX35LF4G24AD: send the plane bit
+ once on program load
+
+spinand_create_dirmap() sets the per-plane dirmap offset to
+plane << fls(pagesize), and with SPINAND_HAS_PROG_PLANE_SELECT_BIT
+spinand_write_to_cache_op() also ORs the plane bit into the column.
+spi-mtk-snfi has no dirmap ops, so spi_mem_no_dirmap_write() sends
+addr = info.offset + offs: on plane 1 of the 4096-byte-page
+MX35LF4G24AD that is 0x2000 + 0x2000 = 0x4000, which reaches the
+SNF_PG_CTL2 register with the plane select bit (CA13) clear and CA14
+set. The write reports success but the data does not land; most
+likely PROGRAM LOAD fills plane 0's cache and PROGRAM EXECUTE on the
+plane-1 block programs plane 1's stale cache (not observed directly).
+
+Seen on the Echo Dot 4th gen (MT8512): every plane-0 write in a test
+landed, the first plane-1 write left the page blank, and earlier 6.18
+UBI writes to plane-1 blocks were unreadable. The vendor 4.9 driver
+sends the plane bit once (CA13). Reads are unaffected (no READ flag,
+the dirmap offset alone carries the plane bit).
+
+Drop the flag for MX35LF4G24AD so the dirmap offset carries the plane
+bit alone, as for reads.
+
+---
+diff --git a/drivers/mtd/nand/spi/macronix.c b/drivers/mtd/nand/spi/macronix.c
+index edf63b99..e1810eae 100644
+--- a/drivers/mtd/nand/spi/macronix.c
++++ b/drivers/mtd/nand/spi/macronix.c
+@@ -244,8 +244,16 @@ static const struct spinand_info macronix_spinand_table[] = {
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT,
++		     /*
++		      * No SPINAND_HAS_PROG_PLANE_SELECT_BIT: the per-plane dirmap offset
++		      * already carries the plane bit (CA13). With the flag the core adds
++		      * it to the column too, and on a controller without dirmap ops
++		      * (spi-mem no_dirmap: addr = info.offset + offs) plane 1 becomes
++		      * 0x2000 + 0x2000 = 0x4000: PROGRAM LOAD goes to plane 0's cache
++		      * and PROGRAM EXECUTE on a plane-1 block programs plane 1's stale
++		      * cache. Reads are fine (no READ flag, offset only).
++		      */
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout, NULL),
+ 		     SPINAND_READ_RETRY(MACRONIX_NUM_READ_RETRY_MODES,
+ 					macronix_set_read_retry)),

@@ -118,6 +118,54 @@ func TestHistoryKeepsThePrerollWithASoundWhenAsked(t *testing.T) {
 	}
 }
 
+// With the word's own end known, a turn with no wake sound starts there, a frame before it, and not the
+// fixed 250 ms back; one with a sound keeps its own rule, and one with no end known keeps the 250 ms (#1155).
+func TestHistoryStartsAtTheWordsEnd(t *testing.T) {
+	const ago = 150 * time.Millisecond
+	for _, l := range []struct {
+		name    string
+		tone    config.Tone
+		preroll bool
+		ended   bool
+		want    time.Duration
+	}{
+		{"no sound, end known", config.ToneNone, false, true, ago + wordEndMargin},
+		{"no sound, end not known", config.ToneNone, false, false, mic.History},
+		{"sound", config.ToneHA, false, true, 0},
+		{"sound with the pre-roll on", config.ToneHA, true, true, ago + wordEndMargin},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			r := newWakeRig(t, "Home Assistant 2026.5.3")
+			_ = config.Set().Wake(0).Tone(l.tone)
+			_ = config.Set().Microphone().PrerollWithSound(l.preroll)
+			_ = config.Set().Microphone().Cancel(true)
+			var took []time.Duration
+			listen := r.listen
+			r.listen = func(name string, d time.Duration) (<-chan []int16, []int16, func()) {
+				took = append(took, d)
+				return listen(name, d)
+			}
+			var ended time.Time
+			if l.ended {
+				ended = r.at.Add(-ago)
+			}
+			r.wakeCrossed(0, 1, 0.97, r.at, ended)
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+			r.drain()
+			if len(took) != 1 || took[0] != l.want {
+				t.Errorf("history taken %v, want one of %v", took, l.want)
+			}
+		})
+	}
+	// A turn that opened late still reaches the end, never past what the microphones hold.
+	if got := endHistory(900 * time.Millisecond); got != 900*time.Millisecond+wordEndMargin {
+		t.Errorf("opened late: %v", got)
+	}
+	if got := endHistory(time.Minute); got != mic.Held {
+		t.Errorf("a minute ago: %v, want %v", got, mic.Held)
+	}
+}
+
 // A wake Home Assistant confirmed reaches back to when the device scored the word, with or without a
 // wake sound, as far as the microphones' history goes (#477).
 // A turn on a run Home Assistant heard the word in sends no history, its run has had it; one it

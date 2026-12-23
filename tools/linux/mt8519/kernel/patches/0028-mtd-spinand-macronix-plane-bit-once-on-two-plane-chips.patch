@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: spinand: macronix: send the plane bit once on the
+ two-plane chips
+
+spinand_create_dirmap() sets the per-plane dirmap offset to
+plane << fls(pagesize), and with SPINAND_HAS_PROG_PLANE_SELECT_BIT
+spinand_write_to_cache_op() also ORs the plane bit into the column.
+spi-mtk-snfi has no dirmap ops, so spi_mem_no_dirmap_write() sends
+addr = info.offset + offs: the bit is added twice. On plane 1 of a
+4096-byte-page chip that is 0x2000 + 0x2000 = 0x4000, and of a
+2048-byte-page chip 0x1000 + 0x1000 = 0x2000. The plane bit arrives
+clear and the data does not land, though the write reports success.
+SPINAND_HAS_READ_PLANE_SELECT_BIT does the same to reads.
+
+Seen with the MX35LF4G24AD on the Echo Dot 4th gen (MT8512), whose
+tree drops the flag for that chip; the vendor 4.9 driver sends the bit
+once. The Echo Pop's flash table (MT8519) lists MX35LF4G24AD and
+MX35UF4G24AD. The other five entries with two planes and the flag have
+the same fault on this controller. Not run on a unit with any of these
+chips.
+
+Drop both flags for them so the dirmap offset carries the plane bit
+alone. Chips with one plane, the Pop's tested Toshiba among them, send
+the same addresses as before.
+
+---
+--- a/drivers/mtd/nand/spi/macronix.c
++++ b/drivers/mtd/nand/spi/macronix.c
+@@ -173,9 +173,7 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT |
+-		     SPINAND_HAS_READ_PLANE_SELECT_BIT,
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout, NULL)),
+ 	SPINAND_INFO("MX35LF2GE4AD",
+ 		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0x26, 0x03),
+@@ -221,8 +219,7 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT,
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout, NULL),
+ 		     SPINAND_READ_RETRY(MACRONIX_NUM_READ_RETRY_MODES,
+ 					macronix_set_read_retry)),
+@@ -244,8 +241,12 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT,
++		     /*
++		      * No plane select flags on the 2-plane chips here: the per-plane
++		      * dirmap offset already carries the plane bit, and spi-mtk-snfi has
++		      * no dirmap ops, so the core's copy would be added to it.
++		      */
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout, NULL),
+ 		     SPINAND_READ_RETRY(MACRONIX_NUM_READ_RETRY_MODES,
+ 					macronix_set_read_retry)),
+@@ -288,9 +289,7 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT |
+-		     SPINAND_HAS_READ_PLANE_SELECT_BIT,
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout,
+ 				     macronix_ecc_get_status)),
+ 	SPINAND_INFO("MX35UF4G24AD",
+@@ -300,8 +299,7 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT,
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout,
+ 				     macronix_ecc_get_status),
+ 		     SPINAND_READ_RETRY(MACRONIX_NUM_READ_RETRY_MODES,
+@@ -338,9 +336,7 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT |
+-		     SPINAND_HAS_READ_PLANE_SELECT_BIT,
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout,
+ 				     macronix_ecc_get_status)),
+ 	SPINAND_INFO("MX35UF2G24AD",
+@@ -350,8 +346,7 @@
+ 		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+ 					      &write_cache_variants,
+ 					      &update_cache_variants),
+-		     SPINAND_HAS_QE_BIT |
+-		     SPINAND_HAS_PROG_PLANE_SELECT_BIT,
++		     SPINAND_HAS_QE_BIT,
+ 		     SPINAND_ECCINFO(&mx35lfxge4ab_ooblayout,
+ 				     macronix_ecc_get_status),
+ 		     SPINAND_READ_RETRY(MACRONIX_NUM_READ_RETRY_MODES,

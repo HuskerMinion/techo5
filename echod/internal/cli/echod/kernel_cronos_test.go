@@ -86,11 +86,15 @@ func TestKernelRestoreFlagsAreExclusive(t *testing.T) {
 // show the choice of 4.9), and no other board gets paths it did not have.
 func TestKernelStatusPathsOnCronosRunning49(t *testing.T) {
 	none := func() (kernel.Paths, error) { return kernel.Paths{}, errors.New("no mainline kernel") }
-	p, err := statusPaths(none, true)
+	p, err := statusPaths(none, "cronos")
 	if err != nil || p.Board != kernel.Cronos || p.Dir != kernel.CronosDefault.Dir {
 		t.Fatalf("cronos on 4.9: %v, %v", p, err)
 	}
-	if _, err := statusPaths(none, false); err == nil {
+	p, err = statusPaths(none, "rook")
+	if err != nil || p.Board != kernel.Rook || p.Dir != kernel.RookDefault.Dir {
+		t.Fatalf("rook on 4.9: %v, %v", p, err)
+	}
+	if _, err := statusPaths(none, "crown"); err == nil {
 		t.Fatal("a board with no mainline kernel got status paths")
 	}
 }

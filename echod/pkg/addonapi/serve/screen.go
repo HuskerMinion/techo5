@@ -434,7 +434,7 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			return nil, bad("the add-on has no page to open; scene.set sets one")
 		case !asked:
 			return nil, addonapi.Errorf(addonapi.CodeBusy,
-				"screen.open is only in answer to a person: within %v of one of the add-on's commands, or a tap on its tile, its card or its page",
+				"screen.open is only in answer to a person: within %v of one of the add-on's commands, switches or texts, or a tap on its tile, its card or its page",
 				addonapi.ScreenOpenWindow)
 		case otherHolds:
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "another add-on is holding the screen")
@@ -914,6 +914,17 @@ func (s *Server) homeAsked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.homeAskedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, time.Time{}, inVoice
+	}
+	s.mu.Unlock()
+}
+
+// textAsked is Home Assistant setting one of the add-on's text entities: for
+// addonapi.ScreenOpenWindow after it the add-on may bring its page up (screen.open) to show what was
+// written. It never allows holding the screen (homeAsked) or media during quiet hours (Asked).
+func (s *Server) textAsked(id string) {
+	s.mu.Lock()
+	if a := s.addons[id]; a != nil {
+		a.screen.askedAt = s.Now()
 	}
 	s.mu.Unlock()
 }

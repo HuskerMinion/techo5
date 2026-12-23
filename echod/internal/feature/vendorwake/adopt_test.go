@@ -521,6 +521,23 @@ func TestAdoptSizeGuard(t *testing.T) {
 	}
 }
 
+// Only an engine from a file stops a Dot from copying its own Fire OS's at boot; the boot copy itself, and a
+// dry run, leave that as it is (#866).
+func TestAdoptFromAFileStopsTheBootCopy(t *testing.T) {
+	insp := fakeInspector{byName: map[string]ELFInfo{"linker": arm32(), "libpryon.so": arm32("libc.so"), "libc.so": arm32()}}
+	for _, l := range []struct{ file, dry, kept bool }{{false, false, true}, {true, true, true}, {true, false, false}} {
+		store := t.TempDir()
+		follow := filepath.Join(store, followFireOSName)
+		writeFile(t, follow, "")
+		if _, err := Adopt(Options{SystemDir: makeFakeSystem(t, "NS6575/8349"), StoreDir: store, Inspector: insp, FromFile: l.file, DryRun: l.dry}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(follow); (err == nil) != l.kept {
+			t.Errorf("%+v: %v", l, err)
+		}
+	}
+}
+
 func TestAdoptNoPryon(t *testing.T) {
 	sys := t.TempDir()
 	store := t.TempDir()

@@ -6,6 +6,7 @@ CPLD buttons). This stage builds a kernel, device tree, bench initramfs and a U-
 can be RAM-booted over USB. It writes nothing: **nothing in this recipe touches a device or flash.**
 
 ```
+python3 tools/linux/mt8519/kernel/test_recipe.py # the patches, checked without a build
 tools/linux/mt8519/kernel/build.sh              # Image, DTB, initramfs, boot-churro.fit, source tarball
 UBI_RW=1 tools/linux/mt8519/kernel/build.sh     # also the -rw device tree and boot-churro-rw.fit
 ```
@@ -18,11 +19,12 @@ Outputs (in `$OUT`, default `~/techo5-mt8519-kbuild/out`): `Image`, `mt8519-amaz
 
 - `patches/`: the 6.18 series. Patches `0001`..`0024` come from echo64 (b0bs0n,
   https://github.com/b0bs0n/echo64, GPL-2.0, Linux 6.12.120 reference port), forward-ported to 6.18
-  (each notes its origin in its commit message); `0025`..`0027` are TECHO5 additions (UBI volume-table
-  lock, btmtksdio public address retention, and ecc-mtk `__ioread32_copy` word-count fix). `0001` adds the drop-in drivers (clock, pinctrl, power-domain
+  (each notes its origin in its commit message); `0025`..`0028` are TECHO5 additions (UBI volume-table
+  lock, btmtksdio public address retention, ecc-mtk `__ioread32_copy` word-count fix, and the
+  plane bit sent once on Macronix two-plane flash; the last has not run on a unit with such a chip). `0001` adds the drop-in drivers (clock, pinctrl, power-domain
   table, CPLD GPIO, LEDs, PMIC regulator, MT8519 audio, codecs). The rest are small changes to
   mtu3, infracfg, pmdomain, i2c, mmc, snfi (+ sub-page writes), ecc-mtk, thermal, pwm, mt76 (MT7663),
-  btmtksdio, pwrseq, tlv320adcx140, tas5805m, ubi and the arm64 BL31 SIP call.
+  btmtksdio, pwrseq, tlv320adcx140, tas5805m, ubi, the Macronix flash table and the arm64 BL31 SIP call.
 - `dts/`: the churro device tree (echo64's, changed: no earlycon, `ubi0` read-only).
 - `mt8519.config`: arm64 `allnoconfig` + upstream `hardening.config` + the shared TECHO5
   `tools/linux/mainline/hardening.config` + this fragment. `allnoconfig` (not `defconfig`) keeps the

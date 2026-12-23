@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"sync/atomic"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -36,4 +37,60 @@ func TestTheStreamedCopyOfAnEarlyReplyStaysOutOfTheFollowUp(t *testing.T) {
 	if c.phase != phaseReplying {
 		t.Fatalf("the follow-up's own stream was dropped: phase %s", c.phase)
 	}
+}
+
+// A piece that will never reach the reply's errand is counted as taken wherever it is dropped, or direct
+// voice would hold room for it until the answer's end (#1096).
+func TestADroppedPieceIsCountedAsTaken(t *testing.T) {
+	var taken atomic.Int64
+	piece := event{kind: evStreamAudio, audio: make([]byte, 1024), taken: &taken}
+	counted := func(where string, want int64) {
+		t.Helper()
+		if n := taken.Swap(0); n != want {
+			t.Errorf("%s: %d counted as taken, want %d", where, n, want)
+		}
+	}
+
+	c := thinkingTurn(t)
+	c.lateRun = true
+	c.handle(piece)
+	counted("the run before's", 1)
+	c.lateRun = false
+
+	c.staleStream = true
+	c.handle(piece)
+	counted("an early reply's copy", 1)
+	c.staleStream = false
+
+	for len(c.events) < cap(c.events) {
+		c.events <- event{kind: evWatch}
+	}
+	c.post(piece)
+	counted("no room in the conversation", 1)
+
+	s := newStream(0, 0, 0)
+	for range chunkQueue {
+		if !s.send(piece.audio, &taken) {
+			t.Fatal("a chunk refused with room for it")
+		}
+	}
+	counted("waiting for the errand", 0)
+	if s.send(piece.audio, &taken) {
+		t.Error("a chunk accepted by a full queue")
+	}
+	s.done()
+	if s.send(piece.audio, &taken) {
+		t.Error("a chunk accepted after the end")
+	}
+
+	idle := &conversation{}
+	idle.turnEvent(piece)
+	counted("no turn", 1)
+
+	c.phase = phaseReplying
+	c.reply.stream = s // ended
+	c.turnEvent(piece)
+	counted("after the reply's end", 1)
+	c.phase = phaseThinking
+	c.reply.stream = nil
 }

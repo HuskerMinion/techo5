@@ -18,8 +18,9 @@ import (
 // be typed or understood or sent anywhere to be turned into speech. The plan said so from the start
 // — "record the clip on the device that is speaking, push it to each of the others".
 //
-// It is bounded at both ends. A tone says when to start, because the device cannot say it; the
-// recording stops when somebody stops talking, and gives up at the ceiling if they do not.
+// It is bounded at both ends. A tone says when to start, because the device cannot say it, unless
+// the device has just asked for it in words (see opening); the recording stops when somebody stops
+// talking, and gives up at the ceiling if they do not.
 
 const (
 	// longest is the ceiling: an announcement is a sentence or two, and anything longer is a mistake
@@ -46,23 +47,185 @@ var (
 	confirm = []speaker.Note{{Freq: 880, Ms: 90}}
 )
 
-// record plays the prompt, takes what is said, and hands it back at the microphone's rate. It
-// returns nothing when there was nothing to hear, which is somebody pressing the button and walking
-// away, and is not an announcement.
+// Two ways a recording starts.
+//
+// From the screen's button nothing has been said, so the prompt is the only thing telling the person
+// to start, and the recording begins after it. But Home Assistant can ask "What would you like to
+// announce?" on this device and then call announce_house, and there the question is the prompt:
+// people answer as it ends, and a tone played after it, with the microphone opened after that, lost
+// their first words (#970). So a recording asked for while this device is speaking a reply or an
+// announcement from Home Assistant (nothing else it sounds is a question), or just after,
+// waits for the speech to end, plays no tone, and starts from where the speech ended, which the
+// microphone's history still holds.
+const (
+	// justSpoke is how long after this device finished speaking a recording still counts as the
+	// answer to what it said. Home Assistant calls the action within a second of its question; a call
+	// that comes later than this is an automation or a dashboard button, and gets the tone.
+	justSpoke = 3 * time.Second
+
+	// mostBefore bounds how far back the recording reaches, however long ago the speech ended:
+	// nobody starts answering later than this and is still in the middle of a word when the
+	// microphone opens.
+	mostBefore = 2 * time.Second
+
+	// questionMost is how long a recording waits for the device to finish speaking before it gives
+	// up. No question is this long.
+	questionMost = 15 * time.Second
+
+	// questionLook is how often it looks whether the speech is over.
+	questionLook = 20 * time.Millisecond
+)
+
+// The speaker, the microphone and the clock, as variables for tests, where there is no hardware.
+var (
+	// chimePrompt plays the two notes that say the device is listening, and chimeConfirm the one that
+	// says it has stopped.
+	chimePrompt  = func() { speaker.Sound().Interject(func(p *speaker.Player) { p.Chime(promptLevel, prompt...) }) }
+	chimeConfirm = func() { speaker.Sound().Interject(func(p *speaker.Player) { p.Chime(promptLevel, confirm...) }) }
+
+	// micListen opens the microphone from now, and micListenFrom from a place in its history.
+	// micTotal is where the history has got to, in samples.
+	micListen     = func() (<-chan []int16, func()) { return mic.Get().Listen("announce") }
+	micListenFrom = func(from uint64) (<-chan []int16, []int16, uint64, uint64, func()) {
+		return mic.Get().ListenFromSample("announce", from)
+	}
+	micTotal = func() uint64 { return mic.Get().TotalSamples() }
+
+	clock = time.Now
+)
+
+// quietSince is when the room was last clear of this device's own speech: now while it is still
+// speaking, a moment after the speech ended otherwise (which can still be ahead of now), and zero
+// when it has not spoken (wired by feature/voice). Speech is a reply or an announcement from Home
+// Assistant, which is what a question is made of; a call ringing, a timer, a chime or the failure
+// tone is not, and after one of those the tone still plays. Zero is also the answer on a device with
+// no voice at all, where there is never a question and the tone always plays.
+var quietSince = func() time.Time { return time.Time{} }
+
+// SetQuietSince wires how this package learns when the device last finished speaking.
+func SetQuietSince(fn func() time.Time) {
+	if fn != nil {
+		quietSince = fn
+	}
+}
+
+// spoke is what quiet, the answer quietSince gave when asked at at, says about the device: whether it
+// is speaking still, and whether it is or was within justSpoke. While something plays quietSince
+// answers with the time it was asked, which is never before at, and just after it a time still ahead,
+// until the room has cleared: both are speaking still.
+func spoke(quiet, at time.Time) (speaking, lately bool) {
+	if quiet.IsZero() {
+		return false, false
+	}
+	if !quiet.Before(at) {
+		return true, true
+	}
+	return false, at.Sub(quiet) <= justSpoke
+}
+
+// opening is how a recording starts: after the prompt, or, when asked is set, without one and from
+// quiet, when the room was clear of the device's own speech. waited is how long it waited for that.
+type opening struct {
+	asked  bool
+	quiet  time.Time
+	waited time.Duration
+}
+
+// afterQuestion decides how a recording asked for by the action starts. A device that has not spoken
+// lately gets the prompt. One that is speaking is waited for, and ok is false when it never stops or
+// ctx ends first, which is nothing to record.
+func afterQuestion(ctx context.Context) (o opening, ok bool) {
+	began := clock()
+	var last time.Time // the last time it was seen speaking
+	for {
+		at := clock()
+		quiet := quietSince()
+		speaking, lately := spoke(quiet, at)
+		if !speaking {
+			if last.IsZero() && !lately {
+				return opening{}, true
+			}
+			// An end from before a look that found it speaking is not the end of that speech. The
+			// speech was over by this look at the latest, and starting from here cannot reach back
+			// into it. feature/voice does not answer so; this holds whatever does the answering.
+			if quiet.Before(last) {
+				quiet = at
+			}
+			return opening{asked: true, quiet: quiet, waited: at.Sub(began)}, true
+		}
+		last = quiet
+		if at.Sub(began) >= questionMost {
+			slog.Info("nothing announced: the device was still speaking", "seconds", questionMost.Seconds())
+			return opening{}, false
+		}
+		select {
+		case <-ctx.Done():
+			return opening{}, false
+		case <-time.After(questionLook):
+		}
+	}
+}
+
+// startPoint is where in the microphone's history a recording that follows the device's own speech
+// starts, as a sample position: at quiet, when the room was clear of the speech, and never more than
+// mostBefore before now. total is the position of now, and held how many samples before it the
+// history still has. It never reaches back past quiet, so the question is not in the clip, and it is
+// total, which is no history at all, when the room has only now cleared.
+//
+// No gap of this package's own is added after quiet. What the speaker and the room still carry
+// after the last word depends on the output's latency, on whether echo cancellation is on and on
+// whether the sound goes to a Bluetooth speaker, and feature/voice, which knows all three, has
+// already counted them into quiet (its QuietSince), along with how far the history runs behind the
+// room. A fixed gap here was too short for a Bluetooth speaker and is not needed for the rest.
+func startPoint(quiet, now time.Time, total, held uint64) uint64 {
+	back := min(now.Sub(quiet), mostBefore)
+	if back <= 0 {
+		return total
+	}
+	return total - min(uint64(samplesIn(back)), held, total)
+}
+
+// record takes what is said and hands it back at the microphone's rate. From the screen it plays the
+// prompt first; after a question (how.asked) it plays nothing and starts with what the microphone
+// already heard since the question ended. It returns nothing when there was nothing to hear, which
+// is somebody pressing the button and walking away, and is not an announcement.
 //
 // It ends on whichever comes first: somebody stopping talking, the ceiling, a finish (the screen
 // saying that is the end of it) or ctx (the screen throwing it away). Finishing keeps what was
 // said; canceling does not, which is the difference between changing your mind and being done.
-func record(ctx context.Context, finish <-chan struct{}) []int16 {
-	speaker.Sound().Interject(func(p *speaker.Player) { p.Chime(promptLevel, prompt...) })
+func record(ctx context.Context, finish <-chan struct{}, how opening) []int16 {
+	e := ending{asked: how.asked}
 
-	frames, stop := mic.Get().Listen("announce")
+	var (
+		frames <-chan []int16
+		before []int16
+		stop   func()
+	)
+	if how.asked {
+		total := micTotal()
+		held := min(total, uint64(samplesIn(mic.Held)))
+		frames, before, _, _, stop = micListenFrom(startPoint(how.quiet, clock(), total, held))
+	} else {
+		chimePrompt()
+		frames, stop = micListen()
+	}
 	defer stop()
+	slog.Info("announcement recording started", "after_question", how.asked,
+		"preroll_ms", len(before)*1000/mic.Rate, "waited_ms", how.waited.Milliseconds())
 
 	deadline := time.NewTimer(longest)
 	defer deadline.Stop()
 
-	var e ending
+	// What was said before the microphone was asked for goes in first, in frames the size the
+	// microphone hands out, since the end of speech is measured in them.
+	for len(before) > 0 {
+		n := min(len(before), mic.FrameSamples)
+		if e.take(before[:n]) {
+			return e.clip()
+		}
+		before = before[n:]
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -95,6 +258,11 @@ const toneOut = 500 * time.Millisecond
 // they have stopped, however loud the room is. That one also says where they stopped, so the room
 // after the last word is cut off rather than sent.
 type ending struct {
+	// asked is a recording with no prompt before it (after a question): nothing is dropped from the
+	// front and the end of speech is looked for from the first frame, since leadIn and toneOut are
+	// there for the prompt alone.
+	asked bool
+
 	said  []int16
 	heard int // samples taken in, the dropped lead-in too
 
@@ -112,7 +280,11 @@ var hushWindows = int(hush / (time.Second * endpoint.Window / mic.Rate))
 func (e *ending) take(f []int16) bool {
 	before := e.heard
 	e.heard += len(f)
-	if before < samplesIn(leadIn) {
+	lead, tone := samplesIn(leadIn), samplesIn(toneOut)
+	if e.asked {
+		lead, tone = 0, 0
+	}
+	if before < lead {
 		return false
 	}
 	e.said = append(e.said, f...)
@@ -121,11 +293,13 @@ func (e *ending) take(f []int16) bool {
 		return true
 	}
 
-	if loud(f) {
+	// Silence only ends it once something has been said: a device that gave up before anybody
+	// started would be a device you have to talk over. The prompt, still in the microphone for its
+	// first moments, is not something said: a Dot 3 took it for that and stopped 1.8 s in. A word
+	// that is over by then is too short for trim to keep anyway.
+	if before >= tone && loud(f) {
 		e.lastLoud = len(e.said)
-		// Silence only ends it once something has been said: a device that gave up before anybody
-		// started would be a device you have to talk over.
-		if e.ep == nil && before >= samplesIn(toneOut) {
+		if e.ep == nil {
 			e.ep = endpoint.New(endpoint.Settings{On: endpoint.Default.On, Off: endpoint.Default.Off,
 				Quiet: hushWindows, Speech: endpoint.Default.Speech})
 			e.from = len(e.said) - len(f)

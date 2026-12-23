@@ -60,6 +60,26 @@ func TestAVRCPLimit(t *testing.T) {
 	}
 }
 
+// A speaker whose one button sends Play every time pauses what plays (#1128). One with a Pause of its own,
+// or a Play sent by itself as the speaker connects, does not.
+func TestAVRCPPlayKey(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		playing, hasPause bool
+		open              time.Duration
+		want              avrcpAction
+	}{
+		{"playing", true, false, time.Minute, avrcpPause},
+		{"paused", false, false, time.Minute, avrcpPlay},
+		{"playing, and it has a Pause", true, true, time.Minute, avrcpPlay},
+		{"playing, just connected", true, false, time.Second, avrcpPlay},
+	} {
+		if got := avrcpPlayKey(c.playing, c.hasPause, c.open); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
 type fakeKeys struct {
 	ch     chan input.Event
 	closed chan struct{}

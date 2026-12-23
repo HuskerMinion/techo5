@@ -303,8 +303,7 @@ func cronosBoot(im *image) bool {
 // One line per unit's image: add a unit's here with where it was read.
 var pinnedCronos49 = map[string]string{
 	// The desk unit's boot partition on 4.9 (the TECHO5 4.9 boot image on the cronos units), 13,576,192
-	// bytes of the 16 MiB partition whose own sha256 is 730937455bba...; host backup
-	// session-tools/out/cronos-618-trial/boot-p9-host.img.
+	// bytes of the 16 MiB partition whose own sha256 is 730937455bba....
 	"795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531": "cronos 4.9 boot image (desk unit)",
 	// The other two 4.9 boot images every release that shipped one published as techo5-boot-<tag>.img
 	// (each hashed at its own extent from the release assets, 2026-12-20; the same ramdisk in all three):
@@ -321,8 +320,7 @@ var pinnedCronos49 = map[string]string{
 // is known by the sum its 6.18 installer recorded on it (unit49File).
 var pinnedRook49 = map[string]string{
 	// The desk Spot's boot partition on 4.9, 13,015,040 bytes (header extent: kernel 7,014,198 and
-	// ramdisk 5,997,696 at 2048-byte pages) of the 16 MiB partition whose own sha256 is cbc5b2467dcf...;
-	// host backup session-tools/out/spot-618-trial/spot-p9-4.9-backup.img.
+	// ramdisk 5,997,696 at 2048-byte pages) of the 16 MiB partition whose own sha256 is cbc5b2467dcf....
 	"129c8991d0d1084f7dd11360953f6e255f8b26c04f398c421066596218ec676c": "Spot 4.9 boot image (desk unit only)",
 }
 

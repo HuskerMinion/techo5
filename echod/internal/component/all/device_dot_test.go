@@ -3,8 +3,12 @@
 package all
 
 import (
+	"runtime"
+	"slices"
+
 	"github.com/HuskerMinion/techo5/echod/internal/feature/clockdisplay"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -38,7 +42,8 @@ var notOnThisDevice = append([]string{
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
 // louder_top_volume is put up where a tuning set has a lift for it (hardware/speaker/louder_top.go):
 // the Dot 2nd gen's, not the Dot 3rd gen's (donut), which plays untuned.
-var deviceSpecific = append(append(append(append(append(append(append(append(actionButton(), "airplay", "airplay_sets_volume", "spotify_connect"), speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...), boardTemp()...), clockDisplay...)
+var deviceSpecific = slices.Concat(actionButton(), []string{"airplay", "airplay_sets_volume", "spotify_connect"},
+	speakerGain(), louderTop(), jackSleep(), audioOutput(), presence(), timerStyle(), boardTemp(), clockDisplay)
 
 // clockDisplay is the Echo Dot 4th gen with clock's readout (feature/clockdisplay): on, brightness,
 // adaptive brightness, and its 12 or 24 hours, the screen's setting, which the Dot has no
@@ -66,10 +71,10 @@ func actionButton() []string {
 	return nil
 }
 
-// bluetooth_secure_connections is not put up on the Echo Pop, which has them off for good
-// (feature/btaudio/secureconn.go).
+// bluetooth_secure_connections is not put up on the Echo Pop, nor on the Echo Dot 4th gen on mainline
+// 6.18 (arm64), which have them off for good (feature/btaudio/secureconn.go).
 func noSecureConnections() []string {
-	if layout.Churro() {
+	if layout.Churro() || layout.Brownie() && runtime.GOARCH == "arm64" {
 		return []string{"bluetooth_secure_connections"}
 	}
 	return nil
@@ -117,6 +122,14 @@ func presence() []string {
 		ids = append(ids, "wake_direction", "send_wake_direction")
 	}
 	return ids
+}
+
+// timer_countdown_style is put up where the ring has a front (led.HasFront).
+func timerStyle() []string {
+	if led.HasFront() {
+		return []string{"timer_countdown_style"}
+	}
+	return nil
 }
 
 // headphone_jack_sleep is put up where there is a jack (hardware/speaker/jack.go): not on the Echo Input.

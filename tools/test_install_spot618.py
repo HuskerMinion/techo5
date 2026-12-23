@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -41,6 +42,10 @@ class FakeSpot(base.FakeUnit):
     def __init__(self, backups):
         super().__init__(backups)
         self.lcm = 'lcm=1-hx8379c_wvga_dsi_vdo'
+        self.revision = 'evt'                    # as the desk Spot's bootloader picks it
+        self.i2c = {'0-0018': 'tlv320aic3101', '0-001a': 'tlv320aic3101', '0-0021': 'kd_camera_hw2', '0-0044': 'alsps',
+                    '0-005d': 'goodix_touch', '1-0060': 'sym827-regulator', '2-0018': 'tlv320aic32x4'}
+        self.dmesg = ['[    1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 12', '[    2.0] [HX8379c] panel id 3']
         self.product_ok = True
         self.fw_files = 3
         self.part = on_part(SPOT49)
@@ -164,6 +169,105 @@ class Install(Base):
         self.assertEqual(self.unit.part, on_part(SPOT49))
 
 
+class Parts(Base):
+    def report(self):
+        with open(os.path.join(self.backups, 'SER123', inst.PARTS_REPORT)) as f:
+            return f.read()
+
+    def test_the_tested_spot_only_gets_new_lines(self):
+        self.go()
+        self.assertNotIn('WARNING', self.out.getvalue())
+        for w in ('hx8379c', 'evt', 'die 1 rev 12', 'tlv320aic32x4', 'goodix_touch', 'gc0312'):
+            self.assertIn(w, self.report())
+        self.assertIn('result: tested on 6.18', self.report())
+        self.assertIn('install-spot618.py', self.report())
+
+    def test_another_cpu_supply_stops(self):
+        self.unit.dmesg[0] = 'DIE_ID = 1, DIE_REV = 9'
+        msg = self.refused('not supported')
+        self.assertIn('https://github.com/HuskerMinion/techo5-spot/issues', msg)
+        self.no_unit_writes()
+
+    def test_the_tested_revision_asks_nothing(self):
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.go()
+        self.assertNotIn('WARNING', self.out.getvalue())
+        self.assertIn('board revision: evt - tested on 6.18', self.report())
+
+    def test_another_glass_or_revision_is_built_not_tested(self):
+        for attr, val in (('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 1']), ('dmesg', self.unit.dmesg[:1]),
+                          ('revision', 'hvt'), ('revision', 'dvt'), ('revision', 'pvt'), ('revision', 'proto')):
+            self.unit = FakeSpot(self.backups)
+            setattr(self.unit, attr, val)
+            with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+                self.refused('--untested-parts')
+            self.no_unit_writes()
+            self.assertIn('built, not tested', self.report())
+
+    def test_the_glass_id_on_the_command_line_counts_before_the_log(self):
+        self.unit.dmesg = self.unit.dmesg[:1]
+        self.unit.cmdline_extra = 'nt35521_id=3'
+        self.go()
+        self.assertIn('screen glass: panel id 3 - tested', self.report())
+        self.unit = FakeSpot(self.backups)
+        self.unit.cmdline_extra = 'nt35521_id=1'
+        self.unit.dmesg = self.unit.dmesg[:1]                        # no line in the log to differ from
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.refused('--untested-parts')
+        self.assertIn('screen glass: panel id 1 - built, not tested', self.report())
+
+    def test_a_glass_id_the_command_line_and_the_log_disagree_on_is_not_tested(self):
+        for cmdline, log in ((3, 1), (1, 3)):
+            self.unit = FakeSpot(self.backups)
+            self.unit.cmdline_extra = 'nt35521_id=%d' % cmdline
+            self.unit.dmesg = [self.unit.dmesg[0], '[HX8379c] panel id %d' % log]
+            with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+                self.refused('--untested-parts')
+            self.no_unit_writes()
+            self.assertIn('screen glass: panel id %d on the command line, %d in the log - built, not tested'
+                          % (cmdline, log), self.report())
+        # A kept copy of an earlier start's log is not this start's: the command line counts.
+        self.unit = FakeSpot(self.backups)
+        self.unit.cmdline_extra = 'nt35521_id=3'
+        self.unit.dmesg, self.unit.saved_log = self.unit.dmesg[:1], ['[HX8379c] panel id 1']
+        self.go()
+        self.assertIn('screen glass: panel id 3 - tested', self.report())
+
+    def test_a_spot_refusal_and_warning_link_the_spots_issues(self):
+        self.unit.dmesg[0] = 'DIE_ID = 1, DIE_REV = 9'
+        msg = self.refused('not supported')
+        for w in ('can damage the Echo', 'https://github.com/HuskerMinion/techo5-spot/issues/new?'):
+            self.assertIn(w, msg)
+        self.unit = FakeSpot(self.backups)
+        self.unit.revision = 'hvt'
+        self.go(untested_parts=True)
+        out = self.out.getvalue()
+        for w in ('What could go wrong', 'nothing is erased', 'good or bad', 'techo5-spot/issues/new?'):
+            self.assertIn(w, out)
+        url = urllib.parse.unquote(inst.issue_url(self.inst()))
+        self.assertIn('install-spot618.py', url)
+        self.assertIn('Echo Spot', url)
+
+    def test_the_spot_guide_says_what_to_do(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'spot-618.md'), encoding='utf-8') as f:
+            part = f.read().split("## If your hardware isn't supported yet", 1)[1].split('\n## ', 1)[0]
+        for w in ('Tested', 'Built, not tested', 'Not supported', '--dry-run', 'UNTESTED', '--untested-parts',
+                  'restore --to-4.9', 'parts-report.txt', 'https://github.com/HuskerMinion/techo5-spot/issues/new'):
+            self.assertIn(w, part)
+
+    def test_the_show5s_parts_are_not_the_spots(self):
+        self.unit.i2c['2-0018'] = 'max98396'
+        self.refused('not supported')
+        self.no_unit_writes()
+
+    def test_the_table_has_every_revision_of_the_6_18_kernel(self):
+        t = {p.key: p.table for p in ROOK.hardware}
+        dts = os.path.join(inst.KERNEL_DIR, 'dts')
+        revs = {re.search(r'version = "(\w+)";', open(os.path.join(dts, n)).read()).group(1)
+                for n in os.listdir(dts) if n.startswith('mt8163-amazon-rook') and n.endswith('.dts')}
+        self.assertEqual(set(t['revision']), revs)
+
+
 class Choice(Base):
     def test_the_question_never_names_the_show5s_command(self):
         # A Spot back on 4.9 by choice, both 6.18 slots still there.
@@ -259,7 +363,7 @@ class Table(unittest.TestCase):
 def load_tests(loader, tests, pattern):
     """Only this file's cases: the imported module's run with their own file."""
     suite = unittest.TestSuite()
-    for case in (Install, Choice, Abort, Table):
+    for case in (Install, Parts, Choice, Abort, Table):
         suite.addTests(loader.loadTestsFromTestCase(case))
     return suite
 

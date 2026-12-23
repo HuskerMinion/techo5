@@ -139,4 +139,44 @@ func TestBrownieTakesOnlyItsOwnAssets(t *testing.T) {
 	if binaryOnly.serves(true) {
 		t.Error("a manifest with no arm-brownie rootfs was offered to a brownie device on slots")
 	}
+
+	// On 64-bit mainline 6.18 (GOARCH=arm64), arch and rootfsArch are "arm64-brownie", distinct from
+	// both 32-bit "arm-brownie" and the Show's "arm64".
+	arch = "arm64" + archSuffix
+	if arch != "arm64-brownie" {
+		t.Fatalf("brownie arm64 arch is %q, want arm64-brownie", arch)
+	}
+	if got := rootfsArch(); got != "arm64-brownie" {
+		t.Fatalf("brownie arm64 rootfsArch is %q, want arm64-brownie", got)
+	}
+	// A manifest carrying only arm-brownie (and arm64 Show) must NOT serve arm64-brownie.
+	if all.serves(false) || all.serves(true) {
+		t.Error("arm64-brownie accepted a manifest carrying only arm-brownie")
+	}
+	if withoutBrownie.serves(false) || withoutBrownie.serves(true) {
+		t.Error("arm64-brownie fell back to Show arm64 or another Dot key")
+	}
+	all64 := Manifest{
+		Version: "1.0.104",
+		Binaries: map[string]Binary{
+			"arm-brownie":   bin("arm-brownie", "4"),
+			"arm64-brownie": bin("arm64-brownie", "5"),
+		},
+		Rootfs: map[string]Binary{
+			"arm-brownie":   rootfs("brownie", "d"),
+			"arm64-brownie": rootfs("brownie-618", "f"),
+		},
+	}
+	if err := all64.Valid(); err != nil {
+		t.Fatalf("all64 Valid failed: %v", err)
+	}
+	if !all64.serves(false) || !all64.serves(true) {
+		t.Error("manifest carrying arm64-brownie did not serve arm64-brownie")
+	}
+	if gotBin64, err := all64.For(arch); err != nil || gotBin64 != all64.Binaries["arm64-brownie"] {
+		t.Errorf("For(%q) = (%+v, %v), want %+v", arch, gotBin64, err, all64.Binaries["arm64-brownie"])
+	}
+	if gotRootfs64 := all64.Rootfs[rootfsArch()]; gotRootfs64 != all64.Rootfs["arm64-brownie"] {
+		t.Errorf("Rootfs[%q] = %+v, want %+v", rootfsArch(), gotRootfs64, all64.Rootfs["arm64-brownie"])
+	}
 }

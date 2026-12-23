@@ -48,6 +48,7 @@ func TestParsePages(t *testing.T) {
 		"Status=https://x.example|refresh=soon",             // not a time
 		"Status=https://x.example|zoom=2",                   // no such option
 		"Status=https:///nohost",                            // no host
+		"Status=https://:8080/board",                        // port without host
 	} {
 		if _, err := parsePages(bad); err == nil {
 			t.Errorf("%q was taken", bad)

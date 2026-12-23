@@ -17,3 +17,7 @@ func Shown(raw string) string {
 	u.Fragment = ""
 	return u.String()
 }
+
+// ShownErr is err's words with the addresses in them as Shown says them: the one asked for, raw, and one a
+// Go error names itself, which after a redirect is another.
+func ShownErr(err error, raw string) string { return safeErr(err, raw) }

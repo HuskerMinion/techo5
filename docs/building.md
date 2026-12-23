@@ -324,6 +324,10 @@ are missing; a release built from a worktree needs them copied into its `bin/`. 
 iPhone group it with other AirPlay 2 speakers; where they can't run, the daemon keeps the classic receiver
 from Alpine. Its sources are checked against the SHA-256s in the script, and it prints the binaries' own.
 
+The Echo Dot 4th gen and the Echo Pop on Linux 6.18 have a 64-bit userland, so theirs are built with
+`-a arm64`, as `bin/techo5-shairport-sync-arm64` and `bin/techo5-nqptp-arm64`, against the aarch64 Alpine
+minirootfs in `inputs-churro/`. techo5-dot's `build-dot-rootfs.py` takes them by those names.
+
 ## The video decoder
 
 Every image carries a small ffmpeg for the video player and live cameras. It is not optional:
@@ -445,7 +449,7 @@ publishing its own releases needs its own key, a daemon built with its public ke
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs
 [.github/workflows/build.yml](../.github/workflows/build.yml), which tests every device's build and
-builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-churro` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
+builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
 layer), on GitHub's own runners, attesting (via
 Sigstore, keyless) that they came from that exact commit and tag — so anyone, not just the maintainer,
 can check a release actually matches this repo's source instead of trusting that it does.

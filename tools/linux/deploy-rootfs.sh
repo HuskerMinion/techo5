@@ -289,6 +289,10 @@ athena|skylight|thinksmart|cronos618|checkers618)
 	[ -e "$F64" ] || { echo "bin/techo5-ffmpeg-arm64 is missing: build it with tools/linux/build-ffmpeg-arm64.sh (in WSL); the $board image carries it" >&2; exit 1; }
 	# An ELF64 for AArch64 (e_machine 183) with no interpreter: nothing of the 32-bit userspace can be linked.
 	[ "$(od -An -tx1 -j4 -N1 "$F64" | tr -d ' ')" = 02 ] && [ "$(od -An -tu2 -j18 -N2 "$F64" | tr -d ' ')" = 183 ] 		&& ! grep -q 'ld-musl-\|ld-linux-' "$F64" 		|| { echo "bin/techo5-ffmpeg-arm64 is not a static aarch64 binary: build it with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
+	# cronos618's hardware video is unpacked by it: v1.6.85 and v1.6.86 carried a build from before these filters.
+	if [ "$board" = cronos618 ] && ! { grep -aq h264_mp4toannexb "$F64" && grep -aq hevc_mp4toannexb "$F64"; }; then
+		echo "bin/techo5-ffmpeg-arm64 is an old build with no h264_mp4toannexb or hevc_mp4toannexb: build it with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1
+	fi
 	cp "$F64" "$STAGE/bin/techo5-ffmpeg64"
 	echo "== ffmpeg64: sha256 $(sha256sum "$F64" | cut -d' ' -f1)"
 	;;
@@ -328,6 +332,10 @@ if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ] 
 	elif [ -e "$G" ] || [ -e "$M" ]; then
 		echo "bin/techo5-gpu-arm and bin/techo5-mesa-arm.tar.gz go together: build both (tools/gpu/build.sh, tools/linux/build-mesa.sh)" >&2
 		exit 1
+	elif [ "$board" = cronos618 ]; then
+		# Its hardware video is drawn by the GPU helper too (techo5-vdec below).
+		echo "bin/techo5-gpu-arm and bin/techo5-mesa-arm.tar.gz are missing: build them with tools/gpu/build.sh and tools/linux/build-mesa.sh; the $board image carries them" >&2
+		exit 1
 	else
 		echo "== no GPU helper (bin/techo5-gpu-arm, bin/techo5-mesa-arm.tar.gz): the screen is drawn on the cores"
 	fi
@@ -352,17 +360,14 @@ if [ -z "$board" ]; then
 fi
 # The 6.18 Show 5s' hardware video decoder helper (tools/vdec/build.sh, armv7, static): it runs the unit's
 # own decoder libraries, which are not in the image (adopted into the store at boot, boot.sh). Without it the video
-# player decodes in software: the 2nd gen's build goes on and says so, the 1st gen's stopped above.
+# player decodes on the cores. Not optional: v1.6.85 and v1.6.86 went out without it on the 2nd gen.
 if [ "$board" = cronos618 ] || [ "$board" = checkers618 ]; then
 	V=$ROOT/bin/techo5-vdec-arm
-	if [ -e "$V" ]; then
-		[ "$(od -An -tx1 -j4 -N1 "$V" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$V" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$V" \
-			|| { echo "bin/techo5-vdec-arm is not a static armv7 binary: build it with tools/vdec/build.sh" >&2; exit 1; }
-		cp "$V" "$STAGE/bin/techo5-vdec"
-		echo "== vdec: sha256 $(sha256sum "$V" | cut -d' ' -f1)"
-	else
-		echo "== no video decoder helper (bin/techo5-vdec-arm): video is decoded on the cores"
-	fi
+	[ -e "$V" ] || { echo "bin/techo5-vdec-arm is missing: build it with tools/vdec/build.sh (--cross on x86_64); the $board image carries it" >&2; exit 1; }
+	[ "$(od -An -tx1 -j4 -N1 "$V" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$V" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$V" \
+		|| { echo "bin/techo5-vdec-arm is not a static armv7 binary: build it with tools/vdec/build.sh" >&2; exit 1; }
+	cp "$V" "$STAGE/bin/techo5-vdec"
+	echo "== vdec: sha256 $(sha256sum "$V" | cut -d' ' -f1)"
 fi
 if [ "$board" = athena ]; then
 	# The JPEG decoder (tools/jpeg/build.sh, armv7, static, libjpeg-turbo in it): photos and camera pictures

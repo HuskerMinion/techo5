@@ -9,6 +9,11 @@ The Spot must already run TECHO5 on its 4.9 kernel (installed with install-spot.
 this computer can reach it as root with that key. Nothing is erased: the 4.9 system stays on its slots a and b,
 and the 6.18 system goes into a third slot, 618.
 
+Before anything is written, also in a dry run, the screen and its glass, board revision, CPU supply, speaker codec,
+microphone ADCs, light sensor, camera and touch chip are read from 4.9 and shown. A part 6.18 has but no real unit has
+run asks for a typed UNTESTED (--untested-parts in a script). A part 6.18 does not support stops the run. A real run
+saves backups/<serial>/parts-report.txt, without serials, addresses or names.
+
 Run it with --dry-run first. It makes every check and writes nothing. A real run then:
 
   1. checks the Spot, the release files and the free space
@@ -56,6 +61,32 @@ def load_shared():
 shared = load_shared()
 
 FW = '/store/vendor/firmware'
+T, B = shared.TESTED, shared.BUILT
+# One table a part (see install-cronos618.py). The names and places are what the Spot's 4.9 device trees give.
+ROOK_HARDWARE = (
+    shared.Part('panel', 'screen', shared.lcm_name, {'hx8379c_wvga_dsi_vdo': T}, 'panel'),
+    # One name for four makers' glass; the straps tell them apart. The bootloader puts the id on the command line
+    # (nt35521_id=), and the 4.9 driver logs it. 6.18 reads them itself and has
+    # all four (patch 0029). The tested unit has id 3; a log without the line is not guessed to be that one. If the
+    # command line and this start's log disagree, neither is taken as tested.
+    shared.Part('glass', 'screen glass', shared.panel_glass,
+                dict({'panel id 0': B, 'panel id 1': B, 'panel id 2': B, 'panel id 3': T},
+                     **{'panel id %d on the command line, %d in the log' % (a, b): B
+                        for a in range(4) for b in range(4) if a != b}), 'glass', missing=B),
+    # The tested unit is an evt. hvt, dvt, pvt and proto differ from it in names and in the two volume keys, which are
+    # on each other's pins; nobody has pressed those keys on 6.18 on such a unit.
+    shared.Part('revision', 'board revision', shared.board_revision,
+                {'evt': T, 'hvt': B, 'dvt': B, 'pvt': B, 'proto': B}, 'revision'),
+    shared.CPU_SUPPLY,
+    shared.Part('speaker', 'speaker codec', shared.i2c_chips('2-0018'), {'tlv320aic32x4': T}, 'chip'),
+    shared.Part('mic', 'microphone ADCs', shared.i2c_chips('0-0018', '0-001a'),
+                {'tlv320aic3101 + tlv320aic3101': T}, 'chip'),
+    shared.Part('light', 'light sensor (OPT3001)', shared.i2c_chips('0-0044'), {'alsps': T}, 'chip'),
+    shared.Part('touch', 'touch (Goodix)', shared.i2c_chips('0-005d'), {'goodix_touch': T}, 'chip'),
+    # Amazon's code has one sensor; 4.9 lists it only as MediaTek's imgsensor.
+    shared.Part('camera', 'camera', lambda facts: 'gc0312' if '0-0021' in facts['i2c'] else None, {'gc0312': T}, 'chip'),
+)
+
 ROOK = shared.Board(
     key='rook', name='Echo Spot 1st gen', script='tools/install-spot618.py', installer='install-spot.py',
     repo='HuskerMinion/techo5-spot', boot_asset='techo5-boot-rook618-%s.img', rootfs_key='arm-rook618',
@@ -70,6 +101,7 @@ ROOK = shared.Board(
     wifi_need=3, wifi_what='complete BCM43569A2 set (bcm43569a2-firmware.bin, bcm43569a2.nvm, BCM43569A2*.hcd)',
     to618=False,                                    # that command is the Show 5's: a Spot is moved by this tool again
     pins=None,                                      # install-spot.py builds each Spot's 4.9 image from its own
+    hardware=ROOK_HARDWARE,
     panel_ok=lambda w: 'hx8379c' in w, product='Echo Spot Linux')
 
 

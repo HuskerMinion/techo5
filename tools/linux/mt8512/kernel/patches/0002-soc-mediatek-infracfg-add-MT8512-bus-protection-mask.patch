@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] soc: mediatek: infracfg: add MT8512 bus protection masks
+
+Add the MT8512 TOP_AXI_PROT_EN{,_1,_2} set/clear/status register offsets
+and per-step AXI bus-protection masks for each SCPSYS domain, ported from
+Amazon's GPL 4.9 mtk-scpsys.c.
+
+---
+diff --git a/include/linux/soc/mediatek/infracfg.h b/include/linux/soc/mediatek/infracfg.h
+--- a/include/linux/soc/mediatek/infracfg.h
++++ b/include/linux/soc/mediatek/infracfg.h
+@@ -1,6 +1,45 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ #ifndef __SOC_MEDIATEK_INFRACFG_H
+ #define __SOC_MEDIATEK_INFRACFG_H
++
++#define MT8512_TOP_AXI_PROT_EN_SET			0x2a0
++#define MT8512_TOP_AXI_PROT_EN_CLR			0x2a4
++#define MT8512_TOP_AXI_PROT_EN_STA			0x228
++#define MT8512_TOP_AXI_PROT_EN_1_SET			0x2a8
++#define MT8512_TOP_AXI_PROT_EN_1_CLR			0x2ac
++#define MT8512_TOP_AXI_PROT_EN_1_STA			0x258
++#define MT8512_TOP_AXI_PROT_EN_2_SET			0x42c
++#define MT8512_TOP_AXI_PROT_EN_2_CLR			0x430
++#define MT8512_TOP_AXI_PROT_EN_2_STA			0x428
++
++/* MM */
++#define MT8512_TOP_AXI_PROT_EN_1_MM_STEP1		(BIT(16) | BIT(17))
++#define MT8512_TOP_AXI_PROT_EN_2_MM_STEP2		GENMASK(11, 8)
++/* IP0 (NNA0) */
++#define MT8512_TOP_AXI_PROT_EN_2_IP0_STEP1		BIT(12)
++#define MT8512_TOP_AXI_PROT_EN_2_IP0_STEP2		GENMASK(7, 5)
++#define MT8512_TOP_AXI_PROT_EN_2_IP0_STEP3		(BIT(14) | BIT(16) | BIT(18))
++/* IP1 (NNA1) */
++#define MT8512_TOP_AXI_PROT_EN_IP1_STEP1		BIT(4)
++#define MT8512_TOP_AXI_PROT_EN_IP1_STEP2		BIT(2)
++/* IP2 (WFST) */
++#define MT8512_TOP_AXI_PROT_EN_IP2_STEP1		BIT(5)
++#define MT8512_TOP_AXI_PROT_EN_IP2_STEP2		BIT(3)
++/* CONN */
++#define MT8512_TOP_AXI_PROT_EN_CONN_STEP1		BIT(13)
++#define MT8512_TOP_AXI_PROT_EN_1_CONN_STEP2		BIT(18)
++#define MT8512_TOP_AXI_PROT_EN_CONN_STEP3		BIT(14)
++#define MT8512_TOP_AXI_PROT_EN_1_CONN_STEP4		BIT(21)
++/* DSP */
++#define MT8512_TOP_AXI_PROT_EN_DSP_STEP1		(BIT(7) | BIT(10) | BIT(11))
++#define MT8512_TOP_AXI_PROT_EN_DSP_STEP2		(BIT(1) | BIT(24))
++/* AUDAFE */
++#define MT8512_TOP_AXI_PROT_EN_AUDAFE_STEP1		BIT(28)
++#define MT8512_TOP_AXI_PROT_EN_AUDAFE_STEP2		BIT(22)
++/* AUDSRC */
++#define MT8512_TOP_AXI_PROT_EN_AUDSRC_STEP1		BIT(21)
++/* USB */
++#define MT8512_TOP_AXI_PROT_EN_2_USB_STEP1		(BIT(0) | BIT(1))
+ 
+ #define MT8365_INFRA_TOPAXI_PROTECTEN_STA1				0x228
+ #define MT8365_INFRA_TOPAXI_PROTECTEN_SET				0x2a0

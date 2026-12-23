@@ -173,11 +173,19 @@ func newClassRing(prefix string) (*Ring, bool) {
 		}
 	}
 	// The ring is the twelve modules, none missing. Two other shapes are taken: the Echo Pop's bar, an
-	// LP5018 (it drives six RGB modules) with five or six of them listed, of which the first five are
+	// AW21018 with five modules or an LP5018 with five or six of them listed, of which the first five are
 	// the bar's; and the Echo 4th gen's ring of twenty-four LP5036 modules. Any other count is taken as a
 	// ring of twelve, as before there was a ring of twenty-four.
 	count := Segments
 	if strings.Contains(filepath.Base(prefix), barChip) && !present(prefix+"6/"+attr) && present(prefix+"4/"+attr) {
+		count = barModules
+	} else if filepath.Base(prefix) == "ledmod_" && attr == "multi_intensity" && !present(prefix+"5") {
+		// The Pop's AW21018 lists ledmod_0 through ledmod_4 without a chip prefix.
+		// Check the parent so an incomplete ring cannot pass as a bar.
+		name, err := os.ReadFile(prefix + "0/device/name")
+		if err != nil || strings.TrimSpace(string(name)) != "aw21018" {
+			return nil, false
+		}
 		count = barModules
 	}
 	// The Echo 4th gen's ring is twenty-four modules on two LP5036s (ledmod_0 to _11 and _12 to _23).
@@ -194,8 +202,8 @@ func newClassRing(prefix string) (*Ring, bool) {
 	return r, true
 }
 
-// The Echo Pop's light is a bar of barModules RGB LEDs on an LP5018 (barChip in the class devices'
-// names, lp5018:ledmod_0..4), not a ring. Everything still draws twelve segments, and classFrame
+// The Echo Pop's light is a bar of barModules RGB LEDs on an LP5018 or AW21018.
+// Everything still draws twelve segments, and classFrame
 // turns them into the bar's LEDs. Which end of the bar index 0 is on the enclosure has not been
 // looked at: the LEDs are kept in index order.
 const (

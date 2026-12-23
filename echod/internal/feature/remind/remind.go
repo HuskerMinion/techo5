@@ -20,6 +20,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -129,7 +130,7 @@ func (f *Feature) Fire(label string, ringOn []string) {
 // show puts a reminder up, chimes, and has it said. One that arrives while another is showing takes
 // its place: the newer one is what somebody needs to hear now.
 func (f *Feature) show(r Reminder, sentTo dest) {
-	slog.Info("reminder", "id", r.ID, "label", r.Label, "from", r.From)
+	slog.Info("reminder", "id", r.ID, "label", activity.Said(r.Label), "from", r.From)
 	if f.keep {
 		f.mu.Lock()
 		f.showing, f.sentTo = &r, sentTo

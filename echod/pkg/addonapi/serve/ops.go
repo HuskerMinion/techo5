@@ -28,6 +28,7 @@ var needs = map[string]string{
 	addonapi.OpToneSet:            addonapi.CapSoundTone,
 	addonapi.OpToneClear:          addonapi.CapSoundTone,
 	addonapi.OpVolumeSet:          addonapi.CapVolumeSet,
+	addonapi.OpButtonsClaim:       addonapi.CapButtonsClaim,
 	addonapi.OpTimerStart:         addonapi.CapTimers,
 	addonapi.OpTimerCancel:        addonapi.CapTimers,
 	addonapi.OpTimerList:          addonapi.CapTimers,
@@ -79,6 +80,7 @@ var needs = map[string]string{
 	addonapi.OpDeviceStatus:       addonapi.CapDeviceState,
 	addonapi.OpAlarmsList:         addonapi.CapAlarmsRead,
 	addonapi.OpWeatherGet:         addonapi.CapWeatherRead,
+	addonapi.OpCalendarGet:        addonapi.CapCalendarRead,
 	addonapi.OpUploadsList:        addonapi.CapSoundUpload,
 	addonapi.OpMicStart:           addonapi.CapMicListen,
 	addonapi.OpMicStop:            addonapi.CapMicListen,
@@ -395,6 +397,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.toneOp(c, req)
 	case addonapi.OpVolumeSet:
 		return s.volumeOp(c, req)
+	case addonapi.OpButtonsClaim:
+		return s.claimOp(c, req)
 
 	case addonapi.OpDeviceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {
@@ -413,6 +417,12 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 			return nil, err
 		}
 		return s.weatherGet()
+
+	case addonapi.OpCalendarGet:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		return s.calendarGet()
 
 	case addonapi.OpUploadsList:
 		if err := args(req, &addonapi.None{}); err != nil {
@@ -866,12 +876,20 @@ func (s *Server) Test(ctx context.Context, id string, values map[string]any) (bo
 
 // EntityCommand tells an add-on Home Assistant set one of its entities or pressed one of its buttons.
 // A switch turned on or off from Home Assistant is Home Assistant asking the add-on, so for a moment
-// it may bring its page up or hold the screen (screen.open, screen.hold), as a command allows.
+// it may bring its page up or hold the screen (screen.open, screen.hold), as a command allows. A text
+// set from Home Assistant allows bringing the page up, and never holding the screen.
 func (s *Server) EntityCommand(id string, ev addonapi.EntityCommand) {
 	if g, ok := s.Grant(id); ok {
-		if ent, found := addonapi.FindEntity(g.Entities, ev.ID); found && ent.Domain == addonapi.DomainSwitch {
-			if _, isBool := ev.State.(bool); isBool {
-				s.homeAsked(id)
+		if ent, found := addonapi.FindEntity(g.Entities, ev.ID); found {
+			switch ev.State.(type) {
+			case bool:
+				if ent.Domain == addonapi.DomainSwitch {
+					s.homeAsked(id)
+				}
+			case string:
+				if ent.Domain == addonapi.DomainText {
+					s.textAsked(id)
+				}
 			}
 		}
 	}

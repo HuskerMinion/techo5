@@ -199,7 +199,7 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 			return true
 		}
 		if err != nil {
-			slog.Warn("replies: could not follow the reply's length, listening again sooner", "player", entity, "err", err)
+			slog.Warn("replies: could not follow the reply's length, listening again sooner", "player", entity, "err", media.ShownErr(err, url))
 		}
 		samples = bytes / 2
 		slog.Info("reply on another player written", "player", entity, "samples", samples)

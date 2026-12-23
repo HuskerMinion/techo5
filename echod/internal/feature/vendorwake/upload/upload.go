@@ -186,6 +186,7 @@ var boardKeys = map[string]string{
 	"donut_puffin":   "donut_puffin",
 	"radar":          "radar",
 	"cupcake":        "cupcake",
+	"crumpet":        "crumpet",
 	"cannoli":        "cannoli",
 	"brownie":        "brownie",
 	"laser":          "laser",
@@ -387,6 +388,7 @@ func RunWithHooks(ctx context.Context, job *rangefeed.Job, board, store string, 
 		})
 	} else {
 		res, err = vendorwake.Adopt(vendorwake.Options{
+			FromFile:    true,
 			SystemDir:   stagingDir,
 			StoreDir:    store,
 			Locales:     locales,

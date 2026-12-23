@@ -48,6 +48,9 @@ class FakeShow(base.FakeUnit):
         super().__init__(backups)
         self.lcm = LCM
         self.part = on_part(SHOW49)
+        self.revision = 'dvt'
+        self.i2c = {'0-0018': 'tlv320aic3101', '0-0021': 'camera_sub', '0-002e': 'camera_main', '0-0044': 'alsps',
+                    '1-0060': 'sym827-regulator', '2-001b': 'rt5616', '2-005d': 'gt9xx'}
 
     def dispatch(self, cmd, data, stdout):
         if cmd.startswith('cat /proc/device-tree/compatible'):
@@ -83,6 +86,7 @@ class Base(base.Base):
                          drop=drop, extra=extra, symlinks=symlinks)
 
     def inst(self, board=CHECKERS, **kw):
+        kw.setdefault('untested_parts', True)       # camera, touch and light sensor are not tested yet
         def sleep(n):
             self.clock[0] += n
         return inst.Install(self.args(**kw), self.unit, sleep=sleep, clock=lambda: self.clock[0], board=board)
@@ -90,6 +94,38 @@ class Base(base.Base):
     def no_unit_writes(self, part=SHOW49):
         self.assertEqual(self.unit.events, [], 'the unit was written')
         self.assertEqual(self.unit.part, on_part(part))
+
+
+class Parts(Base):
+    def report(self):
+        with open(os.path.join(self.backups, 'SER123', inst.PARTS_REPORT)) as f:
+            return f.read()
+
+    def test_the_tested_show_still_asks_for_its_untested_parts(self):
+        self.refused('--untested-parts', untested_parts=False)
+        self.no_unit_writes()
+        for w in ('screen: st7701s_wsvga_dsi_vdo_checkers_st_kd_hsd - tested', 'board revision: dvt - tested',
+                  'speaker codec: rt5616 - tested', 'camera: ov9734 - built, not tested'):
+            self.assertIn(w, self.report())
+
+    def test_a_second_microphone_adc_or_another_codec_stops(self):
+        for place, chip in (('0-0019', 'tlv320aic3101'), ('2-001b', 'max98396')):
+            with self.subTest(place):
+                self.unit = FakeShow(self.backups)
+                self.unit.i2c[place] = chip
+                self.refused('not supported')
+                self.no_unit_writes()
+
+    def test_the_table_has_every_revision_and_glass_of_the_6_18_kernel(self):
+        t = {p.key: p.table for p in CHECKERS.hardware}
+        dts = os.path.join(inst.KERNEL_DIR, 'dts')
+        revs = {re.search(r'version = "(\w+)";', open(os.path.join(dts, n)).read()).group(1)
+                for n in os.listdir(dts) if n.startswith('mt8163-amazon-checkers') and n.endswith('.dts')}
+        self.assertEqual(set(t['revision']), revs)
+        patches = os.path.join(inst.KERNEL_DIR, 'patches')
+        panel = next(n for n in os.listdir(patches) if n.startswith('0051-'))
+        with open(os.path.join(patches, panel)) as f:
+            self.assertEqual(set(t['panel']), set(re.findall(r'st7701s_wsvga_dsi_vdo_checkers_[a-z_]*[a-z]', f.read())))
 
 
 class Install(Base):

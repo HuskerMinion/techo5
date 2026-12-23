@@ -3,9 +3,12 @@ package config
 // Microphone is the array: whether it is cut, how it is combined, and how hard it is driven.
 type Microphone struct {
 	// ASP is the persisted user selection; fallback never overwrites it.
-	ASP       ASPMode `json:"asp,omitempty"`
-	Muted     bool    `json:"muted"`
-	LEDBright bool    `json:"led_bright"`
+	ASP   ASPMode `json:"asp,omitempty"`
+	Muted bool    `json:"muted"`
+	// MutedByButton is whether the button's latch was on when the mute was last saved, so a power cut,
+	// which takes the latch with it, does not bring a Dot muted with the button back live.
+	MutedByButton bool `json:"muted_by_button,omitempty"`
+	LEDBright     bool `json:"led_bright"`
 
 	// Gain is the analog gain on the array's converters, in dB.
 	Gain int `json:"gain"`
@@ -134,8 +137,20 @@ func (w MicrophoneWriter) ASP(v ASPMode) error {
 	return w.st.Update(func(c *Config) { c.Microphone.ASP = v })
 }
 
+// Muted saves the mute where nothing tells who made it. Unmuting also forgets a mute by the button: one
+// saved on another kernel (the Echo Dot 4th gen's 6.18) would come back when that kernel does.
 func (w MicrophoneWriter) Muted(v bool) error {
-	return w.st.Update(func(c *Config) { c.Microphone.Muted = v })
+	return w.st.Update(func(c *Config) {
+		c.Microphone.Muted = v
+		if !v {
+			c.Microphone.MutedByButton = false
+		}
+	})
+}
+
+// MuteState saves the mute and who made it in one write.
+func (w MicrophoneWriter) MuteState(muted, byButton bool) error {
+	return w.st.Update(func(c *Config) { c.Microphone.Muted, c.Microphone.MutedByButton = muted, byButton })
 }
 
 func (w MicrophoneWriter) LEDBright(v bool) error {

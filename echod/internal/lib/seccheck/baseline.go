@@ -450,6 +450,19 @@ func ParseKernelConfig(text string) map[string]string {
 	return cfg
 }
 
+// defaultMainlineBaselineForBoard adjusts DefaultMainlineBaseline for raw-NAND UBI boards
+// (brownie, churro, crumpet) where storage is MTD/UBI/UBIFS rather than eMMC/ext4.
+func defaultMainlineBaselineForBoard(board string) Baseline {
+	bl := DefaultMainlineBaseline()
+	if isRawNANDUBIBoard(board) {
+		delete(bl.RequiredEnabled, "CONFIG_EXT4_FS")
+		delete(bl.RequiredEnabled, "CONFIG_MMC_BLOCK")
+		bl.RequiredEnabled["CONFIG_MTD_UBI"] = []string{"y"}
+		bl.RequiredEnabled["CONFIG_UBIFS_FS"] = []string{"y"}
+	}
+	return bl
+}
+
 // CheckConfigAgainstBaseline returns every regression in cfg relative to b.
 func CheckConfigAgainstBaseline(cfg map[string]string, b Baseline) []string {
 	var fails []string
@@ -477,6 +490,17 @@ func CheckConfigAgainstBaseline(cfg map[string]string, b Baseline) []string {
 					matched = true
 					break
 				}
+			}
+			// Monolithic kernels with CONFIG_MODULES unset have no loadable modules; STRICT_KERNEL_RWX covers all code.
+			if sym == "CONFIG_STRICT_MODULE_RWX" && w == "y" &&
+				cfg["CONFIG_MODULES"] != "y" && cfg["CONFIG_STRICT_KERNEL_RWX"] == "y" {
+				matched = true
+				break
+			}
+			// Kernels with CONFIG_BPF_SYSCALL unset expose no unprivileged BPF syscall.
+			if sym == "CONFIG_BPF_UNPRIV_DEFAULT_OFF" && w == "y" && cfg["CONFIG_BPF_SYSCALL"] != "y" {
+				matched = true
+				break
 			}
 		}
 		if !matched {

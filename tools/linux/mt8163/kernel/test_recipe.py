@@ -208,6 +208,8 @@ def build_synthetic_image_gz(
     eff_image_size = size if image_size is None else image_size
     struct.pack_into("<Q", img, 16, eff_image_size)
     img[56:60] = b"ARM\x64"
+    banner = b"Linux version 6.18.56 (x@y) #1 SMP \0"
+    img[64:64 + len(banner)] = banner
     if raw_ikcfg_payload is not None:
         assert 128 + len(raw_ikcfg_payload) <= size
         img[128:128 + len(raw_ikcfg_payload)] = raw_ikcfg_payload
@@ -236,13 +238,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 93, (
-        "Expected 93 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0135 for checkers), found {len(patches)}"
+    assert len(patches) == 95, (
+        "Expected 95 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
-    shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135"], f"unexpected patch numbering: {nums}"
+    shared = [f"{n:04}" for n in range(1, 79) if n != 42] + ["0100"]
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -404,6 +406,17 @@ def test_patches(ktree: Path) -> Path:
         oremove = ov.split("static void ov02b10_remove(", 1)[1].split("\n}\n", 1)[0]
         assert oremove.index("unregister_gating_state_notifier") < oremove.index("v4l2_async_unregister_subdev")
         assert "cancel_work_sync(&sensor->gating_work);" in oremove
+        # 0078: a stop never fails, or the stream stays marked as enabled and no later start works. The
+        # OV02B10 writes only while its rails are up, under the lock the mute latch takes to cut them.
+        gc = (tmp_dir / "drivers/media/i2c/gc0312.c").read_text()
+        for src, name in ((ov, "ov02b10"), (gc, "gc0312")):
+            stop = src.split(f"static int {name}_disable_streams(", 1)[1].split("\n}\n", 1)[0]
+            assert stop.rstrip().endswith("return 0;") and "return ret;" not in stop, f"{name}: a stop can fail"
+            assert "pm_runtime_put(sensor->dev);" in stop
+        ostop = ov.split("static int ov02b10_disable_streams(", 1)[1].split("\n}\n", 1)[0]
+        assert ostop.index("mutex_lock(&sensor->power_lock)") < ostop.index("if (sensor->powered)") \
+            < ostop.index("cci_write(") < ostop.index("mutex_unlock(&sensor->power_lock)")
+
         # 0073: Amazon's power-up order (10 ms low, DOVDD, 2 ms, AVDD, MCLK) and the chip ID line.
         assert "static int ov02b10_enable_supplies(struct ov02b10 *sensor)" in ov
         sup = ov.split("static int ov02b10_enable_supplies(", 1)[1].split("\n}\n", 1)[0]
@@ -1013,7 +1026,7 @@ def test_kconfig(ktree: Path, patched: Path) -> set[str]:
     assert "late_register" not in build_code, (
         "Show trial cmdlines have no room for btmtksdio.late_register (Bluetooth is a module there)"
     )
-    assert build_sh.count('pack.py" --board "$BOARD"') == 7, "every pack.py call must name the board"
+    assert build_sh.count('pack.py" --board "$BOARD"') == 8, "every pack.py call must name the board"
     assert "mt8163-trial-show.config" in build_sh
     trial_cfg = (HERE / "mt8163-trial-show.config").read_text(encoding="utf-8")
     assert "# CONFIG_SOUND is not set" in trial_cfg, "Show trial kernels must compile the sound core out"
@@ -2868,6 +2881,46 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             errs, _ = chk_src.check(str(bad_tar), default_img)
             assert errs, f"check-source.py failed to reject {bad_rel} in source tarball"
 
+        # Negative: the source of another kernel build, with the same configuration
+        other_tar = Path(td) / "other-source.tar.xz"
+        write_synth_tar(other_tar, sample_cfg, extra_files={chk_src.BUILD_ID: b"191356192\n"})
+        errs, _ = chk_src.check(str(other_tar), default_img, config=sample_cfg)
+        assert errs == ["the source is of kernel build 191356192, the boot image is build 1"], errs
+        write_synth_tar(other_tar, sample_cfg, extra_files={chk_src.BUILD_ID: b"1\n"})
+        errs, _ = chk_src.check(str(other_tar), default_img, config=sample_cfg)
+        assert errs == [], errs
+
+        # Negative: a trial build's tree is no release source, though its own build may check it
+        trial_tar = Path(td) / "trial-source.tar.xz"
+        write_synth_tar(trial_tar, sample_cfg, extra_files={chk_src.TRIAL_FILE: b"trial"})
+        errs, _ = chk_src.check(str(trial_tar), default_img, config=sample_cfg)
+        assert len(errs) == 1 and "never to be released" in errs[0], errs
+        errs, _ = chk_src.check(str(trial_tar), default_img, config=sample_cfg, trial=True)
+        assert errs == [], errs
+
+        # Negative: a Spot tree without the GPIO34 pin state has the same configuration but is not this kernel's source.
+        # Only the rook baseline asks: the released cronos source has no pin state.
+        rook_dtsi = (HERE / "dts/mt8163-amazon-rook.dtsi").read_bytes()
+        assert chk_src.rook_vsel_errors(rook_dtsi) == []
+        for gone in (b"pinctrl-0 = <&sym827_vsel_pins>;", b"sym827_vsel_pins: ",
+                     b"pinmux = <MT8163_PIN_34_KPROW1__FUNC_GPIO34>;"):
+            assert rook_dtsi.count(gone) == 1, gone
+            for new in (b"", b"/* " + gone + b" */"):
+                assert chk_src.rook_vsel_errors(rook_dtsi.replace(gone, new)), (gone, new)
+        head, tail = rook_dtsi.split(b"sym827_vsel_pins: ", 1)
+        assert chk_src.rook_vsel_errors(head + b"sym827_vsel_pins: " + tail.replace(b"output-high;", b"output-low;", 1))
+        assert chk_src.rook_vsel_errors(b"")
+        real_vsel = chk_src.rook_vsel_errors
+        chk_src.rook_vsel_errors = lambda dtsi: ["asked"]
+        try:
+            errs, _ = chk_src.check(str(tar_path), default_img, config=sample_cfg)
+            assert errs == ["asked"], errs
+            cronos_base = str(HERE / "hardening-baseline-cronos-llvm.json")
+            errs, _ = chk_src.check(str(tar_path), default_img, config=sample_cfg, baseline=cronos_base)
+            assert "asked" not in errs, errs
+        finally:
+            chk_src.rook_vsel_errors = real_vsel
+
         sym_tar = Path(td) / "bad-symlink.tar.xz"
         write_synth_tar(sym_tar, sample_cfg, symlink=("Documentation/escape", "../../etc/passwd"))
         errs, _ = chk_src.check(str(sym_tar), default_img)
@@ -3239,7 +3292,7 @@ def test_vsel_pin(ktree: Path, patched: Path) -> None:
     MT8163."""
     pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
     chk = load_module("mt8163_check_boot_vsel", HERE / "check-boot.py")
-    assert chk.VSEL_PIN_STATE_BOARDS == ("checkers", "cronos", "rook")
+    assert chk.VSEL_PIN_STATE_BOARDS == ("checkers", "rook")
     for board in chk.VSEL_PIN_STATE_BOARDS:
         dtb = compile_board_trees(ktree, patched, board)
         if dtb is None:
@@ -3321,7 +3374,7 @@ def test_pin_report(patched: Path) -> None:
 
     # only those two configurations turn it on, and only checkers and a Spot DIAG=1 build apply the patch
     with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
-    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config"], with_it
+    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config", "mt8163-trial-screen-rook.config"], with_it
     bsh = (HERE / "build.sh").read_text()
     pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
     frags = bsh[bsh.index("TRIAL_FRAGS=()\n"):bsh.index('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]')]
@@ -3335,6 +3388,34 @@ def test_pin_report(patched: Path) -> None:
         got = r.stdout.split()
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
+        assert any(n.startswith("013") for n in got) == (board == "checkers"), (board, got)
+        assert not any(n.startswith("014") for n in got), (board, got)
+    # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
+    for board, screen, want in (("rook", "1", ["0120", "0133", "0134", "0135", "0140"]), ("rook", "0", []),
+                                ("cronos", "1", [])):
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nSCREEN_TRIAL=%s\n%s\n"
+                            'printf "%%s\\n" "${PATCHES[@]##*/}"\n' % (HERE, board, screen, pat)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert [n[:4] for n in r.stdout.split() if n[:4] > "0118"] == want, (board, screen)
+    crtc = (patched / "drivers/gpu/drm/mediatek/mtk_crtc.c").read_text()
+    assert crtc.count("mtk_trial_earlymutex") == 3 and crtc.count("if (mtk_trial_early") == 2
+
+    # check-source refuses a tree with that patch: the name has to be the file the patch adds
+    chk_src = load_module("mt8163_check_source_trial", HERE / "check-source.py")
+    assert (patched / chk_src.TRIAL_FILE).is_file(), chk_src.TRIAL_FILE
+    # a trial tree's build ends without a release name on its boot image and source
+    end = bsh[bsh.index("SRC_FILE=$SRCNAME-source.tar.xz"):bsh.index('\ncd "$OUT"\nsha256sum')]
+    with tempfile.TemporaryDirectory() as td:
+        for f in ("boot-rook.img", "boot-rook-bench-screen.img", "s-source.tar.xz"):
+            (Path(td) / f).write_text("x")
+        for screen, want in (("", "boot-rook.img boot-rook-bench-screen.img s-source.tar.xz"),
+                             ("--trial", "not-for-release-boot-rook.img boot-rook-bench-screen.img not-for-release-s-source.tar.xz")):
+            r = subprocess.run(["bash", "-c", "set -euo pipefail\nOUT=%s\nTRIAL_TREE=(%s)\nSRCNAME=s\nBOOT_IMG=boot-rook.img\n"
+                                'IMAGES="boot-rook.img boot-rook-bench-screen.img"\n%s\necho $IMAGES $SRC_FILE\n' % (td, screen, end)],
+                               capture_output=True, text=True)
+            assert r.returncode == 0 and r.stdout.strip() == want, (r.stdout, r.stderr)
+            assert sorted(p.name for p in Path(td).iterdir()) == sorted(want.split()), want
 
     # check-boot: a release image with it is refused, a trial image is not
     cfg = build_compliant_sample_config()

@@ -91,6 +91,42 @@ func TestVendorWordFiresThroughEngine(t *testing.T) {
 	}
 }
 
+// endFake is a fakeVendor that says when the word ended.
+type endFake struct {
+	fakeVendor
+	at time.Time
+}
+
+func (f *endFake) EndedAt(string) time.Time { return f.at }
+
+// When the engine says when the word ended, the detection carries it to the turn; when it does not, the
+// detection has none, and the turn reaches back its fixed time as ever (#1155).
+func TestVendorWordEndReachesTheDetection(t *testing.T) {
+	at := time.Now().Add(-150 * time.Millisecond)
+	for _, want := range []time.Time{at, {}} {
+		fv := &endFake{at: want}
+		was := startVendor
+		startVendor = func([]string, string, <-chan struct{}) vendorRunner { return fv }
+		t.Cleanup(func() { startVendor = was })
+		e := New(2, mic.New())
+		t.Cleanup(func() { _ = e.Close() })
+		if err := e.Use(0, wake.Model{ID: "vendor_alexa", Kind: wake.KindVendor}); err != nil {
+			t.Fatal(err)
+		}
+		e.Threshold = func(int) float64 { return 0.97 }
+		frame := make([]int16, mic.FrameSamples)
+		e.score(frame, e.source)
+		fv.heard.Store(true)
+		e.score(frame, e.source)
+		if p, _ := e.Detection(0); p != 1 {
+			t.Fatal("the word did not fire")
+		}
+		if got := e.WordEnded(0); !got.Equal(want) {
+			t.Errorf("WordEnded = %v, want %v", got, want)
+		}
+	}
+}
+
 // An engine that was given up on (no Fire OS engine, or crashing) leaves its slot, and is stopped.
 func TestVendorWordFailureClearsSlot(t *testing.T) {
 	fv := useFakeVendor(t)

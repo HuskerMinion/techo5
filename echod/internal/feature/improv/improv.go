@@ -92,6 +92,9 @@ type Improv struct {
 
 	mu   sync.Mutex
 	open bool
+	// byPress is whether the offer that is open lets the phone in on a press: one made by itself, not one
+	// asked for with the mute button.
+	byPress bool
 
 	// cannot is set once neither bluetoothd nor the proxy's radio can advertise (ErrCannotOffer):
 	// that does not change while the kernel stays the same, so it is said once and not tried again.
@@ -121,7 +124,11 @@ func (m *Improv) Start(context.Context) error {
 	if !Here {
 		return nil
 	}
-	m.listen.Do(func() { buttons.Get().Events.Listen(m.button) })
+	m.listen.Do(func() {
+		buttons.Get().Events.Listen(m.button)
+		// An add-on that claimed the action button leaves it the press.
+		buttons.Await(m.awaits)
+	})
 	return nil
 }
 
@@ -152,6 +159,14 @@ func (m *Improv) button(e buttons.Event) {
 		default:
 		}
 	}
+}
+
+// awaits is whether e may be the press that lets the phone in: any of the action button's while an offer
+// made by itself is open, so that a double press is not the phone's first and somebody else's second.
+func (m *Improv) awaits(e buttons.Event) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.Name == buttons.Action && m.open && m.byPress
 }
 
 func (m *Improv) isOpen() bool {
@@ -235,7 +250,7 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 		return false
 	}
 	m.mu.Lock()
-	m.open = true
+	m.open, m.byPress = true, w != asked
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()

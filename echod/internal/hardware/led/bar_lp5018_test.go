@@ -12,7 +12,10 @@ import (
 // blue" and a multi_intensity.
 func makeBar(t *testing.T, chip string, n int) string {
 	t.Helper()
-	prefix := filepath.Join(t.TempDir(), chip+"-ledmod_")
+	if chip != "" {
+		chip += "-"
+	}
+	prefix := filepath.Join(t.TempDir(), chip+"ledmod_")
 	for i := range n {
 		dir := prefix + strconv.Itoa(i)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -147,5 +150,36 @@ func TestTheBarFollowsMultiIndex(t *testing.T) {
 	}
 	if got := readAttr(t, prefix+"0/multi_intensity"); got != "20 10 30" {
 		t.Errorf("ledmod_0 %q, want green first: 20 10 30", got)
+	}
+}
+
+func TestPlainAW21018Bar(t *testing.T) {
+	for _, tc := range []struct {
+		chip string
+		n    int
+		want bool
+	}{{"aw21018", 5, true}, {"aw21018", 4, false}, {"aw21018", 6, false}, {"lp5036", 5, false}, {"", 5, false}} {
+		prefix := makeBar(t, "", tc.n)
+		if tc.chip != "" {
+			if err := os.Mkdir(prefix+"0/device", 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(prefix+"0/device/name", []byte(tc.chip+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, ok := findClassRing(filepath.Dir(prefix))
+		if ok != tc.want {
+			t.Fatalf("parent %q, %d modules: got %t, want %t", tc.chip, tc.n, ok, tc.want)
+		}
+		if !ok {
+			continue
+		}
+		if err := r.SetAll(Color{R: 12, G: 34, B: 56}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readAttr(t, prefix+"4/multi_intensity"); got != "12 34 56" {
+			t.Errorf("last module got %q", got)
+		}
 	}
 }

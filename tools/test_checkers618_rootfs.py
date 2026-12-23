@@ -112,7 +112,7 @@ def elf(bits, machine):
 
 
 ELF32, ELF64 = elf(32, 40), elf(64, 183)
-FFMPEG64 = ELF64 + b"h264_mp4toannexb\0"
+FFMPEG64 = ELF64 + b"h264_mp4toannexb\0hevc_mp4toannexb\0"
 MODELS = ("okay_nabu", "hey_jarvis", "hey_mycroft", "alexa", "computer", "jarvis", "hey_friday", "glados", "hal",
           "marvin", "home_assistant")
 # bin/ of a tree with everything built.
@@ -373,8 +373,10 @@ class CheckersBuild(unittest.TestCase):
         r = self.stops("h264_mp4toannexb")
         self.assertIn("tools/linux/build-ffmpeg-arm64.sh", r.stderr)
         self.assertNotIn("== building", r.stdout)
-        # the other boards are not asked
-        self.assertEqual(self.t.run("cronos618").returncode, 0)
+        # nor does the 2nd gen's go on
+        r = self.t.run("cronos618")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("h264_mp4toannexb", r.stderr)
 
     def test_without_a_kernel_image_when_told(self):
         r = self.t.run("checkers618", KERNEL_IMAGE="")
@@ -662,9 +664,9 @@ class SharedBootScript(unittest.TestCase):
 
 
 class OtherBoardsUnchanged(unittest.TestCase):
-    """The boards that were here before still build without their optional parts, as they did."""
+    """The boards that were here before treat their parts as they did."""
 
-    def test_cronos618_and_rook618_go_on_without_optional_parts(self):
+    def test_rook618_goes_on_without_optional_parts_and_cronos618_stops(self):
         optional = ("techo5-aec-arm", "techo5-librespot-arm", "techo5-gpu-arm", "techo5-mesa-arm.tar.gz",
                     "techo5-vdec-arm")
         with tempfile.TemporaryDirectory() as td:
@@ -672,16 +674,20 @@ class OtherBoardsUnchanged(unittest.TestCase):
             for n in optional:
                 (t.root / "bin" / n).unlink()
             r = t.run("cronos618")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("== no video decoder helper", r.stdout)
-            self.assertIn("== no GPU helper", r.stdout)
-            have = names(t.out)
-            self.assertIn("usr/share/techo5/kernel/boot-cronos.img", have)
-            self.assertNotIn("usr/local/bin/techo5-vdec", have)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("techo5-gpu-arm", r.stderr)
             r = t.run("rook618")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("== no GPU helper", r.stdout)
             self.assertIn("usr/share/techo5/kernel/boot-rook.img", names(t.out))
+
+    def test_cronos618_stops_without_the_video_decoder_helper(self):
+        with tempfile.TemporaryDirectory() as td:
+            t = Tree(td)
+            (t.root / "bin/techo5-vdec-arm").unlink()
+            r = t.run("cronos618")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("techo5-vdec-arm is missing", r.stderr)
 
     def test_cronos618_still_takes_its_parts(self):
         with tempfile.TemporaryDirectory() as td:

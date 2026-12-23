@@ -1,0 +1,341 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: ubi: TECHO5 safety latch, refuse protected-volume moves and mark-bad
+
+Add the shared flash safety latch (drivers/mtd/t5safety.c, include/linux/mtd/t5safety.h)
+and the first two UBI guards. The latch is a sticky global "fatal" flag plus
+counters, exported read-only under /sys/kernel/t5safety/. It is inert until
+something sets it. Later patches in this series use it.
+
+UBI guards (active only with CONFIG_MTD_UBI_TECHO5_LOCK_VTBL for mark-bad and
+with a non-empty CONFIG_MTD_UBI_TECHO5_WRITABLE for moves):
+
+- ubi_io_mark_bad() refuses before any OOB or RAM change: -EROFS, PEB logged
+  at pr_crit. Its only caller (the erase worker) switches UBI to read-only on
+  any error.
+- ubi_eba_copy_leb() refuses any volume that is not in the TECHO5 write
+  allow-list, and the layout volume (vol_id 0x7fffefff) counts as protected.
+  The check sits right after the !vol check and before leb_write_trylock().
+  It returns -EROFS, never -EIO: in 6.18 only -EIO starts torture and
+  mark-bad recovery, while -EROFS sends the wear-leveling worker to
+  out_error and UBI to read-only mode with no flash I/O. Volume, LEB, source
+  and target PEB are logged at pr_crit. Standard scrub of writable volumes is
+  unchanged.
+- Every successful move is logged (rate-limited) with volume, LEB, source and
+  target PEB with erase counters, and the cause (scrub or wear-leveling).
+
+Everything logged at pr_crit/pr_notice reaches the ramoops console in pstore.
+---
+diff --git a/drivers/mtd/Makefile b/drivers/mtd/Makefile
+--- a/drivers/mtd/Makefile
++++ b/drivers/mtd/Makefile
+@@ -6,6 +6,7 @@
+ # Core functionality.
+ obj-$(CONFIG_MTD)		+= mtd.o
+ mtd-y				:= mtdcore.o mtdsuper.o mtdconcat.o mtdpart.o mtdchar.o
++mtd-y				+= t5safety.o
+ 
+ obj-y				+= parsers/
+ 
+diff --git a/drivers/mtd/t5safety.c b/drivers/mtd/t5safety.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/mtd/t5safety.c
+@@ -0,0 +1,146 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * TECHO5 flash safety latch, see include/linux/mtd/t5safety.h.
++ *
++ * Built into the MTD core so the SPI controller driver, the SPI-NAND core
++ * and UBI can share one latch without depending on each other. It is inert
++ * until something latches it. Nothing here touches flash.
++ */
++#include <linux/atomic.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/kobject.h>
++#include <linux/module.h>
++#include <linux/mtd/t5safety.h>
++#include <linux/spinlock.h>
++#include <linux/sysfs.h>
++
++static atomic_t t5s_ctr[T5S_NCTR];
++static atomic_t t5s_fatal;
++static atomic_t t5s_bbt;
++static char t5s_reason[160];
++static DEFINE_SPINLOCK(t5s_lock);
++
++static const char * const t5s_names[T5S_NCTR] = {
++	[T5S_EMPTY_BLANK]	= "empty_gate_blank",
++	[T5S_EMPTY_NONBLANK]	= "empty_gate_nonblank",
++	[T5S_RAW_FAIL]		= "raw_verify_fail",
++	[T5S_REFUSED_OPS]	= "refused_program_erase",
++	[T5S_WV_OK]		= "write_verify_ok",
++	[T5S_WV_FAIL]		= "write_verify_fail",
++	[T5S_MARKBAD_REFUSED]	= "markbad_refused",
++	[T5S_COPY_REFUSED]	= "copy_refused",
++	[T5S_MOVES]		= "moves",
++	[T5S_RO_ATTACH]		= "ro_attach_forced",
++};
++
++void t5safety_count(enum t5safety_ctr c)
++{
++	if (c < T5S_NCTR)
++		atomic_inc(&t5s_ctr[c]);
++}
++EXPORT_SYMBOL_GPL(t5safety_count);
++
++bool t5safety_is_fatal(void)
++{
++	return atomic_read(&t5s_fatal);
++}
++EXPORT_SYMBOL_GPL(t5safety_is_fatal);
++
++void t5safety_fatal(const char *fmt, ...)
++{
++	char buf[160];
++	va_list ap;
++	unsigned long flags;
++	bool first;
++
++	va_start(ap, fmt);
++	vscnprintf(buf, sizeof(buf), fmt, ap);
++	va_end(ap);
++
++	spin_lock_irqsave(&t5s_lock, flags);
++	first = !atomic_read(&t5s_fatal);
++	if (first) {
++		strscpy(t5s_reason, buf, sizeof(t5s_reason));
++		atomic_set(&t5s_fatal, 1);
++	}
++	spin_unlock_irqrestore(&t5s_lock, flags);
++
++	pr_crit("t5safety: FATAL%s: %s: every flash program and erase is refused until reboot\n",
++		first ? "" : " (again)", buf);
++}
++EXPORT_SYMBOL_GPL(t5safety_fatal);
++
++void t5safety_set_bbt_loaded(void)
++{
++	atomic_set(&t5s_bbt, 1);
++}
++EXPORT_SYMBOL_GPL(t5safety_set_bbt_loaded);
++
++bool t5safety_bbt_loaded(void)
++{
++	return atomic_read(&t5s_bbt);
++}
++EXPORT_SYMBOL_GPL(t5safety_bbt_loaded);
++
++static ssize_t t5s_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	int i;
++
++	if (!strcmp(attr->attr.name, "fatal"))
++		return sysfs_emit(buf, "%d\n", atomic_read(&t5s_fatal));
++	if (!strcmp(attr->attr.name, "fatal_reason"))
++		return sysfs_emit(buf, "%s\n", t5s_reason);
++	if (!strcmp(attr->attr.name, "bbt_loaded"))
++		return sysfs_emit(buf, "%d\n", atomic_read(&t5s_bbt));
++	for (i = 0; i < T5S_NCTR; i++)
++		if (!strcmp(attr->attr.name, t5s_names[i]))
++			return sysfs_emit(buf, "%d\n", atomic_read(&t5s_ctr[i]));
++	return -EINVAL;
++}
++
++#define T5S_ATTR(n) static struct kobj_attribute t5s_attr_##n = __ATTR(n, 0444, t5s_show, NULL)
++T5S_ATTR(fatal);
++T5S_ATTR(fatal_reason);
++T5S_ATTR(bbt_loaded);
++T5S_ATTR(empty_gate_blank);
++T5S_ATTR(empty_gate_nonblank);
++T5S_ATTR(raw_verify_fail);
++T5S_ATTR(refused_program_erase);
++T5S_ATTR(write_verify_ok);
++T5S_ATTR(write_verify_fail);
++T5S_ATTR(markbad_refused);
++T5S_ATTR(copy_refused);
++T5S_ATTR(moves);
++T5S_ATTR(ro_attach_forced);
++
++static struct attribute *t5s_attrs[] = {
++	&t5s_attr_fatal.attr,
++	&t5s_attr_fatal_reason.attr,
++	&t5s_attr_bbt_loaded.attr,
++	&t5s_attr_empty_gate_blank.attr,
++	&t5s_attr_empty_gate_nonblank.attr,
++	&t5s_attr_raw_verify_fail.attr,
++	&t5s_attr_refused_program_erase.attr,
++	&t5s_attr_write_verify_ok.attr,
++	&t5s_attr_write_verify_fail.attr,
++	&t5s_attr_markbad_refused.attr,
++	&t5s_attr_copy_refused.attr,
++	&t5s_attr_moves.attr,
++	&t5s_attr_ro_attach_forced.attr,
++	NULL
++};
++
++static const struct attribute_group t5s_group = {
++	.attrs = t5s_attrs,
++};
++
++static int __init t5safety_init(void)
++{
++	struct kobject *kobj = kobject_create_and_add("t5safety", kernel_kobj);
++
++	if (!kobj || sysfs_create_group(kobj, &t5s_group))
++		pr_err("t5safety: cannot create /sys/kernel/t5safety\n");
++	return 0;
++}
++device_initcall(t5safety_init);
+diff --git a/drivers/mtd/ubi/eba.c b/drivers/mtd/ubi/eba.c
+--- a/drivers/mtd/ubi/eba.c
++++ b/drivers/mtd/ubi/eba.c
+@@ -1342,6 +1342,20 @@ int ubi_eba_copy_leb(struct ubi_device *ubi, int from, int to,
+ 		return MOVE_CANCEL_RACE;
+ 	}
+ 
++	/*
++	 * TECHO5: never move a protected volume (boot loaders and TEE read it
++	 * with their own, fixed view of the flash) nor the layout volume.
++	 * -EROFS, never -EIO: in 6.18 -EIO starts torture and mark-bad
++	 * recovery, -EROFS makes the wear-leveling worker switch UBI to
++	 * read-only mode with no flash I/O. Checked before the LEB lock.
++	 */
++	if (techo5_vol_protected(vol)) {
++		t5safety_count(T5S_COPY_REFUSED);
++		pr_crit("t5safety: refusing to move protected volume %d (%s) LEB %d from PEB %d to PEB %d, UBI goes read-only\n",
++			vol_id, vol->name, lnum, from, to);
++		return -EROFS;
++	}
++
+ 	/*
+ 	 * We do not want anybody to write to this logical eraseblock while we
+ 	 * are moving it, so lock it.
+diff --git a/drivers/mtd/ubi/io.c b/drivers/mtd/ubi/io.c
+--- a/drivers/mtd/ubi/io.c
++++ b/drivers/mtd/ubi/io.c
+@@ -620,6 +620,19 @@ int ubi_io_mark_bad(const struct ubi_device *ubi, int pnum)
+ 
+ 	ubi_assert(pnum >= 0 && pnum < ubi->peb_count);
+ 
++	/*
++	 * TECHO5: never write a bad block marker. Marking changes the OOB and
++	 * the in-RAM table, and boot loaders keep their own view of the table.
++	 * Refused before anything changes; every caller switches UBI to
++	 * read-only mode on an error.
++	 */
++	if (IS_ENABLED(CONFIG_MTD_UBI_TECHO5_LOCK_VTBL)) {
++		t5safety_count(T5S_MARKBAD_REFUSED);
++		pr_crit("t5safety: refusing to mark PEB %d bad (cause: erase or write failure on it), UBI goes read-only\n",
++			pnum);
++		return -EROFS;
++	}
++
+ 	if (ubi->ro_mode) {
+ 		ubi_err(ubi, "read-only mode");
+ 		return -EROFS;
+diff --git a/drivers/mtd/ubi/kapi.c b/drivers/mtd/ubi/kapi.c
+--- a/drivers/mtd/ubi/kapi.c
++++ b/drivers/mtd/ubi/kapi.c
+@@ -116,6 +116,21 @@ static bool techo5_vol_writable(const struct ubi_volume *vol)
+ 	return false;
+ }
+ 
++/*
++ * TECHO5: true if this volume must never be moved or rewritten by Linux. With
++ * CONFIG_MTD_UBI_TECHO5_WRITABLE set, that is every volume not on the list,
++ * and the layout volume. With the list empty (the default) nothing is
++ * protected and UBI is unchanged.
++ */
++bool techo5_vol_protected(const struct ubi_volume *vol)
++{
++	if (!CONFIG_MTD_UBI_TECHO5_WRITABLE[0])
++		return false;
++	if (vol->vol_id == UBI_LAYOUT_VOLUME_ID)
++		return true;
++	return !techo5_vol_writable(vol);
++}
++
+ /**
+  * ubi_open_volume - open UBI volume.
+  * @ubi_num: UBI device number
+diff --git a/drivers/mtd/ubi/ubi.h b/drivers/mtd/ubi/ubi.h
+--- a/drivers/mtd/ubi/ubi.h
++++ b/drivers/mtd/ubi/ubi.h
+@@ -26,6 +26,7 @@
+ #include <linux/notifier.h>
+ #include <linux/mtd/mtd.h>
+ #include <linux/mtd/ubi.h>
++#include <linux/mtd/t5safety.h>
+ #include <linux/pgtable.h>
+ 
+ #include "ubi-media.h"
+@@ -953,6 +954,7 @@ void ubi_free_all_volumes(struct ubi_device *ubi);
+ void ubi_free_internal_volumes(struct ubi_device *ubi);
+ 
+ /* kapi.c */
++bool techo5_vol_protected(const struct ubi_volume *vol);
+ void ubi_do_get_device_info(struct ubi_device *ubi, struct ubi_device_info *di);
+ void ubi_do_get_volume_info(struct ubi_device *ubi, struct ubi_volume *vol,
+ 			    struct ubi_volume_info *vi);
+diff --git a/drivers/mtd/ubi/wl.c b/drivers/mtd/ubi/wl.c
+--- a/drivers/mtd/ubi/wl.c
++++ b/drivers/mtd/ubi/wl.c
+@@ -898,6 +898,11 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
+ 	if (scrubbing)
+ 		ubi_msg(ubi, "scrubbed PEB %d (LEB %d:%d), data moved to PEB %d",
+ 			e1->pnum, vol_id, lnum, e2->pnum);
++	/* TECHO5: every successful move is logged (rate-limited) with its cause */
++	t5safety_count(T5S_MOVES);
++	pr_notice_ratelimited("t5safety: moved vol %d LEB %d from PEB %d (EC %d) to PEB %d (EC %d), cause %s\n",
++			      vol_id, lnum, e1->pnum, e1->ec, e2->pnum, e2->ec,
++			      scrubbing ? "scrub" : "wear-leveling");
+ 	ubi_free_vid_buf(vidb);
+ 
+ 	spin_lock(&ubi->wl_lock);
+diff --git a/include/linux/mtd/t5safety.h b/include/linux/mtd/t5safety.h
+new file mode 100644
+--- /dev/null
++++ b/include/linux/mtd/t5safety.h
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * TECHO5 flash safety latch (MT8512 SPI-NAND + UBI).
++ *
++ * One global, sticky "fatal" latch. Once set, the SPI-NAND core refuses every
++ * program and erase (-EROFS) until the next boot, and UBI attaches read-only.
++ * Counters and the latch are exported read-only under /sys/kernel/t5safety/.
++ */
++#ifndef _LINUX_MTD_T5SAFETY_H
++#define _LINUX_MTD_T5SAFETY_H
++
++#include <linux/types.h>
++
++enum t5safety_ctr {
++	T5S_EMPTY_BLANK,	/* failed-ECC page verified blank (raw), FF delivered */
++	T5S_EMPTY_NONBLANK,	/* failed-ECC page NOT blank in raw: latched */
++	T5S_RAW_FAIL,		/* raw verify read failed or short: latched */
++	T5S_REFUSED_OPS,	/* program/erase refused because of the latch */
++	T5S_WV_OK,		/* UBI writes read back and compared equal */
++	T5S_WV_FAIL,		/* UBI write read-back mismatch or failure: latched */
++	T5S_MARKBAD_REFUSED,	/* ubi_io_mark_bad refused */
++	T5S_COPY_REFUSED,	/* ubi_eba_copy_leb refused (protected volume) */
++	T5S_MOVES,		/* successful LEB moves (WL or scrub) */
++	T5S_RO_ATTACH,		/* UBI attach forced read-only (no BBT / latched) */
++	T5S_NCTR
++};
++
++/* Latch the fatal state (first caller's reason is kept) and log it at pr_crit. */
++void t5safety_fatal(const char *fmt, ...) __printf(1, 2);
++bool t5safety_is_fatal(void);
++void t5safety_count(enum t5safety_ctr c);
++
++/* Positive MediaTek on-flash BBT load (spinand_load_mtk_bbt). */
++void t5safety_set_bbt_loaded(void);
++bool t5safety_bbt_loaded(void);
++
++#endif
+-- 
+2.47.0

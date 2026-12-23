@@ -44,11 +44,13 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
+		"buttons.claim":     "Takes presses of this device's action button for itself; the device then leaves those presses to it.",
 		"sound.tone":        "Changes the tone of everything this device plays, with up to 5 filters, within 6 dB.",
 		"volume.set":        "Changes the volume of this device and mutes or unmutes its speaker.",
 		"device.state":      "Knows whether the microphones are muted, the volume, whether the speaker is muted, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength.",
 		"alarms.read":       "Sees the alarms and timers set on this device.",
 		"weather.read":      "Reads this device's weather and forecast: now, today's high and low, and the next few hours.",
+		"calendar.read":     "Reads the calendars this device shows: the titles and times of events now and in the next two weeks.",
 		"sound.upload":      "Plays sounds you upload for it on this page.",
 		"audio.play":        "Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm).",
 	}

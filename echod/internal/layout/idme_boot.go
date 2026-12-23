@@ -3,7 +3,6 @@ package layout
 import (
 	"bytes"
 	"encoding/binary"
-	"os"
 	"strings"
 )
 
@@ -14,15 +13,6 @@ func mainlineRelease(release string) bool {
 	release = strings.TrimSpace(release)
 	return release != "" && !strings.HasPrefix(release, "4.")
 }
-
-func kernelRelease() string {
-	b, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-	return string(b)
-}
-
-// idmeBootArea is where Amazon keeps idme on the eMMC: the second boot partition. Amazon's kernel
-// serves it as /proc/idme; mainline has no idme driver, so it is read from here, read only.
-var idmeBootArea = "/dev/mmcblk0boot1"
 
 // parseIdme reads Amazon's idme v2 layout: "beefdeed", a version string ("2.1"), the item count as
 // a 32-bit little-endian word at 0x0c, then from 0x10 one item after another: the name in 16 bytes

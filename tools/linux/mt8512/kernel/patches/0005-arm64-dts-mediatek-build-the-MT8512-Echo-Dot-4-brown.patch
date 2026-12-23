@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] arm64: dts: mediatek: build the MT8512 Echo Dot 4 (brownie) DTBs
+
+Add mt8512-amazon-brownie.dtb (read-only flash partitions),
+mt8512-amazon-brownie-rw.dtb (2-CPU writable ubi0 overlay for UBI-locked
+flash builds), and mt8512-amazon-brownie-ram-rw.dtb (single-CPU writable
+ubi0 overlay for RAM-only RW trials) to the MediaTek arm64 DTB Makefile.
+
+---
+diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
+--- a/arch/arm64/boot/dts/mediatek/Makefile
++++ b/arch/arm64/boot/dts/mediatek/Makefile
+@@ -106,6 +106,9 @@
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8395-radxa-nio-12l-8-hd-panel.dtbo
+ mt8395-radxa-nio-12l-8-hd-panel-dtbs := mt8395-radxa-nio-12l.dtb mt8395-radxa-nio-12l-8-hd-panel.dtbo
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8395-radxa-nio-12l-8-hd-panel.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8512-amazon-brownie.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8512-amazon-brownie-rw.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8512-amazon-brownie-ram-rw.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-pumpkin.dtb
+ 
+ # Device tree overlays support

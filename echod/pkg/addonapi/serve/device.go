@@ -126,9 +126,26 @@ func (s *Server) nearMissFlush() {
 	}
 }
 
-// Button is a press of one of the device's buttons, for the add-ons granted buttons.
-func (s *Server) Button(b addonapi.ButtonEvent) {
-	s.emitWith(addonapi.CapButtons, addonapi.EventButton, b)
+// Button is a press of one of the device's buttons, for the add-ons granted buttons. claimant is the
+// add-on the device left the press to (buttons.claim), or "": it is told the press with Claimed, even
+// when it was not granted buttons, and the others are told it without.
+func (s *Server) Button(b addonapi.ButtonEvent, claimant string) {
+	b.Claimed = false
+	s.mu.Lock()
+	var ids []string
+	for id, a := range s.addons {
+		if id != claimant && a.grant.Has(addonapi.CapButtons) {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.Emit(id, addonapi.EventButton, b)
+	}
+	if claimant != "" {
+		b.Claimed = true
+		s.Emit(claimant, addonapi.EventButton, b)
+	}
 }
 
 // DeviceStateChanged is the device's state after a field of it changed, for the add-ons granted

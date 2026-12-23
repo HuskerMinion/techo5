@@ -85,6 +85,7 @@ type wakeCrossing struct {
 	probability float32
 	cutoff      float32
 	at          time.Time
+	ended       time.Time // when the word itself ended, for a local engine that says (Amazon's); zero otherwise
 	addon       bool
 	endSample   uint64
 	tail        bool
@@ -112,8 +113,10 @@ type preOpenedAudio struct {
 
 // WakeCrossed records the score and cutoff slot crossed its threshold at, so the turn that opens a
 // moment later (after any nearest-device or command-word wait) can report them to Home Assistant.
-func (v *Voice) WakeCrossed(slot int, probability, cutoff float64, at time.Time) {
-	v.turn.wakeCrossed(slot, probability, cutoff, at)
+// ended is when the word ended, or zero when the engine does not say: the turn's audio starts there
+// where it would otherwise reach back a fixed time.
+func (v *Voice) WakeCrossed(slot int, probability, cutoff float64, at, ended time.Time) {
+	v.turn.wakeCrossed(slot, probability, cutoff, at, ended)
 }
 
 // WakeCrossedAddon records a wake1 add-on detection for slot with its exact monotonic history
@@ -129,7 +132,7 @@ func (v *Voice) DropWakeCrossing(slot int, token uint64) {
 	v.turn.dropWakeCrossing(slot, token)
 }
 
-func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at time.Time) {
+func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at, ended time.Time) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
 	if c.crossings == nil {
@@ -139,6 +142,7 @@ func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at tim
 		probability: float32(probability),
 		cutoff:      float32(cutoff),
 		at:          at,
+		ended:       ended,
 	}
 }
 

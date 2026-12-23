@@ -332,19 +332,19 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 	s := d.cfg
 	d.mu.Unlock()
 
-	var frame segclock.Frame
+	var f segclock.Face
+	var v byte
 	wait := idle
 	if s.on {
 		tm, al := d.timers(now), d.alarms(now)
-		var f segclock.Face
 		f, wait = face(now, s.clock24, tm, al)
 		// A fraction is known only from a reading, and only while adaptive brightness is on and there is
 		// a sensor: step forgets it otherwise.
 		frac, known := d.light.fraction()
 		adaptive := s.adaptive && known
 		ringing := tm.ringing || al.ringing
-		v, fading := d.fade.level(level(s.level, d.quiet(now), adaptive, frac, ringing), now, ringing)
-		frame = f.Frame(v)
+		var fading bool
+		v, fading = d.fade.level(level(s.level, c.MinLevel(), d.quiet(now), adaptive, frac, ringing), now, ringing)
 		if fading {
 			wait = min(wait, fadeTick)
 		}
@@ -352,13 +352,13 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 		// Turned on again, it comes on at its level rather than fading up to it.
 		d.fade = fade{}
 	}
-	d.write(c, frame)
+	d.write(c, f, v)
 	return wait
 }
 
 // write shows f, saying once that the readout cannot be written, and once that it can again.
-func (d *Display) write(c *segclock.Clock, f segclock.Frame) {
-	err := c.Show(f)
+func (d *Display) write(c *segclock.Clock, f segclock.Face, level byte) {
+	err := c.ShowFace(f, level)
 	switch {
 	case err != nil && !d.failing:
 		slog.Warn("clock display: writing the readout failed; not said again until a write works",
@@ -437,10 +437,11 @@ func countdown(left time.Duration) (string, time.Duration) {
 	return fmt.Sprintf("%2d%02d", h, m), left - time.Duration(s/60*60-1)*time.Second
 }
 
-// level is the value lit LEDs are written at. The brightness set, as a share of the driver's full scale,
+// level is the brightness of lit LEDs. The brightness set, as a share of the driver's full scale,
 // is the most it can be; quiet hours and the room's light (fraction, when adaptive) each dim it, and the
-// dimmer of the two is taken. Nothing dims a readout that shows something ringing.
-func level(percent int, quiet, adaptive bool, fraction float64, ringing bool) byte {
+// dimmer of the two is taken. The room dims it to least and no further. Nothing dims a readout that shows
+// something ringing.
+func level(percent, least int, quiet, adaptive bool, fraction float64, ringing bool) byte {
 	ceiling := max((percent*255+50)/100, 1)
 	v := ceiling
 	if !ringing {
@@ -448,7 +449,7 @@ func level(percent int, quiet, adaptive bool, fraction float64, ringing bool) by
 			v = min(v, max(quietMin, int(math.Round(float64(ceiling)*quietScale))))
 		}
 		if adaptive {
-			v = min(v, adaptiveLevel(ceiling, fraction))
+			v = min(v, adaptiveLevel(ceiling, least, fraction))
 		}
 	}
 	return byte(min(v, 255))

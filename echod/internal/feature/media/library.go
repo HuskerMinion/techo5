@@ -77,7 +77,7 @@ func viaLibrary(url string, wanted func() bool) error {
 	if err != nil {
 		return errors.New("this device does not know its own player id")
 	}
-	slog.Info("media: handing a stream this device cannot decode to the music library", "url", url)
+	slog.Info("media: handing a stream this device cannot decode to the music library", "url", safeURL(url))
 	ctx, cancel := context.WithTimeout(context.Background(), libraryWait+20*time.Second)
 	defer cancel()
 	c := musicassistant.Client{URL: m.URL, Token: m.Token}
@@ -134,6 +134,6 @@ func (p *Player) handOff(url string, wanted func() bool) {
 			p.OnUnplayable.Emit(url)
 		}
 	case err != nil && !errors.Is(err, errOvertaken):
-		slog.Warn("media: the music library did not play it either", "url", url, "err", err)
+		slog.Warn("media: the music library did not play it either", "url", safeURL(url), "err", safeErr(err, url))
 	}
 }
