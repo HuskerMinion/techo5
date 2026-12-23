@@ -2140,9 +2140,9 @@ touch before a new answer does not count for its `answer.call`.
 With `answer.control` beside `answer.entities` and `screen`, the add-on's page can have switches that work.
 It answers once Home Assistant has run the action; the new state comes as an `answer.state`. It is for 5
 seconds after somebody touched one of the add-on's blocks on this device's screen (`touch`, `change`), and
-`busy` at any other time: an add-on does nothing with an answer by itself. A touch belongs to the last
-answer, and only on a block that was set or patched after that answer came: one on what is still drawn for
-the answer before counts for neither. `ask` is that answer's number (`busy` otherwise). So set the page
+`busy` at any other time: an add-on does nothing with an answer by itself. A touch counts for the
+last answer, and only on a block that was set or patched after that answer came: one on what is still drawn
+for the answer before counts for neither. `ask` is that answer's number (`busy` otherwise). So set the page
 anew for each answer, also one about the same entities, and each needs a new touch. `entity` is one
 `answer.entities` named (`denied` otherwise), while the answer is followed (`unavailable` otherwise), also
 for an automation's answer.
@@ -2196,8 +2196,8 @@ most 200 characters and a list at most 16 values.
 `answer light.example sensor.example_temperature` is an answer about two entities, and
 `answer state sensor.example_temperature 21.5 {"device_class": "temperature", "unit_of_measurement": "°C"}`
 what one of them says. An `"area"` among them is its room. An `answer.call` is checked for its touch,
-answer, entity and action and logged, and changes nothing; an answer never runs out
-there: the next `answer state` is yours to type.
+answer, entity and action, then logged, and changes nothing: the next `answer state` is yours to type. An
+answer never runs out there.
 
 ## Stage 3: Home Assistant
 
