@@ -165,8 +165,10 @@ type avrcpReader struct {
 	mu   sync.Mutex
 	addr string
 	src  keySource
-	// opened is when the speaker's node was opened, and hasPause whether it has sent a Pause since
+	// out is the speaker the stream plays to, with or without its node, and opened when it became that
+	// or its node was opened, whichever is later. hasPause is whether it has sent a Pause since
 	// (avrcpPlayKey).
+	out      string
 	opened   time.Time
 	hasPause bool
 }
@@ -179,6 +181,9 @@ func (r *avrcpReader) means(a avrcpAction) avrcpAction {
 	case avrcpPause:
 		r.hasPause = true
 	case avrcpPlay:
+		if r.opened.IsZero() {
+			return avrcpPlay // the stream has only just opened: the speaker's own Play as it connects
+		}
 		return avrcpPlayKey(avrcpPlaying(), r.hasPause, time.Since(r.opened))
 	}
 	return a
@@ -233,8 +238,12 @@ func (f *Feature) avrcpFor(d *bluez.Device) {
 			r.src, r.addr = nil, ""
 		}
 		if d == nil {
+			r.out, r.opened, r.hasPause = "", time.Time{}, false
 			return
 		}
+	}
+	if !strings.EqualFold(r.out, d.Address) {
+		r.out, r.opened, r.hasPause = d.Address, time.Now(), false
 	}
 	if r.src != nil {
 		return
