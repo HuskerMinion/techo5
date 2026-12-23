@@ -46,6 +46,8 @@ cd techo5
 The installer talks to the clock with [mtkclient](https://github.com/bkerler/mtkclient) by bkerler. Put the
 version I used in its own Python environment:
 
+On Debian or Ubuntu, run `sudo apt install python3-venv` first.
+
 ```
 python3 -m venv ~/mtk-venv
 . ~/mtk-venv/bin/activate
@@ -68,15 +70,17 @@ the next restart:
 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
 ```
 
-**On Windows**, build in WSL first:
+**On Windows**, build in WSL first. Clone the repository inside WSL too, and run this there:
 
 ```
 python3 tools/install-sparrow.py --build-only
 ```
 
-It prints where the image is, a file called `techo5-system-sparrow-<version>.img`. Then add
-`--system <that file>` to both install commands in step 3. On Linux you skip this, and the installer builds
+It prints where the image is, a file called `techo5-system-sparrow-<version>.img`. Copy it
+into your Windows `techo5` folder, then add `--system <that file>` to both install commands in step 3. On Linux you skip this, and the installer builds
 the image as it goes.
+
+Want to build Bluetooth too? Read [Bluetooth](#bluetooth) before you build.
 
 ## Step 2: Learn to catch the clock
 

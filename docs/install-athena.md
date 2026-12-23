@@ -67,14 +67,14 @@ It checks the unit, the screen, the images and the speaker tuning, and writes no
 ## Step 4: Install
 
 ```
-python3 tools/install-athena.py --name Kitchen --wifi MyNetwork --ssh-key ~/.ssh/id_ed25519.pub
+python3 tools/install-athena.py --name Kitchen --wifi MyNetwork
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--name` | The name in Home Assistant. Left out, a unit that has one keeps it; otherwise it asks. |
 | `--wifi` | Your network. It asks for the passphrase. Left out, the unit takes what Fire OS saved, or you pick one on its screen. |
-| `--ssh-key` | Your SSH public key. It also turns SSH on, on a first install. |
+| `--ssh-key ~/.ssh/id_ed25519.pub` | Optional. Your SSH public key, if you have one. It also turns SSH on, on a first install. |
 
 It takes the images from the latest release and checks them against the release's signed manifest. It
 backs up the unit, then asks you to type `ERASE`. Nothing is written before that. Writing is silent and

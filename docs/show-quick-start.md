@@ -28,7 +28,7 @@ The unlocks aren't my work. R0rt1z2 and others did them on XDA, and their thread
 Got a new Show? Check the thread for which firmware can be unlocked before it reaches the internet. An
 update can close the door.
 
-On a Show 5 2nd gen, use amonet v2.0.1 or newer. An older one looks like it worked, but the bootloader
+On a Show 5 2nd gen, use amonet v2.0.1. An older one looks like it worked, but the bootloader
 stays locked. You won't find out until the installer gets refused.
 
 When the unlock is done, the Show boots into TWRP. That's where you want it.
@@ -64,9 +64,9 @@ download, installs TECHO5 and waits for the first boot. It tells you what it's d
 Hang on to the `backups` folder it makes. Your Show's backup is in there, and so is the key Home
 Assistant needs.
 
-On Linux it might say it can't open the serial console. It'll tell you the fix, usually joining the
-`dialout` group or stopping ModemManager. You can do that in another window and the install keeps
-going.
+On Linux it checks the serial console before it changes anything. If it says you're not in the `dialout`
+group, answer `n`, add yourself, log out and back in, and run it again. If it's only ModemManager, stop it in
+another window and answer `y`.
 
 When it's done, the Show walks you through a short first run on its own screen. Then the clock comes up.
 

@@ -108,6 +108,7 @@ It asks for the password, replaces the saved networks, restarts the Show and tel
 ## By hand
 
 These are the installer's steps, typed. Your Show has to run the LineageOS build above. **Step 4 erases it.**
+Keep it on mains power the whole time.
 
 On Windows, use Git Bash and run `export MSYS_NO_PATHCONV=1` first. If more than one device is plugged in, check
 `adb devices -l` so you're sure which one you mean.
@@ -192,6 +193,17 @@ sync
 ```
 
 The last value it prints is the key for Home Assistant. Keep it.
+
+Did you build the boot image with your own key? Run these too, or SSH stops when TECHO5 starts. Skip the
+`printf` line if the Show already has a `state.json`:
+
+```
+mkdir -p -m 700 /data/misc/techo5/ssh
+cp /root/.ssh/authorized_keys /data/misc/techo5/ssh/authorized_keys
+chmod 600 /data/misc/techo5/ssh/authorized_keys
+printf '{"security":{"ssh":true}}\n' > /data/misc/techo5/state.json
+sync
+```
 
 ### 6. Start TECHO5
 
@@ -359,7 +371,12 @@ tail -100 /data/techo5-linux/rescue.log
 A 2nd gen Show 5 (`cronos`) running TECHO5 on 4.9 can move to TECHO5's own Linux 6.18 kernel with
 `tools/install-cronos618.py` (hardware video and the GPU, the same TECHO5 otherwise). The 4.9 system
 stays on the unit beside it, and the installer keeps the unit's 4.9 boot image in its backup folder
-(`backups/<serial>/way-back-4.9.img`) and on the unit, so there are always ways back:
+(`backups/<serial>/way-back-4.9.img`) and on the unit, so there are always ways back.
+
+SSH has to be on first, with your key. Install with `--ssh-key`, or send your key from Home Assistant with
+`ssh_keys` and turn on the SSH switch. This installer's own `--ssh-key` takes the private key.
+
+The ways back:
 
 - **From 6.18, any time:** `techo5 tools kernel restore --to-4.9`. The unit restarts into its 4.9
   system and remembers that you chose 4.9: no update moves it to 6.18 by itself.
@@ -376,7 +393,7 @@ stays on the unit beside it, and the installer keeps the unit's 4.9 boot image i
   prints a `--finish-choice` command: run it once the unit is on 6.18, and it clears the choice after
   checking that it is the same unit.
 - **During the install, before the switch or while 4.9 still answers:**
-  `python3 tools/install-cronos618.py --host <address> --abort`.
+  `python3 tools/install-cronos618.py --host <address> --ssh-key ~/.ssh/<your key> --abort`.
 
 On 6.18, "restart into recovery" or "into the bootloader" is a plain restart.
 
@@ -440,7 +457,7 @@ before the system starts, does not fix itself. Then:
    Use `fastboot continue`, not `fastboot reboot`: on this bootloader a reboot lands in fastboot again.
    If that image is missing, `backups/<serial>/boot-p9-full.img` (the whole 16 MiB partition, kept by the
    installer) works the same way.
-4. Once 4.9 answers on the network: `python3 tools/install-cronos618.py --host <address> --abort`, so
+4. Once 4.9 answers on the network: `python3 tools/install-cronos618.py --host <address> --ssh-key ~/.ssh/<your key> --abort`, so
    the unit's records say it is on 4.9 again.
 
 If fastboot does not come up at all, the unlock's own recovery (see

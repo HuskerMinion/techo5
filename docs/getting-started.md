@@ -139,8 +139,8 @@ That's it. Photos, weather, cameras, music and the night settings are in **[Sett
 Updates come through Home Assistant's update card. They're signed, and the device checks the signature.
 
 Most devices keep the old version, and go back to it by themselves if the new one doesn't come up. If you
-notice a problem later, press **Roll back** in Home Assistant. Some Dots, the Echo 4 and the Echo Pop only have
-room for one version while Fire OS is kept, so there's nothing to go back to. Their guides say so.
+notice a problem later, press **Roll back** in Home Assistant. Some Dots only have room for one version
+while Fire OS is kept, so there's nothing to go back to. Their guides say so.
 
 **Install updates automatically** installs new releases between 2 and 5 AM, when nothing is playing. It's off
 until you turn it on. Leave **Update channel** on *stable* unless you want test builds.
