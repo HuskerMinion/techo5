@@ -256,6 +256,7 @@ type Display struct {
 
 	view      voice.State
 	viewAt    time.Time
+	reviewPage int // the finished answer page being read, under mu
 	turnBegan time.Time // when the current or most recent voice turn started (addonPageInTurn)
 	volume    int
 	volAt     time.Time
@@ -1212,6 +1213,9 @@ func (d *Display) changed(s voice.State) {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
+	if s.Phase != "idle" || d.view.Reply != s.Reply {
+		d.reviewPage = 0
+	}
 	d.view = s
 	d.viewAt = now
 	// A question about the weather brings the forecast page up once the answer is done, for a
@@ -1952,6 +1956,10 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// An add-on's card over the clock: its chips, the way to its page, and a swipe to put it away.
 	if d.addonCardGesture(g) {
+		return
+	}
+	// A finished Classic answer takes sideways swipes to review its pages. A tap still dismisses it.
+	if d.reviewAnswerGesture(g, now) {
 		return
 	}
 	// An add-on home face: edge swipes keep opening the sheet, drawer and dashboard as on the clock;
@@ -3326,6 +3334,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Lock()
 	on, view, at := d.on, d.view, d.viewAt
+	reviewPage := d.reviewPage
 	volume, volAt, volFollowed := d.volume, d.volAt, d.volFollowed
 	touched := d.touchedAt
 	d.mu.Unlock()
@@ -3520,7 +3529,7 @@ func (d *Display) frame() (next time.Duration) {
 		return 80 * time.Millisecond
 	}
 
-	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call}
+	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call, reviewPage: reviewPage}
 	s.atDoor = call.Phase != phone.Idle && doorbell.Get().AtDoor(now)
 	s.callBar = callBarOn(call)
 	s.snooze = config.Get().Alarms.Snooze()
@@ -4158,4 +4167,33 @@ func (d *Display) frame() (next time.Duration) {
 		return d.calmNext
 	}
 	return activeFrame
+}
+
+// reviewAnswerGesture uses the last rendered page count, only while a finished Classic answer is up.
+// A swipe restarts the configured answer timeout so reading cannot be cut short by an old deadline.
+func (d *Display) reviewAnswerGesture(g touch.Gesture, now time.Time) bool {
+	if g.Kind != touch.SwipeLeft && g.Kind != touch.SwipeRight {
+		return false
+	}
+	if d.r == nil || !d.answerUp(now) {
+		return false
+	}
+	pages := int(d.r.reviewPages.Load())
+	if pages <= 1 {
+		return false
+	}
+	d.mu.Lock()
+	if d.view.Phase != "idle" || d.quiet || now.Before(d.weatherUntil) || now.Sub(d.viewAt) >= linger() {
+		d.mu.Unlock()
+		return false
+	}
+	step := 1
+	if g.Kind == touch.SwipeRight {
+		step = -1
+	}
+	d.reviewPage = max(0, min(d.reviewPage+step, pages-1))
+	d.viewAt = now
+	d.mu.Unlock()
+	d.wake()
+	return true
 }
