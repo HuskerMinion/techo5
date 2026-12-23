@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/redact"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -158,7 +159,7 @@ func receive(from, key string, load func(context.Context) (*image.RGBA, *image.R
 		}
 		if err != nil {
 			// The page's own stand-in is what a song without a picture gets, and so does this one.
-			slog.Info("receiver cover", "from", from, "err", err)
+			slog.Info("receiver cover", "from", from, "err", redact.URLSecrets(err.Error()))
 			return
 		}
 		slog.Info("receiver cover", "from", from, "shown", art != nil)
