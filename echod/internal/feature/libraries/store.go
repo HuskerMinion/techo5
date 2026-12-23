@@ -273,11 +273,14 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		m.states[lib.ID] = prevState
 		m.mu.Unlock()
 		m.pool.drop(lib.ID) // nothing dialed with the settings that did not stay
+		if prevState != addonapi.LibraryOK {
+			m.pool.unreachable(lib.ID, nil) // drop stopped the looks
+		}
 		return View{}, err
 	}
-	if moved {
+	if moved || prevState != addonapi.LibraryOK {
 		// The add-ons using it close what they opened under the old settings (serve re-checks
-		// UseFolder).
+		// UseFolder), and hear that it is back when it was unreachable (a new password).
 		m.notifyLibraryUsers(lib.ID)
 	}
 	slog.Info("libraries: updated", "id", lib.ID)

@@ -194,6 +194,7 @@ func newEmptyManager(opts Options) *Manager {
 		lib, ok := m.libs[id]
 		return lib, ok
 	}
+	m.pool.look = m.lookAgain
 	m.cache = newFileCache(cacheOptions{
 		dir:       cacheDir,
 		viewsDir:  viewsDir,
@@ -205,6 +206,20 @@ func newEmptyManager(opts Options) *Manager {
 		chmod:     opts.Chmod,
 	})
 	return m
+}
+
+// lookAgain asks an unreachable library's share for its folder; the pool records what comes of it.
+func (m *Manager) lookAgain(id string) {
+	lib, ok := m.pool.current(id)
+	if !ok {
+		return // removed
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.opTimeout)
+	defer cancel()
+	_ = m.pool.do(ctx, lib, func(e *poolEntry) error {
+		_, err := e.share.Stat(ctx, lib.Folder)
+		return err
+	})
 }
 
 // Close closes all pooled share connections.

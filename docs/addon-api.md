@@ -2252,6 +2252,10 @@ goes unreachable or comes back, or the owner picks or removes a folder):
 {"use": "roms", "state": "unreachable", "name": "NAS games"}
 ```
 
+While a share is unreachable the device tries it again every minute, so an add-on can wait for this
+event instead of asking. It waits longer, up to ten minutes, while the share answers but fails again within
+a minute, and it does not repeat a sign-in the share refused.
+
 ### Data socket (`files.sock`)
 
 File bytes are read over a separate Unix stream socket, `/run/techo5-addons/<id>/files.sock`, created
