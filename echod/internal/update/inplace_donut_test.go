@@ -55,8 +55,8 @@ func TestOnlyTheCrumpetUpdatesInPlace(t *testing.T) {
 }
 
 // The crumpet's second update, with the sizes measured on one after its first, and a second large program
-// (techo5-librespot) changed as well as the daemon: it fits once the other slot is emptied, which the three
-// quarters counted elsewhere would not say.
+// (techo5-librespot) changed as well as the daemon: it fits once the other slot is emptied, which three
+// quarters, counted everywhere once, would not say.
 func TestTheCrumpetsSecondUpdateFits(t *testing.T) {
 	set(t, &inPlaceBoard, inPlaceBoard)
 	set(t, &inPlaceSuffix, inPlaceSuffix)
