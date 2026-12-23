@@ -6,7 +6,7 @@ About one of 100 screen starts on checkers gave no frame, and the screen
 stayed dark until the next off and on. Enabling the mutex late avoids it on
 a warm start, but after boot or a reset the path still starts at once. So
 check after each start that lines come out of the RDMA. If not, stop the DSI,
-take the OVL and the RDMA back to idle and start again, up to three times.
+take the whole path back to idle and start again, up to three times.
 
 Origin: TECHO5 checkers 6.18 screen trials 1 to 3 (2026-12-22)
 Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
@@ -21,7 +21,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #include "mtk_drm_drv.h"
  #include "mtk_gem.h"
  #include "mtk_plane.h"
-@@ -456,6 +457,56 @@
+@@ -456,6 +457,73 @@
  	}
  }
  
@@ -61,18 +61,35 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	return false;
 +}
 +
-+/* The output has stopped: take the path back to idle for another start. */
++/*
++ * The output has stopped: take the path back to idle for another start. The
++ * parts between OVL and RDMA have no reset, so turn all of them off and on, as
++ * a full stop and start does.
++ */
 +void mtk_crtc_output_reset(struct drm_crtc *crtc)
 +{
 +	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 +	struct device *ovl = mtk_crtc_comp_dev(mtk_crtc, DDP_COMPONENT_OVL0);
 +	struct device *rdma = mtk_crtc_comp_dev(mtk_crtc, DDP_COMPONENT_RDMA0);
++	int i, n;
++
++	if (!mtk_crtc->enabled)
++		return;
 +
 +	mtk_mutex_disable(mtk_crtc->mutex);
 +	if (ovl)
 +		mtk_ovl_reset(ovl);
 +	if (rdma)
 +		mtk_rdma_reset(rdma);
++
++	/* up to the DSI, which the caller handles */
++	for (n = 0; n < mtk_crtc->ddp_comp_nr; n++)
++		if (mtk_crtc->ddp_comp[n]->id == DDP_COMPONENT_DSI0)
++			break;
++	for (i = 0; i < n; i++)
++		mtk_ddp_comp_stop(mtk_crtc->ddp_comp[i]);
++	for (i = 0; i < n; i++)
++		mtk_ddp_comp_start(mtk_crtc->ddp_comp[i]);
 +}
 +
  static void mtk_crtc_ddp_hw_fini(struct mtk_crtc *mtk_crtc)
@@ -109,7 +126,24 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  void mtk_rdma_register_vblank_cb(struct device *dev,
 --- a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
 +++ b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
-@@ -257,6 +257,15 @@
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/clk.h>
+ #include <linux/component.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -25,6 +26,8 @@
+ #define DISP_REG_OVL_INTSTA			0x0008
+ #define DISP_REG_OVL_EN				0x000c
+ #define DISP_REG_OVL_RST			0x0014
++#define DISP_REG_OVL_FLOW_CTRL_DBG		0x0240
++#define OVL_FLOW_IDLE					GENMASK(1, 0)
+ #define DISP_REG_OVL_ROI_SIZE			0x0020
+ #define DISP_REG_OVL_DATAPATH_CON		0x0024
+ #define OVL_LAYER_SMI_ID_EN				BIT(0)
+@@ -257,6 +260,20 @@
  	clk_disable_unprepare(ovl->clk);
  }
  
@@ -118,8 +152,13 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +{
 +	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
 +
++	u32 val;
++
 +	writel(0x1, ovl->regs + DISP_REG_OVL_RST);
 +	writel(0x0, ovl->regs + DISP_REG_OVL_RST);
++	if (readl_poll_timeout(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG, val,
++			       val & OVL_FLOW_IDLE, 10, 20000))
++		dev_warn(dev, "reset timed out, state 0x%x\n", val);
 +}
 +
  void mtk_ovl_start(struct device *dev)
@@ -187,7 +226,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_ENGINE_EN,
 --- a/drivers/gpu/drm/mediatek/mtk_dsi.c
 +++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
-@@ -805,18 +805,48 @@
+@@ -805,18 +805,52 @@
  	}
  }
  
@@ -215,8 +254,11 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	mtk_dsi_set_cmd_mode(dsi);
 +	if (readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY), 100, 50000))
 +		dev_warn(dsi->host.dev, "still busy before the restart\n");
-+	mtk_crtc_output_reset(dsi->encoder.crtc);
++	mtk_dsi_clk_hs_mode(dsi, 0);
 +	mtk_dsi_reset_engine(dsi);
++	mtk_dsi_set_interrupt_enable(dsi);
++	mtk_crtc_output_reset(dsi->encoder.crtc);
++	usleep_range(1000, 3000);
 +	mtk_dsi_video_start(dsi);
 +}
 +
@@ -230,7 +272,8 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	mtk_dsi_lane_ready(dsi);
 +	mtk_dsi_video_start(dsi);
 +
-+	while (dsi->encoder.crtc && !mtk_crtc_output_running(dsi->encoder.crtc)) {
++	while ((dsi->mode_flags & MIPI_DSI_MODE_VIDEO) && dsi->encoder.crtc &&
++	       !mtk_crtc_output_running(dsi->encoder.crtc)) {
 +		if (tries++ == 3) {
 +			dev_err(dsi->host.dev, "no picture after 3 restarts\n");
 +			break;
