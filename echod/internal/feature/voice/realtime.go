@@ -161,14 +161,28 @@ type rtTurn struct {
 	tools  map[string]mcp.Tool
 	token  string // Home Assistant's, for its tools' calls
 	cap    *time.Timer
-	saying strings.Builder
-	spoke  bool // audio of the answer has gone to the reply
+	saying strings.Builder // the words of the item being said
+	said   string          // the words of the items before it (itemSaid)
+	over   bool            // the answer is over (finish): what still comes of its words is not the next one's
+	spoke  bool            // audio of the answer has gone to the reply
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
 	// day is the local date the model was last told (nowtext.Day), under the backend's mu: a follow-up
 	// in the same session after midnight tells it the new one (End, #1089).
 	day string
+}
+
+// words is the answer's words so far, every item of it, under the backend's mu.
+func (t *rtTurn) words() string {
+	return strings.TrimSpace(t.said + " " + strings.TrimSpace(t.saying.String()))
+}
+
+// itemSaid is an item of the answer said whole, under the backend's mu: "Let me check." before a call is
+// one, and what is said after the call is another that follows it, not one in its place.
+func (t *rtTurn) itemSaid() {
+	t.said = t.words()
+	t.saying.Reset()
 }
 
 type rtSession interface {
@@ -432,6 +446,10 @@ func (r *rtBackend) End() error {
 		}
 		r.mu.Unlock()
 	}
+	// The next words are the next answer's: until this is asked for, any that come are still the last one's.
+	r.mu.Lock()
+	t.over = false
+	r.mu.Unlock()
 	return t.sess.EndOfSpeech()
 }
 
@@ -486,17 +504,22 @@ func (r *rtBackend) pump(t *rtTurn) {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
-		case realtime.Saying:
+		case realtime.Saying, realtime.Said:
 			r.mu.Lock()
+			if t.over {
+				// Gemini's words can come after the end of their turn: the answer has been told, and
+				// these alone would take its place on the screen, and start the next one.
+				r.mu.Unlock()
+				continue
+			}
+			if e.Kind == realtime.Said {
+				t.saying.Reset()
+			}
 			t.saying.WriteString(e.Text)
-			said := strings.TrimSpace(t.saying.String())
-			r.mu.Unlock()
-			r.postFor(t, event{kind: evReplyProgress, text: said})
-		case realtime.Said:
-			r.mu.Lock()
-			t.saying.Reset()
-			t.saying.WriteString(e.Text)
-			said := strings.TrimSpace(t.saying.String())
+			if e.Kind == realtime.Said {
+				t.itemSaid()
+			}
+			said := t.words()
 			r.mu.Unlock()
 			r.postFor(t, event{kind: evReplyProgress, text: said})
 		case realtime.Audio:
@@ -515,6 +538,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
 			t.send.Unlock()
 		case realtime.Calls:
+			r.mu.Lock()
+			t.itemSaid()
+			r.mu.Unlock()
 			// Every call of the response is answered (each was, as it came): one request to go on.
 			t.send.Lock()
 			_ = t.sess.Continue()
@@ -541,7 +567,8 @@ func (r *rtBackend) pump(t *rtTurn) {
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
 	r.mu.Lock()
-	said := strings.TrimSpace(t.saying.String())
+	said := t.words()
+	t.said, t.over = "", true
 	t.saying.Reset()
 	spoke := t.spoke
 	t.spoke = false
