@@ -131,8 +131,8 @@ if [ "$dboard" = checkers618 ]; then
   etc/techo5/kernel-build in MODULES_TGZ (the kernel's id)"
 	fi
 	[ -z "$missing" ] || { echo "the checkers618 image has no optional parts; missing:$missing" >&2; exit 1; }
-	grep -qa h264_mp4toannexb "$bin/techo5-ffmpeg-arm64" ||
-		{ echo "bin/techo5-ffmpeg-arm64 has no h264_mp4toannexb filter, so hardware video would not play: build it again with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
+	grep -qa h264_mp4toannexb "$bin/techo5-ffmpeg-arm64" && grep -qa hevc_mp4toannexb "$bin/techo5-ffmpeg-arm64" ||
+		{ echo "bin/techo5-ffmpeg-arm64 has no h264_mp4toannexb or hevc_mp4toannexb filter, so hardware video would not play: build it again with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
 fi
 
 # t5_checkers_parts TARBALL: the finished checkers618 image holds every part, else it is removed and the build
@@ -186,9 +186,11 @@ PY
 		grep -qxF -- "$f" <<<"$list" || missing="$missing $f"
 	done <<<"$mesa"
 	[ -z "$missing" ] || { echo "the built checkers618 image lacks:$missing" >&2; rm -f "$1"; exit 1; }
-	{ tar -xzOf "$1" ./usr/local/bin/techo5-ffmpeg64 2>/dev/null || tar -xzOf "$1" usr/local/bin/techo5-ffmpeg64; } |
-		grep -ac h264_mp4toannexb >/dev/null ||
-		{ echo "the built checkers618 image's techo5-ffmpeg64 has no h264_mp4toannexb filter: build bin/techo5-ffmpeg-arm64 again with tools/linux/build-ffmpeg-arm64.sh" >&2; rm -f "$1"; exit 1; }
+	for f in h264_mp4toannexb hevc_mp4toannexb; do
+		{ tar -xzOf "$1" ./usr/local/bin/techo5-ffmpeg64 2>/dev/null || tar -xzOf "$1" usr/local/bin/techo5-ffmpeg64; } |
+			grep -ac "$f" >/dev/null ||
+			{ echo "the built checkers618 image's techo5-ffmpeg64 has no $f filter: build bin/techo5-ffmpeg-arm64 again with tools/linux/build-ffmpeg-arm64.sh" >&2; rm -f "$1"; exit 1; }
+	done
 }
 
 [ -n "$HOST" ] || [ -n "$KEEP" ] || { echo "HOST is not set: HOST=<the device's address> $0 ..., or $0 --out rootfs.tar.gz" >&2; exit 1; }

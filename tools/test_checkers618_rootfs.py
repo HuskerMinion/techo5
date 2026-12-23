@@ -373,6 +373,11 @@ class CheckersBuild(unittest.TestCase):
         r = self.stops("h264_mp4toannexb")
         self.assertIn("tools/linux/build-ffmpeg-arm64.sh", r.stderr)
         self.assertNotIn("== building", r.stdout)
+        # one of the two is not enough
+        (self.t.root / "bin/techo5-ffmpeg-arm64").write_bytes(ELF64 + b"h264_mp4toannexb\0")
+        r = self.stops("hevc_mp4toannexb")
+        self.assertNotIn("== building", r.stdout)
+        (self.t.root / "bin/techo5-ffmpeg-arm64").write_bytes(ELF64)
         # nor does the 2nd gen's go on
         r = self.t.run("cronos618")
         self.assertNotEqual(r.returncode, 0)

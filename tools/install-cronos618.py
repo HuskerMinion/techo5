@@ -484,7 +484,8 @@ CHECKERS = Board(
     tuple('usr/share/techo5/models/%s.%s' % (m, e) for m in (
         'okay_nabu', 'hey_jarvis', 'hey_mycroft', 'alexa', 'computer', 'jarvis', 'hey_friday', 'glados', 'hal', 'marvin',
         'home_assistant') for e in ('tflite', 'json')),
-    holds=(('usr/local/bin/techo5-ffmpeg64', b'h264_mp4toannexb', 'tools/linux/build-ffmpeg-arm64.sh'),),
+    holds=tuple(('usr/local/bin/techo5-ffmpeg64', w, 'tools/linux/build-ffmpeg-arm64.sh')
+                for w in (b'h264_mp4toannexb', b'hevc_mp4toannexb')),
     rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
            'started. The way back by hand has not been proven on a 1st gen Show 5 yet: see '
            'tools/install-checkers618.py --help, and keep backups/<serial>/way-back-4.9.img (the 4.9 boot image) and '

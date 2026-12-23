@@ -76,7 +76,7 @@ class Base(base.Base):
                  CHECKERS.slot_boot + '.sha256': (sha(img) + '  boot-checkers.img\n').encode()}
         extra.update({n: b'ko' for n in MODULES})
         extra.update({n.replace('*', '26'): b'bin' for n in CHECKERS.parts})
-        extra[FFMPEG64] = b'\x7fELF h264_mp4toannexb'
+        extra[FFMPEG64] = b'\x7fELF h264_mp4toannexb hevc_mp4toannexb'
         for n in drop:
             extra.pop(n.replace('*', '26'), None)
         extra.update(replace or {})
