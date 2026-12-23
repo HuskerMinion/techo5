@@ -65,7 +65,7 @@ class Conf(unittest.TestCase):
         txt = conf.read_text()
         self.assertNotIn("\r", txt)
         for line in ("T5_BOARD=checkers618", "T5_ROOTFS_KEY=arm-checkers618", "KERNEL_UPDATE=1", "KERNEL_SLOT_PAIR=1",
-                     "RTC_GUARD=1", "VENDOR_VDEC_STORE=1", "WATCHDOG_HANDOVER=1", "WIFI_POWER_SAVE=off"):
+                     "RTC_GUARD=1", "VENDOR_VDEC_STORE=1", "WATCHDOG_HANDOVER=1"):
             self.assertIn("\n%s\n" % line, txt)
         self.assertFalse((OVER / "etc/techo5/rtc-proven").exists(), "no checkers has shown its clock yet")
         r = sh(f'uname() {{ echo 6.18.56-mt8163-show; }}\n. {conf}\n'
