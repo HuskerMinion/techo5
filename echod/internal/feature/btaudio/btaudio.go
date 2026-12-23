@@ -431,10 +431,15 @@ func (f *Feature) open(ctx context.Context) error {
 	a.Returned.Listen(func(struct{}) { f.sc.up() })
 	f.sc.up()
 	al.Changed.Listen(func(struct{}) { f.wake() })
+	// Before tryRemembered: a speaker asks what plays as it connects.
+	if err := a.OfferPlayer(f.playerAsked); err != nil {
+		slog.Warn("bluetooth: no player for a speaker's buttons", "err", err)
+	}
 	// Sound starting is when a stream that stopped under it is opened again: looked at once it has
 	// had reopenSounding to start the stream itself.
 	f.soundHeard.Do(func() {
 		speaker.Get().OnSinkSound.Listen(func(struct{}) { time.AfterFunc(reopenSounding, f.wake) })
+		media.Get().OnNowPlaying.Listen(func(struct{}) { f.wake() }) // for the speaker (playback)
 	})
 	slog.Info("bluetooth up", "address", a.Address(), "devices", len(a.Devices()))
 	return nil
@@ -646,6 +651,7 @@ func (f *Feature) refresh() {
 	} else {
 		f.avrcpFor(nil)
 	}
+	a.SetPlayback(playback(want != nil && open, avrcpPlaying()))
 	if want == nil {
 		f.mu.Lock()
 		f.refusals = 0 // whatever comes next is a new connection
