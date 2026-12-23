@@ -47,8 +47,6 @@ const (
 	refresh = 250 * time.Millisecond
 )
 
-var countdownColor = led.Color{R: 0xFF, G: 0x8C, B: 0x00}
-
 // lostAfter is how long a timer from Home Assistant may sit at zero before the device ends it itself. Its
 // finishing event crosses the same link the timer was set over, so it arrives in a moment; this is only
 // about how long to wait for one that is not coming, and being generous costs a stuck line for a while.
@@ -67,6 +65,7 @@ const ForgetGrace = time.Minute
 // Timers is every timer Home Assistant has told this device about.
 type Timers struct {
 	countdown *led.Claim
+	look      *look
 
 	// names is what is counting down and what is left of each, which is also what Home Assistant is told:
 	// the ring itself can only ever say that something is, and after a restart of Home Assistant this is
@@ -202,7 +201,7 @@ type timer struct {
 
 	// silent is a timer that only shows (timer_start_silent): it runs out without ringing, and is not
 	// saved, since what it shows is a wait in Home Assistant that a restart has ended anyway. color is
-	// the ring's, countdownColor when it is unset.
+	// the ring's, Timer countdown color when it is unset.
 	silent bool
 	color  led.Color
 
@@ -255,13 +254,14 @@ func build() *Timers {
 	// No timers yet, the state the sensor returns to when the last one ends; until something was set,
 	// Home Assistant showed it as unknown.
 	t.names.Set("")
+	t.look = newLook(t.show)
 	return t
 }
 
 func (t *Timers) Name() string { return "timers" }
 
 func (t *Timers) Entities() []esphome.Entity {
-	return []esphome.Entity{t.names, t.next.ends, t.next.label}
+	return append([]esphome.Entity{t.names, t.next.ends, t.next.label}, t.look.entities()...)
 }
 
 // Actions let Home Assistant set and cancel the device's own timers, which run and ring here with Home
@@ -445,6 +445,7 @@ func saveLocal(list []config.LocalTimer) {
 // With the clock not yet set it waits for it: a finish time read against 1970 is a timer that runs
 // for fifty years, or one that finished while the device was off taken for one still to come.
 func (t *Timers) Restore(c config.Config) {
+	t.look.restore(c.Ring)
 	if len(c.Timers.Local) == 0 {
 		return
 	}
@@ -517,7 +518,7 @@ func (t *Timers) Start(name string, d time.Duration) string {
 	return t.start(&timer{name: name, total: d}, d)
 }
 
-// StartSilent sets a timer of the device's own that only shows, in c (countdownColor when it is unset):
+// StartSilent sets a timer of the device's own that only shows, in c (Timer countdown color when it is unset):
 // at zero it leaves the ring without ringing. Home Assistant's wait for something, a device joining the
 // home say, shown on the ring; what happens when the wait runs out is Home Assistant's to say.
 func (t *Timers) StartSilent(name string, d time.Duration, c led.Color) string {
@@ -1009,7 +1010,7 @@ func (t *Timers) show() {
 	now := time.Now()
 	var next []led.Color
 	if soon := t.soonest(now); soon != nil {
-		next = frame(soon.remaining(now), soon.total, cmp.Or(soon.color, countdownColor))
+		next = t.look.frame(soon.remaining(now), soon.total, cmp.Or(soon.color, t.look.countdown.color()))
 	}
 	if slices.Equal(t.shown, next) {
 		return

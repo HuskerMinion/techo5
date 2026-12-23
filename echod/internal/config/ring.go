@@ -15,7 +15,28 @@ type Ring struct {
 
 	// Light is the appearance Home Assistant last set, so a restart comes back the way it was left.
 	Light Light `json:"light"`
+
+	// TimerCountdown is the light of a running timer, and Ringing that of anything that rings. TimerMirrored
+	// shrinks the countdown on both sides to the front, and not around the ring to segment 0.
+	TimerCountdown Shade `json:"timer_countdown"`
+	Ringing        Shade `json:"ringing"`
+	TimerMirrored  bool  `json:"timer_mirrored,omitempty"`
 }
+
+// Shade is a color and its brightness, each 0 to 1 as Home Assistant sends them, and the effect that runs in
+// it, where one can be chosen.
+type Shade struct {
+	Brightness float32 `json:"brightness"`
+	Red        float32 `json:"red"`
+	Green      float32 `json:"green"`
+	Blue       float32 `json:"blue"`
+	Effect     string  `json:"effect,omitempty"`
+}
+
+var (
+	DefaultTimerCountdown = Shade{Brightness: 1, Red: 1, Green: 140.0 / 255}
+	DefaultRinging        = Shade{Brightness: 1, Red: 1, Green: 64.0 / 255, Effect: "Pulse"}
+)
 
 // Light is the ring light's own state. It is one thing rather than six settings: an appearance is
 // chosen all at once, so it is saved and restored all at once. Brightness and the channels are 0 to
@@ -57,6 +78,9 @@ func defaultRing() Ring {
 		Trouble:  DefaultTrouble,
 		Muted:    DefaultRingMuted,
 		Light:    Light{Brightness: DefaultBrightness, Red: 1, Green: 1, Blue: 1},
+
+		TimerCountdown: DefaultTimerCountdown,
+		Ringing:        DefaultRinging,
 	}
 }
 
@@ -81,6 +105,18 @@ func (w RingWriter) NoWaitWalk(v bool) error {
 // Light saves the whole appearance at once, since that is how it is set.
 func (w RingWriter) Light(v Light) error {
 	return w.st.Update(func(c *Config) { c.Ring.Light = v })
+}
+
+func (w RingWriter) TimerCountdown(v Shade) error {
+	return w.st.Update(func(c *Config) { c.Ring.TimerCountdown = v })
+}
+
+func (w RingWriter) Ringing(v Shade) error {
+	return w.st.Update(func(c *Config) { c.Ring.Ringing = v })
+}
+
+func (w RingWriter) TimerMirrored(v bool) error {
+	return w.st.Update(func(c *Config) { c.Ring.TimerMirrored = v })
 }
 
 // RingEffectsNone reports whether every ring effect the device offers is None, which is how somebody
