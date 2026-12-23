@@ -33,6 +33,12 @@ type Light struct {
 	Effect string
 }
 
+// DefaultLight is the light until SetLight sets another, so a ring that starts before the settings are
+// restored is seen as well as heard.
+var DefaultLight = Light{Color: led.Color{R: 0xFF, G: 0x40}, Effect: led.EffectPulse}
+
+func init() { bell.light = DefaultLight }
+
 // Content is what to give a claim on the ring for this light: nothing for the zero Light.
 func (l Light) Content() led.Content {
 	switch {

@@ -329,10 +329,25 @@ func TestRingOwnLength(t *testing.T) {
 	stop()
 }
 
+// A ring that starts before anything set its light shows the default one, not a dark ring.
+func TestARingBeforeAnyLightIsSetShowsTheDefault(t *testing.T) {
+	rm := quietBell(t, time.Minute)
+	stop := Start("alarm", "", nil, func() {})
+	stop()
+	waitFor(t, "the light to go out", func() bool {
+		rm.mu.Lock()
+		defer rm.mu.Unlock()
+		return slices.Equal(rm.shines, []Light{DefaultLight, {}})
+	})
+	if DefaultLight.Content().Effect == "" {
+		t.Error("the default light shows nothing")
+	}
+}
+
 // A ring shows the light that is set, also when it changes during the ring, and none after the last ring.
 func TestARingShowsTheLightSet(t *testing.T) {
 	rm := quietBell(t, time.Minute)
-	t.Cleanup(func() { SetLight(Light{}) })
+	t.Cleanup(func() { SetLight(DefaultLight) })
 	pulse := Light{Color: led.Color{B: 0xFF}, Effect: led.EffectPulse}
 	comet := Light{Color: led.Color{B: 0xFF}, Effect: led.EffectComet}
 	shone := func() []Light {
