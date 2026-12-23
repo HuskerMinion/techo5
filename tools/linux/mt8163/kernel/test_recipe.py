@@ -2632,6 +2632,14 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             errs, _ = chk_src.check(str(bad_tar), default_img)
             assert errs, f"check-source.py failed to reject {bad_rel} in source tarball"
 
+        # Negative: a trial build's tree is no release source, though its own build may check it
+        trial_tar = Path(td) / "trial-source.tar.xz"
+        write_synth_tar(trial_tar, sample_cfg, extra_files={chk_src.TRIAL_FILE: b"trial"})
+        errs, _ = chk_src.check(str(trial_tar), default_img, config=sample_cfg)
+        assert len(errs) == 1 and "never to be released" in errs[0], errs
+        errs, _ = chk_src.check(str(trial_tar), default_img, config=sample_cfg, trial=True)
+        assert errs == [], errs
+
         sym_tar = Path(td) / "bad-symlink.tar.xz"
         write_synth_tar(sym_tar, sample_cfg, symlink=("Documentation/escape", "../../etc/passwd"))
         errs, _ = chk_src.check(str(sym_tar), default_img)
@@ -2771,6 +2779,22 @@ def test_pin_report(patched: Path) -> None:
         assert [n[:4] for n in r.stdout.split() if n[:4] > "0118"] == want, (board, screen)
     crtc = (patched / "drivers/gpu/drm/mediatek/mtk_crtc.c").read_text()
     assert crtc.count("mtk_trial_earlymutex") == 3 and crtc.count("if (mtk_trial_early") == 2
+
+    # check-source refuses a tree with that patch: the name has to be the file the patch adds
+    chk_src = load_module("mt8163_check_source_trial", HERE / "check-source.py")
+    assert (patched / chk_src.TRIAL_FILE).is_file(), chk_src.TRIAL_FILE
+    # a screen trial build ends without a release name on its boot image and source
+    end = bsh[bsh.index("SRC_FILE=$SRCNAME-source.tar.xz"):bsh.index('\ncd "$OUT"\nsha256sum')]
+    with tempfile.TemporaryDirectory() as td:
+        for f in ("boot-rook.img", "boot-rook-bench-screen.img", "s-source.tar.xz"):
+            (Path(td) / f).write_text("x")
+        for screen, want in (("0", "boot-rook.img boot-rook-bench-screen.img s-source.tar.xz"),
+                             ("1", "not-for-release-boot-rook.img boot-rook-bench-screen.img not-for-release-s-source.tar.xz")):
+            r = subprocess.run(["bash", "-c", "set -euo pipefail\nOUT=%s\nSCREEN_TRIAL=%s\nSRCNAME=s\nBOOT_IMG=boot-rook.img\n"
+                                'IMAGES="boot-rook.img boot-rook-bench-screen.img"\n%s\necho $IMAGES $SRC_FILE\n' % (td, screen, end)],
+                               capture_output=True, text=True)
+            assert r.returncode == 0 and r.stdout.strip() == want, (r.stdout, r.stderr)
+            assert sorted(p.name for p in Path(td).iterdir()) == sorted(want.split()), want
 
     # check-boot: a release image with it is refused, a trial image is not
     cfg = build_compliant_sample_config()

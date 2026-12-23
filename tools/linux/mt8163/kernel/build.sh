@@ -51,8 +51,8 @@
 #                   boot-rook-bench-screen.img, the bench image with a kernel of its own: the release
 #                   configuration plus the pin report and the display start recorder, with the full DSI reset and
 #                   the late display mutex switchable at run time (patches 0120, 0133-0135, 0140). These patches
-#                   are in the whole tree of such a build, so its boot-rook.img is not a release image: build
-#                   that one without SCREEN_TRIAL.
+#                   are in the whole tree of such a build, so its boot-rook.img and source are renamed to
+#                   not-for-release-*, and check-source.py refuses that source.
 #   DIAG            0/empty (default) or 1 (requires BENCH=1): also build boot-$BOARD-bench-diag.img,
 #                   which compiles out mediatek-drm and the panel driver so the bootloader's lit
 #                   scanout stays untouched and a pinned banner + text console are painted on it
@@ -868,8 +868,13 @@ if [ -n "$names" ] || [ "$ours" != "$theirs" ]; then
 	exit 1
 fi
 
+# A diagnostic or screen trial tree carries trial code: check-source.py refuses it for a release.
+TRIAL_TREE=()
+if [ "$BOARD" = rook ] && { [ "${DIAG:-0}" = 1 ] || [ "${SCREEN_TRIAL:-0}" = 1 ]; }; then
+	TRIAL_TREE=(--trial)
+fi
 for img in $IMAGES; do
-	python3 "$HERE/check-source.py" \
+	python3 "$HERE/check-source.py" "${TRIAL_TREE[@]}" \
 		--config "$OUT/kernel.config" \
 		--baseline "$BASELINE" \
 		"$SRCTAR" "$OUT/$img"
@@ -989,7 +994,17 @@ PYEOF
 	IMAGES="$IMAGES $DIAG_IMG"
 fi
 
+# The release image and source of a screen trial build have the trial's patches in them: keep neither under the
+# name a release takes.
+SRC_FILE=$SRCNAME-source.tar.xz
+if [ "${SCREEN_TRIAL:-0}" = 1 ]; then
+	mv "$OUT/$BOOT_IMG" "$OUT/not-for-release-$BOOT_IMG"
+	mv "$OUT/$SRC_FILE" "$OUT/not-for-release-$SRC_FILE"
+	IMAGES="not-for-release-$IMAGES"
+	SRC_FILE=not-for-release-$SRC_FILE
+fi
+
 cd "$OUT"
 sha256sum $IMAGES Image Image.gz Image.gz-dtb "$(basename "$DTB_OUT")" \
-	kernel.config "$REPORT_NAME" "${EXTRA_SUM_FILES[@]}" "$SRCNAME-source.tar.xz" > SHA256SUMS
+	kernel.config "$REPORT_NAME" "${EXTRA_SUM_FILES[@]}" "$SRC_FILE" > SHA256SUMS
 cat SHA256SUMS

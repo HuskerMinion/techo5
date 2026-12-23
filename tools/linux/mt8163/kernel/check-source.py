@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Check an MT8163 GPL source tarball made by build.sh against the boot image it built.
 
-    check-source.py [--config kernel.config] [--baseline hardening-baseline-rook.json]
+    check-source.py [--trial] [--config kernel.config] [--baseline hardening-baseline-rook.json]
                     source.tar.xz boot.img
 
 Checks:
@@ -14,6 +14,8 @@ Checks:
 - techo5-mt8163.config matches complete CONFIG_IKCONFIG inside boot.img (required) and --config.
 - techo5-mt8163.config passes check-hardening.py against hardening-baseline-rook.json
   with zero regressions.
+- No trial code: a tree with the pin report (patch 0120, in every diagnostic and screen trial build) is refused
+  unless --trial says that nothing of it will be released.
 
 Prints "kver <version>" last.
 """
@@ -137,6 +139,9 @@ OURS = [
     "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers.dts",
 ]
 
+# Every trial build of the Spot patches this file in; a release tree never has it.
+TRIAL_FILE = "drivers/soc/mediatek/techo5-pin-report.c"
+
 CONFIG = "techo5-mt8163.config"
 BUILT = re.compile(
     r"(^|/)(\.config(\.old)?|vmlinux(\.o)?|Image(\.gz)?|System\.map|Module\.symvers|"
@@ -167,7 +172,7 @@ def embedded_config(img):
     return cfg
 
 
-def check(source, img, config=None, baseline=None):
+def check(source, img, config=None, baseline=None, trial=False):
     errors = []
     found = {}
     top = kver = None
@@ -206,6 +211,8 @@ def check(source, img, config=None, baseline=None):
                     target = posixpath.normpath(posixpath.join(base_dir, ln))
                     if target != top and not target.startswith(top + "/"):
                         errors.append("escaping symlink target on %s: %s" % (name, ln))
+            if rest == TRIAL_FILE and not trial:
+                errors.append("%s: the source of a trial build, never to be released" % name)
             if m.isfile() and BUILT.search(rest):
                 errors.append("build output: %s" % name)
             if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in (CONFIG, "Makefile")):
@@ -272,6 +279,7 @@ def check(source, img, config=None, baseline=None):
 
 def main(argv):
     ap = argparse.ArgumentParser(description="Validate an MT8163 GPL source tarball.")
+    ap.add_argument("--trial", action="store_true", help="a trial build's own check: its tree carries trial code")
     ap.add_argument("--config", default=None, help="built kernel.config to match")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
     ap.add_argument("source", help="linux-<ver>-techo5-mt8163-source.tar.xz")
@@ -285,7 +293,7 @@ def main(argv):
     with open(args.boot_img, "rb") as f:
         img = f.read()
     try:
-        errors, kver = check(args.source, img, config=config, baseline=args.baseline)
+        errors, kver = check(args.source, img, config=config, baseline=args.baseline, trial=args.trial)
     except (tarfile.TarError, zlib.error, struct.error, ValueError, EOFError, OSError) as e:
         errors, kver = ["%s: %s" % (args.source, e)], None
     for e in errors:
