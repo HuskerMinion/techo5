@@ -64,12 +64,15 @@ func logsSafely(t *testing.T, logs *lockedLog, says, where string) {
 	}
 }
 
-// refused is an address nothing answers at, with a login and a token in it, and a quote mark in its path,
-// where a pattern that looks for addresses in text stops.
+// refused is an address whose server hangs up on every request, with a login and a token in it, and a quote
+// mark in its path, where a pattern that looks for addresses in text stops. The server stays up for the
+// test: a port let go can be taken by another test, which then answers.
 func refused(t *testing.T) (url, where string) {
 	t.Helper()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	srv.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(srv.Close)
 	host := srv.Listener.Addr().String()
 	return "http://madeupuser:madeuppw@" + host + "/don't.mp3?authSig=madeupsig", "http://" + host + "/don't.mp3"
 }
