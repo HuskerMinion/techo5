@@ -205,14 +205,33 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 			return roomHint(err)
 		}
 	}
+	flashTo := to
+	ramDir := ""
 	if err := room(dir, dlNeed); err != nil {
-		if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, dlNeed) {
-			return roomHint(err)
-		}
-		// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
-		// and a store whose free space cannot be read is not assumed to have room.
-		if want := max(dlNeed, needBytes+slotMargin); freeAt(dir) < want {
-			return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", freeAt(dir), dir, want))
+		if ramRootfsLayoutOK() {
+			// A TECHO5-only Brownie has a second slot on its own volume. Downloading
+			// onto userdata need not be a prerequisite for installing to that slot.
+			var ramErr error
+			ramDir, ramErr = prepareRAMRootfs(b.Size)
+			if ramErr != nil {
+				return roomHint(fmt.Errorf("%w; RAM staging unavailable: %v", err, ramErr))
+			}
+			defer func() {
+				if err := os.RemoveAll(ramDir); err != nil {
+					slog.Warn("update: cleaning RAM staging", "dir", ramDir, "err", err)
+				}
+			}()
+			to = filepath.Join(ramDir, filepath.Base(to))
+			slog.Info("update: downloading rootfs into RAM", "file", to, "size", b.Size)
+		} else {
+			if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, dlNeed) {
+				return roomHint(err)
+			}
+			// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
+			// and a store whose free space cannot be read is not assumed to have room.
+			if want := max(dlNeed, needBytes+slotMargin); freeAt(dir) < want {
+				return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", freeAt(dir), dir, want))
+			}
 		}
 	}
 	if err := download(ctx, b, to, progress); err != nil {
@@ -225,7 +244,13 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	}
 	// A store with room for one slot only (the Echo Dot 4th or 5th gen with Fire OS kept) cannot take a
 	// second: found out here, before slotctl unpacks anything, and the running slot is replaced at the reboot.
-	if plan, unpacked, _ := installPlan(to); plan == planInPlace {
+	plan, unpacked, _ := installPlan(to)
+	// RAM does not survive the reboot that applies an in-place install. Recheck
+	// the layout too, in case the active slot or its mounts changed during the fetch.
+	if ramDir != "" && (plan != planOtherSlot || !ramRootfsLayoutOK()) {
+		return errors.New("update: RAM-staged rootfs requires separate A/B slots with no switch pending")
+	}
+	if plan == planInPlace {
 		err := installInPlace(ctx, to, unpacked, phase)
 		if err != nil {
 			os.Remove(to)
@@ -255,6 +280,10 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 				"install guide says (%s)", err, noRoomGuide())
 		}
 		return fmt.Errorf("update: slotctl install: %w: %s", err, out)
+	}
+	if ramDir != "" {
+		// The successful RAM download supersedes any flash partial we kept for retry.
+		os.Remove(partPath(flashTo, b))
 	}
 	if pair {
 		// The new slot's modules fit only the kernel it carries: that kernel goes to the boot partition
