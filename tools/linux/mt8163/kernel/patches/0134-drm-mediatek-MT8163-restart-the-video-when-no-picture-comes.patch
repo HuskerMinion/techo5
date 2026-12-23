@@ -1,0 +1,243 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: MT8163: restart the video when no picture comes
+
+About one of 100 screen starts on checkers gave no frame, and the screen
+stayed dark until the next off and on. Enabling the mutex late avoids it on
+a warm start, but after boot or a reset the path still starts at once. So
+check after each start that lines come out of the RDMA. If not, stop the DSI,
+take the OVL and the RDMA back to idle and start again, up to three times.
+
+Origin: TECHO5 checkers 6.18 screen trials 1 to 3 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -22,6 +22,7 @@
+ 
+ #include "mtk_crtc.h"
+ #include "mtk_ddp_comp.h"
++#include "mtk_disp_drv.h"
+ #include "mtk_drm_drv.h"
+ #include "mtk_gem.h"
+ #include "mtk_plane.h"
+@@ -456,6 +457,56 @@
+ 	}
+ }
+ 
++static struct device *mtk_crtc_comp_dev(struct mtk_crtc *mtk_crtc, enum mtk_ddp_comp_id id)
++{
++	int i;
++
++	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++)
++		if (mtk_crtc->ddp_comp[i]->id == id)
++			return mtk_crtc->ddp_comp[i]->dev;
++	return NULL;
++}
++
++/*
++ * After a start with late_mutex: do lines come out of the path? The counter may
++ * hold an old value at first, and it stays at 0 when the start failed, so look
++ * for two different lines. Two frames are enough, give it four.
++ */
++bool mtk_crtc_output_running(struct drm_crtc *crtc)
++{
++	struct mtk_drm_private *priv = crtc->dev->dev_private;
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++	struct device *rdma = mtk_crtc_comp_dev(mtk_crtc, DDP_COMPONENT_RDMA0);
++	unsigned int line, last = 0;
++	int i;
++
++	if (!priv->data->late_mutex || !mtk_crtc->enabled || !rdma)
++		return true;
++	for (i = 0; i < 35; i++) {
++		line = mtk_rdma_out_line(rdma);
++		if (line && last && line != last)
++			return true;
++		if (line)
++			last = line;
++		usleep_range(2000, 2200);
++	}
++	return false;
++}
++
++/* The output has stopped: take the path back to idle for another start. */
++void mtk_crtc_output_reset(struct drm_crtc *crtc)
++{
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++	struct device *ovl = mtk_crtc_comp_dev(mtk_crtc, DDP_COMPONENT_OVL0);
++	struct device *rdma = mtk_crtc_comp_dev(mtk_crtc, DDP_COMPONENT_RDMA0);
++
++	mtk_mutex_disable(mtk_crtc->mutex);
++	if (ovl)
++		mtk_ovl_reset(ovl);
++	if (rdma)
++		mtk_rdma_reset(rdma);
++}
++
+ static void mtk_crtc_ddp_hw_fini(struct mtk_crtc *mtk_crtc)
+ {
+ 	struct drm_device *drm = mtk_crtc->base.dev;
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h
+@@ -26,5 +26,7 @@
+ 			   struct drm_atomic_state *plane_state);
+ struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
+ void mtk_crtc_output_ready(struct drm_crtc *crtc);
++bool mtk_crtc_output_running(struct drm_crtc *crtc);
++void mtk_crtc_output_reset(struct drm_crtc *crtc);
+ 
+ #endif /* MTK_CRTC_H */
+--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+@@ -94,6 +94,7 @@
+ 		      struct cmdq_pkt *cmdq_pkt);
+ void mtk_ovl_layer_off(struct device *dev, unsigned int idx,
+ 		       struct cmdq_pkt *cmdq_pkt);
++void mtk_ovl_reset(struct device *dev);
+ void mtk_ovl_start(struct device *dev);
+ void mtk_ovl_stop(struct device *dev);
+ unsigned int mtk_ovl_supported_rotations(struct device *dev);
+@@ -150,6 +151,8 @@
+ void mtk_rdma_layer_config(struct device *dev, unsigned int idx,
+ 			   struct mtk_plane_state *state,
+ 			   struct cmdq_pkt *cmdq_pkt);
++unsigned int mtk_rdma_out_line(struct device *dev);
++void mtk_rdma_reset(struct device *dev);
+ void mtk_rdma_start(struct device *dev);
+ void mtk_rdma_stop(struct device *dev);
+ void mtk_rdma_register_vblank_cb(struct device *dev,
+--- a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
+@@ -257,6 +257,15 @@
+ 	clk_disable_unprepare(ovl->clk);
+ }
+ 
++/* Back to idle; the settings stay. */
++void mtk_ovl_reset(struct device *dev)
++{
++	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
++
++	writel(0x1, ovl->regs + DISP_REG_OVL_RST);
++	writel(0x0, ovl->regs + DISP_REG_OVL_RST);
++}
++
+ void mtk_ovl_start(struct device *dev)
+ {
+ 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+--- a/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
+@@ -7,6 +7,7 @@
+ 
+ #include <linux/clk.h>
+ #include <linux/component.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -28,6 +29,9 @@
+ #define RDMA_REG_UPDATE_INT				BIT(0)
+ #define DISP_REG_RDMA_GLOBAL_CON		0x0010
+ #define RDMA_ENGINE_EN					BIT(0)
++#define RDMA_SOFT_RESET					BIT(4)
++#define RDMA_STATE					GENMASK(10, 8)
++#define RDMA_STATE_IDLE					BIT(8)
+ #define RDMA_MODE_MEMORY				BIT(1)
+ #define DISP_REG_RDMA_SIZE_CON_0		0x0014
+ #define RDMA_MATRIX_ENABLE				BIT(17)
+@@ -46,6 +50,7 @@
+ #define DISP_RDMA_MEM_SRC_PITCH			0x002c
+ #define DISP_RDMA_MEM_GMC_SETTING_0		0x0030
+ #define DISP_REG_RDMA_FIFO_CON			0x0040
++#define DISP_REG_RDMA_OUT_LINE_CNT		0x00fc
+ #define RDMA_FIFO_UNDERFLOW_EN				BIT(31)
+ #define RDMA_FIFO_PSEUDO_SIZE(bytes)			(((bytes) / 16) << 16)
+ #define RDMA_OUTPUT_VALID_FIFO_THRESHOLD(bytes)		((bytes) / 16)
+@@ -170,6 +175,31 @@
+ 	clk_disable_unprepare(rdma->clk);
+ }
+ 
++/* The line of the frame that goes out now; it changes while frames run. */
++unsigned int mtk_rdma_out_line(struct device *dev)
++{
++	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
++
++	return readl(rdma->regs + DISP_REG_RDMA_OUT_LINE_CNT);
++}
++
++/* Back to idle; the settings stay. */
++void mtk_rdma_reset(struct device *dev)
++{
++	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
++	void __iomem *con = rdma->regs + DISP_REG_RDMA_GLOBAL_CON;
++	int ret;
++	u32 val;
++
++	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_SOFT_RESET, RDMA_SOFT_RESET);
++	ret = readl_poll_timeout(con, val, (val & RDMA_STATE) != RDMA_STATE_IDLE, 10, 20000);
++	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_SOFT_RESET, 0);
++	if (!ret)
++		ret = readl_poll_timeout(con, val, (val & RDMA_STATE) == RDMA_STATE_IDLE, 10, 20000);
++	if (ret)
++		dev_warn(dev, "reset timed out, state 0x%x\n", val);
++}
++
+ void mtk_rdma_start(struct device *dev)
+ {
+ 	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_ENGINE_EN,
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -805,18 +805,48 @@
+ 	}
+ }
+ 
+-static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
++static void mtk_dsi_video_start(struct mtk_dsi *dsi)
+ {
+-	if (dsi->enabled)
+-		return;
+-
+-	mtk_dsi_lane_ready(dsi);
+ 	mtk_dsi_set_mode(dsi);
+ 	mtk_dsi_clk_hs_mode(dsi, 1);
+ 
+ 	mtk_dsi_start(dsi);
+ 	if (dsi->encoder.crtc)
+ 		mtk_crtc_output_ready(dsi->encoder.crtc);
++}
++
++/* The video runs, but no picture comes: stop it, reset the path, start again. */
++static void mtk_dsi_video_restart(struct mtk_dsi *dsi)
++{
++	u32 val;
++
++	mtk_dsi_stop(dsi);
++	mtk_dsi_set_cmd_mode(dsi);
++	if (readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY), 100, 50000))
++		dev_warn(dsi->host.dev, "still busy before the restart\n");
++	mtk_crtc_output_reset(dsi->encoder.crtc);
++	mtk_dsi_reset_engine(dsi);
++	mtk_dsi_video_start(dsi);
++}
++
++static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
++{
++	int tries = 0;
++
++	if (dsi->enabled)
++		return;
++
++	mtk_dsi_lane_ready(dsi);
++	mtk_dsi_video_start(dsi);
++
++	while (dsi->encoder.crtc && !mtk_crtc_output_running(dsi->encoder.crtc)) {
++		if (tries++ == 3) {
++			dev_err(dsi->host.dev, "no picture after 3 restarts\n");
++			break;
++		}
++		dev_warn(dsi->host.dev, "no picture, restart %d\n", tries);
++		mtk_dsi_video_restart(dsi);
++	}
+ 
+ 	dsi->enabled = true;
+ }

@@ -236,13 +236,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 92, (
-        "Expected 92 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0134 for checkers), found {len(patches)}"
+    assert len(patches) == 93, (
+        "Expected 93 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3046,7 +3046,8 @@ def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
 
 def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     """checkers: the display mutex is enabled right after the DSI start, on the MT8163 only (0133); the
-    recorder is in trial kernels only, and reads registers only while the clocks are on (0134)."""
+    start is checked and repeated when no picture comes (0134); the recorder is in trial kernels only, and reads registers
+    only while the clocks are on (0135)."""
     base = "drivers/gpu/drm/mediatek/"
     rel = {}
     for name in ("mtk_crtc.c", "mtk_crtc.h", "mtk_dsi.c"):
@@ -3069,11 +3070,20 @@ def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     # after a failed CRTC start the mutex has no clock: leave it alone
     ready = rel["mtk_crtc.c"].split("\nvoid mtk_crtc_output_ready(", 1)[1].split("\n}\n", 1)[0]
     assert "if (priv->data->late_mutex && mtk_crtc->enabled) {\n\t\tusleep_range(1000, 1500);\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
-    assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(rel["mtk_dsi.c"], "mtk_output_dsi_enable")
+    dsi = rel["mtk_dsi.c"]
+    assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(dsi, "mtk_dsi_video_start")
+    again = c_function(dsi, "mtk_dsi_video_restart")
+    steps = ["mtk_dsi_stop(", "mtk_dsi_set_cmd_mode(", "DSI_BUSY", "mtk_crtc_output_reset(", "mtk_dsi_reset_engine(", "mtk_dsi_video_start("]
+    assert [again.index(x) for x in steps] == sorted(again.index(x) for x in steps)
+    enable = c_function(dsi, "mtk_output_dsi_enable")
+    assert "!mtk_crtc_output_running(dsi->encoder.crtc)" in enable and "if (tries++ == 3) {" in enable
+    running = rel["mtk_crtc.c"].split("\nbool mtk_crtc_output_running(", 1)[1].split("\n}\n", 1)[0]
+    assert "if (!priv->data->late_mutex || !mtk_crtc->enabled || !rdma)\n\t\treturn true;" in running
     # the recorder must not sit between the DSI setup, its start and the mutex: a release has nothing there
     on = c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_output_dsi_enable")
     assert on.index("mtk_trial_before_start(") < on.index("mtk_dsi_lane_ready(")
-    assert on.index("mtk_crtc_output_ready(") < on.index("mtk_trial_started(")
+    assert on.index("mtk_dsi_video_start(") < on.index("mtk_trial_started(") < on.index("mtk_crtc_output_running(")
+    assert "trial" not in c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_dsi_video_start")
     crtc = (patched / base / "mtk_crtc.c").read_text()
     down = c_function(crtc, "mtk_crtc_atomic_disable")
     assert down.index("mtk_trial_down()") < down.index("mtk_crtc_ddp_hw_fini(mtk_crtc)")
@@ -3091,7 +3101,7 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
                              ("cronos", "1", False), ("crown", "0", False), ("rook", "0", False), ("rook", "1", False)):
         got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
                              check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
-        for num in ("0130-", "0131-", "0132-", "0133-", "0134-"):
+        for num in ("0130-", "0131-", "0132-", "0133-", "0134-", "0135-"):
             assert any(n.startswith(num) for n in got.stdout.split()) == has, (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
