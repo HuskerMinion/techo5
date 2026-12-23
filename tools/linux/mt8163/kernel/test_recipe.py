@@ -207,12 +207,12 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 91, (
-        f"Expected 91 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for its diagnostic build, "
+    assert len(patches) == 92, (
+        f"Expected 92 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for its diagnostic build, "
         f"0133..0135 and 0140 with it for its screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
-    shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
+    shared = [f"{n:04}" for n in range(1, 79) if n != 42] + ["0100"]
     assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0133", "0134", "0135", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
@@ -375,6 +375,17 @@ def test_patches(ktree: Path) -> Path:
         oremove = ov.split("static void ov02b10_remove(", 1)[1].split("\n}\n", 1)[0]
         assert oremove.index("unregister_gating_state_notifier") < oremove.index("v4l2_async_unregister_subdev")
         assert "cancel_work_sync(&sensor->gating_work);" in oremove
+        # 0078: a stop never fails, or the stream stays marked as enabled and no later start works. The
+        # OV02B10 writes only while its rails are up, under the lock the mute latch takes to cut them.
+        gc = (tmp_dir / "drivers/media/i2c/gc0312.c").read_text()
+        for src, name in ((ov, "ov02b10"), (gc, "gc0312")):
+            stop = src.split(f"static int {name}_disable_streams(", 1)[1].split("\n}\n", 1)[0]
+            assert stop.rstrip().endswith("return 0;") and "return ret;" not in stop, f"{name}: a stop can fail"
+            assert "pm_runtime_put(sensor->dev);" in stop
+        ostop = ov.split("static int ov02b10_disable_streams(", 1)[1].split("\n}\n", 1)[0]
+        assert ostop.index("mutex_lock(&sensor->power_lock)") < ostop.index("if (sensor->powered)") \
+            < ostop.index("cci_write(") < ostop.index("mutex_unlock(&sensor->power_lock)")
+
         # 0073: Amazon's power-up order (10 ms low, DOVDD, 2 ms, AVDD, MCLK) and the chip ID line.
         assert "static int ov02b10_enable_supplies(struct ov02b10 *sensor)" in ov
         sup = ov.split("static int ov02b10_enable_supplies(", 1)[1].split("\n}\n", 1)[0]
