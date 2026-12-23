@@ -7,7 +7,7 @@ The unlock is the hard part. After that the installer does the work and you most
 
 One warning first. Unlocking an Echo uses a bootloader exploit, and it wipes the device. If something
 goes wrong it can brick it. So use a unit you can live without, keep it plugged into the wall, and don't
-pull the USB cable while anything is being written. This is a hobby project, not a product. :-)
+pull the USB cable while anything is being written.
 
 ## What you'll need
 

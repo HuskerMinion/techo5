@@ -12,8 +12,7 @@ unit's stock Android, and only on the partition table it knows.
 > erases Android and everything on the unit, and it rewrites the eMMC's partition table. The
 > installer takes a full backup first and stops if anything is not as it expects, but a unit can
 > still end up not starting. Do it on a unit you can afford to lose, keep it on its power adapter
-> the whole time, and never unplug it while the install runs. This is a hobby project, not a
-> product.
+> the whole time, and never unplug it while the install runs.
 
 Every release since v1.6.72 carries this board's images (its system image, lk2nd and root filesystem,
 checked against the release's signed manifest), and the installer takes them from the latest release

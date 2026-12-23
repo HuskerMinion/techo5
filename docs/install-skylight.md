@@ -10,7 +10,7 @@ own Android, and you mostly watch.
 One warning first. It erases the Skylight app and rewrites the partition table. The installer backs up
 the whole unit first and stops if anything looks wrong, but a unit can still end up not starting. It's
 been tried on one unit. So use one you can live without, keep it on its power adapter, and don't unplug
-it while the install runs. This is a hobby project, not a product. :-)
+it while the install runs.
 
 ## What it does, and what it can't
 
