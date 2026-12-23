@@ -3351,7 +3351,7 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
 
 
 def test_vsel_pin(ktree: Path, patched: Path) -> None:
-    """checkers, cronos and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
+    """checkers and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
     state on the SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on
     MT8163."""
     pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
