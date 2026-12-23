@@ -480,8 +480,6 @@ sections:
             entity: switch.office_fan
 ```
 
-On the Show the setting is there as well, and its page is drawn as cards for now.
-
 ## Setting up Streamed
 
 Streamed needs **dashcast**, a small server that runs a headless Chrome next to Home Assistant. It
