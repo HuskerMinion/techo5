@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -185,6 +186,24 @@ func TestShowFaceWithoutModuleBrightness(t *testing.T) {
 	}
 }
 
+// Every level is brighter than the one below it: from minFrame up as the frame alone has it, under full
+// module brightness, and below it by the module brightness, down to the dimmest.
+func TestDrive(t *testing.T) {
+	for _, c := range []struct{ level, segments, module byte }{
+		{255, 255, 255}, {102, 102, 255}, {16, 16, 255}, {15, 111, 168}, {8, 111, 87}, {1, 111, 7},
+	} {
+		if s, m := drive(c.level); s != c.segments || m != c.module {
+			t.Errorf("level %d: segments %d, module %d; want %d and %d", c.level, s, m, c.segments, c.module)
+		}
+	}
+	for l := byte(2); l < minFrame; l++ {
+		_, below := drive(l - 1)
+		if _, m := drive(l); m <= below || m >= dimModule {
+			t.Errorf("level %d: module %d, after %d", l, m, below)
+		}
+	}
+}
+
 func TestShowFaceUsesModuleBrightness(t *testing.T) {
 	dir := t.TempDir()
 	brightness := filepath.Join(dir, "brightness")
@@ -193,41 +212,82 @@ func TestShowFaceUsesModuleBrightness(t *testing.T) {
 	}
 	c := New(filepath.Join(dir, "frame"))
 	face := Face{Text: "1234", Colon: true}
-	if err := c.ShowFace(face, 7); err != nil {
-		t.Fatal(err)
+	check := func(what string, frame Frame, module string) {
+		t.Helper()
+		if got, err := os.ReadFile(c.Path()); err != nil || string(got) != frame.String() {
+			t.Errorf("%s: frame %q, %v", what, got, err)
+		}
+		if got, err := os.ReadFile(brightness); err != nil || string(got) != strings.Repeat(module, 12)+"\n" {
+			t.Errorf("%s: brightness %q, %v", what, got, err)
+		}
 	}
-	if got, err := os.ReadFile(c.Path()); err != nil || string(got) != face.Frame(111).String() {
-		t.Fatalf("frame = %q, %v", got, err)
+	show := func(level byte) {
+		t.Helper()
+		if err := c.ShowFace(face, level); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got, err := os.ReadFile(brightness); err != nil || string(got) != "070707070707070707070707\n" {
-		t.Fatalf("brightness = %q, %v", got, err)
+	if c.MinLevel() != 1 {
+		t.Errorf("least level %d, want 1", c.MinLevel())
 	}
+	show(1)
+	check("the dimmest", face.Frame(111), "07")
+	show(102)
+	check("the default", face.Frame(102), "FF")
+	show(0)
+	check("dark", Frame{}, "FF")
+	show(8)
+	check("dim", face.Frame(111), "57")
+
+	// Dimming further leaves the frame alone.
 	if err := os.Remove(c.Path()); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.ShowFace(face, 64); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(brightness); err != nil || string(got) != "404040404040404040404040\n" {
-		t.Fatalf("brightness = %q, %v", got, err)
-	}
+	show(7)
 	if _, err := os.Stat(c.Path()); !os.IsNotExist(err) {
-		t.Fatal("unchanged segment frame was rewritten")
+		t.Error("an unchanged frame was written again")
 	}
-	if err := c.ShowFace(face, 3); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(brightness); err != nil || string(got) != "070707070707070707070707\n" {
-		t.Fatalf("minimum brightness = %q, %v", got, err)
-	}
+
 	if err := c.Off(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(c.Path()); err != nil || string(got) != (Frame{}).String() {
-		t.Fatalf("off frame = %q, %v", got, err)
-	}
-	if got, err := os.ReadFile(brightness); err != nil || string(got) != "FFFFFFFFFFFFFFFFFFFFFFFF\n" {
-		t.Fatalf("restored brightness = %q, %v", got, err)
+	check("off", Frame{}, "FF")
+}
+
+// Crossing minFrame, what goes down is written first, so the brighter segments are never lit under the
+// brighter module: with the first write failing, the other is not made.
+func TestCrossingDoesNotFlash(t *testing.T) {
+	for _, c := range []struct {
+		from, to byte
+		first    string // the attribute written first
+	}{{15, 16, "frame"}, {16, 15, "brightness"}, {1, 102, "frame"}} {
+		dir := t.TempDir()
+		for _, f := range []string{"frame", "brightness"} {
+			if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		k := New(filepath.Join(dir, "frame"))
+		face := Face{Text: "1234"}
+		if err := k.ShowFace(face, c.from); err != nil {
+			t.Fatal(err)
+		}
+		// A directory in the first one's place fails its write, and the other must not have been made.
+		other := map[string]string{"frame": "brightness", "brightness": "frame"}[c.first]
+		before, _ := os.ReadFile(filepath.Join(dir, other))
+		at := filepath.Join(dir, c.first)
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(at, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if k.ShowFace(face, c.to) == nil {
+			t.Fatalf("%d to %d: a failed write was not reported", c.from, c.to)
+		}
+		if after, _ := os.ReadFile(filepath.Join(dir, other)); string(after) != string(before) {
+			t.Errorf("%d to %d: %s was written before %s", c.from, c.to, other, c.first)
+		}
 	}
 }
 

@@ -9,8 +9,7 @@ type ClockDisplay struct {
 	Off bool `json:"off,omitempty"`
 
 	// Brightness is how bright the lit segments are, 1 to 100 percent of the driver's full scale; 0 is
-	// DefaultClockBrightness. With adaptive brightness it is the most the room's light lets it reach,
-	// subject to the hardware's minimum visible module brightness.
+	// DefaultClockBrightness. With adaptive brightness it is the most the room's light lets it reach.
 	Brightness int `json:"brightness,omitempty"`
 
 	// AdaptiveOff is adaptive brightness turned off: the readout then stays at Brightness whatever the

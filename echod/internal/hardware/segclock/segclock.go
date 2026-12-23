@@ -27,14 +27,20 @@ const (
 	// frameAttr is the attribute the frame is written to, in the device's directory.
 	frameAttr = "frame"
 
-	// The LP5036 has a separate brightness for each group of three channels. Keeping the segment
-	// intensity fixed gives a useful range of visible levels at the low end of the module brightness.
-	segmentIntensity = 111
-	minBrightness    = 7
+	// brightnessAttr is the attribute beside it with a brightness for each group of three LEDs (a module).
+	brightnessAttr = "brightness"
 
 	// minFrame is the least frame value that is sure to be seen, on a readout dimmed by the frame alone:
 	// the driver scales what it is given.
 	minFrame = 0x10
+
+	// Below minFrame the module brightness dims instead, over segments held at dimSegments. The driver
+	// leaves the chip on its logarithmic scale, so even steps of it look even. minModule is about as dim
+	// as Fire OS has the clock at night. dimModule is where segments at dimSegments look as bright as
+	// ones at minFrame under full brightness: matched by eye on one unit (2026-12-23).
+	dimSegments = 111
+	minModule   = 7
+	dimModule   = 180
 )
 
 // LEDs is how many values a frame holds: one per LED id, most of them lit by nothing.
@@ -161,15 +167,18 @@ type Clock struct {
 	// last is what was written, so a frame identical to it is skipped: the readout holds a frame with
 	// nothing driving it, and a clock redrawn every second would otherwise be an I2C write every second.
 	// Nil until the first write, since what is on the readout before that is not ours to assume.
-	last           *Frame
+	last *Frame
+	// lastBrightness is the module brightness written, nil until the first and after a failed write, and
+	// lastSegments the value the lit segments were last given with it.
 	lastBrightness *byte
+	lastSegments   byte
 }
 
 // New is the readout written through the frame attribute at path: for the tests, and the tools'
 // --path.
 func New(path string) *Clock {
 	c := &Clock{path: path}
-	brightness := filepath.Join(filepath.Dir(path), "brightness")
+	brightness := filepath.Join(filepath.Dir(path), brightnessAttr)
 	if isFile(brightness) {
 		c.brightnessPath = brightness
 	}
@@ -191,25 +200,43 @@ func (c *Clock) MinLevel() int {
 	if c.brightnessPath == "" {
 		return minFrame
 	}
-	return minBrightness
+	return 1
 }
 
-// ShowFace uses the LP5036's module brightness for dimming, with a fixed segment intensity.
-// The intensity and minimum module brightness were tested on a Ganache in dark and lit rooms.
+// drive is what a level from 1 to 255 is written as: the lit segments' value and the module brightness.
+func drive(level byte) (segments, module byte) {
+	if level >= minFrame {
+		return level, 255
+	}
+	// Level 1 is minModule, and the step from 15 to minFrame is one like the others.
+	return dimSegments, byte(minModule + (int(level)-1)*(dimModule-minModule)/(minFrame-1))
+}
+
+// ShowFace shows f with its lit LEDs at level: 0 dark, 1 very dim, 255 the driver's full scale. A readout
+// with no module brightness is dimmed by the frame alone.
 func (c *Clock) ShowFace(f Face, level byte) error {
-	if c.brightnessPath == "" {
+	if c.brightnessPath == "" || level == 0 {
 		return c.Show(f.Frame(level))
 	}
-	if level == 0 {
-		return c.Show(Frame{})
-	}
+	segments, module := drive(level)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	level = max(level, minBrightness)
-	if err := c.setBrightnessLocked(level); err != nil {
+	// The two are written one after the other. Whichever goes down is first, so that crossing minFrame
+	// does not flash.
+	down := segments < c.lastSegments
+	if down {
+		if err := c.showLocked(f.Frame(segments)); err != nil {
+			return err
+		}
+	}
+	if err := c.setBrightnessLocked(module); err != nil {
 		return err
 	}
-	return c.showLocked(f.Frame(segmentIntensity))
+	c.lastSegments = segments
+	if down {
+		return nil
+	}
+	return c.showLocked(f.Frame(segments))
 }
 
 func (c *Clock) setBrightnessLocked(level byte) error {
