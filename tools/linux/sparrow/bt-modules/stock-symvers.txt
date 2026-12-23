@@ -7,6 +7,7 @@
 0x88db9f48	__check_object_size
 0x95f75a4d	__class_create
 0xdc3c41a8	__crypto_memneq
+0xaec78427	__dev_kfree_skb_irq
 0xab40cca9	__init_waitqueue_head
 0xd2b09ce5	__kmalloc
 0x817e62c8	__module_get
@@ -21,6 +22,8 @@
 0x6988fa7e	__sock_recv_timestamp
 0xba51d477	__sock_recv_ts_and_drops
 0xc1f8fad3	__sock_recv_wifi_status
+0xb53d19a4	__srcu_read_lock
+0x911cc782	__srcu_read_unlock
 0xdb7305a1	__stack_chk_fail
 0x8f678b07	__stack_chk_guard
 0x9610b8e6	__tty_alloc_driver
@@ -46,6 +49,7 @@
 0xc6cbbc89	capable
 0x255bb072	change_bit
 0xfa4cbc3a	class_destroy
+0x14017962	cleanup_srcu_struct
 0xa87cf413	clear_bit
 0x552cd200	copy_from_iter
 0x373dc036	cpu_hwcaps
@@ -85,6 +89,7 @@
 0xfa47465f	ida_simple_get
 0x562f0f22	ida_simple_remove
 0x7f5b5b77	init_net
+0x233bd200	init_srcu_struct
 0x6f8c9737	init_timer_key
 0xca704df7	iov_iter_kvec
 0x7d11c268	jiffies
@@ -112,6 +117,7 @@
 0xdcb764ad	memset
 0xf4be361d	misc_deregister
 0x7894b181	misc_register
+0xa80fbece	mod_delayed_work_on
 0x287726e6	mod_timer
 0x63de3cbb	module_layout
 0x2943f307	module_put
@@ -125,6 +131,7 @@
 0x24eb7545	param_ops_int
 0x185f6de3	param_ops_uint
 0xa735db59	prandom_u32
+0x43b0c9c3	preempt_schedule
 0xcb128141	prepare_to_wait_event
 0x27e1a049	printk
 0x0c9a3a29	proc_create_data
@@ -199,11 +206,11 @@
 0x62737e1d	sock_unregister
 0x91715312	sprintf
 0x20c55ae0	sscanf
-0xe914e41e	strcpy
 0x98cf60b3	strlen
-0x5a921311	strncmp
 0xa916b694	strnlen
+0xe15d0f94	strscpy
 0x6091797f	synchronize_rcu
+0x752f39f2	synchronize_srcu
 0x2d3385d3	system_wq
 0x4c6f9ef3	test_and_change_bit
 0x9a908b80	test_and_clear_bit

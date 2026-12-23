@@ -102,7 +102,8 @@ puts the chip behind `hci0`.
 This kernel has MODVERSIONS, so a module loads only if every symbol it imports has the kernel's own
 version. Lenovo's published source is older than the kernel on the clock: with the clock's configuration
 and `bt-modules/vmacache-seqnum-64bit.patch` all of them agree, and the build stops if one does not
-(`check-modules.py`, against `bt-modules/stock-symvers.txt`, read from `boot_a`). The kernel is 64-bit,
+(`check-modules.py`, against `bt-modules/stock-symvers.txt`, read from `boot_a`). The Bluetooth code
+itself is CIP's 4.4 tree's, which still gets security fixes, as on the Dot 3s. The kernel is 64-bit,
 the root filesystem 32-bit.
 
 ## Building
