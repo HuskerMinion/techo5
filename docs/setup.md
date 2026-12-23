@@ -858,7 +858,8 @@ HTTP.
   a Spot with a Boneco H400 through the Boneco integration; the Show has not made an LE connection yet.
   Tried on an Echo Dot 5th gen with a Xiaomi Flower Care plant sensor, whose battery Home Assistant
   reads over a connection; the scan goes on during and after it, and Wi-Fi was unaffected. The older
-  Dots scan only, with no switch. Pairing through the Dot 5th gen is offered but has not been tried.
+  Dots scan only, with no switch. Pairing through the Dot 5th gen was tried with a Philips Hue
+  Bluetooth bulb through the Philips Hue BLE integration.
 - **Bluetooth, the rest of it.** A phone playing to the device has one volume, the device's: its
   volume slider moves the device's volume, and the device's buttons and Home Assistant move the
   slider (night volume still caps a raise from the phone), unless **Bluetooth sets the volume** is
@@ -982,6 +983,14 @@ HTTP.
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
   assistants → Expose**), so "lights on" in its room doesn't light the ring too. A Home Assistant that
   already had it exposed keeps it that way until you change it there.
+- **Timer countdown color** and **Ringing color** (every device with a light ring, in Home Assistant): the
+  color and brightness of a running timer, and of anything that rings: timers, alarms and critical
+  notifications. **Ringing color** also has the effect, **Pulse** unless you choose another. The ring shows a
+  new color or effect for two seconds. They are lights in Home Assistant, for its color picker, and turning
+  them off changes nothing. A silent timer with a color of its own keeps it.
+- **Timer countdown style** (every device with a ring of LEDs, in Home Assistant): **Circular** shrinks the
+  countdown around the ring, and it ends near the back of the device. **Mirrored** shrinks it on both sides,
+  and it ends in the middle of the front.
 - **Light ring that follows the music** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation, in
   Home Assistant): choose **Follows the Music** in **Ring follows the room**, the same select that
   lights the ring from the sound of the room. While music plays (music, radio, AirPlay, Spotify or
@@ -1679,6 +1688,10 @@ before that moment and be lost. Turn this on to reach back a quarter of a second
 with no wake sound does. It only takes effect with **Microphone echo cancellation** on, and the end of
 the wake word then reaches speech-to-text with the request.
 
+With one of Amazon's wake words the device knows when the word ended. A request with no wake sound, or
+with this switch on, then starts there instead of a quarter of a second back. The Echo 2nd gen's older
+engine does not say, so there it stays a quarter of a second.
+
 On the setup page (Sound) or in Home Assistant, **Night volume** turns the device down to that
 level as quiet hours start, if it is louder, and back to where it was as they end. Turned up or down
 during the night, it stays where it was put. Changing Night volume during the night moves the device to
@@ -2187,7 +2200,10 @@ So does a Dot that no longer has Fire OS.
 
 #### Getting the engine onto a Show or Spot
 
-You need one of these, for this exact model:
+The engine has to come from this exact model. Extra words don't: they can come from another Echo's file
+later ([Other Amazon wake words](#other-amazon-wake-words)).
+
+For the engine, you need one of these:
 
 - the Fire OS backup made when you installed TECHO5 (the installer's backup, or a TWRP backup), or
 - Amazon's full update file for this model (`update-kindle-<model>-….bin`). Where you get it is up to
@@ -2214,6 +2230,13 @@ Your file may hold more words than Alexa, like Amazon, Computer or Echo. After r
 them with tick boxes. Tick the ones you want and they get copied along with the engine. Each one shows
 up as its own choice, like **Amazon (Amazon's engine)**.
 
+**Your file has no other words?** An Echo Dot's file usually holds only Alexa. Once the Dot has Amazon's
+engine, choose the full update file of an Echo Show instead, on the Dot's own setup page. Only the words
+you tick are copied; nothing else in the file is used. Someone put Computer on an Echo Dot 3 this way.
+
+The words on the device are listed above **Save these wake words to this computer**. You pick one as the
+wake word in Home Assistant.
+
 Have words on one Echo that another doesn't? Use **Save these wake words to this computer** on the first
 one. That saves a small word file (no engine in it). Then choose that file on the other Echo, once it has
 Amazon's engine, to add the words there.
@@ -2227,6 +2250,14 @@ Amazon's engine, to add the words there.
 | This file has no wake words besides Alexa. | Nothing extra to copy. Alexa itself still works. |
 
 An encrypted backup, or a file with no engine in it, is refused too. Nothing is kept from a refused file.
+
+#### When it never wakes
+
+Some older Fire OS engines don't work with TECHO5. One from Fire OS 6.5.5.9 heard "Alexa" but never woke a
+Show 8 1st gen, and one from 6.5.4 crashed on an Echo Dot 3. The device then turns the word off, and
+**Wake word problem** in Home Assistant says to copy the engine from a newer file.
+
+Use Amazon's full update file for the same model, with a newer Fire OS. 6574.1 worked on that Show 8.
 
 #### What ends up on the device
 
@@ -3116,7 +3147,7 @@ the world setting stays. Other devices keep their Wi-Fi driver's own setting.
 
 ### Staying on one band
 
-Every few minutes a Show, the Spot, a Skylight or a ThinkSmart View looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
+Every few minutes a Show, the Spot, a Skylight, a ThinkSmart View or a Smart Clock looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
 On a mesh that steers its devices between its own units, the radio it moves to can be one it cannot join: the
 link is gone until it gives up after half a minute, and tries again half an hour later. A song or a stream does
 not ride that out. The Dots don't do this.
@@ -3721,8 +3752,7 @@ the setup connection; try again once Wi-Fi setup has finished.
 Tested on a Show 8 (1st gen, crown) and an Echo Dot 2nd gen (biscuit). It should work on the other
 boards whose Bluetooth is the daemon's — checkers, cronos, athena, the ThinkSmart View, the Spot, the
 Echo 2nd gen, the Dot 3rd gen, the Echo Input and the Echo Dot 5th gen — but not on the Panel, whose
-Bluetooth is Android's, and not yet on the Echo Dot 4th gen, whose Bluetooth does not work yet. The Skylight
-has not been tried.
+Bluetooth is Android's. The Skylight and the Echo Dot 4th gen have not been tried.
 
 ## More
 

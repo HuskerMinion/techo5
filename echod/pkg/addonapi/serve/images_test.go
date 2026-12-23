@@ -17,7 +17,7 @@ import (
 )
 
 // screen.open brings a page up only in answer to a person: within ScreenOpenWindow of one of the
-// add-on's commands, or of a tap on its tile, its card or its page. At any other time, 3 a.m. included,
+// add-on's commands, of one of its text entities being set, or of a tap on its tile, its card or its page. At any other time, 3 a.m. included,
 // it is refused busy, before its rate is counted.
 func TestScreenOpenNeedsAPerson(t *testing.T) {
 	r := newRig(t, everything)
@@ -48,6 +48,27 @@ func TestScreenOpenNeedsAPerson(t *testing.T) {
 	r.advance(2 * time.Second)
 	if err := c.OpenScreen(ctx(t)); code(err) != addonapi.CodeBusy {
 		t.Errorf("an open past the window: %v", err)
+	}
+
+	// One of its text entities set from Home Assistant: the page, once, and never a hold.
+	setText := func() {
+		r.s.EntityCommand("meals", addonapi.EntityCommand{ID: "note", State: "Dinner"})
+	}
+	setText()
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Errorf("a hold after a text: %v", err)
+	}
+	if err := c.OpenScreen(ctx(t)); err != nil {
+		t.Errorf("an open after a text: %v", err)
+	}
+	if err := c.OpenScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Errorf("a second open on one text: %v", err)
+	}
+	// Nor a text for a button, or an entity it does not have.
+	r.s.EntityCommand("meals", addonapi.EntityCommand{ID: "go", State: "Dinner"})
+	r.s.EntityCommand("meals", addonapi.EntityCommand{ID: "nothing", State: "Dinner"})
+	if err := c.OpenScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Errorf("an open after a text it has no entity for: %v", err)
 	}
 
 	// A tap on one of its buttons in view.

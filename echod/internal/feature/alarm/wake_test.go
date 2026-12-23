@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -374,6 +377,65 @@ func TestWakeWithFromHomeAssistant(t *testing.T) {
 	}
 	if err := a.SetWake("nope", morning); err == nil {
 		t.Error("an alarm that is not there was set")
+	}
+}
+
+// What changes an alarm while alarm_wake_with waits for the scheduler's gate is kept: a one-off that turned
+// itself off as it rang stays off, one that no longer rings is not given music, and one deleted stays gone.
+func TestSetWakeKeepsAChangeMadeWhileItWaits(t *testing.T) {
+	once := config.Alarm{ID: "once", Hour: 7, Days: config.DaysOnce, On: true}
+	silent := once
+	silent.Silent, silent.Wake = true, radio
+	off := silent
+	off.On, off.Wake = false, config.WakeWith{}
+	lit := once
+	lit.LightOnly = true
+
+	for _, c := range []struct {
+		name   string
+		alarm  config.Alarm
+		wake   config.WakeWith
+		change func(a *Alarms) error // made with the gate held, as the scheduler and Delete make theirs
+		want   []config.Alarm
+		fails  bool
+	}{
+		{"rang", silent, config.WakeWith{}, func(a *Alarms) error {
+			a.fire(localSource(config.Get().Alarms, silent), time.Now())
+			return nil
+		}, []config.Alarm{off}, false},
+		{"light only", once, radio, func(*Alarms) error { return config.Set().Alarms().Put(lit) }, []config.Alarm{lit}, true},
+		{"deleted", once, radio, func(*Alarms) error { return config.Set().Alarms().Delete(once.ID) }, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			skipState(t)
+			skipPut(t, c.alarm)
+			a := build()
+
+			a.editMu.Lock()
+			done := make(chan error, 1)
+			go func() { done <- a.SetWake(once.ID, c.wake) }()
+			until(t, "SetWake to wait for the gate", func() bool {
+				buf := make([]byte, 1<<20)
+				for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+					if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, "(*Alarms).SetWake(") {
+						return true
+					}
+				}
+				return false
+			})
+			err := c.change(a)
+			a.editMu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := <-done; (err != nil) != c.fails {
+				t.Errorf("SetWake: %v, want an error: %v", err, c.fails)
+			}
+			if got := config.Get().Alarms.List; !slices.EqualFunc(got, c.want, sameAlarm) {
+				t.Errorf("the alarms are %+v, want %+v", got, c.want)
+			}
+		})
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
@@ -620,7 +621,7 @@ func (a *Alarms) ringDue(last, now time.Time) bool {
 
 // fire starts ringing, or folds into what is already ringing: one sound covers alarms that meet.
 func (a *Alarms) fire(s source, now time.Time) {
-	slog.Info("alarm", "key", s.key, "label", s.label)
+	slog.Info("alarm", "key", s.key, "label", activity.Said(s.label))
 	if s.local && s.days == config.DaysOnce {
 		c := config.Get().Alarms
 		if i := slices.IndexFunc(c.List, func(x config.Alarm) bool { return x.ID == s.key }); i >= 0 {
@@ -1242,7 +1243,7 @@ func (a *Alarms) Actions() []*esphome.Action {
 					return nil, err
 				}
 				slog.Info("reminder set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute),
-					"days", config.DaysLabel(al.Days), "label", al.Label, "ring_on", al.RingOn)
+					"days", config.DaysLabel(al.Days), "label", activity.Said(al.Label), "ring_on", al.RingOn)
 				return map[string]string{"id": al.ID}, nil
 			},
 		},
@@ -1262,7 +1263,7 @@ func (a *Alarms) Actions() []*esphome.Action {
 				if err != nil {
 					return nil, err
 				}
-				slog.Info("alarm set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute), "days", config.DaysLabel(al.Days), "label", al.Label)
+				slog.Info("alarm set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute), "days", config.DaysLabel(al.Days), "label", activity.Said(al.Label))
 				return nil, nil
 			},
 		},
@@ -1284,7 +1285,7 @@ func (a *Alarms) Actions() []*esphome.Action {
 				if err != nil {
 					return nil, err
 				}
-				slog.Info("silent alarm set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute), "days", config.DaysLabel(al.Days), "label", al.Label)
+				slog.Info("silent alarm set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute), "days", config.DaysLabel(al.Days), "label", activity.Said(al.Label))
 				return nil, nil
 			},
 		},
@@ -1306,7 +1307,7 @@ func (a *Alarms) Actions() []*esphome.Action {
 				if err != nil {
 					return nil, err
 				}
-				slog.Info("light-only alarm set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute), "days", config.DaysLabel(al.Days), "label", al.Label)
+				slog.Info("light-only alarm set from home assistant", "time", fmt.Sprintf("%d:%02d", al.Hour, al.Minute), "days", config.DaysLabel(al.Days), "label", activity.Said(al.Label))
 				return nil, nil
 			},
 		},

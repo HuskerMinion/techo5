@@ -28,6 +28,7 @@ func TestCheckBoardValid(t *testing.T) {
 		{"radar", "radar"},
 		{"radar", "radar_puffin"}, // as an Echo 2nd gen's own Fire OS says it
 		{"cupcake", "cupcake"},
+		{"crumpet", "crumpet"},
 		{"cannoli", "cannoli"},
 		{"brownie", "brownie"},
 		{"laser", "laser"},

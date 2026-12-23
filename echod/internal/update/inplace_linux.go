@@ -29,7 +29,8 @@ import (
 
 var (
 	// inPlaceBoard is true on the boards whose store may hold one slot only. Every other board
-	// keeps the A/B install.
+	// keeps the A/B install. The Echo Dot 3rd gen's build finds out as it starts: its 2019 refresh is one
+	// (inplace_donut_linux.go).
 	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie" || archSuffix == "-laser" ||
 		archSuffix == "-churro"
 
@@ -40,10 +41,6 @@ var (
 	// inPlaceFlag is written by a ramdisk that applies a pending in-place install at boot. A unit
 	// whose boot_b is older than that has no way to finish one, and is told to update it instead.
 	inPlaceFlag = "/run/techo5/inplace"
-
-	// slotMargin is what stays free on the partition after an install: the logs, the state and
-	// UBIFS's own bookkeeping.
-	slotMargin int64 = 8 << 20
 
 	// procMounts is the mount table checked before emptying a spare slot (a stand-in in tests).
 	procMounts = "/proc/mounts"
@@ -116,6 +113,13 @@ var (
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
 	}
+	// crumpetGuide: the Echo Dot 3rd gen's 2019 refresh keeps Fire OS in slot A and has its store on the
+	// volume of Fire OS's other system slot, which holds one of ours whole.
+	crumpetGuide = boardGuide{
+		doc:        "docs/install-crumpet.md",
+		inPlace:    "Updates",
+		techo5Only: "Room for updates",
+	}
 	// churroGuide: the Echo Pop installs with its slots on volumes of their own (userdata and system_b),
 	// so its updates go to the other slot; an in-place install waits on the ramdisk side (slotctl
 	// inplace-apply on boot_b, /run/techo5/inplace), and until then stops at the check for it
@@ -134,6 +138,8 @@ func inPlaceGuide() boardGuide {
 		return brownieGuide
 	case "-churro":
 		return churroGuide
+	case "-crumpet":
+		return crumpetGuide
 	case "-laser":
 		return laserGuide
 	}

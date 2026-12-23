@@ -18,6 +18,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/bluez"
 	proto "github.com/HuskerMinion/techo5/echod/internal/lib/improv"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
@@ -642,5 +643,27 @@ func TestClearStalePairableOnStartup(t *testing.T) {
 	cancel3()
 	if got := activeCalls.Load(); got != 3 {
 		t.Fatalf("activeCalls = %d, want 3", got)
+	}
+}
+
+// Only an offer made by itself waits for a press, and only for the action button's: one asked for with the
+// mute button has let the phone in already.
+func TestAwaitsAPressOnlyWhenItLetsThePhoneIn(t *testing.T) {
+	tap := buttons.Event{Name: buttons.Action, Kind: buttons.Tap}
+	for _, c := range []struct {
+		open, byPress bool
+		e             buttons.Event
+		want          bool
+	}{
+		{false, false, tap, false},
+		{true, true, tap, true},
+		{true, true, buttons.Event{Name: buttons.Action, Kind: buttons.DoubleTap}, true},
+		{true, true, buttons.Event{Name: buttons.VolumeUp, Kind: buttons.Tap}, false},
+		{true, false, tap, false},
+		{false, true, tap, false},
+	} {
+		if got := (&Improv{open: c.open, byPress: c.byPress}).awaits(c.e); got != c.want {
+			t.Errorf("open %v, by a press %v, %v: %v, want %v", c.open, c.byPress, c.e, got, c.want)
+		}
 	}
 }

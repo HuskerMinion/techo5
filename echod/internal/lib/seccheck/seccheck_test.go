@@ -730,11 +730,10 @@ func TestWifiSecurityOpenNetworkIsSkipped(t *testing.T) {
 	}
 }
 
-// The Echo Pop (churro): the slot root and /data on UBIFS, read-write by design, pass; the same layout on
-// another filesystem, or /data without noatime, fails.
-func TestChurroUBIFSSlotMounts(t *testing.T) {
-	root, env, _ := buildHealthyFixture(t)
-	env.Board = "churro"
+// Raw-NAND UBI Dot boards (Echo Dot 4th gen brownie and Echo Pop 1st gen churro): UBIFS slot root
+// (/, /store) and /data mounted rw with noatime pass, and emmc_stat skips cleanly with no /sys/block/mmcblk*
+// even when a board baseline and --settle-gate are active.
+func TestRawNANDUBIBoardsPassUBIFSMountsAndSkipEmmcStat(t *testing.T) {
 	tmpfs := []string{
 		"tmpfs /run tmpfs rw,mode=755 0 0",
 		"tmpfs /tmp tmpfs rw 0 0",
@@ -743,36 +742,153 @@ func TestChurroUBIFSSlotMounts(t *testing.T) {
 		"tmpfs /dev/shm tmpfs rw 0 0",
 		"tmpfs /var/lib/bluetooth/AA:BB:CC:DD:EE:FF/cache tmpfs rw,size=4096k,mode=700 0 0",
 	}
-	good := append([]string{
-		"ubi0:userdata / ubifs rw,noatime 0 0",
-		"ubi0:userdata /data ubifs rw,noatime 0 0",
-		"ubi0:userdata /store ubifs rw,noatime 0 0",
-	}, tmpfs...)
-	writeFile(t, root, "proc/mounts", strings.Join(good, "\n")+"\n", 0o444)
-	rep := Run(context.Background(), env)
-	for _, id := range []string{"mounts_root_and_tmpfs", "mounts_userdata_emmc"} {
-		if it := itemByID(t, rep, id); it.Status != Pass {
-			t.Errorf("churro UBIFS layout: expected %s PASS, got %+v", id, it)
-		}
-	}
-	bad := append([]string{
-		"/dev/mmcblk0p12 / ext4 rw,noatime 0 0",
-		"ubi0:userdata /data ubifs rw,relatime 0 0",
-	}, tmpfs...)
-	writeFile(t, root, "proc/mounts", strings.Join(bad, "\n")+"\n", 0o444)
-	rep = Run(context.Background(), env)
-	if it := itemByID(t, rep, "mounts_root_and_tmpfs"); it.Status != Fail || !strings.Contains(it.Detail, "want the slot on ubifs") {
-		t.Errorf("churro root on ext4: expected FAIL, got %+v", it)
-	}
-	if it := itemByID(t, rep, "mounts_userdata_emmc"); it.Status != Fail || !strings.Contains(it.Detail, "noatime") {
-		t.Errorf("churro /data without noatime: expected FAIL, got %+v", it)
+
+	for _, board := range []string{"brownie", "churro"} {
+		t.Run(board, func(t *testing.T) {
+			root, env, cfgSHA := buildHealthyFixture(t)
+			env.Board = board
+			env.RequireMainline = true
+			env.SettleGate = true
+
+			// Remove eMMC block devices: raw-NAND UBI boards have no mmcblk0.
+			if err := os.RemoveAll(filepath.Join(root, "sys/block/mmcblk0")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(root, "sys/block/mmcblk0boot0")); err != nil {
+				t.Fatal(err)
+			}
+
+			// Copy board baseline and config hash under baseline-<board>.json.
+			blBytes, err := os.ReadFile(filepath.Join(root, "usr/share/techo5/security/baseline-donut.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			blBoard := strings.ReplaceAll(string(blBytes), `"board": "donut"`, `"board": "`+board+`"`)
+			writeFile(t, root, "usr/share/techo5/security/baseline-"+board+".json", blBoard, 0o644)
+			writeFile(t, root, "usr/share/techo5/security/kernel-config-"+board+".sha256", cfgSHA+"  kernel.config\n", 0o644)
+
+			good := append([]string{
+				"ubi0:userdata / ubifs rw,noatime 0 0",
+				"ubi0:userdata /data ubifs rw,noatime 0 0",
+				"ubi0:userdata /store ubifs rw,noatime 0 0",
+			}, tmpfs...)
+			writeFile(t, root, "proc/mounts", strings.Join(good, "\n")+"\n", 0o444)
+
+			rep := Run(context.Background(), env)
+			if !rep.Passed() || rep.Overall != Pass {
+				t.Fatalf("%s healthy UBIFS + raw NAND failed:\n%s", board, rep.FormatText())
+			}
+			for _, id := range []string{"mounts_root_and_tmpfs", "mounts_userdata_emmc"} {
+				if it := itemByID(t, rep, id); it.Status != Pass {
+					t.Errorf("%s: expected %s PASS, got %+v", board, id, it)
+				}
+			}
+			if it := itemByID(t, rep, "emmc_stat"); it.Status != Skip {
+				t.Errorf("%s: expected emmc_stat SKIP without mmcblk, got %+v", board, it)
+			}
+
+			// Non-UBIFS root or /data missing noatime fails on UBI boards.
+			bad := append([]string{
+				"/dev/mmcblk0p12 / ext4 rw,noatime 0 0",
+				"ubi0:userdata /data ubifs rw,relatime 0 0",
+			}, tmpfs...)
+			writeFile(t, root, "proc/mounts", strings.Join(bad, "\n")+"\n", 0o444)
+			repBad := Run(context.Background(), env)
+			if it := itemByID(t, repBad, "mounts_root_and_tmpfs"); it.Status != Fail || !strings.Contains(it.Detail, "want the slot on ubifs") {
+				t.Errorf("%s root on ext4: expected FAIL, got %+v", board, it)
+			}
+			if it := itemByID(t, repBad, "mounts_userdata_emmc"); it.Status != Fail || !strings.Contains(it.Detail, "noatime") {
+				t.Errorf("%s /data without noatime: expected FAIL, got %+v", board, it)
+			}
+
+			// UBIFS root or /store without noatime also fails.
+			badNoAtime := append([]string{
+				"ubi0:userdata / ubifs rw,relatime 0 0",
+				"ubi0:userdata /store ubifs rw,relatime 0 0",
+				"ubi0:userdata /data ubifs rw,noatime 0 0",
+			}, tmpfs...)
+			writeFile(t, root, "proc/mounts", strings.Join(badNoAtime, "\n")+"\n", 0o444)
+			repNoAtime := Run(context.Background(), env)
+			if it := itemByID(t, repNoAtime, "mounts_root_and_tmpfs"); it.Status != Fail ||
+				!strings.Contains(it.Detail, "/ missing noatime") ||
+				!strings.Contains(it.Detail, "/store missing noatime") {
+				t.Errorf("%s UBIFS root/store without noatime: expected FAIL, got %+v", board, it)
+			}
+
+			// Missing /store or unrelated UBIFS root source fails on raw-NAND UBI boards.
+			badSource := append([]string{
+				"ubi0:cache / ubifs rw,noatime 0 0",
+				"ubi0:userdata /data ubifs rw,noatime 0 0",
+			}, tmpfs...)
+			writeFile(t, root, "proc/mounts", strings.Join(badSource, "\n")+"\n", 0o444)
+			repBadSource := Run(context.Background(), env)
+			if it := itemByID(t, repBadSource, "mounts_root_and_tmpfs"); it.Status != Fail ||
+				!strings.Contains(it.Detail, "/ source is ubi0:cache") ||
+				!strings.Contains(it.Detail, "/store missing from /proc/mounts") {
+				t.Errorf("%s unexpected UBIFS root source / missing /store: expected FAIL, got %+v", board, it)
+			}
+		})
 	}
 }
 
-// The UBIFS slot rules are the Pop's alone: another board with the same mounts still fails both checks.
-func TestUBIFSSlotMountsOnlyForChurro(t *testing.T) {
+// The Echo Dot 3rd gen's 2019 refresh (crumpet) keeps its slots, its store and /data in one UBI volume,
+// Fire OS's spare system_b, whose UBI device is not the first one. The mounts are the unit's own.
+func TestCrumpetSlotsOnSystemB(t *testing.T) {
+	const ubifs = " ubifs rw,noatime,compr=zlib 0 0"
+	const tmpfs = `
+tmpfs /dev/shm tmpfs rw,relatime,size=1024k 0 0
+tmpfs /run tmpfs rw,relatime,mode=755 0 0
+tmpfs /tmp tmpfs rw,relatime,size=32768k 0 0
+tmpfs /var/log tmpfs rw,relatime,mode=755 0 0
+tmpfs /var/tmp tmpfs rw,relatime,size=16384k 0 0
+`
+	mounts := func(root, store string) string {
+		return "ubi1:system_b /data" + ubifs + "\n" + root + " /" + ubifs + "\n" + store + " /store" + ubifs + tmpfs
+	}
+	for name, tc := range map[string]struct {
+		board, root, store string
+		want               Status
+		detail             string
+	}{
+		"as on the unit":      {"crumpet", "ubi1:system_b", "ubi1:system_b", Pass, "a slot on ubifs"},
+		"another ubi device":  {"crumpet", "ubi0:system_b", "ubi0:system_b", Pass, "a slot on ubifs"},
+		"Fire OS's own slot":  {"crumpet", "ubi1:system_a", "ubi1:system_b", Fail, "/ source is ubi1:system_a"},
+		"store elsewhere":     {"crumpet", "ubi1:system_b", "ubi1:userdata", Fail, "/store source is ubi1:userdata"},
+		"not a ubi device":    {"crumpet", "mtd:system_b", "ubi1:system_b", Fail, "/ source is mtd:system_b"},
+		"the Echo Pop's root": {"churro", "ubi1:system_b", "ubi0:userdata", Fail, "want ubi0:userdata or ubi0:system_b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			env := Env{Root: root, Board: tc.board}
+			writeFile(t, root, "proc/mounts", mounts(tc.root, tc.store), 0o444)
+			got := map[string]Item{}
+			add := func(id, _ string, st Status, detail string) { got[id] = Item{ID: id, Status: st, Detail: detail} }
+			checkRootAndTmpfsMounts(env, add)
+			checkUserdataEmmcMounts(env, false, add)
+			checkEmmcStat(env, false, false, add)
+			if it := got["mounts_root_and_tmpfs"]; it.Status != tc.want || !strings.Contains(it.Detail, tc.detail) {
+				t.Errorf("mounts_root_and_tmpfs: got %+v, want %v with %q", it, tc.want, tc.detail)
+			}
+			if it := got["mounts_userdata_emmc"]; it.Status != Pass {
+				t.Errorf("mounts_userdata_emmc: got %+v, want PASS", it)
+			}
+			if it := got["emmc_stat"]; it.Status != Skip {
+				t.Errorf("emmc_stat: got %+v, want SKIP", it)
+			}
+		})
+	}
+}
+
+// Non-UBI eMMC boards still enforce ro root, ext4 /data with commit=60, and a present mmcblk eMMC stat.
+func TestNonUBIBoardsRejectUBIFSSlotMountsAndMissingEmmcStat(t *testing.T) {
 	root, env, _ := buildHealthyFixture(t)
 	env.Board = "donut"
+	env.RequireMainline = true
+	env.SettleGate = true
+
+	if err := os.RemoveAll(filepath.Join(root, "sys/block/mmcblk0")); err != nil {
+		t.Fatal(err)
+	}
 	mounts := []string{
 		"ubi0:userdata / ubifs rw,noatime 0 0",
 		"ubi0:userdata /data ubifs rw,noatime 0 0",
@@ -785,9 +901,122 @@ func TestUBIFSSlotMountsOnlyForChurro(t *testing.T) {
 	}
 	writeFile(t, root, "proc/mounts", strings.Join(mounts, "\n")+"\n", 0o444)
 	rep := Run(context.Background(), env)
-	for _, id := range []string{"mounts_root_and_tmpfs", "mounts_userdata_emmc"} {
+	for _, id := range []string{"mounts_root_and_tmpfs", "mounts_userdata_emmc", "emmc_stat"} {
 		if it := itemByID(t, rep, id); it.Status != Fail {
-			t.Errorf("donut with UBIFS mounts: expected %s FAIL, got %+v", id, it)
+			t.Errorf("donut with UBIFS mounts and no eMMC: expected %s FAIL, got %+v", id, it)
 		}
+	}
+}
+
+// Raw-NAND UBI boards running --require-mainline without a shipped baseline JSON use the
+// raw-NAND fallback baseline (MTD/UBI/UBIFS instead of EXT4/MMC_BLOCK) and accept monolithic
+// kernels without CONFIG_MODULES or CONFIG_BPF_SYSCALL.
+func TestRequireMainlineWithoutBaselineRawNANDMonolithic(t *testing.T) {
+	root, env, _ := buildHealthyFixture(t)
+	env.Board = "brownie"
+	env.RequireMainline = true
+	env.SettleGate = false
+
+	// Remove shipped baselines so seccheck falls back to defaultMainlineBaselineForBoard.
+	if err := os.Remove(filepath.Join(root, "usr/share/techo5/security/baseline-donut.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "usr/share/techo5/security/kernel-config-donut.sha256")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "sys/block/mmcblk0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "sys/block/mmcblk0boot0")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "proc/mounts", strings.Join([]string{
+		"ubi0:userdata / ubifs rw,noatime 0 0",
+		"ubi0:userdata /data ubifs rw,noatime 0 0",
+		"ubi0:userdata /store ubifs rw,noatime 0 0",
+		"tmpfs /run tmpfs rw,mode=755 0 0",
+		"tmpfs /tmp tmpfs rw 0 0",
+		"tmpfs /var/log tmpfs rw,mode=755 0 0",
+		"tmpfs /var/tmp tmpfs rw 0 0",
+		"tmpfs /dev/shm tmpfs rw 0 0",
+		"tmpfs /var/lib/bluetooth/AA:BB:CC:DD:EE:FF/cache tmpfs rw,size=4096k,mode=700 0 0",
+	}, "\n")+"\n", 0o444)
+
+	// Build a monolithic raw-NAND mainline kernel config: no EXT4_FS, no MMC_BLOCK, no MODULES /
+	// STRICT_MODULE_RWX, no BPF_SYSCALL / BPF_UNPRIV_DEFAULT_OFF; UBI + UBIFS enabled instead.
+	cfgText := healthyKernelConfigText()
+	for _, drop := range []string{
+		"CONFIG_EXT4_FS=y",
+		"CONFIG_MMC_BLOCK=y",
+		"CONFIG_STRICT_MODULE_RWX=y",
+		"CONFIG_BPF_UNPRIV_DEFAULT_OFF=y",
+	} {
+		sym := strings.SplitN(drop, "=", 2)[0]
+		cfgText = strings.ReplaceAll(cfgText, drop, "# "+sym+" is not set")
+	}
+	cfgText += "# CONFIG_MODULES is not set\n# CONFIG_BPF_SYSCALL is not set\nCONFIG_MTD_UBI=y\nCONFIG_UBIFS_FS=y\n"
+	writeGzipFile(t, root, "proc/config.gz", []byte(cfgText))
+
+	rep := Run(context.Background(), env)
+	if it := itemByID(t, rep, "kernel_config"); it.Status != Pass {
+		t.Fatalf("expected raw-NAND monolithic fallback baseline to PASS kernel_config, got %+v", it)
+	}
+
+	// Missing CONFIG_UBIFS_FS must fail on a raw-NAND UBI board.
+	noUBIFS := strings.ReplaceAll(cfgText, "CONFIG_UBIFS_FS=y", "# CONFIG_UBIFS_FS is not set")
+	writeGzipFile(t, root, "proc/config.gz", []byte(noUBIFS))
+	repNoUBIFS := Run(context.Background(), env)
+	if it := itemByID(t, repNoUBIFS, "kernel_config"); it.Status != Fail || !strings.Contains(it.Detail, "CONFIG_UBIFS_FS") {
+		t.Fatalf("expected missing CONFIG_UBIFS_FS to FAIL kernel_config, got %+v", it)
+	}
+
+	// Modular kernel (CONFIG_MODULES=y) without CONFIG_STRICT_MODULE_RWX must still fail.
+	modNoRWX := strings.ReplaceAll(cfgText, "# CONFIG_MODULES is not set", "CONFIG_MODULES=y")
+	writeGzipFile(t, root, "proc/config.gz", []byte(modNoRWX))
+	repMod := Run(context.Background(), env)
+	if it := itemByID(t, repMod, "kernel_config"); it.Status != Fail || !strings.Contains(it.Detail, "CONFIG_STRICT_MODULE_RWX") {
+		t.Fatalf("expected CONFIG_MODULES=y without STRICT_MODULE_RWX to FAIL kernel_config, got %+v", it)
+	}
+}
+
+// The Echo Dot 4th gen's image slots: the root is an overlay of the read-only image and a tmpfs. Any part of it
+// that would let writes to / reach the flash, or the same root on another board, fails.
+func TestBrownieImageSlotRoot(t *testing.T) {
+	const (
+		rootLine  = "overlay / overlay rw,relatime,lowerdir=/.t5/lower,upperdir=/.t5/upper/u,workdir=/.t5/upper/w 0 0"
+		lowerLine = "/dev/ubiblock0_5 /.t5/lower squashfs ro,relatime 0 0"
+		upperLine = "tmpfs /.t5/upper tmpfs rw,relatime,size=65536k,mode=700 0 0"
+	)
+	rest := []string{
+		"ubi0:userdata /data ubifs rw,noatime 0 0",
+		"ubi0:userdata /store ubifs rw,noatime 0 0",
+		"tmpfs /run tmpfs rw,mode=755 0 0",
+		"tmpfs /tmp tmpfs rw 0 0",
+		"tmpfs /var/log tmpfs rw,mode=755 0 0",
+		"tmpfs /var/tmp tmpfs rw 0 0",
+		"tmpfs /dev/shm tmpfs rw 0 0",
+	}
+	for name, c := range map[string]struct {
+		board, root, lower, upper string
+		want                      Status
+		detail                    string
+	}{
+		"image slot":     {"brownie", rootLine, lowerLine, upperLine, Pass, "read-only image"},
+		"writable lower": {"brownie", rootLine, strings.Replace(lowerLine, " ro,", " rw,", 1), upperLine, Fail, "/.t5/lower"},
+		"no lower":       {"brownie", rootLine, "", upperLine, Fail, "/.t5/lower"},
+		"upper on flash": {"brownie", rootLine, lowerLine, "ubi0:userdata /.t5/upper ubifs rw,noatime 0 0", Fail, "/.t5/upper"},
+		"other upperdir": {"brownie", strings.Replace(rootLine, "upperdir=/.t5/upper/u", "upperdir=/data/u", 1), lowerLine, upperLine, Fail, "upperdir="},
+		"the Echo Pop":   {"churro", rootLine, lowerLine, upperLine, Fail, "want the slot on ubifs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, env, _ := buildHealthyFixture(t)
+			env.Board = c.board
+			lines := append([]string{c.root, c.lower, c.upper}, rest...)
+			writeFile(t, root, "proc/mounts", strings.Join(lines, "\n")+"\n", 0o444)
+			it := itemByID(t, Run(context.Background(), env), "mounts_root_and_tmpfs")
+			if it.Status != c.want || !strings.Contains(it.Detail, c.detail) {
+				t.Errorf("got %+v, want %v with %q", it, c.want, c.detail)
+			}
+		})
 	}
 }

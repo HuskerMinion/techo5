@@ -26,6 +26,11 @@ const HushFor = 3 * time.Second
 // not still waiting on somebody a minute later.
 const OfferFor = 8 * time.Second
 
+// answerFor bounds how long an offer is kept past OfferFor while the answer is still on its way (Answers),
+// counted from the silencing. Long enough for a slow speech-to-text to come back, and an end to it if a
+// turn hangs: a silenced ring must not wait on one for good.
+const answerFor = time.Minute
+
 // state is package level because the thing being described is: the device is making a noise. There
 // is one device.
 var state struct {
@@ -49,6 +54,11 @@ var state struct {
 	// so the alarm comes back, where an offer that gets stuck must expire so the alarm goes away.
 	// Both are the safe direction for what they are.
 	offer time.Time
+
+	// answerBy is when the offer ends whatever answers says; set and cleared with offer.
+	answerBy time.Time
+	// answers reports that something said to the device is still being heard or recognized (Answers).
+	answers func() bool
 
 	// silences and snoozes are what can actually end a ring. They live here as functions because
 	// this package must not import the ring engines - alarm and timer both import this one - and
@@ -79,7 +89,7 @@ func Sounding() (done func()) {
 			if state.sounding == 0 {
 				// Nothing is ringing, so a hush or an offer left over from the last one must not
 				// apply to the next.
-				state.until, state.offer = time.Time{}, time.Time{}
+				state.until, state.offer, state.answerBy = time.Time{}, time.Time{}, time.Time{}
 			}
 			state.mu.Unlock()
 		})
@@ -192,7 +202,8 @@ func Release() bool {
 // Silence quiets a sounding ring and offers to snooze it, reporting whether there was one to quiet.
 //
 // It does not end the ring. The noise stops at once, which is the urgent part, and the ring stays
-// alive and unheard for OfferFor so that a second press can still snooze it — a ring that had
+// alive and unheard for OfferFor, or until a voice turn's words are in (Answers), so that a second press
+// or a word can still snooze it — a ring that had
 // already ended would have nothing left to put off. If no answer comes, Lapsed goes true and the
 // ring loop ends itself.
 //
@@ -204,7 +215,8 @@ func Silence() bool {
 		state.mu.Unlock()
 		return false
 	}
-	state.offer = state.now().Add(OfferFor)
+	now := state.now()
+	state.offer, state.answerBy = now.Add(OfferFor), now.Add(answerFor)
 	state.mu.Unlock()
 
 	// Outside state.mu: the bell takes its own lock first and state.mu under it.
@@ -218,16 +230,38 @@ func lapsedDone() {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if !state.offer.IsZero() && !state.now().Before(state.offer) {
-		state.offer = time.Time{}
+		state.offer, state.answerBy = time.Time{}, time.Time{}
 	}
 }
 
 // Offered reports whether a ring is silenced and waiting to be told what to do — what the screen
 // draws the snooze offer on, and what makes a second press mean "yes" rather than "quiet".
 func Offered() bool {
+	silenced, open := offer()
+	return silenced && open
+}
+
+// Answers registers how to tell that an answer to an offer may still be on its way: a voice turn listening,
+// or waiting for its words. A "snooze" said in time can come back from speech-to-text after OfferFor, and
+// found the alarm already stopped (#1170), so the offer stands until the words are in, or answerFor.
+func Answers(f func() bool) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	return state.now().Before(state.offer)
+	state.answers = f
+}
+
+// offer reports whether a ring is silenced, and whether its offer still stands.
+func offer() (silenced, open bool) {
+	state.mu.Lock()
+	if state.offer.IsZero() {
+		state.mu.Unlock()
+		return false, false
+	}
+	now, end, by, answers := state.now(), state.offer, state.answerBy, state.answers
+	state.mu.Unlock()
+
+	// answers is asked outside state.mu: it is another feature's, with locks of its own.
+	return true, now.Before(end) || now.Before(by) && answers != nil && answers()
 }
 
 // Quiet reports whether the chime should be skipped this time round the ring loop, for any reason:
@@ -246,9 +280,8 @@ func Quiet() bool {
 // cost is that a ring ends within one turn of the loop of the offer expiring, and nobody can hear
 // the difference because it has been silent the whole time.
 func Lapsed() bool {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	return !state.offer.IsZero() && !state.now().Before(state.offer)
+	silenced, open := offer()
+	return silenced && !open
 }
 
 // Accept takes the offer up: it puts off every ring that can be put off, for the length set on the
@@ -264,7 +297,7 @@ func Accept() bool { return SnoozeFor(0) }
 func SnoozeFor(minutes int) bool {
 	state.mu.Lock()
 	snoozes, silences := append([]func(int) bool(nil), state.snoozes...), append([]func() bool(nil), state.silences...)
-	state.offer = time.Time{}
+	state.offer, state.answerBy = time.Time{}, time.Time{}
 	state.mu.Unlock()
 
 	did := false
@@ -284,7 +317,7 @@ func End() bool {
 	silences := append([]func() bool(nil), state.silences...)
 	// A hush is for the rings being ended here; one left over would hold back the first chime of the
 	// next ring to start within HushFor.
-	state.offer, state.until = time.Time{}, time.Time{}
+	state.offer, state.answerBy, state.until = time.Time{}, time.Time{}, time.Time{}
 	state.mu.Unlock()
 
 	did := false

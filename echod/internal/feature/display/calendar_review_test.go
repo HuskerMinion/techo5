@@ -24,10 +24,10 @@ import (
 // calendar shown none is, as there are no chips to show it again. The calendar page, the clock's card
 // and the pop-ups all go by that.
 func TestHiddenCalendarsKeepToThoseShown(t *testing.T) {
-	if got := hiddenAmong([]string{calWork, "calendar.gone", calWork}, lookOrder); !slices.Equal(got, []string{calWork}) {
+	if got := home.HiddenAmong([]string{calWork, "calendar.gone", calWork}, lookOrder); !slices.Equal(got, []string{calWork}) {
 		t.Errorf("hidden among three: %v", got)
 	}
-	if got := hiddenAmong([]string{calWork}, []string{calWork}); got != nil {
+	if got := home.HiddenAmong([]string{calWork}, []string{calWork}); got != nil {
 		t.Errorf("hidden with one calendar shown: %v", got)
 	}
 
@@ -514,7 +514,7 @@ func TestTheMonthsEventsAreJoinedOnce(t *testing.T) {
 	oct = append(oct, trip)
 	nov = append(nov, trip, hass.Event{Calendar: calSchool, Summary: "Trip", Start: trip.Start})
 	start := time.Now()
-	got := joinMonths([][]hass.Event{oct, nov})
+	got := home.JoinMonths([][]hass.Event{oct, nov})
 	if len(got) != 3002 {
 		t.Errorf("%d events; want 3,002: the trip once, and the school's own", len(got))
 	}
@@ -535,13 +535,13 @@ func TestTheMonthsJoinTellApartWhatAMonthDoes(t *testing.T) {
 	allDay.AllDay = true
 	oct := []hass.Event{short, long, allDay, short}
 	nov := []hass.Event{short, long, allDay}
-	if got := joinMonths([][]hass.Event{oct, nov}); len(got) != 4 {
+	if got := home.JoinMonths([][]hass.Event{oct, nov}); len(got) != 4 {
 		t.Errorf("%d events; want 4: the three kept apart, and the month's own two alike", len(got))
 	}
 	far := hass.Event{Calendar: calFamily, Summary: "Far", Start: at(2400, 1, 9), End: at(2400, 1, 10)}
 	later := far
 	later.Start, later.End = at(2400, 1, 11), at(2400, 1, 12)
-	if got := joinMonths([][]hass.Event{{far}, {far, later}}); len(got) != 2 {
+	if got := home.JoinMonths([][]hass.Event{{far}, {far, later}}); len(got) != 2 {
 		t.Errorf("%d events past 2262; want 2", len(got))
 	}
 }

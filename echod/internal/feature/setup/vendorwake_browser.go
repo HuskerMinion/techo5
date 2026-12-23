@@ -342,6 +342,7 @@ func receiveBrowserFiles(ctx context.Context, body io.Reader, board string, word
 		}
 		asked, _ := keywords.Words(append(slices.Clone(words), vendorwake.HeldWords(vendorwake.StoreDir)...))
 		res, err := vendorWakeAdopt(vendorwake.Options{
+			FromFile:    true,
 			SystemDir:   stage,
 			StoreDir:    vendorwake.StoreDir,
 			Locales:     vendorWakeLocales(),

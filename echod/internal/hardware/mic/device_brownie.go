@@ -2,6 +2,12 @@
 
 package mic
 
+import (
+	"runtime"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
+)
+
 // The Echo Dot 4th gen (brownie) capture path, the Echo Dot 5th gen's (device_cannoli.go) on brownie's
 // MT8512: four microphones into a TI TLV320ADC5140 (i2c 2-004c, on the bus the HiFi DSP provides; the
 // slot-B boot starts the DSP for it), or an AKM AK5704 (i2c 2-0010, cannoliAKMKernel) on some hardware
@@ -112,10 +118,48 @@ var cannoliAKMControls = ak5704Controls(
 // cannoliAKMKernel is cannoliKernel with the AK5704's controls; akmGain sets its gain.
 var cannoliAKMKernel = ak5704Kernel(cannoliKernel, cannoliAKMControls)
 
-// brownieBoard is the capture for the converter fitted.
+// brownieArch is runtime.GOARCH ("arm" on Amazon's 32-bit 4.9 kernel, "arm64" on TECHO5's 64-bit
+// mainline 6.18 kernel). A variable so tests can exercise both kernels on any host.
+var brownieArch = runtime.GOARCH
+
+func brownieMainline() bool {
+	return brownieArch == "arm64"
+}
+
+// Mainline Linux 6.18 drives the TI TLV320ADC5140 with upstream tlv320adcx140.c (no sound-name-prefix):
+// it wakes the converter at probe, enables CH1..4_ASI_EN Switch (which also back Home Assistant's
+// software mute via athenaCodecCut), sets unity Digital CH1..4 Out Volume (201 = 0 dB), routes eTDM1
+// (I42..I45) into UL9 (O26..O29), and uses Analog CH%d Mic Gain Volume for per-channel analog gain.
+var brownieTIMainlineControls = []athenaControl{
+	{"CH1_ASI_EN Switch", 1},
+	{"CH2_ASI_EN Switch", 1},
+	{"CH3_ASI_EN Switch", 1},
+	{"CH4_ASI_EN Switch", 1},
+	{"Digital CH1 Out Volume", 201},
+	{"Digital CH2 Out Volume", 201},
+	{"Digital CH3 Out Volume", 201},
+	{"Digital CH4 Out Volume", 201},
+	{"O26 I42 Switch", 1},
+	{"O27 I43 Switch", 1},
+	{"O28 I44 Switch", 1},
+	{"O29 I45 Switch", 1},
+}
+
+var brownieTIMainlineKernel = func() athenaKernel {
+	k := cannoliKernel
+	k.controls = brownieTIMainlineControls
+	k.gainControl = "Analog CH%d Mic Gain Volume"
+	return k
+}()
+
+// brownieBoard is the capture for the converter and kernel fitted. AK5704 revisions (i2c 2-0010) take
+// precedence over the TI converter on either kernel.
 func brownieBoard() *athenaKernel {
 	if cannoliAKM() {
 		return &cannoliAKMKernel
+	}
+	if brownieMainline() {
+		return &brownieTIMainlineKernel
 	}
 	if brownieES7210() {
 		return &brownieES7210Kernel
@@ -124,7 +168,21 @@ func brownieBoard() *athenaKernel {
 }
 
 // boardKernel is the Dot 4's capture, which athenaRunning hands the paired capture.
-var boardKernel = brownieBoard()
+var boardKernel *athenaKernel
+
+func brownieSetup() *athenaKernel {
+	boardKernel = brownieBoard()
+	if boardKernel == &brownieTIMainlineKernel {
+		privacy.SetCodec(athenaCodecCut, athenaCodecRead)
+	} else {
+		privacy.SetCodec(nil, nil)
+	}
+	return boardKernel
+}
+
+func init() {
+	brownieSetup()
+}
 
 // MediaService is the init service that holds the capture on Fire OS: Amazon's mixer daemon.
 const MediaService = "mixer"

@@ -1101,3 +1101,12 @@ most 32 and 4 MB for each add-on, kept in a root-owned folder beside its state (
 its updates, and removed with it. The add-on lists them with `uploads.list` and the `uploads` event and
 plays one with `sound.play`'s `upload`. Storage is written only at upload and delete. Custom animations
 are not part of this stage. See `addon-api.md`, "Sounds you upload (`upload1`)".
+
+## Calendar for add-ons (`calendar1`)
+
+A home face or utility add-on can show upcoming events from the calendars the device already shows,
+without needing Home Assistant or its own calendar account. `calendar1` adds the read-only capability
+`calendar.read` (an ordinary consent line), the op `calendar.get` and the `calendar` event: up to 50
+events not yet over that start within the next 14 days, carrying only each event's title and start/end
+times. Hidden calendars are left out, and nothing is given about which calendar an event is on, its
+description, location, feed address or color. See `addon-api.md`, "Calendar (`calendar1`)".

@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: spinand: check single-byte OOB[0] BBM marker
+
+MediaTek MT8512 SNFI swaps only the single factory bad-block marker byte
+(flash column pagesize <-> FDM[last][0] -> OOB[0]) and protects only
+1 FDM byte per sector with ECC (fdm_ecc_size = 1). OOB[1] holds
+unswapped, ECC-unprotected FDM[0][1] data, which can accumulate
+bitflips on worn blocks and cause spinand_isbad() to falsely reject
+healthy UBI eraseblocks.
+
+Check only marker[0] != 0xff, matching the SPI-NAND 1-byte BBM
+definition, mtk_snand_ooblayout_free() (free OOB starting at offset 1),
+and vendor nandx (nand_chip_is_bad_block).
+
+---
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
+index 111111111111..222222222222 100644
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -1007,7 +1007,7 @@ static bool spinand_isbad(struct nand_device *nand, const struct nand_pos *pos)
+ 		spinand_read_page(spinand, &req);
+ 	}
+ 
+-	if (marker[0] != 0xff || marker[1] != 0xff)
++	if (marker[0] != 0xff)
+ 		return true;
+ 
+ 	return false;

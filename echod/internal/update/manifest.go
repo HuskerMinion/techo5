@@ -104,6 +104,15 @@ type Binary struct {
 	// daemon without the delta client ignores it and fetches the tarball, as does one whose delta build
 	// fails for any reason.
 	Delta *Delta `json:"delta,omitempty"`
+
+	// MinKernelABI and TreeFlashBytes belong to a 6.18 image (the Rootfs entry keyed rootfsKey618):
+	// SHA256 and Size are then the SquashFS image's own, MinKernelABI is the lowest running kernel ABI
+	// that can boot it (checked before anything is downloaded), and TreeFlashBytes is what the unpacked
+	// tree takes on flash, measured at release for the space report. The Echo Dot 4th gen's 4.9 tree
+	// (rootfsKey49) carries TreeFlashBytes too: an upper bound, which a unit's first 6.18 update needs. Zero is
+	// "not given"; every other entry leaves both out, and an older daemon ignores them.
+	MinKernelABI   int   `json:"min_kernel_abi,omitempty"`
+	TreeFlashBytes int64 `json:"tree_flash_bytes,omitempty"`
 }
 
 // Delta is the pack and the index of a rootfs. The index is believed through its sha256 here, and the
@@ -308,6 +317,12 @@ func (m Manifest) Valid() error {
 	// An asset entry that is half filled in is worse than none at all: an installer would take it for
 	// cover it does not give. A manifest carrying no assets at all is fine — every release published
 	// before they were named here is one, and the installers say so plainly rather than guessing.
+	// The 6.18 image must say which kernel ABI it needs: an image without it could not be checked
+	// against the running kernel, and the admission check refuses what it cannot check.
+	if b, ok := m.Rootfs[rootfsKey618]; ok && b.MinKernelABI < 1 {
+		return fmt.Errorf("update: the %s image for %s names no minimum kernel ABI", rootfsKey618, m.Version)
+	}
+
 	for name, b := range m.Assets {
 		switch {
 		case b.URL == "":

@@ -24,6 +24,7 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/ulikunitz/xz v0.5.18
 	github.com/ygelfand/go-esphome-device v0.0.21
 	github.com/zserge/microwakeword v0.0.0-20260330234603-bfaf3840114e

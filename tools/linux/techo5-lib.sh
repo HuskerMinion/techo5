@@ -818,13 +818,20 @@ t5_wifi_country() {
 	log "wifi: country $cc asked, from $from; in force: ${now:-unknown}"
 }
 
+# t5_wifi_pin_clear <network id>: the network's pin comes off in the running supplicant: the channel, and
+# the radio where t5_wifi_prefer5 pins that as well (WIFI_PIN_BSSID).
+t5_wifi_pin_clear() {
+	wpa_cli -p /run/wpa -i wlan0 set_network "$1" freq_list "" >/dev/null 2>&1
+	[ -z "${WIFI_PIN_BSSID:-}" ] || wpa_cli -p /run/wpa -i wlan0 set_network "$1" bssid any >/dev/null 2>&1
+}
+
 # t5_wifi_unpin: take off the channel pin t5_wifi_prefer5 made, for the keeper once Prefer 5 GHz is off
 # (echod, feature/wifiband): the supplicant looks on every band again. Taking it off the network in use
 # does not drop the link.
 t5_wifi_unpin() {
 	pin=/run/techo5/prefer5-pin
 	[ -s $pin ] || return 0
-	wpa_cli -p /run/wpa -i wlan0 set_network "$(cut -d' ' -f1 $pin)" freq_list "" >/dev/null 2>&1
+	t5_wifi_pin_clear "$(cut -d' ' -f1 $pin)"
 	rm -f $pin $pin.miss
 }
 
@@ -851,6 +858,11 @@ t5_wifi_unpin() {
 # again (#111). So once the link has been gone at two checks in a row, the pin comes off and the
 # supplicant looks on every band again. A link on another channel than the pin's is one the pin no
 # longer holds: a network joined or forgotten since reloads the supplicant without it.
+#
+# WIFI_PIN_BSSID=1 (device.conf) pins the strongest radio on the chosen channel by its address too, for a
+# driver that takes the supplicant's choice of radio only as a hint: the Smart Clock's MT7668 driver
+# joins the network's strongest radio by name whatever the channel list says, so without it a move to
+# 5 GHz ends in "Authentication ... timed out". It comes off wherever the channel pin does.
 t5_wifi_prefer5() {
 	w="wpa_cli -p /run/wpa -i wlan0"
 	pin=/run/techo5/prefer5-pin
@@ -862,12 +874,12 @@ t5_wifi_prefer5() {
 			# on its own, with no reload: the pinned one would keep only the old channel until a
 			# reboot. Clearing it on the network in use does not drop the link.
 			if [ -n "$on" ] && [ "${on%%.*}" != "$(cut -d' ' -f2 $pin)" ]; then
-				$w set_network "$(cut -d' ' -f1 $pin)" freq_list "" >/dev/null 2>&1
+				t5_wifi_pin_clear "$(cut -d' ' -f1 $pin)"
 				rm -f $pin
 			fi
 		elif [ -e $pin.miss ]; then
 			log "wifi: not associated while pinned to $(cut -d' ' -f2 $pin) MHz; back to every band"
-			$w set_network "$(cut -d' ' -f1 $pin)" freq_list "" >/dev/null 2>&1
+			t5_wifi_pin_clear "$(cut -d' ' -f1 $pin)"
 			$w reassociate >/dev/null 2>&1
 			rm -f $pin $pin.miss
 			return 0
@@ -925,6 +937,10 @@ t5_wifi_prefer5() {
 	[ -n "$target" ] || return 0
 
 	$w set_network "$id" freq_list "$target" >/dev/null 2>&1
+	if [ -n "${WIFI_PIN_BSSID:-}" ]; then
+		bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
+		[ -z "$bss" ] || $w set_network "$id" bssid "${bss##* }" >/dev/null 2>&1
+	fi
 	$w reassociate >/dev/null 2>&1
 	n=0
 	while [ $n -lt 30 ]; do
@@ -938,7 +954,7 @@ t5_wifi_prefer5() {
 		fi
 	done
 	log "wifi: no association on $target MHz in 30 s; back to every band for 30 minutes"
-	$w set_network "$id" freq_list "" >/dev/null 2>&1
+	t5_wifi_pin_clear "$id"
 	$w reassociate >/dev/null 2>&1
 	rm -f $pin $pin.miss
 	echo $((now + 1800)) > /run/techo5/prefer5-after

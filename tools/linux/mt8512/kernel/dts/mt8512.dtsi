@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * MediaTek MT8512 SoC (2x Cortex-A53) arm64 device tree for Linux 6.18.
+ *
+ * Every base address, register window, GIC interrupt number, polarity, clock
+ * index, reset index, and power-domain ID is verified against the MT8512 4.9
+ * SoC device tree (mt8512.dtsi / mt8512b.dtsi) and dt-bindings headers.
+ *
+ * Standalone-dtc friendly: specifiers use integer literals with symbolic names
+ * in comments so both Kbuild (cpp + dtc) and plain dtc compile the tree:
+ *   GIC cell 0: GIC_SPI = 0, GIC_PPI = 1
+ *   GIC cell 2: IRQ_TYPE_EDGE_RISING = 1, IRQ_TYPE_EDGE_FALLING = 2,
+ *               IRQ_TYPE_LEVEL_HIGH = 4, IRQ_TYPE_LEVEL_LOW = 8
+ *
+ * Unlike MT8519, MT8512 routes active-low/falling-edge SPIs through the
+ * MediaTek sysirq polarity inverter (0x10200a80, mediatek,mt6577-sysirq),
+ * matching MT8365. PPI nodes explicitly set interrupt-parent = <&gic>.
+ */
+
+/ {
+	compatible = "mediatek,mt8512";
+	interrupt-parent = <&sysirq>;
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x0>;
+			enable-method = "psci";
+			#cooling-cells = <2>;
+		};
+
+		cpu1: cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x1>;
+			enable-method = "psci";
+			#cooling-cells = <2>;
+		};
+
+		cpu-map {
+			cluster0 {
+				core0 {
+					cpu = <&cpu0>;
+				};
+
+				core1 {
+					cpu = <&cpu1>;
+				};
+			};
+		};
+	};
+
+	/* Firmware reports PSCIv1.1 over SMC; arm,psci-1.0 binds 1.0/1.1. */
+	psci {
+		compatible = "arm,psci-1.0", "arm,psci-0.2";
+		method = "smc";
+	};
+
+	clk26m: oscillator-26m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <26000000>;
+		clock-output-names = "clk26m";
+	};
+
+	clk13m: oscillator-13m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <13000000>;
+		clock-output-names = "clk13m";
+	};
+
+	clk32k: oscillator-32k {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+		clock-output-names = "clk32k";
+	};
+
+	pmu {
+		compatible = "arm,cortex-a53-pmu";
+		interrupt-parent = <&gic>;
+		interrupts = <1 7 8>;		/* GIC_PPI 7 IRQ_TYPE_LEVEL_LOW */
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupt-parent = <&gic>;
+		interrupts = <1 13 8>,		/* GIC_PPI 13: secure phys */
+			     <1 14 8>,		/* GIC_PPI 14: non-secure phys */
+			     <1 11 8>,		/* GIC_PPI 11: virtual */
+			     <1 10 8>;		/* GIC_PPI 10: hyp */
+		clock-frequency = <13000000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * MT8512 Audio Front End: reg[0] = 0x00160000 (AFE, 64 KiB),
+		 * reg[1] = 0x00150000 (AFE SRAM, 64 KiB), GIC_SPI 69 level-low.
+		 */
+		afe: audio-controller@160000 {
+			compatible = "mediatek,mt8512-afe-pcm", "syscon";
+			reg = <0 0x00160000 0 0x10000>,
+			      <0 0x00150000 0 0x10000>;
+			interrupts = <0 69 8>;		/* GIC_SPI 69 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&topckgen 67>,	/* CLK_TOP_AUDIO_SEL */
+				 <&topckgen 68>,	/* CLK_TOP_AUD_INTBUS_SEL */
+				 <&topckgen 72>,	/* CLK_TOP_A1SYS_SEL */
+				 <&topckgen 71>,	/* CLK_TOP_A2SYS_SEL */
+				 <&topckgen 69>,	/* CLK_TOP_HAPLL1_SEL */
+				 <&topckgen 70>,	/* CLK_TOP_HAPLL2_SEL */
+				 <&topckgen 77>,	/* CLK_TOP_AUD_1_SEL */
+				 <&topckgen 78>,	/* CLK_TOP_AUD_2_SEL */
+				 <&topckgen 73>,	/* CLK_TOP_ASM_L_SEL */
+				 <&topckgen 74>,	/* CLK_TOP_ASM_M_SEL */
+				 <&topckgen 75>,	/* CLK_TOP_ASM_H_SEL */
+				 <&topckgen 76>,	/* CLK_TOP_AUD_SPDIF_SEL */
+				 <&topckgen 102>,	/* CLK_TOP_APLL_FI2SI1_SEL */
+				 <&topckgen 103>,	/* CLK_TOP_APLL_FTDMIN_SEL */
+				 <&topckgen 104>,	/* CLK_TOP_APLL_FI2SO1_SEL */
+				 <&topckgen 105>,	/* CLK_TOP_APLL12_CK_DIV7 */
+				 <&topckgen 106>,	/* CLK_TOP_APLL12_CK_DIV8 */
+				 <&topckgen 107>,	/* CLK_TOP_APLL12_CK_DIV9 */
+				 <&topckgen 108>,	/* CLK_TOP_I2SI1_MCK */
+				 <&topckgen 109>,	/* CLK_TOP_TDMIN_MCK */
+				 <&topckgen 110>,	/* CLK_TOP_I2SO1_MCK */
+				 <&topckgen 46>,	/* CLK_TOP_CLK26M */
+				 <&topckgen 2>,		/* CLK_TOP_SYSPLL1_D4 */
+				 <&infracfg 27>,	/* CLK_INFRA_AUDIO */
+				 <&infracfg 32>;	/* CLK_INFRA_AUD_26M */
+			clock-names = "top_aud_26m",
+				      "top_aud_intbus",
+				      "fa1sys",
+				      "fa2sys",
+				      "hapll1",
+				      "hapll2",
+				      "aud1",
+				      "aud2",
+				      "fasm_l",
+				      "fasm_m",
+				      "fasm_h",
+				      "spdif_in",
+				      "i2si1_m_sel",
+				      "tdmin_m_sel",
+				      "i2so1_m_sel",
+				      "apll12_div0",
+				      "apll12_div1",
+				      "apll12_div2",
+				      "i2si1_mck",
+				      "tdmin_mck",
+				      "i2so1_mck",
+				      "top_clk26m_clk",
+				      "syspll1_d4",
+				      "audio_cg",
+				      "aud_26m_cg";
+			mediatek,topckgen-regmap = <&topckgen>;
+			assigned-clocks = <&apmixedsys 4>,	/* CLK_APMIXED_APLL1 */
+					  <&apmixedsys 5>,	/* CLK_APMIXED_APLL2 */
+					  <&topckgen 72>,	/* CLK_TOP_A1SYS_SEL */
+					  <&topckgen 71>,	/* CLK_TOP_A2SYS_SEL */
+					  <&topckgen 77>,	/* CLK_TOP_AUD_1_SEL */
+					  <&topckgen 78>;	/* CLK_TOP_AUD_2_SEL */
+			assigned-clock-parents = <0>,
+						 <0>,
+						 <&topckgen 43>,	/* CLK_TOP_APLL2_D4 */
+						 <&topckgen 37>,	/* CLK_TOP_APLL1_D4 */
+						 <&apmixedsys 4>,	/* CLK_APMIXED_APLL1 */
+						 <&apmixedsys 5>;	/* CLK_APMIXED_APLL2 */
+			assigned-clock-rates = <180633600>, <196608000>, <0>, <0>, <0>, <0>;
+			power-domains = <&spm 7>;	/* MT8512_POWER_DOMAIN_AUDAFE */
+			status = "disabled";
+		};
+
+		/* GICD at 0x0c000000, GICR at 0x0c080000 (verified in mt8512.dtsi). */
+		gic: interrupt-controller@c000000 {
+			compatible = "arm,gic-v3";
+			#interrupt-cells = <3>;
+			#address-cells = <0>;
+			interrupt-parent = <&gic>;
+			interrupt-controller;
+			#redistributor-regions = <1>;
+			reg = <0 0x0c000000 0 0x40000>,		/* GICD */
+			      <0 0x0c080000 0 0x200000>;	/* GICR */
+			interrupts = <1 9 4>;			/* GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH */
+		};
+
+		topckgen: syscon@10000000 {
+			compatible = "mediatek,mt8512-topckgen", "syscon";
+			reg = <0 0x10000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		infracfg: syscon@10001000 {
+			compatible = "mediatek,mt8512-infracfg",
+				     "mediatek,mt8512-infrasys",
+				     "syscon";
+			reg = <0 0x10001000 0 0x1000>;
+			#clock-cells = <1>;
+			#reset-cells = <1>;
+		};
+
+		syscfg_pctl_a: syscfg-pctl@10005000 {
+			compatible = "mediatek,mt8512-pctl-a-syscfg", "syscon";
+			reg = <0 0x10005000 0 0x1000>;
+		};
+
+		scpsys: syscon@10006000 {
+			compatible = "mediatek,mt8512-scpsys", "syscon", "simple-mfd";
+			reg = <0 0x10006000 0 0x1000>;
+
+			spm: power-controller {
+				compatible = "mediatek,mt8512-power-controller";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				/* MT8512_POWER_DOMAIN_CONN = 5 */
+				power-domain@5 {
+					reg = <5>;
+					clocks = <&topckgen 115>,	/* CLK_TOP_CONN_32K */
+						 <&topckgen 116>;	/* CLK_TOP_CONN_26M */
+					clock-names = "conn", "conn1";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				/* MT8512_POWER_DOMAIN_DSP = 6 */
+				power-domain@6 {
+					reg = <6>;
+					clocks = <&topckgen 84>,	/* CLK_TOP_DSP_SEL */
+						 <&topckgen 118>,	/* CLK_TOP_DSP_26M */
+						 <&topckgen 95>,	/* CLK_TOP_SRAM_SEL */
+						 <&infracfg 50>;	/* CLK_INFRA_DSP_AXI */
+					clock-names = "dsp", "dsp1", "dsp-0", "dsp-1";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				/* MT8512_POWER_DOMAIN_AUDAFE = 7 */
+				power-domain@7 {
+					reg = <7>;
+					clocks = <&topckgen 72>,	/* CLK_TOP_A1SYS_SEL */
+						 <&infracfg 27>;	/* CLK_INFRA_AUDIO */
+					clock-names = "audafe", "audafe-0";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				/* MT8512_POWER_DOMAIN_AUDSRC = 8 */
+				power-domain@8 {
+					reg = <8>;
+					clocks = <&infracfg 31>;	/* CLK_INFRA_AUD_ASRC */
+					clock-names = "audsrc";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				/* MT8512_POWER_DOMAIN_USB = 9 */
+				power-domain@9 {
+					reg = <9>;
+					clocks = <&topckgen 113>;	/* CLK_TOP_SSUSB_TOP_CK_EN */
+					clock-names = "usb";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+			};
+		};
+
+		watchdog: watchdog@10007000 {
+			compatible = "mediatek,mt8512-wdt",
+				     "mediatek,mt6589-wdt",
+				     "syscon",
+				     "simple-mfd";
+			reg = <0 0x10007000 0 0x1000>;
+			/* No pretimeout bark IRQ: GICv3 SPI 57 rejects edge-falling (-EINVAL), matching stock 4.9 and mt8519. */
+			#reset-cells = <1>;
+		};
+
+		pio: pinctrl@1000b000 {
+			compatible = "mediatek,mt8512-pinctrl";
+			reg = <0 0x1000b000 0 0x1000>;
+			mediatek,pctl-regmap = <&syscfg_pctl_a>;
+			pins-are-numbered;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pio 0 0 116>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts = <0 86 4>;		/* GIC_SPI 86 IRQ_TYPE_LEVEL_HIGH */
+		};
+
+		apmixedsys: syscon@1000c000 {
+			compatible = "mediatek,mt8512-apmixedsys", "syscon";
+			reg = <0 0x1000c000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		/*
+		 * I2C1 (PMIC bus): controller at 0x10019000, AP_DMA at 0x11000100.
+		 * Uses mediatek,mt8168-i2c fallback (v1 regs + dma_sync = 1, matching
+		 * the MT8512 4.9 i2c-mt65xx driver).
+		 */
+		i2c1: i2c@10019000 {
+			compatible = "mediatek,mt8512-i2c", "mediatek,mt8168-i2c";
+			reg = <0 0x10019000 0 0x100>,
+			      <0 0x11000100 0 0x80>;
+			interrupts = <0 127 8>;		/* GIC_SPI 127 IRQ_TYPE_LEVEL_LOW */
+			clock-div = <1>;
+			clocks = <&infracfg 42>,	/* CLK_INFRA_I2C1_AXI */
+				 <&infracfg 25>;	/* CLK_INFRA_AP_DMA */
+			clock-names = "main", "dma";
+			assigned-clocks = <&topckgen 82>;		/* CLK_TOP_I2C_SEL */
+			assigned-clock-parents = <&topckgen 46>;	/* CLK_TOP_CLK26M */
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		pwm: pwm@1001d000 {
+			compatible = "mediatek,mt8512-pwm";
+			reg = <0 0x1001d000 0 0x1000>;
+			interrupts = <0 125 8>;		/* GIC_SPI 125 IRQ_TYPE_LEVEL_LOW */
+			#pwm-cells = <2>;
+			clocks = <&infracfg 4>,		/* CLK_INFRA_PWM1 */
+				 <&infracfg 5>,		/* CLK_INFRA_PWM2 */
+				 <&infracfg 6>,		/* CLK_INFRA_PWM3 */
+				 <&infracfg 7>,		/* CLK_INFRA_PWM4 */
+				 <&infracfg 8>,		/* CLK_INFRA_PWM5 */
+				 <&infracfg 29>,	/* CLK_INFRA_PWM_FB6 */
+				 <&infracfg 30>,	/* CLK_INFRA_PWM_FB7 */
+				 <&infracfg 9>,		/* CLK_INFRA_PWM */
+				 <&infracfg 3>;		/* CLK_INFRA_PWM_HCLK */
+			clock-names = "pwm1", "pwm2", "pwm3", "pwm4",
+				      "pwm5", "pwm6", "pwm7", "main", "top";
+			status = "disabled";
+		};
+
+		/*
+		 * I2C2 (mic ADC + ALS bus): physical AP controller at 0x1001e000,
+		 * AP_DMA at 0x11000180. Stock Fire OS disabled this node and let the
+		 * HiFi DSP drive it over an IPI proxy; mainline leaves the DSP off so
+		 * the AP drives I2C2 directly.
+		 */
+		i2c2: i2c@1001e000 {
+			compatible = "mediatek,mt8512-i2c", "mediatek,mt8168-i2c";
+			reg = <0 0x1001e000 0 0x100>,
+			      <0 0x11000180 0 0x80>;
+			interrupts = <0 117 8>;		/* GIC_SPI 117 IRQ_TYPE_LEVEL_LOW */
+			clock-div = <1>;
+			clocks = <&infracfg 43>,	/* CLK_INFRA_I2C2_AXI */
+				 <&infracfg 25>;	/* CLK_INFRA_AP_DMA */
+			clock-names = "main", "dma";
+			assigned-clocks = <&topckgen 82>;		/* CLK_TOP_I2C_SEL */
+			assigned-clock-parents = <&topckgen 46>;	/* CLK_TOP_CLK26M */
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		mcucfg: syscon@10200000 {
+			compatible = "mediatek,mt8512-mcucfg", "syscon";
+			reg = <0 0x10200000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		sysirq: interrupt-controller@10200a80 {
+			compatible = "mediatek,mt8512-sysirq", "mediatek,mt6577-sysirq";
+			interrupt-controller;
+			#interrupt-cells = <3>;
+			interrupt-parent = <&gic>;
+			reg = <0 0x10200a80 0 0x50>;
+		};
+
+		rng: rng@1020f000 {
+			compatible = "mediatek,mt8512-rng", "mediatek,mt7623-rng";
+			reg = <0 0x1020f000 0 0x100>;
+			clocks = <&infracfg 22>;	/* CLK_INFRA_TRNG */
+			clock-names = "rng";
+		};
+
+		auxadc: adc@11001000 {
+			compatible = "mediatek,mt8512-auxadc", "mediatek,mt8173-auxadc";
+			reg = <0 0x11001000 0 0x1000>;
+			clocks = <&infracfg 23>;	/* CLK_INFRA_AUXADC */
+			clock-names = "main";
+			#io-channel-cells = <1>;
+			status = "disabled";
+		};
+
+		uart0: serial@11002000 {
+			compatible = "mediatek,mt8512-uart", "mediatek,mt6577-uart";
+			reg = <0 0x11002000 0 0x1000>;
+			interrupts = <0 24 8>;		/* GIC_SPI 24 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&clk26m>, <&infracfg 10>;	/* CLK_INFRA_UART0 */
+			clock-names = "baud", "bus";
+			status = "disabled";
+		};
+
+		uart1: serial@11003000 {
+			compatible = "mediatek,mt8512-uart", "mediatek,mt6577-uart";
+			reg = <0 0x11003000 0 0x1000>;
+			interrupts = <0 25 8>;		/* GIC_SPI 25 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&clk26m>, <&infracfg 11>;	/* CLK_INFRA_UART1 */
+			clock-names = "baud", "bus";
+			status = "disabled";
+		};
+
+		uart2: serial@11004000 {
+			compatible = "mediatek,mt8512-uart", "mediatek,mt6577-uart";
+			reg = <0 0x11004000 0 0x1000>;
+			interrupts = <0 26 8>;		/* GIC_SPI 26 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&clk26m>, <&infracfg 12>;	/* CLK_INFRA_UART2 */
+			clock-names = "baud", "bus";
+			status = "disabled";
+		};
+
+		/* I2C0 (amp + LED ring bus): controller at 0x11007000, AP_DMA at 0x11000080. */
+		i2c0: i2c@11007000 {
+			compatible = "mediatek,mt8512-i2c", "mediatek,mt8168-i2c";
+			reg = <0 0x11007000 0 0x100>,
+			      <0 0x11000080 0 0x80>;
+			interrupts = <0 23 8>;		/* GIC_SPI 23 IRQ_TYPE_LEVEL_LOW */
+			clock-div = <1>;
+			clocks = <&infracfg 41>,	/* CLK_INFRA_I2C0_AXI */
+				 <&infracfg 25>;	/* CLK_INFRA_AP_DMA */
+			clock-names = "main", "dma";
+			assigned-clocks = <&topckgen 82>;		/* CLK_TOP_I2C_SEL */
+			assigned-clock-parents = <&topckgen 46>;	/* CLK_TOP_CLK26M */
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spi0: spi@1100a000 {
+			compatible = "mediatek,mt8512-spi", "mediatek,mt7622-spi";
+			reg = <0 0x1100a000 0 0x100>;
+			interrupts = <0 41 8>;		/* GIC_SPI 41 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&topckgen 20>,	/* CLK_TOP_UNIVPLL2_D4 */
+				 <&topckgen 60>,	/* CLK_TOP_SPI_SEL */
+				 <&infracfg 17>;	/* CLK_INFRA_SPI */
+			clock-names = "parent-clk", "sel-clk", "spi-clk";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		thermal: thermal@1100b000 {
+			compatible = "mediatek,mt8512-thermal";
+			reg = <0 0x1100b000 0 0x1000>;
+			interrupts = <0 51 8>;		/* GIC_SPI 51 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&infracfg 2>,		/* CLK_INFRA_THERM */
+				 <&infracfg 23>;	/* CLK_INFRA_AUXADC */
+			clock-names = "therm", "auxadc";
+			mediatek,auxadc = <&auxadc>;
+			mediatek,apmixedsys = <&apmixedsys>;
+			nvmem-cells = <&thermal_calibration>;
+			nvmem-cell-names = "calibration-data";
+			resets = <&infracfg 0>;		/* MT8512_INFRA_THERMAL_CTRL_RST */
+			reset-names = "therm";
+			#thermal-sensor-cells = <0>;
+			status = "disabled";
+		};
+
+		/*
+		 * SPI-NAND NFI + BCH ECC: "mediatek,mt8512-snand" uses 512-byte
+		 * ECC sectors with fdm_size = 8, fdm_ecc_size = 1, BBM swap, the
+		 * 19-entry spare table at NFI_SPARE_SIZE_LS_S (NFI_PAGEFMT =
+		 * 0x00041806 on 4096+256 flash, patch 0009), and 12-bit BCH ECC
+		 * per 512-byte sector via mediatek,mt7986-ecc (parity_bits = 14,
+		 * strengths 4..24, ENCPAR at 0x300, patch 0008).
+		 */
+		bch: ecc@11019000 {
+			compatible = "mediatek,mt8512-ecc", "mediatek,mt7986-ecc";
+			reg = <0 0x11019000 0 0x1000>;
+			interrupts = <0 47 8>;		/* GIC_SPI 47 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&infracfg 45>;	/* CLK_INFRA_NFIECC */
+		};
+
+		snfi: spi@11018000 {
+			compatible = "mediatek,mt8512-snand", "mediatek,mt7986-snand";
+			reg = <0 0x11018000 0 0x1000>;
+			interrupts = <0 46 8>;		/* GIC_SPI 46 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&infracfg 44>,	/* CLK_INFRA_NFI */
+				 <&topckgen 86>,	/* CLK_TOP_SPINFI_SEL */
+				 <&infracfg 46>;	/* CLK_INFRA_NFI_HCLK */
+			clock-names = "nfi_clk", "pad_clk", "nfi_hclk";
+			assigned-clocks = <&topckgen 85>,		/* CLK_TOP_NFI2X_SEL */
+					  <&topckgen 86>;		/* CLK_TOP_SPINFI_SEL */
+			assigned-clock-parents = <&topckgen 11>,	/* CLK_TOP_SYSPLL_D7 */
+						 <&topckgen 21>;	/* CLK_TOP_UNIVPLL2_D8 (52 MHz) */
+			nand-ecc-engine = <&bch>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		ssusb: usb@11211000 {
+			compatible = "mediatek,mt8512-mtu3", "mediatek,mtu3";
+			reg = <0 0x11211000 0 0x2dff>,
+			      <0 0x11213e00 0 0x0100>;
+			reg-names = "mac", "ippc";
+			interrupts = <0 16 8>;		/* GIC_SPI 16 IRQ_TYPE_LEVEL_LOW */
+			phys = <&u2port0 3>;		/* PHY_TYPE_USB2 */
+			power-domains = <&spm 9>;	/* MT8512_POWER_DOMAIN_USB */
+			clocks = <&infracfg 48>,	/* CLK_INFRA_USB_SYS */
+				 <&topckgen 111>,	/* CLK_TOP_USB20_48M_EN */
+				 <&infracfg 0>,		/* CLK_INFRA_ICUSB */
+				 <&infracfg 49>;	/* CLK_INFRA_USB_XHCI */
+			clock-names = "sys_ck", "ref_ck", "mcu_ck", "xhci_ck";
+			mediatek,u3p-dis-msk = <1>;
+			status = "disabled";
+		};
+
+		/*
+		 * MSDC1 SDIO 3.0 host: base at 0x11240000, top_base at 0x11c90000.
+		 * (Amazon's out-of-tree mtk-sdio.c had infracfg+0x30 as reg[1];
+		 * mainline mtk-sd maps reg[1] as top_base and uses resets = "hrst".)
+		 */
+		mmc1: mmc@11240000 {
+			compatible = "mediatek,mt8512-mmc", "mediatek,mt8183-mmc";
+			reg = <0 0x11240000 0 0x1000>,
+			      <0 0x11c90000 0 0x1000>;
+			interrupts = <0 21 8>;		/* GIC_SPI 21 IRQ_TYPE_LEVEL_LOW */
+			clocks = <&topckgen 66>,	/* CLK_TOP_MSDC30_1_SEL */
+				 <&infracfg 19>,	/* CLK_INFRA_MSDC1 */
+				 <&infracfg 38>;	/* CLK_INFRA_MSDC1_SRC */
+			clock-names = "source", "hclk", "source_cg";
+			resets = <&infracfg 6>;		/* MT8512_INFRA_MSDC1_RST */
+			reset-names = "hrst";
+			status = "disabled";
+		};
+
+		efuse: efuse@11c50000 {
+			compatible = "mediatek,mt8512-efuse", "mediatek,efuse";
+			reg = <0 0x11c50000 0 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			thermal_calibration: calib@180 {
+				reg = <0x180 0x14>;
+			};
+		};
+
+		u3phy0: t-phy@11c40000 {
+			compatible = "mediatek,mt8512-tphy", "mediatek,generic-tphy-v2";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0 0 0x11c40000 0x81000>;
+			status = "disabled";
+
+			u2port0: usb-phy@80000 {
+				reg = <0x80000 0x400>;		/* 0x11cc0000 */
+				clocks = <&topckgen 114>,	/* CLK_TOP_SSUSB_PHY_CK_EN */
+					 <&topckgen 111>;	/* CLK_TOP_USB20_48M_EN */
+				clock-names = "ref", "da_ref";
+				mediatek,discth = <15>;
+				#phy-cells = <1>;
+			};
+
+			u2port1: usb-phy@0 {
+				reg = <0x0 0x400>;		/* 0x11c40000 */
+				clocks = <&topckgen 114>,	/* CLK_TOP_SSUSB_PHY_CK_EN */
+					 <&topckgen 111>;	/* CLK_TOP_USB20_48M_EN */
+				clock-names = "ref", "da_ref";
+				#phy-cells = <1>;
+			};
+		};
+	};
+};

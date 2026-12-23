@@ -253,3 +253,34 @@ func TestWakeLogRateLimit(t *testing.T) {
 		t.Error("lines_left_out on a line with nothing left out")
 	}
 }
+
+// The end the engine reports becomes a time: how far it is behind the audio written to the helper and the
+// audio still waiting for it. An end that cannot be the word just heard is none (#1155).
+func TestWordEnd(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	const ms = sandbox.SampleRate / 1000
+	for _, l := range []struct {
+		name             string
+		usable           bool
+		end, fed, queued uint64
+		want             time.Duration // before now; -1 for none
+	}{
+		{"reported 150 ms after", true, 10000 * ms, 10150 * ms, 0, 150 * time.Millisecond},
+		{"with 40 ms waiting", true, 10000 * ms, 10150 * ms, 40 * ms, 190 * time.Millisecond},
+		{"at the last sample", true, 10000 * ms, 10000 * ms, 0, 0},
+		{"positions unusable", false, 10000 * ms, 10150 * ms, 0, -1},
+		{"ahead of the audio", true, 10151 * ms, 10150 * ms, 0, -1},
+		{"long past", true, 1000 * ms, 10150 * ms, 0, -1},
+		{"at the limit", true, 10000 * ms, 10600 * ms, 0, maxEndAge},
+		{"past the limit", true, 10000 * ms, 10600*ms + 1, 0, -1},
+		{"near zero, so long ago that the time wraps round to 100 ms", true, 0, 18446744074 + 100*ms, 0, -1},
+	} {
+		got := wordEnd(l.usable, l.end, l.fed, l.queued, now)
+		switch {
+		case l.want < 0 && got != nil:
+			t.Errorf("%s: %v, want none", l.name, *got)
+		case l.want >= 0 && (got == nil || now.Sub(*got) != l.want):
+			t.Errorf("%s: %v, want %v before %v", l.name, got, l.want, now)
+		}
+	}
+}

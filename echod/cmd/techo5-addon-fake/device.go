@@ -86,8 +86,20 @@ func (d *fake) deviceKeys(verb, rest string) {
 		if press == "" {
 			press = addonapi.PressPress
 		}
-		d.srv.Button(addonapi.ButtonEvent{Button: f[0], Press: press})
-		d.say("button %s: %s", f[0], press)
+		// A claimed press is left to the add-on that claimed it, as on a device with nothing waiting for
+		// the press (buttons.claim): the fake has no call, ring or turn to keep it.
+		// A long hold comes after the same press's hold and goes where that went, listed or not.
+		as := press
+		if press == addonapi.PressLong {
+			as = addonapi.PressHold
+		}
+		claimant := d.srv.ClaimedBy(f[0], as)
+		d.srv.Button(addonapi.ButtonEvent{Button: f[0], Press: press}, claimant)
+		if claimant != "" {
+			d.say("button %s: %s, claimed by %s: the device leaves it to the add-on", f[0], press, claimant)
+		} else {
+			d.say("button %s: %s", f[0], press)
+		}
 	case "nearmiss":
 		peak, err1 := strconv.ParseFloat(arg(1), 64)
 		cutoff, err2 := strconv.ParseFloat(arg(2), 64)

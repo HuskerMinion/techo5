@@ -13,7 +13,7 @@ func at(t *testing.T, clock *time.Time) {
 	t.Cleanup(func() {
 		state.now = was
 		state.mu.Lock()
-		state.sounding, state.until, state.offer = 0, time.Time{}, time.Time{}
+		state.sounding, state.until, state.offer, state.answerBy = 0, time.Time{}, time.Time{}, time.Time{}
 		state.silences, state.snoozes, state.releases = nil, nil, nil
 		state.mu.Unlock()
 	})

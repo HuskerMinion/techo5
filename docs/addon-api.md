@@ -99,6 +99,7 @@ Each is one line on the consent screen, word for word:
 | `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
 | `volume.set` | Changes the volume of this device and mutes or unmutes its speaker. | `volume.set` (requires `volume1`) |
 | `weather.read` | Reads this device's weather and forecast: now, today's high and low, and the next few hours. | `weather.get`; the `weather` event (requires `weather1`) |
+| `calendar.read` | Reads the calendars this device shows: the titles and times of events now and in the next two weeks. | `calendar.get`; the `calendar` event (requires `calendar1`) |
 | `timers` | Sets timers that ring on this device (silent in quiet hours). | `timer.start`, `timer.cancel`, `timer.list` |
 | `keepawake` | Keeps the screen on while you use it. | `awake.hold`, `awake.renew`, `awake.release` |
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
@@ -122,6 +123,7 @@ Each is one line on the consent screen, word for word:
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
+| `buttons.claim` | Takes presses of this device's action button for itself; the device then leaves those presses to it. | `buttons.claim`; claimed presses as `button` events (requires `claim1`; only where there is an action button: the Echo Dots but the Echo Pop, the Echo Input and the Echo 2nd gen) |
 | `device.state` | Knows whether the microphones are muted, the volume, whether the speaker is muted, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
@@ -796,7 +798,8 @@ every limit; a patch of an id the scene does not have is `bad_request`.
 
 `screen.open` asks for the add-on's page to be brought up, in answer to somebody: so "start cooking"
 opens the recipe. It is allowed only for 5 seconds after a person asked something of the add-on, which
-is one of its commands sent to it (from Home Assistant, by voice, or by its button), or a tap on its
+is one of its commands sent to it (from Home Assistant, by voice, or by its button), one of its switch
+or text entities set from Home Assistant (a text from TECHO5 after v1.6.86), or a tap on its
 tile, its card or one of its blocks (a command that comes during a voice turn keeps that window open
 until the turn ends, at most 30 seconds, and it starts again when the voice goes back to `idle`);
 at any other time it is answered `busy`, and nothing is brought
@@ -2208,7 +2211,9 @@ nothing away from the device or from Home Assistant's automations by listening.
 `button` is `action`, `mute`, `volume_down`, `volume_up` or `power`, whichever the board has (the Shows
 and the Spot have no action button); `press` is `press`, `hold`, `long_hold`, or, for the action button,
 `double_press` and `triple_press`. As in Home Assistant, a double press arrives as `press`, `press`,
-`double_press`, and repeats while a volume button is held are not sent.
+`double_press`, and repeats while a volume button is held are not sent. A press the device left to an
+add-on that claimed it ([Button claims](#button-claims-claim1)) reaches that add-on with `"claimed": true`,
+even without `buttons`, and the others as an ordinary press.
 
 ### device.status and device.state (`device.state`)
 
@@ -2399,6 +2404,57 @@ A request for the volume and mute the device already has changes nothing: nothin
 shown. A request with both mutes before it sets the level, and sets the level before it unmutes. At most 4
 times a second after a burst of 10 (`rate_limited` past that, counting as a strike toward the ban).
 
+## Button claims (`claim1`)
+
+With `buttons.claim` an add-on takes presses of the action button for itself: the device then leaves
+those presses to it, with no turn, setup page, radio or Bluetooth pairing of its own, and tells the add-on
+each one as a `button` event with `"claimed": true`. Home Assistant's button events still report every
+press, so an automation there can give a claimed press a job of its own. A version that uses it requires
+`claim1` beside `api1`, so a device built before `claim1` skips the version rather than refusing the
+catalog. Only the action button can be claimed: the mute is a latch only the button itself releases, and
+the volume keys ramp and make up combinations of their own. Devices without an action button (the Shows,
+the Spot, the Echo Pop) refuse nothing but never have a press to leave.
+
+```json
+{"id": "keys", "api": 1, "capabilities": ["buttons.claim", "entities"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "claim1"], "api": 1, "capabilities": ["buttons.claim", "entities"], "...": "..."}
+```
+
+### buttons.claim
+
+```json
+{"claims": [{"button": "action", "press": "press"}, {"button": "action", "press": "double_press"}]}
+```
+
+The add-on's claims become exactly this list, and the answer is the list in force; `{"claims": []}` gives
+every press back. `press` is `press`, `double_press`, `triple_press`, `hold` or `long_hold`, as the
+`button` event names them. A long hold comes after the same press's hold and always goes where that hold
+went: an add-on that has the hold has the long hold too, as `"claimed": true` and whether or not it lists
+`long_hold`, also when its claim ends in between, so on a Dot holding on does not start Bluetooth pairing.
+A hold the device kept stays the device's. `long_hold` is claimed only together with `hold`. The first press of a double or triple likewise acts on
+its own, and would start a turn, so `double_press` and `triple_press` are claimed only together with
+`press`. A list that names another button, an unknown press or one
+press twice is refused with `bad_request`, and one that names a press another add-on holds with `busy`;
+either way nothing changes. At most 2 times a second after a burst of 10.
+
+Claims are kept in memory only. They go with the add-on's last connection, when it stops and when it is
+removed, so an add-on that crashes gives the button back. An add-on keeps what it wants to claim in its
+own state and claims again after `hello`.
+
+The device keeps a press something on it is waiting for, and the add-on is not told it as claimed then: a
+call ringing or up (the button answers and hangs up), a ringing alarm or timer, a turn running or an
+announcement playing (a press ends them), talking through a camera or recording takes, a video, the
+setup page, a house word or first run waiting for a press to let someone in, Wi-Fi setup over Bluetooth
+waiting for one to let the phone in, and the sign-in a Dot on a hotel's network takes presses for. A
+`press` is also the device's while the wake light an alarm left on is up and no music plays: it turns
+the light off. A `hold` or `long_hold` is the add-on's only while Home Assistant is connected: without it,
+the hold is the way to the setup page.
+
+Each press of a double or triple is reported on its own first, so an add-on that claims `press` and not
+`double_press` leaves a quick second press to the device: on a Dot, two taps start or stop the radio kept
+on it, and stop music Music Assistant plays. Claim `double_press` beside `press` (and act on it or not)
+to keep the button to yourself.
+
 ## Weather (`weather1`)
 
 With `weather.read` an add-on reads the weather and forecast the device already has, so a home face or
@@ -2464,6 +2520,52 @@ never the same weather twice in a row. The device fetches the forecast about as 
 does; an add-on does not make it fetch more. When the forecast goes stale the add-on is not told, so it
 should treat a `weather.get` that says `available: false`, or an `updated` older than it likes, as no
 weather. Add-ons also run on Dots, which have no screen: nothing here needs one.
+
+## Calendar (`calendar1`)
+
+With `calendar.read` an add-on reads upcoming events from the calendars this device already shows, with
+or without Home Assistant. It is read only. Nothing is given about which calendar an event is on: never
+a calendar's name, entity ID, feed address, description, location or color. Events from calendars hidden
+on this screen are left out. A version that uses `calendar.read` requires `calendar1` beside `api1`, so
+a device built before `calendar1` skips the version rather than refusing the catalog. It works on every
+device family (Shows, Spot and Dots). Its consent line is an ordinary one: *Reads the calendars this
+device shows: the titles and times of events now and in the next two weeks.*
+
+```json
+{"id": "daytimer", "api": 1, "capabilities": ["calendar.read", "screen.face"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1", "calendar1"], "api": 1, "capabilities": ["calendar.read", "screen.face"], "...": "..."}
+```
+
+### calendar.get and the calendar event
+
+`calendar.get` takes `{}` and answers the upcoming events now. The `calendar` event sends the same
+again, all of it, when the device's calendar changes.
+
+```json
+{
+  "available": true,
+  "until": "2027-01-03T00:00:00-06:00",
+  "events": [
+    {"title": "Dentist", "start": "2026-12-20T15:00:00-06:00", "end": "2026-12-20T16:00:00-06:00"},
+    {"title": "Holiday", "start": "2026-12-25", "end": "2026-12-26", "all_day": true}
+  ]
+}
+```
+
+| Field | Means |
+| --- | --- |
+| `available` | `false`, with nothing else in the answer, when the device shows no calendar or has not read it yet |
+| `until` | the end of the 14 days covered, today being the first: a midnight (RFC 3339, the device's time zone) |
+| `more` | `true` when more than 50 events matched and some were left out; left out otherwise |
+| `events` | events not yet over now that begin before `until`, earliest first, at most 50. Left out when `available` is `true` and nothing is coming up |
+| `events[].title` | the event's title; left out if empty |
+| `events[].start`, `end` | for timed events, RFC 3339 in the device's time zone. For all-day events, dates (`"2006-01-02"`), with `end` the day after the last day (as in iCalendar and Home Assistant) |
+| `events[].all_day` | `true` for an all-day event; left out otherwise |
+
+The `calendar` event goes to every add-on granted `calendar.read` when the device's calendar changes, at
+most once a minute (a change inside that minute is held, and the latest one sent when it has passed),
+and never the same calendar twice in a row. The device reads its calendars again about every 15 minutes.
+Don't count on an event being sent the moment something ends: drop it yourself once its `end` passes. In Go: `Client.CalendarGet`.
 
 ## Sounds you upload (`upload1`)
 
@@ -2880,7 +2982,8 @@ done, and takes from the keyboard what a device would send: `command NAME [JSON]
 `entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
 [CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
 `shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
-changes the fake's forecast and sends `weather`; `help` lists them all. `-settings values.json`
+changes the fake's forecast and sends `weather`; `calendar [TITLE|off]` changes the fake's calendar and
+sends `calendar`; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 

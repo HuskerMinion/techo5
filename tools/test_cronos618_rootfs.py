@@ -276,6 +276,10 @@ class GpuAndVideoInRootfs(unittest.TestCase):
         f64 = re.search(r'^([a-z0-9|]+)\)\n\tF64=', src, re.M)
         self.assertIsNotNone(f64, 'the ffmpeg64 case branch moved')
         self.assertIn('cronos618', f64.group(1).split('|'))
+        # An ffmpeg that cannot unpack a stream for the decoder stops the build, before it is copied.
+        m = re.search(r'if \[ "\$board" = cronos618 \] && ! \{ grep -aq h264_mp4toannexb "\$F64" && grep -aq hevc_mp4toannexb "\$F64"; \}; then\n'
+                      r'\t\techo "[^"]*" >&2; exit 1\n\tfi\n\tcp "\$F64"', src)
+        self.assertIsNotNone(m, 'an old ffmpeg no longer stops the build')
         gpu = re.search(r'^if (.*); then\n\tG=\$ROOT/bin/techo5-gpu-arm M=\$ROOT/bin/techo5-mesa-arm\.tar\.gz', src, re.M)
         self.assertIsNotNone(gpu, 'the panfrost Mesa branch moved')
         self.assertIn('"$board" = cronos618', gpu.group(1))
@@ -318,6 +322,9 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertIsNotNone(d, "the vdec branch of deploy-rootfs.sh moved")
         self.assertIn('cp "$V" "$STAGE/bin/techo5-vdec"', d.group(1))
         self.assertIn("-j18 -N2", d.group(1))  # checked to be an ELF32 for ARM, static
+        # Missing stops the build: v1.6.85 and v1.6.86 went out without it, and only a line in the log said so.
+        self.assertRegex(d.group(1), r'^\t\[ -e "\$V" \] \|\| \{ echo "[^"]*is missing[^"]*" >&2; exit 1; \}')
+        self.assertRegex(dep, r'elif \[ "\$board" = cronos618 \]; then\n(?:\t\t#.*\n)*\t\techo "[^"]*are missing[^"]*" >&2\n\t\texit 1')
         self.assertNotIn("techo5-vdec", "".join(l for l in dep.splitlines() if "athena" in l and "board" in l))
 
 

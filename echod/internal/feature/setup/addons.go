@@ -1,5 +1,3 @@
-//go:build !panel
-
 package setup
 
 import (
@@ -104,6 +102,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapSound:            "web_addon_cap_sound",
 	addonapi.CapSoundTone:        "web_addon_cap_sound_tone",
 	addonapi.CapVolumeSet:        "web_addon_cap_volume_set",
+	addonapi.CapButtonsClaim:     "web_addon_cap_buttons_claim",
 	addonapi.CapTimers:           "web_addon_cap_timers",
 	addonapi.CapKeepAwake:        "web_addon_cap_keepawake",
 	addonapi.CapSettings:         "web_addon_cap_settings",
@@ -131,6 +130,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapDeviceState:      "web_addon_cap_device_state",
 	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
 	addonapi.CapWeatherRead:      "web_addon_cap_weather_read",
+	addonapi.CapCalendarRead:     "web_addon_cap_calendar_read",
 	addonapi.CapSoundUpload:      "web_addon_cap_sound_upload",
 }
 
@@ -294,6 +294,9 @@ func addonsSection(w http.ResponseWriter, token string) {
 	}
 	sectionOpen(w, "addons", tr("web_addons_title"), summary...)
 	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, tr("web_addons_intro"))
+	if note := addonsPanelNote(len(installed), free); note != "" {
+		fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, note)
+	}
 
 	if j, on := f.Busy(); on {
 		key := addonsBusyWords[j.What]

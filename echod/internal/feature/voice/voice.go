@@ -23,6 +23,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
@@ -170,6 +171,11 @@ func OwnsPress(fn func() bool) {
 	owner.fn = fn
 }
 
+// PressOwned is whether a press of the action button now would be somebody else's (OwnsPress): the
+// setup page, a house word or first run waiting for one. An add-on's claim on the button stands back
+// for it (addonhost).
+func PressOwned() bool { return pressOwned() }
+
 // pressOwned is whether the press now being handled is somebody else's.
 func pressOwned() bool {
 	owner.mu.Lock()
@@ -195,6 +201,7 @@ func build() *Voice {
 		},
 	}
 	v.turn = newConversation(v.vs)
+	ring.Answers(func() bool { return hearing(v.turn.Phase()) })
 	v.turn.words.Store(&active)
 	slog.Info("wake words", "ours", len(ours), "active", active)
 	warnRepeatedWord()
@@ -213,6 +220,11 @@ func build() *Voice {
 	// A call taking the microphones is seen at once, not at the next tick, so the wake word audio sent
 	// after it starts from its end (busyAt).
 	phone.Get().Changed.Listen(func(phone.State) { v.turn.post(event{kind: evWatch}) })
+
+	// A recorded announcement asked for right after this device spoke a reply or an announcement
+	// starts where the speech ended, with no tone of its own (#970). announce cannot import this
+	// package, so it is handed the answer.
+	announce.SetQuietSince(v.QuietSince)
 
 	wakeword.Requested.Listen(v.Start)
 	wakeword.CancelRequested.Listen(func(struct{}) { v.CancelRequest() })
@@ -248,6 +260,14 @@ func build() *Voice {
 }
 
 func (v *Voice) Name() string { return "conversation" }
+
+// QuietSince is when the room was last clear of this device's own speech, which is a reply or an
+// announcement from Home Assistant and nothing else that sounds (not a ring, a timer, a chime or the
+// failure tone): now while one is still playing, the end of it plus what the speaker and the room
+// still carry afterwards (#960's rule, which can be a moment ahead of now), and zero if none has
+// been spoken since the daemon started. The microphones' history from that time on has none of the
+// speech in it. It is safe to call from any goroutine.
+func (v *Voice) QuietSince() time.Time { return v.turn.spokeSince() }
 
 // Actions is voice_effect (ShowEffect).
 func (v *Voice) Actions() []*esphome.Action {
@@ -484,6 +504,10 @@ func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chime
 	}
 	v.turn.Start(slot)
 }
+
+// hearing is whether a turn in phase p may still bring words that answer a silenced ring (ring.Answers):
+// they come in while it listens, or while it waits on the pipeline.
+func hearing(p phase) bool { return p == phaseListening || p == phaseThinking }
 
 // Busy reports whether a turn is running, for anything that has to leave the speaker alone while one
 // is.

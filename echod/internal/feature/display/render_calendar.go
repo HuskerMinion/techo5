@@ -146,7 +146,7 @@ func (r *renderer) calendarPage(s scene) {
 	r.calHits = r.calHits[:0]
 	r.calMu.Unlock()
 	v := s.cal
-	v.hidden = hiddenAmong(v.hidden, v.order)
+	v.hidden = home.HiddenAmong(v.hidden, v.order)
 	v.events = visibleEvents(v.events, v.hidden)
 	l := r.look()
 	if !l.weather {

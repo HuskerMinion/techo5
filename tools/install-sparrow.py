@@ -757,7 +757,10 @@ USERNS_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
 def check_userns():
     """The build sets file owners as root inside a user namespace. Ubuntu 23.10 and newer can make one that
     holds no rights (AppArmor), and the build would then stop in the middle of unpacking."""
-    r = subprocess.run(['unshare', '-Ur', 'chroot', '/', '/bin/true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        r = subprocess.run(['unshare', '-Ur', 'chroot', '/', '/bin/true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        fail('building the image needs the unshare command (package util-linux), and this computer does not have it')
     if r.returncode == 0:
         return
     try:

@@ -65,7 +65,7 @@ func TestDeviceNeedsItsCapabilities(t *testing.T) {
 	}
 	r.s.Turn(addonapi.TurnReport{ID: "t1", Trigger: addonapi.TriggerWakeWord, Ended: addonapi.EndedAnswered})
 	r.s.NearMiss(addonapi.NearMiss{WakeWord: "alexa", Peak: 0.7, Cutoff: 0.9})
-	r.s.Button(addonapi.ButtonEvent{Button: addonapi.ButtonAction, Press: addonapi.PressDouble})
+	r.s.Button(addonapi.ButtonEvent{Button: addonapi.ButtonAction, Press: addonapi.PressDouble}, "")
 	r.s.DeviceStateChanged(addonapi.DeviceState{Muted: true})
 	r.s.AlarmsChanged(addonapi.Alarms{})
 	for _, name := range []string{addonapi.EventTurn, addonapi.EventNearMiss, addonapi.EventButton, addonapi.EventDeviceState, addonapi.EventAlarms} {
@@ -94,7 +94,7 @@ func TestDeviceStateAndAlarms(t *testing.T) {
 	if err := nextEvent(t, c, addonapi.EventDeviceState).Decode(&ds); err != nil || !ds.Muted {
 		t.Errorf("device.state: %+v %v", ds, err)
 	}
-	r.s.Button(addonapi.ButtonEvent{Button: addonapi.ButtonAction, Press: addonapi.PressDouble})
+	r.s.Button(addonapi.ButtonEvent{Button: addonapi.ButtonAction, Press: addonapi.PressDouble}, "")
 	var b addonapi.ButtonEvent
 	if err := nextEvent(t, c, addonapi.EventButton).Decode(&b); err != nil || b.Press != addonapi.PressDouble {
 		t.Errorf("button: %+v %v", b, err)

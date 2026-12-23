@@ -330,7 +330,7 @@ func newDetect() *Detect {
 			// and carries the score and cutoff the word crossed at.
 			d.direction.set()
 			prob, cutoff := d.engine.Detection(slot)
-			voice.Get().WakeCrossed(slot, prob, cutoff, time.Now())
+			voice.Get().WakeCrossed(slot, prob, cutoff, time.Now(), d.engine.WordEnded(slot))
 			d.wakeHeard(slot)
 		}
 		switch routeFor(slot, h) {

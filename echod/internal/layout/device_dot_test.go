@@ -27,6 +27,9 @@ func TestDotBoard(t *testing.T) {
 		// The Echo Input: idme's id with the space and NUL it ends in, or Fire OS's plain "cupcake".
 		{"A1JJ0KFC4ZPNJ3 \x00", "", boardCupcake, true},
 		{"", "cupcake\n", boardCupcake, true},
+		// The Echo Dot 3rd gen's 2019 refresh, whose Fire OS calls itself plain "crumpet".
+		{"A1RABVCI4QCIKC\x00", "", boardCrumpet, true},
+		{"", "crumpet\n", boardCrumpet, true},
 		{"AXXXXXXXXXXX", "", boardBiscuit, false},
 		{"", "rook\n", boardBiscuit, false},
 		{"", "", boardBiscuit, false},
@@ -48,6 +51,7 @@ func TestBoardInfo(t *testing.T) {
 		{boardBiscuit, "biscuit", "Echo Dot 2 (biscuit)", "Echo Dot"},
 		{boardDonut, "donut", "Echo Dot 3 (donut)", "Echo Dot"},
 		{boardCupcake, "cupcake", "Echo Input (cupcake)", "Echo Input"},
+		{boardCrumpet, "crumpet", "Echo Dot 3 2019 (crumpet)", "Echo Dot"},
 		{"", "biscuit", "Echo Dot 2 (biscuit)", "Echo Dot"},
 	}
 	for _, c := range cases {
@@ -91,21 +95,24 @@ func TestBoardFromTheDeviceTree(t *testing.T) {
 	}
 }
 
-// The Echo Input is the Dot 3's platform (Donut) and tells itself apart from it (Cupcake).
-func TestTheEchoInputIsTheDot3sPlatform(t *testing.T) {
+// The Echo Input and the Dot 3's 2019 refresh are the Dot 3's platform (Donut); only the Echo Input, with
+// no speaker, is Cupcake, and only the refresh, on NAND, is Crumpet.
+func TestTheDot3sPlatform(t *testing.T) {
 	defer func(b string) { Board = b }(Board)
 	for _, c := range []struct {
-		board          string
-		donut, cupcake bool
+		board                   string
+		donut, cupcake, crumpet bool
 	}{
-		{boardDonut, true, false},
-		{boardCupcake, true, true},
-		{boardBiscuit, false, false},
-		{boardRadar, false, false},
+		{boardDonut, true, false, false},
+		{boardCupcake, true, true, false},
+		{boardCrumpet, true, false, true},
+		{boardBiscuit, false, false, false},
+		{boardRadar, false, false, false},
 	} {
 		Board = c.board
-		if Donut() != c.donut || Cupcake() != c.cupcake {
-			t.Errorf("%s: Donut() %v, Cupcake() %v; want %v, %v", c.board, Donut(), Cupcake(), c.donut, c.cupcake)
+		if Donut() != c.donut || Cupcake() != c.cupcake || Crumpet() != c.crumpet {
+			t.Errorf("%s: Donut() %v, Cupcake() %v, Crumpet() %v; want %v, %v, %v",
+				c.board, Donut(), Cupcake(), Crumpet(), c.donut, c.cupcake, c.crumpet)
 		}
 	}
 }

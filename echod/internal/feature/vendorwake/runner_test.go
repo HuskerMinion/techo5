@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -666,6 +667,73 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 	defer mu.Unlock()
 	if spawns != crashCap {
 		t.Errorf("spawned %d times, want %d", spawns, crashCap)
+	}
+}
+
+// namelessHelper is a helper whose engine has reported n words with no keyword.
+type namelessHelper struct {
+	fakeHelper
+	n atomic.Uint64
+}
+
+func (f *namelessHelper) DroppedInvalidKeywords() uint64 { return f.n.Load() }
+
+// An engine that only ever reports words with no keyword (Fire OS 6.5.5.9's, #866) can't wake the device: it
+// is given up on, once, with what to do. One that has named a word, as the Echo 2nd gen's does, is kept.
+func TestRunnerGivesUpOnANamelessEngine(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		fh := &namelessHelper{fakeHelper: fakeHelper{lines: make(chan sandbox.Detection, 4)}}
+		var spawns atomic.Int64
+		swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { spawns.Add(1); return fh, nil })
+		r := Start(adoptedStore(t), Locale, nil, nil)
+		t.Cleanup(r.Stop)
+		eventually(t, "never ready", r.Ready)
+		if named {
+			fh.lines <- sandbox.Detection{Keyword: wordKeyword, Type: 2, Begin: 100, End: 8000}
+			eventually(t, "wake not heard", r.heardAlexa)
+		}
+		fh.n.Store(namelessCap - 1)
+		r.Feed(make([]int16, 320))
+		time.Sleep(30 * time.Millisecond)
+		if why, failed := r.Failed(); failed {
+			t.Fatalf("named %v: given up under the cap: %s", named, why)
+		}
+		fh.n.Store(namelessCap)
+		if named {
+			r.Feed(make([]int16, 320))
+			time.Sleep(30 * time.Millisecond)
+			if why, failed := r.Failed(); failed {
+				t.Errorf("an engine that names its words was given up on: %s", why)
+			}
+			continue
+		}
+		eventually(t, "never gave up", func() bool { r.Feed(make([]int16, 320)); _, ok := r.Failed(); return ok })
+		why, _ := r.Failed()
+		if !strings.Contains(why, "Fire OS") || !strings.Contains(why, "newer full Fire OS update file") {
+			t.Errorf("reason %q does not say what to do", why)
+		}
+		if spawns.Load() != 1 {
+			t.Errorf("started %d times, want 1", spawns.Load())
+		}
+	}
+}
+
+// An engine that crashes every time before it is ready (Fire OS 6.5.4's, #866) says to bring a newer one; a
+// sandbox that fails to start it does not blame the engine.
+func TestRunnerSaysWhyItNeverStarted(t *testing.T) {
+	swap(t, &backoffMin, time.Millisecond)
+	swap(t, &backoffMax, 4*time.Millisecond)
+	for text, newer := range map[string]bool{
+		"helper exited before READY (signal: segmentation fault)": true,
+		"fork/exec: resource temporarily unavailable":             false,
+	} {
+		swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return nil, errors.New(text) })
+		r := Start(adoptedStore(t), Locale, nil, nil)
+		t.Cleanup(r.Stop)
+		eventually(t, "never gave up", func() bool { _, ok := r.Failed(); return ok })
+		if why, _ := r.Failed(); strings.Contains(why, "newer full Fire OS update file") != newer {
+			t.Errorf("%s: reason %q", text, why)
+		}
 	}
 }
 
