@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -35,43 +34,13 @@ func nameIn(path string) string {
 	}
 	text := readableName(b)
 	if !utf8.Valid(b) {
-		if err := rewriteName(path, text); err != nil {
+		if err := layout.WriteName(path, text); err != nil {
 			slog.Warn("writing the device name back as UTF-8 failed; using it as read", "err", err)
 		} else {
 			slog.Info("the device name was written back as UTF-8")
 		}
 	}
 	return strings.TrimSpace(text)
-}
-
-// rewriteName replaces the name file at path with text, with the permissions it had: written beside it
-// and renamed over it, so a power cut leaves the old file or the new one, never half of one.
-func rewriteName(path, text string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // nothing once it is renamed
-	if _, err := tmp.WriteString(text); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // readableName is the name file as text. An installer run on Windows wrote it in the Windows code page,
