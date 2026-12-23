@@ -1288,3 +1288,40 @@ func TestSlotBIsNotRewrittenWithoutEnd(t *testing.T) {
 		t.Errorf("%d LEB writes in %d requests", v.changes(), asked)
 	}
 }
+
+// The last attempt, cut in its download, goes on from its checkpoint; with no checkpoint left it would have to
+// start over, and that is refused with nothing written.
+func TestACutLastAttemptGoesOnButDoesNotStartOver(t *testing.T) {
+	size := 3 * testLEB
+	for _, c := range []struct {
+		name       string
+		checkpoint bool
+	}{{"with a checkpoint", true}, {"without one", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			r, v := bRig(t, size, 8)
+			dir := filepath.Join(r.store, "update-618")
+			os.MkdirAll(dir, 0o755)
+			os.WriteFile(filepath.Join(dir, "attempts-b"), []byte(r.bin.SHA256+" 3\n"), 0o644)
+			os.WriteFile(filepath.Join(dir, "txn"), []byte(fmt.Sprintf("id=7\nslot=b\ndigest=%s\nsize=%d\nstage=downloading\n", r.bin.SHA256, r.bin.Size)), 0o644)
+			if c.checkpoint {
+				copy(v.lebs[0], r.body[:testLEB])
+				os.WriteFile(filepath.Join(dir, "b.progress"), []byte(fmt.Sprintf("slot=b\ndigest=%s\nsize=%d\nlebs=1\n", r.bin.SHA256, r.bin.Size)), 0o644)
+			}
+			r.setOut("reconcile", "row 1 resume-or-cancel")
+			r.setOut("txn-begin", "slotctl: resuming transaction 7 for slot b")
+			err := installImage(context.Background(), r.manifest(), nil, nil)
+			if n := spentAttempts("b"); n != 3 {
+				t.Errorf("%d attempts counted", n)
+			}
+			if c.checkpoint {
+				if err != nil || !bytes.Equal(v.image(size), r.body) || v.changes() != 2 {
+					t.Fatalf("not carried on: %v, %d LEBs written", err, v.changes())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "3 attempts") || v.changes() != 0 {
+				t.Fatalf("a fourth start: %v, %d LEBs written", err, v.changes())
+			}
+		})
+	}
+}
