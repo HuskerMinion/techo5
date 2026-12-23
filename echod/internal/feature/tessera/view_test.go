@@ -2,6 +2,7 @@ package tessera
 
 import (
 	"encoding/json"
+	"image/color"
 	"math"
 	"strings"
 	"sync"
@@ -888,6 +889,29 @@ func TestTileWordKeysAreInTheCatalog(t *testing.T) {
 	for _, k := range keys {
 		if locale.Text("", k) == k {
 			t.Errorf("%s is not in the catalog", k)
+		}
+	}
+}
+
+// A light that is on carries its own color for the screen: its rgb_color, which Home Assistant gives for a
+// white too, else its white's kelvin. Off, or anything but a light, carries none.
+func TestALitLightCarriesItsColor(t *testing.T) {
+	for _, c := range []struct {
+		entity, state, attrs string
+		want                 color.RGBA
+		kelvin               float64
+	}{
+		{"light.bed", "on", `{"rgb_color":[255,120,10],"color_temp_kelvin":2700}`, color.RGBA{255, 120, 10, 255}, 0},
+		{"light.bed", "on", `{"rgb_color":[300,-4,10.6]}`, color.RGBA{255, 0, 11, 255}, 0},
+		{"light.bed", "on", `{"color_temp_kelvin":2700}`, color.RGBA{}, 2700},
+		{"light.bed", "on", `{"rgb_color":[255,"x",10],"color_temp_kelvin":4000}`, color.RGBA{}, 4000},
+		{"light.bed", "on", `{"brightness":200}`, color.RGBA{}, 0},
+		{"light.bed", "off", `{"rgb_color":[255,120,10]}`, color.RGBA{}, 0},
+		{"switch.fan", "on", `{"rgb_color":[255,120,10]}`, color.RGBA{}, 0},
+	} {
+		p := describe(Tile{Entity: c.entity, State: c.state, A: json.RawMessage(c.attrs)}, options{}, "")
+		if p.Color != c.want || p.Kelvin != c.kelvin {
+			t.Errorf("%s %s %s: color %v kelvin %v, want %v %v", c.entity, c.state, c.attrs, p.Color, p.Kelvin, c.want, c.kelvin)
 		}
 	}
 }

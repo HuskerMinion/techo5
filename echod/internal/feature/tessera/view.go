@@ -3,6 +3,7 @@ package tessera
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"math"
 	"net/url"
 	"strconv"
@@ -50,6 +51,10 @@ type Placed struct {
 	Icon         string // an mdi name
 	Value        string // what it is doing, in words: "On · 60%", "21.5 °C"
 	On, Gone     bool
+	// Color is a light's own color while it is on, from its rgb_color, and Kelvin its white's color
+	// temperature when it sends no rgb_color; zero for neither. The screen draws a lit tile in it.
+	Color  color.RGBA
+	Kelvin float64
 	// Reading is a tile whose value is the point of it, a sensor's: drawn large.
 	Reading bool
 	// Background is the swatch the layout gave the tile (red, orange, yellow, green, mint, blue, purple,
@@ -346,6 +351,30 @@ func num(a map[string]any, key string) (float64, bool) {
 	return v, ok && !math.IsNaN(v)
 }
 
+// lightColor is a light's color as Home Assistant gives it, rgb_color, which it works out for a white
+// too; else, for a light that sends only its white, color_temp_kelvin.
+func lightColor(a map[string]any) (color.RGBA, float64) {
+	if rgb, ok := a["rgb_color"].([]any); ok && len(rgb) == 3 {
+		var c [3]uint8
+		whole := true
+		for i, v := range rgb {
+			f, ok := v.(float64)
+			if !ok || math.IsNaN(f) {
+				whole = false
+				break
+			}
+			c[i] = uint8(math.Round(max(0, min(255, f))))
+		}
+		if whole {
+			return color.RGBA{c[0], c[1], c[2], 255}, 0
+		}
+	}
+	if k, ok := num(a, "color_temp_kelvin"); ok && k > 0 {
+		return color.RGBA{}, k
+	}
+	return color.RGBA{}, 0
+}
+
 func str(a map[string]any, key string) string {
 	s, _ := a[key].(string)
 	return s
@@ -399,6 +428,9 @@ func describe(t Tile, o options, lang string) Placed {
 	p.State = state
 	p.Gone = state == "unavailable"
 	p.On = lit(d, state)
+	if d == "light" && p.On {
+		p.Color, p.Kelvin = lightColor(a)
+	}
 	p.Value = words(lang, d, state, a)
 	p.Reading = d == "sensor" || d == "input_number" || d == "number" || d == "weather"
 	// A tile whose entity is unavailable says so, whatever line was chosen: words of the owner's own
