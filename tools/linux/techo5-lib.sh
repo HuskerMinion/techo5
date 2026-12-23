@@ -39,6 +39,12 @@ t5_dhcp_args() {
 	echo "-x hostname:$_t5_n -F $_t5_n -O ntpsrv"
 }
 
+# t5_dhcp_bcast: "-B", which asks the DHCP server to send its answers to everyone, unless this network's
+# router was found to answer only without it (techo5-dhcp-retry, #1193). Unquoted at the call site.
+t5_dhcp_bcast() {
+	[ -e "${T5_DHCP_UNICAST:-/data/techo5-linux/dhcp-unicast}" ] || echo -B
+}
+
 # t5_private_logs dir name...: the named logs in dir, made root's alone (0600) before anything is
 # written to them. Bluetooth's and the bus's logs name devices and addresses, and /var/log is readable
 # by the users other than root that run here (feature/addons).
@@ -312,7 +318,7 @@ t5_wifi_watch() {
 				log "wifi: $conf holds $want networks, the supplicant had $have; reconfigured"
 				# The lease client started with no network is still asking; one that gave up is
 				# started again.
-				pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid \
+				pidof udhcpc >/dev/null || udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -p /run/udhcpc.pid \
 					-s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
 			else
 				log "wifi: reconfigure after a change to $conf failed"
@@ -663,7 +669,7 @@ t5_wifi_up() {
 	# The lease client is started too, in the background: a network joined from the screen asks it for
 	# an address (lib/wifi renews it), and it keeps trying until there is one.
 	if ! grep -q '^network={' "$conf"; then
-		pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
+		pidof udhcpc >/dev/null || udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
 		log "wifi: no network saved yet"
 		return 1
 	fi
@@ -675,7 +681,7 @@ t5_wifi_up() {
 		log "wifi: not associated ($(wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep wpa_state))"
 		# The supplicant goes on joining; the lease client is started now so the join, when it comes, gets
 		# an address without waiting for the keeper. techo5-net stops it for a fixed address once joined.
-		pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
+		pidof udhcpc >/dev/null || udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
 		return 1
 	fi
 	# A mainline kernel's radio starts on the world domain (country 00), where 5 GHz is passive scan only
@@ -690,7 +696,7 @@ t5_wifi_up() {
 	if [ -x "${T5_NET:-/usr/local/sbin/techo5-net}" ]; then
 		T5_DHCP_BG=1 "${T5_NET:-/usr/local/sbin/techo5-net}" up
 	elif ! pidof udhcpc >/dev/null; then
-		(udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args)) < /dev/null > $(t5_tmp)/udhcpc.log 2>&1 &
+		(udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args)) < /dev/null > $(t5_tmp)/udhcpc.log 2>&1 &
 	fi
 	t5_lease_wait $(( ${WIFI_LEASE_WAIT:-30} + ${T5_DHCP_TRIES_S:-30} ))
 	case $? in

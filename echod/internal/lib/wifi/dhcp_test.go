@@ -41,6 +41,16 @@ func TestADHCPClientIsStartedWhenNoneRuns(t *testing.T) {
 	if b, err := os.ReadFile(dhcpOwn); err != nil || !strings.Contains(string(b), "route add default gw") {
 		t.Fatalf("its script: %q %v", b, err)
 	}
+	// A router found to answer only a client that does not ask for a broadcast (#1193).
+	wu := dhcpUnicast
+	t.Cleanup(func() { dhcpUnicast = wu })
+	dhcpUnicast = filepath.Join(dir, "dhcp-unicast")
+	if err := os.WriteFile(dhcpUnicast, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !startDHCP() || strings.Join(ran, " ") != strings.Replace(want, " -B", "", 1) {
+		t.Fatalf("with the plain request kept, started with %q", strings.Join(ran, " "))
+	}
 	// One running (this test's own process stands in for it): left alone.
 	if err := os.WriteFile(dhcpPid, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -428,7 +428,7 @@ t5_bt_up "$BT_MODULE" /var/log
 					/usr/local/sbin/techo5-net renew
 				else
 					killall udhcpc 2>/dev/null
-					udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > "$(t5_tmp)/udhcpc.log" 2>&1
+					udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > "$(t5_tmp)/udhcpc.log" 2>&1
 				fi
 			fi
 			# The clock is set once there is an address (t5_clock_keep).
@@ -460,7 +460,7 @@ t5_bt_up "$BT_MODULE" /var/log
 				if [ -x /usr/local/sbin/techo5-net ]; then
 					/usr/local/sbin/techo5-net up
 				else
-					udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > "$(t5_tmp)/udhcpc.log" 2>&1
+					udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > "$(t5_tmp)/udhcpc.log" 2>&1
 				fi
 			fi
 			continue
