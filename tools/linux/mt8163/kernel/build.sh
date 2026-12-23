@@ -47,6 +47,12 @@
 #   AMZ_TARBALL     Amazon GPL tarball basename recorded in the MT7668 module manifest
 #   VERIFY_REBUILD  when 1 (default), rebuild from the generated source tarball alone and
 #                   compare SHA-256 hashes; set to 0 only to skip the second compile locally
+#   SCREEN_TRIAL    0/empty (default) or 1 (requires BENCH=1, BOARD=rook): also build
+#                   boot-rook-bench-screen.img, the bench image with a kernel of its own: the release
+#                   configuration plus the pin report and the display start recorder, with the full DSI reset and
+#                   the late display mutex switchable at run time (patches 0120, 0133-0135, 0140). These patches
+#                   are in the whole tree of such a build, so its boot-rook.img is not a release image: build
+#                   that one without SCREEN_TRIAL.
 #   DIAG            0/empty (default) or 1 (requires BENCH=1): also build boot-$BOARD-bench-diag.img,
 #                   which compiles out mediatek-drm and the panel driver so the bootloader's lit
 #                   scanout stays untouched and a pinned banner + text console are painted on it
@@ -92,6 +98,19 @@ case "${DIAG:-0}" in
 	;;
 esac
 
+case "${SCREEN_TRIAL:-0}" in
+0) ;;
+1)
+	if [ "${BENCH:-0}" != 1 ] || [ "$BOARD" != rook ] || [ "${DIAG:-0}" = 1 ]; then
+		echo "SCREEN_TRIAL=1 requires BENCH=1 and BOARD=rook, without DIAG=1" >&2
+		exit 2
+	fi
+	;;
+*)
+	echo "invalid SCREEN_TRIAL=${SCREEN_TRIAL} (expected empty, 0, or 1)" >&2
+	exit 2
+	;;
+esac
 case "${SPEAKER_TRIAL:-0}" in
 ""|0) ;;
 1)
@@ -336,6 +355,9 @@ if [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; then
 	# The diagnostic kernel's pin report (off unless mt8163-diag-rook.config turns it on). Only a DIAG=1
 	# build has it, so a release build's patches and build id are unchanged.
 	PATCHES+=("$HERE"/patches/012*.patch)
+fi
+if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
+	PATCHES+=("$HERE"/patches/012*.patch "$HERE"/patches/013[345]-*.patch "$HERE"/patches/0140-*.patch)
 fi
 PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
@@ -912,6 +934,17 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 			"${CHECK_BENCH_EXTRA[@]}" "$OUT/$SPEAKER_IMG"
 		IMAGES="$IMAGES $SPEAKER_IMG"
 	fi
+fi
+
+# The Spot's screen trial image (SCREEN_TRIAL=1): the bench ramdisk and command line, a kernel that records.
+# Its configuration differs from the release one only by the pin report, so it is held to the same baseline.
+if [ "${SCREEN_TRIAL:-0}" = 1 ]; then
+	build_variant screen "$HERE/mt8163-trial-screen-rook.config"
+	SCREEN_IMG=boot-$BOARD-bench-screen.img
+	python3 "$HERE/pack.py" --board "$BOARD" --cmdline-append "$BENCH_CMDLINE" \
+		"$OUT/Image-screen.gz" "$DTB_OUT" "$OUT/bench.cpio.gz" "$OUT/$SCREEN_IMG"
+	python3 "$HERE/check-boot.py" --bench --board "$BOARD" --baseline "$BASELINE" "${CHECK_BENCH_EXTRA[@]}" "$OUT/$SCREEN_IMG"
+	IMAGES="$IMAGES $SCREEN_IMG"
 fi
 
 # 10. Optional screen-diagnostic bench image (DIAG=1): compiles out mediatek-drm, the panel driver,

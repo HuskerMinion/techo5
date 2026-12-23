@@ -205,12 +205,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 87, (
-        f"Expected 87 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for its diagnostic build), found {len(patches)}"
+    assert len(patches) == 91, (
+        f"Expected 91 MT8163 patches (77 shared, 0110..0118 for rook, 0120 for its diagnostic build, "
+        f"0133..0135 and 0140 with it for its screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 78) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0133", "0134", "0135", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -944,7 +945,7 @@ def test_kconfig(ktree: Path, patched: Path) -> set[str]:
     assert "late_register" not in build_code, (
         "Show trial cmdlines have no room for btmtksdio.late_register (Bluetooth is a module there)"
     )
-    assert build_sh.count('pack.py" --board "$BOARD"') == 7, "every pack.py call must name the board"
+    assert build_sh.count('pack.py" --board "$BOARD"') == 8, "every pack.py call must name the board"
     assert "mt8163-trial-show.config" in build_sh
     trial_cfg = (HERE / "mt8163-trial-show.config").read_text(encoding="utf-8")
     assert "# CONFIG_SOUND is not set" in trial_cfg, "Show trial kernels must compile the sound core out"
@@ -2749,7 +2750,7 @@ def test_pin_report(patched: Path) -> None:
 
     # only the Spot's diagnostic configuration turns it on, and only that build applies the patch
     with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
-    assert with_it == ["mt8163-diag-rook.config"], with_it
+    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-screen-rook.config"], with_it
     bsh = (HERE / "build.sh").read_text()
     pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
     for board, diag, want in (("rook", "1", True), ("rook", "0", False), ("rook", "", False), ("cronos", "1", False),
@@ -2759,6 +2760,17 @@ def test_pin_report(patched: Path) -> None:
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in r.stdout.split()) == want, (board, diag)
+        assert not any(n.startswith(("013", "014")) for n in r.stdout.split()), (board, diag)
+    # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
+    for board, screen, want in (("rook", "1", ["0120", "0133", "0134", "0135", "0140"]), ("rook", "0", []),
+                                ("cronos", "1", [])):
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nSCREEN_TRIAL=%s\n%s\n"
+                            'printf "%%s\\n" "${PATCHES[@]##*/}"\n' % (HERE, board, screen, pat)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert [n[:4] for n in r.stdout.split() if n[:4] > "0118"] == want, (board, screen)
+    crtc = (patched / "drivers/gpu/drm/mediatek/mtk_crtc.c").read_text()
+    assert crtc.count("mtk_trial_earlymutex") == 3 and crtc.count("if (mtk_trial_early") == 2
 
     # check-boot: a release image with it is refused, a trial image is not
     cfg = build_compliant_sample_config()
