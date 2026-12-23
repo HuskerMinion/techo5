@@ -208,7 +208,7 @@ func TestTheActionAfterAQuestionPlaysNoPrompt(t *testing.T) {
 // The action often comes while the question is still playing. The recording waits for it to end, and
 // then starts from that end, not from when it was asked for.
 func TestTheActionWaitsForTheQuestionToFinish(t *testing.T) {
-	stops := time.Now().Add(150 * time.Millisecond)
+	var stops time.Time
 	h := fakes(t, func() time.Time {
 		if now := time.Now(); now.Before(stops) {
 			return now
@@ -217,19 +217,20 @@ func TestTheActionWaitsForTheQuestionToFinish(t *testing.T) {
 	})
 
 	f := &Feature{}
-	began := time.Now()
+	stops = time.Now().Add(150 * time.Millisecond) // from here: on a busy machine the setup takes its time
 	f.Speak(context.Background(), FromAction)
+	opened := time.Now()
 
-	if waited := time.Since(began); waited < 100*time.Millisecond {
-		t.Errorf("recorded after %v, while the question was still playing", waited)
+	if opened.Before(stops) {
+		t.Errorf("recorded %v before the question had finished", stops.Sub(opened))
 	}
 	if h.prompts.Load() != 0 || h.history.Load() != 1 {
 		t.Fatalf("prompts %d, from history %d; want no prompt and the microphone's history",
 			h.prompts.Load(), h.history.Load())
 	}
-	// The question ended within a look of the microphone opening.
-	if back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate; back > 500*time.Millisecond {
-		t.Errorf("started %v back, into the question", back)
+	// It starts no earlier than the question's end, give or take a sample's rounding.
+	if back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate; back > opened.Sub(stops)+time.Millisecond {
+		t.Errorf("started %v back, %v after the question ended: into the question", back, opened.Sub(stops))
 	}
 }
 
@@ -277,8 +278,7 @@ func TestTheActionGivesUpOnADeviceThatKeepsSpeaking(t *testing.T) {
 // the second end, not the first.
 func TestTheActionWaitsThroughSpeechThatStartsAgain(t *testing.T) {
 	const lag = 100 * time.Millisecond // the room's, after each end
-	t0 := time.Now()
-	first, again, second := t0.Add(80*time.Millisecond), t0.Add(140*time.Millisecond), t0.Add(260*time.Millisecond)
+	var first, again, second time.Time
 	h := fakes(t, func() time.Time {
 		switch now := time.Now(); {
 		case now.Before(first):
@@ -293,6 +293,8 @@ func TestTheActionWaitsThroughSpeechThatStartsAgain(t *testing.T) {
 	})
 
 	f := &Feature{}
+	t0 := time.Now()
+	first, again, second = t0.Add(80*time.Millisecond), t0.Add(140*time.Millisecond), t0.Add(260*time.Millisecond)
 	f.Speak(context.Background(), FromAction)
 	opened := time.Now()
 
