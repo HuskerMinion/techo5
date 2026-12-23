@@ -30,6 +30,16 @@ func replyPage(lines []string, fit int, said float64) []string {
 			chars += len([]rune(l))
 		}
 	}
+	return replyPageAt(lines, fit, start/fit)
+}
+
+// replyPageAt selects an exact page for reading after speech has ended.
+func replyPageAt(lines []string, fit, index int) []string {
+	if fit <= 0 || len(lines) == 0 {
+		return nil
+	}
+	index = max(0, min(index, (len(lines)-1)/fit))
+	start := index * fit
 	page := slices.Clone(lines[start:min(start+fit, len(lines))])
 	if start+fit < len(lines) {
 		page[len(page)-1] += " …"
