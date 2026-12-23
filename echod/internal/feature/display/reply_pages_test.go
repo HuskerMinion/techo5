@@ -34,3 +34,21 @@ func TestAReplyThatFitsIsOnePage(t *testing.T) {
 		t.Errorf("page %q, want all of it", got)
 	}
 }
+
+func TestReplyReviewPages(t *testing.T) {
+	lines := []string{"Grüße", "aus", "Deutschland", "und", "Österreich"}
+	for _, c := range []struct {
+		page int
+		want []string
+	}{
+		{0, []string{"Grüße", "aus …"}},
+		{1, []string{"Deutschland", "und …"}},
+		{2, []string{"Österreich"}},
+		{99, []string{"Österreich"}},
+		{-1, []string{"Grüße", "aus …"}},
+	} {
+		if got := replyPageAt(lines, 2, c.page); !slices.Equal(got, c.want) {
+			t.Errorf("page %d: %q, want %q", c.page, got, c.want)
+		}
+	}
+}
