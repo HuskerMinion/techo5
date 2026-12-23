@@ -244,12 +244,12 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 	r.roomRim(cx, cy, k, lit, thumb, pal.active, lerp(pal.active, pal.text, 0.6), unlit)
 
 	// The name, with a chevron when there are rooms to go to.
-	title, name := r.shrunk(true, room.Name, px(300), px(46), px(36))
-	nw := r.width(title, name)
 	chev := px(24)
 	if len(v.Rooms) < 2 {
 		chev = 0
 	}
+	title, name := r.roomTitleFit(room.Name, k, chev)
+	nw := r.width(title, name)
 	tx := cx - (nw+chev)/2
 	base := at(0, 112).Y
 	r.text(title, name, tx, base, pal.accent)
@@ -414,6 +414,30 @@ func (r *paint) shrunk(bold bool, words string, room, from, least int) (font.Fac
 	}
 	f := r.textFacePx(bold, least)
 	return f, r.fit(f, words, room)
+}
+
+// roomTitleFit is the face and words of a room's name, drawn on baseline 112 of the page with a chevron
+// chev wide after it. The dial curves in over it from both sides, so what holds it is the width between
+// the dial at the top of its letters: a smaller name is lower there, and has a little more room.
+func (r *paint) roomTitleFit(name string, k float64, chev int) (font.Face, string) {
+	const (
+		baseline = 112
+		clear    = 8.0 // between the words and the dial
+		least    = 28
+	)
+	for size := 46.0; ; size -= 2 {
+		up := 240 - baseline + 0.75*size // the middle of the page to the top of a capital
+		half := math.Sqrt((roomRimIn-clear)*(roomRimIn-clear) - up*up)
+		// The chevron is drawn 4 past its place (roomPage), which the name gives up on both sides.
+		room := int((2*half-8)*k) - chev
+		f := r.textFacePx(true, int(math.Round(size*k)))
+		if r.width(f, name) <= room {
+			return f, name
+		}
+		if size <= least {
+			return f, r.fit(f, name, room)
+		}
+	}
 }
 
 // roomList draws the list of rooms over the page, room i lit, and says how many it showed.

@@ -521,3 +521,35 @@ func TestOnlyALightFollowsTheDial(t *testing.T) {
 		}
 	}
 }
+
+// A long room name stays inside the dial: the frame from the dial outward is the same whatever the room
+// is called, with the list's chevron after the name or without.
+func TestALongRoomNameStaysInsideTheDial(t *testing.T) {
+	for _, rooms := range []int{1, 2} {
+		d, v := roomsRig(t)
+		v.Rooms = v.Rooms[:rooms]
+		v.Rooms[0].Name = ""
+		redraw(d, v)
+		plain := append([]byte{}, d.r.dst.Pix...)
+		for _, name := range []string{"Living Room", "Master Bedroom", "Upstairs Guest Bathroom", "WWWWWWWWWWWWWWWWWWWW"} {
+			v.Rooms[0].Name = name
+			redraw(d, v)
+			keepPNG(t, d.r.dst, "name-"+name)
+			over := 0
+			for y := 0; y < side; y++ {
+				for x := 0; x < side; x++ {
+					if math.Hypot(float64(x)+0.5-side/2, float64(y)+0.5-side/2) < roomRimIn*roomsRad/240.0-1 {
+						continue
+					}
+					i := d.r.dst.PixOffset(x, y)
+					if string(plain[i:i+4]) != string(d.r.dst.Pix[i:i+4]) {
+						over++
+					}
+				}
+			}
+			if over > 0 {
+				t.Errorf("%q with %d rooms: %d pixels over the dial", name, rooms, over)
+			}
+		}
+	}
+}
