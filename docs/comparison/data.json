@@ -7579,13 +7579,11 @@
    },
    {
     "id": "echo-dot-3-later",
-    "name": "Echo Dot 3rd gen (2019, 2020, with clock)",
+    "name": "Echo Dot 3rd gen (2019, 2020, no clock)",
     "lacks": [
      "screen",
      "camera"
-    ],
-    "display": "The clock is an LED display, not a screen.",
-    "led": true
+    ]
    },
    {
     "id": "echo-dot-4",
