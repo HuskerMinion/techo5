@@ -55,6 +55,21 @@ func TestRAMRootfsFallback(t *testing.T) {
 	}
 }
 
+func TestRAMRootfsClearsAnEarlierTry(t *testing.T) {
+	rig, dir := ramRootfsRig(t, "a", 2000, false)
+	left := filepath.Join(dir, "techo5-rootfs-123")
+	if err := os.Mkdir(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(left, "techo5-rootfs-v1.tar.gz.part"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installRootfs(t.Context(), rig.m, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertRAMRootfsClean(t, dir)
+}
+
 func TestRAMRootfsPrefersFlash(t *testing.T) {
 	rig, dir := ramRootfsRig(t, "a", 100000, false)
 	set(t, &ramRootfsCapacity, func(string) (int64, int64, error) {

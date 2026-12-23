@@ -93,6 +93,13 @@ func ramRootfsRoom(size, free, available int64) error {
 }
 
 func prepareRAMRootfs(size int64) (string, error) {
+	// What a daemon that died during an earlier try left: it holds RAM until the next reboot. Installs
+	// run one at a time, so none of it is in use.
+	if old, _ := filepath.Glob(filepath.Join(ramRootfsDir, "techo5-rootfs-*")); len(old) > 0 {
+		for _, d := range old {
+			os.RemoveAll(d)
+		}
+	}
 	free, available, err := ramRootfsCapacity(ramRootfsDir)
 	if err != nil {
 		return "", err
