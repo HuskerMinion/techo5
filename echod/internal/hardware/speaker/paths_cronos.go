@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"os"
 	"slices"
 	"strings"
@@ -448,24 +447,6 @@ var firstCurves = map[string][VolumeSteps + 1]float64{
 // builtinMusicRows is empty: no tuning set here chooses its filters by a built-in VolumeCurves.xml row
 // (vendor_volume.go).
 var builtinMusicRows = map[string][VolumeSteps + 1]int{}
-
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
-}
 
 // MediaService is the init service that owns Android's audio HAL on LineageOS.
 const MediaService = "vendor.audio-hal"

@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -141,23 +140,6 @@ var laserJackCurve = [VolumeSteps + 1]float64{
 	-29, -26.5, -24, -23, -21.5, -20.5, -18.5, -16.5, -14.5, -13.5,
 	-12, -11, -10, -8.5, -7.5, -6.5, -5, -4, -2.5, -1,
 	0,
-}
-
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
 }
 
 // The playback ring: six periods of 1024 frames, as the Echo Dot 4th gen's.

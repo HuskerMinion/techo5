@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -93,23 +92,6 @@ var churroCurve = [VolumeSteps + 1]float64{
 	-90, -54.21, -50.42, -41.89, -37.7, -33.68, -30.8, -26.78, -22.75, -20.45,
 	-18.15, -16.58, -14.88, -13.6, -11.9, -9.78, -8.93, -7.65, -5.95, -4.68,
 	-4.25, -3.83, -3.4, -2.98, -2.55, -2.13, -1.7, -1.28, -0.85, -0.43, 0,
-}
-
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
 }
 
 // The playback ring: six periods of 1024 frames at 48 kHz, 128 ms. The MT8519's DL2 buffer size has
