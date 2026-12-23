@@ -191,8 +191,8 @@ func TestTheActionAfterAQuestionPlaysNoPrompt(t *testing.T) {
 	}
 	// Half a second back, and however long the test took to get here.
 	back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate
-	if back < 500*time.Millisecond || back > time.Second {
-		t.Errorf("started %v back, want about 500 ms", back)
+	if most := time.Since(ended); back < 500*time.Millisecond || back > most {
+		t.Errorf("started %v back, want 500 ms to %v", back, most)
 	}
 	if h.confirms.Load() != 1 {
 		t.Errorf("confirm notes = %d, want 1", h.confirms.Load())
