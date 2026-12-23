@@ -179,9 +179,14 @@ type device struct {
 	shutter, gain int
 	settle        int
 	n             int // frames seen, for convertEvery
+
+	v4 *spotV4L2 // the 6.18 kernel's V4L2 chain; nil on the 4.9 vendor path
 }
 
 func open() (*device, error) {
+	if spotMainline() {
+		return openSpotV4L2()
+	}
 	d := &device{isp: -1, sens: -1, ion: -1}
 	fail := func(err error) (*device, error) {
 		d.close()
@@ -251,6 +256,15 @@ func open() (*device, error) {
 // setFeature is KDIMGSENSORIOC_X_FEATURECONCTROL with one integer parameter (eight bytes: the kernel
 // is 64-bit).
 func (d *device) setFeature(id uint32, v uint64) {
+	if d.v4 != nil {
+		switch id {
+		case featShutter:
+			d.v4.setShutter(int(v))
+		case featGain:
+			d.v4.setGain(int(v))
+		}
+		return
+	}
 	para, size := heapNew[[8]byte](), heapNew[uint32]()
 	for i := range para {
 		para[i] = byte(v >> (8 * i))
@@ -266,6 +280,10 @@ func (d *device) setFeature(id uint32, v uint64) {
 }
 
 func (d *device) close() {
+	if d.v4 != nil {
+		d.v4.close()
+		return
+	}
 	if d.cam != nil {
 		d.cam.mask(regTgVfCon, 1, 0)
 	}
@@ -441,6 +459,10 @@ func setupParallel(s, ana *mmio) {
 // last two slots aimed at lost its mark. The next aim is the third slot, never the one the ISP may be
 // filling now nor the one being handed out. A tick where neither lost its mark hands out nothing.
 func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
+	if d.v4 != nil {
+		d.v4.stream(stop, frame)
+		return
+	}
 	cam := d.cam
 	aim := func(slot int) { cam.wr(regImgoBase, d.mva+uint32(slot*frameBytes)) }
 	r := ring{aimed: 0, before: -1}
@@ -829,5 +851,10 @@ func lumaGrid(raw []byte, w, h int) []uint8 {
 	return out
 }
 
-// v4l2Board: the Spot's camera is never the V4L2 one.
-func v4l2Board() (bool, bool) { return false, false }
+// v4l2Board: the Spot's camera is the V4L2 one on the 6.18 kernel, and the vendor path's on 4.9.
+func v4l2Board() (bool, bool) {
+	if spotMainline() {
+		return true, spotV4L2Available()
+	}
+	return false, false
+}

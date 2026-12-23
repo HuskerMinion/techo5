@@ -46,7 +46,9 @@ DEVICE_OVERLAY=${DEVICE_OVERLAY:-}
 # The 2nd gen Show 5 on 6.18's (cronos618) is tools/linux/mt8163/kernel/build.sh's boot-cronos.img (the
 # release kernel with the release init), carried as boot-cronos.img: the kernel and the module tree in
 # this rootfs belong together, so the update writes it with the slot (kernel.Prepare). A cronos618 rootfs
-# built without one only updates a unit whose kernel is the same.
+# built without one only updates a unit whose kernel is the same. The Echo Spot on 6.18's (rook618) is the
+# same build.sh's boot-rook.img, carried as boot-rook.img, and belongs with the kernel id (KERNEL_ID_TGZ)
+# in the same way.
 # Without it the rootfs leaves the unit's kernel as it is.
 KERNEL_IMAGE=${KERNEL_IMAGE:-}
 INSTALL=; REBOOT=; ONDEVICE=; KEEP=
@@ -60,6 +62,21 @@ while [ $# -gt 0 ]; do
 	*) echo "unknown argument: $1" >&2; exit 1;;
 	esac
 done
+
+# The Echo Spot on Linux 6.18 (DEVICE_OVERLAY=tools/linux/rook618/overlay, tools/linux/rook618/build-rootfs.sh):
+# its kernel has no modules, so the root learns which kernel it is for from KERNEL_ID_TGZ
+# (tools/linux/mt8163/kernel/build.sh's rootfs-kernelid-rook.tar.gz: etc/techo5/kernel-release and
+# etc/techo5/kernel-build, nothing else). No --install: slotctl run from 4.9 installs into slots a and b only,
+# and the 6.18 pair is written by the host's install tool or by slotctl running on 6.18. Checked before any
+# build; KERNEL_IMAGE, when given, is checked against the kernel id further down.
+if [ "$( (sed -n 's/^T5_BOARD=//p' "${DEVICE_OVERLAY:-/nonexistent}/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)" = rook618 ]; then
+	[ -z "$INSTALL" ] || { echo "--install is not for the rook618 image: it goes to /store/slots/618, never to slot a or b (use --out)" >&2; exit 1; }
+	[ -n "${KERNEL_ID_TGZ:-}" ] && [ -f "$KERNEL_ID_TGZ" ] ||
+		{ echo "the rook618 image needs KERNEL_ID_TGZ=<rootfs-kernelid-rook.tar.gz from the 6.18 kernel build>" >&2; exit 1; }
+	kidl=$(tar -tzf "$KERNEL_ID_TGZ" 2>/dev/null | sed 's|^\./||' | grep -v '/$' | LC_ALL=C sort | tr '\n' ' ' || true)
+	[ "$kidl" = "etc/techo5/kernel-build etc/techo5/kernel-release " ] ||
+		{ echo "KERNEL_ID_TGZ must hold exactly etc/techo5/kernel-release and etc/techo5/kernel-build (has: ${kidl:-nothing})" >&2; exit 1; }
+fi
 
 [ -n "$HOST" ] || [ -n "$KEEP" ] || { echo "HOST is not set: HOST=<the device's address> $0 ..., or $0 --out rootfs.tar.gz" >&2; exit 1; }
 [ -z "$KEEP" ] || [ -z "$ONDEVICE" ] || { echo "--out builds on this computer; it does not go with --on-device" >&2; exit 1; }
@@ -171,8 +188,8 @@ esac
 # file, as the Dots do from their Fire OS, so their images carry the two helpers in /usr/local/lib/techo5:
 # pryon_stream (C, built with the Android NDK by tools/vendorwake/build.sh; prebuilt here as bin/pryon_stream-arm)
 # and vendorwake-exec (Go, built above). Only the boards with an Amazon engine to run carry them: the MT8163
-# Shows and the Spot (no T5_BOARD in their overlay), athena and cronos618; not the Skylight or the ThinkSmart.
-case "$board" in ""|athena|cronos618)
+# Shows and the Spot (no T5_BOARD in their overlay), athena, cronos618 and rook618; not the Skylight or the ThinkSmart.
+case "$board" in ""|athena|cronos618|rook618)
 	P=$ROOT/bin/pryon_stream-arm
 	[ -e "$P" ] || { echo "bin/pryon_stream-arm is missing: build it with tools/vendorwake/build.sh (needs the Android NDK) and copy out/pryon_stream there" >&2; exit 1; }
 	# An ELF32 for ARM (class 1, e_machine 40): Amazon's engine on these boards is 32-bit.
@@ -185,10 +202,11 @@ case "$board" in ""|athena|cronos618)
 	echo "== vendor wake: pryon_stream sha256 $(sha256sum "$P" | cut -d' ' -f1)"
 	;;
 esac
-# athena's, the Skylight's and the 6.18 Show 5 2nd gen's (cronos618) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
-# tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72 or G52 where the kernel has panfrost, and on the cores
+# athena's, the Skylight's, the 6.18 Show 5 2nd gen's (cronos618) and the 6.18 Echo Spot's (rook618, the same
+# MT8163 Mali-T720 under panfrost) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
+# tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72, G52 or T720 where the kernel has panfrost, and on the cores
 # where it has not (hardware/screen). Shipped when both are there; one without the other is a mistake.
-if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ]; then
+if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ] || [ "$board" = rook618 ]; then
 	G=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm.tar.gz
 	if [ -e "$G" ] && [ -e "$M" ]; then
 		# An ELF32 for ARM (class 1, e_machine 40), like the rest of the userspace
@@ -272,6 +290,11 @@ if [ "$board" = cronos618 ]; then
 	[ -n "${MODULES_TGZ:-}" ] && [ -f "$MODULES_TGZ" ] || { echo "the cronos618 image needs MODULES_TGZ=<rootfs-modules-cronos.tar.gz from the 6.18 kernel build>" >&2; exit 1; }
 	cp "$MODULES_TGZ" "$STAGE/inputs/modules.tar.gz"
 	printf '%s\n' wireless-regdb >> "$STAGE/tools/packages-rootfs.txt"
+elif [ "$board" = rook618 ]; then
+	# The Echo Spot on 6.18: the kernel's id instead of a module tree (checked at the start), and the
+	# regulatory database for brcmfmac, as on cronos618.
+	cp "$KERNEL_ID_TGZ" "$STAGE/inputs/kernel-id.tar.gz"
+	printf '%s\n' wireless-regdb >> "$STAGE/tools/packages-rootfs.txt"
 else
 	rm -rf "$STAGE/overlay/usr/share/licenses/wireless-regdb"
 fi
@@ -299,34 +322,35 @@ fi
 if [ -n "$KERNEL_IMAGE" ]; then
 	kboard=$( (sed -n 's/^T5_BOARD=//p' "$STAGE/overlay/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 	case "$kboard" in
-	athena|skylight|thinksmart|cronos618) ;;
-	*) echo "KERNEL_IMAGE is for athena, the Skylight, the ThinkSmart View or the Show 5 on 6.18: DEVICE_OVERLAY=tools/linux/<board>/overlay" >&2; exit 1;;
+	athena|skylight|thinksmart|cronos618|rook618) ;;
+	*) echo "KERNEL_IMAGE is for athena, the Skylight, the ThinkSmart View, the Show 5 or the Spot on 6.18: DEVICE_OVERLAY=tools/linux/<board>/overlay" >&2; exit 1;;
 	esac
 	PY=$(command -v python3 || command -v python) || { echo "KERNEL_IMAGE needs python to check the image" >&2; exit 1; }
 	kname=$kboard
 	check=$ROOT/tools/linux/$kboard/kernel/check-boot.py how=
 	[ "$kboard" = thinksmart ] && check=$ROOT/tools/linux/thinksmart/kernel/pack.py how=check
-	if [ "$kboard" = cronos618 ]; then
+	if [ "$kboard" = cronos618 ] || [ "$kboard" = rook618 ]; then
 		# The released image: the release init (--system) and the hardening baseline of its compiler.
-		kname=cronos
-		# A new kernel's modules must say which build they are for (the init refuses a slot whose
-		# etc/techo5/kernel-build is not the running kernel's "#N"; one without the file fits only "#1"),
-		# and it must be the id baked into this very boot image. The listing is read into a variable first:
-		# `tar | grep -q` can die of SIGPIPE under pipefail.
-		mlist=$(tar -tzf "$MODULES_TGZ")
+		kname=${kboard%618}
+		# A new kernel's modules (cronos) or kernel id (rook, whose kernel has no modules) must say which build
+		# they are for (the init refuses a slot whose etc/techo5/kernel-build is not the running kernel's "#N";
+		# one without the file fits only "#1"), and it must be the id baked into this very boot image. The
+		# listing is read into a variable first: `tar | grep -q` can die of SIGPIPE under pipefail.
+		if [ "$kboard" = cronos618 ]; then ktgz=$MODULES_TGZ kvar=MODULES_TGZ; else ktgz=$KERNEL_ID_TGZ kvar=KERNEL_ID_TGZ; fi
+		mlist=$(tar -tzf "$ktgz")
 		mname=$(printf '%s\n' "$mlist" | grep -E '^(\./)?etc/techo5/kernel-build$' | head -n 1 || true)
 		[ -n "$mname" ] ||
-			{ echo "MODULES_TGZ has no etc/techo5/kernel-build: rebuild it with the kernel (build.sh writes it); this slot could not boot the new kernel" >&2; exit 1; }
-		mid=$(tar -xzOf "$MODULES_TGZ" "$mname")
+			{ echo "$kvar has no etc/techo5/kernel-build: rebuild it with the kernel (build.sh writes it); this slot could not boot the new kernel" >&2; exit 1; }
+		mid=$(tar -xzOf "$ktgz" "$mname")
 		mid=$(printf '%s\n' "$mid" | head -n 1 | tr -d ' \r\t')
 		iid=$("$PY" "$ROOT/tools/linux/mt8163/kernel/kernel-build-id.py" "$KERNEL_IMAGE") ||
 			{ echo "the build id of KERNEL_IMAGE could not be read" >&2; exit 1; }
 		[ "$mid" = "$iid" ] ||
-			{ echo "MODULES_TGZ is for kernel build #$mid but KERNEL_IMAGE is build #$iid: they are not from the same build" >&2; exit 1; }
+			{ echo "$kvar is for kernel build #$mid but KERNEL_IMAGE is build #$iid: they are not from the same build" >&2; exit 1; }
 		kdir=$ROOT/tools/linux/mt8163/kernel
-		"$PY" "$kdir/check-boot.py" --board cronos --system --baseline "$kdir/hardening-baseline-cronos-llvm.json" "$KERNEL_IMAGE" ||
-			"$PY" "$kdir/check-boot.py" --board cronos --system --baseline "$kdir/hardening-baseline-cronos.json" "$KERNEL_IMAGE" ||
-			{ echo "KERNEL_IMAGE is not a released cronos 6.18 boot image" >&2; exit 1; }
+		"$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json" "$KERNEL_IMAGE" ||
+			"$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname.json" "$KERNEL_IMAGE" ||
+			{ echo "KERNEL_IMAGE is not a released $kname 6.18 boot image" >&2; exit 1; }
 	else
 		"$PY" "$check" $how "$KERNEL_IMAGE" || { echo "KERNEL_IMAGE is not a released $kboard boot image" >&2; exit 1; }
 	fi

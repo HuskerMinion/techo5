@@ -39,6 +39,12 @@ t5_dhcp_args() {
 	echo "-x hostname:$_t5_n -F $_t5_n -O ntpsrv"
 }
 
+# t5_dhcp_bcast: "-B", which asks the DHCP server to send its answers to everyone, unless this network's
+# router was found to answer only without it (techo5-dhcp-retry, #1193). Unquoted at the call site.
+t5_dhcp_bcast() {
+	[ -e "${T5_DHCP_UNICAST:-/data/techo5-linux/dhcp-unicast}" ] || echo -B
+}
+
 # t5_private_logs dir name...: the named logs in dir, made root's alone (0600) before anything is
 # written to them. Bluetooth's and the bus's logs name devices and addresses, and /var/log is readable
 # by the users other than root that run here (feature/addons).
@@ -312,7 +318,7 @@ t5_wifi_watch() {
 				log "wifi: $conf holds $want networks, the supplicant had $have; reconfigured"
 				# The lease client started with no network is still asking; one that gave up is
 				# started again.
-				pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid \
+				pidof udhcpc >/dev/null || udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -p /run/udhcpc.pid \
 					-s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
 			else
 				log "wifi: reconfigure after a change to $conf failed"
@@ -663,7 +669,7 @@ t5_wifi_up() {
 	# The lease client is started too, in the background: a network joined from the screen asks it for
 	# an address (lib/wifi renews it), and it keeps trying until there is one.
 	if ! grep -q '^network={' "$conf"; then
-		pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
+		pidof udhcpc >/dev/null || udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
 		log "wifi: no network saved yet"
 		return 1
 	fi
@@ -675,7 +681,7 @@ t5_wifi_up() {
 		log "wifi: not associated ($(wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep wpa_state))"
 		# The supplicant goes on joining; the lease client is started now so the join, when it comes, gets
 		# an address without waiting for the keeper. techo5-net stops it for a fixed address once joined.
-		pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
+		pidof udhcpc >/dev/null || udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args) > $(t5_tmp)/udhcpc.log 2>&1
 		return 1
 	fi
 	# A mainline kernel's radio starts on the world domain (country 00), where 5 GHz is passive scan only
@@ -690,7 +696,7 @@ t5_wifi_up() {
 	if [ -x "${T5_NET:-/usr/local/sbin/techo5-net}" ]; then
 		T5_DHCP_BG=1 "${T5_NET:-/usr/local/sbin/techo5-net}" up
 	elif ! pidof udhcpc >/dev/null; then
-		(udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args)) < /dev/null > $(t5_tmp)/udhcpc.log 2>&1 &
+		(udhcpc -i wlan0 $(t5_dhcp_bcast) -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" $(t5_dhcp_args)) < /dev/null > $(t5_tmp)/udhcpc.log 2>&1 &
 	fi
 	t5_lease_wait $(( ${WIFI_LEASE_WAIT:-30} + ${T5_DHCP_TRIES_S:-30} ))
 	case $? in
@@ -1702,6 +1708,81 @@ t5_watchdog() {
 	else
 		log "watchdog: busybox's watchdog did not start; the unit will reset"
 	fi
+}
+
+# The daemon takes the watchdog over (WATCHDOG_HANDOVER=1, device.conf: cronos618, rook618). The 6.18
+# release init leaves busybox's watchdog daemon feeding /dev/watchdog across switch_root; the daemon (echod,
+# hwdog) has to hold the device itself, so that a daemon that freezes resets the board, as on 4.9. techo5-run
+# stops busybox's daemon right before it execs the daemon (t5_wdog_handover), and starts it again whenever
+# nobody holds the device (t5_wdog_guard): at each start of techo5-run (after a crash or a stop on purpose
+# closed the device) and once more a while after the exec (t5_wdog_guard_later), for a daemon that never
+# opens it. Release kernels have no nowayout: busybox's daemon writes the magic 'V' and closes on SIGTERM,
+# so the hardware stops until the daemon opens it; the hand-over keeps that gap to the daemon's start.
+# T5_WDOG_DEV moves the device (tests).
+
+# t5_wdog_holders: the processes that hold the watchdog device open, by their open files in /proc.
+t5_wdog_holders() {
+	_d=${T5_WDOG_DEV:-/dev/watchdog}
+	for _f in /proc/[0-9]*/fd/*; do
+		[ "$(readlink "$_f" 2>/dev/null)" = "$_d" ] || continue
+		_p=${_f#/proc/}; echo "${_p%%/*}"
+	done | sort -u
+}
+
+# t5_wdog_busybox: the pids of busybox's watchdog daemons. By the command line, from /proc: the init's
+# daemon is "/bin/busybox watchdog ..." (its name is busybox, so pidof/pgrep -x watchdog miss it), and its
+# pidfile was in the initramfs, gone after switch_root.
+# Only among the processes that hold the device: nothing else named watchdog is ever signaled.
+t5_wdog_busybox() {
+	for _p in $(t5_wdog_holders); do
+		_a0=$(tr '\0' '\n' < "/proc/$_p/cmdline" 2>/dev/null | sed -n 1p)
+		_a1=$(tr '\0' '\n' < "/proc/$_p/cmdline" 2>/dev/null | sed -n 2p)
+		case "${_a0##*/}" in
+		watchdog) echo "$_p" ;;
+		busybox) [ "$_a1" = watchdog ] && echo "$_p" ;;
+		esac
+	done
+}
+
+# t5_wdog_handover: stop busybox's watchdog daemons and wait (2 s at most) until they are gone, so the
+# daemon's own open does not find the device busy. Returns 1 if one is still there.
+t5_wdog_handover() {
+	_pids=$(t5_wdog_busybox)
+	[ -n "$_pids" ] || return 0
+	kill -TERM $_pids 2>/dev/null
+	_n=0
+	while [ $_n -lt 20 ]; do
+		[ -z "$(t5_wdog_busybox)" ] && { log "watchdog: busybox's daemon stopped; the daemon takes the watchdog"; return 0; }
+		sleep 0.1; _n=$((_n+1))
+	done
+	log "watchdog: busybox's daemon did not stop"
+	return 1
+}
+
+# t5_wdog_guard: if nobody holds the watchdog device, busybox's daemon feeds it again (31 s timeout, every 5 s).
+t5_wdog_guard() {
+	_d=${T5_WDOG_DEV:-/dev/watchdog}
+	[ -e "$_d" ] || return 0
+	[ -z "$(t5_wdog_holders)" ] || return 0
+	${BB:-busybox} watchdog -T 31 -t 5 "$_d" 2>/dev/null
+	# busybox daemonizes before it opens the device: the launcher's exit says nothing; the holder does.
+	_n=0
+	while [ $_n -lt 20 ] && [ -z "$(t5_wdog_holders)" ]; do sleep 0.1; _n=$((_n+1)); done
+	if [ -n "$(t5_wdog_busybox)" ]; then
+		log "watchdog: nobody held it; busybox's daemon feeds it again"
+	elif [ -n "$(t5_wdog_holders)" ]; then
+		log "watchdog: the daemon took it first"
+	else
+		log "watchdog: busybox's watchdog did not take the device"
+	fi
+}
+
+# t5_wdog_guard_later secs pid: t5_wdog_guard once, secs from now, in the background, as a child of init's (so
+# the daemon about to be exec'd never has it as a child to reap), and only while pid (techo5-run's own, which
+# the exec keeps for the daemon) still runs: once that daemon is gone, the next techo5-run guards for itself,
+# and a late guard could take the device from the next daemon in the moment before it opens it.
+t5_wdog_guard_later() {
+	( (sleep "$1"; kill -0 "$2" 2>/dev/null && t5_wdog_guard) </dev/null >/dev/null 2>&1 & )
 }
 
 # t5_store_has_vdec_libs: whether the store already holds the unit's own hardware video decoder libraries

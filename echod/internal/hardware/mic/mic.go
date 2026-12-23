@@ -714,16 +714,31 @@ func Mono(raw []byte) []int16 {
 func captureDevice() (int, int, alsa.Config, error) {
 	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
 		Bits: Bits, PeriodSize: period, Periods: periods}
-	if layout.Board == "cronos" {
-		card, device, found, err := alsa.FindPCM("mt8163cronos", "Microphones", true)
+	if id := namedCaptureCard(layout.Board, layout.SpotMainline()); id != "" {
+		card, device, found, err := alsa.FindPCM(id, "Microphones", true)
 		if err != nil {
 			return 0, 0, cfg, fmt.Errorf("mic: selecting capture: %w", err)
 		}
 		if found {
-			// Match the FPGA's complete ring; application frames remain 20 ms.
+			// Match the FPGA's complete ring; application frames remain 20 ms. The Spot's 6.18
+			// capture is the same amzn-spi driver as the Show 5's.
 			cfg.PeriodSize, cfg.Periods = 257, 10
 			return card, device, cfg, nil
 		}
 	}
-	return Card, fallbackDevice(layout.CronosMainline()), cfg, nil
+	return Card, fallbackDevice(layout.CronosMainline() || layout.SpotMainline()), cfg, nil
+}
+
+// namedCaptureCard is the id of the card whose "Microphones" stream captureDevice finds by name, or
+// empty where the board's own device number is used. The 2nd gen Show 5 looks on either kernel (only
+// 6.18 names its card mt8163cronos); the Echo Spot only on 6.18, where its card is mt8163rook and the
+// stream is hw:0,1 (on 4.9 it is device 22).
+func namedCaptureCard(board string, spotMainline bool) string {
+	switch {
+	case board == "cronos":
+		return "mt8163cronos"
+	case board == "rook" && spotMainline:
+		return "mt8163rook"
+	}
+	return ""
 }

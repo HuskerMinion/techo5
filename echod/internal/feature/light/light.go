@@ -111,7 +111,7 @@ func (l *Light) OnColor(f func()) { l.followers = append(l.followers, f) }
 
 // Base is the color Home Assistant set, which is what an effect someone else runs takes its color
 // from.
-func (l *Light) Base() led.Color { return colorOf(l.light.Get()) }
+func (l *Light) Base() led.Color { return ColorOf(l.light.Get()) }
 
 // Restore puts back the appearance Home Assistant last set. Off unless it was on: a ring that lights
 // the room by itself after a power cut is a surprise, which is why ESPHome makes that opt-in too. The
@@ -207,13 +207,13 @@ func (l *Light) show() {
 	s := l.light.Get()
 
 	if s.On && s.Effect != "" && s.Effect != component.EffectNone {
-		l.base.Play(s.Effect, colorOf(s))
+		l.base.Play(s.Effect, ColorOf(s))
 		return
 	}
 
 	c := led.Color{}
 	if s.On {
-		c = colorOf(s)
+		c = ColorOf(s)
 	}
 
 	l.mu.Lock()
@@ -221,7 +221,7 @@ func (l *Light) show() {
 		// A segment somebody set by hand keeps what it was given: asking for one red means it stays red
 		// when the rest is turned down. Off is how that is given up, which is why it is not black.
 		if o := seg.Get(); o.On {
-			l.frame[i] = colorOf(o)
+			l.frame[i] = ColorOf(o)
 			continue
 		}
 		l.frame[i] = c
@@ -248,8 +248,8 @@ func offered(have []string, name string) string {
 	return ""
 }
 
-// colorOf is the light's color with its brightness folded in.
-func colorOf(s esphome.LightState) led.Color {
+// ColorOf is the light's color with its brightness folded in.
+func ColorOf(s esphome.LightState) led.Color {
 	return led.Color{
 		R: scale(s.Red, s.Brightness),
 		G: scale(s.Green, s.Brightness),

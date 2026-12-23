@@ -79,6 +79,12 @@ t5_dhcp_args() {
 	echo "-x hostname:$_t5_n -F $_t5_n -O ntpsrv"
 }
 
+# t5_dhcp_bcast: "-B", which asks the DHCP server to send its answers to everyone, unless this network's
+# router was found to answer only without it (techo5-dhcp-retry, #1193). Unquoted at the call site.
+t5_dhcp_bcast() {
+	[ -e "${T5_DHCP_UNICAST:-/data/techo5-linux/dhcp-unicast}" ] || echo -B
+}
+
 # ipv4 is whether $1 is a dotted IPv4 address written the one way the daemon writes it: no leading
 # zeros, which Go does not read as an address at all (192.168.001.050), and neither does this.
 ipv4() {
@@ -217,11 +223,11 @@ dhcp() {
 			# those 30 s, so no lease is waited for less. Stdio to its log, so a caller reading this
 			# script's output is not held open by it; fd 9 closed as below. Until it shows up, so a run of
 			# this right after, under the same lock, does not start a second one.
-			(udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" $(t5_dhcp_args)) < /dev/null > $ROOT/run/techo5/udhcpc.log 2>&1 9>&- &
+			(udhcpc -i $IF $(t5_dhcp_bcast) -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" $(t5_dhcp_args)) < /dev/null > $ROOT/run/techo5/udhcpc.log 2>&1 9>&- &
 			n=0
 			while [ $n -lt 20 ] && ! pidof udhcpc >/dev/null; do sleep 0.1 2>/dev/null || sleep 1; n=$((n+1)); done
 		else
-			udhcpc -i $IF -B -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" $(t5_dhcp_args) > $ROOT/run/techo5/udhcpc.log 2>&1 9>&-
+			udhcpc -i $IF $(t5_dhcp_bcast) -b -R -t 10 -p $ROOT/run/udhcpc.pid -s "$SCRIPT" $(t5_dhcp_args) > $ROOT/run/techo5/udhcpc.log 2>&1 9>&-
 		fi
 	fi
 	echo dhcp > $APPLIED

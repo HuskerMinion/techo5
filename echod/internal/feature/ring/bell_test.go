@@ -1,10 +1,12 @@
 package ring
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
@@ -17,6 +19,7 @@ type room struct {
 	gains   []float64   // each chime's share of the full level, in order
 	steps   []int       // each chime's volume step, in order
 	ducks   []bool      // the music ducked and let up again, in order
+	shines  []Light     // what the light showed, in order
 }
 
 func (r *room) ducked() []bool {
@@ -47,7 +50,7 @@ func (r *room) rounds() int {
 func quietBell(t *testing.T, rings time.Duration) *room {
 	t.Helper()
 	rm := &room{}
-	wasFor, wasEvery, wasChime, wasAttend, wasDuck := ringFor, ringEvery, chime, attend, duck
+	wasFor, wasEvery, wasChime, wasAttend, wasDuck, wasShine := ringFor, ringEvery, chime, attend, duck, shine
 	ringFor, ringEvery = rings, 5*time.Millisecond
 	chime = func(n []speaker.Note, gain float64, step int) {
 		rm.mu.Lock()
@@ -62,6 +65,7 @@ func quietBell(t *testing.T, rings time.Duration) *room {
 	}
 	attend = func(on bool) { rm.mu.Lock(); rm.attends = append(rm.attends, on); rm.mu.Unlock() }
 	duck = func(on bool) { rm.mu.Lock(); rm.ducks = append(rm.ducks, on); rm.mu.Unlock() }
+	shine = func(on Light) { rm.mu.Lock(); rm.shines = append(rm.shines, on); rm.mu.Unlock() }
 	t.Cleanup(func() {
 		// Both: the bell stops before the last ring's ended and done have run.
 		waitFor(t, "the bell to stop", func() bool {
@@ -69,7 +73,7 @@ func quietBell(t *testing.T, rings time.Duration) *room {
 			defer bell.mu.Unlock()
 			return !bell.running && !IsSounding()
 		})
-		ringFor, ringEvery, chime, attend, duck = wasFor, wasEvery, wasChime, wasAttend, wasDuck
+		ringFor, ringEvery, chime, attend, duck, shine = wasFor, wasEvery, wasChime, wasAttend, wasDuck, wasShine
 		state.mu.Lock()
 		state.sounding, state.until, state.offer = 0, time.Time{}, time.Time{}
 		state.mu.Unlock()
@@ -323,4 +327,45 @@ func TestRingOwnLength(t *testing.T) {
 		t.Error("a ring with no length of its own stopped early")
 	}
 	stop()
+}
+
+// A ring that starts before anything set its light shows the default one, not a dark ring.
+func TestARingBeforeAnyLightIsSetShowsTheDefault(t *testing.T) {
+	rm := quietBell(t, time.Minute)
+	stop := Start("alarm", "", nil, func() {})
+	stop()
+	waitFor(t, "the light to go out", func() bool {
+		rm.mu.Lock()
+		defer rm.mu.Unlock()
+		return slices.Equal(rm.shines, []Light{DefaultLight, {}})
+	})
+	if DefaultLight.Content().Effect == "" {
+		t.Error("the default light shows nothing")
+	}
+}
+
+// A ring shows the light that is set, also when it changes during the ring, and none after the last ring.
+func TestARingShowsTheLightSet(t *testing.T) {
+	rm := quietBell(t, time.Minute)
+	t.Cleanup(func() { SetLight(DefaultLight) })
+	pulse := Light{Color: led.Color{B: 0xFF}, Effect: led.EffectPulse}
+	comet := Light{Color: led.Color{B: 0xFF}, Effect: led.EffectComet}
+	shone := func() []Light {
+		rm.mu.Lock()
+		defer rm.mu.Unlock()
+		return slices.Clone(rm.shines)
+	}
+
+	SetLight(pulse)
+	if got := shone(); len(got) != 0 {
+		t.Fatalf("the light shone %v with nothing ringing", got)
+	}
+
+	stopTimer := Start("timer", "", nil, func() {})
+	SetLight(comet)
+	stopAlarm := Start("alarm", "", nil, func() {})
+	stopTimer()
+	stopAlarm()
+	want := []Light{pulse, comet, {}}
+	waitFor(t, "the light to go out", func() bool { return slices.Equal(shone(), want) })
 }

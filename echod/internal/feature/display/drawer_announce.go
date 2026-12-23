@@ -56,7 +56,7 @@ func (d *Display) announceTap() {
 		return
 	}
 	d.closeDrawer()
-	go announce.Get().Speak(context.Background())
+	go announce.Get().Speak(context.Background(), announce.FromScreen)
 }
 
 func announcementDevices(n int) string {

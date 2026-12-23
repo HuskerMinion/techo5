@@ -442,8 +442,9 @@ func (c *Central) Disconnect(ctx context.Context, address string) error {
 }
 
 // Pair bonds with a device the way a light bulb is bonded: no code on either side (Just Works), and
-// the bond kept and the device trusted so it can reconnect. A device already paired is a success.
-// Only this device is touched; the pairings of phones and speakers are not.
+// the bond kept and the device trusted so it can reconnect. A device already paired is a success:
+// Home Assistant's Hue BLE asks again on every connection through a proxy, which cannot tell it the
+// bond is there. Only this device is touched; the pairings of phones and speakers are not.
 func (c *Central) Pair(ctx context.Context, address string) error {
 	path, err := c.devicePath(strings.ToUpper(address))
 	if err != nil {
@@ -452,18 +453,75 @@ func (c *Central) Pair(ctx context.Context, address string) error {
 	if path == "" {
 		return fmt.Errorf("bluez: %s not known", address)
 	}
+	obj := c.conn.Object(service, path)
+	if v, gerr := obj.GetProperty(deviceIfc + ".Paired"); gerr == nil {
+		if paired, _ := v.Value().(bool); paired {
+			return obj.SetProperty(deviceIfc+".Trusted", dbus.MakeVariant(true))
+		}
+	}
 	proxyPairingSet(path, true)
 	defer proxyPairingSet(path, false)
-	obj := c.conn.Object(service, path)
+	// With Pairable off the kernel asks for no bond, and a Hue bulb, which wants one, answers with
+	// Authentication Failed. The agent still refuses every pairing but this one meanwhile.
+	release := c.holdPairable()
+	defer release()
 	err = obj.CallWithContext(ctx, deviceIfc+".Pair", 0).Err
 	if err != nil && ctx.Err() != nil {
 		// Out of time: tell bluetoothd to stop, or it keeps trying to bond.
 		_ = obj.Call(deviceIfc+".CancelPairing", dbus.FlagNoReplyExpected).Err
 	}
-	if err != nil && !strings.Contains(err.Error(), "AlreadyExists") {
+	if err != nil && !bluezError(err, "AlreadyExists") {
 		return err
 	}
 	return obj.SetProperty(deviceIfc+".Trusted", dbus.MakeVariant(true))
+}
+
+// holdPairable turns the adapter's Pairable on for one proxy pairing, counted with the other holders
+// (the wall clock, a Wi-Fi setup window), and returns what gives it back: off again once nobody holds
+// it and the adapter is not discoverable, retried if that fails. It runs on a time limit of its own,
+// not the pairing's: a call cut short may still have been applied. If Pairable cannot be turned on it
+// is turned back off, and the pairing goes ahead as before.
+func (c *Central) holdPairable() (release func()) {
+	pairingMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	err := c.conn.Object(service, c.adapter).CallWithContext(ctx, propsIfc+".Set", 0, adapterIfc, "Pairable", dbus.MakeVariant(true)).Err
+	cancel()
+	if err == nil {
+		pairableHolders[c.adapter]++
+	}
+	pairingMu.Unlock()
+	if err != nil {
+		slog.Warn("bluez: could not turn Pairable on for a proxy pairing", "err", err)
+		c.dropPairable()
+		return func() {}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			pairingMu.Lock()
+			if pairableHolders[c.adapter] > 0 {
+				pairableHolders[c.adapter]--
+				if pairableHolders[c.adapter] == 0 {
+					delete(pairableHolders, c.adapter)
+				}
+			}
+			pairingMu.Unlock()
+			c.dropPairable()
+		})
+	}
+}
+
+// dropPairable turns Pairable off if nobody holds it, and retries as a Wi-Fi setup window does when
+// that fails.
+func (c *Central) dropPairable() {
+	pairingMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	needRetry := tryDisablePairableLocked(ctx, c.conn, c.adapter)
+	cancel()
+	pairingMu.Unlock()
+	if needRetry {
+		retryDisablePairable(c.conn, c.adapter)
+	}
 }
 
 // Unpair drops a device's bond and forgets the device, which removes its keys and cached services.

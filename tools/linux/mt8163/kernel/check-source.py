@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Check an MT8163 GPL source tarball made by build.sh against the boot image it built.
 
-    check-source.py [--config kernel.config] [--baseline hardening-baseline-rook.json]
+    check-source.py [--trial] [--config kernel.config] [--baseline hardening-baseline-rook.json]
                     source.tar.xz boot.img
 
 Checks:
@@ -12,8 +12,13 @@ Checks:
 - Reproducible archive metadata: single fixed mtime and 0:0 ownership on every entry.
 - kernel/configs/hardening.config, all Stage A1 patch markers, and all added files present.
 - techo5-mt8163.config matches complete CONFIG_IKCONFIG inside boot.img (required) and --config.
+- techo5-kernel-build (1 when it is not there) is the build id in the boot image's kernel.
 - techo5-mt8163.config passes check-hardening.py against hardening-baseline-rook.json
   with zero regressions.
+- No trial code: a tree with the pin report (patch 0120, in every diagnostic and screen trial build) is refused
+  unless --trial says that nothing of it will be released.
+- Spot (rook baseline): mt8163-amazon-rook.dtsi puts GPIO34, the CPU supply's VSEL line, in GPIO mode. The kernel
+  configuration does not tell an older tree without it apart; check-boot.py asks the same of the boot image.
 
 Prints "kver <version>" last.
 """
@@ -41,6 +46,19 @@ def _load_check_hardening():
 
 
 check_hardening = _load_check_hardening()
+
+
+def _load_build_id():
+    spec = importlib.util.spec_from_file_location("kernel_build_id", os.path.join(HERE, "kernel-build-id.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+kernel_build_id = _load_build_id()
+# build.sh writes the kernel's build id into its source: a number made from every patch and the configuration.
+# A source without the file is from before the ids, whose kernels all say 1.
+BUILD_ID = "techo5-kernel-build"
 
 # Markers verifying every Stage A1 + Stage A3 patch is present in the source tarball.
 MARKERS = {
@@ -92,6 +110,14 @@ MARKERS = {
 }
 
 # Files required in the source tarball (added by Stage A1 + A2 + A3 + A5 patches/DTS + upstream hardening.config).
+ROOK_REVISIONS = [
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtsi",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-evt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-dvt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-pvt.dts",
+    "arch/arm64/boot/dts/mediatek/mt8163-amazon-rook-proto.dts",
+]
+
 OURS = [
     "kernel/configs/hardening.config",
     "include/dt-bindings/clock/mediatek,mt8163-apmixedsys.h",
@@ -129,12 +155,28 @@ OURS = [
     "arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers.dts",
 ]
 
+# Every trial build of the Spot patches this file in; a release tree never has it.
+TRIAL_FILE = "drivers/soc/mediatek/techo5-pin-report.c"
+
 CONFIG = "techo5-mt8163.config"
 BUILT = re.compile(
     r"(^|/)(\.config(\.old)?|vmlinux(\.o)?|Image(\.gz)?|System\.map|Module\.symvers|"
     r"[^/]*\.(o|ko|a|dtb|dtbo|cmd|d|s|i|mod|mod\.c))$"
 )
 TOP = re.compile(r"^linux-(\d+\.\d+\.\d+)-techo5-mt8163$")
+
+
+def rook_vsel_errors(dtsi):
+    """The SYM827 node uses a pin state that makes pin 34 a GPIO, output high."""
+    text = re.sub(rb"/\*.*?\*/|//[^\n]*", b"", dtsi, flags=re.S)
+    node = re.search(rb"\bregulator@60\s*\{([^{}]*)", text)
+    ref = node and re.search(rb"\bpinctrl-0\s*=\s*<&(\w+)>\s*;", node.group(1))
+    named = node and re.search(rb'\bpinctrl-names\s*=\s*"default"\s*;', node.group(1))
+    state = ref and re.search(rb"\b" + ref.group(1) + rb"\s*:\s*[\w-]+\s*\{\s*[\w-]+\s*\{([^{}]*)\}", text)
+    if (named and state and re.search(rb"\bpinmux\s*=\s*<MT8163_PIN_34_\w+__FUNC_GPIO34>\s*;", state.group(1))
+            and re.search(rb"(^|;)\s*output-high\s*;", state.group(1))):
+        return []
+    return ["mt8163-amazon-rook.dtsi does not put GPIO34 (SYM827 VSEL) in GPIO mode, output high: an older tree"]
 
 
 def embedded_config(img):
@@ -159,7 +201,7 @@ def embedded_config(img):
     return cfg
 
 
-def check(source, img, config=None, baseline=None):
+def check(source, img, config=None, baseline=None, trial=False):
     errors = []
     found = {}
     top = kver = None
@@ -198,9 +240,11 @@ def check(source, img, config=None, baseline=None):
                     target = posixpath.normpath(posixpath.join(base_dir, ln))
                     if target != top and not target.startswith(top + "/"):
                         errors.append("escaping symlink target on %s: %s" % (name, ln))
+            if rest == TRIAL_FILE and not trial:
+                errors.append("%s: the source of a trial build, never to be released" % name)
             if m.isfile() and BUILT.search(rest):
                 errors.append("build output: %s" % name)
-            if m.isfile() and (rest in MARKERS or rest in OURS or rest in (CONFIG, "Makefile")):
+            if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in (CONFIG, BUILD_ID, "Makefile")):
                 found[rest] = t.extractfile(m).read()
 
     if top is None:
@@ -222,6 +266,15 @@ def check(source, img, config=None, baseline=None):
     for f in OURS:
         if f not in found:
             errors.append("%s is missing" % f)
+
+    said = found.get(BUILD_ID, b"1").decode("ascii", "replace").strip()
+    try:
+        built = kernel_build_id.build_id(img)
+    except (ValueError, struct.error, zlib.error) as e:
+        errors.append("boot image build id: %s" % e)
+    else:
+        if said != built:
+            errors.append("the source is of kernel build %s, the boot image is build %s" % (said, built))
 
     cfg = found.get(CONFIG)
     if cfg is None:
@@ -246,6 +299,17 @@ def check(source, img, config=None, baseline=None):
             bdata = check_hardening.load_baseline(baseline)
         else:
             bdata = baseline
+        if bdata.get("board") == "rook":
+            for path in ROOK_REVISIONS:
+                if path not in found:
+                    errors.append("%s is missing" % path)
+            errors.extend(rook_vsel_errors(found.get("arch/arm64/boot/dts/mediatek/mt8163-amazon-rook.dtsi", b"")))
+            makefile = found.get("arch/arm64/boot/dts/mediatek/Makefile", b"")
+            for path in ROOK_REVISIONS:
+                if path.endswith(".dts"):
+                    target = path.rsplit("/", 1)[1][:-4] + ".dtb"
+                    if target.encode() not in makefile:
+                        errors.append("missing rook DTB target %s" % target)
         herrs, _, _ = check_hardening.evaluate(cfg, bdata)
         errors.extend(herrs)
 
@@ -254,6 +318,7 @@ def check(source, img, config=None, baseline=None):
 
 def main(argv):
     ap = argparse.ArgumentParser(description="Validate an MT8163 GPL source tarball.")
+    ap.add_argument("--trial", action="store_true", help="a trial build's own check: its tree carries trial code")
     ap.add_argument("--config", default=None, help="built kernel.config to match")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
     ap.add_argument("source", help="linux-<ver>-techo5-mt8163-source.tar.xz")
@@ -267,7 +332,7 @@ def main(argv):
     with open(args.boot_img, "rb") as f:
         img = f.read()
     try:
-        errors, kver = check(args.source, img, config=config, baseline=args.baseline)
+        errors, kver = check(args.source, img, config=config, baseline=args.baseline, trial=args.trial)
     except (tarfile.TarError, zlib.error, struct.error, ValueError, EOFError, OSError) as e:
         errors, kver = ["%s: %s" % (args.source, e)], None
     for e in errors:

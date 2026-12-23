@@ -446,6 +446,11 @@ type conversation struct {
 	quietAt    time.Time
 	soundEnded atomic.Int64
 
+	// replyEnded is when this device last finished speaking a reply (replyOver), in Unix nanoseconds
+	// and zero for never, for a reader off the loop (spokeSince). It is not quietAt: that also moves
+	// for a failure tone and for any sound a cancel stopped, and neither is speech.
+	replyEnded atomic.Int64
+
 	// announcing counts Home Assistant announcements currently holding or awaiting AnnounceFinished,
 	// questions numbers announced questions shown as replying so their audio and cut-off events stay
 	// paired with the one on screen, replyingID is the reply currently claiming the speaker, and
@@ -1985,7 +1990,7 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 			return
 		}
 		if err := held.Err(); err != nil {
-			slog.Error("playing the reply failed", "url", media.Shown(url), "err", err)
+			slog.Error("playing the reply failed", "url", media.Shown(url), "err", media.ShownErr(err, url))
 			// A url that cannot be fetched would be silence every turn; the streamed copy arrives
 			// over the connection the device already has (replyURLFailed). Not for a fetch from the
 			// early offer: it starts before the agent has written anything, so a slow agent or a dropped
@@ -2009,7 +2014,7 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 func (c *conversation) idle(why string, how activity.Ending) {
 	was := c.phase
 	replyID := c.reply.id
-	c.replyingID.Store(0)
+	c.replyOver()
 	c.clearHeldChime()
 	c.stopStreaming()
 	c.disarm()
@@ -2302,6 +2307,57 @@ func (c *conversation) quietSince() time.Time {
 		t = later(t, time.Unix(0, ns))
 	}
 	return t
+}
+
+// replyOver notes that the reply holding the speaker, if there is one, is over. The end is stored
+// before replyingID is cleared, so a reader off the loop (spokeSince) that no longer finds the reply
+// speaking always finds its end, and never an older one.
+func (c *conversation) replyOver() {
+	if c.replyingID.Load() != 0 {
+		c.replyEnded.Store(c.now().UnixNano())
+	}
+	c.replyingID.Store(0)
+}
+
+// spokeSince is when the room was last clear of this device's own speech, for a caller off the loop
+// that wants to know whether the device has just asked something, and to take the microphones'
+// history from there (a recorded announcement after a question, #970): now while it is speaking,
+// afterwards when the room was clear of it (roomClearAt, a little after the speech ended, which can
+// still be ahead of now), and zero if it has not spoken.
+//
+// Only speech counts, and speech is the two things the conversation itself puts on the speaker: a
+// reply, from the moment it claims the speaker (replyingID) until the loop is done with it
+// (replyOver), and an announcement from Home Assistant through the voice assistant (announcing,
+// which ends at soundEnded). It is deliberately not quietSince, which goes by whatever holds the
+// speaker (Driver.Busy) and by quietAt: a call ringing, a Drop In, a timer or alarm, a chime, the
+// media player's own announce and the failure tone all hold the speaker or move quietAt, and none
+// of them asked anybody anything. The claim's name would not do either: the media player's announce
+// claims the speaker as "announce" too.
+//
+// It keeps nothing between calls, so a caller that gave up while the device was speaking leaves
+// nothing behind for the next one, however much later, and it reads only atomics: replyEnded and
+// soundEnded are each stored before the count or the id that says "speaking" is cleared, so there is
+// no moment at which the speech is neither playing nor ended.
+func (c *conversation) spokeSince() time.Time {
+	if c.announcing.Load() > 0 || c.replyingID.Load() != 0 {
+		return c.now()
+	}
+	ended := max(c.replyEnded.Load(), c.soundEnded.Load())
+	if ended == 0 {
+		return time.Time{}
+	}
+	return roomClearAt(time.Unix(0, ended), c.speakerLatency(), c.speakerSinking())
+}
+
+// roomClearAt is the place in the microphones' history from which the room no longer carries speech
+// this device finished at ended, as the time whose newest history sample it is. It is the follow-up
+// turn's rule (#960, followUpClearLag): the speaker's playback latency, output, with echo
+// cancellation on; no less than HardwareTail without it; and followUpSinkLag on top when the sound
+// goes to a sink (Bluetooth). The history's newest sample is captureLag behind the room, so that
+// comes on top too, and whoever counts back from the history's end to this time lands after the
+// speech and not in it.
+func roomClearAt(ended time.Time, output time.Duration, sinking bool) time.Time {
+	return ended.Add(followUpClearLag(output, sinking) + captureLag)
 }
 
 // wordID is the advertised wake word ID in slot, "" when none is set.

@@ -335,9 +335,12 @@ if ($Cronos618Rootfs) {
     } finally { Remove-Item -Recurse -Force $carriedImg }
     if ($gotImg -ne $want) { throw "$Cronos618Rootfs carries a boot-cronos.img of $gotImg, not -Cronos618Boot's ${want} (its .sha256 says otherwise)" }
     $names = @(& tar -tzf $Cronos618Rootfs) -replace '^\./', ''
-    foreach ($n in 'usr/share/techo5/kernel/boot-cronos.img', 'etc/techo5/kernel-release', 'etc/techo5/kernel-build', 'usr/local/bin/techo5') {
+    foreach ($n in 'usr/share/techo5/kernel/boot-cronos.img', 'etc/techo5/kernel-release', 'etc/techo5/kernel-build', 'usr/local/bin/techo5',
+        'usr/local/bin/techo5-vdec', 'usr/local/lib/techo5/pryon_stream', 'usr/local/lib/techo5/vendorwake-exec') {
         if ($names -notcontains $n) { throw "$Cronos618Rootfs has no ${n}: build it with tools/linux/cronos618/build-rootfs.sh (MODULES_TGZ and KERNEL_IMAGE of one kernel build)" }
     }
+    # The hardware video decoder runs as its own user (mkrootfs.sh adds it): without it video falls back to the processor.
+    if (-not (@(& tar -xzOf $Cronos618Rootfs ./etc/passwd) -match '^techo5-vdec:')) { throw "$Cronos618Rootfs has no techo5-vdec user: build it with tools/linux/cronos618/build-rootfs.sh" }
     # Its modules are of the boot image's build (deploy-rootfs.sh checks this too).
     $bid = @(python -I (Join-Path $PSScriptRoot 'linux/mt8163/kernel/kernel-build-id.py') $Cronos618Boot)[0]
     $mid = (@(& tar -xzOf $Cronos618Rootfs ./etc/techo5/kernel-build) | Select-Object -First 1)

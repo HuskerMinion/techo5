@@ -941,18 +941,9 @@ func (d *Display) choose(id string, i int) {
 		d.setNightBrightness(i + 1)
 	case "night":
 		if i < len(nightPresets) {
-			if err := config.Set().Screen().Night(nightPresets[i]); err != nil {
-				slog.Warn("saving the night setting failed", "err", err)
-			}
-			if err := config.Set().Screen().NightByHA(false); err != nil {
-				slog.Warn("saving the night setting failed", "err", err)
-			}
-			d.nightHoursChanged()
+			d.setNight(nightPresets[i])
 		} else if i == len(nightPresets) {
-			if err := config.Set().Screen().NightByHA(false); err != nil {
-				slog.Warn("saving the night setting failed", "err", err)
-			}
-			d.openPicker("nightfromh")
+			d.openPicker("nightfromh") // nothing is saved before the last list: Back leaves the night as it was
 		} else if i == len(nightPresets)+1 {
 			d.nightLeftToHA()
 		}
@@ -988,10 +979,7 @@ func (d *Display) choose(id string, i int) {
 			slog.Info("night hours: the start and the end are the same time; not changed")
 			return
 		}
-		if err := config.Set().Screen().Night(config.FormatWindow(from, to)); err != nil {
-			slog.Warn("saving the night setting failed", "err", err)
-		}
-		d.nightHoursChanged()
+		d.setNight(config.FormatWindow(from, to))
 	case "musicstrip":
 		d.setMusicStrip(i)
 	case "musiclayout":

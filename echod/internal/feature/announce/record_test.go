@@ -185,6 +185,29 @@ func TestThePromptIsNotTheTalker(t *testing.T) {
 	}
 }
 
+// Nor does it start the silence that ends a recording: somebody who takes a few seconds to think is
+// still waited for.
+func TestThePromptDoesNotStartTheSilence(t *testing.T) {
+	audio := room(rand.New(rand.NewSource(6)), 20, 40, false)
+	talk(audio, 0.25, 0.2, 20000) // the prompt's tail
+	talk(audio, 4, 2, 6000)       // stops at 6 s
+
+	ended, kept := listen(t, audio)
+	if ended < 6 || ended > 6+hush.Seconds()+0.3 {
+		t.Errorf("ended at %.2f s, though they talked from 4 s to 6 s", ended)
+	}
+	if kept < 2 {
+		t.Errorf("kept %.2f s of a 2 s announcement", kept)
+	}
+
+	// And with nobody there at all it is the ceiling that ends it, with nothing to send.
+	audio = room(rand.New(rand.NewSource(7)), 20, 40, false)
+	talk(audio, 0.25, 0.2, 20000)
+	if ended, kept := listen(t, audio); ended < longest.Seconds() || kept != 0 {
+		t.Errorf("with nobody there: ended at %.2f s with %.2f s to send", ended, kept)
+	}
+}
+
 // A clip the size of the longest recording is given the time to reach a device on a slow link.
 func TestALongClipHasTimeToArrive(t *testing.T) {
 	if w := waitFor(0); w != sendWait {

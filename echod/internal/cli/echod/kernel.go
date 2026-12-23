@@ -24,7 +24,7 @@ func newKernelCmd() *cobra.Command {
 		Short: "TECHO5's own kernel (2nd gen Show 8, Skylight): the one the root filesystem carries, on trial like a slot",
 	}
 	paths := func() (kernel.Paths, error) {
-		p, err := kernelPaths(layout.AthenaMainline(), layout.Skylight(), layout.CronosMainline())
+		p, err := kernelPaths(layout.AthenaMainline(), layout.Skylight(), layout.CronosMainline(), layout.SpotMainline())
 		if err != nil {
 			return p, err
 		}
@@ -41,7 +41,11 @@ func newKernelCmd() *cobra.Command {
 		Use:   "status",
 		Short: "The kernel's trial state and the kernel this slot carries",
 		RunE: func(*cobra.Command, []string) error {
-			p, err := statusPaths(paths, layout.Board == "cronos" && !layout.CronosMainline())
+			board49 := layout.Board
+			if layout.CronosMainline() || layout.SpotMainline() {
+				board49 = ""
+			}
+			p, err := statusPaths(paths, board49)
 			if err != nil {
 				return err
 			}
@@ -163,19 +167,19 @@ func newKernelCmd() *cobra.Command {
 			return reboot(bootreason.Restart)
 		},
 	}
-	restore.Flags().BoolVar(&to49, "to-4.9", false, "2nd gen Show 5: write the kept 4.9 boot image back and boot 4.9 on its own slots")
+	restore.Flags().BoolVar(&to49, "to-4.9", false, "2nd gen Show 5 or Echo Spot on 6.18: write the kept 4.9 boot image back and boot 4.9 on its own slots")
 	restore.Flags().BoolVar(&to618, "to-6.18", false, "2nd gen Show 5 on 4.9: write the kept 6.18 slot's kernel on trial and boot it (4.9 and its slot come back if it fails)")
-	// stage is the update of the 2nd gen Show 5's 6.18 pair done by hand (the host's cronos-618-slot.sh
+	// stage is the update of the 6.18 pair (2nd gen Show 5, Echo Spot) done by hand (the host's cronos-618-slot.sh
 	// uses it the way the daemon's updater does): the kernel the new slot carries, on trial, with the
 	// slot it replaces named so that a failed trial puts back both. Written, not rebooted: the caller
 	// has made the new slot active first, and reboots.
 	stage := &cobra.Command{
 		Use:   "stage <slot directory> <slot to go back to: 618 or 618b>",
-		Short: "2nd gen Show 5 on 6.18: write the kernel a freshly installed slot carries, on trial with its slot",
+		Short: "2nd gen Show 5 or Echo Spot on 6.18: write the kernel a freshly installed slot carries, on trial with its slot",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			if !layout.CronosMainline() {
-				return errors.New("only a 2nd gen Show 5 on TECHO5's 6.18 kernel stages a kernel with its slot")
+			if !layout.CronosMainline() && !layout.SpotMainline() {
+				return errors.New("only a 2nd gen Show 5 or an Echo Spot on TECHO5's 6.18 kernel stages a kernel with its slot")
 			}
 			p, err := paths()
 			if err != nil {
@@ -193,20 +197,28 @@ func newKernelCmd() *cobra.Command {
 			return nil
 		},
 	}
-	// clear is for the old kernel: a cronos back on 4.9 with a trial state left over (an install that
+	// clear is for the old kernel: a cronos or a Spot back on 4.9 with a trial state left over (an install that
 	// failed after seeding, or a fastboot rescue) cannot take a slot update until it is gone. It only
 	// removes the state files, and refuses on any mainline kernel, where restore and settled apply.
 	clear := &cobra.Command{
 		Use:   "clear",
 		Short: "On the old kernel (4.9): drop a leftover kernel trial state, which blocks slot updates",
 		RunE: func(*cobra.Command, []string) error {
-			if layout.AthenaMainline() || layout.CronosMainline() || layout.Skylight() {
+			if layout.AthenaMainline() || layout.CronosMainline() || layout.SpotMainline() || layout.Skylight() {
 				return errors.New("this unit runs TECHO5's own kernel; the trial is settled or restored, not cleared")
 			}
-			if layout.Board != "cronos" {
-				return errors.New("only a 2nd gen Show 5 back on its 4.9 kernel clears a kernel trial state")
+			p, ok := clearPaths(layout.Board)
+			if !ok {
+				return errors.New("only a 2nd gen Show 5 or an Echo Spot back on its 4.9 kernel clears a kernel trial state")
 			}
-			if err := kernel.Clear(kernel.CronosDefault); err != nil {
+			// The boot partition by name, as every other subcommand has it: without it Clear could never
+			// read the partition, so a leftover mark of an unfinished write would never go.
+			dev, err := kernel.PartitionDevice(p.Board.Partition())
+			if err != nil {
+				return err
+			}
+			p.Boot = dev
+			if err := kernel.Clear(p); err != nil {
 				return err
 			}
 			kernel.Log("the kernel trial state is cleared")
@@ -217,13 +229,16 @@ func newKernelCmd() *cobra.Command {
 	return c
 }
 
-// statusPaths is paths() for `kernel status`, which also answers on a 2nd gen Show 5 that runs 4.9:
-// there layout says nothing is mainline, so paths() has none, yet the state directory (the choice of
+// statusPaths is paths() for `kernel status`, which also answers on a 2nd gen Show 5 and an Echo Spot that
+// run 4.9: there layout says nothing is mainline, so paths() has none, yet the state directory (the choice of
 // 4.9, a way back to 6.18 begun) is the same one. Every other board is as paths() has it.
-func statusPaths(paths func() (kernel.Paths, error), cronos49 bool) (kernel.Paths, error) {
+func statusPaths(paths func() (kernel.Paths, error), board49 string) (kernel.Paths, error) {
 	p, err := paths()
-	if err != nil && cronos49 {
-		p = kernel.CronosDefault
+	if err == nil {
+		return p, nil
+	}
+	if p49, ok := clearPaths(board49); ok {
+		p = p49
 		if dev, derr := kernel.PartitionDevice(p.Board.Partition()); derr == nil {
 			p.Boot = dev
 		}
@@ -232,9 +247,9 @@ func statusPaths(paths func() (kernel.Paths, error), cronos49 bool) (kernel.Path
 	return p, err
 }
 
-// kernelPaths is whose kernel this unit updates, by the board it is: the 2nd gen Show 8 and the 2nd
-// gen Show 5 on their mainline kernels, the Skylight; any other board has none.
-func kernelPaths(athena, skylight, cronos bool) (kernel.Paths, error) {
+// kernelPaths is whose kernel this unit updates, by the board it is: the 2nd gen Show 8, the 2nd gen
+// Show 5 and the Echo Spot on their mainline kernels, the Skylight; any other board has none.
+func kernelPaths(athena, skylight, cronos, rook bool) (kernel.Paths, error) {
 	switch {
 	case athena:
 		return kernel.Default, nil
@@ -242,6 +257,20 @@ func kernelPaths(athena, skylight, cronos bool) (kernel.Paths, error) {
 		return kernel.SkylightDefault, nil
 	case cronos:
 		return kernel.CronosDefault, nil
+	case rook:
+		return kernel.RookDefault, nil
 	}
-	return kernel.Paths{}, errors.New("only the 2nd gen Show 8 and the 2nd gen Show 5 on TECHO5's mainline kernel and the Skylight update their kernel")
+	return kernel.Paths{}, errors.New("only the 2nd gen Show 8, the 2nd gen Show 5 and the Echo Spot on TECHO5's mainline kernel and the Skylight update their kernel")
+}
+
+// clearPaths are the kernel paths clear works on for a unit of this board back on its 4.9 kernel: the
+// 2nd gen Show 5's or the Echo Spot's; ok false for any other board.
+func clearPaths(board string) (kernel.Paths, bool) {
+	switch board {
+	case "cronos":
+		return kernel.CronosDefault, true
+	case "rook":
+		return kernel.RookDefault, true
+	}
+	return kernel.Paths{}, false
 }

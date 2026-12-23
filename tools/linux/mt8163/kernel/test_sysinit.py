@@ -25,6 +25,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 PIN_SHA = "0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b"
 PIN_LEN = 30962
+# The Echo Spot's (rook) program: i2s_to_spi_6ch_v183.bin, an iCE40UL1K bitstream.
+ROOK_SHA = "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8"
+ROOK_LEN = 30964
 
 
 def load(name, path):
@@ -34,9 +37,9 @@ def load(name, path):
     return mod
 
 
-def fake_bitstream(n=700, seed=b"x"):
-    """A made-up iCE40UL640-looking file: the header an extractor looks for, then filler."""
-    head = b"\xff\x00Lattice\x00iCEcube2 fake\x00Part: iCE40UL640-SWG16\x00Date: fake\x00"
+def fake_bitstream(n=700, seed=b"x", part=b"iCE40UL640-SWG16"):
+    """A made-up iCE40-looking file: the header an extractor looks for, then filler."""
+    head = b"\xff\x00Lattice\x00iCEcube2 fake\x00Part: " + part + b"\x00Date: fake\x00"
     body = hashlib.sha256(seed).digest() * (n // 32 + 1)
     return (head + body)[:n]
 
@@ -143,6 +146,33 @@ def test_extract_and_install() -> None:
     print("PASS: FPGA program extraction (synthetic bitstream), pinned hash, device-side install")
 
 
+def board_check(init: str) -> None:
+    """The release init's board check, run: /board cronos or rook, and the device tree's compatible agrees."""
+    blk = init[init.index("# Board check:"):init.index("# Partitions by name")]
+    with tempfile.TemporaryDirectory(prefix="techo5-board-") as td:
+        bf, cf = Path(td) / "board", Path(td) / "compatible"
+        blk_t = blk.replace("/board", str(bf)).replace("/proc/device-tree/compatible", str(cf))
+        assert blk_t.count(td) == 3, blk_t
+
+        def run(board, compat):
+            bf.unlink(missing_ok=True)
+            if board is not None:
+                bf.write_bytes(board)
+            cf.write_bytes(compat)
+            sh = 'fail() { echo "FAIL: $*"; exit 1; }\n' + blk_t + 'echo "OK $BAKED_BOARD"\n'
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            return r.stdout.strip()
+
+        assert run(b"cronos\n", b"amazon,cronos\0mediatek,mt8163\0") == "OK cronos"
+        assert run(b"rook\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
+        assert run(b"rook\r\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
+        assert "not a rook" in run(b"rook\n", b"amazon,cronos\0mediatek,mt8163\0")
+        assert "not a cronos" in run(b"cronos\n", b"amazon,rook\0mediatek,mt8163\0")
+        assert "for cronos or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
+        assert "image says: nothing" in run(None, b"amazon,cronos\0")
+        assert "for cronos or rook" in run(b"\n", b"amazon,cronos\0")
+
+
 def test_init_static_and_lib() -> None:
     chk = load("mt8163_check_boot_s", HERE / "check-boot.py")
     init_p = HERE / "sysinit" / "init"
@@ -177,7 +207,16 @@ def test_init_static_and_lib() -> None:
                  ("watchdog -T 31 -t 5", "mount --move"), ("mount --move", "exec $BB switch_root")):
         assert code.index(a) < code.index(b), f"{a} must come before {b}"
     assert "/run/wdt.hb" in code and "WDT_STALL_MAX" in code
-    assert "amazon,cronos" in code and "= cronos" in code
+    # the board: cronos or rook, from /board, and the device tree must say the same
+    assert "cronos|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
+    # the Spot's radios get their nudge after the firmware view and the userdata release, before the hand-over;
+    # only on the Spot
+    for a, b in (("sl_stage_fw", "sl_rook_radios"), ('blockdev --setrw "$DATA_DEV"', "sl_rook_radios"),
+                 ("sl_rook_radios", "kill -9 -1")):
+        assert code.index(a) < code.index(b), f"{a} must come before {b}"
+    assert code.count("sl_rook_radios") == 1
+    assert 'if [ "$BAKED_BOARD" = rook ]; then\n\tsl_rook_radios\nfi' in code
+    board_check(init)
     # Wi-Fi and Bluetooth are not loaded here: boot.sh loads wlan first, Bluetooth after wlan0
     assert "insmod" not in code and "mt76x8_wlan" not in code and "btmtk" not in code
     assert "slotctl" not in code, "the init only reads the slot states; boot.sh takes the try (slotctl next)"
@@ -310,6 +349,590 @@ def test_init_static_and_lib() -> None:
     print("PASS: release init static rules, slot check, trial system mode wiring")
 
 
+def test_rook_fpga() -> None:
+    """The Spot's FPGA program: the v183 pin with its own part (extract_fpga.py), install-fpga-fw.sh --board."""
+    ef = load("extract_fpga_rook", HERE / "extract_fpga.py")
+    assert ef.KNOWN["i2s_to_spi_6ch_v183.bin"] == (ROOK_LEN, ROOK_SHA)
+    assert ef.part_of("i2s_to_spi_6ch_v183.bin") == b"Part: iCE40UL1K-SWG16"
+    assert ef.part_of("i2s_to_spi_4ch_v208.bin") == b"Part: iCE40UL640-SWG16"
+    inst = (HERE / "install-fpga-fw.sh").read_text()
+    lib = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    build = (HERE / "build.sh").read_text()
+    for name, txt in (("install-fpga-fw.sh", inst), ("sysinit-lib.sh", lib), ("build.sh", build)):
+        assert ROOK_SHA in txt and str(ROOK_LEN) in txt or name == "build.sh" and ROOK_SHA in txt, name
+
+    # synthetic programs: one per part; each is found only behind a header that names its own part
+    ul640 = fake_bitstream(seed=b"a")
+    ul1k = fake_bitstream(n=720, seed=b"b", part=b"iCE40UL1K-SWG16")
+    ef.KNOWN = {"fake_640.bin": (len(ul640), hashlib.sha256(ul640).hexdigest()),
+                "fake_1k.bin": (len(ul1k), hashlib.sha256(ul1k).hexdigest())}
+    ef.PARTS = {"fake_1k.bin": b"Part: iCE40UL1K-SWG16"}
+    pad = b"\x55" * 3001
+    assert ef.extract(android_img(pad + ul1k + pad)) == ("fake_1k.bin", ul1k)
+    assert ef.extract(android_img(pad + ul640 + pad)) == ("fake_640.bin", ul640)
+    # the UL1K program's bytes behind a header that names the other part: not a match
+    relabeled = ul1k.replace(b"iCE40UL1K-SWG16", b"iCE40UL640-SWG16")
+    assert relabeled != ul1k
+    for img, why in ((android_img(pad + relabeled + pad), "none matches"),
+                     (android_img(pad + ul1k[:-1]), "none matches"),
+                     (android_img(pad * 3), "no iCE40UL640 or iCE40UL1K")):
+        try:
+            ef.extract(img)
+        except ef.Refused as e:
+            assert why in str(e), (why, str(e))
+        else:
+            raise AssertionError("extract_fpga accepted: " + why)
+
+    with tempfile.TemporaryDirectory(prefix="techo5-fpga-rook-") as td:
+        src = Path(td) / "src.bin"
+        src.write_bytes(ul1k)
+        fw = Path(td) / "fw"
+        base = dict(os.environ, T5_FW_DIR=str(fw))
+
+        def inst_run(*args, env=base):
+            return subprocess.run(["sh", str(HERE / "install-fpga-fw.sh"), *args], capture_output=True, text=True, env=env)
+
+        # the real pins: a synthetic file is refused for either board, an unknown board and a bare --board too
+        for args in (("--board", "rook", str(src)), ("--board", "cronos", str(src)), (str(src),)):
+            r = inst_run(*args)
+            assert r.returncode == 1 and "REFUSED" in r.stderr, (args, r)
+        r = inst_run("--board", "rook", str(Path(td) / "missing.bin"))
+        assert r.returncode == 1 and "usage" in r.stderr, r
+        r = inst_run("--board", "spot", str(src))
+        assert r.returncode == 1 and "unknown board" in r.stderr, r
+        r = inst_run("--board")
+        assert r.returncode == 1 and "usage" in r.stderr, r
+        # the length a refusal names is the board's pin
+        r = inst_run("--board", "rook", str(src))
+        assert f"not {ROOK_LEN} bytes" in r.stderr, r
+        r = inst_run(str(src))
+        assert f"not {PIN_LEN} bytes" in r.stderr, r
+        assert not fw.exists() or not list(fw.iterdir())
+        # with the test switch, --board rook installs under the test name
+        env = dict(base, T5_FPGA_TEST="1", T5_FPGA_NAME="fake_1k.bin", T5_FPGA_LEN=str(len(ul1k)),
+                   T5_FPGA_SHA=hashlib.sha256(ul1k).hexdigest())
+        r = inst_run("--board", "rook", str(src), env=env)
+        assert r.returncode == 0 and "OK" in r.stdout, r
+        assert (fw / "fake_1k.bin").read_bytes() == ul1k
+    print("PASS: Spot FPGA program: v183 pin and part, extraction by part, install-fpga-fw.sh --board")
+
+
+def test_rook_lib() -> None:
+    """sysinit-lib.sh on the Spot: the pin and key by /board, the slot check, the firmware view, the radios."""
+    lib_text = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    with tempfile.TemporaryDirectory(prefix="techo5-rooklib-") as td:
+        td = Path(td)
+        board = td / "board"
+
+        def lib_for(board_text, extra=()):
+            """The library with /board (and other absolute paths) pointed into the temp tree."""
+            txt = lib_text.replace("head -n 1 /board ", f"head -n 1 {board} ")
+            for a, b in extra:
+                assert a in txt, a
+                txt = txt.replace(a, b)
+            if board_text is None:
+                board.unlink(missing_ok=True)
+            else:
+                board.write_text(board_text)
+            lp = td / "lib.sh"
+            lp.write_text(txt)
+            return lp
+
+        def sh_out(lp, body, pre=""):
+            sh = (f'uname() {{ case "$1" in -v) echo "#4242 SMP PREEMPT x";; *) echo 6.18.56-test;; esac; }}\n'
+                  f'log() {{ echo "LOG: $*"; }}\nbeat() {{ :; }}\n{pre}. {lp}\n{body}')
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return r.stdout
+
+        # the pin and key follow /board: rook's only with "rook"; anything else (cronos, none) keeps cronos'
+        show = 'echo "$SL_BOARD|$SL_FPGA_NAME|$SL_FPGA_LEN|$SL_FPGA_SHA|$SL_ROOTFS_KEY|$SL_FPGA_DATA"'
+        assert sh_out(lib_for("rook\n"), show).strip() == (
+            f"rook|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|/data/techo5-linux/fw/i2s_to_spi_6ch_v183.bin")
+        assert sh_out(lib_for("rook\r\n"), show).startswith("rook|i2s_to_spi_6ch_v183.bin|")
+        for b in ("cronos\n", "crown\n", "", None, "rookx\n"):
+            out = sh_out(lib_for(b), show).strip()
+            assert out.split("|")[1:5] == ["i2s_to_spi_4ch_v208.bin", str(PIN_LEN), PIN_SHA, "arm-cronos618"], (b, out)
+
+        # sl_slot_check on rook: key arm-rook618, kernel release and build id; no module tree needed
+        root = td / "618"
+
+        def make(key="T5_ROOTFS_KEY=arm-rook618", krel="6.18.56-test", kb="4242", ko=False):
+            import shutil
+            shutil.rmtree(root, ignore_errors=True)
+            (root / "etc/techo5").mkdir(parents=True)
+            (root / "sbin").mkdir()
+            (root / "sbin/init").write_text("x")
+            (root / "sbin/init").chmod(0o755)
+            (root / "etc/techo5/kernel-release").write_text(krel + "\n")
+            (root / "etc/techo5/device.conf").write_text("T5_BOARD=rook618\n" + key + "\n")
+            if kb is not None:
+                (root / "etc/techo5/kernel-build").write_text(kb + "\n")
+            if ko:
+                (root / "lib/modules/6.18.56-test/extra").mkdir(parents=True)
+
+        check = f'if sl_slot_check "{root}"; then echo OK; else echo "NO: $SL_WHY"; fi'
+        rook_lib = lib_for("rook\n")
+        make(); assert sh_out(rook_lib, check).strip() == "OK"
+        make(key="T5_ROOTFS_KEY=arm-cronos618"); assert "not an arm-rook618 root" in sh_out(rook_lib, check)
+        make(key="T5_ROOTFS_KEY=arm"); assert "not an arm-rook618 root" in sh_out(rook_lib, check)
+        make(krel="4.9.337"); assert "not for kernel" in sh_out(rook_lib, check)
+        make(kb="4243"); assert "#4243" in sh_out(rook_lib, check)
+        make(kb=None); assert "predates kernel build ids" in sh_out(rook_lib, check)
+        # a rook slot fails the cronos check (key, and no module tree), a cronos library refuses it
+        make(); assert "arm-cronos618" in sh_out(lib_for("cronos\n"), check)
+
+        # sl_stage_fw on rook: the BCM43569A2 directory of the store, linked; no wifi.cfg; the v183 copy
+        store, run, data, sysm = td / "store", td / "run", td / "data", td / "sysmod"
+        paths = (("/store/", f"{store}/"), ("/run/fw", f"{run}/fw"), ("/data/techo5-linux", f"{data}/techo5-linux"),
+                 ("/sys/module/firmware_class/parameters/path", f"{sysm}/path"))
+
+        def stage(vendor_dir="vendor/firmware", files=("bcm43569a2-firmware.bin", "bcm43569a2.nvm",
+                                                        "BCM43569A2_001.003.004.0142.0191.hcd", "config.txt"),
+                  fpga=None, board_text="rook\n", pin_bits=None):
+            import shutil
+            for d in (store, run, data, sysm):
+                shutil.rmtree(d, ignore_errors=True)
+            sysm.mkdir()
+            run.mkdir()
+            if vendor_dir:
+                v = store / vendor_dir
+                v.mkdir(parents=True)
+                for f in files:
+                    (v / f).write_text(f)
+            (store / "slots/618/lib/firmware").mkdir(parents=True)
+            (store / "slots/618/lib/firmware/regulatory.db").write_text("db")
+            if fpga is not None:
+                (data / "techo5-linux/fw").mkdir(parents=True)
+                (data / "techo5-linux/fw/i2s_to_spi_6ch_v183.bin").write_bytes(fpga)
+            lp = lib_for(board_text, extra=paths)
+            pb = fpga if pin_bits is None else pin_bits
+            pin = "" if pb is None else f"SL_FPGA_LEN={len(pb)}\nSL_FPGA_SHA={hashlib.sha256(pb).hexdigest()}\n"
+            return sh_out(lp, f'{pin}if sl_stage_fw {store}/slots/618; then echo "RC=0 $SL_FPGA"; else echo "RC=1 $SL_FPGA"; fi')
+
+        bits = fake_bitstream(n=ROOK_LEN, seed=b"r", part=b"iCE40UL1K-SWG16")
+        out = stage(fpga=bits)
+        assert "RC=0 ok" in out, out
+        fwd = run / "fw"
+        for f in ("bcm43569a2-firmware.bin", "bcm43569a2.nvm", "BCM43569A2_001.003.004.0142.0191.hcd", "regulatory.db"):
+            assert (fwd / f).is_symlink(), f
+        assert os.readlink(fwd / "bcm43569a2.nvm") == f"{store}/vendor/firmware/bcm43569a2.nvm"
+        assert not (fwd / "wifi.cfg").exists(), "the Spot's firmware view has no MT7668 wifi.cfg"
+        assert (fwd / "i2s_to_spi_6ch_v183.bin").read_bytes() == bits and not (fwd / "i2s_to_spi_6ch_v183.bin").is_symlink()
+        assert (sysm / "path").read_text() == str(run / "fw") or (sysm / "path").read_text() == "/run/fw"
+        # found in a 4.9 slot's vendor tree when the store has none at the top; brcm/ is linked as brcm/
+        out = stage(vendor_dir="slots/b/vendor/firmware/brcm", files=("bcm43569a2-firmware.bin", "bcm43569a2.nvm"))
+        assert "RC=0 missing" in out and f"from {store}/slots/b/vendor/firmware;" in out, out
+        assert (fwd / "brcm" / "bcm43569a2.nvm").is_symlink()
+        # the upstream name in brcm/ is found too (as the bench trial finds it); the vendor name wins in order
+        out = stage(vendor_dir="slots/a/vendor/firmware/brcm", files=("brcmfmac43569.bin",))
+        assert "RC=0" in out and f"from {store}/slots/a/vendor/firmware;" in out, out
+        assert (fwd / "brcm" / "brcmfmac43569.bin").is_symlink()
+        lib_now = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+        fw_fn = lib_now.split("sl_rook_fw() {", 1)[1]
+        assert fw_fn.index("bcm43569a2-firmware.bin") < fw_fn.index("brcmfmac43569.bin")
+        # nothing in the store: RC 1, the FPGA state still reported
+        out = stage(vendor_dir=None)
+        assert "RC=1 missing" in out and "NOWHERE" in out, out
+        # a program of the wrong hash is not copied
+        out = stage(fpga=bits[:-1] + b"?", pin_bits=bits)
+        assert "RC=0 bad" in out and not (fwd / "i2s_to_spi_6ch_v183.bin").exists(), out
+        # the MT7668 files mean nothing on the Spot, and the BCM files nothing on cronos
+        out = stage(files=("WIFI_RAM_CODE_MT7668.bin",))
+        assert "RC=1" in out, out
+        out = stage(board_text="cronos\n")
+        assert "RC=1" in out and not (fwd / "bcm43569a2.nvm").exists(), out
+
+        # sl_rook_radios on a fake sysfs: the rfkill pulse only without wlan0, the rebind only on "patchram"
+        fsys = td / "sys"
+
+        def radios(wlan, dmesg_lines, rf=True, driver=True, wlan_after_pulse=True, up_after_bind=True):
+            import shutil
+            shutil.rmtree(fsys, ignore_errors=True)
+            (fsys / "class/net").mkdir(parents=True)
+            if wlan:
+                (fsys / "class/net/wlan0").mkdir()
+            if rf:
+                r0 = fsys / "class/rfkill/rfkill0"
+                r0.mkdir(parents=True)
+                (r0 / "type").write_text("wlan\n")
+                (r0 / "name").write_text("rfkill-usb-wlan\n")
+                (r0 / "state").write_text("1\n")
+                r1 = fsys / "class/rfkill/rfkill1"
+                r1.mkdir(parents=True)
+                (r1 / "type").write_text("bluetooth\n")
+                (r1 / "state").write_text("1\n")
+            drv = fsys / "bus/serial/drivers/hci_uart_bcm"
+            if driver:
+                (drv / "serial0-0").mkdir(parents=True)
+            trace = td / "trace"
+            trace.write_text("")
+            dm = td / "dmesg"
+            dm.write_text("".join(l + "\n" for l in dmesg_lines))
+            pre = (f'dmesg() {{ cat {dm}; }}\n'
+                   f'sleep() {{ echo "sleep $1 rf0=$(cat {fsys}/class/rfkill/rfkill0/state 2>/dev/null) rf1=$(cat {fsys}/class/rfkill/rfkill1/state 2>/dev/null)" >> {trace}\n'
+                   f'  [ "{int(wlan_after_pulse)}" = 1 ] && [ "$(cat {fsys}/class/rfkill/rfkill0/state 2>/dev/null)" = 1 ] && mkdir -p {fsys}/class/net/wlan0\n'
+                   f'  [ "{int(up_after_bind)}" = 1 ] && [ -s {drv}/bind ] && echo "BCM: Bluetooth up: patched" >> {dm}\n'
+                   f'  return 0; }}\n')
+            out = sh_out(lib_for("rook\n"), f'SL_SYS={fsys}\nsl_rook_radios\nwait\necho "WLAN=$SL_WLAN BT=$SL_BT"', pre=pre)
+            bound = (drv / "bind").read_text() if (drv / "bind").exists() else ""
+            unbound = (drv / "unbind").read_text() if (drv / "unbind").exists() else ""
+            return out, trace.read_text(), bound, unbound
+
+        patchram = ["[ 1.2] Bluetooth: hci0: BCM: chip answered (patchram not loaded yet)"]
+        # wlan0 there, the chip patched at its first setup: nothing is touched
+        out, tr, b, u = radios(True, ["[ 1.2] Bluetooth: hci0: BCM: Bluetooth up: patched"])
+        assert "WLAN=up BT=up" in out and tr == "" and b == "" and u == "", (out, tr)
+        # no wlan0: only the wlan rfkill goes 0 then 1 (the Bluetooth one is never touched); wlan0 then comes
+        out, tr, b, u = radios(False, [])
+        assert tr.startswith("sleep 1 rf0=0 rf1=1\n"), tr
+        assert "rf1=0" not in tr and (fsys / "class/rfkill/rfkill0/state").read_text().strip() == "1"
+        assert "WLAN=up BT=as-is" in out and b == "", out
+        assert "pulsed the wlan rfkill: rfkill-usb-wlan" in out, out
+        # no wlan0 and it never comes: 40 half-second waits, not fatal
+        out, tr, b, u = radios(False, [], wlan_after_pulse=False)
+        assert "WLAN=missing" in out and tr.count("sleep 0.5") == 40, (out, tr)
+        # no rfkill at all: said, still waits, not fatal
+        out, tr, b, u = radios(False, [], rf=False, wlan_after_pulse=False)
+        assert "none found" in out and "WLAN=missing" in out, out
+        # "patchram not loaded": the serdev device is bound again, and Bluetooth comes up
+        out, tr, b, u = radios(True, patchram)
+        assert b.strip() == "serial0-0" and u.strip() == "serial0-0" and "BT=up" in out, (out, b, u)
+        # ... and when it does not come up: 15 one-second waits, then on (not fatal)
+        out, tr, b, u = radios(True, patchram, up_after_bind=False)
+        assert "BT=rebound-not-up" in out and tr.count("sleep 1 ") == 15, (out, tr)
+        # the chip never answered: left as it is
+        out, tr, b, u = radios(True, ["[ 1.2] Bluetooth: hci0: BCM: something else"])
+        assert "BT=as-is" in out and b == "" and tr == "", out
+        # no hci_uart_bcm driver
+        out, tr, b, u = radios(True, patchram, driver=False)
+        assert "BT=no-driver" in out and tr == "", out
+
+    # The library stays free of debug access (check-boot.py --system scans it in every system image).
+    chk = load("mt8163_check_boot_rooklib", HERE / "check-boot.py")
+    assert chk.system_code_errors("lib", lib_text) == []
+    print("PASS: sysinit-lib.sh on the Spot: pin and key by /board, slot check, BCM43569A2 firmware view, radios")
+
+
+def _shell_fn(text, name):
+    m = re.search(r"\n" + name + r"\(\) \{\n.*?\n\}\n", text, re.S)
+    assert m, f"init-rook lost {name}()"
+    return m.group(0)
+
+
+def test_rook_system_mode() -> None:
+    """bench/init-rook's system mode (stage S5): where it runs, what it may touch, how it ends."""
+    path = HERE / "bench" / "init-rook"
+    assert subprocess.run(["sh", "-n", str(path)], capture_output=True).returncode == 0
+    init = path.read_text()
+    code = "\n".join(ln.split("#", 1)[0] if not ln.lstrip().startswith("#!") else "" for ln in init.splitlines())
+
+    # Only with /system-mode, the library and /board = rook; placed after p9 is read-only and the MISC
+    # clear, before the bench trial's store stage; it never falls through to the bench trial.
+    i_setro = code.index('blockdev --setro "$BOOT_DEV"')
+    i_misc = code.index("clear_misc_bcb || MISC_OK=0")
+    i_call = code.index('if [ "$SYSTEM_MODE" = 1 ]; then\n\trook_system_main\n\tcleanup_and_reboot "FALLBACK: system mode returned"\nfi')
+    i_store = code.index("\nstage store\n")
+    assert i_setro < i_misc < i_call < i_store
+    # every function system mode calls is defined before the call
+    for fn in ("cleanup_and_reboot", "write_trial_report", "start_usb_console", "emmc_parts", "system_unmount",
+               "system_save_report", "rook_system_main", "emmc_written", "beat", "log", "now_s"):
+        assert code.index(f"\n{fn}() {{") < i_call, fn
+    det = re.search(r"\nSYSTEM_MODE=0\n.*?\nif \[ -r /system-mode \].*?\nfi\n", code, re.S)
+    assert det, "the system-mode detection moved"
+    with tempfile.TemporaryDirectory(prefix="techo5-rooksm-") as td:
+        td = Path(td)
+        for marker, lib, board, want in ((1, 1, "rook\n", "1"), (1, 1, "rook\r\n", "1"), (0, 1, "rook\n", "0"),
+                                         (1, 0, "rook\n", "0"), (1, 1, "cronos\n", "0"), (1, 1, None, "0")):
+            for f in ("system-mode", "lib.sh", "board"):
+                (td / f).unlink(missing_ok=True)
+            if marker:
+                (td / "system-mode").write_text("x\n")
+            if lib:
+                (td / "lib.sh").write_text("x\n")
+            if board is not None:
+                (td / "board").write_text(board)
+            blk = det.group(0).replace("/system-mode", str(td / "system-mode")).replace(
+                "/lib/sysinit-lib.sh", str(td / "lib.sh")).replace("/board", str(td / "board"))
+            r = subprocess.run(["sh", "-c", blk + 'echo "$SYSTEM_MODE"'], capture_output=True, text=True)
+            assert r.stdout.strip() == want, (marker, lib, board, r.stdout, r.stderr)
+
+    sm = _shell_fn(code, "rook_system_main")
+    # never the boot partition, slots a and b, the 4.9 active file or a slot state; no raw block writes
+    for bad in ("BOOT_DEV", "mmcblk0p9", "/store/slots/a", "/store/slots/b", "/store/active", "slotctl", ".state",
+                "dd ", "of=", "mkfs", "mke2fs", "DATA_RW=1", "TRIAL_LOG"):
+        assert bad not in sm, f"system mode must not use {bad!r}"
+    assert not re.search(r"(^|[;&|(]\s*|\bthen\s|\bdo\s)reboot\b", sm, re.M), "system mode runs no reboot command"
+    # the boot partition anywhere in the init: read-only lock, the stat read for the counters, the checks
+    for ln in code.splitlines():
+        if "BOOT_DEV" in ln or "mmcblk0p9" in ln:
+            assert re.search(r'BOOT_DEV=/dev/mmcblk0p9$|-b "\$BOOT_DEV"|blockdev --setro "\$BOOT_DEV"|'
+                             r'log "(locked|WARN: blockdev)|boot:"\$BOOT_DEV"', ln), ln
+    # store: by name, read-only block device first, then ro,noload; the slot read-only; userdata ro,noload
+    # only for the FPGA copy, released before boot.sh; radios after the firmware view; then the system
+    order = ("sl_part_by_name system", 'blockdev --setro "$STORE_DEV"', 'mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store',
+             "/store/.techo5-store", 'sl_slot_check "$SL_SLOT_DIR"', 'mount --bind "$SL_SLOT_DIR" /rootfs',
+             "mount -o remount,ro,bind /rootfs", 'blockdev --setro "$DATA_DEV"',
+             'mount -t ext4 -o ro,noload,noatime,nosuid,nodev "$DATA_DEV" /data', 'sl_stage_fw "$SL_SLOT_DIR"',
+             '[ "$SL_FPGA" = ok ] ||', "timeout 10 umount /data", 'blockdev --setrw "$DATA_DEV"', "sl_rook_radios",
+             ": > /run/techo5/slot-next-done", 'echo "$SLOT" > /run/techo5/slot', "chroot /rootfs /etc/techo5/boot.sh",
+             "chroot /rootfs /usr/local/sbin/techo5-run", "SYS_PID=$!")
+    for a, b in zip(order, order[1:]):
+        assert sm.index(a) < sm.index(b), f"{a} must come before {b}"
+    assert sm.index('[ "$MISC_OK" = 1 ] || cleanup_and_reboot') < sm.index(". /lib/sysinit-lib.sh")
+    assert 'sl_part_by_name userdata' in sm and '"$sm_ud" = "$DATA_DEV"' in sm and '"$sm_sys" = "$STORE_DEV"' in sm
+    for ln in sm.splitlines():
+        if "STORE_DEV" in ln and "mount -" in ln and "cleanup_and_reboot" not in ln:
+            assert "ro,noload" in ln and "rw" not in ln.replace("--setrw", ""), ln
+    assert "discard" not in sm and "commit=" not in sm
+    # the window: LIMIT, /run/stay, both exit files, the hard cap, the route gate; status lines every 30 s
+    for needle in ('[ "$sm_t" -ge "$LIMIT" ] && [ ! -e /run/stay ]', "[ -e /run/trial-exit ] || [ -e /run/return ]",
+                   '"$sm_now" -ge $((HARD_CAP - 90)) ] && [ ! -e /run/stay ]',
+                   '[ "$sm_t" -ge "$SM_ROUTE_GATE" ] && [ $((sm_t - sm_route_t)) -ge 60 ] && [ ! -e /run/stay ]',
+                   "sm_route_t=$((SM_ROUTE_GATE - 60))", "$((sm_t - sm_last)) -ge 30", "emmc_parts", "RETURN:"):
+        assert needle in sm, f"system mode window lost: {needle}"
+    assert re.search(r"^SM_ROUTE_GATE=240$", init, re.M) and re.search(r"^LIMIT=780$", init, re.M)
+    # the bench self-check and the bench's network bring-up never run in system mode
+    for bench_only in ("add_err", "wpa_supplicant", "dropbear", "udhcpc", "bt_patch", "fw_shim", "try12-checks"):
+        assert bench_only not in sm, bench_only
+    # cleanup: the supervisor is killed before the chroot processes, system mode unmounts its own way
+    cl = _shell_fn(code, "cleanup_and_reboot")
+    assert cl.index('kill -9 "$SYS_PID"') < cl.index("for p in /proc/[0-9]*")
+    assert cl.index("for p in /proc/[0-9]*") < cl.index("system_unmount") < cl.index('kill -9 "$WDT_PID"')
+    assert 'if [ "$SYSTEM_MODE" = 1 ]; then\n\t\tsystem_unmount\n\telse\n\t\tfor m in $CHROOT_MOUNTS; do' in cl
+    assert 'if [ "$SYSTEM_MODE" = 1 ]; then\n\t\tsystem_kill_sweep\n\telse\n\t\tfor p in /proc/[0-9]*; do' in cl
+    assert cl.index("system_kill_sweep") < cl.index("system_unmount")
+    assert "reboot -f" not in cl
+    # MISC and recovery read-only while the system runs, after their names are checked; nothing sets them
+    # writable again (the return writes neither: no reboot command, TOPRGU resets).
+    for a, b in (('"$sm_ud" = "$DATA_DEV"', "grep -qi '^PARTNAME=misc$' \"$MISC_UEVENT\""),
+                 ("grep -qi '^PARTNAME=misc$' \"$MISC_UEVENT\"", "sm_rec=$(sl_part_by_name recovery)"),
+                 ("sm_rec=$(sl_part_by_name recovery)", 'for sm_ro in "$MISC_DEV" "$RECOVERY_DEV"; do'),
+                 ('for sm_ro in "$MISC_DEV" "$RECOVERY_DEV"; do', 'blockdev --setro "$sm_ro"'),
+                 ('blockdev --setro "$sm_ro"', 'mount -t ext4 -o ro,noload,noatime "$STORE_DEV" /store')):
+        assert sm.index(a) < sm.index(b), (a, b)
+    assert re.search(r"^RECOVERY_DEV=/dev/mmcblk0p10$", init, re.M)
+    for ln in code.splitlines():
+        if "setrw" in ln:
+            assert 'blockdev --setrw "$DATA_DEV"' in ln, ln
+
+    # system_kill_sweep with a fake /proc: everything whose root or cwd is under /rootfs, /store or /data is
+    # killed, never PID 1's shell or the feeder; a child forked meanwhile is caught by the next pass; at most 3.
+    sweep = _shell_fn(init, "system_kill_sweep")
+    with tempfile.TemporaryDirectory(prefix="techo5-rookks-") as td:
+        td = Path(td)
+        fproc = td / "proc"
+
+        def proc(pid, root="/", cwd="/"):
+            d = fproc / str(pid)
+            d.mkdir(parents=True)
+            os.symlink(root, d / "root")
+            os.symlink(cwd, d / "cwd")
+
+        def sweep_run(procs, spawn=None, respawn_forever=False):
+            import shutil
+            shutil.rmtree(fproc, ignore_errors=True)
+            fproc.mkdir()
+            for pid, root, cwd in procs:
+                proc(pid, root, cwd)
+            killed = td / "killed"
+            killed.write_text("")
+            sp = ""
+            if spawn:
+                sp = f'[ "$2" = {spawn[0]} ] && {{ mkdir -p {fproc}/{spawn[1]}; ln -s /rootfs {fproc}/{spawn[1]}/root; ln -s / {fproc}/{spawn[1]}/cwd; }}\n'
+            if respawn_forever:
+                sp = (f'n=$(( $2 + 1 )); mkdir -p {fproc}/$n; ln -s /rootfs {fproc}/$n/root; ln -s / {fproc}/$n/cwd\n')
+            body = sweep.replace("/proc/", f"{fproc}/").replace('"$$"', '"$MYPID"')
+            sh = (f'MYPID=1\nWDT_PID=2\nlog() {{ echo "LOG $*"; }}\nbeat() {{ :; }}\nsleep() {{ echo SLEEP; }}\n'
+                  f'kill() {{ echo "$2" >> {killed}; rm -rf {fproc}/$2\n{sp}}}\n{body}system_kill_sweep\n')
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return killed.read_text().split(), r.stdout
+
+        k, out = sweep_run([(1, "/", "/rootfs"), (2, "/rootfs", "/"), (10, "/rootfs", "/"), (11, "/", "/rootfs/data/x"),
+                            (12, "/", "/"), (13, "/store", "/"), (14, "/data", "/data"), (15, "/", "/tmp")])
+        assert sorted(k, key=int) == ["10", "11", "13", "14"], k
+        assert "2 pass(es), 0 process(es)" in out and out.count("SLEEP") == 1, out
+        k, out = sweep_run([(20, "/rootfs", "/")], spawn=(20, 21))
+        assert k == ["20", "21"] and "3 pass(es), 0 process(es)" in out, (k, out)
+        k, out = sweep_run([(30, "/rootfs", "/")], respawn_forever=True)
+        assert k == ["30", "31", "32"] and "3 pass(es), 1 process(es)" in out, (k, out)
+        k, out = sweep_run([(40, "/", "/")])
+        assert k == [] and "1 pass(es), 0 process(es)" in out and "SLEEP" not in out, (k, out)
+
+    # system_unmount with a fake /proc/mounts: the report saved first, every mount under /rootfs taken down
+    # deepest first, userdata made read-only when it will not go, other stubborn mounts detached.
+    fns = "".join(_shell_fn(init, f) for f in ("system_save_report", "system_unmount", "system_retry", "system_data_off",
+                                                    "system_time_left"))
+    with tempfile.TemporaryDirectory(prefix="techo5-rooksu-") as td:
+        td = Path(td)
+        (td / "run").mkdir()
+        mounts = td / "mounts"
+        trace = td / "trace"
+        fns_t = fns.replace("/proc/mounts", str(mounts)).replace("/run/", f"{td}/run/")
+        base = ("/dev/mmcblk0p11 /store ext4 ro,noatime,norecovery 0 0\n"
+                "/dev/mmcblk0p11 /rootfs ext4 ro,noatime 0 0\n"
+                "proc /rootfs/proc proc rw,nosuid 0 0\n"
+                "devtmpfs /rootfs/dev devtmpfs rw 0 0\n"
+                "devpts /rootfs/dev/pts devpts rw 0 0\n"
+                "tmpfs /rootfs/run tmpfs rw 0 0\n"
+                "/dev/mmcblk0p11 /rootfs/store ext4 ro,noatime,norecovery 0 0\n"
+                "/dev/mmcblk0p13 /rootfs/data ext4 rw,noatime,commit=60 0 0\n"
+                "tmpfs /rootfs/var/log tmpfs rw 0 0\n"
+                "/dev/mmcblk0p13 /rootfs/var/lib/bluetooth ext4 rw,noatime,commit=60 0 0\n")
+
+        def run(mounts_text, stuck=(), ro_fails=(), busy_twice=()):
+            for c in td.glob("cnt-*"):
+                c.unlink()
+            mounts.write_text(mounts_text)
+            trace.write_text("")
+            s5 = td / "data" / "techo5-linux" / "spot618-s5.log"
+            if s5.exists():
+                s5.unlink()
+            (td / "run" / "report.tmp").write_text("VERDICT: RETURN: test\n")
+            stubs = f'''
+DATA_DEV=/dev/mmcblk0p13
+S5_LOG={s5}
+SM_RETURN_BUDGET=40
+now_s() {{ echo 100; }}
+SM_RET_START=100
+log() {{ echo "LOG $*" >> {trace}; }}
+sync() {{ echo "SYNC" >> {trace}; }}
+timeout() {{ shift; "$@"; }}
+beat() {{ :; }}
+sleep() {{ echo "SLEEP" >> {trace}; }}
+umount() {{
+	if [ "$1" = -l ]; then echo "LAZY $2" >> {trace}; sed -i "\\# $2 #d" {mounts}; return 0; fi
+	case " {" ".join(stuck)} " in *" $1 "*) echo "BUSY $1" >> {trace}; return 1 ;; esac
+	case " {" ".join(busy_twice)} " in *" $1 "*)
+		c={td}/cnt-$(echo "$1" | tr / _); n=$(cat "$c" 2>/dev/null || echo 0); echo $((n + 1)) > "$c"
+		[ "$n" -ge 2 ] || {{ echo "BUSY $1" >> {trace}; return 1; }} ;;
+	esac
+	echo "UMOUNT $1" >> {trace}; sed -i "\\# $1 #d" {mounts}
+}}
+mount() {{
+	[ "$1 $2" = "-o remount,ro" ] || {{ echo "MOUNT?? $*" >> {trace}; return 1; }}
+	case " {" ".join(ro_fails)} " in *" $3 "*) echo "ROFAIL $3" >> {trace}; return 1 ;; esac
+	echo "REMOUNT-RO $3" >> {trace}; sed -i "\\# $3 #s/ rw,/ ro,/" {mounts}
+}}
+'''
+            r = subprocess.run(["sh", "-c", stubs + fns_t + "system_unmount\n"], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return trace.read_text().splitlines(), mounts.read_text(), s5
+
+        tr, left, s5 = run(base)
+        ums = [l.split(" ", 1)[1] for l in tr if l.startswith("UMOUNT ")]
+        assert ums == sorted(ums, key=len, reverse=True), ums
+        assert set(ums) == {l.split()[1] for l in base.splitlines() if l.split()[1].startswith("/rootfs/")}
+        assert ums.index("/rootfs/dev/pts") < ums.index("/rootfs/dev") and ums.index("/rootfs/var/lib/bluetooth") < ums.index("/rootfs/data")
+        assert "/rootfs" not in ums and "/store" not in ums  # those are the bench cleanup's, as before
+        assert s5.read_text() == "VERDICT: RETURN: test\n" and stat.S_IMODE(s5.stat().st_mode) == 0o600
+        assert tr.index("LOG system mode: report saved to /data/techo5-linux/spot618-s5.log") < tr.index("UMOUNT /rootfs/var/lib/bluetooth")
+        assert "mmcblk0p13" not in left and tr[-1].startswith("LOG system mode: userdata mounts after the unmount: (none")
+        # the final line is in the /run report, not written to /data after userdata went away
+        assert (td / "run" / "report.tmp").read_text().splitlines()[-1].startswith("system mode: userdata mounts after the unmount:")
+        assert "after the unmount" not in s5.read_text()
+        # userdata busy: 3 tries, then made read-only, nothing detached lazily; another busy mount: detached
+        tr, left, s5 = run(base, stuck=("/rootfs/data", "/rootfs/run"))
+        assert "REMOUNT-RO /rootfs/data" in tr and "LAZY /rootfs/data" not in tr and "LAZY /rootfs/run" in tr, tr
+        assert tr.count("BUSY /rootfs/data") == 3 and tr.count("BUSY /rootfs/run") == 1, tr
+        assert "/dev/mmcblk0p13 /rootfs/data ext4 ro," in left and " rw," not in left.split("/rootfs/data")[1].split("\n")[0], (tr, left)
+        # userdata busy for a moment (a killed process still closing files): unmounted on the third try
+        tr, left, s5 = run(base, busy_twice=("/rootfs/data",))
+        assert tr.count("BUSY /rootfs/data") == 2 and "UMOUNT /rootfs/data" in tr and "REMOUNT-RO /rootfs/data" not in tr, tr
+        assert "mmcblk0p13" not in left
+        # a bind of userdata that will not go either: read-only too (the filesystem goes read-only with it)
+        tr, left, s5 = run(base, stuck=("/rootfs/var/lib/bluetooth", "/rootfs/data"))
+        assert "REMOUNT-RO /rootfs/var/lib/bluetooth" in tr and "REMOUNT-RO /rootfs/data" in tr, tr
+        # read-only refused: said in the log
+        tr, left, s5 = run(base, stuck=("/rootfs/data",), ro_fails=("/rootfs/data",))
+        assert any("could neither be unmounted nor made read-only" in l for l in tr), tr
+        # given up on: not tried again in the second pass
+        assert tr.count("ROFAIL /rootfs/data") == 3 and "LAZY /rootfs/data" not in tr, tr
+        # ... and userdata still read-write there: the final line goes to the saved report as well
+        assert s5.read_text().splitlines()[-1].startswith("system mode: userdata mounts after the unmount: /rootfs/data rw,")
+        # userdata not mounted read-write by the system (boot.sh never got that far): no report on /data
+        tr, left, s5 = run(base.replace("/dev/mmcblk0p13 /rootfs/data ext4 rw,", "/dev/mmcblk0p13 /rootfs/data ext4 ro,"))
+        assert not s5.exists() and any("the report stays in /run" in l for l in tr), tr
+        tr, left, s5 = run("/dev/mmcblk0p11 /rootfs ext4 ro 0 0\n")
+        assert not s5.exists() and [l for l in tr if l.startswith(("UMOUNT", "LAZY", "REMOUNT"))] == [], tr
+    test_rook_return_budget(init)
+    print("PASS: init-rook system mode: gated on /board, placement, eMMC limits, window, deepest-first unmount, return budget")
+
+
+def test_rook_return_budget(init) -> None:
+    """The whole system-mode return (cleanup_and_reboot from its first line to the stop of the feeder) on a fake
+    clock: every umount, remount and sync hangs until its timeout, a process respawns in every kill pass, and
+    the counted seconds of timeouts and sleeps stay under 75 (the return starts 90 s before the hard cap)."""
+    assert re.search(r"^SM_RETURN_BUDGET=40$", init, re.M)
+    fns = "".join(_shell_fn(init, f) for f in ("cleanup_and_reboot", "system_kill_sweep", "system_save_report",
+                                               "system_unmount", "system_retry", "system_data_off", "system_time_left"))
+    with tempfile.TemporaryDirectory(prefix="techo5-rookbud-") as td:
+        td = Path(td)
+        (td / "run").mkdir()
+        fproc = td / "proc"
+        (fproc / "50").mkdir(parents=True)
+        os.symlink("/rootfs", fproc / "50" / "root")
+        os.symlink("/", fproc / "50" / "cwd")
+        mounts = td / "mounts"
+        lines = ["/dev/mmcblk0p11 /store ext4 ro 0 0", "/dev/mmcblk0p11 /rootfs ext4 ro 0 0"]
+        for m in ("proc", "sys", "dev", "dev/pts", "dev/shm", "run", "tmp", "store", "var/log", "var/tmp", "sys/kernel/x"):
+            lines.append(f"none /rootfs/{m} tmpfs rw 0 0")
+        for m in ("data", "var/lib/bluetooth", "data/misc/x"):
+            lines.append(f"/dev/mmcblk0p13 /rootfs/{m} ext4 rw,noatime 0 0")
+        mounts.write_text("\n".join(lines) + "\n")
+        clock, trace = td / "clock", td / "trace"
+        clock.write_text("810\n")
+        body = fns.replace("/proc/mounts", str(mounts)).replace("/proc/[0-9]*", f"{fproc}/[0-9]*").replace(
+            "/run/", f"{td}/run/").replace('"$$"', '"$MYPID"').replace("${p#/proc/}", "${p##*/}")
+        stubs = f'''
+MYPID=1; WDT_PID=""; TTY_LOOP_PID=""; SYS_PID=7; SYSTEM_MODE=1; DATA_READY=0; ROOTFS_READY=1
+DATA_DEV=/dev/mmcblk0p13; S5_LOG={td}/s5.log; SM_RETURN_BUDGET=40
+tick() {{ echo $(( $(cat {clock}) + $1 )) > {clock}; }}
+now_s() {{ cat {clock}; }}
+log() {{ echo "LOG $*" >> {trace}; }}
+beat() {{ echo BEAT >> {trace}; }}
+write_trial_report() {{ timeout 5 chroot /rootfs wpa_cli; echo "VERDICT" > {td}/run/report.tmp; }}
+timeout() {{ echo "TIMEOUT $* @$(cat {clock})" >> {trace}; tick "$1"; return 124; }}
+sleep() {{ tick "$1"; echo "SLEEP $1" >> {trace}; }}
+killall() {{ :; }}
+kill() {{ n=$(( ${{2:-0}} + 1 )); [ -d {fproc}/$2 ] && {{ rm -rf {fproc}/$2; mkdir -p {fproc}/$n; ln -s /rootfs {fproc}/$n/root; ln -s / {fproc}/$n/cwd; }}; return 0; }}
+wait() {{ :; }}
+umount() {{ [ "$1" = -l ] && echo "LAZY $2" >> {trace}; return 0; }}
+mount() {{ echo "MOUNT?? $*" >> {trace}; return 1; }}
+mountpoint() {{ return 0; }}
+stage() {{ [ "$1" = reset ] && {{ echo "END $(cat {clock})"; exit 0; }}; }}
+'''
+        script = td / "return.sh"
+        script.write_text(body + stubs + 'cleanup_and_reboot "RETURN: test"\n')
+        r = subprocess.run(["sh", str(script)], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.startswith("END "), (r.returncode, r.stdout, r.stderr, trace.read_text()[-1500:])
+        spent = int(r.stdout.split()[1]) - 810
+        tr = trace.read_text().splitlines()
+        assert spent < 75, (spent, tr)
+        # userdata is never detached lazily, and other mounts are once the budget is gone
+        assert not [l for l in tr if l.startswith("LAZY /rootfs/data") or l.startswith("LAZY /rootfs/var/lib/bluetooth")], tr
+        # nor through /rootfs as a whole while a userdata mount is still under it
+        assert "LAZY /rootfs" not in tr, tr
+        # every userdata step ran under a timeout (the shared tail's remount of /store alone does not)
+        assert [l for l in tr if l.startswith("MOUNT??")] == ["MOUNT?? -o remount,ro /store"], tr
+        # the tries went deepest first, and the elapsed time is logged
+        tried = [l.split()[3] for l in tr if l.startswith("TIMEOUT 3 umount")]
+        assert tried == sorted(tried, key=len, reverse=True), tried
+        assert any(l.startswith("LOG system mode: the return took ") for l in tr), tr
+        # the heartbeat is kept between steps (the stall guard allows 60 s): at most the shared tail's 20 s without one
+        gap = 0
+        for l in tr:
+            if l == "BEAT":
+                gap = 0
+            elif l.startswith("TIMEOUT "):
+                gap += int(l.split()[1])
+            elif l.startswith("SLEEP "):
+                gap += int(l.split()[1])
+            assert gap <= 25, (gap, tr)
+        print(f"PASS: init-rook system-mode return, worst case on a fake clock: {spent} s of timeouts and sleeps (limit 75)")
+
+
 def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_base, trial_cmdline) -> None:
     """The --system rules of check-boot.py (fixtures from test_recipe's cronos section)."""
     init = (HERE / "sysinit" / "init").read_bytes()
@@ -362,7 +985,31 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
     print("PASS: check-boot.py --system (release init ramdisk whitelist, no debug shell, trial system mode)")
 
 
+def test_rook_pin_report() -> None:
+    """bench/init-rook copies the diagnostic kernel's pin report lines into the trial log and the report."""
+    init = (HERE / "bench" / "init-rook").read_text()
+    m = re.search(r"\npin_report\(\) \{.*?\n\}\n", init, re.S)
+    assert m, "bench/init-rook has no pin_report"
+    fake = ('dmesg() { echo "[    0.10] techo5-pins: early gpio34 mode=1"; echo "[   20.00] techo5-pins: late sym827 vsel0=0x2c";\n'
+            'echo "[   21.00] mt8163-a1-trial: techo5-pins: early copied before"; echo "[1.0] other"; }\n')
+    for when, want in (("early", "techo5-pins: early gpio34 mode=1\n"), ("late", "techo5-pins: late sym827 vsel0=0x2c\n")):
+        r = subprocess.run(["sh", "-c", 'log() { echo "$*"; }\n%s%spin_report %s\n' % (fake, m.group(0), when)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == want, (when, r.stdout, r.stderr)
+    assert init.index("\npin_report early\n") > init.index("\nstage init\n")
+    # the late lines come 20 s after the kernel's start: the bench loop's first hook after that
+    loop = init.split("\nelapsed=0\n", 1)[1]
+    assert '[ "$elapsed" = 30 ] && pin_report late\n' in loop
+    report = init.split("\nwrite_trial_report() {\n", 1)[1].split("\n}\n", 1)[0]
+    assert "grep -a 'techo5-pins: '" in report and report.index("techo5-pins") < report.index("--- meminfo ---")
+    print("PASS: bench/init-rook copies the pin report into the trial log and report")
+
+
 if __name__ == "__main__":
     test_extract_and_install()
     test_init_static_and_lib()
+    test_rook_fpga()
+    test_rook_lib()
+    test_rook_system_mode()
+    test_rook_pin_report()
     print("PASS: test_sysinit (the check-boot --system part runs from test_recipe.py)")

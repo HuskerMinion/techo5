@@ -1560,7 +1560,7 @@ func (d *Display) act(id itemID) {
 		voice.Get().Action()
 	case itemAnnounce:
 		d.locked(d.closeMenu)
-		go announce.Get().Speak(context.Background())
+		go announce.Get().Speak(context.Background(), announce.FromScreen)
 	case itemCall:
 		d.locked(func() {
 			d.openMenu(modeContacts, "")

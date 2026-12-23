@@ -19,7 +19,7 @@
 #
 # The initramfs writes the name of the slot it booted into /run/techo5/slot.
 #
-# The 2nd gen Show 5 on TECHO5's Linux 6.18 (cronos) has a pair of its own: slots/618 and slots/618b,
+# The 2nd gen Show 5 (cronos) and the Echo Spot (rook) on TECHO5's Linux 6.18 have a pair of their own: slots/618 and slots/618b,
 # /store/active618 (absent: 618), the same state files and the same three tries. When the booted slot
 # is 618 or 618b, every command works on that pair and never on a, b or active, which are the 4.9
 # kernel's way back; from any other root nothing is written. Its release init (tools/linux/mt8163/
@@ -369,16 +369,23 @@ cmd_next() {
 	return 1
 }
 
-# install_check_618 <tarball>: a 6.18 root for the 2nd gen Show 5, checked before anything is emptied
-# (the init checks the key and the kernel release again at every boot, and the daemon refuses one
-# for another board): T5_BOARD=cronos618, T5_ROOTFS_KEY=arm-cronos618, and a kernel-release.
+# install_check_618 <tarball>: a 6.18 root for the board the running root is for, checked before anything is
+# emptied (the init checks the key and the kernel release again at every boot, and the daemon refuses one
+# for another board). The running root is the booted slot of the pair; its etc/techo5/device.conf names the
+# board: cronos618 (the 2nd gen Show 5) or rook618 (the Echo Spot). The tarball must say T5_BOARD=<that board>,
+# T5_ROOTFS_KEY=arm-<that board>, and carry a kernel-release.
 install_check_618() {
+	rb=$(sed -n 's/^T5_BOARD=//p' "$STORE/slots/$(booted)/etc/techo5/device.conf" 2>/dev/null | tail -1 | tr -d ' \r\t"')
+	case "$rb" in
+	cronos618|rook618) ;;
+	*) die "the running root names no 6.18 board (T5_BOARD=${rb:-none}); nothing installed";;
+	esac
 	case "$1" in *.gz|*.tgz) z=-z;; *.xz) z=-J;; *) z=;; esac
 	conf=$({ tar $z -xOf "$1" ./etc/techo5/device.conf || tar $z -xOf "$1" etc/techo5/device.conf; } 2>/dev/null)
-	printf '%s\n' "$conf" | grep -qx 'T5_ROOTFS_KEY=arm-cronos618' ||
-		die "$1 is not an arm-cronos618 root (T5_ROOTFS_KEY); nothing installed"
-	printf '%s\n' "$conf" | grep -qx 'T5_BOARD=cronos618' ||
-		die "$1 is not for board cronos618 (T5_BOARD); nothing installed"
+	printf '%s\n' "$conf" | grep -qx "T5_ROOTFS_KEY=arm-$rb" ||
+		die "$1 is not an arm-$rb root (T5_ROOTFS_KEY); nothing installed"
+	printf '%s\n' "$conf" | grep -qx "T5_BOARD=$rb" ||
+		die "$1 is not for board $rb (T5_BOARD); nothing installed"
 	tar $z -tf "$1" 2>/dev/null | grep -Eqx '(\./)?etc/techo5/kernel-release' ||
 		die "$1 carries no etc/techo5/kernel-release; nothing installed"
 }
@@ -406,9 +413,10 @@ cmd_install() {
 		install_check_618 "$tar"
 	else
 		# The a/b pair boots the vendor kernel: a root made for the 6.18 pair (its modules, its init's
-		# slot layout) would not boot there, on a store that names no board (cronos) as on any other.
+		# slot layout) would not boot there, on a store that names no board (cronos, the Spot) as on any
+		# other. Any 6.18 root: an arm-<board>618 key or a <board>618 board (cronos618, rook618).
 		{ tar $z -xOf "$tar" ./etc/techo5/device.conf || tar $z -xOf "$tar" etc/techo5/device.conf; } 2>/dev/null |
-			grep -qx 'T5_ROOTFS_KEY=arm-cronos618' &&
+			grep -Eqx 'T5_ROOTFS_KEY=arm-[A-Za-z0-9_-]*618|T5_BOARD=[A-Za-z0-9_-]*618' &&
 			die "$tar is a root for the 6.18 slots (618/618b), not for slot $t; nothing installed"
 	fi
 	# Checked in the tarball, before the other slot (the one to fall back on) is emptied.

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1258,5 +1259,69 @@ func TestAFreshSlotBRefusedSpendsNothing(t *testing.T) {
 	}
 	if v.changes() != 0 {
 		t.Error("LEBs changed")
+	}
+}
+
+// A server that cuts every connection and never resumes does not have the volume written over and over.
+func TestSlotBIsNotRewrittenWithoutEnd(t *testing.T) {
+	size := 4 * testLEB
+	r, v := bRig(t, size, 8)
+	set(t, &firstBackoff, time.Millisecond)
+	set(t, &mostBackoff, time.Millisecond)
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.Header().Set("Content-Length", strconv.Itoa(size)) // it says all, sends two LEBs and closes
+		w.Write(r.body[:2*testLEB])
+	}))
+	defer srv.Close()
+	m := r.manifest()
+	bin := m.Rootfs[rootfsKey618]
+	bin.URL = srv.URL
+	m.Rootfs[rootfsKey618] = bin
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := installImage(ctx, m, nil, nil); !errors.Is(err, errBadResume) {
+		t.Fatalf("ended with %v", err)
+	}
+	if v.changes() > 2*(badResumes+1) || asked > 2*(badResumes+1) {
+		t.Errorf("%d LEB writes in %d requests", v.changes(), asked)
+	}
+}
+
+// The last attempt, cut in its download, goes on from its checkpoint; with no checkpoint left it would have to
+// start over, and that is refused with nothing written.
+func TestACutLastAttemptGoesOnButDoesNotStartOver(t *testing.T) {
+	size := 3 * testLEB
+	for _, c := range []struct {
+		name       string
+		checkpoint bool
+	}{{"with a checkpoint", true}, {"without one", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			r, v := bRig(t, size, 8)
+			dir := filepath.Join(r.store, "update-618")
+			os.MkdirAll(dir, 0o755)
+			os.WriteFile(filepath.Join(dir, "attempts-b"), []byte(r.bin.SHA256+" 3\n"), 0o644)
+			os.WriteFile(filepath.Join(dir, "txn"), []byte(fmt.Sprintf("id=7\nslot=b\ndigest=%s\nsize=%d\nstage=downloading\n", r.bin.SHA256, r.bin.Size)), 0o644)
+			if c.checkpoint {
+				copy(v.lebs[0], r.body[:testLEB])
+				os.WriteFile(filepath.Join(dir, "b.progress"), []byte(fmt.Sprintf("slot=b\ndigest=%s\nsize=%d\nlebs=1\n", r.bin.SHA256, r.bin.Size)), 0o644)
+			}
+			r.setOut("reconcile", "row 1 resume-or-cancel")
+			r.setOut("txn-begin", "slotctl: resuming transaction 7 for slot b")
+			err := installImage(context.Background(), r.manifest(), nil, nil)
+			if n := spentAttempts("b"); n != 3 {
+				t.Errorf("%d attempts counted", n)
+			}
+			if c.checkpoint {
+				if err != nil || !bytes.Equal(v.image(size), r.body) || v.changes() != 2 {
+					t.Fatalf("not carried on: %v, %d LEBs written", err, v.changes())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "3 attempts") || v.changes() != 0 {
+				t.Fatalf("a fourth start: %v, %d LEBs written", err, v.changes())
+			}
+		})
 	}
 }

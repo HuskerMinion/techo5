@@ -120,7 +120,7 @@ func TestLevel(t *testing.T) {
 		{5, true, 10}, // 13 dimmed would be 2: kept at 10
 		{3, true, 8},  // already at or below 10: left as it is
 	} {
-		if got := level(c.percent, c.quiet, false, 0, false); got != c.want {
+		if got := level(c.percent, 16, c.quiet, false, 0, false); got != c.want {
 			t.Errorf("level(%d, quiet %v) = %d, want %d", c.percent, c.quiet, got, c.want)
 		}
 	}
@@ -143,7 +143,7 @@ func TestQuietAndAdaptiveTakeTheLower(t *testing.T) {
 		{100, false, false, 0.05, 16}, // never under the least visible level
 		{40, true, true, 0.1, 102},    // ringing
 	} {
-		if got := level(c.percent, c.quiet, true, c.frac, c.ringing); got != c.want {
+		if got := level(c.percent, 16, c.quiet, true, c.frac, c.ringing); got != c.want {
 			t.Errorf("level(%d%%, quiet %v, fraction %v, ringing %v) = %d, want %d",
 				c.percent, c.quiet, c.frac, c.ringing, got, c.want)
 		}

@@ -10,17 +10,35 @@ import (
 )
 
 func TestKernelPathsByBoard(t *testing.T) {
-	if p, err := kernelPaths(false, false, true); err != nil || p.Board != kernel.Cronos || p.Shipped != kernel.CronosDefault.Shipped {
+	if p, err := kernelPaths(false, false, true, false); err != nil || p.Board != kernel.Cronos || p.Shipped != kernel.CronosDefault.Shipped {
 		t.Fatalf("cronos: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(true, false, false); err != nil || p.Board != kernel.Athena {
+	if p, err := kernelPaths(false, false, false, true); err != nil || p.Board != kernel.Rook || p.Shipped != kernel.RookDefault.Shipped {
+		t.Fatalf("rook: %v, %v", p, err)
+	}
+	if p, err := kernelPaths(true, false, false, false); err != nil || p.Board != kernel.Athena {
 		t.Fatalf("athena: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(false, true, false); err != nil || p.Board != kernel.Skylight {
+	if p, err := kernelPaths(false, true, false, false); err != nil || p.Board != kernel.Skylight {
 		t.Fatalf("skylight: %v, %v", p, err)
 	}
-	if _, err := kernelPaths(false, false, false); err == nil {
+	if _, err := kernelPaths(false, false, false, false); err == nil {
 		t.Fatal("a board with no mainline kernel got paths")
+	}
+}
+
+// clear works on a cronos and a Spot back on 4.9, each with its own paths, and no other board.
+func TestKernelClearPathsByBoard(t *testing.T) {
+	if p, ok := clearPaths("cronos"); !ok || p.Board != kernel.Cronos {
+		t.Fatalf("cronos: %v, %v", p, ok)
+	}
+	if p, ok := clearPaths("rook"); !ok || p.Board != kernel.Rook || p.Dir != kernel.CronosDefault.Dir {
+		t.Fatalf("rook: %v, %v", p, ok)
+	}
+	for _, b := range []string{"athena", "checkers", "biscuit", ""} {
+		if _, ok := clearPaths(b); ok {
+			t.Fatalf("%q got clear paths", b)
+		}
 	}
 }
 
@@ -62,11 +80,15 @@ func TestKernelRestoreFlagsAreExclusive(t *testing.T) {
 // show the choice of 4.9), and no other board gets paths it did not have.
 func TestKernelStatusPathsOnCronosRunning49(t *testing.T) {
 	none := func() (kernel.Paths, error) { return kernel.Paths{}, errors.New("no mainline kernel") }
-	p, err := statusPaths(none, true)
+	p, err := statusPaths(none, "cronos")
 	if err != nil || p.Board != kernel.Cronos || p.Dir != kernel.CronosDefault.Dir {
 		t.Fatalf("cronos on 4.9: %v, %v", p, err)
 	}
-	if _, err := statusPaths(none, false); err == nil {
+	p, err = statusPaths(none, "rook")
+	if err != nil || p.Board != kernel.Rook || p.Dir != kernel.RookDefault.Dir {
+		t.Fatalf("rook on 4.9: %v, %v", p, err)
+	}
+	if _, err := statusPaths(none, "crown"); err == nil {
 		t.Fatal("a board with no mainline kernel got status paths")
 	}
 }

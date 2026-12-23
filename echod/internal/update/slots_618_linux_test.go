@@ -1,4 +1,4 @@
-//go:build linux && !dot && !spot && !panel
+//go:build linux && !dot && !panel
 
 package update
 
@@ -79,9 +79,9 @@ func newPairRig(t *testing.T, booted string, states map[string]string, active, f
 	}}
 	oldBuild, oldShipped := runningBuild, runningShipped
 	runningShipped = func() string { return "" }
-	oldSlot, oldTool, oldStore, oldDir, oldCronos, oldPrep, oldKrel := slotFile, slotctl, storeDir, rootfsDir, isCronosMainline, prepareKernel, runningKernel
+	oldSlot, oldTool, oldStore, oldDir, oldPair, oldPrep, oldKrel := slotFile, slotctl, storeDir, rootfsDir, onPair618, prepareKernel, runningKernel
 	slotFile, slotctl, storeDir, rootfsDir = slot, tool, st, filepath.Join(dir, "rootfs")
-	isCronosMainline = func() bool { return true }
+	onPair618 = func() (pair618Board, bool) { return cronosPair, true }
 	prepareKernel = func(slotDir, prev string) (bool, error) {
 		*rig.kernel = append(*rig.kernel, slotDir+" "+prev)
 		return true, *rig.prepErr
@@ -91,7 +91,7 @@ func newPairRig(t *testing.T, booted string, states map[string]string, active, f
 	t.Cleanup(func() {
 		runningBuild, runningShipped = oldBuild, oldShipped
 		arch, boardRootfs = arch0, board0
-		slotFile, slotctl, storeDir, rootfsDir, isCronosMainline, prepareKernel, runningKernel = oldSlot, oldTool, oldStore, oldDir, oldCronos, oldPrep, oldKrel
+		slotFile, slotctl, storeDir, rootfsDir, onPair618, prepareKernel, runningKernel = oldSlot, oldTool, oldStore, oldDir, oldPair, oldPrep, oldKrel
 	})
 	rig.calls = func() string {
 		b, _ := os.ReadFile(log)
@@ -152,7 +152,7 @@ func TestAPair618InstallIsRefusedBeforeAnythingIsFetched(t *testing.T) {
 		{"the running slot is on trial", "618b", map[string]string{"618": "good", "618b": "trial 2"}, "618b", nil, "not good"},
 		{"the running slot is bad", "618", map[string]string{"618": "bad"}, "618", nil, "not good"},
 		{"a switch is pending", "618", map[string]string{"618": "good", "618b": "good"}, "618b", nil, "pending"},
-		{"not a 6.18 Show 5", "618", map[string]string{"618": "good"}, "618", func(*pairRig) { isCronosMainline = func() bool { return false } }, "not a 2nd gen Show 5"},
+		{"not a 6.18 Show 5", "618", map[string]string{"618": "good"}, "618", func(*pairRig) { onPair618 = func() (pair618Board, bool) { return pair618Board{}, false } }, "not a 2nd gen Show 5"},
 		{"another board's key", "618", map[string]string{"618": "good"}, "618", func(*pairRig) { boardRootfs = "" }, "arm-cronos618"},
 	}
 	for _, c := range cases {
@@ -323,6 +323,116 @@ func TestAPair618InstallIsRefusedOnAKernelTrialOrFailedState(t *testing.T) {
 			}
 			if r.calls() != "" || len(*r.kernel) != 0 {
 				t.Fatalf("something ran: %q %q", r.calls(), *r.kernel)
+			}
+		})
+	}
+}
+
+// rookRig is newPairRig for an Echo Spot on 6.18: its own pair board and the arm-rook618 rootfs.
+func rookRig(t *testing.T, booted string, states map[string]string, active string) *pairRig {
+	t.Helper()
+	r := newPairRig(t, booted, states, active, "")
+	onPair618 = func() (pair618Board, bool) { return rookPair, true }
+	boardRootfs = "rook618"
+	r.m.Rootfs = map[string]Binary{"arm-rook618": r.m.Rootfs["arm-cronos618"]}
+	return r
+}
+
+func TestAPair618InstallOnASpotTakesTheRook618Rootfs(t *testing.T) {
+	if rookPair.key != "arm-rook618" || rookPair.kernel.Board != kernel.Rook || cronosPair.key != "arm-cronos618" || cronosPair.kernel.Board != kernel.Cronos {
+		t.Fatalf("pair boards: %+v, %+v", rookPair, cronosPair)
+	}
+	r := rookRig(t, "618", map[string]string{"618": "good"}, "618")
+	if err := pairInstallOK("618", "arm-rook618"); err != nil {
+		t.Fatalf("pairInstallOK(arm-rook618) on a 6.18 Spot: %v", err)
+	}
+	if err := installRootfs(context.Background(), r.m, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.calls(); !strings.HasPrefix(got, "install ") || strings.Count(got, "\n") != 0 {
+		t.Fatalf("slotctl ran: %q; want one install", got)
+	}
+	if len(*r.kernel) != 1 || !strings.HasSuffix((*r.kernel)[0], "/slots/618b 618") {
+		t.Fatalf("kernel prepared as %q", *r.kernel)
+	}
+}
+
+// A 6.18 Spot takes neither the cronos pair's rootfs nor the 4.9 Spot's, and a cronos not the Spot's.
+func TestAPair618InstallRefusesAnotherBoardsKey(t *testing.T) {
+	rookRig(t, "618", map[string]string{"618": "good"}, "618")
+	for _, key := range []string{"arm-cronos618", "arm-spot", "arm"} {
+		if err := pairInstallOK("618", key); err == nil || !strings.Contains(err.Error(), "takes the arm-rook618 rootfs") {
+			t.Fatalf("a 6.18 Spot offered %s: %v", key, err)
+		}
+	}
+	onPair618 = func() (pair618Board, bool) { return cronosPair, true }
+	if err := pairInstallOK("618", "arm-rook618"); err == nil || !strings.Contains(err.Error(), "takes the arm-cronos618 rootfs") {
+		t.Fatalf("a cronos offered arm-rook618: %v", err)
+	}
+}
+
+// On a Spot the kernel paths the pair reads are the Spot's: a rollback compares the other slot's
+// boot-rook.img sum, not a cronos one.
+func TestAPair618SpotRollBackComparesItsOwnImage(t *testing.T) {
+	const cur = "aaaa111122223333444455556666777788889999aaaabbbbccccddddeeeeffff"
+	const other = "bbbb111122223333444455556666777788889999aaaabbbbccccddddeeeeffff"
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"boot-rook.img", false}, {"boot-cronos.img", true}} {
+		rookRig(t, "618b", map[string]string{"618": "good", "618b": "good"}, "618b")
+		etc := filepath.Join(storeDir, "slots", "618", "etc", "techo5")
+		os.MkdirAll(etc, 0o755)
+		os.WriteFile(filepath.Join(etc, "kernel-release"), []byte("6.18.56-x\n"), 0o644)
+		os.WriteFile(filepath.Join(etc, "kernel-build"), []byte("4242\n"), 0o644)
+		k := filepath.Join(storeDir, "slots", "618", "usr", "share", "techo5", "kernel")
+		os.MkdirAll(k, 0o755)
+		os.WriteFile(filepath.Join(k, c.name+".sha256"), []byte(other+"  "+c.name+"\n"), 0o644)
+		runningShipped = func() string { return cur }
+		oldReboot := rollbackReboot
+		rollbackReboot = func() error { return nil }
+		err := RollBack(nil)
+		rollbackReboot = oldReboot
+		if c.want != (err == nil) {
+			t.Fatalf("%s: RollBack = %v, want a rollback %v", c.name, err, c.want)
+		}
+	}
+}
+
+// A return to 4.9 cut off after its mark: the update is refused before anything runs, and says the way out the
+// board has. Only the Show 5 has restore --to-6.18; a Spot is moved by the installer.
+func TestAPair618InstallAfterChoosing49NamesTheBoardsOwnWay(t *testing.T) {
+	const cmd618 = "restore --to-6.18"
+	for _, c := range []struct {
+		name string
+		rig  func(*testing.T) *pairRig
+		want string
+		not  string
+	}{
+		{"cronos", func(t *testing.T) *pairRig {
+			return newPairRig(t, "618", map[string]string{"618": "good"}, "618", "")
+		}, cmd618, "installer"},
+		{"rook", func(t *testing.T) *pairRig {
+			return rookRig(t, "618", map[string]string{"618": "good"}, "618")
+		}, "6.18 installer", cmd618},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := c.rig(t)
+			old := kernel.Default.Dir
+			kernel.Default.Dir = t.TempDir()
+			t.Cleanup(func() { kernel.Default.Dir = old })
+			if err := os.WriteFile(filepath.Join(kernel.Default.Dir, "chose-4.9"), []byte("the owner chose 4.9\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := installRootfs(context.Background(), r.m, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "restore --to-4.9` again") {
+				t.Fatalf("installRootfs: %v, want it to say %q and the way to finish", err, c.want)
+			}
+			if strings.Contains(err.Error(), c.not) {
+				t.Fatalf("installRootfs: %v, names %q, which is another board's", err, c.not)
+			}
+			if r.calls() != "" || len(*r.kernel) != 0 {
+				t.Fatalf("something ran: slotctl %q kernel %q", r.calls(), *r.kernel)
 			}
 		})
 	}

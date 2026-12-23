@@ -43,6 +43,9 @@
 #                                                          carry it
 #   inputs/modules.tar.gz                                  optional: a mainline kernel's lib/modules/<release>/extra
 #                                                          (tools/linux/cronos618); sets etc/techo5/kernel-release
+#   inputs/kernel-id.tar.gz                                optional: a mainline kernel without modules says which it
+#                                                          is (tools/linux/rook618): etc/techo5/kernel-release and
+#                                                          etc/techo5/kernel-build; not with modules.tar.gz
 #   inputs/apks312/*.apk                                   wpa_supplicant 2.9 + libssl1.1 + libcrypto1.1,
 #                                                          unless -W alpine
 set -e
@@ -266,6 +269,33 @@ if [ -f "$IN/inputs/modules.tar.gz" ]; then
 	fi
 	# The Wi-Fi regulatory database (wireless-regdb, ISC; its license is in usr/share/licenses): the kernel
 	# asks for it as firmware, and without it the world domain holds 5 GHz passive only.
+	for f in regulatory.db regulatory.db.p7s; do
+		[ -f "$R/lib/firmware/$f" ] || { echo "mkrootfs: $f is missing from lib/firmware (add the wireless-regdb package)" >&2; exit 1; }
+	done
+	[ -f "$R/usr/share/licenses/wireless-regdb/LICENSE" ] || { echo "mkrootfs: the wireless-regdb license is missing" >&2; exit 1; }
+fi
+
+# A mainline kernel without modules (inputs/kernel-id.tar.gz, tools/linux/rook618: the Echo Spot on 6.18, whose
+# Wi-Fi and Bluetooth drivers are built in): the root says which kernel it is for, etc/techo5/kernel-release and
+# etc/techo5/kernel-build (one line each), which the 6.18 init checks against the running kernel. Nothing else
+# comes from the tarball, and there is no module tree to index. Absent: nothing happens.
+if [ -f "$IN/inputs/kernel-id.tar.gz" ]; then
+	say "kernel id (inputs/kernel-id.tar.gz)"
+	[ ! -f "$IN/inputs/modules.tar.gz" ] || { echo "mkrootfs: inputs/kernel-id.tar.gz and inputs/modules.tar.gz do not go together" >&2; exit 1; }
+	kid=$(tar -tzf "$IN/inputs/kernel-id.tar.gz" | sed 's|^\./||' | grep -v '/$' | LC_ALL=C sort | tr '\n' ' ')
+	[ "$kid" = "etc/techo5/kernel-build etc/techo5/kernel-release " ] ||
+		{ echo "mkrootfs: inputs/kernel-id.tar.gz must hold exactly etc/techo5/kernel-release and etc/techo5/kernel-build (has: $kid)" >&2; exit 1; }
+	mkdir -p "$R/etc/techo5"
+	for f in kernel-release kernel-build; do
+		v=$(tar -xzOf "$IN/inputs/kernel-id.tar.gz" "etc/techo5/$f" 2>/dev/null || tar -xzOf "$IN/inputs/kernel-id.tar.gz" "./etc/techo5/$f")
+		[ "$(printf '%s\n' "$v" | grep -c '')" = 1 ] || { echo "mkrootfs: etc/techo5/$f is not one line" >&2; exit 1; }
+		case "$f" in
+		kernel-release) printf '%s\n' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+[-A-Za-z0-9._+]*' ;;
+		kernel-build) printf '%s\n' "$v" | grep -Eqx '[0-9]+' ;;
+		esac || { echo "mkrootfs: etc/techo5/$f is not a kernel $f: $v" >&2; exit 1; }
+		printf '%s\n' "$v" > "$R/etc/techo5/$f"
+		chmod 644 "$R/etc/techo5/$f"
+	done
 	for f in regulatory.db regulatory.db.p7s; do
 		[ -f "$R/lib/firmware/$f" ] || { echo "mkrootfs: $f is missing from lib/firmware (add the wireless-regdb package)" >&2; exit 1; }
 	done

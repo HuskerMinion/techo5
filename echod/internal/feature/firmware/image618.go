@@ -57,7 +57,7 @@ func (u *Firmware) imageEntityList() []esphome.Entity {
 }
 
 // setNotice puts the text of the update card (a consent card, the D1 sentence, a refusal) with the opt-in
-// space report on the notice sensor and into the failure line the on-device pages read.
+// space report on the notice sensor in Home Assistant. The device's own pages don't show it.
 func (u *Firmware) setNotice(text string) {
 	_, report := update.MigrationNotice()
 	if report != "" && text != "" {
@@ -97,11 +97,11 @@ func (u *Firmware) imageChoice(verb string, err error) {
 func (u *Firmware) Consent(mode string) {
 	offer, ok := update.CurrentMigrationOffer()
 	if !ok || offer.Mode != mode {
-		u.setNotice(update.ErrNoOffer.Error()[len("update: "):])
+		u.setNotice(strings.TrimPrefix(update.ErrNoOffer.Error(), "update: "))
 		return
 	}
 	if err := update.GrantMigrationConsent(offer.Mode, offer.ID); err != nil {
-		u.setNotice(err.Error()[len("update: "):])
+		u.setNotice(strings.TrimPrefix(err.Error(), "update: "))
 		return
 	}
 	u.Install(context.Background())
@@ -123,6 +123,6 @@ func (u *Firmware) consentNeeded(found update.Manifest, err error) bool {
 		listener(false, 0, "consent", found.Version, need.Offer.Text)
 	}
 	u.publish(found)
-	u.setNotice(err.Error()[len("update: "):])
+	u.setNotice(strings.TrimPrefix(err.Error(), "update: "))
 	return true
 }

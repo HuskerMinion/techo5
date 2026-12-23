@@ -561,7 +561,7 @@ func TestExtractSubprocessClosesInheritedAndExtraNetpollFDs(t *testing.T) {
 	img := buildSyntheticFireOSTar(t, "biscuit")
 	slowSrc := &slowFirstReadAt{
 		r:     bytes.NewReader(img),
-		delay: 240 * time.Millisecond, // > 2x the 100ms ReceiveAndStage idle timeout
+		delay: 2400 * time.Millisecond, // > 2x the 1 s idle timeout below, which leaves a busy machine time to start the child
 	}
 
 	rootDir := filepath.Join(t.TempDir(), "extract-root")
@@ -669,7 +669,7 @@ func TestExtractSubprocessClosesInheritedAndExtraNetpollFDs(t *testing.T) {
 	}()
 
 	stageDir := filepath.Join(t.TempDir(), "stage")
-	res, err := extractproto.ReceiveAndStageWithTimeouts(outR, stageDir, nil, 100*time.Millisecond, 500*time.Millisecond)
+	res, err := extractproto.ReceiveAndStageWithTimeouts(outR, stageDir, nil, time.Second, 2*time.Second)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = parentRange.Close()
