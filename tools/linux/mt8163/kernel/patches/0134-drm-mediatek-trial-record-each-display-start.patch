@@ -222,7 +222,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	if (!priv->data->late_mutex)
  		mtk_mutex_enable(mtk_crtc->mutex);
  
-@@ -660,6 +850,9 @@
+@@ -662,6 +852,9 @@
  	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
  	struct mtk_drm_private *priv = crtc->dev->dev_private;
  
@@ -232,7 +232,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
  		mtk_crtc_ddp_config(crtc, NULL);
-@@ -845,6 +1038,9 @@
+@@ -847,6 +1040,9 @@
  	drm_crtc_wait_one_vblank(crtc);
  
  	drm_crtc_vblank_off(crtc);

@@ -3066,6 +3066,9 @@ def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     assert ".late_mutex = true" in drv[start:drv.index("};", start)]
     assert "if (!priv->data->late_mutex)\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in c_function(rel["mtk_crtc.c"], "mtk_crtc_ddp_hw_init")
     assert rel["mtk_crtc.c"].count("mtk_mutex_enable(") == 2
+    # after a failed CRTC start the mutex has no clock: leave it alone
+    ready = rel["mtk_crtc.c"].split("\nvoid mtk_crtc_output_ready(", 1)[1].split("\n}\n", 1)[0]
+    assert "if (priv->data->late_mutex && mtk_crtc->enabled)\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
     assert "mtk_crtc_output_ready(dsi->encoder.crtc);\n\tmtk_dsi_start(dsi);" in c_function(rel["mtk_dsi.c"], "mtk_output_dsi_enable")
     crtc = (patched / base / "mtk_crtc.c").read_text()
     down = c_function(crtc, "mtk_crtc_atomic_disable")
