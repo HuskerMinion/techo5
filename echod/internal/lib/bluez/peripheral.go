@@ -274,7 +274,7 @@ func (p *Peripheral) EnablePairing() error {
 	needRetry := false
 	defer func() {
 		if needRetry {
-			p.retryDisablePairable()
+			retryDisablePairable(p.conn, p.adapter)
 		}
 	}()
 
@@ -302,7 +302,7 @@ func (p *Peripheral) EnablePairing() error {
 
 	rollbackAdapter := func() {
 		rbCtx, rbCancel := context.WithTimeout(context.Background(), dbusCallTimeout)
-		if p.tryDisablePairableLocked(rbCtx) {
+		if tryDisablePairableLocked(rbCtx, p.conn, p.adapter) {
 			needRetry = true
 		}
 		rbCancel()
@@ -437,14 +437,14 @@ func (p *Peripheral) DisablePairing() {
 	}
 	p.mu.Unlock()
 
-	needRetry := p.tryDisablePairableLocked(ctx)
+	needRetry := tryDisablePairableLocked(ctx, p.conn, p.adapter)
 	cancel()
 	pairingMu.Unlock()
 
 	if !needRetry {
 		return
 	}
-	p.retryDisablePairable()
+	retryDisablePairable(p.conn, p.adapter)
 }
 
 func removeActivePeripheralAgentLocked(path dbus.ObjectPath) {
@@ -493,15 +493,15 @@ func isPairableSetUncertain(err error) bool {
 	return de.Name == "org.freedesktop.DBus.Error.NoReply" || de.Name == "org.freedesktop.DBus.Error.Timeout"
 }
 
-// tryDisablePairableLocked attempts to turn Pairable off on p.adapter if no holder or
+// tryDisablePairableLocked attempts to turn Pairable off on adapter if no holder or
 // Discoverable session is active. Must be called with pairingMu held; returns true when disabling
 // failed and the caller should run retryDisablePairable after releasing pairingMu.
-func (p *Peripheral) tryDisablePairableLocked(ctx context.Context) bool {
-	if pairableHolders[p.adapter] > 0 || adapterDiscoverable[p.adapter] > 0 {
+func tryDisablePairableLocked(ctx context.Context, conn *dbus.Conn, adapter dbus.ObjectPath) bool {
+	if pairableHolders[adapter] > 0 || adapterDiscoverable[adapter] > 0 {
 		return false
 	}
-	if err := disableAdapterPairableLocked(ctx, p.conn.Object(service, p.adapter)); err != nil {
-		slog.Warn("bluez: could not turn adapter pairable off, retrying", "adapter", p.adapter, "err", err)
+	if err := disableAdapterPairableLocked(ctx, conn.Object(service, adapter)); err != nil {
+		slog.Warn("bluez: could not turn adapter pairable off, retrying", "adapter", adapter, "err", err)
 		return true
 	}
 	return false
@@ -527,28 +527,30 @@ func disableAdapterPairableLocked(ctx context.Context, adapter dbus.BusObject) e
 	return nil
 }
 
-func (p *Peripheral) retryDisablePairable() {
+// retryDisablePairable tries again to turn Pairable off on adapter, a few times here and then in the
+// background. Must be called without pairingMu.
+func retryDisablePairable(conn *dbus.Conn, adapter dbus.ObjectPath) {
 	retries := disablePairableRetries
 	delay := disablePairableRetryDelay
 	for attempt := 0; attempt < retries; attempt++ {
 		time.Sleep(delay)
 		pairingMu.Lock()
-		if pairableHolders[p.adapter] > 0 || adapterDiscoverable[p.adapter] > 0 {
+		if pairableHolders[adapter] > 0 || adapterDiscoverable[adapter] > 0 {
 			pairingMu.Unlock()
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
-		err := disableAdapterPairableLocked(ctx, p.conn.Object(service, p.adapter))
+		err := disableAdapterPairableLocked(ctx, conn.Object(service, adapter))
 		cancel()
 		pairingMu.Unlock()
 		if err == nil {
 			return
 		}
-		slog.Warn("bluez: retry turning adapter pairable off failed", "adapter", p.adapter, "attempt", attempt+1, "err", err)
+		slog.Warn("bluez: retry turning adapter pairable off failed", "adapter", adapter, "attempt", attempt+1, "err", err)
 	}
 	// Still failing after synchronous retries (for example, bluetoothd restarting or hci0 reset).
-	// Hand off to a bounded background retry on a fresh bus connection (Close may close p.conn).
-	schedulePairableCleanup(p.adapter)
+	// Hand off to a bounded background retry on a fresh bus connection (Close may close conn).
+	schedulePairableCleanup(adapter)
 }
 
 func schedulePairableCleanup(adapterPath dbus.ObjectPath) {

@@ -858,7 +858,8 @@ HTTP.
   a Spot with a Boneco H400 through the Boneco integration; the Show has not made an LE connection yet.
   Tried on an Echo Dot 5th gen with a Xiaomi Flower Care plant sensor, whose battery Home Assistant
   reads over a connection; the scan goes on during and after it, and Wi-Fi was unaffected. The older
-  Dots scan only, with no switch. Pairing through the Dot 5th gen is offered but has not been tried.
+  Dots scan only, with no switch. Pairing through the Dot 5th gen was tried with a Philips Hue
+  Bluetooth bulb through the Philips Hue BLE integration.
 - **Bluetooth, the rest of it.** A phone playing to the device has one volume, the device's: its
   volume slider moves the device's volume, and the device's buttons and Home Assistant move the
   slider (night volume still caps a raise from the phone), unless **Bluetooth sets the volume** is

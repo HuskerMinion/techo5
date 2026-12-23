@@ -38,6 +38,7 @@ const (
 // resumes is what a track's fetches again have been: the quick failures in a row, and when each of
 // the recent ones was.
 type resumes struct {
+	url    string // what is fetched, for safeErr
 	tries  int
 	recent []time.Time
 }
@@ -95,19 +96,19 @@ func resume(ctx context.Context, live bool, err error, ran time.Duration, r *res
 		r.tries = 0
 	}
 	if r.tries >= resumeTries {
-		slog.Warn("media: the live stream would not come back; giving up", "tries", r.tries, "err", err)
+		slog.Warn("media: the live stream would not come back; giving up", "tries", r.tries, "err", safeErr(err, r.url))
 		return false
 	}
 	now := time.Now()
 	r.recent = slices.DeleteFunc(r.recent, func(at time.Time) bool { return now.Sub(at) >= resumeCapWindow })
 	if len(r.recent) >= resumeCap {
-		slog.Warn("media: the live stream keeps ending; giving up", "times", len(r.recent), "within", resumeCapWindow, "err", err)
+		slog.Warn("media: the live stream keeps ending; giving up", "times", len(r.recent), "within", resumeCapWindow, "err", safeErr(err, r.url))
 		return false
 	}
 	r.recent = append(r.recent, now)
 	wait := resumeWaits[r.tries]
 	r.tries++
-	slog.Warn("media: the live stream dropped; fetching it again", "after", wait, "try", r.tries, "ran", ran.Round(time.Second), "err", err)
+	slog.Warn("media: the live stream dropped; fetching it again", "after", wait, "try", r.tries, "ran", ran.Round(time.Second), "err", safeErr(err, r.url))
 	select {
 	case <-ctx.Done():
 		return false

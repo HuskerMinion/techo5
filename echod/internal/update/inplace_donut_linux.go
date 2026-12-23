@@ -11,8 +11,8 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // same, since the store has no room to spool it beside the new slot.
 //
 // Its store is UBIFS with zlib, where an update of 45.7 MB of files was measured at 23.7 MB of flash and the
-// whole tree works out at 55 in 100: crumpetRatio stands in for the three quarters fsRatio takes elsewhere,
-// which leaves the second update without room by its own count.
+// whole tree works out at 55 in 100: crumpetRatio stands in for the ubifsRatio fsRatio takes elsewhere, since
+// its store is the tightest of all and its second update has little to spare.
 func init() { inPlaceForCrumpet(layout.Crumpet()) }
 
 const crumpetRatio = 0.6

@@ -48,13 +48,12 @@ var (
 	// (inplace_donut_linux.go). A variable so a test can stand on one.
 	deltaBoard = archSuffix == "-cannoli" || archSuffix == "-brownie"
 
-	// fsRatio is what a byte of file data takes on the filesystem holding path: about two thirds on
-	// UBIFS, which compresses (measured 12-18: 63.4 MB of flash for a 93 MB tree, rounded up here), and
-	// the whole byte elsewhere. A hook for tests.
+	// fsRatio is what a byte of file data takes on the filesystem holding path: ubifsRatio on UBIFS,
+	// which compresses, and the whole byte elsewhere. A hook for tests.
 	fsRatio = func(path string) float64 {
 		var s syscall.Statfs_t
 		if err := syscall.Statfs(path, &s); err == nil && uint32(s.Type) == ubifsMagic {
-			return 0.75
+			return ubifsRatio
 		}
 		return 1
 	}
@@ -87,8 +86,16 @@ var (
 const (
 	ubifsMagic = 0x24051905
 
+	// ubifsRatio is what a byte of a delta's files is taken to take on UBIFS. Measured on a Dot 5: 44.5 MB
+	// written took 20.1 to 22.8 MB (0.45 to 0.51), nearly all of it echod, so this is a fifth above the most.
+	// It was 0.75, which refused deltas that had room twice over (techo5-dot#167).
+	ubifsRatio = 0.625
+
 	// deltaPerFile is the room a file takes beyond its bytes: its inode and the last block, roughly.
 	deltaPerFile = 4 << 10
+	// deltaPerLink is the room a file linked from the running slot takes: a directory entry, and its inode
+	// written again for the new link.
+	deltaPerLink = 512
 
 	// buildingSuffix marks a slot a delta build has started in (slots/<x>.building), so a start of
 	// the daemon after a power cut can tell a half-built slot from anything else without a state file.
@@ -358,12 +365,12 @@ var (
 )
 
 // deltaNeed is what the build is taken to need on the store, conservatively: the bytes it writes at
-// this filesystem's measure (fsRatio: three quarters on UBIFS, measured at about half on the Dot 5),
-// the largest blob spooled beside its file, a little per file, what one sync interval may hold reserved
+// this filesystem's measure (fsRatio: ubifsRatio on UBIFS, measured at about half on the Dot 5), the
+// largest blob spooled beside its file, a little per file (hardly any for one that is linked), what one sync interval may hold reserved
 // uncompressed before it is written, and the margin left for the unit's own state.
 func deltaNeed(path string, plan *delta.Plan, spool int64) int64 {
-	files := int64(plan.Fetched + plan.Copied + plan.Linked)
-	return int64(float64(plan.WriteBytes)*fsRatio(path)) + spool + files*deltaPerFile + deltaSyncEvery + slotMargin
+	files := int64(plan.Fetched+plan.Copied)*deltaPerFile + int64(plan.Linked)*deltaPerLink
+	return int64(float64(plan.WriteBytes)*fsRatio(path)) + spool + files + deltaSyncEvery + slotMargin
 }
 
 // deltaWhere decides where the build goes, and is the rule that keeps the previous release:
