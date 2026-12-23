@@ -197,7 +197,13 @@ func TestARealtimeTurn(t *testing.T) {
 
 	pcm := []int16{1, 2, 3, 4, 5, 6}
 	s.events <- realtime.Event{Kind: realtime.Heard, Text: " what time is it "}
+	s.events <- realtime.Event{Kind: realtime.Saying, Text: "It is"}
+	evsBeforeAudio := g.waitPosted(t, evReplyProgress)
+	if got := evsBeforeAudio[len(evsBeforeAudio)-1].text; got != "It is" {
+		t.Fatalf("first transcript fragment: %q", got)
+	}
 	s.events <- realtime.Event{Kind: realtime.Audio, PCM: pcm, Rate: 24000}
+	s.events <- realtime.Event{Kind: realtime.Saying, Text: " noon."}
 	s.events <- realtime.Event{Kind: realtime.Said, Text: "It is noon. Anything else?"}
 	s.events <- realtime.Event{Kind: realtime.Done}
 	evs := g.waitPosted(t, evRunEnd)
@@ -206,7 +212,7 @@ func TestARealtimeTurn(t *testing.T) {
 		kinds = append(kinds, e.kind)
 	}
 	// A question at the end opens no listening: the next turn would not know what it was.
-	want := []eventKind{evHeard, evStreamAudio, evReplyText, evStreamEnd, evRunEnd}
+	want := []eventKind{evHeard, evReplyProgress, evStreamAudio, evReplyProgress, evReplyProgress, evReplyText, evStreamEnd, evRunEnd}
 	if len(kinds) != len(want) {
 		t.Fatalf("posted %v, want %v", kinds, want)
 	}
@@ -215,11 +221,12 @@ func TestARealtimeTurn(t *testing.T) {
 			t.Fatalf("posted %v, want %v", kinds, want)
 		}
 	}
-	if evs[0].text != "what time is it" || evs[2].text != "It is noon. Anything else?" {
+	if evs[0].text != "what time is it" || evs[3].text != "It is noon." ||
+		evs[4].text != "It is noon. Anything else?" || evs[5].text != "It is noon. Anything else?" {
 		t.Errorf("%+v", evs)
 	}
-	if got := binary.LittleEndian.Uint16(evs[1].audio); len(evs[1].audio) == 0 || got > 10 {
-		t.Errorf("audio not brought to the voice rate: %v", evs[1].audio)
+	if got := binary.LittleEndian.Uint16(evs[2].audio); len(evs[2].audio) == 0 || got > 10 {
+		t.Errorf("audio not brought to the voice rate: %v", evs[2].audio)
 	}
 
 	// Stopped: closed at once, and its time counted.
@@ -236,6 +243,24 @@ func TestARealtimeTurn(t *testing.T) {
 	_ = g.r.Start("")
 	if s2 := g.waitDial(t); s2 == s {
 		t.Fatal("the same session")
+	}
+}
+
+// Progress updates the screen but leaves final replies, activity and audio timing to evReplyText.
+func TestRealtimeReplyProgress(t *testing.T) {
+	c := &conversation{phase: phaseReplying}
+	c.turnEvent(event{kind: evReplyProgress, text: "Grüße"})
+	if c.shown.Reply != "Grüße" {
+		t.Fatalf("first fragment missing: %q", c.shown.Reply)
+	}
+	c.turnEvent(event{kind: evReplyProgress, text: "Grüße aus Deutschland."})
+	if c.shown.Reply != "Grüße aus Deutschland." || c.phase != phaseReplying {
+		t.Fatalf("progress changed the reply or phase: %+v", c.shown)
+	}
+	c.phase = phaseIdle
+	c.turnEvent(event{kind: evReplyProgress, text: "late fragment"})
+	if c.shown.Reply != "Grüße aus Deutschland." {
+		t.Fatalf("late fragment replaced the finished reply: %q", c.shown.Reply)
 	}
 }
 
