@@ -37,6 +37,8 @@ cd techo5
 The installer talks to the unit with [edl](https://github.com/bkerler/edl) by bkerler. Put the version I used
 in its own Python environment:
 
+On Debian or Ubuntu, run `sudo apt install python3-venv` first.
+
 ```
 python3 -m venv ~/edl-venv
 . ~/edl-venv/bin/activate

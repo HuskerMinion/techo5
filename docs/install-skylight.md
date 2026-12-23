@@ -104,7 +104,7 @@ If it doesn't show up, add the ESPHome integration by hand with the Skylight's a
 | `--installer`, `--boot`, `--store` | Your own images, all three together. See [tools/linux/skylight/README.md](../tools/linux/skylight/README.md). |
 | `--resume` | Picks up after the install stopped on the unit before writing anything. |
 
-With `--release`, an old release may not know the last two options. `--let-home-assistant-add` needs
+An old `--release` may not know `--for-someone-else` or `--let-home-assistant-add`. `--let-home-assistant-add` needs
 v1.6.44 or later.
 
 A download that fails its checksum is tried once more. If it fails again, the error says how many bytes
@@ -167,7 +167,7 @@ rkdeveloptool rd
 | Where it stopped | What to do |
 | --- | --- |
 | On the computer, before the install | Nothing was written. Fix what it says and run it again. |
-| On the Skylight, before writing | It restarts into Android as it was. Fix what the installer says, then run it again with `--resume`. |
+| On the Skylight, before writing | It restarts into Android as it was. Fix what the installer says, then run it again with `--resume` and the same `--name`, `--wifi` and other options as before. |
 | On the Skylight, after writing began | It stays on the installer screen and doesn't restart. Leave it plugged in. Its micro-USB port is a root shell (USB serial). [Open an issue](https://github.com/HuskerMinion/techo5/issues) with what the screen says. The way back is the backup. |
 
 ## Firmware the installer doesn't know
@@ -180,7 +180,7 @@ from `adb shell getprop ro.build.fingerprint`. Don't edit the installer's list t
 ## The way back
 
 `restore/RESTORE.txt` in the backup folder has these steps with your unit's numbers. Reading the eMMC in
-Loader mode works, and other projects have written these units this way. You need
+Loader mode works, and other projects have written these units this way. Writing it back hasn't been tried on this model yet. You need
 `rkdeveloptool` and the Skylight in Loader mode: unplug the power, hold Volume down and plug the power
 back in. `rkdeveloptool ld` should list it as Loader. On Windows the Rockusb device needs a WinUSB
 driver, for example with Zadig.
