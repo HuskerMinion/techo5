@@ -286,12 +286,10 @@ type Display struct {
 	dashScrollFor string       // the dashboard it is scrolled on
 	dashDrag      drawnDrag    // a finger moving on the drawn dashboard
 	dashAdjust    dashAdjusting
-	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, roomF a finger on
-	// it, and roomsAsked whether the dashboard was asked for last frame: when it is put away, the page
-	// starts again from the first room (drawn_rooms.go).
+	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, and roomF a finger
+	// on it (drawn_rooms.go).
 	rooms       roomsView
 	roomF       roomFinger
-	roomsAsked  bool
 	dashColor   *dashboard.LightColor // the color sheet, while it is up
 	dashMedia   *mediaSheet           // the media sheet, while it is up
 	dashClimate *climateSheet         // the thermostat sheet, while it is up
