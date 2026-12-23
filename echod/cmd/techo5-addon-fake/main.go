@@ -149,7 +149,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	// audio.play (audio1) and its audio.state, on every family.
 	d.audio = &fakeAudio{d: d}
 	s.Audio = d.audio.stream
-	s.AudioDelay = fakeAudioDelay
+	s.AudioDelay = d.audio.delay
 	// The name bar says the name the add-on's catalog entry gives it; the fake has only its id.
 	// Assigned before s.Open starts accepting so request/draw goroutines never race on them.
 	d.id, d.name = m.ID, m.ID
@@ -638,6 +638,7 @@ const help = `the keyboard's commands:
   radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT
                         drive the fake built-in radio and send radio.state (radio.control)
   audio hold|release    something else takes the speaker from the add-on's audio.play stream, or gives it back (audio.state)
+  audio delay MS        the output's delay changes, as when a jack is plugged in (audio.state)
   voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
   voice audio           the reply's audio has reached the speaker (while replying; sends replying with audio: true)
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts

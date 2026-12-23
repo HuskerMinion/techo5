@@ -152,6 +152,12 @@ func Get() *Host {
 // back: a paused player that keeps audio.sock open must not keep what it displaced suspended.
 const audioIdle = 3 * time.Second
 
+// audioDelay is how long what an audio.play add-on's stream has been read takes to be heard: the add-on
+// audio ring, the speaker's own buffers and what the path adds after them.
+func audioDelay() time.Duration {
+	return panelRingFrames*time.Second/speaker.Rate + speaker.OutputLatency + speaker.Get().LateBy()
+}
+
 func newHost(dir string, root func() string, allowed func(uint32) bool, d *device) *Host {
 	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{},
 		grants: func() []addons.APIGrant { return nil }, names: func() map[string]string { return nil },
@@ -163,7 +169,9 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	h.srv.Audio = func(ctx context.Context, id string, r io.Reader, held func(bool)) {
 		runPanelAudio(ctx, id, r, nil, audioIdle, held)
 	}
-	h.srv.AudioDelay = panelRingFrames*time.Second/speaker.Rate + speaker.OutputLatency
+	h.srv.AudioDelay = audioDelay
+	// Not on the write loop, which emits: telling an add-on writes to its socket.
+	speaker.Get().OnLate.Listen(func(struct{}) { go h.srv.AudioDelayChanged() })
 	h.ha = newHALink()
 	h.srv.HA = h.ha
 	timer.Get().Owned.Listen(h.timerEvent)
