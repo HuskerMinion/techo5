@@ -573,6 +573,9 @@ On the page:
   one playing, as on the drawn dashboard, so every grouped speaker follows.
 - A tile shows what you asked for at once, then whatever Home Assistant says. Tile backgrounds from
   Tessera are drawn as tints, in the device's own colors.
+- A reading on a tinted background draws its icon, graph and bar in that background's color. A light
+  that is on is drawn in its own color, its `rgb_color` or the warmth of its white, and a binary sensor
+  that is on has an outline.
 - A tile too low for its icon above its words, on a grid of many rows, has its words beside the icon.
 - A tap beside the tiles, where there is none, starts a voice turn while **Tap on the clock** is
   *Assist*, as a tap on the clock does.
