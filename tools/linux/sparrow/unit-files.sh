@@ -12,6 +12,7 @@
 # Needs debugfs (e2fsprogs) and python3. Writes:
 #
 #   <outdir>/modules/wlan_drv_gen4_mt7668.ko   the MT7668 Wi-Fi driver for Lenovo's 4.4.95 kernel
+#   <outdir>/modules/btmtksdio.ko              its Bluetooth half, when the system has it
 #   <outdir>/amp_hiz.bin, amp_init.bin, mic_init.bin   the amplifier and microphone ADC tables
 #                                                (oem-tables.py, from the OEM app)
 #   <outdir>/silence.wav                         8 s of silence: the amplifier wants I2S clocks running
@@ -33,6 +34,15 @@ debugfs -R "dump $ko $OUT/modules/wlan_drv_gen4_mt7668.ko" "$SYS" >/dev/null 2>&
 grep -qa 'vermagic=4.4.95+ ' "$OUT/modules/wlan_drv_gen4_mt7668.ko" ||
 	{ echo "unit-files: the driver in $SYS is not for the 4.4.95+ kernel" >&2; exit 1; }
 say "Wi-Fi driver: $(wc -c < "$OUT/modules/wlan_drv_gen4_mt7668.ko") bytes"
+
+bt=/system/lib/modules/4.4.95+/kernel/drivers/misc/mediatek/connectivity/bt/mt76xx/sdio/btmtksdio.ko
+debugfs -R "dump $bt $OUT/modules/btmtksdio.ko" "$SYS" >/dev/null 2>&1
+if grep -qa 'vermagic=4.4.95+ ' "$OUT/modules/btmtksdio.ko" 2>/dev/null; then
+	say "Bluetooth driver: $(wc -c < "$OUT/modules/btmtksdio.ko") bytes"
+else
+	rm -f "$OUT/modules/btmtksdio.ko"
+	say "no Bluetooth driver for the 4.4.95+ kernel in $SYS: no Bluetooth"
+fi
 
 apk=/app/com.google.android.things.sparrow.oem/app.apk
 debugfs -R "dump $apk $work/oem.apk" "$OEM" >/dev/null 2>&1

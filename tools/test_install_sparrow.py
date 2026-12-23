@@ -202,7 +202,8 @@ class Install(unittest.TestCase):
         apk = io.BytesIO()
         with zipfile.ZipFile(apk, 'w') as z:
             z.writestr('classes.dex', ts.make_dex(tables))
-        self.stock = ext4(t, 'system', {ins.KO: self.ko, '/system/build.prop': b'ro.product=sparrow\n'}, size=8 * MiB)
+        self.bt = b'\x7fELFbt vermagic=4.4.95+ SMP preempt' + bytes(3000)
+        self.stock = ext4(t, 'system', {ins.KO: self.ko, ins.BT_KO: self.bt, '/system/build.prop': b'ro.product=sparrow\n'}, size=8 * MiB)
         oem = ext4(t, 'oem', {ins.OEM_APK: apk.getvalue()})
         self.store = os.path.join(t, 'store.img')
         with open(self.store, 'wb') as f:
@@ -279,6 +280,7 @@ class Install(unittest.TestCase):
         self.assertEqual(got['settings/name'], b'Kitchen\n')
         self.assertTrue(ins.valid_api_key(got['settings/psk'].decode().strip()))
         self.assertEqual(got['lenovo/modules/wlan_drv_gen4_mt7668.ko'], self.ko)
+        self.assertEqual(got['lenovo/modules/btmtksdio.ko'], self.bt)
         self.assertEqual(got['lenovo/amp_init.bin'], bytes([0x03, 0x02, 0x01, 0x11]))
         self.assertIn('lenovo/silence.wav', got)
         # misc: slot a first, with its tries; b below it
@@ -308,6 +310,16 @@ class Install(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), '1', r.stderr)
         with open(os.path.join(self.tmp, 'unpacked', 'lenovo', 'modules', 'wlan_drv_gen4_mt7668.ko'), 'rb') as f:
             self.assertEqual(f.read(), self.ko)
+
+    def test_a_system_without_the_bluetooth_driver_still_installs(self):
+        self.assertIsNone(ins.stock_bluetooth(self.store))
+        other = os.path.join(self.tmp, 'other.img')
+        with open(other, 'wb') as f:
+            f.write(self.stock.replace(b'bt vermagic=4.4.95+ ', b'bt vermagic=4.4.22+ '))
+        self.assertIsNone(ins.stock_bluetooth(other))
+        with open(other, 'wb') as f:
+            f.write(self.stock)
+        self.assertEqual(ins.stock_bluetooth(other), self.bt)
 
     def test_a_dry_run_writes_nothing(self):
         h = hashlib.sha256(rd(self.emmc)).hexdigest()

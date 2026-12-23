@@ -84,11 +84,27 @@ before anything is written:
 | File | From |
 | --- | --- |
 | `modules/wlan_drv_gen4_mt7668.ko` | stock `system_a`, the build that goes with `boot_a`'s kernel (`system_b`'s differs) |
+| `modules/btmtksdio.ko` | the same `system_a`: the chip's Bluetooth half; without it the clock runs without Bluetooth |
 | `amp_hiz.bin`, `amp_init.bin`, `mic_init.bin` | Lenovo's OEM app on `oem_a`, through `oem-tables.py` (11, 1666 and 46 register writes) |
 | `silence.wav` | made here: the amplifier wants I2S clocks running while its tables go in |
 
 The Wi-Fi firmware and `mixer_paths_0.xml` stay on `vendor_a`, mounted as they are. `i2cseq.c`
 plays a table over I2C as the OEM app does.
+
+## Bluetooth
+
+The stock kernel has no Bluetooth stack, only MediaTek's driver for the chip's Bluetooth half
+(`btmtksdio.ko`, `/dev/stpbt`). `build-bt-modules.sh` builds the stack for it as modules, as the Echo
+Dot 3's; `rootfs-from-release.sh` puts them in `/lib/modules/4.4.95+/extra` from
+`build/sparrow-bt-modules`, and `t5_bt_stack_modules` loads them once `wlan0` is up. `btbridge` then
+puts the chip behind `hci0`.
+
+This kernel has MODVERSIONS, so a module loads only if every symbol it imports has the kernel's own
+version. Lenovo's published source is older than the kernel on the clock: with the clock's configuration
+and `bt-modules/vmacache-seqnum-64bit.patch` all of them agree, and the build stops if one does not
+(`check-modules.py`, against `bt-modules/stock-symvers.txt`, read from `boot_a`). The Bluetooth code
+itself is CIP's 4.4 tree's, which still gets security fixes, as on the Dot 3s. The kernel is 64-bit,
+the root filesystem 32-bit.
 
 ## Building
 
