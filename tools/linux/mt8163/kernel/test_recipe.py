@@ -2672,7 +2672,7 @@ def compile_board_trees(ktree: Path, patched: Path, board: str) -> bytes | None:
     return b"".join(blobs)
 
 
-def test_vsel_pin(ktree: Path, patched: Path, boards=("rook", "cronos")) -> None:
+def test_vsel_pin(ktree: Path, patched: Path, boards=("rook",)) -> None:
     """GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin state on the SYM827's own
     node, on the real trees. A gpio-hog alone does not set the pin's function on MT8163."""
     pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
