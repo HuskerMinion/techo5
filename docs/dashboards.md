@@ -427,6 +427,59 @@ The simplest way to get a good drawn dashboard is to make one for it: in Home As
 from the table above. Then pick it in **Dashboard to show**. A card's visibility can hide it on
 narrow screens, so one dashboard can show more on a phone than on the Show.
 
+### A room at a time (Spot)
+
+With **On-device dashboard layout** set to **Rooms** (the device's **Configuration** card, or the setup
+page's **Screen** tab; **Cards** is the page of cards above), the Spot draws a drawn dashboard one
+room at a time, on a page that never scrolls. Each section of a sections view that has a **heading**
+card is a room. What goes where comes from the kind
+of card, not its order:
+
+| In the section | On the Spot |
+|---|---|
+| The heading card | The room's name, at the top. A tap lists the rooms, with how many lights each has on; a tap on one opens it. |
+| The heading's badges with no action | The line under the name: each badge's icon and what it shows (its state, its name, or both, as its content says). |
+| The heading's badges with an action (a tap, a hold or a double tap that is not *Nothing*) | Round buttons, up to four, lit while their entity is on. A tap does the badge's tap action; a hold or a double tap does nothing yet. |
+| Tiles directly in the section | The big tile in the middle, one at a time: ‹ › or a swipe across it goes to the next. A tap does its tap. The dial along the rim sets its level (a light's brightness, a cover's position, a thermostat's temperature, a fan's speed or a player's volume): slide a finger along the rim and let go to set it. A light follows while you turn (about every half second), so you can watch the room change; everything else gets its level once, when you let go. |
+| The first grid (or horizontal stack) | A row of small tiles, three at a time; a swipe across them goes to the next three. |
+| The section's background (*Background* in the section's settings) | The room's ground: its color over the page at its opacity, as Home Assistant draws it, whatever skin is worn. Without a color, the page's card color. |
+| A card's visibility | Kept: a card Home Assistant hides, by an entity's state, a number, the time of day or the weekday, is not there on the device either. A condition about the person signed in (user, location) does not hide anything, as the device signs in as nobody in particular. |
+| Anything else | Left out here, so a graph or a markdown card can stay on the dashboard for the browser. |
+
+Badge and section visibility work as in Home Assistant. A badge for a CO₂ level that is shown only
+while it is high appears on the Spot only then. A badge or a tile whose tap is *Toggle* on a scene
+turns the scene on, as in Home Assistant.
+
+The page opens on the room whose heading is the name of the device's own area in Home Assistant
+(ignoring case, spaces and punctuation), or on the first room. When the dashboard is put away, it
+opens there again next time. The pill at the foot opens the ring menu, as a long press does. A
+dashboard without any section with a heading is drawn as cards.
+
+```yaml
+type: sections
+sections:
+  - cards:
+      - type: heading
+        heading: Office
+        badges:
+          - entity: sensor.office_temperature
+          - entity: binary_sensor.office_occupied
+          - entity: scene.office_focus
+            icon: mdi:target
+            tap_action:
+              action: toggle
+      - type: tile
+        entity: light.office_overhead
+      - type: tile
+        entity: light.office_desk
+      - type: grid
+        cards:
+          - type: tile
+            entity: scene.office_evening
+          - type: tile
+            entity: switch.office_fan
+```
+
 ## Setting up Streamed
 
 Streamed needs **dashcast**, a small server that runs a headless Chrome next to Home Assistant. It
@@ -573,6 +626,9 @@ On the page:
   one playing, as on the drawn dashboard, so every grouped speaker follows.
 - A tile shows what you asked for at once, then whatever Home Assistant says. Tile backgrounds from
   Tessera are drawn as tints, in the device's own colors.
+- A reading on a tinted background draws its icon, graph and bar in that background's color. A light
+  that is on is drawn in its own color, its `rgb_color` or the warmth of its white, and a binary sensor
+  that is on has an outline.
 - A tile too low for its icon above its words, on a grid of many rows, has its words beside the icon.
 - A tap beside the tiles, where there is none, starts a voice turn while **Tap on the clock** is
   *Assist*, as a tap on the clock does.

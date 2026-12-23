@@ -84,6 +84,8 @@ func fakeRegistries(t *testing.T, asked *[]string) *httptest.Server {
 			*asked = append(*asked, kind)
 			var result any
 			switch kind {
+			case "config/area_registry/list":
+				result = []map[string]any{{"area_id": "hall", "name": "Hall", "floor_id": nil, "icon": nil}}
 			case "config/device_registry/list":
 				result = devices
 			case "config/entity_registry/list":
@@ -202,5 +204,29 @@ func TestTheDisplayListingGivesPrecisions(t *testing.T) {
 	got := Precisions(display.Entities)
 	if len(got) != 2 || got["sensor.price"] != 3 || got["sensor.volts"] != 0 {
 		t.Errorf("precisions %v", got)
+	}
+}
+
+// Which area a device is in needs the areas and the devices, and no more: AreasAndDevices does not read
+// the entity listing (or the floors), which in a large house is by far the biggest answer.
+func TestAreasAndDevicesReadsOnlyThose(t *testing.T) {
+	var asked []string
+	srv := fakeRegistries(t, &asked)
+	defer srv.Close()
+	c := &Client{acc: access{URL: srv.URL, Token: "secret"}}
+	live, err := c.OpenLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	areas, devices, err := live.AreasAndDevices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"config/area_registry/list", "config/device_registry/list"}; !slices.Equal(asked, want) {
+		t.Errorf("asked for %v, want %v", asked, want)
+	}
+	if len(areas) != 1 || areas[0].ID != "hall" || areas[0].Name != "Hall" || len(devices) != 2 || devices[0].Area != "hall" {
+		t.Errorf("areas %+v, devices %d", areas, len(devices))
 	}
 }

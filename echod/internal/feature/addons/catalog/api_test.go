@@ -1601,6 +1601,57 @@ func TestAudioPlayVersion(t *testing.T) {
 	}
 }
 
+// nowplaying (nowplaying1) goes only with audio.play, requires api1, audio1 and nowplaying1, and is
+// skipped by devices built before nowplaying1 rather than refusing the catalog.
+func TestNowPlayingVersion(t *testing.T) {
+	playing := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapAudioPlay, addonapi.CapNowPlaying)
+		v.Requires = append(v.Requires, addonapi.LevelAudio1, addonapi.LevelNowPlaying1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		v.MinTECHO5["dot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	playing(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a nowplaying version on show, spot and dot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no nowplaying1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelAudio1} },
+		"nowplaying1 without nowplaying": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapNowPlaying })
+		},
+		"nowplaying without audio.play": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapAudioPlay })
+			v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelNowPlaying1}
+		},
+	} {
+		c := valid()
+		a := meals()
+		playing(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device before nowplaying1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelNowPlaying1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where nowplaying1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where nowplaying1 is unknown as %+v", a)
+	}
+}
+
 // video.stream (videostream1) requires screen, panel and video.stream (with api1, screen1, panel1
 // and videostream1), is refused without panel, and is skipped by devices built before videostream1.
 func TestVideoStreamVersion(t *testing.T) {

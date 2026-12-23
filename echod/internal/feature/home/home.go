@@ -1168,7 +1168,7 @@ const (
 	DLNAName    = "DLNA"
 )
 
-// Receiver is whether a received track's name is one of the receivers'.
+// Receiver is whether a received track's name is one of the receivers', or an add-on's (media.AddonPrefix).
 func Receiver(from string) bool {
-	return from == AirPlayName || from == SpotifyName || from == DLNAName
+	return from == AirPlayName || from == SpotifyName || from == DLNAName || strings.HasPrefix(from, media.AddonPrefix)
 }

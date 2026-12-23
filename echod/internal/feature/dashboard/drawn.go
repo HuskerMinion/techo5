@@ -242,8 +242,11 @@ type Element struct {
 // Drawn is the page as it stands.
 type Drawn struct {
 	Sections []Section
-	Theme    Theme
-	Problem  string
+	// Rooms is the page a room at a time, while Dashboard as is Rooms and the dashboard has any (a
+	// section with a heading card); empty, the page is drawn as Sections.
+	Rooms   []Room
+	Theme   Theme
+	Problem string
 	// Connect is a Problem that is the device having no access to Home Assistant: the screen offers
 	// the way to the setup page's Connect to Home Assistant with it (#567).
 	Connect bool
@@ -273,6 +276,11 @@ type needs struct {
 type forecastWant struct{ entity, kind string }
 
 func (w forecastWant) key() string { return w.entity + "|" + w.kind }
+
+// roomSource is a source that can be drawn a room at a time: one of Home Assistant's dashboards.
+type roomSource interface {
+	rooms(l look) []Room
+}
 
 // look is everything a source draws from.
 type look struct {
@@ -314,12 +322,18 @@ type session struct {
 	f   *Feature
 	src source
 
-	mu       sync.Mutex
-	live     *hass.Live
-	stopped  bool
+	mu      sync.Mutex
+	live    *hass.Live
+	stopped bool
+	// renewed is closed, and a new one made, each time live changes or the session stops: what a call
+	// waiting for a connection waits on (liveFor).
+	renewed  chan struct{}
 	states   map[string]hass.LiveEntity
 	rendered map[int]string
 	pending  map[string]pending
+	// levels is the entities whose level callLevel is seeing to, each with the newest level asked and
+	// not yet sent (nil for none).
+	levels   map[string]*levelAsk
 	history  map[string][]point
 	graphs   map[string]int // entity to hours shown, for trimming its history
 	pictures map[string]shot
@@ -693,7 +707,7 @@ func (f *Feature) SetLevel(a Adjust, v float64) {
 		return
 	}
 	// A player's volume says nothing about whether it is playing: the tile keeps that.
-	s.call(a.Entity, domain, service, data, &pending{value: a.Label(v), on: v > a.Min, keepOn: a.Kind == "volume",
+	s.callLevel(a.Entity, levelAsk{domain, service, data}, &pending{value: a.Label(v), on: v > a.Min, keepOn: a.Kind == "volume",
 		kind: a.Kind, level: v})
 	// Drawn again once the hold is over, so a level Home Assistant never confirmed does not stay on the
 	// bar until something else redraws the page.
@@ -712,6 +726,204 @@ func (s *session) call(entity, domain, service string, data map[string]any, p *p
 	s.callVia(entity, domain, service, data, p, nil)
 }
 
+// levelAsk is a level call: the service and what it is given.
+type levelAsk struct {
+	domain, service string
+	data            map[string]any
+}
+
+// renew wakes whatever waits for the connection to change (liveFor). s.mu is held.
+func (s *session) renew() {
+	if s.renewed != nil {
+		close(s.renewed)
+		s.renewed = nil
+	}
+}
+
+// liveEnded is whether a connection has ended; a variable so that a test, whose connections are not
+// real ones, can end one.
+var liveEnded = func(l *hass.Live) bool {
+	select {
+	case <-l.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// liveFor is the session's connection now, for a call to go on: one that has ended is waited past, for
+// the one run opens next, for as long as wait. Nil once the session is closed, or with none in time.
+func (s *session) liveFor(wait time.Duration) *hass.Live {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		if s.stopped {
+			s.mu.Unlock()
+			return nil
+		}
+		if s.renewed == nil {
+			s.renewed = make(chan struct{})
+		}
+		live, renewed := s.live, s.renewed
+		s.mu.Unlock()
+		if live != nil && !liveEnded(live) {
+			return live
+		}
+		select {
+		case <-renewed:
+		case <-timer.C:
+			return nil
+		}
+	}
+}
+
+// dropLevel lets go of a level that waits to be sent to an entity a tap's service is now called for, when
+// the tap is about the same thing (outdates): sent after the tap, it would undo it, a light tapped off
+// coming back on. A level already on its way to Home Assistant cannot be called back; the tap follows it.
+// With s.mu held.
+func (s *session) dropLevel(service string, data map[string]any) {
+	for _, entity := range targets(data) {
+		if ask := s.levels[entity]; ask != nil && outdates(service, data, *ask) {
+			s.levels[entity] = nil // the entry stays: callLevel's loop is still running for it
+		}
+	}
+}
+
+// targets is the entities a service's data names: one, or a list as a card's own target gives it.
+func targets(data map[string]any) []string {
+	switch v := data["entity_id"].(type) {
+	case string:
+		return []string{v}
+	case []string:
+		return v
+	case []any:
+		var out []string
+		for _, e := range v {
+			if id, ok := e.(string); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// outdates is whether calling service with data settles what the waiting level was to set: turning the
+// entity off or over, moving a cover, or setting the same level some other way. A color for a light or a
+// pause for a player leaves the brightness or the volume waiting, which is still wanted.
+func outdates(service string, data map[string]any, waiting levelAsk) bool {
+	switch service {
+	case "toggle", "turn_off", "open_cover", "close_cover", "stop_cover":
+		return true
+	case "turn_on":
+		if waiting.service == "turn_off" {
+			return true // slid to nothing, then tapped on
+		}
+		for _, k := range []string{"brightness", "brightness_pct", "percentage"} {
+			if _, has := data[k]; has {
+				return true
+			}
+		}
+		return false
+	}
+	return service == waiting.service
+}
+
+// dropPendingLevel stops showing a level that will not come to be. What a tap has asked of the entity
+// since is the tap's, and stays. With s.mu held.
+func (s *session) dropPendingLevel(entity string) {
+	if s.pending[entity].kind != "" {
+		delete(s.pending, entity)
+	}
+}
+
+// callLevel is call for a level: one call to an entity's level at a time, and only the newest asked
+// since waiting behind it. A dial sends its level as it turns, and calls each on a goroutine of its
+// own can reach Home Assistant in either order: an older level landing last would leave the light
+// where the finger had already left it, and the levels in between are past by the time they could go.
+// Each call goes on the connection of the moment (liveFor), not the one there was when the first was
+// asked: one that ended under a waiting level is followed by the next, and once the session is closed
+// what was waiting is let go. A level stays in s.levels until the moment it is sent, so that a tap can
+// let go of it (dropLevel).
+func (s *session) callLevel(entity string, ask levelAsk, p *pending) {
+	s.mu.Lock()
+	live := s.live
+	s.asked(entity, p)
+	_, busy := s.levels[entity]
+	now := !busy && live != nil && !liveEnded(live) // sent at once, on live
+	if live != nil {
+		if s.levels == nil {
+			s.levels = map[string]*levelAsk{}
+		}
+		s.levels[entity] = &ask
+		if now {
+			s.levels[entity] = nil
+		}
+	}
+	s.mu.Unlock()
+	s.publish()
+	if live == nil || busy {
+		return
+	}
+	go func() {
+		for {
+			wait := tapWait(ask.domain, ask.service)
+			conn := live
+			if !now {
+				if conn, ask = s.nextLevel(entity, ask); conn == nil {
+					return
+				}
+			}
+			now = false
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			err := callService(conn, ctx, ask.domain, ask.service, ask.data)
+			cancel()
+			s.mu.Lock()
+			done := s.levels[entity] == nil
+			if done {
+				delete(s.levels, entity)
+				if err != nil {
+					s.dropPendingLevel(entity)
+				}
+			}
+			s.mu.Unlock()
+			if err != nil {
+				slog.Warn("dashboard: a level failed", "service", ask.domain+"."+ask.service, "err", err)
+				s.publish()
+			}
+			if done {
+				return
+			}
+		}
+	}()
+}
+
+// nextLevel waits for a connection for the level waiting to go to entity, and takes that level to be
+// sent on it: the newest by then. No connection when there is nothing to send: a tap let go of the level
+// meanwhile, or none came in time. last is the level sent before it, or the first of all.
+func (s *session) nextLevel(entity string, last levelAsk) (*hass.Live, levelAsk) {
+	conn := s.liveFor(tapWait(last.domain, last.service))
+	s.mu.Lock()
+	next := s.levels[entity]
+	if next != nil && conn != nil {
+		s.levels[entity] = nil
+		s.mu.Unlock()
+		return conn, *next
+	}
+	delete(s.levels, entity)
+	if next != nil {
+		s.dropPendingLevel(entity)
+	}
+	s.mu.Unlock()
+	if next != nil {
+		// Closed, or no connection in time.
+		slog.Info("dashboard: a level was not sent, with no connection", "service", next.domain+"."+next.service)
+		s.publish()
+	}
+	return nil, last
+}
+
 // callService runs a service on Home Assistant; a variable so that a test can see what a tap asks for,
 // and when, without a Home Assistant.
 var callService = func(live *hass.Live, ctx context.Context, domain, service string, data map[string]any) error {
@@ -723,6 +935,7 @@ var callService = func(live *hass.Live, ctx context.Context, domain, service str
 func (s *session) callVia(entity, domain, service string, data map[string]any, p *pending, route func() string) {
 	s.mu.Lock()
 	live := s.live
+	s.dropLevel(service, data)
 	s.asked(entity, p)
 	s.mu.Unlock()
 	s.publish()
@@ -761,6 +974,7 @@ func (s *session) close() {
 
 	s.mu.Lock()
 	s.stopped = true
+	s.renew()
 	live := s.live
 	if s.soon != nil {
 		s.soon.Stop()
@@ -841,6 +1055,7 @@ func (s *session) once() error {
 		return nil
 	}
 	s.live = live
+	s.renew()
 	s.mu.Unlock()
 
 	lctx, lcancel := context.WithTimeout(ctx, 30*time.Second)
@@ -1092,8 +1307,9 @@ func (s *session) followPrecision(subscribing, conn context.Context, live *hass.
 // publish rebuilds the page from what has arrived, and says there is something new to draw.
 func (s *session) publish() {
 	s.mu.Lock()
-	sections := s.src.sections(look{states: s.states, rendered: s.rendered, history: s.history, pictures: s.pictures,
-		precision: s.precision, width: s.width, ha: s.ha, forecasts: s.forecasts, now: time.Now()})
+	lk := look{states: s.states, rendered: s.rendered, history: s.history, pictures: s.pictures,
+		precision: s.precision, width: s.width, ha: s.ha, forecasts: s.forecasts, now: time.Now()}
+	sections := s.src.sections(lk)
 	for i := range sections {
 		for j := range sections[i].Blocks {
 			b := &sections[i].Blocks[j]
@@ -1106,6 +1322,18 @@ func (s *session) publish() {
 		}
 	}
 	s.view.Sections = sections
+	s.view.Rooms = nil
+	if r, ok := s.src.(roomSource); ok && hasRooms && config.Get().Dashboard.AsRooms() {
+		s.view.Rooms = r.rooms(lk)
+		for i := range s.view.Rooms {
+			room := &s.view.Rooms[i]
+			for _, tiles := range [][]Tile{room.Modes, room.Big, room.Small} {
+				for k := range tiles {
+					s.pendingOn(&tiles[k])
+				}
+			}
+		}
+	}
 	s.view.Version++
 	if s.hold != nil && s.ready() {
 		s.hold = nil

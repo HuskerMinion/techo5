@@ -83,6 +83,7 @@ type paint struct {
 	// slideshow photo while drawing a dashboard whose skin asks for a slideshow background.
 	dashTiles     []dashTile
 	dashContent   int
+	roomsAt       roomShown // the rooms page where it was last drawn (drawn_rooms.go), under zmu
 	bigTiles      bool
 	nameBelow     bool
 	dashSlideshow *image.RGBA

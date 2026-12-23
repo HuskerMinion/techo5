@@ -61,6 +61,7 @@ type Host struct {
 
 	mu            sync.Mutex
 	entities      map[string]*addonEntities // by add-on id
+	tracks        map[string]*track         // what each audio.play add-on says it plays (nowplaying.go)
 	releasedCombo time.Time                 // when the last volume-combo press ended a screen hold
 
 	turnMu     sync.Mutex
@@ -159,7 +160,7 @@ func audioDelay() time.Duration {
 }
 
 func newHost(dir string, root func() string, allowed func(uint32) bool, d *device) *Host {
-	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{},
+	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{}, tracks: map[string]*track{},
 		grants: func() []addons.APIGrant { return nil }, names: func() map[string]string { return nil },
 		icons: func() map[string]string { return nil }, noDrawer: func() map[string]bool { return nil }}
 	d.host = h
@@ -167,7 +168,9 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	h.srv.FetchImage = fetchImage
 	// Not silenced in quiet hours, unlike a panel's: the night volume holds it, as it does music.
 	h.srv.Audio = func(ctx context.Context, id string, r io.Reader, held func(bool)) {
-		runPanelAudio(ctx, id, r, nil, audioIdle, held)
+		pa := newPanelAudio(nil)
+		pa.tell, pa.track = held, h.track(id)
+		pa.run(ctx, r, audioIdle)
 	}
 	h.srv.AudioDelay = audioDelay
 	// Not on the write loop, which emits: telling an add-on writes to its socket.
@@ -261,6 +264,7 @@ func (h *Host) Removed(id string) {
 	h.mu.Lock()
 	delete(h.entities, id)
 	h.mu.Unlock()
+	h.dropTrack(id)
 	if hasScreen() {
 		// Its folders are the owner's choice for it alone: a later install starts without them.
 		if err := libraries.Get().UnassignAddon(id); err != nil {

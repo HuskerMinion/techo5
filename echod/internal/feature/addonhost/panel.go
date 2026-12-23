@@ -283,6 +283,10 @@ type panelAudio struct {
 	lastRender time.Time
 	closed     bool
 
+	// track is audio.play's: what the add-on says it plays, which follows who has the speaker, and whose
+	// silence holds the stream back (nowplaying.go). nil for a panel's audio.
+	track *track
+
 	space chan struct{}
 }
 
@@ -322,6 +326,10 @@ func newPanelAudio(quiet func() bool) *panelAudio {
 func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool, idle time.Duration, tell func(bool)) {
 	pa := newPanelAudio(quiet)
 	pa.tell = tell
+	pa.run(ctx, r, idle)
+}
+
+func (pa *panelAudio) run(ctx context.Context, r io.Reader, idle time.Duration) {
 	var mu sync.Mutex // attached and reads, between this loop and the idle timer
 	attached, draining := false, false
 	reads := 0
@@ -353,6 +361,8 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 		pa.mu.Lock()
 		pa.held, pa.paused = false, false
 		pa.mu.Unlock()
+		// Within the lock: audio that comes just now takes the speaker after this, not before.
+		pa.track.quiet(false)
 		// A hold that came between the check above and the detach was told; nothing will lift it now
 		// the stream is off the stack, so the add-on is told it is not held.
 		told = true
@@ -362,6 +372,7 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 		pa.mu.Lock()
 		pa.closed = true
 		pa.mu.Unlock()
+		defer pa.track.quiet(true)
 		defer pa.report()
 		mu.Lock()
 		defer mu.Unlock()
@@ -413,7 +424,9 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 			reads++ // a timer that already fired is for the read before
 			if !attached {
 				attached = true
+				pa.track.adopt()
 				attachPanelAudio(pa)
+				pa.track.look()
 			}
 			mu.Unlock()
 			if !draining {
@@ -491,7 +504,7 @@ func (pa *panelAudio) Render(_ uint64, out []int16) {
 func (pa *panelAudio) drain(out []int16, silentOnly bool) {
 	silent := silentOnly || (pa.quiet != nil && pa.quiet())
 	pa.mu.Lock()
-	if pa.held || pa.paused {
+	if pa.held || pa.paused || (pa.track != nil && pa.track.silenced.Load()) {
 		silent = true
 	}
 	gain := pa.gainVal
@@ -537,6 +550,7 @@ func (pa *panelAudio) Suspend() {
 	pa.held = true
 	pa.mu.Unlock()
 	pa.report()
+	pa.track.look()
 }
 
 func (pa *panelAudio) Resume() {
@@ -546,9 +560,12 @@ func (pa *panelAudio) Resume() {
 	pa.mu.Unlock()
 	pa.report()
 	if !closed {
-		speaker.Get().Attach(pa)
+		resumePanelAudio(pa)
 	}
+	pa.track.look()
 }
+
+var resumePanelAudio = func(pa *panelAudio) { speaker.Get().Attach(pa) }
 
 // Duck lowers the stream. An audio.play add-on set to pause under a turn is held instead, as the
 // device's own stream is (media.Stream.Duck).

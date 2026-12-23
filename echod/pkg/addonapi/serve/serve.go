@@ -133,6 +133,8 @@ type Device interface {
 	// about the add-on's own media only, never what else plays. The device tells the server when it may
 	// have changed (MediaChanged) and when it ends (MediaEnded).
 	MediaStatus(id string) addonapi.MediaState
+	// NowPlaying takes what an audio.play add-on says it plays, already checked; the zero value clears it.
+	NowPlaying(id string, n addonapi.NowPlaying) error
 	// The voice is not asked: the device tells the server each state of its voice as it changes (Voice).
 }
 
@@ -215,6 +217,7 @@ type Server struct {
 	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
 	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
+	trackMu   sync.Mutex // serializes nowplaying.set and the drop of a track on disconnect
 	wakeMu    sync.Mutex // serializes wake.register, wake.unregister, and disconnect Drop calls
 
 	logs logLimit
@@ -232,13 +235,14 @@ func chown(path string, uid int) error { return os.Lchown(path, uid, uid) }
 
 // addon is one add-on's socket and everything the server holds for it, guarded by the server's mu.
 type addon struct {
-	grant  Grant
-	ln     net.Listener
-	dir    string
-	conns  map[*conn]bool
-	nextID uint64
-	ctx    context.Context
-	cancel context.CancelFunc
+	grant     Grant
+	ln        net.Listener
+	dir       string
+	conns     map[*conn]bool
+	trackConn *conn // the connection of the last nowplaying.set; under mu
+	nextID    uint64
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	strikes []time.Time
 	banned  time.Time
@@ -248,6 +252,7 @@ type addon struct {
 
 	soundAt    time.Time
 	events     bucket
+	tracks     bucket                   // nowplaying.set
 	states     bucket                   // every entity's sets together
 	sets       map[string]*bucket       // each entity's
 	shown      map[string]string        // each entity's last state, as JSON, so one set again is not sent on
@@ -307,11 +312,11 @@ type addon struct {
 	audioMs   int        // the delay_ms it told; under audioMu
 }
 
-// pending is a call waiting for the add-on's reply: a command's, or a settings test's, which is
-// answered by its own op and held to its own length.
+// pending is a call waiting for the add-on's reply, and the op that answers it: command.reply,
+// settings.reply or transport.reply.
 type pending struct {
-	ch   chan addonapi.CommandReply
-	test bool
+	ch chan addonapi.CommandReply
+	op string
 }
 
 // ErrRoot is a grant for an add-on that runs as root, which the API never serves: a root shell
@@ -475,6 +480,7 @@ func (s *Server) newAddon(g Grant) *addon {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &addon{grant: g, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
 		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
+		tracks:     bucket{rate: addonapi.NowPlayingSetsPerSecond, burst: addonapi.NowPlayingSetBurst},
 		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
 		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
 		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
@@ -763,6 +769,7 @@ func (c *conn) close() {
 			c.s.libraryDrop(c.a)
 			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
+			c.s.nowPlayingDrop(c.a)
 			c.s.volumeDrop()
 		}
 	})
@@ -819,7 +826,8 @@ func (c *conn) reader() {
 		// messages that never parse costs the add-on its rate as much as one of good ones.
 		allowed := c.tokens.take(c.s.Now())
 		big := n > addonapi.MaxMessage && n <= addonapi.MaxImageMessage &&
-			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle) || c.a.grant.Has(addonapi.CapScreenSkin))
+			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle) || c.a.grant.Has(addonapi.CapScreenSkin) ||
+				c.a.grant.Has(addonapi.CapNowPlaying))
 		if big {
 			// One at a time: wait for the last to be answered before reading this one.
 			_ = c.nc.SetReadDeadline(time.Time{})
@@ -867,9 +875,9 @@ func (c *conn) reader() {
 		}
 		var req addonapi.Request
 		err = addonapi.Unmarshal(b, &req)
-		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame && req.Op != addonapi.OpSkinFile)) {
+		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame && req.Op != addonapi.OpSkinFile && req.Op != addonapi.OpNowPlayingSet)) {
 			done()
-			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put, turn.frame and skin.file may be longer", addonapi.MaxMessage))
+			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put, turn.frame, skin.file and nowplaying.set may be longer", addonapi.MaxMessage))
 			c.s.strike(c.a)
 			continue
 		}

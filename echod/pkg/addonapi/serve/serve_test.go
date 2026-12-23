@@ -31,9 +31,11 @@ type fakeDevice struct {
 	fired     []string
 	entities  map[string]any
 	media     []string
-	settings  map[string]any
-	status    addonapi.MediaState
-	plays     int
+
+	nowPlaying []addonapi.NowPlaying
+	settings   map[string]any
+	status     addonapi.MediaState
+	plays      int
 
 	failEntity error
 	timerDelay time.Duration
@@ -139,6 +141,13 @@ func (d *fakeDevice) Media(id, op string, p addonapi.MediaPlay) (string, error) 
 	d.status = addonapi.MediaState{Media: media, Kind: p.Kind, State: addonapi.MediaBuffering}
 	return media, nil
 }
+func (d *fakeDevice) NowPlaying(id string, n addonapi.NowPlaying) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nowPlaying = append(d.nowPlaying, n)
+	return nil
+}
+
 func (d *fakeDevice) MediaStatus(string) addonapi.MediaState {
 	d.mu.Lock()
 	defer d.mu.Unlock()

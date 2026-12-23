@@ -43,6 +43,8 @@ var needs = map[string]string{
 	addonapi.OpMediaResume:        addonapi.CapMedia,
 	addonapi.OpMediaStop:          addonapi.CapMedia,
 	addonapi.OpMediaStatus:        addonapi.CapMedia,
+	addonapi.OpNowPlayingSet:      addonapi.CapNowPlaying,
+	addonapi.OpTransportReply:     addonapi.CapNowPlaying,
 	addonapi.OpRadioList:          addonapi.CapRadioControl,
 	addonapi.OpRadioPlay:          addonapi.CapRadioControl,
 	addonapi.OpRadioStop:          addonapi.CapRadioControl,
@@ -142,7 +144,7 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		if utf8.RuneCountInString(r.Text) > addonapi.MaxAnswer {
 			return nil, addonapi.Errorf(addonapi.CodeTooLarge, "an answer is at most %d characters", addonapi.MaxAnswer)
 		}
-		if !s.answer(c.a, r.Call, false, r) {
+		if !s.answer(c.a, r.Call, addonapi.OpCommandReply, r) {
 			return nil, bad("no command is waiting for call %d", r.Call)
 		}
 		return nil, nil
@@ -155,8 +157,39 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		if utf8.RuneCountInString(r.Text) > addonapi.MaxTestAnswer {
 			return nil, addonapi.Errorf(addonapi.CodeTooLarge, "a test's answer is at most %d characters", addonapi.MaxTestAnswer)
 		}
-		if !s.answer(c.a, r.Call, true, addonapi.CommandReply(r)) {
+		if !s.answer(c.a, r.Call, addonapi.OpSettingsReply, addonapi.CommandReply(r)) {
 			return nil, bad("no test is waiting for call %d", r.Call)
+		}
+		return nil, nil
+
+	case addonapi.OpNowPlayingSet:
+		var n addonapi.NowPlaying
+		if err := args(req, &n); err != nil {
+			return nil, err
+		}
+		// The names are a file's tags, shown on the screen and to Home Assistant: cleaned, not refused.
+		for _, v := range []*string{&n.Source, &n.Title, &n.Artist, &n.Album} {
+			*v = addonapi.StripHidden(*v)
+		}
+		if err := checkNowPlaying(n); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		ok := c.a.tracks.take(s.Now())
+		s.mu.Unlock()
+		if !ok {
+			s.strike(c.a)
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "nowplaying.set at most %d times a second", addonapi.NowPlayingSetsPerSecond)
+		}
+		return nil, s.nowPlayingSet(c, n)
+
+	case addonapi.OpTransportReply:
+		var r addonapi.TransportReply
+		if err := args(req, &r); err != nil {
+			return nil, err
+		}
+		if !s.answer(c.a, r.Call, addonapi.OpTransportReply, addonapi.CommandReply{Call: r.Call, OK: r.OK}) {
+			return nil, bad("no transport command is waiting for call %d", r.Call)
 		}
 		return nil, nil
 
@@ -721,10 +754,10 @@ func (s *Server) Awake() bool {
 
 // answer hands a reply to the call waiting for it, when it is a call of that kind: a command's reply
 // cannot answer a settings test, which is held to a shorter answer, nor the other way round.
-func (s *Server) answer(a *addon, call uint64, test bool, r addonapi.CommandReply) bool {
+func (s *Server) answer(a *addon, call uint64, op string, r addonapi.CommandReply) bool {
 	s.mu.Lock()
 	p, ok := a.calls[call]
-	ok = ok && p.test == test
+	ok = ok && p.op == op
 	if ok {
 		delete(a.calls, call)
 	}
@@ -776,7 +809,7 @@ func (s *Server) first(id string) (*addon, *conn) {
 
 // ask sends an event to the add-on's first connection and waits for its reply, as a command or a test
 // does, until ctx ends.
-func (s *Server) ask(ctx context.Context, id, event string, test bool, data func(call uint64) any) (addonapi.CommandReply, error) {
+func (s *Server) ask(ctx context.Context, id, event, op string, data func(call uint64) any) (addonapi.CommandReply, error) {
 	a, c := s.first(id)
 	if c == nil {
 		return addonapi.CommandReply{}, errNotRunning(id)
@@ -785,7 +818,7 @@ func (s *Server) ask(ctx context.Context, id, event string, test bool, data func
 	s.mu.Lock()
 	a.nextCall++
 	call := a.nextCall
-	a.calls[call] = &pending{ch: ch, test: test}
+	a.calls[call] = &pending{ch: ch, op: op}
 	s.mu.Unlock()
 	c.send(addonapi.Event{Event: event, Data: mustJSON(data(call))})
 	select {
@@ -840,7 +873,7 @@ func (s *Server) Command(ctx context.Context, id, name string, args map[string]a
 		c.send(addonapi.Event{Event: addonapi.EventCommand, Data: mustJSON(addonapi.CommandEvent{Command: name, Args: args, From: from})})
 		return "", nil
 	}
-	r, err := s.ask(ctx, id, addonapi.EventCommand, false, func(call uint64) any {
+	r, err := s.ask(ctx, id, addonapi.EventCommand, addonapi.OpCommandReply, func(call uint64) any {
 		return addonapi.CommandEvent{Call: call, Command: name, Args: args, From: from}
 	})
 	if err != nil {
@@ -865,7 +898,7 @@ func (s *Server) Test(ctx context.Context, id string, values map[string]any) (bo
 	if !g.Has(addonapi.CapSettings) || g.Settings == nil || !g.Settings.Test {
 		return false, "", addonapi.Errorf(addonapi.CodeDenied, "the add-on %s has no settings test", id)
 	}
-	r, err := s.ask(ctx, id, addonapi.EventSettingsTest, true, func(call uint64) any {
+	r, err := s.ask(ctx, id, addonapi.EventSettingsTest, addonapi.OpSettingsReply, func(call uint64) any {
 		return addonapi.SettingsTest{Call: call, Values: values}
 	})
 	if err != nil {
