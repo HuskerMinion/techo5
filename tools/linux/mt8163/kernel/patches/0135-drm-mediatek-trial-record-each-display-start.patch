@@ -5,10 +5,10 @@ Subject: [PATCH] drm/mediatek: trial kernels record each display start
 Only with CONFIG_TECHO5_PIN_REPORT, which only trial kernels have.
 trial_record has the registers and times of the last start, of the stop
 before it and of the first start after boot. trial_reset resets the path
-before a start, trial_oldstop stops the path first, as before. A release
-kernel has none of it.
+before a start, trial_noreset leaves out the full DSI reset, trial_vact is
+VACT_NL before and after it. A release kernel has none of it.
 
-Origin: TECHO5 checkers 6.18 screen trials 1 to 4 (2026-12-22)
+Origin: TECHO5 checkers 6.18 screen trials 1 to 5 (2026-12-22)
 Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 ---
 --- a/drivers/gpu/drm/mediatek/mtk_crtc.c
@@ -21,7 +21,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #include <linux/mailbox_controller.h>
  #include <linux/of.h>
  #include <linux/pm_runtime.h>
-@@ -338,6 +339,231 @@
+@@ -337,6 +338,230 @@
  }
  #endif
  
@@ -30,7 +30,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 + * Trial kernels only. trial_record: read = the record of this start and of the
 + * stop before it; write = take a live set.
 + */
-+#define TRIAL_REGS	14
++#define TRIAL_REGS	15
 +struct mtk_trial_set {
 +	u64 t;
 +	u32 v[TRIAL_REGS];
@@ -41,8 +41,6 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +static DEFINE_MUTEX(mtk_trial_lock);
 +static unsigned int mtk_trial_reset;
 +module_param_named(trial_reset, mtk_trial_reset, uint, 0600);
-+static unsigned int mtk_trial_oldstop;	/* 1: stop the path first, as before */
-+module_param_named(trial_oldstop, mtk_trial_oldstop, uint, 0600);
 +static struct mtk_trial_set mtk_trial_boot;	/* the first start after boot */
 +static struct mtk_crtc *mtk_trial_crtc;
 +static void __iomem *mtk_trial_ovl, *mtk_trial_rdma, *mtk_trial_mtx;
@@ -78,6 +76,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	*v++ = readl(dsi + 0x14c);		/* STATE_DBG1 */
 +	*v++ = readl(dsi + 0x160);		/* STATE_DBG6 */
 +	*v++ = readl(dsi + 0x164);		/* STATE_DBG7 */
++	*v++ = readl(dsi + 0x16c);		/* STATE_DBG9, line counter */
 +}
 +
 +static void mtk_trial_reset_path(void)
@@ -253,7 +252,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
  {
  	struct drm_crtc *crtc = &mtk_crtc->base;
-@@ -401,6 +627,9 @@
+@@ -400,6 +625,9 @@
  	}
  	if (!mtk_ddp_comp_add(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
  		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
@@ -263,7 +262,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	if (!priv->data->late_mutex)
  		mtk_mutex_enable(mtk_crtc->mutex);
  
-@@ -667,6 +896,9 @@
+@@ -666,6 +894,9 @@
  	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
  	struct mtk_drm_private *priv = crtc->dev->dev_private;
  
@@ -273,21 +272,10 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
  		mtk_crtc_ddp_config(crtc, NULL);
-@@ -853,10 +1085,20 @@
+@@ -851,6 +1082,9 @@
  	drm_crtc_wait_one_vblank(crtc);
  
  	drm_crtc_vblank_off(crtc);
-+#ifdef CONFIG_TECHO5_PIN_REPORT
-+	if (READ_ONCE(mtk_trial_oldstop))
-+		goto trial_oldstop;
-+#endif
- 	if (priv->data->late_mutex)
- 		for (i = 0; i < mtk_crtc->ddp_comp_nr; i++)
- 			if (mtk_crtc->ddp_comp[i]->id == DDP_COMPONENT_DSI0)
- 				mtk_dsi_ddp_finish(mtk_crtc->ddp_comp[i]->dev);
-+#ifdef CONFIG_TECHO5_PIN_REPORT
-+trial_oldstop:
-+#endif
 +#ifdef CONFIG_TECHO5_PIN_REPORT
 +	mtk_trial_down();
 +#endif
@@ -310,7 +298,42 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #endif /* MTK_CRTC_H */
 --- a/drivers/gpu/drm/mediatek/mtk_dsi.c
 +++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
-@@ -810,6 +810,9 @@
+@@ -689,6 +689,13 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++static unsigned int mtk_trial_noreset;	/* 1: no full reset, as before */
++module_param_named(trial_noreset, mtk_trial_noreset, uint, 0600);
++static unsigned int mtk_trial_vact[2];	/* VACT_NL before and after the reset */
++module_param_array_named(trial_vact, mtk_trial_vact, uint, NULL, 0400);
++#endif
++
+ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
+ {
+ 	struct device *dev = dsi->host.dev;
+@@ -733,11 +740,20 @@
+ 	 * counter then runs past the end of the vertical sync and the picture
+ 	 * comes 255 ms late, or not at all. Reset the whole DSI.
+ 	 */
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_vact[0] = readl(dsi->regs + DSI_VACT_NL);
++	if (READ_ONCE(mtk_trial_noreset))
++		goto trial_noreset;
++#endif
+ 	if (dsi->driver_data->reset_at_power_on) {
+ 		ret = device_reset_optional(dev);
+ 		if (ret)
+ 			dev_warn(dev, "DSI reset failed: %d\n", ret);
+ 	}
++#ifdef CONFIG_TECHO5_PIN_REPORT
++trial_noreset:
++	mtk_trial_vact[1] = readl(dsi->regs + DSI_VACT_NL);
++#endif
+ 
+ 	/*
+ 	 * Ensure the controller starts in command mode during pre_enable so
+@@ -822,6 +838,9 @@
  	if (dsi->enabled)
  		return;
  
@@ -320,7 +343,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	mtk_dsi_lane_ready(dsi);
  	mtk_dsi_set_mode(dsi);
  	mtk_dsi_clk_hs_mode(dsi, 1);
-@@ -817,6 +820,9 @@
+@@ -829,6 +848,9 @@
  	mtk_dsi_start(dsi);
  	if (dsi->encoder.crtc)
  		mtk_crtc_output_ready(dsi->encoder.crtc);
@@ -330,7 +353,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	dsi->enabled = true;
  }
-@@ -826,6 +832,9 @@
+@@ -838,6 +860,9 @@
  	if (!dsi->enabled)
  		return;
  
