@@ -1,0 +1,80 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: MT8163: let the DSI finish its last frame before the path stops
+
+The display path stopped while the DSI still waited for the last lines of a
+frame, so the DSI hung in that frame. The next start sent nothing for about
+270 ms, and about one of 100 starts gave no picture at all. The one start in
+three trials that came after a complete frame ran at once. Amazon's driver
+ends the video and waits for the DSI first; do the same.
+
+Origin: TECHO5 checkers 6.18 screen trials 1 to 4 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -22,6 +22,7 @@
+ 
+ #include "mtk_crtc.h"
+ #include "mtk_ddp_comp.h"
++#include "mtk_disp_drv.h"
+ #include "mtk_drm_drv.h"
+ #include "mtk_gem.h"
+ #include "mtk_plane.h"
+@@ -822,6 +823,7 @@
+ {
+ 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+ 	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
++	struct mtk_drm_private *priv = crtc->dev->dev_private;
+ 	int i;
+ 
+ 	DRM_DEBUG_DRIVER("%s %d\n", __func__, crtc->base.id);
+@@ -851,6 +853,10 @@
+ 	drm_crtc_wait_one_vblank(crtc);
+ 
+ 	drm_crtc_vblank_off(crtc);
++	if (priv->data->late_mutex)
++		for (i = 0; i < mtk_crtc->ddp_comp_nr; i++)
++			if (mtk_crtc->ddp_comp[i]->id == DDP_COMPONENT_DSI0)
++				mtk_dsi_ddp_finish(mtk_crtc->ddp_comp[i]->dev);
+ 	mtk_crtc_ddp_hw_fini(mtk_crtc);
+ 	mtk_ddp_comp_power_off(comp);
+ 
+--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+@@ -47,6 +47,7 @@
+ void mtk_dpi_stop(struct device *dev);
+ unsigned int mtk_dpi_encoder_index(struct device *dev);
+ 
++void mtk_dsi_ddp_finish(struct device *dev);
+ void mtk_dsi_ddp_start(struct device *dev);
+ void mtk_dsi_ddp_stop(struct device *dev);
+ unsigned int mtk_dsi_encoder_index(struct device *dev);
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -918,6 +918,25 @@
+ 	.mode_set = mtk_dsi_bridge_mode_set,
+ };
+ 
++/*
++ * Let the last frame end while the display path still feeds it. If the path
++ * stops first, the DSI hangs in the middle of the frame: the next start then
++ * sends nothing for about 270 ms, and now and then no picture at all.
++ */
++void mtk_dsi_ddp_finish(struct device *dev)
++{
++	struct mtk_dsi *dsi = dev_get_drvdata(dev);
++	u32 val;
++
++	if (!dsi->refcount || !(readl(dsi->regs + DSI_MODE_CTRL) & MODE))
++		return;
++
++	mtk_dsi_set_cmd_mode(dsi);
++	if (readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY), 100, 50000))
++		dev_warn(dev, "the last frame did not end\n");
++	mtk_dsi_clk_hs_mode(dsi, 0);
++}
++
+ void mtk_dsi_ddp_start(struct device *dev)
+ {
+ 	struct mtk_dsi *dsi = dev_get_drvdata(dev);

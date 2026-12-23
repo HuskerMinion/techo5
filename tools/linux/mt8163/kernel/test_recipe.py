@@ -3046,7 +3046,7 @@ def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
 
 def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     """checkers: the display mutex is enabled right after the DSI start, on the MT8163 only (0133); the
-    start is checked and repeated when no picture comes (0134); the recorder is in trial kernels only, and reads registers
+    DSI ends its last frame before the path stops (0134); the recorder is in trial kernels only, and reads registers
     only while the clocks are on (0135)."""
     base = "drivers/gpu/drm/mediatek/"
     rel = {}
@@ -3071,20 +3071,17 @@ def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     ready = rel["mtk_crtc.c"].split("\nvoid mtk_crtc_output_ready(", 1)[1].split("\n}\n", 1)[0]
     assert "if (priv->data->late_mutex && mtk_crtc->enabled) {\n\t\tusleep_range(1000, 1500);\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
     dsi = rel["mtk_dsi.c"]
-    assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(dsi, "mtk_dsi_video_start")
-    again = c_function(dsi, "mtk_dsi_video_restart")
-    steps = ["mtk_dsi_stop(", "mtk_dsi_set_cmd_mode(", "DSI_BUSY", "mtk_dsi_clk_hs_mode(dsi, 0)", "mtk_dsi_reset_engine(",
-             "mtk_dsi_set_interrupt_enable(", "mtk_crtc_output_reset(", "mtk_dsi_video_start("]
-    assert [again.index(x) for x in steps] == sorted(again.index(x) for x in steps)
-    enable = c_function(dsi, "mtk_output_dsi_enable")
-    assert "(dsi->mode_flags & MIPI_DSI_MODE_VIDEO) && dsi->encoder.crtc &&\n\t       !mtk_crtc_output_running(dsi->encoder.crtc)" in enable and "if (tries++ == 3) {" in enable
-    running = rel["mtk_crtc.c"].split("\nbool mtk_crtc_output_running(", 1)[1].split("\n}\n", 1)[0]
-    assert "if (!priv->data->late_mutex || !mtk_crtc->enabled || !rdma)\n\t\treturn true;" in running
+    assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(dsi, "mtk_output_dsi_enable")
+    finish = dsi.split("\nvoid mtk_dsi_ddp_finish(", 1)[1].split("\n}\n", 1)[0]
+    steps = ["dsi->refcount", "mtk_dsi_set_cmd_mode(", "DSI_BUSY", "mtk_dsi_clk_hs_mode(dsi, 0)"]
+    assert [finish.index(x) for x in steps] == sorted(finish.index(x) for x in steps)
+    stop = c_function(rel["mtk_crtc.c"], "mtk_crtc_atomic_disable")
+    order = ["drm_crtc_vblank_off(", "if (priv->data->late_mutex)", "mtk_dsi_ddp_finish(", "mtk_crtc_ddp_hw_fini("]
+    assert [stop.index(x) for x in order] == sorted(stop.index(x) for x in order)
     # the recorder must not sit between the DSI setup, its start and the mutex: a release has nothing there
     on = c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_output_dsi_enable")
     assert on.index("mtk_trial_before_start(") < on.index("mtk_dsi_lane_ready(")
-    assert on.index("mtk_dsi_video_start(") < on.index("mtk_trial_started(") < on.index("mtk_crtc_output_running(")
-    assert "trial" not in c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_dsi_video_start")
+    assert on.index("mtk_crtc_output_ready(") < on.index("mtk_trial_started(")
     crtc = (patched / base / "mtk_crtc.c").read_text()
     down = c_function(crtc, "mtk_crtc_atomic_disable")
     assert down.index("mtk_trial_down()") < down.index("mtk_crtc_ddp_hw_fini(mtk_crtc)")
