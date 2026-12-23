@@ -1165,9 +1165,8 @@ func TestRunnerRestartWarningIncludesDropCounts(t *testing.T) {
 	r.Stop()
 }
 
-// Offerable requires both helper binaries. With the Dot adopt script present it offers the word on
-// an empty store; without an adopt script (Shows and Spot) it offers the word only once an adopted
-// copy is in StoreDir. On the Panel it is always false.
+// Offerable requires both helper binaries and a store, with or without the Dot adopt script or an
+// adopted copy. On the Panel it is always false.
 func TestOfferable(t *testing.T) {
 	binDir := t.TempDir()
 	hPath := filepath.Join(binDir, "pryon_stream")
@@ -1193,10 +1192,6 @@ func TestOfferable(t *testing.T) {
 	if err := os.WriteFile(ePath, []byte("exec"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if Offerable() {
-		t.Fatal("Offerable() = true without adopt script or adopted copy, want false")
-	}
-
 	// On Panel builds, Offerable stays false even with helpers, adopt script, and an adopted copy.
 	if isPanel {
 		writeManifest(t, store, Locale)
@@ -1207,10 +1202,8 @@ func TestOfferable(t *testing.T) {
 		return
 	}
 
-	// Without an adopt script, an adopted copy in StoreDir makes the word offerable.
-	writeManifest(t, store, Locale)
 	if !Offerable() {
-		t.Fatal("Offerable() = false with helpers and adopted copy in StoreDir, want true")
+		t.Fatal("Offerable() = false with helpers and an empty store, want true")
 	}
 
 	// An empty StoreDir is never offerable without an adopt script.

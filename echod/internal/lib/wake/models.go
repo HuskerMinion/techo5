@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zserge/microwakeword"
@@ -91,6 +92,9 @@ type Model struct {
 	// Retired is whether this file is an earlier image's word that is no longer offered for new choices
 	// (image.go): kept only while the device already has it chosen.
 	Retired bool
+	// NotSetUp is whether it is offered only so the owner knows it exists: the vendor engine's word on a
+	// unit with no copy of that engine and nothing of its own to copy it from.
+	NotSetUp bool
 
 	// Addon is the add-on id that registered this wake word when Kind is KindAddon.
 	Addon string
@@ -296,4 +300,20 @@ func OfKind(models []Model, k Kind) []Model {
 		}
 	}
 	return out
+}
+
+// Fallback is the word that listens when none of the chosen ones can: DefaultModel, or else the first that
+// used does not name. Never an add-on's word, nor the vendor engine's: a fallback must not copy Amazon's
+// engine from Fire OS without the owner choosing it.
+func Fallback(models []Model, used func(id string) bool) (Model, bool) {
+	can := func(m Model) bool {
+		return m.Kind != KindAddon && m.Kind != KindVendor && (used == nil || !used(m.ID))
+	}
+	if m, ok := Find(models, DefaultModel); ok && can(m) {
+		return m, true
+	}
+	if i := slices.IndexFunc(models, can); i >= 0 {
+		return models[i], true
+	}
+	return Model{}, false
 }
