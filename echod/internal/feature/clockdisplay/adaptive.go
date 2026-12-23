@@ -12,21 +12,20 @@ import (
 //
 //	fraction = clamp(log10(1+lux) / log10(1+adaptiveFullLux), 0, 1)
 //
-// The fraction is of how bright the readout looks, not of the value written: an LED driven at half looks
-// only a little dimmer, so the value is the ceiling times fraction^adaptiveGamma, and never less than
-// adaptiveMinLevel.
+// The fraction is of how bright the readout looks: the value is the ceiling times
+// fraction^adaptiveGamma, with adaptiveMinLevel as the floor. The curve was calibrated on Ganache
+// using the LP5036's module brightness control.
 const (
 	// adaptiveFullLux is the room light at which, and above which, the readout is at the brightness set.
-	adaptiveFullLux = 200.0
+	adaptiveFullLux = 500.0
 
 	// adaptiveGamma turns the fraction of how bright the readout looks into the fraction of the value
 	// written: scaled as the fraction is (a gamma of 1), a readout at half the value looks hardly dimmer.
-	adaptiveGamma = 2.2
+	adaptiveGamma = 2.0
 
-	// adaptiveMinLevel is the least frame value adaptive brightness dims a lit LED to, and what a dark
-	// room gets: about the lowest that is sure to be seen once the driver has scaled it. A brightness set
-	// below it is kept.
-	adaptiveMinLevel = 0x10
+	// adaptiveMinLevel is the lowest global brightness in a dark room, as measured on Ganache.
+	// A brightness set below it is kept.
+	adaptiveMinLevel = 7
 
 	// adaptiveStep is the hysteresis: the fraction in use moves only when the smoothed light asks for one
 	// at least this far from it, or for dark or full, so a reading that wavers does not make the readout
@@ -46,7 +45,7 @@ func fractionOf(x float64) float64 {
 	return min(max(x/math.Log10(1+adaptiveFullLux), 0), 1)
 }
 
-// adaptiveLevel is the frame value for a lit LED that looks fraction as bright as one at ceiling, never
+// adaptiveLevel is the brightness value for a lit LED that looks fraction as bright as one at ceiling, never
 // below adaptiveMinLevel unless the ceiling itself is.
 func adaptiveLevel(ceiling int, fraction float64) int {
 	v := int(math.Round(float64(ceiling) * math.Pow(fraction, adaptiveGamma)))

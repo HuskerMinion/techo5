@@ -170,6 +170,52 @@ func TestShowSkipsIdenticalFrames(t *testing.T) {
 	}
 }
 
+func TestShowFaceUsesModuleBrightness(t *testing.T) {
+	dir := t.TempDir()
+	brightness := filepath.Join(dir, "brightness")
+	if err := os.WriteFile(brightness, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := New(filepath.Join(dir, "frame"))
+	face := Face{Text: "1234", Colon: true}
+	if err := c.ShowFace(face, 7); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(c.Path()); err != nil || string(got) != face.Frame(111).String() {
+		t.Fatalf("frame = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(brightness); err != nil || string(got) != "070707070707070707070707\n" {
+		t.Fatalf("brightness = %q, %v", got, err)
+	}
+	if err := os.Remove(c.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ShowFace(face, 64); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(brightness); err != nil || string(got) != "404040404040404040404040\n" {
+		t.Fatalf("brightness = %q, %v", got, err)
+	}
+	if _, err := os.Stat(c.Path()); !os.IsNotExist(err) {
+		t.Fatal("unchanged segment frame was rewritten")
+	}
+	if err := c.ShowFace(face, 3); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(brightness); err != nil || string(got) != "070707070707070707070707\n" {
+		t.Fatalf("minimum brightness = %q, %v", got, err)
+	}
+	if err := c.Off(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(c.Path()); err != nil || string(got) != (Frame{}).String() {
+		t.Fatalf("off frame = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(brightness); err != nil || string(got) != "FFFFFFFFFFFFFFFFFFFFFFFF\n" {
+		t.Fatalf("restored brightness = %q, %v", got, err)
+	}
+}
+
 // device makes an I2C device directory as sysfs lists it, with the files given and, if driver is not
 // empty, a driver link.
 func device(t *testing.T, root, name string, files map[string]string, driver string) string {
