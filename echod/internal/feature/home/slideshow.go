@@ -236,11 +236,17 @@ type shownPhoto struct {
 }
 
 // slideshowHistory is how many photos are kept, the one up included, so a swipe goes 20 back; and
-// slideshowSwipeHold how long a photo a swipe turned to stays up before the slideshow carries on.
+// slideshowSwipeHoldMax the longest a swipe holds the photo it turned to (swipeHold).
 const (
-	slideshowHistory   = 21
-	slideshowSwipeHold = 5 * time.Minute
+	slideshowHistory      = 21
+	slideshowSwipeHoldMax = 5 * time.Minute
 )
+
+// swipeHold is how long a photo a swipe turned to is held before the slideshow carries on: twice the
+// time per photo, slideshowSwipeHoldMax at most. A photo whose own time is longer keeps that.
+func swipeHold(h config.Slideshow) time.Duration {
+	return min(2*slideshowInterval(h), slideshowSwipeHoldMax)
+}
 
 // slideshowStep keeps a swipe's step and the slideshow's own advance from fetching at the same time:
 // two photos fetched at once would land in either order.
@@ -1142,6 +1148,7 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 			slideshowStep.Lock()
 			defer slideshowStep.Unlock()
 			f.advance(true)
+			f.wakeSlideshow()
 		})
 	}
 }
@@ -1737,28 +1744,23 @@ func (f *Feature) SlideshowTimeGone(now time.Time) (done float64, whole time.Dur
 		return 0, 0, false
 	}
 	f.mu.Lock()
-	up, at, hold, ticks := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil, f.slideshowTicks
+	up, at, hold := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil
 	f.mu.Unlock()
 	if !up {
 		return 0, 0, false
 	}
-	end := photoEnd(at, slideshowInterval(h), hold, ticks)
+	end := photoEnd(at, slideshowInterval(h), hold)
 	return photoDone(now, at, end), end.Sub(at), true
 }
 
 // photoEnd is when the slideshow moves on from a photo put up at at: once it has had its time every,
-// and a swipe's hold is over, at the first of slideshowLoop's looks from then on (one every
-// slideshowTick from ticks). With no loop running (ticks zero), the moment it is due.
-func photoEnd(at time.Time, every time.Duration, hold, ticks time.Time) time.Time {
+// and a swipe's hold is over.
+func photoEnd(at time.Time, every time.Duration, hold time.Time) time.Time {
 	due := at.Add(every)
 	if hold.After(due) {
 		due = hold
 	}
-	if ticks.IsZero() || !due.After(ticks) {
-		return due
-	}
-	looks := (due.Sub(ticks) + slideshowTick - 1) / slideshowTick
-	return ticks.Add(looks * slideshowTick)
+	return due
 }
 
 // photoDone is how much of the time from from to to has gone at now, 0 to 1. A photo already due (a
@@ -1949,24 +1951,51 @@ func photoSources(top hass.Media) []hass.Media {
 	return out
 }
 
-// slideshowTick is how often slideshowLoop looks whether a photo has had its time: the next photo comes
-// at the first look after that, not at the moment it is due.
+// slideshowTick is the longest slideshowLoop goes between looks. It looks sooner when the photo up is
+// due sooner (nextLook).
 const slideshowTick = 30 * time.Second
 
-// slideshowLoop advances the slideshow while Background mode is on. Run from Feature.Run.
-func (f *Feature) slideshowLoop(ctx context.Context) {
+// slideshowLoop advances the slideshow with look (advanceSlideshow), each time the photo up is due.
+// Run from Feature.Run.
+func (f *Feature) slideshowLoop(ctx context.Context, look func()) {
+	wake := make(chan struct{}, 1)
 	f.mu.Lock()
-	f.slideshowTicks = time.Now() // the countdown works out the looks from it (photoEnd)
+	f.slideshowWake = wake
 	f.mu.Unlock()
-	t := time.NewTicker(slideshowTick)
-	defer t.Stop()
 	for {
-		f.advanceSlideshow()
+		look()
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-wake:
+		case <-time.After(f.nextLook(time.Now())):
 		}
+	}
+}
+
+// nextLook is how long slideshowLoop waits from now: until the photo up is due, slideshowTick at most.
+// It is slideshowTick with no photo up, and with one already due, which is up still because the next
+// could not be fetched: a source that is down is not asked over and over.
+func (f *Feature) nextLook(now time.Time) time.Duration {
+	h := config.Get().Home.Slideshow
+	f.mu.Lock()
+	up, at, hold := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil
+	f.mu.Unlock()
+	left := photoEnd(at, slideshowInterval(h), hold).Sub(now)
+	if !up || left <= 0 {
+		return slideshowTick
+	}
+	return min(left, slideshowTick)
+}
+
+// wakeSlideshow has slideshowLoop look now rather than when it meant to.
+func (f *Feature) wakeSlideshow() {
+	f.mu.Lock()
+	wake := f.slideshowWake
+	f.mu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default: // asked already, or no loop running
 	}
 }
 
@@ -2304,7 +2333,7 @@ func (f *Feature) remember(p shownPhoto) {
 }
 
 // StepSlideshow is a swipe across the screensaver (#502): the next photo (+1) or the one before (-1).
-// The photo it turns to stays up for slideshowSwipeHold before the slideshow carries on by itself.
+// The photo it turns to stays up for swipeHold before the slideshow carries on by itself.
 // False when there is nothing to step to: no photos showing, or back past the first one kept.
 func (f *Feature) StepSlideshow(dir int) bool {
 	h := config.Get().Home.Slideshow
@@ -2314,7 +2343,7 @@ func (f *Feature) StepSlideshow(dir int) bool {
 	f.mu.Lock()
 	ok := (f.slideshow.image != nil || f.slideshow.artShowing) && (dir > 0 || f.slideshow.pos > 0 || (f.slideshow.artShowing && f.slideshow.image != nil))
 	if ok {
-		f.slideshow.holdUntil = time.Now().Add(slideshowSwipeHold)
+		f.slideshow.holdUntil = time.Now().Add(swipeHold(h))
 	}
 	f.mu.Unlock()
 	if !ok {
@@ -2358,13 +2387,18 @@ func (f *Feature) step(dir int) {
 	}
 	// The hold runs from when the photo is up, not from the swipe: fetching it can take a while. A swipe
 	// that put nothing new up holds nothing: the photo there keeps its own time.
+	hold := swipeHold(config.Get().Home.Slideshow)
 	f.mu.Lock()
-	if f.slideshow.at.After(before) {
-		f.slideshow.holdUntil = time.Now().Add(slideshowSwipeHold)
+	turned := f.slideshow.at.After(before)
+	if turned {
+		f.slideshow.holdUntil = time.Now().Add(hold)
 	} else {
 		f.slideshow.holdUntil = time.Time{}
 	}
 	f.mu.Unlock()
+	if turned {
+		f.wakeSlideshow()
+	}
 }
 
 // showSeen puts up a photo already seen, dir steps from the one up in the history, fetched again, and

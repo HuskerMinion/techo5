@@ -277,8 +277,8 @@ middle of the photo. **Screensaver weather** adds the sky's icon and the tempera
 **Photo countdown** (a switch in Home Assistant, a box on the setup page, a row under Display) shows
 how much of each photo's time has gone, as above.
 While the photos are up, a swipe left goes to the next photo and a swipe right to the one before,
-back through the last 20; the photo swiped to stays up for five minutes before the slideshow carries
-on. Swipes there never change the clock style.
+back through the last 20; the photo swiped to stays up for twice the time per photo, five minutes at
+most, before the slideshow carries on. Swipes there never change the clock style.
 
 **Show screensaver** (a button in Home Assistant, on the Show, the Spot and the Panel) puts the
 screensaver up now, as if the screen had been idle for the whole wait, for an automation such as
