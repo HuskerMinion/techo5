@@ -132,6 +132,9 @@ func TestTheSlideshowFetchesEachPhotoOnce(t *testing.T) {
 
 // A pair is ready as a pair, and comes back as the same pair after a swipe the other way.
 func TestAPairIsReady(t *testing.T) {
+	if !PairsHere() {
+		t.Skip("a round screen shows no pairs")
+	}
 	m := &moreImmich{}
 	f := slideshowFeature(t, m, func(s *config.Slideshow) { screensaver(s); s.Pairs = true }, wide1, wide2, tallA, wide3, tallC)
 	f.advanceSlideshow()
@@ -329,6 +332,9 @@ func TestLeavingTheScreensaverDuringAFetch(t *testing.T) {
 // A wide photo looked at for a pair is not put ahead again when it was hidden, or the source changed,
 // during the look for the pair.
 func TestALookForAPairDuringAChange(t *testing.T) {
+	if !PairsHere() {
+		t.Skip("a round screen shows no pairs")
+	}
 	for name, change := range map[string]func(*Feature){
 		"hidden": func(f *Feature) { f.hideSlideshowItem(immichAssetPrefix+wide2, false) },
 		"reread": (*Feature).rereadSlideshow,
