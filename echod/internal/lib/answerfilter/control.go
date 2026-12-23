@@ -56,6 +56,18 @@ var controls = map[string]map[string]map[string]want{
 // may only be closed and stopped.
 var openable = []string{"awning", "blind", "curtain", "shade", "shutter", "damper"}
 
+// group is whether an entity stands for others. It names them in entity_id, or in group_entities for
+// Zigbee2MQTT and ZHA groups and for a light made of segments. deCONZ, Homematic IP and an older Hue bridge
+// name none and mark it true, and mark every other entity false.
+func group(attrs map[string]any) bool {
+	for _, k := range []string{"is_deconz_group", "is_group", "is_hue_group"} {
+		if marked, _ := attrs[k].(bool); marked {
+			return true
+		}
+	}
+	return attrs["entity_id"] != nil || attrs["group_entities"] != nil
+}
+
 // Control is what of data goes with an action on an entity with these attributes, or why the action may not
 // be run.
 func Control(id, action string, data, attrs map[string]any) (map[string]any, error) {
@@ -66,9 +78,8 @@ func Control(id, action string, data, attrs map[string]any) (map[string]any, err
 	}
 	// Closing and stopping a cover lets nobody in, so it is all a group or an unknown cover is given.
 	shuts := domain == "cover" && (action == "close_cover" || action == "stop_cover")
-	// A group names its members, and those were not in the answer: a garage door may be among them. They are
-	// in entity_id, or in group_entities for Zigbee2MQTT and ZHA groups and for a light made of segments.
-	if !shuts && (attrs["entity_id"] != nil || attrs["group_entities"] != nil) {
+	// A group's members were not in the answer: a garage door may be among them.
+	if !shuts && group(attrs) {
 		return nil, fmt.Errorf("%q is a group whose members were not in the answer", id)
 	}
 	if domain == "cover" && !shuts {

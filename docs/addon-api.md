@@ -2157,9 +2157,11 @@ a new touch. `entity` is one `answer.entities` named
 
 A group is `denied` every action but a cover group's `close_cover` and `stop_cover`, since its members
 were not in the answer. It is known by its members, which Home Assistant lists in `entity_id`, or in
-`group_entities` for Zigbee2MQTT and ZHA groups (and for a light made of segments, which is refused too).
-Home Assistant before 2026.4 does not list the members of those, so there they are taken for single
-entities.
+`group_entities` for Zigbee2MQTT and ZHA groups (and for a light made of segments, which is refused too),
+or by being marked as one, as deCONZ, Homematic IP and an older Hue bridge do (`is_deconz_group`,
+`is_group`, `is_hue_group`). One that Home Assistant tells in no such way is taken for a single entity, as
+Zigbee2MQTT and ZHA groups are before 2026.4. Speakers playing together are not a group here:
+`media_play` and `media_pause` may reach all of them, as in Home Assistant.
 
 Anything else is `denied`: locks, alarms, valves, scenes and scripts cannot be used this way. The calls count
 with `ha.call`'s: 5 at once, then one a second (`rate_limited`), and 4 waiting (`busy`). A row of taps on a
