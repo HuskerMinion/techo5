@@ -36,6 +36,9 @@ const (
 	// LevelAudio1 is playing audio of its own (audio.play): audio.sock, as the panel's, for as long as
 	// the add-on runs, on every device.
 	LevelAudio1 = "audio1"
+	// LevelNowPlaying1 is what an audio.play add-on plays shown on the device, with its buttons
+	// (nowplaying.set and the transport event, nowplaying.go).
+	LevelNowPlaying1 = "nowplaying1"
 	// LevelVoice1 is stage 3's: the voice (voice.events, voice.transcripts) and Home Assistant reads
 	// and calls (ha.read, ha.call).
 	LevelVoice1 = "voice1"
@@ -126,6 +129,9 @@ const (
 	// CapAudioPlay lets the add-on be an audio source: audio.sock beside its API socket, for as long as
 	// it runs, takes the PCM CapPanel's does, without a screen. A connection is playback.
 	CapAudioPlay = "audio.play"
+	// CapNowPlaying ("nowplaying1") lets an audio.play add-on say what it plays, for Now Playing and the
+	// sensors, and have the device's transport buttons sent to it. It needs CapAudioPlay.
+	CapNowPlaying = "nowplaying"
 	// CapVoiceEvents is stage 3's ("voice1"): when somebody talks to the device, as the screen's cue
 	// follows it (voice events), never what is said. CapVoiceTranscripts adds the words heard and the
 	// reply to them; it is a line of its own, in bold, and needs CapVoiceEvents.
@@ -144,7 +150,7 @@ const CapTurnStyle = "turn.style"
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapSoundUpload, CapSoundTone, CapVolumeSet, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapRadioControl, CapAudioPlay, CapScreen, CapScreenFull, CapScreenFace, CapScreenStandIn, CapScreenHold, CapPanel, CapVideoStream, CapTurnStyle, CapScreenSkin, CapVoiceEvents, CapVoiceTranscripts, CapMicListen, CapWakeDetect, CapHARead, CapHACall, CapLibraryRead,
+	CapEntities, CapMedia, CapRadioControl, CapAudioPlay, CapNowPlaying, CapScreen, CapScreenFull, CapScreenFace, CapScreenStandIn, CapScreenHold, CapPanel, CapVideoStream, CapTurnStyle, CapScreenSkin, CapVoiceEvents, CapVoiceTranscripts, CapMicListen, CapWakeDetect, CapHARead, CapHACall, CapLibraryRead,
 	CapButtons, CapButtonsClaim, CapDeviceState, CapAlarmsRead, CapWeatherRead, CapCalendarRead}
 
 // Ops an add-on can ask for.
@@ -169,6 +175,10 @@ const (
 	OpMediaResume   = "media.resume"
 	OpMediaStop     = "media.stop"
 	OpMediaStatus   = "media.status"
+
+	// With the nowplaying capability (nowplaying.go).
+	OpNowPlayingSet  = "nowplaying.set"
+	OpTransportReply = "transport.reply"
 
 	// Stage 2, with the screen capability (and screen.hold for hold/release).
 	OpSceneSet      = "scene.set"
@@ -200,6 +210,7 @@ const (
 // Events the daemon sends.
 const (
 	EventCommand       = "command"
+	EventTransport     = "transport"
 	EventTimer         = "timer"
 	EventSettings      = "settings"
 	EventSettingsTest  = "settings.test"

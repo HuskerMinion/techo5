@@ -3,6 +3,7 @@ package home
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/draw"
 	_ "image/jpeg" // album art
@@ -14,8 +15,10 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/radiometa"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 )
 
@@ -52,6 +55,34 @@ type meta struct {
 // artClient fetches station logos and covers, which come from the station's own servers as often as
 // not: named as the stream is (useragent, #730).
 var artClient = &http.Client{Timeout: 10 * time.Second, Transport: useragent.Transport(nil)}
+
+// guardedArtTransport is guardedArtClient's own connections: no proxy, and through netguard, so never to
+// the device itself, loopback or a link-local address, whatever the name resolved to.
+var guardedArtTransport = &http.Transport{
+	DialContext:           netguard.Dialer(5 * time.Second).DialContext,
+	TLSHandshakeTimeout:   5 * time.Second,
+	ResponseHeaderTimeout: 8 * time.Second,
+	MaxIdleConns:          2,
+	IdleConnTimeout:       30 * time.Second,
+}
+
+// guardedArtClient fetches a cover whose address somebody else names (an add-on, ReceivedArtGuarded):
+// guardedArtTransport, and at most three redirects that stay https. The rest of the LAN and the internet
+// are both allowed: a cover is as often on the source's own server as on its service's. The owner's Skip
+// certificate checks covers it as it does every other fetch (tlsskip).
+var guardedArtClient = &http.Client{
+	Timeout:   10 * time.Second,
+	Transport: useragent.Transport(tlsskip.Wrap(guardedArtTransport)),
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) > 3 {
+			return errors.New("too many redirects")
+		}
+		if req.URL.Scheme != "https" || req.URL.User != nil {
+			return errors.New("a redirect to an address that is not plain https")
+		}
+		return nil
+	},
+}
 
 // mediaLive is whether the track loaded on this player (playing or paused) is live radio
 // (media.Player.Live); a variable for the tests.
@@ -234,6 +265,11 @@ func (f *Feature) refreshFromEntity(ctx context.Context, cur meta, station strin
 // panel and cropped; a logo is scaled to fit and centered, since a cropped logo is no logo. The square
 // thumbnail follows the same rule.
 func fetchArt(ctx context.Context, u string, logo bool) (*image.RGBA, *image.RGBA, error) {
+	return fetchArtWith(ctx, artClient, 8<<20, u, logo)
+}
+
+// fetchArtWith is fetchArt through client, of at most limit bytes.
+func fetchArtWith(ctx context.Context, client *http.Client, limit int64, u string, logo bool) (*image.RGBA, *image.RGBA, error) {
 	if u == "" {
 		return nil, nil, nil
 	}
@@ -241,13 +277,13 @@ func fetchArt(ctx context.Context, u string, logo bool) (*image.RGBA, *image.RGB
 	if err != nil {
 		return nil, nil, err
 	}
-	res, err := artClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer res.Body.Close()
 	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(http.MaxBytesReader(nil, res.Body, 8<<20)); err != nil {
+	if _, err := buf.ReadFrom(http.MaxBytesReader(nil, res.Body, limit)); err != nil {
 		return nil, nil, err
 	}
 	return layoutArt(buf.Bytes(), logo, "cover art from "+u)
