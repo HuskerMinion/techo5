@@ -118,7 +118,7 @@ func (s *stream) fetch(ctx context.Context, p *speaker.Player, url string, start
 	}
 	s.finish(p)
 	if err != nil && s.bytes > 0 {
-		slog.Warn("the early reply ended early", "err", err, "bytes", s.bytes)
+		slog.Warn("the early reply ended early", "err", media.ShownErr(err, url), "bytes", s.bytes)
 		return nil
 	}
 	return err

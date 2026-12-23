@@ -166,3 +166,15 @@ func TestACleanEndIsLoggedAsOne(t *testing.T) {
 	resume(context.Background(), true, nil, time.Hour, &resumes{})
 	logsSafely(t, logs, "the live stream dropped", "err=<nil>")
 }
+
+// What the voice logs of a reply that could not be fetched (ShownErr).
+func TestAReplyThatIsNotFetchedIsLoggedSafely(t *testing.T) {
+	const url = "http://listener:made-up-password@127.0.0.1:1/reply.mp3?authSig=made-up-token"
+	_, _, err := Fetch(t.Context(), url)
+	if err == nil || !strings.Contains(err.Error(), "made-up-token") {
+		t.Fatalf("the error does not name the address: %v", err)
+	}
+	if s := ShownErr(err, url); strings.Contains(s, "made-up") || strings.Contains(s, "listener") || !strings.Contains(s, "127.0.0.1:1/reply.mp3") {
+		t.Errorf("logged as %q", s)
+	}
+}
