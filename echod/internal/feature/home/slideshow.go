@@ -1197,6 +1197,7 @@ func (f *Feature) UnhideSlideshowItem(id string) {
 	}
 	f.mu.Lock()
 	f.slideshowGen++
+	f.dropReady(false)
 	f.slideshow.browsed = time.Time{}
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	f.mu.Unlock()
@@ -1220,6 +1221,7 @@ func (f *Feature) UnhideAllSlideshow() {
 	}
 	f.mu.Lock()
 	f.slideshowGen++
+	f.dropReady(false)
 	f.slideshow.browsed = time.Time{}
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	f.mu.Unlock()
@@ -1384,6 +1386,9 @@ func (f *Feature) SetSlideshowMemories(on bool) {
 	if !on {
 		f.slideshow.memoriesQueue = nil
 		f.slideshow.collageYears = nil
+		if l := f.slideshow.readyNext; l != nil && l.mem != nil {
+			f.slideshow.readyNext = nil
+		}
 	} else {
 		// Allow memories to kick in on the next look without waiting another hour.
 		f.slideshow.memoriesMorningDone = false
@@ -1658,8 +1663,10 @@ func (f *Feature) SetSlideshowWholePhoto(on bool) {
 	f.mu.Lock()
 	ids := f.slideshow.shown
 	isCollage := len(f.slideshow.collageYears) > 0
+	f.dropReady(true) // fitted the old way
 	f.mu.Unlock()
 	if len(ids) == 0 || isCollage || f.SlideshowMode() == "" || f.SlideshowArtActive() {
+		f.readySoon(+1)
 		return // nothing up to draw again; the next photo is fetched the new way
 	}
 	go f.refetchShown(ids, on)
@@ -2077,10 +2084,14 @@ func (f *Feature) advance(force bool) {
 		return
 	}
 	// With what comes next ready, it goes up at once. Otherwise it is fetched here, once a fetch of it
-	// already under way (makeReady) is done.
-	if !f.nextIsReady(h, now) {
-		slideshowFetch.Lock()
-		defer slideshowFetch.Unlock()
+	// already under way (makeReady) is done, which may have made it ready.
+	if f.showReadyNext(h, now) {
+		return
+	}
+	slideshowFetch.Lock()
+	defer slideshowFetch.Unlock()
+	if f.showReadyNext(h, now) {
+		return
 	}
 	// "On this day" memories: run collages then singles after 05:00 local and about once an hour,
 	// without advancing the normal rotation index so normal photos pick up right where they left off.
@@ -2090,7 +2101,7 @@ func (f *Feature) advance(force bool) {
 	if f.showReadyNew() {
 		return
 	}
-	l, srcs, last := f.newLook(h, slideshowRetries)
+	l, srcs, last := f.newLook(h, slideshowRetries, f.nextSlideshowChild)
 	if l == nil {
 		if last == nil {
 			return // nothing to show, or the source failed to browse
@@ -2134,11 +2145,11 @@ func (f *Feature) putUpNew(l *readyLook) {
 
 // newLook fetches and fits the next photo in the list, with its partner when it is one of a pair,
 // trying tries of them. Without one, the error is the last photo's, or nil when the list had none to
-// give.
-func (f *Feature) newLook(h config.Slideshow, tries int) (*readyLook, []image.Image, error) {
+// give. next picks each photo to try.
+func (f *Feature) newLook(h config.Slideshow, tries int, next func(config.Slideshow) (string, bool)) (*readyLook, []image.Image, error) {
 	var last error
 	for try := 0; try < tries; try++ {
-		id, ok := f.nextSlideshowChild(h)
+		id, ok := next(h)
 		if !ok {
 			return nil, nil, nil
 		}
@@ -2161,7 +2172,7 @@ func (f *Feature) newLook(h config.Slideshow, tries int) (*readyLook, []image.Im
 		}
 		ids, srcs := []string{id}, []image.Image{src}
 		if h.Pairs && PairsHere() && tall(src) {
-			if id2, src2, ok := f.partner(h); ok {
+			if id2, src2, ok := f.partner(h, next); ok {
 				ids, srcs = append(ids, id2), append(srcs, src2)
 			}
 		}
@@ -2220,13 +2231,7 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 			return false
 		}
 		gen := f.slideshowGen
-		slide := f.slideshow.memoriesQueue[0]
-		f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
-		if len(f.slideshow.memoriesQueue) == 0 {
-			// The next run is timed from the end of this one, so a run longer than the repeat
-			// gap still leaves ordinary photos an hour between runs.
-			f.slideshow.memoriesLastRun = now
-		}
+		slide := f.popMemory(now)
 		f.mu.Unlock()
 		if f.showMemorySlide(h, gen, slide) {
 			return true
@@ -2246,6 +2251,18 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// popMemory takes the next slide off the memories queue. Called with f.mu held.
+func (f *Feature) popMemory(now time.Time) memorySlide {
+	slide := f.slideshow.memoriesQueue[0]
+	f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
+	if len(f.slideshow.memoriesQueue) == 0 {
+		// The next run is timed from the end of this one, so a run longer than the repeat
+		// gap still leaves ordinary photos an hour between runs.
+		f.slideshow.memoriesLastRun = now
+	}
+	return slide
 }
 
 // memorySlideOK reports whether a memory slide fetched under generation gen may still be committed
@@ -2493,17 +2510,23 @@ const pairLooks = 3
 
 // partner is a second tall photo to show beside one: the next in the list that is. Wide ones looked
 // at on the way are kept to show next (ahead), so pairing skips none.
-func (f *Feature) partner(h config.Slideshow) (string, image.Image, bool) {
+func (f *Feature) partner(h config.Slideshow, next func(config.Slideshow) (string, bool)) (string, image.Image, bool) {
+	f.mu.Lock()
+	gen, hgen := f.slideshowGen, f.hideGen
+	f.mu.Unlock()
 	var wide []string
 	defer func() {
 		if len(wide) > 0 {
 			f.mu.Lock()
-			f.slideshow.ahead = append(wide, f.slideshow.ahead...)
+			// Not after a change of source or a photo hidden meanwhile: they may be of the list before.
+			if f.slideshowGen == gen && f.hideGen == hgen {
+				f.slideshow.ahead = append(wide, f.slideshow.ahead...)
+			}
 			f.mu.Unlock()
 		}
 	}()
 	for look := 0; look < pairLooks; look++ {
-		id, ok := f.nextSlideshowChild(h)
+		id, ok := next(h)
 		if !ok {
 			return "", nil, false
 		}
@@ -2650,7 +2673,19 @@ func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
 		return "", false
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	id, ok := f.pickChild(h)
+	none := !ok && len(f.slideshow.children) > 0
+	f.mu.Unlock()
+	if none {
+		// Every one is a picture this screen does not decode: as good as an empty folder, and said so.
+		f.slideshowNothing(slideshowNoneShown)
+	}
+	return id, ok
+}
+
+// pickChild is the next photo in the list as it stands, or false when it has none to try. Called with
+// f.mu held.
+func (f *Feature) pickChild(h config.Slideshow) (string, bool) {
 	if len(f.slideshow.ahead) > 0 {
 		id := f.slideshow.ahead[0]
 		f.slideshow.ahead = f.slideshow.ahead[1:]
@@ -2675,10 +2710,6 @@ func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
 			return id, true
 		}
 	}
-	// Every one is a picture this screen does not decode: as good as an empty folder, and said so.
-	f.mu.Unlock()
-	f.slideshowNothing(slideshowNoneShown)
-	f.mu.Lock()
 	return "", false
 }
 

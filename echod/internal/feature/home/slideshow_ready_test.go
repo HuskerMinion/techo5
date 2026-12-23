@@ -3,6 +3,7 @@ package home
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -280,4 +281,113 @@ func TestAMemorySlideIsReady(t *testing.T) {
 	online()
 	f.makeReady(+1)
 	wantReady(t, f, []string{wide1}, []string{wide2})
+}
+
+// heldFetch starts making the next look ready with photo id's fetch held up, runs while it is, and
+// returns once makeReady is done.
+func heldFetch(t *testing.T, f *Feature, id string, during func()) {
+	t.Helper()
+	url, arm := blockingImmich(t)
+	if err := config.Set().Home().Immich(config.Immich{Server: url, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	started, release := arm(id)
+	defer release()
+	done := make(chan struct{})
+	go func() { defer close(done); f.makeReady(+1) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the photo was not fetched")
+	}
+	during()
+	release()
+	<-done
+}
+
+// Photos taken off the device go from what is kept ready, and one being fetched meanwhile is not kept.
+func TestRemovedPhotosAreNotKeptReady(t *testing.T) {
+	f := slideshowFeature(t, &moreImmich{}, screensaver, wide1, wide2, wide3)
+	f.advanceSlideshow()
+	due(f)
+	f.advanceSlideshow()
+	heldFetch(t, f, wide3, f.forgetSlideshowList)
+	wantReady(t, f, nil, nil)
+}
+
+// Leaving the screensaver while a photo is fetched keeps no picture, and the photo stays next.
+func TestLeavingTheScreensaverDuringAFetch(t *testing.T) {
+	f := slideshowFeature(t, &moreImmich{}, screensaver, wide1, wide2, wide3)
+	f.advanceSlideshow()
+	heldFetch(t, f, wide2, func() { f.ChooseSlideshowMode(config.SlideshowBackground) })
+	wantReady(t, f, nil, nil)
+	due(f)
+	f.advanceSlideshow()
+	wantShown(t, f, wide2)
+}
+
+// A wide photo looked at for a pair is not put ahead again when it was hidden, or the source changed,
+// during the look for the pair.
+func TestALookForAPairDuringAChange(t *testing.T) {
+	for name, change := range map[string]func(*Feature){
+		"hidden": func(f *Feature) { f.hideSlideshowItem(immichAssetPrefix+wide2, false) },
+		"reread": (*Feature).rereadSlideshow,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := slideshowFeature(t, &moreImmich{}, func(s *config.Slideshow) { screensaver(s); s.Pairs = true }, wide1, tallA, wide2, wide3, tallC)
+			f.advanceSlideshow()
+			heldFetch(t, f, wide3, func() { change(f) })
+			f.mu.Lock()
+			ahead := slices.Clone(f.slideshow.ahead)
+			f.mu.Unlock()
+			if len(ahead) != 0 {
+				t.Errorf("ahead %v, want none from before the change", ahead)
+			}
+			wantReady(t, f, nil, nil)
+		})
+	}
+}
+
+// Making a photo ready never reads the source: a list due for that is left to the slideshow's own look.
+func TestMakingReadyDoesNotBrowse(t *testing.T) {
+	m := &moreImmich{}
+	f := slideshowFeature(t, m, screensaver, wide1, wide2, wide3)
+	f.advanceSlideshow()
+	f.mu.Lock()
+	f.slideshow.browsed = time.Time{}
+	f.mu.Unlock()
+	f.makeReady(+1)
+	wantReady(t, f, nil, nil)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.searches) != 0 {
+		t.Errorf("%d searches, want none", len(m.searches))
+	}
+}
+
+// Swipes, hides, re-reads and the slideshow's own turns at the same time leave the history whole. Run
+// with -race.
+func TestTurnsAndChangesTogether(t *testing.T) {
+	m := &moreImmich{found: []string{wide1, wide2, wide3}}
+	f := slideshowFeature(t, m, screensaver, wide1, wide2, wide3)
+	f.advanceSlideshow()
+	var wg sync.WaitGroup
+	for _, do := range []func(){
+		func() { f.step(+1) }, func() { f.step(-1) }, func() { due(f); f.advanceSlideshow() },
+		func() { f.makeReady(+1) }, func() { f.makeReady(-1) }, f.rereadSlideshow,
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 15 {
+				do()
+			}
+		}()
+	}
+	wg.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s := &f.slideshow; s.pos < 0 || s.pos >= len(s.hist) || s.image == nil {
+		t.Errorf("history %d at %d, image %v", len(s.hist), s.pos, s.image != nil)
+	}
 }

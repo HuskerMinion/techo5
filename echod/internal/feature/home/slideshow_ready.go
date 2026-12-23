@@ -78,20 +78,31 @@ func (f *Feature) ready(h config.Slideshow, dir int) *readyLook {
 	return l
 }
 
-// nextIsReady is whether the look advance would put up now is ready: not when a memories run is due,
-// which the look kept knows nothing of.
-func (f *Feature) nextIsReady(h config.Slideshow, now time.Time) bool {
+// showReadyNext puts up what comes next, a memory slide or the list's next photo, when it is ready. Not
+// when a memories run is due, which the look kept knows nothing of. The check and the change are one step
+// under f.mu, so a photo hidden or a list changed in between can't have it go up.
+func (f *Feature) showReadyNext(h config.Slideshow, now time.Time) bool {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	s := &f.slideshow
-	if h.Memories && len(s.memoriesQueue) == 0 && memoriesDue(now, s.memoriesDay, s.memoriesMorningDone, s.memoriesLastRun) {
+	l := f.ready(h, +1)
+	due := h.Memories && len(s.memoriesQueue) == 0 && memoriesDue(now, s.memoriesDay, s.memoriesMorningDone, s.memoriesLastRun)
+	if l == nil || !l.fresh || due || (l.mem != nil && !f.memorySlideOK(f.slideshowGen, l.ids, l.mem.Entries, l.img)) {
+		f.mu.Unlock()
 		return false
 	}
-	l := f.ready(h, +1)
-	return l != nil && l.fresh
+	if l.mem != nil {
+		f.popMemory(now)
+		f.putUp(l, 0)
+	} else {
+		f.putUpNew(l)
+	}
+	f.mu.Unlock()
+	f.Changed.Emit(struct{}{})
+	return true
 }
 
-// showReadyNew puts up the list's next photo when it is ready.
+// showReadyNew puts up the list's next photo when it is ready, after a memories run that had nothing to
+// show. Called with slideshowFetch held.
 func (f *Feature) showReadyNew() bool {
 	f.mu.Lock()
 	l := f.slideshow.readyNext
@@ -244,9 +255,6 @@ func (f *Feature) makeReady(dir int) {
 	case h.Memories && len(s.memoriesQueue) > 0:
 		m := s.memoriesQueue[0]
 		mem = &m
-	case len(s.children) == 0 || time.Since(s.browsed) > browseEvery:
-		f.mu.Unlock()
-		return
 	}
 	f.mu.Unlock()
 
@@ -257,7 +265,15 @@ func (f *Feature) makeReady(dir int) {
 	case mem != nil:
 		l = memoryLook(h, *mem)
 	default:
-		l, _, _ = f.newLook(h, 1)
+		// From the list as it stands: one changed or due to be read again since gives nothing here.
+		l, _, _ = f.newLook(h, 1, func(h config.Slideshow) (string, bool) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.slideshowGen != gen || f.hideGen != hgen || time.Since(f.slideshow.browsed) > browseEvery {
+				return "", false
+			}
+			return f.pickChild(h)
+		})
 	}
 	if l == nil {
 		return
@@ -267,8 +283,8 @@ func (f *Feature) makeReady(dir int) {
 	if f.slideshowGen != gen || f.hideGen != hgen {
 		return // another list, or a photo hidden, which this may be
 	}
-	if s.turns != turns {
-		f.giveBack(l) // the slideshow moved on meanwhile
+	if s.turns != turns || !l.fits() || config.Get().Home.Slideshow.Mode != config.SlideshowScreensaver {
+		f.giveBack(l) // the slideshow moved on meanwhile, or the look is not wanted, or not as it is
 		return
 	}
 	if dir < 0 {
