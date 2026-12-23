@@ -831,6 +831,54 @@ func TestRawNANDUBIBoardsPassUBIFSMountsAndSkipEmmcStat(t *testing.T) {
 	}
 }
 
+// The Echo Dot 3rd gen's 2019 refresh (crumpet) keeps its slots, its store and /data in one UBI volume,
+// Fire OS's spare system_b, whose UBI device is not the first one. The mounts are the unit's own.
+func TestCrumpetSlotsOnSystemB(t *testing.T) {
+	const ubifs = " ubifs rw,noatime,compr=zlib 0 0"
+	const tmpfs = `
+tmpfs /dev/shm tmpfs rw,relatime,size=1024k 0 0
+tmpfs /run tmpfs rw,relatime,mode=755 0 0
+tmpfs /tmp tmpfs rw,relatime,size=32768k 0 0
+tmpfs /var/log tmpfs rw,relatime,mode=755 0 0
+tmpfs /var/tmp tmpfs rw,relatime,size=16384k 0 0
+`
+	mounts := func(root, store string) string {
+		return "ubi1:system_b /data" + ubifs + "\n" + root + " /" + ubifs + "\n" + store + " /store" + ubifs + tmpfs
+	}
+	for name, tc := range map[string]struct {
+		board, root, store string
+		want               Status
+		detail             string
+	}{
+		"as on the unit":      {"crumpet", "ubi1:system_b", "ubi1:system_b", Pass, "a slot on ubifs"},
+		"another ubi device":  {"crumpet", "ubi0:system_b", "ubi0:system_b", Pass, "a slot on ubifs"},
+		"Fire OS's own slot":  {"crumpet", "ubi1:system_a", "ubi1:system_b", Fail, "/ source is ubi1:system_a"},
+		"store elsewhere":     {"crumpet", "ubi1:system_b", "ubi1:userdata", Fail, "/store source is ubi1:userdata"},
+		"not a ubi device":    {"crumpet", "mtd:system_b", "ubi1:system_b", Fail, "/ source is mtd:system_b"},
+		"the Echo Pop's root": {"churro", "ubi1:system_b", "ubi0:userdata", Fail, "want ubi0:userdata or ubi0:system_b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			env := Env{Root: root, Board: tc.board}
+			writeFile(t, root, "proc/mounts", mounts(tc.root, tc.store), 0o444)
+			got := map[string]Item{}
+			add := func(id, _ string, st Status, detail string) { got[id] = Item{ID: id, Status: st, Detail: detail} }
+			checkRootAndTmpfsMounts(env, add)
+			checkUserdataEmmcMounts(env, false, add)
+			checkEmmcStat(env, false, false, add)
+			if it := got["mounts_root_and_tmpfs"]; it.Status != tc.want || !strings.Contains(it.Detail, tc.detail) {
+				t.Errorf("mounts_root_and_tmpfs: got %+v, want %v with %q", it, tc.want, tc.detail)
+			}
+			if it := got["mounts_userdata_emmc"]; it.Status != Pass {
+				t.Errorf("mounts_userdata_emmc: got %+v, want PASS", it)
+			}
+			if it := got["emmc_stat"]; it.Status != Skip {
+				t.Errorf("emmc_stat: got %+v, want SKIP", it)
+			}
+		})
+	}
+}
+
 // Non-UBI eMMC boards still enforce ro root, ext4 /data with commit=60, and a present mmcblk eMMC stat.
 func TestNonUBIBoardsRejectUBIFSSlotMountsAndMissingEmmcStat(t *testing.T) {
 	root, env, _ := buildHealthyFixture(t)

@@ -152,10 +152,11 @@ func alarmDrawer(w http.ResponseWriter, token string, a config.Alarm, wakes []co
 			wakeField(w, "w"+a.ID, a.Wake, wakes)
 		}
 	}
-	toggle := tr("web_alarms_turn_off")
+	toggle, turn := tr("web_alarms_turn_off"), "off"
 	if !a.On {
-		toggle = tr("web_alarms_turn_on")
+		toggle, turn = tr("web_alarms_turn_on"), "on"
 	}
+	fmt.Fprintf(w, `<input type="hidden" name="turn" value="%s">`, turn)
 	// Only Save needs the time filled in: turning one off or deleting it goes through whatever the box
 	// holds (formnovalidate).
 	fmt.Fprintf(w, `<div class="btns"><button type="submit" name="act" value="save">%s</button>
@@ -434,7 +435,12 @@ func editFromPage(r *http.Request) string {
 		slog.Info("setup page: an alarm was deleted")
 		return ""
 	case "toggle":
-		al.On = !al.On
+		// What the button said, not the opposite of now: a one-off may have rung since the page was opened.
+		on := r.PostFormValue("turn") == "on"
+		if err := alarm.Get().Update(id, func(a *config.Alarm) { a.On = on }); err != nil {
+			return err.Error()
+		}
+		return ""
 	default:
 		hour, minute, err := clockOf(r.PostFormValue("at"), tr("web_alarms_needs_time_box"))
 		if err != nil {

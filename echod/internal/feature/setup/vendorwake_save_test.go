@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,9 @@ func TestVendorWakeSaveWords(t *testing.T) {
 	vendorWakeSaveWordsLine(rec, []string{"ALEXA", "COMPUTER", "HEY_DISNEY"}, c.Value)
 	if s := rec.Body.String(); !strings.Contains(s, "word=COMPUTER&amp;word=HEY_DISNEY") || strings.Contains(s, "ALEXA") {
 		t.Fatalf("link %s", s)
+	}
+	if s := html.UnescapeString(rec.Body.String()); !strings.Contains(s, "Computer (Amazon's engine), Hey Disney (Amazon's engine)") {
+		t.Fatalf("the words held are not named: %s", s)
 	}
 	rec = httptest.NewRecorder()
 	vendorWakeSaveWordsLine(rec, []string{"ALEXA"}, c.Value)

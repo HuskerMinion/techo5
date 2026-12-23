@@ -200,6 +200,7 @@ func build() *Voice {
 		},
 	}
 	v.turn = newConversation(v.vs)
+	ring.Answers(func() bool { return hearing(v.turn.Phase()) })
 	v.turn.words.Store(&active)
 	slog.Info("wake words", "ours", len(ours), "active", active)
 	warnRepeatedWord()
@@ -489,6 +490,10 @@ func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chime
 	}
 	v.turn.Start(slot)
 }
+
+// hearing is whether a turn in phase p may still bring words that answer a silenced ring (ring.Answers):
+// they come in while it listens, or while it waits on the pipeline.
+func hearing(p phase) bool { return p == phaseListening || p == phaseThinking }
 
 // Busy reports whether a turn is running, for anything that has to leave the speaker alone while one
 // is.

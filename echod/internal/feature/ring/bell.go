@@ -27,8 +27,28 @@ const (
 	level = 0.6
 )
 
-// Color is the light a ring pulses.
-var Color = led.Color{R: 0xFF, G: 0x40, B: 0x00}
+// Light is what the ring shows while something rings: an effect in a color, or the color alone without one.
+type Light struct {
+	Color  led.Color
+	Effect string
+}
+
+// DefaultLight is the light until SetLight sets another, so a ring that starts before the settings are
+// restored is seen as well as heard.
+var DefaultLight = Light{Color: led.Color{R: 0xFF, G: 0x40}, Effect: led.EffectPulse}
+
+func init() { bell.light = DefaultLight }
+
+// Content is what to give a claim on the ring for this light: nothing for the zero Light.
+func (l Light) Content() led.Content {
+	switch {
+	case l == Light{}:
+		return led.Content{}
+	case l.Effect == "":
+		return led.Content{Frame: led.Solid(l.Color)}
+	}
+	return led.Content{Effect: l.Effect, Base: l.Color}
+}
 
 // The bell's timing and what it does to the rest of the device, as variables so a test can run it
 // fast and listen to it without a speaker or a light.
@@ -46,15 +66,13 @@ var (
 
 	light = sync.OnceValue(func() *led.Claim { return led.Get().Claim(led.PriorityAlarm) })
 
-	// attend is the bell taking the room while anything rings: the light pulses and the music is
-	// ducked under the chime. Ducked rather than suspended: it is one room of what may be a whole
-	// house, and the chime is audible over it.
+	// shine is the light while anything rings (SetLight), the zero Light when nothing does.
+	shine = func(on Light) { light().Show(on.Content()) }
+
+	// attend is the bell taking the room while anything rings: the music is ducked under the chime.
+	// Ducked rather than suspended: it is one room of what may be a whole house, and the chime is audible
+	// over it.
 	attend = func(on bool) {
-		if on {
-			light().Play(led.EffectPulse, Color)
-		} else {
-			light().Clear()
-		}
 		step := Level()
 		speaker.Sound().Interject(func(p *speaker.Player) { p.Ringing(on, step) })
 	}
@@ -74,6 +92,7 @@ var bell struct {
 	running bool
 	// ducked is whether the music is ducked, which it is while any ring on the bell chimes.
 	ducked bool
+	light  Light // what the ring shows while anything rings (SetLight)
 	wake   chan struct{}
 }
 
@@ -211,12 +230,23 @@ func start(what, label string, notes []speaker.Note, rise time.Duration, quiet b
 	if !bell.running {
 		bell.running = true
 		attend(true)
+		shine(bell.light)
 		safe.Go("bell", ringBell)
 	}
 	duckForRings()
 	bell.mu.Unlock()
 	nudge()
 	return r
+}
+
+// SetLight sets what the ring shows while anything rings, at once for a ring that sounds now.
+func SetLight(on Light) {
+	bell.mu.Lock()
+	defer bell.mu.Unlock()
+	bell.light = on
+	if bell.running {
+		shine(on)
+	}
 }
 
 // stop is the stop Start hands back.
@@ -358,6 +388,7 @@ func ringBell() {
 			// Under the lock, so a ring started now finds the bell stopped and takes the room
 			// itself, rather than having this one give it back from under it.
 			attend(false)
+			shine(Light{})
 			bell.running = false
 		}
 		bell.mu.Unlock()

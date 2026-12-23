@@ -256,7 +256,7 @@ func TestBoardFor(t *testing.T) {
 	for _, want := range []string{
 		"rook", "athena", "cronos", "checkers", "crown",
 		"biscuit", "biscuit_puffin", "donut", "donut_puffin",
-		"radar", "cupcake", "cannoli", "brownie", "laser", "churro",
+		"radar", "cupcake", "crumpet", "cannoli", "brownie", "laser", "churro",
 	} {
 		got, ok := BoardFor(want)
 		if !ok || got != want {

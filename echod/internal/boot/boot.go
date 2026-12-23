@@ -100,6 +100,8 @@ func Run(ctx context.Context) error {
 	// anything is listening: how the device behaves is not Home Assistant's business. Silent —
 	// restoring is not an event, so nothing chimes and nothing reaches the logbook.
 	restoreComponents(component.Default(), config.Get())
+	// After the restore, which can settle a saved effect this version no longer has to None.
+	keepRingDarkFile()
 	slog.Info("state restored")
 
 	// A language split into variants left its devices saved under the old key: whoever set it chose

@@ -69,8 +69,7 @@ func setBoardGain(m *alsa.Mixer, db int) bool {
 }
 
 // akmSteps splits db into the AK5704's amplifier (3 dB steps, 0..15) and digital volume (0.375 dB
-// steps, 145 = 0 dB). At the same setting it reads the speech band within 1 dB of an Echo 2nd gen
-// beside it.
+// steps, 145 = 0 dB).
 func akmSteps(db int) (amp, digital uint32) {
 	total := float64(db)
 	a := min(max(math.Floor(total/3), 0), 15)
@@ -78,9 +77,16 @@ func akmSteps(db int) (amp, digital uint32) {
 	return uint32(a), uint32(d)
 }
 
-// akmGain sets the AK5704's four inputs to db (akmSteps), each value held to what its control allows.
+// akmLouderDB is how much higher the level of an AK5704 board is than that of a TLV320ADC5140 board at the
+// same gain. Fire OS's mixer_paths.xml, on the Dot 4 and the Dot 5, sets 14 dB on the TLV320ADC5140 and
+// 4.875 dB on the AK5704. The nearest-device score (standout.go) rises with the level, so without this an
+// AK5704 unit can win over a nearer TLV320ADC5140 unit.
+const akmLouderDB = 9
+
+// akmGain sets the AK5704's four inputs to db less akmLouderDB (akmSteps). Each value is clamped to the
+// range of its control.
 func akmGain(m *alsa.Mixer, db int) {
-	amp, digital := akmSteps(db)
+	amp, digital := akmSteps(db - akmLouderDB)
 	for _, in := range []string{"1A", "1B", "2A", "2B"} {
 		for _, w := range []struct {
 			name string

@@ -44,7 +44,8 @@ import (
 
 var (
 	// deltaBoard is true on the boards whose updates may be built from a pack: the Echo Dot 4th and
-	// 5th gen (phase 1). A variable so a test can stand on one.
+	// 5th gen (phase 1), and the 2019 Echo Dot 3rd gen, whose build finds out as it starts
+	// (inplace_donut_linux.go). A variable so a test can stand on one.
 	deltaBoard = archSuffix == "-cannoli" || archSuffix == "-brownie"
 
 	// fsRatio is what a byte of file data takes on the filesystem holding path: about two thirds on
@@ -146,6 +147,9 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 
 	x, err := fetchIndex(ctx, m, key, d)
 	if err != nil {
+		return err
+	}
+	if err := indexServes(x); err != nil {
 		return err
 	}
 	if unpacked != nil {
