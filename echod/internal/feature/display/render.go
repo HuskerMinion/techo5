@@ -61,6 +61,7 @@ type scene struct {
 	reply    string
 	failed   string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
 	said     float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
+	reviewPage int // explicit page index for a finished Classic answer
 	since    time.Time
 	playing  bool
 	paused   bool
@@ -419,6 +420,8 @@ type renderer struct {
 	appsDrawn atomic.Bool
 	// appsNext is whether the frame being drawn has drawn the list, published to appsDrawn when it is done.
 	appsNext bool
+	reviewPages atomic.Int32 // number of pages in the last drawn Classic answer
+	reviewPagesNext int
 
 	nightBuf     *image.RGBA // the night layer kept between frames (nightLayerFor)
 	paint                    // the canvas, its size, and the settings screen's tap zones
@@ -764,6 +767,8 @@ func (r *renderer) draw(s scene) {
 	// press.go), and a tap lifts before a slow page (the Dashboard style on a Fire tablet) is done, so
 	// every tap found it false, put the list away and went to the clock under it, which opened it again.
 	r.appsNext = false
+	r.reviewPagesNext = 0
+	defer func() { r.reviewPages.Store(int32(r.reviewPagesNext)) }()
 	defer func() { r.appsDrawn.Store(r.appsNext) }()
 	r.useFont()
 	r.marked, r.footAt, r.lcarsDrawn = false, 0, false
@@ -1090,6 +1095,8 @@ func (r *renderer) draw(s scene) {
 			r.cornerClock(s)
 			if line := failedLine(s.failed); line != "" {
 				r.wordsIn(s.heard, line, 1, r.s(70), amber)
+			} else if s.phase == "lingering" {
+				r.reviewPagesNext = r.wordsInPage(s.heard, s.reply, s.said, r.s(70), cream, s.reviewPage)
 			} else {
 				r.words(s.heard, s.reply, s.said, r.s(70))
 			}
@@ -1704,6 +1711,11 @@ func (r *renderer) words(heard, reply string, said float64, top int) {
 
 // wordsIn is words with the reply in ink: the accent for the line a failed request leaves in its place.
 func (r *renderer) wordsIn(heard, reply string, said float64, top int, ink color.RGBA) {
+	r.wordsInPage(heard, reply, said, top, ink, -1)
+}
+
+// wordsInPage uses voice timing for page -1 and an explicit page for reading after speech.
+func (r *renderer) wordsInPage(heard, reply string, said float64, top int, ink color.RGBA, page int) int {
 	y := top
 	maxW := r.w - 2*r.margin
 	bottom := r.h - r.s(70)
@@ -1719,7 +1731,7 @@ func (r *renderer) wordsIn(heard, reply string, said float64, top int, ink color
 		y += r.s(18)
 	}
 	if reply == "" {
-		return
+		return 0
 	}
 	replyRTL := isRTLText(reply)
 	face, lineH := r.body, r.s(52)
@@ -1733,10 +1745,24 @@ func (r *renderer) wordsIn(heard, reply string, said float64, top int, ink color
 		// Paged: room at the end of each line for the "…" a page with more after it ends in.
 		lines = r.wrap(face, reply, maxW-r.width(face, " …"))
 	}
-	for _, line := range replyPage(lines, fit, said) {
+	if fit <= 0 || len(lines) == 0 {
+		return 0
+	}
+	pages := (len(lines)+fit-1)/fit
+	shown := replyPage(lines, fit, said)
+	if page >= 0 {
+		page = min(page, pages-1)
+		shown = replyPageAt(lines, fit, page)
+		if pages > 1 {
+			label := fmt.Sprintf("‹  %d / %d  ›", page+1, pages)
+			r.text(r.tiny, label, (r.w-r.width(r.tiny, label))/2, r.h-r.s(32), dim)
+		}
+	}
+	for _, line := range shown {
 		r.text(face, line, r.lineStartXDir(face, line, replyRTL), y+lineH-r.s(12), ink)
 		y += lineH
 	}
+	return pages
 }
 
 // headerH is the strip at the very top of the panel that the header keeps itself inside.
