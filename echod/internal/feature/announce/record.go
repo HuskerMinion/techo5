@@ -293,11 +293,13 @@ func (e *ending) take(f []int16) bool {
 		return true
 	}
 
-	if loud(f) {
+	// Silence only ends it once something has been said: a device that gave up before anybody
+	// started would be a device you have to talk over. The prompt, still in the microphone for its
+	// first moments, is not something said: a Dot 3 took it for that and stopped 1.8 s in. A word
+	// that is over by then is too short for trim to keep anyway.
+	if before >= tone && loud(f) {
 		e.lastLoud = len(e.said)
-		// Silence only ends it once something has been said: a device that gave up before anybody
-		// started would be a device you have to talk over.
-		if e.ep == nil && before >= tone {
+		if e.ep == nil {
 			e.ep = endpoint.New(endpoint.Settings{On: endpoint.Default.On, Off: endpoint.Default.Off,
 				Quiet: hushWindows, Speech: endpoint.Default.Speech})
 			e.from = len(e.said) - len(f)
