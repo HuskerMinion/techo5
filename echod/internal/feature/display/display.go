@@ -254,12 +254,12 @@ type Display struct {
 	// know when a frame begun after its placeholders went in has been drawn.
 	frameStarts, frameDone atomic.Uint64
 
-	view      voice.State
-	viewAt    time.Time
-	reviewPage int // the finished answer page being read, under mu
-	turnBegan time.Time // when the current or most recent voice turn started (addonPageInTurn)
-	volume    int
-	volAt     time.Time
+	view       voice.State
+	viewAt     time.Time
+	reviewPage int       // the finished answer's page swiped to, from 1; 0 is the one the voice ended on; under mu
+	turnBegan  time.Time // when the current or most recent voice turn started (addonPageInTurn)
+	volume     int
+	volAt      time.Time
 	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
 	// than this device's steps (volume_swipe.go).
 	volFollowed bool
@@ -1958,7 +1958,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.addonCardGesture(g) {
 		return
 	}
-	// A finished Classic answer takes sideways swipes to review its pages. A tap still dismisses it.
+	// A finished Classic answer turns its pages with sideways swipes. A tap still puts it away.
 	if d.reviewAnswerGesture(g, now) {
 		return
 	}
@@ -4169,16 +4169,17 @@ func (d *Display) frame() (next time.Duration) {
 	return activeFrame
 }
 
-// reviewAnswerGesture uses the last rendered page count, only while a finished Classic answer is up.
-// A swipe restarts the configured answer timeout so reading cannot be cut short by an old deadline.
+// reviewAnswerGesture turns the pages of a finished Classic answer with more than one, by what the last
+// frame drew, and starts its time on the screen again, so it does not go away while it is read. Swipes
+// in from the sides are still the drawer's and the dashboard's.
 func (d *Display) reviewAnswerGesture(g touch.Gesture, now time.Time) bool {
 	if g.Kind != touch.SwipeLeft && g.Kind != touch.SwipeRight {
 		return false
 	}
-	if d.r == nil || !d.answerUp(now) {
+	if d.r == nil || !d.answerUp(now) || g.X < d.r.drawerEdge() || g.X >= d.r.w-d.r.drawerEdge() {
 		return false
 	}
-	pages := int(d.r.reviewPages.Load())
+	pages, at := int(d.r.reviewPages.Load()), int(d.r.reviewAt.Load())
 	if pages <= 1 {
 		return false
 	}
@@ -4191,7 +4192,10 @@ func (d *Display) reviewAnswerGesture(g touch.Gesture, now time.Time) bool {
 	if g.Kind == touch.SwipeRight {
 		step = -1
 	}
-	d.reviewPage = max(0, min(d.reviewPage+step, pages-1))
+	if d.reviewPage > 0 {
+		at = d.reviewPage // a second swipe before the first is drawn
+	}
+	d.reviewPage = max(1, min(at+step, pages))
 	d.viewAt = now
 	d.mu.Unlock()
 	d.wake()

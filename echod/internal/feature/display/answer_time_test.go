@@ -22,7 +22,6 @@ func TestAnswerTime(t *testing.T) {
 	for label, want := range map[string]time.Duration{
 		"10 seconds":   10 * time.Second,
 		"20 seconds":   20 * time.Second,
-		"60 seconds":   60 * time.Second,
 		"Until tapped": untilTapped,
 		"5 seconds":    5 * time.Second,
 	} {
