@@ -286,21 +286,27 @@ type Display struct {
 	dashScrollFor string       // the dashboard it is scrolled on
 	dashDrag      drawnDrag    // a finger moving on the drawn dashboard
 	dashAdjust    dashAdjusting
-	dashColor     *dashboard.LightColor // the color sheet, while it is up
-	dashMedia     *mediaSheet           // the media sheet, while it is up
-	dashClimate   *climateSheet         // the thermostat sheet, while it is up
-	climateTaps   map[string]climateTap // the preset last tapped on each thermostat's sheet (follow)
-	dashFan       *fanSheet             // the fan sheet, while it is up
-	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
-	dashVacuum    *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
-	dashLibrary   *librarySheet         // the music library, while it is up
-	sheetSent     sliderSent            // what a sheet's slider last sent, while a finger moves it
-	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported
-	clockHolds    bool                  // the plain clock is up and Hold on the clock is on (gesture_hold.go)
-	recordHolds   bool                  // an announcement is being recorded: a hold on its strip throws it away
-	photoHolds    bool                  // a slideshow photo is up and wants a hold for the hide sheet (photo_hide.go)
-	photoHide     *photoHideView        // the hide-photo sheet, while it is up
-	link          linkWatch             // whether Home Assistant and the Wi-Fi are there, for the header
+	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, roomF a finger on
+	// it, and roomsAsked whether the dashboard was asked for last frame: when it is put away, the page
+	// starts again from the first room (drawn_rooms.go).
+	rooms       roomsView
+	roomF       roomFinger
+	roomsAsked  bool
+	dashColor   *dashboard.LightColor // the color sheet, while it is up
+	dashMedia   *mediaSheet           // the media sheet, while it is up
+	dashClimate *climateSheet         // the thermostat sheet, while it is up
+	climateTaps map[string]climateTap // the preset last tapped on each thermostat's sheet (follow)
+	dashFan     *fanSheet             // the fan sheet, while it is up
+	dashAlarm   *alarmSheet           // the alarm sheet, while it is up
+	dashVacuum  *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
+	dashLibrary *librarySheet         // the music library, while it is up
+	sheetSent   sliderSent            // what a sheet's slider last sent, while a finger moves it
+	dashHolds   bool                  // the drawn dashboard is up, and wants a finger held still reported
+	clockHolds  bool                  // the plain clock is up and Hold on the clock is on (gesture_hold.go)
+	recordHolds bool                  // an announcement is being recorded: a hold on its strip throws it away
+	photoHolds  bool                  // a slideshow photo is up and wants a hold for the hide sheet (photo_hide.go)
+	photoHide   *photoHideView        // the hide-photo sheet, while it is up
+	link        linkWatch             // whether Home Assistant and the Wi-Fi are there, for the header
 
 	poke chan struct{}
 
