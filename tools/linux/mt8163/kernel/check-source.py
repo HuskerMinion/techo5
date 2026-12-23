@@ -12,6 +12,7 @@ Checks:
 - Reproducible archive metadata: single fixed mtime and 0:0 ownership on every entry.
 - kernel/configs/hardening.config, all Stage A1 patch markers, and all added files present.
 - techo5-mt8163.config matches complete CONFIG_IKCONFIG inside boot.img (required) and --config.
+- techo5-kernel-build (1 when it is not there) is the build id in the boot image's kernel.
 - techo5-mt8163.config passes check-hardening.py against hardening-baseline-rook.json
   with zero regressions.
 - No trial code: a tree with the pin report (patch 0120, in every diagnostic and screen trial build) is refused
@@ -45,6 +46,19 @@ def _load_check_hardening():
 
 
 check_hardening = _load_check_hardening()
+
+
+def _load_build_id():
+    spec = importlib.util.spec_from_file_location("kernel_build_id", os.path.join(HERE, "kernel-build-id.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+kernel_build_id = _load_build_id()
+# build.sh writes the kernel's build id into its source: a number made from every patch and the configuration.
+# A source without the file is from before the ids, whose kernels all say 1.
+BUILD_ID = "techo5-kernel-build"
 
 # Markers verifying every Stage A1 + Stage A3 patch is present in the source tarball.
 MARKERS = {
@@ -230,7 +244,7 @@ def check(source, img, config=None, baseline=None, trial=False):
                 errors.append("%s: the source of a trial build, never to be released" % name)
             if m.isfile() and BUILT.search(rest):
                 errors.append("build output: %s" % name)
-            if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in (CONFIG, "Makefile")):
+            if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in (CONFIG, BUILD_ID, "Makefile")):
                 found[rest] = t.extractfile(m).read()
 
     if top is None:
@@ -252,6 +266,15 @@ def check(source, img, config=None, baseline=None, trial=False):
     for f in OURS:
         if f not in found:
             errors.append("%s is missing" % f)
+
+    said = found.get(BUILD_ID, b"1").decode("ascii", "replace").strip()
+    try:
+        built = kernel_build_id.build_id(img)
+    except (ValueError, struct.error, zlib.error) as e:
+        errors.append("boot image build id: %s" % e)
+    else:
+        if said != built:
+            errors.append("the source is of kernel build %s, the boot image is build %s" % (said, built))
 
     cfg = found.get(CONFIG)
     if cfg is None:

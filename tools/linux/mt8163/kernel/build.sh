@@ -994,10 +994,10 @@ PYEOF
 	IMAGES="$IMAGES $DIAG_IMG"
 fi
 
-# The release image and source of a screen trial build have the trial's patches in them: keep neither under the
-# name a release takes.
+# The release image and source of a trial tree have the trial's patches in them: keep neither under the name a
+# release takes.
 SRC_FILE=$SRCNAME-source.tar.xz
-if [ "${SCREEN_TRIAL:-0}" = 1 ]; then
+if [ "${#TRIAL_TREE[@]}" -gt 0 ]; then
 	mv "$OUT/$BOOT_IMG" "$OUT/not-for-release-$BOOT_IMG"
 	mv "$OUT/$SRC_FILE" "$OUT/not-for-release-$SRC_FILE"
 	IMAGES="not-for-release-$IMAGES"

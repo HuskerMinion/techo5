@@ -177,6 +177,8 @@ def build_synthetic_image_gz(
     eff_image_size = size if image_size is None else image_size
     struct.pack_into("<Q", img, 16, eff_image_size)
     img[56:60] = b"ARM\x64"
+    banner = b"Linux version 6.18.56 (x@y) #1 SMP \0"
+    img[64:64 + len(banner)] = banner
     if raw_ikcfg_payload is not None:
         assert 128 + len(raw_ikcfg_payload) <= size
         img[128:128 + len(raw_ikcfg_payload)] = raw_ikcfg_payload
@@ -2632,6 +2634,15 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             errs, _ = chk_src.check(str(bad_tar), default_img)
             assert errs, f"check-source.py failed to reject {bad_rel} in source tarball"
 
+        # Negative: the source of another kernel build, with the same configuration
+        other_tar = Path(td) / "other-source.tar.xz"
+        write_synth_tar(other_tar, sample_cfg, extra_files={chk_src.BUILD_ID: b"191356192\n"})
+        errs, _ = chk_src.check(str(other_tar), default_img, config=sample_cfg)
+        assert errs == ["the source is of kernel build 191356192, the boot image is build 1"], errs
+        write_synth_tar(other_tar, sample_cfg, extra_files={chk_src.BUILD_ID: b"1\n"})
+        errs, _ = chk_src.check(str(other_tar), default_img, config=sample_cfg)
+        assert errs == [], errs
+
         # Negative: a trial build's tree is no release source, though its own build may check it
         trial_tar = Path(td) / "trial-source.tar.xz"
         write_synth_tar(trial_tar, sample_cfg, extra_files={chk_src.TRIAL_FILE: b"trial"})
@@ -2806,14 +2817,14 @@ def test_pin_report(patched: Path) -> None:
     # check-source refuses a tree with that patch: the name has to be the file the patch adds
     chk_src = load_module("mt8163_check_source_trial", HERE / "check-source.py")
     assert (patched / chk_src.TRIAL_FILE).is_file(), chk_src.TRIAL_FILE
-    # a screen trial build ends without a release name on its boot image and source
+    # a trial tree's build ends without a release name on its boot image and source
     end = bsh[bsh.index("SRC_FILE=$SRCNAME-source.tar.xz"):bsh.index('\ncd "$OUT"\nsha256sum')]
     with tempfile.TemporaryDirectory() as td:
         for f in ("boot-rook.img", "boot-rook-bench-screen.img", "s-source.tar.xz"):
             (Path(td) / f).write_text("x")
-        for screen, want in (("0", "boot-rook.img boot-rook-bench-screen.img s-source.tar.xz"),
-                             ("1", "not-for-release-boot-rook.img boot-rook-bench-screen.img not-for-release-s-source.tar.xz")):
-            r = subprocess.run(["bash", "-c", "set -euo pipefail\nOUT=%s\nSCREEN_TRIAL=%s\nSRCNAME=s\nBOOT_IMG=boot-rook.img\n"
+        for screen, want in (("", "boot-rook.img boot-rook-bench-screen.img s-source.tar.xz"),
+                             ("--trial", "not-for-release-boot-rook.img boot-rook-bench-screen.img not-for-release-s-source.tar.xz")):
+            r = subprocess.run(["bash", "-c", "set -euo pipefail\nOUT=%s\nTRIAL_TREE=(%s)\nSRCNAME=s\nBOOT_IMG=boot-rook.img\n"
                                 'IMAGES="boot-rook.img boot-rook-bench-screen.img"\n%s\necho $IMAGES $SRC_FILE\n' % (td, screen, end)],
                                capture_output=True, text=True)
             assert r.returncode == 0 and r.stdout.strip() == want, (r.stdout, r.stderr)
