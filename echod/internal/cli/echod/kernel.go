@@ -41,7 +41,11 @@ func newKernelCmd() *cobra.Command {
 		Use:   "status",
 		Short: "The kernel's trial state and the kernel this slot carries",
 		RunE: func(*cobra.Command, []string) error {
-			p, err := statusPaths(paths, layout.Board == "cronos" && !layout.CronosMainline())
+			board49 := layout.Board
+			if layout.CronosMainline() || layout.SpotMainline() {
+				board49 = ""
+			}
+			p, err := statusPaths(paths, board49)
 			if err != nil {
 				return err
 			}
@@ -225,13 +229,16 @@ func newKernelCmd() *cobra.Command {
 	return c
 }
 
-// statusPaths is paths() for `kernel status`, which also answers on a 2nd gen Show 5 that runs 4.9:
-// there layout says nothing is mainline, so paths() has none, yet the state directory (the choice of
+// statusPaths is paths() for `kernel status`, which also answers on a 2nd gen Show 5 and an Echo Spot that
+// run 4.9: there layout says nothing is mainline, so paths() has none, yet the state directory (the choice of
 // 4.9, a way back to 6.18 begun) is the same one. Every other board is as paths() has it.
-func statusPaths(paths func() (kernel.Paths, error), cronos49 bool) (kernel.Paths, error) {
+func statusPaths(paths func() (kernel.Paths, error), board49 string) (kernel.Paths, error) {
 	p, err := paths()
-	if err != nil && cronos49 {
-		p = kernel.CronosDefault
+	if err == nil {
+		return p, nil
+	}
+	if p49, ok := clearPaths(board49); ok {
+		p = p49
 		if dev, derr := kernel.PartitionDevice(p.Board.Partition()); derr == nil {
 			p.Boot = dev
 		}
