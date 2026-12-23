@@ -12,16 +12,15 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 ---
 --- a/drivers/gpu/drm/mediatek/mtk_crtc.c
 +++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
-@@ -4,6 +4,8 @@
-  */
- 
+@@ -6,6 +6,7 @@
  #include <linux/clk.h>
-+#include <linux/delay.h>
-+#include <linux/iopoll.h>
+ #include <linux/delay.h>
  #include <linux/dma-mapping.h>
++#include <linux/iopoll.h>
  #include <linux/mailbox_controller.h>
  #include <linux/of.h>
-@@ -336,6 +338,229 @@
+ #include <linux/pm_runtime.h>
+@@ -337,6 +338,229 @@
  }
  #endif
  
@@ -251,7 +250,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
  {
  	struct drm_crtc *crtc = &mtk_crtc->base;
-@@ -399,6 +624,9 @@
+@@ -400,6 +624,9 @@
  	}
  	if (!mtk_ddp_comp_add(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
  		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
@@ -261,7 +260,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	if (!priv->data->late_mutex)
  		mtk_mutex_enable(mtk_crtc->mutex);
  
-@@ -663,6 +891,9 @@
+@@ -666,6 +893,9 @@
  	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
  	struct mtk_drm_private *priv = crtc->dev->dev_private;
  
@@ -271,7 +270,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
  		mtk_crtc_ddp_config(crtc, NULL);
-@@ -848,6 +1079,9 @@
+@@ -851,6 +1081,9 @@
  	drm_crtc_wait_one_vblank(crtc);
  
  	drm_crtc_vblank_off(crtc);

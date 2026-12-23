@@ -3068,7 +3068,7 @@ def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     assert rel["mtk_crtc.c"].count("mtk_mutex_enable(") == 2
     # after a failed CRTC start the mutex has no clock: leave it alone
     ready = rel["mtk_crtc.c"].split("\nvoid mtk_crtc_output_ready(", 1)[1].split("\n}\n", 1)[0]
-    assert "if (priv->data->late_mutex && mtk_crtc->enabled)\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
+    assert "if (priv->data->late_mutex && mtk_crtc->enabled) {\n\t\tusleep_range(1000, 1500);\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
     assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(rel["mtk_dsi.c"], "mtk_output_dsi_enable")
     # the recorder must not sit between the DSI setup, its start and the mutex: a release has nothing there
     on = c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_output_dsi_enable")
