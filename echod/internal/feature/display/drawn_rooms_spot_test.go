@@ -489,3 +489,35 @@ func TestASwipeInFromTheRimTurnsTheTile(t *testing.T) {
 		t.Errorf("a turn of the dial sent %v and left the big tile at %d", sent, d.rooms.big)
 	}
 }
+
+// Only a light is sent its level as the dial turns: a cover, a thermostat and the rest get theirs once,
+// where the finger lifts.
+func TestOnlyALightFollowsTheDial(t *testing.T) {
+	for _, kind := range []string{"position", "temperature", "speed", "volume"} {
+		d, v := roomsRig(t)
+		v.Rooms[0].Big[0].Adjust.Kind = kind
+		redraw(d, v)
+		var sent []float64
+		was := roomSetLevel
+		roomSetLevel = func(_ dashboard.Adjust, v float64) { sent = append(sent, v) }
+		t.Cleanup(func() { roomSetLevel = was })
+		at := func(frac float64) (int, int) {
+			a := (roomRimFrom + frac*(roomRimTo-roomRimFrom)) * math.Pi / 180
+			rad := float64(roomRimIn+roomRimOut) / 2 * roomsRad / 240
+			return side/2 + int(rad*math.Sin(a)), side/2 - int(rad*math.Cos(a))
+		}
+		x, y := at(0.65)
+		d.roomDown(x, y)
+		x, y = at(0.6)
+		d.roomMove(x, y)
+		x, y = at(0.3)
+		d.roomMove(x, y)
+		if len(sent) != 0 || d.dashAdjust.value < 28 || d.dashAdjust.value > 32 {
+			t.Errorf("%s while turning: sent %v, drawn %+v; want nothing sent and near 30 drawn", kind, sent, d.dashAdjust)
+		}
+		d.roomRelease(x, y)
+		if len(sent) != 1 || sent[0] < 28 || sent[0] > 32 {
+			t.Errorf("%s: sent %v, want once, near 30", kind, sent)
+		}
+	}
+}

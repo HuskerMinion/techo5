@@ -655,9 +655,11 @@ type roomFinger struct {
 	sentAt time.Time // when; zero for none yet
 }
 
-// roomDialEvery is how often a dial being turned sends its level on the way, rather than only when the
+// roomDialEvery is how often a dial being turned sends a light's level on the way, rather than only when the
 // finger lifts: often enough to watch the room follow it, seldom enough not to bury a light (a Zigbee
-// group especially) in levels it is already past.
+// group especially) in levels it is already past. Only a light's: a cover would set off for each level the
+// finger passes, a player get louder than was meant and a thermostat switch its heating, so everything
+// else gets its level once, when the finger lifts.
 const roomDialEvery = 600 * time.Millisecond
 
 // roomSetLevel sends a dial's level; a variable so that a test can see what is sent, and when.
@@ -708,7 +710,7 @@ func (d *Display) roomMove(x, y int) {
 			a := f.adjust
 			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
 			d.dashAdjust = dashAdjusting{entity: a.Entity, value: f.value}
-			if now := time.Now(); (f.sentAt.IsZero() || f.value != f.sent) && now.Sub(f.sentAt) >= roomDialEvery {
+			if now := time.Now(); a.Kind == "brightness" && (f.sentAt.IsZero() || f.value != f.sent) && now.Sub(f.sentAt) >= roomDialEvery {
 				f.sent, f.sentAt = f.value, now
 				send, level = a, f.value
 			}
