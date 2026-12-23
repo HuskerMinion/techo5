@@ -3045,7 +3045,7 @@ def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
 
 
 def test_checkers_display_start(ktree: Path, patched: Path) -> None:
-    """checkers: the display mutex is enabled right before the DSI starts, on the MT8163 only (0133); the
+    """checkers: the display mutex is enabled right after the DSI start, on the MT8163 only (0133); the
     recorder is in trial kernels only, and reads registers only while the clocks are on (0134)."""
     base = "drivers/gpu/drm/mediatek/"
     rel = {}
@@ -3069,7 +3069,11 @@ def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     # after a failed CRTC start the mutex has no clock: leave it alone
     ready = rel["mtk_crtc.c"].split("\nvoid mtk_crtc_output_ready(", 1)[1].split("\n}\n", 1)[0]
     assert "if (priv->data->late_mutex && mtk_crtc->enabled)\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
-    assert "mtk_crtc_output_ready(dsi->encoder.crtc);\n\tmtk_dsi_start(dsi);" in c_function(rel["mtk_dsi.c"], "mtk_output_dsi_enable")
+    assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(rel["mtk_dsi.c"], "mtk_output_dsi_enable")
+    # the recorder must not sit between the DSI setup, its start and the mutex: a release has nothing there
+    on = c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_output_dsi_enable")
+    assert on.index("mtk_trial_before_start(") < on.index("mtk_dsi_lane_ready(")
+    assert on.index("mtk_crtc_output_ready(") < on.index("mtk_trial_started(")
     crtc = (patched / base / "mtk_crtc.c").read_text()
     down = c_function(crtc, "mtk_crtc_atomic_disable")
     assert down.index("mtk_trial_down()") < down.index("mtk_crtc_ddp_hw_fini(mtk_crtc)")

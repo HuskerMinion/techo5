@@ -3,23 +3,25 @@ Date: Tue, 22 Dec 2026 00:00:00 +0000
 Subject: [PATCH] drm/mediatek: trial kernels record each display start
 
 Only with CONFIG_TECHO5_PIN_REPORT, which only trial kernels have: the
-trial_record parameter has the registers and times of the last start, and of
-the stop before it. A release kernel has none of it.
+trial_record parameter has the registers and times of the last start, of the
+stop before it and of the first start after boot; trial_reset=1 resets the
+mutex, OVL and RDMA before a start. A release kernel has none of it.
 
 Origin: TECHO5 checkers 6.18 screen trials 1 and 2 (2026-12-22)
 Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 ---
 --- a/drivers/gpu/drm/mediatek/mtk_crtc.c
 +++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
   */
  
  #include <linux/clk.h>
 +#include <linux/delay.h>
++#include <linux/iopoll.h>
  #include <linux/dma-mapping.h>
  #include <linux/mailbox_controller.h>
  #include <linux/of.h>
-@@ -336,6 +337,192 @@
+@@ -336,6 +338,229 @@
  }
  #endif
  
@@ -37,11 +39,14 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +static void mtk_trial_work(struct work_struct *work);
 +static DECLARE_DELAYED_WORK(mtk_trial_dwork, mtk_trial_work);
 +static DEFINE_MUTEX(mtk_trial_lock);
++static unsigned int mtk_trial_reset;
++module_param_named(trial_reset, mtk_trial_reset, uint, 0600);
++static struct mtk_trial_set mtk_trial_boot;	/* the first start after boot */
 +static struct mtk_crtc *mtk_trial_crtc;
 +static void __iomem *mtk_trial_ovl, *mtk_trial_rdma, *mtk_trial_mtx;
 +static void __iomem *mtk_trial_dsi;	/* set while the video runs */
 +static struct {
-+	unsigned int seq;
++	unsigned int seq, reset, reset_err;
 +	u64 start, first_irq, last_irq, moved;
 +	struct mtk_trial_set before, after, live[2];
 +} mtk_trial;
@@ -73,14 +78,36 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	*v++ = readl(dsi + 0x164);		/* STATE_DBG7 */
 +}
 +
++static void mtk_trial_reset_path(void)
++{
++	void __iomem *con = mtk_trial_rdma + 0x10;
++	u32 val;
++
++	writel(1, mtk_trial_mtx + 0x28);
++	writel(0, mtk_trial_mtx + 0x28);
++	writel(1, mtk_trial_ovl + 0x14);
++	writel(0, mtk_trial_ovl + 0x14);
++	if (readl_poll_timeout(mtk_trial_ovl + 0x240, val, val & 0x3, 10, 20000))
++		mtk_trial.reset_err |= 1;
++	writel(readl(con) | BIT(4), con);
++	if (readl_poll_timeout(con, val, (val & 0x700) != 0x100, 10, 20000))
++		mtk_trial.reset_err |= 2;
++	writel(readl(con) & ~BIT(4), con);
++	if (readl_poll_timeout(con, val, (val & 0x700) == 0x100, 10, 20000))
++		mtk_trial.reset_err |= 4;
++}
++
 +/* The CRTC's clocks are on: its enable comes before the DSI's. */
 +void mtk_trial_before_start(void __iomem *dsi)
 +{
 +	if (!mtk_trial_crtc || !mtk_trial_crtc->enabled)
 +		return;
 +	if (mtk_trial_ovl && mtk_trial_rdma && mtk_trial_mtx) {
-+		mtk_trial_read(dsi, &mtk_trial.before);
 +		mutex_lock(&mtk_trial_lock);
++		mtk_trial_read(dsi, &mtk_trial.before);
++		mtk_trial.reset = READ_ONCE(mtk_trial_reset);
++		if (mtk_trial.reset)
++			mtk_trial_reset_path();
 +		mtk_trial_dsi = dsi;
 +		mutex_unlock(&mtk_trial_lock);
 +	}
@@ -109,6 +136,10 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	mutex_lock(&mtk_trial_lock);
 +	if (mtk_trial_dsi) {
 +		mtk_trial_read(mtk_trial_dsi, &mtk_trial.after);
++		if (mtk_trial.seq == 1) {
++			mtk_trial_boot = mtk_trial.after;
++			mtk_trial_boot.t -= mtk_trial.start;
++		}
 +		for (i = 0; i < 60 && !READ_ONCE(mtk_trial.first_irq); i++) {
 +			if (readl(mtk_trial_dsi + 0x164) != mtk_trial.after.v[13]) {
 +				mtk_trial.moved = ktime_get_ns();
@@ -149,11 +180,16 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +/* After the last frame, before the stop; the clocks are still on. */
 +static void mtk_trial_down(void)
 +{
++	u64 last = READ_ONCE(mtk_trial.last_irq);
++
 +	if (!mtk_trial_ovl || !mtk_trial_rdma)
 +		return;
++	mutex_lock(&mtk_trial_lock);
 +	mtk_trial_stop.ovl = readl(mtk_trial_ovl + 0x240);
 +	mtk_trial_stop.rdma = readl(mtk_trial_rdma + 0xf4);
-+	mtk_trial_stop.age = ktime_get_ns() - READ_ONCE(mtk_trial.last_irq);
++	/* 0: no frame came since the start */
++	mtk_trial_stop.age = last ? ktime_get_ns() - last : 0;
++	mutex_unlock(&mtk_trial_lock);
 +}
 +
 +static u64 mtk_trial_us(u64 t)
@@ -169,8 +205,8 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +
 +	mutex_lock(&mtk_trial_lock);
 +	n = scnprintf(buf, PAGE_SIZE,
-+		      "seq=%u first_us=%llu moved_us=%llu down_us=%llu down=%08x/%08x",
-+		      mtk_trial.seq,
++		      "seq=%u reset=%u reset_err=%u first_us=%llu moved_us=%llu down_us=%llu down=%08x/%08x",
++		      mtk_trial.seq, mtk_trial.reset, mtk_trial.reset_err,
 +		      mtk_trial_us(READ_ONCE(mtk_trial.first_irq)),
 +		      mtk_trial_us(mtk_trial.moved),
 +		      div_u64(mtk_trial_stop.age, 1000), mtk_trial_stop.ovl,
@@ -182,6 +218,9 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +		for (j = 0; j < TRIAL_REGS; j++)
 +			n += scnprintf(buf + n, PAGE_SIZE - n, ":%x", set[i]->v[j]);
 +	}
++	n += scnprintf(buf + n, PAGE_SIZE - n, " boot=%llu", div_u64(mtk_trial_boot.t, 1000));
++	for (j = 0; j < TRIAL_REGS; j++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, ":%x", mtk_trial_boot.v[j]);
 +	n += scnprintf(buf + n, PAGE_SIZE - n, "\n");
 +	mutex_unlock(&mtk_trial_lock);
 +	return n;
@@ -212,7 +251,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
  {
  	struct drm_crtc *crtc = &mtk_crtc->base;
-@@ -399,6 +586,9 @@
+@@ -399,6 +624,9 @@
  	}
  	if (!mtk_ddp_comp_add(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
  		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
@@ -222,7 +261,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	if (!priv->data->late_mutex)
  		mtk_mutex_enable(mtk_crtc->mutex);
  
-@@ -662,6 +852,9 @@
+@@ -663,6 +891,9 @@
  	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
  	struct mtk_drm_private *priv = crtc->dev->dev_private;
  
@@ -232,7 +271,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
  	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
  		mtk_crtc_ddp_config(crtc, NULL);
-@@ -847,6 +1040,9 @@
+@@ -848,6 +1079,9 @@
  	drm_crtc_wait_one_vblank(crtc);
  
  	drm_crtc_vblank_off(crtc);
@@ -258,16 +297,20 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #endif /* MTK_CRTC_H */
 --- a/drivers/gpu/drm/mediatek/mtk_dsi.c
 +++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
-@@ -814,9 +814,15 @@
- 	mtk_dsi_set_mode(dsi);
- 	mtk_dsi_clk_hs_mode(dsi, 1);
+@@ -810,6 +810,9 @@
+ 	if (dsi->enabled)
+ 		return;
  
 +#ifdef CONFIG_TECHO5_PIN_REPORT
 +	mtk_trial_before_start(dsi->regs);
 +#endif
+ 	mtk_dsi_lane_ready(dsi);
+ 	mtk_dsi_set_mode(dsi);
+ 	mtk_dsi_clk_hs_mode(dsi, 1);
+@@ -817,6 +820,9 @@
+ 	mtk_dsi_start(dsi);
  	if (dsi->encoder.crtc)
  		mtk_crtc_output_ready(dsi->encoder.crtc);
- 	mtk_dsi_start(dsi);
 +#ifdef CONFIG_TECHO5_PIN_REPORT
 +	mtk_trial_started();
 +#endif

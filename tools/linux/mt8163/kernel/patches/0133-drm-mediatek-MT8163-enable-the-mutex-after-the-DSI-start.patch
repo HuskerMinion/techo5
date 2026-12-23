@@ -1,13 +1,13 @@
 From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0000
-Subject: [PATCH] drm/mediatek: MT8163: enable the display mutex right before the DSI starts
+Subject: [PATCH] drm/mediatek: MT8163: enable the display mutex after the DSI start
 
 The mutex was enabled before the panel setup, so the path started together
-with the DSI. About one of 80 such starts on checkers gave no frame: the OVL
-never delivered one, and the screen stayed dark until the next off and on.
-Amazon's 4.9 driver enables the mutex last, right before the DSI start. In
-that order the path waits for the next frame, and 103 of 103 starts were
-good (screen trial 2). Likely the fix; the count alone does not prove it.
+with the DSI. About one of 100 such starts on checkers gave no frame, and the
+screen stayed dark until the next off and on. Enabling it right before the DSI
+start, as Amazon's driver does, made the path wait for the next frame, but
+not after a reset of the path (screen trial 2). Enable it right after the
+start, which should always give the next frame. Not proven yet.
 
 Origin: TECHO5 checkers 6.18 screen trials 1 and 2 (2026-12-22)
 Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
@@ -32,13 +32,14 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
  		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
-@@ -436,6 +438,20 @@
+@@ -436,6 +438,21 @@
  	return ret;
  }
  
 +/*
-+ * The output calls this right before it starts to send frames. With late_mutex
-+ * the path is armed only here, after the panel's setup.
++ * The output calls this right after it started to send frames. With late_mutex
++ * the path is armed only here, so it starts with the next frame and never
++ * together with the output.
 + */
 +void mtk_crtc_output_ready(struct drm_crtc *crtc)
 +{
@@ -78,7 +79,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	unsigned int num_conn_routes;
  
  	bool shadow_register;
-+	/* enable the display mutex only right before the output starts */
++	/* enable the display mutex only after the output has started */
 +	bool late_mutex;
  	unsigned int mmsys_id;
  	unsigned int mmsys_dev_num;
@@ -93,12 +94,12 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  #include "mtk_ddp_comp.h"
  #include "mtk_disp_drv.h"
  #include "mtk_drm_drv.h"
-@@ -813,6 +814,8 @@
- 	mtk_dsi_set_mode(dsi);
+@@ -814,6 +815,8 @@
  	mtk_dsi_clk_hs_mode(dsi, 1);
  
+ 	mtk_dsi_start(dsi);
 +	if (dsi->encoder.crtc)
 +		mtk_crtc_output_ready(dsi->encoder.crtc);
- 	mtk_dsi_start(dsi);
  
  	dsi->enabled = true;
+ }
