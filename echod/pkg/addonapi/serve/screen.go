@@ -126,7 +126,9 @@ type screenState struct {
 	// addonapi.ScreenOpenWindow after that, media.play or media.resume may answer that tap once even
 	// during quiet hours. When homeAsked arrives during an active voice turn (askedInVoice), the 5s
 	// window stays open across the spoken reply (bounded by maxVoiceAskHold) and restarts when
-	// VoiceIdle arrives so panel.take can succeed as soon as the turn finishes.
+	// VoiceIdle arrives so panel.take can succeed as soon as the turn finishes. askedInVoice is also set
+	// by an answer of the turn, so it keeps only screen.open (askedAt) open; a command is kept open by
+	// ownAskedInVoice.
 	askedAt      time.Time
 	homeAskedAt  time.Time
 	tappedAt     time.Time
@@ -136,14 +138,16 @@ type screenState struct {
 	// (answerVoice) it opens an answer's page (Screen.OpenAnswer).
 	answerAsked, answerVoice bool
 	// ownAskedAt and ownAskedInVoice are askedAt and askedInVoice without the answers: what allows
-	// panel.take, which an answer does not, and which a later answer does not take away.
+	// panel.take and screen.hold, which an answer does not, and which a later answer does not take away.
 	ownAskedAt      time.Time
 	ownAskedInVoice bool
-	// answered is the entities of the last answer told, sorted: a touch is for those, not for others.
-	answered []string
-	// touchedAt is the last time a person touched one of the add-on's own blocks (Touch, Change): answer.call
-	// is allowed for addonapi.ScreenOpenWindow after it.
-	touchedAt time.Time
+	// answer is the number of the last answer told.
+	answer uint64
+	// touchedAt is the last time a person touched one of the add-on's own blocks (Touch, Change), and
+	// touchedAsk the answer that was the last one then: answer.call is allowed for that answer alone, for
+	// addonapi.ScreenOpenWindow after the touch. A new answer drops the touch.
+	touchedAt  time.Time
+	touchedAsk uint64
 	// standinAt is when the device sent page.show (ShowStandIn, standin1): for
 	// addonapi.StandInOpenWindow after it the add-on may screen.open its page once, without counting
 	// against the opens bucket, since the device asked for it.
@@ -204,7 +208,7 @@ func (sc *screenState) homeAskedOpen(now time.Time, inVoice bool) bool {
 	if now.Sub(sc.homeAskedAt) <= addonapi.ScreenOpenWindow {
 		return true
 	}
-	return sc.askedInVoice && inVoice && now.Sub(sc.homeAskedAt) <= maxVoiceAskHold
+	return sc.ownAskedInVoice && inVoice && now.Sub(sc.homeAskedAt) <= maxVoiceAskHold
 }
 
 // tapRevs says, for a scene, from which revision on a tap on each of its blocks is a tap on what is
@@ -938,7 +942,7 @@ func (s *Server) Asked(id string) {
 func (s *Server) touched(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.touchedAt = s.Now()
+		a.screen.touchedAt, a.screen.touchedAsk = s.Now(), a.screen.answer
 	}
 	s.mu.Unlock()
 }
@@ -992,6 +996,10 @@ func (s *Server) finishVoiceAsks() {
 			if !a.screen.ownAskedAt.IsZero() && now.Sub(a.screen.ownAskedAt) <= maxVoiceAskHold {
 				a.screen.ownAskedAt = now
 			}
+			// Also with askedAt used up by an answer's open.
+			if !a.screen.homeAskedAt.IsZero() && now.Sub(a.screen.homeAskedAt) <= maxVoiceAskHold {
+				a.screen.homeAskedAt = now
+			}
 			a.screen.ownAskedInVoice = false
 		}
 		if !a.screen.askedInVoice {
@@ -999,10 +1007,6 @@ func (s *Server) finishVoiceAsks() {
 		}
 		if !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= maxVoiceAskHold {
 			a.screen.askedAt = now
-		}
-		// Also with askedAt used up by an answer's open.
-		if !a.screen.homeAskedAt.IsZero() && now.Sub(a.screen.homeAskedAt) <= maxVoiceAskHold {
-			a.screen.homeAskedAt = now
 		}
 		a.screen.askedInVoice = false
 	}

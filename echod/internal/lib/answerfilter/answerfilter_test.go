@@ -27,6 +27,7 @@ func TestWhatIsTold(t *testing.T) {
 		{"binary_sensor.hall", class("motion"), false},
 		{"binary_sensor.hall", class("occupancy"), false},
 		{"binary_sensor.hall", class("presence"), false},
+		{"binary_sensor.phone", class("connectivity"), false},
 
 		// Never, whatever they say of themselves.
 		{"camera.example", class("temperature"), false},

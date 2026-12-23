@@ -43,7 +43,7 @@ var classes = map[string][]string{
 		"volatile_organic_compounds", "volatile_organic_compounds_parts", "gas", "water", "wind_speed",
 		"precipitation", "precipitation_intensity", "signal_strength"},
 	"binary_sensor": {"door", "window", "garage_door", "opening", "lock", "smoke", "gas", "carbon_monoxide", "moisture",
-		"plug", "battery", "cold", "heat", "connectivity"},
+		"plug", "battery", "cold", "heat"},
 }
 
 // Limits on what is told of one entity.

@@ -52,8 +52,9 @@ var controls = map[string]map[string]map[string]want{
 	},
 }
 
-// guarded are the covers that let somebody in. They may be closed and stopped.
-var guarded = []string{"door", "garage", "gate", "window"}
+// openable are the classes of cover that let nobody in. Every other cover, with another class or none,
+// may only be closed and stopped.
+var openable = []string{"awning", "blind", "curtain", "shade", "shutter", "damper"}
 
 // Control is what of data goes with an action on an entity with these attributes, or why the action may not
 // be run.
@@ -63,13 +64,18 @@ func Control(id, action string, data, attrs map[string]any) (map[string]any, err
 	if !ok {
 		return nil, fmt.Errorf("%q is not an action an add-on may run on %q", action, id)
 	}
-	if domain == "cover" && action != "close_cover" && action != "stop_cover" {
-		if class, _ := attrs["device_class"].(string); slices.Contains(guarded, class) {
-			return nil, fmt.Errorf("a %s may only be closed and stopped", class)
-		}
-		// A group of covers names its members and mostly no class: a garage door may be among them.
-		if attrs["entity_id"] != nil {
-			return nil, fmt.Errorf("a group of covers may only be closed and stopped")
+	// Closing and stopping a cover lets nobody in, so it is all a group or an unknown cover is given.
+	shuts := domain == "cover" && (action == "close_cover" || action == "stop_cover")
+	// A group names its members, and those were not in the answer: a garage door may be among them.
+	if !shuts && attrs["entity_id"] != nil {
+		return nil, fmt.Errorf("%q is a group whose members were not in the answer", id)
+	}
+	if domain == "cover" && !shuts {
+		switch class, _ := attrs["device_class"].(string); {
+		case class == "":
+			return nil, fmt.Errorf("a cover without a device class may only be closed and stopped")
+		case !slices.Contains(openable, class):
+			return nil, fmt.Errorf("a cover of the class %q may only be closed and stopped", class)
 		}
 	}
 	out := map[string]any{}

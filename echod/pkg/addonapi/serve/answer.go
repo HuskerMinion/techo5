@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -19,19 +18,16 @@ func (s *Server) AnswerWanted() bool { return len(s.answerAddons()) > 0 }
 // Answer says which entities an answer is about. Somebody asked for them, or an automation did, so each
 // add-on told may bring its page up for a moment after (screen.open), as after one of its commands; not
 // hold the screen, which only a command of its own allows, nor take the panel. A touch before an answer
-// about other entities does not count for it (answer.call).
+// does not count for it (answer.call).
 func (s *Server) Answer(a addonapi.AnswerEntities) {
 	if len(a.Entities) > addonapi.MaxAnswerEntities {
 		a.Entities = a.Entities[:addonapi.MaxAnswerEntities]
 	}
 	inVoice := a.Voice && s.voiceActive()
-	about := slices.Sorted(slices.Values(a.Entities))
 	for _, id := range s.answerAddons() {
 		s.mu.Lock()
 		if x := s.addons[id]; x != nil {
-			if !slices.Equal(x.screen.answered, about) {
-				x.screen.answered, x.screen.touchedAt = about, time.Time{}
-			}
+			x.screen.answer, x.screen.touchedAt = a.Ask, time.Time{}
 			x.screen.askedAt, x.screen.answerAsked, x.screen.answerVoice = s.Now(), true, a.Voice
 			x.screen.askedInVoice = x.screen.askedInVoice || inVoice
 		}
@@ -48,7 +44,7 @@ func (s *Server) AnswerState(st addonapi.AnswerState) {
 }
 
 // answerOp is answer.call: something done with one of the last answer's entities, only for a person whose
-// finger was just on the add-on's page or card.
+// finger was just on the add-on's page or card, since that answer came.
 func (s *Server) answerOp(c *conn, req addonapi.Request) (any, error) {
 	var call addonapi.AnswerCall
 	if err := args(req, &call); err != nil {
@@ -59,9 +55,10 @@ func (s *Server) answerOp(c *conn, req addonapi.Request) (any, error) {
 	}
 	s.mu.Lock()
 	at := c.a.screen.touchedAt
+	touched := !at.IsZero() && s.Now().Sub(at) <= addonapi.ScreenOpenWindow && call.Ask == c.a.screen.touchedAsk
 	s.mu.Unlock()
-	if at.IsZero() || s.Now().Sub(at) > addonapi.ScreenOpenWindow {
-		return nil, addonapi.Errorf(addonapi.CodeBusy, "%s is for %v after a touch on the add-on's page or card", addonapi.OpAnswerCall, addonapi.ScreenOpenWindow)
+	if !touched {
+		return nil, addonapi.Errorf(addonapi.CodeBusy, "%s is for %v after a touch on the add-on's page or card, and for the answer it was made on", addonapi.OpAnswerCall, addonapi.ScreenOpenWindow)
 	}
 	return nil, s.haRun(c, req.Op, func(ctx context.Context) error { return s.AnswerControl(ctx, call) })
 }

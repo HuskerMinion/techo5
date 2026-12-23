@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -65,23 +66,70 @@ func TestAnAnswersOpenIsNotCounted(t *testing.T) {
 	}
 }
 
-// A touch counts for the answer it was made on, and for no other entities.
+// A touch counts for the answer it was made on, and for no other, also one about the same entities.
 func TestATouchIsNotForAnotherAnswer(t *testing.T) {
 	r, c := answerRig(t, addonapi.CapScreen, addonapi.CapVoiceEvents, addonapi.CapAnswerEntities, addonapi.CapAnswerControl)
 	ran := 0
 	r.s.AnswerControl = func(context.Context, addonapi.AnswerCall) error { ran++; return nil }
-	call := addonapi.AnswerCall{Ask: 1, Entity: "light.example", Action: "turn_on"}
-	answer := func(ids ...string) {
-		r.s.Answer(addonapi.AnswerEntities{Ask: 1, Entities: ids})
+	call := func(ask uint64) error {
+		return c.AnswerCall(ctx(t), addonapi.AnswerCall{Ask: ask, Entity: "light.example", Action: "turn_on"})
 	}
-	answer("light.example", "switch.example")
+	answer := func(ask uint64) {
+		r.s.Answer(addonapi.AnswerEntities{Ask: ask, Entities: []string{"light.example"}})
+	}
+	answer(1)
 	r.s.touched("meals")
-	answer("switch.example", "light.example")
-	if err := c.AnswerCall(ctx(t), call); err != nil || ran != 1 {
-		t.Errorf("the same entities: %v, ran %d", err, ran)
+	answer(2)
+	for _, ask := range []uint64{1, 2} {
+		if err := call(ask); code(err) != addonapi.CodeBusy || ran != 0 {
+			t.Errorf("a touch of answer 1, ask %d: %v, ran %d", ask, err, ran)
+		}
 	}
-	answer("cover.example")
-	if err := c.AnswerCall(ctx(t), call); code(err) != addonapi.CodeBusy || ran != 1 {
-		t.Errorf("other entities: %v, ran %d", err, ran)
+	r.s.touched("meals")
+	if err := call(1); code(err) != addonapi.CodeBusy || ran != 0 {
+		t.Errorf("a touch of answer 2, ask 1: %v, ran %d", err, ran)
+	}
+	if err := call(2); err != nil || ran != 1 {
+		t.Errorf("a touch of answer 2, ask 2: %v, ran %d", err, ran)
+	}
+}
+
+// An answer brings back no command for screen.hold: only one given in the turn itself is still good.
+func TestAnAnswerKeepsNoOldCommandForAHold(t *testing.T) {
+	a := addonapi.AnswerEntities{Ask: 1, Voice: true, Entities: []string{"light.example"}}
+	later := addonapi.ScreenOpenWindow + time.Second
+	for _, c := range []struct {
+		name            string
+		inTurn, turnEnd bool
+		want            bool
+	}{
+		{"a command before the turn", false, false, false},
+		{"a command before the turn, once it ended", false, true, false},
+		{"a command in the turn", true, false, true},
+		{"a command in the turn, once it ended", true, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, client := answerRig(t, addonapi.CapScreen, addonapi.CapScreenHold, addonapi.CapVoiceEvents, addonapi.CapAnswerEntities)
+			if !c.inTurn {
+				r.s.homeAsked("meals")
+				r.advance(later)
+			}
+			r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
+			if c.inTurn {
+				r.s.homeAsked("meals")
+				r.advance(later)
+			}
+			r.s.Answer(a)
+			if c.turnEnd {
+				r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+			}
+			err := client.HoldScreen(ctx(t))
+			if c.want && err != nil {
+				t.Errorf("screen.hold: %v", err)
+			}
+			if !c.want && code(err) != addonapi.CodeBusy {
+				t.Errorf("screen.hold: %v, want busy", err)
+			}
+		})
 	}
 }

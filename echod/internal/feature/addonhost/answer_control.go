@@ -35,7 +35,7 @@ type answerOpen struct {
 }
 
 // control is answer.call (serve.Server.AnswerControl). The server has seen to it that somebody just touched
-// the add-on's page.
+// the add-on's page since the answer call.Ask came.
 func (a *answers) control(ctx context.Context, call addonapi.AnswerCall) error {
 	a.mu.Lock()
 	open := a.now

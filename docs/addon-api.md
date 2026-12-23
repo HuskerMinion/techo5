@@ -2125,7 +2125,7 @@ the turn ends. So: set the page with what `answer.state` said, call `screen.open
 `screen.close`. Call `screen.open` for each answer, also with the page still up: that is what keeps it on
 the screen, with only the turn's light over it (under a turn screen that takes the whole screen), when
 the answer came in a new turn. An answer does not allow `screen.hold` or `panel.take`, and the red night
-clock stays as it is. A touch before an answer about other entities does not count for its `answer.call`.
+clock stays as it is. A touch before a new answer does not count for its `answer.call`.
 
 ### answer.call
 
@@ -2136,8 +2136,10 @@ clock stays as it is. A touch before an answer about other entities does not cou
 With `answer.control` beside `answer.entities` and `screen`, the add-on's page can have switches that work.
 It answers once Home Assistant has run the action; the new state comes as an `answer.state`. It is for 5
 seconds after somebody touched one of the add-on's blocks on this device's screen (`touch`, `change`), and
-`busy` at any other time: an add-on does nothing with an answer by itself. `entity` is one `answer.entities`
-named (`denied` otherwise) and `ask` the last answer's, while it is followed (`unavailable` otherwise).
+`busy` at any other time: an add-on does nothing with an answer by itself. A touch belongs to the answer
+that was the last one when it was made: `ask` is that answer's number (`busy` otherwise), and each new
+answer needs a new touch, also one about the same entities. `entity` is one `answer.entities` named
+(`denied` otherwise), while the answer is followed (`unavailable` otherwise).
 `action` goes without the domain, which is the entity's:
 
 | Entity | Actions, with their `data` |
@@ -2146,9 +2148,13 @@ named (`denied` otherwise) and `ask` the last answer's, while it is followed (`u
 | `switch`, `input_boolean` | `turn_on`, `turn_off` |
 | `fan` | `turn_on`, `turn_off`, `set_percentage` (`percentage`) |
 | `humidifier` | `turn_on`, `turn_off`, `set_humidity` (`humidity`) |
-| `cover` | `open_cover`, `close_cover`, `stop_cover`, `set_cover_position` (`position`); one of the class `door`, `garage`, `gate` or `window`, and a group of covers (it has an `entity_id` attribute), only `close_cover` and `stop_cover` |
+| `cover` | `open_cover`, `close_cover`, `stop_cover`, `set_cover_position` (`position`); `open_cover` and `set_cover_position` only for the classes `awning`, `blind`, `curtain`, `shade`, `shutter` and `damper`: one of another class or none, and a group of covers, takes only `close_cover` and `stop_cover` |
 | `climate` | `set_temperature` (`temperature`, or `target_temp_low` and `target_temp_high`, from its `min_temp` to its `max_temp`), `set_hvac_mode` (`hvac_mode`, one of its `hvac_modes`) |
 | `media_player` | `media_play`, `media_pause`, `volume_set` (`volume_level`, 0 to 1) |
+
+A group (an entity with an `entity_id` attribute, which lists its members) is `denied` every action but a
+cover group's `close_cover` and `stop_cover`, since its members were not in the answer; a group that does
+not name its members, as a radio gateway may make one, cannot be told from a single entity.
 
 Anything else is `denied`: locks, alarms, valves, scenes and scripts cannot be used this way. The calls count
 with `ha.call`'s: 5 at once, then one a second (`rate_limited`), and 4 waiting (`busy`). A row of taps on a
@@ -2169,10 +2175,10 @@ Whatever Home Assistant asks to have shown, the device passes on only these:
 | `water_heater` | `current_temperature`, `temperature`, `min_temp`, `max_temp` |
 | `media_player` | `volume_level` (never what is playing) |
 | `sensor` of the classes `temperature`, `humidity`, `pressure`, `atmospheric_pressure`, `power`, `energy`, `battery`, `voltage`, `current`, `illuminance`, `carbon_dioxide`, `carbon_monoxide`, `pm25`, `pm10`, `aqi`, `volatile_organic_compounds`, `volatile_organic_compounds_parts`, `gas`, `water`, `wind_speed`, `precipitation`, `precipitation_intensity`, `signal_strength` | `state_class` |
-| `binary_sensor` of the classes `door`, `window`, `garage_door`, `opening`, `lock`, `smoke`, `gas`, `carbon_monoxide`, `moisture`, `plug`, `battery`, `cold`, `heat`, `connectivity` | none |
+| `binary_sensor` of the classes `door`, `window`, `garage_door`, `opening`, `lock`, `smoke`, `gas`, `carbon_monoxide`, `moisture`, `plug`, `battery`, `cold`, `heat` | none |
 
 Everything else is left out without a word: cameras, people, device trackers, zones, calendars, to-do
-lists, texts, and every sensor of motion, occupancy or presence, or without a device class. A text is at
+lists, texts, and every sensor of motion, occupancy, presence or connectivity, or without a device class. A text is at
 most 200 characters and a list at most 16 values.
 
 ### Testing with the fake daemon

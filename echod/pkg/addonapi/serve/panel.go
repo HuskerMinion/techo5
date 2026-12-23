@@ -311,7 +311,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		if cancelReason != "" {
 			a.screen.opens.give()
-			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.askedInVoice) {
+			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.ownAskedInVoice) {
 				a.screen.clearAsked()
 			}
 			s.panelReleasing++
