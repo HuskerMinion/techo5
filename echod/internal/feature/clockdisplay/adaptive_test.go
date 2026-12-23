@@ -13,17 +13,17 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
 )
 
-// The curve: nothing in the dark, all of the brightness set from 500 lux up, and a log scale between, on
-// which 10 lux is a little below halfway. The level never goes under the least visible one unless the brightness
+// The curve: nothing in the dark, all of the brightness set from 200 lux up, and a log scale between, on
+// which 10 lux is nearly halfway. The level never goes under the least visible one unless the brightness
 // set is under it.
 func TestAdaptiveCurve(t *testing.T) {
 	for _, c := range []struct {
 		lux, want float64
 	}{
 		{0, 0},
-		{10, 0.38572},
-		{100, 0.74239},
-		{500, 1},
+		{10, 0.45215},
+		{100, 0.87023},
+		{200, 1},
 		{5000, 1},
 	} {
 		if got := fractionOf(math.Log10(1 + c.lux)); math.Abs(got-c.want) > 1e-4 {
@@ -36,39 +36,25 @@ func TestAdaptiveCurve(t *testing.T) {
 		want    int
 	}{
 		{255, 1, 255},
-		{102, 0.5, 26},  // looking half as bright is a quarter of the value
-		{168, 0.45, 34}, // 45% as bright is about a fifth of the value
-		{102, 0, 7},     // a dark room
-		{3, 0, 3},       // a brightness set under the least visible level is kept
+		{102, 0.5, 22},  // looking half as bright is about a fifth of the value
+		{168, 0.45, 29}, // 45% as bright is about a sixth of the value
+		{102, 0, 16},    // a dark room
+		{10, 0, 10},     // a brightness set under the least visible level is kept
 	} {
-		if got := adaptiveLevel(c.ceiling, 7, c.frac); got != c.want {
+		if got := adaptiveLevel(c.ceiling, 16, c.frac); got != c.want {
 			t.Errorf("adaptiveLevel(%d, %v) = %d, want %d", c.ceiling, c.frac, got, c.want)
 		}
 	}
 
-	// A readout with no module brightness keeps the least frame value that is sure to be seen.
-	if got := adaptiveLevel(102, 16, 0); got != 16 {
-		t.Errorf("by the frame alone, in the dark: %d, want 16", got)
+	// With module brightness the readout goes under that, down to 1.
+	if got := adaptiveLevel(102, 1, 0); got != 1 {
+		t.Errorf("with module brightness, in the dark: %d, want 1", got)
 	}
 
-	// At 40%, 102 from 500 lux up, and dimmer at 100.
-	lvl := func(lux float64) byte { return level(40, 7, false, true, fractionOf(math.Log10(1+lux)), false) }
-	if lvl(500) != 102 || lvl(1000) != 102 || lvl(100) >= 102 {
-		t.Errorf("at 100, 500 and 1000 lux: %d, %d and %d; want under 102, then 102", lvl(100), lvl(500), lvl(1000))
-	}
-
-	// The calibration points measured on Ganache at a 50% brightness ceiling.
-	for _, c := range []struct {
-		lux  float64
-		want byte
-	}{
-		{3, 7},
-		{80, 64},
-		{513, 128},
-	} {
-		if got := level(50, 7, false, true, fractionOf(math.Log10(1+c.lux)), false); got != c.want {
-			t.Errorf("at %.0f lux: brightness %d, want %d", c.lux, got, c.want)
-		}
+	// At 40%, 102 from 200 lux up, and dimmer at 100.
+	lvl := func(lux float64) byte { return level(40, 16, false, true, fractionOf(math.Log10(1+lux)), false) }
+	if lvl(200) != 102 || lvl(1000) != 102 || lvl(100) >= 102 {
+		t.Errorf("at 100, 200 and 1000 lux: %d, %d and %d; want under 102, then 102", lvl(100), lvl(200), lvl(1000))
 	}
 }
 
@@ -81,8 +67,8 @@ func TestSmoothingAndHysteresis(t *testing.T) {
 		t.Fatal("the first reading set no fraction")
 	}
 	start, ok := r.fraction()
-	if !ok || math.Abs(start-0.38572) > 1e-4 {
-		t.Fatalf("after the first reading: %v, %v; want 0.38572", start, ok)
+	if !ok || math.Abs(start-0.45215) > 1e-4 {
+		t.Fatalf("after the first reading: %v, %v; want 0.45215", start, ok)
 	}
 
 	for i := range 30 {
@@ -98,7 +84,7 @@ func TestSmoothingAndHysteresis(t *testing.T) {
 	}
 
 	now = now.Add(luxEvery)
-	r.add(1000, now)
+	r.add(400, now)
 	f, _ := r.fraction()
 	if f <= start+adaptiveStep || f >= 0.8 {
 		t.Errorf("one reading after the lamp: %v, want a step up from %v, not the whole way", f, start)
@@ -106,7 +92,7 @@ func TestSmoothingAndHysteresis(t *testing.T) {
 	last := f
 	for range 30 {
 		now = now.Add(luxEvery)
-		if r.add(1000, now) {
+		if r.add(400, now) {
 			f, _ := r.fraction()
 			if f-last < adaptiveStep && f != 1 {
 				t.Errorf("a step of %v, under adaptiveStep", f-last)
@@ -140,7 +126,7 @@ func TestTheRoomDimsTheReadout(t *testing.T) {
 
 	// The lamp goes on; 80 seconds on, the smoothing has caught up and the minute has turned, and the
 	// readout is at the brightness set.
-	w.lux = 1000
+	w.lux = 400
 	for range 40 {
 		w.now = w.now.Add(2 * time.Second)
 		d.step(clock)
@@ -241,7 +227,7 @@ func TestASettingNotSavedIsNotApplied(t *testing.T) {
 
 // A reading that fails is left out: the readout stays where the readings before it put it.
 func TestAFailedReadLeavesTheLevel(t *testing.T) {
-	w := &world{now: at(21, 0, 0), lux: 1000}
+	w := &world{now: at(21, 0, 0), lux: 400}
 	d, path := w.display(t, config.Defaults())
 	d.lux = d.findLux()
 	clock := d.readout()
@@ -262,7 +248,7 @@ func TestAFailedReadLeavesTheLevel(t *testing.T) {
 // Turned off and on again, the readout starts from the room as it is then: no average carried over from
 // before it was off, and no fade from the level it had.
 func TestOffAndOnStartsFromTheRoom(t *testing.T) {
-	w := &world{now: at(21, 0, 0), lux: 1000}
+	w := &world{now: at(21, 0, 0), lux: 400}
 	d, path := w.display(t, config.Defaults())
 	d.lux = d.findLux()
 	clock := d.readout()

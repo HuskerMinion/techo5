@@ -439,7 +439,8 @@ func countdown(left time.Duration) (string, time.Duration) {
 
 // level is the brightness of lit LEDs. The brightness set, as a share of the driver's full scale,
 // is the most it can be; quiet hours and the room's light (fraction, when adaptive) each dim it, and the
-// dimmer of the two is taken. The room dims it to least and no further. Nothing dims a readout that shows something ringing.
+// dimmer of the two is taken. The room dims it to least and no further. Nothing dims a readout that shows
+// something ringing.
 func level(percent, least int, quiet, adaptive bool, fraction float64, ringing bool) byte {
 	ceiling := max((percent*255+50)/100, 1)
 	v := ceiling
