@@ -15,11 +15,12 @@ import (
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
-// Answers for add-ons (answer1): Home Assistant says which entities an answer is about (the
-// show_entities action, answer_screen.go), the device reads them over its own signed-in connection, and
-// the add-ons granted answer.entities are told which they are and what state they are in, for as long as
-// the answer is fresh. An add-on is handed values, never the connection or its token, and only what
-// lib/answerfilter lets through, whatever Home Assistant asked to have shown.
+// Answers for add-ons (answer1): Home Assistant says which entities an answer is about, with the
+// show_entities action (answer_screen.go) or when the device asks it what a sentence is about
+// (answer_guess.go). The device reads them over its own signed-in connection, and the add-ons granted
+// answer.entities are told which they are and what state they are in, for as long as the answer is fresh.
+// An add-on is handed values, never the connection or its token, and only what lib/answerfilter lets
+// through, whatever Home Assistant asked to have shown.
 //
 // One answer is followed at a time: a newer one ends the one before it. Within one turn it adds to it, as
 // an assistant may call the script once for each thing it was asked about.
@@ -65,6 +66,7 @@ type answers struct {
 
 	asked   uint64 // the turn whose words were last asked about
 	replied uint64 // the turn whose reply last began
+	acted   uint64 // the turn the action last came in, an automation's too
 	guess   guess
 	guessed bool // the last answer came of the turn's words, and not of the action
 	failing bool // the last question about a turn's words failed
@@ -85,6 +87,11 @@ func (a *answers) voiceChanged(st voice.State) {
 		a.ended = time.Now()
 	}
 	began := a.phase == "" || a.phase == addonapi.VoiceIdle
+	// A question Home Assistant asks of its own (start_conversation) is on the screen as a reply is,
+	// straight from idle. It is no turn: that one is listened for after it.
+	if st.Phase == addonapi.VoiceReplying && began {
+		return
+	}
 	// A follow-up that is listened for right after the reply is a turn of its own.
 	again := st.Phase == addonapi.VoiceListening && a.phase == addonapi.VoiceReplying
 	if st.Phase != addonapi.VoiceIdle && (began || again) {
@@ -149,6 +156,9 @@ func (a *answers) show(list, turn string, seconds int) error {
 			}
 			ids = all
 		}
+	}
+	if a.inTurn() {
+		a.acted = a.turns // nothing worked out from the words takes its place
 	}
 	a.guessed = false
 	a.start(ids, of, seconds)

@@ -109,6 +109,72 @@ func TestTheActionGoesBeforeTheWords(t *testing.T) {
 	}
 }
 
+// An automation's answer that comes in a turn stays: nothing worked out from the words takes its place.
+func TestAnAutomationsAnswerInATurnStays(t *testing.T) {
+	r, c, let := guessRig(t)
+	automation := func() {
+		t.Helper()
+		if err := r.h.answers.show("sensor.warm", "", 0); err != nil {
+			t.Fatal(err)
+		}
+		if a, _ := nextAnswer(t, c); a == nil || a.Voice || a.Entities[0] != "sensor.warm" {
+			t.Fatalf("the automation's answer is %+v", a)
+		}
+		nextAnswer(t, c)
+	}
+	for _, while := range []string{addonapi.VoiceThinking, addonapi.VoiceReplying} {
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceListening})
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceThinking, Heard: "the light"})
+		if while == addonapi.VoiceThinking {
+			automation()
+		}
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying, Heard: "the light", Reply: "on"})
+		if while == addonapi.VoiceReplying {
+			automation()
+		}
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying, Heard: "the light", Reply: "on", Audio: true})
+		let <- struct{}{} // the words' answer comes late
+		noAnswer(t, c)
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceIdle})
+	}
+
+	// The next turn's words are shown again.
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceListening})
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceThinking, Heard: "the light"})
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying, Heard: "the light", Reply: "on"})
+	let <- struct{}{}
+	if a, _ := nextAnswer(t, c); a == nil || !a.Voice || a.Entities[0] != "light.example" {
+		t.Fatalf("the next turn's answer is %+v", a)
+	}
+}
+
+// A question Home Assistant asks of its own is said as a reply is, straight from idle, and is no turn.
+func TestAQuestionFromHomeAssistantIsNoTurn(t *testing.T) {
+	r, c, let := guessRig(t)
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying, Reply: "shall I?"})
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying, Reply: "shall I?", Audio: true})
+	if err := r.h.answers.show("sensor.warm", "ctx", 0); err != nil {
+		t.Fatal(err)
+	}
+	noAnswer(t, c) // a turn elsewhere
+	if err := r.h.answers.show("sensor.warm", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := nextAnswer(t, c); a == nil || a.Voice {
+		t.Fatalf("an automation's answer is %+v", a)
+	}
+	nextAnswer(t, c)
+
+	// What answers it is a turn like any other.
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceListening})
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceThinking, Heard: "the light"})
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying, Heard: "the light", Reply: "on"})
+	let <- struct{}{}
+	if a, _ := nextAnswer(t, c); a == nil || !a.Voice || a.Entities[0] != "light.example" {
+		t.Fatalf("the turn's answer is %+v", a)
+	}
+}
+
 // With Send voice text off the words are asked about nowhere.
 func TestWordsThatAreKeptAreNotAskedAbout(t *testing.T) {
 	r, c, let := guessRig(t)

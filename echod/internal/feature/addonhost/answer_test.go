@@ -197,6 +197,7 @@ func TestOnlyTheDeviceInTheTurnShowsIt(t *testing.T) {
 	if h.times() != 0 {
 		t.Fatal("a turn elsewhere was followed")
 	}
+	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceThinking})
 	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceReplying})
 	r.h.voiceChanged(voice.State{Phase: addonapi.VoiceIdle})
 	show("ctx") // just after the turn

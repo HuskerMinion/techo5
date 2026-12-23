@@ -58,8 +58,13 @@ func (a *answers) control(ctx context.Context, call addonapi.AnswerCall) error {
 	if err == nil {
 		return nil
 	}
-	slog.Warn("an action on an answer's entity was not run", "action", domain+"."+call.Action, "err", err)
-	if words, ok := strings.CutPrefix(err.Error(), "hass: "); ok && ctx.Err() == nil {
+	words, refused := strings.CutPrefix(err.Error(), "hass: ")
+	logged := []any{"action", domain + "." + call.Action}
+	if !refused {
+		logged = append(logged, "err", err) // Home Assistant's words for a refusal may name entities
+	}
+	slog.Warn("an action on an answer's entity was not run", logged...)
+	if refused && ctx.Err() == nil {
 		return addonapi.Errorf(addonapi.CodeBadRequest, "Home Assistant did not run %s.%s: %s", domain, call.Action, haWords(words))
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

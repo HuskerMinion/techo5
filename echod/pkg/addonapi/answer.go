@@ -2,7 +2,8 @@ package addonapi
 
 // Answers (answer1): which Home Assistant entities an answer is about, so an add-on can show them. Home
 // Assistant says which, with the device's show_entities action, which a script the voice assistant may
-// call runs; the device reads their states with its own connection and passes both on.
+// call runs, or when the device asks it what a sentence is about; the device reads their states with its
+// own connection and passes both on.
 
 // CapAnswerEntities ("answer1") has the add-on told the Home Assistant entities an answer is about and
 // their states while the answer is fresh, whichever they are: they are not listed in addon.json, as
@@ -40,7 +41,8 @@ type AnswerEntities struct {
 	// Voice is whether it belongs to the voice turn the device is in or has just ended, rather than to an
 	// automation.
 	Voice bool `json:"voice,omitempty"`
-	// Entities are the entity ids, in the order they were given.
+	// Entities are the entity ids, as show_entities named them, or sorted by id where the device asked
+	// about the sentence.
 	Entities []string `json:"entities"`
 	// Seconds is how long Home Assistant asks for them to be shown.
 	Seconds int `json:"seconds"`

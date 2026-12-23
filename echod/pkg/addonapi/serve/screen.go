@@ -468,7 +468,8 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			// Used up: one person's action brings the page up once, and consumes any Home Assistant
 			// ask with it so one command cannot run screen.open and screen.hold too; tappedAt stays
 			// so a card tap that opens the page and starts media can still answer both. An answer's
-			// open uses up the answer alone: what a command or a tap still allows stays.
+			// open uses up the time for screen.open alone: what a command allows for screen.hold and
+			// panel.take stays.
 			a.screen.askedAt = time.Time{}
 			if !answer {
 				a.screen.homeAskedAt, a.screen.askedInVoice = time.Time{}, false

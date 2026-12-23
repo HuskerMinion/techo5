@@ -64,7 +64,7 @@ func (a *answers) askGuess(st voice.State) {
 // showGuess shows what the turn's words are about, once that is known and the reply has begun, where
 // nothing else was shown in the turn. The caller holds mu.
 func (a *answers) showGuess() {
-	if len(a.guess.ids) == 0 || a.guess.turn != a.turns || a.replied != a.turns || a.of == a.turns || !a.inTurn() || !a.wanted() {
+	if len(a.guess.ids) == 0 || a.guess.turn != a.turns || a.replied != a.turns || a.of == a.turns || a.acted == a.turns || !a.inTurn() || !a.wanted() {
 		return
 	}
 	a.guessed = true
@@ -154,7 +154,8 @@ func recognizedIDs(r hass.Recognized, areas []hass.Area, own string) []string {
 	if !byIntent && !r.Has("name") && !r.Has("domain") && !r.Has("device_class") {
 		return nil // a room and nothing more: everything in it
 	}
-	// Which lights are on: those that are. Is this light on: that one, on or not.
+	// Which lights are on: those that are, or all that were asked about when none is. Is this light on:
+	// that one, on or not.
 	some := false
 	for _, t := range r.Targets {
 		some = some || t.Matched
