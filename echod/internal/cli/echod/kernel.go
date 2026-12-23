@@ -42,7 +42,7 @@ func newKernelCmd() *cobra.Command {
 		Short: "The kernel's trial state and the kernel this slot carries",
 		RunE: func(*cobra.Command, []string) error {
 			board49 := layout.Board
-			if layout.CronosMainline() || layout.SpotMainline() {
+			if layout.ShowMainline() || layout.SpotMainline() {
 				board49 = ""
 			}
 			p, err := statusPaths(paths, board49)

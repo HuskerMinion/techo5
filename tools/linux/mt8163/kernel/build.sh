@@ -354,19 +354,34 @@ PATCHES=("$HERE"/patches/00*.patch "$HERE"/patches/0100-*.patch)
 if [ "$BOARD" = rook ]; then
 	PATCHES+=("$HERE"/patches/011*.patch)
 fi
-if [ "$BOARD" = checkers ] || { [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; }; then
-	# The pin report (off unless mt8163-trial-checkers.config or mt8163-diag-rook.config turns it on). On the
-	# Spot only a DIAG=1 build has it, so a release build's patches and build id are unchanged.
+if [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; then
+	# The pin report (off unless mt8163-diag-rook.config turns it on). Only a DIAG=1 build has it, so a release
+	# build's patches and build id are unchanged.
 	PATCHES+=("$HERE"/patches/012*.patch)
 fi
+# Trial code of checkers (the pin report, the FPGA reload, the display start recorder): never in the release tree or
+# its source. Step 9 patches it in after both are made, right before the trial kernel.
+TRIAL_PATCHES_LATE=()
 if [ "$BOARD" = checkers ]; then
-	# The RT5616's line-out as Amazon's 4.9 sets it up here (amzn,differential-lineout on the codec node).
-	PATCHES+=("$HERE"/patches/013*.patch)
+	# The RT5616's line-out as Amazon's 4.9 sets it up here (amzn,differential-lineout on the codec node), the
+	# microphones after a muted start, and the display's mutex and DSI reset.
+	PATCHES+=("$HERE"/patches/013[0134]-*.patch)
+	TRIAL_PATCHES_LATE=("$HERE"/patches/0120-*.patch "$HERE"/patches/0132-*.patch "$HERE"/patches/0135-*.patch)
 fi
 if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
 	PATCHES+=("$HERE"/patches/012*.patch "$HERE"/patches/013[345]-*.patch "$HERE"/patches/0140-*.patch)
 fi
 PATCH_STAMP=$(sha256sum "${PATCHES[@]}" | sha256sum | awk '{print $1}')
+# A tree used again after a trial kernel: take its trial patches out first, the last one first.
+if [ -f "$KTREE/.techo5-trial-patches-stamp" ]; then
+	[ "${#TRIAL_PATCHES_LATE[@]}" -gt 0 ] &&
+		[ "$(cat "$KTREE/.techo5-trial-patches-stamp")" = "$(sha256sum "${TRIAL_PATCHES_LATE[@]}" | sha256sum | awk '{print $1}')" ] ||
+		{ echo "$KTREE carries other trial patches: unpack it again" >&2; exit 1; }
+	for ((i = ${#TRIAL_PATCHES_LATE[@]} - 1; i >= 0; i--)); do
+		patch -d "$KTREE" -p1 -R --batch --fuzz=0 --no-backup-if-mismatch -s < "${TRIAL_PATCHES_LATE[i]}"
+	done
+	rm -f "$KTREE/.techo5-trial-patches-stamp"
+fi
 if [ ! -f "$KTREE/.techo5-patches-stamp" ] || [ "$(cat "$KTREE/.techo5-patches-stamp")" != "$PATCH_STAMP" ]; then
 	for p in "${PATCHES[@]}"; do
 		patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"
@@ -968,6 +983,14 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 	TRIAL_DISP_FRAGS=()
 	[ "$BOARD" != rook ] && TRIAL_DISP_FRAGS=("$HERE/mt8163-trial-display-show.config" \
 		"$HERE/mt8163-trial-audio-show.config" "$HERE/mt8163-trial-camera-show.config")
+	if [ "${#TRIAL_PATCHES_LATE[@]}" -gt 0 ]; then
+		# The stamp first: a tree cut off in the middle is refused above, not taken for a clean one.
+		sha256sum "${TRIAL_PATCHES_LATE[@]}" | sha256sum | awk '{print $1}' > "$KTREE/.techo5-trial-patches-stamp"
+		for p in "${TRIAL_PATCHES_LATE[@]}"; do
+			patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"
+		done
+		PATCHES+=("${TRIAL_PATCHES_LATE[@]}")	# the trial kernel's build id counts them
+	fi
 	build_variant trial "${TRIAL_FRAGS[@]}" "${TRIAL_DISP_FRAGS[@]}"
 	bench_ramdisk "$OUT/modules-trial" "$OUT/bench.cpio.gz"
 	python3 "$HERE/pack.py" --board "$BOARD" "${PACK_TRIAL[@]}" "${PACK_FULL[@]}" \

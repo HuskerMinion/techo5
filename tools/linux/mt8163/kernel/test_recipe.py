@@ -2809,7 +2809,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                         (ktree / "kernel/configs/hardening.config").read_bytes(),
                     )
                 added: set[str] = {"Makefile", "techo5-mt8163.config", "kernel/configs/hardening.config"}
-                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS:
+                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS + chk_src.CHECKERS_REVISIONS:
                     if rel in added:
                         continue
                     added.add(rel)
@@ -2844,19 +2844,24 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             f"check-source.py failed to require kernel/configs/hardening.config: {errs}"
         )
 
-        # every checkers board revision tree is required in the tarball
+        # every checkers board revision tree is required in checkers's tarball, and in no other board's
+        checkers_base = dict(chk_src.check_hardening.load_baseline(), board="checkers")
+        # the sample configuration is no checkers one: only what is missing counts here
+        gone = lambda tar, **kw: [e for e in chk_src.check(str(tar), default_img, config=sample_cfg, **kw)[0]
+                                  if e.endswith(" is missing")]
+        assert gone(tar_path, baseline=checkers_base) == []
         for rev in ("proto", "hvt", "evt", "dvt"):
             rel = f"arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-{rev}.dts"
-            assert rel in chk_src.OURS, rel
-            short_ours = chk_src.OURS
-            chk_src.OURS = [p for p in short_ours if p != rel]
+            assert rel in chk_src.CHECKERS_REVISIONS and rel not in chk_src.OURS, rel
+            all_revs = chk_src.CHECKERS_REVISIONS
+            chk_src.CHECKERS_REVISIONS = [p for p in all_revs if p != rel]
             try:
                 cut_tar = Path(td) / f"no-checkers-{rev}.tar.xz"
                 write_synth_tar(cut_tar, sample_cfg)
             finally:
-                chk_src.OURS = short_ours
-            errs, _ = chk_src.check(str(cut_tar), default_img, config=sample_cfg)
-            assert any(rel in e for e in errs), (rel, errs)
+                chk_src.CHECKERS_REVISIONS = all_revs
+            assert gone(cut_tar, baseline=checkers_base) == [f"{rel} is missing"], rel
+            assert gone(cut_tar) == [], rel
 
         # Negative (N8): truncated/non-ANDROID boot image passed to check-source.py must not crash
         errs, _ = chk_src.check(str(tar_path), b"short", config=sample_cfg)
@@ -3190,6 +3195,63 @@ def test_checkers_display_start(ktree: Path, patched: Path) -> None:
     assert off.index("mtk_trial_stopping()") < off.index("dsi->enabled = false")
 
 
+def test_checkers_trial_patches(ktree: Path) -> None:
+    """checkers: the release tree and its source have no trial code. build.sh patches it in after both are made, and
+    takes it out again, to the byte, when the tree is used for another build."""
+    bsh = (HERE / "build.sh").read_text()
+    pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
+    take_out = bsh[bsh.index("# A tree used again after a trial kernel"):bsh.index('if [ ! -f "$KTREE/.techo5-patches-stamp" ]')]
+    put_in = bsh[bsh.index('	if [ "${#TRIAL_PATCHES_LATE[@]}" -gt 0 ]; then\n		# The stamp first'):bsh.index("	build_variant trial ")]
+    assert bsh.index("# 7. Reproducible GPL source tarball") < bsh.index("# 8. Rebuild") < bsh.index(put_in)
+    assert "PATCHES+=(" in put_in, "the trial kernel's build id counts the trial patches"
+    apply = 'for p in "${PATCHES[@]}"; do patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"; done\n'
+    for board, late in (("checkers", ["0120", "0132", "0135"]), ("cronos", []), ("crown", []), ("rook", [])):
+        got = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + 'printf "%s\n" "${TRIAL_PATCHES_LATE[@]##*/}"'],
+                             capture_output=True, text=True, check=True,
+                             env={"HERE": str(HERE), "BOARD": board, "PATH": os.environ["PATH"]})
+        assert [n[:4] for n in got.stdout.split()] == late, (board, got.stdout)
+
+    def tree(root: Path) -> dict:
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "k"
+        modified, created = set(), set()
+        for p in sorted((HERE / "patches").glob("*.patch")):
+            mod, crt = parse_patch_targets(p.read_text())
+            modified.update(mod)
+            created.update(crt)
+        for rel in modified - created:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ktree / rel, root / rel)
+
+        def run(code: str, ok: bool = True) -> str:
+            r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + code], capture_output=True, text=True,
+                               env={"HERE": str(HERE), "BOARD": "checkers", "KTREE": str(root), "PATH": os.environ["PATH"]})
+            assert (r.returncode == 0) == ok, (r.stdout, r.stderr)
+            return r.stderr
+
+        run(apply)
+        release = tree(root)
+        chk_src = load_module("mt8163_check_source_late", HERE / "check-source.py")
+        assert chk_src.TRIAL_FILE not in release
+        for rel, data in release.items():
+            assert b"TECHO5_PIN_REPORT" not in data and b"mtk_trial" not in data, rel
+        run(take_out)  # nothing to take out
+        assert tree(root) == release
+        run(put_in)
+        trial = tree(root)
+        assert chk_src.TRIAL_FILE in trial and b"mtk_trial" in trial["drivers/gpu/drm/mediatek/mtk_crtc.c"]
+        stamp = root / ".techo5-trial-patches-stamp"
+        said = stamp.read_text()
+        stamp.write_text("another set\n")
+        assert "carries other trial patches" in run(take_out, ok=False)
+        assert tree(root) != release
+        stamp.write_text(said)
+        run(take_out)
+        assert tree(root) == release
+
+
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
     -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
@@ -3200,7 +3262,7 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
                              ("cronos", "1", False), ("crown", "0", False), ("rook", "0", False), ("rook", "1", False)):
         got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
                              check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
-        for num in ("0130-", "0131-", "0132-", "0133-", "0134-", "0135-"):
+        for num in ("0130-", "0131-", "0133-", "0134-"):
             assert any(n.startswith(num) for n in got.stdout.split()) == has, (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
@@ -3374,14 +3436,15 @@ def test_pin_report(patched: Path) -> None:
     entry = kconfig.split("config TECHO5_PIN_REPORT\n", 1)[1].split("\nconfig ", 1)[0]
     assert "default" not in entry
 
-    # only those two configurations turn it on, and only checkers and a Spot DIAG=1 build apply the patch
+    # only those three configurations turn it on, and only the Spot's DIAG=1 and SCREEN_TRIAL=1 trees have the patch
+    # from the start; checkers gets it after the release kernel and its source (test_checkers_trial_patches)
     with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
     assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config", "mt8163-trial-screen-rook.config"], with_it
     bsh = (HERE / "build.sh").read_text()
     pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
     frags = bsh[bsh.index("TRIAL_FRAGS=()\n"):bsh.index('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]')]
     for board, diag, patched_in in (("rook", "1", True), ("rook", "0", False), ("rook", "", False),
-                                    ("checkers", "0", True), ("checkers", "1", True), ("cronos", "1", False),
+                                    ("checkers", "0", False), ("checkers", "1", False), ("cronos", "1", False),
                                     ("cronos", "0", False), ("crown", "1", False)):
         r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nDIAG=%s\n%s\n%s\n"
                             'printf "%%s\\n" "${PATCHES[@]##*/}" "${TRIAL_FRAGS[@]##*/}"\n' % (HERE, board, diag, pat, frags)],
@@ -3390,7 +3453,7 @@ def test_pin_report(patched: Path) -> None:
         got = r.stdout.split()
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
-        assert any(n.startswith("013") for n in got) == (board == "checkers"), (board, got)
+        assert {n[:4] for n in got if n.startswith("013")} == ({"0130", "0131", "0133", "0134"} if board == "checkers" else set()), (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
     for board, screen, want in (("rook", "1", ["0120", "0133", "0134", "0135", "0140"]), ("rook", "0", []),
@@ -3459,6 +3522,7 @@ def main() -> int:
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
         test_checkers_lineout(ktree, patched)
+        test_checkers_trial_patches(ktree)
         test_checkers_mute_latch(ktree, patched)
         test_checkers_display_start(ktree, patched)
         test_vsel_pin(ktree, patched)
