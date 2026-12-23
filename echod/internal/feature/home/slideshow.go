@@ -494,14 +494,7 @@ func (f *Feature) buildSlideshowSelect() {
 		Min: float64(slideshowEveryMin / time.Second), Max: float64(slideshowEveryMax / time.Second), Step: 5, Unit: "s",
 		Mode: esphome.NumberBox,
 	}
-	f.slideshowEveryNum.OnCommand = func(v float32) {
-		f.slideshowEveryNum.Set(v)
-		s := config.Get().Home.Slideshow
-		s.EverySeconds = int(v)
-		if err := config.Set().Home().Slideshow(s); err != nil {
-			slog.Warn("home: saving the slideshow interval failed", "err", err)
-		}
-	}
+	f.slideshowEveryNum.OnCommand = func(v float32) { f.SetSlideshowEvery(time.Duration(v) * time.Second) }
 	f.slideshowIdleNum.OnCommand = func(v float32) {
 		f.slideshowIdleNum.Set(v)
 		s := config.Get().Home.Slideshow
@@ -1927,10 +1920,21 @@ func (f *Feature) SlideshowEvery() time.Duration {
 	return slideshowInterval(config.Get().Home.Slideshow)
 }
 
+// Only how long a photo stays changes: the one that is up stays, and the photos are not gathered again
+// (#1212).
 func (f *Feature) SetSlideshowEvery(d time.Duration) {
 	d = min(max(d, slideshowEveryMin), slideshowEveryMax)
-	f.changeSlideshow(func(s *config.Slideshow) { s.EverySeconds = int(d / time.Second) })
 	f.slideshowEveryNum.Set(float32(d / time.Second))
+	s := config.Get().Home.Slideshow
+	if s.EverySeconds == int(d/time.Second) {
+		return
+	}
+	s.EverySeconds = int(d / time.Second)
+	if err := config.Set().Home().Slideshow(s); err != nil {
+		slog.Warn("home: saving the slideshow interval failed", "err", err)
+		return
+	}
+	f.Changed.Emit(struct{}{})
 }
 
 // MediaRoot is the top of Home Assistant's media library, where folder pickers start.

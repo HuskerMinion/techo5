@@ -558,20 +558,8 @@ func build() *Player {
 	}
 	// The tone control is the tuning's own stage, so what it is set to is kept whether or not the
 	// tuning is on: a device that cannot tune today still remembers what somebody asked for.
-	p.bass.OnCommand = func(v float32) {
-		p.bass.Set(v)
-		if err := config.Set().Speaker().Bass(float64(v)); err != nil {
-			slog.Error("saving a setting failed", "setting", p.bass.ObjectID, "err", err)
-		}
-		p.applyTone()
-	}
-	p.treble.OnCommand = func(v float32) {
-		p.treble.Set(v)
-		if err := config.Set().Speaker().Treble(float64(v)); err != nil {
-			slog.Error("saving a setting failed", "setting", p.treble.ObjectID, "err", err)
-		}
-		p.applyTone()
-	}
+	p.bass.OnCommand = func(v float32) { p.SetBass(float64(v)) }
+	p.treble.OnCommand = func(v float32) { p.SetTreble(float64(v)) }
 	p.stream = NewStream(speaker.Sound(), speaker.Get(), p.refresh, p.OnEnd.Emit)
 	p.stream.senderPlays = p.senderPlaysAgain
 	p.stream.namedEnd = func(t *Title, how End) { p.OnNamedEnd.Emit(NamedEnd{Title: t, How: how}) }
@@ -861,6 +849,21 @@ func (p *Player) Restore(c config.Config) {
 	p.treble.Set(float32(c.Speaker.Treble))
 	p.applyTone()
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
+}
+
+// SetBass sets the bass in dB, from Home Assistant's number or the screen's row, and both show it.
+func (p *Player) SetBass(db float64) { p.setTone(p.bass, config.Set().Speaker().Bass, db) }
+
+// SetTreble is SetBass for the treble.
+func (p *Player) SetTreble(db float64) { p.setTone(p.treble, config.Set().Speaker().Treble, db) }
+
+func (p *Player) setTone(n *esphome.Number, save func(float64) error, db float64) {
+	db = min(max(db, -asp.ToneRange), asp.ToneRange)
+	n.Set(float32(db))
+	if err := save(db); err != nil {
+		slog.Error("saving a setting failed", "setting", n.ObjectID, "err", err)
+	}
+	p.applyTone()
 }
 
 // applyTone hands the speaker what the two numbers say.

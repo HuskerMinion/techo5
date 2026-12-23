@@ -38,7 +38,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -1388,19 +1387,11 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		default:
 			return
 		}
-		v = min(max(v, -asp.ToneRange), asp.ToneRange)
-		var err error
 		if id == "treble" {
-			err = config.Set().Speaker().Treble(v)
+			media.Get().SetTreble(v)
 		} else {
-			err = config.Set().Speaker().Bass(v)
+			media.Get().SetBass(v)
 		}
-		if err != nil {
-			slog.Error("saving a setting failed", "setting", id, "err", err)
-			return
-		}
-		c = config.Get().Speaker
-		speaker.Get().SetTone(asp.Tone{Bass: c.Bass, Treble: c.Treble})
 	case "sendspin":
 		sp := sendspin.Get()
 		sp.SetEnabled(!sp.Enabled())

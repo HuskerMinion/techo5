@@ -100,3 +100,32 @@ func TestTheSlideshowKeepsShortTimes(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+// A new time per photo, from the screen or from Home Assistant, leaves the photo up and the list of
+// photos as they are (#1212), and Home Assistant's number shows it either way.
+func TestANewTimePerPhotoKeepsThePhoto(t *testing.T) {
+	f := slideshowFeature(t, &moreImmich{}, func(s *config.Slideshow) { s.EverySeconds = 15 }, "a", "b")
+	img, at := image.NewRGBA(image.Rect(0, 0, 1, 1)), time.Now()
+	f.slideshow.image, f.slideshow.at = img, at
+	gen := f.slideshowGen
+	for _, c := range []struct {
+		name string
+		set  func()
+		want time.Duration
+	}{
+		{"the screen", func() { f.SetSlideshowEvery(time.Minute) }, time.Minute},
+		{"Home Assistant", func() { f.slideshowEveryNum.OnCommand(20) }, 20 * time.Second},
+		{"too short", func() { f.SetSlideshowEvery(time.Second) }, slideshowEveryMin},
+	} {
+		c.set()
+		if got := f.SlideshowEvery(); got != c.want {
+			t.Errorf("%s: %v a photo, want %v", c.name, got, c.want)
+		}
+		if got := f.slideshowEveryNum.Get(); got != float32(c.want/time.Second) {
+			t.Errorf("%s: Home Assistant shows %v, want %v", c.name, got, c.want)
+		}
+		if f.slideshow.image != img || !f.slideshow.at.Equal(at) || len(f.slideshow.children) != 2 || f.slideshowGen != gen {
+			t.Errorf("%s: the photo or the list was let go", c.name)
+		}
+	}
+}
