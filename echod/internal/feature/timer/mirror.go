@@ -195,7 +195,7 @@ func (t *Timers) listAdd(id string) {
 		if err != nil || !still {
 			t.mu.Unlock()
 			if err != nil {
-				slog.Warn("adding a timer to home assistant's list failed", "name", activity.Said(name), "err", err)
+				slog.Warn("adding a timer to home assistant's list failed", "label", activity.Said(name), "err", err)
 			} else {
 				// Ended while it was being added: the stand-in goes too.
 				listCall("cancel_timer", map[string]string{"timer_id": haID}, "", logReply("cancel_timer"))
@@ -210,7 +210,7 @@ func (t *Timers) listAdd(id string) {
 		saved := t.saved(time.Now())
 		t.mu.Unlock()
 		saveLocal(saved)
-		slog.Info("timer added to home assistant's list", "name", activity.Said(name), "id", id, "ha", haID)
+		slog.Info("timer added to home assistant's list", "label", activity.Said(name), "id", id, "ha", haID)
 		if !active {
 			// Added running, as the list makes every timer; paused here, so paused there.
 			listCall("pause_timer", map[string]string{"timer_id": haID}, "", logReply("pause_timer"))
@@ -346,7 +346,7 @@ func (t *Timers) listEvent(e esphome.TimerEvent) bool {
 		saved := t.saved(now)
 		t.mu.Unlock()
 		saveLocal(saved)
-		slog.Info("timer canceled in home assistant's list", "id", id, "name", activity.Said(c.name))
+		slog.Info("timer canceled in home assistant's list", "id", id, "label", activity.Said(c.name))
 	case api.VoiceAssistantTimerEvent_VOICE_ASSISTANT_TIMER_FINISHED:
 		// Finished early there, or at the same moment as here: it rings here, once.
 		c.left, c.at = 0, now

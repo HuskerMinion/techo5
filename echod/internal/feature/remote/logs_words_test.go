@@ -14,6 +14,8 @@ func TestTheStreamCarriesNoWords(t *testing.T) {
 		`2026/10/17 07:00:03 INFO announcing text="dinner is ready" seconds=0 to=3`,
 		`2026/10/17 07:00:04 INFO calendar: pop-up summary="Dentist at noon" starts=12:00PM night=false`,
 		`2026/10/17 07:00:05 INFO reminder id=r1 label="Dentist call" from=""`,
+		`2026/10/17 07:00:06 INFO home assistant action called service=assist_satellite.announce data=map[entity_id:assist_satellite.office] templates=map[] message="Dentist call"`,
+		`2026/10/17 07:00:07 INFO timer set here label=Dentist for=1m0s silent=false`,
 	} {
 		got := withoutWords(line)
 		for _, said := range []string{"calendar today", "hello", "Dentist", "dinner is ready", `\"day\"`} {
