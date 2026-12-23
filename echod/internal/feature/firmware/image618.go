@@ -97,11 +97,11 @@ func (u *Firmware) imageChoice(verb string, err error) {
 func (u *Firmware) Consent(mode string) {
 	offer, ok := update.CurrentMigrationOffer()
 	if !ok || offer.Mode != mode {
-		u.setNotice(update.ErrNoOffer.Error()[len("update: "):])
+		u.setNotice(strings.TrimPrefix(update.ErrNoOffer.Error(), "update: "))
 		return
 	}
 	if err := update.GrantMigrationConsent(offer.Mode, offer.ID); err != nil {
-		u.setNotice(err.Error()[len("update: "):])
+		u.setNotice(strings.TrimPrefix(err.Error(), "update: "))
 		return
 	}
 	u.Install(context.Background())
@@ -123,6 +123,6 @@ func (u *Firmware) consentNeeded(found update.Manifest, err error) bool {
 		listener(false, 0, "consent", found.Version, need.Offer.Text)
 	}
 	u.publish(found)
-	u.setNotice(err.Error()[len("update: "):])
+	u.setNotice(strings.TrimPrefix(err.Error(), "update: "))
 	return true
 }
