@@ -73,7 +73,7 @@ type Radio struct {
 
 	mu       sync.Mutex
 	fd       int
-	kernel   bool // fd is a raw socket on hci0, not the node
+	kernel   bool // the controller is reached through hci0, not the node; stays set (openController)
 	open     bool
 	scanning bool
 	// offering is Offer's connectable advertisement, which the controller ends by itself when a central
@@ -334,12 +334,13 @@ func (r *Radio) Stop() {
 // openController opens the node, or hci0 when the kernel's stack owns the controller (kernel.go).
 // Held with mu.
 func (r *Radio) openController() (int, error) {
-	if viaKernel() {
+	// hci0 is gone for a few seconds when btbridge starts over. The node is btbridge's all the same:
+	// a second reader there would take some of the controller's answers.
+	if r.kernel || viaKernel() {
 		fd, err := openKernel()
-		r.kernel = err == nil
+		r.kernel = r.kernel || err == nil
 		return fd, err
 	}
-	r.kernel = false
 	// A blocking open never returns: the driver powers the chip on inside it.
 	fd, err := syscall.Open(Node, syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -422,6 +423,11 @@ func (r *Radio) read(ctx context.Context, found func(Advertisement), held []byte
 			}
 			if ctx.Err() == nil {
 				slog.Error("ble read failed", "err", err)
+				// hci0 is gone, and with it the scan; the proxy starts it on the next one. Not on the
+				// node, where a controller that stopped answering would hold up the Stop.
+				if r.kernel {
+					PowerCycled.Emit(struct{}{})
+				}
 			}
 			return
 		}
