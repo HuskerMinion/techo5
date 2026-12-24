@@ -506,6 +506,10 @@ func (t *Timers) restore(list []config.LocalTimer, now time.Time) {
 	}
 	if len(live) > 0 {
 		slog.Info("timers restored", "count", len(live))
+		select {
+		case t.woke <- struct{}{}:
+		default:
+		}
 		t.show()
 		t.publish()
 		t.Changed.Emit(struct{}{})
