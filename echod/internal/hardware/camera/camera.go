@@ -63,6 +63,8 @@ type sensorSpec struct {
 	blackCap   int  // the most taken as black, on the summed-green scale (blackFor)
 	pedestal   int  // the sensor's black level a pixel, taken off before white balance
 	blueFirst  bool // the first pixel of each cell is blue, not red
+	maxGain    int  // the most gain the driver takes, in 1/64; 0 for aeMaxGain
+	ivy        bool // the Smart Display 7's own path (ivy.go)
 	v4l2       bool // driven through V4L2 on a mainline kernel (camera_v4l2.go)
 }
 
@@ -95,6 +97,9 @@ func boardSensor() sensorSpec {
 	}
 	if layout.ThinkSmart() {
 		return thinkSmartSensor
+	}
+	if layout.Ivy() {
+		return ivySensor
 	}
 	return pickSensor(hasOV9734())
 }
@@ -283,6 +288,7 @@ type device struct {
 	mva            uint32
 	mclk           [3]uint32
 	sensorOpen     bool
+	iv             *ivyCam  // the Smart Display 7's (ivy.go), on top of the ones above
 	v              *v4l2Cam // the mainline kernel's chain (athena); none of the above is used then
 
 	// Exposure control: what is set on the sensor now, and frames to wait before judging it.
@@ -291,6 +297,9 @@ type device struct {
 }
 
 func open() (*device, error) {
+	if sensor.ivy {
+		return openIvy()
+	}
 	d := &device{isp: -1, sens: -1, ion: -1}
 	var err error
 	if sensor.v4l2 {
@@ -332,7 +341,7 @@ func open() (*device, error) {
 	setMCLK1(d.sen, 1)
 
 	// Frame buffers from the ION multimedia heap, mapped for the IMGO port.
-	if err := d.allocBuffers(); err != nil {
+	if err := d.allocBuffers(slots*frameBytes, m4uPortIMGO); err != nil {
 		d.close()
 		return nil, err
 	}
@@ -434,6 +443,14 @@ func gainForShorterShutter(shutter, gain, limit int) int {
 	return min(aeMaxGain, max(aeMinGain, (shutter*gain+limit/2)/limit))
 }
 
+// gainCap is the most gain this board's sensor is asked for.
+func gainCap() int {
+	if sensor.maxGain > 0 {
+		return sensor.maxGain
+	}
+	return aeMaxGain
+}
+
 func (d *device) autoExpose(bayer []byte) {
 	maxShut := previewShutterLimit(aeMaxShut, aeFrame, layout.Checkers(), liveUsers.Load() > 0)
 	if d.shutter > maxShut {
@@ -474,7 +491,7 @@ func (d *device) autoExpose(bayer []byte) {
 	default:
 		shutter, gain = maxShut, int(want/float64(maxShut))
 	}
-	d.setExposure(min(max(shutter, aeMinShut), maxShut), min(max(gain, aeMinGain), aeMaxGain), mean)
+	d.setExposure(min(max(shutter, aeMinShut), maxShut), min(max(gain, aeMinGain), gainCap()), mean)
 }
 
 // setExposure asks the sensor for shutter lines and gain, if they changed (mean: the frame's, logged).
@@ -485,6 +502,8 @@ func (d *device) setExposure(shutter, gain, mean int) {
 	switch {
 	case d.v != nil:
 		d.v.exposure(shutter, gain)
+	case d.iv != nil:
+		d.iv.exposure(d, shutter, gain)
 	default:
 		if shutter != d.shutter {
 			d.setFeature(featShutter, uint64(shutter))
@@ -500,6 +519,10 @@ func (d *device) setExposure(shutter, gain, mean int) {
 func (d *device) close() {
 	if d.v != nil {
 		d.v.close()
+		return
+	}
+	if d.iv != nil {
+		d.iv.close(d)
 		return
 	}
 	if d.cam != nil {
@@ -530,13 +553,15 @@ func (d *device) close() {
 	}
 }
 
-// allocBuffers takes slots frames from ION and resolves the IMGO device address.
-func (d *device) allocBuffers() error {
+// allocBuffers takes size bytes from ION, opening it unless it is open, and resolves their address for the
+// IMGO, which is port of the M4U.
+func (d *device) allocBuffers(size int, port uint32) error {
 	var err error
-	if d.ion, err = syscall.Open("/dev/ion", syscall.O_RDWR|syscall.O_CLOEXEC, 0); err != nil {
-		return fmt.Errorf("open ion: %w", err)
+	if d.ion < 0 {
+		if d.ion, err = syscall.Open("/dev/ion", syscall.O_RDWR|syscall.O_CLOEXEC, 0); err != nil {
+			return fmt.Errorf("open ion: %w", err)
+		}
 	}
-	size := slots * frameBytes
 	a := ionAlloc{Len: uint32(size), Align: 4096, HeapIDMask: 1 << ionHeapMultimedia}
 	if err := ioctl(d.ion, ioc(3, 'I', 0, unsafe.Sizeof(a)), unsafe.Pointer(&a)); err != nil {
 		return fmt.Errorf("ion alloc: %w", err)
@@ -551,7 +576,7 @@ func (d *device) allocBuffers() error {
 		return fmt.Errorf("mmap ion buffer: %w", err)
 	}
 	cfg := heapNew[ionMMData]()
-	*cfg = ionMMData{MMCmd: ionMMConfigBuffer, Config: ionMMConfig{Handle: a.Handle, ModuleID: m4uPortIMGO}}
+	*cfg = ionMMData{MMCmd: ionMMConfigBuffer, Config: ionMMConfig{Handle: a.Handle, ModuleID: port}}
 	c := ionCustom{Cmd: ionCmdMultimedia, Arg: ptr32(cfg)}
 	err = ioctl(d.ion, ioc(3, 'I', 6, unsafe.Sizeof(c)), unsafe.Pointer(&c))
 	runtime.KeepAlive(cfg)
@@ -709,6 +734,10 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		d.v.stream(stop, frame)
 		return
 	}
+	if d.iv != nil {
+		d.iv.stream(d, stop, frame)
+		return
+	}
 	cam := d.cam
 	cur := 0
 	cam.wr(regImgoBase, d.mva)
@@ -745,8 +774,8 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	}
 }
 
-// skip: every frame is converted on the Show.
-func (d *device) skip() bool { return false }
+// skip: every frame is converted on the Show; the Smart Display 7 holds back its first (ivy.go).
+func (d *device) skip() bool { return d.iv != nil && d.iv.settling(d) }
 
 // ---- conversion ----
 
