@@ -1205,8 +1205,8 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.addonCardGesture(g) {
 		return
 	}
-	// An add-on home face: taps go to its blocks and do nothing elsewhere; sideways swipes step
-	// Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
+	// An add-on home face: taps go to its blocks, and beside them do what Tap on the clock says; sideways
+	// swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
 	// still opens the ring menu below.
 	if g.Kind != touch.Hold && d.addonFaceShowing() && d.addonFaceGesture(g) {
 		return
@@ -1273,21 +1273,11 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.wake()
 			return
 		}
-		// The clock itself: a voice turn, unless Tap on the clock says the dashboard or nothing
-		// (clock_tap_spot.go). A turn under way still takes the tap either way, as the way to stop or
-		// answer it, and the ring menu stays a hold away.
+		// The clock itself (clock_tap_spot.go).
 		d.mu.Lock()
 		idle := d.pageIdleLocked()
 		d.mu.Unlock()
-		// The network wanting a sign-in, its notice put away: the clock brings it back (portal_spot.go).
-		if idle && portalNoticeAgain() {
-			d.wake()
-			return
-		}
-		if idle && d.clockTapTaken() {
-			return
-		}
-		voice.Get().Action()
+		d.clockTapped(idle)
 	case touch.SwipeUp:
 		d.pageSwipeVolume(+1)
 	case touch.SwipeDown:

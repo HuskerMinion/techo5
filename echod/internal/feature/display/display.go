@@ -866,6 +866,51 @@ func (d *Display) timerStyleSel() *esphome.Select { return d.timerStyle }
 // skinSel is the Screen skin setting in Home Assistant.
 func (d *Display) skinSel() *esphome.Select { return d.skinSl }
 
+// clockTapped is a tap on the clock itself, or beside the blocks of an add-on's home face: a voice turn,
+// unless the Tap on the clock setting says the dashboard, the deck, a panel's apps, or nothing. A turn
+// under way (idle false) still takes the tap either way, as the way to stop or answer it, and with no
+// dashboard set up a tap meant for one starts a turn rather than doing nothing.
+func (d *Display) clockTapped(idle bool) {
+	if idle {
+		switch config.Get().Screen.ClockTap {
+		case "nothing":
+			return
+		case "dashboard":
+			if d.openDashboard() {
+				slog.Info("screen: dashboard by a tap on the clock")
+				return
+			}
+		case "deck":
+			if d.openDeck() {
+				return
+			}
+		case "apps":
+			if d.openTabletApps() {
+				return
+			}
+		}
+		// A screen without microphones has no voice turn to start: Assist there is the
+		// dashboard when one is set up, and otherwise nothing.
+		if !hasMicrophone() {
+			d.openDashboard()
+			return
+		}
+	}
+	tapStartsTurn()
+}
+
+// faceTapped is a tap beside the blocks of an add-on's home face. The top band is the settings sheet's,
+// as on the clock: a short swipe down that never made a notch arrives as a tap there.
+func (d *Display) faceTapped(g touch.Gesture) {
+	if g.Y < topEdge {
+		return
+	}
+	d.mu.Lock()
+	idle := d.pageIdleLocked()
+	d.mu.Unlock()
+	d.clockTapped(idle)
+}
+
 // clockTapSel is the Tap on the clock setting in Home Assistant.
 func (d *Display) clockTapSel() *esphome.Select { return d.clockTap }
 
@@ -1968,9 +2013,9 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// An add-on home face: edge swipes keep opening the sheet, drawer and dashboard as on the clock;
 	// taps on clock overlays drawn over the face (weather alert badge, running timers, music strip)
-	// keep acting on them; taps on the face go to the add-on's blocks and do nothing elsewhere;
-	// sideways swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on
-	// as swipe when it is off.
+	// keep acting on them; taps on the face go to the add-on's blocks, and beside them do what Tap on
+	// the clock says; sideways swipes step Clock style when "Swipe between clock styles" is on, or go to
+	// the add-on as swipe when it is off.
 	if d.addonFaceShowing() {
 		pt := image.Pt(g.X, g.Y)
 		switch {
@@ -2233,36 +2278,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.toggleMusic()
 			return
 		}
-		// The clock itself: a voice turn, unless the Tap on the clock setting says the dashboard, the
-		// deck, a panel's apps, or nothing. A turn under way still takes the tap either way, as the way to
-		// stop or answer it, and with no dashboard set up a tap meant for one starts a turn rather than
-		// doing nothing.
-		if idle {
-			switch config.Get().Screen.ClockTap {
-			case "nothing":
-				return
-			case "dashboard":
-				if d.openDashboard() {
-					slog.Info("screen: dashboard by a tap on the clock")
-					return
-				}
-			case "deck":
-				if d.openDeck() {
-					return
-				}
-			case "apps":
-				if d.openTabletApps() {
-					return
-				}
-			}
-			// A screen without microphones has no voice turn to start: Assist there is the
-			// dashboard when one is set up, and otherwise nothing.
-			if !hasMicrophone() {
-				d.openDashboard()
-				return
-			}
-		}
-		voice.Get().Action()
+		d.clockTapped(idle)
 	case touch.SwipeLeft:
 		// From the right edge it brings the drawer in, on the tab it was last on; across the clock it is
 		// the next clock style.

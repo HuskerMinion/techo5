@@ -1290,6 +1290,7 @@ other Shows don't have the switches.
   Assist), or *Nothing*, for a panel you only talk to. On a TECHO5 Panel tablet there is also
   *Apps*, which opens the list of the tablet's other apps over the clock (behind the settings lock
   when it's on).
+  A tap on an empty spot of an add-on's home face does the same; its buttons keep their own taps.
   A voice request under way still takes the tap. On the Spot, a long press still opens the ring
   menu, whichever you pick. Also on the setup page's Screen tab. See
   [Dashboards](dashboards.md) for the rest of a panel setup.

@@ -1567,7 +1567,9 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
   granted `radio.control` (`radio1`), where the face stays up so it can show what plays. External
   streams (Sendspin, Spotify, AirPlay) and followed rooms still win over the face.
 - **Touch**: taps on the add-on's blocks reach it as `touch` and `change` on `page`, and vertical
-  swipes scroll its lists; taps elsewhere do nothing (no voice turn starts, no play/pause). Swiping
+  swipes scroll its lists. A tap anywhere else does what the owner's **Tap on the clock** says, as on
+  the clock: *Assist* (the default) starts a voice turn, or stops what the device is playing or saying.
+  The add-on is not told of it. Swiping
   down from the top edge (and edge swipes on a Show, or a long press on the Spot) still opens the
   device's own overlays as on the clock. Sideways swipes step **Clock style** while **Swipe between
   clock styles** is on, or go to the add-on as `swipe` when it is off.
