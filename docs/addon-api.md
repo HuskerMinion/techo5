@@ -218,7 +218,7 @@ Ask again with each answer. The device decides the rest:
 | In a row | Direct voice: as long as somebody goes on asking, never more than 5 minutes after the last thing said. Realtime voice: a little under 5 minutes from the wake word, as its session ends then. After that the wake word is needed again. |
 | Never | In quiet hours, with Do not disturb on, muted, in a call, while something rings, or while an add-on draws the whole screen (`panel`). |
 | What ends it | "Stop", "thank you", the wake word, the mute button, or a tap on the sign on the screen. |
-| The screen | Your page stays up, in this and in every later turn, however it was opened. The device adds a sign with your add-on's name and the time left. |
+| The screen | Your page stays up, in this and in every later turn, however it was opened. A turn shows its light and words over it, never a picture. The device adds a sign with your add-on's name and the time left. |
 | Which answers | Only to a call with `"from": "assistant"`, in time to be said. Anywhere else it is ignored. Without the capability the reply is refused (`denied`). |
 
 You never get what is heard. The device keeps the sound to itself until somebody speaks, then sends it to

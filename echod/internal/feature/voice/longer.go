@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -29,7 +30,7 @@ import (
 //     when one of those begins.
 //   - What the microphones hear is kept here, a few seconds of it, until somebody speaks: a quiet kitchen
 //     sends nothing to the voice service. What was not speech after all goes on being listened after.
-//   - "Stop" or "thank you" ends it at once.
+//   - "Stop" or "thank you" ends it at once, and the wake word takes it over: it opens a turn of its own.
 //
 // The screen says whose it is and how long is left (State.Longer, State.Until).
 
@@ -86,8 +87,18 @@ var longerBarred = func() string {
 	if muted, err := mute.Get().Muted(); err == nil && muted {
 		return "muted"
 	}
+	if taken := screenTaken.Load(); taken != nil && (*taken)() {
+		return "an add-on draws the whole screen"
+	}
 	return ""
 }
+
+// screenTaken is whether an add-on draws the whole screen itself (panel.take), where the sign has no
+// place. The add-on host installs it (SetScreenTaken); nil on a device without a screen.
+var screenTaken atomic.Pointer[func() bool]
+
+// SetScreenTaken installs whether an add-on draws the whole screen itself.
+func SetScreenTaken(fn func() bool) { screenTaken.Store(&fn) }
 
 // longerNext is the longer listening the open turn's answer asked for, or nil: for none asked, one not
 // allowed now, a goodbye heard, or too little time left since the wake word.
@@ -178,14 +189,14 @@ const (
 // the level the room has been at. Somebody speaking from the very start is noticed as they stop.
 type speechWait struct {
 	kept   []int16 // the newest of what was heard, at most longerKept
+	seen   int     // the windows so far, counted to longerRoom
 	win    []int16 // the window being filled
 	levels []float64
 	loud   []bool
-	first  *endpoint.Detector // for the first longerKept samples
-	fed    int
+	end    endpoint.Settings // how somebody already speaking is told to have stopped (spokeFirst)
 }
 
-func newSpeechWait() *speechWait { return &speechWait{first: endpoint.New(endpointSettings())} }
+func newSpeechWait() *speechWait { return &speechWait{end: endpointSettings()} }
 
 // room is the level the room is at: most windows are nobody speaking.
 func (w *speechWait) room() float64 {
@@ -203,12 +214,6 @@ func (w *speechWait) feed(frame []int16) []int16 {
 	if over := len(w.kept) - longerKept; over > 0 {
 		w.kept = append(w.kept[:0], w.kept[over:]...)
 	}
-	if w.fed < longerKept {
-		w.fed += len(frame)
-		if w.first.Feed(frame) {
-			return w.kept
-		}
-	}
 	w.win = append(w.win, frame...)
 	for len(w.win) >= endpoint.Window {
 		level := windowLevel(w.win[:endpoint.Window])
@@ -223,8 +228,37 @@ func (w *speechWait) feed(frame []int16) []int16 {
 		if w.levels = append(w.levels, level); len(w.levels) > longerRoom {
 			w.levels = w.levels[1:]
 		}
+		if w.seen < longerRoom {
+			if w.seen++; w.spokeFirst() {
+				return w.kept
+			}
+		}
 	}
 	return nil
+}
+
+// spokeFirst is somebody having been speaking as the listening began, and having stopped: what was well
+// over the quiet after it, and for as long as a word is. Measured against the loudest of it once it is
+// over, as in a hushed room the quiet itself is as loud as anything heard until something falls.
+func (w *speechWait) spokeFirst() bool {
+	n := len(w.levels) - w.end.Quiet
+	if n < 3 {
+		return false
+	}
+	peak, after := slices.Max(w.levels[:n]), slices.Max(w.levels[n:])
+	if after >= w.end.Off*peak || peak <= longerLoud*max(after, longerFloor) {
+		return false
+	}
+	loud, near := 0, 0
+	for _, l := range w.levels[:n] {
+		if l >= w.end.On*peak {
+			loud++
+		}
+		if l >= w.end.Off*peak {
+			near++
+		}
+	}
+	return loud >= 2 && near >= 3
 }
 
 func windowLevel(win []int16) float64 {

@@ -659,13 +659,13 @@ func (k addonSink) Hold(id string) {
 
 func (k addonSink) Release(id string) {
 	d := k.d
-	name := addonName(id)
+	name, keeps := addonName(id), addonKeeps(id)
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 		d.addon.answer = false
 	}
-	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	d.addon.page, d.addon.name, d.addon.touched, d.addon.keeps = id, name, time.Now(), keeps
 	d.mu.Unlock()
 	d.wake()
 }
@@ -736,7 +736,7 @@ func (k addonSink) Close(id string) {
 	d.mu.Lock()
 	up := d.addon.page == id
 	if up {
-		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer = "", time.Time{}, false, false
+		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer, d.addon.keeps = "", time.Time{}, false, false, false
 	}
 	d.mu.Unlock()
 	if up {
@@ -758,7 +758,7 @@ func (d *Display) closeAddon() {
 // Display.mu is let go. Under Display.mu.
 func (d *Display) closeAddonLocked() string {
 	id := d.addon.page
-	d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer = "", time.Time{}, false, false
+	d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer, d.addon.keeps = "", time.Time{}, false, false, false
 	return id
 }
 
@@ -929,7 +929,7 @@ func (d *Display) addonPageGone(id string, touched time.Time) bool {
 	}
 	d.mu.Lock()
 	if d.addon.page == id {
-		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer = "", time.Time{}, false, false
+		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer, d.addon.keeps = "", time.Time{}, false, false, false
 	}
 	d.mu.Unlock()
 	return true

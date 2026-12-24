@@ -37,17 +37,16 @@ func longerOf(v voice.State, now time.Time) longerView {
 }
 
 // longerScene is turnScene for a turn of longer listening, ok false for any other: over the page that is
-// up, with its words. While it only waits, nothing but its light and sign, no picture over the page.
-func (d *Display) longerScene(phase, heard, reply, failed string) (cue, page, h, r string, turnOver, ok bool) {
+// up, with its light and words and no picture over the page. While it only waits, no words either.
+func (d *Display) longerScene(phase, heard, reply, failed string) (cue, page, h, r string, ok bool) {
 	d.mu.Lock()
-	longer, waiting := d.view.Longer != "", !d.view.Until.IsZero() && d.view.Phase == "listening"
-	inTurn := d.addonPageInTurnLocked() && !d.addon.answer
+	longer := d.view.Longer != ""
 	d.mu.Unlock()
 	if !longer || phase == "idle" || phase == "" {
-		return "", "", "", "", false, false
+		return "", "", "", "", false
 	}
 	cue, page, h, r = cueFailed(phase, heard, reply, failed, true)
-	return cue, page, h, r, inTurn && !waiting && cue != "", true
+	return cue, page, h, r, true
 }
 
 // addonKeeps is whether add-on id's page stays under every turn (addonUI.keeps). Not under Display.mu.
@@ -61,7 +60,10 @@ var endLonger = func() { voice.Get().Cancel() }
 
 // longerTap is a tap on the sign: the device stops listening.
 func (d *Display) longerTap(g touch.Gesture) bool {
-	if g.Kind != touch.Tap || d.r == nil || !d.r.longerTapped(image.Pt(g.X, g.Y)) {
+	d.mu.Lock()
+	up := d.on && longerOf(d.view, time.Now()).up() // not where a frame drew it before the screen went dark
+	d.mu.Unlock()
+	if g.Kind != touch.Tap || !up || d.r == nil || !d.r.longerTapped(image.Pt(g.X, g.Y)) {
 		return false
 	}
 	slog.Info("longer listening ended by a tap")

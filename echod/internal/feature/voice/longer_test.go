@@ -82,6 +82,34 @@ func TestSpeechIsNoticed(t *testing.T) {
 	}
 }
 
+// levels is sound at these RMS levels, a tenth of a second each.
+func levels(rms ...float64) (out []int16) {
+	for _, l := range rms {
+		out = append(out, toneFor(100*time.Millisecond, l)...)
+	}
+	return out
+}
+
+// In the first seconds a hushed room's own sounds are nobody having spoken: what was measured on a Show
+// 8 that answered them (2026-12-24), a bump too faint to be anybody, and a click over two windows.
+func TestAHushedRoomIsNotSpeech(t *testing.T) {
+	hush := []float64{3, 2, 2, 2, 3, 3, 2, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}
+	for name, bump := range map[string][]float64{"measured": {20, 51}, "faint": {30, 45, 45, 40}, "click": {900, 900}} {
+		at, _ := noticedAt(newSpeechWait(), frames(levels(append(append(append([]float64{}, hush...), bump...), hush...)...)))
+		if name != "click" && at >= 0 {
+			t.Errorf("%s: noticed at %v", name, at)
+		}
+		at, _ = noticedAt(newSpeechWait(), frames(levels(append(append([]float64{}, bump...), hush...)...)))
+		if at >= 0 {
+			t.Errorf("%s at the start: noticed at %v", name, at)
+		}
+	}
+	at, _ := noticedAt(newSpeechWait(), frames(levels(append([]float64{60, 158, 98, 53}, hush...)...)))
+	if at < 0 || at > 2*time.Second {
+		t.Errorf("a word at the start: noticed at %v", at)
+	}
+}
+
 // One short word ends once the room is itself again, and a pause between words does not end a request.
 func TestOneWordEnds(t *testing.T) {
 	run := func(parts ...[]int16) time.Duration {
@@ -358,6 +386,54 @@ func TestLongerListeningHasItsLimits(t *testing.T) {
 	}
 }
 
+// Ended with nobody having spoken, it asks nothing to be answered.
+func TestLongerListeningUnansweredAsksNothing(t *testing.T) {
+	for _, e := range []eventKind{evTimeout, evCancel} {
+		g := newLongRig(t)
+		g.played(60 * time.Second)
+		for len(g.c.out) > 0 {
+			_ = (<-g.c.out)()
+		}
+		g.c.handle(event{kind: e})
+		if g.c.phase != phaseIdle {
+			t.Fatalf("%v: %v", e, g.c.phase)
+		}
+		for len(g.c.out) > 0 {
+			_ = (<-g.c.out)()
+		}
+		g.c.direct.answering.Wait()
+		if _, n, _ := g.state(); n != 0 {
+			t.Errorf("%v: %d utterances", e, n)
+		}
+	}
+}
+
+// The wake word opens a turn of its own over it, as over an answer, and over no other listening.
+func TestTheWakeWordTakesLongerListeningOver(t *testing.T) {
+	g := newLongRig(t)
+	c := g.c
+	v := &Voice{turn: c}
+	g.played(60 * time.Second)
+	if v.Listening() || !v.Interruptible() {
+		t.Errorf("waiting: listening %v, interruptible %v", v.Listening(), v.Interruptible())
+	}
+	c.handle(event{kind: evStart, woke: true})
+	if c.phase != phaseIdle || c.pending == nil || !c.pending.woke || c.pending.longer != nil {
+		t.Fatalf("the wake word: %v, pending %+v", c.phase, c.pending)
+	}
+	c.handle(event{kind: evPending})
+	if c.phase != phaseListening || c.longer != nil || c.shown.Longer != "" {
+		t.Fatalf("its turn: %v, longer %+v, shown %+v", c.phase, c.longer, c.shown)
+	}
+	if !v.Listening() || v.Interruptible() {
+		t.Errorf("its turn: listening %v, interruptible %v", v.Listening(), v.Interruptible())
+	}
+	c.handle(event{kind: evStart, woke: true})
+	if c.phase != phaseListening {
+		t.Errorf("the word again: %v", c.phase)
+	}
+}
+
 // Quiet hours, Do not disturb, a call and the rest keep it from opening, and end it.
 func TestLongerListeningIsBarred(t *testing.T) {
 	g := newLongRig(t)
@@ -392,6 +468,15 @@ func TestWhatBarsLongerListening(t *testing.T) {
 	}
 	if longerBarred() == "" {
 		t.Error("not barred by Do not disturb")
+	}
+	if err := config.Set().Home().DoNotDisturb(false); err != nil {
+		t.Fatal(err)
+	}
+	was := screenTaken.Load()
+	t.Cleanup(func() { screenTaken.Store(was) })
+	SetScreenTaken(func() bool { return true })
+	if longerBarred() == "" {
+		t.Error("not barred by an add-on that draws the whole screen")
 	}
 }
 

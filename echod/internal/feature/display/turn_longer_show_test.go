@@ -47,6 +47,16 @@ func TestAPageTalkedToStaysUpShow(t *testing.T) {
 		frame(voice.State{Phase: "idle"}, time.Now())
 	}
 
+	// A wake word's turn has its light and words over the page, and no picture, whatever the turn screen.
+	for _, style := range []string{"", "wave", "hal"} {
+		_ = config.Set().Screen().TurnStyle(style)
+		s := frame(voice.State{Phase: "replying", Heard: "next", Reply: "Step 3."}, time.Now())
+		if s.addonPage == nil || s.turnOver || s.cue != "replying" || s.reply != "Step 3." {
+			t.Errorf("%q, a wake word's turn: page %v, over %v, cue %q, reply %q", style, s.addonPage != nil, s.turnOver, s.cue, s.reply)
+		}
+		frame(voice.State{Phase: "idle"}, time.Now())
+	}
+
 	for _, style := range []string{"", "cue", "captions", "wave"} {
 		if err := config.Set().Screen().TurnStyle(style); err != nil {
 			t.Fatal(err)
@@ -71,13 +81,22 @@ func TestAPageTalkedToStaysUpShow(t *testing.T) {
 		if !d.longerTap(touch.Gesture{Kind: touch.Tap, X: c.X, Y: c.Y}) || d.longerTap(touch.Gesture{Kind: touch.Tap, X: c.X, Y: 470}) || ended != 1 {
 			t.Errorf("%q: a tap on the sign, and one off it, ended it %d times", style, ended)
 		}
+		d.mu.Lock()
+		d.on = false
+		d.mu.Unlock()
+		if d.longerTap(touch.Gesture{Kind: touch.Tap, X: c.X, Y: c.Y}) || ended != 1 {
+			t.Errorf("%q: a tap on a dark screen ended it", style)
+		}
+		d.mu.Lock()
+		d.on = true
+		d.mu.Unlock()
 		endLonger = was
 
 		wait.Until = time.Time{}
 		if s = frame(wait, now); s.longer.up() || !d.r.longerAt.Empty() || s.addonPage == nil {
 			t.Errorf("%q, somebody speaking: sign %+v", style, s.longer)
 		}
-		if s = frame(voice.State{Phase: "replying", Longer: "Meals", Heard: "next", Reply: "Step 3."}, now); s.addonPage == nil || s.phase != "idle" {
+		if s = frame(voice.State{Phase: "replying", Longer: "Meals", Heard: "next", Reply: "Step 3."}, now); s.addonPage == nil || s.phase != "idle" || s.turnOver || (s.reply == "") != (style == "cue") {
 			t.Errorf("%q, answering: page %v, phase %q", style, s.addonPage != nil, s.phase)
 		}
 		frame(voice.State{Phase: "idle", Longer: "Meals", Heard: "next", Reply: "Step 3."}, now)

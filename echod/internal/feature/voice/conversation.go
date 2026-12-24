@@ -325,6 +325,7 @@ type conversation struct {
 	askedLonger *Longer
 	longer      *longTurn
 	saidAt      time.Time
+	inLonger    atomic.Bool // longer is not nil, for a reader off the loop
 
 	// woke is the open turn's nextTurn.woke, asked its nextTurn.asked, and opened when it was asked
 	// for (nextTurn.at).
@@ -1427,8 +1428,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 
 	// Saying the wake word while the device is still listening is part of the sentence, not a new
 	// request: acting on it would cut off what the user is in the middle of saying. Once it is
-	// thinking or speaking, a wake word is a deliberate interruption and takes the turn over.
-	if c.phase == phaseListening {
+	// thinking or speaking, a wake word is a deliberate interruption and takes the turn over. So it is in
+	// longer listening, which waits for somebody who need not say it.
+	if c.phase == phaseListening && c.longer == nil {
 		slog.Info("wake word ignored, still listening", "slot", slot+1)
 		return false
 	}
@@ -1555,6 +1557,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 	c.lookHere = false
 	c.askedLonger, c.longer = nil, n.longer
+	c.inLonger.Store(n.longer != nil)
 	if !n.followUp {
 		c.saidAt = c.now()
 	}
@@ -1961,7 +1964,7 @@ func deviceEnds(be backend, followUp bool) bool {
 // and is waiting on an answer, which is a different thing to be doing and looks like one.
 func (c *conversation) think() {
 	c.clearHeldChime()
-	c.stopStreaming()
+	c.stopStreaming(true)
 	c.enter(phaseThinking)
 	c.arm(wakeword.MaxThink(c.slot))
 	if !config.Quiet() {
@@ -1992,7 +1995,7 @@ func (c *conversation) speak(url string) { c.speakReply(url, false, false) }
 // still writing it (Early, from the offer), whose failure says nothing about the url.
 func (c *conversation) speakReply(url string, early, offered bool) {
 	c.clearHeldChime()
-	c.stopStreaming()
+	c.stopStreaming(true)
 	c.enter(phaseReplying)
 	c.replies++
 	id := c.replies
@@ -2099,7 +2102,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 	replyID := c.reply.id
 	c.replyOver()
 	c.clearHeldChime()
-	c.stopStreaming()
+	c.stopStreaming(false)
 	c.disarm()
 	c.closing, c.closingExact = false, false
 	// What comes now is past any turn: nothing is waiting on its own run's start.
@@ -2696,14 +2699,18 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 // before it changes the settings they read.
 var streams sync.WaitGroup
 
-func (c *conversation) stopStreaming() {
+// stopStreaming stops the microphone's audio. answered is whether what was heard is now to be answered.
+func (c *conversation) stopStreaming(answered bool) {
 	if c.stopAudio == nil {
 		return
 	}
 	c.stopAudio()
 	c.stopAudio = nil
 
-	c.send("end of audio", c.be.End)
+	// Longer listening that ends unanswered has nothing to be answered: the end of speech would ask for it.
+	if c.longer == nil || answered {
+		c.send("end of audio", c.be.End)
+	}
 }
 
 // hadAudio is whether the turn's run has had the audio up to now already, so its history is not sent

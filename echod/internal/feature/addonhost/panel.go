@@ -17,6 +17,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -50,6 +51,7 @@ func (h *Host) SetPanel(pd PanelDisplay) {
 	}
 	h.srv.SetPanel(&panelBridge{host: h, disp: pd})
 	h.srv.SetVideoStream(&videoStreamBridge{disp: pd})
+	voice.SetScreenTaken(func() bool { return h.PanelOwner() != "" || h.PanelTaking() != "" })
 }
 
 // PanelOwner is the id of the add-on that currently owns the display panel (panel.take), or "".
