@@ -130,6 +130,10 @@ type Player struct {
 	// voiceHush is how many steps a reply or announcement is turned down for now, 0 for none
 	// (HushVoice): a stop word that nearly fired over it makes room for the second try (#901).
 	voiceHush atomic.Int32
+
+	// said is the last of what replies and announcements played (Said).
+	said said
+
 	// held is how many more periods a lane that sounds louder than the media volume still counts, so
 	// the output level does not jump in the gaps of one reply (fill only).
 	held [2]int
@@ -1372,6 +1376,8 @@ func (p *Player) fill(buf []byte) {
 		p.bell = nil
 	}
 	p.mu.Unlock()
+
+	p.said.note(chunk, int(p.role.Load()) == RoleVoice)
 
 	// The queue emptied part way through this buffer, so silence is spliced into whatever was
 	// playing. At the end of a reply that is expected; repeatedly during one means audio is
