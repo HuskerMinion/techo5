@@ -133,7 +133,7 @@ func rangeBody(ctx context.Context, b Binary, from int64) (io.ReadCloser, error)
 	if from > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", from))
 	}
-	resp, err := client.Do(req)
+	resp, err := clientAt(ctx, b.URL).Do(req)
 	if err != nil {
 		dog.Stop()
 		err = stalled(ctx, fmt.Errorf("update: fetching %s: %w", b.URL, err))

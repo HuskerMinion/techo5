@@ -101,6 +101,7 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 | Home Assistant calendars | Screen (General -> Calendars); Home Assistant (`calendar_sources` action) | System | Done |
 | Screen language | Screen (General -> Screen language); Home Assistant (`screen_language`); first-run wizard only on setup page | System | To do |
 | Update channel (Stable / Dev) | Screen (General -> Updates); Home Assistant (`update_channel`) | System | To do |
+| Update from (a folder on the owner's network) | Setup page only | System | Done |
 | Restart device | Screen (General -> Restart); Home Assistant (`Restart` button) | System | To do |
 
 ## Security and privacy switches kept off the setup page by design

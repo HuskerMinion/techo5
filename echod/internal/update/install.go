@@ -72,6 +72,12 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 	if err := notOlder(m.Version, layout.Version); err != nil {
 		return err
 	}
+	if src := source(); src != "" && !m.custom {
+		var err error
+		if m, err = m.atSource(src); err != nil {
+			return err
+		}
+	}
 
 	// A slot install replaces the whole rootfs, so getting into it is the device's reboot. A binary
 	// swap only needs this process replaced, which the supervisor does without the device going down.

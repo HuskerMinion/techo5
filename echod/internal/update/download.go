@@ -281,6 +281,9 @@ func fetch(ctx context.Context, b Binary, part string, progress func(float32), r
 // receive asks for the file from byte have on, and appends what arrives to f and to sum. It returns
 // where it really started (a server that ignores the range sends it all again) and how much f holds.
 func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int64, progress func(float32), restarted func(), begin func() error) (int64, int64, error) {
+	// away marks a failure as the update source's, when b is a file of one. The device's own storage failing
+	// is not that, and is left as it is.
+	away := func(err error) error { return fromSource(sourceOf(ctx, b.URL), err) }
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// The watchdog covers the whole try, the connection and the response headers included: a server
@@ -298,16 +301,16 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	resp, err := clientOf(ctx).Do(req)
+	resp, err := clientAt(ctx, b.URL).Do(req)
 	if err != nil {
 		err = saidErr(ctx, err)
 		if errors.Is(err, ErrOwnRefused) || errors.Is(err, ErrClock) {
 			// An address the rules for an add-on of the owner's own turn away is turned away the same
 			// on every try, and an https hop before the clock is set says so at once, as a direct
 			// https address does, rather than after minutes of retries.
-			return have, have, final(fmt.Errorf("update: fetching %s: %w", at, err))
+			return have, have, away(final(fmt.Errorf("update: fetching %s: %w", at, err)))
 		}
-		return have, have, stalled(ctx, fmt.Errorf("update: fetching %s: %w", at, err))
+		return have, have, away(stalled(ctx, fmt.Errorf("update: fetching %s: %w", at, err)))
 	}
 	defer resp.Body.Close()
 
@@ -324,11 +327,11 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	case code == http.StatusPartialContent && have > 0:
 		from, total, ok := contentRange(resp.Header.Get("Content-Range"))
 		if total >= 0 && total != b.Size {
-			return have, have, final(fmt.Errorf("update: %s is %d bytes, offered as %d", at, total, b.Size))
+			return have, have, away(final(fmt.Errorf("update: %s is %d bytes, offered as %d", at, total, b.Size)))
 		}
 		if !ok || from != have {
 			restart()
-			return have, have, fmt.Errorf("update: asked for %s from byte %d, sent %q: %w", at, have, resp.Header.Get("Content-Range"), errBadResume)
+			return have, have, away(fmt.Errorf("update: asked for %s from byte %d, sent %q: %w", at, have, resp.Header.Get("Content-Range"), errBadResume))
 		}
 		slog.Info("update: resuming the download", "from", have, "size", b.Size)
 	case code == http.StatusOK:
@@ -340,11 +343,11 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 		}
 	case code == http.StatusRequestedRangeNotSatisfiable:
 		restart()
-		return have, have, fmt.Errorf("update: fetching %s from byte %d: %s: %w", at, have, resp.Status, errBadResume)
+		return have, have, away(fmt.Errorf("update: fetching %s from byte %d: %s: %w", at, have, resp.Status, errBadResume))
 	case code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500:
-		return have, have, fmt.Errorf("update: fetching %s: %s", at, resp.Status)
+		return have, have, away(fmt.Errorf("update: fetching %s: %s", at, resp.Status))
 	default:
-		return have, have, final(fmt.Errorf("update: fetching %s: %s", at, resp.Status))
+		return have, have, away(final(fmt.Errorf("update: fetching %s: %s", at, resp.Status)))
 	}
 	if have == 0 && begin != nil {
 		// A start from byte 0 with a good response: the caller saves its attempt before the first byte goes down.
@@ -372,7 +375,7 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 		return start, have, final(fmt.Errorf("update: writing %s: %w", f.Name(), w.err))
 	}
 	if err != nil {
-		return start, have, stalled(ctx, fmt.Errorf("update: downloading %s: %w", at, err))
+		return start, have, away(stalled(ctx, fmt.Errorf("update: downloading %s: %w", at, err)))
 	}
 	return start, have, nil
 }

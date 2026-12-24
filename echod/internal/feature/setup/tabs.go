@@ -301,7 +301,7 @@ var tabFor = map[string]string{
 	"lock": "privacy", "screenpage": "privacy", "screenkey": "privacy", "baby": "privacy", "babylink": "privacy", "babylight": "privacy", "remote": "privacy", "thispage": "privacy",
 
 	"name": "system", "place": "system", "timezone": "system", "calendars": "system", "calendar": "system", "calendar-remove": "system",
-	"updates": "system", "update-install": "system", "update-check": "system", "update-auto": "system",
+	"updates": "system", "update-install": "system", "update-check": "system", "update-auto": "system", "update-source": "system",
 	"storage": "system", "fsck-next": "system", "fsck-cancel": "system", "fsck-reboot": "system",
 	"addons": "system", "addon-install": "system", "addon-update": "system", "addon-start": "system",
 	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-library": "system",

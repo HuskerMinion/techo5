@@ -279,7 +279,7 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	if err := bld.Prepare(ctx); err != nil {
 		return err
 	}
-	f := &delta.Fetcher{Client: clientOf(ctx), URL: d.Pack.URL, Size: d.Pack.Size}
+	f := &delta.Fetcher{Client: clientAt(ctx, d.Pack.URL), URL: d.Pack.URL, Size: d.Pack.Size}
 	if progress != nil && plan.FetchBytes > 0 {
 		last := float32(0)
 		f.Progress = func(n int64) {
