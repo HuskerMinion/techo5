@@ -195,6 +195,46 @@ func TestYearlyWithoutMonth(t *testing.T) {
 	}
 }
 
+// A day a rule names twice, as the 30th and the last of the month, is one day: it shows once, COUNT
+// counts it once and BYSETPOS gives it one place.
+func TestADayNamedTwiceIsOneDay(t *testing.T) {
+	ics := cal(
+		ev("UID:c", "SUMMARY:Count", "DTSTART:20260430T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=30,-1;COUNT=3"),
+		ev("UID:p", "SUMMARY:Last but one", "DTSTART:20260415T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=15,30,-1;BYSETPOS=-2;COUNT=2"),
+		ev("UID:w", "SUMMARY:Week", "DTSTART:20260406T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,MO,WE;COUNT=3"),
+	)
+	days := map[string][]string{}
+	for _, e := range events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)) {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Count", "04-30 05-30 05-31"},
+		{"Last but one", "04-15 05-30"},
+		{"Week", "04-06 04-08 04-13"},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
+// Weeks and days of the year are not read: such a rule stays in the month it starts in, and does not
+// spread over the whole year.
+func TestAWeekOfTheYearStaysInItsMonth(t *testing.T) {
+	for _, rule := range []string{"BYWEEKNO=20;BYDAY=MO", "BYYEARDAY=132;BYDAY=MO", "BYWEEKNO=20"} {
+		ics := cal(ev("UID:w", "SUMMARY:W", "DTSTART:20250512T090000", "RRULE:FREQ=YEARLY;"+rule))
+		got := events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local))
+		if len(got) == 0 {
+			t.Errorf("%s: nothing in 2026", rule)
+		}
+		for _, e := range got {
+			if e.Start.Month() != time.May {
+				t.Errorf("%s: %s", rule, e.Start.Format("2006-01-02"))
+			}
+		}
+	}
+}
+
 // A daily rule with BYDAY happens only on those days, as Thunderbird writes "every weekday": COUNT counts
 // only the days that happen, INTERVAL steps before the days are picked, and a rule none of whose
 // steps fall on its days still ends.

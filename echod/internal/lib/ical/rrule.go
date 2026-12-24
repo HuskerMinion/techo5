@@ -17,6 +17,7 @@ type rule struct {
 	byMonthDay []int
 	byMonth    []int
 	bySetPos   []int        // which of a week's, month's or year's days: 2 is the second, -1 the last, none is all
+	unread     bool         // names weeks or days of the year (BYWEEKNO, BYYEARDAY), which are not read
 	wkst       time.Weekday // the day a week starts on, Monday unless WKST says
 }
 
@@ -82,10 +83,12 @@ func parseRule(s string, loc *time.Location) (rule, bool) {
 			}
 		case "BYSETPOS":
 			for _, p := range strings.Split(v, ",") {
-				if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && n != 0 {
+				if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && n != 0 && n >= -366 && n <= 366 && !slices.Contains(r.bySetPos, n) {
 					r.bySetPos = append(r.bySetPos, n)
 				}
 			}
+		case "BYWEEKNO", "BYYEARDAY":
+			r.unread = true
 		case "WKST":
 			if wd, ok := weekdays[strings.ToUpper(strings.TrimSpace(v))]; ok {
 				r.wkst = wd
@@ -165,7 +168,7 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 			for _, d := range days {
 				week = append(week, at(s.Year(), s.Month(), first+w*7*r.interval+(int(d.day)-int(r.wkst)+7)%7))
 			}
-			sortTimes(week)
+			week = inOrder(week)
 			for _, t := range r.picked(week) {
 				if !emit(t) {
 					return out
@@ -191,11 +194,15 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 
 	case "YEARLY":
 		// With no month named, BYDAY and BYMONTHDAY are days of the whole year: 20MO is its twentieth
-		// Monday. With neither it is the start's own day, in its month.
+		// Monday. With neither it is the start's own day, in its month. A rule that also names weeks or
+		// days of the year, which are not read, stays in the start's month: the whole year would be
+		// nearly all wrong.
 		months := r.byMonth
-		allYear := len(months) == 0 && len(r.byDay) > 0 && len(r.byMonthDay) == 0
+		allYear := len(months) == 0 && len(r.byDay) > 0 && len(r.byMonthDay) == 0 && !r.unread
 		switch {
 		case len(months) > 0:
+		case r.unread:
+			months = []int{int(s.Month())}
 		case len(r.byMonthDay) > 0:
 			months = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 		default:
@@ -212,7 +219,7 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 					year = append(year, monthDays(r, y, time.Month(m), s, at)...)
 				}
 			}
-			sortTimes(year)
+			year = inOrder(year)
 			for _, t := range r.picked(year) {
 				if !emit(t) {
 					return out
@@ -266,8 +273,13 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 			out = append(out, at(y, m, s.Day()))
 		}
 	}
-	sortTimes(out)
-	return out
+	return inOrder(out)
+}
+
+// inOrder sorts the starts and leaves each once: a rule may name one day twice, as the 31st and the last.
+func inOrder(starts []time.Time) []time.Time {
+	sortTimes(starts)
+	return slices.CompactFunc(starts, time.Time.Equal)
 }
 
 // onWeekdays is the starts on the weekdays, the nth or every, among the first last days from the 1st of
