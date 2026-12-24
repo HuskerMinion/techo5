@@ -1237,9 +1237,55 @@ t5_bt_up() {
 	if [ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]; then
 		t5_bt_native || return 1
 	else
+		if [ "${BT_STACK:-}" = modules ] && [ -e "$mod" ]; then t5_bt_guard || return 1; fi
 		t5_bt_bridge "$mod" "$logdir" || return 1
 	fi
 	t5_bt_stack "$logdir"
+}
+
+# A guard for Bluetooth modules built for a stock kernel (BT_STACK=modules): one that takes the kernel down
+# as it loads would do it again at every start, with nobody able to reach the unit for long. So a marker goes
+# on userdata before the first module, and comes off once the daemon has run T5_BT_SETTLE seconds in one
+# go. A start that finds the marker of an earlier one goes without Bluetooth, and takes the marker off the
+# same way: the start after that tries again. So a crash costs one restart, never a loop, and a power cut
+# in those first minutes costs Bluetooth for one start. A marker that cannot be kept (no disk behind it, not
+# writable) means no Bluetooth either. Removing it by hand and restarting tries at once.
+t5_bt_guard() {
+	_t5_gd=${T5_BT_GUARD_DIR:-/data/techo5-linux}
+	_t5_gm=$_t5_gd/bluetooth-loading
+	_t5_gb=$(cat "${T5_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
+	if [ -e "$_t5_gm" ] || [ -L "$_t5_gm" ]; then
+		[ -n "$_t5_gb" ] && [ "$(cat "$_t5_gm" 2>/dev/null)" = "$_t5_gb" ] && return 0 # this very start's
+		log "bt: the last start did not get past loading Bluetooth ($_t5_gm); this one goes without it"
+		t5_bt_guard_clear "$_t5_gm" &
+		return 1
+	fi
+	[ -n "$_t5_gb" ] || { log "bt: no boot id for the guard; Bluetooth not loaded"; return 1; }
+	# On a disk: without userdata /data is a tmpfs, which forgets the marker with the crash.
+	case $(df -P "$_t5_gd" 2>/dev/null | awk 'NR == 2 { print $1 }') in
+	/dev/*) ;;
+	*) log "bt: $_t5_gd is not on a disk; Bluetooth not loaded"; return 1 ;;
+	esac
+	if ! echo "$_t5_gb" | dd of="$_t5_gm.new" conv=fsync 2>/dev/null || ! mv "$_t5_gm.new" "$_t5_gm" 2>/dev/null ||
+		! sync || [ "$(cat "$_t5_gm" 2>/dev/null)" != "$_t5_gb" ]; then
+		rm -f "$_t5_gm.new" 2>/dev/null
+		log "bt: the marker could not be written in $_t5_gd; Bluetooth not loaded"
+		return 1
+	fi
+	t5_bt_guard_clear "$_t5_gm" &
+	return 0
+}
+
+# t5_bt_guard_clear <marker>: takes it off once one daemon has run T5_BT_SETTLE seconds without a restart.
+t5_bt_guard_clear() {
+	_t5_gp=; _t5_gn=0
+	while [ $_t5_gn -lt "${T5_BT_SETTLE:-300}" ]; do
+		sleep 10
+		_t5_gq=$(pidof techo5 | tr ' ' '\n' | sort -n | head -1)
+		if [ -n "$_t5_gq" ] && [ "$_t5_gq" = "$_t5_gp" ]; then _t5_gn=$((_t5_gn+10)); else _t5_gp=$_t5_gq; _t5_gn=0; fi
+	done
+	if rm -f "$1" 2>/dev/null && sync; then log "bt: start settled; Bluetooth loads at the next one too"
+	else log "bt: the marker $1 could not be removed; the next start goes without Bluetooth"; fi
 }
 
 # The kernel's own Bluetooth stack as modules (BT_STACK=modules, device.conf: sparrow), for a stock kernel

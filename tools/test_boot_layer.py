@@ -1268,6 +1268,29 @@ class BtStackModules(unittest.TestCase):
         self.assertNotIn('hci_vhci.ko', out)
         self.assertIn('rc=1', out)
 
+    def guard(self, setup='', disk='/dev/x', settle=0):
+        return sh('rm -rf /b/g; mkdir -p /b/g; echo this > /b/boot; %s; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                  'df() { printf "h\\n%s 1 1 1 1%% /\\n"; }; sleep() { :; }; pidof() { echo 7; }; '
+                  'T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot T5_BT_SETTLE=%d; t5_bt_guard; echo rc=$?; '
+                  '[ -e /b/g/bluetooth-loading ] && echo marked; wait; [ -e /b/g/bluetooth-loading ] || echo cleared'
+                  % (setup or ':', disk, settle))[1]
+
+    def test_the_guard_marks_the_start_and_clears_once_it_settled(self):
+        out = self.guard(settle=20)
+        self.assertIn('rc=0', out)
+        self.assertIn('marked', out)
+        self.assertIn('cleared', out)
+
+    def test_a_marker_from_an_earlier_start_means_no_bluetooth_this_time(self):
+        out = self.guard('echo earlier > /b/g/bluetooth-loading', settle=20)
+        self.assertIn('rc=1', out)
+        self.assertIn('goes without it', out)
+        self.assertIn('cleared', out)
+
+    def test_no_bluetooth_without_a_marker_that_lasts(self):
+        for kw in ({'disk': 'tmpfs'}, {'setup': 'rmdir /b/g'}):
+            self.assertIn('rc=1', self.guard(**kw), kw)
+
     def test_the_address_from_wifi(self):
         for wifi, want in (('00:0c:43:26:60:1f', '020c4326601f'), ('a4:12:00:00:00:01', 'a61200000001'),
                            ('02:00:00:00:00:01', '000000000001'), ('00:00:00:00:00:00', ''), ('junk', '')):
