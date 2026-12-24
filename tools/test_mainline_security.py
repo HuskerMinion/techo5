@@ -921,7 +921,10 @@ class BootShSettleGateTests(unittest.TestCase):
         # run the real KERNEL_UPDATE block synchronously (`wait`) against temporary files.
         slot_sub_start = section.index("\n(\n\ts=$(cat /run/techo5/slot")
         slot_sub_end = section.index("\n) &\n", slot_sub_start) + len("\n) &\n")
-        k_section = section[:slot_sub_start] + "\n" + section[slot_sub_end:]
+        # t5_busy stands before the network keeper, which uses it as well.
+        b_idx = boot_text.index("\nBUSY_LIMIT=")
+        busy = boot_text[b_idx:boot_text.index("\n}\n", b_idx) + 3]
+        k_section = busy + section[:slot_sub_start] + "\n" + section[slot_sub_end:]
 
         with tempfile.TemporaryDirectory() as td:
             td_p = pathlib.Path(td)

@@ -1,7 +1,7 @@
 // Package busy keeps a marker saying the device is in the middle of something a reboot would cut off,
-// for the boot script's loops that reboot on their own: the kernel update of the boards on TECHO5's own
-// kernel (the 2nd gen Show 8, the Skylight), which reboots into a new kernel, and its trial, which
-// reboots to use up a try (etc/techo5/boot.sh).
+// for the boot script's loops that reboot on their own (etc/techo5/boot.sh): the network keeper of
+// every device with a screen (but the Panel app), which reboots after 15 minutes without a network, and the kernel loop of
+// the boards on TECHO5's own kernel, which reboots into a new kernel or to use up a try of its trial.
 //
 // The marker is Path, written while the device is busy and removed when it is not. Its first lines
 // are the daemon's pid and the uptime it was written at, "pid <n>" and "at <seconds>"; it is written
@@ -22,7 +22,7 @@
 // The script waits while the marker is there, but not forever: what can last for hours (media, the
 // light, alarms one after another) holds it off for two hours at most, and after that only ring and
 // soon do, so a unit that is always busy, or a kernel that keeps something from ever ending, still
-// takes its kernel.
+// takes its kernel and gets its reboot.
 package busy
 
 import (
@@ -47,7 +47,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
-	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // Path is the marker.
@@ -196,9 +195,9 @@ func look(now time.Time) Snapshot {
 	return s
 }
 
-// keepsMarker is whether this board's boot script reads the marker: the ones that update their own
-// kernel (device.conf KERNEL_UPDATE, cli/echod's kernel command). A variable for the tests.
-var keepsMarker = func() bool { return layout.AthenaMainline() || layout.Skylight() }
+// keepsMarker is whether this build's boot script reads the marker (readsMarker). A variable for the
+// tests.
+var keepsMarker = func() bool { return readsMarker }
 
 // Run keeps the marker, on the devices whose boot script reads it. A marker from before this start
 // goes first: whatever it said is over.

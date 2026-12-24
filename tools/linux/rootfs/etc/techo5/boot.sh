@@ -401,10 +401,40 @@ fi
 # --- Bluetooth (only on a kernel that has it; see t5_bt_up).
 t5_bt_up "$BT_MODULE" /var/log
 
+# --- Busy: what a reboot would cut off. The daemon says so in /run/techo5/busy (echod feature/busy): an
+# alarm or timer ringing, a voice request, a call, a sound, music, the wake light, or an alarm due
+# within 30 minutes. The network keeper and the kernel loop below wait for it. Not forever: after
+# BUSY_LIMIT seconds of busy in a row only a ring, or an alarm or timer due within the minute, still
+# holds a reboot, so a unit that is never idle still gets its network, its update or its verdict.
+BUSY_LIMIT=${BUSY_LIMIT:-7200}
+# t5_busy WHO: whether a reboot now would cut something off; WHO names the caller in the log. The
+# marker names the daemon's pid and the uptime it was written at, and the daemon writes it again every
+# few seconds: one more than a minute old, or whose pid is not the daemon's (gone, or reused), says
+# nothing. busy_since is the caller's, kept across calls.
+t5_busy() {
+	bp=$(sed -n 's/^pid //p' /run/techo5/busy 2>/dev/null)
+	ba=$(sed -n 's/^at //p' /run/techo5/busy 2>/dev/null)
+	bt=$(cut -d. -f1 /proc/uptime)
+	case "$bp" in ""|*[!0-9]*) ba=-999;; esac
+	case "$ba" in ""|*[!0-9]*) ba=-999;; esac
+	if [ $((bt-ba)) -gt 60 ] || [ "$(cat "/proc/$bp/comm" 2>/dev/null)" != techo5 ]; then
+		busy_since=
+		return 1
+	fi
+	if [ -z "$busy_since" ]; then
+		busy_since=$bt
+		log "$1: waiting to reboot, the unit is busy: $(grep -vE '^(pid|at) ' /run/techo5/busy | xargs)"
+	fi
+	[ $((bt-busy_since)) -lt $BUSY_LIMIT ] && return 0
+	# past the limit, only what rings now or within the minute
+	grep -qxE 'ring|soon' /run/techo5/busy
+}
+
 # --- Network keeper: bring Wi-Fi back if it is gone, and reboot after 15 minutes
-# without an address — an unattended unit must never sit unreachable.
+# without an address — an unattended unit must never sit unreachable. While the unit is busy
+# (t5_busy) that reboot waits, and Wi-Fi is tried again every minute as before.
 (
-	down=0; lost=0; v6only=
+	down=0; lost=0; v6only=; busy_since=
 	while true; do
 		sleep 60
 		# Someone is choosing a network on the screen: not a fault, no reboot.
@@ -481,11 +511,13 @@ t5_bt_up "$BT_MODULE" /var/log
 			log "network: no address for $down min"
 		fi
 		if [ $down -ge 15 ]; then
+			# A wait of an earlier outage does not count toward this one's limit.
+			[ $down -eq 15 ] && busy_since=
 			# A kernel on trial is rebooted by its own loop below, which tells a boot that only
 			# lacked a network from one that failed: this reboot would count it as failed.
 			if [ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null; then
 				[ $down -eq 15 ] && log "network: down, but a kernel is on trial; its own loop reboots"
-			else
+			elif ! t5_busy network; then
 				log "network: rebooting"
 				echo recovery > $LOGDIR/restart-reason
 				sync
@@ -637,12 +669,7 @@ on_trial() {
 # (`techo5 tools kernel noroute`): a kernel whose every try ended that way is put back without being
 # marked bad, since the router may only have been down, and is tried again a day later.
 #
-# Both reboots wait while the daemon says the unit is busy (/run/techo5/busy, echod
-# feature/busy): an alarm or timer ringing, a voice request, a call, a sound, music, the wake light,
-# or an alarm due within 30 minutes. Not forever: after BUSY_LIMIT seconds of busy in a row only a
-# ring, or an alarm or timer due within the minute, still holds them, so a unit that is never idle, or a kernel that keeps something from
-# ending, still gets its update or its verdict.
-BUSY_LIMIT=${BUSY_LIMIT:-7200}
+# Both reboots wait while the unit is busy (t5_busy, above), though not forever.
 t5_hw_there() {
 	for p in ${HW_WAIT:-}; do [ -e "$p" ] || return 1; done
 	return 0
@@ -659,28 +686,6 @@ t5_kernel_trial_ok() {
 		return $?
 	fi
 	return 0
-}
-# t5_busy: whether a reboot now would cut something off. The marker names the daemon's pid and the
-# uptime it was written at, and the daemon writes it again every few seconds: one more than a minute
-# old, or whose pid is not the daemon's (gone, or reused), says nothing. busy_since is the caller's,
-# kept across calls.
-t5_busy() {
-	bp=$(sed -n 's/^pid //p' /run/techo5/busy 2>/dev/null)
-	ba=$(sed -n 's/^at //p' /run/techo5/busy 2>/dev/null)
-	bt=$(cut -d. -f1 /proc/uptime)
-	case "$bp" in ""|*[!0-9]*) ba=-999;; esac
-	case "$ba" in ""|*[!0-9]*) ba=-999;; esac
-	if [ $((bt-ba)) -gt 60 ] || [ "$(cat "/proc/$bp/comm" 2>/dev/null)" != techo5 ]; then
-		busy_since=
-		return 1
-	fi
-	if [ -z "$busy_since" ]; then
-		busy_since=$bt
-		log "kernel: waiting to reboot, the unit is busy: $(grep -vE '^(pid|at) ' /run/techo5/busy | xargs)"
-	fi
-	[ $((bt-busy_since)) -lt $BUSY_LIMIT ] && return 0
-	# past the limit, only what rings now or within the minute
-	grep -qxE 'ring|soon' /run/techo5/busy
 }
 # t5_kernel_part_dev NAME: the eMMC partition with this name (as echod's PartitionDevice finds it).
 t5_kernel_part_dev() {
@@ -909,14 +914,14 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 					settled=1
 				fi
 				# apply reboots when it writes a kernel
-				t5_busy && continue
+				t5_busy kernel && continue
 				/usr/local/bin/techo5 tools kernel apply >> /run/boot.log 2>&1
 				cp /run/boot.log $LOGDIR/boot.log 2>/dev/null
 				exit 0
 			fi
 			if [ $now -ge $TRIAL_TIMEOUT ] && grep -q '^trial' "${T5_KERNEL_STATE:-/data/techo5-linux/kernel/state}" 2>/dev/null; then
 				# Busy: the trial runs on until it is not, and may still settle meanwhile.
-				t5_busy && continue
+				t5_busy kernel && continue
 				if [ -n "$up" ] && [ -z "$routed" ] && t5_hw_there && t5_kernel_trial_ok; then
 					log "kernel: no default route all this boot, nothing else wrong; rebooting to use up a try"
 					/usr/local/bin/techo5 tools kernel noroute >> /run/boot.log 2>&1
@@ -928,7 +933,7 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 				sync
 				# Read again at the last moment: a ring may have started meanwhile. noroute counts
 				# a boot once, so going round again is safe.
-				t5_busy && continue
+				t5_busy kernel && continue
 				echo recovery > $LOGDIR/restart-reason
 				reboot
 				exit 0

@@ -981,6 +981,91 @@ class WifiCfgMac(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------ the command line
 
+class NetworkKeeper(unittest.TestCase):
+    """boot.sh's network keeper, unchanged but for where it finds /proc, against a clock that jumps a
+    minute at each sleep: its reboot after 15 minutes without a network waits while the daemon's
+    marker says a reboot would cut something off (t5_busy, #1220)."""
+
+    def run_keeper(self, minute, minutes=200):
+        """The minutes the reboot came at (none for no reboot) and the log. `minute` runs at every minute m,
+        and may call busy REASON, idle, up and gone (the network)."""
+        rc, out = sh(r"""
+            rm -rf /t /run/techo5; mkdir -p /t/proc/42 /run/techo5; cd /t
+            echo techo5 > /t/proc/42/comm; echo '0.0 0.0' > /t/proc/uptime
+            printf 'network={\n}\n' > /t/wpa_supplicant.conf
+            LOGDIR=/t; WIFI_MODULE=none; T5_RUN=/run/techo5
+            . /src/techo5-lib.sh
+            log() { echo "$m $*" >> /t/log; }
+            at() { cut -d. -f1 /t/proc/uptime; }
+            busy() { printf 'pid 42\nat %%s\n%%s\n' "$(at)" "$1" > /run/techo5/busy; }
+            idle() { rm -f /run/techo5/busy; }
+            up() { : > /t/net; }
+            gone() { rm -f /t/net; }
+            t5_wifi_reloading() { return 1; }
+            t5_wifi_joined() { [ -e /t/net ]; }
+            t5_ip() { [ ! -e /t/net ] || echo 198.51.100.7; }
+            t5_ipv6_only() { return 1; }
+            t5_clock_keep() { :; }
+            t5_wifi_prefer5() { :; }
+            t5_wifi_up() { echo "$m" >> /t/joins; }
+            ip() { echo 'default via 198.51.100.1 dev wlan0'; }
+            pidof() { return 1; }
+            killall() { :; }
+            sync() { :; }
+            reboot() { echo "$m" >> /t/reboots; exit 0; }
+            m=0
+            sleep() {
+                m=$((m+1)); [ $m -le %d ] || exit 0
+                echo "$((m*60)).0 0.0" > /t/proc/uptime
+                %s
+            }
+            sed 's,/proc/,/t/proc/,g; s,/usr/local/sbin/techo5-net,/t/none,g' /src/boot.sh > /t/boot.sh
+            eval "$(sed -n '/^BUSY_LIMIT=/p; /^t5_busy() {/,/^}/p' /t/boot.sh)"
+            sed -n '/^# --- Network keeper/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/keeper.sh
+            grep -q 'network: rebooting' /t/keeper.sh || { echo NO KEEPER; exit 9; }
+            . /t/keeper.sh
+        """ % (minutes, minute))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, '')
+        rc, text = sh('cat /t/reboots 2>/dev/null; echo --; cat /t/log; echo --; wc -l < /t/joins')
+        reboots, log, joins = text.split('--\n')
+        return [int(x) for x in reboots.split()], log, int(joins)
+
+    def test_it_reboots_after_15_minutes_when_idle(self):
+        reboots, log, _ = self.run_keeper(':')
+        self.assertEqual(len(reboots), 1)
+        self.assertIn(reboots[0], (15, 16, 17))
+        self.assertNotIn('waiting', log)
+
+    def test_a_ringing_alarm_is_not_cut_off_and_wifi_is_still_tried(self):
+        reboots, log, joins = self.run_keeper('if [ $m -ge 10 ] && [ $m -lt 40 ]; then busy ring; else idle; fi')
+        self.assertEqual(reboots, [40], log)
+        self.assertEqual(log.count('network: waiting to reboot, the unit is busy: ring\n'), 1, log)
+        self.assertGreaterEqual(joins, 38)
+
+    def test_the_network_back_meanwhile_ends_it(self):
+        reboots, log, _ = self.run_keeper('if [ $m -lt 40 ]; then busy ring; else idle; up; fi')
+        self.assertEqual(reboots, [], log)
+
+    def test_music_holds_it_for_two_hours_at_most_a_ring_for_as_long_as_it_lasts(self):
+        first = self.run_keeper(':')[0][0]
+        self.assertEqual(self.run_keeper('busy media')[0], [first + 120])
+        self.assertEqual(self.run_keeper('busy ring')[0], [])
+        self.assertEqual(self.run_keeper('busy soon')[0], [])
+
+    def test_an_earlier_outage_does_not_use_up_the_limit(self):
+        first = self.run_keeper(':')[0][0]
+        reboots, log, _ = self.run_keeper(
+            'busy media; if [ $m -gt 30 ] && [ $m -le 160 ]; then up; else gone; fi', minutes=320)
+        self.assertEqual(len(reboots), 1, log)
+        self.assertGreaterEqual(reboots[0], 160 + first + 120 - 3, log)
+
+    def test_a_marker_left_behind_holds_nothing(self):
+        first = self.run_keeper(':')[0][0]
+        for left in ('[ $m -ne 5 ] || busy ring', 'busy ring; echo sh > /t/proc/42/comm', 'busy ring; rm -rf /t/proc/42'):
+            self.assertEqual(self.run_keeper(left)[0], [first], left)
+
+
 class WifiPrefer5(unittest.TestCase):
     """techo5-lib.sh's t5_wifi_prefer5 and t5_wifi_unpin against a made-up supplicant and driver. The
     network has one 2.4 GHz radio, and two 5 GHz radios on one channel. A driver that takes the channel
