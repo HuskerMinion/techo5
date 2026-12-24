@@ -81,6 +81,11 @@ type session struct {
 	// is merged onto.
 	meta metadata
 
+	// next is metadata waiting for its time, and due fires when that comes. Both are the session
+	// goroutine's only; see noticed.
+	next *protocol.MetadataState
+	due  <-chan time.Time
+
 	// claim is this session's hold on the room's now-playing state, given back when it is done. It is
 	// what stops a session that is finishing from clearing what the next one has just set.
 	claim uint64
@@ -287,6 +292,11 @@ func (s *session) run(ctx context.Context) error {
 
 		case st := <-s.client.ServerState:
 			s.noticed(st)
+
+		case <-s.due:
+			next := s.next
+			s.next, s.due = nil, nil
+			s.described(next)
 
 		// Drained whether or not artwork was claimed: an undrained channel blocks the reader.
 		case a := <-s.client.ArtworkChunks:
@@ -589,8 +599,21 @@ func (s *session) noticed(st protocol.ServerStateMessage) {
 	if st.Metadata == nil {
 		return
 	}
-	changed := s.meta.merge(st.Metadata)
-	s.progress(st.Metadata)
+	// A 1.0 server names the next track up to 20 seconds before it starts, with the time it does. Until
+	// then the current one plays on; whatever the server says meanwhile takes the place of what waits.
+	s.next, s.due = nil, nil
+	wait := time.Duration(st.Metadata.Timestamp-s.clock.ServerMicrosNow()) * time.Microsecond
+	if s.encrypted && wait > 0 && wait < artworkLead {
+		s.next, s.due = st.Metadata, time.After(wait)
+		return
+	}
+	s.described(st.Metadata)
+}
+
+// described makes m what is playing.
+func (s *session) described(m *protocol.MetadataState) {
+	changed := s.meta.merge(m)
+	s.progress(m)
 	if !changed {
 		return
 	}
