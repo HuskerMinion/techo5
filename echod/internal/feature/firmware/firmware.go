@@ -51,6 +51,9 @@ type Firmware struct {
 	rollback *esphome.Button
 	other    *esphome.TextSensor
 
+	// prompts is on a Dot that still has Fire OS's voice prompts only (makeroom.go).
+	prompts *esphome.Button
+
 	// image is the owner's actions on a Dot 4 with image slots (image618.go).
 	image *imageEntities
 
@@ -163,6 +166,7 @@ func build() *Firmware {
 	u := &Firmware{}
 	u.buildAuto()
 	u.buildRollback()
+	u.buildPrompts()
 	u.buildImage()
 
 	u.entity = &esphome.Update{
@@ -637,6 +641,9 @@ func (u *Firmware) Entities() []esphome.Entity {
 	entities := []esphome.Entity{u.entity, u.channel, u.look, u.status, u.events, u.auto}
 	if _, ok := update.OtherSlot(); ok {
 		entities = append(entities, u.rollback, u.other)
+	}
+	if update.HasFireOSPrompts() {
+		entities = append(entities, u.prompts)
 	}
 	return append(entities, u.imageEntityList()...)
 }

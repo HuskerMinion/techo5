@@ -50,7 +50,8 @@ var (
 )
 
 // roomHint adds to a refusal for room on /data what can be removed there to make it: the copy of the
-// previous boot image update-boot.py left in the store, and what Fire OS has left there to download.
+// previous boot image update-boot.py left in the store, what Fire OS has left there to download, and Fire
+// OS's voice prompts (fireosprompts_linux.go).
 // The update card is where the owner reads why, and "bytes free" alone does not say what to remove.
 func roomHint(err error) error {
 	if fi, ferr := os.Lstat(filepath.Join(storeRoot(), prevBootImage)); ferr == nil && fi.Mode().IsRegular() && fi.Size() >= 1<<20 {
@@ -69,10 +70,10 @@ func roomHint(err error) error {
 		return nil
 	})
 	if mb := size >> 20; mb >= 10 {
-		return fmt.Errorf("%w. Fire OS left a downloaded update of %d MB in %s, which can be deleted "+
+		err = fmt.Errorf("%w. Fire OS left a downloaded update of %d MB in %s, which can be deleted "+
 			"(rm -rf %s/*); Fire OS downloads it again if it is ever needed", err, mb, fireOSDownloads, fireOSDownloads)
 	}
-	return err
+	return promptsHint(err)
 }
 
 // rootfsDir is where tarballs land: the data partition survives slot changes.
