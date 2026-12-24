@@ -359,3 +359,60 @@ func TestDurationInTheRepeatedHour(t *testing.T) {
 		t.Errorf("end %v is %v after start %v, want 30m", end, got, start)
 	}
 }
+
+// A calendar comes from the network, so a rule made to be slow, or to overflow the 32-bit int of an
+// Echo, ends as soon as it is past the time asked for.
+func TestARuleMadeToBeSlow(t *testing.T) {
+	start := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC) // a Monday
+	to := time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC)
+	week := "MO,TU,WE,TH,FR,SA,SU"
+	for _, c := range []struct {
+		name, rule string
+		want       int
+	}{
+		{"one weekday many times", "FREQ=MONTHLY;COUNT=5;BYDAY=MO" + strings.Repeat(",MO", 100000), 5},
+		{"one month many times", "FREQ=YEARLY;COUNT=5;BYDAY=" + week + ";BYMONTH=1" + strings.Repeat(",1", 100000), 5},
+		{"one day many times", "FREQ=MONTHLY;COUNT=5;BYMONTHDAY=7" + strings.Repeat(",7", 100000), 5},
+		{"one position many times", "FREQ=YEARLY;COUNT=5;BYDAY=" + week + ";BYSETPOS=9" + strings.Repeat(",9", 100000), 5},
+		{"a year too far", "FREQ=YEARLY;INTERVAL=2147483647;BYDAY=" + week + ";BYSETPOS=5", 1},
+		{"a month too far", "FREQ=MONTHLY;INTERVAL=2147483647", 1},
+		{"a week too far", "FREQ=WEEKLY;INTERVAL=2147483647", 1},
+		{"a day too far", "FREQ=DAILY;INTERVAL=2147483647", 1},
+		{"more than an int", "FREQ=YEARLY;INTERVAL=99999999999999999999", 1},
+		{"no such weekday of a month", "FREQ=MONTHLY;BYDAY=99MO,-99MO", 0},
+		{"no such day of a month", "FREQ=MONTHLY;BYMONTHDAY=99,-99", 0},
+		{"no such position", "FREQ=MONTHLY;BYDAY=" + week + ";BYSETPOS=32,400,-400", 0},
+		{"never on a Tuesday", "FREQ=DAILY;INTERVAL=7;BYDAY=TU", 0},
+	} {
+		v := &vevent{start: start, rrule: c.rule}
+		began := time.Now()
+		if got := v.occurrences(to); len(got) != c.want {
+			t.Errorf("%s: %d occurrences, want %d", c.name, len(got), c.want)
+		}
+		if took := time.Since(began); took > 2*time.Second {
+			t.Errorf("%s: took %v", c.name, took)
+		}
+	}
+}
+
+// UNTIL is the last moment that still counts, also where it ends the walk before the time asked for.
+func TestUntilIsIncluded(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC)
+	for rule, want := range map[string]int{
+		"FREQ=DAILY;UNTIL=20260103T000000Z":         3,
+		"FREQ=WEEKLY;UNTIL=20260115T000000Z":        3,
+		"FREQ=MONTHLY;UNTIL=20260301T000000Z":       3,
+		"FREQ=YEARLY;UNTIL=20280101T000000Z":        3,
+		"FREQ=MONTHLY;UNTIL=20260228T235959Z":       2,
+		"FREQ=DAILY;UNTIL=20251231T000000Z":         0,
+		"FREQ=YEARLY;UNTIL=20500101T000000Z":        10,
+		"FREQ=MONTHLY;BYDAY=1TH;UNTIL=20260305":     3,
+		"FREQ=WEEKLY;BYDAY=TH;UNTIL=20260108T0000Z": 522,
+	} {
+		v := &vevent{start: start, rrule: rule}
+		if got := v.occurrences(to); len(got) != want {
+			t.Errorf("%s: %d occurrences, want %d: %v", rule, len(got), want, got[:min(len(got), 5)])
+		}
+	}
+}
