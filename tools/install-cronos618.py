@@ -449,8 +449,7 @@ def unfit_parts(t, members, parts, holds):
 # refused without any of them.
 CHECKERS_PANEL = 'st7701s_wsvga_dsi_vdo_checkers_st_'
 CHECKERS_HARDWARE = (
-    # The tested unit is a dvt with the kd_hsd glass. A part is tested only once it has worked there on 6.18: light
-    # sensor, touch and camera wait for the full system.
+    # The tested unit is a dvt with the kd_hsd glass. A part is tested only once it has worked there on 6.18.
     Part('panel', 'screen', lcm_name, dict({CHECKERS_PANEL + g: BUILT for g in ('inx', 'kd_ctp', 'kd_inx', 'protokd', 'truly')},
                                            **{CHECKERS_PANEL + 'kd_hsd': TESTED}), 'panel'),
     Part('revision', 'board revision', board_revision,
@@ -459,10 +458,10 @@ CHECKERS_HARDWARE = (
     Part('amp', 'speaker codec', i2c_chips('2-001b'), {'rt5616': TESTED}, 'chip'),
     # hvt and proto have a second one at 0-0019, which the 6.18 device tree does not have: not supported.
     Part('mic', 'microphone ADC', i2c_chips('0-0018', '0-0019'), {'tlv320aic3101': TESTED}, 'chip'),
-    Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': BUILT}, 'chip'),
-    Part('touch', 'touch (Goodix)', i2c_chips('2-005d'), {'gt9xx': BUILT}, 'chip'),
+    Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': TESTED}, 'chip'),
+    Part('touch', 'touch (Goodix)', i2c_chips('2-005d'), {'gt9xx': TESTED}, 'chip'),
     # Amazon's code has one sensor; 4.9 lists it only by its place.
-    Part('camera', 'camera', lambda facts: 'ov9734' if '0-002e' in facts['i2c'] else None, {'ov9734': BUILT}, 'chip'),
+    Part('camera', 'camera', lambda facts: 'ov9734' if '0-002e' in facts['i2c'] else None, {'ov9734': TESTED}, 'chip'),
 )
 
 CHECKERS = Board(
