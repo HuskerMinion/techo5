@@ -841,20 +841,26 @@ t5_wifi_unpin() {
 	rm -f $pin $pin.miss
 }
 
-# t5_wifi_seen <ssid> <MHz>: whether a scan made now sees the network's radio on that channel. The scan list
-# keeps a radio for three minutes after it was last seen, and a scan made while connected does not find every
-# radio each time. A supplicant that does not report the age of what it lists is taken at its word.
+# t5_wifi_age <bssid>: how many seconds ago a scan last saw that radio, by the supplicant's list; 0 from a
+# supplicant that lists it without an age, and nothing for a radio it does not list.
+t5_wifi_age() {
+	wpa_cli -p /run/wpa -i wlan0 bss "$1" 2>/dev/null |
+		awk -F= '$1 == "id" || $1 == "bssid" {on = 1} $1 == "age" {age = $2} END {if (on) print age + 0}'
+}
+
+# t5_wifi_seen <bssid>: whether a scan has just seen that radio, making one if need be. The list keeps a
+# radio for three minutes after it was last seen, and a scan made while connected does not find every radio
+# each time. An older entry's age stays ahead of the seconds counted here until a scan sees the radio again.
 t5_wifi_seen() {
-	_t5_wpa="wpa_cli -p /run/wpa -i wlan0"
-	_t5_bss=$($_t5_wpa scan_results 2>/dev/null | awk -F'\t' -v s="$1" -v f="$2" 'NR>1 && $5 == s && $2 == f {print $1}')
-	$_t5_wpa scan >/dev/null 2>&1
+	[ -n "$1" ] || return 1
+	_t5_age=$(t5_wifi_age "$1")
+	[ -n "$_t5_age" ] && [ "$_t5_age" -le 2 ] && return 0
+	wpa_cli -p /run/wpa -i wlan0 scan >/dev/null 2>&1
 	_t5_n=0
 	while [ $_t5_n -lt 20 ]; do
 		sleep 1; _t5_n=$((_t5_n+1))
-		for _t5_b in $_t5_bss; do
-			_t5_age=$($_t5_wpa bss "$_t5_b" 2>/dev/null | sed -n 's/^age=\([0-9]*\)$/\1/p')
-			[ "${_t5_age:-0}" -gt $((_t5_n+1)) ] || return 0
-		done
+		_t5_age=$(t5_wifi_age "$1")
+		[ -n "$_t5_age" ] && [ "$_t5_age" -le $((_t5_n+1)) ] && return 0
 	done
 	return 1
 }
@@ -964,17 +970,17 @@ t5_wifi_prefer5() {
 		log "wifi: on $freq MHz at $sig dBm while '$ssid' has $f2 MHz at $sig2 dBm; moving to $f2 MHz"
 	fi
 	[ -n "$target" ] || return 0
-	if ! t5_wifi_seen "$ssid" "$target"; then
+	# The radio the choice was made for: the strongest one there.
+	bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
+	bss=${bss##* }
+	if ! t5_wifi_seen "$bss"; then
 		log "wifi: a new scan does not see $target MHz; staying on $freq MHz"
 		echo $((now + 300)) > /run/techo5/prefer5-after
 		return 0
 	fi
 
 	$w set_network "$id" freq_list "$target" >/dev/null 2>&1
-	if [ -n "${WIFI_PIN_BSSID:-}" ]; then
-		bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
-		[ -z "$bss" ] || $w set_network "$id" bssid "${bss##* }" >/dev/null 2>&1
-	fi
+	[ -z "${WIFI_PIN_BSSID:-}" ] || $w set_network "$id" bssid "$bss" >/dev/null 2>&1
 	$w reassociate >/dev/null 2>&1
 	n=0
 	while [ $n -lt 30 ]; do

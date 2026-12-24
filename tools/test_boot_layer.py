@@ -1005,7 +1005,13 @@ class WifiPrefer5(unittest.TestCase):
                 printf '02:00:00:00:00:03\t5180\t-50\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n' ;;
             scan) echo scan >> /t/scans; [ -z "$SEES" ] || echo 1 > /t/age ;;
-            bss) [ ! -e /t/age ] || printf 'id=3\nage=%s\n' "$(cat /t/age)" ;;
+            bss)
+                [ -z "$GONE" ] || { echo FAIL; return; }
+                echo id=3
+                case "$2" in
+                *:03) [ ! -e /t/age ] || echo "age=$(cat /t/age)" ;;
+                *) echo age=0 ;;
+                esac ;;
             set_network) echo "set $3 $4" >> /t/calls; echo "$4" > "/t/$3" ;;
             reassociate)
                 echo reassociate >> /t/calls
@@ -1045,6 +1051,25 @@ class WifiPrefer5(unittest.TestCase):
         out = self.run_keeper('echo 72 > /t/age; SEES=1; DRIVER=list; t5_wifi_prefer5')
         self.assertIn('wifi: on 5180 MHz', out)
         self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nreassociate\n'), out)
+
+    def test_a_weaker_radio_on_the_channel_does_not_stand_in(self):
+        """The stronger of the channel's two radios is not seen by the new scan, the weaker one is."""
+        for pin in ('', 'WIFI_PIN_BSSID=1; '):
+            out = self.run_keeper(': > /t/calls; echo 72 > /t/age; DRIVER=list; %st5_wifi_prefer5' % pin)
+            self.assertTrue(out.endswith('freq 2412\n'), out)
+
+    def test_a_radio_the_supplicant_no_longer_lists_is_not_seen(self):
+        out = self.run_keeper(': > /t/calls; GONE=1; DRIVER=list; t5_wifi_prefer5; '
+                              't5_wifi_seen "" && echo seen; ls /t')
+        self.assertIn('staying on 2412 MHz', out)
+        self.assertNotIn('seen\n', out)
+        self.assertTrue(out.endswith('freq 2412\n'), out)
+
+    def test_a_radio_just_seen_needs_no_scan(self):
+        out = self.run_keeper('echo 2 > /t/age; DRIVER=list; t5_wifi_prefer5; '
+                              'echo "scans $(cat /t/scans 2>/dev/null | wc -l)"')
+        self.assertIn('scans 1\n', out)  # the five-minute one alone
+        self.assertIn('freq 5180\n', out)
 
     def test_a_move_that_fails_takes_the_address_off(self):
         out = self.run_keeper('DRIVER=never; WIFI_PIN_BSSID=1; t5_wifi_prefer5; ls /run/techo5')
