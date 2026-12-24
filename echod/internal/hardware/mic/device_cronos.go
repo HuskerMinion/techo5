@@ -106,7 +106,7 @@ func onShow8[T any](show5, show8 T) T {
 // converter is another part with controls of its own (athenaControls).
 var adcs = func() []string {
 	switch {
-	case layout.Athena(), layout.Skylight(), layout.ThinkSmart(), layout.Sparrow():
+	case layout.Athena(), layout.Skylight(), layout.ThinkSmart(), layout.Sparrow(), layout.Ivy():
 		return nil
 	case layout.Crown():
 		return []string{"A", "B"}
