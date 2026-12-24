@@ -103,6 +103,7 @@ type paint struct {
 	// captionsAt is where a cue turn's captions were drawn in the frame last drawn, under zmu: empty
 	// while there are none (turn_cue.go).
 	captionsAt image.Rectangle
+	longerAt   image.Rectangle // the sign of longer listening as last drawn, for a tap (turn_longer.go)
 
 	// sNum and sDen scale this screen's fixed sizes against the panel the layout was drawn for. The
 	// Echo Show 5 is that panel and stays 1:1; the Show 8 is 4:3 of it across.

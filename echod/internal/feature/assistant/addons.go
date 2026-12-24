@@ -11,6 +11,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -33,8 +34,8 @@ var (
 		}
 		return addonhost.Get().AssistantCommands()
 	}
-	runAddon = func(ctx context.Context, id, name string, args map[string]any) (string, error) {
-		return addonhost.Get().Assistant(ctx, id, name, args)
+	runAddon = func(ctx context.Context, id, name string, args map[string]any) (string, time.Duration, error) {
+		return addonhost.Get().AssistantAnswer(ctx, id, name, args)
 	}
 )
 
@@ -101,9 +102,12 @@ func (g *TurnGate) Addon(call llm.ToolCall) (run func(ctx context.Context) (out 
 	g.readFrom(c.ID)
 	g.web.moreNow = true
 	return func(ctx context.Context) (string, bool) {
-		out, err := runAddon(ctx, c.ID, c.Name, args)
+		out, listen, err := runAddon(ctx, c.ID, c.Name, args)
 		if err != nil {
 			return err.Error(), true
+		}
+		if listen > 0 {
+			voice.AskLonger(ctx, voice.Longer{Addon: c.Addon, For: listen})
 		}
 		return out, false
 	}, "", true

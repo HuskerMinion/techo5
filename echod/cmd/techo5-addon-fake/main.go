@@ -183,7 +183,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Assistant: m.Assistant.Names(), Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1 and assistant1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1, addonapi.LevelListen1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1, assistant1 and listen1 would be
 	if err != nil {
 		return err
 	}
@@ -730,12 +730,15 @@ const assistantWait = 70 * time.Second
 func (d *fake) assistant(name string, args map[string]any) {
 	ctx, cancel := context.WithTimeout(context.Background(), assistantWait)
 	defer cancel()
-	text, err := d.srv.Assistant(ctx, d.id, name, args)
+	r, err := d.srv.AssistantAnswer(ctx, d.id, name, args)
 	if err != nil {
 		d.say("assistant %s: %v", name, err)
 		return
 	}
-	d.say("the assistant is answered: %q", text)
+	d.say("the assistant is answered: %q", r.Text)
+	if r.ListenSeconds > 0 {
+		d.say("the device would then listen for %d seconds, or less if the owner says so", r.ListenSeconds)
+	}
 }
 
 const help = `the keyboard's commands:

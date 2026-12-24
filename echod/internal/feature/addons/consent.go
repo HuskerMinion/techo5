@@ -19,6 +19,7 @@ import (
 var CapabilityLines = map[string]string{
 	addonapi.CapCommands:         "web_addon_cap_commands",
 	addonapi.CapAssistant:        "web_addon_cap_assistant",
+	addonapi.CapListenLonger:     "web_addon_cap_listen_longer",
 	addonapi.CapEvents:           "web_addon_cap_events",
 	addonapi.CapSpeak:            "web_addon_cap_speak",
 	addonapi.CapSound:            "web_addon_cap_sound",

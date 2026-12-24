@@ -357,6 +357,21 @@ func TestARestoreTicksNoCameraForAnAddon(t *testing.T) {
 	}
 }
 
+// Nor how long an add-on may have the device listen on.
+func TestARestoreKeepsHowLongAnAddonListens(t *testing.T) {
+	from, here := Defaults(), Defaults()
+	from.Home.AddonListen = map[string]int{"meals": 90, "other": 60}
+	here.Home.AddonListen = map[string]int{"meals": 20}
+	file, _ := Export(from, "m", "v0")
+	r, err := Restored(here, file, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Config.Home.AddonListen; len(got) != 1 || got["meals"] != 20 {
+		t.Errorf("after a restore: %v", got)
+	}
+}
+
 // Ask for the PIN to open Settings is this device's own (#799): a settings file with it off does not
 // turn it off here, and one with it on does not turn it on.
 func TestARestoreKeepsThePINToOpen(t *testing.T) {

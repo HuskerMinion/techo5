@@ -116,3 +116,12 @@ func encode(buf []byte, samples []int16) []byte {
 	}
 	return buf
 }
+
+// samples is what encode was given.
+func samples(pcm []byte) []int16 {
+	out := make([]int16, len(pcm)/2)
+	for i := range out {
+		out[i] = int16(pcm[2*i]) | int16(pcm[2*i+1])<<8
+	}
+	return out
+}

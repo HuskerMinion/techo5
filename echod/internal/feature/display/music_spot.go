@@ -184,7 +184,7 @@ func (d *Display) nowPlayingUp() bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return pageIdle(d.view.Phase) && !d.menuOpen && !d.sheetOpen
+	return d.viewIdleLocked() && !d.menuOpen && !d.sheetOpen
 }
 
 // pickStation is a tap on the station list: stop, or play the row.

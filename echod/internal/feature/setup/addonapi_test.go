@@ -39,6 +39,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"screen.standin":    "Can show its page in place of TECHO5's forecast page, if you choose it.",
 		"library.read":      "Reads the files in the folders of your network libraries that you choose for it: Your game collection; Saved games.",
 		"camera.view":       "Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.",
+		"listen.longer":     "Can keep the device listening for a while after an answer, without the wake word. What is said near it in that time goes to your voice service.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"answer.entities":   "Is told which Home Assistant entities an answer is about, whichever they are, the rooms they are in, and the state they are in for two minutes: lights, locks, temperatures and the like, never cameras, people or calendars, and never what was said.",
@@ -96,7 +97,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	if !strings.Contains(body, "<li><strong>What it sends out, in its author's words: Sends the recipe&#39;s name to &lt;Example AI&gt;</strong></li>") {
 		t.Errorf("what it sends out is not said in bold:\n%s", body)
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 13 {
+	if n := strings.Count(body, "<li><strong>"); n != 14 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.

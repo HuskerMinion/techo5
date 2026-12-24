@@ -161,3 +161,25 @@ func (r *roundRenderer) captionsPackSpot(s roundScene, v *turnPackView, text, he
 		r.centered(headFace, r.clipToSpaced(headFace, heading, avail, 0), y, headCol)
 	}
 }
+
+// longerSign is the sign of longer listening (turn_longer.go): the add-on's name and the time left under
+// it, in the middle of the top of the face, inside the rim. It keeps where it was drawn, for a tap.
+func (r *roundRenderer) longerSign(s roundScene) {
+	if !s.longer.up() {
+		r.setLongerAt(image.Rectangle{})
+		return
+	}
+	const w, h, top = 200, 58, 24
+	pill := image.Rect(center-w/2, top, center+w/2, top+h)
+	c := colListening
+	if s.nightClockFace() {
+		c = nightRed
+	}
+	r.roundFill(pill, 20, captionDark, captionDark)
+	r.centered(r.label, r.clipToSpaced(r.label, s.longer.addon, w-40, 0), top+24, c)
+	r.centered(r.label, s.longer.time(), top+48, c)
+	r.setLongerAt(pill)
+}
+
+// captionDark is the sign's ground: solid, as it goes over whatever is up.
+var captionDark = color.RGBA{0x10, 0x10, 0x10, 0xff}

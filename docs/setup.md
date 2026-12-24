@@ -3953,6 +3953,13 @@ under **Cameras** on the add-on's card. Every camera on the device's list is the
 first. The add-on's name is on the screen the whole time, and a tap closes the camera. There is no time
 limit, so an add-on can keep a camera up for as long as you want to watch it.
 
+Some add-ons can have the device listen on after an answer, so you can say "next" without the wake word. Set
+the longest time under **Listening on** on the add-on's card: 20 to 90 seconds, 30 at first. The screen
+shows the add-on's name and the time left. Say "stop" or tap that sign to end it. With
+direct voice it goes on for as long as you keep asking. Realtime voice needs the wake word again after 5
+minutes, and counts its minutes while it waits. Nothing is sent until somebody speaks, but then anybody
+talking near the device is heard, not only you. It doesn't work with Home Assistant's own voice assistant.
+
 An add-on is a program on the device, so TECHO5 trusts it as it trusts itself: a video it sends to the
 device's own DLNA renderer plays without the question on the screen, for example. That is what "access
 to … your Home Assistant connection" in the warning means.
