@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * What the Amazon Echo Dot 4th Gen with clock (ganache) has on top of the
+ * brownie board: a four digit LED readout on a second LP5036 at 0x30 (the
+ * light ring is the one at 0x31). Included after one of the brownie trees.
+ */
+/ {
+	model = "Amazon Echo Dot 4th Gen with clock (ganache)";
+	compatible = "amazon,ganache", "amazon,brownie",
+		     "amzn,ganache-mt8512-nand-dvt", "amzn,ganache-mt8512-nand-pvt",
+		     "amzn,ganache-mt8512-nand-mp", "mediatek,mt8512";
+};
+
+&pio {
+	/* PIN_2 as GPIO (0x0200): enable of the readout's LP5036 */
+	clock_display_pins: clock-display-pins {
+		pins_enable {
+			pinmux = <0x0200>;
+		};
+	};
+};
+
+&i2c0 {
+	/* Channel map: LED id to chip output, the same in all of Amazon's ganache trees. */
+	clock_display: lp5036@30 {
+		compatible = "ti,lp5036-frame";
+		reg = <0x30>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&clock_display_pins>;
+		enable-gpios = <&pio 2 0>;	/* GPIO 2 GPIO_ACTIVE_HIGH */
+		vled-supply = <&led_power>;
+		techo5,frame-scale = <0x7a>;	/* of 0x7f, the stock calibration */
+		channel-map = /bits/ 8 <3 9 2 5 11 10 8 6 7 1
+			14 16 15 12 4 13 18 17 34 31
+			23 20 19 21 22 33 29 27 25 24
+			30 28 32 26 0 35>;
+	};
+};

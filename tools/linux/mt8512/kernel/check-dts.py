@@ -50,6 +50,7 @@ EXPECTED = [
 CHOSEN_PROPS = {"stdout-path", "bootargs"}
 FIT_IMAGES = ["kernel-1", "fdt-1", "ramdisk-1"]
 DEFAULT_CONF = "brownie-mt8512-nand-recovery"
+CLOCK_CONF = "ganache-mt8512-nand-recovery"
 BBT_TAIL = 0x1FE00000
 BOOT_LIMIT = 0xC1C000
 errors = []
@@ -103,7 +104,7 @@ class Tree:
             yield from self.walk(node.rstrip("/") + "/" + c)
 
 
-def check_dtb(path, rw, single_cpu=False):
+def check_dtb(path, rw, single_cpu=False, clock=False):
     if single_cpu and not rw:
         fail("--single-cpu is only valid with --rw")
     t = Tree(path)
@@ -111,6 +112,12 @@ def check_dtb(path, rw, single_cpu=False):
     for req in ("amazon,brownie", "mediatek,mt8512"):
         if req not in root_compat:
             fail("root compatible %r does not contain %s" % (root_compat, req))
+    # The model with clock has its readout on a second LP5036 at 0x30; the plain Dot 4 has nothing there.
+    if clock != ("amazon,ganache" in root_compat):
+        fail("root compatible %r: %s" % (root_compat, "not the model with clock" if clock else "the model with clock, not the plain one"))
+    readouts = [n for n in t.walk() if "ti,lp5036-frame" in (t.strings(n, "compatible") or [])]
+    if [n.rsplit("/", 1)[1] for n in readouts] != (["lp5036@30"] if clock else []):
+        fail("clock readout nodes: found %r" % readouts)
 
     # Cortex-A53 CPUs with PSCI enable-method: 2 CPUs normally, or exact 1 CPU (cpu@0) for RAM-only RW.
     cpu_nodes = [
@@ -231,12 +238,13 @@ def check_dtb(path, rw, single_cpu=False):
             fail("bootargs contain earlycon")
 
 
-def check_fit(path, rw, single_cpu=False):
+def check_fit(path, rw, single_cpu=False, clock=False):
     if os.path.getsize(path) > BOOT_LIMIT:
         fail("FIT is %d bytes, over the boot_a/boot_b limit 0x%x" % (os.path.getsize(path), BOOT_LIMIT))
     t = Tree(path)
-    if t.children("/images") != FIT_IMAGES:
-        fail("/images must hold %r, found %r" % (FIT_IMAGES, t.children("/images")))
+    images = FIT_IMAGES + (["fdt-2"] if clock else [])
+    if t.children("/images") != images:
+        fail("/images must hold %r, found %r" % (images, t.children("/images")))
     if t.strings("/configurations", "default") != [DEFAULT_CONF]:
         fail(
             "/configurations default must be %s, found %r"
@@ -245,27 +253,29 @@ def check_fit(path, rw, single_cpu=False):
     confs = t.children("/configurations")
     if not confs:
         fail("no FIT configurations")
-    for req_conf in ("conf-1", DEFAULT_CONF):
+    for req_conf in ("conf-1", DEFAULT_CONF) + ((CLOCK_CONF,) if clock else ()):
         if req_conf not in confs:
             fail("missing required FIT configuration %s" % req_conf)
     for c in confs:
         node = "/configurations/" + c
-        for prop, want in (("kernel", "kernel-1"), ("fdt", "fdt-1"), ("ramdisk", "ramdisk-1")):
+        fdt = "fdt-2" if c.startswith("ganache-") else "fdt-1"
+        for prop, want in (("kernel", "kernel-1"), ("fdt", fdt), ("ramdisk", "ramdisk-1")):
             if t.strings(node, prop) != [want]:
                 fail("configuration %s: %s must be %s, found %r" % (c, prop, want, t.strings(node, prop)))
-    if t.strings("/images/fdt-1/hash-1", "algo") != ["sha256"]:
-        fail("fdt-1 hash-1 algo must be sha256")
-    dtb = t.raw("/images/fdt-1", "data")
-    h = t.raw("/images/fdt-1/hash-1", "value")
-    if dtb is None or h is None:
-        fail("/images/fdt-1 data or hash-1 value missing")
-        return
-    if hashlib.sha256(dtb).digest() != h:
-        fail("fdt-1 hash-1 does not match its data")
-    with tempfile.NamedTemporaryFile(suffix=".dtb") as f:
-        f.write(dtb)
-        f.flush()
-        check_dtb(f.name, rw, single_cpu)
+    for name in ("fdt-1", "fdt-2") if clock else ("fdt-1",):
+        if t.strings("/images/%s/hash-1" % name, "algo") != ["sha256"]:
+            fail("%s hash-1 algo must be sha256" % name)
+        dtb = t.raw("/images/" + name, "data")
+        h = t.raw("/images/%s/hash-1" % name, "value")
+        if dtb is None or h is None:
+            fail("/images/%s data or hash-1 value missing" % name)
+            continue
+        if hashlib.sha256(dtb).digest() != h:
+            fail("%s hash-1 does not match its data" % name)
+        with tempfile.NamedTemporaryFile(suffix=".dtb") as f:
+            f.write(dtb)
+            f.flush()
+            check_dtb(f.name, rw, single_cpu, name == "fdt-2")
 
 
 def main():
@@ -273,12 +283,13 @@ def main():
     ap.add_argument("--rw", action="store_true", help="the explicit -rw device tree: ubi0 may be writable")
     ap.add_argument("--single-cpu", action="store_true", help="the RAM-only -ram-rw device tree: exact 1 CPU (cpu@0)")
     ap.add_argument("--fit", action="store_true", help="the file is a boot FIT")
+    ap.add_argument("--clock", action="store_true", help="the model with clock (ganache); with --fit: both models in one FIT")
     ap.add_argument("file")
     a = ap.parse_args()
     if a.fit:
-        check_fit(a.file, a.rw, a.single_cpu)
+        check_fit(a.file, a.rw, a.single_cpu, a.clock)
     else:
-        check_dtb(a.file, a.rw, a.single_cpu)
+        check_dtb(a.file, a.rw, a.single_cpu, a.clock)
     if errors:
         for e in errors:
             print("FAIL:", e, file=sys.stderr)
@@ -288,6 +299,8 @@ def main():
         tags.append("rw")
     if a.single_cpu:
         tags.append("1cpu")
+    if a.clock:
+        tags.append("clock")
     suffix = (", " + ", ".join(tags)) if tags else ""
     print("check-dts: OK (%s%s)" % (a.file, suffix))
 
