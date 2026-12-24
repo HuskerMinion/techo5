@@ -90,10 +90,14 @@ func turnOverBase(over string) string {
 // the same page the frame drew.
 func pageIdle(phase string) bool { return phase == "idle" || cueOn() }
 
-// pageIdleLocked is pageIdle for d's current voice phase, also true when an add-on's page came up
+// viewIdleLocked is pageIdle for d's current voice phase, longer listening counted too: it leaves
+// whatever page is up in its place (turn_longer.go). Caller holds d.mu.
+func (d *Display) viewIdleLocked() bool { return pageIdle(d.view.Phase) || d.view.Longer != "" }
+
+// pageIdleLocked is viewIdleLocked, also true when an add-on's page came up
 // during this turn so the turn draws over it rather than in its place. Caller holds d.mu.
 func (d *Display) pageIdleLocked() bool {
-	return pageIdle(d.view.Phase) || d.addonPageInTurnLocked()
+	return d.viewIdleLocked() || d.addonPageInTurnLocked()
 }
 
 // turnScene applies the turn screen mode to a turn in phase: under a cue, or when an add-on's page
@@ -105,6 +109,9 @@ func (d *Display) turnScene(phase, heard, reply, failed string) (cue, page, h, r
 	if cueOn() {
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, captionsOn())
 		return cue, page, h, r, false
+	}
+	if cue, page, h, r, turnOver, ok := d.longerScene(phase, heard, reply, failed); ok {
+		return cue, page, h, r, turnOver
 	}
 	if phase != "idle" && phase != "" && d.addonPageInTurn() {
 		d.mu.Lock()

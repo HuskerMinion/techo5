@@ -46,7 +46,7 @@ func (d *Display) closeAlert() { d.alertUntil = time.Time{} }
 func (d *Display) alertUp() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return time.Now().Before(d.alertUntil) && pageIdle(d.view.Phase)
+	return time.Now().Before(d.alertUntil) && d.viewIdleLocked()
 }
 
 // alertScene fills in the alerts every page may show (the badge, the pills), and the page when up.

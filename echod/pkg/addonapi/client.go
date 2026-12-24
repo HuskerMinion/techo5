@@ -435,6 +435,12 @@ func (c *Client) ReplyCommand(ctx context.Context, call uint64, ok bool, text st
 	return c.Call(ctx, OpCommandReply, CommandReply{Call: call, OK: ok, Text: text}, nil)
 }
 
+// ReplyCommandListen answers a command the assistant called, and asks the device to go on listening for
+// seconds once the answer has been said (CapListenLonger).
+func (c *Client) ReplyCommandListen(ctx context.Context, call uint64, text string, seconds int) error {
+	return c.Call(ctx, OpCommandReply, CommandReply{Call: call, OK: true, Text: text, ListenSeconds: seconds}, nil)
+}
+
 // Fire puts esphome.techo5_addon on Home Assistant's bus.
 func (c *Client) Fire(ctx context.Context, name string, data map[string]string) error {
 	return c.Call(ctx, OpEventFire, Fire{Name: name, Data: data}, nil)

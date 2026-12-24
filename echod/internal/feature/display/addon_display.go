@@ -31,6 +31,10 @@ type addonUI struct {
 	// question about it, above all) draw over it too, until it is put away. A page opened by hand waits
 	// behind the next turn.
 	voiced bool
+	// keeps is the page being of an add-on somebody goes on talking to (listen.longer): every turn is laid
+	// over it, however it was opened and however long after the last, so that asking for the next step of
+	// a recipe never covers the recipe. An answer's page still gives way to a new request.
+	keeps bool
 	// answer is the page having been opened for an answer (screen.open after answer.entities): during a
 	// turn it has the screen to itself, with the turn's light but no picture and no words, and a new
 	// request takes the screen from it (changed).
@@ -943,7 +947,7 @@ func (d *Display) addonPageInTurnLocked() bool {
 	if now := time.Now(); now.Before(d.weatherUntil) || now.Before(d.calUntil) || now.Before(d.alertUntil) {
 		return false
 	}
-	return d.addon.voiced || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
+	return d.addon.voiced || (d.addon.keeps && !d.addon.answer) || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
 }
 
 // voicedFollowUp is how soon after a turn ends the next one counts as following straight on from it

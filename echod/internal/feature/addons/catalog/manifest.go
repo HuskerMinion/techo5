@@ -396,6 +396,10 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapAssistant) && !slices.Contains(caps, addonapi.CapCommands) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapAssistant, addonapi.CapCommands)
 	}
+	// Listening on follows an answer to the assistant.
+	if slices.Contains(caps, addonapi.CapListenLonger) && !slices.Contains(caps, addonapi.CapAssistant) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapListenLonger, addonapi.CapAssistant)
+	}
 	// Sounds the owner uploads are played with sound.play, so they come with the sound capability.
 	if slices.Contains(caps, addonapi.CapSoundUpload) && !slices.Contains(caps, addonapi.CapSound) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapSoundUpload, addonapi.CapSound)

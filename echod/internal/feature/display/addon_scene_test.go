@@ -27,9 +27,12 @@ type fakeHost struct {
 	scenes  map[string]hostScene // by id and where: "meals/page"
 	images  map[string][]byte    // by name
 	holding string
+	listens bool // its add-ons hold listen.longer
 	calls   []string
 	revs    []uint64 // the revisions taps were sent with
 }
+
+func (h *fakeHost) ListensLonger(string) bool { return h.listens }
 
 func (h *fakeHost) note(s string) { h.mu.Lock(); h.calls = append(h.calls, s); h.mu.Unlock() }
 

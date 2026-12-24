@@ -118,6 +118,8 @@ const (
 	evWakeDropped                     // wake word audio could not be sent (queue full or subscription changed); text is the turn's id
 	evSTTStart                        // Home Assistant moved the run on to speech-to-text, after any wake check passed (#954)
 	evChimeFallback                   // held wake sound waited long enough for Voice Support; play it now (#954)
+	evLonger                          // an add-on's answer asks for longer listening (longer.go)
+	evLongerHeard                     // somebody has begun to speak in it
 )
 
 type event struct {
@@ -129,6 +131,9 @@ type event struct {
 	code  string
 	msg   string
 	at    time.Time
+
+	// longer is what an evLonger asks for.
+	longer *Longer
 
 	// rate is what an evStreamAudio's audio is at, 0 for the voice rate.
 	rate int
@@ -314,6 +319,13 @@ type conversation struct {
 	followUp  bool
 	followUps int
 
+	// askedLonger is the longer listening an answer of the open turn asked for, longer what the open turn
+	// is of it, nil for any other, and beganAt when the conversation began with a turn nobody's answer
+	// opened (longer.go).
+	askedLonger *Longer
+	longer      *longTurn
+	beganAt     time.Time
+
 	// woke is the open turn's nextTurn.woke, asked its nextTurn.asked, and opened when it was asked
 	// for (nextTurn.at).
 	woke   bool
@@ -481,6 +493,9 @@ const drainFor = 3 * time.Second
 type nextTurn struct {
 	slot     int
 	followUp bool
+
+	// longer is a follow-up that is longer listening (longer.go).
+	longer *longTurn
 
 	// woke is a turn the wake word opened, rather than a button, Home Assistant or a follow-up: the
 	// only kind that can have been opened by mistake.
@@ -798,6 +813,9 @@ func (c *conversation) handle(e event) {
 	if !c.watchEvent(e) {
 		c.turnEvent(e)
 	}
+	if e.kind == evWatch {
+		c.longerCheck()
+	}
 	c.consider()
 }
 
@@ -882,6 +900,14 @@ func (c *conversation) turnEvent(e event) {
 			c.dropQuestion()
 		}
 
+	case evLonger:
+		if c.phase != phaseIdle && e.longer != nil {
+			c.askedLonger = e.longer
+		}
+
+	case evLongerHeard:
+		c.longerStarted(e.text)
+
 	case evEffect:
 		c.effectPosted.Store(false)
 		if name := c.effect.Load(); name != nil {
@@ -925,6 +951,14 @@ func (c *conversation) turnEvent(e event) {
 			}
 		}
 		c.turn.Heard(e.text)
+
+		// "Stop" and "thank you" in longer listening are said to the device: it stops, with no answer.
+		if c.longer != nil && c.phase != phaseIdle && !ring.IsSounding() && longerOver(e.text) {
+			slog.Info("longer listening ended by what was said", "slot", c.slot+1)
+			c.clearPending()
+			c.idle("longer listening over", activity.Answered)
+			return
+		}
 
 		// A stop said to a ring is answered by the ring ending, here or by the stop word a moment
 		// before (#754): Home Assistant has no ring of the device's to stop, and "Stop" sent on to it
@@ -1120,8 +1154,13 @@ func (c *conversation) turnEvent(e event) {
 			// that session open across the follow-up (#487, rtResume), so the provider still has the
 			// conversation. Its pending turn is set before idle, which then keeps the session rather than
 			// closing it; every other pipeline's is set after, opening a turn of its own as before.
-			willFollow := c.followsReply(slot)
-			if rt && willFollow {
+			// An add-on's answer that asked for longer listening has it whatever the slot's follow-ups are,
+			// and with its page on the screen: it is what the page is talked to with.
+			long := c.longerNext()
+			willFollow := long != nil || c.followsReply(slot)
+			if long != nil {
+				c.pending = &nextTurn{slot: slot, followUp: true, rtResume: rt, longer: long}
+			} else if rt && willFollow {
 				c.pending = &nextTurn{slot: slot, followUp: true, rtResume: true}
 			}
 			c.idle("spoken", activity.Answered)
@@ -1142,6 +1181,13 @@ func (c *conversation) turnEvent(e event) {
 		}
 		// A reply is on its way or playing and owns the ring and the player until it has been heard.
 		if c.phase != phaseReplying {
+			if long := c.longerAgain(); long != nil {
+				_, rt := c.be.(*rtBackend)
+				c.pending = &nextTurn{slot: c.slot, followUp: true, rtResume: rt, longer: long}
+				c.idle("nothing said", activity.NoSpeech)
+				c.startPending()
+				return
+			}
 			c.idle("ended", activity.Answered)
 		}
 
@@ -1312,6 +1358,11 @@ func (c *conversation) turnEvent(e event) {
 		// Nobody spoke into a turn nobody asked for, which is how a follow-up is meant to end. Every
 		// other timeout is something failing: listening means Home Assistant stopped answering,
 		// thinking means its pipeline is slower than the slot allows for.
+		if c.longer != nil && c.longer.spoke && c.phase == phaseListening {
+			slog.Info("listened to the limit; answering what was heard", "slot", c.slot+1)
+			c.think()
+			return
+		}
 		if c.followUp && c.phase == phaseListening {
 			slog.Info("nothing followed", "slot", c.slot+1)
 			c.idle("nothing said", activity.NoSpeech)
@@ -1502,6 +1553,10 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.opened = c.now()
 	}
 	c.lookHere = false
+	c.askedLonger, c.longer = nil, n.longer
+	if !n.followUp {
+		c.beganAt = c.now()
+	}
 	// A silenced ring still counts as sounding (ring.Silence), so a wake word said at one is seen here.
 	c.overRing = ring.IsSounding()
 	// Asked before the turn's screen comes up and pauses the video, and after it too (a follow-up)
@@ -1571,9 +1626,10 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	// immediately at the fallback instead.
 	wantWake := !n.continued && onHA && c.wantsWakeAudio(n, phrase, slot)
 	mayHold := wantWake && !cr.addon && !c.isAddonSlot(slot)
-	if n.chimed.IsZero() && !mayHold {
+	if n.chimed.IsZero() && !mayHold && (n.longer == nil || !n.longer.again) {
 		wakeChime(slot, n.followUp)
 	}
+	begin := func() error { return nil }
 	if !n.continued {
 		asked := phrase
 		if n.afterWatch && slot == 0 {
@@ -1586,7 +1642,12 @@ func (c *conversation) start(n nextTurn) (started bool) {
 				// now, as the start path does, so a Stop before the queued resume runs makes it a no-op
 				// rather than dialing a session with no turn behind it.
 				gen := rt.generation()
-				c.send("resume", func() error { return rt.resume(gen) })
+				if n.longer != nil {
+					// Once somebody speaks, not now: the provider is told of no turn until there is one.
+					begin = func() error { return rt.resume(gen) }
+				} else {
+					c.send("resume", func() error { return rt.resume(gen) })
+				}
 			} else {
 				// Stopped at once, not through the queue: a start still queued when the turn ends is refused.
 				gen := rt.generation()
@@ -1740,6 +1801,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 
 	c.shown = State{}
+	if n.longer != nil {
+		c.shown.Longer, c.shown.Until = n.longer.addon, n.longer.until
+	}
 	c.enter(phaseListening)
 	c.turn.Listening()
 	c.reply = reply{}
@@ -1757,6 +1821,18 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 
 	c.arm(c.listenFor(n))
+	if n.longer != nil {
+		var hold time.Duration
+		if !n.replyEnd.IsZero() {
+			hold = followUpHold(max(c.now().Sub(n.replyEnd), 0), c.speakerLatency(), c.speakerSinking())
+		}
+		if wakeword.Tones(slot, n.followUp) && !n.longer.again {
+			hold = max(hold, toneEnds(slot, n.followUp))
+		}
+		c.startLonger(slot, hold, begin)
+		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", true, "longer_for", n.longer.addon)
+		return true
+	}
 	var history, afterAsk, replyHold time.Duration
 	if preAudio == nil {
 		// A wake word's turn opens a moment after the word was heard (the mute check, the ducking, the
@@ -1826,6 +1902,9 @@ func (n nextTurn) trigger() activity.Trigger {
 // sets one: it was not asked for, so silence is a likely answer and holding the microphone open
 // through the full limit is what the wake word is there to avoid.
 func (c *conversation) listenFor(n nextTurn) time.Duration {
+	if n.longer != nil {
+		return max(n.longer.until.Sub(c.now()), longerLeast)
+	}
 	if n.followUp {
 		if d := wakeword.FollowUp(n.slot); d > 0 {
 			return d

@@ -77,6 +77,9 @@ type Home struct {
 	// id: entities as CameraButtons has them, ticked on the add-on's card on the setup page. One that is
 	// not here may show none.
 	AddonCameras map[string][]string `json:"addon_cameras,omitempty"`
+	// AddonListen is the most seconds each add-on may have the device listen on for after an answer
+	// (listen.longer), by its id, chosen on its card: addonapi.DefaultListenLimit for one not here.
+	AddonListen map[string]int `json:"addon_listen,omitempty"`
 
 	// Reolink is a Reolink NVR, Home Hub or camera read directly, for a device with no Home Assistant
 	// to proxy its cameras (feature/home/reolink.go). Its cameras join the list.
@@ -628,6 +631,25 @@ func (w HomeWriter) CameraButtons(camera string, buttons []CameraButton) error {
 			m = nil
 		}
 		c.Home.CameraButtons = m
+	})
+}
+
+// AddonListen sets the most seconds add-on id may have the device listen on for; 0 forgets its choice.
+func (w HomeWriter) AddonListen(id string, seconds int) error {
+	return w.st.Update(func(c *Config) {
+		m := maps.Clone(c.Home.AddonListen)
+		if seconds == 0 {
+			delete(m, id)
+		} else {
+			if m == nil {
+				m = map[string]int{}
+			}
+			m[id] = seconds
+		}
+		if len(m) == 0 {
+			m = nil
+		}
+		c.Home.AddonListen = m
 	})
 }
 

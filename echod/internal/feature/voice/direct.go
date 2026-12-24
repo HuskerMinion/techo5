@@ -128,7 +128,11 @@ func (d *direct) answer(ctx context.Context, pcm []byte) {
 		fail("intent-failed", errors.New("nothing to answer with"))
 		return
 	}
-	reply, err := Think(ctx, heard)
+	reply, err := Think(withLonger(ctx, func(l Longer) {
+		if ctx.Err() == nil {
+			d.post(event{kind: evLonger, longer: &l})
+		}
+	}), heard)
 	if ctx.Err() != nil {
 		return
 	}

@@ -1218,6 +1218,53 @@ func TestCameraViewVersion(t *testing.T) {
 	}
 }
 
+// listen.longer (listen1) runs on every device family, needs assistant and listen1, and is skipped by
+// devices built before listen1 rather than refusing the catalog.
+func TestListenLongerVersion(t *testing.T) {
+	list := func(change func(v *Version)) []byte {
+		c := valid()
+		a := meals()
+		v := &a.Versions[0]
+		v.Capabilities = append(v.Capabilities, addonapi.CapAssistant, addonapi.CapListenLonger)
+		v.Requires = append(v.Requires, addonapi.LevelAssistant1, addonapi.LevelListen1)
+		v.Assistant = &addonapi.Assistant{Commands: []addonapi.AssistantCommand{{Name: v.Commands[0], Description: "The next step."}}, Sends: "Nothing"}
+		if change != nil {
+			change(v)
+		}
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		return b
+	}
+	b := list(nil)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a listen.longer version: %v", err)
+	}
+	drop := func(s []string, x string) []string {
+		return slices.DeleteFunc(s, func(c string) bool { return c == x })
+	}
+	for name, change := range map[string]func(v *Version){
+		"no listen1":                    func(v *Version) { v.Requires = drop(v.Requires, addonapi.LevelListen1) },
+		"listen1 without listen.longer": func(v *Version) { v.Capabilities = drop(v.Capabilities, addonapi.CapListenLonger) },
+		"no assistant": func(v *Version) {
+			v.Capabilities, v.Requires, v.Assistant = drop(v.Capabilities, addonapi.CapAssistant), drop(v.Requires, addonapi.LevelAssistant1), nil
+		},
+	} {
+		if _, err := ParseKnown(list(change)); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelListen1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where listen1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where listen1 is unknown as %+v", a)
+	}
+}
+
 // sound.upload (upload1) runs on every device family, requires api1 and upload1, needs sound beside it,
 // and is skipped by devices built before upload1 rather than refusing the catalog.
 func TestSoundUploadVersion(t *testing.T) {

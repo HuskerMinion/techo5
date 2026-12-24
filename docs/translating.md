@@ -15,19 +15,19 @@ can be complete and still never have been looked at on a real screen.
 <!-- status:begin -->
 | Language | Strings | Coverage | Translated by | Tried on a device |
 |---|---:|---:|---|---|
-| English | 3285 | source | | |
-| Catalan (ca) | 3233 | 98% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
-| Dutch (nl) | 3232 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
-| French (fr) | 3233 | 98% | royto (#346) | Not yet |
-| Galician (gl) | 3233 | 98% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
-| German (de) | 3285 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
-| Italian (it) | 3233 | 98% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
-| Japanese (ja) | 3233 | 98% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
-| Polish (pl) | 3233 | 98% | Szaman | Echo Show 8 1st gen, v1.6.50 |
-| Romanian (ro) | 3233 | 98% |  | Echo Show 5 1st gen, v1.6.48 (local build) |
-| Spanish (es) | 3233 | 98% | KOPYk4T (#327), mactron254 (#608) | Echo Show 5 2nd gen, v1.6.12 (#327) |
-| Turkish (tr) | 3233 | 98% | senolsun (#349) | Not yet |
-| Valencian (ca-valencia) | 3233 | 98% | rubenzori86 | Echo Show 5 2nd gen, v1.6.47 (local build) |
+| English | 3290 | source | | |
+| Catalan (ca) | 3238 | 98% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
+| Dutch (nl) | 3237 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
+| French (fr) | 3238 | 98% | royto (#346) | Not yet |
+| Galician (gl) | 3238 | 98% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
+| German (de) | 3290 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
+| Italian (it) | 3238 | 98% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
+| Japanese (ja) | 3238 | 98% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
+| Polish (pl) | 3238 | 98% | Szaman | Echo Show 8 1st gen, v1.6.50 |
+| Romanian (ro) | 3238 | 98% |  | Echo Show 5 1st gen, v1.6.48 (local build) |
+| Spanish (es) | 3238 | 98% | KOPYk4T (#327), mactron254 (#608) | Echo Show 5 2nd gen, v1.6.12 (#327) |
+| Turkish (tr) | 3238 | 98% | senolsun (#349) | Not yet |
+| Valencian (ca-valencia) | 3238 | 98% | rubenzori86 | Echo Show 5 2nd gen, v1.6.47 (local build) |
 <!-- status:end -->
 
 The setup page's strings (the `web_` keys, new in #818) are a first pass in every language that has not
