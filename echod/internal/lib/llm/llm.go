@@ -63,6 +63,10 @@ type Client struct {
 // that does not reason, where llama.cpp's server and Ollama take or ignore it.
 var noReasoning sync.Map
 
+// noTemperature is the models, by endpoint and name, that refused a temperature: OpenAI's own reasoning
+// models take only their default.
+var noTemperature sync.Map
+
 // timeout is how long one answer may take: a model on a slow machine thinks for a while, but a voice
 // turn nobody answers for this long is over.
 const timeout = 60 * time.Second
@@ -104,7 +108,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool) (Messag
 		for k, v := range req {
 			withR[k] = v
 		}
-		m, status, err := c.post(ctx, withR)
+		m, status, err := c.ask(ctx, withR)
 		switch {
 		case status == http.StatusBadRequest && refusedReasoning(err):
 			noReasoning.Store(endpoint(c.Base), true)
@@ -115,8 +119,28 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool) (Messag
 			return m, err
 		}
 	}
-	m, _, err := c.post(ctx, req)
+	m, _, err := c.ask(ctx, req)
 	return m, err
+}
+
+// ask is post, without the temperature for a model that refuses one.
+func (c *Client) ask(ctx context.Context, req map[string]any) (Message, int, error) {
+	model := endpoint(c.Base) + " " + c.Model
+	if _, refused := noTemperature.Load(model); refused {
+		delete(req, "temperature")
+		return c.post(ctx, req)
+	}
+	m, status, err := c.post(ctx, req)
+	if status != http.StatusBadRequest || !strings.Contains(strings.ToLower(err.Error()), "temperature") {
+		return m, status, err
+	}
+	// Only an answer without it shows that it was the setting: an add-on's tool can have the word in its
+	// name, and a refusal of the tool names it.
+	delete(req, "temperature")
+	if m, status, err = c.post(ctx, req); err == nil {
+		noTemperature.Store(model, true)
+	}
+	return m, status, err
 }
 
 // refusedReasoning is whether a server's refusal is of the reasoning setting, not of the conversation
