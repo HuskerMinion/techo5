@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
@@ -94,6 +95,7 @@ func HasEngineCopy(store string) bool {
 
 // slotVolumesName is the store file a Dot 4 or 5 converted to TECHO5 only keeps: its Fire OS system
 // volume became TECHO5's second slot, so there is no Fire OS left to copy from (the adopt script exits 5).
+// Naming system_b alone, it leaves Fire OS in system_a.
 const slotVolumesName = "slot-volumes"
 
 // noFireOS remembers that the adopt script found no Fire OS on this unit (exit 5), until a restart.
@@ -105,8 +107,8 @@ func OwnFireOS() bool {
 	if !hasAdoptScript() || noFireOS.Load() {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(filepath.Clean(StoreDir), slotVolumesName))
-	return err != nil
+	b, err := os.ReadFile(filepath.Join(filepath.Clean(StoreDir), slotVolumesName))
+	return errors.Is(err, os.ErrNotExist) || strings.TrimSpace(string(b)) == "system_b"
 }
 
 // AdoptOwn copies Amazon's engine from the unit's own Fire OS with words besides Alexa (each once, as

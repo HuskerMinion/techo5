@@ -67,6 +67,10 @@ type CommandReply struct {
 	// Text is what the command says back, which Home Assistant may speak; or, with OK false, why it
 	// did not work.
 	Text string `json:"text,omitempty"`
+	// ListenSeconds asks the device to go on listening for this long, at most MaxListenSeconds, once this
+	// answer has been said (CapListenLonger). It counts only in the answer to a command the assistant
+	// called; anywhere else nothing is made of it.
+	ListenSeconds int `json:"listen_seconds,omitempty"`
 }
 
 // Fire is event.fire: esphome.techo5_addon on Home Assistant's bus, with the add-on's id, name and

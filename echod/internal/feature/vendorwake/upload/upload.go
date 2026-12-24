@@ -207,8 +207,7 @@ func BoardFor(layoutBoard string) (string, bool) {
 // helper and its launcher binary are present on a supported Echo board and the
 // board's device store is ready (on Dots, a real directory holding the
 // .techo5-store marker; on Shows and Spot, a writable /data store whose parent
-// directory exists). Unlike vendorwake.Offerable, it does not require the
-// Dot-only Fire OS adopt script or an already-adopted copy.
+// directory exists).
 func Offerable() bool {
 	if isPanel {
 		return false

@@ -24,11 +24,14 @@ func vendorWordFor(word string) wake.Model {
 }
 
 // vendorWords is the wake word Models the unit's own Amazon engine offers for the device's language:
-// every word its copy holds (vendorwake.OfferedWords).
+// every word its copy holds, and Alexa without one (vendorwake.OfferedWords).
 func vendorWords() []wake.Model {
 	var out []wake.Model
-	for _, w := range vendorwake.OfferedWords(vendorwake.StoreDir, vendorLocale()) {
-		out = append(out, vendorWordFor(w))
+	locale := vendorLocale()
+	for _, w := range vendorwake.OfferedWords(vendorwake.StoreDir, locale) {
+		m := vendorWordFor(w)
+		m.Phrase, m.NotSetUp = vendorwake.OfferedPhrase(vendorwake.StoreDir, locale, w)
+		out = append(out, m)
 	}
 	return out
 }

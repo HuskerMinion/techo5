@@ -16,7 +16,8 @@ import (
 func TestEveryCapabilityIsOrdinaryOrBold(t *testing.T) {
 	bold := []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen,
 		addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall, addonapi.CapLibraryRead,
-		addonapi.CapAssistant, addonapi.CapAnswerEntities, addonapi.CapAnswerControl, addonapi.CapCameraView}
+		addonapi.CapAssistant, addonapi.CapAnswerEntities, addonapi.CapAnswerControl, addonapi.CapCameraView,
+		addonapi.CapListenLonger}
 	for _, c := range addonapi.Capabilities {
 		if OrdinaryCapability(c) == slices.Contains(bold, c) {
 			t.Errorf("%s: ordinary %v, in the bold list %v", c, OrdinaryCapability(c), slices.Contains(bold, c))

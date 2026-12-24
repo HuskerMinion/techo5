@@ -9,6 +9,8 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 func TestSpeakerGainFormValidation(t *testing.T) {
@@ -68,5 +70,46 @@ func TestSpeakerAndVoiceSavesOnlyWhatChanged(t *testing.T) {
 
 	if to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "quiet": {"Sometimes"}, "was_quiet": {quiet[0]}}); to.Query().Get("problem") == "" {
 		t.Error("quiet hours took a choice that is not offered")
+	}
+}
+
+// Choosing a wake word that is not set up saves the rest of the form, says which word is used instead, and
+// the page shows that word as the one chosen.
+func TestSavingAWordNotSetUpSaysWhatIsHeardInstead(t *testing.T) {
+	f, c := in(t)
+	const alexa, nabu = "vendor_alexa", "okay_nabu"
+	wake.Lib().SetVendorWords([]wake.Model{{ID: alexa, Phrase: "Alexa (Amazon, not set up)", NotSetUp: true}, {ID: nabu, Phrase: "Okay Nabu"}})
+	t.Cleanup(func() { wake.Lib().SetVendorWords(nil) })
+	voice.Get().OnWakeWord(func([]string) []string { return []string{nabu} }, nil)
+	const hint, chosen = "listens to Okay Nabu for now", `<option value="okay_nabu" selected>`
+
+	to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"},
+		"wakeword": {alexa}, "was_wakeword": {"hey_jarvis"},
+		"dnd": {"yes"}, "was_dnd": {"false"}})
+	page := get(f, "/setup?"+to.RawQuery, c).Body.String()
+	for _, want := range []string{"Saved. ", hint, chosen} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page after saving does not have %q", want)
+		}
+	}
+	if !config.Get().Home.DoNotDisturb {
+		t.Error("do not disturb did not turn on")
+	}
+
+	// Saved while the engine was still there: the page shows the word heard, and saving something else
+	// leaves the saved word, which loads once the engine is back.
+	if err := config.Set().Wake(0).Choice(alexa, ""); err != nil {
+		t.Fatal(err)
+	}
+	if page = get(f, "/setup?tab=sound", c).Body.String(); !strings.Contains(page, chosen) {
+		t.Error("the page does not show the word that is heard")
+	}
+	to = post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"},
+		"wakeword": {nabu}, "was_wakeword": {nabu}, "dnd": {}, "was_dnd": {"true"}})
+	if page = get(f, "/setup?"+to.RawQuery, c).Body.String(); strings.Contains(page, hint) {
+		t.Error("saving something else speaks of the wake word")
+	}
+	if got := config.Get().Wake.Slot(0).ID; got != alexa {
+		t.Errorf("saving something else left the wake word %q, want %q", got, alexa)
 	}
 }

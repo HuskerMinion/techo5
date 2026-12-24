@@ -253,13 +253,16 @@ func (h *Host) Close(id string) { h.srv.Close(id) }
 // Updated is an add-on update that has committed (after its trial passed, or while stopped). If
 // the new version no longer holds wake.detect, any saved wake word slots owned by it are cleared; if it
 // no longer holds sound.upload, the sounds uploaded for it are deleted; if it no longer holds camera.view,
-// the cameras ticked for it are taken away.
+// the cameras ticked for it are taken away; if it no longer holds listen.longer, how long it may is forgotten.
 func (h *Host) Updated(g addons.APIGrant) {
 	if !has(g.Capabilities(), addonapi.CapWakeDetect) {
 		h.wakeClearSaved(g.ID)
 	}
 	if !has(g.Capabilities(), addonapi.CapCameraView) {
 		h.cameraForget(g.ID)
+	}
+	if !has(g.Capabilities(), addonapi.CapListenLonger) {
+		listenForget(g.ID)
 	}
 	h.dropUploads(g)
 }
@@ -279,6 +282,7 @@ func (h *Host) Removed(id string) {
 	h.mu.Unlock()
 	h.dropTrack(id)
 	h.cameraForget(id)
+	listenForget(id)
 	if hasScreen() {
 		// Its folders are the owner's choice for it alone: a later install starts without them.
 		if err := libraries.Get().UnassignAddon(id); err != nil {

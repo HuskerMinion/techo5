@@ -91,6 +91,9 @@ var urlUnreachable atomic.Bool
 // askReconnect has Home Assistant connect again once the device is idle; a test has its own.
 var askReconnect = func() { wakeword.ReconnectWhenIdle() }
 
+// reconnectNow does it at once if the device is idle; a test has its own.
+var reconnectNow = func() { wakeword.ReconnectNow() }
+
 // replyURLFailed is a reply fetched from its url once it was written that failed before any audio:
 // replies are asked for over the API from the next connection, which is had once the device is idle.
 // Once until restart. Where replies play on another player, the stream would not reach it and is not
@@ -518,13 +521,15 @@ func (v *Voice) Replying() bool { return v.turn.Phase() == phaseReplying }
 
 // Listening reports whether a voice turn is currently listening to the microphone. While listening,
 // a reported add-on wake word is part of the user's command and is ignored rather than interrupting.
-func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening }
+// Not longer listening (longer.go), which one takes over.
+func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening && !v.turn.inLonger.Load() }
 
 // Interruptible reports whether a wake word heard now takes the turn over: thinking or replying. While
-// listening, one is part of what is being said and is ignored (conversation.start).
+// listening, one is part of what is being said and is ignored (conversation.start), but in longer
+// listening.
 func (v *Voice) Interruptible() bool {
 	p := v.turn.Phase()
-	return p == phaseThinking || p == phaseReplying
+	return p == phaseThinking || p == phaseReplying || (p == phaseListening && v.turn.inLonger.Load())
 }
 
 // Cancel stops a turn that is running, for a gesture that turned out to mean something else: the
@@ -780,7 +785,15 @@ func (v *Voice) OnWakeWord(load func(ids []string) []string, selected func()) {
 	v.vs.OnSetActiveWakeWords = func(ids []string) {
 		v.wakeSelectMu.Lock()
 		v.applyWakeWordSelectionLocked(ids, load, false)
+		running := v.ActiveWakeWords()
 		v.wakeSelectMu.Unlock()
+		// Another word took the place of one that is not set up. Home Assistant shows "No wake word" for
+		// that until it asks again. home-assistant/core#192714 or home-assistant/core#188435 should fix it
+		// there: once the oldest Home Assistant we support has either, this block, wakeword.ReconnectNow
+		// and idleReconnect.now can go.
+		if len(running) > 0 && !slices.Contains(ids, running[0]) {
+			reconnectNow()
+		}
 		warnRepeatedWord()
 		if selected != nil {
 			selected()

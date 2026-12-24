@@ -76,7 +76,7 @@ func (d *Display) photoHideScene(now time.Time, keep bool) *photoHideView {
 // openPhotoHide opens the hide sheet for the photo at (x, y) when a slideshow photo is taking holds.
 func (d *Display) openPhotoHide(x, y int) bool {
 	d.mu.Lock()
-	ok := d.photoHolds && d.photoHide == nil && pageIdle(d.view.Phase)
+	ok := d.photoHolds && d.photoHide == nil && d.viewIdleLocked()
 	r := d.r
 	d.mu.Unlock()
 	if !ok {

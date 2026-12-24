@@ -388,6 +388,8 @@ func KeepOwn(c *Config, from Config) {
 	c.Home.CameraButtons = from.Home.CameraButtons
 	// Which cameras an add-on may show and take pictures from is agreed to on this device alone.
 	c.Home.AddonCameras = from.Home.AddonCameras
+	// And how long one may have it listen on.
+	c.Home.AddonListen = from.Home.AddonListen
 	// What may listen during a call or end one by voice: the wake word let through, its answer sent up
 	// the call, the far end played under it, and the hang-up word.
 	c.Home.CallWake, c.Home.CallReplies, c.Home.CallUnderlay = from.Home.CallWake, from.Home.CallReplies, from.Home.CallUnderlay

@@ -2207,7 +2207,9 @@ so you bring the file.
 ([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
 
 **Echo Shows and the Echo Spot** (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) need a file from you.
-So does a Dot that no longer has Fire OS.
+So does a Dot that no longer has Fire OS. Until the engine is on the device, the choice reads
+**Alexa (Amazon, not set up)**. Pick it once the engine is there. Before that the device listens for its
+other wake word instead, or for **Okay Nabu**, and **Wake word problem** says what is missing.
 
 #### Getting the engine onto a Show or Spot
 
@@ -3950,6 +3952,13 @@ Some add-ons can show a camera on the screen and take still pictures from it. Ti
 under **Cameras** on the add-on's card. Every camera on the device's list is there, and none is ticked at
 first. The add-on's name is on the screen the whole time, and a tap closes the camera. There is no time
 limit, so an add-on can keep a camera up for as long as you want to watch it.
+
+Some add-ons can have the device listen on after an answer, so you can say "next" without the wake word. Set
+the longest time under **Listening on** on the add-on's card: 20 to 90 seconds, 30 at first. The screen
+shows the add-on's name and the time left. Say "stop" or tap that sign to end it. With
+direct voice it goes on for as long as you keep asking. Realtime voice needs the wake word again after 5
+minutes, and counts its minutes while it waits. Nothing is sent until somebody speaks, but then anybody
+talking near the device is heard, not only you. It doesn't work with Home Assistant's own voice assistant.
 
 An add-on is a program on the device, so TECHO5 trusts it as it trusts itself: a video it sends to the
 device's own DLNA renderer plays without the question on the screen, for example. That is what "access

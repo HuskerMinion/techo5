@@ -15,8 +15,8 @@ import (
 // The words of the unit's own Amazon engine are the keyword folders its Fire OS holds (ALEXA, AMAZON,
 // COMPUTER, ECHO, and on some Shows more), each a model set of its own with its own STOP. TECHO5 ships
 // none of them: a word is offered only once a copy of it is in the store, taken from the unit's own Fire
-// OS, its backup or the owner's update file (owner, 2026-12-18), except Alexa on the Dots, which the Dot
-// copies from its own Fire OS when chosen (Offerable).
+// OS, its backup or the owner's update file (owner, 2026-12-18), except Alexa, which is always offered: a Dot
+// copies it from its own Fire OS when chosen, and a unit that cannot says so in its name (OfferedPhrase).
 
 // wordPrefix is wake.VendorPrefix; this package stays free of lib/wake (and TFLite) for vendorwake-exec.
 const wordPrefix = "vendor_"
@@ -200,7 +200,7 @@ func WordLocale(store, active, word string) string {
 }
 
 // OfferedWords is the words the store offers for the device's locale: those held for it, and those held
-// for en-US only. On a Dot (with the adopt script) Alexa is offered before any copy, as before.
+// for en-US only. Alexa is offered before any copy too (OfferedPhrase says when it still needs one).
 func OfferedWords(store, locale string) []string {
 	words := AdoptedWords(store, Locale)
 	if locale != "" && locale != Locale {
@@ -210,9 +210,19 @@ func OfferedWords(store, locale string) []string {
 			}
 		}
 	}
-	if hasAdoptScript() && !slices.Contains(words, wordKeyword) {
+	if !slices.Contains(words, wordKeyword) {
 		words = append(words, wordKeyword)
 	}
 	slices.Sort(words)
 	return words
+}
+
+// OfferedPhrase is how the wake word choice shows an offered word, and whether it is not set up: no copy
+// of it in the store, and no Fire OS to copy it from, so the owner has to bring a file (the setup page).
+func OfferedPhrase(store, locale, word string) (phrase string, notSetUp bool) {
+	phrase = PhraseFor(word)
+	if WordLocale(store, locale, word) != "" || OwnFireOS() {
+		return phrase, false
+	}
+	return strings.TrimSuffix(phrase, "'s engine)") + ", not set up)", true
 }

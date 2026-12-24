@@ -183,6 +183,7 @@ type rtTurn struct {
 	tools  map[string]mcp.Tool
 	token  string // Home Assistant's, for its tools' calls
 	cap    *time.Timer
+	ends   time.Time // when cap ends it
 	saying strings.Builder
 	spoke  bool // audio of the answer has gone to the reply
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
@@ -288,6 +289,16 @@ func (r *rtBackend) resume(gen int) error {
 	return r.startFrom(gen)
 }
 
+// remaining is how long the open session may still run, zero with none.
+func (r *rtBackend) remaining() time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.turn == nil {
+		return 0
+	}
+	return max(r.turn.ends.Sub(r.now()), 0)
+}
+
 // open dials turn gen's session, gathering its tools first, and holds it to the turn's time.
 func (r *rtBackend) open(gen int) {
 	rc := config.Get().Realtime
@@ -344,6 +355,7 @@ func (r *rtBackend) open(gen int) {
 	}
 	t.sess, t.at, t.day = sess, r.now(), nowtext.Day(told)
 	limit := min(realtimeTurn, time.Duration(rc.SecondsLeft(t.at))*time.Second)
+	t.ends = t.at.Add(limit)
 	t.cap = time.AfterFunc(limit, func() {
 		r.mu.Lock()
 		stale := r.gen != gen
@@ -676,7 +688,12 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 				from := r.now()
 				ctx, cancel := context.WithTimeout(context.Background(), haToolWait+addonLate)
 				defer cancel()
-				out, failed := run(ctx)
+				out, failed := run(withLonger(ctx, func(l Longer) {
+					// Not from an answer that came too late to be said with this turn's.
+					if r.now().Sub(from) < haToolWait {
+						r.postFor(t, event{kind: evLonger, longer: &l})
+					}
+				}))
 				done <- toolAnswer{out: out, failed: failed, took: r.now().Sub(from)}
 			})
 			return r.await(t, addonTool, name, args, done)

@@ -576,9 +576,8 @@ func (d *Detect) selected() {
 func (d *Detect) Name() string { return "wake" }
 
 func (d *Detect) Start(ctx context.Context) error {
-	// The unit's own Amazon engine is offered where the image can run it (the Dots, and the Shows
-	// and Spot once a copy has been adopted), before the saved choices load, so a unit that chose
-	// it gets it back after a restart.
+	// The unit's own Amazon engine is offered where the image can run it, before the saved choices
+	// load, so a unit that chose it gets it back after a restart.
 	vendorwake.TECHO5Build = layout.VersionString()
 	if vendorwake.Offerable() {
 		d.library().SetVendorWords(vendorWords())
@@ -618,6 +617,10 @@ func (d *Detect) load(ids []string) []string {
 	d.dropMu.Lock()
 	d.vendorOff = nil
 	d.dropMu.Unlock()
+	// A copy of that engine made from a shell is found now, not at the next connection.
+	if vendorwake.Offerable() {
+		d.library().SetVendorWords(vendorWords())
+	}
 	return d.loadLocked(ids)
 }
 
@@ -855,17 +858,36 @@ func (d *Detect) library() *wake.Library {
 // rather than a list captured at boot. This is where a new word arrives.
 func (d *Detect) loadLocked(ids []string) []string { return d.loadFrom(ids, d.library().Ensure) }
 
+// withoutNotSetUp is the selection without the words that are not set up, and why each is left out. They
+// go before the slots are filled, so the other word takes the first one; with no other word the fallback
+// listens, so the device is not left deaf.
+func withoutNotSetUp(ids []string, models []wake.Model) (left, problems []string) {
+	for slot, id := range ids {
+		if m, ok := wake.Find(models, id); ok && m.NotSetUp {
+			problems = append(problems, fmt.Sprintf("Wake word %d (%s): %s", slot+1, id, vendorwake.ErrNotSetUp))
+			continue
+		}
+		left = append(left, id)
+	}
+	if len(problems) > 0 && len(left) == 0 {
+		if m, ok := wake.Fallback(models, nil); ok {
+			left = []string{m.ID}
+		}
+	}
+	return left, problems
+}
+
 // loadFrom is loadLocked with the models resolved by resolve: Ensure, which downloads, or OnDisk, which
 // does not.
 func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []string {
-	d.asked = slices.Clone(ids)
 	d.busy.begin()
 
 	models := resolve(ids)
+	ids, problems := withoutNotSetUp(ids, models)
+	d.asked = ids
 
 	var accepted []string
 	var loaded []int
-	var problems []string
 	var addonLoaded [wakeword.Slots]*wake.Model
 	for slot := range wakeword.Slots {
 		if slot >= len(ids) || ids[slot] == "" {
