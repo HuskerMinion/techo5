@@ -29,7 +29,8 @@ import (
 //   - Not in quiet hours, with Do not disturb on, in a call, while something rings, or muted, and it ends
 //     when one of those begins.
 //   - What the microphones hear is kept here, a few seconds of it, until somebody speaks: a quiet kitchen
-//     sends nothing to the voice service. What was not speech after all goes on being listened after.
+//     sends nothing to the voice service. What was not speech after all goes on being listened after:
+//     no words, or on direct voice a word written for a thud (onlyNoise, endpoint.Voiced).
 //   - "Stop" or "thank you" ends it at once, and the wake word takes it over: it opens a turn of its own.
 //
 // The screen says whose it is and how long is left (State.Longer, State.Until).
@@ -301,6 +302,14 @@ func (c *conversation) startLonger(slot int, hold time.Duration, begin func() er
 	ctx, cancel := context.WithCancel(context.Background())
 	c.stopAudio = cancel
 	id, be := c.turn.ID(), c.be
+	if d, ok := be.(*direct); ok {
+		start := begin
+		begin = func() error {
+			err := start()
+			d.doubtNoise()
+			return err
+		}
+	}
 	listened := phone.Get().TurnListening()
 	streams.Add(1)
 	go func() {

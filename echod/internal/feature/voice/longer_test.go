@@ -343,6 +343,24 @@ func TestLongerListeningGoesOnAndStops(t *testing.T) {
 	}
 }
 
+// A thud that speech-to-text writes "Yeah." for is listened past and never answered (a Show 8,
+// 2026-12-24); the same word in a voice is.
+func TestLongerListeningTakesAThudForNothing(t *testing.T) {
+	g := newLongRig(t)
+	g.says = []string{"Yeah.", "Yeah."}
+	c := g.c
+	g.played(60 * time.Second)
+	until := c.shown.Until
+	thud := room(300*time.Millisecond, 1500)
+	g.say(t, room(5*time.Second, 60), thud, room(3*time.Second, 60))
+	g.run(t, func() bool { opened, _, _ := g.state(); return opened == 2 && c.phase == phaseListening })
+	if _, _, asked := g.state(); asked != 0 || !c.shown.Until.Equal(until) {
+		t.Errorf("a thud: asked %d times, until %v, want %v", asked, c.shown.Until, until)
+	}
+	g.say(t, room(5*time.Second, 60), toneFor(400*time.Millisecond, 1500), room(3*time.Second, 60))
+	g.run(t, func() bool { _, _, asked := g.state(); return asked == 1 })
+}
+
 // "Next" for as long as the recipe lasts: the five minutes are from the last thing heard, not the wake word.
 func TestLongerListeningGoesOnWhileAsked(t *testing.T) {
 	g := newLongRig(t)

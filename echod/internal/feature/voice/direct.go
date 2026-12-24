@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wyoming"
 )
@@ -47,6 +49,8 @@ type direct struct {
 	pcm    []byte
 	cancel context.CancelFunc
 	ctx    context.Context
+	// unasked is a turn of longer listening: no wake word says that somebody speaks (doubtNoise).
+	unasked bool
 }
 
 func newDirect(post func(event)) *direct { return &direct{post: post} }
@@ -63,7 +67,16 @@ func (d *direct) Start(string) error {
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.pcm = d.pcm[:0]
+	d.unasked = false
 	return nil
+}
+
+// doubtNoise has the open turn take a word that speech-to-text also writes for noise ("yeah") for
+// nothing, unless there is a voice in what was heard.
+func (d *direct) doubtNoise() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.unasked = true
 }
 
 func (d *direct) Audio(frame []byte) error {
@@ -81,7 +94,7 @@ func (d *direct) Audio(frame []byte) error {
 func (d *direct) End() error {
 	d.mu.Lock()
 	ctx := d.ctx
-	pcm := append([]byte(nil), d.pcm...)
+	pcm, unasked := append([]byte(nil), d.pcm...), d.unasked
 	d.pcm = d.pcm[:0]
 	d.mu.Unlock()
 	if ctx == nil {
@@ -90,7 +103,7 @@ func (d *direct) End() error {
 	d.answering.Add(1)
 	safe.Go("direct turn", func() {
 		defer d.answering.Done()
-		d.answer(ctx, pcm)
+		d.answer(ctx, pcm, unasked)
 	})
 	return nil
 }
@@ -108,7 +121,7 @@ func (d *direct) Stop() error {
 
 // answer runs the three steps and reports each the way Home Assistant's pipeline events are
 // reported, so the conversation cannot tell the two apart.
-func (d *direct) answer(ctx context.Context, pcm []byte) {
+func (d *direct) answer(ctx context.Context, pcm []byte, unasked bool) {
 	b := config.Get().Brain
 	fail := func(code string, err error) {
 		if ctx.Err() == nil {
@@ -123,6 +136,10 @@ func (d *direct) answer(ctx context.Context, pcm []byte) {
 		return
 	}
 	heard = strings.TrimSpace(heard)
+	if unasked && onlyNoise(heard) && !endpoint.Voiced(samples(pcm)) {
+		slog.Info("heard a word in what is no voice, taken for noise", "text", activity.Said(heard))
+		heard = ""
+	}
 	heardAt := time.Since(start)
 	d.post(event{kind: evHeard, text: heard})
 	if heard == "" {
