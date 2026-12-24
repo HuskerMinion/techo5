@@ -886,7 +886,8 @@ t5_wifi_seen() {
 # Only to a radio a scan has just seen (t5_wifi_seen): the supplicant joins from its newest scan alone. Told
 # to move to one that scan missed, it gave up a good link, joined nothing for 30 s, and on the way back an
 # Echo Show 5 (1st gen) took a farther radio that passed almost no traffic (2026-12-23). A radio not seen is left for
-# five minutes and the link is not touched.
+# five minutes and the link is not touched. Nor is it when that scan changed the choice: an Echo Show 5 (2nd
+# gen) had just moved itself to the 5 GHz radio at -35 dBm when it was sent to one at -59 (2026-12-24).
 #
 # A pin outlives the channel it was made for: a router on automatic channels moves its 5 GHz radio
 # (radar on a DFS channel, a channel scan), and a supplicant pinned to the old channel never finds it
@@ -976,6 +977,16 @@ t5_wifi_prefer5() {
 	if ! t5_wifi_seen "$bss"; then
 		log "wifi: a new scan does not see $target MHz; staying on $freq MHz"
 		echo $((now + 300)) > /run/techo5/prefer5-after
+		return 0
+	fi
+	# The scan can change what the choice was made on: the supplicant moves by itself on a new one, and a
+	# radio the old list did not have can be the better one. Then it is chosen again at the next check.
+	on=$(iw dev wlan0 link 2>/dev/null | sed -n 's/.*freq: \([0-9]*\).*/\1/p')
+	more=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" -v b="$bss" '
+		NR>1 && $5 == s && ($2 > 4000) == (f > 4000) {if ($1 == b) {mine = $3; got = 1} if (top == "" || $3 > top) top = $3}
+		END {if (got) print top - mine}')
+	if [ "${on%%.*}" != "$freq" ] || [ "${more:-$step}" -ge "$step" ]; then
+		log "wifi: the new scan changed the choice of $target MHz; now on ${on:-no} MHz, looking again in a minute"
 		return 0
 	fi
 
