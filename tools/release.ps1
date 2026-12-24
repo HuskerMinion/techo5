@@ -166,7 +166,13 @@ param(
     [string]$AddonCatalog = '',
     # Passed on to sign-catalog.ps1 as -FirstFormat2: the one release whose catalog signing first
     # publishes catalog-v2.json beside catalog.json. Refused there once catalog-v2.json is published.
-    [switch]$FirstFormat2Catalog
+    [switch]$FirstFormat2Catalog,
+    # Ship a root filesystem although the Tailscale check (tools/check-tailscale-pin.py) says stop: the
+    # pinned version is two or more stable series behind Tailscale's latest, a Tailscale security
+    # bulletin is newer than the pinned release while a newer release is out, the check could not reach
+    # GitHub or tailscale.com, or an image's tailscaled is not a build of the pinned version. Each
+    # reason is printed as overridden.
+    [switch]$AllowStaleTailscale
 )
 $ErrorActionPreference = 'Stop'
 if (-not $ThirdPartySources -or -not (Test-Path $ThirdPartySources)) {
@@ -532,6 +538,19 @@ foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cr
         throw "$t has no Tailscale, or not its license: build bin/tailscaled-arm64 with tools/linux/build-tailscaled.sh"
     }
 }
+# A device gets a newer tailscaled only with a release, so a release does not ship one that has fallen
+# behind (tools/check-tailscale-pin.py): the version tools/linux/build-tailscaled.sh pins against
+# Tailscale's latest release and its security bulletins, and with -Binary, that an image's tailscaled is
+# a build of the pinned version. -AllowStaleTailscale ships anyway.
+function Test-TailscalePin([string[]]$Binary = @()) {
+    $a = @((Join-Path $PSScriptRoot 'check-tailscale-pin.py'))
+    if ($AllowStaleTailscale) { $a += '--allow-stale' }
+    if ($Binary) { $a += '--stamp-only' }
+    foreach ($f in $Binary) { $a += @('--binary', $f) }
+    python -I @a | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw 'the Tailscale in this release is behind, or could not be checked (check-tailscale-pin.py): bump tools/linux/build-tailscaled.sh and rebuild, or pass -AllowStaleTailscale' }
+}
+if (@($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs) | Where-Object { $_ }) { Test-TailscalePin }
 # And the same build of each of these in every image, as with ffmpeg64.
 foreach ($b in 'tailscaled', 'techo5-shairport-sync', 'techo5-nqptp') {
     $sums = @(foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) {
@@ -540,6 +559,7 @@ foreach ($b in 'tailscaled', 'techo5-shairport-sync', 'techo5-nqptp') {
         try {
             & tar -xzf $t -C $d ./usr/local/bin/$b
             if ($LASTEXITCODE -ne 0) { throw "${t}: usr/local/bin/$b could not be read" }
+            if ($b -eq 'tailscaled') { Test-TailscalePin -Binary (Join-Path $d "usr/local/bin/$b") }
             (Get-FileHash -Algorithm SHA256 (Join-Path $d "usr/local/bin/$b")).Hash.ToLower()
         } finally { Remove-Item -Recurse -Force $d }
     })
