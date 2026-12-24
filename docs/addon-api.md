@@ -137,6 +137,10 @@ listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). Th
 `voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
+An update that adds only commands, entities, `ha_read` entries or capabilities not in bold can be installed
+from Home Assistant. The whole list must fit in its release summary, 255 characters. Anything else new
+needs the setup page.
+
 ### Commands
 
 Each has a name (lowercase letters, digits and underscores, starting with a letter, at most 32) and
@@ -250,7 +254,7 @@ device's page. `techo5-addon-fake` prints the page its `addon.json` asks for whe
 (`light.example`) or one attribute of an entity (`weather.example:temperature`). Whole domains and
 wildcards are not allowed. `access_token`, `entity_picture` and `entity_picture_local` are never read,
 because they carry a token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
-no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again. For `ha_read` alone, Install from Home Assistant agrees to the new entities (the update's release summary lists them first), unless the add-on has `ha_call` actions: an action may act on any entity the add-on reads, so for such an add-on a new entity to read always needs the setup page, as does an update that adds an `ha_call` action or anything else.
+no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again. Install from Home Assistant agrees to new `ha_read` entries (the update's release summary lists them first), unless the add-on has `ha_call` actions: an action may act on any entity the add-on reads, so for such an add-on a new entity to read always needs the setup page, as does any new `ha_call` action.
 
 ```json
 "capabilities": ["ha.read", "ha.call"],

@@ -1387,6 +1387,19 @@ func (a Asks) OnlyHARead(before Asks) bool {
 	return len(a.More(before)) > 0 && len(rest.More(before)) == 0
 }
 
+// OnlyOrdinary is whether everything a asks beyond what was agreed to in before is ordinary: at least one
+// new command, entity, Home Assistant entity to read or capability that ordinary says is one, and
+// nothing else new. As in OnlyHARead, a new read does not count for an add-on that may call actions.
+func (a Asks) OnlyOrdinary(before Asks, ordinary func(capability string) bool) bool {
+	if len(a.HACall) > 0 && len((Asks{HARead: a.HARead}).More(before)) > 0 {
+		return false
+	}
+	rest := a
+	rest.Commands, rest.Entities, rest.HARead = nil, nil, nil
+	rest.Capabilities = slices.DeleteFunc(slices.Clone(a.Capabilities), ordinary)
+	return len(a.More(before)) > 0 && len(rest.More(before)) == 0
+}
+
 // Same is whether two lists of ports open the same ports, in any order.
 func Same(a, b []Port) bool {
 	if len(a) != len(b) {

@@ -88,61 +88,9 @@ func addonsAsk(w http.ResponseWriter, v catalog.Version, files []catalog.File, a
 	fmt.Fprintf(w, `<li>%s</li></ul>`, trf("web_addons_uses_d_d", v.MemoryMB+v.TmpMB, v.DiskMB))
 }
 
-// capabilityLines are the keys of what each capability of the add-on API says on the consent screen,
-// word for word: what the daemon lets an add-on with it do, and nothing it does not. The words are in
-// the screen's catalogs (lib/locale, web_addon_cap_ and the capability), so the consent screen is in
-// the page's language; the %s in two is the list of what the add-on declares, as its catalog entry
-// pins it, and is never translated. Each capability has a line; a test holds every one of
-// pkg/addonapi's to having one, and its key to having English words. A new capability is a line here
-// and its English in lib/locale/text.go.
-var capabilityLines = map[string]string{
-	addonapi.CapCommands:         "web_addon_cap_commands",
-	addonapi.CapAssistant:        "web_addon_cap_assistant",
-	addonapi.CapEvents:           "web_addon_cap_events",
-	addonapi.CapSpeak:            "web_addon_cap_speak",
-	addonapi.CapSound:            "web_addon_cap_sound",
-	addonapi.CapSoundTone:        "web_addon_cap_sound_tone",
-	addonapi.CapVolumeSet:        "web_addon_cap_volume_set",
-	addonapi.CapButtonsClaim:     "web_addon_cap_buttons_claim",
-	addonapi.CapTimers:           "web_addon_cap_timers",
-	addonapi.CapKeepAwake:        "web_addon_cap_keepawake",
-	addonapi.CapSettings:         "web_addon_cap_settings",
-	addonapi.CapEntities:         "web_addon_cap_entities",
-	addonapi.CapMedia:            "web_addon_cap_media",
-	addonapi.CapRadioControl:     "web_addon_cap_radio_control",
-	addonapi.CapAudioPlay:        "web_addon_cap_audio_play",
-	addonapi.CapNowPlaying:       "web_addon_cap_nowplaying",
-	addonapi.CapScreen:           "web_addon_cap_screen",
-	addonapi.CapScreenHold:       "web_addon_cap_screen_hold",
-	addonapi.CapScreenFull:       "web_addon_cap_screen_full",
-	addonapi.CapScreenFace:       "web_addon_cap_screen_face",
-	addonapi.CapScreenStandIn:    "web_addon_cap_screen_standin",
-	addonapi.CapPanel:            "web_addon_cap_panel",
-	addonapi.CapVideoStream:      "web_addon_cap_video_stream",
-	addonapi.CapTurnStyle:        "web_addon_cap_turn_style",
-	addonapi.CapScreenSkin:       "web_addon_cap_screen_skin",
-	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
-	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
-	addonapi.CapAnswerEntities:   "web_addon_cap_answer_entities",
-	addonapi.CapAnswerControl:    "web_addon_cap_answer_control",
-	addonapi.CapMicListen:        "web_addon_cap_mic_listen",
-	addonapi.CapWakeDetect:       "web_addon_cap_wake_detect",
-	addonapi.CapHARead:           "web_addon_cap_ha_read",
-	addonapi.CapHACall:           "web_addon_cap_ha_call",
-	addonapi.CapLibraryRead:      "web_addon_cap_library_read",
-	addonapi.CapButtons:          "web_addon_cap_buttons",
-	addonapi.CapDeviceState:      "web_addon_cap_device_state",
-	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
-	addonapi.CapWeatherRead:      "web_addon_cap_weather_read",
-	addonapi.CapCalendarRead:     "web_addon_cap_calendar_read",
-	addonapi.CapSoundUpload:      "web_addon_cap_sound_upload",
-}
-
-// boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
-// add-on have reaches past the device (the words said to it, and the rest of the home through Home
-// Assistant, or the AI service the assistant uses) or locks the device's screen, and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapAnswerEntities, addonapi.CapAnswerControl, addonapi.CapMicListen, addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall,
-	addonapi.CapLibraryRead, addonapi.CapAssistant}
+// capabilityLines are the keys of what each capability says on the consent screen. They live in
+// feature/addons, which says the same words in the summary Home Assistant shows.
+var capabilityLines = addons.CapabilityLines
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -247,7 +195,7 @@ func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 			continue
 		}
 		line := html.EscapeString(capabilityLine(c, v))
-		if slices.Contains(boldCapabilities, c) {
+		if !addons.OrdinaryCapability(c) {
 			line = "<strong>" + line + "</strong>"
 		}
 		fmt.Fprintf(w, `<li>%s</li>`, line)

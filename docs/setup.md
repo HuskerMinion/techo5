@@ -3830,12 +3830,21 @@ Installing is only possible on the setup page, behind its Allow on the device (o
 a Dot), never from Home Assistant, a voice command or the screen, so the warning is always seen. An
 update that asks for more than the version before (a new port, root, or an extra file that is new or
 changed) shows the warning and the box again. Home Assistant gets an **update** entity for each installed add-on, like the firmware's: it can
-install an update from there when the update asks for nothing new, or only for more Home Assistant
-entities to read (`ha_read`): its release summary lists them ("New in this version: ...") before you press Install,
-and Install there agrees to them. That is never so for an add-on that may call Home Assistant actions, since
-an action may act on any entity the add-on reads: its new entities need the setup page. An update that asks for anything else new (a port, root, a command,
-a capability, an action, an extra file) says in its summary what is new and to use the setup page,
-where the warning and the box are. If the listing changes between the summary and the press, the
+install an update from there when the update asks for nothing new, or only for ordinary things: a
+command, an entity, a Home Assistant entity to read (`ha_read`), or a capability whose line on the setup
+page is not in bold. The release summary lists all of it ("New in this version: ...") before you press
+Install, and Install there agrees to it. An automation that installs updates agrees to it too, with
+nobody reading the list.
+
+These always need the setup page, where the warning and the box are:
+
+- a capability in bold, a Home Assistant action, or a library folder
+- a port, root, or a new or changed extra file
+- a new entity to read, for an add-on that may call Home Assistant actions: an action may act on any
+  entity the add-on reads
+- a list too long for the summary, which holds 255 characters
+
+The summary then says to use the setup page. If the listing changes between the summary and the press, the
 install is refused and the summary is asked for again.
 
 How the device runs them:

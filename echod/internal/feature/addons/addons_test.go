@@ -931,7 +931,7 @@ func haReadRig(t *testing.T, extra func(v *catalog.Version)) *rig {
 func TestAnUpdateAddingOnlyHAReadsInstallsFromHomeAssistant(t *testing.T) {
 	r := haReadRig(t, nil)
 	s := r.state("techo5-plex")
-	if s.Update == nil || !s.Update.HAReadOnly || len(s.Update.More) != 1 {
+	if s.Update == nil || !s.Update.ByHA || len(s.Update.More) != 1 {
 		t.Fatalf("offered: %+v", s.Update)
 	}
 	st := entityState(s)
@@ -978,7 +978,7 @@ func TestAnUpdateAddingHAReadsAndMoreIsRefusedFromHomeAssistant(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := haReadRig(t, extra)
 			s := r.state("techo5-plex")
-			if s.Update == nil || s.Update.HAReadOnly || len(s.Update.More) < 2 {
+			if s.Update == nil || s.Update.ByHA || len(s.Update.More) < 2 {
 				t.Fatalf("offered: %+v", s.Update)
 			}
 			st := entityState(s)
@@ -1026,7 +1026,7 @@ func TestTheReleaseSummaryFitsWhatHomeAssistantKeeps(t *testing.T) {
 		more = append(more, fmt.Sprintf("reading input_text.techo5_weather_hourly_%d from Home Assistant", i))
 	}
 	for _, only := range []bool{true, false} {
-		s := Status{Name: "Live Weather", Version: "0.1.0", Update: &Offer{Version: "0.2.0", More: more, OnlyReads: only}}
+		s := Status{Name: "Live Weather", Version: "0.1.0", Update: &Offer{Version: "0.2.0", More: more, Ordinary: only, OnlyReads: only}}
 		got := entityState(s).ReleaseSummary
 		if n := len([]rune(got)); n == 0 || n > 255 {
 			t.Errorf("summary of %d characters: %q", n, got)
@@ -1043,7 +1043,7 @@ func TestAnUpdateWithManyNewHAReadsIsRefusedFromHomeAssistant(t *testing.T) {
 		}
 	})
 	s := r.state("techo5-plex")
-	if s.Update == nil || s.Update.HAReadOnly || len(s.Update.More) != 10 {
+	if s.Update == nil || s.Update.ByHA || len(s.Update.More) != 10 {
 		t.Fatalf("offered: %+v", s.Update)
 	}
 	st := entityState(s)
@@ -1062,7 +1062,7 @@ func TestAnUpdateWithManyNewHAReadsIsRefusedFromHomeAssistant(t *testing.T) {
 func TestHAReadsNotAgreedUnlessTheSummaryListedThem(t *testing.T) {
 	r := haReadRig(t, nil)
 	s := r.state("techo5-plex")
-	if s.Update == nil || !s.Update.HAReadOnly {
+	if s.Update == nil || !s.Update.ByHA {
 		t.Fatalf("offered: %+v", s.Update)
 	}
 	f := &Feature{summarized: map[string]string{}}
