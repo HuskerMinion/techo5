@@ -174,6 +174,12 @@ func inPlaceGuide() boardGuide {
 // withClock is whether an Echo Dot 4th gen's build runs on the one with a clock (inplace_brownie_linux.go).
 var withClock bool
 
+// bootBRefusal marks needsNewBootB's refusal where one for room can come from the same place: its owner
+// needs a newer boot_b, and what the prompts take would not make room for two slots (promptsHint).
+type bootBRefusal struct{ error }
+
+func (e bootBRefusal) Unwrap() error { return e.error }
+
 // needsNewBootB is the refusal of an in-place update on a device whose boot_b cannot finish one. It names
 // what this board's owner can do about it.
 func needsNewBootB() error {
@@ -379,7 +385,11 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 	if err != nil {
 		return err
 	}
-	if err := inPlaceRoom(freeAt(root)+st.Size(), dirSize(filepath.Join(root, "slots", bootedSlot())), st.Size(), unpacked); err != nil {
+	free := freeAt(root)
+	if free < 0 {
+		return errSpaceUnread
+	}
+	if err := inPlaceRoom(free+st.Size(), dirSize(filepath.Join(root, "slots", bootedSlot())), st.Size(), unpacked); err != nil {
 		return roomHint(err)
 	}
 	// The running slot is replaced at the next boot: a record of what its tree took no longer applies.

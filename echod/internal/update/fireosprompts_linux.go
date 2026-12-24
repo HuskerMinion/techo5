@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 )
 
 // Fire OS's voice prompts, on an Echo Dot that keeps Fire OS beside TECHO5: its setup and error messages,
@@ -33,9 +34,17 @@ func fireOSPrompts() (dirs []string) {
 	if !inPlaceBoard {
 		return nil
 	}
-	// Neither folder may be a link to somewhere else.
-	for _, dir := range []string{filepath.Dir(fireOSResources), fireOSResources} {
-		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+	// None of the folders above them may be a link to somewhere else.
+	davs := filepath.Dir(fireOSResources)
+	for _, dir := range []string{filepath.Dir(davs), davs, fireOSResources} {
+		if _, ok := dirDev(dir); !ok {
+			return nil
+		}
+	}
+	// Only what lies on the store's own filesystem makes room for an update.
+	dev, _ := dirDev(fireOSResources)
+	if root := storeRoot(); root != storeDir {
+		if store, ok := dirDev(root); !ok || store != dev {
 			return nil
 		}
 	}
@@ -44,11 +53,28 @@ func fireOSPrompts() (dirs []string) {
 		return nil
 	}
 	for _, e := range entries {
-		if e.IsDir() && fireOSPrompt.MatchString(e.Name()) {
-			dirs = append(dirs, filepath.Join(fireOSResources, e.Name()))
+		if !fireOSPrompt.MatchString(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(fireOSResources, e.Name())
+		if d, ok := dirDev(dir); ok && d == dev {
+			dirs = append(dirs, dir)
 		}
 	}
 	return dirs
+}
+
+// dirDev is the filesystem a folder is on; not ok for a link or anything else that is no folder.
+func dirDev(dir string) (dev uint64, ok bool) {
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() {
+		return 0, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return uint64(st.Dev), true
 }
 
 // sizeOf is what the files in dirs hold.
@@ -65,13 +91,19 @@ func HasFireOSPrompts() bool {
 }
 
 // RemoveFireOSPrompts removes the prompts and says how many bytes came free. It is refused while an
-// update is installing, whose room check has counted what is there. A removal cut short is finished by
-// the next press.
+// update is installing, whose room check has counted what is there, and while anything else holds the
+// store: slotctl, a tool on a computer, or a move to 6.18. A removal cut short is finished by the next
+// press.
 func RemoveFireOSPrompts() (int64, error) {
 	if !installing.TryLock() {
 		return 0, ErrInstalling
 	}
 	defer installing.Unlock()
+	unlock, err := lockStoreWait(0)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	dirs := fireOSPrompts()
 	if len(dirs) == 0 {
 		return 0, errors.New("update: there are no Fire OS voice prompts to remove")
@@ -99,10 +131,13 @@ func RemoveFireOSPrompts() (int64, error) {
 
 // promptsHint puts what the owner can do first in a refusal for room, since Home Assistant cuts a long one.
 func promptsHint(err error) error {
-	dirs := fireOSPrompts()
-	if len(dirs) == 0 {
+	if errors.As(err, new(bootBRefusal)) {
 		return err
 	}
+	size := sizeOf(fireOSPrompts())
+	if size < 1<<20 {
+		return err // none, or too little to matter
+	}
 	return fmt.Errorf("to install this, make room first: press %q (about %d MB; TECHO5 doesn't use them, and it "+
-		"can't be undone), then install again. %w", ButtonRemovePrompts, (sizeOf(dirs)+1<<19)>>20, err)
+		"can't be undone), then install again. %w", ButtonRemovePrompts, (size+1<<19)>>20, err)
 }

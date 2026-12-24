@@ -18,6 +18,9 @@ import (
 // which TECHO5 has no use for. The update that does not fit names this button and the size; pressing it
 // is the owner's consent, and nothing here is ever pressed by the daemon.
 
+// removePrompts is swapped out in tests.
+var removePrompts = update.RemoveFireOSPrompts
+
 func (u *Firmware) buildPrompts() {
 	u.prompts = &esphome.Button{
 		Base: esphome.Base{
@@ -31,9 +34,10 @@ func (u *Firmware) buildPrompts() {
 }
 
 // RemovePrompts removes them and says on the update status what came free, or why it did not. The
-// update is not started: the owner installs it when they want to.
+// update is not started: the owner installs it when they want to. The button goes from the list the next
+// time Home Assistant connects; the link is not cut for it, since that would hide what the status says.
 func (u *Firmware) RemovePrompts() {
-	freed, err := update.RemoveFireOSPrompts()
+	freed, err := removePrompts()
 	if err != nil {
 		if errors.Is(err, update.ErrInstalling) {
 			err = errors.New("update: an update is installing")
@@ -44,4 +48,5 @@ func (u *Firmware) RemovePrompts() {
 		return
 	}
 	u.status.Set(component.Fit(fmt.Sprintf("Fire OS voice prompts removed, %d MB freed. You can install the update again.", (freed+1<<19)>>20)))
+	component.Relist.Emit(struct{}{})
 }

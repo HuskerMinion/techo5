@@ -527,7 +527,7 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 		return nil // slot volumes: A/B, which reports its own room
 	}
 	if _, err := os.Stat(inPlaceFlag); err != nil {
-		return fmt.Errorf("%w. Nothing was downloaded", needsNewBootB())
+		return fmt.Errorf("%w. Nothing was downloaded", bootBRefusal{needsNewBootB()})
 	}
 	if err := inPlaceRoom(free+have, dirSize(filepath.Join(root, "slots", booted)), size, unpacked); err != nil {
 		return fmt.Errorf("%w; nothing was downloaded", err)

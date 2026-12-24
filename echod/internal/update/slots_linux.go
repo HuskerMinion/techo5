@@ -53,7 +53,12 @@ var (
 // previous boot image update-boot.py left in the store, what Fire OS has left there to download, and Fire
 // OS's voice prompts (fireosprompts_linux.go).
 // The update card is where the owner reads why, and "bytes free" alone does not say what to remove.
+//
+// Nothing is named when the free space could not be read: nobody then knows that room is what is missing.
 func roomHint(err error) error {
+	if errors.Is(err, errSpaceUnread) {
+		return err
+	}
 	if fi, ferr := os.Lstat(filepath.Join(storeRoot(), prevBootImage)); ferr == nil && fi.Mode().IsRegular() && fi.Size() >= 1<<20 {
 		err = fmt.Errorf("%w. The store still holds %s (%d MB), the boot image update-boot.py kept before it "+
 			"wrote boot_b: once the new boot_b has started TECHO5, python3 tools/update-boot.py --serial <serial> "+
@@ -230,8 +235,12 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 			}
 			// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
 			// and a store whose free space cannot be read is not assumed to have room.
-			if want := max(dlNeed, needBytes+slotMargin); freeAt(dir) < want {
-				return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", freeAt(dir), dir, want))
+			free, want := freeAt(dir), max(dlNeed, needBytes+slotMargin)
+			if free < 0 {
+				return errSpaceUnread
+			}
+			if free < want {
+				return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", free, dir, want))
 			}
 		}
 	}

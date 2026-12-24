@@ -4,9 +4,11 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -45,6 +47,22 @@ func promptsRig(t *testing.T) (res, outside string) {
 		t.Fatal(err)
 	}
 	return res, outside
+}
+
+// storeRig is a store on the Dot layout, with its marker, on the filesystem promptsRig uses.
+func storeRig(t *testing.T) string {
+	t.Helper()
+	old := storeDir
+	storeDir = t.TempDir()
+	t.Cleanup(func() { storeDir = old })
+	root := filepath.Join(storeDir, "techo5")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".techo5-store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 func there(t *testing.T, path string) bool {
@@ -108,6 +126,29 @@ func TestFireOSPromptsAreNotRemoved(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"while another writer holds the store": func(t *testing.T, _ string) {
+			f, err := os.OpenFile(filepath.Join(storeRig(t), lockName), os.O_CREATE|os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.Close() })
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"during a move to 6.18": func(t *testing.T, _ string) {
+			if err := os.WriteFile(filepath.Join(storeRig(t), gateName), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"through a link above them": func(t *testing.T, res string) {
+			top := filepath.Dir(filepath.Dir(res))
+			link := filepath.Join(t.TempDir(), "data")
+			if err := os.Symlink(top, link); err != nil {
+				t.Fatal(err)
+			}
+			fireOSResources = filepath.Join(link, "davs", "resources")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, _ := promptsRig(t)
@@ -143,5 +184,48 @@ func TestARefusalForRoomNamesThePromptsButtonFirst(t *testing.T) {
 	}
 	if got := roomHint(refused); got != refused {
 		t.Errorf("with the prompts gone: %q", got)
+	}
+}
+
+// The lock is let go again, so the update the owner installs next is not refused.
+func TestRemovingFireOSPromptsLetsTheStoreGo(t *testing.T) {
+	promptsRig(t)
+	storeRig(t)
+	if _, err := RemoveFireOSPrompts(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockStoreWait(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}
+
+// Nothing is named for deletion when room is not known to be what is missing, when a newer boot_b is, or
+// when it would hardly make any.
+func TestARefusalNamesThePromptsOnlyWhenTheyHelp(t *testing.T) {
+	res, _ := promptsRig(t)
+	unread := admitA(-1, 100, 0)
+	if got := roomHint(unread); got != unread {
+		t.Errorf("free space unread: %q", got)
+	}
+	boot := fmt.Errorf("%w. Nothing was downloaded", bootBRefusal{needsNewBootB()})
+	if got := roomHint(boot); got != boot {
+		t.Errorf("a newer boot_b needed: %q", got)
+	}
+	short := admitA(1, 100, 0)
+	if got := roomHint(short); !strings.Contains(got.Error(), ButtonRemovePrompts) {
+		t.Errorf("too little room: %q", got)
+	}
+	for _, f := range []string{"earconspeech_de-DE_preinstall/a.mp3", "earconspeech_ja-JP_preinstall/sub/b.mp3"} {
+		if err := os.Truncate(filepath.Join(res, f), 100<<10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := roomHint(short); got != short {
+		t.Errorf("200 kB of prompts: %q", got)
+	}
+	if !HasFireOSPrompts() {
+		t.Error("the button is gone with prompts still there")
 	}
 }
