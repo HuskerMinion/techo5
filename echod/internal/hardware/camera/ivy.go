@@ -110,6 +110,10 @@ type ivyFault struct {
 
 var ivyEnd ivyFault
 
+// errIvyHeld is a stream ended for the switch or the shutter, which is no fault: run starts another once it
+// may, however short the move was.
+var errIvyHeld = fmt.Errorf("the microphone switch or the shutter moved: %w", errHeld)
+
 func (f *ivyFault) get() error { f.mu.Lock(); defer f.mu.Unlock(); return f.err }
 
 func (f *ivyFault) set(err error, forGood bool) {
@@ -119,7 +123,9 @@ func (f *ivyFault) set(err error, forGood bool) {
 		return // the first one, unless this is worse
 	}
 	f.err, f.good = err, forGood
-	slog.Error("camera: stopped", "err", err, "until_restart", forGood)
+	if err != errIvyHeld {
+		slog.Error("camera: stopped", "err", err, "until_restart", forGood)
+	}
 }
 
 // again clears the last stream's end for another start, or says why there is none.
@@ -197,6 +203,7 @@ type ivyCam struct {
 	clocked bool
 	started bool
 	beat    atomic.Int64 // when stream last came round, for watch
+	halted  atomic.Bool  // watch turned the DMA off, whatever the reason
 	quit    chan struct{}
 	watched chan struct{}
 	turned  []byte
@@ -214,7 +221,9 @@ func openIvy() (_ *device, err error) {
 		if err != nil {
 			iv.close(d)
 			// Not wrapped: an EIO here is not the Show's privacy latch (startFailed).
-			err = errors.New("camera: " + err.Error())
+			if !errors.Is(err, errHeld) {
+				err = errors.New("camera: " + err.Error())
+			}
 		}
 	}()
 	if iv.log, err = ivySys.kmsg(); err != nil {
@@ -274,7 +283,7 @@ func openIvy() (_ *device, err error) {
 
 	// The last look at the switch and the shutter before the sensor has power.
 	if why := ivySys.off(); why != "" {
-		return nil, errors.New(why)
+		return nil, fmt.Errorf("%s: %w", why, errHeld)
 	}
 	d.sensorOpen = true // also for an open that fails half way: close powers it off again
 	if err = ivySys.ioctl(d.sens, ioc(0, sensMagic, nrOpen, 0), nil); err != nil {
@@ -576,19 +585,19 @@ func (iv *ivyCam) watch(d *device) {
 			return
 		case <-t.C:
 		}
-		if iv.faulted() {
-			dmaOff(d.cam)
-			return
-		}
-		if i%5 == 0 && ivySys.off() != "" {
-			dmaOff(d.cam) // run sees it too, and closes the rest
-			return
-		}
-		if time.Since(ivyBegan)-time.Duration(iv.beat.Load()) > ivyQuiet {
-			dmaOff(d.cam)
+		switch {
+		case iv.faulted():
+		case i%5 == 1 && ivySys.off() != "":
+			ivyEnd.set(errIvyHeld, false)
+		case time.Since(ivyBegan)-time.Duration(iv.beat.Load()) > ivyQuiet:
 			ivyEnd.set(errors.New("the camera's driver stopped answering"), false)
-			return
+		default:
+			continue
 		}
+		// In this order: stream, finding the DMA off, must find out that it was turned off here.
+		iv.halted.Store(true)
+		dmaOff(d.cam)
+		return
 	}
 }
 
@@ -664,7 +673,11 @@ func (iv *ivyCam) stream(d *device, stop chan struct{}, frame func(bayer []byte)
 			every = 2
 		}
 		if n%every == 0 {
-			if err := errors.Join(iv.aimed(d), iv.guards(d, ivyEdge)); err != nil {
+			err := errors.Join(iv.aimed(d), iv.guards(d, ivyEdge))
+			if iv.halted.Load() {
+				return // close looks at the guards once more
+			}
+			if err != nil {
 				dmaOff(cam)
 				ivyEnd.set(err, true)
 				return
