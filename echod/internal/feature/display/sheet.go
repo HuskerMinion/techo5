@@ -153,6 +153,10 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			fontRow(),
 			textSizeRow(),
 			clockStyleRow(),
+			// Auto-cycle's on/off; the dwell and the faces it steps through stay on the setup
+			// page, next to the checklist that picks them (#1156).
+			settingRow{id: "stylecycle", label: tr("style_cycle_label"), sub: tr("style_cycle_sub"),
+				kind: ctlToggle, on: config.Get().Screen.StyleCycleActive()},
 			settingRow{id: "clock", label: tr("clock_format"), kind: ctlChoice, value: clockLabels[clockIndex()]},
 		)
 		rows = append(rows, clockLayoutRows()...)
@@ -1274,6 +1278,8 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		on := d.autoOn
 		d.mu.Unlock()
 		d.setAuto(!on, true)
+	case "stylecycle":
+		d.setStyleCycleFromSettings()
 	case "callbutton":
 		setCallButtonSaved(d.callBtn, !callButton.Load())
 	case "micoff":

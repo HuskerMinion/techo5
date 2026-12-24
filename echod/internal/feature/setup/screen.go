@@ -326,24 +326,19 @@ func screenSection(w http.ResponseWriter, token string) {
 			}
 			fmt.Fprintf(w, `</ul>
 	 <p class="note">%s</p>`, tr("web_screen_swipe_faces_note"))
-			cycleMin := sc.StyleCycleMinutes
-			cycleOn := cycleMin > 0
-			// Off is stored as 0, which is valid but no interval: the menu then offers the suggested one.
-			if !cycleOn || !config.ValidStyleCycleMinutes(cycleMin) {
-				cycleMin = config.DefaultStyleCycleMinutes
+			cycleSec := sc.StyleCycleSeconds
+			cycleOn := sc.StyleCycleOn
+			// No dwell ever set: the field offers the suggested one; a dwell once set shows even
+			// while auto-cycle is off, so the owner sees the pace it will resume at (#1156).
+			if !config.ValidStyleCycleSeconds(cycleSec) || cycleSec == 0 {
+				cycleSec = config.DefaultStyleCycleSeconds
 			}
 			fmt.Fprintf(w, `<p><label><input type="checkbox" name="stylecycle" value="yes" style="width:auto"%s> %s</label></p>
-	 <div class="cycleonly"><label for="stylecyclemin">%s</label><select id="stylecyclemin" name="stylecyclemin">`,
-				checked(cycleOn), tr("web_screen_auto_cycle"), tr("web_screen_auto_cycle_every"))
-			for _, m := range config.StyleCycleIntervals {
-				lbl := trf("web_screen_every_d_minutes", m)
-				if m == 1 {
-					lbl = tr("web_screen_every_1_minute")
-				}
-				fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, m, selected(m == cycleMin), lbl)
-			}
-			fmt.Fprintf(w, `</select>
-	 <p class="note">%s</p></div>`, tr("web_screen_auto_cycle_note"))
+	 <div class="cycleonly"><label for="stylecyclesec">%s</label>
+	 <input id="stylecyclesec" name="stylecyclesec" type="number" min="%d" max="%d" step="1" value="%d">
+	 <p class="note">%s</p></div>`,
+				checked(cycleOn), tr("web_screen_auto_cycle"), tr("web_screen_auto_cycle_seconds"),
+				config.MinStyleCycleSeconds, config.MaxStyleCycleSeconds, cycleSec, tr("web_screen_auto_cycle_note"))
 		}
 	}
 	volume := ""
@@ -951,14 +946,18 @@ func saveScreen(r *http.Request) string {
 	}
 	_, hasSwipeFaces := r.PostForm["has_swipe_faces"]
 	var swipeOrder, swipeExclude []string
-	var cycleMin int
+	var cycleSec int // 0 leaves the stored dwell alone
+	cycleOn := false
 	if hasSwipeFaces && s.SwipeFaces != nil {
-		if r.PostFormValue("stylecycle") == "yes" {
-			m, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("stylecyclemin")))
-			if err != nil || m <= 0 || !config.ValidStyleCycleMinutes(m) {
-				return tr("web_screen_not_a_cycle_interval")
-			}
-			cycleMin = m
+		cycleOn = r.PostFormValue("stylecycle") == "yes"
+		n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("stylecyclesec")))
+		switch {
+		case err == nil && n >= config.MinStyleCycleSeconds && n <= config.MaxStyleCycleSeconds:
+			cycleSec = n
+		case cycleOn:
+			return tr("web_screen_not_a_cycle_interval")
+			// With auto-cycle off a nonsense dwell just leaves the stored pace alone: the owner
+			// unchecked the box, so the field is beside the point (#1156).
 		}
 		faces := s.SwipeFaces()
 		swipeOrder, swipeExclude = normalizeSwipeRotation(
@@ -1007,8 +1006,15 @@ func saveScreen(r *http.Request) string {
 			}
 			changed = true
 		}
-		if cycleMin != cur.StyleCycleMinutes {
-			if err := config.Set().Screen().StyleCycleMinutes(cycleMin); err != nil {
+		if cycleSec != 0 && cycleSec != cur.StyleCycleSeconds {
+			if err := config.Set().Screen().StyleCycleSeconds(cycleSec); err != nil {
+				return tr("web_screen_auto_cycle_not_saved")
+			}
+			changed = true
+		}
+		if cycleOn != cur.StyleCycleOn {
+			// The dwell survives the switch: off keeps the pace, on resumes at it (#1156).
+			if err := config.Set().Screen().StyleCycleOn(cycleOn); err != nil {
 				return tr("web_screen_auto_cycle_not_saved")
 			}
 			changed = true
