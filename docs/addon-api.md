@@ -186,7 +186,7 @@ What to expect when the assistant calls:
 | Time, realtime voice | 10 seconds. Then the model is told it is still running, and waits up to 60 more in the background. A late answer is told with the next thing said in the same conversation. |
 | Time, direct voice | 30 seconds. |
 | At once | One call at a time for each add-on. A second one is refused until the first is answered or its time is up. |
-| The screen | You may open your page (`screen.open`) for 5 seconds, or once the spoken reply is over. You may not hold the screen. |
+| The screen | You may open your page (`screen.open`) or take the panel (`panel.take`) for 5 seconds, or once the spoken reply is over. You may not hold the screen. |
 | Not connected | The assistant does not see the commands. |
 | The tool's name | `addon_<id>_<command>`, at most 64 characters. |
 
@@ -1018,8 +1018,8 @@ With `panel` (which requires `panel1` beside `api1` and `screen1` in the catalog
 server (such as `cage` on DRM/KMS or `Xorg` on `/dev/fb0`) full screen while TECHO5 mixes its sound
 and handles every way out:
 
-- `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, or one
-  of its Home Assistant commands or `switch` entities (an `answer.entities` does not allow it, nor take
+- `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, one
+  of its Home Assistant commands or `switch` entities, or a command the voice assistant calls (an `answer.entities` does not allow it, nor take
   such a request away), and uses up that request once `panel.take`
   succeeds. When a command arrives during a voice turn on the device, answer the command first so the
   device can speak its reply; a `panel.take` answered `busy` (`voice`) while the turn is still active

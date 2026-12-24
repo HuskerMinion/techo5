@@ -127,18 +127,20 @@ type screenState struct {
 	// during quiet hours. When homeAsked arrives during an active voice turn (askedInVoice), the 5s
 	// window stays open across the spoken reply (bounded by maxVoiceAskHold) and restarts when
 	// VoiceIdle arrives so panel.take can succeed as soon as the turn finishes. askedInVoice is also set
-	// by an answer of the turn, so it keeps only screen.open (askedAt) open; a command is kept open by
-	// ownAskedInVoice.
-	askedAt      time.Time
-	homeAskedAt  time.Time
-	tappedAt     time.Time
-	askedInVoice bool
+	// by an answer of the turn, so it keeps only screen.open (askedAt) open; panel.take is kept open by
+	// ownAskedInVoice, and screen.hold by homeAskedInVoice, which only homeAsked sets: neither an answer
+	// nor a command of the voice assistant's brings an older command back for a hold.
+	askedAt          time.Time
+	homeAskedAt      time.Time
+	tappedAt         time.Time
+	askedInVoice     bool
+	homeAskedInVoice bool
 	// answerAsked is that the last thing to ask for the page was an answer (Answer): the screen.open
 	// it allows does not count against the opens bucket, and where the answer is the voice turn's
 	// (answerVoice) it opens an answer's page (Screen.OpenAnswer).
 	answerAsked, answerVoice bool
 	// ownAskedAt and ownAskedInVoice are askedAt and askedInVoice without the answers: what allows
-	// panel.take and screen.hold, which an answer does not, and which a later answer does not take away.
+	// panel.take, which an answer does not, and which a later answer does not take away.
 	ownAskedAt      time.Time
 	ownAskedInVoice bool
 	// cameraAskedAt and cameraAskedInVoice are the same for camera.open (camera.go), used up on their own.
@@ -165,7 +167,7 @@ const maxVoiceAskHold = 30 * time.Second
 func (sc *screenState) clearAsked() {
 	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
 	sc.standinAt, sc.touchedAt = time.Time{}, time.Time{}
-	sc.answerAsked, sc.ownAskedAt, sc.ownAskedInVoice = false, time.Time{}, false
+	sc.answerAsked, sc.ownAskedAt, sc.ownAskedInVoice, sc.homeAskedInVoice = false, time.Time{}, false, false
 	sc.cameraAsked(time.Time{}, false)
 }
 
@@ -215,7 +217,7 @@ func (sc *screenState) homeAskedOpen(now time.Time, inVoice bool) bool {
 	if now.Sub(sc.homeAskedAt) <= addonapi.ScreenOpenWindow {
 		return true
 	}
-	return sc.ownAskedInVoice && inVoice && now.Sub(sc.homeAskedAt) <= maxVoiceAskHold
+	return sc.homeAskedInVoice && inVoice && now.Sub(sc.homeAskedAt) <= maxVoiceAskHold
 }
 
 // tapRevs says, for a scene, from which revision on a tap on each of its blocks is a tap on what is
@@ -476,7 +478,7 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			// panel.take stays.
 			a.screen.askedAt = time.Time{}
 			if !answer {
-				a.screen.homeAskedAt, a.screen.askedInVoice = time.Time{}, false
+				a.screen.homeAskedAt, a.screen.askedInVoice, a.screen.homeAskedInVoice = time.Time{}, false, false
 				a.screen.ownAskedAt, a.screen.ownAskedInVoice = time.Time{}, false
 			}
 		}
@@ -944,7 +946,7 @@ func (s *Server) Asked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, false
-		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice = false, now, false
+		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice, a.screen.homeAskedInVoice = false, now, false, false
 		a.screen.cameraAsked(now, false)
 	}
 	s.mu.Unlock()
@@ -988,7 +990,7 @@ func (s *Server) homeAsked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.homeAskedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, time.Time{}, inVoice
-		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice = false, now, inVoice
+		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice, a.screen.homeAskedInVoice = false, now, inVoice, inVoice
 		a.screen.cameraAsked(now, inVoice)
 	}
 	s.mu.Unlock()
@@ -1037,11 +1039,14 @@ func (s *Server) finishVoiceAsks() {
 			if !a.screen.ownAskedAt.IsZero() && now.Sub(a.screen.ownAskedAt) <= maxVoiceAskHold {
 				a.screen.ownAskedAt = now
 			}
-			// Also with askedAt used up by an answer's open.
+			a.screen.ownAskedInVoice = false
+		}
+		// Also with askedAt used up by an answer's open.
+		if a.screen.homeAskedInVoice {
 			if !a.screen.homeAskedAt.IsZero() && now.Sub(a.screen.homeAskedAt) <= maxVoiceAskHold {
 				a.screen.homeAskedAt = now
 			}
-			a.screen.ownAskedInVoice = false
+			a.screen.homeAskedInVoice = false
 		}
 		if !a.screen.askedInVoice {
 			continue

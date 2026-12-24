@@ -346,3 +346,43 @@ func TestAnAnswerAfterTheAssistantsCommand(t *testing.T) {
 		t.Errorf("panel.take: %v", err)
 	}
 }
+
+// A command of the voice assistant's brings back none of Home Assistant's for screen.hold: only one given
+// in the turn itself is still good, during it and once it ended.
+func TestAnAssistantsCommandKeepsNoOldCommandForAHold(t *testing.T) {
+	later := addonapi.ScreenOpenWindow + time.Second
+	for _, c := range []struct {
+		name            string
+		inTurn, turnEnd bool
+		want            bool
+	}{
+		{"a command before the turn", false, false, false},
+		{"a command before the turn, once it ended", false, true, false},
+		{"a command in the turn", true, false, true},
+		{"a command in the turn, once it ended", true, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, client, _, call := assistantRig(t)
+			if !c.inTurn {
+				r.s.homeAsked("meals")
+				r.advance(later)
+			}
+			r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
+			if c.inTurn {
+				r.s.homeAsked("meals")
+				r.advance(later)
+			}
+			call()
+			if c.turnEnd {
+				r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+			}
+			err := client.HoldScreen(ctx(t))
+			if c.want && err != nil {
+				t.Errorf("screen.hold: %v", err)
+			}
+			if !c.want && code(err) != addonapi.CodeBusy {
+				t.Errorf("screen.hold: %v, want busy", err)
+			}
+		})
+	}
+}
