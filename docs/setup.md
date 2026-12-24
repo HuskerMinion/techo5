@@ -1094,6 +1094,9 @@ other Shows don't have the switches.
   as *Snoozed until*; reminders are left out, since they are said rather than rung. With no alarm on,
   the line is not there. It is drawn in a dimmer shade of the night clock's red and moves a few pixels
   through the night, so the panel keeps no shadow of it.
+- **Clock shows the next alarm** (Echo Spot, a switch in Home Assistant and a row under Display, on at
+  first): the same line on the Spot, under the time on the night clock, and by day on the **Classic** clock
+  style under the date and weather. The other clock styles fill the round screen and don't have it.
 - **Night warmth** (Show, a switch in Home Assistant, off at first): a warmer, lamp-like white on the
   screen through the night hours. Not on the Spot or the Panel app.
 - **Night mode** switch in Home Assistant: start or end the night now, from a bedtime automation for

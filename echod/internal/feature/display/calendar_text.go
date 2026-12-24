@@ -101,13 +101,6 @@ func daysCountdown(title string, days int) string {
 	return fmt.Sprintf(tr("ui_cal_s_in_days"), title, days)
 }
 
-// daysBetween is how many calendar days from a's day to b's, by the dates, whatever the hours.
-func daysBetween(a, b time.Time) int {
-	da := time.Date(a.Year(), a.Month(), a.Day(), 12, 0, 0, 0, time.Local)
-	db := time.Date(b.Year(), b.Month(), b.Day(), 12, 0, 0, 0, time.Local)
-	return int(math.Round(db.Sub(da).Hours() / 24))
-}
-
 // shortClock is a time in the month's few letters: "9a", "5:30p", or on a 24-hour clock "09:00".
 func shortClock(t time.Time) string {
 	if clock24.Load() {
