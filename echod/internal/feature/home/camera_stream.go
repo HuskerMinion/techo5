@@ -240,7 +240,7 @@ func (f *Feature) showStream(ctx context.Context, entity string, gen uint64, cam
 
 // soundSources are the ways to hear entity on the device, best first, each tried in turn and Home
 // Assistant asked after them (camera_sound.go): the camera's own RTSP address, the one it is talked to
-// through, when Talk is allowed and the decoder reads RTSP, live; then the HLS stream its picture comes
+// through, when Talk is allowed and the decoder reads RTSP, live (rtspSounds); then the HLS stream its picture comes
 // from, a keyframe interval and more behind. None when live video is off, the decoder is missing, or it
 // is a recorder's camera, which Home Assistant does not have. A variable for the tests.
 var soundSources = func(entity string) []func(context.Context) (io.ReadCloser, error) {
@@ -249,9 +249,9 @@ var soundSources = func(entity string) []func(context.Context) (io.ReadCloser, e
 	}
 	var out []func(context.Context) (io.ReadCloser, error)
 	if addr, user, pass, ok := talkAddress(entity); ok && video.CanRTSP() {
-		out = append(out, func(ctx context.Context) (io.ReadCloser, error) {
-			return video.OpenCameraSoundRTSP(ctx, addr, user, pass)
-		})
+		out = append(out, rtspSounds(addr, func(ctx context.Context, picture bool) (io.ReadCloser, error) {
+			return video.OpenCameraSoundRTSP(ctx, addr, user, pass, picture)
+		})...)
 	}
 	if !streamFailedLately(entity) && canStream(entity) {
 		out = append(out, func(ctx context.Context) (io.ReadCloser, error) {

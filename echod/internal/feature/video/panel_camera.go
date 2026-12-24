@@ -26,7 +26,7 @@ func CameraLiveChanged()                                             {}
 // does not carry.
 func CanRTSP() bool { return false }
 
-func OpenCameraSoundRTSP(context.Context, string, string, string) (io.ReadCloser, error) {
+func OpenCameraSoundRTSP(context.Context, string, string, string, bool) (io.ReadCloser, error) {
 	return nil, ErrNotInstalled
 }
 func OpenCameraRTSP(context.Context, string, string, string, int, int) (*Camera, error) {
