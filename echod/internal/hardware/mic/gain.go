@@ -130,7 +130,9 @@ func SetGain(db int) error {
 	if err := config.Set().Microphone().Gain(db); err != nil {
 		return err
 	}
-	applyGain(db)
+	if !Get().provided() { // it sets its own gain; afterOpen applies this one later
+		applyGain(db)
+	}
 
 	// The converter's own noise moves with this, and that is what the room is measured against.
 	Get().leveler.atGain(db)

@@ -48,6 +48,10 @@ const (
 // Source is the capture stream. Listeners receive mono frames; a listener that cannot keep up
 // misses frames rather than stalling the reader.
 type Source struct {
+	// providerWanted is set while External is selected, unless the capture provider is missing or has
+	// failed. Guarded by mu.
+	providerWanted bool
+
 	// aspState gives the daemon's state flags (asp.State*) for a 0xA6 External helper. It is set by
 	// the boot code, which can see the voice and speaker packages this one cannot import.
 	aspState atomic.Pointer[func() uint16]
@@ -178,6 +182,10 @@ func New() *Source {
 	if commandCenter {
 		s.command = newCommandMic()
 	}
+	if config.Get().Microphone.ASP == config.ASPExternal && providerOps.installed() {
+		// Before the first open: a DSP may not get the microphones once echod has read them.
+		s.aspSelected, s.providerWanted = config.ASPExternal, true
+	}
 	return s
 }
 
@@ -274,7 +282,11 @@ type capture interface {
 }
 
 func (s *Source) open() error {
-	pcm, err := openDevice()
+	pcm, err := s.openProvider()
+	provided := pcm != nil
+	if err == nil && !provided {
+		pcm, err = openDevice()
+	}
 	if err != nil {
 		return fmt.Errorf("mic: opening capture: %w", err)
 	}
@@ -290,8 +302,11 @@ func (s *Source) open() error {
 	s.devMu.Unlock()
 	s.mu.Unlock()
 
-	afterOpen()
+	if !provided { // a provider sets up the converter itself
+		afterOpen()
+	}
 	s.startRawDump()
+	s.reopenForProvider() // the selection may have changed meanwhile
 	return nil
 }
 
@@ -427,6 +442,9 @@ func decode(raw []byte, first, n int) [][]int16 {
 func (s *Source) Run(ctx context.Context) error {
 	pcm := s.device()
 	if pcm == nil {
+		if s.rewiring.Swap(false) {
+			return fmt.Errorf("%w: the capture device was handed back on purpose", service.ErrRestart)
+		}
 		return errors.New("mic: the capture device is not held")
 	}
 	raw := make([]byte, FrameSamples*Channels*Bits/8)
@@ -482,9 +500,16 @@ func (s *Source) Run(ctx context.Context) error {
 			// The device was handed back on purpose and this read died with it, so ask to be
 			// started again rather than reporting the handover as a failure.
 			if s.rewiring.Swap(false) {
-				return fmt.Errorf("%w: the capture device was handed back after the mute came off", service.ErrRestart)
+				return fmt.Errorf("%w: the capture device was handed back on purpose", service.ErrRestart)
+			}
+			if p, ok := pcm.(*providerCapture); ok {
+				s.failProvider(p, err)
+				return fmt.Errorf("%w: the capture provider stopped", service.ErrRestart)
 			}
 			return err
+		}
+		if p, ok := pcm.(*providerCapture); ok {
+			external = p.response()
 		}
 		s.broadcastSelected(raw[:n], cut, external)
 	}
