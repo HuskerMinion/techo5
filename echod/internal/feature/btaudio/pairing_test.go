@@ -3,6 +3,7 @@
 package btaudio
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -231,5 +232,43 @@ func TestAPhonePairsWhileASpeakerIsTried(t *testing.T) {
 	f.pairedIncoming(phone)
 	if f.incoming != "" {
 		t.Fatal("a pairing outside pairing mode is kept")
+	}
+}
+
+// Pairing mode ending gives up the speaker being tried, and a try that was called off leaves a phone's
+// pairing code on the screen.
+func TestEndingPairingModeGivesUpTheSpeaker(t *testing.T) {
+	f, _, _, _ := pairingHarness(t)
+	f.SetPairing(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.mu.Lock()
+	f.picking, f.pickStop, f.joined = true, cancel, true
+	f.mu.Unlock()
+	if f.gaveUp(ctx, "Speaker") {
+		t.Fatal("a try still running counts as called off")
+	}
+	f.SetPairing(false)
+	if ctx.Err() == nil {
+		t.Fatal("the speaker is still being tried after pairing mode ended")
+	}
+	if f.joined {
+		t.Fatal("joined is kept past pairing mode")
+	}
+
+	for status, want := range map[string]string{
+		"Pairing code 123456: the same as on your phone?": "Pairing code 123456: the same as on your phone?",
+		"Pairing Speaker…":                                "",
+		"Connecting Speaker…":                             "",
+	} {
+		f.mu.Lock()
+		f.state.Status = status
+		f.mu.Unlock()
+		if !f.gaveUp(ctx, "Speaker") {
+			t.Fatal("a try called off counts as failed")
+		}
+		if f.state.Status != want {
+			t.Errorf("status %q became %q, want %q", status, f.state.Status, want)
+		}
 	}
 }
