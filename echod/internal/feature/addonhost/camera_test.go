@@ -27,9 +27,10 @@ type fakeCameraBackend struct {
 }
 
 func (f *fakeCameraBackend) cameras(string) []config.Camera { return f.cams }
-func (f *fakeCameraBackend) show(id, name, entity string, d time.Duration, asked bool) error {
+func (f *fakeCameraBackend) show(id, name, entity string, d time.Duration, askedAt time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	asked := !askedAt.IsZero()
 	if !asked && f.v.Addon != id {
 		return home.ErrNobodyAsked
 	}
@@ -80,10 +81,10 @@ func TestDeviceCameraScreenOff(t *testing.T) {
 	s := &fakeCameraScreen{nightDark: true}
 	r.c.scr = s
 	door := home.CameraID("camera.door")
-	if err := r.c.CameraOpen("look", door, 0, true); err != nil || s.lit != 1 {
+	if err := r.c.CameraOpen("look", door, 0, time.Now()); err != nil || s.lit != 1 {
 		t.Fatalf("asked for at night: %v, lit %d times", err, s.lit)
 	}
-	if err := r.c.CameraOpen("look", door, 0, false); addonapi.CodeOf(err) != addonapi.CodeBusy || s.lit != 1 {
+	if err := r.c.CameraOpen("look", door, 0, time.Time{}); addonapi.CodeOf(err) != addonapi.CodeBusy || s.lit != 1 {
 		t.Errorf("switched in the dark: %v, lit %d times", err, s.lit)
 	}
 	if _, err := r.c.CameraStill("look"); addonapi.CodeOf(err) != addonapi.CodeBusy {
@@ -121,13 +122,13 @@ func TestDeviceCameraTellsWhatBecameOfTheView(t *testing.T) {
 	if got := r.c.CameraList("look"); !reflect.DeepEqual(got, []addonapi.CameraInfo{{ID: door, Name: "Front door"}, {ID: garden, Name: "Garden"}}) {
 		t.Errorf("listed %+v", got)
 	}
-	if err := r.c.CameraOpen("look", "camera.door", 0, true); addonapi.CodeOf(err) != addonapi.CodeNotFound {
+	if err := r.c.CameraOpen("look", "camera.door", 0, time.Now()); addonapi.CodeOf(err) != addonapi.CodeNotFound {
 		t.Errorf("opened by its entity: %v", err)
 	}
-	if err := r.c.CameraOpen("look", door, 0, false); addonapi.CodeOf(err) != addonapi.CodeBusy {
+	if err := r.c.CameraOpen("look", door, 0, time.Time{}); addonapi.CodeOf(err) != addonapi.CodeBusy {
 		t.Errorf("with nobody asking: %v", err)
 	}
-	if err := r.c.CameraOpen("look", door, 0, true); err != nil {
+	if err := r.c.CameraOpen("look", door, 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := r.b.view(); v.AddonName != "The look" {
@@ -135,7 +136,7 @@ func TestDeviceCameraTellsWhatBecameOfTheView(t *testing.T) {
 	}
 	r.c.check()
 	r.c.check()
-	if err := r.c.CameraOpen("look", garden, 0, false); err != nil {
+	if err := r.c.CameraOpen("look", garden, 0, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	r.b.end("dismissed")
@@ -144,7 +145,7 @@ func TestDeviceCameraTellsWhatBecameOfTheView(t *testing.T) {
 	if got, want := r.said(), []addonapi.CameraState{{Open: true, Camera: door}, {Open: true, Camera: garden}, {Camera: garden, Why: addonapi.CameraWhyClosed}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("told %+v, want %+v", got, want)
 	}
-	_ = r.c.CameraOpen("look", door, 0, true)
+	_ = r.c.CameraOpen("look", door, 0, time.Now())
 	r.c.CameraClose("look")
 	if got := r.said(); len(got) != 2 || got[1].Why != addonapi.CameraWhyAddon {
 		t.Errorf("closed by the add-on: %+v", got)
@@ -154,7 +155,7 @@ func TestDeviceCameraTellsWhatBecameOfTheView(t *testing.T) {
 // A view given a time says so when it is up, with nothing else happening on the device.
 func TestDeviceCameraTimeUp(t *testing.T) {
 	r := newCameraRig()
-	if err := r.c.CameraOpen("look", home.CameraID("camera.door"), 30*time.Millisecond, true); err != nil {
+	if err := r.c.CameraOpen("look", home.CameraID("camera.door"), 30*time.Millisecond, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
@@ -193,7 +194,7 @@ func TestDeviceCameraStill(t *testing.T) {
 	if _, err := r.c.CameraStill("look"); addonapi.CodeOf(err) != addonapi.CodeBusy {
 		t.Errorf("a still during a call: %v", err)
 	}
-	if err := r.c.CameraOpen("look", home.CameraID("camera.door"), 0, true); addonapi.CodeOf(err) != addonapi.CodeBusy {
+	if err := r.c.CameraOpen("look", home.CameraID("camera.door"), 0, time.Now()); addonapi.CodeOf(err) != addonapi.CodeBusy {
 		t.Errorf("opened during a call: %v", err)
 	}
 }

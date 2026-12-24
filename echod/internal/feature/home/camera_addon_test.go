@@ -60,35 +60,49 @@ func TestAddonCamerasAreTheTickedOnes(t *testing.T) {
 // switch; it never takes a view that is not its own, and nobody asking brings no view back.
 func TestAnAddonsViewComesLast(t *testing.T) {
 	f := addonFeature(t)
-	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, false); !errors.Is(err, ErrNobodyAsked) {
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Time{}); !errors.Is(err, ErrNobodyAsked) {
 		t.Fatalf("with nobody asking: %v", err)
 	}
-	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	v := upFor(t, f)
 	if v.Addon != "look" || v.AddonName != "Lookout" || v.Name != "Front door" || time.Until(v.Until) < 300*24*time.Hour {
 		t.Errorf("the view: %+v", v)
 	}
-	if err := f.ShowAddonCamera("other", "Other", "camera.door", 0, true); !errors.Is(err, ErrCameraTaken) {
+	if err := f.ShowAddonCamera("other", "Other", "camera.door", 0, time.Now()); !errors.Is(err, ErrCameraTaken) {
 		t.Errorf("another add-on's over it: %v", err)
 	}
-	if err := f.ShowAddonCamera("look", "Lookout", "camera.garden", time.Minute, false); err != nil {
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.garden", time.Minute, time.Time{}); err != nil {
 		t.Errorf("switching its own: %v", err)
 	}
 	if v = upFor(t, f); v.Entity != "camera.garden" || time.Until(v.Until) > time.Minute {
 		t.Errorf("switched to %s until %v", v.Entity, v.Until)
 	}
+	beforeTap := time.Now()
 	// A tap closes it, and it does not come back by itself.
 	if !f.HideView(v.View) || f.AddonViewEnded(v.View) != "dismissed" {
 		t.Errorf("closed by a tap: %q", f.AddonViewEnded(v.View))
 	}
-	if err := f.ShowAddonCamera("look", "Lookout", "camera.garden", 0, false); !errors.Is(err, ErrNobodyAsked) {
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.garden", 0, time.Time{}); !errors.Is(err, ErrNobodyAsked) {
 		t.Errorf("back by itself: %v", err)
+	}
+	// Nor on what somebody asked before the tap: only on something asked since.
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.garden", 0, beforeTap); !errors.Is(err, ErrNobodyAsked) {
+		t.Errorf("back on an ask from before it was closed: %v", err)
+	}
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.garden", 0, time.Now()); err != nil {
+		t.Errorf("asked for again after it was closed: %v", err)
+	}
+	// One the add-on closed itself may go up again on the ask it still has.
+	asked := time.Now()
+	f.HideAddonCamera("look", "addon")
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, asked); err != nil {
+		t.Errorf("after closing its own: %v", err)
 	}
 	// A camera somebody opened is theirs.
 	f.ShowCamera("camera.door", time.Minute)
-	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); !errors.Is(err, ErrCameraTaken) {
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Now()); !errors.Is(err, ErrCameraTaken) {
 		t.Errorf("over somebody's own camera: %v", err)
 	}
 	if f.HideAddonCamera("look", "addon") {
@@ -111,7 +125,7 @@ func TestEverythingElseTakesAnAddonsView(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := addonFeature(t)
-			if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+			if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			was := upFor(t, f)
@@ -133,7 +147,7 @@ func TestUntickingClosesTheView(t *testing.T) {
 	if err := f.SetAddonCameras("look", []string{"camera.door", "camera.garden"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+	if err := f.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	v := upFor(t, f)
@@ -177,7 +191,7 @@ func TestAnAddonsStillIsWhatIsOnTheScreen(t *testing.T) {
 		t.Errorf("muted: %v", err)
 	}
 	f.HideCamera()
-	if err := f.ShowAddonCamera("look", "Lookout", LocalCamera, 0, true); !errors.Is(err, ErrCameraHeldOff) {
+	if err := f.ShowAddonCamera("look", "Lookout", LocalCamera, 0, time.Now()); !errors.Is(err, ErrCameraHeldOff) {
 		t.Errorf("opened while muted: %v", err)
 	}
 	cameraHeldOff = func() string { return "" }

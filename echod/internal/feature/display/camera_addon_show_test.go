@@ -16,34 +16,39 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
-// An add-on's camera view says whose it is on every Show, whatever the camera is called: the camera's own
-// name gives way, and neither reaches the clock at the other end.
+// An add-on's camera view says whose it is on every Show beside the way out, whatever the camera is called
+// and with the microphone's pill or the sound's control up; the top of the page is any camera's.
 func TestAnAddonsCameraViewSaysWhoseItIs(t *testing.T) {
 	at := time.Date(2026, 12, 24, 9, 30, 0, 0, time.Local)
 	for _, panel := range showPanels() {
 		var r *renderer
-		frame := func(name, addon string) *image.RGBA {
+		frame := func(name, addon string, muted, sound bool) *image.RGBA {
 			img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
 			r = newRenderer(img)
 			v := home.CameraView{Entity: "camera.door", Name: name, Until: at.Add(300 * 24 * time.Hour)}
 			if addon != "" {
 				v.Addon, v.AddonName = "look", addon
 			}
-			r.draw(scene{now: at, phase: "idle", showCamera: true, camera: v})
+			r.draw(scene{now: at, phase: "idle", showCamera: true, camera: v, muted: muted, cameraSound: sound})
 			return img
 		}
-		for _, name := range []string{"Front door", "The camera over the side gate by the garage and the old apple tree at the far end of the garden, facing the road"} {
-			plain, one := frame(name, ""), frame(name, "Lookout")
-			top := image.Rect(0, 0, panel.wide, r.s(110))
-			if changedIn(plain, one, top) == 0 {
-				t.Errorf("%s: %.10q: the add-on's name is not on its view", panel.name, name)
-			}
-			if changedIn(one, frame(name, "Other one"), top) == 0 {
-				t.Errorf("%s: %.10q: another add-on's name draws the same", panel.name, name)
-			}
-			clock := image.Rect(panel.wide-r.s(32)-r.width(r.small, clockHM(at)), 0, panel.wide, r.s(110))
-			if n := changedIn(one, frame("Door", "Lookout"), clock); n != 0 {
-				t.Errorf("%s: %.10q: the names reach the clock (%d pixels)", panel.name, name, n)
+		long := "The camera over the side gate by the garage and the old apple tree at the far end of the garden, facing the road"
+		for _, name := range []string{"Front door", long} {
+			for _, muted := range []bool{false, true} {
+				for _, sound := range []bool{false, true} {
+					plain, one := frame(name, "", muted, sound), frame(name, "Lookout", muted, sound)
+					foot := image.Rect(0, panel.high-r.s(110), panel.wide, panel.high)
+					if changedIn(plain, one, foot) == 0 {
+						t.Errorf("%s: %.10q muted %v sound %v: the add-on's name is not on its view", panel.name, name, muted, sound)
+					}
+					if changedIn(one, frame(name, "Other one", muted, sound), foot) == 0 {
+						t.Errorf("%s: %.10q muted %v sound %v: another add-on's name draws the same", panel.name, name, muted, sound)
+					}
+					top := image.Rect(0, 0, panel.wide, r.s(110))
+					if n := changedIn(plain, one, top); n != 0 {
+						t.Errorf("%s: %.10q muted %v sound %v: the top is not as any camera's (%d pixels)", panel.name, name, muted, sound, n)
+					}
+				}
 			}
 		}
 	}
@@ -71,7 +76,7 @@ func TestTheNightLeavesAWatchedCameraLit(t *testing.T) {
 	d.viewAt = time.Now().Add(-time.Hour)
 	idle := voice.State{Phase: "idle"}
 	h := home.Get()
-	if err := h.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+	if err := h.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.HideAddonCamera("look", "stopped") })

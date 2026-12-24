@@ -5,6 +5,7 @@ import (
 	"image/jpeg"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
@@ -15,13 +16,13 @@ func TestFakeCamera(t *testing.T) {
 	d := &fake{out: io.Discard, srv: serve.New(t.TempDir(), nil, nil)}
 	c := fakeCamera{d: d}
 	id := c.CameraList("x")[0].ID
-	if err := c.CameraOpen("x", id, 0, false); addonapi.CodeOf(err) != addonapi.CodeBusy {
+	if err := c.CameraOpen("x", id, 0, time.Time{}); addonapi.CodeOf(err) != addonapi.CodeBusy {
 		t.Errorf("with nobody asking: %v", err)
 	}
 	if _, err := c.CameraStill("x"); addonapi.CodeOf(err) != addonapi.CodeUnavailable {
 		t.Errorf("a still with no view: %v", err)
 	}
-	if err := c.CameraOpen("x", id, 0, true); err != nil {
+	if err := c.CameraOpen("x", id, 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	s, err := c.CameraStill("x")

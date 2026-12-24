@@ -75,12 +75,6 @@ func (r *renderer) cameraView(s scene, v home.CameraView) {
 			washOver(r.dst, image.Rect(0, 0, r.w, r.s(44)), stripShade)
 		}
 		t := clockHM(s.now)
-		if v.Addon != "" {
-			// Whose view it is, the whole time it is up: the camera's name gives way to the add-on's.
-			by := "  ·  " + r.clipTo(r.small, v.AddonName, r.w/2)
-			room := r.w - 2*side - r.width(r.small, t) - r.s(16) - r.width(r.small, by)
-			name = r.clipTo(r.small, name, room) + by
-		}
 		r.text(r.small, name, side, nameBase, captionText)
 		r.text(r.small, t, r.w-side-r.width(r.small, t), nameBase, captionDim)
 	}
@@ -145,7 +139,15 @@ func (r *renderer) cameraView(s scene, v home.CameraView) {
 	} else if s.cameraSound {
 		end = r.cameraSoundBox(r.cameraSoundLabel(s)).Min.X - r.s(10)
 	}
-	r.text(hintFace, r.clipTo(hintFace, hint, end-side), side, hintBase, captionDim)
+	hintInk := captionDim
+	if v.Addon != "" {
+		// Whose view it is, beside the way out, the whole time it is up: here, and not at the top, where the
+		// microphone's pill covers the middle. The name gives way to the way out, down to a third.
+		rest, room := "  ·  "+hint, end-side
+		hint = r.clipTo(hintFace, v.AddonName, max(room-r.width(hintFace, rest), room/3)) + rest
+		hintInk = captionText
+	}
+	r.text(hintFace, r.clipTo(hintFace, hint, end-side), side, hintBase, hintInk)
 
 	// The sound's control, at the end of that strip and clear of the hint: a tap on it silences what
 	// the camera is saying and leaves the view up. Only while there is a sound to silence, and the

@@ -24,10 +24,10 @@ func (f *fakeCameraSink) CameraList(string) []addonapi.CameraInfo {
 	return []addonapi.CameraInfo{{ID: "cam-a", Name: "Front door"}, {ID: "cam-b", Name: "Garden"}}
 }
 
-func (f *fakeCameraSink) CameraOpen(_, camera string, d time.Duration, asked bool) error {
+func (f *fakeCameraSink) CameraOpen(_, camera string, d time.Duration, askedAt time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.up == "" && !asked {
+	if f.up == "" && askedAt.IsZero() {
 		return addonapi.Errorf(addonapi.CodeBusy, "nobody asked")
 	}
 	f.up, f.opened = camera, append(f.opened, d)
@@ -183,14 +183,14 @@ type openingSink struct {
 	err    error
 }
 
-func (f *openingSink) CameraOpen(id, camera string, d time.Duration, asked bool) error {
+func (f *openingSink) CameraOpen(id, camera string, d time.Duration, askedAt time.Time) error {
 	if f.during != nil {
 		f.during()
 	}
 	if f.err != nil {
 		return f.err
 	}
-	return f.fakeCameraSink.CameraOpen(id, camera, d, asked)
+	return f.fakeCameraSink.CameraOpen(id, camera, d, askedAt)
 }
 
 // What allowed a view is used up as it is asked for: a voice turn ending while the view goes up does not
@@ -212,6 +212,12 @@ func TestCameraAskIsUsedUpFirst(t *testing.T) {
 	if err := c.CameraOpen(ctx(t), "cam-a", 0); code(err) != addonapi.CodeUnavailable || !asked() {
 		t.Fatalf("a view that did not go up: %v, still allowed %v", err, asked())
 	}
+	r.s.mu.Lock()
+	held := r.s.addons["meals"].screen.cameraAskedInVoice
+	r.s.mu.Unlock()
+	if held {
+		t.Error("given back as asked during a voice turn, with the turn over")
+	}
 	during := true
 	sink.err, sink.during = nil, func() { r.s.finishVoiceAsks(); during = asked() }
 	if err := c.CameraOpen(ctx(t), "cam-a", 0); err != nil {
@@ -219,5 +225,25 @@ func TestCameraAskIsUsedUpFirst(t *testing.T) {
 	}
 	if during || asked() {
 		t.Errorf("still allowed while it went up %v, after %v", during, asked())
+	}
+}
+
+// A view somebody closed takes an ask made earlier in the same voice turn with it: the turn's end would
+// make it count as newer than the closing. One the add-on closed itself does not.
+func TestCameraClosedTakesTheTurnsAsk(t *testing.T) {
+	r := newRig(t, everything)
+	for why, kept := range map[string]bool{
+		addonapi.CameraWhyClosed: false, addonapi.CameraWhyReplaced: false, addonapi.CameraWhyAddon: true, addonapi.CameraWhyTime: true,
+	} {
+		r.s.mu.Lock()
+		r.s.addons["meals"].screen.cameraAsked(time.Now(), true)
+		r.s.mu.Unlock()
+		r.s.CameraChanged("meals", addonapi.CameraState{Camera: "cam-a", Why: why})
+		r.s.mu.Lock()
+		has := !r.s.addons["meals"].screen.cameraAskedAt.IsZero()
+		r.s.mu.Unlock()
+		if has != kept {
+			t.Errorf("ended as %q: the turn's ask kept %v, want %v", why, has, kept)
+		}
 	}
 }

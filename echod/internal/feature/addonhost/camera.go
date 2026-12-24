@@ -22,7 +22,7 @@ import (
 // cameraBackend is the slice of home that deviceCamera uses, small enough for a test to stand in for it.
 type cameraBackend interface {
 	cameras(id string) []config.Camera
-	show(id, name, entity string, d time.Duration, asked bool) error
+	show(id, name, entity string, d time.Duration, askedAt time.Time) error
 	hide(id, why string)
 	still(id string) (string, *image.RGBA, error)
 	view() (home.CameraView, bool)
@@ -32,8 +32,8 @@ type cameraBackend interface {
 type realCameraBackend struct{}
 
 func (realCameraBackend) cameras(id string) []config.Camera { return home.Get().AddonCameras(id) }
-func (realCameraBackend) show(id, name, entity string, d time.Duration, asked bool) error {
-	return home.Get().ShowAddonCamera(id, name, entity, d, asked)
+func (realCameraBackend) show(id, name, entity string, d time.Duration, askedAt time.Time) error {
+	return home.Get().ShowAddonCamera(id, name, entity, d, askedAt)
 }
 func (realCameraBackend) hide(id, why string) { home.Get().HideAddonCamera(id, why) }
 func (realCameraBackend) still(id string) (string, *image.RGBA, error) {
@@ -88,7 +88,7 @@ func (c *deviceCamera) seen(asked bool) bool {
 var errCameraScreenBusy = addonapi.Errorf(addonapi.CodeBusy, "this device's screen is off, or it needs it now")
 
 // CameraOpen shows one of the add-on's cameras.
-func (c *deviceCamera) CameraOpen(id, camera string, d time.Duration, asked bool) error {
+func (c *deviceCamera) CameraOpen(id, camera string, d time.Duration, askedAt time.Time) error {
 	entity := ""
 	for _, cam := range c.b.cameras(id) {
 		if home.CameraID(cam.Entity) == camera {
@@ -98,10 +98,11 @@ func (c *deviceCamera) CameraOpen(id, camera string, d time.Duration, asked bool
 	if entity == "" {
 		return addonapi.Errorf(addonapi.CodeNotFound, "no camera with that id is ticked for this add-on")
 	}
+	asked := !askedAt.IsZero()
 	if !c.seen(asked) {
 		return errCameraScreenBusy
 	}
-	if err := c.b.show(id, c.name(id), entity, d, asked); err != nil {
+	if err := c.b.show(id, c.name(id), entity, d, askedAt); err != nil {
 		return cameraRefusal(err)
 	}
 	if scr := c.screen(); asked && scr != nil {

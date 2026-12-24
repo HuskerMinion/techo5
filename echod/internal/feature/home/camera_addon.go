@@ -32,7 +32,7 @@ var (
 // something of it.
 type addonView struct {
 	id, name string
-	asked    bool
+	askedAt  time.Time
 }
 
 // cameraHeldOff is what keeps the device's own camera off now, "" for nothing; a variable for tests.
@@ -69,18 +69,18 @@ func (f *Feature) SetAddonCameras(id string, entities []string) error {
 	return nil
 }
 
-// ShowAddonCamera puts entity up for add-on id, for d, or until closed when d is 0. asked is whether a
-// person just asked something of the add-on: without it, the view may only take the place of the
-// add-on's own. The caller has checked that the camera is the add-on's to show (AddonCameras). It starts
+// ShowAddonCamera puts entity up for add-on id, for d, or until closed when d is 0. askedAt is when
+// a person just asked something of the add-on, or zero: without it, or with somebody or something else
+// having closed the add-on's view since, the view may only take the place of the add-on's own. The caller has checked that the camera is the add-on's to show (AddonCameras). It starts
 // without sound: nobody in the room chose to hear it, and an add-on is not told whether they do.
-func (f *Feature) ShowAddonCamera(id, name, entity string, d time.Duration, asked bool) error {
+func (f *Feature) ShowAddonCamera(id, name, entity string, d time.Duration, askedAt time.Time) error {
 	if entity == LocalCamera && cameraHeldOff() != "" {
 		return ErrCameraHeldOff
 	}
 	if d <= 0 {
 		d = untilClosed
 	}
-	return f.putCamera(entity, d, audioOff, nil, &addonView{id: id, name: name, asked: asked})
+	return f.putCamera(entity, d, audioOff, nil, &addonView{id: id, name: name, askedAt: askedAt})
 }
 
 // untilClosed is how long a view with no time limit is up: a year, which a tap ends long before.
@@ -93,7 +93,7 @@ func (f *Feature) addonMayShow(own *addonView, up bool) error {
 	switch {
 	case up && !mine:
 		return ErrCameraTaken
-	case !mine && !own.asked:
+	case !mine && (own.askedAt.IsZero() || !own.askedAt.After(f.addonClosed[own.id])):
 		return ErrNobodyAsked
 	}
 	return nil
@@ -104,6 +104,12 @@ func (f *Feature) addonMayShow(own *addonView, up bool) error {
 func (f *Feature) endAddonView(why string) {
 	if f.cam.Addon != "" && f.cam.Entity != "" && time.Now().Before(f.cam.Until) {
 		f.addonEnded, f.addonEndedWhy = f.cam.View, why
+		if why != "addon" {
+			if f.addonClosed == nil {
+				f.addonClosed = map[string]time.Time{}
+			}
+			f.addonClosed[f.cam.Addon] = time.Now()
+		}
 	}
 }
 

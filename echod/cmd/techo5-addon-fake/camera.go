@@ -26,13 +26,13 @@ type fakeCamera struct{ d *fake }
 
 func (c fakeCamera) CameraList(string) []addonapi.CameraInfo { return slices.Clone(fakeCameras) }
 
-func (c fakeCamera) CameraOpen(id, camera string, d time.Duration, asked bool) error {
+func (c fakeCamera) CameraOpen(id, camera string, d time.Duration, askedAt time.Time) error {
 	i := slices.IndexFunc(fakeCameras, func(i addonapi.CameraInfo) bool { return i.ID == camera })
 	if i < 0 {
 		return addonapi.Errorf(addonapi.CodeNotFound, "no camera with that id is ticked for this add-on")
 	}
 	c.d.mu.Lock()
-	if c.d.cameraUp == "" && !asked {
+	if c.d.cameraUp == "" && askedAt.IsZero() {
 		c.d.mu.Unlock()
 		return addonapi.Errorf(addonapi.CodeBusy, "camera.open is only in answer to a person, unless the add-on's own view is up (type a command, or tap)")
 	}

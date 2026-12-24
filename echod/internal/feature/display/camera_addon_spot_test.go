@@ -59,7 +59,7 @@ func TestTheSpotsNightLeavesAWatchedCameraLit(t *testing.T) {
 	d := spotDarkDisplay(t, true)
 	idle := voice.State{Phase: "idle"}
 	h := home.Get()
-	if err := h.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+	if err := h.ShowAddonCamera("look", "Lookout", "camera.door", 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.HideAddonCamera("look", "stopped") })

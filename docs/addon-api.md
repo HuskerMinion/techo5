@@ -1890,7 +1890,8 @@ Sent when the add-on's view goes up, changes camera or ends:
 
 ### What the owner always has
 
-- The add-on's name and *tap to close* are on the view the whole time. A tap closes it at once. On a Show
+- The add-on's name and *tap to close* are on the view the whole time. A tap closes it at once, and nothing asked before
+  the tap brings it back. On a Show
   a swipe up or down does too.
 - "Go home" closes it by voice.
 - A doorbell, a notification's picture or a camera somebody opens takes its place. A call or an alarm is

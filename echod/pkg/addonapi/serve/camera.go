@@ -14,10 +14,11 @@ import (
 type Camera interface {
 	// CameraList returns the cameras the owner ticked for the add-on.
 	CameraList(id string) []addonapi.CameraInfo
-	// CameraOpen shows camera for the add-on, for d, or until closed when d is 0. Without asked, nobody
-	// asked for a view just now: it may only take the place of the add-on's own view, and whether that is
-	// still up is decided together with showing it, so a view somebody just closed does not come back.
-	CameraOpen(id, camera string, d time.Duration, asked bool) error
+	// CameraOpen shows camera for the add-on, for d, or until closed when d is 0. askedAt is when a person
+	// last asked something of the add-on, zero when nobody did just now: then it may only take the place of
+	// the add-on's own view, and whether that is up is the sink's to know. Nor does an ask from before
+	// somebody closed the add-on's view bring one back.
+	CameraOpen(id, camera string, d time.Duration, askedAt time.Time) error
 	// CameraStill is the picture the add-on's view shows now.
 	CameraStill(id string) (addonapi.CameraStill, error)
 	// CameraClose takes the add-on's view down, if it is up.
@@ -41,6 +42,15 @@ func (s *Server) cameraSink() Camera {
 
 // CameraChanged is the device saying what became of the add-on's view: sent to it as camera.state.
 func (s *Server) CameraChanged(id string, st addonapi.CameraState) {
+	if !st.Open && st.Why != addonapi.CameraWhyTime && st.Why != addonapi.CameraWhyAddon {
+		// Somebody or something else closed it: the end of a voice turn does not make an ask from before
+		// that count as newer (finishVoiceAsks). One made since stays.
+		s.mu.Lock()
+		if a := s.addons[id]; a != nil && a.screen.cameraAskedInVoice {
+			a.screen.cameraAsked(time.Time{}, false)
+		}
+		s.mu.Unlock()
+	}
 	if g, ok := s.Grant(id); ok && g.Has(addonapi.CapCameraView) {
 		s.Emit(id, addonapi.EventCameraState, st)
 	}
@@ -121,12 +131,18 @@ func (s *Server) cameraOp(a *addon, req addonapi.Request) (any, error) {
 		askedAt, askedInVoice := a.screen.cameraAskedAt, a.screen.cameraAskedInVoice
 		a.screen.cameraAsked(time.Time{}, false)
 		s.mu.Unlock()
-		if err := sink.CameraOpen(id, open.Camera, time.Duration(open.Seconds)*time.Second, asked); err != nil {
+		if !asked {
+			askedAt = time.Time{}
+		}
+		if err := sink.CameraOpen(id, open.Camera, time.Duration(open.Seconds)*time.Second, askedAt); err != nil {
 			s.mu.Lock()
 			if asked && a.screen.cameraAskedAt.IsZero() {
 				a.screen.cameraAsked(askedAt, askedInVoice) // nothing went up for it
 			}
 			s.mu.Unlock()
+			if askedInVoice && !s.voiceActive() {
+				s.finishVoiceAsks() // the turn ended meanwhile, with this ask not there to be ended with it
+			}
 			return nil, err
 		}
 		return nil, nil
