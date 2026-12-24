@@ -841,6 +841,30 @@ t5_wifi_unpin() {
 	rm -f $pin $pin.miss
 }
 
+# t5_wifi_age <bssid>: how many seconds ago a scan last saw that radio, by the supplicant's list; 0 from a
+# supplicant that lists it without an age, and nothing for a radio it does not list.
+t5_wifi_age() {
+	wpa_cli -p /run/wpa -i wlan0 bss "$1" 2>/dev/null |
+		awk -F= '$1 == "id" || $1 == "bssid" {on = 1} $1 == "age" {age = $2} END {if (on) print age + 0}'
+}
+
+# t5_wifi_seen <bssid>: whether a scan has just seen that radio, making one if need be. The list keeps a
+# radio for three minutes after it was last seen, and a scan made while connected does not find every radio
+# each time. An older entry's age stays ahead of the seconds counted here until a scan sees the radio again.
+t5_wifi_seen() {
+	[ -n "$1" ] || return 1
+	_t5_age=$(t5_wifi_age "$1")
+	[ -n "$_t5_age" ] && [ "$_t5_age" -le 2 ] && return 0
+	wpa_cli -p /run/wpa -i wlan0 scan >/dev/null 2>&1
+	_t5_n=0
+	while [ $_t5_n -lt 20 ]; do
+		sleep 1; _t5_n=$((_t5_n+1))
+		_t5_age=$(t5_wifi_age "$1")
+		[ -n "$_t5_age" ] && [ "$_t5_age" -le $((_t5_n+1)) ] && return 0
+	done
+	return 1
+}
+
 # t5_wifi_prefer5: keep the link on the network's strongest worthwhile radio, 5 GHz first.
 #
 # The supplicant picks a radio at connect time and often takes 2.4 GHz, where the Bluetooth half of the
@@ -858,6 +882,11 @@ t5_wifi_unpin() {
 # back (or was never listed: a connected supplicant stops scanning) is found. A move pins the running
 # supplicant to the chosen channel, nothing is saved; if it does not associate there within 30 s it
 # goes back to every band and leaves it for 30 minutes.
+#
+# Only to a radio a scan has just seen (t5_wifi_seen): the supplicant joins from its newest scan alone. Told
+# to move to one that scan missed, it gave up a good link, joined nothing for 30 s, and on the way back an
+# Echo Show 5 (1st gen) took a farther radio that passed almost no traffic (2026-12-23). A radio not seen is left for
+# five minutes and the link is not touched.
 #
 # A pin outlives the channel it was made for: a router on automatic channels moves its 5 GHz radio
 # (radar on a DFS channel, a channel scan), and a supplicant pinned to the old channel never finds it
@@ -941,12 +970,17 @@ t5_wifi_prefer5() {
 		log "wifi: on $freq MHz at $sig dBm while '$ssid' has $f2 MHz at $sig2 dBm; moving to $f2 MHz"
 	fi
 	[ -n "$target" ] || return 0
+	# The radio the choice was made for: the strongest one there.
+	bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
+	bss=${bss##* }
+	if ! t5_wifi_seen "$bss"; then
+		log "wifi: a new scan does not see $target MHz; staying on $freq MHz"
+		echo $((now + 300)) > /run/techo5/prefer5-after
+		return 0
+	fi
 
 	$w set_network "$id" freq_list "$target" >/dev/null 2>&1
-	if [ -n "${WIFI_PIN_BSSID:-}" ]; then
-		bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
-		[ -z "$bss" ] || $w set_network "$id" bssid "${bss##* }" >/dev/null 2>&1
-	fi
+	[ -z "${WIFI_PIN_BSSID:-}" ] || $w set_network "$id" bssid "$bss" >/dev/null 2>&1
 	$w reassociate >/dev/null 2>&1
 	n=0
 	while [ $n -lt 30 ]; do
