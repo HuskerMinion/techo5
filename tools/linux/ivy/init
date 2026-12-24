@@ -1,0 +1,485 @@
+#!/bin/busybox.static sh
+# TECHO5 /init for the Lenovo Smart Display 7 (ivy, MT8167), on Lenovo's stock 32-bit 4.4.95
+# kernel from boot_a.
+#
+# The display has no initramfs: the kernel mounts /dev/dm-0 read-only as / and runs this file. dm-0 is a
+# plain linear map of the system_a partition, made by the kernel from the dm= line in vbmeta_a; the
+# installer writes that line once, with the stock verity table swapped for a linear, writable one
+# (tools/linux/ivy/README.md). So system_a is the slot store and this script sits at its root, as
+# athena's does (tools/linux/athena/init):
+#
+#  1. Route the speaker in the mixer. The amplifier and the microphones' converter are TECHO5's own to
+#     set up, at every start, from the tables in /lenovo (made from the unit's own stock system, never
+#     in a release).
+#  2. Pick a slot with slotctl (store = /, made writable only while slotctl writes), then pivot_root
+#     into slots/<x>: the old root, the whole store, lands at /store in the slot.
+#  3. Failing that (no bootable slot, a `rescue` marker, the slot's init missing), stay up as the
+#     rescue environment on the store root itself: Wi-Fi with the saved network and SSH with a key,
+#     /root/.ssh/authorized_keys in the store (bench images), or techo5-rescue/authorized_keys on a FAT
+#     USB stick. The backlight blinks twice every 3 seconds so
+#     the person can tell rescue from a hang. Vol+ fastboot is always there below all of this.
+#
+# The only thing it writes outside the store and userdata/techo5-linux is slot a's "successful" flag in
+# the bootloader's A/B record in misc (ivy_ab_good below), which Android's boot_control used to set.
+#
+# Userdata is Android's own partition: TECHO5 keeps all of its state in userdata/techo5-linux (the
+# directory the Smart Clock uses too), bound to /data, and touches nothing else there,
+# except to put a filesystem on a userdata that is nothing but zeros, or that starts with the installer's
+# archive (below).
+
+BB=/bin/busybox.static
+export T5_PRODUCT="Lenovo Smart Display 7 Linux"
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+# Lenovo's command line sets no panic= and the kernel waits forever after a panic. A slot whose init
+# cannot run panics the kernel (PID 1 exits): reboot after 5 s instead, so the try is used up and
+# slotctl falls back, rather than the display hanging until it is unplugged. It stays set in the slot.
+echo 5 > /proc/sys/kernel/panic
+$BB mount -t tmpfs -o mode=0755 tmpfs /dev
+$BB mdev -s
+exec > /dev/kmsg 2>&1
+
+STEP=0
+crumb() {
+	STEP=$((STEP+1))
+	echo "techo5 ivy $STEP: $*"
+	[ -d /data/techo5-linux ] && echo "$($BB cut -d' ' -f1 /proc/uptime) $*" >> /data/techo5-linux/init.log 2>/dev/null
+}
+log() { crumb "$*"; }
+crumb "ivy init started, kernel $($BB uname -r)"
+
+$BB mkdir -p /dev/pts /dev/shm
+$BB mount -t devpts devpts /dev/pts
+$BB mount -t tmpfs -o mode=0755 tmpfs /run
+$BB mount -t tmpfs tmpfs /tmp
+echo 7 4 1 7 > /proc/sys/kernel/printk
+. /lib/techo5-lib.sh
+
+# Partitions by GPT name (this 4.4 kernel's root= has no PARTLABEL=, and the numbers are Lenovo's).
+part() {
+	for p in /sys/class/block/*; do
+		grep -q "^PARTNAME=$1\$" "$p/uevent" 2>/dev/null && { echo "/dev/${p##*/}"; return 0; }
+	done
+	return 1
+}
+
+# crc32 <byte> ...: zlib CRC-32 of the given decimal bytes, as 8 hex digits.
+crc32() {
+	c=$((0xFFFFFFFF))
+	for b; do
+		c=$(( c ^ b ))
+		for k in 1 2 3 4 5 6 7 8; do c=$(( (c >> 1) ^ (0xEDB88320 & -(c & 1)) )); done
+	done
+	printf %08x $(( c ^ 0xFFFFFFFF ))
+}
+
+# ivy_ab_good <misc device>: mark slot a successful in the bootloader's A/B record (libavb AvbABData at
+# byte 2048 of misc: magic "\0AB0", version 1.0, two 4-byte slots {priority, tries left, successful, reserved},
+# 12 reserved bytes, then a big-endian CRC-32 of the first 28 bytes), as Android's boot_control HAL did after
+# every boot. Without it the bootloader counts each boot down from 7 and marks slot a unbootable at 0.
+ivy_ab_good() {
+	set -- $(dd if="$1" bs=32 skip=64 count=1 2>/dev/null | od -An -tu1 -v) "$1"
+	[ $# = 33 ] && [ "$1 $2 $3 $4" = "0 65 66 48" ] || { echo "ab: no A/B record in ${33}"; return 1; }
+	dev=${33} pa=$9 ta=${10} sa=${11}
+	have=$(printf %02x%02x%02x%02x ${29} ${30} ${31} ${32})
+	set -- $(echo "$@" | cut -d' ' -f1-28)
+	[ "$(crc32 "$@")" = "$have" ] || { echo "ab: A/B record CRC mismatch; not touching it"; return 1; }
+	[ "$sa" = 1 ] && [ "$ta" = 0 ] && { echo "ab: slot a already marked successful"; return 0; }
+	[ "$pa" != 0 ] || { echo "ab: slot a has priority 0; not touching it"; return 1; }
+	b=$(echo "$@" | cut -d' ' -f1-9)\ 0\ 1\ $(echo "$@" | cut -d' ' -f12-28)
+	crc=$(crc32 $b)
+	printf "$(printf '\\%03o' $b $(echo $crc | sed 's/../0x& /g'))" |
+		dd of="$dev" bs=1 seek=2048 count=32 conv=notrunc 2>/dev/null &&
+		echo "ab: slot a marked successful (priority $pa, was $ta tries left)"
+}
+
+# The kernel is up and this init runs, so the bootloader's part of this boot worked: tell it, before
+# anything else can fail. Slot fallback from here on is slotctl's, inside the store.
+if misc=$(part misc); then
+	crumb "$(ivy_ab_good "$misc" 2>&1)"
+else
+	crumb "ab: no misc partition"
+fi
+DATA_DEV=$(part userdata)
+VENDOR_DEV=$(part vendor_a)
+crumb "partitions: userdata=$DATA_DEV vendor=$VENDOR_DEV"
+
+# --- The installer's archive: a tar archive (at most 4 MiB) that an installer writes at the start
+# of userdata, over Android's filesystem, and the release's store image has an empty /lenovo. It is read
+# here once, before userdata is formatted: lenovo/ (the unit's own files, taken from its stock partitions
+# by the installer: they go into /lenovo once the store has been checked, below) and settings/ (name,
+# psk, firstrun, adopt-on-first-start, ssh/authorized_keys, state.json, wpa_supplicant.conf, as the
+# other boards' installers write them). An ext4 filesystem has zeros where a tar archive has "ustar".
+INSTALLED=
+NEW_DATA=
+if [ -n "$DATA_DEV" ] && [ "$(dd if="$DATA_DEV" bs=1 skip=257 count=5 2>/dev/null)" = ustar ]; then
+	NEW_DATA="it holds the installer's archive"
+	mkdir -p /tmp/install
+	if head -c 4194304 "$DATA_DEV" | tar -x -C /tmp/install 2>/tmp/install.err; then
+		INSTALLED=1
+		crumb "install: the installer's archive read from userdata"
+	else
+		crumb "install: the installer's archive did not unpack: $(tail -1 /tmp/install.err)"
+	fi
+elif [ -n "$DATA_DEV" ] && cmp -s -n 4194304 "$DATA_DEV" /dev/zero; then
+	NEW_DATA="it is blank (all zeros)"
+fi
+
+# --- Userdata: TECHO5's own directory on it, as /data.
+# The AVB unlock can leave userdata as nothing but zeros (seen on the second tested unit): no
+# filesystem, so /data would be a tmpfs and Wi-Fi, pairing and rescue's saved network would be lost at
+# every boot. Only a partition whose first 4 MiB are all zero is formatted, so Android's own data, or
+# anything else written there, is never touched. The features are the store's: this 4.4 kernel mounts
+# them as they are, and every inode table is written now (lazy_itable_init=0, as mkstore.sh does for the
+# store: this kernel treats a table left to zero as an error).
+if [ -n "$NEW_DATA" ]; then
+	crumb "userdata: $NEW_DATA; making an ext4 filesystem on it"
+	mke2fs -q -t ext4 -b 4096 -I 256 -m 0 -L userdata \
+		-O none,ext_attr,resize_inode,dir_index,filetype,extent,sparse_super,large_file,huge_file,uninit_bg,dir_nlink,extra_isize \
+		-E root_owner=0:0,lazy_itable_init=0 -F "$DATA_DEV" > /tmp/mkfs-userdata.log 2>&1 ||
+		crumb "userdata: mke2fs failed: $(tail -1 /tmp/mkfs-userdata.log)"
+fi
+if [ -n "$DATA_DEV" ]; then
+	t5_fsck_dev "$DATA_DEV"
+fi
+DATA_OK=
+if [ -n "$DATA_DEV" ] && { mount -t ext4 -o noatime,nosuid,nodev,commit=60 "$DATA_DEV" /userdata 2>/dev/null ||
+	mount -t ext4 -o noatime,nosuid,nodev "$DATA_DEV" /userdata 2>/dev/null; } &&
+	mkdir -p /userdata/techo5-linux && mount --bind /userdata/techo5-linux /data; then
+	crumb "userdata mounted; /data is userdata/techo5-linux"
+	DATA_OK=1
+else
+	mount -t tmpfs -o mode=0755 tmpfs /data
+	crumb "userdata mount failed; /data is a tmpfs"
+fi
+mkdir -p /data/techo5-linux
+LOGDIR=/data/techo5-linux
+# init.log gets a few lines every boot: past 256 KiB, keep its last 128 KiB.
+if [ "$(wc -c < $LOGDIR/init.log 2>/dev/null || echo 0)" -gt 262144 ]; then
+	tail -c 131072 $LOGDIR/init.log > $LOGDIR/init.log.new && mv $LOGDIR/init.log.new $LOGDIR/init.log
+fi
+grep -q " /userdata " /proc/mounts && t5_fsck_flush_log "$LOGDIR"
+if [ -n "$INSTALLED" ] && [ -d /tmp/install/settings ]; then
+	I=/tmp/install/settings
+	S=/data/misc/techo5
+	mkdir -p $S
+	ok=1
+	[ -f $I/name ] && { cp $I/name $S/name && chmod 644 $S/name || ok=; }
+	[ -f $I/psk ] && { cp $I/psk $S/psk && chmod 600 $S/psk || ok=; }
+	[ -f $I/firstrun ] && { : > $S/firstrun || ok=; }
+	[ -f $I/adopt-on-first-start ] && { rm -f $S/psk && : > $S/adopt-on-first-start || ok=; }
+	[ -f $I/ssh/authorized_keys ] && { mkdir -p -m 700 $S/ssh && chmod 700 $S/ssh && (umask 077; cp $I/ssh/authorized_keys $S/ssh/authorized_keys) && chmod 600 $S/ssh/authorized_keys || ok=; }
+	[ -f $I/state.json ] && { (umask 077; cp $I/state.json $S/state.json) && chmod 600 $S/state.json || ok=; }
+	[ -f $I/wpa_supplicant.conf ] && { (umask 077; cp $I/wpa_supplicant.conf $LOGDIR/) || ok=; }
+	rm -rf $I
+	if [ -n "$ok" ]; then crumb "install: the installer's settings copied to this unit"
+	else crumb "install: copying the installer's settings failed"; fi
+fi
+# The unit's own files wait on userdata until they are in the store, since userdata is formatted now
+# and a repair of the store (below) reboots before they would be copied.
+PENDING=
+[ -n "$INSTALLED" ] && [ -d /tmp/install/lenovo ] && rm -rf $LOGDIR/lenovo-pending &&
+	cp -a /tmp/install/lenovo $LOGDIR/lenovo-pending && sync
+# The display's only unit-specific Lenovo file is the MT7668 Wi-Fi driver (an optional Bluetooth module
+# beside it) and the microphone converter's table; the pending marker is the Wi-Fi driver.
+MARK=modules/wlan_drv_gen4_mt7668.ko
+[ -s $LOGDIR/lenovo-pending/$MARK ] && PENDING=$LOGDIR/lenovo-pending
+[ -z "$PENDING" ] && [ -n "$INSTALLED" ] && [ -s /tmp/install/lenovo/$MARK ] && PENDING=/tmp/install/lenovo
+# The Wi-Fi driver is played from the pending dir until it is copied into the store (below), then /lenovo.
+LEN=/lenovo
+[ -n "$PENDING" ] && LEN=$PENDING
+
+# --- The vendor partition, read-only: Wi-Fi firmware and the audio route (mixer_paths_0.xml).
+if [ -n "$VENDOR_DEV" ] && mount -t ext4 -o ro,noatime "$VENDOR_DEV" /vendor 2>/dev/null; then
+	crumb "vendor_a at /vendor"
+else
+	crumb "vendor_a mount failed"
+fi
+
+# --- Speaker (ivy_audio): the mixer routing.
+#  - Card defaults from the vendor route file (mixer_paths_0.xml), as on Android.
+#  - Speaker: DL1 (hw:0,4) -> AFE O03/O04 -> I2S to the TAS5805M amplifier, which TECHO5 itself
+#    sets up at every start (echod, speaker/ivy_amp.go), from /lenovo/amp_hiz.bin and amp_init.bin.
+#  - The microphones are not set up here: they are behind a TLV320 converter that TECHO5 itself takes out
+#    of reset and sets up at every start (echod, mic/ivy_adc.go), from /lenovo/mic_init.bin. Its TDM input
+#    (hw:0,1) needs no mixer route.
+# The kernel keeps all of this across the pivot, so the daemon finds a working card.
+ivy_audio() {
+	paths=/vendor/etc/mixer_paths_0.xml
+	if [ -f $paths ]; then
+		sed -n '/<path /q; s/.*<ctl name="\([^"]*\)" value="\([^"]*\)".*/\1|\2/p' $paths |
+			while IFS='|' read -r n v; do tinymix set "$n" "$v" >/dev/null 2>&1; done
+		crumb "audio: mixer defaults from $paths"
+	else
+		crumb "audio: no $paths; mixer left at the kernel's defaults"
+	fi
+	# Speaker path (same AFE interconnect switches as the clock's DL1 -> I2S route).
+	tinymix set 'O03 I05 Switch' 1 >/dev/null 2>&1
+	tinymix set 'O04 I06 Switch' 1 >/dev/null 2>&1
+	crumb "audio: speaker routed"
+}
+ivy_audio
+
+# --- USB: the MediaTek OTG driver watches the ID pin (host mode, for a stick) only once a gadget is
+# bound to its UDC, which Android's init does at boot. A minimal MIDI gadget does it here, for the
+# slot and for rescue alike.
+ivy_usb() {
+	mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config 2>/dev/null
+	G=/sys/kernel/config/usb_gadget/g1
+	[ -e $G/UDC ] && return 0
+	mkdir -p $G 2>/dev/null || return 0
+	echo 0x0E8D > $G/idVendor; echo 0x201C > $G/idProduct
+	mkdir -p $G/strings/0x409 $G/configs/b.1/strings/0x409 $G/functions/midi.gs5
+	echo "$T5_PRODUCT" > $G/strings/0x409/product
+	echo midi > $G/configs/b.1/strings/0x409/configuration
+	ln -s $G/functions/midi.gs5 $G/configs/b.1/f1 2>/dev/null
+	echo musb-hdrc > $G/UDC 2>/dev/null && crumb "usb: gadget bound, host mode watched" || crumb "usb: gadget not bound"
+}
+ivy_usb
+
+# --- The store is this root.
+MODE=none
+[ -e /.techo5-store ] && MODE=store
+crumb "store: $MODE, active=$(cat /active 2>/dev/null) a=$(cat /slots/a.state 2>/dev/null) b=$(cat /slots/b.state 2>/dev/null)"
+
+# The store has no journal, and slotctl and this script remount it writable to change it. After a
+# power cut while it was writable, it is checked here, while it is still read-only and before anything
+# writes it: a write to a damaged filesystem could land on blocks /init, busybox or the good slot use.
+# e2fsck -p checks only a filesystem not marked clean (or one with errors recorded); what it cannot
+# fix gets -fy. If anything was fixed, the display reboots so the kernel mounts the repaired filesystem.
+# A store that was fixed on the boot before as well, or that cannot be fixed, is not written: rescue.
+# So is a fixed one when userdata is not mounted, since the marker that counts repairs lives there.
+STORE_OK=1
+if [ $MODE = store ]; then
+	rc=0; e2fsck -p /dev/dm-0 > /tmp/fsck-store.log 2>&1 || rc=$?
+	if [ $rc -ge 4 ] && [ $rc -lt 8 ]; then
+		rc=0; e2fsck -fy /dev/dm-0 >> /tmp/fsck-store.log 2>&1 || rc=$?
+	fi
+	cp /tmp/fsck-store.log $LOGDIR/fsck-store.log 2>/dev/null
+	if [ $rc -ge 8 ]; then
+		# e2fsck itself could not run (8: operational error): that says nothing about the store, and
+		# refusing every slot over it would be worse than booting unchecked.
+		crumb "store: e2fsck could not run (rc $rc): $(tail -1 /tmp/fsck-store.log)"
+	elif [ $rc -ge 4 ]; then
+		STORE_OK=
+		crumb "store: e2fsck could not repair it (rc $rc): rescue, nothing written to the store"
+	elif [ $(( rc & 3 )) -ne 0 ]; then
+		if [ -e $LOGDIR/store-fixed ]; then
+			STORE_OK=
+			rm -f $LOGDIR/store-fixed
+			crumb "store: e2fsck fixed it again (rc $rc) right after a repair: rescue"
+		elif [ -z "$DATA_OK" ]; then
+			# The marker lives on userdata; on a tmpfs it would not survive the reboot, and a store
+			# that needed fixing every boot would reboot forever. Stop here instead.
+			STORE_OK=
+			crumb "store: e2fsck fixed it (rc $rc) but userdata is not mounted to remember that: rescue"
+		else
+			: > $LOGDIR/store-fixed; sync
+			crumb "store: e2fsck fixed it (rc $rc); rebooting onto the repaired filesystem"
+			reboot -f
+		fi
+	else
+		rm -f $LOGDIR/store-fixed
+	fi
+	[ -n "$STORE_OK" ] || MODE=damaged
+fi
+
+store_rw() { mount -o remount,rw / 2>/dev/null || { crumb "store: remount rw failed"; return 1; }; }
+store_ro() { sync; mount -o remount,ro / 2>/dev/null || crumb "store: remount ro failed"; }
+
+# The unit's own files from the installer's archive, into the checked store. A store that went to rescue
+# is not written: rescue plays and loads them from where they wait.
+if [ -n "$PENDING" ] && [ $MODE = store ]; then
+	if store_rw; then
+		if mkdir -p /lenovo/modules && cp $PENDING/modules/*.ko /lenovo/modules/ &&
+			{ [ ! -s $PENDING/mic_init.bin ] || cp $PENDING/mic_init.bin /lenovo/; } &&
+			{ [ ! -s $PENDING/amp_init.bin ] || cp $PENDING/amp_hiz.bin $PENDING/amp_init.bin /lenovo/; } && sync; then
+			crumb "install: the unit's own files copied into /lenovo"
+			rm -rf $LOGDIR/lenovo-pending
+			LEN=/lenovo
+		else
+			crumb "install: copying the unit's own files into /lenovo failed"
+		fi
+		store_ro
+	fi
+fi
+
+snapshot() {
+	{
+		echo "=== $(date) uptime $(cut -d' ' -f1 /proc/uptime) mode $MODE"
+		echo "--- slots"; STORE=/ slotctl status 2>&1
+		echo "--- dmesg tail"; dmesg | tail -60
+		echo "--- ip"; ip addr 2>&1
+		echo "--- mounts"; cat /proc/mounts
+		echo "--- mem"; head -3 /proc/meminfo
+	} > /tmp/snapshot 2>&1
+	cp /tmp/snapshot $LOGDIR/rescue.log 2>/dev/null
+	sync
+}
+
+MOVED=
+move_mounts() {
+	for m in data vendor run tmp dev sys proc; do
+		mountpoint -q /$m || continue
+		mkdir -p /newroot/$m 2>/dev/null
+		mount --move /$m /newroot/$m && MOVED="$m $MOVED" || crumb "moving /$m failed"
+	done
+}
+move_back() {
+	for m in $MOVED; do $BB mount --move /newroot/$m /$m; done
+	MOVED=
+}
+
+# --- Normal path: hand over to a slot.
+boot_slot() {
+	slot=$1
+	root=/slots/$slot
+	[ -x $root/sbin/init ] || [ -L $root/sbin/init ] || { crumb "slot $slot has no /sbin/init"; return 1; }
+	[ -d $root/store ] || { crumb "slot $slot has no /store to put the old root on"; return 1; }
+	mount --bind $root /newroot || { crumb "bind mount of slot $slot failed"; return 1; }
+	mkdir -p /run/techo5
+	echo $slot > /run/techo5/slot
+	crumb "pivoting into slot $slot ($(cat $root/etc/techo5-release 2>/dev/null))"
+	sync
+	# Nothing started here may keep running under the slot.
+	kill -9 -1 2>/dev/null
+	move_mounts
+	cd /newroot
+	if $BB pivot_root . store; then
+		exec /store/bin/busybox.static chroot . /sbin/init
+		echo "techo5: chroot into slot $slot after pivot_root failed" > /dev/kmsg
+		/store/bin/busybox.static reboot -f
+	fi
+	crumb "pivot_root failed; chroot with the store bound at /store"
+	cd /
+	if mount --bind / /newroot/store; then
+		exec $BB chroot /newroot /sbin/init
+	fi
+	crumb "chroot into slot $slot failed"
+	umount /newroot/store 2>/dev/null
+	cd /
+	move_back
+	umount /newroot 2>/dev/null
+	rm -f /run/techo5/slot
+	return 1
+}
+
+# The store image is written smaller than dm-0; the first boot grows it to fill it (slotctl grow:
+# online, only from a clean filesystem, layout and features kept). A no-op after that.
+if [ $MODE = store ]; then
+	if STORE=/ slotctl grow /dev/dm-0 > /tmp/grow.log 2>&1; then
+		crumb "store: $(tail -1 /tmp/grow.log)"
+	else
+		crumb "store: not grown: $(tail -2 /tmp/grow.log | tr '\n' ' ')"
+	fi
+	cp /tmp/grow.log $LOGDIR/grow.log 2>/dev/null
+fi
+
+if [ $MODE = store ]; then
+	if [ -e /rescue ]; then
+		store_rw && rm -f /rescue; store_ro
+		crumb "rescue marker found: staying on the store root this boot"
+		: > /tmp/rescue-asked
+	else
+		store_rw
+		if slot=$(STORE=/ slotctl next 2>/tmp/slotctl.err); then
+			store_ro
+			crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+			boot_slot "$slot"
+			# The slot cannot start at all (no init, say). If the other slot is good, mark this one bad
+			# and boot that one now, rather than sit in rescue beside a good slot. If it is not, leave
+			# the state alone: a one-off failure (a bind mount, say) must not cost the only slot there
+			# is; this boot is rescue and the next tries again.
+			other=a; [ "$slot" = a ] && other=b
+			if [ "$(cat /slots/$other.state 2>/dev/null)" = good ] && store_rw &&
+				echo bad > /slots/$slot.state.new && sync && mv /slots/$slot.state.new /slots/$slot.state; then
+				crumb "slot $slot cannot start: marked bad, $other is good"
+			else
+				rm -f /slots/$slot.state.new 2>/dev/null
+				crumb "slot $slot cannot start; not marked bad ($other: $(cat /slots/$other.state 2>/dev/null))"
+			fi
+			if [ "$(cat /slots/$slot.state 2>/dev/null)" = bad ] &&
+				slot2=$(STORE=/ slotctl next 2>/tmp/slotctl.err) && [ "$slot2" != "$slot" ]; then
+				store_ro
+				crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+				boot_slot "$slot2"
+			else
+				store_ro
+				crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+			fi
+		else
+			store_ro
+			crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+		fi
+	fi
+fi
+
+# --- Rescue environment, on the store root (read-only; /run, /tmp and /data are writable).
+crumb "rescue mode ($MODE)"
+echo /sbin/mdev > /proc/sys/kernel/hotplug
+hostname techo5-rescue
+
+# The sign: two short blinks every 3 seconds, for as long as rescue runs.
+(
+	bl=/sys/class/leds/lcd-backlight/brightness
+	while true; do
+		for i in 1 2; do echo 0 > $bl; sleep 0.25; echo 255 > $bl; sleep 0.25; done
+		sleep 2
+	done
+) 2>/dev/null &
+
+# SSH keys: the store's (bench images), or a FAT stick's techo5-rescue/authorized_keys, copied to /run.
+mkdir -p $LOGDIR/dropbear /run/rescue-ssh
+ln -sfn $LOGDIR/dropbear /run/dropbear
+[ -s /root/.ssh/authorized_keys ] && cat /root/.ssh/authorized_keys > /run/rescue-ssh/authorized_keys
+n=0
+while [ $n -lt 20 ]; do
+	for d in /dev/sda1 /dev/sdb1 /dev/sda /dev/sdb; do
+		[ -b $d ] || continue
+		mkdir -p /run/usb
+		if mount -t vfat -o ro $d /run/usb 2>/dev/null; then
+			if [ -s /run/usb/techo5-rescue/authorized_keys ]; then
+				grep '^ssh-' /run/usb/techo5-rescue/authorized_keys | tr -d '\r' >> /run/rescue-ssh/authorized_keys
+				crumb "rescue: SSH key from the USB stick"
+			fi
+			umount /run/usb
+			n=20
+			break
+		fi
+	done
+	n=$((n+1)); [ $n -lt 20 ] && { sleep 1; mdev -s; }
+done
+chmod 700 /run/rescue-ssh; chmod 600 /run/rescue-ssh/authorized_keys 2>/dev/null
+if [ -s /run/rescue-ssh/authorized_keys ]; then
+	t5_dropbear $LOGDIR/dropbear -s -D /run/rescue-ssh
+else
+	crumb "rescue: no SSH key (store or USB stick); Vol+ fastboot is the way back"
+fi
+snapshot
+
+# Wi-Fi in the background: the unit's driver from /lenovo, firmware from the vendor partition, the
+# network saved in $LOGDIR/wpa_supplicant.conf (or Android's, the first time).
+export WIFI_STORES=/userdata/misc/wifi/WifiConfigStore.xml
+(
+	printf %s /vendor/firmware > /sys/module/firmware_class/parameters/path
+	t5_wifi_conf $LOGDIR/wpa_supplicant.conf
+	if t5_wifi_up $LEN/modules/wlan_drv_gen4_mt7668.ko $LOGDIR/wpa_supplicant.conf; then
+		crumb "rescue: Wi-Fi $IP"
+		t5_ntp
+	fi
+	t5_wifi_watch $LOGDIR/wpa_supplicant.conf
+	snapshot
+) &
+
+# This script is PID 1 here, and busybox's reboot and poweroff only signal PID 1 (TERM, USR2; halt is
+# USR1), so it answers them itself; the sleep runs in the background so a signal is taken at once.
+trap 'crumb "rescue: reboot"; sync; reboot -f' TERM
+trap 'crumb "rescue: power off"; sync; poweroff -f' USR1 USR2
+crumb "rescue ready"
+while true; do
+	sleep 60 &
+	wait $!
+	snapshot
+done
