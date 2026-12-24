@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"math"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,12 +28,18 @@ func checkNowPlaying(n addonapi.NowPlaying) error {
 	switch {
 	case n.Art != "" && len(n.ArtData) > 0:
 		return bad("give art or art_data, not both")
-	case n.Art != "" && (!strings.HasPrefix(n.Art, "https://") || len(n.Art) > addonapi.MaxNowPlayingArt):
-		return bad("art is an https URL of at most %d bytes", addonapi.MaxNowPlayingArt)
+	case n.Art != "" && (len(n.Art) > addonapi.MaxNowPlayingArt || !plainHTTPS(n.Art)):
+		return bad("art is an https URL of at most %d bytes, without a login in it", addonapi.MaxNowPlayingArt)
 	case len(n.ArtData) > addonapi.MaxImage:
 		return addonapi.Errorf(addonapi.CodeTooLarge, "art_data is at most %d bytes", addonapi.MaxImage)
 	}
 	return nil
+}
+
+// plainHTTPS is whether u is an https address, written so, with a host and no user name or password.
+func plainHTTPS(u string) bool {
+	a, err := url.Parse(u)
+	return err == nil && strings.HasPrefix(u, "https://") && a.Host != "" && a.User == nil
 }
 
 // Transport asks an add-on to do a transport command pressed on the device, and says whether its source

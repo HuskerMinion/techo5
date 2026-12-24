@@ -294,8 +294,9 @@ func TestNowPlayingBoundaries(t *testing.T) {
 		{name: "art empty", args: `{"art":""}`, is: &np{}},
 		{name: "art and art_data", args: `{"art":"https://x/a.jpg","art_data":"aGVsbG8="}`, want: refused},
 		// No address at all, which is the fetch's to fail on.
-		{name: "art that is no address", args: `{"art":"https://"}`, is: &np{Art: "https://"}},
-		{name: "art with a space and a line break", args: `{"art":"https://no address\n"}`, is: &np{Art: "https://no address\n"}},
+		{name: "art that is no address", args: `{"art":"https://"}`, want: refused},
+		{name: "art with a space and a line break", args: `{"art":"https://no address\n"}`, want: refused},
+		{name: "art with a login in it", args: `{"art":"https://user:pass@x/a.jpg"}`, want: refused},
 		{name: "art_data of 256 KB", args: `{"art_data":"` + b64(addonapi.MaxImage) + `"}`, is: &np{ArtData: make([]byte, addonapi.MaxImage)}},
 		{name: "art_data a byte over", args: `{"art_data":"` + b64(addonapi.MaxImage+1) + `"}`, want: large},
 		{name: "art_data not base64", args: `{"art_data":"!!!"}`, want: refused},

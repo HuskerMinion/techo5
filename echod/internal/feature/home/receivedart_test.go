@@ -305,6 +305,12 @@ func TestReceivedArtGuarded(t *testing.T) {
 	if !waitFor(shown) {
 		t.Error("another cover after one that failed never came")
 	}
+	for _, u := range []string{strings.Replace(srv.URL, "https://", "https://user:pass@", 1) + "/a", "https://", "http://x/a"} {
+		ReceivedArtGuarded(from, u)
+		if received.key != "" || shown() {
+			t.Errorf("%s was taken as a cover", u)
+		}
+	}
 }
 
 // A guarded cover is followed through three redirects, not a fourth, and not to an address that is not

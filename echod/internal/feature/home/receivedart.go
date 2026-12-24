@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -49,8 +50,8 @@ func ReceivedArtGuarded(from, u string) {
 	if !hasScreen {
 		return
 	}
-	if !strings.HasPrefix(u, "https://") {
-		u = ""
+	if a, err := url.Parse(u); err != nil || !strings.HasPrefix(u, "https://") || a.Host == "" || a.User != nil {
+		u = "" // no login in it either, as for a redirect (guardedArtClient)
 	}
 	receive(from, u, func(ctx context.Context) (*image.RGBA, *image.RGBA, error) {
 		return fetchArtWith(ctx, guardedArtClient, addonapi.MaxImage, u, false)

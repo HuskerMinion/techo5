@@ -1084,7 +1084,7 @@ func (p *Player) remoteIsTheTrack() bool {
 	}
 	// A remote that has stopped, with a queue still to resume and nothing of this player's on the screen
 	// to resume instead.
-	playing, paused := p.stream.Playing()
+	playing, paused := p.Playing()
 	return !playing && !paused
 }
 
@@ -1430,7 +1430,25 @@ func (p *Player) ExternalShowing() bool {
 // hid the station's own now-playing page, left its Stop row stopping the wrong stream, and told Home
 // Assistant the radio was paused while it played. A remote that is playing is still what the room hears,
 // whatever this player is doing with its own stream.
-func (p *Player) Carried() bool {
+//
+// An add-on's track (SetAddonTrack) is the room's as long as it is up, playing or paused: its audio has the
+// speaker, and a remote that starts anew ends it first (External). So its page's buttons are the add-on's,
+// also while Music Assistant still holds a track it paused, or has not yet heard that it is to stop.
+func (p *Player) Carried() bool { return p.addon.Load() == nil && p.remoteHeard() }
+
+// StopRemote stops a remote that something of this device's took the room from, if it still plays here or
+// waits with nothing else playing. It goes to the remote whatever has the room now, where Transport's stop
+// would go to that.
+func (p *Player) StopRemote() {
+	p.ForgetHeld()
+	if p.remoteHeard() {
+		p.stops.Add(1)
+		p.OnTransport.Emit(TransportStop)
+	}
+}
+
+// remoteHeard is Carried without a look at whether an add-on's track is up.
+func (p *Player) remoteHeard() bool {
 	if !p.remote.playing() {
 		return false
 	}

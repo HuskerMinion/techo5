@@ -44,7 +44,7 @@ type NowPlaying struct {
 	// and seek, not every second.
 	Position float64 `json:"position,omitempty"`
 	Duration float64 `json:"duration,omitempty"`
-	// Art is an https URL of the cover, or ArtData the picture itself (JPEG, PNG or WebP); not both.
+	// Art is an https URL of the cover (no login in it), or ArtData the picture itself (JPEG, PNG or WebP); not both.
 	Art     string `json:"art,omitempty"`
 	ArtData []byte `json:"art_data,omitempty"`
 }

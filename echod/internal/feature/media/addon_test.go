@@ -275,3 +275,80 @@ func TestAnAddonsPauseIsAskedWhateverComesNext(t *testing.T) {
 		}
 	}
 }
+
+// An add-on's track over Music Assistant's (a remote's): its page's buttons, Home Assistant's and a spoken
+// stop are the add-on's for as long as it is up, paused too, whether the remote was paused, or still says
+// it plays because it could not be stopped. The remote itself is stopped by StopRemote only, and one that
+// starts anew has the room again.
+func TestAnAddonTrackOverARemote(t *testing.T) {
+	const from = AddonPrefix + "player"
+	for _, remote := range []string{"paused", "playing"} {
+		t.Run(remote, func(t *testing.T) {
+			p := &Player{stream: quietStream(), mp: &esphome.MediaPlayer{}}
+			var toRemote []Transport
+			p.OnTransport.Listen(func(c Transport) { toRemote = append(toRemote, c) })
+			p.External()
+			p.RemoteState(remote)
+			if !p.Carried() {
+				t.Fatal("the remote does not have the room to begin with")
+			}
+
+			var pressed []Transport
+			p.SetAddonTrack(from, AddonNames{Title: "song"}, true, func(c Transport) func() {
+				pressed = append(pressed, c)
+				return func() {}
+			}, nil)
+			press := func(name string, do func(), want Transport) {
+				t.Helper()
+				pressed = nil
+				do()
+				if len(pressed) != 1 || pressed[0] != want {
+					t.Errorf("%s: the add-on heard %v, want %v", name, pressed, want)
+				}
+			}
+			is := func(playing, paused bool) {
+				t.Helper()
+				if a, b := p.ScreenState(); a != playing || b != paused || p.Carried() {
+					t.Errorf("state %v %v, carried %v; want %v %v of the add-on's", a, b, p.Carried(), playing, paused)
+				}
+			}
+			is(true, false)
+			press("a spoken stop", p.PauseAudible, TransportPause)
+			p.UpdateAddonTrack(from, AddonNames{Title: "song"}, false)
+			is(false, true)
+			press("play", func() { p.Transport(TransportToggle) }, TransportPlay)
+			press("Home Assistant's play", func() { p.fromHA(TransportPlay) }, TransportPlay)
+			press("next", func() { p.Transport(TransportNext) }, TransportNext)
+			p.UpdateAddonTrack(from, AddonNames{Title: "song"}, true)
+			if len(toRemote) != 0 {
+				t.Fatalf("the remote was asked %v for the add-on's track", toRemote)
+			}
+
+			// The room leaving the remote: one that plays is stopped, and the add-on is not.
+			pressed = nil
+			p.StopRemote()
+			if want := remote == "playing"; (len(toRemote) == 1 && toRemote[0] == TransportStop) != want || len(toRemote) > 1 {
+				t.Errorf("the remote was asked %v; a stop wanted: %v", toRemote, want)
+			}
+			if len(pressed) != 0 || p.Receiving() != from {
+				t.Errorf("stopping the remote reached the add-on: %v, up %q", pressed, p.Receiving())
+			}
+
+			p.External()
+			p.RemoteState("playing")
+			if p.Receiving() != "" || !p.Carried() {
+				t.Error("a remote that starts anew does not have the room")
+			}
+		})
+	}
+}
+
+// StopRemote with no remote here asks for nothing, and leaves this player's own track alone.
+func TestStopRemoteWithNoRemote(t *testing.T) {
+	p := &Player{stream: localStream(false), mp: &esphome.MediaPlayer{}}
+	p.OnTransport.Listen(func(c Transport) { t.Errorf("asked %v", c) })
+	p.StopRemote()
+	if playing, _ := p.Playing(); !playing {
+		t.Error("the station was stopped")
+	}
+}

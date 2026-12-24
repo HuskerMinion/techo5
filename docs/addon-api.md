@@ -400,9 +400,9 @@ A field that is `null` counts as left out; one of the wrong type, or one not lis
 `duration` are seconds, from 0 to 10,000,000, for the progress bar: send a set on a new track, pause,
 resume and seek, not every second: at most 4 times a second after a burst of 10 (`rate_limited` past
 that). A position past the duration is not checked. The cover is `art`
-(an https URL, at most 2048 bytes) or `art_data` (the picture itself, a JPEG, PNG or WebP of at most
+(an https URL without a login in it, at most 2048 bytes) or `art_data` (the picture itself, a JPEG, PNG or WebP of at most
 256 KB, in base64, for a source on the local network that serves covers over http), not both; a message
-with `art_data` may be as long as an `image.put`. An `art` that is not `https://` or is too long, or both
+with `art_data` may be as long as an `image.put`. An `art` that is not a plain `https://` address or is too long, or both
 covers at once, is `bad_request`; an `art_data` past 256 KB is `too_large`. Whether `art` is an address
 that answers and `art_data` a picture shows only when the device reads it: the set is taken, and the
 track has no cover. Names (`source`, `title`, `artist`, `album`) are at most 256 characters, not bytes,
