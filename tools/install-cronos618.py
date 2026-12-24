@@ -496,7 +496,7 @@ CHECKERS = Board(
 
 def clear_state_cmd():
     """Removes the kernel trial state files; its status is rm's, so a file that cannot be removed shows."""
-    return 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot {s} && sync'.format(d=KDIR, s=STAGE_BOOT)
+    return 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot {s} {s}.part && sync'.format(d=KDIR, s=STAGE_BOOT)
 
 SHA_RE = re.compile(r'^[0-9a-f]{64}$')
 
@@ -1770,6 +1770,9 @@ class Install:
         # leaves the boot partition and the state alone, and Wi-Fi that drops during the write does not cut it short.
         self.verify_input(self.boot, self.boot_size, self.boot_sha)
         self.put(self.boot, STAGE_BOOT, 'the 6.18 boot image')
+        if self.unit_sha(STAGE_BOOT) != self.boot_sha:
+            self.unit.exec('rm -f %s' % STAGE_BOOT)
+            fail('the 6.18 boot image on the unit does not read back; the copy was removed. Nothing was flashed')
         try:
             self.run('cp %s %s/prev.img.part && sync && mv -f %s/prev.img.part %s/prev.img'
                      % (WAY_BACK, KDIR, KDIR, KDIR), 'writing prev.img')

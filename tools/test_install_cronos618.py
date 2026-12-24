@@ -1069,15 +1069,23 @@ class FlashFailures(Base):
     def test_a_staged_image_that_changed_is_not_written(self):
         orig = self.unit.dispatch
 
-        def rot(cmd, data, stdout):
-            if cmd == 'sha256sum ' + inst.STAGE_BOOT:
-                self.unit.fs[inst.STAGE_BOOT] = b'rot'
-            return orig(cmd, data, stdout)
-        self.unit.dispatch = rot
-        self.refused('does not read back')
-        self.assertEqual(bytes(self.unit.part), PART49)
+        for at, text in ((1, 'the copy was removed'), (2, 'the boot partition was not written')):
+            with self.subTest(at):              # 1: right after the copy, 2: right before the write
+                seen = []
+
+                def rot(cmd, data, stdout):
+                    if cmd == 'sha256sum ' + inst.STAGE_BOOT:
+                        seen.append(cmd)
+                        if len(seen) == at:
+                            self.unit.fs[inst.STAGE_BOOT] = b'rot'
+                    return orig(cmd, data, stdout)
+                self.unit.dispatch = rot
+                self.refused(text)
+                self.assertEqual(bytes(self.unit.part), PART49)
+                self.assertEqual(inst.KDIR + '/state' in self.unit.fs, at == 2)
+        self.unit.fs[inst.STAGE_BOOT + '.part'] = b'half'
         self.go(abort=True)
-        self.assertNotIn(inst.STAGE_BOOT, self.unit.fs)
+        self.assertFalse([p for p in self.unit.fs if p.startswith(inst.STAGE_BOOT)])
 
     def test_a_connection_lost_during_the_write_does_not_cut_it(self):
         self.unit.dd_ambiguous = True             # the unit's dd ends by itself, ssh reports 255
