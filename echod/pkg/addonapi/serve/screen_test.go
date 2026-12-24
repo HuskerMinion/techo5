@@ -26,6 +26,7 @@ func (k *sink) note(s string)         { k.mu.Lock(); k.calls = append(k.calls, s
 func (k *sink) PageChanged(id string) { k.note("page " + id) }
 func (k *sink) CardChanged(id string) { k.note("card " + id) }
 func (k *sink) Open(id string)        { k.note("open " + id) }
+func (k *sink) OpenAnswer(id string)  { k.note("open-answer " + id) }
 func (k *sink) Hold(id string)        { k.note("hold " + id) }
 func (k *sink) Release(id string)     { k.note("release " + id) }
 func (k *sink) Close(id string)       { k.note("close " + id) }

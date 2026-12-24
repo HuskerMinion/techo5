@@ -272,7 +272,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			return lease, nil
 		}
 		now := s.Now()
-		asked := a.screen.askedOpen(now, inVoice)
+		asked := a.screen.ownAskedOpen(now, inVoice) // an answer asks for no panel
 		holding := s.holdingLocked()
 		otherHolds := holding != "" && holding != a.grant.ID
 		owner := s.panelOwnerLocked()
@@ -338,7 +338,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		if cancelReason != "" {
 			a.screen.opens.give()
-			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.askedInVoice) {
+			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.ownAskedInVoice) {
 				a.screen.clearAsked()
 			}
 			s.panelReleasing++

@@ -567,6 +567,31 @@ func TestANameIsPublishable(t *testing.T) {
 	}
 }
 
+// The entities an answer is about come with the voice events, and a version told of them requires answer1
+// beside voice1.
+func TestAnAnswerVersion(t *testing.T) {
+	for _, c := range []struct {
+		caps, requires []string
+		want           bool
+	}{
+		{[]string{"voice.events", "answer.entities"}, []string{"voice1", "answer1"}, true},
+		{[]string{"voice.events", "answer.entities"}, []string{"voice1"}, false},
+		{[]string{"voice.events"}, []string{"voice1", "answer1"}, false},
+		{[]string{"answer.entities"}, []string{"answer1"}, false},
+	} {
+		cat := valid()
+		a := meals()
+		v := &a.Versions[0]
+		v.Capabilities = append(v.Capabilities, c.caps...)
+		v.Requires = append(v.Requires, c.requires...)
+		cat.Addons = append(cat.Addons, a)
+		b, _ := json.Marshal(cat)
+		if _, err := ParseKnown(b); (err == nil) != c.want {
+			t.Errorf("%v requiring %v: %v", c.caps, c.requires, err)
+		}
+	}
+}
+
 // The voice is stage 3: a version with voice.events, or voice.transcripts beside it, requires voice1, so
 // a device before it skips the version; transcripts never come without the voice events; and a Dot,
 // which has a voice, may have it.

@@ -1337,7 +1337,8 @@ other Shows don't have the switches.
   answering a voice search), that page shows right away under every Turn screen: cue screens leave it
   up as usual, page-replacing screens draw their picture and captions over it, and taps go straight to
   the page. A follow-up question about it is drawn over it the same way; a new request later waits
-  in front of it as usual.
+  in front of it as usual. A page that shows what an answer is about has page-replacing screens draw only
+  their light over it, and any new request takes the screen from it.
 - **Timers** (Show; **Timers on the clock** in Home Assistant): how running timers show on the clock.
   **Line** is the soonest under the date with a thin bar, as before. **Ring** is a ring for each (up
   to three) that empties as it runs, and on the Analog style a wedge on the dial from the minute hand
