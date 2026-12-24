@@ -222,6 +222,14 @@ type slideshowState struct {
 	pos       int
 	holdUntil time.Time
 
+	// readyPrev and readyNext are the looks a swipe back and a swipe on turn to, fetched and scaled
+	// already (slideshow_ready.go). upKey and upWhole are the photo up's hist ids and whether it was
+	// fitted whole, for it to become one of the two; turns counts the looks put up.
+	readyPrev, readyNext *readyLook
+	upKey                []string
+	upWhole              bool
+	turns                int
+
 	// artShowing is true while Between-photos mode is showing weather art for one photo's interval;
 	// artPhotos counts photos shown since the last weather art turn.
 	artShowing bool
@@ -236,11 +244,17 @@ type shownPhoto struct {
 }
 
 // slideshowHistory is how many photos are kept, the one up included, so a swipe goes 20 back; and
-// slideshowSwipeHold how long a photo a swipe turned to stays up before the slideshow carries on.
+// slideshowSwipeHoldMax the longest a swipe holds the photo it turned to (swipeHold).
 const (
-	slideshowHistory   = 21
-	slideshowSwipeHold = 5 * time.Minute
+	slideshowHistory      = 21
+	slideshowSwipeHoldMax = 5 * time.Minute
 )
+
+// swipeHold is how long a photo a swipe turned to is held before the slideshow carries on: twice the
+// time per photo, slideshowSwipeHoldMax at most. A photo whose own time is longer keeps that.
+func swipeHold(h config.Slideshow) time.Duration {
+	return min(2*slideshowInterval(h), slideshowSwipeHoldMax)
+}
 
 // slideshowStep keeps a swipe's step and the slideshow's own advance from fetching at the same time:
 // two photos fetched at once would land in either order.
@@ -480,14 +494,7 @@ func (f *Feature) buildSlideshowSelect() {
 		Min: float64(slideshowEveryMin / time.Second), Max: float64(slideshowEveryMax / time.Second), Step: 5, Unit: "s",
 		Mode: esphome.NumberBox,
 	}
-	f.slideshowEveryNum.OnCommand = func(v float32) {
-		f.slideshowEveryNum.Set(v)
-		s := config.Get().Home.Slideshow
-		s.EverySeconds = int(v)
-		if err := config.Set().Home().Slideshow(s); err != nil {
-			slog.Warn("home: saving the slideshow interval failed", "err", err)
-		}
-	}
+	f.slideshowEveryNum.OnCommand = func(v float32) { f.SetSlideshowEvery(time.Duration(v) * time.Second) }
 	f.slideshowIdleNum.OnCommand = func(v float32) {
 		f.slideshowIdleNum.Set(v)
 		s := config.Get().Home.Slideshow
@@ -592,6 +599,13 @@ func (f *Feature) ChooseSlideshowMode(mode string) {
 	if err := config.Set().Home().Slideshow(s); err != nil {
 		slog.Warn("home: saving the slideshow mode failed", "err", err)
 		return
+	}
+	if mode == config.SlideshowScreensaver {
+		f.readySoon(+1)
+	} else {
+		f.mu.Lock()
+		f.dropReady(true) // swipes are the screensaver's
+		f.mu.Unlock()
 	}
 	slog.Info("home: slideshow mode", "mode", slideshowLabelFor(mode))
 	f.slideshowSel.Set(slideshowLabelFor(mode))
@@ -1074,6 +1088,7 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 	if f.slideshow.idx >= len(keptChildren) {
 		f.slideshow.idx = 0
 	}
+	f.dropReady(true)
 	var keptAhead []string
 	for _, aid := range f.slideshow.ahead {
 		if !matchesHidden(aid, folderOf(aid), hidden) {
@@ -1142,6 +1157,8 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 			slideshowStep.Lock()
 			defer slideshowStep.Unlock()
 			f.advance(true)
+			f.wakeSlideshow()
+			f.readySoon(+1)
 		})
 	}
 }
@@ -1173,6 +1190,7 @@ func (f *Feature) UnhideSlideshowItem(id string) {
 	}
 	f.mu.Lock()
 	f.slideshowGen++
+	f.dropReady(false)
 	f.slideshow.browsed = time.Time{}
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	f.mu.Unlock()
@@ -1196,6 +1214,7 @@ func (f *Feature) UnhideAllSlideshow() {
 	}
 	f.mu.Lock()
 	f.slideshowGen++
+	f.dropReady(false)
 	f.slideshow.browsed = time.Time{}
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	f.mu.Unlock()
@@ -1360,6 +1379,9 @@ func (f *Feature) SetSlideshowMemories(on bool) {
 	if !on {
 		f.slideshow.memoriesQueue = nil
 		f.slideshow.collageYears = nil
+		if l := f.slideshow.readyNext; l != nil && l.mem != nil {
+			f.slideshow.readyNext = nil
+		}
 	} else {
 		// Allow memories to kick in on the next look without waiting another hour.
 		f.slideshow.memoriesMorningDone = false
@@ -1410,6 +1432,7 @@ func (f *Feature) rereadSlideshow() {
 	f.mu.Lock()
 	f.slideshowGen++
 	f.slideshow.browsed = time.Time{}
+	f.dropReady(false) // of the list before: a photo in it may be gone
 	// A fresh start, as a new source gets: a folder that was empty or unreadable may not be any more.
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	if f.slideshow.image != nil && f.slideshow.rush == rushNone {
@@ -1514,6 +1537,9 @@ func (f *Feature) keepGathered(gen uint64, sources []string, entries []slideshow
 	}
 	f.slideshow.children, f.slideshow.entries, f.slideshow.photoFolders = photos, entries, folders
 	f.slideshow.browsed, f.slideshow.idx, f.slideshow.ahead = time.Now(), idx, ahead
+	if l := f.slideshow.readyNext; l != nil && l.fresh {
+		f.slideshow.readyNext = nil // chosen from the list before: this one has it in its own turn
+	}
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	return true
 }
@@ -1528,6 +1554,7 @@ func (f *Feature) ResetImmich() {
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	f.slideshow.hist, f.slideshow.pos = nil, 0 // the server before's photos: not this one's to go back to
 	f.slideshow.memoriesQueue = nil            // nor its memories
+	f.dropReady(false)
 	f.mu.Unlock()
 	if source, _, _ := f.SlideshowSettings(); strings.HasPrefix(source, ImmichAlbumPrefix) {
 		f.SetSlideshowSource(ImmichAll)
@@ -1629,8 +1656,10 @@ func (f *Feature) SetSlideshowWholePhoto(on bool) {
 	f.mu.Lock()
 	ids := f.slideshow.shown
 	isCollage := len(f.slideshow.collageYears) > 0
+	f.dropReady(true) // fitted the old way
 	f.mu.Unlock()
 	if len(ids) == 0 || isCollage || f.SlideshowMode() == "" || f.SlideshowArtActive() {
+		f.readySoon(+1)
 		return // nothing up to draw again; the next photo is fetched the new way
 	}
 	go f.refetchShown(ids, on)
@@ -1652,8 +1681,10 @@ func (f *Feature) refetchShown(ids []string, whole bool) {
 	}
 	f.slideshow.prev, f.slideshow.image = f.slideshow.image, img
 	f.slideshow.at = time.Now() // the time per photo starts again too: it is a new look at it
+	f.slideshow.upWhole = whole
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
+	f.readySoon(+1) // what was ready was fitted the old way
 }
 
 // SlideshowWholePhoto is whether photos are shown whole rather than cropped to fill the screen.
@@ -1737,28 +1768,23 @@ func (f *Feature) SlideshowTimeGone(now time.Time) (done float64, whole time.Dur
 		return 0, 0, false
 	}
 	f.mu.Lock()
-	up, at, hold, ticks := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil, f.slideshowTicks
+	up, at, hold := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil
 	f.mu.Unlock()
 	if !up {
 		return 0, 0, false
 	}
-	end := photoEnd(at, slideshowInterval(h), hold, ticks)
+	end := photoEnd(at, slideshowInterval(h), hold)
 	return photoDone(now, at, end), end.Sub(at), true
 }
 
 // photoEnd is when the slideshow moves on from a photo put up at at: once it has had its time every,
-// and a swipe's hold is over, at the first of slideshowLoop's looks from then on (one every
-// slideshowTick from ticks). With no loop running (ticks zero), the moment it is due.
-func photoEnd(at time.Time, every time.Duration, hold, ticks time.Time) time.Time {
+// and a swipe's hold is over.
+func photoEnd(at time.Time, every time.Duration, hold time.Time) time.Time {
 	due := at.Add(every)
 	if hold.After(due) {
 		due = hold
 	}
-	if ticks.IsZero() || !due.After(ticks) {
-		return due
-	}
-	looks := (due.Sub(ticks) + slideshowTick - 1) / slideshowTick
-	return ticks.Add(looks * slideshowTick)
+	return due
 }
 
 // photoDone is how much of the time from from to to has gone at now, 0 to 1. A photo already due (a
@@ -1894,10 +1920,21 @@ func (f *Feature) SlideshowEvery() time.Duration {
 	return slideshowInterval(config.Get().Home.Slideshow)
 }
 
+// Only how long a photo stays changes: the one that is up stays, and the photos are not gathered again
+// (#1212).
 func (f *Feature) SetSlideshowEvery(d time.Duration) {
 	d = min(max(d, slideshowEveryMin), slideshowEveryMax)
-	f.changeSlideshow(func(s *config.Slideshow) { s.EverySeconds = int(d / time.Second) })
 	f.slideshowEveryNum.Set(float32(d / time.Second))
+	s := config.Get().Home.Slideshow
+	if s.EverySeconds == int(d/time.Second) {
+		return
+	}
+	s.EverySeconds = int(d / time.Second)
+	if err := config.Set().Home().Slideshow(s); err != nil {
+		slog.Warn("home: saving the slideshow interval failed", "err", err)
+		return
+	}
+	f.Changed.Emit(struct{}{})
 }
 
 // MediaRoot is the top of Home Assistant's media library, where folder pickers start.
@@ -1949,24 +1986,51 @@ func photoSources(top hass.Media) []hass.Media {
 	return out
 }
 
-// slideshowTick is how often slideshowLoop looks whether a photo has had its time: the next photo comes
-// at the first look after that, not at the moment it is due.
+// slideshowTick is the longest slideshowLoop goes between looks. It looks sooner when the photo up is
+// due sooner (nextLook).
 const slideshowTick = 30 * time.Second
 
-// slideshowLoop advances the slideshow while Background mode is on. Run from Feature.Run.
-func (f *Feature) slideshowLoop(ctx context.Context) {
+// slideshowLoop advances the slideshow with look (advanceSlideshow), each time the photo up is due.
+// Run from Feature.Run.
+func (f *Feature) slideshowLoop(ctx context.Context, look func()) {
+	wake := make(chan struct{}, 1)
 	f.mu.Lock()
-	f.slideshowTicks = time.Now() // the countdown works out the looks from it (photoEnd)
+	f.slideshowWake = wake
 	f.mu.Unlock()
-	t := time.NewTicker(slideshowTick)
-	defer t.Stop()
 	for {
-		f.advanceSlideshow()
+		look()
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-wake:
+		case <-time.After(f.nextLook(time.Now())):
 		}
+	}
+}
+
+// nextLook is how long slideshowLoop waits from now: until the photo up is due, slideshowTick at most.
+// It is slideshowTick with no photo up, and with one already due, which is up still because the next
+// could not be fetched: a source that is down is not asked over and over.
+func (f *Feature) nextLook(now time.Time) time.Duration {
+	h := config.Get().Home.Slideshow
+	f.mu.Lock()
+	up, at, hold := f.slideshow.image != nil || f.slideshow.artShowing, f.slideshow.at, f.slideshow.holdUntil
+	f.mu.Unlock()
+	left := photoEnd(at, slideshowInterval(h), hold).Sub(now)
+	if !up || left <= 0 {
+		return slideshowTick
+	}
+	return min(left, slideshowTick)
+}
+
+// wakeSlideshow has slideshowLoop look now rather than when it meant to.
+func (f *Feature) wakeSlideshow() {
+	f.mu.Lock()
+	wake := f.slideshowWake
+	f.mu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default: // asked already, or no loop running
 	}
 }
 
@@ -1976,7 +2040,11 @@ func (f *Feature) slideshowLoop(ctx context.Context) {
 func (f *Feature) advanceSlideshow() {
 	slideshowStep.Lock()
 	defer slideshowStep.Unlock()
+	before := f.slideshowTurns()
 	f.advance(false)
+	if f.slideshowTurns() != before {
+		f.readySoon(+1)
+	}
 }
 
 // advance is advanceSlideshow with slideshowStep held. Forced (a swipe to the next photo), a new photo
@@ -2019,16 +2087,75 @@ func (f *Feature) advance(force bool) {
 		f.Changed.Emit(struct{}{})
 		return
 	}
+	// With what comes next ready, it goes up at once. Otherwise it is fetched here, once a fetch of it
+	// already under way (makeReady) is done, which may have made it ready.
+	if f.showReadyNext(h, now) {
+		return
+	}
+	slideshowFetch.Lock()
+	defer slideshowFetch.Unlock()
+	if f.showReadyNext(h, now) {
+		return
+	}
 	// "On this day" memories: run collages then singles after 05:00 local and about once an hour,
 	// without advancing the normal rotation index so normal photos pick up right where they left off.
 	if h.Memories && f.advanceMemory(h, now) {
 		return
 	}
-	var last error
-	for try := 0; try < slideshowRetries; try++ {
-		id, ok := f.nextSlideshowChild(h)
-		if !ok {
+	if f.showReadyNew() {
+		return
+	}
+	l, srcs, last := f.newLook(h, slideshowRetries, f.nextSlideshowChild)
+	if l == nil {
+		if last == nil {
 			return // nothing to show, or the source failed to browse
+		}
+		slog.Warn("home: slideshow", "err", "no photo fetched after retries")
+		if fetchCounts(last) {
+			// None of a look's photos could be fetched: the source is down or refusing, which the screen says
+			// after a few such looks, as for one that cannot be listed. The list is gathered again then.
+			f.mu.Lock()
+			f.slideshow.browsed = time.Time{}
+			f.mu.Unlock()
+			f.slideshowNothing(slideshowUnreadable)
+		}
+		return
+	}
+	// Show whole photo turned on or off while the photo was fetched: drawn again the new way, or it
+	// would stay up the old way for its whole time.
+	for redo := 0; ; redo++ {
+		f.mu.Lock()
+		if now := config.Get().Home.Slideshow.WholePhoto; now != l.whole && redo < 2 {
+			f.mu.Unlock()
+			l.fit(srcs, now)
+			continue
+		}
+		f.putUpNew(l)
+		f.mu.Unlock()
+		f.Changed.Emit(struct{}{})
+		return
+	}
+}
+
+// putUpNew puts up a photo of the list's own turn. Called with f.mu held.
+func (f *Feature) putUpNew(l *readyLook) {
+	f.putUp(l, 0)
+	if f.slideshow.rush == rushAsked {
+		f.slideshow.rush = rushShown // the photo a re-read brought forward gets its whole time
+	} else {
+		f.slideshow.rush = rushNone
+	}
+}
+
+// newLook fetches and fits the next photo in the list, with its partner when it is one of a pair,
+// trying tries of them. Without one, the error is the last photo's, or nil when the list had none to
+// give. next picks each photo to try.
+func (f *Feature) newLook(h config.Slideshow, tries int, next func(config.Slideshow) (string, bool)) (*readyLook, []image.Image, error) {
+	var last error
+	for try := 0; try < tries; try++ {
+		id, ok := next(h)
+		if !ok {
+			return nil, nil, nil
 		}
 		src, err := fetchSlideshowSource(id)
 		if err != nil {
@@ -2049,57 +2176,15 @@ func (f *Feature) advance(force bool) {
 		}
 		ids, srcs := []string{id}, []image.Image{src}
 		if h.Pairs && PairsHere() && tall(src) {
-			if id2, src2, ok := f.partner(h); ok {
+			if id2, src2, ok := f.partner(h, next); ok {
 				ids, srcs = append(ids, id2), append(srcs, src2)
 			}
 		}
-		caps := slideshowCaptions(h, ids)
-		// Show whole photo turned on or off while the photo was fetched: drawn again the new way, or it
-		// would stay up the old way for its whole time.
-		whole := h.WholePhoto
-		for redo := 0; ; redo++ {
-			img := fitShown(srcs, whole)
-			tiles := shownTileRects(len(srcs), img.Rect)
-			f.mu.Lock()
-			if now := config.Get().Home.Slideshow.WholePhoto; now != whole && redo < 2 {
-				f.mu.Unlock()
-				whole = now
-				continue
-			}
-			if f.slideshow.artShowing {
-				f.slideshow.prev = nil // returning from weather art, not cross-fading from the photo before it
-				f.slideshow.artShowing = false
-			} else {
-				f.slideshow.prev = f.slideshow.image
-			}
-			f.slideshow.image, f.slideshow.at = img, time.Now()
-			if config.Get().Home.Slideshow.WeatherArtMode() == config.SlideshowArtBetween {
-				f.slideshow.artPhotos++
-			} else {
-				f.slideshow.artPhotos = 0
-			}
-			f.slideshow.shown, f.slideshow.captions, f.slideshow.tileRects, f.slideshow.collageYears = ids, caps, tiles, nil
-			f.remember(shownPhoto{ids: ids, caps: caps})
-			if f.slideshow.rush == rushAsked {
-				f.slideshow.rush = rushShown // the photo a re-read brought forward gets its whole time
-			} else {
-				f.slideshow.rush = rushNone
-			}
-			f.slideshow.fails, f.slideshow.trouble = 0, ""
-			f.mu.Unlock()
-			f.Changed.Emit(struct{}{})
-			return
-		}
+		l := &readyLook{shownPhoto: shownPhoto{ids: ids, caps: slideshowCaptions(h, ids)}, key: ids, fresh: true}
+		l.fit(srcs, h.WholePhoto)
+		return l, srcs, nil
 	}
-	slog.Warn("home: slideshow", "err", "no photo fetched after retries")
-	if fetchCounts(last) {
-		// None of a look's photos could be fetched: the source is down or refusing, which the screen says
-		// after a few such looks, as for one that cannot be listed. The list is gathered again then.
-		f.mu.Lock()
-		f.slideshow.browsed = time.Time{}
-		f.mu.Unlock()
-		f.slideshowNothing(slideshowUnreadable)
-	}
+	return nil, nil, last
 }
 
 // shownTileRects returns the hit rectangles for a normal single photo or side-by-side pair.
@@ -2150,13 +2235,7 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 			return false
 		}
 		gen := f.slideshowGen
-		slide := f.slideshow.memoriesQueue[0]
-		f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
-		if len(f.slideshow.memoriesQueue) == 0 {
-			// The next run is timed from the end of this one, so a run longer than the repeat
-			// gap still leaves ordinary photos an hour between runs.
-			f.slideshow.memoriesLastRun = now
-		}
+		slide := f.popMemory(now)
 		f.mu.Unlock()
 		if f.showMemorySlide(h, gen, slide) {
 			return true
@@ -2176,6 +2255,18 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// popMemory takes the next slide off the memories queue. Called with f.mu held.
+func (f *Feature) popMemory(now time.Time) memorySlide {
+	slide := f.slideshow.memoriesQueue[0]
+	f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
+	if len(f.slideshow.memoriesQueue) == 0 {
+		// The next run is timed from the end of this one, so a run longer than the repeat
+		// gap still leaves ordinary photos an hour between runs.
+		f.slideshow.memoriesLastRun = now
+	}
+	return slide
 }
 
 // memorySlideOK reports whether a memory slide fetched under generation gen may still be committed
@@ -2208,85 +2299,66 @@ func (f *Feature) memorySlideOK(gen uint64, ids []string, entries []slideshowEnt
 }
 
 func (f *Feature) showMemorySlide(h config.Slideshow, gen uint64, slide memorySlide) bool {
-	if len(slide.Entries) == 0 {
+	f.mu.Lock()
+	l := f.slideshow.readyNext
+	if l == nil || l.mem == nil || !l.mem.same(slide) || !l.fits() {
+		l = nil
+	}
+	f.mu.Unlock()
+	if l == nil {
+		if l = memoryLook(h, slide); l == nil {
+			return false
+		}
+	}
+	f.mu.Lock()
+	if !f.memorySlideOK(gen, l.ids, slide.Entries, l.img) {
+		f.mu.Unlock()
 		return false
 	}
+	f.putUp(l, 0)
+	f.mu.Unlock()
+	f.Changed.Emit(struct{}{})
+	return true
+}
+
+// memoryLook fetches and fits a memory slide: a collage, or a photo alone. Nil when it can't be had.
+func memoryLook(h config.Slideshow, slide memorySlide) *readyLook {
+	if len(slide.Entries) == 0 {
+		return nil
+	}
+	l := &readyLook{fresh: true, mem: &slide, whole: h.WholePhoto}
 	if slide.Collage {
 		ids := make([]string, len(slide.Entries))
 		for i, e := range slide.Entries {
 			ids[i] = e.Media.ID
 		}
 		sw, sh := slideshowSize()
-		img, usedIDs, tiles, err := composeCollage(ids, sw, sh, roundPanel, fetchSlideshowSource)
-		if err != nil {
+		var err error
+		if l.img, l.ids, l.tiles, err = composeCollage(ids, sw, sh, roundPanel, fetchSlideshowSource); err != nil {
 			slog.Warn("home: slideshow collage", "err", err)
-			return false
+			return nil
 		}
-		years := slide.Years
-		f.mu.Lock()
-		if !f.memorySlideOK(gen, usedIDs, slide.Entries, img) {
-			f.mu.Unlock()
-			return false
-		}
-		if f.slideshow.artShowing {
-			f.slideshow.prev = nil
-			f.slideshow.artShowing = false
-		} else {
-			f.slideshow.prev = f.slideshow.image
-		}
-		f.slideshow.image, f.slideshow.at = img, time.Now()
-		if config.Get().Home.Slideshow.WeatherArtMode() == config.SlideshowArtBetween {
-			f.slideshow.artPhotos++
-		} else {
-			f.slideshow.artPhotos = 0
-		}
-		f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = usedIDs, tiles, nil, years
-		f.remember(shownPhoto{ids: usedIDs, collageYears: years})
-		f.slideshow.fails, f.slideshow.trouble = 0, ""
-		f.mu.Unlock()
-		f.Changed.Emit(struct{}{})
-		return true
+		l.key, l.collageYears = l.ids, slide.Years
+		return l
 	}
 	id := slide.Entries[0].Media.ID
 	src, err := fetchSlideshowSource(id)
 	if err != nil {
 		slog.Warn("home: slideshow memory photo", "id", id, "err", err)
-		return false
+		return nil
 	}
-	ids := []string{id}
-	caps := slideshowCaptions(h, ids)
+	l.ids = []string{id}
+	l.key = l.ids
+	l.caps = slideshowCaptions(h, l.ids)
 	if slide.YearsAgo > 0 {
-		if len(caps) > 0 {
-			caps[0].YearsAgo = slide.YearsAgo
+		if len(l.caps) > 0 {
+			l.caps[0].YearsAgo = slide.YearsAgo
 		} else {
-			caps = []PhotoCaption{{YearsAgo: slide.YearsAgo}}
+			l.caps = []PhotoCaption{{YearsAgo: slide.YearsAgo}}
 		}
 	}
-	img := fitShown([]image.Image{src}, h.WholePhoto)
-	tiles := shownTileRects(1, img.Rect)
-	f.mu.Lock()
-	if !f.memorySlideOK(gen, ids, slide.Entries, img) {
-		f.mu.Unlock()
-		return false
-	}
-	if f.slideshow.artShowing {
-		f.slideshow.prev = nil
-		f.slideshow.artShowing = false
-	} else {
-		f.slideshow.prev = f.slideshow.image
-	}
-	f.slideshow.image, f.slideshow.at = img, time.Now()
-	if config.Get().Home.Slideshow.WeatherArtMode() == config.SlideshowArtBetween {
-		f.slideshow.artPhotos++
-	} else {
-		f.slideshow.artPhotos = 0
-	}
-	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = ids, tiles, caps, nil
-	f.remember(shownPhoto{ids: ids, caps: caps})
-	f.slideshow.fails, f.slideshow.trouble = 0, ""
-	f.mu.Unlock()
-	f.Changed.Emit(struct{}{})
-	return true
+	l.fit([]image.Image{src}, h.WholePhoto)
+	return l
 }
 
 // remember adds a look just put up to the history, after the one that was up: what a swipe back had
@@ -2304,7 +2376,7 @@ func (f *Feature) remember(p shownPhoto) {
 }
 
 // StepSlideshow is a swipe across the screensaver (#502): the next photo (+1) or the one before (-1).
-// The photo it turns to stays up for slideshowSwipeHold before the slideshow carries on by itself.
+// The photo it turns to stays up for swipeHold before the slideshow carries on by itself.
 // False when there is nothing to step to: no photos showing, or back past the first one kept.
 func (f *Feature) StepSlideshow(dir int) bool {
 	h := config.Get().Home.Slideshow
@@ -2314,7 +2386,7 @@ func (f *Feature) StepSlideshow(dir int) bool {
 	f.mu.Lock()
 	ok := (f.slideshow.image != nil || f.slideshow.artShowing) && (dir > 0 || f.slideshow.pos > 0 || (f.slideshow.artShowing && f.slideshow.image != nil))
 	if ok {
-		f.slideshow.holdUntil = time.Now().Add(slideshowSwipeHold)
+		f.slideshow.holdUntil = time.Now().Add(swipeHold(h))
 	}
 	f.mu.Unlock()
 	if !ok {
@@ -2325,8 +2397,8 @@ func (f *Feature) StepSlideshow(dir int) bool {
 	return true
 }
 
-// step is StepSlideshow's work, done while the swipe's caller gets on: the next photo fetched new, or
-// one already seen fetched again.
+// step is StepSlideshow's work, done while the swipe's caller gets on: the photo kept ready put up, or
+// without one the next fetched new, or one already seen fetched again.
 func (f *Feature) step(dir int) {
 	slideshowStep.Lock()
 	defer slideshowStep.Unlock()
@@ -2358,22 +2430,36 @@ func (f *Feature) step(dir int) {
 	}
 	// The hold runs from when the photo is up, not from the swipe: fetching it can take a while. A swipe
 	// that put nothing new up holds nothing: the photo there keeps its own time.
+	hold := swipeHold(config.Get().Home.Slideshow)
 	f.mu.Lock()
-	if f.slideshow.at.After(before) {
-		f.slideshow.holdUntil = time.Now().Add(slideshowSwipeHold)
+	turned := f.slideshow.at.After(before)
+	if turned {
+		f.slideshow.holdUntil = time.Now().Add(hold)
 	} else {
 		f.slideshow.holdUntil = time.Time{}
 	}
 	f.mu.Unlock()
+	if turned {
+		f.wakeSlideshow()
+		f.readySoon(dir)
+	}
 }
 
-// showSeen puts up a photo already seen, dir steps from the one up in the history, fetched again, and
-// reports whether it did. Going forward, a caller that gets false fetches a new photo instead, which lets
-// go of what was ahead as a browser's forward pages go (remember), so nothing is taken out here: a source
-// that is only down for a while must not wear the history away a photo a tick. Going back, the swipe is
-// somebody's, one at a time, and a photo that can't be fetched again (deleted since) is taken out, or the
-// way back past it would be shut. Called with slideshowStep held.
+// showSeen puts up a photo already seen, dir steps from the one up in the history, the one kept ready or
+// fetched again, and reports whether it did. Going forward, a caller that gets false fetches a new photo
+// instead, which lets go of what was ahead as a browser's forward pages go (remember), so nothing is
+// taken out here: a source that is only down for a while must not wear the history away a photo a tick.
+// Going back, the swipe is somebody's, one at a time, and a photo that can't be fetched again (deleted
+// since) is taken out, or the way back past it would be shut. Called with slideshowStep held.
 func (f *Feature) showSeen(dir int) bool {
+	if f.showReadySeen(dir) {
+		return true
+	}
+	slideshowFetch.Lock()
+	defer slideshowFetch.Unlock()
+	if f.showReadySeen(dir) { // it was being fetched
+		return true
+	}
 	f.mu.Lock()
 	i, gen, hgen := f.slideshow.pos+dir, f.slideshowGen, f.hideGen
 	if i < 0 || i >= len(f.slideshow.hist) {
@@ -2382,23 +2468,7 @@ func (f *Feature) showSeen(dir int) bool {
 	}
 	p := f.slideshow.hist[i]
 	f.mu.Unlock()
-	whole := config.Get().Home.Slideshow.WholePhoto
-	var img *image.RGBA
-	var tiles []image.Rectangle
-	var err error
-	if len(p.collageYears) > 0 && len(p.ids) >= 2 {
-		sw, sh := slideshowSize()
-		var used []string
-		img, used, tiles, err = composeCollage(p.ids, sw, sh, roundPanel, fetchSlideshowSource)
-		if err == nil {
-			p.ids = used // a photo that no longer loads drops out, so a long press finds the right tile
-		}
-	} else {
-		img, err = fetchShown(p.ids, whole)
-		if err == nil {
-			tiles = shownTileRects(len(p.ids), img.Rect)
-		}
-	}
+	l, err := seenLook(p, config.Get().Home.Slideshow.WholePhoto)
 	if err != nil {
 		slog.Warn("home: slideshow photo seen before", "id", p.ids[0], "err", err)
 		f.mu.Lock()
@@ -2412,21 +2482,31 @@ func (f *Feature) showSeen(dir int) bool {
 		return false
 	}
 	f.mu.Lock()
-	if f.slideshowGen != gen || f.hideGen != hgen || img.Rect.Size() != image.Pt(slideshowSize()) {
+	if f.slideshowGen != gen || f.hideGen != hgen || l.img.Rect.Size() != image.Pt(slideshowSize()) {
 		f.mu.Unlock()
 		return false // the source changed, or the screen's size, while it was fetched
 	}
-	if f.slideshow.artShowing {
-		f.slideshow.prev = nil
-		f.slideshow.artShowing = false
-	} else {
-		f.slideshow.prev = f.slideshow.image
-	}
-	f.slideshow.image, f.slideshow.at = img, time.Now()
-	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears, f.slideshow.pos = p.ids, tiles, p.caps, p.collageYears, i
+	f.putUp(l, dir)
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 	return true
+}
+
+// seenLook fetches and fits a look from the history again.
+func seenLook(p shownPhoto, whole bool) (*readyLook, error) {
+	l := &readyLook{shownPhoto: p, key: p.ids, whole: whole}
+	var err error
+	if len(p.collageYears) > 0 && len(p.ids) >= 2 {
+		sw, sh := slideshowSize()
+		// A photo that no longer loads drops out of ids, so a long press finds the right tile.
+		l.img, l.ids, l.tiles, err = composeCollage(p.ids, sw, sh, roundPanel, fetchSlideshowSource)
+	} else if l.img, err = fetchShown(p.ids, whole); err == nil {
+		l.tiles = shownTileRects(len(p.ids), l.img.Rect)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 // pairLooks is how many photos are looked at for a tall photo's partner before it is shown alone.
@@ -2434,17 +2514,23 @@ const pairLooks = 3
 
 // partner is a second tall photo to show beside one: the next in the list that is. Wide ones looked
 // at on the way are kept to show next (ahead), so pairing skips none.
-func (f *Feature) partner(h config.Slideshow) (string, image.Image, bool) {
+func (f *Feature) partner(h config.Slideshow, next func(config.Slideshow) (string, bool)) (string, image.Image, bool) {
+	f.mu.Lock()
+	gen, hgen := f.slideshowGen, f.hideGen
+	f.mu.Unlock()
 	var wide []string
 	defer func() {
 		if len(wide) > 0 {
 			f.mu.Lock()
-			f.slideshow.ahead = append(wide, f.slideshow.ahead...)
+			// Not after a change of source or a photo hidden meanwhile: they may be of the list before.
+			if f.slideshowGen == gen && f.hideGen == hgen {
+				f.slideshow.ahead = append(wide, f.slideshow.ahead...)
+			}
 			f.mu.Unlock()
 		}
 	}()
 	for look := 0; look < pairLooks; look++ {
-		id, ok := f.nextSlideshowChild(h)
+		id, ok := next(h)
 		if !ok {
 			return "", nil, false
 		}
@@ -2591,7 +2677,19 @@ func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
 		return "", false
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	id, ok := f.pickChild(h)
+	none := !ok && len(f.slideshow.children) > 0
+	f.mu.Unlock()
+	if none {
+		// Every one is a picture this screen does not decode: as good as an empty folder, and said so.
+		f.slideshowNothing(slideshowNoneShown)
+	}
+	return id, ok
+}
+
+// pickChild is the next photo in the list as it stands, or false when it has none to try. Called with
+// f.mu held.
+func (f *Feature) pickChild(h config.Slideshow) (string, bool) {
 	if len(f.slideshow.ahead) > 0 {
 		id := f.slideshow.ahead[0]
 		f.slideshow.ahead = f.slideshow.ahead[1:]
@@ -2616,10 +2714,6 @@ func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
 			return id, true
 		}
 	}
-	// Every one is a picture this screen does not decode: as good as an empty folder, and said so.
-	f.mu.Unlock()
-	f.slideshowNothing(slideshowNoneShown)
-	f.mu.Lock()
 	return "", false
 }
 

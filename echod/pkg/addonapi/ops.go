@@ -257,12 +257,13 @@ func Ms(d time.Duration) *int64 {
 type None struct{}
 
 // CommandEvent is a command called from Home Assistant: by the addon_command action, which waits for
-// a CommandReply when Call is not 0, or by the command's button.
+// a CommandReply when Call is not 0, or by the command's button; or by the device's voice assistant,
+// which waits for one too.
 type CommandEvent struct {
 	Call    uint64         `json:"call,omitempty"`
 	Command string         `json:"command"`
 	Args    map[string]any `json:"args,omitempty"`
-	// From is "action" or "button".
+	// From is "action", "button" or "assistant" (FromAssistant).
 	From string `json:"from"`
 }
 

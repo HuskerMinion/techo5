@@ -23,6 +23,7 @@ import tempfile
 import shlex
 import signal
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('install_cronos618', os.path.join(HERE, 'install-cronos618.py'))
@@ -101,7 +102,15 @@ class FakeUnit:
         self.backups = backups
         self.part = bytearray(PART49)
         self.kernel = '4.9.337-g8d928c5176cc'
-        self.lcm = 'lcm=1-st7701s_wsvga_dsi_vdo_cronos_glassa'
+        self.lcm = 'lcm=1-st7701s_wsvga_dsi_vdo_cronos_st_truly'
+        # What the running 4.9 shows of its parts: names and addresses as the released 4.9 image's device trees give
+        # them for the desk unit (pvt_4_3).
+        self.revision = 'pvt_4_3'
+        self.i2c = {'0-0018': 'tlv320aic3101', '0-0021': 'kd_camera_hw2', '0-0044': 'alsps', '1-0060': 'sym827-regulator',
+                    '2-003d': 'max98396', '2-005d': 'gt9xx'}
+        self.dmesg = ['[    1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 12']
+        self.saved_log = []
+        self.cmdline_extra = ''
         self.fs = {'/store/active': b'a', '/store/slots/a.state': b'good', '/store/slots/b.state': b'good'}
         self.store_ro = True
         self.store_free_kb = 4000000
@@ -205,7 +214,15 @@ class FakeUnit:
         if cmd.startswith('cat /proc/device-tree/compatible'):
             return 0, 'amazon,cronos mediatek,mt8163 '
         if cmd == 'cat /proc/cmdline':
-            return 0, 'console=tty0 androidboot.serialno=SER123 %s androidboot.hardware=cronos' % self.lcm
+            return 0, 'console=tty0 androidboot.serialno=SER123 %s androidboot.hardware=cronos %s' % (self.lcm, self.cmdline_extra)
+        if cmd == inst.REVISION_CMD:
+            return 0, self.revision
+        if cmd == inst.I2C_CMD:
+            return 0, '\n'.join('%s %s bound' % (a, n) for a, n in sorted(self.i2c.items()))
+        for c, lines in ((inst.LOG_CMD, self.dmesg), (inst.SAVED_LOG_CMD, self.saved_log)):
+            if cmd == c:
+                hit = [l for l in lines if re.search(inst.LOG_LINES, l)]
+                return (0 if hit else 1), '\n'.join(hit)
         m = re.match(r"grep -lx 'PARTNAME=(\w+)' /sys/class/block/mmcblk0p\*/uevent$", cmd)
         if m:
             p = {'boot': 'mmcblk0p9', 'MISC': 'mmcblk0p8', 'userdata': 'mmcblk0p16'}[m.group(1)]
@@ -398,7 +415,7 @@ class Base(unittest.TestCase):
         d = dict(host='nohost.invalid', ssh_key=None, ssh_host_key=None, host618=None, release='latest',
                  boot_image=self.boot, boot_sha256=sha(IMG618), rootfs=self.rootfs, rootfs_sha256=sha(open(self.rootfs, 'rb').read()),
                  dry_run=False, yes=True, abort=False, wait_seconds=60, backups=self.backups,
-                 work=os.path.join(self.dir, 'work'), ssh='ssh')
+                 work=os.path.join(self.dir, 'work'), ssh='ssh', untested_parts=False)
         d.update(kw)
         return argparse.Namespace(**d)
 
@@ -421,9 +438,10 @@ class Base(unittest.TestCase):
         return str(cm.exception)
 
     def only_host_key_kept(self):
-        """Nothing of a backup was written: at most the kept SSH host key (made when the unit is identified)."""
+        """Nothing of a backup was written: at most the kept SSH host key (made when the unit is identified) and the
+        CPU supply's version once read."""
         names = [f for _, _, fs in os.walk(self.backups) for f in fs]
-        self.assertEqual([f for f in names if f not in ('known_hosts', 'host-alias')], [])
+        self.assertEqual([f for f in names if f not in ('known_hosts', 'host-alias', inst.CPU_SEEN)], [])
 
     def no_unit_writes(self):
         self.assertEqual(self.unit.events, [], 'the unit was written')
@@ -431,6 +449,16 @@ class Base(unittest.TestCase):
 
 
 import unittest.mock  # noqa: E402
+
+
+class DaemonMark(unittest.TestCase):
+    def test_the_mark_is_in_the_daemons_source_and_in_released_daemons(self):
+        # The installer tells a daemon with the kernel rollback by these words: reworded in kernel.go alone, every new
+        # release would be refused as too old.
+        with open(os.path.join(HERE, '..', 'echod', 'internal', 'cli', 'echod', 'kernel.go'), 'rb') as f:
+            self.assertIn(inst.DAEMON_MARK, f.read())
+        released = b'only a 2nd gen Show 5 back on its 4.9 kernel clears a kernel trial state'      # up to 391e18d07
+        self.assertIn(inst.DAEMON_MARK, released)
 
 
 class HappyPath(Base):
@@ -543,6 +571,295 @@ class DryRun(Base):
     def test_dry_run_checks_the_pin(self):
         inst.PINNED_49.clear()
         self.refused('does not know', dry_run=True)
+
+
+class Parts(Base):
+    """The hardware parts check: one table a board, three results, a report, nothing written by the checks."""
+
+    def report(self):
+        with open(os.path.join(self.backups, 'SER123', inst.PARTS_REPORT)) as f:
+            return f.read()
+
+    def stops(self, *words, **kw):
+        msg = self.refused('not supported', **kw)
+        for w in words + ('stays on 4.9', 'https://github.com/HuskerMinion/techo5/issues'):
+            self.assertIn(w, msg)
+        self.no_unit_writes()
+        return msg
+
+    def test_the_tested_unit_only_gets_new_lines(self):
+        self.go()                                        # no question, no flag
+        out = self.out.getvalue()
+        self.assertNotIn('WARNING', out)
+        for w in ('max98396', 'pvt_4_3', 'die 1 rev 12', 'st_truly', 'tlv320aic3101', 'gt9xx', 'ov02b10'):
+            self.assertIn(w, out)
+        r = self.report()
+        self.assertIn('result: tested on 6.18', r)
+        self.assertIn('max98396', r)
+
+    def test_dry_run_checks_and_saves_no_report(self):
+        self.go(dry_run=True)
+        self.assertIn('parts:', self.out.getvalue())
+        self.assertIn('result: tested on 6.18', self.out.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.backups, 'SER123', inst.PARTS_REPORT)))
+
+    def test_a_cpu_supply_other_than_die_1_rev_12_stops(self):
+        for line in ('DIE_ID = 1, DIE_REV = 8', 'DIE_ID = 0, DIE_REV = 0', 'DIE_ID = 2, DIE_REV = 12'):
+            self.unit.dmesg = ['[ 1.2] sym827_hw_component_detect: ' + line]
+            self.stops('CPU supply')
+        self.stops('CPU supply', dry_run=True)
+
+    def test_a_rotated_log_is_read_from_the_kept_logs(self):
+        self.unit.saved_log, self.unit.dmesg = self.unit.dmesg, []
+        self.go()
+        self.assertIn('die 1 rev 12', self.out.getvalue())
+
+    def test_a_cpu_supply_that_cannot_be_read_is_not_guessed(self):
+        self.unit.dmesg = []
+        msg = self.refused('Restart')
+        self.assertIn('DIE_ID', msg)
+        self.no_unit_writes()
+
+    def test_a_cpu_supply_once_read_is_kept_for_the_same_unit(self):
+        cache = os.path.join(self.backups, 'SER123', 'cpu-supply')
+        self.go(dry_run=True)
+        self.assertFalse(os.path.exists(cache))                      # a dry run writes nothing
+        self.go()
+        with open(cache) as f:
+            self.assertEqual(f.read(), '%s 1 12\n' % CID)
+        self.unit = FakeUnit(self.backups)
+        self.assertIn("cpu supply read from: this start's kernel log", self.report_of())
+        self.unit = FakeUnit(self.backups)
+        self.unit.dmesg = []
+        i = self.inst()
+        i.serial, i.cid = 'SER123', CID
+        with contextlib.redirect_stdout(self.out):
+            facts = i.read_facts('lcm=1-x', [])
+        self.assertEqual((facts['die'], facts['die_from']), ((1, 12), "this computer's record of an earlier run"))
+        i.cid = 'f' * 32                                             # another unit in the same folder
+        self.assertIsNone(i.read_facts('lcm=1-x', [])['die'])
+
+    def report_of(self):
+        i = self.inst()
+        i.serial, i.cid, i.version = 'SER123', CID, 'v1.0.0'
+        with contextlib.redirect_stdout(self.out):
+            facts = i.read_facts(self.unit.lcm, [])
+        return i.parts_report([], inst.TESTED, '4.9.337', facts)
+
+    def test_a_three_digit_die_rev_is_read(self):
+        self.unit.dmesg = ['[ 1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 255']
+        self.stops('die 1 rev 255')
+
+    def test_the_cpu_stop_says_to_restart_and_run_again_soon(self):
+        self.unit.dmesg = []
+        msg = self.refused('Restart')
+        self.assertIn('within a few minutes', msg)
+
+    def test_the_serial_folder_is_masked_in_every_line_about_the_report(self):
+        self.built()
+        out = self.main_output(untested_parts=True)
+        self.unit = FakeUnit(self.backups)
+        self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
+        out += self.refused()
+        lines = [l for l in out.splitlines() if 'parts-report' in l]
+        self.assertGreater(len(lines), 3)
+        for line in lines:
+            self.assertNotIn('SER123', line)
+        self.assertIn('<serial>', ' '.join(lines))
+        self.assertIn("Send the file's contents, not this window", out)
+
+    def test_the_gc9503np_panel_stops(self):
+        self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
+        self.stops('gc9503np')
+
+    def test_an_rt5616_revision_stops(self):
+        for rev, name in (('pvt', 'rt5616e'), ('pvt_4_2', 'rt5616')):
+            self.unit.revision = rev
+            self.unit.i2c.pop('2-003d', None)
+            self.unit.i2c['2-001b'] = name
+            self.stops(name)
+
+    def test_what_the_table_does_not_know_stops(self):
+        self.unit.revision = 'pvt_9'
+        self.stops('pvt_9')
+        self.unit.revision = 'pvt_4_3'
+        del self.unit.i2c['2-003d']
+        self.stops('speaker amp', 'not found')
+
+    def test_the_tas5805m_is_tested(self):
+        amp = {p.key: p.table for p in inst.CRONOS.hardware}['amp']
+        self.assertEqual(amp['tas5805m'], inst.TESTED)
+
+    def test_a_revision_with_the_same_parts_as_the_tested_one_asks_nothing(self):
+        self.unit.revision = 'pvt_4_1'
+        del self.unit.i2c['2-003d']
+        self.unit.i2c['2-002c'] = 'tas5805m'
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.go()                                    # no question, no flag
+        self.assertNotIn('WARNING', self.out.getvalue())
+        self.assertIn('board revision: pvt_4_1 - same parts as the tested one', self.report())
+        self.assertIn('result: tested on 6.18', self.report())
+        table = {p.key: p.table for p in inst.CRONOS.hardware}['revision']
+        self.assertEqual([r for r, v in table.items() if v == inst.SAME], ['pvt_4_1'])
+
+    def test_not_supported_says_why_and_links_a_new_issue(self):
+        self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
+        msg = self.stops('gc9503np')
+        for w in ('does not support this screen', 'open an issue', 'so we can build it in',
+                  'https://github.com/HuskerMinion/techo5/issues/new?', 'not this window'):
+            self.assertIn(w, msg)
+        msg = self.stops('gc9503np', dry_run=True)
+        self.assertIn('Paste only the report printed above', msg)
+
+    def test_the_cpu_supply_rule_is_said_with_the_issue_link(self):
+        for dmesg in (['[ 1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 8'], []):
+            self.unit.dmesg = dmesg
+            msg = self.refused()
+            for w in ('can damage the Echo', 'https://github.com/HuskerMinion/techo5/issues/new?'):
+                self.assertIn(w, msg)
+            self.no_unit_writes()
+
+    def test_a_tester_is_told_what_could_go_wrong_and_how_to_go_back(self):
+        self.built()
+        self.go(dry_run=True)
+        out = self.out.getvalue()
+        for w in ('nobody has run 6.18 on this', 'What could go wrong', 'What you lose', 'nothing is erased',
+                  'The way back', 'good or bad', 'https://github.com/HuskerMinion/techo5/issues/new?'):
+            self.assertIn(w, out)
+
+    def main_output(self, **kw):
+        out, made = io.StringIO(), self.inst(**kw)           # made before Install is stood in for
+        with unittest.mock.patch.object(inst, 'parse_args', lambda *a: self.args(**kw)), \
+                unittest.mock.patch.object(inst, 'SshUnit', lambda *a, **k: self.unit), \
+                unittest.mock.patch.object(inst, 'Install', lambda a, u, u618, board: made), \
+                contextlib.redirect_stdout(out):
+            self.unit.close = lambda: None
+            try:
+                inst.main([])
+            except Fail as e:
+                print('error: %s' % e)
+        return out.getvalue()
+
+    def test_the_last_lines_after_an_untested_install_ask_for_the_report(self):
+        self.built()
+        out = self.main_output(untested_parts=True)
+        tail = out.rstrip().splitlines()[-7:]
+        for w in ('worked or not', 'it starts', 'sound', 'microphones', 'Wi-Fi', 'update', 'restart',
+                  inst.PARTS_REPORT, 'issues/new?'):
+            self.assertIn(w, '\n'.join(tail))
+
+    def test_a_failed_untested_install_asks_too_and_a_tested_one_does_not(self):
+        self.built()
+        with unittest.mock.patch.object(inst.Install, 'reboot', lambda s: inst.fail('the unit did not answer')):
+            out = self.main_output(untested_parts=True)
+        self.assertIn('the unit did not answer', out)
+        self.assertIn('worked or not', out.split('the unit did not answer')[1])
+        self.unit = FakeUnit(self.backups)
+        self.assertNotIn('worked or not', self.main_output())
+
+    def test_the_issue_link_holds_nothing_from_the_unit(self):
+        i = self.inst()
+        i.version = 'v1.6.86'
+        url = inst.issue_url(i)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        self.assertIn('Echo Show 5 2nd gen', q['title'][0])
+        for w in ('cronos', 'tools/install-cronos618.py', 'v1.6.86', 'Worked or not', 'Parts report'):
+            self.assertIn(w, q['body'][0])
+        for bit in ('SER123', 'nohost.invalid', CID, self.dir):
+            self.assertNotIn(bit, urllib.parse.unquote(url))
+        i.version = self.dir
+        self.assertIn('your own files', urllib.parse.unquote(inst.issue_url(i)))
+
+    def test_the_guide_says_what_to_do(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'install.md'), encoding='utf-8') as f:
+            part = f.read().split("### If your hardware isn't supported yet", 1)[1].split('\n## ', 1)[0]
+        for w in ('Tested', 'Built, not tested', 'Not supported', '--dry-run', 'UNTESTED', '--untested-parts',
+                  'restore --to-4.9', 'parts-report.txt', 'https://github.com/HuskerMinion/techo5/issues/new'):
+            self.assertIn(w, part)
+
+    def built(self):
+        self.unit.revision = 'dvt_3_1'
+        del self.unit.i2c['2-003d']
+        self.unit.i2c['2-002c'] = 'tas5805m'
+
+    def test_built_not_tested_needs_a_typed_answer_that_yes_does_not_give(self):
+        self.built()
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            msg = self.refused('--untested-parts')
+        self.no_unit_writes()
+        for answer in ('yes', ''):
+            with unittest.mock.patch.object(inst, 'interactive', lambda: True), unittest.mock.patch('builtins.input', lambda p: answer):
+                self.refused('nothing was changed')
+            self.no_unit_writes()
+        out = self.out.getvalue()
+        for w in ('WARNING', 'dvt_3_1', 'kernel restore --to-4.9', '--abort', inst.PARTS_REPORT,
+                  'https://github.com/HuskerMinion/techo5/issues'):
+            self.assertIn(w, out)
+        self.assertIn('built, not tested', self.report())      # kept to send even when the answer was no
+        with unittest.mock.patch.object(inst, 'interactive', lambda: True), unittest.mock.patch('builtins.input', lambda p: 'UNTESTED'):
+            self.go()
+        self.assertEqual(self.unit.events[-1][0], 'reboot')
+
+    def test_the_flag_answers_for_scripts_and_a_dry_run_asks_nothing(self):
+        self.built()
+        self.go(dry_run=True)
+        self.no_unit_writes()
+        self.assertIn('--untested-parts', self.out.getvalue())
+        self.go(untested_parts=True)
+        self.assertEqual(self.unit.events[-1][0], 'reboot')
+
+    def test_private_values_never_reach_the_report(self):
+        secrets = ('SER123', 'G0W1234567890ABC', '02:00:5e:10:00:01', '02005e100001', '198.51.100.7', 'nohost.invalid',
+                   'MyHomeWiFi', 'kitchen-show', CID)
+        self.unit.cmdline_extra = ('androidboot.wifimac=02:00:5e:10:00:01 androidboot.btmac=02005e100001 '
+                                   'ip=198.51.100.7 hostname=kitchen-show ssid=MyHomeWiFi idme=G0W1234567890ABC')
+        self.unit.dmesg += ['[ 2.0] wlan0: 02:00:5e:10:00:01 MyHomeWiFi', '[ 2.1] serial G0W1234567890ABC [HX8379c] panel id 3 kitchen-show']
+        self.unit.i2c['3-0050'] = 'G0W1234567890ABC'
+        self.go()
+        r = self.report()
+        for s in secrets:
+            self.assertNotIn(s.lower(), r.lower())
+        # Nor where a part's own value should be: it is called unreadable, not copied.
+        for attr, val in (('revision', 'G0W1234567890ABC'), ('revision', '02:00:5e:10:00:01'), ('lcm', 'lcm=1-SER123'),
+                          ('revision', 'kitchen-show')):
+            old = getattr(self.unit, attr)
+            setattr(self.unit, attr, val)
+            self.unit.rebooted = False
+            try:
+                msg = self.refused()
+            finally:
+                setattr(self.unit, attr, old)
+            for s in secrets:
+                self.assertNotIn(s.lower(), self.report().lower(), '%s=%s' % (attr, val))
+        self.unit.i2c['2-003d'] = 'MyHomeWiFi'
+        self.refused()
+        self.assertNotIn('myhomewifi', self.report().lower())
+
+    def test_the_checks_only_read(self):
+        self.stops_at = None
+        self.go(dry_run=True)
+        for c in (inst.REVISION_CMD, inst.I2C_CMD, inst.LOG_CMD, inst.SAVED_LOG_CMD):
+            self.assertIsNone(re.search(r'(?<![0-9])>|i2cset|i2cget|i2cdetect|mount |regmap|/access|tee ', c.replace('2>/dev/null', '')), c)
+
+    def test_every_board_has_a_table_and_a_board_without_one_is_refused(self):
+        kw = dict(vars(inst.CRONOS))
+        for k in ('rescue', 'boot_name', 'slot_boot', 'baseline', 'hardware'):
+            kw.pop(k)
+        with self.assertRaises(KeyError):
+            inst.Board(**kw)
+        for p in inst.CRONOS.hardware:
+            self.assertTrue(p.table, p.label)
+            for value, result in p.table.items():
+                self.assertIn(result, (inst.TESTED, inst.SAME, inst.BUILT, inst.NOT), '%s %s' % (p.label, value))
+
+    def test_the_table_has_every_revision_and_glass_of_the_6_18_kernel(self):
+        t = {p.key: p.table for p in inst.CRONOS.hardware}
+        dts = os.path.join(inst.KERNEL_DIR, 'dts')
+        revs = set()
+        for n in os.listdir(dts):
+            if n.startswith('mt8163-amazon-cronos') and n.endswith('.dts'):
+                revs.add(re.search(r'version = "(\w+)";', open(os.path.join(dts, n)).read()).group(1))
+        self.assertEqual(set(t['revision']), revs)
 
 
 class Refusals(Base):
@@ -837,7 +1154,9 @@ class Pins(unittest.TestCase):
         spec2 = importlib.util.spec_from_file_location('extract_fpga', inst.EXTRACT_FPGA)
         mod = importlib.util.module_from_spec(spec2)
         spec2.loader.exec_module(mod)
-        (name, (length, fsha)), = mod.KNOWN.items()
+        name = inst.FPGA_NAME
+        length, fsha = mod.KNOWN[name]
+        self.assertEqual(name, 'i2s_to_spi_4ch_v208.bin')
         script = open(inst.INSTALL_FPGA_FW).read()
         self.assertIn('NAME=%s' % name, script)
         self.assertIn('LEN=%d' % length, script)

@@ -81,6 +81,7 @@ func TestAPhotoGoneSinceDoesNotStallTheSlideshow(t *testing.T) {
 	m.mu.Lock()
 	m.gone = map[string]bool{wide2: true}
 	m.mu.Unlock()
+	forgetReady(f)
 
 	f.mu.Lock()
 	f.slideshow.holdUntil = time.Time{}
@@ -103,6 +104,7 @@ func TestAPhotoGoneSinceDoesNotStallTheSlideshow(t *testing.T) {
 	m.mu.Lock()
 	m.gone[wide1] = true
 	m.mu.Unlock()
+	forgetReady(f)
 	f.mu.Lock()
 	n := len(f.slideshow.hist)
 	f.mu.Unlock()
@@ -130,6 +132,7 @@ func TestAnOutageKeepsTheHistory(t *testing.T) {
 	m.mu.Lock()
 	m.gone = map[string]bool{wide1: true, wide2: true, wide3: true}
 	m.mu.Unlock()
+	forgetReady(f)
 	f.mu.Lock()
 	f.slideshow.holdUntil = time.Time{}
 	f.mu.Unlock()

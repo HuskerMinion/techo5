@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Spot 1st gen ("rook", EVT board revision).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-rook.dtsi"
+
+/ {
+	model = "Amazon Echo Spot (1st gen, EVT)";
+	compatible = "amazon,rook-evt", "amazon,rook", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "evt";
+};
+
+/* EVT swaps Volume Up (GPIO 50) and Volume Down (GPIO 37) relative to HVT. */
+&key_vol_up {
+	gpios = <&pio 50 GPIO_ACTIVE_LOW>;
+};
+
+&key_vol_down {
+	gpios = <&pio 37 GPIO_ACTIVE_LOW>;
+};

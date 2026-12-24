@@ -165,7 +165,7 @@ func (p Paths) slot618(slot string) (img []byte, sum string, err error) {
 		return nil, "", fmt.Errorf("slot %s carries no boot-cronos.img", slot)
 	}
 	f, err := parseImage(img)
-	if err != nil || !f.idOK() || !cronosBoot(f) {
+	if err != nil || !f.idOK() || !p.Board.is618(f) {
 		return nil, "", fmt.Errorf("slot %s's kernel is not TECHO5's 6.18 image; not writing it", slot)
 	}
 	rel, build, err := kernelBanner(f)

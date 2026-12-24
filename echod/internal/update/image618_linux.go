@@ -340,8 +340,12 @@ func installImage(ctx context.Context, m Manifest, progress func(float32), phase
 
 	// The first 6.18 update on a unit whose slot a is the 4.9 tree (10.7): measured, consented and recorded
 	// here, before anything is removed; the removal itself follows the durable `installing` below.
-	if err := checkAttempts(target, b); err != nil { // before any consent is recorded
-		return err
+	// An attempt that was only cut in its download goes on (row 1): it was counted when it began, and begin below
+	// refuses it if it would have to start over with none left.
+	if !(st.Row == "1" && txnMatches(b)) {
+		if err := checkAttempts(target, b); err != nil { // before any consent is recorded
+			return err
+		}
 	}
 	var mig *migrationPlan
 	if target == "a" && legacyTreeA() {
@@ -434,6 +438,11 @@ func installImage(ctx context.Context, m Manifest, progress func(float32), phase
 			return
 		}
 		counted = true
+		if err := checkAttempts(target, b); err != nil { // a resumed last attempt: nothing is left to spend
+			spendErr = err
+			stop()
+			return
+		}
 		if err := bumpAttempts(target, b); err != nil {
 			spendErr = fmt.Errorf("update: the attempt could not be counted, so nothing more is written: %w", err)
 			stop()
@@ -465,7 +474,8 @@ func installImage(ctx context.Context, m Manifest, progress func(float32), phase
 		var f finalError
 		var nw unwrittenError
 		var bad badImage
-		if errors.As(derr, &f) && !errors.Is(derr, ErrImageBusy) && !errors.As(derr, &nw) && (target == "b" || wrote || errors.As(derr, &bad)) {
+		if errors.As(derr, &f) && !errors.Is(derr, ErrImageBusy) && !errors.As(derr, &nw) && (target == "b" || wrote || errors.As(derr, &bad)) &&
+			checkAttempts(target, b) == nil {
 			spend()
 			if spendErr != nil {
 				return spendErr

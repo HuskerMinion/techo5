@@ -25,6 +25,8 @@ func (h *Host) startCalendar() {
 		mu      sync.Mutex
 		lastVer uint64
 		lastAt  time.Time
+		// sending holds one read and send of the calendar together: two at once could end with the older one sent last.
+		sending sync.Mutex
 	)
 	look := func() {
 		if !h.granted(addonapi.CapCalendarRead) {
@@ -47,7 +49,11 @@ func (h *Host) startCalendar() {
 		lastAt = now
 		mu.Unlock()
 		// Not on home's goroutine: it must not block.
-		safe.Go("add-on calendar", func() { h.srv.CalendarChanged(h.dev.Calendar()) })
+		safe.Go("add-on calendar", func() {
+			sending.Lock()
+			defer sending.Unlock()
+			h.srv.CalendarChanged(h.dev.Calendar())
+		})
 	}
 	home.Get().Changed.Listen(func(struct{}) { look() })
 	// And every few minutes, for a device where nothing else asks for the calendar (a Dot, or a clock

@@ -7,11 +7,14 @@ import (
 	"errors"
 	"image"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/redact"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The cover a receiver this device runs gives for its song. Spotify Connect names one with each new
@@ -38,6 +41,21 @@ func ReceivedArt(from, u string) {
 		u = ""
 	}
 	receive(from, u, func(ctx context.Context) (*image.RGBA, *image.RGBA, error) { return fetchArt(ctx, u, false) })
+}
+
+// ReceivedArtGuarded is ReceivedArt for a cover whose address is not a receiver's own word but somebody
+// else's (an add-on's): fetched by guardedArtClient, so never from the device itself wherever a redirect
+// leads, and of at most addonapi.MaxImage bytes, as a picture an add-on sends is.
+func ReceivedArtGuarded(from, u string) {
+	if !hasScreen {
+		return
+	}
+	if a, err := url.Parse(u); err != nil || !strings.HasPrefix(u, "https://") || a.Host == "" || a.User != nil {
+		u = "" // no login in it either, as for a redirect (guardedArtClient)
+	}
+	receive(from, u, func(ctx context.Context) (*image.RGBA, *image.RGBA, error) {
+		return fetchArtWith(ctx, guardedArtClient, addonapi.MaxImage, u, false)
+	})
 }
 
 // ReceivedPicture takes the cover a receiver sent for its song as the encoded picture itself, as
@@ -142,7 +160,7 @@ func receive(from, key string, load func(context.Context) (*image.RGBA, *image.R
 		}
 		if err != nil {
 			// The page's own stand-in is what a song without a picture gets, and so does this one.
-			slog.Info("receiver cover", "from", from, "err", err)
+			slog.Info("receiver cover", "from", from, "err", redact.URLSecrets(err.Error()))
 			return
 		}
 		slog.Info("receiver cover", "from", from, "shown", art != nil)

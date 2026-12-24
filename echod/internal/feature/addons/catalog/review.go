@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // Shown is a digest of what the card showed the owner before they ticked the box: the add-on, its
@@ -40,8 +42,9 @@ func Shown(a Addon, v Version) string {
 		HARead                    []string             `json:",omitempty"`
 		HACall                    []string             `json:",omitempty"`
 		Drawer                    *bool                `json:",omitempty"`
+		Assistant                 *addonapi.Assistant  `json:",omitempty"`
 	}{a.ID, a.Name, a.Author, v.Version, v.Ports, v.Root, v.MemoryMB, v.DiskMB, v.TmpMB, files, v.API, v.Capabilities,
-		v.Commands, v.Entities, v.HARead, v.HACall, v.Drawer})
+		v.Commands, v.Entities, v.HARead, v.HACall, v.Drawer, v.Assistant})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:16])
 }

@@ -27,8 +27,11 @@ var (
 	dhcpScripts = []string{"/etc/techo5/udhcpc.sh", "/run/techo5/udhcpc.sh", "/run/udhcpc.sh"}
 	// dhcpOwn is where the script goes when no boot left one (a Dot that started with no network), in
 	// root's own folder.
-	dhcpOwn  = "/run/techo5/udhcpc.sh"
-	startDHC = func(args ...string) error {
+	dhcpOwn = "/run/techo5/udhcpc.sh"
+	// dhcpUnicast is there when this network's router answers only a client that does not ask for a
+	// broadcast (an Orange Livebox 6, #1193). The rootfs's techo5-dhcp-retry finds that out and keeps it.
+	dhcpUnicast = "/data/techo5-linux/dhcp-unicast"
+	startDHC    = func(args ...string) error {
 		cmd := exec.Command("udhcpc", args...)
 		if err := cmd.Start(); err != nil {
 			return err
@@ -45,6 +48,10 @@ const dhcpScript = `#!/bin/sh
 case "$1" in
 deconfig)
 	ifconfig "$interface" 0.0.0.0
+	;;
+leasefail)
+	# A whole round and no answer: ask once the other way (techo5-dhcp-retry, #1193).
+	[ -r /usr/local/sbin/techo5-dhcp-retry ] && sh /usr/local/sbin/techo5-dhcp-retry $PPID
 	;;
 bound | renew)
 	ifconfig "$interface" "$ip" netmask "$subnet"
@@ -185,12 +192,17 @@ func startDHCP() bool {
 	// -B asks for the answers broadcast. Sent to the device, an answer has to be resolved first to an
 	// address it does not have yet, and an Omada gateway that still had the device under another network
 	// never sent them at all; broadcast, they arrived at once (2026-11-30). Every udhcpc TECHO5 starts
-	// asks so (techo5-lib.sh, boot.sh, techo5-net). -x hostname and -F send the device's name, as
+	// asks so (techo5-lib.sh, boot.sh, techo5-net), unless the router was found to answer only without it
+	// (dhcpUnicast). -x hostname and -F send the device's name, as
 	// those do (t5_dhcp_args), so a client started here does not drop the name from the router's
 	// list of leases and its DNS. -O ntpsrv asks for the network's time servers (option 42).
 	host := dhcpHostname()
-	if err := startDHC("-i", iface(), "-B", "-b", "-R", "-t", "10", "-p", dhcpPid,
-		"-x", "hostname:"+host, "-F", host, "-O", "ntpsrv", "-s", script); err != nil {
+	args := []string{"-i", iface()}
+	if _, err := os.Stat(dhcpUnicast); err != nil {
+		args = append(args, "-B")
+	}
+	if err := startDHC(append(args, "-b", "-R", "-t", "10", "-p", dhcpPid,
+		"-x", "hostname:"+host, "-F", host, "-O", "ntpsrv", "-s", script)...); err != nil {
 		slog.Warn("wifi: starting the DHCP client failed", "err", err)
 		return false
 	}

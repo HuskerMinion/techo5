@@ -8,11 +8,15 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
 // What a tap on the clock does: start a voice turn, as it always has, put the dashboard up, or nothing,
 // for a panel that is only ever talked to. The Show and the Spot both offer it; the deck is the Show's
 // alone (clockTapsHere), and the Spot's ring menu stays a hold away whatever the tap does.
+
+// tapStartsTurn is the voice turn a tap on the clock starts, or ends; here so tests can stand in for it.
+var tapStartsTurn = func() { voice.Get().Action() }
 
 type clockTap struct {
 	label string

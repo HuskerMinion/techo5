@@ -1,0 +1,62 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 118/118] hwmon: tmp103: say who answers on the bus when a probe fails
+
+On the Echo Spot all three tmp103 parts (0x70..0x72 on i2c2) answer with
+-ENXIO (no ACK) at boot and on a late bind, while the codec at 0x18 on the
+same bus works. Once, on the first failed probe, print which of 0x18, 0x19
+and 0x70..0x77 acknowledge an address-only write and which answer a read of
+register 0, so the log tells a dead bus from a part that is not powered or
+sits at another address.
+
+Origin: TECHO5 stage A1 first boot, try 11 log (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/hwmon/tmp103.c b/drivers/hwmon/tmp103.c
+--- a/drivers/hwmon/tmp103.c
++++ b/drivers/hwmon/tmp103.c
+@@ -143,6 +143,35 @@
+ 	return reg == TMP103_TEMP_REG;
+ }
+ 
++/*
++ * Diagnostic, once per boot: which addresses near the sensors acknowledge on
++ * this bus (a: address-only write acked, r: read of register 0, with its value).
++ */
++static void tmp103_scan_bus(struct i2c_client *client)
++{
++	static bool done;
++	static const u8 addrs[] = { 0x18, 0x19, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77 };
++	char buf[160];
++	int i, n = 0;
++
++	if (done)
++		return;
++	done = true;
++
++	for (i = 0; i < ARRAY_SIZE(addrs) && n < sizeof(buf) - 24; i++) {
++		union i2c_smbus_data d = { .byte = 0 };
++		int q = i2c_smbus_xfer(client->adapter, addrs[i], 0, I2C_SMBUS_WRITE,
++				       0, I2C_SMBUS_QUICK, NULL);
++		int r = i2c_smbus_xfer(client->adapter, addrs[i], 0, I2C_SMBUS_READ,
++				       0, I2C_SMBUS_BYTE_DATA, &d);
++
++		n += scnprintf(buf + n, sizeof(buf) - n, " %02x:a%d,r%d", addrs[i], q, r);
++		if (!r)
++			n += scnprintf(buf + n, sizeof(buf) - n, "=%02x", d.byte);
++	}
++	dev_info(&client->dev, "bus scan (0 = answered):%s\n", buf);
++}
++
+ static const struct regmap_config tmp103_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+@@ -167,6 +196,7 @@
+ 				 TMP103_CONFIG);
+ 	if (ret < 0) {
+ 		dev_err(&client->dev, "error writing config register: %d\n", ret);
++		tmp103_scan_bus(client);
+ 		return ret;
+ 	}
+ 

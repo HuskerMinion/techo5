@@ -277,8 +277,9 @@ middle of the photo. **Screensaver weather** adds the sky's icon and the tempera
 **Photo countdown** (a switch in Home Assistant, a box on the setup page, a row under Display) shows
 how much of each photo's time has gone, as above.
 While the photos are up, a swipe left goes to the next photo and a swipe right to the one before,
-back through the last 20; the photo swiped to stays up for five minutes before the slideshow carries
-on. Swipes there never change the clock style.
+back through the last 20. The photos on either side are kept ready in memory, so they show at once. The
+photo swiped to stays up for twice the time per photo, five minutes at most, before the slideshow
+carries on. Swipes there never change the clock style.
 
 **Show screensaver** (a button in Home Assistant, on the Show, the Spot and the Panel) puts the
 screensaver up now, as if the screen had been idle for the whole wait, for an automation such as
@@ -1289,6 +1290,7 @@ other Shows don't have the switches.
   Assist), or *Nothing*, for a panel you only talk to. On a TECHO5 Panel tablet there is also
   *Apps*, which opens the list of the tablet's other apps over the clock (behind the settings lock
   when it's on).
+  A tap on an empty spot of an add-on's home face does the same; its buttons keep their own taps.
   A voice request under way still takes the tap. On the Spot, a long press still opens the ring
   menu, whichever you pick. Also on the setup page's Screen tab. See
   [Dashboards](dashboards.md) for the rest of a panel setup.
@@ -1558,8 +1560,9 @@ device's fonts folder over SSH ([Set the SSH authorized keys](actions.md#set-the
   Assistant): cover the camera with your palm, hand on or almost on the lens, for half a second to
   three seconds. It stops a ringing alarm or timer, and Home Assistant gets an `esphome.techo5_gesture`
   event (`gesture: cover`, `device`) for automations. A hand held a few inches away is not counted:
-  the camera cannot tell it from somebody leaning in. While Gestures is on the camera looks eight
-  times a second, which costs a little more than presence alone.
+  the camera cannot tell it from somebody leaning in. On the Spot, hold it for a second or two, and the
+  room needs some light: in a dark room it can't see a cover, and in a dim one it may miss some. While
+  Gestures is on the camera looks eight times a second, which costs a little more than presence alone.
 - **Clap gesture** (every device, off by default; the **Clap gesture** switch in Home
   Assistant): two sharp claps 0.15 to 0.7 seconds apart, then quiet, send Home Assistant an
   `esphome.techo5_gesture` event with `gesture: double_clap` and the `device`, for an automation to
@@ -2083,6 +2086,11 @@ With a [SearXNG](https://github.com/searxng/searxng) server's address it can als
 the web, like scores, news or opening hours, and read the pages it finds. SearXNG needs its JSON
 format turned on (`search.formats` in its `settings.yml`). Once a request has read the web, a
 calendar or a to-do list, nothing in that request can change anything, so words from outside can't make it act.
+
+An add-on can give the assistant commands of its own, for direct and realtime voice. You agree to that
+when you install the add-on, and the page says what the add-on sends out. An add-on's answer counts as
+words from outside too. After one, only the same add-on's commands can still change anything in that
+conversation.
 
 To set it up, open the setup page, **Voice**, **Voice assistant**:
 
@@ -3568,7 +3576,7 @@ What it answers:
 
 The log has the device's name, serial number, Wi-Fi networks, Bluetooth devices, passwords and keys
 taken out, as the diagnostics download does, along with addresses and logins, and what was said and
-answered replaced by how long it was; it still names rooms and other devices, so treat it as private. Turning the API off or making a new key ends a log being followed. An address that
+answered and the names of timers, alarms and reminders replaced by how long they were; it still names rooms and other devices, so treat it as private. Turning the API off or making a new key ends a log being followed. An address that
 sends requests that do not check out is turned away for a minute after ten of them; nobody else is,
 except that a public IPv6 address is counted with the rest of its /64.
 

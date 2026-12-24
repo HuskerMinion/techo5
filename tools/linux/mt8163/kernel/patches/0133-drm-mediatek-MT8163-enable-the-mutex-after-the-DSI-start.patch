@@ -1,0 +1,116 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: MT8163: enable the display mutex after the DSI start
+
+The mutex was enabled before the panel setup, so the path started together
+with the DSI. About one of 100 such starts on checkers gave no frame, and the
+screen stayed dark until the next off and on. Enabling it right before the DSI
+start, as Amazon's driver does, made the path wait for the next frame, but
+not after a reset of the path (screen trial 2). Enable it about 1 ms after the
+start, inside the first frame, so it should always wait for the next one. Not
+proven yet.
+
+Origin: TECHO5 checkers 6.18 screen trials 1 and 2 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <linux/clk.h>
++#include <linux/delay.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/mailbox_controller.h>
+ #include <linux/of.h>
+@@ -339,6 +340,7 @@
+ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
+ {
+ 	struct drm_crtc *crtc = &mtk_crtc->base;
++	struct mtk_drm_private *priv = crtc->dev->dev_private;
+ 	struct drm_connector *connector;
+ 	struct drm_encoder *encoder;
+ 	struct drm_connector_list_iter conn_iter;
+@@ -398,7 +400,8 @@
+ 	}
+ 	if (!mtk_ddp_comp_add(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
+ 		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
+-	mtk_mutex_enable(mtk_crtc->mutex);
++	if (!priv->data->late_mutex)
++		mtk_mutex_enable(mtk_crtc->mutex);
+ 
+ 	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+ 		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+@@ -436,6 +439,23 @@
+ 	return ret;
+ }
+ 
++/*
++ * The output calls this right after it started to send frames. With late_mutex
++ * the path is armed only here. The wait lets the output's first frame begin, so
++ * the path starts with the next one and never together with the output.
++ */
++void mtk_crtc_output_ready(struct drm_crtc *crtc)
++{
++	struct mtk_drm_private *priv = crtc->dev->dev_private;
++	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
++
++	/* not enabled: its start failed, and the mutex has no clock */
++	if (priv->data->late_mutex && mtk_crtc->enabled) {
++		usleep_range(1000, 1500);
++		mtk_mutex_enable(mtk_crtc->mutex);
++	}
++}
++
+ static void mtk_crtc_ddp_hw_fini(struct mtk_crtc *mtk_crtc)
+ {
+ 	struct drm_device *drm = mtk_crtc->base.dev;
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h
+@@ -25,5 +25,6 @@
+ void mtk_crtc_async_update(struct drm_crtc *crtc, struct drm_plane *plane,
+ 			   struct drm_atomic_state *plane_state);
+ struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
++void mtk_crtc_output_ready(struct drm_crtc *crtc);
+ 
+ #endif /* MTK_CRTC_H */
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -274,6 +274,7 @@
+ static const struct mtk_mmsys_driver_data mt8163_mmsys_driver_data = {
+ 	.main_path = mt8163_mtk_ddp_main,
+ 	.main_len = ARRAY_SIZE(mt8163_mtk_ddp_main),
++	.late_mutex = true,
+ 	.mmsys_dev_num = 1,
+ };
+ 
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.h
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.h
+@@ -44,6 +44,8 @@
+ 	unsigned int num_conn_routes;
+ 
+ 	bool shadow_register;
++	/* enable the display mutex only after the output has started */
++	bool late_mutex;
+ 	unsigned int mmsys_id;
+ 	unsigned int mmsys_dev_num;
+ 
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -28,6 +28,7 @@
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
+ 
++#include "mtk_crtc.h"
+ #include "mtk_ddp_comp.h"
+ #include "mtk_disp_drv.h"
+ #include "mtk_drm_drv.h"
+@@ -814,6 +815,8 @@
+ 	mtk_dsi_clk_hs_mode(dsi, 1);
+ 
+ 	mtk_dsi_start(dsi);
++	if (dsi->encoder.crtc)
++		mtk_crtc_output_ready(dsi->encoder.crtc);
+ 
+ 	dsi->enabled = true;
+ }

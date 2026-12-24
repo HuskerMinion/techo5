@@ -33,6 +33,7 @@ def load(name):
 
 vl = load('vbmeta-linear')
 ot = load('oem-tables')
+check_modules = load('check-modules')
 
 VERITY = ('dm="1 vroot none ro 1,0 1031864 verity 1 PARTUUID=$(ANDROID_SYSTEM_PARTUUID) '
           'PARTUUID=$(ANDROID_SYSTEM_PARTUUID) 4096 4096 128983 128983 sha1 ' + 'ab' * 20 + ' ' + 'cd' * 32 +
@@ -264,6 +265,48 @@ INIT = os.path.join(HERE, 'linux', 'sparrow', 'init')
 def ab_record(a, b, crc=None):
     body = b'\0AB0' + bytes([1, 0, 0, 0]) + bytes(a) + bytes(b) + bytes(12)
     return body + struct.pack('>I', zlib.crc32(body) if crc is None else crc)
+
+
+class ModuleCheck(unittest.TestCase):
+    """check-modules.py: only modules the stock kernel would take."""
+
+    MAGIC = '4.4.95+ SMP preempt mod_unload modversions aarch64'
+
+    def setUp(self):
+        self.stock = {'kfree': 0x1111, 'module_layout': 0x2222}
+        self.mods = {
+            'a.ko': (self.MAGIC + ' ', {'kfree': 0x1111, 'module_layout': 0x2222}, {'kfree'}, {'hci_up': 0x33}),
+            'b.ko': (self.MAGIC, {'hci_up': 0x33, 'module_layout': 0x2222}, {'hci_up'}, {}),
+        }
+
+    def check(self):
+        return check_modules.check(self.stock, self.MAGIC, self.mods)
+
+    def test_modules_with_the_kernels_versions_pass(self):
+        self.assertEqual(self.check(), [])
+
+    def test_another_version_is_refused(self):
+        self.mods['a.ko'][1]['kfree'] = 0x1112
+        self.assertEqual(len(self.check()), 1)
+
+    def test_a_symbol_the_kernel_lacks_is_refused(self):
+        self.mods['a.ko'][1]['new_call'] = 1
+        self.assertIn('not in the stock kernel', self.check()[0])
+
+    def test_an_import_without_a_version_is_refused(self):
+        self.mods['a.ko'][2].add('memcpy')
+        self.assertIn('has no version', self.check()[0])
+
+    def test_another_vermagic_is_refused(self):
+        self.stock = dict(self.stock)
+        self.mods['b.ko'] = ('4.4.22+ SMP',) + self.mods['b.ko'][1:]
+        self.assertIn('vermagic', self.check()[0])
+
+    def test_the_stock_list_reads(self):
+        with open(os.path.join(SP, 'bt-modules', 'stock-symvers.txt')) as f:
+            rows = [line.split() for line in f]
+        self.assertIn('module_layout', [name for _, name in rows])
+        self.assertTrue(all(len(crc) == 10 and int(crc, 16) for crc, _ in rows))
 
 
 class AbRecord(unittest.TestCase):

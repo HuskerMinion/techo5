@@ -103,6 +103,8 @@ STORE_LABEL = b'techo5-store'
 
 KO = ('/system/lib/modules/4.4.95+/kernel/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/'
       'wlan_drv_gen4_mt7668.ko')
+# The Bluetooth half of the same chip (/dev/stpbt).
+BT_KO = '/system/lib/modules/4.4.95+/kernel/drivers/misc/mediatek/connectivity/bt/mt76xx/sdio/btmtksdio.ko'
 OEM_APK = '/app/com.google.android.things.sparrow.oem/app.apk'
 
 WIFI_CONF = 'ctrl_interface=/run/wpa\nupdate_config=0\nnetwork={\n\tssid=%s\n\tscan_ssid=1\n\tpsk=%s\n}\n'
@@ -625,6 +627,16 @@ def restore_text(parts):
         ''])
 
 
+def stock_bluetooth(path):
+    """The Bluetooth driver out of a stock system_a image, or None: the clock runs without it."""
+    try:
+        with open(path, 'rb') as f:
+            ko = Ext4(f).read(BT_KO)
+    except Ext4Error:
+        return None
+    return ko if b'vermagic=4.4.95+ ' in ko else None
+
+
 def stock_system(path):
     """The Wi-Fi driver out of a stock system_a image, or raise Ext4Error (TECHO5's store has none)."""
     with open(path, 'rb') as f:
@@ -656,6 +668,11 @@ def unit_files(folder, work):
             apk = Ext4(f).read(OEM_APK)
     except Ext4Error as e:
         fail("the backup's stock partitions do not hold what TECHO5 needs: %s" % e)
+    bt = stock_bluetooth(os.path.join(folder, 'system_a.bin'))
+    if bt:
+        files['modules/btmtksdio.ko'] = bt
+    else:
+        note("the stock system has no Bluetooth driver for its kernel: the clock will run without Bluetooth")
     out = os.path.join(work, 'sparrow-tables')
     os.makedirs(out, exist_ok=True)
     write_bytes(os.path.join(out, 'oem.apk'), apk)

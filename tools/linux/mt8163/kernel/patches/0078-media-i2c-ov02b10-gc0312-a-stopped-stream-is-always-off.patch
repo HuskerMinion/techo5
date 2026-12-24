@@ -1,0 +1,70 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: i2c: ov02b10, gc0312: a stopped stream is always off
+
+On the Echo Show 5 2nd gen the mute latch cuts the camera's rails, also
+while it streams (0072). Stopping the stream then failed on I2C and
+disable_streams returned that error, so v4l2_subdev_disable_streams()
+left the stream marked as enabled on the sensor, SENINF and CAM. Every
+later start got -EALREADY until a restart: one press of the mute button
+with the camera on, and the camera was gone.
+
+Skip the register writes when the rails are off, and return 0 from
+disable_streams in every case, as the framework expects of a stream that
+is over. power_lock keeps the latch from cutting the rails between the
+check and the writes.
+
+The GC0312 of the Echo Spot returned the I2C error in the same way. Its
+rails are not cut by a latch, so only a failing bus could set it off.
+
+Origin: TECHO5, seen on an Echo Show 5 2nd gen on 6.18 (2026-12-23)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/media/i2c/gc0312.c
++++ b/drivers/media/i2c/gc0312.c
+@@ -498,8 +498,11 @@
+ 
+ 	cci_write(sensor->regmap, GC0312_REG_PAGE_SEL, GC0312_PAGE_0, &ret);
+ 	cci_write(sensor->regmap, GC0312_REG_OUT_EN, GC0312_OUT_EN_DISABLE, &ret);
++	/* An error would leave the stream marked as enabled for good */
++	if (ret)
++		dev_warn(sensor->dev, "stream off failed: %d\n", ret);
+ 	pm_runtime_put(sensor->dev);
+-	return ret;
++	return 0;
+ }
+ 
+ static const struct v4l2_subdev_video_ops gc0312_video_ops = {
+--- a/drivers/media/i2c/ov02b10.c
++++ b/drivers/media/i2c/ov02b10.c
+@@ -656,12 +656,25 @@
+ 	struct ov02b10 *sensor = to_ov02b10(sd);
+ 	int ret = 0;
+ 
+-	cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL, OV02B10_PAGE_3, &ret);
+-	cci_write(sensor->regmap, OV02B10_REG_MIPI_CTRL,
+-		  OV02B10_MIPI_STREAM_OFF, &ret);
+-	fsleep(10000);
++	/*
++	 * The mute latch may have cut the rails, and then nothing answers on
++	 * I2C. The stream is over either way: an error here would leave it
++	 * marked as enabled, and every later start would get -EALREADY.
++	 */
++	mutex_lock(&sensor->power_lock);
++	if (sensor->powered) {
++		cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL,
++			  OV02B10_PAGE_3, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_MIPI_CTRL,
++			  OV02B10_MIPI_STREAM_OFF, &ret);
++		if (ret)
++			dev_warn(sensor->dev, "stream off failed: %d\n", ret);
++		fsleep(10000);
++	}
++	mutex_unlock(&sensor->power_lock);
++
+ 	pm_runtime_put(sensor->dev);
+-	return ret;
++	return 0;
+ }
+ 
+ static const struct v4l2_subdev_video_ops ov02b10_video_ops = {

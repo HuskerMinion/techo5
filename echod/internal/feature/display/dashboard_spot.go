@@ -122,6 +122,10 @@ func (d *Display) dashSceneSpot(s *roundScene) {
 		d.dash = false
 	}
 	asked, away, menu := d.dash, time.Now().Before(d.dashAwayUntil), d.menuOpen
+	if d.roomsAsked && !asked {
+		d.rooms = roomsView{} // put away: the first room again next time
+	}
+	d.roomsAsked = asked
 	d.mu.Unlock()
 	if timedOut {
 		// ReturnAfter ends a secondary view too and closes its renderer (#931).
@@ -146,7 +150,12 @@ func (d *Display) dashSceneSpot(s *roundScene) {
 		if _, content := d.r.dash(); content > 0 {
 			d.dashScroll = min(d.dashScroll, max(content-d.r.h, 0))
 		}
-		s.dashScroll, s.dashAdjust = d.dashScroll, d.dashAdjust
+		if len(s.drawn.Rooms) < 2 {
+			// The list of rooms is drawn only with rooms to go to. Left open with one room, it would
+			// still count as open where it is not drawn, and keep the dial and the swipes from working.
+			d.rooms.list = false
+		}
+		s.dashScroll, s.dashAdjust, s.rooms = d.dashScroll, d.dashAdjust, d.rooms
 		d.mu.Unlock()
 	}
 
@@ -241,8 +250,18 @@ func (d *Display) dashGestureSpot(g touch.Gesture) {
 	}
 }
 
+// roomsRad is the circle the rooms page is laid out on: inside the status ring (rimIn), which stays
+// drawn over the dashboard to say listening, muted or a timer's time left. Laid out on the whole
+// panel, the page's dial ran under the ring and half of it was hidden.
+const roomsRad = rimIn - 2
+
 // dashFace draws the dashboard over the round panel.
 func (r *roundRenderer) dashFace(s roundScene) {
+	if s.dashMode == config.DashboardDrawn && len(s.drawn.Rooms) > 0 {
+		r.roomPage(s.drawn, s.rooms, s.dashAdjust, r.w/2, r.h/2, roomsRad, s.now)
+		return
+	}
+	r.setRooms(roomShown{})
 	if s.dashMode == config.DashboardDrawn {
 		r.dashPage(s.drawn, s.dashScroll, s.dashAdjust, spotDashArea, "", "")
 		r.pressTile(r.palette(s.drawn.Theme))
@@ -266,4 +285,10 @@ func (r *roundRenderer) dashFace(s roundScene) {
 		y += 32
 		r.text(r.label, line, (r.w-r.width(r.label, line))/2, y, colDim)
 	}
+}
+
+// roomMenu is the rooms page's pill: the ring menu, as a long press opens it.
+func (d *Display) roomMenu() {
+	d.locked(func() { d.openMenu(modeMain, itemDashboard) })
+	d.wake()
 }

@@ -55,7 +55,8 @@ func TestTheFakeServesAnAddon(t *testing.T) {
 	defer os.RemoveAll(dir)
 	man := filepath.Join(dir, "addon.json")
 	if err := os.WriteFile(man, []byte(`{"id":"meals","version":"0.1.0","command":["meals"],"ports":[],"root":false,
-	 "memory_mb":10,"api":1,"capabilities":["commands","timers"],"commands":[{"name":"next"}]}`), 0o644); err != nil {
+	 "memory_mb":10,"api":1,"capabilities":["commands","timers","assistant"],"commands":[{"name":"next"},{"name":"back"}],
+	 "assistant":{"commands":[{"name":"next","description":"Reads the next step."}],"sends":"Sends nothing"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	in, keys := io.Pipe()
@@ -94,6 +95,11 @@ func TestTheFakeServesAnAddon(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, out, `Home Assistant is answered: "Step two"`)
+	if _, err := io.WriteString(keys, "assistant next\nassistant back\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, out, `the assistant is answered: "Step two"`)
+	waitFor(t, out, `does not give the assistant a command "back"`)
 	_, _ = io.WriteString(keys, "quit\n")
 	if err := <-done; err != nil {
 		t.Fatal(err)

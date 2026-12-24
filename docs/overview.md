@@ -68,7 +68,10 @@ project started on:
   `radar_show` actions open the forecast and the rain map, for a dashboard button or an automation.
 - **Weather alerts** (U.S. and Europe): the official alerts in force at home put a badge on the
   clock (a pill on the Spot) and pills over the rain map; a tap opens the alert's whole text, swiped
-  sideways to the next. Home Assistant's country picks where they come from. In the U.S. they are
+  sideways to the next. On a Show, while none at home is orange or red (Severe or Extreme), the
+  alert's page has **Mark as read**: the clock's badge stays off until the alerts at home change (a
+  new one, a higher level or another event) or end, and the rain map still shows them. It is kept
+  until a restart. Home Assistant's country picks where they come from. In the U.S. they are
   the National Weather Service's, with their storm polygons and counties outlined on the map. In a
   country MeteoAlarm covers they are [MeteoAlarm](https://meteoalarm.org)'s, the national weather
   services' own warnings, yellow, orange or red, in the words the service issued them in: in the

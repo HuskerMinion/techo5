@@ -1,0 +1,83 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 115/118] Bluetooth: hci_bcm: one line when a serdev controller is up with its patch
+
+A built-in hci_bcm sets the chip up before the file system with the patch
+file is mounted, so the first setup ends at "chip answered (patchram not
+loaded yet)" and a later one (the next HCI up, or a new bind of the serdev
+device) loads the patch. What tells a log reader that Bluetooth is whole
+is then spread over five lines that also appear, with other values, in the
+setup without the patch.
+
+After btbcm_finalize() on a serdev controller, read the version and the
+address back and say it in one line:
+
+  BCM: Bluetooth up: address <address>, patch build <build>
+
+with a note when the address is the chip's default one, which the stack
+does not use. Two commands more in a setup that has just sent a patch
+file; the ACPI and line discipline paths are unchanged.
+
+Origin: TECHO5 stage A1 first boot, try 9 log (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -592,6 +592,45 @@
+ 	return 0;
+ }
+ 
++/* One line when a serdev controller is set up and runs its patch: the address
++ * it will use and the build of the patch, read back from the chip.
++ */
++static void bcm_say_up(struct hci_uart *hu)
++{
++	struct hci_rp_read_local_version *ver;
++	struct hci_rp_read_bd_addr *bda;
++	struct sk_buff *skb;
++	bdaddr_t addr = {};
++	u16 build = 0;
++
++	skb = __hci_cmd_sync(hu->hdev, HCI_OP_READ_LOCAL_VERSION, 0, NULL,
++			     HCI_INIT_TIMEOUT);
++	if (!IS_ERR(skb)) {
++		if (skb->len == sizeof(*ver)) {
++			ver = (struct hci_rp_read_local_version *)skb->data;
++			build = le16_to_cpu(ver->hci_rev) & 0x0fff;
++		}
++		kfree_skb(skb);
++	}
++
++	skb = __hci_cmd_sync(hu->hdev, HCI_OP_READ_BD_ADDR, 0, NULL,
++			     HCI_INIT_TIMEOUT);
++	if (!IS_ERR(skb)) {
++		if (skb->len == sizeof(*bda)) {
++			bda = (struct hci_rp_read_bd_addr *)skb->data;
++			bacpy(&addr, &bda->bdaddr);
++		}
++		kfree_skb(skb);
++	}
++
++	bt_dev_info(hu->hdev,
++		    "BCM: Bluetooth up: address %pMR%s, patch build %4.4u",
++		    &addr,
++		    hci_test_quirk(hu->hdev, HCI_QUIRK_INVALID_BDADDR) ?
++		    " (the chip's default, one must be set)" : "",
++		    build);
++}
++
+ static int bcm_setup(struct hci_uart *hu)
+ {
+ 	struct bcm_data *bcm = hu->priv;
+@@ -687,6 +726,9 @@
+ 	if (hci_test_quirk(hu->hdev, HCI_QUIRK_INVALID_BDADDR))
+ 		hci_set_quirk(hu->hdev, HCI_QUIRK_USE_BDADDR_PROPERTY);
+ 
++	if (hu->serdev)
++		bcm_say_up(hu);
++
+ 	if (!bcm_request_irq(bcm))
+ 		err = bcm_setup_sleep(hu);
+ 

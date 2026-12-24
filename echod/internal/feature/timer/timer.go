@@ -501,7 +501,7 @@ func (t *Timers) restore(list []config.LocalTimer, now time.Time) {
 		saveLocal(saved)
 	}
 	if resume != "" {
-		slog.Info("ringing a timer that finished as the device was starting", "name", activity.Said(resume))
+		slog.Info("ringing a timer that finished as the device was starting", "label", activity.Said(resume))
 		t.startRinging(resume)
 	}
 	if len(live) > 0 {
@@ -605,7 +605,7 @@ func (t *Timers) start(c *timer, d time.Duration) string {
 	if c.owner != "" {
 		slog.Debug("timer set by an add-on", "owner", c.owner, "for", d)
 	} else {
-		slog.Info("timer set here", "name", activity.Said(c.name), "for", d, "silent", c.silent)
+		slog.Info("timer set here", "label", activity.Said(c.name), "for", d, "silent", c.silent)
 	}
 	t.listAdd(id)
 
@@ -711,7 +711,7 @@ func (t *Timers) end(ids []string, now time.Time) {
 
 		switch {
 		case silent:
-			slog.Info("a silent timer ran out", "name", activity.Said(name))
+			slog.Info("a silent timer ran out", "label", activity.Said(name))
 		case local && owner != "" && quiet():
 			// An add-on's timer in quiet hours makes no sound: nobody asked for it at this hour the way
 			// they set an alarm, and an add-on is not let make noise then by any other way. It is told.
@@ -727,15 +727,15 @@ func (t *Timers) end(ids []string, now time.Time) {
 			t.startRinging(cmp.Or(name, "Timer"))
 		case local:
 			saveLocal(saved)
-			slog.Info("timer finished here", "name", activity.Said(name))
+			slog.Info("timer finished here", "label", activity.Said(name))
 			t.startRinging(cmp.Or(name, "Timer"))
 		case dropped:
-			slog.Info("a timer dropped as Home Assistant stopped listening", "name", activity.Said(name))
+			slog.Info("a timer dropped as Home Assistant stopped listening", "label", activity.Said(name))
 		case now.Sub(due) <= resumeWithin:
-			slog.Info("a timer finished and the event for it never came", "name", activity.Said(name))
+			slog.Info("a timer finished and the event for it never came", "label", activity.Said(name))
 			t.startRinging(cmp.Or(name, "Timer"))
 		default:
-			slog.Info("a timer finished while this device was not listening", "name", activity.Said(name))
+			slog.Info("a timer finished while this device was not listening", "label", activity.Said(name))
 			ring.Missed("timer", name, due)
 		}
 		t.publish()
@@ -746,7 +746,7 @@ func (t *Timers) end(ids []string, now time.Time) {
 // Event is a timer event from Home Assistant.
 func (t *Timers) Event(e esphome.TimerEvent) {
 	slog.Info("timer",
-		"event", e.Type, "id", e.TimerID, "name", activity.Said(e.Name), "left", e.SecondsLeft, "total", e.TotalSeconds, "active", e.IsActive)
+		"event", e.Type, "id", e.TimerID, "label", activity.Said(e.Name), "left", e.SecondsLeft, "total", e.TotalSeconds, "active", e.IsActive)
 
 	if t.listEvent(e) {
 		t.show()

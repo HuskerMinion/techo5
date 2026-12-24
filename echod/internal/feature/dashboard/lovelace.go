@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
@@ -38,6 +39,10 @@ type lovelaceSource struct {
 	mu       sync.Mutex
 	sects    [][]node
 	fallback *roomsSource
+	// roomNodes are its sections as rooms, compiled only while the drawn layout is Rooms (config's
+	// Dashboard.AsRooms); choosing it reads the dashboard again.
+	roomNodes []roomNode
+	here      string // the area this device is in, for the room the page starts on
 }
 
 func newLovelace(path string) *lovelaceSource {
@@ -65,7 +70,7 @@ func (l *lovelaceSource) load(ctx context.Context, live *hass.Live) (needs, erro
 		fb := &roomsSource{}
 		need, err := fb.load(ctx, live)
 		l.mu.Lock()
-		l.sects, l.fallback = nil, fb
+		l.sects, l.fallback, l.roomNodes = nil, fb, nil
 		l.mu.Unlock()
 		return need, err
 	}
@@ -78,20 +83,21 @@ func (l *lovelaceSource) load(ctx context.Context, live *hass.Live) (needs, erro
 
 	c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
 	var sects [][]node
+	var rooms []roomNode
+	asRooms := hasRooms && config.Get().Dashboard.AsRooms()
 	if b := c.badges(view["badges"]); b != nil {
 		sects = append(sects, []node{b})
 	}
 	if sections, ok := view["sections"].([]any); ok {
 		for _, s := range sections {
 			if sm, ok := s.(raw); ok {
-				nodes := c.cards(sm["cards"])
-				if len(nodes) == 0 {
-					continue
+				nodes, r := c.section(sm, asRooms)
+				if r != nil {
+					rooms = append(rooms, *r)
 				}
-				if vis := c.conditions(sm["visibility"], ""); len(vis) > 0 {
-					nodes = []node{condNode{conds: vis, child: group(nodes)}}
+				if len(nodes) > 0 {
+					sects = append(sects, nodes)
 				}
-				sects = append(sects, nodes)
 			}
 		}
 	}
@@ -111,8 +117,13 @@ func (l *lovelaceSource) load(ctx context.Context, live *hass.Live) (needs, erro
 			sects[0][0], c.need.pictures = n, []wanted{w}
 		}
 	}
+	// Which room is this device's: asked before the lock, as Home Assistant may take a moment.
+	here := ""
+	if len(rooms) > 0 {
+		here = hereArea(ctx, live)
+	}
 	l.mu.Lock()
-	l.sects, l.fallback = sects, nil
+	l.sects, l.fallback, l.roomNodes, l.here = sects, nil, rooms, here
 	l.mu.Unlock()
 	return c.need, nil
 }
@@ -218,6 +229,42 @@ func (t textRef) get(rendered map[int]string) string {
 		return strings.TrimSpace(rendered[t.template])
 	}
 	return t.plain
+}
+
+// section compiles a section of a sections view: its cards, nil when it draws none, and with asRooms
+// the room it is, nil for none. Each card is compiled once, for the cards and the room alike:
+// compiling a card asks for its templates, forecasts and pictures, and a second time would ask for
+// them all twice.
+func (c *compiler) section(sm raw, asRooms bool) ([]node, *roomNode) {
+	compiled := c.cardsEach(sm["cards"])
+	vis := c.conditions(sm["visibility"], "")
+	var r *roomNode
+	if asRooms {
+		r = c.roomOf(sm, compiled, vis)
+	}
+	var nodes []node
+	for _, n := range compiled {
+		if n != nil {
+			nodes = append(nodes, n)
+		}
+	}
+	if len(nodes) > 0 && len(vis) > 0 {
+		nodes = []node{condNode{conds: vis, child: group(nodes)}}
+	}
+	return nodes, r
+}
+
+// cardsEach compiles each of a list of cards, in order: one node for each item, nil for one that draws
+// nothing or is not a card.
+func (c *compiler) cardsEach(v any) []node {
+	list, _ := v.([]any)
+	out := make([]node, len(list))
+	for i, item := range list {
+		if card, ok := item.(raw); ok {
+			out[i] = c.card(card)
+		}
+	}
+	return out
 }
 
 func (c *compiler) cards(v any) []node {

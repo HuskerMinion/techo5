@@ -92,6 +92,7 @@ Each is one line on the consent screen, word for word:
 | Capability | On the consent screen | Ops |
 | --- | --- | --- |
 | `commands` | Adds commands Home Assistant and voice can call: *next, step*. | `command.reply` |
+| `assistant` | **Lets this device's voice assistant run these commands by itself, and gives their answers to the AI service it uses: *look*.** Under it, also in bold: **What it sends out, in its author's words: *your `sends`*** | none: its calls are `command` events (requires `assistant1`; only beside `commands`; Shows, Spot and Dots) |
 | `events` | Sends events of its own to Home Assistant. | `event.fire` |
 | `speak` | Says words on this device. | `speak`, `speak.cancel` |
 | `sound` | Plays short sounds on this device. | `sound.play` |
@@ -107,6 +108,7 @@ Each is one line on the consent screen, word for word:
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `radio.control` | Sees this device's radio stations and plays them on its radio. | `radio.list`, `radio.play`, `radio.stop`, `radio.status`; the `radio.state` event (requires `radio1`; the Shows and the Spot; refused on the Dots) |
 | `audio.play` | Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm). | `audio.state` events; `audio.sock`, beside the socket in `TECHO5_ADDON_API`, takes what `panel`'s does (S16_LE, 48000 Hz, stereo) for as long as the add-on runs, on every device, the Dots too. The PCM is not checked: anything but S16_LE, 48000 Hz, stereo plays as noise at the user's volume. Connect to play, close when quiet; after 3 s with nothing sent the speaker is given back to what was playing, and the next audio takes it again, with the connection left open. While `audio.state` says the stream is held, it keeps its place however long it is quiet. Quiet hours do not silence it: as for music, the night volume (none unless one is set) turns the device down once as they start and holds what a phone's or a room's volume slider may raise it to afterwards; the device's own buttons still go higher. Not with `panel` (requires `audio1`). |
+| `nowplaying` | Shows what it plays on this device and gets the play, pause and skip buttons pressed for it. | `nowplaying.set`, `transport.reply`; the `transport` event (requires `nowplaying1`; only beside `audio.play`) |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
@@ -131,8 +133,8 @@ Each is one line on the consent screen, word for word:
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
-listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). The `screen.hold`, `panel`,
+`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
@@ -141,6 +143,52 @@ Each has a name (lowercase letters, digits and underscores, starting with a lett
 arguments, each a `string` (with `max`, its longest length, at most 1024), a `number` or a `bool`, and
 `required` or not. At most 32 commands with 8 arguments each. A command may not have the name of one
 of the add-on's entities.
+
+### Commands for the voice assistant
+
+The device's own voice assistant, direct or realtime, can call your commands (`assistant1`). Ask it
+"what am I holding?", and it can call a camera add-on's `look` and say the answer. Home Assistant's
+own assistant does not get these commands. It uses [`addon_command`](#from-home-assistant).
+
+```json
+"capabilities": ["commands", "assistant"],
+"commands": [{"name": "look", "args": {"question": {"type": "string", "max": 200}}}],
+"assistant": {
+  "commands": [
+    {"name": "look", "description": "Looks through the camera and says what it sees. question is what the person wants to know."}
+  ],
+  "sends": "Sends pictures from this camera to the AI service you set up"
+}
+```
+
+List 1 to 8 of your commands. The `description`, at most 500 characters, tells the model what the
+command does and what its arguments mean. The arguments keep the types and limits they have in
+`commands`.
+
+`sends`, at most 160 characters, says what leaves the house and who gets it. Say so if nothing does. It is
+on the consent screen, and catalog review checks it against what the add-on does.
+
+The catalog entry repeats `assistant` as it is and requires `assistant1`. The owner agrees on the setup
+page, never with Install in Home Assistant. An update that adds a command for the assistant, or changes
+`sends`, asks for the box again.
+
+What to expect when the assistant calls:
+
+| | |
+| --- | --- |
+| The call | A `command` event with `"from": "assistant"`. Answer with `command.reply`, as always. |
+| The answer | Up to 4 KB of text. The rest is cut. The model puts it in its own words. |
+| Time, realtime voice | 10 seconds. Then the model is told it is still running, and waits up to 60 more in the background. A late answer is told with the next thing said in the same conversation. |
+| Time, direct voice | 30 seconds. |
+| At once | One call at a time for each add-on. A second one is refused until the first is answered or its time is up. |
+| The screen | You may open your page (`screen.open`) for 5 seconds, or once the spoken reply is over. You may not hold the screen. |
+| Not connected | The assistant does not see the commands. |
+| The tool's name | `addon_<id>_<command>`, at most 64 characters. |
+
+Words from outside can't make the assistant call you. Once a conversation has read the web, a calendar,
+a to-do list or another add-on's answer, your commands are refused. Your answers count as outside words
+too: after one, the assistant can't set an alarm or change anything else in that conversation. Only your
+own commands still run, so a second look works, until it reads something else.
 
 ### Settings
 
@@ -267,7 +315,7 @@ at all is answered with id 0.
 
 - 64 KB a message; one that says it is longer is answered `too_large` and skipped, and one claiming
   more than 1 MB is hung up on. An `image.put` (with `screen`), `turn.frame` (with `turn.style`) or
-  `skin.file` (with `screen.skin`) may be up to 345 KB, 353,624 bytes (256 KB of image in base64, and 4 KB for
+  `skin.file` (with `screen.skin`) or `nowplaying.set` (with `nowplaying`) may be up to 345 KB, 353,624 bytes (256 KB of image in base64, and 4 KB for
   the rest of the request); a connection has one of those read and answered at a time, the next waiting for it.
 - 20 requests a second on a connection, with a burst of 40, counted as each message arrives, before
   it is read.
@@ -302,8 +350,8 @@ capability, secrets and all: they are the add-on's.
 ### command.reply
 
 Answers a `command` event that has a `call`: `{"call": 3, "ok": true, "text": "Step two: stir."}`, the
-text at most 1024 characters. With `ok` false, `text` is why not, which Home Assistant's action fails
-with.
+text at most 1024 characters (4 KB for a call from the voice assistant). With `ok` false, `text` is why
+not, which Home Assistant's action fails with.
 
 ### event.fire
 
@@ -385,13 +433,83 @@ Answers what the add-on's latest media is doing, as a `media.state` event says i
 started that still plays, else how the latest ended, else `{"state": "idle"}` when it has started
 nothing since the daemon started. It never says anything about media the add-on did not start.
 
+### nowplaying.set
+
+With `nowplaying` (`nowplaying1`), what an `audio.play` add-on plays, for the now playing screen, the
+`now_playing_*` sensors and the transport buttons, as the device's own sources have them:
+
+```json
+{"source": "Lyrion", "title": "So What", "artist": "Miles Davis", "album": "Kind of Blue",
+ "playing": true, "position": 12.5, "duration": 545, "art_data": "…"}
+```
+
+Each set is the whole of the track and replaces the last one; `{}` clears it. Every field is optional.
+A field that is `null` counts as left out; one of the wrong type, or one not listed here, is
+`bad_request`. `source` is the name shown, the add-on's own when left out or only spaces. `position` and
+`duration` are seconds, from 0 to 10,000,000, for the progress bar: send a set on a new track, pause,
+resume and seek, not every second: at most 4 times a second after a burst of 10 (`rate_limited` past
+that). A position past the duration is not checked. The cover is `art`
+(an https URL without a login in it, at most 2048 bytes) or `art_data` (the picture itself, a JPEG, PNG or WebP of at most
+256 KB, in base64, for a source on the local network that serves covers over http), not both; a message
+with `art_data` may be as long as an `image.put`. An `art` that is not a plain `https://` address or is too long, or both
+covers at once, is `bad_request`; an `art_data` past 256 KB is `too_large`. Whether `art` is an address
+that answers and `art_data` a picture shows only when the device reads it: the set is taken, and the
+track has no cover. Names (`source`, `title`, `artist`, `album`) are at most 256 characters, not bytes,
+or `too_large`. They are a file's tags, so what is not seen in them is taken out, not refused, before
+they are counted: control characters (a line break too) and the characters a page's words may not hold
+(zero-width, direction marks and the like); bytes that are not UTF-8 become U+FFFD. A device without a
+screen (the Dots) shows nothing; the track is there for Home Assistant, and a pause or a stop by voice or
+from Home Assistant reaches the add-on the same way.
+
+The device fetches `art` itself: over https, through at most three redirects that stay https, from the
+internet or the LAN but never from the device's own addresses, loopback or a link-local address, and at
+most 256 KB of it, as for `art_data`. The server's certificate is checked, unless the owner has turned
+**Skip certificate checks** on, which covers this fetch too. A cover that could not be fetched is
+asked for again when the track starts anew (another title, the same one from the start, or the track back
+on the screen), not at every set; a larger one, or one on a server whose certificate the device does not
+accept while it checks, goes as `art_data`.
+
+What the device takes on the add-on's word:
+
+- `source` is free text: it is shown on the screen and is the `now_playing_source` sensor's state as
+  given, cleaned like the other names; the device does not check it against the add-on's own name.
+- While the track says `playing`, the device counts as playing music: the nightly automatic update and
+  other work that waits for a quiet device wait, as they do for the device's own music. An add-on's audio
+  without a track does not count.
+
+The device keeps the last set and shows it for as long as this add-on's audio is the one playing, or is
+paused:
+
+- A set before the audio changes nothing until the audio is heard.
+- Other music takes it off the screen. When the add-on gets the speaker back, so does its track, with
+  whatever it was last set to.
+- When the audio stops for 3 seconds while the set still says `playing`, the track goes too. So does a
+  track said to be playing, by a set after a pause or by an `ok` to a play, whose audio is not heard
+  within 3 seconds; it is back when the audio is heard.
+- A call or a voice turn changes nothing.
+- A paused track stays up, so play remains reachable. It ends when other music starts, or after 30
+  minutes paused, as the device's own paused track does; the add-on is not told, and playing again brings
+  it back. A cast or a Snapcast room may leave it up, as they do the device's own paused track.
+- `{}` clears it, and so does the add-on's last connection closing.
+
+When the add-on's track comes up, the device's own track ends, as it does when a phone starts AirPlay:
+replaced, not stopped (for media an add-on started, `media.state` says `replaced`, not `device`), and a
+phone that was sending is not told, as when one receiver takes over from another.
+
+### transport.reply
+
+Answers a `transport` event: `{"call": 3, "ok": true}`, or `"ok": false` when the source cannot do it;
+an `ok` left out is `false`. It is `bad_request` when no transport command waits for that `call`: one
+never asked, answered already, past its 4 seconds, or a `command`'s or a settings test's call, which it
+does not answer.
+
 ## Events
 
 ### command
 
 `{"call": 3, "command": "step", "args": {"to": "3"}, "from": "action"}`: a command called from Home
-Assistant, its arguments checked against its declaration. With a `call`, Home Assistant waits up to 4
-seconds for a `command.reply`, and answers with its text; without one (`"from": "button"`, a press of
+Assistant, or by the voice assistant (`"from": "assistant"`), its arguments checked against its declaration. With a `call`, Home Assistant waits up to 4
+seconds for a `command.reply`, and answers with its text (the assistant [waits longer](#commands-for-the-voice-assistant)); without one (`"from": "button"`, a press of
 the command's button) nothing waits. A command, like a `settings.test`, goes only to the connection
 that said hello first, where the other events go to every connection.
 
@@ -414,10 +532,12 @@ empty is the one saved). Nothing is saved. Answer with `settings.reply` within 1
 ### audio.state
 
 `{"held": true}`: whether the device holds this add-on's `audio.sock` stream, with the `audio.play`
-capability. Sent once after `hello`, with what it is then, and after that on each change.
+capability. Sent once after `hello`, with what it is then, and after that when it or `delay_ms` changes, so an event may repeat
+`held` as it was.
 
 `delay_ms` (not sent where the device does not say): how long what the device has taken off `audio.sock`
-takes to be heard. What is still in the socket is not in it: the add-on adds its own. Nor is the extra
+takes to be heard, to the millisecond. It changes with the output (a jack, a Bluetooth speaker) and the
+driver tuning, also while a stream plays. What is still in the socket is not in it: the add-on adds its own. Nor is the extra
 delay of a Bluetooth speaker the device plays to. It counts the device's add-on audio ring as full, which
 it is while a stream plays steadily; just after the stream starts or catches up after a gap, the ring is
 emptier and the value runs up to about 85 ms high.
@@ -432,6 +552,33 @@ and `held` is then `false`. When the other music stops, the stream gets the spea
 as the device's own music does, and `held` turns `false`: be ready to play again then, however long it
 was held. To take the speaker back sooner, open a new connection to `audio.sock`. A stream that has
 sent nothing yet is not held.
+
+### transport
+
+`{"call": 3, "command": "pause"}`: a button for the add-on's track was pressed on the screen, with the
+device's buttons, by voice or from Home Assistant, with the `nowplaying` capability. `command` is `play`,
+`pause`, `stop`, `next` or `previous`. Answer with `transport.reply` within 4 seconds. Like a `command`,
+it goes only to the connection that said hello first.
+
+- `pause`: the device has silenced the add-on's audio already, and the progress bar stands still. On
+  `ok` the track stays up, paused, also when the add-on closed `audio.sock` before it answered. On a
+  refusal or no answer the track ends, as for a sender a pause does not reach.
+- `stop`: silent at once, and the track ends whatever the answer.
+- `play`: on `ok` the audio is heard again and the track shows playing at once, the progress bar running
+  on from where it stood; no set is needed for that. Send the audio within 3 seconds, or the track goes
+  until it comes.
+- `next`, `previous`: passed on; a refusal changes nothing.
+
+The silence is the add-on's, not one connection's: a new `audio.sock` connection is silent too. Without
+a play on the device, the audio stays silent until the add-on starts anew: it has sent nothing to
+`audio.sock` for 3 seconds, has had no `audio.sock` connection for 3 seconds, or `playing` goes from
+false to true. Audio sent after such 3 seconds is heard without a set, also after a stop, and the
+track then shows playing: the device shows what is heard. It stays paused if the add-on's own set
+said so: one that says not `playing` with no pause or stop on the device before it, or that names
+another track after the add-on has answered. A set that says `playing` does not lift a pause or a
+stop that is not answered yet. An `ok` to a pause or a stop counts as false, so the next set that
+says `playing` is a new start, and a play in the source's own app soon after a pause on the device
+is heard. A live source that refused the pause and only names its next song stays silent.
 
 ### media.state
 
@@ -802,7 +949,7 @@ every limit; a patch of an id the scene does not have is `bad_request`.
 opens the recipe. It is allowed only for 5 seconds after an answer it is told of
 ([`answer.entities`](#showing-it)) or after a person asked something of the add-on, which
 is one of its commands sent to it (from Home Assistant, by voice, or by its button), one of its switch
-or text entities set from Home Assistant (a text from TECHO5 after v1.6.86), or a tap on its
+or text entities set from Home Assistant (a text since v1.6.87), or a tap on its
 tile, its card or one of its blocks (a command that comes during a voice turn keeps that window open
 until the turn ends, at most 30 seconds, and it starts again when the voice goes back to `idle`);
 at any other time it is answered `busy`, and nothing is brought
@@ -1477,7 +1624,9 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
   granted `radio.control` (`radio1`), where the face stays up so it can show what plays. External
   streams (Sendspin, Spotify, AirPlay) and followed rooms still win over the face.
 - **Touch**: taps on the add-on's blocks reach it as `touch` and `change` on `page`, and vertical
-  swipes scroll its lists; taps elsewhere do nothing (no voice turn starts, no play/pause). Swiping
+  swipes scroll its lists. A tap anywhere else does what the owner's **Tap on the clock** says, as on
+  the clock: *Assist* (the default) starts a voice turn, or stops what the device is playing or saying.
+  The add-on is not told of it. Swiping
   down from the top edge (and edge swipes on a Show, or a long press on the Spot) still opens the
   device's own overlays as on the clock. Sideways swipes step **Clock style** while **Swipe between
   clock styles** is on, or go to the add-on as `swipe` when it is off.
@@ -3118,7 +3267,8 @@ done, and takes from the keyboard what a device would send: `command NAME [JSON]
 `entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
 [CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
 `shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
-changes the fake's forecast and sends `weather`; `calendar [TITLE|off]` changes the fake's calendar and
+changes the fake's forecast and sends `weather`; `assistant NAME [JSON]` calls a command as the voice
+assistant does, and prints what the model would be told; `calendar [TITLE|off]` changes the fake's calendar and
 sends `calendar`; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
@@ -3167,6 +3317,11 @@ does, and `media.state` is sent with the device's own timing. From the keyboard,
 SECONDS`, and an end, `media ended`, `media device`, `media replaced` or `media error`, say what it
 does next.
 
+What an `audio.play` add-on says it plays (`nowplaying.set`) is written in the log, every set as it
+comes: the fake has no speaker to tell whose audio is heard. From the keyboard, `transport COMMAND`
+(`play`, `pause`, `stop`, `next` or `previous`) sends the `transport` event and writes the add-on's
+answer. In Go, `Client.SetNowPlaying` and `Client.ReplyTransport` are the ops.
+
 Home Assistant is faked too. `ha ENTITY[:ATTRIBUTE] VALUE` is Home Assistant sending a value the add-on
 reads, which reaches it as `ha.state` and is what `ha.get` answers. Each call the add-on makes is written
 in the log as Home Assistant would get it, and `calls` lists them all. `actions off` makes the fake act as
@@ -3208,7 +3363,7 @@ asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send an
 skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face shown|preempted|night|off|unchosen`
 in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
 `RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
-in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `audio hold|release` in `techo5-addon-fake` sends `audio.state` for an `audio.play` stream the add-on has open, and `-audio-delay MS` (default 100, 0 leaves it out) is its `delay_ms`. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `audio hold|release` in `techo5-addon-fake` sends `audio.state` for an `audio.play` stream the add-on has open, `audio delay MS` changes its `delay_ms`, and `-audio-delay MS` (default 100, 0 leaves it out) is its `delay_ms`. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`. `Client.PutTurnFrame`,
 `SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`); `Client.PanelTake` and
 `PanelRelease` take and give back the panel, and `Client.WatchPanel` has its events arrive decoded on

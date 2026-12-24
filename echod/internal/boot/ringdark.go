@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"sync"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -21,7 +22,13 @@ func keepRingDarkFile() {
 	if !led.HasRing {
 		return
 	}
-	update := func() { writeRingDarkFile(wakeword.RingEffectsNone(config.Get())) }
+	// One at a time, reading the settings inside: two saves at once must not leave the older one's answer.
+	var mu sync.Mutex
+	update := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		writeRingDarkFile(wakeword.RingEffectsNone(config.Get()))
+	}
 	update()
 	component.EffectSaved.Listen(func(struct{}) { update() })
 }

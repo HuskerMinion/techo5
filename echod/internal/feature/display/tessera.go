@@ -438,6 +438,30 @@ func agoText(d time.Duration) string {
 	return fmt.Sprintf(tr("ui_ago_d"), int(d.Hours()/24))
 }
 
+// tessLightColor is a lit light's own color: Placed.Color, else its white's from Kelvin. False for a
+// tile that is not a lit light, or a light that sends neither, which keeps the theme's accent.
+func tessLightColor(t tessera.Placed) (color.RGBA, bool) {
+	if !t.On || t.Gone {
+		return color.RGBA{}, false
+	}
+	if t.Color.A != 0 {
+		return t.Color, true
+	}
+	if t.Kelvin > 0 {
+		return kelvinRGB(t.Kelvin), true
+	}
+	return color.RGBA{}, false
+}
+
+// tessLegible is c stepped toward the theme's words until it reads at 3:1 on card, as a theme's accent
+// does: a deep blue light on a dark theme, or a white one on a light theme, would hardly show.
+func tessLegible(c, card color.RGBA, pal dashPal) color.RGBA {
+	for i := 0; i < 10 && colorContrast(c, card) < 3; i++ {
+		c = lerp(c, pal.text, 0.2)
+	}
+	return c
+}
+
 // tessTile draws one tile in its cells: the badge with its icon at the top, and the name and what it is
 // doing at the foot, larger as the tile is. A reading - a sensor's - is the tile's largest words.
 // It says where the tile's controls are, if it has any drawn.
@@ -449,7 +473,30 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	if t.Confirm {
 		card = lerp(pal.card, swatches["red"], 0.3)
 	}
+	// A light that is on is drawn in its own color, its card leaning a little to it as a drawn tile's
+	// does; a reading on a swatch in the swatch's color. Each is kept readable on the card.
+	light, isLight := tessLightColor(t)
+	if isLight {
+		card = lerp(card, light, tileOnTint)
+	}
 	r.card(b, pal.rad, card)
+	if isLight {
+		// The light's color stands in for the accent on this tile: its icon, bar, switch and controls.
+		pal.active = tessLegible(light, card, pal)
+		pal.accent = pal.active
+	}
+	tint, tinted := color.RGBA{}, false
+	if sw, ok := swatches[t.Background]; ok && t.Reading && !t.Gone {
+		tint, tinted = tessLegible(sw, card, pal), true
+	}
+	// A binary sensor that is on (connected, open, moving) has no switch to say so: an outline says it.
+	if t.On && !t.Gone && tesseraDomain(t.Entity) == "binary_sensor" {
+		edge := pal.active
+		if sw, ok := swatches[t.Background]; ok {
+			edge = tessLegible(sw, card, pal)
+		}
+		r.roundStroke(b, pal.rad, r.sf(2), edge)
+	}
 	if t.Plugin != "" {
 		r.tessPlugin(b, t, pal, card, now)
 		return nil
@@ -529,6 +576,9 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	case t.On:
 		ic = pal.active
 		r.roundFill(ring, float64(badge)/2, lerp(card, pal.active, 0.22), lerp(card, pal.active, 0.22))
+	case tinted:
+		ic = tint
+		r.roundFill(ring, float64(badge)/2, lerp(card, tint, 0.22), lerp(card, tint, 0.22))
 	default:
 		r.roundFill(ring, float64(badge)/2, lerp(card, pal.sub, 0.14), lerp(card, pal.sub, 0.14))
 	}
@@ -610,7 +660,11 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 			}
 		}
 		if area.Dx() >= r.s(48) && area.Dy() >= r.s(24) {
-			r.historyLine(area, t.Graph, pal.accent)
+			line := pal.accent
+			if tinted {
+				line = tint
+			}
+			r.historyLine(area, t.Graph, line)
 			if split {
 				room = area.Min.X - b.Min.X - pad - r.s(8)
 			}

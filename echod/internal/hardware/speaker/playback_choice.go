@@ -2,20 +2,40 @@
 
 package speaker
 
-// playChoice is what cronosPlayback decides about the playback PCM lookup.
+// playChoice is what namedPlayback decides about the playback PCM lookup.
 type playChoice int
 
 const (
 	playLegacy playChoice = iota // use the board's own (4.9) card, device and DRAM hold
-	playFound                    // use the mt8163cronos front end that was found
-	playNone                     // mainline cronos with no playback stream: stay silent
+	playFound                    // use the named front end that was found (namedPlaybackCard)
+	playNone                     // a mainline card with no playback stream: stay silent
 	playError                    // the lookup itself failed on a kernel that should have worked
 )
 
-// cronosPlayback maps the lookup of the mt8163cronos playback front end to what openDevice does. On a
-// mainline kernel a missing card, or a card with no playback stream (the 6.18 card is capture-only),
-// is playNone, never the 4.9 branch. On 4.9 nothing changes: found uses it, an error stays an error.
-func cronosPlayback(mainline, found bool, err error) playChoice {
+// The cards whose playback front end openDevice finds by name.
+const (
+	cronosCardID = "mt8163cronos"
+	rookCardID   = "mt8163rook"
+)
+
+// namedPlaybackCard is the id of the card whose "MultiMedia1_Playback" openDevice finds by name, and
+// whether the kernel is mainline, or empty where the board's own card and device are used. The 2nd gen
+// Show 5 looks on either kernel (only 6.18 names its card mt8163cronos); the Echo Spot only on 6.18,
+// where its card is mt8163rook and the playback is hw:0,0 (on 4.9 it is device 23, with the DRAM hold).
+func namedPlaybackCard(board string, cronosMainline, spotMainline bool) (string, bool) {
+	switch {
+	case board == "cronos":
+		return cronosCardID, cronosMainline
+	case board == "rook" && spotMainline:
+		return rookCardID, true
+	}
+	return "", false
+}
+
+// namedPlayback maps the lookup of a named playback front end (namedPlaybackCard) to what openDevice
+// does. On a mainline kernel a missing card, or a card with no playback stream (the 6.18 Show 5's card
+// is capture-only), is playNone, never the 4.9 branch. On 4.9 nothing changes: found uses it, an error stays an error.
+func namedPlayback(mainline, found bool, err error) playChoice {
 	if mainline {
 		if found && err == nil {
 			return playFound

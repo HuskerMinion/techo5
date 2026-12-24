@@ -11,7 +11,7 @@ import (
 // turn up across units: a tsl2584tsv on an IIO driver, or a tsl2540 on a vendor one with no IIO device
 // at all. Looked for once, at start-up.
 //
-// On mainline kernels: the Echo Show 5's JSA1214, and the Surface RT's ambient light sensor behind its
+// On mainline kernels: the Echo Show 5's JSA1214, the Echo Spot's OPT3001, and the Surface RT's ambient light sensor behind its
 // HID sensor hub, which hid-sensor-als names "als" (lux in in_illuminance_raw, scale 1, offset 0 on the
 // unit, 2026-10-30).
 //
@@ -45,6 +45,19 @@ func (r Reader) LuxPath() string {
 			continue
 		}
 		at := filepath.Join(dir, "in_illuminance0_input")
+		if _, err := number(at); err == nil {
+			return at
+		}
+	}
+
+	// The Echo Spot's OPT3001 on 6.18: lux, from the opt3001 driver, in in_illuminance_input (read
+	// 14.120000 on the desk Spot, trial 13). By name only, as above.
+	for _, dir := range iio {
+		name, _ := text(filepath.Join(dir, "name"))
+		if strings.TrimSpace(name) != "opt3001" {
+			continue
+		}
+		at := filepath.Join(dir, "in_illuminance_input")
 		if _, err := number(at); err == nil {
 			return at
 		}

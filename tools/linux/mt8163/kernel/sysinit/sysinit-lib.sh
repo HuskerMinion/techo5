@@ -1,8 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# Shared by the cronos 6.18 release init (sysinit/init) and the trial init's system mode
-# (bench/init). Sourced, never run. The caller defines log() and, in PID 1's busy loops, beat().
+# Shared by the cronos 6.18 release init (sysinit/init) and the trial inits' system mode
+# (bench/init on cronos, bench/init-rook on the Echo Spot). Sourced, never run. The caller defines log()
+# and, in PID 1's busy loops, beat(). The board is the ramdisk's /board (build.sh writes it): "rook" is the
+# Echo Spot, anything else keeps the cronos values below.
 #
 # What the full system needs from the initramfs, once the boot slot is safe:
 #   - the partitions by GPT name (never by number),
@@ -14,12 +16,25 @@
 #   - display and audio modules from the slot's module tree, where the kernel has them as modules.
 # Wi-Fi (mt76x8_wlan.ko) and Bluetooth (btmtk.ko, btmtksdio.ko, after wlan0) are loaded by the
 # rootfs's boot.sh from the same module tree, in that order.
+# The Echo Spot (rook) differs: its kernel has no modules (Wi-Fi brcmfmac and Bluetooth hci_bcm are built
+# in), its firmware view holds the unit's BCM43569A2 files, its mic FPGA program is the 6-channel v183
+# one, and its radios need a nudge once that view is in place (sl_rook_radios).
 
 SL_SLOT_NAME=618
 SL_SLOT_DIR=/store/slots/$SL_SLOT_NAME
-SL_FPGA_NAME=i2s_to_spi_4ch_v208.bin
-SL_FPGA_LEN=30962
-SL_FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+SL_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
+SL_SYS=/sys
+if [ "$SL_BOARD" = rook ]; then
+	SL_FPGA_NAME=i2s_to_spi_6ch_v183.bin
+	SL_FPGA_LEN=30964
+	SL_FPGA_SHA=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+	SL_ROOTFS_KEY=arm-rook618
+else
+	SL_FPGA_NAME=i2s_to_spi_4ch_v208.bin
+	SL_FPGA_LEN=30962
+	SL_FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+	SL_ROOTFS_KEY=arm-cronos618
+fi
 SL_FPGA_DATA=/data/techo5-linux/fw/$SL_FPGA_NAME
 SL_FPGA=unknown
 SL_WHY=
@@ -131,34 +146,41 @@ sl_kernel_build_fits() {
 }
 
 # sl_slot_check ROOT: the third slot is a 6.18 root for THIS kernel. Sets SL_WHY on failure.
+# The key is the board's (arm-cronos618, or arm-rook618 on the Spot). The Spot's kernel has no modules,
+# so its slot has no module tree to check; the build id check (sl_kernel_build_fits) holds on both.
 sl_slot_check() {
 	sl_r=$1
 	[ -d "$sl_r" ] || { SL_WHY="no $sl_r"; return 1; }
 	{ [ -x "$sl_r/sbin/init" ] || [ -L "$sl_r/sbin/init" ]; } || { SL_WHY="slot has no /sbin/init"; return 1; }
 	[ "$(cat "$sl_r/etc/techo5/kernel-release" 2>/dev/null)" = "$(uname -r)" ] ||
 		{ SL_WHY="slot is not for kernel $(uname -r) (kernel-release: $(cat "$sl_r/etc/techo5/kernel-release" 2>/dev/null))"; return 1; }
-	grep -qx 'T5_ROOTFS_KEY=arm-cronos618' "$sl_r/etc/techo5/device.conf" 2>/dev/null ||
-		{ SL_WHY="slot is not an arm-cronos618 root"; return 1; }
+	grep -qx "T5_ROOTFS_KEY=$SL_ROOTFS_KEY" "$sl_r/etc/techo5/device.conf" 2>/dev/null ||
+		{ SL_WHY="slot is not an $SL_ROOTFS_KEY root"; return 1; }
 	sl_kernel_build_fits "$sl_r" || return 1
+	[ "$SL_BOARD" = rook ] && return 0
 	[ -f "$sl_r/lib/modules/$(uname -r)/extra/mt76x8_wlan.ko" ] || { SL_WHY="slot has no mt76x8_wlan.ko for $(uname -r)"; return 1; }
 	[ -f "$sl_r/lib/modules/$(uname -r)/modules.dep" ] || { SL_WHY="slot has no modules.dep for $(uname -r)"; return 1; }
 	return 0
 }
 
 # sl_stage_fw SLOT_ROOT: build /run/fw and point firmware_class at it. Needs /store (and /data, read
-# only is fine) mounted. Sets SL_FPGA to ok, missing or bad. Returns 1 when the MT7668 files are not
-# in the store (no Wi-Fi without them); the caller decides what that means.
+# only is fine) mounted. Sets SL_FPGA to ok, missing or bad. Returns 1 when the Wi-Fi files (MT7668, or the
+# Spot's BCM43569A2) are not in the store (no Wi-Fi without them); the caller decides what that means.
 sl_stage_fw() {
 	sl_slot=$1
 	sl_fwdir=""
-	for sl_d in /store/vendor/firmware /store/slots/a/vendor/firmware /store/slots/b/vendor/firmware /store/system/vendor/firmware; do
-		if [ -f "$sl_d/WIFI_RAM_CODE_MT7668.bin" ]; then
-			sl_fwdir=$sl_d
-			break
-		fi
-	done
+	if [ "$SL_BOARD" = rook ]; then
+		sl_rook_fw
+	else
+		for sl_d in /store/vendor/firmware /store/slots/a/vendor/firmware /store/slots/b/vendor/firmware /store/system/vendor/firmware; do
+			if [ -f "$sl_d/WIFI_RAM_CODE_MT7668.bin" ]; then
+				sl_fwdir=$sl_d
+				break
+			fi
+		done
+	fi
 	mkdir -p -m 0755 /run/fw /run/fw/mediatek
-	if [ -n "$sl_fwdir" ]; then
+	if [ -n "$sl_fwdir" ] && [ "$SL_BOARD" != rook ]; then
 		for sl_f in "$sl_fwdir"/*; do
 			[ -e "$sl_f" ] || continue
 			sl_b=${sl_f##*/}
@@ -197,6 +219,103 @@ sl_stage_fw() {
 	printf '%s' /run/fw > /sys/module/firmware_class/parameters/path 2>/dev/null
 	log "firmware view /run/fw from ${sl_fwdir:-NOWHERE}; fpga program: $SL_FPGA; regulatory.db: $([ -e /run/fw/regulatory.db ] && echo yes || echo no)"
 	[ -n "$sl_fwdir" ]
+}
+
+# sl_rook_fw: the Spot's part of sl_stage_fw. Finds the unit's BCM43569A2 files (the Wi-Fi firmware and
+# NVRAM brcmfmac asks for, kernel patch 0014, and the Bluetooth .hcd patch hci_bcm asks for) in the store,
+# read-only, where the 4.9 system keeps them, and links every file of that directory (and of its brcm/,
+# if any) into /run/fw. The directory is the first with bcm43569a2-firmware.bin (also in brcm/) or, as the
+# bench trial accepts, brcm/brcmfmac43569.bin. No wifi.cfg: that is the MT7668's. Sets sl_fwdir (empty when
+# none is found).
+sl_rook_fw() {
+	for sl_d in /store/vendor/firmware /store/slots/a/vendor/firmware /store/slots/b/vendor/firmware /store/system/vendor/firmware; do
+		if [ -f "$sl_d/bcm43569a2-firmware.bin" ] || [ -f "$sl_d/brcm/bcm43569a2-firmware.bin" ] ||
+			[ -f "$sl_d/brcm/brcmfmac43569.bin" ]; then
+			sl_fwdir=$sl_d
+			break
+		fi
+	done
+	mkdir -p -m 0755 /run/fw
+	[ -n "$sl_fwdir" ] || return 0
+	for sl_f in "$sl_fwdir"/*; do
+		[ -f "$sl_f" ] || continue
+		ln -sf "$sl_f" "/run/fw/${sl_f##*/}" 2>/dev/null
+	done
+	if [ -d "$sl_fwdir/brcm" ]; then
+		mkdir -p -m 0755 /run/fw/brcm
+		for sl_f in "$sl_fwdir/brcm"/*; do
+			[ -f "$sl_f" ] || continue
+			ln -sf "$sl_f" "/run/fw/brcm/${sl_f##*/}" 2>/dev/null
+		done
+	fi
+	return 0
+}
+
+# sl_rook_radios: the Spot's Wi-Fi and Bluetooth, once sl_stage_fw has put firmware_class.path in place.
+# Both drivers are built in and probe before any firmware path exists:
+#   - brcmfmac finds no firmware and makes no wlan0. Pulsing the wlan rfkill (WL_REG_ON, rfkill-usb-wlan)
+#     makes the chip enumerate again on USB, now with the path set (the Spot's bench trials). Only when
+#     wlan0 is missing; then up to 20 s for it.
+#   - hci_bcm answers without its patch ("patchram not loaded yet"). Binding the serdev device again runs
+#     its setup anew, which loads the .hcd (about 5 s). Only when the kernel log says so; the bind runs in
+#     the background (PID 1 never waits on the driver), then up to 15 s for "BCM: Bluetooth up".
+# Neither is fatal. Sets SL_WLAN (up, missing) and SL_BT (up, rebound-not-up, as-is, no-driver).
+sl_rook_radios() {
+	SL_WLAN=missing
+	if [ ! -e "$SL_SYS/class/net/wlan0" ]; then
+		sl_pulsed=""
+		for sl_rf in "$SL_SYS"/class/rfkill/rfkill*; do
+			[ "$(cat "$sl_rf/type" 2>/dev/null)" = wlan ] || continue
+			echo 0 > "$sl_rf/state" 2>/dev/null
+			sleep 1
+			echo 1 > "$sl_rf/state" 2>/dev/null
+			sl_pulsed="$sl_pulsed $(cat "$sl_rf/name" 2>/dev/null)"
+		done
+		log "radios: no wlan0 yet; pulsed the wlan rfkill:${sl_pulsed:- none found}"
+		sl_i=0
+		while [ "$sl_i" -lt 40 ] && [ ! -e "$SL_SYS/class/net/wlan0" ]; do
+			beat
+			sleep 0.5
+			sl_i=$((sl_i + 1))
+		done
+	fi
+	[ -e "$SL_SYS/class/net/wlan0" ] && SL_WLAN=up
+	log "radios: wlan0 $SL_WLAN"
+	SL_BT=as-is
+	sl_drv=$SL_SYS/bus/serial/drivers/hci_uart_bcm
+	if [ ! -d "$sl_drv" ]; then
+		SL_BT=no-driver
+	elif dmesg 2>/dev/null | grep -q 'BCM: Bluetooth up:'; then
+		SL_BT=up
+	elif dmesg 2>/dev/null | grep -q 'patchram not loaded'; then
+		sl_sd=""
+		for sl_s in "$sl_drv"/serial*; do
+			[ -e "$sl_s" ] && sl_sd=${sl_s##*/} && break
+		done
+		if [ -n "$sl_sd" ]; then
+			( echo "$sl_sd" > "$sl_drv/unbind" 2>/dev/null; echo "$sl_sd" > "$sl_drv/bind" 2>/dev/null ) &
+			sl_bpid=$!
+			SL_BT=rebound-not-up
+			sl_i=0
+			while [ "$sl_i" -lt 15 ]; do
+				beat
+				sleep 1
+				dmesg 2>/dev/null | grep -q 'BCM: Bluetooth up:' && { SL_BT=up; break; }
+				sl_i=$((sl_i + 1))
+			done
+			# The init kills everything left before switch_root: a rebind still between its unbind and its
+			# bind would leave Bluetooth unbound until the next boot. Up to 15 s more for it to finish.
+			sl_i=0
+			while [ "$sl_i" -lt 15 ] && kill -0 "$sl_bpid" 2>/dev/null; do
+				beat
+				sleep 1
+				sl_i=$((sl_i + 1))
+			done
+			kill -0 "$sl_bpid" 2>/dev/null && SL_BT=rebind-unfinished
+		fi
+	fi
+	log "radios: bluetooth $SL_BT"
+	return 0
 }
 
 # sl_load_modules ROOT LIST...: load each listed module that the slot's module tree has, in the given

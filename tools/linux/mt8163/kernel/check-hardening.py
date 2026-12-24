@@ -102,6 +102,7 @@ CHECKS = [
     ("CONFIG_HIBERNATION", "no_debug", "is not set", "Hibernation swap image disabled"),
     ("CONFIG_BRCMDBG", "no_debug", "is not set", "Broadcom Wi-Fi debug hooks disabled"),
     ("CONFIG_BRCM_TRACING", "no_debug", "is not set", "Broadcom Wi-Fi ftrace hooks disabled"),
+    ("CONFIG_VIDEO_ADV_DEBUG", "no_debug", "is not set", "V4L2 direct register access disabled"),
     ("CONFIG_CFG80211_DEBUGFS", "no_debug", "is not set", "cfg80211 debugfs knobs disabled"),
 
     # 7. WPA2/WPA3-SAE/PMF crypto and firewall readiness (Rule 11)
@@ -168,6 +169,8 @@ def evaluate(cfg_bytes, baseline=None):
 
     seen_syms = set()
     for sym, cat, desired, desc in CHECKS:
+        if sym == "CONFIG_VIDEO_ADV_DEBUG" and baseline.get("board") != "rook":
+            continue
         seen_syms.add(sym)
         actual = vals.get(sym, "is not set")
         matched = (actual == desired)

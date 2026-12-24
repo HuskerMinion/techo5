@@ -1,5 +1,6 @@
 // Package kernel updates the kernel of a unit that runs TECHO5's own mainline kernel (the 2nd gen
-// Show 8, the Skylight Calendar 15) with the root filesystem.
+// Show 8, the Skylight Calendar 15, the 2nd gen Show 5 and the Echo Spot on 6.18) with the root
+// filesystem.
 //
 // athena boots TECHO5's mainline kernel from its boot partition, which an update of the system slots
 // never touched: a kernel fix reached a unit only through the installer. So the athena rootfs carries
@@ -34,6 +35,12 @@
 // previous kernel is put back all the same, since a kernel that breaks Wi-Fi would otherwise leave
 // the unit unreachable for good; but it is not marked bad, and is written again RetryAfter later.
 //
+// The 2nd gen Show 5 (Cronos) and the Echo Spot (Rook) on TECHO5's 6.18 kernel are one story told
+// twice (the 6.18 pair): the kernel goes to the boot partition with the slot that carries its modules
+// (Prepare), and the way back to Amazon's 4.9 is a boot image pinned by its sha256. What differs is
+// in the board table (boardSpecs): the image's name in a slot, how TECHO5's 6.18 image is told, and
+// which 4.9 images are pinned.
+//
 // The state is a directory on the data partition, which every slot shares:
 //
 //	state       trial <tries> <written sha256> <written length> <shipped sha256>
@@ -42,14 +49,15 @@
 //	                                         is done until someone looks; Restore, or the installer)
 //	prev.img    the kernel partition's image before the last write (its own length)
 //	prev.sha256 its sha256
-//	prev-slot   cronos: the 6.18 slot (618 or 618b) the kernel on trial replaced; a failed trial makes
+//	prev-slot   6.18 pair: the 6.18 slot (618 or 618b) the kernel on trial replaced; a failed trial makes
 //	            it active again (Prepare, revertSlot); removed when the kernel settles
-//	way-back-4.9.img  cronos: the pinned 4.9 image, kept once the first 6.18 update replaced it in
+//	way-back-4.9.img  6.18 pair: the pinned 4.9 image, kept once the first 6.18 update replaced it in
 //	            prev.img (nothing writes it back by itself; it is the host's way back to 4.9)
-//	chose-4.9   cronos: the owner chose 4.9 (restore --to-4.9); while it is there no 6.18 kernel is
-//	            written, by Prepare or anything else; restore --to-6.18 (RestoreTo618) removes it
+//	chose-4.9   6.18 pair: the owner chose 4.9 (restore --to-4.9); while it is there no 6.18 kernel is
+//	            written, by Prepare or anything else; removed by restore --to-6.18 (RestoreTo618,
+//	            cronos) or by the host's installer
 //	bad         shipped kernels that failed their trial, one sha256 a line
-//	writing     cronos: a write of the kernel's partition began and has not read back whole yet; while
+//	writing     6.18 pair: a write of the kernel's partition began and has not read back whole yet; while
 //	            it is there, the partition may be written over with a checked image (writeBoot);
 //	            Clear drops it once the partition holds a known image again
 //	noroute     <shipped sha256> <n> <tries>: boots of the kernel on trial that had everything but a
@@ -100,15 +108,76 @@ const (
 	// it (NOTES-CRONOS-618-AB.md). Apply does nothing here: a new kernel needs its own slot's modules
 	// to boot, so it is written before that slot is first booted, not after it committed.
 	Cronos
+	// Rook is the Echo Spot on TECHO5's Linux 6.18: Cronos's story on another board (the boot
+	// partition, the slot's image as it is, written by Prepare with its slot, Apply doing nothing).
+	// Its 4.9 boot image is built per unit (install-spot.py, from the unit's own LineageOS boot image),
+	// so a pin in pinnedRook49 covers one unit only; any other Spot's is the one its 6.18 installer
+	// recorded on the unit (unit49File).
+	Rook
 )
+
+// boardSpec is what the code needs to know of a board, one row a board (boardSpecs).
+type boardSpec struct {
+	partition string // the eMMC partition the kernel is in
+	image     string // the shipped image's name in a slot's usr/share/techo5/kernel
+	// pair618: the kernel goes with a slot of the 6.18 pair (Prepare, revertSlot), the way back is a
+	// pinned 4.9 image, and Apply writes nothing.
+	pair618 bool
+	// pinned49 are the board's 4.9 boot images by their sha256 (a pointer: tests swap the map).
+	pinned49 *map[string]string
+	// unit49: the 4.9 image is built per unit, so the one the 6.18 installer recorded counts too.
+	unit49 bool
+	// boot618 tells TECHO5's 6.18 image for the board.
+	boot618 func(*image) bool
+	what    string // the board, for people
+	// to618 is how the owner of a unit that chose 4.9 gets 6.18 again, as the messages say it (6.18 pair).
+	to618 string
+}
+
+var boardSpecs = map[Board]boardSpec{
+	Athena:   {partition: "boot", image: "boot-athena.img", what: "the 2nd gen Show 8"},
+	Skylight: {partition: "recovery", image: "boot-skylight.img", what: "the Skylight Calendar"},
+	Cronos: {partition: "boot", image: "boot-cronos.img", pair618: true, pinned49: &pinnedCronos49,
+		boot618: cronos618Boot, what: "the 2nd gen Show 5",
+		to618: "`techo5 tools kernel restore --to-6.18`"},
+	Rook: {partition: "boot", image: "boot-rook.img", pair618: true, pinned49: &pinnedRook49, unit49: true,
+		boot618: rookBoot, what: "the Echo Spot",
+		// RestoreTo618 is the Show 5's only: a Spot on 4.9 is moved by the installer again.
+		to618: "the Linux 6.18 installer is run again from a computer"},
+}
+
+func (b Board) spec() boardSpec { return boardSpecs[b] }
 
 // Partition is the name of the eMMC partition the board's kernel is in.
 func (b Board) Partition() string {
-	if b == Skylight {
-		return "recovery"
+	if p := b.spec().partition; p != "" {
+		return p
 	}
-	return "boot" // athena and cronos
+	return "boot"
 }
+
+// pair618 is whether the board's kernel goes with a slot of the 6.18 pair (Cronos, Rook).
+func (b Board) pair618() bool { return b.spec().pair618 }
+
+// pinned49 is the name of a 4.9 boot image pinned for the board with this sha256, or "".
+func (b Board) pinned49(sum string) string {
+	if m := b.spec().pinned49; m != nil {
+		return (*m)[sum]
+	}
+	return ""
+}
+
+// is618 is whether im is TECHO5's 6.18 image for the board (false off the 6.18 pair).
+func (b Board) is618(im *image) bool {
+	f := b.spec().boot618
+	return f != nil && f(im)
+}
+
+// To618 is how a unit of the board that chose 4.9 gets 6.18 again, for a message that says "until ...".
+func (b Board) To618() string { return b.spec().to618 }
+
+// slotImage is where a slot's root filesystem carries the board's kernel, relative to the slot.
+func (b Board) slotImage() string { return "usr/share/techo5/kernel/" + b.spec().image }
 
 // Paths are where everything is. Default and SkylightDefault are the units'; tests use their own.
 type Paths struct {
@@ -143,6 +212,14 @@ var CronosDefault = Paths{
 	ShippedSum: "/usr/share/techo5/kernel/boot-cronos.img.sha256",
 	Dir:        Default.Dir,
 	Fw:         "/data/techo5-linux/fw",
+}
+
+// RookDefault are the Echo Spot's on 6.18, with the same state directory.
+var RookDefault = Paths{
+	Board:      Rook,
+	Shipped:    "/usr/share/techo5/kernel/boot-rook.img",
+	ShippedSum: "/usr/share/techo5/kernel/boot-rook.img.sha256",
+	Dir:        Default.Dir,
 }
 
 // Log takes the lines worth keeping in the boot log.
@@ -354,20 +431,20 @@ func (p Paths) writeBoot(img []byte) error {
 			return fmt.Errorf("the boot partition: %w; not writing it", err)
 		}
 	}
-	// Cronos: only over TECHO5's 6.18 image, or over a 4.9 boot image the unit is known by (the way
-	// back). Never over anything else the boot partition may hold, except what a write of ours left
+	// The 6.18 pair: only over TECHO5's 6.18 image for the board, or over a 4.9 boot image the unit is
+	// known by (the way back). Never over anything else the boot partition may hold, except what a write of ours left
 	// half done (the "writing" mark): the way back then writes a checked image over it, rather than
 	// refusing the partition that write spoiled.
-	if p.Board == Cronos {
+	if p.Board.pair618() {
 		part, err := p.readBoot()
 		if err != nil {
 			return err
 		}
-		if err := cronosMayOverwrite(part); err != nil {
+		if err := p.mayOverwrite(part); err != nil {
 			if !p.exists("writing") {
 				return fmt.Errorf("the boot partition: %w; not writing it", err)
 			}
-			if ierr := cronosMayOverwrite(img); ierr != nil {
+			if ierr := p.mayOverwrite(img); ierr != nil {
 				return fmt.Errorf("the boot partition, left half written: the image to write: %w; not writing it", ierr)
 			}
 			Log("the boot partition holds a write of ours that did not finish; writing a checked image over it")
@@ -387,7 +464,7 @@ func (p Paths) writeBoot(img []byte) error {
 	// as it was, and no mark that would let a later write past the guard.
 	// One already there (the way back over a half write) stays as it is: a full data partition must
 	// not stop that write.
-	if p.Board == Cronos && !p.exists("writing") {
+	if p.Board.pair618() && !p.exists("writing") {
 		if err := writeFile(p.file("writing"), []byte(sha(img)+"\n")); err != nil {
 			return fmt.Errorf("marking the write: %w", err)
 		}
@@ -407,7 +484,7 @@ func (p Paths) writeBoot(img []byte) error {
 	if !bytes.Equal(back, img) {
 		return fmt.Errorf("the %s partition does not read back what was written", p.Board.Partition())
 	}
-	if p.Board == Cronos {
+	if p.Board.pair618() {
 		// Whole and read back: the usual guard applies again once the mark is gone. The write itself
 		// succeeded, so a mark that will not go is not a failed write (the callers would put the
 		// previous kernel back over a good one); it is said loudly instead, since left there it lets
@@ -539,8 +616,8 @@ func Status(p Paths) string {
 	} else {
 		b.WriteString("slot's kernel: none\n")
 	}
-	if p.Board == Cronos && p.Chose49() {
-		b.WriteString("choice: 4.9 chosen by the owner; no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`\n")
+	if p.Board.pair618() && p.Chose49() {
+		fmt.Fprintf(&b, "choice: 4.9 chosen by the owner; no 6.18 kernel is written until %s\n", p.Board.To618())
 	}
 	if p.Board == Cronos && BackTo618Unfinished(p) {
 		b.WriteString("way back to 6.18: begun and not finished (the kernel is on trial and its slot to go back to is a 4.9 one)\n")
@@ -644,7 +721,7 @@ func Apply(p Paths) (reboot bool, err error) {
 	if s.kind == "trial" || s.kind == "failed" {
 		return false, nil
 	}
-	if p.Board == Cronos {
+	if p.Board.pair618() {
 		if p.Chose49() {
 			Log("4.9 was chosen by the owner; no 6.18 kernel is written")
 		}
@@ -775,8 +852,8 @@ func Restore(p Paths) error {
 }
 
 // Clear drops the trial state (state, noroute, retry, prev-slot; writing over a known image) without touching the partition: for a unit
-// that is back on its old kernel (4.9 on a cronos, after a rescue or an install that failed after
-// the trial was seeded) where a leftover "trial" blocks every slot update (OnTrial). The caller must
+// that is back on its old kernel (4.9 on a cronos or a Spot, after a rescue or an install that failed
+// after the trial was seeded) where a leftover "trial" blocks every slot update (OnTrial). The caller must
 // be running that old kernel; the files kept for a restore (prev.img, bad) stay.
 func Clear(p Paths) error {
 	// A way back to 6.18 left part done (restore --to-6.18, prev-slot a or b) was the owner leaving 4.9
@@ -798,7 +875,7 @@ func Clear(p Paths) error {
 	// past the guard, and a partition that holds something unknown after a rescue can only ever get a
 	// checked image from it.
 	if p.exists("writing") {
-		if part, err := p.readBoot(); err == nil && cronosMayOverwrite(part) == nil {
+		if part, err := p.readBoot(); err == nil && p.mayOverwrite(part) == nil {
 			if err := os.Remove(p.file("writing")); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -824,14 +901,14 @@ func (p Paths) restore() error {
 	if err != nil {
 		return errors.New("the kept previous kernel is not a whole boot image; not writing it")
 	}
-	// The 4.9 image on a cronos has a header id that does not verify (its builder's own); it is
-	// accepted by its sha256 over its own length, when that is one pinned for the board.
-	pinned := p.Board == Cronos && pinnedCronos49[sha(prev)] != "" && len(prev) == im.extent
+	// The 4.9 image on the 6.18 pair's boards has a header id that does not verify (its builder's
+	// own); it is accepted by its sha256 over its own length, when that is one pinned for the board.
+	pinned := p.Board.pair618() && p.valid49(prev)
 	if !pinned && !im.idOK() {
 		return errors.New("the kept previous kernel is not a whole boot image; not writing it")
 	}
-	if p.Board == Cronos && !pinned && !cronosBoot(im) {
-		return errors.New("the kept previous kernel is neither a pinned 4.9 image nor TECHO5's 6.18 kernel; not writing it")
+	if p.Board.pair618() && !pinned && !p.Board.is618(im) {
+		return fmt.Errorf("the kept previous kernel is neither a pinned 4.9 image nor TECHO5's 6.18 kernel for %s; not writing it", p.Board.spec().what)
 	}
 	return p.writeBoot(prev)
 }
@@ -840,8 +917,8 @@ func (p Paths) restore() error {
 // checkShipped), given the image there now (parsed, its id right): nil when that is up to date, and
 // a few words for the log on what was done to it.
 func (b Board) toWrite(cur *image, img []byte) (out []byte, what string, err error) {
-	if b == Cronos {
-		return nil, "", errors.New("a cronos kernel is not written from the root filesystem")
+	if b.pair618() {
+		return nil, "", fmt.Errorf("the 6.18 kernel of %s is not written from the root filesystem", b.spec().what)
 	}
 	if b == Skylight {
 		// Only over TECHO5's own Skylight kernel: anything else there (Android's recovery, the
@@ -894,13 +971,13 @@ var (
 
 // revertSlot, after the previous kernel is back: when this kernel came with a slot (Prepare names the
 // slot it replaced in prev-slot), that slot goes back too, since the kernel that is back boots no
-// other. Only on a cronos running one of the 6.18 pair, and only when that is not the slot named.
+// other. Only on a board of the 6.18 pair running one of its slots, and only when that is not the slot named.
 // It returns the slot and the error when that fails: a failed trial (Boot) reboots anyway, since the
 // kernel on trial did not work; a restore by hand (Restore) stops before its reboot, since with the
 // same release and build the init would boot the newer slot again with the older kernel image.
 func (p Paths) revertSlot() (string, error) {
 	b, err := os.ReadFile(p.file("prev-slot"))
-	if err != nil || p.Board != Cronos {
+	if err != nil || !p.Board.pair618() {
 		return "", nil
 	}
 	prev := strings.TrimSpace(string(b))
@@ -917,7 +994,7 @@ func (p Paths) revertSlot() (string, error) {
 // back. Both slots can carry the same release and build id (the id leaves out the device trees), so
 // the init alone would keep booting the newer slot with the older kernel image.
 func (p Paths) revertToSlotShipping() (string, error) {
-	if p.Board != Cronos {
+	if !p.Board.pair618() {
 		return "", nil
 	}
 	cur, _ := os.ReadFile(BootedSlotFile)
@@ -931,7 +1008,7 @@ func (p Paths) revertToSlotShipping() (string, error) {
 		return "", nil
 	}
 	want, _ := os.ReadFile(p.file("prev.sha256"))
-	got, _ := os.ReadFile(filepath.Join(SlotStore, other, "usr/share/techo5/kernel/boot-cronos.img.sha256"))
+	got, _ := os.ReadFile(filepath.Join(SlotStore, other, p.Board.slotImage()+".sha256"))
 	w, g := strings.Fields(string(want)), strings.Fields(string(got))
 	if len(w) == 0 || len(g) == 0 || !isSum(w[0]) || !strings.EqualFold(w[0], g[0]) {
 		return "", nil
@@ -972,10 +1049,10 @@ func (p Paths) revertTo(prev string) error {
 	return nil
 }
 
-// Prepare, on a 2nd gen Show 5 running 6.18, makes the kernel that the slot at slotDir carries (the
-// rootfs's usr/share/techo5/kernel/boot-cronos.img) the one the next boot starts, on trial, with the
-// slot it replaces named in prev-slot so that a failed trial puts back both (revertSlot). It is for
-// the update of the 6.18 pair, called after the new slot is installed and active, before the reboot:
+// Prepare, on a 2nd gen Show 5 or an Echo Spot running 6.18, makes the kernel that the slot at slotDir
+// carries (the rootfs's usr/share/techo5/kernel/boot-cronos.img, or boot-rook.img) the one the next
+// boot starts, on trial, with the slot it replaces named in prev-slot so that a failed trial puts back
+// both (revertSlot). It is for the update of the 6.18 pair, called after the new slot is installed and active, before the reboot:
 // the new slot's modules fit only its own kernel, so the kernel is written with the switch, not after
 // the slot has committed. The previous image kept for the way back is the 6.18 image on the
 // partition now, at its own length; a pinned 4.9 image there is also kept apart (way-back-4.9.img), as
@@ -984,15 +1061,15 @@ func (p Paths) revertTo(prev string) error {
 // written false, with no error: the slot carries no kernel, or the very one on the partition; nothing
 // changed and the slot alone is on trial. An error leaves the partition as it was.
 func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
-	if p.Board != Cronos {
-		return false, errors.New("only the 2nd gen Show 5's kernel is prepared with its slot")
+	if !p.Board.pair618() {
+		return false, errors.New("only the kernel of a 2nd gen Show 5 or an Echo Spot on 6.18 is prepared with its slot")
 	}
 	if prevSlot != "618" && prevSlot != "618b" {
 		return false, fmt.Errorf("the slot to go back to is %q, not 618 or 618b", prevSlot)
 	}
 	if p.Chose49() {
 		Log("4.9 was chosen by the owner (chose-4.9); no 6.18 kernel is written")
-		return false, errChose49
+		return false, fmt.Errorf("%w; no 6.18 kernel is written until %s", errChose49, p.Board.To618())
 	}
 	s, err := p.readState()
 	if err != nil {
@@ -1002,7 +1079,7 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 		return false, fmt.Errorf("the kernel is %s; nothing is written over it", s.kind)
 	}
 	q := p
-	q.Shipped = filepath.Join(slotDir, "usr/share/techo5/kernel/boot-cronos.img")
+	q.Shipped = filepath.Join(slotDir, p.Board.slotImage())
 	q.ShippedSum = q.Shipped + ".sha256"
 	img, sum, ok, err := q.shipped()
 	if err != nil || !ok {
@@ -1022,26 +1099,12 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	if bytes.Equal(part[:cur.extent], img) {
 		return false, nil
 	}
-	if err := cronosMayOverwrite(part); err != nil {
+	if err := p.mayOverwrite(part); err != nil {
 		return false, fmt.Errorf("the %s partition: %w; not touching it", p.Board.Partition(), err)
 	}
 	prev := part[:cur.extent]
-	if _, pinned := pinnedCronos49[sha(prev)]; pinned {
-		// Never overwritten once kept.
-		if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
-			if err := writeFile(p.file("way-back-4.9.img"), prev); err != nil {
-				return false, fmt.Errorf("keeping the 4.9 kernel: %w", err)
-			}
-		}
-	} else if old, err := os.ReadFile(p.file("prev.img")); err == nil {
-		// The 4.9 image kept by the install seeds, if it is still the one in prev.img: kept apart too.
-		if _, pinned := pinnedCronos49[sha(old)]; pinned {
-			if _, err := os.Stat(p.file("way-back-4.9.img")); err != nil {
-				if err := writeFile(p.file("way-back-4.9.img"), old); err != nil {
-					return false, fmt.Errorf("keeping the 4.9 kernel: %w", err)
-				}
-			}
-		}
+	if err := p.keep49Before(prev); err != nil {
+		return false, err
 	}
 	if err := writeFile(p.file("prev.img"), prev); err != nil {
 		return false, fmt.Errorf("keeping the previous kernel: %w", err)
@@ -1074,8 +1137,8 @@ func Prepare(p Paths, slotDir, prevSlot string) (written bool, err error) {
 	return true, nil
 }
 
-// errChose49 is what Prepare says while the owner's choice of 4.9 stands.
-var errChose49 = errors.New("4.9 was chosen by the owner (techo5 tools kernel restore --to-4.9); no 6.18 kernel is written until `techo5 tools kernel restore --to-6.18`")
+// errChose49 is what Prepare says while the owner's choice of 4.9 stands, with the board's way to 6.18 after it.
+var errChose49 = errors.New("4.9 was chosen by the owner (techo5 tools kernel restore --to-4.9)")
 
 const chose49 = "chose-4.9"
 
@@ -1085,15 +1148,84 @@ func (p Paths) Chose49() bool { return p.exists(chose49) }
 // Chose49 says it of the unit's kernel state, for callers outside this package (the update's pre-check).
 func Chose49(p Paths) bool { return p.Chose49() }
 
+// readKept reads the kept file name: exists false (and no error) when it is not there; any other
+// failure to read it is an error.
+func (p Paths) readKept(name string) (b []byte, exists bool, err error) {
+	b, err = os.ReadFile(p.file(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, fmt.Errorf("reading %s: %w", name, err)
+	}
+	return b, true, nil
+}
+
+// keep49Before makes sure, before Prepare replaces prev.img with the image now in the partition (prev),
+// that the unit's 4.9 kernel is not lost with it. A way-back-4.9.img is trusted only when it passes
+// RestoreTo49's own check (valid49). When it does not (missing, damaged, unpinned) and a verified 4.9
+// image is at hand (the partition's, or the one the install seeded in prev.img), that image is written
+// to way-back-4.9.img and read back before anything else changes. With neither, prev.img must hold
+// something this code can tell (Paths.knownPrev): anything else may be the unit's own 4.9 image with
+// no pin for it (the Spot's is built per unit), its only copy on the unit, and nothing is written.
+// A kept file that cannot be read (other than missing) refuses.
+func (p Paths) keep49Before(prev []byte) error {
+	way, wayThere, err := p.readKept("way-back-4.9.img")
+	if err != nil {
+		return fmt.Errorf("%w; nothing is written until it can be read", err)
+	}
+	old, oldThere, err := p.readKept("prev.img")
+	if err != nil {
+		return fmt.Errorf("%w; nothing is written until it can be read", err)
+	}
+	if wayThere && p.valid49(way) {
+		return nil
+	}
+	var seed []byte
+	switch {
+	case p.valid49(prev):
+		seed = prev
+	case oldThere && p.valid49(old):
+		seed = old
+	}
+	if seed != nil {
+		if wayThere {
+			Log("way-back-4.9.img is not a pinned 4.9 image; writing the verified 4.9 image over it")
+		}
+		if err := writeFile(p.file("way-back-4.9.img"), seed); err != nil {
+			return fmt.Errorf("keeping the 4.9 kernel: %w", err)
+		}
+		back, _, err := p.readKept("way-back-4.9.img")
+		if err != nil || !bytes.Equal(back, seed) || !p.valid49(back) {
+			return fmt.Errorf("keeping the 4.9 kernel: way-back-4.9.img does not read back as written (%v); nothing more is written", err)
+		}
+		return nil
+	}
+	if oldThere && !p.knownPrev(old) {
+		return fmt.Errorf("prev.img (%s) is neither TECHO5's 6.18 kernel for %s nor a pinned 4.9 boot image, "+
+			"and no pinned 4.9 image is kept apart (way-back-4.9.img): it may be this unit's only 4.9 kernel, so nothing is "+
+			"written over it until its 4.9 image is pinned", sha(old), p.Board.spec().what)
+	}
+	if wayThere {
+		// A damaged way back with nothing verified to repair it from: a new kernel now would only take the
+		// unit further from 4.9 with no way back left to it. Nothing is written until a pinned 4.9 image is
+		// in way-back-4.9.img again.
+		return fmt.Errorf("way-back-4.9.img (%s) is not a pinned 4.9 boot image for %s, and no pinned 4.9 image is at hand "+
+			"to repair it from: nothing is written until the way back to 4.9 is whole again", sha(way), p.Board.spec().what)
+	}
+	return nil
+}
+
 // RestoreTo49 writes the pinned 4.9 boot image back (way-back-4.9.img, or prev.img while that still is
 // the 4.9 image) and leaves everything else: slots a and b are not touched, so the 4.9 kernel boots its
 // own slot. The image must hash, over its own length, to a pinned one; the usual write guard applies
 // (only over a 6.18 image or a pinned 4.9 one). The owner's choice is marked first (chose-4.9: no 6.18
-// kernel is written until RestoreTo618 clears it). A kernel on trial, if any, is marked bad and the
-// trial dropped; one that had settled is not marked, as nothing is wrong with it. The caller reboots.
+// kernel is written until RestoreTo618, or the host's installer, clears it). A kernel on trial, if any,
+// is marked bad and the trial dropped; one that had settled is not marked, as nothing is wrong with it.
+// The caller reboots.
 func RestoreTo49(p Paths) error {
-	if p.Board != Cronos {
-		return errors.New("only a 2nd gen Show 5 goes back to 4.9")
+	if !p.Board.pair618() {
+		return errors.New("only a 2nd gen Show 5 or an Echo Spot on 6.18 goes back to 4.9")
 	}
 	var img []byte
 	var why error = errors.New("there is no kept 4.9 image (way-back-4.9.img)")
@@ -1102,8 +1234,7 @@ func RestoreTo49(p Paths) error {
 		if err != nil {
 			continue
 		}
-		im, perr := parseImage(b)
-		if perr != nil || len(b) != im.extent || pinnedCronos49[sha(b)] == "" {
+		if !p.valid49(b) {
 			if n == "way-back-4.9.img" {
 				why = errors.New("way-back-4.9.img is not a pinned 4.9 image; not writing it")
 			}

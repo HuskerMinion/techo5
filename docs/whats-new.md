@@ -2,6 +2,23 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🐧 **The Echo Spot and the Echo Dot 4th gen on Linux 6.18, Bluetooth on the Dot 4, the 2019 Echo Dot 3rd
+  gen** (v1.6.87, spot-v1.4.87, dot-v1.0.114). The Echo Spot ([guide](spot-618.md)) and the Echo Dot 4th gen without a clock
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618)) can move to
+  TECHO5's own Linux 6.18, and go back to 4.9. Bluetooth and the 3.5 mm jack work on the Echo Dot 4th gen,
+  with or without a clock ([techo5-dot#128](https://github.com/HuskerMinion/techo5-dot/pull/128),
+  [#1072](https://github.com/HuskerMinion/techo5/pull/1072), thanks dev-z). TECHO5 runs on the 2019 model of
+  the Echo Dot 3rd gen ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md),
+  thanks Jer0). The Echo Dot 4th gen with clock gets a fix
+  for restarts that could leave it with damaged memory. A running timer shows over a dashboard ([#1152](https://github.com/HuskerMinion/techo5/issues/1152), thanks
+  proletentoaster). You can swipe back through a long answer
+  ([#1181](https://github.com/HuskerMinion/techo5/pull/1181), thanks Micha7719). An add-on you allow can read
+  the titles and times on your calendar ([#1147](https://github.com/HuskerMinion/techo5/issues/1147), thanks
+  caboosesw), and on a Dot it can use the action button
+  ([#1143](https://github.com/HuskerMinion/techo5/pull/1143), thanks rhd944dot1). You choose the ring's colors
+  for timers and alarms ([#1176](https://github.com/HuskerMinion/techo5/pull/1176), thanks louis-lau). The end of
+  an Amazon wake word no longer gets into your request
+  ([#1155](https://github.com/HuskerMinion/techo5/issues/1155), thanks mnbf9rca).
 - 🔊 **The Echo 4th gen, the Echo Dot 4th gen with clock, your own sounds for add-ons** (v1.6.86,
   spot-v1.4.86, dot-v1.0.113). TECHO5 runs on the Echo 4th gen
   ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md)) and on the Echo Dot

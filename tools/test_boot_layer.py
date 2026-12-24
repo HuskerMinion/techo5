@@ -470,11 +470,15 @@ class Slotctl(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         return self.d + '/' + name
 
-    def pair(self, booted='618', active=None, s618='good', s618b=None):
-        """A store that also has the 6.18 pair; a, b and active (b) are the 4.9 way back."""
+    def pair(self, booted='618', active=None, s618='good', s618b=None, board='cronos618'):
+        """A store that also has the 6.18 pair; a, b and active (b) are the 4.9 way back. Both slots are roots
+        for <board> (their etc/techo5/device.conf, which slotctl reads from the running one)."""
         cmd = 'set -e; s={d}/store; mkdir -p $s/slots/618/etc/techo5 $s/slots/618b/etc/techo5; ' \
               'echo "techo5 rootfs v1.9.0 built 2026-12-01T09:12Z" > $s/slots/618/etc/techo5-release; ' \
               'echo "techo5 rootfs v1.9.1 built 2026-12-02T09:12Z" > $s/slots/618b/etc/techo5-release; '
+        if board:
+            for sl in ('618', '618b'):
+                cmd += "printf 'T5_BOARD=%s\\nT5_ROOTFS_KEY=arm-%s\\n' > $s/slots/%s/etc/techo5/device.conf; " % (board, board, sl)
         if s618:
             cmd += 'echo "%s" > $s/slots/618.state; ' % s618
         if s618b:
@@ -576,6 +580,44 @@ class Slotctl(unittest.TestCase):
         self.assertEqual(self.state('618b'), 'good')
         self.ab_untouched()
 
+    def test_the_pair_install_takes_the_running_boards_root_only(self):
+        """The Spot on 6.18 (rook618) takes an arm-rook618 root into its pair, as the Show 5 takes an arm-cronos618
+        one; neither takes the other's, and a running root that names no 6.18 board takes none."""
+        self.pair(board='rook618')
+        rook = self.tarball618('rook.tgz', key='arm-rook618', board='rook618')
+        cronos = self.tarball618('cronos.tgz')
+        before = self.tree()
+        for tgz, why in ((cronos, 'not an arm-rook618 root'),
+                         (self.tarball618('rk.tgz', key='arm-rook618', board='cronos618'), 'not for board rook618'),
+                         (self.tarball618('rn.tgz', key='arm-rook618', board='rook618', krel=''), 'kernel-release')):
+            rc, out = self.pc('618', 'install %s' % tgz, ok=False)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn(why, out)
+            self.assertEqual(self.tree(), before)
+        rc, out = self.pc('618', 'install %s' % rook)
+        self.assertIn('slot 618b', out)
+        self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
+        self.assertIn('T5_BOARD=rook618', get(self.d + '/store/slots/618b/etc/techo5/device.conf').decode())
+        self.ab_untouched()
+        # the Show 5's pair refuses the Spot's root
+        self.setUp()
+        self.pair()
+        before = self.tree()
+        rc, out = self.pc('618', 'install %s' % self.tarball618('rook.tgz', key='arm-rook618', board='rook618'), ok=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn('not an arm-cronos618 root', out)
+        self.assertEqual(self.tree(), before)
+        # a running root that names no 6.18 board (none, or a 4.9 one) installs nothing
+        for board in (None, 'rook', 'athena'):
+            self.setUp()
+            self.pair(board=board)
+            before = self.tree()
+            for tgz in (self.tarball618('c.tgz'), self.tarball618('r.tgz', key='arm-rook618', board='rook618')):
+                rc, out = self.pc('618', 'install %s' % tgz, ok=False)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn('names no 6.18 board', out)
+                self.assertEqual(self.tree(), before)
+
     def test_the_ab_pair_refuses_a_618_root(self):
         """A cronos on 4.9 (its store names no board) does not take a root made for the 6.18 slots into a or b."""
         tgz = self.tarball618('c.tgz')
@@ -587,6 +629,22 @@ class Slotctl(unittest.TestCase):
         self.assertEqual(self.tree(), before)
         # An ordinary root still goes in.
         self.slotctl('b', 'install %s/rootfs.tar.gz' % self.d)
+
+    def test_the_ab_pair_refuses_any_618_root(self):
+        """The Spot's store names no board either: a rook618 root (by key or by board alone) and a cronos618 root
+        named only by its board stay out of a and b too."""
+        sh(': > %s/store/.techo5-store' % self.d)
+        before = self.tree()
+        for name, key, board in (('r.tgz', 'arm-rook618', 'rook618'), ('rk.tgz', 'arm-rook618', 'rook'),
+                                 ('rb.tgz', 'arm', 'rook618'), ('cb.tgz', 'arm', 'cronos618')):
+            tgz = self.tarball618(name, key=key, board=board)
+            rc, out = self.slotctl('b', 'install %s' % tgz, ok=False)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn('6.18 slots', out)
+            self.assertEqual(self.tree(), before)
+        # Roots whose names only contain 618 elsewhere are not 6.18 roots.
+        tgz = self.tarball618('x.tgz', key='arm', board='athena')
+        self.slotctl('b', 'install %s' % tgz)
 
     def test_the_pair_an_install_that_fails_leaves_the_slot_bad(self):
         self.pair(s618b='good')
@@ -988,6 +1046,51 @@ class WifiPrefer5(unittest.TestCase):
         self.assertIn('not associated while pinned to 5180 MHz', out)
         self.assertNotIn('prefer5-pin', out)
         self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
+class BtStackModules(unittest.TestCase):
+    """techo5-lib.sh's t5_bt_stack_modules and t5_bt_wifi_addr (sparrow: a stock kernel without Bluetooth)."""
+
+    def run_it(self, driver=True, modules=('bluetooth', 'hci_vhci', 'rfcomm'), wlan=True, loaded='', fail=''):
+        sh('rm -rf /b; mkdir -p /b/m/extra /b/run')
+        put('/b/loaded', loaded.encode())
+        for m in modules:
+            put('/b/m/extra/%s.ko' % m, b'x')
+        if driver:
+            put('/b/btmtksdio.ko', b'x')
+        return sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_tmp() { echo /b/run; }; mdev() { echo mdev; }; '
+                  'ip() { %s; }; insmod() { echo "insmod $1"; case "$1" in *"/%s.ko") echo no >&2; return 1;; esac; }; '
+                  'BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
+                  't5_bt_stack_modules /b/btmtksdio.ko; echo rc=$?' % ('true' if wlan else 'false', fail or '-'))[1]
+
+    def test_loaded_in_order_once_wifi_is_there(self):
+        out = self.run_it()
+        self.assertEqual([x.split('/')[-1] for x in out.splitlines() if x.startswith('insmod')],
+                         ['bluetooth.ko', 'hci_vhci.ko', 'rfcomm.ko'])
+        self.assertIn('mdev', out)
+        self.assertIn('rc=0', out)
+
+    def test_nothing_loads_without_the_driver_the_modules_or_wifi(self):
+        for kw in ({'driver': False}, {'modules': ('bluetooth', 'hci_vhci')}, {'wlan': False}):
+            out = self.run_it(**kw)
+            self.assertNotIn('insmod', out, kw)
+            self.assertIn('rc=1', out, kw)
+
+    def test_a_loaded_module_is_not_loaded_again(self):
+        out = self.run_it(loaded='bluetooth 400000 0 - Live 0x0\n')
+        self.assertNotIn('extra/bluetooth.ko', out)
+        self.assertIn('hci_vhci.ko', out)
+
+    def test_a_refused_module_stops_it(self):
+        out = self.run_it(fail='bluetooth')
+        self.assertIn('insmod bluetooth.ko failed: no', out)
+        self.assertNotIn('hci_vhci.ko', out)
+        self.assertIn('rc=1', out)
+
+    def test_the_address_from_wifi(self):
+        for wifi, want in (('00:0c:43:26:60:1f', '020c4326601f'), ('a4:12:00:00:00:01', 'a61200000001'),
+                           ('02:00:00:00:00:01', '000000000001'), ('00:00:00:00:00:00', ''), ('junk', '')):
+            put('/b/net/wlan0/address', (wifi + '\n').encode())
+            out = sh('. /src/techo5-lib.sh; T5_SYS_NET=/b/net t5_bt_wifi_addr')[1]
+            self.assertEqual(out.strip(), want, wifi)
 
 
 class CommandLine(unittest.TestCase):
@@ -1110,6 +1213,129 @@ class WifiConf(unittest.TestCase):
         self.conf(self.ONLY_EAP, existing='ctrl_interface=/run/wpa\nupdate_config=0\n# mine\n')
         self.assertIn(b'# mine', get('/w/out/wpa.conf'))
 
+
+# ------------------------------------------------------------------------------------------ the watchdog hand-over
+
+# A stand-in for the daemon: notes what it finds as it starts (busybox's watchdog daemons still running, the
+# last byte written to the watchdog), opens the watchdog unless FAKE_OPENS is empty, and stays (`run` only).
+FAKE_DAEMON = b"""#!/bin/sh
+[ "$1" = run ] || { echo "techo5 test"; exit 0; }
+echo $$ > /t/fake.pid
+. /lib/techo5-lib.sh
+echo "busybox=$(t5_wdog_busybox | tr '\\n' ' ')" > /t/fake.seen
+echo "last=$(tail -c 1 /t/wd | od -An -c | tr -d ' ')" >> /t/fake.seen
+[ -n "$FAKE_OPENS" ] && exec 3>>/t/wd
+exec sleep 600
+"""
+
+
+class WatchdogHandover(unittest.TestCase):
+    """techo5-run and techo5-lib.sh's t5_wdog_*: on the 6.18 roots (WATCHDOG_HANDOVER=1) busybox's watchdog
+    daemon is stopped right before the daemon is exec'd and comes back whenever nobody holds the device. The
+    watchdog is a plain file here (/t/wd): busybox's daemon writes 'V' on opening, a NUL per feed and a 'V' as it
+    stops on SIGTERM."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run'), 'rb') as f:
+            put('/usr/local/sbin/techo5-run', f.read().replace(b'\r\n', b'\n'))
+        put('/usr/local/bin/techo5', FAKE_DAEMON)
+        rc, out = sh('cp /src/techo5-lib.sh /lib/techo5-lib.sh && chmod 755 /usr/local/sbin/techo5-run '
+                     '/usr/local/bin/techo5 && mkdir -p /data/techo5-linux /data/misc /t')
+        assert rc == 0, out
+
+    def tearDown(self):
+        self.stop_all()
+        sh('rm -f /etc/techo5/device.conf /run/techo5/hold /run/techo5/run-started /t/fake.pid /t/fake.seen '
+           '/data/techo5-linux/techo5.log')
+
+    def stop_all(self):
+        # the stand-in, its sleep, techo5-run if it never exec'd, and busybox's daemons (by pid, never by pattern)
+        sh('. /lib/techo5-lib.sh; T5_WDOG_DEV=/t/wd; '
+           'for p in $(cat /t/fake.pid 2>/dev/null) $(cat /t/run.pid 2>/dev/null); do '
+           '  for c in $(cat /proc/$p/task/*/children 2>/dev/null); do kill -9 $c; done; kill -9 $p; done; '
+           'kill -9 $(t5_wdog_busybox) 2>/dev/null; rm -f /t/run.pid; true')
+
+    def run_it(self, conf, wait, opens=True):
+        """busybox's watchdog started as the release init does, then techo5-run; the state after wait seconds."""
+        sh('mkdir -p /etc/techo5 /run/techo5 && : > /t/wd')
+        put('/etc/techo5/device.conf', conf.encode())
+        rc, out = sh(
+            'busybox watchdog -T 31 -t 5 /t/wd; sleep 0.3\n'
+            'T5_WDOG_DEV=/t/wd T5_WDOG_GRACE=1 FAKE_OPENS=%s /usr/local/sbin/techo5-run </dev/null >/dev/null 2>&1 &\n'
+            'echo $! > /t/run.pid\n'
+            'sleep %s\n'
+            '. /lib/techo5-lib.sh; T5_WDOG_DEV=/t/wd\n'
+            'cat /t/fake.seen 2>/dev/null\n'
+            'echo "busybox_now=$(t5_wdog_busybox | wc -l)"\n'
+            'echo "holders=$(t5_wdog_holders | tr \'\\n\' \' \')"\n'
+            'echo "fake=$(cat /t/fake.pid 2>/dev/null)"\n' % ('1' if opens else '', wait))
+        self.assertEqual(rc, 0, out)
+        return dict(l.split('=', 1) for l in out.splitlines() if '=' in l)
+
+    def log(self):
+        return get('/data/techo5-linux/techo5.log').decode()
+
+    def test_busybox_is_stopped_right_before_the_daemon_starts(self):
+        st = self.run_it('T5_BOARD=rook618\nWATCHDOG_HANDOVER=1\n', 2.5)
+        self.assertEqual(st['busybox'].strip(), '', 'busybox still fed it as the daemon started')
+        self.assertEqual(st['last'], 'V', "busybox's daemon closed without the magic 'V'")
+        self.assertEqual(st['busybox_now'], '0', 'the guard came back although the daemon held it')
+        self.assertEqual(st['holders'].split(), [st['fake']])
+        log = self.log()
+        self.assertLess(log.index('techo5-run: starting'), log.index("busybox's daemon stopped"))
+        self.assertNotIn('feeds it again', log)
+
+    def test_a_daemon_that_never_opens_it_gets_busybox_back(self):
+        st = self.run_it('T5_BOARD=cronos618\nWATCHDOG_HANDOVER=1\n', 3, opens=False)
+        self.assertEqual(st['busybox'].strip(), '')
+        self.assertEqual(st['busybox_now'], '1', 'nobody guards the board')
+        self.assertEqual(len(st['holders'].split()), 1)
+        self.assertNotEqual(st['holders'].split(), [st['fake']])
+        self.assertIn("nobody held it; busybox's daemon feeds it again", self.log())
+
+    def test_a_restart_with_nobody_holding_it_is_guarded_while_it_waits(self):
+        # after a crash or a stop on purpose: no busybox daemon, nobody holds it, and the daemon is held back
+        sh('mkdir -p /etc/techo5 /run/techo5 && : > /t/wd && : > /run/techo5/hold')
+        put('/etc/techo5/device.conf', b'T5_BOARD=rook618\nWATCHDOG_HANDOVER=1\n')
+        rc, out = sh(
+            'T5_WDOG_DEV=/t/wd T5_WDOG_GRACE=1 FAKE_OPENS=1 /usr/local/sbin/techo5-run </dev/null >/dev/null 2>&1 &\n'
+            'echo $! > /t/run.pid; sleep 1\n'
+            '. /lib/techo5-lib.sh; T5_WDOG_DEV=/t/wd\n'
+            'echo "held=$(t5_wdog_busybox | wc -l) fake=$(cat /t/fake.pid 2>/dev/null)"\n'
+            'rm /run/techo5/hold; sleep 7\n'
+            'cat /t/fake.seen; echo "holders=$(t5_wdog_holders | tr \'\\n\' \' \')fake=$(cat /t/fake.pid)"\n')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('held=1 fake=\n', out, 'not guarded while held back')
+        self.assertIn('busybox=\nlast=V\n', out)
+        fake = out.rsplit('fake=', 1)[1].strip()
+        self.assertIn('holders=%s fake=' % fake, out)
+
+    def test_other_boards_are_untouched(self):
+        for conf in ('', 'T5_BOARD=skylight\nKERNEL_UPDATE=1\n', 'T5_BOARD=rook618\nWATCHDOG_HANDOVER=0\n'):
+            with self.subTest(conf=conf):
+                st = self.run_it(conf, 2.5)
+                self.assertNotEqual(st['busybox'].strip(), '', 'busybox was stopped')
+                self.assertEqual(st['last'], '\\0')
+                self.assertEqual(st['busybox_now'], '1')
+                self.assertNotIn('watchdog', self.log())
+                self.tearDown()
+
+    def test_only_the_618_pair_roots_hand_it_over(self):
+        have = set()
+        for root, _, files in os.walk(LINUX):
+            if 'device.conf' in files:
+                with open(os.path.join(root, 'device.conf')) as f:
+                    if 'WATCHDOG_HANDOVER=1\n' in f.read():
+                        have.add(os.path.relpath(root, LINUX).split(os.sep)[0])
+        self.assertEqual(have, {'cronos618', 'rook618'})
+
+    def test_the_hand_over_is_the_last_step_before_the_exec(self):
+        with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run')) as f:
+            lines = [l.strip() for l in f.read().splitlines() if l.strip() and not l.strip().startswith('#')]
+        self.assertEqual(lines[-5:], ['if [ -n "$WDOG" ]; then', 't5_wdog_handover',
+                                      't5_wdog_guard_later "${T5_WDOG_GRACE:-30}" "$$"', 'fi',
+                                      'exec /usr/local/bin/techo5 run >> $LOG 2>&1'])
 
 if __name__ == '__main__':
     unittest.main()

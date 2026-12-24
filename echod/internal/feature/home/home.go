@@ -308,9 +308,9 @@ type Feature struct {
 	// slideshowGen so a hide does not throw away a walk of the library under way (keepGathered filters
 	// Hidden itself).
 	hideGen uint64
-	// slideshowTicks is when slideshowLoop started, its looks every slideshowTick from then; zero
-	// while it is not running.
-	slideshowTicks time.Time
+	// slideshowWake has slideshowLoop work out again when to look: a photo was put up outside it (a
+	// swipe, a hide), and may be due before the look it was waiting for. Nil while it is not running.
+	slideshowWake chan struct{}
 }
 
 // forecastEvery is how often the forecast is refreshed while there is a weather entity.
@@ -324,7 +324,7 @@ func (f *Feature) Run(ctx context.Context) error {
 	go f.metaLoop(ctx)
 	go f.nowPlayingLoop(ctx)
 	if hasScreen {
-		go f.slideshowLoop(ctx)
+		go f.slideshowLoop(ctx, f.advanceSlideshow)
 	}
 	for {
 		f.refreshSources()
@@ -1168,7 +1168,7 @@ const (
 	DLNAName    = "DLNA"
 )
 
-// Receiver is whether a received track's name is one of the receivers'.
+// Receiver is whether a received track's name is one of the receivers', or an add-on's (media.AddonPrefix).
 func Receiver(from string) bool {
-	return from == AirPlayName || from == SpotifyName || from == DLNAName
+	return from == AirPlayName || from == SpotifyName || from == DLNAName || strings.HasPrefix(from, media.AddonPrefix)
 }

@@ -137,8 +137,15 @@ func (w MicrophoneWriter) ASP(v ASPMode) error {
 	return w.st.Update(func(c *Config) { c.Microphone.ASP = v })
 }
 
+// Muted saves the mute where nothing tells who made it. Unmuting also forgets a mute by the button: one
+// saved on another kernel (the Echo Dot 4th gen's 6.18) would come back when that kernel does.
 func (w MicrophoneWriter) Muted(v bool) error {
-	return w.st.Update(func(c *Config) { c.Microphone.Muted = v })
+	return w.st.Update(func(c *Config) {
+		c.Microphone.Muted = v
+		if !v {
+			c.Microphone.MutedByButton = false
+		}
+	})
 }
 
 // MuteState saves the mute and who made it in one write.

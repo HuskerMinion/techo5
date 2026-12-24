@@ -1872,7 +1872,13 @@ func merged(a, b catalog.Asks) catalog.Asks {
 	}
 	out := catalog.Asks{Ports: slices.Clone(a.Ports), Root: a.Root || b.Root, Files: slices.Clone(b.Files),
 		Capabilities: union(a.Capabilities, b.Capabilities), Commands: union(a.Commands, b.Commands),
-		Entities: union(a.Entities, b.Entities), HARead: union(a.HARead, b.HARead), HACall: union(a.HACall, b.HACall)}
+		Entities: union(a.Entities, b.Entities), HARead: union(a.HARead, b.HARead), HACall: union(a.HACall, b.HACall),
+		Libraries: union(a.Libraries, b.Libraries), Assistant: slices.Clone(b.Assistant), Sends: b.Sends}
+	// The assistant's commands were agreed to with what they send out: under other words for that, only
+	// the ones just agreed to count, and one that comes back asks again.
+	if a.Sends == b.Sends {
+		out.Assistant = union(a.Assistant, b.Assistant)
+	}
 	for _, p := range b.Ports {
 		covered := false
 		for _, q := range out.Ports {

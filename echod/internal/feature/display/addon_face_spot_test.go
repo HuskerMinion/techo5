@@ -10,6 +10,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -74,6 +75,28 @@ func TestAddonFaceSpotBehavior(t *testing.T) {
 	newRoundRenderer(imgFace).draw(sFace)
 	if string(imgFace.Pix) == string(imgClassic.Pix) {
 		t.Error("Spot add-on face matched Classic clock")
+	}
+
+	// A tap beside the blocks does what Tap on the clock says, and the add-on is not told.
+	r := newRoundRenderer(imgFace)
+	r.draw(sFace)
+	d.r = r
+	turns, before := standInTurn(t), len(sh.calls)
+	d.view.Phase = "idle"
+	for _, c := range []struct {
+		kept  string
+		turns int
+	}{{"", 1}, {"nothing", 1}, {"", 2}} {
+		_ = config.Set().Screen().ClockTap(c.kept)
+		if !d.addonFaceGesture(touch.Gesture{Kind: touch.Tap, X: side / 2, Y: side - 4}) {
+			t.Fatal("Spot tap beside the blocks was not consumed")
+		}
+		if *turns != c.turns {
+			t.Errorf("Tap on the clock %q: %d turns, want %d", c.kept, *turns, c.turns)
+		}
+	}
+	if len(sh.calls) != before {
+		t.Errorf("Spot tap beside the blocks sent calls: %v", sh.calls[before:])
 	}
 
 	// Outranked by ring -> preempted.

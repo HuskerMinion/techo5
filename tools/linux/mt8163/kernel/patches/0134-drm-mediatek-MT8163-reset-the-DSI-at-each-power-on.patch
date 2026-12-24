@@ -1,0 +1,49 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: MT8163: reset the whole DSI at each power on
+
+The driver resets the whole DSI once, when it binds. Later starts only reset
+its engine. The first start after boot sent picture lines at once, but in
+trials 2 to 5 nearly every later start stayed in the vertical sync for about
+255 ms (STATE_DBG7 VSA_PERIOD), and about one of 300 gave no picture. Do the
+full reset at each power on, before the registers are set.
+
+Origin: TECHO5 checkers 6.18 screen trials 1 to 5 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -197,6 +197,7 @@
+ 	bool support_per_frame_lp;
+ 	bool bypass_rack;
+ 	bool no_vm_done_irq;
++	bool reset_at_power_on;
+ };
+ 
+ struct mtk_dsi {
+@@ -728,6 +729,17 @@
+ 	}
+ 
+ 	/*
++	 * The engine reset leaves the video state of the last run: the line
++	 * counter then runs past the end of the vertical sync and the picture
++	 * comes 255 ms late, or not at all. Reset the whole DSI.
++	 */
++	if (dsi->driver_data->reset_at_power_on) {
++		ret = device_reset_optional(dev);
++		if (ret)
++			dev_warn(dev, "DSI reset failed: %d\n", ret);
++	}
++
++	/*
+ 	 * Ensure the controller starts in command mode during pre_enable so
+ 	 * panel .prepare() can send DCS initialization sequences cleanly.
+ 	 */
+@@ -1290,6 +1302,7 @@
+ 	.reg_vm_cmd_off = 0x130,
+ 	.bypass_rack = true,
+ 	.no_vm_done_irq = true,
++	.reset_at_power_on = true,
+ };
+ 
+ static const struct mtk_dsi_driver_data mt8173_dsi_driver_data = {

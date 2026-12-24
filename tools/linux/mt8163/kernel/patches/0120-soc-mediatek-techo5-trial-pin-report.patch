@@ -1,0 +1,138 @@
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0000
+Subject: [PATCH] soc: mediatek: TECHO5 trial report of GPIO34, GPIO35 and the SYM827
+
+Trial and diagnostic kernels only (CONFIG_TECHO5_PIN_REPORT, off by default): log the function, direction
+and level of GPIO34 and GPIO35 from the pin controller's registers, before its driver runs and again 20 s
+later, and the SYM827's voltage and ID registers. Reads only. It shows what the bootloader left the CPU
+supply's VSEL line in, which a running 4.9 cannot.
+
+Origin: TECHO5
+---
+
+--- a/drivers/soc/mediatek/Kconfig
++++ b/drivers/soc/mediatek/Kconfig
+@@ -89,4 +89,13 @@
+ 	  information about the SoC to the userspace including the
+ 	  manufacturer name, marketing name and soc name.
+ 
++config TECHO5_PIN_REPORT
++	bool "TECHO5 trial report of GPIO34, GPIO35 and the SYM827 (trial kernels only)"
++	depends on ARCH_MEDIATEK && I2C=y && MFD_SYSCON
++	help
++	  Logs what GPIO34 and GPIO35 are set to on MT8163, read from the pin
++	  controller's registers early and again later, and the SYM827 CPU
++	  supply's voltage and ID registers. It writes nothing. For trial and
++	  diagnostic kernels only: say N.
++
+ endmenu
+--- a/drivers/soc/mediatek/Makefile
++++ b/drivers/soc/mediatek/Makefile
+@@ -9,3 +9,4 @@
+ obj-$(CONFIG_MTK_MMSYS) += mtk-mutex.o
+ obj-$(CONFIG_MTK_SVS) += mtk-svs.o
+ obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
++obj-$(CONFIG_TECHO5_PIN_REPORT) += techo5-pin-report.o
+--- /dev/null
++++ b/drivers/soc/mediatek/techo5-pin-report.c
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * TECHO5 trial and diagnostic kernels only (CONFIG_TECHO5_PIN_REPORT): what GPIO34 (the SYM827's VSEL
++ * line) and GPIO35 (the speaker amplifier enable of the RT5616 Shows) are set to, from the pin
++ * controller's own registers, and the SYM827's voltage and ID registers. It only reads.
++ *
++ * "early" runs before the pin controller's driver, so before any gpio-hog or pin state: the pins as the
++ * bootloader left them. "late" runs 20 s on, with the drivers in place.
++ */
++#include <linux/i2c.h>
++#include <linux/init.h>
++#include <linux/mfd/syscon.h>
++#include <linux/of.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++
++/* Offsets in mediatek,pctl-regmap, as in pinctrl-mt8163.c: 16 pins a register, 5 pin modes a register. */
++#define T5_DIR		0x000
++#define T5_DOUT		0x400
++#define T5_DIN		0x500
++#define T5_MODE		0x600
++#define T5_IES_34_38	0x900
++#define T5_IES_34_38_BIT	10
++
++static struct regmap *t5_pctl;
++
++static void t5_pins(const char *when)
++{
++	static const unsigned int pins[] = { 34, 35 };
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(pins); i++) {
++		unsigned int pin = pins[i], port = (pin >> 4) << 4, bit = pin & 0xf;
++		u32 mode, dir, dout, din, ies;
++
++		if (regmap_read(t5_pctl, T5_MODE + ((pin / 5) << 4), &mode) ||
++		    regmap_read(t5_pctl, T5_DIR + port, &dir) ||
++		    regmap_read(t5_pctl, T5_DOUT + port, &dout) ||
++		    regmap_read(t5_pctl, T5_DIN + port, &din) ||
++		    regmap_read(t5_pctl, T5_IES_34_38, &ies)) {
++			pr_err("techo5-pins: %s gpio%u read failed\n", when, pin);
++			continue;
++		}
++		pr_info("techo5-pins: %s gpio%u mode=%u dir=%s out=%u in=%u ies=%u raw mode=0x%08x dir=0x%08x dout=0x%08x din=0x%08x\n",
++			when, pin, (mode >> (3 * (pin % 5))) & 7, dir & BIT(bit) ? "out" : "in",
++			!!(dout & BIT(bit)), !!(din & BIT(bit)), !!(ies & BIT(T5_IES_34_38_BIT)),
++			mode, dir, dout, din);
++	}
++}
++
++static void t5_sym827(void)
++{
++	/* VSEL0, VSEL1, ID1 (DIE_ID in the low nibble), ID2 (DIE_REV in the low nibble) */
++	static const u8 regs[] = { 0x00, 0x01, 0x03, 0x04 };
++	struct device_node *np = of_find_compatible_node(NULL, NULL, "silergy,sym827");
++	struct i2c_client *client = np ? of_find_i2c_device_by_node(np) : NULL;
++	int v[ARRAY_SIZE(regs)];
++	unsigned int i;
++
++	of_node_put(np);
++	if (!client) {
++		pr_err("techo5-pins: late sym827 not found\n");
++		return;
++	}
++	for (i = 0; i < ARRAY_SIZE(regs); i++)
++		v[i] = i2c_smbus_read_byte_data(client, regs[i]);
++	put_device(&client->dev);
++	if (v[0] < 0 || v[1] < 0 || v[2] < 0 || v[3] < 0) {
++		pr_err("techo5-pins: late sym827 read failed: %d %d %d %d\n", v[0], v[1], v[2], v[3]);
++		return;
++	}
++	pr_info("techo5-pins: late sym827 vsel0=0x%02x vsel1=0x%02x id1=0x%02x id2=0x%02x\n", v[0], v[1], v[2], v[3]);
++}
++
++static void t5_late(struct work_struct *work)
++{
++	t5_pins("late");
++	t5_sym827();
++}
++
++static DECLARE_DELAYED_WORK(t5_late_work, t5_late);
++
++static int __init t5_pin_report_init(void)
++{
++	struct device_node *np = of_find_compatible_node(NULL, NULL, "mediatek,mt8163-pinctrl");
++
++	if (!np)
++		return 0;
++	t5_pctl = syscon_regmap_lookup_by_phandle(np, "mediatek,pctl-regmap");
++	of_node_put(np);
++	if (IS_ERR(t5_pctl)) {
++		pr_err("techo5-pins: no pin controller registers: %ld\n", PTR_ERR(t5_pctl));
++		return 0;
++	}
++	t5_pins("early");
++	schedule_delayed_work(&t5_late_work, 20 * HZ);
++	return 0;
++}
++/* Before the pin controller's driver (arch_initcall), which adds the gpio-hogs. */
++postcore_initcall_sync(t5_pin_report_init);

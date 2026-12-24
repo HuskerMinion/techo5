@@ -9,6 +9,10 @@ deconfig)
 	ip link set "$interface" up
 	ip -4 addr flush dev "$interface"
 	;;
+leasefail)
+	# A whole round and no answer: ask once the other way (techo5-dhcp-retry, #1193).
+	[ -r /usr/local/sbin/techo5-dhcp-retry ] && sh /usr/local/sbin/techo5-dhcp-retry $PPID
+	;;
 bound|renew)
 	ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}" ${broadcast:+broadcast $broadcast}
 	if [ -n "$router" ]; then

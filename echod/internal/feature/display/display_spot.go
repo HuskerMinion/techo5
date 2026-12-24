@@ -235,6 +235,12 @@ type Display struct {
 	dashScrollFor string
 	dashDrag      drawnDrag
 	dashAdjust    dashAdjusting
+	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, roomF a finger on
+	// it, and roomsAsked whether the dashboard was asked for last frame: when it is put away, the page
+	// starts again from the first room (drawn_rooms.go).
+	rooms         roomsView
+	roomF         roomFinger
+	roomsAsked    bool
 	dashAwayUntil time.Time
 	dashMoved     bool
 	dashHoldAt    time.Time
@@ -1204,8 +1210,8 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.addonCardGesture(g) {
 		return
 	}
-	// An add-on home face: taps go to its blocks and do nothing elsewhere; sideways swipes step
-	// Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
+	// An add-on home face: taps go to its blocks, and beside them do what Tap on the clock says; sideways
+	// swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
 	// still opens the ring menu below.
 	if g.Kind != touch.Hold && d.addonFaceShowing() && d.addonFaceGesture(g) {
 		return
@@ -1272,21 +1278,11 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.wake()
 			return
 		}
-		// The clock itself: a voice turn, unless Tap on the clock says the dashboard or nothing
-		// (clock_tap_spot.go). A turn under way still takes the tap either way, as the way to stop or
-		// answer it, and the ring menu stays a hold away.
+		// The clock itself (clock_tap_spot.go).
 		d.mu.Lock()
 		idle := d.pageIdleLocked()
 		d.mu.Unlock()
-		// The network wanting a sign-in, its notice put away: the clock brings it back (portal_spot.go).
-		if idle && portalNoticeAgain() {
-			d.wake()
-			return
-		}
-		if idle && d.clockTapTaken() {
-			return
-		}
-		voice.Get().Action()
+		d.clockTapped(idle)
 	case touch.SwipeUp:
 		d.pageSwipeVolume(+1)
 	case touch.SwipeDown:
@@ -2393,6 +2389,8 @@ func (d *Display) frame() (next time.Duration) {
 		return pulseFrame // a critical notification's face pulses while it rings
 	case s.firstRunUp:
 		return time.Second // Home Assistant connecting moves it on by itself
+	case s.showDash && !s.menuOpen && s.rooms.sliding(now):
+		return roomSlideFrame // a big tile or a row of small ones sliding into place
 	case s.showDash && !s.menuOpen:
 		return time.Second // what arrives for it wakes the loop itself
 	case d.r.artDrawn:

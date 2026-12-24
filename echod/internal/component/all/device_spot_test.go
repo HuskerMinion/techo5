@@ -20,8 +20,9 @@ var notOnThisDevice = append(ringOnly, "cast", "cast_state", "calendar_popup_all
 // deviceSpecific: the audio output, speaker gain on the codec's driver path, and the subtle muted
 // ring, since only the Spot draws its mute on the screen; the video player (feature/video), which the
 // Show has too and the Dot does not; and the AirPlay and Spotify Connect receivers (feature/streaming),
-// as on the Show and the Dot.
-var deviceSpecific = []string{"audio_output", "speaker_gain", "screen_mute_ring_subtle", "screen_microphone_off", "screen_camera_dot", "screen_idle_ring", "video", "dlna_video", "video_state", "video_title", "video_error", "airplay", "airplay_sets_volume", "spotify_connect", "headphone_jack_sleep"}
+// as on the Show and the Dot; and the On-device dashboard layout, Cards or Rooms, which only the Spot
+// offers for now (dashboard.HasRooms).
+var deviceSpecific = []string{"screen_dashboard_drawn_layout", "audio_output", "speaker_gain", "screen_mute_ring_subtle", "screen_microphone_off", "screen_camera_dot", "screen_idle_ring", "video", "dlna_video", "video_state", "video_title", "video_error", "airplay", "airplay_sets_volume", "spotify_connect", "headphone_jack_sleep"}
 
 // actionsNotOnThisDevice: the Spot offers every action the shared code has.
 var actionsNotOnThisDevice = map[string]string{}

@@ -355,11 +355,13 @@ actions:
   - action: light.turn_on
     target:
       entity_id: light.bedroom
-    data:
-      brightness_pct: "{{ states('sensor.kitchen_echo_wake_light_brightness') | int }}"
-      rgb_color: >-
-        {% set c = states('sensor.kitchen_echo_wake_light_color') %}
-        {{ [c[1:3] | int(base=16), c[3:5] | int(base=16), c[5:7] | int(base=16)] }}
+    data: >-
+      {% set c = states('sensor.kitchen_echo_wake_light_color') | trim %}
+      {% set data = dict(brightness_pct=states('sensor.kitchen_echo_wake_light_brightness') | int) %}
+      {% if c | regex_match('^#[0-9a-fA-F]{6}$') %}
+        {% set data = dict(data, rgb_color=[c[1:3] | int(base=16), c[3:5] | int(base=16), c[5:7] | int(base=16)]) %}
+      {% endif %}
+      {{ data }}
 ```
 
 **Replace `kitchen_echo` with your device's own prefix, and `light.bedroom` with your light.**
@@ -3102,7 +3104,7 @@ Configures the device's Radio page: which stations it lists, what plays them, an
 "now playing". Screen devices only; the change takes effect the next time the device reconnects.
 
 Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are under
-[Radio](install.md#radio) in the install guide.
+[Radio](radio.md).
 
 > **Good to know**
 >
@@ -3110,7 +3112,7 @@ Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are und
 >   ESPHome connection, not through `home_assistant`. That needs **Allow the device to perform Home
 >   Assistant actions** turned on in the device's ESPHome entry (Configure). Without it, picking a
 >   favorite starts nothing, and after a few seconds the screen says Home Assistant didn't start the
->   stream (see [Radio](install.md#radio)).
+>   stream (see [Radio](radio.md)).
 > - The Radio Browser stations near your home, shown alongside your favorites, come through
 >   `home_assistant` and its Radio Browser integration. Without either, the device asks
 >   radio-browser.info itself, for stations near the place set on its setup page (or Home
@@ -3121,8 +3123,8 @@ Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are und
 >   name each time one starts. When the device cannot name a stream itself, which is most of the
 >   time, it is the name shown while a station plays and the name the player's star saves.
 > - The star on the player calls a script named `script.radio_favorite_add_station`, with one field,
->   `station`, through `home_assistant`. There is an example under [Radio](install.md#radio) in the
->   install guide.
+>   `station`, through `home_assistant`. There is an example under
+>   [The star](radio.md#the-star).
 
 ### stations (Can be empty)
 
@@ -3138,7 +3140,7 @@ Radio page. Up to 20.
 An entity whose state names whatever is currently playing, shown on the Radio page and the idle
 screen while it's live. For a station no service knows, its `media_title`, `media_artist`,
 `media_album_name` and `entity_picture` attributes can carry the song and cover: see
-[A station of your own](install.md#radio) in the install guide.
+[Show what's playing](radio.md#show-whats-playing).
 
 ### service (Can be empty)
 

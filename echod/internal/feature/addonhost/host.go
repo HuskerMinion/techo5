@@ -61,6 +61,7 @@ type Host struct {
 
 	mu            sync.Mutex
 	entities      map[string]*addonEntities // by add-on id
+	tracks        map[string]*track         // what each audio.play add-on says it plays (nowplaying.go)
 	releasedCombo time.Time                 // when the last volume-combo press ended a screen hold
 
 	turnMu     sync.Mutex
@@ -154,8 +155,14 @@ func Get() *Host {
 // back: a paused player that keeps audio.sock open must not keep what it displaced suspended.
 const audioIdle = 3 * time.Second
 
+// audioDelay is how long what an audio.play add-on's stream has been read takes to be heard: the add-on
+// audio ring, the speaker's own buffers and what the path adds after them.
+func audioDelay() time.Duration {
+	return panelRingFrames*time.Second/speaker.Rate + speaker.OutputLatency + speaker.Get().LateBy()
+}
+
 func newHost(dir string, root func() string, allowed func(uint32) bool, d *device) *Host {
-	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{},
+	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{}, tracks: map[string]*track{},
 		grants: func() []addons.APIGrant { return nil }, names: func() map[string]string { return nil },
 		icons: func() map[string]string { return nil }, noDrawer: func() map[string]bool { return nil }}
 	d.host = h
@@ -163,9 +170,13 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	h.srv.FetchImage = fetchImage
 	// Not silenced in quiet hours, unlike a panel's: the night volume holds it, as it does music.
 	h.srv.Audio = func(ctx context.Context, id string, r io.Reader, held func(bool)) {
-		runPanelAudio(ctx, id, r, nil, audioIdle, held)
+		pa := newPanelAudio(nil)
+		pa.tell, pa.track = held, h.track(id)
+		pa.run(ctx, r, audioIdle)
 	}
-	h.srv.AudioDelay = panelRingFrames*time.Second/speaker.Rate + speaker.OutputLatency
+	h.srv.AudioDelay = audioDelay
+	// Not on the write loop, which emits: telling an add-on writes to its socket.
+	speaker.Get().OnLate.Listen(func(struct{}) { go h.srv.AudioDelayChanged() })
 	h.ha = newHALink()
 	h.srv.HA = h.ha
 	h.answers = h.newAnswers()
@@ -225,7 +236,8 @@ func (h *Host) notifyScreenGrants(g addons.APIGrant) {
 // serveGrant is an installed add-on as the API serves it.
 func serveGrant(g addons.APIGrant) serve.Grant {
 	return serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
-		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
+		Assistant: assistantCommands(g),
+		Entities:  g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
 		UploadsDir: g.UploadsDir,
 		HARead:     haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
 		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn}
@@ -257,6 +269,7 @@ func (h *Host) Removed(id string) {
 	h.mu.Lock()
 	delete(h.entities, id)
 	h.mu.Unlock()
+	h.dropTrack(id)
 	if hasScreen() {
 		// Its folders are the owner's choice for it alone: a later install starts without them.
 		if err := libraries.Get().UnassignAddon(id); err != nil {

@@ -16,7 +16,8 @@ var ScanLost hook.Hook[struct{}]
 
 // PowerCycled fires when something has powered the controller off and on again (Secure Connections
 // is set that way). Powering off ends the scan in the controller, while the scanner, which was never
-// told, still holds it running: the proxy starts it again.
+// told, still holds it running: the proxy starts it again. The raw HCI radio fires it too when hci0
+// goes away under it, as it does when btbridge starts over.
 var PowerCycled hook.Hook[struct{}]
 
 // Scanner is what the Bluetooth proxy drives: something that hears advertisements. The Dot's is
