@@ -197,8 +197,11 @@ class Tree:
         k = L / "mt8163/kernel"
         k.mkdir(parents=True)
         shutil.copy(LINUX / "mt8163/kernel/kernel-build-id.py", k / "kernel-build-id.py")
+        for b in LINUX.glob("mt8163/kernel/hardening-baseline-*.json"):
+            shutil.copy(b, k / b.name)
         (k / "check-boot.py").write_text("import json, os, sys\n"
-                                         "open(os.environ['T5_FAKE'] + '/checks', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+                                         "open(os.environ['T5_FAKE'] + '/checks', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                                         "sys.exit('-llvm.json' in sys.argv[5] and 'T5_GCC' in os.environ)\n")
         (self.root / "NOTICE").write_text("notice\n")
         (self.root / "bin").mkdir()
         (self.root / "echod").mkdir()
@@ -298,6 +301,18 @@ class CheckersBuild(unittest.TestCase):
         first = json.loads((self.t.td / "checks").read_text().splitlines()[0])
         self.assertEqual(first[:3], ["--board", "checkers", "--system"])
         self.assertTrue(first[4].endswith("hardening-baseline-checkers-llvm.json"), first)
+
+    def baseline(self):
+        with tarfile.open(self.t.out) as tar:
+            return tar.extractfile("./usr/share/techo5/security/baseline-checkers.json").read()
+
+    def test_the_baseline_of_the_kernels_compiler_goes_in(self):
+        """It turns the settle gate on (boot.sh), so it must be the one this kernel passed."""
+        for env, name in (({}, "hardening-baseline-checkers-llvm.json"), ({"T5_GCC": "1"}, "hardening-baseline-checkers.json")):
+            r = self.t.run("checkers618", **env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.baseline(), (LINUX / "mt8163/kernel" / name).read_bytes())
+            self.assertEqual(json.loads(self.baseline())["board"], "checkers")
 
     def test_every_missing_program_stops_the_build(self):
         for n in BINS:
@@ -496,15 +511,16 @@ class HeldStart(unittest.TestCase):
     MARK = "data/techo5-linux/hold-until-lifted"
 
     def parts(self):
-        """boot.sh's hold, display restart, slot trial and kernel trial, in the order the file has them."""
+        """boot.sh's hold, display restart, busy check, slot trial and kernel trial, in the order the file has them."""
         boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
         patterns = (r'\nif \[ "\$\{T5_BOARD:-\}" = checkers618 \] && \[ -e "\$LOGDIR/hold-until-lifted" \]; then\n.*?\nfi\n',
                     r"\nif grep -qE 'amazon,\(cronos\|checkers\)' /proc/device-tree/compatible 2>/dev/null &&\n"
                     r"\t\[ -d /sys/bus/platform/drivers/mediatek-drm \]; then\n.*?\nfi\n",
+                    r"\nBUSY_LIMIT=[^\n]*\n.*?\nt5_busy\(\) \{\n.*?\n\}\n",
                     r"\nTRIAL_SETTLE=\$\{TRIAL_SETTLE:-300\}\n.*?\n\) &\n",
-                    r'\nBUSY_LIMIT=.*?\nif \[ -n "\$\{KERNEL_UPDATE:-\}" \]; then\n.*?\nfi\n')
+                    r'\nt5_hw_there\(\) \{\n.*?\nif \[ -n "\$\{KERNEL_UPDATE:-\}" \]; then\n.*?\nfi\n')
         found = [list(re.finditer(p, boot, re.S)) for p in patterns]
-        self.assertEqual([len(f) for f in found], [1, 1, 1, 1], "boot.sh: hold, display, slot and kernel blocks")
+        self.assertEqual([len(f) for f in found], [1, 1, 1, 1, 1], "boot.sh: hold, display, busy, slot and kernel blocks")
         self.assertEqual(found, sorted(found, key=lambda f: f[0].start()))
         self.assertLess(boot.index("\nmkdir -p /run/lock /run/techo5 $LOGDIR"), found[0][0].start())
         self.assertLess(boot.index("\nt5_data_commit\n"), found[0][0].start())
@@ -685,6 +701,7 @@ class OtherBoardsUnchanged(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("== no GPU helper", r.stdout)
             self.assertIn("usr/share/techo5/kernel/boot-rook.img", names(t.out))
+            self.assertFalse([n for n in names(t.out) if "techo5/security" in n])
 
     def test_cronos618_stops_without_the_video_decoder_helper(self):
         with tempfile.TemporaryDirectory() as td:
@@ -700,6 +717,7 @@ class OtherBoardsUnchanged(unittest.TestCase):
             r = t.run("cronos618")
             self.assertEqual(r.returncode, 0, r.stderr)
             have = names(t.out)
+            self.assertFalse([n for n in have if "techo5/security" in n])
             for f in ("usr/local/bin/techo5-vdec", "usr/local/bin/techo5-gpu", "usr/local/bin/techo5-ffmpeg64",
                       "usr/local/lib/techo5/pryon_stream"):
                 self.assertIn(f, have)
