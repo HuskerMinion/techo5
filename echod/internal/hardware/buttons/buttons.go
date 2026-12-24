@@ -730,9 +730,14 @@ func (c *Controller) pressed(name Name) *held {
 		if c.releaseMissed(name, h) {
 			return
 		}
+		// The release can have come while the level was read, and has then reported the tap.
 		h.mu.Lock()
-		h.long = true
+		over := h.over
+		h.long = !over
 		h.mu.Unlock()
+		if over {
+			return
+		}
 
 		// A repeating button keeps ramping until it is let go, and anything else may still reach a
 		// long hold, so nothing is stopped here: the timer has fired, and release stops the rest.
@@ -740,7 +745,13 @@ func (c *Controller) pressed(name Name) *held {
 	})
 	if longHoldAfter > 0 && !repeats(name) {
 		h.longer = time.AfterFunc(longHoldAfter, func() {
-			if !c.releaseMissed(name, h) {
+			if c.releaseMissed(name, h) {
+				return
+			}
+			h.mu.Lock()
+			over := h.over
+			h.mu.Unlock()
+			if !over {
 				c.emit(name, LongHold)
 			}
 		})

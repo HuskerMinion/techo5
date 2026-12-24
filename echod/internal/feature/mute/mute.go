@@ -71,7 +71,8 @@ type Mute struct {
 	mu sync.Mutex
 
 	// moves is whether the line reports each move of the latch (moved). A press is then published as it
-	// moves the latch, not when the button comes up. movedAt is when that last happened.
+	// moves the latch, not when the button comes up. movedAt is when the press that is not dealt with yet
+	// was published that way (moved), and zero once its tap or hold has been (Toggle, keepAs).
 	moves   bool
 	movedAt time.Time
 
@@ -186,21 +187,23 @@ func (m *Mute) moved() {
 	if ring.IsSounding() || ring.Offered() {
 		return
 	}
-	m.publishMove()
+	if m.publishMove() {
+		m.movedAt = time.Now()
+	}
 }
 
-// publishMove publishes the line if it differs from the switch. Held with mu.
-func (m *Mute) publishMove() {
+// publishMove publishes the line if it differs from the switch, and reports whether it did. Held with mu.
+func (m *Mute) publishMove() bool {
 	is, err := m.line.Get()
 	if err != nil {
 		slog.Error("reading mute state failed", "err", err)
-		return
+		return false
 	}
 	if is == m.sw.Get() {
-		return
+		return false
 	}
-	m.movedAt = time.Now()
 	m.settled(true)
+	return true
 }
 
 // CutHere is whether a mute is one the device made: on a panel, the software cut, rather than Android's
@@ -333,6 +336,7 @@ func (m *Mute) Toggle() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.movedAt = time.Time{} // this tap is its press
 	if m.moves {
 		m.publishMove()
 		return
@@ -544,7 +548,7 @@ func (m *Mute) KeepThroughHold(what string) {
 func (m *Mute) beforePress() bool {
 	_, went := m.pressedState()
 	// The latch and the button are reported by two input devices, so either can be heard first.
-	if m.moves && m.movedAt.After(went.Add(-buttons.LongPress)) {
+	if m.moves && !went.IsZero() && m.movedAt.After(went.Add(-buttons.LongPress)) {
 		return !m.sw.Get()
 	}
 	return m.sw.Get()
@@ -556,6 +560,7 @@ var keepHoldFor = 25 * time.Second
 
 // keepAs puts the latch back to was if the hardware moved it, and publishes that. Held with mu.
 func (m *Mute) keepAs(was bool, what string) {
+	m.movedAt = time.Time{} // was has taken it into account
 	if !m.line.HardwareActs(was) {
 		return
 	}

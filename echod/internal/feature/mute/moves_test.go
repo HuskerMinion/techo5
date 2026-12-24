@@ -91,3 +91,45 @@ func TestAHoldForSomethingElseAfterThePressWasPublished(t *testing.T) {
 		}
 	}
 }
+
+// A move published for one press is not taken for the next one's: a ring that starts right after a mute is
+// silenced without lifting the mute.
+func TestAPressOnARingRightAfterAnotherTap(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		first func(w *watched, line *buttonOnlyLine) // the press before, which leaves the microphones muted
+	}{
+		{"after a tap whose move was published", func(w *watched, line *buttonOnlyLine) {
+			line.set(true)
+			w.moved()
+			w.press(false)
+			w.Toggle()
+		}},
+		{"after a tap that published the move itself", func(w *watched, line *buttonOnlyLine) {
+			line.set(true)
+			w.press(false)
+			w.Toggle()
+		}},
+		{"after a tap that went to a ring, on live microphones", func(w *watched, line *buttonOnlyLine) {
+			line.set(true)
+			w.press(false)
+			w.keep()
+		}},
+	} {
+		w, line := watchMoves(false)
+		w.press(true)
+		test.first(w, line)
+		if !w.sw.Get() {
+			t.Fatalf("%s: the switch says live before the second press", test.name)
+		}
+
+		// The ring has the second press, so moved leaves the latch's move to keep.
+		w.press(true)
+		line.set(false)
+		w.press(false)
+		w.keep()
+		if is, _ := line.Get(); !is || !w.sw.Get() {
+			t.Errorf("%s: line muted=%v, switch %v after the ring, want both muted", test.name, is, w.sw.Get())
+		}
+	}
+}

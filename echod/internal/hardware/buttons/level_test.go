@@ -52,3 +52,36 @@ func TestAHoldIsCheckedAgainstTheLevel(t *testing.T) {
 		}
 	}
 }
+
+// The release can come while the level is being read: the press is then a tap, and no hold follows it.
+func TestAReleaseWhileTheLevelIsRead(t *testing.T) {
+	was := isUp
+	t.Cleanup(func() { isUp = was })
+
+	c := &Controller{}
+	var mu sync.Mutex
+	var heard []Kind
+	c.Events.Listen(func(e Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, e.Kind)
+	})
+	reading, read := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	isUp = func(Name) bool {
+		once.Do(func() { close(reading) })
+		<-read
+		return false // read before the button came up
+	}
+	press := c.pressed(Mute)
+	<-reading
+	c.released(Mute, press)
+	close(read)
+	time.Sleep(100 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []Kind{Tap}; !slices.Equal(heard, want) {
+		t.Errorf("heard %v, want %v", heard, want)
+	}
+}

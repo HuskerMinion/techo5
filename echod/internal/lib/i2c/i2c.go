@@ -8,6 +8,7 @@ package i2c
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -83,6 +84,7 @@ func (b *Bus) ReadRegShared(reg uint8) (uint8, error) {
 	}
 	request := transfer{messages: &messages[0], count: uint32(len(messages))}
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, b.f.Fd(), ioctlTransfer, uintptr(unsafe.Pointer(&request)))
+	runtime.KeepAlive(b.f)
 	if errno != 0 {
 		return 0, fmt.Errorf("read register 0x%02x of 0x%02x: %w", reg, b.addr, errno)
 	}
