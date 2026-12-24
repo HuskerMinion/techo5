@@ -324,22 +324,31 @@ func rtspURL(addr, user, pass string) (string, error) {
 	return u.String(), nil
 }
 
-// rtspInput is how a camera is read over RTSP: one track of it, over the RTSP connection itself,
-// nothing held back to look at first. A live camera sets its own pace, so there is no -re. The address
-// carries the login: it is an argument to the decoder, which runs as its own user, so the image mounts
-// /proc so that only root sees another user's arguments (boot.sh); it is never logged (hideTokens),
-// and the decoder answers only a Digest challenge with it (CanRTSP).
-func rtspInput(track string) []string {
-	return []string{"-protocol_whitelist", "rtsp,rtp,tcp,udp",
+// rtspInput is how a camera is read over RTSP: one track of it, over the RTSP connection itself, with
+// look saying how much is looked at first (lookPicture, lookSound). A live camera sets its own pace, so
+// there is no -re. The address carries the login: it is an argument to the decoder, which runs as its
+// own user, so the image mounts /proc so that only root sees another user's arguments (boot.sh); it is
+// never logged (hideTokens), and the decoder answers only a Digest challenge with it (CanRTSP).
+func rtspInput(track string, look []string) []string {
+	return append([]string{"-protocol_whitelist", "rtsp,rtp,tcp,udp",
 		"-rtsp_transport", "tcp", "-allowed_media_types", track, "-timeout", "15000000",
-		"-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "500000", "-analyzeduration", "0"}
+		"-flags", "low_delay"}, look...)
 }
+
+// lookPicture keeps what ffmpeg reads while it looks at a stream. With nobuffer that is thrown away, and
+// when a keyframe was in it the picture waits for the next one: over 5 seconds on the doorbell of #1228.
+// What was kept is decoded at once, so the picture is no further behind. lookSound throws it away: sound
+// needs no keyframe.
+var (
+	lookPicture = []string{"-probesize", "500000", "-analyzeduration", "100000"}
+	lookSound   = []string{"-fflags", "nobuffer", "-probesize", "500000", "-analyzeduration", "0"}
+)
 
 // cameraRTSPArgs reads a camera's picture straight from its RTSP address: the video track alone, put into
 // w×h by filter (fitFilter, fillFilter) and made the page's pixels.
 func cameraRTSPArgs(addr string, w, h int, filter string) []string {
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-max_pixels", maxPixels}
-	a = append(a, rtspInput("video")...)
+	a = append(a, rtspInput("video", lookPicture)...)
 	a = append(a, "-threads", strconv.Itoa(threads(h)), "-i", addr,
 		"-map", "0:v:0", "-an", "-sn", "-dn",
 		"-vf", filter, "-fps_mode", "passthrough",
@@ -357,7 +366,7 @@ func cameraSoundRTSPArgs(addr string, picture bool) []string {
 	if picture {
 		tracks = "video+audio"
 	}
-	a = append(a, rtspInput(tracks)...)
+	a = append(a, rtspInput(tracks, lookSound)...)
 	a = append(a, "-i", addr,
 		"-map", "0:a:0", "-vn", "-sn", "-dn",
 		"-af", "aresample="+strconv.Itoa(soundRate)+":async=1",

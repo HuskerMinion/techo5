@@ -25,10 +25,11 @@ import (
 //
 // Snapshots keep coming, as they did before, until the stream's first frame: that can take seconds
 // (seventeen from cold has been seen) while Home Assistant starts the camera's stream. The first one
-// also gives the stream its shape; without one, the stream fills the panel with bars where its shape
-// does not. A camera that cannot stream, a decoder that is missing or refuses the stream (H.265, which
-// the image cannot decode; a stream over 1080p), and a stream that stalls all leave the page on
-// snapshots, and a camera whose stream failed is not tried again for a while.
+// also gives the stream its shape, kept for the camera's next view; without one, the stream fills the
+// panel with bars where its shape does not. A camera that cannot stream, a decoder that is missing or
+// refuses the stream (H.265, which the image cannot decode; a stream over 1080p), and a stream that
+// stalls all leave the page on snapshots, and a camera whose stream failed is not tried again for a
+// while.
 
 const (
 	// streamStart is how long the first frame of a stream may take: Home Assistant starts a camera's
@@ -41,9 +42,34 @@ const (
 	failedFor = 10 * time.Minute
 )
 
-// shapeWait is how long the stream waits for the first snapshot to learn its shape from; a variable for
-// the tests.
-var shapeWait = 5 * time.Second
+// shapeWait is how long the stream waits for the first snapshot to learn its shape from, and
+// shapeWaitRTSP the same for a camera read from its own address, whose picture is there in a moment
+// (#1228: a doorbell whose snapshots take longer than its stream was waited for every time). Variables
+// for the tests.
+var (
+	shapeWait     = 5 * time.Second
+	shapeWaitRTSP = time.Second
+)
+
+// shapes is each camera's shape by its last snapshot, under the Camera picture setting it was fitted
+// with, so that its next stream waits for none.
+var shapes = struct {
+	sync.Mutex
+	of map[[2]string]image.Point
+}{of: map[[2]string]image.Point{}}
+
+func shapeKnown(entity string) (image.Point, bool) {
+	shapes.Lock()
+	defer shapes.Unlock()
+	p, ok := shapes.of[[2]string{entity, CameraFit()}]
+	return p, ok
+}
+
+func shapeLearned(entity string, p image.Point) {
+	shapes.Lock()
+	defer shapes.Unlock()
+	shapes.of[[2]string{entity, CameraFit()}] = p
+}
 
 // viewPoll is how often a stream looks to see whether its view is still up.
 var viewPoll = 500 * time.Millisecond
@@ -120,6 +146,9 @@ func (f *Feature) streamFrames(ctx context.Context, entity string, gen uint64) b
 		told := false
 		for !streaming.Load() && f.viewUp(ctx, entity, gen) {
 			frame, err := f.snapshot(entity)
+			if err == nil {
+				shapeLearned(entity, frame.Bounds().Size()) // one too late for this stream is for the next
+			}
 			if streaming.Load() {
 				return
 			}
@@ -136,12 +165,20 @@ func (f *Feature) streamFrames(ctx context.Context, entity string, gen uint64) b
 		}
 	})
 	w, h := cameraFrameSize()
-	select {
-	case p := <-shape:
+	if p, ok := shapeKnown(entity); ok {
 		w, h = p.X, p.Y
-	case <-time.After(shapeWait):
-	case <-ctx.Done():
-		return true
+	} else {
+		wait := shapeWait
+		if rtsp {
+			wait = shapeWaitRTSP
+		}
+		select {
+		case p := <-shape:
+			w, h = p.X, p.Y
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return true
+		}
 	}
 	if !f.viewUp(ctx, entity, gen) {
 		return true // it ended while the stream waited for its shape: no decoder for a view that is gone

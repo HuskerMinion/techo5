@@ -64,6 +64,32 @@ func TestSkinSelectSavesByName(t *testing.T) {
 	}
 }
 
+// The settings sheet's list names None in the screen's language, and a tap on that word is None (#1229).
+func TestSkinNoneIsPickedInAnyLanguage(t *testing.T) {
+	useSkinHost(t)
+	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
+	d := &Display{}
+	for _, lang := range []string{"", "nl", "de", "fr"} {
+		if err := config.Set().Screen().Language(lang); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Screen().Skin(skins[1].value); err != nil {
+			t.Fatal(err)
+		}
+		p, ok := pickerFor("skin", sheetView{})
+		if !ok || len(p.opts) == 0 {
+			t.Fatal("no list of skins")
+		}
+		if lang == "nl" && p.opts[0] == "None" {
+			t.Fatal("the list is not in the screen's language, so this shows nothing")
+		}
+		d.tapOption("skin", "Skin", 0, p.opts[0])
+		if got := config.Get().Screen.Skin; got != skinNone {
+			t.Errorf("%q: %q tapped, the skin is %q", lang, p.opts[0], got)
+		}
+	}
+}
+
 // The E-ink filter of an add-on's pack is named only while the pack carries it, so the panel lays it
 // on when the pack comes after the first frame and takes it off when the pack goes or drops it.
 func TestAddonSkinFilterFollowsItsPack(t *testing.T) {
