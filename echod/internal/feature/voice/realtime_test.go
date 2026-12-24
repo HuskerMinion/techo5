@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -208,7 +209,13 @@ func TestARealtimeTurn(t *testing.T) {
 
 	pcm := []int16{1, 2, 3, 4, 5, 6}
 	s.events <- realtime.Event{Kind: realtime.Heard, Text: " what time is it "}
+	s.events <- realtime.Event{Kind: realtime.Saying, Text: "It is"}
+	evsBeforeAudio := g.waitPosted(t, evReplyProgress)
+	if got := evsBeforeAudio[len(evsBeforeAudio)-1].text; got != "It is" {
+		t.Fatalf("first transcript fragment: %q", got)
+	}
 	s.events <- realtime.Event{Kind: realtime.Audio, PCM: pcm, Rate: 24000}
+	s.events <- realtime.Event{Kind: realtime.Saying, Text: " noon."}
 	s.events <- realtime.Event{Kind: realtime.Said, Text: "It is noon. Anything else?"}
 	s.events <- realtime.Event{Kind: realtime.Done}
 	evs := g.waitPosted(t, evRunEnd)
@@ -217,7 +224,7 @@ func TestARealtimeTurn(t *testing.T) {
 		kinds = append(kinds, e.kind)
 	}
 	// A question at the end opens no listening: the next turn would not know what it was.
-	want := []eventKind{evHeard, evStreamAudio, evReplyText, evStreamEnd, evRunEnd}
+	want := []eventKind{evHeard, evReplyProgress, evStreamAudio, evReplyProgress, evReplyProgress, evReplyText, evStreamEnd, evRunEnd}
 	if len(kinds) != len(want) {
 		t.Fatalf("posted %v, want %v", kinds, want)
 	}
@@ -226,11 +233,12 @@ func TestARealtimeTurn(t *testing.T) {
 			t.Fatalf("posted %v, want %v", kinds, want)
 		}
 	}
-	if evs[0].text != "what time is it" || evs[2].text != "It is noon. Anything else?" {
+	if evs[0].text != "what time is it" || evs[3].text != "It is noon." ||
+		evs[4].text != "It is noon. Anything else?" || evs[5].text != "It is noon. Anything else?" {
 		t.Errorf("%+v", evs)
 	}
-	if got := binary.LittleEndian.Uint16(evs[1].audio); len(evs[1].audio) == 0 || got > 10 {
-		t.Errorf("audio not brought to the voice rate: %v", evs[1].audio)
+	if got := binary.LittleEndian.Uint16(evs[2].audio); len(evs[2].audio) == 0 || got > 10 {
+		t.Errorf("audio not brought to the voice rate: %v", evs[2].audio)
 	}
 
 	// Stopped: closed at once, and its time counted.
@@ -247,6 +255,126 @@ func TestARealtimeTurn(t *testing.T) {
 	_ = g.r.Start("")
 	if s2 := g.waitDial(t); s2 == s {
 		t.Fatal("the same session")
+	}
+}
+
+// The words of an answer reach the screen as they come, in the answer's phase only: not while the device
+// still thinks (they come with the change to replying), and never in a turn that listens or has ended.
+func TestRealtimeReplyProgress(t *testing.T) {
+	t.Cleanup(func() { spoken.Store(nil) })
+	var got []State
+	t.Cleanup(Changed.Listen(func(s State) { got = append(got, s) }))
+	every := progressEvery
+	progressEvery = 0
+	t.Cleanup(func() { progressEvery = every })
+	c := &conversation{phase: phaseListening}
+	say := func(text string) { c.turnEvent(event{kind: evReplyProgress, text: text}) }
+
+	say("left from before")
+	if c.shown.Reply != "" || len(got) != 0 {
+		t.Fatalf("a fragment while listening was shown: %+v", c.shown)
+	}
+
+	// The answer before this one was said whole, and its clock says so until this one's audio plays.
+	replyArrived(time.Now().Add(-time.Minute), true)
+	c.phase = phaseThinking
+	say("Grüße")
+	if c.shown.Reply != "Grüße" || len(got) != 0 {
+		t.Fatalf("while thinking: %+v, told %d times", c.shown, len(got))
+	}
+	if said := Spoken("Grüße", time.Now()); said > 0.5 {
+		t.Errorf("a new answer starts with %.2f of it said", said)
+	}
+
+	c.phase = phaseReplying
+	say("Grüße aus Deutschland. [whis")
+	say("Grüße aus Deutschland. [whispers]")
+	say("Grüße aus Deutschland. [whispers] Ja.")
+	if len(got) != 2 || got[0].Reply != "Grüße aus Deutschland." || got[1].Reply != "Grüße aus Deutschland. Ja." {
+		t.Fatalf("shown %+v", got)
+	}
+
+	// Pieces in quick succession are told together.
+	progressEvery = time.Hour
+	say("Grüße aus Deutschland. Ja. Bitte")
+	if c.shown.Reply != "Grüße aus Deutschland. Ja. Bitte" || len(got) != 2 {
+		t.Fatalf("%+v, told %d times", c.shown, len(got))
+	}
+
+	c.phase = phaseIdle
+	say("late fragment")
+	if c.shown.Reply != "Grüße aus Deutschland. Ja. Bitte" || len(got) != 2 {
+		t.Fatalf("a late fragment replaced the finished reply: %q", c.shown.Reply)
+	}
+}
+
+// The end of an answer's text comes before the end of its audio: the pages stay where the voice is.
+func TestTheWholeReplyKeepsTheClockOfItsWords(t *testing.T) {
+	t.Cleanup(func() { spoken.Store(nil) })
+	text := strings.Repeat("word ", 60)
+	c := thinkingTurn(t)
+	c.turnEvent(event{kind: evReplyProgress, text: text})
+	replyPlaying(time.Now(), 20, false)
+	c.turnEvent(event{kind: evReplyText, text: text, spoken: true})
+	if said := Spoken(text, time.Now()); said > 0.1 {
+		t.Errorf("%.2f of the answer said as its audio begins", said)
+	}
+}
+
+// What is said before a call and after it is one answer: the second does not take the first's place. Words
+// that come after the answer's end are neither shown nor put in front of the next answer.
+func TestRealtimeWordsAroundACall(t *testing.T) {
+	g := newRTRig(t)
+	_ = g.r.Start("")
+	s := g.waitDial(t)
+	for _, e := range []realtime.Event{
+		{Kind: realtime.Saying, Text: "Let me"},
+		{Kind: realtime.Said, Text: "Let me check."},
+		{Kind: realtime.Said, Text: "One moment."},
+		{Kind: realtime.Call, CallID: "a", Name: "HassTurnOn", Args: `{}`},
+		{Kind: realtime.Calls},
+		{Kind: realtime.Saying, Text: "It is"},
+		{Kind: realtime.Saying, Text: " on."},
+		{Kind: realtime.Done},
+		{Kind: realtime.Saying, Text: " late"},
+		{Kind: realtime.Audio, PCM: []int16{1, 2, 3}, Rate: 24000},
+	} {
+		s.events <- e
+	}
+	texts := func(evs []event) (out []string) {
+		for _, e := range evs {
+			if e.kind == evReplyProgress || e.kind == evReplyText {
+				out = append(out, e.text)
+			}
+		}
+		return out
+	}
+	want := []string{"Let me", "Let me check.", "Let me check. One moment.",
+		"Let me check. One moment. It is", "Let me check. One moment. It is on.", "Let me check. One moment. It is on."}
+	if got := texts(g.waitPosted(t, evStreamAudio)); !slices.Equal(got, want) {
+		t.Fatalf("posted %q, want %q", got, want)
+	}
+
+	if err := g.r.resume(g.r.generation()); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	g.posted = nil
+	g.mu.Unlock()
+	// Words of the last answer can still come while the device listens to the follow-up.
+	s.events <- realtime.Event{Kind: realtime.Saying, Text: " later"}
+	s.events <- realtime.Event{Kind: realtime.Said, Text: "It is on. late later"}
+	s.events <- realtime.Event{Kind: realtime.Audio, PCM: []int16{1, 2, 3}, Rate: 24000}
+	if got := texts(g.waitPosted(t, evStreamAudio)); len(got) != 0 {
+		t.Fatalf("late words posted %q", got)
+	}
+	if err := g.r.End(); err != nil {
+		t.Fatal(err)
+	}
+	s.events <- realtime.Event{Kind: realtime.Saying, Text: "Yes."}
+	s.events <- realtime.Event{Kind: realtime.Done}
+	if got := texts(g.waitPosted(t, evRunEnd)); !slices.Equal(got, []string{"Yes.", "Yes."}) {
+		t.Fatalf("the follow-up's answer posted %q", got)
 	}
 }
 

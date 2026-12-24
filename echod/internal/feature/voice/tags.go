@@ -47,3 +47,13 @@ func link(text string, s []int) bool {
 	end := strings.LastIndexByte(text[s[0]:s[1]], ']') + s[0] + 1
 	return end < len(text) && text[end] == '('
 }
+
+// withoutOpenTag is text still arriving, without a tag at its end that has not closed yet: "[whis" would
+// be on the screen until the rest of [whispers] came. A bracket too far back to be a tag is kept.
+func withoutOpenTag(text string) string {
+	open := strings.LastIndexByte(text, '[')
+	if open < 0 || strings.ContainsAny(text[open:], "]\n") || utf8.RuneCountInString(text[open+1:]) > 100 {
+		return text
+	}
+	return strings.TrimRight(text[:open], " \t")
+}

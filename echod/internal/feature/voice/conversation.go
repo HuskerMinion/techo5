@@ -81,6 +81,7 @@ const (
 	evStart          eventKind = iota // a wake word fired, or something asked for a turn
 	evHeard                           // Home Assistant has heard enough
 	evReplyText                       // a reply is coming
+	evReplyProgress                   // the words of a realtime answer so far (event.text)
 	evReplyURL                        // the reply can be fetched whole
 	evStreamStart                     // reply audio is about to arrive over the API
 	evStreamAudio                     // a chunk of it
@@ -178,8 +179,8 @@ type event struct {
 	gen    uint64
 	answer bool
 
-	// spoken is an evReplyText whose words have already been said: realtime voice has them only once
-	// the answer is over.
+	// spoken is an evReplyText whose audio has already been sent: realtime voice has the whole text only
+	// once the answer is over, the words before that coming as evReplyProgress.
 	spoken bool
 
 	// replyEnd is when the reply's or announcement's last speech left the speaker's queue (before
@@ -373,6 +374,9 @@ type conversation struct {
 	runURL string
 
 	reply reply
+
+	// progressAt is when words of a reply still being said were last told (evReplyProgress).
+	progressAt time.Time
 
 	// replies counts the replies spoken, to give each its id.
 	replies uint64
@@ -744,6 +748,11 @@ const postWait = 2 * time.Second
 // Phase is what it is doing, for anything outside that needs to know.
 func (c *conversation) Phase() phase { return phase(c.visible.Load()) }
 
+// progressEvery is the least time between two tellings of a reply's words so far: each lays the screen's
+// words out again, and is a message to every add-on given them, which one that falls behind is
+// disconnected over. A variable for the tests.
+var progressEvery = 150 * time.Millisecond
+
 // watchTick is how often the conversation checks for changes that have no event of their own,
 // including whether the microphones are held by a call, a camera talkback, or a mute (evWatch).
 // Because busyAt is only refreshed on this tick, a busy period can end up to one watchTick after it.
@@ -1008,6 +1017,31 @@ func (c *conversation) turnEvent(e event) {
 			c.think()
 		}
 
+	case evReplyProgress:
+		// The words of a realtime answer so far, while it is being said. Only the screen's and the
+		// add-ons': the log and the history have the answer whole (evReplyText). One that comes while
+		// the device listens is left from the turn before.
+		if c.phase != phaseThinking && c.phase != phaseReplying {
+			return
+		}
+		shown := withoutTags(withoutOpenTag(e.text))
+		if shown == "" || c.shown.Reply == shown {
+			return
+		}
+		if c.shown.Reply == "" {
+			// The clock is the answer before's until this one's audio plays, and has all of it said: a
+			// long answer would open on its last page.
+			replyArrived(time.Now(), false)
+		}
+		c.shown.Reply = shown
+		// Ahead of the audio they are kept for the change to replying that comes with it (enter). A
+		// provider can send dozens of pieces in a second: what is held back goes with the next one, or
+		// with the whole reply.
+		if now := time.Now(); c.phase == phaseReplying && now.Sub(c.progressAt) >= progressEvery {
+			c.progressAt = now
+			Changed.Emit(c.shown)
+		}
+
 	case evReplyText:
 		// The reply to a turn that has ended, one taken as a mistake say: its run is being stopped, and
 		// marking the player as sounding now would hold the music down with nothing to give it back.
@@ -1019,8 +1053,12 @@ func (c *conversation) turnEvent(e event) {
 		shown := withoutTags(e.text)
 		c.log.Replied(shown)
 		c.turn.Replying(shown)
+		// Words that came as they were said have their clock, and the audio of an answer that came
+		// quicker than it is said is still playing: ending the clock would turn to the last page.
+		if !e.spoken || c.shown.Reply == "" {
+			replyArrived(time.Now(), e.spoken)
+		}
 		c.shown.Reply = shown
-		replyArrived(time.Now(), e.spoken)
 		Changed.Emit(c.shown)
 		if c.phase == phaseListening {
 			c.think()

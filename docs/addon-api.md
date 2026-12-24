@@ -2318,7 +2318,8 @@ per reply. An add-on with `voice.events` alone is told a phase when it changes, 
 `replying` update with `"audio": true` when the reply is heard (an add-on that ignores unknown fields
 sees only a repeated `replying`). One with transcripts is told the turn's words so far with each phase
 and with `"audio": true`, and again when new words come within a phase (realtime voice can hear more
-than once); `idle` carries none, as the turn is over. The words are those the screen shows, at most
+than once, and sends its answer's `reply` so far several times a second while it is said, each one
+whole in place of the last); `idle` carries none, as the turn is over. The words are those the screen shows, at most
 1000 characters each. While the device's **Send voice text** switch is off, Home Assistant gets no
 words of a turn, and neither does any add-on: the phases (and `"audio": true`) still go.
 
