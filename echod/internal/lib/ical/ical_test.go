@@ -132,6 +132,69 @@ func TestMonthDayAndWeekday(t *testing.T) {
 	}
 }
 
+// BYSETPOS picks from the days the rest of a rule names, which is how Outlook and Nextcloud write the
+// second Tuesday of a month or its last weekday: COUNT counts only the days picked, and a rule that
+// picks none still ends.
+func TestBySetPos(t *testing.T) {
+	ics := cal(
+		ev("UID:t", "SUMMARY:Second Tuesday", "DTSTART:20260113T190000", "RRULE:FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2"),
+		ev("UID:p", "SUMMARY:Payday", "DTSTART:20260130T090000", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4"),
+		ev("UID:b", "SUMMARY:First and last", "DTSTART:20260102T090000", "RRULE:FREQ=MONTHLY;BYDAY=FR;BYSETPOS=1,-1;COUNT=4"),
+		ev("UID:y", "SUMMARY:Year", "DTSTART:20250105T090000", "RRULE:FREQ=YEARLY;BYMONTH=1,3;BYDAY=SU;BYSETPOS=-1"),
+		ev("UID:w", "SUMMARY:Week", "DTSTART:20260107T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=2;COUNT=3"),
+		ev("UID:n", "SUMMARY:Never", "DTSTART:20260107T090000", "RRULE:FREQ=WEEKLY;BYDAY=WE;BYSETPOS=2"),
+		ev("UID:a", "SUMMARY:All day", "DTSTART;VALUE=DATE:20260118", "EXDATE;VALUE=DATE:20260215", "RRULE:FREQ=MONTHLY;BYDAY=SU;BYSETPOS=3;COUNT=4"),
+	)
+	got := events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Second Tuesday", "01-13 02-10 03-10 04-14 05-12"},
+		{"Payday", "01-30 02-27 03-31 04-30"},
+		{"First and last", "01-02 01-30 02-06 02-27"},
+		{"Year", "03-29"},
+		{"Week", "01-07 01-14 01-21"},
+		{"Never", ""},
+		{"All day", "01-18 03-15 04-19"},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
+// A yearly rule that names no month takes its days from the whole year: 20MO is the twentieth Monday of
+// the year, as in RFC 5545's own example, and BYSETPOS counts over all twelve months.
+func TestYearlyWithoutMonth(t *testing.T) {
+	ics := cal(
+		ev("UID:n", "SUMMARY:20th Monday", "DTSTART:19970519T090000", "RRULE:FREQ=YEARLY;BYDAY=20MO"),
+		ev("UID:l", "SUMMARY:Last Sunday", "DTSTART:19971228T090000", "RRULE:FREQ=YEARLY;BYDAY=-1SU"),
+		ev("UID:p", "SUMMARY:100th weekday", "DTSTART:19970520T090000", "RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=100"),
+		ev("UID:m", "SUMMARY:Last 15th", "DTSTART:19971215T090000", "RRULE:FREQ=YEARLY;BYMONTHDAY=1,15;BYSETPOS=-1"),
+		ev("UID:f", "SUMMARY:Friday 13th", "DTSTART:19970613T090000", "RRULE:FREQ=YEARLY;BYDAY=FR;BYMONTHDAY=13"),
+		ev("UID:x", "SUMMARY:Never", "DTSTART:19970519T090000", "RRULE:FREQ=YEARLY;BYDAY=MO;BYSETPOS=54"),
+	)
+	got := events(t, ics, time.Date(1997, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2000, 1, 1, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("2006-01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"20th Monday", "1997-05-19 1998-05-18 1999-05-17"},
+		{"Last Sunday", "1997-12-28 1998-12-27 1999-12-26"},
+		{"100th weekday", "1997-05-20 1998-05-20 1999-05-20"},
+		{"Last 15th", "1997-12-15 1998-12-15 1999-12-15"},
+		{"Friday 13th", "1997-06-13 1998-02-13 1998-03-13 1998-11-13 1999-08-13"},
+		{"Never", ""},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
 // A daily rule with BYDAY happens only on those days, as Thunderbird writes "every weekday": COUNT counts
 // only the days that happen, INTERVAL steps before the days are picked, and a rule none of whose
 // steps fall on its days still ends.
