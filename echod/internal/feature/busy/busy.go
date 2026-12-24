@@ -1,6 +1,6 @@
 // Package busy keeps a marker saying the device is in the middle of something a reboot would cut off,
 // for the boot script's loops that reboot on their own (etc/techo5/boot.sh): the network keeper of
-// every device with a screen, which reboots after 15 minutes without a network, and the kernel loop of
+// every device with a screen (but the Panel app), which reboots after 15 minutes without a network, and the kernel loop of
 // the boards on TECHO5's own kernel, which reboots into a new kernel or to use up a try of its trial.
 //
 // The marker is Path, written while the device is busy and removed when it is not. Its first lines
