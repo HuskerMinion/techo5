@@ -946,3 +946,31 @@ func TestMakeRoomCanceledKeepsOtherSlot(t *testing.T) {
 		t.Errorf("a canceled update fetched: %d requests", n)
 	}
 }
+
+// The refusal for an old boot_b names the tool that takes this board: update-boot.py takes only some.
+func TestANewBootBPerBoard(t *testing.T) {
+	set(t, &inPlaceSuffix, inPlaceSuffix)
+	set(t, &withClock, false)
+	for _, test := range []struct {
+		suffix string
+		clock  bool
+		want   string
+	}{
+		{"-cannoli", false, "update-boot.py"},
+		{"-brownie", false, "update-boot.py"},
+		{"-brownie", true, "install-ganache.py"},
+		{"-laser", false, "install-laser.py"},
+		{"-crumpet", false, "install-crumpet.py"},
+		{"-churro", false, "open an issue"},
+	} {
+		inPlaceSuffix, withClock = test.suffix, test.clock
+		got := needsNewBootB().Error()
+		if !strings.Contains(got, test.want) || (test.want != "update-boot.py" && strings.Contains(got, "update-boot")) {
+			t.Errorf("%s, clock %v: %q, want %s", test.suffix, test.clock, got, test.want)
+		}
+		if offers := strings.Contains(got, "volumes of their own"); offers != (test.suffix == "-cannoli" || test.suffix == "-brownie") {
+			t.Errorf("%s: offers volumes %v: %q", test.suffix, offers, got)
+		}
+		t.Log(got)
+	}
+}

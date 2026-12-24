@@ -89,6 +89,13 @@ type boardGuide struct {
 	doc        string
 	inPlace    string
 	techo5Only string
+
+	// newBootB is how this board gets a newer boot_b where tools/update-boot.py does not make one: it
+	// takes only some of the boards. Empty where it does.
+	newBootB string
+
+	// oneCopy is set on a board with no TECHO5-only layout to offer: slots on volumes of their own.
+	oneCopy bool
 }
 
 func (g boardGuide) volumes() string {
@@ -106,12 +113,24 @@ var (
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
 	}
+	// ganacheGuide: the Echo Dot 4th gen with clock runs the build and root filesystem of the one without,
+	// but its boot_b comes from an installer of its own.
+	ganacheGuide = boardGuide{
+		doc:        "docs/install-ganache.md",
+		inPlace:    "Updates",
+		techo5Only: "TECHO5 only",
+		newBootB: "run tools/install-ganache.py in techo5-dot again, with the USB wires connected " +
+			"(docs/dot4-details.md, \"Update a Dot installed before in-place updates\")",
+	}
 	// laserGuide: the Echo 4th gen installs as the Echo Dot 4th gen does, Fire OS kept in slot A and the
 	// store on userdata, under a guide of its own in techo5-dot.
 	laserGuide = boardGuide{
 		doc:        "docs/install-laser.md",
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
+		newBootB: "run tools/install-laser.py in techo5-dot again, with the USB wires connected " +
+			"(docs/install-laser.md, \"Updates with Fire OS kept (in place)\")",
+		oneCopy: true,
 	}
 	// crumpetGuide: the Echo Dot 3rd gen's 2019 refresh keeps Fire OS in slot A and has its store on the
 	// volume of Fire OS's other system slot, which holds one of ours whole.
@@ -119,11 +138,14 @@ var (
 		doc:        "docs/install-crumpet.md",
 		inPlace:    "Updates",
 		techo5Only: "Room for updates",
+		newBootB: "run tools/install-crumpet.py in techo5-dot again, with the USB wires connected " +
+			"(docs/install-crumpet.md). It installs the Dot afresh, so its settings and Wi-Fi are erased",
+		oneCopy: true,
 	}
 	// churroGuide: the Echo Pop installs with its slots on volumes of their own (userdata and system_b),
-	// so its updates go to the other slot; an in-place install waits on the ramdisk side (slotctl
-	// inplace-apply on boot_b, /run/techo5/inplace), and until then stops at the check for it
-	// (installInPlace).
+	// so its updates go to the other slot. No ramdisk of its own finishes an in-place install yet
+	// (slotctl inplace-apply on boot_b, /run/techo5/inplace), so one stops at the check for it, and there
+	// is no newer boot_b to send anybody to (needsNewBootB).
 	churroGuide = boardGuide{
 		doc:        "docs/install-churro.md",
 		inPlace:    "in place",
@@ -135,6 +157,9 @@ var (
 func inPlaceGuide() boardGuide {
 	switch inPlaceSuffix {
 	case "-brownie":
+		if withClock {
+			return ganacheGuide
+		}
 		return brownieGuide
 	case "-churro":
 		return churroGuide
@@ -144,6 +169,29 @@ func inPlaceGuide() boardGuide {
 		return laserGuide
 	}
 	return cannoliGuide
+}
+
+// withClock is whether an Echo Dot 4th gen's build runs on the one with a clock (inplace_brownie_linux.go).
+var withClock bool
+
+// needsNewBootB is the refusal of an in-place update on a device whose boot_b cannot finish one. It names
+// what this board's owner can do about it.
+func needsNewBootB() error {
+	g := inPlaceGuide()
+	if inPlaceSuffix == "-churro" {
+		return errors.New("update: there is no room for this update beside the running TECHO5, and an Echo Pop " +
+			"cannot replace the running one yet. Please open an issue in techo5-dot with this message")
+	}
+	how := g.newBootB
+	if how == "" {
+		how = fmt.Sprintf("run python3 tools/update-boot.py --serial <serial> --address <address> in techo5-dot "+
+			"(%s, %q)", g.doc, g.inPlace)
+	}
+	if !g.oneCopy {
+		how += fmt.Sprintf(". Or give the slots volumes of their own (%s)", g.volumes())
+	}
+	return fmt.Errorf("update: the rescue system in this device's boot_b is too old to finish this update. "+
+		"To update it, %s", how)
 }
 
 // storeRoot is the directory with the store's slots: /store/techo5 where the ramdisk binds the
@@ -315,10 +363,7 @@ func installPlan(tar string) (slotPlan, int64, error) {
 // Nothing of the running slot is touched; the reboot is what replaces it.
 func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(string)) error {
 	if _, err := os.Stat(inPlaceFlag); err != nil {
-		g := inPlaceGuide()
-		return fmt.Errorf("update: this device's boot_b ramdisk cannot finish an in-place update yet; "+
-			"update it first (python3 tools/update-boot.py --serial <serial> --address <address> in techo5-dot; "+
-			"%s, %q), or give the slots volumes of their own (%s)", g.doc, g.inPlace, g.volumes())
+		return needsNewBootB()
 	}
 	root := storeRoot()
 	// The ramdisk measures what emptying the running slot frees by its names (slotctl slot_bytes), which

@@ -48,7 +48,9 @@ func TestLaserInPlaceDefaults(t *testing.T) {
 		!strings.Contains(err.Error(), "boot_b") ||
 		!strings.Contains(err.Error(), "docs/install-laser.md") ||
 		!strings.Contains(err.Error(), "Updates with Fire OS kept (in place)") ||
-		!strings.Contains(err.Error(), "\"TECHO5 only\"") ||
+		!strings.Contains(err.Error(), "tools/install-laser.py") ||
+		strings.Contains(err.Error(), "update-boot") ||
+		strings.Contains(err.Error(), "TECHO5 only") ||
 		strings.Contains(err.Error(), "cannoli") ||
 		strings.Contains(err.Error(), "brownie") {
 		t.Errorf("laser missing ramdisk flag error: %v", err)

@@ -837,6 +837,11 @@ class SimulatedTWRP(unittest.TestCase):
             self.assertIsNotNone(ready, remote)
             self.assertTrue(ready(), remote)
 
+    def test_a_missing_ssh_key_file_is_said_plainly(self):
+        missing = os.path.join(self.tmp, 'no-such.pub')
+        out, err = self.install(self.unit(), '--ssh-key', missing, *self.mainline_args())
+        self.assertIn('nothing at %s' % missing, str(err))
+
     def test_wifi_added_to_saved_networks(self):
         u = self.unit()
         conf = 'data/techo5/techo5-linux/wpa_supplicant.conf'
