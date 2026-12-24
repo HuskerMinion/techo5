@@ -2389,6 +2389,9 @@ does not allow `screen.hold` or `panel.take`. At night its page lifts the red ni
 somebody asked for](#screenopen-screenclose) does, and the night takes the screen back by its usual rules. A
 touch before a new answer does not count for its `answer.call`.
 
+A [command the voice assistant calls](#commands-for-the-voice-assistant) is no answer and no touch: the page
+it opens is an ordinary one, also after an answer, and `answer.call` still waits for a touch.
+
 ### answer.call
 
 ```json
