@@ -3430,6 +3430,37 @@ def test_vsel_pin(ktree: Path, patched: Path) -> None:
         print("PASS: %s GPIO 34 pin state on the SYM827 node (real trees)" % board)
 
 
+def test_button_pulls(ktree: Path, patched: Path) -> None:
+    """checkers and crown: the button and mute latch pins that have a pull register of their own (spec_pupd in
+    pinctrl-mt8163.c) are set to pull-up with R1 R0 = 0 1, on the real trees. There bias-disable takes the pull
+    away (checkers' mute button then gave no interrupt), and a bare bias-pull-up leaves R1 R0 as the
+    bootloader set them."""
+    pack = load_module("mt8163_pack_pulls", HERE / "pack.py")
+    chk = load_module("mt8163_check_boot_pulls", HERE / "check-boot.py")
+    drv = (patched / "drivers/pinctrl/mediatek/pinctrl-mt8163.c").read_text()
+    spec = {int(n) for n in re.findall(r"MTK_PIN_PUPD_SPEC_SR\((\d+),", drv)}
+    assert {36, 37, 47, 48, 142} <= spec
+    bindings = (ktree / "include/dt-bindings/pinctrl/mt65xx.h").read_text()
+    r1r0_01 = int(re.search(r"#define MTK_PUPD_SET_R1R0_01\s+(\d+)", bindings).group(1))
+    for board in ("checkers", "crown"):
+        dtb = compile_board_trees(ktree, patched, board)
+        if dtb is None:
+            print("SKIP: button pin pulls on the real trees (no cpp or dtc on this host)")
+            return
+        for idx, blob in enumerate(pack.split_fdt_blobs(dtb)):
+            fdt = chk.parse_fdt_props(blob)
+            pio = chk.pin_controllers(fdt)[0]
+            for pin in (36, 37, 47, 48, 142):
+                uses = chk.pin_state_uses(fdt, pio, pin)
+                if pin == 142 and not uses and fdt["/"]["version"] == b"proto\0":
+                    continue  # the checkers proto board has no lens cover
+                assert len(uses) == 1, (board, idx, pin, uses)
+                props = fdt[uses[0][2]]
+                assert props.get("bias-pull-up") == struct.pack(">I", r1r0_01) and "bias-disable" not in props \
+                    and "bias-pull-down" not in props and "input-enable" in props, (board, idx, pin, props)
+    print("PASS: checkers and crown button and mute latch pins pulled up, R1 R0 = 0 1 (real trees)")
+
+
 def test_pin_report(patched: Path) -> None:
     """The checkers trial kernels and the Spot's diagnostic kernel (DIAG=1) log what GPIO34/35 and the SYM827
     are set to (patch 0120, read only). The Spot's release kernel is built without the patch, and no release
@@ -3541,6 +3572,7 @@ def main() -> int:
         test_checkers_mute_latch(ktree, patched)
         test_checkers_display_start(ktree, patched)
         test_vsel_pin(ktree, patched)
+        test_button_pulls(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
