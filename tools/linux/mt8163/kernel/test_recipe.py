@@ -1423,7 +1423,7 @@ def test_rook_system_build() -> None:
         assert "system-mode" not in crb and crb["board"][1] == b"cronos\n"
 
         # The release ramdisk (step 5): system_release_ramdisk for cronos, checkers, crown and rook alike, with /board naming the
-        # board; crown keeps an empty one. The function itself, run for the three boards.
+        # board. The function itself, run for the four boards.
         rel_fn = bsh[bsh.index("cpio_gz() {"):bsh.index("# 1. Kernel source")]
 
         def release_rd(board):
@@ -1437,7 +1437,7 @@ def test_rook_system_build() -> None:
             return chk_boot.cpio_entries(cpio)
 
         rel_init = (HERE / "sysinit" / "init").read_bytes()
-        for board in ("rook", "cronos", "checkers"):
+        for board in ("rook", "cronos", "checkers", "crown"):
             rel = release_rd(board)
             assert sorted(rel) == sorted(chk_boot.SYSTEM_RELEASE_ENTRIES), (board, sorted(rel))
             assert rel["board"][1] == board.encode() + b"\n" and rel["init"][1] == rel_init

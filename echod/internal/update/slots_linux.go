@@ -132,8 +132,8 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	}
 	// A kernel on trial (athena, update/kernel) has its tries to use first: a new slot on trial with it
 	// would share its boots, and a bad kernel would take the slot down with it.
-	if !pair && (layout.Board == rookBoard || layout.Checkers()) && kernel.OnTrial(kernel.Default) {
-		// A Spot or a 1st gen Show 5 on 4.9 has a kernel trial only from the 6.18 installer, cut off after it seeded one. The trial
+	if !pair && movedByInstaller(layout.Board) && kernel.OnTrial(kernel.Default) {
+		// A Spot, a 1st gen Show 5 or a 1st gen Show 8 on 4.9 has a kernel trial only from the 6.18 installer, cut off after it seeded one. The trial
 		// never settles here, and the 2nd gen Show 5's restore --to-6.18 below is no command of theirs.
 		return fmt.Errorf("update: a move to 6.18 was begun and not finished; run the Linux 6.18 installer from a computer with --abort to stay on 4.9, and then once more without it if you want 6.18; %s waits until then", m.Version)
 	}
@@ -294,6 +294,12 @@ var runningKernel = func() string {
 var runningBuild = func() string {
 	b, _ := os.ReadFile("/proc/sys/kernel/version")
 	return string(bytes.TrimSpace(b))
+}
+
+// movedByInstaller is whether only the installer on a computer moves this board from 4.9 to 6.18: every
+// board of the 6.18 pair but the 2nd gen Show 5, which has restore --to-6.18 of its own.
+func movedByInstaller(board string) bool {
+	return board == rookBoard || board == "checkers" || board == "crown"
 }
 
 // rookBoard is the Echo Spot's name in layout.Board.
