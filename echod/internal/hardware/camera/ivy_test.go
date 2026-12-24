@@ -685,6 +685,57 @@ func TestIvyFaultDuringADeliberateStop(t *testing.T) {
 	}
 }
 
+// What the camera's own network stream leans on (feature/camstream): two viewers on one start, every
+// frame handed on, the black one last when it is held off, nothing for a viewer who comes meanwhile,
+// pictures again after it, and the power off behind the last of them.
+func TestIvyFeedsAStream(t *testing.T) {
+	for _, what := range []string{"shutter", "switch"} {
+		t.Run(what, func(t *testing.T) {
+			s := newIvySim(t)
+			c, first := s.viewer(t)
+			second, err := c.Acquire()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var newest atomic.Pointer[Frame]
+			defer c.Frames.Listen(func(f *Frame) { newest.Store(f) })()
+			picture := func() bool { f := newest.Load(); return f != nil && !f.Blank() }
+			eventually(t, "a picture", picture)
+			if b := newest.Load().Image().Bounds(); b.Dx() != 800 || b.Dy() != 600 {
+				t.Errorf("a picture of %v", b)
+			}
+			hold := &s.covered
+			if what == "switch" {
+				hold = &s.muted
+			}
+			hold.Store(true)
+			eventually(t, "black, with the power off", func() bool {
+				return newest.Load().Blank() && !s.running() && s.did("off") == 1
+			})
+			time.Sleep(100 * time.Millisecond)
+			if !newest.Load().Blank() || s.did("power") != 1 {
+				t.Error("a picture or the power while held off")
+			}
+			if release, err := c.Acquire(); err == nil {
+				release()
+				t.Error("a viewer let in while held off")
+			}
+			hold.Store(false)
+			eventually(t, "a picture again", picture)
+			first()
+			c.mu.Lock()
+			users := c.users
+			c.mu.Unlock()
+			if users != 1 || !c.Running() {
+				t.Errorf("%d users after one left, running %t", users, c.Running())
+			}
+			second()
+			c.idleStop()
+			eventually(t, "off", func() bool { return !c.Running() && !s.running() && s.did("power") == 2 && s.did("off") == 2 })
+		})
+	}
+}
+
 func TestIvyExposureStaysInItsLimits(t *testing.T) {
 	s := newIvySim(t)
 	d, err := open()
