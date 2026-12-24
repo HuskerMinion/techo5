@@ -110,9 +110,9 @@ func unlabeledMP3(body *bufio.Reader, contentType string) bool {
 }
 
 // id3Most is the largest ID3 tag skipped at a stream's start. A station's tag is a title and maybe a
-// small picture; the size field can claim a quarter of a gigabyte, which the decoder's own skipping
-// would allocate whole, on a device with one gigabyte.
-const id3Most = 1 << 20
+// small picture, but a song's can hold a cover of several megabytes. The size field can claim a quarter
+// of a gigabyte, which the decoder's own skipping would allocate whole, on a device with one gigabyte.
+const id3Most = 16 << 20
 
 // skipID3 steps over an ID3v2 tag at the start of body, refusing one larger than id3Most.
 func skipID3(body *bufio.Reader) error {
