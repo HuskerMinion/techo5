@@ -125,6 +125,9 @@ type BarItem struct {
 type grid struct{ width, height, columns, rows int }
 
 func (g grid) String() string {
+	if dpi := screenDPI(); dpi > 0 {
+		return fmt.Sprintf("%dx%d %dx%d %ddpi standard", g.width, g.height, g.columns, g.rows, dpi)
+	}
 	return fmt.Sprintf("%dx%d %dx%d standard", g.width, g.height, g.columns, g.rows)
 }
 
