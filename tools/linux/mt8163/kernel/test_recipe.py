@@ -3270,10 +3270,37 @@ def test_checkers_trial_patches(ktree: Path) -> None:
         assert tree(root) == release
 
 
+def test_crown_patches(ktree: Path) -> None:
+    """crown: its own patch list applies without fuzz (it has some of checkers's patches without the others) and
+    carries the microphone fix, with no line-out change and no trial code."""
+    bsh = (HERE / "build.sh").read_text()
+    pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "k"
+        modified, created = set(), set()
+        for p in sorted((HERE / "patches").glob("*.patch")):
+            mod, crt = parse_patch_targets(p.read_text())
+            modified.update(mod)
+            created.update(crt)
+        for rel in modified - created:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ktree / rel, root / rel)
+        code = 'for p in "${PATCHES[@]}"; do patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"; done\n'
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + code], capture_output=True, text=True,
+                           env={"HERE": str(HERE), "BOARD": "crown", "KTREE": str(root), "PATH": os.environ["PATH"]})
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        show = (root / "sound/soc/mediatek/mt8163/mt8163-amzn-show.c").read_text()
+        assert "mt8163_show_set_mic(priv, action == UNGATED, " in show
+        assert '"gpio-privacy-state" : "gating-state"' in (root / "drivers/misc/amazon_gating.c").read_text()
+        assert LINEOUT_PROP not in (root / "sound/soc/codecs/rt5616.c").read_text()
+        assert not (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
+    print("PASS: crown's own patch list applies, with the microphone fix")
+
+
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
     -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
-    # build.sh: only checkers gets the patch, so no other board's build id changes
+    # build.sh: only checkers gets the line-out patch, so no other board's build id changes
     bsh = (HERE / "build.sh").read_text()
     pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
     for board, diag, has in (("checkers", "0", True), ("checkers", "1", True), ("cronos", "0", False),
@@ -3281,7 +3308,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
         got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
                              check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
         for num in ("0130-", "0131-", "0133-", "0134-"):
-            assert any(n.startswith(num) for n in got.stdout.split()) == has, (num, board, diag, got.stdout)
+            want = has or (board == "crown" and num == "0131-")
+            assert any(n.startswith(num) for n in got.stdout.split()) == want, (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
     probe = c_function(src, "rt5616_i2c_probe")
@@ -3499,7 +3527,8 @@ def test_pin_report(patched: Path) -> None:
         got = r.stdout.split()
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
-        assert {n[:4] for n in got if n.startswith("013")} == ({"0130", "0131", "0133", "0134"} if board == "checkers" else set()), (board, got)
+        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131"}}.get(board, set())
+        assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
     for board, screen, want in (("rook", "1", ["0120", "0133", "0134", "0135", "0140"]), ("rook", "0", []),
@@ -3568,6 +3597,7 @@ def main() -> int:
         test_pack_and_checks(ktree, patched)
         test_show_amp(ktree, patched)
         test_checkers_lineout(ktree, patched)
+        test_crown_patches(ktree)
         test_checkers_trial_patches(ktree)
         test_checkers_mute_latch(ktree, patched)
         test_checkers_display_start(ktree, patched)
