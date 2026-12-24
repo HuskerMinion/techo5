@@ -227,6 +227,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	}
 	if want && mode == config.DashboardDrawn {
 		s.drawn = f.Drawn(d.r.w)
+		s.picFx = pageFx(s.drawn, s.weather, s.now)
 		s.dashTiles = config.Get().Dashboard.Tiles
 		s.dashLayout = config.Get().Dashboard.Layout
 		d.mu.Lock()
@@ -573,6 +574,7 @@ func (r *renderer) drawnDashboard(s scene) {
 			r.pressTile(r.palette(s.drawn.Theme)) // under a sheet a finger is on the sheet
 		}
 		r.dashHandle(s)
+		r.picturesSettle(r.press.on)
 		r.drawNowPlayingTimers(timers)
 	}
 	r.colorSheet(s.dashColor, s.drawn.Theme)

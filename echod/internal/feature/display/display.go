@@ -490,8 +490,11 @@ type Display struct {
 	clockDrawn   string
 	clockDrawnAt time.Time
 	clockCalm    bool
-	calmNext     time.Duration
-	poked        bool
+	// picWholeAt is the second the page was last drawn whole in: the weather over a dashboard's picture
+	// moves alone until it is over (picture_weather.go).
+	picWholeAt int64
+	calmNext   time.Duration
+	poked      bool
 	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
 	clockKey   string
 	clockKeyAt int64
@@ -4081,6 +4084,16 @@ func (d *Display) frame() (next time.Duration) {
 			return d.calmNext
 		}
 	}
+	// A dashboard's picture with the weather over it, and nothing woke the loop: only that moves, until the
+	// second is over and the page is drawn whole again.
+	if s.showDash && !d.poked && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+		if err := d.dev.Present(); err != nil {
+			slog.Warn("presenting the frame failed", "err", err)
+		}
+		d.answerShots()
+		return skyPace(artFxFrame, time.Since(began))
+	}
+	d.picWholeAt = now.Unix()
 	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
 	if !d.r.plainDrawn {
@@ -4129,6 +4142,9 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // a frame wakes it as it arrives
 	}
 	if s.showDash {
+		if d.r.picSky.moving {
+			return skyPace(artFxFrame, time.Since(began))
+		}
 		if len(nowPlayingTimers(s)) > 0 {
 			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
 		}

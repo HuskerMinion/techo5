@@ -53,6 +53,8 @@ type paint struct {
 
 	// glass holds what is behind a raindrop on the glass while it is drawn (weatherfx_glass.go).
 	glass []uint8
+	// picSky is the weather over the pictures of a drawn dashboard (picture_weather.go).
+	picSky picWeather
 	// onBackdrop is drawing the cards that sit on the backdrop, between frostBegin and frostEnd, and
 	// frostPix the backdrop's blur, which they show when the skin's cards are frosted (skin_frost.go).
 	onBackdrop bool

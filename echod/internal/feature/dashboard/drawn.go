@@ -219,6 +219,20 @@ type Picture struct {
 	// Elements are a picture-elements card's: places on the picture, each a tap of its own, some
 	// showing an entity. A picture with them is drawn whole, so they stay where they were put.
 	Elements []Element
+	// Weather is the card asking for the weather's rain or snow over its picture (techo5_weather).
+	Weather bool
+}
+
+// Weather is whether a picture on the page asks for the weather over it.
+func (v Drawn) Weather() bool {
+	for _, s := range v.Sections {
+		for _, b := range s.Blocks {
+			if b.Picture != nil && b.Picture.Weather {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Element is one of a picture-elements card's elements, placed as its style places it in Home
