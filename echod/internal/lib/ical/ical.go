@@ -259,17 +259,6 @@ func when(p prop) (time.Time, bool) {
 	return t, false
 }
 
-// windowsZones is Outlook's names for the zones it is most likely to send.
-var windowsZones = map[string]string{
-	"Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
-	"Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
-	"Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage",
-	"Hawaiian Standard Time": "Pacific/Honolulu", "Atlantic Standard Time": "America/Halifax",
-	"GMT Standard Time": "Europe/London", "W. Europe Standard Time": "Europe/Berlin",
-	"Romance Standard Time": "Europe/Paris", "Central Europe Standard Time": "Europe/Budapest",
-	"UTC": "UTC",
-}
-
 func zone(name string) *time.Location {
 	name = strings.Trim(name, `"`)
 	if l, err := time.LoadLocation(name); err == nil {
