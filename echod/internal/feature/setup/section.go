@@ -41,7 +41,7 @@ var sectionFor = map[string]string{
 	"photos-remove": "photos",
 	"babylink":      "baby", "babylight": "baby",
 	"screenkey":      "screenpage",
-	"update-install": "updates", "update-check": "updates", "update-auto": "updates",
+	"update-install": "updates", "update-check": "updates", "update-auto": "updates", "update-source": "updates",
 	"fsck-next": "storage", "fsck-cancel": "storage", "fsck-reboot": "storage",
 	"addon-install": "addons", "addon-update": "addons", "addon-start": "addons", "addon-stop": "addons",
 	"addon-release": "addons", "addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons", "addon-library": "addons",

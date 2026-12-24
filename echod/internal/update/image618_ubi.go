@@ -122,6 +122,7 @@ func writeBProgress(path string, b Binary, lebs int) error {
 // than the range asked for is errBadResume, and one that sends the whole file when a range was asked for is
 // accepted only when from is 0. The watchdog drops a connection that has gone quiet for stallTimeout.
 func rangeBody(ctx context.Context, b Binary, from int64) (io.ReadCloser, error) {
+	src := sourceOf(ctx, b.URL) // a failure from here on is the update source's, when b is a file of one
 	ctx, cancel := context.WithCancelCause(ctx)
 	dog := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.URL, nil)
@@ -133,10 +134,10 @@ func rangeBody(ctx context.Context, b Binary, from int64) (io.ReadCloser, error)
 	if from > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", from))
 	}
-	resp, err := client.Do(req)
+	resp, err := clientAt(ctx, b.URL).Do(req)
 	if err != nil {
 		dog.Stop()
-		err = stalled(ctx, fmt.Errorf("update: fetching %s: %w", b.URL, err))
+		err = fromSource(src, stalled(ctx, fmt.Errorf("update: fetching %s: %w", b.URL, err)))
 		cancel(nil)
 		return nil, err
 	}
@@ -144,7 +145,7 @@ func rangeBody(ctx context.Context, b Binary, from int64) (io.ReadCloser, error)
 		resp.Body.Close()
 		dog.Stop()
 		cancel(nil)
-		return nil, err
+		return nil, fromSource(src, err)
 	}
 	switch code := resp.StatusCode; {
 	case code == http.StatusPartialContent && from > 0:
@@ -165,7 +166,7 @@ func rangeBody(ctx context.Context, b Binary, from int64) (io.ReadCloser, error)
 	default:
 		return fail(unwrittenError{final(fmt.Errorf("update: fetching %s: %s", b.URL, resp.Status))})
 	}
-	return &watched{ReadCloser: resp.Body, dog: dog, cancel: cancel, ctx: ctx}, nil
+	return &watched{ReadCloser: resp.Body, dog: dog, cancel: cancel, ctx: ctx, src: src}, nil
 }
 
 // watched feeds the stall watchdog as bytes arrive and releases the request when closed.
@@ -174,6 +175,7 @@ type watched struct {
 	dog    *time.Timer
 	cancel context.CancelCauseFunc
 	ctx    context.Context
+	src    string // the update source it comes from, or empty
 }
 
 func (w *watched) Read(p []byte) (int, error) {
@@ -182,7 +184,7 @@ func (w *watched) Read(p []byte) (int, error) {
 		w.dog.Reset(stallTimeout)
 	}
 	if err != nil && err != io.EOF {
-		err = stalled(w.ctx, err)
+		err = fromSource(w.src, stalled(w.ctx, err))
 	}
 	return n, err
 }

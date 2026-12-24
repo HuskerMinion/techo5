@@ -528,6 +528,9 @@ func KeepOwn(c *Config, from Config) {
 	// A release held back by Roll back is this device's too: a file from one that rolled back would
 	// keep another from updating, and an older file would undo the hold and reinstall that release.
 	c.Update.HeldBack = from.Update.HeldBack
+	// Where a device looks for its updates is its own network's: a file from one house must not aim
+	// another at a folder that is not there, nor take it off the folder it uses.
+	c.Update.Source = from.Update.Source
 }
 
 // scheme finds an address in a setting.

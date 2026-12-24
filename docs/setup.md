@@ -3431,6 +3431,43 @@ leaves the one in use as it is.
   unencrypted. Set the first certificate with the Home Assistant action, or over the VPN. The key is stored on the device only (0600), is never shown, logged or returned,
   and a reset removes it. Writes: one small file per renewal, a few KB.
 
+### Updating from your own network
+
+A device you keep off the internet can get its updates from a folder on your own network. Home Assistant's
+update card and its Install button work as before.
+
+1. On a computer that is online, copy a release into a folder:
+
+   ```
+   tools/mirror-release.sh v1.6.73 /srv/www/techo5
+   ```
+
+   For an Echo Spot or an Echo Dot, add its repository at the end: `HuskerMinion/techo5-spot` or
+   `HuskerMinion/techo5-dot`.
+2. Serve that folder with any web server, such as nginx.
+3. On the setup page, under **Updates**, type its address in **Update from**, for example
+   `http://nas.local/techo5/`, and save.
+
+For the next release, run the script again into the same folder. Leave **Update from** empty to go back to
+GitHub.
+
+While a folder is set, the device doesn't ask GitHub for updates, also when the folder can't be reached: the
+card then says *Can't reach the update source*. The stable and dev channels don't apply.
+
+The folder can't change what gets installed. The device checks the release's signature, and every file
+against it, just as it does for GitHub. An older release is still refused.
+
+| Good to know | |
+| --- | --- |
+| The address | Starts with `http://` or `https://`, with no login, `?` or `#` in it |
+| `https://` with your own certificate authority | Works once you have added it (see "Home Assistant on HTTPS with its own certificate" in [getting-started.md](getting-started.md)) |
+| Redirects | Only within the folder's own host |
+| A web server that can't send part of a file, such as `python3 -m http.server` | Works, but the device downloads the whole release each time, and starts again after a break |
+| A release copied long ago | Can have run out, and is then not offered: copy the newest one |
+| A reset for someone else | Empties the field |
+| A settings file | Doesn't carry it |
+| The Panel app | Doesn't have the field: the app updates itself |
+
 ## 10. Saving the settings
 
 On the setup page, **System**, **Download settings** saves everything the device is set to as a
@@ -3456,7 +3493,7 @@ Bluetooth proxy, video and the addresses allowed to send it video, the diagnosti
 In, sending the room to Home Assistant's wake word engine (streaming or confirming), keeping wake
 word clips and recordings, presence and gestures, the remote API, camera streaming and its login, the
 ambient noise sensor, the clap gesture, nearest device answers, hold on the clock, the update channel
-and automatic updates, live camera video, and a choice of no wake word all stay as they are, and so do its
+and where it updates from, and automatic updates, live camera video, and a choice of no wake word all stay as they are, and so do its
 paired Bluetooth speaker, its amplifier's gain and anything it is in the middle of (a snooze, a
 timer). Wi-Fi networks, SSH keys and a fixed address are not part of the settings and are never in
 the file.

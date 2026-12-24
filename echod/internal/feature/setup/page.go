@@ -362,6 +362,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveHandover(r.Context(), what, r.PostFormValue("device"), r.PostFormValue("at"), r.PostFormValue("id"))
 	case "update-install", "update-check", "update-auto":
 		problem = saveUpdates(what, r.PostFormValue("auto") == "yes")
+	case "update-source":
+		problem = saveUpdateSource(r.PostFormValue("source"))
 	case "brain":
 		problem = saveBrain(r)
 	case "music":

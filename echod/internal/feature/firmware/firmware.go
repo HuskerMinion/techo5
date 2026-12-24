@@ -23,6 +23,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
@@ -67,6 +68,10 @@ type Firmware struct {
 	at     float32
 	failed string
 
+	// sourceErr is the update source being out of reach, as the update card says it, until a check
+	// reaches it. Nothing else is shown in its place: there is no fallback to GitHub.
+	sourceErr string
+
 	// phase and target describe the update currently being installed.
 	phase  string
 	target string
@@ -86,6 +91,24 @@ func (u *Firmware) Installing() (bool, float32) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return true, u.at
+}
+
+// SourceChanged forgets what the last check found, which came from the source left (or GitHub), and
+// publishes that, so the card offers nothing from it while the check of the new one runs; and clears
+// the source's last error with it. What the new source has is published when its check answers.
+func (u *Firmware) SourceChanged() {
+	u.mu.Lock()
+	u.found, u.sourceErr = update.Manifest{}, ""
+	u.mu.Unlock()
+	u.publish(update.Manifest{})
+}
+
+// SourceErr is the update source being out of reach at the last check, as the setup page says it, or
+// "".
+func (u *Firmware) SourceErr() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.sourceErr
 }
 
 func (u *Firmware) Failed() string {
@@ -324,22 +347,38 @@ func (u *Firmware) CheckNow(ctx context.Context) error {
 		askApp(false)
 		return nil
 	}
-	channel := u.Channel()
+	channel, source := u.Channel(), update.Source()
 
 	found, err := fetchManifest(ctx, channel)
+	if update.Source() != source {
+		// The owner chose another update source, or GitHub again, meanwhile. That one's check has the say, on
+		// what is offered and on what is out of reach.
+		slog.Info("update check for an update source no longer followed; dropped")
+		return nil
+	}
 	if err != nil {
 		// Checking before the clock is set is ordinary just after boot, and the next check follows.
 		if errors.Is(err, update.ErrClock) {
 			slog.Info("update check waits for the clock", "channel", channel.Label())
 			return err
 		}
-		slog.Error("checking for an update failed", "channel", channel.Label(), "err", err)
+		slog.Error("checking for an update failed", "channel", channel.Label(), "source", source != "", "err", err)
 		if errors.Is(err, update.ErrExpired) {
 			// An expired manifest is no offer: the answer kept from before goes too, and the card says so.
 			u.expiredOn(channel)
 		}
+		if errors.Is(err, update.ErrSource) {
+			u.mu.Lock()
+			u.sourceErr = locale.Text("", "update_source_unreachable")
+			found := u.found
+			u.mu.Unlock()
+			u.publish(found)
+		}
 		return err
 	}
+	u.mu.Lock()
+	u.sourceErr = ""
+	u.mu.Unlock()
 
 	// Checks can overlap - on connect, on a channel change, on the schedule - and a slow one for the
 	// channel just left must not replace the answer for the one chosen since.
@@ -444,6 +483,10 @@ func (u *Firmware) Install(ctx context.Context) {
 		slog.Error("installing an update failed", "version", found.Version, "err", err)
 
 		message := err.Error()
+		if errors.Is(err, update.ErrSource) {
+			// What the source's address is stays on the device's log, not on the card.
+			message = locale.Text("", "update_source_unreachable")
+		}
 
 		u.mu.Lock()
 		u.failed = found.Version + ": " + message
@@ -553,11 +596,22 @@ func (u *Firmware) state(found update.Manifest) esphome.UpdateState {
 	if latest != "" && !found.Serves() {
 		latest = layout.Version
 	}
+	title, summary := "TECHO5 ("+u.Channel().Label()+" channel)", found.Notes
+	if update.Source() != "" {
+		// The channel does not apply to a source, and what it says is its own: a manifest's notes are
+		// shown, but the source being out of reach is said in their place.
+		title = "TECHO5 (update source)"
+		u.mu.Lock()
+		if u.sourceErr != "" {
+			summary = u.sourceErr
+		}
+		u.mu.Unlock()
+	}
 	return esphome.UpdateState{
 		CurrentVersion: layout.Version,
 		LatestVersion:  latest,
-		Title:          "TECHO5 (" + u.Channel().Label() + " channel)",
-		ReleaseSummary: found.Notes,
+		Title:          title,
+		ReleaseSummary: summary,
 		ReleaseURL:     releaseLink(found),
 	}
 }

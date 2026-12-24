@@ -70,6 +70,10 @@ type Manifest struct {
 	// what the clock reads so it can be put right. A release left unsigned for longer than the window
 	// stops being offered until it is signed again (mkmanifest -sign-key over the same files).
 	Expires time.Time `json:"expires,omitzero"`
+
+	// custom is a manifest from the custom server (custom.go), whose files are that server's: they are never
+	// asked of an update source.
+	custom bool
 }
 
 // ErrExpired is a signed manifest past its expiry: nothing it offers is installed, from a fresh fetch or
@@ -177,18 +181,23 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 	if HasCustom() {
 		m, err := fetchCustom(ctx)
 		if !errors.Is(err, errNoCustomBuild) {
+			m.custom = true
 			return m, err
 		}
 	}
 
-	url := channelURL(c)
+	// Then the update source, when one is set, in the channel's place and never beside it (source.go).
+	url, src := channelURL(c), source()
+	if src != "" {
+		url = src + "manifest.json"
+	}
 	body, err := get(ctx, url, maxManifest)
 	if err != nil {
-		return m, err
+		return m, fromSource(src, err)
 	}
 	sig, err := get(ctx, url+".sig", 1<<10)
 	if err != nil {
-		return m, fmt.Errorf("update: the manifest has no signature: %w", err)
+		return m, fromSource(src, fmt.Errorf("update: the manifest has no signature: %w", err))
 	}
 	if err := verify(body, sig, releaseKey); err != nil {
 		return m, err
@@ -212,6 +221,15 @@ func decodeManifest(body []byte, url string, m *Manifest) error {
 // now is the clock a manifest's expiry is read against (a stand-in in tests).
 var now = time.Now
 
+// fromSource marks a failure to get a file from the update source (src is not empty) as ErrSource, so
+// whoever reports it can say the source is out of reach rather than show a bare address.
+func fromSource(src string, err error) error {
+	if src == "" || err == nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrSource, err)
+}
+
 // channelURL is Channel.URL, a variable so a test can serve the channel itself.
 var channelURL = Channel.URL
 
@@ -234,7 +252,7 @@ func getAt(ctx context.Context, url string, max int64) ([]byte, string, error) {
 	}
 	// at is the address as errors say it: without its query for an add-on of the owner's own (said).
 	at := said(ctx, url)
-	resp, err := clientOf(ctx).Do(req)
+	resp, err := clientAt(ctx, url).Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("update: fetching %s: %w", at, saidErr(ctx, err))
 	}

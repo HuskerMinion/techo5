@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firmware"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
 // updatesSection is the device's own software: what runs, what is offered, a button to install it, and
@@ -28,6 +30,9 @@ func updatesSection(w http.ResponseWriter, token string) {
 			tr("web_updates_installing_note"))
 		sectionClose(w)
 		return
+	}
+	if why := fw.SourceErr(); why != "" {
+		fmt.Fprintf(w, `</p><div class="banner bad">%s</div><p style="margin:0">`, html.EscapeString(why))
 	}
 	if why := fw.Failed(); why != "" {
 		fmt.Fprintf(w, `</p><div class="banner bad">%s</div><p style="margin:0">`, trf("web_updates_install_failed_s", html.EscapeString(why)))
@@ -47,6 +52,19 @@ func updatesSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `<form method="post" action="/setup/save"%s>`, busy(busyCheck))
 		hidden(w, token, "update-check")
 		fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_updates_check_now"))
+	}
+	if update.Published() {
+		// The channel is Home Assistant's choice and not on this page, so what is said here is that it
+		// does not apply while a source is set.
+		fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+		hidden(w, token, "update-source")
+		fmt.Fprintf(w, `<p><label for="source">%s</label>
+		 <input id="source" name="source" type="url" inputmode="url" value="%s" placeholder="http://nas.local/techo5/" autocomplete="off"></p>
+		 <p class="note">%s</p>`, tr("web_updates_source"), html.EscapeString(config.Get().Update.Source), tr("web_updates_source_help"))
+		if config.Get().Update.Source != "" {
+			fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_updates_source_channel"))
+		}
+		fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	}
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "update-auto")
@@ -95,5 +113,27 @@ func saveUpdates(what string, auto bool) string {
 	case "update-auto":
 		fw.SetAutoInstall(auto)
 	}
+	return ""
+}
+
+// saveUpdateSource keeps where the device looks for its updates instead of GitHub (empty: GitHub), and
+// asks for a check so the answer is on the page. What is wrong with an address is said as words.
+func saveUpdateSource(typed string) string {
+	if !update.Published() {
+		return ""
+	}
+	if _, err := config.NormalizeSource(typed); err != nil {
+		return trf("web_updates_source_bad_s", err.Error())
+	}
+	if err := config.Set().Update().Source(typed); err != nil {
+		return trf("web_updates_source_bad_s", err.Error())
+	}
+	slog.Info("setup page: the update source changed", "set", update.Source() != "")
+	firmware.Get().SourceChanged()
+	safe.Go("update check after the source changed", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		firmware.Get().Check(ctx)
+	})
 	return ""
 }
