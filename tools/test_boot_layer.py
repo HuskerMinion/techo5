@@ -1003,7 +1003,8 @@ class WifiPrefer5(unittest.TestCase):
                 printf '02:00:00:00:00:01\t2412\t-36\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:02\t5180\t-64\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:03\t5180\t-50\t[ESS]\tHome\n'
-                printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n' ;;
+                printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n'
+                [ -z "$NEW" ] || [ ! -e /t/scans ] || printf '02:00:00:00:00:05\t5745\t%s\t[ESS]\tHome\n' "$NEW" ;;
             scan) echo scan >> /t/scans; [ -z "$SEES" ] || echo 1 > /t/age ;;
             bss)
                 [ -z "$GONE" ] || { echo FAIL; return; }
@@ -1051,6 +1052,28 @@ class WifiPrefer5(unittest.TestCase):
         out = self.run_keeper('echo 72 > /t/age; SEES=1; DRIVER=list; t5_wifi_prefer5')
         self.assertIn('wifi: on 5180 MHz', out)
         self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nreassociate\n'), out)
+
+    def test_a_link_that_moved_during_the_scan_is_left_alone(self):
+        """The supplicant took a radio of its own choice on the new scan: the older choice is not carried out."""
+        for on in ('5745', ''):
+            out = self.run_keeper('t5_wifi_seen() { echo "%s" > /t/freq; }; : > /t/calls; DRIVER=list; '
+                                  't5_wifi_prefer5; ls /run/techo5' % on)
+            self.assertIn('the new scan changed the choice of 5180 MHz', out)
+            self.assertNotIn('prefer5-pin', out)
+            self.assertNotIn('prefer5-after', out)
+            self.assertTrue(out.endswith('freq %s\n' % on), out)
+
+    def test_a_clearly_stronger_radio_the_scan_found_is_chosen_at_the_next_check(self):
+        more = 't5_wifi_seen() { echo x > /t/scans; }; '
+        out = self.run_keeper(more + 'NEW=-40; '
+                              'echo $(( $(cut -d. -f1 /proc/uptime) + 99 )) > /run/techo5/prefer5-scan; '
+                              ': > /t/calls; DRIVER=list; t5_wifi_prefer5; echo again; t5_wifi_prefer5')
+        first, second = out.split('again\n')
+        self.assertIn('the new scan changed the choice of 5180 MHz; now on 2412 MHz', first)
+        self.assertTrue(second.endswith('freq 5745\nset freq_list 5745\nreassociate\n'), second)
+        out = self.run_keeper(more + 'NEW=-46; DRIVER=list; '
+                              'echo $(( $(cut -d. -f1 /proc/uptime) + 99 )) > /run/techo5/prefer5-scan; t5_wifi_prefer5')
+        self.assertIn('wifi: on 5180 MHz', out, 'a little stronger is no reason to wait')
 
     def test_a_weaker_radio_on_the_channel_does_not_stand_in(self):
         """The stronger of the channel's two radios is not seen by the new scan, the weaker one is."""
