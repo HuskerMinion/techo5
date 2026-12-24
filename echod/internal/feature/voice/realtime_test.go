@@ -72,6 +72,7 @@ func (s *fakeSession) Close() error {
 type fakeGate struct {
 	from, read bool
 	ran        []string
+	addon      func(ctx context.Context) (string, bool) // addon_cam_look's run, when there is one
 }
 
 func (g *fakeGate) Tools() []llm.Tool {
@@ -83,6 +84,16 @@ func (g *fakeGate) Run(c llm.ToolCall) string {
 		g.read = true
 	}
 	return "ran " + c.Function.Name
+}
+func (g *fakeGate) Addon(c llm.ToolCall) (func(context.Context) (string, bool), string, bool) {
+	if g.addon == nil || c.Function.Name != "addon_cam_look" {
+		return nil, "", false
+	}
+	if g.from {
+		return nil, "refused", true
+	}
+	g.read = true
+	return g.addon, "", true
 }
 func (g *fakeGate) Allow(readOnly bool) (bool, string) {
 	if g.from && !readOnly {
@@ -686,6 +697,52 @@ func TestASlowHomeAssistantToolFinishesLate(t *testing.T) {
 				t.Fatalf("told again: %q", notes)
 			}
 		})
+	}
+}
+
+// An add-on's command (#1191) slower than haToolWait is answered as still running too, and how it went is
+// told with the next end of speech; a quick one is answered at once, and one refused does not run.
+func TestAnAddonsCommandInRealtime(t *testing.T) {
+	g := slowHA(t, newSlowMCP("", false))
+	logs := captureInfoLogs(t)
+	release := make(chan string, 3)
+	g.gate.addon = func(ctx context.Context) (string, bool) {
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) < addonLate-5*time.Second {
+			t.Errorf("the command was not given its time in the background")
+		}
+		out := <-release
+		return out, strings.HasPrefix(out, "no ")
+	}
+	_ = g.r.Start("")
+	s := g.waitDial(t)
+	look := func() string {
+		before, _, _ := s.snapshot()
+		s.events <- realtime.Event{Kind: realtime.Call, CallID: "c", Name: "addon_cam_look", Args: `{}`}
+		waitUntilT(t, func() bool { r, _, _ := s.snapshot(); return len(r) > len(before) })
+		r, _, _ := s.snapshot()
+		return r[len(before)]
+	}
+	if got := look(); got != "addon_cam_look="+addonRunning {
+		t.Fatalf("a slow command was answered %q", got)
+	}
+	release <- "A red mug"
+	waitUntilT(t, func() bool { return lateKept(g) == 1 })
+	_ = g.r.End()
+	if _, notes, _ := s.snapshot(); len(notes) != 1 || !strings.Contains(notes[0], "add-on command addon_cam_look") ||
+		!strings.Contains(notes[0], "Its result: A red mug)") {
+		t.Errorf("notes %q", notes)
+	}
+	if got := look(); got != "addon_cam_look=refused" {
+		t.Errorf("a refused command was answered %q", got)
+	}
+	g.gate.from = false
+	release <- "no camera"
+	if got := look(); got != "addon_cam_look=error: no camera" {
+		t.Errorf("a quick command that failed was answered %q", got)
+	}
+	// The answer is the add-on's words, never logged.
+	if got := logs.String(); strings.Contains(got, "red mug") || strings.Contains(got, "no camera") {
+		t.Errorf("an answer was logged:\n%s", got)
 	}
 }
 

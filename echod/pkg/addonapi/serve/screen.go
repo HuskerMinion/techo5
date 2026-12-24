@@ -918,6 +918,18 @@ func (s *Server) homeAsked(id string) {
 	s.mu.Unlock()
 }
 
+// assistantAsked is the device's voice assistant calling one of the add-on's commands: the add-on may
+// bring its page up (screen.open), after the spoken reply too, as homeAsked allows. It never allows
+// holding the screen, which a model does not decide, nor media during quiet hours (Asked).
+func (s *Server) assistantAsked(id string) {
+	inVoice := s.voiceActive()
+	s.mu.Lock()
+	if a := s.addons[id]; a != nil {
+		a.screen.askedAt, a.screen.askedInVoice = s.Now(), inVoice
+	}
+	s.mu.Unlock()
+}
+
 // textAsked is Home Assistant setting one of the add-on's text entities: for
 // addonapi.ScreenOpenWindow after it the add-on may bring its page up (screen.open) to show what was
 // written. It never allows holding the screen (homeAsked) or media during quiet hours (Asked).

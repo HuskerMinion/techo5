@@ -104,7 +104,7 @@ func (m *Manager) loadDev() {
 // asksOf is everything a manifest declares, as what its card would have the owner agree to: for a
 // dev add-on, putting its folder on the device is the agreement, so all of it is agreed.
 func asksOf(man catalog.Manifest) catalog.Asks {
-	return catalog.Asks{
+	a := catalog.Asks{
 		Ports:        man.Ports,
 		Root:         man.Root,
 		Capabilities: man.Capabilities,
@@ -112,5 +112,10 @@ func asksOf(man catalog.Manifest) catalog.Asks {
 		Entities:     addonapi.EntityRefs(man.Entities),
 		HARead:       man.HARead,
 		HACall:       man.HACall,
+		Assistant:    man.Assistant.Names(),
 	}
+	if man.Assistant != nil {
+		a.Sends = man.Assistant.Sends
+	}
+	return a
 }

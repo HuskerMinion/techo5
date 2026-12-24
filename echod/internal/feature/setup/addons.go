@@ -97,6 +97,7 @@ func addonsAsk(w http.ResponseWriter, v catalog.Version, files []catalog.File, a
 // and its English in lib/locale/text.go.
 var capabilityLines = map[string]string{
 	addonapi.CapCommands:         "web_addon_cap_commands",
+	addonapi.CapAssistant:        "web_addon_cap_assistant",
 	addonapi.CapEvents:           "web_addon_cap_events",
 	addonapi.CapSpeak:            "web_addon_cap_speak",
 	addonapi.CapSound:            "web_addon_cap_sound",
@@ -137,9 +138,9 @@ var capabilityLines = map[string]string{
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
 // add-on have reaches past the device (the words said to it, and the rest of the home through Home
-// Assistant) or locks the device's screen, and the owner should not pass over it.
+// Assistant, or the AI service the assistant uses) or locks the device's screen, and the owner should not pass over it.
 var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen, addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall,
-	addonapi.CapLibraryRead}
+	addonapi.CapLibraryRead, addonapi.CapAssistant}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -150,11 +151,9 @@ func capabilityLine(c string, v catalog.Version) string {
 	line := tr(key)
 	switch c {
 	case addonapi.CapCommands:
-		var words []string
-		for _, n := range v.Commands {
-			words = append(words, strings.ReplaceAll(n, "_", " "))
-		}
-		return fmt.Sprintf(line, strings.Join(words, ", "))
+		return fmt.Sprintf(line, strings.ReplaceAll(strings.Join(v.Commands, ", "), "_", " "))
+	case addonapi.CapAssistant:
+		return fmt.Sprintf(line, strings.ReplaceAll(strings.Join(v.Assistant.Names(), ", "), "_", " "))
 	case addonapi.CapEntities:
 		return fmt.Sprintf(line, strings.Join(v.Entities, ", "))
 	case addonapi.CapHARead:
@@ -189,6 +188,8 @@ var moreAsks = []struct{ prefix, key string }{
 	{"the entity ", "web_addons_more_entity_s"},
 	{"the Home Assistant action ", "web_addons_more_ha_action_s"},
 	{"a library folder for ", "web_addons_more_library_s"},
+	{"the assistant running ", "web_addons_more_assistant_s"},
+	{"what it sends out: ", "web_addons_more_sends_s"},
 }
 
 // moreWords is what an update asks for beyond the version installed, as the card says it: a new
@@ -248,6 +249,11 @@ func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 			line = "<strong>" + line + "</strong>"
 		}
 		fmt.Fprintf(w, `<li>%s</li>`, line)
+		// What the assistant's commands send out and to whom, as the author wrote it and the catalog's
+		// review checked it.
+		if c == addonapi.CapAssistant && v.Assistant != nil {
+			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, trf("web_addon_assistant_sends_s", html.EscapeString(addonapi.StripHidden(v.Assistant.Sends))))
+		}
 	}
 }
 

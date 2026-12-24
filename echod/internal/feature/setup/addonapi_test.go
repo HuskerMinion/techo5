@@ -18,6 +18,7 @@ import (
 func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	want := map[string]string{
 		"commands":          "Adds commands Home Assistant and voice can call: next, start cooking.",
+		"assistant":         "Lets this device's voice assistant run these commands by itself, and gives their answers to the AI service it uses: start cooking.",
 		"events":            "Sends events of its own to Home Assistant.",
 		"speak":             "Says words on this device.",
 		"sound":             "Plays short sounds on this device.",
@@ -59,6 +60,8 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities
 	l.Version.Commands, l.Version.Entities = []string{"next", "start_cooking"}, []string{"sensor.step"}
 	l.Version.HARead, l.Version.HACall = []string{"light.example", "weather.example:temperature"}, []string{"light.turn_on", "light.turn_off"}
+	l.Version.Assistant = &addonapi.Assistant{Commands: []addonapi.AssistantCommand{{Name: "start_cooking", Description: "Starts a recipe."}},
+		Sends: "Sends the recipe's name to <Example AI>"}
 	l.Version.Libraries = []addonapi.LibraryUse{{ID: "roms", For: "Your game collection"}, {ID: "saves", For: "Saved games"}}
 	for _, c := range addonapi.Capabilities {
 		if got := capabilityLine(c, l.Version); got != want[c] {
@@ -81,12 +84,16 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	// Holding the screen, the transcripts' line and what reaches into the rest of the home are in bold,
 	// as root is, and no other capability's line is.
 	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen, addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall,
-		addonapi.CapLibraryRead} {
+		addonapi.CapLibraryRead, addonapi.CapAssistant} {
 		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
 			t.Errorf("the %s line is not in bold:\n%s", c, body)
 		}
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 8 {
+	// What the assistant's commands send out is a line of its own, bold too, in the author's words.
+	if !strings.Contains(body, "<li><strong>What it sends out, in its author's words: Sends the recipe&#39;s name to &lt;Example AI&gt;</strong></li>") {
+		t.Errorf("what it sends out is not said in bold:\n%s", body)
+	}
+	if n := strings.Count(body, "<li><strong>"); n != 10 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.

@@ -141,7 +141,7 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		if err := args(req, &r); err != nil {
 			return nil, err
 		}
-		if utf8.RuneCountInString(r.Text) > addonapi.MaxAnswer {
+		if utf8.RuneCountInString(r.Text) > addonapi.MaxAnswer && !s.longAnswer(c.a, r.Call) {
 			return nil, addonapi.Errorf(addonapi.CodeTooLarge, "an answer is at most %d characters", addonapi.MaxAnswer)
 		}
 		if !s.answer(c.a, r.Call, addonapi.OpCommandReply, r) {
@@ -768,6 +768,14 @@ func (s *Server) answer(a *addon, call uint64, op string, r addonapi.CommandRepl
 	return ok
 }
 
+// longAnswer is whether call is the assistant's, whose answer may be longer than Home Assistant's.
+func (s *Server) longAnswer(a *addon, call uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := a.calls[call]
+	return ok && p.long
+}
+
 // timerToken takes one of the add-on's timer.start and timer.cancel tokens: each writes nothing to
 // the flash now, but a timer that rings is a sound and a line on the screen, and churning them is
 // never what an add-on means to do.
@@ -808,8 +816,8 @@ func (s *Server) first(id string) (*addon, *conn) {
 }
 
 // ask sends an event to the add-on's first connection and waits for its reply, as a command or a test
-// does, until ctx ends.
-func (s *Server) ask(ctx context.Context, id, event, op string, data func(call uint64) any) (addonapi.CommandReply, error) {
+// does, until ctx ends. long lets the answer be past addonapi.MaxAnswer.
+func (s *Server) ask(ctx context.Context, id, event, op string, long bool, data func(call uint64) any) (addonapi.CommandReply, error) {
 	a, c := s.first(id)
 	if c == nil {
 		return addonapi.CommandReply{}, errNotRunning(id)
@@ -818,7 +826,7 @@ func (s *Server) ask(ctx context.Context, id, event, op string, data func(call u
 	s.mu.Lock()
 	a.nextCall++
 	call := a.nextCall
-	a.calls[call] = &pending{ch: ch, op: op}
+	a.calls[call] = &pending{ch: ch, op: op, long: long}
 	s.mu.Unlock()
 	c.send(addonapi.Event{Event: event, Data: mustJSON(data(call))})
 	select {
@@ -845,7 +853,7 @@ func mustJSON(v any) json.RawMessage {
 
 // Command calls one of an add-on's commands, checked against its declaration. With wait it waits,
 // until ctx ends, for the add-on's answer, which it returns; without, it returns once the command is
-// sent. from is "action" or "button".
+// sent. from is "action", "button" or, through Assistant, addonapi.FromAssistant.
 func (s *Server) Command(ctx context.Context, id, name string, args map[string]any, from string, wait bool) (string, error) {
 	g, ok := s.Grant(id)
 	if !ok {
@@ -862,9 +870,14 @@ func (s *Server) Command(ctx context.Context, id, name string, args map[string]a
 	if err := cmd.CheckArgs(args); err != nil {
 		return "", bad("%v", err)
 	}
-	// Home Assistant asked something of the add-on: for a moment it may bring its page up or hold the
-	// screen (screen.open, screen.hold).
-	s.homeAsked(id)
+	assistant := from == addonapi.FromAssistant
+	if assistant {
+		s.assistantAsked(id)
+	} else {
+		// Home Assistant asked something of the add-on: for a moment it may bring its page up or hold the
+		// screen (screen.open, screen.hold).
+		s.homeAsked(id)
+	}
 	if !wait {
 		_, c := s.first(id)
 		if c == nil {
@@ -873,11 +886,14 @@ func (s *Server) Command(ctx context.Context, id, name string, args map[string]a
 		c.send(addonapi.Event{Event: addonapi.EventCommand, Data: mustJSON(addonapi.CommandEvent{Command: name, Args: args, From: from})})
 		return "", nil
 	}
-	r, err := s.ask(ctx, id, addonapi.EventCommand, addonapi.OpCommandReply, func(call uint64) any {
+	r, err := s.ask(ctx, id, addonapi.EventCommand, addonapi.OpCommandReply, assistant, func(call uint64) any {
 		return addonapi.CommandEvent{Call: call, Command: name, Args: args, From: from}
 	})
 	if err != nil {
 		return "", err
+	}
+	if assistant && len(r.Text) > addonapi.MaxAssistantAnswer {
+		r.Text = strings.ToValidUTF8(r.Text[:addonapi.MaxAssistantAnswer], "")
 	}
 	if !r.OK {
 		why := r.Text
@@ -889,6 +905,32 @@ func (s *Server) Command(ctx context.Context, id, name string, args map[string]a
 	return r.Text, nil
 }
 
+// Assistant is Command for the device's voice assistant: only a command the add-on gives it, and one at a
+// time, a call it stopped waiting for no longer counted.
+func (s *Server) Assistant(ctx context.Context, id, name string, args map[string]any) (string, error) {
+	s.mu.Lock()
+	a := s.addons[id]
+	switch {
+	case a == nil:
+		s.mu.Unlock()
+		return "", errNotRunning(id)
+	case !a.grant.Has(addonapi.CapAssistant) || !slices.Contains(a.grant.Assistant, name):
+		s.mu.Unlock()
+		return "", addonapi.Errorf(addonapi.CodeDenied, "the add-on %s does not give the assistant a command %q", id, name)
+	case a.assisting:
+		s.mu.Unlock()
+		return "", addonapi.Errorf(addonapi.CodeBusy, "the add-on %s is still working on the last command", id)
+	}
+	a.assisting = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		a.assisting = false
+		s.mu.Unlock()
+	}()
+	return s.Command(ctx, id, name, args, addonapi.FromAssistant, true)
+}
+
 // Test asks an add-on whether the settings in the form work: ok, or why not.
 func (s *Server) Test(ctx context.Context, id string, values map[string]any) (bool, string, error) {
 	g, ok := s.Grant(id)
@@ -898,7 +940,7 @@ func (s *Server) Test(ctx context.Context, id string, values map[string]any) (bo
 	if !g.Has(addonapi.CapSettings) || g.Settings == nil || !g.Settings.Test {
 		return false, "", addonapi.Errorf(addonapi.CodeDenied, "the add-on %s has no settings test", id)
 	}
-	r, err := s.ask(ctx, id, addonapi.EventSettingsTest, addonapi.OpSettingsReply, func(call uint64) any {
+	r, err := s.ask(ctx, id, addonapi.EventSettingsTest, addonapi.OpSettingsReply, false, func(call uint64) any {
 		return addonapi.SettingsTest{Call: call, Values: values}
 	})
 	if err != nil {

@@ -47,11 +47,16 @@ import (
 // request, and with it the blocking script call), so the call is held open, whatever becomes of the
 // session, for the script to finish. How it finished is logged, and told to the model with the next thing
 // said in the same session (a follow-up), if there is one; a session that has ended is not reopened for it.
+//
+// An add-on's command (assistant1, #1191) is waited for the same way, addonLate more in the background.
 
 // ToolGate is one turn's lockout, as feature/assistant makes it (SetRealtime).
 type ToolGate interface {
 	Tools() []llm.Tool
 	Run(call llm.ToolCall) string
+	// Addon is a call to an add-on's command: ok is whether it is one, and run, nil when it is refused in
+	// the words given, runs it until ctx ends.
+	Addon(call llm.ToolCall) (run func(ctx context.Context) (out string, failed bool), refused string, ok bool)
 	Allow(readOnly bool) (ok bool, refused string)
 	Saw(outside bool)
 	EndRound()
@@ -88,6 +93,9 @@ const (
 	maxToolSchema      = 4 << 10
 	maxToolResult      = 32 << 10
 
+	// addonLate is how long an add-on's command is waited for in the background, once haToolWait has passed.
+	addonLate = 60 * time.Second
+
 	// Home Assistant's tool list is kept, so a turn does not wait on it: asked again in the background
 	// once it is haStale, and waited for only on the first turn, haFirst at most.
 	haStale = 2 * time.Minute
@@ -97,8 +105,8 @@ const (
 var haFirst = 3 * time.Second
 
 var (
-	// haToolWait is how long the model's turn waits for a Home Assistant tool before it is answered that
-	// the call is still running (#1084): long enough for any call that does something at once, short of
+	// haToolWait is how long the model's turn waits for a Home Assistant tool, or an add-on's command,
+	// before it is answered that the call is still running (#1084): long enough for any call that does something at once, short of
 	// a silence that sounds like a hang.
 	haToolWait = 10 * time.Second
 	// haCallCap is how long a Home Assistant tool call is held open, in the background once haToolWait has
@@ -113,6 +121,20 @@ const stillRunning = "still running: Home Assistant has not finished this yet. S
 	"or more, and it carries on in the background. Tell the user it is under way and has not finished yet; " +
 	"do not say that it worked or that it failed. If it finishes while you are still talking with the " +
 	"user, you will be told how it went."
+
+// addonRunning is the same for an add-on's command.
+const addonRunning = "still running: the add-on has not finished this yet, and it carries on in the " +
+	"background. Tell the user it is under way and has not finished yet; do not say that it worked or that " +
+	"it failed. If it finishes while you are still talking with the user, you will be told how it went."
+
+// slowTool is a kind of tool that can outlast haToolWait: what the log and the model's late note call it,
+// and what it is answered with while it runs.
+type slowTool struct{ what, running string }
+
+var (
+	haTool    = slowTool{"Home Assistant tool", stillRunning}
+	addonTool = slowTool{"add-on command", addonRunning}
+)
 
 // readOnlyTools are Home Assistant's tools known to only look things up.
 var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true}
@@ -633,8 +655,8 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 	return done
 }
 
-// call runs a function the model called, under the turn's lockout: the device's own through the gate,
-// Home Assistant's through its MCP server once the gate allows it.
+// call runs a function the model called, under the turn's lockout: the device's own and the add-ons'
+// commands through the gate, Home Assistant's through its MCP server once the gate allows it.
 func (r *rtBackend) call(t *rtTurn, name, args string) string {
 	if t.gate == nil {
 		return "error: no tools are available"
@@ -645,6 +667,20 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 	if !fromHA {
 		var tc llm.ToolCall
 		tc.Function.Name, tc.Function.Arguments = name, args
+		if run, refused, ok := t.gate.Addon(tc); ok {
+			if run == nil {
+				return refused
+			}
+			done := make(chan toolAnswer, 1)
+			safe.Go("realtime add-on command", func() {
+				from := r.now()
+				ctx, cancel := context.WithTimeout(context.Background(), haToolWait+addonLate)
+				defer cancel()
+				out, failed := run(ctx)
+				done <- toolAnswer{out: out, failed: failed, took: r.now().Sub(from)}
+			})
+			return r.await(t, addonTool, name, args, done)
+		}
 		out := t.gate.Run(tc)
 		slog.Info("realtime: tool", "name", name, "args", activity.Said(args), "result", activity.Said(out))
 		return out
@@ -664,28 +700,33 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 	if c == nil {
 		return "error: Home Assistant is not reachable"
 	}
-	done := make(chan haAnswer, 1)
+	// The lockout counts what it may bring in now, whether it answers in time or is still running: that
+	// answer can come into this turn later (End).
+	t.gate.Saw(bringsOutsideWords(name))
+	done := make(chan toolAnswer, 1)
 	safe.Go("realtime home assistant call", func() { done <- callHA(c, name, a, r.now) })
+	return r.await(t, haTool, name, args, done)
+}
+
+// await is a slow tool's answer, or that it is still running once haToolWait has passed: it is then waited
+// for in the background.
+func (r *rtBackend) await(t *rtTurn, k slowTool, name, args string, done <-chan toolAnswer) string {
 	wait := time.NewTimer(haToolWait)
 	defer wait.Stop()
 	select {
 	case ans := <-done:
-		t.gate.Saw(bringsOutsideWords(name))
-		ans.log("realtime: Home Assistant tool", name, args)
+		ans.log("realtime: "+k.what, name, args)
 		return ans.result()
 	case <-wait.C:
 	}
-	// Still running: answered as such, and waited for in the background. The lockout counts what it may
-	// bring in now, as the call's own answer would have: it can come into this turn later (End).
-	t.gate.Saw(bringsOutsideWords(name))
-	slog.Info("realtime: Home Assistant tool still running; answered for now, waiting on in the background",
+	slog.Info("realtime: "+k.what+" still running; answered for now, waiting on in the background",
 		"name", name, "args", activity.Said(args), "waited", haToolWait)
-	safe.Go("realtime home assistant late", func() { r.late(t, name, args, <-done) })
-	return stillRunning
+	safe.Go("realtime late tool", func() { r.late(t, k, name, args, <-done) })
+	return k.running
 }
 
-// haAnswer is what a Home Assistant tool call came to.
-type haAnswer struct {
+// toolAnswer is what a slow tool's call came to.
+type toolAnswer struct {
 	out    string
 	failed bool
 	err    error
@@ -694,7 +735,7 @@ type haAnswer struct {
 
 // callHA calls a Home Assistant tool, holding the call open up to haCallCap: the session it is made in is
 // opened within mcpWithin, as a listing is.
-func callHA(c mcpClient, name string, a map[string]any, now func() time.Time) haAnswer {
+func callHA(c mcpClient, name string, a map[string]any, now func() time.Time) toolAnswer {
 	from := now()
 	ctx, cancel := context.WithTimeout(context.Background(), haCallCap)
 	defer cancel()
@@ -702,14 +743,14 @@ func callHA(c mcpClient, name string, a map[string]any, now func() time.Time) ha
 	err := c.Start(opening)
 	opened()
 	if err != nil {
-		return haAnswer{failed: true, err: err, took: now().Sub(from)}
+		return toolAnswer{failed: true, err: err, took: now().Sub(from)}
 	}
 	out, failed, err := c.Call(ctx, name, a)
-	return haAnswer{out: out, failed: failed || err != nil, err: err, took: now().Sub(from)}
+	return toolAnswer{out: out, failed: failed || err != nil, err: err, took: now().Sub(from)}
 }
 
 // result is the answer as the model is given it.
-func (h haAnswer) result() string {
+func (h toolAnswer) result() string {
 	if h.err != nil {
 		return "error: " + h.err.Error()
 	}
@@ -720,8 +761,9 @@ func (h haAnswer) result() string {
 	return out
 }
 
-// log logs a call: the answer can be the whole house, named, so its length is logged, not the answer.
-func (h haAnswer) log(msg, name, args string) {
+// log logs a call: the answer can be the whole house, named, or an add-on's words, so its length is logged,
+// not the answer.
+func (h toolAnswer) log(msg, name, args string) {
 	attrs := []any{"name", name, "args", activity.Said(args), "result_bytes", len(h.out), "failed", h.failed,
 		"took", h.took.Round(time.Millisecond)}
 	if h.err != nil {
@@ -732,9 +774,9 @@ func (h haAnswer) log(msg, name, args string) {
 
 // late is a call answered as still running that has now finished: logged, and kept for the model's next
 // turn in the same session (End), if the session is still open.
-func (r *rtBackend) late(t *rtTurn, name, args string, h haAnswer) {
-	h.log("realtime: Home Assistant tool finished after it was answered as still running", name, args)
-	note := "(Not said by the user: the Home Assistant tool " + name + ", which was still running when it " +
+func (r *rtBackend) late(t *rtTurn, k slowTool, name, args string, h toolAnswer) {
+	h.log("realtime: "+k.what+" finished after it was answered as still running", name, args)
+	note := "(Not said by the user: the " + k.what + " " + name + ", which was still running when it " +
 		"was answered, has now finished. Its result: " + h.result() + ")"
 	r.mu.Lock()
 	open := r.turn == t && r.gen == t.gen
@@ -743,7 +785,7 @@ func (r *rtBackend) late(t *rtTurn, name, args string, h haAnswer) {
 	}
 	r.mu.Unlock()
 	if !open {
-		slog.Info("realtime: the session ended before the Home Assistant tool finished; its result is only logged",
+		slog.Info("realtime: the session ended before the "+k.what+" finished; its result is only logged",
 			"name", name)
 	}
 }

@@ -67,8 +67,10 @@ type Grant struct {
 	UID      uint32
 	Caps     []string
 	Commands []addonapi.Command
-	Entities []addonapi.Entity
-	Settings *addonapi.Settings
+	// Assistant is the names of the commands the device's voice assistant may call (assistant1).
+	Assistant []string
+	Entities  []addonapi.Entity
+	Settings  *addonapi.Settings
 	// Files are its extra files' names, and BinDir the folder they are in: a WAV among them is a sound
 	// it may play.
 	Files  []string
@@ -250,6 +252,8 @@ type addon struct {
 	speech   []string
 	speaking bool
 
+	assisting bool // a command the assistant called has not been answered yet
+
 	soundAt    time.Time
 	events     bucket
 	tracks     bucket                   // nowplaying.set
@@ -317,6 +321,8 @@ type addon struct {
 type pending struct {
 	ch chan addonapi.CommandReply
 	op string
+	// long is a call of the assistant's, whose answer may be past addonapi.MaxAnswer: it is cut, not refused.
+	long bool
 }
 
 // ErrRoot is a grant for an add-on that runs as root, which the API never serves: a root shell

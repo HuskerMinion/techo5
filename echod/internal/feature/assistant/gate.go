@@ -1,6 +1,11 @@
 package assistant
 
-import "github.com/HuskerMinion/techo5/echod/internal/lib/llm"
+import (
+	"context"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
+)
 
 // TurnGate is one turn's lockout after reading outside words (webTurn), for whatever runs tools in a turn:
 // this package's own loop, and realtime voice (feature/voice), whose model calls the device's tools and
@@ -13,19 +18,49 @@ type TurnGate struct {
 	ts   []tool
 	web  webTurn
 	read bool // the turn has read outside words
+
+	// addons is the add-ons' commands the turn may use (addons.go). from is where the outside words read
+	// before this round came from: nowhere (""), one add-on's answers, or elsewhere; fromNow has this
+	// round's too.
+	addons        []addonhost.AssistantCommand
+	from, fromNow string
+
+	ctx context.Context // the turn's, which a wait on an add-on ends with
 }
 
 // NewTurnGate is a new turn's.
-func NewTurnGate() *TurnGate { return &TurnGate{ts: toolList()} }
+func NewTurnGate() *TurnGate {
+	return &TurnGate{ts: toolList(), addons: addonCommands(), ctx: context.Background()}
+}
 
-// Tools is the device's own tools a turn may use.
-func (g *TurnGate) Tools() []llm.Tool { return specs(g.ts) }
+// Tools is the device's own tools a turn may use, and the add-ons' commands.
+func (g *TurnGate) Tools() []llm.Tool {
+	out := specs(g.ts)
+	for _, c := range g.addons {
+		out = append(out, addonSpec(c))
+	}
+	return out
+}
 
-// Run runs one of the device's own tools under the lockout, and answers what happened in words the
-// model reads.
+// Run runs one of the device's own tools under the lockout, or an add-on's command, waiting addonWait at
+// most, and answers what happened in words the model reads.
 func (g *TurnGate) Run(call llm.ToolCall) string {
+	if run, refused, ok := g.Addon(call); ok {
+		if run == nil {
+			return refused
+		}
+		ctx, cancel := context.WithTimeout(g.ctx, addonWait)
+		defer cancel()
+		out, failed := run(ctx)
+		if failed {
+			return "error: " + out
+		}
+		return out
+	}
 	result := g.web.check(g.ts, call)
-	g.read = g.read || readsTheWeb[call.Function.Name]
+	if readsTheWeb[call.Function.Name] {
+		g.readFrom(elsewhere)
+	}
 	return result
 }
 
@@ -43,13 +78,16 @@ func (g *TurnGate) Allow(readOnly bool) (ok bool, refused string) {
 // events, a search's results.
 func (g *TurnGate) Saw(outside bool) {
 	if outside {
-		g.read = true
+		g.readFrom(elsewhere)
 		g.web.moreNow = true
 	}
 }
 
 // EndRound is a round of calls done: what it read holds from the next round on.
-func (g *TurnGate) EndRound() { g.web.endRound(g.read) }
+func (g *TurnGate) EndRound() {
+	g.web.endRound(g.read)
+	g.from = g.fromNow
+}
 
 // Read is whether the turn has read outside words, which decides what of it is kept for a follow-up.
 func (g *TurnGate) Read() bool { return g.read }

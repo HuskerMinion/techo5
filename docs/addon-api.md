@@ -92,6 +92,7 @@ Each is one line on the consent screen, word for word:
 | Capability | On the consent screen | Ops |
 | --- | --- | --- |
 | `commands` | Adds commands Home Assistant and voice can call: *next, step*. | `command.reply` |
+| `assistant` | **Lets this device's voice assistant run these commands by itself, and gives their answers to the AI service it uses: *look*.** Under it, also in bold: **What it sends out, in its author's words: *your `sends`*** | none: its calls are `command` events (requires `assistant1`; only beside `commands`; Shows, Spot and Dots) |
 | `events` | Sends events of its own to Home Assistant. | `event.fire` |
 | `speak` | Says words on this device. | `speak`, `speak.cancel` |
 | `sound` | Plays short sounds on this device. | `sound.play` |
@@ -130,8 +131,8 @@ Each is one line on the consent screen, word for word:
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
-listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). The `screen.hold`, `panel`,
+`voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
@@ -140,6 +141,52 @@ Each has a name (lowercase letters, digits and underscores, starting with a lett
 arguments, each a `string` (with `max`, its longest length, at most 1024), a `number` or a `bool`, and
 `required` or not. At most 32 commands with 8 arguments each. A command may not have the name of one
 of the add-on's entities.
+
+### Commands for the voice assistant
+
+The device's own voice assistant, direct or realtime, can call your commands (`assistant1`). Ask it
+"what am I holding?", and it can call a camera add-on's `look` and say the answer. Home Assistant's
+own assistant does not get these commands. It uses [`addon_command`](#from-home-assistant).
+
+```json
+"capabilities": ["commands", "assistant"],
+"commands": [{"name": "look", "args": {"question": {"type": "string", "max": 200}}}],
+"assistant": {
+  "commands": [
+    {"name": "look", "description": "Looks through the camera and says what it sees. question is what the person wants to know."}
+  ],
+  "sends": "Sends pictures from this camera to the AI service you set up"
+}
+```
+
+List 1 to 8 of your commands. The `description`, at most 500 characters, tells the model what the
+command does and what its arguments mean. The arguments keep the types and limits they have in
+`commands`.
+
+`sends`, at most 160 characters, says what leaves the house and who gets it. Say so if nothing does. It is
+on the consent screen, and catalog review checks it against what the add-on does.
+
+The catalog entry repeats `assistant` as it is and requires `assistant1`. The owner agrees on the setup
+page, never with Install in Home Assistant. An update that adds a command for the assistant, or changes
+`sends`, asks for the box again.
+
+What to expect when the assistant calls:
+
+| | |
+| --- | --- |
+| The call | A `command` event with `"from": "assistant"`. Answer with `command.reply`, as always. |
+| The answer | Up to 4 KB of text. The rest is cut. The model puts it in its own words. |
+| Time, realtime voice | 10 seconds. Then the model is told it is still running, and waits up to 60 more in the background. A late answer is told with the next thing said in the same conversation. |
+| Time, direct voice | 30 seconds. |
+| At once | One call at a time for each add-on. A second one is refused until the first is answered or its time is up. |
+| The screen | You may open your page (`screen.open`) for 5 seconds, or once the spoken reply is over. You may not hold the screen. |
+| Not connected | The assistant does not see the commands. |
+| The tool's name | `addon_<id>_<command>`, at most 64 characters. |
+
+Words from outside can't make the assistant call you. Once a conversation has read the web, a calendar,
+a to-do list or another add-on's answer, your commands are refused. Your answers count as outside words
+too: after one, the assistant can't set an alarm or change anything else in that conversation. Only your
+own commands still run, so a second look works, until it reads something else.
 
 ### Settings
 
@@ -301,8 +348,8 @@ capability, secrets and all: they are the add-on's.
 ### command.reply
 
 Answers a `command` event that has a `call`: `{"call": 3, "ok": true, "text": "Step two: stir."}`, the
-text at most 1024 characters. With `ok` false, `text` is why not, which Home Assistant's action fails
-with.
+text at most 1024 characters (4 KB for a call from the voice assistant). With `ok` false, `text` is why
+not, which Home Assistant's action fails with.
 
 ### event.fire
 
@@ -459,8 +506,8 @@ does not answer.
 ### command
 
 `{"call": 3, "command": "step", "args": {"to": "3"}, "from": "action"}`: a command called from Home
-Assistant, its arguments checked against its declaration. With a `call`, Home Assistant waits up to 4
-seconds for a `command.reply`, and answers with its text; without one (`"from": "button"`, a press of
+Assistant, or by the voice assistant (`"from": "assistant"`), its arguments checked against its declaration. With a `call`, Home Assistant waits up to 4
+seconds for a `command.reply`, and answers with its text (the assistant [waits longer](#commands-for-the-voice-assistant)); without one (`"from": "button"`, a press of
 the command's button) nothing waits. A command, like a `settings.test`, goes only to the connection
 that said hello first, where the other events go to every connection.
 
@@ -3084,7 +3131,8 @@ done, and takes from the keyboard what a device would send: `command NAME [JSON]
 `entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
 [CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
 `shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
-changes the fake's forecast and sends `weather`; `calendar [TITLE|off]` changes the fake's calendar and
+changes the fake's forecast and sends `weather`; `assistant NAME [JSON]` calls a command as the voice
+assistant does, and prints what the model would be told; `calendar [TITLE|off]` changes the fake's calendar and
 sends `calendar`; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).

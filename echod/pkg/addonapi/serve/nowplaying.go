@@ -47,7 +47,7 @@ func plainHTTPS(u string) bool {
 func (s *Server) Transport(id, command string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), transportWithin)
 	defer cancel()
-	r, err := s.ask(ctx, id, addonapi.EventTransport, addonapi.OpTransportReply, func(call uint64) any {
+	r, err := s.ask(ctx, id, addonapi.EventTransport, addonapi.OpTransportReply, false, func(call uint64) any {
 		return addonapi.TransportEvent{Call: call, Command: command}
 	})
 	return err == nil && r.OK

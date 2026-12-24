@@ -2086,6 +2086,11 @@ the web, like scores, news or opening hours, and read the pages it finds. SearXN
 format turned on (`search.formats` in its `settings.yml`). Once a request has read the web, a
 calendar or a to-do list, nothing in that request can change anything, so words from outside can't make it act.
 
+An add-on can give the assistant commands of its own, for direct and realtime voice. You agree to that
+when you install the add-on, and the page says what the add-on sends out. An add-on's answer counts as
+words from outside too. After one, only the same add-on's commands can still change anything in that
+conversation.
+
 To set it up, open the setup page, **Voice**, **Voice assistant**:
 
 1. **Answered by**: *Speech and a chat model, directly*.

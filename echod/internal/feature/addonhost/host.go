@@ -232,7 +232,8 @@ func (h *Host) notifyScreenGrants(g addons.APIGrant) {
 // serveGrant is an installed add-on as the API serves it.
 func serveGrant(g addons.APIGrant) serve.Grant {
 	return serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
-		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
+		Assistant: assistantCommands(g),
+		Entities:  g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
 		UploadsDir: g.UploadsDir,
 		HARead:     haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
 		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn}

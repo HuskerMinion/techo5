@@ -177,10 +177,10 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 		defer os.RemoveAll(dir)
 		d.uploadsDir = filepath.Join(dir, "uploads")
 	}
-	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
+	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Assistant: m.Assistant.Names(), Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1 and category1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1 and assistant1 would be
 	if err != nil {
 		return err
 	}
@@ -636,8 +636,24 @@ func (d *fake) voiceKeys(rest string) {
 	d.say("the voice is %s", steps[len(steps)-1].State)
 }
 
+// assistantWait is as long as realtime voice waits, in the turn and then in the background.
+const assistantWait = 70 * time.Second
+
+// assistant is the voice assistant calling a command, and what the model would be told.
+func (d *fake) assistant(name string, args map[string]any) {
+	ctx, cancel := context.WithTimeout(context.Background(), assistantWait)
+	defer cancel()
+	text, err := d.srv.Assistant(ctx, d.id, name, args)
+	if err != nil {
+		d.say("assistant %s: %v", name, err)
+		return
+	}
+	d.say("the assistant is answered: %q", text)
+}
+
 const help = `the keyboard's commands:
   command NAME [JSON]   call a command from Home Assistant, as addon_command does, and wait for its answer
+  assistant NAME [JSON] the voice assistant calls a command the add-on gives it, and waits up to 70 seconds
   press NAME            press a command's button, which waits for nothing
   entity ID JSON        Home Assistant sets one of the add-on's entities (a switch, select, number or text)
   push ID               Home Assistant presses one of the add-on's button entities
@@ -705,7 +721,7 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			fmt.Fprintln(d.out, help)
 		case "quit", "exit":
 			return nil
-		case "command", "press":
+		case "command", "press", "assistant":
 			name, raw, _ := strings.Cut(rest, " ")
 			var args map[string]any
 			if raw != "" {
@@ -713,6 +729,11 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 					d.say("the arguments are a JSON object: %v", err)
 					continue
 				}
+			}
+			if verb == "assistant" {
+				// On its own, as a device's turn goes on while a slow command runs.
+				go d.assistant(name, args)
+				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			text, err := d.srv.Command(ctx, d.id, name, args, map[bool]string{true: "action", false: "button"}[verb == "command"], verb == "command")
