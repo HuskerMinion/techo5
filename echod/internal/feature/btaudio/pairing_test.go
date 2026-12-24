@@ -201,3 +201,35 @@ func TestHIDInputGatesAndAndroidDualUUIDPhoneClassification(t *testing.T) {
 		t.Fatal("isInputChosenLocked did not match chosen input")
 	}
 }
+
+// A phone that pairs while a speaker nearby is being tried still ends pairing mode, and the speaker is
+// given up (techo5-dot#163). The speaker's own pairing is not taken for a phone.
+func TestAPhonePairsWhileASpeakerIsTried(t *testing.T) {
+	const (
+		speaker = "/org/bluez/hci0/dev_AA_BB_CC_00_00_01"
+		phone   = "/org/bluez/hci0/dev_AA_BB_CC_00_00_02"
+	)
+	stopped := 0
+	f := &Feature{
+		poke:     make(chan struct{}, 8),
+		busy:     map[string]bool{"aa:bb:cc:00:00:01": true},
+		picking:  true,
+		pickStop: func() { stopped++ },
+	}
+	f.state.Pairing = true
+
+	f.pairedIncoming(speaker)
+	if f.incoming != "" || stopped != 0 {
+		t.Fatalf("the speaker being tried counts as a phone: incoming %q, stopped %d", f.incoming, stopped)
+	}
+	f.pairedIncoming(phone)
+	if f.incoming != phone || stopped != 1 {
+		t.Fatalf("a phone while a speaker is tried: incoming %q, stopped %d", f.incoming, stopped)
+	}
+
+	f.state.Pairing, f.incoming = false, ""
+	f.pairedIncoming(phone)
+	if f.incoming != "" {
+		t.Fatal("a pairing outside pairing mode is kept")
+	}
+}

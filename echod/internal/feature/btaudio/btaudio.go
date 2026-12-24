@@ -196,6 +196,7 @@ type Feature struct {
 	pairingSince time.Time
 	tried        map[string]bool
 	picking      bool
+	pickStop     context.CancelFunc // gives up the speaker being tried, while picking
 	// incoming is a remote (a phone) that paired with the device during this pairing mode, by D-Bus
 	// path. It answers the guess pairing mode makes: something wants to play here, so no speaker is
 	// picked, and pairing mode ends once it has connected.
@@ -961,9 +962,17 @@ func (f *Feature) refresh() {
 		safe.Go("bluetooth auto pick", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*connectTimeout)
 			defer cancel()
-			f.connect(ctx, pick, true)
 			f.mu.Lock()
-			f.picking = false
+			if f.incoming != "" || !f.state.Pairing {
+				cancel() // a phone came in, or pairing mode ended, since the pick
+			}
+			f.pickStop = cancel
+			f.mu.Unlock()
+			if ctx.Err() == nil {
+				f.connect(ctx, pick, true)
+			}
+			f.mu.Lock()
+			f.picking, f.pickStop = false, nil
 			f.mu.Unlock()
 			f.wake()
 		})
@@ -1295,11 +1304,17 @@ func choose(phones []heard, h holding, displaced map[string]bool) string {
 // pairedIncoming is the agent telling us a remote paired with the device (rather than the device
 // pairing out to a speaker it picked).
 func (f *Feature) pairedIncoming(path string) {
+	address := strings.ToLower(f.addressOfPath(path))
 	f.mu.Lock()
 	// The agent is asked the same questions when this device pairs out to a speaker it picked or was
-	// told to; only a pairing nobody here started is a remote joining.
-	if f.state.Pairing && !f.picking && len(f.busy) == 0 {
+	// told to; only a pairing nobody here started is a remote joining. It may come while a speaker is
+	// being tried (any one nearby, 20 seconds into pairing mode): the phone goes first, and the
+	// speaker is given up.
+	if f.state.Pairing && !f.busy[address] {
 		f.incoming = path
+		if f.pickStop != nil {
+			f.pickStop()
+		}
 	}
 	f.mu.Unlock()
 	f.wake()
