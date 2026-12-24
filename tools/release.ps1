@@ -550,7 +550,7 @@ function Test-TailscalePin([string[]]$Binary = @()) {
     python -I @a | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) { throw 'the Tailscale in this release is behind, or could not be checked (check-tailscale-pin.py): bump tools/linux/build-tailscaled.sh and rebuild, or pass -AllowStaleTailscale' }
 }
-if (@($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs) | Where-Object { $_ }) { Test-TailscalePin }
+if (@($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) { Test-TailscalePin }
 # And the same build of each of these in every image, as with ffmpeg64.
 foreach ($b in 'tailscaled', 'techo5-shairport-sync', 'techo5-nqptp') {
     $sums = @(foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) {
