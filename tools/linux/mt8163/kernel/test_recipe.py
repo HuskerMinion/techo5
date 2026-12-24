@@ -1422,7 +1422,7 @@ def test_rook_system_build() -> None:
         crb = ramdisk("cronos", "1", "")
         assert "system-mode" not in crb and crb["board"][1] == b"cronos\n"
 
-        # The release ramdisk (step 5): system_release_ramdisk for cronos, checkers and rook alike, with /board naming the
+        # The release ramdisk (step 5): system_release_ramdisk for cronos, checkers, crown and rook alike, with /board naming the
         # board; crown keeps an empty one. The function itself, run for the three boards.
         rel_fn = bsh[bsh.index("cpio_gz() {"):bsh.index("# 1. Kernel source")]
 
@@ -1443,12 +1443,12 @@ def test_rook_system_build() -> None:
             assert rel["board"][1] == board.encode() + b"\n" and rel["init"][1] == rel_init
             assert rel["lib/sysinit-lib.sh"][1] == lib and rel["bin/busybox"][1] == bb.read_bytes()
         step5 = bsh[bsh.index("# 5. Pack default release boot image"):bsh.index("# 6. Optional bench/trial image")]
-        assert 'if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = rook ]; then\n' in step5
+        assert 'if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ] || [ "$BOARD" = rook ]; then\n' in step5
         assert '\tsystem_release_ramdisk "$R"\n\tCHECK_REL=(--system)\n' in step5
         assert 'check-boot.py" --board "$BOARD" "${CHECK_REL[@]}" --baseline "$BASELINE" "$OUT/$BOOT_IMG"' in step5
         # The source-tarball rebuild reuses the release ramdisk of the three boards (it is not in the tarball).
         rfs = (HERE / "rebuild-from-source.sh").read_text(encoding="utf-8")
-        assert ('if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = rook ]; then\n'
+        assert ('if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ] || [ "$BOARD" = rook ]; then\n'
                 '\t[ -f "$ORIG_OUT/ramdisk.cpio.gz" ]') in rfs
 
         # rootfs-kernelid-rook.tar.gz: etc/techo5/kernel-release and kernel-build, nothing else, reproducible

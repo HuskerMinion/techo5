@@ -84,21 +84,22 @@ fi
 # its board needs.
 dboard=$( (sed -n 's/^T5_BOARD=//p' "${DEVICE_OVERLAY:-/nonexistent}/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 case "$dboard" in
-cronos618|checkers618|rook618) ;;
-*618) echo "unknown 6.18 board '$dboard' in $DEVICE_OVERLAY/etc/techo5/device.conf (known: cronos618, checkers618, rook618)" >&2; exit 1 ;;
+cronos618|checkers618|crown618|rook618) ;;
+*618) echo "unknown 6.18 board '$dboard' in $DEVICE_OVERLAY/etc/techo5/device.conf (known: cronos618, checkers618, crown618, rook618)" >&2; exit 1 ;;
 esac
 
-# The 1st gen Show 5 on 6.18 (DEVICE_OVERLAY=tools/linux/checkers618/overlay, tools/linux/checkers618/build-rootfs.sh):
+# The 1st gen Show 5 on 6.18 (DEVICE_OVERLAY=tools/linux/checkers618/overlay, tools/linux/checkers618/build-rootfs.sh)
+# and the 1st gen Show 8 (crown618, the same way):
 # nothing is optional. Released images for another board went out without the video decoder helper because this
 # script only said so in passing, so for this one every part is looked for before anything is built, and the
 # finished tarball is listed again (t5_checkers_parts). Only a tarball kept with --out can be checked that way.
 # A part is there only with something in it, and techo5-ffmpeg64 must be a build with the filter hardware video
 # needs: releases carried an older one.
 CHECKERS_MODELS="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal marvin home_assistant"
-if [ "$dboard" = checkers618 ]; then
+if [ "$dboard" = checkers618 ] || [ "$dboard" = crown618 ]; then
 	[ -n "$KEEP" ] && [ -z "$INSTALL" ] ||
-		{ echo "the checkers618 image is built with --out only (the finished tarball is checked); then install it with tools/install-checkers618.py, or slotctl on a unit on 6.18" >&2; exit 1; }
-	[ -z "$BUILD_TAGS" ] || { echo "the checkers618 image takes the Show's daemon: BUILD_TAGS must be empty, not '$BUILD_TAGS'" >&2; exit 1; }
+		{ echo "the $dboard image is built with --out only (the finished tarball is checked); then install it with tools/install-$dboard.py, or slotctl on a unit on 6.18" >&2; exit 1; }
+	[ -z "$BUILD_TAGS" ] || { echo "the $dboard image takes the Show's daemon: BUILD_TAGS must be empty, not '$BUILD_TAGS'" >&2; exit 1; }
 	bin=$(cd "$(dirname "$0")/../.." && pwd)/bin
 	missing=
 	for f in techo5-aec-arm:tools/linux/build-aec.sh techo5-librespot-arm:tools/linux/build-librespot.sh \
@@ -117,10 +118,10 @@ if [ "$dboard" = checkers618 ]; then
 		done
 	done
 	[ -z "${KERNEL_IMAGE:-}" ] || [ -s "$KERNEL_IMAGE" ] || missing="$missing
-  KERNEL_IMAGE=$KERNEL_IMAGE (the 6.18 kernel build's boot-checkers.img)"
+  KERNEL_IMAGE=$KERNEL_IMAGE (the 6.18 kernel build's boot-${dboard%618}.img)"
 	if [ -z "${MODULES_TGZ:-}" ] || [ ! -f "$MODULES_TGZ" ]; then
 		missing="$missing
-  MODULES_TGZ (the 6.18 kernel build's rootfs-modules-checkers.tar.gz, BOARD=checkers)"
+  MODULES_TGZ (the 6.18 kernel build's rootfs-modules-${dboard%618}.tar.gz, BOARD=${dboard%618})"
 	else
 		mods=$(tar -tzf "$MODULES_TGZ" | sed 's|^\./||') || { echo "MODULES_TGZ is not a readable .tar.gz: $MODULES_TGZ" >&2; exit 1; }
 		for m in extra/mt76x8_wlan.ko extra/btmtk.ko extra/btmtksdio.ko extra/mtk-vcodec-legacy.ko; do
@@ -130,16 +131,16 @@ if [ "$dboard" = checkers618 ]; then
 		grep -qx etc/techo5/kernel-build <<<"$mods" || missing="$missing
   etc/techo5/kernel-build in MODULES_TGZ (the kernel's id)"
 	fi
-	[ -z "$missing" ] || { echo "the checkers618 image has no optional parts; missing:$missing" >&2; exit 1; }
+	[ -z "$missing" ] || { echo "the $dboard image has no optional parts; missing:$missing" >&2; exit 1; }
 	grep -qa h264_mp4toannexb "$bin/techo5-ffmpeg-arm64" && grep -qa hevc_mp4toannexb "$bin/techo5-ffmpeg-arm64" ||
 		{ echo "bin/techo5-ffmpeg-arm64 has no h264_mp4toannexb or hevc_mp4toannexb filter, so hardware video would not play: build it again with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
 fi
 
-# t5_checkers_parts TARBALL: the finished checkers618 image holds every part, else it is removed and the build
+# t5_checkers_parts TARBALL: the finished checkers618 or crown618 image holds every part, else it is removed and the build
 # fails (mkrootfs.sh copies most of these only when they were staged). Nothing for any other board.
 t5_checkers_parts() {
-	[ "$dboard" = checkers618 ] || return 0
-	py=$(command -v python3 || command -v python) || { echo "checking the checkers618 image needs python" >&2; rm -f "$1"; exit 1; }
+	[ "$dboard" = checkers618 ] || [ "$dboard" = crown618 ] || return 0
+	py=$(command -v python3 || command -v python) || { echo "checking the $dboard image needs python" >&2; rm -f "$1"; exit 1; }
 	# The names that have something in them: a file of a size above zero, or a link that ends in one.
 	list=$("$py" - "$1" <<'PY'
 import posixpath, sys, tarfile
@@ -165,7 +166,7 @@ PY
 	for f in usr/local/bin/{techo5,fbprobe,audioprobe,rebootto,btbridge,panelprobe,techo5-aec,techo5-librespot,techo5-shairport-sync,techo5-nqptp,techo5-ffmpeg,techo5-ffmpeg64,techo5-gpu,techo5-vdec,tailscaled} \
 		usr/local/lib/techo5/{pryon_stream,vendorwake-exec,vendorwake.wasm.gz,wasm_exec.js} \
 		usr/share/licenses/mesa/ etc/techo5/kernel-release etc/techo5/kernel-build lib/firmware/regulatory.db \
-		${KERNEL_IMAGE:+usr/share/techo5/kernel/boot-checkers.img usr/share/techo5/kernel/boot-checkers.img.sha256}; do
+		${KERNEL_IMAGE:+usr/share/techo5/kernel/boot-${dboard%618}.img usr/share/techo5/kernel/boot-${dboard%618}.img.sha256}; do
 		case "$f" in
 		*/) grep -q "^$f." <<<"$list" || missing="$missing $f" ;;
 		*) grep -qx "$f" <<<"$list" || missing="$missing $f" ;;
@@ -185,11 +186,11 @@ PY
 	while IFS= read -r f; do
 		grep -qxF -- "$f" <<<"$list" || missing="$missing $f"
 	done <<<"$mesa"
-	[ -z "$missing" ] || { echo "the built checkers618 image lacks:$missing" >&2; rm -f "$1"; exit 1; }
+	[ -z "$missing" ] || { echo "the built $dboard image lacks:$missing" >&2; rm -f "$1"; exit 1; }
 	for f in h264_mp4toannexb hevc_mp4toannexb; do
 		{ tar -xzOf "$1" ./usr/local/bin/techo5-ffmpeg64 2>/dev/null || tar -xzOf "$1" usr/local/bin/techo5-ffmpeg64; } |
 			grep -ac "$f" >/dev/null ||
-			{ echo "the built checkers618 image's techo5-ffmpeg64 has no $f filter: build bin/techo5-ffmpeg-arm64 again with tools/linux/build-ffmpeg-arm64.sh" >&2; rm -f "$1"; exit 1; }
+			{ echo "the built $dboard image's techo5-ffmpeg64 has no $f filter: build bin/techo5-ffmpeg-arm64 again with tools/linux/build-ffmpeg-arm64.sh" >&2; rm -f "$1"; exit 1; }
 	done
 }
 
@@ -286,7 +287,7 @@ echo "== tailscaled: sha256 $(sha256sum "$TS" | cut -d' ' -f1)"
 # No overlay (the Show's and the Spot's builds) is no board: sed's failure must not end the script (pipefail).
 board=$( (sed -n 's/^T5_BOARD=//p' "${DEVICE_OVERLAY:-/nonexistent}/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 case "$board" in
-athena|skylight|thinksmart|cronos618|checkers618)
+athena|skylight|thinksmart|cronos618|checkers618|crown618)
 	F64=$ROOT/bin/techo5-ffmpeg-arm64
 	[ -e "$F64" ] || { echo "bin/techo5-ffmpeg-arm64 is missing: build it with tools/linux/build-ffmpeg-arm64.sh (in WSL); the $board image carries it" >&2; exit 1; }
 	# An ELF64 for AArch64 (e_machine 183) with no interpreter: nothing of the 32-bit userspace can be linked.
@@ -303,9 +304,9 @@ esac
 # file, as the Dots do from their Fire OS, so their images carry the two helpers in /usr/local/lib/techo5:
 # pryon_stream (C, built with the Android NDK by tools/vendorwake/build.sh; prebuilt here as bin/pryon_stream-arm)
 # and vendorwake-exec (Go, built above). Only the boards with an Amazon engine to run carry them: the MT8163
-# Shows and the Spot (no T5_BOARD in their overlay), athena, cronos618, checkers618 and rook618; not the Skylight
+# Shows and the Spot (no T5_BOARD in their overlay), athena, cronos618, checkers618, crown618 and rook618; not the Skylight
 # or the ThinkSmart.
-case "$board" in ""|athena|cronos618|checkers618|rook618)
+case "$board" in ""|athena|cronos618|checkers618|crown618|rook618)
 	P=$ROOT/bin/pryon_stream-arm
 	[ -e "$P" ] || { echo "bin/pryon_stream-arm is missing: build it with tools/vendorwake/build.sh (needs the Android NDK) and copy out/pryon_stream there" >&2; exit 1; }
 	# An ELF32 for ARM (class 1, e_machine 40): Amazon's engine on these boards is 32-bit.
@@ -318,11 +319,11 @@ case "$board" in ""|athena|cronos618|checkers618|rook618)
 	echo "== vendor wake: pryon_stream sha256 $(sha256sum "$P" | cut -d' ' -f1)"
 	;;
 esac
-# athena's, the Skylight's, the 6.18 Show 5s' (cronos618, checkers618) and the 6.18 Echo Spot's (rook618, the same
+# athena's, the Skylight's, the 6.18 Shows' (cronos618, checkers618, crown618) and the 6.18 Echo Spot's (rook618, the same
 # MT8163 Mali-T720 under panfrost) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
 # tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72, G52 or T720 where the kernel has panfrost, and on the cores
 # where it has not (hardware/screen). Shipped when both are there; one without the other is a mistake.
-if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ] || [ "$board" = checkers618 ] || [ "$board" = rook618 ]; then
+if [ "$board" = athena ] || [ "$board" = skylight ] || [ "$board" = cronos618 ] || [ "$board" = checkers618 ] || [ "$board" = crown618 ] || [ "$board" = rook618 ]; then
 	G=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm.tar.gz
 	if [ -e "$G" ] && [ -e "$M" ]; then
 		# An ELF32 for ARM (class 1, e_machine 40), like the rest of the userspace
@@ -363,7 +364,7 @@ fi
 # The 6.18 Show 5s' hardware video decoder helper (tools/vdec/build.sh, armv7, static): it runs the unit's
 # own decoder libraries, which are not in the image (adopted into the store at boot, boot.sh). Without it the video
 # player decodes on the cores. Not optional: v1.6.85 and v1.6.86 went out without it on the 2nd gen.
-if [ "$board" = cronos618 ] || [ "$board" = checkers618 ]; then
+if [ "$board" = cronos618 ] || [ "$board" = checkers618 ] || [ "$board" = crown618 ]; then
 	V=$ROOT/bin/techo5-vdec-arm
 	[ -e "$V" ] || { echo "bin/techo5-vdec-arm is missing: build it with tools/vdec/build.sh (--cross on x86_64); the $board image carries it" >&2; exit 1; }
 	[ "$(od -An -tx1 -j4 -N1 "$V" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$V" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$V" \
@@ -403,7 +404,7 @@ mkdir -p "$STAGE/overlay/usr/share/licenses/techo5" && cp "$ROOT/NOTICE" "$STAGE
 # (MODULES_TGZ, tools/linux/mt8163/kernel/build.sh's rootfs-modules-cronos.tar.gz) and the regulatory database
 # (the wireless-regdb package, with its license). The 1st gen (checkers618) takes its own kernel's in the same
 # way (rootfs-modules-checkers.tar.gz). No other board is changed by any of this.
-if [ "$board" = cronos618 ] || [ "$board" = checkers618 ]; then
+if [ "$board" = cronos618 ] || [ "$board" = checkers618 ] || [ "$board" = crown618 ]; then
 	[ -n "${MODULES_TGZ:-}" ] && [ -f "$MODULES_TGZ" ] || { echo "the $board image needs MODULES_TGZ=<rootfs-modules-${board%618}.tar.gz from the 6.18 kernel build>" >&2; exit 1; }
 	cp "$MODULES_TGZ" "$STAGE/inputs/modules.tar.gz"
 	printf '%s\n' wireless-regdb >> "$STAGE/tools/packages-rootfs.txt"
@@ -439,22 +440,22 @@ fi
 if [ -n "$KERNEL_IMAGE" ]; then
 	kboard=$( (sed -n 's/^T5_BOARD=//p' "$STAGE/overlay/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 	case "$kboard" in
-	athena|skylight|thinksmart|cronos618|checkers618|rook618) ;;
-	*) echo "KERNEL_IMAGE is for athena, the Skylight, the ThinkSmart View, a Show 5 or the Spot on 6.18: DEVICE_OVERLAY=tools/linux/<board>/overlay" >&2; exit 1;;
+	athena|skylight|thinksmart|cronos618|checkers618|crown618|rook618) ;;
+	*) echo "KERNEL_IMAGE is for athena, the Skylight, the ThinkSmart View, a Show 5, the Show 8 1st gen or the Spot on 6.18: DEVICE_OVERLAY=tools/linux/<board>/overlay" >&2; exit 1;;
 	esac
 	PY=$(command -v python3 || command -v python) || { echo "KERNEL_IMAGE needs python to check the image" >&2; exit 1; }
 	kname=$kboard
 	check=$ROOT/tools/linux/$kboard/kernel/check-boot.py how=
 	[ "$kboard" = thinksmart ] && check=$ROOT/tools/linux/thinksmart/kernel/pack.py how=check
-	if [ "$kboard" = cronos618 ] || [ "$kboard" = checkers618 ] || [ "$kboard" = rook618 ]; then
+	if [ "$kboard" = cronos618 ] || [ "$kboard" = checkers618 ] || [ "$kboard" = crown618 ] || [ "$kboard" = rook618 ]; then
 		# The released image: the release init (--system) and the hardening baseline of its compiler.
 		kname=${kboard%618}
-		# A new kernel's modules (cronos, checkers) or kernel id (rook, whose kernel has no modules) must say which build
+		# A new kernel's modules (cronos, checkers, crown) or kernel id (rook, whose kernel has no modules) must say which build
 		# they are for (the init refuses a slot whose etc/techo5/kernel-build is not the running kernel's "#N";
 		# one without the file fits only "#1"), and it must be the id baked into this very boot image. The
 		# listing is read into a variable first: `tar | grep -q` can die of SIGPIPE under pipefail.
 		case "$kboard" in
-		cronos618|checkers618) ktgz=$MODULES_TGZ kvar=MODULES_TGZ ;;
+		cronos618|checkers618|crown618) ktgz=$MODULES_TGZ kvar=MODULES_TGZ ;;
 		rook618) ktgz=$KERNEL_ID_TGZ kvar=KERNEL_ID_TGZ ;;
 		esac
 		mlist=$(tar -tzf "$ktgz")

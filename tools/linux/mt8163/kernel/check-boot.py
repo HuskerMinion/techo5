@@ -31,7 +31,7 @@ Checks:
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
-- --system (cronos, checkers and rook; crown never): a release image carries the real release init
+- --system (cronos, checkers, crown and rook): a release image carries the real release init
   (sysinit/init) instead of an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
   board = the board checked, SOURCES and empty mount-point directories), the cmdline rules of a release image
   still apply, and init and the library may not contain a debug shell, a serial login, a network
@@ -335,7 +335,7 @@ SHOW_BOARD_SPECS = {
 }
 
 
-# --system release ramdisk: the only entries it may hold (cronos, checkers, rook).
+# --system release ramdisk: the only entries it may hold (cronos, checkers, crown, rook).
 SYSTEM_RELEASE_ENTRIES = (
     "", "init", "board", "SOURCES", "bin", "bin/busybox", "lib", "lib/sysinit-lib.sh",
     "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot",
@@ -740,8 +740,9 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    want(not system or eff_board in ("cronos", "checkers", "rook"),
-         "--system is for the cronos, checkers or rook board only (board: %s)" % eff_board)
+    # crown: the release init only. Its trials have no system mode yet (bench/init has not been run on one).
+    want(not system or eff_board in ("cronos", "checkers", "rook") or (eff_board == "crown" and not bench),
+         "--system is for a cronos, checkers or rook image, or a crown release image (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -1095,7 +1096,7 @@ def main(argv):
         help="target MT8163 board",
     )
     ap.add_argument("--system", action="store_true",
-                    help="cronos, checkers or rook: release image with the release init; with --bench: a trial with system mode")
+                    help="cronos, checkers, crown or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos or checkers bench image of the speaker trial (codec modules in /lib/speaker, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")

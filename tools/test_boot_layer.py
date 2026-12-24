@@ -671,7 +671,7 @@ class Slotctl(unittest.TestCase):
 
     def test_the_pair_install_of_the_1st_gen_show5(self):
         """checkers618 takes an arm-checkers618 root and neither sibling's; cronos618 and rook618 take none of its."""
-        boards = ('cronos618', 'checkers618', 'rook618')
+        boards = ('cronos618', 'checkers618', 'crown618', 'rook618')
         tars = {b: self.tarball618(b + '.tgz', key='arm-' + b, board=b) for b in boards}
         mixed = [self.tarball618('mk.tgz', key='arm-checkers618', board='cronos618'),
                  self.tarball618('mb.tgz', key='arm-cronos618', board='checkers618'),
@@ -683,10 +683,11 @@ class Slotctl(unittest.TestCase):
                 rc, out = self.pc('618', 'install %s' % tgz, ok=False)
                 self.assertNotEqual(rc, 0, (running, tgz, out))
                 self.assertEqual(self.tree(), before, (running, tgz))
-        self.pair(board='checkers618')
-        rc, out = self.pc('618', 'install %s' % tars['checkers618'])
-        self.assertIn('slot 618b', out)
-        self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
+        for board in ('checkers618', 'crown618'):
+            self.pair(board=board, active='618')
+            rc, out = self.pc('618', 'install %s' % tars[board])
+            self.assertIn('slot 618b', out)
+            self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
         self.ab_untouched()
 
     def test_a_1st_gen_618_root_never_goes_into_a_4_9_slot(self):
@@ -1315,7 +1316,7 @@ class WatchdogHandover(unittest.TestCase):
                 with open(os.path.join(root, 'device.conf')) as f:
                     if 'WATCHDOG_HANDOVER=1\n' in f.read():
                         have.add(os.path.relpath(root, LINUX).split(os.sep)[0])
-        self.assertEqual(have, {'cronos618', 'checkers618', 'rook618'})
+        self.assertEqual(have, {'cronos618', 'checkers618', 'crown618', 'rook618'})
 
     def test_the_hand_over_is_the_last_step_before_the_exec(self):
         with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run')) as f:

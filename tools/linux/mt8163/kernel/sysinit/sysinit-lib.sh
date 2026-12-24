@@ -4,7 +4,7 @@
 # Shared by the cronos 6.18 release init (sysinit/init) and the trial inits' system mode
 # (bench/init on cronos, bench/init-rook on the Echo Spot). Sourced, never run. The caller defines log()
 # and, in PID 1's busy loops, beat(). The board is the ramdisk's /board (build.sh writes it): "cronos",
-# "checkers" (Echo Show 5 1st gen) or "rook" (Echo Spot). With any other the library defines nothing and
+# "checkers" (Echo Show 5 1st gen), "crown" (Echo Show 8 1st gen) or "rook" (Echo Spot). With any other the library defines nothing and
 # returns 1 with SL_WHY set: the caller must check the status of ".".
 #
 # What the full system needs from the initramfs, once the boot slot is safe:
@@ -48,8 +48,16 @@ checkers)
 	SL_FPGA_HOW="install-fpga-fw.sh --board checkers"
 	SL_ROOTFS_KEY=arm-checkers618
 	;;
+crown)
+	# The same program as the Spot's: 6 channels, 4 microphones.
+	SL_FPGA_NAME=i2s_to_spi_6ch_v183.bin
+	SL_FPGA_LEN=30964
+	SL_FPGA_SHA=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+	SL_FPGA_HOW="install-fpga-fw.sh --board crown"
+	SL_ROOTFS_KEY=arm-crown618
+	;;
 *)
-	SL_WHY="unknown board in /board: '${SL_BOARD:-nothing}' (expected cronos, checkers or rook)"
+	SL_WHY="unknown board in /board: '${SL_BOARD:-nothing}' (expected cronos, checkers, crown or rook)"
 	return 1
 	;;
 esac
@@ -164,7 +172,7 @@ sl_kernel_build_fits() {
 }
 
 # sl_slot_check ROOT: the third slot is a 6.18 root for THIS kernel. Sets SL_WHY on failure.
-# The key is the board's (arm-cronos618, arm-checkers618, or arm-rook618 on the Spot). The Spot's kernel has no modules,
+# The key is the board's (arm-cronos618, arm-checkers618, arm-crown618, or arm-rook618 on the Spot). The Spot's kernel has no modules,
 # so its slot has no module tree to check; the build id check (sl_kernel_build_fits) holds on both.
 sl_slot_check() {
 	sl_r=$1

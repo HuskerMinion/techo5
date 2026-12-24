@@ -121,12 +121,12 @@ mkdir -p /run/lock /run/techo5 $LOGDIR /data/misc/techo5/models
 # (techo5-lib.sh, t5_tmp).
 chmod 700 $LOGDIR /data/misc/techo5 /run/techo5 2>/dev/null
 chmod 600 $LOGDIR/*.log $LOGDIR/*.log.1 $LOGDIR/techo5.log* 2>/dev/null
-# The 1st gen Show 5 on 6.18, for the first start of a system on a unit: while $LOGDIR/hold-until-lifted
+# The 1st gen Show 5 and Show 8 on 6.18, for the first start of a system on a unit: while $LOGDIR/hold-until-lifted
 # exists, every start holds the daemon (techo5-run waits while /run/techo5/hold exists), so the speaker can
 # be checked first. That includes the restarts this script makes itself and a start after a power cut. Only a
 # person lifts it (rm /run/techo5/hold); techo5-run then removes the marker. A kernel on trial still counts
 # each held start below, and the previous one is put back when its tries run out.
-if [ "${T5_BOARD:-}" = checkers618 ] && [ -e "$LOGDIR/hold-until-lifted" ]; then
+if { [ "${T5_BOARD:-}" = checkers618 ] || [ "${T5_BOARD:-}" = crown618 ]; } && [ -e "$LOGDIR/hold-until-lifted" ]; then
 	touch /run/techo5/hold
 	log "hold: the daemon is not started until rm /run/techo5/hold ($LOGDIR/hold-until-lifted)"
 fi
