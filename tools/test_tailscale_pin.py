@@ -333,8 +333,14 @@ class Repo(unittest.TestCase):
         self.assertIn('[switch]$AllowStaleTailscale', text)
         self.assertIn("if ($AllowStaleTailscale) { $a += '--allow-stale' }", text)
         self.assertIn("Join-Path $PSScriptRoot 'check-tailscale-pin.py'", text)
-        self.assertRegex(text, r'(?m)^if \(@\(\$Rootfs, \$AthenaRootfs, \$SkylightRootfs, \$ThinkSmartRootfs\) \| '
-                               r'Where-Object \{ \$_ \}\) \{ Test-TailscalePin \}')
+        # Every root filesystem the script takes, also one of a board added later: a release of that one alone is
+        # checked too, and so is the tailscaled in it. The Dots' image has no Tailscale.
+        images = set(re.findall(r'(?m)^    \[string\]\$(\w*Rootfs) = ', text)) - {'DotRootfs'}
+        self.assertIn('Cronos618Rootfs', images)
+        guard = re.search(r'(?m)^if \(@\(([^)]*)\) \| Where-Object \{ \$_ \}\) \{ Test-TailscalePin \}', text)
+        self.assertEqual(set(re.findall(r'\$(\w+)', guard.group(1))), images)
+        builds = re.search(r"(?m)^foreach \(\$b in 'tailscaled'.*\n +\$sums = @\(foreach \(\$t in @\(([^)]*)\)", text)
+        self.assertEqual(set(re.findall(r'\$(\w+)', builds.group(1))), images)
         self.assertIn("if ($b -eq 'tailscaled') { Test-TailscalePin -Binary", text)
 
 
