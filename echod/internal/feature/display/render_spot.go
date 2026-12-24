@@ -14,6 +14,7 @@ import (
 	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -272,6 +273,8 @@ type roundScene struct {
 	redBrightness int
 	// nightInfo has a notification shown on the night clock, in the night's tone (render_night_spot.go).
 	nightInfo bool
+	// nextAlarm is the alarm the clock says, by day and by night (night_alarm_spot.go); nil for none.
+	nextAlarm *alarm.Upcoming
 
 	// style is what the clock style in force shows beyond the time (clock_style.go).
 	style styleFacts
@@ -736,6 +739,17 @@ func (r *roundRenderer) classicClockFace(s roundScene) {
 	if len(s.timers) > 0 {
 		t := s.timers[0]
 		r.centered(r.body, fmt.Sprintf(tr("timer_left_s"), clockDuration(t.Left)), line, colTimer)
+		line += 34
+	}
+	// The next alarm, unless what still comes under it would then not fit the circle.
+	after := 0
+	for _, more := range []string{s.missed, s.slideshowTrouble} {
+		if more != "" {
+			after += 34
+		}
+	}
+	if next := nightAlarmText(s.nextAlarm, now, screenLang()); next != "" && line+after <= dayAlarmFoot {
+		r.centered(r.fitted(false, dayAlarmMost, next, footRoom(line)), next, line, colDim)
 		line += 34
 	}
 	if s.missed != "" {
