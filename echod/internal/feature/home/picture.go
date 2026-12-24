@@ -128,10 +128,11 @@ type waitingStill struct {
 // for the tests.
 var waitingPoll = 500 * time.Millisecond
 
-// plainCameraUp is whether the view up is a camera with no notification's words on it. The caller holds
-// f.mu.
+// plainCameraUp is whether the view up is a camera with no notification's words on it. An add-on's view
+// is not one: it may stay up for as long as nobody closes it, and a doorbell's picture is not kept
+// waiting behind it. The caller holds f.mu.
 func (f *Feature) plainCameraUp() bool {
-	return f.cam.Entity != "" && f.cam.Caption == nil && time.Now().Before(f.cam.Until)
+	return f.cam.Entity != "" && f.cam.Caption == nil && f.cam.Addon == "" && time.Now().Before(f.cam.Until)
 }
 
 // showWaiting shows the still waiting for the camera view once that view is over, unless it was taken

@@ -43,6 +43,9 @@ func Get() *Camera {
 
 func Available() bool { return false }
 
+// HeldOff is nothing here: no camera.
+func HeldOff() string { return "" }
+
 var errNone = errors.New("no camera on this device")
 
 // ErrNeedsReboot is never returned here; it is the Shows' (camera_common.go).

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -90,6 +91,11 @@ type Manifest struct {
 	// folder of a network library for; listed in its catalog entry too, and named on the consent
 	// screen.
 	Libraries []addonapi.LibraryUse `json:"libraries,omitempty"`
+
+	// Assistant is the commands the device's voice assistant may call (assistant1), each with what it
+	// does for the model, and what they send out of the house; the same in its catalog entry, and on the
+	// consent screen.
+	Assistant *addonapi.Assistant `json:"assistant,omitempty"`
 }
 
 // maxManifest is a sanity bound on addon.json: a few hundred bytes for most, a few kilobytes for one
@@ -253,6 +259,8 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 			listOrNone(m.HACall), listOrNone(v.HACall))
 	case !slices.Equal(m.Libraries, v.Libraries):
 		return errors.New("addon.json asks for other library folders than the catalog lists")
+	case !reflect.DeepEqual(m.Assistant, v.Assistant):
+		return errors.New("addon.json and the catalog differ on what it gives the assistant")
 	}
 	names := slices.Sorted(slices.Values(m.Files))
 	if pinned := FileNames(v.FilesFor(arch)); !slices.Equal(names, pinned) {
@@ -293,7 +301,7 @@ func (m Manifest) PageFor(host string) string {
 // it is refused; a capability without its declaration would be a consent line for nothing.
 func (m Manifest) validAPI() error {
 	declares := len(m.Capabilities) > 0 || len(m.Commands) > 0 || m.Settings != nil || len(m.Entities) > 0 ||
-		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.Libraries) > 0
+		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.Libraries) > 0 || m.Assistant != nil
 	switch {
 	case m.API == 0 && declares:
 		return errors.New("addon.json: it declares capabilities, commands, settings or entities without \"api\"")
@@ -322,6 +330,14 @@ func (m Manifest) validAPI() error {
 		return errors.New("addon.json: ha_call is listed with the ha.call capability, and only with it")
 	case has(addonapi.CapLibraryRead) != (len(m.Libraries) > 0):
 		return errors.New("addon.json: libraries are listed with the library.read capability, and only with it")
+	case has(addonapi.CapAssistant) != (m.Assistant != nil):
+		return errors.New("addon.json: assistant is declared with the assistant capability, and only with it")
+	}
+	if err := m.Assistant.Valid(addonapi.CommandNames(m.Commands)); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
+	}
+	if err := m.Assistant.ValidAssistantTools(m.ID); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := addonapi.ValidLibraryUses(m.Libraries); err != nil {
 		return fmt.Errorf("addon.json: %w", err)
@@ -376,9 +392,21 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapVoiceTranscripts) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapVoiceTranscripts, addonapi.CapVoiceEvents)
 	}
+	// What the assistant may call is some of the add-on's commands.
+	if slices.Contains(caps, addonapi.CapAssistant) && !slices.Contains(caps, addonapi.CapCommands) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapAssistant, addonapi.CapCommands)
+	}
 	// Sounds the owner uploads are played with sound.play, so they come with the sound capability.
 	if slices.Contains(caps, addonapi.CapSoundUpload) && !slices.Contains(caps, addonapi.CapSound) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapSoundUpload, addonapi.CapSound)
+	}
+	// An answer is part of a turn, so whoever is told of it is told of turns.
+	if slices.Contains(caps, addonapi.CapAnswerEntities) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapAnswerEntities, addonapi.CapVoiceEvents)
+	}
+	// What is done with an answer's entities is done from the add-on's page, with those it was told of.
+	if slices.Contains(caps, addonapi.CapAnswerControl) && (!slices.Contains(caps, addonapi.CapAnswerEntities) || !slices.Contains(caps, addonapi.CapScreen)) {
+		return fmt.Errorf("the capability %s needs %s and %s", addonapi.CapAnswerControl, addonapi.CapAnswerEntities, addonapi.CapScreen)
 	}
 	// Add-on wake word detection runs over the mic1 audio stream, so wake.detect requires mic.listen
 	// and never stands on its own.
@@ -404,6 +432,9 @@ func ValidCapabilities(caps []string) error {
 	// Both own audio.sock: the panel's while it holds the screen, audio.play's for as long as the add-on runs.
 	if slices.Contains(caps, addonapi.CapPanel) && slices.Contains(caps, addonapi.CapAudioPlay) {
 		return fmt.Errorf("the capability %s cannot go with %s, which plays audio already", addonapi.CapAudioPlay, addonapi.CapPanel)
+	}
+	if slices.Contains(caps, addonapi.CapNowPlaying) && !slices.Contains(caps, addonapi.CapAudioPlay) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapNowPlaying, addonapi.CapAudioPlay)
 	}
 	if slices.Contains(caps, addonapi.CapScreenFull) && !slices.Contains(caps, addonapi.CapScreen) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapScreenFull, addonapi.CapScreen)

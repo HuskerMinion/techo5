@@ -20,12 +20,14 @@ func TestChurroInPlaceDefaults(t *testing.T) {
 		t.Errorf("noRoomGuide: %q", g)
 	}
 
-	// Without the ramdisk's flag (not done for this board yet) the update stops with the Pop's words.
+	// Without the ramdisk's flag (not done for this board yet) the update stops with the Pop's words, and
+	// sends nobody to a tool that does not take a Pop.
 	oldFlag := inPlaceFlag
 	inPlaceFlag = filepath.Join(t.TempDir(), "absent")
 	t.Cleanup(func() { inPlaceFlag = oldFlag })
 	err := installInPlace(t.Context(), "/nonexistent", 1, nil)
-	if err == nil || !strings.Contains(err.Error(), "boot_b") || !strings.Contains(err.Error(), "install-churro") ||
+	if err == nil || !strings.Contains(err.Error(), "Echo Pop") || !strings.Contains(err.Error(), "open an issue") ||
+		strings.Contains(err.Error(), "update-boot") ||
 		strings.Contains(err.Error(), "cannoli") || strings.Contains(err.Error(), "brownie") {
 		t.Errorf("missing ramdisk flag error: %v", err)
 	}

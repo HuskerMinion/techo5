@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"net"
 	"strings"
@@ -145,6 +146,9 @@ type write struct {
 
 func (r *recorder) Use(c *ssync.ClockSync) { r.mu.Lock(); r.clock = c; r.mu.Unlock() }
 func (r *recorder) Open(rate, ch, bits int) error {
+	if rate != speaker.Rate || ch != speaker.Channels || bits != speaker.Bits {
+		return errors.New("not the speaker's format")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.opened++
@@ -425,6 +429,67 @@ func TestSessionGetsOverABadChunk(t *testing.T) {
 	// The tone before the bad chunk and the one after it; the last never arrives.
 	if n := len(rec.snapshot().writes); n != 2 {
 		t.Errorf("%d chunks played, want 2", n)
+	}
+}
+
+// Snapserver sends a new codec header when the group moves to another stream while one plays. A stream
+// the speaker cannot take is refused then as it is at the start, and the speaker let go; one it can
+// plays on without letting go.
+func TestSessionChangesStreamWhilePlaying(t *testing.T) {
+	tone := make([]byte, 4*960)
+	for i := 0; i < len(tone); i += 2 {
+		binary.LittleEndian.PutUint16(tone[i:], 3000)
+	}
+	for _, c := range []struct {
+		name           string
+		rate, channels int
+		writes, gave   int
+	}{
+		{"44.1 kHz", 44100, 2, 6, 1},
+		{"mono", 48000, 1, 6, 1},
+		{"same format", 48000, 2, 9, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{}
+			changed := make(chan [2]int, 1) // gave and closed after the change
+			srv := &fakeServer{t: t, hello: make(chan hello, 1)}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			addr := serveOnce(t, srv, func(send func(uint16, []byte)) {
+				time.Sleep(300 * time.Millisecond)
+				play := func(rate, channels int) {
+					send(msgCodecHeader, append(sizedPayload([]byte("pcm")), sizedPayload(wave(rate, channels, 16))...))
+					for range 3 {
+						send(msgWireChunk, rawChunk(srv.now(), tone))
+						time.Sleep(20 * time.Millisecond)
+					}
+				}
+				play(48000, 2)
+				play(c.rate, c.channels)
+				time.Sleep(200 * time.Millisecond)
+				then := rec.snapshot()
+				changed <- [2]int{then.gave, then.closed}
+				play(48000, 2)
+				time.Sleep(200 * time.Millisecond)
+				cancel()
+			})
+
+			s := fast(newSession(addr, "Kitchen", "02:00:00:00:00:01", rec, rec, func(string) {}))
+			s.timing.idleAfter = time.Minute // only the change of stream may let go here
+			if err := s.run(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-changed; got[0] != c.gave || got[1] != c.gave {
+				t.Errorf("gave %d closed %d after the change, want %d of each", got[0], got[1], c.gave)
+			}
+			got := rec.snapshot()
+			if len(got.writes) != c.writes {
+				t.Errorf("%d chunks played, want %d", len(got.writes), c.writes)
+			}
+			if got.took != 1+c.gave {
+				t.Errorf("took the speaker %d times, want it back for the stream that plays", got.took)
+			}
+		})
 	}
 }
 

@@ -99,13 +99,21 @@ func (d *Display) pageIdleLocked() bool {
 // turnScene applies the turn screen mode to a turn in phase: under a cue, or when an add-on's page
 // came up during this turn under a page-replacing turn screen, the turn moves off the page (phase
 // becomes "idle", cue carries the turn's phase, and turnOver is set in the latter case so turnCue
-// lays the chosen turn screen's picture and captions over the page).
+// lays the chosen turn screen's picture and captions over the page). An answer's page is the exception:
+// it is what is being said, so the turn over it is the cue light alone, and a failed request's line.
 func (d *Display) turnScene(phase, heard, reply, failed string) (cue, page, h, r string, turnOver bool) {
 	if cueOn() {
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, captionsOn())
 		return cue, page, h, r, false
 	}
 	if phase != "idle" && phase != "" && d.addonPageInTurn() {
+		d.mu.Lock()
+		answer := d.addon.answer
+		d.mu.Unlock()
+		if answer {
+			cue, page, h, r = cueFailed(phase, heard, reply, failed, false)
+			return cue, page, h, r, false
+		}
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, true)
 		return cue, page, h, r, cue != ""
 	}

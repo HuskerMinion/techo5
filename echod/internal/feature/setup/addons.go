@@ -88,57 +88,9 @@ func addonsAsk(w http.ResponseWriter, v catalog.Version, files []catalog.File, a
 	fmt.Fprintf(w, `<li>%s</li></ul>`, trf("web_addons_uses_d_d", v.MemoryMB+v.TmpMB, v.DiskMB))
 }
 
-// capabilityLines are the keys of what each capability of the add-on API says on the consent screen,
-// word for word: what the daemon lets an add-on with it do, and nothing it does not. The words are in
-// the screen's catalogs (lib/locale, web_addon_cap_ and the capability), so the consent screen is in
-// the page's language; the %s in two is the list of what the add-on declares, as its catalog entry
-// pins it, and is never translated. Each capability has a line; a test holds every one of
-// pkg/addonapi's to having one, and its key to having English words. A new capability is a line here
-// and its English in lib/locale/text.go.
-var capabilityLines = map[string]string{
-	addonapi.CapCommands:         "web_addon_cap_commands",
-	addonapi.CapEvents:           "web_addon_cap_events",
-	addonapi.CapSpeak:            "web_addon_cap_speak",
-	addonapi.CapSound:            "web_addon_cap_sound",
-	addonapi.CapSoundTone:        "web_addon_cap_sound_tone",
-	addonapi.CapVolumeSet:        "web_addon_cap_volume_set",
-	addonapi.CapButtonsClaim:     "web_addon_cap_buttons_claim",
-	addonapi.CapTimers:           "web_addon_cap_timers",
-	addonapi.CapKeepAwake:        "web_addon_cap_keepawake",
-	addonapi.CapSettings:         "web_addon_cap_settings",
-	addonapi.CapEntities:         "web_addon_cap_entities",
-	addonapi.CapMedia:            "web_addon_cap_media",
-	addonapi.CapRadioControl:     "web_addon_cap_radio_control",
-	addonapi.CapAudioPlay:        "web_addon_cap_audio_play",
-	addonapi.CapScreen:           "web_addon_cap_screen",
-	addonapi.CapScreenHold:       "web_addon_cap_screen_hold",
-	addonapi.CapScreenFull:       "web_addon_cap_screen_full",
-	addonapi.CapScreenFace:       "web_addon_cap_screen_face",
-	addonapi.CapScreenStandIn:    "web_addon_cap_screen_standin",
-	addonapi.CapPanel:            "web_addon_cap_panel",
-	addonapi.CapVideoStream:      "web_addon_cap_video_stream",
-	addonapi.CapTurnStyle:        "web_addon_cap_turn_style",
-	addonapi.CapScreenSkin:       "web_addon_cap_screen_skin",
-	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
-	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
-	addonapi.CapMicListen:        "web_addon_cap_mic_listen",
-	addonapi.CapWakeDetect:       "web_addon_cap_wake_detect",
-	addonapi.CapHARead:           "web_addon_cap_ha_read",
-	addonapi.CapHACall:           "web_addon_cap_ha_call",
-	addonapi.CapLibraryRead:      "web_addon_cap_library_read",
-	addonapi.CapButtons:          "web_addon_cap_buttons",
-	addonapi.CapDeviceState:      "web_addon_cap_device_state",
-	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
-	addonapi.CapWeatherRead:      "web_addon_cap_weather_read",
-	addonapi.CapCalendarRead:     "web_addon_cap_calendar_read",
-	addonapi.CapSoundUpload:      "web_addon_cap_sound_upload",
-}
-
-// boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
-// add-on have reaches past the device (the words said to it, and the rest of the home through Home
-// Assistant) or locks the device's screen, and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen, addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall,
-	addonapi.CapLibraryRead}
+// capabilityLines are the keys of what each capability says on the consent screen. They live in
+// feature/addons, which says the same words in the summary Home Assistant shows.
+var capabilityLines = addons.CapabilityLines
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -149,11 +101,9 @@ func capabilityLine(c string, v catalog.Version) string {
 	line := tr(key)
 	switch c {
 	case addonapi.CapCommands:
-		var words []string
-		for _, n := range v.Commands {
-			words = append(words, strings.ReplaceAll(n, "_", " "))
-		}
-		return fmt.Sprintf(line, strings.Join(words, ", "))
+		return fmt.Sprintf(line, strings.ReplaceAll(strings.Join(v.Commands, ", "), "_", " "))
+	case addonapi.CapAssistant:
+		return fmt.Sprintf(line, strings.ReplaceAll(strings.Join(v.Assistant.Names(), ", "), "_", " "))
 	case addonapi.CapEntities:
 		return fmt.Sprintf(line, strings.Join(v.Entities, ", "))
 	case addonapi.CapHARead:
@@ -188,6 +138,8 @@ var moreAsks = []struct{ prefix, key string }{
 	{"the entity ", "web_addons_more_entity_s"},
 	{"the Home Assistant action ", "web_addons_more_ha_action_s"},
 	{"a library folder for ", "web_addons_more_library_s"},
+	{"the assistant running ", "web_addons_more_assistant_s"},
+	{"what it sends out: ", "web_addons_more_sends_s"},
 }
 
 // moreWords is what an update asks for beyond the version installed, as the card says it: a new
@@ -243,10 +195,15 @@ func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 			continue
 		}
 		line := html.EscapeString(capabilityLine(c, v))
-		if slices.Contains(boldCapabilities, c) {
+		if !addons.OrdinaryCapability(c) {
 			line = "<strong>" + line + "</strong>"
 		}
 		fmt.Fprintf(w, `<li>%s</li>`, line)
+		// What the assistant's commands send out and to whom, as the author wrote it and the catalog's
+		// review checked it.
+		if c == addonapi.CapAssistant && v.Assistant != nil {
+			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, trf("web_addon_assistant_sends_s", html.EscapeString(addonapi.StripHidden(v.Assistant.Sends))))
+		}
 	}
 }
 
@@ -521,6 +478,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		addonSettings(w, token, s)
 		addonSounds(w, token, s.ID)
 		addonLibraries(w, token, s)
+		addonCameras(w, token, s)
 
 		if lines := f.Tail(s.ID, 20); len(lines) > 0 {
 			r := diag.Redactor()

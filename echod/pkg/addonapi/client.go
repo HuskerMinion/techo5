@@ -174,7 +174,7 @@ func (c *Client) read() {
 	defer func() { c.end(err) }()
 	for {
 		var b []byte
-		if b, _, err = ReadFrame(c.conn, MaxMessage); err != nil {
+		if b, _, err = ReadFrame(c.conn, MaxImageMessage); err != nil { // a camera.still is longer than MaxMessage
 			return
 		}
 		var f frame

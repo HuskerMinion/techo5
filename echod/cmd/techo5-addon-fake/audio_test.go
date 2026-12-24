@@ -85,6 +85,8 @@ func TestFakeAudioState(t *testing.T) {
 			}
 			_, _ = io.WriteString(keys, "audio release\n")
 			state("released", `{"held":false`+tc.want)
+			_, _ = io.WriteString(keys, "audio delay 213\n")
+			state("a new delay", `{"held":false,"delay_ms":213}`)
 			_, _ = io.WriteString(keys, "quit\n")
 			if err := <-done; err != nil {
 				t.Fatal(err)

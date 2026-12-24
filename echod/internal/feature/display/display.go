@@ -286,21 +286,25 @@ type Display struct {
 	dashScrollFor string       // the dashboard it is scrolled on
 	dashDrag      drawnDrag    // a finger moving on the drawn dashboard
 	dashAdjust    dashAdjusting
-	dashColor     *dashboard.LightColor // the color sheet, while it is up
-	dashMedia     *mediaSheet           // the media sheet, while it is up
-	dashClimate   *climateSheet         // the thermostat sheet, while it is up
-	climateTaps   map[string]climateTap // the preset last tapped on each thermostat's sheet (follow)
-	dashFan       *fanSheet             // the fan sheet, while it is up
-	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
-	dashVacuum    *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
-	dashLibrary   *librarySheet         // the music library, while it is up
-	sheetSent     sliderSent            // what a sheet's slider last sent, while a finger moves it
-	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported
-	clockHolds    bool                  // the plain clock is up and Hold on the clock is on (gesture_hold.go)
-	recordHolds   bool                  // an announcement is being recorded: a hold on its strip throws it away
-	photoHolds    bool                  // a slideshow photo is up and wants a hold for the hide sheet (photo_hide.go)
-	photoHide     *photoHideView        // the hide-photo sheet, while it is up
-	link          linkWatch             // whether Home Assistant and the Wi-Fi are there, for the header
+	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, and roomF a finger
+	// on it (drawn_rooms.go).
+	rooms       roomsView
+	roomF       roomFinger
+	dashColor   *dashboard.LightColor // the color sheet, while it is up
+	dashMedia   *mediaSheet           // the media sheet, while it is up
+	dashClimate *climateSheet         // the thermostat sheet, while it is up
+	climateTaps map[string]climateTap // the preset last tapped on each thermostat's sheet (follow)
+	dashFan     *fanSheet             // the fan sheet, while it is up
+	dashAlarm   *alarmSheet           // the alarm sheet, while it is up
+	dashVacuum  *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
+	dashLibrary *librarySheet         // the music library, while it is up
+	sheetSent   sliderSent            // what a sheet's slider last sent, while a finger moves it
+	dashHolds   bool                  // the drawn dashboard is up, and wants a finger held still reported
+	clockHolds  bool                  // the plain clock is up and Hold on the clock is on (gesture_hold.go)
+	recordHolds bool                  // an announcement is being recorded: a hold on its strip throws it away
+	photoHolds  bool                  // a slideshow photo is up and wants a hold for the hide sheet (photo_hide.go)
+	photoHide   *photoHideView        // the hide-photo sheet, while it is up
+	link        linkWatch             // whether Home Assistant and the Wi-Fi are there, for the header
 
 	poke chan struct{}
 
@@ -486,8 +490,11 @@ type Display struct {
 	clockDrawn   string
 	clockDrawnAt time.Time
 	clockCalm    bool
-	calmNext     time.Duration
-	poked        bool
+	// picWholeAt is the second the page was last drawn whole in: the weather over a dashboard's picture
+	// moves alone until it is over (picture_weather.go).
+	picWholeAt int64
+	calmNext   time.Duration
+	poked      bool
 	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
 	clockKey   string
 	clockKeyAt int64
@@ -862,6 +869,51 @@ func (d *Display) timerStyleSel() *esphome.Select { return d.timerStyle }
 // skinSel is the Screen skin setting in Home Assistant.
 func (d *Display) skinSel() *esphome.Select { return d.skinSl }
 
+// clockTapped is a tap on the clock itself, or beside the blocks of an add-on's home face: a voice turn,
+// unless the Tap on the clock setting says the dashboard, the deck, a panel's apps, or nothing. A turn
+// under way (idle false) still takes the tap either way, as the way to stop or answer it, and with no
+// dashboard set up a tap meant for one starts a turn rather than doing nothing.
+func (d *Display) clockTapped(idle bool) {
+	if idle {
+		switch config.Get().Screen.ClockTap {
+		case "nothing":
+			return
+		case "dashboard":
+			if d.openDashboard() {
+				slog.Info("screen: dashboard by a tap on the clock")
+				return
+			}
+		case "deck":
+			if d.openDeck() {
+				return
+			}
+		case "apps":
+			if d.openTabletApps() {
+				return
+			}
+		}
+		// A screen without microphones has no voice turn to start: Assist there is the
+		// dashboard when one is set up, and otherwise nothing.
+		if !hasMicrophone() {
+			d.openDashboard()
+			return
+		}
+	}
+	tapStartsTurn()
+}
+
+// faceTapped is a tap beside the blocks of an add-on's home face. The top band is the settings sheet's,
+// as on the clock: a short swipe down that never made a notch arrives as a tap there.
+func (d *Display) faceTapped(g touch.Gesture) {
+	if g.Y < topEdge {
+		return
+	}
+	d.mu.Lock()
+	idle := d.pageIdleLocked()
+	d.mu.Unlock()
+	d.clockTapped(idle)
+}
+
 // clockTapSel is the Tap on the clock setting in Home Assistant.
 func (d *Display) clockTapSel() *esphome.Select { return d.clockTap }
 
@@ -1206,6 +1258,11 @@ func (d *Display) changed(s voice.State) {
 		// screen, is a new request, and the page waits behind it again, so its taps stop or answer the
 		// turn rather than reaching a page drawn under it.
 		if wasIdle && d.addon.voiced && now.Sub(d.viewAt) > voicedFollowUp {
+			d.addon.voiced = false
+		}
+		// An answer's page has no room for a new request: that turn takes the screen as usual, and the
+		// page waits behind it unless it is opened again.
+		if newTurn && d.addon.answer {
 			d.addon.voiced = false
 		}
 	}
@@ -1964,9 +2021,9 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// An add-on home face: edge swipes keep opening the sheet, drawer and dashboard as on the clock;
 	// taps on clock overlays drawn over the face (weather alert badge, running timers, music strip)
-	// keep acting on them; taps on the face go to the add-on's blocks and do nothing elsewhere;
-	// sideways swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on
-	// as swipe when it is off.
+	// keep acting on them; taps on the face go to the add-on's blocks, and beside them do what Tap on
+	// the clock says; sideways swipes step Clock style when "Swipe between clock styles" is on, or go to
+	// the add-on as swipe when it is off.
 	if d.addonFaceShowing() {
 		pt := image.Pt(g.X, g.Y)
 		switch {
@@ -2229,36 +2286,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.toggleMusic()
 			return
 		}
-		// The clock itself: a voice turn, unless the Tap on the clock setting says the dashboard, the
-		// deck, a panel's apps, or nothing. A turn under way still takes the tap either way, as the way to
-		// stop or answer it, and with no dashboard set up a tap meant for one starts a turn rather than
-		// doing nothing.
-		if idle {
-			switch config.Get().Screen.ClockTap {
-			case "nothing":
-				return
-			case "dashboard":
-				if d.openDashboard() {
-					slog.Info("screen: dashboard by a tap on the clock")
-					return
-				}
-			case "deck":
-				if d.openDeck() {
-					return
-				}
-			case "apps":
-				if d.openTabletApps() {
-					return
-				}
-			}
-			// A screen without microphones has no voice turn to start: Assist there is the
-			// dashboard when one is set up, and otherwise nothing.
-			if !hasMicrophone() {
-				d.openDashboard()
-				return
-			}
-		}
-		voice.Get().Action()
+		d.clockTapped(idle)
 	case touch.SwipeLeft:
 		// From the right edge it brings the drawer in, on the tab it was last on; across the clock it is
 		// the next clock style.
@@ -2701,6 +2729,9 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 			slog.Info("screen: night, down to a night light")
 			d.relight(true)
 			return true
+		}
+		if addonCameraUp() {
+			return false
 		}
 		slog.Info("screen: night, going dark")
 		d.mu.Lock()
@@ -4061,6 +4092,18 @@ func (d *Display) frame() (next time.Duration) {
 			return d.calmNext
 		}
 	}
+	// A dashboard's picture with the weather over it, nothing else moving (clockCalm: no cue's light, no
+	// Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second is over
+	// and the page is drawn whole again.
+	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+		if err := d.dev.Present(); err != nil {
+			slog.Warn("presenting the frame failed", "err", err)
+		}
+		d.answerShots()
+		d.calmNext = skyPace(artFxFrame, time.Since(began))
+		return d.calmNext
+	}
+	d.picWholeAt = now.Unix()
 	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
 	if !d.r.plainDrawn {
@@ -4070,7 +4113,12 @@ func (d *Display) frame() (next time.Duration) {
 		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go). Set
 		// first so that it runs last: the cue's or rainbow's faster pace still counts, but never below
 		// the rest a slow frame of the pack has earned.
-		defer func() { next = packPace(next, every, time.Since(began)) }()
+		defer func() {
+			next = packPace(next, every, time.Since(began))
+			if s.showDash {
+				d.calmNext = -1 // they move, at whatever pace: no frame moves a picture's weather alone
+			}
+		}()
 	}
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
@@ -4109,6 +4157,10 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // a frame wakes it as it arrives
 	}
 	if s.showDash {
+		if d.r.picSky.moving {
+			d.calmNext = skyPace(artFxFrame, time.Since(began))
+			return d.calmNext
+		}
 		if len(nowPlayingTimers(s)) > 0 {
 			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
 		}

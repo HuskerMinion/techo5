@@ -1721,7 +1721,7 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/LICENSE"
    ],
    "devices": [
-    "Released (v2026.12.08.160405): Echo Dot 3 (2018, donut), Echo Dot 2 (biscuit), Echo 2 (radar), Echo Show 5 1st and 2nd gen (checkers, cronos), Echo Show 8 1st and 2nd gen (crown, athena), Echo Input (cupcake). In progress, manual install only (bundles in the release): Echo Dot 5th gen (cannoli; solder USB to test pads, firebreak --overlay; not yet run on a Dot in that shape), Echo Dot 4th gen (brownie; test pads, firebreak --overlay; runs on one Echo Dot 4, voice not tried there yet), Echo 4th gen (laser; solder USB to test pads, manual install, Thread and Zigbee radio)",
+    "Released (v2026.12.08.160405): Echo Dot 3 (2018, donut), Echo Dot 2 (biscuit), Echo 2 (radar), Echo Show 5 1st and 2nd gen (checkers, cronos), Echo Show 8 1st and 2nd gen (crown, athena), Echo Input (cupcake). In progress, manual install only (bundles in the release): Echo Dot 5th gen (cannoli; solder USB to test pads, firebreak --overlay; not yet run on a Dot in that shape), Echo Dot 4th gen (brownie; test pads, firebreak --overlay; runs on one Echo Dot 4, voice not tried there yet), Echo 4th gen (laser; solder USB to test pads, manual install, Thread and Zigbee radio). In an open PR (#380), not released: Echo Dot 3 (2019, crumpet)",
     "Beta only (v2026.12.21.131033-beta, 2026-12-21; https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.21.131033-beta/README.md#L32-L34): a firebreak --overlay layer for the Echo 4th gen, rooted again with it on one Echo 4, still in progress, voice not yet tried, no guided setup.",
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L20"
    ],
@@ -7579,13 +7579,11 @@
    },
    {
     "id": "echo-dot-3-later",
-    "name": "Echo Dot 3rd gen (2019, 2020, with clock)",
+    "name": "Echo Dot 3rd gen (2019, 2020, no clock)",
     "lacks": [
      "screen",
      "camera"
-    ],
-    "display": "The clock is an LED display, not a screen.",
-    "led": true
+    ]
    },
    {
     "id": "echo-dot-4",
@@ -7748,9 +7746,9 @@
      "https://github.com/Gamer92000/echo-dot-assist/blob/2e5bbd15eb286a9fe3eaa6dd56c187d024239079/devices/donut/README.md"
     ],
     "echo-dot-3-later": [
-     "no",
-     "crumpet/doebrite: the Dot 3 unlock does not work",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/README.md#supported-echos"
+     "progress",
+     "crumpet (C78MP8): open PR #380, not merged and in no release yet; unlocked first with echo-mt8167-installer over USB test points; several people there report it working; built from source, no guided install",
+     "https://github.com/Gamer92000/echo-dot-assist/pull/380"
     ],
     "echo-2": [
      "yes",

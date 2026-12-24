@@ -67,6 +67,9 @@ type Alert struct {
 type AlertView struct {
 	Here []Alert
 	Near []Alert
+	// Read is whether the alerts at home were marked read (MarkAlertsRead) and have not changed since:
+	// the clock leaves its badge off, and the rain map and the alert page show them as ever.
+	Read bool
 }
 
 const (
@@ -93,6 +96,9 @@ type alertState struct {
 	// src is the source last read, whose pace the next fetch keeps.
 	src alertSource
 	ma  meteoAlarm
+	// read is the alerts at home marked read, by alertKey; nil when none are. Kept in memory only: after
+	// a restart the badge is back.
+	read map[string]bool
 }
 
 // inUS is whether a place is where the NWS issues alerts: the lower 48, Alaska, Hawaii, Puerto Rico
@@ -116,20 +122,84 @@ func (f *Feature) Alerts() AlertView {
 		return AlertView{}
 	}
 	a := &f.alerts
+	// An alert that ended since the last fetch goes now, not at the next one: the screen may have been
+	// dark, and fetches only happen while it draws.
+	now := time.Now()
 	a.mu.Lock()
 	due := !a.busy && (a.fetched.IsZero() || time.Since(a.fetched) > a.wait())
 	if due {
 		a.busy = true
 	}
-	v := a.view
+	v := a.view.without(now)
+	read := a.allRead(v.Here)
 	a.mu.Unlock()
 	if due {
 		go f.fetchAlerts()
 	}
-	// An alert that ended since the last fetch goes now, not at the next one: the screen may have been
-	// dark, and fetches only happen while it draws.
 	// In the screen's language as it is now, which may have changed since the fetch.
-	return v.without(time.Now()).inLanguage(config.Get().Screen.Language)
+	v = v.inLanguage(config.Get().Screen.Language)
+	v.Read = read
+	return v
+}
+
+// MarkAlertsRead leaves the clock's badge off for the alerts at home now, until they change: a new
+// one, one of a higher level, or another event. False, and nothing done, when none is in force or one
+// is orange or red (AlertsReadable).
+func (f *Feature) MarkAlertsRead() bool {
+	a := &f.alerts
+	a.mu.Lock()
+	here := a.view.without(time.Now()).Here
+	ok := AlertsReadable(here)
+	if ok {
+		a.read = make(map[string]bool, len(here))
+		for _, x := range here {
+			a.read[alertKey(x)] = true
+		}
+	}
+	a.mu.Unlock()
+	if ok {
+		slog.Info("alerts: marked read", "events", eventNames(here))
+		f.Changed.Emit(struct{}{})
+	}
+	return ok
+}
+
+// AlertsReadable is whether these alerts at home may be marked read: there are some, and none is
+// orange or red (Severe or Extreme, the NWS's word and MeteoAlarm's levelSeverity), which keep their
+// badge whatever was read.
+func AlertsReadable(here []Alert) bool {
+	if len(here) == 0 {
+		return false
+	}
+	for _, x := range here {
+		if x.Severity == "Severe" || x.Severity == "Extreme" {
+			return false
+		}
+	}
+	return true
+}
+
+// alertKey is what an alert at home is compared by for having been read: its type and level, not its
+// ID, so a reissue of the same warning keeps it read and a higher level does not. MeteoAlarm numbers
+// both; the NWS names its event and its severity. From the alert as fetched, before inLanguage.
+func alertKey(a Alert) string {
+	if a.Level > 0 && a.Kind > 0 {
+		return fmt.Sprintf("%s %d %d", a.Source, a.Kind, a.Level)
+	}
+	return a.Source + " " + a.Event + " " + a.Severity
+}
+
+// allRead is whether every alert in here was marked read, and may still be. Called with a.mu held.
+func (a *alertState) allRead(here []Alert) bool {
+	if a.read == nil || !AlertsReadable(here) {
+		return false
+	}
+	for _, x := range here {
+		if !a.read[alertKey(x)] {
+			return false
+		}
+	}
+	return true
 }
 
 // wait is how long a fetch is good for: the pace of the source last read.
@@ -181,14 +251,25 @@ func (f *Feature) fetchAlerts() {
 		slog.Debug("alerts: fetch", "err", err)
 		a.fetched = time.Now().Add(-a.wait() + 45*time.Second) // sooner than a good fetch would
 	default:
-		changed := !sameAlerts(a.view, v)
-		a.view = v
-		if changed {
-			slog.Info("alerts: at home", "count", len(v.Here), "nearby", len(v.Near), "events", eventNames(v.Here))
-		}
+		a.took(v)
 	}
 	a.mu.Unlock()
 	f.Changed.Emit(struct{}{})
+}
+
+// took keeps v, as fetched, as the alerts now. What was read is forgotten once the alerts at home
+// change or end: a new one, a higher level or another event brings the badge back, and it stays until
+// read in turn. Called with a.mu held.
+func (a *alertState) took(v AlertView) {
+	changed := !sameAlerts(a.view, v)
+	a.view = v
+	if a.read != nil && !a.allRead(v.without(time.Now()).Here) {
+		a.read = nil
+		slog.Info("alerts: no longer read", "events", eventNames(v.Here))
+	}
+	if changed {
+		slog.Info("alerts: at home", "count", len(v.Here), "nearby", len(v.Near), "events", eventNames(v.Here))
+	}
 }
 
 // readAlerts is buildAlerts, a panic in it made an error. Whatever an alert's text holds, a mistake

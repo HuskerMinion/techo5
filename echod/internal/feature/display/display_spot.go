@@ -235,6 +235,12 @@ type Display struct {
 	dashScrollFor string
 	dashDrag      drawnDrag
 	dashAdjust    dashAdjusting
+	// rooms is which room the drawn dashboard shows as Rooms, and how it is turned, roomF a finger on
+	// it, and roomsAsked whether the dashboard was asked for last frame: when it is put away, the page
+	// starts again from the first room (drawn_rooms.go).
+	rooms         roomsView
+	roomF         roomFinger
+	roomsAsked    bool
 	dashAwayUntil time.Time
 	dashMoved     bool
 	dashHoldAt    time.Time
@@ -332,6 +338,8 @@ type Display struct {
 	// nightInfoSw is Night clock shows Next up and notifications (night_info.go): on the Spot, the
 	// notification alone.
 	nightInfoSw *esphome.Switch
+	// nightAlarmSw is Clock shows the next alarm (night_alarm_spot.go).
+	nightAlarmSw *esphome.Switch
 	// nightMode is Night mode: Home Assistant turning the night on and off; nightShown what it last said.
 	nightMode  *esphome.Switch
 	nightShown bool
@@ -504,6 +512,7 @@ func build() *Display {
 	d.nightBrightness = nightBrightnessSelect(d)
 	d.glowLevel = glowNumber(d)
 	d.nightInfoSw = nightInfoSwitch(d)
+	d.nightAlarmSw = nightAlarmSwitch(d)
 	d.nightMode = nightModeSwitch(d)
 	d.lang = langSelect()
 	voice.Changed.Listen(d.changed)
@@ -593,7 +602,7 @@ func (d *Display) skinSel() *esphome.Select { return d.skinSl }
 
 func (d *Display) Entities() []esphome.Entity {
 	ents := []esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.camTime, d.answerTime, d.turnStyle, d.skinSl, d.callBtn, d.micOffSw, d.saverBtn, d.saverHideBtn, d.weatherFx, d.muteRing, d.camDot, d.idleRing, d.lang, d.styleSwipeSw, d.volumeSwipeSw, d.clockTap, d.fontSel, d.textSizeSel,
-		d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.nightBrightness, d.glowLevel, d.nightInfoSw}
+		d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.nightBrightness, d.glowLevel, d.nightInfoSw, d.nightAlarmSw}
 	if weatherPageOffered() {
 		ents = append(ents, d.weatherPageSel)
 	}
@@ -629,6 +638,7 @@ func (d *Display) Restore(c config.Config) {
 	d.nightBrightness.Set(nightBrightnessOptions[nightBrightnessLevel(c.Screen.NightClockBrightness)-1])
 	d.glowLevel.Set(float32(d.glowSetting()))
 	d.nightInfoSw.Set(c.Screen.NightInfo)
+	d.nightAlarmSw.Set(!c.Screen.NoNightAlarm)
 	d.setAuto(c.Screen.Auto, false)
 	d.apply(c.Screen.On, c.Screen.Brightness, false)
 }
@@ -808,6 +818,11 @@ func (d *Display) changed(s voice.State) {
 		// screen, is a new request, and the page waits behind it again, so its taps stop or answer the
 		// turn rather than reaching a page drawn under it.
 		if wasIdle && d.addon.voiced && now.Sub(d.viewAt) > voicedFollowUp {
+			d.addon.voiced = false
+		}
+		// An answer's page has no room for a new request: that turn takes the screen as usual, and the
+		// page waits behind it unless it is opened again.
+		if newTurn && d.addon.answer {
 			d.addon.voiced = false
 		}
 	}
@@ -1199,8 +1214,8 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.addonCardGesture(g) {
 		return
 	}
-	// An add-on home face: taps go to its blocks and do nothing elsewhere; sideways swipes step
-	// Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
+	// An add-on home face: taps go to its blocks, and beside them do what Tap on the clock says; sideways
+	// swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
 	// still opens the ring menu below.
 	if g.Kind != touch.Hold && d.addonFaceShowing() && d.addonFaceGesture(g) {
 		return
@@ -1267,21 +1282,11 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.wake()
 			return
 		}
-		// The clock itself: a voice turn, unless Tap on the clock says the dashboard or nothing
-		// (clock_tap_spot.go). A turn under way still takes the tap either way, as the way to stop or
-		// answer it, and the ring menu stays a hold away.
+		// The clock itself (clock_tap_spot.go).
 		d.mu.Lock()
 		idle := d.pageIdleLocked()
 		d.mu.Unlock()
-		// The network wanting a sign-in, its notice put away: the clock brings it back (portal_spot.go).
-		if idle && portalNoticeAgain() {
-			d.wake()
-			return
-		}
-		if idle && d.clockTapTaken() {
-			return
-		}
-		voice.Get().Action()
+		d.clockTapped(idle)
 	case touch.SwipeUp:
 		d.pageSwipeVolume(+1)
 	case touch.SwipeDown:
@@ -1909,6 +1914,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.redBrightness = nightBrightnessSet()
 	s.nightInfo = s.redClock && config.Get().Screen.NightInfo
 	d.mu.Unlock()
+	s.nextAlarm = nextAlarm(alarm.Get().View(now))
 	if !on {
 		d.styleCycle.pause()
 		d.addonFaceOff()
@@ -2388,6 +2394,10 @@ func (d *Display) frame() (next time.Duration) {
 		return pulseFrame // a critical notification's face pulses while it rings
 	case s.firstRunUp:
 		return time.Second // Home Assistant connecting moves it on by itself
+	case s.showDash && !s.menuOpen && s.rooms.sliding(now):
+		return roomSlideFrame // a big tile or a row of small ones sliding into place
+	case s.showDash && !s.menuOpen && d.r.picSky.moving:
+		return skyPace(artFxFrame, time.Since(began)) // the weather over a picture on it
 	case s.showDash && !s.menuOpen:
 		return time.Second // what arrives for it wakes the loop itself
 	case d.r.artDrawn:

@@ -97,7 +97,8 @@ func TestAddonFaceShowBehavior(t *testing.T) {
 	}
 	d.r = r
 
-	// Touch on a button reaches the add-on as touch on page; tap elsewhere does nothing.
+	// Touch on a button reaches the add-on as touch on page.
+	turns := standInTurn(t)
 	var playPt image.Point
 	r.zmu.Lock()
 	for _, b := range r.addon.faceAt.lay.boxes {
@@ -116,14 +117,45 @@ func TestAddonFaceShowBehavior(t *testing.T) {
 	if !sh.said("touch radio page play") {
 		t.Errorf("tap on face button did not send touch: %v", sh.calls)
 	}
-	// Tap on empty area is consumed and sends nothing.
-	before := len(sh.calls)
-	if !d.addonFaceGesture(touch.Gesture{Kind: touch.Tap, X: 2, Y: 2}) {
-		t.Fatal("tap on empty face area was not consumed")
+	if *turns != 0 {
+		t.Error("tap on face button started a voice turn")
 	}
-	if len(sh.calls) != before {
-		t.Errorf("tap on empty face area sent calls: %v", sh.calls[before:])
+	// A tap on an empty spot does what Tap on the clock says and sends the add-on nothing. The top band
+	// is the settings sheet's: a tap there does nothing.
+	tap := func(y int) {
+		t.Helper()
+		before := len(sh.calls)
+		if !d.addonFaceGesture(touch.Gesture{Kind: touch.Tap, X: 2, Y: y}) {
+			t.Fatal("tap on empty face area was not consumed")
+		}
+		if len(sh.calls) != before {
+			t.Errorf("tap on empty face area sent calls: %v", sh.calls[before:])
+		}
 	}
+	tap(2)
+	if *turns != 0 {
+		t.Error("tap in the top band started a voice turn")
+	}
+	foot := showHigh - 2
+	d.view.Phase = "idle"
+	tap(foot)
+	if *turns != 1 {
+		t.Errorf("Assist: %d turns, want 1", *turns)
+	}
+	_ = config.Set().Screen().ClockTap("nothing")
+	tap(foot)
+	if *turns != 1 {
+		t.Error("Nothing: the tap started a voice turn")
+	}
+	_ = config.Set().Dashboard().Mode(config.DashboardDrawn)
+	_ = config.Set().Screen().ClockTap("dashboard")
+	tap(foot)
+	if *turns != 1 || !d.dash {
+		t.Errorf("Dashboard: %d turns, dashboard %v", *turns, d.dash)
+	}
+	d.dash = false
+	_ = config.Set().Dashboard().Mode(config.DashboardOff)
+	_ = config.Set().Screen().ClockTap("")
 
 	// Sideways swipe with "Swipe between clock styles" off goes to the add-on as swipe.
 	_ = config.Set().Screen().NoStyleSwipe(true)

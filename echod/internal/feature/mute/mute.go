@@ -70,6 +70,12 @@ type Mute struct {
 	// starts from, so none may publish a move that another is in the middle of.
 	mu sync.Mutex
 
+	// moves is whether the line reports each move of the latch (moved). A press is then published as it
+	// moves the latch, not when the button comes up. movedAt is when the press that is not dealt with yet
+	// was published that way (moved), and zero once its tap or hold has been (Toggle, keepAs).
+	moves   bool
+	movedAt time.Time
+
 	// button is whether the mute button is down, and when it last went down (buttons.Pressed). Tests
 	// stand in for it.
 	button func() (down bool, went time.Time)
@@ -142,6 +148,9 @@ func build() *Mute {
 	}
 
 	buttons.Get().Events.Listen(m.pressed)
+	if line, ok := m.line.(interface{ OnMove(func()) bool }); ok {
+		m.moves = line.OnMove(m.moved)
+	}
 	if line, ok := m.line.(interface{ Observe(func()) func() }); ok {
 		line.Observe(m.external)
 	}
@@ -168,6 +177,33 @@ func (m *Mute) external() {
 		slog.Info("microphone mute followed the hardware", "muted", after)
 		m.Changed.Emit(after)
 	}
+}
+
+// moved is the latch having moved. While something rings, the move is left to the tap that follows, which
+// puts the latch back (keep).
+func (m *Mute) moved() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ring.IsSounding() || ring.Offered() {
+		return
+	}
+	if m.publishMove() {
+		m.movedAt = time.Now()
+	}
+}
+
+// publishMove publishes the line if it differs from the switch, and reports whether it did. Held with mu.
+func (m *Mute) publishMove() bool {
+	is, err := m.line.Get()
+	if err != nil {
+		slog.Error("reading mute state failed", "err", err)
+		return false
+	}
+	if is == m.sw.Get() {
+		return false
+	}
+	m.settled(true)
+	return true
 }
 
 // CutHere is whether a mute is one the device made: on a panel, the software cut, rather than Android's
@@ -300,6 +336,11 @@ func (m *Mute) Toggle() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.movedAt = time.Time{} // this tap is its press
+	if m.moves {
+		m.publishMove()
+		return
+	}
 	was := m.sw.Get()
 	if m.mustMove(was) {
 		if _, err := m.line.Toggle(); err != nil {
@@ -329,7 +370,7 @@ func (m *Mute) mustMove(was bool) bool {
 }
 
 // pressed is the mute button. A hold only sounds: nothing is bound to it, and the tone says the
-// press was heard.
+// press was heard. Where the latch's own move was published, that sounded already.
 func (m *Mute) pressed(e buttons.Event) {
 	if e.Name != buttons.Mute {
 		return
@@ -351,7 +392,9 @@ func (m *Mute) pressed(e buttons.Event) {
 		}
 		m.Toggle()
 	case buttons.Hold:
-		speaker.Sound().Chime(speaker.ButtonSound())
+		if !m.moves {
+			speaker.Sound().Chime(speaker.ButtonSound())
+		}
 		// A hold is what tells the kernel's camera driver the privacy latch is off, on the Show 8
 		// and the 1st gen Show 5 with an older boot image; a camera held off since a tap to unmute
 		// can be tried again. On a newer one the hold mutes instead (camera.ErrNeedsReboot).
@@ -473,20 +516,19 @@ func (m *Mute) keep() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.keepAs(m.sw.Get(), "a press that went to a ring")
+	m.keepAs(m.beforePress(), "a press that went to a ring")
 }
 
 // KeepThroughHold leaves the microphones as they are through a hold of the mute button that went to
 // something else (Improv on the Dot, feature/improv): the Dot's hardware moves the latch on a hold
-// all the same. Called on the long hold, while the switch still says where the microphones were
-// before the press (follow publishes nothing with the button down); the latch is put back once the
+// all the same. Called on the long hold; the latch is put back to where it was before the press once the
 // button is up.
 func (m *Mute) KeepThroughHold(what string) {
 	if m.line == nil {
 		return
 	}
 	m.mu.Lock()
-	was := m.sw.Get()
+	was := m.beforePress()
 	m.mu.Unlock()
 	safe.Go("mute kept through a hold", func() {
 		for deadline := time.Now().Add(keepHoldFor); time.Now().Before(deadline); time.Sleep(followPoll) {
@@ -497,11 +539,19 @@ func (m *Mute) KeepThroughHold(what string) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.keepAs(was, what)
-		// The hold's own watch may have published the latch moved before it was put back.
-		if is, err := m.line.Get(); err == nil && is != m.sw.Get() {
-			m.settled(false)
-		}
 	})
+}
+
+// beforePress is where the microphones were before the button that is down now went down. follow publishes
+// nothing with the button down, so the switch still says it, unless the latch's move was published. Held
+// with mu.
+func (m *Mute) beforePress() bool {
+	_, went := m.pressedState()
+	// The latch and the button are reported by two input devices, so either can be heard first.
+	if m.moves && !went.IsZero() && m.movedAt.After(went.Add(-buttons.LongPress)) {
+		return !m.sw.Get()
+	}
+	return m.sw.Get()
 }
 
 // keepHoldFor is how long KeepThroughHold waits for the button to come up: the PMIC switches the Dot
@@ -510,6 +560,7 @@ var keepHoldFor = 25 * time.Second
 
 // keepAs puts the latch back to was if the hardware moved it, and publishes that. Held with mu.
 func (m *Mute) keepAs(was bool, what string) {
+	m.movedAt = time.Time{} // was has taken it into account
 	if !m.line.HardwareActs(was) {
 		return
 	}
@@ -519,26 +570,30 @@ func (m *Mute) keepAs(was bool, what string) {
 		slog.Error("reading mute state failed", "err", err)
 		return
 	}
-	if is == was {
-		return
+	if is != was {
+		if err := m.line.Set(was); err != nil {
+			slog.Error("putting the mute back failed", "after", what, "muted", was, "err", err)
+		}
+		if now, err := m.line.Get(); err == nil && now != was {
+			m.publishMove()
+			return
+		}
+		// A latch released under the microphones may take the chip down with it; see settled.
+		if !was {
+			mic.Rewire()
+		}
+		// Saved as well: where the mute was put back as another kind than it was (the 2nd gen Show 5 and
+		// Show 8, whose button released its latch and whose mute is now the software one), what is kept
+		// for the next start has changed, and left unsaved the microphones would come up live after a
+		// restart.
+		m.save(was)
+		slog.Info("microphone mute left as it was", "after", what, "muted", was)
 	}
-	if err := m.line.Set(was); err != nil {
-		slog.Error("putting the mute back failed", "after", what, "muted", was, "err", err)
+	// The move may have been published before it was put back: by a line that reports it, with a sound, and
+	// then the way back has one too, or by the watch after a hold.
+	if m.sw.Get() != was {
+		m.settled(m.moves)
 	}
-	if now, err := m.line.Get(); err == nil && now != was {
-		m.settled(true)
-		return
-	}
-	// A latch released under the microphones may take the chip down with it; see settled.
-	if !was {
-		mic.Rewire()
-	}
-	// Saved as well: where the mute was put back as another kind than it was (the 2nd gen Show 5 and
-	// Show 8, whose button released its latch and whose mute is now the software one), what is kept
-	// for the next start has changed, and left unsaved the microphones would come up live after a
-	// restart.
-	m.save(was)
-	slog.Info("microphone mute left as it was", "after", what, "muted", was)
 }
 
 // settled publishes what the line now reads — not what was asked for, so a line that did not move
@@ -554,11 +609,17 @@ func (m *Mute) settled(asked bool) {
 		return
 	}
 
-	m.sw.Set(muted)
 	if m.announce != nil {
+		m.sw.Set(muted)
 		m.announce(muted, asked)
 		return
 	}
+	// First of all, so that the sound follows the press at once: the switch is sent to Home Assistant as it
+	// is set, which can wait on the network.
+	if asked {
+		speaker.Sound().Chime(speaker.MuteSound(muted))
+	}
+	m.sw.Set(muted)
 	m.announced(muted, asked)
 }
 
@@ -582,12 +643,9 @@ func (m *Mute) announced(muted, asked bool) {
 
 	m.Changed.Emit(muted)
 
-	if muted {
-		speaker.Sound().Chime(speaker.MuteSound(true))
-		return
+	if !muted {
+		m.liftedNote()
 	}
-	speaker.Sound().Chime(speaker.MuteSound(false))
-	m.liftedNote()
 }
 
 // liftedNote tells the screen (LiftedByButton) that the mute button took a mute set from Home

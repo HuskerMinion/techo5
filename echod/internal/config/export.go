@@ -386,6 +386,8 @@ func KeepOwn(c *Config, from Config) {
 	c.Home.DropIn = from.Home.DropIn
 	// Buttons on a camera's view can open gates and unlock doors: never brought in by a settings file.
 	c.Home.CameraButtons = from.Home.CameraButtons
+	// Which cameras an add-on may show and take pictures from is agreed to on this device alone.
+	c.Home.AddonCameras = from.Home.AddonCameras
 	// What may listen during a call or end one by voice: the wake word let through, its answer sent up
 	// the call, the far end played under it, and the hang-up word.
 	c.Home.CallWake, c.Home.CallReplies, c.Home.CallUnderlay = from.Home.CallWake, from.Home.CallReplies, from.Home.CallUnderlay
@@ -528,6 +530,9 @@ func KeepOwn(c *Config, from Config) {
 	// A release held back by Roll back is this device's too: a file from one that rolled back would
 	// keep another from updating, and an older file would undo the hold and reinstall that release.
 	c.Update.HeldBack = from.Update.HeldBack
+	// Where a device looks for its updates is its own network's: a file from one house must not aim
+	// another at a folder that is not there, nor take it off the folder it uses.
+	c.Update.Source = from.Update.Source
 }
 
 // scheme finds an address in a setting.

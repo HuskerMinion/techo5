@@ -181,7 +181,7 @@ func (t *Timers) change(id, what string, f func(c *timer, now time.Time) error) 
 	t.mu.Unlock()
 
 	saveLocal(saved)
-	slog.Info("timer "+what+" from home assistant", "id", id, "name", activity.Said(name), "left", left, "running", active)
+	slog.Info("timer "+what+" from home assistant", "id", id, "label", activity.Said(name), "left", left, "running", active)
 	t.listFollow(id, what, by)
 
 	select {

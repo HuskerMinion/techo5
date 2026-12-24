@@ -78,6 +78,35 @@ func (l latch) Toggle() (bool, error) {
 	return !is, l.Set(!is)
 }
 
+// latchSwitch is the input device on which gpio-privacy reports the latch as SW_MUTE_DEVICE.
+const latchSwitch = "gpio-privacy-state"
+
+// OnMove calls fn each time the latch moves. It reports false where the driver has no such device.
+func (latch) OnMove(fn func()) bool {
+	device, err := input.Find(latchSwitch)
+	if err != nil {
+		return false
+	}
+	_ = device.Close()
+	watchSwitch(latchSwitch, func(read func() (input.Event, error)) {
+		followLatch(read, func(bool) { fn() })
+	})
+	return true
+}
+
+// followLatch calls moved with each new position of the mute switch, until a read fails.
+func followLatch(read func() (input.Event, error), moved func(latched bool)) {
+	for {
+		event, err := read()
+		if err != nil {
+			return
+		}
+		if event.Type == input.EvSw && event.Code == swMuteDevice {
+			moved(event.Value != 0)
+		}
+	}
+}
+
 // donutLatch reads the hardware mute switch from mainline gpio-keys. Tests replace it.
 var donutLatch = func() (bool, error) {
 	dev, err := input.Find("gpio-keys")
@@ -187,11 +216,16 @@ func donutLift() (lifted bool, err error) {
 }
 
 func (mainlineLatch) Observe(fn func()) (cancel func()) {
+	return watchSwitch("gpio-keys", func(read func() (input.Event, error)) { donutFollow(read, fn) })
+}
+
+// watchSwitch gives follow the input device named device, and again each time follow returns.
+func watchSwitch(device string, follow func(read func() (input.Event, error))) (cancel func()) {
 	var stop atomic.Bool
 	var current atomic.Pointer[input.Device]
 	safe.Go("mute latch watch", func() {
 		for !stop.Load() {
-			dev, err := input.Find("gpio-keys")
+			dev, err := input.Find(device)
 			if err != nil {
 				slog.Warn("privacy: mute latch cannot be followed", "err", err)
 				time.Sleep(5 * time.Second)
@@ -202,7 +236,7 @@ func (mainlineLatch) Observe(fn func()) (cancel func()) {
 				_ = dev.Close()
 				return
 			}
-			donutFollow(dev.Read, fn)
+			follow(dev.Read)
 			_ = dev.Close()
 			if !stop.Load() {
 				time.Sleep(time.Second)
@@ -218,15 +252,8 @@ func (mainlineLatch) Observe(fn func()) (cancel func()) {
 }
 
 func donutFollow(read func() (input.Event, error), fn func()) {
-	for {
-		e, err := read()
-		if err != nil {
-			return
-		}
-		if e.Type != input.EvSw || e.Code != swMuteDevice {
-			continue
-		}
-		if e.Value == 0 {
+	followLatch(read, func(latched bool) {
+		if !latched {
 			lifted, err := donutLift()
 			if err != nil {
 				slog.Error("privacy: lifting software mute with button failed", "err", err)
@@ -237,7 +264,7 @@ func donutFollow(read func() (input.Event, error), fn func()) {
 		}
 		time.Sleep(donutKeyGrace)
 		fn()
-	}
+	})
 }
 
 // noLED stands in for a mute light the Dot 3 does not have: its ring shows the mute (the Echo Input's

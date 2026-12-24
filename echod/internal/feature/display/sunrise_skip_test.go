@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -169,6 +170,42 @@ func TestARefusedPressIsAnsweredAndGoesNoFurther(t *testing.T) {
 	}
 	if d.view.Phase != "idle" {
 		t.Errorf("the refused press fell through to a turn (%q)", d.view.Phase)
+	}
+}
+
+// With Send voice text off, the left-out alarm's name stays out of the log, which goes into the diagnostics. With it
+// on, it is logged under label, which the log over the API gives as a length (feature/remote).
+func TestALeftOutAlarmsNameFollowsSendVoiceText(t *testing.T) {
+	for _, refused := range []error{nil, errors.New("ask again")} {
+		for _, kept := range []bool{true, false} {
+			skipState(t)
+			now, ring := skipAt(t)
+			d := noticeDisplay(t, showWide, showHigh)
+			skipLight(t)
+			if err := config.Set().Security().WordsKept(kept); err != nil {
+				t.Fatal(err)
+			}
+			skipPut(t, config.Alarm{ID: "wake", Hour: 7, Days: config.DaysEvery, Label: "Dentist", On: true})
+			skipStubs(t, 0.5, &alarm.SkipToken{ID: "wake", At: ring}, refused)
+			b := skipFrame(t, d, now, scene{})
+
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			tapAt(d, image.Pt(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2))
+			slog.SetDefault(prev)
+
+			if !strings.Contains(logs.String(), "today's alarm") {
+				t.Fatalf("the press was not logged:\n%s", logs.String())
+			}
+			if got := strings.Contains(logs.String(), "label=Dentist"); got == kept {
+				t.Errorf("words kept %v, refused %v: logged under label %v, want %v:\n%s", kept, refused, got, !kept, logs.String())
+			}
+			if n := strings.Count(logs.String(), "Dentist") - strings.Count(logs.String(), "label=Dentist"); n != 0 {
+				t.Errorf("words kept %v, refused %v: the name is in the log outside label:\n%s", kept, refused, logs.String())
+			}
+		}
 	}
 }
 

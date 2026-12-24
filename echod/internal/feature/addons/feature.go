@@ -238,12 +238,12 @@ func (f *Feature) publish(entitiesChanged bool) {
 }
 
 // stateFor is entityState, remembering which listing it told Home Assistant about. f.mu is held. An
-// update that adds reads is remembered only when the summary listed them: one that cannot be installed
+// update that asks for more is remembered only when the summary listed them: one that cannot be installed
 // here, or that was rolled back, says that instead, and Install must not agree to a list never shown
 // once the problem clears (it is refused, ErrChanged, until a summary with the list is published).
 func (f *Feature) stateFor(s Status) esphome.UpdateState {
 	listed := s.Update != nil && s.Update.Problem == "" && s.RolledBack != s.Update.Version
-	if s.Update != nil && (len(s.Update.More) == 0 || s.Update.HAReadOnly && listed) {
+	if s.Update != nil && (len(s.Update.More) == 0 || s.Update.ByHA && listed) {
 		f.summarized[s.ID] = s.Update.Shown
 	} else {
 		delete(f.summarized, s.ID)
@@ -252,22 +252,22 @@ func (f *Feature) stateFor(s Status) esphome.UpdateState {
 }
 
 // updateSummary is the release summary of an update that asks for something new, and whether Home
-// Assistant's Install may agree to it: only when it asks for nothing but entities to read and every one
-// of them, with the sentence that Install agrees, fits in what Home Assistant keeps, so the owner has
-// seen all of what they agree to. offer calls it for that decision, so the text and the permission are
-// one.
-func updateSummary(more []string, onlyHARead bool) (text string, byHA bool) {
-	list := strings.Join(more, ", ")
-	if onlyHARead {
-		text = "New in this version: " + list + ". Install here agrees to it."
+// Assistant's Install may agree to it: only when everything new is ordinary (Offer.Ordinary) and all of
+// it, with the sentence that Install agrees, fits in what Home Assistant keeps, so the owner has seen
+// all of what they agree to. offer calls it for that decision, so the text and the permission are one.
+func updateSummary(o *Offer) (text string, byHA bool) {
+	if o.Ordinary {
+		text = "New in this version: " + strings.Join(summaryWords(o.More), "; ") + ". Install here agrees to it."
 		if len([]rune(text)) <= maxSummary {
 			return text, true
 		}
-		return fmt.Sprintf("This update reads %d new Home Assistant entities. Install it from the device's setup page, where its warning and the list are shown.", len(more)), false
 	}
-	text = "New in this version: " + list + ". It asks for more than the version installed: install it from the device's setup page, where its warning is shown."
+	if o.OnlyReads {
+		return fmt.Sprintf("This update reads %d new Home Assistant entities. Install it from the device's setup page, where its warning and the list are shown.", len(o.More)), false
+	}
+	text = "New in this version: " + strings.Join(o.More, ", ") + ". It asks for more than the version installed: install it from the device's setup page, where its warning is shown."
 	if len([]rune(text)) > maxSummary {
-		text = fmt.Sprintf("This update asks for %d new things. Install it from the device's setup page, where its warning and the list are shown.", len(more))
+		text = fmt.Sprintf("This update asks for %d new things. Install it from the device's setup page, where its warning and the list are shown.", len(o.More))
 	}
 	return text, false
 }
@@ -327,7 +327,7 @@ func entityState(s Status) esphome.UpdateState {
 			}
 			st.ReleaseSummary = "This update cannot be installed here: " + s.Update.Problem + "."
 		case len(s.Update.More) > 0:
-			text, byHA := updateSummary(s.Update.More, s.Update.OnlyReads)
+			text, byHA := updateSummary(s.Update)
 			if !byHA && !inProgress {
 				st.Title = s.Name + ": install from setup page"
 			}

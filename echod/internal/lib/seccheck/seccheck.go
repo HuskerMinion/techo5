@@ -2,6 +2,7 @@ package seccheck
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -1352,6 +1353,15 @@ type procSocket struct {
 	UID         int
 	HasUID      bool
 	TailnetOnly bool
+	Inodes      []string // every socket listening on the port; empty when one of them is not known
+}
+
+// joinInodes is every socket of a and b, or none when either has one that is not known.
+func joinInodes(a, b []string) []string {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	return append(append([]string(nil), a...), b...)
 }
 
 func parseProcNetSockets(path string, isV6 bool, wantState string) ([]procSocket, bool, error) {
@@ -1398,6 +1408,10 @@ func parseProcNetSockets(path string, isV6 bool, wantState string) ([]procSocket
 				hasUID = true
 			}
 		}
+		var inodes []string
+		if len(fields) >= 10 && fields[9] != "0" {
+			inodes = []string{fields[9]}
+		}
 		tailnet := isTailnetProcHex(addrHex, isV6)
 		if prev, exists := byPort[port]; exists {
 			// If a port listens on both a tailnet IP and wildcard/LAN, it is NOT tailnet-only.
@@ -1408,6 +1422,7 @@ func parseProcNetSockets(path string, isV6 bool, wantState string) ([]procSocket
 				prev.UID = uid
 				prev.HasUID = true
 			}
+			prev.Inodes = joinInodes(prev.Inodes, inodes)
 			byPort[port] = prev
 		} else {
 			byPort[port] = procSocket{
@@ -1415,6 +1430,7 @@ func parseProcNetSockets(path string, isV6 bool, wantState string) ([]procSocket
 				UID:         uid,
 				HasUID:      hasUID,
 				TailnetOnly: tailnet,
+				Inodes:      inodes,
 			}
 		}
 	}
@@ -1524,6 +1540,86 @@ func trustedBenchPIDFile(env Env, path string) bool {
 	return !env.IsDefaultRoot() && st.Uid == uint32(os.Geteuid())
 }
 
+// StartTime is when process pid started, in clock ticks since the boot (field 22 of its stat under proc).
+// With the number it names one process: a number alone is given out again.
+func StartTime(proc string, pid int) (string, error) {
+	b, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return "", err
+	}
+	// The name, field 2, is in parentheses and can hold spaces and parentheses of its own.
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(f) < 20 {
+		return "", fmt.Errorf("process %d: no start time in its stat", pid)
+	}
+	return f[19], nil
+}
+
+// phoneLine is the process and port the phone's TCP or TLS line says it listens on (feature/phone's
+// portRecord), or zeros, also when that process is gone: the one with its number now has to be the
+// daemon's user's and to have started when the record says.
+func phoneLine(env Env) (pid, port int) {
+	path := env.path("run/techo5/sip-port")
+	if !trustedBenchPIDFile(env, path) {
+		return 0, 0
+	}
+	f := strings.Fields(readTrim(path))
+	if len(f) != 3 {
+		return 0, 0
+	}
+	pid, err1 := strconv.Atoi(f[0])
+	port, err2 := strconv.Atoi(f[1])
+	if err1 != nil || err2 != nil || pid <= 0 || port <= 0 {
+		return 0, 0
+	}
+	if start, err := StartTime(env.path("proc"), pid); err != nil || start != f[2] {
+		return 0, 0
+	}
+	if !trustedOwner(env, env.path(fmt.Sprintf("proc/%d", pid))) {
+		return 0, 0
+	}
+	return pid, port
+}
+
+// isPhoneLine reports whether sock is the phone's own listener: the port the phone recorded, one the
+// kernel hands out, with every socket on it held by the process that recorded it.
+func isPhoneLine(env Env, sock procSocket, ephemeralFloor int) bool {
+	if sock.Port < ephemeralFloor || len(sock.Inodes) == 0 {
+		return false
+	}
+	pid, port := phoneLine(env)
+	if port != sock.Port {
+		return false
+	}
+	dir := env.path(fmt.Sprintf("proc/%d/fd", pid))
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	held := map[string]bool{}
+	for _, fd := range fds {
+		if to, err := os.Readlink(filepath.Join(dir, fd.Name())); err == nil {
+			held[to] = true
+		}
+	}
+	for _, inode := range sock.Inodes {
+		if !held["socket:["+inode+"]"] {
+			return false
+		}
+	}
+	return true
+}
+
+// trustedOwner reports whether path is root's, or in a test's root the tester's.
+func trustedOwner(env Env, path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && (st.Uid == 0 || !env.IsDefaultRoot() && st.Uid == uint32(os.Geteuid()))
+}
+
 func allowedTCPPort(sock procSocket, env Env, ephemeralFloor int, streamingUID int, hasStreamingUID, hasTailnet, benchSSH bool, addonPorts []addonPortRange) bool {
 	// Never allow adb over TCP on Linux images, regardless of AirPlay 2 or add-ons.
 	if sock.Port == 5555 && !env.OnAndroid {
@@ -1543,7 +1639,7 @@ func allowedTCPPort(sock procSocket, env Env, ephemeralFloor int, streamingUID i
 			return true
 		}
 	}
-	return addonAllowsPort(addonPorts, "tcp", sock.Port)
+	return addonAllowsPort(addonPorts, "tcp", sock.Port) || isPhoneLine(env, sock, ephemeralFloor)
 }
 
 func allowedUDPPort(sock procSocket, ephemeralFloor int, hasTailnet bool, addonPorts []addonPortRange) bool {
@@ -1574,6 +1670,7 @@ func mergeSocketTables(a, b []procSocket) []procSocket {
 				prev.UID = s.UID
 				prev.HasUID = true
 			}
+			prev.Inodes = joinInodes(prev.Inodes, s.Inodes)
 			merged[s.Port] = prev
 		} else {
 			merged[s.Port] = s

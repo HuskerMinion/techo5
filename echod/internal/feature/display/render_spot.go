@@ -14,6 +14,7 @@ import (
 	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -94,8 +95,10 @@ type roundScene struct {
 	dashMode   config.DashboardMode
 	dash       dashboard.View
 	drawn      dashboard.Drawn
+	picFx      skyFx // the weather over its pictures that ask for it (picture_weather.go)
 	dashScroll int
 	dashAdjust dashAdjusting
+	rooms      roomsView
 
 	now            time.Time
 	phase          string // idle, listening, thinking, replying, lingering
@@ -270,6 +273,8 @@ type roundScene struct {
 	redBrightness int
 	// nightInfo has a notification shown on the night clock, in the night's tone (render_night_spot.go).
 	nightInfo bool
+	// nextAlarm is the alarm the clock says, by day and by night (night_alarm_spot.go); nil for none.
+	nextAlarm *alarm.Upcoming
 
 	// style is what the clock style in force shows beyond the time (clock_style.go).
 	style styleFacts
@@ -414,6 +419,8 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue_spot.go)
+	r.picSky.begin(s.picFx, s.now)
+	defer r.picturesEnd()
 	// Where an add-on's page, face or card was is nothing to tap once something else is drawn there.
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)
 	faceDrawn := false
@@ -732,6 +739,17 @@ func (r *roundRenderer) classicClockFace(s roundScene) {
 	if len(s.timers) > 0 {
 		t := s.timers[0]
 		r.centered(r.body, fmt.Sprintf(tr("timer_left_s"), clockDuration(t.Left)), line, colTimer)
+		line += 34
+	}
+	// The next alarm, unless what still comes under it would then not fit the circle.
+	after := 0
+	for _, more := range []string{s.missed, s.slideshowTrouble} {
+		if more != "" {
+			after += 34
+		}
+	}
+	if next := nightAlarmText(s.nextAlarm, now, screenLang()); next != "" && line+after <= dayAlarmFoot {
+		r.centered(r.fitted(false, dayAlarmMost, next, footRoom(line)), next, line, colDim)
 		line += 34
 	}
 	if s.missed != "" {

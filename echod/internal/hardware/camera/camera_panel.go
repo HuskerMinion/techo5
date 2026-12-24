@@ -132,6 +132,14 @@ func Available() bool {
 	return err == nil
 }
 
+// HeldOff is that the owner turned the camera off, "" when it is on.
+func HeldOff() string {
+	if !enabled() {
+		return "off"
+	}
+	return ""
+}
+
 func enabled() bool { return config.Get().CamStream.On }
 
 func (c *Camera) Acquire() (func(), error) {

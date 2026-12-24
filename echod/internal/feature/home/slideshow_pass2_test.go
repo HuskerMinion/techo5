@@ -632,6 +632,7 @@ func blockingImmich(t *testing.T) (string, func(id string) (started <-chan struc
 		wide1: solidJPEG(t, 400, 300, color.RGBA{30, 200, 30, 255}),
 		wide2: solidJPEG(t, 400, 300, color.RGBA{30, 30, 200, 255}),
 		wide3: solidJPEG(t, 400, 300, color.RGBA{200, 30, 30, 255}),
+		tallA: solidJPEG(t, 300, 400, red),
 	}
 	var mu sync.Mutex
 	var blockID string
@@ -701,6 +702,7 @@ func TestHideDropsInFlightShowSeen(t *testing.T) {
 		t.Fatalf("shown %v, want [%s]", got, wide2)
 	}
 
+	forgetReady(f)
 	started, release := arm(wide1)
 	defer release()
 	done := make(chan bool, 1)

@@ -235,3 +235,71 @@ func TestAbsoluteVolumeGoingAwayGoesBackToSoftware(t *testing.T) {
 		t.Error("a closed stream's speaker was handed a level")
 	}
 }
+
+// A Bose SoundLink moves its level by 1 of 127 for each press (#1128): each is a step of the device's, up
+// or down, and the speaker is put at that step's level. Pressed again before the level handed to it has
+// settled, it counts too, once the speaker is known to keep a level as it is handed.
+func TestASmallPressIsAWholeStep(t *testing.T) {
+	f, h, set, _ := speakerFeature(t)
+	al := &fakeAlsa{}
+	s := &bluealsa.Stream{PCM: speakerPCM(10, true)}
+	look := func(level int) { f.speakerLook(al, speakerPCM(level, false), s, yes, false) }
+	settle := func(d time.Duration) {
+		f.spk.handedAt = f.spk.handedAt.Add(-d)
+		f.spk.ours = f.spk.ours.Add(-d)
+	}
+	f.speakerLook(al, s.PCM, s, yes, true)
+	h.last()(12)
+	look(levelFor(12))
+
+	look(levelFor(12) + 1) // not known to keep its level yet: this may be its rounding
+	if len(*set) != 0 {
+		t.Fatalf("a rounding set the volume: %v", *set)
+	}
+	look(levelFor(12))
+	settle(echoFor)
+	look(levelFor(12) + 1)
+	if !slices.Equal(*set, []int{levelFor(13)}) {
+		t.Fatalf("set %v, want [%d]", *set, levelFor(13))
+	}
+	h.last()(13) // as SetSinkLevel does when the volume changes
+	if _, levels := al.got(); levels[len(levels)-1] != levelFor(13) {
+		t.Fatalf("levels %v: the speaker was not put at step 13", levels)
+	}
+
+	look(levelFor(13) + 1) // at once: from before the level handed reached it
+	if len(*set) != 1 {
+		t.Fatalf("set %v just after handing a level", *set)
+	}
+	look(levelFor(13))
+	settle(pressAfter)
+	look(levelFor(13) + 1)
+	h.last()(14)
+	settle(pressAfter)
+	look(levelFor(14) - 1)
+	if !slices.Equal(*set, []int{levelFor(13), levelFor(14), levelFor(13)}) {
+		t.Errorf("set %v, want [%d %d %d]", *set, levelFor(13), levelFor(14), levelFor(13))
+	}
+	h.last()(13)
+	settle(pressAfter)
+	look(levelFor(14)) // a level handed earlier, coming back late
+	if len(*set) != 3 {
+		t.Errorf("a late level counted as a press: %v", *set)
+	}
+}
+
+// A press at either end goes no further, and one that is a step or more is taken as it is.
+func TestPressLevel(t *testing.T) {
+	top := media.VolumeSteps
+	for _, c := range []struct{ level, last, step, want int }{
+		{levelFor(12) + 1, levelFor(12), 12, levelFor(13)},
+		{levelFor(12) - 1, levelFor(12), 12, levelFor(11)},
+		{levelFor(20), levelFor(12), 12, levelFor(20)},
+		{levelFor(top), levelFor(top) - 1, top, levelFor(top)},
+		{0, 1, 0, 0},
+	} {
+		if got := pressLevel(c.level, c.last, c.step); got != c.want {
+			t.Errorf("%+v: %d", c, got)
+		}
+	}
+}

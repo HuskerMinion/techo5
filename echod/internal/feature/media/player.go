@@ -128,6 +128,9 @@ type Player struct {
 	overAsks []overAsk
 	overDone map[OverToken]OverState
 
+	// addon is the track an audio.play add-on says it plays (addon.go), nil when none does.
+	addon atomic.Pointer[addonTrack]
+
 	// remote is the speaker lent to something this player did not start, and who is holding it now.
 	remote claim
 
@@ -558,20 +561,8 @@ func build() *Player {
 	}
 	// The tone control is the tuning's own stage, so what it is set to is kept whether or not the
 	// tuning is on: a device that cannot tune today still remembers what somebody asked for.
-	p.bass.OnCommand = func(v float32) {
-		p.bass.Set(v)
-		if err := config.Set().Speaker().Bass(float64(v)); err != nil {
-			slog.Error("saving a setting failed", "setting", p.bass.ObjectID, "err", err)
-		}
-		p.applyTone()
-	}
-	p.treble.OnCommand = func(v float32) {
-		p.treble.Set(v)
-		if err := config.Set().Speaker().Treble(float64(v)); err != nil {
-			slog.Error("saving a setting failed", "setting", p.treble.ObjectID, "err", err)
-		}
-		p.applyTone()
-	}
+	p.bass.OnCommand = func(v float32) { p.SetBass(float64(v)) }
+	p.treble.OnCommand = func(v float32) { p.SetTreble(float64(v)) }
 	p.stream = NewStream(speaker.Sound(), speaker.Get(), p.refresh, p.OnEnd.Emit)
 	p.stream.senderPlays = p.senderPlaysAgain
 	p.stream.namedEnd = func(t *Title, how End) { p.OnNamedEnd.Emit(NamedEnd{Title: t, How: how}) }
@@ -863,6 +854,21 @@ func (p *Player) Restore(c config.Config) {
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
 }
 
+// SetBass sets the bass in dB, from Home Assistant's number or the screen's row, and both show it.
+func (p *Player) SetBass(db float64) { p.setTone(p.bass, config.Set().Speaker().Bass, db) }
+
+// SetTreble is SetBass for the treble.
+func (p *Player) SetTreble(db float64) { p.setTone(p.treble, config.Set().Speaker().Treble, db) }
+
+func (p *Player) setTone(n *esphome.Number, save func(float64) error, db float64) {
+	db = min(max(db, -asp.ToneRange), asp.ToneRange)
+	n.Set(float32(db))
+	if err := save(db); err != nil {
+		slog.Error("saving a setting failed", "setting", n.ObjectID, "err", err)
+	}
+	p.applyTone()
+}
+
 // applyTone hands the speaker what the two numbers say.
 func (p *Player) applyTone() {
 	c := config.Get().Speaker
@@ -1078,7 +1084,7 @@ func (p *Player) remoteIsTheTrack() bool {
 	}
 	// A remote that has stopped, with a queue still to resume and nothing of this player's on the screen
 	// to resume instead.
-	playing, paused := p.stream.Playing()
+	playing, paused := p.Playing()
 	return !playing && !paused
 }
 
@@ -1129,6 +1135,9 @@ func (p *Player) fromHA(t Transport) {
 // skip it themselves.
 func (p *Player) SkipReaches() bool {
 	if p.remoteIsTheTrack() {
+		return true
+	}
+	if a := p.addon.Load(); a != nil {
 		return true
 	}
 	from := p.Receiving()
@@ -1203,7 +1212,9 @@ func (p *Player) Transport(t Transport) {
 		// (ReceiverControl). Otherwise there is nothing to skip to: the tracks this player has are its own
 		// stations, and it plays one stream at a time. A receiver that takes the skip itself
 		// (ReceiverSkip: DLNA's renderer, which tells its controllers) is asked while somebody hears it.
-		if from := p.Receiving(); from != "" {
+		if a := p.addon.Load(); a != nil {
+			p.tellAddon(a, t)
+		} else if from := p.Receiving(); from != "" {
 			if sk, ok := receiverSkipFor(from); ok && sk.reaches() {
 				sk.skip(t)
 				return
@@ -1360,6 +1371,7 @@ func (c *claim) playing() bool {
 func (p *Player) External() uint64 {
 	p.remoteLast.Store(true)
 	p.nextTitle.Store(nil)
+	p.endAddon()
 	n := p.remote.take()
 	p.stream.stopLoaded()
 	p.refresh()
@@ -1418,7 +1430,25 @@ func (p *Player) ExternalShowing() bool {
 // hid the station's own now-playing page, left its Stop row stopping the wrong stream, and told Home
 // Assistant the radio was paused while it played. A remote that is playing is still what the room hears,
 // whatever this player is doing with its own stream.
-func (p *Player) Carried() bool {
+//
+// An add-on's track (SetAddonTrack) is the room's as long as it is up, playing or paused: its audio has the
+// speaker, and a remote that starts anew ends it first (External). So its page's buttons are the add-on's,
+// also while Music Assistant still holds a track it paused, or has not yet heard that it is to stop.
+func (p *Player) Carried() bool { return p.addon.Load() == nil && p.remoteHeard() }
+
+// StopRemote stops a remote that something of this device's took the room from, if it still plays here or
+// waits with nothing else playing. It goes to the remote whatever has the room now, where Transport's stop
+// would go to that.
+func (p *Player) StopRemote() {
+	p.ForgetHeld()
+	if p.remoteHeard() {
+		p.stops.Add(1)
+		p.OnTransport.Emit(TransportStop)
+	}
+}
+
+// remoteHeard is Carried without a look at whether an add-on's track is up.
+func (p *Player) remoteHeard() bool {
 	if !p.remote.playing() {
 		return false
 	}
@@ -1427,7 +1457,7 @@ func (p *Player) Carried() bool {
 	}
 	// A remote that is paused, or that has not said yet, is what the room hears only when this player
 	// has nothing of its own playing.
-	playing, _ := p.stream.Playing()
+	playing, _ := p.Playing()
 	return !playing
 }
 
@@ -1578,7 +1608,12 @@ func (p *Player) markExternalLive(t remoteTrack) {
 
 // Playing reports what the track is doing, which is what decides whether a turn has anything to take
 // the speaker from.
-func (p *Player) Playing() (playing, paused bool) { return p.stream.Playing() }
+func (p *Player) Playing() (playing, paused bool) {
+	if a := p.addon.Load(); a != nil {
+		return a.playing, !a.playing
+	}
+	return p.stream.Playing()
+}
 
 // Pause leaves the track where it is, so it can be picked up again. A received track whose sender a
 // pause reaches (ReceiverControl) is paused here and the sender told, so the phone pauses with it; one
@@ -1587,6 +1622,12 @@ func (p *Player) Playing() (playing, paused bool) { return p.stream.Playing() }
 // reaches (StopOnPause) is stopped instead: held, it would hold the sender up mid-write while the
 // phone shows it playing, and the speaker with it.
 func (p *Player) Pause() {
+	if a := p.addon.Load(); a != nil {
+		if a.playing {
+			p.tellAddon(a, TransportPause)
+		}
+		return
+	}
 	if from := p.Receiving(); from != "" {
 		if receiverControl(from) != nil {
 			if playing, _ := p.stream.Playing(); playing {
@@ -1609,7 +1650,7 @@ func (p *Player) Pause() {
 // The stop word and the action button ask this, and Playing alone missed a remote's track: its audio
 // never goes through this player's stream, so "stop" over Music Assistant found nothing to stop.
 func (p *Player) Audible() bool {
-	if playing, _ := p.stream.Playing(); playing {
+	if playing, _ := p.Playing(); playing {
 		return true
 	}
 	playing, _ := p.RemotePlaying()
@@ -1822,6 +1863,12 @@ func (p *Player) senderPlaysAgain(name string) {
 // (Stream.Resume is something else: it gives the speaker back after a turn, and leaves a track the
 // listener paused where it is.)
 func (p *Player) Resume() {
+	if a := p.addon.Load(); a != nil {
+		if !a.playing {
+			p.tellAddon(a, TransportPlay)
+		}
+		return
+	}
 	if from := p.Receiving(); from != "" {
 		if _, paused := p.stream.Playing(); paused {
 			p.tellSender(from, TransportPlay)
@@ -1834,6 +1881,11 @@ func (p *Player) Resume() {
 // (ReceiverControl) is paused as well: stopped only here, the phone would go on playing to a speaker
 // that drops what it sends.
 func (p *Player) Stop() {
+	if a := p.addon.Swap(nil); a != nil {
+		a.unpause()
+		p.tellAddon(a, TransportStop)
+		p.refresh()
+	}
 	if from := p.Receiving(); from != "" {
 		if playing, _ := p.stream.Playing(); playing {
 			p.tellSender(from, TransportPause)
@@ -1886,6 +1938,7 @@ func (p *Player) PlayTitledChecked(url string, title Title, within time.Duration
 func (p *Player) ours() {
 	p.settleGen.Add(1)
 	p.remoteLast.Store(false)
+	p.endAddon()
 	// A title is for the next play_media; anything else starting first was not it (title.go).
 	p.nextTitle.Store(nil)
 	if p.remote.playing() {
@@ -1923,7 +1976,12 @@ func (p *Player) Named(title *Title) (paused, heard bool, at time.Duration, ok b
 }
 
 // Receiving names what is being played from a remote, empty when nothing is.
-func (p *Player) Receiving() string { return p.stream.Receiving() }
+func (p *Player) Receiving() string {
+	if a := p.addon.Load(); a != nil {
+		return a.from
+	}
+	return p.stream.Receiving()
+}
 
 // ReceivedAudibleAt is when a received track last sent something audible (Stream.ReceivedAudibleAt).
 func (p *Player) ReceivedAudibleAt() time.Time { return p.stream.ReceivedAudibleAt() }
@@ -1950,14 +2008,23 @@ func (p *Player) SetReceivedTrackAs(from, source, title, artist, album string) {
 	p.refresh()
 }
 
+// received is the received track playing now and what was last said of one: an add-on's carries its own
+// names (addon.go), so they come and go with it.
+func (p *Player) received() (from string, t receivedTrack) {
+	if a := p.addon.Load(); a != nil {
+		return a.from, receivedTrack{From: a.from, Source: a.names.Source, Title: a.names.Title, Artist: a.names.Artist, Album: a.names.Album}
+	}
+	t, _ = p.recvTrack.Load().(receivedTrack)
+	return p.stream.Receiving(), t
+}
+
 // ReceivedSource is the display name the receiver playing now gave for its source, or from when none
 // was given; empty when nothing is being received.
 func (p *Player) ReceivedSource() string {
-	from := p.Receiving()
+	from, t := p.received()
 	if from == "" {
 		return ""
 	}
-	t, _ := p.recvTrack.Load().(receivedTrack)
 	if t.From == from && t.Source != "" {
 		return t.Source
 	}
@@ -1967,8 +2034,7 @@ func (p *Player) ReceivedSource() string {
 // ReceivedTrack is what the receiver playing now said it is playing, if anything: only while its own
 // track is the one playing, so a name from an AirPlay session over does not stand for the next.
 func (p *Player) ReceivedTrack() (from, title, artist, album string) {
-	from = p.Receiving()
-	t, _ := p.recvTrack.Load().(receivedTrack)
+	from, t := p.received()
 	if from == "" || t.From != from {
 		return from, "", "", ""
 	}
@@ -1995,7 +2061,7 @@ func (p *Player) refresh() {
 }
 
 func (p *Player) state() esphome.MediaPlayerState {
-	playing, paused := p.stream.Playing()
+	playing, paused := p.Playing()
 
 	// A stream this player is carrying is somebody else's, and what the remote says it is doing is the
 	// truth about the room: this player has nothing of its own to report about it. A remote holding the

@@ -32,10 +32,10 @@ import (
 // playing to it. The caller has already established that a remote holds the speaker.
 //
 // The stop is the part that is held back, and two things about it were learned the hard way. It goes only
-// while Music Assistant is still what the room hears: Transport routes by who the room's track is, so a stop
-// sent once Music Assistant has already stopped is a command about this player's own stream, and it stopped
-// the station that had just taken the room. And it goes after the leave, because the stop is what takes a
-// group down with it.
+// while Music Assistant still plays here, and to it alone (StopRemote): Transport routes by who the room's
+// track is, so a stop sent that way once Music Assistant had already stopped was a command about this player's
+// own stream, and it stopped the station that had just taken the room. And it goes after the leave, because
+// the stop is what takes a group down with it.
 func leaveGroup() {
 	// The track Music Assistant had here is over the moment this room stops playing along with it, whatever
 	// it was left in: the hold a stop of Music Assistant's own records for the screen would otherwise put
@@ -64,9 +64,8 @@ func leaveGroup() {
 		}
 	}
 
-	if err := leaveWith(members, known, media.Get().Carried(),
-		func() error { return unjoinMusicAssistant(ma) },
-		func() { media.Get().Transport(media.TransportStop) }); err != nil {
+	if err := leaveWith(members, known,
+		func() error { return unjoinMusicAssistant(ma) }, media.Get().StopRemote); err != nil {
 		slog.Warn("group: leaving the group failed, so this room stays in it", "err", err)
 	}
 }
@@ -74,17 +73,15 @@ func leaveGroup() {
 // leaveWith does the leave: it asks to unjoin first when the room is certainly in a group, then stops what
 // it was carrying. A room that could not leave is left alone, because the stop would take the group with
 // it; a room whose group could not be established is stopped, because the stop is what ends Music
-// Assistant's stream to it rather than leaving it waiting behind the new track. Nothing is stopped when
-// there is nothing of this device's to stop, which carried says.
-func leaveWith(members []any, known, carried bool, unjoin func() error, stop func()) error {
+// Assistant's stream to it rather than leaving it waiting behind the new track. stop does nothing when
+// Music Assistant plays nothing here by then.
+func leaveWith(members []any, known bool, unjoin func() error, stop func()) error {
 	if known && len(members) > 0 {
 		if err := unjoin(); err != nil {
 			return err
 		}
 	}
-	if carried {
-		stop()
-	}
+	stop()
 	return nil
 }
 

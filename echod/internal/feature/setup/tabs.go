@@ -301,10 +301,10 @@ var tabFor = map[string]string{
 	"lock": "privacy", "screenpage": "privacy", "screenkey": "privacy", "baby": "privacy", "babylink": "privacy", "babylight": "privacy", "remote": "privacy", "thispage": "privacy",
 
 	"name": "system", "place": "system", "timezone": "system", "calendars": "system", "calendar": "system", "calendar-remove": "system",
-	"updates": "system", "update-install": "system", "update-check": "system", "update-auto": "system",
+	"updates": "system", "update-install": "system", "update-check": "system", "update-auto": "system", "update-source": "system",
 	"storage": "system", "fsck-next": "system", "fsck-cancel": "system", "fsck-reboot": "system",
 	"addons": "system", "addon-install": "system", "addon-update": "system", "addon-start": "system",
-	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-library": "system",
+	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-cameras": "system", "addon-library": "system",
 	"addon-sound": "system", "addon-sound-delete": "system",
 	"addon-own-look": "system", "addon-own-install": "system", "addon-own-forget": "system", "addon-own-check": "system",
 	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system", "library-limit": "system",

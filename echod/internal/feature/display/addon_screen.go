@@ -246,6 +246,7 @@ func (d *Display) openAddon(id, name string) {
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	d.addon.answer = false
 	d.standinOpenedLocked(id, now)
 	d.drawer, d.drawerPick, d.appsPop = false, "", false
 	d.mu.Unlock()
@@ -264,6 +265,7 @@ func (d *Display) holdAddon(id, name string) {
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	d.addon.answer = false
 	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop, d.dashNight = false, false, false, "", false, false
 	d.mu.Unlock()
 	slog.Info("add-on holding the screen", "addon", id)

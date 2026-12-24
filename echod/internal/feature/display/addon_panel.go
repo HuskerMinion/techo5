@@ -134,6 +134,39 @@ func (d *Display) panelStart() {
 		return
 	}
 	addonhost.Get().SetPanel(addonPanelSink{d})
+	addonhost.Get().SetCameraScreen(addonCameraScreen{d})
+}
+
+// addonCameraScreen is the display's side of an add-on's camera view (addonhost.CameraScreen).
+type addonCameraScreen struct{ d *Display }
+
+func (k addonCameraScreen) CameraSeen(asked bool) bool {
+	k.d.mu.Lock()
+	lit := k.d.on || asked && k.d.nightDark
+	k.d.mu.Unlock()
+	return lit && !k.d.addonCameraBusy()
+}
+
+func (k addonCameraScreen) CameraAsked() { k.d.addonAskedAtNight() }
+
+// addonCameraUp is whether an add-on's camera view is up: the night does not put the screen out under it,
+// which somebody asked for and may be watching for hours. It dims it as it does any camera.
+func addonCameraUp() bool {
+	v, up := home.Get().Camera()
+	return up && v.Addon != ""
+}
+
+// addonCameraBusy is whether something of the device's own has the screen, over which no camera view goes
+// up for an add-on and no still is taken of one: what keeps the panel from an add-on but for a voice turn,
+// which is what asks for a camera. A doorbell's view is a view that is not the add-on's, which home sees to.
+func (d *Display) addonCameraBusy() bool {
+	_, board := d.panelBusyNow(time.Now())
+	st := portalState()
+	if board || asksAtDevice() || pinIsOpen() || st.Detected || st.Hotspot.Phase != portal.Off {
+		return true
+	}
+	n, up := panelNotifyCard()
+	return up && keptOverHeld(n)
 }
 
 type addonPanelSink struct{ d *Display }

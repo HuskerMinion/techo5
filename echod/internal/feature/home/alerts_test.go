@@ -210,3 +210,90 @@ func TestWhereTheNWSIssuesAlerts(t *testing.T) {
 	country.code, country.asked = "", time.Time{}
 	country.Unlock()
 }
+
+// Alerts marked read stay read while the same ones are in force, a reissue of one with a new ID
+// among them, and while some end; a new one, a higher level, or their end forgets it, and a drop back
+// to the old level does not bring it back. Orange and red can't be marked read. The NWS's are told
+// apart by event and severity.
+func TestAlertsMarkedRead(t *testing.T) {
+	later := time.Now().Add(time.Hour)
+	yellow := func(id string, kind int) Alert {
+		return Alert{ID: id, Source: "MeteoAlarm", Event: fmt.Sprintf("Yellow %d Warning", kind), Severity: "Moderate",
+			Level: 2, Kind: kind, Gone: later}
+	}
+	fog, wind, rain := yellow("fog-1", 4), yellow("wind-1", 1), yellow("rain-1", 10)
+	f := &Feature{}
+	a := &f.alerts
+	take := func(here ...Alert) {
+		a.mu.Lock()
+		a.took(AlertView{Here: here})
+		a.mu.Unlock()
+	}
+	read := func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.allRead(a.view.without(time.Now()).Here)
+	}
+
+	if f.MarkAlertsRead() || read() {
+		t.Error("with no alerts at home, they were marked read")
+	}
+	take(fog, wind)
+	if read() {
+		t.Error("read before anyone marked them")
+	}
+	if !f.MarkAlertsRead() || !read() {
+		t.Fatal("two yellow warnings could not be marked read")
+	}
+	fog2 := fog
+	fog2.ID = "fog-2"
+	take(fog2, wind)
+	if !read() {
+		t.Error("a reissue of the fog warning, with a new ID, brought the badge back")
+	}
+	take(fog2)
+	if !read() {
+		t.Error("the wind warning ending brought the badge back")
+	}
+
+	orange := fog2
+	orange.Level, orange.Severity = 3, "Severe"
+	take(orange)
+	if read() || f.MarkAlertsRead() {
+		t.Error("an orange warning is read, or could be marked read")
+	}
+	take(fog2)
+	if read() {
+		t.Error("back to yellow after orange, still read: want it forgotten")
+	}
+
+	f.MarkAlertsRead()
+	take(fog2, rain)
+	if read() {
+		t.Error("a new rain warning did not bring the badge back")
+	}
+
+	take(fog2)
+	f.MarkAlertsRead()
+	take()
+	take(fog2)
+	if read() {
+		t.Error("the same warning after the alerts ended is still read")
+	}
+
+	advisory := Alert{ID: "n-1", Source: "NWS", Event: "Wind Advisory", Severity: "Moderate", Gone: later}
+	take(advisory)
+	f.MarkAlertsRead()
+	advisory.ID = "n-2"
+	take(advisory)
+	if !read() {
+		t.Error("an NWS update of the same advisory brought the badge back")
+	}
+	take(advisory, Alert{ID: "n-3", Source: "NWS", Event: "Dense Fog Advisory", Severity: "Moderate", Gone: later})
+	if read() {
+		t.Error("a second NWS advisory did not bring the badge back")
+	}
+	if AlertsReadable([]Alert{{Source: "NWS", Event: "High Wind Warning", Severity: "Severe"}}) {
+		t.Error("a Severe NWS warning may be marked read")
+	}
+}

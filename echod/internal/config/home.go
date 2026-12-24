@@ -73,6 +73,10 @@ type Home struct {
 	// "reolink:0", "local"): four at most for a camera, in the order drawn (home_camera_buttons, the
 	// setup page).
 	CameraButtons map[string][]CameraButton `json:"camera_buttons,omitempty"`
+	// AddonCameras are the cameras each add-on may show and take stills of (camera.view), by the add-on's
+	// id: entities as CameraButtons has them, ticked on the add-on's card on the setup page. One that is
+	// not here may show none.
+	AddonCameras map[string][]string `json:"addon_cameras,omitempty"`
 
 	// Reolink is a Reolink NVR, Home Hub or camera read directly, for a device with no Home Assistant
 	// to proxy its cameras (feature/home/reolink.go). Its cameras join the list.
@@ -624,6 +628,25 @@ func (w HomeWriter) CameraButtons(camera string, buttons []CameraButton) error {
 			m = nil
 		}
 		c.Home.CameraButtons = m
+	})
+}
+
+// AddonCameras sets the cameras add-on id may show; none takes them all away.
+func (w HomeWriter) AddonCameras(id string, cameras []string) error {
+	return w.st.Update(func(c *Config) {
+		m := maps.Clone(c.Home.AddonCameras)
+		if len(cameras) == 0 {
+			delete(m, id)
+		} else {
+			if m == nil {
+				m = map[string][]string{}
+			}
+			m[id] = slices.Clone(cameras)
+		}
+		if len(m) == 0 {
+			m = nil
+		}
+		c.Home.AddonCameras = m
 	})
 }
 

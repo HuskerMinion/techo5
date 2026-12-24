@@ -341,6 +341,22 @@ func TestARestoreDoesNotStartListening(t *testing.T) {
 	}
 }
 
+// Which cameras an add-on may show is agreed to on this device: a settings file ticks none, and takes no
+// tick away.
+func TestARestoreTicksNoCameraForAnAddon(t *testing.T) {
+	from, here := Defaults(), Defaults()
+	from.Home.AddonCameras = map[string][]string{"look": {"local", "camera.door"}}
+	here.Home.AddonCameras = map[string][]string{"look": {"camera.garden"}}
+	file, _ := Export(from, "m", "v0")
+	r, err := Restored(here, file, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Config.Home.AddonCameras["look"]; len(got) != 1 || got[0] != "camera.garden" {
+		t.Errorf("after a restore: %v", got)
+	}
+}
+
 // Ask for the PIN to open Settings is this device's own (#799): a settings file with it off does not
 // turn it off here, and one with it on does not turn it on.
 func TestARestoreKeepsThePINToOpen(t *testing.T) {

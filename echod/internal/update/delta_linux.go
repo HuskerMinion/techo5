@@ -279,7 +279,7 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	if err := bld.Prepare(ctx); err != nil {
 		return err
 	}
-	f := &delta.Fetcher{Client: clientOf(ctx), URL: d.Pack.URL, Size: d.Pack.Size}
+	f := &delta.Fetcher{Client: clientAt(ctx, d.Pack.URL), URL: d.Pack.URL, Size: d.Pack.Size}
 	if progress != nil && plan.FetchBytes > 0 {
 		last := float32(0)
 		f.Progress = func(n int64) {
@@ -527,10 +527,7 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 		return nil // slot volumes: A/B, which reports its own room
 	}
 	if _, err := os.Stat(inPlaceFlag); err != nil {
-		g := inPlaceGuide()
-		return fmt.Errorf("update: this device's boot_b ramdisk cannot finish an in-place update yet; "+
-			"update it first (python3 tools/update-boot.py --serial <serial> --address <address> in techo5-dot; "+
-			"%s, %q), or give the slots volumes of their own (%s); nothing was downloaded", g.doc, g.inPlace, g.volumes())
+		return fmt.Errorf("%w. Nothing was downloaded", needsNewBootB())
 	}
 	if err := inPlaceRoom(free+have, dirSize(filepath.Join(root, "slots", booted)), size, unpacked); err != nil {
 		return fmt.Errorf("%w; nothing was downloaded", err)

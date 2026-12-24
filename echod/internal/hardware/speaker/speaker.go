@@ -114,6 +114,9 @@ type Player struct {
 	// OnSinkSound is sound beginning to go to the sink after it was quiet (SinkSounding). It is emitted
 	// from the write loop, so a listener must not block.
 	OnSinkSound hook.Hook[struct{}]
+	// OnLate is LateBy having changed: the output or the tuning did. It is emitted from the write loop,
+	// so a listener must not block.
+	OnLate hook.Hook[struct{}]
 
 	volume atomic.Uint32 // linear gain, derived from step and the current output's curve
 	step   atomic.Int32
@@ -127,6 +130,10 @@ type Player struct {
 	// voiceHush is how many steps a reply or announcement is turned down for now, 0 for none
 	// (HushVoice): a stop word that nearly fired over it makes room for the second try (#901).
 	voiceHush atomic.Int32
+
+	// said is the last of what replies and announcements played (Said).
+	said said
+
 	// held is how many more periods a lane that sounds louder than the media volume still counts, so
 	// the output level does not jump in the gaps of one reply (fill only).
 	held [2]int
@@ -229,10 +236,12 @@ type Player struct {
 	topLim topLimiter
 
 	// tuneDelay is how late the tuning lets its input out; tuneLate is that while the tuning plays and
-	// upLate the upsampler's, both in nanoseconds (lateBy).
+	// upLate the upsampler's, both in nanoseconds (LateBy).
 	tuneDelay time.Duration
 	tuneLate  atomic.Int64
 	upLate    atomic.Int64
+	// toldLate is the LateBy OnLate was last told of, the write loop's alone.
+	toldLate time.Duration
 
 	// playing is whether the card is taking the stream's periods (unmuteAfter), which is when an
 	// amplifier mute (MuteSwitch) may be let go.
@@ -358,22 +367,22 @@ type ringReading struct {
 
 // OutputExtra is what the card adds after the ring: the AFE's FIFO and the codec's DAC filters, about
 // a millisecond. Estimated from the parts, not measured; a room that still sits a few milliseconds off
-// another is where to look first. The tuning's own delay and the upsampler's come on top (lateBy).
+// another is where to look first. The tuning's own delay and the upsampler's come on top (LateBy).
 const OutputExtra = time.Millisecond
 
 // DefaultLatency is Latency when the card will not say: a full ring, which is what the write loop
 // keeps it at, and the card after it; the tuning's and the upsampler's delay come on top.
 const DefaultLatency = time.Duration(period*periods)*time.Second/Rate + OutputExtra
 
-// lateBy is what the path adds after the ring now: OutputExtra, the tuning's delay while it plays (its
+// LateBy is what the path adds after the ring now: OutputExtra, the tuning's delay while it plays (its
 // limiters' look-ahead, asp.Chain.Delay) and the upsampler's, where the card runs faster than Rate.
-func (p *Player) lateBy() time.Duration {
+func (p *Player) LateBy() time.Duration {
 	return OutputExtra + time.Duration(p.tuneLate.Load()+p.upLate.Load())
 }
 
 // Latency is how long a frame rendered now waits before it is heard: the frames the card still had
 // in its ring after the last write, less what it has played since it said so, and the path after the
-// ring (lateBy). This is the output latency a synchronized stream has to lead by. It is not HardwareTail,
+// ring (LateBy). This is the output latency a synchronized stream has to lead by. It is not HardwareTail,
 // which is a margin for deciding the room has gone quiet and is deliberately generous.
 //
 // The reading is taken in the write loop and used from the network goroutine, up to a period later
@@ -399,7 +408,7 @@ func (p *Player) Position() (written uint64, latency time.Duration) {
 		return p.written.Load(), DefaultLatency + time.Duration(p.tuneLate.Load()+p.upLate.Load())
 	}
 	left := time.Duration(r.frames)*time.Second/Rate - time.Since(r.at)
-	return r.written, max(left, 0) + p.lateBy()
+	return r.written, max(left, 0) + p.LateBy()
 }
 
 // stereoInternalSpeakers permits stereo only on athena after explicit opt-in.
@@ -1371,6 +1380,8 @@ func (p *Player) fill(buf []byte) {
 	}
 	p.mu.Unlock()
 
+	p.said.note(chunk, int(p.role.Load()) == RoleVoice)
+
 	// The queue emptied part way through this buffer, so silence is spliced into whatever was
 	// playing. At the end of a reply that is expected; repeatedly during one means audio is
 	// arriving slower than it plays out.
@@ -1416,6 +1427,10 @@ func (p *Player) fill(buf []byte) {
 		p.tuneLate.Store(int64(p.tuneDelay))
 	} else {
 		p.tuneLate.Store(0)
+	}
+	if late := p.LateBy(); late != p.toldLate {
+		p.toldLate = late
+		p.OnLate.Emit(struct{}{})
 	}
 	tuned := willTune && drain
 

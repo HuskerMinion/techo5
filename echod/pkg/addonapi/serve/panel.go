@@ -209,7 +209,32 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 
 // audioState is what audio.state says.
 func (s *Server) audioState(held bool) addonapi.AudioState {
-	return addonapi.AudioState{Held: held, DelayMs: int(s.AudioDelay.Milliseconds())}
+	var d time.Duration
+	if s.AudioDelay != nil {
+		d = s.AudioDelay()
+	}
+	return addonapi.AudioState{Held: held, DelayMs: int(d.Round(time.Millisecond).Milliseconds())}
+}
+
+// AudioDelayChanged tells audio.state again to each audio.play add-on whose delay_ms is no longer the one
+// it was last told.
+func (s *Server) AudioDelayChanged() {
+	s.mu.Lock()
+	var players []*addon
+	for _, a := range s.addons {
+		if a.grant.Has(addonapi.CapAudioPlay) && s.Audio != nil {
+			players = append(players, a)
+		}
+	}
+	s.mu.Unlock()
+	for _, a := range players {
+		a.audioMu.Lock()
+		if st := s.audioState(a.audioHeld); st.DelayMs != a.audioMs {
+			a.audioMs = st.DelayMs
+			s.Emit(a.grant.ID, addonapi.EventAudioState, st)
+		}
+		a.audioMu.Unlock()
+	}
 }
 
 // setAudioHeld tells the add-on audio.state when it changes; a stream a newer one replaced says nothing.
@@ -223,7 +248,9 @@ func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
 		return
 	}
 	a.audioHeld = held
-	s.Emit(a.grant.ID, addonapi.EventAudioState, s.audioState(held))
+	st := s.audioState(held)
+	a.audioMs = st.DelayMs
+	s.Emit(a.grant.ID, addonapi.EventAudioState, st)
 }
 
 func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
@@ -245,7 +272,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			return lease, nil
 		}
 		now := s.Now()
-		asked := a.screen.askedOpen(now, inVoice)
+		asked := a.screen.ownAskedOpen(now, inVoice) // an answer asks for no panel
 		holding := s.holdingLocked()
 		otherHolds := holding != "" && holding != a.grant.ID
 		owner := s.panelOwnerLocked()
@@ -311,7 +338,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		if cancelReason != "" {
 			a.screen.opens.give()
-			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.askedInVoice) {
+			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.ownAskedInVoice) {
 				a.screen.clearAsked()
 			}
 			s.panelReleasing++

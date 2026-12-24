@@ -277,8 +277,9 @@ middle of the photo. **Screensaver weather** adds the sky's icon and the tempera
 **Photo countdown** (a switch in Home Assistant, a box on the setup page, a row under Display) shows
 how much of each photo's time has gone, as above.
 While the photos are up, a swipe left goes to the next photo and a swipe right to the one before,
-back through the last 20; the photo swiped to stays up for five minutes before the slideshow carries
-on. Swipes there never change the clock style.
+back through the last 20. The photos on either side are kept ready in memory, so they show at once. The
+photo swiped to stays up for twice the time per photo, five minutes at most, before the slideshow
+carries on. Swipes there never change the clock style.
 
 **Show screensaver** (a button in Home Assistant, on the Show, the Spot and the Panel) puts the
 screensaver up now, as if the screen had been idle for the whole wait, for an automation such as
@@ -1093,6 +1094,9 @@ other Shows don't have the switches.
   as *Snoozed until*; reminders are left out, since they are said rather than rung. With no alarm on,
   the line is not there. It is drawn in a dimmer shade of the night clock's red and moves a few pixels
   through the night, so the panel keeps no shadow of it.
+- **Clock shows the next alarm** (Echo Spot, a switch in Home Assistant and a row under Display, on at
+  first): the same line on the Spot, under the time on the night clock, and by day on the **Classic** clock
+  style under the date and weather. The other clock styles fill the round screen and don't have it.
 - **Night warmth** (Show, a switch in Home Assistant, off at first): a warmer, lamp-like white on the
   screen through the night hours. Not on the Spot or the Panel app.
 - **Night mode** switch in Home Assistant: start or end the night now, from a bedtime automation for
@@ -1289,6 +1293,7 @@ other Shows don't have the switches.
   Assist), or *Nothing*, for a panel you only talk to. On a TECHO5 Panel tablet there is also
   *Apps*, which opens the list of the tablet's other apps over the clock (behind the settings lock
   when it's on).
+  A tap on an empty spot of an add-on's home face does the same; its buttons keep their own taps.
   A voice request under way still takes the tap. On the Spot, a long press still opens the ring
   menu, whichever you pick. Also on the setup page's Screen tab. See
   [Dashboards](dashboards.md) for the rest of a panel setup.
@@ -1335,7 +1340,8 @@ other Shows don't have the switches.
   answering a voice search), that page shows right away under every Turn screen: cue screens leave it
   up as usual, page-replacing screens draw their picture and captions over it, and taps go straight to
   the page. A follow-up question about it is drawn over it the same way; a new request later waits
-  in front of it as usual.
+  in front of it as usual. A page that shows what an answer is about has page-replacing screens draw only
+  their light over it, and any new request takes the screen from it.
 - **Timers** (Show; **Timers on the clock** in Home Assistant): how running timers show on the clock.
   **Line** is the soonest under the date with a thin bar, as before. **Ring** is a ring for each (up
   to three) that empties as it runs, and on the Analog style a wedge on the dial from the minute hand
@@ -2083,6 +2089,11 @@ With a [SearXNG](https://github.com/searxng/searxng) server's address it can als
 the web, like scores, news or opening hours, and read the pages it finds. SearXNG needs its JSON
 format turned on (`search.formats` in its `settings.yml`). Once a request has read the web, a
 calendar or a to-do list, nothing in that request can change anything, so words from outside can't make it act.
+
+An add-on can give the assistant commands of its own, for direct and realtime voice. You agree to that
+when you install the add-on, and the page says what the add-on sends out. An add-on's answer counts as
+words from outside too. After one, only the same add-on's commands can still change anything in that
+conversation.
 
 To set it up, open the setup page, **Voice**, **Voice assistant**:
 
@@ -3420,6 +3431,43 @@ leaves the one in use as it is.
   unencrypted. Set the first certificate with the Home Assistant action, or over the VPN. The key is stored on the device only (0600), is never shown, logged or returned,
   and a reset removes it. Writes: one small file per renewal, a few KB.
 
+### Updating from your own network
+
+A device you keep off the internet can get its updates from a folder on your own network. Home Assistant's
+update card and its Install button work as before.
+
+1. On a computer that is online, copy a release into a folder:
+
+   ```
+   tools/mirror-release.sh v1.6.73 /srv/www/techo5
+   ```
+
+   For an Echo Spot or an Echo Dot, add its repository at the end: `HuskerMinion/techo5-spot` or
+   `HuskerMinion/techo5-dot`.
+2. Serve that folder with any web server, such as nginx.
+3. On the setup page, under **Updates**, type its address in **Update from**, for example
+   `http://nas.local/techo5/`, and save.
+
+For the next release, run the script again into the same folder. Leave **Update from** empty to go back to
+GitHub.
+
+While a folder is set, the device doesn't ask GitHub for updates, also when the folder can't be reached: the
+card then says *Can't reach the update source*. The stable and dev channels don't apply.
+
+The folder can't change what gets installed. The device checks the release's signature, and every file
+against it, just as it does for GitHub. An older release is still refused.
+
+| Good to know | |
+| --- | --- |
+| The address | Starts with `http://` or `https://`, with no login, `?` or `#` in it |
+| `https://` with your own certificate authority | Works once you have added it (see "Home Assistant on HTTPS with its own certificate" in [getting-started.md](getting-started.md)) |
+| Redirects | Only within the folder's own host |
+| A web server that can't send part of a file, such as `python3 -m http.server` | Works, but the device downloads the whole release each time, and starts again after a break |
+| A release copied long ago | Can have run out, and is then not offered: copy the newest one |
+| A reset for someone else | Empties the field |
+| A settings file | Doesn't carry it |
+| The Panel app | Doesn't have the field: the app updates itself |
+
 ## 10. Saving the settings
 
 On the setup page, **System**, **Download settings** saves everything the device is set to as a
@@ -3445,7 +3493,7 @@ Bluetooth proxy, video and the addresses allowed to send it video, the diagnosti
 In, sending the room to Home Assistant's wake word engine (streaming or confirming), keeping wake
 word clips and recordings, presence and gestures, the remote API, camera streaming and its login, the
 ambient noise sensor, the clap gesture, nearest device answers, hold on the clock, the update channel
-and automatic updates, live camera video, and a choice of no wake word all stay as they are, and so do its
+and where it updates from, and automatic updates, live camera video, and a choice of no wake word all stay as they are, and so do its
 paired Bluetooth speaker, its amplifier's gain and anything it is in the middle of (a snooze, a
 timer). Wi-Fi networks, SSH keys and a fixed address are not part of the settings and are never in
 the file.
@@ -3568,7 +3616,7 @@ What it answers:
 
 The log has the device's name, serial number, Wi-Fi networks, Bluetooth devices, passwords and keys
 taken out, as the diagnostics download does, along with addresses and logins, and what was said and
-answered replaced by how long it was; it still names rooms and other devices, so treat it as private. Turning the API off or making a new key ends a log being followed. An address that
+answered and the names of timers, alarms and reminders replaced by how long they were; it still names rooms and other devices, so treat it as private. Turning the API off or making a new key ends a log being followed. An address that
 sends requests that do not check out is turned away for a minute after ten of them; nobody else is,
 except that a public IPv6 address is counted with the rest of its /64.
 
@@ -3822,12 +3870,21 @@ Installing is only possible on the setup page, behind its Allow on the device (o
 a Dot), never from Home Assistant, a voice command or the screen, so the warning is always seen. An
 update that asks for more than the version before (a new port, root, or an extra file that is new or
 changed) shows the warning and the box again. Home Assistant gets an **update** entity for each installed add-on, like the firmware's: it can
-install an update from there when the update asks for nothing new, or only for more Home Assistant
-entities to read (`ha_read`): its release summary lists them ("New in this version: ...") before you press Install,
-and Install there agrees to them. That is never so for an add-on that may call Home Assistant actions, since
-an action may act on any entity the add-on reads: its new entities need the setup page. An update that asks for anything else new (a port, root, a command,
-a capability, an action, an extra file) says in its summary what is new and to use the setup page,
-where the warning and the box are. If the listing changes between the summary and the press, the
+install an update from there when the update asks for nothing new, or only for ordinary things: a
+command, an entity, a Home Assistant entity to read (`ha_read`), or a capability whose line on the setup
+page is not in bold. The release summary lists all of it ("New in this version: ...") before you press
+Install, and Install there agrees to it. An automation that installs updates agrees to it too, with
+nobody reading the list.
+
+These always need the setup page, where the warning and the box are:
+
+- a capability in bold, a Home Assistant action, or a library folder
+- a port, root, or a new or changed extra file
+- a new entity to read, for an add-on that may call Home Assistant actions: an action may act on any
+  entity the add-on reads
+- a list too long for the summary, which holds 255 characters
+
+The summary then says to use the setup page. If the listing changes between the summary and the press, the
 install is refused and the summary is asked for again.
 
 How the device runs them:
@@ -3888,6 +3945,11 @@ warning, it gets only those, and an update that uses something new asks for the 
 with settings of its own has them on its card, under **Its settings**, with **Save** and sometimes
 **Test**; they are kept beside the add-on, not in the device's settings or a backup, and a secret
 (a token, a password) is never shown again once saved.
+
+Some add-ons can show a camera on the screen and take still pictures from it. Tick the cameras you allow
+under **Cameras** on the add-on's card. Every camera on the device's list is there, and none is ticked at
+first. The add-on's name is on the screen the whole time, and a tap closes the camera. There is no time
+limit, so an add-on can keep a camera up for as long as you want to watch it.
 
 An add-on is a program on the device, so TECHO5 trusts it as it trusts itself: a video it sends to the
 device's own DLNA renderer plays without the question on the screen, for example. That is what "access

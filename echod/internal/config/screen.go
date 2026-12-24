@@ -41,7 +41,8 @@ type Screen struct {
 	NightInfo bool `json:"night_info,omitempty"`
 
 	// NoNightAlarm leaves the next alarm off an Echo Show 5's or Show 8's night clock, which otherwise shows it under
-	// the time in the night's own dim red (on unless this is set; display/night_alarm.go, #619).
+	// the time in the night's own dim red (on unless this is set; display/night_alarm.go, #619), and off an
+	// Echo Spot's clock, by day and by night (display/night_alarm_spot.go).
 	NoNightAlarm bool `json:"no_night_alarm,omitempty"`
 
 	// IgnoreRoomLights has the screen's light in Home Assistant described as a configuration entity, so

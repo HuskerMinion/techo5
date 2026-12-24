@@ -12,7 +12,7 @@ import (
 // which is the bug the whole leave exists to end.
 func TestALeaveStopsWhenTheGroupCannotBeKnown(t *testing.T) {
 	var unjoined, stopped bool
-	err := leaveWith(nil, false, true,
+	err := leaveWith(nil, false,
 		func() error { unjoined = true; return nil },
 		func() { stopped = true })
 	if err != nil {
@@ -30,7 +30,7 @@ func TestALeaveStopsWhenTheGroupCannotBeKnown(t *testing.T) {
 // takes a group down, so a station started in one room would otherwise silence every other one.
 func TestALeaveUnjoinsBeforeItStops(t *testing.T) {
 	var order []string
-	err := leaveWith([]any{"this room", "its partner"}, true, true,
+	err := leaveWith([]any{"this room", "its partner"}, true,
 		func() error { order = append(order, "unjoin"); return nil },
 		func() { order = append(order, "stop") })
 	if err != nil {
@@ -45,7 +45,7 @@ func TestALeaveUnjoinsBeforeItStops(t *testing.T) {
 // would take the group down with it. Playing along for another track is the safer of the two.
 func TestALeaveThatCouldNotUnjoinDoesNotStop(t *testing.T) {
 	var stopped bool
-	err := leaveWith([]any{"this room"}, true, true,
+	err := leaveWith([]any{"this room"}, true,
 		func() error { return errors.New("Home Assistant said no") },
 		func() { stopped = true })
 	if err == nil {
@@ -56,11 +56,11 @@ func TestALeaveThatCouldNotUnjoinDoesNotStop(t *testing.T) {
 	}
 }
 
-// A room on its own has no group to leave, so nothing is asked of Home Assistant for one; and nothing is
-// stopped when there is nothing of this device's to stop.
-func TestALeaveStopsOnlyWhatItWasCarrying(t *testing.T) {
+// A room on its own has no group to leave, so nothing is asked of Home Assistant for one. (That a stop with
+// nothing playing here asks for nothing is media's StopRemote.)
+func TestALeaveOfARoomOnItsOwnAsksForNoUnjoin(t *testing.T) {
 	var unjoined int
-	err := leaveWith(nil, true, true,
+	err := leaveWith(nil, true,
 		func() error { unjoined++; return nil },
 		func() {})
 	if err != nil {
@@ -68,16 +68,5 @@ func TestALeaveStopsOnlyWhatItWasCarrying(t *testing.T) {
 	}
 	if unjoined != 0 {
 		t.Errorf("the room on its own was asked to unjoin %d times, want none", unjoined)
-	}
-
-	var stopped bool
-	err = leaveWith([]any{"this room"}, true, false,
-		func() error { return nil },
-		func() { stopped = true })
-	if err != nil {
-		t.Fatalf("leaveWith = %v", err)
-	}
-	if stopped {
-		t.Error("a stop was sent with nothing of this device's playing")
 	}
 }

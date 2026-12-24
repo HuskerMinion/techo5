@@ -14,11 +14,12 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
-// A speaker the device plays to has buttons of its own. With no media player of ours registered on
-// BlueZ, bluetoothd turns the AVRCP passthrough keys the speaker sends (Vol+, Vol-, Play/Pause) into
-// key presses on a virtual uinput node named "<speaker> (AVRCP)", and nothing read it (#1128). While a
-// speaker is the output, that one node is read here, and its keys do what the device's own buttons and
-// Home Assistant's media player do. The volume goes through media.Adjust, so the speaker's level
+// A speaker the device plays to has buttons of its own (#1128). Its Play, Pause and skips reach the media
+// player the device registers with bluetoothd (bluez.OfferPlayer, playerAsked). The other AVRCP
+// passthrough keys it sends (Vol+, Vol-), and all of them where no player could be registered, bluetoothd
+// turns into key presses on a virtual uinput node named "<speaker> (AVRCP)": while a speaker is the
+// output, that one node is read here. Either way they do what the device's own buttons and Home
+// Assistant's media player do. The volume goes through media.Adjust, so the speaker's level
 // follows as for any change of the device's volume (speakervol.go). Nothing is written to the flash
 // beyond what a volume button writes.
 
@@ -99,8 +100,8 @@ func avrcpLimit(a avrcpAction, now time.Time, last *time.Time) bool {
 const playGrace = 5 * time.Second
 
 // avrcpPlayKey is what a speaker's Play asks for. A speaker with one Play/Pause button may send Play for
-// every press (a Bose SoundLink, #1128), since BlueZ has no player of ours to tell it the music is playing:
-// so while something plays, Play is Pause. Not on a speaker that has sent a Pause of its own, which has
+// every press, not going by what the device says it plays (playback): so while something plays, Play is
+// Pause. Not on a speaker that has sent a Pause of its own, which has
 // both, nor just after it connected.
 func avrcpPlayKey(playing, hasPause bool, open time.Duration) avrcpAction {
 	if playing && !hasPause && open >= playGrace {
@@ -164,6 +165,64 @@ type avrcpReader struct {
 	mu   sync.Mutex
 	addr string
 	src  keySource
+	// out is the speaker the stream plays to, with or without its node, and opened when it became that
+	// or its node was opened, whichever is later. hasPause is whether it has sent a Pause since
+	// (avrcpPlayKey).
+	out      string
+	opened   time.Time
+	hasPause bool
+}
+
+// means is what a from the speaker asks for, going by what plays now.
+func (r *avrcpReader) means(a avrcpAction) avrcpAction {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch a {
+	case avrcpPause:
+		r.hasPause = true
+	case avrcpPlay:
+		if r.opened.IsZero() {
+			return avrcpPlay // the stream has only just opened: the speaker's own Play as it connects
+		}
+		return avrcpPlayKey(avrcpPlaying(), r.hasPause, time.Since(r.opened))
+	}
+	return a
+}
+
+// playback is what the device's player says it does: whether something plays, while a speaker is the
+// output (out), and otherwise stopped, so a phone or a car connected to the device sees no player at work.
+func playback(out, playing bool) string {
+	switch {
+	case !out:
+		return bluez.PlaybackStopped
+	case playing:
+		return bluez.PlaybackPlaying
+	}
+	return bluez.PlaybackPaused
+}
+
+// playerActions is what each control asked of the device's player does. Stop is Pause, so that a Play
+// after it goes on.
+var playerActions = map[string]avrcpAction{
+	"Play": avrcpPlay, "Pause": avrcpPause, "PlayPause": avrcpToggle, "Stop": avrcpPause,
+	"Next": avrcpNext, "Previous": avrcpPrev,
+}
+
+// playerAsked acts on a control asked of the device's player: a speaker's own button. Not while no
+// speaker is the output, when it is a phone or a car asking.
+func (f *Feature) playerAsked(method string) {
+	f.mu.Lock()
+	out := f.stream != nil
+	f.mu.Unlock()
+	a, ok := playerActions[method]
+	if !ok || !out {
+		return
+	}
+	safe.Go("bluetooth speaker button", func() {
+		a := f.keys.means(a)
+		slog.Info("bluetooth: a speaker's own button", "asks", method, "pauses", a == avrcpPause)
+		doAVRCP(a)
+	})
 }
 
 // avrcpFor is called at each look with the speaker the stream plays to, nil for none: it stops
@@ -179,8 +238,12 @@ func (f *Feature) avrcpFor(d *bluez.Device) {
 			r.src, r.addr = nil, ""
 		}
 		if d == nil {
+			r.out, r.opened, r.hasPause = "", time.Time{}, false
 			return
 		}
+	}
+	if !strings.EqualFold(r.out, d.Address) {
+		r.out, r.opened, r.hasPause = d.Address, time.Now(), false
 	}
 	if r.src != nil {
 		return
@@ -195,6 +258,7 @@ func (f *Feature) avrcpFor(d *bluez.Device) {
 		return
 	}
 	r.src, r.addr = src, d.Address
+	r.opened, r.hasPause = time.Now(), false
 	slog.Info("bluetooth: reading the speaker's own buttons", "device", displayName(*d), "node", path)
 	safe.Go("bluetooth speaker keys", func() { f.readKeys(src) })
 }
@@ -204,7 +268,6 @@ func (f *Feature) avrcpFor(d *bluez.Device) {
 func (f *Feature) readKeys(src keySource) {
 	var last time.Time
 	opened := time.Now()
-	hasPause := false
 	for {
 		ev, err := src.Read()
 		if err != nil {
@@ -214,12 +277,7 @@ func (f *Feature) readKeys(src keySource) {
 		if a == avrcpNone || !avrcpLimit(a, time.Now(), &last) {
 			continue
 		}
-		switch a {
-		case avrcpPause:
-			hasPause = true
-		case avrcpPlay:
-			a = avrcpPlayKey(avrcpPlaying(), hasPause, time.Since(opened))
-		}
+		a = f.keys.means(a)
 		slog.Info("bluetooth: a speaker's own button", "key", ev.Code, "value", ev.Value, "pauses", a == avrcpPause)
 		doAVRCP(a)
 	}

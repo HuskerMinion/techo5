@@ -98,9 +98,9 @@ func shapeOf(p dashboard.Picture) image.Rectangle {
 // drawn, too large or not loading, still has them: on a blank frame of its shape when that is known,
 // on the whole frame when not, so a page of buttons still works.
 func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal dashPal, tiles *[]dashTile) {
-	fc := r.faces()
 	pic := fit(shapeOf(p), frame)
 	if msg, ok := pictureNote(p); ok {
+		fc := r.faces()
 		if p.TooLarge || p.Failed {
 			draw.Draw(r.dst, pic, image.NewUniform(pal.card), image.Point{}, draw.Src) // the blank frame
 		}
@@ -109,25 +109,39 @@ func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal das
 			return
 		}
 	} else {
-		picscale.CatmullRom.Scale(r.dst, pic, p.Image, p.Image.Bounds(), draw.Src)
+		if clip := pic.Intersect(r.dst.Rect); p.Weather && r.picSky.fx != fxNone && !clip.Empty() {
+			r.picSky.drawn = append(r.picSky.drawn, skyPicture{pic: pic, clip: clip, p: p, pal: pal})
+		}
 	}
-	boxes := make([]image.Rectangle, len(p.Elements))
-	for i, e := range p.Elements {
-		boxes[i] = elementBox(e, pic, r.s(elementSide))
-		r.element(boxes[i], e, pic, pal)
-	}
+	r.pictureFace(pic, p, pal)
 	for i := len(p.Elements) - 1; i >= 0; i-- {
 		// Only what is on the picture: an element running off its edge is tapped on the part on it.
-		if box := boxes[i].Intersect(pic); !box.Empty() {
+		if box := elementBox(p.Elements[i], pic, r.s(elementSide)).Intersect(pic); !box.Empty() {
 			r.zone(tiles, box, dashboard.Tile{Tap: p.Elements[i].Tap, Entity: p.Elements[i].Entity})
 		}
 	}
+	r.zone(tiles, pic, dashboard.Tile{Tap: p.Tap})
+}
+
+// pictureFace is the picture, when there is one to draw, with the weather over it when it asks for that,
+// its elements and its name.
+func (r *paint) pictureFace(pic image.Rectangle, p dashboard.Picture, pal dashPal) {
+	if _, ok := pictureNote(p); !ok {
+		if p.Weather && r.picSky.fx != fxNone {
+			r.skyOnPicture(pic, p)
+		} else {
+			picscale.CatmullRom.Scale(r.dst, pic, p.Image, p.Image.Bounds(), draw.Src)
+		}
+	}
+	for _, e := range p.Elements {
+		r.element(elementBox(e, pic, r.s(elementSide)), e, pic, pal)
+	}
 	if p.Name != "" {
+		fc := r.faces()
 		band := image.Rect(pic.Min.X, pic.Max.Y-r.s(40), pic.Max.X, pic.Max.Y)
 		washOver(r.dst, band, color.RGBA{0, 0, 0, 140})
 		r.text(fc.label, r.fit(fc.label, p.Name, pic.Dx()-2*r.s(cardPad)), pic.Min.X+r.s(cardPad), pic.Max.Y-r.s(12), color.RGBA{255, 255, 255, 255})
 	}
-	r.zone(tiles, pic, dashboard.Tile{Tap: p.Tap})
 }
 
 // element draws what an element shows, centered in its box: an icon, a state icon's lit when its

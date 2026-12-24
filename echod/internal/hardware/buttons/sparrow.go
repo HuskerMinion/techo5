@@ -73,12 +73,10 @@ func pollSparrow(ctx context.Context, c *Controller) error {
 	var upHeld, downHeld *held
 	defer func() {
 		if upHeld != nil {
-			upHeld.stop()
-			c.mark(VolumeUp, false)
+			c.abandon(VolumeUp, upHeld)
 		}
 		if downHeld != nil {
-			downHeld.stop()
-			c.mark(VolumeDown, false)
+			c.abandon(VolumeDown, downHeld)
 		}
 	}()
 	// A key already down at start is left until it comes up: its press was before this reader.

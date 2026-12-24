@@ -8,28 +8,24 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
-// A photo's time ends once it has had it and a swipe's hold is over, at the slideshow's next look
-// from then on (#656): the countdown fills to when the photo really changes, not to when it was due.
+// A photo's time ends once it has had it and a swipe's hold is over, not at a look some time later
+// (#656, #1197).
 func TestWhenAPhotosTimeEnds(t *testing.T) {
-	ticks := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	at := ticks.Add(2 * time.Second) // put up just after a look, as a fetched photo is
+	at := time.Date(2026, 11, 20, 9, 0, 2, 0, time.UTC)
 	for _, c := range []struct {
 		name  string
 		every time.Duration
 		hold  time.Time
-		ticks time.Time
-		want  time.Time
+		want  time.Duration
 	}{
-		{"no loop running", time.Minute, time.Time{}, time.Time{}, at.Add(time.Minute)},
-		{"the look after it is due", time.Minute, time.Time{}, ticks, ticks.Add(90 * time.Second)},
-		{"due on a look", 58 * time.Second, time.Time{}, ticks, ticks.Add(time.Minute)},
-		{"shorter than a look apart", 5 * time.Second, time.Time{}, ticks, ticks.Add(30 * time.Second)},
-		{"held by a swipe", time.Minute, at.Add(5 * time.Minute), ticks, ticks.Add(330 * time.Second)},
-		{"a hold already over", time.Minute, at.Add(-time.Second), time.Time{}, at.Add(time.Minute)},
-		{"put up before the loop", time.Minute, time.Time{}, at.Add(2 * time.Minute), at.Add(time.Minute)},
+		{"its own time", time.Minute, time.Time{}, time.Minute},
+		{"a short time", 5 * time.Second, time.Time{}, 5 * time.Second},
+		{"held by a swipe", 15 * time.Second, at.Add(30 * time.Second), 30 * time.Second},
+		{"a hold already over", time.Minute, at.Add(-time.Second), time.Minute},
+		{"a hold shorter than its own time", time.Hour, at.Add(5 * time.Minute), time.Hour},
 	} {
-		if got := photoEnd(at, c.every, c.hold, c.ticks); !got.Equal(c.want) {
-			t.Errorf("%s: ends %v after it went up, want %v", c.name, got.Sub(at), c.want.Sub(at))
+		if got := photoEnd(at, c.every, c.hold).Sub(at); got != c.want {
+			t.Errorf("%s: ends %v after it went up, want %v", c.name, got, c.want)
 		}
 	}
 }

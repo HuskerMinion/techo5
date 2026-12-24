@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func slideshowRows(demo bool) []settingRow {
 	rows := []settingRow{
 		art,
 		{id: "photofolder", label: tr("ui_photo_folder"), kind: ctlChoice, value: folder},
-		{id: "photoevery", label: tr("time_per_photo"), kind: ctlChoice, value: everyOptions[everyIndex()]},
+		{id: "photoevery", label: tr("time_per_photo"), kind: ctlChoice, value: everyLabel(home.Get().SlideshowEvery())},
 		{id: "shuffle", label: tr("ui_shuffle_photos"), kind: ctlToggle, on: shuffle},
 		{id: "subfolders", label: tr("ui_include_subfolders"), sub: tr("ui_every_folder_inside_the_one_chosen"), kind: ctlToggle, on: subfolders},
 		{id: "wholephoto", label: tr("ui_show_whole_photo"), sub: tr("ui_all_of_it_with_blurred_sides_off_fills_the_screen"), kind: ctlToggle, on: home.Get().SlideshowWholePhoto()},
@@ -82,22 +83,25 @@ func weatherArtIndex() int {
 	return 0
 }
 
-// The Time per photo row's choices. everyIndex is the one in force, the nearest below a value set
-// from Home Assistant, which takes any number of seconds.
+// The Time per photo row's choices. everyIndex is the one in force, -1 for a time set from Home
+// Assistant, which takes any number of seconds, that is not one of them.
 var (
 	everyOptions   = []string{"15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes", "15 minutes", "1 hour"}
 	everyDurations = []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
 )
 
-func everyIndex() int {
-	d := home.Get().SlideshowEvery()
-	i := 0
-	for j, o := range everyDurations {
-		if o <= d {
-			i = j
-		}
+func everyIndex() int { return slices.Index(everyDurations, home.Get().SlideshowEvery()) }
+
+// everyLabel is the time in force as the row says it: the choice it is, or the time itself (#1212), in
+// whole minutes where it is that and in seconds where not.
+func everyLabel(d time.Duration) string {
+	if i := slices.Index(everyDurations, d); i >= 0 {
+		return everyOptions[i]
 	}
-	return i
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	}
+	return fmt.Sprintf("%d seconds", d/time.Second)
 }
 
 // folderLabel is a media source id as the Photo folder row names it: its last folder.

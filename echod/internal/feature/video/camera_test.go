@@ -126,7 +126,11 @@ func TestACameraOverRTSP(t *testing.T) {
 			{"-allowed_media_types", "video"}, {"-map", "0:v:0", "-an"},
 			{"-vf", "fps=12,scale=320:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=320:240"},
 		}},
-		{"sound", cameraSoundRTSPArgs(addr), [][]string{
+		{"sound with the picture", cameraSoundRTSPArgs(addr, true), [][]string{
+			{"-allowed_media_types", "video+audio"}, {"-map", "0:a:0", "-vn"},
+			{"-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:3"},
+		}},
+		{"sound", cameraSoundRTSPArgs(addr, false), [][]string{
 			{"-allowed_media_types", "audio"}, {"-map", "0:a:0", "-vn"},
 			{"-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:3"},
 		}},

@@ -53,6 +53,8 @@ type paint struct {
 
 	// glass holds what is behind a raindrop on the glass while it is drawn (weatherfx_glass.go).
 	glass []uint8
+	// picSky is the weather over the pictures of a drawn dashboard (picture_weather.go).
+	picSky picWeather
 	// onBackdrop is drawing the cards that sit on the backdrop, between frostBegin and frostEnd, and
 	// frostPix the backdrop's blur, which they show when the skin's cards are frosted (skin_frost.go).
 	onBackdrop bool
@@ -83,6 +85,7 @@ type paint struct {
 	// slideshow photo while drawing a dashboard whose skin asks for a slideshow background.
 	dashTiles     []dashTile
 	dashContent   int
+	roomsAt       roomShown // the rooms page where it was last drawn (drawn_rooms.go), under zmu
 	bigTiles      bool
 	nameBelow     bool
 	dashSlideshow *image.RGBA

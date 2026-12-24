@@ -67,8 +67,10 @@ type Grant struct {
 	UID      uint32
 	Caps     []string
 	Commands []addonapi.Command
-	Entities []addonapi.Entity
-	Settings *addonapi.Settings
+	// Assistant is the names of the commands the device's voice assistant may call (assistant1).
+	Assistant []string
+	Entities  []addonapi.Entity
+	Settings  *addonapi.Settings
 	// Files are its extra files' names, and BinDir the folder they are in: a WAV among them is a sound
 	// it may play.
 	Files  []string
@@ -133,6 +135,8 @@ type Device interface {
 	// about the add-on's own media only, never what else plays. The device tells the server when it may
 	// have changed (MediaChanged) and when it ends (MediaEnded).
 	MediaStatus(id string) addonapi.MediaState
+	// NowPlaying takes what an audio.play add-on says it plays, already checked; the zero value clears it.
+	NowPlaying(id string, n addonapi.NowPlaying) error
 	// The voice is not asked: the device tells the server each state of its voice as it changes (Voice).
 }
 
@@ -169,14 +173,18 @@ type Server struct {
 	// HA is Home Assistant as add-ons with ha.read and ha.call reach it, through the device: nil answers
 	// their ops unavailable.
 	HA HA
+	// AnswerControl runs an answer.call, and says no to what may not be run: nil answers the op
+	// unavailable.
+	AnswerControl func(ctx context.Context, call addonapi.AnswerCall) error
 	// NoTurnScreen is a device with a light ring and no screen (a Dot): an add-on's turn frames are
 	// taken and let go, so one add-on serves every device, and only its pack's ring look is kept.
 	NoTurnScreen bool
 	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket. held is
 	// called when the device holds the stream or gives it back, for audio.state.
 	Audio func(ctx context.Context, id string, r io.Reader, held func(bool))
-	// AudioDelay is how long what Audio has read takes to be heard, for audio.state.
-	AudioDelay time.Duration
+	// AudioDelay is how long what Audio has read takes to be heard, for audio.state; nil where the server
+	// cannot say. AudioDelayChanged tells the add-ons of a new figure.
+	AudioDelay func() time.Duration
 
 	mu                sync.Mutex
 	addons            map[string]*addon
@@ -201,9 +209,10 @@ type Server struct {
 	library           Library // network libraries; nil without one (SetLibrary)
 	radio             Radio   // the device's built-in radio; nil without one (SetRadio)
 	radioWatch        radioWatch
-	mic               Mic  // room audio; nil without microphones (SetMic)
-	micMuted          bool // true while the device's microphones are muted
-	wake              Wake // add-on wake words; nil without wake1 support (SetWake)
+	camera            Camera // the device's camera viewer; nil without one (SetCamera)
+	mic               Mic    // room audio; nil without microphones (SetMic)
+	micMuted          bool   // true while the device's microphones are muted
+	wake              Wake   // add-on wake words; nil without wake1 support (SetWake)
 	voice             voiceFeed
 	device            deviceFeed
 
@@ -214,6 +223,7 @@ type Server struct {
 	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
 	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
+	trackMu   sync.Mutex // serializes nowplaying.set and the drop of a track on disconnect
 	wakeMu    sync.Mutex // serializes wake.register, wake.unregister, and disconnect Drop calls
 
 	logs logLimit
@@ -231,13 +241,14 @@ func chown(path string, uid int) error { return os.Lchown(path, uid, uid) }
 
 // addon is one add-on's socket and everything the server holds for it, guarded by the server's mu.
 type addon struct {
-	grant  Grant
-	ln     net.Listener
-	dir    string
-	conns  map[*conn]bool
-	nextID uint64
-	ctx    context.Context
-	cancel context.CancelFunc
+	grant     Grant
+	ln        net.Listener
+	dir       string
+	conns     map[*conn]bool
+	trackConn *conn // the connection of the last nowplaying.set; under mu
+	nextID    uint64
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	strikes []time.Time
 	banned  time.Time
@@ -245,22 +256,26 @@ type addon struct {
 	speech   []string
 	speaking bool
 
-	soundAt    time.Time
-	events     bucket
-	states     bucket                   // every entity's sets together
-	sets       map[string]*bucket       // each entity's
-	shown      map[string]string        // each entity's last state, as JSON, so one set again is not sent on
-	timerOp    bucket                   // timer.start and timer.cancel together
-	plays      bucket                   // media.play
-	radioPlays bucket                   // radio.play
-	toneSets   bucket                   // tone.set
-	volumeSets bucket                   // volume.set
-	claimSets  bucket                   // buttons.claim
-	claims     []addonapi.ButtonGesture // what buttons.claim took; under mu
-	wakeReg    bucket                   // wake.register and wake.unregister together
-	wakeRep    bucket                   // wake.report
-	wakeStop   bucket                   // wake.report with stop
-	timerMu    sync.Mutex               // held across the count and the start, so connections cannot pass MaxTimers together
+	assisting bool // a command the assistant called has not been answered yet
+
+	soundAt                   time.Time
+	events                    bucket
+	tracks                    bucket                   // nowplaying.set
+	states                    bucket                   // every entity's sets together
+	sets                      map[string]*bucket       // each entity's
+	shown                     map[string]string        // each entity's last state, as JSON, so one set again is not sent on
+	timerOp                   bucket                   // timer.start and timer.cancel together
+	plays                     bucket                   // media.play
+	radioPlays                bucket                   // radio.play
+	cameraOpens, cameraStills bucket                   // camera.open and camera.still
+	toneSets                  bucket                   // tone.set
+	volumeSets                bucket                   // volume.set
+	claimSets                 bucket                   // buttons.claim
+	claims                    []addonapi.ButtonGesture // what buttons.claim took; under mu
+	wakeReg                   bucket                   // wake.register and wake.unregister together
+	wakeRep                   bucket                   // wake.report
+	wakeStop                  bucket                   // wake.report with stop
+	timerMu                   sync.Mutex               // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
 	calls    map[uint64]*pending
@@ -303,13 +318,16 @@ type addon struct {
 
 	audioMu   sync.Mutex // keeps audio.state events in order; taken before Server.mu
 	audioHeld bool       // the last audio.state; under audioMu
+	audioMs   int        // the delay_ms it told; under audioMu
 }
 
-// pending is a call waiting for the add-on's reply: a command's, or a settings test's, which is
-// answered by its own op and held to its own length.
+// pending is a call waiting for the add-on's reply, and the op that answers it: command.reply,
+// settings.reply or transport.reply.
 type pending struct {
-	ch   chan addonapi.CommandReply
-	test bool
+	ch chan addonapi.CommandReply
+	op string
+	// long is a call of the assistant's, whose answer may be past addonapi.MaxAnswer: it is cut, not refused.
+	long bool
 }
 
 // ErrRoot is a grant for an add-on that runs as root, which the API never serves: a root shell
@@ -472,20 +490,23 @@ func (s *Server) Open(g Grant) (string, error) {
 func (s *Server) newAddon(g Grant) *addon {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &addon{grant: g, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
-		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
-		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
-		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
-		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
-		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
-		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
-		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
-		claimSets:  bucket{rate: addonapi.ClaimsPerSecond, burst: addonapi.ClaimBurst},
-		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
-		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
-		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
-		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
-		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
-		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+		events:       bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
+		tracks:       bucket{rate: addonapi.NowPlayingSetsPerSecond, burst: addonapi.NowPlayingSetBurst},
+		states:       bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
+		timerOp:      bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
+		plays:        bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
+		radioPlays:   bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
+		cameraOpens:  bucket{rate: 1 / addonapi.CameraOpenEvery.Seconds(), burst: addonapi.CameraOpenBurst},
+		cameraStills: bucket{rate: 1 / addonapi.CameraStillEvery.Seconds(), burst: 1},
+		toneSets:     bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		volumeSets:   bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
+		claimSets:    bucket{rate: addonapi.ClaimsPerSecond, burst: addonapi.ClaimBurst},
+		wakeReg:      bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
+		wakeRep:      bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
+		wakeStop:     bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
+		screen:       screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
+		ha:           haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
+		sets:         map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
 }
 
 // newConn is one connection of a's, not yet started: the caller holds s.mu and starts its writer,
@@ -546,6 +567,7 @@ func (s *Server) closeAddon(a *addon) {
 	s.releaseAll(a)
 	s.panelDrop(a, true)
 	s.screenDrop(a)
+	s.cameraDrop(a)
 	s.turnDrop(a)
 	s.skinDrop(a)
 	s.toneDrop(a)
@@ -755,12 +777,14 @@ func (c *conn) close() {
 		if last {
 			c.s.panelDrop(c.a, false)
 			c.s.screenDrop(c.a)
+			c.s.cameraDrop(c.a)
 			c.s.turnDrop(c.a)
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)
 			c.s.libraryDrop(c.a)
 			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
+			c.s.nowPlayingDrop(c.a)
 			c.s.volumeDrop()
 		}
 	})
@@ -817,7 +841,8 @@ func (c *conn) reader() {
 		// messages that never parse costs the add-on its rate as much as one of good ones.
 		allowed := c.tokens.take(c.s.Now())
 		big := n > addonapi.MaxMessage && n <= addonapi.MaxImageMessage &&
-			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle) || c.a.grant.Has(addonapi.CapScreenSkin))
+			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle) || c.a.grant.Has(addonapi.CapScreenSkin) ||
+				c.a.grant.Has(addonapi.CapNowPlaying))
 		if big {
 			// One at a time: wait for the last to be answered before reading this one.
 			_ = c.nc.SetReadDeadline(time.Time{})
@@ -865,9 +890,9 @@ func (c *conn) reader() {
 		}
 		var req addonapi.Request
 		err = addonapi.Unmarshal(b, &req)
-		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame && req.Op != addonapi.OpSkinFile)) {
+		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame && req.Op != addonapi.OpSkinFile && req.Op != addonapi.OpNowPlayingSet)) {
 			done()
-			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put, turn.frame and skin.file may be longer", addonapi.MaxMessage))
+			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put, turn.frame, skin.file and nowplaying.set may be longer", addonapi.MaxMessage))
 			c.s.strike(c.a)
 			continue
 		}
@@ -923,7 +948,14 @@ func (c *conn) worker() {
 			c.send(resp)
 			if req.Op == addonapi.OpHello && c.a.grant.Has(addonapi.CapAudioPlay) && c.s.Audio != nil {
 				c.a.audioMu.Lock()
-				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(c.s.audioState(c.a.audioHeld))})
+				st := c.s.audioState(c.a.audioHeld)
+				if st.DelayMs != c.a.audioMs {
+					// Not told yet (AudioDelayChanged is still on its way): the other connections hear it now too.
+					c.a.audioMs = st.DelayMs
+					c.s.Emit(c.a.grant.ID, addonapi.EventAudioState, st)
+				} else {
+					c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(st)})
+				}
 				c.a.audioMu.Unlock()
 			}
 		}
