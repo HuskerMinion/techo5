@@ -28,8 +28,10 @@ TPS65132 bias rails) to the DT binding and driver:
     unprepare.
   - Issue the ILI9881C Page-0 switch (0xFF 0x98 0x81 0x00) prior to 0x28
     (20 ms) + 0x10 (120 ms) on ili9881c_* variants in disable.
-  - Preserve each variant's exact HFP/HSA/HBP/VFP/VSA/VBP porches, continuous
-    vs. non-continuous HS clock mode, and PLL_CLOCK-derived pixel clock.
+  - Preserve each variant's exact HFP/HSA/HBP/VFP/VSA/VBP porches, HS clock
+    mode and PLL_CLOCK-derived pixel clock. Amazon's cont_clock = 1 sets
+    HSTX_CKLP_EN (ddp_dsi.c, DSI_TXRX_Control()), the bit mtk_dsi sets for
+    MIPI_DSI_CLOCK_NON_CONTINUOUS, so the name says the opposite of what it does.
 
 Origin: Amazon Echo Show 8 (crown) 4.9 GPL kernel jd936x_wxga_dsi_vdo_crown.c
 Credit: MediaTek Inc. and Amazon.com, Inc. (crown LCM init tables & timings)
@@ -156,7 +158,7 @@ diff --git a/drivers/gpu/drm/panel/panel-jadard-jd9365da-h3.c b/drivers/gpu/drm/
 +	u16 hsa;
 +	u16 hbp;
 +	u16 hfp;
-+	bool cont_clock;
++	bool cont_clock; /* Amazon's name: 1 lets the clock lane rest (HSTX_CKLP_EN) */
 +	bool is_ili9881c;
 +};
 +
@@ -2702,7 +2704,7 @@ diff --git a/drivers/gpu/drm/panel/panel-jadard-jd9365da-h3.c b/drivers/gpu/drm/
 +		dsi->mode_flags = MIPI_DSI_MODE_VIDEO |
 +				  MIPI_DSI_MODE_VIDEO_BURST |
 +				  MIPI_DSI_MODE_LPM;
-+		if (!jadard->amz_variant->cont_clock)
++		if (jadard->amz_variant->cont_clock)
 +			dsi->mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;
 +	} else {
 +		dsi->mode_flags = MIPI_DSI_MODE_VIDEO |

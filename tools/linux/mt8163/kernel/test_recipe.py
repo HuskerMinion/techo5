@@ -3318,6 +3318,14 @@ def test_crown_patches(ktree: Path) -> None:
     vmch = dts.split("\n&mt6323_vmch_reg {", 1)[1].split("};", 1)[0]
     assert vmch.count("<3000000>") == 2 and "regulator-m" in vmch
     assert "regulator-always-on" in dts.split("\n&mt6323_vgp1_reg {", 1)[1].split("};", 1)[0]
+    # Amazon's cont_clock = 1 sets HSTX_CKLP_EN, which mtk_dsi sets for a non-continuous clock
+    p58 = next((HERE / "patches").glob("0058-*.patch")).read_text()
+    assert "+\t\tif (jadard->amz_variant->cont_clock)\n+\t\t\tdsi->mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;\n" in p58
+    assert "\tif (dsi->mode_flags & MIPI_DSI_CLOCK_NON_CONTINUOUS)\n\t\tregval |= HSTX_CKLP_EN;\n" in (
+        ktree / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
+    glass = dict(re.findall(r'\.name = "(\w+)",.*?\.cont_clock = (\w+),', p58, re.S))
+    assert len(glass) == 9 and {n.rsplit("_crown_", 1)[1] for n, v in glass.items() if v == "false"} == {
+        "st_inx", "st_boe", "st_proto_inx"}, glass
     print("PASS: crown's own patch list applies, with the microphone and display start fixes")
 
 

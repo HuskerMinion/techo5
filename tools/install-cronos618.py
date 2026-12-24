@@ -511,8 +511,8 @@ CROWN_HARDWARE = (
     Part('mic', 'microphone ADCs', i2c_chips('0-0018', '0-0019'), {'tlv320aic3101 + tlv320aic3101': BUILT}, 'chip'),
     Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': BUILT}, 'chip'),
     Part('touch', 'touch (FocalTech)', i2c_chips('2-0038'), {'fts': BUILT}, 'chip'),
-    # Amazon's code has one sensor; 4.9 lists it only by its place.
-    Part('camera', 'camera', lambda facts: 'ov9734' if '0-003c' in facts['i2c'] else None, {'ov9734': BUILT}, 'chip'),
+    # Amazon's code has one sensor; 4.9 lists it only by its place, seen at 0-002e on a real unit.
+    Part('camera', 'camera', lambda facts: 'ov9734' if '0-002e' in facts['i2c'] else None, {'ov9734': BUILT}, 'chip'),
 )
 
 CROWN = Board(

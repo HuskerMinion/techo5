@@ -32,7 +32,7 @@ class FakeShow8(show5.FakeShow):
         super().__init__(backups)
         self.lcm = LCM
         self.revision = 'pvt'
-        self.i2c = {'0-0018': 'tlv320aic3101', '0-0019': 'tlv320aic3101', '0-0021': 'camera_sub', '0-003c': 'camera_main',
+        self.i2c = {'0-0018': 'tlv320aic3101', '0-0019': 'tlv320aic3101', '0-0021': 'camera_sub', '0-002e': 'camera_main',
                     '0-003e': 'I2C_LCD_BIAS', '0-0044': 'alsps', '1-0060': 'sym827-regulator', '2-001b': 'rt5616',
                     '2-0038': 'fts'}
 
@@ -86,7 +86,7 @@ class Parts(Base):
         self.assertEqual(set(t['panel']), found)
 
     def test_another_chip_glass_or_a_missing_microphone_converter_stops(self):
-        for place, chip in (('2-001b', 'max98396'), ('2-0038', 'gt9xx'), ('0-0019', None), ('0-0018', None)):
+        for place, chip in (('2-001b', 'max98396'), ('2-0038', 'gt9xx'), ('0-0019', None), ('0-0018', None), ('0-002e', None)):
             with self.subTest(place):
                 self.unit = FakeShow8(self.backups)
                 if chip:
