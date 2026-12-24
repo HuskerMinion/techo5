@@ -884,10 +884,10 @@ def test_dts(ktree: Path, patched: Path) -> None:
                 and "wakeup-source;" in knode, f"{show} {kname}: GPIO {kgpio} low and wakeup as Amazon, 50 ms as cronos"
         csdio = ctxt.split("&mmc2 {", 1)[1].split("};", 1)[0]
         assert "max-frequency = <50000000>;" in csdio and "sd-uhs" not in csdio, f"{show} Wi-Fi SDIO stays at 50 MHz high speed"
+        assert '"i2s-mclk-off"' in ctxt and "pinctrl-3 = <&aud_pins_i2s_mclk_off>;" in ctxt, f"{show} FPGA loads with MCLK parked"
     ctxt = (dts_dir / "mt8163-amazon-checkers.dtsi").read_text(encoding="utf-8")
     # Amazon builds one FPGA program into the checkers kernel, v193 (checkers_defconfig CONFIG_EXTRA_FIRMWARE).
     assert 'firmware-name = "i2s_to_spi_4ch_v193.bin";' in ctxt and "v208.bin" not in ctxt, "checkers FPGA program is v193"
-    assert '"i2s-mclk-off"' in ctxt and "pinctrl-3 = <&aud_pins_i2s_mclk_off>;" in ctxt
     cspi = ctxt.split("spi_pins_default: spi-pins {", 1)[1].split("};", 1)[0]
     assert "MTK_DRIVE_6mA" in cspi and "input-schmitt-enable;" in cspi, "checkers SPI pins: 6 mA with schmitt (Amazon's &spi_pads)"
     assert 'model = "mt8163-checkers";' in ctxt, "checkers needs its own sound card name"

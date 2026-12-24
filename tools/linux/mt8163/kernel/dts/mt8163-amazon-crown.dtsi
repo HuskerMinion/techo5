@@ -498,10 +498,12 @@
 		reset-gpios = <&pio 51 GPIO_ACTIVE_HIGH>;
 		vcamaf-supply = <&mt6323_vcamaf_reg>;
 		vgp3-supply = <&mt6323_vcn18_reg>;
-		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk";
+		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk",
+				"i2s-mclk-off";
 		pinctrl-0 = <&aud_pins_i2s1_mode0>;
 		pinctrl-1 = <&aud_pins_i2s1_mode1>;
 		pinctrl-2 = <&aud_pins_i2s_mclk>;
+		pinctrl-3 = <&aud_pins_i2s_mclk_off>;
 	};
 };
 
@@ -867,6 +869,15 @@
 	aud_pins_i2s_mclk: aud-i2s1-mclk-pins {
 		pins {
 			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_I2S1_MCK>;
+		};
+	};
+
+	/* MCLK pin parked while the FPGA loads, as Amazon's driver does. */
+	aud_pins_i2s_mclk_off: aud-i2s1-mclk-off-pins {
+		pins {
+			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_GPIO6>;
+			input-enable;
+			bias-pull-down;
 		};
 	};
 
