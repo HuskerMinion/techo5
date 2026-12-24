@@ -931,8 +931,11 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 			quick++
 		} else {
 			who := "as root"
-			if c != nil {
+			switch {
+			case c != nil:
 				who = "as user " + strconv.Itoa(int(c.UID))
+			case wasmHost: // a Panel: a module inside the daemon, which is an ordinary app (wasm_panel.go)
+				who = "in its sandbox"
 			}
 			if rec.Own {
 				who += ownNote
