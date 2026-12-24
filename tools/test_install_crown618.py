@@ -68,8 +68,7 @@ class Base(show5.Base):
 class Parts(Base):
     def test_nothing_is_called_tested(self):
         for p in CROWN.hardware:
-            if p.key != 'cpu':          # the CPU supply is the Show 5's part, tested there
-                self.assertEqual(set(p.table.values()), {inst.BUILT}, p.key)
+            self.assertEqual(set(p.table.values()), {inst.BUILT}, p.key)
         self.refused('--untested-parts', untested_parts=False)
         self.no_unit_writes()
 

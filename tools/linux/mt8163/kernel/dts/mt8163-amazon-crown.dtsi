@@ -473,7 +473,8 @@
 		interrupt-parent = <&pio>;
 		interrupts = <123 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&pio 123 GPIO_ACTIVE_LOW>;
-		vcc-supply = <&mt6323_vgp1_reg>;
+		/* As Amazon's fts driver: VMCH at 3.0 V. VGP1 is the generic touch node's and stays on, below. */
+		vcc-supply = <&mt6323_vmch_reg>;
 		iovcc-supply = <&mt6323_vio18_reg>;
 		touchscreen-size-x = <800>;
 		touchscreen-size-y = <1280>;
@@ -682,7 +683,10 @@
 	regulator-boot-on;
 };
 
+/* The touch controller's supply: Amazon's fts driver sets 3.0 V. With no user it would be switched off. */
 &mt6323_vmch_reg {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
 	regulator-boot-on;
 };
 

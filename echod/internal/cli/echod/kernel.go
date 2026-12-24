@@ -167,15 +167,15 @@ func newKernelCmd() *cobra.Command {
 			return reboot(bootreason.Restart)
 		},
 	}
-	restore.Flags().BoolVar(&to49, "to-4.9", false, "Show 5 or Echo Spot on 6.18: write the kept 4.9 boot image back and boot 4.9 on its own slots")
+	restore.Flags().BoolVar(&to49, "to-4.9", false, "Show 5, 1st gen Show 8 or Echo Spot on 6.18: write the kept 4.9 boot image back and boot 4.9 on its own slots")
 	restore.Flags().BoolVar(&to618, "to-6.18", false, "2nd gen Show 5 on 4.9: write the kept 6.18 slot's kernel on trial and boot it (4.9 and its slot come back if it fails)")
-	// stage is the update of the 6.18 pair (the Show 5s, Echo Spot) done by hand (the host's cronos-618-slot.sh
+	// stage is the update of the 6.18 pair (the Show 5s, 1st gen Show 8, Echo Spot) done by hand (the host's cronos-618-slot.sh
 	// uses it the way the daemon's updater does): the kernel the new slot carries, on trial, with the
 	// slot it replaces named so that a failed trial puts back both. Written, not rebooted: the caller
 	// has made the new slot active first, and reboots.
 	stage := &cobra.Command{
 		Use:   "stage <slot directory> <slot to go back to: 618 or 618b>",
-		Short: "Show 5 or Echo Spot on 6.18: write the kernel a freshly installed slot carries, on trial with its slot",
+		Short: "Show 5, 1st gen Show 8 or Echo Spot on 6.18: write the kernel a freshly installed slot carries, on trial with its slot",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if !layout.ShowMainline() && !layout.SpotMainline() {

@@ -505,7 +505,7 @@ CROWN_HARDWARE = (
         **{'ili9881c_wxga_dsi_vdo_crown_' + g: BUILT for g in ('hsd', 'boe')}), 'panel'),
     Part('revision', 'board revision', board_revision,
          {r: BUILT for r in ('proto', 'evt', 'evt_1_1', 'dvt', 'pvt')}, 'revision'),
-    CPU_SUPPLY,
+    Part('cpu', 'CPU supply (SYM827)', cpu_supply, {'die 1 rev 12': BUILT}, 'cpu'),
     Part('amp', 'speaker codec', i2c_chips('2-001b'), {'rt5616': BUILT}, 'chip'),
     # Four microphones on two converters: a unit that lists only one of them is not supported.
     Part('mic', 'microphone ADCs', i2c_chips('0-0018', '0-0019'), {'tlv320aic3101 + tlv320aic3101': BUILT}, 'chip'),

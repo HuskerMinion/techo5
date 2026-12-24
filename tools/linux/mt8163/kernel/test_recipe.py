@@ -3312,6 +3312,12 @@ def test_crown_patches(ktree: Path) -> None:
                            env={"HERE": str(HERE), "BOARD": "crown", "KTREE": str(root), "PATH": os.environ["PATH"]})
         assert r.returncode == 0, (r.stdout, r.stderr)
         assert (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
+    # the touch controller names the rail Amazon's own driver switches (crown.dtsi, focaltech_ts@38), at its 3.0 V
+    dts = (HERE / "dts" / "mt8163-amazon-crown.dtsi").read_text()
+    assert "vcc-supply = <&mt6323_vmch_reg>;" in dts.split("touchscreen@38 {", 1)[1].split("};", 1)[0]
+    vmch = dts.split("\n&mt6323_vmch_reg {", 1)[1].split("};", 1)[0]
+    assert vmch.count("<3000000>") == 2 and "regulator-m" in vmch
+    assert "regulator-always-on" in dts.split("\n&mt6323_vgp1_reg {", 1)[1].split("};", 1)[0]
     print("PASS: crown's own patch list applies, with the microphone and display start fixes")
 
 
