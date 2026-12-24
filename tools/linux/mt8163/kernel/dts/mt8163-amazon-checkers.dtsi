@@ -806,7 +806,11 @@
 		pins-events {
 			pinmux = <MT8163_PIN_47_EINT15__FUNC_GPIO47>,
 				 <MT8163_PIN_48_EINT16__FUNC_GPIO48>;
-			bias-disable;
+			/*
+			 * As 4.9 leaves them (its mt_gpio reads pull-up, R1 R0 = 0 1).
+			 * With bias-disable the mute button gave no interrupt at all.
+			 */
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 			input-enable;
 		};
 	};
