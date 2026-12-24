@@ -38,8 +38,7 @@ writes against the 35 MB/day baseline).
     `/usr/share/techo5/security/baseline*.json` (or when `TRIAL_NEEDS_SECURITY_CHECK=1` is set). On
     today's `3.18`/`4.4`/`4.9` vendor kernels and existing unbaselined `athena`, `skylight`, and
     `thinksmart` builds, `security-check` only reports in diagnostics and Home Assistant and never
-    blocks trial settle or `techo5 tools kernel apply`. Of the released 6.18 systems, the Show 5 1st gen's
-    (`checkers618`) ships its baseline; the others don't yet.
+    blocks trial settle or `techo5 tools kernel apply`.
 - **Planned as each mainline board and release stage lands:**
   - **Per-board Kconfig baselines:** merging `kernel/configs/hardening.config` +
     `tools/linux/mainline/hardening.config` and recording `hardening-baseline-<board>.json` in each

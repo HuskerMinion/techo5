@@ -165,7 +165,7 @@ PY
 	for f in usr/local/bin/{techo5,fbprobe,audioprobe,rebootto,btbridge,panelprobe,techo5-aec,techo5-librespot,techo5-shairport-sync,techo5-nqptp,techo5-ffmpeg,techo5-ffmpeg64,techo5-gpu,techo5-vdec,tailscaled} \
 		usr/local/lib/techo5/{pryon_stream,vendorwake-exec,vendorwake.wasm.gz,wasm_exec.js} \
 		usr/share/licenses/mesa/ etc/techo5/kernel-release etc/techo5/kernel-build lib/firmware/regulatory.db \
-		${KERNEL_IMAGE:+usr/share/techo5/kernel/boot-checkers.img usr/share/techo5/kernel/boot-checkers.img.sha256 usr/share/techo5/security/baseline-checkers.json}; do
+		${KERNEL_IMAGE:+usr/share/techo5/kernel/boot-checkers.img usr/share/techo5/kernel/boot-checkers.img.sha256}; do
 		case "$f" in
 		*/) grep -q "^$f." <<<"$list" || missing="$missing $f" ;;
 		*) grep -qx "$f" <<<"$list" || missing="$missing $f" ;;
@@ -468,21 +468,9 @@ if [ -n "$KERNEL_IMAGE" ]; then
 		[ "$mid" = "$iid" ] ||
 			{ echo "$kvar is for kernel build #$mid but KERNEL_IMAGE is build #$iid: they are not from the same build" >&2; exit 1; }
 		kdir=$ROOT/tools/linux/mt8163/kernel
-		if "$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json" "$KERNEL_IMAGE"; then
-			base=$kdir/hardening-baseline-$kname-llvm.json
-		elif "$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname.json" "$KERNEL_IMAGE"; then
-			base=$kdir/hardening-baseline-$kname.json
-		else
-			echo "KERNEL_IMAGE is not a released $kname 6.18 boot image" >&2
-			exit 1
-		fi
-		# The baseline this image passed goes in too: with it, a new slot or kernel settles only once
-		# `techo5 tools security-check --settle-gate` passes (docs/security.md). The 1st gen Show 5 only: the
-		# other 6.18 boards ship without the gate until it has run on them.
-		if [ "$kboard" = checkers618 ]; then
-			mkdir -p "$STAGE/overlay/usr/share/techo5/security"
-			cp "$base" "$STAGE/overlay/usr/share/techo5/security/baseline-$kname.json"
-		fi
+		"$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json" "$KERNEL_IMAGE" ||
+			"$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname.json" "$KERNEL_IMAGE" ||
+			{ echo "KERNEL_IMAGE is not a released $kname 6.18 boot image" >&2; exit 1; }
 	else
 		"$PY" "$check" $how "$KERNEL_IMAGE" || { echo "KERNEL_IMAGE is not a released $kboard boot image" >&2; exit 1; }
 	fi
