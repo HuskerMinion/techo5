@@ -40,6 +40,10 @@ func screenGrid() grid {
 	return gridFor(true, false)
 }
 
+// screenDPI is 0, which says nothing: the density Android gives is the one apps are scaled by, not the
+// glass's own.
+func screenDPI() int { return 0 }
+
 // SetPanelSize is the screen's size once it has opened: on a TECHO5 Panel the canvas the app asked for.
 // It is kept for the next start, and with the Tessera screen on, a grid other than the one the add-on
 // was told is told again: the Screen layout sensor and the tile sizes the next hello names.
