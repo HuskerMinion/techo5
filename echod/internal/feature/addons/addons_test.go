@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,16 @@ func TestInstallRunsItAsItsOwnUserWithItsPorts(t *testing.T) {
 			}
 		}
 	}
+
+	// Its log says what contains it: a user of its own on an Echo, the runtime on a Panel, never root.
+	runs := "as user " + strconv.Itoa(firstUID)
+	if wasmHost {
+		runs = "in its sandbox"
+	}
+	eventually(t, "the log to say it started "+runs, func() bool {
+		b, _ := os.ReadFile(filepath.Join(dir, "log"))
+		return strings.Contains(string(b), "started 0.1.0 "+runs+"\n")
+	})
 
 	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err == nil {
 		t.Error("installed twice")
