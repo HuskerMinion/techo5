@@ -997,8 +997,8 @@ func (s *Server) homeAsked(id string) {
 }
 
 // assistantAsked is the device's voice assistant calling one of the add-on's commands: the add-on may
-// bring its page (screen.open) or a camera (camera.open) up, after the spoken reply too, as homeAsked allows. It never allows
-// holding the screen, which a model does not decide, nor media during quiet hours (Asked). Its page is
+// bring its page (screen.open), its panel (panel.take) or a camera (camera.open) up, after the spoken
+// reply too, as homeAsked allows. It never allows holding the screen, which a model does not decide, nor media during quiet hours (Asked). Its page is
 // no answer's, whatever an answer asked before.
 func (s *Server) assistantAsked(id string) {
 	inVoice := s.voiceActive()
