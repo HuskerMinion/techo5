@@ -41,13 +41,19 @@ func withSlash(s string) string {
 func Source() string { return source() }
 
 // sourceClient is client for the source: the same limits on redirects, plus that a redirect stays on the
-// source's own host, and, on https, the image's roots with the owner's own certificate authority
+// source's own host, never leaves https for http and carries no login, and, on https, the image's roots with the owner's own certificate authority
 // (lib/ownca) beside them. The default client, for GitHub, is on the image's roots alone.
 var sourceClient = &http.Client{
 	Transport: &publicTransport{own: true},
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Host != via[0].URL.Host {
 			return fmt.Errorf("update: refusing a redirect from %s to %s: the update source's files come from the source", via[0].URL.Host, req.URL.Host)
+		}
+		if via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("update: refusing a redirect from https to %s", req.URL.Scheme)
+		}
+		if req.URL.User != nil {
+			return errors.New("update: refusing a redirect to an address that carries a login")
 		}
 		return checkRedirect(req, via)
 	},

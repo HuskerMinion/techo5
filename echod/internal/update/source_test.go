@@ -531,3 +531,27 @@ func TestSourceIsNotBlamedForTheDisk(t *testing.T) {
 		t.Errorf("a source that is gone is said as %v", err)
 	}
 }
+
+// A redirect on the source's own host still may not leave https or carry a login.
+func TestSourceRedirectKeepsHTTPSAndNoLogin(t *testing.T) {
+	ask := func(from, to string) error {
+		was, err := http.NewRequest(http.MethodGet, from, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := http.NewRequest(http.MethodGet, to, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sourceClient.CheckRedirect(next, []*http.Request{was})
+	}
+	if err := ask("https://nas.local/a", "https://nas.local/b"); err != nil {
+		t.Errorf("a plain redirect: %v", err)
+	}
+	if ask("https://nas.local/a", "http://nas.local/b") == nil {
+		t.Error("https to http was followed")
+	}
+	if ask("http://nas.local/a", "http://me:secret@nas.local/b") == nil {
+		t.Error("an address with a login was followed")
+	}
+}

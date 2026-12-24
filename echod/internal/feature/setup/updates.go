@@ -128,7 +128,7 @@ func saveUpdateSource(typed string) string {
 	if err := config.Set().Update().Source(typed); err != nil {
 		return trf("web_updates_source_bad_s", err.Error())
 	}
-	slog.Info("setup page: the update source changed", "set", typed != "")
+	slog.Info("setup page: the update source changed", "set", update.Source() != "")
 	firmware.Get().SourceChanged()
 	safe.Go("update check after the source changed", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
