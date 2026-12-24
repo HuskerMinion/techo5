@@ -1099,3 +1099,25 @@ func TestHAReadsNotAgreedUnlessTheSummaryListedThem(t *testing.T) {
 		t.Fatalf("from Home Assistant after the list was shown: %v", err)
 	}
 }
+
+// What an update's yes is kept as: everything agreed to before and now, library folders too, so nothing
+// is asked twice; but the assistant's commands only with the words they were agreed to with, for what
+// they send out. A command taken away and brought back under other words asks again.
+func TestMergedAsks(t *testing.T) {
+	before := catalog.Asks{Libraries: []string{"music: Songs"}, Assistant: []string{"look", "list"}, Sends: "Sends nothing"}
+	same := merged(before, catalog.Asks{Commands: []string{"x"}, Assistant: []string{"look", "scan"}, Sends: "Sends nothing"})
+	if !slices.Equal(same.Libraries, before.Libraries) {
+		t.Errorf("libraries %v, want %v", same.Libraries, before.Libraries)
+	}
+	if !slices.Equal(same.Assistant, []string{"look", "list", "scan"}) {
+		t.Errorf("the same words: assistant %v", same.Assistant)
+	}
+	other := merged(before, catalog.Asks{Assistant: []string{"list"}, Sends: "Sends pictures"})
+	if !slices.Equal(other.Assistant, []string{"list"}) || other.Sends != "Sends pictures" {
+		t.Errorf("other words: assistant %v, sends %q", other.Assistant, other.Sends)
+	}
+	back := catalog.Asks{Assistant: []string{"look", "list"}, Sends: "Sends pictures"}
+	if more := back.More(other); len(more) != 1 {
+		t.Errorf("a command back under other words asks %q", more)
+	}
+}

@@ -675,6 +675,9 @@ func (v Version) validWith(id string, format int, link linkRule) error {
 	if err := v.validAPI(); err != nil {
 		return fmt.Errorf("catalog: %s: %w", what, err)
 	}
+	if err := v.Assistant.ValidAssistantTools(id); err != nil {
+		return fmt.Errorf("catalog: %s: %w", what, err)
+	}
 	if err := v.validIcon(); err != nil {
 		return fmt.Errorf("catalog: %s: %w", what, err)
 	}

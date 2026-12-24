@@ -1695,6 +1695,16 @@ func TestAssistantVersion(t *testing.T) {
 		}
 	}
 
+	// The name the model calls a command by holds the add-on's id too, and the AI services take 64 characters.
+	named := meals().Versions[0]
+	gives(&named)
+	if err := named.valid(strings.Repeat("a", 53), Format); err != nil {
+		t.Errorf("a name of 64 characters: %v", err)
+	}
+	if err := named.valid(strings.Repeat("a", 54), Format); err == nil {
+		t.Error("a name of 65 characters: taken")
+	}
+
 	was := Features
 	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelAssistant1 })
 	got, err := Parse(b)
