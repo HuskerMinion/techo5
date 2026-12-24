@@ -714,7 +714,7 @@ func Mono(raw []byte) []int16 {
 func captureDevice() (int, int, alsa.Config, error) {
 	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
 		Bits: Bits, PeriodSize: period, Periods: periods}
-	if id := namedCaptureCard(layout.Board, layout.CheckersMainline(), layout.SpotMainline()); id != "" {
+	if id := namedCaptureCard(layout.Board, layout.CheckersMainline(), layout.SpotMainline(), layout.CrownMainline()); id != "" {
 		card, device, found, err := alsa.FindPCM(id, "Microphones", true)
 		if err != nil {
 			return 0, 0, cfg, fmt.Errorf("mic: selecting capture: %w", err)
@@ -733,8 +733,8 @@ func captureDevice() (int, int, alsa.Config, error) {
 // empty where the board's own device number is used. The 2nd gen Show 5 looks on either kernel (only
 // 6.18 names its card mt8163cronos); the Echo Spot only on 6.18, where its card is mt8163rook and the
 // stream is hw:0,1 (on 4.9 it is device 22). The 1st gen Show 5 likewise only on 6.18, as
-// mt8163checkers.
-func namedCaptureCard(board string, checkersMainline, spotMainline bool) string {
+// mt8163checkers, and the 1st gen Show 8 as mt8163crown.
+func namedCaptureCard(board string, checkersMainline, spotMainline, crownMainline bool) string {
 	switch {
 	case board == "cronos":
 		return "mt8163cronos"
@@ -742,6 +742,8 @@ func namedCaptureCard(board string, checkersMainline, spotMainline bool) string 
 		return "mt8163checkers"
 	case board == "rook" && spotMainline:
 		return "mt8163rook"
+	case board == "crown" && crownMainline:
+		return "mt8163crown"
 	}
 	return ""
 }

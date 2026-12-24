@@ -10,22 +10,25 @@ import (
 )
 
 func TestKernelPathsByBoard(t *testing.T) {
-	if p, err := kernelPaths(false, false, true, false, false); err != nil || p.Board != kernel.Cronos || p.Shipped != kernel.CronosDefault.Shipped {
+	if p, err := kernelPaths(false, false, true, false, false, false); err != nil || p.Board != kernel.Cronos || p.Shipped != kernel.CronosDefault.Shipped {
 		t.Fatalf("cronos: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(false, false, false, true, false); err != nil || p.Board != kernel.Rook || p.Shipped != kernel.RookDefault.Shipped {
+	if p, err := kernelPaths(false, false, false, true, false, false); err != nil || p.Board != kernel.Rook || p.Shipped != kernel.RookDefault.Shipped {
 		t.Fatalf("rook: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(true, false, false, false, false); err != nil || p.Board != kernel.Athena {
+	if p, err := kernelPaths(true, false, false, false, false, false); err != nil || p.Board != kernel.Athena {
 		t.Fatalf("athena: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(false, true, false, false, false); err != nil || p.Board != kernel.Skylight {
+	if p, err := kernelPaths(false, true, false, false, false, false); err != nil || p.Board != kernel.Skylight {
 		t.Fatalf("skylight: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(false, false, false, false, true); err != nil || p.Board != kernel.Checkers || p.Shipped != kernel.CheckersDefault.Shipped || p.Board.Partition() != "boot" {
+	if p, err := kernelPaths(false, false, false, false, true, false); err != nil || p.Board != kernel.Checkers || p.Shipped != kernel.CheckersDefault.Shipped || p.Board.Partition() != "boot" {
 		t.Fatalf("checkers: %v, %v", p, err)
 	}
-	if _, err := kernelPaths(false, false, false, false, false); err == nil {
+	if p, err := kernelPaths(false, false, false, false, false, true); err != nil || p.Board != kernel.Crown || p.Shipped != kernel.CrownDefault.Shipped || p.Board.Partition() != "boot" {
+		t.Fatalf("crown: %v, %v", p, err)
+	}
+	if _, err := kernelPaths(false, false, false, false, false, false); err == nil {
 		t.Fatal("a board with no mainline kernel got paths")
 	}
 }
@@ -41,7 +44,10 @@ func TestKernelClearPathsByBoard(t *testing.T) {
 	if p, ok := clearPaths("checkers"); !ok || p.Board != kernel.Checkers || p.Dir != kernel.CronosDefault.Dir {
 		t.Fatalf("checkers: %v, %v", p, ok)
 	}
-	for _, b := range []string{"athena", "crown", "biscuit", ""} {
+	if p, ok := clearPaths("crown"); !ok || p.Board != kernel.Crown || p.Dir != kernel.CronosDefault.Dir {
+		t.Fatalf("crown: %v, %v", p, ok)
+	}
+	for _, b := range []string{"athena", "biscuit", ""} {
 		if _, ok := clearPaths(b); ok {
 			t.Fatalf("%q got clear paths", b)
 		}
@@ -94,7 +100,10 @@ func TestKernelStatusPathsOnCronosRunning49(t *testing.T) {
 	if err != nil || p.Board != kernel.Rook || p.Dir != kernel.RookDefault.Dir {
 		t.Fatalf("rook on 4.9: %v, %v", p, err)
 	}
-	if _, err := statusPaths(none, "crown"); err == nil {
+	if p, err = statusPaths(none, "crown"); err != nil || p.Board != kernel.Crown {
+		t.Fatalf("crown on 4.9: %v, %v", p, err)
+	}
+	if _, err := statusPaths(none, "biscuit"); err == nil {
 		t.Fatal("a board with no mainline kernel got status paths")
 	}
 }

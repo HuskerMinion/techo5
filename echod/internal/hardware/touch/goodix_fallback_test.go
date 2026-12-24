@@ -27,3 +27,11 @@ func TestGoodixFallbackBoards(t *testing.T) {
 		}
 	}
 }
+
+// The Show 8s on 6.18 look for the names of the mainline FocalTech driver; every other board, and a 1st gen
+// Show 8 on 4.9, keeps the vendor name.
+func TestEdtNamed(t *testing.T) {
+	if !edtNamed(true, false) || !edtNamed(false, true) || edtNamed(false, false) {
+		t.Error("edt-ft5x06's names are for the Show 8s on a mainline kernel only")
+	}
+}

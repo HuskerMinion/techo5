@@ -119,6 +119,8 @@ const (
 	// pinned for it: nothing has shown that every unit runs the same one, so the way back is the one its
 	// 6.18 installer recorded on the unit (unit49File).
 	Checkers
+	// Crown is the 1st gen Show 8 on TECHO5's Linux 6.18: Checkers's story on another board.
+	Crown
 )
 
 // boardSpec is what the code needs to know of a board, one row a board (boardSpecs).
@@ -154,6 +156,9 @@ var boardSpecs = map[Board]boardSpec{
 	Checkers: {partition: "boot", image: "boot-checkers.img", pair618: true, pinned49: &pinnedCheckers49, unit49: true,
 		boot618: checkers618Boot, rootKey: "arm-checkers618", what: "the 1st gen Show 5",
 		to618: "the Linux 6.18 installer is run again from a computer"},
+	Crown: {partition: "boot", image: "boot-crown.img", pair618: true, pinned49: &pinnedCrown49, unit49: true,
+		boot618: crown618Boot, rootKey: "arm-crown618", what: "the 1st gen Show 8",
+		to618: "the Linux 6.18 installer is run again from a computer"},
 }
 
 func (b Board) spec() boardSpec { return boardSpecs[b] }
@@ -166,7 +171,7 @@ func (b Board) Partition() string {
 	return "boot"
 }
 
-// pair618 is whether the board's kernel goes with a slot of the 6.18 pair (Cronos, Rook, Checkers).
+// pair618 is whether the board's kernel goes with a slot of the 6.18 pair (Cronos, Rook, Checkers, Crown).
 func (b Board) pair618() bool { return b.spec().pair618 }
 
 // pinned49 is the name of a 4.9 boot image pinned for the board with this sha256, or "".
@@ -237,6 +242,14 @@ var CheckersDefault = Paths{
 	Board:      Checkers,
 	Shipped:    "/usr/share/techo5/kernel/boot-checkers.img",
 	ShippedSum: "/usr/share/techo5/kernel/boot-checkers.img.sha256",
+	Dir:        Default.Dir,
+}
+
+// CrownDefault are the 1st gen Show 8's on 6.18, with the same state directory.
+var CrownDefault = Paths{
+	Board:      Crown,
+	Shipped:    "/usr/share/techo5/kernel/boot-crown.img",
+	ShippedSum: "/usr/share/techo5/kernel/boot-crown.img.sha256",
 	Dir:        Default.Dir,
 }
 

@@ -311,9 +311,10 @@ var (
 	rookPair   = pair618Board{kernel.RookDefault, "arm-rook618"}
 	// The key is written out whole: tools/install-checkers618.py looks for it in the daemon.
 	checkersPair = pair618Board{kernel.CheckersDefault, "arm-checkers618"}
+	crownPair    = pair618Board{kernel.CrownDefault, "arm-crown618"}
 )
 
-// onPair618 is the 6.18 pair board this unit is (a Show 5 or the Echo Spot on 6.18), ok
+// onPair618 is the 6.18 pair board this unit is (a Show 5, the 1st gen Show 8 or the Echo Spot on 6.18), ok
 // false on any other kernel or board (a stand-in in tests).
 var onPair618 = func() (pair618Board, bool) {
 	switch {
@@ -323,6 +324,8 @@ var onPair618 = func() (pair618Board, bool) {
 		return rookPair, true
 	case layout.CheckersMainline():
 		return checkersPair, true
+	case layout.CrownMainline():
+		return crownPair, true
 	}
 	return pair618Board{}, false
 }
@@ -369,14 +372,14 @@ var prepareKernel = func(slotDir, prev string) (bool, error) {
 }
 
 // pairInstallOK says why an install into the other slot of the 6.18 pair is refused, or nil. It is
-// refused unless this is a Show 5 or the Echo Spot on 6.18 offered its own rootfs
-// (arm-cronos618, arm-checkers618, arm-rook618), and the booted slot is the good, active one (it is what the unit falls
+// refused unless this is a Show 5, the 1st gen Show 8 or the Echo Spot on 6.18 offered its own rootfs
+// (arm-cronos618, arm-checkers618, arm-crown618, arm-rook618), and the booted slot is the good, active one (it is what the unit falls
 // back on while the new slot is on trial). A kernel trial that is running, failed or unreadable refuses
 // too (it is also refused by installRootfs, kernel.OnTrial). slotctl checks the rest again.
 func pairInstallOK(booted, key string) error {
 	b, ok := onPair618()
 	if !ok {
-		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a Show 5 or an Echo Spot on TECHO5's 6.18 kernel; nothing is installed", booted)
+		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a Show 5, a 1st gen Show 8 or an Echo Spot on TECHO5's 6.18 kernel; nothing is installed", booted)
 	}
 	if key != b.key {
 		return fmt.Errorf("update: the 6.18 pair takes the %s rootfs, not %s", b.key, key)

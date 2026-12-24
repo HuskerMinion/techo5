@@ -31,28 +31,28 @@ func TestShowBoardFromTheMainlineTree(t *testing.T) {
 }
 
 // checkers on 6.18 has no /proc/idme either; on 4.9 it has, and the eMMC is not read. ShowMainline is
-// either Show 5 on a mainline kernel, and nothing else.
+// a Show 5 or the 1st gen Show 8 on a mainline kernel, and nothing else.
 func TestCheckersMainline(t *testing.T) {
 	img := filepath.Join(t.TempDir(), "boot1")
 	if err := os.WriteFile(img, fakeIdme("serial", "TESTSERIAL0001"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer func(p string, a, c, k bool) {
-		idmeBootArea, athenaMainline, cronosMainline, checkersMainline = p, a, c, k
-	}(idmeBootArea, athenaMainline, cronosMainline, checkersMainline)
+	defer func(p string, a, c, k, w bool) {
+		idmeBootArea, athenaMainline, cronosMainline, checkersMainline, crownMainline = p, a, c, k, w
+	}(idmeBootArea, athenaMainline, cronosMainline, checkersMainline, crownMainline)
 	idmeBootArea = img
-	for _, tc := range []struct{ athena, cronos, checkers bool }{
-		{false, false, false}, {true, false, false}, {false, true, false}, {false, false, true},
+	for _, tc := range []struct{ athena, cronos, checkers, crown bool }{
+		{}, {athena: true}, {cronos: true}, {checkers: true}, {crown: true},
 	} {
-		athenaMainline, cronosMainline, checkersMainline = tc.athena, tc.cronos, tc.checkers
-		if got, want := ShowMainline(), tc.cronos || tc.checkers; got != want {
+		athenaMainline, cronosMainline, checkersMainline, crownMainline = tc.athena, tc.cronos, tc.checkers, tc.crown
+		if got, want := ShowMainline(), tc.cronos || tc.checkers || tc.crown; got != want {
 			t.Errorf("%+v: ShowMainline = %v, want %v", tc, got, want)
 		}
-		if CheckersMainline() != tc.checkers || CronosMainline() != tc.cronos {
-			t.Errorf("%+v: CheckersMainline = %v, CronosMainline = %v", tc, CheckersMainline(), CronosMainline())
+		if CheckersMainline() != tc.checkers || CronosMainline() != tc.cronos || CrownMainline() != tc.crown {
+			t.Errorf("%+v: CheckersMainline = %v, CronosMainline = %v, CrownMainline = %v", tc, CheckersMainline(), CronosMainline(), CrownMainline())
 		}
 		_, ok := idmeFallback("serial")
-		if want := tc.athena || tc.cronos || tc.checkers; ok != want {
+		if want := tc.athena || tc.cronos || tc.checkers || tc.crown; ok != want {
 			t.Errorf("%+v: idmeFallback ok = %v, want %v", tc, ok, want)
 		}
 	}

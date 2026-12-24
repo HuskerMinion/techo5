@@ -15,12 +15,13 @@ import (
 func (s *Screen) Start(context.Context) error {
 	find := input.Find
 	name := deviceName
-	if layout.AthenaMainline() {
+	edt := edtNamed(layout.AthenaMainline(), layout.CrownMainline())
+	if edt {
 		// TECHO5's mainline kernel: edt-ft5x06 names the same FocalTech "generic ft5x06 (<module id>)"
 		find, name = input.FindPrefix, "generic ft5x06"
 	}
 	dev, err := find(name)
-	if err != nil && layout.AthenaMainline() {
+	if err != nil && edt {
 		// The driver names module ids it knows by the panel instead: 0x43 is "EP0430M09"
 		dev, err = input.Find("EP0430M09")
 	}
@@ -67,6 +68,10 @@ func (s *Screen) Run(ctx context.Context) error {
 	defer stop()
 	return s.track(ctx, dev.Path, dev.Read)
 }
+
+// edtNamed is whether the touchscreen goes by the mainline edt-ft5x06 driver's names: the Show 8s on
+// 6.18, both with a FocalTech. That driver reports no keys, so buttons need not leave it out.
+func edtNamed(athenaMainline, crownMainline bool) bool { return athenaMainline || crownMainline }
 
 // goodixFallback is whether the board's touchscreen may be the mainline Goodix driver's, named
 // "Goodix Capacitive TouchScreen" in place of the vendor kernel's name: the 2nd gen Show 5 (cronos)
