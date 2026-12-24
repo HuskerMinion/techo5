@@ -227,11 +227,30 @@ func (f *Feature) readTodoNames() {
 	}
 }
 
-// pickTodo is the list asked for by name ("shopping", "the shopping list"): the one whose name holds
-// the words, or the only list there is when none was named.
+// todoWords is the words of a list's name that tell it from another: "my shopping list" is shopping.
+func todoWords(s string) []string {
+	return slices.DeleteFunc(strings.Fields(strings.ToLower(s)), func(w string) bool {
+		return w == "list" || w == "the" || w == "my"
+	})
+}
+
+// pickTodo is the list asked for by name ("shopping", "the shopping list"): the one of that name, else
+// the first whose name holds the words, or the only list there is when none was named.
 func pickTodo(asked string, lists []string, name func(string) string) (string, error) {
 	if len(lists) == 0 {
 		return "", errors.New("this device shows no to-do lists")
+	}
+	for _, l := range lists {
+		if strings.EqualFold(name(l), strings.TrimSpace(asked)) {
+			return l, nil
+		}
+	}
+	if whole := todoWords(asked); len(whole) > 0 {
+		for _, l := range lists {
+			if slices.Equal(todoWords(name(l)), whole) {
+				return l, nil
+			}
+		}
 	}
 	words := strings.Fields(strings.ToLower(strings.NewReplacer("list", "", "the ", "", "my ", "").Replace(asked)))
 	if len(words) == 0 {

@@ -149,6 +149,19 @@ func TestAnID3TagIsSkippedWithinReason(t *testing.T) {
 	}
 }
 
+// An MP3 with a good picture of its cover in its tag, a few megabytes of it, plays.
+func TestAnMP3WithALargeCoverPlays(t *testing.T) {
+	const size = 3 << 20
+	tag := append([]byte{'I', 'D', '3', 3, 0, 0, size >> 21 & 0x7f, size >> 14 & 0x7f, size >> 7 & 0x7f, size & 0x7f}, make([]byte, size)...)
+	src, err := served(t, append(tag, sampleMP3(t)...), "audio/mpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pcm, _ := io.ReadAll(src); len(pcm) < speaker.Rate*4 {
+		t.Errorf("after a 3 MB tag only %d bytes came out", len(pcm))
+	}
+}
+
 // Something else called MP3 is given up on after a while, not scanned forever.
 func TestGarbageCalledMP3EndsInsteadOfScanningForever(t *testing.T) {
 	junk := make([]byte, syncMost+4096) // zeros: never a frame header
