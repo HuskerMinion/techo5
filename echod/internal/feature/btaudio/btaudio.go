@@ -27,6 +27,7 @@ package btaudio
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sort"
@@ -196,10 +197,14 @@ type Feature struct {
 	pairingSince time.Time
 	tried        map[string]bool
 	picking      bool
+	pickStop     context.CancelFunc // gives up the speaker being tried, while picking
 	// incoming is a remote (a phone) that paired with the device during this pairing mode, by D-Bus
 	// path. It answers the guess pairing mode makes: something wants to play here, so no speaker is
 	// picked, and pairing mode ends once it has connected.
 	incoming string
+	// joined is that the remote has connected and pairing mode is about to end: no speaker is picked in
+	// between.
+	joined bool
 	// received is whether each receivable stream was running at the last look, by PCM path: one
 	// that starts takes a free speaker (choose).
 	received map[string]bool
@@ -836,6 +841,7 @@ func (f *Feature) refresh() {
 				unapprovedHID = append(unapprovedHID, d.Address)
 			} else {
 				joined = d.Address
+				f.joined = true
 			}
 			f.incoming = ""
 		}
@@ -882,7 +888,7 @@ func (f *Feature) refresh() {
 		f.hangingUp = false // the phones turned off have gone
 	}
 	pick := ""
-	if autoPick && st.Pairing && f.incoming == "" && joined == "" && st.Connected == "" && !f.picking && len(f.busy) == 0 && time.Since(f.pairingSince) >= pickAfter {
+	if autoPick && st.Pairing && f.incoming == "" && !f.joined && st.Connected == "" && !f.picking && len(f.busy) == 0 && time.Since(f.pairingSince) >= pickAfter {
 		for _, d := range st.Devices {
 			if !d.HID && !f.tried[strings.ToLower(d.Address)] && !d.Busy {
 				pick = d.Address
@@ -961,9 +967,17 @@ func (f *Feature) refresh() {
 		safe.Go("bluetooth auto pick", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*connectTimeout)
 			defer cancel()
-			f.connect(ctx, pick, true)
 			f.mu.Lock()
-			f.picking = false
+			if f.incoming != "" || !f.state.Pairing {
+				cancel() // a phone came in, or pairing mode ended, since the pick
+			}
+			f.pickStop = cancel
+			f.mu.Unlock()
+			if ctx.Err() == nil {
+				f.connect(ctx, pick, true)
+			}
+			f.mu.Lock()
+			f.picking, f.pickStop = false, nil
 			f.mu.Unlock()
 			f.wake()
 		})
@@ -1295,11 +1309,17 @@ func choose(phones []heard, h holding, displaced map[string]bool) string {
 // pairedIncoming is the agent telling us a remote paired with the device (rather than the device
 // pairing out to a speaker it picked).
 func (f *Feature) pairedIncoming(path string) {
+	address := strings.ToLower(f.addressOfPath(path))
 	f.mu.Lock()
 	// The agent is asked the same questions when this device pairs out to a speaker it picked or was
-	// told to; only a pairing nobody here started is a remote joining.
-	if f.state.Pairing && !f.picking && len(f.busy) == 0 {
+	// told to; only a pairing nobody here started is a remote joining. It may come while a speaker is
+	// being tried (any one nearby, 20 seconds into pairing mode): the phone goes first, and the
+	// speaker is given up.
+	if f.state.Pairing && !f.busy[address] {
 		f.incoming = path
+		if f.pickStop != nil {
+			f.pickStop()
+		}
 	}
 	f.mu.Unlock()
 	f.wake()
@@ -1527,7 +1547,10 @@ func (f *Feature) setPairing(on bool, gen int, keepWindow bool) {
 	}
 	f.pairGen++
 	f.state.Pairing = on && a != nil
-	f.pairingSince, f.tried, f.incoming = time.Now(), map[string]bool{}, ""
+	f.pairingSince, f.tried, f.incoming, f.joined = time.Now(), map[string]bool{}, "", false
+	if !f.state.Pairing && f.pickStop != nil {
+		f.pickStop() // a speaker being tried is given up with the mode it was tried for
+	}
 	endPhone := on && (f.phone || f.state.Phone)
 	if endPhone {
 		f.phone, f.state.Phone = false, false
@@ -1849,6 +1872,22 @@ func (f *Feature) setBusy(address string, on bool) {
 	f.wake()
 }
 
+// gaveUp is whether a try of the device called name was called off (pickStop), not failed. Then only
+// its own line on the screen goes: a phone's pairing code may stand there by now.
+func (f *Feature) gaveUp(ctx context.Context, name string) bool {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	slog.Info("bluetooth pairing: gave up the speaker being tried", "device", name)
+	f.mu.Lock()
+	if s := f.state.Status; s == "Pairing "+name+"…" || s == "Connecting "+name+"…" {
+		f.state.Status = ""
+	}
+	f.mu.Unlock()
+	f.wake()
+	return true
+}
+
 // connect pairs (when asked) and connects one device, remembers it, and ends pairing mode on
 // success.
 func (f *Feature) connect(ctx context.Context, address string, pair bool) {
@@ -1879,6 +1918,9 @@ func (f *Feature) connect(ctx context.Context, address string, pair bool) {
 	if pair && !d.Paired {
 		f.note("Pairing " + name + "…")
 		if err := a.Pair(ctx, address); err != nil {
+			if f.gaveUp(ctx, name) {
+				return
+			}
 			slog.Warn("bluetooth pair", "device", name, "err", err)
 			f.note("Pairing " + name + " failed")
 			return
@@ -1904,6 +1946,9 @@ func (f *Feature) connect(ctx context.Context, address string, pair bool) {
 			}
 		}
 		if err != nil {
+			if f.gaveUp(ctx, name) {
+				return
+			}
 			slog.Warn("bluetooth connect", "device", name, "err", err)
 			f.note("Could not connect " + name)
 			return
