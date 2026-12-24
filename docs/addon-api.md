@@ -131,11 +131,12 @@ Each is one line on the consent screen, word for word:
 | `device.state` | Knows whether the microphones are muted, the volume, whether the speaker is muted, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
+| `listen.longer` | **Can keep the device listening for a while after an answer, without the wake word. What is said near it in that time goes to your voice service.** | `listen_seconds` in `command.reply` (requires `listen1`; only beside `assistant`; Shows, Spot and Dots) |
 | `camera.view` | **Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.** | `camera.list`, `camera.open`, `camera.still`, `camera.close`; the `camera.state` event (requires `camera1`; the Shows and the Spot; refused on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view` and `assistant` lines are drawn in bold,
+`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view`, `listen.longer` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 An update that adds only commands, entities, `ha_read` entries or capabilities not in bold can be installed
@@ -194,6 +195,38 @@ Words from outside can't make the assistant call you. Once a conversation has re
 a to-do list or another add-on's answer, your commands are refused. Your answers count as outside words
 too: after one, the assistant can't set an alarm or change anything else in that conversation. Only your
 own commands still run, so a second look works, until it reads something else.
+
+### Listening on (`listen1`)
+
+Somebody cooking wants to say "next" and not the wake word every time. With `listen.longer`, your
+answer to a command the assistant called can ask the device to listen on once the answer has been said:
+
+```json
+{"id": 7, "op": "command.reply", "args": {"call": 12, "ok": true, "text": "Step 3: fold in the flour.", "listen_seconds": 60}}
+```
+
+```json
+"requires": ["api1", "assistant1", "listen1"],
+"capabilities": ["commands", "assistant", "listen.longer"]
+```
+
+Ask again with each answer. The device decides the rest:
+
+| | |
+| --- | --- |
+| `listen_seconds` | 1 to 90. The owner sets the most your add-on gets on its card: 20, 30, 45, 60 or 90 seconds, 30 at first. A longer ask is cut to it. |
+| In a row | Direct voice: as long as somebody goes on asking, never more than 5 minutes after the last thing said. Realtime voice: a little under 5 minutes from the wake word, as its session ends then. After that the wake word is needed again. |
+| Never | In quiet hours, with Do not disturb on, muted, in a call, while something rings, or while an add-on draws the whole screen (`panel`). |
+| What ends it | "Stop", "that's all", the wake word, the mute button, or a tap on the sign on the screen. |
+| The screen | Your page stays up, in this and in every later turn, however it was opened. A turn shows its light and words over it, never a picture. The device adds a sign with your add-on's name and the time left. |
+| Which answers | Only to a call with `"from": "assistant"`, in time to be said. Anywhere else it is ignored. Without the capability the reply is refused (`denied`). |
+
+You never get what is heard. The device keeps the sound to itself until somebody speaks, then sends it to
+the voice service, as with any question. Other people talking in the room count as speaking too. Music
+stays quiet while the device listens.
+
+In Go, `Client.ReplyCommandListen` answers this way. In the fake daemon, `assistant NAME` says how long you
+asked for.
 
 ### Settings
 

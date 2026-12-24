@@ -77,10 +77,11 @@ const (
 // own audio plays shown with its buttons (nowplaying), "assistant1", commands the device's voice
 // assistant may call (assistant), and "answer1", the entities an answer is about (answer.entities,
 // answer.control), on every device, and "camera1", showing the cameras the owner ticks for it
-// (camera.view), on the Shows and the Spot. A version that
+// (camera.view), on the Shows and the Spot, and "listen1", listening on after an answer it gives the
+// voice assistant (listen.longer), on every device. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -798,6 +799,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapCameraView) {
 		f = append(f, addonapi.LevelCamera1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapListenLonger) {
+		f = append(f, addonapi.LevelListen1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapSoundUpload) {
 		f = append(f, addonapi.LevelUpload1)

@@ -111,7 +111,7 @@ const clockHeldFor = 900 * time.Millisecond
 func (d *Display) clockHeld() {
 	now := time.Now()
 	d.mu.Lock()
-	on := d.clockHolds && pageIdle(d.view.Phase) && !now.Before(d.weatherUntil)
+	on := d.clockHolds && d.viewIdleLocked() && !now.Before(d.weatherUntil)
 	d.mu.Unlock()
 	if !on || d.answerUp(now) || d.wakeLight(now) > 0 {
 		return

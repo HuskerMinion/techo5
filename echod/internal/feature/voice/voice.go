@@ -521,13 +521,15 @@ func (v *Voice) Replying() bool { return v.turn.Phase() == phaseReplying }
 
 // Listening reports whether a voice turn is currently listening to the microphone. While listening,
 // a reported add-on wake word is part of the user's command and is ignored rather than interrupting.
-func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening }
+// Not longer listening (longer.go), which one takes over.
+func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening && !v.turn.inLonger.Load() }
 
 // Interruptible reports whether a wake word heard now takes the turn over: thinking or replying. While
-// listening, one is part of what is being said and is ignored (conversation.start).
+// listening, one is part of what is being said and is ignored (conversation.start), but in longer
+// listening.
 func (v *Voice) Interruptible() bool {
 	p := v.turn.Phase()
-	return p == phaseThinking || p == phaseReplying
+	return p == phaseThinking || p == phaseReplying || (p == phaseListening && v.turn.inLonger.Load())
 }
 
 // Cancel stops a turn that is running, for a gesture that turned out to mean something else: the

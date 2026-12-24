@@ -53,10 +53,11 @@ type scene struct {
 	listening bool // the room is being listened to in a browser (feature/babymon)
 
 	now        time.Time
-	phase      string  // idle, listening, thinking, replying, lingering
-	eq         *eqView // a turn's bars, when turns are drawn as the equalizer
-	cue        string  // a turn's phase, when turns are a cue over the page and phase is idle (turn_cue.go)
-	turnOver   bool    // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
+	phase      string     // idle, listening, thinking, replying, lingering
+	eq         *eqView    // a turn's bars, when turns are drawn as the equalizer
+	cue        string     // a turn's phase, when turns are a cue over the page and phase is idle (turn_cue.go)
+	turnOver   bool       // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
+	longer     longerView // longer listening under way, its sign (turn_longer.go)
 	heard      string
 	reply      string
 	failed     string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
@@ -817,6 +818,7 @@ func (r *renderer) draw(s scene) {
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue.go)
+	defer r.longerSign(s)              // over everything, whatever the frame turns out to be
 	// A video is over everything it is not covered by (video.go decides which), the night clock
 	// included, and has no header: the picture is the screen.
 	if s.showVideo {

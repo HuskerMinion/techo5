@@ -209,7 +209,7 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 	// Leaving the add-on's launcher page down means exiting the full-screen panel lands cleanly on
 	// the clock rather than reopening the tile that launched it.
 	if d.addon.page == id {
-		d.addon.page = ""
+		d.addon.page, d.addon.keeps = "", false
 	}
 	glow := d.nightGlow
 	dark := d.nightDark && !d.on

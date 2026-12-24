@@ -240,13 +240,14 @@ func (d *Display) openAddon(id, name string) {
 			return
 		}
 	}
+	keeps := addonKeeps(id)
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
-	d.addon.answer = false
+	d.addon.answer, d.addon.keeps = false, keeps
 	d.standinOpenedLocked(id, now)
 	d.drawer, d.drawerPick, d.appsPop = false, "", false
 	d.mu.Unlock()
@@ -259,13 +260,14 @@ func (d *Display) openAddon(id, name string) {
 // only a call, a ring, the setup page's let-in, a network sign-in, a critical notification or a voice turn.
 func (d *Display) holdAddon(id, name string) {
 	closePIN()
+	keeps := addonKeeps(id)
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
-	d.addon.answer = false
+	d.addon.answer, d.addon.keeps = false, keeps
 	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop, d.dashNight = false, false, false, "", false, false
 	d.mu.Unlock()
 	slog.Info("add-on holding the screen", "addon", id)
