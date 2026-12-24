@@ -110,7 +110,7 @@ func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal das
 		}
 	} else {
 		if clip := pic.Intersect(r.dst.Rect); p.Weather && r.picSky.fx != fxNone && !clip.Empty() {
-			r.picSky.add(skyPicture{pic: pic, clip: clip, p: p, pal: pal})
+			r.picSky.drawn = append(r.picSky.drawn, skyPicture{pic: pic, clip: clip, p: p, pal: pal})
 		}
 	}
 	r.pictureFace(pic, p, pal)

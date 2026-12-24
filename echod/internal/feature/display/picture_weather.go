@@ -3,7 +3,7 @@
 package display
 
 import (
-	"bytes"
+	"hash/maphash"
 	"image"
 	"image/draw"
 	"time"
@@ -61,7 +61,7 @@ type skyPicture struct {
 	pic, clip image.Rectangle
 	p         dashboard.Picture
 	pal       dashPal
-	shown     []uint8
+	shown     uint64 // picSum of clip
 }
 
 // pictureAtSize is a picture at the size it is drawn, kept while it is on the page: scaling it costs
@@ -70,14 +70,6 @@ type pictureAtSize struct {
 	src  image.Image
 	img  *image.RGBA
 	used bool
-}
-
-// add notes a picture of the page drawn with weather over it, in the room of the one drawn there before.
-func (w *picWeather) add(k skyPicture) {
-	if n := len(w.drawn); n < cap(w.drawn) {
-		k.shown = w.drawn[:n+1][n].shown
-	}
-	w.drawn = append(w.drawn, k)
 }
 
 // begin starts a whole frame at now with fx over its pictures.
@@ -101,8 +93,11 @@ func (w *picWeather) advance(now time.Time) {
 	w.seen = now
 }
 
-// of is a picture at size.
+// of is a picture at size: itself when it is that size already.
 func (w *picWeather) of(src image.Image, size image.Point) *image.RGBA {
+	if img, ok := src.(*image.RGBA); ok && img.Rect.Size() == size {
+		return img
+	}
 	for i := range w.scaled {
 		if k := &w.scaled[i]; k.src == src && k.img.Rect.Size() == size {
 			k.used = true
@@ -117,7 +112,8 @@ func (w *picWeather) of(src image.Image, size image.Point) *image.RGBA {
 
 // skyOnPicture draws p at pic with the weather over it, clipped to the picture and the screen.
 func (r *paint) skyOnPicture(pic image.Rectangle, p dashboard.Picture) {
-	draw.Draw(r.dst, pic, r.picSky.of(p.Image, pic.Size()), image.Point{}, draw.Src)
+	img := r.picSky.of(p.Image, pic.Size())
+	draw.Draw(r.dst, pic, img, img.Rect.Min, draw.Src)
 	r.clipped(pic, func() { r.sky(r.picSky.fx, r.picSky.at, pic, image.Rectangle{}) })
 }
 
@@ -138,9 +134,10 @@ func (r *paint) picturesSettle(pressed bool) {
 	if pressed || len(w.drawn) == 0 {
 		return
 	}
-	for i := range w.drawn {
-		k := &w.drawn[i]
-		k.shown = copyRows(k.shown[:0], r.dst, k.clip)
+	if picturesAlone {
+		for i := range w.drawn {
+			w.drawn[i].shown = picSum(r.dst, w.drawn[i].clip)
+		}
 	}
 	w.settled, w.screen = true, r.dst.Rect
 }
@@ -159,8 +156,10 @@ func (r *paint) picturesEnd() {
 	w.scaled = kept
 	clear(w.drawn[len(w.drawn):cap(w.drawn)])
 	w.moving = w.settled
-	for _, k := range w.drawn {
-		w.moving = w.moving && sameRows(k.shown, r.dst, k.clip)
+	if picturesAlone {
+		for _, k := range w.drawn {
+			w.moving = w.moving && k.shown == picSum(r.dst, k.clip)
+		}
 	}
 }
 
@@ -181,23 +180,17 @@ func (r *paint) picturesAgain(now time.Time, over func()) bool {
 	return true
 }
 
-// copyRows is b of img, a row after another, added to to.
-func copyRows(to []uint8, img *image.RGBA, b image.Rectangle) []uint8 {
+// picSeed is picSum's own.
+var picSeed = maphash.MakeSeed()
+
+// picSum is a sum of b of img as it stands: enough to tell whether anything was drawn there since, without
+// keeping a copy, which on a 1920x1080 screen would be another 8 MB.
+func picSum(img *image.RGBA, b image.Rectangle) uint64 {
+	var h maphash.Hash
+	h.SetSeed(picSeed)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		i := img.PixOffset(b.Min.X, y)
-		to = append(to, img.Pix[i:i+4*b.Dx()]...)
+		h.Write(img.Pix[i : i+4*b.Dx()])
 	}
-	return to
-}
-
-// sameRows is whether b of img is still what copyRows took.
-func sameRows(was []uint8, img *image.RGBA, b image.Rectangle) bool {
-	n := 4 * b.Dx()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		i, j := img.PixOffset(b.Min.X, y), n*(y-b.Min.Y)
-		if !bytes.Equal(was[j:j+n], img.Pix[i:i+n]) {
-			return false
-		}
-	}
-	return true
+	return h.Sum64()
 }

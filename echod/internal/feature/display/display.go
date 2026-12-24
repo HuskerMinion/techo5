@@ -4084,14 +4084,16 @@ func (d *Display) frame() (next time.Duration) {
 			return d.calmNext
 		}
 	}
-	// A dashboard's picture with the weather over it, and nothing woke the loop: only that moves, until the
-	// second is over and the page is drawn whole again.
-	if s.showDash && !d.poked && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+	// A dashboard's picture with the weather over it, nothing else moving (clockCalm: no cue's light, no
+	// Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second is over
+	// and the page is drawn whole again.
+	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
 		d.answerShots()
-		return skyPace(artFxFrame, time.Since(began))
+		d.calmNext = skyPace(artFxFrame, time.Since(began))
+		return d.calmNext
 	}
 	d.picWholeAt = now.Unix()
 	d.clockDrawn, d.clockDrawnAt = ckey, now
@@ -4103,7 +4105,12 @@ func (d *Display) frame() (next time.Duration) {
 		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go). Set
 		// first so that it runs last: the cue's or rainbow's faster pace still counts, but never below
 		// the rest a slow frame of the pack has earned.
-		defer func() { next = packPace(next, every, time.Since(began)) }()
+		defer func() {
+			next = packPace(next, every, time.Since(began))
+			if s.showDash {
+				d.calmNext = -1 // they move, at whatever pace: no frame moves a picture's weather alone
+			}
+		}()
 	}
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
@@ -4143,7 +4150,8 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	if s.showDash {
 		if d.r.picSky.moving {
-			return skyPace(artFxFrame, time.Since(began))
+			d.calmNext = skyPace(artFxFrame, time.Since(began))
+			return d.calmNext
 		}
 		if len(nowPlayingTimers(s)) > 0 {
 			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time

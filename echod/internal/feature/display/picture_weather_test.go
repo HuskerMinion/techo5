@@ -157,6 +157,11 @@ func TestScaledPicturesAreLetGo(t *testing.T) {
 	if len(r.picSky.scaled) != 1 || r.picSky.scaled[0].img != kept {
 		t.Error("the picture was scaled again")
 	}
+	// One already the size it is drawn at is not copied, wherever its own corner is.
+	img := image.NewRGBA(image.Rect(5, 7, 65, 47))
+	if r.picSky.of(img, img.Rect.Size()) != img {
+		t.Error("a picture of the right size was copied")
+	}
 	s.showDash = false
 	r.draw(s)
 	if len(r.picSky.scaled) != 0 || r.picSky.moving {

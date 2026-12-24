@@ -26,7 +26,18 @@ func TestSpotWeatherOverAPicture(t *testing.T) {
 	if len(r.picSky.drawn) != 1 || !r.picSky.moving {
 		t.Fatalf("%d pictures with weather, moving %v", len(r.picSky.drawn), r.picSky.moving)
 	}
-	s.picFx = fxNone
+	// A square picture's corners are under the ring, which says muted: the weather goes on.
+	square := page.Sections[0].Blocks[0].Picture
+	square.Image = pic.SubImage(image.Rect(0, 0, 200, 200))
+	s.muted, s.now = true, s.now.Add(artFxFrame)
+	r.draw(s)
+	at := r.picSky.at
+	s.now = s.now.Add(artFxFrame)
+	r.draw(s)
+	if !r.picSky.moving || r.picSky.at.Sub(at) != artFxFrame {
+		t.Errorf("muted, a square picture's weather went on by %v", r.picSky.at.Sub(at))
+	}
+	s.muted, s.picFx = false, fxNone
 	r.draw(s)
 	if r.picSky.moving {
 		t.Error("a dry sky moves")
