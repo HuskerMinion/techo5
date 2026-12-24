@@ -35,7 +35,7 @@ and `/etc/dropbear` point at `/run` and `/data`.
 
 Inside the rootfs: busybox init (`etc/inittab`) runs `etc/techo5/boot.sh`
 once (devices, USB serial, Wi-Fi, clock, SSH, the slot-trial watcher, a
-network keeper that reboots after 15 minutes without an address), then keeps
+network keeper that reboots after 15 minutes without an address, though not while something like an alarm is ringing), then keeps
 `techo5-run` (the daemon) and `techo5-console` (root shell on the USB COM
 port) alive. The daemon is `/usr/local/bin/techo5`; the LineageOS `vendor`
 tree (Wi-Fi/BT modules, firmware, audio tuning) is copied in as `/vendor`.
