@@ -242,8 +242,15 @@ var hwBits = onSparrow(32, Bits)
 // softRef is whether the speaker may feed the software echo reference (lib/echoref), which it does
 // only while the microphones use it (echoref.InUse): athena on the mainline kernel, when the card's
 // own DL1_AWB_Record did not open (mic/athena.go), and both Echo Show 5s and the 1st gen Show 8, whose
-// loopback the canceller cannot use above the bass (mic/softref_cronos.go).
-var softRef = layout.AthenaMainline() || layout.Show5() || layout.Crown() || layout.ThinkSmart() || layout.Sparrow()
+// loopback the canceller cannot use above the bass (mic/softref_cronos.go). The Lenovo Smart Clock and
+// Smart Display 7 have no loopback that opens, so theirs is always this one: without it here the
+// microphones ask for a reference nobody sends, and the canceller works against silence.
+var softRef = softRefHere()
+
+func softRefHere() bool {
+	return layout.AthenaMainline() || layout.Show5() || layout.Crown() || layout.ThinkSmart() || layout.Sparrow() ||
+		layout.Ivy()
+}
 
 // onMainline picks the value for athena on TECHO5's mainline kernel over any other.
 func onMainline[T any](mainline, other T) T {
