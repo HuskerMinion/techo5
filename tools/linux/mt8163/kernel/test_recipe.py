@@ -1353,10 +1353,10 @@ def test_rook_system_build() -> None:
         assert rc == want_rc and (rc == 0 or "BOARD=cronos or checkers" in out), (b, out)
         rc, out = opt_rc(BOARD=b, SPEAKER_TRIAL="1")
         assert rc == 2, (b, out)
-    # CPUFREQ_FULL=1: cronos and checkers, only with CPUFREQ_TRIAL=1
+    # CPUFREQ_FULL=1: cronos, checkers and crown, only with CPUFREQ_TRIAL=1
     full = bsh[bsh.index('if [ "${CPUFREQ_FULL:-0}" = 1 ]; then'):]
     full = full[:full.index("\nfi\n") + 4]
-    for b, trial, ok in (("cronos", "1", True), ("checkers", "1", True), ("crown", "1", False), ("rook", "1", False),
+    for b, trial, ok in (("cronos", "1", True), ("checkers", "1", True), ("crown", "1", True), ("rook", "1", False),
                          ("checkers", "0", False)):
         r = subprocess.run(["bash", "-c", f"set -euo pipefail\nBOARD={b}\nCPUFREQ_FULL=1\nCPUFREQ_TRIAL={trial}\n"
                             f"CHECK_BENCH_EXTRA=()\n{full}echo OK\n"], capture_output=True, text=True)
@@ -1600,22 +1600,23 @@ def test_emmc_and_trial_init_rules() -> None:
     for bad in ("v4l2-ctl", "VIDIOC", "ffmpeg", "dd ", "of=", "STREAMON", "cat /dev/video"):
         assert bad not in cam_fn, f"bench/init camera_probe must stay read-only: {bad}"
     assert not re.search(r">\s*/dev/(?!null)", cam_fn), "bench/init camera_probe must not write to a device node"
-    # the sensor follows the board: checkers probes its OV9734 at 0x36, cronos (and the rest) the OV02B10
+    # the sensor follows the board: checkers and crown probe their OV9734 at 0x36, cronos the OV02B10
     cam_sel = init_txt[init_txt.index("CAM_SENSOR=ov02b10\n"):init_txt.index("CAM_LOADED=0\n")]
     for b, want_sel in (("cronos", "ov02b10|003c|mt8163_seninf ov02b10 mt8163_cam"),
-                        ("crown", "ov02b10|003c|mt8163_seninf ov02b10 mt8163_cam"),
-                        ("checkers", "ov9734|0036|mt8163_seninf ov9734 mt8163_cam")):
+                        ("checkers", "ov9734|0036|mt8163_seninf ov9734 mt8163_cam"),
+                        ("crown", "ov9734|0036|mt8163_seninf ov9734 mt8163_cam")):
         r = subprocess.run(["sh", "-c", f'SHOW_BOARD={b}\n{cam_sel}echo "$CAM_SENSOR|$CAM_ADDR|$CAM_MODS"'],
                            capture_output=True, text=True)
         assert r.stdout.strip() == want_sel, (b, r.stdout, r.stderr)
     assert 'grep -q "$CAM_SENSOR" ' in cam_fn and '/sys/bus/i2c/devices/*-"$CAM_ADDR"' in cam_fn
-    assert "reg = <0x36>;" in (HERE / "dts" / "mt8163-amazon-checkers.dtsi").read_text().split("ov9734: camera@36 {", 1)[1]
+    for b in ("checkers", "crown"):
+        assert "reg = <0x36>;" in (HERE / "dts" / f"mt8163-amazon-{b}.dtsi").read_text().split("ov9734: camera@36 {", 1)[1]
     # build.sh's trial ramdisk keeps the board's own sensor and the capture modules, never a speaker codec
     prune = build_txt[build_txt.index("# No speaker codec or amplifier driver in a trial ramdisk"):
                       build_txt.index('/sbin/depmod -b "$mtmp" "$KREL"')]
     mods = ("mt8163_seninf", "mt8163-cam", "ov02b10", "ov9734", "snd-soc-rt5616", "snd-soc-max98396")
     for b, kept in (("cronos", {"mt8163_seninf", "mt8163-cam", "ov02b10"}),
-                    ("checkers", {"mt8163_seninf", "mt8163-cam", "ov9734"}), ("crown", set())):
+                    ("checkers", {"mt8163_seninf", "mt8163-cam", "ov9734"}), ("crown", {"mt8163_seninf", "mt8163-cam", "ov9734"})):
         with tempfile.TemporaryDirectory(prefix="techo5-prune-") as ptd:
             kdir = Path(ptd) / "lib/modules/k/kernel"
             kdir.mkdir(parents=True)
@@ -2522,14 +2523,15 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     cf_lowv = pack.pack(quiet_gz, bytes(lowv), bench_rd, cmdline=cf_cmdline, trial_dt=True, board="cronos",
                         trial_cpu_full=True)
     assert any("Amazon runs it at 1300000" in e for e in full_errs(cf_lowv)), full_errs(cf_lowv)
-    # checkers (the same SYM827 setup) may ask for the whole table too; crown and rook may not
-    assert pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_dt=True, board="checkers",
-                     trial_cpu_full=True) == cf_full
+    # checkers (the same SYM827 setup) and crown may ask for the whole table too; rook may not
+    for b in ("checkers", "crown"):
+        assert pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_dt=True, board=b,
+                         trial_cpu_full=True) == cf_full
     cli = [sys.executable, "-I", str(HERE / "check-boot.py"), "--bench", "--cpufreq-trial", "--cpufreq-full"]
-    for b, ok in (("cronos", True), ("checkers", True), ("crown", False), ("rook", False)):
+    for b, ok in (("cronos", True), ("checkers", True), ("crown", True), ("rook", False)):
         r = subprocess.run(cli + ["--board", b, str(HERE / "check-boot.py")], capture_output=True, text=True)
         assert ("--cpufreq-full needs" not in r.stderr) == ok, (b, r.stderr)
-    for bad in (dict(board="rook"), dict(board="crown"), dict(trial_dt=False, board="cronos"),
+    for bad in (dict(board="rook"), dict(trial_dt=False, board="crown"), dict(trial_dt=False, board="cronos"),
                 dict(trial_dt=False, board="checkers")):
         try:
             pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_cpu_full=True,
@@ -3231,7 +3233,7 @@ def test_checkers_trial_patches(ktree: Path) -> None:
     assert bsh.index("# 7. Reproducible GPL source tarball") < bsh.index("# 8. Rebuild") < bsh.index(put_in)
     assert "PATCHES+=(" in put_in, "the trial kernel's build id counts the trial patches"
     apply = 'for p in "${PATCHES[@]}"; do patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"; done\n'
-    for board, late in (("checkers", ["0120", "0132", "0135"]), ("cronos", []), ("crown", []), ("rook", [])):
+    for board, late in (("checkers", ["0120", "0132", "0135"]), ("cronos", []), ("crown", ["0120", "0132", "0135"]), ("rook", [])):
         got = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + 'printf "%s\n" "${TRIAL_PATCHES_LATE[@]##*/}"'],
                              capture_output=True, text=True, check=True,
                              env={"HERE": str(HERE), "BOARD": board, "PATH": os.environ["PATH"]})
@@ -3304,6 +3306,12 @@ def test_crown_patches(ktree: Path) -> None:
         dsi = (root / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
         assert ".reset_at_power_on = true" in dsi and "mtk_crtc_output_ready(dsi->encoder.crtc);" in dsi
         assert not (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
+        # the trial patches go on top of it as they are, without checkers's line-out patch below them
+        late = 'for p in "${TRIAL_PATCHES_LATE[@]}"; do patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"; done\n'
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + late], capture_output=True, text=True,
+                           env={"HERE": str(HERE), "BOARD": "crown", "KTREE": str(root), "PATH": os.environ["PATH"]})
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        assert (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
     print("PASS: crown's own patch list applies, with the microphone and display start fixes")
 
 
@@ -3520,10 +3528,10 @@ def test_pin_report(patched: Path) -> None:
     entry = kconfig.split("config TECHO5_PIN_REPORT\n", 1)[1].split("\nconfig ", 1)[0]
     assert "default" not in entry
 
-    # only those three configurations turn it on, and only the Spot's DIAG=1 and SCREEN_TRIAL=1 trees have the patch
-    # from the start; checkers gets it after the release kernel and its source (test_checkers_trial_patches)
+    # only these configurations turn it on, and only the Spot's DIAG=1 and SCREEN_TRIAL=1 trees have the patch
+    # from the start; checkers and crown get it after the release kernel and its source (test_checkers_trial_patches)
     with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
-    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config", "mt8163-trial-screen-rook.config"], with_it
+    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config", "mt8163-trial-crown.config", "mt8163-trial-screen-rook.config"], with_it
     bsh = (HERE / "build.sh").read_text()
     pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
     frags = bsh[bsh.index("TRIAL_FRAGS=()\n"):bsh.index('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]')]
@@ -3536,7 +3544,8 @@ def test_pin_report(patched: Path) -> None:
         assert r.returncode == 0, r.stderr
         got = r.stdout.split()
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
-        assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
+        for b in ("checkers", "crown"):
+            assert ("mt8163-trial-%s.config" % b in got) == (board == b), (board, got)
         want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134"}}.get(board, set())
         assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)

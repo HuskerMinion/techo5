@@ -359,7 +359,7 @@ if [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; then
 	# build's patches and build id are unchanged.
 	PATCHES+=("$HERE"/patches/012*.patch)
 fi
-# Trial code of checkers (the pin report, the FPGA reload, the display start recorder): never in the release tree or
+# Trial code of checkers and crown (the pin report, the FPGA reload, the display start recorder): never in the release tree or
 # its source. Step 9 patches it in after both are made, right before the trial kernel.
 TRIAL_PATCHES_LATE=()
 if [ "$BOARD" = checkers ]; then
@@ -372,6 +372,7 @@ if [ "$BOARD" = crown ]; then
 	# The microphones after a muted start (the same latch and enable line, GPIO 46, as checkers), and the display's
 	# mutex and DSI reset, which are in the MT8163's display driver whatever the panel.
 	PATCHES+=("$HERE"/patches/013[134]-*.patch)
+	TRIAL_PATCHES_LATE=("$HERE"/patches/0120-*.patch "$HERE"/patches/0132-*.patch "$HERE"/patches/0135-*.patch)
 fi
 if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
 	PATCHES+=("$HERE"/patches/012*.patch "$HERE"/patches/013[345]-*.patch "$HERE"/patches/0140-*.patch)
@@ -633,12 +634,12 @@ if [ "${CPUFREQ_TRIAL:-0}" = 1 ]; then
 	case " $BENCH_CMDLINE " in *" cpufreq.off="*) echo "CPUFREQ_TRIAL: cpufreq.off still set" >&2; exit 1 ;; esac
 	CHECK_BENCH_EXTRA=(--cpufreq-trial)
 fi
-# CPUFREQ_FULL=1 (cronos or checkers, with CPUFREQ_TRIAL=1): the trial DTs keep Amazon's whole OPP table up to 1.3 GHz
+# CPUFREQ_FULL=1 (cronos, checkers or crown, with CPUFREQ_TRIAL=1): the trial DTs keep Amazon's whole OPP table up to 1.3 GHz
 # (pack.py --trial-cpu-full) for the one trial that measures 1.216 and 1.3 GHz under load; check-boot.py
 # --cpufreq-full refuses anything above 1.3 GHz and a table that does not reach it.
 if [ "${CPUFREQ_FULL:-0}" = 1 ]; then
-	{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ "${CPUFREQ_TRIAL:-0}" = 1 ] ||
-		{ echo "CPUFREQ_FULL=1 needs BOARD=cronos or checkers, and CPUFREQ_TRIAL=1" >&2; exit 1; }
+	{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ "${CPUFREQ_TRIAL:-0}" = 1 ] ||
+		{ echo "CPUFREQ_FULL=1 needs BOARD=cronos, checkers or crown, and CPUFREQ_TRIAL=1" >&2; exit 1; }
 	PACK_FULL=(--trial-cpu-full)
 	CHECK_BENCH_EXTRA+=(--cpufreq-full)
 fi
@@ -844,10 +845,10 @@ build_variant() {
 		# enable the amplifier (the trial DT has no amzn,dac-codec either, pack.py --trial-dt).
 		find "$mtmp/lib/modules/$KREL/kernel" \( -name 'snd-soc-max98396.ko*' -o -name 'snd-soc-tas5805m.ko*' \
 			-o -name 'snd-soc-rt5616.ko*' -o -name 'snd-soc-rl6231.ko*' \) -delete
-		# The camera ISP modules stay out of the ramdisk, except on cronos and checkers: their
+		# The camera ISP modules stay out of the ramdisk, except on the Shows: their
 		# bench/init camera probe (read-only, no streaming) loads SENINF, the board's sensor
-		# (cronos OV02B10, checkers OV9734) and the CAM driver.
-		if [ "$BOARD" = checkers ]; then
+		# (cronos OV02B10, checkers and crown OV9734) and the CAM driver.
+		if [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; then
 			find "$mtmp/lib/modules/$KREL/kernel" -name 'ov02b10.ko*' -delete
 		elif [ "$BOARD" != cronos ]; then
 			find "$mtmp/lib/modules/$KREL/kernel" \( -name '*mt8163*cam*.ko*' -o -name 'mt8163_seninf.ko*' \
@@ -955,11 +956,13 @@ if [ "$BOARD" != rook ]; then
 fi
 if [ "$BOARD" = checkers ]; then
 	TRIAL_FRAGS+=("$HERE/mt8163-trial-checkers.config")
+elif [ "$BOARD" = crown ]; then
+	TRIAL_FRAGS+=("$HERE/mt8163-trial-crown.config")
 fi
 # trial_rootfs_modules SYSTEM_IMG OUT.tar.gz: the module tree of a rootfs slot for the one-shot full-system
-# run (checkers), as rootfs-modules-checkers.tar.gz but from the trial kernel in SYSTEM_IMG, with its build
+# run (checkers and crown), as rootfs-modules-<board>.tar.gz but from the trial kernel in SYSTEM_IMG, with its build
 # id, so that slot fits that kernel and no other. Run while KTREE holds the trial build. It carries no boot
-# image: build the slot with MODULES_TGZ=<this> ALLOW_NO_KERNEL=1 tools/linux/checkers618/build-rootfs.sh.
+# image: build the slot with MODULES_TGZ=<this> ALLOW_NO_KERNEL=1 tools/linux/<board>618/build-rootfs.sh.
 # Never published.
 trial_rootfs_modules() {
 	local R=$WORK/rootfs-modules-trial x=lib/modules/$KREL/extra id f ko rko=
@@ -1023,9 +1026,9 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 		python3 "$HERE/check-boot.py" --bench --system "${SPK_CHECK[@]}" --board "$BOARD" --baseline "$BASELINE" \
 			"${CHECK_BENCH_EXTRA[@]}" "$OUT/$SYSTEM_IMG"
 		IMAGES="$IMAGES $SYSTEM_IMG"
-		if [ "$BOARD" = checkers ] && [ -n "${EFF_AMZSRC:-}" ]; then
-			trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-checkers-trial.tar.gz"
-			EXTRA_SUM_FILES+=("rootfs-modules-checkers-trial.tar.gz")
+		if { [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ -n "${EFF_AMZSRC:-}" ]; then
+			trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-$BOARD-trial.tar.gz"
+			EXTRA_SUM_FILES+=("rootfs-modules-$BOARD-trial.tar.gz")
 		fi
 	fi
 	if [ "${SPEAKER_TRIAL:-0}" = 1 ]; then

@@ -740,9 +740,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    # crown: the release init only. Its trials have no system mode yet (bench/init has not been run on one).
-    want(not system or eff_board in ("cronos", "checkers", "rook") or (eff_board == "crown" and not bench),
-         "--system is for a cronos, checkers or rook image, or a crown release image (board: %s)" % eff_board)
+    want(not system or eff_board in ("cronos", "checkers", "crown", "rook"),
+         "--system is for a cronos, checkers, crown or rook image (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -1110,7 +1109,7 @@ def main(argv):
     ap.add_argument(
         "--cpufreq-full",
         action="store_true",
-        help="cronos or checkers cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
+        help="cronos, checkers or crown cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
     )
     ap.add_argument("image", help="boot image to check")
     args = ap.parse_args(argv[1:])
@@ -1124,8 +1123,8 @@ def main(argv):
 
     if args.cpufreq_trial and not args.bench:
         ap.error("--cpufreq-trial needs --bench")
-    if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers")):
-        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos or checkers")
+    if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers", "crown")):
+        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos, checkers or crown")
     errors = check(img, bench=args.bench, kernel_of=other, baseline=args.baseline, board=args.board,
                    cpufreq_trial=args.cpufreq_trial, cpufreq_full=args.cpufreq_full, system=args.system, speaker_trial=args.speaker_trial)
     for e in errors:

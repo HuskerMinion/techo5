@@ -1141,8 +1141,8 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
         assert not [e for e in chk_errs(name.encode() + b"\n", name)
                     if "--system is for" in e or "/board" in e or "ramdisk" in e], name
         assert any("/board is not " + name in e for e in chk_errs(b"cronos\n", name)), name
-    # crown has no system-mode trial yet
-    assert any("--system is for" in e for e in chk_errs(b"crown\n", "crown", bench=True))
+    # crown has a system-mode trial as checkers has
+    assert not any("--system is for" in e for e in chk_errs(b"crown\n", "crown", bench=True))
     # release cmdline rules still hold for a system image
     assert any("rdinit" in e or "release cmdline" in e for e in errs(rd(), cmdline=pack.CMDLINE + " rdinit=/init"))
     # system-mode trial: the marker and the library are required, every trial rule stays

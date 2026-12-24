@@ -106,7 +106,7 @@ TRIAL_AMP_HOG = "extamp-off-hog"
 # switching to MAINPLL. So the CPUs pass through 1092 MHz at 1.20 V whatever the cap is.
 TRIAL_CPU_OPP_TABLE = "opp-table-cpu"
 TRIAL_CPU_MAX_HZ = 1133000000
-# --trial-cpu-full (cronos only, build.sh CPUFREQ_FULL=1): the trial keeps Amazon's whole table, 1.216 and
+# --trial-cpu-full (the Shows only, build.sh CPUFREQ_FULL=1): the trial keeps Amazon's whole table, 1.216 and
 # 1.3 GHz included (Vproc 1.25-1.30 V on the SYM827 VSEL1 run register, as Amazon's 4.9 runs every day),
 # for the one trial that measures them under load. Nothing above Amazon's own top rate is ever allowed.
 TRIAL_CPU_FULL_HZ = 1300000000
@@ -370,8 +370,8 @@ def pack(
     if trial_speaker and (not trial_dt or board not in TRIAL_SPEAKER_DROP):
         raise ValueError("--trial-speaker is for a cronos or checkers --trial-dt image only")
     validate_inputs(image_gz, dtb, ramdisk, ramdisk_addr=ramdisk_addr)
-    if trial_cpu_full and (not trial_dt or board not in ("cronos", "checkers")):
-        raise ValueError("--trial-cpu-full is for a cronos or checkers --trial-dt image only")
+    if trial_cpu_full and (not trial_dt or board not in ("cronos", "checkers", "crown")):
+        raise ValueError("--trial-cpu-full is for a cronos, checkers or crown --trial-dt image only")
     if trial_dt:
         dtb = trial_dtb(dtb, speaker=trial_speaker, speaker_drop=TRIAL_SPEAKER_DROP.get(board, TRIAL_SPEAKER_DROP_PROPS),
                         cpu_max_hz=TRIAL_CPU_FULL_HZ if trial_cpu_full else TRIAL_CPU_MAX_HZ)
