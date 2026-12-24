@@ -3,7 +3,7 @@ From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:00:00 +0000
 Subject: [PATCH] iio: light: tsl2772: the lux behind the Echo Dot 4's cover
 
-The driver's generic lux tables assume clear glass. Behind the dark cover
+The driver's generic lux tables assume clear glass. Behind the cover
 of an Echo Dot 4 they read about 400 times too low: 0 lux in a room where
 Amazon's 4.9 driver reads 57. Take that driver's own formula and numbers
 (its GPL source, brownie-mt8512.dtsi) from "amazon,cover-coeffs" and the
@@ -55,7 +55,7 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
 +/*
 + * The lux behind the cover of the Echo Dot 4, as Amazon's 4.9 driver works it out: the larger of
 + * scale * (a * ch0 + b * ch1) / (time * gain). The generic tables above assume clear glass and read about
-+ * 400 times too low behind the dark one. Kept in thousandths, a dark room is a few of them.
++ * 400 times too low behind it. Kept in thousandths, a dark room is a few of them.
 + */
 +static int tsl2772_cover_lux(struct tsl2772_chip *chip)
 +{
@@ -101,8 +101,8 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
  	return 0;
  }
  
-+/* "amazon,cover-coeffs": six numbers for the light cover, six for the dark one. Which one this unit has
-+ * is in its own /idme/alsparams, "... capcolor=N", N not 0 for the dark one, as Amazon's driver reads it.
++/* "amazon,cover-coeffs": six numbers for the dark cover, six for the light one. Which one this unit has
++ * is in its own /idme/alsparams, "... capcolor=N", N not 0 for the light one, as Amazon's driver reads it.
 + */
 +static void tsl2772_read_cover(struct tsl2772_chip *chip)
 +{
@@ -123,12 +123,12 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
 +		for (c += 9; c < p + len && isdigit(*c); c++)
 +			color |= *c != '0';
 +	} else {
-+		dev_warn(dev, "no cover color in idme, taking the light one\n");
++		dev_warn(dev, "no cover color in idme, taking the dark one\n");
 +	}
 +	of_node_put(np);
 +
 +	memcpy(chip->cover, &v[color ? 6 : 0], sizeof(chip->cover));
-+	dev_info(dev, "lux for the %s cover\n", color ? "dark" : "light");
++	dev_info(dev, "lux for the %s cover\n", color ? "light" : "dark");
 +}
 +
  static void tsl2772_parse_dt(struct tsl2772_chip *chip)
