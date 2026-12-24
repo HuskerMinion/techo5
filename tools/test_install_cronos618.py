@@ -1083,6 +1083,7 @@ class FlashFailures(Base):
                 self.refused(text)
                 self.assertEqual(bytes(self.unit.part), PART49)
                 self.assertEqual(inst.KDIR + '/state' in self.unit.fs, at == 2)
+                self.assertEqual(inst.STAGE_BOOT in self.unit.fs, at == 2)
         self.unit.fs[inst.STAGE_BOOT + '.part'] = b'half'
         self.go(abort=True)
         self.assertFalse([p for p in self.unit.fs if p.startswith(inst.STAGE_BOOT)])
