@@ -3293,8 +3293,10 @@ def test_crown_patches(ktree: Path) -> None:
         assert "mt8163_show_set_mic(priv, action == UNGATED, " in show
         assert '"gpio-privacy-state" : "gating-state"' in (root / "drivers/misc/amazon_gating.c").read_text()
         assert LINEOUT_PROP not in (root / "sound/soc/codecs/rt5616.c").read_text()
+        dsi = (root / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
+        assert ".reset_at_power_on = true" in dsi and "mtk_crtc_output_ready(dsi->encoder.crtc);" in dsi
         assert not (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
-    print("PASS: crown's own patch list applies, with the microphone fix")
+    print("PASS: crown's own patch list applies, with the microphone and display start fixes")
 
 
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
@@ -3308,7 +3310,7 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
         got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
                              check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
         for num in ("0130-", "0131-", "0133-", "0134-"):
-            want = has or (board == "crown" and num == "0131-")
+            want = has or (board == "crown" and num != "0130-")
             assert any(n.startswith(num) for n in got.stdout.split()) == want, (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
@@ -3527,7 +3529,7 @@ def test_pin_report(patched: Path) -> None:
         got = r.stdout.split()
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
-        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131"}}.get(board, set())
+        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134"}}.get(board, set())
         assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only

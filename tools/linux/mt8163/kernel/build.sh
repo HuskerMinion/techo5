@@ -369,8 +369,9 @@ if [ "$BOARD" = checkers ]; then
 	TRIAL_PATCHES_LATE=("$HERE"/patches/0120-*.patch "$HERE"/patches/0132-*.patch "$HERE"/patches/0135-*.patch)
 fi
 if [ "$BOARD" = crown ]; then
-	# The microphones after a muted start: the same latch and enable line (GPIO 46) as checkers.
-	PATCHES+=("$HERE"/patches/0131-*.patch)
+	# The microphones after a muted start (the same latch and enable line, GPIO 46, as checkers), and the display's
+	# mutex and DSI reset, which are in the MT8163's display driver whatever the panel.
+	PATCHES+=("$HERE"/patches/013[134]-*.patch)
 fi
 if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
 	PATCHES+=("$HERE"/patches/012*.patch "$HERE"/patches/013[345]-*.patch "$HERE"/patches/0140-*.patch)
