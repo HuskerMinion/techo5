@@ -20,8 +20,9 @@ no portrait layout.
 
 - The ThinkSmart View and its power adapter.
 - A **USB-A to USB-C** cable. A plain C-to-C cable is often not seen.
-- A computer running Linux, with its own USB port for the unit. macOS works for the install too. **Don't use
-  WSL with usbipd.** It can read the unit but every write fails.
+- A computer running Linux, with its own USB port for the unit. macOS works for the install too, and one
+  person has done it from [Windows 11](#from-windows-11). **Don't use WSL with usbipd.** It can read the unit
+  but every write fails.
 - Python 3, git, and about 10 GB free.
 - Home Assistant with the ESPHome integration. It's built in.
 
@@ -122,6 +123,53 @@ table stays, and it needs the backup from the first time. If that folder has mov
 
 If you set your unit up by hand, the installer won't touch its partition table. See
 [a unit set up by hand](thinksmart-details.md#a-unit-set-up-by-hand).
+
+## From Windows 11
+
+I haven't run this myself. It's from [jtech007's report](https://github.com/HuskerMinion/techo5/issues/1231):
+one unit, one Windows 11 PC, TECHO5 v1.6.87. Going back to Android from Windows hasn't been tried. If you have
+a Linux computer, use that.
+
+You need [Python 3](https://www.python.org/downloads/windows/),
+[Git for Windows](https://git-scm.com/download/win) and [Zadig](https://zadig.akeo.ie/). Run everything in
+PowerShell, not in WSL.
+
+Get TECHO5 and edl. edl's own `edl.exe` doesn't start on Windows, so this runs `edl.py` from its source. The
+long line leaves out `pylzma`, which needs a C++ compiler. pip complains that it's missing, and that's fine.
+
+```powershell
+mkdir $HOME\techo5-work
+cd $HOME\techo5-work
+git clone https://github.com/HuskerMinion/techo5
+python -m venv edl-venv
+.\edl-venv\Scripts\python.exe -m pip install --no-deps git+https://github.com/bkerler/edl@1cda1a616748d608667b2d13b73a28d3197ceb45
+.\edl-venv\Scripts\python.exe -m pip install "colorama>=0.4.6" docopt "pyusb>=1.3.1" "pyserial>=3.5" "lxml>=6.0.2" "pycryptodome>=3.23.0" "Exscript>=2.6.32" "paramiko>=4.0.0,<5" "requests>=2.34.2" passlib
+git clone https://github.com/bkerler/edl edl-src
+git -C edl-src -c core.symlinks=false checkout 1cda1a616748d608667b2d13b73a28d3197ceb45
+git -C edl-src submodule update --init --recursive
+```
+
+Give the unit a driver. You do this once:
+
+1. Put the unit in EDL, as in [step 2](#step-2-put-it-in-edl).
+2. Open Zadig and pick **Options > List All Devices**.
+3. Pick **QUSB__BULK**. **Check that the USB ID is `05C6 9008`.** The wrong one can knock out your keyboard or
+   mouse.
+4. Pick **WinUSB** and click **Install Driver** or **Replace Driver**.
+
+Then do the dry run, and the install after it. If the unit has left EDL, do step 2 again first.
+
+```powershell
+cd $HOME\techo5-work\techo5
+..\edl-venv\Scripts\python.exe tools\install-thinksmart.py --dry-run --name Office --edl ..\edl-src\edl.py
+..\edl-venv\Scripts\python.exe tools\install-thinksmart.py --name Office --edl ..\edl-src\edl.py
+```
+
+Without `--wifi`, you pick your network on the unit's screen. Don't let the PC go to sleep while it runs.
+
+On Linux and macOS the installer makes the backup folder private. On Windows it doesn't, so these commands
+keep everything in your user folder. jtech007 used `C:\techo5-work`, which other accounts on the PC can
+usually read. The backup and the Home Assistant key are in there.
 
 ## If it does not start
 
