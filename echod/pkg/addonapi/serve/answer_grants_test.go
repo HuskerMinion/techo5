@@ -237,3 +237,112 @@ func TestAnAnswerKeepsNoOldCommandForAHold(t *testing.T) {
 		})
 	}
 }
+
+// assistantRig is answerRig with the command "next" given to the voice assistant. call is the assistant
+// calling it, which the add-on answers.
+func assistantRig(t *testing.T) (r *rig, c *addonapi.Client, k *sink, call func()) {
+	t.Helper()
+	r = newRig(t, func(dir string) Grant {
+		g := everything(dir)
+		g.Caps = []string{addonapi.CapCommands, addonapi.CapAssistant, addonapi.CapScreen, addonapi.CapScreenHold, addonapi.CapPanel,
+			addonapi.CapVoiceEvents, addonapi.CapAnswerEntities, addonapi.CapAnswerControl}
+		g.Assistant = []string{"next"}
+		return g
+	})
+	r.freeze()
+	k = &sink{}
+	r.s.SetScreen(k)
+	r.s.SetPanel(&fakePanel{audioDone: make(chan struct{})})
+	r.s.AnswerControl = func(context.Context, addonapi.AnswerCall) error { return nil }
+	c = r.dial()
+	if err := c.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for ev := range c.Events() {
+			var ce addonapi.CommandEvent
+			if ev.Event == addonapi.EventCommand && ev.Decode(&ce) == nil {
+				_ = c.ReplyCommand(context.Background(), ce.Call, true, "done")
+			}
+		}
+	}()
+	call = func() {
+		t.Helper()
+		if _, err := r.s.Assistant(ctx(t), "meals", "next", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r, c, k, call
+}
+
+// The page a command of the voice assistant's opens is an ordinary one, also after an answer of the same
+// conversation.
+func TestAnAssistantsCommandOpensNoAnswersPage(t *testing.T) {
+	r, c, k, call := assistantRig(t)
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Voice: true, Entities: []string{"light.example"}})
+	call()
+	if err := c.OpenScreen(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if open, answer := k.count("open meals"), k.count("open-answer meals"); open != 1 || answer != 0 {
+		t.Errorf("opened %d times as a page and %d as an answer's", open, answer)
+	}
+}
+
+// A command of the voice assistant's allows a panel and never a hold, with an answer before it or not.
+func TestAnAssistantsCommandAllowsAPanelAndNoHold(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		answered bool
+	}{
+		{"the command alone", false},
+		{"an answer, then the command", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, client, _, call := assistantRig(t)
+			if c.answered {
+				r.s.Answer(addonapi.AnswerEntities{Ask: 1, Entities: []string{"light.example"}})
+			}
+			call()
+			if err := client.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+				t.Errorf("screen.hold: %v, want busy", err)
+			}
+			if _, err := client.PanelTake(ctx(t)); err != nil {
+				t.Errorf("panel.take: %v", err)
+			} else {
+				_ = client.PanelRelease(context.Background())
+			}
+		})
+	}
+}
+
+// A command of the voice assistant's is no touch: an answer's entities stay as they are.
+func TestAnAssistantsCommandIsNoTouch(t *testing.T) {
+	r, c, _, call := assistantRig(t)
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Entities: []string{"light.example"}})
+	call()
+	err := c.AnswerCall(ctx(t), addonapi.AnswerCall{Ask: 1, Entity: "light.example", Action: "turn_on"})
+	if code(err) != addonapi.CodeBusy {
+		t.Errorf("answer.call: %v, want busy", err)
+	}
+}
+
+// An answer after the assistant's command, in the same turn, opens an answer's page and takes no panel
+// from the command.
+func TestAnAnswerAfterTheAssistantsCommand(t *testing.T) {
+	r, c, k, call := assistantRig(t)
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
+	call()
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Voice: true, Entities: []string{"light.example"}})
+	if err := c.OpenScreen(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if open, answer := k.count("open meals"), k.count("open-answer meals"); open != 0 || answer != 1 {
+		t.Errorf("opened %d times as a page and %d as an answer's", open, answer)
+	}
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+	if _, err := c.PanelTake(ctx(t)); err != nil {
+		t.Errorf("panel.take: %v", err)
+	}
+}
