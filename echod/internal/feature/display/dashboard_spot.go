@@ -143,6 +143,7 @@ func (d *Display) dashSceneSpot(s *roundScene) {
 	}
 	if want && mode == config.DashboardDrawn {
 		s.drawn = f.Drawn(spotDashArea.Dx())
+		s.picFx = pageFx(s.drawn, s.weather, s.now)
 		d.mu.Lock()
 		if path := f.ActivePath(); path != d.dashScrollFor {
 			d.dashScroll, d.dashScrollFor = 0, path
@@ -265,6 +266,7 @@ func (r *roundRenderer) dashFace(s roundScene) {
 	if s.dashMode == config.DashboardDrawn {
 		r.dashPage(s.drawn, s.dashScroll, s.dashAdjust, spotDashArea, "", "")
 		r.pressTile(r.palette(s.drawn.Theme))
+		r.picturesSettle(r.press.on)
 		return
 	}
 	v := s.dash

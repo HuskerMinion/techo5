@@ -2391,6 +2391,8 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // Home Assistant connecting moves it on by itself
 	case s.showDash && !s.menuOpen && s.rooms.sliding(now):
 		return roomSlideFrame // a big tile or a row of small ones sliding into place
+	case s.showDash && !s.menuOpen && d.r.picSky.moving:
+		return skyPace(artFxFrame, time.Since(began)) // the weather over a picture on it
 	case s.showDash && !s.menuOpen:
 		return time.Second // what arrives for it wakes the loop itself
 	case d.r.artDrawn:

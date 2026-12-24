@@ -106,6 +106,7 @@ type scene struct {
 	dash        dashboard.View
 	dashKbd     dashKeyboard // the keyboard over the streamed page, while a field on it has focus
 	drawn       dashboard.Drawn
+	picFx       skyFx // the weather over its pictures that ask for it (picture_weather.go)
 	dashScroll  int
 	dashAdjust  dashAdjusting         // a level a finger is sliding
 	dashTiles   string                // the Dashboard tiles setting: "", "large" or "fill"
@@ -792,6 +793,8 @@ func (r *renderer) draw(s scene) {
 	r.callBarNext, r.hangNext = image.Rectangle{}, image.Rectangle{}
 	defer r.publishCallBar()
 	r.customKept = r.keptCustom(s)
+	r.picSky.begin(s.picFx, s.now)
+	defer r.picturesEnd()
 	defer r.streamingDot(s)  // over everything, the update overlay included: deferred first, drawn last
 	defer r.updateOverlay(s) // Draw update overlay at the end of frame using defer
 	r.skyLast, r.skyKept, r.plainDrawn = false, false, false

@@ -94,6 +94,7 @@ type roundScene struct {
 	dashMode   config.DashboardMode
 	dash       dashboard.View
 	drawn      dashboard.Drawn
+	picFx      skyFx // the weather over its pictures that ask for it (picture_weather.go)
 	dashScroll int
 	dashAdjust dashAdjusting
 	rooms      roomsView
@@ -415,6 +416,8 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue_spot.go)
+	r.picSky.begin(s.picFx, s.now)
+	defer r.picturesEnd()
 	// Where an add-on's page, face or card was is nothing to tap once something else is drawn there.
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)
 	faceDrawn := false

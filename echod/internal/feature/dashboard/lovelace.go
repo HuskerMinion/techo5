@@ -439,7 +439,8 @@ func (c *compiler) cardItself(card raw) node {
 			w.wide = true
 			// No band with its title across the foot, either: that is where its buttons may be.
 			c.need.pictures = append(c.need.pictures, w)
-			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil)}
+			weather, _ := card["techo5_weather"].(bool) // TECHO5's own option: Home Assistant leaves it alone
+			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather}
 		}
 		c.need.pictures = append(c.need.pictures, w)
 		name := str(card, "title")
@@ -1033,11 +1034,12 @@ type pictureNode struct {
 	name     string
 	tap      *Action
 	elements []element // a picture-elements card's
+	weather  bool      // and its asking for the weather over the picture
 }
 
 func (p pictureNode) picture(l look) Picture {
 	sh := l.pictures[p.want.key()]
-	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap}
+	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather}
 	if sh.img == nil {
 		pic.Shape = sh.size
 	}
