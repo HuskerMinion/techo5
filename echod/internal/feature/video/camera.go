@@ -348,10 +348,16 @@ func cameraRTSPArgs(addr string, w, h int, filter string) []string {
 }
 
 // cameraSoundRTSPArgs reads a camera's sound straight from its RTSP address: the audio track alone, the
-// camera not asked for its picture at all, as the speaker's samples.
-func cameraSoundRTSPArgs(addr string) []string {
+// camera not asked for its picture at all, as the speaker's samples. With picture the camera is asked
+// for both, and the picture is thrown away undecoded: a Tapo C220 takes a request for the sound alone
+// and then sends nothing (#1125).
+func cameraSoundRTSPArgs(addr string, picture bool) []string {
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error"}
-	a = append(a, rtspInput("audio")...)
+	tracks := "audio"
+	if picture {
+		tracks = "video+audio"
+	}
+	a = append(a, rtspInput(tracks)...)
 	a = append(a, "-i", addr,
 		"-map", "0:a:0", "-vn", "-sn", "-dn",
 		"-af", "aresample="+strconv.Itoa(soundRate)+":async=1",
@@ -406,8 +412,9 @@ func openCameraRTSP(ctx context.Context, addr, user, pass string, w, h int, filt
 }
 
 // OpenCameraSoundRTSP starts decoding a camera's sound from its RTSP address, for the speaker, where the
-// decoder reads RTSP and the fence holds; ctx ending, or Close, ends it.
-func OpenCameraSoundRTSP(ctx context.Context, addr, user, pass string) (io.ReadCloser, error) {
+// decoder reads RTSP and the fence holds; ctx ending, or Close, ends it. With picture the camera is asked
+// for its picture too, for one that sends no sound without it.
+func OpenCameraSoundRTSP(ctx context.Context, addr, user, pass string, picture bool) (io.ReadCloser, error) {
 	if !Installed() || !CanRTSP() {
 		return nil, errors.New("video: this image's decoder does not read RTSP")
 	}
@@ -418,7 +425,7 @@ func OpenCameraSoundRTSP(ctx context.Context, addr, user, pass string) (io.ReadC
 	if err != nil {
 		return nil, err
 	}
-	d, err := start(ctx, cameraSoundRTSPArgs(u), true, false)
+	d, err := start(ctx, cameraSoundRTSPArgs(u, picture), true, false)
 	if err != nil {
 		return nil, err
 	}
