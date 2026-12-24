@@ -35,7 +35,7 @@ func TestA49SpotInstallIsUnaffectedByThePair(t *testing.T) {
 		t.Fatalf("a kernel was prepared on a 4.9 Spot: %q", *r.kernel)
 	}
 	// From a 6.18 slot a 4.9 Spot installs nothing.
-	if err := pairInstallOK("618", "arm-spot"); err == nil || !strings.Contains(err.Error(), "not a 2nd gen Show 5 or an Echo Spot") {
+	if err := pairInstallOK("618", "arm-spot"); err == nil || !strings.Contains(err.Error(), "not a Show 5 or an Echo Spot") {
 		t.Fatalf("pairInstallOK on a 4.9 Spot: %v", err)
 	}
 }

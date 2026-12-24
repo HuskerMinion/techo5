@@ -158,9 +158,17 @@ emmc_parts() {
 	echo "${ep_o# }"
 }
 
+# pin_report early|late: the pin report lines of a trial kernel (CONFIG_TECHO5_PIN_REPORT: GPIO34, GPIO35
+# and the SYM827) into the trial log. Nothing where the kernel has none.
+pin_report() {
+	dmesg 2>/dev/null | grep -a "techo5-pins: $1 " | grep -av 'mt8163-a1-trial' | sed 's/^[^]]*] //' |
+		while read -r pr_line; do log "$pr_line"; done
+}
+
 (umask 077; : > /run/trial.log)
 beat
 stage init
+pin_report early
 
 # Heartbeat-gated hardware watchdog feeder: holds /dev/watchdog open (31 s hardware timeout
 # on mtk-wdt, mtk_wdt.nowayout=1) and writes a keepalive byte every 5 s ONLY while PID 1
@@ -312,6 +320,40 @@ if [ "$IS_SHOW" = 1 ]; then
 	DATA_DEV=/dev/mmcblk0p16
 	TRIAL_LOG=/data/techo5-linux/mainline-a3-$SHOW_BOARD-trial.log
 fi
+
+# stage_fpga BOARD DATADIR FWDIR: the microphone FPGA's program (Amazon's, from its GPL kernel tarball,
+# built into the 4.9 kernel there) linked into the firmware view. Boot images carry no firmware, so it is
+# staged on the unit beforehand and used only if it matches the pinned hash; without it the capture test
+# reports it missing. Each Show has its own program: the name is its device tree's firmware-name, the hash
+# the one extract_fpga.py pins (test_sysinit.py holds them together; sysinit-lib.sh is only in a system
+# mode ramdisk, so it cannot be the source here). A board without one is refused.
+stage_fpga() {
+	case "$1" in
+	cronos)
+		FPGA_NAME=i2s_to_spi_4ch_v208.bin
+		FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+		;;
+	checkers)
+		FPGA_NAME=i2s_to_spi_4ch_v193.bin
+		FPGA_SHA=d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145
+		;;
+	crown)
+		FPGA_NAME=i2s_to_spi_6ch_v183.bin
+		FPGA_SHA=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+		;;
+	*)
+		log "WARN: no FPGA program pinned for board '$1'; none staged"
+		return 1
+		;;
+	esac
+	if [ -f "$2/$FPGA_NAME" ]; then
+		if [ "$(sha256sum "$2/$FPGA_NAME" 2>/dev/null | cut -d' ' -f1)" = "$FPGA_SHA" ]; then
+			ln -sf "$2/$FPGA_NAME" "$3/$FPGA_NAME" 2>/dev/null
+		else
+			log "WARN: $2/$FPGA_NAME does not match the pinned hash; not used"
+		fi
+	fi
+}
 
 # Print the /dev node of the one partition whose GPT name is $1 (nothing if none or several).
 part_by_name() {
@@ -569,6 +611,8 @@ write_trial_report() {
 			echo "input_devices: $(grep -E '^(N: Name=|H: Handlers=)' /proc/bus/input/devices 2>/dev/null | tr '\n' '; ')"
 			echo "hci_devices: $(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')"
 		fi
+		echo "--- pins (GPIO34, GPIO35, SYM827; trial kernels that report them) ---"
+		dmesg 2>/dev/null | grep -a 'techo5-pins: ' | grep -av 'mt8163-a1-trial'
 		echo "--- meminfo ---"
 		head -5 /proc/meminfo 2>/dev/null
 		echo "--- mounts ---"
@@ -826,9 +870,45 @@ hold() {
 
 CHROOT_MOUNTS=""
 SYS_PID=""
+
+# The checkers speaker trial (bench image; RT5616 and an amplifier on GPIO35), and no other trial or board.
+checkers_spk_trial() { [ -f /speaker-trial ] && [ "$(cat /board 2>/dev/null)" = checkers ]; }
+
+# Run a command in the background and wait 3 s for it at most, so nothing here can delay the reboot.
+spk_bounded() {
+	"$@" >/dev/null 2>&1 &
+	sb_p=$!
+	sb_n=0
+	while kill -0 "$sb_p" 2>/dev/null; do
+		if [ "$sb_n" -ge 30 ]; then
+			kill -9 "$sb_p" 2>/dev/null
+			break
+		fi
+		sleep 0.1
+		sb_n=$((sb_n + 1))
+	done
+}
+
+# Leaving the checkers speaker trial: the amplifier off. The control is the reverse of its name, "On" is OFF.
+spk_amp_off() { spk_bounded chroot /rootfs amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; }
+
+# TERM, so speaker-check runs its own cleanup: the kill pass below is SIGKILL, which it cannot catch.
+spk_term() {
+	for st_p in /proc/[0-9]*; do
+		case "$(tr '\0' ' ' < "$st_p/cmdline" 2>/dev/null)" in
+		*"/run/speaker-check "*) kill -TERM "${st_p#/proc/}" 2>/dev/null ;;
+		esac
+	done
+}
+
 cleanup_and_reboot() {
 	reason=$1
 	log "$reason"
+	# Before anything slow (the boot slot sum, the report): a tone may be playing.
+	if checkers_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
+		spk_amp_off
+		spk_bounded spk_term
+	fi
 	if [ "${TRIAL_IN_BOOT:-0}" = 1 ]; then
 		# Never reboot a Show into the trial image: the slot must verify as the original.
 		restore_boot_slot || true
@@ -869,6 +949,10 @@ cleanup_and_reboot() {
 		case "$r" in /rootfs*|/store*|/data*) kill -9 "$pid" 2>/dev/null || true ;; esac
 	done
 	sleep 1
+	# Again, now that nothing is left to turn it back on. /rootfs is still mounted.
+	if checkers_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
+		spk_amp_off
+	fi
 	for m in $CHROOT_MOUNTS; do
 		timeout 5 umount "/rootfs/$m" 2>/dev/null || umount -l "/rootfs/$m" 2>/dev/null || true
 	done
@@ -1020,19 +1104,26 @@ peripheral_report() {
 	log "periph $1 kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'jsa1|goodix|gpio-privacy|amazon-gating|gpio-keys' | tail -6 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
 }
 
-# Camera probe (bench image on cronos; read-only). Loads SENINF, the OV02B10 sensor driver and the
-# CAM capture driver once, at one timed hook, then logs what the kernel found: the module result,
+# Camera probe (bench image on cronos and checkers; read-only). Loads SENINF, the board's sensor driver
+# (cronos OV02B10 at 0x3c, checkers OV9734 at 0x36) and the CAM capture driver once, at one timed hook, then logs what the kernel found: the module result,
 # the sensor's I2C binding, its chip ID line, the media/video device names and the privacy latch.
 # The sensor driver reads its chip ID at probe (power on, read, power off) unless the mute latch is
 # engaged, and says so. Nothing here opens a video node, sets a format or streams, and nothing is
 # written to flash. A fault in a camera module boots the restored 4.9, like the display chain.
+CAM_SENSOR=ov02b10
+CAM_ADDR=003c
 CAM_MODS="mt8163_seninf ov02b10 mt8163_cam"
+if [ "$SHOW_BOARD" = checkers ]; then
+	CAM_SENSOR=ov9734
+	CAM_ADDR=0036
+	CAM_MODS="mt8163_seninf ov9734 mt8163_cam"
+fi
 CAM_LOADED=0
 camera_probe() {
 	[ "$CAM_LOADED" = 0 ] || return 0
 	CAM_LOADED=1
 	[ -f "/lib/modules/$(uname -r)/modules.dep" ] || return 0
-	grep -q 'ov02b10' "/lib/modules/$(uname -r)/modules.dep" 2>/dev/null || return 0
+	grep -q "$CAM_SENSOR" "/lib/modules/$(uname -r)/modules.dep" 2>/dev/null || return 0
 	(
 		cm_ok=""
 		cm_bad=""
@@ -1046,7 +1137,7 @@ camera_probe() {
 		sleep 3
 		log "camera modules loaded:${cm_ok:- none}${cm_bad:+; FAILED:$cm_bad}"
 		cm_i2c=""
-		for d in /sys/bus/i2c/devices/*-003c; do
+		for d in /sys/bus/i2c/devices/*-"$CAM_ADDR"; do
 			[ -e "$d" ] || continue
 			cm_i2c="$cm_i2c $(basename "$d"):$(cat "$d/name" 2>/dev/null)/$([ -e "$d/driver" ] && basename "$(readlink "$d/driver")" || echo unbound)"
 		done
@@ -1063,14 +1154,15 @@ camera_probe() {
 		done
 		log "camera media:${cm_med:- none}; v4l:${cm_vid:- none}; nodes: $(cd /dev 2>/dev/null && echo media* video* v4l-subdev* | tr -s ' ' | cut -c1-120)"
 		log "camera privacy: gpio-privacy=$(cat /sys/devices/platform/gpio-privacy/state 2>/dev/null) amazon-gating=$(cat /sys/devices/platform/amazon-gating/state 2>/dev/null)"
-		log "camera kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'ov02b10|seninf|mt8163[-_]cam|privacy latch|imgsys|larb' | tail -8 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+		log "camera kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'ov02b10|ov9734|seninf|mt8163[-_]cam|privacy latch|imgsys|larb' | tail -8 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
 	) &
 }
 
 # Speaker trials (NOTES-CRONOS-SPEAKER.md; only with /speaker-trial in the ramdisk). Bench mode (S1, S2): run
 # from audio_load. System mode (S3): run before boot.sh, and the full system starts only if the state is "ok",
 # so the daemon never meets the amplifier at its power-on defaults; the daemon then sets its own level, read
-# back (echod amp_cronos618.go). The card keeps its playback link (the trial DTB keeps
+# back (echod amp_cronos618.go). checkers (RT5616 and an amplifier on GPIO35) has its own speaker trial, bench
+# mode only: checkers_spk_prepare and checkers_spk_levels below. On cronos the card keeps its playback link (the trial DTB keeps
 # amzn,dac-codec), so it waits for the MAX98396 driver; this loads it by insmod from /lib/speaker (outside
 # the modules tree: nothing else can load it) and, as soon as the card is up, puts the amplifier at its
 # minimum and reads it back: Digital Volume 0 (-63.5 dB: the ALSA control is inverted against register
@@ -1078,8 +1170,36 @@ camera_probe() {
 # a playback stream) stays off: S1 cannot make sound. /run/speaker-state ends "ok" only if every value read
 # back as set and no amplifier reset followed the writes; anything else is "refused".
 SPK_CARD=mt8163cronos
+checkers_spk_prepare() {
+	for sp_m in snd-soc-rl6231 snd-soc-rt5616 techo5-spk-probe; do
+		insmod "/lib/speaker/$sp_m.ko" 2>/run/speaker-insmod.err && continue
+		log "speaker: insmod $sp_m failed: $(head -c 120 /run/speaker-insmod.err); no speaker trial"
+		echo refused > /run/speaker-state
+		return 0
+	done
+	(umask 077; cp /lib/speaker/speaker-check /run/speaker-check
+	cp /lib/speaker/speaker-tone.raw /lib/speaker/speaker-tone.sha256 /run/)
+	log "speaker: RT5616 and probe modules loaded"
+}
+
+# The amplifier off first, then everything at its minimum, read back from the chip (speaker-check silent, S1).
+checkers_spk_levels() {
+	sp_i=0
+	while ! grep -q 'mt8163checkers' /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
+		beat
+		sleep 1
+		sp_i=$((sp_i + 1))
+	done
+	beat
+	if timeout 60 chroot /rootfs sh /run/speaker-check silent > /run/speaker-silent.log 2>&1; then sp_state=ok; else sp_state=refused; fi
+	while IFS= read -r sp_l; do log "speaker: $(printf '%s' "$sp_l" | cut -c1-420)"; done < /run/speaker-silent.log
+	echo "$sp_state" > /run/speaker-state
+	log "speaker: state $sp_state"
+}
+
 speaker_prepare() {
 	[ -f /speaker-trial ] || return 0
+	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_prepare; return 0; fi
 	# The board's own revision, from the DTB the bootloader picked for it: only v4.3 has the MAX98396
 	# amplifier node. No unit's idme value is written into this script.
 	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null; then
@@ -1104,6 +1224,7 @@ spk_ctl() {
 speaker_levels() {
 	[ -f /speaker-trial ] || return 0
 	[ "$(cat /run/speaker-state 2>/dev/null)" = refused ] && return 0
+	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_levels; return 0; fi
 	sp_i=0
 	while ! grep -q "\[$SPK_CARD" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
 		beat
@@ -1149,7 +1270,8 @@ system_mode_main() {
 		log "REFUSED: system mode: the backup is the trial image (backup_is_trial_image_suspect); bench mode only. Rescue: cold Volume-down + fastboot of the host stock image."
 		return 0
 	fi
-	. /lib/sysinit-lib.sh
+	[ -r /lib/sysinit-lib.sh ] || cleanup_and_reboot "FALLBACK: system mode: no /lib/sysinit-lib.sh in the ramdisk"
+	. /lib/sysinit-lib.sh || cleanup_and_reboot "FALLBACK: system mode: ${SL_WHY:-cannot load /lib/sysinit-lib.sh}"
 	log "SYSTEM MODE: the full system from slot $SL_SLOT_NAME, window ${LIMIT}s (touch /run/stay for more, /run/trial-exit to leave)"
 	start_usb_shell
 	if [ ! -b "$STORE_DEV" ]; then
@@ -1167,7 +1289,7 @@ system_mode_main() {
 	log "system mode: slot $SLOT ro at /rootfs ($(cat /rootfs/etc/techo5-release 2>/dev/null))"
 	mount_data || true
 	sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no MT7668 firmware in the store; Wi-Fi will not start"
-	[ "$SL_FPGA" = ok ] || cleanup_and_reboot "FALLBACK: system mode: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw (install-fpga-fw.sh from the 4.9 system)"
+	[ "$SL_FPGA" = ok ] || cleanup_and_reboot "FALLBACK: system mode: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw ($SL_FPGA_HOW, from the 4.9 system)"
 	beat
 	# Userdata goes to the rootfs's boot.sh (fsck, then read-write). The device is writable again.
 	if [ "$DATA_READY" = 1 ]; then
@@ -1226,6 +1348,7 @@ system_mode_main() {
 		if [ "$sm_t" -ge 60 ] && [ "$sm_pr" != 1 ]; then
 			sm_pr=1
 			( peripheral_report "system-${sm_t}s" ) &
+			pin_report late
 		fi
 		[ "$sm_t" -ge 135 ] && camera_probe
 		if [ $((sm_t - sm_last)) -ge 30 ]; then
@@ -1494,18 +1617,7 @@ if [ "$IS_SHOW" = 1 ]; then
 		echo "RegP2pIfAtProbe 0"
 	} > /run/fw/wifi.cfg
 	chmod 0644 /run/fw/wifi.cfg
-	# The microphone FPGA's program (Amazon's, from its GPL kernel tarball, built into the 4.9
-	# kernel there): boot images carry no firmware, so it is staged on the unit beforehand and
-	# used only if it matches the pinned hash. Without it the capture test reports it missing.
-	FPGA_DATA=/data/techo5-linux/fw/i2s_to_spi_4ch_v208.bin
-	FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
-	if [ -f "$FPGA_DATA" ]; then
-		if [ "$(sha256sum "$FPGA_DATA" 2>/dev/null | cut -d' ' -f1)" = "$FPGA_SHA" ]; then
-			ln -sf "$FPGA_DATA" /run/fw/i2s_to_spi_4ch_v208.bin 2>/dev/null
-		else
-			log "WARN: $FPGA_DATA does not match the pinned hash; not used"
-		fi
-	fi
+	stage_fpga "$SHOW_BOARD" /data/techo5-linux/fw /run/fw
 	printf '%s' /run/fw > /sys/module/firmware_class/parameters/path 2>/dev/null
 	log "staged MT7668 firmware view at /run/fw from $FW_DIR (RegP2pIfAtProbe 0)"
 	beat
@@ -1812,8 +1924,12 @@ if [ -s /data/misc/techo5/ssh/authorized_keys ]; then
 	beat
 	# -F -E: stays in the foreground (run in the background from here) and logs to
 	# /run/dropbear.log, so a refused login shows its reason; the keeper copies new lines to the log.
+	# Checkers speaker trial only: -K ends a session over a dead link, so that with ssh -t speaker-check
+	# gets a HUP instead of stepping on with nobody watching.
+	DB_KEEP=""
+	if checkers_spk_trial; then DB_KEEP="-K 15"; fi
 	# shellcheck disable=SC2086
-	chroot /rootfs dropbear -F -E -s -p 22 $DB_KEYS -P /run/dropbear.pid >/run/dropbear.log 2>&1 &
+	chroot /rootfs dropbear -F -E -s -p 22 $DB_KEEP $DB_KEYS -P /run/dropbear.pid >/run/dropbear.log 2>&1 &
 	DB_PID=$!
 	n=0
 	while [ "$n" -lt 10 ]; do
@@ -2182,7 +2298,7 @@ while true; do
 	fi
 	# In the background: a sysfs read on a wedged DRM driver must not hold PID 1 (review).
 	[ "$elapsed" = 15 ] && ( display_report "${elapsed}s" ) &
-	[ "$elapsed" = 30 ] && ( vproc_report idle ) &
+	[ "$elapsed" = 30 ] && ( pin_report late; vproc_report idle ) &
 	[ "$elapsed" = 60 ] && ( cpu_burst ) &
 	[ "$elapsed" = 120 ] && ( vproc_report 120s ) &
 	[ "$elapsed" = 30 ] && audio_load

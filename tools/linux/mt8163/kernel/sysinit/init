@@ -1,8 +1,8 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: MIT
 #
-# TECHO5 release init for the Echo Show 5 2nd gen (cronos) and the Echo Spot 1st gen (rook) on Linux 6.18
-# (MT8163). The ramdisk's /board says which (build.sh writes it), and the device tree must agree.
+# TECHO5 release init for the Echo Show 5 2nd gen (cronos), the Echo Show 5 1st gen (checkers) and the
+# Echo Spot 1st gen (rook) on Linux 6.18 (MT8163). The ramdisk's /board says which (build.sh writes it), and the device tree must agree.
 #
 # PID 1 from the initramfs in the boot partition. It boots the full TECHO5 system from the 6.18 rootfs pair on
 # the store, /store/slots/618 and 618b (/store/active618 names the one to boot), and nothing else:
@@ -16,7 +16,7 @@
 #      has them as modules) are loaded from the slot's tree; on the Spot, whose Wi-Fi and Bluetooth are
 #      built in and probe before that view exists, the radios get their nudge (sl_rook_radios);
 #   5. mounts are moved into the slot, the watchdog is handed to busybox's daemon, switch_root.
-# On cronos, Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded
+# On cronos and checkers, Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded
 # by the rootfs's boot.sh from the slot's module tree (techo5-lib.sh t5_wifi_up, t5_bt_up). The Spot's kernel
 # has no modules.
 #
@@ -100,13 +100,15 @@ fail() {
 	while true; do sleep 60; done
 }
 
-. /lib/sysinit-lib.sh
+# It refuses a board it has no values for. The file is tested for first: a "." that finds none ends the shell.
+[ -r /lib/sysinit-lib.sh ] || fail "no /lib/sysinit-lib.sh in the ramdisk"
+. /lib/sysinit-lib.sh || fail "${SL_WHY:-cannot load /lib/sysinit-lib.sh}"
 
 # Board check: the image says what it is built for; the device tree must agree.
 BAKED_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
 case "$BAKED_BOARD" in
-cronos|rook) ;;
-*) fail "this init is for cronos or rook (image says: ${BAKED_BOARD:-nothing})" ;;
+cronos|checkers|rook) ;;
+*) fail "this init is for cronos, checkers or rook (image says: ${BAKED_BOARD:-nothing})" ;;
 esac
 grep -aq "amazon,$BAKED_BOARD" /proc/device-tree/compatible 2>/dev/null ||
 	fail "the device tree is not a $BAKED_BOARD: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)"
@@ -148,7 +150,7 @@ else
 	log "WARN: userdata did not mount read-only; no FPGA program"
 fi
 beat
-if [ "$BAKED_BOARD" = rook ]; then FW_NAME=BCM43569A2; FPGA_HOW="install-fpga-fw.sh --board rook"; else FW_NAME=MT7668; FPGA_HOW=install-fpga-fw.sh; fi
+if [ "$BAKED_BOARD" = rook ]; then FW_NAME=BCM43569A2; else FW_NAME=MT7668; fi
 sl_stage_fw "$SL_SLOT_DIR" || log "WARN: no $FW_NAME firmware in the store; Wi-Fi will not start"
 [ "$DATA_UP" = 1 ] && umount /data 2>/dev/null
 blockdev --setrw "$DATA_DEV" 2>/dev/null
@@ -163,7 +165,7 @@ fi
 mkdir -p /run/techo5
 if [ "$SL_FPGA" != ok ]; then
 	echo "$SL_FPGA" > /run/techo5/no-fpga
-	log "WARN: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw ($FPGA_HOW, from the 4.9 system); microphones will not work"
+	log "WARN: mic FPGA program is $SL_FPGA in /data/techo5-linux/fw ($SL_FPGA_HOW, from the 4.9 system); microphones will not work"
 fi
 beat
 

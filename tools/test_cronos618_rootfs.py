@@ -153,7 +153,7 @@ T5_SYS_BT={td}/nosys
 
     def test_other_boards_untouched(self):
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        self.assertIn('if [ "$board" = cronos618 ]; then', dep)
+        self.assertIn('if [ "$board" = cronos618 ] || [ "$board" = checkers618 ]; then', dep)
         # the wireless-regdb license directory only stays in a cronos618 image
         self.assertRegex(dep, r'else\n\trm -rf "\$STAGE/overlay/usr/share/licenses/wireless-regdb"\nfi')
         # the 4.9 Shows have no overlay: no board, so the kbase GPU branch still runs for them
@@ -178,11 +178,11 @@ class KernelInRootfs(unittest.TestCase):
 
     def test_deploy_carries_boot_cronos_img_for_this_board_only(self):
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        self.assertIn("athena|skylight|thinksmart|cronos618|rook618) ;;", dep)
+        self.assertIn("athena|skylight|thinksmart|cronos618|checkers618|rook618) ;;", dep)
         # the 6.18 boards (cronos618, and rook618 since S6) carry boot-<board>.img: cronos for cronos618
-        self.assertIn('if [ "$kboard" = cronos618 ] || [ "$kboard" = rook618 ]; then', dep)
+        self.assertIn('if [ "$kboard" = cronos618 ] || [ "$kboard" = checkers618 ] || [ "$kboard" = rook618 ]; then', dep)
         self.assertIn('kname=${kboard%618}', dep)
-        self.assertIn('if [ "$kboard" = cronos618 ]; then ktgz=$MODULES_TGZ kvar=MODULES_TGZ;', dep)
+        self.assertIn('cronos618|checkers618) ktgz=$MODULES_TGZ kvar=MODULES_TGZ ;;', dep)
         # the 6.18 image is checked as a released image with the release init, and against a hardening baseline
         # (run on a synthetic image for both boards in test_rook618_rootfs.py)
         self.assertIn('--board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json"', dep)
@@ -298,9 +298,9 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertRegex(m.group(1), r"modprobe mtk-vcodec-legacy [^\n]*\|\| log")  # not fatal either
         # after the vendor tree is in the store, whose lib/ the adoption reads
         self.assertGreater(m.start(), boot.index("vendor tree: /vendor is the store's"))
-        # no other board names it
+        # only the two Show 5s on 6.18 name it
         for p in LINUX.glob("*/overlay/etc/techo5/device.conf"):
-            if "cronos618" not in str(p):
+            if p.parts[-5] not in ("cronos618", "checkers618"):
                 self.assertNotIn("VENDOR_VDEC_STORE", p.read_text(), p)
 
     def test_module_is_in_the_tree_modprobe_indexes(self):
@@ -318,7 +318,7 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertIn("techo5-vdec:x:%s:'" % m.group(2), mk)
         self.assertNotIn("techo5-vdec", re.search(r"inet:.*", mk).group(0))  # no network group
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        d = re.search(r'if \[ "\$board" = cronos618 \]; then\n\tV=\$ROOT/bin/techo5-vdec-arm\n(.*?)\nfi\n', dep, re.S)
+        d = re.search(r'if \[ "\$board" = cronos618 \] \|\| \[ "\$board" = checkers618 \]; then\n\tV=\$ROOT/bin/techo5-vdec-arm\n(.*?)\nfi\n', dep, re.S)
         self.assertIsNotNone(d, "the vdec branch of deploy-rootfs.sh moved")
         self.assertIn('cp "$V" "$STAGE/bin/techo5-vdec"', d.group(1))
         self.assertIn("-j18 -N2", d.group(1))  # checked to be an ELF32 for ARM, static

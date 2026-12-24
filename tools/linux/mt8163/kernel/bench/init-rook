@@ -787,7 +787,8 @@ rook_system_main() {
 	DATA_READY=0
 	DATA_RW=0
 	[ "$MISC_OK" = 1 ] || cleanup_and_reboot "FALLBACK: MISC BCB clear or verification failed"
-	. /lib/sysinit-lib.sh
+	[ -r /lib/sysinit-lib.sh ] || cleanup_and_reboot "FALLBACK: system mode: no /lib/sysinit-lib.sh in the ramdisk"
+	. /lib/sysinit-lib.sh || cleanup_and_reboot "FALLBACK: system mode: ${SL_WHY:-cannot load /lib/sysinit-lib.sh}"
 	log "SYSTEM MODE: the full system from $SL_SLOT_DIR, window ${LIMIT}s (touch /run/stay for more, /run/trial-exit or /run/return to leave)"
 	start_usb_console
 	sm_sys=$(sl_part_by_name system)

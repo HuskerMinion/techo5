@@ -16,12 +16,12 @@ import (
 // before it opens (f.open), and the playback stream in f, the card's own rate and sample width.
 // openDevice also says whether it found the 2nd gen Show 5's mainline card (mt8163cronos), whose
 // playback front end is found by name and needs no DRAM hold. The Echo Spot's 6.18 card (mt8163rook)
-// is found the same way and needs no hold either, but its codec is set up as on 4.9, so it is not
-// reported as that card.
+// and the 1st gen Show 5's (mt8163checkers) are found the same way and need no hold either, but their
+// codecs are set up as on 4.9, so they are not reported as that card.
 func openDevice(f cardFormat) (playback, *alsa.Mixer, *os.File, bool, error) {
 	card, device, holdPath := Card, PlaybackDevice, DRAMHold
 	mainline := false
-	if id, onMainline := namedPlaybackCard(layout.Board, layout.CronosMainline(), layout.SpotMainline()); id != "" {
+	if id, onMainline := namedPlaybackCard(layout.Board, layout.CronosMainline(), layout.CheckersMainline(), layout.SpotMainline()); id != "" {
 		c, d, found, err := alsa.FindPCM(id, "MultiMedia1_Playback", false)
 		switch pick := namedPlayback(onMainline, found, err); pick {
 		case playNone:

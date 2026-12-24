@@ -10,24 +10,27 @@ import (
 )
 
 func TestKernelPathsByBoard(t *testing.T) {
-	if p, err := kernelPaths(false, false, true, false); err != nil || p.Board != kernel.Cronos || p.Shipped != kernel.CronosDefault.Shipped {
+	if p, err := kernelPaths(false, false, true, false, false); err != nil || p.Board != kernel.Cronos || p.Shipped != kernel.CronosDefault.Shipped {
 		t.Fatalf("cronos: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(false, false, false, true); err != nil || p.Board != kernel.Rook || p.Shipped != kernel.RookDefault.Shipped {
+	if p, err := kernelPaths(false, false, false, true, false); err != nil || p.Board != kernel.Rook || p.Shipped != kernel.RookDefault.Shipped {
 		t.Fatalf("rook: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(true, false, false, false); err != nil || p.Board != kernel.Athena {
+	if p, err := kernelPaths(true, false, false, false, false); err != nil || p.Board != kernel.Athena {
 		t.Fatalf("athena: %v, %v", p, err)
 	}
-	if p, err := kernelPaths(false, true, false, false); err != nil || p.Board != kernel.Skylight {
+	if p, err := kernelPaths(false, true, false, false, false); err != nil || p.Board != kernel.Skylight {
 		t.Fatalf("skylight: %v, %v", p, err)
 	}
-	if _, err := kernelPaths(false, false, false, false); err == nil {
+	if p, err := kernelPaths(false, false, false, false, true); err != nil || p.Board != kernel.Checkers || p.Shipped != kernel.CheckersDefault.Shipped || p.Board.Partition() != "boot" {
+		t.Fatalf("checkers: %v, %v", p, err)
+	}
+	if _, err := kernelPaths(false, false, false, false, false); err == nil {
 		t.Fatal("a board with no mainline kernel got paths")
 	}
 }
 
-// clear works on a cronos and a Spot back on 4.9, each with its own paths, and no other board.
+// clear works on a Show 5 and a Spot back on 4.9, each with its own paths, and no other board.
 func TestKernelClearPathsByBoard(t *testing.T) {
 	if p, ok := clearPaths("cronos"); !ok || p.Board != kernel.Cronos {
 		t.Fatalf("cronos: %v, %v", p, ok)
@@ -35,7 +38,10 @@ func TestKernelClearPathsByBoard(t *testing.T) {
 	if p, ok := clearPaths("rook"); !ok || p.Board != kernel.Rook || p.Dir != kernel.CronosDefault.Dir {
 		t.Fatalf("rook: %v, %v", p, ok)
 	}
-	for _, b := range []string{"athena", "checkers", "biscuit", ""} {
+	if p, ok := clearPaths("checkers"); !ok || p.Board != kernel.Checkers || p.Dir != kernel.CronosDefault.Dir {
+		t.Fatalf("checkers: %v, %v", p, ok)
+	}
+	for _, b := range []string{"athena", "crown", "biscuit", ""} {
 		if _, ok := clearPaths(b); ok {
 			t.Fatalf("%q got clear paths", b)
 		}

@@ -71,3 +71,33 @@ func TestJSA1214Variants(t *testing.T) {
 		t.Error("zero calibration gave a reading")
 	}
 }
+
+// checkers calibrates at one point: Amazon's lux is counts*400 over the whole alscal value, then the
+// scaler, with CALI_DEFAULT_DATA (2) where the value is out of range. The alscal strings are made up.
+func TestJSA1214OnePoint(t *testing.T) {
+	for _, tc := range []struct {
+		alscal string
+		want   float64
+	}{
+		{"E8030000,capColor=0,scaler=100", 400},    // 1000 counts over 1000
+		{"E8030000,capColor=0,scaler=150", 600},    // and the scaler
+		{"00000000,capColor=0,scaler=100", 200000}, // no calibration: 2
+		{"00000100,capColor=0,scaler=100", 200000}, // 65536 is out of range: 2
+	} {
+		c, ok := parseJSA1214Cal(tc.alscal, "0")
+		if !ok {
+			t.Fatalf("%q did not parse", tc.alscal)
+		}
+		c.onePoint = true
+		if got, ok := c.lux(1000, 0.03125); !ok || got != tc.want {
+			t.Errorf("%q: %v, %v; want %v", tc.alscal, got, ok, tc.want)
+		}
+	}
+	// The older formula is the same for both boards.
+	c, _ := parseJSA1214Cal("FD020000,capColor=0,scaler=100", "1")
+	two, _ := c.lux(1000, 0.03125)
+	c.onePoint = true
+	if one, _ := c.lux(1000, 0.03125); one != two {
+		t.Errorf("old curve: one point %v, cronos %v", one, two)
+	}
+}

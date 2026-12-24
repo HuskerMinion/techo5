@@ -23,7 +23,14 @@ fi
 
 # Maintenance: while /run/techo5/hold exists the daemon is not started, so the
 # audio devices are free for audioprobe and the like. `rm` it to resume.
-while [ -e /run/techo5/hold ]; do sleep 5; done
+held=
+while [ -e /run/techo5/hold ]; do held=1; sleep 5; done
+# The 1st gen Show 5 on 6.18 (boot.sh): the marker holds every start until a person has lifted the hold, which
+# has just happened. Only after a wait, so a restart of the daemon does not use up a marker made since.
+if [ -n "$held" ] && [ -e /data/techo5-linux/hold-until-lifted ] &&
+	grep -qx 'T5_BOARD=checkers618' /etc/techo5/device.conf 2>/dev/null; then
+	rm -f /data/techo5-linux/hold-until-lifted && sync
+fi
 
 # No network saved: there is no address coming, and the screen is where one is chosen, so the
 # daemon starts now rather than leave the bootloader's logo up for a minute and a half.

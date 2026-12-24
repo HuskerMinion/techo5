@@ -34,10 +34,15 @@
 		stdout-path = "serial0:921600n8";
 	};
 
-	memory@40000000 {
+	/*
+	 * Stock LK finds the memory node by its exact name ("memory") and writes the live DRAM banks
+	 * into it. A node with a unit address is left alone, so the kernel would never see LK's
+	 * carve-outs (BL31, the videolfb scanout buffer). Amazon's checkers trees carry the same
+	 * 512 MiB placeholder.
+	 */
+	memory {
 		device_type = "memory";
-		/* 1 GiB DRAM on checkers; stock LK rewrites actual size at boot. */
-		reg = <0 0x40000000 0 0x40000000>;
+		reg = <0 0x40000000 0 0x20000000>;
 	};
 
 	reserved-memory {
@@ -67,9 +72,16 @@
 		ramoops@44410000 {
 			compatible = "ramoops";
 			reg = <0 0x44410000 0 0xe0000>;
+			no-map;
 			record-size = <0x1000>;
 			console-size = <0x10000>;
 			pmsg-size = <0x10000>;
+		};
+
+		/* Stock minirdump window completes LK's 1 MiB 0x44400000 block. */
+		minirdump@444f0000 {
+			reg = <0 0x444f0000 0 0x10000>;
+			no-map;
 		};
 	};
 
@@ -90,14 +102,16 @@
 			label = "Volume Up";
 			linux,code = <KEY_VOLUMEUP>;
 			gpios = <&pio 36 GPIO_ACTIVE_LOW>;
-			debounce-interval = <20>;
+			debounce-interval = <50>;
+			wakeup-source;
 		};
 
 		key-volume-down {
 			label = "Volume Down";
 			linux,code = <KEY_VOLUMEDOWN>;
 			gpios = <&pio 37 GPIO_ACTIVE_LOW>;
-			debounce-interval = <20>;
+			debounce-interval = <50>;
+			wakeup-source;
 		};
 
 		switch-camera-lens-cover {
@@ -165,8 +179,23 @@
 		clock-output-names = "show_mclk_24m576";
 	};
 
+	/*
+	 * Speaker amplifier enable (GPIO 35): low is ON and high is off, as Amazon's 4.9 has it. This node
+	 * is here to apply the pin's own state early, in every tree: GPIO mode, output high, before the sound
+	 * driver asks for the line. The pin controller cannot hold this state itself: pinctrl-mtk-common sets
+	 * an output level through its gpio_chip, which does not exist yet when it claims its own pins.
+	 */
+	regulator-extamp-off {
+		compatible = "regulator-fixed";
+		regulator-name = "extamp-off-pins";
+		pinctrl-names = "default";
+		pinctrl-0 = <&extamp_off_pins>;
+	};
+
 	sound: sound {
 		compatible = "amzn,mt8163-show-sound";
+		/* ALSA card id "mt8163checkers", the card echod looks for. */
+		model = "mt8163-checkers";
 		pinctrl-names = "default";
 		pinctrl-0 = <&aud_pins_default>;
 		mediatek,platform = <&afe>;
@@ -187,7 +216,7 @@
 &psci {
 	compatible = "arm,psci";
 	method = "smc";
-	cpu_on = <0xc4000003>;
+	cpu_on = <0x84000003>;
 };
 
 &cpu0 {
@@ -244,6 +273,18 @@
 };
 
 &larb2 {
+	status = "okay";
+};
+
+&vdecsys {
+	status = "okay";
+};
+
+&larb1 {
+	status = "okay";
+};
+
+&vcodec {
 	status = "okay";
 };
 
@@ -356,17 +397,29 @@
 	pinctrl-0 = <&i2c1_pins_default>;
 	status = "okay";
 
+	/*
+	 * Vproc, as on cronos. Our tree runs from VSEL1 (suspend-voltage-selector 0 here: sleep register
+	 * VSEL0), so GPIO34 is hogged high in &pio below. The hog sets level and direction only; the pin
+	 * state here puts the pin in GPIO mode before the driver probes (never on &pio itself). Amazon's 4.9 sym827-regulator.c (the same file for
+	 * both Shows; checkers.dtsi: vsel-gpio = <&pio 34 0>) does that only for some chip versions:
+	 * sym827_hw_component_detect drives the pin high and uses VSEL1 for a nonzero DIE_ID, or for DIE_ID 0
+	 * with DIE_REV 0, and leaves VSEL alone for DIE_ID 0 with another DIE_REV. Our tree needs DIE_ID 1
+	 * and DIE_REV 12, checked on 4.9 before the first 6.18 start. The range is Amazon's OPP range
+	 * (mt_cpufreq.c): nothing below 1.15 V, nothing above 1.30 V.
+	 */
 	sym827_vproc: regulator@60 {
 		compatible = "silergy,sym827";
 		reg = <0x60>;
-		fcs,suspend-voltage-selector = <1>;
+		fcs,suspend-voltage-selector = <0>;
 		regulator-name = "sym827-vproc";
-		regulator-min-microvolt = <600000>;
-		regulator-max-microvolt = <1387500>;
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1300000>;
 		regulator-enable-ramp-delay = <400>;
 		regulator-ramp-delay = <8000>;
 		regulator-always-on;
 		regulator-boot-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sym827_vsel_pins>;
 	};
 };
 
@@ -381,6 +434,8 @@
 		reg = <0x1b>;
 		clocks = <&show_mclk_24m576>;
 		clock-names = "mclk";
+		/* Amazon's hw_mode = <1>: differential line-out, -6 dB per DAC into the mixer while it plays. */
+		amzn,differential-lineout;
 	};
 
 	/*
@@ -431,15 +486,17 @@
 		reg = <0>;
 		spi-max-frequency = <50000000>;
 		amzn,num-channels = <4>;
-		firmware-name = "i2s_to_spi_4ch_v208.bin";
-		amzn,fallback-firmware-name = "i2s_to_spi_4ch_v193.bin";
+		/* The one program Amazon builds into the checkers kernel; v208 is cronos's, for another part. */
+		firmware-name = "i2s_to_spi_4ch_v193.bin";
 		reset-gpios = <&pio 51 GPIO_ACTIVE_HIGH>;
 		vcamaf-supply = <&mt6323_vcamaf_reg>;
 		vgp3-supply = <&mt6323_vcn18_reg>;
-		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk";
+		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk",
+				"i2s-mclk-off";
 		pinctrl-0 = <&aud_pins_i2s1_mode0>;
 		pinctrl-1 = <&aud_pins_i2s1_mode1>;
 		pinctrl-2 = <&aud_pins_i2s_mclk>;
+		pinctrl-3 = <&aud_pins_i2s_mclk_off>;
 	};
 };
 
@@ -512,10 +569,12 @@
 	resets = <&infracfg MT8163_INFRA_RST0_MSDC2>;
 	reset-names = "hrst";
 	bus-width = <4>;
-	max-frequency = <200000000>;
+	/*
+	 * MT7668 at SDIO high speed (50 MHz, no tuning), as on cronos: at SDR104 the first CMD53
+	 * read failed there with a data CRC error under 6.18 (cronos trial 3).
+	 */
+	max-frequency = <50000000>;
 	cap-sd-highspeed;
-	sd-uhs-sdr50;
-	sd-uhs-sdr104;
 	cap-sdio-irq;
 	keep-power-in-suspend;
 	enable-sdio-wakeup;
@@ -527,6 +586,20 @@
 	assigned-clocks = <&topckgen CLK_TOP_MSDC30_2_SEL>;
 	assigned-clock-parents = <&topckgen CLK_TOP_MSDCPLL_D2>;
 	status = "okay";
+};
+
+/*
+ * As on the Echo Spot (try 5): TOPRGU runs as a plain single-stage reset timer (no bark
+ * interrupt, so a frozen kernel is reset at the first expiry), and the PMIC key block stays
+ * off: the Show's buttons are GPIO keys, and a PWRKEY/HOMEKEY long press must not be able to
+ * request a PMIC hard reset.
+ */
+&watchdog {
+	/delete-property/ interrupts;
+};
+
+&mt6323keys {
+	status = "disabled";
 };
 
 /* Critical and boot-on MT6323 PMIC rails matching stock checkers.dtsi + checkers_pvt.dts. */
@@ -689,12 +762,39 @@
 };
 
 &pio {
+	/*
+	 * Speaker amplifier held off in trial images only. Disabled here, where the sound driver drives the
+	 * line (extamp-gpios). pack.py --trial-dt takes extamp-gpios away and turns this hog on.
+	 */
+	extamp-off-hog {
+		gpio-hog;
+		gpios = <35 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "extamp-off";
+		status = "disabled";
+	};
+
 	/* TLV320AIC3101 RESET# released from boot, as Amazon's 4.9 leaves it. */
 	aic3101_reset_hog: aic3101-reset-hog {
 		gpio-hog;
 		gpios = <24 GPIO_ACTIVE_HIGH>;
 		output-high;
 		line-name = "aic3101-reset";
+	};
+
+	/* SYM827 VSEL pin high: VSEL1 is the active Vproc register (see sym827_vproc). */
+	sym827-vsel-hog {
+		gpio-hog;
+		gpios = <34 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "sym827-vsel";
+	};
+	/* SYM827 VSEL in GPIO mode, high (see sym827_vproc): the only state that names GPIO 34. */
+	sym827_vsel_pins: sym827-vsel-pins {
+		pins {
+			pinmux = <MT8163_PIN_34_KPROW1__FUNC_GPIO34>;
+			output-high;
+		};
 	};
 
 	amazon_gating_pins: amazon-gating-pins {
@@ -706,8 +806,20 @@
 		pins-events {
 			pinmux = <MT8163_PIN_47_EINT15__FUNC_GPIO47>,
 				 <MT8163_PIN_48_EINT16__FUNC_GPIO48>;
-			bias-disable;
+			/*
+			 * As 4.9 leaves them (its mt_gpio reads pull-up, R1 R0 = 0 1).
+			 * With bias-disable the mute button gave no interrupt at all.
+			 */
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 			input-enable;
+		};
+	};
+
+	/* Speaker amplifier off (see regulator-extamp-off): the only state that names GPIO 35. */
+	extamp_off_pins: extamp-off-pins {
+		pins {
+			pinmux = <MT8163_PIN_35_KPROW2__FUNC_GPIO35>;
+			output-high;
 		};
 	};
 
@@ -721,7 +833,6 @@
 
 		pins_ctrl {
 			pinmux = <MT8163_PIN_24_EINT2__FUNC_GPIO24>,
-				 <MT8163_PIN_35_KPROW2__FUNC_GPIO35>,
 				 <MT8163_PIN_46_EINT14__FUNC_GPIO46>,
 				 <MT8163_PIN_51_EINT19__FUNC_GPIO51>;
 		};
@@ -747,6 +858,15 @@
 				 <MT8163_PIN_73_I2S_LRCK__FUNC_I2S1_LRCK>,
 				 <MT8163_PIN_74_I2S_BCK__FUNC_I2S1_BCK>;
 			drive-strength = <MTK_DRIVE_8mA>;
+		};
+	};
+
+	/* MCLK pin parked while the FPGA loads, as Amazon's driver does. */
+	aud_pins_i2s_mclk_off: aud-i2s1-mclk-off-pins {
+		pins {
+			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_GPIO6>;
+			input-enable;
+			bias-pull-down;
 		};
 	};
 
@@ -790,7 +910,8 @@
 			pinmux = <MT8163_PIN_36_KPCOL0__FUNC_GPIO36>,
 				 <MT8163_PIN_37_KPCOL1__FUNC_GPIO37>,
 				 <MT8163_PIN_142_EINT21__FUNC_GPIO142>;
-			bias-pull-up;
+			/* These pins need the R1 R0 value: without it the driver leaves the bootloader's. */
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 			input-enable;
 		};
 	};
@@ -940,6 +1061,7 @@
 
 	spi_pins_default: spi-pins {
 		pins {
+			/* Amazon's checkers.dtsi sets these itself (&spi_pads), over mt8163.dtsi's 8 mA. */
 			pinmux = <MT8163_PIN_53_SPI_CS__FUNC_SPI_CSB>,
 				 <MT8163_PIN_54_SPI_CK__FUNC_SPI_CLK>,
 				 <MT8163_PIN_55_SPI_MI__FUNC_SPI_MI>,

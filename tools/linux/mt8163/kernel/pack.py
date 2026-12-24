@@ -86,6 +86,13 @@ TRIAL_SOUND_DROP_PROPS = ("amzn,dac-codec", "extamp-gpios")
 # the card gets its playback link, and still loses the amplifier switch line, which on the RT5616 boards
 # enables the external amplifier and is absent from the MAX98396 board's DT anyway.
 TRIAL_SPEAKER_DROP_PROPS = ("extamp-gpios",)
+# checkers (RT5616): the sound driver itself must hold the line (it starts it high, off), so nothing is dropped
+# and the hog stays off. Its speaker trial is bench mode only.
+TRIAL_SPEAKER_DROP = {"cronos": TRIAL_SPEAKER_DROP_PROPS, "checkers": ()}
+# checkers and crown: the speaker amplifier enable (GPIO 35) is ON when low, so taking extamp-gpios away is not
+# enough. Their trees carry a disabled gpio-hog that drives it high, and --trial-dt enables it by removing its
+# status. Not for a speaker trial, where the sound driver needs the line.
+TRIAL_AMP_HOG = "extamp-off-hog"
 
 # A first-boot trial runs the CPUs no faster than 1.133 GHz at 1.20 V (the lowest 1.20 V OPP in Amazon's
 # table), even when cpufreq.off=1 is dropped and the built-in governor starts at probe: every CPU OPP
@@ -237,10 +244,10 @@ def split_fdt_blobs(dtb):
     return blobs
 
 
-def trial_fdt(blob, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ):
+def trial_fdt(blob, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ, speaker_drop=TRIAL_SPEAKER_DROP_PROPS):
     """Return one FDT blob with its eMMC host capped at 52 MHz, its SDIO host at 50 MHz without UHS, and
-    its top-level sound node without a speaker codec or amplifier line, and every CPU OPP above 1.133 GHz
-    marked unavailable (same size)."""
+    its top-level sound node without a speaker codec or amplifier line, the amplifier hog of checkers and crown
+    enabled, and every CPU OPP above 1.133 GHz marked unavailable (same size)."""
     (
         magic, totalsize, off_struct, off_strings, _, version, _, _, size_strings, size_struct,
     ) = struct.unpack_from(">10I", blob, 0)
@@ -291,7 +298,9 @@ def trial_fdt(blob, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ):
                     # The 8-byte opp-hz becomes an 8-byte status = "fail" (same size, node unavailable).
                     struct.pack_into(">I", out, tpos + 8, status_off)
                     out[vpos:vpos + 8] = b"fail\0\0\0\0"
-            elif stack and stack[-1] == TRIAL_SOUND_NODE and len(stack) == 2 and pname in (TRIAL_SPEAKER_DROP_PROPS if speaker else TRIAL_SOUND_DROP_PROPS):
+            elif stack and stack[-1] == TRIAL_AMP_HOG and pname == "status" and not speaker:
+                out[tpos:pos] = nop * ((pos - tpos) // 4)
+            elif stack and stack[-1] == TRIAL_SOUND_NODE and len(stack) == 2 and pname in (speaker_drop if speaker else TRIAL_SOUND_DROP_PROPS):
                 out[tpos:pos] = nop * ((pos - tpos) // 4)
             elif cfg:
                 drop, max_hz = cfg
@@ -317,11 +326,11 @@ def trial_fdt(blob, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ):
     return bytes(out)
 
 
-def trial_dtb(dtb, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ):
+def trial_dtb(dtb, speaker=False, cpu_max_hz=TRIAL_CPU_MAX_HZ, speaker_drop=TRIAL_SPEAKER_DROP_PROPS):
     """Apply trial_fdt() to every appended FDT blob."""
     if cpu_max_hz not in (TRIAL_CPU_MAX_HZ, TRIAL_CPU_FULL_HZ):
         raise ValueError("--trial-dt: CPU cap %d is neither the trial cap nor Amazon's top rate" % cpu_max_hz)
-    return b"".join(trial_fdt(b, speaker=speaker, cpu_max_hz=cpu_max_hz) for b in split_fdt_blobs(dtb))
+    return b"".join(trial_fdt(b, speaker=speaker, cpu_max_hz=cpu_max_hz, speaker_drop=speaker_drop) for b in split_fdt_blobs(dtb))
 
 
 def validate_inputs(image_gz, dtb, ramdisk, ramdisk_addr=RAMDISK_ADDR):
@@ -358,13 +367,13 @@ def pack(
     image_gz, dtb, ramdisk, cmdline=CMDLINE, ramdisk_addr=RAMDISK_ADDR, trial_dt=False,
     board="rook", trial_speaker=False, trial_cpu_full=False,
 ):
-    if trial_speaker and (not trial_dt or board != "cronos"):
-        raise ValueError("--trial-speaker is for a cronos --trial-dt image only")
+    if trial_speaker and (not trial_dt or board not in TRIAL_SPEAKER_DROP):
+        raise ValueError("--trial-speaker is for a cronos or checkers --trial-dt image only")
     validate_inputs(image_gz, dtb, ramdisk, ramdisk_addr=ramdisk_addr)
-    if trial_cpu_full and (not trial_dt or board != "cronos"):
-        raise ValueError("--trial-cpu-full is for a cronos --trial-dt image only")
+    if trial_cpu_full and (not trial_dt or board not in ("cronos", "checkers")):
+        raise ValueError("--trial-cpu-full is for a cronos or checkers --trial-dt image only")
     if trial_dt:
-        dtb = trial_dtb(dtb, speaker=trial_speaker,
+        dtb = trial_dtb(dtb, speaker=trial_speaker, speaker_drop=TRIAL_SPEAKER_DROP.get(board, TRIAL_SPEAKER_DROP_PROPS),
                         cpu_max_hz=TRIAL_CPU_FULL_HZ if trial_cpu_full else TRIAL_CPU_MAX_HZ)
     kernel = image_gz + dtb
     img = (
@@ -403,12 +412,13 @@ def main(argv):
     ap.add_argument(
         "--trial-speaker",
         action="store_true",
-        help="cronos speaker trial (with --trial-dt): keep /sound amzn,dac-codec, drop only extamp-gpios",
+        help="cronos or checkers speaker trial (with --trial-dt): keep /sound amzn,dac-codec; cronos drops extamp-gpios, "
+        "checkers keeps it and its amplifier hog off",
     )
     ap.add_argument(
         "--trial-cpu-full",
         action="store_true",
-        help="cronos cpufreq trial (with --trial-dt): keep Amazon's whole CPU OPP table, up to 1.3 GHz",
+        help="cronos or checkers cpufreq trial (with --trial-dt): keep Amazon's whole CPU OPP table, up to 1.3 GHz",
     )
     ap.add_argument(
         "--trial-cmdline",

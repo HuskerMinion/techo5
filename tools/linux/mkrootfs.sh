@@ -27,7 +27,8 @@
 #                                                          and the Skylight's, for their 64-bit kernels, optional
 #   bin/techo5-gpu                                         the GPU helper (tools/gpu/build.sh), optional; with it
 #   inputs/techo5-mesa.tar.gz                              the lean Mesa it loads (build-mesa.sh), laid over /usr
-#   bin/techo5-vdec                                        the video decoder helper (tools/vdec/build.sh), cronos618's, optional
+#   bin/techo5-vdec                                        the video decoder helper (tools/vdec/build.sh), cronos618's (optional)
+#                                                          and checkers618's
 #   bin/techo5-jpeg                                        the JPEG decoder (tools/jpeg/build.sh), athena's, optional
 #   bin/vendorwake/{pryon_stream,vendorwake-exec}           Amazon's wake engine's helpers (#866), optional
 #   bin/vendorwake/{vendorwake.wasm.gz,wasm_exec.js}        the setup page's reader for them, optional
@@ -42,7 +43,7 @@
 #                                                          modules and firmware. Published images never
 #                                                          carry it
 #   inputs/modules.tar.gz                                  optional: a mainline kernel's lib/modules/<release>/extra
-#                                                          (tools/linux/cronos618); sets etc/techo5/kernel-release
+#                                                          (tools/linux/cronos618, checkers618); sets etc/techo5/kernel-release
 #   inputs/kernel-id.tar.gz                                optional: a mainline kernel without modules says which it
 #                                                          is (tools/linux/rook618): etc/techo5/kernel-release and
 #                                                          etc/techo5/kernel-build; not with modules.tar.gz
@@ -247,7 +248,7 @@ if [ -f "$IN/inputs/kernel.tar.gz" ]; then
 	tar -xzf "$IN/inputs/kernel.tar.gz" -C "$R"
 fi
 
-# A mainline kernel's module tree (inputs/modules.tar.gz, tools/linux/cronos618: lib/modules/<release>/extra/
+# A mainline kernel's module tree (inputs/modules.tar.gz, tools/linux/cronos618 and checkers618: lib/modules/<release>/extra/
 # with the Wi-Fi driver and the Bluetooth modules; GPL, built from published source, so unlike
 # kernel.tar.gz it may be published). The root then says which kernel it is for, etc/techo5/kernel-release,
 # which the 6.18 init checks against the running kernel, and modules.dep is made. Absent: nothing happens.

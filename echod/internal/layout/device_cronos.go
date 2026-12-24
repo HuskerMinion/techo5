@@ -152,6 +152,9 @@ func Show8() bool { return Crown() || Athena() }
 //
 // The 2nd gen Show 8, the Skylight and the ThinkSmart View come first, from their device trees: none
 // of their kernels names a panel on its command line.
+//
+// TECHO5's 6.18 device trees name the MT8163 board outright ("amazon,checkers"), which is taken over
+// anything the command line says. Amazon's 4.9 trees carry no such name, so nothing changes there.
 func showBoard(cmdline, gating string, compatible []string) string {
 	for _, c := range compatible {
 		if c == athenaCompatible || strings.HasPrefix(c, athenaCompatible+"-") {
@@ -165,6 +168,14 @@ func showBoard(cmdline, gating string, compatible []string) string {
 		}
 		if c == sparrowCompatible {
 			return boardSparrow
+		}
+		switch c {
+		case "amazon," + boardCheckers:
+			return boardCheckers
+		case "amazon," + boardCrown:
+			return boardCrown
+		case "amazon," + boardCronos:
+			return boardCronos
 		}
 	}
 	for _, f := range strings.Fields(cmdline) {

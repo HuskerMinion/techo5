@@ -492,6 +492,15 @@ decoder, and holds no mic FPGA program (that is cut from each unit's own 4.9 ker
 `techo5-boot-cronos618-<version>.img` and `linux-<kver>-techo5-cronos618-<version>-source.tar.xz`, with the rootfs under
 `arm-cronos618` in the signed manifest. `python3 tools/test_cronos618_release.py` covers the script's names.
 
+The Show 5 1st gen on Linux 6.18 (checkers) is built the same way, from one kernel build:
+`BOARD=checkers LLVM=1 tools/linux/mt8163/kernel/build.sh` writes `boot-checkers.img` and
+`rootfs-modules-checkers.tar.gz`, then
+`MODULES_TGZ=<out>/rootfs-modules-checkers.tar.gz KERNEL_IMAGE=<out>/boot-checkers.img tools/linux/checkers618/build-rootfs.sh --version vX.Y.Z OUT.tar.gz`
+makes the root filesystem, `T5_BOARD=checkers618` with update key `arm-checkers618`. Nothing in that image
+is optional: the build stops if a helper, a module or the wake word models are missing. Give the four files to
+`release.ps1` as `-Checkers618Rootfs`, `-Checkers618Boot`, `-Checkers618Source` and `-Checkers618WifiSource`. They get the
+same checks as the 2nd gen's and the same names, with `checkers618` for `cronos618`.
+
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each
 goes on the same release under its own name, `-Boot` for the 2nd gen Show 5, `-CheckersBoot` for the

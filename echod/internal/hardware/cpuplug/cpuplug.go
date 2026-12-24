@@ -35,10 +35,10 @@ const (
 )
 
 func init() {
-	// Only on a mainline kernel for the 2nd gen Show 5 that powers an offline core down: the LineageOS
+	// Only on TECHO5's mainline kernel for the Show 5s, which powers an offline core down: the LineageOS
 	// kernel has a hotplug governor of its own, the Show 8 powers idle cores off by itself (MCDI), and
-	// the 1st gen boards' kernels cannot power one down.
-	if layout.Board == "cronos" && layout.CronosMainline() && optedIn(cmdline()) && spare() > 0 {
+	// the 1st gen boards' 4.9 kernels cannot power one down.
+	if layout.ShowMainline() && optedIn(cmdline()) && spare() > 0 {
 		component.Register(component.Hardware, &Governor{}, component.Order(90))
 	}
 }

@@ -3,8 +3,9 @@
 #
 # Shared by the cronos 6.18 release init (sysinit/init) and the trial inits' system mode
 # (bench/init on cronos, bench/init-rook on the Echo Spot). Sourced, never run. The caller defines log()
-# and, in PID 1's busy loops, beat(). The board is the ramdisk's /board (build.sh writes it): "rook" is the
-# Echo Spot, anything else keeps the cronos values below.
+# and, in PID 1's busy loops, beat(). The board is the ramdisk's /board (build.sh writes it): "cronos",
+# "checkers" (Echo Show 5 1st gen) or "rook" (Echo Spot). With any other the library defines nothing and
+# returns 1 with SL_WHY set: the caller must check the status of ".".
 #
 # What the full system needs from the initramfs, once the boot slot is safe:
 #   - the partitions by GPT name (never by number),
@@ -24,17 +25,34 @@ SL_SLOT_NAME=618
 SL_SLOT_DIR=/store/slots/$SL_SLOT_NAME
 SL_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
 SL_SYS=/sys
-if [ "$SL_BOARD" = rook ]; then
+# SL_FPGA_HOW is the command that stores the board's program, for the messages.
+case "$SL_BOARD" in
+rook)
 	SL_FPGA_NAME=i2s_to_spi_6ch_v183.bin
 	SL_FPGA_LEN=30964
 	SL_FPGA_SHA=58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8
+	SL_FPGA_HOW="install-fpga-fw.sh --board rook"
 	SL_ROOTFS_KEY=arm-rook618
-else
+	;;
+cronos)
 	SL_FPGA_NAME=i2s_to_spi_4ch_v208.bin
 	SL_FPGA_LEN=30962
 	SL_FPGA_SHA=0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b
+	SL_FPGA_HOW=install-fpga-fw.sh
 	SL_ROOTFS_KEY=arm-cronos618
-fi
+	;;
+checkers)
+	SL_FPGA_NAME=i2s_to_spi_4ch_v193.bin
+	SL_FPGA_LEN=30961
+	SL_FPGA_SHA=d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145
+	SL_FPGA_HOW="install-fpga-fw.sh --board checkers"
+	SL_ROOTFS_KEY=arm-checkers618
+	;;
+*)
+	SL_WHY="unknown board in /board: '${SL_BOARD:-nothing}' (expected cronos, checkers or rook)"
+	return 1
+	;;
+esac
 SL_FPGA_DATA=/data/techo5-linux/fw/$SL_FPGA_NAME
 SL_FPGA=unknown
 SL_WHY=
@@ -146,7 +164,7 @@ sl_kernel_build_fits() {
 }
 
 # sl_slot_check ROOT: the third slot is a 6.18 root for THIS kernel. Sets SL_WHY on failure.
-# The key is the board's (arm-cronos618, or arm-rook618 on the Spot). The Spot's kernel has no modules,
+# The key is the board's (arm-cronos618, arm-checkers618, or arm-rook618 on the Spot). The Spot's kernel has no modules,
 # so its slot has no module tree to check; the build id check (sl_kernel_build_fits) holds on both.
 sl_slot_check() {
 	sl_r=$1

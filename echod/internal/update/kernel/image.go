@@ -324,6 +324,10 @@ var pinnedRook49 = map[string]string{
 	"129c8991d0d1084f7dd11360953f6e255f8b26c04f398c421066596218ec676c": "Spot 4.9 boot image (desk unit only)",
 }
 
+// pinnedCheckers49 are 4.9 boot images of 1st gen Show 5s pinned for every unit: none. Each unit's
+// own is known by the sum its 6.18 installer recorded (unit49File).
+var pinnedCheckers49 = map[string]string{}
+
 // cronosMayOverwrite says whether a cronos boot partition holds something a kernel may be written
 // over (Paths.mayOverwrite for Cronos).
 func cronosMayOverwrite(part []byte) error { return Paths{Board: Cronos}.mayOverwrite(part) }
@@ -356,7 +360,7 @@ func (p Paths) valid49(img []byte) bool {
 }
 
 // unit49File holds the sha256 of this unit's own 4.9 boot image, at its own length, on a board whose
-// 4.9 image is built per unit (the Echo Spot). The 6.18 installer writes it, once it has read the image
+// 4.9 image is its own (the Echo Spot, the 1st gen Show 5). The 6.18 installer writes it, once it has read the image
 // from the boot partition and checked it against the copy it keeps on the computer; nothing here writes
 // it. It keeps a damaged or foreign image from being written back, as a pin does; it is no defense
 // against root on the unit, who can write the boot partition anyway.
@@ -374,7 +378,7 @@ func (p Paths) unit49() string {
 	return ""
 }
 
-// techo549 is whether im is shaped as the 4.9 image install-spot.py builds: header version 0, 2048-byte
+// techo549 is whether im is shaped as TECHO5's own 4.9 image (install-spot.py's, the Show installer's): header version 0, 2048-byte
 // pages, and TECHO5's own word on the command line, which no 6.18 image and no LineageOS image carries.
 func techo549(im *image) bool {
 	return im.version == 0 && im.page == 2048 && slices.Contains(im.cmdline(), "techo5=linux")
@@ -412,30 +416,37 @@ func checkShipped618(b Board, data []byte) (*image, error) {
 	return im, nil
 }
 
-// An Echo Spot 6.18 image is the cronos one's shape and command line (tools/linux/mt8163/kernel
-// pack.py packs both), so the command line alone does not tell the two boards apart. What does is the
-// device tree appended to Image.gz in the kernel part: rook's has "amazon,rook" in its root
-// compatible (check-boot.py checks the same).
+// The 6.18 images of the MT8163 boards (tools/linux/mt8163/kernel pack.py packs them all) have one
+// shape and one command line, so those do not tell the boards apart. What does is the device tree
+// appended to Image.gz in the kernel part: each board's has its own name in its root compatible
+// (check-boot.py checks the same).
 
-// cronos618Boot is whether im is TECHO5's 6.18 cronos kernel: cronosBoot's header and command line,
-// and no appended device tree naming amazon,rook (the Spot's image has the same command line).
-func cronos618Boot(im *image) bool { return cronosBoot(im) && !namesRook(im) }
+// boardNames are those names.
+var boardNames = []string{"amazon,cronos", "amazon,checkers", "amazon,crown", "amazon,rook"}
 
-// namesRook is whether a device tree appended to im's kernel has amazon,rook in its root compatible.
-func namesRook(im *image) bool {
+// onlyNames is whether the device trees appended to im's kernel name the board own and no other: at
+// least one has own in its root compatible, and none has another of boardNames.
+func onlyNames(im *image, own string) bool {
+	found := false
 	for _, dt := range appendedDTBs(im.part(im.kernelAt, im.kernelSize)) {
 		for _, c := range rootCompatible(dt) {
-			if c == "amazon,rook" {
-				return true
+			switch {
+			case c == own:
+				found = true
+			case slices.Contains(boardNames, c):
+				return false
 			}
 		}
 	}
-	return false
+	return found
 }
 
-// rookBoot is whether im is TECHO5's 6.18 Spot kernel: cronosBoot's header and command line, and an
-// appended device tree whose root compatible names amazon,rook.
-func rookBoot(im *image) bool { return cronosBoot(im) && namesRook(im) }
+// cronos618Boot, rookBoot and checkers618Boot are whether im is TECHO5's 6.18 kernel for the 2nd gen
+// Show 5, the Echo Spot and the 1st gen Show 5: cronosBoot's header and command line, and appended
+// device trees naming that board and no other.
+func cronos618Boot(im *image) bool   { return cronosBoot(im) && onlyNames(im, "amazon,cronos") }
+func rookBoot(im *image) bool        { return cronosBoot(im) && onlyNames(im, "amazon,rook") }
+func checkers618Boot(im *image) bool { return cronosBoot(im) && onlyNames(im, "amazon,checkers") }
 
 const fdtMagic = 0xd00dfeed
 

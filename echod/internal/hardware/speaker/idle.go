@@ -72,6 +72,10 @@ type ampGate struct {
 	// behind the driver (the Echo Dot 4th gen's TAS5805M over I2C, amp_brownie.go), with false to
 	// sleep and true to wake. control and mute are empty there, and nothing is written to the mixer.
 	state interface{ set(play bool) error }
+	// rest keeps the amplifier off until something wants the speaker: at a start, a change of output
+	// and Reopen it is left asleep instead of woken (ampRest). The write loop wakes it as after any
+	// idle sleep. Set for the 1st gen Show 5 on 6.18.
+	rest bool
 }
 
 // set puts an amplifier with a state of its own (state) to sleep or back to playing, and says whether
@@ -259,13 +263,17 @@ func (p *Player) idleStep() bool {
 // output, the line-out's mute is the headphone path's and is left alone, and the amplifier stays as
 // it is; and not while a switch to the jack drains, which writes the path itself after (setOutput).
 // Declining counts as awake, so it is tried again ampIdleAfter later. So does a sleep overtaken while it
-// waited for pathMu: by a wake (amp, from a path change) or by something wanting the speaker again,
-// which would otherwise go out through an amplifier switched off under it. A sleep whose writes fail
-// leaves the amplifier on, so it counts as awake too.
+// waited for pathMu by something wanting the speaker again, which would otherwise go out through an
+// amplifier switched off under it. Where the state moved on while it waited (a path change woke the
+// amplifier, ampRest or a failed wake left it off, a wake is on its way), it writes nothing and leaves
+// the state alone: awake over an amplifier that is off, the next sound would play silently.
 func (p *Player) ampSleep() {
 	p.pathMu.Lock()
 	defer p.pathMu.Unlock()
-	if p.out != OutputSpeaker || p.draining || !p.idle.is(ampSleeping) || p.wanted() {
+	if !p.idle.is(ampSleeping) {
+		return
+	}
+	if p.out != OutputSpeaker || p.draining || p.wanted() {
 		p.idle.settled(ampAwake)
 		return
 	}
@@ -276,6 +284,28 @@ func (p *Player) ampSleep() {
 		slog.Warn("speaker: putting the amplifier to sleep failed; the next sound wakes it in full")
 	}
 	p.idle.settled(ampAsleep)
+}
+
+// ampRest is amp(true) for a gate that rests (ampGate.rest) while nothing wants the speaker: the
+// amplifier is put, or left, off and counts as asleep, so the next sound runs the whole wake. It says
+// whether it did; false means something wants the speaker and the amplifier is to be woken now. With
+// the speaker not the output, the line-out's mute belongs to the headphone path and is left alone.
+func (p *Player) ampRest() bool {
+	p.pathMu.Lock()
+	defer p.pathMu.Unlock()
+	if p.wanted() {
+		return false
+	}
+	seq := p.gate.sleep()
+	if p.out != OutputSpeaker || p.draining {
+		seq = []kctl{{name: p.gate.control, value: p.gate.off}}
+	}
+	if !gateWrite(p, seq) {
+		slog.Warn("speaker: leaving the amplifier off failed")
+	}
+	p.wakeFails.Store(0)
+	p.idle.settled(ampAsleep)
+	return true
 }
 
 // ampWake switches the gated amplifier on and, where the speaker is the output and its path is in

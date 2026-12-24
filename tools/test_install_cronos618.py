@@ -347,20 +347,23 @@ class FakeUnit:
             self.write_event('part', 'from-host', len(data))
             if self.fail_rollback_from_host and data == IMG49:
                 return 1, ''
-            if self.corrupt_boot_write and data != IMG49:
-                self.corrupt_boot_write -= 1
-                data = data[:-1] + b'Z'
             self.part[:len(data)] = data
             return (255 if self.dd_ambiguous else 0), ''
         m = re.match(r'dd if=(\S+) of=/dev/mmcblk0p9 bs=1048576 conv=fsync$', cmd)
         if m:
             self.sig_at_dd.append(signal.getsignal(signal.SIGINT))
-            if self.fail_rollback_from_unit:
+            new = m.group(1) == inst.STAGE_BOOT         # the 6.18 image; the other source is the 4.9 way back
+            if new and self.on_dd:
+                self.on_dd()
+            if not new and self.fail_rollback_from_unit:
                 return 1, ''
             src = fs[m.group(1)]
-            if self.corrupt_unit_writes:
+            if new and self.corrupt_boot_write:
+                self.corrupt_boot_write -= 1
                 src = src[:-1] + b'Z'
-            self.write_event('part', 'from-unit', len(src))
+            if not new and self.corrupt_unit_writes:
+                src = src[:-1] + b'Z'
+            self.write_event('part', 'staged' if new else 'from-unit', len(src))
             self.part[:len(src)] = src
             return (255 if self.dd_ambiguous else 0), ''
         raise AssertionError('the installer sent a command the fake unit does not know:\n%s' % cmd)
@@ -483,10 +486,11 @@ class HappyPath(Base):
         self.assertLess(state_at, part_at)
         self.assertEqual(kinds.count('part'), 1)
         self.assertEqual(kinds[-1], 'reboot')
-        # after the boot write only the writer record goes (/run) and then the reboot
-        self.assertEqual([k for k in kinds[part_at:]], ['part', 'rm', 'reboot'][:len(kinds[part_at:])])
+        # after the boot write only the writer record (/run) and the staged image go, and then the reboot
+        self.assertEqual([k for k in kinds[part_at:]], ['part', 'rm', 'rm', 'reboot'])
         rm_after = [e for e in u.events[u.events.index(next(e for e in u.events if e[0] == 'part')):] if e[0] == 'rm']
-        self.assertTrue(all(inst.DD_PIDFILE in e[1] for e in rm_after), rm_after)
+        self.assertTrue(all(e[1] in ('rm -f ' + inst.DD_PIDFILE, 'rm -f ' + inst.STAGE_BOOT) for e in rm_after), rm_after)
+        self.assertNotIn(inst.STAGE_BOOT, u.fs)
         # results
         self.assertEqual(bytes(u.part[:len(IMG618)]), IMG618)
         self.assertEqual(u.fs[inst.WAY_BACK], IMG49)
@@ -1055,13 +1059,49 @@ class Refusals(Base):
 
 
 class FlashFailures(Base):
+    def test_a_copy_cut_short_leaves_boot_and_state_alone(self):
+        self.unit.cut_puts.add(inst.STAGE_BOOT)
+        self.refused('copying the 6.18 boot image to the unit failed')
+        self.assertEqual(bytes(self.unit.part), PART49)
+        self.assertNotIn(inst.KDIR + '/state', self.unit.fs)
+        self.assertNotIn(inst.STAGE_BOOT, self.unit.fs)
+
+    def test_a_staged_image_that_changed_is_not_written(self):
+        orig = self.unit.dispatch
+
+        for at, text in ((1, 'the copy was removed'), (2, 'the boot partition was not written')):
+            with self.subTest(at):              # 1: right after the copy, 2: right before the write
+                seen = []
+
+                def rot(cmd, data, stdout):
+                    if cmd == 'sha256sum ' + inst.STAGE_BOOT:
+                        seen.append(cmd)
+                        if len(seen) == at:
+                            self.unit.fs[inst.STAGE_BOOT] = b'rot'
+                    return orig(cmd, data, stdout)
+                self.unit.dispatch = rot
+                self.refused(text)
+                self.assertEqual(bytes(self.unit.part), PART49)
+                self.assertEqual(inst.KDIR + '/state' in self.unit.fs, at == 2)
+                self.assertEqual(inst.STAGE_BOOT in self.unit.fs, at == 2)
+        self.unit.fs[inst.STAGE_BOOT + '.part'] = b'half'
+        self.go(abort=True)
+        self.assertFalse([p for p in self.unit.fs if p.startswith(inst.STAGE_BOOT)])
+
+    def test_a_connection_lost_during_the_write_does_not_cut_it(self):
+        self.unit.dd_ambiguous = True             # the unit's dd ends by itself, ssh reports 255
+        self.unit.quiesce_rc = 1                  # and the unit can't be asked
+        self.refused('Do NOT reboot')
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+        self.assertFalse([c for c, stdin in self.unit.log if c.startswith('echo $$') and stdin])
+
     def test_read_back_mismatch_puts_4_9_back(self):
         self.unit.corrupt_boot_write = 1
         self.refused('4.9 image is back and verified')
         self.assertEqual(bytes(self.unit.part[:len(IMG49)]), IMG49)
         self.assertNotIn(inst.KDIR + '/state', self.unit.fs)
         self.assertNotIn('reboot', [e[0] for e in self.unit.events])
-        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['from-host', 'from-unit'])
+        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['staged', 'from-unit'])
 
     def test_rollback_from_unit_fails_host_copy_used(self):
         self.unit.corrupt_boot_write = 1
@@ -2162,13 +2202,13 @@ class PutBack(Base):
         self.unit.corrupt_boot_write = 1
         self.unit.on_dd = lambda: setattr(self.unit, 'cid', 'ee' * 16)
         self.refused('Do NOT reboot')
-        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['from-host'])
+        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['staged'])
 
     def test_quiesce_is_scoped_and_fails_closed(self):
         self.unit.corrupt_boot_write = 1
         self.unit.quiesce_rc = 1
         self.refused('Do NOT reboot')
-        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['from-host'])
+        self.assertEqual([e[1] for e in self.unit.events if e[0] == 'part'], ['staged'])
         self.assertFalse([c for c in self.unit.commands if 'killall' in c or 'pkill' in c])
         self.assertIn('kill -9 $p', inst.QUIESCE_SCRIPT)
         self.assertNotIn('killall', inst.QUIESCE_SCRIPT)
@@ -2341,7 +2381,8 @@ class RealShell(Base):
         root = os.path.join(self.dir, 'root3')
         self.sandbox(root)
         os.makedirs(root + inst.DD_PIDFILE)                         # the pid file cannot be written
-        with open(stdin, 'rb') as fin:
+        self.assertIsNone(stdin)
+        with open(os.devnull, 'rb') as fin:
             r = subprocess.run(['sh', '-c', self.rewrite(root, cmd)], stdin=fin, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, timeout=60)
         self.assertNotEqual(r.returncode, 0)

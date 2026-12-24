@@ -13,21 +13,25 @@ func TestNamedPlaybackCard(t *testing.T) {
 		cronosMainline, spotMainline bool
 		id                           string
 		mainline                     bool
+		checkersMainline             bool
 	}{
-		{"cronos", false, false, cronosCardID, false},
-		{"cronos", true, false, cronosCardID, true},
-		{"rook", false, true, rookCardID, true},
-		{"rook", false, false, "", false},
-		{"athena", false, false, "", false},
-		{"biscuit", false, false, "", false},
+		{"cronos", false, false, cronosCardID, false, false},
+		{"cronos", true, false, cronosCardID, true, false},
+		{"rook", false, true, rookCardID, true, false},
+		{"rook", false, false, "", false, false},
+		{"athena", false, false, "", false, false},
+		{"biscuit", false, false, "", false, false},
+		{"checkers", false, false, "", false, false},
+		{"checkers", false, false, checkersCardID, true, true},
+		{"cronos", false, false, cronosCardID, false, true},
 	} {
-		id, mainline := namedPlaybackCard(c.board, c.cronosMainline, c.spotMainline)
+		id, mainline := namedPlaybackCard(c.board, c.cronosMainline, c.checkersMainline, c.spotMainline)
 		if id != c.id || mainline != c.mainline {
-			t.Errorf("namedPlaybackCard(%q, %v, %v) = %q, %v; want %q, %v",
-				c.board, c.cronosMainline, c.spotMainline, id, mainline, c.id, c.mainline)
+			t.Errorf("namedPlaybackCard(%q, %v, %v, %v) = %q, %v; want %q, %v",
+				c.board, c.cronosMainline, c.checkersMainline, c.spotMainline, id, mainline, c.id, c.mainline)
 		}
 	}
-	if cronosCardID != "mt8163cronos" || rookCardID != "mt8163rook" {
-		t.Errorf("card ids are %q and %q", cronosCardID, rookCardID)
+	if cronosCardID != "mt8163cronos" || rookCardID != "mt8163rook" || checkersCardID != "mt8163checkers" {
+		t.Errorf("card ids are %q, %q and %q", cronosCardID, rookCardID, checkersCardID)
 	}
 }

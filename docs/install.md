@@ -463,6 +463,53 @@ before the system starts, does not fix itself. Then:
 If fastboot does not come up at all, the unlock's own recovery (see
 [Unlock the bootloader first](#unlock-the-bootloader-first)) is the last way back.
 
+## The 1st gen Show 5 on Linux 6.18
+
+This is not released yet, and it is still being tested. A 1st gen Show 5 (`checkers`) running TECHO5 on
+4.9 will move with `tools/install-checkers618.py`. Run it with `--dry-run` first: that checks the unit and
+writes nothing. The 4.9 system stays on the unit beside 6.18. The installer keeps the unit's own 4.9 boot
+image in its backup folder (`backups/<serial>/way-back-4.9.img`) and on the unit.
+
+- **From 6.18:** `techo5 tools kernel restore --to-4.9`. The unit restarts into its 4.9 system.
+- **Back to 6.18:** run the installer again. `restore --to-6.18` is for the 2nd gen only. On a unit where
+  you chose 4.9, the installer asks you to type `CHOOSE-6.18` first (`--choose-618` in a script), and clears
+  that choice once 6.18 answers. If 6.18 did not answer before the installer ended, it prints a
+  `--finish-choice` command: run it once the unit is on 6.18.
+- **During the install, while 4.9 still answers:**
+  `python3 tools/install-checkers618.py --host <address> --abort`.
+
+<a id="checkers-618-rescue"></a>
+### If 6.18 does not start on a 1st gen Show 5 (rescue)
+
+A system that starts but never settles goes back to 4.9 by itself after three tries. A screen that stays
+dark, or a unit that keeps restarting before the system starts, does not fix itself. Then:
+
+1. Connect the Show's micro-USB port to your computer with a data cable.
+2. Unplug the Show's power. Hold **Volume Down** alone, and plug the power back in while you hold it. Keep
+   holding until `fastboot devices` lists the Show. `fastboot getvar product` should answer `checkers`, in
+   capitals or not.
+3. Write the 4.9 boot partition back. This is the whole 16 MiB, kept by the installer:
+   ```
+   fastboot flash boot backups/<serial>/boot-p9-full.img
+   ```
+4. Unplug the power, wait 10 seconds, and plug it in with no button held. Don't use `fastboot reboot` or
+   `fastboot continue`: neither was tried on this model.
+5. Once 4.9 answers on the network:
+   `python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --abort`, so the unit's
+   records say it is on 4.9 again.
+
+If fastboot does not come up, use the unlock's own recovery (TWRP). Unplug the power, hold **Volume Up** alone,
+and plug the power back in. Keep holding until `adb devices` lists the Show as `recovery`. Then:
+
+```
+adb push backups/<serial>/boot-p9-full.img /tmp/boot.img
+adb shell "dd if=/tmp/boot.img of=/dev/block/mmcblk0p9 bs=65536 conv=fsync"
+adb shell "sync; echo 3 > /proc/sys/vm/drop_caches; sha256sum /tmp/boot.img /dev/block/mmcblk0p9"
+```
+
+The two sums must be the same. If they are not, don't restart: run the last two commands again. Then go on
+with step 4 above.
+
 ## Troubleshooting
 
 | What you see | What to do |

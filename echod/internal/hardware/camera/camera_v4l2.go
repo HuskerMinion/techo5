@@ -61,7 +61,10 @@ type v4l2Spec struct {
 	mbus, pix       uint32
 	gain            func(int) int32
 	vblank          bool
-	hint            string // what the kernel needs when the video node takes another format
+	// With vblank: margin is how many lines short of the frame the driver stops the shutter, and extra
+	// how many lines the sensor's own frame has past sensorSpec.frameLines.
+	margin, extra int
+	hint          string // what the kernel needs when the video node takes another format
 }
 
 // athenaV4L2: the 2nd gen Show 8 (OV13855 -> seninf -> CAMSV). 128 is 1x, so the 1/64 steps double.
@@ -72,15 +75,28 @@ var athenaV4L2 = v4l2Spec{sensor: "ov13855 ", capture: ".camsv", what: "OV13855"
 // TG1/PAK/IMGO, patches 0019-0022). The OV02B10's analog gain is 16 for 1x up to 0xf8; its driver caps
 // the exposure at the frame's lines less 7, so a longer shutter stretches the frame first (VBLANK).
 var cronosV4L2 = v4l2Spec{sensor: "ov02b10 ", capture: ".cam", what: "OV02B10", mbus: mbusSRGGB10,
-	pix: pixSRGGB10P, gain: func(g int) int32 { return int32(min(max(g/4, 0x10), 0xf8)) }, vblank: true}
+	pix: pixSRGGB10P, gain: func(g int) int32 { return int32(min(max(g/4, 0x10), 0xf8)) }, vblank: true,
+	margin: ov02b10Margin, extra: 36}
 
 // ov02b10Margin is the OV02B10 driver's exposure margin: the shutter runs to the frame's lines less it.
 const ov02b10Margin = 7
+
+// checkersV4L2: the 1st gen Show 5 on its mainline kernel (OV9734 -> the same seninf and Pass-1 as
+// cronos, patches 0019-0022 and 0057). The driver's 1280x720 mode is BGGR, as Amazon's 4.9 driver
+// declares the sensor (SENSOR_OUTPUT_FORMAT_RAW_B). Analog gain is 0x10 for 1x up to 0xf8, the 1/64
+// steps over four, as Amazon's gain2reg. The frame is 802 lines and the shutter stops 4 short of it.
+// Not yet run on a unit.
+var checkersV4L2 = v4l2Spec{sensor: "ov9734 ", capture: ".cam", what: "OV9734", mbus: mbusSBGGR10,
+	pix: pixSBGGR10P, gain: func(g int) int32 { return int32(min(max(g/4, 0x10), 0xf8)) }, vblank: true,
+	margin: 4, extra: 4}
 
 // v4l2SpecFor is this board's chain; a variable so a test can stand in the other board.
 var v4l2SpecFor = func() v4l2Spec {
 	if layout.CronosMainline() {
 		return cronosV4L2
+	}
+	if layout.CheckersMainline() {
+		return checkersV4L2
 	}
 	return athenaV4L2
 }
@@ -173,8 +189,9 @@ type v4l2Cam struct {
 	rawBytes int
 	repack   func(raw []byte) []byte
 	// vblank: the sensor's exposure is capped at its frame, which stretch sets to fit the shutter.
-	vblank    bool
-	vblankSet int32 // the VBLANK last written, so an unchanged frame is not written again
+	vblank        bool
+	margin, extra int   // v4l2Spec's
+	vblankSet     int32 // the VBLANK last written, so an unchanged frame is not written again
 }
 
 func subdevFormat(fd int, pad, w, h, code uint32) error {
@@ -211,7 +228,8 @@ func openV4L2() (*v4l2Cam, error) {
 	}
 	spec := v4l2SpecFor()
 	v := &v4l2Cam{sensor: -1, seninf: -1, camsv: -1, video: -1, lay: v4l2Layout(),
-		buf: heapNew[[88]byte](), plane: heapNew[[64]byte](), gain: spec.gain, vblank: spec.vblank}
+		buf: heapNew[[88]byte](), plane: heapNew[[64]byte](), gain: spec.gain, vblank: spec.vblank,
+		margin: spec.margin, extra: spec.extra}
 	for _, o := range []struct {
 		fd   *int
 		path string
@@ -333,7 +351,7 @@ func (v *v4l2Cam) exposure(shutter, gain int) {
 // first, so the driver accepts the longer shutter) and after it (a shorter frame only once the shutter
 // is already short), and writes only when the frame changes. growOnly is the call before the exposure.
 func (v *v4l2Cam) stretch(shutter int, growOnly bool) {
-	want, write := nextVblank(v.vblankSet, shutter, growOnly)
+	want, write := nextVblank(v.vblankSet, shutter, v.margin, v.extra, growOnly)
 	if !write {
 		return
 	}
@@ -344,10 +362,11 @@ func (v *v4l2Cam) stretch(shutter int, growOnly bool) {
 	v.vblankSet = want
 }
 
-// nextVblank is the VBLANK that fits shutter (the sensor's default frame, frameLines+36, at the least),
-// and whether to write it over cur: not when it is cur, nor when growOnly and it would shorten the frame.
-func nextVblank(cur int32, shutter int, growOnly bool) (int32, bool) {
-	vts := max(shutter+ov02b10Margin, sensor.frameLines+36)
+// nextVblank is the VBLANK that fits shutter and the driver's margin (the sensor's default frame,
+// frameLines+extra, at the least), and whether to write it over cur: not when it is cur, nor when
+// growOnly and it would shorten the frame.
+func nextVblank(cur int32, shutter, margin, extra int, growOnly bool) (int32, bool) {
+	vts := max(shutter+margin, sensor.frameLines+extra)
 	vts += vts & 1 // the driver rounds the frame down to even lines: round up first, keeping the margin
 	want := int32(vts - sensorH)
 	if want == cur || (growOnly && want < cur) {

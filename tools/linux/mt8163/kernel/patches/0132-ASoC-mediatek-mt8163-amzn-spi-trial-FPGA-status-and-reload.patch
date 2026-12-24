@@ -1,0 +1,67 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: mt8163-amzn-spi: trial kernels report the FPGA's inputs and can load it again
+
+For the muted-start trial on checkers. With CONFIG_TECHO5_PIN_REPORT, which
+only trial kernels have: log the FPGA's own i2s_inactive and dac_inactive
+bytes about every 6 seconds of capture, and load the FPGA again at the next
+open after a 1 is written to the reload_fpga parameter (root only). A
+release kernel has neither.
+
+Origin: TECHO5 checkers 6.18 trials 1 and 2 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
++++ b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+@@ -93,6 +93,13 @@
+ 	bool running;
+ };
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++/* Trial kernels only: write 1 to load the FPGA again at the next open. */
++static bool reload_fpga;
++module_param(reload_fpga, bool, 0600);
++MODULE_PARM_DESC(reload_fpga, "Load the FPGA again at the next capture open");
++#endif
++
+ static const char * const spi_timestamp_texts[] = { "Off", "On" };
+ static SOC_ENUM_SINGLE_EXT_DECL(spi_timestamp_enum, spi_timestamp_texts);
+ 
+@@ -494,7 +501,7 @@
+ 	u8 *rx_pkt;
+ 	u8 *timestamp_pkt;
+ 	unsigned long elapsed_us = 0;
+-	unsigned int flushed = 0;
++	unsigned int flushed = 0, packets = 0;
+ 	u32 previous_fpga_ts = 0;
+ 	ktime_t current_time, previous_time;
+ 
+@@ -554,6 +561,15 @@
+ 		if (!amzn_spi_is_running(priv))
+ 			break;
+ 
++		/* About every 6 seconds: what the FPGA says about its inputs. */
++		if (IS_ENABLED(CONFIG_TECHO5_PIN_REPORT) && !(packets++ % 1000)) {
++			const u8 *st = rx_pkt + priv->status_offset;
++
++			dev_info(&priv->spi->dev,
++				 "FPGA status: frames=%u mode=%u dac_inactive=%u i2s_inactive=%u overrun=%u rev=%u\n",
++				 raw_frames, mode, st[8], st[9], overrun, rev);
++		}
++
+ 		previous_fpga_ts = fpga_ts;
+ 		frame_count = raw_frames;
+ 		if (frame_count > priv->frames_per_packet) {
+@@ -631,6 +647,12 @@
+ 		return -EINVAL;
+ 
+ 	mutex_lock(&priv->fw_lock);
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	if (xchg(&reload_fpga, false)) {
++		priv->fw_loaded = false;
++		dev_info(&priv->spi->dev, "loading the FPGA again on request\n");
++	}
++#endif
+ 	ret = amzn_mt_spi_load_fpga(priv);
+ 	mutex_unlock(&priv->fw_lock);
+ 	if (ret)

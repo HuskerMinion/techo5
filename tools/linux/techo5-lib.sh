@@ -1755,7 +1755,7 @@ t5_watchdog() {
 	fi
 }
 
-# The daemon takes the watchdog over (WATCHDOG_HANDOVER=1, device.conf: cronos618, rook618). The 6.18
+# The daemon takes the watchdog over (WATCHDOG_HANDOVER=1, device.conf: cronos618, checkers618, rook618). The 6.18
 # release init leaves busybox's watchdog daemon feeding /dev/watchdog across switch_root; the daemon (echod,
 # hwdog) has to hold the device itself, so that a daemon that freezes resets the board, as on 4.9. techo5-run
 # stops busybox's daemon right before it execs the daemon (t5_wdog_handover), and starts it again whenever

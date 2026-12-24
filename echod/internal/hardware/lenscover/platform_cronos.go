@@ -12,6 +12,10 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // SW_CAMERA_LENS_COVER: 1 with the slider across the lens, 0 open, read on a unit 2026-10-16). That is
 // on TECHO5's own kernels; a 2nd gen on Amazon's kernel has no camera here and an unchecked switch.
 //
+// The 1st gen Show 5 on 6.18 has the same switch: Amazon's device trees for every revision but proto
+// put a camera lens cover on GPIO 142 (active high on HVT, low from EVT on), and TECHO5's trees follow
+// them. Not yet read on a unit. On 4.9 it stays as it was.
+//
 // This has to be a board question, not a capability question. On their vendor kernels both Show 5
 // generations expose
 // SW_CAMERA_LENS_COVER on their gpio-keys node exactly as the Show 8 does — measured on a 2nd gen
@@ -20,5 +24,5 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // a cover sensor for hardware that has none, and a unit whose pin read the other way would refuse
 // the camera with nothing in the log but "the lens cover is closed".
 func hasShutter() bool {
-	return layout.Crown() || layout.AthenaMainline() || layout.CronosMainline() || layout.ThinkSmart()
+	return layout.Crown() || layout.AthenaMainline() || layout.ShowMainline() || layout.ThinkSmart()
 }

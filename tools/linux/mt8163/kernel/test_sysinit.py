@@ -28,6 +28,8 @@ PIN_LEN = 30962
 # The Echo Spot's (rook) program: i2s_to_spi_6ch_v183.bin, an iCE40UL1K bitstream.
 ROOK_SHA = "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8"
 ROOK_LEN = 30964
+CHK_SHA = "d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145"
+CHK_LEN = 30961
 
 
 def load(name, path):
@@ -147,7 +149,7 @@ def test_extract_and_install() -> None:
 
 
 def board_check(init: str) -> None:
-    """The release init's board check, run: /board cronos or rook, and the device tree's compatible agrees."""
+    """The release init's board check, run: /board cronos, checkers or rook, and the device tree's compatible agrees."""
     blk = init[init.index("# Board check:"):init.index("# Partitions by name")]
     with tempfile.TemporaryDirectory(prefix="techo5-board-") as td:
         bf, cf = Path(td) / "board", Path(td) / "compatible"
@@ -165,12 +167,15 @@ def board_check(init: str) -> None:
 
         assert run(b"cronos\n", b"amazon,cronos\0mediatek,mt8163\0") == "OK cronos"
         assert run(b"rook\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
+        assert run(b"checkers\n", b"amazon,checkers\0mediatek,mt8163\0") == "OK checkers"
+        assert "not a checkers" in run(b"checkers\n", b"amazon,cronos\0mediatek,mt8163\0")
+        assert "not a cronos" in run(b"cronos\n", b"amazon,checkers\0mediatek,mt8163\0")
         assert run(b"rook\r\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
         assert "not a rook" in run(b"rook\n", b"amazon,cronos\0mediatek,mt8163\0")
         assert "not a cronos" in run(b"cronos\n", b"amazon,rook\0mediatek,mt8163\0")
-        assert "for cronos or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
+        assert "for cronos, checkers or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
         assert "image says: nothing" in run(None, b"amazon,cronos\0")
-        assert "for cronos or rook" in run(b"\n", b"amazon,cronos\0")
+        assert "for cronos, checkers or rook" in run(b"\n", b"amazon,cronos\0")
 
 
 def test_init_static_and_lib() -> None:
@@ -208,7 +213,7 @@ def test_init_static_and_lib() -> None:
         assert code.index(a) < code.index(b), f"{a} must come before {b}"
     assert "/run/wdt.hb" in code and "WDT_STALL_MAX" in code
     # the board: cronos or rook, from /board, and the device tree must say the same
-    assert "cronos|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
+    assert "cronos|checkers|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
     # the Spot's radios get their nudge after the firmware view and the userdata release, before the hand-over;
     # only on the Spot
     for a, b in (("sl_stage_fw", "sl_rook_radios"), ('blockdev --setrw "$DATA_DEV"', "sl_rook_radios"),
@@ -250,8 +255,24 @@ def test_init_static_and_lib() -> None:
             if dep:
                 (m / "modules.dep").write_text("")
 
+        board_f = Path(td) / "board"
+        board_f.write_text("cronos\n")
+
+        def lib_at(name, board, extra=()):
+            """The library with /board pointed at a file in the temp tree."""
+            txt = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+            assert "head -n 1 /board " in txt
+            txt = txt.replace("head -n 1 /board ", f"head -n 1 {board} ")
+            for a, b in extra:
+                txt = txt.replace(a, b)
+            lp = Path(td) / name
+            lp.write_text(txt)
+            return lp
+
+        lib_c = lib_at("lib-cronos.sh", board_f)
+
         def run(expect_ok):
-            sh = (f'uname() {{ case "$1" in -v) echo "$KB";; *) echo 6.18.56-test;; esac; }}\nKB="{KBV[0]}"\nlog() {{ :; }}\n. {lib_p}\n'
+            sh = (f'uname() {{ case "$1" in -v) echo "$KB";; *) echo 6.18.56-test;; esac; }}\nKB="{KBV[0]}"\nlog() {{ :; }}\n. {lib_c}\n'
                   f'if sl_slot_check "{root}"; then echo OK; else echo "NO: $SL_WHY"; fi\n')
             r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
             ok = r.stdout.startswith("OK")
@@ -298,9 +319,7 @@ def test_init_static_and_lib() -> None:
                 (chose / "active618").write_text(active + "\n")
 
         def pick():
-            lib2 = (HERE / "sysinit" / "sysinit-lib.sh").read_text().replace("/store/", f"{chose}/")
-            lp = Path(td) / "lib2.sh"
-            lp.write_text(lib2)
+            lp = lib_at("lib2.sh", board_f, extra=(("/store/", f"{chose}/"),))
             sh = (f'uname() {{ case "$1" in -v) echo "#1 SMP PREEMPT x";; *) echo 6.18.56-test;; esac; }}\nlog() {{ :; }}\n. {lp}\n'
                   'if sl_choose_slot; then echo "$SL_SLOT_NAME"; else echo "NONE: $SL_WHY"; fi\n')
             return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
@@ -324,12 +343,12 @@ def test_init_static_and_lib() -> None:
         f = Path(td) / "f.bin"
         f.write_bytes(bits)
         pin = f'SL_FPGA_LEN={len(bits)}\nSL_FPGA_SHA={hashlib.sha256(bits).hexdigest()}\n'
-        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_c}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
         assert r.stdout.strip() == "OK", r
         f.write_bytes(bits[:-1] + b"?")
-        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_c}\n{pin}sl_fpga_ok {f} && echo OK || echo NO'], capture_output=True, text=True)
         assert r.stdout.strip() == "NO", r
-        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_p}\nsl_fpga_ok {Path(td) / "missing"} && echo OK || echo NO'], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\n. {lib_c}\nsl_fpga_ok {Path(td) / "missing"} && echo OK || echo NO'], capture_output=True, text=True)
         assert r.stdout.strip() == "NO"
 
     # system mode in the trial init: after restore-first, supervised, window kept, no reboot command
@@ -346,6 +365,36 @@ def test_init_static_and_lib() -> None:
         assert needle in sm, f"system mode lost: {needle}"
     assert "slotctl" not in sm and "/store/slots/a" not in sm and "/store/slots/b" not in sm
     assert 'kill -9 "$SYS_PID"' in b, "cleanup_and_reboot must stop the system supervisor"
+    with tempfile.TemporaryDirectory(prefix="techo5-boards-") as td:
+        td = Path(td)
+        board = td / "board"
+        txt = lib.replace("head -n 1 /board ", f"head -n 1 {board} ")
+        (td / "lib.sh").write_text(txt)
+
+        def load_lib(board_text):
+            if board_text is None:
+                board.unlink(missing_ok=True)
+            else:
+                board.write_text(board_text)
+            sh = (f'if . {td}/lib.sh; then echo "OK|$SL_FPGA_NAME|$SL_FPGA_LEN|$SL_FPGA_SHA|$SL_ROOTFS_KEY|$SL_FPGA_HOW";\n'
+                  'else echo "NO|$SL_WHY"; type sl_stage_fw >/dev/null 2>&1 && echo defined; echo "${SL_FPGA_SHA}${SL_ROOTFS_KEY}"; fi')
+            return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
+
+        # one case per board, each with its own values
+        assert load_lib("cronos\n") == f"OK|i2s_to_spi_4ch_v208.bin|{PIN_LEN}|{PIN_SHA}|arm-cronos618|install-fpga-fw.sh"
+        assert load_lib("checkers\n") == (f"OK|i2s_to_spi_4ch_v193.bin|{CHK_LEN}|{CHK_SHA}|arm-checkers618|"
+                                          "install-fpga-fw.sh --board checkers")
+        assert load_lib("rook\n") == (f"OK|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|"
+                                      "install-fpga-fw.sh --board rook")
+        # an unknown or empty board: a status, a reason, no values, no functions, never cronos's
+        for b in ("crown\n", "", "\n", None, "rookx\n", "checkersx\n"):
+            out = load_lib(b)
+            assert out.startswith("NO|unknown board") and "defined" not in out and "618" not in out.split("(expected")[0], (b, out)
+            assert len(out.splitlines()) == 1, (b, out)
+    # every caller checks that status: the release init stops at fail(), the trial init goes back to 4.9
+    assert '. /lib/sysinit-lib.sh || fail "' in init
+    assert '. /lib/sysinit-lib.sh || cleanup_and_reboot "FALLBACK:' in sm
+    assert init.index("\nfail() {") < init.index(". /lib/sysinit-lib.sh ||")
     print("PASS: release init static rules, slot check, trial system mode wiring")
 
 
@@ -417,6 +466,119 @@ def test_rook_fpga() -> None:
     print("PASS: Spot FPGA program: v183 pin and part, extraction by part, install-fpga-fw.sh --board")
 
 
+def test_checkers_fpga() -> None:
+    """checkers' FPGA program: the v193 pin and part (extract_fpga.py), install-fpga-fw.sh --board checkers."""
+    ef = load("extract_fpga_checkers", HERE / "extract_fpga.py")
+    assert ef.KNOWN["i2s_to_spi_4ch_v193.bin"] == (CHK_LEN, CHK_SHA)
+    assert ef.part_of("i2s_to_spi_4ch_v193.bin") == b"Part: iCE40UL1K-SWG16"
+    inst = (HERE / "install-fpga-fw.sh").read_text()
+    assert CHK_SHA in inst and f"LEN={CHK_LEN}" in inst
+    # a synthetic program behind the part checkers' header names, pinned in v193's place
+    bits = fake_bitstream(n=CHK_LEN, seed=b"c", part=b"iCE40UL1K-SWG16")
+    ef.KNOWN["i2s_to_spi_4ch_v193.bin"] = (len(bits), hashlib.sha256(bits).hexdigest())
+    pad = b"\x55" * 3001
+    assert ef.extract(android_img(pad + bits + pad)) == ("i2s_to_spi_4ch_v193.bin", bits)
+    with tempfile.TemporaryDirectory(prefix="techo5-chkfpga-") as td:
+        src = Path(td) / "src.bin"
+        src.write_bytes(bits)
+        sha = hashlib.sha256(bits).hexdigest()
+        env = dict(os.environ, T5_FW_DIR=str(Path(td) / "fw"), T5_FPGA_TEST="1",
+                   T5_FPGA_LEN=str(len(bits)), T5_FPGA_SHA=sha)
+        run = ["sh", str(HERE / "install-fpga-fw.sh"), "--board", "checkers", str(src)]
+        r = subprocess.run(run, capture_output=True, text=True, env=env)
+        assert r.returncode == 0 and "OK " in r.stdout, r
+        assert (Path(td) / "fw" / "i2s_to_spi_4ch_v193.bin").read_bytes() == bits
+        assert (Path(td) / "fw" / "i2s_to_spi_4ch_v193.bin.sha256").read_text() == f"{sha}  i2s_to_spi_4ch_v193.bin\n"
+        # without the test switch the real pin applies
+        env2 = {k: v for k, v in env.items() if k != "T5_FPGA_TEST"}
+        r = subprocess.run(run, capture_output=True, text=True, env=env2)
+        assert r.returncode == 1, r
+    print("PASS: checkers FPGA program: v193 pin and part, extraction, install-fpga-fw.sh --board checkers")
+
+
+def test_bench_fpga() -> None:
+    """bench/init stages each Show's own FPGA program: the tree's firmware-name, extract_fpga.py's pin."""
+    ef = load("extract_fpga_bench", HERE / "extract_fpga.py")
+    bench = (HERE / "bench" / "init").read_text()
+    m = re.search(r"\nstage_fpga\(\) \{.*?\n\}\n", bench, re.S)
+    assert m, "bench/init has no stage_fpga BOARD (it must choose the program by board)"
+    assert 'stage_fpga "$SHOW_BOARD" /data/techo5-linux/fw /run/fw\n' in bench
+    lib = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
+    for board in ("cronos", "checkers", "crown"):
+        dts = (HERE / "dts" / f"mt8163-amazon-{board}.dtsi").read_text()
+        (name,) = re.findall(r'\tfirmware-name = "(i2s_to_spi_[^"]+)";', dts)
+        sha = ef.KNOWN[name][1]
+        with tempfile.TemporaryDirectory(prefix="techo5-benchfpga-") as td:
+            data, fw = Path(td) / "data", Path(td) / "fw"
+            data.mkdir()
+            fw.mkdir()
+            for other in ef.KNOWN:
+                (data / other).write_bytes(b"x")
+            # a sha256sum that answers with this board's pin for its own file only
+            fake = f'sha256sum() {{ case "$1" in */{name}) echo "{sha}  $1" ;; *) echo "0  $1" ;; esac; }}\n'
+            sh = f'log() {{ echo "$*"; }}\n{fake}{m.group(0)}stage_fpga {board} {data} {fw}\n'
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True)
+            assert r.returncode == 0 and sorted(os.listdir(fw)) == [name], (board, r, os.listdir(fw))
+            assert os.readlink(fw / name) == str(data / name)
+            (fw / name).unlink()
+            # the same file with other content is not used
+            r = subprocess.run(["sh", "-c", sh.replace(fake, 'sha256sum() { echo "0  $1"; }\n')], capture_output=True, text=True)
+            assert "does not match the pinned hash" in r.stdout and not os.listdir(fw), (board, r)
+            # an unknown board is refused: nothing staged, and it says so
+            for bad in ("rook", "biscuit", "''"):
+                r = subprocess.run(["sh", "-c", sh.replace(f"stage_fpga {board} ", f"stage_fpga {bad} ")],
+                                   capture_output=True, text=True)
+                assert r.returncode != 0 and "no FPGA program pinned" in r.stdout and not os.listdir(fw), (bad, r)
+        if board != "crown":  # the release library has no crown
+            block = lib.split(f"\n{board})\n", 1)[1].split(";;", 1)[0]
+            assert f"SL_FPGA_NAME={name}\n" in block and f"SL_FPGA_SHA={sha}\n" in block, board
+    print("PASS: bench/init FPGA program by board: firmware-name, pinned hash, unknown board refused")
+
+
+def test_bench_pin_report() -> None:
+    """bench/init copies the trial kernel's pin report lines into the trial log and the trial report."""
+    bench = (HERE / "bench" / "init").read_text()
+    m = re.search(r"\npin_report\(\) \{.*?\n\}\n", bench, re.S)
+    assert m, "bench/init has no pin_report"
+    fake = ('dmesg() { echo "[    0.10] techo5-pins: early gpio34 mode=1"; echo "[   20.00] techo5-pins: late sym827 vsel0=0x2c";\n'
+            'echo "[   21.00] mt8163-a1-trial: techo5-pins: early copied before"; echo "[1.0] other"; }\n')
+    for when, want in (("early", "techo5-pins: early gpio34 mode=1\n"), ("late", "techo5-pins: late sym827 vsel0=0x2c\n")):
+        r = subprocess.run(["sh", "-c", 'log() { echo "$*"; }\n%s%spin_report %s\n' % (fake, m.group(0), when)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == want, (when, r.stdout, r.stderr)
+    assert "\nstage init\n" in bench and bench.index("\npin_report early\n") > bench.index("\nstage init\n")
+    report = bench.split("\nwrite_trial_report() {\n", 1)[1].split("\n}\n", 1)[0]
+    assert "grep -a 'techo5-pins: '" in report
+    idle = [ln for ln in bench.splitlines() if ln.startswith('\t[ "$elapsed" = 30 ] && ( pin_report late;')]
+    assert idle, "the bench loop does not copy the late lines"
+    system = bench.split("\nsystem_mode_main() {\n", 1)[1].split("\n}\n", 1)[0]
+    assert "pin_report late" in system
+    print("PASS: bench/init copies the pin report into the trial result")
+
+
+def test_missing_sourced_file() -> None:
+    """A shell ends on "." of a missing file before "|| fail" runs, so every init tests for the file first
+    and takes its own failure path."""
+    sites = 0
+    for p in sorted([*(HERE / "sysinit").iterdir(), *(p for p in (HERE / "bench").rglob("*") if p.is_file())]):
+        lines = p.read_text().splitlines()
+        for no, ln in enumerate(lines):
+            m = re.match(r"\s*\.\s+(\S+)", ln)
+            if not m:
+                continue
+            sites += 1
+            path = m.group(1)
+            # the statement in front of the "." and the "." itself, with the file gone and the failure paths named
+            stub = 'fail() { echo "PLANNED $*"; exit 9; }\ncleanup_and_reboot() { fail "$@"; }\n'
+            test = lines[no - 1] if lines[no - 1].lstrip().startswith("[ ") else ""
+            code = (test + "\n" + ln).replace(path, "/nonexistent/techo5-lib")
+            r = subprocess.run(["sh", "-c", stub + code + "\necho WENT-ON"], capture_output=True, text=True)
+            assert r.returncode == 9 and "PLANNED" in r.stdout and "/nonexistent/techo5-lib" in r.stdout, \
+                f"{p.name}:{no + 1}: a missing {path} skips the failure path: {r.returncode} {r.stdout!r} {r.stderr!r}"
+    assert sites >= 3, sites
+    print(f"PASS: a missing library takes each init's failure path ({sites} places)")
+
+
 def test_rook_lib() -> None:
     """sysinit-lib.sh on the Spot: the pin and key by /board, the slot check, the firmware view, the radios."""
     lib_text = (HERE / "sysinit" / "sysinit-lib.sh").read_text()
@@ -445,14 +607,13 @@ def test_rook_lib() -> None:
             assert r.returncode == 0, r.stderr
             return r.stdout
 
-        # the pin and key follow /board: rook's only with "rook"; anything else (cronos, none) keeps cronos'
+        # the pin and key follow /board: rook's only with "rook", cronos' only with "cronos"
         show = 'echo "$SL_BOARD|$SL_FPGA_NAME|$SL_FPGA_LEN|$SL_FPGA_SHA|$SL_ROOTFS_KEY|$SL_FPGA_DATA"'
         assert sh_out(lib_for("rook\n"), show).strip() == (
             f"rook|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|/data/techo5-linux/fw/i2s_to_spi_6ch_v183.bin")
         assert sh_out(lib_for("rook\r\n"), show).startswith("rook|i2s_to_spi_6ch_v183.bin|")
-        for b in ("cronos\n", "crown\n", "", None, "rookx\n"):
-            out = sh_out(lib_for(b), show).strip()
-            assert out.split("|")[1:5] == ["i2s_to_spi_4ch_v208.bin", str(PIN_LEN), PIN_SHA, "arm-cronos618"], (b, out)
+        out = sh_out(lib_for("cronos\n"), show).strip()
+        assert out.split("|")[1:5] == ["i2s_to_spi_4ch_v208.bin", str(PIN_LEN), PIN_SHA, "arm-cronos618"], out
 
         # sl_slot_check on rook: key arm-rook618, kernel release and build id; no module tree needed
         root = td / "618"
@@ -966,6 +1127,13 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
     assert any("firmware" in e for e in errs(rd(extra=[("./lib/firmware/x", stat.S_IFREG | 0o644, b"x")])))
     assert any("--system is for the cronos" in e for e in chk_boot.check(
         pack.pack(quiet_gz, show_dtb, rd()), bench=False, baseline=cronos_base, board="crown", system=True))
+    # checkers takes --system too (these DTBs are cronos', so other errors stay); its /board must say so
+    def chk_errs(board):
+        return chk_boot.check(pack.pack(quiet_gz, show_dtb, rd(board=board)), bench=False, baseline=cronos_base,
+                              board="checkers", system=True)
+
+    assert not [e for e in chk_errs(b"checkers\n") if "--system is for" in e or "/board" in e or "ramdisk" in e]
+    assert any("/board is not checkers" in e for e in chk_errs(b"cronos\n"))
     # release cmdline rules still hold for a system image
     assert any("rdinit" in e or "release cmdline" in e for e in errs(rd(), cmdline=pack.CMDLINE + " rdinit=/init"))
     # system-mode trial: the marker and the library are required, every trial rule stays
@@ -1009,6 +1177,10 @@ if __name__ == "__main__":
     test_extract_and_install()
     test_init_static_and_lib()
     test_rook_fpga()
+    test_checkers_fpga()
+    test_bench_fpga()
+    test_bench_pin_report()
+    test_missing_sourced_file()
     test_rook_lib()
     test_rook_system_mode()
     test_rook_pin_report()

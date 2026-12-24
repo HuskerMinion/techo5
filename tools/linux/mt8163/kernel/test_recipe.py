@@ -75,6 +75,24 @@ def mutate_config(cfg_bytes: bytes, sym: str, new_val: str | None) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+# The CPU supply every image must carry (check-boot.py vproc_errors), for the synthetic device trees.
+VPROC_NODES = [
+    ("/regulator@60", {
+        "compatible": b"silergy,sym827\0",
+        "fcs,suspend-voltage-selector": struct.pack(">I", 0),
+        "regulator-min-microvolt": struct.pack(">I", 1150000),
+        "regulator-max-microvolt": struct.pack(">I", 1300000),
+        "phandle": struct.pack(">I", 0x60),
+        "pinctrl-names": b"default\0",
+        "pinctrl-0": struct.pack(">I", 0x61),
+    }),
+    ("/pio", {"compatible": b"mediatek,mt8163-pinctrl\0", "gpio-controller": b"", "phandle": struct.pack(">I", 0x10)}),
+    ("/pio/sym827-vsel-hog", {"gpio-hog": b"", "gpios": struct.pack(">II", 34, 0), "output-high": b""}),
+    ("/pio/sym827-vsel-pins", {"phandle": struct.pack(">I", 0x61)}),
+    ("/pio/sym827-vsel-pins/pins", {"pinmux": struct.pack(">I", 34 << 8), "output-high": b""}),
+]
+
+
 def build_synthetic_fdt(
     root_props: dict[str, bytes],
     chosen_props: dict[str, bytes],
@@ -116,6 +134,19 @@ def build_synthetic_fdt(
         st.extend(struct.pack(">I", 1) + b"memory\0\0")
         st.extend(struct.pack(">III", 3, 7, add_str("device_type")) + b"memory\0\0")
         st.extend(struct.pack(">I", 2))
+    depth = 0
+    for path, props in VPROC_NODES:
+        parts = path.strip("/").split("/")
+        while depth >= len(parts):
+            st.extend(struct.pack(">I", 2))
+            depth -= 1
+        st.extend(struct.pack(">I", 1) + parts[-1].encode("ascii") + b"\0")
+        pad4(st)
+        depth += 1
+        for k, v in props.items():
+            st.extend(struct.pack(">III", 3, len(v), add_str(k)) + v)
+            pad4(st)
+    st.extend(struct.pack(">I", 2) * depth)
     if close_nodes:
         st.extend(struct.pack(">I", 2))
     if include_end:
@@ -207,13 +238,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 92, (
-        f"Expected 92 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for its diagnostic build, "
-        f"0133..0135 and 0140 with it for its screen trial), found {len(patches)}"
+    assert len(patches) == 95, (
+        "Expected 95 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 79) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0133", "0134", "0135", "0140"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -467,6 +498,15 @@ def test_patches(ktree: Path) -> Path:
         bsh = (HERE / "build.sh").read_text()
         assert 'if [ "$BOARD" = cronos ]; then\n\tFRAGMENTS+=("$HERE/mt8163-cronos.config")' in bsh
         assert "extra/mtk-vcodec-legacy.ko" in bsh
+        # checkers has the same two symbols in its own overlay (its device tree enables the decoder), no more
+        lines = lambda n: [l for l in (HERE / n).read_text().splitlines() if l.startswith("CONFIG_")]
+        assert lines("mt8163-checkers.config") == lines("mt8163-cronos.config")
+        assert 'elif [ "$BOARD" = checkers ]; then\n\tFRAGMENTS+=("$HERE/mt8163-checkers.config")' in bsh
+        # both ship their Wi-Fi module in the rootfs: its source archive, the module tree and the kernel id
+        assert 'case "$BOARD" in cronos|checkers) WIFI_SRC_ARGS=' in bsh
+        assert 'case "$BOARD" in cronos|checkers) EXTRA_SUM_FILES+=' in bsh
+        both = '{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && '
+        assert f'if {both}[ -d "$amz" ]; then' in bsh and f'if {both}[ -n "${{EFF_AMZSRC:-}}" ]; then' in bsh
 
         # 0006: pinctrl MSDC2 IES pins 85..90, pin 154 SMT bit 7, and clean pin 79
         pinfunc_h = (tmp_dir / "include/dt-bindings/pinctrl/mt8163-pinfunc.h").read_text()
@@ -823,6 +863,34 @@ def test_dts(ktree: Path, patched: Path) -> None:
         bhog = btxt.split("aic3101_reset_hog: aic3101-reset-hog {", 1)[1].split("};", 1)[0]
         assert "gpio-hog;" in bhog and "gpios = <24 GPIO_ACTIVE_HIGH>;" in bhog and "output-high;" in bhog, \
             f"{board} AIC3101 RESET# must be held high by a gpio-hog on GPIO 24"
+    # checkers: the start-up and supply rules cronos proved on a unit, each also in Amazon's checkers source.
+    ctxt = (dts_dir / "mt8163-amazon-checkers.dtsi").read_text(encoding="utf-8")
+    assert re.search(r"^\tmemory \{", ctxt, re.M) and "memory@40000000" not in ctxt, \
+        "checkers dtsi needs a node named exactly 'memory' (stock LK skips memory@40000000)"
+    assert "cpu_on = <0x84000003>;" in ctxt, "checkers PSCI cpu_on must be the SMC32 id"
+    assert "minirdump@444f0000" in ctxt
+    assert "no-map;" in ctxt.split("ramoops@44410000 {", 1)[1].split("};", 1)[0], "checkers ramoops must be no-map"
+    cvproc = ctxt.split("sym827_vproc: regulator@60 {", 1)[1].split("};", 1)[0]
+    assert "fcs,suspend-voltage-selector = <0>;" in cvproc, "checkers Vproc must run from VSEL1"
+    assert "regulator-min-microvolt = <1150000>;" in cvproc and "regulator-max-microvolt = <1300000>;" in cvproc
+    chog = ctxt.split("sym827-vsel-hog {", 1)[1].split("};", 1)[0]
+    assert "gpio-hog;" in chog and "gpios = <34 GPIO_ACTIVE_HIGH>;" in chog and "output-high;" in chog
+    assert "/delete-property/ interrupts;" in ctxt.split("&watchdog {", 1)[1].split("};", 1)[0]
+    assert 'status = "disabled";' in ctxt.split("&mt6323keys {", 1)[1].split("};", 1)[0]
+    for kname, kgpio in (("key-volume-up", "36"), ("key-volume-down", "37")):
+        knode = ctxt.split(kname + " {", 1)[1].split("};", 1)[0]
+        assert f"gpios = <&pio {kgpio} GPIO_ACTIVE_LOW>;" in knode and "debounce-interval = <50>;" in knode \
+            and "wakeup-source;" in knode, f"checkers {kname}: GPIO {kgpio} low and wakeup as Amazon, 50 ms as cronos"
+    csdio = ctxt.split("&mmc2 {", 1)[1].split("};", 1)[0]
+    assert "max-frequency = <50000000>;" in csdio and "sd-uhs" not in csdio, "checkers Wi-Fi SDIO stays at 50 MHz high speed"
+    # Amazon builds one FPGA program into the checkers kernel, v193 (checkers_defconfig CONFIG_EXTRA_FIRMWARE).
+    assert 'firmware-name = "i2s_to_spi_4ch_v193.bin";' in ctxt and "v208.bin" not in ctxt, "checkers FPGA program is v193"
+    assert '"i2s-mclk-off"' in ctxt and "pinctrl-3 = <&aud_pins_i2s_mclk_off>;" in ctxt
+    cspi = ctxt.split("spi_pins_default: spi-pins {", 1)[1].split("};", 1)[0]
+    assert "MTK_DRIVE_6mA" in cspi and "input-schmitt-enable;" in cspi, "checkers SPI pins: 6 mA with schmitt (Amazon's &spi_pads)"
+    assert 'model = "mt8163-checkers";' in ctxt, "checkers needs its own sound card name"
+    for vnode in ("&vdecsys {", "&larb1 {", "&vcodec {"):
+        assert 'status = "okay";' in ctxt.split(vnode, 1)[1].split("};", 1)[0], f"checkers {vnode} must be on"
     # bench/init: read-only peripheral report at a timed hook (multiple of 15 s), backgrounded.
     init_p = (HERE / "bench" / "init").read_text(encoding="utf-8")
     prep = init_p.split("peripheral_report() {", 1)[1].split("\n}\n", 1)[0]
@@ -1270,8 +1338,19 @@ def test_rook_system_build() -> None:
         assert rc == 2 and "SYSTEM=1 requires BENCH=1" in out, (env, out)
     rc, out = opt_rc(BOARD="cronos", SYSTEM="1", BENCH="1")
     assert rc == 0, out
-    rc, out = opt_rc(BOARD="rook", SPEAKER_TRIAL="1", BENCH="1")
-    assert rc == 2 and "BOARD=cronos" in out, out
+    for b, want_rc in (("rook", 2), ("crown", 2), ("cronos", 0), ("checkers", 0)):
+        rc, out = opt_rc(BOARD=b, SPEAKER_TRIAL="1", BENCH="1")
+        assert rc == want_rc and (rc == 0 or "BOARD=cronos or checkers" in out), (b, out)
+        rc, out = opt_rc(BOARD=b, SPEAKER_TRIAL="1")
+        assert rc == 2, (b, out)
+    # CPUFREQ_FULL=1: cronos and checkers, only with CPUFREQ_TRIAL=1
+    full = bsh[bsh.index('if [ "${CPUFREQ_FULL:-0}" = 1 ]; then'):]
+    full = full[:full.index("\nfi\n") + 4]
+    for b, trial, ok in (("cronos", "1", True), ("checkers", "1", True), ("crown", "1", False), ("rook", "1", False),
+                         ("checkers", "0", False)):
+        r = subprocess.run(["bash", "-c", f"set -euo pipefail\nBOARD={b}\nCPUFREQ_FULL=1\nCPUFREQ_TRIAL={trial}\n"
+                            f"CHECK_BENCH_EXTRA=()\n{full}echo OK\n"], capture_output=True, text=True)
+        assert (r.returncode == 0) == ok, (b, trial, r.stdout, r.stderr)
 
     # The Spot's step 6: the system image is the same kernel, DTBs and command line, checked with
     # --bench --system --board and --kernel-of the release image, after the bench image.
@@ -1333,8 +1412,8 @@ def test_rook_system_build() -> None:
         crb = ramdisk("cronos", "1", "")
         assert "system-mode" not in crb and crb["board"][1] == b"cronos\n"
 
-        # The release ramdisk (step 5): system_release_ramdisk for cronos and rook alike, with /board naming the
-        # board; the other boards keep an empty one. The function itself, run for both boards.
+        # The release ramdisk (step 5): system_release_ramdisk for cronos, checkers and rook alike, with /board naming the
+        # board; crown keeps an empty one. The function itself, run for the three boards.
         rel_fn = bsh[bsh.index("cpio_gz() {"):bsh.index("# 1. Kernel source")]
 
         def release_rd(board):
@@ -1348,18 +1427,18 @@ def test_rook_system_build() -> None:
             return chk_boot.cpio_entries(cpio)
 
         rel_init = (HERE / "sysinit" / "init").read_bytes()
-        for board in ("rook", "cronos"):
+        for board in ("rook", "cronos", "checkers"):
             rel = release_rd(board)
             assert sorted(rel) == sorted(chk_boot.SYSTEM_RELEASE_ENTRIES), (board, sorted(rel))
             assert rel["board"][1] == board.encode() + b"\n" and rel["init"][1] == rel_init
             assert rel["lib/sysinit-lib.sh"][1] == lib and rel["bin/busybox"][1] == bb.read_bytes()
         step5 = bsh[bsh.index("# 5. Pack default release boot image"):bsh.index("# 6. Optional bench/trial image")]
-        assert 'if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then\n' in step5
+        assert 'if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = rook ]; then\n' in step5
         assert '\tsystem_release_ramdisk "$R"\n\tCHECK_REL=(--system)\n' in step5
         assert 'check-boot.py" --board "$BOARD" "${CHECK_REL[@]}" --baseline "$BASELINE" "$OUT/$BOOT_IMG"' in step5
-        # The source-tarball rebuild reuses the release ramdisk of both boards (it is not in the tarball).
+        # The source-tarball rebuild reuses the release ramdisk of the three boards (it is not in the tarball).
         rfs = (HERE / "rebuild-from-source.sh").read_text(encoding="utf-8")
-        assert ('if [ "$BOARD" = cronos ] || [ "$BOARD" = rook ]; then\n'
+        assert ('if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = rook ]; then\n'
                 '\t[ -f "$ORIG_OUT/ramdisk.cpio.gz" ]') in rfs
 
         # rootfs-kernelid-rook.tar.gz: etc/techo5/kernel-release and kernel-build, nothing else, reproducible
@@ -1401,7 +1480,7 @@ def test_emmc_and_trial_init_rules() -> None:
     assert step, "bench/init main loop step not found"
     for hook in re.findall(r'\[ "\$elapsed" = (\d+) \]', init_txt):
         assert int(hook) % int(step.group(1)) == 0, f"bench/init hook at {hook} s never runs (step {step.group(1)} s)"
-    assert '[ "$elapsed" = 30 ] && ( vproc_report idle ) &' in init_txt
+    assert '[ "$elapsed" = 30 ] && ( pin_report late; vproc_report idle ) &' in init_txt
     # System mode (review REVIEW-CRONOS-SYSTEM1-BOOT M2/M5/M6): refuses on a suspect backup, times its
     # window by uptime and ends 60 s before HARD_CAP, and reports writes per partition.
     sysm = init_txt.split("system_mode_main() {", 1)[1].split("\n}\n", 1)[0]
@@ -1472,7 +1551,7 @@ def test_emmc_and_trial_init_rules() -> None:
     m_scr = re.search(r"\nscreen_test\(\)\s*\{.*?\n\}", init_txt, re.S)
     assert m_scr and "fb0/blank" in m_scr.group(0) and "/dev/mmcblk" not in m_scr.group(0)
     assert "echo 4 >" in m_scr.group(0) and "echo 0 >" in m_scr.group(0) and "screen_state" in init_txt
-    assert 'dropbear -F -E -s -p 22 $DB_KEYS' in init_txt
+    assert 'dropbear -F -E -s -p 22 $DB_KEEP $DB_KEYS' in init_txt
     # - the self-check follows the trial's ro,noload mount (the Spot's try 6 failed on commit=60)
     assert 'add_err "/data missing norecovery ($data_opts)"' in init_txt
     # - the RCU-stall sysctl is set here, since the Show trial command line cannot carry it
@@ -1511,6 +1590,71 @@ def test_emmc_and_trial_init_rules() -> None:
     for bad in ("v4l2-ctl", "VIDIOC", "ffmpeg", "dd ", "of=", "STREAMON", "cat /dev/video"):
         assert bad not in cam_fn, f"bench/init camera_probe must stay read-only: {bad}"
     assert not re.search(r">\s*/dev/(?!null)", cam_fn), "bench/init camera_probe must not write to a device node"
+    # the sensor follows the board: checkers probes its OV9734 at 0x36, cronos (and the rest) the OV02B10
+    cam_sel = init_txt[init_txt.index("CAM_SENSOR=ov02b10\n"):init_txt.index("CAM_LOADED=0\n")]
+    for b, want_sel in (("cronos", "ov02b10|003c|mt8163_seninf ov02b10 mt8163_cam"),
+                        ("crown", "ov02b10|003c|mt8163_seninf ov02b10 mt8163_cam"),
+                        ("checkers", "ov9734|0036|mt8163_seninf ov9734 mt8163_cam")):
+        r = subprocess.run(["sh", "-c", f'SHOW_BOARD={b}\n{cam_sel}echo "$CAM_SENSOR|$CAM_ADDR|$CAM_MODS"'],
+                           capture_output=True, text=True)
+        assert r.stdout.strip() == want_sel, (b, r.stdout, r.stderr)
+    assert 'grep -q "$CAM_SENSOR" ' in cam_fn and '/sys/bus/i2c/devices/*-"$CAM_ADDR"' in cam_fn
+    assert "reg = <0x36>;" in (HERE / "dts" / "mt8163-amazon-checkers.dtsi").read_text().split("ov9734: camera@36 {", 1)[1]
+    # build.sh's trial ramdisk keeps the board's own sensor and the capture modules, never a speaker codec
+    prune = build_txt[build_txt.index("# No speaker codec or amplifier driver in a trial ramdisk"):
+                      build_txt.index('/sbin/depmod -b "$mtmp" "$KREL"')]
+    mods = ("mt8163_seninf", "mt8163-cam", "ov02b10", "ov9734", "snd-soc-rt5616", "snd-soc-max98396")
+    for b, kept in (("cronos", {"mt8163_seninf", "mt8163-cam", "ov02b10"}),
+                    ("checkers", {"mt8163_seninf", "mt8163-cam", "ov9734"}), ("crown", set())):
+        with tempfile.TemporaryDirectory(prefix="techo5-prune-") as ptd:
+            kdir = Path(ptd) / "lib/modules/k/kernel"
+            kdir.mkdir(parents=True)
+            for m in mods:
+                (kdir / f"{m}.ko").write_text("x")
+            r = subprocess.run(["bash", "-c", f"set -euo pipefail\nBOARD={b}\nmtmp={ptd}\nKREL=k\n{prune}"],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            assert {p.stem for p in kdir.iterdir()} == kept, (b, sorted(p.name for p in kdir.iterdir()))
+    # the cronos speaker setup refuses any other device tree, marker or not
+    prep_fn = init_txt[init_txt.index("speaker_prepare() {"):]
+    prep_fn = prep_fn[:prep_fn.index("\n}\n") + 3]
+    with tempfile.TemporaryDirectory(prefix="techo5-spk-") as std:
+        std = Path(std)
+        (std / "marker").write_text("x")
+        (std / "compatible").write_bytes(b"amazon,checkers\0mediatek,mt8163\0")
+        fn = prep_fn.replace("[ -f /speaker-trial ]", f"[ -f {std}/marker ]").replace(
+            "/proc/device-tree/compatible", f"{std}/compatible").replace("/run/speaker-state", f"{std}/state")
+        r = subprocess.run(["sh", "-c", f'log() {{ :; }}\ninsmod() {{ echo INSMOD; }}\n{fn}speaker_prepare'],
+                           capture_output=True, text=True)
+        assert "INSMOD" not in r.stdout and (std / "state").read_text() == "refused\n", (r.stdout, r.stderr)
+        # checkers has its own: its three modules in order, then the script for the levels; a failure refuses
+        both = init_txt[init_txt.index("checkers_spk_prepare() {"):init_txt.index("spk_ctl() {")]
+        for bad_mod, want_mods, want_state in (("none", 3, None), ("rt5616", 2, "refused\n")):
+            (std / "run").mkdir(exist_ok=True)
+            (std / "lib/speaker").mkdir(parents=True, exist_ok=True)
+            for f in ("speaker-check", "speaker-tone.raw", "speaker-tone.sha256"):
+                (std / "lib/speaker" / f).write_text("x")
+            (std / "board").write_text("checkers\n")
+            fn = both.replace("/speaker-trial ]", "/marker ]").replace("-f /marker", f"-f {std}/marker").replace(
+                "/lib/speaker", f"{std}/lib/speaker").replace("cat /board", f"cat {std}/board").replace("/run/", f"{std}/run/")
+            r = subprocess.run(["sh", "-c", 'log() { :; }\ninsmod() { echo "INSMOD $1"; case "$1" in *%s*) return 1 ;; esac; }\n'
+                                "%sspeaker_prepare" % (bad_mod, fn)], capture_output=True, text=True)
+            got = [Path(x.split()[1]).name for x in r.stdout.splitlines() if x.startswith("INSMOD")]
+            assert got == ["snd-soc-rl6231.ko", "snd-soc-rt5616.ko", "techo5-spk-probe.ko"][:want_mods], (got, r.stderr)
+            sfile = std / "run/speaker-state"
+            assert (sfile.read_text() if sfile.exists() else None) == want_state
+            assert (std / "run/speaker-check").exists() == (want_state is None) or want_state, r.stderr
+    # the checkers speaker trial leaves with the amplifier off, before anything slow and again after the kill
+    # pass, and its dropbear drops a dead link (behavior: bench/speaker/test_speaker_check.py)
+    assert """checkers_spk_trial() { [ -f /speaker-trial ] && [ "$(cat /board 2>/dev/null)" = checkers ]; }""" in init_txt
+    leave_fn = init_txt[init_txt.index("\ncleanup_and_reboot() {"):]
+    leave_fn = leave_fn[:leave_fn.index("\n}\n")]
+    off, term, restore, kill, again, unmount = [leave_fn.index(s) for s in (
+        "spk_amp_off", "spk_bounded spk_term", "restore_boot_slot || true", "killall -9 dropbear",
+        "spk_amp_off\n\tfi\n\tfor m in", "for m in $CHROOT_MOUNTS")]
+    assert off < term < restore < kill < again < unmount
+    assert leave_fn.count("if checkers_spk_trial && ") == 2 and leave_fn.count("spk_amp_off") == 2
+    assert 'if checkers_spk_trial; then DB_KEEP="-K 15"; fi' in init_txt and init_txt.count("-K 15") == 1
     cam_cfg = (HERE / "mt8163-trial-camera-show.config").read_text()
     assert "CONFIG_VIDEO_OV02B10=m" in cam_cfg and "CONFIG_VIDEO_OV9734=m" in cam_cfg
     build_txt = (HERE / "build.sh").read_text()
@@ -2111,6 +2255,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                 ("/", {"compatible": b"amazon,rook\0mediatek,mt8163\0", "version": rev}),
                 ("/chosen", {"bootargs": b"\0"}),
                 ("/memory", {"device_type": b"memory\0"}),
+            ] + VPROC_NODES + [
                 ("/opp-table-cpu", {"compatible": b"operating-points-v2\0"}),
             ] + [
                 (f"/opp-table-cpu/opp-{hz}", {"opp-hz": struct.pack(">Q", hz), "opp-microvolt": struct.pack(">I", uv)})
@@ -2131,7 +2276,9 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                for e in cf_check(rook_cf_dtb(amazon_opps[:3] + ((1216000000, 1200000), amazon_opps[4]))))
     assert any("tops out at 1216000000 Hz" in e for e in cf_check(rook_cf_dtb(amazon_opps[:-1])))
 
-    def cronos_dtb(method=b"mediatek,mt8163-smp\0", alias=b"/soc/mmc@11230000\0", sound=True) -> bytes:
+    def cronos_dtb(method=b"mediatek,mt8163-smp\0", alias=b"/soc/mmc@11230000\0", sound=True,
+                   vproc=VPROC_NODES, supply=struct.pack(">I", 0x60)) -> bytes:
+        cpu = {"enable-method": method, **({"proc-supply": supply} if supply else {})}
         blobs = []
         for ver in chk_boot.CRONOS_LK_VERSIONS:
             blobs.append(fdt_nodes([
@@ -2139,10 +2286,11 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                 ("/aliases", {"mmc0": alias}),
                 ("/chosen", {"bootargs": b"\0"}),
                 ("/cpus", {}),
-                ("/cpus/cpu@0", {"enable-method": method}),
-                ("/cpus/cpu@1", {"enable-method": method}),
+                ("/cpus/cpu@0", cpu),
+                ("/cpus/cpu@1", cpu),
                 ("/memory", {"device_type": b"memory\0"}),
                 ("/psci", {"cpu_on": struct.pack(">I", 0x84000003)}),
+            ] + vproc + [
                 ("/opp-table-cpu", {"compatible": b"operating-points-v2\0", "status": b"okay\0"}),
             ] + [
                 (f"/opp-table-cpu/opp-{hz}", {"opp-hz": struct.pack(">Q", hz), "opp-microvolt": struct.pack(">I", uv)})
@@ -2179,6 +2327,50 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
         return b"".join(blobs)
 
     show_dtb = cronos_dtb()
+
+    # The CPU supply: each part of it wrong on its own is refused, and so is a tree without it.
+    u32 = lambda n: struct.pack(">I", n)
+    (reg_path, reg_props), pio_node, (hog_path, hog_props), *state_nodes = VPROC_NODES
+
+    def vproc_of(nodes, **kw):
+        blob = pack.split_fdt_blobs(cronos_dtb(vproc=nodes, **kw))[0]
+        return chk_boot.vproc_errors(0, chk_boot.parse_fdt_props(blob))
+
+    def vproc_bad(reg=None, hog=None):
+        return vproc_of([(reg_path, {**reg_props, **(reg or {})}), pio_node,
+                         (hog_path, {k: v for k, v in {**hog_props, **(hog or {})}.items() if v is not None})] + state_nodes)
+
+    assert vproc_bad() == []
+    assert any("suspend-voltage-selector" in e for e in vproc_bad({"fcs,suspend-voltage-selector": u32(1)}))
+    assert any("range is 600000" in e for e in vproc_bad({"regulator-min-microvolt": u32(600000)}))
+    assert any("to 1387500" in e for e in vproc_bad({"regulator-max-microvolt": u32(1387500)}))
+    # the kernel reads input and output-low before output-high, and skips a disabled node
+    for hog in ({"output-high": None}, {"gpio-hog": None}, {"gpios": struct.pack(">II", 35, 0)},
+                {"gpios": struct.pack(">II", 34, 1)}, {"output-low": b""}, {"input": b""},
+                {"status": b"disabled\0"}):
+        assert any("GPIO 34" in e for e in vproc_bad(hog=hog)), hog
+    off = {"status": b"disabled\0"}
+    assert any("SYM827" in e and "disabled" in e for e in vproc_bad(reg=off))
+    # a disabled parent, a hog outside the pin controller, a second hog on the line
+    assert any("GPIO 34" in e for e in vproc_of([(reg_path, reg_props), (pio_node[0], {**pio_node[1], **off}),
+                                                 (hog_path, hog_props)]))
+    assert any("SYM827" in e and "disabled" in e
+               for e in vproc_of([("/i2c", off), ("/i2c" + reg_path, reg_props), pio_node, (hog_path, hog_props)]))
+    assert any("GPIO 34" in e for e in vproc_of([(reg_path, reg_props), pio_node, ("/sym827-vsel-hog", hog_props)]))
+    assert any("GPIO 34" in e for e in vproc_of([(reg_path, reg_props), pio_node, (hog_path, hog_props),
+                                                 ("/pio/other-hog", {"gpio-hog": b"", "gpios": hog_props["gpios"], "output-low": b""})]))
+    # every CPU has to run from it
+    for supply in (None, u32(0x61)):
+        assert any("proc-supply" in e for e in vproc_of(VPROC_NODES, supply=supply)), supply
+    no_vproc = pack.pack(image_gz, cronos_dtb(vproc=[]), empty_rd)
+    assert any("SYM827 CPU supply" in e for e in chk_boot.check(no_vproc, bench=False, board="cronos"))
+    # The memory node and PSCI id the stock bootloader needs are asked of every Show, not cronos alone.
+    for show in ("crown", "checkers"):
+        vers, compat = chk_boot.SHOW_BOARD_SPECS[show]
+        blobs = [fdt_nodes([("/", {"compatible": compat + b"\0", "version": v}), ("/chosen", {"bootargs": b"\0"}),
+                            ("/memory@40000000", {}), ("/psci", {"cpu_on": u32(0xC4000003)})] + VPROC_NODES) for v in vers]
+        errs = chk_boot.check(pack.pack(image_gz, b"".join(blobs), empty_rd), bench=False, board=show)
+        assert any("no /memory node" in e for e in errs) and any("/psci cpu_on" in e for e in errs), (show, errs)
     cronos_base = json.loads((HERE / "hardening-baseline-cronos-llvm.json").read_text())
     quiet_cfg = mutate_config(mutate_config(sample_cfg, "CONFIG_SOUND", None), "CONFIG_SND", None)
     for line in ("CONFIG_WATCHDOG_NOWAYOUT=y", "CONFIG_WATCHDOG_OPEN_TIMEOUT=90"):
@@ -2320,7 +2512,15 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     cf_lowv = pack.pack(quiet_gz, bytes(lowv), bench_rd, cmdline=cf_cmdline, trial_dt=True, board="cronos",
                         trial_cpu_full=True)
     assert any("Amazon runs it at 1300000" in e for e in full_errs(cf_lowv)), full_errs(cf_lowv)
-    for bad in (dict(board="rook"), dict(trial_dt=False, board="cronos")):
+    # checkers (the same SYM827 setup) may ask for the whole table too; crown and rook may not
+    assert pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_dt=True, board="checkers",
+                     trial_cpu_full=True) == cf_full
+    cli = [sys.executable, "-I", str(HERE / "check-boot.py"), "--bench", "--cpufreq-trial", "--cpufreq-full"]
+    for b, ok in (("cronos", True), ("checkers", True), ("crown", False), ("rook", False)):
+        r = subprocess.run(cli + ["--board", b, str(HERE / "check-boot.py")], capture_output=True, text=True)
+        assert ("--cpufreq-full needs" not in r.stderr) == ok, (b, r.stderr)
+    for bad in (dict(board="rook"), dict(board="crown"), dict(trial_dt=False, board="cronos"),
+                dict(trial_dt=False, board="checkers")):
         try:
             pack.pack(quiet_gz, show_dtb, bench_rd, cmdline=cf_cmdline, trial_cpu_full=True,
                       **{"trial_dt": True, **bad})
@@ -2436,8 +2636,8 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     other_amp = ("./lib/speaker/snd-soc-tas5805m.ko", stat.S_IFREG | 0o644, b"\x7fELF")
     assert any("speaker codec module" in e for e in spk_errs(spk_img(spk_base + [spk_mod, spk_mark, other_amp], trial_speaker=True), speaker_trial=True))
     assert any("has no amzn,dac-codec" in e for e in spk_errs(spk_img(spk_base + [spk_mod, spk_mark]), speaker_trial=True))
-    assert any("cronos bench image only" in e for e in chk_boot.check(spk_ok, bench=True, baseline=cronos_base, board="crown", speaker_trial=True))
-    assert any("cronos bench image only" in e for e in chk_boot.check(spk_ok, bench=False, baseline=cronos_base, board="cronos", speaker_trial=True))
+    assert any("cronos or checkers bench image only" in e for e in chk_boot.check(spk_ok, bench=True, baseline=cronos_base, board="crown", speaker_trial=True))
+    assert any("cronos or checkers bench image only" in e for e in chk_boot.check(spk_ok, bench=False, baseline=cronos_base, board="cronos", speaker_trial=True))
     # bench/init: the speaker setup is keyed on the marker, refuses system mode and other boards, sets the
     # minimum and reads it back, and never opens a PCM; audio_load runs it around the module loads.
     sp_init = (HERE / "bench/init").read_text(encoding="utf-8")
@@ -2473,7 +2673,29 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     sp_al = sp_init.split("audio_load() {", 1)[1].split("\n}\n", 1)[0]
     assert sp_al.index("speaker_prepare") < sp_al.index("for m in $AUDIO_MODS") < sp_al.index("speaker_levels")
     sp_build = (HERE / "build.sh").read_text(encoding="utf-8")
-    assert "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos" in sp_build
+    assert "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos or checkers" in sp_build
+    # checkers: bench mode only, with its own files, and the tone byte for byte. crown has no speaker trial.
+    ck_tone = subprocess.run([sys.executable, str(HERE / "bench/speaker/make-tone.py"), "/dev/stdout"],
+                             capture_output=True, check=True).stdout
+    ck_files = {n: b"\x7fELF" for n in chk_boot.SPEAKER_TRIAL_FILES["checkers"]}
+    ck_files["lib/speaker/speaker-tone.raw"] = ck_tone
+    ck_files["lib/speaker/speaker-tone.sha256"] = b"%s  speaker-tone.raw\n" % hashlib.sha256(ck_tone).hexdigest().encode()
+
+    def ck_errs(files, system=False, **kw):
+        rd = spk_base + [spk_mark] + [("./" + n, stat.S_IFREG | 0o644, d) for n, d in files.items()]
+        img = pack.pack(mic_gz, show_dtb, build_cpio_gz(rd), cmdline=trial_cmdline, trial_dt=True, board="checkers",
+                        trial_speaker=True)
+        return [e for e in chk_boot.check(img, bench=True, baseline=cronos_base, board="checkers", system=system, **kw)
+                if "peaker" in e and not e.startswith("DTB[")]  # the device tree: test_show_amp, on the real one
+
+    assert ck_errs(ck_files, speaker_trial=True) == [], ck_errs(ck_files, speaker_trial=True)
+    assert any("not checked as a speaker trial" in e for e in ck_errs(ck_files))
+    assert any("no system mode" in e for e in ck_errs(ck_files, speaker_trial=True, system=True))
+    for gone in ck_files:
+        assert any(f"missing /{gone}" in e for e in ck_errs({k: v for k, v in ck_files.items() if k != gone}, speaker_trial=True)), gone
+    assert any("is not make-tone.py's tone" in e for e in ck_errs(
+        {**ck_files, "lib/speaker/speaker-tone.raw": ck_tone[:-1] + b"\x7f"}, speaker_trial=True))
+    assert any("codec module" in e for e in ck_errs({**ck_files, chk_boot.SPEAKER_TRIAL_MODULE: b"x"}, speaker_trial=True))
     assert '--trial-speaker' in sp_build and 'check-boot.py" --bench --speaker-trial' in sp_build
     psci_only = pack.pack(quiet_gz, cronos_dtb(method=b"psci\0"), bench_rd, cmdline=trial_cmdline, trial_dt=True)
     assert any("mediatek,mt8163-smp" in e for e in show_errs(psci_only))
@@ -2587,7 +2809,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                         (ktree / "kernel/configs/hardening.config").read_bytes(),
                     )
                 added: set[str] = {"Makefile", "techo5-mt8163.config", "kernel/configs/hardening.config"}
-                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS:
+                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS + chk_src.CHECKERS_REVISIONS:
                     if rel in added:
                         continue
                     added.add(rel)
@@ -2621,6 +2843,25 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
         assert any("kernel/configs/hardening.config" in e for e in errs), (
             f"check-source.py failed to require kernel/configs/hardening.config: {errs}"
         )
+
+        # every checkers board revision tree is required in checkers's tarball, and in no other board's
+        checkers_base = dict(chk_src.check_hardening.load_baseline(), board="checkers")
+        # the sample configuration is no checkers one: only what is missing counts here
+        gone = lambda tar, **kw: [e for e in chk_src.check(str(tar), default_img, config=sample_cfg, **kw)[0]
+                                  if e.endswith(" is missing")]
+        assert gone(tar_path, baseline=checkers_base) == []
+        for rev in ("proto", "hvt", "evt", "dvt"):
+            rel = f"arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-{rev}.dts"
+            assert rel in chk_src.CHECKERS_REVISIONS and rel not in chk_src.OURS, rel
+            all_revs = chk_src.CHECKERS_REVISIONS
+            chk_src.CHECKERS_REVISIONS = [p for p in all_revs if p != rel]
+            try:
+                cut_tar = Path(td) / f"no-checkers-{rev}.tar.xz"
+                write_synth_tar(cut_tar, sample_cfg)
+            finally:
+                chk_src.CHECKERS_REVISIONS = all_revs
+            assert gone(cut_tar, baseline=checkers_base) == [f"{rel} is missing"], rel
+            assert gone(cut_tar) == [], rel
 
         # Negative (N8): truncated/non-ANDROID boot image passed to check-source.py must not crash
         errs, _ = chk_src.check(str(tar_path), b"short", config=sample_cfg)
@@ -2717,21 +2958,414 @@ def compile_board_trees(ktree: Path, patched: Path, board: str) -> bytes | None:
     return b"".join(blobs)
 
 
-def test_vsel_pin(ktree: Path, patched: Path, boards=("rook",)) -> None:
-    """GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin state on the SYM827's own
-    node, on the real trees. A gpio-hog alone does not set the pin's function on MT8163."""
+def test_show_amp(ktree: Path, patched: Path) -> None:
+    """checkers and crown: the speaker amplifier enable (GPIO 35, low is on) is held high, on the real trees."""
+    pack = load_module("mt8163_pack_amp", HERE / "pack.py")
+    chk = load_module("mt8163_check_boot_amp", HERE / "check-boot.py")
+    bench_rd = build_cpio_gz([(".", 0o040755, b""), ("init", 0o100755, b"#!/bin/busybox sh\n")])
+    empty_rd = build_cpio_gz([(".", 0o040755, b"")])
+    image_gz = build_synthetic_image_gz(config_bytes=build_compliant_sample_config())
+    for board in ("checkers", "crown"):
+        dtb = compile_board_trees(ktree, patched, board)
+        if dtb is None:
+            print("SKIP: speaker amplifier checks on the real trees (no cpp or dtc on this host)")
+            return
+        release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
+        trial_dtb = pack.trial_dtb(dtb)
+        trial = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(trial_dtb)]
+        speaker = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb, speaker=True))]
+        assert len(trial_dtb) == len(dtb)
+        for idx, (rel, tri, spk) in enumerate(zip(release, trial, speaker)):
+            assert chk.amp_errors(idx, rel, hold=False) == [], chk.amp_errors(idx, rel, hold=False)
+            assert chk.amp_errors(idx, tri, hold=True) == [], chk.amp_errors(idx, tri, hold=True)
+            # a speaker trial keeps the line for the driver, so its hog stays off
+            assert not [p for p, _ in chk.gpio_hogs(spk, 35) if chk.node_available(spk, p)]
+            assert any("not hogged high" in e for e in chk.amp_errors(idx, rel, hold=True))
+            assert any("hog is active" in e for e in chk.amp_errors(idx, tri, hold=False))
+
+        tree = trial[0]
+        pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
+        hog, state, amp = pio + "/extamp-off-hog", pio + "/extamp-off-pins/pins", "/regulator-extamp-off"
+        high = (struct.pack(">II", 35, 0),)
+
+        def bad(base, hold, path, key, value, why):
+            fdt = {p: dict(v) for p, v in base.items()}
+            if value is None:
+                del fdt[path][key]
+            else:
+                fdt.setdefault(path, {})[key] = value
+            got = chk.amp_errors(0, fdt, hold=hold)
+            assert any(why in e for e in got), (board, path, key, value, got)
+
+        assert tree[hog]["gpios"] == high[0]
+        for key, value in (("output-high", None), ("output-low", b""), ("input", b""), ("status", b"disabled\0"),
+                           ("gpios", struct.pack(">II", 35, 1))):
+            bad(tree, True, hog, key, value, "not hogged high")
+        for base, hold in ((tree, True), (release[0], False)):
+            bad(base, hold, state, "output-high", None, "pin state")
+            bad(base, hold, state, "output-low", b"", "pin state")
+            bad(base, hold, amp, "status", b"disabled\0", "pin state")
+            bad(base, hold, amp, "pinctrl-0", None, "pin state")
+            # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
+            bad(base, hold, pio, "pinctrl-0", base[amp]["pinctrl-0"], "pin state")
+            # a second consumer of the pin's mux would fail its probe
+            bad(base, hold, "/sound", "pinctrl-1", base[amp]["pinctrl-0"], "pin state")
+            bad(base, hold, "/sound", "amzn,active-low-extamp-switch", None, "active-low-extamp-switch")
+        bad(release[0], False, "/sound", "extamp-gpios", None, "does not give the line")
+        bad(release[0], False, "/sound", "extamp-gpios", release[0]["/sound"]["extamp-gpios"][:-1] + b"\x01",
+            "does not give the line")
+
+        # check() itself: a release, a trial packed by pack.py, and the two the wrong way round
+        def amp_of(blob, bench, rd):
+            img = pack.pack(image_gz, blob, rd, cmdline=pack.TRIAL_CMDLINE + " panic=5 rdinit=/init cpufreq.off=1"
+                            if bench else pack.CMDLINE, board=board)
+            return [e for e in chk.check(img, bench=bench, board=board) if "GPIO 35" in e]
+
+        assert amp_of(dtb, False, empty_rd) == [], amp_of(dtb, False, empty_rd)
+        assert amp_of(trial_dtb, True, bench_rd) == [], amp_of(trial_dtb, True, bench_rd)
+        assert any("not hogged high" in e for e in amp_of(dtb, True, bench_rd))
+        assert any("hog is active" in e for e in amp_of(trial_dtb, False, empty_rd))
+        # The checkers speaker trial: codec and amplifier line stay in /sound for the driver, the hog stays off.
+        if board == "checkers":
+            for b in pack.split_fdt_blobs(pack.trial_dtb(dtb, speaker=True, speaker_drop=pack.TRIAL_SPEAKER_DROP[board])):
+                props = chk.parse_fdt_props(b)
+                assert "amzn,dac-codec" in props["/sound"] and "extamp-gpios" in props["/sound"]
+                assert chk.amp_errors(0, props, False) == [], chk.amp_errors(0, props, False)
+    print("PASS: checkers and crown speaker amplifier held off: trial hog, pin state, release tree (real trees)")
+
+
+LINEOUT_PROP = "amzn,differential-lineout"
+
+LINEOUT_HARNESS = r'''
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "rt5616.h"
+
+typedef unsigned short u16;
+#define SND_SOC_DAPM_POST_PMU 2
+#define SND_SOC_DAPM_PRE_PMD 4
+struct rt5616_priv;
+struct snd_kcontrol;
+struct regmap { int unused; };
+struct snd_soc_component { struct rt5616_priv *priv; };
+struct snd_soc_dapm_context { struct snd_soc_component *component; };
+struct snd_soc_dapm_widget { struct snd_soc_dapm_context *dapm; };
+struct rt5616_priv { struct regmap *regmap; bool diff_lineout; };
+
+static unsigned int regs[0x400];
+
+/* One line per write: register, value after it, and the stereo DAC mixer at that moment. */
+static void put(unsigned int reg, unsigned int val)
+{
+	regs[reg & 0x3ff] = val;
+	printf("%x %x %x\n", reg, val, regs[RT5616_STO_DAC_MIXER]);
+}
+static void snd_soc_component_update_bits(struct snd_soc_component *c, unsigned int reg, unsigned int mask,
+					  unsigned int val)
+{
+	put(reg, (regs[reg & 0x3ff] & ~mask) | (val & mask));
+}
+static void regmap_update_bits(struct regmap *map, unsigned int reg, unsigned int mask, unsigned int val)
+{
+	put(reg, (regs[reg & 0x3ff] & ~mask) | (val & mask));
+}
+static void snd_soc_component_write(struct snd_soc_component *c, unsigned int reg, unsigned int val)
+{
+	put(reg, val);
+}
+static struct snd_soc_component *snd_soc_dapm_to_component(struct snd_soc_dapm_context *d) { return d->component; }
+static struct rt5616_priv *snd_soc_component_get_drvdata(struct snd_soc_component *c) { return c->priv; }
+static void msleep(unsigned int ms) { }
+
+@DRIVER@
+
+int main(int argc, char **argv)
+{
+	static struct regmap map;
+	static struct rt5616_priv priv = { .regmap = &map };
+	static struct snd_soc_component component = { &priv };
+	static struct snd_soc_dapm_context dapm = { &component };
+	static struct snd_soc_dapm_widget w = { &dapm };
+	int i;
+
+	priv.diff_lineout = !strcmp(argv[1], "1");
+	regs[RT5616_STO_DAC_MIXER] = 0x5252;	/* the reset value: every gain bit 0 dB */
+	for (i = 2; i < argc; i++) {
+		printf("= %s\n", argv[i]);
+		if (!strcmp(argv[i], "probe"))
+			rt5616_diff_lineout_init(&priv);
+		else if (!strcmp(argv[i], "lout_up"))
+			rt5616_lout_event(&w, NULL, SND_SOC_DAPM_POST_PMU);
+		else if (!strcmp(argv[i], "lout_down"))
+			rt5616_lout_event(&w, NULL, SND_SOC_DAPM_PRE_PMD);
+		else if (!strcmp(argv[i], "hp_up"))
+			rt5616_hp_event(&w, NULL, SND_SOC_DAPM_POST_PMU);
+		else if (!strcmp(argv[i], "hp_down"))
+			rt5616_hp_event(&w, NULL, SND_SOC_DAPM_PRE_PMD);
+		else if (!strcmp(argv[i], "forget"))
+			regs[RT5616_STO_DAC_MIXER] = 0x5252;
+		printf("mixer %x\n", regs[RT5616_STO_DAC_MIXER]);
+	}
+	return 0;
+}
+'''
+
+
+def c_function(src: str, name: str) -> str:
+    start = src.index(f"static int {name}(" if f"static int {name}(" in src else f"static void {name}(")
+    return src[start:src.index("\n}\n", start) + 3]
+
+
+def test_checkers_mute_latch(ktree: Path, patched: Path) -> None:
+    """checkers: the microphone enable follows the mute latch (0131), and only trial kernels can reload the FPGA (0132)."""
+    src = (patched / "drivers/misc/amazon_gating.c").read_text()
+    work = c_function(src, "amazon_gating_state_work")
+    # it only tells the listeners, newest last: the button handler's own state must stay as it is, or a long
+    # press on a muted unit unmutes on the press and mutes again on the release
+    assert work.index("mutex_lock(&priv->notify_lock)") < work.index("gating_hw_state()") < work.index("srcu_notifier_call_chain(")
+    assert "if (state != UNGATED)\n\t\t\tstate = GATED;" in work  # an unreadable pin is muted
+    assert "cur_state" not in work and "req_state" not in work and "schedule_work" not in work
+    update = c_function(src, "amazon_gating_update_work")
+    assert update.index("mutex_lock(&priv->notify_lock)") < update.index("srcu_notifier_call_chain(")
+    assert update.rindex("srcu_notifier_call_chain(") < update.index("mutex_unlock(&priv->notify_lock)")
+    assert '"gpio-privacy-state" : "gating-state"' in c_function(src, "amazon_gating_probe")
+
+    src = (patched / "sound/soc/mediatek/mt8163/mt8163-amzn-show.c").read_text()
+    # raised only on a released latch, and before the ADC is reset by set_pll
+    hw = c_function(src, "mt8163_show_spi_capture_hw_params")
+    assert hw.index("gating_hw_state() == UNGATED") < hw.index("snd_soc_dai_set_pll(")
+    assert "mt8163_show_set_mic(priv, action == UNGATED, " in c_function(src, "mt8163_show_gating_notify")
+    assert src.count("mt8163_show_set_mic(priv,") == 3
+    assert src.count("gpiod_set_value_cansleep(priv->mic_enable_gpiod, 0)") == 2  # error path and removal: off
+
+    src = (patched / "sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c").read_text()
+    guard = False
+    for line in src.splitlines():
+        if line.startswith("#ifdef CONFIG_TECHO5_PIN_REPORT"):
+            guard = True
+        elif line.startswith("#endif"):
+            guard = False
+        assert guard or "reload_fpga" not in line, line
+    assert "TECHO5_PIN_REPORT=y" not in (HERE / "mt8163-checkers.config").read_text()
+
+
+def test_checkers_display_start(ktree: Path, patched: Path) -> None:
+    """checkers: the display mutex is enabled right after the DSI start, on the MT8163 only (0133); the
+    whole DSI is reset at each power on, before its registers are set (0134); the recorder is in trial kernels only, and reads registers
+    only while the clocks are on (0135)."""
+    base = "drivers/gpu/drm/mediatek/"
+    rel = {}
+    for name in ("mtk_crtc.c", "mtk_crtc.h", "mtk_dsi.c"):
+        out, guard = [], False
+        for line in (patched / base / name).read_text().splitlines():
+            if line.startswith("#ifdef CONFIG_TECHO5_PIN_REPORT"):
+                guard = True
+            elif guard and line.startswith("#endif"):
+                guard = False
+            elif not guard:
+                out.append(line)
+        rel[name] = "\n".join(out) + "\n"
+        assert "trial" not in rel[name], name
+    drv = (patched / base / "mtk_drm_drv.c").read_text()
+    assert drv.count(".late_mutex = true") == 1
+    start = drv.index("mt8163_mmsys_driver_data = {")
+    assert ".late_mutex = true" in drv[start:drv.index("};", start)]
+    assert "if (!priv->data->late_mutex)\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in c_function(rel["mtk_crtc.c"], "mtk_crtc_ddp_hw_init")
+    assert rel["mtk_crtc.c"].count("mtk_mutex_enable(") == 2
+    # after a failed CRTC start the mutex has no clock: leave it alone
+    ready = rel["mtk_crtc.c"].split("\nvoid mtk_crtc_output_ready(", 1)[1].split("\n}\n", 1)[0]
+    assert "if (priv->data->late_mutex && mtk_crtc->enabled) {\n\t\tusleep_range(1000, 1500);\n\t\tmtk_mutex_enable(mtk_crtc->mutex);" in ready
+    dsi = rel["mtk_dsi.c"]
+    assert "mtk_dsi_start(dsi);\n\tif (dsi->encoder.crtc)\n\t\tmtk_crtc_output_ready(dsi->encoder.crtc);" in c_function(dsi, "mtk_output_dsi_enable")
+    on = c_function(dsi, "mtk_dsi_poweron")
+    order = ["if (++dsi->refcount != 1)", "clk_prepare_enable(dsi->digital_clk)", "if (dsi->driver_data->reset_at_power_on) {", "device_reset_optional(dev)", "mtk_dsi_set_cmd_mode(", "mtk_dsi_phy_timconfig(", "mtk_dsi_config_vdo_timing(", "mtk_dsi_set_interrupt_enable("]
+    assert [on.index(x) for x in order] == sorted(on.index(x) for x in order)
+    assert dsi.count(".reset_at_power_on = true") == 1
+    start = dsi.index("mt8163_dsi_driver_data = {")
+    assert ".reset_at_power_on = true" in dsi[start:dsi.index("};", start)]
+    # the recorder must not sit between the DSI setup, its start and the mutex: a release has nothing there
+    on = c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_output_dsi_enable")
+    assert on.index("mtk_trial_before_start(") < on.index("mtk_dsi_lane_ready(")
+    assert on.index("mtk_crtc_output_ready(") < on.index("mtk_trial_started(")
+    crtc = (patched / base / "mtk_crtc.c").read_text()
+    down = c_function(crtc, "mtk_crtc_atomic_disable")
+    assert down.index("mtk_trial_down()") < down.index("mtk_crtc_ddp_hw_fini(mtk_crtc)")
+    off = c_function((patched / base / "mtk_dsi.c").read_text(), "mtk_output_dsi_disable")
+    assert off.index("mtk_trial_stopping()") < off.index("dsi->enabled = false")
+
+
+def test_checkers_trial_patches(ktree: Path) -> None:
+    """checkers: the release tree and its source have no trial code. build.sh patches it in after both are made, and
+    takes it out again, to the byte, when the tree is used for another build."""
+    bsh = (HERE / "build.sh").read_text()
+    pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
+    take_out = bsh[bsh.index("# A tree used again after a trial kernel"):bsh.index('if [ ! -f "$KTREE/.techo5-patches-stamp" ]')]
+    put_in = bsh[bsh.index('	if [ "${#TRIAL_PATCHES_LATE[@]}" -gt 0 ]; then\n		# The stamp first'):bsh.index("	build_variant trial ")]
+    assert bsh.index("# 7. Reproducible GPL source tarball") < bsh.index("# 8. Rebuild") < bsh.index(put_in)
+    assert "PATCHES+=(" in put_in, "the trial kernel's build id counts the trial patches"
+    apply = 'for p in "${PATCHES[@]}"; do patch -d "$KTREE" -p1 --forward --batch --fuzz=0 --no-backup-if-mismatch -s < "$p"; done\n'
+    for board, late in (("checkers", ["0120", "0132", "0135"]), ("cronos", []), ("crown", []), ("rook", [])):
+        got = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + 'printf "%s\n" "${TRIAL_PATCHES_LATE[@]##*/}"'],
+                             capture_output=True, text=True, check=True,
+                             env={"HERE": str(HERE), "BOARD": board, "PATH": os.environ["PATH"]})
+        assert [n[:4] for n in got.stdout.split()] == late, (board, got.stdout)
+
+    def tree(root: Path) -> dict:
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "k"
+        modified, created = set(), set()
+        for p in sorted((HERE / "patches").glob("*.patch")):
+            mod, crt = parse_patch_targets(p.read_text())
+            modified.update(mod)
+            created.update(crt)
+        for rel in modified - created:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ktree / rel, root / rel)
+
+        def run(code: str, ok: bool = True) -> str:
+            r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + pick + code], capture_output=True, text=True,
+                               env={"HERE": str(HERE), "BOARD": "checkers", "KTREE": str(root), "PATH": os.environ["PATH"]})
+            assert (r.returncode == 0) == ok, (r.stdout, r.stderr)
+            return r.stderr
+
+        run(apply)
+        release = tree(root)
+        chk_src = load_module("mt8163_check_source_late", HERE / "check-source.py")
+        assert chk_src.TRIAL_FILE not in release
+        for rel, data in release.items():
+            assert b"TECHO5_PIN_REPORT" not in data and b"mtk_trial" not in data, rel
+        run(take_out)  # nothing to take out
+        assert tree(root) == release
+        run(put_in)
+        trial = tree(root)
+        assert chk_src.TRIAL_FILE in trial and b"mtk_trial" in trial["drivers/gpu/drm/mediatek/mtk_crtc.c"]
+        stamp = root / ".techo5-trial-patches-stamp"
+        said = stamp.read_text()
+        stamp.write_text("another set\n")
+        assert "carries other trial patches" in run(take_out, ok=False)
+        assert tree(root) != release
+        stamp.write_text(said)
+        run(take_out)
+        assert tree(root) == release
+
+
+def test_checkers_lineout(ktree: Path, patched: Path) -> None:
+    """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
+    -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
+    # build.sh: only checkers gets the patch, so no other board's build id changes
+    bsh = (HERE / "build.sh").read_text()
+    pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
+    for board, diag, has in (("checkers", "0", True), ("checkers", "1", True), ("cronos", "0", False),
+                             ("cronos", "1", False), ("crown", "0", False), ("rook", "0", False), ("rook", "1", False)):
+        got = subprocess.run(["bash", "-c", pick + 'printf "%s\\n" "${PATCHES[@]##*/}"'], capture_output=True, text=True,
+                             check=True, env={"HERE": str(HERE), "BOARD": board, "DIAG": diag, "PATH": os.environ["PATH"]})
+        for num in ("0130-", "0131-", "0133-", "0134-"):
+            assert any(n.startswith(num) for n in got.stdout.split()) == has, (num, board, diag, got.stdout)
+
+    src = (patched / "sound/soc/codecs/rt5616.c").read_text()
+    probe = c_function(src, "rt5616_i2c_probe")
+    assert f'device_property_read_bool(&i2c->dev,\n\t\t\t\t\t\t     "{LINEOUT_PROP}")' in probe
+    # after the only reset and the register patch, so nothing undoes it; through the cache, which resume restores
+    assert src.count("RT5616_RESET, 0)") == 1
+    assert probe.index("RT5616_RESET, 0)") < probe.index("regmap_register_patch") < probe.index(
+        "rt5616_diff_lineout_init(rt5616);")
+    assert "regcache_sync(rt5616->regmap);" in c_function(src, "rt5616_resume")
+
+    cc = shutil.which("cc")
+    if cc is None:
+        print("SKIP: line-out register sequence (no C compiler on this host)")
+    else:
+        driver = "".join(c_function(src, n) for n in ("rt5616_hp_event", "rt5616_lout_event", "rt5616_diff_lineout_init"))
+        with tempfile.TemporaryDirectory() as td:
+            c, exe = Path(td) / "lineout.c", Path(td) / "lineout"
+            body = re.search(r"^#define RT5616_STO_DAC_M6DB(?:.*\\\n)*.*\n", src, re.M)
+            assert body, "no RT5616_STO_DAC_M6DB"
+            pr = "".join(re.findall(r"^#define RT5616_PR_.*\n", src, re.M))  # the private register space
+            c.write_text(LINEOUT_HARNESS.replace("@DRIVER@", pr + body.group(0) + driver))
+            subprocess.run([cc, "-Wall", "-Werror", "-Wno-unused-parameter", "-Wno-unused-function", "-I",
+                            str(ktree / "sound/soc/codecs"), "-o", str(exe), str(c)], check=True, capture_output=True,
+                           text=True)
+
+            def run(prop, *steps):
+                out = subprocess.run([str(exe), prop, *steps], capture_output=True, text=True, check=True).stdout
+                chunks = [ch.split("\n") for ch in out.split("= ")[1:]]
+                return [(ch[0], [tuple(int(x, 16) for x in ln.split()) for ln in ch[1:] if ln and ln[0] != "m"],
+                         int(next(ln for ln in ch if ln.startswith("mixer ")).split()[1], 16)) for ch in chunks]
+
+            m6, zero = 0x7373, 0x5252
+            steps = ("probe", "lout_up", "hp_up", "hp_down", "hp_up", "lout_down", "hp_down", "lout_up", "lout_down")
+            got = run("1", *steps)
+            assert [s[2] for s in got] == [m6, m6, zero, m6, zero, zero, m6, m6, m6], [(s[0], hex(s[2])) for s in got]
+            assert (0x05, 0x8000, zero) in got[0][1], "probe: EN_DFO in LOUT_CTRL2"
+            assert not any(w[0] == 0x05 for s in got[1:] for w in s[1]), "no event touches LOUT_CTRL2"
+            assert [w[:2] for w in got[0][1] if w[0] == 0xc1] == [(0xc1, 0x0004)], "probe: GPIO1 an output, low"
+            assert not any(w[0] == 0xc1 for s in got[1:] for w in s[1]), "no event touches GPIO1"
+
+            # the events set their level before either output unmutes, whatever the mixer held
+            for step, reg, level in (("lout_up", 0x03, m6), ("hp_up", 0x02, zero)):
+                (_, writes, _), = run("1", "forget" if step == "lout_up" else "probe", step)[1:]
+                unmute = [w for w in writes if w[0] == reg]
+                assert unmute and all(w[2] == level for w in unmute), (step, writes)
+            # headphones go back to -6 dB only after they are muted
+            writes = run("1", "probe", "hp_up", "hp_down")[2][1]
+            assert [w[0] for w in writes].index(0x02) < [w[2] for w in writes].index(m6), writes
+
+            # without the property the driver does what it did
+            for _, writes, mixer in run("0", *steps):
+                assert mixer == zero and not any(w[0] in (0x05, 0x2a, 0xc1) for w in writes), writes
+
+    chk = load_module("mt8163_check_boot_lineout", HERE / "check-boot.py")
+    pack = load_module("mt8163_pack_lineout", HERE / "pack.py")
+    dtb = compile_board_trees(ktree, patched, "checkers")
+    if dtb is None:
+        print("SKIP: line-out property on the real trees (no cpp or dtc on this host)")
+        return
+    for tree in (dtb, pack.trial_dtb(dtb)):
+        for idx, blob in enumerate(pack.split_fdt_blobs(tree)):
+            fdt = chk.parse_fdt_props(blob)
+            assert chk.lineout_errors(idx, fdt) == [], chk.lineout_errors(idx, fdt)
+            node, = [p for p, v in fdt.items() if b"realtek,rt5616" in v.get("compatible", b"").split(b"\0")]
+            for change in ("property", "node"):
+                bad = {p: dict(v) for p, v in fdt.items()}
+                if change == "property":
+                    del bad[node][LINEOUT_PROP]
+                else:
+                    del bad[node]
+                assert chk.lineout_errors(idx, bad), (idx, change)
+    for blob in pack.split_fdt_blobs(compile_board_trees(ktree, patched, "crown")):
+        assert not any(LINEOUT_PROP in v for v in chk.parse_fdt_props(blob).values()), "crown is single-ended (hw_mode 0)"
+
+    # check() refuses a whole image without it
+    image_gz = build_synthetic_image_gz(config_bytes=build_compliant_sample_config())
+    empty_rd = build_cpio_gz([(".", 0o040755, b"")])
+    renamed = dtb.replace(LINEOUT_PROP.encode(), LINEOUT_PROP[:-1].encode() + b"X")
+    assert renamed != dtb
+    for blob, refused in ((dtb, False), (renamed, True)):
+        img = pack.pack(image_gz, blob, empty_rd, cmdline=pack.CMDLINE, board="checkers")
+        errs = [e for e in chk.check(img, bench=False, board="checkers") if "line-out" in e]
+        assert bool(errs) == refused, (refused, errs)
+    print("PASS: checkers line-out as Amazon's 4.9: differential, -6 dB on the speaker, 0 dB on headphones, image refused without it")
+
+
+def test_vsel_pin(ktree: Path, patched: Path) -> None:
+    """checkers and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
+    state on the SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on
+    MT8163."""
     pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
     chk = load_module("mt8163_check_boot_vsel", HERE / "check-boot.py")
-    for board in boards:
+    assert chk.VSEL_PIN_STATE_BOARDS == ("checkers", "rook")
+    for board in chk.VSEL_PIN_STATE_BOARDS:
         dtb = compile_board_trees(ktree, patched, board)
         if dtb is None:
             print("SKIP: CPU supply select pin checks on the real trees (no cpp or dtc on this host)")
             return
         release = [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(dtb)]
-        trees = release + ([] if board == "rook" else
-                           [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb))])
-        for idx, fdt in enumerate(trees):
-            assert chk.vsel_pin_errors(idx, fdt, board) == [], chk.vsel_pin_errors(idx, fdt, board)
+        trial = [] if board == "rook" else [chk.parse_fdt_props(b) for b in pack.split_fdt_blobs(pack.trial_dtb(dtb))]
+        for idx, fdt in enumerate(release + trial):
+            assert chk.vproc_errors(idx, fdt, board) == [], (board, chk.vproc_errors(idx, fdt, board))
 
         tree = release[0]
         pio = next(p for p in tree if p.endswith("/pinctrl@1000b000"))
@@ -2744,7 +3378,7 @@ def test_vsel_pin(ktree: Path, patched: Path, boards=("rook",)) -> None:
                 del fdt[path][key]
             else:
                 fdt.setdefault(path, {})[key] = value
-            got = chk.vsel_pin_errors(0, fdt, board)
+            got = chk.vproc_errors(0, fdt, board)
             assert any("GPIO 34" in e for e in got), (board, path, key, value, got)
 
         assert tree[state]["pinmux"] == struct.pack(">I", 34 << 8)
@@ -2755,7 +3389,6 @@ def test_vsel_pin(ktree: Path, patched: Path, boards=("rook",)) -> None:
         bad(state, "pinmux", struct.pack(">I", 33 << 8))
         bad(reg, "pinctrl-0", None)
         bad(reg, "pinctrl-names", b"idle\0")
-        bad(reg, "status", b"disabled\0")
         # the pin controller's own state would oops pinctrl-mtk-common (no gpio_chip yet)
         bad(pio, "pinctrl-0", tree[reg]["pinctrl-0"])
         # a second user of the pin's mux would fail its probe
@@ -2763,12 +3396,13 @@ def test_vsel_pin(ktree: Path, patched: Path, boards=("rook",)) -> None:
         # the state on another node does not apply before the SYM827 probes
         moved = {p: dict(v) for p, v in tree.items()}
         moved["/sound"]["pinctrl-1"] = moved[reg].pop("pinctrl-0")
-        assert any("GPIO 34" in e for e in chk.vsel_pin_errors(0, moved, board))
+        assert any("GPIO 34" in e for e in chk.vproc_errors(0, moved, board))
 
         stripped = {p: dict(v) for p, v in tree.items()}
         del stripped[reg]["pinctrl-0"]
-        assert any("GPIO 34" in e for e in chk.vsel_pin_errors(0, stripped, board))
-        assert chk.vsel_pin_errors(0, stripped, "crown") == [], "crown is left as it is"
+        assert any("GPIO 34" in e for e in chk.vproc_errors(0, stripped, board))
+        # crown is left as it is: a tree with no pin state is not refused for it there
+        assert chk.vproc_errors(0, stripped, "crown") == []
 
         def vsel_of(blob):
             img = pack.pack(build_synthetic_image_gz(config_bytes=build_compliant_sample_config()), blob,
@@ -2782,8 +3416,9 @@ def test_vsel_pin(ktree: Path, patched: Path, boards=("rook",)) -> None:
 
 
 def test_pin_report(patched: Path) -> None:
-    """The Spot's diagnostic kernel (DIAG=1) logs what GPIO34/35 and the SYM827 are set to (patch 0120, read only);
-    its release kernel is built without the patch, and no release image may carry it."""
+    """The checkers trial kernels and the Spot's diagnostic kernel (DIAG=1) log what GPIO34/35 and the SYM827
+    are set to (patch 0120, read only). The Spot's release kernel is built without the patch, and no release
+    image may carry the report."""
     chk = load_module("mt8163_check_boot_pins", HERE / "check-boot.py")
     src = (patched / "drivers/soc/mediatek/techo5-pin-report.c").read_text()
     for bad in ("regmap_write", "regmap_update_bits", "_write_byte", "i2c_transfer", "writel", "gpiod_"):
@@ -2801,19 +3436,25 @@ def test_pin_report(patched: Path) -> None:
     entry = kconfig.split("config TECHO5_PIN_REPORT\n", 1)[1].split("\nconfig ", 1)[0]
     assert "default" not in entry
 
-    # only the Spot's diagnostic configuration turns it on, and only that build applies the patch
+    # only those three configurations turn it on, and only the Spot's DIAG=1 and SCREEN_TRIAL=1 trees have the patch
+    # from the start; checkers gets it after the release kernel and its source (test_checkers_trial_patches)
     with_it = sorted(p.name for p in HERE.glob("*.config") if "\nCONFIG_TECHO5_PIN_REPORT=y\n" in p.read_text())
-    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-screen-rook.config"], with_it
+    assert with_it == ["mt8163-diag-rook.config", "mt8163-trial-checkers.config", "mt8163-trial-screen-rook.config"], with_it
     bsh = (HERE / "build.sh").read_text()
     pat = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=")]
-    for board, diag, want in (("rook", "1", True), ("rook", "0", False), ("rook", "", False), ("cronos", "1", False),
-                              ("crown", "0", False), ("checkers", "1", False)):
-        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nDIAG=%s\n%s\n"
-                            'printf "%%s\\n" "${PATCHES[@]##*/}"\n' % (HERE, board, diag, pat)],
+    frags = bsh[bsh.index("TRIAL_FRAGS=()\n"):bsh.index('if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]')]
+    for board, diag, patched_in in (("rook", "1", True), ("rook", "0", False), ("rook", "", False),
+                                    ("checkers", "0", False), ("checkers", "1", False), ("cronos", "1", False),
+                                    ("cronos", "0", False), ("crown", "1", False)):
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\nHERE=%s\nBOARD=%s\nDIAG=%s\n%s\n%s\n"
+                            'printf "%%s\\n" "${PATCHES[@]##*/}" "${TRIAL_FRAGS[@]##*/}"\n' % (HERE, board, diag, pat, frags)],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
-        assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in r.stdout.split()) == want, (board, diag)
-        assert not any(n.startswith(("013", "014")) for n in r.stdout.split()), (board, diag)
+        got = r.stdout.split()
+        assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
+        assert ("mt8163-trial-checkers.config" in got) == (board == "checkers"), (board, got)
+        assert {n[:4] for n in got if n.startswith("013")} == ({"0130", "0131", "0133", "0134"} if board == "checkers" else set()), (board, got)
+        assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
     for board, screen, want in (("rook", "1", ["0120", "0133", "0134", "0135", "0140"]), ("rook", "0", []),
                                 ("cronos", "1", [])):
@@ -2846,14 +3487,15 @@ def test_pin_report(patched: Path) -> None:
     on = mutate_config(cfg, "CONFIG_TECHO5_PIN_REPORT", "y")
     rd = build_cpio_gz([(".", 0o040755, b""), ("init", 0o100755, b"#!/bin/busybox sh\n")])
 
-    def pin_errs(config, **kw):
+    def pin_errs(board, config, **kw):
         img = chk.pack.pack(build_synthetic_image_gz(config_bytes=config), build_synthetic_fdt({}, {}), rd,
-                            cmdline=chk.pack.CMDLINE, board="rook")
-        return [e for e in chk.check(img, board="rook", **kw) if "TECHO5_PIN_REPORT" in e]
+                            cmdline=chk.pack.CMDLINE, board=board)
+        return [e for e in chk.check(img, board=board, **kw) if "TECHO5_PIN_REPORT" in e]
 
-    assert pin_errs(cfg) == [] and pin_errs(on, bench=True) == []
-    assert pin_errs(on) and pin_errs(on, system=True)
-    print("PASS: trial pin report: read only, Spot diagnostic only, refused in a release image")
+    for board in ("checkers", "rook"):
+        assert pin_errs(board, cfg) == [] and pin_errs(board, on, bench=True) == []
+        assert pin_errs(board, on) and pin_errs(board, on, system=True)
+    print("PASS: trial pin report: read only, checkers trial and Spot diagnostic only, refused in a release image")
 
 
 def main() -> int:
@@ -2873,16 +3515,25 @@ def main() -> int:
         test_dts(ktree, patched)
         test_kconfig(ktree, patched)
         test_pin_report(patched)
-        test_vsel_pin(ktree, patched)
         test_hardening_baseline()
         test_rook_trial(patched)
         test_rook_system_build()
         test_emmc_and_trial_init_rules()
         test_pack_and_checks(ktree, patched)
+        test_show_amp(ktree, patched)
+        test_checkers_lineout(ktree, patched)
+        test_checkers_trial_patches(ktree)
+        test_checkers_mute_latch(ktree, patched)
+        test_checkers_display_start(ktree, patched)
+        test_vsel_pin(ktree, patched)
         test_sysinit = load_module("mt8163_test_sysinit_main", HERE / "test_sysinit.py")
         test_sysinit.test_extract_and_install()
         test_sysinit.test_init_static_and_lib()
         test_sysinit.test_rook_fpga()
+        test_sysinit.test_checkers_fpga()
+        test_sysinit.test_bench_fpga()
+        test_sysinit.test_bench_pin_report()
+        test_sysinit.test_missing_sourced_file()
         test_sysinit.test_rook_lib()
         test_sysinit.test_rook_system_mode()
         test_sysinit.test_rook_pin_report()

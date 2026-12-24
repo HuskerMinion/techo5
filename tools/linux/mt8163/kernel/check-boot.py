@@ -15,6 +15,8 @@ Checks:
   image with mt8163_earlyfb may not carry console=tty0 (it shut the screen console out).
 - Every cpu node's enable-method is "mediatek,mt8163-smp" (plain "psci" leaves cores 1..3
   without power), and on the Show boards /aliases/mmc0 names the eMMC host.
+- checkers and crown: the speaker amplifier enable (GPIO 35, low is on) is muxed output-high from the
+  first pin setup; trial trees also hog it high, and in no other tree is that hog active.
 - First-boot trial images of the Show boards (--bench): cpufreq.off=1 on the cmdline, the
   eMMC host capped at 52 MHz with no HS200/HS400 property, and no sound core in IKCONFIG.
   Their command line starts from pack.TRIAL_CMDLINE, carries a panic= of its own, and the
@@ -29,7 +31,7 @@ Checks:
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
-- --system (cronos and rook; crown and checkers never): a release image carries the real release init
+- --system (cronos, checkers and rook; crown never): a release image carries the real release init
   (sysinit/init) instead of an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
   board = the board checked, SOURCES and empty mount-point directories), the cmdline rules of a release image
   still apply, and init and the library may not contain a debug shell, a serial login, a network
@@ -40,6 +42,7 @@ Checks:
 - With --kernel-of OTHER.img, verifies that the kernel+DTB payload is identical.
 """
 import argparse
+import hashlib
 import importlib.util
 import os
 import re
@@ -85,6 +88,14 @@ TRIAL_SOUND_FORBIDDEN_MODULES = ("snd-soc-max98396", "snd-soc-tas5805m", "snd-so
 # keys the speaker setup on; /sound keeps amzn,dac-codec and still has no amplifier switch line.
 SPEAKER_TRIAL_MARKER = "speaker-trial"
 SPEAKER_TRIAL_MODULE = "lib/speaker/snd-soc-max98396.ko"
+# checkers: bench mode only (never --system). The RT5616's modules, the probe that reads GPIO35 and the codec,
+# the check script and its tone, whose bytes are compared with make-tone.py's. /sound keeps the codec and the
+# amplifier line, which the sound driver starts high (off).
+SPEAKER_TRIAL_FILES = {
+    "cronos": (SPEAKER_TRIAL_MODULE,),
+    "checkers": ("lib/speaker/snd-soc-rl6231.ko", "lib/speaker/snd-soc-rt5616.ko", "lib/speaker/techo5-spk-probe.ko",
+                 "lib/speaker/speaker-check", "lib/speaker/speaker-tone.raw", "lib/speaker/speaker-tone.sha256"),
+}
 
 # Boot images must never embed SSH keys or proprietary Wi-Fi/BT firmware or NVRAM.
 FORBIDDEN_NAMES = (".ssh", "authorized_keys", "firmware", "brcm", ".hcd", "nvram", ".nvm")
@@ -108,6 +119,19 @@ BENCH_ONLY_CMDLINE = (
 NEVER_CMDLINE_PREFIXES = ("earlycon", "keep_bootcon")
 EMMC_NODE_SUFFIX = "/" + pack.TRIAL_EMMC_NODE
 CPU_ENABLE_METHOD = b"mediatek,mt8163-smp\0"
+
+
+# The CPU supply (vproc_errors).
+VPROC_MIN_UV, VPROC_MAX_UV = 1150000, 1300000
+VPROC_VSEL_GPIO = 34
+VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)  # MT8163_PIN_34_KPROW1__FUNC_GPIO34
+# The boards whose trees must also put the pin in GPIO mode: a gpio-hog sets its level and direction only.
+VSEL_PIN_STATE_BOARDS = ("checkers", "rook")
+
+# The speaker amplifier enable of the RT5616 Shows (amp_errors): GPIO 35, low is ON.
+AMP_BOARDS = ("checkers", "crown")
+AMP_GPIO = 35
+AMP_PINMUX = struct.pack(">I", AMP_GPIO << 8)  # MT8163_PIN_35_KPROW2__FUNC_GPIO35
 
 
 def gunzip_all(data):
@@ -311,7 +335,7 @@ SHOW_BOARD_SPECS = {
 }
 
 
-# --system release ramdisk: the only entries it may hold (cronos, rook).
+# --system release ramdisk: the only entries it may hold (cronos, checkers, rook).
 SYSTEM_RELEASE_ENTRIES = (
     "", "init", "board", "SOURCES", "bin", "bin/busybox", "lib", "lib/sysinit-lib.sh",
     "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot",
@@ -325,13 +349,6 @@ SYSTEM_FORBIDDEN_CODE = (
 )
 
 
-# The CPU supply's VSEL line (GPIO 34, MT8163_PIN_34_KPROW1__FUNC_GPIO34) and the boards whose trees must put
-# it in GPIO mode: a gpio-hog sets its level and direction only (MT8163 adds the pin range after hogs run).
-VPROC_VSEL_GPIO = 34
-VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)
-VSEL_PIN_STATE_BOARDS = ("rook",)
-
-
 def node_available(fdt, path):
     """Whether the kernel sees the node: neither it nor any parent has a status other than okay."""
     parts = [p for p in path.split("/") if p]
@@ -340,6 +357,31 @@ def node_available(fdt, path):
         if st is not None and st.split(b"\0")[0] not in (b"okay", b"ok"):
             return False
     return True
+
+
+def gpio_hogs(fdt, pin):
+    """Every gpio-hog node that names the pin, available or not: [(path, props)]."""
+    hogs = []
+    for path, props in fdt.items():
+        cells = props.get("gpios", b"")
+        if "gpio-hog" in props and pin in [struct.unpack_from(">I", cells, at)[0] for at in range(0, len(cells) - 7, 8)]:
+            hogs.append((path, props))
+    return hogs
+
+
+def hog_holds_high(fdt, pin):
+    """Whether the kernel drives the pin high from a hog: exactly one hog names it, available, directly
+    under the pin controller (gpiolib reads no other), active high, output-high and nothing that wins over
+    it (gpiolib-of reads input, then output-low, before output-high)."""
+    hogs = gpio_hogs(fdt, pin)
+    if len(hogs) != 1:
+        return False
+    path, props = hogs[0]
+    parent = fdt.get(path.rsplit("/", 1)[0] or "/", {})
+    return (node_available(fdt, path) and "gpio-controller" in parent
+            and b"mediatek,mt8163-pinctrl" in parent.get("compatible", b"").split(b"\0")
+            and props["gpios"] == struct.pack(">II", pin, 0)
+            and "output-high" in props and "output-low" not in props and "input" not in props)
 
 
 def pin_controllers(fdt):
@@ -383,24 +425,106 @@ def uses_text(uses):
     return ", ".join("%s %s -> %s" % u for u in uses) or "no pin state"
 
 
-def vsel_pin_errors(idx, fdt, board):
-    """A board of VSEL_PIN_STATE_BOARDS must put the SYM827's VSEL line in GPIO mode, output high, by a
-    default pin state on the SYM827's own node, applied before its driver probes. With the pin left in
-    another function the CPU stays on VSEL0 while the driver changes VSEL1."""
+def vproc_errors(idx, fdt, board=None):
+    """The CPU supply as Amazon's 4.9 runs it on every MT8163 Echo: the SYM827's VSEL pin (GPIO 34) held
+    high, so VSEL1 is the run register (fcs,suspend-voltage-selector 0 leaves VSEL0 for sleep), and a
+    range of 1.15 to 1.30 V, Amazon's own operating points. With the selector the other way round the
+    kernel writes the register the chip is not using, and the CPU changes speed at a voltage nobody set.
+
+    On MT8163 the hog leaves the pin in whatever function the bootloader chose (the pin range is added
+    after hogs run), so for VSEL_PIN_STATE_BOARDS a default pin state on the SYM827's own node, applied
+    before its driver probes, must put it in GPIO mode, output high. Any tree that has such a state at
+    all is held to the same form."""
+    errs = []
+    u32 = lambda props, name: (struct.unpack(">I", props[name])[0] if len(props.get(name, b"")) == 4 else None)
     regs = [(p, v) for p, v in fdt.items() if b"silergy,sym827" in v.get("compatible", b"").split(b"\0")]
-    if board not in VSEL_PIN_STATE_BOARDS or not regs:
-        return []
     if len(regs) != 1:
         return ["DTB[%d] has %d SYM827 CPU supply nodes, expected 1" % (idx, len(regs))]
     path, props = regs[0]
+    if u32(props, "fcs,suspend-voltage-selector") != 0:
+        errs.append("DTB[%d] %s fcs,suspend-voltage-selector is not 0 (VSEL1 must be the run register)" % (idx, path))
+    lo, hi = u32(props, "regulator-min-microvolt"), u32(props, "regulator-max-microvolt")
+    if (lo, hi) != (VPROC_MIN_UV, VPROC_MAX_UV):
+        errs.append("DTB[%d] %s range is %s to %s uV, must be %d to %d" % (idx, path, lo, hi, VPROC_MIN_UV, VPROC_MAX_UV))
+    if not node_available(fdt, path):
+        errs.append("DTB[%d] %s (the SYM827) or a parent of it is disabled" % (idx, path))
+    if not hog_holds_high(fdt, VPROC_VSEL_GPIO):
+        errs.append("DTB[%d] GPIO %d (SYM827 VSEL) is not hogged high" % (idx, VPROC_VSEL_GPIO))
     pios = pin_controllers(fdt)
     if len(pios) != 1:
-        return ["DTB[%d] GPIO %d: %d pin controllers, expected 1" % (idx, VPROC_VSEL_GPIO, len(pios))]
-    uses = pin_state_uses(fdt, pios[0], VPROC_VSEL_GPIO)
-    if node_available(fdt, path) and pin_held_high(fdt, pios[0], uses, VPROC_PINMUX, lambda c: c is props):
-        return []
-    return ["DTB[%d] GPIO %d (SYM827 VSEL) is not put in GPIO mode, output high, by one pin state on %s: %s"
-            % (idx, VPROC_VSEL_GPIO, path, uses_text(uses))]
+        errs.append("DTB[%d] %d pin controllers, expected 1" % (idx, len(pios)))
+    else:
+        uses = pin_state_uses(fdt, pios[0], VPROC_VSEL_GPIO)
+        if (uses or board in VSEL_PIN_STATE_BOARDS) and not (
+                pin_held_high(fdt, pios[0], uses, VPROC_PINMUX, lambda c: c is props)):
+            errs.append("DTB[%d] GPIO %d (SYM827 VSEL) is not put in GPIO mode, output high, by one pin state "
+                        "on %s: %s" % (idx, VPROC_VSEL_GPIO, path, uses_text(uses)))
+    handle = props.get("phandle")
+    for cpu, cprops in fdt.items():
+        if cpu.startswith("/cpus/cpu@") and (handle is None or cprops.get("proc-supply") != handle):
+            errs.append("DTB[%d] %s proc-supply is not the SYM827" % (idx, cpu))
+    return errs
+
+
+def amp_errors(idx, fdt, hold):
+    """The speaker amplifier on GPIO 35 is ON when the line is low, so a tree must never leave it to chance.
+    Every tree muxes the pin to GPIO, output high, from a device of its own that probes before the sound
+    driver. With hold (a trial tree, whose /sound has no extamp-gpios) a gpio-hog also keeps the line high;
+    without it (release and speaker trial) the sound driver must get the line, so no hog may be active."""
+    errs = []
+
+    def err(msg):
+        errs.append("DTB[%d] GPIO 35 (speaker amplifier, low is on): %s" % (idx, msg))
+
+    snd = fdt.get("/sound", {})
+    if "amzn,active-low-extamp-switch" not in snd:
+        err("/sound has no amzn,active-low-extamp-switch")
+    pios = pin_controllers(fdt)
+    if len(pios) != 1:
+        err("%d pin controllers, expected 1" % len(pios))
+        return errs
+    pio = pios[0]
+    uses = pin_state_uses(fdt, pio, AMP_GPIO)
+    if not pin_held_high(fdt, pio, uses, AMP_PINMUX, lambda c: c.get("compatible") == b"regulator-fixed\0"):
+        err("not held high by one pin state of its own (GPIO mode, output-high, on a regulator-fixed node): %s"
+            % uses_text(uses))
+    if hold:
+        if not hog_holds_high(fdt, AMP_GPIO):
+            err("not hogged high in a trial tree")
+    else:
+        if any(node_available(fdt, p) for p, _ in gpio_hogs(fdt, AMP_GPIO)):
+            err("a hog is active: only a trial tree may have it (the sound driver needs the line)")
+        if snd.get("extamp-gpios") != fdt[pio].get("phandle", b"") + struct.pack(">II", AMP_GPIO, 0):
+            err("/sound does not give the line to the driver, active high (extamp-gpios)")
+    return errs
+
+
+def lineout_errors(idx, fdt):
+    """checkers wires the RT5616's line-out differentially to the amplifier (Amazon's hw_mode 1). The codec
+    node must say so, or the driver leaves the line-out single-ended and up to 6 dB hotter than 4.9."""
+    nodes = [(p, v) for p, v in fdt.items() if b"realtek,rt5616" in v.get("compatible", b"").split(b"\0")]
+    if len(nodes) != 1:
+        return ["DTB[%d] speaker line-out: %d RT5616 codec nodes, expected 1" % (idx, len(nodes))]
+    path, props = nodes[0]
+    if "amzn,differential-lineout" not in props:
+        return ["DTB[%d] speaker line-out: %s has no amzn,differential-lineout" % (idx, path)]
+    return []
+
+
+def speaker_tone_errors(ents):
+    """The checkers speaker trial plays exactly make-tone.py's tone, by the hash its script checks."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench", "speaker", "make-tone.py")
+    spec = importlib.util.spec_from_file_location("speaker_make_tone", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    tone = mod.tone()
+    errs = []
+    if ents.get("lib/speaker/speaker-tone.raw", (0, b""))[1] != tone:
+        errs.append("speaker trial: speaker-tone.raw is not make-tone.py's tone")
+    want_sum = ("%s  speaker-tone.raw\n" % hashlib.sha256(tone).hexdigest()).encode()
+    if ents.get("lib/speaker/speaker-tone.sha256", (0, b""))[1] != want_sum:
+        errs.append("speaker trial: speaker-tone.sha256 is not the tone's hash")
+    return errs
 
 
 def system_code_errors(name, text):
@@ -422,8 +546,9 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         if not cond:
             errors.append(msg)
 
-    want(not speaker_trial or (bench and board == "cronos"),
-         "--speaker-trial is for a cronos bench image only")
+    want(not speaker_trial or (bench and board in SPEAKER_TRIAL_FILES),
+         "--speaker-trial is for a cronos or checkers bench image only")
+    want(not (speaker_trial and system and board == "checkers"), "the checkers speaker trial has no system mode")
 
     if len(img) < pack.PAGE_SIZE:
         return ["shorter than one page"]
@@ -615,8 +740,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    want(not system or eff_board in ("cronos", "rook"),
-         "--system is for the cronos or rook board only (board: %s)" % eff_board)
+    want(not system or eff_board in ("cronos", "checkers", "rook"),
+         "--system is for the cronos, checkers or rook board only (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -703,6 +828,9 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
 
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
+        errors.extend(vproc_errors(idx, fdt, eff_board))
+        if eff_board == "checkers":
+            errors.extend(lineout_errors(idx, fdt))
         for path, props in fdt.items():
             if path.startswith("/cpus/cpu@"):
                 want(
@@ -719,14 +847,14 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         snd = fdt.get("/sound", {})
         if speaker_trial:
             want("amzn,dac-codec" in snd, "DTB[%d] speaker trial /sound has no amzn,dac-codec" % idx)
-            for bad_prop in pack.TRIAL_SPEAKER_DROP_PROPS:
+            for bad_prop in pack.TRIAL_SPEAKER_DROP.get(eff_board, pack.TRIAL_SPEAKER_DROP_PROPS):
                 want(bad_prop not in snd, "DTB[%d] speaker trial /sound node still has %s" % (idx, bad_prop))
             return
         for bad_prop in pack.TRIAL_SOUND_DROP_PROPS:
             want(bad_prop not in snd, "DTB[%d] trial /sound node still has %s" % (idx, bad_prop))
 
     def check_trial_cpu_opp(idx, fdt):
-        """A trial DTB has no usable CPU OPP above 1.133 GHz (the built-in governor starts at probe); a cronos
+        """A trial DTB has no usable CPU OPP above 1.133 GHz (the built-in governor starts at probe); a
         --cpufreq-full trial none above Amazon's own top rate, 1.3 GHz, and it must reach that rate."""
         if not show_trial:
             return
@@ -812,7 +940,6 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             for idx, blob in enumerate(dtb_blobs):
                 fdt = parse_fdt_props(blob)
                 check_common_fdt(idx, fdt)
-                errors.extend(vsel_pin_errors(idx, fdt, eff_board))
                 if eff_board == "rook":
                     want(fdt.get("/memory", {}).get("device_type") == b"memory\0",
                          "DTB[%d] missing exact /memory node for stock rook LK" % idx)
@@ -821,6 +948,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                     check_show_emmc(idx, fdt)
                     check_trial_sound(idx, fdt)
                     check_trial_cpu_opp(idx, fdt)
+                    if eff_board in AMP_BOARDS or "amzn,active-low-extamp-switch" in fdt.get("/sound", {}):
+                        errors.extend(amp_errors(idx, fdt, hold=show_trial and not speaker_trial))
                 root_props = fdt.get("/", {})
                 compat = [s for s in root_props.get("compatible", b"").split(b"\0") if s]
                 want(
@@ -832,9 +961,9 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                 seen_vers.append(ver)
                 chosen = fdt.get("/chosen", {})
                 want("bootargs" in chosen, "DTB[%d] /chosen/bootargs missing" % idx)
-                if eff_board == "cronos":
-                    # Stock LK edits /memory by exact node name and the stock
-                    # cronos BL31 answers PSCI CPU_ON on the SMC32 id only.
+                if eff_board in SHOW_BOARD_SPECS:
+                    # Stock LK edits /memory by exact node name, and the stock BL31 answers PSCI
+                    # CPU_ON on the SMC32 id (Amazon's 4.9 device trees use it on every Show).
                     want("/memory" in fdt, "DTB[%d] has no /memory node (stock LK edits it by name)" % idx)
                     psci = fdt.get("/psci", {})
                     want(
@@ -883,12 +1012,15 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
              % SPEAKER_TRIAL_MARKER)
         if speaker_trial:
             want(SPEAKER_TRIAL_MARKER in ents, "speaker trial ramdisk missing /%s" % SPEAKER_TRIAL_MARKER)
-            want(SPEAKER_TRIAL_MODULE in ents, "speaker trial ramdisk missing /%s" % SPEAKER_TRIAL_MODULE)
+            for sname in SPEAKER_TRIAL_FILES.get(board, ()):
+                want(sname in ents, "speaker trial ramdisk missing /%s" % sname)
+            if board == "checkers":
+                errors.extend(speaker_tone_errors(ents))
         for ename in ents:
             if trial_sound:
                 base = ename.rsplit("/", 1)[-1]
                 for bad in TRIAL_SOUND_FORBIDDEN_MODULES:
-                    allowed = speaker_trial and ename == SPEAKER_TRIAL_MODULE
+                    allowed = speaker_trial and ename in SPEAKER_TRIAL_FILES.get(board, ())
                     want(allowed or not base.startswith(bad), "trial ramdisk carries a speaker codec module: %s" % ename)
             low = ename.lower()
             for bad in FORBIDDEN_NAMES:
@@ -963,9 +1095,9 @@ def main(argv):
         help="target MT8163 board",
     )
     ap.add_argument("--system", action="store_true",
-                    help="cronos or rook: release image with the release init; with --bench: a trial with system mode")
+                    help="cronos, checkers or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
-                    help="cronos bench image of the speaker trial (MAX98396 module, /sound keeps the codec)")
+                    help="cronos or checkers bench image of the speaker trial (codec modules in /lib/speaker, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
     ap.add_argument("--kernel-of", default=None, help="require identical kernel+DTB to this image")
     ap.add_argument(
@@ -977,7 +1109,7 @@ def main(argv):
     ap.add_argument(
         "--cpufreq-full",
         action="store_true",
-        help="cronos cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
+        help="cronos or checkers cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
     )
     ap.add_argument("image", help="boot image to check")
     args = ap.parse_args(argv[1:])
@@ -991,8 +1123,8 @@ def main(argv):
 
     if args.cpufreq_trial and not args.bench:
         ap.error("--cpufreq-trial needs --bench")
-    if args.cpufreq_full and not (args.cpufreq_trial and args.board == "cronos"):
-        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos")
+    if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers")):
+        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos or checkers")
     errors = check(img, bench=args.bench, kernel_of=other, baseline=args.baseline, board=args.board,
                    cpufreq_trial=args.cpufreq_trial, cpufreq_full=args.cpufreq_full, system=args.system, speaker_trial=args.speaker_trial)
     for e in errors:

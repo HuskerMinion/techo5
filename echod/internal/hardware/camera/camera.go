@@ -71,8 +71,10 @@ func hasOV9734() bool { return layout.Checkers() || layout.Crown() }
 
 func pickSensor(ov9734 bool) sensorSpec {
 	if ov9734 {
+		// On the 1st gen Show 5's mainline kernel the OV9734 is plain V4L2 too (checkersV4L2). The Show 8
+		// stays on its 4.9 nodes.
 		return sensorSpec{w: 1280, h: 720, outW: 640, outH: 360, minShut: 1, frameLines: 798, maxShut: 4000,
-			blackCap: 64, blueFirst: true}
+			blackCap: 64, blueFirst: true, v4l2: layout.CheckersMainline()}
 	}
 	// On the mainline kernel the same OV02B10 is plain V4L2 (camera_v4l2.go, cronosV4L2).
 	return sensorSpec{w: 1600, h: 1200, outW: 800, outH: 600, minShut: 4, frameLines: 1200,

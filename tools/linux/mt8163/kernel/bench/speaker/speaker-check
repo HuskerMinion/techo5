@@ -1,0 +1,350 @@
+#!/bin/sh
+# Speaker trials of the Echo Show 5 1st gen (checkers) on 6.18. In the speaker trial image only; bench/init
+# copies it to /run and runs "silent" once the sound card is up. The others run over SSH:
+#
+#   sh /run/speaker-check silent   S1: amplifier off, every level at its minimum, everything read back. No stream.
+#   sh /run/speaker-check tone     S2: one quiet tone in rising steps, until the microphones hear it. Owner's go.
+#   sh /run/speaker-check jack     S3: the headphone jack, with the amplifier off throughout. Owner's go.
+#
+# The amplifier (GPIO35) is ON when the line is low, and the mixer control is the reverse of its name:
+# Ext_Speaker_Amp_Switch "On" = amplifier OFF, "Off" = amplifier ON (mt8163-amzn-show.c, amzn,active-low-
+# extamp-switch). What the line and the codec really are comes from the trial's probe module, never from the
+# mixer alone. Levels (rt5616.c): DAC1 Playback Volume raw 0 to 175 = -65.625 dB + 0.375 dB a step, so 175 is
+# 0 dB; OUT Playback Volume raw 0 = -46.5 dB, and it stays 0 here. The tone is -20 dBFS, so the loudest step
+# is -20 + 0 - 46.5 = -66.5 dB. TECHO5's lowest volume step on this Show is -45 dB.
+# Exit 0 only with "RESULT: GOOD".
+MODE=${1:-silent}
+R=/run/speaker
+P=/sys/module/techo5_spk_probe/parameters/state
+TONE=/run/speaker-tone.raw
+JACK=/sys/class/switch/h2w/state
+GATING=/sys/devices/platform/amazon-gating/state
+CARDS=/proc/asound/cards
+PLAYST=/proc/asound/card0/pcm0p/sub0/status
+RECST=/proc/asound/card0/pcm1c/sub0/status
+AMP=Ext_Speaker_Amp_Switch
+STEPS="0 21 43 64 85 107 128 150 175"
+CAP=175
+UP_MIN=200
+UP_MAX=420
+[ "$MODE" != jack ] || UP_MAX=380
+JACK_WAIT=120
+
+umask 077
+mkdir -p "$R" || exit 1
+guard=; play=; rec=; bad=0
+say() { echo "$*"; }
+res() { echo "  $*"; }
+fail() { echo "  FAIL: $*"; bad=1; }
+val() { amixer -c 0 cget name="$1" 2>/dev/null | sed -n 's/^ *: values=//p' | head -n 1; }
+put() { amixer -q -c 0 cset name="$1" "$2" >/dev/null 2>&1; }
+amp_off() { put "$AMP" On; }
+amp_on() { put "$AMP" Off; }
+# cs: hundredths of a second since the start
+cs() { read -r cs_u cs_i < /proc/uptime; echo "${cs_u%.*}${cs_u#*.}"; }
+probe() { cat "$P" 2>/dev/null; }
+# f NAME STATE: one field of a probe line
+f() { echo " $2 " | sed -n "s/.* $1=\([^ ]*\) .*/\1/p"; }
+# reg NAME STATE: a register as a number, or -1
+reg() { rg=$(f "$1" "$2"); case "$rg" in 0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) echo $((rg)) ;; *) echo -1 ;; esac; }
+is_off() { case "$1" in "mode=0 dir=out out=1 in=1 "*) return 0 ;; esac; return 1; }
+is_on() { case "$1" in "mode=0 dir=out out=0 in=0 "*) return 0 ;; esac; return 1; }
+
+cleanup() {
+	amp_off
+	for q in $play $rec; do kill "$q" 2>/dev/null; done
+	amp_off
+	[ -z "$guard" ] || kill "$guard" 2>/dev/null
+	rm -f "$R/mics.raw"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP PIPE
+
+finish() {
+	amp_off
+	s=$(probe)
+	is_off "$s" || fail "the amplifier line is not off at the end: ${s%% r02*}"
+	[ "$bad" = 0 ] && { say "RESULT: GOOD ($MODE)"; exit 0; }
+	say "RESULT: NOT GOOD ($MODE)"; exit 1
+}
+stop() { fail "$*"; finish; }
+
+# ctl NAME VALUES: set a control and read it back. A pair needs both values: cset leaves the second one alone.
+ctl() {
+	put "$1" "$2"
+	got=$(val "$1")
+	[ "$got" = "$2" ] || fail "$1 reads '$got', not '$2'"
+}
+# want NAME STATE MASK VALUE: a register, as the chip has it
+want() {
+	w=$(reg "$1" "$2")
+	[ "$w" -ge 0 ] && [ $((w & $3)) -eq $(($4)) ] || fail "register $1 is $(f "$1" "$2"), wanted $4 under $3"
+}
+
+# Everything off and at its minimum, the amplifier first.
+minimum() {
+	amp_off
+	[ "$(val "$AMP")" = 1 ] || fail "$AMP reads '$(val "$AMP")' after On"
+	s=$(probe)
+	is_off "$s" || fail "the amplifier line is not off: ${s%% r02*}"
+	ctl "DAC1 Playback Volume" 0,0
+	ctl "OUT Playback Volume" 0,0
+	ctl "HP Playback Volume" 0,0
+	ctl "OUT Playback Switch" off,off
+	ctl "OUT Channel Switch" off,off
+	ctl "HP Playback Switch" off,off
+	ctl "HPVOL Playback Switch" off,off
+	for c in "DAC MIXL Stereo ADC" "DAC MIXR Stereo ADC" "Stereo DAC MIXL DAC L1" "Stereo DAC MIXL DAC R1" \
+		"Stereo DAC MIXR DAC R1" "Stereo DAC MIXR DAC L1" "OUT MIXL DAC L1" "OUT MIXR DAC R1" \
+		"OUT MIXL BST1" "OUT MIXL BST2" "OUT MIXL INL1" "OUT MIXL REC MIXL" \
+		"OUT MIXR BST1" "OUT MIXR BST2" "OUT MIXR INR1" "OUT MIXR REC MIXR" \
+		"LOUT MIX DAC L1" "LOUT MIX DAC R1" "LOUT MIX OUTVOL L" "LOUT MIX OUTVOL R" "HPO MIX DAC1" "HPO MIX HPVOL"; do
+		ctl "$c Switch" off
+	done
+}
+at_minimum() { # STATE
+	want rff "$1" 0xffff 0x6281
+	want r19 "$1" 0xffff 0x0000
+	want r03 "$1" 0xffff 0xe7e7
+	want r02 "$1" 0xffff 0xe7e7
+	want r05 "$1" 0x8000 0x8000
+	want r2a "$1" 0xffff 0x7373
+	want r45 "$1" 0x6000 0x6000
+	want r53 "$1" 0xf000 0xf000
+}
+
+# The codec's playback path as echod sets it (paths_cronos.go, showInit), up to the volumes; HP or line-out.
+route() { # speaker|headphone
+	for c in "DAC MIXL INF1" "DAC MIXR INF1" "Stereo DAC MIXL DAC L1" "Stereo DAC MIXL DAC R1" \
+		"Stereo DAC MIXR DAC R1" "Stereo DAC MIXR DAC L1" "OUT MIXL DAC L1" "OUT MIXR DAC R1"; do
+		ctl "$c Switch" on
+	done
+	if [ "$1" = speaker ]; then
+		ctl "LOUT MIX OUTVOL L Switch" on
+		ctl "LOUT MIX OUTVOL R Switch" on
+		ctl "OUT Channel Switch" on,on
+	else
+		ctl "HPO MIX HPVOL Switch" on
+		ctl "HPVOL Playback Switch" on,on
+	fi
+}
+
+# The guard: 5 times a second it reads the line and the chip. A level above the step being played, the
+# line-out above its minimum, a chip that cannot be read, or the amplifier on for more than 3.5 seconds turns
+# the amplifier off and stops the stream, and keeps doing so. When the script is gone, the same, then it ends.
+start_guard() {
+	echo 0 > "$R/allow"; rm -f "$R/guard" "$R/guard-ready"
+	main=$$
+	( trap '' INT HUP PIPE; trap - EXIT TERM
+	on=0; tripped=
+	while kill -0 "$main" 2>/dev/null; do
+		g=$(probe); why=
+		read -r al < "$R/allow" 2>/dev/null || al=0
+		d=$(reg r19 "$g"); o=$(reg r03 "$g"); m=$(reg r2a "$g")
+		if [ "$d" -lt 0 ] || [ "$o" -lt 0 ] || [ "$m" -lt 0 ]; then why="the chip cannot be read"
+		elif [ $((d >> 8)) -gt "$al" ] || [ $((d & 255)) -gt "$al" ]; then why="DAC1 $(f r19 "$g") is above $al"
+		elif [ $((o & 0x3f3f)) -ne $((0x2727)) ]; then why="line-out volume $(f r03 "$g") is not the minimum"
+		elif [ $((m & 0x2121)) -ne $((0x2121)) ]; then why="mixer gain $(f r2a "$g") is not -6 dB"
+		fi
+		if is_off "$g"; then on=0
+		else
+			t=$(cs); [ "$on" != 0 ] || on=$t
+			[ $((t - on)) -le 350 ] || why="amplifier on for more than 3.5 seconds"
+		fi
+		if [ -n "$why" ] && [ -z "$tripped" ]; then tripped=1; echo "$why" > "$R/guard"; fi
+		if [ -n "$tripped" ]; then amp_off; killall aplay 2>/dev/null; else : > "$R/guard-ready"; fi
+		sleep 0.2
+	done
+	amp_off; killall aplay 2>/dev/null; amp_off ) > /dev/null 2>&1 &
+	guard=$!
+	n=0
+	while [ ! -e "$R/guard-ready" ] && [ ! -s "$R/guard" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+	[ -e "$R/guard-ready" ] && guard_ok || stop "the guard did not start clean: $(cat "$R/guard" 2>/dev/null)"
+}
+guard_ok() { [ ! -s "$R/guard" ] && kill -0 "$guard" 2>/dev/null; }
+
+running() { # STATUSFILE: wait up to 3 s for a running stream; prints when it was seen
+	n=0
+	while [ $n -lt 60 ]; do
+		if grep -q 'state: RUNNING' "$1" 2>/dev/null; then cs; return 0; fi
+		sleep 0.05; n=$((n + 1))
+	done
+	return 1
+}
+until_cs() { while [ "$(cs)" -lt "$1" ]; do sleep 0.02; done; }
+
+# heard OFFSET: the 1 kHz level at microphones 1 and 2 (channels 0 and 1; 2 and 3 are the digital loopback of
+# the stream, reported but never counted), in blocks of 1/8 s. OFFSET is where the stream starts in the recording,
+# in hundredths of a second. Only 1.2 to 2.825 s into the stream is looked at (awk is slow on the unit): the first 5
+# blocks are the silence with the amplifier on, blocks 9 to 13 (from 2.2 s) the tone.
+heard() {
+	tail -c +$((($1 + 120) * 160 * 12 + 1)) "$R/mics.raw" | head -c $((13 * 2000 * 12)) | od -An -v -tu1 -w12 | awk '
+	function s24(lo, mid, hi,   v) { v = lo + 256 * mid + 65536 * hi; if (v >= 8388608) v -= 16777216; return v / 8388608 }
+	function level(a, b,   p) { p = a * a + b * b - k * a * b; p = 2 * sqrt(p > 0 ? p : 0) / N; return p > 1e-9 ? 20 * log(p) / log(10) : -180 }
+	BEGIN { N = 2000; k = 2 * cos(2 * 3.14159265358979 * 1000 / 16000); lo = 999 }
+	# byte by byte: some od versions break a line where their buffer ends
+	{ for (j = 1; j <= NF; j++) { q[++nq] = $j; if (nq == 12) { nq = 0; frame() } } }
+	function frame(   x, s, d, l) {
+		x = s24(q[1], q[2], q[3]); s = x + k * a1 - a2; a2 = a1; a1 = s
+		x = s24(q[4], q[5], q[6]); s = x + k * b1 - b2; b2 = b1; b1 = s
+		x = s24(q[7], q[8], q[9]); s = x + k * c1 - c2; c2 = c1; c1 = s
+		if (++i == N) {
+			nb++
+			d = (level(a1, a2) + level(b1, b2)) / 2; l = level(c1, c2)
+			if (nb <= 5) { base += d; nbase++ }
+			if (nb >= 9) { on += d; loop += l; non++; if (d < lo) lo = d }
+			i = a1 = a2 = b1 = b2 = c1 = c2 = 0
+		}
+	}
+	END {
+		if (nbase != 5 || non != 5) { printf "SHORT %d %d\n", nbase, non; exit }
+		base /= nbase; on /= non
+		printf "%s rise %.1f dB, before %.1f, tone %.1f, loopback %.1f dBFS\n", \
+			(on - base >= 10 && lo - base >= 6 ? "HEARD" : "quiet"), on - base, base, on, loop / non
+	}'
+}
+
+# one_tone RAW yes|no: one stream at this DAC1 step, the amplifier on inside its silence (or left off).
+one_tone() {
+	[ "$(cut -d. -f1 /proc/uptime)" -le 560 ] || stop "too late in this start"
+	is_off "$(probe)" || stop "the amplifier is not off before the stream"
+	echo "$1" > "$R/allow"
+	ctl "DAC1 Playback Volume" "$1,$1"
+	[ "$bad" = 0 ] || finish
+	arecord -q -D "$RECDEV" -t raw -f S24_3LE -r 16000 -c 4 -d 5 "$R/mics.raw" 2> "$R/arec.err" &
+	rec=$!
+	r0=$(running "$RECST") || stop "the microphones did not start: $(head -c 100 "$R/arec.err")"
+	aplay -q -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 "$TONE" 2> "$R/aplay.err" &
+	play=$!
+	t0=$(running "$PLAYST") || stop "the stream did not start: $(head -c 100 "$R/aplay.err")"
+	s=$(probe)
+	is_off "$s" || stop "the amplifier is on before its time"
+	want r03 "$s" 0xffff 0x2727
+	want r05 "$s" 0x8000 0x8000
+	want r2a "$s" 0xffff 0x3131
+	want r19 "$s" 0xffff $(($1 * 257))
+	[ "$bad" = 0 ] || finish
+	if [ "$2" = yes ]; then
+		guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
+		[ $(($(cs) - t0)) -le 100 ] || stop "too slow: $(($(cs) - t0)) hundredths of a second into the stream"
+		amp_on
+		s=$(probe)
+		is_on "$s" || stop "the amplifier line did not go low: ${s%% r02*}"
+	fi
+	until_cs $((t0 + 320))
+	amp_off
+	s=$(probe)
+	is_off "$s" || stop "the amplifier line did not go high again: ${s%% r02*}"
+	wait "$play" || fail "aplay: $(head -c 100 "$R/aplay.err")"
+	play=
+	wait "$rec" || fail "arecord: $(head -c 100 "$R/arec.err")"
+	rec=
+	guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
+	[ "$bad" = 0 ] || finish
+	h=$(heard $((t0 - r0)))
+	rm -f "$R/mics.raw"
+	db=$(awk -v r="$1" 'BEGIN { printf "%.1f", -20 - 65.625 + 0.375 * r - 46.5 }')
+	res "DAC1 raw $1 ($db dB in all), amplifier $([ "$2" = yes ] && echo on || echo OFF): $h"
+	case "$h" in HEARD*) return 0 ;; quiet*) return 1 ;; *) stop "no usable recording ($h)" ;; esac
+}
+
+say "speaker-check $MODE, uptime $(cut -d. -f1 /proc/uptime) s"
+for c in amixer aplay arecord awk od killall; do command -v "$c" >/dev/null 2>&1 || stop "no $c here"; done
+grep -q 'mt8163checkers' "$CARDS" 2>/dev/null || stop "no checkers sound card"
+[ -r "$P" ] || stop "no probe module"
+
+case "$MODE" in
+silent)
+	minimum
+	s=$(probe)
+	res "chip: $s"
+	at_minimum "$s"
+	[ ! -e "$PLAYST" ] && fail "no playback device"
+	grep -q closed "$PLAYST" 2>/dev/null || fail "a stream is open"
+	res "GPIO1 of the codec (rc1): $(f rc1 "$s") (4.9 leaves 0x0004, by its source)"
+	finish
+	;;
+tone | jack)
+	[ "$(cat /run/speaker-state 2>/dev/null)" = ok ] || stop "the silent check did not pass in this start"
+	up=$(cut -d. -f1 /proc/uptime)
+	[ "$up" -ge "$UP_MIN" ] && [ "$up" -le "$UP_MAX" ] || stop "uptime $up s, wanted $UP_MIN to $UP_MAX"
+	grep -q closed "$PLAYST" || stop "a stream is open"
+	minimum
+	at_minimum "$(probe)"
+	[ "$bad" = 0 ] || finish
+	;;
+*) stop "mode is silent, tone or jack" ;;
+esac
+
+if [ "$MODE" = tone ]; then
+	[ "$(cat "$GATING" 2>/dev/null)" = 0 ] || stop "the microphones are muted: unmute first"
+	grep -q closed "$RECST" || stop "the microphones are in use"
+	RECDEV=hw:0,1
+	(cd /run && sha256sum -c speaker-tone.sha256 >/dev/null 2>&1) || stop "the tone is not the image's"
+	route speaker
+	[ "$bad" = 0 ] || finish
+	start_guard
+	at=
+	for raw in $STEPS; do
+		[ "$raw" -le "$CAP" ] || stop "step $raw is above the cap"
+		if one_tone "$raw" yes; then
+			# once more: a noise in the room is not a tone
+			if one_tone "$raw" yes; then at=$raw; break; fi
+			res "not confirmed, going on"
+		fi
+	done
+	[ -n "$at" ] || stop "nothing heard up to the cap (raw $CAP). Do not raise anything: suspect the codec clock or GPIO1"
+	# The same with the amplifier off must be quiet: then the rise came through the amplifier and the speaker.
+	if one_tone "$at" no; then fail "heard with the amplifier off too: this is not the speaker"; fi
+	ctl "DAC1 Playback Volume" 0,0
+	echo 0 > "$R/allow"
+	res "speaker heard at DAC1 raw $at"
+	sleep 6 # the codec powers down 5 seconds after the stream
+	guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
+	s=$(probe)
+	want r03 "$s" 0x8080 0x8080 # want, not reg: an unreadable register is -1, which has every bit set
+	finish
+fi
+
+# jack: the owner plugs something in and pulls it out again. The amplifier is off the whole time, and only
+# silence is played, at the headphone path's minimum.
+plugged() { cat "$JACK" 2>/dev/null; }
+amp_check() { is_off "$(probe)" || stop "the amplifier line went on"; }
+jack_wait() { # WANT TEXT
+	end=$(($(cs) + JACK_WAIT * 100)); same=0
+	say "WAITING: $2"
+	while [ "$(cs)" -lt "$end" ]; do
+		amp_check
+		if [ "$(plugged)" = "$1" ]; then same=$((same + 1)); else same=0; fi
+		[ $same -ge 4 ] && { res "jack reads $1"; return 0; }
+		sleep 0.25
+	done
+	stop "the jack never read $1"
+}
+[ "$(plugged)" = 0 ] || stop "the jack reads '$(plugged)' before the start: nothing may be plugged in"
+jack_wait 1 "plug something into the jack"
+route headphone
+[ "$bad" = 0 ] || finish
+head -c 768000 /dev/zero | aplay -q -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 2> "$R/aplay.err" &
+play=$!
+running "$PLAYST" > /dev/null || stop "the stream did not start: $(head -c 100 "$R/aplay.err")"
+sleep 1
+s=$(probe)
+res "headphone path up: $s"
+is_off "$s" || stop "the amplifier line went on"
+want r2a "$s" 0xffff 0x1010
+want r02 "$s" 0xffff 0x2727
+want r03 "$s" 0xffff 0xe7e7
+want r53 "$s" 0xf000 0xf000
+wait "$play" || fail "aplay: $(head -c 100 "$R/aplay.err")"
+play=
+n=0
+while [ $n -lt 32 ]; do amp_check; sleep 0.25; n=$((n + 1)); done
+s=$(probe)
+res "headphone path down: $s"
+want r2a "$s" 0xffff 0x3131
+want r02 "$s" 0x8080 0x8080
+jack_wait 0 "pull it out again"
+minimum
+at_minimum "$(probe)"
+finish

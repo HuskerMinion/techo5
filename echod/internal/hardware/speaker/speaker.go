@@ -714,6 +714,9 @@ func (p *Player) path(out Output) []kctl {
 func (p *Player) amp(on bool) {
 	if p.gate != nil && AmpSwitch == "" && MuteSwitch == "" {
 		if on {
+			if p.gate.rest && p.ampRest() {
+				return
+			}
 			p.ampWake()
 		} else {
 			p.ampSleep()
