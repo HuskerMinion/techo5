@@ -332,8 +332,8 @@ CPU_SUPPLY = Part('cpu', 'CPU supply (SYM827)', cpu_supply, {'die 1 rev 12': TES
 
 class Board:
     """What the installer needs to know of a board: one table a board, everything else is shared, so a fix reaches
-    every board. CRONOS and CHECKERS (the 1st gen Show 5, install-checkers618.py) are below; the Echo Spot's is
-    in install-spot618.py."""
+    every board. CRONOS, CHECKERS (the 1st gen Show 5, install-checkers618.py) and CROWN (the 1st gen Show 8,
+    install-crown618.py) are below; the Echo Spot's is in install-spot618.py."""
 
     def __init__(self, **kw):
         self.key = kw.pop('key')                    # the board as check-boot.py and install-fpga-fw.sh name it
@@ -492,6 +492,42 @@ CHECKERS = Board(
            'first, unplug the power, hold the volume-down button alone and plug the power back in, hold it until '
            '`fastboot devices` lists the Show, run `fastboot flash boot backups/<serial>/boot-p9-full.img`, then unplug the power, wait 10 seconds and plug it in with no '
            'button held (not fastboot reboot or continue). Then run --abort on 4.9.')
+
+
+# The 1st gen Show 8. Its releases, 4.9 installer, partitions, Wi-Fi chip and the parts of its root filesystem are the
+# 1st gen Show 5's. No part has run 6.18 on one yet, so every one is built and none is tested: a part becomes TESTED
+# only once it has worked on a unit. A panel the kernel cannot name would be driven as another glass, so only the
+# names the kernel has are here.
+CROWN_HARDWARE = (
+    Part('panel', 'screen', lcm_name, dict(
+        {'jd936x_wxga_dsi_vdo_crown_st_' + g: BUILT for g in ('inx', 'boe', 'kd_inx', 'kd_hsd', 'proto_inx', 'proto_kd_inx',
+                                                              'proto_kd_hsd')},
+        **{'ili9881c_wxga_dsi_vdo_crown_' + g: BUILT for g in ('hsd', 'boe')}), 'panel'),
+    Part('revision', 'board revision', board_revision,
+         {r: BUILT for r in ('proto', 'evt', 'evt_1_1', 'dvt', 'pvt')}, 'revision'),
+    CPU_SUPPLY,
+    Part('amp', 'speaker codec', i2c_chips('2-001b'), {'rt5616': BUILT}, 'chip'),
+    # Four microphones on two converters: a unit that lists only one of them is not supported.
+    Part('mic', 'microphone ADCs', i2c_chips('0-0018', '0-0019'), {'tlv320aic3101 + tlv320aic3101': BUILT}, 'chip'),
+    Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': BUILT}, 'chip'),
+    Part('touch', 'touch (FocalTech)', i2c_chips('2-0038'), {'fts': BUILT}, 'chip'),
+    # Amazon's code has one sensor; 4.9 lists it only by its place.
+    Part('camera', 'camera', lambda facts: 'ov9734' if '0-003c' in facts['i2c'] else None, {'ov9734': BUILT}, 'chip'),
+)
+
+CROWN = Board(
+    key='crown', name='Echo Show 8 1st gen', script='tools/install-crown618.py', installer='install-show.py',
+    repo='HuskerMinion/techo5', boot_asset='techo5-boot-crown618-%s.img', rootfs_key='arm-crown618',
+    rescue_link='docs/install.md#crown-618-rescue', data_part='mmcblk0p16', fpga_name='i2s_to_spi_6ch_v183.bin',
+    daemon_mark=(OWN_49.encode(), b'arm-crown618'), modules=CHECKERS.modules,
+    wifi_count=CRONOS.wifi_count, wifi_need=1, wifi_what=CRONOS.wifi_what, pins=None, to618=False,
+    hardware=CROWN_HARDWARE,
+    panel_ok=lambda w: '_crown_' in w and 'checkers' not in w and 'cronos' not in w,
+    conf_lines=('T5_BOARD=crown618', 'RTC_GUARD=1', 'VENDOR_VDEC_STORE=1'),
+    parts=CHECKERS.parts, holds=CHECKERS.holds,
+    rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
+           'started. The way back with the buttons has not been proven on this model yet. Keep '
+           'backups/<serial>/boot-p9-full.img, the whole 4.9 boot partition: it is what has to be written back.')
 
 
 def clear_state_cmd():
