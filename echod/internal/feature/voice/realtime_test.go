@@ -356,7 +356,7 @@ func (m *clashMCP) Tools(context.Context) ([]mcp.Tool, error) {
 func TestAStreamAfterItsEnd(t *testing.T) {
 	st := newStream(0, 0, 0)
 	st.done()
-	st.send([]byte{1, 2}, nil)
+	st.send([]byte{1, 2}, 0, nil)
 	st.done()
 }
 

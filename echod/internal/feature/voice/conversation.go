@@ -130,6 +130,9 @@ type event struct {
 	msg   string
 	at    time.Time
 
+	// rate is what an evStreamAudio's audio is at, 0 for the voice rate.
+	rate int
+
 	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk), or
 	// once it is dropped on the way there (dropped).
 	taken *atomic.Int64
@@ -1090,7 +1093,7 @@ func (c *conversation) turnEvent(e event) {
 		if c.phase != phaseReplying {
 			c.speak("")
 		}
-		if !c.reply.stream.send(e.audio, e.taken) {
+		if !c.reply.stream.send(e.audio, e.rate, e.taken) {
 			e.dropped()
 		}
 
