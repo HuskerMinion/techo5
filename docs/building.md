@@ -497,8 +497,9 @@ The Show 5 1st gen on Linux 6.18 (checkers) is built the same way, from one kern
 `rootfs-modules-checkers.tar.gz`, then
 `MODULES_TGZ=<out>/rootfs-modules-checkers.tar.gz KERNEL_IMAGE=<out>/boot-checkers.img tools/linux/checkers618/build-rootfs.sh --version vX.Y.Z OUT.tar.gz`
 makes the root filesystem, `T5_BOARD=checkers618` with update key `arm-checkers618`. Nothing in that image
-is optional: the build stops if a helper, a module or the wake word models are missing. `release.ps1` and
-`mkmanifest` do not carry these files yet, so no release has them.
+is optional: the build stops if a helper, a module or the wake word models are missing. Give the four files to
+`release.ps1` as `-Checkers618Rootfs`, `-Checkers618Boot`, `-Checkers618Source` and `-Checkers618WifiSource`. They get the
+same checks as the 2nd gen's and the same names, with `checkers618` for `cronos618`.
 
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each
