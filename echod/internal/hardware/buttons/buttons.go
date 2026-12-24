@@ -723,6 +723,9 @@ func (c *Controller) pressed(name Name) *held {
 		}(h.done, h.ticker)
 	}
 
+	// Held while the timers are set: the first of them can end the press (releaseMissed), which stops both.
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.timer = time.AfterFunc(LongPress, func() {
 		if c.releaseMissed(name, h) {
 			return
