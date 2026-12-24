@@ -502,10 +502,18 @@ def test_patches(ktree: Path) -> Path:
         lines = lambda n: [l for l in (HERE / n).read_text().splitlines() if l.startswith("CONFIG_")]
         assert lines("mt8163-checkers.config") == lines("mt8163-cronos.config")
         assert 'elif [ "$BOARD" = checkers ]; then\n\tFRAGMENTS+=("$HERE/mt8163-checkers.config")' in bsh
-        # both ship their Wi-Fi module in the rootfs: its source archive, the module tree and the kernel id
-        assert 'case "$BOARD" in cronos|checkers) WIFI_SRC_ARGS=' in bsh
-        assert 'case "$BOARD" in cronos|checkers) EXTRA_SUM_FILES+=' in bsh
-        both = '{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && '
+        # crown: the same again, and its tree enables the decoder and names its own sound card
+        assert lines("mt8163-crown.config") == lines("mt8163-cronos.config")
+        assert 'elif [ "$BOARD" = crown ]; then\n\tFRAGMENTS+=("$HERE/mt8163-crown.config")' in bsh
+        for show in ("checkers", "crown"):
+            tree = (HERE / f"dts/mt8163-amazon-{show}.dtsi").read_text()
+            for node in ("vdecsys", "larb1", "vcodec"):
+                assert f'\n&{node} {{\n\tstatus = "okay";\n}};\n' in tree, f"{show}: &{node} is not enabled"
+            assert f'\n\t\tmodel = "mt8163-{show}";\n' in tree, f"{show}: no sound card name"
+        # all three ship their Wi-Fi module in the rootfs: its source archive, the module tree and the kernel id
+        assert 'case "$BOARD" in cronos|checkers|crown) WIFI_SRC_ARGS=' in bsh
+        assert 'case "$BOARD" in cronos|checkers|crown) EXTRA_SUM_FILES+=' in bsh
+        both = '{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && '
         assert f'if {both}[ -d "$amz" ]; then' in bsh and f'if {both}[ -n "${{EFF_AMZSRC:-}}" ]; then' in bsh
 
         # 0006: pinctrl MSDC2 IES pins 85..90, pin 154 SMT bit 7, and clean pin 79

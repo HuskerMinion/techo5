@@ -242,7 +242,7 @@ export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=mt8163-build
 export KBUILD_BUILD_TIMESTAMP="2026-12-12 10:00:00 UTC"
 # The "#N" of /proc/version and `uname -v` is a build id: a number made from a hash of what the kernel is
 # built from (source tarball hash, board, compiler family, every patch, the FINAL .config
-# (every fragment merged, whichever variant this is) and, for the cronos and checkers Wi-Fi module, the
+# (every fragment merged, whichever variant this is) and, for the cronos, checkers and crown Wi-Fi module, the
 # Amazon MT7668 source tree), so it is the same for the same inputs and differs exactly when the kernel or its modules
 # do. Two 6.18 builds share the release string and CONFIG_MODVERSIONS is off, so this is what tells a slot's
 # modules which kernel they belong to (etc/techo5/kernel-build, checked by the release init, the updater and
@@ -258,7 +258,7 @@ kernel_build_id() { # <final .config>
 	h=$({
 		echo "$KSHA256 $BOARD llvm=$USE_LLVM"
 		cat "${PATCHES[@]}" "$1"
-		if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ -d "$amz" ]; then
+		if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ -d "$amz" ]; then
 			(cd "$amz" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
 		fi
 	} | sha256sum | cut -c1-8)
@@ -397,7 +397,7 @@ fi
 cp "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$KTREE/arch/arm64/boot/dts/mediatek/"
 
 # 3. Configuration: arm64 defconfig + kernel/configs/hardening.config + mt8163.config
-# (+ mt8163-show.config on Show boards, + mt8163-cronos.config or mt8163-checkers.config), verifying every line stuck and checking baseline.
+# (+ mt8163-show.config on Show boards, + mt8163-cronos.config, mt8163-checkers.config or mt8163-crown.config), verifying every line stuck and checking baseline.
 cd "$KTREE"
 export KCFLAGS="-ffile-prefix-map=$KTREE=. -fdebug-prefix-map=$KTREE=. -fmacro-prefix-map=$KTREE=."
 export KAFLAGS="-ffile-prefix-map=$KTREE=. -fdebug-prefix-map=$KTREE=. -fmacro-prefix-map=$KTREE=."
@@ -416,6 +416,8 @@ if [ "$BOARD" = cronos ]; then
 	FRAGMENTS+=("$HERE/mt8163-cronos.config")
 elif [ "$BOARD" = checkers ]; then
 	FRAGMENTS+=("$HERE/mt8163-checkers.config")
+elif [ "$BOARD" = crown ]; then
+	FRAGMENTS+=("$HERE/mt8163-crown.config")
 fi
 if [ "$USE_LLVM" = 1 ]; then
 	FRAGMENTS+=("$HERE/mt8163-llvm.config")
@@ -496,15 +498,15 @@ else
 	fi
 	if [ -n "$EFF_AMZSRC" ]; then
 		AMZ_TARBALL=${AMZ_TARBALL:-Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2}
-		# cronos and checkers ship the module in their 6.18 rootfs: its complete source (the patched driver tree as compiled)
+		# cronos, checkers and crown ship the module in their 6.18 rootfs: its complete source (the patched driver tree as compiled)
 		# goes beside it, for the release to publish (cronos: release.ps1 -Cronos618WifiSource).
 		WIFI_SRC_ARGS=()
-		case "$BOARD" in cronos|checkers) WIFI_SRC_ARGS=(-s "$OUT/mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
+		case "$BOARD" in cronos|checkers|crown) WIFI_SRC_ARGS=(-s "$OUT/mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
 		BOARD="$BOARD" ARCH=arm64 LLVM="$USE_LLVM" KOUT="$KTREE" AMZSRC="$EFF_AMZSRC" AMZ_TARBALL="$AMZ_TARBALL" \
 			JOBS="$JOBS" "$REPO/tools/linux/mainline/mt7668/build-modules.sh" \
 			-o "$OUT/modules" -t "$OUT/modules-$BOARD.tar.gz" "${WIFI_SRC_ARGS[@]}"
 		EXTRA_SUM_FILES+=("modules-$BOARD.tar.gz")
-		case "$BOARD" in cronos|checkers) EXTRA_SUM_FILES+=("mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
+		case "$BOARD" in cronos|checkers|crown) EXTRA_SUM_FILES+=("mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
 	fi
 fi
 
@@ -525,10 +527,10 @@ if [ "$BOARD" = rook ]; then
 	rm -rf "$RKID"
 fi
 
-# cronos and checkers: the module tree of the 6.18 root filesystem (tools/linux/cronos618 for cronos): the Wi-Fi driver (Stage M0)
+# cronos, checkers and crown: the module tree of the 6.18 root filesystem (tools/linux/cronos618 for cronos): the Wi-Fi driver (Stage M0)
 # and the Bluetooth modules (btmtk.ko, then btmtksdio.ko, loaded after wlan0), debug sections off.
 # mkrootfs.sh runs depmod over it. Display, sound and everything else are built in on the release kernel.
-if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ -n "${EFF_AMZSRC:-}" ]; then
+if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ -n "${EFF_AMZSRC:-}" ]; then
 	RMOD=$WORK/rootfs-modules
 	rm -rf "$RMOD" && mkdir -p -m 0755 "$RMOD/lib/modules/$KREL/extra" "$RMOD/etc/techo5"
 	# The kernel's build id travels with its modules into the rootfs (mkrootfs.sh keeps it).

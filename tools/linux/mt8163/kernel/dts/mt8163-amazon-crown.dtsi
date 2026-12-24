@@ -190,6 +190,8 @@
 
 	sound: sound {
 		compatible = "amzn,mt8163-show-sound";
+		/* ALSA card id "mt8163crown". */
+		model = "mt8163-crown";
 		pinctrl-names = "default";
 		pinctrl-0 = <&aud_pins_default>;
 		mediatek,platform = <&afe>;
@@ -267,6 +269,18 @@
 };
 
 &larb2 {
+	status = "okay";
+};
+
+&vdecsys {
+	status = "okay";
+};
+
+&larb1 {
+	status = "okay";
+};
+
+&vcodec {
 	status = "okay";
 };
 
