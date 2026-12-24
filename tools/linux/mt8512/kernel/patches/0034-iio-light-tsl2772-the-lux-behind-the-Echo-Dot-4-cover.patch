@@ -48,7 +48,7 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
  	const struct iio_info *info;
  	s64 event_timestamp;
  	/*
-@@ -397,6 +403,35 @@
+@@ -397,6 +403,36 @@
  	return le16_to_cpup((const __le16 *)&buf[0]);
  }
  
@@ -59,7 +59,8 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
 + */
 +static int tsl2772_cover_lux(struct tsl2772_chip *chip)
 +{
-+	int full = min(chip->als_saturation, U16_MAX);
++	/* The ADC's own end: 1024 counts for each 2.73 ms, 16 bits */
++	int full = min((256 - chip->settings.als_time) * 1024 - 1, U16_MAX);
 +	s32 ch0 = chip->als_cur_info.als_ch0, ch1 = chip->als_cur_info.als_ch1;
 +	s64 mlux = 0;
 +	int i;
@@ -84,7 +85,7 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
  /**
   * tsl2772_get_lux() - Reads and calculates current lux value.
   * @indio_dev:	pointer to IIO device
-@@ -447,6 +482,11 @@
+@@ -447,6 +483,11 @@
  		goto out_unlock;
  	chip->als_cur_info.als_ch1 = ret;
  
@@ -96,7 +97,7 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
  	if (chip->als_cur_info.als_ch0 >= chip->als_saturation) {
  		max_lux = TSL2772_LUX_CALC_OVER_FLOW;
  		goto update_struct_with_max_lux;
-@@ -606,10 +646,40 @@
+@@ -606,10 +647,41 @@
  	return 0;
  }
  
@@ -117,12 +118,13 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
 +	np = of_find_node_by_path("/idme/alsparams");
 +	if (np)
 +		p = of_get_property(np, "value", &len);
-+	c = p ? strnstr(p, "capcolor=", len) : NULL;
-+	if (c)
++	c = p && len > 0 ? strnstr(p, "capcolor=", len) : NULL;
++	if (c && c + 9 < p + len && isdigit(c[9])) {
 +		for (c += 9; c < p + len && isdigit(*c); c++)
 +			color |= *c != '0';
-+	else
++	} else {
 +		dev_warn(dev, "no cover color in idme, taking the light one\n");
++	}
 +	of_node_put(np);
 +
 +	memcpy(chip->cover, &v[color ? 6 : 0], sizeof(chip->cover));
@@ -137,13 +139,18 @@ diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
  }
  
  /**
-@@ -1240,6 +1310,11 @@
+@@ -1240,6 +1312,16 @@
  		switch (chan->type) {
  		case IIO_LIGHT:
  			tsl2772_get_lux(indio_dev);
 +			if (chip->cover[0]) {
-+				*val = chip->als_cur_info.mlux / 1000;
-+				*val2 = chip->als_cur_info.mlux % 1000 * 1000;
++				u32 mlux;
++
++				mutex_lock(&chip->als_mutex);
++				mlux = chip->als_cur_info.mlux;
++				mutex_unlock(&chip->als_mutex);
++				*val = mlux / 1000;
++				*val2 = mlux % 1000 * 1000;
 +				return IIO_VAL_INT_PLUS_MICRO;
 +			}
  			*val = chip->als_cur_info.lux;
