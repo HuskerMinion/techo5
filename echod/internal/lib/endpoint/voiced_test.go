@@ -81,9 +81,14 @@ func TestLoud(t *testing.T) {
 	}
 }
 
+// A second of a running tap: loud all through, so that every window is looked at.
 func BenchmarkVoiced(b *testing.B) {
-	pcm := sound(func(float64) float64 { return 0 })
+	r := rand.New(rand.NewSource(3))
+	pcm := sound(func(float64) float64 { return 2000 * r.NormFloat64() })
+	b.ReportAllocs()
 	for b.Loop() {
-		Voiced(pcm)
+		if Voiced(pcm) {
+			b.Fatal("a voice in a hiss")
+		}
 	}
 }
