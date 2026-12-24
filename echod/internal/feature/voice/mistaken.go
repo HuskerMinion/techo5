@@ -43,22 +43,31 @@ var noise = map[string]bool{
 // onlyNoise is whether text is nothing but what speech-to-text writes for noise: case, spacing and
 // punctuation aside, one of the phrases above.
 func onlyNoise(text string) bool {
-	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+	return noise[strings.Join(noiseWords(text), " ")]
+}
+
+// noiseWords is text's words, case, spacing and punctuation aside.
+func noiseWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\''
 	})
-	if len(words) == 0 {
-		return false
-	}
-	return noise[strings.Join(words, " ")]
 }
 
 // tooFast is more letters a second than anybody says. Quick speech has under 40, quiet speech counted
 // short (endpoint.Loud) up to 75; most sentences Whisper wrote for a table tap had 120 and more.
 const tooFast = 90
 
-// madeUp is whether text, heard in pcm with no wake word before it, is speech-to-text's own invention: a
-// word it writes for noise, or a sentence nobody could say in a sound that short ("I'm going to take a
-// look at it", for one tap on a table), and no voice in the sound.
+// answers are the words of noise that can be somebody's answer, and count in a voice.
+var answers = map[string]bool{"yeah": true, "okay": true, "ok": true, "what": true, "bye": true}
+
+// madeUp is whether text, heard in pcm with no wake word before it, asks for nothing or is
+// speech-to-text's own invention:
+//
+//   - "Thank you.", "You" and the like, in a voice too: it writes them for a cleared throat, and being
+//     wrong about a real one costs nothing, as "stop" ends the listening.
+//   - "Yeah." or "Okay." with no voice in the sound.
+//   - A sentence nobody could say in a sound that short, with no voice in it: "I'm going to take a look
+//     at it", for one tap on a table.
 func madeUp(text string, pcm []int16) bool {
 	letters := 0
 	for _, r := range text {
@@ -66,7 +75,14 @@ func madeUp(text string, pcm []int16) bool {
 			letters++
 		}
 	}
-	if letters == 0 || !onlyNoise(text) && float64(letters) <= tooFast*endpoint.Loud(pcm).Seconds() {
+	switch {
+	case letters == 0:
+		return false
+	case onlyNoise(text):
+		if !answers[strings.Join(noiseWords(text), " ")] {
+			return true
+		}
+	case float64(letters) <= tooFast*endpoint.Loud(pcm).Seconds():
 		return false
 	}
 	return !endpoint.Voiced(pcm)

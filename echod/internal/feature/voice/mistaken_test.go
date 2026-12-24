@@ -33,6 +33,7 @@ func TestMadeUp(t *testing.T) {
 		{"I'm going to take a look at it.", clatter, false},
 		{"I'm going to show you what I'm going to show you.", voice, false},
 		{"Yeah.", clatter, true}, {"Yeah.", voice, false},
+		{"Thank you.", voice, true}, {" Mm-hmm.", voice, true}, {"That's all, thank you.", voice, false}, {"Stop.", voice, false},
 		{"Next.", tap, false}, {"Next.", clatter, false}, {"", tap, false},
 	} {
 		if got := madeUp(c.text, c.sound); got != c.want {

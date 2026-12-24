@@ -954,7 +954,7 @@ func (c *conversation) turnEvent(e event) {
 		}
 		c.turn.Heard(e.text)
 
-		// "Stop" and "thank you" in longer listening are said to the device: it stops, with no answer.
+		// "Stop" and "that's all" in longer listening are said to the device: it stops, with no answer.
 		if c.longer != nil && c.phase != phaseIdle && !ring.IsSounding() && longerOver(e.text) {
 			slog.Info("longer listening ended by what was said", "slot", c.slot+1)
 			c.clearPending()

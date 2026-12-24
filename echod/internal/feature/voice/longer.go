@@ -31,7 +31,7 @@ import (
 //   - What the microphones hear is kept here, a few seconds of it, until somebody speaks: a quiet kitchen
 //     sends nothing to the voice service. What was not speech after all goes on being listened after:
 //     no words, or on direct voice words made up for a thud (madeUp).
-//   - "Stop" or "thank you" ends it at once, and the wake word takes it over: it opens a turn of its own.
+//   - "Stop" or "that's all" ends it at once, and the wake word takes it over: it opens a turn of its own.
 //
 // The screen says whose it is and how long is left (State.Longer, State.Until).
 
