@@ -1040,6 +1040,10 @@ func applyTo(mixer kctlMixer, seq []kctl) bool {
 	return ok
 }
 
+// cardPlaying, where a board sets it, runs beside the stream each time the card starts taking it: for an
+// amplifier that can only be set up while its clock runs. ctx ends with the stream.
+var cardPlaying func(ctx context.Context)
+
 // Run feeds the stream until ctx is canceled, writing silence when nothing is queued.
 func (p *Player) Run(ctx context.Context) error {
 	p.devMu.Lock()
@@ -1235,6 +1239,11 @@ func (p *Player) Run(ctx context.Context) error {
 			if muted++; muted >= unmuteAfter {
 				p.playing.Store(true)
 				p.unmute()
+				if cardPlaying != nil {
+					actx, stop := context.WithCancel(ctx)
+					defer stop()
+					safe.Go("amplifier setup", func() { cardPlaying(actx) })
+				}
 			}
 		}
 		// What the card holds now is what the period rendered next waits behind, so it is read here,
