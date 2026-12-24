@@ -66,11 +66,9 @@ const (
 
 // Offerable is whether this image can offer the vendor engine as a wake word choice.
 //
-// The Panel never offers it. On images that ship the two helper binaries and the Dot adopt script,
-// the word is offered at once and Fire OS is adopted on demand when chosen (EnsureAdopted), so no
-// unit copies it unasked. On images with the helpers but no adopt script (Shows and Spot), the word
-// is offered once an adopted copy is already in StoreDir (from the setup page upload or
-// `techo5 tools vendor-wake adopt`).
+// The Panel never offers it; an image that ships the two helper binaries does. A Dot with Fire OS
+// copies the engine from it when the word is chosen (EnsureAdopted), so no unit copies it unasked. Any
+// other unit without a copy offers it as not set up (OfferedPhrase), until the owner brings a file.
 func Offerable() bool {
 	if isPanel {
 		return false
@@ -78,10 +76,7 @@ func Offerable() bool {
 	if !isRegularFile(helperPath) || !isRegularFile(execPath) {
 		return false
 	}
-	if hasAdoptScript() {
-		return true
-	}
-	return StoreDir != "" && Adopted(StoreDir, Locale)
+	return StoreDir != ""
 }
 
 func isRegularFile(p string) bool {
@@ -148,6 +143,11 @@ var adoptRun = func(ctx context.Context, locales, words string) (string, int, er
 	return out.String(), code, err
 }
 
+// ErrNotSetUp is why a word that is offered but not set up (OfferedPhrase) does not run.
+//
+//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
+var ErrNotSetUp = errors.New("Amazon's engine is not on this unit yet; upload your own Fire OS backup or update file on the setup page")
+
 // errAdoptBusy is EnsureAdopted's answer while another copy holds the script's lock (often the one a
 // moment ago for the same word, still tidying up after being let go).
 //
@@ -195,8 +195,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 			}
 			return Locale, nil
 		}
-		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
-		return "", errors.New("Amazon's engine is not on this unit yet; upload your own Fire OS backup or update file on the setup page")
+		return "", ErrNotSetUp
 	}
 
 	candidates := CandidateLocales(locale, "")
@@ -304,7 +303,7 @@ func runAdoptScriptWords(ctx context.Context, locales, words []string) error {
 		return nil
 	case 5:
 		noFireOS.Store(true)
-		return errors.New("this unit has no Fire OS left to take Amazon's engine from")
+		return errors.New("this unit has no Fire OS left to take Amazon's engine from; upload your own Fire OS backup or update file on the setup page")
 	case 6:
 		return errors.New("this unit's Fire OS has no Amazon wake engine")
 	case 4:

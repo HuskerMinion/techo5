@@ -2207,7 +2207,9 @@ so you bring the file.
 ([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
 
 **Echo Shows and the Echo Spot** (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) need a file from you.
-So does a Dot that no longer has Fire OS.
+So does a Dot that no longer has Fire OS. Until the engine is on the device, the choice reads
+**Alexa (Amazon, not set up)**. Pick it once the engine is there. Before that the device listens for its
+other wake word instead, or for **Okay Nabu**, and **Wake word problem** says what is missing.
 
 #### Getting the engine onto a Show or Spot
 

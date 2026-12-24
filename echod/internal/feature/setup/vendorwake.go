@@ -261,8 +261,8 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		adopted = res
 		touchSession()
 		// Register Amazon's wake word in the live library before asking Home Assistant
-		// to refresh, so a Show or Spot that booted without an adopted copy offers it
-		// right away without a reboot.
+		// to refresh, so a unit that booted without an adopted copy stops calling it
+		// not set up right away, without a reboot.
 		registerVendorWords(store)
 		dev, _ := upload.BoardFor(board)
 		return rangefeed.Done{
@@ -317,12 +317,15 @@ func vendorWakeDoneMessage(res vendorwake.Result, asked []string) string {
 // ask again what the device can hear, so a new word is offered with no restart.
 func registerVendorWords(store string) {
 	var words []wake.Model
-	for _, w := range vendorwake.OfferedWords(store, vendorWakePreferred(store)) {
+	locale := vendorWakePreferred(store)
+	for _, w := range vendorwake.OfferedWords(store, locale) {
+		phrase, notSetUp := vendorwake.OfferedPhrase(store, locale, w)
 		words = append(words, wake.Model{
 			ID:        vendorwake.WordIDFor(w),
-			Phrase:    vendorwake.PhraseFor(w),
+			Phrase:    phrase,
 			Languages: []string{"en"},
 			Kind:      wake.KindVendor,
+			NotSetUp:  notSetUp,
 		})
 	}
 	models().SetVendorWords(words)

@@ -84,6 +84,10 @@ func Get() *WakeWord {
 // select's options again; set by the setup page's reconnect (feature/setup), which imports this one.
 var ReconnectWhenIdle = func() { component.Reconnect.Emit(struct{}{}) }
 
+// ReconnectNow is ReconnectWhenIdle without the wait for a settled moment, for a choice just made in Home
+// Assistant; set by the setup page's reconnect too.
+var ReconnectNow = func() { component.Reconnect.Emit(struct{}{}) }
+
 // refreshLooks offers the installed add-ons' looks (hardware/led look.go) on each wake word's effect,
 // thinking and replying lists, after the device's own effects, shows the saved choices by their names,
 // and has Home Assistant read the lists again when they changed: the add-ons are known only once

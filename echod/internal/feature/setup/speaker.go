@@ -51,7 +51,7 @@ func speakerSection(w http.ResponseWriter, token string) {
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="louder" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_louder" value="%t"></p>`, checkedIf(louder), tr("web_speaker_louder_speech"), louder)
 
 	if models := wake.Lib().AssistantModels(); len(models) > 0 {
-		cur := c.Wake.Slot(0).ID
+		cur := heardWord(models)
 		fmt.Fprintf(w, `<label for="wakeword">%s</label><select id="wakeword" name="wakeword">`, tr("web_speaker_wake_word"))
 		// What is in force now is always the one shown, even when it is none of these (off, or a word
 		// since removed): otherwise the list would show the first, and a save would put it in force.
@@ -202,15 +202,16 @@ func saveSpeaker(r *http.Request) string {
 	}
 	// Off is shown, but not chosen here: the page offers words, and the screen or Home Assistant turns it off.
 	if v, ok := changed(r, "wakeword"); ok && v != "" {
-		known := false
-		for _, m := range wake.Lib().AssistantModels() {
-			known = known || m.ID == v
-		}
+		m, known := wake.Find(wake.Lib().AssistantModels(), v)
 		if !known {
 			return tr("web_speaker_unknown_wake_word")
 		}
-		// Loading a model takes a moment; the screen does it aside too.
-		safe.Go("wake word from the setup page", func() { voice.Get().ChooseWakeWord(v) })
+		if m.NotSetUp {
+			voice.Get().ChooseWakeWord(v) // not aside: the page that comes back names the word used instead
+		} else {
+			// Loading a model takes a moment; the screen does it aside too.
+			safe.Go("wake word from the setup page", func() { voice.Get().ChooseWakeWord(v) })
+		}
 	}
 	if v, ok := changed(r, "quiet"); ok {
 		if !oneOf(v, p.QuietChoices()) {
@@ -261,6 +262,30 @@ func saveSpeaker(r *http.Request) string {
 	}
 	slog.Info("setup page: speaker and voice saved")
 	return ""
+}
+
+// heardWord is the wake word the page shows as chosen. A saved word that is not set up is not listened for,
+// so that is the word running in its place.
+func heardWord(models []wake.Model) string {
+	id := config.Get().Wake.Slot(0).ID
+	if m, ok := wake.Find(models, id); ok && m.NotSetUp {
+		if running := voice.Get().ActiveWakeWords(); len(running) > 0 {
+			return running[0]
+		}
+	}
+	return id
+}
+
+// wordNotSetUp is what a save says when the wake word chosen is not set up: the word used instead, and
+// where to set it up.
+func wordNotSetUp() string {
+	models := wake.Lib().AssistantModels()
+	heard := heardWord(models)
+	if m, ok := wake.Find(models, heard); ok && m.Phrase != "" {
+		heard = m.Phrase
+	}
+	return tr("web_page_done_saved") + " " +
+		trf("web_speaker_word_not_set_up_s", heard, tr("web_tabs_voice"), tr("web_wakewords_title"))
 }
 
 func gainLevel(r *http.Request, available bool) (n int, ok bool, problem string) {

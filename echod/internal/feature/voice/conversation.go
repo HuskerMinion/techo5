@@ -3281,9 +3281,9 @@ func savedSlotIsAddon(s config.WakeWord) bool {
 	return s.Addon != "" || strings.HasPrefix(s.ID, wake.AddonPrefix)
 }
 
-// activeWakeWords is the per-slot selection the user last made, filtered to what the device can
-// actually load. Home Assistant takes it as authoritative, so claiming a model that is not here would
-// leave a slot looking armed and deaf.
+// activeWakeWords is the per-slot selection the user last made, filtered to the words the device has.
+// Home Assistant takes it as authoritative, so claiming a model that is not here would leave a slot
+// looking armed and deaf. A word that is not set up is still in it: the load leaves it out and says why.
 //
 // When slot 0's saved add-on word is currently offline, slot 0 falls back to a built-in model so the
 // device keeps hearing wakes while slot 1 stays in slot 1. Slot 1 being offline leaves slot 1 off.
@@ -3328,17 +3328,8 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 			}
 			return false
 		}
-		// Never an add-on's word, nor the vendor engine's: a fallback must not copy Amazon's engine from
-		// Fire OS without the owner choosing it.
-		if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon && m.Kind != wake.KindVendor && !used(m.ID) {
+		if m, ok := wake.Fallback(models, used); ok {
 			slotIDs[0] = m.ID
-		} else {
-			for _, m := range models {
-				if m.Kind != wake.KindAddon && m.Kind != wake.KindVendor && !used(m.ID) {
-					slotIDs[0] = m.ID
-					break
-				}
-			}
 		}
 	}
 
