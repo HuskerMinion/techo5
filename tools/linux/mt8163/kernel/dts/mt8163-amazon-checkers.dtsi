@@ -910,7 +910,8 @@
 			pinmux = <MT8163_PIN_36_KPCOL0__FUNC_GPIO36>,
 				 <MT8163_PIN_37_KPCOL1__FUNC_GPIO37>,
 				 <MT8163_PIN_142_EINT21__FUNC_GPIO142>;
-			bias-pull-up;
+			/* These pins need the R1 R0 value: without it the driver leaves the bootloader's. */
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 			input-enable;
 		};
 	};
