@@ -817,20 +817,30 @@ A system that starts but never settles goes back to 4.9 by itself after three tr
 dark, or a unit that keeps restarting before the system starts, does not fix itself. Then:
 
 1. Connect the Show's micro-USB port to your computer with a data cable.
-2. Unplug the Show's power. Hold **Volume Down** alone, and plug the power back in while you hold it.
-   `fastboot getvar product` should answer `checkers`, in capitals or not.
-3. Write the 4.9 boot image back:
+2. Unplug the Show's power. Hold **Volume Down** alone, and plug the power back in while you hold it. Keep
+   holding until `fastboot devices` lists the Show. `fastboot getvar product` should answer `checkers`, in
+   capitals or not.
+3. Write the 4.9 boot partition back. This is the whole 16 MiB, kept by the installer:
    ```
-   fastboot flash boot backups/<serial>/way-back-4.9.img
+   fastboot flash boot backups/<serial>/boot-p9-full.img
    ```
-   If that image is missing, `backups/<serial>/boot-p9-full.img` (the whole 16 MiB partition, kept by the
-   installer) works the same way.
-4. Unplug the power, wait 10 seconds, and plug it in with no button held.
-5. Once 4.9 answers on the network: `python3 tools/install-checkers618.py --host <address> --abort`, so
-   the unit's records say it is on 4.9 again.
+4. Unplug the power, wait 10 seconds, and plug it in with no button held. Don't use `fastboot reboot` or
+   `fastboot continue`: neither was tried on this model.
+5. Once 4.9 answers on the network:
+   `python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --abort`, so the unit's
+   records say it is on 4.9 again.
 
-If fastboot does not come up, unplug the power and plug it back in with **Volume Up** held alone. That starts
-the unlock's own recovery (TWRP), the last way back.
+If fastboot does not come up, use the unlock's own recovery (TWRP). Unplug the power, hold **Volume Up** alone,
+and plug the power back in. Keep holding until `adb devices` lists the Show as `recovery`. Then:
+
+```
+adb push backups/<serial>/boot-p9-full.img /tmp/boot.img
+adb shell "dd if=/tmp/boot.img of=/dev/block/mmcblk0p9 bs=65536 conv=fsync"
+adb shell "sync; echo 3 > /proc/sys/vm/drop_caches; sha256sum /tmp/boot.img /dev/block/mmcblk0p9"
+```
+
+The two sums must be the same. If they are not, don't restart: run the last two commands again. Then go on
+with step 4 above.
 
 ## Troubleshooting
 

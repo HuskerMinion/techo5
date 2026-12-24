@@ -160,6 +160,7 @@ WAY_BACK = KDIR + '/way-back-4.9.img'
 # package): the daemon takes that image as it takes a pinned one.
 OWN_49 = 'unit-4.9.sha256'
 STAGE = '/data/techo5-linux/slot618.tar.gz'
+STAGE_BOOT = KDIR + '/install-6.18.img'  # the 6.18 boot image, whole on the unit before the boot partition is written
 SLOT = '/store/slots/618'
 TRIES = 3
 MIN_DATA_KB = 40960
@@ -488,15 +489,14 @@ CHECKERS = Board(
                 for w in (b'h264_mp4toannexb', b'hevc_mp4toannexb')),
     rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
            'started. Use the rescue in docs/install.md#checkers-618-rescue: connect the micro-USB cable to the computer '
-           'first, unplug the power, hold the volume-down button alone and plug the power back in, run `fastboot flash '
-           'boot backups/<serial>/way-back-4.9.img`, then unplug the power, wait 10 seconds and plug it in with no '
-           'button held (backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback). Then run --abort on '
-           '4.9.')
+           'first, unplug the power, hold the volume-down button alone and plug the power back in, hold it until '
+           '`fastboot devices` lists the Show, run `fastboot flash boot backups/<serial>/boot-p9-full.img`, then unplug the power, wait 10 seconds and plug it in with no '
+           'button held (not fastboot reboot or continue). Then run --abort on 4.9.')
 
 
 def clear_state_cmd():
     """Removes the kernel trial state files; its status is rm's, so a file that cannot be removed shows."""
-    return 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot && sync'.format(d=KDIR)
+    return 'rm -f {d}/state {d}/state.part {d}/noroute {d}/retry {d}/prev-slot {s} && sync'.format(d=KDIR, s=STAGE_BOOT)
 
 SHA_RE = re.compile(r'^[0-9a-f]{64}$')
 
@@ -1138,7 +1138,7 @@ class Install:
         if sfree * 1024 <= self.rootfs_unpacked * 2:
             fail('/store has %d MiB free; the root filesystem needs %d MiB' % (sfree // 1024, self.rootfs_unpacked * 2 // 1048576))
         dfree = self.free_kb('/data')
-        need = self.rootfs_size * 2 + 104857600 + 2 * PART_BYTES
+        need = self.rootfs_size * 2 + 104857600 + 3 * PART_BYTES   # and the 4.9 image twice, the 6.18 image once
         if dfree < MIN_DATA_KB or dfree * 1024 <= need:
             fail('/data has %d MiB free; this needs %d MiB' % (dfree // 1024, need // 1048576 + 1))
         note('room: /store %d MiB, /data %d MiB free' % (sfree // 1024, dfree // 1024))
@@ -1766,6 +1766,10 @@ class Install:
             self.check_chose()
         if self.exists(KDIR + '/state'):
             fail('%s/state exists; run --abort first' % KDIR)
+        # The 6.18 image goes onto the unit first. flash() then writes it from /data: Wi-Fi that drops during the copy
+        # leaves the boot partition and the state alone, and Wi-Fi that drops during the write does not cut it short.
+        self.verify_input(self.boot, self.boot_size, self.boot_sha)
+        self.put(self.boot, STAGE_BOOT, 'the 6.18 boot image')
         try:
             self.run('cp %s %s/prev.img.part && sync && mv -f %s/prev.img.part %s/prev.img'
                      % (WAY_BACK, KDIR, KDIR, KDIR), 'writing prev.img')
@@ -1867,10 +1871,11 @@ class Install:
             fail('prev.img is gone or changed; nothing was written')
         if self.board.unit49 and self.read_checked(KDIR + '/' + OWN_49) != self.way_sha + '\n':
             fail('%s/%s is gone or changed: 6.18 could not go back to 4.9; nothing was written' % (KDIR, OWN_49))
-        self.verify_input(self.boot, self.boot_size, self.boot_sha)
+        if self.unit_sha(STAGE_BOOT) != self.boot_sha:
+            fail('the 6.18 boot image on the unit does not read back; the boot partition was not written')
         note('writing %d bytes to %s (Ctrl-C is ignored until the read-back is done)' % (self.boot_size, BOOT_DEV))
         with no_interrupt():
-            rc = self.dd_boot(stdin=self.boot)
+            rc = self.dd_boot(source=STAGE_BOOT)
             got = self.safe_head_sha(self.boot_size) if rc == 0 else ''
             if got != self.boot_sha:
                 note('the write or its read-back failed; putting the 4.9 image back')
@@ -1881,6 +1886,7 @@ class Install:
                     fail('the write failed; the 4.9 image is back and verified and the kernel state removed. Nothing changed')
                 fail('the write failed AND the 4.9 image could not be put back; the boot partition is unknown. '
                      'Do NOT reboot. Run --abort (%s); if that fails too: %s' % (self.abort_command(), self.board.rescue))
+        self.unit.exec('rm -f %s' % STAGE_BOOT, timeout=30)   # best effort: --abort and the next run clear it too
         note('flash OK: read-back matches %s. The unit has not been rebooted yet' % self.boot_sha[:12])
 
     # -------------------------------------------------------------- 8. reboot, wait, 9. check

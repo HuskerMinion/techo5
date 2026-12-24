@@ -250,6 +250,13 @@ class Rescue(unittest.TestCase):
             self.assertNotIn('proven', text.lower())
         self.assertIn('volume-down button alone', CHECKERS.rescue)
         self.assertNotIn('fastboot continue', CHECKERS.rescue) # not tried on this model
+        section = guide.split('<a id="checkers-618-rescue"></a>')[1].split('\n## ')[0]
+        for text in ('**Volume Down** alone', '**Volume Up** alone', '10 seconds', '--abort',
+                     'of=/dev/block/%s ' % inst.BOOT_PART):
+            self.assertIn(text, section)
+        for text in (section, CHECKERS.rescue):     # the whole partition is what was tried with fastboot
+            self.assertIn('fastboot flash boot backups/<serial>/boot-p9-full.img', ' '.join(text.split()))
+            self.assertNotIn('way-back-4.9.img', text)
 
     @unittest.mock.patch.object(checkers, 'RESCUE_PROVEN', False)
     def test_real_runs_are_refused(self):
