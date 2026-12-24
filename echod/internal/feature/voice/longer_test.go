@@ -170,9 +170,14 @@ func newLongRig(t *testing.T) *longRig {
 		g.mu.Unlock()
 		return g.mic, nil, func() {}
 	}
-	c.be = newDirect(c.post)
-	c.beganAt = g.now
-	t.Cleanup(func() { c.handle(event{kind: evCancel}); streams.Wait() })
+	d := c.direct // the one every turn of its goes to (backendFor)
+	c.be, c.saidAt = d, g.now
+	t.Cleanup(func() {
+		c.handle(event{kind: evCancel})
+		streams.Wait()
+		_ = d.Stop()
+		d.answering.Wait() // it reads what the next test sets
+	})
 	return g
 }
 
@@ -310,7 +315,28 @@ func TestLongerListeningGoesOnAndStops(t *testing.T) {
 	}
 }
 
-// It is a window, five minutes from the wake word at the most, and nothing said ends it.
+// "Next" for as long as the recipe lasts: the five minutes are from the last thing heard, not the wake word.
+func TestLongerListeningGoesOnWhileAsked(t *testing.T) {
+	g := newLongRig(t)
+	c := g.c
+	for step := range 6 {
+		g.advance(80 * time.Second) // eight minutes in all
+		g.played(90 * time.Second)
+		if c.phase != phaseListening || c.shown.Until.Sub(c.now()) != 90*time.Second {
+			t.Fatalf("step %d: %v, until %v", step, c.phase, c.shown.Until)
+		}
+		c.think()
+		c.handle(event{kind: evHeard, text: "next"})
+	}
+	c.handle(event{kind: evHeard, text: ""}) // nothing heard is nothing said
+	g.advance(5 * time.Minute)
+	g.played(90 * time.Second)
+	if c.phase != phaseIdle {
+		t.Error("listening five minutes after the last thing said")
+	}
+}
+
+// It is a window, five minutes from the last thing said at the most, and nothing said ends it.
 func TestLongerListeningHasItsLimits(t *testing.T) {
 	g := newLongRig(t)
 	c := g.c

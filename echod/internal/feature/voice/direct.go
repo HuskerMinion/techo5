@@ -39,6 +39,8 @@ const maxUtterance = 60 * mic.Rate * 2
 const directChunk = 3200
 
 type direct struct {
+	answering sync.WaitGroup // the answers under way, for the tests to wait out
+
 	post func(event)
 
 	mu     sync.Mutex
@@ -85,7 +87,11 @@ func (d *direct) End() error {
 	if ctx == nil {
 		return nil
 	}
-	safe.Go("direct turn", func() { d.answer(ctx, pcm) })
+	d.answering.Add(1)
+	safe.Go("direct turn", func() {
+		defer d.answering.Done()
+		d.answer(ctx, pcm)
+	})
 	return nil
 }
 

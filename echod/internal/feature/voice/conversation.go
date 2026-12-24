@@ -320,11 +320,11 @@ type conversation struct {
 	followUps int
 
 	// askedLonger is the longer listening an answer of the open turn asked for, longer what the open turn
-	// is of it, nil for any other, and beganAt when the conversation began with a turn nobody's answer
-	// opened (longer.go).
+	// is of it, nil for any other, and saidAt when something was last said to the device, the wake word (or
+	// the button) included (longer.go).
 	askedLonger *Longer
 	longer      *longTurn
-	beganAt     time.Time
+	saidAt      time.Time
 
 	// woke is the open turn's nextTurn.woke, asked its nextTurn.asked, and opened when it was asked
 	// for (nextTurn.at).
@@ -931,6 +931,7 @@ func (c *conversation) turnEvent(e event) {
 		// The last words heard decide (#510): realtime voice can hear more than once in a turn, and
 		// "thanks... and turn on the lights" is not a goodbye.
 		if e.text != "" {
+			c.saidAt = c.now()
 			c.closing, c.closingExact = closingPhrase(e.text), closingExact(e.text)
 		}
 		if e.text != "" {
@@ -1555,7 +1556,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	c.lookHere = false
 	c.askedLonger, c.longer = nil, n.longer
 	if !n.followUp {
-		c.beganAt = c.now()
+		c.saidAt = c.now()
 	}
 	// A silenced ring still counts as sounding (ring.Silence), so a wake word said at one is seen here.
 	c.overRing = ring.IsSounding()

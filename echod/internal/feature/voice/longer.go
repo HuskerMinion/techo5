@@ -22,8 +22,9 @@ import (
 // on once it has been said, so that somebody cooking says "next" with no wake word. It is a follow-up
 // turn with a longer window, on direct and realtime voice, and the device's own rules hold it:
 //
-//   - No longer than the add-on's owner allows, and never past longerTotal since the wake word (or the
-//     button) that began it: then the wake word is needed again.
+//   - No longer than the add-on's owner allows, and never past longerTotal since the last thing said (the
+//     wake word, or a request heard): then the wake word is needed again. Realtime voice's session has
+//     an end of its own, realtimeTurn from the wake word, and it stops before that.
 //   - Not in quiet hours, with Do not disturb on, in a call, while something rings, or muted, and it ends
 //     when one of those begins.
 //   - What the microphones hear is kept here, a few seconds of it, until somebody speaks: a quiet kitchen
@@ -33,7 +34,8 @@ import (
 // The screen says whose it is and how long is left (State.Longer, State.Until).
 
 const (
-	// longerTotal is the longest a wake word may be listened on from, whatever asks for more.
+	// longerTotal is the longest it may go on from the last thing said, whatever asks for more: somebody
+	// cooking says "next" for as long as the recipe lasts, and nobody saying anything ends it.
 	longerTotal = 5 * time.Minute
 	// longerLeast is the shortest window worth opening.
 	longerLeast = 3 * time.Second
@@ -95,7 +97,7 @@ func (c *conversation) longerNext() *longTurn {
 		return nil
 	}
 	now := c.now()
-	left := longerTotal - now.Sub(c.beganAt)
+	left := longerTotal - now.Sub(c.saidAt)
 	switch be := c.be.(type) {
 	case *direct:
 	case *rtBackend:
