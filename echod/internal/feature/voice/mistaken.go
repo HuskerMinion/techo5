@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 )
 
@@ -33,7 +34,7 @@ var noise = map[string]bool{
 	"thank you": true, "thank you very much": true, "thanks": true, "thanks for watching": true,
 	"thank you for watching": true, "you": true, "so": true, "yeah": true, "bye": true, "oh": true,
 	"okay": true, "ok": true, "hmm": true, "um": true, "uh": true, "huh": true, "what": true, "the": true,
-	"i": true, "a": true,
+	"i": true, "a": true, "and": true, "mm hmm": true, "mm hm": true,
 	// The same in the other languages the screen offers.
 	"danke": true, "gracias": true, "merci": true, "grazie": true, "bedankt": true, "спасибо": true,
 	"спасибо за просмотр": true, "продолжение следует": true,
@@ -49,4 +50,24 @@ func onlyNoise(text string) bool {
 		return false
 	}
 	return noise[strings.Join(words, " ")]
+}
+
+// tooFast is more letters a second than anybody says. Quick speech has under 40, quiet speech counted
+// short (endpoint.Loud) up to 75; most sentences Whisper wrote for a table tap had 120 and more.
+const tooFast = 90
+
+// madeUp is whether text, heard in pcm with no wake word before it, is speech-to-text's own invention: a
+// word it writes for noise, or a sentence nobody could say in a sound that short ("I'm going to take a
+// look at it", for one tap on a table), and no voice in the sound.
+func madeUp(text string, pcm []int16) bool {
+	letters := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			letters++
+		}
+	}
+	if letters == 0 || !onlyNoise(text) && float64(letters) <= tooFast*endpoint.Loud(pcm).Seconds() {
+		return false
+	}
+	return !endpoint.Voiced(pcm)
 }

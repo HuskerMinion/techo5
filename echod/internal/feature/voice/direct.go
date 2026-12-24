@@ -13,7 +13,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wyoming"
 )
@@ -71,8 +70,7 @@ func (d *direct) Start(string) error {
 	return nil
 }
 
-// doubtNoise has the open turn take a word that speech-to-text also writes for noise ("yeah") for
-// nothing, unless there is a voice in what was heard.
+// doubtNoise has the open turn take what speech-to-text made up for a noise (madeUp) for nothing.
 func (d *direct) doubtNoise() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -136,8 +134,8 @@ func (d *direct) answer(ctx context.Context, pcm []byte, unasked bool) {
 		return
 	}
 	heard = strings.TrimSpace(heard)
-	if unasked && onlyNoise(heard) && !endpoint.Voiced(samples(pcm)) {
-		slog.Info("heard a word in what is no voice, taken for noise", "text", activity.Said(heard))
+	if unasked && madeUp(heard, samples(pcm)) {
+		slog.Info("words for a sound that is no voice, taken for noise", "text", activity.Said(heard))
 		heard = ""
 	}
 	heardAt := time.Since(start)

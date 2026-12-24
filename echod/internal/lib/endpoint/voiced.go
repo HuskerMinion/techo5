@@ -1,6 +1,10 @@
 package endpoint
 
-import "math"
+import (
+	"math"
+	"slices"
+	"time"
+)
 
 // Telling somebody's voice from a thud or a clatter, for when speech-to-text wrote a word that it also
 // writes for noise: a voice holds a pitch for a tenth of a second and more in any such word.
@@ -44,6 +48,33 @@ func Voiced(pcm []int16) bool {
 		}
 	}
 	return false
+}
+
+// Loud is how long pcm, 16 kHz, is well over its own quiet: about how long somebody could have been
+// speaking in it. The gaps between words are not counted, nor is speech nearly as quiet as the room.
+func Loud(pcm []int16) time.Duration {
+	const win = 320 // 20 ms
+	var levels []float64
+	for i := 0; i+win <= len(pcm); i += win {
+		var sum float64
+		for _, s := range pcm[i : i+win] {
+			sum += float64(s) * float64(s)
+		}
+		levels = append(levels, math.Sqrt(sum/win))
+	}
+	if len(levels) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(levels)
+	slices.Sort(sorted)
+	over := max(2.5*max(sorted[len(sorted)/5], 20), sorted[len(sorted)-1]/20)
+	n := 0
+	for _, l := range levels {
+		if l > over {
+			n++
+		}
+	}
+	return time.Duration(n) * 20 * time.Millisecond
 }
 
 // smooth is pcm without what is far over a voice's pitch: the mean of each ten samples.

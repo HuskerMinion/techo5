@@ -61,6 +61,26 @@ func TestVoiced(t *testing.T) {
 	}
 }
 
+// Loud is about how long the sound lasts, and none for a room.
+func TestLoud(t *testing.T) {
+	hold := func(long float64) func(float64) float64 {
+		return func(t float64) float64 {
+			if t > long {
+				return 0
+			}
+			return 2000 * math.Sin(2*math.Pi*200*t)
+		}
+	}
+	for _, want := range []float64{0, 0.08, 0.3} {
+		if got := Loud(sound(hold(want))).Seconds(); math.Abs(got-want) > 0.021 {
+			t.Errorf("%v s of sound: %v", want, got)
+		}
+	}
+	if Loud(nil) != 0 || Loud(make([]int16, 16000)) != 0 {
+		t.Error("something loud in silence")
+	}
+}
+
 func BenchmarkVoiced(b *testing.B) {
 	pcm := sound(func(float64) float64 { return 0 })
 	for b.Loop() {
