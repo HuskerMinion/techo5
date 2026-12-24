@@ -841,6 +841,24 @@ t5_wifi_unpin() {
 	rm -f $pin $pin.miss
 }
 
+# t5_wifi_seen <ssid> <MHz>: whether a scan made now sees the network's radio on that channel. The scan list
+# keeps a radio for three minutes after it was last seen, and a scan made while connected does not find every
+# radio each time. A supplicant that does not report the age of what it lists is taken at its word.
+t5_wifi_seen() {
+	_t5_wpa="wpa_cli -p /run/wpa -i wlan0"
+	_t5_bss=$($_t5_wpa scan_results 2>/dev/null | awk -F'\t' -v s="$1" -v f="$2" 'NR>1 && $5 == s && $2 == f {print $1}')
+	$_t5_wpa scan >/dev/null 2>&1
+	_t5_n=0
+	while [ $_t5_n -lt 20 ]; do
+		sleep 1; _t5_n=$((_t5_n+1))
+		for _t5_b in $_t5_bss; do
+			_t5_age=$($_t5_wpa bss "$_t5_b" 2>/dev/null | sed -n 's/^age=\([0-9]*\)$/\1/p')
+			[ "${_t5_age:-0}" -gt $((_t5_n+1)) ] || return 0
+		done
+	done
+	return 1
+}
+
 # t5_wifi_prefer5: keep the link on the network's strongest worthwhile radio, 5 GHz first.
 #
 # The supplicant picks a radio at connect time and often takes 2.4 GHz, where the Bluetooth half of the
@@ -858,6 +876,11 @@ t5_wifi_unpin() {
 # back (or was never listed: a connected supplicant stops scanning) is found. A move pins the running
 # supplicant to the chosen channel, nothing is saved; if it does not associate there within 30 s it
 # goes back to every band and leaves it for 30 minutes.
+#
+# Only to a radio a scan has just seen (t5_wifi_seen): the supplicant joins from its newest scan alone. Told
+# to move to one that scan missed, it gave up a good link, joined nothing for 30 s, and on the way back an
+# Echo Show 5 (1st gen) took a farther radio that passed almost no traffic (2026-12-23). A radio not seen is left for
+# five minutes and the link is not touched.
 #
 # A pin outlives the channel it was made for: a router on automatic channels moves its 5 GHz radio
 # (radar on a DFS channel, a channel scan), and a supplicant pinned to the old channel never finds it
@@ -941,6 +964,11 @@ t5_wifi_prefer5() {
 		log "wifi: on $freq MHz at $sig dBm while '$ssid' has $f2 MHz at $sig2 dBm; moving to $f2 MHz"
 	fi
 	[ -n "$target" ] || return 0
+	if ! t5_wifi_seen "$ssid" "$target"; then
+		log "wifi: a new scan does not see $target MHz; staying on $freq MHz"
+		echo $((now + 300)) > /run/techo5/prefer5-after
+		return 0
+	fi
 
 	$w set_network "$id" freq_list "$target" >/dev/null 2>&1
 	if [ -n "${WIFI_PIN_BSSID:-}" ]; then

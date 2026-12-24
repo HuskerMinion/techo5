@@ -1004,6 +1004,8 @@ class WifiPrefer5(unittest.TestCase):
                 printf '02:00:00:00:00:02\t5180\t-64\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:03\t5180\t-50\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n' ;;
+            scan) echo scan >> /t/scans; [ -z "$SEES" ] || echo 1 > /t/age ;;
+            bss) [ ! -e /t/age ] || printf 'id=3\nage=%s\n' "$(cat /t/age)" ;;
             set_network) echo "set $3 $4" >> /t/calls; echo "$4" > "/t/$3" ;;
             reassociate)
                 echo reassociate >> /t/calls
@@ -1030,6 +1032,20 @@ class WifiPrefer5(unittest.TestCase):
         self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nset bssid 02:00:00:00:00:03\nreassociate\n'
                                      'set freq_list \nset bssid any\n'), out)
 
+    def test_a_radio_a_new_scan_does_not_see_is_left_alone(self):
+        out = self.run_keeper(': > /t/calls; echo 72 > /t/age; DRIVER=list; t5_wifi_prefer5; '
+                              'after=$(cat /run/techo5/prefer5-after); up=$(cut -d. -f1 /proc/uptime); '
+                              '[ $after -gt $((up+200)) ] && echo later; ls /run/techo5')
+        self.assertIn('a new scan does not see 5180 MHz; staying on 2412 MHz', out)
+        self.assertIn('later\n', out)
+        self.assertNotIn('prefer5-pin', out)
+        self.assertTrue(out.endswith('freq 2412\n'), 'the link and the supplicant are not touched: ' + out)
+
+    def test_an_old_entry_a_new_scan_sees_again_is_moved_to(self):
+        out = self.run_keeper('echo 72 > /t/age; SEES=1; DRIVER=list; t5_wifi_prefer5')
+        self.assertIn('wifi: on 5180 MHz', out)
+        self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nreassociate\n'), out)
+
     def test_a_move_that_fails_takes_the_address_off(self):
         out = self.run_keeper('DRIVER=never; WIFI_PIN_BSSID=1; t5_wifi_prefer5; ls /run/techo5')
         self.assertIn('back to every band for 30 minutes', out)
@@ -1046,6 +1062,8 @@ class WifiPrefer5(unittest.TestCase):
         self.assertIn('not associated while pinned to 5180 MHz', out)
         self.assertNotIn('prefer5-pin', out)
         self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
+
+
 class BtStackModules(unittest.TestCase):
     """techo5-lib.sh's t5_bt_stack_modules and t5_bt_wifi_addr (sparrow: a stock kernel without Bluetooth)."""
 
