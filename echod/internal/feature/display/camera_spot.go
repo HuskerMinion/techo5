@@ -60,6 +60,15 @@ func (r *roundRenderer) cameraView(s roundScene) {
 		r.line(float64(center-w/2-10), 62, float64(center+w/2+10), 62, 32, color.RGBA{0, 0, 0, 150})
 		r.centered(r.label, name, 69, colText)
 	}
+	if v.Addon != "" {
+		// Whose view it is and how to close it, under the name the whole time it is up: the sound's and
+		// Talk's bars may have the foot, where a notification's picture says it.
+		closing := "  ·  " + tr("drawer_camera_close")
+		by := clip(r.small, r, v.AddonName, 330-r.width(r.small, closing)) + closing
+		w := r.width(r.small, by)
+		r.line(float64(center-w/2-8), 100, float64(center+w/2+8), 100, 28, color.RGBA{0, 0, 0, 150})
+		r.centered(r.small, by, 107, colText)
+	}
 	if c := v.Caption; c != nil && c.Message != "" {
 		const lineH, top = 26, 112
 		// Two lines, or one where the bars stacked up from the foot reach the second.

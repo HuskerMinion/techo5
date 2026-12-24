@@ -386,6 +386,8 @@ func KeepOwn(c *Config, from Config) {
 	c.Home.DropIn = from.Home.DropIn
 	// Buttons on a camera's view can open gates and unlock doors: never brought in by a settings file.
 	c.Home.CameraButtons = from.Home.CameraButtons
+	// Which cameras an add-on may show and take pictures from is agreed to on this device alone.
+	c.Home.AddonCameras = from.Home.AddonCameras
 	// What may listen during a call or end one by voice: the wake word let through, its answer sent up
 	// the call, the far end played under it, and the hang-up word.
 	c.Home.CallWake, c.Home.CallReplies, c.Home.CallUnderlay = from.Home.CallWake, from.Home.CallReplies, from.Home.CallUnderlay

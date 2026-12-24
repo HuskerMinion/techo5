@@ -134,6 +134,20 @@ func (d *Display) panelStart() {
 		return
 	}
 	addonhost.Get().SetPanel(addonPanelSink{d})
+	addonhost.Get().SetCameraBusy(d.addonCameraBusy)
+}
+
+// addonCameraBusy is whether something of the device's own has the screen, over which no camera view goes
+// up for an add-on and no still is taken of one: what keeps the panel from an add-on but for a voice turn,
+// which is what asks for a camera. A doorbell's view is a view that is not the add-on's, which home sees to.
+func (d *Display) addonCameraBusy() bool {
+	_, board := d.panelBusyNow(time.Now())
+	st := portalState()
+	if board || asksAtDevice() || pinIsOpen() || st.Detected || st.Hotspot.Phase != portal.Off {
+		return true
+	}
+	n, up := panelNotifyCard()
+	return up && keptOverHeld(n)
 }
 
 type addonPanelSink struct{ d *Display }

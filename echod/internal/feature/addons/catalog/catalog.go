@@ -76,10 +76,11 @@ const (
 // calendars this device shows (calendar.read), on every device, and "nowplaying1", what an add-on's
 // own audio plays shown with its buttons (nowplaying), "assistant1", commands the device's voice
 // assistant may call (assistant), and "answer1", the entities an answer is about (answer.entities,
-// answer.control), on every device. A version that
+// answer.control), on every device, and "camera1", showing the cameras the owner ticks for it
+// (camera.view), on the Shows and the Spot. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -706,6 +707,10 @@ func (v Version) validWith(id string, format int, link linkRule) error {
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapRadioControl) {
 		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no radio page", what, addonapi.CapRadioControl)
 	}
+	// Nor a screen to show a camera on.
+	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapCameraView) {
+		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no screen", what, addonapi.CapCameraView)
+	}
 	// A version that names the skylight and holds the screen is refused: the Skylight's volume keys share
 	// one ADC channel and are never reported down together, so a held screen could not be released from
 	// the device, and daemons up to v1.6.65 refuse the whole catalog for one. A version for every board
@@ -790,6 +795,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapCalendarRead) {
 		f = append(f, addonapi.LevelCalendar1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapCameraView) {
+		f = append(f, addonapi.LevelCamera1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapSoundUpload) {
 		f = append(f, addonapi.LevelUpload1)

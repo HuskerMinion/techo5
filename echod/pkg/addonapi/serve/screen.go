@@ -141,6 +141,9 @@ type screenState struct {
 	// panel.take and screen.hold, which an answer does not, and which a later answer does not take away.
 	ownAskedAt      time.Time
 	ownAskedInVoice bool
+	// cameraAskedAt and cameraAskedInVoice are the same for camera.open (camera.go), used up on their own.
+	cameraAskedAt      time.Time
+	cameraAskedInVoice bool
 	// answer is the number of the last answer told, and answerRev what rev was when it came: a block set
 	// or patched at a later revision was drawn since.
 	answer    uint64
@@ -163,6 +166,7 @@ func (sc *screenState) clearAsked() {
 	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
 	sc.standinAt, sc.touchedAt = time.Time{}, time.Time{}
 	sc.answerAsked, sc.ownAskedAt, sc.ownAskedInVoice = false, time.Time{}, false
+	sc.cameraAsked(time.Time{}, false)
 }
 
 // ownAskedOpen is askedOpen for what was asked other than by an answer.
@@ -941,6 +945,7 @@ func (s *Server) Asked(id string) {
 		now := s.Now()
 		a.screen.askedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, false
 		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice = false, now, false
+		a.screen.cameraAsked(now, false)
 	}
 	s.mu.Unlock()
 }
@@ -984,18 +989,21 @@ func (s *Server) homeAsked(id string) {
 		now := s.Now()
 		a.screen.askedAt, a.screen.homeAskedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, time.Time{}, inVoice
 		a.screen.answerAsked, a.screen.ownAskedAt, a.screen.ownAskedInVoice = false, now, inVoice
+		a.screen.cameraAsked(now, inVoice)
 	}
 	s.mu.Unlock()
 }
 
 // assistantAsked is the device's voice assistant calling one of the add-on's commands: the add-on may
-// bring its page up (screen.open), after the spoken reply too, as homeAsked allows. It never allows
+// bring its page (screen.open) or a camera (camera.open) up, after the spoken reply too, as homeAsked allows. It never allows
 // holding the screen, which a model does not decide, nor media during quiet hours (Asked).
 func (s *Server) assistantAsked(id string) {
 	inVoice := s.voiceActive()
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.askedAt, a.screen.askedInVoice, a.screen.answerAsked = s.Now(), inVoice, false
+		now := s.Now()
+		a.screen.askedAt, a.screen.askedInVoice, a.screen.answerAsked = now, inVoice, false
+		a.screen.cameraAsked(now, inVoice)
 	}
 	s.mu.Unlock()
 }
@@ -1008,6 +1016,7 @@ func (s *Server) textAsked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.answerAsked, a.screen.ownAskedAt = now, false, now
+		a.screen.cameraAsked(now, false)
 	}
 	s.mu.Unlock()
 }
@@ -1016,6 +1025,12 @@ func (s *Server) finishVoiceAsks() {
 	s.mu.Lock()
 	now := s.Now()
 	for _, a := range s.addons {
+		if a.screen.cameraAskedInVoice {
+			if now.Sub(a.screen.cameraAskedAt) <= maxVoiceAskHold {
+				a.screen.cameraAskedAt = now
+			}
+			a.screen.cameraAskedInVoice = false
+		}
 		if a.screen.ownAskedInVoice {
 			if !a.screen.ownAskedAt.IsZero() && now.Sub(a.screen.ownAskedAt) <= maxVoiceAskHold {
 				a.screen.ownAskedAt = now

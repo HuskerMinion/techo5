@@ -84,6 +84,10 @@ var needs = map[string]string{
 	addonapi.OpAlarmsList:         addonapi.CapAlarmsRead,
 	addonapi.OpWeatherGet:         addonapi.CapWeatherRead,
 	addonapi.OpCalendarGet:        addonapi.CapCalendarRead,
+	addonapi.OpCameraList:         addonapi.CapCameraView,
+	addonapi.OpCameraOpen:         addonapi.CapCameraView,
+	addonapi.OpCameraStill:        addonapi.CapCameraView,
+	addonapi.OpCameraClose:        addonapi.CapCameraView,
 	addonapi.OpUploadsList:        addonapi.CapSoundUpload,
 	addonapi.OpMicStart:           addonapi.CapMicListen,
 	addonapi.OpMicStop:            addonapi.CapMicListen,
@@ -427,6 +431,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.faceOp(c.a, req)
 	case addonapi.OpRadioList, addonapi.OpRadioPlay, addonapi.OpRadioStop, addonapi.OpRadioStatus:
 		return s.radioOp(c.a, req)
+	case addonapi.OpCameraList, addonapi.OpCameraOpen, addonapi.OpCameraStill, addonapi.OpCameraClose:
+		return s.cameraOp(c.a, req)
 	case addonapi.OpToneSet, addonapi.OpToneClear:
 		return s.toneOp(c, req)
 	case addonapi.OpVolumeSet:

@@ -3946,6 +3946,11 @@ with settings of its own has them on its card, under **Its settings**, with **Sa
 **Test**; they are kept beside the add-on, not in the device's settings or a backup, and a secret
 (a token, a password) is never shown again once saved.
 
+Some add-ons can show a camera on the screen and take still pictures from it. Tick the cameras you allow
+under **Cameras** on the add-on's card. Every camera on the device's list is there, and none is ticked at
+first. The add-on's name is on the screen the whole time, and a tap closes the camera. There is no time
+limit, so an add-on can keep a camera up for as long as you want to watch it.
+
 An add-on is a program on the device, so TECHO5 trusts it as it trusts itself: a video it sends to the
 device's own DLNA renderer plays without the question on the screen, for example. That is what "access
 to … your Home Assistant connection" in the warning means.

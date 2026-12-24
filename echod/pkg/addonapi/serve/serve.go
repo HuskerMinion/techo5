@@ -209,9 +209,10 @@ type Server struct {
 	library           Library // network libraries; nil without one (SetLibrary)
 	radio             Radio   // the device's built-in radio; nil without one (SetRadio)
 	radioWatch        radioWatch
-	mic               Mic  // room audio; nil without microphones (SetMic)
-	micMuted          bool // true while the device's microphones are muted
-	wake              Wake // add-on wake words; nil without wake1 support (SetWake)
+	camera            Camera // the device's camera viewer; nil without one (SetCamera)
+	mic               Mic    // room audio; nil without microphones (SetMic)
+	micMuted          bool   // true while the device's microphones are muted
+	wake              Wake   // add-on wake words; nil without wake1 support (SetWake)
 	voice             voiceFeed
 	device            deviceFeed
 
@@ -257,23 +258,24 @@ type addon struct {
 
 	assisting bool // a command the assistant called has not been answered yet
 
-	soundAt    time.Time
-	events     bucket
-	tracks     bucket                   // nowplaying.set
-	states     bucket                   // every entity's sets together
-	sets       map[string]*bucket       // each entity's
-	shown      map[string]string        // each entity's last state, as JSON, so one set again is not sent on
-	timerOp    bucket                   // timer.start and timer.cancel together
-	plays      bucket                   // media.play
-	radioPlays bucket                   // radio.play
-	toneSets   bucket                   // tone.set
-	volumeSets bucket                   // volume.set
-	claimSets  bucket                   // buttons.claim
-	claims     []addonapi.ButtonGesture // what buttons.claim took; under mu
-	wakeReg    bucket                   // wake.register and wake.unregister together
-	wakeRep    bucket                   // wake.report
-	wakeStop   bucket                   // wake.report with stop
-	timerMu    sync.Mutex               // held across the count and the start, so connections cannot pass MaxTimers together
+	soundAt                   time.Time
+	events                    bucket
+	tracks                    bucket                   // nowplaying.set
+	states                    bucket                   // every entity's sets together
+	sets                      map[string]*bucket       // each entity's
+	shown                     map[string]string        // each entity's last state, as JSON, so one set again is not sent on
+	timerOp                   bucket                   // timer.start and timer.cancel together
+	plays                     bucket                   // media.play
+	radioPlays                bucket                   // radio.play
+	cameraOpens, cameraStills bucket                   // camera.open and camera.still
+	toneSets                  bucket                   // tone.set
+	volumeSets                bucket                   // volume.set
+	claimSets                 bucket                   // buttons.claim
+	claims                    []addonapi.ButtonGesture // what buttons.claim took; under mu
+	wakeReg                   bucket                   // wake.register and wake.unregister together
+	wakeRep                   bucket                   // wake.report
+	wakeStop                  bucket                   // wake.report with stop
+	timerMu                   sync.Mutex               // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
 	calls    map[uint64]*pending
@@ -488,21 +490,23 @@ func (s *Server) Open(g Grant) (string, error) {
 func (s *Server) newAddon(g Grant) *addon {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &addon{grant: g, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
-		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
-		tracks:     bucket{rate: addonapi.NowPlayingSetsPerSecond, burst: addonapi.NowPlayingSetBurst},
-		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
-		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
-		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
-		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
-		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
-		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
-		claimSets:  bucket{rate: addonapi.ClaimsPerSecond, burst: addonapi.ClaimBurst},
-		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
-		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
-		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
-		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
-		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
-		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+		events:       bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
+		tracks:       bucket{rate: addonapi.NowPlayingSetsPerSecond, burst: addonapi.NowPlayingSetBurst},
+		states:       bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
+		timerOp:      bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
+		plays:        bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
+		radioPlays:   bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
+		cameraOpens:  bucket{rate: 1 / addonapi.CameraOpenEvery.Seconds(), burst: addonapi.CameraOpenBurst},
+		cameraStills: bucket{rate: 1 / addonapi.CameraStillEvery.Seconds(), burst: 1},
+		toneSets:     bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		volumeSets:   bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
+		claimSets:    bucket{rate: addonapi.ClaimsPerSecond, burst: addonapi.ClaimBurst},
+		wakeReg:      bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
+		wakeRep:      bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
+		wakeStop:     bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
+		screen:       screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
+		ha:           haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
+		sets:         map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
 }
 
 // newConn is one connection of a's, not yet started: the caller holds s.mu and starts its writer,
@@ -563,6 +567,7 @@ func (s *Server) closeAddon(a *addon) {
 	s.releaseAll(a)
 	s.panelDrop(a, true)
 	s.screenDrop(a)
+	s.cameraDrop(a)
 	s.turnDrop(a)
 	s.skinDrop(a)
 	s.toneDrop(a)
@@ -772,6 +777,7 @@ func (c *conn) close() {
 		if last {
 			c.s.panelDrop(c.a, false)
 			c.s.screenDrop(c.a)
+			c.s.cameraDrop(c.a)
 			c.s.turnDrop(c.a)
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)

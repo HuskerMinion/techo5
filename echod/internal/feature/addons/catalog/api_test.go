@@ -1174,6 +1174,50 @@ func TestCalendarReadVersion(t *testing.T) {
 	}
 }
 
+// camera.view (camera1) runs on the Shows and the Spot, requires api1 and camera1, is refused on a Dot,
+// and is skipped by devices built before camera1 rather than refusing the catalog.
+func TestCameraViewVersion(t *testing.T) {
+	list := func(change func(v *Version)) []byte {
+		c := valid()
+		a := meals()
+		v := &a.Versions[0]
+		v.Capabilities = append(v.Capabilities, addonapi.CapCameraView)
+		v.Requires = append(v.Requires, addonapi.LevelCamera1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		if change != nil {
+			change(v)
+		}
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		return b
+	}
+	b := list(nil)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a camera.view version on show and spot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no camera1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1} },
+		"camera1 without camera.view": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapCameraView })
+		},
+		"a dot": func(v *Version) { v.MinTECHO5["dot"] = "v1.7.0" },
+	} {
+		if _, err := ParseKnown(list(change)); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelCamera1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where camera1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where camera1 is unknown as %+v", a)
+	}
+}
+
 // sound.upload (upload1) runs on every device family, requires api1 and upload1, needs sound beside it,
 // and is skipped by devices built before upload1 rather than refusing the catalog.
 func TestSoundUploadVersion(t *testing.T) {

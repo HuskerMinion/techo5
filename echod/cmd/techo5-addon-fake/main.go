@@ -141,6 +141,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 		s.SetPanel(serve.NopPanel{})
 		s.SetLibrary(&fakeLibrary{dirs: libs})
 		s.SetRadio(fakeRadio{d: d})
+		s.SetCamera(fakeCamera{d: d})
 	}
 	// A dot keeps only a look's ring, as a Dot does.
 	s.NoTurnScreen = family == "dot"
@@ -182,7 +183,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Assistant: m.Assistant.Names(), Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1 and assistant1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1 and assistant1 would be
 	if err != nil {
 		return err
 	}
@@ -276,6 +277,10 @@ type fake struct {
 	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
 	radioStations []addonapi.RadioStation
 	radio         addonapi.RadioState
+
+	// The camera viewer (camera1, camera.go): the id of the camera shown, and when a view given a time ends.
+	cameraUp    string
+	cameraTimer *time.Timer
 
 	// Add-on wake words (wake1, wake.go), as registered by the add-on and selected from the keyboard.
 	wake *fakeWake
@@ -747,6 +752,8 @@ const help = `the keyboard's commands:
   media REASON          the add-on's media ends: ended, device (the Stop button), replaced (other media), error
   radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT
                         drive the fake built-in radio and send radio.state (radio.control)
+  camera close|replace|untick
+                        ends the add-on's camera view as somebody at the device would (camera.state)
   transport COMMAND     a button pressed for what the add-on says it plays: play, pause, stop, next or previous (the transport event)
   audio hold|release    something else takes the speaker from the add-on's audio.play stream, or gives it back (audio.state)
   audio delay MS        the output's delay changes, as when a jack is plugged in (audio.state)
@@ -883,6 +890,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.mediaKeys(rest)
 		case "radio":
 			d.radioKeys(rest)
+		case "camera":
+			d.cameraKeys(rest)
 		case "audio":
 			d.audio.keys(rest)
 		case "transport":

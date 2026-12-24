@@ -74,8 +74,14 @@ func (r *renderer) cameraView(s scene, v home.CameraView) {
 		} else {
 			washOver(r.dst, image.Rect(0, 0, r.w, r.s(44)), stripShade)
 		}
-		r.text(r.small, name, side, nameBase, captionText)
 		t := clockHM(s.now)
+		if v.Addon != "" {
+			// Whose view it is, the whole time it is up: the camera's name gives way to the add-on's.
+			by := "  ·  " + r.clipTo(r.small, v.AddonName, r.w/2)
+			room := r.w - 2*side - r.width(r.small, t) - r.s(16) - r.width(r.small, by)
+			name = r.clipTo(r.small, name, room) + by
+		}
+		r.text(r.small, name, side, nameBase, captionText)
 		r.text(r.small, t, r.w-side-r.width(r.small, t), nameBase, captionDim)
 	}
 	if cameraStale(v) {

@@ -478,6 +478,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		addonSettings(w, token, s)
 		addonSounds(w, token, s.ID)
 		addonLibraries(w, token, s)
+		addonCameras(w, token, s)
 
 		if lines := f.Tail(s.ID, 20); len(lines) > 0 {
 			r := diag.Redactor()

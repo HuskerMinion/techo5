@@ -527,6 +527,9 @@ const mutePoll = 300 * time.Millisecond
 // coverClosed is the lens cover, a variable so a test can close it.
 var coverClosed = func() bool { return lenscover.Get().Covered() }
 
+// HeldOff says what keeps the sensor off right now, for who would show or send its picture: "" for nothing.
+func HeldOff() string { return heldOff() }
+
 // heldOff says what keeps the sensor off right now: the mute, the lens cover, or nothing ("").
 func heldOff() string {
 	switch {
