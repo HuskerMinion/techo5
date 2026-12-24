@@ -2730,6 +2730,9 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 			d.relight(true)
 			return true
 		}
+		if addonCameraUp() {
+			return false
+		}
 		slog.Info("screen: night, going dark")
 		d.mu.Lock()
 		// Dark, not a night light: a glow left set (a video lit the screen at the night light's level)

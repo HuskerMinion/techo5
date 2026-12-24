@@ -48,7 +48,7 @@ type deviceCamera struct {
 	tell func(id string, st addonapi.CameraState)
 
 	mu    sync.Mutex
-	busy  func() bool // something of the device's has the screen (SetCameraBusy)
+	scr   CameraScreen // the display's side (SetCameraScreen); nil until it is there
 	last  home.CameraView
 	until time.Time
 	timer *time.Timer
@@ -63,14 +63,29 @@ func (c *deviceCamera) CameraList(id string) []addonapi.CameraInfo {
 	return out
 }
 
-func (c *deviceCamera) screenBusy() bool {
-	c.mu.Lock()
-	busy := c.busy
-	c.mu.Unlock()
-	return busy != nil && busy()
+// CameraScreen is the display's side of an add-on's camera view.
+type CameraScreen interface {
+	// CameraSeen is whether an add-on's view would be seen now: the screen is on and nothing of the
+	// device's own has it (a call, a ring, a keypad). With asked, for a view somebody just asked for, a
+	// screen the night put out counts as on, since CameraAsked lights it.
+	CameraSeen(asked bool) bool
+	// CameraAsked is a view somebody asked for having gone up: it lights the screen at night, as an add-on's
+	// page somebody asked for does.
+	CameraAsked()
 }
 
-var errCameraScreenBusy = addonapi.Errorf(addonapi.CodeBusy, "this device needs its screen now")
+func (c *deviceCamera) screen() CameraScreen {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.scr
+}
+
+func (c *deviceCamera) seen(asked bool) bool {
+	scr := c.screen()
+	return scr == nil || scr.CameraSeen(asked)
+}
+
+var errCameraScreenBusy = addonapi.Errorf(addonapi.CodeBusy, "this device's screen is off, or it needs it now")
 
 // CameraOpen shows one of the add-on's cameras.
 func (c *deviceCamera) CameraOpen(id, camera string, d time.Duration, asked bool) error {
@@ -83,11 +98,14 @@ func (c *deviceCamera) CameraOpen(id, camera string, d time.Duration, asked bool
 	if entity == "" {
 		return addonapi.Errorf(addonapi.CodeNotFound, "no camera with that id is ticked for this add-on")
 	}
-	if c.screenBusy() {
+	if !c.seen(asked) {
 		return errCameraScreenBusy
 	}
 	if err := c.b.show(id, c.name(id), entity, d, asked); err != nil {
 		return cameraRefusal(err)
+	}
+	if scr := c.screen(); asked && scr != nil {
+		scr.CameraAsked()
 	}
 	c.check()
 	return nil
@@ -100,9 +118,10 @@ func (c *deviceCamera) CameraClose(id string) {
 }
 
 // CameraStill is the picture on the screen as a JPEG, no larger than any other picture on the API. It is
-// refused while something of the device's covers the view: nobody could see what is being taken.
+// refused while the screen is off or something of the device's covers the view: nobody could see what is
+// being taken.
 func (c *deviceCamera) CameraStill(id string) (addonapi.CameraStill, error) {
-	if c.screenBusy() {
+	if !c.seen(false) {
 		return addonapi.CameraStill{}, errCameraScreenBusy
 	}
 	entity, img, err := c.b.still(id)
@@ -208,14 +227,13 @@ func (h *Host) startCameraWith(b cameraBackend) *deviceCamera {
 	return c
 }
 
-// SetCameraBusy gives the host the display's word on whether something of the device's own has the screen
-// (a call, a ring, a keypad), over which no camera view goes up for an add-on.
-func (h *Host) SetCameraBusy(busy func() bool) {
+// SetCameraScreen gives the host the display's side of an add-on's camera view.
+func (h *Host) SetCameraScreen(scr CameraScreen) {
 	if h.camera == nil {
 		return
 	}
 	h.camera.mu.Lock()
-	h.camera.busy = busy
+	h.camera.scr = scr
 	h.camera.mu.Unlock()
 }
 

@@ -3,11 +3,17 @@
 package display
 
 import (
+	"fmt"
 	"image"
+	"path/filepath"
 	"testing"
 	"time"
 
+	esphome "github.com/ygelfand/go-esphome-device"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
 // An add-on's camera view says whose it is on every Show, whatever the camera is called: the camera's own
@@ -40,5 +46,60 @@ func TestAnAddonsCameraViewSaysWhoseItIs(t *testing.T) {
 				t.Errorf("%s: %.10q: the names reach the clock (%d pixels)", panel.name, name, n)
 			}
 		}
+	}
+}
+
+// The night leaves the screen on while an add-on's camera is up, for as long as somebody watches it, and
+// puts it out once the view is closed. A view somebody asked for lights a screen the night put out, and
+// none is seen on one switched off by hand.
+func TestTheNightLeavesAWatchedCameraLit(t *testing.T) {
+	useConfig(t, filepath.Join(t.TempDir(), "config.json"))
+	hour := time.Now().Hour()
+	if err := config.Set().Screen().Night(fmt.Sprintf("%d-%d", (hour+23)%24, (hour+2)%24)); err != nil {
+		t.Fatal(err)
+	}
+	d := &Display{
+		poke: make(chan struct{}, 1),
+		view: voice.State{Phase: "idle"},
+		light: &esphome.Light{
+			Base:                esphome.Base{ObjectID: "screen", Name: "Screen", Icon: "mdi:monitor"},
+			SupportedColorModes: []esphome.ColorMode{esphome.ColorModeBrightness},
+		},
+		on: true, ceiling: 60,
+	}
+	d.touchedAt = time.Now().Add(-time.Hour)
+	d.viewAt = time.Now().Add(-time.Hour)
+	idle := voice.State{Phase: "idle"}
+	h := home.Get()
+	if err := h.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.HideAddonCamera("look", "stopped") })
+	d.night(time.Now(), true, idle)
+	d.mu.Lock()
+	on := d.on
+	d.mu.Unlock()
+	if !on {
+		t.Fatal("the night put the screen out under a camera being watched")
+	}
+	h.HideAddonCamera("look", "stopped")
+	d.night(time.Now(), true, idle)
+	k := addonCameraScreen{d}
+	d.mu.Lock()
+	on, dark := d.on, d.nightDark
+	d.mu.Unlock()
+	if on || !dark {
+		t.Fatalf("on=%v dark=%v, want the night to put the screen out once the view is closed", on, dark)
+	}
+	if k.CameraSeen(false) || !k.CameraSeen(true) {
+		t.Error("in the night's dark a view is seen only when somebody just asked for it")
+	}
+	d.addonLightNight()
+	if !k.CameraSeen(false) {
+		t.Error("lit for a view somebody asked for, the screen still counts as off")
+	}
+	d.apply(false, 50, true) // switched off by hand
+	if k.CameraSeen(true) {
+		t.Error("a view counts as seen on a screen switched off by hand")
 	}
 }

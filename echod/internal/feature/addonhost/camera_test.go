@@ -63,6 +63,38 @@ type cameraRig struct {
 	told []addonapi.CameraState
 }
 
+// fakeCameraScreen is a screen that is on, put out by the night, or neither.
+type fakeCameraScreen struct {
+	on, nightDark bool
+	lit           int
+}
+
+func (s *fakeCameraScreen) CameraSeen(asked bool) bool { return s.on || asked && s.nightDark }
+func (s *fakeCameraScreen) CameraAsked()               { s.lit++ }
+
+// A view somebody asked for lights a screen the night put out; nothing opens on one that is off, and no
+// still is taken of a view nobody can see.
+func TestDeviceCameraScreenOff(t *testing.T) {
+	r := newCameraRig()
+	r.b.img = image.NewRGBA(image.Rect(0, 0, 4, 4))
+	s := &fakeCameraScreen{nightDark: true}
+	r.c.scr = s
+	door := home.CameraID("camera.door")
+	if err := r.c.CameraOpen("look", door, 0, true); err != nil || s.lit != 1 {
+		t.Fatalf("asked for at night: %v, lit %d times", err, s.lit)
+	}
+	if err := r.c.CameraOpen("look", door, 0, false); addonapi.CodeOf(err) != addonapi.CodeBusy || s.lit != 1 {
+		t.Errorf("switched in the dark: %v, lit %d times", err, s.lit)
+	}
+	if _, err := r.c.CameraStill("look"); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Errorf("a still in the dark: %v", err)
+	}
+	s.on = true
+	if _, err := r.c.CameraStill("look"); err != nil {
+		t.Errorf("a still with the screen on: %v", err)
+	}
+}
+
 func newCameraRig() *cameraRig {
 	r := &cameraRig{b: &fakeCameraBackend{cams: []config.Camera{{Entity: "camera.door", Name: "Front door"}, {Entity: "go2rtc:garden", Name: "Garden"}}}}
 	r.c = &deviceCamera{b: r.b, name: func(id string) string { return "The " + id }, tell: func(_ string, st addonapi.CameraState) {
@@ -157,7 +189,7 @@ func TestDeviceCameraStill(t *testing.T) {
 	if _, err := r.c.CameraStill("look"); addonapi.CodeOf(err) != addonapi.CodeUnavailable {
 		t.Errorf("no picture: %v", err)
 	}
-	r.c.busy = func() bool { return true }
+	r.c.scr = &fakeCameraScreen{}
 	if _, err := r.c.CameraStill("look"); addonapi.CodeOf(err) != addonapi.CodeBusy {
 		t.Errorf("a still during a call: %v", err)
 	}

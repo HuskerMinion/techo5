@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
 // An add-on's camera view on the round face says whose it is and how to close it, under the camera's
@@ -48,5 +49,45 @@ func TestAnAddonsCameraViewSaysWhoseItIs(t *testing.T) {
 				t.Fatalf("a long name reaches %d,%d: %v", x, y, color.RGBA(long.RGBAAt(x, y)))
 			}
 		}
+	}
+}
+
+// The night leaves the screen on while an add-on's camera is up, for as long as somebody watches it, and
+// puts it out once the view is closed. A view somebody asked for lights a screen the night put out, and
+// none is seen on one switched off by hand.
+func TestTheSpotsNightLeavesAWatchedCameraLit(t *testing.T) {
+	d := spotDarkDisplay(t, true)
+	idle := voice.State{Phase: "idle"}
+	h := home.Get()
+	if err := h.ShowAddonCamera("look", "Lookout", "camera.door", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.HideAddonCamera("look", "stopped") })
+	d.night(time.Now(), true, idle)
+	d.mu.Lock()
+	on := d.on
+	d.mu.Unlock()
+	if !on {
+		t.Fatal("the night put the screen out under a camera being watched")
+	}
+	h.HideAddonCamera("look", "stopped")
+	d.night(time.Now(), true, idle)
+	k := addonCameraScreen{d}
+	d.mu.Lock()
+	on, dark := d.on, d.nightDark
+	d.mu.Unlock()
+	if on || !dark {
+		t.Fatalf("on=%v dark=%v, want the night to put the screen out once the view is closed", on, dark)
+	}
+	if k.CameraSeen(false) || !k.CameraSeen(true) {
+		t.Error("in the night's dark a view is seen only when somebody just asked for it")
+	}
+	d.addonLightNight()
+	if !k.CameraSeen(false) {
+		t.Error("lit for a view somebody asked for, the screen still counts as off")
+	}
+	d.apply(false, 50, true) // switched off by hand
+	if k.CameraSeen(true) {
+		t.Error("a view counts as seen on a screen switched off by hand")
 	}
 }

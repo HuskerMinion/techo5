@@ -1845,11 +1845,12 @@ come up with it.
 
 While the add-on's own view is up, `camera.open` switches it to another camera, and nobody has to ask.
 
-The view starts without sound.
+The view starts without sound. At night it lights a screen the night put out, and the night only dims it
+while it is up.
 
 | Answer | When |
 | --- | --- |
-| `busy` | nobody asked, another camera view is up, an add-on holds the screen, or the device needs it (a call, an alarm, a keypad) |
+| `busy` | nobody asked, another camera view is up, an add-on holds the screen, the screen is turned off, or the device needs it (a call, an alarm, a keypad) |
 | `not_found` | the camera is not ticked for the add-on, or is no longer on the device's list |
 | `unavailable` | the device's own camera is muted or covered, or this is a Dot |
 | `rate_limited` | past 5 at once, then one a second |
@@ -1864,7 +1865,7 @@ Takes `{}`. Answers the picture on the screen now, at the size it is shown, at m
 
 It works only while the add-on's own view is up, at most once a second. It is `unavailable` while the
 camera has no live picture, or the device's own camera is muted or covered, and `busy` while something
-covers the view, such as a call. TECHO5 writes nothing to flash for it.
+covers the view, such as a call, or the screen is off. TECHO5 writes nothing to flash for it.
 
 ### camera.close
 

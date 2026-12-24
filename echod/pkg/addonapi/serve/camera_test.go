@@ -175,3 +175,49 @@ func TestCameraGoesWithTheAddon(t *testing.T) {
 		}
 	}
 }
+
+// openingSink is a viewer that lets the test act while a view is going up.
+type openingSink struct {
+	fakeCameraSink
+	during func()
+	err    error
+}
+
+func (f *openingSink) CameraOpen(id, camera string, d time.Duration, asked bool) error {
+	if f.during != nil {
+		f.during()
+	}
+	if f.err != nil {
+		return f.err
+	}
+	return f.fakeCameraSink.CameraOpen(id, camera, d, asked)
+}
+
+// What allowed a view is used up as it is asked for: a voice turn ending while the view goes up does not
+// make it last, and a second open meanwhile has nobody asking. A view that did not go up uses up nothing.
+func TestCameraAskIsUsedUpFirst(t *testing.T) {
+	r := newRig(t, everything)
+	r.freeze()
+	sink := &openingSink{err: addonapi.Errorf(addonapi.CodeUnavailable, "muted")}
+	r.s.SetCamera(sink)
+	c := r.dial()
+	asked := func() bool {
+		r.s.mu.Lock()
+		defer r.s.mu.Unlock()
+		return !r.s.addons["meals"].screen.cameraAskedAt.IsZero()
+	}
+	r.s.mu.Lock()
+	r.s.addons["meals"].screen.cameraAsked(r.now(), true)
+	r.s.mu.Unlock()
+	if err := c.CameraOpen(ctx(t), "cam-a", 0); code(err) != addonapi.CodeUnavailable || !asked() {
+		t.Fatalf("a view that did not go up: %v, still allowed %v", err, asked())
+	}
+	during := true
+	sink.err, sink.during = nil, func() { r.s.finishVoiceAsks(); during = asked() }
+	if err := c.CameraOpen(ctx(t), "cam-a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if during || asked() {
+		t.Errorf("still allowed while it went up %v, after %v", during, asked())
+	}
+}

@@ -115,19 +115,20 @@ func (s *Server) cameraOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, err
 		}
+		// Used up here, before the view goes up: one person's action opens one view, whatever else the add-on
+		// asks for or the voice turn does meanwhile, and one somebody then closes is not brought back.
 		asked := a.screen.cameraAskedOpen(now, inVoice)
-		askedAt := a.screen.cameraAskedAt
+		askedAt, askedInVoice := a.screen.cameraAskedAt, a.screen.cameraAskedInVoice
+		a.screen.cameraAsked(time.Time{}, false)
 		s.mu.Unlock()
 		if err := sink.CameraOpen(id, open.Camera, time.Duration(open.Seconds)*time.Second, asked); err != nil {
+			s.mu.Lock()
+			if asked && a.screen.cameraAskedAt.IsZero() {
+				a.screen.cameraAsked(askedAt, askedInVoice) // nothing went up for it
+			}
+			s.mu.Unlock()
 			return nil, err
 		}
-		// Used up: one person's action opens one view. A view somebody then closes is not brought straight
-		// back. Something asked for meanwhile stays.
-		s.mu.Lock()
-		if a.screen.cameraAskedAt.Equal(askedAt) {
-			a.screen.cameraAsked(time.Time{}, false)
-		}
-		s.mu.Unlock()
 		return nil, nil
 
 	case addonapi.OpCameraStill:

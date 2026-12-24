@@ -134,7 +134,26 @@ func (d *Display) panelStart() {
 		return
 	}
 	addonhost.Get().SetPanel(addonPanelSink{d})
-	addonhost.Get().SetCameraBusy(d.addonCameraBusy)
+	addonhost.Get().SetCameraScreen(addonCameraScreen{d})
+}
+
+// addonCameraScreen is the display's side of an add-on's camera view (addonhost.CameraScreen).
+type addonCameraScreen struct{ d *Display }
+
+func (k addonCameraScreen) CameraSeen(asked bool) bool {
+	k.d.mu.Lock()
+	lit := k.d.on || asked && k.d.nightDark
+	k.d.mu.Unlock()
+	return lit && !k.d.addonCameraBusy()
+}
+
+func (k addonCameraScreen) CameraAsked() { k.d.addonAskedAtNight() }
+
+// addonCameraUp is whether an add-on's camera view is up: the night does not put the screen out under it,
+// which somebody asked for and may be watching for hours. It dims it as it does any camera.
+func addonCameraUp() bool {
+	v, up := home.Get().Camera()
+	return up && v.Addon != ""
 }
 
 // addonCameraBusy is whether something of the device's own has the screen, over which no camera view goes
