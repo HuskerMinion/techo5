@@ -863,26 +863,28 @@ def test_dts(ktree: Path, patched: Path) -> None:
         bhog = btxt.split("aic3101_reset_hog: aic3101-reset-hog {", 1)[1].split("};", 1)[0]
         assert "gpio-hog;" in bhog and "gpios = <24 GPIO_ACTIVE_HIGH>;" in bhog and "output-high;" in bhog, \
             f"{board} AIC3101 RESET# must be held high by a gpio-hog on GPIO 24"
-    # checkers: the start-up and supply rules cronos proved on a unit, each also in Amazon's checkers source.
+    # checkers and crown: the start-up and supply rules cronos proved on a unit, each also in Amazon's source.
+    for show in ("crown", "checkers"):
+        ctxt = (dts_dir / f"mt8163-amazon-{show}.dtsi").read_text(encoding="utf-8")
+        assert re.search(r"^\tmemory \{", ctxt, re.M) and "memory@40000000" not in ctxt, \
+            f"{show} dtsi needs a node named exactly 'memory' (stock LK skips memory@40000000)"
+        assert "cpu_on = <0x84000003>;" in ctxt, f"{show} PSCI cpu_on must be the SMC32 id"
+        assert "minirdump@444f0000" in ctxt
+        assert "no-map;" in ctxt.split("ramoops@44410000 {", 1)[1].split("};", 1)[0], f"{show} ramoops must be no-map"
+        cvproc = ctxt.split("sym827_vproc: regulator@60 {", 1)[1].split("};", 1)[0]
+        assert "fcs,suspend-voltage-selector = <0>;" in cvproc, f"{show} Vproc must run from VSEL1"
+        assert "regulator-min-microvolt = <1150000>;" in cvproc and "regulator-max-microvolt = <1300000>;" in cvproc
+        chog = ctxt.split("sym827-vsel-hog {", 1)[1].split("};", 1)[0]
+        assert "gpio-hog;" in chog and "gpios = <34 GPIO_ACTIVE_HIGH>;" in chog and "output-high;" in chog
+        assert "/delete-property/ interrupts;" in ctxt.split("&watchdog {", 1)[1].split("};", 1)[0]
+        assert 'status = "disabled";' in ctxt.split("&mt6323keys {", 1)[1].split("};", 1)[0]
+        for kname, kgpio in (("key-volume-up", "36"), ("key-volume-down", "37")):
+            knode = ctxt.split(kname + " {", 1)[1].split("};", 1)[0]
+            assert f"gpios = <&pio {kgpio} GPIO_ACTIVE_LOW>;" in knode and "debounce-interval = <50>;" in knode \
+                and "wakeup-source;" in knode, f"{show} {kname}: GPIO {kgpio} low and wakeup as Amazon, 50 ms as cronos"
+        csdio = ctxt.split("&mmc2 {", 1)[1].split("};", 1)[0]
+        assert "max-frequency = <50000000>;" in csdio and "sd-uhs" not in csdio, f"{show} Wi-Fi SDIO stays at 50 MHz high speed"
     ctxt = (dts_dir / "mt8163-amazon-checkers.dtsi").read_text(encoding="utf-8")
-    assert re.search(r"^\tmemory \{", ctxt, re.M) and "memory@40000000" not in ctxt, \
-        "checkers dtsi needs a node named exactly 'memory' (stock LK skips memory@40000000)"
-    assert "cpu_on = <0x84000003>;" in ctxt, "checkers PSCI cpu_on must be the SMC32 id"
-    assert "minirdump@444f0000" in ctxt
-    assert "no-map;" in ctxt.split("ramoops@44410000 {", 1)[1].split("};", 1)[0], "checkers ramoops must be no-map"
-    cvproc = ctxt.split("sym827_vproc: regulator@60 {", 1)[1].split("};", 1)[0]
-    assert "fcs,suspend-voltage-selector = <0>;" in cvproc, "checkers Vproc must run from VSEL1"
-    assert "regulator-min-microvolt = <1150000>;" in cvproc and "regulator-max-microvolt = <1300000>;" in cvproc
-    chog = ctxt.split("sym827-vsel-hog {", 1)[1].split("};", 1)[0]
-    assert "gpio-hog;" in chog and "gpios = <34 GPIO_ACTIVE_HIGH>;" in chog and "output-high;" in chog
-    assert "/delete-property/ interrupts;" in ctxt.split("&watchdog {", 1)[1].split("};", 1)[0]
-    assert 'status = "disabled";' in ctxt.split("&mt6323keys {", 1)[1].split("};", 1)[0]
-    for kname, kgpio in (("key-volume-up", "36"), ("key-volume-down", "37")):
-        knode = ctxt.split(kname + " {", 1)[1].split("};", 1)[0]
-        assert f"gpios = <&pio {kgpio} GPIO_ACTIVE_LOW>;" in knode and "debounce-interval = <50>;" in knode \
-            and "wakeup-source;" in knode, f"checkers {kname}: GPIO {kgpio} low and wakeup as Amazon, 50 ms as cronos"
-    csdio = ctxt.split("&mmc2 {", 1)[1].split("};", 1)[0]
-    assert "max-frequency = <50000000>;" in csdio and "sd-uhs" not in csdio, "checkers Wi-Fi SDIO stays at 50 MHz high speed"
     # Amazon builds one FPGA program into the checkers kernel, v193 (checkers_defconfig CONFIG_EXTRA_FIRMWARE).
     assert 'firmware-name = "i2s_to_spi_4ch_v193.bin";' in ctxt and "v208.bin" not in ctxt, "checkers FPGA program is v193"
     assert '"i2s-mclk-off"' in ctxt and "pinctrl-3 = <&aud_pins_i2s_mclk_off>;" in ctxt
@@ -2809,7 +2811,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
                         (ktree / "kernel/configs/hardening.config").read_bytes(),
                     )
                 added: set[str] = {"Makefile", "techo5-mt8163.config", "kernel/configs/hardening.config"}
-                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS + chk_src.CHECKERS_REVISIONS:
+                for rel in list(chk_src.MARKERS.keys()) + list(chk_src.OURS) + chk_src.ROOK_REVISIONS + chk_src.CHECKERS_REVISIONS + chk_src.CROWN_REVISIONS:
                     if rel in added:
                         continue
                     added.add(rel)
@@ -2861,6 +2863,22 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
             finally:
                 chk_src.CHECKERS_REVISIONS = all_revs
             assert gone(cut_tar, baseline=checkers_base) == [f"{rel} is missing"], rel
+            assert gone(cut_tar) == [], rel
+
+        # crown likewise, asked of crown only
+        crown_base = dict(checkers_base, board="crown")
+        assert gone(tar_path, baseline=crown_base) == []
+        for rev in ("proto", "evt", "evt-1.1", "dvt"):
+            rel = f"arch/arm64/boot/dts/mediatek/mt8163-amazon-crown-{rev}.dts"
+            assert rel in chk_src.CROWN_REVISIONS and rel not in chk_src.OURS, rel
+            all_revs = chk_src.CROWN_REVISIONS
+            chk_src.CROWN_REVISIONS = [p for p in all_revs if p != rel]
+            try:
+                cut_tar = Path(td) / f"no-crown-{rev}.tar.xz"
+                write_synth_tar(cut_tar, sample_cfg)
+            finally:
+                chk_src.CROWN_REVISIONS = all_revs
+            assert gone(cut_tar, baseline=crown_base) == [f"{rel} is missing"], rel
             assert gone(cut_tar) == [], rel
 
         # Negative (N8): truncated/non-ANDROID boot image passed to check-source.py must not crash
@@ -3351,12 +3369,12 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
 
 
 def test_vsel_pin(ktree: Path, patched: Path) -> None:
-    """checkers and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
+    """checkers, crown and rook: GPIO 34 (the SYM827's VSEL line) is put in GPIO mode, output high, by a pin
     state on the SYM827's own node, on the real trees. A gpio-hog alone does not set the pin's function on
     MT8163."""
     pack = load_module("mt8163_pack_vsel", HERE / "pack.py")
     chk = load_module("mt8163_check_boot_vsel", HERE / "check-boot.py")
-    assert chk.VSEL_PIN_STATE_BOARDS == ("checkers", "rook")
+    assert chk.VSEL_PIN_STATE_BOARDS == ("checkers", "crown", "rook")
     for board in chk.VSEL_PIN_STATE_BOARDS:
         dtb = compile_board_trees(ktree, patched, board)
         if dtb is None:
@@ -3401,9 +3419,6 @@ def test_vsel_pin(ktree: Path, patched: Path) -> None:
         stripped = {p: dict(v) for p, v in tree.items()}
         del stripped[reg]["pinctrl-0"]
         assert any("GPIO 34" in e for e in chk.vproc_errors(0, stripped, board))
-        # crown is left as it is: a tree with no pin state is not refused for it there
-        assert chk.vproc_errors(0, stripped, "crown") == []
-
         def vsel_of(blob):
             img = pack.pack(build_synthetic_image_gz(config_bytes=build_compliant_sample_config()), blob,
                             build_cpio_gz([(".", 0o040755, b"")]), cmdline=pack.CMDLINE, board=board)

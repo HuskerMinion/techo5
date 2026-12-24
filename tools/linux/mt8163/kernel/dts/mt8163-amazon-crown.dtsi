@@ -35,10 +35,14 @@
 		stdout-path = "serial0:921600n8";
 	};
 
-	memory@40000000 {
+	/*
+	 * Stock LK finds the memory node by its exact name ("memory") and writes the live DRAM banks
+	 * into it; a node with a unit address is left alone. Amazon's crown trees carry the same
+	 * 512 MiB placeholder.
+	 */
+	memory {
 		device_type = "memory";
-		/* 1 GiB DRAM on crown; stock LK rewrites actual size at boot. */
-		reg = <0 0x40000000 0 0x40000000>;
+		reg = <0 0x40000000 0 0x20000000>;
 	};
 
 	reserved-memory {
@@ -68,9 +72,16 @@
 		ramoops@44410000 {
 			compatible = "ramoops";
 			reg = <0 0x44410000 0 0xe0000>;
+			no-map;
 			record-size = <0x1000>;
 			console-size = <0x10000>;
 			pmsg-size = <0x10000>;
+		};
+
+		/* Stock minirdump window completes LK's 1 MiB 0x44400000 block. */
+		minirdump@444f0000 {
+			reg = <0 0x444f0000 0 0x10000>;
+			no-map;
 		};
 	};
 
@@ -91,14 +102,16 @@
 			label = "Volume Up";
 			linux,code = <KEY_VOLUMEUP>;
 			gpios = <&pio 36 GPIO_ACTIVE_LOW>;
-			debounce-interval = <20>;
+			debounce-interval = <50>;
+			wakeup-source;
 		};
 
 		key-volume-down {
 			label = "Volume Down";
 			linux,code = <KEY_VOLUMEDOWN>;
 			gpios = <&pio 37 GPIO_ACTIVE_LOW>;
-			debounce-interval = <20>;
+			debounce-interval = <50>;
+			wakeup-source;
 		};
 
 		switch-camera-lens-cover {
@@ -197,7 +210,7 @@
 &psci {
 	compatible = "arm,psci";
 	method = "smc";
-	cpu_on = <0xc4000003>;
+	cpu_on = <0x84000003>;
 };
 
 &cpu0 {
@@ -398,13 +411,22 @@
 	pinctrl-0 = <&i2c1_pins_default>;
 	status = "okay";
 
+	/*
+	 * Vproc, as on checkers. Our tree runs from VSEL1 (suspend-voltage-selector 0: sleep register
+	 * VSEL0), so GPIO34 is hogged high in &pio below, and the pin state here puts the pin in GPIO
+	 * mode before the driver probes. Amazon's crown tree names GPIO34 as the chip's VSEL line too.
+	 * Our tree needs DIE_ID 1 and DIE_REV 12: check that on 4.9 before the first 6.18 start. The
+	 * range is Amazon's OPP range, 1.15 to 1.30 V.
+	 */
 	sym827_vproc: regulator@60 {
 		compatible = "silergy,sym827";
 		reg = <0x60>;
-		fcs,suspend-voltage-selector = <1>;
+		fcs,suspend-voltage-selector = <0>;
 		regulator-name = "sym827-vproc";
-		regulator-min-microvolt = <600000>;
-		regulator-max-microvolt = <1387500>;
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1300000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sym827_vsel_pins>;
 		regulator-enable-ramp-delay = <400>;
 		regulator-ramp-delay = <8000>;
 		regulator-always-on;
@@ -552,10 +574,12 @@
 	resets = <&infracfg MT8163_INFRA_RST0_MSDC2>;
 	reset-names = "hrst";
 	bus-width = <4>;
-	max-frequency = <200000000>;
+	/*
+	 * MT7668 at SDIO high speed (50 MHz, no tuning), as on cronos and checkers: at SDR104 the
+	 * first CMD53 read failed with a data CRC error on cronos under 6.18.
+	 */
+	max-frequency = <50000000>;
 	cap-sd-highspeed;
-	sd-uhs-sdr50;
-	sd-uhs-sdr104;
 	cap-sdio-irq;
 	keep-power-in-suspend;
 	enable-sdio-wakeup;
@@ -567,6 +591,19 @@
 	assigned-clocks = <&topckgen CLK_TOP_MSDC30_2_SEL>;
 	assigned-clock-parents = <&topckgen CLK_TOP_MSDCPLL_D2>;
 	status = "okay";
+};
+
+/*
+ * As on checkers: TOPRGU runs as a plain single-stage reset timer (no bark interrupt), and the PMIC
+ * key block stays off: the Show's buttons are GPIO keys, and a PWRKEY/HOMEKEY long press must not
+ * be able to request a PMIC hard reset.
+ */
+&watchdog {
+	/delete-property/ interrupts;
+};
+
+&mt6323keys {
+	status = "disabled";
 };
 
 /* Critical and boot-on MT6323 PMIC rails matching stock crown.dtsi + crown_pvt.dts. */
@@ -745,6 +782,21 @@
 		gpios = <24 GPIO_ACTIVE_HIGH>;
 		output-high;
 		line-name = "aic3101-reset";
+	};
+
+	/* SYM827 VSEL pin high: VSEL1 is the active Vproc register (see sym827_vproc). */
+	sym827-vsel-hog {
+		gpio-hog;
+		gpios = <34 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "sym827-vsel";
+	};
+	/* SYM827 VSEL in GPIO mode, high (see sym827_vproc): the only state that names GPIO 34. */
+	sym827_vsel_pins: sym827-vsel-pins {
+		pins {
+			pinmux = <MT8163_PIN_34_KPROW1__FUNC_GPIO34>;
+			output-high;
+		};
 	};
 
 	amazon_gating_pins: amazon-gating-pins {
