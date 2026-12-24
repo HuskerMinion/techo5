@@ -12,6 +12,7 @@ import (
 	"github.com/emiago/diago"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/seccheck"
 )
 
 // A TCP or TLS line records the port it really listens on, for the security check, and takes the record
@@ -45,8 +46,15 @@ func TestALineRecordsItsPort(t *testing.T) {
 				t.Fatal(err)
 			}
 			var pid, port int
-			if _, err := fmt.Sscan(string(b), &pid, &port); err != nil || pid != os.Getpid() {
-				t.Errorf("record %q, want this process and a port", b)
+			var start string
+			if _, err := fmt.Sscan(string(b), &pid, &port, &start); err != nil || pid != os.Getpid() {
+				t.Errorf("record %q, want this process, a port and a start", b)
+			}
+			if want, err := seccheck.StartTime("/proc", pid); err != nil || start != want {
+				t.Errorf("start %q, want %q (%v)", start, want, err)
+			}
+			if fi, err := os.Stat(portRecord); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("the record's mode: %v %v", fi, err)
 			}
 			c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 2*time.Second)
 			if err != nil {

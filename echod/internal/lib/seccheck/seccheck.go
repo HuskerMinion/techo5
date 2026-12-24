@@ -2,6 +2,7 @@ package seccheck
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -1539,20 +1540,42 @@ func trustedBenchPIDFile(env Env, path string) bool {
 	return !env.IsDefaultRoot() && st.Uid == uint32(os.Geteuid())
 }
 
+// StartTime is when process pid started, in clock ticks since the boot (field 22 of its stat under proc).
+// With the number it names one process: a number alone is given out again.
+func StartTime(proc string, pid int) (string, error) {
+	b, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return "", err
+	}
+	// The name, field 2, is in parentheses and can hold spaces and parentheses of its own.
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(f) < 20 {
+		return "", fmt.Errorf("process %d: no start time in its stat", pid)
+	}
+	return f[19], nil
+}
+
 // phoneLine is the process and port the phone's TCP or TLS line says it listens on (feature/phone's
-// portRecord), or zeros.
+// portRecord), or zeros, also when that process is gone: the one with its number now has to be the
+// daemon's user's and to have started when the record says.
 func phoneLine(env Env) (pid, port int) {
 	path := env.path("run/techo5/sip-port")
 	if !trustedBenchPIDFile(env, path) {
 		return 0, 0
 	}
 	f := strings.Fields(readTrim(path))
-	if len(f) != 2 {
+	if len(f) != 3 {
 		return 0, 0
 	}
 	pid, err1 := strconv.Atoi(f[0])
 	port, err2 := strconv.Atoi(f[1])
 	if err1 != nil || err2 != nil || pid <= 0 || port <= 0 {
+		return 0, 0
+	}
+	if start, err := StartTime(env.path("proc"), pid); err != nil || start != f[2] {
+		return 0, 0
+	}
+	if !trustedOwner(env, env.path(fmt.Sprintf("proc/%d", pid))) {
 		return 0, 0
 	}
 	return pid, port
@@ -1585,6 +1608,16 @@ func isPhoneLine(env Env, sock procSocket, ephemeralFloor int) bool {
 		}
 	}
 	return true
+}
+
+// trustedOwner reports whether path is root's, or in a test's root the tester's.
+func trustedOwner(env Env, path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && (st.Uid == 0 || !env.IsDefaultRoot() && st.Uid == uint32(os.Geteuid()))
 }
 
 func allowedTCPPort(sock procSocket, env Env, ephemeralFloor int, streamingUID int, hasStreamingUID, hasTailnet, benchSSH bool, addonPorts []addonPortRange) bool {

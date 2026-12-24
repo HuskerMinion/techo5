@@ -8,15 +8,17 @@ import (
 	"path/filepath"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/seccheck"
 )
 
 // A TCP or TLS line's calls come over the connection its registration keeps open, but diago still
 // listens on a port of its own on the home network, another one at each start. The security self-check
 // (lib/seccheck, open_ports) takes any port it does not know for a problem, so the line says which is its.
 
-// portRecord holds this process and the port its TCP or TLS line listens on: "<pid> <port>". The check
-// believes it only while that process has that socket open, so one left by a daemon that was killed
-// excuses nothing. In /run: memory only. seccheck.phonePort reads it. A variable, for tests.
+// portRecord holds this process, the port its TCP or TLS line listens on and when the process started:
+// "<pid> <port> <start>". The check believes it only while that very process has that socket open, so one
+// left by a daemon that was killed excuses nothing, also when its number goes to another process. In /run:
+// memory only. seccheck.phoneLine reads it. A variable, for tests.
 var portRecord = "/run/techo5/sip-port"
 
 // freeTCPPort is a TCP port free on host, found by binding one and letting it go, or 0 (the kernel then
@@ -38,9 +40,15 @@ func recordPort(port int) {
 	if port <= 0 || layout.OnAndroid() {
 		return
 	}
-	err := os.MkdirAll(filepath.Dir(portRecord), 0o755)
+	start, err := seccheck.StartTime("/proc", os.Getpid())
 	if err == nil {
-		err = os.WriteFile(portRecord, fmt.Appendf(nil, "%d %d\n", os.Getpid(), port), 0o644)
+		err = os.MkdirAll(filepath.Dir(portRecord), 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(portRecord+".new", fmt.Appendf(nil, "%d %d %s\n", os.Getpid(), port, start), 0o600)
+	}
+	if err == nil {
+		err = os.Rename(portRecord+".new", portRecord)
 	}
 	if err != nil {
 		slog.Warn("phone: could not record the line's port; the security check will report it", "err", err)
