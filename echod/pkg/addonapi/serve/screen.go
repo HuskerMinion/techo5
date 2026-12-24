@@ -995,7 +995,7 @@ func (s *Server) assistantAsked(id string) {
 	inVoice := s.voiceActive()
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.askedAt, a.screen.askedInVoice = s.Now(), inVoice
+		a.screen.askedAt, a.screen.askedInVoice, a.screen.answerAsked = s.Now(), inVoice, false
 	}
 	s.mu.Unlock()
 }

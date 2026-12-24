@@ -20,6 +20,7 @@ func TestScreenOpenSaysItIsForAnAnswer(t *testing.T) {
 		{"an automation's answer", func(s *Server) { s.Answer(addonapi.AnswerEntities{Ask: 2, Entities: a.Entities}) }, "open meals"},
 		{"command", func(s *Server) { s.homeAsked("meals") }, "open meals"},
 		{"text", func(s *Server) { s.textAsked("meals") }, "open meals"},
+		{"the assistant's command", func(s *Server) { s.assistantAsked("meals") }, "open meals"},
 		{"tap", func(s *Server) { s.Asked("meals") }, "open meals"},
 		{"left, then a tap", func(s *Server) { s.Left("meals"); s.Asked("meals") }, "open meals"},
 	} {
