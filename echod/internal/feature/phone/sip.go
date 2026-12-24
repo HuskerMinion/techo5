@@ -100,6 +100,8 @@ func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSe
 		// returns before sipgo records an ephemeral port, so read after ServeBackground it was at times
 		// still 0, and the door (door.go) never opened (the release review of #849).
 		tr.BindPort = freeUDPPort(host)
+	} else {
+		tr.BindPort = freeTCPPort(host) // known for the security check (listener.go)
 	}
 	if ep.secure() {
 		// Calls arrive over the connection the registration keeps open, so nothing ever connects to
@@ -139,6 +141,8 @@ func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSe
 			slog.Warn("phone: no free port was found for the UDP line's listener; its calls may not get through the firewall")
 		}
 		l.door = openDoor(peer, tr.BindPort)
+	} else {
+		recordPort(tr.BindPort)
 	}
 	return l, nil
 }
@@ -160,6 +164,9 @@ func freeUDPPort(host string) int {
 func (l *line) close() {
 	l.door.close()
 	l.ua.Close()
+	if l.ep.transport != transportUDP {
+		forgetPort()
+	}
 }
 
 func (ep endpoint) uri(user string) (sip.Uri, error) {
