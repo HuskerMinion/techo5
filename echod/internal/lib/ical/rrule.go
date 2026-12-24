@@ -1,6 +1,7 @@
 package ical
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ type rule struct {
 	byDay      []byDay
 	byMonthDay []int
 	byMonth    []int
+	bySetPos   []int        // which of a week's, month's or year's days: 2 is the second, -1 the last, none is all
 	wkst       time.Weekday // the day a week starts on, Monday unless WKST says
 }
 
@@ -76,6 +78,12 @@ func parseRule(s string, loc *time.Location) (rule, bool) {
 			for _, m := range strings.Split(v, ",") {
 				if n, err := strconv.Atoi(strings.TrimSpace(m)); err == nil && n >= 1 && n <= 12 {
 					r.byMonth = append(r.byMonth, n)
+				}
+			}
+		case "BYSETPOS":
+			for _, p := range strings.Split(v, ",") {
+				if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && n != 0 {
+					r.bySetPos = append(r.bySetPos, n)
 				}
 			}
 		case "WKST":
@@ -158,17 +166,20 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 				week = append(week, at(s.Year(), s.Month(), first+w*7*r.interval+(int(d.day)-int(r.wkst)+7)%7))
 			}
 			sortTimes(week)
-			for _, t := range week {
+			for _, t := range r.picked(week) {
 				if !emit(t) {
 					return out
 				}
+			}
+			if w > maxOccurrences {
+				return out
 			}
 		}
 
 	case "MONTHLY":
 		for i := 0; ; i++ {
 			y, m := s.Year(), s.Month()+time.Month(i*r.interval)
-			for _, t := range monthDays(r, y, m, s, at) {
+			for _, t := range r.picked(monthDays(r, y, m, s, at)) {
 				if !emit(t) {
 					return out
 				}
@@ -179,25 +190,51 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 		}
 
 	case "YEARLY":
+		// With no month named, BYDAY and BYMONTHDAY are days of the whole year: 20MO is its twentieth
+		// Monday. With neither it is the start's own day, in its month.
 		months := r.byMonth
-		if len(months) == 0 {
+		allYear := len(months) == 0 && len(r.byDay) > 0 && len(r.byMonthDay) == 0
+		switch {
+		case len(months) > 0:
+		case len(r.byMonthDay) > 0:
+			months = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+		default:
 			months = []int{int(s.Month())}
 		}
 		for i := 0; ; i++ {
 			y := s.Year() + i*r.interval
 			var year []time.Time
-			for _, m := range months {
-				year = append(year, monthDays(r, y, time.Month(m), s, at)...)
+			if allYear {
+				days := time.Date(y, time.December, 31, 0, 0, 0, 0, time.UTC).YearDay()
+				year = onWeekdays(r.byDay, y, time.January, days, at)
+			} else {
+				for _, m := range months {
+					year = append(year, monthDays(r, y, time.Month(m), s, at)...)
+				}
 			}
 			sortTimes(year)
-			for _, t := range year {
+			for _, t := range r.picked(year) {
 				if !emit(t) {
 					return out
 				}
 			}
-			if i > maxOccurrences {
+			if y > to.Year() || i > maxOccurrences {
 				return out
 			}
+		}
+	}
+	return out
+}
+
+// picked is the starts of one week, month or year, in order, that BYSETPOS leaves.
+func (r rule) picked(starts []time.Time) []time.Time {
+	if len(r.bySetPos) == 0 {
+		return starts
+	}
+	var out []time.Time
+	for i, t := range starts {
+		if slices.Contains(r.bySetPos, i+1) || slices.Contains(r.bySetPos, i-len(starts)) {
+			out = append(out, t)
 		}
 	}
 	return out
@@ -214,24 +251,7 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 	var out []time.Time
 	switch {
 	case len(r.byDay) > 0 && len(r.byMonthDay) == 0:
-		for _, d := range r.byDay {
-			var matches []int
-			for day := 1; day <= last; day++ {
-				if time.Date(y, m, day, 0, 0, 0, 0, s.Location()).Weekday() == d.day {
-					matches = append(matches, day)
-				}
-			}
-			switch {
-			case d.n == 0:
-				for _, day := range matches {
-					out = append(out, at(y, m, day))
-				}
-			case d.n > 0 && d.n <= len(matches):
-				out = append(out, at(y, m, matches[d.n-1]))
-			case d.n < 0 && -d.n <= len(matches):
-				out = append(out, at(y, m, matches[len(matches)+d.n]))
-			}
-		}
+		out = onWeekdays(r.byDay, y, m, last, at)
 	case len(r.byMonthDay) > 0:
 		for _, d := range r.byMonthDay {
 			if d < 0 {
@@ -247,6 +267,28 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 		}
 	}
 	sortTimes(out)
+	return out
+}
+
+// onWeekdays is the starts on the weekdays, the nth or every, among the first last days from the 1st of
+// a month: its own days, or from January a whole year's.
+func onWeekdays(days []byDay, y int, m time.Month, last int, at func(int, time.Month, int) time.Time) []time.Time {
+	first := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC).Weekday()
+	var out []time.Time
+	for _, d := range days {
+		var matches []time.Time
+		for day := 1 + (int(d.day)-int(first)+7)%7; day <= last; day += 7 {
+			matches = append(matches, at(y, m, day))
+		}
+		switch {
+		case d.n == 0:
+			out = append(out, matches...)
+		case d.n > 0 && d.n <= len(matches):
+			out = append(out, matches[d.n-1])
+		case d.n < 0 && -d.n <= len(matches):
+			out = append(out, matches[len(matches)+d.n])
+		}
+	}
 	return out
 }
 
