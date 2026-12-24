@@ -949,15 +949,13 @@ func saveScreen(r *http.Request) string {
 	var cycleSec int // 0 leaves the stored dwell alone
 	cycleOn := false
 	if hasSwipeFaces && s.SwipeFaces != nil {
-		cycleOn = r.PostFormValue("stylecycle") == "yes"
-		n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("stylecyclesec")))
-		switch {
-		case err == nil && n >= config.MinStyleCycleSeconds && n <= config.MaxStyleCycleSeconds:
+		// Off, the seconds are not looked at: their field is hidden, and the pace there is stays (#1156).
+		if cycleOn = r.PostFormValue("stylecycle") == "yes"; cycleOn {
+			n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("stylecyclesec")))
+			if err != nil || n == 0 || !config.ValidStyleCycleSeconds(n) {
+				return tr("web_screen_not_a_cycle_interval")
+			}
 			cycleSec = n
-		case cycleOn:
-			return tr("web_screen_not_a_cycle_interval")
-			// With auto-cycle off a nonsense dwell just leaves the stored pace alone: the owner
-			// unchecked the box, so the field is beside the point (#1156).
 		}
 		faces := s.SwipeFaces()
 		swipeOrder, swipeExclude = normalizeSwipeRotation(
@@ -1006,15 +1004,8 @@ func saveScreen(r *http.Request) string {
 			}
 			changed = true
 		}
-		if cycleSec != 0 && cycleSec != cur.StyleCycleSeconds {
-			if err := config.Set().Screen().StyleCycleSeconds(cycleSec); err != nil {
-				return tr("web_screen_auto_cycle_not_saved")
-			}
-			changed = true
-		}
-		if cycleOn != cur.StyleCycleOn {
-			// The dwell survives the switch: off keeps the pace, on resumes at it (#1156).
-			if err := config.Set().Screen().StyleCycleOn(cycleOn); err != nil {
+		if cycleOn != cur.StyleCycleOn || (cycleSec != 0 && cycleSec != cur.StyleCycleSeconds) {
+			if err := config.Set().Screen().StyleCycle(cycleOn, cycleSec); err != nil {
 				return tr("web_screen_auto_cycle_not_saved")
 			}
 			changed = true

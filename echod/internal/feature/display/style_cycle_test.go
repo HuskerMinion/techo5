@@ -268,10 +268,7 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleOn(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.Set().Screen().StyleCycleSeconds(120); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 120); err != nil {
 		t.Fatal(err)
 	}
 
@@ -330,7 +327,7 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	if !d.styleCycleStep(clk, true) || clockStyle() != styleFlip {
 		t.Fatalf("expected Flip before turning off, got %q", clockStyle())
 	}
-	if err := config.Set().Screen().StyleCycleOn(false); err != nil {
+	if err := config.Set().Screen().StyleCycle(false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := clockStyle(); got != styleClassic {
@@ -350,10 +347,7 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	if err := config.Set().Screen().SwipeFaces([]string{config.ClassicSwipeKey}, onlyClassicExclude); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleOn(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.Set().Screen().StyleCycleSeconds(120); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 120); err != nil {
 		t.Fatal(err)
 	}
 	clk = clk.Add(10 * time.Minute)
@@ -487,10 +481,7 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleOn(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.Set().Screen().StyleCycleSeconds(60); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 60); err != nil {
 		t.Fatal(err)
 	}
 
@@ -525,7 +516,7 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 		t.Fatalf("did not advance to addon:radio after capped wait, got %q", clockStyle())
 	}
 
-	if err := config.Set().Screen().StyleCycleOn(false); err != nil {
+	if err := config.Set().Screen().StyleCycle(false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if wait, ok := d.styleCycleWait(true); ok || wait != 0 {
@@ -558,10 +549,7 @@ func TestSwipeWhileAutoCycleOnDoesNotSave(t *testing.T) {
 	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleOn(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.Set().Screen().StyleCycleSeconds(30); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 30); err != nil {
 		t.Fatal(err)
 	}
 
@@ -598,7 +586,7 @@ func TestSwipeWhileAutoCycleOnDoesNotSave(t *testing.T) {
 	if got := clockStyle(); got != styleFlip {
 		t.Fatalf("swipe -1 while cycling showed %q, want %q", got, styleFlip)
 	}
-	if err := config.Set().Screen().StyleCycleOn(false); err != nil {
+	if err := config.Set().Screen().StyleCycle(false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := clockStyle(); got != styleClassic {

@@ -309,23 +309,25 @@ func ValidStyleCycleSeconds(seconds int) bool {
 	return seconds == 0 || (seconds >= MinStyleCycleSeconds && seconds <= MaxStyleCycleSeconds)
 }
 
-// StyleCycleActive reports whether auto-cycle is stepping through faces: on, with a dwell set.
+// StyleCycleActive reports whether auto-cycle is stepping through faces: on, with a dwell it accepts.
 func (s Screen) StyleCycleActive() bool {
-	return s.StyleCycleOn && s.StyleCycleSeconds > 0
+	return s.StyleCycleOn && s.StyleCycleSeconds != 0 && ValidStyleCycleSeconds(s.StyleCycleSeconds)
 }
 
 // migrateStyleCycle turns an auto-cycle interval saved in minutes into the same dwell in seconds,
 // so a device that was cycling keeps cycling at the same pace now that the setup page takes free
-// seconds (#1156). A dwell already stored in seconds wins; the minutes field is cleared either way.
+// seconds (#1156). A dwell already stored in seconds wins; the minutes field is cleared either way, and
+// minutes that were never on offer, which did not cycle before, do not now.
 func (c *Config) migrateStyleCycle() {
-	if c.Screen.StyleCycleMinutes <= 0 {
+	minutes := c.Screen.StyleCycleMinutes
+	c.Screen.StyleCycleMinutes = 0
+	if !slices.Contains([]int{1, 2, 5, 10, 30}, minutes) {
 		return
 	}
 	if c.Screen.StyleCycleSeconds == 0 {
-		c.Screen.StyleCycleSeconds = min(max(c.Screen.StyleCycleMinutes*60, MinStyleCycleSeconds), MaxStyleCycleSeconds)
+		c.Screen.StyleCycleSeconds = minutes * 60
 	}
 	c.Screen.StyleCycleOn = true
-	c.Screen.StyleCycleMinutes = 0
 }
 
 // The text sizes TextSize may be other than 0: a size from a newer build or a hand-edited file is held
@@ -663,19 +665,19 @@ func (w ScreenWriter) SwipeFaces(order, exclude []string) error {
 	})
 }
 
-// StyleCycleSeconds saves the auto-cycle dwell in seconds; a value outside
-// MinStyleCycleSeconds to MaxStyleCycleSeconds is refused, leaving the old dwell alone.
-func (w ScreenWriter) StyleCycleSeconds(seconds int) error {
-	if seconds < MinStyleCycleSeconds || seconds > MaxStyleCycleSeconds {
+// StyleCycle turns auto-cycle on and off and saves its dwell with it, in one write. Seconds of 0 keep the
+// dwell there is, so turning it back on resumes at the owner's pace (#1156); a dwell outside
+// MinStyleCycleSeconds to MaxStyleCycleSeconds is refused, leaving both alone.
+func (w ScreenWriter) StyleCycle(on bool, seconds int) error {
+	if !ValidStyleCycleSeconds(seconds) {
 		return fmt.Errorf("style cycle: dwell %d outside %d..%d seconds", seconds, MinStyleCycleSeconds, MaxStyleCycleSeconds)
 	}
-	return w.st.Update(func(c *Config) { c.Screen.StyleCycleSeconds = seconds })
-}
-
-// StyleCycleOn turns auto-cycle on and off; the dwell is kept across the switch, so turning it
-// back on resumes at the owner's pace (#1156).
-func (w ScreenWriter) StyleCycleOn(on bool) error {
-	return w.st.Update(func(c *Config) { c.Screen.StyleCycleOn = on })
+	return w.st.Update(func(c *Config) {
+		c.Screen.StyleCycleOn = on
+		if seconds != 0 {
+			c.Screen.StyleCycleSeconds = seconds
+		}
+	})
 }
 
 func (w ScreenWriter) NoVolumeSwipe(v bool) error {

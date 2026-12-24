@@ -95,7 +95,7 @@ func TestScreenSwipeRotationConfig(t *testing.T) {
 	if err := st.Set().Screen().SwipeFaces(order, exclude); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Set().Screen().StyleCycleSeconds(DefaultStyleCycleSeconds); err != nil {
+	if err := st.Set().Screen().StyleCycle(true, DefaultStyleCycleSeconds); err != nil {
 		t.Fatal(err)
 	}
 	// Mutating inputs after save must not affect stored state.
@@ -120,7 +120,7 @@ func TestScreenSwipeRotationConfig(t *testing.T) {
 	}
 
 	for _, s := range []int{MinStyleCycleSeconds, 30, 300, 1800, MaxStyleCycleSeconds} {
-		if err := reloaded.Set().Screen().StyleCycleSeconds(s); err != nil {
+		if err := reloaded.Set().Screen().StyleCycle(true, s); err != nil {
 			t.Fatal(err)
 		}
 		if got := reloaded.Get().Screen.StyleCycleSeconds; got != s {
@@ -128,7 +128,7 @@ func TestScreenSwipeRotationConfig(t *testing.T) {
 		}
 	}
 	for _, bad := range []int{-5, 1, 9, MaxStyleCycleSeconds + 1} {
-		if err := reloaded.Set().Screen().StyleCycleSeconds(bad); err == nil {
+		if err := reloaded.Set().Screen().StyleCycle(true, bad); err == nil {
 			t.Errorf("StyleCycleSeconds(%d) accepted, want refusal", bad)
 		}
 		if got := reloaded.Get().Screen.StyleCycleSeconds; got != MaxStyleCycleSeconds {
@@ -171,6 +171,8 @@ func TestStyleCycleMinutesMigration(t *testing.T) {
 		{`{"screen":{"style_cycle_minutes":10}}`, 600, true},
 		{`{"screen":{"style_cycle_minutes":30}}`, 1800, true},
 		{`{"screen":{"style_cycle_minutes":0}}`, 0, false},
+		{`{"screen":{"style_cycle_minutes":3}}`, 0, false},          // never on offer: it did not cycle before
+		{`{"screen":{"style_cycle_minutes":2000000000}}`, 0, false}, // seconds of it do not fit 32 bits
 		{`{"screen":{"style_cycle_minutes":2,"style_cycle_seconds":45}}`, 45, true},
 	} {
 		if err := os.WriteFile(path, []byte(tc.json), 0o644); err != nil {
@@ -191,7 +193,7 @@ func TestStyleCycleMinutesMigration(t *testing.T) {
 		}
 		// Saving persists the migrated dwell and drops the minutes field for good.
 		if sc.StyleCycleSeconds > 0 {
-			if err := st.Set().Screen().StyleCycleSeconds(sc.StyleCycleSeconds); err != nil {
+			if err := st.Set().Screen().StyleCycle(true, sc.StyleCycleSeconds); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -201,6 +203,33 @@ func TestStyleCycleMinutesMigration(t *testing.T) {
 		}
 		if tc.want > 0 && strings.Contains(string(data), "style_cycle_minutes") {
 			t.Errorf("%s: saved JSON kept style_cycle_minutes: %s", tc.json, data)
+		}
+	}
+}
+
+// Auto-cycle and its dwell are saved together, the dwell outlives the switch, and a dwell a hand-edited
+// file holds outside what is accepted is not cycling, so that no switch shows on over a face that stays.
+func TestStyleCycleIsOneSetting(t *testing.T) {
+	st, err := Load(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		on         bool
+		seconds    int
+		want       int
+		wantActive bool
+	}{{true, 45, 45, true}, {false, 0, 45, false}, {true, 0, 45, true}} {
+		if err := st.Set().Screen().StyleCycle(c.on, c.seconds); err != nil {
+			t.Fatal(err)
+		}
+		if sc := st.Get().Screen; sc.StyleCycleOn != c.on || sc.StyleCycleSeconds != c.want || sc.StyleCycleActive() != c.wantActive {
+			t.Errorf("StyleCycle(%v, %d): on=%v seconds=%d active=%v", c.on, c.seconds, sc.StyleCycleOn, sc.StyleCycleSeconds, sc.StyleCycleActive())
+		}
+	}
+	for _, s := range []int{0, MinStyleCycleSeconds - 1, MaxStyleCycleSeconds + 1, -30} {
+		if (Screen{StyleCycleOn: true, StyleCycleSeconds: s}).StyleCycleActive() {
+			t.Errorf("cycling at %d seconds", s)
 		}
 	}
 }

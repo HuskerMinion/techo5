@@ -833,6 +833,15 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleOn, sc.StyleCycleSeconds)
 	}
 
+	// Off, the seconds in the hidden field are not saved.
+	v.Set("stylecyclesec", "30")
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	if sc := config.Get().Screen; sc.StyleCycleOn || sc.StyleCycleSeconds != 300 {
+		t.Errorf("saved with auto-cycle off: on=%v seconds=%d, want the 300 there was", sc.StyleCycleOn, sc.StyleCycleSeconds)
+	}
+
 	// When SwipeFaces is not supplied, the controls are omitted.
 	SetScreen(&ScreenChoices{Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {}})
 	w = httptest.NewRecorder()

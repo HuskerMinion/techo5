@@ -501,3 +501,29 @@ func TestSilent(t *testing.T) {
 		t.Error("sound counted as silence")
 	}
 }
+
+// A connection stopped while it was starting to play does not leave the state at "playing": that holds off
+// the Wi-Fi's recovery for as long as it stands.
+func TestAStoppedConnectionSaysNoMore(t *testing.T) {
+	c := build()
+	c.mu.Lock()
+	old := c.reporter()
+	c.mu.Unlock()
+	old(statePlaying)
+	if !c.Playing() {
+		t.Fatal("the connection there is could not say it plays")
+	}
+	c.stop()
+	c.state.Set(stateOff)
+	old(statePlaying)
+	if c.Playing() {
+		t.Error("a stopped connection still set the state")
+	}
+	c.mu.Lock()
+	now := c.reporter()
+	c.mu.Unlock()
+	now(statePlaying)
+	if !c.Playing() {
+		t.Error("the next connection could not set the state")
+	}
+}

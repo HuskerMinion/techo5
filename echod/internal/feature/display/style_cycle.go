@@ -266,28 +266,20 @@ func (d *Display) styleCycleWait(eligible bool) (time.Duration, bool) {
 	return d.styleCycle.nextWait(config.Get().Screen.StyleCycleSeconds)
 }
 
-// setStyleCycleFromSettings turns auto-cycle on and off from the swipe-down Settings: on starts at
-// the suggested dwell, since the seconds it stays on each face and the faces it steps through are
-// set on the setup page; off leaves the same faces to swipes alone (#1156).
+// setStyleCycleFromSettings turns auto-cycle on and off from the swipe-down Settings, from what its
+// switch shows. On resumes at the dwell set on the setup page, or starts at the suggested one where none
+// is set; off leaves the same faces to swipes alone (#1156).
 func (d *Display) setStyleCycleFromSettings() {
 	sc := config.Get().Screen
-	on := !sc.StyleCycleOn
-	w := config.Set().Screen()
-	if err := w.StyleCycleOn(on); err != nil {
+	on, dwell := !sc.StyleCycleActive(), 0
+	if on && (sc.StyleCycleSeconds == 0 || !config.ValidStyleCycleSeconds(sc.StyleCycleSeconds)) {
+		dwell = config.DefaultStyleCycleSeconds
+	}
+	if err := config.Set().Screen().StyleCycle(on, dwell); err != nil {
 		slog.Error("saving the auto-cycle setting failed", "err", err)
 		return
 	}
-	dwell := sc.StyleCycleSeconds
-	if on && dwell == 0 {
-		// Never set a dwell: start at the suggested one; the seconds each face stays up and the
-		// faces it steps through are set on the setup page, and a dwell once set survives the
-		// switch off and on (#1156).
-		dwell = config.DefaultStyleCycleSeconds
-		if err := w.StyleCycleSeconds(dwell); err != nil {
-			slog.Error("saving the auto-cycle dwell failed", "err", err)
-		}
-	}
-	slog.Info("screen: auto-cycle by the settings sheet", "on", on, "seconds", dwell)
+	slog.Info("screen: auto-cycle by the settings sheet", "on", on, "seconds", config.Get().Screen.StyleCycleSeconds)
 	d.swipeRotationChanged()
 }
 
