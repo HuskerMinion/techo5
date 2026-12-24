@@ -124,6 +124,9 @@ func build() *Client {
 	return c
 }
 
+// Playing reports whether Snapcast currently holds the speaker.
+func (c *Client) Playing() bool { return c.state.Get() == statePlaying }
+
 func (c *Client) Name() string { return "snapcast" }
 
 func (c *Client) Entities() []esphome.Entity {

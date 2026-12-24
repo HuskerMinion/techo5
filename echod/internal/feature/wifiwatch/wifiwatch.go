@@ -32,6 +32,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/snapcast"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -157,8 +158,11 @@ func New() *Watch {
 	if watchBroadcasts {
 		w.bc = newBroadcast()
 		w.bc.record = w.record
-		// Not straight after another watcher has reassociated or restarted Wi-Fi: what came of that is still to be seen.
+		// Missing broadcasts alone are no reason to interrupt a playing Snapcast stream.
 		w.bc.held = func() bool {
+			if snapcast.Get().Playing() {
+				return true
+			}
 			now := w.now()
 			if !w.tried.IsZero() && now.Sub(w.tried) < settle {
 				return true
