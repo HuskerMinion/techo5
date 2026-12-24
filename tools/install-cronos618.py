@@ -467,7 +467,7 @@ CHECKERS_HARDWARE = (
 CHECKERS = Board(
     key='checkers', name='Echo Show 5 1st gen', script='tools/install-checkers618.py', installer='install-show.py',
     repo='HuskerMinion/techo5', boot_asset='techo5-boot-checkers618-%s.img', rootfs_key='arm-checkers618',
-    rescue_link='tools/install-checkers618.py --help', data_part='mmcblk0p16', fpga_name='i2s_to_spi_4ch_v193.bin',
+    rescue_link='docs/install.md#checkers-618-rescue', data_part='mmcblk0p16', fpga_name='i2s_to_spi_4ch_v193.bin',
     daemon_mark=(OWN_49.encode(), b'arm-checkers618'),
     modules=('extra/mt76x8_wlan.ko', 'extra/btmtk.ko', 'extra/btmtksdio.ko', 'extra/mtk-vcodec-legacy.ko',
              'modules.dep'),
@@ -487,9 +487,11 @@ CHECKERS = Board(
     holds=tuple(('usr/local/bin/techo5-ffmpeg64', w, 'tools/linux/build-ffmpeg-arm64.sh')
                 for w in (b'h264_mp4toannexb', b'hevc_mp4toannexb')),
     rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
-           'started. The way back by hand has not been proven on a 1st gen Show 5 yet: see '
-           'tools/install-checkers618.py --help, and keep backups/<serial>/way-back-4.9.img (the 4.9 boot image) and '
-           'boot-p9-full.img (the whole boot partition).')
+           'started. Use the rescue in docs/install.md#checkers-618-rescue: connect the micro-USB cable to the computer '
+           'first, unplug the power, hold the volume-down button alone and plug the power back in, run `fastboot flash '
+           'boot backups/<serial>/way-back-4.9.img`, then unplug the power, wait 10 seconds and plug it in with no '
+           'button held (backups/<serial>/boot-p9-full.img, the whole 16 MiB, is the fallback). Then run --abort on '
+           '4.9.')
 
 
 def clear_state_cmd():

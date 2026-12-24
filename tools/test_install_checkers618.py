@@ -238,10 +238,21 @@ class TheOtherInstallersRefuseIt(Base):
 
 
 class Rescue(unittest.TestCase):
-    """No real run until the way back is proven on this model; a dry run works."""
+    """The way back is proven on this model. Were it not, no real run would go on; a dry run works."""
 
+    def test_the_way_back_is_told(self):
+        self.assertIs(checkers.RESCUE_PROVEN, True)
+        with open(os.path.join(HERE, '..', 'docs', 'install.md')) as f:
+            guide = f.read()
+        self.assertEqual(guide.count('<a id="checkers-618-rescue"></a>'), 1)
+        for text in (checkers.__doc__, CHECKERS.rescue):
+            self.assertIn('docs/install.md#checkers-618-rescue', text)
+            self.assertNotIn('proven', text.lower())
+        self.assertIn('volume-down button alone', CHECKERS.rescue)
+        self.assertNotIn('fastboot continue', CHECKERS.rescue) # not tried on this model
+
+    @unittest.mock.patch.object(checkers, 'RESCUE_PROVEN', False)
     def test_real_runs_are_refused(self):
-        self.assertIs(checkers.RESCUE_PROVEN, False)
         for extra in ([], ['--yes'], ['--abort'], ['--finish-choice']):
             with self.subTest(extra), unittest.mock.patch.object(checkers.shared, 'main') as main:
                 with self.assertRaises(base.Fail) as cm:
@@ -298,10 +309,6 @@ class Table(unittest.TestCase):
         self.assertEqual(c.rescue, inst.rescue_text('docs/install.md#cronos-618-rescue'))
         self.assertEqual(ROOK.rescue, inst.rescue_text(ROOK.rescue_link))
         self.assertEqual((ROOK.parts, ROOK.conf_lines), ((), ()))
-
-    def test_the_rescue_text_claims_no_buttons(self):
-        self.assertIn('not been proven', CHECKERS.rescue)
-        self.assertNotIn('volume', CHECKERS.rescue.lower())
 
     def test_check_boot_is_asked_about_checkers(self):
         with unittest.mock.patch.object(inst.subprocess, 'run', return_value=unittest.mock.Mock(returncode=0, stdout=b'')) as run:

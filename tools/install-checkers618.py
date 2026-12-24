@@ -14,8 +14,7 @@ and the 6.18 system goes into a third slot, 618.
 
 Run it with --dry-run first. It makes every check and writes nothing.
 
-FOR NOW ONLY --dry-run WORKS. Every other run is refused until the way back to 4.9 has been proven on a
-1st gen Show 5 (RESCUE_PROVEN below). Once it has, a real run:
+A real run:
 
   1. checks the Show, the release files and the free space. A root filesystem without the video decoder helper,
      the GPU helper or any other of its programs is refused
@@ -36,9 +35,8 @@ Ways back:
   * 4.9 still answers:            this tool with --abort
   * 6.18 runs and you want 4.9:   on the Show, techo5 tools kernel restore --to-4.9
   * 4.9 again, and you want 6.18: run this tool again
-  * the screen stays dark or keeps restarting: NOT PROVEN YET on a 1st gen Show 5. Keep
-    backups/<serial>/way-back-4.9.img and boot-p9-full.img. The 2nd gen's button steps have not been checked on
-    this board, so do not count on them.
+  * the screen stays dark or keeps restarting: fastboot with the buttons, step by step in
+    docs/install.md#checkers-618-rescue. Keep backups/<serial>/way-back-4.9.img and boot-p9-full.img for it.
 
 Only the boot partition, slot 618 on /store and /data/techo5-linux are written. The steps are those of
 install-cronos618.py, which this tool shares.
@@ -62,8 +60,9 @@ def load_shared():
 
 shared = load_shared()
 
-# Set only when the way back by hand has been proven on a unit of this model.
-RESCUE_PROVEN = False
+# Set only when the way back by hand has been proven on a unit of this model: on 2026-12-22 a boot image was written with
+# fastboot and another with TWRP, each started with the buttons, and 4.9 came up from both.
+RESCUE_PROVEN = True
 
 
 def main(argv=None):
