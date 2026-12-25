@@ -41,6 +41,11 @@ anything is written. They are Lenovo's: never in this repository, and never in a
 
 The Smart Clock's amplifier is wired differently, so its tables must not be used here.
 
+This is for a display with Lenovo's factory firmware, as the one it was brought up on has. The retail firmware
+has no factory test app: `unit-files.sh` stops and says so. Its tables are in another app, on `oem_a`, and set
+the microphones' converter to 32-bit samples, where TECHO5 so far opens the capture with 16
+(`mic/ivy.go`). Until both are handled, a retail display cannot be set up with these tools.
+
 The Wi-Fi firmware and `mixer_paths_0.xml` stay on `vendor_a`, mounted read-only as they are.
 
 ## Bluetooth
@@ -48,6 +53,9 @@ The Wi-Fi firmware and `mixer_paths_0.xml` stay on `vendor_a`, mounted read-only
 Lenovo's kernel has no Bluetooth stack, so it comes as modules, as on the Smart Clock, but built for this
 kernel: the clock's do not fit. `build-bt-modules.sh` builds `bluetooth.ko`, `hci_vhci.ko` and `rfcomm.ko` from
 CIP's 4.4 Bluetooth code, and fails unless every symbol has the version the unit's own kernel has.
+The retail firmware's kernel lacks a fix that the factory one has (CVE-2018-17182), which changed two structures
+and with them most symbols' versions, so each needs modules of its own and refuses the other's. This builds the
+factory one's, and fails for the other.
 
 ```
 build-bt-modules.sh <Kernel_image.tar.gz> <stock boot_a> unit
