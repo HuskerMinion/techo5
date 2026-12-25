@@ -149,17 +149,16 @@ the night settings.
 
 ## What's new
 
-**v1.6.87** (with spot-v1.4.87 and dot-v1.0.114):
+**v1.6.88** (with spot-v1.4.88 and dot-v1.0.115):
 
-- The Echo Spot and the Echo Dot 4th gen without a clock can move to TECHO5's own Linux 6.18. It's a
-  choice, and there is a way back. ([Spot guide](docs/spot-618.md),
-  [Dot 4 guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618))
-- Bluetooth and the 3.5 mm jack work on the Echo Dot 4th gen, with or without a clock.
-- TECHO5 runs on the 2019 model of the Echo Dot 3rd gen.
-  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md))
-- A running timer shows over a dashboard, and you can swipe back through a long answer.
-- Add-ons you allow can read the titles and times on your calendar.
-- You choose the ring's colors for timers and alarms.
+- The 1st gen Echo Show 5 can move to TECHO5's own Linux 6.18. It's a choice, and your 4.9 system stays on
+  the Show. ([guide](docs/install.md#the-1st-gen-show-5-on-linux-618))
+- Add-ons you allow can open a camera on your screen, give the assistant commands of their own, and keep
+  listening after an answer.
+- A device can update from a folder on your own network, without internet.
+- Updates need less room on the Echo Dot 4th and 5th gen.
+- A timer that comes back after a power cut rings again.
+- The Echo Spot's clock shows your next alarm.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.

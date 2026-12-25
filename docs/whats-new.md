@@ -2,6 +2,19 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 📷 **The 1st gen Echo Show 5 on Linux 6.18, cameras and voice commands for add-ons, updates without
+  internet** (v1.6.88, spot-v1.4.88, dot-v1.0.115). The 1st gen Echo Show 5 can move to TECHO5's own Linux
+  6.18, and its 4.9 system stays on it ([guide](install.md#the-1st-gen-show-5-on-linux-618)). An add-on you
+  allow can open a camera on your screen ([#1191](https://github.com/HuskerMinion/techo5/issues/1191), thanks Micha7719). It can also give the assistant commands
+  of its own, or keep listening after an answer ([#1182](https://github.com/HuskerMinion/techo5/issues/1182), thanks Micha7719). An add-on can show the lights an
+  answer is about, and you can tap them ([#1167](https://github.com/HuskerMinion/techo5/issues/1167), thanks kewe87). Music from an add-on shows on Now Playing
+  ([#1210](https://github.com/HuskerMinion/techo5/issues/1210), thanks gitze). A device can update from a folder on your own network
+  ([techo5-spot#22](https://github.com/HuskerMinion/techo5-spot/issues/22), thanks tilas711). The Echo Spot's
+  clock shows your next alarm ([techo5-spot#23](https://github.com/HuskerMinion/techo5-spot/issues/23), thanks
+  pughjsus). You type how many seconds each clock face stays up ([#1225](https://github.com/HuskerMinion/techo5/issues/1225), thanks adocampo). **Mark as read**
+  hides a weather warning's badge until the alerts change ([#1185](https://github.com/HuskerMinion/techo5/issues/1185), thanks dpakkia). Updates need less room
+  on the Echo Dot 4th and 5th gen ([techo5-dot#177](https://github.com/HuskerMinion/techo5-dot/issues/177),
+  thanks acuszka). A timer that comes back after a power cut rings again ([#1235](https://github.com/HuskerMinion/techo5/issues/1235), thanks ksuvar).
 - 🐧 **The Echo Spot and the Echo Dot 4th gen on Linux 6.18, Bluetooth on the Dot 4, the 2019 Echo Dot 3rd
   gen** (v1.6.87, spot-v1.4.87, dot-v1.0.114). The Echo Spot ([guide](spot-618.md)) and the Echo Dot 4th gen without a clock
   ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618)) can move to
