@@ -112,9 +112,16 @@ func (r *paint) cardTwoDraw(b image.Rectangle, rad float64, top, bottom color.RG
 		step := r.s(2)
 		alpha := p.Card.Shadow * shadowAlpha() / 4
 		black := color.RGBA{0, 0, 0, 255}
+		// Under the card's own fill the shadow is never seen: roundFill paints every row of b solid
+		// between its corners, over whatever is there. Over the frost the fill lets it through.
+		var under image.Rectangle
+		if !frosted {
+			corner := min(int(math.Ceil(rad))+1, b.Dx()/2)
+			under = image.Rect(b.Min.X+corner, b.Min.Y, b.Max.X-corner, b.Max.Y)
+		}
 		for i := 1; i <= 4; i++ {
 			grow := i * step
-			r.roundBlend(drop.Inset(-grow), rad+float64(grow), black, alpha)
+			r.roundBlendBut(drop.Inset(-grow), rad+float64(grow), black, alpha, under)
 		}
 	}
 	if frosted && r.frost(b, rad) {
@@ -241,6 +248,17 @@ func (r *paint) cardTextureOverlay(b image.Rectangle, rad float64, tex *image.NR
 // roundBlend lays a rounded rectangle over the canvas in c at opacity alpha with anti-aliased
 // corners. Each pixel in b is blended at most once.
 func (r *paint) roundBlend(b image.Rectangle, rad float64, c color.RGBA, alpha float64) {
+	r.roundBlendBut(b, rad, c, alpha, image.Rectangle{})
+}
+
+// roundBlendBut is roundBlend leaving the pixels of hole alone: what is drawn over them next covers
+// each whole, whatever is under it, so blending them first would be work thrown away (a card's
+// shadow under the card's own fill, cardTwoDraw).
+//
+// Inside the corners every pixel is blended at the same opacity, so it is looked up rather than
+// worked out: blendLUT holds, for each of a pixel's 256 values, exactly what blendAt's arithmetic
+// gives for it, worked out by that arithmetic once per call instead of three times per pixel.
+func (r *paint) roundBlendBut(b image.Rectangle, rad float64, c color.RGBA, alpha float64, hole image.Rectangle) {
 	if b.Empty() || alpha <= 0 {
 		return
 	}
@@ -251,6 +269,7 @@ func (r *paint) roundBlend(b image.Rectangle, rad float64, c color.RGBA, alpha f
 	yMax := min(b.Max.Y, r.dst.Rect.Max.Y)
 	xLeftEnd := b.Min.X + corner
 	xRightStart := b.Max.X - corner
+	lut := blendLUT(c, alpha)
 	for y := yMin; y < yMax; y++ {
 		py := float64(y) + 0.5
 		inCornerRow := y < b.Min.Y+corner || y >= b.Max.Y-corner
@@ -260,9 +279,7 @@ func (r *paint) roundBlend(b image.Rectangle, rad float64, c color.RGBA, alpha f
 					r.blendAt(x, y, c, cov*alpha)
 				}
 			}
-			for x := max(xLeftEnd, r.dst.Rect.Min.X); x < min(xRightStart, r.dst.Rect.Max.X); x++ {
-				r.blendAt(x, y, c, alpha)
-			}
+			r.blendRunBut(y, xLeftEnd, xRightStart, c, lut, hole)
 			for x := max(xRightStart, r.dst.Rect.Min.X); x < min(b.Max.X, r.dst.Rect.Max.X); x++ {
 				if cov := clamp01(0.5 - rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)); cov > 0 {
 					r.blendAt(x, y, c, cov*alpha)
@@ -270,9 +287,57 @@ func (r *paint) roundBlend(b image.Rectangle, rad float64, c color.RGBA, alpha f
 			}
 			continue
 		}
-		for x := max(b.Min.X, r.dst.Rect.Min.X); x < min(b.Max.X, r.dst.Rect.Max.X); x++ {
-			r.blendAt(x, y, c, alpha)
-		}
+		r.blendRunBut(y, b.Min.X, b.Max.X, c, lut, hole)
+	}
+}
+
+// blendTable is what blendAt makes of each value of one channel, for each of R, G and B, at one color
+// and opacity; nil where the opacity covers whole (blendAt writes the color itself).
+type blendTable *[3][256]uint8
+
+// blendLUT works blendTable out with blendAt's own arithmetic, so a looked-up pixel is the same
+// byte blendAt would have written.
+func blendLUT(c color.RGBA, a float64) blendTable {
+	if a >= 1 || a <= 0 {
+		return nil
+	}
+	var t [3][256]uint8
+	for v := range 256 {
+		t[0][v] = uint8(float64(uint8(v))*(1-a) + float64(c.R)*a + 0.5)
+		t[1][v] = uint8(float64(uint8(v))*(1-a) + float64(c.G)*a + 0.5)
+		t[2][v] = uint8(float64(uint8(v))*(1-a) + float64(c.B)*a + 0.5)
+	}
+	return &t
+}
+
+// blendRunBut blends x0 up to x1 on row y as blendAt would at the opacity lut was made for (a nil lut:
+// covered whole, c itself), on the canvas only, leaving out the part inside hole.
+func (r *paint) blendRunBut(y, x0, x1 int, c color.RGBA, lut blendTable, hole image.Rectangle) {
+	if y < hole.Min.Y || y >= hole.Max.Y || hole.Min.X >= x1 || hole.Max.X <= x0 {
+		r.blendRun(y, x0, x1, c, lut)
+		return
+	}
+	r.blendRun(y, x0, hole.Min.X, c, lut)
+	r.blendRun(y, hole.Max.X, x1, c, lut)
+}
+
+func (r *paint) blendRun(y, x0, x1 int, c color.RGBA, lut blendTable) {
+	if lut == nil {
+		r.span(y, x0, x1, c)
+		return
+	}
+	if y < r.dst.Rect.Min.Y || y >= r.dst.Rect.Max.Y {
+		return
+	}
+	x0, x1 = max(x0, r.dst.Rect.Min.X), min(x1, r.dst.Rect.Max.X)
+	if x0 >= x1 {
+		return
+	}
+	row := r.dst.Pix[r.dst.PixOffset(x0, y):r.dst.PixOffset(x1, y)]
+	t := lut
+	for i := 0; i+3 < len(row); i += 4 {
+		p := row[i : i+4 : i+4]
+		p[0], p[1], p[2], p[3] = t[0][p[0]], t[1][p[1]], t[2][p[2]], 255
 	}
 }
 
