@@ -191,7 +191,8 @@ type roomFinger struct {
 	at     image.Point
 	down   bool
 	moved  bool
-	rim    bool // turning the dial
+	rim    bool    // turning the dial
+	frac   float64 // how far round the dial it is, 0 to 1
 	value  float64
 	adjust *dashboard.Adjust
 	sent   float64   // the level last sent while turning, so the room can be watched as it changes
@@ -225,7 +226,7 @@ func (d *Display) roomDown(x, y int) {
 		if frac, ok := s.rimAt(x, y, true); ok {
 			a := *s.big.Adjust
 			f.rim, f.adjust = true, &a
-			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
+			f.frac, f.value = frac, a.Snap(a.Min+frac*(a.Max-a.Min))
 		}
 	}
 	d.mu.Lock()
@@ -250,8 +251,14 @@ func (d *Display) roomMove(x, y int) {
 	var level float64
 	if f.rim && f.moved {
 		if frac, ok := s.rimAt(x, y, false); ok {
+			// The gap at the foot joins the dial's two ends, so a finger going on past one would come out at the
+			// other: a light turned up to full would go off, a player turned down would go to its loudest. It
+			// stays at the end it went past.
+			if math.Abs(frac-f.frac) > 0.5 {
+				frac = math.Round(f.frac)
+			}
 			a := f.adjust
-			f.value = a.Snap(a.Min + frac*(a.Max-a.Min))
+			f.frac, f.value = frac, a.Snap(a.Min+frac*(a.Max-a.Min))
 			d.dashAdjust = dashAdjusting{entity: a.Entity, value: f.value}
 			if now := time.Now(); a.Kind == "brightness" && (f.sentAt.IsZero() || f.value != f.sent) && now.Sub(f.sentAt) >= roomDialEvery {
 				f.sent, f.sentAt = f.value, now

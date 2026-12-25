@@ -369,6 +369,46 @@ func TestTheDialIgnoresAFingerInItsGap(t *testing.T) {
 	}
 }
 
+// A finger that goes on past an end of the dial, through the gap at the foot and up the other side, stays at
+// the end it went past, slowly or in one jump; coming back, it turns the dial again.
+func TestTheDialStaysAtTheEndItWasTurnedPast(t *testing.T) {
+	var sent []float64
+	was := roomSetLevel
+	roomSetLevel = func(_ dashboard.Adjust, v float64) { sent = append(sent, v) }
+	t.Cleanup(func() { roomSetLevel = was })
+	for _, c := range []struct {
+		name string
+		deg  []float64
+		want float64 // of the whole dial
+	}{
+		{"past full, slowly", []float64{130, 145, 160, 175, 185, 200, 215, 230}, 1},
+		{"past full, in one jump", []float64{140, 215}, 1},
+		{"past the start, slowly", []float64{-130, -145, -160, -175, -185, -200, -215, -230}, 0},
+		{"past the start, in one jump", []float64{-140, -215}, 0},
+		{"past full and back", []float64{130, 160, 200, 160, 120}, 0.9},
+	} {
+		d, _ := roomsRig(t)
+		at := func(deg float64) (int, int) {
+			a, rad := deg*math.Pi/180, float64(roomRimIn+roomRimOut)/2*roomsRad/240
+			return side/2 + int(rad*math.Sin(a)), side/2 - int(rad*math.Cos(a))
+		}
+		sent = nil
+		d.roomDown(at(c.deg[0]))
+		a := d.roomF.adjust
+		if a == nil {
+			t.Fatal("the big tile has no dial: the test proves nothing")
+		}
+		for _, deg := range c.deg[1:] {
+			d.roomMove(at(deg))
+		}
+		d.roomRelease(at(c.deg[len(c.deg)-1]))
+		want := a.Min + c.want*(a.Max-a.Min)
+		if len(sent) == 0 || math.Abs(sent[len(sent)-1]-want) > (a.Max-a.Min)*0.02 {
+			t.Errorf("%s: sent %v, want %v at the end", c.name, sent, want)
+		}
+	}
+}
+
 // A long name widens the big tile's zone over the inner edge of the ‹ › arrows; a tap there turns to
 // the next tile rather than toggling this one.
 func TestTheArrowsAreTappedBeforeALongBigTile(t *testing.T) {
