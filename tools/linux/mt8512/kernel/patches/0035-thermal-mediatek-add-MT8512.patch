@@ -17,7 +17,16 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  #include <linux/thermal.h>
  #include <linux/reset.h>
  #include <linux/types.h>
-@@ -168,6 +169,17 @@
+@@ -28,6 +29,8 @@
+ #define AUXADC_CON1_SET_V	0x008
+ #define AUXADC_CON1_CLR_V	0x00c
+ #define AUXADC_CON2_V		0x010
++#define AUXADC_MISC		0x094
++#define AUXADC_MISC_PDN_EN	BIT(14)
+ #define AUXADC_DATA(channel)	(0x14 + (channel) * 4)
+ 
+ #define APMIXED_SYS_TS_CON0	0x600
+@@ -168,6 +171,17 @@
  #define CALIB_BUF1_O_SLOPE_SIGN_V3(x)	(((x) >> 19) & 0x1)
  #define CALIB_BUF1_ID_V3(x)		(((x) >> 20) & 0x1)
  
@@ -35,7 +44,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  enum {
  	VTS1,
  	VTS2,
-@@ -296,6 +308,11 @@
+@@ -296,6 +310,11 @@
  #define MT8365_TS2 1
  #define MT8365_TS3 2
  
@@ -47,7 +56,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  struct mtk_thermal;
  
  struct thermal_bank_cfg {
-@@ -577,6 +594,35 @@
+@@ -577,6 +596,35 @@
  };
  
  /*
@@ -83,7 +92,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
   * The MT2712 thermal controller has one bank, which can read up to
   * four temperature sensors simultaneously. The MT2712 has a total of 4
   * temperature sensors.
-@@ -724,6 +770,30 @@
+@@ -724,6 +772,30 @@
  	return mt->degc_cali * 500 - tmp;
  }
  
@@ -114,7 +123,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  static int raw_to_mcelsius_v2(struct mtk_thermal *mt, int sensno, s32 raw)
  {
  	s32 format_1;
-@@ -901,8 +971,12 @@
+@@ -901,8 +973,12 @@
  	writel(TEMP_AHBPOLL_ADC_POLL_INTERVAL(768),
  	       controller_base + TEMP_AHBPOLL);
  
@@ -129,7 +138,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  
  	/* exceed this polling time, IRQ would be inserted */
  	writel(0xffffffff, controller_base + TEMP_AHBTO);
-@@ -1034,6 +1108,28 @@
+@@ -1034,6 +1110,28 @@
  	return 0;
  }
  
@@ -137,7 +146,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
 +					    size_t len)
 +{
 +	if (len < CALIB_MT8512_WORDS * sizeof(u32) ||
-+	    !CALIB_BUF1_VALID_MT8512(buf[1]))
++	    !CALIB_BUF1_VALID_MT8512(buf[1]) || buf[1] == ~0U)
 +		return -EINVAL;
 +
 +	mt->adc_ge = CALIB_BUF0_ADC_GE_MT8512(buf[0]);
@@ -158,7 +167,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  static int mtk_thermal_extract_efuse_v2(struct mtk_thermal *mt, u32 *buf)
  {
  	if (!CALIB_BUF1_VALID_V2(buf[1]))
-@@ -1108,7 +1204,10 @@
+@@ -1108,7 +1206,10 @@
  
  	switch (mt->conf->version) {
  	case MTK_THERMAL_V1:
@@ -170,7 +179,7 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  		break;
  	case MTK_THERMAL_V2:
  		ret = mtk_thermal_extract_efuse_v2(mt, buf);
-@@ -1160,6 +1259,10 @@
+@@ -1160,6 +1261,10 @@
  	{
  		.compatible = "mediatek,mt8365-thermal",
  		.data = (void *)&mt8365_thermal_data,
@@ -181,7 +190,19 @@ conversion follows the vendor driver's formula, so it reads what 4.9 reads.
  	}, {
  	},
  };
-@@ -1273,7 +1376,9 @@
+@@ -1268,12 +1373,21 @@
+ 		return ret;
+ 	}
+ 
++	/* This driver starts before the AUXADC's own, which powers it on */
++	if (mt->conf == &mt8512_thermal_data) {
++		writel(readl(auxadc_base + AUXADC_MISC) | AUXADC_MISC_PDN_EN,
++		       auxadc_base + AUXADC_MISC);
++		usleep_range(1000, 2000);
++	}
++
+ 	mtk_thermal_turn_on_buffer(mt, apmixed_base);
+ 
  	if (mt->conf->version != MTK_THERMAL_V1)
  		mtk_thermal_release_periodic_ts(mt, auxadc_base);
  
