@@ -182,8 +182,8 @@ fi
 PENDING=
 [ -n "$INSTALLED" ] && [ -d /tmp/install/lenovo ] && rm -rf $LOGDIR/lenovo-pending &&
 	cp -a /tmp/install/lenovo $LOGDIR/lenovo-pending && sync
-# The display's only unit-specific Lenovo file is the MT7668 Wi-Fi driver (an optional Bluetooth module
-# beside it) and the microphone converter's table; the pending marker is the Wi-Fi driver.
+# The unit's own Lenovo files are the MT7668 Wi-Fi driver, an optional Bluetooth module beside it, and the
+# tables of the microphones' converter and the amplifier; the pending marker is the Wi-Fi driver.
 MARK=modules/wlan_drv_gen4_mt7668.ko
 [ -s $LOGDIR/lenovo-pending/$MARK ] && PENDING=$LOGDIR/lenovo-pending
 [ -z "$PENDING" ] && [ -n "$INSTALLED" ] && [ -s /tmp/install/lenovo/$MARK ] && PENDING=/tmp/install/lenovo
