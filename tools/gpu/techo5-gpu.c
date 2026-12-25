@@ -48,7 +48,8 @@
 
 enum {
 	OP_HELLO = 1,
-	OP_DISPLAY_OPEN = 2,	// a[0..2] canvas w, h, rotated; fd: the canvas (w*h*4)
+	OP_DISPLAY_OPEN = 2,	// a[0..2] canvas w, h, rotated (bit 0; bit 1 with it: the panel is turned over, half a turn
+				// more, as the Lenovo Smart Display 8's); fd: the canvas (w*h*4)
 	OP_PRESENT = 3,		// draw the canvas; a[0] bit 0: measure it first, the reply's a[0] then being its
 				// brightest red, green or blue value plus 1; bit 1 (without bit 0): answer as soon
 				// as the canvas has been copied, which frees echod to draw the next frame while
@@ -327,6 +328,7 @@ static const char *fs_canvas =
 	TONE_GLSL
 	"void main() {\n"
 	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  if (rotated > 1.5) p = vec2(panelw, panelh) - p;\n"
 	"  vec2 c = rotated > 0.5 ? vec2(p.y, panelw - p.x) : p;\n"
 	"#ifdef OVER\n"
 	"  if (c.x < clip.x || c.y < clip.y || c.x >= clip.z || c.y >= clip.w) discard;\n"
@@ -358,11 +360,12 @@ static const char *fs_frame =
 	"uniform float panelw;\n"
 	"uniform float panelh;\n"
 	"uniform float bgra;\n"	// 1: the frame's bytes are B, G, R, A
+	"uniform float rotated;\n"	// above 1.5: the panel is turned over (half a turn more)
 	LIFT_GLSL
 	TONE_GLSL
 	"void main() {\n"
 	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
-	"  vec3 c = texture2D(frame, vec2(uv.x, 1.0 - uv.y)).rgb;\n"
+	"  vec3 c = texture2D(frame, rotated > 1.5 ? vec2(1.0 - uv.x, uv.y) : vec2(uv.x, 1.0 - uv.y)).rgb;\n"
 	"  vec3 v = bgra > 0.5 ? c.bgr : c;\n"
 	"#ifdef LIFT\n"
 	"  v = lift(v, p);\n"
@@ -847,7 +850,7 @@ static int display_open(struct req *r, int *fd, struct rep *out)
 				set_color(0, NULL);
 		}
 	}
-	g.cw = w, g.ch = h, g.rotated = r->a[2] & 1;
+	g.cw = w, g.ch = h, g.rotated = r->a[2] & 1 ? r->a[2] & 3 : 0;
 	if ((err = panel()))
 		return err;
 	if (g.fb >= 0 && !g.fb_test) {
@@ -945,6 +948,7 @@ static void panel_uniforms(GLuint prog)
 	glUniform1f(glGetUniformLocation(prog, "panelw"), g.pw);
 	glUniform1f(glGetUniformLocation(prog, "panelh"), g.ph);
 	glUniform1f(glGetUniformLocation(prog, "gain"), g.gain);
+	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
 	glUniform1f(glGetUniformLocation(prog, "flip"), g.fb >= 0);
 	glUniformMatrix3fv(glGetUniformLocation(prog, "ctm"), 1, GL_FALSE, g.ctm);
 }
@@ -1163,6 +1167,7 @@ static const char *fs_mm21 =
 	"}\n"
 	"void main() {\n"
 	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  if (rotated > 1.5) p = vec2(panelw, panelh) - p;\n"
 	"  vec2 c = rotated > 0.5 ? vec2(p.y, panelw - p.x) : p;\n"
 	"  if (c.x < dst.x || c.y < dst.y || c.x >= dst.z || c.y >= dst.w) {\n"
 	"    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
@@ -1343,6 +1348,7 @@ static const char *fs_nv12 =
 	TONE_GLSL
 	"void main() {\n"
 	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  if (rotated > 1.5) p = vec2(panelw, panelh) - p;\n"
 	"  vec2 c = rotated > 0.5 ? vec2(p.y, panelw - p.x) : p;\n"
 	"  if (c.x < dst.x || c.y < dst.y || c.x >= dst.z || c.y >= dst.w) {\n"
 	"    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
@@ -1819,6 +1825,7 @@ static const char *fs_pass_tail =
 static const char *fs_fx_tail =
 	"\nvoid main() {\n"
 	"  vec2 pp = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  if (rotated > 1.5) pp = vec2(panelw, panelh) - pp;\n"
 	"  vec2 c = rotated > 0.5 ? vec2(pp.y, panelw - pp.x) : pp;\n"
 	"  vec3 v = fx(c);\n"
 	"#ifdef LIFT\n"
@@ -1844,6 +1851,7 @@ static const char *vs_items_head =
 	"uniform vec4 p[32];\n"
 	"vec4 at(vec2 c) {\n"
 	"  vec2 pp = rotated > 0.5 ? vec2(panelw - c.y, c.x) : c;\n"
+	"  if (rotated > 1.5) pp = vec2(panelw, panelh) - pp;\n"
 	"  return vec4(2.0 * pp.x / panelw - 1.0, flip > 0.5 ? 2.0 * pp.y / panelh - 1.0 : 1.0 - 2.0 * pp.y / panelh, 0.0, 1.0);\n"
 	"}\n"
 	"#define VERTEX\n"

@@ -7,7 +7,7 @@
 # container builds those two tools first, with LLVM, and then the libraries with them and without
 # it. LLVM never leaves the container.
 #
-#   tools/linux/build-mesa.sh [arm|arm64] [--kbase] [--cross]
+#   tools/linux/build-mesa.sh [arm|arm64] [--kbase | --freedreno] [--cross]
 #
 # arm (the default) is the armv7 userspace every image runs, athena's on its 64-bit kernel too
 # (panfrost's ioctls are the same for a 32-bit caller); arm64 is for a 64-bit root filesystem. Runs
@@ -27,6 +27,10 @@
 # output is then bin/techo5-mesa-<arch>-kbase.tar.gz, so that it is never taken for the other: the
 # patches leave the DRM path as it was, but only the kbase path has been run with them.
 #
+# --freedreno builds freedreno instead of panfrost, for the Adreno 506 of the APQ8053 boards on
+# msm8953-mainline (the ThinkSmart View's, the Lenovo Smart Display 8's). The output is then
+# bin/techo5-mesa-<arch>-freedreno.tar.gz, so the Shows' build stays panfrost only.
+#
 # --cross builds for arm on an x86_64 machine with no emulation, ten minutes instead of an hour: an
 # x86_64 Alpine container with clang and lld (mesa-armv7-cross.ini), and an armv7 sysroot filled from
 # Alpine's armv7 packages, none of which is run. clang, unlike GCC, cannot turn NEON on for the one
@@ -34,15 +38,19 @@
 # has it.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-ARCH=arm KBASE= CROSS=
+ARCH=arm KBASE= FREEDRENO= CROSS=
 for arg in "$@"; do
 	case "$arg" in
 	arm|arm64) ARCH=$arg;;
 	--kbase) KBASE=1;;
+	--freedreno) FREEDRENO=1;;
 	--cross) CROSS=1;;
-	*) echo "usage: $0 [arm|arm64] [--kbase] [--cross]" >&2; exit 1;;
+	*) echo "usage: $0 [arm|arm64] [--kbase | --freedreno] [--cross]" >&2; exit 1;;
 	esac
 done
+[ -n "$KBASE" ] && [ -n "$FREEDRENO" ] && { echo "$0: --kbase is panfrost's, not freedreno's" >&2; exit 1; }
+DRIVERS=panfrost
+[ -n "$FREEDRENO" ] && DRIVERS=freedreno
 case "$ARCH" in
 arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.24;;
 arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.24;;
@@ -51,13 +59,13 @@ if [ -n "$CROSS" ]; then
 	[ "$ARCH" = arm ] || { echo "$0: --cross builds arm only" >&2; exit 1; }
 	PLATFORM=linux/amd64 IMAGE=docker.io/amd64/alpine:3.24
 fi
-OUT=techo5-mesa-$ARCH${KBASE:+-kbase}.tar.gz
+OUT=techo5-mesa-$ARCH${KBASE:+-kbase}${FREEDRENO:+-freedreno}.tar.gz
 # The architecture's own Alpine image: a plain alpine tag pulled for one platform would stand in for
 # the other, and the build would come out for the wrong one.
 VERSION=26.1.6
 SHA512=6746b73f5b87e8ff3723eee586b4b5f033dbe6d13cd0309d743b7fa484c350268859ec8ff21aadcbca7a04070cdaa7828146dd28dde4b1935bb879891d687f0b
 mkdir -p "$ROOT/bin"
-docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512" -e ARCH="$ARCH" -e KBASE="$KBASE" \
+docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512" -e ARCH="$ARCH" -e KBASE="$KBASE" -e DRIVERS="$DRIVERS" \
 	-e CROSS="$CROSS" -e OUT="$OUT" -v "$ROOT/bin:/out" -v "$ROOT/tools/linux/patches/mesa:/patches:ro" \
 	-v "$ROOT/tools/linux/mesa-armv7-cross.ini:/cross.ini:ro" "$IMAGE" sh -ec '
 	apk add -q --no-cache build-base meson samurai pkgconf python3 py3-mako py3-yaml py3-packaging \
@@ -101,7 +109,7 @@ docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512"
 	# (A cross build looks for its libraries under /sysroot, where it is not.)
 	mkdir -p /tmp/hidden && mv /usr/lib/pkgconfig/SPIRV-Tools*.pc /tmp/hidden/
 	meson setup build $CROSS_FILE --prefix=/usr --buildtype=release -Db_ndebug=true \
-		-Dgallium-drivers=panfrost -Dvulkan-drivers= -Dllvm=disabled -Dplatforms= \
+		-Dgallium-drivers=$DRIVERS -Dvulkan-drivers= -Dllvm=disabled -Dplatforms= \
 		-Degl=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true -Dglx=disabled -Dgbm=enabled \
 		-Dmesa-clc=system -Dprecomp-compiler=system \
 		-Dvalgrind=disabled -Dlibunwind=disabled -Dzstd=enabled \
