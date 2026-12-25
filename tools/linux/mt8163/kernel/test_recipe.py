@@ -238,13 +238,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 95, (
-        "Expected 95 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0135 for checkers, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
+    assert len(patches) == 96, (
+        "Expected 96 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers, 0136 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 79) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0140"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3335,6 +3335,119 @@ def test_crown_patches(ktree: Path) -> None:
     print("PASS: crown's own patch list applies, with the microphone and display start fixes")
 
 
+CROWN_TOUCH_C = r"""
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef unsigned int u32;
+enum { ABS_X, ABS_Y, ABS_PRESSURE, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE, ABS_CNT };
+#define swap(a, b) do { __typeof__(a) t_ = (a); (a) = (b); (b) = t_; } while (0)
+#define dev_warn(d, ...) ((void)(d), printf("WARN " __VA_ARGS__))
+#define dev_info(d, ...) ((void)(d), printf("INFO " __VA_ARGS__))
+#define test_bit(n, p) ((void)(p), (n) == ABS_MT_POSITION_X || (n) == ABS_MT_POSITION_Y)
+struct device { struct device *parent; };
+struct input_absinfo { int minimum, maximum, fuzz; };
+struct input_dev { struct device dev; struct input_absinfo absinfo_[ABS_CNT], *absinfo; int absbit; };
+struct touchscreen_properties { unsigned int max_x, max_y; bool invert_x, invert_y, swap_x_y; };
+struct regmap { unsigned int vendor, firmware; int error; };
+struct edt_ft5x06_ts_data { struct input_dev *input; struct touchscreen_properties prop; struct regmap *regmap; };
+static int input_abs_get_min(struct input_dev *d, int a) { return d->absinfo[a].minimum; }
+static int input_abs_get_max(struct input_dev *d, int a) { return d->absinfo[a].maximum; }
+static int input_abs_get_fuzz(struct input_dev *d, int a) { return d->absinfo[a].fuzz; }
+static void input_alloc_absinfo(struct input_dev *d) { d->absinfo = d->absinfo_; }
+static const struct { const char *name; u32 val; } dt[] = { DT_PROPS };
+static bool device_property_read_bool(struct device *d, const char *n)
+{ for (size_t i = 0; i < sizeof(dt) / sizeof(*dt); i++) if (!strcmp(dt[i].name, n)) return true; return false; }
+static int device_property_read_u32(struct device *d, const char *n, u32 *v)
+{ for (size_t i = 0; i < sizeof(dt) / sizeof(*dt); i++) if (!strcmp(dt[i].name, n)) { *v = dt[i].val; return 0; } return -EINVAL; }
+static int regmap_read(struct regmap *m, unsigned int reg, unsigned int *v)
+{ if (m->error) return m->error; if (reg != 0xA8 && reg != 0xA6) abort(); *v = reg == 0xA8 ? m->vendor : m->firmware; return 0; }
+KERNEL_CODE
+int main(int argc, char **argv)
+{
+	struct regmap map = { strtoul(argv[1], 0, 0), strtoul(argv[2], 0, 0), atoi(argv[3]) };
+	struct input_dev in = { .absinfo = in.absinfo_ };
+	struct edt_ft5x06_ts_data ts = { .input = &in, .regmap = &map };
+	unsigned int x, y;
+
+	in.dev.parent = &in.dev;
+	in.absinfo_[ABS_MT_POSITION_X].maximum = in.absinfo_[ABS_MT_POSITION_Y].maximum = 64 * 10 - 1;
+	touchscreen_parse_properties(&in, true, &ts.prop);
+	edt_ft5x06_ts_axes_by_firmware(&in.dev, &ts);
+	printf("RANGE %d %d %d %d\n", in.absinfo[ABS_MT_POSITION_X].minimum, in.absinfo[ABS_MT_POSITION_X].maximum,
+	       in.absinfo[ABS_MT_POSITION_Y].minimum, in.absinfo[ABS_MT_POSITION_Y].maximum);
+	while (scanf("%u %u", &x, &y) == 2) {
+		touchscreen_apply_prop_to_x_y(&ts.prop, &x, &y);
+		printf("%d %d\n", (int)x, (int)y);
+	}
+	return 0;
+}
+"""
+
+
+def test_crown_touch_axes(ktree: Path, patched: Path) -> None:
+    """crown: the kernel's own touch code (touchscreen.c and 0136), built with crown's device tree values, gives what
+    Amazon's 4.9 driver gives, for both touch firmwares, over the whole glass and at the corners the owner tapped."""
+    ts_c = (ktree / "drivers/input/touchscreen.c").read_text()
+    edt = (patched / "drivers/input/touchscreen/edt-ft5x06.c").read_text()
+    probe = c_function(edt, "edt_ft5x06_ts_probe")
+    order = ["edt_ft5x06_ts_identify(client, tsdata)", "touchscreen_parse_properties(input, true, &tsdata->prop);",
+             "edt_ft5x06_ts_axes_by_firmware(&client->dev, tsdata);", "devm_request_threaded_irq("]
+    assert [probe.count(o) for o in order] == [1] * 4 and sorted(order, key=probe.index) == order
+
+    node = (HERE / "dts" / "mt8163-amazon-crown.dtsi").read_text().split("touchscreen@38 {", 1)[1].split("};", 1)[0]
+    node = re.sub(r"/\*.*?\*/", "", node, flags=re.S)
+    props = re.findall(r"^\s*((?:touchscreen-|amzn,)[\w,-]+)(?:\s*=\s*<(\d+)>)?;", node, re.M)
+    assert sorted(n for n, _ in props) == ["amzn,axes-by-firmware", "touchscreen-inverted-y", "touchscreen-size-x",
+                                           "touchscreen-size-y", "touchscreen-swapped-x-y"], props
+
+    code = ts_c[ts_c.index("static bool touchscreen_get_prop_u32("):ts_c.index("/**\n * touchscreen_set_mt_pos")]
+    code = code.replace("EXPORT_SYMBOL(touchscreen_parse_properties);", "")
+    code += c_function(edt, "edt_ft5x06_ts_axes_by_firmware")
+    src = CROWN_TOUCH_C.replace("DT_PROPS", ", ".join('{ "%s", %s }' % (n, v or "1") for n, v in props))
+    src = src.replace("KERNEL_CODE", code)
+
+    def amazon(vendor: int, firmware: int, x: int, y: int) -> tuple[int, int]:  # FT5526/focaltech_core.c, 4.9
+        if firmware == 0x05 and vendor == 0x43:
+            return 800 - x, y
+        return 800 - y, x
+
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "t.c").write_text(src)
+        r = subprocess.run(["cc", "-O1", "-Wall", "-Werror", "-Wno-unused-parameter", "-o", td + "/t", td + "/t.c"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+
+        def run(vendor: int, firmware: int, points: list, error: int = 0) -> tuple[str, list]:
+            r = subprocess.run([td + "/t", hex(vendor), hex(firmware), str(error)], capture_output=True, text=True,
+                               check=True, input="".join("%d %d\n" % p for p in points))
+            said, rng, *out = r.stdout.splitlines()
+            assert rng == "RANGE 0 800 0 1280", rng  # what Amazon's driver tells the daemon, both ends included
+            return said, [tuple(map(int, o.split())) for o in out]
+
+        turned = [(x, y) for x in range(0, 1281, 20) for y in range(0, 801, 20)]
+        plain = [(y, x) for x, y in turned]
+        for vendor, firmware, points, says in ((0x43, 0x71, turned, "turned"), (0x43, 0x05, plain, "mirrored"),
+                                               (0x51, 0x05, turned, "turned"), (0x51, 0x10, turned, "turned")):
+            said, got = run(vendor, firmware, points)
+            assert got == [amazon(vendor, firmware, *p) for p in points], (vendor, firmware)
+            assert said == f"INFO touch vendor 0x{vendor:02x} firmware 0x{firmware:02x}: axes {says}", said
+        # registers that can't be read: a warning, and the axes of the device tree
+        said, got = run(0x43, 0x05, turned, error=-5)
+        assert said.startswith("WARN ") and got == [amazon(0x43, 0x71, *p) for p in turned]
+
+        # round 4 on the Main Bedroom Show 8, 2026-12-25: top left, top right, bottom right, bottom left. The daemon
+        # turns the panel's axes into the picture: across = y, down = 800 - x. The raw values are worked back from
+        # its log; the third tap's 1240 is assumed, it was past the end of the range 6.18 had then.
+        _, got = run(0x43, 0x71, [(55, 35), (1225, 54), (1240, 761), (47, 761)])
+        assert got[1] == (746, 1225), got
+        corners = [("right" if y > 640 else "left", "bottom" if 800 - x > 400 else "top") for x, y in got]
+        assert corners == [("left", "top"), ("right", "top"), ("right", "bottom"), ("left", "bottom")], got
+    print("PASS: crown touch: the axes of Amazon's driver for both touch firmwares, checked with the kernel's own code")
+
+
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
     -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
@@ -3348,6 +3461,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
         for num in ("0130-", "0131-", "0133-", "0134-"):
             want = has or (board == "crown" and num != "0130-")
             assert any(n.startswith(num) for n in got.stdout.split()) == want, (num, board, diag, got.stdout)
+        # the touch axes are crown's alone
+        assert any(n.startswith("0136-") for n in got.stdout.split()) == (board == "crown"), (board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
     probe = c_function(src, "rt5616_i2c_probe")
@@ -3566,7 +3681,7 @@ def test_pin_report(patched: Path) -> None:
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         for b in ("checkers", "crown"):
             assert ("mt8163-trial-%s.config" % b in got) == (board == b), (board, got)
-        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134"}}.get(board, set())
+        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136"}}.get(board, set())
         assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
@@ -3637,6 +3752,7 @@ def main() -> int:
         test_show_amp(ktree, patched)
         test_checkers_lineout(ktree, patched)
         test_crown_patches(ktree)
+        test_crown_touch_axes(ktree, patched)
         test_checkers_trial_patches(ktree)
         test_checkers_mute_latch(ktree, patched)
         test_checkers_display_start(ktree, patched)

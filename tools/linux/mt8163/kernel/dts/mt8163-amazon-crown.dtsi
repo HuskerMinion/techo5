@@ -476,8 +476,16 @@
 		/* As Amazon's fts driver: VMCH at 3.0 V. VGP1 is the generic touch node's and stays on, below. */
 		vcc-supply = <&mt6323_vmch_reg>;
 		iovcc-supply = <&mt6323_vio18_reg>;
-		touchscreen-size-x = <800>;
-		touchscreen-size-y = <1280>;
+		/*
+		 * The controller reports the 800x1280 panel turned a quarter. As Amazon's driver: panel
+		 * x = 800 - raw y, panel y = raw x, with both ends in the range (0 to 800, 0 to 1280). The
+		 * sizes are the raw axes. One touch firmware is not turned: the driver looks for it.
+		 */
+		touchscreen-size-x = <1281>;
+		touchscreen-size-y = <801>;
+		touchscreen-inverted-y;
+		touchscreen-swapped-x-y;
+		amzn,axes-by-firmware;
 	};
 
 	tmp103_0: tmp103@71 {
