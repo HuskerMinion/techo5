@@ -160,6 +160,12 @@ var nodes = []string{"/dev/camera-isp", "/dev/kd_camera_hw", "/dev/ion", "/proc/
 // variable so that a test off the device can stand in an unmuted one.
 var muteSwitch = privacy.Microphone
 
+// notSetUp is a board with the camera nodes and a sensor nothing here knows how to drive: it is never
+// started, whatever the mute says (ivy.go).
+var notSetUp bool
+
+var errNotSetUp = errors.New("the camera on this device is not supported yet")
+
 // Available reports whether this device has the camera nodes.
 func Available() bool {
 	if is, there := v4l2Board(); is {
@@ -216,6 +222,9 @@ func (c *Camera) wanted(now time.Time) bool {
 func (c *Camera) acquire(fast bool) (release func(), err error) {
 	if !Available() {
 		return nil, errors.New("no camera on this device")
+	}
+	if notSetUp {
+		return nil, errNotSetUp
 	}
 	m, err := muteSwitch()
 	if err != nil {
