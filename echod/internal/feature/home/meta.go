@@ -194,11 +194,11 @@ func (f *Feature) refreshMeta(ctx context.Context) {
 			next.st = st
 		}
 	}
-	// The song: what the station says in its own stream first, the way radio players show it, then
-	// what its service says.
+	// The song: what the station says in its own stream first (its words between songs too, as RDS
+	// radio text), the way radio players show it, then what its service says.
 	if song, ok := radiometa.FromStreamTitle(mediaSong(), station); ok {
 		next.now = song
-		next.st.Music = true
+		next.st.Music = next.st.Music || song.Artist != ""
 	} else if next.st.ID == "" {
 		next.now = radiometa.Now{}
 	} else if now, err := radiometa.Playing(ctx, next.st); err != nil {

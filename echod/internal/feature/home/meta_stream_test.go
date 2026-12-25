@@ -9,7 +9,7 @@ import (
 )
 
 // A station that names its songs in its own stream has them shown, though its service knows nothing of
-// it; a title that is no song (its name, a slogan) shows none.
+// it; words that are no song (a slogan) show as a line alone, and its bare name as nothing.
 func TestAStationsSongComesFromItsStream(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	setMetaMedia(t, func() (bool, bool) { return true, false }, func() bool { return true })
@@ -36,7 +36,13 @@ func TestAStationsSongComesFromItsStream(t *testing.T) {
 
 	song = "ESKA Warszawa - Hity na czasie"
 	f.refreshMeta(context.Background())
+	if r := f.Radio(); r.Artist != "" || r.Title != "Hity na czasie" {
+		t.Errorf("Radio() = artist %q, title %q for the station's slogan, want it alone", r.Artist, r.Title)
+	}
+
+	song = "ESKA Warszawa"
+	f.refreshMeta(context.Background())
 	if r := f.Radio(); r.Artist != "" || r.Title != "" {
-		t.Errorf("Radio() = artist %q, title %q for the station's own name, want none", r.Artist, r.Title)
+		t.Errorf("Radio() = artist %q, title %q for the station's bare name, want none", r.Artist, r.Title)
 	}
 }
