@@ -1629,6 +1629,15 @@ func (d *Display) sheetSwipe(g touch.Gesture) {
 	if g.Kind == touch.SwipeDown {
 		by = -by
 	}
+	d.mu.Lock()
+	opener, picking := image.Pt(g.X, g.Y) == d.openedBy, d.picker != ""
+	d.mu.Unlock()
+	if opener {
+		return
+	}
+	if picking && d.kinFollow(&d.pickScroll, d.pickLimit, by) || !picking && d.kinFollow(&d.cardScroll, d.cardLimit, by) {
+		return
+	}
 	cardMax, pickMax := d.r.scrollLimits()
 	d.mu.Lock()
 	defer d.mu.Unlock()

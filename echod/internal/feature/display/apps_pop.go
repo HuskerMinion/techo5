@@ -55,6 +55,9 @@ func (d *Display) appsPopGesture(g touch.Gesture) {
 		if g.Kind == touch.SwipeDown {
 			by = -by
 		}
+		if d.kinFollow(&d.pickScroll, d.pickLimit, by) {
+			return
+		}
 		_, pickMax := d.r.scrollLimits()
 		d.mu.Lock()
 		d.pickScroll = min(max(d.pickScroll+by, 0), pickMax)

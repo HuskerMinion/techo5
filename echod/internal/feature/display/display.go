@@ -124,6 +124,9 @@ const (
 )
 
 type Display struct {
+	// kin is the list a finger scrolls exactly and the one it threw (kinetic.go).
+	kin kinetic
+
 	boost boost // the cores held while the screen is in use (boost.go)
 
 	// camButtons is the camera page's action buttons between taps: the one armed (camera_buttons.go).
@@ -752,6 +755,7 @@ func build() *Display {
 	// between a band's page and a tall one, and what a finger does is kept apart from that change
 	// (touchHeld, portrait_panel.go). On every other device touchHeld gives back the function it got.
 	touch.Get().Gestures.Listen(touchHeld(d.gesture))
+	d.startKinetic()
 	touch.Get().Contacts.Listen(touchHeld(d.panelContact))
 	touch.Get().Landed.Listen(touchHeld(d.fingerLanded))
 	touch.Get().Down.Listen(touchHeld(d.fingerDown))
@@ -1579,6 +1583,9 @@ func (d *Display) gesture(g touch.Gesture) {
 	// light does anything, since nobody can see what they are pressing on a screen this dim.
 	if d.longerTap(g) {
 		return
+	}
+	if g.Kind == touch.Tap && d.kinCaughtTap() {
+		return // the finger caught a thrown list: that is all it did
 	}
 	holding := addonHoldingNow()
 	d.mu.Lock()

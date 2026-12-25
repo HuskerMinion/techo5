@@ -90,6 +90,9 @@ type Gesture struct {
 	// Moved is a Hold that follow mode reported because the finger moved (SetFollow), not one that
 	// stayed put for holdAfter: a page that opens something on a long press tells the two apart by it.
 	Moved bool
+	// Speed is, on a Release, how fast the finger was going up as it lifted, in frame pixels a second
+	// (down is negative; 0 for one that stopped first), so a page it dragged can carry on.
+	Speed float64
 }
 
 // Point is a place in the screen's frame.
@@ -135,6 +138,10 @@ type Screen struct {
 	// the finger; what the finger did still comes as a gesture.
 	Landed hook.Hook[Point]
 
+	// Scrolls fires the exact travel of a finger going up or down, and its speed as it lifts (Scroll),
+	// on the reader's goroutine: listeners must not block.
+	Scrolls hook.Hook[Scroll]
+
 	dev  *input.Device
 	rawW int // panel x range, exclusive
 	rawH int // panel y range, exclusive
@@ -144,6 +151,7 @@ type Screen struct {
 	follow bool    // every moving finger is followed (Hold, Drag, Release) rather than swiped
 	holds  bool    // holds are reported on a device without holdGestures (SetHolds)
 	cur    *finger // the finger down now, for Unfollow
+	landed int     // fingers that have landed, for Scroll.Finger
 }
 
 // SetHolds reports holds on a device that otherwise does not (holdGestures): a finger that stays put
@@ -229,10 +237,12 @@ type finger struct {
 	axis         axis // the direction it settled on (settle)
 	swiped       bool // a notch went out, so this is not a tap
 	seenX, seenY bool
-	held         bool        // it became a hold: Drag and Release follow
-	unfollowed   bool        // handed back to swipes (Unfollow): follow mode does not take it again
-	holdTimer    *time.Timer // pending hold, stopped by movement or a lift
-	wandered     bool        // it went further than a tap moves (tapMove), so its lift is no tap
+	held         bool           // it became a hold: Drag and Release follow
+	unfollowed   bool           // handed back to swipes (Unfollow): follow mode does not take it again
+	holdTimer    *time.Timer    // pending hold, stopped by movement or a lift
+	wandered     bool           // it went further than a tap moves (tapMove), so its lift is no tap
+	seq          int            // which finger this is, for Scroll.Finger
+	samples      []scrollSample // its last travel up or down, for the speed it lifts at
 }
 
 // axis is the direction a finger settled on.
@@ -308,6 +318,10 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 	}
 	startFollow := func(sl int, track int32, cid int, rx int, seenX bool, ry int, seenY bool) {
 		f = &finger{slot: sl, contactID: cid, id: track, at: time.Now(), sx: -1, x: rx, seenX: seenX, y: ry, seenY: seenY}
+		s.mu.Lock()
+		s.landed++
+		f.seq = s.landed
+		s.mu.Unlock()
 		s.following(f)
 		if s.holding() {
 			nf := f
@@ -753,6 +767,8 @@ func (s *Screen) moved(f *finger) {
 	s.mu.Lock()
 	if f.held {
 		x, y := s.landscape(f.x, f.y)
+		_, y0 := s.landscape(f.sx, f.sy)
+		f.sample(time.Now(), y0-y)
 		s.mu.Unlock()
 		s.Gestures.Emit(Gesture{Kind: Drag, X: x, Y: y})
 		return
@@ -795,8 +811,13 @@ func (s *Screen) moved(f *finger) {
 	if ups+downs > 0 {
 		f.swiped = true
 	}
+	travel := y0 - y1
+	f.sample(time.Now(), travel)
+	seq := f.seq
 	x, y := s.landscape(f.sx, f.sy)
 	s.mu.Unlock()
+	// The travel goes out before the notches, so a list that takes the finger by a notch has it.
+	s.Scrolls.Emit(Scroll{Finger: seq, Travel: travel})
 	for range ups {
 		s.Gestures.Emit(Gesture{Kind: SwipeUp, X: x, Y: y})
 	}
@@ -815,10 +836,20 @@ func (s *Screen) lift(f *finger) {
 	}
 	s.mu.Lock()
 	isHold := f.held
+	speed := 0.0
+	if isHold {
+		_, y0 := s.landscape(f.sx, f.sy)
+		_, y1 := s.landscape(f.x, f.y)
+		now := time.Now()
+		if last := len(f.samples) - 1; last < 0 || f.samples[last].travel != y0-y1 {
+			f.sample(now, y0-y1)
+		}
+		speed = liftSpeed(f.samples, now)
+	}
 	s.mu.Unlock()
 	if isHold {
 		x, y := s.landscape(f.x, f.y)
-		s.Gestures.Emit(Gesture{Kind: Release, X: x, Y: y})
+		s.Gestures.Emit(Gesture{Kind: Release, X: x, Y: y, Speed: speed})
 		return
 	}
 	x0, y0 := s.landscape(f.sx, f.sy)
@@ -828,7 +859,19 @@ func (s *Screen) lift(f *finger) {
 	s.mu.Lock()
 	settle(f, dx, dy)
 	sideways := f.axis == horizontal || f.axis == slanted
+	upDown := f.axis == vertical
+	speed, seq := 0.0, f.seq
+	if upDown {
+		now := time.Now()
+		if last := len(f.samples) - 1; last < 0 || f.samples[last].travel != -dy {
+			f.sample(now, -dy)
+		}
+		speed = liftSpeed(f.samples, now)
+	}
 	s.mu.Unlock()
+	if upDown {
+		s.Scrolls.Emit(Scroll{Finger: seq, Travel: -dy, Done: true, Velocity: speed})
+	}
 	held := time.Since(f.at)
 	switch {
 	// A finger that stayed put is a tap. tapHold only disqualifies one where a hold means something

@@ -452,7 +452,11 @@ func (d *Display) dashGesture(g touch.Gesture) {
 			case tess:
 				d.tessRelease(g.X, g.Y)
 			default:
+				d.mu.Lock()
+				dr := d.dashDrag
+				d.mu.Unlock()
 				d.drawnRelease(g.X, g.Y)
+				d.drawnThrow(dr, g.Speed)
 			}
 		case edgeLeft:
 			if g.X-start.X > far {
