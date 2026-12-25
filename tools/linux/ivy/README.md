@@ -9,9 +9,9 @@ own stock 4.4.95 kernel, which stays in `boot_a`.
 Status: brought up on one unit, by hand. There is no installer, and no release carries an image or a
 root filesystem for it, so it is not updated by itself.
 
-| Works | Does not |
-| --- | --- |
-| screen, touch, Wi-Fi, speaker, both microphones and wake words, volume keys, microphone switch, Home Assistant | camera (refused by name), Bluetooth |
+Works: screen, touch, Wi-Fi, speaker, both microphones, wake words and echo cancellation, volume keys,
+microphone switch, camera with its shutter (Home Assistant's picture and the network stream), Bluetooth with a
+phone playing to it, Home Assistant.
 
 ## How it boots
 
@@ -24,7 +24,8 @@ A/B record and rescue, and all of that holds here with `board=ivy`. What differs
   start: the microphones' converter before it opens the capture (`mic/ivy_adc.go`), and the amplifier
   once the stream runs, since it needs the clock (`speaker/ivy_amp.go`). The amplifier forgets its
   setup when the power goes, and is silent without it.
-- **The pins.** The microphone switch is read from the pin table (`layout.IvyMicPin`) and never driven.
+- **The pins.** The microphone switch and the camera's shutter are read from the pin table
+  (`layout.IvyMicPin`, `layout.IvyShutterPin`) and never driven.
 
 ## The unit's own files
 
@@ -34,7 +35,7 @@ anything is written. They are Lenovo's: never in this repository, and never in a
 | File | From |
 | --- | --- |
 | `modules/wlan_drv_gen4_mt7668.ko` | the Wi-Fi driver, in stock `system_a` |
-| `modules/btmtksdio.ko` | its Bluetooth half, optional; not tried on this display |
+| `modules/btmtksdio.ko` | its Bluetooth half, optional: without it there is no Bluetooth |
 | `mic_init.bin` | the factory test app in the same `system_a`, through `factory-tables.py` (43 register writes) |
 | `amp_hiz.bin`, `amp_init.bin` | the same app and script (28 and 1667 register writes) |
 
@@ -42,14 +43,39 @@ The Smart Clock's amplifier is wired differently, so its tables must not be used
 
 The Wi-Fi firmware and `mixer_paths_0.xml` stay on `vendor_a`, mounted read-only as they are.
 
+## Bluetooth
+
+Lenovo's kernel has no Bluetooth stack, so it comes as modules, as on the Smart Clock, but built for this
+kernel: the clock's do not fit. `build-bt-modules.sh` builds `bluetooth.ko`, `hci_vhci.ko` and `rfcomm.ko` from
+CIP's 4.4 Bluetooth code, and fails unless every symbol has the version the unit's own kernel has.
+
+```
+build-bt-modules.sh <Kernel_image.tar.gz> <stock boot_a> unit
+```
+
+It is not all in this repository. What it needs besides:
+
+| What | Where from |
+| --- | --- |
+| kernel source | `Kernel_image.tar.gz` in Lenovo's open source bundle for the CD-17302F (`CD-17302F_opensource_15.42.1`) |
+| kernel configuration and symbol versions | read from the unit's own `boot_a` by `kernel-info.py`; not kept here |
+| `btmtksdio.ko` and the Wi-Fi driver | the unit's own, from `unit-files.sh`; Lenovo's builds, not rebuilt |
+| Bluetooth code | CIP `v4.4.302-cip116` from kernel.org, by commit |
+| compiler | Ubuntu's `gcc-aarch64-linux-gnu` 15.2.0-16ubuntu1; another gives other bytes, and was not tried |
+
+The modules load behind a marker (`t5_bt_guard` in `../techo5-lib.sh`): `/data/techo5-linux/bluetooth-loading`
+is written before the first one and removed once the daemon has run five minutes. A start that finds an earlier start's
+marker, after a crash or a power cut in those minutes, goes without Bluetooth, and the start after it tries again.
+
 ## Building
 
 On Linux or in WSL, with the Smart Clock's inputs (`tools/fetch-inputs.py --device show` and
 `../sparrow/build-inputs.sh`):
 
 ```
-ECHOD=<echod built for arm> rootfs-from-release.sh <release rootfs.tar.gz> ivy-rootfs.tar.gz
 unit-files.sh <stock system_a> unit
+build-bt-modules.sh <Kernel_image.tar.gz> <stock boot_a> unit    # optional: Bluetooth
+ECHOD=<echod built for arm> rootfs-from-release.sh <release rootfs.tar.gz> ivy-rootfs.tar.gz
 vbmeta-linear.py <stock vbmeta_a> vbmeta_a.linear.bin
 mkstore.sh -r ivy-rootfs.tar.gz -u unit -k none -V vbmeta_a.linear.bin -o system_a.img
 ```
