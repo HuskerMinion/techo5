@@ -33,18 +33,19 @@ func Shown(a Addon, v Version) string {
 		Ports                     []Port
 		Root                      bool
 		MemoryMB, DiskMB          int
-		TmpMB                     int                  `json:",omitempty"`
-		Files                     map[string][]FilePin `json:",omitempty"`
-		API                       int                  `json:",omitempty"`
-		Capabilities              []string             `json:",omitempty"`
-		Commands                  []string             `json:",omitempty"`
-		Entities                  []string             `json:",omitempty"`
-		HARead                    []string             `json:",omitempty"`
-		HACall                    []string             `json:",omitempty"`
-		Drawer                    *bool                `json:",omitempty"`
-		Assistant                 *addonapi.Assistant  `json:",omitempty"`
+		TmpMB                     int                   `json:",omitempty"`
+		Files                     map[string][]FilePin  `json:",omitempty"`
+		API                       int                   `json:",omitempty"`
+		Capabilities              []string              `json:",omitempty"`
+		Commands                  []string              `json:",omitempty"`
+		Entities                  []string              `json:",omitempty"`
+		HARead                    []string              `json:",omitempty"`
+		HACall                    []string              `json:",omitempty"`
+		Drawer                    *bool                 `json:",omitempty"`
+		Assistant                 *addonapi.Assistant   `json:",omitempty"`
+		Libraries                 []addonapi.LibraryUse `json:",omitempty"`
 	}{a.ID, a.Name, a.Author, v.Version, v.Ports, v.Root, v.MemoryMB, v.DiskMB, v.TmpMB, files, v.API, v.Capabilities,
-		v.Commands, v.Entities, v.HARead, v.HACall, v.Drawer, v.Assistant})
+		v.Commands, v.Entities, v.HARead, v.HACall, v.Drawer, v.Assistant, v.Libraries})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:16])
 }

@@ -425,6 +425,7 @@ func TestShownCoversTheAPI(t *testing.T) {
 		"cap":     func(v *Version) { v.Capabilities = append(v.Capabilities, "sound") },
 		"command": func(v *Version) { v.Commands = append(v.Commands, "back") },
 		"entity":  func(v *Version) { v.Entities = append(v.Entities, "switch.x") },
+		"library": func(v *Version) { v.Libraries = append(v.Libraries, addonapi.LibraryUse{ID: "books", For: "reading"}) },
 	} {
 		w := mealsVersion("0.1.0")
 		change(&w)
