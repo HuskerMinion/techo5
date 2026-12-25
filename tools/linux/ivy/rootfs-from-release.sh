@@ -7,8 +7,10 @@
 # The display runs the Show's daemon, so the release's arm root filesystem is the display's but for
 # overlay/ (etc/techo5/device.conf, T5_BOARD=ivy, which mkstore.sh and slotctl check) laid over it,
 # busybox-extras (udhcpd, for the setup hotspot) added with apk, the daemon given in ECHOD where the
-# release's does not know this board yet, and Bluetooth modules when there are any for its kernel in
-# build/sparrow-bt-modules (or -b <dir>); without them the display runs without Bluetooth.
+# release's does not know this board yet, this tree's boot scripts, slotctl, bootctl and techo5-lib.sh (they go
+# together, and a release's may not have the guard its Bluetooth modules load behind), and Bluetooth modules when there are any for its kernel in
+# build/ivy-bt-modules (build-bt-modules.sh here, or -b <dir>); without them the display runs without
+# Bluetooth.
 # Nothing else in it changes. Linux (WSL) with what mkstore.sh needs: qemu-user-static + binfmt for arm,
 # Alpine's static apk (inputs/apk.static, tools/fetch-inputs.py), uidmap; network for apk.
 set -euo pipefail
@@ -16,7 +18,7 @@ umask 022
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 INPUTS=$(cd "$HERE/../../.." && pwd)/inputs
-BTMODS=$(cd "$HERE/../../.." && pwd)/build/sparrow-bt-modules
+BTMODS=$(cd "$HERE/../../.." && pwd)/build/ivy-bt-modules
 INNER=
 args=()
 while [ $# -gt 0 ]; do
@@ -27,7 +29,7 @@ while [ $# -gt 0 ]; do
 	*) args+=("$1"); shift;;
 	esac
 done
-[ ${#args[@]} -eq 2 ] || { sed -n '2,16p' "$0" >&2; exit 1; }
+[ ${#args[@]} -eq 2 ] || { sed -n '2,15p' "$0" >&2; exit 1; }
 SRC=$(cd "$(dirname "${args[0]}")" && pwd)/$(basename "${args[0]}")
 OUT=$(cd "$(dirname "${args[1]}")" && pwd)/$(basename "${args[1]}")
 APK=${APK:-$INPUTS/apk.static}
@@ -56,8 +58,16 @@ say "apk add busybox-extras"
 "$APK" --root "$R" --arch armv7 --no-cache add busybox-extras >/dev/null
 rm -f "$R/etc/resolv.conf"
 [ -e "$W/resolv.conf" ] || [ -L "$W/resolv.conf" ] && mv "$W/resolv.conf" "$R/etc/resolv.conf"
+# This tree's own scripts over the release's, each with the mode the release gave it.
+(cd "$HERE/../rootfs" && find etc/techo5 usr/local/sbin -type f) | while read -r f; do
+	[ -e "$R/$f" ] || install -D -m 755 /dev/null "$R/$f"
+	sed 's/\r$//' "$HERE/../rootfs/$f" > "$R/$f"
+done
+for f in slotctl bootctl; do sed 's/\r$//' "$HERE/../$f" > "$R/usr/local/sbin/$f"; done
 cp -r "$HERE/overlay/." "$R/"
 find "$HERE/overlay" -type f | sed "s|^$HERE/overlay/||" | while read -r f; do sed -i 's/\r$//' "$R/$f"; done
+install -m 644 "$HERE/../techo5-lib.sh" "$R/lib/techo5-lib.sh"
+sed -i 's/\r$//' "$R/lib/techo5-lib.sh"
 # The display's board support (layout/screen/speaker/mic/buttons for ivy) is not in any published release
 # yet, so the release's Show daemon cannot detect this unit. Replace it with the locally built ivy-aware
 # echod (ECHOD=/path/to/echod-arm-ivy). Everything else in the Show rootfs — ffmpeg, piper, shairport,
