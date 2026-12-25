@@ -24,7 +24,8 @@ child, or a changed compatible cannot slip past. Fails (exit 1) unless ALL of th
   8. /reserved-memory has an empty "ranges", cell counts equal to the root's (2/2), no status
      other than "okay", and active no-map children covering ATF (0x43000000..0x4302ffff) and the
      BL31 SIP scratch slots in minirdump (0x444f0020..0x444f002f).
-  9. With --fit: the FIT is at most 0xC1C000 bytes (12,697,600-byte boot_a/boot_b slot);
+  9. The CPU thermal sensor is enabled and /thermal-zones/cpu-thermal reads it and restarts at 102 C.
+  10. With --fit: the FIT is at most 0xC1C000 bytes (12,697,600-byte boot_a/boot_b slot);
      /images holds kernel-1, fdt-1, and ramdisk-1; /configurations default is
      "brownie-mt8512-nand-recovery" and includes conf-1 and brownie-mt8512-nand-recovery;
      every configuration uses kernel-1, fdt-1, and ramdisk-1; fdt-1's hash-1 is sha256 and
@@ -140,6 +141,16 @@ def check_dtb(path, rw, single_cpu=False, clock=False):
     got_cores = t.children("/cpus/cpu-map/cluster0")
     if got_cores != want_cores:
         fail("expected /cpus/cpu-map/cluster0 children %r, found %r" % (want_cores, got_cores))
+
+    # The CPU temperature: TECHO5 reads the zone named cpu-thermal. Without it Home Assistant shows none.
+    therm = [n for n in t.walk() if "mediatek,mt8512-thermal" in (t.strings(n, "compatible") or [])]
+    zone = "/thermal-zones/cpu-thermal"
+    if len(therm) != 1 or t.strings(therm[0], "status") != ["okay"]:
+        fail("expected one enabled mediatek,mt8512-thermal node, found %r" % therm)
+    elif t.cells(therm[0], "phandle") is None or t.cells(zone, "thermal-sensors") != t.cells(therm[0], "phandle"):
+        fail("%s must read %s" % (zone, therm[0]))
+    if t.cells(zone + "/trips/cpu-crit", "temperature") != [102000] or t.strings(zone, "critical-action") != ["reboot"]:
+        fail("%s must restart at 102 C" % zone)
 
     nands = [n for n in t.walk() if "spi-nand" in (t.strings(n, "compatible") or [])]
     if len(nands) != 1:
