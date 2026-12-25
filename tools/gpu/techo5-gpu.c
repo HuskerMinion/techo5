@@ -58,7 +58,11 @@ enum {
 				// the bit changes nothing.
 	OP_PRESENT_FRAME = 4,	// a[0..1] frame w, h in panel orientation, a[2..5] overlay rect in canvas
 				// coordinates (x0, y0, x1, y1), a[6] bit 0: the frame's bytes are B, G, R, A (the
-				// framebuffer's order), else R, G, B, A; fd: the frame (w*h*4), passed when it changes
+				// framebuffer's order), else R, G, B, A; bit 1: answer once the frame
+				// (and the controls) are copied, as OP_PRESENT's bit 1, where the frame is
+				// uploaded; where the GPU reads it in place (frame_img, the framebuffer Shows),
+				// answered once it is drawn, as without the bit; fd: the frame (w*h*4), passed
+				// when it changes
 	OP_DEVELOP = 5,		// a[0..4] w, h, bpl, blue first, out; fds: raw, tables (3*2048 bytes), out,
 				// passed when they change. out: 0 RGBA (w*h*4) and 1 YUYV (w*h*2) read back into
 				// the out buffer; 3 YUV 4:2:0 planes (Y, Cb, Cr: w*h*3/2) read back likewise; 2
@@ -1045,6 +1049,14 @@ static int present(struct req *r, struct rep *out)
 	return show();
 }
 
+// What present_frame leaves frame_draw: the frame's byte order and the controls' rectangle.
+struct frame_draw {
+	int bgra, over;
+	uint32_t x0, y0, x1, y1;
+};
+static struct frame_draw g_frame_draw;
+static int frame_draw(void);
+
 static int present_frame(struct req *r, int *fd)
 {
 	if (!g.open)
@@ -1080,21 +1092,46 @@ static int present_frame(struct req *r, int *fd)
 	glBindTexture(GL_TEXTURE_2D, g.frame_tex);
 	if (g.frame_img == EGL_NO_IMAGE_KHR)
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, g.frame.p);
+	struct frame_draw *f = &g_frame_draw;
+	f->bgra = r->a[6] & 1;
+	f->over = r->a[4] > r->a[2] && r->a[5] > r->a[3];
+	f->x0 = r->a[2], f->y0 = r->a[3], f->x1 = r->a[4], f->y1 = r->a[5];
+	// The controls: the canvas's rectangle, taken now, while echod waits for the answer.
+	if (f->over)
+		canvas_take();
+	g.canvas_shown = 0;
+	// Bit 1 of a[6]: answered now, with the frame and the controls in textures of this process's own,
+	// so echod is free to fill the frame's buffer again (and to draw on the canvas) while this one is
+	// drawn and waits for the panel's refresh (about 16 ms on the amber's DRM panel, which echod's
+	// frame loop otherwise waited out on every frame). Only when the frame was uploaded: where the GPU
+	// reads echod's buffer in place (frame_img), an early answer would let echod write into the frame
+	// while it is still being drawn, so it is answered once drawn, as without the bit.
+	if ((r->a[6] & 2) && g.frame_img == EGL_NO_IMAGE_KHR) {
+		later = frame_draw;
+		return 0;
+	}
+	return frame_draw();
+}
+
+// frame_draw draws the frame uploaded by present_frame, and the controls over it, and shows them.
+static int frame_draw(void)
+{
+	struct frame_draw *f = &g_frame_draw;
+	if (panel())
+		return -EIO;
+	glBindTexture(GL_TEXTURE_2D, g.frame_tex);
 	GLuint prog = panel_program(1, 0);
 	if (!prog)
 		return -EINVAL;
 	glUseProgram(prog);
 	glUniform1i(glGetUniformLocation(prog, "frame"), 0);
-	glUniform1f(glGetUniformLocation(prog, "bgra"), r->a[6] & 1);
+	glUniform1f(glGetUniformLocation(prog, "bgra"), f->bgra);
 	panel_uniforms(prog);
-	g.canvas_shown = 0;
 	quad();
-	if (r->a[4] > r->a[2] && r->a[5] > r->a[3]) {
-		// The controls: the canvas's rectangle, premultiplied, over the frame.
-		canvas_take();
+	if (f->over) {
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-		int drawn = draw_canvas(1, r->a[2], r->a[3], r->a[4], r->a[5]);
+		int drawn = draw_canvas(1, f->x0, f->y0, f->x1, f->y1);
 		glDisable(GL_BLEND);
 		if (!drawn)
 			return -EINVAL;

@@ -243,7 +243,15 @@ func (d *Device) presentFrameGPU(frame []byte, over image.Rectangle) bool {
 	}
 	if err := lit.present(false, func(bool) (int, error) {
 		d.gpuPath.ahead = false // this frame waits for one given ahead, as presentGPU's do
-		return -1, d.gpu.PresentFrame(frame, d.panelW, d.panelH, layout, over)
+		if lit.gain != 1 {
+			// The lift on its way out writes each step's backlight once its frame is on the panel.
+			return -1, d.gpu.PresentFrame(frame, d.panelW, d.panelH, layout, over)
+		}
+		// The next frame is made while this one is drawn and waits for the panel's refresh, which on
+		// a DRM panel took about half of a 30 frame/s video's time per frame, all of it the frame
+		// loop's (the amber, 2026-12-25: 26 ms a frame, one in 25 dropped as overtaken).
+		d.gpuPath.ahead = true
+		return -1, d.gpu.PresentFrameAhead(frame, d.panelW, d.panelH, layout, over)
 	}); err != nil {
 		d.leaveGPU(err)
 		return false
