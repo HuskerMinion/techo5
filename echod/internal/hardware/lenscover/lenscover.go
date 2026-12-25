@@ -46,7 +46,8 @@ func init() {
 const swCameraLensCover = 0x09
 
 // coverPin, where a board sets it, reads the shutter from a pin, true for covered, in place of an input
-// device. A pin sends nothing when it moves, so Run asks it every coverPoll.
+// device. A pin sends nothing when it moves, so Run asks it every coverPoll. One that cannot be read counts
+// as covered until it can: the camera must not run on a guess that the lens is open.
 var (
 	coverPin  func() (covered bool, err error)
 	coverPoll = 250 * time.Millisecond
@@ -60,6 +61,7 @@ type Cover struct {
 	mu      sync.Mutex
 	present bool
 	covered bool
+	unread  bool // the pin could not be read the last time (coverPin)
 
 	dev *input.Device
 }
@@ -97,10 +99,11 @@ func (c *Cover) Start(context.Context) error {
 	if coverPin != nil {
 		covered, err := coverPin()
 		if err != nil {
-			slog.Warn("this board has a lens cover but its pin cannot be read", "err", err)
-			return nil
+			slog.Warn("the lens cover's pin cannot be read; it counts as covered", "err", err)
+			covered = true
 		}
 		c.mu.Lock()
+		c.unread = err != nil
 		c.present, c.covered = true, covered
 		c.mu.Unlock()
 		slog.Info("camera lens cover", "device", "pin", "covered", covered)
@@ -190,7 +193,7 @@ func (c *Cover) moved(covered bool) {
 }
 
 // poll follows a shutter read from a pin. A move counts once two readings running agree, so that a
-// slider on its way across is not reported back and forth.
+// slider on its way across is not reported back and forth. A reading that fails counts as covered at once.
 func (c *Cover) poll(ctx context.Context) error {
 	t := time.NewTicker(coverPoll)
 	defer t.Stop()
@@ -202,8 +205,20 @@ func (c *Cover) poll(ctx context.Context) error {
 		case <-t.C:
 		}
 		covered, err := coverPin()
+		c.mu.Lock()
+		was := c.unread
+		c.unread = err != nil
+		c.mu.Unlock()
 		if err != nil {
-			return fmt.Errorf("lenscover: %w", err)
+			if !was {
+				slog.Warn("the lens cover's pin cannot be read; it counts as covered", "err", err)
+			}
+			c.moved(true)
+			last = true
+			continue
+		}
+		if was {
+			slog.Info("the lens cover's pin is read again", "covered", covered)
 		}
 		if covered == last {
 			c.moved(covered)
