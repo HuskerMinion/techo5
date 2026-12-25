@@ -3272,7 +3272,13 @@ func (d *Display) Run(ctx context.Context) error {
 	for {
 		d.calmNext = -1
 		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
+		d.r.marq.next = 0         // a frame that draws nothing leaves no line sliding
 		wait := d.frame()
+		if next := d.r.marq.next; next > 0 && next < wait {
+			// A line too long for its room sliding (marquee.go): the page moves, so it is not one kept
+			// as it was (clockCalm).
+			wait, d.calmNext = next, -1
+		}
 		d.frameDone.Store(n)
 		// A frame whose wait something lengthened or shortened on the way out (Rainbow, a cue, an
 		// add-on's pictures) moves more than the clock does.
@@ -4218,10 +4224,6 @@ func (d *Display) frame() (next time.Duration) {
 		wait := time.Until(now.Truncate(idleFrame).Add(idleFrame))
 		if s.hasLyric && s.lyric.In > 0 && s.lyric.In < wait {
 			wait = s.lyric.In + 20*time.Millisecond // the next line, as it is sung
-		}
-		if next := d.r.marq.next; s.nowPlaying && next > 0 && next < wait {
-			d.calmNext = next // a line too long for its room sliding (marquee.go)
-			wait = next
 		}
 		return wait
 	}

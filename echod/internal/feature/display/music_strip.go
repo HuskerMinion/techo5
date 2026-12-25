@@ -154,9 +154,10 @@ func (r *renderer) musicStrip(s scene) {
 	back, play, next, closeX := r.stripButtons()
 	tx := art.Max.X + r.s(14)
 	room := back.Min.X - r.s(12) - tx
-	r.text(r.small, r.clipTo(r.small, headline, room), tx, b.Min.Y+r.s(42), cream)
+	r.marq.now, r.marq.still = s.now, s.showDrawer || s.appsPop || s.showSheet
+	r.marqueeText(r.small, headline, tx, b.Min.Y+r.s(42), room, cream)
 	if sub != "" {
-		r.text(r.tiny, r.clipTo(r.tiny, sub, room), tx, b.Min.Y+r.s(76), amber)
+		r.marqueeText(r.tiny, sub, tx, b.Min.Y+r.s(76), room, amber)
 	}
 
 	// The controls are the buttons the rest of the program draws, icons and all: the strip had a look of

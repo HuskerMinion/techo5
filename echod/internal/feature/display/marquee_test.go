@@ -7,6 +7,8 @@ import (
 	"image"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
 func TestMarqueeAtRestsSlidesAndComesBack(t *testing.T) {
@@ -71,5 +73,29 @@ func TestNowPlayingLongTitleSlides(t *testing.T) {
 		if rs.marq.next != 0 {
 			t.Fatalf("modern %v: a short title asks for a frame in %v", modern, rs.marq.next)
 		}
+	}
+}
+
+// The clock page's music strip slides a long song and source the same way, and its frames stop when
+// it is short.
+func TestMusicStripLongTitleSlides(t *testing.T) {
+	at := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+	s := scene{now: at, phase: "idle", strip: true, playing: true,
+		radio: home.Radio{Playing: true, Now: "Radio Nowy Świat", Title: "Xmas in February (Live at the Somewhere Hall, 1989)", Artist: "Lou Reed", Music: true}}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	r.draw(s)
+	if r.marq.next <= 0 || r.marq.next > marqueeRest {
+		t.Fatalf("next frame %v, want within the rest", r.marq.next)
+	}
+	first := bytes.Clone(r.dst.Pix)
+	s.now = at.Add(marqueeRest + 2*time.Second)
+	r.draw(s)
+	if r.marq.next != marqueeFrame || bytes.Equal(first, r.dst.Pix) {
+		t.Fatalf("sliding: next frame %v, moved %v", r.marq.next, !bytes.Equal(first, r.dst.Pix))
+	}
+	s.radio.Title, s.radio.Artist, s.radio.Now = "Perfect Day", "Lou Reed", "RNŚ"
+	r.draw(s)
+	if r.marq.next != 0 {
+		t.Fatalf("a short song asks for a frame in %v", r.marq.next)
 	}
 }
