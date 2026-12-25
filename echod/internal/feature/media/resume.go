@@ -116,3 +116,12 @@ func resume(ctx context.Context, live bool, err error, ran time.Duration, r *res
 		return true
 	}
 }
+
+// StreamSong is what the station playing on the device last said, in its stream, that it plays (its
+// StreamTitle, icy.go): empty for none, or when what plays is not a station the device fetches itself.
+func (p *Player) StreamSong() string {
+	if p == nil {
+		return ""
+	}
+	return p.stream.Song()
+}
