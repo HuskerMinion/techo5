@@ -266,13 +266,16 @@ func (r Reader) Memory() (available, total Reading) {
 // The kernel keeps the signal as an unsigned byte, so anything above 127 is a negative dBm.
 //
 // A kernel built without the wireless extensions' proc file, as the Show 8 2nd gen's is (#642), has
-// no /proc/net/wireless at all. There the signal is what iw reports for the link instead, and every
-// other board keeps reading the proc file as before.
+// no /proc/net/wireless at all. There the signal is what iw reports for the link instead, or what
+// wpa_supplicant says where the image has no iw, as the Echo Dot 4th gen's on Linux 6.18. Every other
+// board keeps reading the proc file as before.
 func (r Reader) Wifi() (signal, rx, tx Reading) {
 	body, err := os.ReadFile(r.path("proc/net/wireless"))
 	if errors.Is(err, fs.ErrNotExist) {
 		if out, err := iwLink(r.wifiInterface()); err == nil {
 			signal = linkSignal(out)
+		} else if out, err := wpaSignal(r.wifiInterface()); err == nil {
+			signal = pollSignal(out)
 		}
 	}
 	if err == nil {
@@ -320,6 +323,29 @@ var iwLink = func(iface string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return exec.CommandContext(ctx, path, "dev", iface, "link").Output()
+}
+
+// wpaSignal runs "wpa_cli signal_poll", which asks the supplicant about the access point the radio is
+// joined to. The control socket is where the boot scripts open it. Like iwLink, a variable for tests and
+// never waited for longer than a few seconds.
+var wpaSignal = func(iface string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "wpa_cli", "-p", "/run/wpa", "-i", iface, "signal_poll").Output()
+}
+
+// pollSignal is the "RSSI=-43" line of signal_poll, in dBm. A radio that is not joined answers FAIL, and
+// one whose driver has no value says 0 or -9999: the signal is unknown then.
+func pollSignal(out []byte) Reading {
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "RSSI="); ok {
+			if signal := parse(value); signal.Known && signal.Value < 0 && signal.Value > -128 {
+				return signal
+			}
+			return Reading{}
+		}
+	}
+	return Reading{}
 }
 
 // iwPath finds iw where the images keep it, /usr/sbin on the Show 8 2nd gen, and otherwise on the
