@@ -1,7 +1,10 @@
 # Screenshots
 
-Every picture here is taken straight from a device's own screen, in its demo mode, which puts
+Every picture on this page is taken straight from a device's own screen, in its demo mode. That puts
 placeholders in place of the owner's network, addresses and station names.
+
+The skins and themes in the [main README](../../README.md#screenshots) were taken without demo mode.
+The question, its answer and the radio stations in those are made up.
 
 - [Echo Show 5](#echo-show-5) (960×480)
 - [Echo Show 8](#echo-show-8) (1280×800)

@@ -166,17 +166,20 @@ Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 
 ## Screenshots
 
-These come straight from the device's own screen. There are [more here](docs/screenshots/README.md),
-including the Echo Show 8 and the Echo Spot.
+These come straight from an Echo Show 8 and an Echo Show 5. Pick a theme, a skin and a clock style
+to get your own look. There are [more here](docs/screenshots/README.md): now playing, alarms, weather,
+settings and the Echo Spot.
 
 | | |
 |---|---|
-| ![Clock with weather over a photo](docs/screenshots/clock.png) | ![An alarm ringing, with Stop and Snooze](docs/screenshots/ringing.png) |
-| **Clock**, weather and your own photos behind it | **Alarm ringing**, big enough to hit half awake |
-| ![Now playing from Music Assistant, with the album's cover](docs/screenshots/now-playing-cover.png) | ![The clock with a glance strip of chips from Home Assistant along the foot](docs/screenshots/clock-glance.png) |
-| **Now playing**, with the album's cover | **The glance strip**, with chips from Home Assistant |
-| ![Weather with a five day forecast](docs/screenshots/weather.png) | ![Settings: Privacy & Security](docs/screenshots/settings-privacy.png) |
-| **Weather** for the week, with the rain radar a tap away | **Privacy**, with a switch for every open door |
+| ![A voice turn on an Echo Show 8: a purple octopus listens in the corner while the question and answer show over a neon sunset](docs/screenshots/looks/turn-faces-octopus.png) | ![The Radio add-on on an Echo Show 8: a toy radio, an owl and a squirrel in a treehouse, with a list of stations](docs/screenshots/looks/radio-treehouse.png) |
+| **A voice question**, with an octopus from the Faces add-on | **The Radio add-on**, in its Treehouse look |
+| ![The clock on an Echo Show 8 in the Synthwave skin, with overlapping digits in front of a neon sunset](docs/screenshots/looks/synthwave.png) | ![The clock on an Echo Show 8 in the Linen theme, with overlapping dark and blue digits on a light background](docs/screenshots/looks/linen-overlap.png) |
+| **Synthwave** skin, with the Overlap clock | **Linen** theme, with the Overlap clock |
+| ![A flip clock on an Echo Show 8 in the Paper theme](docs/screenshots/looks/paper-flip.png) | ![The dashboard clock on an Echo Show 5 in the LCARS skin, with the next calendar event and the forecast](docs/screenshots/looks/lcars.png) |
+| **Paper** theme, with the Flip clock | **LCARS** skin, with the Dashboard clock |
+| ![The clock on an Echo Show 5 in the Prairie skin, over a photo of a windmill at sunrise](docs/screenshots/looks/prairie.png) | ![The clock on an Echo Show 5 in the TECHO5 BASIC skin, like the start-up screen of an old home computer](docs/screenshots/looks/techo5-basic.png) |
+| **Prairie** skin, with the Overlap clock | **TECHO5 BASIC** skin |
 
 ## Stock vs TECHO5
 
