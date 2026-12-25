@@ -5688,7 +5688,7 @@
    "timers": [
     "Yes",
     "Home Assistant timers stay on screen through a brief API reconnect (v1.6.30); timer_start_silent action, timer_cancel by label (v1.6.35); Next timer ends and Next timer sensors count down to the timer that ends soonest (v1.6.46); timer lengths in words for the timer actions, and alarms_list tells a ringing timer from an alarm (v1.6.54); a Stop button on Alarms & Timers for timers set by voice through Home Assistant 2026.12 or later (v1.6.62); the device's own timers appear in Home Assistant 2026.12's timer list, paused, changed or canceled from either side, when the device may perform Home Assistant actions; silent timers stay out (v1.6.71, #755)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.88/docs/actions.md#L1495-L1514"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.88/docs/actions.md#timers-set-here-in-home-assistants-timer-list"
    ],
    "alarms": [
     "Yes",
@@ -5717,7 +5717,7 @@
    ],
    "ota": [
     "Yes",
-    "Dot gen 4 and 5 with Fire OS kept (both slots on one store): an update empties the spare slot first when the download would not fit, only when that slot is not running or on trial (v1.6.79, #1041); Dot gen 4 and 5: an update downloads only the files that changed and builds the new slot beside the running one, falling back to the whole tarball (dot-v1.0.112), the 2019 Dot gen 3 too",
+    "Dot gen 4 and 5 with Fire OS kept (both slots on one store): an update empties the spare slot first when the download would not fit, only when that slot is not running or on trial (v1.6.79, #1041); Dot gen 4 and 5: an update downloads only the files that changed and builds the new slot beside the running one, falling back to the whole tarball (dot-v1.0.112), and the 2019 Dot gen 3 the same (dot-v1.0.114)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.88/docs/getting-started.md#after-installing-every-device"
    ],
    "update-channels": [
@@ -7749,7 +7749,7 @@
     ],
     "echo-dot-3-later": [
      "progress",
-     "crumpet (C78MP8): open PR #380, not merged and in no release yet; unlocked first with echo-mt8167-installer over USB test points; several people there report it working; built from source, no guided install",
+     "crumpet (C78MP8): open PR #380, not merged and in no release yet; unlocked first with echo-mt8167-installer over USB test points; several people there report it working; made for Fire OS build NS65741, and people on other builds needed edits of their own; built from source, no guided install",
      "https://github.com/Gamer92000/echo-dot-assist/pull/380"
     ],
     "echo-2": [
@@ -8052,8 +8052,8 @@
     ],
     "echo-dot-3-later": [
      "yes",
-     "The 2019 model C78MP8 (crumpet) only, not the model with a clock: TECHO5 Dot since dot-v1.0.114; unlocked first over USB test points, then tools/install-crumpet.py; Fire OS stays in slot A; four units",
-     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.114/README.md#echo-dot-3rd-gen-2019"
+     "The 2019 model C78MP8 (crumpet) only, not the model with a clock: TECHO5 Dot since dot-v1.0.114; unlocked first over USB test points, then tools/install-crumpet.py; Fire OS stays in slot A; at least ten units",
+     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.116/README.md#echo-dot-3rd-gen-2019"
     ],
     "echo-2": [
      "yes",
@@ -8062,8 +8062,8 @@
     ],
     "echo-show-5-1": [
      "lineage",
-     "LineageOS 18.1 installed first for drivers; tested on one unit",
-     "https://github.com/HuskerMinion/techo5/blob/v1.6.42/docs/getting-started.md#L21-L28"
+     "LineageOS 18.1 installed first for drivers; a unit running TECHO5 can move to TECHO5's own Linux 6.18 kernel, the 4.9 system kept beside it (v1.6.88); each tested on one unit",
+     "https://github.com/HuskerMinion/techo5/blob/v1.6.88/docs/install.md#the-1st-gen-show-5-on-linux-618"
     ],
     "echo-show-5-2": [
      "lineage",
@@ -8117,8 +8117,8 @@
     ],
     "echo-dot-4-clock": [
      "yes",
-     "TECHO5 Dot since dot-v1.0.113: tools/install-ganache.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; the LED clock works on boards with a TI LP5036; Bluetooth and the 3.5 mm jack since dot-v1.0.114; four units",
-     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.114/README.md#echo-dot-4th-gen-with-clock"
+     "TECHO5 Dot since dot-v1.0.113: tools/install-ganache.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; the LED clock works on boards with a TI LP5036; Bluetooth and the 3.5 mm jack since dot-v1.0.114; an optional move to TECHO5's own Linux 6.18, tried on one unit (dot-v1.0.116); four units",
+     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.116/docs/install-ganache.md#linux-618"
     ],
     "echo-dot-5-clock": [
      "progress",
