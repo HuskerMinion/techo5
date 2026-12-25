@@ -19,6 +19,7 @@ such as `v1.6.87`.
 - [Radio](#radio)
 - [If the install stops at the slot store](#if-the-install-stops-at-the-slot-store)
 - [The 2nd gen Show 5 on Linux 6.18](#the-2nd-gen-show-5-on-linux-618)
+- [The 1st gen Show 5 on Linux 6.18](#the-1st-gen-show-5-on-linux-618)
 - [Troubleshooting](#troubleshooting)
 - [Going back to LineageOS](#going-back-to-lineageos)
 
@@ -465,18 +466,34 @@ If fastboot does not come up at all, the unlock's own recovery (see
 
 ## The 1st gen Show 5 on Linux 6.18
 
-This is not released yet, and it is still being tested. A 1st gen Show 5 (`checkers`) running TECHO5 on
-4.9 will move with `tools/install-checkers618.py`. Run it with `--dry-run` first: that checks the unit and
-writes nothing. The 4.9 system stays on the unit beside 6.18. The installer keeps the unit's own 4.9 boot
-image in its backup folder (`backups/<serial>/way-back-4.9.img`) and on the unit.
+A 1st gen Show 5 (`checkers`) running TECHO5 on 4.9 can move to TECHO5's own Linux 6.18 kernel with
+`tools/install-checkers618.py`. It's optional, and it comes with v1.6.88 or later. The 4.9 system stays on the
+Show beside 6.18, so you can go back.
 
-- **From 6.18:** `techo5 tools kernel restore --to-4.9`. The unit restarts into its 4.9 system.
-- **Back to 6.18:** run the installer again. `restore --to-6.18` is for the 2nd gen only. On a unit where
-  you chose 4.9, the installer asks you to type `CHOOSE-6.18` first (`--choose-618` in a script), and clears
-  that choice once 6.18 answers. If 6.18 did not answer before the installer ended, it prints a
-  `--finish-choice` command: run it once the unit is on 6.18.
-- **During the install, while 4.9 still answers:**
-  `python3 tools/install-checkers618.py --host <address> --abort`.
+Turn on SSH first, with your key. Send your key from Home Assistant with the
+[ssh_keys action](actions.md#set-the-ssh-authorized-keys) and turn on the SSH switch. The installer's own
+`--ssh-key` takes the private key.
+
+Do a dry run first. It checks the Show and writes nothing:
+
+```
+python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --dry-run
+```
+
+Then run it without `--dry-run`. It keeps the Show's own 4.9 boot image on your computer, in
+`backups/<serial>/`, and on the Show. Keep that folder.
+
+6.18 has run on one 1st gen Show 5. These Shows don't all have the same screen glass and board revision, so the
+dry run may say **Built, not tested** for yours. That means 6.18 has what the part needs, but nobody has run it.
+To go on, type `UNTESTED` when the installer asks, or pass `--untested-parts` in a script.
+[If your hardware isn't supported yet](#if-your-hardware-isnt-supported-yet) explains the results. If you try
+one, please tell us how it went.
+
+| To go | Do this |
+| --- | --- |
+| Back to 4.9, from 6.18 | On the Show: `techo5 tools kernel restore --to-4.9` |
+| To 6.18 again | Run the installer again. `restore --to-6.18` is for the 2nd gen only. The installer asks you to type `CHOOSE-6.18`, or takes `--choose-618` in a script. If it prints a `--finish-choice` command, run that once the Show is on 6.18. |
+| Back during the install, while 4.9 still answers | `python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --abort` |
 
 <a id="checkers-618-rescue"></a>
 ### If 6.18 does not start on a 1st gen Show 5 (rescue)

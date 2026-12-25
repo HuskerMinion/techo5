@@ -15,7 +15,7 @@ to lose, and don't unplug anything while it writes.
 
 The screen and touch work, and so do the speaker, both microphones, the wake word, the microphone switch, the
 light sensor, the volume buttons and Wi-Fi. It joins Wi-Fi on 2.4 GHz and moves to a strong 5 GHz signal
-within a few minutes. There's no camera. [Bluetooth](#bluetooth) comes with the next release.
+within a few minutes. There's no camera. [Bluetooth](#bluetooth) needs a module you build yourself.
 
 ## What you'll need
 
@@ -161,7 +161,7 @@ clock goes back to the old one. Delete the file from the clock afterwards.
 
 ## Bluetooth
 
-Bluetooth isn't in v1.6.87. It comes with the next release. So far only a phone playing to the clock has
+Bluetooth needs v1.6.88 or later. So far only a phone playing to the clock has
 been tried.
 
 Lenovo's kernel has no Bluetooth, so you build it yourself, on the computer that builds TECHO5, before you
