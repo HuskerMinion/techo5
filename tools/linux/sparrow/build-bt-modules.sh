@@ -53,7 +53,8 @@ command -v "$CC" >/dev/null || { echo "build-bt-modules: no $CC (gcc-9-aarch64-l
 
 mkdir -p "$W"
 cd "$W"
-if [ ! -d src/.git ]; then
+if [ "$(git -C src rev-parse -q --verify "$COMMIT^{commit}" 2>/dev/null)" != "$COMMIT" ]; then
+	rm -rf src
 	git init -q src
 	git -C src fetch -q --depth 1 "$SOURCE" "$COMMIT"
 fi

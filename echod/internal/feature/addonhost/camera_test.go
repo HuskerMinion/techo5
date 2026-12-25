@@ -103,7 +103,20 @@ func newCameraRig() *cameraRig {
 		r.told = append(r.told, st)
 		r.mu.Unlock()
 	}}
+	r.c.scr = &fakeCameraScreen{on: true}
 	return r
+}
+
+// Before the display is there, nobody sees a view: none goes up and no still is taken.
+func TestNoCameraViewWithoutADisplay(t *testing.T) {
+	r := newCameraRig()
+	r.c.scr = nil
+	if err := r.c.CameraOpen("look", home.CameraID("camera.door"), 0, time.Now()); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Errorf("a view with no display: %v", err)
+	}
+	if _, err := r.c.CameraStill("look"); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Errorf("a still with no display: %v", err)
+	}
 }
 
 func (r *cameraRig) said() []addonapi.CameraState {

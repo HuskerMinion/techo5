@@ -82,7 +82,7 @@ func (c *deviceCamera) screen() CameraScreen {
 
 func (c *deviceCamera) seen(asked bool) bool {
 	scr := c.screen()
-	return scr == nil || scr.CameraSeen(asked)
+	return scr != nil && scr.CameraSeen(asked) // no display yet: nobody sees anything
 }
 
 var errCameraScreenBusy = addonapi.Errorf(addonapi.CodeBusy, "this device's screen is off, or it needs it now")
