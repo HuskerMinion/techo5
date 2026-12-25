@@ -1102,12 +1102,19 @@ func (m *Manager) enable(id string, on bool) error {
 		m.mu.Unlock()
 		return ErrBusy
 	}
+	was := a.rec.Enabled
 	a.rec.Enabled = on
 	rec := a.rec
 	dev := a.dev
 	m.mu.Unlock()
-	if !dev { // a dev add-on's folder is the owner's: Start and Stop hold for this run only
+	// A dev add-on's folder is the owner's: Start and Stop hold for this run only. For any other the
+	// record is written only when it changes, as an automation may send the same command again and again.
+	if !dev && on != was {
 		if err := m.writeRecord(m.dir(id), rec); err != nil {
+			m.mu.Lock()
+			a.rec.Enabled = was // nothing was saved or stopped, so it must not say so
+			m.mu.Unlock()
+			m.changed(false)
 			return err
 		}
 	}
