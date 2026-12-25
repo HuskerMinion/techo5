@@ -24,11 +24,24 @@ const (
 	underDim = 0.55
 )
 
-// underKept is the page under the drawer as it was last drawn, when, and what it was drawn for.
+// While a finger moves the drawer's list (or throws it), drawing the page under it again each
+// underFor was a frame of 150 to 190 ms each second on a Smart Display 8 (the clock with its weather
+// and the music strip, against about 50 for a frame of the list alone): a jolt every second, the
+// most visible thing about the scroll. While the list has moved within underStill, the page is kept
+// for up to underMoving instead.
+const (
+	underStill  = 400 * time.Millisecond
+	underMoving = 10 * time.Second
+)
+
+// underKept is the page under the drawer as it was last drawn, when, and what it was drawn for; and
+// where the drawer's lists were at the last frame, and when they last moved.
 type underKept struct {
-	pix []byte
-	at  time.Time
-	key string
+	pix     []byte
+	at      time.Time
+	key     string
+	scrolls [2]int
+	moved   time.Time
 }
 
 // underDrawer draws the page with page, or, under the drawer, puts back the page kept from a frame
@@ -40,13 +53,20 @@ func (r *renderer) underDrawer(s scene, page func()) {
 	}
 	key := underKey(s, r.dst.Rect)
 	r.underDimmed = true // drawer leaves the page as it is put back
-	if r.under.key == key && len(r.under.pix) == len(r.dst.Pix) && !s.now.Before(r.under.at) && s.now.Sub(r.under.at) < underFor {
+	if scrolls := [2]int{s.drawerScroll, s.pickScroll}; scrolls != r.under.scrolls {
+		r.under.scrolls, r.under.moved = scrolls, s.now
+	}
+	keep := underFor
+	if !s.now.Before(r.under.moved) && s.now.Sub(r.under.moved) < underStill {
+		keep = underMoving
+	}
+	if r.under.key == key && len(r.under.pix) == len(r.dst.Pix) && !s.now.Before(r.under.at) && s.now.Sub(r.under.at) < keep {
 		copy(r.dst.Pix, r.under.pix)
 		return
 	}
 	page()
 	r.dimAll(underDim)
-	r.under = underKept{pix: append(r.under.pix[:0], r.dst.Pix...), at: s.now, key: key}
+	r.under.pix, r.under.at, r.under.key = append(r.under.pix[:0], r.dst.Pix...), s.now, key
 }
 
 // underKey is what the page under the drawer is drawn for, beyond the time: which page it is, the
