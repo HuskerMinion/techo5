@@ -54,8 +54,8 @@ enum {
 				// as the canvas has been copied, which frees echod to draw the next frame while
 				// this one is drawn and waits for the panel. The request after it waits for the
 				// frame to be on the panel, and is answered with the frame's error in its own
-				// place if there was one. Only the framebuffer's panel answers early; elsewhere
-				// the bit changes nothing.
+				// place if there was one. On every panel: the canvas is copied into a texture
+				// of this process's own first (canvas_take).
 	OP_PRESENT_FRAME = 4,	// a[0..1] frame w, h in panel orientation, a[2..5] overlay rect in canvas
 				// coordinates (x0, y0, x1, y1), a[6] bit 0: the frame's bytes are B, G, R, A (the
 				// framebuffer's order), else R, G, B, A; bit 1: answer once the frame
@@ -1040,7 +1040,10 @@ static int present(struct req *r, struct rep *out)
 		out->a[0] = brightest(g.canvas.p, (size_t)g.cw * g.ch) + 1;
 	g.canvas_shown = 1;
 	canvas_take();
-	if (g.fb >= 0 && (r->a[0] & 3) == 2) {
+	// Bit 1 alone: answered now, the canvas being in the texture, so echod draws the next frame while
+	// this one is drawn and waits for the flip: on the amber's DRM panel about 20 ms of each frame of
+	// a scroll, which echod waited out before it painted the next.
+	if ((r->a[0] & 3) == 2) {
 		later = redraw;
 		return 0;
 	}

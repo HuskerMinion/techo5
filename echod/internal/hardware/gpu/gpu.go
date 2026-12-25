@@ -768,11 +768,10 @@ func (d *Display) PresentMeasured(src *image.RGBA) (int, error) {
 	return d.present(src, presentMeasure)
 }
 
-// PresentAhead is Present returning as soon as the helper has copied the picture, where the helper
-// can (the framebuffer's panel): the picture may be drawn on again at once, while the frame is drawn
-// and waits for the panel's refresh. The next call on the display waits for the frame to be on the
-// panel, as Sync does, and it is that call that fails if the frame did. Where the helper cannot, this
-// is Present.
+// PresentAhead is Present returning as soon as the helper has copied the picture: the picture may be
+// drawn on again at once, while the frame is drawn and waits for the panel's refresh. The next call on
+// the display waits for the frame to be on the panel, as Sync does, and it is that call that fails if
+// the frame did. A helper from before early presents on DRM panels answers it as Present.
 func (d *Display) PresentAhead(src *image.RGBA) error {
 	_, err := d.present(src, presentAhead)
 	return err
