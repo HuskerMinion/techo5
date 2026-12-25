@@ -1,0 +1,66 @@
+# go build flags for the Echo Dot 5 and Dot 4 daemons (echod-arm-cannoli, echod-arm-brownie), one a line.
+# Their update has to fit beside Fire OS. -l turns inlining off, which saves about 2 MB. The last matching
+# line wins: the sound, wake word, Bluetooth, streaming and call code, its libraries and Go's own keep
+# inlining, except the parts at the end that sound does not use. A new package that handles sound goes in
+# the middle list, or it is built slower. Read by .github/workflows/build.yml.
+-gcflags=all=-l
+-gcflags=std=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/lib/...=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/hardware/...=
+-gcflags=github.com/zserge/...=
+-gcflags=github.com/pion/opus/...=
+-gcflags=github.com/emiago/diago/...=
+-gcflags=github.com/zaf/g711/...=
+-gcflags=github.com/go-audio/riff=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/streaming=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/media=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/sendspin/...=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/btaudio=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/detect=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/voice=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/phone=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/announce=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/addonhost=
+-gcflags=github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/asp=
+-gcflags=github.com/HuskerMinion/techo5/echod/cmd/internal/btbridge=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/babymon=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/clap=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/doorbell=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/snapcast=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/talkback=
+-gcflags=github.com/HuskerMinion/techo5/echod/internal/feature/ultrasound=
+-gcflags=github.com/mewkiz/...=
+-gcflags=github.com/icza/bitio/...=
+-gcflags=github.com/hajimehoshi/...=
+-gcflags=github.com/jfreymuth/...=
+-gcflags=github.com/klauspost/compress/...=
+-gcflags=github.com/ulikunitz/xz/...=
+-gcflags=github.com/andybalholm/brotli/...=
+-gcflags=github.com/pion/...=
+-gcflags=github.com/emiago/...=
+-gcflags=github.com/Sendspin/...=
+-gcflags=github.com/gorilla/websocket=
+-gcflags=github.com/gobwas/...=
+-gcflags=github.com/flynn/noise=
+-gcflags=github.com/google/flatbuffers/...=
+-gcflags=golang.org/x/crypto/...=
+-gcflags=golang.org/x/image/...=
+-gcflags=golang.org/x/sys/...=
+-gcflags=google.golang.org/protobuf/...=
+-gcflags=crypto/tls=-l
+-gcflags=crypto/x509=-l
+-gcflags=net/http/...=-l
+-gcflags=encoding/json/...=-l
+-gcflags=encoding/gob=-l
+-gcflags=encoding/xml=-l
+-gcflags=encoding/asn1=-l
+-gcflags=text/template/...=-l
+-gcflags=html/...=-l
+-gcflags=archive/...=-l
+-gcflags=net/url=-l
+-gcflags=net/mail=-l
+-gcflags=mime/...=-l
+-gcflags=go/...=-l

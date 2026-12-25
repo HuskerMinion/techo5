@@ -124,11 +124,14 @@ jobs:
         run: |
           pkg=github.com/HuskerMinion/techo5/echod/internal/layout
           ldflags="-s -w -X '$pkg.Version=${{ steps.ver.outputs.version }}' -X '$pkg.GitCommit=${{ steps.ver.outputs.commit }}' -X '$pkg.BuildDate=${{ steps.ver.outputs.date }}'"
+          # The Dot 5th and 4th gen's update has to fit beside Fire OS: built for size, sound code apart.
+          mapfile -t small < <(tr -d '\r' < ../tools/echod-size-flags.txt | grep '^-')
+          [ "${#small[@]}" -gt 1 ] || { echo "no flags in tools/echod-size-flags.txt" >&2; exit 1; }
           go build -trimpath -ldflags "$ldflags" -o ../bin/echod-arm ./cmd/echod
           go build -tags dot -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-dot ./cmd/echod
           go build -tags dot,donut -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-donut ./cmd/echod
-          go build -tags dot,cannoli -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-cannoli ./cmd/echod
-          go build -tags dot,cannoli,brownie -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-brownie ./cmd/echod
+          go build -tags dot,cannoli -trimpath -ldflags "$ldflags" "${small[@]}" -o ../bin/echod-arm-cannoli ./cmd/echod
+          go build -tags dot,cannoli,brownie -trimpath -ldflags "$ldflags" "${small[@]}" -o ../bin/echod-arm-brownie ./cmd/echod
           go build -tags dot,cannoli,brownie,laser -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-laser ./cmd/echod
           go build -tags spot -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-spot ./cmd/echod
           # The Echo Dot 4th gen on TECHO5's own Linux 6.18, whose userspace is 64-bit.
