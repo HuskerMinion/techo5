@@ -93,7 +93,7 @@ func TestMusicStripLongTitleSlides(t *testing.T) {
 	if r.marq.next != marqueeFrame || bytes.Equal(first, r.dst.Pix) {
 		t.Fatalf("sliding: next frame %v, moved %v", r.marq.next, !bytes.Equal(first, r.dst.Pix))
 	}
-	s.radio.Title, s.radio.Artist, s.radio.Now = "Perfect Day", "Lou Reed", "RNŚ"
+	s.radio.Title, s.radio.Artist, s.radio.Now = "SOS", "ABBA", "RNŚ"
 	r.draw(s)
 	if r.marq.next != 0 {
 		t.Fatalf("a short song asks for a frame in %v", r.marq.next)
