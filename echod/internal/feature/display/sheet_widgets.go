@@ -1351,7 +1351,12 @@ func (r *paint) roundFill(b image.Rectangle, rad float64, top, bottom color.RGBA
 		band = nil // a corner too large to keep: every row works its own out
 	}
 	banded := false
-	for y := b.Min.Y; y < b.Max.Y; y++ {
+	// Only the rows on the canvas: a tile of a long page scrolled off it paints nothing, and its
+	// corners need not be worked out (a dashboard draws every section, seen or not).
+	if b.Max.X+1 <= r.dst.Rect.Min.X || b.Min.X-1 >= r.dst.Rect.Max.X {
+		return
+	}
+	for y := max(b.Min.Y, r.dst.Rect.Min.Y); y < min(b.Max.Y, r.dst.Rect.Max.Y); y++ {
 		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
 		py := float64(y) + 0.5
 		inBand := band != nil && rad >= 0.5 && math.Abs(py-(y0+y1)/2)-((y1-y0)/2-rad) <= 0
@@ -1396,7 +1401,8 @@ func (r *paint) roundStrokeF(x0, y0, x1, y1, rad, w float64, c color.RGBA) {
 	// middle stretch whose pixels are all deeper inside than w and a pixel and a half (strokeSkip),
 	// where the coverage below works out to nothing and the pixel is left alone anyway: the same
 	// pixels as working every one out, at the cost of the edge rather than of the whole card.
-	for y := int(y0) - 1; y <= int(y1)+1; y++ {
+	// Only the rows on the canvas: nothing off it is painted.
+	for y := max(int(y0)-1, r.dst.Rect.Min.Y); y <= min(int(y1)+1, r.dst.Rect.Max.Y-1); y++ {
 		skipFrom, skipTo := strokeSkip(float64(y)+0.5, x0, y0, x1, y1, rad, w)
 		for x := int(x0) - 1; x <= int(x1)+1; x++ {
 			if x == skipFrom && skipTo >= skipFrom {
