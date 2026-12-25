@@ -323,32 +323,31 @@ func TestLongerListeningHearsTheNextThing(t *testing.T) {
 // An announcement while it listens is the device's own voice, not somebody speaking: nothing of it is sent,
 // the listening goes on, and what somebody says after it is heard.
 func TestLongerListeningDoesNotHearTheDevice(t *testing.T) {
+	// Put back once the rig, made after this, has stopped listening.
+	was, wasClock := ownSound, clock
+	t.Cleanup(func() { streams.Wait(); ownSound, clock = was, wasClock })
 	g := newLongRig(t)
 	g.says = []string{"next"}
 	c := g.c
 	var sounding atomic.Bool
-	was := ownSound
 	ownSound = sounding.Load
-	t.Cleanup(func() { streams.Wait(); ownSound = was })
 	now, mu := time.Now(), sync.Mutex{}
-	wasClock := clock
 	clock = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	t.Cleanup(func() { clock = wasClock })
+	pass := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); now = now.Add(d) }
 	g.played(60 * time.Second)
-	mu.Lock()
-	now = now.Add(5 * time.Second)
-	mu.Unlock()
+	pass(5 * time.Second)
 	g.say(t, room(5*time.Second, 60))
 	sounding.Store(true)
 	g.say(t, toneFor(3*time.Second, 4000), room(time.Second, 60))
+	pass(490 * time.Millisecond)
+	g.say(t, toneFor(400*time.Millisecond, 4000))
 	sounding.Store(false)
-	g.say(t, room(200*time.Millisecond, 1500)) // its tail in the room
+	pass(20 * time.Millisecond)                                            // over half a second since it was first heard, not since it ended
+	g.say(t, toneFor(400*time.Millisecond, 1500), room(2*time.Second, 60)) // its tail in the room
 	if _, n, _ := g.state(); n != 0 || c.phase != phaseListening || c.longer == nil || c.longer.spoke {
 		t.Fatalf("after an announcement: %d utterances, %v, %+v", n, c.phase, c.longer)
 	}
-	mu.Lock()
-	now = now.Add(5 * time.Second)
-	mu.Unlock()
+	pass(5 * time.Second)
 	g.say(t, room(2*time.Second, 60), toneFor(400*time.Millisecond, 1500), room(3*time.Second, 60))
 	g.run(t, func() bool { _, _, asked := g.state(); return asked == 1 })
 }

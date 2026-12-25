@@ -349,15 +349,18 @@ func (c *conversation) pumpLonger(ctx context.Context, be backend, slot int, id 
 			}
 			frame = f
 		}
+		// Asked at every frame, so the tail counts from the sound's end and not from when it was last looked for.
+		if end == nil && ownSound() {
+			wait.deaf()
+			if tail := clock().Add(longerTail); tail.After(clear) {
+				clear = tail
+			}
+			continue
+		}
 		if clock().Before(clear) {
 			continue
 		}
 		if end == nil {
-			if ownSound() {
-				wait.deaf()
-				clear = clock().Add(longerTail)
-				continue
-			}
 			said := wait.feed(frame)
 			if said == nil {
 				continue
