@@ -18,14 +18,16 @@ const swMicrophoneInsert = 0x04
 
 type thinkSmartMute struct{}
 
+// thinkSmartKeys is gpio-keys, kept open: the switch is read every frame the screen draws, and
+// opening the node each time took 12 ms of each on a Smart Display 8 (input.Held).
+var thinkSmartKeys = input.Hold("gpio-keys")
+
 func (thinkSmartMute) Get() (bool, error) {
-	dev, err := input.Find("gpio-keys")
+	connected, err := thinkSmartKeys.Switch(swMicrophoneInsert)
 	if err != nil {
 		return false, fmt.Errorf("privacy: %w", err)
 	}
-	defer dev.Close()
-	connected, err := dev.Switch(swMicrophoneInsert)
-	return !connected, err
+	return !connected, nil
 }
 
 func (thinkSmartMute) HardwareActs(bool) bool { return true }
