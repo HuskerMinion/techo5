@@ -149,6 +149,25 @@ func ivyAmpSleep(amp ivyAmpRegs) {
 	_ = amp.WriteReg(ivyRegState, ivyDeepSleep)
 }
 
+// ivyAmpSilence puts an amplifier that will not be set up again to sleep. One that lost only its volume is
+// still in play, and would go on at whatever volume it has now.
+func ivyAmpSilence() error {
+	amp, err := ivyOpenAmp()
+	if err != nil {
+		return err
+	}
+	defer amp.Close()
+	ivyAmpSleep(amp)
+	v, err := amp.ReadReg(ivyRegState)
+	if err != nil {
+		return fmt.Errorf("reading register %#x: %w", ivyRegState, err)
+	}
+	if v != ivyDeepSleep {
+		return fmt.Errorf("register %#x reads %#x, want %#x", ivyRegState, v, ivyDeepSleep)
+	}
+	return nil
+}
+
 // ivyAmpSetup sets the amplifier up while the stream is running, since it needs the clock. Anything that
 // fails leaves it asleep, which is silent, and never half set up.
 func ivyAmpSetup(ctx context.Context) (volume uint8, err error) {
@@ -235,8 +254,8 @@ var ivyAmpBusy sync.Mutex
 
 // ivyAmpStart runs beside the stream from when the card is taking it, until it ends. A setup that fails is
 // tried once more. One that is lost later is done again, once for each start, so that an amplifier which
-// keeps losing it is not set up over and over. After that the display is silent until the next start;
-// everything else goes on.
+// keeps losing it is not set up over and over: it is put to sleep, and the display is silent until the
+// next start. Everything else goes on.
 func ivyAmpStart(ctx context.Context) {
 	ivyAmpBusy.Lock()
 	defer ivyAmpBusy.Unlock()
@@ -259,6 +278,10 @@ func ivyAmpStart(ctx context.Context) {
 			return
 		}
 		if again {
+			if err := ivyAmpSilence(); err != nil {
+				slog.Error("ivy: the amplifier lost its setup again and could not be put to sleep", "err", err)
+				return
+			}
 			slog.Error("ivy: the amplifier lost its setup again; the speaker stays silent until the next start")
 			return
 		}

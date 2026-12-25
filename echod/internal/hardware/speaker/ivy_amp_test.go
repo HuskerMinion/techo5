@@ -201,6 +201,39 @@ func TestIvyAmpLosesItsSetup(t *testing.T) {
 	if f.setups != 2 {
 		t.Errorf("set up %d times, want 2", f.setups)
 	}
+	if f.regs[ivyRegState] != ivyDeepSleep {
+		t.Errorf("left in state %#x, want deep sleep", f.regs[ivyRegState])
+	}
+}
+
+// An amplifier whose volume alone keeps changing is still in play, so giving up on it has to stop it.
+func TestIvyAmpWhoseVolumeKeepsChangingIsPutToSleep(t *testing.T) {
+	f := ivyAmpBench(t, ivyTestHiZ, ivyTestInit)
+	f.onRead = func(n int, _ uint8) {
+		if n == 5 || n == 12 {
+			f.regs[ivyRegVolume] = 0x20
+		}
+	}
+	ivyAmpStart(context.Background())
+	if f.setups != 2 {
+		t.Errorf("set up %d times, want 2", f.setups)
+	}
+	if f.regs[ivyRegState] != ivyDeepSleep || f.page != 0 || f.book != 0 {
+		t.Errorf("left in state %#x (book %#x page %#x), want deep sleep", f.regs[ivyRegState], f.book, f.page)
+	}
+}
+
+// One that will not go to sleep is not said to be silent.
+func TestIvyAmpThatStaysAwakeIsNotCalledSilent(t *testing.T) {
+	f := ivyAmpBench(t, ivyTestHiZ, ivyTestInit)
+	f.regs[ivyRegState] = ivyPlay
+	f.failAt = 4 // the write of deep sleep
+	if err := ivyAmpSilence(); err == nil {
+		t.Error("an amplifier left awake gave no error")
+	}
+	if err := ivyAmpSilence(); err != nil {
+		t.Errorf("one that went to sleep gave %v", err)
+	}
 }
 
 // One bad reading is not a lost setup, and a healthy amplifier is only read.
