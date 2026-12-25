@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -61,6 +62,8 @@ type Feature struct {
 	notNow     map[string]time.Time
 	covered    bool
 	heldByUs   bool // paused because something covered the video, so uncovering carries it on
+	unwatched  bool // something is over the picture that leaves it playing (Unwatched): its frames are let go
+	letting    bool // letGo is running: one at a time
 	ended      uint64
 	failed     uint64
 	err        string
@@ -329,7 +332,7 @@ func (f *Feature) begin(id uint64, req Request) {
 	s.fallback = f.fallbackSW
 	s.ended, s.changed = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }
 	// Whatever covered the last video is told again for this one by the next frame.
-	f.cur, f.ask, f.heldByUs, f.covered, f.wait = s, nil, false, false, nil
+	f.cur, f.ask, f.heldByUs, f.covered, f.unwatched, f.wait = s, nil, false, false, false, nil
 	f.liftIdleLimit()
 	insecure := config.Get().Diag.InsecureTLS
 	f.mu.Unlock()
@@ -919,6 +922,53 @@ func (f *Feature) State() State {
 		}
 	}
 	return st
+}
+
+// Unwatched is the display saying something is over the picture that leaves the video playing (the
+// settings sheet): its sound goes on, and its frames are let go as they fall due, as nothing shows
+// them. Left in the queue they would fill it, and the decoder, which makes the picture and the sound
+// together, would stop for room, the sound with it. It lasts until said otherwise or the video ends.
+func (f *Feature) Unwatched(on bool) {
+	f.mu.Lock()
+	f.unwatched = on
+	start := on && !f.letting
+	if start {
+		f.letting = true
+	}
+	f.mu.Unlock()
+	if start {
+		go f.letGo()
+	}
+}
+
+// letGoRuns is how many letGo loops are running, for the tests.
+var letGoRuns atomic.Int32
+
+// letGo takes the frames as they fall due and gives them back at once, while the video is unwatched.
+// Only one runs: Unwatched(true) again while it sleeps finds it still running (letting) and leaves it.
+// The video ending (stopped, over, failed) ends it, and Unwatched with it: the screen may not draw
+// again to say so (it went off with the settings open).
+func (f *Feature) letGo() {
+	letGoRuns.Add(1)
+	defer letGoRuns.Add(-1)
+	for {
+		f.mu.Lock()
+		if !f.unwatched || f.cur == nil {
+			f.unwatched, f.letting = false, false
+			f.mu.Unlock()
+			return
+		}
+		f.mu.Unlock()
+		fr, wait, ok := f.Next()
+		switch {
+		case fr != nil:
+			f.Done(fr)
+		case !ok:
+			time.Sleep(50 * time.Millisecond) // not started yet, or over: looked at again
+		default:
+			time.Sleep(min(max(wait, 2*time.Millisecond), 100*time.Millisecond))
+		}
+	}
 }
 
 // Next is the frame due on the screen now, or how long until one is; ok is false with no picture to
