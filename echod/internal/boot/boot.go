@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/android/prop"
 	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
@@ -24,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
@@ -129,6 +131,8 @@ func Run(ctx context.Context) error {
 	_ = prop.Set(layout.StateProp, "resident")
 
 	err := run(ctx, group, &restarting)
+	// Whoever was watching has let go by now, but the sensor lingers.
+	camera.Get().Close(2 * time.Second)
 
 	slog.Info("stopping", "restarting", restarting)
 	// A stop on purpose is not a failed trial; a crash never reaches here.

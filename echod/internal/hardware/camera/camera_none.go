@@ -58,6 +58,7 @@ func (c *Camera) Acquire() (func(), error)                     { return nil, err
 func (c *Camera) AcquireSlow() (func(), error)                 { return nil, errNone }
 func (c *Camera) SetSlowEvery(time.Duration)                   {}
 func (c *Camera) Unwedge()                                     {}
+func (c *Camera) Close(time.Duration)                          {}
 func SetGestureExposure(bool)                                  {}
 func (c *Camera) Snapshot(ctx context.Context) (*Frame, error) { return nil, errNone }
 func (c *Camera) Last() *Frame                                 { return nil }
