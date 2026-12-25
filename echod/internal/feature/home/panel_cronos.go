@@ -6,9 +6,9 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 
 // The panel's own size, which is what camera frames and slideshow photos are scaled to fit. Both
 // Show 5 generations are 960x480; both Show 8 generations are 1280x800, and a photo fetched at the Show 5's size
-// and drawn on it would be soft and letterboxed.
+// and drawn on it would be soft and letterboxed. The Lenovo Smart Display 7 is 1024x600.
 //
-// Variables rather than constants because one build serves all four screens and the board is only
+// Variables rather than constants because one build serves all these screens and the board is only
 // known at run time. That is also why this file no longer covers the Dot: the board predicates only
 // exist where there is a board to tell apart, and the Dot keeps its own copy in panel_dot.go. A TECHO5
 // Panel has no board to go by: these are only where it starts, until its screen says its own size
@@ -40,6 +40,8 @@ func panelSize() (w, h int) {
 	case layout.Show8(), layout.ThinkSmart():
 		// The ThinkSmart View's panel is the Show 8's size.
 		return 1280, 800
+	case layout.Ivy():
+		return 1024, 600
 	}
 	return 960, 480
 }
