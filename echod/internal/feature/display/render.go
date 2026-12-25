@@ -434,6 +434,9 @@ type renderer struct {
 	alarmParts               // the alarm sheet's, where it was last drawn (alarm_sheet.go)
 	vacuumParts              // the vacuum sheet's, where it was last drawn (vacuum_sheet.go)
 
+	// marq is the playing page's lines too long for their room, sliding (marquee.go).
+	marq marquees
+
 	// portalPill is where the header's pill said the network wants a sign-in, in the last frame that drew
 	// it (portal_page.go): a tap there brings the notice back.
 	portalPillMu sync.Mutex
@@ -857,6 +860,7 @@ func (r *renderer) draw(s scene) {
 		}
 	}()
 	r.artDrawn, r.c64Drawn = false, false
+	r.marq.begin()
 	r.weatherRight, r.weatherDrawn = false, false
 	r.setWeatherAt(image.Rectangle{})
 	r.setTempAt(image.Rectangle{})

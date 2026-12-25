@@ -4219,6 +4219,10 @@ func (d *Display) frame() (next time.Duration) {
 		if s.hasLyric && s.lyric.In > 0 && s.lyric.In < wait {
 			wait = s.lyric.In + 20*time.Millisecond // the next line, as it is sung
 		}
+		if next := d.r.marq.next; s.nowPlaying && next > 0 && next < wait {
+			d.calmNext = next // a line too long for its room sliding (marquee.go)
+			wait = next
+		}
 		return wait
 	}
 	if (s.phase == "idle" || s.phase == "lingering") && !s.showVolume {
