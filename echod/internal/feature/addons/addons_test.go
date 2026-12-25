@@ -2,6 +2,7 @@ package addons
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -325,6 +326,91 @@ func TestRestartsWithABackoffAndGivesUp(t *testing.T) {
 	r.waitState("techo5-plex", StateRunning)
 	if r.procs.count() != n+1 {
 		t.Error("Start did not start it again")
+	}
+}
+
+// savedOn is whether an add-on is switched on in its installed.json, which is what a restart goes by.
+func savedOn(t *testing.T, r *rig, id string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.dir(id), "installed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec record
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec.Enabled
+}
+
+// slowToStop is the fake API with an add-on that takes until out is closed to be told it is stopping.
+type slowToStop struct {
+	fakeAPI
+	once    sync.Once
+	in, out chan struct{}
+}
+
+func (f *slowToStop) Stopping(string, string, time.Duration) bool {
+	f.once.Do(func() { close(f.in) })
+	<-f.out
+	return false
+}
+
+// A Start that comes while the add-on is still shutting down after a Stop starts it again.
+func TestStartWhileItIsStillStopping(t *testing.T) {
+	r, _ := plexRig(t)
+	api := &slowToStop{in: make(chan struct{}), out: make(chan struct{})}
+	r.m.SetAPI(api)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	n := r.procs.count()
+
+	stopped, started := make(chan error, 1), make(chan error, 1)
+	go func() { stopped <- r.m.Stop("techo5-plex") }()
+	<-api.in
+	go func() { started <- r.m.Start("techo5-plex") }()
+	time.Sleep(50 * time.Millisecond) // the Start has come while the Stop still waits
+	close(api.out)
+	if err := errors.Join(<-stopped, <-started); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	if got := r.procs.count(); got != n+1 {
+		t.Errorf("%d programs started, want %d", got, n+1)
+	}
+	if !r.state("techo5-plex").Enabled || !savedOn(t, r, "techo5-plex") {
+		t.Error("running, but not switched on")
+	}
+}
+
+// A Stop and a Start at the same moment: whichever comes last, what is saved is what runs.
+func TestStopAndStartAtTheSameMoment(t *testing.T) {
+	r, _ := plexRig(t)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		if err := r.m.Start("techo5-plex"); err != nil {
+			t.Fatal(err)
+		}
+		r.waitState("techo5-plex", StateRunning)
+		done := make(chan error, 2)
+		go func() { done <- r.m.Stop("techo5-plex") }()
+		go func() { done <- r.m.Start("techo5-plex") }()
+		if err := errors.Join(<-done, <-done); err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		on := r.state("techo5-plex").Enabled
+		if saved := savedOn(t, r, "techo5-plex"); saved != on {
+			t.Fatalf("round %d: switched on %v, saved %v", i, on, saved)
+		}
+		if on {
+			r.waitState("techo5-plex", StateRunning)
+		} else if s := r.state("techo5-plex"); s.State != StateStopped {
+			t.Fatalf("round %d: switched off, but %s", i, s.State)
+		}
 	}
 }
 
