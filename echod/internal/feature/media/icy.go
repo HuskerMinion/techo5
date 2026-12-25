@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -92,13 +94,60 @@ func streamTitle(b []byte) (string, bool) {
 		b = bytes.TrimSuffix(b, []byte("'"))
 	}
 	if utf8.Valid(b) {
-		return string(b), true
+		return dropControls(unescapeJSON(string(b))), true
 	}
 	r := make([]rune, len(b))
 	for i, c := range b {
 		r[i] = rune(c)
 	}
-	return string(r), true
+	return dropControls(unescapeJSON(string(r))), true
+}
+
+// dropControls takes the control characters out of a title, as sent or as \uXXXX escapes (a NUL, ^@, in
+// the middle of one, the C1 controls of Latin-1): nothing on the screen or in Home Assistant should be
+// handed them. A tab or a line break between words is a space.
+func dropControls(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r' || r == '\v' || r == '\f':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// unescapeJSON turns the \uXXXX escapes some stations send in a StreamTitle, written out as JSON would
+// ("B.O.B \u0026 Hayley Williams"), into the characters they stand for.
+func unescapeJSON(s string) string {
+	if !strings.Contains(s, `\u`) {
+		return s
+	}
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+6 <= len(s) && s[i+1] == 'u' {
+			if v, err := strconv.ParseUint(s[i+2:i+6], 16, 16); err == nil {
+				r := rune(v)
+				i += 5
+				if !utf16.IsSurrogate(r) {
+					out.WriteRune(r)
+					continue
+				}
+				// A surrogate pair, for a character past the first 65536: a high half and then a low one.
+				// A half without its other is dropped, and what follows it is kept ("\ud800\u0041" is A).
+				if r < 0xdc00 && i+7 <= len(s) && s[i+1] == '\\' && s[i+2] == 'u' {
+					if lo, err := strconv.ParseUint(s[i+3:i+7], 16, 16); err == nil && lo >= 0xdc00 && lo <= 0xdfff {
+						out.WriteRune(utf16.DecodeRune(r, rune(lo)))
+						i += 6
+					}
+				}
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
 }
 
 // sang keeps the StreamTitle t's station just sent, and tells sung when it is new and t still plays.

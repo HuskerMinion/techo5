@@ -80,6 +80,13 @@ func TestStreamTitleEncodings(t *testing.T) {
 		{[]byte("StreamTitle='Zespół - Piosenka';StreamUrl='';\x00\x00"), "Zespół - Piosenka", true},
 		{[]byte("StreamTitle='Caf\xe9 - Ol\xe9';"), "Café - Olé", true},
 		{[]byte("StreamTitle='Guns N' Roses - Patience';"), "Guns N' Roses - Patience", true},
+		{[]byte(`StreamTitle='ESKA Warszawa: B.O.B \u0026 Hayley Wiliams - Airplanes';`), "ESKA Warszawa: B.O.B & Hayley Wiliams - Airplanes", true},
+		{[]byte(`StreamTitle='Ofenbach - Set Me Free (Hangin\u0027 On)';`), "Ofenbach - Set Me Free (Hangin' On)", true},
+		{[]byte(`StreamTitle='Artist - Song \ud83c\udfb5 \uzzzz \u12';`), "Artist - Song 🎵 \\uzzzz \\u12", true},
+		{[]byte("StreamTitle='Artist\x00 - Song\tlive\r\n';"), "Artist - Song live  ", true},
+		{[]byte(`StreamTitle='Artist\u0000\u001b - Song\u0085';`), "Artist - Song", true},
+		{[]byte("StreamTitle='Caf\xe9\x85 - Ol\xe9';"), "Café - Olé", true},
+		{[]byte(`StreamTitle='\ud800\u0041 - \udc00B \ud83c';`), "A - B ", true},
 		{[]byte("StreamTitle='';"), "", true},
 		{[]byte("StreamUrl='http://x';"), "", false},
 	} {
