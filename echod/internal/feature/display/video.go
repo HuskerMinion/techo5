@@ -149,6 +149,16 @@ func (d *Display) videoGesture(g touch.Gesture) {
 		if video.Get().State().Stream {
 			return // an add-on's video: the swipe from the top edge (panelContact) leaves it
 		}
+		if g.Y < topEdge {
+			// From the top edge it is the settings sheet, as on the other pages (the brightness, say): the
+			// video pauses under it (videoCovered) and carries on when it is put away.
+			slog.Info("screen: the settings sheet over the video")
+			d.mu.Lock()
+			d.openedBy = image.Pt(g.X, g.Y)
+			d.mu.Unlock()
+			d.askFirst(func() { d.showSheet(true) })
+			return
+		}
 		slog.Info("screen: video stopped by a swipe")
 		go video.Get().Stop()
 	case touch.SwipeUp:
