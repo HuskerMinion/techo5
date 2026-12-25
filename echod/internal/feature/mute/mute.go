@@ -147,10 +147,10 @@ func build() *Mute {
 		slog.Error("mute LED unavailable", "err", err)
 	}
 
-	buttons.Get().Events.Listen(m.pressed)
 	if line, ok := m.line.(interface{ OnMove(func()) bool }); ok {
 		m.moves = line.OnMove(m.moved)
 	}
+	buttons.Get().Events.Listen(m.pressed) // after moves is set, which a press reads
 	if line, ok := m.line.(interface{ Observe(func()) func() }); ok {
 		line.Observe(m.external)
 	}
