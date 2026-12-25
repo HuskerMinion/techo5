@@ -33,6 +33,30 @@ type marquees struct {
 	still bool
 	// buf is where a sliding line is drawn before it goes on the page, kept for the next frame's.
 	buf *image.RGBA
+	// kept are the frame's sliding lines with the page under each, for the frames that move only
+	// them (marqueeAgain); settled is the frame having ended with nothing drawn over them since.
+	kept    []marqueeLine
+	settled bool
+}
+
+// On the clock page the music strip's line slid at 25 frames a second, each the whole page drawn again
+// (21 ms on a Smart Display 8, its clock, weather and the strip's buttons) to move a line of text: it
+// stepped rather than slid. While the clock shows what it showed (clockFrameKey), a frame now puts
+// back the page under each sliding line and draws only the line where it has got to, a millisecond or
+// two, at marqueeQuick.
+const marqueeQuick = 16 * time.Millisecond
+
+// marqueeLine is a sliding line as a frame drew it: where, what, and the page under it.
+type marqueeLine struct {
+	room              image.Rectangle
+	under             []byte // the page in room before the line
+	face              font.Face
+	s                 string
+	x, baseline, over int
+	fade              int
+	c                 color.Color
+	since             time.Time
+	buf               *image.RGBA
 }
 
 // begin is the start of a frame: lines the last one did not draw are forgotten, so one coming
@@ -46,6 +70,7 @@ func (m *marquees) begin() {
 	clear(m.drawn)
 	m.next = 0
 	m.now, m.still = time.Time{}, false
+	m.kept, m.settled = m.kept[:0], false
 }
 
 // marqueeAt is how far left (pixels) a line over pixels wider than its room is slid t after it was
@@ -122,7 +147,106 @@ func (r *renderer) marqueeText(face font.Face, s string, x, baseline, w int, c c
 	r.dst = full
 	fade := min(r.s(marqueeFade), room.Dx()/4)
 	marqueeFadeEdges(m.buf, fade, off > 0, off < over)
+	under := pixelsIn(full, room)
 	draw.Draw(full, room, m.buf, room.Min, draw.Over)
+	m.kept = append(m.kept, marqueeLine{room: room, under: under, face: face, s: s,
+		x: x, baseline: baseline, over: over, fade: fade, c: c, since: since})
+}
+
+// pixelsIn is a copy of img's pixels in b, a row after another.
+func pixelsIn(img *image.RGBA, b image.Rectangle) []byte {
+	out := make([]byte, 0, 4*b.Dx()*b.Dy())
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		i := img.PixOffset(b.Min.X, y)
+		out = append(out, img.Pix[i:i+4*b.Dx()]...)
+	}
+	return out
+}
+
+// putPixels puts back into img's b the pixels pixelsIn took from it.
+func putPixels(img *image.RGBA, b image.Rectangle, p []byte) {
+	w := 4 * b.Dx()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		i := img.PixOffset(b.Min.X, y)
+		copy(img.Pix[i:i+w], p[(y-b.Min.Y)*w:])
+	}
+}
+
+// marqueeSettle is the end of a frame drawn whole: its sliding lines can be moved alone after
+// (marqueeAgain) when moving them to where they are now gives the very pixels the frame has, nothing
+// drawn over them since (the volume slider, a skin's look laid over the whole frame).
+func (r *renderer) marqueeSettle() {
+	m := &r.marq
+	m.settled = false
+	if len(m.kept) == 0 || m.now.IsZero() {
+		return
+	}
+	shown := make([][]byte, len(m.kept))
+	for i, l := range m.kept {
+		if !l.room.In(r.dst.Rect) {
+			return
+		}
+		shown[i] = pixelsIn(r.dst, l.room)
+	}
+	next := m.next
+	r.marqueeLines(m.now)
+	m.next = next
+	same := true
+	for i, l := range m.kept {
+		if string(pixelsIn(r.dst, l.room)) != string(shown[i]) {
+			same = false
+		}
+	}
+	if !same {
+		for i, l := range m.kept {
+			putPixels(r.dst, l.room, shown[i])
+		}
+		return
+	}
+	m.settled = true
+}
+
+// marqueeAgain moves the sliding lines of the frame last drawn whole on the canvas as it is, to where
+// they are at now, and sets when they next move; false, drawing nothing, when that frame had none or
+// drew over them.
+func (r *renderer) marqueeAgain(now time.Time) bool {
+	m := &r.marq
+	if !m.settled || len(m.kept) == 0 {
+		return false
+	}
+	r.marqueeLines(now)
+	if m.next == marqueeFrame {
+		m.next = marqueeQuick
+	}
+	return true
+}
+
+// marqueeLines puts back the page under the kept lines, the last first, then draws them in their
+// order where they are at now, as the frame drew them: rooms that touch come out as they did.
+func (r *renderer) marqueeLines(now time.Time) {
+	m := &r.marq
+	for i := len(m.kept) - 1; i >= 0; i-- {
+		putPixels(r.dst, m.kept[i].room, m.kept[i].under)
+	}
+	m.next = 0
+	for i := range m.kept {
+		l := &m.kept[i]
+		off, next := marqueeAt(l.over, now.Sub(l.since), r.s(marqueeSpeed))
+		if next > 0 && (m.next == 0 || next < m.next) {
+			m.next = next
+		}
+		if l.buf == nil {
+			l.buf = image.NewRGBA(l.room)
+		} else {
+			clear(l.buf.Pix)
+		}
+		full := r.dst
+		r.dst = l.buf
+		r.text(l.face, l.s, l.x-off, l.baseline, l.c)
+		r.dst = full
+		marqueeFadeEdges(l.buf, l.fade, off > 0, off < l.over)
+		draw.Draw(full, l.room, l.buf, l.room.Min, draw.Over)
+	}
 }
 
 // marqueeFadeEdges fades img out over fade pixels at its left and right edges, as asked: the colors

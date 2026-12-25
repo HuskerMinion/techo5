@@ -99,3 +99,53 @@ func TestMusicStripLongTitleSlides(t *testing.T) {
 		t.Fatalf("a short song asks for a frame in %v", r.marq.next)
 	}
 }
+
+// Moving only the music strip's sliding lines over the clock frame drawn last (marqueeAgain) gives
+// the very pixels drawing the whole clock page at that moment gives, and asks for the next frame at
+// marqueeQuick while they slide; over the drawer nothing is kept to move.
+func TestTheStripsLinesMovedAloneAreTheWholeFrame(t *testing.T) {
+	for _, skin := range []string{"", skinFieldNotes} {
+		keepPalette(t)
+		oldPreview := skinPreview
+		skinPreview = skin
+		applyTheme(current())
+		at := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+		long := scene{now: at, phase: "idle", strip: true, playing: true,
+			radio: home.Radio{Now: "Radio GRA Toruń", Title: "Wonderful Christmastime (Remastered 2011 Version With A Rather Long Name)",
+				Artist: "Paul McCartney, Wings, The London Symphony Orchestra and Choir of Somewhere"}}
+		a := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		b := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		a.draw(long)
+		b.draw(long)
+		whole := long
+		whole.now = at.Add(marqueeRest + 500*time.Millisecond)
+		a.draw(whole)
+		a.marqueeSettle()
+		if !a.marq.settled {
+			t.Fatalf("skin %q: the strip's lines over the clock were not kept to move alone", skin)
+		}
+		for _, after := range []time.Duration{16, 160, 400} {
+			now := whole.now.Add(after * time.Millisecond)
+			if !a.marqueeAgain(now) {
+				t.Fatalf("skin %q: the lines were not moved alone", skin)
+			}
+			if a.marq.next != marqueeQuick {
+				t.Fatalf("skin %q: sliding alone, next frame %v, want %v", skin, a.marq.next, marqueeQuick)
+			}
+			same := long
+			same.now = now
+			b.draw(same)
+			if !bytes.Equal(a.dst.Pix, b.dst.Pix) {
+				t.Fatalf("skin %q +%v: the lines moved alone are not the frame drawn whole", skin, after)
+			}
+		}
+		under := whole
+		under.showDrawer = true
+		a.draw(under)
+		a.marqueeSettle()
+		if a.marq.settled || a.marqueeAgain(under.now) {
+			t.Fatalf("skin %q: under the drawer the lines were kept to move", skin)
+		}
+		skinPreview = oldPreview
+	}
+}

@@ -4099,6 +4099,18 @@ func (d *Display) frame() (next time.Duration) {
 	} else {
 		d.clockKeyAt = 0
 	}
+	if ckey != "" && ckey == d.clockDrawn && now.Sub(d.clockDrawnAt) < artStep && !d.r.skyKept && !d.dev.Wants() && d.r.marqueeAgain(now) {
+		// The clock as the last frame drew it, but for a line of the music strip sliding: only the line
+		// moves (marquee.go).
+		if err := d.dev.Present(); err != nil {
+			slog.Warn("presenting the frame failed", "err", err)
+		}
+		d.answerShots()
+		if next := d.r.marq.next; next > 0 {
+			return next
+		}
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
+	}
 	if d.clockKept(ckey, now, d.dev) {
 		if !d.r.skyKept {
 			d.answerShots()
@@ -4133,6 +4145,10 @@ func (d *Display) frame() (next time.Duration) {
 	drawn := time.Since(drawing)
 	if !d.r.plainDrawn {
 		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
+	}
+	d.r.marqueeSettle()
+	if d.clockDrawn != "" && d.r.marq.settled && d.r.marq.next == marqueeFrame {
+		d.r.marq.next = marqueeQuick // the next frames move only the strip's line (marqueeAgain)
 	}
 	beside := false // something of a turn moves over the page: only whole frames move it
 	if every, ok := d.r.packOverEvery(s); ok {
