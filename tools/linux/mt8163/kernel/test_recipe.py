@@ -905,7 +905,13 @@ def test_dts(ktree: Path, patched: Path) -> None:
     init_p = (HERE / "bench" / "init").read_text(encoding="utf-8")
     prep = init_p.split("peripheral_report() {", 1)[1].split("\n}\n", 1)[0]
     assert "/proc/bus/input/devices" in prep and "gpio-privacy/state" in prep and "in_illuminance_raw" in prep \
-        and "-005d" in prep, "peripheral_report must log inputs, privacy latch, ALS and Goodix"
+        and '*-"$TOUCH_ADDR"' in prep, "peripheral_report must log inputs, privacy latch, ALS and touch"
+    assert '\nTOUCH_ADDR=005d\n[ "$SHOW_BOARD" = crown ] && TOUCH_ADDR=0038\n' in init_p, "crown's touch is at 0x38"
+    # mic_test opens the capture with the FPGA's own channel count; any other count is refused.
+    assert '\nMIC_CH=4\n[ "$SHOW_BOARD" = crown ] && MIC_CH=6\n' in init_p and '-c "$MIC_CH" -r 16000' in init_p
+    for board, ch in (("cronos", 4), ("checkers", 4), ("crown", 6)):
+        board_txt = (dts_dir / f"mt8163-amazon-{board}.dtsi").read_text(encoding="utf-8")
+        assert f"amzn,num-channels = <{ch}>;" in board_txt, f"{board}: the FPGA has {ch} channels, as mic_test records"
     assert not re.search(r"(?<![2&])>\s*/(sys|dev/(?!null))|modprobe|aplay|arecord|\bdd |insmod", prep), "peripheral_report must be read-only"
     hook = re.search(r'\[ "\$elapsed" = (\d+) \] && \( peripheral_report "\$\{elapsed\}s" \) &', init_p)
     assert hook and int(hook.group(1)) % 15 == 0, "peripheral_report needs a timed hook at a multiple of 15 s"
