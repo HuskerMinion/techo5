@@ -1,5 +1,5 @@
-# go build flags for the Echo Dot 5 and Dot 4 daemons (echod-arm-cannoli, echod-arm-brownie), one a line.
-# Their update has to fit beside Fire OS. -l turns inlining off, which saves about 2 MB. The last matching
+# go build flags for the Echo Dot 5, Dot 4 and Dot 3 daemons (echod-arm-cannoli, echod-arm-brownie,
+# echod-arm-donut), one a line. Their update has to fit beside Fire OS, or on the 2019 Dot 3's small store. -l turns inlining off, which saves about 2 MB. The last matching
 # line wins: the sound, wake word, Bluetooth, streaming and call code, its libraries and Go's own keep
 # inlining, except the parts at the end that sound does not use. A new package that handles sound goes in
 # the middle list, or it is built slower. Read by .github/workflows/build.yml.
