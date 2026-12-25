@@ -1356,6 +1356,12 @@ func (r *paint) roundFill(b image.Rectangle, rad float64, top, bottom color.RGBA
 	if b.Max.X+1 <= r.dst.Rect.Min.X || b.Min.X-1 >= r.dst.Rect.Max.X {
 		return
 	}
+	if band != nil && rad >= 0.5 {
+		if m := roundMaskFor(b.Dx(), b.Dy(), rad, corner); m != nil {
+			r.roundFillMasked(b, top, bottom, corner, m)
+			return
+		}
+	}
 	for y := max(b.Min.Y, r.dst.Rect.Min.Y); y < min(b.Max.Y, r.dst.Rect.Max.Y); y++ {
 		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
 		py := float64(y) + 0.5
@@ -1385,6 +1391,86 @@ func (r *paint) roundFill(b image.Rectangle, rad float64, top, bottom color.RGBA
 				continue
 			}
 			r.blendAt(x, y, c, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
+		}
+		r.span(y, b.Min.X+corner, b.Max.X-corner, c)
+	}
+}
+
+// A page's tiles and badges are drawn again at every step of a finger scrolling it, each at a new
+// place, but of a few sizes only; and roundFill's corners, worked out a pixel at a time with a square
+// root each, were half of a frame of a Smart Display 8's dashboard (a badge, a circle, is corner
+// whole). Their coverage does not depend on where the shape is: rrDist takes each pixel's center
+// from the shape's own, both halves of whole numbers, so the difference, and all that follows from
+// it, is the same bits at any place. Nor on which corner: the four mirror each other exactly. So it
+// is worked out once for a size and radius (roundMask) and looked up after: the same coverage, the
+// same pixels.
+
+// roundMask is the coverage of the left corner columns of a rounded rectangle's rows, as roundFill
+// works them out: rows[j][k] for row j from its top edge, column k from a pixel left of its left
+// edge. The bottom rows mirror the top ones; the last row kept, when the rows between the corners'
+// curves are reached, stands for all of them (roundFill's band).
+type roundMask struct {
+	rows [][]float64
+}
+
+type roundMaskKey struct {
+	w, h int
+	rad  float64
+}
+
+// roundMaskMost is the most masks kept; past it they are let go together. A page has a few sizes.
+const roundMaskMost = 256
+
+var roundMasks struct {
+	mu sync.Mutex
+	m  map[roundMaskKey]*roundMask
+}
+
+// roundMaskFor is the mask of a w-by-h rounded rectangle of radius rad (corner as roundFill works
+// it out), worked out once.
+func roundMaskFor(w, h int, rad float64, corner int) *roundMask {
+	if w <= 0 || h <= 0 || corner < 0 {
+		return nil
+	}
+	key := roundMaskKey{w, h, rad}
+	roundMasks.mu.Lock()
+	defer roundMasks.mu.Unlock()
+	if m := roundMasks.m[key]; m != nil {
+		return m
+	}
+	x0, y0, x1, y1 := 0.0, 0.0, float64(w), float64(h)
+	m := &roundMask{}
+	for j := 0; j < (h+1)/2; j++ {
+		py := float64(j) + 0.5
+		row := make([]float64, 0, corner+1)
+		for x := -1; x < corner; x++ {
+			row = append(row, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
+		}
+		m.rows = append(m.rows, row)
+		if math.Abs(py-(y0+y1)/2)-((y1-y0)/2-rad) <= 0 {
+			break // between the curves: this row's coverage is every such row's
+		}
+	}
+	if roundMasks.m == nil || len(roundMasks.m) >= roundMaskMost {
+		roundMasks.m = map[roundMaskKey]*roundMask{}
+	}
+	roundMasks.m[key] = m
+	return m
+}
+
+// roundFillMasked is roundFill's rows with the corners' coverage looked up in m.
+func (r *paint) roundFillMasked(b image.Rectangle, top, bottom color.RGBA, corner int, m *roundMask) {
+	_, y0, _, y1 := rectF(b)
+	h := b.Dy()
+	for y := max(b.Min.Y, r.dst.Rect.Min.Y); y < min(b.Max.Y, r.dst.Rect.Max.Y); y++ {
+		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
+		j := y - b.Min.Y
+		row := m.rows[min(j, h-1-j, len(m.rows)-1)]
+		for k, a := range row {
+			r.blendAt(b.Min.X-1+k, y, c, a)
+		}
+		for k := corner; k >= 0; k-- {
+			r.blendAt(b.Max.X-k, y, c, row[k])
 		}
 		r.span(y, b.Min.X+corner, b.Max.X-corner, c)
 	}
