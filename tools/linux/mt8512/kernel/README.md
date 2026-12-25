@@ -31,7 +31,7 @@ Self-contained kernel build recipe for **Linux 6.18.56** on the **Amazon Echo Do
 
 ## The model with clock
 
-One boot FIT carries both models. Each U-Boot asks for a configuration with its own board name: `brownie-mt8512-nand*` leads to `fdt-1`, `ganache-mt8512-nand*` to `fdt-2`. The kernel and the initramfs are the same. Patch 0033 adds the readout's driver with the stock kernel's sysfs names and format (`frame`, `brightness`), so `echod` finds it as it does on 4.9. Not booted on a unit yet.
+One boot FIT carries both models. Each U-Boot asks for a configuration with its own board name: `brownie-mt8512-nand*` leads to `fdt-1`, `ganache-mt8512-nand*` to `fdt-2`. The kernel and the initramfs are the same. Patch 0033 adds the readout's driver with the stock kernel's sysfs names and format (`frame`, `brightness`), so `echod` finds it as it does on 4.9. It runs on one unit since 2026-12-24, from flash.
 
 ## Build
 
