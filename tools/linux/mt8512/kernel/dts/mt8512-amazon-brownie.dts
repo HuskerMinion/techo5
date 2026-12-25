@@ -653,6 +653,9 @@
 		reg = <0x39>;
 		interrupt-parent = <&pio>;
 		interrupts = <111 8>;		/* GPIO 111 IRQ_TYPE_LEVEL_LOW */
+		/* Amazon's brownie-mt8512.dtsi: scale, ch0, ch1, twice; the dark cover, then the light one */
+		amazon,cover-coeffs = <0x2cde1d50 0x2710 0xffffbbe5  0x2cde1d50 0xbd2 0xffffefd3>,
+				      <0x0dfef260 0x2710 0xffffaeb7  0x0dfef260 0x5b7 0xfffff829>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&sirq_pin>;
 		wakeup-source;

@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] iio: light: tsl2772: the lux behind the Echo Dot 4's cover
+
+The driver's generic lux tables assume clear glass. Behind the cover
+of an Echo Dot 4 they read about 400 times too low: 0 lux in a room where
+Amazon's 4.9 driver reads 57. Take that driver's own formula and numbers
+(its GPL source, brownie-mt8512.dtsi) from "amazon,cover-coeffs" and the
+cover's color from the unit's idme. A count of 0 is 0 lux, not the last
+value. Other boards are unchanged.
+
+---
+diff --git a/drivers/iio/light/tsl2772.c b/drivers/iio/light/tsl2772.c
+--- a/drivers/iio/light/tsl2772.c
++++ b/drivers/iio/light/tsl2772.c
+@@ -8,13 +8,16 @@
+  * Copyright (c) 2017-2018 Brian Masney <masneyb@onstation.org>
+  */
+ 
++#include <linux/ctype.h>
+ #include <linux/delay.h>
+ #include <linux/errno.h>
+ #include <linux/i2c.h>
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/property.h>
+ #include <linux/slab.h>
+ 
+@@ -147,6 +150,7 @@
+ 	u16 als_ch0;
+ 	u16 als_ch1;
+ 	u16 lux;
++	u32 mlux;
+ };
+ 
+ struct tsl2772_chip_info {
+@@ -179,6 +183,8 @@
+ 	int tsl2772_chip_status;
+ 	u8 tsl2772_config[TSL2772_MAX_CONFIG_REG];
+ 	const struct tsl2772_chip_info	*chip_info;
++	/* Two equations of scale, ch0 factor and ch1 factor for this unit's cover; scale 0: not given */
++	s32 cover[6];
+ 	const struct iio_info *info;
+ 	s64 event_timestamp;
+ 	/*
+@@ -397,6 +403,36 @@
+ 	return le16_to_cpup((const __le16 *)&buf[0]);
+ }
+ 
++/*
++ * The lux behind the cover of the Echo Dot 4, as Amazon's 4.9 driver works it out: the larger of
++ * scale * (a * ch0 + b * ch1) / (time * gain). The generic tables above assume clear glass and read about
++ * 400 times too low behind it. Kept in thousandths, a dark room is a few of them.
++ */
++static int tsl2772_cover_lux(struct tsl2772_chip *chip)
++{
++	/* The ADC's own end: 1024 counts for each 2.73 ms, 16 bits */
++	int full = min((256 - chip->settings.als_time) * 1024 - 1, U16_MAX);
++	s32 ch0 = chip->als_cur_info.als_ch0, ch1 = chip->als_cur_info.als_ch1;
++	s64 mlux = 0;
++	int i;
++
++	if (ch0 >= full || ch1 >= full) {
++		mlux = TSL2772_LUX_CALC_OVER_FLOW * 1000LL;
++	} else {
++		for (i = 0; i < 6; i += 3) {
++			s64 v = (s64)chip->cover[i] *
++				((s64)chip->cover[i + 1] * ch0 + (s64)chip->cover[i + 2] * ch1);
++
++			mlux = max(mlux, div64_s64(v, 100LL * chip->als_gain_time_scale));
++		}
++		mlux = min(mlux, TSL2772_LUX_CALC_OVER_FLOW * 1000LL);
++	}
++
++	chip->als_cur_info.mlux = mlux;
++	chip->als_cur_info.lux = div_s64(mlux, 1000);
++	return chip->als_cur_info.lux;
++}
++
+ /**
+  * tsl2772_get_lux() - Reads and calculates current lux value.
+  * @indio_dev:	pointer to IIO device
+@@ -447,6 +483,11 @@
+ 		goto out_unlock;
+ 	chip->als_cur_info.als_ch1 = ret;
+ 
++	if (chip->cover[0]) {
++		ret = tsl2772_cover_lux(chip);
++		goto out_unlock;
++	}
++
+ 	if (chip->als_cur_info.als_ch0 >= chip->als_saturation) {
+ 		max_lux = TSL2772_LUX_CALC_OVER_FLOW;
+ 		goto update_struct_with_max_lux;
+@@ -606,10 +647,41 @@
+ 	return 0;
+ }
+ 
++/* "amazon,cover-coeffs": six numbers for the dark cover, six for the light one. Which one this unit has
++ * is in its own /idme/alsparams, "... capcolor=N", N not 0 for the light one, as Amazon's driver reads it.
++ */
++static void tsl2772_read_cover(struct tsl2772_chip *chip)
++{
++	struct device *dev = &chip->client->dev;
++	struct device_node *np;
++	const char *p = NULL, *c;
++	int len = 0, color = 0;
++	u32 v[12];
++
++	if (device_property_read_u32_array(dev, "amazon,cover-coeffs", v, ARRAY_SIZE(v)))
++		return;
++
++	np = of_find_node_by_path("/idme/alsparams");
++	if (np)
++		p = of_get_property(np, "value", &len);
++	c = p && len > 0 ? strnstr(p, "capcolor=", len) : NULL;
++	if (c && c + 9 < p + len && isdigit(c[9])) {
++		for (c += 9; c < p + len && isdigit(*c); c++)
++			color |= *c != '0';
++	} else {
++		dev_warn(dev, "no cover color in idme, taking the dark one\n");
++	}
++	of_node_put(np);
++
++	memcpy(chip->cover, &v[color ? 6 : 0], sizeof(chip->cover));
++	dev_info(dev, "lux for the %s cover\n", color ? "light" : "dark");
++}
++
+ static void tsl2772_parse_dt(struct tsl2772_chip *chip)
+ {
+ 	tsl2772_read_prox_led_current(chip);
+ 	tsl2772_read_prox_diodes(chip);
++	tsl2772_read_cover(chip);
+ }
+ 
+ /**
+@@ -1240,6 +1312,16 @@
+ 		switch (chan->type) {
+ 		case IIO_LIGHT:
+ 			tsl2772_get_lux(indio_dev);
++			if (chip->cover[0]) {
++				u32 mlux;
++
++				mutex_lock(&chip->als_mutex);
++				mlux = chip->als_cur_info.mlux;
++				mutex_unlock(&chip->als_mutex);
++				*val = mlux / 1000;
++				*val2 = mlux % 1000 * 1000;
++				return IIO_VAL_INT_PLUS_MICRO;
++			}
+ 			*val = chip->als_cur_info.lux;
+ 			return IIO_VAL_INT;
+ 		default:
