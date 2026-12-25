@@ -93,7 +93,7 @@ func (r *paint) roundShadowInFull(b image.Rectangle, rad, blur float64, dy int, 
 // pixel gives: pills, cards, tiny and huge corners, clipped and masked, on the screen and off it.
 func TestAShadowAlongItsStraightStretchIsTheSame(t *testing.T) {
 	rng := rand.New(rand.NewSource(11))
-	for i := 0; i < 3000; i++ {
+	for i := 0; i < 6000; i++ {
 		b := image.Rect(rng.Intn(220)-40, rng.Intn(140)-30, 0, 0)
 		b.Max = b.Min.Add(image.Pt(rng.Intn(200)+1, rng.Intn(110)+1))
 		rad := []float64{0, 2, 6.5, 12, 23, float64(min(b.Dx(), b.Dy())) / 2, 80}[rng.Intn(7)]
@@ -114,6 +114,12 @@ func TestAShadowAlongItsStraightStretchIsTheSame(t *testing.T) {
 		c := &paint{dst: image.NewRGBA(base.Rect)}
 		copy(a.dst.Pix, base.Pix)
 		copy(c.dst.Pix, base.Pix)
+		if rng.Intn(2) == 0 {
+			// The same shape's shadow cast somewhere else first: this one is laid on from what that
+			// worked out (shadowMaskFor).
+			o := &paint{dst: image.NewRGBA(base.Rect)}
+			o.roundShadowIn(b.Add(image.Pt(rng.Intn(60)-30, rng.Intn(60)-30)), rad, blur, dy, alpha, o.dst.Rect, nil)
+		}
 		a.roundShadowIn(b, rad, blur, dy, alpha, clip, mask)
 		c.roundShadowInFull(b, rad, blur, dy, alpha, clip, mask)
 		if !bytes.Equal(a.dst.Pix, c.dst.Pix) {
@@ -135,4 +141,40 @@ func BenchmarkRoundShadow(b *testing.B) {
 			p.roundShadowIn(pill, 23, 8, 3, 0.4, p.dst.Rect, nil)
 		}
 	})
+}
+
+// roundHighlightFull is roundHighlight as it was, rrDist worked out at every pixel.
+func (r *paint) roundHighlightFull(b image.Rectangle, rad float64) {
+	x0, y0, x1, y1 := rectF(b)
+	hl := color.RGBA{255, 255, 255, 255}
+	for y := b.Min.Y; y < b.Min.Y+int(rad)+2 && y < b.Max.Y; y++ {
+		fall := 1 - clamp01((float64(y)-y0)/(rad+2))
+		for x := b.Min.X; x < b.Max.X; x++ {
+			d := rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+			edge := clamp01(0.5 - (math.Abs(d+0.6) - 0.6))
+			r.blendAt(x, y, hl, edge*fall*0.22)
+		}
+	}
+}
+
+// A highlight that passes over the unlit straight stretch of its rows is the very highlight working
+// out every pixel gives.
+func TestAHighlightPassingItsStraightStretchIsTheSame(t *testing.T) {
+	rng := rand.New(rand.NewSource(12))
+	for i := 0; i < 4000; i++ {
+		b := image.Rect(rng.Intn(220)-40, rng.Intn(140)-30, 0, 0)
+		b.Max = b.Min.Add(image.Pt(rng.Intn(200)+1, rng.Intn(110)+1))
+		rad := []float64{0, 2, 6.5, 12, 19, 23, float64(min(b.Dx(), b.Dy())) / 2, 80}[rng.Intn(8)]
+		base := image.NewRGBA(image.Rect(0, 0, 160, 110))
+		rng.Read(base.Pix)
+		a := &paint{dst: image.NewRGBA(base.Rect)}
+		c := &paint{dst: image.NewRGBA(base.Rect)}
+		copy(a.dst.Pix, base.Pix)
+		copy(c.dst.Pix, base.Pix)
+		a.roundHighlight(b, rad)
+		c.roundHighlightFull(b, rad)
+		if !bytes.Equal(a.dst.Pix, c.dst.Pix) {
+			t.Fatalf("%v rad %v: the highlight differs", b, rad)
+		}
+	}
 }
