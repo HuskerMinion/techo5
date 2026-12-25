@@ -99,7 +99,11 @@ func (c *Client) CameraList(ctx context.Context) ([]CameraInfo, error) {
 // answer to a person unless the add-on's view is up already, and answers busy otherwise, and while a
 // call, an alarm or a camera view that is not the add-on's has the screen.
 func (c *Client) CameraOpen(ctx context.Context, camera string, d time.Duration) error {
-	return c.Call(ctx, OpCameraOpen, CameraOpen{Camera: camera, Seconds: int(d / time.Second)}, nil)
+	seconds := int(d / time.Second)
+	if d > 0 && seconds == 0 {
+		seconds = 1 // not 0, which is no limit: the device says it is too short
+	}
+	return c.Call(ctx, OpCameraOpen, CameraOpen{Camera: camera, Seconds: seconds}, nil)
 }
 
 // CameraStill takes a still of the picture the add-on's view shows now, with the camera.view capability
