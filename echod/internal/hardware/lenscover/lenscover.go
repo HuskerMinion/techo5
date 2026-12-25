@@ -12,6 +12,8 @@
 // The capability bitmap is not evidence: a Show 5 reports the same switch on the same node with no
 // shutter behind it.
 //
+// The Lenovo Smart Display 7's is a pin and no input device: it is polled (coverPin, ivy.go).
+//
 // The kernel reports it as SW_CAMERA_LENS_COVER on an EV_SW device — gpio-499 behind gpio-keys on a
 // Show 8. A switch is not a button: it holds a position, and the kernel sends nothing until it
 // moves, so the state has to be read once at start with EVIOCGSW and then followed.
@@ -42,6 +44,13 @@ func init() {
 // swCameraLensCover is SW_CAMERA_LENS_COVER from the kernel's input codes. One means the lens is
 // covered.
 const swCameraLensCover = 0x09
+
+// coverPin, where a board sets it, reads the shutter from a pin, true for covered, in place of an input
+// device. A pin sends nothing when it moves, so Run asks it every coverPoll.
+var (
+	coverPin  func() (covered bool, err error)
+	coverPoll = 250 * time.Millisecond
+)
 
 type Cover struct {
 	// Changed fires when the shutter moves, with true meaning covered. Listeners must not block:
@@ -85,6 +94,18 @@ func (c *Cover) Covered() bool {
 
 // Start finds the shutter and reads which way it is now.
 func (c *Cover) Start(context.Context) error {
+	if coverPin != nil {
+		covered, err := coverPin()
+		if err != nil {
+			slog.Warn("this board has a lens cover but its pin cannot be read", "err", err)
+			return nil
+		}
+		c.mu.Lock()
+		c.present, c.covered = true, covered
+		c.mu.Unlock()
+		slog.Info("camera lens cover", "device", "pin", "covered", covered)
+		return nil
+	}
 	// Asked of the board before the kernel, because the kernel's answer is not trustworthy here: a
 	// Show 5 advertises this switch on gpio-keys without having a shutter behind it. See hasShutter.
 	if !hasShutter() {
@@ -124,6 +145,9 @@ func (c *Cover) Close() error {
 // Run follows the shutter until ctx is canceled. The read blocks in the kernel, so cancellation
 // closes the node from the side and lets the read fail, as the light sensor does.
 func (c *Cover) Run(ctx context.Context) error {
+	if coverPin != nil && c.Present() {
+		return c.poll(ctx)
+	}
 	c.mu.Lock()
 	dev := c.dev
 	c.mu.Unlock()
@@ -148,16 +172,43 @@ func (c *Cover) Run(ctx context.Context) error {
 		if e.Type != input.EvSw || e.Code != swCameraLensCover {
 			continue
 		}
-		covered := e.Value != 0
-		c.mu.Lock()
-		changed := covered != c.covered
-		c.covered = covered
-		c.mu.Unlock()
-		if !changed {
-			continue
+		c.moved(e.Value != 0)
+	}
+}
+
+// moved takes where the shutter is now, and tells the listeners if that is news.
+func (c *Cover) moved(covered bool) {
+	c.mu.Lock()
+	changed := covered != c.covered
+	c.covered = covered
+	c.mu.Unlock()
+	if !changed {
+		return
+	}
+	slog.Info("camera lens cover", "covered", covered)
+	c.Changed.Emit(covered)
+}
+
+// poll follows a shutter read from a pin. A move counts once two readings running agree, so that a
+// slider on its way across is not reported back and forth.
+func (c *Cover) poll(ctx context.Context) error {
+	t := time.NewTicker(coverPoll)
+	defer t.Stop()
+	last := c.Covered()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
 		}
-		slog.Info("camera lens cover", "covered", covered)
-		c.Changed.Emit(covered)
+		covered, err := coverPin()
+		if err != nil {
+			return fmt.Errorf("lenscover: %w", err)
+		}
+		if covered == last {
+			c.moved(covered)
+		}
+		last = covered
 	}
 }
 

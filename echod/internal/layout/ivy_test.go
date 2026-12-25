@@ -28,3 +28,16 @@ func TestTheSmartDisplaySwitchIsReadFromItsPinTable(t *testing.T) {
 		}
 	}
 }
+
+// The shutter is pin 109, in the lines a unit printed with the lens uncovered and covered (2026-12-24).
+func TestTheSmartDisplayShutterIsReadFromItsPinTable(t *testing.T) {
+	for line, open := range map[string]bool{" 109: 100011100 01": true, " 109: 100111100 01": false} {
+		got, err := sparrowPinLevels(strings.NewReader(line+"\n"), IvyShutterPin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got[IvyShutterPin] == IvyShutterOpen) != open {
+			t.Errorf("%q read open=%v, want %v", line, !open, open)
+		}
+	}
+}

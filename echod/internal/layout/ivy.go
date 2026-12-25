@@ -37,3 +37,11 @@ func Ivy() bool { return Board == boardIvy }
 // Pin 107 follows the switch too, but Lenovo's device tree lists it as an amplifier reset/mute output,
 // so nothing here uses it. Both are only ever read: driving either would work against the switch.
 const IvyMicPin = 105
+
+// IvyShutterPin is the pin of the camera's shutter, a slider across the lens, read from the same table,
+// and IvyShutterOpen the level it has with the lens uncovered: low open, high closed. Measured on a unit
+// 2026-12-24 from a timed series of moves in a log of the whole table; no other pin moved with it.
+const (
+	IvyShutterPin  = 109
+	IvyShutterOpen = false
+)
