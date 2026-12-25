@@ -7,6 +7,7 @@ import (
 	"image"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -107,17 +108,89 @@ func tabLabel(id int) string {
 func (r *renderer) drawer(s scene) {
 	fc := r.faces()
 	r.pending = r.pending[:0]
+	rows, note := drawerRows(s)
+	panel := image.Rect(r.w-r.cardIn()-r.drawerW(), r.cardIn(), r.w-r.cardIn(), r.h-r.cardIn())
+	list := image.Rect(panel.Min.X, panel.Min.Y+r.headerH(), panel.Max.X, panel.Max.Y-r.s(8))
+	// The press is the drawer's now (draw kept it off the page under it), and under an open list not
+	// its rows' buttons'.
+	r.press = s.press
+	r.press.on = s.press.on && s.drawerPick == ""
+	under := r.drawerHeadFor(s, rows, note, func() { r.drawerHeadDraw(s, fc, panel, list, rows, note) })
+	maxScroll := r.rowList(panel, list, rows, s.drawerScroll, surface(2), under)
+
+	pickMax := 0
+	if s.drawerPick != "" {
+		if p, ok := pickerFor(s.drawerPick, s.view()); ok {
+			pickMax = r.picker(p, s.pickScroll)
+		}
+	}
+	r.press.on = s.press.on
+	r.pressZone()
+
+	r.zmu.Lock()
+	r.zones, r.pending = r.pending, r.zones
+	r.cardMax, r.pickMax = maxScroll, pickMax
+	r.zmu.Unlock()
+}
+
+// The drawer's panel, its tabs and its close button, and its shadow, a large one, are the same from
+// frame to frame of a finger scrolling its rows, and over the same page while the page under the
+// drawer is kept (under_drawer.go): drawing them again was a third of each such frame on a Smart
+// Display 8. So the frame before the rows is kept with the zones it made, and put back while nothing
+// it was drawn from has changed.
+
+// drawerHeadKept is the drawer's frame before its rows, the zones drawn with it, and what it was drawn
+// from.
+type drawerHeadKept struct {
+	key   drawerHeadKey
+	pix   []byte
+	zones []zone
+}
+
+type drawerHeadKey struct {
+	underAt          time.Time
+	underKey, labels string
+	tab              int
+	note             string
+}
+
+// drawerHeadFor puts the drawer's frame before its rows on the canvas, kept or drawn with draw, and is
+// that frame, for the rows to put back over what of them falls outside their list.
+func (r *renderer) drawerHeadFor(s scene, rows []settingRow, note string, draw func()) []byte {
+	if !r.underDimmed {
+		// The page under it was not kept (under_drawer.go): there is no telling it is the same.
+		r.drawerHead = drawerHeadKept{}
+		draw()
+		r.drawerUnder = append(r.drawerUnder[:0], r.dst.Pix...)
+		return r.drawerUnder
+	}
+	labels := ""
+	for _, id := range shownTabIDs() {
+		labels += tabLabel(id) + "\x00"
+	}
+	key := drawerHeadKey{underAt: r.under.at, underKey: r.under.key, labels: labels, tab: s.drawerTab}
+	if len(rows) == 0 {
+		key.note = note
+	}
+	h := &r.drawerHead
+	if h.key == key && len(h.pix) == len(r.dst.Pix) {
+		r.underDimmed = false
+		copy(r.dst.Pix, h.pix)
+		r.pending = append(r.pending[:0], h.zones...)
+		return h.pix
+	}
+	draw()
+	h.key, h.pix, h.zones = key, append(h.pix[:0], r.dst.Pix...), append(h.zones[:0], r.pending...)
+	return h.pix
+}
+
+// drawerHeadDraw draws the drawer over the page dimmed under it, all but its rows.
+func (r *renderer) drawerHeadDraw(s scene, fc sheetFaces, panel, list image.Rectangle, rows []settingRow, note string) {
 	if r.underDimmed {
 		r.underDimmed = false // put back dimmed already (under_drawer.go)
 	} else {
 		r.dimAll(underDim)
 	}
-	// The press is the drawer's now (draw kept it off the page under it), and under an open list not
-	// its rows' buttons'.
-	r.press = s.press
-	r.press.on = s.press.on && s.drawerPick == ""
-
-	panel := image.Rect(r.w-r.cardIn()-r.drawerW(), r.cardIn(), r.w-r.cardIn(), r.h-r.cardIn())
 	r.addZone(zone{r: image.Rect(0, 0, panel.Min.X-r.s(4), r.h), kind: zoneDone}) // the dimmed clock closes it
 	crad := r.cardRadius(panel, r.cardRad())
 	r.roundShadow(panel, crad, r.sf(26), r.s(8), shadowAlpha()*1.2)
@@ -162,8 +235,6 @@ func (r *renderer) drawer(s scene) {
 	r.addZone(zone{r: c.Inset(-r.s(10)), kind: zoneDone})
 	r.rule(panel.Min.X+pad, panel.Max.X-pad, panel.Min.Y+r.headerH()-r.s(2), 1)
 
-	list := image.Rect(panel.Min.X, panel.Min.Y+r.headerH(), panel.Max.X, panel.Max.Y-r.s(8))
-	rows, note := drawerRows(s)
 	if len(rows) == 0 && note != "" {
 		y := list.Min.Y + r.s(50)
 		for _, line := range r.wrapLines(fc.value, note, panel.Dx()-2*r.rowIn()) {
@@ -171,24 +242,6 @@ func (r *renderer) drawer(s scene) {
 			y += r.s(36)
 		}
 	}
-	// The frame as it is before the rows, to put back over what of them falls outside the list: kept in
-	// a buffer of the renderer's own, not a new copy of the screen each frame.
-	r.drawerUnder = append(r.drawerUnder[:0], r.dst.Pix...)
-	maxScroll := r.rowList(panel, list, rows, s.drawerScroll, surface(2), r.drawerUnder)
-
-	pickMax := 0
-	if s.drawerPick != "" {
-		if p, ok := pickerFor(s.drawerPick, s.view()); ok {
-			pickMax = r.picker(p, s.pickScroll)
-		}
-	}
-	r.press.on = s.press.on
-	r.pressZone()
-
-	r.zmu.Lock()
-	r.zones, r.pending = r.pending, r.zones
-	r.cardMax, r.pickMax = maxScroll, pickMax
-	r.zmu.Unlock()
 }
 
 // drawerRows are the open tab's rows, and a note to show when it has none.

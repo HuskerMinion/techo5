@@ -416,6 +416,8 @@ type renderer struct {
 	under       underKept
 	underDimmed bool
 	drawerUnder []byte
+	// drawerHead is the drawer's frame before its rows, kept while the page under it is (drawerHead).
+	drawerHead drawerHeadKept
 	// sheetFrames counts the settings screens drawn, under zmu, for a held stepper to tell a frame
 	// drawn since its step from one that was under way already (zoneFrameAt). The Show's alone: the
 	// Spot's settings have no held stepper.
@@ -777,7 +779,7 @@ func (r *renderer) draw(s scene) {
 	if !s.showDrawer {
 		// What the drawer keeps (under_drawer.go, its copy of the frame) is let go with it, whichever
 		// page comes up after.
-		r.under, r.drawerUnder = underKept{}, nil
+		r.under, r.drawerUnder, r.drawerHead = underKept{}, nil, drawerHeadKept{}
 	}
 	// Published at the very end, after every overlay: cleared here, it left the list without its
 	// fingers for as long as each frame took to draw. A finger coming down asks for a frame (the press,
