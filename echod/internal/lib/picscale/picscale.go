@@ -63,9 +63,10 @@ var (
 // Scale draws src's sr scaled to dr in dst, with op as xdraw does. A picture it does not take (see
 // scale) is drawn by the kernel's x/image/draw fallback instead.
 func (k *Kernel) Scale(dst *image.RGBA, dr image.Rectangle, src image.Image, sr image.Rectangle, op draw.Op) {
-	// The 32-bit boards (the 1st gen Shows, the Show 5 on Amazon's kernel, the Spot) keep the fallback
-	// they had: the Go passes are unmeasured there, and the camera view scales every frame.
-	if runtime.GOARCH == "arm" || !k.scale(dst, dr, src, sr, op) {
+	// The 32-bit build takes the Go passes too. Measured on the Smart Display 8 (Cortex-A53 at up to
+	// 1.8 GHz, armv7): a 648×486 camera frame to 1067×800 in 37 ms, against 161 ms for ApproxBiLinear,
+	// which held its camera view to six frames a second; and the package's tests pass there.
+	if !k.scale(dst, dr, src, sr, op) {
 		k.fallback.Scale(dst, dr, src, sr, op, nil)
 	}
 }
