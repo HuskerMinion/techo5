@@ -194,7 +194,8 @@ What to expect when the assistant calls:
 Words from outside can't make the assistant call you. Once a conversation has read the web, a calendar,
 a to-do list or another add-on's answer, your commands are refused. Your answers count as outside words
 too: after one, the assistant can't set an alarm or change anything else in that conversation. Only your
-own commands still run, so a second look works, until it reads something else.
+own commands still run, so a second look works, until it reads or looks up something else: alarms,
+timers, the state of the home. That way your answer can't have the assistant fetch things for you.
 
 ### Listening on (`listen1`)
 

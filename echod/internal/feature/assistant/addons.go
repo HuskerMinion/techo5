@@ -88,7 +88,7 @@ func (g *TurnGate) Addon(call llm.ToolCall) (run func(ctx context.Context) (out 
 		return nil, "", false
 	}
 	c := g.addons[i]
-	if g.web.from && g.from != c.ID {
+	if g.web.from && (g.from != c.ID || g.home) {
 		slog.Warn("assistant: an add-on's command refused after reading outside words", "addon", c.ID, "command", c.Name)
 		return nil, refusedAfterWeb, true
 	}

@@ -24,6 +24,11 @@ type TurnGate struct {
 	// round's too.
 	addons        []addonhost.AssistantCommand
 	from, fromNow string
+	// home is a round before this one having looked something up that is no add-on's: a timer list, the
+	// state of the home. An add-on whose own answer is in the turn is not called again after it, as that
+	// answer could have asked for what was found, which the add-on may have no grant to read. homeNow is
+	// this round's.
+	home, homeNow bool
 
 	ctx context.Context // the turn's, which a wait on an add-on ends with
 }
@@ -58,6 +63,9 @@ func (g *TurnGate) Run(call llm.ToolCall) string {
 		return out
 	}
 	result := g.web.check(g.ts, call)
+	if allowedAfterWeb[call.Function.Name] { // the tools that look things up; one that acts tells nothing new
+		g.homeNow = true
+	}
 	if readsTheWeb[call.Function.Name] {
 		g.readFrom(elsewhere)
 	}
@@ -70,6 +78,9 @@ func (g *TurnGate) Run(call llm.ToolCall) string {
 func (g *TurnGate) Allow(readOnly bool) (ok bool, refused string) {
 	if g.web.from && !readOnly {
 		return false, refusedAfterWeb
+	}
+	if readOnly {
+		g.homeNow = true
 	}
 	return true, ""
 }
@@ -87,6 +98,7 @@ func (g *TurnGate) Saw(outside bool) {
 func (g *TurnGate) EndRound() {
 	g.web.endRound(g.read)
 	g.from = g.fromNow
+	g.home = g.homeNow
 }
 
 // Read is whether the turn has read outside words, which decides what of it is kept for a follow-up.
