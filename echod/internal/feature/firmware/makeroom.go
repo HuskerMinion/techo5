@@ -42,19 +42,21 @@ func (u *Firmware) buildPrompts() {
 	u.promptsYes = button("remove_fire_os_voice_prompts_yes", update.ButtonRemovePromptsYes, "mdi:check-bold", u.RemovePrompts)
 }
 
-// AskPrompts says on the update status what removing the prompts means, and removes nothing.
-func (u *Firmware) AskPrompts() { u.askPrompts("") }
-
-func (u *Firmware) askPrompts(first string) {
+// AskPrompts says on the update status what removing the prompts means, and removes nothing. Only then does a
+// yes count. A press while the other button is at work, or this one, does nothing.
+func (u *Firmware) AskPrompts() {
+	if !u.promptsMu.TryLock() {
+		return
+	}
+	defer u.promptsMu.Unlock()
+	u.promptsAsked = ""
 	offer, ok := offerPrompts()
-	u.mu.Lock()
-	u.promptsAsked, u.promptsUntil = offer.ID, promptsNow().Add(promptsWait)
-	u.mu.Unlock()
 	if !ok {
 		u.status.Set("There are no Fire OS voice prompts to remove.")
 		return
 	}
-	u.status.Set(component.Fit(first + promptsText(offer.Size)))
+	u.status.Set(component.Fit(promptsText(offer.Size)))
+	u.promptsAsked, u.promptsUntil = offer.ID, promptsNow().Add(promptsWait)
 }
 
 // promptsText is what the owner reads before a yes. Home Assistant shows 255 characters of it.
@@ -68,26 +70,32 @@ func promptsText(size int64) string {
 		held, update.ButtonRemovePromptsYes, int(promptsWait/time.Minute))
 }
 
+// promptsAskFirst answers a yes that does not count.
+const promptsAskFirst = "No voice prompts were removed. Press \"" + update.ButtonRemovePrompts +
+	"\" first. It says what goes and what stays."
+
 // RemovePrompts is the owner's yes. Without having been told first, too late, or when the prompts are not
-// the same any more, it says what it means instead and removes nothing. Else it removes them and says on the
+// the same any more, it removes nothing and names the button that tells. Else it removes them and says on the
 // update status what came free, or why it did not. The update is not started: the owner installs it when
 // they want to. The buttons go from the list the next time Home Assistant connects; the link is not cut for
 // it, since that would hide what the status says.
 func (u *Firmware) RemovePrompts() {
-	u.mu.Lock()
-	asked := u.promptsAsked
-	if !promptsNow().Before(u.promptsUntil) {
-		asked = ""
+	if !u.promptsMu.TryLock() {
+		return
 	}
+	defer u.promptsMu.Unlock()
+	asked := u.promptsAsked
 	u.promptsAsked = "" // a yes is good once
-	u.mu.Unlock()
-	if asked == "" {
-		u.askPrompts("")
+	if asked == "" || !promptsNow().Before(u.promptsUntil) {
+		// A second tap after a removal leaves standing what that one said.
+		if _, ok := offerPrompts(); ok {
+			u.status.Set(promptsAskFirst)
+		}
 		return
 	}
 	freed, err := removePrompts(asked)
 	if errors.Is(err, update.ErrPromptsChanged) {
-		u.askPrompts("Changed: ")
+		u.status.Set(promptsAskFirst)
 		return
 	}
 	if err != nil {

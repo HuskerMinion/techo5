@@ -63,6 +63,8 @@ type Firmware struct {
 	found update.Manifest
 
 	// promptsAsked is the offer the owner was last told about, "" for none, and until when a yes counts.
+	// Both belong to whoever holds promptsMu, which one press of the two buttons holds from start to end.
+	promptsMu    sync.Mutex
 	promptsAsked string
 	promptsUntil time.Time
 

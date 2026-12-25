@@ -31,13 +31,11 @@ func TestNoPromptsGoWithoutAYes(t *testing.T) {
 		return 1 << 20, nil
 	}
 	u := Get()
-	u.mu.Lock()
 	u.promptsAsked, u.promptsUntil = "", time.Time{}
-	u.mu.Unlock()
-	told := func(step string) {
+	says := func(step string, wants ...string) {
 		t.Helper()
 		got := u.status.Get()
-		for _, want := range []string{"up to 21 MB", "Wake words and settings stay", "can't put them back", "save a copy", update.ButtonRemovePromptsYes + `" within 10 minutes.`} {
+		for _, want := range wants {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: %q is not in %q", step, want, got)
 			}
@@ -46,32 +44,36 @@ func TestNoPromptsGoWithoutAYes(t *testing.T) {
 			t.Fatalf("%s: removed", step)
 		}
 	}
+	told := []string{"up to 21 MB", "Wake words and settings stay", "can't put them back", "save a copy", update.ButtonRemovePromptsYes + `" within 10 minutes.`}
+	for _, step := range []string{"a yes nobody was asked for", "and a second tap"} {
+		u.RemovePrompts()
+		says(step, promptsAskFirst)
+	}
 	u.AskPrompts()
-	told("asked")
+	says("asked", told...)
 	u.AskPrompts()
-	told("asked twice")
+	says("asked twice", told...)
 	now = now.Add(promptsWait)
-	u.RemovePrompts()
-	told("a yes too late")
-	u.mu.Lock()
-	u.promptsAsked = ""
-	u.mu.Unlock()
-	u.RemovePrompts()
-	told("a yes nobody was asked for")
-	u.mu.Lock()
+	for _, step := range []string{"a yes too late", "and a second tap"} {
+		u.RemovePrompts()
+		says(step, promptsAskFirst)
+	}
+	u.AskPrompts()
 	u.promptsAsked = "other"
-	u.mu.Unlock()
-	u.RemovePrompts()
-	told("the prompts changed")
+	for _, step := range []string{"the prompts changed", "and a second tap"} {
+		u.RemovePrompts()
+		says(step, promptsAskFirst)
+	}
+	u.AskPrompts()
 	u.RemovePrompts()
 	if removed != 1 || !strings.Contains(u.status.Get(), "removed, 1 MB freed") {
 		t.Fatalf("removed %d times: %q", removed, u.status.Get())
 	}
-	u.RemovePrompts()
-	if removed != 1 {
-		t.Error("one yes was used twice")
-	}
 	offerPrompts = func() (update.PromptsOffer, bool) { return update.PromptsOffer{}, false }
+	u.RemovePrompts()
+	if removed != 1 || !strings.Contains(u.status.Get(), "removed, 1 MB freed") {
+		t.Errorf("a second tap after the removal: removed %d times, %q", removed, u.status.Get())
+	}
 	u.AskPrompts()
 	u.RemovePrompts()
 	if removed != 1 || !strings.Contains(u.status.Get(), "no Fire OS voice prompts") {
@@ -79,10 +81,44 @@ func TestNoPromptsGoWithoutAYes(t *testing.T) {
 	}
 }
 
+// A yes counts only once the owner has been told, and no press gets in the way of a removal.
+func TestThePromptsButtonsWaitForEachOther(t *testing.T) {
+	promptsHooks(t)
+	u := Get()
+	u.promptsAsked, u.promptsUntil = "", time.Time{}
+	offer := offerPrompts
+	removed := 0
+	removePrompts = func(string) (int64, error) { removed++; return 1 << 20, nil }
+
+	at, on, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	offerPrompts = func() (update.PromptsOffer, bool) { close(at); <-on; return offer() }
+	go func() { u.AskPrompts(); close(done) }()
+	<-at
+	u.RemovePrompts() // not told yet
+	close(on)
+	<-done
+	if removed != 0 {
+		t.Fatal("removed before the owner was told")
+	}
+
+	offerPrompts = offer
+	at, on, done = make(chan struct{}), make(chan struct{}), make(chan struct{})
+	removePrompts = func(string) (int64, error) { removed++; close(at); <-on; return 1 << 20, nil }
+	go func() { u.RemovePrompts(); close(done) }()
+	<-at
+	u.AskPrompts()
+	u.RemovePrompts()
+	close(on)
+	<-done
+	if removed != 1 || u.promptsAsked != "" || !strings.Contains(u.status.Get(), "removed, 1 MB freed") {
+		t.Errorf("removed %d times, a yes still open: %v, status %q", removed, u.promptsAsked != "", u.status.Get())
+	}
+}
+
 // Home Assistant cuts a state, and the end says how to go ahead.
 func TestThePromptsTextIsShownWhole(t *testing.T) {
 	for _, size := range []int64{0, 21 << 20, 999 << 20} {
-		if text := "Changed: " + promptsText(size); component.Fit(text) != text {
+		if text := promptsText(size); component.Fit(text) != text {
 			t.Errorf("%d characters: %q", len(text), text)
 		}
 	}
