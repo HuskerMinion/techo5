@@ -39,12 +39,11 @@ func fireOSPrompts() (dirs []string) {
 			return nil
 		}
 	}
-	// Only what lies on the store's own filesystem makes room for an update.
+	// Only what lies on the store's own filesystem makes room for an update: the 2019 Dot 3's store is on
+	// a partition of its own, where removing the prompts would gain nothing.
 	dev, _ := dirDev(fireOSResources)
-	if root := storeRoot(); root != storeDir {
-		if store, ok := dirDev(root); !ok || store != dev {
-			return nil
-		}
+	if store, ok := dirDev(storeRoot()); !ok || store != dev {
+		return nil
 	}
 	entries, err := os.ReadDir(fireOSResources)
 	if err != nil {

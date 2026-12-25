@@ -16,6 +16,7 @@ import (
 // link named like a language.
 func promptsRig(t *testing.T) (res, outside string) {
 	t.Helper()
+	storeRig(t) // on the same filesystem, as on a Dot 4 or 5
 	top := t.TempDir()
 	res, outside = filepath.Join(top, "davs", "resources"), filepath.Join(top, "outside")
 	oldRes, oldBoard, oldMounts, oldFree := fireOSResources, inPlaceBoard, procMounts, freeAt
@@ -261,5 +262,23 @@ func TestARefusalNamesThePromptsOnlyWhenTheyHelp(t *testing.T) {
 	}
 	if !HasFireOSPrompts() {
 		t.Error("the button is gone with prompts still there")
+	}
+}
+
+// A store on a filesystem of its own, straight under its mount (the 2019 Dot 3's), gains nothing from the
+// prompts: they are not offered, and a yes removes none.
+func TestPromptsStayWhereTheStoreIsElsewhere(t *testing.T) {
+	res, _ := promptsRig(t)
+	old := storeDir
+	t.Cleanup(func() { storeDir = old })
+	storeDir = "/proc" // a folder that is always there, on another filesystem than the test's
+	if HasFireOSPrompts() {
+		t.Error("offered, though removing them makes no room")
+	}
+	if freed, err := removeOffered(); err == nil && freed > 0 {
+		t.Errorf("%d bytes removed", freed)
+	}
+	if !there(t, filepath.Join(res, "earconspeech_de-DE_preinstall", "a.mp3")) {
+		t.Error("the prompts are gone")
 	}
 }
