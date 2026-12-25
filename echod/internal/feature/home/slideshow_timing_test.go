@@ -117,7 +117,14 @@ func TestANewTimePerPhotoKeepsThePhoto(t *testing.T) {
 		{"Home Assistant", func() { f.slideshowEveryNum.OnCommand(20) }, 20 * time.Second},
 		{"too short", func() { f.SetSlideshowEvery(time.Second) }, slideshowEveryMin},
 	} {
+		wake := make(chan struct{}, 1)
+		f.mu.Lock()
+		f.slideshowWake = wake
+		f.mu.Unlock()
 		c.set()
+		if len(wake) != 1 {
+			t.Errorf("%s: the loop still waits out the old time", c.name)
+		}
 		if got := f.SlideshowEvery(); got != c.want {
 			t.Errorf("%s: %v a photo, want %v", c.name, got, c.want)
 		}

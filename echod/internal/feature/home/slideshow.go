@@ -1934,6 +1934,7 @@ func (f *Feature) SetSlideshowEvery(d time.Duration) {
 		slog.Warn("home: saving the slideshow interval failed", "err", err)
 		return
 	}
+	f.wakeSlideshow() // the photo up may have had its time already
 	f.Changed.Emit(struct{}{})
 }
 
