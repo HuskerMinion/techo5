@@ -88,13 +88,15 @@ TRIAL_SOUND_FORBIDDEN_MODULES = ("snd-soc-max98396", "snd-soc-tas5805m", "snd-so
 # keys the speaker setup on; /sound keeps amzn,dac-codec and still has no amplifier switch line.
 SPEAKER_TRIAL_MARKER = "speaker-trial"
 SPEAKER_TRIAL_MODULE = "lib/speaker/snd-soc-max98396.ko"
-# checkers: bench mode only (never --system). The RT5616's modules, the probe that reads GPIO35 and the codec,
+# checkers and crown: bench mode only (never --system). The RT5616's modules, the probe that reads GPIO35 and the codec,
 # the check script and its tone, whose bytes are compared with make-tone.py's. /sound keeps the codec and the
 # amplifier line, which the sound driver starts high (off).
+RT5616_TRIAL_FILES = ("lib/speaker/snd-soc-rl6231.ko", "lib/speaker/snd-soc-rt5616.ko", "lib/speaker/techo5-spk-probe.ko",
+                      "lib/speaker/speaker-check", "lib/speaker/speaker-tone.raw", "lib/speaker/speaker-tone.sha256")
 SPEAKER_TRIAL_FILES = {
     "cronos": (SPEAKER_TRIAL_MODULE,),
-    "checkers": ("lib/speaker/snd-soc-rl6231.ko", "lib/speaker/snd-soc-rt5616.ko", "lib/speaker/techo5-spk-probe.ko",
-                 "lib/speaker/speaker-check", "lib/speaker/speaker-tone.raw", "lib/speaker/speaker-tone.sha256"),
+    "checkers": RT5616_TRIAL_FILES,
+    "crown": RT5616_TRIAL_FILES,
 }
 
 # Boot images must never embed SSH keys or proprietary Wi-Fi/BT firmware or NVRAM.
@@ -524,7 +526,7 @@ def lineout_errors(idx, fdt, board="checkers"):
 
 
 def speaker_tone_errors(ents):
-    """The checkers speaker trial plays exactly make-tone.py's tone, by the hash its script checks."""
+    """The checkers and crown speaker trial plays exactly make-tone.py's tone, by the hash its script checks."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench", "speaker", "make-tone.py")
     spec = importlib.util.spec_from_file_location("speaker_make_tone", path)
     mod = importlib.util.module_from_spec(spec)
@@ -559,8 +561,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             errors.append(msg)
 
     want(not speaker_trial or (bench and board in SPEAKER_TRIAL_FILES),
-         "--speaker-trial is for a cronos or checkers bench image only")
-    want(not (speaker_trial and system and board == "checkers"), "the checkers speaker trial has no system mode")
+         "--speaker-trial is for a cronos, checkers or crown bench image only")
+    want(not (speaker_trial and system and board != "cronos"), "the %s speaker trial has no system mode" % board)
 
     if len(img) < pack.PAGE_SIZE:
         return ["shorter than one page"]
@@ -1026,7 +1028,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             want(SPEAKER_TRIAL_MARKER in ents, "speaker trial ramdisk missing /%s" % SPEAKER_TRIAL_MARKER)
             for sname in SPEAKER_TRIAL_FILES.get(board, ()):
                 want(sname in ents, "speaker trial ramdisk missing /%s" % sname)
-            if board == "checkers":
+            if board in ("checkers", "crown"):
                 errors.extend(speaker_tone_errors(ents))
         for ename in ents:
             if trial_sound:

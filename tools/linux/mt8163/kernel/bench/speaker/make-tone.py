@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""The one tone of the checkers speaker trial (speaker-check): 1 kHz, -20 dBFS peak, 1 second with 20 ms
+"""The one tone of the checkers and crown speaker trials (speaker-check): 1 kHz, -20 dBFS peak, 1 second with 20 ms
 fades, between 2 s of silence (the amplifier goes on inside it) and 0.7 s (it goes off inside that).
 
     make-tone.py OUT.raw        48 kHz, S16_LE, 2 channels, the same on both; check-boot.py compares it

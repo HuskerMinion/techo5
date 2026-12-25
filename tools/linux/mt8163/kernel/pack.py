@@ -86,9 +86,9 @@ TRIAL_SOUND_DROP_PROPS = ("amzn,dac-codec", "extamp-gpios")
 # the card gets its playback link, and still loses the amplifier switch line, which on the RT5616 boards
 # enables the external amplifier and is absent from the MAX98396 board's DT anyway.
 TRIAL_SPEAKER_DROP_PROPS = ("extamp-gpios",)
-# checkers (RT5616): the sound driver itself must hold the line (it starts it high, off), so nothing is dropped
-# and the hog stays off. Its speaker trial is bench mode only.
-TRIAL_SPEAKER_DROP = {"cronos": TRIAL_SPEAKER_DROP_PROPS, "checkers": ()}
+# checkers and crown (RT5616): the sound driver itself must hold the line (it starts it high, off), so nothing is dropped
+# and the hog stays off. Their speaker trial is bench mode only.
+TRIAL_SPEAKER_DROP = {"cronos": TRIAL_SPEAKER_DROP_PROPS, "checkers": (), "crown": ()}
 # checkers and crown: the speaker amplifier enable (GPIO 35) is ON when low, so taking extamp-gpios away is not
 # enough. Their trees carry a disabled gpio-hog that drives it high, and --trial-dt enables it by removing its
 # status. Not for a speaker trial, where the sound driver needs the line.
@@ -368,7 +368,7 @@ def pack(
     board="rook", trial_speaker=False, trial_cpu_full=False,
 ):
     if trial_speaker and (not trial_dt or board not in TRIAL_SPEAKER_DROP):
-        raise ValueError("--trial-speaker is for a cronos or checkers --trial-dt image only")
+        raise ValueError("--trial-speaker is for a cronos, checkers or crown --trial-dt image only")
     validate_inputs(image_gz, dtb, ramdisk, ramdisk_addr=ramdisk_addr)
     if trial_cpu_full and (not trial_dt or board not in ("cronos", "checkers", "crown")):
         raise ValueError("--trial-cpu-full is for a cronos, checkers or crown --trial-dt image only")
@@ -412,7 +412,7 @@ def main(argv):
     ap.add_argument(
         "--trial-speaker",
         action="store_true",
-        help="cronos or checkers speaker trial (with --trial-dt): keep /sound amzn,dac-codec; cronos drops extamp-gpios, "
+        help="cronos, checkers or crown speaker trial (with --trial-dt): keep /sound amzn,dac-codec; cronos drops extamp-gpios, "
         "checkers keeps it and its amplifier hog off",
     )
     ap.add_argument(

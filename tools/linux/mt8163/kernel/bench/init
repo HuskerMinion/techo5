@@ -871,8 +871,9 @@ hold() {
 CHROOT_MOUNTS=""
 SYS_PID=""
 
-# The checkers speaker trial (bench image; RT5616 and an amplifier on GPIO35), and no other trial or board.
-checkers_spk_trial() { [ -f /speaker-trial ] && [ "$(cat /board 2>/dev/null)" = checkers ]; }
+# The speaker trial of checkers and crown (bench image; RT5616 and an amplifier on GPIO35), and no other trial or board.
+rt5616_board() { case "$(cat /board 2>/dev/null)" in checkers | crown) return 0 ;; esac; return 1; }
+rt5616_spk_trial() { [ -f /speaker-trial ] && rt5616_board; }
 
 # Run a command in the background and wait 3 s for it at most, so nothing here can delay the reboot.
 spk_bounded() {
@@ -889,7 +890,7 @@ spk_bounded() {
 	done
 }
 
-# Leaving the checkers speaker trial: the amplifier off. The control is the reverse of its name, "On" is OFF.
+# Leaving that speaker trial: the amplifier off. The control is the reverse of its name, "On" is OFF.
 spk_amp_off() { spk_bounded chroot /rootfs amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; }
 
 # TERM, so speaker-check runs its own cleanup: the kill pass below is SIGKILL, which it cannot catch.
@@ -905,7 +906,7 @@ cleanup_and_reboot() {
 	reason=$1
 	log "$reason"
 	# Before anything slow (the boot slot sum, the report): a tone may be playing.
-	if checkers_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
+	if rt5616_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
 		spk_amp_off
 		spk_bounded spk_term
 	fi
@@ -950,7 +951,7 @@ cleanup_and_reboot() {
 	done
 	sleep 1
 	# Again, now that nothing is left to turn it back on. /rootfs is still mounted.
-	if checkers_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
+	if rt5616_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
 		spk_amp_off
 	fi
 	for m in $CHROOT_MOUNTS; do
@@ -1164,8 +1165,8 @@ camera_probe() {
 # Speaker trials (NOTES-CRONOS-SPEAKER.md; only with /speaker-trial in the ramdisk). Bench mode (S1, S2): run
 # from audio_load. System mode (S3): run before boot.sh, and the full system starts only if the state is "ok",
 # so the daemon never meets the amplifier at its power-on defaults; the daemon then sets its own level, read
-# back (echod amp_cronos618.go). checkers (RT5616 and an amplifier on GPIO35) has its own speaker trial, bench
-# mode only: checkers_spk_prepare and checkers_spk_levels below. On cronos the card keeps its playback link (the trial DTB keeps
+# back (echod amp_cronos618.go). checkers and crown (RT5616 and an amplifier on GPIO35) have their own speaker trial, bench
+# mode only: rt5616_spk_prepare and rt5616_spk_levels below. On cronos the card keeps its playback link (the trial DTB keeps
 # amzn,dac-codec), so it waits for the MAX98396 driver; this loads it by insmod from /lib/speaker (outside
 # the modules tree: nothing else can load it) and, as soon as the card is up, puts the amplifier at its
 # minimum and reads it back: Digital Volume 0 (-63.5 dB: the ALSA control is inverted against register
@@ -1173,7 +1174,7 @@ camera_probe() {
 # a playback stream) stays off: S1 cannot make sound. /run/speaker-state ends "ok" only if every value read
 # back as set and no amplifier reset followed the writes; anything else is "refused".
 SPK_CARD=mt8163cronos
-checkers_spk_prepare() {
+rt5616_spk_prepare() {
 	for sp_m in snd-soc-rl6231 snd-soc-rt5616 techo5-spk-probe; do
 		insmod "/lib/speaker/$sp_m.ko" 2>/run/speaker-insmod.err && continue
 		log "speaker: insmod $sp_m failed: $(head -c 120 /run/speaker-insmod.err); no speaker trial"
@@ -1186,9 +1187,9 @@ checkers_spk_prepare() {
 }
 
 # The amplifier off first, then everything at its minimum, read back from the chip (speaker-check silent, S1).
-checkers_spk_levels() {
+rt5616_spk_levels() {
 	sp_i=0
-	while ! grep -q 'mt8163checkers' /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
+	while ! grep -q "mt8163$(cat /board 2>/dev/null)" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
 		beat
 		sleep 1
 		sp_i=$((sp_i + 1))
@@ -1202,7 +1203,7 @@ checkers_spk_levels() {
 
 speaker_prepare() {
 	[ -f /speaker-trial ] || return 0
-	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_prepare; return 0; fi
+	if rt5616_board; then rt5616_spk_prepare; return 0; fi
 	# The board's own revision, from the DTB the bootloader picked for it: only v4.3 has the MAX98396
 	# amplifier node. No unit's idme value is written into this script.
 	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null; then
@@ -1227,7 +1228,7 @@ spk_ctl() {
 speaker_levels() {
 	[ -f /speaker-trial ] || return 0
 	[ "$(cat /run/speaker-state 2>/dev/null)" = refused ] && return 0
-	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_levels; return 0; fi
+	if rt5616_board; then rt5616_spk_levels; return 0; fi
 	sp_i=0
 	while ! grep -q "\[$SPK_CARD" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
 		beat
@@ -1927,10 +1928,10 @@ if [ -s /data/misc/techo5/ssh/authorized_keys ]; then
 	beat
 	# -F -E: stays in the foreground (run in the background from here) and logs to
 	# /run/dropbear.log, so a refused login shows its reason; the keeper copies new lines to the log.
-	# Checkers speaker trial only: -K ends a session over a dead link, so that with ssh -t speaker-check
+	# The RT5616 speaker trial only: -K ends a session over a dead link, so that with ssh -t speaker-check
 	# gets a HUP instead of stepping on with nobody watching.
 	DB_KEEP=""
-	if checkers_spk_trial; then DB_KEEP="-K 15"; fi
+	if rt5616_spk_trial; then DB_KEEP="-K 15"; fi
 	# shellcheck disable=SC2086
 	chroot /rootfs dropbear -F -E -s -p 22 $DB_KEEP $DB_KEYS -P /run/dropbear.pid >/run/dropbear.log 2>&1 &
 	DB_PID=$!

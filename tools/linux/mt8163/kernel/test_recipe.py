@@ -1354,9 +1354,9 @@ def test_rook_system_build() -> None:
         assert rc == 2 and "SYSTEM=1 requires BENCH=1" in out, (env, out)
     rc, out = opt_rc(BOARD="cronos", SYSTEM="1", BENCH="1")
     assert rc == 0, out
-    for b, want_rc in (("rook", 2), ("crown", 2), ("cronos", 0), ("checkers", 0)):
+    for b, want_rc in (("rook", 2), ("crown", 0), ("cronos", 0), ("checkers", 0)):
         rc, out = opt_rc(BOARD=b, SPEAKER_TRIAL="1", BENCH="1")
-        assert rc == want_rc and (rc == 0 or "BOARD=cronos or checkers" in out), (b, out)
+        assert rc == want_rc and (rc == 0 or "BOARD=cronos, checkers or crown" in out), (b, out)
         rc, out = opt_rc(BOARD=b, SPEAKER_TRIAL="1")
         assert rc == 2, (b, out)
     # CPUFREQ_FULL=1: cronos, checkers and crown, only with CPUFREQ_TRIAL=1
@@ -1644,15 +1644,18 @@ def test_emmc_and_trial_init_rules() -> None:
         r = subprocess.run(["sh", "-c", f'log() {{ :; }}\ninsmod() {{ echo INSMOD; }}\n{fn}speaker_prepare'],
                            capture_output=True, text=True)
         assert "INSMOD" not in r.stdout and (std / "state").read_text() == "refused\n", (r.stdout, r.stderr)
-        # checkers has its own: its three modules in order, then the script for the levels; a failure refuses
-        both = init_txt[init_txt.index("checkers_spk_prepare() {"):init_txt.index("spk_ctl() {")]
-        for bad_mod, want_mods, want_state in (("none", 3, None), ("rt5616", 2, "refused\n")):
-            (std / "run").mkdir(exist_ok=True)
+        # checkers and crown have their own: three modules in order, then the script for the levels; a failure refuses
+        board_fn = init_txt[init_txt.index("rt5616_board() {"):].split("\n", 1)[0] + "\n"
+        both = init_txt[init_txt.index("rt5616_spk_prepare() {"):init_txt.index("spk_ctl() {")]
+        for board, bad_mod, want_mods, want_state in (("checkers", "none", 3, None), ("crown", "none", 3, None),
+                                                      ("crown", "rt5616", 2, "refused\n")):
+            shutil.rmtree(std / "run", ignore_errors=True)
+            (std / "run").mkdir()
             (std / "lib/speaker").mkdir(parents=True, exist_ok=True)
             for f in ("speaker-check", "speaker-tone.raw", "speaker-tone.sha256"):
                 (std / "lib/speaker" / f).write_text("x")
-            (std / "board").write_text("checkers\n")
-            fn = both.replace("/speaker-trial ]", "/marker ]").replace("-f /marker", f"-f {std}/marker").replace(
+            (std / "board").write_text(board + "\n")
+            fn = (board_fn + both).replace("/speaker-trial ]", "/marker ]").replace("-f /marker", f"-f {std}/marker").replace(
                 "/lib/speaker", f"{std}/lib/speaker").replace("cat /board", f"cat {std}/board").replace("/run/", f"{std}/run/")
             r = subprocess.run(["sh", "-c", 'log() { :; }\ninsmod() { echo "INSMOD $1"; case "$1" in *%s*) return 1 ;; esac; }\n'
                                 "%sspeaker_prepare" % (bad_mod, fn)], capture_output=True, text=True)
@@ -1661,17 +1664,18 @@ def test_emmc_and_trial_init_rules() -> None:
             sfile = std / "run/speaker-state"
             assert (sfile.read_text() if sfile.exists() else None) == want_state
             assert (std / "run/speaker-check").exists() == (want_state is None) or want_state, r.stderr
-    # the checkers speaker trial leaves with the amplifier off, before anything slow and again after the kill
+    # the RT5616 speaker trial (checkers, crown) leaves with the amplifier off, before anything slow and again after the kill
     # pass, and its dropbear drops a dead link (behavior: bench/speaker/test_speaker_check.py)
-    assert """checkers_spk_trial() { [ -f /speaker-trial ] && [ "$(cat /board 2>/dev/null)" = checkers ]; }""" in init_txt
+    assert """rt5616_board() { case "$(cat /board 2>/dev/null)" in checkers | crown) return 0 ;; esac; return 1; }
+rt5616_spk_trial() { [ -f /speaker-trial ] && rt5616_board; }""" in init_txt
     leave_fn = init_txt[init_txt.index("\ncleanup_and_reboot() {"):]
     leave_fn = leave_fn[:leave_fn.index("\n}\n")]
     off, term, restore, kill, again, unmount = [leave_fn.index(s) for s in (
         "spk_amp_off", "spk_bounded spk_term", "restore_boot_slot || true", "killall -9 dropbear",
         "spk_amp_off\n\tfi\n\tfor m in", "for m in $CHROOT_MOUNTS")]
     assert off < term < restore < kill < again < unmount
-    assert leave_fn.count("if checkers_spk_trial && ") == 2 and leave_fn.count("spk_amp_off") == 2
-    assert 'if checkers_spk_trial; then DB_KEEP="-K 15"; fi' in init_txt and init_txt.count("-K 15") == 1
+    assert leave_fn.count("if rt5616_spk_trial && ") == 2 and leave_fn.count("spk_amp_off") == 2
+    assert 'if rt5616_spk_trial; then DB_KEEP="-K 15"; fi' in init_txt and init_txt.count("-K 15") == 1
     cam_cfg = (HERE / "mt8163-trial-camera-show.config").read_text()
     assert "CONFIG_VIDEO_OV02B10=m" in cam_cfg and "CONFIG_VIDEO_OV9734=m" in cam_cfg
     build_txt = (HERE / "build.sh").read_text()
@@ -2612,7 +2616,7 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     # MAX98396 module, only at /lib/speaker, only with /speaker-trial, never with system mode.
     spk_blob = chk_boot.parse_fdt_props(pack.split_fdt_blobs(pack.trial_dtb(show_dtb, speaker=True))[0])["/sound"]
     assert "amzn,dac-codec" in spk_blob and "extamp-gpios" not in spk_blob, spk_blob
-    for bad_kw in ({"trial_dt": False, "board": "cronos"}, {"trial_dt": True, "board": "crown"}):
+    for bad_kw in ({"trial_dt": False, "board": "cronos"}, {"trial_dt": True, "board": "rook"}):
         try:
             pack.pack(mic_gz, show_dtb, bench_rd, cmdline=trial_cmdline, trial_speaker=True, **bad_kw)
             raise AssertionError(f"--trial-speaker accepted {bad_kw}")
@@ -2654,8 +2658,8 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     other_amp = ("./lib/speaker/snd-soc-tas5805m.ko", stat.S_IFREG | 0o644, b"\x7fELF")
     assert any("speaker codec module" in e for e in spk_errs(spk_img(spk_base + [spk_mod, spk_mark, other_amp], trial_speaker=True), speaker_trial=True))
     assert any("has no amzn,dac-codec" in e for e in spk_errs(spk_img(spk_base + [spk_mod, spk_mark]), speaker_trial=True))
-    assert any("cronos or checkers bench image only" in e for e in chk_boot.check(spk_ok, bench=True, baseline=cronos_base, board="crown", speaker_trial=True))
-    assert any("cronos or checkers bench image only" in e for e in chk_boot.check(spk_ok, bench=False, baseline=cronos_base, board="cronos", speaker_trial=True))
+    assert any("cronos, checkers or crown bench image only" in e for e in chk_boot.check(spk_ok, bench=True, baseline=cronos_base, board="rook", speaker_trial=True))
+    assert any("cronos, checkers or crown bench image only" in e for e in chk_boot.check(spk_ok, bench=False, baseline=cronos_base, board="cronos", speaker_trial=True))
     # bench/init: the speaker setup is keyed on the marker, refuses system mode and other boards, sets the
     # minimum and reads it back, and never opens a PCM; audio_load runs it around the module loads.
     sp_init = (HERE / "bench/init").read_text(encoding="utf-8")
@@ -2691,24 +2695,29 @@ def test_pack_and_checks(ktree: Path, patched: Path) -> None:
     sp_al = sp_init.split("audio_load() {", 1)[1].split("\n}\n", 1)[0]
     assert sp_al.index("speaker_prepare") < sp_al.index("for m in $AUDIO_MODS") < sp_al.index("speaker_levels")
     sp_build = (HERE / "build.sh").read_text(encoding="utf-8")
-    assert "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos or checkers" in sp_build
-    # checkers: bench mode only, with its own files, and the tone byte for byte. crown has no speaker trial.
+    assert "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos, checkers or crown" in sp_build
+    # checkers: bench mode only, with its own files, and the tone byte for byte. crown the same.
     ck_tone = subprocess.run([sys.executable, str(HERE / "bench/speaker/make-tone.py"), "/dev/stdout"],
                              capture_output=True, check=True).stdout
     ck_files = {n: b"\x7fELF" for n in chk_boot.SPEAKER_TRIAL_FILES["checkers"]}
+    assert chk_boot.SPEAKER_TRIAL_FILES["crown"] == chk_boot.SPEAKER_TRIAL_FILES["checkers"]
     ck_files["lib/speaker/speaker-tone.raw"] = ck_tone
     ck_files["lib/speaker/speaker-tone.sha256"] = b"%s  speaker-tone.raw\n" % hashlib.sha256(ck_tone).hexdigest().encode()
 
-    def ck_errs(files, system=False, **kw):
+    def ck_errs(files, system=False, board="checkers", **kw):
         rd = spk_base + [spk_mark] + [("./" + n, stat.S_IFREG | 0o644, d) for n, d in files.items()]
-        img = pack.pack(mic_gz, show_dtb, build_cpio_gz(rd), cmdline=trial_cmdline, trial_dt=True, board="checkers",
+        img = pack.pack(mic_gz, show_dtb, build_cpio_gz(rd), cmdline=trial_cmdline, trial_dt=True, board=board,
                         trial_speaker=True)
-        return [e for e in chk_boot.check(img, bench=True, baseline=cronos_base, board="checkers", system=system, **kw)
+        return [e for e in chk_boot.check(img, bench=True, baseline=cronos_base, board=board, system=system, **kw)
                 if "peaker" in e and not e.startswith("DTB[")]  # the device tree: test_show_amp, on the real one
 
     assert ck_errs(ck_files, speaker_trial=True) == [], ck_errs(ck_files, speaker_trial=True)
+    assert ck_errs(ck_files, speaker_trial=True, board="crown") == []
+    assert any("is not make-tone.py's tone" in e for e in ck_errs({**ck_files, "lib/speaker/speaker-tone.raw": b"x"},
+                                                                  speaker_trial=True, board="crown"))
     assert any("not checked as a speaker trial" in e for e in ck_errs(ck_files))
-    assert any("no system mode" in e for e in ck_errs(ck_files, speaker_trial=True, system=True))
+    for b in ("checkers", "crown"):
+        assert any("no system mode" in e for e in ck_errs(ck_files, speaker_trial=True, system=True, board=b)), b
     for gone in ck_files:
         assert any(f"missing /{gone}" in e for e in ck_errs({k: v for k, v in ck_files.items() if k != gone}, speaker_trial=True)), gone
     assert any("is not make-tone.py's tone" in e for e in ck_errs(
@@ -3059,12 +3068,11 @@ def test_show_amp(ktree: Path, patched: Path) -> None:
         assert amp_of(trial_dtb, True, bench_rd) == [], amp_of(trial_dtb, True, bench_rd)
         assert any("not hogged high" in e for e in amp_of(dtb, True, bench_rd))
         assert any("hog is active" in e for e in amp_of(trial_dtb, False, empty_rd))
-        # The checkers speaker trial: codec and amplifier line stay in /sound for the driver, the hog stays off.
-        if board == "checkers":
-            for b in pack.split_fdt_blobs(pack.trial_dtb(dtb, speaker=True, speaker_drop=pack.TRIAL_SPEAKER_DROP[board])):
-                props = chk.parse_fdt_props(b)
-                assert "amzn,dac-codec" in props["/sound"] and "extamp-gpios" in props["/sound"]
-                assert chk.amp_errors(0, props, False) == [], chk.amp_errors(0, props, False)
+        # The speaker trial of both: codec and amplifier line stay in /sound for the driver, the hog stays off.
+        for b in pack.split_fdt_blobs(pack.trial_dtb(dtb, speaker=True, speaker_drop=pack.TRIAL_SPEAKER_DROP[board])):
+            props = chk.parse_fdt_props(b)
+            assert "amzn,dac-codec" in props["/sound"] and "extamp-gpios" in props["/sound"]
+            assert chk.amp_errors(0, props, False) == [], chk.amp_errors(0, props, False)
     print("PASS: checkers and crown speaker amplifier held off: trial hog, pin state, release tree (real trees)")
 
 
