@@ -238,13 +238,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 96, (
-        "Expected 96 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0135 for checkers, 0136 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
+    assert len(patches) == 97, (
+        "Expected 97 MT8163 patches (78 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers, 0136 and 0137 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 79) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0140"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3069,6 +3069,7 @@ def test_show_amp(ktree: Path, patched: Path) -> None:
 
 
 LINEOUT_PROP = "amzn,differential-lineout"
+LINEOUT_AMP_PROP = "amzn,lineout-amp-gpio1"  # crown
 
 LINEOUT_HARNESS = r'''
 #include <stdbool.h>
@@ -3085,7 +3086,7 @@ struct regmap { int unused; };
 struct snd_soc_component { struct rt5616_priv *priv; };
 struct snd_soc_dapm_context { struct snd_soc_component *component; };
 struct snd_soc_dapm_widget { struct snd_soc_dapm_context *dapm; };
-struct rt5616_priv { struct regmap *regmap; bool diff_lineout; };
+struct rt5616_priv { struct regmap *regmap; bool diff_lineout, lineout_amp_gpio1; };
 
 static unsigned int regs[0x400];
 
@@ -3124,11 +3125,14 @@ int main(int argc, char **argv)
 	int i;
 
 	priv.diff_lineout = !strcmp(argv[1], "1");
+	priv.lineout_amp_gpio1 = !strcmp(argv[1], "amp");
 	regs[RT5616_STO_DAC_MIXER] = 0x5252;	/* the reset value: every gain bit 0 dB */
 	for (i = 2; i < argc; i++) {
 		printf("= %s\n", argv[i]);
-		if (!strcmp(argv[i], "probe"))
+		if (!strcmp(argv[i], "probe")) {
+			rt5616_lineout_amp(&priv, false);
 			rt5616_diff_lineout_init(&priv);
+		}
 		else if (!strcmp(argv[i], "lout_up"))
 			rt5616_lout_event(&w, NULL, SND_SOC_DAPM_POST_PMU);
 		else if (!strcmp(argv[i], "lout_down"))
@@ -3288,7 +3292,7 @@ def test_checkers_trial_patches(ktree: Path) -> None:
 
 def test_crown_patches(ktree: Path) -> None:
     """crown: its own patch list applies without fuzz (it has some of checkers's patches without the others) and
-    carries the microphone fix, with no line-out change and no trial code."""
+    carries the microphone fix and the codec's GPIO1, without checkers's line-out change and trial code."""
     bsh = (HERE / "build.sh").read_text()
     pick = bsh[bsh.index('PATCHES=("$HERE"/patches/00*.patch'):bsh.index("PATCH_STAMP=$(")]
     with tempfile.TemporaryDirectory() as td:
@@ -3308,7 +3312,13 @@ def test_crown_patches(ktree: Path) -> None:
         show = (root / "sound/soc/mediatek/mt8163/mt8163-amzn-show.c").read_text()
         assert "mt8163_show_set_mic(priv, action == UNGATED, " in show
         assert '"gpio-privacy-state" : "gating-state"' in (root / "drivers/misc/amazon_gating.c").read_text()
-        assert LINEOUT_PROP not in (root / "sound/soc/codecs/rt5616.c").read_text()
+        codec = (root / "sound/soc/codecs/rt5616.c").read_text()
+        assert LINEOUT_PROP not in codec
+        # GPIO1 is set low after the only reset and before the card can play
+        i2c_probe = c_function(codec, "rt5616_i2c_probe")
+        order = ["RT5616_RESET, 0)", "regmap_register_patch(", f'"{LINEOUT_AMP_PROP}")', "rt5616_lineout_amp(rt5616, false);",
+                 "devm_snd_soc_register_component("]
+        assert [i2c_probe.count(o) for o in order] == [1] * 5 and sorted(order, key=i2c_probe.index) == order
         dsi = (root / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
         assert ".reset_at_power_on = true" in dsi and "mtk_crtc_output_ready(dsi->encoder.crtc);" in dsi
         assert not (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
@@ -3461,8 +3471,9 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
         for num in ("0130-", "0131-", "0133-", "0134-"):
             want = has or (board == "crown" and num != "0130-")
             assert any(n.startswith(num) for n in got.stdout.split()) == want, (num, board, diag, got.stdout)
-        # the touch axes are crown's alone
-        assert any(n.startswith("0136-") for n in got.stdout.split()) == (board == "crown"), (board, diag, got.stdout)
+        # the touch axes and the codec's GPIO1 are crown's alone
+        for num in ("0136-", "0137-"):
+            assert any(n.startswith(num) for n in got.stdout.split()) == (board == "crown"), (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
     probe = c_function(src, "rt5616_i2c_probe")
@@ -3477,7 +3488,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     if cc is None:
         print("SKIP: line-out register sequence (no C compiler on this host)")
     else:
-        driver = "".join(c_function(src, n) for n in ("rt5616_hp_event", "rt5616_lout_event", "rt5616_diff_lineout_init"))
+        driver = "".join(c_function(src, n) for n in ("rt5616_lineout_amp", "rt5616_hp_event", "rt5616_lout_event",
+                                                       "rt5616_diff_lineout_init"))
         with tempfile.TemporaryDirectory() as td:
             c, exe = Path(td) / "lineout.c", Path(td) / "lineout"
             body = re.search(r"^#define RT5616_STO_DAC_M6DB(?:.*\\\n)*.*\n", src, re.M)
@@ -3516,6 +3528,16 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
             for _, writes, mixer in run("0", *steps):
                 assert mixer == zero and not any(w[0] in (0x05, 0x2a, 0xc1) for w in writes), writes
 
+            # crown (Amazon's amp_control 1, hw_mode 0): GPIO1 low from the probe on, high after the line-out is unmuted,
+            # low before it is muted, never touched by the headphones; and the mixer stays at 0 dB
+            got = run("amp", *steps)
+            assert all(mixer == zero and not any(w[0] in (0x05, 0x2a) for w in writes) for _, writes, mixer in got), got
+            assert [(name, [w[1] for w in writes if w[0] == 0xc1]) for name, writes, _ in got] == [
+                (n, {"probe": [4], "lout_up": [6], "lout_down": [4]}.get(n, [])) for n in steps], got
+            up, down = got[1][1], got[5][1]
+            assert [w[0] for w in up] == [0x63, 0x03, 0xc1] and up[1][1] & 0x8080 == 0, up
+            assert [w[0] for w in down] == [0xc1, 0x03, 0x63] and down[1][1] & 0x8080 == 0x8080, down
+
     chk = load_module("mt8163_check_boot_lineout", HERE / "check-boot.py")
     pack = load_module("mt8163_pack_lineout", HERE / "pack.py")
     dtb = compile_board_trees(ktree, patched, "checkers")
@@ -3534,19 +3556,27 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
                 else:
                     del bad[node]
                 assert chk.lineout_errors(idx, bad), (idx, change)
-    for blob in pack.split_fdt_blobs(compile_board_trees(ktree, patched, "crown")):
-        assert not any(LINEOUT_PROP in v for v in chk.parse_fdt_props(blob).values()), "crown is single-ended (hw_mode 0)"
+    crown = compile_board_trees(ktree, patched, "crown")
+    for tree in (crown, pack.trial_dtb(crown)):
+        for idx, blob in enumerate(pack.split_fdt_blobs(tree)):
+            fdt = chk.parse_fdt_props(blob)
+            assert chk.lineout_errors(idx, fdt, "crown") == [], chk.lineout_errors(idx, fdt, "crown")
+            assert len(chk.lineout_errors(idx, fdt, "checkers")) == 2, "crown is single-ended (hw_mode 0), with GPIO1"
 
     # check() refuses a whole image without it
     image_gz = build_synthetic_image_gz(config_bytes=build_compliant_sample_config())
     empty_rd = build_cpio_gz([(".", 0o040755, b"")])
     renamed = dtb.replace(LINEOUT_PROP.encode(), LINEOUT_PROP[:-1].encode() + b"X")
     assert renamed != dtb
-    for blob, refused in ((dtb, False), (renamed, True)):
-        img = pack.pack(image_gz, blob, empty_rd, cmdline=pack.CMDLINE, board="checkers")
-        errs = [e for e in chk.check(img, bench=False, board="checkers") if "line-out" in e]
-        assert bool(errs) == refused, (refused, errs)
-    print("PASS: checkers line-out as Amazon's 4.9: differential, -6 dB on the speaker, 0 dB on headphones, image refused without it")
+    crown_renamed = crown.replace(LINEOUT_AMP_PROP.encode(), LINEOUT_AMP_PROP[:-1].encode() + b"X")
+    assert crown_renamed != crown
+    for board, blob, refused in (("checkers", dtb, False), ("checkers", renamed, True), ("crown", crown, False),
+                                 ("crown", crown_renamed, True)):
+        img = pack.pack(image_gz, blob, empty_rd, cmdline=pack.CMDLINE, board=board)
+        errs = [e for e in chk.check(img, bench=False, board=board) if "line-out" in e]
+        assert bool(errs) == refused, (board, refused, errs)
+    print("PASS: line-out as Amazon's 4.9: checkers differential, -6 dB on the speaker, 0 dB on headphones; crown single-ended "
+          "with GPIO1 high while it plays; images refused without it")
 
 
 def test_vsel_pin(ktree: Path, patched: Path) -> None:
@@ -3681,7 +3711,7 @@ def test_pin_report(patched: Path) -> None:
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         for b in ("checkers", "crown"):
             assert ("mt8163-trial-%s.config" % b in got) == (board == b), (board, got)
-        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136"}}.get(board, set())
+        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136", "0137"}}.get(board, set())
         assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only

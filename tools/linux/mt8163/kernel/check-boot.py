@@ -499,16 +499,28 @@ def amp_errors(idx, fdt, hold):
     return errs
 
 
-def lineout_errors(idx, fdt):
-    """checkers wires the RT5616's line-out differentially to the amplifier (Amazon's hw_mode 1). The codec
-    node must say so, or the driver leaves the line-out single-ended and up to 6 dB hotter than 4.9."""
+# What the RT5616's node must say, and what it must not, as Amazon's 4.9 sets the line-out up on each Show:
+# checkers is wired differentially (hw_mode 1; without the property it is single-ended and up to 6 dB hotter than
+# 4.9), crown is single-ended and has the codec's GPIO1 high while the line-out plays (amp_control 1).
+LINEOUT_PROPS = {
+    "checkers": ("amzn,differential-lineout", "amzn,lineout-amp-gpio1"),
+    "crown": ("amzn,lineout-amp-gpio1", "amzn,differential-lineout"),
+}
+
+
+def lineout_errors(idx, fdt, board="checkers"):
+    """The RT5616's node has its board's line-out property and not the other board's (LINEOUT_PROPS)."""
+    has, has_not = LINEOUT_PROPS[board]
     nodes = [(p, v) for p, v in fdt.items() if b"realtek,rt5616" in v.get("compatible", b"").split(b"\0")]
     if len(nodes) != 1:
         return ["DTB[%d] speaker line-out: %d RT5616 codec nodes, expected 1" % (idx, len(nodes))]
     path, props = nodes[0]
-    if "amzn,differential-lineout" not in props:
-        return ["DTB[%d] speaker line-out: %s has no amzn,differential-lineout" % (idx, path)]
-    return []
+    errs = []
+    if has not in props:
+        errs.append("DTB[%d] speaker line-out: %s has no %s" % (idx, path, has))
+    if has_not in props:
+        errs.append("DTB[%d] speaker line-out: %s has %s, which is not for %s" % (idx, path, has_not, board))
+    return errs
 
 
 def speaker_tone_errors(ents):
@@ -829,8 +841,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
         errors.extend(vproc_errors(idx, fdt, eff_board))
-        if eff_board == "checkers":
-            errors.extend(lineout_errors(idx, fdt))
+        if eff_board in LINEOUT_PROPS:
+            errors.extend(lineout_errors(idx, fdt, eff_board))
         for path, props in fdt.items():
             if path.startswith("/cpus/cpu@"):
                 want(

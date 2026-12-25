@@ -459,6 +459,8 @@
 		reg = <0x1b>;
 		clocks = <&show_mclk_24m576>;
 		clock-names = "mclk";
+		/* Amazon's amp_control = <1>: the codec's GPIO1 is high while the line-out plays. Single-ended (hw_mode 0). */
+		amzn,lineout-amp-gpio1;
 	};
 
 	/*
