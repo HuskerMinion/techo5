@@ -4226,7 +4226,7 @@
    "releases": [
     "App 2026.12.36, 2026-12-24; 388 GitHub releases, 0 marked pre-release (63 early v0.x-beta tags). Echo image repo, latest per device: Echo 2nd gen radar-2026.12.1, 2026-12-24 (its first image); Echo Dot 2nd gen biscuit-2026.12.5, Echo Dot 3rd gen donut-2026.12.4, Echo Show 5 1st gen checkers-2026.12.7, Echo Show 5 2nd gen cronos-2026.12.6, Echo Show 8 1st gen crown-2026.12.7 and Echo Show 8 2nd gen athena-2026.12.4, 2026-12-23 (the image keeps the device from going to sleep); 58 releases (older ones and their tags taken down)",
     "",
-    "https://github.com/jxlarrea/kiosk-satellite/releases/tag/2026.12.32"
+    "https://github.com/jxlarrea/kiosk-satellite/releases/tag/2026.12.36"
    ],
    "license": [
     "App: CC BY-NC-ND 4.0 plus plugin exception; plugin SDK and plugins repo: Apache-2.0; Echo image repo: Apache-2.0 (added 2026-12-09)",
@@ -5071,7 +5071,7 @@
     "https://github.com/HuskerMinion/techo5-athena/blob/cfe228f0c8cd177faae87fc2efcb6d69a803c7de/README.md#L182-L185"
    ],
    "devices": [
-    "Echo Show 5 gen 1/2 (both can move to TECHO5's own Linux 6.18 kernel, with the 4.9 system kept beside it: gen 2 since v1.6.85, gen 1 since v1.6.88, tried on one unit), Show 8 gen 1/2, Spot gen 1 (can move to TECHO5's own Linux 6.18 too, tried on one unit, spot-v1.4.87), Dot gen 2, Dot gen 3 2018 (two units), Dot gen 3 2019 (crumpet, C78MP8, at least ten units; ported by Jer0, dot-v1.0.114), Dot gen 4 (brownie, two units; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.114; boards with the AK5704 microphone chip and MAX98396 amplifier too, v1.6.79, techo5-dot#121; boards with the ES7210 microphone chip, dot-v1.0.112, techo5-dot#144), Dot gen 4 with clock (ganache, four units, dot-v1.0.113; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.116), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo gen 4 (laser, one unit; Assist not tried on it yet, dot-v1.0.113), Echo Input 2018 (cupcake, one unit; no speaker, line out), Echo Pop 1st gen (churro, a few units; on TECHO5's own Linux 6.18 kernel, installed from stock, dot-v1.0.110), Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, working on two units per community reports, #655; installed over EDL from the release's images, updated with each release, since v1.6.72), Lenovo Smart Clock 1st gen (two units, no sound test on the second yet; image built on your computer, v1.6.86), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Moderness MB1001 wall panel, Meta Portal (2nd gen); in progress: Fire HD 8 8th gen (Panel issue #1)",
+    "Echo Show 5 gen 1/2 (both can move to TECHO5's own Linux 6.18 kernel, with the 4.9 system kept beside it: gen 2 since v1.6.85, gen 1 since v1.6.88, tried on one unit), Show 8 gen 1/2, Spot gen 1 (can move to TECHO5's own Linux 6.18 too, tried on one unit, spot-v1.4.87), Dot gen 2, Dot gen 3 2018 (two units), Dot gen 3 2019 (crumpet, C78MP8, at least ten units; ported by Jer0, dot-v1.0.114), Dot gen 4 (brownie, two units; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.114; boards with the AK5704 microphone chip and MAX98396 amplifier too, v1.6.79, techo5-dot#121; boards with the ES7210 microphone chip, dot-v1.0.112, techo5-dot#144), Dot gen 4 with clock (ganache, four units, dot-v1.0.113; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.116), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo gen 4 (laser, two units; Assist not tried on it yet, dot-v1.0.113), Echo Input 2018 (cupcake, one unit; no speaker, line out), Echo Pop 1st gen (churro, a few units; on TECHO5's own Linux 6.18 kernel, installed from stock, dot-v1.0.110), Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, working on two units per community reports, #655; installed over EDL from the release's images, updated with each release, since v1.6.72), Lenovo Smart Clock 1st gen (two units, no sound test on the second yet; image built on your computer, v1.6.86), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Moderness MB1001 wall panel, Meta Portal (2nd gen); in progress: Fire HD 8 8th gen (Panel issue #1)",
     "",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.88/README.md#supported-devices"
    ],
@@ -8147,8 +8147,8 @@
     ],
     "echo-4": [
      "yes",
-     "TECHO5 Dot since dot-v1.0.113: tools/install-laser.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; wake word, speaker, microphones, LED ring and Wi-Fi work; Assist after the wake word not tried yet; no Bluetooth or 3.5 mm output yet; one unit",
-     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.114/README.md#echo-4th-gen"
+     "TECHO5 Dot since dot-v1.0.113: tools/install-laser.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; wake word, speaker, microphones, LED ring and Wi-Fi work; Assist, Music Assistant, Spotify Connect and AirPlay tried on one; no Bluetooth or 3.5 mm output yet; two units",
+     "https://github.com/HuskerMinion/techo5-dot/blob/3af90f7/README.md#echo-4th-gen"
     ],
     "smart-clock": [
      "yes",
@@ -8892,8 +8892,7 @@
     },
     {
      "devs": [
-      "echo-dot-4-clock",
-      "echo-4"
+      "echo-dot-4-clock"
      ],
      "a": "Partly",
      "n": "The same AirPlay 2 receiver as the other Dots (off by default); not tried on this model yet."
@@ -8911,6 +8910,13 @@
      ],
      "a": "Yes",
      "n": "The 2019 model C78MP8 only: AirPlay 2 receiver (off by default), tried on one or two units."
+    },
+    {
+     "devs": [
+      "echo-4"
+     ],
+     "a": "Yes",
+     "n": "The same AirPlay 2 receiver as the other Dots (off by default); tried on one unit."
     }
    ],
    "speaker-gain": [
@@ -9115,8 +9121,8 @@
      "devs": [
       "echo-4"
      ],
-     "a": "Partly",
-     "n": "The wake word works; Assist after it has not been tried on this model yet."
+     "a": "Yes",
+     "n": "Assist after the wake word tried on one unit."
     }
    ]
   },
