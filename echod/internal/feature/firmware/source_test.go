@@ -4,6 +4,7 @@ package firmware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -68,5 +69,22 @@ func TestACheckOfASourceLeftIsDropped(t *testing.T) {
 		if offered != "" || u.SourceErr() != "" {
 			t.Errorf("%s from the source left: offers %q, says %q", name, offered, u.SourceErr())
 		}
+	}
+}
+
+// A manifest past its expiry was fetched all the same: the card no longer says the source can't be reached.
+func TestAnExpiredAnswerIsAnAnswerFromTheSource(t *testing.T) {
+	u := &Firmware{entity: &esphome.Update{}}
+	u.sourceErr = "Can't reach the update source"
+	was := fetchManifest
+	t.Cleanup(func() { fetchManifest = was })
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		return update.Manifest{}, fmt.Errorf("%w: test", update.ErrExpired)
+	}
+	if err := u.CheckNow(context.Background()); !errors.Is(err, update.ErrExpired) {
+		t.Fatalf("the check said %v", err)
+	}
+	if got := u.SourceErr(); got != "" {
+		t.Errorf("still says %q", got)
 	}
 }

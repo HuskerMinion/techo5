@@ -377,7 +377,11 @@ func (u *Firmware) CheckNow(ctx context.Context) error {
 		}
 		slog.Error("checking for an update failed", "channel", channel.Label(), "source", source != "", "err", err)
 		if errors.Is(err, update.ErrExpired) {
-			// An expired manifest is no offer: the answer kept from before goes too, and the card says so.
+			// An expired manifest is no offer: the answer kept from before goes too, and the card says so. It
+			// was fetched, so an update source out of reach before is not now.
+			u.mu.Lock()
+			u.sourceErr = ""
+			u.mu.Unlock()
 			u.expiredOn(channel)
 		}
 		if errors.Is(err, update.ErrSource) {
