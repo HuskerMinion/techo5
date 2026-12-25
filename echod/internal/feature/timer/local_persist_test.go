@@ -2,7 +2,6 @@ package timer
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -97,7 +96,7 @@ func TestRestoreBringsBackWhatIsStillRunningAndDoesNotRing(t *testing.T) {
 
 // A timer brought back once the clock is set, when Run is already waiting for one, still rings.
 func TestATimerRestoredWhileRunWaitsRings(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useTestState(t)
 	ts := build()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
