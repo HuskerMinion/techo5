@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-23",
+ "checked": "2026-12-25",
  "sections": [
   "Basics",
   "Voice",
@@ -1713,7 +1713,7 @@
     "https://github.com/Gamer92000/echo-dot-assist/commits/main"
    ],
    "releases": [
-    "v2026.12.08.160405, 2026-12-08; 199 GitHub releases: 5 stable, 194 pre-releases (\"beta\" from main, latest v2026.12.21.220523-beta, 2026-12-21)",
+    "v2026.12.08.160405, 2026-12-08; 203 GitHub releases: 5 stable, 198 pre-releases (\"beta\" from main, latest v2026.12.25.032604-beta, 2026-12-25)",
     "",
     "https://github.com/Gamer92000/echo-dot-assist/releases"
    ],
@@ -2550,7 +2550,7 @@
     "https://github.com/ygelfand/echolocal/commits/main"
    ],
    "releases": [
-    "echolocal 0.0.19, 2026-12-18: 19 releases plus 42 pre-releases (latest 0.0.20-dev.1797984578, 2026-12-23). echolocal-ha (renamed from echolocal-hacs) v0.0.36, 2026-12-22: 36 releases. libcountertop: 3 pre-releases (engine-full-2, 2026-12-19; kroko-en-1, 2026-10-29; engine-full-1, 2026-10-24; engine binaries)",
+    "echolocal 0.0.19, 2026-12-18: 19 releases plus 43 pre-releases (latest 0.0.20-dev.1798064920, 2026-12-23). echolocal-ha (renamed from echolocal-hacs) v0.0.36, 2026-12-22: 36 releases. libcountertop: 3 pre-releases (engine-full-2, 2026-12-19; kroko-en-1, 2026-10-29; engine-full-1, 2026-10-24; engine binaries)",
     "",
     "https://github.com/ygelfand/echolocal/releases/tag/0.0.19"
    ],
@@ -2560,7 +2560,7 @@
     "https://github.com/ygelfand/echolocal/blob/0.0.12/LICENSE"
    ],
    "devices": [
-    "Echo Dot 2nd gen (Fire OS 6), Echo Show 5 1st/2nd gen, Echo Show 8 1st/2nd gen. Experimental: Echo 2 (radar, 0.0.15)",
+    "Echo Dot 2nd gen (Fire OS 6), Echo Show 5 1st/2nd gen, Echo Show 8 1st/2nd gen. Experimental: Echo 2 (radar, 0.0.15) and, in the 0.0.20 pre-release only, Echo Dot 3rd gen (2018, donut)",
     "",
     "https://github.com/ygelfand/echolocal/blob/0.0.19/README.md#devices"
    ],
@@ -2846,7 +2846,7 @@
    ],
    "video": [
     "Yes",
-    "from cast apps; cast off by default; Shows only",
+    "from cast apps; cast off by default; Shows only; a Stremio app is in pre-release 0.0.20-dev.1798064920, not in a stable release yet",
     "https://github.com/ygelfand/echolocal/blob/0.0.11/internal/feature/chromecast/screen.go"
    ],
    "nursery-monitor": [
@@ -3387,7 +3387,7 @@
     "https://github.com/wilbowes/EchoMuse/commits/main"
    ],
    "releases": [
-    "Firmware v2.20.0, 2026-12-08 (controller 2.28.0); emOS emos-v0.12, 2026-12-08; previous firmware v2.19.0, 2026-11-08 (controller 2.27.0, fix releases 2.27.1 and 2.27.2). Early Access firmware v2.21.0-ea.4, 2026-12-21 (ea.1 2026-12-15, ea.2 2026-12-17, ea.3 2026-12-20; for its built-in wake words, the session starts where the wake word ended; Sendspin follows the current spec, with Music Assistant 2.10.7 or later; ea.2 fixes Sendspin Opus music turning to noise; ea.3 fixes an Echo that could stop hearing its wake word after a long time up; ea.4 adds a second wake word per Echo). 89 GitHub releases in total, 19 of them pre-releases.",
+    "Firmware v2.21.0, 2026-12-24 (controller 2.29.0): a second wake word per Echo, sessions that start where the wake word ended, and Sendspin that needs Music Assistant 2.10.7 or later; emOS emos-v0.12, 2026-12-08; previous firmware v2.20.0, 2026-12-08 (controller 2.28.0). 90 GitHub releases in total, 19 of them pre-releases.",
     "",
     "https://github.com/wilbowes/EchoMuse/releases"
    ],
@@ -3397,7 +3397,7 @@
     "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/LICENSE"
    ],
    "devices": [
-    "Released: Echo Dot 2nd gen (emOS; existing FireOS 5/6 installs kept), Echo 2nd gen (radar; emOS only) and Echo Dot 3rd gen (emOS only, set up by the controller 2.28.0 wizard; firmware v2.20.0 and emos-v0.12, 2026-12-08; the v2.20.0 README table still calls it Early Access testing). Echo Show models dropped (PRs #36 and #358 closed 2026-11-10; Shows pointed to the separate EchoMuse-SDK). Filed for later: Echo Spot gen 1 (#991).",
+    "Released: Echo Dot 2nd gen (emOS; existing FireOS 5/6 installs kept), Echo 2nd gen (radar; emOS only) and Echo Dot 3rd gen (emOS only, set up by the controller 2.28.0 wizard; firmware v2.20.0 and emos-v0.12, 2026-12-08; its later C78MP8 version isn't supported yet). Echo Show models dropped (PRs #36 and #358 closed 2026-11-10; Shows pointed to the separate EchoMuse-SDK). Filed for later: Echo Spot gen 1 (#991).",
     "",
     "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L15"
    ],
@@ -3457,9 +3457,9 @@
     "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/configuration.md"
    ],
    "two-wake": [
-    "No",
-    "one model at a time in the released firmware (#112); Early Access v2.21.0-ea.4 (2026-12-21) adds a second wake word scored on the Echo, with Home Assistant offered the first word only and the second sent to the default pipeline",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/faq.md"
+    "Partly",
+    "a second wake word per Echo with its own sensitivity, scored on the Echo (firmware v2.21.0 with controller 2.29.0); both words go to the main Home Assistant assistant, and Home Assistant's own wake word picker shows only the first",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.21.0/controller/CHANGELOG.md"
    ],
    "server-wake": [
     "Yes",
@@ -4214,7 +4214,7 @@
   },
   "kiosk-satellite": {
    "type": [
-    "Android app installed on a stock OS; optional plugin SDK; blueprint scripts for HA; separate LineageOS images for Echo Dot 2nd and 3rd gen, Echo Show 5 1st and 2nd gen and Echo Show 8 1st and 2nd gen",
+    "Android app installed on a stock OS; optional plugin SDK; blueprint scripts for HA; separate LineageOS images for Echo 2nd gen, Echo Dot 2nd and 3rd gen, Echo Show 5 1st and 2nd gen and Echo Show 8 1st and 2nd gen",
     "",
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/2fbcb18b93833936916bd6dae38b5a1f986792c1/README.md"
    ],
@@ -4224,7 +4224,7 @@
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/commits/main"
    ],
    "releases": [
-    "App 2026.12.32, 2026-12-23; 384 GitHub releases, 0 marked pre-release (63 early v0.x-beta tags). Echo image repo, latest per device: Echo Show 5 1st gen checkers-2026.12.6 and Echo Show 8 1st gen crown-2026.12.6, 2026-12-22 (they start with a cable in the 3.5 mm jack); Echo Show 5 2nd gen cronos-2026.12.5, 2026-12-21 (a camera memory leak fixed); Echo Dot 2nd gen biscuit-2026.12.4 and Echo Dot 3rd gen donut-2026.12.3, 2026-12-18 (adb over Wi-Fi can be turned off); Echo Show 8 2nd gen athena-2026.12.3, 2026-12-08 (phones can play to it over Bluetooth); 51 releases (older ones and their tags taken down)",
+    "App 2026.12.36, 2026-12-24; 388 GitHub releases, 0 marked pre-release (63 early v0.x-beta tags). Echo image repo, latest per device: Echo 2nd gen radar-2026.12.1, 2026-12-24 (its first image); Echo Dot 2nd gen biscuit-2026.12.5, Echo Dot 3rd gen donut-2026.12.4, Echo Show 5 1st gen checkers-2026.12.7, Echo Show 5 2nd gen cronos-2026.12.6, Echo Show 8 1st gen crown-2026.12.7 and Echo Show 8 2nd gen athena-2026.12.4, 2026-12-23 (the image keeps the device from going to sleep); 58 releases (older ones and their tags taken down)",
     "",
     "https://github.com/jxlarrea/kiosk-satellite/releases/tag/2026.12.32"
    ],
@@ -4234,24 +4234,24 @@
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/LICENSE"
    ],
    "devices": [
-    "Android 7.0+ phones, tablets, panels; guides: Fire tablets, Meta Portal, Raspberry Pi 4, Echo Dot 2nd and 3rd gen (headless), Echo Show 5 1st and 2nd gen and Echo Show 8 1st and 2nd gen (own LineageOS 18.1 images; Dot 3rd gen image released as donut-2026.11.2)",
+    "Android 7.0+ phones, tablets, panels; guides: Fire tablets, Meta Portal, Raspberry Pi 4, Echo 2nd gen and Echo Dot 2nd and 3rd gen (headless), Echo Show 5 1st and 2nd gen and Echo Show 8 1st and 2nd gen (own LineageOS 18.1 images; Dot 3rd gen image released as donut-2026.11.2)",
     "",
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/2fbcb18b93833936916bd6dae38b5a1f986792c1/README.md"
    ],
    "on-device": [
-    "Stock Android or Fire OS stays on tablets, Portals and other Android devices; the Echo Dot, Echo Show 5 and Echo Show 8 run its own Kiosk Satellite Edition LineageOS 18.1 image; the app and its foreground service run; no separate server",
+    "Stock Android or Fire OS stays on tablets, Portals and other Android devices; the Echo 2nd gen, Echo Dot, Echo Show 5 and Echo Show 8 run its own Kiosk Satellite Edition LineageOS 18.1 image; the app and its foreground service run; no separate server",
     "",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/echo-dot.md"
    ],
    "install": [
-    "Sideload APK; optional adb grants or device-owner command from a PC; Echo Dot, Echo Show 5 and Echo Show 8: unlock (Dot 2nd gen with firebreak on Linux, macOS or Windows; Dot 3rd gen with R0rt1z2's unlock and a USB cable soldered to test pads; Shows with fastbrick, Show 8 2nd gen with saiyaku), flash the image from TWRP with adb, app installs on first boot",
+    "Sideload APK; optional adb grants or device-owner command from a PC; Echo 2nd gen, Echo Dot, Echo Show 5 and Echo Show 8: unlock (Echo 2nd gen with the amonet unlock; Dot 2nd gen with firebreak on Linux, macOS or Windows; Dot 3rd gen with R0rt1z2's unlock and a USB cable soldered to test pads; Shows with fastbrick, Show 8 2nd gen with saiyaku), flash the image from TWRP with adb, app installs on first boot",
     "",
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/66cbb7ca7402f1320a75e5a7753d429a9d9b0665/docs/echo-show-8.md"
    ],
    "os-replaced": [
     "Partly",
-    "its own LineageOS images on the Echo Dot 2nd and 3rd gen, Show 5 1st and 2nd gen and Show 8 1st and 2nd gen; LineageOS on a Raspberry Pi; on the Spot, a fork of its image by jfarcher or community LineageOS 18.1, and on the Echo 2nd gen a community build, per user reports; an app on the stock OS on Fire tablets, Portals and other Android devices",
-    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/cronos-2026.12.3"
+    "its own LineageOS images on the Echo 2nd gen, Echo Dot 2nd and 3rd gen, Show 5 1st and 2nd gen and Show 8 1st and 2nd gen; LineageOS on a Raspberry Pi; on the Spot, a fork of its image by jfarcher or community LineageOS 18.1, per user reports; an app on the stock OS on Fire tablets, Portals and other Android devices",
+    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/radar-2026.12.1"
    ],
    "third-party-parts": [
     "Partly",
@@ -4435,7 +4435,7 @@
    ],
    "bluetooth-in": [
     "Partly",
-    "Echo images only: phones pair with the Dot or Show as a Bluetooth speaker (adb command)",
+    "Echo images only: phones pair with the Echo, Dot or Show as a Bluetooth speaker (adb command)",
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/30602c310749130d6f3e6b58047508f67313fda6/docs/echo-dot.md#bluetooth"
    ],
    "bluetooth-out": [
@@ -4475,8 +4475,8 @@
    ],
    "speaker-gain": [
     "Partly",
-    "Echo Dot image only: gain setting from -6 to 29 dB through adb, default 3 dB",
-    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/30602c310749130d6f3e6b58047508f67313fda6/docs/echo-dot.md#speaker"
+    "Echo Dot 2nd gen and Echo 2nd gen images only: gain setting from -6 to 29 dB through adb, default 3 dB",
+    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/radar-2026.12.1/docs/echo-2nd-gen.md#speaker"
    ],
    "custom-sounds": [
     "Yes",
@@ -4530,8 +4530,8 @@
    ],
    "speaker-tuning": [
     "Partly",
-    "Echo Dot image only: 3 dB gain, optional high-pass filter and limiter, both off by default",
-    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/30602c310749130d6f3e6b58047508f67313fda6/docs/echo-dot.md#speaker"
+    "Echo 2nd gen image: a crossover for the woofer and tweeter, correction filters fitted to that speaker and a bass lift that follows the level (radar-2026.12.1); Echo Dot 2nd gen image: 3 dB gain, optional high-pass filter and limiter, both off by default",
+    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/radar-2026.12.1/docs/echo-2nd-gen.md#speaker"
    ],
    "ha-dashboard": [
     "Yes",
@@ -4735,7 +4735,7 @@
    ],
    "buttons": [
     "Partly",
-    "Echo Dot Action button via gesture \"Fire an event\"",
+    "Echo Dot and Echo 2nd gen Action button via gesture \"Fire an event\"",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/echo-dot.md#the-buttons"
    ],
    "mic-mute": [
@@ -4760,7 +4760,7 @@
    ],
    "ring-styles": [
     "Partly",
-    "Echo Dot only; Echo-style states, colors adjustable",
+    "Echo Dot and Echo 2nd gen only; Echo-style states, colors adjustable",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/docs/led-control.md"
    ],
    "touch-gestures": [
@@ -4810,7 +4810,7 @@
    ],
    "ring-visualizer": [
     "Partly",
-    "Echo Dot ring shows music as solid or breathing white (Media Player group, off by default, own switch); no level or beat reaction found.",
+    "Echo Dot and Echo 2nd gen ring shows music as solid or breathing white (Media Player group, off by default, own switch); no level or beat reaction found.",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/docs/led-control.md"
    ],
    "ha-link": [
@@ -4880,7 +4880,7 @@
    ],
    "ota": [
     "Yes",
-    "Echo Dot, Echo Show 5 and Echo Show 8 images update themselves from the image repo releases, also from the remote admin or an HA Firmware entity; a device without Internet access can update from your own server",
+    "Echo 2nd gen, Echo Dot, Echo Show 5 and Echo Show 8 images update themselves from the image repo releases, also from the remote admin or an HA Firmware entity; a device without Internet access can update from your own server",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/echo-dot.md#system-updates"
    ],
    "update-channels": [
@@ -4955,7 +4955,7 @@
    ],
    "recovery": [
     "Partly",
-    "Echo Dot, Echo Show 5 and Echo Show 8 images: TWRP is documented; no way back to the stock OS found. Elsewhere n/a",
+    "Echo 2nd gen, Echo Dot, Echo Show 5 and Echo Show 8 images: TWRP is documented; no way back to the stock OS found. Elsewhere n/a",
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/da7fd17530d1fff1d4710ce61867f194e1bfb31c/docs/twrp.md"
    ],
    "peer-list": [
@@ -5071,7 +5071,7 @@
     "https://github.com/HuskerMinion/techo5-athena/blob/cfe228f0c8cd177faae87fc2efcb6d69a803c7de/README.md#L182-L185"
    ],
    "devices": [
-    "Echo Show 5 gen 1/2 (both can move to TECHO5's own Linux 6.18 kernel, with the 4.9 system kept beside it: gen 2 since v1.6.85, gen 1 since v1.6.88, tried on one unit), Show 8 gen 1/2, Spot gen 1 (can move to TECHO5's own Linux 6.18 too, tried on one unit, spot-v1.4.87), Dot gen 2, Dot gen 3 2018 (two units), Dot gen 3 2019 (crumpet, C78MP8, at least ten units; ported by Jer0, dot-v1.0.114), Dot gen 4 (brownie, two units; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.114; boards with the AK5704 microphone chip and MAX98396 amplifier too, v1.6.79, techo5-dot#121; boards with the ES7210 microphone chip, dot-v1.0.112, techo5-dot#144), Dot gen 4 with clock (ganache, four units, dot-v1.0.113; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.116), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo gen 4 (laser, one unit; Assist not tried on it yet, dot-v1.0.113), Echo Input 2018 (cupcake, one unit; no speaker, line out), Echo Pop 1st gen (churro, one unit; on TECHO5's own Linux 6.18 kernel, installed from stock, dot-v1.0.110), Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, working on two units per community reports, #655; installed over EDL from the release's images, updated with each release, since v1.6.72), Lenovo Smart Clock 1st gen (two units, no sound test on the second yet; image built on your computer, v1.6.86), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Moderness MB1001 wall panel, Meta Portal (2nd gen); in progress: Fire HD 8 8th gen (Panel issue #1)",
+    "Echo Show 5 gen 1/2 (both can move to TECHO5's own Linux 6.18 kernel, with the 4.9 system kept beside it: gen 2 since v1.6.85, gen 1 since v1.6.88, tried on one unit), Show 8 gen 1/2, Spot gen 1 (can move to TECHO5's own Linux 6.18 too, tried on one unit, spot-v1.4.87), Dot gen 2, Dot gen 3 2018 (two units), Dot gen 3 2019 (crumpet, C78MP8, at least ten units; ported by Jer0, dot-v1.0.114), Dot gen 4 (brownie, two units; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.114; boards with the AK5704 microphone chip and MAX98396 amplifier too, v1.6.79, techo5-dot#121; boards with the ES7210 microphone chip, dot-v1.0.112, techo5-dot#144), Dot gen 4 with clock (ganache, four units, dot-v1.0.113; can move to TECHO5's own Linux 6.18, tried on one, dot-v1.0.116), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo gen 4 (laser, one unit; Assist not tried on it yet, dot-v1.0.113), Echo Input 2018 (cupcake, one unit; no speaker, line out), Echo Pop 1st gen (churro, a few units; on TECHO5's own Linux 6.18 kernel, installed from stock, dot-v1.0.110), Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, working on two units per community reports, #655; installed over EDL from the release's images, updated with each release, since v1.6.72), Lenovo Smart Clock 1st gen (two units, no sound test on the second yet; image built on your computer, v1.6.86), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Moderness MB1001 wall panel, Meta Portal (2nd gen); in progress: Fire HD 8 8th gen (Panel issue #1)",
     "",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.88/README.md#supported-devices"
    ],
@@ -7830,9 +7830,9 @@
      "https://github.com/ygelfand/echolocal/blob/0.0.11/README.md"
     ],
     "echo-dot-3": [
-     "unknown",
-     "only a placeholder 'donut' board, no install path",
-     "https://github.com/ygelfand/echolocal/blob/0.0.12/internal/board/donut.go"
+     "progress",
+     "donut, marked Experimental, in pre-release 0.0.20-dev.1798064920 (2026-12-23), not in a stable release yet; run on its author's two Dots; needs a Dot already unlocked with TWRP, and USB wires on test pads",
+     "https://github.com/ygelfand/echolocal/pull/230"
     ],
     "echo-dot-3-later": [
      "unknown",
@@ -7903,7 +7903,7 @@
     ],
     "echo-dot-3": [
      "yes",
-     "emOS only; needs a prior unlock (firebreak), then the controller 2.28.0 wizard; released in firmware v2.20.0 and emos-v0.12 (2026-12-08), passed the project's UAT on one Dot 3rd gen; own voicing, Bluetooth, echo removal; the v2.20.0 README table still says Early Access testing",
+     "emOS only; needs a prior unlock (firebreak), then the controller 2.28.0 wizard; released in firmware v2.20.0 and emos-v0.12 (2026-12-08), passed the project's UAT on one Dot 3rd gen; own voicing, Bluetooth, echo removal; the README lists it as supported since 2026-12-25",
      "https://github.com/wilbowes/EchoMuse/releases/tag/v2.20.0"
     ],
     "echo-dot-3-later": [
@@ -7970,13 +7970,13 @@
    "kiosk-satellite": {
     "echo-dot-2": [
      "yes",
-     "Own Kiosk Satellite Edition LineageOS 18.1 image, ready; headless, no screen. CM14.1 image archived; latest biscuit-2026.12.3 (2026-12-06)",
+     "Own Kiosk Satellite Edition LineageOS 18.1 image, ready; headless, no screen. CM14.1 image archived; latest biscuit-2026.12.5 (2026-12-23)",
      "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/docs/echo-dot.md"
     ],
     "echo-dot-3": [
      "yes",
-     "Project's own image (donut, 2018 model) released 2026-11-13 (donut-2026.11.2; latest donut-2026.12.2, 2026-12-06); headless; Echo Dot 3rd-gen guide added; the unlock needs a USB cable soldered to test pads",
-     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/donut-2026.12.2"
+     "Project's own image (donut, 2018 model) released 2026-11-13 (donut-2026.11.2; latest donut-2026.12.4, 2026-12-23); headless; Echo Dot 3rd-gen guide added; the unlock needs a USB cable soldered to test pads",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/donut-2026.12.4"
     ],
     "echo-dot-3-later": [
      "unknown",
@@ -7984,29 +7984,29 @@
      ""
     ],
     "echo-2": [
-     "lineage",
-     "User report only, not in its docs: the Echo Dot 2nd gen guide worked on one Echo 2nd gen with a community LineageOS 14.1 build (discussion 730)",
-     "https://github.com/jxlarrea/kiosk-satellite/discussions/730#discussioncomment-19017072"
+     "yes",
+     "Project's own image (radar) released 2026-12-24 (radar-2026.12.1), with an Echo 2nd gen guide; headless, no screen; plays both the woofer and the tweeter",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/radar-2026.12.1"
     ],
     "echo-show-5-1": [
      "yes",
-     "Project's own image (checkers) released 2026-11-10 (checkers-2026.11.1; latest checkers-2026.12.3, 2026-12-06); Show 5 1st-gen guide added; also community LineageOS 18.1 per user reports (issues 82, 214)",
-     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/checkers-2026.12.3"
+     "Project's own image (checkers) released 2026-11-10 (checkers-2026.11.1; latest checkers-2026.12.7, 2026-12-23); Show 5 1st-gen guide added; also community LineageOS 18.1 per user reports (issues 82, 214)",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/checkers-2026.12.7"
     ],
     "echo-show-5-2": [
      "yes",
-     "Project's own image (cronos) released 2026-10-26; latest cronos-2026.12.3 (2026-12-06); also named in bug reports on community LineageOS 18.1",
-     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/cronos-2026.12.3"
+     "Project's own image (cronos) released 2026-10-26; latest cronos-2026.12.6 (2026-12-23); also named in bug reports on community LineageOS 18.1",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/cronos-2026.12.6"
     ],
     "echo-show-8-1": [
      "yes",
-     "Project's own image (crown) released 2026-10-27 (release crown-2026.10.2; latest crown-2026.12.3, 2026-12-06) with system updates; Amazon wake word engine removed in 2026.11.3; also runs on community LineageOS 18.1 per user reports (issues 49, 416)",
-     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/crown-2026.12.3"
+     "Project's own image (crown) released 2026-10-27 (release crown-2026.10.2; latest crown-2026.12.7, 2026-12-23) with system updates; Amazon wake word engine removed in 2026.11.3; also runs on community LineageOS 18.1 per user reports (issues 49, 416)",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/crown-2026.12.7"
     ],
     "echo-show-8-2": [
      "yes",
-     "Project's own image (athena) released 2026-11-11 (athena-2026.11.2; latest athena-2026.12.3, 2026-12-08, phones can play to it over Bluetooth); Show 8 2nd-gen guide added; also community LineageOS 18.1 per user reports (issues 236, 1079, 1115)",
-     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/athena-2026.12.3"
+     "Project's own image (athena) released 2026-11-11 (athena-2026.11.2; latest athena-2026.12.4, 2026-12-23); Show 8 2nd-gen guide added; also community LineageOS 18.1 per user reports (issues 236, 1079, 1115)",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/athena-2026.12.4"
     ],
     "echo-spot-1": [
      "lineage",
@@ -8142,8 +8142,8 @@
     ],
     "echo-pop": [
      "yes",
-     "TECHO5 Dot since dot-v1.0.110, on TECHO5's own Linux 6.18 kernel; no rooting first: tools/install-churro.py backs the unit up read-only, writes slot B and fills both system slots; factory 2023 units, not ones Fire OS has updated; one unit",
-     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.114/README.md#echo-pop"
+     "TECHO5 Dot since dot-v1.0.110, on TECHO5's own Linux 6.18 kernel; no rooting first: tools/install-churro.py backs the unit up read-only, writes slot B and fills both system slots; tried on one factory 2023 unit, and by three people on units Fire OS has updated, which need the installer's --flash-boot (on main since 2026-12-25) and have slot B written before the backup; not on a Macronix flash chip",
+     "https://github.com/HuskerMinion/techo5-dot/blob/3af90f7/README.md#echo-pop"
     ],
     "echo-4": [
      "yes",
@@ -8506,10 +8506,11 @@
       "echo-show-5-1",
       "echo-show-5-2",
       "echo-show-8-1",
-      "echo-show-8-2"
+      "echo-show-8-2",
+      "echo-2"
      ],
      "a": "Yes",
-     "n": "Phones can pair with Echo Dot and Echo Show images as a Bluetooth speaker via adb"
+     "n": "Phones can pair with the Echo 2nd gen, Echo Dot and Echo Show images as a Bluetooth speaker via adb"
     },
     {
      "devs": [
@@ -8525,14 +8526,14 @@
    "speaker-gain": [
     {
      "devs": [
-      "echo-dot-2"
+      "echo-dot-2",
+      "echo-2"
      ],
      "a": "Yes",
      "n": "Speaker gain setting from -6 to 29 dB through adb, default 3 dB"
     },
     {
      "devs": [
-      "echo-2",
       "echo-show-5-1",
       "echo-show-5-2",
       "echo-show-8-1",
@@ -8544,7 +8545,7 @@
       "android-other"
      ],
      "a": "No",
-     "n": "Speaker gain boost is only in the Echo Dot image"
+     "n": "Speaker gain boost is only in the Echo Dot 2nd gen and Echo 2nd gen images"
     }
    ],
    "speaker-tuning": [
@@ -8557,7 +8558,13 @@
     },
     {
      "devs": [
-      "echo-2",
+      "echo-2"
+     ],
+     "a": "Partly",
+     "n": "Woofer and tweeter crossover, correction filters fitted to the speaker and a bass lift that follows the level"
+    },
+    {
+     "devs": [
       "echo-show-5-1",
       "echo-show-5-2",
       "echo-show-8-1",
@@ -8569,20 +8576,20 @@
       "android-other"
      ],
      "a": "No",
-     "n": "Speaker DSP is only in the Echo Dot image"
+     "n": "Speaker DSP is only in the Echo Dot 2nd gen and Echo 2nd gen images"
     }
    ],
    "ring-styles": [
     {
      "devs": [
-      "echo-dot-2"
+      "echo-dot-2",
+      "echo-2"
      ],
      "a": "Partly",
      "n": "Echo-style states with adjustable colors"
     },
     {
      "devs": [
-      "echo-2",
       "echo-show-5-1",
       "echo-show-5-2",
       "echo-show-8-1",
@@ -8594,7 +8601,7 @@
       "android-other"
      ],
      "a": "No",
-     "n": "LED ring styles are only on Echo Dot"
+     "n": "LED ring styles are only on the Echo Dot and Echo 2nd gen"
     }
    ],
    "os-replaced": [
@@ -8605,7 +8612,8 @@
       "echo-show-5-1",
       "echo-show-5-2",
       "echo-show-8-1",
-      "echo-show-8-2"
+      "echo-show-8-2",
+      "echo-2"
      ],
      "a": "Yes",
      "n": "Its own LineageOS image replaces Fire OS."
@@ -8623,13 +8631,6 @@
      ],
      "a": "Yes",
      "n": "A fork of its image by jfarcher, or community LineageOS 18.1, per user reports."
-    },
-    {
-     "devs": [
-      "echo-2"
-     ],
-     "a": "Yes",
-     "n": "Runs on a community LineageOS build installed first, per user reports."
     },
     {
      "devs": [
