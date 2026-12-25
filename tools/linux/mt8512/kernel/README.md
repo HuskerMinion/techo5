@@ -54,7 +54,7 @@ Default `WORK` is `~/techo5-mt8512-kbuild` (`OUT=$WORK/out`).
 - `check-dts.py` — DTB/FIT safety gate (no `earlycon`, 8 partitions ending at `0x1fe00000` before the 2 MiB BBT tail, `read-only` on all partitions in default DTB and on all non-`ubi0` partitions in `--rw`).
 - `dts/mt8512.dtsi`, `dts/mt8512-amazon-brownie.dts`, `dts/mt8512-amazon-brownie-rw.dts`, `dts/mt8512-amazon-brownie-ram-rw.dts` — MT8512 SoC and Echo Dot 4th Gen device trees (`-rw` keeps 2 CPUs for `UBI_PROD`/`TECHO5`; `-ram-rw` deletes `cpu@1` and `core1` for `*-RAM-ONLY.fit`).
 - `dts/mt8512-amazon-ganache.dtsi`, `dts/mt8512-amazon-ganache{,-rw,-ram-rw}.dts` — the Echo Dot 4th Gen with clock (`ganache`): the brownie tree of the same name plus the four digit readout, an LP5036 at I2C0 `0x30` with its enable on GPIO 2 (the light ring is the one at `0x31`).
-- `patches/0001-*.patch` .. `0033-*.patch` — numbered Linux 6.18.56 patch series.
+- `patches/0001-*.patch` .. `0036-*.patch` — numbered Linux 6.18.56 patch series.
 - `initramfs/` — bench, flash-mode (`init-flash`, `t5-flash`, `t5-ubiattach.c` with `vid_hdr_offset = 4096`), and TECHO5 (`init-brownie`) initramfs scripts.
 
 ## Hardening Exceptions
