@@ -124,8 +124,8 @@ go test -tags dot,cannoli,brownie,laser ./...
 GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,cannoli,brownie,laser -o ../bin/echod-arm-laser ./cmd/echod
 ```
 
-The release builds the Dot 5th gen and Dot 4th gen (32-bit) for size, about 2 MB smaller, so an update fits beside
-Fire OS. The flags are in `tools/echod-size-flags.txt`. A new package that handles sound goes on its list. The
+The release builds the Dot 5th, 4th (32-bit) and 3rd gen for size, about 2 MB smaller, so an update fits beside
+Fire OS, or on the 2019 Dot 3. The flags are in `tools/echod-size-flags.txt`. A new package that handles sound goes on its list. The
 commands above leave the flags out, and that build works the same.
 
 The Echo Pop 1st gen (`churro`, MT8519, arm64, Linux 6.18) is `-tags dot,cannoli,churro`, the Dot 5th gen's
