@@ -9,17 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 )
 
 // Fire OS's voice prompts, on an Echo Dot that keeps Fire OS beside TECHO5: its setup and error messages,
 // spoken, one folder a language, in the userdata TECHO5's store shares. About 20 MB on a Dot nobody
 // cleared, and nothing in TECHO5 plays them. They are the one part of Fire OS that is removed to make
-// room for an update, and only when the owner presses the button that says so (feature/firmware). The
+// room for an update, and only after the owner has read what that means and said yes (feature/firmware). The
 // wakeword_ folders beside them are never touched: they are the unit's only copy of those words.
-
-// ButtonRemovePrompts is the button's name, which the refusal for room names too.
-const ButtonRemovePrompts = "Remove Fire OS voice prompts"
 
 // fireOSResources is where Fire OS keeps what it downloads or came with, the prompts among it.
 var fireOSResources = "/data/davs/resources"
@@ -85,16 +83,32 @@ func sizeOf(dirs []string) (size int64) {
 	return size
 }
 
+// offerOf is what removing dirs means: how much they hold, and an id for exactly these folders and size.
+func offerOf(dirs []string) PromptsOffer {
+	size := sizeOf(dirs)
+	return PromptsOffer{Size: size, ID: fmt.Sprintf("%d %s", size, strings.Join(dirs, " "))}
+}
+
+// FireOSPromptsOffer is what a removal would take away now; not ok when there is nothing.
+func FireOSPromptsOffer() (PromptsOffer, bool) {
+	dirs := fireOSPrompts()
+	if len(dirs) == 0 {
+		return PromptsOffer{}, false
+	}
+	return offerOf(dirs), true
+}
+
 // HasFireOSPrompts is whether there are prompts to remove.
 func HasFireOSPrompts() bool {
 	return len(fireOSPrompts()) > 0
 }
 
-// RemoveFireOSPrompts removes the prompts and says how many bytes came free. It is refused while an
+// RemoveFireOSPrompts removes the prompts the owner agreed to (id: their offer's) and says how many bytes
+// came free. Prompts that are no longer the ones of that offer stay: ErrPromptsChanged. It is refused while an
 // update is installing, whose room check has counted what is there, and while anything else holds the
 // store: slotctl, a tool on a computer, or a move to 6.18. A removal cut short is finished by the next
 // press.
-func RemoveFireOSPrompts() (int64, error) {
+func RemoveFireOSPrompts(id string) (int64, error) {
 	if !installing.TryLock() {
 		return 0, ErrInstalling
 	}
@@ -107,6 +121,9 @@ func RemoveFireOSPrompts() (int64, error) {
 	dirs := fireOSPrompts()
 	if len(dirs) == 0 {
 		return 0, errors.New("update: there are no Fire OS voice prompts to remove")
+	}
+	if offerOf(dirs).ID != id {
+		return 0, ErrPromptsChanged
 	}
 	for _, dir := range dirs {
 		if err := checkNoMountUnder(dir); err != nil {
@@ -138,6 +155,6 @@ func promptsHint(err error) error {
 	if size < 1<<20 {
 		return err // none, or too little to matter
 	}
-	return fmt.Errorf("to install this, make room first: press %q (about %d MB; TECHO5 doesn't use them, and it "+
-		"can't be undone), then install again. %w", ButtonRemovePrompts, (size+1<<19)>>20, err)
+	return fmt.Errorf("to install this, make room first: press %q (up to %d MB). It says what that means and "+
+		"asks before it removes anything. Then install again. %w", ButtonRemovePrompts, (size+1<<19)>>20, err)
 }

@@ -71,12 +71,46 @@ func there(t *testing.T, path string) bool {
 	return err == nil
 }
 
+// removeOffered is a yes to what is there now.
+func removeOffered() (int64, error) {
+	offer, _ := FireOSPromptsOffer()
+	return RemoveFireOSPrompts(offer.ID)
+}
+
+// A yes is good for the folders and the size it was given for, and for nothing else.
+func TestAYesToOtherPromptsRemovesNothing(t *testing.T) {
+	res, _ := promptsRig(t)
+	offer, ok := FireOSPromptsOffer()
+	if !ok || offer.Size != 3<<20 {
+		t.Fatalf("offer %+v, %v", offer, ok)
+	}
+	first := filepath.Join(res, "earconspeech_de-DE_preinstall")
+	more := filepath.Join(res, "earconspeech_it-IT_preinstall")
+	if err := os.MkdirAll(more, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{offer.ID, ""} {
+		if _, err := RemoveFireOSPrompts(id); !errors.Is(err, ErrPromptsChanged) {
+			t.Errorf("id %q: %v", id, err)
+		}
+	}
+	if !there(t, first) || !there(t, more) {
+		t.Fatal("removed without a yes to these")
+	}
+	if err := os.Remove(more); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveFireOSPrompts(offer.ID); err != nil || there(t, first) {
+		t.Errorf("the yes to what is there again: %v", err)
+	}
+}
+
 func TestRemovingFireOSPromptsLeavesEverythingElse(t *testing.T) {
 	res, outside := promptsRig(t)
 	if !HasFireOSPrompts() {
 		t.Fatal("the prompts are not seen")
 	}
-	freed, err := RemoveFireOSPrompts()
+	freed, err := removeOffered()
 	if err != nil || freed < 3<<20 {
 		t.Fatalf("freed %d, %v", freed, err)
 	}
@@ -99,7 +133,7 @@ func TestRemovingFireOSPromptsLeavesEverythingElse(t *testing.T) {
 	if HasFireOSPrompts() {
 		t.Error("prompts still seen")
 	}
-	if _, err := RemoveFireOSPrompts(); err == nil {
+	if _, err := removeOffered(); err == nil {
 		t.Error("a second press with nothing left did not say so")
 	}
 }
@@ -153,7 +187,7 @@ func TestFireOSPromptsAreNotRemoved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			res, _ := promptsRig(t)
 			set(t, res)
-			if _, err := RemoveFireOSPrompts(); err == nil {
+			if _, err := removeOffered(); err == nil {
 				t.Fatal("removed")
 			}
 			for _, d := range []string{"earconspeech_de-DE_preinstall/a.mp3", "earconspeech_ja-JP_preinstall/sub/b.mp3"} {
@@ -174,12 +208,12 @@ func TestARefusalForRoomNamesThePromptsButtonFirst(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	first := got.Error()[:200]
-	for _, want := range []string{ButtonRemovePrompts, "about 3 MB", "can't be undone", "install again"} {
+	for _, want := range []string{ButtonRemovePrompts, "up to 3 MB", "asks before it removes", "nstall again"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("%q is not in the first 200 characters of %q", want, got)
 		}
 	}
-	if _, err := RemoveFireOSPrompts(); err != nil {
+	if _, err := removeOffered(); err != nil {
 		t.Fatal(err)
 	}
 	if got := roomHint(refused); got != refused {
@@ -191,7 +225,7 @@ func TestARefusalForRoomNamesThePromptsButtonFirst(t *testing.T) {
 func TestRemovingFireOSPromptsLetsTheStoreGo(t *testing.T) {
 	promptsRig(t)
 	storeRig(t)
-	if _, err := RemoveFireOSPrompts(); err != nil {
+	if _, err := removeOffered(); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := lockStoreWait(0)

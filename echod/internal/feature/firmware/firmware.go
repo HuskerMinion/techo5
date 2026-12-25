@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -51,14 +52,20 @@ type Firmware struct {
 	rollback *esphome.Button
 	other    *esphome.TextSensor
 
-	// prompts is on a Dot that still has Fire OS's voice prompts only (makeroom.go).
-	prompts *esphome.Button
+	// prompts and promptsYes are on a Dot that still has Fire OS's voice prompts only (makeroom.go): the
+	// first says what removing them means, the second removes them.
+	prompts, promptsYes *esphome.Button
 
 	// image is the owner's actions on a Dot 4 with image slots (image618.go).
 	image *imageEntities
 
 	mu    sync.Mutex
 	found update.Manifest
+
+	// promptsAsked is the offer the owner was last told about, "" for none, and until when a yes counts.
+	promptsAsked string
+	promptsUntil time.Time
+
 	// appOffered is what a panel's app last said its release server offers, newer than this build, or
 	// "": a panel has no release stream of its own (see askApp).
 	appOffered string
@@ -643,7 +650,7 @@ func (u *Firmware) Entities() []esphome.Entity {
 		entities = append(entities, u.rollback, u.other)
 	}
 	if update.HasFireOSPrompts() {
-		entities = append(entities, u.prompts)
+		entities = append(entities, u.prompts, u.promptsYes)
 	}
 	return append(entities, u.imageEntityList()...)
 }

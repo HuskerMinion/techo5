@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -14,30 +15,81 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
-// Making room for an update, on an Echo Dot that keeps Fire OS: a press removes Fire OS's voice prompts,
-// which TECHO5 has no use for. The update that does not fit names this button and the size; pressing it
-// is the owner's consent, and nothing here is ever pressed by the daemon.
+// Making room for an update, on an Echo Dot that keeps Fire OS: Fire OS's voice prompts, which TECHO5 has no
+// use for, can go. The owner decides, knowing what it means: one button only says on the update status what
+// goes, how much it holds, what stays and that the Dot cannot put it back, and a second one is the yes. A yes
+// counts for promptsWait, and only for the prompts it was asked about. Nothing here is ever pressed by the
+// daemon.
 
-// removePrompts is swapped out in tests.
-var removePrompts = update.RemoveFireOSPrompts
+// promptsWait is how long a yes counts after the owner was told what it means.
+const promptsWait = 10 * time.Minute
+
+// Swapped out in tests.
+var (
+	removePrompts = update.RemoveFireOSPrompts
+	offerPrompts  = update.FireOSPromptsOffer
+	promptsNow    = time.Now
+)
 
 func (u *Firmware) buildPrompts() {
-	u.prompts = &esphome.Button{
-		Base: esphome.Base{
-			ObjectID: "remove_fire_os_voice_prompts",
-			Name:     update.ButtonRemovePrompts,
-			Icon:     "mdi:broom",
-			Category: esphome.CategoryDiagnostic,
-		},
-		OnPress: func() { safe.Go("remove fire os voice prompts", u.RemovePrompts) },
+	button := func(id, name, icon string, press func()) *esphome.Button {
+		return &esphome.Button{
+			Base:    esphome.Base{ObjectID: id, Name: name, Icon: icon, Category: esphome.CategoryDiagnostic},
+			OnPress: func() { safe.Go("fire os voice prompts", press) },
+		}
 	}
+	u.prompts = button("remove_fire_os_voice_prompts", update.ButtonRemovePrompts, "mdi:broom", u.AskPrompts)
+	u.promptsYes = button("remove_fire_os_voice_prompts_yes", update.ButtonRemovePromptsYes, "mdi:check-bold", u.RemovePrompts)
 }
 
-// RemovePrompts removes them and says on the update status what came free, or why it did not. The
-// update is not started: the owner installs it when they want to. The button goes from the list the next
-// time Home Assistant connects; the link is not cut for it, since that would hide what the status says.
+// AskPrompts says on the update status what removing the prompts means, and removes nothing.
+func (u *Firmware) AskPrompts() { u.askPrompts("") }
+
+func (u *Firmware) askPrompts(first string) {
+	offer, ok := offerPrompts()
+	u.mu.Lock()
+	u.promptsAsked, u.promptsUntil = offer.ID, promptsNow().Add(promptsWait)
+	u.mu.Unlock()
+	if !ok {
+		u.status.Set("There are no Fire OS voice prompts to remove.")
+		return
+	}
+	u.status.Set(component.Fit(first + promptsText(offer.Size)))
+}
+
+// promptsText is what the owner reads before a yes. Home Assistant shows 255 characters of it.
+func promptsText(size int64) string {
+	held := "under 1 MB"
+	if mb := (size + 1<<19) >> 20; mb > 0 {
+		held = fmt.Sprintf("up to %d MB", mb)
+	}
+	return fmt.Sprintf("Removes Fire OS's spoken messages (%s). TECHO5 doesn't use them. Wake words and settings stay. "+
+		"The Dot can't put them back, so save a copy first if you want one. To go ahead, press %q within %d minutes.",
+		held, update.ButtonRemovePromptsYes, int(promptsWait/time.Minute))
+}
+
+// RemovePrompts is the owner's yes. Without having been told first, too late, or when the prompts are not
+// the same any more, it says what it means instead and removes nothing. Else it removes them and says on the
+// update status what came free, or why it did not. The update is not started: the owner installs it when
+// they want to. The buttons go from the list the next time Home Assistant connects; the link is not cut for
+// it, since that would hide what the status says.
 func (u *Firmware) RemovePrompts() {
-	freed, err := removePrompts()
+	u.mu.Lock()
+	asked := u.promptsAsked
+	if !promptsNow().Before(u.promptsUntil) {
+		asked = ""
+	}
+	u.promptsAsked = "" // a yes is good once
+	u.mu.Unlock()
+	if asked == "" {
+		u.askPrompts("")
+		return
+	}
+	freed, err := removePrompts(asked)
+	if errors.Is(err, update.ErrPromptsChanged) {
+		u.askPrompts("Changed: ")
+		return
+	}
 	if err != nil {
 		if errors.Is(err, update.ErrInstalling) {
 			err = errors.New("update: an update is installing")
