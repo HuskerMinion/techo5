@@ -16,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 )
 
@@ -31,6 +32,8 @@ import (
 //   - What the microphones hear is kept here, a few seconds of it, until somebody speaks: a quiet kitchen
 //     sends nothing to the voice service. What was not speech after all goes on being listened after:
 //     no words, or on direct voice words made up for a thud (madeUp).
+//   - While the device itself makes a sound, an announcement above all, nobody is taken to have begun to
+//     speak: it would hear its own words as a request. The listening goes on after it.
 //   - "Stop" or "that's all" ends it at once, and the wake word takes it over: it opens a turn of its own.
 //
 // The screen says whose it is and how long is left (State.Longer, State.Until).
@@ -182,9 +185,14 @@ const (
 	// longerRoom is how many windows the room's level is taken from, longerQuiet how many at that level
 	// end a request too short for the usual end of speech ("next").
 	longerRoom, longerQuiet = 30, 10
+	// longerTail is how long after a sound of the device's own the room may still ring with it.
+	longerTail = 500 * time.Millisecond
 	// longerFloor is a room's level at the least, in the microphone's units: digital silence is none.
 	longerFloor = 20
 )
+
+// ownSound is whether the device makes a sound of its own now; a variable for the tests.
+var ownSound = func() bool { return speaker.Sound().Busy() }
 
 // speechWait notices somebody beginning to speak near the device: two of the last five windows well over
 // the level the room has been at. Somebody speaking from the very start is noticed as they stop.
@@ -208,6 +216,10 @@ func (w *speechWait) room() float64 {
 	slices.Sort(s)
 	return max(s[len(s)*2/5], longerFloor)
 }
+
+// deaf lets go of what was being heard, the device having begun to make a sound of its own. The room's
+// level stays, for after it.
+func (w *speechWait) deaf() { w.kept, w.win, w.loud = w.kept[:0], w.win[:0], w.loud[:0] }
 
 // feed takes a frame, and answers what to send once somebody speaks: nil until then.
 func (w *speechWait) feed(frame []int16) []int16 {
@@ -341,6 +353,11 @@ func (c *conversation) pumpLonger(ctx context.Context, be backend, slot int, id 
 			continue
 		}
 		if end == nil {
+			if ownSound() {
+				wait.deaf()
+				clear = clock().Add(longerTail)
+				continue
+			}
 			said := wait.feed(frame)
 			if said == nil {
 				continue

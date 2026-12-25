@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -317,6 +318,52 @@ func TestLongerListeningHearsTheNextThing(t *testing.T) {
 	if got := g.got[0]; got < 2*samplesIn(time.Second) || got > 2*samplesIn(4*time.Second) {
 		t.Errorf("%d bytes sent", got)
 	}
+}
+
+// An announcement while it listens is the device's own voice, not somebody speaking: nothing of it is sent,
+// the listening goes on, and what somebody says after it is heard.
+func TestLongerListeningDoesNotHearTheDevice(t *testing.T) {
+	g := newLongRig(t)
+	g.says = []string{"next"}
+	c := g.c
+	var sounding atomic.Bool
+	was := ownSound
+	ownSound = sounding.Load
+	t.Cleanup(func() { streams.Wait(); ownSound = was })
+	now, mu := time.Now(), sync.Mutex{}
+	wasClock := clock
+	clock = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	t.Cleanup(func() { clock = wasClock })
+	g.played(60 * time.Second)
+	mu.Lock()
+	now = now.Add(5 * time.Second)
+	mu.Unlock()
+	g.say(t, room(5*time.Second, 60))
+	sounding.Store(true)
+	g.say(t, toneFor(3*time.Second, 4000), room(time.Second, 60))
+	sounding.Store(false)
+	g.say(t, room(200*time.Millisecond, 1500)) // its tail in the room
+	if _, n, _ := g.state(); n != 0 || c.phase != phaseListening || c.longer == nil || c.longer.spoke {
+		t.Fatalf("after an announcement: %d utterances, %v, %+v", n, c.phase, c.longer)
+	}
+	mu.Lock()
+	now = now.Add(5 * time.Second)
+	mu.Unlock()
+	g.say(t, room(2*time.Second, 60), toneFor(400*time.Millisecond, 1500), room(3*time.Second, 60))
+	g.run(t, func() bool { _, _, asked := g.state(); return asked == 1 })
+}
+
+// The stop word in longer listening ends the listening and leaves the music and a video alone.
+func TestTheStopWordInLongerListeningLeavesTheMusic(t *testing.T) {
+	g := newLongRig(t)
+	wasPlaying, wasPause, wasRunning, wasStop := musicPlaying, pauseMusic, videoRunning, stopVideo
+	t.Cleanup(func() { musicPlaying, pauseMusic, videoRunning, stopVideo = wasPlaying, wasPause, wasRunning, wasStop })
+	musicPlaying, videoRunning = func() bool { return true }, func() bool { return true }
+	pauseMusic = func() { t.Error("the music was paused") }
+	stopVideo = func() { t.Error("the video was stopped") }
+	g.played(60 * time.Second)
+	(&Voice{turn: g.c}).Interrupt()
+	g.run(t, func() bool { return g.c.phase == phaseIdle })
 }
 
 // A clang is listened past, for the time that was left and with no second sound; "stop" ends it, unasked.
