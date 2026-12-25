@@ -147,6 +147,9 @@ Know which one you have? Go straight to its guide, under "Start here" in the
 Once it's in Home Assistant, [Setting it up](docs/setup.md) covers photos, weather, cameras, music and
 the night settings.
 
+Want to talk to Claude, ChatGPT, Gemini or a model of your own? See
+[Talking to an AI on your Echo](docs/ai-quick-start.md).
+
 ## What's new
 
 **v1.6.88** (with spot-v1.4.88 and dot-v1.0.115):

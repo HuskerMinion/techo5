@@ -1603,6 +1603,8 @@ device's fonts folder over SSH ([Set the SSH authorized keys](actions.md#set-the
 
 ## 7. Voice
 
+To have an AI answer, start with [Talking to an AI on your Echo](ai-quick-start.md).
+
 **Speaker gain** is an optional speaker boost on Echo Dot (2nd, 3rd and 5th gen), Echo 2nd gen,
 Echo Spot, Show 5 2nd gen units with a TI TAS5805M (or mainline amplifier volume), and Show 8 2nd gen.
 It appears beside the speaker controls in Settings → **Sound** (on devices with a screen), on the setup
