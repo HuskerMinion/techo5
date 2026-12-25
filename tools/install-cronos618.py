@@ -1654,8 +1654,10 @@ class Install:
         return name, length, sha
 
     def extract_fpga(self, boot_file, outdir):
-        """extract_fpga.py on the 4.9 image: (status, output)."""
-        p = subprocess.run([sys.executable, '-I', EXTRACT_FPGA, boot_file, outdir], stdin=subprocess.DEVNULL,
+        """extract_fpga.py on the 4.9 image, for this board's program: (status, output). A 2nd gen
+        Show 5's 4.9 kernel carries the 1st gen's program (v193) too, before its own."""
+        p = subprocess.run([sys.executable, '-I', EXTRACT_FPGA, boot_file, outdir, self.board.fpga_name],
+                           stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return p.returncode, p.stdout.decode('utf-8', 'replace')
 

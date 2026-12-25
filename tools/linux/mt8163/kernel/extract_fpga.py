@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Extract the mic FPGA program from a cronos, checkers or Echo Spot (rook) 4.9 boot image (host side).
 
-    extract_fpga.py BOOT.img OUT_DIR
+    extract_fpga.py BOOT.img OUT_DIR [NAME]
 
 The program (cronos: i2s_to_spi_4ch_v208.bin, an iCE40UL640 bitstream; checkers:
 i2s_to_spi_4ch_v193.bin, an iCE40UL1K bitstream; the Spot: i2s_to_spi_6ch_v183.bin, also iCE40UL1K)
@@ -18,7 +18,11 @@ gzip-compressed kernel of the unit's own boot image. This tool
      cut whose SHA-256 is pinned,
   4. writes OUT_DIR/<name> (mode 0644) and OUT_DIR/<name>.sha256, and reads both back.
 
-Any other result (no header, no cut with the pinned hash, a truncated image) is a refusal:
+A kernel can carry more than one pinned program: the 2nd gen Show 5's 4.9 kernel has both v193 and
+v208, and its driver loads the one its FPGA's part takes. NAME (the board's program, as the installers
+give it) keeps only that one; without NAME the first pinned program in the kernel is taken.
+
+Any other result (no header, no cut with the pinned hash, a truncated image, NAME not in it) is a refusal:
 exit status 1, nothing written. Callers treat that as "do not switch kernels".
 The device side is install-fpga-fw.sh, which puts the file in /data/techo5-linux/fw/.
 """
@@ -92,12 +96,16 @@ def candidates(blob):
         at = blob.find(HEADER, at + 1)
 
 
-def find_program(blob):
-    """(name, bytes) of the first known program in blob, or raise Refused."""
+def find_program(blob, want=None):
+    """(name, bytes) of the first known program in blob (only want, when given), or raise Refused."""
+    if want is not None and want not in KNOWN:
+        raise Refused("%s is not a pinned program" % want)
     seen = 0
     for at, window in candidates(blob):
         seen += 1
         for name, (length, sha) in KNOWN.items():
+            if want is not None and name != want:
+                continue
             if part_of(name) not in window:
                 continue
             cut = blob[at:at + length]
@@ -105,11 +113,13 @@ def find_program(blob):
                 return name, cut
     if seen == 0:
         raise Refused("no iCE40UL640 or iCE40UL1K bitstream header in the kernel")
+    if want is not None:
+        raise Refused("%d iCE40 header(s) found, none is %s (length and SHA-256)" % (seen, want))
     raise Refused("%d iCE40 header(s) found, none matches a pinned program (length and SHA-256)" % seen)
 
 
-def extract(boot_img_bytes):
-    return find_program(kernel_of(boot_img_bytes))
+def extract(boot_img_bytes, want=None):
+    return find_program(kernel_of(boot_img_bytes), want)
 
 
 def write_out(out_dir, name, data):
@@ -132,13 +142,13 @@ def write_out(out_dir, name, data):
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
         return 2
     try:
         with open(argv[1], "rb") as f:
             img = f.read()
-        name, data = extract(img)
+        name, data = extract(img, argv[3] if len(argv) == 4 else None)
         path, sha = write_out(argv[2], name, data)
     except (Refused, OSError) as e:
         print("REFUSED: %s" % e, file=sys.stderr)
