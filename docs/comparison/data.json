@@ -3459,7 +3459,7 @@
    "two-wake": [
     "Partly",
     "a second wake word per Echo with its own sensitivity, scored on the Echo (firmware v2.21.0 with controller 2.29.0); both words go to the main Home Assistant assistant, and Home Assistant's own wake word picker shows only the first",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.21.0/controller/CHANGELOG.md"
+    "https://github.com/wilbowes/EchoMuse/blob/0c9eb7c/controller/CHANGELOG.md"
    ],
    "server-wake": [
     "Yes",
