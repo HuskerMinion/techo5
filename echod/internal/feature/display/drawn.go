@@ -12,6 +12,7 @@ import (
 	"golang.org/x/image/font/opentype"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 )
 
@@ -191,6 +192,8 @@ func iconFacePx(px int) font.Face {
 	if err != nil {
 		return nil
 	}
+	// Shared: a page painted in bands draws its icons from several cores at once (paint_bands.go).
+	fc = fonts.Shared(fc)
 	iconFaces.Store(px, fc)
 	return fc
 }
