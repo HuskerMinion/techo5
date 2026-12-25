@@ -1,0 +1,215 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] thermal: mediatek: add MT8512
+
+The MT8512 (Echo Dot 4th Gen) has the MT8365's thermal controller with two
+sensors on the CPUs. Its calibration fuses are laid out differently, and the
+conversion follows the vendor driver's formula, so it reads what 4.9 reads.
+
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -18,6 +18,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+ #include <linux/io.h>
++#include <linux/math64.h>
+ #include <linux/thermal.h>
+ #include <linux/reset.h>
+ #include <linux/types.h>
+@@ -28,6 +29,8 @@
+ #define AUXADC_CON1_SET_V	0x008
+ #define AUXADC_CON1_CLR_V	0x00c
+ #define AUXADC_CON2_V		0x010
++#define AUXADC_MISC		0x094
++#define AUXADC_MISC_PDN_EN	BIT(14)
+ #define AUXADC_DATA(channel)	(0x14 + (channel) * 4)
+ 
+ #define APMIXED_SYS_TS_CON0	0x600
+@@ -168,6 +171,17 @@
+ #define CALIB_BUF1_O_SLOPE_SIGN_V3(x)	(((x) >> 19) & 0x1)
+ #define CALIB_BUF1_ID_V3(x)		(((x) >> 20) & 0x1)
+ 
++/* Layout of the fuses on MT8512 (five words) */
++#define CALIB_BUF0_ADC_GE_MT8512(x)	(((x) >> 12) & 0x3ff)
++#define CALIB_BUF1_VTS_TS1_MT8512(x)	(((x) >> 12) & 0x1ff)
++#define CALIB_BUF1_VTS_TS2_MT8512(x)	(((x) >> 21) & 0x1ff)
++#define CALIB_BUF1_VALID_MT8512(x)	(((x) >> 30) & 0x1)
++#define CALIB_BUF1_O_SLOPE_SIGN_MT8512(x)	(((x) >> 31) & 0x1)
++#define CALIB_BUF3_ID_MT8512(x)		(((x) >> 10) & 0x1)
++#define CALIB_BUF4_O_SLOPE_MT8512(x)	(((x) >> 16) & 0x3f)
++#define CALIB_BUF4_DEGC_CALI_MT8512(x)	(((x) >> 22) & 0x3f)
++#define CALIB_MT8512_WORDS		5
++
+ enum {
+ 	VTS1,
+ 	VTS2,
+@@ -296,6 +310,11 @@
+ #define MT8365_TS2 1
+ #define MT8365_TS3 2
+ 
++/* MT8512: the MT8365 controller with two sensors on the CPUs */
++#define MT8512_NUM_SENSORS	2
++#define MT8512_TS_CON0		0x002022a8	/* bits 29:28 clear: sensor buffer on */
++#define MT8512_MSRCTL0		0x000006db	/* 6 samples, without the highest and lowest */
++
+ struct mtk_thermal;
+ 
+ struct thermal_bank_cfg {
+@@ -577,6 +596,35 @@
+ };
+ 
+ /*
++ * The MT8512 has the MT8365's controller and two sensors. Its fuse layout is
++ * its own, and so is the conversion, see raw_to_mcelsius_mt8512(). TS_CON0 is
++ * written in full, as the vendor driver does.
++ */
++static const struct mtk_thermal_data mt8512_thermal_data = {
++	.auxadc_channel = MT8365_TEMP_AUXADC_CHANNEL,
++	.num_banks = MT8365_NUM_BANKS,
++	.num_sensors = MT8512_NUM_SENSORS,
++	.vts_index = mt8365_vts_index,
++	.cali_val = MT8365_CALIBRATION,
++	.num_controller = MT8365_NUM_CONTROLLER,
++	.controller_offset = mt8365_tc_offset,
++	.need_switch_bank = false,
++	.bank_data = {
++		{
++			.num_sensors = MT8512_NUM_SENSORS,
++			.sensors = mt8365_bank_data
++		},
++	},
++	.msr = mt8365_msr,
++	.adcpnp = mt8365_adcpnp,
++	.sensor_mux_values = mt8365_mux_values,
++	.version = MTK_THERMAL_V1,
++	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
++	.apmixed_buffer_ctl_mask = 0,
++	.apmixed_buffer_ctl_set = MT8512_TS_CON0,
++};
++
++/*
+  * The MT2712 thermal controller has one bank, which can read up to
+  * four temperature sensors simultaneously. The MT2712 has a total of 4
+  * temperature sensors.
+@@ -724,6 +772,30 @@
+ 	return mt->degc_cali * 500 - tmp;
+ }
+ 
++/*
++ * The vendor driver's formula without its rounding steps:
++ *   gain = 1 + (adc_ge - 512) / 4096
++ *   T = degc_cali / 2 - (raw - vts - 3350) / 4096 / gain * 1500 / 1800
++ *			 * 10^6 / (1640 + 10 * o_slope)
++ * raw_to_mcelsius_v1() takes the gain differently and reads about 5% less
++ * above the calibration point. adc_oe cancels out.
++ */
++static int raw_to_mcelsius_mt8512(struct mtk_thermal *mt, int sensno, s32 raw)
++{
++	s64 tmp;
++
++	raw &= 0xfff;
++	/* no conversion yet, or no answer from the AUXADC */
++	if (!raw)
++		return THERMAL_TEMP_INVALID;
++
++	tmp = (s64)(raw - mt->vts[sensno] - 3350) * 250000000;
++	tmp = div_s64(tmp, 3 * (3584 + mt->adc_ge) *
++			   (mt->conf->cali_val + mt->o_slope));
++
++	return mt->degc_cali * 500 - (s32)tmp;
++}
++
+ static int raw_to_mcelsius_v2(struct mtk_thermal *mt, int sensno, s32 raw)
+ {
+ 	s32 format_1;
+@@ -901,8 +973,12 @@
+ 	writel(TEMP_AHBPOLL_ADC_POLL_INTERVAL(768),
+ 	       controller_base + TEMP_AHBPOLL);
+ 
+-	/* temperature sampling control, 1 sample */
+-	writel(0x0, controller_base + TEMP_MSRCTL0);
++	/*
++	 * temperature sampling control, 1 sample; on MT8512 as the vendor driver,
++	 * so that one bad sample can't look like an overheated CPU
++	 */
++	writel(conf == &mt8512_thermal_data ? MT8512_MSRCTL0 : 0x0,
++	       controller_base + TEMP_MSRCTL0);
+ 
+ 	/* exceed this polling time, IRQ would be inserted */
+ 	writel(0xffffffff, controller_base + TEMP_AHBTO);
+@@ -1034,6 +1110,28 @@
+ 	return 0;
+ }
+ 
++static int mtk_thermal_extract_efuse_mt8512(struct mtk_thermal *mt, u32 *buf,
++					    size_t len)
++{
++	if (len < CALIB_MT8512_WORDS * sizeof(u32) ||
++	    !CALIB_BUF1_VALID_MT8512(buf[1]) || buf[1] == ~0U)
++		return -EINVAL;
++
++	mt->adc_ge = CALIB_BUF0_ADC_GE_MT8512(buf[0]);
++	mt->vts[VTS1] = CALIB_BUF1_VTS_TS1_MT8512(buf[1]);
++	mt->vts[VTS2] = CALIB_BUF1_VTS_TS2_MT8512(buf[1]);
++	mt->degc_cali = CALIB_BUF4_DEGC_CALI_MT8512(buf[4]);
++
++	if (!CALIB_BUF3_ID_MT8512(buf[3]))
++		mt->o_slope = 0;
++	else if (CALIB_BUF1_O_SLOPE_SIGN_MT8512(buf[1]))
++		mt->o_slope = -CALIB_BUF4_O_SLOPE_MT8512(buf[4]);
++	else
++		mt->o_slope = CALIB_BUF4_O_SLOPE_MT8512(buf[4]);
++
++	return 0;
++}
++
+ static int mtk_thermal_extract_efuse_v2(struct mtk_thermal *mt, u32 *buf)
+ {
+ 	if (!CALIB_BUF1_VALID_V2(buf[1]))
+@@ -1108,7 +1206,10 @@
+ 
+ 	switch (mt->conf->version) {
+ 	case MTK_THERMAL_V1:
+-		ret = mtk_thermal_extract_efuse_v1(mt, buf);
++		if (mt->conf == &mt8512_thermal_data)
++			ret = mtk_thermal_extract_efuse_mt8512(mt, buf, len);
++		else
++			ret = mtk_thermal_extract_efuse_v1(mt, buf);
+ 		break;
+ 	case MTK_THERMAL_V2:
+ 		ret = mtk_thermal_extract_efuse_v2(mt, buf);
+@@ -1160,6 +1261,10 @@
+ 	{
+ 		.compatible = "mediatek,mt8365-thermal",
+ 		.data = (void *)&mt8365_thermal_data,
++	},
++	{
++		.compatible = "mediatek,mt8512-thermal",
++		.data = (void *)&mt8512_thermal_data,
+ 	}, {
+ 	},
+ };
+@@ -1268,12 +1373,21 @@
+ 		return ret;
+ 	}
+ 
++	/* This driver starts before the AUXADC's own, which powers it on */
++	if (mt->conf == &mt8512_thermal_data) {
++		writel(readl(auxadc_base + AUXADC_MISC) | AUXADC_MISC_PDN_EN,
++		       auxadc_base + AUXADC_MISC);
++		usleep_range(1000, 2000);
++	}
++
+ 	mtk_thermal_turn_on_buffer(mt, apmixed_base);
+ 
+ 	if (mt->conf->version != MTK_THERMAL_V1)
+ 		mtk_thermal_release_periodic_ts(mt, auxadc_base);
+ 
+-	if (mt->conf->version == MTK_THERMAL_V1)
++	if (mt->conf == &mt8512_thermal_data)
++		mt->raw_to_mcelsius = raw_to_mcelsius_mt8512;
++	else if (mt->conf->version == MTK_THERMAL_V1)
+ 		mt->raw_to_mcelsius = raw_to_mcelsius_v1;
+ 	else if (mt->conf->version == MTK_THERMAL_V2)
+ 		mt->raw_to_mcelsius = raw_to_mcelsius_v2;

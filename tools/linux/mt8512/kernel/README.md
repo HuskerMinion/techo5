@@ -29,6 +29,10 @@ Self-contained kernel build recipe for **Linux 6.18.56** on the **Amazon Echo Do
    - `pio@1000b000` carries no hog `pinctrl-0`; `led_power` (GPIO 34) and `reset_adc` (GPIO 17) are `regulator-fixed` nodes with `regulator-boot-on` and `regulator-always-on`, and `tlv320adc5140@4c` omits `areg-supply` and sets `ti,gpio-config = <10 2>` (GPIO1 as 24.576 MHz MCLK input, matching stock `GPIO_CFG0 = 0xa2`).
    - `audio-controller@160000` (`afe`, plain 33-bit CPU physical DRAM DMA, 25 clocks including `syspll1_d4`, `audio_cg`, and `aud_26m_cg`) and `sound` (`mediatek,mt8512-brownie`, card `"mt-snd-card"`) expose stable ALSA PCM devices `DL2` on `hw:0,1` (`ETDM2_OUT` -> `TAS5805M`, 2ch 96 kHz 32-bit I2S) and `UL9` on `hw:0,9` (`ETDM1_IN` <- `TLV320ADC5140` 4ch 96 kHz 32-bit `dsp_b` `bck-inverse` + 2ch `VIRTUAL_DL_SRC` `O30`/`O31` <- `I40`/`I41` echo reference).
 
+## The model with clock
+
+One boot FIT carries both models. Each U-Boot asks for a configuration with its own board name: `brownie-mt8512-nand*` leads to `fdt-1`, `ganache-mt8512-nand*` to `fdt-2`. The kernel and the initramfs are the same. Patch 0033 adds the readout's driver with the stock kernel's sysfs names and format (`frame`, `brightness`), so `echod` finds it as it does on 4.9. Not booted on a unit yet.
+
 ## Build
 
 ```sh
@@ -49,7 +53,8 @@ Default `WORK` is `~/techo5-mt8512-kbuild` (`OUT=$WORK/out`).
 - `mkfit.py` — FIT packer enforcing `0x40200000 + image_size <= 0x41000000` (`FIT_STAGE`) and `0xC1C000` `boot_b` FIT ceiling.
 - `check-dts.py` — DTB/FIT safety gate (no `earlycon`, 8 partitions ending at `0x1fe00000` before the 2 MiB BBT tail, `read-only` on all partitions in default DTB and on all non-`ubi0` partitions in `--rw`).
 - `dts/mt8512.dtsi`, `dts/mt8512-amazon-brownie.dts`, `dts/mt8512-amazon-brownie-rw.dts`, `dts/mt8512-amazon-brownie-ram-rw.dts` — MT8512 SoC and Echo Dot 4th Gen device trees (`-rw` keeps 2 CPUs for `UBI_PROD`/`TECHO5`; `-ram-rw` deletes `cpu@1` and `core1` for `*-RAM-ONLY.fit`).
-- `patches/0001-*.patch` .. `0023-*.patch` — numbered Linux 6.18.56 patch series.
+- `dts/mt8512-amazon-ganache.dtsi`, `dts/mt8512-amazon-ganache{,-rw,-ram-rw}.dts` — the Echo Dot 4th Gen with clock (`ganache`): the brownie tree of the same name plus the four digit readout, an LP5036 at I2C0 `0x30` with its enable on GPIO 2 (the light ring is the one at `0x31`).
+- `patches/0001-*.patch` .. `0033-*.patch` — numbered Linux 6.18.56 patch series.
 - `initramfs/` — bench, flash-mode (`init-flash`, `t5-flash`, `t5-ubiattach.c` with `vid_hdr_offset = 4096`), and TECHO5 (`init-brownie`) initramfs scripts.
 
 ## Hardening Exceptions

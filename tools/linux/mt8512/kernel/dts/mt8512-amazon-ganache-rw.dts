@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/* Amazon Echo Dot 4th Gen with clock (ganache) with the ubi0 NAND partition writable. See mt8512-amazon-brownie-rw.dts. */
+/include/ "mt8512-amazon-brownie-rw.dts"
+/include/ "mt8512-amazon-ganache.dtsi"

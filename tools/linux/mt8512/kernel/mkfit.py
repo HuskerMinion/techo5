@@ -27,14 +27,16 @@ RAMDISK_LOAD = 0x52000000
 FIT_STAGE = 0x41000000
 HWREVS = "proto hvt hvt-doe evt evt-delay dvt dvt-no-delay pvt mp".split()
 DEFAULT_CONF = "brownie-mt8512-nand-recovery"
+CLOCK_BOARD = "ganache"  # the model with clock: its loader asks for the same names with its own board
 
 
-def build_conf_names():
-    names = ["conf-1", "brownie-mt8512-nand", "brownie-mt8512-nand-recovery"]
+def build_conf_names(board="brownie"):
+    names = ["conf-1"] if board == "brownie" else []
+    names += [board + "-mt8512-nand", board + "-mt8512-nand-recovery"]
     for r in HWREVS:
         names += [
-            "brownie-mt8512-nand-" + r,
-            "brownie-mt8512-nand-%s-recovery" % r,
+            board + "-mt8512-nand-" + r,
+            "%s-mt8512-nand-%s-recovery" % (board, r),
         ]
     return names
 
@@ -43,6 +45,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--dtb", required=True)
+    ap.add_argument("--clock-dtb", help="also the model with clock (ganache): its tree as fdt-2, with its own configuration names")
     ap.add_argument("--ramdisk", required=True)
     ap.add_argument("--epoch", type=int, default=1766000000)
     ap.add_argument("--out", required=True)
@@ -106,12 +109,17 @@ def main():
         karch = '\t\t\tarch = "arm64";\n\t\t\tos = "linux";\n'
         farch = '\t\t\tarch = "arm64";\n'
         confs = ""
-        for n in build_conf_names():
+        boards = [(n, "fdt-1") for n in build_conf_names()]
+        fdt2 = ""
+        if a.clock_dtb:
+            boards += [(n, "fdt-2") for n in build_conf_names(CLOCK_BOARD)]
+            fdt2 = node("fdt-2", "mt8512-amazon-ganache", "flat_dt", a.clock_dtb, FDT_LOAD, farch)
+        for n, fdt in boards:
             confs += (
                 f"\t\t{n} {{\n"
                 f'\t\t\tdescription = "Echo Dot 4 {n}";\n'
                 f'\t\t\tkernel = "kernel-1";\n'
-                f'\t\t\tfdt = "fdt-1";\n'
+                f'\t\t\tfdt = "{fdt}";\n'
                 f'\t\t\tramdisk = "ramdisk-1";\n'
                 f"\t\t}};\n"
             )
@@ -122,7 +130,7 @@ def main():
 \ttimestamp = <{a.epoch}>;
 \t#address-cells = <1>;
 
-\timages {{{node("kernel-1", "Linux 6.18 arm64 Image", "kernel", kpath, KERNEL_LOAD, karch, a.kernel_compression)}{node("fdt-1", "mt8512-amazon-brownie", "flat_dt", a.dtb, FDT_LOAD, farch)}{node("ramdisk-1", "TECHO5 bench initramfs", "ramdisk", a.ramdisk, RAMDISK_LOAD, karch)}\t}};
+\timages {{{node("kernel-1", "Linux 6.18 arm64 Image", "kernel", kpath, KERNEL_LOAD, karch, a.kernel_compression)}{node("fdt-1", "mt8512-amazon-brownie", "flat_dt", a.dtb, FDT_LOAD, farch)}{node("ramdisk-1", "TECHO5 bench initramfs", "ramdisk", a.ramdisk, RAMDISK_LOAD, karch)}{fdt2}\t}};
 
 \tconfigurations {{
 \t\tdefault = "{DEFAULT_CONF}";
