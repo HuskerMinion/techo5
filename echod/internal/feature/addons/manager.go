@@ -155,6 +155,10 @@ type addon struct {
 	done   chan struct{} // closed when its supervising loop has ended
 	exits  chan struct{} // a token each time it exits, for an update's trial
 
+	// switching is held through a whole Start or Stop, so each finds the one before it done. It is
+	// taken before the manager's mu.
+	switching sync.Mutex
+
 	// stopWhy is why it is being stopped, for its shutdown event (addonapi.Shutdown*); empty is the
 	// daemon going down.
 	stopWhy string
@@ -1078,8 +1082,15 @@ func (m *Manager) Stop(id string) error { return m.enable(id, false) }
 func (m *Manager) enable(id string, on bool) error {
 	m.mu.Lock()
 	a, ok := m.addons[id]
+	m.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("addons: %s is not installed", id)
+	}
+	a.switching.Lock()
+	defer a.switching.Unlock()
+	m.mu.Lock()
 	switch {
-	case !ok:
+	case m.addons[id] != a: // removed while this waited
 		m.mu.Unlock()
 		return fmt.Errorf("addons: %s is not installed", id)
 	case m.ctx == nil:
