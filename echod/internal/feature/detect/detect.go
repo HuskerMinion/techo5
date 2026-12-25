@@ -869,7 +869,8 @@ func withoutNotSetUp(ids []string, models []wake.Model) (left, problems []string
 		}
 		left = append(left, id)
 	}
-	if len(problems) > 0 && len(left) == 0 {
+	// An empty slot is no other word.
+	if len(problems) > 0 && !slices.ContainsFunc(left, func(id string) bool { return id != "" }) {
 		if m, ok := wake.Fallback(models, nil); ok {
 			left = []string{m.ID}
 		}

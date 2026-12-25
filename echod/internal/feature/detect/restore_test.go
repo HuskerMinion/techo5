@@ -156,6 +156,8 @@ func TestWordNotSetUpLeavesTheDeviceListening(t *testing.T) {
 		{[]string{"alfred", alexa.ID}, []string{"alfred"}},
 		{[]string{alexa.ID, alexa.ID}, []string{wake.DefaultModel}},
 		{[]string{alexa.ID}, []string{wake.DefaultModel}},
+		{[]string{alexa.ID, ""}, []string{wake.DefaultModel}}, // an empty slot is no other word
+		{[]string{"", alexa.ID}, []string{wake.DefaultModel}},
 	} {
 		if got := d.loadLocked(c.ask); !slices.Equal(got, c.want) {
 			t.Errorf("asked for %v, running %v, want %v", c.ask, got, c.want)
