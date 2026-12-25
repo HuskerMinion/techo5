@@ -316,7 +316,7 @@ func (r Reader) Wifi() (signal, rx, tx Reading) {
 // It is a variable so a test can say what iw would have printed. It gives up after a few seconds, so a
 // stuck iw never holds up the readings.
 var iwLink = func(iface string) ([]byte, error) {
-	path, err := iwPath()
+	path, err := toolPath("iw")
 	if err != nil {
 		return nil, err
 	}
@@ -329,9 +329,13 @@ var iwLink = func(iface string) ([]byte, error) {
 // joined to. The control socket is where the boot scripts open it. Like iwLink, a variable for tests and
 // never waited for longer than a few seconds.
 var wpaSignal = func(iface string) ([]byte, error) {
+	path, err := toolPath("wpa_cli")
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, "wpa_cli", "-p", "/run/wpa", "-i", iface, "signal_poll").Output()
+	return exec.CommandContext(ctx, path, "-p", "/run/wpa", "-i", iface, "signal_poll").Output()
 }
 
 // pollSignal is the "RSSI=-43" line of signal_poll, in dBm. A radio that is not joined answers FAIL, and
@@ -348,15 +352,15 @@ func pollSignal(out []byte) Reading {
 	return Reading{}
 }
 
-// iwPath finds iw where the images keep it, /usr/sbin on the Show 8 2nd gen, and otherwise on the
-// PATH.
-func iwPath() (string, error) {
-	for _, path := range []string{"/usr/sbin/iw", "/sbin/iw", "/usr/bin/iw"} {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
+// toolPath finds a program where the images keep it, iw in /usr/sbin on the Show 8 2nd gen and wpa_cli in
+// /sbin on the Dots, and otherwise on the PATH.
+func toolPath(name string) (string, error) {
+	for _, dir := range []string{"/usr/sbin/", "/sbin/", "/usr/bin/"} {
+		if _, err := os.Stat(dir + name); err == nil {
+			return dir + name, nil
 		}
 	}
-	return exec.LookPath("iw")
+	return exec.LookPath(name)
 }
 
 // linkSignal is the "signal: -43 dBm" line of iw's link report, in dBm. A radio that is not joined
