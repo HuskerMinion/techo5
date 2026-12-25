@@ -194,6 +194,9 @@ class Tree:
             shutil.copy(LINUX / f, L / f)
         if deploy is not None:
             (L / "deploy-rootfs.sh").write_text(deploy)
+        (self.root / "tools/vendorwake").mkdir()
+        for f in ("build-exec.sh", "exec-flags.txt"):
+            shutil.copy(LINUX.parent / "vendorwake" / f, self.root / "tools/vendorwake" / f)
         k = L / "mt8163/kernel"
         k.mkdir(parents=True)
         shutil.copy(LINUX / "mt8163/kernel/kernel-build-id.py", k / "kernel-build-id.py")

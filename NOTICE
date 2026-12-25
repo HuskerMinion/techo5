@@ -143,6 +143,12 @@ echod (dependency, vendored and changed)
   (testdata/NOTICE), except add_pool.tflite, which testdata/add_pool.py makes up; the test audio is
   as distributed in upstream's MIT-licensed repository.
 
+echod (dependency, vendored in part)
+  github.com/andybalholm/brotli — MIT License
+  Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
+  Unpacks Fire OS update files. Only the decoder of v1.3.0 is kept, in echod/third_party/brotlidec, its
+  code unchanged and its license in that directory's LICENSE.
+
 echod (dependency)
   github.com/emiago/diago — Mozilla Public License 2.0
   SIP calls and their media (feature/phone). Used unmodified; its source is at

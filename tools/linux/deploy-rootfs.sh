@@ -234,8 +234,8 @@ for c in fbprobe audioprobe rebootto btbridge; do
 	(cd "$m" && "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/$c-arm" "./cmd/$c")
 done
 # Amazon's wake engine's sandbox launcher (cmd/vendorwake-exec, #866), static armv7 as on the Dots (TECHO5
-# tools/vendorwake/build.sh builds it the same way); pryon_stream, the C helper it runs, comes prebuilt (below).
-(cd "$ROOT/echod" && CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/vendorwake-exec-arm" ./cmd/vendorwake-exec)
+# tools/vendorwake/build.sh builds it with the same script); pryon_stream, the C helper it runs, comes prebuilt (below).
+GO="$GO" bash "$ROOT/tools/vendorwake/build-exec.sh" "$ROOT/bin/vendorwake-exec-arm"
 # The setup page's reader: the same extractor as WebAssembly, run in the owner's browser so a large Fire OS
 # file is read on the owner's computer (cmd/vendorwake-wasm), with Go's loader for it.
 (cd "$ROOT/echod" && GOOS=js GOARCH=wasm GOARM= CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/vendorwake.wasm" ./cmd/vendorwake-wasm)
