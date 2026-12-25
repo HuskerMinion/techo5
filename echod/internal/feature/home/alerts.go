@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -267,6 +268,10 @@ func (a *alertState) took(v AlertView) {
 		a.read = nil
 		slog.Info("alerts: no longer read", "events", eventNames(v.Here))
 	}
+	// One of several that ended is forgotten too: the same warning given out again later is a new one.
+	maps.DeleteFunc(a.read, func(key string, _ bool) bool {
+		return !slices.ContainsFunc(v.Here, func(x Alert) bool { return alertKey(x) == key })
+	})
 	if changed {
 		slog.Info("alerts: at home", "count", len(v.Here), "nearby", len(v.Near), "events", eventNames(v.Here))
 	}

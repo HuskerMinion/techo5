@@ -255,6 +255,14 @@ func TestAlertsMarkedRead(t *testing.T) {
 	if !read() {
 		t.Error("the wind warning ending brought the badge back")
 	}
+	take(fog2, wind)
+	if read() {
+		t.Error("the wind warning, ended and given out again, did not bring the badge back")
+	}
+	take(fog2)
+	if !f.MarkAlertsRead() {
+		t.Fatal("the fog warning could not be marked read again")
+	}
 
 	orange := fog2
 	orange.Level, orange.Severity = 3, "Severe"
