@@ -119,7 +119,7 @@ at_minimum() { # STATE
 	want r02 "$1" 0xffff 0xe7e7
 	want r05 "$1" 0x8000 $DFO
 	want r2a "$1" 0xffff $R2A_OFF
-	want rc1 "$1" 0x0006 0x0004
+	want rc1 "$1" 0x0007 0x0004
 	want r45 "$1" 0x6000 0x6000
 	want r53 "$1" 0xf000 0xf000
 }
@@ -234,7 +234,7 @@ one_tone() {
 	want r05 "$s" 0x8000 $DFO
 	want r2a "$s" 0xffff $R2A_ON
 	want r19 "$s" 0xffff $(($1 * 257))
-	want rc1 "$s" 0x0006 $GP_ON
+	want rc1 "$s" 0x0007 $GP_ON
 	[ "$bad" = 0 ] || finish
 	if [ "$2" = yes ]; then
 		guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
@@ -314,7 +314,7 @@ if [ "$MODE" = tone ]; then
 	sleep 6 # the codec powers down 5 seconds after the stream
 	guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
 	s=$(probe)
-	want rc1 "$s" 0x0006 0x0004
+	want rc1 "$s" 0x0007 0x0004
 	want r03 "$s" 0x8080 0x8080 # want, not reg: an unreadable register is -1, which has every bit set
 	finish
 fi
@@ -346,6 +346,7 @@ s=$(probe)
 res "headphone path up: $s"
 is_off "$s" || stop "the amplifier line went on"
 want r2a "$s" 0xffff 0x1010
+want rc1 "$s" 0x0007 0x0004
 want r02 "$s" 0xffff 0x2727
 want r03 "$s" 0xffff 0xe7e7
 want r53 "$s" 0xf000 0xf000
@@ -356,7 +357,7 @@ while [ $n -lt 32 ]; do amp_check; sleep 0.25; n=$((n + 1)); done
 s=$(probe)
 res "headphone path down: $s"
 want r2a "$s" 0xffff $R2A_REST
-want rc1 "$s" 0x0006 0x0004
+want rc1 "$s" 0x0007 0x0004
 want r02 "$s" 0x8080 0x8080
 jack_wait 0 "pull it out again"
 minimum

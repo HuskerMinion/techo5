@@ -57,10 +57,13 @@ class Unit:
         # single-ended is crown's own way (Amazon's hw_mode 0), and there GPIO1 follows the line-out (amp_control 1)
         reg["05"] = 0 if self.crown != (self.fault == "single-ended") else 0x8000
         reg["c1"] = 6 if self.crown and not reg["03"] & 0x8080 and self.fault != "gpio1-low" else 4
+        reg["c1"] = {"gpio1-high": 6, "gpio1-inverted": reg["c1"] | 1, "gpio1-jack": 6 if hp else 4}.get(self.fault, reg["c1"])
         reg["19"] = 0x0101 * dac
         reg["2a"] = 0x1010 if hp else 0x3131 if self.on("Stereo DAC MIXL DAC L1 Switch") else 0x7373
         if self.crown:
             reg["2a"] &= ~0x2121
+            if self.fault == "gain-later" and (self.d / "ctl/line").exists() and out == "0":
+                reg["2a"] |= 0x2020
         reg["45"] = 0x4000 if self.on("HPO MIX HPVOL Switch") else 0x6000
         reg["53"] = 0xC000 if self.on("LOUT MIX OUTVOL L Switch") else 0xF000
         reg["ff"] = 0x6281
@@ -159,6 +162,7 @@ def as_unit(cmd, args):
 # Stands in for "sleep": the codec stops answering for the wait after the last tone, for good or for a moment.
 SLEEP = """#!/bin/sh
 if [ "$1" = 6 ]; then
+	[ "$FAULT" != gpio1-after ] || sed -i 's/ rc1=0x0004/ rc1=0x0006/' "$UNIT/probe"
 	case "$FAULT" in blind-after | glitch-after)
 		: > "$UNIT/blind"; amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; /bin/sleep 1
 		[ "$FAULT" = blind-after ] || { rm "$UNIT/blind"; amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; } ;;
@@ -262,10 +266,14 @@ def test_tone_heard():
 
 def test_crown():
     """crown: single-ended, 0 dB in the mixer, six channels, and the codec's GPIO1 high only while the line-out plays"""
-    with ThreadPoolExecutor(5) as ex:
-        silent, tone, jack, low, wired = [ex.submit(run, m, board="crown", **kw) for m, kw in (
+    with ThreadPoolExecutor(10) as ex:
+        silent, tone, jack, low, wired, high, inverted, after, jack_high, gain = [ex.submit(run, m, board="crown", **kw) for m, kw in (
             ("silent", {}), ("tone", {"steps": "0 21"}), ("jack", {"jack": (("1", "WAITING: plug"), ("0", "WAITING: pull"))}),
-            ("tone", {"steps": "21", "fault": "gpio1-low"}), ("silent", {"fault": "single-ended"}))]
+            ("tone", {"steps": "21", "fault": "gpio1-low"}), ("silent", {"fault": "single-ended"}),
+            ("silent", {"fault": "gpio1-high"}), ("silent", {"fault": "gpio1-inverted"}),
+            ("tone", {"steps": "21", "fault": "gpio1-after"}),
+            ("jack", {"fault": "gpio1-jack", "jack": (("1", "WAITING: plug"), ("0", "WAITING: pull"))}),
+            ("tone", {"steps": "21", "fault": "gain-later"}))]
     rc, log, ev, line, _ = silent.result()
     assert rc == 0 and "(rc1): 0x0004, low" in log and line == "1" and not any(e[1] == "play" for e in ev), log
     rc, log, ev, line, _ = tone.result()
@@ -277,8 +285,12 @@ def test_crown():
     # GPIO1 does not follow: refused before the amplifier is ever turned on
     rc, log, ev, line, _ = low.result()
     assert rc == 1 and "register rc1 is 0x0004, wanted 0x0006" in log and not any(e[1:3] == ["amp", "Off"] for e in ev), log
-    rc, log, *_ = wired.result()
-    assert rc == 1 and "register r05 is 0x8000" in log, log
+    # a wrong register: never good
+    for job, why in ((wired, "register r05 is 0x8000"), (high, "register rc1 is 0x0006, wanted 0x0004"),
+                     (inverted, "register rc1 is 0x0005, wanted 0x0004"), (after, "register rc1 is 0x0006, wanted 0x0004"),
+                     (jack_high, "register rc1 is 0x0006, wanted 0x0004"), (gain, "the guard: mixer gain")):
+        rc, log, ev, line, _ = job.result()
+        assert rc == 1 and why in log and "RESULT: GOOD" not in log and line == "1", (why, log)
 
 
 def test_tone_not_heard():

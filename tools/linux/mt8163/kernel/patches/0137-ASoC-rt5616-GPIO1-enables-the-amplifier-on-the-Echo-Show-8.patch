@@ -12,7 +12,9 @@ Amazon's comment, "Crown add a AMP control". The amplifier's other enable,
 the SoC's GPIO35, stays with the machine driver.
 
 With "amzn,lineout-amp-gpio1" on the codec node the driver does the same,
-through the register cache. Without it nothing changes.
+through the register cache. It also sets the pin low at shutdown, before
+the mutes there, which 4.9 does not: a stream's power-down can still be
+waiting then. Without the property nothing changes.
 
 Nothing else of the line-out differs from 4.9: crown is single-ended
 (hw_mode = <0>), and every input of the stereo DAC mixer is at 0 dB there
@@ -33,7 +35,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	struct clk *mclk;
  
  	int sysclk;
-@@ -620,6 +621,20 @@ static int rt5616_hp_event(struct snd_so
+@@ -620,6 +621,21 @@ static int rt5616_hp_event(struct snd_so
  	return 0;
  }
  
@@ -47,14 +49,15 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +		return;
 +
 +	regmap_update_bits(rt5616->regmap, RT5616_GPIO_CTRL2,
-+			   RT5616_GP1_DR_MASK | RT5616_GP1_OUT_MASK,
-+			   RT5616_GP1_DR_OUT | (on ? RT5616_GP1_OUT_HI : RT5616_GP1_OUT_LO));
++			   RT5616_GP1_DR_MASK | RT5616_GP1_OUT_MASK | RT5616_GP1_P_MASK,
++			   RT5616_GP1_DR_OUT | RT5616_GP1_P_NOR |
++			   (on ? RT5616_GP1_OUT_HI : RT5616_GP1_OUT_LO));
 +}
 +
  static int rt5616_lout_event(struct snd_soc_dapm_widget *w,
  			     struct snd_kcontrol *kcontrol, int event)
  {
-@@ -631,9 +646,11 @@ static int rt5616_lout_event(struct snd_
+@@ -631,9 +647,11 @@ static int rt5616_lout_event(struct snd_
  				    RT5616_PWR_LM, RT5616_PWR_LM);
  		snd_soc_component_update_bits(component, RT5616_LOUT_CTRL1,
  				    RT5616_L_MUTE | RT5616_R_MUTE, 0);
@@ -66,7 +69,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  		snd_soc_component_update_bits(component, RT5616_LOUT_CTRL1,
  				    RT5616_L_MUTE | RT5616_R_MUTE,
  				    RT5616_L_MUTE | RT5616_R_MUTE);
-@@ -1377,6 +1394,10 @@ static int rt5616_i2c_probe(struct i2c_c
+@@ -1377,6 +1395,10 @@ static int rt5616_i2c_probe(struct i2c_c
  	if (ret != 0)
  		dev_warn(&i2c->dev, "Failed to apply regmap patch: %d\n", ret);
  
@@ -77,3 +80,11 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	regmap_update_bits(rt5616->regmap, RT5616_PWR_ANLG1,
  			   RT5616_PWR_LDO_DVO_MASK, RT5616_PWR_LDO_DVO_1_2V);
  
+@@ -1392,6 +1414,7 @@ static void rt5616_i2c_shutdown(struct i
+ {
+ 	struct rt5616_priv *rt5616 = i2c_get_clientdata(client);
+ 
++	rt5616_lineout_amp(rt5616, false);
+ 	regmap_write(rt5616->regmap, RT5616_HP_VOL, 0xc8c8);
+ 	regmap_write(rt5616->regmap, RT5616_LOUT_CTRL1, 0xc8c8);
+ }

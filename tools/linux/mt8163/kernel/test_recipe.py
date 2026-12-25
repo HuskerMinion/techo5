@@ -1663,7 +1663,7 @@ def test_emmc_and_trial_init_rules() -> None:
             assert got == ["snd-soc-rl6231.ko", "snd-soc-rt5616.ko", "techo5-spk-probe.ko"][:want_mods], (got, r.stderr)
             sfile = std / "run/speaker-state"
             assert (sfile.read_text() if sfile.exists() else None) == want_state
-            assert (std / "run/speaker-check").exists() == (want_state is None) or want_state, r.stderr
+            assert (std / "run/speaker-check").exists() == (want_state is None), r.stderr
     # the RT5616 speaker trial (checkers, crown) leaves with the amplifier off, before anything slow and again after the kill
     # pass, and its dropbear drops a dead link (behavior: bench/speaker/test_speaker_check.py)
     assert """rt5616_board() { case "$(cat /board 2>/dev/null)" in checkers | crown) return 0 ;; esac; return 1; }
@@ -3327,6 +3327,9 @@ def test_crown_patches(ktree: Path) -> None:
         order = ["RT5616_RESET, 0)", "regmap_register_patch(", f'"{LINEOUT_AMP_PROP}")', "rt5616_lineout_amp(rt5616, false);",
                  "devm_snd_soc_register_component("]
         assert [i2c_probe.count(o) for o in order] == [1] * 5 and sorted(order, key=i2c_probe.index) == order
+        # and low again at shutdown, before the mutes: the power-down of a stream may still be waiting
+        down = c_function(codec, "rt5616_i2c_shutdown")
+        assert -1 < down.find("rt5616_lineout_amp(rt5616, false);") < down.index("regmap_write("), down
         dsi = (root / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
         assert ".reset_at_power_on = true" in dsi and "mtk_crtc_output_ready(dsi->encoder.crtc);" in dsi
         assert not (root / "drivers/soc/mediatek/techo5-pin-report.c").exists()
