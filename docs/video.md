@@ -120,16 +120,16 @@ A live stream can't be moved through: the app is told so, and it plays on.
   with fit again. It's there for a video the Show can move through itself, one that says how long it
   is. A live stream, or a Plex transcode that only its app can move through, doesn't have it, since
   starting one again would start it wherever its server does.
-- **Swipe down**, or **Stop**, ends the video. The screen goes back to where it was. A swipe down from
-  the top edge opens the settings instead (to change the brightness, say), with the video paused under
-  them. So does saying
+- **Stop** ends the video. The screen goes back to where it was. A swipe down from the top edge opens
+  the settings (to change the brightness, say), with the video paused under them; a swipe down anywhere
+  else brings the controls up. So does saying
   "stop" (the [stop word](setup.md#two-wake-words-two-assistants), no wake word needed), or the wake word and "stop",
   "stop playing" or "stop the video".
 - A call, an alarm or a timer ringing, the settings, a camera or a voice turn goes on top. The video
   pauses under it and goes on once it's gone.
 - **At night** a video plays at the night light's level (half brightness if you haven't chosen a
   night light), not full brightness, even if the screen was already on. Its controls work as by day:
-  a tap brings them up, a swipe down ends it.
+  a tap brings them up, and Stop ends it.
   The Spot is never brighter than 30% at night anyway, video or not.
 
 ## Good to know

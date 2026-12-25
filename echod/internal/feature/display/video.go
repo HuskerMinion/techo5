@@ -159,8 +159,9 @@ func (d *Display) videoGesture(g touch.Gesture) {
 			d.askFirst(func() { d.showSheet(true) })
 			return
 		}
-		slog.Info("screen: video stopped by a swipe")
-		go video.Get().Stop()
+		// Anywhere else it brings the controls up, Stop among them: a swipe is too easily made by a hand
+		// reaching for the screen to end a video somebody cast and would have to cast again.
+		d.showVideoControls()
 	case touch.SwipeUp:
 		d.showVideoControls()
 	case touch.Tap:
