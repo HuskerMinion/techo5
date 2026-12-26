@@ -40,9 +40,12 @@ const echoes = "echo $$ >> $DIR/pids\nexec cat"
 
 func quickTimes(t *testing.T) {
 	t.Helper()
-	was := []time.Duration{stopWithin, killWithin, quickly, firstWait}
+	was := []time.Duration{stopWithin, killWithin, quickly, firstWait, closeWithin, firstWithin}
 	stopWithin, killWithin, quickly, firstWait = 300*time.Millisecond, 2*time.Second, 0, 0
-	t.Cleanup(func() { stopWithin, killWithin, quickly, firstWait = was[0], was[1], was[2], was[3] })
+	closeWithin = 300 * time.Millisecond
+	t.Cleanup(func() {
+		stopWithin, killWithin, quickly, firstWait, closeWithin, firstWithin = was[0], was[1], was[2], was[3], was[4], was[5]
+	})
 }
 
 // serving is a server on loopback that lets in everyone, until the test changes it.
@@ -314,7 +317,102 @@ func TestAliveAsksTheKernel(t *testing.T) {
 	}
 }
 
-// Asked to stop first, with its input closed, and given the time to do it by itself.
+// Its input closed, a program is given the time to end by itself, and is sent nothing.
+func TestAClosedInputIsEnough(t *testing.T) {
+	quickTimes(t)
+	closeWithin = 10 * time.Second
+	path, dir := program(t, "", `trap 'echo term >> $DIR/said' TERM
+echo up
+cat > /dev/null
+sleep 0.3
+echo ended >> $DIR/said`)
+	_, addr, _ := serving(t, path, nil)
+	c := dial(t, addr, "")
+	if _, err := io.ReadFull(c, make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	eventually(t, "the program's end", func() bool {
+		b, _ := os.ReadFile(filepath.Join(dir, "said"))
+		return len(b) > 0
+	})
+	if b, _ := os.ReadFile(filepath.Join(dir, "said")); string(b) != "ended\n" {
+		t.Errorf("it said %q", b)
+	}
+}
+
+// The first run ever copies files before it says a thing: a client that gives up on it, and one that comes
+// back, do not have the copy stopped. Turning the radio off does.
+func TestTheFirstRunIsLeftToFinish(t *testing.T) {
+	quickTimes(t)
+	path, dir := program(t, "", `[ -e $DIR/copied ] && exec cat
+echo $$ >> $DIR/pids
+sleep 1.5
+echo x > $DIR/copied`)
+	_, addr, _ := serving(t, path, nil)
+	c := dial(t, addr, "")
+	eventually(t, "the program", func() bool { return len(pids(dir)) == 1 })
+	c.Close()
+	time.Sleep(50 * time.Millisecond)
+	has(t, dial(t, addr, ""), "back again")
+	if n := len(pids(dir)); n != 1 {
+		t.Errorf("the copy was begun %d times", n)
+	}
+
+	path, dir = program(t, "", "echo $$ >> $DIR/pids\nexec sleep 300")
+	_, addr, stop := serving(t, path, nil)
+	dial(t, addr, "").Close()
+	eventually(t, "the program", func() bool { return len(pids(dir)) == 1 })
+	began := time.Now()
+	stop()
+	if took := time.Since(began); took > 5*time.Second || running(pids(dir)[0]) {
+		t.Errorf("turned off, it took %v; running %v", took, running(pids(dir)[0]))
+	}
+}
+
+// A program that never says a thing to a client that has is ended, and said; one nobody has said anything
+// to is not.
+func TestAProgramThatSaysNothing(t *testing.T) {
+	quickTimes(t)
+	firstWithin = 400 * time.Millisecond
+	path, dir := program(t, "", "echo $$ >> $DIR/pids\ncat > /dev/null")
+	s, addr, _ := serving(t, path, nil)
+	c := dial(t, addr, "")
+	eventually(t, "the program", func() bool { return len(pids(dir)) == 1 })
+	time.Sleep(2 * firstWithin)
+	if busy, p := s.status(); !busy || p != "" {
+		t.Fatalf("nothing asked: busy %v, %q", busy, p)
+	}
+	if _, err := io.WriteString(c, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, c)
+	eventually(t, "what is wrong", func() bool { _, p := s.status(); return p == saySlow })
+}
+
+// What techo5-rcp says before it gives up is what is shown, for the codes that come with a sentence.
+func TestTheProgramsOwnSentence(t *testing.T) {
+	quickTimes(t)
+	for run, want := range map[string]string{
+		"echo 'techo5-rcp: the radio is in use' >&2; exit 5":            "The radio is in use.",
+		"echo first >&2; echo 'techo5-rcp: it may be full' >&2; exit 1": "It may be full.",
+		"exit 5":                                  sayInUse,
+		"echo 'techo5-rcp: ' >&2; exit 3":         sayMissing,
+		"echo 'techo5-rcp: usage' >&2; exit 2":    sayCheck,
+		"echo 'something of its own' >&2; exit 1": sayCheck,
+	} {
+		path, _ := program(t, run, "")
+		if got, _ := check(context.Background(), path); got != want {
+			t.Errorf("%s: said %q, want %q", run, got, want)
+		}
+	}
+	path, _ := program(t, "echo \"techo5-rcp: $(printf '%0400d' 0 | tr 0 z)\" >&2; exit 4", "")
+	if got, _ := check(context.Background(), path); len(got) > 255 {
+		t.Errorf("%d bytes for a state", len(got))
+	}
+}
+
+// Asked to stop, with its input closed, before it is killed.
 func TestStopAsksFirst(t *testing.T) {
 	quickTimes(t)
 	stopWithin = 10 * time.Second

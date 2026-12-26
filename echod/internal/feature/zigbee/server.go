@@ -24,8 +24,8 @@ import (
 // add-ons on one machine, which have one address, do not take the radio from each other by turns. One
 // client waits at a time; the rest are closed.
 
-// How long a program that stops by itself soon after it starts (within quickly) is left alone: firstWait,
-// twice as long each time, up to mostWait. Variables, for tests.
+// How long a program that stops by itself soon after it starts (within quickly), or having said nothing, is
+// left alone: firstWait, twice as long each time, up to mostWait. Variables, for tests.
 var (
 	quickly   = 10 * time.Second
 	firstWait = 5 * time.Second
@@ -155,9 +155,11 @@ func (s *server) wait(ctx context.Context, wg *sync.WaitGroup, c *net.TCPConn, f
 	there := false
 	select {
 	case there = <-answer:
-		if !there {
+		if !there && !left(was.conn) {
 			slog.Info("zigbee: the client that had the radio no longer answers", "from", was.from)
 			was.end()
+		}
+		if !there {
 			<-was.done // relay bounds it
 		}
 	case <-was.done:
@@ -179,6 +181,13 @@ func (s *server) wait(ctx context.Context, wg *sync.WaitGroup, c *net.TCPConn, f
 	default:
 		s.start(ctx, wg, c, from)
 	}
+}
+
+// left is whether relay has closed c already: its program is ending, and is not to be hurried by the client
+// that has come back, for it may still be copying the radio's files.
+func left(c *net.TCPConn) bool {
+	raw, err := c.SyscallConn()
+	return err != nil || raw.Control(func(uintptr) {}) != nil
 }
 
 // start gives c the radio; s.mu is held and nobody has it.
@@ -216,7 +225,7 @@ func (s *server) ended(n *session, e ending) {
 	s.mu.Lock()
 	s.now, s.problem = nil, ""
 	switch {
-	case e.program && e.ran < quickly:
+	case e.program && (e.silent || e.ran < quickly):
 		s.quick++
 		pause := mostWait
 		if s.quick < 16 {
@@ -229,7 +238,7 @@ func (s *server) ended(n *session, e ending) {
 		args = append(args, "nobody_served_for", pause)
 	default:
 		// A client that hangs up at once says nothing about the program: only a good run clears the count.
-		if e.ran >= quickly {
+		if e.ran >= quickly && !e.silent {
 			s.quick = 0
 		}
 	}

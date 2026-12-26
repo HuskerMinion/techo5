@@ -11,8 +11,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 )
@@ -23,9 +26,14 @@ const programPath = "/usr/local/sbin/techo5-rcp"
 
 // What techo5-rcp exits with, besides 0.
 const (
+	exitOther   = 1 // something else; ot-rcp's own failures too
 	exitMissing = 3 // files it needs are not on this unit
 	exitDriver  = 4 // the radio's driver will not load
+	exitInUse   = 5 // something else has the radio
 )
+
+// saysBefore is what techo5-rcp begins its one plain sentence with, the last line it says.
+const saysBefore = "techo5-rcp: "
 
 // What is wrong, in the words Home Assistant and the setup page show.
 const (
@@ -36,6 +44,8 @@ const (
 	saySlow      = "The radio did not answer in time."
 	sayQuick     = "The radio stops as soon as it starts. It is tried again when Home Assistant connects."
 	sayStuck     = "The radio does not stop. Restart the device."
+	sayInUse     = "Something else on this device is using the radio."
+	sayShut      = "The device's firewall did not let Home Assistant in to the radio."
 	sayPort      = "Port 6638 is in use by something else on this device."
 )
 
@@ -43,10 +53,17 @@ const (
 var (
 	checkWithin = 30 * time.Second // loading the driver takes a moment
 
-	// stopWithin is how long the program has to end once it is asked to (SIGTERM), and killWithin how long
-	// the kernel has to end it after that (SIGKILL): one stuck in the driver may never go.
-	stopWithin = 3 * time.Second
-	killWithin = 5 * time.Second
+	// closeWithin is how long the program has to end by itself once its input is closed, stopWithin how long
+	// once it is asked to (SIGTERM), and killWithin how long the kernel has to end it after that (SIGKILL):
+	// one stuck in the driver may never go.
+	closeWithin = 2500 * time.Millisecond
+	stopWithin  = 2 * time.Second
+	killWithin  = 5 * time.Second
+
+	// firstWithin is how long the program may take before it says anything. The first run ever copies the
+	// radio's files out of the unit's Fire OS, which may take half a minute; a client that gives up during it does not
+	// have the copy stopped, or it would be begun again for ever.
+	firstWithin = time.Minute
 
 	// drainWithin is how long what a program said last has to reach the client once it has stopped.
 	drainWithin = time.Second
@@ -81,7 +98,7 @@ func check(ctx context.Context, path string) (problem, detail string) {
 		if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 			return "", ""
 		}
-		return exitProblem(cmd, sayCheck), err.Error() + ": " + said.String()
+		return exitProblem(cmd, said, sayCheck), err.Error() + ": " + said.String()
 	case <-ctx.Done():
 	case <-limit.C:
 		problem = saySlow
@@ -102,22 +119,42 @@ func startProblem(err error) string {
 	return sayCheck
 }
 
-// exitProblem is what a program that has ended says is wrong by its exit code; otherwise is for the rest.
-func exitProblem(cmd *exec.Cmd, otherwise string) string {
-	if cmd.ProcessState != nil {
-		switch cmd.ProcessState.ExitCode() {
-		case exitMissing:
-			return sayMissing
-		case exitDriver:
-			return sayDriver
-		}
+// exitProblem is what a program that has ended says is wrong: techo5-rcp's own sentence for the exit codes
+// that come with one, ours if it said none. otherwise is for the rest.
+func exitProblem(cmd *exec.Cmd, said *tail, otherwise string) string {
+	if cmd.ProcessState == nil {
+		return otherwise
 	}
-	return otherwise
+	ours := otherwise
+	switch cmd.ProcessState.ExitCode() {
+	case exitMissing:
+		ours = sayMissing
+	case exitDriver:
+		ours = sayDriver
+	case exitInUse:
+		ours = sayInUse
+	case exitOther:
+	default:
+		return otherwise
+	}
+	s, ok := strings.CutPrefix(said.String(), saysBefore)
+	if s = strings.TrimSpace(s); !ok || s == "" {
+		return ours
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	s = string(unicode.ToUpper(r)) + s[n:]
+	if len(s) > 200 { // a state in Home Assistant holds 255
+		s = strings.ToValidUTF8(s[:200], "") + "…"
+	} else if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
 }
 
 // ending is how a client's turn at the radio went.
 type ending struct {
 	program bool          // the program ended it, not the client or the switch
+	silent  bool          // the program never said anything
 	ran     time.Duration // how long the program ran before anything ended
 	problem string        // what the program's exit says is wrong, if it does
 	detail  string        // for the log
@@ -127,7 +164,9 @@ type ending struct {
 
 // relay runs the program for conn and copies bytes both ways, unchanged and unread, until the client or
 // the program ends or ctx does. Then both are ended: the connection and the program's standard input are
-// closed and the program is asked to stop, and killed if it does not. conn is closed when it returns.
+// closed, which a sound program ends on; one that does not is asked to stop, and then killed. The process
+// started is the program itself all along (techo5-rcp becomes ot-rcp), so that is the one to signal. conn is
+// closed when it returns.
 func relay(ctx context.Context, conn net.Conn, path string) ending {
 	defer conn.Close()
 	cmd, said := command(path, "run")
@@ -146,12 +185,13 @@ func relay(ctx context.Context, conn net.Conn, path string) ending {
 
 	// Each way says who ended it: the program, or the client.
 	toProgram, toClient := make(chan bool, 1), make(chan bool, 1)
+	asked, answered := newMark(in), newMark(conn)
 	go func() {
-		_, err := io.Copy(in, conn)
+		_, err := io.Copy(asked, conn)
 		toProgram <- errors.Is(err, syscall.EPIPE)
 	}()
 	go func() {
-		_, err := io.Copy(conn, out)
+		_, err := io.Copy(answered, out)
 		toClient <- err == nil // the program closed its output; any error is the client's end
 	}()
 
@@ -167,25 +207,39 @@ func relay(ctx context.Context, conn net.Conn, path string) ending {
 			case <-time.After(drainWithin):
 			}
 		}
-	case <-ctx.Done():
+	case <-mute(ctx, asked, answered):
+		// The client has said something, and nothing at all came back.
+		if ctx.Err() == nil {
+			e.program, e.problem = true, saySlow
+		}
 	}
 	e.ran = time.Since(started)
+	e.silent = !answered.is()
 	_ = conn.Close()
 	_ = in.Close()
 
 	e.reaped = make(chan struct{})
 	waited := make(chan error, 1)
-	if e.program {
-		// It may be on its way out by itself, with an exit code that says why: a moment for that first.
-		go wait(cmd, waited, e.reaped)
-		if gone(e.reaped, 200*time.Millisecond) {
-			return e.told(cmd, <-waited, said)
-		}
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-	} else {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		go wait(cmd, waited, e.reaped)
+	go wait(cmd, waited, e.reaped)
+	byItself := closeWithin
+	if e.silent && !e.program {
+		byItself = max(byItself, firstWithin-e.ran) // the files may still be being copied
 	}
+	ended := gone(e.reaped, closeWithin)
+	if !ended && byItself > closeWithin {
+		t := time.NewTimer(byItself - closeWithin)
+		select {
+		case <-e.reaped:
+			ended = true
+		case <-t.C:
+		case <-ctx.Done(): // turned off: no waiting for that
+		}
+		t.Stop()
+	}
+	if ended {
+		return e.told(cmd, <-waited, said)
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
 	if !gone(e.reaped, stopWithin) {
 		killGroup(cmd)
 		if !gone(e.reaped, killWithin) {
@@ -194,6 +248,50 @@ func relay(ctx context.Context, conn net.Conn, path string) ending {
 		}
 	}
 	return e.told(cmd, <-waited, said)
+}
+
+// mark is a writer that knows whether anything was written, and when that began. What it was is not kept.
+type mark struct {
+	w     io.Writer
+	first atomic.Int64 // when, since began; 0 for not yet
+	began time.Time
+}
+
+func newMark(w io.Writer) *mark { return &mark{w: w, began: time.Now()} }
+
+func (m *mark) Write(p []byte) (int, error) {
+	if m.first.Load() == 0 && len(p) > 0 {
+		m.first.Store(int64(max(1, time.Since(m.began))))
+	}
+	return m.w.Write(p)
+}
+
+func (m *mark) is() bool { return m.first.Load() != 0 }
+
+// mute closes what it answers when ctx ends, or when firstWithin has passed since the client first said
+// something and the program has not said a thing.
+func mute(ctx context.Context, asked, answered *mark) <-chan struct{} {
+	out := make(chan struct{})
+	go func() {
+		defer close(out)
+		tick := time.NewTicker(max(firstWithin/40, time.Millisecond))
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			if answered.is() {
+				<-ctx.Done()
+				return
+			}
+			if at := asked.first.Load(); at != 0 && time.Since(asked.began)-time.Duration(at) > firstWithin {
+				return
+			}
+		}
+	}()
+	return out
 }
 
 // wait takes the program's end, and whatever it started and left behind with it.
@@ -220,7 +318,9 @@ func (e ending) told(cmd *exec.Cmd, err error, said *tail) ending {
 	if !e.program {
 		return e
 	}
-	e.problem = exitProblem(cmd, "")
+	if e.problem == "" {
+		e.problem = exitProblem(cmd, said, "")
+	}
 	if err != nil {
 		e.detail = err.Error()
 	}

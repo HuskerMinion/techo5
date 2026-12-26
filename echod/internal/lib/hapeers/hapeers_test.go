@@ -3,6 +3,7 @@ package hapeers
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 )
@@ -63,6 +64,28 @@ func TestAddressForms(t *testing.T) {
 	s.Joined(&net.UnixAddr{Name: "x"})()
 	if s.Known(netip.Addr{}, time.Hour) {
 		t.Error("no address at all is known")
+	}
+}
+
+func TestListAndChanged(t *testing.T) {
+	now := time.Now()
+	s := &Set{now: func() time.Time { return now }}
+	changed := 0
+	s.Changed.Listen(func(struct{}) { changed++; s.List(0) }) // a listener may ask
+	left := s.Joined(tcp("198.51.100.8"))
+	s.Joined(tcp("198.51.100.7"))
+	a, b := netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.8")
+	if got := s.List(0); !slices.Equal(got, []netip.Addr{a, b}) {
+		t.Errorf("listed %v", got)
+	}
+	left()
+	now = now.Add(time.Minute)
+	if got := s.List(time.Second); !slices.Equal(got, []netip.Addr{a}) {
+		t.Errorf("past the grace, listed %v", got)
+	}
+	s.Forget()
+	if changed != 4 || len(s.List(time.Hour)) != 0 {
+		t.Errorf("changed %d times, want 4; listed %v", changed, s.List(time.Hour))
 	}
 }
 

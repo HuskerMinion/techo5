@@ -12,8 +12,9 @@
 //     (lib/hapeers), and for grace after the last one ended;
 //   - one more address, if somebody gave one on the setup page.
 //
-// Everything else is closed at once. The device's firewall lets the port in on Wi-Fi only (techo5-dot,
-// techo5-firewall). It is off on a new device, and off, nothing listens and nothing runs.
+// Everything else is closed at once, and the device's firewall lets nobody else as far as that (door.go). It
+// is off on a new device, and off, nothing listens and nothing runs. The radio's driver, loaded when it is
+// first turned on, stays loaded until the device restarts.
 //
 // The package builds everywhere, so that its tests run with every build's; it is in the Echo 4th gen's
 // daemon alone (component/all, all_laser.go).
@@ -25,6 +26,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -75,10 +77,14 @@ type Feature struct {
 
 	wake chan struct{}
 
+	doors    doors         // the firewall's rules; whoever serves has it, and Run in between
+	doorWake chan struct{} // who may connect has changed
+
 	mu       sync.Mutex
 	turn     int    // moves on when the radio is to be started afresh: turned off, or on again after a problem
 	checking bool   // the program is being asked whether the radio can run
 	problem  string // why the port is not open though the switch is on
+	shut     bool   // the firewall did not take a rule
 }
 
 var (
@@ -95,7 +101,7 @@ func Get() *Feature {
 }
 
 func build(path string, listen func() (net.Listener, error)) *Feature {
-	f := &Feature{path: path, listen: listen, srv: newServer(path), wake: make(chan struct{}, 1)}
+	f := &Feature{path: path, listen: listen, srv: newServer(path), wake: make(chan struct{}, 1), doorWake: make(chan struct{}, 1)}
 	f.on = &esphome.Switch{
 		Base: esphome.Base{ObjectID: "zigbee_thread_radio", Name: "Zigbee and Thread radio", Icon: "mdi:zigbee",
 			Category: esphome.CategoryConfig},
@@ -120,6 +126,15 @@ func allowed(ip netip.Addr) bool {
 		return false
 	}
 	return ip == config.Get().Zigbee.Allowed() || hapeers.Default.Known(ip, grace)
+}
+
+// addresses is every address allowed says yes to, for the firewall.
+func addresses() []netip.Addr {
+	out := hapeers.Default.List(grace)
+	if a := config.Get().Zigbee.Allowed(); a.IsValid() && !slices.Contains(out, a) {
+		out = append(out, a)
+	}
+	return out
 }
 
 func (f *Feature) Name() string { return "zigbee and thread radio" }
@@ -150,6 +165,7 @@ func (f *Feature) SetAddress(address string) error {
 		return err
 	}
 	f.srv.drop()
+	f.pokeDoors()
 	return nil
 }
 
@@ -169,6 +185,8 @@ func (f *Feature) State() string {
 		return stateInUse
 	case trouble != "":
 		return trouble
+	case f.shut:
+		return sayShut
 	}
 	return stateWaiting
 }
@@ -180,10 +198,22 @@ func (f *Feature) poke() {
 	}
 }
 
+func (f *Feature) pokeDoors() {
+	select {
+	case f.doorWake <- struct{}{}:
+	default:
+	}
+}
+
 // Run has the radio served while the switch is on, and tells Home Assistant how it stands.
 func (f *Feature) Run(ctx context.Context) error {
 	// A key thrown away takes the Home Assistant that had it off the radio too.
 	defer hapeers.Default.Forgotten.Listen(func(struct{}) { f.srv.drop() })()
+	defer hapeers.Default.Changed.Listen(func(struct{}) { f.pokeDoors() })()
+
+	// Whatever a daemon that was killed left open, whether the radio is to be on now or not.
+	f.doors.leftovers()
+	f.doors.set(nil)
 
 	var now *spell
 	defer func() { now.end() }()
@@ -246,6 +276,38 @@ func (f *Feature) is(checking bool, problem string) {
 	f.poke()
 }
 
+// keepDoors has the firewall let in whoever may use the radio until ctx ends. What it answers waits for the
+// last rule to be gone.
+func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer f.doors.set(nil)
+		tick := time.NewTicker(doorsAgain)
+		defer tick.Stop()
+		for {
+			shut := !f.doors.set(addresses())
+			f.mu.Lock()
+			news := shut != f.shut
+			f.shut = shut
+			f.mu.Unlock()
+			if news {
+				if shut {
+					slog.Error("zigbee: the firewall did not let an address in")
+				}
+				f.poke()
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-f.doorWake:
+			case <-tick.C:
+			}
+		}
+	}()
+	return func() { <-done }
+}
+
 // serve checks the radio, opens the port and takes clients until ctx ends. A radio that fails the check is
 // not tried again by itself: what it lacks does not come by waiting. Turning the switch off and on does.
 func (f *Feature) serve(ctx context.Context) {
@@ -259,6 +321,7 @@ func (f *Feature) serve(ctx context.Context) {
 		f.is(false, problem)
 		return
 	}
+	defer f.keepDoors(ctx)()
 	for ctx.Err() == nil {
 		ln, err := f.listen()
 		if err != nil {
