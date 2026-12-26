@@ -1237,7 +1237,7 @@ t5_bt_up() {
 	if [ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]; then
 		t5_bt_native || return 1
 	else
-		if [ "${BT_STACK:-}" = modules ] && [ -e "$mod" ]; then t5_bt_guard || return 1; fi
+		if [ "${BT_STACK:-}" = modules ]; then t5_bt_guard || return 1; fi
 		t5_bt_bridge "$mod" "$logdir" || return 1
 	fi
 	t5_bt_stack "$logdir"
@@ -1245,21 +1245,35 @@ t5_bt_up() {
 
 # A guard for Bluetooth modules built for a stock kernel (BT_STACK=modules): one that takes the kernel down
 # as it loads would do it again at every start, with nobody able to reach the unit for long. So a marker goes
-# on userdata before the first module, and comes off once the daemon has run T5_BT_SETTLE seconds in one
-# go. A start that finds the marker of an earlier one goes without Bluetooth, and takes the marker off the
-# same way: the start after that tries again. So a crash costs one restart, never a loop, and a power cut
-# in those first minutes costs Bluetooth for one start. A marker that cannot be kept (no disk behind it, not
-# writable) means no Bluetooth either. Removing it by hand and restarting tries at once.
+# on userdata right before the first module (t5_bt_guard_set), and comes off once the daemon has run
+# T5_BT_SETTLE seconds in one go. A start that finds the marker of an earlier one goes without Bluetooth, and
+# takes the marker off the same way: the start after that tries again. So a crash costs one restart, never a
+# loop, and a power cut in those first minutes costs Bluetooth for one start; a restart on purpose takes the
+# marker off itself (shutdown.sh). A marker that cannot be kept (no disk behind it, not writable) means no
+# Bluetooth either. Removing it by hand and restarting tries at once.
+#
+# t5_bt_guard looks for an earlier start's marker, before anything else about Bluetooth.
 t5_bt_guard() {
-	_t5_gd=${T5_BT_GUARD_DIR:-/data/techo5-linux}
-	_t5_gm=$_t5_gd/bluetooth-loading
+	_t5_gm=${T5_BT_GUARD_DIR:-/data/techo5-linux}/bluetooth-loading
+	[ -e "$_t5_gm" ] || [ -L "$_t5_gm" ] || return 0
+	t5_bt_guard_ours && return 0
+	log "bt: the last start did not get past loading Bluetooth ($_t5_gm); this one goes without it"
+	t5_bt_guard_clear "$_t5_gm" &
+	return 1
+}
+
+# t5_bt_guard_ours: the marker is there and this very start's.
+t5_bt_guard_ours() {
+	_t5_gm=${T5_BT_GUARD_DIR:-/data/techo5-linux}/bluetooth-loading
 	_t5_gb=$(cat "${T5_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
-	if [ -e "$_t5_gm" ] || [ -L "$_t5_gm" ]; then
-		[ -n "$_t5_gb" ] && [ "$(cat "$_t5_gm" 2>/dev/null)" = "$_t5_gb" ] && return 0 # this very start's
-		log "bt: the last start did not get past loading Bluetooth ($_t5_gm); this one goes without it"
-		t5_bt_guard_clear "$_t5_gm" &
-		return 1
-	fi
+	[ -n "$_t5_gb" ] && [ "$(cat "$_t5_gm" 2>/dev/null)" = "$_t5_gb" ]
+}
+
+# t5_bt_guard_set: writes this start's marker, once. For right before an insmod, so that a unit that never
+# loads a module never gets one.
+t5_bt_guard_set() {
+	_t5_gd=${T5_BT_GUARD_DIR:-/data/techo5-linux}
+	t5_bt_guard_ours && return 0
 	[ -n "$_t5_gb" ] || { log "bt: no boot id for the guard; Bluetooth not loaded"; return 1; }
 	# On a disk: without userdata /data is a tmpfs, which forgets the marker with the crash.
 	case $(df -P "$_t5_gd" 2>/dev/null | awk 'NR == 2 { print $1 }') in
@@ -1304,6 +1318,7 @@ t5_bt_stack_modules() {
 	ip link show wlan0 >/dev/null 2>&1 || { log "bt: no wlan0, so no Wi-Fi firmware running; Bluetooth not loaded"; return 1; }
 	for m in bluetooth hci_vhci rfcomm; do
 		grep -q "^$m " "${T5_PROC_MODULES:-/proc/modules}" && continue
+		t5_bt_guard_set || return 1
 		insmod "$d/$m.ko" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod $m.ko failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
 	done
 	mdev -s
@@ -1333,6 +1348,7 @@ t5_bt_bridge() {
 		[ -e "$BT_UART" ] || { log "bt: no $BT_UART"; return 1; }
 	elif [ ! -e /dev/stpbt ]; then
 		[ -e "$mod" ] || { log "bt: driver not found at $mod"; return 1; }
+		if [ "${BT_STACK:-}" = modules ]; then t5_bt_guard_set || return 1; fi
 		insmod "$mod" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
 		n=0; while [ $n -lt 10 ] && [ ! -e /dev/stpbt ]; do sleep 1; n=$((n+1)); done
 		[ -e /dev/stpbt ] || { log "bt: driver loaded but no /dev/stpbt"; return 1; }
