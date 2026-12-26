@@ -8,6 +8,7 @@ package i2c
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -17,7 +18,22 @@ const (
 	// device. ioctlSlaveForce claims it anyway.
 	ioctlSlave      = 0x0703
 	ioctlSlaveForce = 0x0706
+
+	// ioctlTransfer runs several messages without letting another transfer in between.
+	ioctlTransfer = 0x0707
+	flagRead      = 1
 )
+
+// message and transfer are the kernel's struct i2c_msg and i2c_rdwr_ioctl_data (linux/i2c-dev.h).
+type message struct {
+	addr, flags, length uint16
+	buf                 *byte
+}
+
+type transfer struct {
+	messages *message
+	count    uint32
+}
 
 // Bus is an open I2C adapter bound to one slave address.
 type Bus struct {
@@ -58,6 +74,23 @@ func (b *Bus) ReadReg(reg uint8) (uint8, error) {
 	return buf[0], nil
 }
 
+// ReadRegShared is ReadReg for a chip that a kernel driver uses at the same time: with the index and the read
+// in one transfer, the driver cannot select another register in between.
+func (b *Bus) ReadRegShared(reg uint8) (uint8, error) {
+	index, value := []byte{reg}, []byte{0}
+	messages := []message{
+		{addr: uint16(b.addr), length: 1, buf: &index[0]},
+		{addr: uint16(b.addr), flags: flagRead, length: 1, buf: &value[0]},
+	}
+	request := transfer{messages: &messages[0], count: uint32(len(messages))}
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, b.f.Fd(), ioctlTransfer, uintptr(unsafe.Pointer(&request)))
+	runtime.KeepAlive(b.f)
+	if errno != 0 {
+		return 0, fmt.Errorf("read register 0x%02x of 0x%02x: %w", reg, b.addr, errno)
+	}
+	return value[0], nil
+}
+
 // WriteReg writes one 8-bit register.
 func (b *Bus) WriteReg(reg, val uint8) error {
 	_, err := b.f.Write([]byte{reg, val})
@@ -80,5 +113,3 @@ func (b *Bus) Dump(first, last uint8) ([]uint8, error) {
 	}
 	return out, nil
 }
-
-var _ = unsafe.Pointer(nil)

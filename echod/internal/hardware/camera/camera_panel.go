@@ -132,6 +132,14 @@ func Available() bool {
 	return err == nil
 }
 
+// HeldOff is that the owner turned the camera off, "" when it is on.
+func HeldOff() string {
+	if !enabled() {
+		return "off"
+	}
+	return ""
+}
+
 func enabled() bool { return config.Get().CamStream.On }
 
 func (c *Camera) Acquire() (func(), error) {
@@ -175,6 +183,9 @@ func (c *Camera) SetSlowEvery(time.Duration)   {}
 func SetGestureExposure(bool)                  {}
 func (c *Camera) Unwedge()                     {}
 func (c *Camera) Wedged() error                { return nil }
+
+// Close has nothing to do: the sensor is Android's, and the app lets go of it as the connection ends.
+func (c *Camera) Close(time.Duration) {}
 
 func (c *Camera) release() {
 	c.mu.Lock()

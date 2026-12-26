@@ -320,8 +320,10 @@ func TestTheAddonFormsComeBackToTheCard(t *testing.T) {
 func TestMoreAsksHomeAssistant(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Screen().Language("de")
-	got := moreWords([]string{"reading light.kitchen from Home Assistant", "the Home Assistant action light.turn_on"})
-	want := []string{"das Lesen von light.kitchen aus Home Assistant", "die Home-Assistant-Aktion light.turn_on"}
+	got := moreWords([]string{"reading light.kitchen from Home Assistant", "the Home Assistant action light.turn_on",
+		"the assistant running look", "what it sends out: Pictures to Example AI"})
+	want := []string{"das Lesen von light.kitchen aus Home Assistant", "die Home-Assistant-Aktion light.turn_on",
+		"dass der Sprachassistent den Befehl look ausführt", "was es nach außen sendet, in den Worten des Autors: Pictures to Example AI"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("moreWords = %q, want %q", got, want)
 	}

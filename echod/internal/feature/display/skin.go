@@ -117,11 +117,11 @@ func setSkin(s *esphome.Select, c skinChoice) {
 }
 
 // setSkinNamed saves the choice labeled label, found in one reading of the list (an add-on's skins
-// can change it between two), and whether there was one. Home Assistant, the setup page and the
-// settings sheet's picker all choose by the label they showed.
+// can change it between two), and whether there was one. Home Assistant and the setup page choose by
+// the English label, the settings sheet's picker by the one it drew, in the screen's language (#1229).
 func setSkinNamed(s *esphome.Select, label string) bool {
 	for _, c := range skinList() {
-		if c.label == label {
+		if c.label == label || optionLabel(c.label) == label {
 			setSkin(s, c)
 			return true
 		}

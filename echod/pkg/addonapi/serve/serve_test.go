@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,9 +32,11 @@ type fakeDevice struct {
 	fired     []string
 	entities  map[string]any
 	media     []string
-	settings  map[string]any
-	status    addonapi.MediaState
-	plays     int
+
+	nowPlaying []addonapi.NowPlaying
+	settings   map[string]any
+	status     addonapi.MediaState
+	plays      int
 
 	failEntity error
 	timerDelay time.Duration
@@ -139,6 +142,13 @@ func (d *fakeDevice) Media(id, op string, p addonapi.MediaPlay) (string, error) 
 	d.status = addonapi.MediaState{Media: media, Kind: p.Kind, State: addonapi.MediaBuffering}
 	return media, nil
 }
+func (d *fakeDevice) NowPlaying(id string, n addonapi.NowPlaying) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nowPlaying = append(d.nowPlaying, n)
+	return nil
+}
+
 func (d *fakeDevice) MediaStatus(string) addonapi.MediaState {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -933,6 +943,76 @@ func TestCommand(t *testing.T) {
 	// An answer past the limit is refused to the add-on, and the command times out.
 	if err := c.ReplyCommand(ctx(t), 99, true, "x"); code(err) != addonapi.CodeBadRequest {
 		t.Errorf("a reply to no call: %v", err)
+	}
+}
+
+// The assistant calls only the commands it is given, one at a time; a long answer is cut, not refused; and
+// the add-on may bring its page up after one, never hold the screen.
+func TestAssistantCommand(t *testing.T) {
+	r := newRig(t, func(dir string) Grant {
+		g := everything(dir)
+		g.Caps, g.Assistant = append(slices.Clone(g.Caps), addonapi.CapAssistant), []string{"next"}
+		return g
+	})
+	c := r.dial()
+	calls := make(chan addonapi.CommandEvent, 4)
+	go func() {
+		for ev := range c.Events() {
+			var ce addonapi.CommandEvent
+			if ev.Event == addonapi.EventCommand && ev.Decode(&ce) == nil {
+				calls <- ce
+			}
+		}
+	}()
+	if _, err := r.s.Assistant(ctx(t), "meals", "step", map[string]any{"to": "3"}); code(err) != addonapi.CodeDenied {
+		t.Errorf("a command it is not given: %v", err)
+	}
+	if _, err := r.s.Assistant(ctx(t), "other", "next", nil); code(err) != addonapi.CodeUnavailable {
+		t.Errorf("an add-on not running: %v", err)
+	}
+	type answer struct {
+		text string
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		text, err := r.s.Assistant(ctx(t), "meals", "next", nil)
+		done <- answer{text, err}
+	}()
+	ce := <-calls
+	if ce.From != addonapi.FromAssistant || ce.Call == 0 {
+		t.Errorf("called with %+v", ce)
+	}
+	if _, err := r.s.Assistant(ctx(t), "meals", "next", nil); code(err) != addonapi.CodeBusy {
+		t.Errorf("a second call before the first was answered: %v", err)
+	}
+	if err := c.ReplyCommand(ctx(t), ce.Call, true, strings.Repeat("é", 3000)); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-done; a.err != nil || a.text != strings.Repeat("é", addonapi.MaxAssistantAnswer/2) {
+		t.Errorf("a long answer: %d bytes, %v", len(a.text), a.err)
+	}
+	r.s.mu.Lock()
+	sc := &r.s.addons["meals"].screen
+	opens, holds := sc.askedOpen(r.s.Now(), false), sc.homeAskedOpen(r.s.Now(), false)
+	r.s.mu.Unlock()
+	if !opens || holds {
+		t.Errorf("after it the add-on may open its page %v, hold the screen %v", opens, holds)
+	}
+
+	// Home Assistant's own calls are held to MaxAnswer as before.
+	go func() {
+		short, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		text, err := r.s.Command(short, "meals", "next", nil, "action", true)
+		done <- answer{text, err}
+	}()
+	ce = <-calls
+	if err := c.ReplyCommand(ctx(t), ce.Call, true, strings.Repeat("e", 3000)); code(err) != addonapi.CodeTooLarge {
+		t.Errorf("a long answer to Home Assistant: %v", err)
+	}
+	if a := <-done; code(a.err) != addonapi.CodeUnavailable {
+		t.Errorf("Home Assistant was answered %+v", a)
 	}
 }
 

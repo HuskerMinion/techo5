@@ -132,6 +132,109 @@ func TestMonthDayAndWeekday(t *testing.T) {
 	}
 }
 
+// BYSETPOS picks from the days the rest of a rule names, which is how Outlook and Nextcloud write the
+// second Tuesday of a month or its last weekday: COUNT counts only the days picked, and a rule that
+// picks none still ends.
+func TestBySetPos(t *testing.T) {
+	ics := cal(
+		ev("UID:t", "SUMMARY:Second Tuesday", "DTSTART:20260113T190000", "RRULE:FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2"),
+		ev("UID:p", "SUMMARY:Payday", "DTSTART:20260130T090000", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4"),
+		ev("UID:b", "SUMMARY:First and last", "DTSTART:20260102T090000", "RRULE:FREQ=MONTHLY;BYDAY=FR;BYSETPOS=1,-1;COUNT=4"),
+		ev("UID:y", "SUMMARY:Year", "DTSTART:20250105T090000", "RRULE:FREQ=YEARLY;BYMONTH=1,3;BYDAY=SU;BYSETPOS=-1"),
+		ev("UID:w", "SUMMARY:Week", "DTSTART:20260107T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=2;COUNT=3"),
+		ev("UID:n", "SUMMARY:Never", "DTSTART:20260107T090000", "RRULE:FREQ=WEEKLY;BYDAY=WE;BYSETPOS=2"),
+		ev("UID:a", "SUMMARY:All day", "DTSTART;VALUE=DATE:20260118", "EXDATE;VALUE=DATE:20260215", "RRULE:FREQ=MONTHLY;BYDAY=SU;BYSETPOS=3;COUNT=4"),
+	)
+	got := events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Second Tuesday", "01-13 02-10 03-10 04-14 05-12"},
+		{"Payday", "01-30 02-27 03-31 04-30"},
+		{"First and last", "01-02 01-30 02-06 02-27"},
+		{"Year", "03-29"},
+		{"Week", "01-07 01-14 01-21"},
+		{"Never", ""},
+		{"All day", "01-18 03-15 04-19"},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
+// A yearly rule that names no month takes its days from the whole year: 20MO is the twentieth Monday of
+// the year, as in RFC 5545's own example, and BYSETPOS counts over all twelve months.
+func TestYearlyWithoutMonth(t *testing.T) {
+	ics := cal(
+		ev("UID:n", "SUMMARY:20th Monday", "DTSTART:19970519T090000", "RRULE:FREQ=YEARLY;BYDAY=20MO"),
+		ev("UID:l", "SUMMARY:Last Sunday", "DTSTART:19971228T090000", "RRULE:FREQ=YEARLY;BYDAY=-1SU"),
+		ev("UID:p", "SUMMARY:100th weekday", "DTSTART:19970520T090000", "RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=100"),
+		ev("UID:m", "SUMMARY:Last 15th", "DTSTART:19971215T090000", "RRULE:FREQ=YEARLY;BYMONTHDAY=1,15;BYSETPOS=-1"),
+		ev("UID:f", "SUMMARY:Friday 13th", "DTSTART:19970613T090000", "RRULE:FREQ=YEARLY;BYDAY=FR;BYMONTHDAY=13"),
+		ev("UID:x", "SUMMARY:Never", "DTSTART:19970519T090000", "RRULE:FREQ=YEARLY;BYDAY=MO;BYSETPOS=54"),
+	)
+	got := events(t, ics, time.Date(1997, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2000, 1, 1, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("2006-01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"20th Monday", "1997-05-19 1998-05-18 1999-05-17"},
+		{"Last Sunday", "1997-12-28 1998-12-27 1999-12-26"},
+		{"100th weekday", "1997-05-20 1998-05-20 1999-05-20"},
+		{"Last 15th", "1997-12-15 1998-12-15 1999-12-15"},
+		{"Friday 13th", "1997-06-13 1998-02-13 1998-03-13 1998-11-13 1999-08-13"},
+		{"Never", ""},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
+// A day a rule names twice, as the 30th and the last of the month, is one day: it shows once, COUNT
+// counts it once and BYSETPOS gives it one place.
+func TestADayNamedTwiceIsOneDay(t *testing.T) {
+	ics := cal(
+		ev("UID:c", "SUMMARY:Count", "DTSTART:20260430T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=30,-1;COUNT=3"),
+		ev("UID:p", "SUMMARY:Last but one", "DTSTART:20260415T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=15,30,-1;BYSETPOS=-2;COUNT=2"),
+		ev("UID:w", "SUMMARY:Week", "DTSTART:20260406T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,MO,WE;COUNT=3"),
+	)
+	days := map[string][]string{}
+	for _, e := range events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)) {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Count", "04-30 05-30 05-31"},
+		{"Last but one", "04-15 05-30"},
+		{"Week", "04-06 04-08 04-13"},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
+// Weeks and days of the year are not read: such a rule stays in the month it starts in, and does not
+// spread over the whole year.
+func TestAWeekOfTheYearStaysInItsMonth(t *testing.T) {
+	for _, rule := range []string{"BYWEEKNO=20;BYDAY=MO", "BYYEARDAY=132;BYDAY=MO", "BYWEEKNO=20"} {
+		ics := cal(ev("UID:w", "SUMMARY:W", "DTSTART:20250512T090000", "RRULE:FREQ=YEARLY;"+rule))
+		got := events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local))
+		if len(got) == 0 {
+			t.Errorf("%s: nothing in 2026", rule)
+		}
+		for _, e := range got {
+			if e.Start.Month() != time.May {
+				t.Errorf("%s: %s", rule, e.Start.Format("2006-01-02"))
+			}
+		}
+	}
+}
+
 // A daily rule with BYDAY happens only on those days, as Thunderbird writes "every weekday": COUNT counts
 // only the days that happen, INTERVAL steps before the days are picked, and a rule none of whose
 // steps fall on its days still ends.
@@ -254,5 +357,62 @@ func TestDurationInTheRepeatedHour(t *testing.T) {
 	end := v.endFor(start)
 	if got := end.Sub(start); got != 30*time.Minute {
 		t.Errorf("end %v is %v after start %v, want 30m", end, got, start)
+	}
+}
+
+// A calendar comes from the network, so a rule made to be slow, or to overflow the 32-bit int of an
+// Echo, ends as soon as it is past the time asked for.
+func TestARuleMadeToBeSlow(t *testing.T) {
+	start := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC) // a Monday
+	to := time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC)
+	week := "MO,TU,WE,TH,FR,SA,SU"
+	for _, c := range []struct {
+		name, rule string
+		want       int
+	}{
+		{"one weekday many times", "FREQ=MONTHLY;COUNT=5;BYDAY=MO" + strings.Repeat(",MO", 100000), 5},
+		{"one month many times", "FREQ=YEARLY;COUNT=5;BYDAY=" + week + ";BYMONTH=1" + strings.Repeat(",1", 100000), 5},
+		{"one day many times", "FREQ=MONTHLY;COUNT=5;BYMONTHDAY=7" + strings.Repeat(",7", 100000), 5},
+		{"one position many times", "FREQ=YEARLY;COUNT=5;BYDAY=" + week + ";BYSETPOS=9" + strings.Repeat(",9", 100000), 5},
+		{"a year too far", "FREQ=YEARLY;INTERVAL=2147483647;BYDAY=" + week + ";BYSETPOS=5", 1},
+		{"a month too far", "FREQ=MONTHLY;INTERVAL=2147483647", 1},
+		{"a week too far", "FREQ=WEEKLY;INTERVAL=2147483647", 1},
+		{"a day too far", "FREQ=DAILY;INTERVAL=2147483647", 1},
+		{"more than an int", "FREQ=YEARLY;INTERVAL=99999999999999999999", 1},
+		{"no such weekday of a month", "FREQ=MONTHLY;BYDAY=99MO,-99MO", 0},
+		{"no such day of a month", "FREQ=MONTHLY;BYMONTHDAY=99,-99", 0},
+		{"no such position", "FREQ=MONTHLY;BYDAY=" + week + ";BYSETPOS=32,400,-400", 0},
+		{"never on a Tuesday", "FREQ=DAILY;INTERVAL=7;BYDAY=TU", 0},
+	} {
+		v := &vevent{start: start, rrule: c.rule}
+		began := time.Now()
+		if got := v.occurrences(to); len(got) != c.want {
+			t.Errorf("%s: %d occurrences, want %d", c.name, len(got), c.want)
+		}
+		if took := time.Since(began); took > 2*time.Second {
+			t.Errorf("%s: took %v", c.name, took)
+		}
+	}
+}
+
+// UNTIL is the last moment that still counts, also where it ends the walk before the time asked for.
+func TestUntilIsIncluded(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC)
+	for rule, want := range map[string]int{
+		"FREQ=DAILY;UNTIL=20260103T000000Z":         3,
+		"FREQ=WEEKLY;UNTIL=20260115T000000Z":        3,
+		"FREQ=MONTHLY;UNTIL=20260301T000000Z":       3,
+		"FREQ=YEARLY;UNTIL=20280101T000000Z":        3,
+		"FREQ=MONTHLY;UNTIL=20260228T235959Z":       2,
+		"FREQ=DAILY;UNTIL=20251231T000000Z":         0,
+		"FREQ=YEARLY;UNTIL=20500101T000000Z":        10,
+		"FREQ=MONTHLY;BYDAY=1TH;UNTIL=20260305":     3,
+		"FREQ=WEEKLY;BYDAY=TH;UNTIL=20260108T0000Z": 522,
+	} {
+		v := &vevent{start: start, rrule: rule}
+		if got := v.occurrences(to); len(got) != want {
+			t.Errorf("%s: %d occurrences, want %d: %v", rule, len(got), want, got[:min(len(got), 5)])
+		}
 	}
 }

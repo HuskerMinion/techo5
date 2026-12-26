@@ -490,15 +490,21 @@ func (c *Controller) Run(ctx context.Context) error {
 type held struct {
 	mu     sync.Mutex
 	long   bool
+	over   bool
 	timer  *time.Timer
 	longer *time.Timer
 	ticker *time.Ticker
 	done   chan struct{}
 }
 
-func (h *held) stop() {
+// end stops what the press still has running, and reports whether this call was the one that ended it.
+func (h *held) end() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.over {
+		return false
+	}
+	h.over = true
 
 	if h.timer != nil {
 		h.timer.Stop()
@@ -513,6 +519,7 @@ func (h *held) stop() {
 	if h.ticker != nil {
 		h.ticker.Stop()
 	}
+	return true
 }
 
 // Spend takes what is left of the button's current press: its repeats and hold are not reported while
@@ -617,8 +624,7 @@ func (c *Controller) watch(ctx context.Context, d *input.Device) error {
 	down := map[uint16]*held{}
 	defer func() {
 		for code, h := range down {
-			h.stop()
-			c.mark(codes[code], false)
+			c.abandon(codes[code], h)
 		}
 	}()
 
@@ -672,6 +678,28 @@ var boardGestures func(ctx context.Context, c *Controller) error
 // time they move: a slide switch where another device has a button. Nil on every Echo.
 var switchTaps map[uint16]Name
 
+// isUp, where a board sets it, reads from the hardware that a button is up, past the kernel's events. It is
+// false for a button that is down or cannot be read.
+var isUp func(Name) bool
+
+// releaseMissed is whether the button of a press that is due to become a hold is up already. The press is
+// then released here.
+func (c *Controller) releaseMissed(name Name, h *held) bool {
+	if isUp == nil || !isUp(name) {
+		return false
+	}
+	slog.Info("button already up: its release was missed", "button", name)
+	c.released(name, h)
+	return true
+}
+
+// abandon ends a press without an event.
+func (c *Controller) abandon(name Name, h *held) {
+	if h.end() {
+		c.mark(name, false)
+	}
+}
+
 // pressed starts tracking a button that has just gone down.
 func (c *Controller) pressed(name Name) *held {
 	c.mark(name, true)
@@ -695,17 +723,38 @@ func (c *Controller) pressed(name Name) *held {
 		}(h.done, h.ticker)
 	}
 
+	// Held while the timers are set: the first of them can end the press (releaseMissed), which stops both.
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.timer = time.AfterFunc(LongPress, func() {
+		if c.releaseMissed(name, h) {
+			return
+		}
+		// The release can have come while the level was read, and has then reported the tap.
 		h.mu.Lock()
-		h.long = true
+		over := h.over
+		h.long = !over
 		h.mu.Unlock()
+		if over {
+			return
+		}
 
 		// A repeating button keeps ramping until it is let go, and anything else may still reach a
 		// long hold, so nothing is stopped here: the timer has fired, and release stops the rest.
 		c.emit(name, Hold)
 	})
 	if longHoldAfter > 0 && !repeats(name) {
-		h.longer = time.AfterFunc(longHoldAfter, func() { c.emit(name, LongHold) })
+		h.longer = time.AfterFunc(longHoldAfter, func() {
+			if c.releaseMissed(name, h) {
+				return
+			}
+			h.mu.Lock()
+			over := h.over
+			h.mu.Unlock()
+			if !over {
+				c.emit(name, LongHold)
+			}
+		})
 	}
 	return h
 }
@@ -713,8 +762,10 @@ func (c *Controller) pressed(name Name) *held {
 // released finishes a button. A tap is reported here for anything that did not already report one on
 // the way down, and nothing is reported for a button that was held: the hold was the event.
 func (c *Controller) released(name Name, h *held) {
+	if !h.end() {
+		return
+	}
 	defer c.mark(name, false)
-	h.stop()
 
 	h.mu.Lock()
 	long := h.long

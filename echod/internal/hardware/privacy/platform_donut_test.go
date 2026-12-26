@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -193,4 +194,25 @@ func TestPlatformMuteSelectsGpioPrivacyOrMainlineLatch(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestFollowLatchHearsOnlyTheMuteSwitch(t *testing.T) {
+	events := []input.Event{
+		{Type: input.EvSw, Code: swMuteDevice, Value: 1},
+		{Type: input.EvSw, Code: swMuteDevice + 1, Value: 1},
+		{Type: input.EvKey, Code: swMuteDevice, Value: 1},
+		{Type: input.EvSw, Code: swMuteDevice, Value: 0},
+	}
+	var moves []bool
+	followLatch(func() (input.Event, error) {
+		if len(events) == 0 {
+			return input.Event{}, io.EOF
+		}
+		event := events[0]
+		events = events[1:]
+		return event, nil
+	}, func(latched bool) { moves = append(moves, latched) })
+	if !slices.Equal(moves, []bool{true, false}) {
+		t.Errorf("heard %v, want on and off", moves)
+	}
 }

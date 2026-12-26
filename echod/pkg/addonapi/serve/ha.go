@@ -173,38 +173,44 @@ func (s *Server) haOp(c *conn, req addonapi.Request) (any, error) {
 		if s.HA == nil {
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device calls no Home Assistant action for add-ons")
 		}
-		a := c.a
-		s.mu.Lock()
-		ok := a.ha.calls.take(s.Now())
-		busy := ok && a.ha.waiting >= addonapi.MaxHACallsWaiting
-		if ok && !busy {
-			a.ha.waiting++
-		}
-		s.mu.Unlock()
-		switch {
-		case !ok:
-			s.strike(a)
-			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "ha.call %d at once, then one every %v", addonapi.HACallBurst, addonapi.HACallEvery)
-		case busy:
-			return nil, addonapi.Errorf(addonapi.CodeBusy, "%d of the add-on's calls wait for Home Assistant already", addonapi.MaxHACallsWaiting)
-		}
-		defer func() {
-			s.mu.Lock()
-			a.ha.waiting--
-			s.mu.Unlock()
-		}()
-		// Until Home Assistant answers, at most HACallWait, and no longer than the connection or the
-		// add-on lasts.
-		ctx, cancel := context.WithTimeout(a.ctx, addonapi.HACallWait)
-		defer cancel()
-		go func() {
-			select {
-			case <-c.gone:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		return nil, s.HA.Call(ctx, g.ID, call.Action, targets, data)
+		return nil, s.haRun(c, req.Op, func(ctx context.Context) error { return s.HA.Call(ctx, g.ID, call.Action, targets, data) })
 	}
 	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "there is no op %q", req.Op)
+}
+
+// haRun has Home Assistant run something for the add-on, within the limits its calls have together, and
+// returns once it answered.
+func (s *Server) haRun(c *conn, op string, run func(ctx context.Context) error) error {
+	a := c.a
+	s.mu.Lock()
+	ok := a.ha.calls.take(s.Now())
+	busy := ok && a.ha.waiting >= addonapi.MaxHACallsWaiting
+	if ok && !busy {
+		a.ha.waiting++
+	}
+	s.mu.Unlock()
+	switch {
+	case !ok:
+		s.strike(a)
+		return addonapi.Errorf(addonapi.CodeRateLimited, "%s %d at once, then one every %v", op, addonapi.HACallBurst, addonapi.HACallEvery)
+	case busy:
+		return addonapi.Errorf(addonapi.CodeBusy, "%d of the add-on's calls wait for Home Assistant already", addonapi.MaxHACallsWaiting)
+	}
+	defer func() {
+		s.mu.Lock()
+		a.ha.waiting--
+		s.mu.Unlock()
+	}()
+	// Until Home Assistant answers, at most HACallWait, and no longer than the connection or the
+	// add-on lasts.
+	ctx, cancel := context.WithTimeout(a.ctx, addonapi.HACallWait)
+	defer cancel()
+	go func() {
+		select {
+		case <-c.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return run(ctx)
 }

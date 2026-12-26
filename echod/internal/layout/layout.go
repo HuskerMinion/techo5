@@ -176,6 +176,39 @@ func FactoryMAC() (string, error) {
 	return mac, nil
 }
 
+// WriteName replaces the name file at path with text, with the permissions it had, or 0644 for a new
+// one: written beside it and renamed over it, so a power cut leaves the old file or the new one, never
+// half of one.
+func WriteName(path, text string) error {
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // nothing once it is renamed
+	if _, err := tmp.WriteString(text); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 // NameFromMAC builds the fallback display name, unique per device.
 func NameFromMAC(mac string) string {
 	var hex strings.Builder

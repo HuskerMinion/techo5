@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# mirror-release.sh: copy a TECHO5 release's files into a folder, to serve on your own network so a
+# device kept off the internet can update from it (setup page, Updates, "Update from").
+#
+# Usage: tools/mirror-release.sh <tag> <dir> [repo]
+#   tag   the release's tag, e.g. v1.6.73
+#   dir   the folder to download into (made if missing)
+#   repo  owner/name on GitHub (default HuskerMinion/techo5)
+#
+# Uses `gh release download` when gh is installed, and curl against the releases API otherwise. When the
+# release has a SHA256SUMS file, every file listed in it is checked, and the script fails if one differs.
+# The device checks the release signature itself either way; this only catches a bad download early.
+set -euo pipefail
+
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  sed -n 2,12p "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+fi
+tag=$1
+dir=$2
+repo=${3:-HuskerMinion/techo5}
+
+mkdir -p "$dir"
+
+if command -v gh >/dev/null 2>&1; then
+  gh release download "$tag" --repo "$repo" --dir "$dir" --clobber
+else
+  command -v curl >/dev/null 2>&1 || { echo "mirror-release: need gh or curl" >&2; exit 1; }
+  api="https://api.github.com/repos/$repo/releases/tags/$tag"
+  urls=$(curl -fsSL "$api" | { grep -o '"browser_download_url": *"[^"]*"' || true; } | sed 's/.*"\(https[^"]*\)"$/\1/')
+  [ -n "$urls" ] || { echo "mirror-release: no files found for $repo $tag" >&2; exit 1; }
+  while IFS= read -r url; do
+    echo "downloading ${url##*/}"
+    curl -fSL --retry 3 -o "$dir/${url##*/}" "$url"
+  done <<<"$urls"
+fi
+
+if [ -f "$dir/SHA256SUMS" ]; then
+  (cd "$dir" && sha256sum -c SHA256SUMS)
+else
+  echo "mirror-release: this release has no SHA256SUMS; nothing to check the files against" >&2
+fi
+echo "mirror-release: $tag is in $dir"

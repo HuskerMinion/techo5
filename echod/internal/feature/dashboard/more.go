@@ -3,7 +3,9 @@
 package dashboard
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -136,6 +138,10 @@ func layoutSelect(f *Feature) *esphome.Select {
 // Show does.
 func HasTiles() bool { return hasTiles }
 
+// HasRooms is whether this device offers the On-device dashboard layout setting: on the Spot, the only
+// screen Rooms is drawn on.
+func HasRooms() bool { return hasRooms }
+
 // Modes is the ways this device shows a dashboard, in the order a list shows them: Tessera only where
 // the device can be a Tessera screen.
 func Modes() []config.DashboardMode {
@@ -183,6 +189,57 @@ func (f *Feature) ChooseHandle(on bool) error {
 		return err
 	}
 	f.handle.Set(on)
+	f.Changed.Emit(struct{}{})
+	return nil
+}
+
+// drawnLayoutChoices are the On-device dashboard layout setting's labels and what each saves.
+var drawnLayoutChoices = []struct {
+	label string
+	value string
+}{
+	{"Cards", ""}, {"Rooms", config.DrawnRooms},
+}
+
+// DrawnLayoutChoices are the On-device dashboard layout setting's labels, in order.
+func DrawnLayoutChoices() []string {
+	out := make([]string, len(drawnLayoutChoices))
+	for i, c := range drawnLayoutChoices {
+		out[i] = c.label
+	}
+	return out
+}
+
+// drawnLayoutLabel is the label of a saved layout; one this version does not know is Cards.
+func drawnLayoutLabel(v string) string {
+	for _, c := range drawnLayoutChoices {
+		if c.value == v {
+			return c.label
+		}
+	}
+	return drawnLayoutChoices[0].label
+}
+
+// DrawnLayout is the On-device dashboard layout setting's label now.
+func DrawnLayout() string { return drawnLayoutLabel(config.Get().Dashboard.DrawnLayout) }
+
+// ChooseDrawnLayout lays a drawn dashboard out as its cards or a room at a time, by the setting's label,
+// from Home Assistant or the setup page. Its sections are compiled as rooms only while Rooms is chosen
+// (lovelaceSource.load), so the page is read again.
+func (f *Feature) ChooseDrawnLayout(label string) error {
+	i := slices.IndexFunc(drawnLayoutChoices, func(c struct{ label, value string }) bool { return c.label == label })
+	if i < 0 {
+		f.drawnLayout.Set(DrawnLayout())
+		return fmt.Errorf("no drawn dashboard layout %q", label)
+	}
+	if err := config.Set().Dashboard().DrawnLayout(drawnLayoutChoices[i].value); err != nil {
+		slog.Error("saving the drawn dashboard layout failed", "err", err)
+		f.drawnLayout.Set(DrawnLayout())
+		return err
+	}
+	f.drawnLayout.Set(label)
+	slog.Info("dashboard: drawn layout", "layout", label)
+	f.CloseDrawn()
 	f.Changed.Emit(struct{}{})
 	return nil
 }

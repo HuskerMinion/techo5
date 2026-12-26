@@ -42,6 +42,8 @@ func (f fakeScreen) Open(id string) {
 	f.d.srv.Shown(id, addonapi.OnPage, true)
 }
 
+func (f fakeScreen) OpenAnswer(id string) { f.Open(id) }
+
 func (f fakeScreen) Hold(id string) {
 	f.d.say("brings the page up and holds the screen on it (type unhold to end the hold)")
 	f.d.srv.Shown(id, addonapi.OnPage, true)

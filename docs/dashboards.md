@@ -347,7 +347,7 @@ else. The music plays through Home Assistant, as the media sheet's favorites do.
 | Sensor, history graph, statistics graph, mini-graph-card, apexcharts-card | A graph of the recent history |
 | Gauge | A gauge, with its severity colors |
 | Picture entity (a camera), picture glance, picture | The picture; a camera updates every few seconds. A tap does what its `tap_action` says, such as opening a room's view. The only card of a view fills the screen, the whole picture shown, kept as sharp as the screen. A picture that won't load says so on its card and is tried again in 30 seconds, then less often; an image picked in Home Assistant's media browser (`media-source://`) is fetched through Home Assistant. An image follows its server's caching headers: `Cache-Control: no-store` or `no-cache` has it fetched again when the page next changes (every 2 seconds at most), `max-age` keeps it that long (up to 10 minutes), an `ETag` or `Last-Modified` is checked rather than fetched whole, and with none it is fetched every 10 minutes |
-| Picture elements | Its picture (`image` or `camera_image`) drawn whole, at its own shape; as the only card of a view it fills the screen. Each element is a tap where its `style` puts it, with `left` and `top` in % as the element's center, the way Home Assistant places it, and `width` and `height` in % when given. A `transform` replaces that centering, as in Home Assistant: `translate(x, y)`, `translateX(x)` and `translateY(y)` in % move it on their own axes, and a move in pixels counts as none. A tap does what the element's `tap_action` says; a service button runs its own `action` (or `service`) with its `data` and `target`. An icon shows its icon, in the style's `color` when it gives one; a state icon and a state label show their entity, the label's words on a see-through pill so they read on any picture; a service button shows its title. An image and a state badge are only their tap, the picture being what shows them. An element whose style makes it invisible (`opacity: 0`, a transparent `color` such as `transparent`, `#00000000` or `rgba(0, 0, 0, 0)`) is drawn as nothing and is still a tap; one with `display: none` or `visibility: hidden` is neither drawn nor a tap, as in Home Assistant. Conditional elements follow their conditions; custom elements, and ones placed in pixels or with `right` or `bottom` rather than `left` and `top`, are left out. A picture up to 4096 by 4096 is shown (a 16-bit PNG up to about 2900 by 2900); one larger, or one that won't load, says so, and its elements are still placed and tapped |
+| Picture elements | Its picture (`image` or `camera_image`) drawn whole, at its own shape; as the only card of a view it fills the screen. Each element is a tap where its `style` puts it, with `left` and `top` in % as the element's center, the way Home Assistant places it, and `width` and `height` in % when given. A `transform` replaces that centering, as in Home Assistant: `translate(x, y)`, `translateX(x)` and `translateY(y)` in % move it on their own axes, and a move in pixels counts as none. A tap does what the element's `tap_action` says; a service button runs its own `action` (or `service`) with its `data` and `target`. An icon shows its icon, in the style's `color` when it gives one; a state icon and a state label show their entity, the label's words on a see-through pill so they read on any picture; a service button shows its title. An image and a state badge are only their tap, the picture being what shows them. An element whose style makes it invisible (`opacity: 0`, a transparent `color` such as `transparent`, `#00000000` or `rgba(0, 0, 0, 0)`) is drawn as nothing and is still a tap; one with `display: none` or `visibility: hidden` is neither drawn nor a tap, as in Home Assistant. Conditional elements follow their conditions; custom elements, and ones placed in pixels or with `right` or `bottom` rather than `left` and `top`, are left out. A picture up to 4096 by 4096 is shown (a 16-bit PNG up to about 2900 by 2900); one larger, or one that won't load, says so, and its elements are still placed and tapped. It can have the [weather over its picture](#weather-over-a-picture) |
 | Any card whose `tap_action` has a `confirmation` | Shown, but a tap does nothing: there is no way to ask first on the device, so it is not done on one tap |
 | Grid, vertical and horizontal stack, layout-card | Their cards, in place. A grid of pictures with `columns` set is a gallery, up to three across, one per row in a narrow column; a grid without `columns` stays one under another here, where Home Assistant would put three across |
 | Conditional, and any card's or section's *visibility* | Hidden when its conditions are not met, as Home Assistant would, including screen-width rules and time rules (`after`, `before` and `weekdays`, at the device's time and looked at again each minute). A state or number condition names its entity as `entity` or `entity_id`; one that names no entity is about the card's own entity, as in Home Assistant. One that names no entity where the card has none of its own (a section, a conditional card), or a state condition with neither `state` nor `state_not`, is never met, so the card stays hidden |
@@ -379,6 +379,23 @@ A change you save in Home Assistant's dashboard editor shows on the device withi
 A tap that opens another view keeps the page you tapped on up until the new view and its
 full-screen pictures are ready, for a second and a half at most. The last few pictures are kept, so
 going back to a view you just left draws it at once.
+
+### Weather over a picture
+
+A Picture elements card can have the weather over its picture: rain, snow, sleet, hail, fog or wind, as on
+the weather page. The buttons and labels stay on top and work as before. Add `techo5_weather: true` to the
+card in its YAML:
+
+```yaml
+type: picture-elements
+image: /local/my-house.png
+techo5_weather: true
+elements: []
+```
+
+It shows the weather the device shows, from the same source. **Weather animation** turns it off with the
+rest. A storm is rain without lightning, and a clear or cloudy sky leaves the picture as it is. The weather
+stands still while something is over the picture, such as a light's card or the volume.
 
 ### Card colors
 
@@ -426,6 +443,59 @@ The simplest way to get a good drawn dashboard is to make one for it: in Home As
 → Dashboards → Add dashboard → New dashboard from scratch**. Use a sections view, and the cards
 from the table above. Then pick it in **Dashboard to show**. A card's visibility can hide it on
 narrow screens, so one dashboard can show more on a phone than on the Show.
+
+### A room at a time (Spot)
+
+With **On-device dashboard layout** set to **Rooms** (the device's **Configuration** card, or the setup
+page's **Screen** tab; **Cards** is the page of cards above), the Spot draws a drawn dashboard one
+room at a time, on a page that never scrolls. Each section of a sections view that has a **heading**
+card is a room. What goes where comes from the kind
+of card, not its order:
+
+| In the section | On the Spot |
+|---|---|
+| The heading card | The room's name, at the top. A tap lists the rooms, with how many lights each has on; a tap on one opens it. |
+| The heading's badges with no action | The line under the name: each badge's icon and what it shows (its state, its name, or both, as its content says). |
+| The heading's badges with an action (a tap, a hold or a double tap that is not *Nothing*) | Round buttons, up to four, lit while their entity is on. A tap does the badge's tap action; a hold or a double tap does nothing yet. |
+| Tiles directly in the section | The big tile in the middle, one at a time: ‹ › or a swipe across it goes to the next. A tap does its tap. The dial along the rim sets its level (a light's brightness, a cover's position, a thermostat's temperature, a fan's speed or a player's volume): slide a finger along the rim and let go to set it. A light follows while you turn (about every half second), so you can watch the room change; everything else gets its level once, when you let go. |
+| The first grid (or horizontal stack) | A row of small tiles, three at a time; a swipe across them goes to the next three. |
+| The section's background (*Background* in the section's settings) | The room's ground: its color over the page at its opacity, as Home Assistant draws it, whatever skin is worn. Without a color, the page's card color. |
+| A card's visibility | Kept: a card Home Assistant hides, by an entity's state, a number, the time of day or the weekday, is not there on the device either. A condition about the person signed in (user, location) does not hide anything, as the device signs in as nobody in particular. |
+| Anything else | Left out here, so a graph or a markdown card can stay on the dashboard for the browser. |
+
+Badge and section visibility work as in Home Assistant. A badge for a CO₂ level that is shown only
+while it is high appears on the Spot only then. A badge or a tile whose tap is *Toggle* on a scene
+turns the scene on, as in Home Assistant.
+
+The page opens on the room whose heading is the name of the device's own area in Home Assistant
+(ignoring case, spaces and punctuation), or on the first room. When the dashboard is put away, it
+opens there again next time. The pill at the foot opens the ring menu, as a long press does. A
+dashboard without any section with a heading is drawn as cards.
+
+```yaml
+type: sections
+sections:
+  - cards:
+      - type: heading
+        heading: Office
+        badges:
+          - entity: sensor.office_temperature
+          - entity: binary_sensor.office_occupied
+          - entity: scene.office_focus
+            icon: mdi:target
+            tap_action:
+              action: toggle
+      - type: tile
+        entity: light.office_overhead
+      - type: tile
+        entity: light.office_desk
+      - type: grid
+        cards:
+          - type: tile
+            entity: scene.office_evening
+          - type: tile
+            entity: switch.office_fan
+```
 
 ## Setting up Streamed
 
@@ -573,6 +643,9 @@ On the page:
   one playing, as on the drawn dashboard, so every grouped speaker follows.
 - A tile shows what you asked for at once, then whatever Home Assistant says. Tile backgrounds from
   Tessera are drawn as tints, in the device's own colors.
+- A reading on a tinted background draws its icon, graph and bar in that background's color. A light
+  that is on is drawn in its own color, its `rgb_color` or the warmth of its white, and a binary sensor
+  that is on has an outline.
 - A tile too low for its icon above its words, on a grid of many rows, has its words beside the icon.
 - A tap beside the tiles, where there is none, starts a voice turn while **Tap on the clock** is
   *Assist*, as a tap on the clock does.

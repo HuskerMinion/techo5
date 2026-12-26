@@ -101,7 +101,7 @@ func (d *Display) answerUp(now time.Time) bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.addonPageInTurnLocked() {
+	if d.view.Longer != "" || d.addonPageInTurnLocked() {
 		return false
 	}
 	return d.view.Phase == "idle" && (d.view.Heard != "" || d.view.Reply != "" || d.view.Failed != "") && !d.quiet &&

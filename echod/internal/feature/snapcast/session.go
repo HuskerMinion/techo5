@@ -379,6 +379,12 @@ func (s *session) codecHeader(p []byte) {
 		s.closeDecoder()
 		return
 	}
+	if s.open && (f.rate != s.fmt.rate || f.channels != s.fmt.channels) {
+		// The speaker was opened for the old format. Letting go sends the new one through start, where
+		// Open can refuse it.
+		s.stop()
+		s.report(stateConnected)
+	}
 	s.closeDecoder()
 	s.fmt, s.header, s.unplayed, s.bad = f, header, false, 0
 	if err := s.newDecoder(); err != nil {

@@ -1,7 +1,10 @@
 # Screenshots
 
-Every picture here is taken straight from a device's own screen, in its demo mode, which puts
+Every picture on this page is taken straight from a device's own screen, in its demo mode. That puts
 placeholders in place of the owner's network, addresses and station names.
+
+The skins and themes in the [main README](../../README.md#screenshots) were taken without demo mode.
+The question, its answer and the radio stations in those are made up.
 
 - [Echo Show 5](#echo-show-5) (960×480)
 - [Echo Show 8](#echo-show-8) (1280×800)
@@ -53,7 +56,7 @@ The same software, laid out for the bigger screen.
 | ![Settings: Sound and Voice on the Show 8](show8/settings-sound.png) | ![Settings: Connections on the Show 8](show8/settings-connections.png) |
 | **Sound & Voice**, with quiet hours and bass | **Connections** |
 | ![The radio drawer on the Show 8](show8/drawer-radio.png) | ![Muted from Home Assistant on the Show 8](show8/mute-software.png) |
-| **Radio** | **Muted from Home Assistant** ([the microphone mute](../install-athena.md#the-microphone-mute)) |
+| **Radio** | **Muted from Home Assistant** ([the microphone mute](../athena-details.md#the-microphone-mute)) |
 | ![The card after the mute button lifted a mute from Home Assistant](show8/mute-lifted.png) | |
 | **The mute button lifted it** | |
 

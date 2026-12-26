@@ -13,7 +13,7 @@ import (
 // even with nowhere to step to, so that it never falls through to the clock under it.
 func (d *Display) saverSwipe(dir int) bool {
 	d.mu.Lock()
-	up, idle := d.saverUp, pageIdle(d.view.Phase)
+	up, idle := d.saverUp, d.viewIdleLocked()
 	d.mu.Unlock()
 	if !up || !idle || d.answerUp(time.Now()) {
 		return false

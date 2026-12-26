@@ -1,6 +1,9 @@
 package config
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // Screen is the panel: whether it is lit, how brightly in percent, and whether the room's light
 // is allowed to dim it below that. Only the Echo Show has one; on the Dot nothing reads this.
@@ -41,7 +44,8 @@ type Screen struct {
 	NightInfo bool `json:"night_info,omitempty"`
 
 	// NoNightAlarm leaves the next alarm off an Echo Show 5's or Show 8's night clock, which otherwise shows it under
-	// the time in the night's own dim red (on unless this is set; display/night_alarm.go, #619).
+	// the time in the night's own dim red (on unless this is set; display/night_alarm.go, #619), and off an
+	// Echo Spot's clock, by day and by night (display/night_alarm_spot.go).
 	NoNightAlarm bool `json:"no_night_alarm,omitempty"`
 
 	// IgnoreRoomLights has the screen's light in Home Assistant described as a configuration entity, so
@@ -255,8 +259,19 @@ type Screen struct {
 	// both lists and is appended automatically.
 	SwipeExclude []string `json:"swipe_exclude,omitempty"`
 
-	// StyleCycleMinutes automatically steps through the enabled swipe faces every 1, 2, 5, 10 or
-	// 30 minutes while the plain clock is up and lit; 0 is off (default).
+	// StyleCycleOn turns auto-cycle through the swipe faces on and off; the dwell each face stays
+	// up lives in StyleCycleSeconds and survives switching this off, so turning auto-cycle back on
+	// resumes at the owner's own pace (#1156).
+	StyleCycleOn bool `json:"style_cycle_on,omitempty"`
+
+	// StyleCycleSeconds is how many seconds auto-cycle keeps each face up while StyleCycleOn: at
+	// least MinStyleCycleSeconds, and 0 (never set) means use DefaultStyleCycleSeconds when
+	// auto-cycle is turned on.
+	StyleCycleSeconds int `json:"style_cycle_seconds,omitempty"`
+
+	// StyleCycleMinutes is the old auto-cycle interval, in fixed steps of 1, 2, 5, 10 or 30 minutes.
+	// migrateStyleCycle converts it to StyleCycleSeconds and clears it; it is only read from files
+	// saved before the dwell became free-form seconds (#1156).
 	StyleCycleMinutes int `json:"style_cycle_minutes,omitempty"`
 
 	// NoVolumeSwipe stops a swipe up or down on the clock from changing the volume (on unless this is
@@ -276,15 +291,43 @@ type Screen struct {
 // entry in JSON and on the setup page is non-empty.
 const ClassicSwipeKey = "classic"
 
-// DefaultStyleCycleMinutes is the suggested auto-cycle interval when turned on from the setup page.
-const DefaultStyleCycleMinutes = 2
+// DefaultStyleCycleSeconds is the suggested auto-cycle dwell when turned on without one: long enough
+// to read a calendar day or a list at a glance, short enough to keep cycling (#1156).
+const DefaultStyleCycleSeconds = 30
 
-// StyleCycleIntervals are the non-zero auto-cycle intervals offered on the setup page, in minutes.
-var StyleCycleIntervals = []int{1, 2, 5, 10, 30}
+// The dwell Auto-cycle accepts when it is on: at least MinStyleCycleSeconds, so a face is never
+// gone before it can be read, and at most MaxStyleCycleSeconds, a day, so a mistyped number cannot
+// silently stop the rotation.
+const (
+	MinStyleCycleSeconds = 10
+	MaxStyleCycleSeconds = 86400
+)
 
-// ValidStyleCycleMinutes reports whether minutes is off (0) or one of StyleCycleIntervals.
-func ValidStyleCycleMinutes(minutes int) bool {
-	return minutes == 0 || slices.Contains(StyleCycleIntervals, minutes)
+// ValidStyleCycleSeconds reports whether seconds is unset (0) or a dwell between
+// MinStyleCycleSeconds and MaxStyleCycleSeconds.
+func ValidStyleCycleSeconds(seconds int) bool {
+	return seconds == 0 || (seconds >= MinStyleCycleSeconds && seconds <= MaxStyleCycleSeconds)
+}
+
+// StyleCycleActive reports whether auto-cycle is stepping through faces: on, with a dwell it accepts.
+func (s Screen) StyleCycleActive() bool {
+	return s.StyleCycleOn && s.StyleCycleSeconds != 0 && ValidStyleCycleSeconds(s.StyleCycleSeconds)
+}
+
+// migrateStyleCycle turns an auto-cycle interval saved in minutes into the same dwell in seconds,
+// so a device that was cycling keeps cycling at the same pace now that the setup page takes free
+// seconds (#1156). A dwell already stored in seconds wins; the minutes field is cleared either way, and
+// minutes that were never on offer, which did not cycle before, do not now.
+func (c *Config) migrateStyleCycle() {
+	minutes := c.Screen.StyleCycleMinutes
+	c.Screen.StyleCycleMinutes = 0
+	if !slices.Contains([]int{1, 2, 5, 10, 30}, minutes) {
+		return
+	}
+	if c.Screen.StyleCycleSeconds == 0 {
+		c.Screen.StyleCycleSeconds = minutes * 60
+	}
+	c.Screen.StyleCycleOn = true
 }
 
 // The text sizes TextSize may be other than 0: a size from a newer build or a hand-edited file is held
@@ -622,13 +665,19 @@ func (w ScreenWriter) SwipeFaces(order, exclude []string) error {
 	})
 }
 
-// StyleCycleMinutes saves the auto-cycle interval in minutes; any value outside 0 and
-// StyleCycleIntervals is saved as 0 (off).
-func (w ScreenWriter) StyleCycleMinutes(minutes int) error {
-	if !ValidStyleCycleMinutes(minutes) {
-		minutes = 0
+// StyleCycle turns auto-cycle on and off and saves its dwell with it, in one write. Seconds of 0 keep the
+// dwell there is, so turning it back on resumes at the owner's pace (#1156); a dwell outside
+// MinStyleCycleSeconds to MaxStyleCycleSeconds is refused, leaving both alone.
+func (w ScreenWriter) StyleCycle(on bool, seconds int) error {
+	if !ValidStyleCycleSeconds(seconds) {
+		return fmt.Errorf("style cycle: dwell %d outside %d..%d seconds", seconds, MinStyleCycleSeconds, MaxStyleCycleSeconds)
 	}
-	return w.st.Update(func(c *Config) { c.Screen.StyleCycleMinutes = minutes })
+	return w.st.Update(func(c *Config) {
+		c.Screen.StyleCycleOn = on
+		if seconds != 0 {
+			c.Screen.StyleCycleSeconds = seconds
+		}
+	})
 }
 
 func (w ScreenWriter) NoVolumeSwipe(v bool) error {

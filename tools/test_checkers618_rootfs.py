@@ -194,6 +194,9 @@ class Tree:
             shutil.copy(LINUX / f, L / f)
         if deploy is not None:
             (L / "deploy-rootfs.sh").write_text(deploy)
+        (self.root / "tools/vendorwake").mkdir()
+        for f in ("build-exec.sh", "exec-flags.txt"):
+            shutil.copy(LINUX.parent / "vendorwake" / f, self.root / "tools/vendorwake" / f)
         k = L / "mt8163/kernel"
         k.mkdir(parents=True)
         shutil.copy(LINUX / "mt8163/kernel/kernel-build-id.py", k / "kernel-build-id.py")
@@ -498,15 +501,16 @@ class HeldStart(unittest.TestCase):
     MARK = "data/techo5-linux/hold-until-lifted"
 
     def parts(self):
-        """boot.sh's hold, display restart, slot trial and kernel trial, in the order the file has them."""
+        """boot.sh's hold, display restart, busy check, slot trial and kernel trial, in the order the file has them."""
         boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
         patterns = (r'\nif \{ \[ "\$\{T5_BOARD:-\}" = checkers618 \] \|\| \[ "\$\{T5_BOARD:-\}" = crown618 \]; \} && \[ -e "\$LOGDIR/hold-until-lifted" \]; then\n.*?\nfi\n',
                     r"\nif grep -qE 'amazon,\(cronos\|checkers\)' /proc/device-tree/compatible 2>/dev/null &&\n"
                     r"\t\[ -d /sys/bus/platform/drivers/mediatek-drm \]; then\n.*?\nfi\n",
+                    r"\nBUSY_LIMIT=[^\n]*\n.*?\nt5_busy\(\) \{\n.*?\n\}\n",
                     r"\nTRIAL_SETTLE=\$\{TRIAL_SETTLE:-300\}\n.*?\n\) &\n",
-                    r'\nBUSY_LIMIT=.*?\nif \[ -n "\$\{KERNEL_UPDATE:-\}" \]; then\n.*?\nfi\n')
+                    r'\nt5_hw_there\(\) \{\n.*?\nif \[ -n "\$\{KERNEL_UPDATE:-\}" \]; then\n.*?\nfi\n')
         found = [list(re.finditer(p, boot, re.S)) for p in patterns]
-        self.assertEqual([len(f) for f in found], [1, 1, 1, 1], "boot.sh: hold, display, slot and kernel blocks")
+        self.assertEqual([len(f) for f in found], [1, 1, 1, 1, 1], "boot.sh: hold, display, busy, slot and kernel blocks")
         self.assertEqual(found, sorted(found, key=lambda f: f[0].start()))
         self.assertLess(boot.index("\nmkdir -p /run/lock /run/techo5 $LOGDIR"), found[0][0].start())
         self.assertLess(boot.index("\nt5_data_commit\n"), found[0][0].start())

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
@@ -50,11 +52,22 @@ type Firmware struct {
 	rollback *esphome.Button
 	other    *esphome.TextSensor
 
+	// prompts and promptsYes are on a Dot that still has Fire OS's voice prompts only (makeroom.go): the
+	// first says what removing them means, the second removes them.
+	prompts, promptsYes *esphome.Button
+
 	// image is the owner's actions on a Dot 4 with image slots (image618.go).
 	image *imageEntities
 
 	mu    sync.Mutex
 	found update.Manifest
+
+	// promptsAsked is the offer the owner was last told about, "" for none, and until when a yes counts.
+	// Both belong to whoever holds promptsMu, which one press of the two buttons holds from start to end.
+	promptsMu    sync.Mutex
+	promptsAsked string
+	promptsUntil time.Time
+
 	// appOffered is what a panel's app last said its release server offers, newer than this build, or
 	// "": a panel has no release stream of its own (see askApp).
 	appOffered string
@@ -66,6 +79,10 @@ type Firmware struct {
 	// did not install: for the setup page, which has no update card to watch.
 	at     float32
 	failed string
+
+	// sourceErr is the update source being out of reach, as the update card says it, until a check
+	// reaches it. Nothing else is shown in its place: there is no fallback to GitHub.
+	sourceErr string
 
 	// phase and target describe the update currently being installed.
 	phase  string
@@ -86,6 +103,24 @@ func (u *Firmware) Installing() (bool, float32) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return true, u.at
+}
+
+// SourceChanged forgets what the last check found, which came from the source left (or GitHub), and
+// publishes that, so the card offers nothing from it while the check of the new one runs; and clears
+// the source's last error with it. What the new source has is published when its check answers.
+func (u *Firmware) SourceChanged() {
+	u.mu.Lock()
+	u.found, u.sourceErr = update.Manifest{}, ""
+	u.mu.Unlock()
+	u.publish(update.Manifest{})
+}
+
+// SourceErr is the update source being out of reach at the last check, as the setup page says it, or
+// "".
+func (u *Firmware) SourceErr() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.sourceErr
 }
 
 func (u *Firmware) Failed() string {
@@ -140,6 +175,7 @@ func build() *Firmware {
 	u := &Firmware{}
 	u.buildAuto()
 	u.buildRollback()
+	u.buildPrompts()
 	u.buildImage()
 
 	u.entity = &esphome.Update{
@@ -324,22 +360,42 @@ func (u *Firmware) CheckNow(ctx context.Context) error {
 		askApp(false)
 		return nil
 	}
-	channel := u.Channel()
+	channel, source := u.Channel(), update.Source()
 
 	found, err := fetchManifest(ctx, channel)
+	if update.Source() != source {
+		// The owner chose another update source, or GitHub again, meanwhile. That one's check has the say, on
+		// what is offered and on what is out of reach.
+		slog.Info("update check for an update source no longer followed; dropped")
+		return nil
+	}
 	if err != nil {
 		// Checking before the clock is set is ordinary just after boot, and the next check follows.
 		if errors.Is(err, update.ErrClock) {
 			slog.Info("update check waits for the clock", "channel", channel.Label())
 			return err
 		}
-		slog.Error("checking for an update failed", "channel", channel.Label(), "err", err)
+		slog.Error("checking for an update failed", "channel", channel.Label(), "source", source != "", "err", err)
 		if errors.Is(err, update.ErrExpired) {
-			// An expired manifest is no offer: the answer kept from before goes too, and the card says so.
+			// An expired manifest is no offer: the answer kept from before goes too, and the card says so. It
+			// was fetched, so an update source out of reach before is not now.
+			u.mu.Lock()
+			u.sourceErr = ""
+			u.mu.Unlock()
 			u.expiredOn(channel)
+		}
+		if errors.Is(err, update.ErrSource) {
+			u.mu.Lock()
+			u.sourceErr = locale.Text("", "update_source_unreachable")
+			found := u.found
+			u.mu.Unlock()
+			u.publish(found)
 		}
 		return err
 	}
+	u.mu.Lock()
+	u.sourceErr = ""
+	u.mu.Unlock()
 
 	// Checks can overlap - on connect, on a channel change, on the schedule - and a slow one for the
 	// channel just left must not replace the answer for the one chosen since.
@@ -444,6 +500,10 @@ func (u *Firmware) Install(ctx context.Context) {
 		slog.Error("installing an update failed", "version", found.Version, "err", err)
 
 		message := err.Error()
+		if errors.Is(err, update.ErrSource) {
+			// What the source's address is stays on the device's log, not on the card.
+			message = locale.Text("", "update_source_unreachable")
+		}
 
 		u.mu.Lock()
 		u.failed = found.Version + ": " + message
@@ -553,11 +613,22 @@ func (u *Firmware) state(found update.Manifest) esphome.UpdateState {
 	if latest != "" && !found.Serves() {
 		latest = layout.Version
 	}
+	title, summary := "TECHO5 ("+u.Channel().Label()+" channel)", found.Notes
+	if update.Source() != "" {
+		// The channel does not apply to a source, and what it says is its own: a manifest's notes are
+		// shown, but the source being out of reach is said in their place.
+		title = "TECHO5 (update source)"
+		u.mu.Lock()
+		if u.sourceErr != "" {
+			summary = u.sourceErr
+		}
+		u.mu.Unlock()
+	}
 	return esphome.UpdateState{
 		CurrentVersion: layout.Version,
 		LatestVersion:  latest,
-		Title:          "TECHO5 (" + u.Channel().Label() + " channel)",
-		ReleaseSummary: found.Notes,
+		Title:          title,
+		ReleaseSummary: summary,
 		ReleaseURL:     releaseLink(found),
 	}
 }
@@ -583,6 +654,9 @@ func (u *Firmware) Entities() []esphome.Entity {
 	entities := []esphome.Entity{u.entity, u.channel, u.look, u.status, u.events, u.auto}
 	if _, ok := update.OtherSlot(); ok {
 		entities = append(entities, u.rollback, u.other)
+	}
+	if update.HasFireOSPrompts() {
+		entities = append(entities, u.prompts, u.promptsYes)
 	}
 	return append(entities, u.imageEntityList()...)
 }

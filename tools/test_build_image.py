@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for tools/linux/build-image.sh. Nothing is built.
+"""Offline tests for tools/linux/build-image.sh and mkimage.py. Nothing is built.
 
     python3 tools/test_build_image.py
 
@@ -7,11 +7,14 @@ Stand-ins for go and python record what build-image.sh asks of them. The script 
 on PATH, so on macOS this is bash 3.2, where "${a[@]}" of an empty array stops a set -u script
 ("unbound variable"); bash 4.4 and later let it pass, so the test also reads the script for the form.
 """
+import importlib.util
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -80,6 +83,34 @@ class BuildImage(unittest.TestCase):
                   'n ${e[@]+"${e[@]}"}; n ${f[@]+"${f[@]}"}; n x ${e[@]+"${e[@]}"} y')
         p = subprocess.run([BASH, '-c', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual((p.returncode, p.stdout), (0, '0\n2\n2\n'))
+
+
+class AddTar(unittest.TestCase):
+    def names(self, skip):
+        spec = importlib.util.spec_from_file_location('mkimage', os.path.join(HERE, 'linux', 'mkimage.py'))
+        mk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mk)
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, 'a.apk')
+            with tarfile.open(apk, 'w:gz') as tf:
+                for name in ('.PKGINFO', './.SIGN.RSA.key.rsa.pub', '/.post-upgrade', './sbin/foo', 'etc/.keep'):
+                    info = tarfile.TarInfo(name)
+                    info.size = 1
+                    tf.addfile(info, io.BytesIO(b'x'))
+                for name in ('.', './'):
+                    info = tarfile.TarInfo(name)
+                    info.type = tarfile.DIRTYPE
+                    tf.addfile(info)
+            c = mk.Cpio()
+            c.add_tar(apk, skip_dotfiles=skip)
+            return sorted(mk.verify_cpio(c.finish()))
+
+    def test_a_packages_own_files_stay_out(self):
+        self.assertEqual(self.names(True), ['etc/.keep', 'sbin/foo'])
+
+    def test_a_root_filesystem_keeps_its_dotfiles_as_they_are_named(self):
+        self.assertEqual(self.names(False),
+                         ['.PKGINFO', '.SIGN.RSA.key.rsa.pub', '.post-upgrade', 'etc/.keep', 'sbin/foo'])
 
 
 if __name__ == '__main__':

@@ -174,8 +174,8 @@ func Saved() (Authority, error) {
 }
 
 // PEM is the certificate saved, as PEM, or an error that is fs.ErrNotExist when there is none. For the
-// one place that trusts it beside the image's roots by building a pool of its own (the entry of an
-// add-on of the owner's own, in update), rather than through the daemon's environment.
+// two places that trust it beside the image's roots by building a pool of their own (the entry of an
+// add-on of the owner's own and the update source, in update), rather than through the daemon's environment.
 func PEM() ([]byte, error) {
 	b, err := os.ReadFile(filepath.Join(Dir, file))
 	if err != nil {

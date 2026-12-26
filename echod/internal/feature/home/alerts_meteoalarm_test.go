@@ -176,6 +176,15 @@ func TestMeteoAlarmAlertsAtHome(t *testing.T) {
 	if de.Event != "Event en-GB" || de.Headline != "Headline en-GB" || !strings.HasPrefix(de.Description, "Waves of 4 m.") {
 		t.Errorf("in German: %q %q", de.Event, de.Description)
 	}
+	// A language with a name of its own for the level and type: that name, and the service's own
+	// words heading the page.
+	it := coast.inLanguage("it")
+	if it.Event != "Allerta arancione per mareggiate" || it.Headline != "Headline en-GB" || !strings.HasPrefix(it.Description, "Waves of 4 m.") {
+		t.Errorf("in Italian: %q %q %q", it.Event, it.Headline, it.Description)
+	}
+	if rain := v.Here[1].inLanguage("it"); rain.Event != "Allerta gialla per pioggia" || rain.Headline != "moderate warning" {
+		t.Errorf("the rain warning from the feed alone, in Italian: %q %q", rain.Event, rain.Headline)
+	}
 	if coast.Issued.IsZero() {
 		t.Error("no time of issue")
 	}

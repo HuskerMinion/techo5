@@ -70,16 +70,16 @@ func TestADroppedPieceIsCountedAsTaken(t *testing.T) {
 
 	s := newStream(0, 0, 0)
 	for range chunkQueue {
-		if !s.send(piece.audio, &taken) {
+		if !s.send(piece.audio, 0, &taken) {
 			t.Fatal("a chunk refused with room for it")
 		}
 	}
 	counted("waiting for the errand", 0)
-	if s.send(piece.audio, &taken) {
+	if s.send(piece.audio, 0, &taken) {
 		t.Error("a chunk accepted by a full queue")
 	}
 	s.done()
-	if s.send(piece.audio, &taken) {
+	if s.send(piece.audio, 0, &taken) {
 		t.Error("a chunk accepted after the end")
 	}
 

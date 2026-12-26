@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
 // Weather alerts from MeteoAlarm (meteoalarm.org), which carries the official warnings of the
@@ -826,7 +828,9 @@ func tidyMeteoAlarm(s string) string {
 }
 
 // inLanguage is the alert in a screen language: the service's words in that language when it issued
-// it in that language, else in English, else in the first it came in. Nothing is translated here.
+// it in that language, else in English, else in the first it came in. Nothing is translated here,
+// except its name, when the language has one of its own for the level and type
+// (locale.MeteoAlarmWarning); the service's own then heads the page.
 func (a Alert) inLanguage(lang string) Alert {
 	if len(a.texts) == 0 {
 		return a
@@ -841,6 +845,12 @@ func (a Alert) inLanguage(lang string) Alert {
 	a.Event, a.Headline = pick.event, ""
 	if pick.headline != pick.event {
 		a.Headline = pick.headline // its whole headline, on the page above the text
+	}
+	if name, ok := locale.MeteoAlarmWarning(want, a.Level, a.Kind); ok {
+		if a.Headline == "" {
+			a.Headline = pick.event
+		}
+		a.Event = name
 	}
 	a.Description, a.Instruction = pick.description, pick.instruction
 	// MeteoAlarm's terms: the issuing service named, and a link to meteoalarm.org.

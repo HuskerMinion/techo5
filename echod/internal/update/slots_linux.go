@@ -50,9 +50,15 @@ var (
 )
 
 // roomHint adds to a refusal for room on /data what can be removed there to make it: the copy of the
-// previous boot image update-boot.py left in the store, and what Fire OS has left there to download.
+// previous boot image update-boot.py left in the store, what Fire OS has left there to download, and Fire
+// OS's voice prompts (fireosprompts_linux.go).
 // The update card is where the owner reads why, and "bytes free" alone does not say what to remove.
+//
+// Nothing is named when the free space could not be read: nobody then knows that room is what is missing.
 func roomHint(err error) error {
+	if errors.Is(err, errSpaceUnread) {
+		return err
+	}
 	if fi, ferr := os.Lstat(filepath.Join(storeRoot(), prevBootImage)); ferr == nil && fi.Mode().IsRegular() && fi.Size() >= 1<<20 {
 		err = fmt.Errorf("%w. The store still holds %s (%d MB), the boot image update-boot.py kept before it "+
 			"wrote boot_b: once the new boot_b has started TECHO5, python3 tools/update-boot.py --serial <serial> "+
@@ -69,10 +75,10 @@ func roomHint(err error) error {
 		return nil
 	})
 	if mb := size >> 20; mb >= 10 {
-		return fmt.Errorf("%w. Fire OS left a downloaded update of %d MB in %s, which can be deleted "+
+		err = fmt.Errorf("%w. Fire OS left a downloaded update of %d MB in %s, which can be deleted "+
 			"(rm -rf %s/*); Fire OS downloads it again if it is ever needed", err, mb, fireOSDownloads, fireOSDownloads)
 	}
-	return err
+	return promptsHint(err)
 }
 
 // rootfsDir is where tarballs land: the data partition survives slot changes.
@@ -205,14 +211,37 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 			return roomHint(err)
 		}
 	}
+	flashTo := to
+	ramDir := ""
 	if err := room(dir, dlNeed); err != nil {
-		if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, dlNeed) {
-			return roomHint(err)
-		}
-		// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
-		// and a store whose free space cannot be read is not assumed to have room.
-		if want := max(dlNeed, needBytes+slotMargin); freeAt(dir) < want {
-			return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", freeAt(dir), dir, want))
+		if ramRootfsLayoutOK() {
+			// A TECHO5-only Brownie has a second slot on its own volume. Downloading
+			// onto userdata need not be a prerequisite for installing to that slot.
+			var ramErr error
+			ramDir, ramErr = prepareRAMRootfs(b.Size)
+			if ramErr != nil {
+				return roomHint(fmt.Errorf("%w; RAM staging unavailable: %v", err, ramErr))
+			}
+			defer func() {
+				if err := os.RemoveAll(ramDir); err != nil {
+					slog.Warn("update: cleaning RAM staging", "dir", ramDir, "err", err)
+				}
+			}()
+			to = filepath.Join(ramDir, filepath.Base(to))
+			slog.Info("update: downloading rootfs into RAM", "file", to, "size", b.Size)
+		} else {
+			if !inPlaceBoard || !makeRoomFromOtherSlot(ctx, dir, dlNeed) {
+				return roomHint(err)
+			}
+			// Measured again, and with the margin: what UBIFS gives back can be less than the slot's size,
+			// and a store whose free space cannot be read is not assumed to have room.
+			free, want := freeAt(dir), max(dlNeed, needBytes+slotMargin)
+			if free < 0 {
+				return errSpaceUnread
+			}
+			if free < want {
+				return roomHint(fmt.Errorf("update: %d bytes free on %s after emptying the other slot, need %d", free, dir, want))
+			}
 		}
 	}
 	if err := download(ctx, b, to, progress); err != nil {
@@ -225,7 +254,13 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	}
 	// A store with room for one slot only (the Echo Dot 4th or 5th gen with Fire OS kept) cannot take a
 	// second: found out here, before slotctl unpacks anything, and the running slot is replaced at the reboot.
-	if plan, unpacked, _ := installPlan(to); plan == planInPlace {
+	plan, unpacked, _ := installPlan(to)
+	// RAM does not survive the reboot that applies an in-place install. Recheck
+	// the layout too, in case the active slot or its mounts changed during the fetch.
+	if ramDir != "" && (plan != planOtherSlot || !ramRootfsLayoutOK()) {
+		return errors.New("update: RAM-staged rootfs requires separate A/B slots with no switch pending")
+	}
+	if plan == planInPlace {
 		err := installInPlace(ctx, to, unpacked, phase)
 		if err != nil {
 			os.Remove(to)
@@ -255,6 +290,10 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 				"install guide says (%s)", err, noRoomGuide())
 		}
 		return fmt.Errorf("update: slotctl install: %w: %s", err, out)
+	}
+	if ramDir != "" {
+		// The successful RAM download supersedes any flash partial we kept for retry.
+		os.Remove(partPath(flashTo, b))
 	}
 	if pair {
 		// The new slot's modules fit only the kernel it carries: that kernel goes to the boot partition

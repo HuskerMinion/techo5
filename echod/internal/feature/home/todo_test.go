@@ -168,6 +168,31 @@ func TestTheListAskedForIsPicked(t *testing.T) {
 	}
 }
 
+// A list asked for by its whole name is that one, whatever its name is made of and wherever it stands
+// among the others.
+func TestAListIsPickedByItsOwnName(t *testing.T) {
+	names := []string{"Christmas shopping", "Shopping", "Homework", "Work", "Einkaufsliste", "Academy books", "Wishlist"}
+	at := func(l string) string { return l }
+	for _, l := range names {
+		for _, asked := range []string{l, "my " + l, "the " + strings.ToLower(l) + " list"} {
+			if got, err := pickTodo(asked, names, at); err != nil || got != l {
+				t.Errorf("%q: %q, %v, want %q", asked, got, err, l)
+			}
+		}
+	}
+	if got, err := pickTodo("christmas", names, at); err != nil || got != "Christmas shopping" {
+		t.Errorf("part of a name: %q, %v", got, err)
+	}
+	for asked, want := range map[string]string{"shopping lists": "Shopping", "lista compra": "Compra"} {
+		if got, err := pickTodo(asked, []string{"Compra", "Shopping"}, at); err != nil || got != want {
+			t.Errorf("%q: %q, %v, want %q", asked, got, err, want)
+		}
+	}
+	if got, err := pickTodo("shopping list", []string{"Shopping", "Shopping list"}, at); err != nil || got != "Shopping list" {
+		t.Errorf("a name in full beside a shorter one: %q, %v", got, err)
+	}
+}
+
 // Adding and reading by name use Home Assistant's names for the lists.
 func TestAddingAndReadingByListName(t *testing.T) {
 	ha := newFakeTodo(t)

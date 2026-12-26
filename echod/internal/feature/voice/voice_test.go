@@ -67,6 +67,47 @@ func TestNoWakeWordStaysChosen(t *testing.T) {
 	}
 }
 
+// Home Assistant shows a word the device put in place of the chosen one only once it has connected again,
+// so the choice asks for that; a choice that runs as asked, or a second word left out, does not.
+func TestAnotherWordThanChosenReconnects(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	asked := 0
+	was := reconnectNow
+	reconnectNow = func() { asked++ }
+	t.Cleanup(func() { reconnectNow = was })
+
+	const missing = "vendor_alexa"
+	v := &Voice{vs: &esphome.VoiceSatellite{}}
+	v.OnWakeWord(func(ids []string) []string {
+		var left []string
+		for _, id := range ids {
+			if id != missing {
+				left = append(left, id)
+			}
+		}
+		if len(ids) > 0 && len(left) == 0 {
+			left = []string{wake.DefaultModel}
+		}
+		return left
+	}, func() {})
+
+	for _, tc := range []struct {
+		ids  []string
+		want int
+	}{
+		{[]string{missing}, 1},
+		{[]string{"hey_jarvis", missing}, 0},
+		{[]string{"hey_jarvis"}, 0},
+		{nil, 0},
+	} {
+		asked = 0
+		v.vs.OnSetActiveWakeWords(tc.ids)
+		if asked != tc.want {
+			t.Errorf("chose %v, running %v: asked to reconnect %d times, want %d", tc.ids, v.ActiveWakeWords(), asked, tc.want)
+		}
+	}
+}
+
 // When slot 1 is showing a built-in fallback for an offline add-on word, Home Assistant echoing
 // that fallback back must preserve the saved add-on choice, whereas an explicit owner choice of the
 // fallback word through ChooseWakeWord (setup page or settings sheet) must save the built-in word.

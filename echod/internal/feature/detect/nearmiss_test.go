@@ -28,6 +28,8 @@ type deck struct {
 
 	replying bool
 	quieted  []bool
+	own      float64
+	scored   int
 }
 
 func newDeck() *deck {
@@ -40,6 +42,7 @@ func newDeck() *deck {
 		hush:      func() { k.hushes++ },
 		replying:  func() bool { return k.replying },
 		hushReply: func(on bool) { k.quieted = append(k.quieted, on) },
+		ownStop:   func() float64 { k.scored++; return k.own },
 		now:       func() time.Time { return k.clock },
 		after: func(_ time.Duration, f func()) interface{ Reset(time.Duration) bool } {
 			k.timer = &fakeTimer{fire: f}
@@ -261,5 +264,41 @@ func TestAWakeNearMissOverAReplyLeavesItAlone(t *testing.T) {
 	k.d.heard(StopSlot, 0.6)
 	if len(k.quieted) != 1 || !k.quieted[0] {
 		t.Fatalf("the stop word over a reply should still turn it down, got %v", k.quieted)
+	}
+}
+
+// A near miss the device's own words make leaves the reply as loud as it was (#1219), and costs no quiet
+// time: a real try right after it turns the reply down. Nothing is scored where nothing would be done.
+func TestNearMissOfTheReplysOwnWordsLeavesItAlone(t *testing.T) {
+	k := newDeck()
+	k.playing, k.replying = false, true
+	k.own = 0.82
+	k.d.faint(StopSlot, 0.35)
+	k.d.heard(StopSlot, 0.55)
+	if len(k.quieted) != 0 || k.scored != 2 {
+		t.Fatalf("the reply's own words turned it down: %v, scored %d", k.quieted, k.scored)
+	}
+
+	k.own = 0.08
+	k.d.faint(StopSlot, 0.35)
+	if len(k.quieted) != 1 || !k.quieted[0] {
+		t.Fatalf("a try after the reply's own words should turn it down, got %v", k.quieted)
+	}
+
+	k.tick(nearMissDuck)
+	k.timer.fire()
+	k.scored = 0
+	k.tick(time.Second)
+	k.d.faint(StopSlot, 0.35)
+	if k.scored != 0 {
+		t.Fatal("the reply was scored inside the quiet time")
+	}
+
+	// A ring is not the device's voice: its hush never asks.
+	k = newDeck()
+	k.ringing, k.own = true, 0.9
+	k.d.faint(StopSlot, 0.35)
+	if k.hushes != 1 || k.scored != 0 {
+		t.Fatalf("hushes %d, scored %d", k.hushes, k.scored)
 	}
 }

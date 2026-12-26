@@ -5,6 +5,10 @@ package home
 import (
 	"context"
 	"errors"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,11 +23,11 @@ import (
 )
 
 // The test binary stands in for the decoder in these tests: run with TECHO5_HOME_FAKE_DECODER naming a
-// directory, it leaves its process number there, then fails at once on an RTSP address (a camera that
+// directory, it leaves its process number there, its arguments in it, then fails at once on an RTSP address (a camera that
 // brings no picture) and on anything else waits to be killed (a stream whose first frame is slow).
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("TECHO5_HOME_FAKE_DECODER"); dir != "" {
-		_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), nil, 0o644)
+		_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), []byte(strings.Join(os.Args[1:], " ")), 0o644)
 		for _, a := range os.Args[1:] {
 			if strings.HasPrefix(a, "rtsp://") {
 				os.Stderr.WriteString("no picture\n")
@@ -49,8 +53,10 @@ func fakeDecoder(t *testing.T) string {
 	if err := config.Set().Home().CameraLive(true); err != nil {
 		t.Fatal(err)
 	}
-	savedWait, savedCan, savedURL := shapeWait, canStream, cameraStreamURL
-	t.Cleanup(func() { shapeWait, canStream, cameraStreamURL = savedWait, savedCan, savedURL })
+	savedWait, savedRTSP, savedCan, savedURL := shapeWait, shapeWaitRTSP, canStream, cameraStreamURL
+	t.Cleanup(func() {
+		shapeWait, shapeWaitRTSP, canStream, cameraStreamURL = savedWait, savedRTSP, savedCan, savedURL
+	})
 	canStream = func(string) bool { return true }
 	streamAsks.Store(0)
 	cameraStreamURL = func(context.Context, string) (string, error) {
@@ -114,7 +120,7 @@ func TestAViewThatEndsDuringTheShapeWaitStartsNoDecoder(t *testing.T) {
 // no decoder behind: not the one that brought no picture, nor the stream's.
 func TestNoDecoderOutlivesAViewThatFellBackToHLS(t *testing.T) {
 	pids := fakeDecoder(t)
-	shapeWait = 10 * time.Millisecond
+	shapeWaitRTSP = 10 * time.Millisecond
 	entity := "camera.fell_back"
 	if err := config.Set().Security().TalkBack(true); err != nil {
 		t.Fatal(err)
@@ -154,6 +160,113 @@ func TestADecoderEndsWithAViewThatRunsOut(t *testing.T) {
 			t.Fatal("no decoder started for the stream")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	f.mu.Lock()
+	f.cam.Until = time.Now()
+	f.mu.Unlock()
+	noDecoderLeft(t, pids)
+}
+
+// go2rtcDoor is a go2rtc camera whose snapshots are answered by snap, forgotten again after the test.
+func go2rtcDoor(t *testing.T, snap http.HandlerFunc) string {
+	t.Helper()
+	srv := httptest.NewServer(snap)
+	t.Cleanup(srv.Close)
+	entity := "go2rtc:" + strings.ToLower(t.Name())
+	t.Cleanup(func() {
+		streamWorks(entity)
+		shapes.Lock()
+		clear(shapes.of)
+		shapes.Unlock()
+	})
+	if err := config.Set().Home().Go2RTC(config.Go2RTC{Base: srv.URL, Cameras: []config.Camera{{Entity: entity, Name: "Door"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !video.CanRTSP() {
+		t.Skip("the stand-in decoder is not taken for one that reads RTSP")
+	}
+	return entity
+}
+
+// streamWorks forgets that entity's stream failed: the stand-in never brings a picture.
+func streamWorks(entity string) {
+	failedStreams.Lock()
+	delete(failedStreams.at, entity)
+	failedStreams.Unlock()
+}
+
+// firstDecoder waits for the stand-in's first run and returns its arguments.
+func firstDecoder(t *testing.T, dir string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, pid := range decoderRuns(t, dir) {
+			if b, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(pid))); err == nil && len(b) > 0 {
+				return string(b)
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no decoder started")
+	return ""
+}
+
+// A camera read from its own address does not wait for a slow snapshot as long as one whose picture comes
+// from Home Assistant's stream (#1228).
+func TestACameraWithItsOwnAddressWaitsLittleForItsShape(t *testing.T) {
+	pids := fakeDecoder(t)
+	shapeWait, shapeWaitRTSP = time.Minute, 10*time.Millisecond
+	stuck := make(chan struct{}) // the snapshot that does not come, let go at the end
+	defer close(stuck)
+	entity := go2rtcDoor(t, func(http.ResponseWriter, *http.Request) { <-stuck })
+	f := newFeature(t)
+	f.ShowCamera(entity, time.Minute)
+	if args := firstDecoder(t, pids); !strings.Contains(args, "rtsp://") {
+		t.Errorf("the first decoder was not for the camera's own address: %s", args)
+	}
+	f.mu.Lock()
+	f.cam.Until = time.Now()
+	f.mu.Unlock()
+	noDecoderLeft(t, pids)
+}
+
+// The shape a camera's snapshot had is kept: its next stream starts in that shape with no snapshot at all.
+func TestACamerasShapeIsKeptForItsNextView(t *testing.T) {
+	pids := fakeDecoder(t)
+	shapeWait, shapeWaitRTSP = time.Minute, time.Minute
+	var slow atomic.Bool
+	stuck := make(chan struct{})
+	defer close(stuck)
+	entity := go2rtcDoor(t, func(w http.ResponseWriter, _ *http.Request) {
+		if slow.Load() {
+			<-stuck
+			return
+		}
+		_ = jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 200, 400)), nil)
+	})
+	f := newFeature(t)
+	f.ShowCamera(entity, time.Minute)
+	first := firstDecoder(t, pids)
+	p, ok := shapeKnown(entity)
+	if !ok || p.X >= p.Y {
+		t.Fatalf("the shape kept of an upright picture is %v (%v)", p, ok)
+	}
+	f.mu.Lock()
+	f.cam.Until = time.Now()
+	f.mu.Unlock()
+	noDecoderLeft(t, pids)
+	f.loops.Wait()
+
+	slow.Store(true)
+	streamWorks(entity)
+	for _, pid := range decoderRuns(t, pids) {
+		if err := os.Remove(filepath.Join(pids, strconv.Itoa(pid))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.ShowCamera(entity, time.Minute)
+	if second := firstDecoder(t, pids); second != first {
+		t.Errorf("the second view's decoder ran as\n%s\nthe first as\n%s", second, first)
 	}
 	f.mu.Lock()
 	f.cam.Until = time.Now()

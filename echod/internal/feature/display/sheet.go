@@ -38,7 +38,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -113,6 +112,9 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 		// the light to Assist (that one is unticked in Home Assistant, docs/setup.md).
 		rows = append(rows, settingRow{id: "roomlights", label: tr("ignore_room_lights"),
 			sub: tr("out_of_area_targets_in_home_assistant"), kind: ctlToggle, on: roomLightsIgnored()})
+		if !nightAlarmRow {
+			rows = append(rows, settingRow{id: "nightalarm", label: tr("clock_next_alarm"), kind: ctlToggle, on: !config.Get().Screen.NoNightAlarm})
+		}
 		rows = append(rows, settingRow{id: "night", label: tr("night_hours"), kind: ctlChoice, value: nightRowValue(st.night)})
 		if nightCanHappen(st.night) {
 			rows = append(rows, settingRow{id: "atnight", label: tr("at_night"), sub: atNightSubText(),
@@ -134,7 +136,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			if nightClockOn() {
 				rows = append(rows, settingRow{id: "nightinfo", label: tr("night_clock_next_up_and_alerts"),
 					sub: tr("dim_red_and_no_brighter"), kind: ctlToggle, on: config.Get().Screen.NightInfo})
-				if nightAlarmHere() {
+				if nightAlarmRow && nightAlarmHere() {
 					rows = append(rows, settingRow{id: "nightalarm", label: tr("night_clock_next_alarm"),
 						sub: tr("dim_red_and_no_brighter"), kind: ctlToggle, on: !config.Get().Screen.NoNightAlarm})
 				}
@@ -154,6 +156,10 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			fontRow(),
 			textSizeRow(),
 			clockStyleRow(),
+			// Auto-cycle's on/off; the dwell and the faces it steps through stay on the setup
+			// page, next to the checklist that picks them (#1156).
+			settingRow{id: "stylecycle", label: tr("style_cycle_label"), sub: tr("style_cycle_sub"),
+				kind: ctlToggle, on: config.Get().Screen.StyleCycleActive()},
 			settingRow{id: "clock", label: tr("clock_format"), kind: ctlChoice, value: clockLabels[clockIndex()]},
 		)
 		rows = append(rows, clockLayoutRows()...)
@@ -1275,6 +1281,8 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		on := d.autoOn
 		d.mu.Unlock()
 		d.setAuto(!on, true)
+	case "stylecycle":
+		d.setStyleCycleFromSettings()
 	case "callbutton":
 		setCallButtonSaved(d.callBtn, !callButton.Load())
 	case "micoff":
@@ -1388,19 +1396,11 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		default:
 			return
 		}
-		v = min(max(v, -asp.ToneRange), asp.ToneRange)
-		var err error
 		if id == "treble" {
-			err = config.Set().Speaker().Treble(v)
+			media.Get().SetTreble(v)
 		} else {
-			err = config.Set().Speaker().Bass(v)
+			media.Get().SetBass(v)
 		}
-		if err != nil {
-			slog.Error("saving a setting failed", "setting", id, "err", err)
-			return
-		}
-		c = config.Get().Speaker
-		speaker.Get().SetTone(asp.Tone{Bass: c.Bass, Treble: c.Treble})
 	case "sendspin":
 		sp := sendspin.Get()
 		sp.SetEnabled(!sp.Enabled())

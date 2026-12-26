@@ -2,11 +2,17 @@ package home
 
 import (
 	"image"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // coverServer serves a test picture over https, failing the first n requests for fail, and holding
@@ -216,5 +222,149 @@ func TestReceivedArtRetriesAFailedCover(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if n := asked.Load(); n != 2 {
 		t.Errorf("asked %d times, want 2", n)
+	}
+}
+
+// A cover whose address an add-on names is fetched guarded: never from an address netguard refuses,
+// wherever a redirect leads, and of at most addonapi.MaxImage bytes; one that could not be fetched is asked
+// for again when it is named again.
+func TestReceivedArtGuarded(t *testing.T) {
+	if !hasScreen {
+		t.Skip("no screen")
+	}
+	const from = "addon:player"
+	// The device itself, for the test: a second loopback address, where a redirect leads.
+	own, err := net.Listen("tcp", "127.0.0.2:0")
+	if err != nil {
+		t.Skip("no second loopback address: ", err)
+	}
+	defer own.Close()
+	var reached, failed atomic.Int32
+	go func() {
+		for {
+			c, err := own.Accept()
+			if err != nil {
+				return
+			}
+			reached.Add(1)
+			_ = c.Close()
+		}
+	}()
+	pic := testJPEG(t, 300, 300)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "https://"+own.Addr().String()+"/x", http.StatusFound)
+		case "/big":
+			_, _ = w.Write(pic)
+			_, _ = w.Write(make([]byte, addonapi.MaxImage))
+		case "/fail":
+			failed.Add(1)
+			http.Error(w, "no", http.StatusInternalServerError)
+		default:
+			_, _ = w.Write(pic)
+		}
+	}))
+	refused := netguard.Refused
+	netguard.Refused = func(ip net.IP) bool { return ip.Equal(net.IPv4(127, 0, 0, 2)) }
+	guardedArtTransport.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	t.Cleanup(func() {
+		netguard.Refused = refused
+		guardedArtTransport.TLSClientConfig = nil
+		guardedArtTransport.CloseIdleConnections()
+		ReceivedArt("", "")
+		srv.Close()
+	})
+	shown := func() bool { a, _ := receivedArt(from); return a != nil }
+	settled := func() bool {
+		received.mu.Lock()
+		defer received.mu.Unlock()
+		return received.cancel == nil
+	}
+
+	ReceivedArtGuarded(from, srv.URL+"/a")
+	if !waitFor(shown) {
+		t.Fatal("a cover from an address that is allowed never came")
+	}
+	ReceivedArtGuarded(from, srv.URL+"/redirect")
+	if !waitFor(settled) || reached.Load() != 0 || shown() {
+		t.Errorf("a redirect to the device itself was followed: reached %d times, shown %v", reached.Load(), shown())
+	}
+	ReceivedArtGuarded(from, srv.URL+"/big")
+	if !waitFor(settled) || shown() {
+		t.Error("a cover over the limit was shown")
+	}
+	for range 2 {
+		ReceivedArtGuarded(from, srv.URL+"/fail")
+		waitFor(settled)
+	}
+	if n := failed.Load(); n != 2 {
+		t.Errorf("a cover that could not be fetched was asked for %d times, named twice", n)
+	}
+	ReceivedArtGuarded(from, srv.URL+"/a")
+	if !waitFor(shown) {
+		t.Error("another cover after one that failed never came")
+	}
+	for _, u := range []string{strings.Replace(srv.URL, "https://", "https://user:pass@", 1) + "/a", "https://", "http://x/a"} {
+		ReceivedArtGuarded(from, u)
+		if received.key != "" || shown() {
+			t.Errorf("%s was taken as a cover", u)
+		}
+	}
+}
+
+// A guarded cover is followed through three redirects, not a fourth, and not to an address that is not
+// https.
+func TestReceivedArtGuardedRedirects(t *testing.T) {
+	if !hasScreen {
+		t.Skip("no screen")
+	}
+	const from = "addon:player"
+	pic := testJPEG(t, 300, 300)
+	var plainly atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainly.Add(1)
+		_, _ = w.Write(pic)
+	}))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/plain" {
+			http.Redirect(w, r, plain.URL+"/x", http.StatusFound)
+			return
+		}
+		if n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/hop")); n > 0 {
+			http.Redirect(w, r, "/hop"+strconv.Itoa(n-1), http.StatusFound)
+			return
+		}
+		_, _ = w.Write(pic)
+	}))
+	refused := netguard.Refused
+	netguard.Refused = func(net.IP) bool { return false }
+	guardedArtTransport.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	t.Cleanup(func() {
+		netguard.Refused = refused
+		guardedArtTransport.TLSClientConfig = nil
+		guardedArtTransport.CloseIdleConnections()
+		ReceivedArt("", "")
+		srv.Close()
+		plain.Close()
+	})
+	shown := func() bool { a, _ := receivedArt(from); return a != nil }
+	settled := func() bool {
+		received.mu.Lock()
+		defer received.mu.Unlock()
+		return received.cancel == nil
+	}
+
+	ReceivedArtGuarded(from, srv.URL+"/hop3")
+	if !waitFor(shown) {
+		t.Error("a cover behind three redirects never came")
+	}
+	ReceivedArtGuarded(from, srv.URL+"/hop4")
+	if !waitFor(settled) || shown() {
+		t.Error("a fourth redirect was followed")
+	}
+	ReceivedArtGuarded(from, srv.URL+"/plain")
+	if !waitFor(settled) || shown() || plainly.Load() != 0 {
+		t.Errorf("a redirect to http was followed: asked %d times, shown %v", plainly.Load(), shown())
 	}
 }

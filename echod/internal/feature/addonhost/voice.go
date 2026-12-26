@@ -19,6 +19,7 @@ func (h *Host) voiceChanged(st voice.State) {
 		ev.Heard, ev.Reply = st.Heard, st.Reply
 	}
 	h.srv.Voice(ev)
+	h.answers.voiceChanged(st)
 }
 
 // wordsSent is whether the device gives the words of a turn to Home Assistant (Send voice text), and so

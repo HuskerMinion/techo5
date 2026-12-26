@@ -57,6 +57,7 @@ type Client struct {
 
 	mu      sync.Mutex
 	running context.CancelFunc
+	conn    uint64 // the connection the state is of; one stopped may still be winding down
 	wake    chan struct{}
 }
 
@@ -124,6 +125,9 @@ func build() *Client {
 	return c
 }
 
+// Playing reports whether Snapcast currently holds the speaker.
+func (c *Client) Playing() bool { return c.state.Get() == statePlaying }
+
 func (c *Client) Name() string { return "snapcast" }
 
 func (c *Client) Entities() []esphome.Entity {
@@ -177,40 +181,55 @@ func (c *Client) settle(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	c.mu.Lock()
 	c.running = cancel
+	report := c.reporter()
 	c.mu.Unlock()
 
 	addr := withPort(cfg.Server)
 	if c.out == nil {
 		c.out = sendspin.NewOutput()
 	}
-	safe.Go("snapcast client", func() { c.keep(ctx, addr) })
+	safe.Go("snapcast client", func() { c.keep(ctx, addr, report) })
 }
 
 func (c *Client) stop() {
 	c.mu.Lock()
 	cancel := c.running
 	c.running = nil
+	c.conn++
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 }
 
+// reporter sets the state for the connection there is now, and does nothing once that has been stopped:
+// its last word would otherwise stay, and "playing" holds off the Wi-Fi's recovery (Playing). Wants mu.
+func (c *Client) reporter() func(state string) {
+	conn := c.conn
+	return func(state string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.conn == conn {
+			c.state.Set(state)
+		}
+	}
+}
+
 // keep connects, and connects again when the connection ends, until ctx does.
-func (c *Client) keep(ctx context.Context, addr string) {
+func (c *Client) keep(ctx context.Context, addr string, report func(state string)) {
 	wait := retryFirst
 	name := config.Get().Device.Name
 	mac := macAddress()
 	for ctx.Err() == nil {
-		c.state.Set(stateConnecting)
+		report(stateConnecting)
 		start := time.Now()
-		s := newSession(addr, name, mac, c.out, speaker.Sound().Backgrounds(), c.state.Set)
+		s := newSession(addr, name, mac, c.out, speaker.Sound().Backgrounds(), report)
 		err := s.run(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		slog.Warn("snapcast connection ended", "server", addr, "after", time.Since(start).Round(time.Second), "err", err)
-		c.state.Set(stateConnecting)
+		report(stateConnecting)
 
 		if time.Since(start) > heldLong {
 			wait = retryFirst

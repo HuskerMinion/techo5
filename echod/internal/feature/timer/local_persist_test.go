@@ -1,10 +1,12 @@
 package timer
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 )
 
 // A running timer is written down as the moment it goes off, not as what it has left.
@@ -89,6 +91,35 @@ func TestRestoreBringsBackWhatIsStillRunningAndDoesNotRing(t *testing.T) {
 	}
 	if held.left != 20*time.Minute {
 		t.Errorf("the paused timer has %v left, want 20m", held.left)
+	}
+}
+
+// A timer brought back once the clock is set, when Run is already waiting for one, still rings.
+func TestATimerRestoredWhileRunWaitsRings(t *testing.T) {
+	useTestState(t)
+	ts := build()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = ts.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		ts.Stop()
+		for end := time.Now().Add(2 * time.Second); ring.IsSounding() && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+	})
+	time.Sleep(100 * time.Millisecond) // Run finds no timer and waits
+
+	now := time.Now()
+	ts.restore([]config.LocalTimer{
+		{ID: "local:pasta", Name: "Pasta", Total: 10 * time.Minute, Finish: now.Add(300 * time.Millisecond)},
+	}, now)
+
+	for end := now.Add(5 * time.Second); !ts.Ringing(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the timer never rang: %+v", ts.List(time.Now()))
+		}
 	}
 }
 

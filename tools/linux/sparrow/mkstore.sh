@@ -137,6 +137,7 @@ install -d -m 755 "$R/lenovo" "$R/lenovo/modules"
 if [ "$UNIT" != none ]; then
 	install -m 644 "$UNIT"/*.bin "$UNIT/silence.wav" "$R/lenovo/"
 	install -m 644 "$UNIT/modules/wlan_drv_gen4_mt7668.ko" "$R/lenovo/modules/"
+	[ ! -s "$UNIT/modules/btmtksdio.ko" ] || install -m 644 "$UNIT/modules/btmtksdio.ko" "$R/lenovo/modules/"
 fi
 echo techo5-rescue > "$R/etc/hostname"
 # Read-only root: what the rescue writes goes to /run.

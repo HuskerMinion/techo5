@@ -2,7 +2,6 @@ package setup
 
 import (
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,7 +47,7 @@ func rename(to string, acknowledged bool) string {
 	case !acknowledged:
 		return tr("web_rename_tick")
 	}
-	if err := os.WriteFile(layout.NamePath, []byte(to+"\n"), 0o644); err != nil {
+	if err := layout.WriteName(layout.NamePath, to+"\n"); err != nil {
 		return trf("web_rename_write_failed_s", err.Error())
 	}
 	slog.Warn("device renamed from the setup page; restarting to announce it",

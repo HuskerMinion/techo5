@@ -841,6 +841,30 @@ t5_wifi_unpin() {
 	rm -f $pin $pin.miss
 }
 
+# t5_wifi_age <bssid>: how many seconds ago a scan last saw that radio, by the supplicant's list; 0 from a
+# supplicant that lists it without an age, and nothing for a radio it does not list.
+t5_wifi_age() {
+	wpa_cli -p /run/wpa -i wlan0 bss "$1" 2>/dev/null |
+		awk -F= '$1 == "id" || $1 == "bssid" {on = 1} $1 == "age" {age = $2} END {if (on) print age + 0}'
+}
+
+# t5_wifi_seen <bssid>: whether a scan has just seen that radio, making one if need be. The list keeps a
+# radio for three minutes after it was last seen, and a scan made while connected does not find every radio
+# each time. An older entry's age stays ahead of the seconds counted here until a scan sees the radio again.
+t5_wifi_seen() {
+	[ -n "$1" ] || return 1
+	_t5_age=$(t5_wifi_age "$1")
+	[ -n "$_t5_age" ] && [ "$_t5_age" -le 2 ] && return 0
+	wpa_cli -p /run/wpa -i wlan0 scan >/dev/null 2>&1
+	_t5_n=0
+	while [ $_t5_n -lt 20 ]; do
+		sleep 1; _t5_n=$((_t5_n+1))
+		_t5_age=$(t5_wifi_age "$1")
+		[ -n "$_t5_age" ] && [ "$_t5_age" -le $((_t5_n+1)) ] && return 0
+	done
+	return 1
+}
+
 # t5_wifi_prefer5: keep the link on the network's strongest worthwhile radio, 5 GHz first.
 #
 # The supplicant picks a radio at connect time and often takes 2.4 GHz, where the Bluetooth half of the
@@ -858,6 +882,12 @@ t5_wifi_unpin() {
 # back (or was never listed: a connected supplicant stops scanning) is found. A move pins the running
 # supplicant to the chosen channel, nothing is saved; if it does not associate there within 30 s it
 # goes back to every band and leaves it for 30 minutes.
+#
+# Only to a radio a scan has just seen (t5_wifi_seen): the supplicant joins from its newest scan alone. Told
+# to move to one that scan missed, it gave up a good link, joined nothing for 30 s, and on the way back an
+# Echo Show 5 (1st gen) took a farther radio that passed almost no traffic (2026-12-23). A radio not seen is left for
+# five minutes and the link is not touched. Nor is it when that scan changed the choice: an Echo Show 5 (2nd
+# gen) had just moved itself to the 5 GHz radio at -35 dBm when it was sent to one at -59 (2026-12-24).
 #
 # A pin outlives the channel it was made for: a router on automatic channels moves its 5 GHz radio
 # (radar on a DFS channel, a channel scan), and a supplicant pinned to the old channel never finds it
@@ -941,12 +971,27 @@ t5_wifi_prefer5() {
 		log "wifi: on $freq MHz at $sig dBm while '$ssid' has $f2 MHz at $sig2 dBm; moving to $f2 MHz"
 	fi
 	[ -n "$target" ] || return 0
+	# The radio the choice was made for: the strongest one there.
+	bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
+	bss=${bss##* }
+	if ! t5_wifi_seen "$bss"; then
+		log "wifi: a new scan does not see $target MHz; staying on $freq MHz"
+		echo $((now + 300)) > /run/techo5/prefer5-after
+		return 0
+	fi
+	# The scan can change what the choice was made on: the supplicant moves by itself on a new one, and a
+	# radio the old list did not have can be the better one. Then it is chosen again at the next check.
+	on=$(iw dev wlan0 link 2>/dev/null | sed -n 's/.*freq: \([0-9]*\).*/\1/p')
+	more=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" -v b="$bss" '
+		NR>1 && $5 == s && ($2 > 4000) == (f > 4000) {if ($1 == b) {mine = $3; got = 1} if (top == "" || $3 > top) top = $3}
+		END {if (got) print top - mine}')
+	if [ "${on%%.*}" != "$freq" ] || [ "${more:-$step}" -ge "$step" ]; then
+		log "wifi: the new scan changed the choice of $target MHz; now on ${on:-no} MHz, looking again in a minute"
+		return 0
+	fi
 
 	$w set_network "$id" freq_list "$target" >/dev/null 2>&1
-	if [ -n "${WIFI_PIN_BSSID:-}" ]; then
-		bss=$($w scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v f="$target" 'NR>1 && $5 == s && $2 == f {print $3, $1}' | sort -n | tail -1)
-		[ -z "$bss" ] || $w set_network "$id" bssid "${bss##* }" >/dev/null 2>&1
-	fi
+	[ -z "${WIFI_PIN_BSSID:-}" ] || $w set_network "$id" bssid "$bss" >/dev/null 2>&1
 	$w reassociate >/dev/null 2>&1
 	n=0
 	while [ $n -lt 30 ]; do
@@ -1197,10 +1242,44 @@ t5_bt_up() {
 	t5_bt_stack "$logdir"
 }
 
+# The kernel's own Bluetooth stack as modules (BT_STACK=modules, device.conf: sparrow), for a stock kernel
+# built without one: bluetooth.ko, hci_vhci.ko and rfcomm.ko from the root filesystem's module tree, built
+# for that kernel (tools/linux/sparrow/build-bt-modules.sh). As in t5_bt_modules, nothing loads until wlan0
+# exists, since the chip is shared with Wi-Fi. Without the vendor driver $1 there is no radio to bridge, and
+# nothing is loaded.
+t5_bt_stack_modules() {
+	[ -e "$1" ] || { log "bt: driver not found at $1"; return 1; }
+	[ -e "${T5_VHCI:-/dev/vhci}" ] && return 0
+	d=${T5_MODULES:-/lib/modules/$(uname -r)}/extra
+	for m in bluetooth hci_vhci rfcomm; do
+		[ -f "$d/$m.ko" ] || { log "bt: no $m.ko in $d"; return 1; }
+	done
+	n=0; while [ $n -lt "${BT_WIFI_WAIT:-30}" ] && ! ip link show wlan0 >/dev/null 2>&1; do sleep 1; n=$((n+1)); done
+	ip link show wlan0 >/dev/null 2>&1 || { log "bt: no wlan0, so no Wi-Fi firmware running; Bluetooth not loaded"; return 1; }
+	for m in bluetooth hci_vhci rfcomm; do
+		grep -q "^$m " "${T5_PROC_MODULES:-/proc/modules}" && continue
+		insmod "$d/$m.ko" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod $m.ko failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
+	done
+	mdev -s
+	log "bt: bluetooth.ko, hci_vhci.ko and rfcomm.ko loaded after wlan0"
+}
+
+# A Bluetooth address for a unit whose controller has none and that keeps no factory one (BT_ADDR=wifi,
+# device.conf: sparrow, whose Android made one up at first boot): Wi-Fi's with the locally administered
+# bit flipped, so it is the same at every boot and no other maker's. 12 hex digits, or nothing.
+t5_bt_wifi_addr() {
+	_t5_a=$(tr -d ':\n' < "${T5_SYS_NET:-/sys/class/net}/wlan0/address" 2>/dev/null)
+	case "$_t5_a" in ""|000000000000|*[!0-9a-fA-F]*) return 0 ;; esac
+	[ ${#_t5_a} -eq 12 ] || return 0
+	_t5_r=${_t5_a#??}
+	printf '%02x%s\n' $(( 0x${_t5_a%"$_t5_r"} ^ 2 )) "$_t5_r"
+}
+
 # hci0 from the vendor driver through btbridge and vhci (t5_bt_up).
 t5_bt_bridge() {
 	mod=$1; logdir=${2:-$(t5_tmp)}
 	t5_private_logs "$logdir" btbridge.log
+	if [ "${BT_STACK:-}" = modules ]; then t5_bt_stack_modules "$mod" || return 1; fi
 	[ -e /dev/vhci ] || { log "bt: no /dev/vhci (kernel without Bluetooth); skipping"; return 1; }
 	# BT_UART (device.conf): a Broadcom controller on a tty, which btbridge patches and brings up itself
 	# (the Echo Spot); otherwise the MediaTek driver module and its /dev/stpbt.
@@ -1214,7 +1293,8 @@ t5_bt_bridge() {
 	fi
 	command -v btbridge >/dev/null || { log "bt: no btbridge"; return 1; }
 	# The factory address from IDME; the firmware otherwise comes up with a random one.
-	addr=$(tr -d '\n\0' < /proc/idme/bt_mac_addr 2>/dev/null)
+	addr=$(tr -d "\n\0" 2>/dev/null < /proc/idme/bt_mac_addr)
+	[ -z "$addr" ] && [ "${BT_ADDR:-}" = wifi ] && addr=$(t5_bt_wifi_addr)
 	if [ -n "${BT_UART:-}" ]; then
 		# After each restart of the bridge, t5_bt_again, as on the Shows below.
 		(while true; do

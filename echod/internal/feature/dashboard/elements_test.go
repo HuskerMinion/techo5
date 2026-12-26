@@ -280,3 +280,18 @@ func TestALonePictureIsKeptWide(t *testing.T) {
 		t.Errorf("a heading is a picture")
 	}
 }
+
+// Weather over the picture is the card's own to ask for, with a plain true, and the page says so.
+func TestAPictureAsksForTheWeather(t *testing.T) {
+	for in, want := range map[string]bool{`true`: true, `false`: false, `"true"`: false, `null`: false} {
+		var cards []any
+		if err := json.Unmarshal([]byte(`[{"type": "picture-elements", "image": "/local/p.png", "techo5_weather": `+in+`, "elements": []}]`), &cards); err != nil {
+			t.Fatal(err)
+		}
+		c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+		blocks := c.cards(cards)[0].blocks(look{})
+		if got := (Drawn{Sections: []Section{{Blocks: blocks}}}).Weather(); got != want {
+			t.Errorf("techo5_weather: %s is %v", in, got)
+		}
+	}
+}

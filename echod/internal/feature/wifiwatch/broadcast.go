@@ -57,7 +57,7 @@ type broadcast struct {
 	reassociate  func(context.Context) error
 	record       func(ctx context.Context, when string)
 	say          func(msg string, args ...any)
-	// held is whether the other watcher has just reassociated, so this one does not as well.
+	// Defer reassociation while Snapcast plays or the link is settling after another recovery.
 	held func() bool
 
 	last    wifi.Group    // the counters at the last look
@@ -130,9 +130,13 @@ func (b *broadcast) look(ctx context.Context) {
 	if !b.joined(ctx) || !b.gatewayUp(ctx) {
 		return // a link that is down is the other watchers' business
 	}
+	b.record(ctx, "before")
+	// The gateway probe and evidence collection can outlast the start of Snapcast playback.
+	if b.held() {
+		return
+	}
 	b.say("wifi: no broadcasts heard while the link is up; reassociating",
 		"quiet", quiet.Round(time.Second), "longest_gap", b.longest.Round(time.Second))
-	b.record(ctx, "before")
 	if err := b.reassociate(ctx); err != nil {
 		b.say("wifi: reassociating failed", "err", err)
 	}

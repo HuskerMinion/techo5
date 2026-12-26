@@ -227,7 +227,7 @@ func (d *Display) closeCustom() {
 func (d *Display) customShowing() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.customs.shown != "" && pageIdle(d.view.Phase)
+	return d.customs.shown != "" && d.viewIdleLocked()
 }
 
 // customScene fills in the custom screen, when one is up or is the idle screen and nothing that comes

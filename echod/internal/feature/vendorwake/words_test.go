@@ -88,9 +88,41 @@ func TestOfferedWordsAndWordLocale(t *testing.T) {
 	if got := WordLocale(store, "es-ES", "HEY_DISNEY"); got != "" {
 		t.Errorf("WordLocale for a word not on the unit = %q, want empty", got)
 	}
-	if got := OfferedWords(t.TempDir(), Locale); len(got) != 0 {
-		t.Errorf("OfferedWords with no copy and no adopt script = %v, want none", got)
+	if got := OfferedWords(t.TempDir(), Locale); !slices.Equal(got, []string{"ALEXA"}) {
+		t.Errorf("OfferedWords with no copy = %v, want ALEXA alone", got)
 	}
+}
+
+// Alexa reads "not set up" only where choosing it cannot work: no copy of the engine, and no Fire OS to
+// copy it from.
+func TestOfferedPhrase(t *testing.T) {
+	t.Cleanup(func() { noFireOS.Store(false) })
+	const missing = "Alexa (Amazon, not set up)"
+	store := t.TempDir()
+	swap(t, &StoreDir, store)
+	check := func(what, locale, want string) {
+		t.Helper()
+		got, notSetUp := OfferedPhrase(store, locale, wordKeyword)
+		if got != want || notSetUp != (want == missing) {
+			t.Errorf("%s: %q, %v; want %q", what, got, notSetUp, want)
+		}
+	}
+	withoutAdoptScript(t)
+	check("a Show with no copy", Locale, missing)
+	withAdoptScript(t)
+	check("a Dot with Fire OS", Locale, WordPhrase)
+	noFireOS.Store(true)
+	check("a Dot whose script found no Fire OS", Locale, missing)
+	noFireOS.Store(false)
+	if err := os.WriteFile(filepath.Join(store, slotVolumesName), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check("a Dot converted to TECHO5 only", Locale, missing)
+	writeWord(t, store, "es-ES", wordKeyword)
+	check("a copy for another language", "de-DE", missing)
+	check("a copy for the device's language", "es-ES", WordPhrase)
+	writeWord(t, store, Locale, wordKeyword)
+	check("a copy", "de-DE", WordPhrase)
 }
 
 // One helper hears two words: each set's word wakes only its own slot, and a STOP belongs to the set

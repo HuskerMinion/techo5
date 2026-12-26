@@ -13,20 +13,23 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // The editor parses the Screen layout sensor as "<w>x<h> <c>x<r>", then an optional density and look.
 func TestScreenLayouts(t *testing.T) {
-	for _, c := range []struct {
-		show8, skylight bool
-		want            string
-	}{
-		{false, false, "960x480 4x2 standard"},
-		{true, false, "1280x800 4x3 standard"},
-		{false, true, "1920x1080 5x3 standard"},
+	was := layout.Board
+	defer func() { layout.Board = was }()
+	for _, c := range []struct{ board, want string }{
+		{"cronos", "960x480 4x2 195dpi standard"},
+		{"checkers", "960x480 4x2 195dpi standard"},
+		{"crown", "1280x800 4x3 189dpi standard"},
+		{"athena", "1280x800 4x3 189dpi standard"},
+		{"skylight", "1920x1080 5x3 standard"},
 	} {
-		if got := gridFor(c.show8, c.skylight).String(); got != c.want {
-			t.Errorf("show8 %v skylight %v: %q, want %q", c.show8, c.skylight, got, c.want)
+		layout.Board = c.board
+		if got := screenGrid().String(); got != c.want {
+			t.Errorf("%s: %q, want %q", c.board, got, c.want)
 		}
 	}
 }

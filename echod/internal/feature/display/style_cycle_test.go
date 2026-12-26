@@ -183,66 +183,66 @@ func TestStepSwipeStyleAndCurrentOutsideList(t *testing.T) {
 	}
 }
 
-// Auto-cycle advances on the exact configured interval (injected clock), pauses cleanly across
-// ineligible periods without jumping, never writes flash or wakes a dark screen, and resets on
-// explicit style picks or setup saves.
+// Auto-cycle advances on the exact configured dwell in seconds (injected clock), pauses cleanly
+// across ineligible periods without jumping, never writes flash or wakes a dark screen, and resets
+// on explicit style picks or setup saves.
 func TestStyleCycleTimingAndPause(t *testing.T) {
 	base := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 
-	// Off and invalid intervals never fire.
+	// Off and invalid dwells never fire.
 	var sc styleCycle
-	for _, bad := range []int{0, -1, 3, 7, 60} {
+	for _, bad := range []int{0, -1, 5, 9, config.MaxStyleCycleSeconds + 1} {
 		if sc.tick(base, true, bad) || sc.tick(base.Add(time.Hour), true, bad) {
 			t.Errorf("interval %d fired", bad)
 		}
 	}
 
-	// Every offered interval fires at its exact minute mark, not a second earlier.
-	for _, mins := range config.StyleCycleIntervals {
+	// Every offered dwell fires at its exact second mark, not a second earlier.
+	for _, secs := range []int{10, 30, 60, 300, 1800} {
 		var c styleCycle
-		dur := time.Duration(mins) * time.Minute
-		if c.tick(base, true, mins) {
-			t.Fatalf("%dm: fired on first tick", mins)
+		dur := time.Duration(secs) * time.Second
+		if c.tick(base, true, secs) {
+			t.Fatalf("%ds: fired on first tick", secs)
 		}
-		if c.tick(base.Add(dur-time.Second), true, mins) {
-			t.Fatalf("%dm: fired 1s early", mins)
+		if c.tick(base.Add(dur-time.Second), true, secs) {
+			t.Fatalf("%ds: fired 1s early", secs)
 		}
-		if !c.tick(base.Add(dur), true, mins) {
-			t.Fatalf("%dm: did not fire at exact interval", mins)
+		if !c.tick(base.Add(dur), true, secs) {
+			t.Fatalf("%ds: did not fire at exact interval", secs)
 		}
 		// After firing, elapsed resets so another full interval is needed.
-		if c.tick(base.Add(dur+dur-time.Second), true, mins) {
-			t.Fatalf("%dm: second fire came 1s early", mins)
+		if c.tick(base.Add(dur+dur-time.Second), true, secs) {
+			t.Fatalf("%ds: second fire came 1s early", secs)
 		}
-		if !c.tick(base.Add(2*dur), true, mins) {
-			t.Fatalf("%dm: did not fire a second time", mins)
+		if !c.tick(base.Add(2*dur), true, secs) {
+			t.Fatalf("%ds: did not fire a second time", secs)
 		}
 	}
 
 	// Pausing (via eligible=false or pause()) freezes elapsed time across an arbitrarily long gap.
 	var p styleCycle
 	now := base
-	p.tick(now, true, 2) // start at t=0
+	p.tick(now, true, 120) // start at t=0
 	now = now.Add(70 * time.Second)
-	if p.tick(now, true, 2) {
-		t.Fatal("fired at 70s of a 2m interval")
+	if p.tick(now, true, 120) {
+		t.Fatal("fired at 70s of a 120s dwell")
 	}
 	// Pause for an hour (e.g. sheet, Now Playing, night light, or screen off).
 	now = now.Add(5 * time.Second)
-	if p.tick(now, false, 2) {
+	if p.tick(now, false, 120) {
 		t.Fatal("fired while ineligible")
 	}
 	p.pause()
 	now = now.Add(time.Hour)
 	// First eligible frame after pause re-anchors without crediting the paused hour.
-	if p.tick(now, true, 2) {
+	if p.tick(now, true, 120) {
 		t.Fatal("fired immediately on resuming after pause")
 	}
 	// 50s remain (120s - 70s). 49s later must not fire; 50s later must fire.
-	if p.tick(now.Add(49*time.Second), true, 2) {
+	if p.tick(now.Add(49*time.Second), true, 120) {
 		t.Fatal("fired 1s early after pause")
 	}
-	if !p.tick(now.Add(50*time.Second), true, 2) {
+	if !p.tick(now.Add(50*time.Second), true, 120) {
 		t.Fatal("did not fire once remaining 50s elapsed after pause")
 	}
 
@@ -268,7 +268,7 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleMinutes(2); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 120); err != nil {
 		t.Fatal(err)
 	}
 
@@ -283,7 +283,7 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 
 	// Step through Flip -> Radio (Add-on) -> Classic, checking that saved ClockStyle is never written.
 	for _, want := range []string{styleFlip, "addon:radio", styleClassic} {
-		clk = clk.Add(2 * time.Minute)
+		clk = clk.Add(120 * time.Second)
 		if !d.styleCycleStep(clk, true) {
 			t.Fatalf("did not advance to %q at %v", want, clk)
 		}
@@ -296,7 +296,7 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	}
 
 	// Advance once to Flip, then verify swipeRotationChanged returns to saved ClockStyle and resets.
-	clk = clk.Add(2 * time.Minute)
+	clk = clk.Add(120 * time.Second)
 	if !d.styleCycleStep(clk, true) || clockStyle() != styleFlip {
 		t.Fatalf("expected Flip before reset, got %q", clockStyle())
 	}
@@ -323,11 +323,11 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	// Turning auto-cycle off clears any transient cycled face immediately.
 	clk = clk.Add(20 * time.Minute)
 	d.styleCycleStep(clk, true)
-	clk = clk.Add(2 * time.Minute)
+	clk = clk.Add(120 * time.Second)
 	if !d.styleCycleStep(clk, true) || clockStyle() != styleFlip {
 		t.Fatalf("expected Flip before turning off, got %q", clockStyle())
 	}
-	if err := config.Set().Screen().StyleCycleMinutes(0); err != nil {
+	if err := config.Set().Screen().StyleCycle(false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := clockStyle(); got != styleClassic {
@@ -347,17 +347,17 @@ func TestStyleCycleTimingAndPause(t *testing.T) {
 	if err := config.Set().Screen().SwipeFaces([]string{config.ClassicSwipeKey}, onlyClassicExclude); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleMinutes(2); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 120); err != nil {
 		t.Fatal(err)
 	}
 	clk = clk.Add(10 * time.Minute)
 	d.styleCycleStep(clk, true)
-	if d.styleCycleStep(clk.Add(2*time.Minute), true) {
+	if d.styleCycleStep(clk.Add(120*time.Second), true) {
 		t.Fatal("auto-cycle reported a change on a single-face list already showing that face")
 	}
 }
 
-// A 1-minute cycle on a once-a-minute redraw (even waking slightly early at 59.99 s) must step
+// A 60-second dwell on a once-a-minute redraw (even waking slightly early at 59.99 s) must step
 // every minute, overshoot remainder must carry into the next interval, pauses must keep freezing
 // elapsed time, and styleCycleWait must cap frame sleep to the time remaining.
 func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
@@ -366,7 +366,7 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 	// Once-a-minute redraws with sub-second early wakes step every minute rather than taking two.
 	var c styleCycle
 	clk := base
-	if c.tick(clk, true, 1) {
+	if c.tick(clk, true, 60) {
 		t.Fatal("fired on initial anchor tick")
 	}
 	for i, step := range []time.Duration{
@@ -377,7 +377,7 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 		59*time.Second + 990*time.Millisecond,
 	} {
 		clk = clk.Add(step)
-		if !c.tick(clk, true, 1) {
+		if !c.tick(clk, true, 60) {
 			t.Fatalf("minute redraw %d (step %v): did not fire", i+1, step)
 		}
 	}
@@ -385,35 +385,35 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 	// Late redraws carry the remainder into the next interval so the cadence does not drift.
 	var carry styleCycle
 	clk = base
-	carry.tick(clk, true, 1)
+	carry.tick(clk, true, 60)
 	clk = clk.Add(63 * time.Second)
-	if !carry.tick(clk, true, 1) {
+	if !carry.tick(clk, true, 60) {
 		t.Fatal("did not fire at 63s")
 	}
-	if wait, ok := carry.nextWait(1); !ok || wait != 57*time.Second {
+	if wait, ok := carry.nextWait(60); !ok || wait != 57*time.Second {
 		t.Fatalf("nextWait after 63s = (%v, %v), want (57s, true)", wait, ok)
 	}
 	clk = clk.Add(56 * time.Second) // 3s carried + 56s = 59s < 59.5s
-	if carry.tick(clk, true, 1) {
+	if carry.tick(clk, true, 60) {
 		t.Fatal("fired early with carried remainder")
 	}
 	clk = clk.Add(time.Second) // total 60s
-	if !carry.tick(clk, true, 1) {
+	if !carry.tick(clk, true, 60) {
 		t.Fatal("did not fire at 60s with carried remainder")
 	}
 
 	// A multi-interval jump fires once and starts the next interval afresh, without double-firing.
 	var jump styleCycle
 	clk = base
-	jump.tick(clk, true, 1)
+	jump.tick(clk, true, 60)
 	clk = clk.Add(3*time.Minute + 5*time.Second)
-	if !jump.tick(clk, true, 1) {
+	if !jump.tick(clk, true, 60) {
 		t.Fatal("did not fire after 3m05s jump")
 	}
-	if wait, ok := jump.nextWait(1); !ok || wait != time.Minute {
+	if wait, ok := jump.nextWait(60); !ok || wait != time.Minute {
 		t.Fatalf("nextWait after 3m05s jump = (%v, %v), want (1m0s, true)", wait, ok)
 	}
-	if jump.tick(clk.Add(time.Second), true, 1) {
+	if jump.tick(clk.Add(time.Second), true, 60) {
 		t.Fatal("double-fired 1s after multi-interval jump")
 	}
 
@@ -421,46 +421,46 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 	// tolerance and step again at the next frame, skipping a face, so it is dropped.
 	var stall styleCycle
 	clk = base
-	stall.tick(clk, true, 1)
+	stall.tick(clk, true, 60)
 	clk = clk.Add(119600 * time.Millisecond)
-	if !stall.tick(clk, true, 1) {
+	if !stall.tick(clk, true, 60) {
 		t.Fatal("did not fire after a 119.6s stall")
 	}
-	if stall.tick(clk.Add(10*time.Millisecond), true, 1) {
+	if stall.tick(clk.Add(10*time.Millisecond), true, 60) {
 		t.Fatal("stepped again right after a 119.6s stall")
 	}
 
 	// Pauses freeze elapsed time and report no active wait until eligible ticks resume.
 	var paused styleCycle
-	if wait, ok := paused.nextWait(1); ok || wait != 0 {
+	if wait, ok := paused.nextWait(60); ok || wait != 0 {
 		t.Fatalf("nextWait before anchor = (%v, %v), want (0, false)", wait, ok)
 	}
 	clk = base
-	paused.tick(clk, true, 1)
+	paused.tick(clk, true, 60)
 	clk = clk.Add(25 * time.Second)
-	if paused.tick(clk, true, 1) {
+	if paused.tick(clk, true, 60) {
 		t.Fatal("fired at 25s")
 	}
-	if wait, ok := paused.nextWait(1); !ok || wait != 35*time.Second {
+	if wait, ok := paused.nextWait(60); !ok || wait != 35*time.Second {
 		t.Fatalf("nextWait at 25s = (%v, %v), want (35s, true)", wait, ok)
 	}
 	paused.pause()
-	if wait, ok := paused.nextWait(1); ok || wait != 0 {
+	if wait, ok := paused.nextWait(60); ok || wait != 0 {
 		t.Fatalf("nextWait while paused = (%v, %v), want (0, false)", wait, ok)
 	}
 	clk = clk.Add(10 * time.Minute)
-	if paused.tick(clk, true, 1) {
+	if paused.tick(clk, true, 60) {
 		t.Fatal("fired immediately on resuming after pause")
 	}
-	if wait, ok := paused.nextWait(1); !ok || wait != 35*time.Second {
+	if wait, ok := paused.nextWait(60); !ok || wait != 35*time.Second {
 		t.Fatalf("nextWait on resume = (%v, %v), want (35s, true)", wait, ok)
 	}
 	clk = clk.Add(34*time.Second + 600*time.Millisecond) // 25s + 34.6s = 59.6s >= 59.5s
-	if !paused.tick(clk, true, 1) {
+	if !paused.tick(clk, true, 60) {
 		t.Fatal("did not fire once remaining time elapsed after pause")
 	}
 
-	// End-to-end Display.styleCycleStep and styleCycleWait on a 1-minute cycle with once-a-minute
+	// End-to-end Display.styleCycleStep and styleCycleWait on a 60-second dwell with once-a-minute
 	// redraws: steps every minute and caps frame sleep when a frame wakes slightly early.
 	fh, d, _ := useFaceHost(t)
 	t.Cleanup(clearCycleStyle)
@@ -481,7 +481,7 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Set().Screen().StyleCycleMinutes(1); err != nil {
+	if err := config.Set().Screen().StyleCycle(true, 60); err != nil {
 		t.Fatal(err)
 	}
 
@@ -516,10 +516,86 @@ func TestStyleCycleMinuteRedrawAndWait(t *testing.T) {
 		t.Fatalf("did not advance to addon:radio after capped wait, got %q", clockStyle())
 	}
 
-	if err := config.Set().Screen().StyleCycleMinutes(0); err != nil {
+	if err := config.Set().Screen().StyleCycle(false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if wait, ok := d.styleCycleWait(true); ok || wait != 0 {
 		t.Fatalf("styleCycleWait with cycling off = (%v, %v), want (0, false)", wait, ok)
+	}
+}
+
+// While auto-cycle is on, a swipe across the clock only changes what is shown: the saved face
+// stays as it is, no name is announced over the carousel, the countdown restarts so
+// the face just swiped to gets its full dwell, and the cycle keeps stepping from it. Turning
+// auto-cycle off afterwards leaves the saved face, and swipes save again (#1156).
+func TestSwipeWhileAutoCycleOnDoesNotSave(t *testing.T) {
+	base := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	fh, d, _ := useFaceHost(t)
+	t.Cleanup(clearCycleStyle)
+	fh.mu.Lock()
+	fh.addons = []addonhost.FaceAddon{{ID: "radio", Name: "Radio"}}
+	fh.mu.Unlock()
+	refreshAddonFaces()
+
+	var exclude []string
+	for _, f := range swipeFaceOptions() {
+		if f.Key != config.ClassicSwipeKey && f.Key != styleFlip && f.Key != "addon:radio" {
+			exclude = append(exclude, f.Key)
+		}
+	}
+	if err := config.Set().Screen().SwipeFaces([]string{config.ClassicSwipeKey, styleFlip, "addon:radio"}, exclude); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().ClockStyle(styleClassic); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().StyleCycle(true, 30); err != nil {
+		t.Fatal(err)
+	}
+
+	// Anchor the cycle at t=0, then swipe: Classic turns to Flip on screen only.
+	d.styleCycleStep(base, true)
+	d.stepClockStyle(+1)
+	if got := clockStyle(); got != styleFlip {
+		t.Fatalf("swipe while cycling showed %q, want %q", got, styleFlip)
+	}
+	if saved := config.Get().Screen.ClockStyle; saved != styleClassic {
+		t.Fatalf("swipe while cycling saved ClockStyle = %q, want %q unchanged", saved, styleClassic)
+	}
+	if name := d.styleName(time.Now()); name != "" {
+		t.Fatalf("swipe while cycling said %q, want no name shown over the carousel", name)
+	}
+
+	// The swipe reset the countdown: the next step comes a full dwell after the swipe's next
+	// frame, and it goes on from the face the swipe showed.
+	if d.styleCycleStep(base.Add(30*time.Second), true) {
+		t.Fatal("stepped a full dwell after the swipe's anchor")
+	}
+	if d.styleCycleStep(base.Add(59*time.Second), true) {
+		t.Fatal("stepped before a full dwell after the swipe's anchor")
+	}
+	if !d.styleCycleStep(base.Add(60*time.Second), true) || clockStyle() != "addon:radio" {
+		t.Fatalf("cycle did not continue from the swiped-to face: got %q", clockStyle())
+	}
+	if saved := config.Get().Screen.ClockStyle; saved != styleClassic {
+		t.Fatalf("auto-cycle after a swipe saved ClockStyle = %q, want %q unchanged", saved, styleClassic)
+	}
+
+	// Turning auto-cycle off leaves the saved face, exactly as after the cycle's own steps.
+	d.stepClockStyle(-1) // back to Flip, still transient
+	if got := clockStyle(); got != styleFlip {
+		t.Fatalf("swipe -1 while cycling showed %q, want %q", got, styleFlip)
+	}
+	if err := config.Set().Screen().StyleCycle(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := clockStyle(); got != styleClassic {
+		t.Fatalf("turning auto-cycle off after a swipe left %q, want saved %q", got, styleClassic)
+	}
+
+	// With auto-cycle off again, a swipe saves the face as it always did.
+	d.stepClockStyle(+1)
+	if saved := config.Get().Screen.ClockStyle; saved != styleFlip {
+		t.Fatalf("swipe with auto-cycle off saved %q, want %q", saved, styleFlip)
 	}
 }

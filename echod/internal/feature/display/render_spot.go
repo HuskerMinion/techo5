@@ -14,6 +14,7 @@ import (
 	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -94,17 +95,20 @@ type roundScene struct {
 	dashMode   config.DashboardMode
 	dash       dashboard.View
 	drawn      dashboard.Drawn
+	picFx      skyFx // the weather over its pictures that ask for it (picture_weather.go)
 	dashScroll int
 	dashAdjust dashAdjusting
+	rooms      roomsView
 
 	now            time.Time
 	phase          string // idle, listening, thinking, replying, lingering
 	heard, reply   string
-	failed         string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
-	said           float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
-	eq             *eqView // a turn's picture, when turns are drawn as the wave or the bars
-	cue            string  // a turn's phase, when turns are a cue over the face and phase is idle (turn_cue.go)
-	turnOver       bool    // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
+	failed         string     // why the request failed, while its line lingers in the answer's place (turn_failed.go)
+	said           float64    // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
+	eq             *eqView    // a turn's picture, when turns are drawn as the wave or the bars
+	longer         longerView // longer listening under way, its sign (turn_longer.go)
+	cue            string     // a turn's phase, when turns are a cue over the face and phase is idle (turn_cue.go)
+	turnOver       bool       // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
 	muted          bool
 	mutedSubtle    bool   // the muted ring drawn thin and dim (mutering_spot.go)
 	linkDown       string // what the device has lost, its Wi-Fi or Home Assistant, for the clock faces to say (link_status.go)
@@ -270,6 +274,8 @@ type roundScene struct {
 	redBrightness int
 	// nightInfo has a notification shown on the night clock, in the night's tone (render_night_spot.go).
 	nightInfo bool
+	// nextAlarm is the alarm the clock says, by day and by night (night_alarm_spot.go); nil for none.
+	nextAlarm *alarm.Upcoming
 
 	// style is what the clock style in force shows beyond the time (clock_style.go).
 	style styleFacts
@@ -414,7 +420,10 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue_spot.go)
+	r.picSky.begin(s.picFx, s.now)
+	defer r.picturesEnd()
 	// Where an add-on's page, face or card was is nothing to tap once something else is drawn there.
+	defer r.longerSign(s) // over everything, whatever the frame turns out to be
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)
 	faceDrawn := false
 	defer func() {
@@ -732,6 +741,17 @@ func (r *roundRenderer) classicClockFace(s roundScene) {
 	if len(s.timers) > 0 {
 		t := s.timers[0]
 		r.centered(r.body, fmt.Sprintf(tr("timer_left_s"), clockDuration(t.Left)), line, colTimer)
+		line += 34
+	}
+	// The next alarm, unless what still comes under it would then not fit the circle.
+	after := 0
+	for _, more := range []string{s.missed, s.slideshowTrouble} {
+		if more != "" {
+			after += 34
+		}
+	}
+	if next := nightAlarmText(s.nextAlarm, now, screenLang()); next != "" && line+after <= dayAlarmFoot {
+		r.centered(r.fitted(false, dayAlarmMost, next, footRoom(line)), next, line, colDim)
 		line += 34
 	}
 	if s.missed != "" {

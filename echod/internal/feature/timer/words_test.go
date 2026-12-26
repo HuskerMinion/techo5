@@ -40,5 +40,9 @@ func TestATimersNameFollowsSendVoiceText(t *testing.T) {
 		if got := strings.Contains(logs.String(), "Dentist"); got == kept {
 			t.Errorf("words kept %v: logged %v, want %v:\n%s", kept, got, !kept, logs.String())
 		}
+		// The log over the API gives label= as a length, and name= as it is (feature/remote).
+		if strings.Contains(logs.String(), "name=Dentist") {
+			t.Errorf("the timer's name is not under label:\n%s", logs.String())
+		}
 	}
 }

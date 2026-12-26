@@ -40,6 +40,10 @@ const (
 	// connection, and somebody sending wake words one after another would otherwise have it dropped
 	// every few seconds; the later ones wait and go as one.
 	reconnectGap = 30 * time.Second
+
+	// reconnectAnswer is how long Home Assistant has to read the wake words back after setting one. A
+	// connection dropped before that fails the choice there.
+	reconnectAnswer = 500 * time.Millisecond
 )
 
 // deviceBusy is whether reconnecting now would cut something off. Music playing is not counted: it
@@ -77,7 +81,21 @@ func ReconnectWhenIdle() { whenIdle.ask() }
 
 // The wake word's effect lists offer add-ons' looks as they come, which Home Assistant reads as it
 // connects.
-func init() { wakeword.ReconnectWhenIdle = ReconnectWhenIdle }
+func init() {
+	wakeword.ReconnectWhenIdle = ReconnectWhenIdle
+	wakeword.ReconnectNow = func() { safe.Go("wake word reconnect", func() { whenIdle.now(reconnectAnswer) }) }
+}
+
+// now reconnects after answer, with no settling and no gap: somebody just chose a wake word in Home
+// Assistant and is looking at it. A busy device still waits until it is idle.
+func (r *idleReconnect) now(answer time.Duration) {
+	time.Sleep(answer)
+	if r.busy() {
+		r.ask()
+		return
+	}
+	r.emit()
+}
 
 // ask has Home Assistant reconnect once the device is idle. Asking while a reconnect is already
 // waiting joins it.

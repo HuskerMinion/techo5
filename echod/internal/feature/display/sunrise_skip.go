@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
@@ -96,9 +97,9 @@ func (d *Display) sunriseSkipTap(p image.Point, now time.Time) bool {
 		d.noticeOut(up.ID, false)
 	}
 	if err != nil {
-		slog.Warn("screen: today's alarm was not left out", "alarm", offer.label, "err", err)
+		slog.Warn("screen: today's alarm was not left out", "label", activity.Said(offer.label), "err", err)
 	} else {
-		slog.Info("screen: today's alarm left out", "alarm", offer.label,
+		slog.Info("screen: today's alarm left out", "label", activity.Said(offer.label),
 			"at", offer.token.At.Format(time.RFC3339))
 	}
 	d.wake()

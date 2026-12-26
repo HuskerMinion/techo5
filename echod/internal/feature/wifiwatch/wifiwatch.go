@@ -26,11 +26,13 @@ package wifiwatch
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/snapcast"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -156,8 +158,11 @@ func New() *Watch {
 	if watchBroadcasts {
 		w.bc = newBroadcast()
 		w.bc.record = w.record
-		// Not straight after another watcher has reassociated or restarted Wi-Fi: what came of that is still to be seen.
+		// Missing broadcasts alone are no reason to interrupt a playing Snapcast stream.
 		w.bc.held = func() bool {
+			if snapcast.Get().Playing() {
+				return true
+			}
 			now := w.now()
 			if !w.tried.IsZero() && now.Sub(w.tried) < settle {
 				return true
@@ -191,8 +196,11 @@ func heardLately(at, now time.Time) bool {
 // overNetwork is whether the received track named name comes over the network: the receivers' (feature
 // home's Receiver). A phone over Bluetooth (media.BluetoothPrefix) and a video's sound (feature/video)
 // are received tracks too, but say nothing about the Wi-Fi: a phone playing over Bluetooth for hours kept
-// the watchers off for as long.
-func overNetwork(name string) bool { return home.Receiver(name) }
+// the watchers off for as long. Nor does an add-on's track (media.AddonPrefix), which is a receiver's to
+// the screen but need not come over the network.
+func overNetwork(name string) bool {
+	return home.Receiver(name) && !strings.HasPrefix(name, media.AddonPrefix)
+}
 
 // record puts the link's evidence in the log, which is what a diagnostics download carries: enough
 // to show a rekey was the trigger without anybody having to catch it at the console.

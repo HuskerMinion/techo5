@@ -13,7 +13,10 @@ import (
 // notOnThisDevice is what the Echo Show 5 does not put up: it has no LED ring, so nothing that sets
 // what a ring shows (led.HasRing). A panel, built on the Show's, differs a little (notOnPanel,
 // onlyOnPanel).
-var notOnThisDevice = append(append([]string(nil), ringOnly...), notOnPanel...)
+//
+// The On-device dashboard layout is the Spot's alone for now (dashboard.HasRooms): shared, but not put
+// up here.
+var notOnThisDevice = append(append([]string(nil), ringOnly...), append(notOnPanel, "screen_dashboard_drawn_layout")...)
 
 // deviceSpecific is what the Show has beyond the shared list: AirPlay and Spotify Connect (which the
 // Spot has too, by its own list), the video player (feature/video), which neither the Spot nor the

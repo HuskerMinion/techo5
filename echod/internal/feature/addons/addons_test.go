@@ -2,11 +2,13 @@ package addons
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +95,16 @@ func TestInstallRunsItAsItsOwnUserWithItsPorts(t *testing.T) {
 			}
 		}
 	}
+
+	// Its log says what contains it: a user of its own on an Echo, the runtime on a Panel, never root.
+	runs := "as user " + strconv.Itoa(firstUID)
+	if wasmHost {
+		runs = "in its sandbox"
+	}
+	eventually(t, "the log to say it started "+runs, func() bool {
+		b, _ := os.ReadFile(filepath.Join(dir, "log"))
+		return strings.Contains(string(b), "started 0.1.0 "+runs+"\n")
+	})
 
 	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err == nil {
 		t.Error("installed twice")
@@ -314,6 +326,91 @@ func TestRestartsWithABackoffAndGivesUp(t *testing.T) {
 	r.waitState("techo5-plex", StateRunning)
 	if r.procs.count() != n+1 {
 		t.Error("Start did not start it again")
+	}
+}
+
+// savedOn is whether an add-on is switched on in its installed.json, which is what a restart goes by.
+func savedOn(t *testing.T, r *rig, id string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.dir(id), "installed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec record
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec.Enabled
+}
+
+// slowToStop is the fake API with an add-on that takes until out is closed to be told it is stopping.
+type slowToStop struct {
+	fakeAPI
+	once    sync.Once
+	in, out chan struct{}
+}
+
+func (f *slowToStop) Stopping(string, string, time.Duration) bool {
+	f.once.Do(func() { close(f.in) })
+	<-f.out
+	return false
+}
+
+// A Start that comes while the add-on is still shutting down after a Stop starts it again.
+func TestStartWhileItIsStillStopping(t *testing.T) {
+	r, _ := plexRig(t)
+	api := &slowToStop{in: make(chan struct{}), out: make(chan struct{})}
+	r.m.SetAPI(api)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	n := r.procs.count()
+
+	stopped, started := make(chan error, 1), make(chan error, 1)
+	go func() { stopped <- r.m.Stop("techo5-plex") }()
+	<-api.in
+	go func() { started <- r.m.Start("techo5-plex") }()
+	time.Sleep(50 * time.Millisecond) // the Start has come while the Stop still waits
+	close(api.out)
+	if err := errors.Join(<-stopped, <-started); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	if got := r.procs.count(); got != n+1 {
+		t.Errorf("%d programs started, want %d", got, n+1)
+	}
+	if !r.state("techo5-plex").Enabled || !savedOn(t, r, "techo5-plex") {
+		t.Error("running, but not switched on")
+	}
+}
+
+// A Stop and a Start at the same moment: whichever comes last, what is saved is what runs.
+func TestStopAndStartAtTheSameMoment(t *testing.T) {
+	r, _ := plexRig(t)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		if err := r.m.Start("techo5-plex"); err != nil {
+			t.Fatal(err)
+		}
+		r.waitState("techo5-plex", StateRunning)
+		done := make(chan error, 2)
+		go func() { done <- r.m.Stop("techo5-plex") }()
+		go func() { done <- r.m.Start("techo5-plex") }()
+		if err := errors.Join(<-done, <-done); err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		on := r.state("techo5-plex").Enabled
+		if saved := savedOn(t, r, "techo5-plex"); saved != on {
+			t.Fatalf("round %d: switched on %v, saved %v", i, on, saved)
+		}
+		if on {
+			r.waitState("techo5-plex", StateRunning)
+		} else if s := r.state("techo5-plex"); s.State != StateStopped {
+			t.Fatalf("round %d: switched off, but %s", i, s.State)
+		}
 	}
 }
 
@@ -931,7 +1028,7 @@ func haReadRig(t *testing.T, extra func(v *catalog.Version)) *rig {
 func TestAnUpdateAddingOnlyHAReadsInstallsFromHomeAssistant(t *testing.T) {
 	r := haReadRig(t, nil)
 	s := r.state("techo5-plex")
-	if s.Update == nil || !s.Update.HAReadOnly || len(s.Update.More) != 1 {
+	if s.Update == nil || !s.Update.ByHA || len(s.Update.More) != 1 {
 		t.Fatalf("offered: %+v", s.Update)
 	}
 	st := entityState(s)
@@ -978,7 +1075,7 @@ func TestAnUpdateAddingHAReadsAndMoreIsRefusedFromHomeAssistant(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := haReadRig(t, extra)
 			s := r.state("techo5-plex")
-			if s.Update == nil || s.Update.HAReadOnly || len(s.Update.More) < 2 {
+			if s.Update == nil || s.Update.ByHA || len(s.Update.More) < 2 {
 				t.Fatalf("offered: %+v", s.Update)
 			}
 			st := entityState(s)
@@ -1026,7 +1123,7 @@ func TestTheReleaseSummaryFitsWhatHomeAssistantKeeps(t *testing.T) {
 		more = append(more, fmt.Sprintf("reading input_text.techo5_weather_hourly_%d from Home Assistant", i))
 	}
 	for _, only := range []bool{true, false} {
-		s := Status{Name: "Live Weather", Version: "0.1.0", Update: &Offer{Version: "0.2.0", More: more, OnlyReads: only}}
+		s := Status{Name: "Live Weather", Version: "0.1.0", Update: &Offer{Version: "0.2.0", More: more, Ordinary: only, OnlyReads: only}}
 		got := entityState(s).ReleaseSummary
 		if n := len([]rune(got)); n == 0 || n > 255 {
 			t.Errorf("summary of %d characters: %q", n, got)
@@ -1043,7 +1140,7 @@ func TestAnUpdateWithManyNewHAReadsIsRefusedFromHomeAssistant(t *testing.T) {
 		}
 	})
 	s := r.state("techo5-plex")
-	if s.Update == nil || s.Update.HAReadOnly || len(s.Update.More) != 10 {
+	if s.Update == nil || s.Update.ByHA || len(s.Update.More) != 10 {
 		t.Fatalf("offered: %+v", s.Update)
 	}
 	st := entityState(s)
@@ -1062,7 +1159,7 @@ func TestAnUpdateWithManyNewHAReadsIsRefusedFromHomeAssistant(t *testing.T) {
 func TestHAReadsNotAgreedUnlessTheSummaryListedThem(t *testing.T) {
 	r := haReadRig(t, nil)
 	s := r.state("techo5-plex")
-	if s.Update == nil || !s.Update.HAReadOnly {
+	if s.Update == nil || !s.Update.ByHA {
 		t.Fatalf("offered: %+v", s.Update)
 	}
 	f := &Feature{summarized: map[string]string{}}
@@ -1097,5 +1194,27 @@ func TestHAReadsNotAgreedUnlessTheSummaryListedThem(t *testing.T) {
 	r.clock.Advance(trialFor)
 	if err := <-done; err != nil {
 		t.Fatalf("from Home Assistant after the list was shown: %v", err)
+	}
+}
+
+// What an update's yes is kept as: everything agreed to before and now, library folders too, so nothing
+// is asked twice; but the assistant's commands only with the words they were agreed to with, for what
+// they send out. A command taken away and brought back under other words asks again.
+func TestMergedAsks(t *testing.T) {
+	before := catalog.Asks{Libraries: []string{"music: Songs"}, Assistant: []string{"look", "list"}, Sends: "Sends nothing"}
+	same := merged(before, catalog.Asks{Commands: []string{"x"}, Assistant: []string{"look", "scan"}, Sends: "Sends nothing"})
+	if !slices.Equal(same.Libraries, before.Libraries) {
+		t.Errorf("libraries %v, want %v", same.Libraries, before.Libraries)
+	}
+	if !slices.Equal(same.Assistant, []string{"look", "list", "scan"}) {
+		t.Errorf("the same words: assistant %v", same.Assistant)
+	}
+	other := merged(before, catalog.Asks{Assistant: []string{"list"}, Sends: "Sends pictures"})
+	if !slices.Equal(other.Assistant, []string{"list"}) || other.Sends != "Sends pictures" {
+		t.Errorf("other words: assistant %v, sends %q", other.Assistant, other.Sends)
+	}
+	back := catalog.Asks{Assistant: []string{"look", "list"}, Sends: "Sends pictures"}
+	if more := back.More(other); len(more) != 1 {
+		t.Errorf("a command back under other words asks %q", more)
 	}
 }

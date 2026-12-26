@@ -98,6 +98,10 @@ func TestRunnerWakesAfterAGarbageEnd(t *testing.T) {
 	} else {
 		wantUint64Attr(t, got[0], "end", 1<<40)
 	}
+	// A word is heard a moment before its line is logged.
+	eventually(t, "the last word was not logged", func() bool {
+		return len(logs.matching(slog.LevelInfo, "vendor wake: word accepted")) >= 6
+	})
 	accepted := logs.matching(slog.LevelInfo, "vendor wake: word accepted")
 	if len(accepted) != 6 {
 		t.Fatalf("word accepted lines = %d, want 6", len(accepted))

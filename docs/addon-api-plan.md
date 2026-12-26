@@ -1110,3 +1110,14 @@ without needing Home Assistant or its own calendar account. `calendar1` adds the
 events not yet over that start within the next 14 days, carrying only each event's title and start/end
 times. Hidden calendars are left out, and nothing is given about which calendar an event is on, its
 description, location, feed address or color. See `addon-api.md`, "Calendar (`calendar1`)".
+
+## Now playing for add-ons (`nowplaying1`)
+
+Issue #1056: what an `audio.play` add-on plays should be shown and controlled the way the device's own
+sources are. `nowplaying1` adds the capability `nowplaying` (a consent line of its own, only beside
+`audio.play`), the op `nowplaying.set` (title, artist, album, source name, position and a cover, as an
+https URL or the picture itself) and the `transport` event, answered with `transport.reply`. The device
+keeps the last set and shows it while the add-on's audio is the one heard, or is paused; the add-on then
+counts as the playing source, as a receiver does. A pause or a stop silences the add-on's audio at once
+and asks the add-on; a pause it refuses ends the track, as for Spotify Connect. See `addon-api.md`,
+`nowplaying.set` and `transport`.

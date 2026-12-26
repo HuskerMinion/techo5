@@ -56,11 +56,11 @@ func (r *roundRenderer) nightFace(s roundScene) {
 	r.drifted(spotClockDrift(s.now, false), func() {
 		switch s.redStyle {
 		case nightStyleLED:
-			r.nightLED(s.now, ink)
+			r.nightAlarm(s, r.nightLED(s.now, ink), ink.lit)
 		case nightStyleFlip:
-			r.nightFlip(s.now, ink)
+			r.nightAlarm(s, r.nightFlip(s.now, ink), ink.figure)
 		default:
-			r.nightPlain(s.now, ink)
+			r.nightAlarm(s, r.nightPlain(s.now, ink), ink.lit)
 		}
 	})
 	if s.muted {
@@ -70,15 +70,17 @@ func (r *roundRenderer) nightFace(s roundScene) {
 	}
 }
 
-// nightAMPM is the AM or PM under the night clock, centered at baseline, in c.
-func (r *roundRenderer) nightAMPM(now time.Time, baseline int, c color.RGBA) {
+// nightAMPM is the AM or PM under the night clock, centered at baseline, in c. It returns baseline.
+func (r *roundRenderer) nightAMPM(now time.Time, baseline int, c color.RGBA) int {
 	if ampm := clockSuffix(now); ampm != "" {
 		r.centered(r.styleFace(true, 34), ampm, baseline, c)
 	}
+	return baseline
 }
 
-// nightPlain is the time in dim red, as large as the circle holds it, the AM or PM under it.
-func (r *roundRenderer) nightPlain(now time.Time, ink clockInk) {
+// nightPlain is the time in dim red, as large as the circle holds it, the AM or PM under it. It
+// returns that one's baseline, as the other two do.
+func (r *roundRenderer) nightPlain(now time.Time, ink clockInk) int {
 	hm := clockHM(now)
 	f := r.fitted(true, 160, hm, 400)
 	h := capHeightOf(f)
@@ -87,11 +89,11 @@ func (r *roundRenderer) nightPlain(now time.Time, ink clockInk) {
 		base -= 24 // room under it for the AM or PM
 	}
 	r.centered(f, hm, base, ink.lit)
-	r.nightAMPM(now, base+64, ink.lit)
+	return r.nightAMPM(now, base+64, ink.lit)
 }
 
 // nightLED is the time as an LED clock's seven-segment digits, the unlit segments faintly behind.
-func (r *roundRenderer) nightLED(now time.Time, ink clockInk) {
+func (r *roundRenderer) nightLED(now time.Time, ink clockInk) int {
 	h, m := hourMinute(now)
 	digits := []int{-1, -1, -1, -1}
 	if len(h) == 2 {
@@ -118,12 +120,12 @@ func (r *roundRenderer) nightLED(now time.Time, ink clockInk) {
 			x += colon
 		}
 	}
-	r.nightAMPM(now, int(top+dh)+60, ink.lit)
+	return r.nightAMPM(now, int(top+dh)+60, ink.lit)
 }
 
 // nightFlip is the time on a flip clock's charcoal cards, the figures a dim off-white, the AM or PM
 // under them. A 12-hour clock before ten has three cards, as the Flip clock style does.
-func (r *roundRenderer) nightFlip(now time.Time, ink clockInk) {
+func (r *roundRenderer) nightFlip(now time.Time, ink clockInk) int {
 	h, m := hourMinute(now)
 	cards := []string{}
 	if len(h) == 2 {
@@ -155,5 +157,5 @@ func (r *roundRenderer) nightFlip(now time.Time, ink clockInk) {
 			x += apart - gap
 		}
 	}
-	r.nightAMPM(now, y+ch+56, ink.figure)
+	return r.nightAMPM(now, y+ch+56, ink.figure)
 }

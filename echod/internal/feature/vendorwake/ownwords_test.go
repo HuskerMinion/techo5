@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -79,7 +80,7 @@ func TestOwnFireOS(t *testing.T) {
 		t.Fatal("no own Fire OS on a Dot that has one")
 	}
 	swap(t, &adoptRun, func(_ context.Context, _, _ string) (string, int, error) { return "", 5, nil })
-	if err := AdoptOwn(context.Background(), store, nil); err == nil || OwnFireOS() {
+	if err := AdoptOwn(context.Background(), store, nil); err == nil || !strings.Contains(err.Error(), "setup page") || OwnFireOS() {
 		t.Fatalf("after exit 5: err %v, OwnFireOS %v", err, OwnFireOS())
 	}
 	noFireOS.Store(false)
@@ -88,5 +89,11 @@ func TestOwnFireOS(t *testing.T) {
 	}
 	if OwnFireOS() {
 		t.Fatal("own Fire OS on a Dot converted to TECHO5 only")
+	}
+	if err := os.WriteFile(filepath.Join(store, slotVolumesName), []byte("system_b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !OwnFireOS() {
+		t.Fatal("no own Fire OS on a Dot whose second slot is on system_b")
 	}
 }

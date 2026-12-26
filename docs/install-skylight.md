@@ -8,9 +8,13 @@ This one is easier than an Echo. There's no unlock. The installer works over adb
 own Android, and you mostly watch.
 
 One warning first. It erases the Skylight app and rewrites the partition table. The installer backs up
-the whole unit first and stops if anything looks wrong, but a unit can still end up not starting. It's
-been tried on one unit. So use one you can live without, keep it on its power adapter, and don't unplug
-it while the install runs. This is a hobby project, not a product. :-)
+the whole unit first and stops if anything looks wrong, but a unit can still end up not starting. So use
+one you can live without, keep it on its power adapter, and don't unplug it while the install runs.
+
+It's been tried on one unit, so another may differ in a way the checks don't catch. The one-command install
+hasn't run end to end yet: the first unit got the same writes from the same script, started by hand. If the
+power goes out while the install writes, the unit may not start until you write the backup back, and that
+[way back](#the-way-back) hasn't been tried on this model yet.
 
 ## What it does, and what it can't
 
@@ -72,7 +76,8 @@ Then it goes like this:
 2. It downloads the latest release's images and checks them against the signed manifest.
 3. It backs up the whole eMMC, about 15.6 GB, and checks the copy. This takes a while. It tells you how
    far along it is every half minute.
-4. It copies the unit's own Wi-Fi and Bluetooth firmware into the backup folder.
+4. It copies the unit's own Wi-Fi and Bluetooth firmware into the backup folder. It's the vendor's, so
+   TECHO5 doesn't ship it, and it goes back onto this unit only.
 5. It tells you what will be erased and asks you to type `ERASE`.
 6. It puts the install files on the Skylight and restarts it.
 7. The Skylight installs TECHO5 by itself, with the steps on its screen. **Don't unplug it.** Then it
@@ -99,8 +104,8 @@ If it doesn't show up, add the ESPHome integration by hand with the Skylight's a
 | `--installer`, `--boot`, `--store` | Your own images, all three together. See [tools/linux/skylight/README.md](../tools/linux/skylight/README.md). |
 | `--resume` | Picks up after the install stopped on the unit before writing anything. |
 
-Both `--for-someone-else` and `--let-home-assistant-add` need a release made after those options were
-added.
+An old `--release` may not know `--for-someone-else` or `--let-home-assistant-add`. `--let-home-assistant-add` needs
+v1.6.44 or later.
 
 A download that fails its checksum is tried once more. If it fails again, the error says how many bytes
 arrived. Fewer than the release page shows means the connection dropped. The same number means
@@ -118,19 +123,6 @@ antivirus or a proxy changed the file.
 Nothing else is written. The boot loader (`uboot`, `trust`), Android's `boot` and `super` stay as they
 are.
 
-The Wi-Fi and Bluetooth firmware is the vendor's, so TECHO5 doesn't ship it. The installer copies it
-from your unit and puts it back on that same unit.
-
-## The risks
-
-- It's been tried on one unit. Another one may differ in a way the checks don't catch.
-- The one-command install hasn't run end to end yet. The first unit got the same writes from the same
-  script, started by hand.
-- If the power goes out while the install writes, the unit may not start until you write it back from
-  the backup in Loader mode.
-- Writing the eMMC back in Loader mode hasn't been tried on this model yet. Reading it works, and other
-  projects have written these units the same way.
-
 ## About the backup
 
 The installer reads the whole eMMC into `backups/skylight-<serial>/`, hashing it as it arrives. Then
@@ -147,8 +139,8 @@ the unit reads each partition again and the hashes have to match. No verified ba
 Updates come from Home Assistant, the same as on the Echos. The update card installs the next release
 into TECHO5's other system slot, and goes back to the old one if the new one doesn't come up.
 
-If something goes wrong after an update has settled, press **Roll back** in Home Assistant (with the
-unit's diagnostic entities), or run `slotctl rollback` over SSH. The Skylight restarts into the release
+If something goes wrong after an update has settled, press **Roll back** under Diagnostic on the unit's page
+in Home Assistant, or run `slotctl rollback` over SSH. The Skylight restarts into the release
 in its other slot, which **Other slot** shows. It only works if that slot had settled (`good`).
 
 A release can bring a new kernel too. After the new system has run a few minutes with Wi-Fi, the screen
@@ -175,7 +167,7 @@ rkdeveloptool rd
 | Where it stopped | What to do |
 | --- | --- |
 | On the computer, before the install | Nothing was written. Fix what it says and run it again. |
-| On the Skylight, before writing | It restarts into Android as it was. Fix what the installer says, then run it again with `--resume`. |
+| On the Skylight, before writing | It restarts into Android as it was. Fix what the installer says, then run it again with `--resume` and the same `--name`, `--wifi` and other options as before. |
 | On the Skylight, after writing began | It stays on the installer screen and doesn't restart. Leave it plugged in. Its micro-USB port is a root shell (USB serial). [Open an issue](https://github.com/HuskerMinion/techo5/issues) with what the screen says. The way back is the backup. |
 
 ## Firmware the installer doesn't know
@@ -187,7 +179,8 @@ from `adb shell getprop ro.build.fingerprint`. Don't edit the installer's list t
 
 ## The way back
 
-`restore/RESTORE.txt` in the backup folder has these steps with your unit's numbers. You need
+`restore/RESTORE.txt` in the backup folder has these steps with your unit's numbers. Reading the eMMC in
+Loader mode works, and other projects have written these units this way. Writing it back hasn't been tried on this model yet. You need
 `rkdeveloptool` and the Skylight in Loader mode: unplug the power, hold Volume down and plug the power
 back in. `rkdeveloptool ld` should list it as Loader. On Windows the Rockusb device needs a WinUSB
 driver, for example with Zadig.

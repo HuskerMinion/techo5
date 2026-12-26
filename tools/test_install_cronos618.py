@@ -30,6 +30,7 @@ spec = importlib.util.spec_from_file_location('install_cronos618', os.path.join(
 inst = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inst)
 Fail = sys.modules['techo5lib'].Fail
+REAL_EXTRACT_FPGA = inst.Install.extract_fpga  # before any test patches it
 
 PART = inst.PART_BYTES
 FW_NAME = 'fw-test.bin'
@@ -1201,6 +1202,18 @@ class Pins(unittest.TestCase):
         self.assertIn('NAME=%s' % name, script)
         self.assertIn('LEN=%d' % length, script)
         self.assertIn('SHA=%s' % fsha, script)
+
+    def test_extract_asks_for_the_boards_program(self):
+        # A 2nd gen Show 5's 4.9 kernel carries v193 before v208: without the name the wrong one comes out.
+        seen = []
+
+        def run(args, **kw):
+            seen.append(args)
+            return subprocess.CompletedProcess(args, 0, b'OK', b'')
+        fake = argparse.Namespace(board=argparse.Namespace(fpga_name=inst.FPGA_NAME))
+        with unittest.mock.patch.object(inst.subprocess, 'run', run):
+            self.assertEqual(REAL_EXTRACT_FPGA(fake, '/x/boot.img', '/x/out'), (0, 'OK'))
+        self.assertEqual(seen[0][-3:], ['/x/boot.img', '/x/out', inst.FPGA_NAME])
 
     def test_pins_file_is_in_echod(self):
         pins = inst.load_pins(inst.PINS_FILE)

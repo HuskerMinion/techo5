@@ -31,11 +31,7 @@ mkdir -p "$OUT_DIR"
 "$CC" -Wall -Wextra -O2 -fPIE -pie -o "$OUT" "$SCRIPT_DIR/pryon_stream.c" -ldl
 "$STRIP" --strip-all "$OUT"
 
-(
-    cd "$REPO_ROOT/echod"
-    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-        go build -trimpath -ldflags "-s -w" -o "$EXEC_OUT" ./cmd/vendorwake-exec
-)
+bash "$SCRIPT_DIR/build-exec.sh" "$EXEC_OUT"
 
 # The setup page's reader: the same extractor, run in the owner's browser so a device that holds the
 # engine is sent only the wake word folders it adds (installed beside the helper, served gzipped).

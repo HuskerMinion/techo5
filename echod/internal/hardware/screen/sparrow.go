@@ -125,6 +125,8 @@ type sparrowPage struct {
 type sparrowOut struct {
 	ion, disp *os.File
 	pages     []sparrowPage
+	w, h      uint16 // panel size, so one driver serves the Smart Clock and the Smart Display 7 both
+	pitch     uint16 // source buffer stride in pixels: the panel width aligned up for the overlay
 }
 
 func init() {
@@ -133,12 +135,17 @@ func init() {
 	}
 }
 
-func openSparrow() (*Device, error) {
+func openSparrow() (*Device, error) { return openMTKDispMgr(sparrowPanelW, sparrowPanelH) }
+
+// openMTKDispMgr opens the MT8167's display manager for a panelW by panelH panel. The Smart Clock
+// (480 by 800, sparrow) and the Smart Display 7 (600 by 1024, ivy.go) reach their panels the same way:
+// the whole path below is theirs in common, only the size differs.
+func openMTKDispMgr(panelW, panelH int) (*Device, error) {
 	// The kernel takes these through its 32-bit compat layer, and ION's custom calls carry the address
 	// of their argument in a 32-bit field: only a 32-bit build can make them. The structs are all fixed
 	// width, so their sizes alone would not tell an arm64 build apart.
 	if unsafe.Sizeof(uintptr(0)) != 4 {
-		return nil, errors.Join(errNoOutput, fmt.Errorf("screen: the Smart Clock's display needs a 32-bit build"))
+		return nil, errors.Join(errNoOutput, fmt.Errorf("screen: this MediaTek display needs a 32-bit build"))
 	}
 	if unsafe.Sizeof(dispInput{}) != 100 || unsafe.Sizeof(dispSessionInput{}) != 1284 {
 		return nil, fmt.Errorf("screen: display structs are %d/%d bytes, not the kernel's 100/1284",
@@ -153,9 +160,14 @@ func openSparrow() (*Device, error) {
 		ion.Close()
 		return nil, errors.Join(errNoOutput, err)
 	}
-	o := &sparrowOut{ion: ion, disp: disp}
-	line := sparrowPanelW * 4
-	size := line * sparrowPanelH
+	// The MT8167 overlay needs the source buffer's line stride aligned up to 32 pixels (128 bytes):
+	// the Smart Clock's 480 already is, but the Smart Display 7's 600 must be padded to 608 (2432
+	// bytes/line, which is also what the kernel's own framebuffer uses). An unaligned pitch makes the
+	// overlay silently drop the layer, so the panel keeps showing the bootloader's image.
+	pitchPx := (panelW + 31) &^ 31
+	o := &sparrowOut{ion: ion, disp: disp, w: uint16(panelW), h: uint16(panelH), pitch: uint16(pitchPx)}
+	line := pitchPx * 4
+	size := line * panelH
 	for range sparrowPages {
 		p, err := o.alloc(size)
 		if err != nil {
@@ -170,15 +182,15 @@ func openSparrow() (*Device, error) {
 	}
 	d := &Device{
 		out:       o,
-		panelW:    sparrowPanelW,
-		panelH:    sparrowPanelH,
+		panelW:    panelW,
+		panelH:    panelH,
 		line:      line,
 		pageBytes: size,
 		pages:     sparrowPages,
 		page:      0,
 		shift:     [4]uint{0, 8, 16, 24},
 	}
-	d.v.Xres, d.v.Yres = sparrowPanelW, sparrowPanelH
+	d.v.Xres, d.v.Yres = uint32(panelW), uint32(panelH)
 	if rotated {
 		d.canvas = image.NewRGBA(image.Rect(0, 0, d.panelH, d.panelW))
 	} else {
@@ -240,8 +252,8 @@ func (o *sparrowOut) setLayer(p *sparrowPage, on bool) error {
 	l.LayerEnable = 0
 	if on {
 		l.SrcPhys, l.BufferSource, l.SrcFmt = p.mva, bufferMVA, formatRGBA8888
-		l.SrcPitch, l.SrcW, l.TgtW = sparrowPanelW, sparrowPanelW, sparrowPanelW
-		l.SrcH, l.TgtH = sparrowPanelH, sparrowPanelH
+		l.SrcPitch, l.SrcW, l.TgtW = o.pitch, o.w, o.w
+		l.SrcH, l.TgtH = o.h, o.h
 		l.Alpha, l.LayerEnable = 0xff, 1
 	}
 	if err := ioctl(o.disp.Fd(), dispSetInput, unsafe.Pointer(&in)); err != nil {

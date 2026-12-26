@@ -2,6 +2,7 @@ package camera
 
 import (
 	"context"
+	"encoding/binary"
 	"log/slog"
 	"sync"
 	"time"
@@ -153,17 +154,26 @@ func (f *Feature) pump(c *esphome.Conn) {
 	frames := make(chan *camera.Frame, 1)
 	cancel := camera.Get().ListenLatest(frames)
 	defer cancel()
-	last := time.Time{}
-	for {
+	relay(frames, func() bool {
 		streams.mu.Lock()
+		defer streams.mu.Unlock()
 		if time.Now().After(streams.until[c]) {
 			delete(streams.until, c)
 			expired = true
 		}
-		streams.mu.Unlock()
-		if expired {
-			return
-		}
+		return !expired
+	}, encode, func(jpg []byte) error { return send(c, jpg) })
+}
+
+// relay sends frames for as long as they are wanted. While the camera is held off (the mute, the lens
+// cover) its black frame goes again every second, a little different each time. Home Assistant asks for
+// more only once it has had a picture, and passes on only one that differs from the last; a browser shows
+// one only when the next arrives. Sent once, the black frame left the last real picture standing, and the
+// stream ran out: nothing came back when the camera did.
+func relay(frames <-chan *camera.Frame, wanted func() bool, encode func(*camera.Frame) ([]byte, error), send func([]byte) error) {
+	last := time.Time{}
+	var black []byte
+	for n := uint32(0); wanted(); {
 		select {
 		case fr := <-frames:
 			// The black frame of a sensor that stopped always goes: no other follows it.
@@ -174,11 +184,35 @@ func (f *Feature) pump(c *esphome.Conn) {
 			if err != nil {
 				return
 			}
-			if err := send(c, jpg); err != nil {
+			if err := send(jpg); err != nil {
 				return
 			}
-			last = time.Now()
-		case <-time.After(time.Second):
+			last, black = time.Now(), nil
+			if fr.Blank() {
+				black = jpg
+			}
+		case <-time.After(blackEvery):
+			if black == nil {
+				continue
+			}
+			n++
+			if err := send(numbered(black, n)); err != nil {
+				return
+			}
 		}
 	}
+}
+
+// blackEvery is how often the black frame goes again: inside streamFor, with room.
+const blackEvery = time.Second
+
+// numbered is a JPEG with n in a comment of its own: the same picture, another file.
+func numbered(jpg []byte, n uint32) []byte {
+	if len(jpg) < 2 {
+		return jpg
+	}
+	out := append(make([]byte, 0, len(jpg)+8), jpg[:2]...)
+	out = append(out, 0xFF, 0xFE, 0, 6)
+	out = binary.BigEndian.AppendUint32(out, n)
+	return append(out, jpg[2:]...)
 }

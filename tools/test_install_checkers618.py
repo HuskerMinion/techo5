@@ -86,7 +86,6 @@ class Base(base.Base):
                          drop=drop, extra=extra, symlinks=symlinks)
 
     def inst(self, board=CHECKERS, **kw):
-        kw.setdefault('untested_parts', True)       # camera, touch and light sensor are not tested yet
         def sleep(n):
             self.clock[0] += n
         return inst.Install(self.args(**kw), self.unit, sleep=sleep, clock=lambda: self.clock[0], board=board)
@@ -101,12 +100,18 @@ class Parts(Base):
         with open(os.path.join(self.backups, 'SER123', inst.PARTS_REPORT)) as f:
             return f.read()
 
-    def test_the_tested_show_still_asks_for_its_untested_parts(self):
-        self.refused('--untested-parts', untested_parts=False)
+    def test_another_board_revision_still_asks_first(self):
+        self.unit.revision = 'pvt'
+        self.refused('--untested-parts')
         self.no_unit_writes()
-        for w in ('screen: st7701s_wsvga_dsi_vdo_checkers_st_kd_hsd - tested', 'board revision: dvt - tested',
-                  'speaker codec: rt5616 - tested', 'camera: ov9734 - built, not tested'):
+        for w in ('screen: st7701s_wsvga_dsi_vdo_checkers_st_kd_hsd - tested', 'board revision: pvt - built, not tested',
+                  'speaker codec: rt5616 - tested', 'camera: ov9734 - tested', 'light sensor (JSA1214): alsps - tested',
+                  'touch (Goodix): gt9xx - tested'):
             self.assertIn(w, self.report())
+
+    def test_the_tested_show_goes_on_without_asking(self):
+        i = self.go()
+        self.assertFalse(i.untested)
 
     def test_a_second_microphone_adc_or_another_codec_stops(self):
         for place, chip in (('0-0019', 'tlv320aic3101'), ('2-001b', 'max98396')):

@@ -174,7 +174,7 @@ func (c *Client) read() {
 	defer func() { c.end(err) }()
 	for {
 		var b []byte
-		if b, _, err = ReadFrame(c.conn, MaxMessage); err != nil {
+		if b, _, err = ReadFrame(c.conn, MaxImageMessage); err != nil { // a camera.still is longer than MaxMessage
 			return
 		}
 		var f frame
@@ -433,6 +433,12 @@ func (c *Client) wait(ctx context.Context, id uint64, ch chan Response, result a
 // ReplyCommand answers a command event that waits for one.
 func (c *Client) ReplyCommand(ctx context.Context, call uint64, ok bool, text string) error {
 	return c.Call(ctx, OpCommandReply, CommandReply{Call: call, OK: ok, Text: text}, nil)
+}
+
+// ReplyCommandListen answers a command the assistant called, and asks the device to go on listening for
+// seconds once the answer has been said (CapListenLonger).
+func (c *Client) ReplyCommandListen(ctx context.Context, call uint64, text string, seconds int) error {
+	return c.Call(ctx, OpCommandReply, CommandReply{Call: call, OK: true, Text: text, ListenSeconds: seconds}, nil)
 }
 
 // Fire puts esphome.techo5_addon on Home Assistant's bus.

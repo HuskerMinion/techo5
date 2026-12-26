@@ -323,26 +323,63 @@ func TestADirectAnswerFlowsWhileTaken(t *testing.T) {
 	}
 }
 
-// A server that changes rate part way is brought to the voice rate from there at its new rate, not
-// through the first rate's filter: the speech keeps its length, so it plays at the right speed (#1096).
+// A server that changes rate part way is brought to the rate the answer plays at from there at its new
+// rate, not through the first rate's filter: the speech keeps its length, so it plays at the right speed
+// (#1096), and all of it is at one rate.
 func TestADirectAnswerChangingRate(t *testing.T) {
-	const first, second = speaker.VoiceRate, 2 * speaker.VoiceRate
-	b := ttsServerAt(t, func(say func(string, int, []byte), _ <-chan struct{}) {
-		say("audio-start", first, nil)
-		say("audio-chunk", first, make([]byte, 2*first/2)) // half a second
-		say("audio-start", second, nil)
-		say("audio-chunk", second, make([]byte, 2*second/4)) // a quarter
-		say("audio-chunk", second, make([]byte, 2*second/4)) // and another
-		say("audio-stop", second, nil)
-	})
-	got := 0
-	if err := speech(context.Background(), b, "One. Two.", func(pcm []int16) error {
-		got += len(pcm)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct{ first, second, want int }{
+		{speaker.VoiceRate, 2 * speaker.VoiceRate, speaker.VoiceRate},
+		{24000, speaker.VoiceRate, speaker.Rate},
+		{24000, 22050, speaker.Rate},
+	} {
+		b := ttsServerAt(t, func(say func(string, int, []byte), _ <-chan struct{}) {
+			say("audio-start", c.first, nil)
+			say("audio-chunk", c.first, make([]byte, c.first/2*2)) // half a second
+			say("audio-start", c.second, nil)
+			say("audio-chunk", c.second, make([]byte, c.second/4*2)) // a quarter
+			say("audio-chunk", c.second, make([]byte, c.second/4*2)) // and another
+			say("audio-stop", c.second, nil)
+		})
+		got := 0
+		if err := speech(context.Background(), b, "One. Two.", func(pcm []int16, rate int) error {
+			if rate != c.want {
+				t.Errorf("%d then %d Hz: a piece at %d Hz, want %d", c.first, c.second, rate, c.want)
+			}
+			got += len(pcm)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// 22.05 kHz does not divide into quarters, which leaves it two samples short of a second.
+		if got < c.want-6 || got > c.want {
+			t.Errorf("%d then %d Hz: %d samples at %d Hz, want a second of speech", c.first, c.second, got, c.want)
+		}
 	}
-	if want := speaker.VoiceRate; got != want {
-		t.Fatalf("%d samples at the voice rate, want %d: a second of speech", got, want)
+}
+
+// Speech made above the voice rate is posted at the speaker's rate, as a reply fetched from its url is,
+// and plays for as long as it was made to; speech at the voice rate stays at it.
+func TestADirectAnswerPlaysAtTheRateItKeepsItsBandAt(t *testing.T) {
+	for made, want := range map[int]int{speaker.VoiceRate: speaker.VoiceRate, 22050: speaker.Rate, 24000: speaker.Rate, speaker.Rate: speaker.Rate} {
+		c := thinkingTurn(t)
+		b := ttsServerAt(t, func(say func(string, int, []byte), _ <-chan struct{}) {
+			say("audio-start", made, nil)
+			say("audio-chunk", made, make([]byte, made/2*2)) // half a second
+			say("audio-stop", made, nil)
+		})
+		go func() {
+			_, _ = newDirect(c.postSure).say(context.Background(), b, "One.")
+			c.postSure(event{kind: evStreamEnd})
+		}()
+		e := next(t, c, evStreamAudio)
+		if e.rate != want {
+			t.Errorf("made at %d Hz: posted at %d, want %d", made, e.rate, want)
+		}
+		c.handle(e)
+		s := c.reply.stream
+		c.handle(next(t, c, evPlayed))
+		if got := s.speech.Seconds(); got < 0.49 || got > 0.51 {
+			t.Errorf("made at %d Hz: half a second plays for %.2f s", made, got)
+		}
 	}
 }

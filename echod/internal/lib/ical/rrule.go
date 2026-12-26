@@ -1,6 +1,7 @@
 package ical
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ type rule struct {
 	byDay      []byDay
 	byMonthDay []int
 	byMonth    []int
+	bySetPos   []int        // which of a week's, month's or year's days: 2 is the second, -1 the last, none is all
+	unread     bool         // names weeks or days of the year (BYWEEKNO, BYYEARDAY), which are not read
 	wkst       time.Weekday // the day a week starts on, Monday unless WKST says
 }
 
@@ -27,6 +30,25 @@ type byDay struct {
 var weekdays = map[string]time.Weekday{"SU": time.Sunday, "MO": time.Monday, "TU": time.Tuesday,
 	"WE": time.Wednesday, "TH": time.Thursday, "FR": time.Friday, "SA": time.Saturday}
 
+// maxInterval is the longest INTERVAL walked. A feed can name any number, and maxOccurrences steps of
+// this many weeks still fit the 32-bit int of an Echo.
+const maxInterval = 10000
+
+// noted adds one value of a list to those kept, each once: a feed can name the same one thousands of
+// times over.
+func noted[T comparable](list []T, v T) []T {
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
+// within brings n to at most one past last, either way: a day that no week, month or year has stays one,
+// where leaving it out would leave a rule that names no day at all.
+func within(n, last int) int {
+	return max(-last-1, min(n, last+1))
+}
+
 func parseRule(s string, loc *time.Location) (rule, bool) {
 	r := rule{interval: 1, wkst: time.Monday}
 	for _, part := range strings.Split(s, ";") {
@@ -38,8 +60,9 @@ func parseRule(s string, loc *time.Location) (rule, bool) {
 		case "FREQ":
 			r.freq = strings.ToUpper(v)
 		case "INTERVAL":
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				r.interval = n
+			// A number too big for an int comes back as the biggest one, on a 32-bit Echo sooner.
+			if n, _ := strconv.Atoi(v); n > 0 {
+				r.interval = min(n, maxInterval)
 			}
 		case "COUNT":
 			r.count, _ = strconv.Atoi(v)
@@ -64,20 +87,28 @@ func parseRule(s string, loc *time.Location) (rule, bool) {
 					continue
 				}
 				n, _ := strconv.Atoi(d[:len(d)-2])
-				r.byDay = append(r.byDay, byDay{n: n, day: wd})
+				r.byDay = noted(r.byDay, byDay{n: within(n, 53), day: wd})
 			}
 		case "BYMONTHDAY":
 			for _, d := range strings.Split(v, ",") {
 				if n, err := strconv.Atoi(strings.TrimSpace(d)); err == nil && n != 0 {
-					r.byMonthDay = append(r.byMonthDay, n)
+					r.byMonthDay = noted(r.byMonthDay, within(n, 31))
 				}
 			}
 		case "BYMONTH":
 			for _, m := range strings.Split(v, ",") {
 				if n, err := strconv.Atoi(strings.TrimSpace(m)); err == nil && n >= 1 && n <= 12 {
-					r.byMonth = append(r.byMonth, n)
+					r.byMonth = noted(r.byMonth, n)
 				}
 			}
+		case "BYSETPOS":
+			for _, p := range strings.Split(v, ",") {
+				if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && n != 0 {
+					r.bySetPos = noted(r.bySetPos, within(n, 366))
+				}
+			}
+		case "BYWEEKNO", "BYYEARDAY":
+			r.unread = true
 		case "WKST":
 			if wd, ok := weekdays[strings.ToUpper(strings.TrimSpace(v))]; ok {
 				r.wkst = wd
@@ -107,13 +138,19 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 			skip[time.Date(x.Year(), x.Month(), x.Day(), 0, 0, 0, 0, v.start.Location()).Unix()] = true
 		}
 	}
+	// stop is the first moment nothing is wanted from any more. The loops below look at it themselves,
+	// as a rule may name days that never come and then has nothing to emit.
+	stop := to
+	if !r.until.IsZero() && r.until.Before(to) {
+		stop = r.until.Add(1)
+	}
 	var out []time.Time
 	n := 0
 	emit := func(t time.Time) bool {
 		if t.Before(v.start) {
 			return true
 		}
-		if (!r.until.IsZero() && t.After(r.until)) || !t.Before(to) {
+		if !t.Before(stop) {
 			return false
 		}
 		n++
@@ -129,16 +166,16 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 	at := func(y int, m time.Month, d int) time.Time {
 		return time.Date(y, m, d, s.Hour(), s.Minute(), s.Second(), 0, s.Location())
 	}
+	past := func(y int, m time.Month, d int) bool { // whether all from this day on is too late
+		return !time.Date(y, m, d, 0, 0, 0, 0, s.Location()).Before(stop)
+	}
 
 	switch r.freq {
 	case "DAILY":
 		// BYDAY limits the days: one it leaves out is not an occurrence and does not count.
-		for i := 0; ; i++ {
+		for i := 0; i <= maxOccurrences; i++ {
 			t := at(s.Year(), s.Month(), s.Day()+i*r.interval)
-			if onWeekday(r.byDay, t.Weekday()) && !emit(t) {
-				return out
-			}
-			if i > maxOccurrences {
+			if !t.Before(stop) || (onWeekday(r.byDay, t.Weekday()) && !emit(t)) {
 				return out
 			}
 		}
@@ -152,13 +189,17 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 		// it is which weeks are skipped, so every other week on Tuesday and Sunday is other Sundays when
 		// weeks start on Sunday.
 		first := s.Day() - (int(s.Weekday())-int(r.wkst)+7)%7
-		for w := 0; ; w++ {
+		for w := 0; w <= maxOccurrences; w++ {
+			begins := first + w*7*r.interval
+			if past(s.Year(), s.Month(), begins) {
+				return out
+			}
 			var week []time.Time
 			for _, d := range days {
-				week = append(week, at(s.Year(), s.Month(), first+w*7*r.interval+(int(d.day)-int(r.wkst)+7)%7))
+				week = append(week, at(s.Year(), s.Month(), begins+(int(d.day)-int(r.wkst)+7)%7))
 			}
-			sortTimes(week)
-			for _, t := range week {
+			week = inOrder(week)
+			for _, t := range r.picked(week) {
 				if !emit(t) {
 					return out
 				}
@@ -166,38 +207,77 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 		}
 
 	case "MONTHLY":
-		for i := 0; ; i++ {
+		for i := 0; i <= maxOccurrences; i++ {
 			y, m := s.Year(), s.Month()+time.Month(i*r.interval)
-			for _, t := range monthDays(r, y, m, s, at) {
+			if past(y, m, 1) {
+				return out
+			}
+			for _, t := range r.picked(monthDays(r, y, m, s, at)) {
 				if !emit(t) {
 					return out
 				}
-			}
-			if i > maxOccurrences {
-				return out
 			}
 		}
 
 	case "YEARLY":
+		// With no month named, BYDAY and BYMONTHDAY are days of the whole year: 20MO is its twentieth
+		// Monday. With neither it is the start's own day, in its month. A rule that also names weeks or
+		// days of the year, which are not read, stays in the start's month: the whole year would be
+		// nearly all wrong.
 		months := r.byMonth
-		if len(months) == 0 {
+		allYear := len(months) == 0 && len(r.byDay) > 0 && len(r.byMonthDay) == 0 && !r.unread
+		switch {
+		case len(months) > 0:
+		case r.unread:
+			months = []int{int(s.Month())}
+		case len(r.byMonthDay) > 0:
+			months = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+		default:
 			months = []int{int(s.Month())}
 		}
-		for i := 0; ; i++ {
+		for i := 0; i <= maxOccurrences; i++ {
 			y := s.Year() + i*r.interval
-			var year []time.Time
-			for _, m := range months {
-				year = append(year, monthDays(r, y, time.Month(m), s, at)...)
+			if past(y, time.January, 1) {
+				return out
 			}
-			sortTimes(year)
-			for _, t := range year {
+			var year []time.Time
+			if allYear {
+				days := time.Date(y, time.December, 31, 0, 0, 0, 0, time.UTC).YearDay()
+				year = onWeekdays(r.byDay, y, time.January, days, at)
+			} else {
+				for _, m := range months {
+					year = append(year, monthDays(r, y, time.Month(m), s, at)...)
+				}
+			}
+			year = inOrder(year)
+			for _, t := range r.picked(year) {
 				if !emit(t) {
 					return out
 				}
 			}
-			if i > maxOccurrences {
-				return out
-			}
+		}
+	}
+	return out
+}
+
+// picked is the starts of one week, month or year, in order, that BYSETPOS leaves.
+func (r rule) picked(starts []time.Time) []time.Time {
+	if len(r.bySetPos) == 0 {
+		return starts
+	}
+	keep := make([]bool, len(starts))
+	for _, p := range r.bySetPos {
+		if p < 0 {
+			p += len(starts) + 1
+		}
+		if p >= 1 && p <= len(starts) {
+			keep[p-1] = true
+		}
+	}
+	var out []time.Time
+	for i, t := range starts {
+		if keep[i] {
+			out = append(out, t)
 		}
 	}
 	return out
@@ -214,24 +294,7 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 	var out []time.Time
 	switch {
 	case len(r.byDay) > 0 && len(r.byMonthDay) == 0:
-		for _, d := range r.byDay {
-			var matches []int
-			for day := 1; day <= last; day++ {
-				if time.Date(y, m, day, 0, 0, 0, 0, s.Location()).Weekday() == d.day {
-					matches = append(matches, day)
-				}
-			}
-			switch {
-			case d.n == 0:
-				for _, day := range matches {
-					out = append(out, at(y, m, day))
-				}
-			case d.n > 0 && d.n <= len(matches):
-				out = append(out, at(y, m, matches[d.n-1]))
-			case d.n < 0 && -d.n <= len(matches):
-				out = append(out, at(y, m, matches[len(matches)+d.n]))
-			}
-		}
+		out = onWeekdays(r.byDay, y, m, last, at)
 	case len(r.byMonthDay) > 0:
 		for _, d := range r.byMonthDay {
 			if d < 0 {
@@ -246,7 +309,36 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 			out = append(out, at(y, m, s.Day()))
 		}
 	}
-	sortTimes(out)
+	return inOrder(out)
+}
+
+// inOrder sorts the starts and leaves each once: a rule may name one day twice, as the 31st and the last.
+func inOrder(starts []time.Time) []time.Time {
+	slices.SortFunc(starts, time.Time.Compare)
+	return slices.CompactFunc(starts, time.Time.Equal)
+}
+
+// onWeekdays is the starts on the weekdays, the nth or every, among the first last days from the 1st of
+// a month: its own days, or from January a whole year's.
+func onWeekdays(days []byDay, y int, m time.Month, last int, at func(int, time.Month, int) time.Time) []time.Time {
+	first := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC).Weekday()
+	var out []time.Time
+	for _, d := range days {
+		day := 1 + (int(d.day)-int(first)+7)%7
+		if d.n == 0 {
+			for ; day <= last; day += 7 {
+				out = append(out, at(y, m, day))
+			}
+			continue
+		}
+		nth := d.n - 1
+		if d.n < 0 {
+			nth = (last-day)/7 + 1 + d.n
+		}
+		if day += nth * 7; nth >= 0 && day <= last {
+			out = append(out, at(y, m, day))
+		}
+	}
 	return out
 }
 
@@ -261,12 +353,4 @@ func onWeekday(days []byDay, wd time.Weekday) bool {
 		}
 	}
 	return false
-}
-
-func sortTimes(ts []time.Time) {
-	for i := 1; i < len(ts); i++ {
-		for j := i; j > 0 && ts[j].Before(ts[j-1]); j-- {
-			ts[j], ts[j-1] = ts[j-1], ts[j]
-		}
-	}
 }

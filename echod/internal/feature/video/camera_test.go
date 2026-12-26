@@ -109,8 +109,8 @@ func TestATokenIsNotLogged(t *testing.T) {
 	}
 }
 
-// A camera read over RTSP is asked for one track alone, over the RTSP connection, nothing held back, at
-// its own pace, and the decoder may open nothing but RTSP and what RTSP runs on.
+// A camera read over RTSP is asked for one track alone, over the RTSP connection, at its own pace, and
+// the decoder may open nothing but RTSP and what RTSP runs on.
 func TestACameraOverRTSP(t *testing.T) {
 	addr := "rtsp://viewer:secret@192.0.2.20:554/stream1"
 	for _, c := range []struct {
@@ -126,7 +126,11 @@ func TestACameraOverRTSP(t *testing.T) {
 			{"-allowed_media_types", "video"}, {"-map", "0:v:0", "-an"},
 			{"-vf", "fps=12,scale=320:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=320:240"},
 		}},
-		{"sound", cameraSoundRTSPArgs(addr), [][]string{
+		{"sound with the picture", cameraSoundRTSPArgs(addr, true), [][]string{
+			{"-allowed_media_types", "video+audio"}, {"-map", "0:a:0", "-vn"},
+			{"-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:3"},
+		}},
+		{"sound", cameraSoundRTSPArgs(addr, false), [][]string{
 			{"-allowed_media_types", "audio"}, {"-map", "0:a:0", "-vn"},
 			{"-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:3"},
 		}},
@@ -140,13 +144,17 @@ func TestACameraOverRTSP(t *testing.T) {
 			return false
 		}
 		for _, seq := range append(c.want, []string{"-protocol_whitelist", "rtsp,rtp,tcp,udp"},
-			[]string{"-rtsp_transport", "tcp"}, []string{"-fflags", "nobuffer"}, []string{"-i", addr}) {
+			[]string{"-rtsp_transport", "tcp"}, []string{"-i", addr}) {
 			if !has(seq...) {
 				t.Errorf("%s: no %q in %q", c.name, seq, c.a)
 			}
 		}
+		// The picture keeps what was read while looking at the stream, its first keyframe with it (#1228).
+		if sound := strings.HasPrefix(c.name, "sound"); has("-fflags", "nobuffer") != sound {
+			t.Errorf("%s: nobuffer is %v in %q", c.name, !sound, c.a)
+		}
 		in := slices.Index(c.a, "-i")
-		for _, opt := range []string{"-protocol_whitelist", "-rtsp_transport", "-allowed_media_types", "-fflags"} {
+		for _, opt := range []string{"-protocol_whitelist", "-rtsp_transport", "-allowed_media_types", "-fflags", "-probesize", "-analyzeduration"} {
 			if slices.Index(c.a, opt) > in {
 				t.Errorf("%s: %s is after the input", c.name, opt)
 			}

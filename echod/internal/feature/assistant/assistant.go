@@ -84,6 +84,7 @@ func (a *Assistant) Think(ctx context.Context, heard string) (string, error) {
 	// The lockout after reading the web, which realtime voice shares (gate.go). A turn that has read
 	// the web keeps only its question and answer (remember).
 	g := NewTurnGate()
+	g.ctx = ctx
 	for range rounds {
 		m, err := c.Chat(ctx, msgs, g.Tools())
 		if err != nil {
@@ -254,7 +255,7 @@ var allowedAfterWeb = map[string]bool{
 }
 
 // refusedAfterWeb is what the model is told for a tool refused in a turn that has read the web.
-const refusedAfterWeb = "refused: this turn has read the web or a calendar, so nothing that changes anything " +
+const refusedAfterWeb = "refused: this turn has read the web, a calendar or an add-on's answer, so nothing that changes anything " +
 	"on this device runs in it. Do not offer to do it. If the person asked for it themselves, tell them to " +
 	"ask again."
 

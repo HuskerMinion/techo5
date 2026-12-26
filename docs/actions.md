@@ -355,11 +355,13 @@ actions:
   - action: light.turn_on
     target:
       entity_id: light.bedroom
-    data:
-      brightness_pct: "{{ states('sensor.kitchen_echo_wake_light_brightness') | int }}"
-      rgb_color: >-
-        {% set c = states('sensor.kitchen_echo_wake_light_color') %}
-        {{ [c[1:3] | int(base=16), c[3:5] | int(base=16), c[5:7] | int(base=16)] }}
+    data: >-
+      {% set c = states('sensor.kitchen_echo_wake_light_color') | trim %}
+      {% set data = dict(brightness_pct=states('sensor.kitchen_echo_wake_light_brightness') | int) %}
+      {% if c | regex_match('^#[0-9a-fA-F]{6}$') %}
+        {% set data = dict(data, rgb_color=[c[1:3] | int(base=16), c[3:5] | int(base=16), c[5:7] | int(base=16)]) %}
+      {% endif %}
+      {{ data }}
 ```
 
 **Replace `kitchen_echo` with your device's own prefix, and `light.bedroom` with your light.**
@@ -2438,6 +2440,64 @@ action on each device. What a phone notification does maps onto it like this:
 | `data.tag` and `message: clear_notification` | `tag`, then `notify_clear` with that tag |
 | `data.ttl` / timeout | `seconds` |
 
+## Showing the entities an answer is about
+
+An add-on with the [`answer.entities`](addon-api.md#answers-answer1) capability shows what you spoke about,
+and may have switches for it: the light a voice command switched on, or the temperature you asked for.
+There is nothing to set up. It takes:
+
+- the add-on on the device, and the device signed in to Home Assistant ([setup](setup.md));
+- the entity exposed to Assist;
+- a sentence Home Assistant knows, in its language or the one set on the device, such as "turn on the
+  kitchen light" or "which lights are on".
+
+That holds whether Home Assistant or a language model answers: the device asks Home Assistant what its
+own sentences make of the words, which carries nothing out, and shows those entities as the reply begins.
+With **Send voice text** off, it does not ask.
+
+### Optional: a script for free phrasings
+
+With a language model, a script covers what those sentences miss ("it's too dark in here") and follow-up
+questions that name nothing. The
+[Show what an answer is about](../blueprints/script/techo5/show_answer.yaml) blueprint is one:
+
+1. Import the blueprint.
+
+   [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fscript%2Ftecho5%2Fshow_answer.yaml)
+
+2. Create a script from it and leave every input empty: empty **Devices** means every TECHO5 device.
+3. Save it under the name `show_on_screen`, with this description in the save dialog (the dialog leaves it
+   empty, and the assistant decides by it):
+
+   ```text
+   Shows devices and readings on the screen of the device spoken to. Call it after switching something and whenever asked for a state or a reading, then answer.
+   ```
+
+4. Expose it to Assist: in the script's **Settings**, **Voice assistants**.
+5. Add this to the assistant's instructions:
+
+   ```text
+   When you switch something or are asked for a state or a reading, also call the tool script__show_on_screen with the names involved (or area and kind for a reading), then answer. Do not mention the tool.
+   ```
+
+A call to a device without the action stops the script, and the devices after it are not called. If one of
+yours runs an older release without it, choose the others under **Devices**.
+
+The script also finds entities that are not exposed to Assist; add any you do not want on the screen under
+**Never show**. A sentence Home Assistant knows can still show them.
+
+### The action
+
+`esphome.<node>_show_entities` is what the script calls; automations can too. Where it comes in a voice
+turn, its entities are shown instead of the ones from the sentence. Every device has it (one on an older
+release may not).
+
+| Argument | Type | What it is |
+| --- | --- | --- |
+| `entity_ids` | string | Up to 12 entity ids, separated by commas. Only [certain kinds](addon-api.md#what-is-told) are passed on; cameras, people, calendars and motion sensors never are. |
+| `turn` | string | Empty: show them now, on this device. Anything else, such as `{{ context.id }}`: show them only if this device is in a voice turn, or ended one in the last 3 seconds. |
+| `seconds` | integer | How long to show them, up to 60. 0 is 20 seconds. |
+
 ## Take a notification down
 
 In YAML, refer to this action as `esphome.<node>_notify_clear`.
@@ -3044,7 +3104,7 @@ Configures the device's Radio page: which stations it lists, what plays them, an
 "now playing". Screen devices only; the change takes effect the next time the device reconnects.
 
 Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are under
-[Radio](install.md#radio) in the install guide.
+[Radio](radio.md).
 
 > **Good to know**
 >
@@ -3052,7 +3112,7 @@ Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are und
 >   ESPHome connection, not through `home_assistant`. That needs **Allow the device to perform Home
 >   Assistant actions** turned on in the device's ESPHome entry (Configure). Without it, picking a
 >   favorite starts nothing, and after a few seconds the screen says Home Assistant didn't start the
->   stream (see [Radio](install.md#radio)).
+>   stream (see [Radio](radio.md)).
 > - The Radio Browser stations near your home, shown alongside your favorites, come through
 >   `home_assistant` and its Radio Browser integration. Without either, the device asks
 >   radio-browser.info itself, for stations near the place set on its setup page (or Home
@@ -3063,8 +3123,8 @@ Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are und
 >   name each time one starts. When the device cannot name a stream itself, which is most of the
 >   time, it is the name shown while a station plays and the name the player's star saves.
 > - The star on the player calls a script named `script.radio_favorite_add_station`, with one field,
->   `station`, through `home_assistant`. There is an example under [Radio](install.md#radio) in the
->   install guide.
+>   `station`, through `home_assistant`. There is an example under
+>   [The star](radio.md#the-star).
 
 ### stations (Can be empty)
 
@@ -3080,7 +3140,7 @@ Radio page. Up to 20.
 An entity whose state names whatever is currently playing, shown on the Radio page and the idle
 screen while it's live. For a station no service knows, its `media_title`, `media_artist`,
 `media_album_name` and `entity_picture` attributes can carry the song and cover: see
-[A station of your own](install.md#radio) in the install guide.
+[Show what's playing](radio.md#show-whats-playing).
 
 ### service (Can be empty)
 

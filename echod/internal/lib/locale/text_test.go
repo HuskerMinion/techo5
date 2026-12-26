@@ -407,13 +407,14 @@ func TestAMutedCallSaysTheMicrophone(t *testing.T) {
 // as the package starts (a change of the screen's language has to show on the next page), and every
 // catalog, the partial ones too, has them all, so a setup page in another language is all in it. The
 // wake word upload's problems are named where the setup page and the remote API share its reading
-// (feature/wakeword/upload.go), and count as the page's.
+// (feature/wakeword/upload.go), and an add-on's consent lines where the summary Home Assistant shows
+// reads them too (feature/addons/consent.go); both count as the page's.
 func TestSetupPageKeys(t *testing.T) {
 	paths, err := filepath.Glob("../../feature/setup/*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths = append(paths, "../../feature/wakeword/upload.go")
+	paths = append(paths, "../../feature/wakeword/upload.go", "../../feature/addons/consent.go")
 	named := map[string]bool{}
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {

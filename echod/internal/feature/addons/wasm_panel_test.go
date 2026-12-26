@@ -174,6 +174,7 @@ func (quietDevice) Timers(string) []addonapi.Timer               { return nil }
 func (quietDevice) SetAwake(bool)                                {}
 func (quietDevice) Fire(string, string, map[string]string) error { return nil }
 func (quietDevice) SetEntity(string, addonapi.Entity, any) error { return nil }
+func (quietDevice) NowPlaying(string, addonapi.NowPlaying) error { return nil }
 func (quietDevice) Media(string, string, addonapi.MediaPlay) (string, error) {
 	return "", nil
 }

@@ -171,8 +171,12 @@ type athenaKernel struct {
 	// streamRef are the channels of the microphone stream that carry the playback, where the card loops
 	// it into the same capture (the Dot 5's UL9): read with the microphones, on their clock and at their
 	// rate, so the two cannot drift apart. refControls route it there. Nil: no reference in the stream.
-	streamRef   []int
-	controls    []athenaControl
+	streamRef []int
+	controls  []athenaControl
+	// before runs ahead of the capture opening, for a converter TECHO5 sets up itself, and heard is given
+	// every block of the microphones as captured (the Smart Display's, ivy_adc.go). Nil: neither.
+	before      func()
+	heard       func(pcm []byte)
 	gainControl string
 	// softRef: without the card's reference, it is lib/echoref's, made from what the speaker sent.
 	softRef bool
@@ -502,6 +506,9 @@ var pairedHardRef atomic.Bool
 
 func openAthena() (capture, error) {
 	k := athenaRunning()
+	if k.before != nil {
+		k.before()
+	}
 	athenaInit(k)
 
 	// A reference in the microphone stream takes the place of a reference device; where its routes
@@ -753,6 +760,9 @@ func (c *pairedCapture) readWithNative(buf []byte, policy func() bool, visit fun
 	mics := c.micBuf[:micBytes]
 	if err := micRead(mics); err != nil {
 		return 0, false, c.lost(err)
+	}
+	if c.k.heard != nil {
+		c.k.heard(mics)
 	}
 
 	refBytes := frames * (c.k.refRate / Rate) * athenaRefChannels * athenaRefBits / 8

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -39,12 +40,16 @@ const maxUtterance = 60 * mic.Rate * 2
 const directChunk = 3200
 
 type direct struct {
+	answering sync.WaitGroup // the answers under way, for the tests to wait out
+
 	post func(event)
 
 	mu     sync.Mutex
 	pcm    []byte
 	cancel context.CancelFunc
 	ctx    context.Context
+	// unasked is a turn of longer listening: no wake word says that somebody speaks (doubtNoise).
+	unasked bool
 }
 
 func newDirect(post func(event)) *direct { return &direct{post: post} }
@@ -61,7 +66,15 @@ func (d *direct) Start(string) error {
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.pcm = d.pcm[:0]
+	d.unasked = false
 	return nil
+}
+
+// doubtNoise has the open turn take what speech-to-text made up for a noise (madeUp) for nothing.
+func (d *direct) doubtNoise() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.unasked = true
 }
 
 func (d *direct) Audio(frame []byte) error {
@@ -79,13 +92,17 @@ func (d *direct) Audio(frame []byte) error {
 func (d *direct) End() error {
 	d.mu.Lock()
 	ctx := d.ctx
-	pcm := append([]byte(nil), d.pcm...)
+	pcm, unasked := append([]byte(nil), d.pcm...), d.unasked
 	d.pcm = d.pcm[:0]
 	d.mu.Unlock()
 	if ctx == nil {
 		return nil
 	}
-	safe.Go("direct turn", func() { d.answer(ctx, pcm) })
+	d.answering.Add(1)
+	safe.Go("direct turn", func() {
+		defer d.answering.Done()
+		d.answer(ctx, pcm, unasked)
+	})
 	return nil
 }
 
@@ -102,7 +119,7 @@ func (d *direct) Stop() error {
 
 // answer runs the three steps and reports each the way Home Assistant's pipeline events are
 // reported, so the conversation cannot tell the two apart.
-func (d *direct) answer(ctx context.Context, pcm []byte) {
+func (d *direct) answer(ctx context.Context, pcm []byte, unasked bool) {
 	b := config.Get().Brain
 	fail := func(code string, err error) {
 		if ctx.Err() == nil {
@@ -117,6 +134,10 @@ func (d *direct) answer(ctx context.Context, pcm []byte) {
 		return
 	}
 	heard = strings.TrimSpace(heard)
+	if unasked && madeUp(heard, samples(pcm)) {
+		slog.Info("words for a sound that is no voice, taken for noise", "text", activity.Said(heard))
+		heard = ""
+	}
 	heardAt := time.Since(start)
 	d.post(event{kind: evHeard, text: heard})
 	if heard == "" {
@@ -128,7 +149,11 @@ func (d *direct) answer(ctx context.Context, pcm []byte) {
 		fail("intent-failed", errors.New("nothing to answer with"))
 		return
 	}
-	reply, err := Think(ctx, heard)
+	reply, err := Think(withLonger(ctx, func(l Longer) {
+		if ctx.Err() == nil {
+			d.post(event{kind: evLonger, longer: &l})
+		}
+	}), heard)
 	if ctx.Err() != nil {
 		return
 	}
@@ -192,13 +217,17 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	ctx, cancel := context.WithCancelCause(turn)
 	defer cancel(nil)
 
-	pieces := make(chan []int16)
+	type piece struct {
+		pcm  []int16
+		rate int
+	}
+	pieces := make(chan piece)
 	var failed error // written before pieces is closed, read after
 	safe.Go("direct speech", func() {
 		defer close(pieces)
-		failed = speech(ctx, b, reply, func(pcm []int16) error {
+		failed = speech(ctx, b, reply, func(pcm []int16, rate int) error {
 			select {
-			case pieces <- pcm:
+			case pieces <- piece{pcm, rate}:
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()
@@ -207,6 +236,7 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	})
 
 	var held []byte
+	var rate int // of all of it: speech has one rate for the whole answer
 	var posted time.Time
 	var due <-chan time.Time // set while something is held for its turn
 	var sent int64           // pieces handed over, of which taken have reached the errand
@@ -220,7 +250,7 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 			due = time.After(speechEvery) // look again; what arrives meanwhile joins what is held
 			return
 		}
-		d.post(event{kind: evStreamAudio, audio: held, taken: &taken})
+		d.post(event{kind: evStreamAudio, audio: held, rate: rate, taken: &taken})
 		sent++
 		held, posted = nil, time.Now()
 		if spokeAt.IsZero() {
@@ -232,7 +262,7 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	defer stall.Stop()
 	for {
 		select {
-		case pcm, ok := <-pieces:
+		case p, ok := <-pieces:
 			if !ok {
 				if cause := context.Cause(ctx); cause != nil {
 					failed = cause
@@ -244,7 +274,8 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 				return spokeAt, failed
 			}
 			stall.Reset(directStall)
-			for _, s := range pcm {
+			rate = p.rate
+			for _, s := range p.pcm {
 				held = append(held, byte(s), byte(s>>8))
 			}
 			if due != nil {
@@ -263,17 +294,19 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	}
 }
 
-// speech hands each the answer as the text-to-speech server speaks it, at the voice rate. A server that
-// changes rate part way gets a new rater from there, the old one's tail handed on first: one rater runs
-// on at the rate it began with, and the rest would play at the wrong speed.
-func speech(ctx context.Context, b config.Brain, reply string, each func([]int16) error) error {
+// speech hands each the answer as the text-to-speech server speaks it, at the rate it plays at: speech
+// made above the voice rate keeps its band, as a reply Home Assistant serves does (media.SpeechRate). A
+// server that changes rate part way gets a new rater from there, the old one's tail handed on first: one
+// rater runs on at the rate it began with, and the rest would play at the wrong speed. What each is
+// handed stays at the rate the answer began to play at.
+func speech(ctx context.Context, b config.Brain, reply string, each func(pcm []int16, rate int) error) error {
 	var rater *media.VoiceRater
-	var rate int
+	var rate, to int
 	give := func(pcm []int16) error {
 		if len(pcm) == 0 {
 			return nil
 		}
-		return each(pcm)
+		return each(pcm, to)
 	}
 	err := wyoming.Synthesize(ctx, b.TTS, reply, b.Voice, func(pcm []int16, f wyoming.Format) error {
 		if rater == nil || f.Rate != rate {
@@ -282,11 +315,11 @@ func speech(ctx context.Context, b config.Brain, reply string, each func([]int16
 					return err
 				}
 			}
-			r, err := media.NewVoiceRater(f.Rate)
+			r, err := media.NewVoiceRater(f.Rate, to)
 			if err != nil {
 				return err
 			}
-			rater, rate = r, f.Rate
+			rater, rate, to = r, f.Rate, r.Rate()
 		}
 		return give(rater.Run(pcm))
 	})

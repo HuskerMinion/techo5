@@ -670,7 +670,7 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 
 	// Default render: every installed face is checked in default order, first Up and last Down are
 	// disabled, a hidden default submit button precedes Up/Down, HTML is escaped, and auto-cycle is
-	// off with 2 minutes preselected.
+	// off with the suggested 30-second dwell in its field.
 	w := httptest.NewRecorder()
 	screenSection(w, "tok")
 	body := w.Body.String()
@@ -683,9 +683,7 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 		`value="down:addon:radio" class="quiet swipe-down" aria-label="Move Radio &lt;FM&gt; (Add-on) down" disabled`,
 		`Radio &lt;FM&gt; (Add-on)`,
 		`name="stylecycle" value="yes" style="width:auto">`,
-		`<option value="1">1 minute</option>`,
-		`<option value="2" selected>2 minutes</option>`,
-		`<option value="30">30 minutes</option>`,
+		`<input id="stylecyclesec" name="stylecyclesec" type="number" min="10" max="86400" step="1" value="30">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in screen section", want)
@@ -695,13 +693,13 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 		t.Error("add-on label was not HTML-escaped")
 	}
 
-	// Save a custom order and subset with auto-cycle every 5 minutes.
+	// Save a custom order and subset with auto-cycle on and a 300-second dwell.
 	v := screenForm("0", "", false)
 	v.Set("has_swipe_faces", "1")
 	v["swipe_order"] = []string{"addon:radio", "words", config.ClassicSwipeKey, "big"}
 	v["swipe_face"] = []string{"addon:radio", config.ClassicSwipeKey}
 	v.Set("stylecycle", "yes")
-	v.Set("stylecyclemin", "5")
+	v.Set("stylecyclesec", "300")
 	if p := saveScreen(form(v)); p != "" {
 		t.Fatal(p)
 	}
@@ -712,8 +710,8 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 	if !slices.Equal(sc.SwipeExclude, []string{"words", "big"}) {
 		t.Errorf("SwipeExclude = %q", sc.SwipeExclude)
 	}
-	if sc.StyleCycleMinutes != 5 || notified != 1 {
-		t.Errorf("StyleCycleMinutes = %d, notified = %d", sc.StyleCycleMinutes, notified)
+	if sc.StyleCycleSeconds != 300 || notified != 1 {
+		t.Errorf("StyleCycleSeconds = %d, notified = %d", sc.StyleCycleSeconds, notified)
 	}
 
 	// No-JS fallback: submitting swipe_move swaps adjacent rows before saving.
@@ -723,7 +721,7 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 	v["swipe_face"] = []string{"addon:radio", config.ClassicSwipeKey}
 	v.Set("swipe_move", "up:classic")
 	v.Set("stylecycle", "yes")
-	v.Set("stylecyclemin", "5")
+	v.Set("stylecyclesec", "300")
 	if p := saveScreen(form(v)); p != "" {
 		t.Fatal(p)
 	}
@@ -763,7 +761,7 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 	v["swipe_order"] = []string{"words", config.ClassicSwipeKey, "big"}
 	v["swipe_face"] = []string{"words", config.ClassicSwipeKey}
 	v.Set("stylecycle", "yes")
-	v.Set("stylecyclemin", "5")
+	v.Set("stylecyclesec", "300")
 	if p := saveScreen(form(v)); p != "" {
 		t.Fatal(p)
 	}
@@ -775,21 +773,21 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 		t.Errorf("new add-on was wrongly excluded: SwipeExclude = %q", sc.SwipeExclude)
 	}
 
-	// Invalid auto-cycle interval is rejected without mutating saved config or notifying display.
+	// Invalid auto-cycle dwell is rejected without mutating saved config or notifying display.
 	beforeNotify := notified
-	for _, bad := range []string{"0", "3", "15", "abc"} {
+	for _, bad := range []string{"0", "9", "86401", "abc"} {
 		v = screenForm("0", "", false)
 		v.Set("has_swipe_faces", "1")
 		v["swipe_order"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
 		v["swipe_face"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
 		v.Set("stylecycle", "yes")
-		v.Set("stylecyclemin", bad)
+		v.Set("stylecyclesec", bad)
 		if p := saveScreen(form(v)); p == "" {
-			t.Errorf("bad stylecyclemin=%q was accepted", bad)
+			t.Errorf("bad stylecyclesec=%q was accepted", bad)
 		}
-		if config.Get().Screen.StyleCycleMinutes != 5 || notified != beforeNotify {
-			t.Fatalf("bad stylecyclemin=%q mutated config (%d) or notified (%d vs %d)",
-				bad, config.Get().Screen.StyleCycleMinutes, notified, beforeNotify)
+		if config.Get().Screen.StyleCycleSeconds != 300 || notified != beforeNotify {
+			t.Fatalf("bad stylecyclesec=%q mutated config (%d) or notified (%d vs %d)",
+				bad, config.Get().Screen.StyleCycleSeconds, notified, beforeNotify)
 		}
 	}
 
@@ -801,26 +799,27 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 	v.Set("has_swipe_faces", "1")
 	v["swipe_order"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
 	v.Set("stylecycle", "yes")
-	v.Set("stylecyclemin", "5")
+	v.Set("stylecyclesec", "300")
 	if p := saveScreen(form(v)); p != tr("web_screen_swipe_faces_empty") {
 		t.Fatalf("unticking every face returned %q, want %q", p, tr("web_screen_swipe_faces_empty"))
 	}
 	sc = config.Get().Screen
 	if !slices.Equal(sc.SwipeOrder, beforeOrder) || !slices.Equal(sc.SwipeExclude, beforeExclude) ||
-		sc.StyleCycleMinutes != 5 || notified != beforeNotify {
+		sc.StyleCycleSeconds != 300 || notified != beforeNotify {
 		t.Fatalf("empty swipe selection mutated config (order=%q exclude=%q cycle=%d) or notified (%d vs %d)",
-			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleMinutes, notified, beforeNotify)
+			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleSeconds, notified, beforeNotify)
 	}
 
 	// Legacy form without has_swipe_faces leaves swipe rotation and auto-cycle untouched.
 	if p := saveScreen(form(screenForm("0", "", false))); p != "" {
 		t.Fatal(p)
 	}
-	if config.Get().Screen.StyleCycleMinutes != 5 || len(config.Get().Screen.SwipeOrder) == 0 {
+	if config.Get().Screen.StyleCycleSeconds != 300 || len(config.Get().Screen.SwipeOrder) == 0 {
 		t.Errorf("legacy form changed swipe settings: %+v", config.Get().Screen)
 	}
 
-	// Restoring all faces in default order with auto-cycle off normalizes saved fields back to empty.
+	// Restoring all faces in default order with auto-cycle off normalizes saved fields back to
+	// empty; the dwell survives the switch off, so it is still the one the owner set.
 	v = screenForm("0", "", false)
 	v.Set("has_swipe_faces", "1")
 	v["swipe_order"] = []string{config.ClassicSwipeKey, "big", "words", "addon:news"}
@@ -829,9 +828,18 @@ func TestTheScreenSectionSwipeRotationAndAutoCycle(t *testing.T) {
 		t.Fatal(p)
 	}
 	sc = config.Get().Screen
-	if len(sc.SwipeOrder) != 0 || len(sc.SwipeExclude) != 0 || sc.StyleCycleMinutes != 0 {
-		t.Errorf("default restoration left non-empty config: order=%q exclude=%q cycle=%d",
-			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleMinutes)
+	if len(sc.SwipeOrder) != 0 || len(sc.SwipeExclude) != 0 || sc.StyleCycleOn || sc.StyleCycleSeconds != 300 {
+		t.Errorf("default restoration left non-empty config: order=%q exclude=%q on=%v cycle=%d",
+			sc.SwipeOrder, sc.SwipeExclude, sc.StyleCycleOn, sc.StyleCycleSeconds)
+	}
+
+	// Off, the seconds in the hidden field are not saved.
+	v.Set("stylecyclesec", "30")
+	if p := saveScreen(form(v)); p != "" {
+		t.Fatal(p)
+	}
+	if sc := config.Get().Screen; sc.StyleCycleOn || sc.StyleCycleSeconds != 300 {
+		t.Errorf("saved with auto-cycle off: on=%v seconds=%d, want the 300 there was", sc.StyleCycleOn, sc.StyleCycleSeconds)
 	}
 
 	// When SwipeFaces is not supplied, the controls are omitted.

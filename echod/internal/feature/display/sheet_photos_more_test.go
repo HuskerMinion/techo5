@@ -68,3 +68,26 @@ func TestThePhotoCountdownRow(t *testing.T) {
 		t.Error("a second tap did not turn it off")
 	}
 }
+
+// The Time per photo row says the time in force, also one Home Assistant set that is not in its list
+// (#1212), and the list then marks none.
+func TestTimePerPhotoRowSaysTheRealTime(t *testing.T) {
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	for _, c := range []struct {
+		seconds int
+		want    string
+		cur     int
+	}{{15, "15 seconds", 0}, {20, "20 seconds", -1}, {60, "1 minute", 2}, {90, "90 seconds", -1}, {600, "10 minutes", -1}, {3600, "1 hour", 6}} {
+		s := config.Get().Home.Slideshow
+		s.EverySeconds = c.seconds
+		if err := config.Set().Home().Slideshow(s); err != nil {
+			t.Fatal(err)
+		}
+		if got := everyLabel(home.Get().SlideshowEvery()); got != c.want {
+			t.Errorf("%d s: %q, want %q", c.seconds, got, c.want)
+		}
+		if p, ok := pickerFor("photoevery", sheetView{}); !ok || p.cur != c.cur {
+			t.Errorf("%d s: the list marks %d, want %d", c.seconds, p.cur, c.cur)
+		}
+	}
+}

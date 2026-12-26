@@ -159,12 +159,15 @@ func lebsFor(size int64, lebSize int) int {
 	return int((size + int64(lebSize) - 1) / int64(lebSize))
 }
 
+// errSpaceUnread refuses an update when the free space cannot be read: room is not known to be missing.
+var errSpaceUnread = errors.New("update: the free space on userdata cannot be read, so no update is started")
+
 // admitA is INSTALLER-618 12.4 for target a (a file on userdata): free is df Available (negative: unreadable,
 // which refuses), have the bytes of this image already on disk as a part file (they count as used in df, so
 // a resume budgets only what is left, never the whole image again).
 func admitA(free, size, have int64) error {
 	if free < 0 {
-		return errors.New("update: the free space on userdata cannot be read, so no update is started")
+		return errSpaceUnread
 	}
 	if have > size {
 		have = 0
@@ -191,7 +194,7 @@ func admitB(free, size int64, lebSize, lebCount int) error {
 		return fmt.Errorf("update: the image takes %d LEBs of %d bytes and the system_b volume has %d", n, lebSize, lebCount)
 	}
 	if free < 0 {
-		return errors.New("update: the free space on userdata cannot be read, so no update is started")
+		return errSpaceUnread
 	}
 	if free < imageMetaBytes+slotMargin {
 		return fmt.Errorf("update: %d bytes free on userdata; the update's records need %d", free, imageMetaBytes+slotMargin)

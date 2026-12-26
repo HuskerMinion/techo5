@@ -1,0 +1,288 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] leds: add an LP5036 frame driver for the Echo Dot 4 clock
+
+The Echo Dot 4th Gen with clock (ganache) has a second LP5036 at 0x30 that
+drives a four digit readout of 34 single LEDs. Add a small driver with the
+stock kernel's sysfs format (frame, brightness), names and channel map, so the
+daemon needs no change. The device tree gives the map and the brightness scale.
+
+---
+diff --git a/drivers/leds/Kconfig b/drivers/leds/Kconfig
+--- a/drivers/leds/Kconfig
++++ b/drivers/leds/Kconfig
+@@ -437,6 +437,14 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called leds-lp50xx.
+ 
++config LEDS_LP5036_FRAME
++	bool "TI LP5036 as a frame of 36 single LEDs"
++	depends on I2C && OF
++	help
++	  The seven-segment readout of the Amazon Echo Dot 4th Gen with clock:
++	  one LP5036 driving 34 single LEDs, written as one frame through sysfs.
++	  RGB rings on the same chip use LEDS_LP50XX.
++
+ config LEDS_LP55XX_COMMON
+ 	tristate "Common Driver for TI/National LP5521/5523/55231/5562/5569/8501"
+ 	depends on LEDS_CLASS
+diff --git a/drivers/leds/leds-lp5036-frame.c b/drivers/leds/leds-lp5036-frame.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/leds/leds-lp5036-frame.c
+@@ -0,0 +1,243 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * TI LP5036 as one frame of 36 single LEDs, for the seven-segment readout of the
++ * Amazon Echo Dot 4th Gen with clock.
++ *
++ * The chip has 36 outputs in 12 groups of three. leds-lp50xx shows it as 12 RGB
++ * LEDs; a readout has no colors, and its segments must change together. So this
++ * driver has two attributes on the I2C device, in the format of the stock kernel:
++ *   frame       36 values as 72 hex digits, one per LED id (channel-map gives the output)
++ *   brightness  12 values as 24 hex digits, one per group of three outputs
++ */
++#include <linux/bitops.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/hex.h>
++#include <linux/i2c.h>
++#include <linux/minmax.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++
++#define LP5036_DEV_CONFIG0	0x00
++#define LP5036_CHIP_EN		BIT(6)
++#define LP5036_LED0_BRIGHTNESS	0x08
++#define LP5036_OUT0_COLOR	0x14
++#define LP5036_RESET		0x38
++#define LP5036_RESET_VAL	0xff
++
++#define LP5036_GROUPS		12
++#define LP5036_OUTPUTS		36
++#define LP5036_SCALE_FULL	0x7f
++
++struct lp5036_frame {
++	struct i2c_client *client;
++	struct gpio_desc *enable;
++	struct mutex lock; /* one frame or brightness update at a time */
++	u8 map[LP5036_OUTPUTS];
++	u8 scale;
++};
++
++/* The chip counts registers up by itself; SMBus takes 32 bytes at a time. */
++static int lp5036_write(struct i2c_client *client, u8 reg, const u8 *val, size_t len)
++{
++	while (len) {
++		size_t n = min_t(size_t, len, I2C_SMBUS_BLOCK_MAX);
++		int ret = i2c_smbus_write_i2c_block_data(client, reg, n, val);
++
++		if (ret)
++			return ret;
++		reg += n;
++		val += n;
++		len -= n;
++	}
++	return 0;
++}
++
++/* Exactly len values as hex, with or without a newline: a short write changes nothing. */
++static int lp5036_parse(const char *buf, size_t count, u8 *val, size_t len)
++{
++	if (count && buf[count - 1] == '\n')
++		count--;
++	if (count != len * 2)
++		return -EINVAL;
++	return hex2bin(val, buf, len) ? -EINVAL : 0;
++}
++
++static ssize_t frame_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct lp5036_frame *lp = dev_get_drvdata(dev);
++	u8 val[LP5036_OUTPUTS];
++	int i, ret;
++
++	guard(mutex)(&lp->lock);
++	for (i = 0; i < LP5036_OUTPUTS; i++) {
++		ret = i2c_smbus_read_byte_data(lp->client, LP5036_OUT0_COLOR + lp->map[i]);
++		if (ret < 0)
++			return ret;
++		val[i] = ret;
++	}
++	return sysfs_emit(buf, "%*phN\n", LP5036_OUTPUTS, val);
++}
++
++static ssize_t frame_store(struct device *dev, struct device_attribute *attr,
++			   const char *buf, size_t count)
++{
++	struct lp5036_frame *lp = dev_get_drvdata(dev);
++	u8 val[LP5036_OUTPUTS], out[LP5036_OUTPUTS];
++	int i, ret;
++
++	ret = lp5036_parse(buf, count, val, sizeof(val));
++	if (ret)
++		return ret;
++	for (i = 0; i < LP5036_OUTPUTS; i++)
++		out[lp->map[i]] = val[i] * lp->scale / LP5036_SCALE_FULL;
++
++	guard(mutex)(&lp->lock);
++	ret = lp5036_write(lp->client, LP5036_OUT0_COLOR, out, sizeof(out));
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(frame);
++
++static ssize_t brightness_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct lp5036_frame *lp = dev_get_drvdata(dev);
++	u8 val[LP5036_GROUPS];
++	int i, ret;
++
++	guard(mutex)(&lp->lock);
++	for (i = 0; i < LP5036_GROUPS; i++) {
++		ret = i2c_smbus_read_byte_data(lp->client, LP5036_LED0_BRIGHTNESS + i);
++		if (ret < 0)
++			return ret;
++		val[i] = ret;
++	}
++	return sysfs_emit(buf, "%*phN\n", LP5036_GROUPS, val);
++}
++
++static ssize_t brightness_store(struct device *dev, struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct lp5036_frame *lp = dev_get_drvdata(dev);
++	u8 val[LP5036_GROUPS];
++	int ret;
++
++	ret = lp5036_parse(buf, count, val, sizeof(val));
++	if (ret)
++		return ret;
++
++	guard(mutex)(&lp->lock);
++	ret = lp5036_write(lp->client, LP5036_LED0_BRIGHTNESS, val, sizeof(val));
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(brightness);
++
++static struct attribute *lp5036_frame_attrs[] = {
++	&dev_attr_frame.attr,
++	&dev_attr_brightness.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(lp5036_frame);
++
++/* The map must name every output once: two LEDs on one output would hide a mistake. */
++static int lp5036_read_map(struct device *dev, struct lp5036_frame *lp)
++{
++	u64 seen = 0;
++	int i, ret;
++
++	ret = device_property_read_u8_array(dev, "channel-map", lp->map, LP5036_OUTPUTS);
++	if (ret)
++		return dev_err_probe(dev, ret, "no channel-map of %d outputs\n", LP5036_OUTPUTS);
++	for (i = 0; i < LP5036_OUTPUTS; i++) {
++		if (lp->map[i] >= LP5036_OUTPUTS || (seen & BIT_ULL(lp->map[i])))
++			return dev_err_probe(dev, -EINVAL, "channel-map entry %d is wrong\n", i);
++		seen |= BIT_ULL(lp->map[i]);
++	}
++	return 0;
++}
++
++static int lp5036_frame_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct lp5036_frame *lp;
++	u32 scale = LP5036_SCALE_FULL;
++	int ret;
++
++	if (!i2c_check_functionality(client->adapter,
++				     I2C_FUNC_SMBUS_BYTE_DATA | I2C_FUNC_SMBUS_WRITE_I2C_BLOCK))
++		return dev_err_probe(dev, -EIO, "the I2C bus lacks block writes\n");
++
++	lp = devm_kzalloc(dev, sizeof(*lp), GFP_KERNEL);
++	if (!lp)
++		return -ENOMEM;
++	lp->client = client;
++	ret = devm_mutex_init(dev, &lp->lock);
++	if (ret)
++		return ret;
++	ret = lp5036_read_map(dev, lp);
++	if (ret)
++		return ret;
++	device_property_read_u32(dev, "techo5,frame-scale", &scale);
++	if (!scale || scale > LP5036_SCALE_FULL)
++		return dev_err_probe(dev, -EINVAL, "techo5,frame-scale %u is not 1 to 127\n", scale);
++	lp->scale = scale;
++
++	ret = devm_regulator_get_enable(dev, "vled");
++	if (ret)
++		return dev_err_probe(dev, ret, "vled supply\n");
++	lp->enable = devm_gpiod_get(dev, "enable", GPIOD_OUT_HIGH);
++	if (IS_ERR(lp->enable))
++		return dev_err_probe(dev, PTR_ERR(lp->enable), "enable GPIO\n");
++	usleep_range(500, 700); /* tEN_H */
++
++	/* Reset leaves every output at 0, so nothing lights before the first frame. */
++	ret = i2c_smbus_write_byte_data(client, LP5036_RESET, LP5036_RESET_VAL);
++	if (!ret)
++		ret = i2c_smbus_write_byte_data(client, LP5036_DEV_CONFIG0, LP5036_CHIP_EN);
++	if (ret) {
++		gpiod_set_value_cansleep(lp->enable, 0);
++		return dev_err_probe(dev, ret, "the chip does not answer\n");
++	}
++	i2c_set_clientdata(client, lp);
++	return 0;
++}
++
++static void lp5036_frame_remove(struct i2c_client *client)
++{
++	struct lp5036_frame *lp = i2c_get_clientdata(client);
++
++	i2c_smbus_write_byte_data(client, LP5036_DEV_CONFIG0, 0);
++	gpiod_set_value_cansleep(lp->enable, 0);
++}
++
++static const struct of_device_id lp5036_frame_of_match[] = {
++	{ .compatible = "ti,lp5036-frame" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, lp5036_frame_of_match);
++
++static const struct i2c_device_id lp5036_frame_id[] = {
++	{ "lp5036-frame" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, lp5036_frame_id);
++
++/* The driver and device names are the stock kernel's: userspace looks for them. */
++static struct i2c_driver lp5036_frame_driver = {
++	.driver = {
++		.name = "lp5036",
++		.of_match_table = lp5036_frame_of_match,
++		.dev_groups = lp5036_frame_groups,
++	},
++	.probe = lp5036_frame_probe,
++	.remove = lp5036_frame_remove,
++	.id_table = lp5036_frame_id,
++};
++module_i2c_driver(lp5036_frame_driver);
++
++MODULE_DESCRIPTION("TI LP5036 as a frame of 36 single LEDs");
++MODULE_AUTHOR("TECHO5");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/leds/Makefile b/drivers/leds/Makefile
+--- a/drivers/leds/Makefile
++++ b/drivers/leds/Makefile
+@@ -49,6 +49,7 @@
+ obj-$(CONFIG_LEDS_LOCOMO)		+= leds-locomo.o
+ obj-$(CONFIG_LEDS_LP3944)		+= leds-lp3944.o
+ obj-$(CONFIG_LEDS_LP3952)		+= leds-lp3952.o
++obj-$(CONFIG_LEDS_LP5036_FRAME)	+= leds-lp5036-frame.o
+ obj-$(CONFIG_LEDS_LP50XX)		+= leds-lp50xx.o
+ obj-$(CONFIG_LEDS_LP5521)		+= leds-lp5521.o
+ obj-$(CONFIG_LEDS_LP5523)		+= leds-lp5523.o

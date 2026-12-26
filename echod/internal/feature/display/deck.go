@@ -118,7 +118,7 @@ func (d *Display) closeDeck() {
 func (d *Display) deckShowing() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.deckUp && d.deckOnScreen && pageIdle(d.view.Phase)
+	return d.deckUp && d.deckOnScreen && d.viewIdleLocked()
 }
 
 // onClock is whether the clock itself is the page: not now playing, not the weather.

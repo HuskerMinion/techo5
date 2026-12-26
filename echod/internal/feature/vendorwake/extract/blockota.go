@@ -14,7 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/andybalholm/brotli"
+	brotli "github.com/HuskerMinion/techo5/echod/third_party/brotlidec"
 )
 
 const (

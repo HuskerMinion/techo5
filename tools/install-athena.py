@@ -2509,6 +2509,8 @@ def main(argv=None):
     key_file = a.key_file or os.path.join(backup, 'home-assistant.key')
     pub = None
     if a.ssh_key:
+        if not os.path.isfile(os.path.expanduser(a.ssh_key)):
+            fail('nothing at %s' % a.ssh_key)
         with open(os.path.expanduser(a.ssh_key)) as f:
             pub = f.read().strip()
         if not pub.startswith(('ssh-', 'ecdsa-', 'sk-')) or '\n' in pub:

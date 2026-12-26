@@ -622,8 +622,12 @@ func TestASlowClaimIsAnsweredAndLetGo(t *testing.T) {
 	closed := make(chan struct{}, 4)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(h.n.receive))
 	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		// Never waits: httptest calls this with its lock held, and Close needs that lock.
 		if s == http.StateClosed {
-			closed <- struct{}{}
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
 		}
 	}
 	srv.Start()

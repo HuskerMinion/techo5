@@ -19,3 +19,15 @@ func TestABoardSetsItsOwnGrid(t *testing.T) {
 		t.Errorf("the grid in force is %v, want the board's %v", got, want)
 	}
 }
+
+// The Smart Display 7 has its own size, grid and density, none of them a Show's.
+func TestTheSmartDisplayGrid(t *testing.T) {
+	defer func(b string) { layout.Board = b }(layout.Board)
+	layout.Board = "ivy"
+	if got, want := screenGrid(), (grid{1024, 600, 5, 3}); got != want {
+		t.Errorf("screenGrid() = %v, want %v", got, want)
+	}
+	if got := screenDPI(); got != 170 {
+		t.Errorf("screenDPI() = %d, want 170", got)
+	}
+}

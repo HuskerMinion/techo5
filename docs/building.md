@@ -124,6 +124,10 @@ go test -tags dot,cannoli,brownie,laser ./...
 GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,cannoli,brownie,laser -o ../bin/echod-arm-laser ./cmd/echod
 ```
 
+The release builds the Dot 5th, 4th (32-bit) and 3rd gen for size, about 2 MB smaller, so an update fits beside
+Fire OS, or on the 2019 Dot 3. The flags are in `tools/echod-size-flags.txt`. A new package that handles sound goes on its list. The
+commands above leave the flags out, and that build works the same.
+
 The Echo Pop 1st gen (`churro`, MT8519, arm64, Linux 6.18) is `-tags dot,cannoli,churro`, the Dot 5th gen's
 build with its own board files on a 64-bit userspace, published alongside the other Dots on `techo5-dot`
 (`echod-arm64-churro`; its kernel is built from `tools/linux/mt8519/kernel`):
@@ -356,6 +360,21 @@ one (an athena on Amazon's kernel) the daemon doesn't offer Tailscale. The build
 reproducible: the same script gives the same bytes on any machine. A release built from a worktree needs
 it copied into its `bin/` as well, with `tailscaled-arm64.LICENSE`.
 
+A device gets a newer Tailscale only with a release, so `release.ps1` checks the pin before it
+publishes a root filesystem ([tools/check-tailscale-pin.py](../tools/check-tailscale-pin.py)): it goes
+on with a warning when the pinned version is one stable series behind Tailscale's latest release, and
+stops when it is two or more behind, when a
+[Tailscale security bulletin](https://tailscale.com/security-bulletins) is newer than the pinned
+release and a newer release is out, when GitHub or tailscale.com can't be asked, or when an image's
+`tailscaled` isn't a build of the pinned version. A bulletin newer than a pin that is already
+Tailscale's latest release is only a warning that names it, to be read: Tailscale usually publishes
+a bulletin some days after the release with the fix. If GitHub refuses for asking too often, set
+`GH_TOKEN`. `-AllowStaleTailscale` ships anyway and prints what it overrode. The Spot's release
+(techo5-spot's `tools/release-spot.ps1`) runs the same check, with the same switch. To move the pin,
+set `TS_VERSION` and `TS_SHA256` (the SHA-256 of the release's source archive from GitHub) in the
+script, check its `ts_omit` tags against the new source's `feature/featuretags/featuretags.go` as the
+script's header says, build, and test a join on a device.
+
 ## The Japanese font
 
 No image carries a Japanese font: a Show or a Spot whose screen language is Japanese downloads
@@ -497,8 +516,9 @@ The Show 5 1st gen on Linux 6.18 (checkers) is built the same way, from one kern
 `rootfs-modules-checkers.tar.gz`, then
 `MODULES_TGZ=<out>/rootfs-modules-checkers.tar.gz KERNEL_IMAGE=<out>/boot-checkers.img tools/linux/checkers618/build-rootfs.sh --version vX.Y.Z OUT.tar.gz`
 makes the root filesystem, `T5_BOARD=checkers618` with update key `arm-checkers618`. Nothing in that image
-is optional: the build stops if a helper, a module or the wake word models are missing. `release.ps1` and
-`mkmanifest` do not carry these files yet, so no release has them.
+is optional: the build stops if a helper, a module or the wake word models are missing. Give the four files to
+`release.ps1` as `-Checkers618Rootfs`, `-Checkers618Boot`, `-Checkers618Source` and `-Checkers618WifiSource`. They get the
+same checks as the 2nd gen's and the same names, with `checkers618` for `cronos618`.
 
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each

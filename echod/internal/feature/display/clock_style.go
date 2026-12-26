@@ -241,13 +241,25 @@ func (d *Display) setClockStyleDrawn(drawn string) bool {
 // styleNameFor is how long a swipe's new style says its name.
 const styleNameFor = 1500 * time.Millisecond
 
-// stepClockStyle turns to the next style (+1) or the one before (-1), from a swipe across the clock,
-// following the owner's configured swipe faces and order, and says its name for a moment.
+// stepClockStyle turns to the next style (+1) or the one before (-1), from a swipe across the
+// clock, following the owner's configured swipe faces and order, and says its name for a moment.
+// While auto-cycle is on the swipe only changes what is shown, like the cycle's own steps: the
+// saved face stays as it is, so a hand brushing past writes no flash and the cycle keeps stepping
+// from the face just swiped to (#1156).
 func (d *Display) stepClockStyle(step int) {
 	sc := config.Get().Screen
 	list := swipeClockStyles(clockStyleList(), sc.SwipeOrder, sc.SwipeExclude)
 	c, ok := stepSwipeStyle(list, clockStyle(), step)
 	if !ok {
+		return
+	}
+	if sc.StyleCycleActive() {
+		// A swipe while the carousel runs is a peek, not a pick: no name shown over it (the owner
+		// watching faces turn does not want each one announced), nothing saved, full dwell again.
+		setCycleStyle(c.value)
+		d.styleCycle.reset() // the face just swiped to gets its full dwell before the next step
+		slog.Info("screen: clock face by a swipe while auto-cycle is on", "style", c.label)
+		d.wake()
 		return
 	}
 	d.mu.Lock()

@@ -59,7 +59,7 @@ func (d *Display) openPhotoHideSpot(x, y int) bool {
 	d.mu.Lock()
 	saver := d.saverUp
 	bg := d.bgPhotoUp
-	idle := pageIdle(d.view.Phase)
+	idle := d.viewIdleLocked()
 	already := d.photoHide != nil
 	d.mu.Unlock()
 	if already || !idle || (!saver && !bg) || d.answerUp(time.Now()) {

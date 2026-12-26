@@ -30,9 +30,10 @@ var releaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
 // release key, so the diagnostics switch that skips certificate checks never reaches here. Nor does a
 // certificate authority of the owner's own (lib/ownca), which the rest of the device trusts:
 // certificates are checked against the image's own roots only (publicRoots), so what can vouch for a
-// release, an image or the add-on catalog is what the image came with. The one exception is the entry
-// of an add-on of the owner's own and the files it names (ownClient), an address the owner typed,
-// which is read on those roots and the owner's authority both.
+// release, an image or the add-on catalog is what the image came with. The two exceptions are addresses the
+// owner typed, read on those roots and the owner's authority both: the entry of an add-on of the owner's own
+// and the files it names (ownClient), and the update source (sourceClient), whose files are still checked
+// against the release key.
 var client = &http.Client{
 	Transport: &publicTransport{},
 	// A release asset on GitHub answers with a redirect to its CDN, and a resumed download has to
@@ -41,7 +42,7 @@ var client = &http.Client{
 	CheckRedirect: checkRedirect,
 }
 
-// checkRedirect is client's rule for redirects, and the start of ownClient's.
+// checkRedirect is client's rule for redirects, and the start of ownClient's and sourceClient's.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("update: stopped after 10 redirects")
@@ -68,7 +69,8 @@ type publicTransport struct {
 	t *http.Transport
 	// loaded is whether t is on the image's roots.
 	loaded bool
-	// own adds the owner's own certificate authority (lib/ownca) to the roots. Only ownClient's https
+	// own adds the owner's own certificate authority (lib/ownca) to the roots. Only ownClient's and
+	// sourceClient's https
 	// transport sets it: the default one, for GitHub, is on the image's roots alone.
 	own bool
 	// ownPEM is the owner's authority t was made with, so a certificate saved or removed later is

@@ -23,6 +23,7 @@ func (d *display) note(s string)         { d.mu.Lock(); d.calls = append(d.calls
 func (d *display) PageChanged(id string) { d.note("page " + id) }
 func (d *display) CardChanged(id string) { d.note("card " + id) }
 func (d *display) Open(id string)        { d.note("open " + id) }
+func (d *display) OpenAnswer(id string)  { d.note("open-answer " + id) }
 func (d *display) Hold(id string)        { d.note("hold " + id) }
 func (d *display) Release(id string)     { d.note("release " + id) }
 func (d *display) Close(id string)       { d.note("close " + id) }

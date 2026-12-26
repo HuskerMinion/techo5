@@ -116,6 +116,7 @@ type Adapter struct {
 	// songs is each device's song as TrackChanged last gave it (songChangedLocked).
 	songs map[dbus.ObjectPath]PlayerTrack
 	agent *agent
+	ours  *ourPlayer // the device's own media player (OfferPlayer), nil for none
 	stop  func()
 
 	// Guarded by pairingMu.

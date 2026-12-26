@@ -30,7 +30,15 @@ type addonUI struct {
 	// under way or its answer was still up: in answer to somebody, so the turns after it (a follow-up
 	// question about it, above all) draw over it too, until it is put away. A page opened by hand waits
 	// behind the next turn.
-	voiced  bool
+	voiced bool
+	// keeps is the page being of an add-on somebody goes on talking to (listen.longer): every turn is laid
+	// over it, however it was opened and however long after the last, so that asking for the next step of
+	// a recipe never covers the recipe. An answer's page still gives way to a new request.
+	keeps bool
+	// answer is the page having been opened for an answer (screen.open after answer.entities): during a
+	// turn it has the screen to itself, with the turn's light but no picture and no words, and a new
+	// request takes the screen from it (changed).
+	answer  bool
 	touched time.Time // when it was opened or last touched
 	scrolls [maxSceneLists]int
 	// scrollSet is the scene (serve.Scene.Set) the scrolls are of: a new scene.set starts its lists at
@@ -641,23 +649,31 @@ func (k addonSink) Open(id string) {
 	k.bringUp(id, false)
 }
 
+func (k addonSink) OpenAnswer(id string) {
+	k.bringUpFor(id, false, true)
+}
+
 func (k addonSink) Hold(id string) {
 	k.bringUp(id, true)
 }
 
 func (k addonSink) Release(id string) {
 	d := k.d
-	name := addonName(id)
+	name, keeps := addonName(id), addonKeeps(id)
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
+		d.addon.answer = false
 	}
-	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	d.addon.page, d.addon.name, d.addon.touched, d.addon.keeps = id, name, time.Now(), keeps
 	d.mu.Unlock()
 	d.wake()
 }
 
-func (k addonSink) bringUp(id string, hold bool) {
+func (k addonSink) bringUp(id string, hold bool) { k.bringUpFor(id, hold, false) }
+
+// bringUpFor is bringUp saying whether the page is an answer's (addonUI.answer).
+func (k addonSink) bringUpFor(id string, hold, answer bool) {
 	d := k.d
 	if hold {
 		d.holdAddon(id, addonName(id))
@@ -670,11 +686,22 @@ func (k addonSink) bringUp(id string, hold bool) {
 		d.openAddon(id, addonName(id))
 	}
 	d.mu.Lock()
+	if d.addon.page == id {
+		d.addon.answer = answer
+	}
 	// Put up by the add-on in answer to somebody: during a turn, or with its words still up, the turns
 	// after it draw over it (addonPageInTurnLocked). Only here, never on a tap in the drawer or on the card.
 	if d.addon.page == id && d.turnUnderwayLocked(time.Now()) {
 		d.addon.voiced = true
 	}
+	d.mu.Unlock()
+	d.addonAskedAtNight()
+}
+
+// addonAskedAtNight lights the screen at night for what somebody asked an add-on for, its page or a camera:
+// from the night light as a long press does, and from the dark as a tap does.
+func (d *Display) addonAskedAtNight() {
+	d.mu.Lock()
 	glow := d.nightGlow
 	dark := d.nightDark && !d.on
 	// Somebody asked for it: the night waits as long after this as after a touch.
@@ -700,7 +727,7 @@ func (d *Display) addonLightNight() {
 	}
 	d.nightDark = false
 	d.mu.Unlock()
-	slog.Info("screen: lit at night for an add-on's page somebody asked for")
+	slog.Info("screen: lit at night for what somebody asked an add-on for")
 	d.apply(true, d.ceilingOrDefault(), false)
 }
 
@@ -709,7 +736,7 @@ func (k addonSink) Close(id string) {
 	d.mu.Lock()
 	up := d.addon.page == id
 	if up {
-		d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
+		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer, d.addon.keeps = "", time.Time{}, false, false, false
 	}
 	d.mu.Unlock()
 	if up {
@@ -731,7 +758,7 @@ func (d *Display) closeAddon() {
 // Display.mu is let go. Under Display.mu.
 func (d *Display) closeAddonLocked() string {
 	id := d.addon.page
-	d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
+	d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer, d.addon.keeps = "", time.Time{}, false, false, false
 	return id
 }
 
@@ -902,7 +929,7 @@ func (d *Display) addonPageGone(id string, touched time.Time) bool {
 	}
 	d.mu.Lock()
 	if d.addon.page == id {
-		d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
+		d.addon.page, d.addon.opened, d.addon.voiced, d.addon.answer, d.addon.keeps = "", time.Time{}, false, false, false
 	}
 	d.mu.Unlock()
 	return true
@@ -920,7 +947,7 @@ func (d *Display) addonPageInTurnLocked() bool {
 	if now := time.Now(); now.Before(d.weatherUntil) || now.Before(d.calUntil) || now.Before(d.alertUntil) {
 		return false
 	}
-	return d.addon.voiced || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
+	return d.addon.voiced || (d.addon.keeps && !d.addon.answer) || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
 }
 
 // voicedFollowUp is how soon after a turn ends the next one counts as following straight on from it

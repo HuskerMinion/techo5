@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/bluealsa"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/bluez"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
 )
@@ -157,5 +158,92 @@ func TestAVRCPReaderFollowsOutput(t *testing.T) {
 	}
 	if f.keys.src != nil {
 		t.Fatal("source kept")
+	}
+}
+
+// What the device's player says it does: stopped unless a speaker is the output.
+func TestPlayback(t *testing.T) {
+	for _, c := range []struct {
+		out, playing bool
+		want         string
+	}{
+		{true, true, bluez.PlaybackPlaying},
+		{true, false, bluez.PlaybackPaused},
+		{false, true, bluez.PlaybackStopped},
+		{false, false, bluez.PlaybackStopped},
+	} {
+		if got := playback(c.out, c.playing); got != c.want {
+			t.Errorf("out %v, playing %v: %s", c.out, c.playing, got)
+		}
+	}
+}
+
+// A control asked of the device's player acts while a speaker is the output, and only then. A Play while
+// something plays pauses, until the speaker has sent a Pause of its own.
+func TestPlayerAsked(t *testing.T) {
+	got := make(chan avrcpAction, 4)
+	oldD, oldP := doAVRCP, avrcpPlaying
+	defer func() { doAVRCP, avrcpPlaying = oldD, oldP }()
+	doAVRCP = func(a avrcpAction) { got <- a }
+	avrcpPlaying = func() bool { return true }
+
+	f := &Feature{}
+	f.playerAsked("Pause")
+	select {
+	case a := <-got:
+		t.Fatalf("did %v with no speaker", a)
+	case <-time.After(20 * time.Millisecond):
+	}
+	f.stream = &bluealsa.Stream{}
+	f.keys.opened = time.Now().Add(-playGrace)
+	for _, c := range []struct {
+		method string
+		want   avrcpAction
+	}{{"Play", avrcpPause}, {"Next", avrcpNext}, {"Pause", avrcpPause}, {"Play", avrcpPlay}, {"Stop", avrcpPause}} {
+		f.playerAsked(c.method)
+		select {
+		case a := <-got:
+			if a != c.want {
+				t.Errorf("%s did %v, want %v", c.method, a, c.want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s did nothing", c.method)
+		}
+	}
+}
+
+// A speaker's Play as it connects does not pause what plays, whether or not its key node is there yet,
+// and what one speaker sent does not count for the next.
+func TestPlayAsASpeakerConnects(t *testing.T) {
+	oldF, oldP := findAVRCP, avrcpPlaying
+	defer func() { findAVRCP, avrcpPlaying = oldF, oldP }()
+	findAVRCP = func(string, string) string { return "" }
+	avrcpPlaying = func() bool { return true }
+
+	f := &Feature{}
+	if a := f.keys.means(avrcpPlay); a != avrcpPlay {
+		t.Errorf("before the first look: %v", a)
+	}
+	one, two := &bluez.Device{Address: "02:00:00:00:00:01"}, &bluez.Device{Address: "02:00:00:00:00:02"}
+	f.avrcpFor(one)
+	if a := f.keys.means(avrcpPlay); a != avrcpPlay {
+		t.Errorf("just connected, no node: %v", a)
+	}
+	f.keys.opened = time.Now().Add(-playGrace)
+	f.avrcpFor(one) // a later look at the same speaker
+	if a := f.keys.means(avrcpPlay); a != avrcpPause {
+		t.Errorf("connected for a while: %v", a)
+	}
+	f.keys.means(avrcpPause)
+	f.avrcpFor(two)
+	if f.keys.hasPause {
+		t.Error("the first speaker's Pause counts for the second")
+	}
+	if a := f.keys.means(avrcpPlay); a != avrcpPlay {
+		t.Errorf("another speaker, just connected: %v", a)
+	}
+	f.avrcpFor(nil)
+	if a := f.keys.means(avrcpPlay); a != avrcpPlay {
+		t.Errorf("after the speaker went: %v", a)
 	}
 }

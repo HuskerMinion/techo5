@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Offline checks of what release.ps1 does for the Show 5 2nd gen on Linux 6.18 (-Cronos618Rootfs,
--Cronos618Boot, -Cronos618Source): the script names the right things, and check-image.py refuses the mic
+"""Offline checks of what release.ps1 does for both Show 5s on Linux 6.18 (-Cronos618Rootfs, -Checkers618Rootfs
+and the boot image and sources that go with each): the script names the right things, and check-image.py refuses the mic
 FPGA program in a rootfs tarball. No kernel is built.
 
     python3 tools/test_cronos618_release.py
@@ -29,14 +29,34 @@ def tarball(path, names):
 
 class ReleaseScript(unittest.TestCase):
     def test_the_params_and_names(self):
-        for want in ('[string]$Cronos618Rootfs', '[string]$Cronos618Boot', '[string]$Cronos618Source',
-                     '[string]$Cronos618WifiSource', 'mt76x8-wlan-techo5-cronos618-$Version-source.tar.xz',
-                     'mt76x8_wlan-cronos-source/README.TECHO5', 'usr/share/licenses/mt76x8_wlan/LICENSE',
-                     'techo5-rootfs-cronos618-$Version.tar.gz', 'techo5-boot-cronos618-$Version.img',
-                     'linux-$kver-techo5-cronos618-$Version-source.tar.xz', '-rootfs-arm-cronos618',
-                     'T5_BOARD=cronos618', 'T5_ROOTFS_KEY=arm-cronos618', 'boot-cronos.img.sha256',
-                     '--board cronos --system', 'i2s_to_spi'):
+        for opt in ('Cronos618', 'Checkers618'):
+            for part in ('Rootfs', 'Boot', 'Source', 'WifiSource'):
+                self.assertIn('[string]$%s%s = ' % (opt, part), RELEASE)
+                self.assertRegex(RELEASE, r"Opt = '%s';[^}]*\b%s = \$%s%s\b" % (opt, part, opt, part))
+        for want in ('mt76x8-wlan-techo5-$($b6.Dev)618-$Version-source.tar.xz',
+                     '"mt76x8_wlan-$dev6-source/README.TECHO5"', 'usr/share/licenses/mt76x8_wlan/LICENSE',
+                     'techo5-rootfs-$($b6.Dev)618-$Version.tar.gz', 'techo5-boot-${dev6}618-$Version.img',
+                     'linux-$kver-techo5-${dev6}618-$Version-source.tar.xz', '"arm-$($b6.Dev)618=$($b6.RootfsNamed)"',
+                     '"T5_BOARD=${dev6}618"', '"T5_ROOTFS_KEY=arm-${dev6}618"', 'boot-$dev6.img.sha256',
+                     '--board $dev6 --system'):
             self.assertIn(want, RELEASE)
+
+    def test_nothing_names_a_board_in_single_quotes(self):
+        # '...$dev6...' is not expanded, so the check it is in would compare with the text itself
+        for n, line in enumerate(RELEASE.splitlines(), 1):
+            if not line.lstrip().startswith('#'):
+                for q in re.findall(r"""'([^']*)'""", re.sub(r'"[^"]*"', '""', line)):
+                    self.assertNotRegex(q, r'\$\{?(dev6|b6)', 'line %d' % n)
+
+    def test_each_mic_program_is_the_one_the_installer_takes(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'extract_fpga', os.path.join(HERE, 'linux', 'mt8163', 'kernel', 'extract_fpga.py'))
+        ef = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ef)
+        for dev, name in (('cronos', 'i2s_to_spi_4ch_v208.bin'), ('checkers', 'i2s_to_spi_4ch_v193.bin')):
+            size, sha = ef.KNOWN[name][:2]
+            self.assertRegex(RELEASE, r"Dev = '%s';[^}]*Fpga = '%s'; FpgaSize = %d; FpgaSha = '%s'" % (dev, re.escape(name), size, sha))
 
     def test_the_four_go_together_and_stay_optional(self):
         self.assertIn('-notin 0, 4', RELEASE)
@@ -53,10 +73,11 @@ class ReleaseScript(unittest.TestCase):
         self.assertIn('module sha256: $MOD_SHA', mods)
 
     def test_the_rootfs_script_matches(self):
-        with open(os.path.join(HERE, 'linux', 'cronos618', 'overlay', 'etc', 'techo5', 'device.conf')) as f:
-            conf = f.read()
-        self.assertIn('T5_BOARD=cronos618\n', conf)
-        self.assertIn('T5_ROOTFS_KEY=arm-cronos618\n', conf)
+        for board in ('cronos618', 'checkers618'):
+            with open(os.path.join(HERE, 'linux', board, 'overlay', 'etc', 'techo5', 'device.conf')) as f:
+                conf = f.read()
+            self.assertIn('T5_BOARD=%s\n' % board, conf)
+            self.assertIn('T5_ROOTFS_KEY=arm-%s\n' % board, conf)
 
 
 class Quoting(unittest.TestCase):

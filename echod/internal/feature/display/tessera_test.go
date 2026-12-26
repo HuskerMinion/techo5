@@ -721,3 +721,77 @@ func TestTesseraBarKeepsANamedClockRightWithoutATitle(t *testing.T) {
 		t.Error("no clock drawn at all")
 	}
 }
+
+// A lit light is drawn in its own color, or its white's, its card leaning a little to it; a light that is
+// off is not. A reading on a swatch is drawn in the swatch's color, its line too. A binary sensor that is on
+// has an outline, and one that is off has none.
+func TestTesseraTilesInTheirColors(t *testing.T) {
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	pal := r.palette(dashboard.Theme{})
+	b := image.Rect(0, 0, r.s(300), r.s(240))
+	paint := func(p tessera.Placed) {
+		draw.Draw(r.dst, r.dst.Rect, image.NewUniform(pal.bg), image.Point{}, draw.Src)
+		p.Cols, p.Rows = 1, 1
+		r.tessTile(b, p, pal, dashAdjusting{}, time.Now())
+	}
+	count := func(c color.RGBA) (n int) {
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				if r.dst.RGBAAt(x, y) == c {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	top := image.Pt(b.Min.X+b.Dx()/2, b.Min.Y+r.s(4)) // the card, above everything on it
+	edge := image.Pt(b.Min.X+1, b.Min.Y+b.Dy()/2)     // where an outline goes
+
+	for _, c := range []struct {
+		name string
+		p    tessera.Placed
+		lit  color.RGBA
+	}{
+		{"red", tessera.Placed{Color: color.RGBA{230, 40, 40, 255}}, color.RGBA{230, 40, 40, 255}},
+		{"warm white", tessera.Placed{Kelvin: 2700}, kelvinRGB(2700)},
+		{"deep blue", tessera.Placed{Color: color.RGBA{0, 0, 255, 255}}, color.RGBA{0, 0, 255, 255}},
+	} {
+		p := c.p
+		p.Entity, p.Name, p.Value, p.Icon, p.On, p.Taps = "light.bed", "Bed", "On", "lightbulb", true, true
+		paint(p)
+		card := lerp(pal.card, c.lit, tileOnTint)
+		want := tessLegible(c.lit, card, pal)
+		if got := r.dst.RGBAAt(top.X, top.Y); got != card {
+			t.Errorf("%s: the card is %v, want %v", c.name, got, card)
+		}
+		if n := count(want); n < 50 {
+			t.Errorf("%s: %d pixels in the light's color %v", c.name, n, want)
+		}
+		if colorContrast(want, card) < 3 {
+			t.Errorf("%s: %v reads at %.2f:1 on the card", c.name, want, colorContrast(want, card))
+		}
+	}
+	paint(tessera.Placed{Entity: "light.bed", Name: "Bed", Value: "Off", Icon: "lightbulb", Taps: true})
+	if got := r.dst.RGBAAt(top.X, top.Y); got != pal.card {
+		t.Errorf("a light that is off: the card is %v, want the theme's %v", got, pal.card)
+	}
+
+	points := []float64{19.5, 20, 21.5, 21, 22, 22.5, 22}
+	blue := swatches["blue"]
+	want := tessLegible(blue, lerp(pal.card, blue, 0.24), pal)
+	paint(tessera.Placed{Entity: "sensor.room", Name: "Room", Value: "21 °C", Icon: "thermometer", Reading: true, Background: "blue", Graph: points})
+	if n := count(want); n < b.Dx()/4 {
+		t.Errorf("a reading on blue: %d pixels in its color %v", n, want)
+	}
+	if n := count(pal.accent); n > 0 {
+		t.Errorf("a reading on blue: %d pixels still in the accent", n)
+	}
+
+	for _, on := range []bool{true, false} {
+		paint(tessera.Placed{Entity: "binary_sensor.nas", Name: "NAS", Value: "Connected", Icon: "server", On: on})
+		if got := r.dst.RGBAAt(edge.X, edge.Y); (got == pal.active) != on {
+			t.Errorf("a binary sensor on %v: the edge is %v, the outline %v", on, got, pal.active)
+		}
+	}
+}

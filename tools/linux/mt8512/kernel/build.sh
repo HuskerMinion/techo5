@@ -154,6 +154,7 @@ for sym in \
 	CONFIG_COMMON_CLK_MT8512 \
 	CONFIG_PINCTRL_MT8512 \
 	CONFIG_REGULATOR_MT6395 \
+	CONFIG_MTK_SOC_THERMAL \
 	CONFIG_PM_GENERIC_DOMAINS \
 	CONFIG_MTK_SCPSYS_PM_DOMAINS \
 	CONFIG_SND_SOC_MT8512 \
@@ -210,9 +211,10 @@ python3 "$REPO/tools/linux/mainline/check_hardening.py" \
 	"$OUT/kernel.config"
 
 # 4. Kernel and device trees
-DTBS=(mt8512-amazon-brownie.dtb)
-{ [ "$UBI_RW" != 1 ] && [ "$UBI_PROD" != 1 ]; } || DTBS+=(mt8512-amazon-brownie-rw.dtb)
-[ "$UBI_RW" != 1 ] || DTBS+=(mt8512-amazon-brownie-ram-rw.dtb)
+# The model with clock (ganache) has its own trees; each FIT carries both and the loader picks by board name
+DTBS=(mt8512-amazon-brownie.dtb mt8512-amazon-ganache.dtb)
+{ [ "$UBI_RW" != 1 ] && [ "$UBI_PROD" != 1 ]; } || DTBS+=(mt8512-amazon-brownie-rw.dtb mt8512-amazon-ganache-rw.dtb)
+[ "$UBI_RW" != 1 ] || DTBS+=(mt8512-amazon-brownie-ram-rw.dtb mt8512-amazon-ganache-ram-rw.dtb)
 DT_TARGETS=()
 for d in "${DTBS[@]}"; do DT_TARGETS+=("mediatek/$d"); done
 nice -n 10 make -s "${MAKE_ARGS[@]}" -j"$JOBS" Image "${DT_TARGETS[@]}"
@@ -237,11 +239,14 @@ fi
 
 # 5. Device tree safety checks (fail the build on any violation)
 python3 "$HERE/check-dts.py" "$OUT/mt8512-amazon-brownie.dtb"
+python3 "$HERE/check-dts.py" --clock "$OUT/mt8512-amazon-ganache.dtb"
 if [ "$UBI_RW" = 1 ] || [ "$UBI_PROD" = 1 ]; then
 	python3 "$HERE/check-dts.py" --rw "$OUT/mt8512-amazon-brownie-rw.dtb"
+	python3 "$HERE/check-dts.py" --clock --rw "$OUT/mt8512-amazon-ganache-rw.dtb"
 fi
 if [ "$UBI_RW" = 1 ]; then
 	python3 "$HERE/check-dts.py" --rw --single-cpu "$OUT/mt8512-amazon-brownie-ram-rw.dtb"
+	python3 "$HERE/check-dts.py" --clock --rw --single-cpu "$OUT/mt8512-amazon-ganache-ram-rw.dtb"
 fi
 
 # 6. Initramfs: syntax check, BusyBox applet check, MT7663 firmware + bench init. No keys, no credentials.
@@ -439,38 +444,38 @@ check_fit_margin() {
 	[ "$margin" -ge 4096 ] || echo "WARNING: $(basename "$fit") boot_b margin under 4 KiB" >&2
 }
 
-python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie.dtb" \
+python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie.dtb" --clock-dtb "$OUT/mt8512-amazon-ganache.dtb" \
 	--ramdisk "$OUT/initramfs.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-brownie.fit"
-python3 "$HERE/check-dts.py" --fit "$OUT/boot-brownie.fit"
+python3 "$HERE/check-dts.py" --clock --fit "$OUT/boot-brownie.fit"
 check_fit_margin "$OUT/boot-brownie.fit"
 
 if [ "$UBI_RW" = 1 ]; then
-	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-ram-rw.dtb" \
+	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-ram-rw.dtb" --clock-dtb "$OUT/mt8512-amazon-ganache-ram-rw.dtb" \
 		--ramdisk "$OUT/initramfs-rw.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-brownie-rw-RAM-ONLY.fit"
-	python3 "$HERE/check-dts.py" --rw --single-cpu --fit "$OUT/boot-brownie-rw-RAM-ONLY.fit"
+	python3 "$HERE/check-dts.py" --rw --single-cpu --clock --fit "$OUT/boot-brownie-rw-RAM-ONLY.fit"
 	check_fit_margin "$OUT/boot-brownie-rw-RAM-ONLY.fit"
 fi
 if [ "$FLASH" = 1 ]; then
-	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie.dtb" \
+	python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie.dtb" --clock-dtb "$OUT/mt8512-amazon-ganache.dtb" \
 		--ramdisk "$OUT/initramfs-flash.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-brownie-flash.fit"
-	python3 "$HERE/check-dts.py" --fit "$OUT/boot-brownie-flash.fit"
+	python3 "$HERE/check-dts.py" --clock --fit "$OUT/boot-brownie-flash.fit"
 	check_fit_margin "$OUT/boot-brownie-flash.fit"
 	if [ "$UBI_RW" = 1 ]; then
-		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-ram-rw.dtb" \
+		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-ram-rw.dtb" --clock-dtb "$OUT/mt8512-amazon-ganache-ram-rw.dtb" \
 			--ramdisk "$OUT/initramfs-flash-rw.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-brownie-flash-rw-RAM-ONLY.fit"
-		python3 "$HERE/check-dts.py" --rw --single-cpu --fit "$OUT/boot-brownie-flash-rw-RAM-ONLY.fit"
+		python3 "$HERE/check-dts.py" --rw --single-cpu --clock --fit "$OUT/boot-brownie-flash-rw-RAM-ONLY.fit"
 		check_fit_margin "$OUT/boot-brownie-flash-rw-RAM-ONLY.fit"
 	fi
 	if [ "$UBI_PROD" = 1 ]; then
-		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-rw.dtb" \
+		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-rw.dtb" --clock-dtb "$OUT/mt8512-amazon-ganache-rw.dtb" \
 			--ramdisk "$OUT/initramfs-flash-prod.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-brownie-flash-prod.fit"
-		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-brownie-flash-prod.fit"
+		python3 "$HERE/check-dts.py" --rw --clock --fit "$OUT/boot-brownie-flash-prod.fit"
 		check_fit_margin "$OUT/boot-brownie-flash-prod.fit"
 	fi
 	if [ "$TECHO5" = 1 ]; then
-		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-rw.dtb" \
+		python3 "$HERE/mkfit.py" --kernel-compression "$KCOMP" --image "$OUT/Image" --dtb "$OUT/mt8512-amazon-brownie-rw.dtb" --clock-dtb "$OUT/mt8512-amazon-ganache-rw.dtb" \
 			--ramdisk "$OUT/initramfs-techo5.cpio.xz" --epoch "$EPOCH" --out "$OUT/boot-brownie-techo5.fit"
-		python3 "$HERE/check-dts.py" --rw --fit "$OUT/boot-brownie-techo5.fit"
+		python3 "$HERE/check-dts.py" --rw --clock --fit "$OUT/boot-brownie-techo5.fit"
 		check_fit_margin "$OUT/boot-brownie-techo5.fit"
 	fi
 fi
@@ -506,10 +511,10 @@ python3 "$REPO/tools/linux/mainline/check_hardening.py" \
 	"$OUT/kernel.config"
 
 cd "$OUT"
-FILES=(Image mt8512-amazon-brownie.dtb initramfs.cpio.xz boot-brownie.fit kernel.config hardening-report-brownie.txt "$SRCNAME-source.tar.xz")
-[ "$UBI_RW" != 1 ] || FILES+=(mt8512-amazon-brownie-rw.dtb mt8512-amazon-brownie-ram-rw.dtb initramfs-rw.cpio.xz boot-brownie-rw-RAM-ONLY.fit)
+FILES=(Image mt8512-amazon-brownie.dtb mt8512-amazon-ganache.dtb initramfs.cpio.xz boot-brownie.fit kernel.config hardening-report-brownie.txt "$SRCNAME-source.tar.xz")
+[ "$UBI_RW" != 1 ] || FILES+=(mt8512-amazon-brownie-rw.dtb mt8512-amazon-ganache-rw.dtb mt8512-amazon-brownie-ram-rw.dtb mt8512-amazon-ganache-ram-rw.dtb initramfs-rw.cpio.xz boot-brownie-rw-RAM-ONLY.fit)
 [ "$UBI_RW" != 1 ] || [ "$FLASH" != 1 ] || FILES+=(initramfs-flash-rw.cpio.xz boot-brownie-flash-rw-RAM-ONLY.fit)
-[ "$UBI_PROD" != 1 ] || { [ "$UBI_RW" = 1 ] || FILES+=(mt8512-amazon-brownie-rw.dtb); FILES+=(initramfs-flash-prod.cpio.xz boot-brownie-flash-prod.fit); }
+[ "$UBI_PROD" != 1 ] || { [ "$UBI_RW" = 1 ] || FILES+=(mt8512-amazon-brownie-rw.dtb mt8512-amazon-ganache-rw.dtb); FILES+=(initramfs-flash-prod.cpio.xz boot-brownie-flash-prod.fit); }
 [ "$FLASH" != 1 ] || FILES+=(initramfs-flash.cpio.xz boot-brownie-flash.fit)
 [ "$TECHO5" != 1 ] || FILES+=(initramfs-techo5.cpio.xz boot-brownie-techo5.fit)
 sha256sum "${FILES[@]}" > SHA256SUMS

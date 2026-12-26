@@ -64,6 +64,56 @@ func fakeIw(t *testing.T, out string, err error) *int {
 	return &calls
 }
 
+// fakeWpa stands in for wpa_cli for one test, and counts how often it was asked.
+func fakeWpa(t *testing.T, out string, err error) *int {
+	t.Helper()
+	calls := 0
+	was := wpaSignal
+	wpaSignal = func(iface string) ([]byte, error) {
+		calls++
+		if iface != "wlan0" {
+			t.Errorf("wpa_cli asked about %q, want wlan0", iface)
+		}
+		return []byte(out), err
+	}
+	t.Cleanup(func() { wpaSignal = was })
+	return &calls
+}
+
+// The Echo Dot 4th gen on Linux 6.18 has neither the proc file nor iw: the supplicant says the signal.
+func TestWifiSignalFromSupplicantWithoutIw(t *testing.T) {
+	noIw := errors.New("exec: \"iw\": executable file not found in $PATH")
+	for name, c := range map[string]struct {
+		out   string
+		err   error
+		known bool
+	}{
+		"joined":     {out: "RSSI=-42\nLINKSPEED=390\nNOISE=9999\nFREQUENCY=5180\nAVG_RSSI=-43\n", known: true},
+		"not joined": {out: "FAIL\n"},
+		"no value":   {out: "RSSI=-9999\nLINKSPEED=0\n"},
+		"zero":       {out: "RSSI=0\n"},
+		"no wpa_cli": {err: errors.New("exec: \"wpa_cli\": executable file not found in $PATH")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeIw(t, "", noIw)
+			fakeWpa(t, c.out, c.err)
+			signal, _, _ := wifiRoot(t, "").Wifi()
+			if signal.Known != c.known || (c.known && signal.Value != -42) {
+				t.Errorf("signal = %+v, want known %v", signal, c.known)
+			}
+		})
+	}
+}
+
+// Where iw answers, the supplicant is not asked.
+func TestWifiSignalPrefersIw(t *testing.T) {
+	fakeIw(t, athenaLink, nil)
+	calls := fakeWpa(t, "RSSI=-1\n", nil)
+	if signal, _, _ := wifiRoot(t, "").Wifi(); signal.Value != -35 || *calls != 0 {
+		t.Errorf("signal = %+v after %d wpa_cli runs, want iw's -35 and none", signal, *calls)
+	}
+}
+
 // A board with /proc/net/wireless reads the signal there and never runs iw.
 func TestWifiSignalFromProcWireless(t *testing.T) {
 	calls := fakeIw(t, athenaLink, nil)
@@ -111,6 +161,7 @@ func TestWifiSignalUnknownWithoutALink(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fakeIw(t, iw.out, iw.err)
+			fakeWpa(t, "FAIL\n", nil)
 			if signal, _, _ := wifiRoot(t, "").Wifi(); signal.Known {
 				t.Errorf("signal = %v, want unknown", signal.Value)
 			}

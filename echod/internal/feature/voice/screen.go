@@ -1,6 +1,10 @@
 package voice
 
-import "github.com/HuskerMinion/techo5/echod/internal/lib/hook"
+import (
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
+)
 
 // State is what a turn looks like from outside: which phase it is in and the words so far. It is
 // what a screen shows — "Listening…", then what was heard, then the answer — and it is a hook
@@ -21,6 +25,11 @@ type State struct {
 	Reply  string
 	Audio  bool
 	Failed string
+
+	// Longer is the add-on a listening turn is longer listening for (longer.go), by name, and Until when
+	// that ends if nobody speaks: zero once somebody has. Empty for any other turn.
+	Longer string
+	Until  time.Time
 }
 
 // Why a request failed, as far as the conversation can tell.

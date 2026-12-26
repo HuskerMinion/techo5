@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] nvmem: mtk-efuse: read whole words as words
+
+The vendor kernel of the MT8512 reads the fuses only with 32-bit accesses.
+Nothing says that byte reads work there, and wrong calibration data would
+make the CPU temperature wrong.
+
+--- a/drivers/nvmem/mtk-efuse.c
++++ b/drivers/nvmem/mtk-efuse.c
+@@ -28,6 +28,16 @@
+ 	u8 *val = _val;
+ 	int i;
+ 
++	/* Whole words are read as words, the only way the MT8512's vendor kernel reads its fuses */
++	if (IS_ALIGNED(reg, 4) && IS_ALIGNED(bytes, 4)) {
++		for (i = 0; i < bytes; i += 4) {
++			u32 word = readl(addr + i);
++
++			memcpy(val + i, &word, sizeof(word));
++		}
++		return 0;
++	}
++
+ 	for (i = 0; i < bytes; i++, val++)
+ 		*val = readb(addr + i);
+ 

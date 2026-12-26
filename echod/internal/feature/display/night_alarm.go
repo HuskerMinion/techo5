@@ -5,15 +5,9 @@ package display
 import (
 	"image"
 	"image/color"
-	"log/slog"
 	"time"
 
-	esphome "github.com/ygelfand/go-esphome-device"
-
-	"github.com/HuskerMinion/techo5/echod/internal/config"
-	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
 // Night clock shows the next alarm (#619): an Echo Show 5 or Show 8 is the one on a bedside table, so its
@@ -23,60 +17,19 @@ import (
 // the device's alarms and the Home Assistant ones it follows, whichever comes first, over their weekdays
 // and around an occurrence left out. It is drawn in a dimmer shade of the night red, and with no alarm on
 // it is not there at all. It is bold and half as large again as the date's words, so it reads from
-// the pillow (#646). On unless turned off. The Skylight hangs on a wall, a Panel is a tablet and
-// the Spot's round face has no room under its time, so they do not offer it.
+// the pillow (#646). On unless turned off. The Skylight hangs on a wall and a Panel is a tablet, so they do
+// not offer it; the Spot has its own (night_alarm_spot.go). The setting and the words are next_alarm.go's.
 
 // nightAlarmHere is whether this device offers the next alarm on its night clock: every Echo Show 5 and
 // Show 8 board, either generation of each (the 2nd gen Show 8 on either kernel). A variable so a test
 // can say which device it is.
 var nightAlarmHere = func() bool { return layout.Show5() || layout.Show8() }
 
-// nightAlarmSwitch is the Home Assistant switch for the setting.
-func nightAlarmSwitch(d *Display) *esphome.Switch {
-	s := &esphome.Switch{
-		Base: esphome.Base{
-			ObjectID: "screen_night_alarm",
-			Name:     "Night clock shows the next alarm",
-			Icon:     "mdi:alarm",
-			Category: esphome.CategoryConfig,
-		},
-	}
-	s.OnCommand = d.setNightAlarm
-	return s
-}
+// nightAlarmName is the setting's name in Home Assistant.
+const nightAlarmName = "Night clock shows the next alarm"
 
-// setNightAlarm saves the setting, tells Home Assistant and shows it at once.
-func (d *Display) setNightAlarm(on bool) {
-	if err := config.Set().Screen().NoNightAlarm(!on); err != nil {
-		slog.Error("saving a setting failed", "setting", "screen_night_alarm", "err", err)
-		on = !config.Get().Screen.NoNightAlarm
-	} else {
-		slog.Info("setting changed", "setting", "screen_night_alarm", "using", on)
-	}
-	if d.nightAlarmSw != nil {
-		d.nightAlarmSw.Set(on)
-	}
-	d.wake()
-}
-
-// nightAlarmText is the next alarm as the night clock says it: "Alarm 7:30 AM" today or tomorrow,
-// "Alarm Mon 7:30 AM" later in the week, and the date as well past it, as a one-off set for next month
-// would be. A snoozed alarm is "Snoozed until", as on the day clock. Empty for no alarm.
-func nightAlarmText(next *alarm.Upcoming, now time.Time, lang string) string {
-	if next == nil || next.At.IsZero() {
-		return ""
-	}
-	at := next.At.In(now.Location())
-	words := locale.Alarm(lang, next.Snoozed)
-	switch days := daysBetween(now, at); {
-	case days <= 1:
-	case days < 7:
-		words += " " + locale.ShortWeekday(at, lang)
-	default:
-		words += " " + locale.ShortDate(at, lang)
-	}
-	return words + " " + clockText(at)
-}
+// nightAlarmRow is the setting being one of the night clock's rows in the settings.
+const nightAlarmRow = true
 
 // nightAlarmLine is what the night clock of s says of the next alarm, or "" for nothing: the setting
 // off, no alarm on, or a notification over the clock, which is then the one thing on it. A reminder is

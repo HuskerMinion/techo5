@@ -1014,6 +1014,91 @@ class WifiCfgMac(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------ the command line
 
+class NetworkKeeper(unittest.TestCase):
+    """boot.sh's network keeper, unchanged but for where it finds /proc, against a clock that jumps a
+    minute at each sleep: its reboot after 15 minutes without a network waits while the daemon's
+    marker says a reboot would cut something off (t5_busy, #1220)."""
+
+    def run_keeper(self, minute, minutes=200):
+        """The minutes the reboot came at (none for no reboot) and the log. `minute` runs at every minute m,
+        and may call busy REASON, idle, up and gone (the network)."""
+        rc, out = sh(r"""
+            rm -rf /t /run/techo5; mkdir -p /t/proc/42 /run/techo5; cd /t
+            echo techo5 > /t/proc/42/comm; echo '0.0 0.0' > /t/proc/uptime
+            printf 'network={\n}\n' > /t/wpa_supplicant.conf
+            LOGDIR=/t; WIFI_MODULE=none; T5_RUN=/run/techo5
+            . /src/techo5-lib.sh
+            log() { echo "$m $*" >> /t/log; }
+            at() { cut -d. -f1 /t/proc/uptime; }
+            busy() { printf 'pid 42\nat %%s\n%%s\n' "$(at)" "$1" > /run/techo5/busy; }
+            idle() { rm -f /run/techo5/busy; }
+            up() { : > /t/net; }
+            gone() { rm -f /t/net; }
+            t5_wifi_reloading() { return 1; }
+            t5_wifi_joined() { [ -e /t/net ]; }
+            t5_ip() { [ ! -e /t/net ] || echo 198.51.100.7; }
+            t5_ipv6_only() { return 1; }
+            t5_clock_keep() { :; }
+            t5_wifi_prefer5() { :; }
+            t5_wifi_up() { echo "$m" >> /t/joins; }
+            ip() { echo 'default via 198.51.100.1 dev wlan0'; }
+            pidof() { return 1; }
+            killall() { :; }
+            sync() { :; }
+            reboot() { echo "$m" >> /t/reboots; exit 0; }
+            m=0
+            sleep() {
+                m=$((m+1)); [ $m -le %d ] || exit 0
+                echo "$((m*60)).0 0.0" > /t/proc/uptime
+                %s
+            }
+            sed 's,/proc/,/t/proc/,g; s,/usr/local/sbin/techo5-net,/t/none,g' /src/boot.sh > /t/boot.sh
+            eval "$(sed -n '/^BUSY_LIMIT=/p; /^t5_busy() {/,/^}/p' /t/boot.sh)"
+            sed -n '/^# --- Network keeper/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/keeper.sh
+            grep -q 'network: rebooting' /t/keeper.sh || { echo NO KEEPER; exit 9; }
+            . /t/keeper.sh
+        """ % (minutes, minute))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, '')
+        rc, text = sh('cat /t/reboots 2>/dev/null; echo --; cat /t/log; echo --; wc -l < /t/joins')
+        reboots, log, joins = text.split('--\n')
+        return [int(x) for x in reboots.split()], log, int(joins)
+
+    def test_it_reboots_after_15_minutes_when_idle(self):
+        reboots, log, _ = self.run_keeper(':')
+        self.assertEqual(len(reboots), 1)
+        self.assertIn(reboots[0], (15, 16, 17))
+        self.assertNotIn('waiting', log)
+
+    def test_a_ringing_alarm_is_not_cut_off_and_wifi_is_still_tried(self):
+        reboots, log, joins = self.run_keeper('if [ $m -ge 10 ] && [ $m -lt 40 ]; then busy ring; else idle; fi')
+        self.assertEqual(reboots, [40], log)
+        self.assertEqual(log.count('network: waiting to reboot, the unit is busy: ring\n'), 1, log)
+        self.assertGreaterEqual(joins, 38)
+
+    def test_the_network_back_meanwhile_ends_it(self):
+        reboots, log, _ = self.run_keeper('if [ $m -lt 40 ]; then busy ring; else idle; up; fi')
+        self.assertEqual(reboots, [], log)
+
+    def test_music_holds_it_for_two_hours_at_most_a_ring_for_as_long_as_it_lasts(self):
+        first = self.run_keeper(':')[0][0]
+        self.assertEqual(self.run_keeper('busy media')[0], [first + 120])
+        self.assertEqual(self.run_keeper('busy ring')[0], [])
+        self.assertEqual(self.run_keeper('busy soon')[0], [])
+
+    def test_an_earlier_outage_does_not_use_up_the_limit(self):
+        first = self.run_keeper(':')[0][0]
+        reboots, log, _ = self.run_keeper(
+            'busy media; if [ $m -gt 30 ] && [ $m -le 160 ]; then up; else gone; fi', minutes=320)
+        self.assertEqual(len(reboots), 1, log)
+        self.assertGreaterEqual(reboots[0], 160 + first + 120 - 3, log)
+
+    def test_a_marker_left_behind_holds_nothing(self):
+        first = self.run_keeper(':')[0][0]
+        for left in ('[ $m -ne 5 ] || busy ring', 'busy ring; echo sh > /t/proc/42/comm', 'busy ring; rm -rf /t/proc/42'):
+            self.assertEqual(self.run_keeper(left)[0], [first], left)
+
+
 class WifiPrefer5(unittest.TestCase):
     """techo5-lib.sh's t5_wifi_prefer5 and t5_wifi_unpin against a made-up supplicant and driver. The
     network has one 2.4 GHz radio, and two 5 GHz radios on one channel. A driver that takes the channel
@@ -1036,7 +1121,16 @@ class WifiPrefer5(unittest.TestCase):
                 printf '02:00:00:00:00:01\t2412\t-36\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:02\t5180\t-64\t[ESS]\tHome\n'
                 printf '02:00:00:00:00:03\t5180\t-50\t[ESS]\tHome\n'
-                printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n' ;;
+                printf '02:00:00:00:00:04\t5180\t-30\t[ESS]\tOther\n'
+                [ -z "$NEW" ] || [ ! -e /t/scans ] || printf '02:00:00:00:00:05\t5745\t%s\t[ESS]\tHome\n' "$NEW" ;;
+            scan) echo scan >> /t/scans; [ -z "$SEES" ] || echo 1 > /t/age ;;
+            bss)
+                [ -z "$GONE" ] || { echo FAIL; return; }
+                echo id=3
+                case "$2" in
+                *:03) [ ! -e /t/age ] || echo "age=$(cat /t/age)" ;;
+                *) echo age=0 ;;
+                esac ;;
             set_network) echo "set $3 $4" >> /t/calls; echo "$4" > "/t/$3" ;;
             reassociate)
                 echo reassociate >> /t/calls
@@ -1063,6 +1157,61 @@ class WifiPrefer5(unittest.TestCase):
         self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nset bssid 02:00:00:00:00:03\nreassociate\n'
                                      'set freq_list \nset bssid any\n'), out)
 
+    def test_a_radio_a_new_scan_does_not_see_is_left_alone(self):
+        out = self.run_keeper(': > /t/calls; echo 72 > /t/age; DRIVER=list; t5_wifi_prefer5; '
+                              'after=$(cat /run/techo5/prefer5-after); up=$(cut -d. -f1 /proc/uptime); '
+                              '[ $after -gt $((up+200)) ] && echo later; ls /run/techo5')
+        self.assertIn('a new scan does not see 5180 MHz; staying on 2412 MHz', out)
+        self.assertIn('later\n', out)
+        self.assertNotIn('prefer5-pin', out)
+        self.assertTrue(out.endswith('freq 2412\n'), 'the link and the supplicant are not touched: ' + out)
+
+    def test_an_old_entry_a_new_scan_sees_again_is_moved_to(self):
+        out = self.run_keeper('echo 72 > /t/age; SEES=1; DRIVER=list; t5_wifi_prefer5')
+        self.assertIn('wifi: on 5180 MHz', out)
+        self.assertTrue(out.endswith('freq 5180\nset freq_list 5180\nreassociate\n'), out)
+
+    def test_a_link_that_moved_during_the_scan_is_left_alone(self):
+        """The supplicant took a radio of its own choice on the new scan: the older choice is not carried out."""
+        for on in ('5745', ''):
+            out = self.run_keeper('t5_wifi_seen() { echo "%s" > /t/freq; }; : > /t/calls; DRIVER=list; '
+                                  't5_wifi_prefer5; ls /run/techo5' % on)
+            self.assertIn('the new scan changed the choice of 5180 MHz', out)
+            self.assertNotIn('prefer5-pin', out)
+            self.assertNotIn('prefer5-after', out)
+            self.assertTrue(out.endswith('freq %s\n' % on), out)
+
+    def test_a_clearly_stronger_radio_the_scan_found_is_chosen_at_the_next_check(self):
+        more = 't5_wifi_seen() { echo x > /t/scans; }; '
+        out = self.run_keeper(more + 'NEW=-40; '
+                              'echo $(( $(cut -d. -f1 /proc/uptime) + 99 )) > /run/techo5/prefer5-scan; '
+                              ': > /t/calls; DRIVER=list; t5_wifi_prefer5; echo again; t5_wifi_prefer5')
+        first, second = out.split('again\n')
+        self.assertIn('the new scan changed the choice of 5180 MHz; now on 2412 MHz', first)
+        self.assertTrue(second.endswith('freq 5745\nset freq_list 5745\nreassociate\n'), second)
+        out = self.run_keeper(more + 'NEW=-46; DRIVER=list; '
+                              'echo $(( $(cut -d. -f1 /proc/uptime) + 99 )) > /run/techo5/prefer5-scan; t5_wifi_prefer5')
+        self.assertIn('wifi: on 5180 MHz', out, 'a little stronger is no reason to wait')
+
+    def test_a_weaker_radio_on_the_channel_does_not_stand_in(self):
+        """The stronger of the channel's two radios is not seen by the new scan, the weaker one is."""
+        for pin in ('', 'WIFI_PIN_BSSID=1; '):
+            out = self.run_keeper(': > /t/calls; echo 72 > /t/age; DRIVER=list; %st5_wifi_prefer5' % pin)
+            self.assertTrue(out.endswith('freq 2412\n'), out)
+
+    def test_a_radio_the_supplicant_no_longer_lists_is_not_seen(self):
+        out = self.run_keeper(': > /t/calls; GONE=1; DRIVER=list; t5_wifi_prefer5; '
+                              't5_wifi_seen "" && echo seen; ls /t')
+        self.assertIn('staying on 2412 MHz', out)
+        self.assertNotIn('seen\n', out)
+        self.assertTrue(out.endswith('freq 2412\n'), out)
+
+    def test_a_radio_just_seen_needs_no_scan(self):
+        out = self.run_keeper('echo 2 > /t/age; DRIVER=list; t5_wifi_prefer5; '
+                              'echo "scans $(cat /t/scans 2>/dev/null | wc -l)"')
+        self.assertIn('scans 1\n', out)  # the five-minute one alone
+        self.assertIn('freq 5180\n', out)
+
     def test_a_move_that_fails_takes_the_address_off(self):
         out = self.run_keeper('DRIVER=never; WIFI_PIN_BSSID=1; t5_wifi_prefer5; ls /run/techo5')
         self.assertIn('back to every band for 30 minutes', out)
@@ -1079,6 +1228,53 @@ class WifiPrefer5(unittest.TestCase):
         self.assertIn('not associated while pinned to 5180 MHz', out)
         self.assertNotIn('prefer5-pin', out)
         self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
+
+
+class BtStackModules(unittest.TestCase):
+    """techo5-lib.sh's t5_bt_stack_modules and t5_bt_wifi_addr (sparrow: a stock kernel without Bluetooth)."""
+
+    def run_it(self, driver=True, modules=('bluetooth', 'hci_vhci', 'rfcomm'), wlan=True, loaded='', fail=''):
+        sh('rm -rf /b; mkdir -p /b/m/extra /b/run')
+        put('/b/loaded', loaded.encode())
+        for m in modules:
+            put('/b/m/extra/%s.ko' % m, b'x')
+        if driver:
+            put('/b/btmtksdio.ko', b'x')
+        return sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_tmp() { echo /b/run; }; mdev() { echo mdev; }; '
+                  'ip() { %s; }; insmod() { echo "insmod $1"; case "$1" in *"/%s.ko") echo no >&2; return 1;; esac; }; '
+                  'BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
+                  't5_bt_stack_modules /b/btmtksdio.ko; echo rc=$?' % ('true' if wlan else 'false', fail or '-'))[1]
+
+    def test_loaded_in_order_once_wifi_is_there(self):
+        out = self.run_it()
+        self.assertEqual([x.split('/')[-1] for x in out.splitlines() if x.startswith('insmod')],
+                         ['bluetooth.ko', 'hci_vhci.ko', 'rfcomm.ko'])
+        self.assertIn('mdev', out)
+        self.assertIn('rc=0', out)
+
+    def test_nothing_loads_without_the_driver_the_modules_or_wifi(self):
+        for kw in ({'driver': False}, {'modules': ('bluetooth', 'hci_vhci')}, {'wlan': False}):
+            out = self.run_it(**kw)
+            self.assertNotIn('insmod', out, kw)
+            self.assertIn('rc=1', out, kw)
+
+    def test_a_loaded_module_is_not_loaded_again(self):
+        out = self.run_it(loaded='bluetooth 400000 0 - Live 0x0\n')
+        self.assertNotIn('extra/bluetooth.ko', out)
+        self.assertIn('hci_vhci.ko', out)
+
+    def test_a_refused_module_stops_it(self):
+        out = self.run_it(fail='bluetooth')
+        self.assertIn('insmod bluetooth.ko failed: no', out)
+        self.assertNotIn('hci_vhci.ko', out)
+        self.assertIn('rc=1', out)
+
+    def test_the_address_from_wifi(self):
+        for wifi, want in (('00:0c:43:26:60:1f', '020c4326601f'), ('a4:12:00:00:00:01', 'a61200000001'),
+                           ('02:00:00:00:00:01', '000000000001'), ('00:00:00:00:00:00', ''), ('junk', '')):
+            put('/b/net/wlan0/address', (wifi + '\n').encode())
+            out = sh('. /src/techo5-lib.sh; T5_SYS_NET=/b/net t5_bt_wifi_addr')[1]
+            self.assertEqual(out.strip(), want, wifi)
 
 
 class CommandLine(unittest.TestCase):

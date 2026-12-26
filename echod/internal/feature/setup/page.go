@@ -28,6 +28,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
@@ -362,6 +363,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveHandover(r.Context(), what, r.PostFormValue("device"), r.PostFormValue("at"), r.PostFormValue("id"))
 	case "update-install", "update-check", "update-auto":
 		problem = saveUpdates(what, r.PostFormValue("auto") == "yes")
+	case "update-source":
+		problem = saveUpdateSource(r.PostFormValue("source"))
 	case "brain":
 		problem = saveBrain(r)
 	case "music":
@@ -550,6 +553,9 @@ var doneSaid = map[string]string{
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
 func doneWords(code string) string {
+	if code == "word-not-set-up" {
+		return wordNotSetUp()
+	}
 	if s, ok := doneSaid[code]; ok {
 		return tr(s)
 	}
@@ -559,6 +565,10 @@ func doneWords(code string) string {
 // doneCode is the code for what a form that went through did.
 func doneCode(what string, r *http.Request) string {
 	switch what {
+	case "speaker":
+		if m, ok := wake.Find(wake.Lib().AssistantModels(), r.PostFormValue("wakeword")); ok && m.NotSetUp {
+			return "word-not-set-up"
+		}
 	case "sound-play":
 		return "playing"
 	case "stations":

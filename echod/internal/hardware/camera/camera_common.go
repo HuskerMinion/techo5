@@ -106,6 +106,9 @@ type Camera struct {
 
 	// wedged is the sensor having gone away in a manner nothing here can undo. See ErrNeedsReboot.
 	wedged error
+
+	// closed is the daemon on its way out: the sensor is not started again. See Close.
+	closed bool
 }
 
 // ErrNeedsReboot is the sensor refusing to open because the kernel's camera driver still believes
@@ -159,6 +162,16 @@ var nodes = []string{"/dev/camera-isp", "/dev/kd_camera_hw", "/dev/ion", "/proc/
 // muteSwitch is the privacy latch the camera obeys, failing closed when it cannot be read. It is a
 // variable so that a test off the device can stand in an unmuted one.
 var muteSwitch = privacy.Microphone
+
+// streamFault, where a board's driver may end a stream by itself, says why the last one ended: nil for one
+// that was told to.
+//
+// errHeld is the mute or the lens cover, seen by the driver before run saw it: not a fault, and run goes
+// round again.
+var (
+	streamFault func() error
+	errHeld     = errors.New("held off")
+)
 
 // Available reports whether this device has the camera nodes.
 func Available() bool {
@@ -275,6 +288,10 @@ func (c *Camera) acquire(fast bool) (release func(), err error) {
 		}
 	}
 
+	if c.closed {
+		return nil, errClosed
+	}
+
 	// Once it is gone it is gone: opening again only produces the same error, and the caller is
 	// better told what would fix it than handed a bare I/O error every twenty seconds.
 	if c.wedged != nil {
@@ -341,6 +358,36 @@ func (c *Camera) idleStop() {
 		c.stopping = nil
 	}
 	c.mu.Unlock()
+}
+
+var errClosed = errors.New("the camera is closed: the daemon is stopping")
+
+// Close stops the sensor for good as the daemon exits, whoever still holds it, and waits for its goroutine
+// to put the hardware away, up to limit. A sensor lingers after its last user, so without this the process
+// went with it still streaming, and left the closing to the kernel. One stuck in its driver is left to the
+// kernel all the same, once limit is over.
+func (c *Camera) Close(limit time.Duration) {
+	c.mu.Lock()
+	c.closed = true
+	if c.idle != nil {
+		c.idle.Stop()
+		c.idle = nil
+	}
+	if c.running {
+		c.running = false
+		c.stopping = c.stopped
+		close(c.stop)
+	}
+	stopping := c.stopping
+	c.mu.Unlock()
+	if stopping == nil {
+		return
+	}
+	select {
+	case <-stopping:
+	case <-time.After(limit):
+		slog.Warn("the camera did not stop in time, exiting without it", "waited", limit)
+	}
 }
 
 // Snapshot returns the next frame the sensor produces, starting it if need be.
@@ -430,7 +477,7 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 	defer close(stopped)
 	for {
 		if why := heldOff(); why != "" {
-			c.emit(&Frame{At: time.Now(), rgba: image.NewRGBA(image.Rect(0, 0, Width, Height))})
+			c.emit(BlankFrame())
 			slog.Info("camera held off: " + why)
 			for heldOff() != "" {
 				select {
@@ -441,6 +488,15 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 			}
 		}
 		d, err := open()
+		if errors.Is(err, errHeld) {
+			// The switch or the shutter moved while it started: round again, unless nobody wants it now.
+			select {
+			case <-stop:
+				return
+			case <-time.After(mutePoll):
+				continue
+			}
+		}
 		if err != nil {
 			if c.startFailed(err, stopped) {
 				slog.Error("camera held off by the privacy latch: hold the mute button for a second, and tap it if that mutes, or restart",
@@ -453,6 +509,7 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 		c.setPowered(true)
 		slog.Info("camera running")
 		halt := make(chan struct{})
+		ended := make(chan struct{})
 		watched := make(chan struct{})
 		go func() {
 			defer close(watched)
@@ -460,6 +517,8 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 				select {
 				case <-stop:
 					close(halt)
+					return
+				case <-ended:
 					return
 				case <-time.After(mutePoll):
 					if heldOff() != "" {
@@ -478,10 +537,20 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 			copy(f.raw, bayer)
 			c.emit(f)
 		})
+		if streamFault != nil && streamFault() != nil {
+			close(ended) // nobody stopped it: do not wait for somebody to
+		}
 		<-watched
 		d.close()
 		c.setPowered(false)
 		slog.Info("camera stopped")
+		if streamFault != nil {
+			if err := streamFault(); err != nil && !errors.Is(err, errHeld) {
+				c.emit(BlankFrame())
+				c.startFailed(err, stopped)
+				return
+			}
+		}
 		select {
 		case <-stop:
 			return
@@ -527,6 +596,9 @@ const mutePoll = 300 * time.Millisecond
 // coverClosed is the lens cover, a variable so a test can close it.
 var coverClosed = func() bool { return lenscover.Get().Covered() }
 
+// HeldOff says what keeps the sensor off right now, for who would show or send its picture: "" for nothing.
+func HeldOff() string { return heldOff() }
+
 // heldOff says what keeps the sensor off right now: the mute, the lens cover, or nothing ("").
 func heldOff() string {
 	switch {
@@ -565,6 +637,11 @@ func (c *Camera) ListenLatest(ch chan *Frame) (cancel func()) {
 			}
 		}
 	})
+}
+
+// BlankFrame is the black frame sent when the sensor stops for the mute or the lens cover.
+func BlankFrame() *Frame {
+	return &Frame{At: time.Now(), rgba: image.NewRGBA(image.Rect(0, 0, Width, Height))}
 }
 
 // Blank is whether this is the black frame sent when the sensor stops for the mute or the lens

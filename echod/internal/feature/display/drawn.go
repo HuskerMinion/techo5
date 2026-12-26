@@ -137,7 +137,13 @@ type textKey struct {
 // textFace is the screen's own font at size, regular or bold, made once: for the dashboard's bigger
 // tiles, whose words grow with them past the fixed sizes the rest of the page uses.
 func (r *paint) textFace(bold bool, size int) font.Face {
-	key := textKey{r.faceKey(), bold, r.s(size)}
+	return r.textFacePx(bold, r.s(size))
+}
+
+// textFacePx is textFace at px pixels, unscaled: for a page that sizes its words by its own measure,
+// as the rooms page does by its circle's.
+func (r *paint) textFacePx(bold bool, px int) font.Face {
+	key := textKey{r.faceKey(), bold, px}
 	if fc, ok := textFaces.Load(key); ok {
 		return fc.(font.Face)
 	}
@@ -162,6 +168,11 @@ func (r *paint) textFace(bold bool, size int) font.Face {
 
 // iconFace is the icon font at size, made once.
 func (r *paint) iconFace(size int) font.Face {
+	return iconFacePx(r.s(size))
+}
+
+// iconFacePx is the icon font at px pixels, unscaled, made once.
+func iconFacePx(px int) font.Face {
 	iconOnce.Do(func() {
 		f, err := opentype.Parse(mdi.Font)
 		if err != nil {
@@ -173,7 +184,6 @@ func (r *paint) iconFace(size int) font.Face {
 	if iconFont == nil {
 		return nil
 	}
-	px := r.s(size)
 	if fc, ok := iconFaces.Load(px); ok {
 		return fc.(font.Face)
 	}
@@ -197,6 +207,10 @@ func (r *paint) wrapLines(face font.Face, text string, w int) []string {
 
 // drawnTap is a tap on the drawn dashboard: on a tile, it does what the tile says.
 func (d *Display) drawnTap(x, y int) {
+	if d.roomsUp() {
+		d.roomTap(x, y)
+		return
+	}
 	if d.colorTap(x, y) {
 		return
 	}
@@ -238,6 +252,10 @@ func (d *Display) tileAt(x, y int) *dashTile {
 
 // drawnHold is a finger coming down on the drawn dashboard; what it is doing is decided as it moves.
 func (d *Display) drawnHold(x, y int) {
+	if d.roomsUp() {
+		d.roomDown(x, y)
+		return
+	}
 	t := d.tileAt(x, y)
 	d.mu.Lock()
 	d.dashDrag.at = image.Pt(x, y)
@@ -270,6 +288,10 @@ const slideStart = 14
 // it, and along a tile with a level is that level following it, a tile's width from one end of its
 // range to the other.
 func (d *Display) drawnMove(x, y int) {
+	if d.roomsUp() {
+		d.roomMove(x, y)
+		return
+	}
 	sheet := d.colorOpen()
 	_, content := d.r.dash()
 	d.mu.Lock()
@@ -323,6 +345,10 @@ func (d *Display) drawnMove(x, y int) {
 // drawnRelease is the finger lifting at x, y: a slide sets its level. A finger that stayed put until
 // it was a long press has acted already (tileHeld). With the color sheet up, it is the sheet's.
 func (d *Display) drawnRelease(x, y int) {
+	if d.roomsUp() {
+		d.roomRelease(x, y)
+		return
+	}
 	d.mu.Lock()
 	dr := d.dashDrag
 	d.dashDrag = drawnDrag{}

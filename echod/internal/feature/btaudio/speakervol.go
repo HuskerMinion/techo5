@@ -75,6 +75,11 @@ type speakerVol struct {
 	level int
 	known bool
 	ours  time.Time
+	// handed is the level last put on the speaker, at handedAt, and exact whether the speaker is known to
+	// keep the level it is handed as it is (pressSoon).
+	handed   int
+	handedAt time.Time
+	exact    bool
 	// checked is when bluetoothd was last asked about absolute volume, again whether the next look asks
 	// and hands the level again (ampAgain), and said whether the volume staying in software was logged.
 	checked time.Time
@@ -89,6 +94,7 @@ type speakerVol struct {
 func (v *speakerVol) reset(s *bluealsa.Stream) {
 	v.stream, v.abs, v.absAt = s, false, time.Time{}
 	v.told, v.level, v.known, v.ours = -1, 0, false, time.Time{}
+	v.handed, v.handedAt, v.exact = -1, time.Time{}, false
 	v.checked, v.again, v.said, v.refused = time.Time{}, false, false, false
 }
 
@@ -134,10 +140,19 @@ func (f *Feature) speakerLook(al pcmSetter, p bluealsa.PCM, s *bluealsa.Stream, 
 	last, known, ours := v.level, v.known, now.Before(v.ours)
 	v.level, v.known = level, true
 	told := v.told
+	if ours && v.exact && pressSoon(level, last, now.Sub(v.handedAt)) {
+		ours = false
+	}
+	step := volumeNow()
+	sets := speakerSets(level, last, known, ours, told, step)
+	if sets && last == v.handed && now.Sub(v.handedAt) >= echoFor {
+		v.exact = true
+	}
 	v.mu.Unlock()
-	if !speakerSets(level, last, known, ours, told, volumeNow()) {
+	if !sets {
 		return
 	}
+	level = pressLevel(level, last, step)
 	speakerTo(level)
 	// Night volume held the raise back, or the level was within the step already: the speaker goes to
 	// where the device ended up, since what it plays is no longer scaled here.
@@ -154,6 +169,33 @@ func (f *Feature) speakerLook(al pcmSetter, p bluealsa.PCM, s *bluealsa.Stream, 
 // change from going round: from here to the speaker, back as a press, and here again.
 func speakerSets(level, last int, known, ours bool, told, step int) bool {
 	return known && level != last && !ours && told == step
+}
+
+// pressLevel is the level a press on the speaker asks for, from last to level, with the device's volume at
+// step. A speaker can move its level by less than one of the device's steps for each press (a Bose
+// SoundLink by 1 of 127, #1128): each press is then a whole step, as on the device's own buttons, or it
+// would take several to change anything.
+func pressLevel(level, last, step int) int {
+	if stepFor(level) != step {
+		return level
+	}
+	if level > last {
+		return levelFor(min(step+1, media.VolumeSteps))
+	}
+	return levelFor(max(step-1, 0))
+}
+
+// pressAfter is how long after a level is handed to a speaker its answer to that has come, so that a
+// press is not taken against the level it was at before.
+const pressAfter = 150 * time.Millisecond
+
+// pressSoon is whether a level read while the one handed to the speaker, since ago, may still be on its way
+// back is a press all the same: asked only of a speaker that keeps a level as it is handed (exact), which
+// rounds nothing. The move has to be smaller than a step of the device's, so that one of several levels
+// handed in quick succession coming back is not taken for one.
+func pressSoon(level, last int, since time.Duration) bool {
+	d := level - last
+	return since >= pressAfter && d != 0 && max(d, -d) < bluealsa.VolumeMax/media.VolumeSteps
 }
 
 // speakerTo sets the device's volume to the step for a speaker's level. A variable for the tests.
@@ -217,7 +259,8 @@ func (f *Feature) handSpeaker(al pcmSetter, s *bluealsa.Stream, step int) {
 	}
 	level := levelFor(step)
 	v.level, v.known = level, true
-	v.ours = time.Now().Add(echoFor)
+	v.handed, v.handedAt = level, time.Now()
+	v.ours = v.handedAt.Add(echoFor)
 	if err := al.SetLevel(s.PCM, level); err != nil {
 		slog.Warn("bluetooth: setting the speaker's volume", "err", err)
 	}

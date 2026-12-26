@@ -9,10 +9,35 @@ func TestOnlyNoise(t *testing.T) {
 	for text, want := range map[string]bool{
 		" Thank you.": true, "You": true, "so": true, "Thanks for watching!": true, "Yeah.": true,
 		"": false, "...": false, "Thank you, turn off the lights.": false, "What time is it?": false,
-		"Stop.": false, "Yes": false, "Продолжение следует...": true, "Спасибо, выключи свет": false,
+		"Stop.": false, "Yes": false, " Mm-hmm.": true, "Продолжение следует...": true, "Спасибо, выключи свет": false,
 	} {
 		if got := onlyNoise(text); got != want {
 			t.Errorf("onlyNoise(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// Words nobody could have said in the sound they were written for are made up; short ones, and any in a
+// voice, are taken as said.
+func TestMadeUp(t *testing.T) {
+	in := func(sound []int16) []int16 {
+		return append(append(room(time.Second, 50), sound...), room(time.Second, 50)...)
+	}
+	tap, clatter, voice := in(room(80*time.Millisecond, 3000)), in(room(400*time.Millisecond, 1000)), in(toneFor(400*time.Millisecond, 1000))
+	for _, c := range []struct {
+		text  string
+		sound []int16
+		want  bool
+	}{
+		{"I'm going to take a look at it.", tap, true},
+		{"I'm going to take a look at it.", clatter, false},
+		{"I'm going to show you what I'm going to show you.", voice, false},
+		{"Yeah.", clatter, true}, {"Yeah.", voice, false},
+		{"Thank you.", voice, true}, {" Mm-hmm.", voice, true}, {"That's all, thank you.", voice, false}, {"Stop.", voice, false},
+		{"Next.", tap, false}, {"Next.", clatter, false}, {"", tap, false},
+	} {
+		if got := madeUp(c.text, c.sound); got != c.want {
+			t.Errorf("madeUp(%q) = %v, want %v", c.text, got, c.want)
 		}
 	}
 }

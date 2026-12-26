@@ -133,6 +133,9 @@ func localPhoto(id string) ([]byte, error) {
 // forgetSlideshowList has the next photo gathered afresh, so what was just added or removed shows.
 func (f *Feature) forgetSlideshowList() {
 	f.mu.Lock()
+	f.slideshowGen++ // a photo being fetched, or a list being gathered, is of the photos before
+	f.dropReady(false)
+	f.slideshow.ahead = nil
 	f.slideshow.children, f.slideshow.fails, f.slideshow.waitUntil = nil, 0, time.Time{}
 	f.slideshow.trouble = ""
 	f.mu.Unlock()

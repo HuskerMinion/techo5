@@ -132,7 +132,7 @@ func TestEntitiesAreListedAndSet(t *testing.T) {
 	}
 }
 
-// Add-on command buttons and entities (addon_*) are read-only on the Remote API so a local API caller
+// Add-on command buttons and entities (addon_*) and the switch that stops an add-on (run_addon_*) are read-only on the Remote API so a local API caller
 // cannot trigger homeAsked or drive add-on switches and commands meant for Home Assistant.
 func TestAddonEntitiesAreReadOnlyThroughTheRemoteAPI(t *testing.T) {
 	f, es, _ := testRemote(t)
@@ -145,11 +145,16 @@ func TestAddonEntitiesAreReadOnlyThroughTheRemoteAPI(t *testing.T) {
 		Base:      esphome.Base{ObjectID: "addon_kiosk_hold", Name: "Kiosk hold"},
 		OnCommand: func(bool) { triggered = true },
 	}
+	runSw := &esphome.Switch{
+		Base:      esphome.Base{ObjectID: "run_addon_kiosk", Name: "Add-on Kiosk"},
+		OnCommand: func(bool) { triggered = true },
+	}
 	es["addon_kiosk_lock"] = lockBtn
 	es["addon_kiosk_hold"] = holdSw
+	es["run_addon_kiosk"] = runSw
 
-	if Writable(lockBtn) || Writable(holdSw) {
-		t.Fatalf("Writable: lock=%v hold=%v, want both false", Writable(lockBtn), Writable(holdSw))
+	if Writable(lockBtn) || Writable(holdSw) || Writable(runSw) {
+		t.Fatalf("Writable: lock=%v hold=%v run=%v, want all false", Writable(lockBtn), Writable(holdSw), Writable(runSw))
 	}
 	w := call(f, "GET", "/api/v1/entities", "", true)
 	var list []entity
@@ -166,6 +171,9 @@ func TestAddonEntitiesAreReadOnlyThroughTheRemoteAPI(t *testing.T) {
 	}
 	if w := call(f, "POST", "/api/v1/entities/addon_kiosk_hold", `{"state":true}`, true); w.Code != http.StatusForbidden {
 		t.Errorf("POST addon_kiosk_hold: %d, want 403 (%s)", w.Code, w.Body)
+	}
+	if w := call(f, "POST", "/api/v1/entities/run_addon_kiosk", `{"state":false}`, true); w.Code != http.StatusForbidden {
+		t.Errorf("POST run_addon_kiosk: %d, want 403 (%s)", w.Code, w.Body)
 	}
 	if triggered {
 		t.Error("Remote API triggered an add-on button or switch")

@@ -75,8 +75,10 @@ type ducker struct {
 
 	replying  func() bool
 	hushReply func(on bool)
-	now       func() time.Time
-	after     func(time.Duration, func()) interface{ Reset(time.Duration) bool }
+	// ownStop is the most the device's own voice scored as the stop word just now (ownstop.go).
+	ownStop func() float64
+	now     func() time.Time
+	after   func(time.Duration, func()) interface{ Reset(time.Duration) bool }
 }
 
 // newDucker wires a ducker to the device.
@@ -96,7 +98,8 @@ func newDucker() *ducker {
 				speaker.Get().HushVoice(0)
 			}
 		},
-		now: time.Now,
+		ownStop: func() float64 { return 0 }, // watch has the engine's
+		now:     time.Now,
 		after: func(d time.Duration, f func()) interface{ Reset(time.Duration) bool } {
 			return time.AfterFunc(d, f)
 		},
@@ -173,8 +176,26 @@ func (d *ducker) faint(slot int, peak float64) {
 // quieter device, no sooner than nearMissQuiet after the last one came back up. A near miss while it is
 // down holds it down. A reply turned down for nothing is a few seconds of a quieter answer; one that
 // is not is an answer that runs on however loudly "stop" is said.
+//
+// Not for the reply's own words: some of them sound like "stop" to the model ("Ja, het is", Dutch for
+// "Yes, it is", #1219), and what the canceller leaves of them is a near miss nobody said. So the reply is
+// scored first, as it was before it went out, and one that scores as the word itself stays as loud as it
+// was. A "stop" that fires still ends the reply; only a faint one said over those very words is missed,
+// and it can be said again.
 func (d *ducker) quietReply(slot int, peak float64) {
 	now := d.now()
+	d.mu.Lock()
+	waiting := !now.Before(d.replyUntil) && now.Before(d.replyAgain)
+	d.mu.Unlock()
+	if waiting {
+		return // nothing would be turned down, so there is nothing to score
+	}
+	if own := d.ownStop(); own >= NearMiss {
+		slog.Info("near miss over a reply was the reply's own words, leaving it as loud as it was",
+			"slot", slot+1, "peak", peak, "own", hundredths(own))
+		return
+	}
+	now = d.now()
 
 	d.mu.Lock()
 	switch {
@@ -265,6 +286,7 @@ func (d *ducker) restore() {
 
 // watch wires the ducker to an engine.
 func (d *ducker) watch(e *Engine) {
+	d.ownStop = func() float64 { return ownStop(e, speaker.Get().Said()) }
 	e.OnNearMiss = func(slot int, peak float64) {
 		safe.Go("near miss duck", func() { d.heard(slot, peak) })
 	}
