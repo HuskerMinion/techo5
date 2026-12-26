@@ -8,8 +8,6 @@
 This is for the 1st gen Show 8 only. The Show 5s have tools/install-checkers618.py (1st gen) and
 tools/install-cronos618.py (2nd gen); none of them takes another's unit or files.
 
-It has not run on a Show 8 yet. Until the way back by hand is proven on one, only --dry-run runs.
-
 The Show must already run TECHO5 on its 4.9 kernel (installed with install-show.py), with SSH switched on so that
 this computer can reach it as root with that key. Nothing is erased: the 4.9 system stays on its slots a and b,
 and the 6.18 system goes into a third slot, 618.
@@ -37,8 +35,8 @@ Ways back:
   * 4.9 still answers:            this tool with --abort
   * 6.18 runs and you want 4.9:   on the Show, techo5 tools kernel restore --to-4.9
   * 4.9 again, and you want 6.18: run this tool again
-  * the screen stays dark or keeps restarting: not proven on this model yet. Keep
-    backups/<serial>/boot-p9-full.img, the whole 4.9 boot partition: it is what has to be written back.
+  * the screen stays dark or keeps restarting: fastboot with the buttons, step by step in
+    docs/install.md#crown-618-rescue. Keep backups/<serial>/boot-p9-full.img, the whole 4.9 boot partition, for it.
 
 Only the boot partition, slot 618 on /store and /data/techo5-linux are written. The steps are those of
 install-cronos618.py, which this tool shares.
@@ -62,9 +60,9 @@ def load_shared():
 
 shared = load_shared()
 
-# Set only when the way back by hand has been proven on a unit of this model: a boot image written with fastboot and
-# another with TWRP, each started with the buttons, and 4.9 up from both. No Show 8 has done it.
-RESCUE_PROVEN = False
+# Set only when the way back by hand has been proven on a unit of this model: on 2026-12-25 a boot image was written with
+# fastboot and another with TWRP, each started with the buttons, and 4.9 came up from both.
+RESCUE_PROVEN = True
 
 
 def main(argv=None):

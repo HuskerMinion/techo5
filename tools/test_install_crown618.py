@@ -169,8 +169,27 @@ class Table(unittest.TestCase):
         for line in ('T5_ROOTFS_KEY=' + CROWN.rootfs_key, 'KERNEL_UPDATE=1') + CROWN.conf_lines:
             self.assertIn(line, conf)
 
-    def test_only_a_dry_run_until_the_way_back_is_proven(self):
-        self.assertIs(crown.RESCUE_PROVEN, False)
+    def test_the_way_back_is_told(self):
+        self.assertIs(crown.RESCUE_PROVEN, True)
+        with open(os.path.join(HERE, '..', 'docs', 'install.md')) as f:
+            guide = f.read()
+        self.assertEqual(guide.count('<a id="crown-618-rescue"></a>'), 1)
+        for text in (crown.__doc__, CROWN.rescue):
+            self.assertIn('docs/install.md#crown-618-rescue', text)
+            self.assertNotIn('proven', text.lower())
+            self.assertNotIn('checkers-618', text)
+        self.assertIn('volume-down button alone', CROWN.rescue)
+        section = guide.split('<a id="crown-618-rescue"></a>')[1].split('\n## ')[0]
+        for text in ('**Volume Down** alone', '**Volume Up** alone', '10 seconds', '--abort', 'tools/install-crown618.py',
+                     'of=/dev/block/%s ' % inst.BOOT_PART):
+            self.assertIn(text, section)
+        self.assertNotIn('checkers', section)
+        for text in (section, CROWN.rescue):        # the whole partition is what was tried with fastboot
+            self.assertIn('fastboot flash boot backups/<serial>/boot-p9-full.img', ' '.join(text.split()))
+            self.assertNotIn('way-back-4.9.img', text)
+
+    @unittest.mock.patch.object(crown, 'RESCUE_PROVEN', False)
+    def test_only_a_dry_run_where_the_way_back_is_not_proven(self):
         for extra in ([], ['--yes'], ['--abort'], ['--finish-choice']):
             with self.subTest(extra), unittest.mock.patch.object(crown.shared, 'main') as main:
                 with self.assertRaises(base.Fail):
@@ -178,6 +197,11 @@ class Table(unittest.TestCase):
                 main.assert_not_called()
         with unittest.mock.patch.object(crown.shared, 'main') as main:
             crown.main(['--host', 'nohost.invalid', '--dry-run'])
+        self.assertIs(main.call_args[0][1], CROWN)
+
+    def test_a_real_run_goes_on(self):
+        with unittest.mock.patch.object(crown.shared, 'main') as main:
+            crown.main(['--host', 'nohost.invalid'])
         self.assertIs(main.call_args[0][1], CROWN)
 
 

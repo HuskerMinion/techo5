@@ -524,9 +524,7 @@ CROWN = Board(
     panel_ok=lambda w: '_crown_' in w and 'checkers' not in w and 'cronos' not in w,
     conf_lines=('T5_BOARD=crown618', 'RTC_GUARD=1', 'VENDOR_VDEC_STORE=1'),
     parts=CHECKERS.parts, holds=CHECKERS.holds,
-    rescue='A dark or restarting screen will not fix itself: the kernel trial is counted only once the system has '
-           'started. The way back with the buttons has not been proven on this model yet. Keep '
-           'backups/<serial>/boot-p9-full.img, the whole 4.9 boot partition: it is what has to be written back.')
+    rescue=CHECKERS.rescue.replace('checkers-618-rescue', 'crown-618-rescue'))
 
 
 def clear_state_cmd():
