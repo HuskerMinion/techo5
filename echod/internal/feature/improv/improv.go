@@ -169,6 +169,9 @@ func (m *Improv) awaits(e buttons.Event) bool {
 	return e.Name == buttons.Action && m.open && m.byPress
 }
 
+// The Pop uses the same radio for its offline phone pairing gesture.
+var blockOffer func() bool
+
 func (m *Improv) isOpen() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -250,6 +253,10 @@ func (m *Improv) session(ctx context.Context, w why) bool {
 		return false
 	}
 	m.mu.Lock()
+	if blockOffer != nil && blockOffer() {
+		m.mu.Unlock()
+		return false
+	}
 	m.open, m.byPress = true, w != asked
 	m.mu.Unlock()
 	defer func() {

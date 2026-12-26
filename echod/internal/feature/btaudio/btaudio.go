@@ -1664,6 +1664,12 @@ func (f *Feature) setPhonePairing(on bool, gen int) {
 	}
 	if err := a.Pairing(on); err != nil {
 		slog.Warn("bluetooth phone pairing", "on", on, "err", err)
+		if on && isChurro() {
+			// The Pop reports success from PhonePairing. Cancel the window and release
+			// the proxy hold if the adapter refused to become discoverable.
+			f.setPhonePairing(false, -1)
+			return
+		}
 	}
 	f.releaseProxyIfIdle()
 	slog.Info("bluetooth phone pairing", "on", on)
