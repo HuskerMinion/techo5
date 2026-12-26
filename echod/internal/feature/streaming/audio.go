@@ -18,6 +18,7 @@ import (
 const (
 	audioRate     = 44100
 	audioChannels = 2
+	audioFrame    = audioChannels * 2 // bytes: one sample for each side
 )
 
 // setAside is how long a receiver must be quiet, after something else took the speaker from it, before
@@ -99,11 +100,12 @@ func (l *level) gain() float64 {
 // takes the speaker. r stays open across tracks and across the program's restarts. lv, when there is
 // one, scales every sample (Spotify's, which undoes librespot's own volume); nil leaves them as sent.
 // starts, when there is one, counts the times the sender starts to play (AirPlay's).
-func pump(ctx context.Context, name string, r *os.File, lv *level, starts *startCount) {
+func pump(ctx context.Context, name string, f *os.File, lv *level, starts *startCount) {
+	r := &pipe{File: f}
 	buf := make([]byte, 16384)
 	for ctx.Err() == nil {
 		_ = r.SetReadDeadline(time.Time{})
-		n, err := r.Read(buf)
+		n, into, err := r.readAt(buf)
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("streaming: reading a receiver's audio failed", "from", name, "err", err)
@@ -112,10 +114,14 @@ func pump(ctx context.Context, name string, r *os.File, lv *level, starts *start
 		}
 		lv.fromPipe(n)
 		received(n)
-		if n == 0 {
+		// The rest of a frame whose start went with what was set aside goes too: a track that began
+		// inside one would have every sample after it out of step, which is loud static (techo5-dot#120).
+		skip := min((audioFrame-into)%audioFrame, n)
+		lv.passed(skip)
+		if n == skip {
 			continue
 		}
-		src := &pipeSource{f: r, pending: append([]byte(nil), buf[:n]...), lv: lv, done: make(chan struct{})}
+		src := &pipeSource{f: r, pending: append([]byte(nil), buf[skip:n]...), lv: lv, done: make(chan struct{})}
 		slog.Info("streaming: audio arrived", "from", name)
 		play(name, src, audioRate, audioChannels)
 		select {
@@ -136,6 +142,32 @@ func pump(ctx context.Context, name string, r *os.File, lv *level, starts *start
 			drain(ctx, r, buf, lv, func() bool { return starts.count() != at })
 		}
 	}
+}
+
+// pipe is a receiver's pipe, counting what is read from it by whoever reads: a track, the pump, or the
+// setting aside. A receiver writes whole frames, but its pipe may hand them on split anywhere: librespot's
+// output is a line writer, which sends the audio up to the last byte in it that happens to be a newline.
+type pipe struct {
+	*os.File
+	mu   sync.Mutex
+	into int // bytes read of a frame not yet read whole
+}
+
+func (p *pipe) Read(b []byte) (int, error) {
+	n, _, err := p.readAt(b)
+	return n, err
+}
+
+// readAt is Read, and how far into a frame what it read begins.
+func (p *pipe) readAt(b []byte) (n, into int, err error) {
+	// Held through the read, so a track's last one, let go as the track closed, is counted before the
+	// pump's next. Closing sets the read deadline, which needs no lock.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n, err = p.File.Read(b)
+	into = p.into
+	p.into = (into + max(n, 0)) % audioFrame
+	return n, into, err
 }
 
 // startCount counts the times a receiver's sender has started to play: a session beginning, or
@@ -159,7 +191,7 @@ func (c *startCount) start() {
 // started to play again. It reads no faster than the audio would play: librespot writes as fast as it
 // is read, and drained flat out it would race through the listener's queue while the speaker plays
 // something else.
-func drain(ctx context.Context, r *os.File, buf []byte, lv *level, anew func() bool) {
+func drain(ctx context.Context, r *pipe, buf []byte, lv *level, anew func() bool) {
 	const bytesPerSecond = audioRate * audioChannels * 2
 	start, read := time.Now(), int64(0)
 	for ctx.Err() == nil && !anew() {
@@ -192,7 +224,7 @@ func drain(ctx context.Context, r *os.File, buf []byte, lv *level, anew func() b
 // pipeSource is one track's view of a receiver's pipe: what was read before it started, then the pipe
 // itself. Closing it ends the track's reads without closing the pipe, which the next track reads on.
 type pipeSource struct {
-	f       *os.File
+	f       *pipe
 	mu      sync.Mutex
 	pending []byte
 	closed  bool

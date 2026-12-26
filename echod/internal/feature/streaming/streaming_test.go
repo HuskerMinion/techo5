@@ -578,7 +578,7 @@ func TestEveryByteIsCountedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.fromPipe(n)
-	src := &pipeSource{f: r, pending: first[:n], lv: l, done: make(chan struct{})}
+	src := &pipeSource{f: &pipe{File: r}, pending: first[:n], lv: l, done: make(chan struct{})}
 
 	if _, err := w.Write(make([]byte, 3333)); err != nil {
 		t.Fatal(err)
@@ -593,7 +593,7 @@ func TestEveryByteIsCountedOnce(t *testing.T) {
 	if _, err := w.Write(make([]byte, 4097)); err != nil {
 		t.Fatal(err)
 	}
-	drain(context.Background(), r, make([]byte, 16384), l, func() bool { return false }) // what it went on sending, set aside
+	drain(context.Background(), &pipe{File: r}, make([]byte, 16384), l, func() bool { return false }) // what it went on sending, set aside
 	w.Close()
 
 	l.mu.Lock()
@@ -648,7 +648,7 @@ func TestScaledReadsStayInStep(t *testing.T) {
 	}
 	// The first byte arrives with what pump read before the track; the rest splits mid-sample.
 	lv := &level{now: 2} // a gain already in force
-	src := &pipeSource{f: r, pending: raw[:3], lv: lv, done: make(chan struct{})}
+	src := &pipeSource{f: &pipe{File: r}, pending: raw[:3], lv: lv, done: make(chan struct{})}
 	go func() {
 		_, _ = w.Write(raw[3:5])
 		time.Sleep(20 * time.Millisecond)
