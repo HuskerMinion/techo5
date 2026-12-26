@@ -380,7 +380,9 @@ t5_busy() {
 # reset can stick in the kernel, where nothing ends the process that waits, and the keeper's own restart is
 # in that process's loop. So the keeper (and the boot's own join below) leaves the uptime in keeper-beat,
 # and this restarts a unit whose beat is 15 minutes old, under the keeper's rules. It reads files in /run,
-# /proc and /data only, never the network or the driver.
+# /proc and /data only, never the network or the driver. The restart is forced, with no init, shutdown.sh
+# or sync in the way; a kernel that then hangs shutting the devices down is reset by its watchdog
+# (mt8163 kernel patch 0080).
 (
 	t5_wifi_guarded || exit 0
 	busy_since=
@@ -395,8 +397,16 @@ t5_busy() {
 		grep -q '^network={' $LOGDIR/wpa_supplicant.conf 2>/dev/null || continue
 		[ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null && continue
 		t5_busy guard && continue
-		echo recovery > $LOGDIR/restart-reason
-		t5_wifi_hard_restart "the network keeper has been stuck for $(((now-beat)/60)) min"
+		log "wifi: the network keeper has been stuck for $(((now-beat)/60)) min; forcing a restart"
+		# In the background: a write or a sync that hangs must not hold the restart.
+		(
+			echo recovery > $LOGDIR/restart-reason
+			mkdir -p $LOGDIR/wifi-fail
+			dmesg | tail -n 400 > $LOGDIR/wifi-fail/stuck.txt
+			sync
+		) &
+		sleep 10
+		reboot -n -f
 	done
 ) &
 
@@ -444,8 +454,7 @@ t5_wifi_p2p_off "$WIFI_MODULE"
 # The full 60 and 30 kept the logo up for a minute and a half when the router gave no lease at all.
 # On a network that gives no IPv4 address at all but where the device has its own IPv6 address and
 # route, the lease wait ends after 5 s (T5_V6_EARLY, t5_lease_wait, #1063): only here, at boot.
-# The Wi-Fi guard's deadline holds for this join as well, and shutdown.sh knows the board by wifi-guard.
-t5_wifi_guarded && : > /run/techo5/wifi-guard
+# The Wi-Fi guard's deadline holds for this join as well.
 cut -d. -f1 /proc/uptime > /run/techo5/keeper-beat
 WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
@@ -563,13 +572,9 @@ t5_bt_up "$BT_MODULE" /var/log
 			elif ! t5_busy network; then
 				log "network: rebooting"
 				echo recovery > $LOGDIR/restart-reason
-				if t5_wifi_sick; then
-					t5_wifi_hard_restart "no network for $down min and the Wi-Fi driver is broken"
-				else
-					asked=1
-					sync
-					reboot
-				fi
+				asked=1
+				sync
+				reboot
 			fi
 		fi
 		killall udhcpc wpa_supplicant 2>/dev/null
