@@ -72,7 +72,7 @@ func (s *session) pictured(a protocol.ArtworkChunk) {
 // clears the picture.
 func (s *session) pend(at int64, image []byte) {
 	s.unpend()
-	wait := time.Duration(at-s.clock.ServerMicrosNow()) * time.Microsecond
+	wait := time.Duration(at-s.clock.Server()) * time.Microsecond
 	if wait > 0 && wait < artworkLead {
 		s.pending = time.AfterFunc(wait, func() { s.show(image) })
 		return

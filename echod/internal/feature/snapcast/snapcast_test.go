@@ -13,8 +13,7 @@ import (
 	"testing"
 	"time"
 
-	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
-
+	"github.com/HuskerMinion/techo5/echod/internal/feature/sendspin"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
@@ -136,7 +135,7 @@ type recorder struct {
 	gave   int
 	level  float32
 	writes []write
-	clock  *ssync.ClockSync
+	clock  *sendspin.Clock
 }
 
 type write struct {
@@ -144,7 +143,7 @@ type write struct {
 	n  int
 }
 
-func (r *recorder) Use(c *ssync.ClockSync) { r.mu.Lock(); r.clock = c; r.mu.Unlock() }
+func (r *recorder) Use(c *sendspin.Clock) { r.mu.Lock(); r.clock = c; r.mu.Unlock() }
 func (r *recorder) Open(rate, ch, bits int) error {
 	if rate != speaker.Rate || ch != speaker.Channels || bits != speaker.Bits {
 		return errors.New("not the speaker's format")
@@ -339,7 +338,7 @@ func TestSessionPlaysThenGoesIdle(t *testing.T) {
 	}
 
 	// The filter has the server's clock 1000 s ahead, to within the loopback's jitter.
-	if off := s.clock.ServerMicrosNow() - time.Now().UnixMicro(); off < 1000*1e6-5000 || off > 1000*1e6+5000 {
+	if off := s.clock.Server() - time.Now().UnixMicro(); off < 1000*1e6-5000 || off > 1000*1e6+5000 {
 		t.Errorf("server clock read as %d us ahead, want 1e9", off)
 	}
 

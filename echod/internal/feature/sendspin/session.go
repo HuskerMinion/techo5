@@ -45,7 +45,7 @@ const protocolVersion = 1
 // session is one server's hold on this room. The server dials us, so there is no reconnect here.
 type session struct {
 	client *protocol.Client
-	clock  *ssync.ClockSync
+	clock  *Clock
 	out    *out
 	bg     *speaker.Arbiter
 	report func(string)
@@ -180,7 +180,7 @@ func newSession(conn *websocket.Conn, o *out, bg *speaker.Arbiter, name string, 
 		},
 	}, conn)
 
-	return &session{client: client, clock: ssync.NewClockSync(), out: o, bg: bg, report: report,
+	return &session{client: client, clock: NewClock(), out: o, bg: bg, report: report,
 		releaseAsked: make(chan struct{}, 1), changed: make(chan struct{}, 1)}
 }
 
@@ -544,7 +544,7 @@ func (s *session) heard(chunk protocol.AudioChunk) {
 	// follow on or to replace what is still queued. Both look the same at stream/end.
 	if s.opened {
 		s.opened = false
-		slog.Info("sendspin stream first chunk", s.firstChunk(chunk.Timestamp, s.clock.ServerMicrosNow())...)
+		slog.Info("sendspin stream first chunk", s.firstChunk(chunk.Timestamp, s.clock.Server())...)
 	}
 	s.lastTS, s.played = chunk.Timestamp, true
 
@@ -556,7 +556,7 @@ func (s *session) heard(chunk protocol.AudioChunk) {
 		slog.Info("sendspin ahead",
 			"queued_ms", s.out.queuedMs(),
 			"undecoded", len(s.client.AudioChunks),
-			"lead_ms", (chunk.Timestamp-s.clock.ServerMicrosNow())/1000,
+			"lead_ms", (chunk.Timestamp-s.clock.Server())/1000,
 			"late", late,
 			"dropped", dropped,
 			"drift_ms", drift*1000/speaker.Rate,
@@ -611,7 +611,7 @@ func (s *session) progress(m *protocol.MetadataState) {
 	}
 	at := time.Now()
 	if m.Timestamp > 0 {
-		at = at.Add(-time.Duration(s.clock.ServerMicrosNow()-m.Timestamp) * time.Microsecond)
+		at = at.Add(-time.Duration(s.clock.Server()-m.Timestamp) * time.Microsecond)
 	}
 	media.SetPosition(media.Position{
 		Title: s.meta.title,
@@ -842,11 +842,11 @@ type artworkChannel struct {
 }
 
 // noteClock tells the server the player is available once the clock filter has been fed its first
-// round, right after it. Not on CheckQuality: that reads lost until the filter's error is under 5 ms,
+// round, right after it. Not on Quality: that reads lost until the filter's error is under 5 ms,
 // and the error starts at half the round trip and shrinks a little each round, so over a VPN at
 // 270 ms it took about two hours of rounds syncEvery apart, and Music Assistant sent no stream to a
 // player not available all that time (#943). The spec only asks for a first sample; available false
-// means another system has the player. It latches: CheckQuality also reads lost whenever 5 s pass
+// means another system has the player. It latches: Quality also reads lost whenever 5 s pass
 // without a round, and rounds are syncEvery apart.
 func (s *session) noteClock() {
 	if !s.fed.ever() || s.clocked.Swap(true) {
@@ -854,7 +854,7 @@ func (s *session) noteClock() {
 	}
 	// The error the filter starts from, so a slow link shows in the log: the library logs the error
 	// itself for the first rounds, and its quality here says which side of 100 us and 5 ms it is.
-	rtt, quality := s.clock.GetStats()
+	rtt, quality := s.clock.Stats()
 	slog.Info("sendspin clock has its first round: available", "rtt_ms", rtt/1000,
 		"error_under", qualityBound(quality))
 	s.reported()
@@ -910,7 +910,7 @@ drain:
 	least := int64(math.MaxInt64)
 
 	for range syncBurst {
-		sent := micros()
+		sent := Micros()
 		if err := s.client.SendTimeSync(sent); err != nil {
 			slog.Debug("sendspin time sync", "err", err)
 			return false
@@ -923,7 +923,7 @@ drain:
 			return false
 		case reply := <-s.client.TimeSyncResp:
 			timeout.Stop()
-			back := micros()
+			back := Micros()
 			rtt := (back - reply.ClientTransmitted) - (reply.ServerTransmitted - reply.ServerReceived)
 			if rtt < least {
 				least, best, arrived = rtt, reply, back
@@ -945,7 +945,7 @@ drain:
 
 // feed hands the filter one round and notes when it went in.
 func (s *session) feed(t1, t2, t3, t4 int64) {
-	s.clock.ProcessSyncResponse(t1, t2, t3, t4)
+	s.clock.Round(t1, t2, t3, t4)
 	s.fed.mark(time.Now())
 }
 
@@ -994,5 +994,3 @@ func (s *session) leave(ctx context.Context) {
 		slog.Debug("sendspin: saying goodbye", "err", err)
 	}
 }
-
-func micros() int64 { return time.Now().UnixMicro() }
