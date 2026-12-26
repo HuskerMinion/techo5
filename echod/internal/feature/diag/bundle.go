@@ -307,6 +307,9 @@ func settingsSummary(c config.Config) string {
 	add("security: ssh=%t camera_web=%t screen_web=%t talk_back=%t takes=%t baby_monitor=%t settings_lock=%t", c.Security.SSH, c.Security.Camera, c.Security.Screen, c.Security.TalkBack, c.Security.Takes, c.Security.Baby, c.Security.LockPIN != "")
 	add("switches: remote_api=%t camera_streaming=%t camera_discovery=%t camera_login_from_ha=%t nearest=%t noise_sensor=%t claps=%t clap_sense=%s clock_hold=%t",
 		c.Remote.On, c.CamStream.On, c.CamStream.Discovery, c.CamStream.LoginFromHA, c.Nearest.Enabled(), c.Microphone.Noise, c.Microphone.Claps, c.Microphone.ClapSense.Label(), c.Screen.ClockHold)
+	if c.Zigbee.On { // the Echo 4th gen's alone
+		add("zigbee and thread radio: on, another address let in=%t", c.Zigbee.Address != "")
+	}
 	add("updates: channel=%q", c.Update.Channel)
 	add("deck: set=%t pages=%d obs=%t obs_password=%t", c.Deck.Set(), len(c.Deck.Pages), c.Deck.OBS.Addr != "", c.Deck.OBS.Password != "")
 	return strings.Join(out, "\n")

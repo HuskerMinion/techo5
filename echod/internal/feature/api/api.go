@@ -145,6 +145,7 @@ func (a *API) serverFor(k *esphome.PSK) *esphome.Server {
 func (a *API) nextServer() *esphome.Server {
 	if k := a.takeNextPSK(); k != nil {
 		slog.Info("serving with a new key", "provisioned", !k.IsZero())
+		peers.Forget() // whoever held the key before is not this device's Home Assistant any longer
 	}
 	a.mu.Lock()
 	k := a.key

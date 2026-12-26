@@ -1631,6 +1631,9 @@ func allowedTCPPort(sock procSocket, env Env, ephemeralFloor int, streamingUID i
 	case 22:
 		return env.SSHEnabled || benchSSH
 	}
+	if boardTCPPort(sock.Port) {
+		return true
+	}
 	if hasTailnet && sock.TailnetOnly {
 		return true
 	}

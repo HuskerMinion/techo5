@@ -50,11 +50,11 @@ func servedListener(ln net.Listener, n *atomic.Int32, hint bool) net.Listener {
 	if !hint {
 		ln = awayListener{ln} // no key of its own: nobody from away, over the tailnet
 	}
-	var served net.Listener = countListener{ln, n}
+	counted := countListener{ln, n}
 	if hint {
-		served = hintListener{served}
+		return hintListener{keyedListener{counted}}
 	}
-	return served
+	return counted
 }
 
 // hintConn looks at the first byte the client sends, once.

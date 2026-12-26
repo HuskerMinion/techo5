@@ -67,6 +67,7 @@ type Config struct {
 	FirstRun       FirstRun       `json:"first_run,omitempty"`
 	Maintenance    Maintenance    `json:"maintenance,omitzero"`
 	SetupPage      SetupPage      `json:"setup_page,omitzero"`
+	Zigbee         Zigbee         `json:"zigbee,omitzero"`
 }
 
 // Defaults is a device nobody has set anything on.
@@ -146,6 +147,7 @@ func (w Writer) WifiBand() WifiBandWriter             { return WifiBandWriter(w)
 func (w Writer) WallClock() WallClockWriter           { return WallClockWriter(w) }
 func (w Writer) ClockDisplay() ClockDisplayWriter     { return ClockDisplayWriter(w) }
 func (w Writer) Maintenance() MaintenanceWriter       { return MaintenanceWriter(w) }
+func (w Writer) Zigbee() ZigbeeWriter                 { return ZigbeeWriter(w) }
 
 // Wake names one slot, since every wake word setting belongs to one.
 func (w Writer) Wake(slot int) WakeWriter { return WakeWriter{st: w.st, slot: slot} }
