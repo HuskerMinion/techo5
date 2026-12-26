@@ -84,7 +84,13 @@ type Radio struct {
 	active bool
 	// paused counts Pauses out: while any is, the scan Start asked for is left off.
 	paused int
-	// retake is the timer that turns the scan on again after another socket turned it off (parse).
+	// beacon is the advertising data Start was given, for restart to send again; nil without one.
+	beacon []byte
+	// beaconOff says the beacon went off without the radio asking: another socket turned advertising
+	// off, as the kernel does to connect a device, or the controller refused to turn it on.
+	beaconOff bool
+	// retake is the timer that turns the scan and the beacon on again after another socket turned them
+	// off (parse).
 	retake *time.Timer
 	// initiating says the kernel has sent LE Create Connection and the connection is not complete yet.
 	// Set and cleared by the reader, read by retake's timer.
@@ -160,6 +166,7 @@ func (r *Radio) Start(scan, active bool, advertisement []byte, found func(Advert
 	ctx, cancel := context.WithCancel(context.Background())
 	r.stop, r.finished, r.open = cancel, make(chan []byte, 1), true
 	r.scanning, r.active = scan, active
+	r.beacon, r.beaconOff = append([]byte(nil), advertisement...), false
 	held := r.held
 	r.held = nil
 
@@ -171,7 +178,7 @@ func (r *Radio) Start(scan, active bool, advertisement []byte, found func(Advert
 // proxy (feature/bluetooth): the kernel then scans for the device with parameters of its own and
 // creates the connection when it hears it, and the controller refuses new scan parameters, and with
 // them the kernel's attempt, while this socket's scan runs. Resume starts the scan again as Start had it,
-// parameters first, since the kernel's may have been left behind. Pauses nest.
+// parameters first, since the kernel's may have been left behind, and the beacon after it. Pauses nest.
 //
 // The reader owns the socket's replies while the radio runs, so these commands are only written: their
 // Command Complete events come back to it, which has no use for them, as after a disconnect in Offer.
@@ -191,13 +198,43 @@ func (r *Radio) Pause() (resume func()) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.paused--
-			if r.paused == 0 && r.open && r.scanning {
-				if err := r.rescan(); err != nil {
+			if r.paused == 0 && r.open && (r.scanning || r.beaconOff) {
+				if err := r.restart(); err != nil {
 					slog.Debug("ble: resuming the scan", "err", err)
 				}
 			}
 		})
 	}
+}
+
+// restart writes what Start set up again, the scan and then the beacon. Advertising is off while the
+// scan starts: the controller may never answer a scan enabled after it (begin). Held with mu, the radio
+// open.
+func (r *Radio) restart() error {
+	if len(r.beacon) != 0 {
+		if err := write(r.fd, cmdLEAdvertisingEnable, []byte{0x00}); err != nil {
+			return err
+		}
+	}
+	if r.scanning {
+		if err := r.rescan(); err != nil {
+			return err
+		}
+	}
+	if len(r.beacon) == 0 {
+		return nil
+	}
+	if err := write(r.fd, cmdLEAdvertisingParams, beaconParams()); err != nil {
+		return err
+	}
+	if err := write(r.fd, cmdLEAdvertisingData, adData(r.beacon)); err != nil {
+		return err
+	}
+	if err := write(r.fd, cmdLEAdvertisingEnable, []byte{0x01}); err != nil {
+		return err
+	}
+	r.beaconOff = false
+	return nil
 }
 
 // rescan writes the scan Start set up again: off, its parameters, on. Held with mu, the radio open.
@@ -312,6 +349,7 @@ func (r *Radio) Stop() {
 	stop, done, fd := r.stop, r.finished, r.fd
 	r.open = false
 	r.scanning = false
+	r.beacon, r.beaconOff = nil, false
 	if r.retake != nil {
 		r.retake.Stop()
 	}
@@ -385,19 +423,23 @@ func (r *Radio) advertise(advertisement []byte) error {
 	if len(advertisement) > 31 {
 		return errors.New("ble: advertising data exceeds 31 bytes")
 	}
-	params := make([]byte, 15)
-	binary.LittleEndian.PutUint16(params[0:], advertisingInterval)
-	binary.LittleEndian.PutUint16(params[2:], advertisingInterval)
-	params[4] = 0x03 // ADV_NONCONN_IND
-	params[13] = 0x07
-
-	if err := r.send("advertising parameters", cmdLEAdvertisingParams, params); err != nil {
+	if err := r.send("advertising parameters", cmdLEAdvertisingParams, beaconParams()); err != nil {
 		return err
 	}
 	if err := r.send("advertising data", cmdLEAdvertisingData, adData(advertisement)); err != nil {
 		return err
 	}
 	return r.send("advertising enable", cmdLEAdvertisingEnable, []byte{0x01})
+}
+
+// beaconParams is LE Set Advertising Parameters' parameters for the beacon, which nothing can connect to.
+func beaconParams() []byte {
+	params := make([]byte, 15)
+	binary.LittleEndian.PutUint16(params[0:], advertisingInterval)
+	binary.LittleEndian.PutUint16(params[2:], advertisingInterval)
+	params[4] = 0x03 // ADV_NONCONN_IND
+	params[13] = 0x07
+	return params
 }
 
 func (r *Radio) send(name string, opcode uint16, params []byte) error {
@@ -477,6 +519,19 @@ func (r *Radio) parse(b []byte, found func(Advertisement)) ([]byte, error) {
 			if err := write(r.fd, cmdLEAdvertisingEnable, []byte{0x01}); err != nil {
 				slog.Warn("ble: advertising again after a disconnect", "err", err)
 			}
+		case event[1] == evtDisconnectionComplete:
+			// A controller that would not send the beacon beside the connection may do so now.
+			r.mu.Lock()
+			if r.beaconOff {
+				r.retakeLater()
+			}
+			r.mu.Unlock()
+		case event[1] == evtCommandComplete && len(event) >= 7 && event[6] != 0 &&
+			binary.LittleEndian.Uint16(event[4:]) == cmdLEAdvertisingEnable:
+			// Left until the next disconnect rather than tried again at once.
+			r.mu.Lock()
+			r.beaconOff = len(r.beacon) != 0
+			r.mu.Unlock()
 		}
 		b = remainder
 	}
@@ -485,8 +540,9 @@ func (r *Radio) parse(b []byte, found func(Advertisement)) ([]byte, error) {
 // sent follows a command another socket on hci0 sent the controller (this socket's own never come back
 // to it): the kernel, connecting a device bluetoothd asked for, stops the scan, sets one of its own up
 // with the device in its accept list, stops that once it hears it, and creates the connection, and
-// leaves scanning off then. The radio's scan is taken back retakeAfter later, once no connection is
-// being made and no Pause is out. On the reader's goroutine.
+// leaves scanning off then. It turns advertising off first, and on again only if it was turned on through
+// bluetoothd, which the beacon is not. Both are taken back retakeAfter later, once no connection is being
+// made and no Pause is out. On the reader's goroutine.
 func (r *Radio) sent(pkt []byte) {
 	if len(pkt) < 4 {
 		return
@@ -500,12 +556,22 @@ func (r *Radio) sent(pkt []byte) {
 			r.retakeLater()
 			r.mu.Unlock()
 		}
+	case cmdLEAdvertisingEnable:
+		if len(pkt) >= 5 {
+			r.mu.Lock()
+			r.beaconOff = pkt[4] == 0x00 && len(r.beacon) != 0
+			if r.beaconOff {
+				r.retakeLater()
+			}
+			r.mu.Unlock()
+		}
 	}
 }
 
-// retakeLater turns the scan on again retakeAfter from now, if it is still wanted then. Held with mu.
+// retakeLater turns the scan and the beacon on again retakeAfter from now, if they are still wanted
+// then. Held with mu.
 func (r *Radio) retakeLater() {
-	if !r.open || !r.scanning {
+	if !r.open || !r.scanning && !r.beaconOff {
 		return
 	}
 	if r.retake != nil {
@@ -516,14 +582,14 @@ func (r *Radio) retakeLater() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		switch {
-		case !r.open || !r.scanning:
+		case !r.open || !r.scanning && !r.beaconOff:
 		case r.initiating.Load():
 			r.retake.Reset(retakeAfter)
 		case r.paused > 0:
-			// The last resume starts the scan again.
+			// The last resume starts them again.
 		default:
 			slog.Debug("ble: scan taken back from the kernel")
-			if err := r.rescan(); err != nil {
+			if err := r.restart(); err != nil {
 				slog.Debug("ble: taking the scan back", "err", err)
 			}
 		}
