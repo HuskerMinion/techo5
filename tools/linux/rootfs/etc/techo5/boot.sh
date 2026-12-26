@@ -388,14 +388,19 @@ t5_busy() {
 	busy_since=
 	while true; do
 		sleep 60
-		read -r beat 2>/dev/null < /run/techo5/keeper-beat || continue
+		read -r beat phase 2>/dev/null < /run/techo5/keeper-beat || continue
+		case "$beat" in ""|*[!0-9]*) continue;; esac
 		now=$(cut -d. -f1 /proc/uptime)
 		[ $((now-beat)) -ge 900 ] || { busy_since=; continue; }
-		[ -e /run/techo5/wifi-setup ] && continue
-		[ -e /run/techo5/wifi-quiet ] && continue
-		t5_wifi_reloading && continue
-		grep -q '^network={' $LOGDIR/wpa_supplicant.conf 2>/dev/null || continue
-		[ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null && continue
+		if [ -e /run/techo5/wifi-setup ] || [ -e /run/techo5/wifi-quiet ] || t5_wifi_reloading; then
+			busy_since=
+			continue
+		fi
+		# Not for the boot's own join: the daemon and the kernel trial's own deadline start only after it.
+		if [ "$phase" != boot ]; then
+			grep -q '^network={' $LOGDIR/wpa_supplicant.conf 2>/dev/null || continue
+			[ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null && continue
+		fi
 		t5_busy guard && continue
 		log "wifi: the network keeper has been stuck for $(((now-beat)/60)) min; forcing a restart"
 		# In the background: a write or a sync that hangs must not hold the restart.
@@ -455,7 +460,7 @@ t5_wifi_p2p_off "$WIFI_MODULE"
 # On a network that gives no IPv4 address at all but where the device has its own IPv6 address and
 # route, the lease wait ends after 5 s (T5_V6_EARLY, t5_lease_wait, #1063): only here, at boot.
 # The Wi-Fi guard's deadline holds for this join as well.
-cut -d. -f1 /proc/uptime > /run/techo5/keeper-beat
+echo "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat
 WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
 unset WIFI_WAIT WIFI_LEASE_WAIT T5_V6_EARLY
