@@ -232,7 +232,7 @@ func (s *session) run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			s.leave(ctx)
+			s.leave()
 			return nil
 
 		case <-s.client.Done():
@@ -970,27 +970,17 @@ func (s *session) finish() {
 // errNotStarted is a session whose hello was never answered.
 var errNotStarted = errors.New("sendspin: the session did not start")
 
-// errSwitchedOff ends the sessions when the Sendspin switch is turned off (Player.switchOff): the
-// one stop the device does not come back from.
-var errSwitchedOff = errors.New("sendspin: switched off")
+// goodbye is the client/goodbye reason, whatever ended the session. Music Assistant dials a device set up
+// by address again only after "restart"; after any other goodbye, "user_request" among them, it stops
+// dialing for good (aiosendspin's should_retry_server_initiated_connection), until Music Assistant itself
+// is restarted. A device that restarted was left out that way, and so was one whose Sendspin switch was
+// turned off and on again (techo5-dot#199). So the switch turned off says "restart" too: Music Assistant
+// goes on trying a port that is closed, and the device is back once it is on.
+const goodbye = "restart"
 
-// goodbyeFor is the client/goodbye reason for a session ctx ended. Music Assistant dials a device
-// set up by address again only after "restart"; after any other goodbye, "user_request" among them,
-// it stops dialing for good (aiosendspin's should_retry_server_initiated_connection). A connection
-// that drops with no goodbye at all it takes for a restart. A device that restarted, was updated or
-// rebooted said "user_request" and was then left out of Music Assistant until Music Assistant itself
-// was restarted. So the daemon stopping is "restart", since the device comes back, and only the
-// switch turned off is "user_request".
-func goodbyeFor(ctx context.Context) string {
-	if errors.Is(context.Cause(ctx), errSwitchedOff) {
-		return "user_request"
-	}
-	return "restart"
-}
-
-// leave says goodbye for the reason ctx ended (goodbyeFor).
-func (s *session) leave(ctx context.Context) {
-	if err := s.client.SendGoodbye(goodbyeFor(ctx)); err != nil {
+// leave says goodbye.
+func (s *session) leave() {
+	if err := s.client.SendGoodbye(goodbye); err != nil {
 		slog.Debug("sendspin: saying goodbye", "err", err)
 	}
 }
