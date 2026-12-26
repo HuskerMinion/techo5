@@ -163,11 +163,15 @@ var nodes = []string{"/dev/camera-isp", "/dev/kd_camera_hw", "/dev/ion", "/proc/
 // variable so that a test off the device can stand in an unmuted one.
 var muteSwitch = privacy.Microphone
 
-// notSetUp is a board with the camera nodes and a sensor nothing here knows how to drive: it is never
-// started, whatever the mute says (ivy.go).
-var notSetUp bool
-
-var errNotSetUp = errors.New("the camera on this device is not supported yet")
+// streamFault, where a board's driver may end a stream by itself, says why the last one ended: nil for one
+// that was told to.
+//
+// errHeld is the mute or the lens cover, seen by the driver before run saw it: not a fault, and run goes
+// round again.
+var (
+	streamFault func() error
+	errHeld     = errors.New("held off")
+)
 
 // Available reports whether this device has the camera nodes.
 func Available() bool {
@@ -225,9 +229,6 @@ func (c *Camera) wanted(now time.Time) bool {
 func (c *Camera) acquire(fast bool) (release func(), err error) {
 	if !Available() {
 		return nil, errors.New("no camera on this device")
-	}
-	if notSetUp {
-		return nil, errNotSetUp
 	}
 	m, err := muteSwitch()
 	if err != nil {
@@ -476,7 +477,7 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 	defer close(stopped)
 	for {
 		if why := heldOff(); why != "" {
-			c.emit(&Frame{At: time.Now(), rgba: image.NewRGBA(image.Rect(0, 0, Width, Height))})
+			c.emit(BlankFrame())
 			slog.Info("camera held off: " + why)
 			for heldOff() != "" {
 				select {
@@ -487,6 +488,15 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 			}
 		}
 		d, err := open()
+		if errors.Is(err, errHeld) {
+			// The switch or the shutter moved while it started: round again, unless nobody wants it now.
+			select {
+			case <-stop:
+				return
+			case <-time.After(mutePoll):
+				continue
+			}
+		}
 		if err != nil {
 			if c.startFailed(err, stopped) {
 				slog.Error("camera held off by the privacy latch: hold the mute button for a second, and tap it if that mutes, or restart",
@@ -499,6 +509,7 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 		c.setPowered(true)
 		slog.Info("camera running")
 		halt := make(chan struct{})
+		ended := make(chan struct{})
 		watched := make(chan struct{})
 		go func() {
 			defer close(watched)
@@ -506,6 +517,8 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 				select {
 				case <-stop:
 					close(halt)
+					return
+				case <-ended:
 					return
 				case <-time.After(mutePoll):
 					if heldOff() != "" {
@@ -524,10 +537,20 @@ func (c *Camera) run(stop, stopped chan struct{}) {
 			copy(f.raw, bayer)
 			c.emit(f)
 		})
+		if streamFault != nil && streamFault() != nil {
+			close(ended) // nobody stopped it: do not wait for somebody to
+		}
 		<-watched
 		d.close()
 		c.setPowered(false)
 		slog.Info("camera stopped")
+		if streamFault != nil {
+			if err := streamFault(); err != nil && !errors.Is(err, errHeld) {
+				c.emit(BlankFrame())
+				c.startFailed(err, stopped)
+				return
+			}
+		}
 		select {
 		case <-stop:
 			return
@@ -614,6 +637,11 @@ func (c *Camera) ListenLatest(ch chan *Frame) (cancel func()) {
 			}
 		}
 	})
+}
+
+// BlankFrame is the black frame sent when the sensor stops for the mute or the lens cover.
+func BlankFrame() *Frame {
+	return &Frame{At: time.Now(), rgba: image.NewRGBA(image.Rect(0, 0, Width, Height))}
 }
 
 // Blank is whether this is the black frame sent when the sensor stops for the mute or the lens
