@@ -3301,8 +3301,15 @@ and dashes until the clock has been set from the network. The upper dot at the r
 while a timer is running, and the lower one while an alarm is set (the next alarm, a snoozed one
 included; reminders are left out). While a timer runs, the clock shows the soonest one's time left
 instead of the time: minutes and seconds under an hour (*04:59*), hours and minutes from an hour up
-(*1:30*, with no leading zero). While a timer rings, it shows *00:00*, blinking once a second. Four
-settings in Home Assistant, under the device's configuration:
+(*1:30*, with no leading zero). While a timer rings, it shows *00:00*, blinking once a second.
+
+After a question about the weather ("what's the temperature", "will it rain"), the clock shows the
+temperature outside for 15 seconds in place of the time: whole degrees and a degree sign, with no colon
+(*9°*, *-3°*). It is the temperature of the device's **Weather source**, in that entity's unit, and the
+words are the ones a Show opens its forecast on, so a question about a room's temperature leaves the
+time up. A running timer's countdown stays over it, and the time stays when no temperature is known.
+
+Four settings in Home Assistant, under the device's configuration:
 
 - **Clock display** (a switch, on at first): off leaves the whole readout dark, dots and all.
 - **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is, from very dim to the

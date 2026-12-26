@@ -72,35 +72,35 @@ func TestCountdown(t *testing.T) {
 // left, with its dot; a ringing timer's 00:00 half of each second; dashes before the clock is set.
 func TestFace(t *testing.T) {
 	now := at(7, 30, 15)
-	f, wait := face(now, true, timers{}, alarms{set: true})
+	f, wait := face(now, true, timers{}, alarms{set: true}, "", time.Time{})
 	if f.Text != "0730" || !f.Colon || f.Timer || !f.Alarm || wait != 45*time.Second+slack {
 		t.Errorf("the time: %+v for %v", f, wait)
 	}
 
-	f, wait = face(now, true, timers{running: true, left: 90 * time.Second}, alarms{})
+	f, wait = face(now, true, timers{running: true, left: 90 * time.Second}, alarms{}, "", time.Time{})
 	if f.Text != "0130" || !f.Colon || !f.Timer || f.Alarm || wait != time.Second+slack {
 		t.Errorf("a countdown: %+v for %v", f, wait)
 	}
 
 	// A countdown in hours is looked at again on the minute anyway.
-	f, wait = face(now, true, timers{running: true, left: 2*time.Hour - time.Second}, alarms{})
+	f, wait = face(now, true, timers{running: true, left: 2*time.Hour - time.Second}, alarms{}, "", time.Time{})
 	if f.Text != " 159" || wait != 45*time.Second+slack {
 		t.Errorf("a countdown in hours: %+v for %v", f, wait)
 	}
 
 	ringing := timers{ringing: true}
-	f, wait = face(now, false, ringing, alarms{})
+	f, wait = face(now, false, ringing, alarms{}, "", time.Time{})
 	if f.Text != "0000" || !f.Colon || wait != 500*time.Millisecond+slack {
 		t.Errorf("ringing, lit: %+v for %v", f, wait)
 	}
-	f, wait = face(now.Add(700*time.Millisecond), false, ringing, alarms{set: true})
+	f, wait = face(now.Add(700*time.Millisecond), false, ringing, alarms{set: true}, "", time.Time{})
 	dark := (segclock.Face{Alarm: true}).Frame(1)
 	if f.Colon || f.Frame(1) != dark || wait != 300*time.Millisecond+slack {
 		t.Errorf("ringing, dark: %+v for %v", f, wait)
 	}
 
 	// Before the clock is set, dashes, looked at again every second so the time comes up when it is.
-	f, wait = face(time.Date(2010, time.January, 1, 0, 3, 0, 0, time.Local), false, timers{}, alarms{})
+	f, wait = face(time.Date(2010, time.January, 1, 0, 3, 0, 0, time.Local), false, timers{}, alarms{}, "", time.Time{})
 	if f.Text != "----" || wait > time.Second {
 		t.Errorf("before the clock is set: %q for %v", f.Text, wait)
 	}
@@ -168,6 +168,10 @@ type world struct {
 	reads    int
 	luxFails bool
 	noSensor bool
+
+	// ask is what the display listens for weather questions with, and outside the temperature it reads.
+	ask     func()
+	outside string
 }
 
 func (w *world) display(t *testing.T, c config.Config) (*Display, string) {
@@ -181,6 +185,8 @@ func (w *world) display(t *testing.T, c config.Config) (*Display, string) {
 	d.timers = func(time.Time) timers { return w.timers }
 	d.alarms = func(time.Time) alarms { return w.alarms }
 	d.changes = func(func()) func() { w.listened++; return func() { w.listened-- } }
+	d.asked = func(f func()) func() { w.ask = f; return func() { w.ask = nil } }
+	d.outside = func() string { return w.outside }
 	d.findLux = func() func() (float64, bool) {
 		if w.noSensor {
 			return nil
