@@ -106,6 +106,9 @@ type Camera struct {
 
 	// wedged is the sensor having gone away in a manner nothing here can undo. See ErrNeedsReboot.
 	wedged error
+
+	// closed is the daemon on its way out: the sensor is not started again. See Close.
+	closed bool
 }
 
 // ErrNeedsReboot is the sensor refusing to open because the kernel's camera driver still believes
@@ -284,6 +287,10 @@ func (c *Camera) acquire(fast bool) (release func(), err error) {
 		}
 	}
 
+	if c.closed {
+		return nil, errClosed
+	}
+
 	// Once it is gone it is gone: opening again only produces the same error, and the caller is
 	// better told what would fix it than handed a bare I/O error every twenty seconds.
 	if c.wedged != nil {
@@ -350,6 +357,36 @@ func (c *Camera) idleStop() {
 		c.stopping = nil
 	}
 	c.mu.Unlock()
+}
+
+var errClosed = errors.New("the camera is closed: the daemon is stopping")
+
+// Close stops the sensor for good as the daemon exits, whoever still holds it, and waits for its goroutine
+// to put the hardware away, up to limit. A sensor lingers after its last user, so without this the process
+// went with it still streaming, and left the closing to the kernel. One stuck in its driver is left to the
+// kernel all the same, once limit is over.
+func (c *Camera) Close(limit time.Duration) {
+	c.mu.Lock()
+	c.closed = true
+	if c.idle != nil {
+		c.idle.Stop()
+		c.idle = nil
+	}
+	if c.running {
+		c.running = false
+		c.stopping = c.stopped
+		close(c.stop)
+	}
+	stopping := c.stopping
+	c.mu.Unlock()
+	if stopping == nil {
+		return
+	}
+	select {
+	case <-stopping:
+	case <-time.After(limit):
+		slog.Warn("the camera did not stop in time, exiting without it", "waited", limit)
+	}
 }
 
 // Snapshot returns the next frame the sensor produces, starting it if need be.
