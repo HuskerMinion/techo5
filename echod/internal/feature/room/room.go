@@ -65,6 +65,8 @@ func build() *Reaction {
 	// Where the talker is, for the wake word's "Toward Talker", which is played by name and has no room
 	// of its own to read.
 	led.SetTalker(source.Facing)
+	// How loud the talker and the reply being heard are, for Reactor, played by name in the same way.
+	led.SetVoices(source.Level, speaker.Get().SaidLevel)
 	r.room = led.Room{
 		Level:  source.Level,
 		Facing: source.Facing,

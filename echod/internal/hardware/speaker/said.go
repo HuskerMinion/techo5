@@ -1,6 +1,7 @@
 package speaker
 
 import (
+	"math"
 	"sync"
 	"time"
 
@@ -95,4 +96,45 @@ func (p *Player) Said() []int16 {
 		}
 	}
 	return out
+}
+
+const (
+	// levelSpan is how much of the reply SaidLevel weighs: long enough to be steady through a vowel, short
+	// enough that syllables stay apart.
+	levelSpan = Rate * 50 / 1000
+
+	// levelLead is how far ahead of the sound the level is read: what the ring's easing takes to follow it.
+	levelLead = 60 * time.Millisecond
+
+	// levelQuiet and levelLoud are the ends of the scale, as RMS in dB of full scale: a reply's quiet
+	// sounds and its stressed vowels.
+	levelQuiet = -42.0
+	levelLoud  = -14.0
+)
+
+// level is how loud the stretch of the reply ending `ago` samples before the newest is, 0 to 1.
+func (s *said) level(ago int) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n < ago+levelSpan {
+		return 0
+	}
+	sum := 0.0
+	for i := range levelSpan {
+		v := float64(s.buf[(s.at-ago-1-i+2*saidLen)%saidLen])
+		sum += v * v
+	}
+	if sum == 0 {
+		return 0
+	}
+	db := 10 * math.Log10(sum/float64(levelSpan)/(32768*32768))
+	return max(0, min(1, (db-levelQuiet)/(levelLoud-levelQuiet)))
+}
+
+// SaidLevel is how loud the reply or announcement is at the moment it is heard, 0 to 1, whatever the
+// volume: what a light that moves with the voice follows. What the card still holds is not counted
+// (Latency), save the levelLead a light needs to be there on the word. A Bluetooth speaker's own delay is not known.
+func (p *Player) SaidLevel() float64 {
+	ago := int((p.Latency() - levelLead) * Rate / time.Second)
+	return p.said.level(max(0, min(ago, saidLen-levelSpan)))
 }
