@@ -1413,6 +1413,146 @@ exec sleep 600
 """
 
 
+class WifiGuard(unittest.TestCase):
+    """boot.sh's Wi-Fi guard: a chip reset stuck in the kernel. The stuck write is a FIFO nothing reads, standing
+    in for the SDIO host's unbind. reboot, sync, dmesg and rmmod are stand-ins."""
+
+    # A fake board and clock. Each sleep of 60 is a minute of the fake uptime, up to END.
+    BOARD = r"""
+        rm -rf /t /run/techo5; mkdir -p /t/proc/42 /t/drv/11250000.mmc /run/techo5; cd /t
+        echo techo5 > /t/proc/42/comm; echo '1000.0 0.0' > /t/proc/uptime
+        printf 'network={\n}\n' > /t/wpa_supplicant.conf
+        mkfifo /t/drv/unbind; : > /t/drv/bind
+        LOGDIR=/t; T5_RUN=/run/techo5
+        WIFI_SDIO_HOST=/t/drv/11250000.mmc; WIFI_MODULE=/t/mt76x8_wlan.ko
+        . /src/techo5-lib.sh
+        log() { echo "$*" >> /t/log; }
+        reboot() { echo "reboot $* at $(now)" >> /t/reboots; exit 0; }
+        sync() { :; }; dmesg() { echo 'made-up kernel log'; }; rmmod() { :; }
+        now() { cut -d. -f1 /t/proc/uptime; }
+        sleep() {
+            [ "$1" != 10 ] || [ -n "${HUNG:-}" ] || wait  # the guard's writes, done before the restart
+            [ "$1" = 60 ] || return 0
+            t=$(($(now)+60)); [ $t -le ${END:-4000} ] || exit 0
+            echo "$t.0 0.0" > /t/proc/uptime
+        }
+        sed 's,/proc/,/t/proc/,g; s,/usr/local/sbin/techo5-net,/t/none,g' /src/boot.sh > /t/boot.sh
+        eval "$(sed -n '/^BUSY_LIMIT=/p; /^t5_busy() {/,/^}/p' /t/boot.sh)"
+        sed -n '/^# --- Wi-Fi guard/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/guard.sh
+        sed -n '/^# --- Network keeper/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/keeper.sh
+    """
+
+    def run_it(self, script):
+        rc, out = sh(self.BOARD + script)
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def test_a_reset_stuck_in_the_kernel_is_still_restarted(self):
+        out = self.run_it(r"""
+            rm -rf /data/techo5-linux/wifi-fail
+            t5_wifi_joined() { return 1; }; t5_ip() { :; }; t5_ipv6_only() { return 1; }
+            t5_wifi_up() { t5_wifi_reset "$1"; }; pidof() { return 1; }; killall() { :; }
+            . /t/keeper.sh >/dev/null 2>&1 &
+            k=$!
+            n=0; while [ ! -e /data/techo5-linux/wifi-fail/.count ] && [ $n -lt 50 ]; do /bin/sleep 0.1; n=$((n+1)); done
+            /bin/sleep 0.5
+            echo "stuck_at=$(now) beat=$(cat /run/techo5/keeper-beat)"
+            . /t/guard.sh
+            echo "keeper_alive=$(kill -0 $k && echo 1)"
+            cat /t/reboots /t/restart-reason /t/wifi-fail/stuck.txt /t/log
+            kill -9 $k
+        """)
+        self.assertIn('stuck_at=1060 beat=1000\n', out)
+        self.assertIn('keeper_alive=1\n', out)
+        self.assertIn('reboot -n -f at 1900\nrecovery\nmade-up kernel log\n', out)
+        self.assertIn('wifi: the network keeper has been stuck for 15 min; forcing a restart\n', out)
+
+    def test_a_write_that_hangs_does_not_hold_the_restart(self):
+        out = self.run_it(r"""
+            HUNG=1; mkfifo /t/restart-reason
+            echo 1000 > /run/techo5/keeper-beat
+            . /t/guard.sh
+            cat /t/reboots; cat /t/restart-reason
+        """)
+        self.assertEqual(out, 'reboot -n -f at 1900\nrecovery\n')
+
+    def guard(self, setup, beat='echo 1000 > /run/techo5/keeper-beat'):
+        return self.run_it(r"""
+            %s
+            %s
+            . /t/guard.sh
+            cat /t/reboots 2>/dev/null; true
+        """ % (beat, setup))
+
+    def test_the_keepers_rules_hold(self):
+        self.assertEqual(self.guard(':'), 'reboot -n -f at 1900\n')
+        for why, setup in (
+                ('a network is being chosen', ': > /run/techo5/wifi-setup'),
+                ('quiet hours', ': > /run/techo5/wifi-quiet'),
+                ('no saved network', ': > /t/wpa_supplicant.conf'),
+                ('a driver reload', 'mkdir /run/techo5/wifi-reload.lock; '
+                                    'echo "$$ $(cut -d. -f1 /proc/uptime)" > /run/techo5/wifi-reload.lock/owner'),
+                ('a ringing alarm', 't5_busy() { return 0; }'),
+                ('a kernel on trial', 'KERNEL_UPDATE=1; grep() { case "$*" in *kernel/state*) return 0;; esac; '
+                                      'command grep "$@"; }')):
+            self.assertEqual(self.guard(setup), '', why)
+
+    def test_the_boots_join_is_ended_on_a_trial_and_with_no_saved_network(self):
+        boot = 'echo "1000 boot" > /run/techo5/keeper-beat'
+        trial = 'KERNEL_UPDATE=1; grep() { case "$*" in *kernel/state*) return 0;; esac; command grep "$@"; }'
+        for setup in (trial, ': > /t/wpa_supplicant.conf'):
+            self.assertEqual(self.guard(setup, beat=boot), 'reboot -n -f at 1900\n', setup)
+        self.assertEqual(self.guard(': > /run/techo5/wifi-setup', beat=boot), '')
+
+    def test_quiet_hours_do_not_count_as_busy(self):
+        # Busy from the start, quiet from 2000 to 9000: the two hours of busy start again after it.
+        self.assertEqual(self.guard(
+            'END=20000; sleep() { [ "$1" = 60 ] || return 0; t=$(($(now)+60)); [ $t -le $END ] || exit 0; '
+            'echo "$t.0 0.0" > /t/proc/uptime; printf "pid 42\\nat %s\\nmusic\\n" $t > /run/techo5/busy; '
+            'if [ $t -ge 2000 ] && [ $t -le 9000 ]; then : > /run/techo5/wifi-quiet; '
+            'else rm -f /run/techo5/wifi-quiet; fi; }'), 'reboot -n -f at 16240\n')
+
+    def test_busy_is_the_daemons_marker(self):
+        busy = ('sleep() { [ "$1" = 60 ] || return 0; t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
+                'echo "$t.0 0.0" > /t/proc/uptime; '
+                '[ $t -ge 2500 ] || printf "pid 42\\nat %s\\nring\\n" $t > /run/techo5/busy; }')
+        self.assertEqual(self.guard(busy), 'reboot -n -f at 2560\n')
+
+    def test_no_beat_a_fresh_beat_or_another_board(self):
+        self.assertEqual(self.guard(':', beat=':'), '')
+        for beat in ('echo', 'echo x', 'echo 10x boot'):
+            self.assertEqual(self.guard(':', beat=beat + ' > /run/techo5/keeper-beat'), '', beat)
+        self.assertEqual(self.guard('sleep() { t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
+                                    'echo "$t.0 0.0" > /t/proc/uptime; echo $t > /run/techo5/keeper-beat; }'), '')
+        for other in ('WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin'):
+            self.assertEqual(self.guard(other), '', other)
+
+    def test_the_boots_own_join_is_covered(self):
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh')) as f:
+            s = f.read()
+        join = s.index('\nt5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf\n')
+        for before in ('\n# --- Wi-Fi guard', '\necho "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat\n'):
+            self.assertLess(s.index(before), join + 1, before)
+        self.assertLess(join, s.index('\nrm -f /run/techo5/keeper-beat\n'))
+
+    def keeper(self, setup):
+        return self.run_it(r"""
+            END=2500
+            t5_wifi_joined() { return 1; }; t5_ip() { :; }; t5_ipv6_only() { return 1; }
+            t5_wifi_up() { :; }; pidof() { return 1; }; killall() { :; }
+            %s
+            . /t/keeper.sh
+            echo "beat=$(cat /run/techo5/keeper-beat) now=$(now)"
+            cat /t/reboots 2>/dev/null; true
+        """ % setup)
+
+    def test_the_keeper_reboots_as_before(self):
+        self.assertIn('reboot  at 1900\n', self.keeper(':'))
+
+    def test_a_reboot_that_stalls_leaves_the_beat_to_age(self):
+        out = self.keeper('reboot() { echo asked >> /t/reboots; }')
+        self.assertIn('beat=1840 now=2500\n', out)  # the round that asked was its last
+
 class WatchdogHandover(unittest.TestCase):
     """techo5-run and techo5-lib.sh's t5_wdog_*: on the 6.18 roots (WATCHDOG_HANDOVER=1) busybox's watchdog
     daemon is stopped right before the daemon is exec'd and comes back whenever nobody holds the device. The

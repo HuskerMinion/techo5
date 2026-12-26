@@ -761,6 +761,9 @@ t5_wifi_reset() {
 	log "wifi: no wlan0; the chip powered off and on (reset $((tries + 1))), its card back after ${n}s"
 }
 
+# t5_wifi_guarded: whether this board's Wi-Fi can leave the kernel stuck: the boards t5_wifi_reset runs on.
+t5_wifi_guarded() { [ -n "${WIFI_SDIO_HOST:-}" ] && [ -e "$WIFI_SDIO_HOST" ] && [ "${WIFI_MODULE:-}" != builtin ]; }
+
 # t5_ip: the current IPv4 address on wlan0, empty if none.
 t5_ip() { ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }
 
