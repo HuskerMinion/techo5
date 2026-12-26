@@ -80,7 +80,7 @@ class Rook618(unittest.TestCase):
         # boot.sh's builtin paths exist for both
         tl = (LINUX / "techo5-lib.sh").read_text()
         self.assertIn('if [ "$mod" = builtin ]; then', tl)
-        self.assertIn('[ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]', tl)
+        self.assertIn('[ "$mod" = builtin ] || [ -d "${T5_SYS_BT:-/sys/class/bluetooth}/hci0" ]', tl)
 
     def test_mdev(self):
         base = (LINUX / "rootfs/etc/mdev.conf").read_text()
