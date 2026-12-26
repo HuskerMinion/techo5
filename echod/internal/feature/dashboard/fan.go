@@ -54,6 +54,26 @@ func (f *Feature) FanNow(entity string) (FanNow, bool) {
 	return fanNow(e), true
 }
 
+// VacuumState is a vacuum's last state and attributes on the drawn page, for the vacuum sheet.
+func (f *Feature) VacuumState(entity string) (string, map[string]any, bool) {
+	if !strings.HasPrefix(entity, "vacuum.") {
+		return "", nil, false
+	}
+	f.mu.Lock()
+	s := f.drawn
+	f.mu.Unlock()
+	if s == nil {
+		return "", nil, false
+	}
+	s.mu.Lock()
+	e, ok := s.states[entity]
+	s.mu.Unlock()
+	if !ok {
+		return "", nil, false
+	}
+	return e.State, e.Attrs, true
+}
+
 // FanOf is a fan read from a state and attributes that came from elsewhere than the drawn page: a tile
 // of the Tessera page, whose sheet is this one.
 func FanOf(entity, state string, attrs map[string]any) FanNow {

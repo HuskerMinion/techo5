@@ -201,6 +201,9 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.
+- **Tap a vacuum** whose card sets no tap of its own: on the Show (a long press too), for a sheet
+  with start or pause, return to dock, spot clean, locate, and its suction speeds when it has them. A
+  vacuum tile whose card sets a tap of its own keeps it and opens no sheet.
 - **Long press** (Show only; on the Spot a long press is the ring menu):
   - on a light that has whites or colors, for a sheet of them. The light follows your finger.
   - on a fan, for a sheet with an on/off switch, its speed (a slider, in the steps the fan takes), its
