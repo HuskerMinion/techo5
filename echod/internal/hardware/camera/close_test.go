@@ -77,9 +77,11 @@ func TestCloseGivesUpOnAStuckSensor(t *testing.T) {
 		close(stopped)
 	})
 	defer close(let)
-	if _, err := c.Acquire(); err != nil {
+	release, err := c.Acquire()
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer release() // the count of live users outlives the test
 	began := time.Now()
 	c.Close(50 * time.Millisecond)
 	if took := time.Since(began); took < 50*time.Millisecond || took > 5*time.Second {
