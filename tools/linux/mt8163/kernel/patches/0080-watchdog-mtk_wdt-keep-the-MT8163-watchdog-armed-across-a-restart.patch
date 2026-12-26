@@ -9,11 +9,16 @@ power is pulled.
 
 On mediatek,mt8163-wdt, take that over in the driver. On a restart, arm
 the watchdog for its 31 s with no IRQ stage, whether or not anyone had it
-open, and from then on write nothing from the watchdog ops (ping, stop, start,
-set timeout and pretimeout): userspace (the daemon, or
-busybox's watchdog) and the core's kworker still run while devices shut
-down. A good restart resets through the restart handler long before the
-31 s. Halt and power-off stop the watchdog as before.
+open. A good restart resets through the restart handler long before the
+31 s. Halt and power-off stop the watchdog.
+
+Userspace (the daemon, or busybox's watchdog) and the core's kworker still
+run while devices shut down. So the same notifier latches, under the lock
+that covers its own register writes, and from then on the watchdog ops
+(ping, stop, start, set timeout and pretimeout) write nothing: a restart
+stays armed and unfed, and after a halt or power-off an open of
+/dev/watchdog cannot enable it again.
+
 watchdog.stop_on_reboot=1 on the command line gives the old behavior.
 
 A hang before the reboot() call (init's shutdown script, sync) is not
@@ -37,8 +42,8 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	struct reset_controller_dev rcdev;
  	bool disable_wdt_extrst;
  	bool reset_by_toprgu;
-+	/* Armed for a restart: the watchdog ops write nothing any more */
-+	bool restart_armed;
++	/* Restart, halt or power-off: the watchdog ops write nothing any more */
++	bool going_down;
 +	spinlock_t wdt_lock;
 +	struct notifier_block reboot_nb;
  	bool has_swsysrst_en;
@@ -67,7 +72,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
 -	iowrite32(WDT_RST_RELOAD, wdt_base + WDT_RST);
 +	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
-+	if (!mtk_wdt->restart_armed)
++	if (!mtk_wdt->going_down)
 +		iowrite32(WDT_RST_RELOAD, wdt_base + WDT_RST);
 +	spin_unlock_irqrestore(&mtk_wdt->wdt_lock, flags);
  
@@ -76,7 +81,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
 -static int mtk_wdt_set_timeout(struct watchdog_device *wdt_dev,
 -				unsigned int timeout)
-+/* wdt_lock held, or in probe; not once armed for a restart */
++/* wdt_lock held, and going_down not set */
 +static void mtk_wdt_set_timeout_locked(struct watchdog_device *wdt_dev,
 +				       unsigned int timeout)
  {
@@ -97,7 +102,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	unsigned long flags;
 +
 +	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
-+	if (!mtk_wdt->restart_armed)
++	if (!mtk_wdt->going_down)
 +		mtk_wdt_set_timeout_locked(wdt_dev, timeout);
 +	spin_unlock_irqrestore(&mtk_wdt->wdt_lock, flags);
  
@@ -115,7 +120,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 -	reg |= WDT_MODE_KEY;
 -	iowrite32(reg, wdt_base + WDT_MODE);
 +	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
-+	if (!mtk_wdt->restart_armed) {
++	if (!mtk_wdt->going_down) {
 +		reg = readl(wdt_base + WDT_MODE);
 +		reg &= ~WDT_MODE_EN;
 +		reg |= WDT_MODE_KEY;
@@ -136,14 +141,14 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 -	if (ret < 0)
 -		return ret;
 +	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
-+	if (mtk_wdt->restart_armed)
++	if (mtk_wdt->going_down)
 +		goto out;
 +
 +	mtk_wdt_set_timeout_locked(wdt_dev, wdt_dev->timeout);
  
  	reg = ioread32(wdt_base + WDT_MODE);
  	if (wdt_dev->pretimeout)
-@@ -361,16 +392,69 @@
+@@ -361,16 +392,72 @@
  		reg |= WDT_MODE_CNT_SEL;
  	reg |= (WDT_MODE_EN | WDT_MODE_KEY);
  	iowrite32(reg, wdt_base + WDT_MODE);
@@ -156,7 +161,8 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +/*
 + * In place of watchdog_stop_on_reboot(): a restart leaves the watchdog running
 + * with nobody to feed it, so one that hangs (device_shutdown) ends in a reset.
-+ * Halt and power-off still stop it: a unit that is off stays off.
++ * Halt and power-off still stop it: a unit that is off stays off. Either way
++ * userspace is still running, so no watchdog op may undo this afterwards.
 + */
 +static int mtk_wdt_reboot_notify(struct notifier_block *nb,
 +				 unsigned long code, void *unused)
@@ -172,28 +178,30 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	if (test_bit(WDOG_STOP_ON_REBOOT, &wdt_dev->status))
 +		return NOTIFY_DONE;
 +
-+	if (code != SYS_RESTART) {
-+		mtk_wdt_stop(wdt_dev);
-+		return NOTIFY_DONE;
-+	}
-+
 +	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
-+	mtk_wdt->restart_armed = true;
-+	writel(WDT_LENGTH_TIMEOUT(WDT_MAX_TIMEOUT << 6) | WDT_LENGTH_KEY,
-+	       wdt_base + WDT_LENGTH);
-+	writel(WDT_RST_RELOAD, wdt_base + WDT_RST);
-+	/* no IRQ and no second period: the first expiry resets */
++	mtk_wdt->going_down = true;
 +	reg = readl(wdt_base + WDT_MODE);
-+	reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
-+	if (mtk_wdt->disable_wdt_extrst)
-+		reg &= ~WDT_MODE_EXRST_EN;
-+	if (mtk_wdt->reset_by_toprgu)
-+		reg |= WDT_MODE_CNT_SEL;
-+	writel(reg | WDT_MODE_EN | WDT_MODE_KEY, wdt_base + WDT_MODE);
++	if (code == SYS_RESTART) {
++		writel(WDT_LENGTH_TIMEOUT(WDT_MAX_TIMEOUT << 6) | WDT_LENGTH_KEY,
++		       wdt_base + WDT_LENGTH);
++		writel(WDT_RST_RELOAD, wdt_base + WDT_RST);
++		/* no IRQ and no second period: the first expiry resets */
++		reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
++		if (mtk_wdt->disable_wdt_extrst)
++			reg &= ~WDT_MODE_EXRST_EN;
++		if (mtk_wdt->reset_by_toprgu)
++			reg |= WDT_MODE_CNT_SEL;
++		reg |= WDT_MODE_EN;
++	} else {
++		reg &= ~WDT_MODE_EN;
++	}
++	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
 +	spin_unlock_irqrestore(&mtk_wdt->wdt_lock, flags);
 +
-+	dev_info(wdt_dev->parent, "watchdog armed for the restart (%u s)\n",
-+		 WDT_MAX_TIMEOUT);
++	if (code == SYS_RESTART)
++		dev_info(wdt_dev->parent,
++			 "watchdog armed for the restart (%u s)\n",
++			 WDT_MAX_TIMEOUT);
 +
 +	return NOTIFY_DONE;
 +}
@@ -208,13 +216,13 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
 +	u32 reg;
 +
 +	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
-+	if (mtk_wdt->restart_armed)
++	if (mtk_wdt->going_down)
 +		goto out;
 +	reg = ioread32(wdt_base + WDT_MODE);
  
  	if (timeout && !wdd->pretimeout) {
  		wdd->pretimeout = wdd->timeout / 2;
-@@ -379,13 +463,17 @@
+@@ -379,13 +466,17 @@
  		wdd->pretimeout = 0;
  		reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
  	} else {
@@ -234,7 +242,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  }
  
  static irqreturn_t mtk_wdt_isr(int irq, void *arg)
-@@ -434,6 +522,8 @@
+@@ -434,6 +525,8 @@
  		return -ENOMEM;
  
  	platform_set_drvdata(pdev, mtk_wdt);
@@ -243,7 +251,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	mtk_wdt->wdt_base = devm_platform_ioremap_resource(pdev, 0);
  	if (IS_ERR(mtk_wdt->wdt_base))
-@@ -475,15 +565,24 @@
+@@ -475,15 +568,24 @@
  
  	mtk_wdt_init(&mtk_wdt->wdt_dev);
  

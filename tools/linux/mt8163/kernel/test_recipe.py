@@ -338,16 +338,30 @@ def test_patches(ktree: Path) -> Path:
         assert "reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);" in adopt
         assert "writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);" in adopt
 
-        # 0080: a restart arms TOPRGU and nothing feeds or stops it after that; halt and power-off stop it
+        # 0080: a restart arms TOPRGU and nothing feeds or stops it after that; halt and power-off stop it,
+        # and nothing enables it again. One latch, set in the same wdt_lock section as the notifier's writes.
         notify = c_function(mtk_wdt, "mtk_wdt_reboot_notify")
-        assert "if (code != SYS_RESTART) {\n\t\tmtk_wdt_stop(wdt_dev);" in notify
-        assert notify.index("restart_armed = true;") < notify.index("WDT_MODE_EN | WDT_MODE_KEY")
-        # every op that writes WDT_RST, WDT_LENGTH or WDT_MODE checks restart_armed under wdt_lock
+        assert notify.count("spin_lock_irqsave(&mtk_wdt->wdt_lock") == notify.count("spin_unlock_irqrestore(") == 1
+        assert not re.search(r"\bmtk_wdt_(ping|stop|set_timeout|start)\(", notify), "0080: the notifier takes wdt_lock itself"
+        locked = notify.split("spin_lock_irqsave(", 1)[1].split("spin_unlock_irqrestore(", 1)[0]
+        assert locked.index("mtk_wdt->going_down = true;") < locked.index("writel(")
+        assert "return" not in locked and notify.count("writel(") == locked.count("writel(") == 3
+        armed_path, off_path = locked.split("if (code == SYS_RESTART) {", 1)[1].split("} else {", 1)
+        assert "reg |= WDT_MODE_EN;" in armed_path and "WDT_LENGTH_TIMEOUT(WDT_MAX_TIMEOUT << 6)" in armed_path
+        assert "reg &= ~WDT_MODE_EN;" in off_path and "writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);" in off_path
+        # the restart handler stays lockless: it runs with the other CPUs stopped
+        restart = c_function(mtk_wdt, "mtk_wdt_restart")
+        assert "wdt_lock" not in restart and "going_down" not in restart
+        # the device tree flags are read before anything can start the watchdog (0005 moves them up)
+        probe = c_function(mtk_wdt, "mtk_wdt_probe")
+        for flag in ('"mediatek,disable-extrst"', '"mediatek,reset-by-toprgu"'):
+            assert probe.index(flag) < probe.index("mtk_wdt_init("), flag
+        # every op that writes WDT_RST, WDT_LENGTH or WDT_MODE checks going_down under wdt_lock
         for name in ("mtk_wdt_ping", "mtk_wdt_stop", "mtk_wdt_set_timeout", "mtk_wdt_start", "mtk_wdt_set_pretimeout"):
             # 0005 declares mtk_wdt_start ahead of mtk_wdt_init: take the definition
             body = c_function(mtk_wdt.replace(f"static int {name}(struct watchdog_device *wdt_dev);", ""), name)
             lock = body.index("spin_lock_irqsave(&mtk_wdt->wdt_lock")
-            armed = body.index("mtk_wdt->restart_armed)")
+            armed = body.index("mtk_wdt->going_down)")
             assert lock < armed < body.index("spin_unlock_irqrestore("), name
             assert not re.search(r"\bmtk_wdt_(ping|stop|set_timeout|start)\(", body.split("{", 1)[1]), f"{name}: takes wdt_lock twice"
         helper = c_function(mtk_wdt, "mtk_wdt_set_timeout_locked")
