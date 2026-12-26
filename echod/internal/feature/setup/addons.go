@@ -255,19 +255,8 @@ func addonsSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, note)
 	}
 
-	if j, on := f.Busy(); on {
-		key := addonsBusyWords[j.What]
-		if key == "" {
-			key = "web_addons_busy_working_on_s"
-		}
-		fmt.Fprintf(w, `<div class="banner">%s`, trf(key, `<strong>`+html.EscapeString(j.ID)+` `+html.EscapeString(j.Version)+`</strong>`))
-		if j.What == "downloading" {
-			fmt.Fprintf(w, `: %d%%`, int(j.At*100))
-		}
-		if j.What == "trying" {
-			fmt.Fprintf(w, `: %s`, tr("web_addons_busy_trying_why"))
-		}
-		fmt.Fprint(w, `.</div><script>setTimeout(()=>location.reload(),3000)</script>`)
+	if line, on := addonsProgress(); on {
+		fmt.Fprintf(w, `<div class="banner" id="addonsat">%s</div>%s`, line, progressPoll("addonsat", "addons"))
 	} else if p := f.LastProblem(); p != "" {
 		fmt.Fprintf(w, `<div class="banner bad">%s</div>`, trf("web_addons_last_change_failed_s", html.EscapeString(strings.TrimPrefix(p, "addons: "))))
 	}

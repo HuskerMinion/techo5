@@ -22,12 +22,9 @@ func updatesSection(w http.ResponseWriter, token string) {
 	installing, _ := fw.Installing()
 	sectionOpen(w, "updates", tr("web_updates_title"), updatesSummary(layout.Version, fw.Offered(), installing, fw.AutoInstall())...)
 	fmt.Fprintf(w, `<p style="margin:0">%s`, trf("web_updates_running_s", html.EscapeString(layout.Version)))
-	if on, at := fw.Installing(); on {
-		fmt.Fprintf(w, ` %s</p>
-		 <p class="note">%s</p>
-		 <script>setTimeout(()=>location.reload(),3000)</script>`,
-			trf("web_updates_installing_s_s", html.EscapeString(fw.Offered()), fmt.Sprintf(`<span id="upat">%d%%</span>`, int(at*100))),
-			tr("web_updates_installing_note"))
+	if line, on := updateProgress(); on {
+		fmt.Fprintf(w, ` <span id="updateat">%s</span></p>
+		 <p class="note">%s</p>%s`, line, tr("web_updates_installing_note"), progressPoll("updateat", "update"))
 		sectionClose(w)
 		return
 	}
