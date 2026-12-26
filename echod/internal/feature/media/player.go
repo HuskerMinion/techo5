@@ -971,6 +971,8 @@ func (p *Player) command(c esphome.MediaCommand) {
 		// playing, as an automation stopping every speaker does, is not somebody stopping the music a page
 		// is waiting for.
 		if p.somethingToStop() {
+			// Said, because nothing else tells it from the music ending on its own (techo5-dot#120).
+			slog.Info("media player: stopped by the home automation it is connected to")
 			p.stops.Add(1)
 		}
 		if _, _, _, held := p.Held(); p.remoteIsTheTrack() || held {
