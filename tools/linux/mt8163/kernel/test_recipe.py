@@ -238,12 +238,12 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 98, (
-        "Expected 98 MT8163 patches (79 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+    assert len(patches) == 99, (
+        "Expected 99 MT8163 patches (80 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
         f"diagnostic build, 0130..0135 for checkers, 0136 and 0137 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
-    shared = [f"{n:04}" for n in range(1, 80) if n != 42] + ["0100"]
+    shared = [f"{n:04}" for n in range(1, 81) if n != 42] + ["0100"]
     assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
@@ -337,6 +337,14 @@ def test_patches(ktree: Path) -> Path:
         assert "wdt_dev->pretimeout" in adopt
         assert "reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);" in adopt
         assert "writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);" in adopt
+
+        # 0080: a restart arms TOPRGU and nothing feeds or stops it after that; halt and power-off stop it
+        notify = c_function(mtk_wdt, "mtk_wdt_reboot_notify")
+        assert "if (code != SYS_RESTART) {\n\t\tmtk_wdt_stop(wdt_dev);" in notify
+        assert notify.index("restart_armed = true;") < notify.index("WDT_MODE_EN | WDT_MODE_KEY")
+        for name in ("mtk_wdt_ping", "mtk_wdt_stop"):
+            assert "if (!mtk_wdt->restart_armed)" in c_function(mtk_wdt, name), name
+        assert ".keep_armed_on_restart = true," in mtk_wdt.split("mtk_wdt_data mt8163_data = {", 1)[1].split("};", 1)[0]
 
         # 0079: btmtksdio_close() waits for txrx_work without the SDIO host claim, which the work takes
         bt = (tmp_dir / "drivers/bluetooth/btmtksdio.c").read_text()
