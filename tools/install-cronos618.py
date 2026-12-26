@@ -449,9 +449,10 @@ def unfit_parts(t, members, parts, holds):
 # refused without any of them.
 CHECKERS_PANEL = 'st7701s_wsvga_dsi_vdo_checkers_st_'
 CHECKERS_HARDWARE = (
-    # The tested unit is a dvt with the kd_hsd glass. A part is tested only once it has worked there on 6.18.
-    Part('panel', 'screen', lcm_name, dict({CHECKERS_PANEL + g: BUILT for g in ('inx', 'kd_ctp', 'kd_inx', 'protokd', 'truly')},
-                                           **{CHECKERS_PANEL + 'kd_hsd': TESTED}), 'panel'),
+    # The bench unit is a dvt with the kd_hsd glass. A part is tested once it has worked on a real unit on 6.18:
+    # there, or in a hardware report (the inx glass: #1270).
+    Part('panel', 'screen', lcm_name, dict({CHECKERS_PANEL + g: BUILT for g in ('kd_ctp', 'kd_inx', 'protokd', 'truly')},
+                                           **{CHECKERS_PANEL + g: TESTED for g in ('inx', 'kd_hsd')}), 'panel'),
     Part('revision', 'board revision', board_revision,
          {'dvt': TESTED, 'pvt': BUILT, 'evt': BUILT, 'hvt': BUILT, 'proto': BUILT}, 'revision'),
     CPU_SUPPLY,
