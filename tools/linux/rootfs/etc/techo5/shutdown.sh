@@ -25,6 +25,12 @@ if [ -n "$pid" ]; then
 	kill -TERM $pid
 	n=0; while [ $n -lt 10 ] && pidof techo5 >/dev/null; do sleep 1; n=$((n+1)); done
 fi
+# With the Wi-Fi driver stuck or broken the kernel's own restart can stall for good, after everything here
+# is gone (t5_wifi_hard_restart). The daemon is stopped by now.
+if [ -e /run/techo5/wifi-guard ]; then
+	. /lib/techo5-lib.sh
+	t5_wifi_sick && t5_wifi_hard_restart "a restart was asked with the Wi-Fi driver stuck or broken"
+fi
 killall dropbear ntpd udhcpc wpa_supplicant fbprobe 2>/dev/null
 cp /run/boot.log /data/techo5-linux/boot.log 2>/dev/null
 sync

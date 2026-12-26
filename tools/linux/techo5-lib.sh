@@ -753,12 +753,63 @@ t5_wifi_reset() {
 	dmesg > "$d/$(printf %05d $n)-$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null).txt" 2>/dev/null
 	ls -1 $d/[0-9][0-9][0-9][0-9][0-9]-* 2>/dev/null | sort -r | tail -n +6 | while read -r f; do rm -f "$f"; done
 	m=$(basename "$1" .ko | tr - _)
+	# Any of these can stick in the kernel for good: the mark says so to shutdown.sh (t5_wifi_sick),
+	# and boot.sh's Wi-Fi guard keeps the deadline.
+	: > /run/techo5/wifi-resetting
 	grep -q "^$m " /proc/modules && rmmod "$m" 2>/dev/null
 	[ -e "$h" ] && echo "${h##*/}" > "${h%/*}/unbind"
 	sleep 2
 	echo "${h##*/}" > "${h%/*}/bind"
 	n=0; while [ $n -lt 20 ] && [ -z "$(ls /sys/bus/sdio/devices 2>/dev/null)" ]; do sleep 1; n=$((n+1)); done
+	rm -f /run/techo5/wifi-resetting
 	log "wifi: no wlan0; the chip powered off and on (reset $((tries + 1))), its card back after ${n}s"
+}
+
+# t5_wifi_guarded: whether this board's Wi-Fi can leave the kernel stuck: the boards t5_wifi_reset runs on.
+t5_wifi_guarded() { [ -n "${WIFI_SDIO_HOST:-}" ] && [ -e "$WIFI_SDIO_HOST" ] && [ "${WIFI_MODULE:-}" != builtin ]; }
+
+# t5_wifi_sick: on a guarded board (boot.sh leaves wifi-guard), a chip reset that has not come back, or a
+# driver that is loaded with its wlan0 gone. A reboot can then stall for good. T5_SYS is for the tests.
+t5_wifi_sick() {
+	_t5_r=$(t5_tmp)
+	[ -e "$_t5_r/wifi-guard" ] || return 1
+	[ -e "$_t5_r/wifi-resetting" ] && return 0
+	[ -d "${T5_SYS:-/sys}/module/mt76x8_wlan" ] && [ ! -e "${T5_SYS:-/sys}/class/net/wlan0" ]
+}
+
+# t5_wifi_hard_restart <why>: restart without the kernel's shutdown, by leaving the hardware watchdog
+# unfed. reboot, also with -f, is no use on a stuck driver: the kernel stops the watchdog first
+# (mtk_wdt, watchdog_stop_on_reboot) and then waits in device_shutdown for the stuck device's lock.
+# Magic SysRq is not built in. So whoever feeds the watchdog (the daemon, or busybox's) is stopped where
+# it is, not ended: an end with the magic close would stop the watchdog. With no holder it is opened here
+# and never fed. Nothing here waits on the driver or on sync. Returns 1 if the unit is still up after.
+t5_wifi_hard_restart() {
+	_t5_d=${T5_LOGDIR:-/data/techo5-linux}
+	_t5_w=${T5_WDOG_DEV:-/dev/watchdog}
+	log "wifi: $1; restarting by the hardware watchdog"
+	_t5_f=$_t5_d/wifi-restart.log
+	{ tail -n 19 "$_t5_f" 2>/dev/null
+		echo "boot $(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null) up $(cut -d. -f1 /proc/uptime)s: $1"
+	} > "$_t5_f.new" && mv -f "$_t5_f.new" "$_t5_f"
+	mkdir -p "$_t5_d/wifi-fail"
+	dmesg 2>/dev/null | tail -n 400 > "$_t5_d/wifi-fail/stuck.txt"
+	sync &
+	sleep 10
+	if [ ! -e "$_t5_w" ]; then
+		reboot -n -f
+		return 1
+	fi
+	_t5_p=$(t5_wdog_holders)
+	if [ -n "$_t5_p" ]; then
+		kill -STOP $_t5_p
+	else
+		( exec 3>"$_t5_w"; exec sleep 100 ) </dev/null >/dev/null 2>&1 &
+	fi
+	# 31 s from busybox's feed; up to 60 s from the daemon's, which asks for that long.
+	sleep 90
+	log "wifi: the watchdog did not restart the unit"
+	[ -z "$_t5_p" ] || kill -CONT $_t5_p
+	return 1
 }
 
 # t5_ip: the current IPv4 address on wlan0, empty if none.

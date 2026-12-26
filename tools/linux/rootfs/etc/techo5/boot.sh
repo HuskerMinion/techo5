@@ -347,6 +347,59 @@ fi
 # (usr/local/sbin/techo5-firewall).
 /usr/local/sbin/techo5-firewall > $LOGDIR/firewall.log 2>&1
 
+# --- Busy: what a reboot would cut off. The daemon says so in /run/techo5/busy (echod feature/busy): an
+# alarm or timer ringing, a voice request, a call, a sound, music, the wake light, or an alarm due
+# within 30 minutes. The network keeper, the Wi-Fi guard and the kernel loop below wait for it.
+# Not forever: after BUSY_LIMIT seconds of busy in a row only a ring, or an alarm or timer due within
+# the minute, still holds a reboot, so a unit that is never idle still gets its network, its update or its verdict.
+BUSY_LIMIT=${BUSY_LIMIT:-7200}
+# t5_busy WHO: whether a reboot now would cut something off; WHO names the caller in the log. The
+# marker names the daemon's pid and the uptime it was written at, and the daemon writes it again every
+# few seconds: one more than a minute old, or whose pid is not the daemon's (gone, or reused), says
+# nothing. busy_since is the caller's, kept across calls.
+t5_busy() {
+	bp=$(sed -n 's/^pid //p' /run/techo5/busy 2>/dev/null)
+	ba=$(sed -n 's/^at //p' /run/techo5/busy 2>/dev/null)
+	bt=$(cut -d. -f1 /proc/uptime)
+	case "$bp" in ""|*[!0-9]*) ba=-999;; esac
+	case "$ba" in ""|*[!0-9]*) ba=-999;; esac
+	if [ $((bt-ba)) -gt 60 ] || [ "$(cat "/proc/$bp/comm" 2>/dev/null)" != techo5 ]; then
+		busy_since=
+		return 1
+	fi
+	if [ -z "$busy_since" ]; then
+		busy_since=$bt
+		log "$1: waiting to reboot, the unit is busy: $(grep -vE '^(pid|at) ' /run/techo5/busy | xargs)"
+	fi
+	[ $((bt-busy_since)) -lt $BUSY_LIMIT ] && return 0
+	# past the limit, only what rings now or within the minute
+	grep -qxE 'ring|soon' /run/techo5/busy
+}
+
+# --- Wi-Fi guard: the keeper's 15 minutes, kept apart from it (boards t5_wifi_reset runs on). A chip
+# reset can stick in the kernel, where nothing ends the process that waits, and the keeper's own restart is
+# in that process's loop. So the keeper (and the boot's own join below) leaves the uptime in keeper-beat,
+# and this restarts a unit whose beat is 15 minutes old, under the keeper's rules. It reads files in /run,
+# /proc and /data only, never the network or the driver.
+(
+	t5_wifi_guarded || exit 0
+	busy_since=
+	while true; do
+		sleep 60
+		read -r beat 2>/dev/null < /run/techo5/keeper-beat || continue
+		now=$(cut -d. -f1 /proc/uptime)
+		[ $((now-beat)) -ge 900 ] || { busy_since=; continue; }
+		[ -e /run/techo5/wifi-setup ] && continue
+		[ -e /run/techo5/wifi-quiet ] && continue
+		t5_wifi_reloading && continue
+		grep -q '^network={' $LOGDIR/wpa_supplicant.conf 2>/dev/null || continue
+		[ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null && continue
+		t5_busy guard && continue
+		echo recovery > $LOGDIR/restart-reason
+		t5_wifi_hard_restart "the network keeper has been stuck for $(((now-beat)/60)) min"
+	done
+) &
+
 # --- Network. Credentials: the file on userdata, first written from Android's saved network.
 t5_wifi_conf $LOGDIR/wpa_supplicant.conf
 export UDHCPC_SCRIPT=/etc/techo5/udhcpc.sh
@@ -391,9 +444,14 @@ t5_wifi_p2p_off "$WIFI_MODULE"
 # The full 60 and 30 kept the logo up for a minute and a half when the router gave no lease at all.
 # On a network that gives no IPv4 address at all but where the device has its own IPv6 address and
 # route, the lease wait ends after 5 s (T5_V6_EARLY, t5_lease_wait, #1063): only here, at boot.
+# The Wi-Fi guard's deadline holds for this join as well, and shutdown.sh knows the board by wifi-guard.
+t5_wifi_guarded && : > /run/techo5/wifi-guard
+cut -d. -f1 /proc/uptime > /run/techo5/keeper-beat
 WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
 unset WIFI_WAIT WIFI_LEASE_WAIT T5_V6_EARLY
+# No beat until the keeper starts: what comes between is not Wi-Fi's.
+rm -f /run/techo5/keeper-beat
 # The sign-in hotspot is offered on such a unit only once the driver has said it took the setting, its
 # own "key = value" line as it loads, never on the file alone (feature/portal, here_spot.go).
 if [ -n "${WIFI_DRIVER_CONF:-}" ] && dmesg | grep -qF "${WIFI_DRIVER_CONF%%=*} = ${WIFI_DRIVER_CONF#*=}"; then
@@ -413,41 +471,14 @@ fi
 # --- Bluetooth (only on a kernel that has it; see t5_bt_up).
 t5_bt_up "$BT_MODULE" /var/log
 
-# --- Busy: what a reboot would cut off. The daemon says so in /run/techo5/busy (echod feature/busy): an
-# alarm or timer ringing, a voice request, a call, a sound, music, the wake light, or an alarm due
-# within 30 minutes. The network keeper and the kernel loop below wait for it. Not forever: after
-# BUSY_LIMIT seconds of busy in a row only a ring, or an alarm or timer due within the minute, still
-# holds a reboot, so a unit that is never idle still gets its network, its update or its verdict.
-BUSY_LIMIT=${BUSY_LIMIT:-7200}
-# t5_busy WHO: whether a reboot now would cut something off; WHO names the caller in the log. The
-# marker names the daemon's pid and the uptime it was written at, and the daemon writes it again every
-# few seconds: one more than a minute old, or whose pid is not the daemon's (gone, or reused), says
-# nothing. busy_since is the caller's, kept across calls.
-t5_busy() {
-	bp=$(sed -n 's/^pid //p' /run/techo5/busy 2>/dev/null)
-	ba=$(sed -n 's/^at //p' /run/techo5/busy 2>/dev/null)
-	bt=$(cut -d. -f1 /proc/uptime)
-	case "$bp" in ""|*[!0-9]*) ba=-999;; esac
-	case "$ba" in ""|*[!0-9]*) ba=-999;; esac
-	if [ $((bt-ba)) -gt 60 ] || [ "$(cat "/proc/$bp/comm" 2>/dev/null)" != techo5 ]; then
-		busy_since=
-		return 1
-	fi
-	if [ -z "$busy_since" ]; then
-		busy_since=$bt
-		log "$1: waiting to reboot, the unit is busy: $(grep -vE '^(pid|at) ' /run/techo5/busy | xargs)"
-	fi
-	[ $((bt-busy_since)) -lt $BUSY_LIMIT ] && return 0
-	# past the limit, only what rings now or within the minute
-	grep -qxE 'ring|soon' /run/techo5/busy
-}
-
 # --- Network keeper: bring Wi-Fi back if it is gone, and reboot after 15 minutes
 # without an address — an unattended unit must never sit unreachable. While the unit is busy
 # (t5_busy) that reboot waits, and Wi-Fi is tried again every minute as before.
 (
-	down=0; lost=0; v6only=; busy_since=
+	down=0; lost=0; v6only=; busy_since=; asked=
 	while true; do
+		# For the Wi-Fi guard. No more once a reboot was asked for: one that stalls is its to end.
+		[ -n "$asked" ] || cut -d. -f1 /proc/uptime > /run/techo5/keeper-beat
 		sleep 60
 		# Someone is choosing a network on the screen: not a fault, no reboot.
 		[ -e /run/techo5/wifi-setup ] && { down=0; lost=0; continue; }
@@ -532,8 +563,13 @@ t5_busy() {
 			elif ! t5_busy network; then
 				log "network: rebooting"
 				echo recovery > $LOGDIR/restart-reason
-				sync
-				reboot
+				if t5_wifi_sick; then
+					t5_wifi_hard_restart "no network for $down min and the Wi-Fi driver is broken"
+				else
+					asked=1
+					sync
+					reboot
+				fi
 			fi
 		fi
 		killall udhcpc wpa_supplicant 2>/dev/null

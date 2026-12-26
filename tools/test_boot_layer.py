@@ -1412,6 +1412,201 @@ exec sleep 600
 """
 
 
+class WifiGuard(unittest.TestCase):
+    """boot.sh's Wi-Fi guard and techo5-lib.sh's t5_wifi_sick and t5_wifi_hard_restart: a chip reset stuck in
+    the kernel. The stuck write is a FIFO nothing reads, standing in for the SDIO host's unbind. reboot, sync,
+    dmesg and rmmod are stand-ins, and the watchdog is a plain file."""
+
+    # A fake board and clock. Each sleep of 60 is a minute of the fake uptime, up to END.
+    BOARD = r"""
+        rm -rf /t /run/techo5; mkdir -p /t/proc/42 /t/drv/11250000.mmc /t/sys/module/mt76x8_wlan /run/techo5; cd /t
+        echo techo5 > /t/proc/42/comm; echo '1000.0 0.0' > /t/proc/uptime
+        printf 'network={\n}\n' > /t/wpa_supplicant.conf
+        mkfifo /t/drv/unbind; : > /t/drv/bind
+        LOGDIR=/t; T5_LOGDIR=/t; T5_RUN=/run/techo5; T5_SYS=/t/sys; T5_WDOG_DEV=/t/wd
+        WIFI_SDIO_HOST=/t/drv/11250000.mmc; WIFI_MODULE=/t/mt76x8_wlan.ko
+        . /src/techo5-lib.sh
+        log() { echo "$*" >> /t/log; }
+        reboot() { echo "reboot $*" >> /t/reboots; exit 0; }
+        sync() { :; }; dmesg() { echo 'made-up kernel log'; }; rmmod() { :; }
+        now() { cut -d. -f1 /t/proc/uptime; }
+        sleep() {
+            [ "$1" = 60 ] || return 0
+            t=$(($(now)+60)); [ $t -le ${END:-4000} ] || exit 0
+            echo "$t.0 0.0" > /t/proc/uptime
+        }
+        sed 's,/proc/,/t/proc/,g; s,/usr/local/sbin/techo5-net,/t/none,g' /src/boot.sh > /t/boot.sh
+        eval "$(sed -n '/^BUSY_LIMIT=/p; /^t5_busy() {/,/^}/p' /t/boot.sh)"
+        sed -n '/^# --- Wi-Fi guard/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/guard.sh
+        sed -n '/^# --- Network keeper/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/keeper.sh
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'shutdown.sh'), 'rb') as f:
+            put('/src/shutdown.sh', f.read().replace(b'\r\n', b'\n'))
+
+    def run_it(self, script):
+        rc, out = sh(self.BOARD + script)
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def test_a_reset_stuck_in_the_kernel_is_still_restarted(self):
+        out = self.run_it(r"""
+            t5_wifi_joined() { return 1; }; t5_ip() { :; }; t5_ipv6_only() { return 1; }
+            t5_wifi_up() { t5_wifi_reset "$1"; }; pidof() { return 1; }; killall() { :; }
+            . /t/keeper.sh >/dev/null 2>&1 &
+            k=$!
+            n=0; while [ ! -e /run/techo5/wifi-resetting ] && [ $n -lt 50 ]; do /bin/sleep 0.1; n=$((n+1)); done
+            /bin/sleep 0.3
+            echo "stuck_at=$(now) beat=$(cat /run/techo5/keeper-beat)"
+            t5_wifi_hard_restart() { echo "hard $(now) $*" >> /t/hard; exit 0; }
+            [ -s /t/guard.sh ] && . /t/guard.sh
+            echo "keeper_alive=$(kill -0 $k && echo 1)"
+            cat /t/hard /t/reboots /t/restart-reason
+            kill -9 $k
+        """)
+        self.assertIn('stuck_at=1060 beat=1000\n', out)
+        self.assertIn('keeper_alive=1\n', out)
+        self.assertIn('hard 1900 the network keeper has been stuck for 15 min\n', out)
+        self.assertIn('recovery\n', out)
+        self.assertNotIn('reboot ', out)
+
+    def guard(self, setup, beat='echo 1000 > /run/techo5/keeper-beat'):
+        return self.run_it(r"""
+            t5_wifi_hard_restart() { echo "hard $(now)" >> /t/hard; exit 0; }
+            %s
+            %s
+            . /t/guard.sh
+            cat /t/hard 2>/dev/null; true
+        """ % (beat, setup))
+
+    def test_the_keepers_rules_hold(self):
+        self.assertEqual(self.guard(':'), 'hard 1900\n')
+        for why, setup in (
+                ('a network is being chosen', ': > /run/techo5/wifi-setup'),
+                ('quiet hours', ': > /run/techo5/wifi-quiet'),
+                ('no saved network', ': > /t/wpa_supplicant.conf'),
+                ('a driver reload', 'mkdir /run/techo5/wifi-reload.lock; '
+                                    'echo "$$ $(cut -d. -f1 /proc/uptime)" > /run/techo5/wifi-reload.lock/owner'),
+                ('a ringing alarm', 't5_busy() { return 0; }'),
+                ('a kernel on trial', 'KERNEL_UPDATE=1; grep() { case "$*" in *kernel/state*) return 0;; esac; '
+                                      'command grep "$@"; }')):
+            self.assertEqual(self.guard(setup), '', why)
+
+    def test_busy_is_the_daemons_marker(self):
+        busy = ('sleep() { t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; echo "$t.0 0.0" > /t/proc/uptime; '
+                '[ $t -ge 2500 ] || printf "pid 42\\nat %s\\nring\\n" $t > /run/techo5/busy; }')
+        self.assertEqual(self.guard(busy), 'hard 2560\n')
+
+    def test_no_beat_a_fresh_beat_or_another_board(self):
+        self.assertEqual(self.guard(':', beat=':'), '')
+        self.assertEqual(self.guard('sleep() { t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
+                                    'echo "$t.0 0.0" > /t/proc/uptime; echo $t > /run/techo5/keeper-beat; }'), '')
+        for other in ('WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin'):
+            self.assertEqual(self.guard(other), '', other)
+
+    def test_the_boots_own_join_is_covered(self):
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh')) as f:
+            s = f.read()
+        join = s.index('\nt5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf\n')
+        for before in ('\n# --- Wi-Fi guard', '\ncut -d. -f1 /proc/uptime > /run/techo5/keeper-beat\n'):
+            self.assertLess(s.index(before), join + 1, before)
+        self.assertLess(join, s.index('\nrm -f /run/techo5/keeper-beat\n'))
+
+    def keeper(self, setup):
+        return self.run_it(r"""
+            END=2500
+            t5_wifi_joined() { return 1; }; t5_ip() { :; }; t5_ipv6_only() { return 1; }
+            t5_wifi_up() { :; }; pidof() { return 1; }; killall() { :; }
+            t5_wifi_hard_restart() { echo "hard $(now)" >> /t/hard; exit 0; }
+            %s
+            . /t/keeper.sh
+            echo "beat=$(cat /run/techo5/keeper-beat) now=$(now)"
+            cat /t/hard /t/reboots 2>/dev/null; true
+        """ % setup)
+
+    def test_the_keeper_never_calls_reboot_with_the_driver_broken(self):
+        out = self.keeper(': > /run/techo5/wifi-guard')
+        self.assertIn('hard 1900\n', out)
+        self.assertNotIn('reboot', out)
+
+    def test_the_keeper_reboots_as_before_otherwise(self):
+        for why, setup in (('not a guarded board', ':'),
+                           ('wlan0 there', ': > /run/techo5/wifi-guard; mkdir -p /t/sys/class/net/wlan0')):
+            out = self.keeper(setup)
+            self.assertIn('reboot \n', out, why)
+            self.assertNotIn('hard', out, why)
+
+    def test_a_reboot_that_stalls_leaves_the_beat_to_age(self):
+        out = self.keeper('reboot() { echo asked >> /t/reboots; }')
+        self.assertIn('beat=1840 now=2500\n', out)  # the round that asked was its last
+
+    def hard(self, setup):
+        return self.run_it(r"""
+            state() { cut -d' ' -f3 /proc/$p/stat; }
+            sleep() {
+                [ "$1" = 90 ] || return 0
+                /bin/sleep 0.3
+                h=$(t5_wdog_holders); echo "holders=$(echo $h | wc -w) state=$([ -z "$p" ] || state)"
+                [ -n "$p" ] || kill $h
+            }
+            reboot() { echo "reboot $*"; }
+            p=
+            %s
+            t5_wifi_hard_restart 'made-up reason'; echo "rc=$?"
+            [ -z "$p" ] || { /bin/sleep 0.1; echo "after=$(state)"; kill -9 $p; }
+            cat /t/wifi-restart.log /t/wifi-fail/stuck.txt
+        """ % setup)
+
+    def test_the_watchdogs_feeder_is_stopped_where_it_is(self):
+        out = self.hard(': > /t/wd; /bin/sleep 30 3>/t/wd & p=$!; /bin/sleep 0.2')
+        self.assertIn('holders=1 state=T\n', out)
+        self.assertNotIn('reboot', out)
+        self.assertIn('rc=1\nafter=S\n', out)  # still up: the daemon goes on
+        self.assertRegex(out, r'boot \S* up \d+s: made-up reason\nmade-up kernel log\n')
+
+    def test_a_watchdog_nobody_holds_is_opened_and_not_fed(self):
+        out = self.hard(': > /t/wd')
+        self.assertIn('holders=1 state=\n', out)
+        self.assertNotIn('reboot', out)
+        self.assertEqual(sh('wc -c < /t/wd')[1].strip(), '0')
+
+    def test_without_a_watchdog_it_is_a_reboot_without_sync(self):
+        self.assertIn('reboot -n -f\n', self.hard(':'))
+
+    def test_the_log_stays_short(self):
+        out = self.hard('for i in $(seq 40); do echo old$i; done > /t/wifi-restart.log')
+        self.assertEqual(sh('wc -l < /t/wifi-restart.log')[1].strip(), '20', out)
+
+    def test_a_reset_that_comes_back_leaves_no_mark(self):
+        out = self.run_it(r"""
+            rm /t/drv/unbind; : > /t/drv/unbind
+            ls() { echo card; }
+            d=/data/techo5-linux; mkdir -p $d
+            t5_wifi_reset "$WIFI_MODULE"; echo "rc=$?"
+            [ ! -e /run/techo5/wifi-resetting ] && echo unmarked
+        """)
+        self.assertIn('rc=0\nunmarked\n', out)
+
+    def test_shutdown_goes_round_the_kernels_restart_when_the_driver_is_stuck(self):
+        for setup, hard in ((':', False),
+                            (': > /run/techo5/wifi-guard', True),
+                            (': > /run/techo5/wifi-guard; mkdir -p /t/sys/class/net/wlan0', False),
+                            (': > /run/techo5/wifi-guard; mkdir -p /t/sys/class/net/wlan0; '
+                             ': > /run/techo5/wifi-resetting', True),
+                            (': > /run/techo5/wifi-guard; rmdir /t/sys/module/mt76x8_wlan', False),
+                            (': > /run/techo5/wifi-resetting', False)):
+            out = self.run_it(r"""
+                t5_wifi_hard_restart() { echo HARD; }
+                %s
+                sed -n '/^if \[ -e \/run\/techo5\/wifi-guard \]/,/^fi/p' /src/shutdown.sh | grep -v '^\s*\. /lib' > /t/down.sh
+                [ -s /t/down.sh ] || echo NONE
+                . /t/down.sh; true
+            """ % setup)
+            self.assertEqual(out, 'HARD\n' if hard else '', setup)
+
+
 class WatchdogHandover(unittest.TestCase):
     """techo5-run and techo5-lib.sh's t5_wdog_*: on the 6.18 roots (WATCHDOG_HANDOVER=1) busybox's watchdog
     daemon is stopped right before the daemon is exec'd and comes back whenever nobody holds the device. The
