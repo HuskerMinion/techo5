@@ -62,6 +62,7 @@ class Base(show5.Base):
                              replace=replace, **kw)
 
     def inst(self, board=CROWN, **kw):
+        kw.setdefault('untested_parts', True)  # no part of this board is called tested yet
         return super().inst(board=board, **kw)
 
 

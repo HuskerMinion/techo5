@@ -490,8 +490,8 @@ class TrialSlot(unittest.TestCase):
     def test_build_sh_makes_it_with_the_system_trial_image(self):
         bsh = (LINUX / "mt8163/kernel/build.sh").read_text()
         step9 = bsh[bsh.index("# 9. Show first-boot trial image"):bsh.index("# 10. Optional screen-diagnostic")]
-        self.assertIn('trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-checkers-trial.tar.gz"', step9)
-        self.assertIn('EXTRA_SUM_FILES+=("rootfs-modules-checkers-trial.tar.gz")', step9)
+        self.assertIn('trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-$BOARD-trial.tar.gz"', step9)
+        self.assertIn('EXTRA_SUM_FILES+=("rootfs-modules-$BOARD-trial.tar.gz")', step9)
 
 
 class HeldStart(unittest.TestCase):
