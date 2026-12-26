@@ -73,3 +73,6 @@ jobs:
 
       - name: Lenovo Smart Clock store tools tests
         run: python3 tools/test_sparrow.py
+
+      - name: Lenovo Smart Display 7 store tools tests
+        run: python3 tools/test_ivy.py

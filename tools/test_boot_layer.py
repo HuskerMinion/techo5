@@ -55,6 +55,8 @@ def setUpModule():
         put('/src/sysinit-lib.sh', f.read().replace(b'\r\n', b'\n'))
     with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh'), 'rb') as f:
         put('/src/boot.sh', f.read().replace(b'\r\n', b'\n'))
+    with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'shutdown.sh'), 'rb') as f:
+        put('/src/shutdown.sh', f.read().replace(b'\r\n', b'\n'))
 
 
 def tearDownModule():
@@ -1241,6 +1243,7 @@ class BtStackModules(unittest.TestCase):
             put('/b/btmtksdio.ko', b'x')
         return sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_tmp() { echo /b/run; }; mdev() { echo mdev; }; '
                   'ip() { %s; }; insmod() { echo "insmod $1"; case "$1" in *"/%s.ko") echo no >&2; return 1;; esac; }; '
+                  't5_bt_guard_set() { echo marker; }; '
                   'BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
                   't5_bt_stack_modules /b/btmtksdio.ko; echo rc=$?' % ('true' if wlan else 'false', fail or '-'))[1]
 
@@ -1248,6 +1251,7 @@ class BtStackModules(unittest.TestCase):
         out = self.run_it()
         self.assertEqual([x.split('/')[-1] for x in out.splitlines() if x.startswith('insmod')],
                          ['bluetooth.ko', 'hci_vhci.ko', 'rfcomm.ko'])
+        self.assertLess(out.index('marker'), out.index('insmod'))
         self.assertIn('mdev', out)
         self.assertIn('rc=0', out)
 
@@ -1255,6 +1259,7 @@ class BtStackModules(unittest.TestCase):
         for kw in ({'driver': False}, {'modules': ('bluetooth', 'hci_vhci')}, {'wlan': False}):
             out = self.run_it(**kw)
             self.assertNotIn('insmod', out, kw)
+            self.assertNotIn('marker', out, kw)
             self.assertIn('rc=1', out, kw)
 
     def test_a_loaded_module_is_not_loaded_again(self):
@@ -1267,6 +1272,62 @@ class BtStackModules(unittest.TestCase):
         self.assertIn('insmod bluetooth.ko failed: no', out)
         self.assertNotIn('hci_vhci.ko', out)
         self.assertIn('rc=1', out)
+
+    def guard(self, setup='', disk='/dev/x', settle=0):
+        return sh('rm -rf /b/g; mkdir -p /b/g; echo this > /b/boot; %s; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                  'df() { printf "h\\n%s 1 1 1 1%% /\\n"; }; sleep() { :; }; pidof() { echo 7; }; '
+                  'T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot T5_BT_SETTLE=%d; t5_bt_guard && t5_bt_guard_set; echo rc=$?; '
+                  '[ -e /b/g/bluetooth-loading ] && echo marked; wait; [ -e /b/g/bluetooth-loading ] || echo cleared'
+                  % (setup or ':', disk, settle))[1]
+
+    def test_the_guard_marks_the_start_and_clears_once_it_settled(self):
+        out = self.guard(settle=20)
+        self.assertIn('rc=0', out)
+        self.assertIn('marked', out)
+        self.assertIn('cleared', out)
+
+    def test_a_marker_from_an_earlier_start_means_no_bluetooth_this_time(self):
+        out = self.guard('echo earlier > /b/g/bluetooth-loading', settle=20)
+        self.assertIn('rc=1', out)
+        self.assertIn('goes without it', out)
+        self.assertIn('cleared', out)
+
+    def test_no_bluetooth_without_a_marker_that_lasts(self):
+        for kw in ({'disk': 'tmpfs'}, {'setup': 'rmdir /b/g'}):
+            self.assertIn('rc=1', self.guard(**kw), kw)
+
+    def test_no_marker_until_a_module_is_about_to_load(self):
+        # t5_bt_up itself, as boot.sh calls it: nothing on userdata from a unit that has no wlan0 or lacks a module.
+        def up(modules='bluetooth hci_vhci rfcomm', wlan='true'):
+            return sh('rm -rf /b; mkdir -p /b/g /b/m/extra /b/run; echo this > /b/boot; : > /b/loaded; : > /b/drv.ko; '
+                      'for m in %s; do : > /b/m/extra/$m.ko; done; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                      't5_tmp() { echo /b/run; }; t5_private_logs() { :; }; mdev() { :; }; ip() { %s; }; '
+                      't5_bt_guard_clear() { :; }; df() { printf "h\\n/dev/x 1 1 1 1%% /\\n"; }; '
+                      'insmod() { echo "insmod ${1##*/} with $(cat /b/g/bluetooth-loading 2>&1)"; return 1; }; '
+                      'BT_STACK=modules BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
+                      'T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot; t5_bt_up /b/drv.ko /b/run; echo rc=$?; '
+                      'echo "files:" $(ls /b/g)' % (modules, wlan))[1]
+        for kw in ({'modules': 'bluetooth hci_vhci'}, {'wlan': 'false'}):
+            out = up(**kw)
+            self.assertNotIn('insmod bluetooth.ko with', out, kw)
+            self.assertTrue(out.endswith('rc=1\nfiles:\n'), (kw, out))
+        out = up()
+        self.assertIn('insmod bluetooth.ko with this\n', out)
+        self.assertIn('files: bluetooth-loading', out)
+
+    def test_a_restart_on_purpose_takes_this_starts_marker_off(self):
+        # shutdown.sh up to where it stops everything else, with the marker as its first sync finds it.
+        def down(marker, daemon=True):
+            return sh('m=/data/techo5-linux/bluetooth-loading; mkdir -p /data/techo5-linux; rm -f $m /tmp/techo5; %s; %s; '
+                      'pidof() { [ -e /tmp/techo5 ] && echo 7; }; kill() { rm /tmp/techo5; }; killall() { :; }; '
+                      'sync() { if [ -e $m ]; then echo kept; else echo gone; fi; }; '
+                      'sed "/^sync$/q" /src/shutdown.sh > /tmp/down.sh; PATH_=$PATH; . /tmp/down.sh; PATH=$PATH_; '
+                      'rm -rf /data/techo5-linux' % (marker, ': > /tmp/techo5' if daemon else ':'))[1].strip()
+        ours = 'cat /proc/sys/kernel/random/boot_id > $m'
+        self.assertEqual(down(ours), 'gone')
+        self.assertEqual(down(ours, daemon=False), 'kept')
+        self.assertEqual(down('echo earlier > $m'), 'kept')
+        self.assertEqual(down(': > $m'), 'kept')
 
     def test_the_address_from_wifi(self):
         for wifi, want in (('00:0c:43:26:60:1f', '020c4326601f'), ('a4:12:00:00:00:01', 'a61200000001'),
