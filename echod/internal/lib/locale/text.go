@@ -32002,11 +32002,11 @@ var uiTranslations = map[string]map[string]string{
 		// On until %s
 		"sunrise_until": "An bis %s",
 		// Skip
-		"sunrise_skip_action": "Skip",
+		"sunrise_skip_action": "Überspringen",
 		// Skipped: the alarm at %s
-		"sunrise_skip_done": "Skipped: the alarm at %s",
+		"sunrise_skip_done": "Übersprungen: der Wecker um %s",
 		// Not skipped: the alarm at %s
-		"sunrise_skip_refused": "Not skipped: the alarm at %s",
+		"sunrise_skip_refused": "Nicht übersprungen: der Wecker um %s",
 		// Talk on the camera page
 		"talk_on_the_camera_page": "Auf der Kameraseite sprechen",
 		// Talk through cameras
