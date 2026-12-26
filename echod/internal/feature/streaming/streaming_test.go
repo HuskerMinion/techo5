@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -891,7 +890,7 @@ func TestAirPlay2GivesUpWhenItWontStart(t *testing.T) {
 	} {
 		shairport2Path, nqptpPath = c.recv, c.clock
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		if got := runAirPlay2(ctx, "/nonexistent", io.Discard, nil); got != c.failed {
+		if got := runAirPlay2(ctx, "/nonexistent", nil, nil, nil); got != c.failed {
 			t.Errorf("%s: failed = %v", c.name, got)
 		}
 		cancel()
@@ -919,7 +918,7 @@ func TestThePumpLeavesTheSpeakerToWhatWasPlayedLast(t *testing.T) {
 	defer w.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go pump(ctx, "AirPlay", r, nil, nil)
+	go pump(ctx, "AirPlay", &pipe{File: r}, nil, nil)
 
 	w.Write(make([]byte, 4096))
 	waitUntil(t, func() bool { return count() == 1 })
@@ -963,7 +962,7 @@ func TestPlayingAgainIsNotSetAside(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	starts := &startCount{}
-	go pump(ctx, "AirPlay", r, nil, starts)
+	go pump(ctx, "AirPlay", &pipe{File: r}, nil, starts)
 
 	w.Write(make([]byte, 4096))
 	waitUntil(t, func() bool { return count() == 1 })
@@ -1024,7 +1023,7 @@ func TestAQuietEndIsNotSetAside(t *testing.T) {
 	defer w.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go pump(ctx, "AirPlay", r, nil, nil)
+	go pump(ctx, "AirPlay", &pipe{File: r}, nil, nil)
 
 	w.Write(make([]byte, 4096))
 	waitUntil(t, func() bool { return count() == 1 })

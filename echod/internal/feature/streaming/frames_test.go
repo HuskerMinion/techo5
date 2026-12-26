@@ -65,7 +65,7 @@ func TestATrackAfterAudioSetAsideStartsOnAWholeFrame(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			starts := &startCount{}
 			ended := make(chan struct{})
-			go func() { pump(ctx, "Spotify", r, c.lv, starts); close(ended) }()
+			go func() { pump(ctx, "Spotify", &pipe{File: r}, c.lv, starts); close(ended) }()
 			t.Cleanup(func() {
 				cancel()
 				r.Close()
@@ -105,5 +105,115 @@ func TestATrackAfterAudioSetAsideStartsOnAWholeFrame(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// playedInto has play send each track started to the channel it returns.
+func playedInto(t *testing.T) chan media.PCMSource {
+	was, wasAside := play, setAside
+	started := make(chan media.PCMSource, 16)
+	play = func(name string, src media.PCMSource, rate, channels int) { started <- src }
+	t.Cleanup(func() { play, setAside = was, wasAside })
+	return started
+}
+
+func nextTrack(t *testing.T, started chan media.PCMSource) media.PCMSource {
+	t.Helper()
+	select {
+	case src := <-started:
+		return src
+	case <-time.After(3 * time.Second):
+		t.Fatal("no track started")
+		return nil
+	}
+}
+
+// A track closed while its read waits lets the pipe go at once, and takes nothing of what comes next.
+func TestAClosedTrackLeavesTheNextOneWhole(t *testing.T) {
+	started := playedInto(t)
+	setAside = 300 * time.Millisecond // long enough to tell a read let go from one that waits it out
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { pump(ctx, "AirPlay", &pipe{File: r}, nil, nil); close(ended) }()
+	defer func() { cancel(); w.Close(); <-ended; r.Close() }()
+	for i := range 12 {
+		piece := []byte{byte(i), 1, 2, 3, 4, 5, 6, 7}
+		w.Write(piece)
+		src := nextTrack(t, started)
+		got := make([]byte, 64)
+		if n, err := src.Read(got); err != nil || string(got[:n]) != string(piece) {
+			t.Fatalf("track %d began % x (%v), want % x", i, got[:n], err, piece)
+		}
+		over := make(chan error, 1)
+		go func() { _, err := src.Read(make([]byte, 64)); over <- err }()
+		if i%2 == 0 {
+			time.Sleep(time.Millisecond) // as often as not the read is waiting already
+		}
+		src.Close()
+		_ = src.SetReadDeadline(time.Now()) // late, and no longer its to set
+		select {
+		case err := <-over:
+			if err == nil {
+				t.Fatalf("track %d read on after it was closed", i)
+			}
+		case <-time.After(150 * time.Millisecond):
+			t.Fatalf("track %d's read still waits after it was closed", i)
+		}
+		time.Sleep(400 * time.Millisecond) // quiet, so what comes next is a track of its own
+	}
+}
+
+// A program that died part way through a sample leaves the one started after it in step, in a track that
+// plays on through it: whether its read was waiting or the audio was still in the pipe, and past several.
+func TestAProgramThatDiedMidSampleLeavesTheNextInStep(t *testing.T) {
+	// What each program sends, and what is heard of it: the frame it left unfinished, finished with silence.
+	pieces := [][]byte{{1, 2, 3, 4, 5}, {11, 12, 13, 14, 15, 16}, {21, 22, 23}, {31, 32, 33, 34, 35, 36, 37, 38}}
+	var want []byte
+	for _, b := range pieces {
+		want = append(want, b...)
+		want = append(want, make([]byte, (4-len(b)%4)%4)...)
+	}
+	for _, waiting := range []bool{true, false} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &pipe{File: r}
+		src := &pipeSource{f: p, done: make(chan struct{})}
+		_ = src.SetReadDeadline(time.Now().Add(3 * time.Second))
+		heard := make(chan []byte, 1)
+		listen := func() {
+			var got []byte
+			for buf := make([]byte, 64); len(got) < len(want); {
+				n, err := src.Read(buf)
+				got = append(got, buf[:n]...)
+				if err != nil {
+					break
+				}
+			}
+			heard <- got
+		}
+		if waiting {
+			go listen()
+		}
+		for _, b := range pieces {
+			p.restarted()
+			w.Write(b)
+			if waiting {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if !waiting {
+			go listen()
+		}
+		if got := <-heard; string(got) != string(want) {
+			t.Errorf("waiting %v: heard % x, want % x", waiting, got, want)
+		}
+		r.Close()
+		w.Close()
 	}
 }

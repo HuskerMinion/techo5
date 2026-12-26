@@ -89,6 +89,11 @@ func spotifyQueued() int {
 	if f == nil {
 		return 0
 	}
+	return queued(f)
+}
+
+// queued is how many bytes wait in a pipe.
+func queued(f *os.File) int {
 	rc, err := f.SyscallConn()
 	if err != nil {
 		return 0
@@ -419,8 +424,9 @@ func runSpotifyReceiver(ctx context.Context, name string) {
 	_ = os.MkdirAll(cache, 0o700)
 	_ = os.Chmod(cache, 0o700)
 	handTo(cred, cache)
+	audio := &pipe{File: r}
 	args, level := spotifyArgs(name, cache, script, volume, config.Get().Streaming)
-	safe.Go("spotify audio", func() { pump(ctx, home.SpotifyName, r, level, spotifyStarts) })
+	safe.Go("spotify audio", func() { pump(ctx, home.SpotifyName, audio, level, spotifyStarts) })
 	supervise(ctx, program{
 		name:   "librespot",
 		path:   librespotPath,
@@ -431,6 +437,7 @@ func runSpotifyReceiver(ctx context.Context, name string) {
 		keep:   librespotWorthLogging,
 		see:    librespotLine,
 		started: func() {
+			audio.restarted()
 			// A new librespot has no phone connected, whatever the last one said, and gets its own
 			// refusal warning if Spotify refuses audio keys again.
 			spotifyRefusedReset()

@@ -57,13 +57,14 @@ func runAirPlayReceiver(ctx context.Context, name string) {
 		airplayRemote.forget()
 		media.Get().ReceiverGone(home.AirPlayName)
 	}()
-	safe.Go("airplay audio", func() { pump(ctx, home.AirPlayName, r, nil, airplayStarts) })
+	audio := &pipe{File: r}
+	safe.Go("airplay audio", func() { pump(ctx, home.AirPlayName, audio, nil, airplayStarts) })
 	if why := airplay2Missing(); why != "" {
 		slog.Info("streaming: AirPlay is the classic receiver here", "why", why)
 	} else if writeConf(conf, shairportConf(name, meta, true, setsVolume)) {
 		// Its senders are let in through the firewall only while it runs (airplay2_door.go).
 		airplay2Door(true)
-		failed := runAirPlay2(ctx, conf, w, cred)
+		failed := runAirPlay2(ctx, conf, w, audio.restarted, cred)
 		airplay2Door(false)
 		if !failed {
 			return
@@ -71,7 +72,7 @@ func runAirPlayReceiver(ctx context.Context, name string) {
 		slog.Warn("streaming: AirPlay 2 would not start; the classic receiver takes over until AirPlay starts again")
 	}
 	if writeConf(conf, shairportConf(name, meta, false, setsVolume)) {
-		supervise(ctx, program{name: "shairport-sync", path: shairportPath, args: []string{"-c", conf}, stdout: w, cred: cred, keep: airplayWorthLogging})
+		supervise(ctx, program{name: "shairport-sync", path: shairportPath, args: []string{"-c", conf}, stdout: w, started: audio.restarted, cred: cred, keep: airplayWorthLogging})
 	}
 }
 
@@ -146,7 +147,7 @@ var nqptpShm = "/dev/shm/nqptp"
 // stopping as it started (airplay2Tries); both have stopped by the time it returns. nqptp starts as root,
 // since PTP's ports (319 and 320) are privileged, and becomes the receivers' user as soon as it has them
 // (nqptpArgs), before it reads anything from the network.
-func runAirPlay2(ctx context.Context, conf string, out io.Writer, cred *syscall.Credential) (failed bool) {
+func runAirPlay2(ctx context.Context, conf string, out io.Writer, started func(), cred *syscall.Credential) (failed bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var clockFailed atomic.Bool
@@ -171,7 +172,7 @@ func runAirPlay2(ctx context.Context, conf string, out io.Writer, cred *syscall.
 		airplayPendingOut.Store(f)
 		defer func() { airplayPendingOut.Store(nil); f.Close() }()
 	}
-	failed = superviseTries(ctx, program{name: "shairport-sync", path: shairport2Path, args: []string{"-c", conf}, stdout: out, cred: cred,
+	failed = superviseTries(ctx, program{name: "shairport-sync", path: shairport2Path, args: []string{"-c", conf}, stdout: out, started: started, cred: cred,
 		env: []string{"SPS_STDOUT_DELAY_FILE=" + airplayPendingFile}, keep: airplayWorthLogging}, airplay2Tries)
 	cancel()
 	<-clockDone
