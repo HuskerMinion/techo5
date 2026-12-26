@@ -99,3 +99,24 @@ func TestTheBluetoothVolumeBox(t *testing.T) {
 		t.Errorf("ticked: %q, off %v", msg, config.Get().Speaker.NoBluetoothVolume)
 	}
 }
+
+func TestPairPhoneWebAction(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useBluetooth(t, false, true)
+	old, req := phoneWindow, phoneRequest
+	defer func() { phoneWindow, phoneRequest = old, req }()
+	active := false
+	RegisterPhonePairing(func() bool { return active }, func(b bool) bool { active = b; return true })
+	for _, a := range []string{"start", "stop"} {
+		w := httptest.NewRecorder()
+		bluetoothSection(w, "tok")
+		if !strings.Contains(w.Body.String(), `name="btphone" value="`+a+`"`) {
+			t.Fatal("missing phone control", a)
+		}
+		r := httptest.NewRequest("POST", "/setup/save", nil)
+		r.PostForm = url.Values{"btphone": {a}}
+		if saveBluetooth(r) != "" || active != (a == "start") || !secureConns().SetsVolume() {
+			t.Fatal("phone request changed another setting or failed")
+		}
+	}
+}
