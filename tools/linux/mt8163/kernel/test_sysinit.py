@@ -466,6 +466,39 @@ def test_rook_fpga() -> None:
     print("PASS: Spot FPGA program: v183 pin and part, extraction by part, install-fpga-fw.sh --board")
 
 
+def test_two_programs_in_one_kernel() -> None:
+    """A cronos 4.9 kernel carries v193 (UL1K) before v208 (UL640): the board's name picks its own."""
+    ef = load("extract_fpga_two", HERE / "extract_fpga.py")
+    ul640 = fake_bitstream(seed=b"6")
+    ul1k = fake_bitstream(n=720, seed=b"1", part=b"iCE40UL1K-SWG16")
+    ef.KNOWN = {"fake_640.bin": (len(ul640), hashlib.sha256(ul640).hexdigest()),
+                "fake_1k.bin": (len(ul1k), hashlib.sha256(ul1k).hexdigest())}
+    ef.PARTS = {"fake_1k.bin": b"Part: iCE40UL1K-SWG16"}
+    pad = b"\x55" * 2001
+    img = android_img(pad + ul1k + pad + ul640 + pad)
+    assert ef.extract(img) == ("fake_1k.bin", ul1k)  # no name: the first, as before
+    assert ef.extract(img, "fake_640.bin") == ("fake_640.bin", ul640)
+    assert ef.extract(img, "fake_1k.bin") == ("fake_1k.bin", ul1k)
+    for bad, want, why in ((android_img(pad + ul1k + pad), "fake_640.bin", "none is fake_640.bin"),
+                           (img, "other.bin", "not a pinned program")):
+        try:
+            ef.extract(bad, want)
+        except ef.Refused as e:
+            assert why in str(e), (why, str(e))
+        else:
+            raise AssertionError("extract_fpga accepted: " + why)
+    # the command line takes the name as a third argument and writes only that program
+    with tempfile.TemporaryDirectory(prefix="techo5-fpga-two-") as td:
+        boot = Path(td) / "boot.img"
+        boot.write_bytes(img)
+        out = Path(td) / "out"
+        assert ef.main(["extract_fpga.py", str(boot), str(out), "fake_640.bin"]) == 0
+        assert sorted(p.name for p in out.iterdir()) == ["fake_640.bin", "fake_640.bin.sha256"]
+        assert (out / "fake_640.bin").read_bytes() == ul640
+        assert ef.main(["extract_fpga.py", str(boot), str(out), "a", "b"]) == 2
+    print("PASS: two FPGA programs in one kernel: the board's name picks its own")
+
+
 def test_checkers_fpga() -> None:
     """checkers' FPGA program: the v193 pin and part (extract_fpga.py), install-fpga-fw.sh --board checkers."""
     ef = load("extract_fpga_checkers", HERE / "extract_fpga.py")
@@ -1177,6 +1210,7 @@ if __name__ == "__main__":
     test_extract_and_install()
     test_init_static_and_lib()
     test_rook_fpga()
+    test_two_programs_in_one_kernel()
     test_checkers_fpga()
     test_bench_fpga()
     test_bench_pin_report()
