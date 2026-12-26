@@ -1,10 +1,23 @@
 package sendspin
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Sendspin/sendspin-go/pkg/protocol"
+	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
+	"github.com/gorilla/websocket"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
 // metadataMessage decodes what the server sends, because the tristate encoding only survives the
@@ -112,5 +125,107 @@ func TestCleanTitle(t *testing.T) {
 		if got := cleanTitle(in); got != want {
 			t.Errorf("%q came out %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Music Assistant names the next track up to 20 seconds before it starts, with the time it does: the
+// one playing stays on the page, with its position, until then. What the server says before that takes
+// the next one's place.
+func TestTheNextTrackWaitsForItsTime(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	greeted := make(chan *websocket.Conn, 1)
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if _, _, err := c.ReadMessage(); err != nil { // client/hello
+			return
+		}
+		hello := `{"type":"server/hello","payload":{"server_id":"test","name":"Test",` +
+			`"version":1,"active_roles":["player@v1","metadata@v1"]}}`
+		if c.WriteMessage(websocket.TextMessage, []byte(hello)) != nil {
+			return
+		}
+		greeted <- c
+		for err == nil {
+			_, _, err = c.ReadMessage()
+		}
+	}))
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	s := newSession(conn, newOut(speaker.New()), nil, "Test", func(string) {})
+	s.encrypted = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = s.run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	server := <-greeted
+	// The clock is never answered, so the server's time is this one's.
+	names := func(title string, in time.Duration) {
+		t.Helper()
+		if err := server.WriteMessage(websocket.TextMessage, fmt.Appendf(nil,
+			`{"type":"server/state","payload":{"metadata":{"timestamp":%d,"title":%q,"artist":"A Band",`+
+				`"progress":{"track_progress":1000,"track_duration":200000,"playback_speed":1000}}}}`,
+			time.Now().Add(in).UnixMicro(), title)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shows := func(title string) bool {
+		now, _, _ := media.Get().Track()
+		_, placed := media.TrackPosition(title)
+		return now == title && placed
+	}
+	becomes := func(title string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); !shows(title); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%q never came up", title)
+			}
+		}
+	}
+	names("First", 0)
+	becomes("First")
+	names("Skipped", 20*time.Second)
+	for range 40 {
+		time.Sleep(5 * time.Millisecond)
+		if !shows("First") {
+			now, _, _ := media.Get().Track()
+			t.Fatalf("%q is shown, or has no position, while First plays", now)
+		}
+	}
+	names("Second", 100*time.Millisecond)
+	becomes("Second")
+}
+
+// The current track said again takes back the next one. A server from before 1.0 sends what is new when
+// it is, so nothing it sends waits.
+func TestTheNextTrackIsTakenBack(t *testing.T) {
+	at := func(title string, in time.Duration) protocol.ServerStateMessage {
+		return protocol.ServerStateMessage{Metadata: metadataMessage(t,
+			fmt.Sprintf(`{"timestamp":%d,"title":%q}`, time.Now().Add(in).UnixMicro(), title))}
+	}
+	s := &session{clock: ssync.NewClockSync(), encrypted: true}
+	s.noticed(at("First", 0))
+	s.noticed(at("Second", 10*time.Second))
+	if s.due == nil || s.meta.title != "First" {
+		t.Fatalf("10 s before the next track: waiting %v, showing %q", s.due != nil, s.meta.title)
+	}
+	s.noticed(at("First", 0))
+	if s.due != nil || s.next != nil || s.meta.title != "First" {
+		t.Errorf("taken back: waiting %v, showing %q", s.due != nil, s.meta.title)
+	}
+
+	old := &session{clock: ssync.NewClockSync()}
+	old.noticed(at("Second", 10*time.Second))
+	if old.due != nil || old.meta.title != "Second" {
+		t.Errorf("unencrypted: waiting %v, showing %q", old.due != nil, old.meta.title)
 	}
 }

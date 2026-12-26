@@ -31,9 +31,9 @@ import (
 // words, toned down, so it does not need to be sharp; a bigger one is only more to decode on this CPU.
 const artworkSide = 600
 
-// artworkLead bounds how long a picture sent ahead of its track waits. The server times it to the
-// audible change, and on the encrypted wire announces it up to 20 seconds early, but a clock not yet
-// synced can put that anywhere, and a picture shown early is better than one that never is.
+// artworkLead bounds how long what is sent ahead of its track, a picture or its name, waits. The server
+// times it to the audible change, and on the encrypted wire announces it up to 20 seconds early, but a
+// clock not yet synced can put that anywhere, and a picture shown early is better than one that never is.
 const artworkLead = 30 * time.Second
 
 // artworkMost is the largest picture put back together. A 600-pixel square JPEG is a few hundred KiB
