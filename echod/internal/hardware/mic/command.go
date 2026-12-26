@@ -141,6 +141,9 @@ func (s *Source) commandFrame(raw []byte, mics [][]int16, cut bool) []int16 {
 		c.leveler.forget()
 	}
 	c.wasLeveling = on
+	if cut {
+		clear(frame) // the noise reduction still holds a moment from before the cut
+	}
 	return frame
 }
 
@@ -200,6 +203,9 @@ func (s *Source) ListenBoth(name string) (<-chan BothFrame, func()) {
 		if _, ok := s.command.both[id]; ok {
 			delete(s.command.both, id)
 			close(l.ch)
+			if lost := l.dropped - l.told; lost > 0 {
+				slog.Warn("listener behind", "who", l.name, "stream", "both", "frames", lost, "total", l.dropped)
+			}
 		}
 	}
 }
@@ -217,9 +223,31 @@ func (s *Source) listenCommandLocked(name string) (<-chan []int16, func()) {
 			delete(s.command.listeners, id)
 			close(l.ch)
 			if lost := l.dropped - l.told; lost > 0 {
-				slog.Warn("listener behind", "who", l.name, "frames", lost, "total", l.dropped)
+				slog.Warn("listener behind", "who", l.name, "stream", "command", "frames", lost, "total", l.dropped)
 			}
 		}
+	}
+}
+
+// reportDrops is Source.reportDrops for the second stream's listeners. Held with Source.mu.
+func (c *commandMic) reportDrops() {
+	if c == nil {
+		return
+	}
+	report := func(stream, name string, dropped uint64, told *uint64) {
+		since := dropped - *told
+		if since == 0 {
+			return
+		}
+		*told = dropped
+		slog.Warn("listener behind", "who", name, "stream", stream, "frames", since,
+			"per_second", float64(since)/dropReport.Seconds(), "total", dropped)
+	}
+	for _, l := range c.listeners {
+		report("command", l.name, l.dropped, &l.told)
+	}
+	for _, l := range c.both {
+		report("both", l.name, l.dropped, &l.told)
 	}
 }
 

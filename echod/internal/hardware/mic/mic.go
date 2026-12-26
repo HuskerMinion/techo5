@@ -178,8 +178,12 @@ func New() *Source {
 	s.leveling.Store(config.Get().Microphone.Leveling)
 	s.denoising.Store(config.Get().Microphone.Denoise)
 	if t := readTrial(); t != TrialOff {
-		s.command, s.trial = newCommandMic(), t
-		slog.Info("command microphone trial on", "mode", string(t))
+		if s.command = newCommandMic(); s.command != nil {
+			s.trial = t
+			slog.Info("command microphone trial on", "mode", string(t))
+		} else {
+			slog.Warn("command microphone trial: no echo canceller on this board, staying off")
+		}
 	}
 	return s
 }
@@ -515,6 +519,7 @@ func (s *Source) reportDrops() {
 		slog.Warn("listener behind", "who", l.name, "frames", since,
 			"per_second", float64(since)/dropReport.Seconds(), "total", l.dropped)
 	}
+	s.command.reportDrops()
 }
 
 // broadcast hands the frame to every listener, dropping it for any that is behind. The mono mix is

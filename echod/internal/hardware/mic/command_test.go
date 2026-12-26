@@ -3,8 +3,12 @@
 package mic
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,7 +112,15 @@ func TestCommandStreamIsTheCenterMicrophones(t *testing.T) {
 }
 
 func TestCommandStreamIsCutWithTheMicrophones(t *testing.T) {
+	for _, denoising := range []bool{false, true} {
+		commandStreamIsCut(t, denoising)
+	}
+}
+
+func commandStreamIsCut(t *testing.T, denoising bool) {
+	t.Helper()
 	s := trialSource(t, TrialCommand)
+	s.SetDenoising(denoising)
 	for f := range 60 {
 		s.broadcastWithCut(trialFrame(f, true), false)
 	}
@@ -117,9 +129,46 @@ func TestCommandStreamIsCutWithTheMicrophones(t *testing.T) {
 	for f := range 100 {
 		s.broadcastWithCut(trialFrame(f, true), true)
 		if y := <-frames; slices.ContainsFunc(y, func(v int16) bool { return v != 0 }) {
-			t.Fatalf("frame %d: sound from a muted microphone", f)
+			t.Fatalf("noise reduction %v, frame %d: sound from a muted microphone", denoising, f)
 		}
 	}
+}
+
+// A listener of the second stream that falls behind is said out loud, once for each frame it lost.
+func TestCommandTrialReportsItsDrops(t *testing.T) {
+	s := trialSource(t, TrialEither)
+	_, stopBoth := s.ListenBoth("wake")
+	_, _, stopTurn := s.ListenCommandHistory("turn", 0)
+
+	var out bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(was)
+	said := func(when string, frames int) {
+		t.Helper()
+		for _, want := range []string{"who=wake stream=both", "who=turn stream=command"} {
+			if n := strings.Count(out.String(), fmt.Sprintf("%s frames=%d ", want, frames)); n != 1 {
+				t.Errorf("%s: %d lines of %q with %d frames in:\n%s", when, n, want, frames, out.String())
+			}
+		}
+		out.Reset()
+	}
+	for f := range 11 { // the channels hold 8
+		s.broadcastWithCut(trialFrame(f, false), false)
+	}
+	s.reportDrops()
+	said("report", 3)
+	s.reportDrops()
+	if strings.Contains(out.String(), "listener behind") {
+		t.Errorf("said again with nothing lost since:\n%s", out.String())
+	}
+	out.Reset()
+	for f := range 2 {
+		s.broadcastWithCut(trialFrame(f, false), false)
+	}
+	stopBoth()
+	stopTurn()
+	said("unlisten", 2)
 }
 
 // Another mix is what a turn hears too, at the same positions.
