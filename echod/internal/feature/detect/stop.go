@@ -75,8 +75,11 @@ func stopNearMissFloor(slot int, cutoff float64, slack bool) float64 {
 // with, and the cutoff is deliberately unreachable: the engine applies the user's threshold itself, and
 // a detector that decided for itself would have to be rebuilt to change it, losing the streaming state
 // a model needs to score well.
-func stopModel() (wake.Model, error) {
-	path, err := assets.Stop(layout.StateDir)
+func stopModel() (wake.Model, error) { return stopModelIn(layout.StateDir) }
+
+// stopModelIn is stopModel with the file kept in dir.
+func stopModelIn(dir string) (wake.Model, error) {
+	path, err := assets.Stop(dir)
 	if err != nil {
 		return wake.Model{}, err
 	}
@@ -86,6 +89,8 @@ func stopModel() (wake.Model, error) {
 		Phrase: assets.StopPhrase,
 		Kind:   wake.KindMicroWakeWord,
 		Path:   path,
+
+		BuiltInStop: true,
 	}
 	m.Config.ModelPath = path
 	m.Config.SlidingWindowSize = assets.StopWindowSize
