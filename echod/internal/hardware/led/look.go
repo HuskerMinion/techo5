@@ -141,9 +141,10 @@ func DropLook(id string) {
 func IsLook(name string) bool { return strings.HasPrefix(name, LookPrefix) }
 
 // LookFor is the name to play for an effect in a turn's phase: a look's with the phase added, so it
-// shows that phase's frames; any other name as it is.
+// shows that phase's frames, and so for an effect with a motion for each phase (Effect.Turn); any other
+// name as it is.
 func LookFor(name, phase string) string {
-	if !IsLook(name) || strings.Contains(name, lookPhaseSep) {
+	if (!IsLook(name) && byName[name].Turn == nil) || strings.Contains(name, lookPhaseSep) {
 		return name
 	}
 	return name + lookPhaseSep + phase
