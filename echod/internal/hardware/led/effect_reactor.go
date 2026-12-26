@@ -17,29 +17,21 @@ import (
 // Which part it plays comes with its name, as for an add-on's look (LookFor). Each part starts from the
 // frame the one before left, so a change of phase is a glide.
 
-// spoken is how loud the reply being heard is, 0 to 1. The speaker's owner hands it over (SetSpoken),
-// because like "Toward Talker" this effect is played from a plain name, with no room to read.
-var spoken atomic.Pointer[func() float64]
-
-// SetSpoken gives Reactor the voice to follow. Nil, or never set, leaves the ring humming.
-func SetSpoken(f func() float64) {
-	if f == nil {
-		spoken.Store(nil)
-		return
-	}
-	spoken.Store(&f)
+// reactorPhases are Reactor's parts of a turn, by the names LookFor plays them under. The plain name, from
+// the light's own list, wakes and hums, and neither starts from what a turn left nor leaves anything for one.
+var reactorPhases = []Effect{
+	{Name: EffectReactor + lookPhaseSep + "listening", New: reactorOpens, Derives: true, Placed: true},
+	{Name: EffectReactor + lookPhaseSep + "thinking", New: glides(reactorThinks), Derives: true, Placed: true},
+	{Name: EffectReactor + lookPhaseSep + "replying", New: glides(reactorSpeaks), Derives: true, Placed: true},
 }
 
-// heard is how loud the room is while it listens, 0 to 1, handed over as spoken is (SetHeard).
-var heard atomic.Pointer[func() float64]
+// voices is how loud whoever is talking is, and the reply being heard, each 0 to 1. Their owners hand them
+// over (SetVoices), because like "Toward Talker" this effect is played from a plain name, with no room to read.
+var voices atomic.Pointer[struct{ heard, spoken Room }]
 
-// SetHeard gives Reactor whoever is talking to it to brighten with. Nil, or never set, leaves it breathing.
-func SetHeard(f func() float64) {
-	if f == nil {
-		heard.Store(nil)
-		return
-	}
-	heard.Store(&f)
+// SetVoices gives Reactor the voices to follow. Nil, or never set, leaves the ring breathing and humming.
+func SetVoices(heard, spoken func() float64) {
+	voices.Store(&struct{ heard, spoken Room }{Room{Level: heard}, Room{Level: spoken}})
 }
 
 // reactorFrame is what Reactor last put on the ring, and when: where the next phase, or the end, starts.
@@ -62,47 +54,49 @@ const (
 	reactorDown  = reactorHold + Segments*reactorSweep + reactorOut
 )
 
-// IsReactor is whether an effect name, with or without a phase, is Reactor.
-func IsReactor(name string) bool {
-	return name == EffectReactor || strings.HasPrefix(name, EffectReactor+lookPhaseSep)
+// reactorOnRing is what Reactor left on the ring, or nil when something else has been there since.
+func reactorOnRing() []Color {
+	if last := reactorLast.Load(); last != nil && time.Since(last.at) < reactorFresh {
+		return last.colors
+	}
+	return nil
 }
 
-// reactor is the part of Reactor for a phase of a turn. With no phase (the light's own list) it wakes and
-// hums, and neither starts from what a turn left nor leaves anything for one.
-func reactor(p Palette, phase string) Frame {
-	part := reactorListens(p)
-	switch phase {
-	case "thinking":
-		part = reactorThinks(p)
-	case "replying":
-		part = reactorSpeaks(p)
-	case "":
-		return reactorWakes(p)
-	}
-
-	var from []Color
-	if last := reactorLast.Load(); last != nil && time.Since(last.at) < reactorFresh {
-		from = last.colors
-	} else if phase == "listening" {
-		wakes, listens := reactorWakes(p), part
-		part = func(elapsed time.Duration) []Color {
-			out, then := wakes(elapsed), listens(elapsed)
-			for i := range out {
-				out[i] = blend(out[i], then[i], smooth((elapsed.Seconds()-0.5)/0.4))
+// glides makes a motion a part of a turn: it starts from the frame the part before left, and leaves its own.
+func glides(build func(Palette) Frame) func(Palette) Frame {
+	return func(p Palette) Frame {
+		part, from := build(p), reactorOnRing()
+		return func(elapsed time.Duration) []Color {
+			out := part(elapsed)
+			if from != nil {
+				out = crossed(from, out, elapsed.Seconds()/reactorGlide.Seconds())
 			}
+			reactorLast.Store(&reactorFrame{colors: out, at: time.Now()})
 			return out
 		}
 	}
-	return func(elapsed time.Duration) []Color {
-		out := part(elapsed)
-		if x := smooth(elapsed.Seconds() / reactorGlide.Seconds()); from != nil && x < 1 {
-			for i := range out {
-				out[i] = blend(from[i], out[i], x)
-			}
-		}
-		reactorLast.Store(&reactorFrame{colors: out, at: time.Now()})
-		return out
+}
+
+// crossed is from giving way to to, as x goes from 0 to 1.
+func crossed(from, to []Color, x float64) []Color {
+	out := make([]Color, len(to))
+	for i := range out {
+		out[i] = blend(from[i], to[i], smooth(x))
 	}
+	return out
+}
+
+// reactorOpens is the listening part: it wakes first, unless it opens on what is left of a turn.
+func reactorOpens(p Palette) Frame {
+	if reactorOnRing() != nil {
+		return glides(reactorListens)(p)
+	}
+	wakes, listens := reactorWakes(p), reactorListens(p)
+	return glides(func(Palette) Frame {
+		return func(elapsed time.Duration) []Color {
+			return crossed(wakes(elapsed), listens(elapsed), (elapsed.Seconds()-0.5)/0.4)
+		}
+	})(p)
 }
 
 // fromFront is how many segments i is from the front of the ring.
@@ -110,7 +104,7 @@ func fromFront(i int) float64 { return ringDist(i, Segments/2) }
 
 // smooth eases 0 to 1, slow to set off and slow to land, and holds outside it.
 func smooth(x float64) float64 {
-	x = math.Max(0, math.Min(1, x))
+	x = max(0, min(1, x))
 	return x * x * (3 - 2*x)
 }
 
@@ -121,8 +115,8 @@ func hum(i int, t float64) float64 {
 
 // glow is the ring's color at a brightness, going to white near the top.
 func glow(p Palette, v float64) Color {
-	v = math.Max(0, math.Min(1, v))
-	hot := 0.75 * math.Pow(math.Max(0, (v-0.55)/0.45), 1.4)
+	v = max(0, min(1, v))
+	hot := 0.75 * math.Pow(max(0, (v-0.55)/0.45), 1.4)
 	return scale(blend(p.At(0), Color{R: 255, G: 255, B: 255}, hot), v)
 }
 
@@ -139,11 +133,9 @@ func ringOf(p Palette, v func(i int) float64) []Color {
 func reactorListens(p Palette) Frame {
 	var shown float64
 	return func(elapsed time.Duration) []Color {
-		x := 0.0
-		if f := heard.Load(); f != nil {
-			x = math.Max(0, math.Min(1, (*f)()))
+		if v := voices.Load(); v != nil {
+			shown += (level(v.heard) - shown) * 0.35
 		}
-		shown += (x - shown) * 0.35
 		t := elapsed.Seconds()
 		breath := 0.20 - 0.07*math.Cos(2*math.Pi*t/2.6)
 		return ringOf(p, func(i int) float64 {
@@ -164,7 +156,7 @@ func reactorWakes(p Palette) Frame {
 		}
 		return ringOf(p, func(i int) float64 {
 			d := fromFront(i)
-			v := math.Max(0, math.Min(1, head-d))*(0.05+hum(i, t)) + flash
+			v := max(0, min(1, head-d))*(0.05+hum(i, t)) + flash
 			if t < 0.42 {
 				v += 0.95 * math.Exp(-math.Pow((d-head+1)/0.9, 2))
 			}
@@ -176,7 +168,7 @@ func reactorWakes(p Palette) Frame {
 // reactorThinks turns a bright arc one way and a fainter one the other, over the hum.
 func reactorThinks(p Palette) Frame {
 	arc := func(i int, at, width float64) float64 {
-		return math.Pow(math.Max(0, 1-ringDist(i, at)/width), 1.5)
+		return math.Pow(max(0, 1-ringDist(i, at)/width), 1.5)
 	}
 	return func(elapsed time.Duration) []Color {
 		t := elapsed.Seconds()
@@ -203,17 +195,17 @@ func reactorSpeaks(p Palette) Frame {
 	)
 	return func(elapsed time.Duration) []Color {
 		x := 0.0
-		if f := spoken.Load(); f != nil {
-			x = math.Max(0, math.Min(1, (*f)()))
+		if v := voices.Load(); v != nil {
+			x = level(v.spoken)
 		}
-		loudest = math.Max(math.Max(x, loudest*0.985), 0.5)
-		x = math.Pow(math.Max(0, (x/loudest-0.45)/0.55), 1.4) * math.Min(1, x/0.6)
+		loudest = max(max(x, loudest*0.985), 0.5)
+		x = math.Pow(max(0, (x/loudest-0.45)/0.55), 1.4) * min(1, x/0.6)
 
+		follows := 0.42
 		if x > eased {
-			eased += (x - eased) * 0.70
-		} else {
-			eased += (x - eased) * 0.42
+			follows = 0.70
 		}
+		eased += (x - eased) * follows
 		shown += (eased - shown) * 0.70
 		copy(past[1:], past[:len(past)-1])
 		past[0] = shown
@@ -223,21 +215,25 @@ func reactorSpeaks(p Palette) Frame {
 			at := d * travel
 			n := int(at)
 			v := past[n] + (past[n+1]-past[n])*(at-float64(n))
-			return math.Max(hum(i, elapsed.Seconds()), 0.92*v*math.Pow(fades, d))
+			return max(hum(i, elapsed.Seconds()), 0.92*v*math.Pow(fades, d))
 		})
 	}
 }
 
-// ReactorDown ends a turn Reactor played: what it left on the ring goes out one light after another, once
-// round from the front, instead of being cut off. It sits under a conversation, so a new turn takes the
-// ring at once, and a follow-up's glides from the frame the reply left.
-func (d *Driver) ReactorDown(base Color) {
-	last := reactorLast.Load()
-	if last == nil || time.Since(last.at) >= reactorFresh {
+// ReactorDown ends a turn whose last effect was Reactor's: what it left on the ring goes out one light after
+// another, once round from the front, instead of being cut off. It sits under a conversation, so a new turn
+// takes the ring at once, and a follow-up's glides from the frame the reply left. An end that runs out
+// while something else has the ring is never drawn.
+func (d *Driver) ReactorDown(effect string, base Color) {
+	from := reactorOnRing()
+	if from == nil || !strings.HasPrefix(effect, EffectReactor) {
 		return
 	}
-	frame := quietFrame(reactorGoes(Palette{base}, last.colors), func() bool { return dimsInQuiet(PriorityTurn) && d.isQuiet() })
+	frame := quietFrame(reactorGoes(Palette{base}, from), d.isQuiet)
 	d.Claim(PriorityBusy).ShowFor(Content{Animate: func(ctx context.Context, r *Ring) error {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return play(ctx, r, reactorDown, frame)
 	}}, reactorDown)
 }
@@ -258,7 +254,7 @@ func reactorGoes(p Palette, from []Color) Frame {
 			if since >= takes {
 				continue
 			}
-			left := 1 - math.Max(0, since)/takes
+			left := 1 - max(0, since)/takes
 			left *= left
 			glint := flare * left * smooth(1+since/reactorSweep.Seconds())
 			was, lit := scale(from[i], left), glow(p, glint)

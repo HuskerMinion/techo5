@@ -2,7 +2,7 @@ package led
 
 import (
 	"context"
-	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,8 +41,8 @@ func TestReactorWakesFromTheFront(t *testing.T) {
 // A word shows at the front first and at the back later, evenly up both sides.
 func TestReactorRollsTheVoiceRound(t *testing.T) {
 	var now float64
-	SetSpoken(func() float64 { return now })
-	defer SetSpoken(nil)
+	SetVoices(nil, func() float64 { return now })
+	defer SetVoices(nil, nil)
 	reactorLast.Store(nil)
 	f := part(t, "replying")
 	peak := map[int]int{}
@@ -75,8 +75,6 @@ func TestReactorRollsTheVoiceRound(t *testing.T) {
 
 // Going from one phase to the next is a glide: no frame is far from the last.
 func TestReactorGlidesBetweenPhases(t *testing.T) {
-	SetSpoken(func() float64 { return 0 })
-	defer SetSpoken(nil)
 	reactorLast.Store(nil)
 	var was []Color
 	for _, phase := range []string{"listening", "thinking", "replying", "listening"} {
@@ -128,8 +126,8 @@ func TestReactorGoesOutOnceRound(t *testing.T) {
 // Whoever is talking to it brightens the ring while it listens.
 func TestReactorBrightensWithWhoeverTalks(t *testing.T) {
 	var now float64
-	SetHeard(func() float64 { return now })
-	defer SetHeard(nil)
+	SetVoices(func() float64 { return now }, nil)
+	defer SetVoices(nil, nil)
 	at := func(v float64) int {
 		now = v
 		f := reactorListens(Palette{HomeAssistant})
@@ -148,12 +146,17 @@ func TestReactorBrightensWithWhoeverTalks(t *testing.T) {
 func TestReactorDownGivesTheRingBack(t *testing.T) {
 	reactorLast.Store(nil)
 	d := NewDriver(&Ring{absent: true})
-	d.ReactorDown(HomeAssistant)
+	thinks := LookFor(EffectReactor, "thinking")
+	d.ReactorDown(thinks, HomeAssistant)
 	if n := len(d.stack()); n != 0 {
 		t.Fatalf("%d claims with nothing to end", n)
 	}
 	part(t, "listening")(time.Second)
-	d.ReactorDown(HomeAssistant)
+	d.ReactorDown(EffectPulse, HomeAssistant)
+	if n := len(d.stack()); n != 0 {
+		t.Fatalf("%d claims ending a turn another effect finished", n)
+	}
+	d.ReactorDown(thinks, HomeAssistant)
 	if n := len(d.stack()); n != 1 {
 		t.Fatalf("%d endings for one turn", n)
 	}
@@ -179,32 +182,47 @@ func TestReactorFollowUpDoesNotWakeAgain(t *testing.T) {
 	}
 }
 
-// A follow-up opens over the end of the reply before it, which runs out underneath. When the follow-up
-// ends, the ring goes out once: the older end must not come back for a frame after it.
-func TestReactorAnOldEndDoesNotFlashAfterTheNext(t *testing.T) {
+// A follow-up opens over the end of the reply before it, which runs out underneath. It must not come back
+// for a frame once the follow-up is gone.
+func TestReactorAnEndThatRanOutIsNotDrawn(t *testing.T) {
 	d := NewDriver(ringInDir(t))
 	d.quiet = func() bool { return false }
-	startDriver(t, d)
 
 	turn := d.Claim(PriorityTurn)
 	turn.Paint(solid(blue))
-	waitFor(t, d.ring, blue)
-
-	var flashed atomic.Bool
-	d.Claim(PriorityBusy).ShowFor(Content{Animate: func(ctx context.Context, r *Ring) error {
-		flashed.Store(true)
-		return nil
-	}}, 20*time.Millisecond)
-	time.Sleep(60 * time.Millisecond)
-
-	d.Claim(PriorityBusy).ShowFor(Content{Frame: solid(green)}, 40*time.Millisecond)
-	turn.Clear()
-	waitFor(t, d.ring, Color{})
-	time.Sleep(60 * time.Millisecond)
-	if flashed.Load() {
-		t.Error("the end that ran out underneath was shown after the newer one")
+	left := make([]Color, Segments)
+	for i := range left {
+		left[i] = green
 	}
-	if n := len(d.stack()); n != 0 {
-		t.Errorf("%d claims left on the ring", n)
+	reactorLast.Store(&reactorFrame{colors: left, at: time.Now()})
+	d.ReactorDown(EffectReactor, HomeAssistant)
+	end := d.stack()[1]
+	time.Sleep(reactorDown + 20*time.Millisecond)
+	if err := d.ring.SetSegments(solid(blue)); err != nil {
+		t.Fatal(err)
+	}
+
+	// As the driver does once the follow-up lets go: the old end is on top, past its time.
+	past, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Millisecond))
+	defer cancel()
+	d.show(past, end.priority, end.get(), nil)
+	if got := shown(t, d.ring); got != blue || !end.done() {
+		t.Errorf("an end that is over (%v) was drawn: %+v", end.done(), got)
+	}
+}
+
+// Reactor is offered once, by its own name: the parts of a turn are only for LookFor.
+func TestReactorsPartsAreNotOffered(t *testing.T) {
+	n := 0
+	for _, name := range append(EffectNames(), Names(KindRoom)...) {
+		if strings.HasPrefix(name, EffectReactor) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("Reactor is offered %d times", n)
+	}
+	if got := LookFor(EffectPulse, "thinking"); got != EffectPulse {
+		t.Errorf("Pulse plays as %q while thinking", got)
 	}
 }

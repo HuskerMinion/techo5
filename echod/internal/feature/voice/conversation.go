@@ -2146,9 +2146,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		c.runTail = true
 	}
 	c.enter(phaseIdle)
-	if led.IsReactor(c.claim.Showing().Effect) {
-		c.leds.ReactorDown(c.ring.Base())
-	}
+	c.leds.ReactorDown(c.claim.Showing().Effect, c.ring.Base())
 	c.claim.Clear()
 	c.player.Sounding(false)
 	// Every way out of replying comes through here, so a reply that had audio is told as ended

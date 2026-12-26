@@ -16,7 +16,7 @@ var ambientEffects = []Effect{
 	{Name: EffectStandingWave, New: standing},
 	{Name: EffectTwinkle, New: twinkle},
 	{Name: EffectTalker, New: toward, Derives: true, Placed: true},
-	{Name: EffectReactor, New: reactorWakes, Turn: reactor, Derives: true, Placed: true},
+	{Name: EffectReactor, New: reactorWakes, Derives: true, Placed: true},
 
 	// In colors of their own, where the colors are the point: a flame is not a shape, and an
 	// aurora in one color is a ring that cannot make up its mind.

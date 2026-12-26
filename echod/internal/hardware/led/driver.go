@@ -259,24 +259,12 @@ func (d *Driver) Run(ctx context.Context) error {
 			return nil
 		}
 
-		d.expire()
 		top, rev := d.top()
 		d.render(ctx, top, rev)
 
 		// A timed claim that has run its course goes away, revealing what is under it.
 		if top != nil && top.done() {
 			top.Release()
-		}
-	}
-}
-
-// expire releases every timed claim that ran out while something else had the ring. Only the claim on
-// top is watched to its end, so one that ran out underneath would otherwise get its turn later, and
-// show its first frame for an instant before its deadline was noticed.
-func (d *Driver) expire() {
-	for _, c := range d.stack() {
-		if c.done() {
-			c.Release()
 		}
 	}
 }

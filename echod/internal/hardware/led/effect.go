@@ -3,7 +3,6 @@ package led
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -42,6 +41,9 @@ const (
 	// same moment looks different depending on the room. So reversing one means nothing, and starting
 	// one again does not give back what it showed the first time.
 	KindRoom
+
+	// KindTurn is a part of a voice turn, played by LookFor and never offered.
+	KindTurn
 )
 
 // Has reports whether an effect may be used for a kind.
@@ -91,10 +93,6 @@ type Effect struct {
 	// what makes an effect unable to be anything else: there is no sensible still frame to fall back
 	// on when nothing is listening for it.
 	Senses func(p Palette, r Room) Frame
-
-	// Turn builds the motion for a phase of a voice turn, for an effect that shows each its own way
-	// (LookFor). One that has it has New as well, for where there is no turn.
-	Turn func(p Palette, phase string) Frame
 
 	// Derives is an effect that inherits the ring's color and works out a companion to it (a lighter,
 	// shifted hue), so it may light channels the ring's color does not have. It still follows the ring:
@@ -195,6 +193,7 @@ var catalogue = []struct {
 	{KindLight, motionEffects},
 	{KindLight, alertEffects},
 	{KindRoom, roomEffects},
+	{KindTurn, reactorPhases},
 }
 
 func init() {
@@ -226,12 +225,6 @@ func Names(kinds Kinds) []string {
 // EffectNames lists what the ring light may be set to.
 func EffectNames() []string { return Names(KindLight) }
 
-// named is the effect a name plays, whatever phase it is played for.
-func named(name string) Effect {
-	name, _, _ = strings.Cut(name, lookPhaseSep)
-	return byName[name]
-}
-
 // effect returns the frame function for a named effect. The room is only needed by an effect that
 // senses it, and asking for one of those without it is an error rather than a dark ring.
 func effect(name string, base Color, room Room) (Frame, error) {
@@ -241,7 +234,6 @@ func effect(name string, base Color, room Room) (Frame, error) {
 		}
 		name = EffectPulse // the look's add-on is not here: the default wake effect says it listens
 	}
-	name, phase, _ := strings.Cut(name, lookPhaseSep)
 	e, ok := byName[name]
 	if !ok {
 		return nil, fmt.Errorf("led: no effect %q", name)
@@ -257,9 +249,6 @@ func effect(name string, base Color, room Room) (Frame, error) {
 			return nil, fmt.Errorf("led: effect %q reacts to the room and was given nothing to react to", name)
 		}
 		return e.Senses(p, room), nil
-	}
-	if e.Turn != nil && phase != "" {
-		return e.Turn(p, phase), nil
 	}
 	return e.New(p), nil
 }
@@ -305,7 +294,7 @@ func RunEffectReversed(ctx context.Context, r *Ring, name string, base Color, ro
 	if err != nil {
 		return err
 	}
-	if e := named(name); !e.Placed && e.Senses == nil && !IsLook(name) {
+	if e := byName[name]; !e.Placed && e.Senses == nil && !IsLook(name) {
 		frame = reverse(frame)
 	}
 	return play(ctx, r, 0, through(frame, under))
@@ -330,7 +319,7 @@ func runDriverEffect(ctx context.Context, r *Ring, c Content, under Frame, quiet
 		return err
 	}
 	if c.Reverse {
-		if e := named(c.Effect); !e.Placed && e.Senses == nil && !IsLook(c.Effect) {
+		if e := byName[c.Effect]; !e.Placed && e.Senses == nil && !IsLook(c.Effect) {
 			frame = reverse(frame)
 		}
 	}
