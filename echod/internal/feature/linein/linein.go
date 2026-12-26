@@ -39,6 +39,10 @@ const (
 	// settlePieces is what is thrown away after the mute is let go: its click, and the filter settling.
 	settlePieces = 10
 
+	// idlePieces is how long an input just opened is listened to before the log says how loud it is (10 s):
+	// what a cable that plays by itself, or a device too quiet to be heard, is told by.
+	idlePieces = 500
+
 	// retryMost is the longest wait between tries at an input that does not open.
 	retryMost = time.Minute
 )
@@ -92,6 +96,7 @@ func (f *feed) listen(ctx context.Context, in reader, wanted func() bool) error 
 	f.hears = hears{}
 	f.recent = f.recent[:0]
 	buf := make([]byte, piece)
+	var loudest float32
 	for n := 1; ctx.Err() == nil; n++ {
 		if n%lookPieces == 0 && !wanted() {
 			return nil
@@ -109,6 +114,10 @@ func (f *feed) listen(ctx context.Context, in reader, wanted func() bool) error 
 			continue
 		}
 		f.take(buf[:got])
+		loudest = max(loudest, f.hears.last)
+		if n == idlePieces {
+			slog.Info("line in: heard so far", "peak", int(loudest), "starts_at", startLevel, "playing", f.hears.on)
+		}
 	}
 	return nil
 }

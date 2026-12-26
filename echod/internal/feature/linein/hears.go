@@ -21,6 +21,7 @@ const (
 type hears struct {
 	on         bool
 	run, quiet int
+	last       float32 // the last read's peak
 	x, y       [2]float32
 }
 
@@ -62,5 +63,6 @@ func (h *hears) peak(b []byte) float32 {
 		h.x[c] = x
 		most = max(most, h.y[c], -h.y[c])
 	}
+	h.last = most
 	return most
 }
