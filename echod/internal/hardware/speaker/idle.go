@@ -314,6 +314,14 @@ func (p *Player) ampRest() bool {
 func (p *Player) ampWake() {
 	p.pathMu.Lock()
 	defer p.pathMu.Unlock()
+	if p.gate.state != nil && p.out == OutputHeadphone {
+		// The TAS5805M plays only with its back end's clock, which stops while the jack is the output: a
+		// wake cannot succeed, and each try would hold the jack's own sound. Going back to the speaker
+		// wakes it (setOutput).
+		p.wakeFails.Store(0)
+		p.idle.settled(ampAwake)
+		return
+	}
 	on, unmute := p.gate.wake(p.out == OutputSpeaker && !p.draining)
 	if !gateWrite(p, on) || !p.gate.set(true) {
 		// The amplifier may still be off: left awake, a ring or an alarm would play into it unheard.
