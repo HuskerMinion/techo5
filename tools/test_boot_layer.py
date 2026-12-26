@@ -1305,7 +1305,7 @@ class BtStackModules(unittest.TestCase):
                       't5_bt_guard_clear() { :; }; df() { printf "h\\n/dev/x 1 1 1 1%% /\\n"; }; '
                       'insmod() { echo "insmod ${1##*/} with $(cat /b/g/bluetooth-loading 2>&1)"; return 1; }; '
                       'BT_STACK=modules BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
-                      'T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot; t5_bt_up /b/drv.ko /b/run; echo rc=$?; '
+                      'T5_SYS_BT=/b/bt T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot; t5_bt_up /b/drv.ko /b/run; echo rc=$?; '
                       'echo "files:" $(ls /b/g)' % (modules, wlan))[1]
         for kw in ({'modules': 'bluetooth hci_vhci'}, {'wlan': 'false'}):
             out = up(**kw)

@@ -1234,7 +1234,7 @@ t5_bt_up() {
 		mod=builtin
 	fi
 	# builtin, or a kernel whose own driver already made hci0 (btmtksdio on the cronos mainline build).
-	if [ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]; then
+	if [ "$mod" = builtin ] || [ -d "${T5_SYS_BT:-/sys/class/bluetooth}/hci0" ]; then
 		t5_bt_native || return 1
 	else
 		if [ "${BT_STACK:-}" = modules ]; then t5_bt_guard || return 1; fi
