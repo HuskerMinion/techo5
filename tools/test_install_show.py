@@ -7,6 +7,7 @@ The unlock check before the flash (#168) and what the wait for the rescue consol
 the unit is (#166), with adb and fastboot stood in for.
 """
 import contextlib
+import errno
 import hashlib
 import http.client
 import importlib.util
@@ -426,7 +427,9 @@ class DownloadRetries(unittest.TestCase):
     def test_a_passing_failure_is_tried_again(self):
         for e in (self.http(503), self.http(429), TimeoutError('timed out'), socket.timeout('timed out'),
                   ConnectionResetError('reset'), http.client.IncompleteRead(b'mo'),
-                  urllib.error.URLError(socket.gaierror('no name'))):
+                  urllib.error.URLError(socket.gaierror('no name')),
+                  urllib.error.URLError(OSError(errno.ENETUNREACH, 'Network is unreachable')),
+                  urllib.error.URLError(OSError(errno.EHOSTUNREACH, 'No route to host'))):
             with self.subTest(e=repr(e)):
                 self.asked, self.waited = 0, []
                 self.assertEqual(self.serve([e, b'model'], lambda: lib.fetch(self.URL)), b'model')
@@ -439,12 +442,14 @@ class DownloadRetries(unittest.TestCase):
                 self.serve([self.http(503)], call)
             self.assertIn('run this again', str(e.exception))
             self.assertIn('503', str(e.exception))
+            self.assertEqual(e.exception.code, 503)
             self.assertEqual(self.waited, list(lib.DOWNLOAD_WAITS))
             self.assertEqual(self.asked, len(lib.DOWNLOAD_WAITS) + 1)
             self.assertFalse(os.path.exists(self.out))
 
-    def test_a_missing_file_or_a_refused_certificate_is_not(self):
-        for e in (self.http(404), self.http(403), urllib.error.URLError(ssl.SSLCertVerificationError('refused'))):
+    def test_a_missing_file_a_refused_certificate_or_a_wrong_address_is_not(self):
+        for e in (self.http(404), self.http(403), urllib.error.URLError(ssl.SSLCertVerificationError('refused')),
+                  urllib.error.URLError('unknown url type: htps')):
             self.asked = 0
             with self.assertRaises(type(e)):
                 self.serve([e], lambda: lib.fetch(self.URL))
