@@ -28,7 +28,7 @@ type Player struct {
 	out *out
 
 	mu      sync.Mutex
-	running context.CancelCauseFunc
+	running context.CancelFunc
 	wake    chan struct{}
 
 	// delayMu keeps a change of the delay whole: Home Assistant, the setup page and the screen can all
@@ -141,7 +141,7 @@ func (p *Player) Restore(c config.Config) {
 
 // Run holds the port open for as long as the switch is on.
 func (p *Player) Run(ctx context.Context) error {
-	defer p.stop(nil)
+	defer p.stop()
 
 	for {
 		p.settle(ctx)
@@ -174,11 +174,12 @@ func (p *Player) settle(parent context.Context) {
 	case want && already, !want && !already:
 		return
 	case !want:
-		p.switchOff()
+		p.stop()
+		p.state.Set(stateOff)
 		return
 	}
 
-	ctx, cancel := context.WithCancelCause(parent)
+	ctx, cancel := context.WithCancel(parent)
 	p.mu.Lock()
 	p.running = cancel
 	p.mu.Unlock()
@@ -202,15 +203,8 @@ func (p *Player) settle(parent context.Context) {
 	slog.Info("sendspin waiting for a server", "name", name, "port", Port)
 }
 
-// switchOff ends what is running for the switch turned off: its sessions say goodbye for good.
-func (p *Player) switchOff() {
-	p.stop(errSwitchedOff)
-	p.state.Set(stateOff)
-}
-
-// stop ends what is running, for cause: errSwitchedOff when the switch went off, so the sessions
-// say goodbye for good (goodbyeFor), nil when the daemon stops and the device comes back.
-func (p *Player) stop(cause error) {
+// stop ends what is running: the switch turned off, or the daemon stopping.
+func (p *Player) stop() {
 	p.mu.Lock()
 	cancel := p.running
 	p.running = nil
@@ -219,7 +213,7 @@ func (p *Player) stop(cause error) {
 	if cancel == nil {
 		return
 	}
-	cancel(cause)
+	cancel()
 
 	if err := closePort(firewall.Sendspin); err != nil {
 		slog.Warn("closing the sendspin port failed", "port", Port, "err", err)

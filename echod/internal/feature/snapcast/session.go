@@ -66,7 +66,7 @@ const quiet = 8
 
 // output is what the session plays through, sendspin.Output on the device and a recorder in a test.
 type output interface {
-	Use(clock *ssync.ClockSync)
+	Use(clock *sendspin.Clock)
 	Open(sampleRate, channels, bitDepth int) error
 	Close()
 	Write(at int64, samples []int16)
@@ -114,7 +114,7 @@ type session struct {
 	report func(state string)
 	timing timing
 
-	clock *ssync.ClockSync
+	clock *sendspin.Clock
 	now   func() int64 // the client's clock, Unix microseconds
 
 	conn net.Conn
@@ -138,8 +138,8 @@ func newSession(addr, name, mac string, out output, bg backgrounds, report func(
 	return &session{
 		addr: addr, name: name, mac: mac, out: out, bg: bg, report: report,
 		timing: defaultTiming,
-		clock:  ssync.NewClockSync(),
-		now:    func() int64 { return time.Now().UnixMicro() },
+		clock:  sendspin.NewClock(),
+		now:    sendspin.Micros,
 		asks:   map[uint16]int64{},
 		set:    settings{BufferMs: 1000, Volume: 100},
 	}
@@ -261,7 +261,7 @@ func (s *session) timed(m base, p []byte) {
 	if !ok {
 		return
 	}
-	s.clock.ProcessSyncResponse(t1, t1+latency, m.sent, m.received)
+	s.clock.Round(t1, t1+latency, m.sent, m.received)
 }
 
 // message is one read off the connection, or the error that ended reading.
@@ -462,7 +462,7 @@ func (s *session) chunk(p []byte) error {
 // start takes the speaker for an audible stream, once the clock can be believed: a chunk placed by a
 // clock that has not synced is placed decades out.
 func (s *session) start() bool {
-	if s.clock.CheckQuality() == ssync.QualityLost {
+	if s.clock.Quality() == ssync.QualityLost {
 		return false
 	}
 	if err := s.out.Open(s.fmt.rate, s.fmt.channels, speaker.Bits); err != nil {
@@ -475,7 +475,7 @@ func (s *session) start() bool {
 	s.open = true
 	s.bg.Took(s.out.Producer())
 	s.report(statePlaying)
-	slog.Info("snapcast playing", "quality", s.clock.CheckQuality())
+	slog.Info("snapcast playing", "quality", s.clock.Quality())
 	return true
 }
 
