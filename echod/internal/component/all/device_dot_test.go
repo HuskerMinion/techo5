@@ -97,10 +97,10 @@ func audioOutput() []string {
 }
 
 // bluetooth_proxy_connections is put up where the proxy lends connections through bluetoothd
-// (feature/bluetooth/central_cannoli.go): the Echo Dot 5th gen. The older Dots' proxy drives the HCI
-// node itself and makes none.
+// (feature/bluetooth/central_cannoli.go, central_dot.go): the Echo Dot 5th gen and the Echo 2nd gen. The
+// older Dots' proxy makes none.
 func noProxyConnections() []string {
-	if layout.Cannoli() {
+	if layout.Cannoli() || layout.Radar() {
 		return nil
 	}
 	return []string{"bluetooth_proxy_connections"}
