@@ -3571,7 +3571,7 @@ recording takes of a word, the baby monitor, presence and gestures, sending the 
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
 streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, the microphone mute, the wake words' thresholds and
 listening time, the stop word's model, Send voice text, Wi-Fi quiet hours, Snapcast, casting,
-Tailscale, the setup page over VPN only, settings sharing, an add-on's entities, any diagnostic entity, or the API itself): those
+Tailscale, the setup page over VPN only, settings sharing, an add-on's entities and its switch, any diagnostic entity, or the API itself): those
 it can read, not change. It never runs Home Assistant actions, and it carries none
 of what was said to the device or what it answered.
 
@@ -3895,6 +3895,12 @@ These always need the setup page, where the warning and the box are:
 The summary then says to use the setup page. If the listing changes between the summary and the press, the
 install is refused and the summary is asked for again.
 
+Home Assistant also gets a **switch** for each installed add-on, *Add-on name* under Configuration, which
+does what **Stop** and **Start** on the card do. Off keeps the add-on installed but stopped, also after a
+restart, until you turn it on again. The switch says whether the add-on should run: one that keeps crashing
+still shows on, and the card says why. While the add-on is being updated or removed, or when the device can't
+save the change, the switch does nothing and goes back.
+
 How the device runs them:
 
 - **Only from the catalog**, or an entry you give yourself ([Your own add-ons](#your-own-add-ons)).
@@ -4023,8 +4029,8 @@ What is different, because nobody has looked it over:
   is not from TECHO5's catalog and has not been looked over. It comes from the address you gave, and
   nobody but you vouches for it.*
 - **It is marked "Your own"** wherever it shows: on its row on the card, in the row's details with the
-  address of its entry, in Home Assistant (its update entity is named *Add-on name (your own)* and says
-  it is not from the catalog), and in the logs.
+  address of its entry, in Home Assistant (its switch and its update entity are named *Add-on name (your
+  own)*, and the update entity says it is not from the catalog), and in the logs.
 - **Only from the setup page.** It is installed, checked for an update and updated only there. Home
   Assistant can't install an update of it, even one that asks for nothing new, and no add-on can ask
   for one. Nothing checks its address by itself: **Check its entry for an update** on its row fetches

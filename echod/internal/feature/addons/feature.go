@@ -9,7 +9,8 @@
 // what it can see of hand-installed programs, and changes nothing about them.
 //
 // Home Assistant gets an update entity for each installed add-on, the way the firmware's shows, and
-// can install an update from it only when the update asks for nothing the owner has not agreed to.
+// can install an update from it only when the update asks for nothing the owner has not agreed to. It
+// gets a switch for each as well, which is the setup page's Stop and Start.
 package addons
 
 import (
@@ -66,6 +67,9 @@ type Feature struct {
 	// Home Assistant about: an Install from Home Assistant that agrees to new Home Assistant reads is
 	// to what that summary said, and is refused (ErrChanged) when the listing is not that any more.
 	summarized map[string]string
+	switches   map[string]*esphome.Switch // by add-on id
+	// wanted is, by add-on id, what Home Assistant last asked of the switch, while that is carried out.
+	wanted map[string]bool
 }
 
 var (
@@ -76,7 +80,8 @@ var (
 // Get is the device's add-ons.
 func Get() *Feature {
 	once.Do(func() {
-		f := &Feature{Manager: newManager(Root, realClock{}, runTool), entities: map[string]*esphome.Update{}, summarized: map[string]string{}}
+		f := &Feature{Manager: newManager(Root, realClock{}, runTool), entities: map[string]*esphome.Update{}, summarized: map[string]string{},
+			switches: map[string]*esphome.Switch{}, wanted: map[string]bool{}}
 		f.changed = f.publish
 		// A loopback controller of the DLNA renderer stands for the owner when it is an installed
 		// add-on's: the owner agreed to it, and its warning says add-ons can drive the device.
@@ -111,10 +116,14 @@ const ownMark = " (your own)"
 // objectID is an add-on's update entity: addon_<id>, the id's dashes as underscores.
 func objectID(id string) string { return "addon_" + strings.ReplaceAll(id, "-", "_") }
 
-// objectIDsOf is every Home Assistant object id an add-on adds: its update entity's, and under its
-// prefix a button for each command and each entity it declares (feature/addonhost).
+// switchID is an add-on's switch: run_addon_<id>, which no entity of an add-on's own can be called, as
+// those start with ObjectPrefix.
+func switchID(id string) string { return "run_" + objectID(id) }
+
+// objectIDsOf is every Home Assistant object id an add-on adds: its update entity's and its switch's, and
+// under its prefix a button for each command and each entity it declares (feature/addonhost).
 func objectIDsOf(id string, man catalog.Manifest) []string {
-	out := []string{objectID(id)}
+	out := []string{objectID(id), switchID(id)}
 	for _, c := range man.Commands {
 		out = append(out, ObjectPrefix(id)+c.Name)
 	}
@@ -174,7 +183,7 @@ func listedOf(rec record, man catalog.Manifest) []string {
 // none can take the name of one of the device's own.
 func ObjectPrefix(id string) string { return objectID(id) + "_" }
 
-// Entities is an update entity for each installed add-on. Home Assistant reads the list once per
+// Entities is an update entity and a switch for each installed add-on. Home Assistant reads the list once per
 // connection, so an install or a removal asks for a reconnect (publish).
 func (f *Feature) Entities() []esphome.Entity {
 	if !Supported() {
@@ -184,7 +193,7 @@ func (f *Feature) Entities() []esphome.Entity {
 	defer f.mu.Unlock()
 	installed := f.Installed()
 	keep := map[string]bool{}
-	out := make([]esphome.Entity, 0, len(installed))
+	out := make([]esphome.Entity, 0, 2*len(installed))
 	for _, s := range installed {
 		keep[s.ID] = true
 		name := "Add-on " + s.Name
@@ -201,13 +210,20 @@ func (f *Feature) Entities() []esphome.Entity {
 				OnCommand: func(cmd esphome.UpdateCommand) { f.command(id, cmd) },
 			}
 			f.entities[id] = e
+			f.switches[id] = &esphome.Switch{
+				Base:      esphome.Base{ObjectID: switchID(id), Name: name, Icon: "mdi:puzzle", Category: esphome.CategoryConfig},
+				OnCommand: func(on bool) { f.switchTo(id, on) },
+			}
 		}
 		e.Set(f.stateFor(s))
-		out = append(out, e)
+		sw := f.switches[s.ID]
+		sw.Set(f.switchedOn(s))
+		out = append(out, e, sw)
 	}
 	for id := range f.entities {
 		if !keep[id] {
 			delete(f.entities, id)
+			delete(f.switches, id)
 		}
 	}
 	for id := range f.summarized {
@@ -233,8 +249,48 @@ func (f *Feature) publish(entitiesChanged bool) {
 	for _, s := range f.Installed() {
 		if e, ok := f.entities[s.ID]; ok {
 			e.Set(f.stateFor(s))
+			f.switches[s.ID].Set(f.switchedOn(s))
 		}
 	}
+}
+
+// switchedOn is what an add-on's switch shows: whether it is meant to run, not whether it does, or what
+// Home Assistant asked for while that is carried out. f.mu is held.
+func (f *Feature) switchedOn(s Status) bool {
+	if on, ok := f.wanted[s.ID]; ok {
+		return on
+	}
+	return s.Enabled
+}
+
+// switchTo is Home Assistant turning an add-on's switch. A Stop takes as long as the add-on needs to shut
+// down, so it is not waited for on Home Assistant's connection. One goroutine per add-on carries out what
+// was asked last, so that an off and an on right after it end as on.
+func (f *Feature) switchTo(id string, on bool) {
+	f.mu.Lock()
+	_, busy := f.wanted[id]
+	f.wanted[id] = on
+	f.mu.Unlock()
+	f.publish(false)
+	if busy {
+		return
+	}
+	safe.Go("add-on switch from Home Assistant", func() {
+		for done := false; !done; {
+			f.mu.Lock()
+			on := f.wanted[id]
+			f.mu.Unlock()
+			if err := f.enable(id, on); err != nil {
+				slog.Warn("addons: a switch turned in Home Assistant did nothing", "id", id, "on", on, "err", err)
+			}
+			f.mu.Lock()
+			if done = f.wanted[id] == on; done {
+				delete(f.wanted, id)
+			}
+			f.mu.Unlock()
+		}
+		f.publish(false)
+	})
 }
 
 // stateFor is entityState, remembering which listing it told Home Assistant about. f.mu is held. An
