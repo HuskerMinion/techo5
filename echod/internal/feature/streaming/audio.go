@@ -170,20 +170,33 @@ func (p *pipe) readIf(b []byte, may func() bool) (n, into int, err error) {
 	if !may() {
 		return 0, p.into, os.ErrClosed
 	}
-	// Room is kept for fill, except in a buffer with none to spare, which only a test has.
-	room := b
-	if len(b) > 2*audioFrame {
-		room = b[:len(b)-audioFrame]
-	}
-	n, err = p.File.Read(room)
+	at := p.read.Load()
+	n, err = p.File.Read(p.room(b, at))
 	if n > 0 {
-		at := p.read.Load()
 		p.read.Add(int64(n))
 		n = p.fill(b, n, at)
 	}
 	into = p.into
 	p.into = (into + max(n, 0)) % audioFrame
 	return n, into, err
+}
+
+// room is how much of b a read at the place at may use: up to where the next program left off, so that no
+// read passes two such places, and with room kept for the silence one takes (fill). A buffer smaller than
+// a frame has none to keep.
+func (p *pipe) room(b []byte, at int64) []byte {
+	if len(b) < audioFrame {
+		return b
+	}
+	b = b[:len(b)-(audioFrame-1)]
+	p.endsMu.Lock()
+	defer p.endsMu.Unlock()
+	for _, end := range p.ends {
+		if end > at {
+			return b[:min(end-at, int64(len(b)))]
+		}
+	}
+	return b
 }
 
 // restarted is told as a receiver's program is about to be started, the last one gone: what comes from
@@ -213,7 +226,7 @@ func (p *pipe) restarted() {
 }
 
 // fill puts in the silence that finishes each frame a program left unfinished, in the n bytes of b read
-// from the pipe at the place at, and says how many there are then. b has room for it (readIf).
+// from the pipe at the place at, and says how many there are then. b has room for it (room).
 func (p *pipe) fill(b []byte, n int, at int64) int {
 	p.endsMu.Lock()
 	defer p.endsMu.Unlock()

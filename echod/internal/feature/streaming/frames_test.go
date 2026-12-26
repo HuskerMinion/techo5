@@ -217,3 +217,42 @@ func TestAProgramThatDiedMidSampleLeavesTheNextInStep(t *testing.T) {
 		w.Close()
 	}
 }
+
+// Several programs that died mid-sample, all still in the pipe as one read could take them: each leaves the
+// next in step, however large the reader's buffer is, and whatever room it has to spare.
+func TestProgramsThatDiedMidSampleInOneRead(t *testing.T) {
+	for _, size := range []int{4, 5, 8, 9, 64, 4096, 16384, 32768} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &pipe{File: r}
+		var want []byte
+		for i, n := range []int{max(size-11, 1), 5, 1, 5, 9, 8} {
+			b := make([]byte, n)
+			for j := range b {
+				b[j] = byte(i + 1)
+			}
+			p.restarted()
+			w.Write(b)
+			want = append(want, b...)
+			want = append(want, make([]byte, (4-n%4)%4)...)
+		}
+		w.Close()
+		var got []byte
+		for buf := make([]byte, size); ; {
+			n, into, err := p.take(buf, time.Now().Add(3*time.Second))
+			if n > 0 && into != len(got)%4 {
+				t.Errorf("a buffer of %d: a read %d bytes in says it begins %d into a frame", size, len(got), into)
+			}
+			got = append(got, buf[:max(n, 0)]...)
+			if err != nil {
+				break
+			}
+		}
+		if string(got) != string(want) {
+			t.Errorf("a buffer of %d: heard %d bytes, want %d, or not the same ones", size, len(got), len(want))
+		}
+		r.Close()
+	}
+}
