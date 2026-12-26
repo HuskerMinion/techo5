@@ -188,7 +188,7 @@ func playing(s playingSnapshot) playingSnapshot {
 
 // Each receiver's song is named with the receiver, as the now-playing page names it.
 func TestWhatAReceiverPlaysIsNowPlaying(t *testing.T) {
-	for _, from := range []string{AirPlayName, SpotifyName, DLNAName} {
+	for _, from := range []string{AirPlayName, SpotifyName, DLNAName, media.LineInName} {
 		got := nowPlayingOf(playing(playingSnapshot{recvFrom: from, recvTitle: "Africa", recvArtist: "Toto", recvAlbum: "Toto IV"}))
 		if want := (nowPlaying{from, "Africa", "Toto", "Toto IV", "playing"}); got != want {
 			t.Errorf("%s: %+v, want %+v", from, got, want)

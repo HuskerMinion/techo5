@@ -85,6 +85,8 @@ const (
 	// OutputModeBoth plays the speaker and, when plugged in, the headphones too, where the board can
 	// (HasBoth); elsewhere it is OutputModeAuto.
 	OutputModeBoth
+	// OutputModeLineIn is the speaker, with the jack an input (HasLineIn, linein.go).
+	OutputModeLineIn
 )
 
 // Player owns the speaker: one playback stream held open for the life of the process, with the
@@ -152,6 +154,11 @@ type Player struct {
 	jack         Output
 	outputMode   OutputMode
 	outputModeMu sync.Mutex
+	// lineInMode is outputMode being OutputModeLineIn, for LineInWanted. lineIn is the path of the open
+	// LineIn, guarded by pathMu, and lineInUp whether the jack is still its input (linein.go).
+	lineInMode atomic.Bool
+	lineInUp   atomic.Bool
+	lineIn     *lineInPath
 
 	voiceMu    sync.Mutex
 	voice      Resampler
@@ -697,6 +704,9 @@ func (p *Player) route() {
 // pathMu held, which is what guards gainDB where gainOnPath is set (setPathGain).
 func (p *Player) path(out Output) []kctl {
 	if !gainOnPath {
+		if out == OutputSpeaker {
+			return p.lineInPathOr(pathSequence[out])
+		}
 		return pathSequence[out]
 	}
 	return withSpeakerGain(pathSequence[out], out, p.gainDB)
@@ -826,6 +836,7 @@ func (p *Player) setOutput(out Output) {
 	// The tuning's history is of what went out the old way: Headphone to Both starts it again, and
 	// it should not start from audio it never processed.
 	p.stale.Store(true)
+	p.lineInOver()
 	p.apply(ampOff())
 	if out == OutputHeadphone && p.sink.Load() == nil {
 		if _, mixer := p.device(); mixer != nil {
@@ -858,7 +869,7 @@ func (p *Player) setOutput(out Output) {
 // desiredOutput resolves the selected mode to the output the codec should use.
 func (p *Player) desiredOutput(detected Output) Output {
 	switch p.outputMode {
-	case OutputModeSpeaker:
+	case OutputModeSpeaker, OutputModeLineIn:
 		return OutputSpeaker
 	case OutputModeHeadphone:
 		if detected == OutputHeadphone {
@@ -875,12 +886,14 @@ func (p *Player) desiredOutput(detected Output) Output {
 	}
 }
 
-// SetOutputMode selects automatic jack detection, the speaker, or headphones when plugged in.
+// SetOutputMode selects automatic jack detection, the speaker, headphones when plugged in, or the speaker
+// with the jack an input.
 func (p *Player) SetOutputMode(mode OutputMode) {
 	p.outputModeMu.Lock()
 	defer p.outputModeMu.Unlock()
 
 	p.outputMode = mode
+	p.lineInMode.Store(mode == OutputModeLineIn)
 	p.setOutput(p.desiredOutput(DetectOutput()))
 }
 

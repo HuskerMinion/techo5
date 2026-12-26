@@ -54,6 +54,7 @@ const (
 	outputSpeaker   = "Internal speaker"
 	outputHeadphone = "Headphones / AUX"
 	outputBoth      = "Speaker and headphones"
+	outputLineIn    = "Internal speaker, jack is line in"
 )
 
 type Player struct {
@@ -480,6 +481,11 @@ func build() *Player {
 				return
 			}
 			mode = config.OutputModeBoth
+		case outputLineIn:
+			if !speaker.HasLineIn {
+				return
+			}
+			mode = config.OutputModeLineIn
 		default:
 			return
 		}
@@ -738,6 +744,9 @@ func OutputChoices() []string {
 	if speaker.HasBoth {
 		choices = append(choices, outputBoth)
 	}
+	if speaker.HasLineIn {
+		choices = append(choices, outputLineIn)
+	}
 	return choices
 }
 func (p *Player) Output() string          { return p.output.Get() }
@@ -782,6 +791,15 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeBoth)
 		p.output.Set(outputBoth)
+
+	case config.OutputModeLineIn:
+		if !speaker.HasLineIn {
+			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
+			p.output.Set(outputAutomatic)
+			return
+		}
+		speaker.Get().SetOutputMode(speaker.OutputModeLineIn)
+		p.output.Set(outputLineIn)
 
 	default:
 		speaker.Get().SetOutputMode(speaker.OutputModeAuto)

@@ -289,3 +289,37 @@ func TestTheLaserIdleGateMovesBothAmplifiers(t *testing.T) {
 		}
 	}
 }
+
+// Fire OS's line-in path, muted until the end, on the one front end O14 and O15 reach. The microphones'
+// routes (O26 to O33) and the speaker's are not in it.
+func TestTheLaserLineInPath(t *testing.T) {
+	names := func(seq []kctl) (n []string) {
+		for _, c := range seq {
+			if c.value != "" {
+				n = append(n, c.name+"="+c.value)
+			} else {
+				n = append(n, fmt.Sprintf("%s=%d", c.name, c.level))
+			}
+		}
+		return n
+	}
+	b := boardLineIn
+	if !HasLineIn || b.device != 5 {
+		t.Errorf("line in %v, device %d", HasLineIn, b.device)
+	}
+	for what, tc := range map[string]struct {
+		seq  []kctl
+		want []string
+	}{
+		"up": {b.up, []string{"Line_InOut_Mute=1", "LineOut_Enable=0", "LineOut_Direction_Select=0",
+			"LineIn_Power_Enable=1", "UL3 Mux=Interconn", "O14 I60 Switch=1", "O15 I61 Switch=1",
+			"Audio_PGA1_Setting=10dB", "Audio_PGA2_Setting=10dB"}},
+		"unmute":  {b.unmute, []string{"Line_InOut_Mute=0"}},
+		"quiet":   {b.quiet, []string{"Line_InOut_Mute=1", "LineIn_Power_Enable=0"}},
+		"unroute": {b.unroute, []string{"O14 I60 Switch=0", "O15 I61 Switch=0"}},
+	} {
+		if got := names(tc.seq); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", what, got, tc.want)
+		}
+	}
+}

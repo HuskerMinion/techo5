@@ -41,6 +41,7 @@ import (
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/improv"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/light"
+	_ "github.com/HuskerMinion/techo5/echod/internal/feature/linein"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/localnames"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/maintenance"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/media"

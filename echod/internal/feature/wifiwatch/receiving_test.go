@@ -16,6 +16,7 @@ func TestOnlyNetworkSendersHoldTheWatchersOff(t *testing.T) {
 		"DLNA":                            true,
 		media.BluetoothPrefix + "A Phone": false,
 		"Video":                           false,
+		media.LineInName:                  false,
 		media.AddonPrefix + "a-player":    false,
 		"":                                false,
 	} {
