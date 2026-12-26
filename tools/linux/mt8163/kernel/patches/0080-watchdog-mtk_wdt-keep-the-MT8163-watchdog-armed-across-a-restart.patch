@@ -9,7 +9,8 @@ power is pulled.
 
 On mediatek,mt8163-wdt, take that over in the driver. On a restart, arm
 the watchdog for its 31 s with no IRQ stage, whether or not anyone had it
-open, and from then on ignore ping and stop: userspace (the daemon, or
+open, and from then on write nothing from the watchdog ops (ping, stop, start,
+set timeout and pretimeout): userspace (the daemon, or
 busybox's watchdog) and the core's kworker still run while devices shut
 down. A good restart resets through the restart handler long before the
 31 s. Halt and power-off stop the watchdog as before.
@@ -36,7 +37,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  	struct reset_controller_dev rcdev;
  	bool disable_wdt_extrst;
  	bool reset_by_toprgu;
-+	/* Armed for a restart: ping and stop do nothing any more */
++	/* Armed for a restart: the watchdog ops write nothing any more */
 +	bool restart_armed;
 +	spinlock_t wdt_lock;
 +	struct notifier_block reboot_nb;
@@ -58,7 +59,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  };
  
  static const struct mtk_wdt_data mt8183_data = {
-@@ -256,8 +263,12 @@
+@@ -256,14 +263,19 @@
  {
  	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
  	void __iomem *wdt_base = mtk_wdt->wdt_base;
@@ -72,7 +73,37 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	return 0;
  }
-@@ -329,12 +340,17 @@
+ 
+-static int mtk_wdt_set_timeout(struct watchdog_device *wdt_dev,
+-				unsigned int timeout)
++/* wdt_lock held, or in probe; not once armed for a restart */
++static void mtk_wdt_set_timeout_locked(struct watchdog_device *wdt_dev,
++				       unsigned int timeout)
+ {
+ 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
+ 	void __iomem *wdt_base = mtk_wdt->wdt_base;
+@@ -285,7 +297,19 @@
+ 			| WDT_LENGTH_KEY;
+ 	iowrite32(reg, wdt_base + WDT_LENGTH);
+ 
+-	mtk_wdt_ping(wdt_dev);
++	iowrite32(WDT_RST_RELOAD, wdt_base + WDT_RST);
++}
++
++static int mtk_wdt_set_timeout(struct watchdog_device *wdt_dev,
++			       unsigned int timeout)
++{
++	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
++	unsigned long flags;
++
++	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
++	if (!mtk_wdt->restart_armed)
++		mtk_wdt_set_timeout_locked(wdt_dev, timeout);
++	spin_unlock_irqrestore(&mtk_wdt->wdt_lock, flags);
+ 
+ 	return 0;
+ }
+@@ -329,12 +353,17 @@
  {
  	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
  	void __iomem *wdt_base = mtk_wdt->wdt_base;
@@ -94,7 +125,31 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	return 0;
  }
-@@ -365,6 +381,51 @@
+@@ -344,11 +373,13 @@
+ 	u32 reg;
+ 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
+ 	void __iomem *wdt_base = mtk_wdt->wdt_base;
+-	int ret;
++	unsigned long flags;
+ 
+-	ret = mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
+-	if (ret < 0)
+-		return ret;
++	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
++	if (mtk_wdt->restart_armed)
++		goto out;
++
++	mtk_wdt_set_timeout_locked(wdt_dev, wdt_dev->timeout);
+ 
+ 	reg = ioread32(wdt_base + WDT_MODE);
+ 	if (wdt_dev->pretimeout)
+@@ -361,16 +392,69 @@
+ 		reg |= WDT_MODE_CNT_SEL;
+ 	reg |= (WDT_MODE_EN | WDT_MODE_KEY);
+ 	iowrite32(reg, wdt_base + WDT_MODE);
++out:
++	spin_unlock_irqrestore(&mtk_wdt->wdt_lock, flags);
+ 
  	return 0;
  }
  
@@ -146,7 +201,40 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  static int mtk_wdt_set_pretimeout(struct watchdog_device *wdd,
  				  unsigned int timeout)
  {
-@@ -434,6 +495,8 @@
+ 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdd);
+ 	void __iomem *wdt_base = mtk_wdt->wdt_base;
+-	u32 reg = ioread32(wdt_base + WDT_MODE);
++	unsigned long flags;
++	u32 reg;
++
++	spin_lock_irqsave(&mtk_wdt->wdt_lock, flags);
++	if (mtk_wdt->restart_armed)
++		goto out;
++	reg = ioread32(wdt_base + WDT_MODE);
+ 
+ 	if (timeout && !wdd->pretimeout) {
+ 		wdd->pretimeout = wdd->timeout / 2;
+@@ -379,13 +463,17 @@
+ 		wdd->pretimeout = 0;
+ 		reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
+ 	} else {
+-		return 0;
++		goto out;
+ 	}
+ 
+ 	reg |= WDT_MODE_KEY;
+ 	iowrite32(reg, wdt_base + WDT_MODE);
+ 
+-	return mtk_wdt_set_timeout(wdd, wdd->timeout);
++	mtk_wdt_set_timeout_locked(wdd, wdd->timeout);
++out:
++	spin_unlock_irqrestore(&mtk_wdt->wdt_lock, flags);
++
++	return 0;
+ }
+ 
+ static irqreturn_t mtk_wdt_isr(int irq, void *arg)
+@@ -434,6 +522,8 @@
  		return -ENOMEM;
  
  	platform_set_drvdata(pdev, mtk_wdt);
@@ -155,7 +243,7 @@ Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
  
  	mtk_wdt->wdt_base = devm_platform_ioremap_resource(pdev, 0);
  	if (IS_ERR(mtk_wdt->wdt_base))
-@@ -475,15 +538,24 @@
+@@ -475,15 +565,24 @@
  
  	mtk_wdt_init(&mtk_wdt->wdt_dev);
  

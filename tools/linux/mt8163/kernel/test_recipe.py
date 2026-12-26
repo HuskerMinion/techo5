@@ -342,8 +342,16 @@ def test_patches(ktree: Path) -> Path:
         notify = c_function(mtk_wdt, "mtk_wdt_reboot_notify")
         assert "if (code != SYS_RESTART) {\n\t\tmtk_wdt_stop(wdt_dev);" in notify
         assert notify.index("restart_armed = true;") < notify.index("WDT_MODE_EN | WDT_MODE_KEY")
-        for name in ("mtk_wdt_ping", "mtk_wdt_stop"):
-            assert "if (!mtk_wdt->restart_armed)" in c_function(mtk_wdt, name), name
+        # every op that writes WDT_RST, WDT_LENGTH or WDT_MODE checks restart_armed under wdt_lock
+        for name in ("mtk_wdt_ping", "mtk_wdt_stop", "mtk_wdt_set_timeout", "mtk_wdt_start", "mtk_wdt_set_pretimeout"):
+            # 0005 declares mtk_wdt_start ahead of mtk_wdt_init: take the definition
+            body = c_function(mtk_wdt.replace(f"static int {name}(struct watchdog_device *wdt_dev);", ""), name)
+            lock = body.index("spin_lock_irqsave(&mtk_wdt->wdt_lock")
+            armed = body.index("mtk_wdt->restart_armed)")
+            assert lock < armed < body.index("spin_unlock_irqrestore("), name
+            assert not re.search(r"\bmtk_wdt_(ping|stop|set_timeout|start)\(", body.split("{", 1)[1]), f"{name}: takes wdt_lock twice"
+        helper = c_function(mtk_wdt, "mtk_wdt_set_timeout_locked")
+        assert "spin_lock" not in helper and "mtk_wdt_ping(" not in helper
         assert ".keep_armed_on_restart = true," in mtk_wdt.split("mtk_wdt_data mt8163_data = {", 1)[1].split("};", 1)[0]
 
         # 0079: btmtksdio_close() waits for txrx_work without the SDIO host claim, which the work takes
