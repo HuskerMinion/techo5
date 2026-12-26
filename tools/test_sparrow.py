@@ -144,12 +144,13 @@ def make_dex(tables, extra_op=None):
     for name, rows in tables.items():
         code += [0x0113, len(rows)]       # const/16 v1, n
         code += [0x1023, ti['[[S']]       # new-array v0, v1, [[S
-        for r in rows:
+        for i, r in enumerate(rows):
             code += [0x2212]              # const/4 v2, 2
             code += [0x2323, ti['[S']]    # new-array v3, v2, [S
             fixups.append((len(code), r))
             code += [0x0326, 0, 0]        # fill-array-data v3, +payload
-            code += [0x034D, 0x0000]      # aput-object v3, v0, v4 (operands unused here)
+            code += [0x0413, i]           # const/16 v4, i
+            code += [0x034D, 0x0400]      # aput-object v3, v0, v4
         code += [0x0069, fi[name]]        # sput-object v0, <table>
     code += [0x000E]                      # return-void
     if len(code) % 2:
