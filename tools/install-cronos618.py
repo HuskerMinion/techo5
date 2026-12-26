@@ -362,6 +362,8 @@ class Board:
         self.pins = kw.pop('pins')
         self.panel_ok = kw.pop('panel_ok')          # whether an lcm= word is this board's panel
         self.to618 = kw.pop('to618')                # whether `techo5 tools kernel restore --to-6.18` runs on the board
+        # Whether a word of the 4.9 device tree's compatible names this board or its chip.
+        self.compat_ok = kw.pop('compat_ok', lambda w: w == 'mediatek,mt8163')
         self.product = kw.pop('product', None)      # T5_PRODUCT of the running 4.9 system, where the panel is not enough
         rescue = kw.pop('rescue', None)             # where the Show 5 2nd gen's buttons are not this board's
         if kw:
@@ -493,6 +495,15 @@ CHECKERS = Board(
            'button held (not fastboot reboot or continue). Then run --abort on 4.9.')
 
 
+def crown_mics(facts):
+    """Both converters are one device of 4.9's driver, at 0-0018. It claims the second address as a "dummy", so that is
+    how a real unit lists the second one."""
+    names = [facts['i2c'][a] for a in ('0-0018', '0-0019') if a in facts['i2c']]
+    if names == ['tlv320aic3101', 'dummy']:
+        names[1] = names[0]
+    return ' + '.join(names) or None
+
+
 # The 1st gen Show 8. Its releases, 4.9 installer, partitions, Wi-Fi chip and the parts of its root filesystem are the
 # 1st gen Show 5's. No part has run 6.18 on one yet, so every one is built and none is tested: a part becomes TESTED
 # only once it has worked on a unit. A panel the kernel cannot name would be driven as another glass, so only the
@@ -507,7 +518,7 @@ CROWN_HARDWARE = (
     Part('cpu', 'CPU supply (SYM827)', cpu_supply, {'die 1 rev 12': BUILT}, 'cpu'),
     Part('amp', 'speaker codec', i2c_chips('2-001b'), {'rt5616': BUILT}, 'chip'),
     # Four microphones on two converters: a unit that lists only one of them is not supported.
-    Part('mic', 'microphone ADCs', i2c_chips('0-0018', '0-0019'), {'tlv320aic3101 + tlv320aic3101': BUILT}, 'chip'),
+    Part('mic', 'microphone ADCs', crown_mics, {'tlv320aic3101 + tlv320aic3101': BUILT}, 'chip'),
     Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': BUILT}, 'chip'),
     Part('touch', 'touch (FocalTech)', i2c_chips('2-0038'), {'fts': BUILT}, 'chip'),
     # Amazon's code has one sensor; 4.9 lists it only by its place, seen at 0-002e on a real unit.
@@ -521,6 +532,8 @@ CROWN = Board(
     daemon_mark=(OWN_49.encode(), b'arm-crown618'), modules=CHECKERS.modules,
     wifi_count=CRONOS.wifi_count, wifi_need=1, wifi_what=CRONOS.wifi_what, pins=None, to618=False,
     hardware=CROWN_HARDWARE,
+    # The 4.9 device tree names only the board and its revision, not the chip: seen on a real pvt.
+    compat_ok=lambda w: w == 'mediatek,mt8163' or w.startswith('amzn,crown-'),
     panel_ok=lambda w: '_crown_' in w and 'checkers' not in w and 'cronos' not in w,
     conf_lines=('T5_BOARD=crown618', 'RTC_GUARD=1', 'VENDOR_VDEC_STORE=1'),
     parts=CHECKERS.parts, holds=CHECKERS.holds,
@@ -1096,7 +1109,7 @@ class Install:
             fail("the unit's kernel is '%s'; this needs the working TECHO5 4.9 kernel" % kver)
         note('kernel: %s' % kver)
         compat = self.text("cat /proc/device-tree/compatible /sys/firmware/devicetree/base/compatible 2>/dev/null | tr '\\000' ' '")
-        if ' mediatek,mt8163 ' not in ' %s ' % compat:
+        if not any(self.board.compat_ok(w) for w in compat.split()):
             fail("the device tree says '%s', not mediatek,mt8163: this is not an %s" % (compat, self.board.name))
         cmdline = self.run('cat /proc/cmdline', 'reading the kernel command line')
         words = cmdline.split()

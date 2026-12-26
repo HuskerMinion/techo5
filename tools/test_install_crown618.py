@@ -32,13 +32,14 @@ class FakeShow8(show5.FakeShow):
         super().__init__(backups)
         self.lcm = LCM
         self.revision = 'pvt'
-        self.i2c = {'0-0018': 'tlv320aic3101', '0-0019': 'tlv320aic3101', '0-0021': 'camera_sub', '0-002e': 'camera_main',
+        self.compat = 'amzn,crown-pvt amzn,crown-pvt '  # as a real unit says it on 4.9: no chip name
+        self.i2c = {'0-0018': 'tlv320aic3101', '0-0019': 'dummy', '0-0021': 'camera_sub', '0-002e': 'camera_main',
                     '0-003e': 'I2C_LCD_BIAS', '0-0044': 'alsps', '1-0060': 'sym827-regulator', '2-001b': 'rt5616',
                     '2-0038': 'fts'}
 
     def dispatch(self, cmd, data, stdout):
         if cmd.startswith('cat /proc/device-tree/compatible'):
-            return 0, 'amazon,crown mediatek,mt8163 '
+            return 0, self.compat
         if cmd.startswith('sh /run/install-fpga-fw.sh'):
             if not cmd.startswith('sh /run/install-fpga-fw.sh --board crown /run/'):
                 raise AssertionError('install-fpga-fw.sh ran without --board crown: %s' % cmd)
@@ -87,7 +88,8 @@ class Parts(Base):
         self.assertEqual(set(t['panel']), found)
 
     def test_another_chip_glass_or_a_missing_microphone_converter_stops(self):
-        for place, chip in (('2-001b', 'max98396'), ('2-0038', 'gt9xx'), ('0-0019', None), ('0-0018', None), ('0-002e', None)):
+        for place, chip in (('2-001b', 'max98396'), ('2-0038', 'gt9xx'), ('0-0019', None), ('0-0019', 'max98396'),
+                            ('0-0018', None), ('0-0018', 'dummy'), ('0-002e', None)):
             with self.subTest(place):
                 self.unit = FakeShow8(self.backups)
                 if chip:
@@ -100,6 +102,22 @@ class Parts(Base):
         self.unit.lcm = 'lcm=1-jd936x_wxga_dsi_vdo_crown_st_other'
         self.refused('not supported')
         self.no_unit_writes()
+
+
+class Compatible(Base):
+    def test_another_board_stops(self):
+        for words in ('amzn,checkers-pvt ',
+                      'amzn,crown ', 'amzn,crownx-pvt ', 'xamzn,crown-pvt ', 'amazon,other mediatek,mt8173 ', ''):
+            with self.subTest(words):
+                self.unit = FakeShow8(self.backups)
+                self.unit.compat = words
+                self.refused('this is not an Echo Show 8 1st gen')
+                self.no_unit_writes()
+
+    def test_the_other_boards_still_need_the_chip_name(self):
+        for b in (inst.CRONOS, inst.CHECKERS):
+            self.assertTrue(b.compat_ok('mediatek,mt8163'))
+            self.assertFalse(b.compat_ok('amzn,crown-pvt'))
 
 
 class Install(Base):
@@ -147,15 +165,18 @@ class Install(Base):
 
     def test_the_other_installers_refuse_a_show8_and_its_files(self):
         for board in (inst.CHECKERS, inst.CRONOS, show5.ROOK):
-            for assets in (True, False):
-                with self.subTest(board=board.key, assets=assets):
+            # A real unit's device tree is refused first; the panel would stop one that named the chip.
+            for assets, compat, why in ((True, None, 'not mediatek,mt8163: this is not an %s' % board.name),
+                                        (True, 'mediatek,mt8163 ', 'not a %s panel' % board.key),
+                                        (False, None, 'not a %s 6.18 root filesystem' % board.key)):
+                with self.subTest(board=board.key, why=why):
                     self.unit = FakeShow8(self.backups)
+                    self.unit.compat = compat or self.unit.compat
                     i = self.inst(board=board)
                     skip = unittest.mock.patch.object(i, 'resolve_assets') if assets else unittest.mock.patch('sys.stderr')
                     with self.assertRaises(base.Fail) as cm, skip, unittest.mock.patch('sys.stdout'):
                         i.go()
-                    self.assertIn('not a %s %s' % (board.key, 'panel' if assets else '6.18 root filesystem'),
-                                  str(cm.exception))
+                    self.assertIn(why, str(cm.exception))
                     self.no_unit_writes()
 
 
