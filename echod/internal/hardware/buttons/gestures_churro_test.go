@@ -216,3 +216,73 @@ func TestASpentPressReportsNoMoreRepeats(t *testing.T) {
 		t.Errorf("a key not down was spent: %v", got)
 	}
 }
+
+func TestPopPhoneChord(t *testing.T) {
+	for _, first := range []Name{VolumeUp, Mute} {
+		var g gestures
+		second := Mute
+		if first == Mute {
+			second = VolumeUp
+		}
+		key(&g, first, true, 0)
+		key(&g, second, true, 300*time.Millisecond)
+		if len(g.step(at(3299*time.Millisecond))) != 0 {
+			t.Fatal("early")
+		}
+		only(t, g.step(at(3300*time.Millisecond)), Event{Name: PhoneHold, Kind: Hold})
+		if len(g.step(at(6*time.Second))) != 0 {
+			t.Fatal("repeated")
+		}
+	}
+}
+func TestPhoneChordExclusions(t *testing.T) {
+	for _, third := range []bool{false, true} {
+		var g gestures
+		key(&g, Mute, true, 0)
+		if third {
+			key(&g, VolumeUp, true, 0)
+			key(&g, VolumeDown, true, time.Second)
+			key(&g, VolumeDown, false, 2*time.Second)
+		} else {
+			key(&g, VolumeUp, true, 2*time.Second)
+		}
+		if len(g.step(at(6*time.Second))) != 0 {
+			t.Fatal("ambiguous chord")
+		}
+	}
+}
+
+func TestPhoneChordSuppressesVolumeRamp(t *testing.T) {
+	c := &Controller{}
+	var got []Event
+	c.Events.Listen(func(e Event) { got = append(got, e) })
+	c.mark(Mute, true)
+	c.mark(VolumeUp, true)
+	c.emit(VolumeUp, Tap)
+	c.emit(VolumeUp, Repeat)
+	if len(got) != 0 {
+		t.Fatalf("volume changed during the chord: %v", got)
+	}
+	c.mark(VolumeUp, false)
+	c.mark(Mute, false)
+	c.mark(VolumeUp, true)
+	c.emit(VolumeUp, Tap)
+	only(t, got, Event{Name: VolumeUp, Kind: Tap})
+}
+
+func TestNoPhonePairingOnRestartOrEarlyRelease(t *testing.T) {
+	var g gestures
+	g.seed(Edge{Name: Mute, Down: true, At: at(0)})
+	key(&g, VolumeUp, true, 100*time.Millisecond)
+	if ev := g.step(at(4 * time.Second)); len(ev) != 0 {
+		t.Fatalf("paired from a held key: %v", ev)
+	}
+	key(&g, VolumeUp, false, 5*time.Second)
+	key(&g, Mute, false, 5*time.Second)
+	key(&g, Mute, true, 6*time.Second)
+	key(&g, VolumeUp, true, 6*time.Second)
+	key(&g, Mute, false, 8999*time.Millisecond)
+	if ev := g.step(at(9 * time.Second)); len(ev) != 0 {
+		t.Fatalf("paired after release: %v", ev)
+	}
+}
