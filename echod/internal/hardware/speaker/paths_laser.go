@@ -65,8 +65,11 @@ var initSequence = []kctl{
 
 // laserJack is Fire OS's "normal-playback headphone": the line-out amplifier on, the jack turned from an
 // input into an output, and the mute let go last. The extra gain (LineOut_Gain_Enable) stays off, as Fire
-// OS leaves it.
+// OS leaves it. It starts with the mute and with the input's power off, which a daemon that stopped short can
+// leave the wrong way (linein.go).
 var laserJack = []kctl{
+	{name: "Line_InOut_Mute", level: 1},
+	{name: "LineIn_Power_Enable", level: 0},
 	{name: "LineOut_Gain_Enable", level: 0},
 	{name: "LineOut_Enable", level: 1},
 	{name: "LineOut_Direction_Select", level: 1},
@@ -81,10 +84,12 @@ var pathSequence = map[Output][]kctl{
 	OutputBoth:      headphoneOff,
 }
 
-// headphoneOff mutes the jack before its amplifier goes off, so that it does not pop.
+// headphoneOff mutes the jack before its amplifier goes off, so that it does not pop, and takes the input's
+// power off too: the speaker's start writes this, after a daemon that left the input up.
 var headphoneOff = []kctl{
 	{name: "Line_InOut_Mute", level: 1, ifPresent: true},
 	{name: "LineOut_Enable", level: 0, ifPresent: true},
+	{name: "LineIn_Power_Enable", level: 0, ifPresent: true},
 }
 
 // gainOnPath is off: no Speaker gain is offered (mayHaveTAS5805M).

@@ -132,8 +132,10 @@ const (
 	shortQueue = 25 * time.Millisecond
 	longQueue  = 400 * time.Millisecond
 
-	// refillEvery is how often at most the cushion is put back.
-	refillEvery = 500 * time.Millisecond
+	// refillPieces is how many reads there are at least between one cushion put back and the next: enough
+	// for the player to have said what became of it. One put while a reply or a pause holds the track up is
+	// dropped, so the wait is short, for the next to be there when the track goes on.
+	refillPieces = 5
 
 	// putWait bounds a write to a player that is not reading. The card's ring is ten times that.
 	putWait = 5 * time.Millisecond
@@ -154,7 +156,7 @@ type feed struct {
 	out *os.File
 
 	short, long atomic.Bool // the queue as the player last told it
-	refilled    time.Time
+	since       int         // reads since the cushion was last put back
 }
 
 // pending is the player saying how long until the newest of the audio is heard (media.TellPending).
@@ -167,6 +169,7 @@ func (f *feed) pending(d time.Duration) {
 // take is one read of the input.
 func (f *feed) take(b []byte) {
 	turned := f.hears.take(b)
+	f.since++
 	f.recent = append(f.recent, b...)
 	if over := len(f.recent) - cushion; over > 0 {
 		f.recent = append(f.recent[:0], f.recent[over:]...)
@@ -180,8 +183,8 @@ func (f *feed) take(b []byte) {
 		// Silent, or something else took the speaker: it is not taken back until this stops and starts.
 	case f.long.Swap(false):
 		// Dropped, to be heard sooner again.
-	case f.short.Swap(false) && time.Since(f.refilled) >= refillEvery:
-		f.refilled = time.Now()
+	case f.short.Swap(false) && f.since >= refillPieces:
+		f.since = 0
 		f.put(make([]byte, cushion))
 		f.put(b)
 	default:
@@ -197,7 +200,7 @@ func (f *feed) start() {
 		return
 	}
 	f.stop()
-	f.out, f.refilled = w, time.Now()
+	f.out, f.since = w, 0
 	f.short.Store(false)
 	f.long.Store(false)
 	f.play(r)

@@ -76,8 +76,8 @@ func TestTheLaserJackPathOrder(t *testing.T) {
 		}
 		return n
 	}
-	on := []string{"LineOut_Gain_Enable=0", "LineOut_Enable=1", "LineOut_Direction_Select=1", "Line_InOut_Mute=0"}
-	off := []string{"Line_InOut_Mute=1", "LineOut_Enable=0"}
+	on := []string{"Line_InOut_Mute=1", "LineIn_Power_Enable=0", "LineOut_Gain_Enable=0", "LineOut_Enable=1", "LineOut_Direction_Select=1", "Line_InOut_Mute=0"}
+	off := []string{"Line_InOut_Mute=1", "LineOut_Enable=0", "LineIn_Power_Enable=0"}
 	if got := names(pathSequence[OutputHeadphone]); !slices.Equal(got, on) {
 		t.Errorf("jack: %v", got)
 	}
@@ -311,7 +311,8 @@ func TestTheLaserLineInPath(t *testing.T) {
 		seq  []kctl
 		want []string
 	}{
-		"up": {b.up, []string{"Line_InOut_Mute=1", "LineOut_Enable=0", "LineOut_Direction_Select=0",
+		"mute": {b.mute, []string{"Line_InOut_Mute=1"}},
+		"up": {b.up, []string{"LineOut_Enable=0", "LineOut_Direction_Select=0",
 			"LineIn_Power_Enable=1", "UL3 Mux=Interconn", "O14 I60 Switch=1", "O15 I61 Switch=1",
 			"Audio_PGA1_Setting=10dB", "Audio_PGA2_Setting=10dB"}},
 		"unmute":  {b.unmute, []string{"Line_InOut_Mute=0"}},

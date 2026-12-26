@@ -17,12 +17,12 @@ import (
 // The path is written under pathMu, as the outputs' are, since the two share the socket's mute and its
 // direction.
 
-// lineInPath is a board's way of taking the jack in. up is written with the socket muted, before the
+// lineInPath is a board's way of taking the jack in. mute and then up are written before the
 // capture opens; unmute lets it go once the capture runs. quiet mutes it and takes its power off, and
 // unroute undoes the routes, once the capture is closed.
 type lineInPath struct {
-	device                     int
-	up, unmute, quiet, unroute []kctl
+	device                           int
+	mute, up, unmute, quiet, unroute []kctl
 }
 
 const (
@@ -63,7 +63,19 @@ type LineIn struct {
 // LineInWanted is whether the jack is to be an input now: chosen, with something plugged in, and the
 // speaker the output.
 func (p *Player) LineInWanted() bool {
-	return HasLineIn && p.lineInMode.Load() && DetectOutput() == OutputHeadphone && p.Output() == OutputSpeaker
+	return HasLineIn && p.lineInMode.Load() && DetectOutput() == OutputHeadphone && p.speakerSettled()
+}
+
+// speakerSettled is whether the speaker is the output and the playback stream is open as it is for the
+// speaker. Coming from the jack, the write loop opens the stream again a moment after the output changes,
+// and until then the socket's codec still plays.
+func (p *Player) speakerSettled() bool {
+	if p.Output() != OutputSpeaker || p.reforming.Load() {
+		return false
+	}
+	p.devMu.Lock()
+	defer p.devMu.Unlock()
+	return p.pb != nil && p.pbFormat.same(formatFor(OutputSpeaker))
 }
 
 // OpenLineIn turns the jack into an input and starts reading it. One at a time.
@@ -75,14 +87,14 @@ func (p *Player) openLineIn(b *lineInPath) (*LineIn, error) {
 	}
 	p.pathMu.Lock()
 	defer p.pathMu.Unlock()
-	if p.out != OutputSpeaker || p.draining || !p.lineInMode.Load() || p.lineIn != nil {
+	if !p.speakerSettled() || p.draining || !p.lineInMode.Load() || p.lineIn != nil {
 		return nil, ErrLineInOver
 	}
 	undo := func() {
 		p.apply(b.quiet)
 		p.apply(b.unroute)
 	}
-	if !gateWrite(p, b.up) {
+	if !gateWrite(p, slices.Concat(b.mute, b.up)) {
 		undo()
 		return nil, errors.New("line in: its path was not written")
 	}
@@ -92,6 +104,11 @@ func (p *Player) openLineIn(b *lineInPath) (*LineIn, error) {
 		return nil, fmt.Errorf("line in: %w", err)
 	}
 	time.Sleep(lineInSettle)
+	if !p.lineInMode.Load() {
+		_ = c.Close()
+		undo()
+		return nil, ErrLineInOver // chosen away meanwhile
+	}
 	if !gateWrite(p, b.unmute) {
 		_ = c.Close()
 		undo()
@@ -133,12 +150,22 @@ func (p *Player) lineInOver() {
 	}
 }
 
-// lineInPathOr is seq, the speaker's path, which mutes the jack, with the input's path after it while the
-// jack is one: a path written again (Reopen, a restart of the player) leaves it an input. Called with
-// pathMu held.
+// jackOff takes the jack's path down for the speaker, as headphoneOff does, but leaves an input that is
+// still wanted alone: muting it would be heard. Called with pathMu held.
+func (p *Player) jackOff() {
+	if !p.lineInMode.Load() {
+		p.lineInOver()
+	}
+	if !p.lineInUp.Load() {
+		p.apply(headphoneOff)
+	}
+}
+
+// lineInPathOr is seq, the speaker's path, or while the jack is an input that path, which leaves the mute
+// let go: the speaker's mutes the jack. Called with pathMu held.
 func (p *Player) lineInPathOr(seq []kctl) []kctl {
 	if !p.lineInUp.Load() {
 		return seq
 	}
-	return slices.Concat(seq, p.lineIn.up, p.lineIn.unmute)
+	return slices.Concat(p.lineIn.up, p.lineIn.unmute)
 }

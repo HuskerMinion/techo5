@@ -3,6 +3,7 @@ package speaker
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
@@ -40,7 +41,8 @@ func (l *lineInLog) take() []string {
 }
 
 var testLineIn = &lineInPath{
-	up:      []kctl{{name: "Mute", level: 1}, {name: "Power", level: 1}, {name: "Route", level: 1}},
+	mute:    []kctl{{name: "Mute", level: 1}},
+	up:      []kctl{{name: "Power", level: 1}, {name: "Route", level: 1}},
 	unmute:  []kctl{{name: "Mute", level: 0}},
 	quiet:   []kctl{{name: "Mute", level: 1}, {name: "Power", level: 0}},
 	unroute: []kctl{{name: "Route", level: 0}},
@@ -58,7 +60,8 @@ func lineInPlayer(t *testing.T) (*Player, *lineInLog) {
 		l.did = append(l.did, "opened")
 		return l, nil
 	}
-	p := &Player{out: OutputSpeaker}
+	p := &Player{out: OutputSpeaker, pb: heldStream{}, pbFormat: formatFor(OutputSpeaker)}
+	p.outNow.Store(OutputSpeaker)
 	p.lineInMode.Store(true)
 	return p, l
 }
@@ -121,6 +124,7 @@ func TestLineInOnlyWhereChosen(t *testing.T) {
 	}
 	p.lineInMode.Store(true)
 	p.out = OutputHeadphone
+	p.outNow.Store(OutputHeadphone)
 	if _, err := p.openLineIn(testLineIn); !errors.Is(err, ErrLineInOver) {
 		t.Errorf("the jack plays: %v", err)
 	}
@@ -154,24 +158,85 @@ func TestTheJackTakenFromLineIn(t *testing.T) {
 	did(t, "the late close", l, "closed", "Route=0")
 }
 
-// The speaker's path mutes the jack; written again under an open input it ends with the input's, and with
-// none it is only the speaker's.
+// The speaker's path written again leaves an open input up, its mute never taken: only the choice gone
+// mutes it.
 func TestTheSpeakersPathKeepsLineIn(t *testing.T) {
-	p, _ := lineInPlayer(t)
-	seq := []kctl{{name: "Mute", level: 1}}
-	if got := p.lineInPathOr(seq); len(got) != 1 {
-		t.Errorf("with no input: %v", got)
-	}
+	p, l := lineInPlayer(t)
 	in, err := p.openLineIn(testLineIn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := p.lineInPathOr(seq)
-	if len(got) != 5 || got[0].level != 1 || got[4].name != "Mute" || got[4].level != 0 {
-		t.Errorf("under an input: %v", got)
+	l.take()
+	p.route()
+	muted := func(s string) bool { return strings.HasSuffix(s, "Mute=1") } // the board's own control too
+	if got := l.take(); slices.ContainsFunc(got, muted) || !p.lineInUp.Load() {
+		t.Errorf("a path written again muted the input: %v", got)
+	}
+	p.lineInMode.Store(false)
+	p.route()
+	if got := l.take(); len(got) < 2 || !slices.Equal(got[:2], []string{"Mute=1", "Power=0"}) || slices.Contains(got, "Mute=0") {
+		t.Errorf("with the choice gone: %v", got)
 	}
 	_ = in.Close()
-	if got := p.lineInPathOr(seq); len(got) != 1 {
-		t.Errorf("once closed: %v", got)
+}
+
+// heldStream is a playback stream that takes everything.
+type heldStream struct{}
+
+func (heldStream) Write(b []byte) (int, error) { return len(b), nil }
+func (heldStream) Delay() (int, error)         { return 0, nil }
+func (heldStream) Close() error                { return nil }
+
+// Coming from the headphones, the input waits for the stream to be the speaker's again.
+func TestLineInWaitsForTheSpeakersStream(t *testing.T) {
+	for what, unsettle := range map[string]func(p *Player){
+		"the jack's stream is still open": func(p *Player) { p.pbFormat.rate++ },
+		"no stream is open":               func(p *Player) { p.pb = nil },
+		"it is being opened again":        func(p *Player) { p.reforming.Store(true) },
+	} {
+		p, l := lineInPlayer(t)
+		if !p.speakerSettled() {
+			t.Fatal("the speaker's own stream does not count")
+		}
+		unsettle(p)
+		if p.speakerSettled() {
+			t.Errorf("%s: settled", what)
+		}
+		if _, err := p.openLineIn(testLineIn); !errors.Is(err, ErrLineInOver) {
+			t.Errorf("%s: %v", what, err)
+		}
+		did(t, what, l)
 	}
+}
+
+// Another choice made while the input settles is found before its mute is let go.
+func TestLineInChosenAwayWhileItOpens(t *testing.T) {
+	p, l := lineInPlayer(t)
+	open := openLineInCapture
+	openLineInCapture = func(d int) (lineInCapture, error) {
+		p.lineInMode.Store(false)
+		return open(d)
+	}
+	if _, err := p.openLineIn(testLineIn); !errors.Is(err, ErrLineInOver) {
+		t.Errorf("opened: %v", err)
+	}
+	did(t, "chosen away", l, "Mute=1", "Power=1", "Route=1", "opened", "closed", "Mute=1", "Power=0", "Route=0")
+}
+
+// The player closing mutes the input and takes its power off while it still has the mixer.
+func TestTheSpeakerClosingTakesLineInDown(t *testing.T) {
+	p, l := lineInPlayer(t)
+	in, err := p.openLineIn(testLineIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.take()
+	_ = p.Close()
+	if got := l.take(); !slices.Contains(got, "Power=0") || !slices.Contains(got, "Mute=1") {
+		t.Errorf("closing wrote %v", got)
+	}
+	if _, err := in.Read(make([]byte, 8)); !errors.Is(err, ErrLineInOver) {
+		t.Errorf("read on: %v", err)
+	}
+	_ = in.Close()
 }

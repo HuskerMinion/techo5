@@ -16,8 +16,8 @@ const HasLineIn = true
 // what goes out keep the same pace.
 var boardLineIn = &lineInPath{
 	device: 5,
+	mute:   []kctl{{name: "Line_InOut_Mute", level: 1}},
 	up: []kctl{
-		{name: "Line_InOut_Mute", level: 1},
 		{name: "LineOut_Enable", level: 0},
 		{name: "LineOut_Direction_Select", level: 0},
 		{name: "LineIn_Power_Enable", level: 1},

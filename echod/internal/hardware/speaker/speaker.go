@@ -159,6 +159,8 @@ type Player struct {
 	lineInMode atomic.Bool
 	lineInUp   atomic.Bool
 	lineIn     *lineInPath
+	// reforming is the write loop opening the stream again for another output (reformat).
+	reforming atomic.Bool
 
 	voiceMu    sync.Mutex
 	voice      Resampler
@@ -692,7 +694,7 @@ func (p *Player) route() {
 	// The codec keeps its registers across a restart of the daemon, so the jack a previous run opened
 	// is still open: the speaker closes it, as setOutput does.
 	if p.out == OutputSpeaker {
-		p.apply(headphoneOff)
+		p.jackOff()
 	}
 	p.apply(p.path(p.out))
 	p.jackAwake()
@@ -922,7 +924,7 @@ func (p *Player) Reopen() {
 			}
 		}
 	}
-	p.apply(headphoneOff)
+	p.jackOff()
 	p.apply(p.path(OutputSpeaker))
 	p.jackAwake()
 	p.pathMu.Unlock()
@@ -1287,6 +1289,8 @@ func (p *Player) Run(ctx context.Context) error {
 // in the format of the output it then has. The format's routes can change what the output's path set
 // (the jack's mutes the amplifier), so the path is written again once the stream is open.
 func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (playback, error) {
+	p.reforming.Store(true)
+	defer p.reforming.Store(false) // once the path is written again too
 	_, mixer := p.device()
 	_ = pb.Close()
 	// Nothing holds a stream until the new one opens, so a Close meanwhile (a shutdown during a wait
@@ -2416,6 +2420,10 @@ func (p *Player) Volume() float32 { return math.Float32frombits(p.volume.Load())
 // Start can take it again, which is how a restart works.
 func (p *Player) Close() error {
 	p.initializeMixer()
+	// The jack's input is muted and its power taken off while there is a mixer to do it with.
+	p.pathMu.Lock()
+	p.lineInOver()
+	p.pathMu.Unlock()
 
 	p.devMu.Lock()
 	pb, mixer, hold := p.pb, p.mixer, p.hold
