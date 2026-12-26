@@ -1,0 +1,162 @@
+//go:build dot && cannoli && !brownie && !churro
+
+package mic
+
+import (
+	"math"
+	"slices"
+	"testing"
+	"time"
+)
+
+// trialSource is a source with the trial in mode t, and the beam as its mix.
+func trialSource(t *testing.T, mode CommandTrial) *Source {
+	t.Helper()
+	was := readTrial
+	readTrial = func() CommandTrial { return mode }
+	defer func() { readTrial = was }()
+	s := New()
+	s.SetMixing("superdirective")
+	if _, ok := s.mixer.(*steered); !ok {
+		t.Fatalf("the mix is %T, not the beam", s.mixer)
+	}
+	return s
+}
+
+// trialFrame is one interleaved frame with a different tone on each microphone, and one on the loopback while
+// playing.
+func trialFrame(f int, playing bool) []byte {
+	raw := make([]byte, FrameSamples*Channels*Bits/8)
+	put := func(at, ch int, v float64) {
+		x := int32(v * (1 << 23))
+		o := (at*Channels + ch) * 3
+		raw[o], raw[o+1], raw[o+2] = byte(x), byte(x>>8), byte(x>>16)
+	}
+	for i := range FrameSamples {
+		w := 2 * math.Pi * float64(f*FrameSamples+i) / Rate
+		for m := range Mics {
+			put(i, m, 0.02*math.Sin(w*float64(300+170*m)))
+		}
+		if playing {
+			for r := range Refs {
+				put(i, RefFirst+r, 0.1*math.Sin(w*440))
+			}
+		}
+	}
+	return raw
+}
+
+func TestCommandTrialOffChangesNothing(t *testing.T) {
+	s := trialSource(t, TrialOff)
+	if s.command != nil || s.CommandTrial() != TrialOff {
+		t.Fatal("a second stream with the trial off")
+	}
+	frames, _, stop := s.ListenCommandHistory("turn", time.Second)
+	defer stop()
+	s.broadcastWithCut(trialFrame(0, false), false)
+	if len(<-frames) != FrameSamples || len(s.listeners) != 1 {
+		t.Fatal("a turn did not get the main stream")
+	}
+}
+
+// The main stream, wake words' and everything else's, is the same bytes with the trial as without it.
+func TestCommandTrialLeavesTheMainStreamAlone(t *testing.T) {
+	off, on := trialSource(t, TrialOff), trialSource(t, TrialShadow)
+	a, stopA := off.Listen("a")
+	defer stopA()
+	b, stopB := on.Listen("b")
+	defer stopB()
+	c, stopC := on.ListenBoth("wake")
+	defer stopC()
+	differs := false
+	for f := range 200 {
+		off.broadcastWithCut(trialFrame(f, f > 50), false)
+		on.broadcastWithCut(trialFrame(f, f > 50), false)
+		x, y, z := <-a, <-b, <-c
+		if !slices.Equal(x, y) || !slices.Equal(x, z.Beam) {
+			t.Fatalf("frame %d: the main stream changed", f)
+		}
+		differs = differs || !slices.Equal(z.Beam, z.Command)
+	}
+	if !differs {
+		t.Fatal("the command stream is the main one")
+	}
+}
+
+// What a turn gets is the replay's: the center microphone through a canceller and leveler of its own.
+func TestCommandStreamIsTheCenterMicrophones(t *testing.T) {
+	s := trialSource(t, TrialCommand)
+	s.SetDenoising(false)
+	s.SetLeveling(true)
+	s.SetCanceling(true)
+	var raw []byte
+	for f := range 150 {
+		b := trialFrame(f, f > 50)
+		raw = append(raw, b...)
+		s.broadcastWithCut(b, false)
+	}
+	want := heard(raw, Center{})
+	_, pre, start, end, stop := s.ListenCommandFromSample("turn", 0)
+	defer stop()
+	if start != 0 || end != s.TotalSamples() || int(end) != len(want) {
+		t.Fatalf("from %d to %d of %d, main at %d", start, end, len(want), s.TotalSamples())
+	}
+	// The daemon holds the gain while it cancels, which the replay does not: compare up to the playback.
+	if n := 50 * FrameSamples; !slices.Equal(pre[:n], want[:n]) {
+		t.Fatal("not the center microphone's stream")
+	}
+}
+
+func TestCommandStreamIsCutWithTheMicrophones(t *testing.T) {
+	s := trialSource(t, TrialCommand)
+	for f := range 60 {
+		s.broadcastWithCut(trialFrame(f, true), false)
+	}
+	frames, _, stop := s.ListenCommandHistory("turn", 0)
+	defer stop()
+	for f := range 100 {
+		s.broadcastWithCut(trialFrame(f, true), true)
+		if y := <-frames; slices.ContainsFunc(y, func(v int16) bool { return v != 0 }) {
+			t.Fatalf("frame %d: sound from a muted microphone", f)
+		}
+	}
+}
+
+// Another mix is what a turn hears too, at the same positions.
+func TestCommandStreamFollowsAnotherMix(t *testing.T) {
+	s := trialSource(t, TrialEither)
+	both, stop := s.ListenBoth("wake")
+	defer stop()
+	s.broadcastWithCut(trialFrame(0, false), false)
+	<-both
+	s.SetMixing("all")
+	if _, ok := s.mixer.(Average); !ok {
+		t.Skipf("no such mix: %T", s.mixer)
+	}
+	s.broadcastWithCut(trialFrame(1, false), false)
+	if z := <-both; !slices.Equal(z.Beam, z.Command) {
+		t.Fatal("a turn hears another mix than the one chosen")
+	}
+	if s.command.history.totalSamples() != s.TotalSamples() {
+		t.Fatal("the two histories are out of step")
+	}
+}
+
+// heard is raw through mixer, a canceller and a leveler of its own, as a listener gets it.
+func heard(raw []byte, mixer Mixer) []int16 {
+	c, l := newCanceller(), newLeveler()
+	period := FrameSamples * Channels * Bits / 8
+	var out []int16
+	for off := 0; off+period <= len(raw); off += period {
+		block := raw[off : off+period]
+		mics := Decode(block)
+		frame := mixFrame(mixer, block, mics)
+		if canceled := c.apply(block, cancelInput(mixer, mics, frame)); canceled != nil {
+			frame = canceled
+		}
+		frame = append([]int16(nil), frame...)
+		l.apply(frame)
+		out = append(out, frame...)
+	}
+	return out
+}

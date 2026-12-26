@@ -88,6 +88,11 @@ type Source struct {
 
 	history history
 
+	// command is the command microphone's stream, nil unless its trial is on (command.go), and trial what
+	// it is used for. Both are set in New.
+	command *commandMic
+	trial   CommandTrial
+
 	// mixer is read by the reader and replaced from Home Assistant, both under mu.
 	mixer  Mixer
 	mixing config.Mixing
@@ -172,6 +177,10 @@ func New() *Source {
 	s.facing.Store(-1)
 	s.leveling.Store(config.Get().Microphone.Leveling)
 	s.denoising.Store(config.Get().Microphone.Denoise)
+	if t := readTrial(); t != TrialOff {
+		s.command, s.trial = newCommandMic(), t
+		slog.Info("command microphone trial on", "mode", string(t))
+	}
 	return s
 }
 
@@ -534,6 +543,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	//
 	// The recent history is kept whether or not anyone is listening: a wake word is only recognized
 	// once it has been said, so by the time a turn starts, the words after it are already past.
+	began := time.Now()
 	mics := Decode(raw)
 	frame := mixFrame(s.mixer, raw, mics)
 
@@ -615,6 +625,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	s.wasLeveling = on
 	// Stock DSP and sensors above always process stock data; one final
 	// synchronized selection governs all history, wake, STT and mono listeners.
+	stock := frame
 	frame = s.aspFrameLocked(external, frame)
 	pos := s.remember(frame)
 	spectrum.Mic.Push(frame)
@@ -637,6 +648,12 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 				s.dropped.Add(1)
 			}
 		}
+	}
+
+	if s.command != nil {
+		_, beam := s.mixer.(*steered)
+		own := beam && len(frame) > 0 && len(stock) > 0 && &frame[0] == &stock[0]
+		s.publishCommand(raw, mics, cut, frame, own, time.Since(began))
 	}
 
 	if len(s.raw) == 0 {
@@ -679,6 +696,13 @@ func (s *Source) DroppedBy(name string) uint64 {
 	for _, l := range s.stamped {
 		if l.name == name {
 			n += l.dropped
+		}
+	}
+	if s.command != nil {
+		for _, l := range s.command.both {
+			if l.name == name {
+				n += l.dropped
+			}
 		}
 	}
 	return n

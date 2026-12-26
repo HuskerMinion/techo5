@@ -2623,7 +2623,7 @@ func (c *conversation) listenHistory(name string, d time.Duration) (<-chan []int
 	if c.listen != nil {
 		return c.listen(name, d)
 	}
-	return c.source.ListenHistory(name, d)
+	return c.source.ListenCommandHistory(name, d)
 }
 
 // listenSample reads microphone history starting at monotonic sample position fromSample and
@@ -2632,7 +2632,7 @@ func (c *conversation) listenSample(name string, fromSample uint64) (<-chan []in
 	if c.listenFromSample != nil {
 		return c.listenFromSample(name, fromSample)
 	}
-	return c.source.ListenFromSample(name, fromSample)
+	return c.source.ListenCommandFromSample(name, fromSample)
 }
 
 // setBusyAt records the latest time the microphones were seen busy on both the loop's busyAt and
