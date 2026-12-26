@@ -83,6 +83,10 @@ type Content struct {
 	// Animate replaces both, for something with a timeline of its own such as the boot animation. It
 	// runs until the context is canceled.
 	Animate func(ctx context.Context, r *Ring) error
+
+	// OwnBrightness leaves out adaptive brightness, for a light whose brightness is its purpose: the wake
+	// light before an alarm.
+	OwnBrightness bool
 }
 
 func (c Content) empty() bool {
@@ -129,12 +133,12 @@ func NewDriver(r *Ring) *Driver {
 }
 
 func (d *Driver) isQuiet() bool {
-	return d.quiet != nil && d.quiet()
+	return !d.Adaptive() && d.quiet != nil && d.quiet()
 }
 
-// Quiet reports whether quiet hours are on as the driver sees them, for something that draws on the
-// ring itself (Content.Animate, which the driver cannot dim) and dims in quiet hours as the driver's
-// own status indications do, such as the boot splash (SplashLook).
+// Quiet reports whether quiet hours dim the ring. With adaptive brightness on, they do not. It is for
+// something that draws on the ring itself (Content.Animate, which the driver cannot dim) and dims in quiet
+// hours as the driver's own status indications do, such as the boot splash (SplashLook).
 func (d *Driver) Quiet() bool { return d.isQuiet() }
 
 func (d *Driver) currentTime() time.Time {
@@ -346,6 +350,7 @@ func (d *Driver) render(ctx context.Context, top *Claim, rev uint64) {
 }
 
 func (d *Driver) show(ctx context.Context, p Priority, c Content, under Frame) {
+	d.ring.setExempt(c.OwnBrightness)
 	dim := dimsInQuiet(p)
 	switch {
 	case c.Animate != nil:

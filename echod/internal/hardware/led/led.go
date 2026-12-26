@@ -101,6 +101,8 @@ type Ring struct {
 	mu   sync.Mutex
 	last []byte
 
+	adaptive adaptive
+
 	// absent is a device with no ring at all, such as the Echo Show 5. Frames are remembered and
 	// nothing is written, so everything that draws keeps working and the hardware is simply not there.
 	absent bool
@@ -407,7 +409,12 @@ func (r *Ring) SetFrame(vals []byte) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.adaptive.drawn = append(r.adaptive.drawn[:0], vals...)
+	return r.write(r.adaptive.apply(vals))
+}
 
+// write puts a frame on the hardware. The caller holds mu.
+func (r *Ring) write(vals []byte) error {
 	if bytes.Equal(vals, r.last) {
 		return nil
 	}

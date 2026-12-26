@@ -3,8 +3,6 @@ package clockdisplay
 import (
 	"math"
 	"time"
-
-	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 )
 
 // Adaptive brightness: the brightness set is the ceiling, and the room's light scales the readout down
@@ -85,16 +83,3 @@ func (r *roomLight) add(lux float64, now time.Time) bool {
 
 // fraction is the fraction in use, and whether there is one yet.
 func (r *roomLight) fraction() (float64, bool) { return r.frac, r.ok }
-
-// findLux is the room's light sensor as a read, nil on a device with none: the file the metrics reader
-// finds (the Echo Dot 4th gen's TSL2572 gives lux in in_illuminance0_input).
-func findLux() func() (float64, bool) {
-	path := metrics.Reader{}.LuxPath()
-	if path == "" {
-		return nil
-	}
-	return func() (float64, bool) {
-		r := metrics.Reader{}.Lux(path)
-		return r.Value, r.Known
-	}
-}

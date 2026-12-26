@@ -74,7 +74,7 @@ func TestTheLightChoiceDecidesWhatShows(t *testing.T) {
 
 // Dimmest is one segment, steady, darker than the pulse's amber.
 func TestTheDimmestRing(t *testing.T) {
-	frame := dimmestFrame()
+	frame := dimmestFrame(false)
 	lit := 0
 	for _, c := range frame {
 		if c != (led.Color{}) {

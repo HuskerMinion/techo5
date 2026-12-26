@@ -154,3 +154,24 @@ func TestASettingsFileWithoutColorsTakesTheDefaults(t *testing.T) {
 		t.Errorf("the countdown is %v, want %v", got, defaultCountdown)
 	}
 }
+
+func TestAColorIsAppliedAgainForAdaptiveBrightness(t *testing.T) {
+	var applied led.Color
+	pick := newColorPick("test_color", "Test color", "", config.DefaultRinging,
+		func(shade config.Shade) { applied = lightOf(shade).Color }, func(config.Shade) error { return nil })
+	pick.restore(config.Shade{Brightness: 0.5, Blue: 1})
+	t.Cleanup(func() { _ = led.Get().SetAdaptive(false, 1) })
+
+	for _, change := range []struct {
+		adaptive bool
+		want     led.Color
+	}{{true, led.Color{B: 255}}, {false, led.Color{B: 128}}} {
+		if err := led.Get().SetAdaptive(change.adaptive, 1); err != nil {
+			t.Fatal(err)
+		}
+		pick.reapply()
+		if applied != change.want {
+			t.Errorf("adaptive %v: %v, want %v", change.adaptive, applied, change.want)
+		}
+	}
+}

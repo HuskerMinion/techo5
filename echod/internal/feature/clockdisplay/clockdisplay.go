@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
 )
 
@@ -159,7 +160,7 @@ func New() *Display {
 		timers:       timersNow,
 		alarms:       alarmsNow,
 		changes:      listen,
-		findLux:      findLux,
+		findLux:      metrics.Reader{}.FindLux,
 		saveOn:       func(on bool) error { return config.Set().ClockDisplay().On(on) },
 		saveBright:   func(v int) error { return config.Set().ClockDisplay().Brightness(v) },
 		saveAdaptive: func(on bool) error { return config.Set().ClockDisplay().Adaptive(on) },

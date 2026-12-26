@@ -992,6 +992,13 @@ HTTP.
 - **Timer countdown style** (every device with a ring of LEDs, in Home Assistant): **Circular** shrinks the
   countdown around the ring, and it ends near the back of the device. **Mirrored** shrinks it on both sides,
   and it ends in the middle of the front.
+- **Adaptive brightness**: a switch in Home Assistant, off by default. The ring gets brighter or dimmer
+  with the light in the room, from 4% in the dark to 100% at 100 lux. While it is on, the brightness set
+  for the ring lights and the dimming in quiet hours have no effect. The wake light before an alarm does
+  not change. Devices without a light sensor do not have this switch. On the Echo Dot 5th gen, the mute
+  light gets brighter and dimmer too, and never goes out while the microphones are off.
+- **Mute LED brightness**: how bright the red mute light is, 1 to 100% on the Echo Dot 5th gen. With
+  **Adaptive brightness** on, it has no effect.
 - **Light ring that follows the music** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation, in
   Home Assistant): choose **Follows the Music** in **Ring follows the room**, the same select that
   lights the ring from the sound of the room. While music plays (music, radio, AirPlay, Spotify or

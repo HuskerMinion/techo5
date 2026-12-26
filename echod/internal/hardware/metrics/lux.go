@@ -77,6 +77,18 @@ func (r Reader) LuxPath() string {
 	return ""
 }
 
+// FindLux is the light sensor as a read, nil on a device without one.
+func (r Reader) FindLux() func() (float64, bool) {
+	path := r.LuxPath()
+	if path == "" {
+		return nil
+	}
+	return func() (float64, bool) {
+		reading := r.Lux(path)
+		return reading.Value, reading.Known
+	}
+}
+
 // Lux is how bright the room is, read from the file LuxPath found.
 //
 // The driver holds a converted value and hands back the last one, so a read costs about ten

@@ -165,13 +165,17 @@ func (l *Light) Restore(c config.Config) {
 func (l *Light) set(s esphome.LightState, save bool) {
 	s = usable(s)
 	l.light.Set(s)
-	l.show()
-
-	for _, f := range l.followers {
-		f()
-	}
+	l.refresh()
 	if save {
 		l.save()
+	}
+}
+
+// refresh shows the light, and tells the followers.
+func (l *Light) refresh() {
+	l.show()
+	for _, follower := range l.followers {
+		follower()
 	}
 }
 
@@ -248,12 +252,16 @@ func offered(have []string, name string) string {
 	return ""
 }
 
-// ColorOf is the light's color with its brightness folded in.
+// ColorOf is the color of a light at the brightness set for it, or at full with adaptive brightness on.
 func ColorOf(s esphome.LightState) led.Color {
+	brightness := s.Brightness
+	if led.Get().Adaptive() {
+		brightness = 1
+	}
 	return led.Color{
-		R: scale(s.Red, s.Brightness),
-		G: scale(s.Green, s.Brightness),
-		B: scale(s.Blue, s.Brightness),
+		R: scale(s.Red, brightness),
+		G: scale(s.Green, brightness),
+		B: scale(s.Blue, brightness),
 	}
 }
 

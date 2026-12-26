@@ -342,7 +342,7 @@ func (a *Alarms) sunriseRing(p float64) bool {
 		return false
 	}
 	a.lighting = true
-	a.sun.Paint(led.Solid(sunriseColor(p)))
+	a.sun.Show(led.Content{Frame: led.Solid(sunriseColor(p)), OwnBrightness: true})
 	return true
 }
 

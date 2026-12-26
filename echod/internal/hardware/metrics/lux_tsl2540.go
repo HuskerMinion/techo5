@@ -86,6 +86,9 @@ func (r Reader) tsl2540Lux(path string) Reading {
 	return known(lux)
 }
 
+// CoverColor is the number of the cover's color in Amazon's factory data, 0 where it has none.
+func (r Reader) CoverColor() int { return parseTSL2540Cal(r.idme("alsparams"), "").row }
+
 // idme is one of Amazon's factory fields: /proc/idme on Amazon's kernels, or the device tree's idme node
 // the bootloader writes, where a kernel has no /proc/idme.
 func (r Reader) idme(field string) string {

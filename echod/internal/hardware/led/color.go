@@ -43,18 +43,7 @@ func dimSegments(in []Color) []Color {
 		if c == (Color{}) {
 			continue
 		}
-		d := scale(c, f)
-		if d == (Color{}) {
-			switch {
-			case c.R >= c.G && c.R >= c.B:
-				d.R = 1
-			case c.G >= c.B:
-				d.G = 1
-			default:
-				d.B = 1
-			}
-		}
-		out[i] = d
+		out[i] = dimLit(c, f)
 	}
 	return out
 }
@@ -88,6 +77,22 @@ func arcOf(fraction float64, p Palette) []Color {
 		out[(11+i)%Segments] = scale(p.Along(float64(i)/(Segments-1)), part)
 	}
 	return out
+}
+
+// dimLit scales a color down without letting it go dark: its strongest channel stays at 1 or more.
+func dimLit(c Color, f float64) Color {
+	d := scale(c, f)
+	if d == (Color{}) {
+		switch {
+		case c.R >= c.G && c.R >= c.B:
+			d.R = 1
+		case c.G >= c.B:
+			d.G = 1
+		default:
+			d.B = 1
+		}
+	}
+	return d
 }
 
 // scale dims a color. The channels are linear brightness, so this is the whole of it.

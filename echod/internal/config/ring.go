@@ -13,6 +13,10 @@ type Ring struct {
 	// speaker, where it would only ever say "not connected" (techo5-dot#39).
 	NoWaitWalk bool `json:"no_wait_walk,omitempty"`
 
+	// Adaptive sets the brightness of the ring from the light in the room, in place of every other
+	// brightness setting of the ring.
+	Adaptive bool `json:"adaptive,omitempty"`
+
 	// Light is the appearance Home Assistant last set, so a restart comes back the way it was left.
 	Light Light `json:"light"`
 
@@ -100,6 +104,10 @@ func (w RingWriter) Muted(v string) error {
 
 func (w RingWriter) NoWaitWalk(v bool) error {
 	return w.st.Update(func(c *Config) { c.Ring.NoWaitWalk = v })
+}
+
+func (w RingWriter) Adaptive(v bool) error {
+	return w.st.Update(func(c *Config) { c.Ring.Adaptive = v })
 }
 
 // Light saves the whole appearance at once, since that is how it is set.

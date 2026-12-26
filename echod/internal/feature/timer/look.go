@@ -53,6 +53,11 @@ func newLook(changed func()) *look {
 	l.ringing = newColorPick("ringing_color", "Ringing color", "mdi:bell-ring-outline",
 		config.DefaultRinging, ringIn, config.Set().Ring().Ringing)
 	l.ringing.light.Effects = append([]string{component.EffectNone}, led.EffectNames()...)
+	// Both colors depend on adaptive brightness, which the ring light announces as a change of its color.
+	light.Get().OnColor(func() {
+		l.countdown.reapply()
+		l.ringing.reapply()
+	})
 
 	l.style = &esphome.Select{
 		Base: esphome.Base{
@@ -141,7 +146,7 @@ func newColorPick(id, name, icon string, fallback config.Shade, apply func(confi
 	}
 	pick.set(fallback)
 	pick.light.OnCommand = func(state esphome.LightState) {
-		chosen := config.Shade{Brightness: state.Brightness, Red: state.Red, Green: state.Green, Blue: state.Blue, Effect: state.Effect}
+		chosen := shadeOf(state)
 		if !state.On || light.ColorOf(state) == (led.Color{}) || !pick.offers(chosen.Effect) {
 			pick.light.Set(pick.light.Get())
 			return
@@ -198,7 +203,13 @@ func stateOf(shade config.Shade) esphome.LightState {
 	}
 }
 
+func shadeOf(state esphome.LightState) config.Shade {
+	return config.Shade{Brightness: state.Brightness, Red: state.Red, Green: state.Green, Blue: state.Blue, Effect: state.Effect}
+}
+
 func (p *colorPick) set(shade config.Shade) { p.light.Set(stateOf(shade)) }
+
+func (p *colorPick) reapply() { p.apply(shadeOf(p.light.Get())) }
 
 func (p *colorPick) restore(saved config.Shade) {
 	if light.ColorOf(stateOf(saved)) == (led.Color{}) {
