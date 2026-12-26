@@ -6,6 +6,9 @@
 // rings, 00:00 blinks. The two dots at the right-hand end say a timer is running (the upper one) and an
 // alarm is set (the lower one).
 //
+// After a question about the weather, the temperature outside takes the time's place for a while
+// (temperature.go), as it does on the unit's own software.
+//
 // The readout holds whatever frame it was given, so nothing is written while nothing changes: the time
 // once a minute, a countdown once a second, a new brightness when the room's light moves it
 // (adaptive.go), and at once when a setting, a timer or an alarm changes.
@@ -24,6 +27,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
 )
@@ -72,6 +76,10 @@ type Display struct {
 	alarms  func(time.Time) alarms
 	// changes listens for the timers and alarms changing, and returns what stops listening.
 	changes func(func()) func()
+	// asked listens for questions about the weather, and returns what stops listening; outside is the
+	// temperature outside as the weather has it ("9.4°", "75°"), empty when it is not known.
+	asked   func(func()) func()
+	outside func() string
 	// findLux is the light sensor as a read, nil where there is none; asked once, when Run starts.
 	findLux func() func() (float64, bool)
 
@@ -84,6 +92,8 @@ type Display struct {
 
 	mu  sync.Mutex
 	cfg settings
+	// tempUntil is when the temperature shown after a weather question gives the readout back.
+	tempUntil time.Time
 
 	// Run's alone, and draw's, which it calls.
 	//
@@ -159,6 +169,8 @@ func New() *Display {
 		timers:       timersNow,
 		alarms:       alarmsNow,
 		changes:      listen,
+		asked:        listenWeather,
+		outside:      func() string { return home.Get().Weather().Temp },
 		findLux:      findLux,
 		saveOn:       func(on bool) error { return config.Set().ClockDisplay().On(on) },
 		saveBright:   func(v int) error { return config.Set().ClockDisplay().Brightness(v) },
@@ -278,6 +290,7 @@ func (d *Display) Run(ctx context.Context) error {
 		return nil
 	}
 	defer d.changes(d.poke)()
+	defer d.asked(d.weatherAsked)()
 	defer func() {
 		if err := c.Off(); err != nil {
 			slog.Warn("clock display: could not darken the readout", "err", err)
@@ -330,6 +343,7 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 	now := d.now()
 	d.mu.Lock()
 	s := d.cfg
+	tempUntil := d.tempUntil
 	d.mu.Unlock()
 
 	var f segclock.Face
@@ -337,7 +351,11 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 	wait := idle
 	if s.on {
 		tm, al := d.timers(now), d.alarms(now)
-		f, wait = face(now, s.clock24, tm, al)
+		var temp string
+		if left := tempUntil.Sub(now); left > 0 && left <= tempShow {
+			temp = tempText(d.outside())
+		}
+		f, wait = face(now, s.clock24, tm, al, temp, tempUntil)
 		// A fraction is known only from a reading, and only while adaptive brightness is on and there is
 		// a sensor: step forgets it otherwise.
 		frac, known := d.light.fraction()
@@ -371,9 +389,10 @@ func (d *Display) write(c *segclock.Clock, f segclock.Face, level byte) {
 }
 
 // face is what the readout shows at now, and how long until that changes: a ringing timer's 00:00,
-// blinking; else the soonest running timer's time left; else the time, or dashes while the clock has not
-// been set. The dots say a timer is running and an alarm is set.
-func face(now time.Time, clock24 bool, t timers, a alarms) (segclock.Face, time.Duration) {
+// blinking; else the soonest running timer's time left; else temp, the temperature asked for, until
+// tempUntil; else the time, or dashes while the clock has not been set. The dots say a timer is running
+// and an alarm is set.
+func face(now time.Time, clock24 bool, t timers, a alarms, temp string, tempUntil time.Time) (segclock.Face, time.Duration) {
 	f := segclock.Face{Colon: true, Timer: t.running, Alarm: a.set}
 	// However long the face holds, it is looked at again on the minute: quiet hours start and end there.
 	// The blinking 00:00 changes within the second, before the minute.
@@ -391,6 +410,10 @@ func face(now time.Time, clock24 bool, t timers, a alarms) (segclock.Face, time.
 		text, step := countdown(t.left)
 		f.Text = text
 		return f, min(step, minute) + slack
+	case temp != "":
+		// No colon: a temperature is not a time.
+		f.Text, f.Colon = temp, false
+		return f, min(tempUntil.Sub(now), minute) + slack
 	case !clockSet(now):
 		// Looked at every second, so the time comes up as soon as the clock is set rather than on the
 		// next minute of the unset one.
