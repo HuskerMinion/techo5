@@ -301,3 +301,187 @@ func TestRemovedLibraryIsNotLookedAtAgain(t *testing.T) {
 		}
 	})
 }
+
+// A share an add-on already found again is not looked at once more, and failing again soon after that
+// makes the wait longer.
+func TestNoLookOnceAnAddonFoundItAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var looks []time.Duration
+		p := newConnPool(nil, time.Minute, nil)
+		p.look = func(string) { looks = append(looks, time.Since(start)) }
+		p.unreachable("nas", context.DeadlineExceeded)
+		time.Sleep(30 * time.Second)
+		p.reachable("nas")
+		time.Sleep(10 * time.Second)
+		p.unreachable("nas", context.DeadlineExceeded)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if want := []time.Duration{40*time.Second + 2*lookAgainAfter}; !slices.Equal(looks, want) {
+			t.Errorf("looked at after %v, want %v", looks, want)
+		}
+	})
+}
+
+// A refused sign-in stays refused when saving other settings fails: it is not tried again.
+func TestRefusedSignInIsNotRepeatedAfterAFailedSave(t *testing.T) {
+	for _, refused := range []error{errAuthFailed, os.ErrPermission} {
+		synctest.Test(t, func(t *testing.T) {
+			m, c, id, _ := awayManager(t, refused)
+			if err := os.Mkdir(m.configPath+".new", 0o700); err != nil { // the file can't be written
+				t.Fatal(err)
+			}
+			for range 2 {
+				c.away.Store(nil) // the new password is right
+				if _, err := m.Edit(t.Context(), Library{ID: id, Name: "NAS", Host: "198.51.100.10", Share: "games", User: "u", Password: "new"}); err == nil {
+					t.Fatal("Edit saved, want an error")
+				}
+				c.away.Store(&refused) // the old one still is not
+				c.dials.Store(0)
+				time.Sleep(time.Hour)
+				if n := c.dials.Load(); n != 0 {
+					t.Errorf("%v: %d connects after the failed save, want none", refused, n)
+				}
+			}
+		})
+	}
+}
+
+// A sign-in refused while a look is waiting calls that look off.
+func TestRefusedSignInStopsTheWaitingLook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, c, _, _ := awayManager(t, context.DeadlineExceeded)
+		refused := error(errAuthFailed)
+		c.away.Store(&refused)
+		time.Sleep(10 * time.Second)
+		c.dials.Store(0)
+		_, _, _ = m.List(t.Context(), "emu", "roms", "", "", 10)
+		time.Sleep(time.Hour)
+		if n := c.dials.Load(); n != 1 {
+			t.Errorf("%d connects, want only the add-on's own", n)
+		}
+	})
+}
+
+// A network failure after a refused sign-in (or an add-on reading on from a file that broke) does not
+// make the device sign in again.
+func TestRefusedSignInIsNotRepeatedAfterANetworkFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, c, id, told := awayManager(t, errAuthFailed)
+		c.dials.Store(0)
+		for range 360 {
+			time.Sleep(10 * time.Second)
+			m.pool.unreachable(id, io.ErrUnexpectedEOF)
+		}
+		if n := c.dials.Load(); n != 0 {
+			t.Errorf("%d connects in an hour, want none", n)
+		}
+
+		// Once an add-on got through, the refusal is over and the next failure is looked at again.
+		c.away.Store(nil)
+		_, _, _ = m.List(t.Context(), "emu", "roms", "", "", 10)
+		m.pool.unreachable(id, io.ErrUnexpectedEOF)
+		time.Sleep(5 * time.Minute)
+		if got := told(); got[len(got)-1] != addonapi.LibraryOK {
+			t.Errorf("told %v, want ok last", got)
+		}
+	})
+}
+
+// Only a refused sign-in can lock an account. A share that denied access is looked at again once the
+// network fails too: the NAS may have been starting up.
+func TestDeniedAccessIsLookedAtAfterANetworkFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, c, id, told := awayManager(t, os.ErrPermission)
+		m.pool.unreachable(id, context.DeadlineExceeded)
+		c.away.Store(nil)
+		time.Sleep(5 * time.Minute)
+		if got := told(); got[len(got)-1] != addonapi.LibraryOK {
+			t.Errorf("told %v, want ok last", got)
+		}
+	})
+}
+
+// Of a failure and a success at the same time, the state told last is the one the looks go by: a library
+// told "unreachable" with no look waiting would stay so.
+func TestStateToldLastIsTheRightOne(t *testing.T) {
+	var p *connPool
+	state, during := "", func() { p.reachable("nas") }
+	p = newConnPool(nil, time.Minute, func(_, s string) {
+		if f := during; f != nil {
+			during = nil
+			f() // overtakes the report under way
+		}
+		state = s
+	})
+	p.look = func(string) {}
+	p.unreachable("nas", context.DeadlineExceeded)
+	if p.looks["nas"].timer != nil || state != addonapi.LibraryOK {
+		t.Errorf("state %q, want ok", state)
+	}
+}
+
+// A share that fails while new settings are being saved, which then fails too, is still looked at.
+func TestLibraryFailsDuringAFailedSave(t *testing.T) {
+	c := &awayConnector{inner: &DirConnector{Root: t.TempDir()}}
+	m := newTestManager(t, c)
+	lib := Library{Name: "NAS", Host: "198.51.100.10", Share: "games", User: "u", Password: "old"}
+	v, err := m.Add(t.Context(), lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(m.configPath+".new", 0o700); err != nil { // the file can't be written
+		t.Fatal(err)
+	}
+	m.fileMu.Lock() // the save waits
+	saved := make(chan error)
+	go func() {
+		lib.ID, lib.Password = v.ID, "new"
+		_, err := m.Edit(context.Background(), lib)
+		saved <- err
+	}()
+	for {
+		if cur, _ := m.pool.current(v.ID); cur.Password == "new" {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	m.pool.unreachable(v.ID, context.DeadlineExceeded)
+	m.fileMu.Unlock()
+	if err := <-saved; err == nil {
+		t.Fatal("Edit saved, want an error")
+	}
+	now, _ := m.ViewByID(v.ID)
+	m.pool.mu.Lock()
+	defer m.pool.mu.Unlock()
+	if l := m.pool.looks[v.ID]; now.State != addonapi.LibraryUnreachable || l == nil || l.timer == nil {
+		t.Errorf("state %q, look %+v, want unreachable and a look waiting", now.State, l)
+	}
+}
+
+// The wait can be over at the very moment the look is called off: then the share is not asked either.
+func TestLookCalledOffAsItsWaitEnds(t *testing.T) {
+	for name, callOff := range map[string]func(p *connPool){
+		"changed or removed": func(p *connPool) { p.drop("nas") },
+		"failed under new settings": func(p *connPool) {
+			p.drop("nas")
+			p.unreachable("nas", context.DeadlineExceeded)
+		},
+		"found again and gone again": func(p *connPool) {
+			p.reachable("nas")
+			p.unreachable("nas", context.DeadlineExceeded)
+		},
+		"refused":     func(p *connPool) { p.unreachable("nas", errAuthFailed) },
+		"shut down":   func(p *connPool) { _ = p.closeAll() },
+		"found again": func(p *connPool) { p.reachable("nas") },
+	} {
+		p := newConnPool(nil, time.Minute, nil)
+		p.look = func(string) { t.Errorf("%s: the share is still asked", name) }
+		p.unreachable("nas", context.DeadlineExceeded)
+		l := p.looks["nas"]
+		turn := l.turn
+		callOff(p)
+		p.lookDue("nas", l, turn) // what the timer had already started
+		_ = p.closeAll()
+	}
+}

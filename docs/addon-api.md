@@ -2254,7 +2254,7 @@ goes unreachable or comes back, or the owner picks or removes a folder):
 
 While a share is unreachable the device tries it again every minute, so an add-on can wait for this
 event instead of asking. It waits longer, up to ten minutes, while the share answers but fails again within
-a minute, and it does not repeat a sign-in the share refused.
+a minute. After the share refused the sign-in or access, it does not try again by itself.
 
 ### Data socket (`files.sock`)
 
