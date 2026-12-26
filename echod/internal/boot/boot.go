@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/android/prop"
 	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
@@ -24,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
@@ -145,14 +147,20 @@ func restoreComponents(reg *component.Registry, c config.Config) {
 	reg.Restore(c)
 }
 
+// closeCamera puts the camera's sensor away before the daemon goes; a variable so a test can watch it.
+var closeCamera = func() { camera.Get().Close(2 * time.Second) }
+
 // run keeps everything going until the context is done or something asks to be restarted, and reports
 // which it was through restarting.
 //
 // A restart cancels the same context a shutdown does, so the services unwind the way they always do:
 // the speaker gating the amplifier before it lets go of the device is what keeps a restart from ending
 // in a pop, and there is no separate path here that could forget to do it.
+//
+// The camera goes before all of them, which is why their context does not follow ctx by itself: a screen
+// being let go of can log memory faults of its own, and a camera still streaming then takes them for its.
 func run(ctx context.Context, group *service.Group, restarting *string) error {
-	inner, stop := context.WithCancel(ctx)
+	inner, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
 	resident := mic.Get()
 	resident.BindASP(inner)
@@ -167,9 +175,11 @@ func run(ctx context.Context, group *service.Group, restarting *string) error {
 
 	select {
 	case err := <-done:
+		closeCamera()
 		resident.StopASP()
 		return err
 	case <-ctx.Done():
+		closeCamera()
 		stop()
 		resident.StopASP()
 		return <-done
@@ -180,6 +190,7 @@ func run(ctx context.Context, group *service.Group, restarting *string) error {
 		// Something is coming back, so the ring says so rather than going dark for the gap.
 		led.Get().HoldOnStop(restartHold(config.Get()))
 
+		closeCamera()
 		stop()
 		resident.StopASP()
 		return <-done

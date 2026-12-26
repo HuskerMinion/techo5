@@ -184,6 +184,9 @@ func SetGestureExposure(bool)                  {}
 func (c *Camera) Unwedge()                     {}
 func (c *Camera) Wedged() error                { return nil }
 
+// Close has nothing to do: the sensor is Android's, and the app lets go of it as the connection ends.
+func (c *Camera) Close(time.Duration) {}
+
 func (c *Camera) release() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

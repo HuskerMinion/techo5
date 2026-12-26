@@ -31,35 +31,40 @@ func TestTheSmartDisplayShutterIsReadFromItsPin(t *testing.T) {
 	}
 }
 
-// pinBench plays readings to a Cover, one each time it asks, then the last for ever or an error.
-func pinBench(t *testing.T, end error, readings ...bool) (*Cover, *[]bool) {
+// pinBench plays readings to a Cover, one each time it asks, then the last for ever. A nil reading is a pin
+// that cannot be read. The context ends once every reading was asked for and one more.
+func pinBench(t *testing.T, readings ...any) (context.Context, *Cover, *[]bool) {
 	t.Helper()
 	pin, every := coverPin, coverPoll
 	t.Cleanup(func() { coverPin, coverPoll = pin, every })
 	coverPoll = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	n := 0
 	coverPin = func() (bool, error) {
-		if n >= len(readings) {
-			return readings[len(readings)-1], end
+		r := readings[min(n, len(readings)-1)]
+		if n++; n > len(readings) {
+			cancel()
 		}
-		n++
-		return readings[n-1], nil
+		if covered, ok := r.(bool); ok {
+			return covered, nil
+		}
+		return false, errors.New("no table")
 	}
 	c := &Cover{}
 	var moves []bool
 	c.Changed.Listen(func(covered bool) { moves = append(moves, covered) })
-	return c, &moves
+	return ctx, c, &moves
 }
 
 // Each move is told once, and one odd reading is not a move.
 func TestAPolledShutterTellsEachMoveOnce(t *testing.T) {
-	gone := errors.New("gone")
-	c, moves := pinBench(t, gone, false, false, true, false, false, true, true, true, false, false)
+	ctx, c, moves := pinBench(t, false, false, true, false, false, true, true, true, false, false)
 	if err := c.Start(context.Background()); err != nil || !c.Present() || c.Covered() {
 		t.Fatalf("start: err=%v present=%v covered=%v", err, c.Present(), c.Covered())
 	}
-	if err := c.Run(context.Background()); !errors.Is(err, gone) {
-		t.Errorf("a pin that cannot be read ended Run with %v", err)
+	if err := c.Run(ctx); err != nil {
+		t.Errorf("stopping gave %v", err)
 	}
 	if m := *moves; len(m) != 2 || !m[0] || m[1] {
 		t.Errorf("moves %v, want closed then open", m)
@@ -67,7 +72,7 @@ func TestAPolledShutterTellsEachMoveOnce(t *testing.T) {
 }
 
 func TestAPolledShutterStopsWhenTold(t *testing.T) {
-	c, _ := pinBench(t, nil, true)
+	_, c, _ := pinBench(t, true)
 	if err := c.Start(context.Background()); err != nil || !c.Covered() {
 		t.Fatalf("start: err=%v covered=%v", err, c.Covered())
 	}
@@ -78,11 +83,32 @@ func TestAPolledShutterStopsWhenTold(t *testing.T) {
 	}
 }
 
-// A pin that cannot be read at start is no shutter: nothing is reported, not an open one.
-func TestAnUnreadableShutterIsNotReported(t *testing.T) {
-	c, _ := pinBench(t, nil, false)
-	coverPin = func() (bool, error) { return false, errors.New("no table") }
-	if err := c.Start(context.Background()); err != nil || c.Present() {
-		t.Errorf("err=%v present=%v, want none and absent", err, c.Present())
+// A pin that cannot be read at start is a closed shutter, not an open one and not none: the camera asks
+// Covered. It is told open once the pin has said so twice.
+func TestAShutterUnreadableAtStartCountsAsClosed(t *testing.T) {
+	ctx, c, moves := pinBench(t, nil, nil, false, false)
+	if err := c.Start(ctx); err != nil || !c.Present() || !c.Covered() {
+		t.Fatalf("start: err=%v present=%v covered=%v, want closed", err, c.Present(), c.Covered())
+	}
+	if err := c.Run(ctx); err != nil || c.Covered() {
+		t.Errorf("err=%v covered=%v, want open once it was read", err, c.Covered())
+	}
+	if m := *moves; len(m) != 1 || m[0] {
+		t.Errorf("moves %v, want open once", m)
+	}
+}
+
+// One that can no longer be read closes at once, stays closed however long that lasts, and is followed
+// again after it.
+func TestAShutterThatBecomesUnreadableCloses(t *testing.T) {
+	ctx, c, moves := pinBench(t, false, false, nil, nil, nil, false, false, nil)
+	if err := c.Start(ctx); err != nil || c.Covered() {
+		t.Fatalf("start: err=%v covered=%v", err, c.Covered())
+	}
+	if err := c.Run(ctx); err != nil || !c.Covered() {
+		t.Errorf("err=%v covered=%v, want closed", err, c.Covered())
+	}
+	if m := *moves; len(m) != 3 || !m[0] || m[1] || !m[2] {
+		t.Errorf("moves %v, want closed, open, closed", m)
 	}
 }
