@@ -50,3 +50,19 @@ func TestStorageReserveDotBuild(t *testing.T) {
 		t.Fatal("accepted with 70 MB free, which would crowd out an in-place update")
 	}
 }
+
+// A refusal on an Echo that keeps Fire OS says why there is so little room, and no other one does (#1293).
+func TestARefusalForRoomNamesFireOS(t *testing.T) {
+	oldFree, oldKeeps := freeMB, keepsFireOS
+	t.Cleanup(func() { freeMB, keepsFireOS = oldFree, oldKeeps })
+	m := &Manager{root: t.TempDir()}
+	v := catalog.Version{DiskMB: 10, Binaries: map[string]update.Binary{"arm": {Size: 1 << 20}}}
+	freeMB = func(string) (int64, error) { return 45, nil }
+	for _, keeps := range []bool{true, false} {
+		keepsFireOS = func() bool { return keeps }
+		err := m.room("x", v, "arm")
+		if err == nil || strings.Contains(err.Error(), "keeps Fire OS") != keeps {
+			t.Errorf("keeps Fire OS %v: %v", keeps, err)
+		}
+	}
+}

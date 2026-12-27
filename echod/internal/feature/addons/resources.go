@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
 // headroomMB is what is left for the daemon and the kernel's caches when an add-on is weighed against
@@ -56,6 +58,10 @@ func tmpCapMB() int {
 	}
 	return max(total/3, 64)
 }
+
+// keepsFireOS is whether add-ons share their storage with TECHO5's two systems and Fire OS's own files; a
+// variable, for tests.
+var keepsFireOS = update.SharesStorageWithFireOS
 
 // freeMB is the room left on the filesystem holding path, in megabytes; a variable, for tests.
 var freeMB = func(path string) (int64, error) {
