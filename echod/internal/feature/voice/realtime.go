@@ -49,6 +49,12 @@ import (
 // said in the same session (a follow-up), if there is one; a session that has ended is not reopened for it.
 //
 // An add-on's command (assistant1, #1191) is waited for the same way, addonLate more in the background.
+//
+// A model chosen by name can be refused, retired or with its quota used up, where the provider's own would
+// answer: the turn's session is then opened again with that one (instead, #1272), and what was said so far
+// goes to it. Gemini refuses a retired model while the session is set up, but a used-up quota at times only a
+// second after it, so what is said is kept until the chosen model begins to answer. Any other failure, a bad
+// key or a lost connection, ends the turn.
 
 // ToolGate is one turn's lockout, as feature/assistant makes it (SetRealtime).
 type ToolGate interface {
@@ -115,6 +121,10 @@ var (
 	// is Home Assistant's own limit that ends a call, and its answer that is logged.
 	haCallCap = 90 * time.Second
 )
+
+// refusedWithin is how long a write that failed waits to hear whether the model was refused: the provider's
+// close ends the writes a moment before its reason is read; a variable for the tests.
+var refusedWithin = time.Second
 
 // stillRunning is a Home Assistant tool's answer when it has not finished within haToolWait.
 const stillRunning = "still running: Home Assistant has not finished this yet. Some actions take a minute " +
@@ -196,6 +206,16 @@ type rtTurn struct {
 	// day is the local date the model was last told (nowtext.Day), under the backend's mu: a follow-up
 	// in the same session after midnight tells it the new one (End, #1089).
 	day string
+	// cfg is what the session was opened with, its instructions made at told.
+	cfg  realtime.Config
+	told time.Time
+	// chosen is whether the model was chosen by name and may still be refused, which it may until it begins
+	// to answer; under the backend's mu, as gone, which is closed once it was and another session has the
+	// turn. What is said goes on being kept (preroll, ended) for as long.
+	chosen bool
+	gone   chan struct{}
+	// refused is the chosen model this session's stands in for, until it is logged that this one answered.
+	refused string
 }
 
 type rtSession interface {
@@ -261,7 +281,7 @@ func (r *rtBackend) startFrom(gen int) error {
 	}
 	r.closeLocked()
 	r.gen++
-	r.preroll, r.ended = r.preroll[:0], false
+	r.preroll, r.ended = nil, false
 	opening := r.gen
 	safe.Go("realtime open", func() { r.open(opening) })
 	return nil
@@ -303,10 +323,9 @@ func (r *rtBackend) remaining() time.Duration {
 	return max(r.turn.ends.Sub(r.now()), 0)
 }
 
-// open dials turn gen's session, gathering its tools first, and holds it to the turn's time.
+// open gathers turn gen's tools and opens its session.
 func (r *rtBackend) open(gen int) {
 	rc := config.Get().Realtime
-	ctx := context.Background()
 	var gate ToolGate
 	if newGate != nil {
 		gate = newGate()
@@ -338,11 +357,22 @@ func (r *rtBackend) open(gen int) {
 			Parameters: ht.InputSchema})
 	}
 
-	told := r.now()
-	sess, err := r.dial(ctx, realtime.Config{
+	t.told = r.now()
+	t.cfg = realtime.Config{
 		Provider: rc.Provider, Key: rc.Key, Endpoint: rc.Endpoint, Model: rc.Model, Voice: rc.Voice,
-		Instructions: instructions(told), Functions: fns,
-	})
+		Instructions: instructions(t.told), Functions: fns,
+	}
+	// The provider's own model, chosen by its name, has no other to stand in for it.
+	if rc.Model != "" && strings.TrimPrefix(rc.Model, "models/") != realtime.DefaultModel(rc.Provider) {
+		t.chosen, t.gone = true, make(chan struct{})
+	}
+	r.connect(t)
+}
+
+// connect dials a turn's session, its tools gathered, and holds it to the turn's time.
+func (r *rtBackend) connect(t *rtTurn) {
+	gen := t.gen
+	sess, err := r.dial(context.Background(), t.cfg)
 	r.mu.Lock()
 	if r.gen != gen {
 		r.mu.Unlock()
@@ -353,12 +383,15 @@ func (r *rtBackend) open(gen int) {
 	}
 	if err != nil {
 		r.mu.Unlock()
-		slog.Warn("realtime: the session could not be opened", "provider", rc.Provider, "err", err)
+		if r.instead(t, err) {
+			return
+		}
+		slog.Warn("realtime: the session could not be opened", "provider", t.cfg.Provider, "err", err)
 		r.post(event{kind: evError, code: "realtime-failed", msg: err.Error()})
 		return
 	}
-	t.sess, t.at, t.day = sess, r.now(), nowtext.Day(told)
-	limit := min(realtimeTurn, time.Duration(rc.SecondsLeft(t.at))*time.Second)
+	t.sess, t.at, t.day = sess, r.now(), nowtext.Day(t.told)
+	limit := min(realtimeTurn, time.Duration(config.Get().Realtime.SecondsLeft(t.at))*time.Second)
 	t.ends = t.at.Add(limit)
 	t.cap = time.AfterFunc(limit, func() {
 		r.mu.Lock()
@@ -375,7 +408,9 @@ func (r *rtBackend) open(gen int) {
 	// now on: the turn is published with its send lock held, so a frame arriving meanwhile waits behind
 	// them, and the lock that Stop needs is let go before anything is written.
 	pre, ended := r.preroll, r.ended
-	r.preroll, r.ended = nil, false
+	if !t.chosen {
+		r.preroll, r.ended = nil, false
+	}
 	t.send.Lock()
 	r.turn = t
 	r.mu.Unlock()
@@ -386,19 +421,95 @@ func (r *rtBackend) open(gen int) {
 		_ = sess.EndOfSpeech()
 	}
 	t.send.Unlock()
-	slog.Info("realtime: session open", "provider", rc.Provider, "functions", len(fns))
+	slog.Info("realtime: session open", "provider", t.cfg.Provider, "model", t.model(), "functions", len(t.cfg.Functions))
 	// The local date and time the model was told, to tell its answers from the device's clock (#1089).
-	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(told))
+	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(t.told))
 	safe.Go("realtime events", func() { r.pump(t) })
 }
 
-// sending is the open turn, to send to under its send lock, or nil, the frame kept, while none is open.
+// model is the name of the model a turn's session is with, for the log.
+func (t *rtTurn) model() string {
+	if t.cfg.Model != "" {
+		return t.cfg.Model
+	}
+	return realtime.DefaultModel(t.cfg.Provider)
+}
+
+// instead opens a turn's session again with the provider's own model, when err is the provider refusing the
+// chosen one before it had begun to answer. It answers whether there is nothing more to do about err; any
+// other failure is the caller's to say.
+func (r *rtBackend) instead(t *rtTurn, err error) bool {
+	var refused *realtime.Refused
+	if !errors.As(err, &refused) {
+		return false
+	}
+	r.mu.Lock()
+	if over := r.gen != t.gen; over || !t.chosen {
+		r.mu.Unlock()
+		return over
+	}
+	close(t.gone)
+	r.closeLocked() // where it had opened: with no turn open, what is said is kept again
+	r.mu.Unlock()
+
+	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, cfg: t.cfg, told: t.told, refused: t.cfg.Model}
+	own.cfg.Model = ""
+	slog.Warn("realtime: the provider refused the chosen model, trying its own",
+		"provider", own.cfg.Provider, "refused", own.refused, "trying", own.model(), "err", err)
+	r.connect(own)
+	return true
+}
+
+// stand has a turn's model stay, chosen or not: nothing is kept for another any longer. With r.mu held.
+func (r *rtBackend) stand(t *rtTurn) {
+	if t.chosen {
+		t.chosen = false
+		r.preroll, r.ended = nil, false
+	}
+}
+
+// heardFrom is something other than a failure from a turn's model: it was not refused. Once a model that
+// stands in for a refused one answers, both are logged, since the one that answered may cost more.
+func (r *rtBackend) heardFrom(t *rtTurn, kind string) {
+	r.mu.Lock()
+	r.stand(t)
+	r.mu.Unlock()
+	if t.refused != "" && kind != realtime.Heard && kind != realtime.Empty {
+		slog.Warn("realtime: the provider's own model answered, not the chosen one", "answered", t.model(), "refused", t.refused)
+		t.refused = ""
+	}
+}
+
+// unsent is what a write to a turn's session came to: its error, or nothing where the model was refused, since
+// what was to be sent is kept and goes to the session opened instead.
+func (r *rtBackend) unsent(t *rtTurn, err error) error {
+	if err == nil {
+		return nil
+	}
+	r.mu.Lock()
+	wait := t.chosen && r.turn == t
+	r.mu.Unlock()
+	if wait {
+		select {
+		case <-t.gone:
+		case <-time.After(refusedWithin):
+		}
+	}
+	select {
+	case <-t.gone:
+		return nil
+	default:
+		return err
+	}
+}
+
+// sending is the open turn, to send to under its send lock, or nil while none is open. What is sent is kept
+// while there is none, and while the open one's model may still be refused.
 func (r *rtBackend) sending(keep func()) *rtTurn {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.turn == nil {
+	if r.turn == nil || r.turn.chosen {
 		keep()
-		return nil
 	}
 	return r.turn
 }
@@ -412,6 +523,8 @@ func (r *rtBackend) Audio(frame []byte) error {
 	t := r.sending(func() {
 		if len(r.preroll)+len(pcm) <= realtimePreroll {
 			r.preroll = append(r.preroll, pcm...)
+		} else if r.turn != nil {
+			r.stand(r.turn) // more was said than is kept: another model would answer half of it
 		}
 	})
 	if t == nil {
@@ -419,7 +532,7 @@ func (r *rtBackend) Audio(frame []byte) error {
 	}
 	t.send.Lock()
 	defer t.send.Unlock()
-	return t.sess.Audio(pcm)
+	return r.unsent(t, t.sess.Audio(pcm))
 }
 
 // End says the speaker has finished: the answer is asked for.
@@ -470,7 +583,7 @@ func (r *rtBackend) End() error {
 		}
 		r.mu.Unlock()
 	}
-	return t.sess.EndOfSpeech()
+	return r.unsent(t, t.sess.EndOfSpeech())
 }
 
 // Stop ends the turn's session at once, and what it was saying with it. Safe from any goroutine.
@@ -520,6 +633,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 		if !r.current(t) {
 			return
 		}
+		if e.Kind != realtime.Failed {
+			r.heardFrom(t, e.Kind)
+		}
 		switch e.Kind {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
@@ -552,6 +668,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 		case realtime.Done, realtime.Interrupt:
 			r.finish(t)
 		case realtime.Failed:
+			if r.instead(t, e.Err) {
+				return
+			}
 			slog.Warn("realtime: the session failed", "err", e.Err)
 			if !r.current(t) {
 				return

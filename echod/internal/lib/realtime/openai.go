@@ -21,6 +21,13 @@ type openAI struct {
 
 const openAIRate = 24000
 
+func (o openAI) model(c Config) string {
+	if c.Model == "" {
+		return o.defaultModel
+	}
+	return c.Model
+}
+
 func (o openAI) address(c Config) (string, http.Header, error) {
 	addr, keyOK, err := endpoint(c, o.base)
 	if err != nil {
@@ -30,12 +37,8 @@ func (o openAI) address(c Config) (string, http.Header, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	model := c.Model
-	if model == "" {
-		model = o.defaultModel
-	}
 	q := u.Query()
-	q.Set("model", model)
+	q.Set("model", o.model(c))
 	u.RawQuery = q.Encode()
 	h := http.Header{}
 	switch {
@@ -144,6 +147,7 @@ func (o openAI) read(msg []byte, emit func(Event)) {
 			StatusDetails struct {
 				Reason string `json:"reason"`
 				Error  struct {
+					Code    string `json:"code"`
 					Message string `json:"message"`
 				} `json:"error"`
 			} `json:"status_details"`
@@ -187,11 +191,13 @@ func (o openAI) read(msg []byte, emit func(Event)) {
 		case "cancelled":
 			emit(Event{Kind: Interrupt})
 		case "failed", "incomplete":
-			why := m.Response.StatusDetails.Error.Message
+			failed := m.Response.StatusDetails.Error
+			why := failed.Message
 			if why == "" {
 				why = m.Response.StatusDetails.Reason
 			}
-			emit(Event{Kind: Failed, Err: errors.New("realtime: the answer " + m.Response.Status + ": " + why)})
+			emit(Event{Kind: Failed, Err: refusal(errors.New("realtime: the answer "+m.Response.Status+": "+why),
+				failed.Code+" "+failed.Message)})
 		default:
 			if calls {
 				emit(Event{Kind: Calls})
@@ -208,6 +214,6 @@ func (o openAI) read(msg []byte, emit func(Event)) {
 		if nonFatal[m.Error.Code] {
 			return
 		}
-		emit(Event{Kind: Failed, Err: errors.New("realtime: " + m.Error.Message)})
+		emit(Event{Kind: Failed, Err: refusal(errors.New("realtime: "+m.Error.Message), m.Error.Code+" "+m.Error.Message)})
 	}
 }
