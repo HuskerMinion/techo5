@@ -38,7 +38,7 @@ happens once.
 > **What I've tried.** One Echo and one device, a Shelly 1PM Mini Gen4, in short runs.
 >
 > - Zigbee, with Ziggurat and the library ZHA uses: it joined, answered all 200 times I asked for its state, and
->   switched on and off eight times.
+>   did all 10 on and off switches.
 > - Thread, with the OpenThread Border Router app and the Shelly's beta Thread firmware: it joined and answered 80
 >   of 80 pings, and switched on and off. A test Matter server added it and read its state 50 of 50 times.
 >
