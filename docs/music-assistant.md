@@ -54,6 +54,7 @@ Say your wake word, then "play" and an artist. It plays the first thing Music As
 | What you see | What to do |
 | --- | --- |
 | It says no media player is exposed, or none is found in the room | Do step 4 again, for the Music Assistant player. The one from TECHO5 doesn't count. |
+| It says more than one device matched | Several Music Assistant players in the room are exposed. Say which one, as in "play Norah Jones on *player name*", or expose only one of them. |
 | It plays in another room | Check the area of the Echo and of its Music Assistant player. |
 | It plays the wrong thing, or says an unexpected error occurred | Check what it heard. In **Settings → Voice assistants**, select the three dots next to your assistant, then **Debug**. |
 | The Echo isn't in Music Assistant | Check that it's turned on: **Sendspin** on the Echo's page in Home Assistant, or **Music Assistant player** under **Settings → Sound** on a Show. The Echo and Music Assistant have to be on the same network. |
