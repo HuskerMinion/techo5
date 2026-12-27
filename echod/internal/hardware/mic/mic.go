@@ -314,6 +314,10 @@ type listener struct {
 	ch      chan []int16
 	dropped uint64
 	told    uint64
+
+	// fromMain is whether the next frame goes over from the main stream to the command microphone's
+	// (wakeFromMain).
+	fromMain bool
 }
 
 type stampedListener struct {

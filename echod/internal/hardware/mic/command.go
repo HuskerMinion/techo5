@@ -159,8 +159,12 @@ func (s *Source) publishCommand(raw []byte, mics [][]int16, cut bool, main []int
 	}
 	c.history.add(frame)
 	for _, l := range c.listeners {
+		out := frame
+		if l.fromMain {
+			l.fromMain, out = false, crossed(main, frame)
+		}
 		select {
-		case l.ch <- frame:
+		case l.ch <- out:
 		default:
 			l.dropped++
 			s.dropped.Add(1)
@@ -277,4 +281,74 @@ func (s *Source) ListenCommandFromSample(name string, from uint64) (<-chan []int
 	frames, unlisten := s.listenCommandLocked(name)
 	pre, start, end := s.command.history.fromSample(from)
 	return frames, pre, start, end, unlisten
+}
+
+// A turn that sends its wake word along, for Home Assistant's own check of it, sends the word as the
+// wake word engine heard it: the main stream's, then the command microphone's from where the word ends.
+// Home Assistant would otherwise be asked about sound the device never heard the word in.
+
+// ListenWakeHistory is ListenCommandHistory with all but the last command of the history from the main
+// stream.
+func (s *Source) ListenWakeHistory(name string, d, command time.Duration) (<-chan []int16, []int16, func()) {
+	if s.CommandTrial() == TrialOff {
+		return s.ListenHistory(name, d)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	frames, unlisten := s.listenCommandLocked(name)
+	var pre []int16
+	if d > 0 {
+		pre = s.command.history.recent(d)
+		s.wakeFromMain(s.next-1, pre, len(pre)-int(command/time.Millisecond)*Rate/1000)
+	}
+	return frames, pre, unlisten
+}
+
+// ListenWakeFromSample is ListenCommandFromSample with the history up to the sample wakeEnd from the main
+// stream.
+func (s *Source) ListenWakeFromSample(name string, from, wakeEnd uint64) (<-chan []int16, []int16, uint64, uint64, func()) {
+	if s.CommandTrial() == TrialOff {
+		return s.ListenFromSample(name, from)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	frames, unlisten := s.listenCommandLocked(name)
+	pre, start, end := s.command.history.fromSample(from)
+	if wakeEnd > start {
+		s.wakeFromMain(s.next-1, pre, int(min(wakeEnd, end)-start))
+	}
+	return frames, pre, start, end, unlisten
+}
+
+// wakeFromMain puts the main stream's sound in the first wake samples of pre, the command stream's newest
+// history, and goes over from one to the other in the frame after them. Where less than a frame of pre is
+// left for that, the main stream runs to pre's end and listener id's first live frame does it. Held with mu.
+func (s *Source) wakeFromMain(id int, pre []int16, wake int) {
+	if wake <= 0 || len(pre) == 0 {
+		return
+	}
+	end := s.history.totalSamples()
+	main, _, _ := s.history.fromSample(end - uint64(len(pre)))
+	if len(main) != len(pre) {
+		return
+	}
+	if len(pre)-wake < FrameSamples {
+		copy(pre, main)
+		s.command.listeners[id].fromMain = true
+		return
+	}
+	copy(pre, main[:wake])
+	copy(pre[wake:], crossed(main[wake:wake+FrameSamples], pre[wake:wake+FrameSamples]))
+}
+
+// crossed goes from a to b over their length, so that going over between the streams is not heard as a click.
+func crossed(a, b []int16) []int16 {
+	if len(a) != len(b) {
+		return b
+	}
+	out := make([]int16, len(b))
+	for i := range out {
+		out[i] = int16((int(a[i])*(len(b)-i) + int(b[i])*i) / len(b))
+	}
+	return out
 }

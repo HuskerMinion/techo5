@@ -627,7 +627,9 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	if erle > c.best.Load() {
 		c.best.Store(erle)
 	}
-	c.noteNear(mic, out, c.ref, erleDB)
+	if c.who == "" { // only the main one is asked for a voice near the device (NearOverEcho)
+		c.noteNear(mic, out, c.ref, erleDB)
+	}
 
 	// The engines hand back a buffer of their own that the next block overwrites, and the caller runs
 	// the denoiser and the leveler over what this returns, so the block is moved somewhere they may

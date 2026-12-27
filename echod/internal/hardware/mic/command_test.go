@@ -191,6 +191,65 @@ func TestCommandStreamFollowsAnotherMix(t *testing.T) {
 	}
 }
 
+// The wake word a turn sends along is the main stream's, and the rest of its history the command
+// microphone's, whichever way it is asked for.
+func TestWakeHistoryIsWhatTheWakeWordWasHeardIn(t *testing.T) {
+	s := trialSource(t, TrialCommand)
+	for f := range 200 {
+		s.broadcastWithCut(trialFrame(f, f > 50), false)
+	}
+	const d = 2600 * time.Millisecond
+	n := int(d/time.Millisecond) * Rate / 1000
+	main, command := s.Recent(d), s.command.history.recent(d)
+	end := s.TotalSamples()
+	for _, after := range []int{0, 5, 100, 1000} { // ms of the history that are the command's
+		wake := n - after*Rate/1000
+		frames, pre, stop := s.ListenWakeHistory("turn", d, time.Duration(after)*time.Millisecond)
+		_, same, start, e, stop2 := s.ListenWakeFromSample("add-on turn", end-uint64(n), end-uint64(n-wake))
+		stop2()
+		if len(pre) != n || start != end-uint64(n) || e != end || !slices.Equal(pre, same) {
+			t.Fatalf("%d ms: %d samples from %d to %d, by position the same: %v", after, len(pre), start, e, slices.Equal(pre, same))
+		}
+		if !slices.Equal(pre[:wake], main[:wake]) {
+			t.Errorf("%d ms: the wake word is not the main stream's", after)
+		}
+		over := after*Rate/1000 < FrameSamples // goes over in the live frames
+		if over && !slices.Equal(pre, main) || !over && !slices.Equal(pre[wake+FrameSamples:], command[wake+FrameSamples:]) {
+			t.Errorf("%d ms: what follows the wake word is not as it should be", after)
+		}
+		for f := range 2 {
+			s.broadcastWithCut(trialFrame(200+f, true), false)
+			got, m, c := <-frames, s.Recent(20*time.Millisecond), s.command.history.recent(20*time.Millisecond)
+			if want := over && f == 0; want && !slices.Equal(got, crossed(m, c)) || !want && !slices.Equal(got, c) {
+				t.Errorf("%d ms, live frame %d: wrong stream", after, f)
+			}
+		}
+		stop()
+		main, command, end = s.Recent(d), s.command.history.recent(d), s.TotalSamples()
+	}
+}
+
+// A wake word that ended before the history begins leaves all of it to the command microphone.
+func TestWakeHistoryWithNoWakeWordInIt(t *testing.T) {
+	s := trialSource(t, TrialCommand)
+	for f := range 100 {
+		s.broadcastWithCut(trialFrame(f, false), false)
+	}
+	_, pre, _, _, stop := s.ListenWakeFromSample("turn", 16000, 15000)
+	defer stop()
+	if want := s.command.history.recent(time.Second); !slices.Equal(pre, want) {
+		t.Fatal("not the command microphone's")
+	}
+}
+
+func TestCrossedStartsAtOneAndEndsAtTheOther(t *testing.T) {
+	a, b := slices.Repeat([]int16{-32768}, 320), slices.Repeat([]int16{32767}, 320)
+	x := crossed(a, b)
+	if x[0] != a[0] || x[319] < 32500 || !slices.IsSorted(x) {
+		t.Fatalf("from %d to %d", x[0], x[319])
+	}
+}
+
 // heard is raw through mixer, a canceller and a leveler of its own, as a listener gets it.
 func heard(raw []byte, mixer Mixer) []int16 {
 	c, l := newCanceller(), newLeveler()
