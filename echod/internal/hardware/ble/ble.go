@@ -86,8 +86,8 @@ type Radio struct {
 	paused int
 	// beacon is the advertising data Start was given, for restart to send again; nil without one.
 	beacon []byte
-	// beaconOff says the beacon went off without the radio asking: another socket turned advertising
-	// off, as the kernel does to connect a device, or the controller refused to turn it on.
+	// beaconOff says the beacon is off and wanted back: another socket turned advertising off, as the
+	// kernel does to connect a device, the controller refused to turn it on, or restart did not finish.
 	beaconOff bool
 	// retake is the timer that turns the scan and the beacon on again after another socket turned them
 	// off (parse).
@@ -208,13 +208,15 @@ func (r *Radio) Pause() (resume func()) {
 }
 
 // restart writes what Start set up again, the scan and then the beacon. Advertising is off while the
-// scan starts: the controller may never answer a scan enabled after it (begin). Held with mu, the radio
-// open.
+// scan starts: the controller may never answer a scan enabled after it (begin). One already off is not
+// turned off again: a controller may refuse that, and the refusal would count as the beacon's (parse).
+// The beacon counts as off until all of it is written. Held with mu, the radio open.
 func (r *Radio) restart() error {
-	if len(r.beacon) != 0 {
+	if len(r.beacon) != 0 && !r.beaconOff {
 		if err := write(r.fd, cmdLEAdvertisingEnable, []byte{0x00}); err != nil {
 			return err
 		}
+		r.beaconOff = true
 	}
 	if r.scanning {
 		if err := r.rescan(); err != nil {

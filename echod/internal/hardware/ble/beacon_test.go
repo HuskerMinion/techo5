@@ -4,16 +4,16 @@ package ble
 
 import (
 	"bytes"
+	"syscall"
 	"testing"
 	"time"
 )
 
 var testBeacon = []byte{0x02, 0x01, 0x06}
 
-// restarted is what a radio with a beacon writes to start over: advertising is off while the scan
-// starts, and the beacon comes after it.
+// restarted is what a radio writes to start over once its beacon is off: the scan, and the beacon after it.
 func restarted(scanning bool) [][]byte {
-	out := [][]byte{packet(cmdLEAdvertisingEnable, []byte{0x00})}
+	var out [][]byte
 	if scanning {
 		out = append(out,
 			packet(cmdLEScanEnable, []byte{0x00, 0x00}),
@@ -107,6 +107,95 @@ func TestARefusedBeaconWaitsForADisconnect(t *testing.T) {
 	feed(t, r, disconnected)
 	time.Sleep(60 * time.Millisecond)
 	wantWritten(t, "a later disconnect", peer, nil)
+}
+
+// A beacon still on is turned off while the scan starts.
+func TestABeaconStillOnIsOffWhileTheScanStarts(t *testing.T) {
+	r, peer := pausedRadio(t, true)
+	r.beacon = testBeacon
+
+	r.Pause()()
+	want := append([][]byte{
+		packet(cmdLEScanEnable, []byte{0x00, 0x00}),
+		packet(cmdLEAdvertisingEnable, []byte{0x00}),
+	}, restarted(true)...)
+	wantWritten(t, "a Pause with the beacon on", peer, want)
+	if r.beaconOff {
+		t.Fatal("the beacon still counts as off")
+	}
+}
+
+// A controller may answer turning advertising off with Command Disallowed when it is off already. The
+// kernel has turned it off here, so the radio must not ask again: the refusal would count as the beacon's,
+// and every later disconnect would start the scan and the beacon over.
+func TestARefusedOffIsNotTakenForTheBeacons(t *testing.T) {
+	quickRetake(t)
+	r, peer := pausedRadio(t, true)
+	r.beacon = testBeacon
+
+	// answer replies to what the radio wrote as such a controller does, advertising being off.
+	answer := func() {
+		on := false
+		for _, pkt := range written(peer) {
+			if !bytes.Equal(pkt[:3], packet(cmdLEAdvertisingEnable, nil)[:3]) {
+				continue
+			}
+			status := byte(0x00)
+			if pkt[4] == 0x00 && !on {
+				status = 0x0c
+			}
+			on = pkt[4] == 0x01
+			feed(t, r, []byte{h4Event, evtCommandComplete, 4, 1, pkt[1], pkt[2], status})
+		}
+		if !on {
+			t.Fatal("the beacon was not turned on again")
+		}
+	}
+
+	feed(t, r, packet(cmdLEAdvertisingEnable, []byte{0x00}))
+	time.Sleep(80 * time.Millisecond)
+	answer()
+
+	for range 2 {
+		feed(t, r, []byte{h4Event, evtDisconnectionComplete, 4, 0, 0x40, 0, 0x13})
+		time.Sleep(60 * time.Millisecond)
+		wantWritten(t, "a disconnect with the beacon on", peer, nil)
+	}
+}
+
+// A restart that fails after turning advertising off leaves the beacon to be tried again.
+func TestAFailedRestartIsTriedAgain(t *testing.T) {
+	quickRetake(t)
+	r, peer := pausedRadio(t, true)
+	r.beacon = testBeacon
+
+	// Room for one more command: a full socket, with one packet read from it.
+	if err := syscall.SetNonblock(r.fd, true); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if err := write(r.fd, cmdLEAdvertisingEnable, []byte{0x00}); err != nil {
+			break
+		}
+	}
+	if _, err := syscall.Read(peer, make([]byte, 512)); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	err := r.restart()
+	off := r.beaconOff
+	r.mu.Unlock()
+	if err == nil {
+		t.Fatal("the restart did not fail")
+	}
+	if !off {
+		t.Fatal("the beacon counts as on after a failed restart")
+	}
+
+	written(peer)
+	feed(t, r, []byte{h4Event, evtDisconnectionComplete, 4, 0, 0x40, 0, 0x13})
+	time.Sleep(80 * time.Millisecond)
+	wantWritten(t, "the next disconnect", peer, restarted(true))
 }
 
 // A radio that sends no beacon leaves advertising to whoever turned it off.
