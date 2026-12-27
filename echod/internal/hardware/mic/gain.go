@@ -136,5 +136,9 @@ func SetGain(db int) error {
 	Get().leveler.atGain(db)
 	// So do the levels a voice in the room is measured against while something plays.
 	Get().cancel.atGain(db)
+	if c := Get().command; c != nil {
+		c.leveler.atGain(db)
+		c.cancel.atGain(db)
+	}
 	return nil
 }

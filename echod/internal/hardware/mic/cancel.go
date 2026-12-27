@@ -189,6 +189,9 @@ func monoNS(t time.Time) int64 {
 // once measured exactly as well as seven cancellers averaged, and 5 dB better than the center microphone
 // alone. Which path it reads is cancelInput's choice.
 type canceller struct {
+	// who names a canceller that is not the main one, for the log.
+	who string
+
 	// filter is swapped by fitTaps from the capture loop while SetAdapting reaches it from elsewhere.
 	filter atomic.Pointer[filterSlot]
 
@@ -592,8 +595,11 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		// local room noise floor on the same fixed microphone path.
 		c.updateFloor(meanSquare(mic))
 		if c.active.Swap(false) {
-			slog.Info("echo cancellation idle",
-				"best_db", float64(c.best.Load())/1000, "last_db", float64(c.erle.Load())/1000)
+			attrs := []any{"best_db", float64(c.best.Load()) / 1000, "last_db", float64(c.erle.Load()) / 1000}
+			if c.who != "" {
+				attrs = append(attrs, "for", c.who)
+			}
+			slog.Info("echo cancellation idle", attrs...)
 			c.resetStats()
 		}
 		return nil
@@ -604,6 +610,9 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		attrs := []any{"engine", c.engine, "ref_dbfs", blockDBFS(c.ref), "mic_dbfs", blockDBFS(mic)}
 		if c.engine == "builtin" {
 			attrs = append(attrs, "taps", c.filter.Load().Taps()) // WebRTC's canceller has its own
+		}
+		if c.who != "" {
+			attrs = append(attrs, "for", c.who)
 		}
 		slog.Info("echo cancellation running", attrs...)
 	}
@@ -618,7 +627,9 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	if erle > c.best.Load() {
 		c.best.Store(erle)
 	}
-	c.noteNear(mic, out, c.ref, erleDB)
+	if c.who == "" { // only the main one is asked for a voice near the device (NearOverEcho)
+		c.noteNear(mic, out, c.ref, erleDB)
+	}
 
 	// The engines hand back a buffer of their own that the next block overwrites, and the caller runs
 	// the denoiser and the leveler over what this returns, so the block is moved somewhere they may
@@ -1097,6 +1108,9 @@ func (s *Source) SetCanceling(on bool) {
 		s.cancel.hold = 0
 		s.cancel.resetStats()
 	}
+	if !on && s.command != nil {
+		s.command.rest()
+	}
 }
 
 // SetCancelEngine chooses which canceller runs — "builtin" or "webrtc" — and reports what it
@@ -1130,5 +1144,9 @@ func (s *Source) SetAdapting(on bool) {
 	if s.cancel != nil {
 		s.cancel.adapting.Store(on)
 		s.cancel.filter.Load().SetAdapting(on)
+	}
+	if s.command != nil {
+		s.command.cancel.adapting.Store(on)
+		s.command.cancel.filter.Load().SetAdapting(on)
 	}
 }

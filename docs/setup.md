@@ -1865,6 +1865,12 @@ own music at 0 to 65% volume, it caught 79, against 60 for Center mic. A meter a
 about the same, with or without music. It costs about a fifth of one core more than Center mic. If
 the wake word is harder to catch with it in your room, choose **Center mic**.
 
+On the Echo Dot 5th gen the beam is for the wake word. What you say after it comes from the center
+microphone, which makes a request over music easier to understand. In 24 requests on one Dot, with music
+playing, 15% of the words came out wrong, against 28% from the beam. It uses a little more of the
+processor while something plays. To use one microphone for both, choose **Center mic**. The Echo Dot 4th
+gen uses the beam for both.
+
 **Toward Talker** is a ring effect: a blue ring with a cyan arc pointing at whoever is talking, which
 eases round as they move. Choose it as a **Wake word effect** (or Thinking or Replying effect) in Home
 Assistant, as with any other effect. It points over music too, since the direction is found with the

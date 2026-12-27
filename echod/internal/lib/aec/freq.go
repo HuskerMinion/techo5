@@ -30,8 +30,9 @@ type Freq struct {
 	b, n, parts int
 	rate        int
 
-	bg, fg [][]complex128 // per partition, n bins
-	x      [][]complex128 // reference spectra, x[(head+p)%parts] is p blocks old
+	// Spectra are of real signals, so only bins 0 to n/2 are kept.
+	bg, fg [][]complex128 // per partition
+	x      [][]complex128 // of the reference, x[(head+p)%parts] is p blocks old
 	head   int
 	xtime  []float64 // the last n reference samples, pre-emphasized
 	powSum []float64 // Σ over partitions of |X|², per bin
@@ -63,9 +64,11 @@ type Freq struct {
 	out        []int16
 
 	// scratch
-	tw                     []complex128
+	tw                     []complex128 // the stages' twiddles one after the other, from the third stage on
+	swaps                  [][2]int     // bit reversal
 	yf, yb, ef, eb, xin, d []float64
-	Y, E, T                []complex128
+	Y, E, G                []complex128 // bins 0 to n/2
+	T                      []complex128 // n long, what is transformed
 	p1                     []float64
 }
 
@@ -111,21 +114,33 @@ func (f *Freq) init(taps int) {
 	mk := func() [][]complex128 {
 		m := make([][]complex128, parts)
 		for i := range m {
-			m[i] = make([]complex128, n)
+			m[i] = make([]complex128, n/2+1)
 		}
 		return m
 	}
 	f.bg, f.fg, f.x = mk(), mk(), mk()
 	f.xtime = make([]float64, n)
-	f.powSum = make([]float64, n)
+	f.powSum = make([]float64, n/2+1)
 	f.eh, f.yh = make([]float64, n/2+1), make([]float64, n/2+1)
 	f.yf, f.yb, f.ef, f.eb = make([]float64, b), make([]float64, b), make([]float64, b), make([]float64, b)
 	f.xin, f.d = make([]float64, b), make([]float64, b)
-	f.Y, f.E, f.T = make([]complex128, n), make([]complex128, n), make([]complex128, n)
+	f.Y, f.E, f.G = make([]complex128, n/2+1), make([]complex128, n/2+1), make([]complex128, n/2+1)
+	f.T = make([]complex128, n)
 	f.p1 = make([]float64, n/2+1)
-	f.tw = make([]complex128, n/2)
-	for i := range f.tw {
-		f.tw[i] = cmplx.Exp(complex(0, -2*math.Pi*float64(i)/float64(n)))
+	for l := 8; l <= n; l <<= 1 {
+		for k := 0; k < l/2; k++ {
+			f.tw = append(f.tw, cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(l))))
+		}
+	}
+	for i, j := 1, 0; i < n; i++ {
+		bit := n >> 1
+		for ; j&bit != 0; bit >>= 1 {
+			j ^= bit
+		}
+		j ^= bit
+		if i < j {
+			f.swaps = append(f.swaps, [2]int{i, j})
+		}
 	}
 }
 
@@ -186,59 +201,66 @@ func (f *Freq) Process(mic, ref []int16) ([]int16, error) {
 	return f.out, nil
 }
 
-// fft is an in-place radix-2 transform of length n; inverse conjugates around it and scales.
-func (f *Freq) fft(a []complex128, inverse bool) {
-	n := len(a)
-	if inverse {
-		for i := range a {
-			a[i] = cmplx.Conj(a[i])
-		}
+// fft transforms T in place, forward. The inverse is the same transform read backwards: sample i of it is
+// T[(n-i)%n] / n.
+func (f *Freq) fft() {
+	a := f.T
+	for _, s := range f.swaps {
+		a[s[0]], a[s[1]] = a[s[1]], a[s[0]]
 	}
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j ^= bit
-		if i < j {
-			a[i], a[j] = a[j], a[i]
-		}
+	// The first two stages have only 1 and -i for twiddles.
+	for i := 0; i+4 <= len(a); i += 4 {
+		q := a[i : i+4 : i+4]
+		s, d := q[0]+q[1], q[0]-q[1]
+		t, u := q[2]+q[3], q[2]-q[3]
+		u = complex(imag(u), -real(u))
+		q[0], q[1], q[2], q[3] = s+t, d+u, s-t, d-u
 	}
-	for l := 2; l <= n; l <<= 1 {
-		stride := n / l
-		for i := 0; i < n; i += l {
-			for k := 0; k < l/2; k++ {
-				u, v := a[i+k], a[i+k+l/2]*f.tw[k*stride]
-				a[i+k], a[i+k+l/2] = u+v, u-v
+	tw := f.tw
+	for h := 4; h < len(a); h <<= 1 {
+		w := tw[:h]
+		tw = tw[h:]
+		for i := 0; i < len(a); i += 2 * h {
+			lo, hi := a[i:i+h], a[i+h:i+2*h]
+			lo, hi = lo[:len(w)], hi[:len(w)]
+			for k, c := range w {
+				u, v := lo[k], hi[k]
+				v = complex(real(v)*real(c)-imag(v)*imag(c), real(v)*imag(c)+imag(v)*real(c))
+				lo[k], hi[k] = u+v, u-v
 			}
-		}
-	}
-	if inverse {
-		s := 1 / float64(n)
-		for i := range a {
-			a[i] = complex(real(a[i])*s, -imag(a[i])*s)
 		}
 	}
 }
 
-// filterOut is the last block of the time-domain output of filter w over the reference history.
-func (f *Freq) filterOut(w [][]complex128, out []float64) {
-	h := f.n / 2
-	for k := range f.T {
-		f.T[k] = 0
-	}
+// filterOut is the last block of the time-domain output of both filters over the reference history: the
+// foreground's in yf and the background's in yb. Both are real, so one transform does the two, one as its
+// real part and the other as its imaginary part.
+func (f *Freq) filterOut() {
+	n, h := f.n, f.n/2
+	F, B := f.E[:h+1], f.Y[:h+1] // free until the error's spectra are taken
+	clear(F)
+	clear(B)
 	for p := 0; p < f.parts; p++ {
-		X, W := f.x[(f.head+p)%f.parts], w[p]
-		for k := 0; k <= h; k++ {
-			f.T[k] += W[k] * X[k]
+		X, Wf, Wb := f.x[(f.head+p)%f.parts][:h+1], f.fg[p][:h+1], f.bg[p][:h+1]
+		for k, x := range X {
+			xr, xi := real(x), imag(x)
+			v, w := Wf[k], Wb[k]
+			F[k] += complex(real(v)*xr-imag(v)*xi, real(v)*xi+imag(v)*xr)
+			B[k] += complex(real(w)*xr-imag(w)*xi, real(w)*xi+imag(w)*xr)
 		}
 	}
+	T := f.T
+	T[0], T[h] = complex(real(F[0]), real(B[0])), complex(real(F[h]), real(B[h]))
 	for k := 1; k < h; k++ {
-		f.T[f.n-k] = cmplx.Conj(f.T[k])
+		u, v := F[k], B[k]
+		T[k] = complex(real(u)-imag(v), imag(u)+real(v))
+		T[n-k] = complex(real(u)+imag(v), real(v)-imag(u))
 	}
-	f.fft(f.T, true)
-	for i := 0; i < f.b; i++ {
-		out[i] = real(f.T[f.b+i])
+	f.fft()
+	s := 1 / float64(n)
+	for i := range f.yf {
+		v := T[n-f.b-i]
+		f.yf[i], f.yb[i] = real(v)*s, imag(v)*s
 	}
 }
 
@@ -253,10 +275,11 @@ func (f *Freq) step() {
 	for k := 0; k <= h; k++ {
 		f.powSum[k] -= real(X0[k] * cmplx.Conj(X0[k]))
 	}
-	for i := range X0 {
-		X0[i] = complex(f.xtime[i], 0)
+	for i, v := range f.xtime {
+		f.T[i] = complex(v, 0)
 	}
-	f.fft(X0, false)
+	f.fft()
+	copy(X0, f.T)
 	f.sinceRefresh++
 	if f.sinceRefresh >= freqPowRefresh {
 		f.sinceRefresh = 0
@@ -273,8 +296,7 @@ func (f *Freq) step() {
 		}
 	}
 
-	f.filterOut(f.fg, f.yf)
-	f.filterOut(f.bg, f.yb)
+	f.filterOut()
 	var sff, see, sxx, syy, sey, dbf, sdd float64
 	for i := 0; i < b; i++ {
 		sdd += f.d[i] * f.d[i]
@@ -346,16 +368,17 @@ func (f *Freq) step() {
 		return // Process starts it over after this block
 	}
 
-	// Spectra of the background's error and echo estimate.
-	for i := range f.E {
-		f.E[i], f.Y[i] = 0, 0
-	}
+	// Spectra of the background's error and echo estimate, both real, from one transform.
+	clear(f.T[:b])
 	for i := 0; i < b; i++ {
-		f.E[b+i] = complex(f.eb[i], 0)
-		f.Y[b+i] = complex(f.yb[i], 0)
+		f.T[b+i] = complex(f.eb[i], f.yb[i])
 	}
-	f.fft(f.E, false)
-	f.fft(f.Y, false)
+	f.fft()
+	for k := 0; k <= h; k++ {
+		u, v := f.T[k], f.T[(n-k)%n]
+		f.E[k] = complex((real(u)+real(v))/2, (imag(u)-imag(v))/2)
+		f.Y[k] = complex((imag(u)+imag(v))/2, (real(v)-real(u))/2)
+	}
 
 	// How much of the echo is left in the error: the leak, from how the error's spectrum moves with
 	// the echo estimate's.
@@ -418,31 +441,30 @@ func (f *Freq) step() {
 	// length (SpeexDSP's alternating constraint), the rest unconstrained.
 	constrain := f.block % f.parts
 	f.block++
-	for p := 0; p < f.parts; p++ {
-		X, W := f.x[(f.head+p)%f.parts], f.bg[p]
-		if p != constrain {
-			for k := 0; k <= h; k++ {
-				W[k] += complex(f.p1[k], 0) * cmplx.Conj(X[k]) * f.E[k]
-			}
-			for k := 1; k < h; k++ {
-				W[n-k] = cmplx.Conj(W[k])
-			}
-			continue
-		}
-		for k := 0; k <= h; k++ {
-			f.T[k] = W[k] + complex(f.p1[k], 0)*cmplx.Conj(X[k])*f.E[k]
-		}
-		for k := 1; k < h; k++ {
-			f.T[n-k] = cmplx.Conj(f.T[k])
-		}
-		f.fft(f.T, true)
-		for i := b; i < n; i++ {
-			f.T[i] = 0
-		}
-		for i := 0; i < b; i++ {
-			f.T[i] = complex(real(f.T[i]), 0)
-		}
-		f.fft(f.T, false)
-		copy(W, f.T)
+	G := f.G[:h+1]
+	for k := range G {
+		g := f.p1[k]
+		G[k] = complex(g*real(f.E[k]), g*imag(f.E[k]))
 	}
+	for p := 0; p < f.parts; p++ {
+		X, W := f.x[(f.head+p)%f.parts][:h+1], f.bg[p][:h+1]
+		for k, g := range G {
+			x := X[k]
+			W[k] += complex(real(x)*real(g)+imag(x)*imag(g), real(x)*imag(g)-imag(x)*real(g))
+		}
+	}
+	W := f.bg[constrain]
+	copy(f.T, W)
+	for k := 1; k < h; k++ {
+		f.T[n-k] = cmplx.Conj(W[k])
+	}
+	f.fft() // its inverse, read backwards below
+	s := 1 / float64(n)
+	f.T[0] = complex(real(f.T[0])*s, 0)
+	for i := 1; i < h; i++ {
+		f.T[i] = complex(real(f.T[n-i])*s, 0)
+	}
+	clear(f.T[b:]) // b is h: the second half is past the filter's length
+	f.fft()
+	copy(W, f.T)
 }
