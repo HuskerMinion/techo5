@@ -270,6 +270,44 @@ func Find(name string) (*Device, error) {
 	return nil, fmt.Errorf("input: no device named %q", name)
 }
 
+// Held is an event node found by its name and kept open, for a state read often: a switch read every
+// frame. Opening gpio-keys and closing it again took 12 ms on a Smart Display 8 on mainline (the
+// driver's own open and close), reading its switches on a node already open 4.5 µs; the mute switch
+// was read so in every frame the screen drew. A node that stops answering (gone, its number given to
+// another) is let go and found again.
+type Held struct {
+	name string
+	mu   sync.Mutex
+	dev  *Device
+}
+
+// Hold is the node named name, opened when first read.
+func Hold(name string) *Held { return &Held{name: name} }
+
+// Switch is the held node's switch code, as Device.Switch reads it.
+func (h *Held) Switch(code uint16) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.dev != nil {
+		if on, err := h.dev.Switch(code); err == nil {
+			return on, nil
+		}
+		h.dev.Close()
+		h.dev = nil
+	}
+	d, err := Find(h.name)
+	if err != nil {
+		return false, err
+	}
+	on, err := d.Switch(code)
+	if err != nil {
+		d.Close()
+		return false, err
+	}
+	h.dev = d
+	return on, nil
+}
+
 // Grab takes or releases exclusive evdev delivery (EVIOCGRAB) on d so neither the kernel VT keyboard
 // handler nor any other open descriptor receives events while grabbed.
 func (d *Device) Grab(on bool) error {
