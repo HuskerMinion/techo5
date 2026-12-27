@@ -9,7 +9,8 @@
 #
 #  1. Set up what the unit's own files drive and nothing in a slot knows about: the firmware, made as
 #     the ThinkSmart View's is (thinksmart-firmware, from modem_a and bluetooth_a, both read-only), the
-#     TAS5825M amplifier's register table and the GPU's firmware (from /lenovo, never in a release).
+#     TAS5825M amplifier's register table and the GPU's firmware (from /lenovo or, after the installer,
+#     /data/lenovo; never in a release).
 #  2. Pick a slot with slotctl (store = /, made writable only while slotctl writes), then pivot_root
 #     into slots/<x>: the old root, the whole store, lands at /store in the slot.
 #  3. Failing that (no bootable slot, a `rescue` marker, the slot's init missing), stay up as the
@@ -23,7 +24,8 @@
 # a's "successful" again after boot_a was flashed (below).
 #
 # Userdata is Android's own partition: TECHO5 keeps all of its state in userdata/techo5-linux, bound to
-# /data, and touches nothing else there.
+# /data, and touches nothing else there. A userdata that does not mount is formatted here only on the
+# first start after tools/install-amber.py, whose store carries /format-data (below).
 
 BB=/bin/busybox.static
 export T5_PRODUCT="Lenovo Smart Display Linux"
@@ -81,8 +83,37 @@ crumb "partitions: store=$STORE_DEV userdata=$DATA_DEV modem=$MODEM_DEV"
 [ "$STORE_DEV" = /dev/mmcblk0p28 ] && [ "$DATA_DEV" = /dev/mmcblk0p56 ] ||
 	crumb "warning: partitions are not where device.conf has them (p28, p56)"
 
+# --- A new install. tools/install-amber.py leaves a tar archive at the start of userdata, over what
+# was there (Android's userdata, encrypted on a stock unit): settings/ (name, psk, firstrun,
+# adopt-on-first-start, ssh/authorized_keys, state.json, wpa_supplicant.conf, as the other installers
+# write them) and lenovo/ (the unit's Lenovo files, unit-files.sh's set, taken from its backup); and the
+# store it writes carries /format-data. Only with that marker is a userdata that does not mount made
+# here, once, and the marker goes. Without it a userdata that does not mount is left alone: it may hold
+# a unit's state that only needs a repair.
+INSTALLED=
+if [ -n "$DATA_DEV" ] && [ -e /format-data ] && ! mount -t ext4 -o ro "$DATA_DEV" /userdata 2>/dev/null; then
+	if [ "$(dd if=$DATA_DEV bs=1 skip=257 count=5 2>/dev/null)" = ustar ]; then
+		mkdir -p /tmp/install
+		if head -c 4194304 $DATA_DEV | tar -x -C /tmp/install 2>/tmp/install.err; then
+			INSTALLED=1
+		else
+			crumb "userdata: the installer's archive did not unpack: $(tail -1 /tmp/install.err)"
+		fi
+	fi
+	if mkfs.ext4 -q -F -L userdata -m 0 -O ^metadata_csum,^metadata_csum_seed,^orphan_file,^64bit \
+		"$DATA_DEV" > /tmp/mkfs-data.log 2>&1; then
+		crumb "userdata: formatted (a new install)"
+	else
+		crumb "userdata: formatting failed: $(tail -1 /tmp/mkfs-data.log)"
+	fi
+fi
+umount /userdata 2>/dev/null
+[ -e /format-data ] && { store_rw && rm -f /format-data; store_ro; }
+
 # --- Userdata: TECHO5's own directory on it, as /data.
-[ -n "$DATA_DEV" ] && t5_fsck_dev "$DATA_DEV"
+if [ -n "$DATA_DEV" ] && [ -z "$INSTALLED" ]; then
+	t5_fsck_dev "$DATA_DEV"
+fi
 DATA_OK=
 if [ -n "$DATA_DEV" ] && { mount -t ext4 -o noatime,nosuid,nodev,commit=60 "$DATA_DEV" /userdata 2>/dev/null ||
 	mount -t ext4 -o noatime,nosuid,nodev "$DATA_DEV" /userdata 2>/dev/null; } &&
@@ -101,8 +132,27 @@ if [ "$(wc -c < $LOGDIR/init.log 2>/dev/null || echo 0)" -gt 262144 ]; then
 fi
 grep -q " /userdata " /proc/mounts && t5_fsck_flush_log "$LOGDIR"
 crumb "previous power-off: $(dmesg | grep -o -i -m1 'power-off reason.*')"
-# The unit's Lenovo files, in the store (/lenovo, an image built with mkstore.sh -u).
+if [ -n "$INSTALLED" ]; then
+	I=/tmp/install
+	S=/data/misc/techo5
+	mkdir -p $S
+	ok=1
+	[ -f $I/settings/name ] && { cp $I/settings/name $S/name && chmod 644 $S/name || ok=; }
+	[ -f $I/settings/psk ] && { cp $I/settings/psk $S/psk && chmod 600 $S/psk || ok=; }
+	[ -f $I/settings/firstrun ] && { : > $S/firstrun || ok=; }
+	[ -f $I/settings/adopt-on-first-start ] && { rm -f $S/psk && : > $S/adopt-on-first-start || ok=; }
+	[ -f $I/settings/ssh/authorized_keys ] && { mkdir -p -m 700 $S/ssh && chmod 700 $S/ssh && (umask 077; cp $I/settings/ssh/authorized_keys $S/ssh/authorized_keys) && chmod 600 $S/ssh/authorized_keys || ok=; }
+	[ -f $I/settings/state.json ] && { (umask 077; cp $I/settings/state.json $S/state.json) && chmod 600 $S/state.json || ok=; }
+	[ -f $I/settings/wpa_supplicant.conf ] && { (umask 077; cp $I/settings/wpa_supplicant.conf $LOGDIR/) || ok=; }
+	[ -d $I/lenovo ] && { rm -rf /data/lenovo && cp -r $I/lenovo /data/lenovo || ok=; }
+	rm -rf $I
+	if [ -n "$ok" ]; then crumb "install: the installer's settings and Lenovo files copied to this unit"
+	else crumb "install: copying the installer's settings failed"; fi
+fi
+# The unit's Lenovo files: in the store (/lenovo, an image built with mkstore.sh -u) or, from an install,
+# on userdata (/data/lenovo).
 LEN=/lenovo
+[ -s $LEN/amp-registers.bin ] || [ ! -s /data/lenovo/amp-registers.bin ] || LEN=/data/lenovo
 crumb "unit files: $LEN"
 
 # --- Firmware and drivers, the ThinkSmart View's way (tools/linux/thinksmart). Every file of

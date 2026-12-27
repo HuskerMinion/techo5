@@ -8,7 +8,9 @@
 #
 # <unit files> is unit-files.sh's output for this unit (the amplifier table, the GPU's firmware): it
 # goes to /lenovo, so the image is this unit's own and is never published. With `-u none` the image has
-# no /lenovo, and the speaker and the GPU have no firmware. MAINLINE_KERNEL and MAINLINE_DTB are
+# no /lenovo: tools/install-amber.py then puts the unit's files on userdata, and /init takes them from
+# there. -F marks the store for a new install (/format-data): its first start formats a userdata that
+# does not mount, after reading the installer's archive from it (/init); install-amber.py wants it. MAINLINE_KERNEL and MAINLINE_DTB are
 # kernel/build.sh's Image.gz (vmlinuz) and device tree. Inputs beyond the Show's: fblogo (with logo.bin)
 # and abmark, static armv7 (build-tools.sh, into inputs/amber/).
 #
@@ -48,7 +50,7 @@ LINUX=$(cd "$HERE/.." && pwd)
 # between the display driver's start and /init's logo, 2026-12-20).
 MAINLINE_CMDLINE=${MAINLINE_CMDLINE:-"root=PARTLABEL=system_a rootfstype=ext4 ro rootwait init=/init consoleblank=0 vt.global_cursor_default=0 video=DSI-1:800x1280 fbcon=map:1 drm_kms_helper.drm_fbdev_overalloc=200 cma=128M panic=10 quiet"}
 INPUTS=$(cd "$HERE/../../.." && pwd)/inputs
-ROOTFS=; UNIT=; KEYS=; OUT=; WORK=$HOME/techo5-amber-store; STATE=good; LABEL=techo5-store
+ROOTFS=; UNIT=; KEYS=; OUT=; WORK=$HOME/techo5-amber-store; STATE=good; LABEL=techo5-store; FORMAT=
 APK=${APK:-$HOME/apk/apk.static}
 INNER=
 while [ $# -gt 0 ]; do
@@ -61,12 +63,13 @@ while [ $# -gt 0 ]; do
 	-w) WORK=$2; shift 2;;
 	-s) STATE=$2; shift 2;;
 	-L) LABEL=$2; shift 2;;
+	-F) FORMAT=1; shift;;
 	--inner) INNER=1; shift;;
 	*) echo "mkstore: unknown argument $1" >&2; exit 1;;
 	esac
 done
 [ -n "$ROOTFS" ] && [ -n "$UNIT" ] && [ -n "$KEYS" ] && [ -n "$OUT" ] || {
-	echo "usage: mkstore.sh -r rootfs.tar.gz -u unit-files|none -k authorized_keys|none -o system_a.img [-i inputs] [-w workdir] [-s 'good'|'trial 3']" >&2; exit 1; }
+	echo "usage: mkstore.sh -r rootfs.tar.gz -u unit-files|none -k authorized_keys|none -o system_a.img [-i inputs] [-w workdir] [-s 'good'|'trial 3'] [-F]" >&2; exit 1; }
 [ -s "${MAINLINE_KERNEL:-}" ] && [ -s "${MAINLINE_DTB:-}" ] || {
 	echo "mkstore: MAINLINE_KERNEL and MAINLINE_DTB must name the kernel and its device tree (kernel/build.sh)" >&2; exit 1; }
 # system_a on the unit: 512 MiB (mmcblk0p28). The store may not be larger.
@@ -94,7 +97,7 @@ if [ -z "$INNER" ]; then
 	map=--map-auto; command -v newuidmap >/dev/null || map=
 	# Files owned by root (and by the slot's service users) without sudo.
 	exec unshare -Ur $map bash "$0" --inner -r "$ROOTFS" -u "$UNIT" -k "$KEYS" -o "$OUT" -i "$INPUTS" -w "$WORK" \
-		-s "$STATE" -L "$LABEL"
+		-s "$STATE" -L "$LABEL" ${FORMAT:+-F}
 fi
 
 R=$WORK/root
@@ -131,12 +134,13 @@ lf "$LINUX/thinksmart/overlay/usr/local/sbin/thinksmart-drivers" "$R/usr/local/s
 install -m 755 "$INPUTS/amber/fblogo" "$INPUTS/amber/abmark" "$R/usr/local/bin/"
 install -D -m 644 "$INPUTS/amber/logo.bin" "$R/usr/share/techo5/boot-logo.bin"
 # The unit's own Lenovo files (unit-files.sh): never in a release, so an image with them is never
-# published.
+# published. Without them (-u none) the installer puts them on userdata.
 if [ "$UNIT" != none ]; then
 	install -d -m 755 "$R/lenovo" "$R/lenovo/gpu"
 	install -m 644 "$UNIT/amp-registers.bin" "$R/lenovo/"
 	install -m 644 "$UNIT"/gpu/* "$R/lenovo/gpu/"
 fi
+[ -n "$FORMAT" ] && : > "$R/format-data"
 # Firmware: /init links modem_a's images into /run/firmware.
 rm -rf "$R/lib/firmware"
 ln -s /run/firmware "$R/lib/firmware"
