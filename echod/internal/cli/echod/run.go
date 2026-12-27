@@ -86,10 +86,11 @@ func newRunCmd() *cobra.Command {
 }
 
 // hwdogBoard is whether the daemon feeds board's hardware watchdog: the MT8163 screen boards, whose
-// vendor kernel lets the watchdog go on a magic close (nowayout off). Others keep the kernel feeding.
+// vendor kernel lets the watchdog go on a magic close (nowayout off), and amber, whose kernel has the
+// msm8953 APSS watchdog (qcom_wdt, 31 s at most, nowayout off). Others keep the kernel feeding.
 func hwdogBoard(board string) bool {
 	switch board {
-	case "cronos", "checkers", "crown", "rook":
+	case "cronos", "checkers", "crown", "rook", "amber":
 		return true
 	}
 	return false
