@@ -3500,7 +3500,7 @@ def test_crown_touch_axes(ktree: Path, patched: Path) -> None:
         said, got = run(0x43, 0x05, turned, error=-5)
         assert said.startswith("WARN ") and got == [amazon(0x43, 0x71, *p) for p in turned]
 
-        # round 4 on the Main Bedroom Show 8, 2026-12-25: top left, top right, bottom right, bottom left. The daemon
+        # round 4 on a real Show 8, 2026-12-25: top left, top right, bottom right, bottom left. The daemon
         # turns the panel's axes into the picture: across = y, down = 800 - x. The raw values are worked back from
         # its log; the third tap's 1240 is assumed, it was past the end of the range 6.18 had then.
         _, got = run(0x43, 0x71, [(55, 35), (1225, 54), (1240, 761), (47, 761)])
