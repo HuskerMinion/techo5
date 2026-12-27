@@ -26,6 +26,9 @@ import (
 // Each part is there only when the vacuum takes it, as its supported features say; one that says
 // nothing of them gets start and dock alone. Done, or a tap beside the sheet, puts it away.
 
+// hasVacuumSheet is whether a vacuum's tile is something to press on by itself (vacuum_spot.go).
+const hasVacuumSheet = true
+
 // What a part of the vacuum sheet is, for a tap.
 const (
 	vacuumPartNone = iota + 300 // apart from the other sheets' parts
