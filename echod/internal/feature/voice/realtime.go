@@ -216,6 +216,9 @@ type rtTurn struct {
 	gone   chan struct{}
 	// refused is the chosen model this session's stands in for, until it is logged that this one answered.
 	refused string
+	// heard is whether what was said has been posted, and again whether the refused session had posted it, so
+	// this one's first is the same said twice. Only the pump touches them.
+	heard, again bool
 }
 
 type rtSession interface {
@@ -452,7 +455,8 @@ func (r *rtBackend) instead(t *rtTurn, err error) bool {
 	r.closeLocked() // where it had opened: with no turn open, what is said is kept again
 	r.mu.Unlock()
 
-	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, cfg: t.cfg, told: t.told, refused: t.cfg.Model}
+	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, cfg: t.cfg, told: t.told,
+		refused: t.cfg.Model, again: t.heard}
 	own.cfg.Model = ""
 	slog.Warn("realtime: the provider refused the chosen model, trying its own",
 		"provider", own.cfg.Provider, "refused", own.refused, "trying", own.model(), "err", err)
@@ -468,13 +472,13 @@ func (r *rtBackend) stand(t *rtTurn) {
 	}
 }
 
-// heardFrom is something other than a failure from a turn's model: it was not refused. Once a model that
-// stands in for a refused one answers, both are logged, since the one that answered may cost more.
-func (r *rtBackend) heardFrom(t *rtTurn, kind string) {
+// answering is something of an answer from a turn's model: it was not refused. Once a model that stands in for
+// a refused one answers, both are logged, since the one that answered may cost more.
+func (r *rtBackend) answering(t *rtTurn) {
 	r.mu.Lock()
 	r.stand(t)
 	r.mu.Unlock()
-	if t.refused != "" && kind != realtime.Heard && kind != realtime.Empty {
+	if t.refused != "" {
 		slog.Warn("realtime: the provider's own model answered, not the chosen one", "answered", t.model(), "refused", t.refused)
 		t.refused = ""
 	}
@@ -592,6 +596,7 @@ func (r *rtBackend) Stop() error {
 	defer r.mu.Unlock()
 	r.gen++
 	r.closeLocked()
+	r.preroll, r.ended = nil, false // kept for a second session (instead), which a turn stopped has none of
 	return nil
 }
 
@@ -633,12 +638,20 @@ func (r *rtBackend) pump(t *rtTurn) {
 		if !r.current(t) {
 			return
 		}
-		if e.Kind != realtime.Failed {
-			r.heardFrom(t, e.Kind)
+		switch e.Kind {
+		case realtime.Heard, realtime.Empty, realtime.Failed:
+			// None of an answer: OpenAI can write down what was said and then refuse the model.
+		default:
+			r.answering(t)
 		}
 		switch e.Kind {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
+			if t.again {
+				t.again = false
+				continue
+			}
+			t.heard = true
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
 		case realtime.Saying:
 			r.mu.Lock()
@@ -685,6 +698,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 // finish is an answer done: its words, and its end. The conversation ends the turn, and the session with
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
+	t.again = false // what is heard from here on is a follow-up
 	r.speak(t, t.voiceEnd())
 	r.mu.Lock()
 	said := strings.TrimSpace(t.saying.String())

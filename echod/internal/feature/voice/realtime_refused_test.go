@@ -158,6 +158,72 @@ func TestAModelRefusedOnceTheSessionIsOpen(t *testing.T) {
 	}
 }
 
+// What was said can be written down before the model is refused: that is no answer yet, so it still goes to the
+// other session, and is posted once though both hear it. A follow-up's is posted as always.
+func TestAModelRefusedAfterTheQuestionIsHeard(t *testing.T) {
+	old := newFakeSession()
+	g := newChosenRig(t, func() (rtSession, error) { return old, nil })
+	_ = g.r.Start("")
+	g.open(t)
+	_ = g.r.Audio(frame(800))
+	_ = g.r.End()
+	old.events <- realtime.Event{Kind: realtime.Heard, Text: "what time is it"}
+	g.waitPosted(t, evHeard)
+	old.events <- realtime.Event{Kind: realtime.Failed, Err: errQuota}
+	s := g.waitDial(t)
+	waitUntilT(t, s.has(800, 1))
+	s.events <- realtime.Event{Kind: realtime.Heard, Text: "What time is it?"}
+	s.events <- realtime.Event{Kind: realtime.Said, Text: "It is noon."}
+	s.events <- realtime.Event{Kind: realtime.Done}
+	g.waitPosted(t, evRunEnd)
+	heard := func() (texts []string) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for _, e := range g.posted {
+			if e.kind == evHeard {
+				texts = append(texts, e.text)
+			}
+		}
+		return texts
+	}
+	if got := heard(); !slices.Equal(got, []string{"what time is it"}) {
+		t.Errorf("posted as heard: %q", got)
+	}
+	s.events <- realtime.Event{Kind: realtime.Heard, Text: "and in New York"}
+	waitUntilT(t, func() bool { return len(heard()) == 2 })
+	if g.errors() != 0 {
+		t.Error("the turn failed")
+	}
+	g.tried(t, "the-new-one", "")
+}
+
+// A turn stopped leaves nothing of what was said in memory, whether its session was open or not.
+func TestAStoppedTurnKeepsNothingSaid(t *testing.T) {
+	for _, opened := range []bool{true, false} {
+		trying, on := make(chan struct{}), make(chan struct{})
+		g := newChosenRig(t, func() (rtSession, error) { close(trying); <-on; return newFakeSession(), nil })
+		_ = g.r.Start("")
+		<-trying
+		if opened {
+			close(on)
+			g.open(t)
+		}
+		_ = g.r.Audio(frame(800))
+		_ = g.r.End()
+		kept := func() (int, bool) { g.r.mu.Lock(); defer g.r.mu.Unlock(); return len(g.r.preroll), g.r.ended }
+		if n, ended := kept(); n != 800 || !ended {
+			t.Fatalf("open %v: kept %d samples, ended %v, before the stop", opened, n, ended)
+		}
+		_ = g.r.Stop()
+		if n, ended := kept(); n != 0 || ended {
+			t.Errorf("open %v: kept %d samples, ended %v, after the stop", opened, n, ended)
+		}
+		if !opened {
+			close(on)
+		}
+	}
+}
+
 // A bad key and a lost connection fail as they always did, with a model chosen too: nothing else is tried.
 func TestOtherFailuresTryNoOtherModel(t *testing.T) {
 	for _, err := range []error{errKey, errLost} {

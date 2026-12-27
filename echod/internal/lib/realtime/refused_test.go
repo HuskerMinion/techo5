@@ -107,6 +107,10 @@ func TestARefusalInPlaceOfASession(t *testing.T) {
 		{http.StatusTooManyRequests, `{"error":{"message":"You exceeded your current quota."}}`, true},
 		{http.StatusBadRequest, `{"code":"Client specified an invalid argument","error":"Incorrect API key provided."}`, false},
 		{http.StatusUnauthorized, "", false},
+		{http.StatusUnauthorized, `{"error":{"code":"model_not_found"}}`, false}, // the status decides
+		{http.StatusForbidden, `{"error":{"code":"model_not_found"}}`, false},
+		{http.StatusInternalServerError, `{"error":{"message":"You exceeded your current quota."}}`, false},
+		{http.StatusServiceUnavailable, `{"error":{"code":"insufficient_quota"}}`, false},
 		{http.StatusNotFound, "404 page not found", false}, // a relay's address that is wrong
 		{http.StatusServiceUnavailable, "", false},
 	} {

@@ -196,8 +196,13 @@ func Dial(ctx context.Context, c Config) (*Session, error) {
 	conn, resp, err := d.DialContext(ctx, addr, header)
 	if err != nil {
 		if resp != nil {
+			err := fmt.Errorf("realtime: %s answered %s", c.Provider, resp.Status)
+			// The key's fault, or the provider's own, whatever it says with it.
+			if s := resp.StatusCode; s == http.StatusUnauthorized || s == http.StatusForbidden || s >= 500 {
+				return nil, err
+			}
 			said, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-			return nil, refusal(fmt.Errorf("realtime: %s answered %s", c.Provider, resp.Status), string(said))
+			return nil, refusal(err, string(said))
 		}
 		return nil, fmt.Errorf("realtime: %s: %w", c.Provider, scrub(err, c.Key))
 	}
