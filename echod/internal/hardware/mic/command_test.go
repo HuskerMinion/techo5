@@ -151,6 +151,9 @@ func TestCommandStreamReportsItsDrops(t *testing.T) {
 	for f := range 11 { // the channel holds 8
 		s.broadcastWithCut(tonesFrame(f, false), false)
 	}
+	if n := s.DroppedBy("turn"); n != 3 {
+		t.Errorf("a turn lost %d frames, want 3", n)
+	}
 	s.reportDrops()
 	said("report", 3)
 	s.reportDrops()
@@ -163,6 +166,21 @@ func TestCommandStreamReportsItsDrops(t *testing.T) {
 	}
 	stop()
 	said("unlisten", 2)
+}
+
+// The hourly line about the room's floor is the main stream's alone.
+func TestCommandStreamLeavesTheHourlyLineAlone(t *testing.T) {
+	s := beamSource(t)
+	s.SetLeveling(true)
+	s.leveler.unclampedFrames, s.command.leveler.unclampedFrames = unclampedEvery-1, unclampedEvery-1
+	var out bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(was)
+	s.broadcastWithCut(tonesFrame(0, false), false)
+	if n := strings.Count(out.String(), "room floor, unclamped"); n != 1 {
+		t.Errorf("%d lines, want 1:\n%s", n, out.String())
+	}
 }
 
 // Another mix is what a turn hears too, at the same positions, and the beam brings the second stream back.

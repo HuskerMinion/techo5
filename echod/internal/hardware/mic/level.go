@@ -136,6 +136,8 @@ type leveler struct {
 	// either least is to be checked against on boards they were never measured on.
 	unclamped, lowest float32
 	unclampedFrames   int
+	// second is a leveler beside the main one (command.go), which leaves that line to it.
+	second bool
 
 	// published is the gain, for anything outside the reader that wants to log it. level is how loud
 	// the room is, for anything that wants to show it. bandPublished is bandFloor, copied out for the
@@ -306,6 +308,9 @@ const unclampedEvery = int(time.Hour / time.Second * Rate / FrameSamples)
 // logUnclamped follows the room's band with no least, and once an hour logs the quietest it got beside
 // the least the level is held to and the least the published floor is.
 func (l *leveler) logUnclamped(least float32) {
+	if l.second {
+		return
+	}
 	l.unclamped = follow(l.unclamped, l.bandRMS, l.floorDown, l.floorUp, 0)
 	l.lowest = min(l.lowest, l.unclamped)
 	if l.unclampedFrames++; l.unclampedFrames < unclampedEvery {
