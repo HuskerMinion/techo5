@@ -2900,6 +2900,9 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 	}
 
 	var kept []sampledPhoto
+	// today is the photos of this day in earlier years that a large Immich library was asked for by date. They
+	// are kept whatever the sampling keeps.
+	var today []slideshowEntry
 	seen := 0
 	totalFolders := 0
 	totalLeftOut := 0
@@ -2943,7 +2946,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 				}
 				continue
 			}
-			photos, dates, err := immichPhotosWithDates(ctx, srv, src, immichFilterOf(h), capPhotos)
+			photos, dates, days, err := immichGather(ctx, srv, src, h, capPhotos)
 			if err != nil {
 				slog.Warn("home: browsing Immich source", "source", src, "err", err)
 				if firstErr == nil {
@@ -2968,6 +2971,11 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 					Folder: src,
 					Date:   d,
 				})
+			}
+			for _, e := range days {
+				if !matchesHidden(e.Media.ID, src, h.Hidden) {
+					today = append(today, e)
+				}
 			}
 		default:
 			before := seen
@@ -3032,6 +3040,12 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 			entries = append(entries, p.entry)
 		}
 	}
+	for _, e := range today {
+		if !taken[e.Media.ID] {
+			taken[e.Media.ID] = true
+			entries = append(entries, e)
+		}
+	}
 	scan := SlideshowScan{
 		Photos:  seen,
 		Folders: totalFolders,
@@ -3040,6 +3054,37 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 		Failed:  failed,
 	}
 	return entries, scan, nil
+}
+
+// immichGather lists an Immich source's photos, up to max. A library larger than that is picked from at random
+// by Immich, where its server can, and with On this day on, days is the photos of these days in earlier years.
+func immichGather(ctx context.Context, srv config.Immich, src string, h config.Slideshow, max int) (photos []hass.Media, dates map[string]photoDate, days []slideshowEntry, err error) {
+	// One search for all of it: a person in the filter is looked up once.
+	search, err := immichQuery(ctx, srv, src, immichFilterOf(h))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	large, err := immichMoreThan(ctx, srv, search, max)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if large && h.Memories {
+		found, on, err := immichOnThisDay(ctx, srv, search, time.Now())
+		if err != nil {
+			slog.Warn("home: asking Immich for this day in earlier years", "found", len(found), "err", err)
+		}
+		for _, c := range found {
+			days = append(days, slideshowEntry{Media: c, Folder: src, Date: on[c.ID]})
+		}
+	}
+	if large && src == ImmichAll {
+		if photos, dates, err = immichRandom(ctx, srv, search, max); err == nil && len(photos) > 0 {
+			return photos, dates, days, nil
+		}
+		slog.Warn("home: Immich picks no photos at random, so the newest are listed", "err", err)
+	}
+	photos, dates, err = immichListed(ctx, srv, search, max)
+	return photos, dates, days, err
 }
 
 // SlideshowPhoto is whether a folder's entry is a photo the slideshow shows. Whether Home Assistant

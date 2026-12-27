@@ -516,14 +516,7 @@ func build() *Player {
 	// is saved is what was asked, not what it managed — a device that cannot tune today may be able to
 	// tomorrow, when its coefficients arrive or a release learns its tuning, and writing the settled
 	// false back would leave it untuned forever with nobody having chosen that.
-	p.asp.OnCommand = func(want bool) {
-		settled := speaker.Get().SetASP(want)
-		p.asp.Set(settled)
-		if err := config.Set().Speaker().ASP(want); err != nil {
-			slog.Error("saving a setting failed", "setting", p.asp.ObjectID, "err", err)
-		}
-		slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
-	}
+	p.asp.OnCommand = p.SetSpeakerEQ
 
 	p.stereo.OnCommand = p.SetStereo
 
@@ -872,6 +865,19 @@ func (p *Player) Restore(c config.Config) {
 	p.treble.Set(float32(c.Speaker.Treble))
 	p.applyTone()
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
+}
+
+// SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
+func (p *Player) SpeakerEQ() bool { return config.Get().Speaker.ASPWanted() }
+
+// SetSpeakerEQ turns Speaker EQ on or off, from Home Assistant's switch or the setup page.
+func (p *Player) SetSpeakerEQ(want bool) {
+	settled := speaker.Get().SetASP(want)
+	p.asp.Set(settled)
+	if err := config.Set().Speaker().ASP(want); err != nil {
+		slog.Error("saving a setting failed", "setting", p.asp.ObjectID, "err", err)
+	}
+	slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
 }
 
 // SetBass sets the bass in dB, from Home Assistant's number or the screen's row, and both show it.

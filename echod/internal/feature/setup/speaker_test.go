@@ -113,3 +113,40 @@ func TestSavingAWordNotSetUpSaysWhatIsHeardInstead(t *testing.T) {
 		t.Errorf("saving something else left the wake word %q, want %q", got, alexa)
 	}
 }
+
+// Bass, treble and Speaker EQ are on the Sound tab, and a save changes only the ones changed there.
+func TestSpeakerToneAndEQ(t *testing.T) {
+	f, c := in(t)
+	media.Get().SetBass(2)
+	media.Get().SetTreble(-1)
+	t.Cleanup(func() { media.Get().SetBass(0); media.Get().SetTreble(0) })
+	page := get(f, "/setup?tab=sound", c).Body.String()
+	for _, want := range []string{`name="was_bass" value="2"`, `name="was_treble" value="-1"`, `name="eq"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the Sound tab does not have %q", want)
+		}
+	}
+	eq := media.Get().SpeakerEQ()
+	form := url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"-4"}, "was_bass": {"2"},
+		"treble": {"3"}, "was_treble": {"3"}, "was_eq": {strconv.FormatBool(eq)}}
+	if !eq {
+		form.Set("eq", "yes")
+	}
+	if to := post(t, f, c, form); to.Query().Get("problem") != "" {
+		t.Fatalf("saving said %q", to.Query().Get("problem"))
+	}
+	if s := config.Get().Speaker; s.Bass != -4 || s.Treble != -1 || s.ASPWanted() == eq {
+		t.Errorf("bass %v, treble %v, EQ %v; want -4, the -1 it had, %v", s.Bass, s.Treble, s.ASPWanted(), !eq)
+	}
+	if has := strings.Contains(get(f, "/setup?tab=sound", c).Body.String(), "Needs Speaker EQ"); has != eq {
+		t.Errorf("the page says bass and treble need Speaker EQ: %v, with it %v", has, !eq)
+	}
+	media.Get().SetSpeakerEQ(eq)
+
+	// Out of range saves nothing, the other field included.
+	to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"1"}, "was_bass": {"-4"},
+		"treble": {"99"}, "was_treble": {"-1"}})
+	if to.Query().Get("problem") == "" || config.Get().Speaker.Bass != -4 {
+		t.Errorf("treble 99: problem %q, bass %v", to.Query().Get("problem"), config.Get().Speaker.Bass)
+	}
+}
