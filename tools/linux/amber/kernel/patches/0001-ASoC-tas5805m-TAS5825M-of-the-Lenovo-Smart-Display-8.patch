@@ -1,0 +1,90 @@
+ASoC: tas5805m: accept the TAS5825M of the Lenovo Smart Display 8 (amber)
+
+The amber's speaker amplifier is a TAS5825M at I2C1 0x49, set up by the Lenovo app with one table of
+(register, value) pairs, written while I2S runs: the same format and timing as this driver's DSP
+configuration. Its DSP keeps other coefficients at book 0x8c page 0x2a, so for "ti,tas5825m" the
+driver leaves the volume there alone (TECHO5 scales in software) and only sets play and mute. The
+configuration waits 200 ms after trigger: the q6afe bit clock comes up late, and the TAS5825M
+configured 5-10 ms in stays silent. DEVICE_CTRL_2 is left as the OEM configuration sets it:
+the TAS5805M play mode written over it silences the TAS5825M.
+
+--- a/sound/soc/codecs/tas5805m.c	2026-12-20 20:00:40.483600339 +0100
++++ b/sound/soc/codecs/tas5805m.c	2026-12-20 20:57:38.125765445 +0100
+@@ -166,6 +166,8 @@
+ 	int				vol[2];
+ 	bool				is_powered;
+ 	bool				is_muted;
++	/* TAS5825M: its DSP has other coefficients at book 0x8c page 0x2a */
++	bool				no_dsp_volume;
+ 
+ 	struct work_struct		work;
+ 	struct mutex			lock;
+@@ -192,16 +194,26 @@
+ 	dev_dbg(&tas5805m->i2c->dev, "refresh: is_muted=%d, vol=%d/%d\n",
+ 		tas5805m->is_muted, tas5805m->vol[0], tas5805m->vol[1]);
+ 
+-	regmap_write(rm, REG_PAGE, 0x00);
+-	regmap_write(rm, REG_BOOK, 0x8c);
+-	regmap_write(rm, REG_PAGE, 0x2a);
+-
+-	/* Refresh volume. The actual volume control documented in the
+-	 * datasheet doesn't seem to work correctly. This is a pair of
+-	 * DSP registers which are *not* documented in the datasheet.
++	/* The TAS5825M of the Lenovo Smart Display 8: the OEM configuration
++	 * sets DEVICE_CTRL_2 itself, and writing the TAS5805M play mode
++	 * (0x03) over it silences the amplifier. Leave it as the
++	 * configuration left it; volume and mute are done in software.
+ 	 */
+-	set_dsp_scale(rm, 0x24, tas5805m->vol[0]);
+-	set_dsp_scale(rm, 0x28, tas5805m->vol[1]);
++	if (tas5805m->no_dsp_volume)
++		return;
++
++	if (!tas5805m->no_dsp_volume) {
++		regmap_write(rm, REG_PAGE, 0x00);
++		regmap_write(rm, REG_BOOK, 0x8c);
++		regmap_write(rm, REG_PAGE, 0x2a);
++
++		/* Refresh volume. The actual volume control documented in the
++		 * datasheet doesn't seem to work correctly. This is a pair of
++		 * DSP registers which are *not* documented in the datasheet.
++		 */
++		set_dsp_scale(rm, 0x24, tas5805m->vol[0]);
++		set_dsp_scale(rm, 0x28, tas5805m->vol[1]);
++	}
+ 
+ 	regmap_write(rm, REG_PAGE, 0x00);
+ 	regmap_write(rm, REG_BOOK, 0x00);
+@@ -337,8 +349,15 @@
+ 	 * clock is stable. Furthermore, we must allow a 5ms
+ 	 * delay after the first set of register writes to
+ 	 * allow the DSP to boot before configuring it.
++	 *
++	 * Behind the Qualcomm audio DSP (q6afe) the bit clock comes up well
++	 * after trigger: the TAS5825M configured 5-10 ms in stays silent,
++	 * written a second later it plays. Give it time.
+ 	 */
+-	usleep_range(5000, 10000);
++	if (tas5805m->no_dsp_volume)
++		msleep(200);
++	else
++		usleep_range(5000, 10000);
+ 	send_cfg(rm, dsp_cfg_preboot, ARRAY_SIZE(dsp_cfg_preboot));
+ 	usleep_range(5000, 15000);
+ 	send_cfg(rm, tas5805m->dsp_cfg_data, tas5805m->dsp_cfg_len);
+@@ -477,6 +496,7 @@
+ 		return -ENOMEM;
+ 
+ 	tas5805m->i2c = i2c;
++	tas5805m->no_dsp_volume = of_device_is_compatible(dev->of_node, "ti,tas5825m");
+ 	tas5805m->pvdd = devm_regulator_get(dev, "pvdd");
+ 	if (IS_ERR(tas5805m->pvdd)) {
+ 		dev_err(dev, "failed to get pvdd supply: %ld\n",
+@@ -588,6 +608,7 @@
+ #if IS_ENABLED(CONFIG_OF)
+ static const struct of_device_id tas5805m_of_match[] = {
+ 	{ .compatible = "ti,tas5805m", },
++	{ .compatible = "ti,tas5825m", },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, tas5805m_of_match);

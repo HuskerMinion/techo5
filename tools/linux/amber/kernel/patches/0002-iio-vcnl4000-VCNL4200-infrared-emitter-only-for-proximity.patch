@@ -1,0 +1,71 @@
+iio: light: vcnl4000: power the VCNL4200's proximity half only when it is read
+
+The driver powers ambient light and proximity up together on every runtime resume, so a reader of
+the light sensor alone (TECHO5's auto-brightness, every 500 ms) keeps the proximity half's infrared
+emitter pulsing: on the Lenovo Smart Display 8 a faint red glow in the bezel that Lenovo's own
+software never showed. Proximity is now powered for a proximity reading (one integration cycle,
+then off again) or while its interrupt is enabled.
+
+--- a/drivers/iio/light/vcnl4000.c	2026-12-20 21:45:53.333855288 +0100
++++ b/drivers/iio/light/vcnl4000.c	2026-12-20 21:45:53.346541057 +0100
+@@ -342,9 +342,17 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	ret = vcnl4000_write_ps_enable(data, on);
+-	if (ret < 0)
+-		return ret;
++	/*
++	 * The proximity half drives an infrared emitter, which a person can see
++	 * as a faint red glow. Power it up only for a proximity reading
++	 * (vcnl4200_measure_proximity) or while its interrupt is enabled, not
++	 * for every ambient light reading.
++	 */
++	if (!on || data->ps_int) {
++		ret = vcnl4000_write_ps_enable(data, on);
++		if (ret < 0)
++			return ret;
++	}
+ 
+ 	if (on) {
+ 		/* Wait at least one integration cycle before fetching data */
+@@ -547,7 +555,28 @@
+ 
+ static int vcnl4200_measure_proximity(struct vcnl4000_data *data, int *val)
+ {
+-	return vcnl4200_measure(data, &data->vcnl4200_ps, val);
++	bool on_demand = !data->ps_int;
++	int ret, off;
++
++	if (on_demand) {
++		ret = vcnl4000_write_ps_enable(data, true);
++		if (ret < 0)
++			return ret;
++		/* Wait one integration cycle after power-up */
++		mutex_lock(&data->vcnl4200_ps.lock);
++		data->vcnl4200_ps.last_measurement = ktime_get();
++		mutex_unlock(&data->vcnl4200_ps.lock);
++	}
++
++	ret = vcnl4200_measure(data, &data->vcnl4200_ps, val);
++
++	if (on_demand && !data->ps_int) {
++		off = vcnl4000_write_ps_enable(data, false);
++		if (ret == 0 && off < 0)
++			ret = off;
++	}
++
++	return ret;
+ }
+ 
+ static int vcnl4010_read_proxy_samp_freq(struct vcnl4000_data *data, int *val,
+@@ -1531,6 +1560,9 @@
+ 		val = state ? (ret | mask) : (ret & ~mask);
+ 
+ 		data->ps_int = FIELD_GET(VCNL4040_PS_CONF2_PS_INT, val);
++		/* An enabled interrupt needs the proximity half powered */
++		if (data->ps_int)
++			val &= ~VCNL4040_PS_CONF1_PS_SHUTDOWN;
+ 		ret = i2c_smbus_write_word_data(data->client, VCNL4200_PS_CONF1,
+ 						val);
+ 		break;

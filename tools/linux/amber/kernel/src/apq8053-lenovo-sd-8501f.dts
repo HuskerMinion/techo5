@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Lenovo Smart Display 8 (SD-8501F, "amber"): the ThinkSmart View's board (APQ8053, the same
+ * regulators, keys, sensors, Wi-Fi/Bluetooth and the Boyi HX83100A panel variant) with its own
+ * camera, amplifier and panel power. Built on the ThinkSmart View's tree, with the front camera
+ * that ../../thinksmart/kernel/patches/0005 adds to it, and changed here where the stock 4.9
+ * kernel's device tree for this board (board-id 0x1010020) says otherwise.
+ */
+
+#include "apq8053-lenovo-cd-18781y.dts"
+
+/delete-node/ &panel_bl_default;
+
+/ {
+	model = "Lenovo Smart Display 8 (SD-8501F)";
+	compatible = "lenovo,sd-8501f", "qcom,apq8053", "qcom,msm8953";
+	qcom,board-id = <0x1010020 0>;
+};
+
+/*
+ * The APSS watchdog of the stock DT (qcom,wdt@b017000; bark SPI 3, bite SPI 4), clocked by the
+ * 32 kHz sleep clock. echod feeds it.
+ */
+&{/soc@0} {
+	watchdog@b017000 {
+		compatible = "qcom,apss-wdt-msm8953", "qcom,kpss-wdt";
+		reg = <0x0b017000 0x1000>;
+		clocks = <&sleep_clk>;
+		interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>;
+	};
+};
+
+/* The VCNL4200: safe with ./patches/0002, which keeps its infrared emitter off between proximity readings. */
+&{/i2c-sensors/light-sensor@51} {
+	status = "okay";
+};
+
+/* Always there; GPIO 68 goes to the amplifier's PDN instead. */
+&speaker_amp_pvdd {
+	/delete-property/ gpio;
+	/delete-property/ enable-active-high;
+	regulator-always-on;
+};
+
+/* The HX83100A is a TDDI: L10 feeds its picture too, not only the touch. */
+&pm8953_l10 {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&ibb {
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+};
+
+&lab {
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+};
+
+/* MPP3, a digital output high from VIN1, powers the backlight (the stock DT's default pin state). */
+&pmi8950_mpps {
+	pinctrl-names = "default";
+	pinctrl-0 = <&amber_bl_power>;
+
+	amber_bl_power: amber-bl-power-state {
+		pins = "mpp3";
+		function = "digital";
+		output-high;
+		power-source = <1>;
+	};
+};
+
+&tlmm {
+	/*
+	 * The panel's AVDD enable (the stock DT's qcom,ext-vdd-gpio = 100). GPIO 95, the
+	 * ThinkSmart's backlight enable, must stay untouched here: it is the WSA speaker's
+	 * line, and high it turns the backlight off.
+	 */
+	panel_avdd_default: panel-avdd-default-state {
+		pins = "gpio100";
+		function = "gpio";
+		drive-strength = <8>;
+		output-high;
+	};
+};
+
+&panel {
+	compatible = "lenovo,cd-18781y-hx83100a";
+	pinctrl-0 = <&pmx_mdss_default &mdss_te_default &panel_avdd_default>;
+	/delete-property/ backlight-gpios;
+};
+
+&hx83100a_ts {
+	status = "okay";
+};
+
+/* An OmniVision OV5693 where the ThinkSmart has a Samsung S5KC505A: the same rails, reset, powerdown and CSI lanes. */
+&cci_i2c0 {
+	/delete-node/ camera@37;
+
+	camera@36 {
+		compatible = "ovti,ov5693";
+		reg = <0x36>;
+
+		clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+		clock-names = "xvclk";
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 40 GPIO_ACTIVE_LOW>;
+		powerdown-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_front_default>;
+		pinctrl-names = "default";
+
+		avdd-supply = <&cam_vana>;
+		dvdd-supply = <&cam_vdig>;
+		dovdd-supply = <&pm8953_l6>;
+
+		orientation = <0>; /* front facing */
+		rotation = <180>;
+
+		port {
+			cam_front_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <419200000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
+
+/*
+ * A TAS5825M where the ThinkSmart has a TAS5782M, powered down by GPIO 68
+ * (Lenovo.enableAmplifier) and set up with the register table of Lenovo's app, which /init copies
+ * from the unit as tas5805m_dsp_lenovo_amber.bin (./patches/0001).
+ */
+&i2c_1 {
+	/delete-node/ tas5782m@49;
+
+	speaker_amp: amplifier@49 {
+		compatible = "ti,tas5825m";
+		reg = <0x49>;
+
+		pdn-gpios = <&tlmm 68 GPIO_ACTIVE_HIGH>;
+		pvdd-supply = <&speaker_amp_pvdd>;
+
+		sound-name-prefix = "Speaker Amp";
+		ti,dsp-config-name = "lenovo_amber";
+		#sound-dai-cells = <0>;
+	};
+};
