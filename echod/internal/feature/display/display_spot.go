@@ -1743,6 +1743,7 @@ func (d *Display) Run(ctx context.Context) error {
 		<-btDone
 	}()
 	go d.settle(ctx)
+	d.startSplash(ctx)
 	for {
 		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
 		wait := d.frame()

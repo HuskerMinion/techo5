@@ -19,14 +19,10 @@ func TestShowLoadingEndsWhenThePanelIsTaken(t *testing.T) {
 		}
 		return nil
 	}, image.Pt(960, 480))
-	want := 4
-	if !loadingMoves {
-		want = 1
+	if len(frames) != 4 {
+		t.Fatalf("%d frames, want 4", len(frames))
 	}
-	if len(frames) != want {
-		t.Fatalf("%d frames, want %d", len(frames), want)
-	}
-	if loadingMoves && bytes.Equal(frames[0], frames[3]) {
+	if bytes.Equal(frames[0], frames[3]) {
 		t.Error("the picture does not move")
 	}
 }

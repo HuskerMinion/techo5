@@ -19,9 +19,6 @@ func BootStill(dst *image.RGBA) {
 	}
 }
 
-// loadingMoves is whether loadingFrame has anything new to show from one frame to the next.
-const loadingMoves = true
-
 // loadingFrame draws what the screen shows while an add-on starts up: the splash's mark and its arcs.
 func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	w, h := dst.Rect.Dx(), dst.Rect.Dy()
@@ -29,7 +26,7 @@ func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	if s == nil {
 		return func(time.Duration) { fillCanvas(dst, navy) }
 	}
-	r := &renderer{dst: dst, w: w, h: h}
+	r := &paint{dst: dst, w: w, h: h}
 	return func(elapsed time.Duration) {
 		fillCanvas(dst, s.ground)
 		r.arcs(s, elapsed)
