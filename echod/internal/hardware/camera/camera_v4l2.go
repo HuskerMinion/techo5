@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -164,6 +165,28 @@ func findChain() (v4l2Chain, error) {
 
 // v4l2Available is whether the whole chain is there.
 func v4l2Available() bool {
+	availMu.Lock()
+	defer availMu.Unlock()
+	if now := time.Now(); availAt.IsZero() || now.Sub(availAt) >= availFor {
+		availAt, availWas = now, v4l2Look()
+	}
+	return availWas
+}
+
+// availFor is how long the last look for the chain's nodes is taken as it found them. The screen
+// asks on every frame it draws, and each look reads the name of every V4L2 node in sysfs, dozens of
+// them on a CAMSS board: several milliseconds of each frame of a scroll, for an answer that changes
+// only when the sensor comes or goes.
+const availFor = 2 * time.Second
+
+var (
+	availMu  sync.Mutex
+	availAt  time.Time
+	availWas bool
+)
+
+// v4l2Look is whether the chain's nodes are all there now.
+func v4l2Look() bool {
 	if camssBoard() {
 		_, err := findCAMSS()
 		return err == nil
