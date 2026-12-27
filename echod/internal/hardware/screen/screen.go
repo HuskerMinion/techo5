@@ -497,6 +497,11 @@ const rotateWorkers = 2
 func (d *Device) rotateRows(img *image.RGBA, dst, shadow []byte, rows [][]byte, lo, hi, height int, fast, swap, whole bool) {
 	sr, sg, sb, sa := d.shift[0], d.shift[1], d.shift[2], d.shift[3]
 	rowBytes := d.panelW * 4
+	// A panel turned over (turnedOver) gets each row reversed into flip and written at the far end.
+	var flip []byte
+	if turnedOver {
+		flip = make([]byte, rowBytes)
+	}
 	for x0 := lo; x0 < hi; x0 += band {
 		n := min(band, hi-x0)
 		// One loop per layout, so the choice is made once a band and not once a pixel.
@@ -551,12 +556,31 @@ func (d *Device) rotateRows(img *image.RGBA, dst, shadow []byte, rows [][]byte, 
 		for k := 0; k < n; k++ {
 			at := (x0 + k) * d.line
 			row := rows[k][:rowBytes]
+			if turnedOver {
+				reverseInto(flip, row)
+				row, at = flip, (d.panelH-1-x0-k)*d.line
+			}
 			if !whole && bytes.Equal(row, shadow[at:at+rowBytes]) {
 				continue
 			}
 			copy(shadow[at:at+rowBytes], row)
 			copy(dst[at:at+rowBytes], row)
 		}
+	}
+}
+
+// turnedOver is a panel mounted half a turn from the way rotate lays the canvas on it: each panel row
+// goes to the far end of the panel, its pixels in reverse order, so the picture is turned over whole.
+// Only a rotated panel is turned (rotateRows, paintFrame); false on every Echo, the Smart Display 8
+// sets it (amber.go).
+var turnedOver = false
+
+// reverseInto writes src's pixels into dst last first. Both are whole 32-bit pixels, word aligned.
+func reverseInto(dst, src []byte) {
+	s, t := words(src), words(dst)
+	n := len(s)
+	for i, v := range s {
+		t[n-1-i] = v
 	}
 }
 

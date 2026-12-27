@@ -77,7 +77,7 @@ func onBoard[T any](show5, show8, skylight T) T {
 	switch {
 	case layout.Skylight():
 		return skylight
-	case layout.Show8(), layout.ThinkSmart():
+	case layout.Show8(), layout.ThinkSmart(), layout.Amber():
 		return show8
 	}
 	return show5

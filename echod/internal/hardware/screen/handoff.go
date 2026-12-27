@@ -342,7 +342,7 @@ func (d *Device) Reclaim() {
 	}
 	if d.f != nil && !wasVideo {
 		d.v.Xoffset, d.v.Yoffset = 0, 0
-		if layout.AthenaMainline() || layout.ShowMainline() || layout.Skylight() || layout.ThinkSmart() || unblankOnOpen {
+		if layout.AthenaMainline() || layout.ShowMainline() || layout.Skylight() || layout.ThinkSmartKernel() || unblankOnOpen {
 			_ = ioctl(d.f.Fd(), fbioBlank, nil)
 		}
 	}

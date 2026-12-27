@@ -30,3 +30,6 @@ func CrownMainline() bool { return false }
 
 // ShowMainline: never here.
 func ShowMainline() bool { return false }
+
+// ThinkSmartKernel is never true on a Dot, a Spot or a panel.
+func ThinkSmartKernel() bool { return false }
