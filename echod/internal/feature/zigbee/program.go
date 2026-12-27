@@ -308,9 +308,10 @@ func (m *mark) is() bool { return m.first.Load() != 0 }
 // something and the program has not said a thing.
 func mute(ctx context.Context, asked, answered *mark) <-chan struct{} {
 	out := make(chan struct{})
+	within := firstWithin
 	go func() {
 		defer close(out)
-		tick := time.NewTicker(max(firstWithin/40, time.Millisecond))
+		tick := time.NewTicker(max(within/40, time.Millisecond))
 		defer tick.Stop()
 		for {
 			select {
@@ -322,7 +323,7 @@ func mute(ctx context.Context, asked, answered *mark) <-chan struct{} {
 				<-ctx.Done()
 				return
 			}
-			if at := asked.first.Load(); at != 0 && time.Since(asked.began)-time.Duration(at) > firstWithin {
+			if at := asked.first.Load(); at != 0 && time.Since(asked.began)-time.Duration(at) > within {
 				return
 			}
 		}

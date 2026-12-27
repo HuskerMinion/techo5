@@ -42,7 +42,9 @@ func newCommandMic() *commandMic {
 		return nil
 	}
 	c.who = "command"
-	return &commandMic{cancel: c, denoiser: denoise.NewStream(Rate), leveler: newLeveler(),
+	l := newLeveler()
+	l.second = true
+	return &commandMic{cancel: c, denoiser: denoise.NewStream(Rate), leveler: l,
 		listeners: map[int]*listener{}}
 }
 
@@ -84,7 +86,7 @@ func (s *Source) commandFrame(raw []byte, mics [][]int16, cut bool) []int16 {
 	}
 
 	on := s.leveling.Load()
-	c.leveler.echoing = echoing
+	c.leveler.echoing, c.leveler.held = echoing, s.leveler.held
 	if on {
 		c.leveler.applyFrom(frame, exact)
 	} else if c.wasLeveling {

@@ -43,6 +43,9 @@ const (
 
 	fallTime = 500 * time.Millisecond
 	riseTime = 5 * time.Second
+
+	// How fast the gain goes back to where speech had it (kept): well within a word, without a jump.
+	backTime = 100 * time.Millisecond
 )
 
 // How loud the room is, published for anything that wants to show it rather than hear it.
@@ -93,6 +96,16 @@ type leveler struct {
 	// wake engine's threshold until speech brought it back up (techo5-dot#115). Reader-only.
 	echoing bool
 
+	// held is the microphones cut, or let go of a moment ago (HoldLevel): the switch coming back on, and the
+	// sound that says so, read near full scale. Reader-only, as echoing is.
+	held bool
+
+	// kept is the gain speech had left as echoing or held began, zero with neither to come back from. A
+	// loud moment meanwhile still turns the gain down, so nothing clips, but it said nothing about how loud
+	// speech is: left there, only seconds of speech would bring it back, and the first request after an
+	// unmute went up 20 dB too quiet (techo5-dot#182). Once both are over the gain goes back to it.
+	kept float32
+
 	// least is how low the floors that decide anything may go, and roomLeast how low the one published as
 	// the room's floor may go (see quietest and roomQuietest). Both follow the analog gain and so are set
 	// from outside the reader that uses them. quiet is the same for the gate over the floor, in dB.
@@ -108,7 +121,7 @@ type leveler struct {
 	floor float32
 
 	// How much of the way to the wanted value one frame moves, for the gain and for the floor.
-	fall, rise          float32
+	fall, rise, back    float32
 	floorDown, floorUp  float32
 	target, ceiling     float32
 	headroom, overFloor float32
@@ -136,6 +149,8 @@ type leveler struct {
 	// either least is to be checked against on boards they were never measured on.
 	unclamped, lowest float32
 	unclampedFrames   int
+	// second is a leveler beside the main one (command.go), which leaves that line to it.
+	second bool
 
 	// published is the gain, for anything outside the reader that wants to log it. level is how loud
 	// the room is, for anything that wants to show it. bandPublished is bandFloor, copied out for the
@@ -151,6 +166,7 @@ type leveler struct {
 // a room it has adapted badly to.
 func (l *leveler) forget() {
 	l.gain = float32(math.Pow(10, startGainDB/20))
+	l.kept = 0
 	l.floor, l.bandFloor, l.levelFloor = fullScale, fullScale, fullScale
 	l.publish()
 }
@@ -158,6 +174,14 @@ func (l *leveler) forget() {
 // gainDB is the gain the leveler last applied, in dB, for the log.
 func (l *leveler) gainDB() float64 {
 	return 20 * math.Log10(float64(math.Float32frombits(l.published.Load())))
+}
+
+// speechGainDB is the gain speech had set, in dB: the one applied, or the one it is going back to.
+func (l *leveler) speechGainDB() float64 {
+	if l.kept > 0 {
+		return 20 * math.Log10(float64(l.kept))
+	}
+	return l.gainDB()
 }
 
 func (l *leveler) publish() {
@@ -173,6 +197,7 @@ func newLeveler() *leveler {
 		floor:     fullScale,
 		fall:      float32(1 - math.Exp(-frame/fallTime.Seconds())),
 		rise:      float32(1 - math.Exp(-frame/riseTime.Seconds())),
+		back:      float32(1 - math.Exp(-frame/backTime.Seconds())),
 		floorDown: float32(1 - math.Exp(-frame/floorFall.Seconds())),
 		floorUp:   float32(1 - math.Exp(-frame/floorRise.Seconds())),
 		target:    float32(math.Pow(10, targetDBFS/20) * fullScale),
@@ -306,6 +331,9 @@ const unclampedEvery = int(time.Hour / time.Second * Rate / FrameSamples)
 // logUnclamped follows the room's band with no least, and once an hour logs the quietest it got beside
 // the least the level is held to and the least the published floor is.
 func (l *leveler) logUnclamped(least float32) {
+	if l.second {
+		return
+	}
 	l.unclamped = follow(l.unclamped, l.bandRMS, l.floorDown, l.floorUp, 0)
 	l.lowest = min(l.lowest, l.unclamped)
 	if l.unclampedFrames++; l.unclampedFrames < unclampedEvery {
@@ -389,20 +417,40 @@ func (l *leveler) applyFrom(frame []int16, exact []float32) {
 
 	// Silence says nothing about how loud speech is, so the gain is left where speech left it; nor does
 	// the echo of a reply.
-	if !l.echoing && rms > l.floor*l.overFloor {
-		want := min(max(l.target/rms, 1), l.ceiling)
-
-		step := l.rise
-		if want < l.gain {
-			step = l.fall
+	still := l.echoing || l.held
+	if still && l.kept == 0 {
+		l.kept = l.gain
+	}
+	if !still {
+		// What speech moves is the gain it had set, which on the way back is not yet the one applied.
+		set := &l.gain
+		if l.kept > 0 {
+			set = &l.kept
 		}
-		l.gain += (want - l.gain) * step
+		if rms > l.floor*l.overFloor {
+			want := min(max(l.target/rms, 1), l.ceiling)
+
+			step := l.rise
+			if want < *set {
+				step = l.fall
+			}
+			*set += (want - *set) * step
+		}
+		if l.kept > 0 {
+			l.gain += (l.kept - l.gain) * l.back
+			if math.Abs(float64(l.gain-l.kept)) < 0.01*float64(l.kept) {
+				l.kept = 0
+			}
+		}
 	}
 
 	// Whatever the average asked for, this frame does not get gain that would push its loudest sample
 	// into the ceiling. Smoothing cannot do this part: an onset arrives inside one frame.
-	if peak > 0 {
-		l.gain = min(l.gain, l.headroom/peak)
+	if peak > 0 && l.gain > l.headroom/peak {
+		l.gain = l.headroom / peak
+		if !still {
+			l.kept = 0 // loud in the room itself: this is the gain to go on from
+		}
 	}
 
 	l.publish()
@@ -430,6 +478,25 @@ func (s *Source) SetLeveling(on bool) {
 	s.leveling.Store(on)
 	slog.Info("microphone leveling", "on", on)
 }
+
+// HoldLevel keeps the leveler's gain where speech left it while the microphones are cut, and ReleaseLevel for
+// settle more once they are back: an unmute reads near full scale for a moment (kept).
+func (s *Source) HoldLevel() { s.levelHeld.Store(heldWhileCut) }
+
+// ReleaseLevel ends HoldLevel in settle. Without one it does nothing, so asking twice moves no end.
+func (s *Source) ReleaseLevel(settle time.Duration) {
+	s.levelHeld.CompareAndSwap(heldWhileCut, int64(time.Since(levelEpoch)+settle))
+}
+
+// LevelHeld is whether HoldLevel, or the settle after it, is on now.
+func (s *Source) LevelHeld() bool { return int64(time.Since(levelEpoch)) < s.levelHeld.Load() }
+
+// heldWhileCut is levelHeld with no end yet.
+const heldWhileCut = math.MaxInt64
+
+// levelEpoch is what levelHeld counts from: a span from it carries the monotonic clock, so the clock being
+// set (NTP, after a start) neither cuts the settle short nor holds the level on.
+var levelEpoch = time.Now()
 
 // SetDenoising turns the noise estimator on or off. It takes effect on the next frame.
 func (s *Source) SetDenoising(on bool) {

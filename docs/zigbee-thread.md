@@ -56,6 +56,9 @@ you start another.
 
 ### Zigbee with ZHA
 
+> **Already using ZHA with another stick?** Don't add the Echo to it. ZHA works with one radio at a time and will
+> offer to move your whole network over. To try the Echo next to it, use [Zigbee2MQTT](#zigbee-with-zigbee2mqtt).
+
 ZHA gets to the radio through an app called Ziggurat. Use it for things that plug in or are wired in.
 
 Battery devices are a different story. They listen for a few hundredths of a second, and the answer has to come

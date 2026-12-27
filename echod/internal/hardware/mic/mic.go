@@ -48,6 +48,11 @@ const (
 // Source is the capture stream. Listeners receive mono frames; a listener that cannot keep up
 // misses frames rather than stalling the reader.
 type Source struct {
+	// providerAsk is the request for the capture provider, 0 for none: while Built-in is selected, or the
+	// provider is missing or has failed. Each selection of External is a new one, counted in providerAsks, so
+	// that what happens to an old one cannot end it. Guarded by mu.
+	providerAsk, providerAsks uint64
+
 	// aspState gives the daemon's state flags (asp.State*) for a 0xA6 External helper. It is set by
 	// the boot code, which can see the voice and speaker packages this one cannot import.
 	aspState atomic.Pointer[func() uint16]
@@ -105,6 +110,10 @@ type Source struct {
 	leveler     *leveler
 	wasLeveling bool
 	leveling    atomic.Bool
+
+	// levelHeld is until when the leveler's gain is held (HoldLevel), in nanoseconds after levelEpoch; the
+	// reader compares it on every frame.
+	levelHeld atomic.Int64
 
 	// The same shape for the noise estimator, which also has state to throw away when it is turned off.
 	denoiser *denoise.Stream
@@ -177,6 +186,11 @@ func New() *Source {
 	s.denoising.Store(config.Get().Microphone.Denoise)
 	if commandCenter {
 		s.command = newCommandMic()
+	}
+	if config.Get().Microphone.ASP == config.ASPExternal && providerOps.installed() {
+		// Before the first open: a DSP may not get the microphones once echod has read them.
+		s.aspSelected = config.ASPExternal
+		s.askProviderLocked(true)
 	}
 	return s
 }
@@ -274,7 +288,11 @@ type capture interface {
 }
 
 func (s *Source) open() error {
-	pcm, err := openDevice()
+	pcm, err := s.openProvider()
+	provided := pcm != nil
+	if err == nil && !provided {
+		pcm, err = openDevice()
+	}
 	if err != nil {
 		return fmt.Errorf("mic: opening capture: %w", err)
 	}
@@ -290,8 +308,12 @@ func (s *Source) open() error {
 	s.devMu.Unlock()
 	s.mu.Unlock()
 
-	afterOpen()
+	if !provided { // a provider sets up the converter itself
+		afterOpen()
+		s.atGain(config.Get().Microphone.Gain) // it may have been changed under a provider
+	}
 	s.startRawDump()
+	s.reopenForProvider() // the selection may have changed meanwhile
 	return nil
 }
 
@@ -427,6 +449,9 @@ func decode(raw []byte, first, n int) [][]int16 {
 func (s *Source) Run(ctx context.Context) error {
 	pcm := s.device()
 	if pcm == nil {
+		if s.rewiring.Swap(false) {
+			return fmt.Errorf("%w: the capture device was handed back on purpose", service.ErrRestart)
+		}
 		return errors.New("mic: the capture device is not held")
 	}
 	raw := make([]byte, FrameSamples*Channels*Bits/8)
@@ -482,9 +507,16 @@ func (s *Source) Run(ctx context.Context) error {
 			// The device was handed back on purpose and this read died with it, so ask to be
 			// started again rather than reporting the handover as a failure.
 			if s.rewiring.Swap(false) {
-				return fmt.Errorf("%w: the capture device was handed back after the mute came off", service.ErrRestart)
+				return fmt.Errorf("%w: the capture device was handed back on purpose", service.ErrRestart)
+			}
+			if p, ok := pcm.(*providerCapture); ok {
+				s.failProvider(p, err)
+				return fmt.Errorf("%w: the capture provider stopped", service.ErrRestart)
 			}
 			return err
+		}
+		if p, ok := pcm.(*providerCapture); ok {
+			external = p.response()
 		}
 		s.broadcastSelected(raw[:n], cut, external)
 	}
@@ -605,10 +637,12 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Turning leveling off throws away what it learned, so a room it has adapted badly to is
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
+	held := s.LevelHeld()
 	if s.leveler.echoing && !echoing && on {
-		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()))
+		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()),
+			"speech_gain_db", fmt.Sprintf("%.1f", s.leveler.speechGainDB()), "held", held)
 	}
-	s.leveler.echoing = echoing
+	s.leveler.echoing, s.leveler.held = echoing, held
 	switch {
 	case on:
 		s.leveler.applyFrom(frame, exact)
@@ -697,6 +731,13 @@ func (s *Source) DroppedBy(name string) uint64 {
 	for _, l := range s.stamped {
 		if l.name == name {
 			n += l.dropped
+		}
+	}
+	if s.command != nil {
+		for _, l := range s.command.listeners {
+			if l.name == name {
+				n += l.dropped
+			}
 		}
 	}
 	return n

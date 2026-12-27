@@ -517,7 +517,8 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 		return nil // the other slot takes it as it is (A/B)
 	}
 	credit := dirSize(otherDir)
-	if sp, ok := findSpare(context.Background(), root); ok {
+	sp, mayEmpty := findSpare(context.Background(), root)
+	if mayEmpty {
 		credit = spareFreed(sp)
 	}
 	if free+have-size+credit >= need(unpacked) {
@@ -529,7 +530,18 @@ func inPlaceWouldRefuse(size, have, unpacked int64) error {
 	if _, err := os.Stat(inPlaceFlag); err != nil {
 		return fmt.Errorf("%w. Nothing was downloaded", bootBRefusal{needsNewBootB()})
 	}
-	if err := inPlaceRoom(free+have, dirSize(filepath.Join(root, "slots", booted)), size, unpacked); err != nil {
+	// The other slot is emptied before anything is staged (makeRoomFromOtherSlot for the download,
+	// installInPlace for the rest): its room counts, and what the running slot shares with it is the
+	// running slot's own by then (#1293).
+	bootedDir := filepath.Join(root, "slots", booted)
+	avail, running := free+have, int64(0)
+	if mayEmpty {
+		avail += credit
+		running = dirSizeWithout(bootedDir, otherDir)
+	} else {
+		running = dirSize(bootedDir)
+	}
+	if err := inPlaceRoom(avail, running, size, unpacked); err != nil {
 		return fmt.Errorf("%w; nothing was downloaded", err)
 	}
 	return nil

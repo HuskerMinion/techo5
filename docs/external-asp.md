@@ -204,6 +204,64 @@ byte is refused, and so is `0xA6` from a helper that was not started with the va
 inside the same 80 ms exchange as the buffers. Mute, SoftwareCut and calls work as they did, and a
 failed exchange ends the session the same way.
 
+## Capture providers
+
+Some devices have an audio DSP with a front end of its own. It does not process PCM it is handed: it
+reads the microphones itself, and while it does, TECHO5 cannot. The helper above does not fit there. A
+capture provider does. It takes the place of the board's capture device and hands TECHO5 the finished
+speech, together with the microphones and references it was made from.
+
+There is nothing extra to choose. A provider is installed as `external-capture`, beside where the PCM
+helper goes and under the same rules ([Secure launcher](#secure-launcher)). Where it is installed,
+selecting External starts it and the PCM helper is not used. A file that breaks those rules counts as
+not installed, and the log says why. With Built-in selected, a provider is not run, except once to clean
+up after an earlier run (below). TECHO5 ships no provider.
+
+A provider's environment holds `LANG` and `LC_ALL` only, without the state variable. It gets no
+parent-death signal, since a killed provider could not give its hardware back: when TECHO5 dies, its
+standard input ends, and writing to standard output fails.
+
+**What the provider owns:** the microphones and their routes, their gain, and whatever runs on the DSP.
+**What stays with TECHO5:** the speaker, the mute, selecting and starting the provider, and everything
+after capture. TECHO5 keeps the speaker's stream open, which a DSP may need for its clock.
+
+**Starting.** The provider prepares its hardware. Once it has its first block, it writes the READY byte
+`0xA7` to standard output, and then blocks, one every 20 ms, without end. A block has one format, little
+endian, 16 kHz, 10,880 bytes:
+
+1. 320 frames of eight channels in S32: the six microphones, then the two references
+2. 320 frames of the finished speech in S16
+
+Another format would get another READY byte. Only a board with six microphones and two references can use a
+provider, which is the Echo 4th gen. TECHO5 waits up to 12 seconds for READY, during which it does not hear.
+When TECHO5 itself is starting, what it starts after the microphones waits too.
+
+After a crash of TECHO5, a new provider may be started while the one before is still stopping. It has to
+wait for it.
+
+The microphones and references in the blocks are measured as the board's own would be, as described in
+[Parallel built-in processing](#parallel-built-in-processing-and-output-selection).
+
+**Stopping.** The end of standard input asks the provider to stop. It gives the hardware back the way it
+found it and exits with status 0, within 5 seconds. After that it is killed.
+
+**Cleaning up.** A provider that died cannot give anything back. So before TECHO5 opens the board's own
+capture, and only if a provider has run since the device started, it runs it once more with the argument
+`release`. That must wait for one still running, clear away what it left, and exit with status 0 within
+12 seconds. If that fails, TECHO5 stays without microphones and logs it: on some boards a second reader
+of them panics the kernel.
+
+`/run/techo5/external-capture.used` is there from the start of a provider until that cleanup. Don't replace or
+remove an installed provider while it is.
+
+**Failing.** A provider that does not start, exits, or leaves TECHO5 without a block for 250 ms is
+stopped. TECHO5 opens the board's own capture, and Active returns to Built-in. The switch leaves a gap of
+a second or two. Selecting Built-in and then External tries again.
+
+**Mute.** SoftwareCut silences the provider's blocks where they arrive, so nothing after capture hears
+them. The provider itself still hears the microphones, unlike a PCM helper. A hardware mute works as
+before.
+
 ## Secure launcher
 
 TECHO5 looks for the helper executable at this fixed path:
