@@ -106,6 +106,10 @@ func TestTheSpotNightClockBrightnessRow(t *testing.T) {
 	if got := glowSteps[glowDefault-1]; got != 8 {
 		t.Errorf("the night clock's default is backlight %d, want 8", got)
 	}
+	// The low steps stay as dim as they were (techo5-spot#7), and the top is still under the lit face.
+	if glowSteps[6] != 22 || glowSteps[len(glowSteps)-1] >= backlightMin {
+		t.Errorf("the night clock's scale is %v, want step 7 at 22 and all of it under %d", glowSteps, int(backlightMin))
+	}
 	d.stepGlow(-20)
 	if got := config.Get().Screen.NightLightLevel; got != 1 {
 		t.Errorf("stepped all the way down, the level is %d, want 1", got)
