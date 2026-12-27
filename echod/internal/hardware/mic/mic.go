@@ -48,9 +48,10 @@ const (
 // Source is the capture stream. Listeners receive mono frames; a listener that cannot keep up
 // misses frames rather than stalling the reader.
 type Source struct {
-	// providerWanted is set while External is selected, unless the capture provider is missing or has
-	// failed. Guarded by mu.
-	providerWanted bool
+	// providerAsk is the request for the capture provider, 0 for none: while Built-in is selected, or the
+	// provider is missing or has failed. Each selection of External is a new one, counted in providerAsks, so
+	// that what happens to an old one cannot end it. Guarded by mu.
+	providerAsk, providerAsks uint64
 
 	// aspState gives the daemon's state flags (asp.State*) for a 0xA6 External helper. It is set by
 	// the boot code, which can see the voice and speaker packages this one cannot import.
@@ -184,7 +185,8 @@ func New() *Source {
 	}
 	if config.Get().Microphone.ASP == config.ASPExternal && providerOps.installed() {
 		// Before the first open: a DSP may not get the microphones once echod has read them.
-		s.aspSelected, s.providerWanted = config.ASPExternal, true
+		s.aspSelected = config.ASPExternal
+		s.askProviderLocked(true)
 	}
 	return s
 }
@@ -304,6 +306,7 @@ func (s *Source) open() error {
 
 	if !provided { // a provider sets up the converter itself
 		afterOpen()
+		s.atGain(config.Get().Microphone.Gain) // it may have been changed under a provider
 	}
 	s.startRawDump()
 	s.reopenForProvider() // the selection may have changed meanwhile

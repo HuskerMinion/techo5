@@ -42,35 +42,31 @@ var onProvider = func() {}
 // be opened. It fails if a provider's hardware cannot be freed first: on some boards a second reader of
 // the microphones panics the kernel.
 func (s *Source) openProvider() (capture, error) {
-	wanted, stopped, parent := s.providerSelected()
-	if stopped {
-		return nil, context.Canceled
-	}
-	if wanted {
-		c, err := startProviderCapture(parent)
-		if err == nil {
-			s.mu.Lock()
-			// Built-in may have been selected while it started.
-			if wanted = s.providerWanted && !s.aspStopped; wanted {
-				s.aspCurrent = c.attempt
-			}
-			s.mu.Unlock()
-			if wanted {
-				onProvider()
-				slog.Info("capture provider running")
-				return c, nil
-			}
+	for {
+		ask, stopped, parent := s.providerSelected()
+		if stopped {
+			return nil, context.Canceled
+		}
+		if ask == 0 {
+			break
+		}
+		c, err := startProviderCapture(parent, ask)
+		if err == nil && s.keepProvider(c) {
+			onProvider()
+			slog.Info("capture provider running")
+			return c, nil
+		} else if err == nil { // another selection was made while it started
 			c.attempt.cancel()
 			_ = c.Close()
-		} else if parent.Err() == nil {
-			s.mu.Lock()
-			s.providerWanted = false
-			s.mu.Unlock()
-			slog.Warn("capture provider failed, back to the board's own capture", "err", err)
+			continue
 		}
-		if _, stopped, _ = s.providerSelected(); stopped || parent.Err() != nil {
+		if parent.Err() != nil {
 			return nil, context.Canceled // the next daemon cleans up
 		}
+		s.mu.Lock()
+		s.denyProviderLocked(ask)
+		s.mu.Unlock()
+		slog.Warn("capture provider failed, back to the board's own capture", "err", err)
 	}
 	if providerOps.left() {
 		if err := providerOps.release(); err != nil {
@@ -80,48 +76,85 @@ func (s *Source) openProvider() (capture, error) {
 	return nil, nil
 }
 
-func (s *Source) providerSelected() (wanted, stopped bool, parent context.Context) {
+func (s *Source) providerSelected() (ask uint64, stopped bool, parent context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if parent = s.aspParent; parent == nil {
 		parent = context.Background()
 	}
-	return s.providerWanted, s.aspStopped, parent
+	return s.providerAsk, s.aspStopped, parent
 }
 
-func startProviderCapture(parent context.Context) (*providerCapture, error) {
+// askProviderLocked makes a new request for the provider, or with want unset takes the last one back.
+func (s *Source) askProviderLocked(want bool) {
+	s.providerAsk = 0
+	if want {
+		s.providerAsks++
+		s.providerAsk = s.providerAsks
+	}
+}
+
+// denyProviderLocked ends the request ask, unless a newer one has taken its place.
+func (s *Source) denyProviderLocked(ask uint64) {
+	if s.providerAsk == ask {
+		s.providerAsk = 0
+	}
+}
+
+// keepProvider makes c the current attempt if its request still stands.
+func (s *Source) keepProvider(c *providerCapture) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.providerAsk != c.ask || s.aspStopped {
+		return false
+	}
+	s.aspCurrent = c.attempt
+	return true
+}
+
+func startProviderCapture(parent context.Context, ask uint64) (*providerCapture, error) {
 	p, err := providerOps.start(parent)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	return &providerCapture{p: p, attempt: &aspAttempt{ctx: ctx, cancel: cancel}}, nil
+	return &providerCapture{p: p, ask: ask, attempt: &aspAttempt{ctx: ctx, cancel: cancel}}, nil
 }
 
-// provided is whether a provider is the capture in use.
-func (s *Source) provided() bool {
-	_, ok := s.device().(*providerCapture)
-	return ok
+// providerOf is the request a capture is for, 0 for the board's own.
+func providerOf(c capture) uint64 {
+	if p, ok := c.(*providerCapture); ok {
+		return p.ask
+	}
+	return 0
 }
 
 // failProvider falls back to Built-in after the provider stopped by itself, until External is selected again.
 func (s *Source) failProvider(p *providerCapture, err error) {
 	s.mu.Lock()
-	s.providerWanted = false
+	s.denyProviderLocked(p.ask)
 	s.failASPLocked(p.attempt, fmt.Errorf("capture provider: %w", err), false)
 	s.mu.Unlock()
 	_ = s.Close()
 }
 
-// reopenForProvider has the supervisor reopen the capture if it is not the selected one. While none is
+// reopenForProvider has the supervisor reopen the capture if it is not the one asked for. While none is
 // open there is nothing to do: open calls this last.
 func (s *Source) reopenForProvider() {
-	wanted, _, _ := s.providerSelected()
-	if s.device() == nil || s.provided() == wanted {
+	s.mu.Lock()
+	s.devMu.Lock()
+	pcm := s.pcm
+	keep := pcm == nil || providerOf(pcm) == s.providerAsk
+	if !keep {
+		s.pcm = nil
+		s.rewiring.Store(true)
+	}
+	s.devMu.Unlock()
+	s.mu.Unlock()
+	if keep {
 		return
 	}
-	s.rewiring.Store(true)
-	if err := s.Close(); err != nil {
+	if err := pcm.Close(); err != nil {
 		slog.Warn("closing the capture device", "err", err)
 	}
 }
@@ -130,6 +163,7 @@ func (s *Source) reopenForProvider() {
 // microphones goes on as before, with the finished speech beside them.
 type providerCapture struct {
 	p       captureProvider
+	ask     uint64 // the request it was started for
 	attempt *aspAttempt
 	speech  [asp.OutputBytes]byte
 }

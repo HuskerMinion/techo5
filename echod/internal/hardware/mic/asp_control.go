@@ -148,7 +148,7 @@ func (s *Source) SetASP(v config.ASPMode) config.ASPMode {
 	s.aspRetries = 0
 	s.aspRetryAfter = time.Time{}
 	provider := providerOps.installed() // used instead of the PCM helper
-	s.providerWanted = provider && v == config.ASPExternal
+	s.askProviderLocked(provider && v == config.ASPExternal)
 	s.aspLaunchWanted = !provider && v == config.ASPExternal
 	s.activeASPLocked(config.ASPBuiltin)
 	if old != nil {

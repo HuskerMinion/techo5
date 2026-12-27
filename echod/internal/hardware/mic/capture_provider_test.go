@@ -287,3 +287,99 @@ func allZero(b []byte) bool {
 	}
 	return true
 }
+
+// between runs f after the provider's next successful start and before the Source looks at its request again.
+func between(c *providerCalls, f func()) {
+	start := providerOps.start
+	providerOps.start = func(ctx context.Context) (captureProvider, error) {
+		p, err := start(ctx)
+		providerOps.start = start
+		f()
+		return p, err
+	}
+}
+
+func reselect(s *Source) {
+	s.SetASP(config.ASPBuiltin)
+	s.SetASP(config.ASPExternal)
+}
+
+func TestExternalSelectedAgainWhileTheProviderStarts(t *testing.T) {
+	s, c := providerTestSource(t)
+	s.SetASP(config.ASPExternal)
+	var first *fakeProvider
+	between(c, func() { first = c.last; reselect(s) })
+	if !openForTest(t, s) || c.started != 2 || !first.closed.Load() || c.last.closed.Load() {
+		t.Fatalf("started %d times", c.started)
+	}
+	runUntilExternal(t, s)
+}
+
+func TestExternalSelectedAgainWhileTheProviderFailsToStart(t *testing.T) {
+	s, c := providerTestSource(t)
+	s.SetASP(config.ASPExternal)
+	c.startErr = errors.New("no")
+	between(c, func() { c.startErr = nil; reselect(s) })
+	if !openForTest(t, s) || c.started != 2 {
+		t.Errorf("the new request was lost (started %d times)", c.started)
+	}
+}
+
+func TestExternalSelectedAgainAsTheProviderDies(t *testing.T) {
+	s, c := providerTestSource(t)
+	s.SetASP(config.ASPExternal)
+	openForTest(t, s)
+	dead := s.device().(*providerCapture)
+	reselect(s)
+	s.failProvider(dead, errors.New("gone")) // its read had failed before
+	if !openForTest(t, s) || c.started != 2 {
+		t.Errorf("the new request was lost (started %d times)", c.started)
+	}
+}
+
+// The provider runs, but its attempt was canceled before open could store it.
+func TestExternalSelectedAgainBeforeTheProviderIsStored(t *testing.T) {
+	s, c := providerTestSource(t)
+	s.SetASP(config.ASPExternal)
+	pcm, err := s.openProvider()
+	if err != nil || pcm == nil {
+		t.Fatal(pcm, err)
+	}
+	reselect(s)
+	s.devMu.Lock()
+	s.pcm = pcm
+	s.devMu.Unlock()
+	s.reopenForProvider() // open calls this last
+	if !c.last.closed.Load() || s.device() != nil {
+		t.Fatal("a provider whose speech is refused was kept")
+	}
+	if err := s.Run(context.Background()); !errors.Is(err, service.ErrRestart) {
+		t.Fatalf("Run ended with %v, want a restart", err)
+	}
+	if !openForTest(t, s) {
+		t.Fatal("the provider was not started again")
+	}
+	runUntilExternal(t, s)
+}
+
+// The gain is the provider's while it runs, so another setting must not move what the room is measured against.
+func TestGainSetUnderAProviderIsLeftForTheBoard(t *testing.T) {
+	s, _ := providerTestSource(t)
+	once.Do(func() {})
+	old, was := shared, config.Get().Microphone.Gain
+	shared = s
+	t.Cleanup(func() { shared = old; _ = config.Set().Microphone().Gain(was) })
+	s.SetASP(config.ASPExternal)
+	openForTest(t, s)
+	s.atGain(20)
+	before := s.leveler.least.Load()
+	if err := SetGain(0); err != nil {
+		t.Fatal(err)
+	}
+	if config.Get().Microphone.Gain != 0 || s.leveler.least.Load() != before {
+		t.Error("the setting was not saved, or taken for the provider's gain")
+	}
+	if s.atGain(0); s.leveler.least.Load() == before {
+		t.Error("the gain makes no difference here, so this test shows nothing")
+	}
+}
