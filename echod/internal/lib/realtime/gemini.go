@@ -46,11 +46,15 @@ func (g *gemini) address(c Config) (string, http.Header, error) {
 	return u.String(), h, nil
 }
 
-func (g *gemini) setup(c Config) []any {
-	model := c.Model
-	if model == "" {
-		model = geminiModel
+func (g *gemini) model(c Config) string {
+	if c.Model == "" {
+		return geminiModel
 	}
+	return c.Model
+}
+
+func (g *gemini) setup(c Config) []any {
+	model := g.model(c)
 	if !strings.HasPrefix(model, "models/") {
 		model = "models/" + model
 	}
@@ -197,7 +201,7 @@ func (g *gemini) read(msg []byte, emit func(Event)) {
 		return
 	}
 	if m.Error != nil {
-		emit(Event{Kind: Failed, Err: errors.New("realtime: " + m.Error.Message)})
+		emit(Event{Kind: Failed, Err: refusal(errors.New("realtime: "+m.Error.Message), m.Error.Message)})
 		return
 	}
 	if sc := m.ServerContent; sc != nil {

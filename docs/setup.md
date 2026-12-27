@@ -2040,7 +2040,9 @@ happens. The minutes a day count all the time a session is open, not only speech
 used up the wake word chimes and sounds its failure tone until the next day. The setup page shows the
 minutes used today. The provider's model and voice are its own unless you name them; the device names
 gpt-realtime and marin for OpenAI, grok-voice and Ara for xAI, and Gemini's native audio model and
-Puck.
+Puck. If the provider refuses the model you named, because it has been retired or its quota is used up, its
+own model answers instead, which may cost more; the log says which one was refused and which one answered.
+The next turn tries yours again.
 
 To do things in the house, add Home Assistant's **Model Context Protocol Server** integration, make a
 Home Assistant user of its own for it with no administrator rights, and give a long-lived token of that
