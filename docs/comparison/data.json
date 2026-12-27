@@ -399,7 +399,8 @@
     "The Echo 4th gen and the Echo Dot 4th gen with clock installed from stock Fire OS (dot-v1.0.113), an installer for the 1st gen Lenovo Smart Clock, replies that start sooner with your own text-to-speech server, sounds you upload for add-ons, and Music Assistant favorites on the Now Playing star (v1.6.86)",
     "The Echo Spot and the Echo Dot 4th gen without a clock on TECHO5's own Linux 6.18, by choice and with a way back; the 2019 Echo Dot 3rd gen; a fix for the Echo Dot 4th gen with clock's bad restarts (v1.6.87, spot-v1.4.87, dot-v1.0.114)",
     "Cameras, voice commands and longer listening for add-ons you allow, music from an add-on with its own controls on Now Playing, and add-on updates from Home Assistant that ask for something ordinary and new (v1.6.88, spot-v1.4.88, dot-v1.0.115)",
-    "Updates from a folder on your own network, for devices without internet (v1.6.88, spot-v1.4.88, dot-v1.0.115); a new Dot can take its Wi-Fi from another TECHO5 device while it is installed (dot-v1.0.116)"
+    "Updates from a folder on your own network, for devices without internet (v1.6.88, spot-v1.4.88, dot-v1.0.115); a new Dot can take its Wi-Fi from another TECHO5 device while it is installed (dot-v1.0.116)",
+    "Echo 4th gen: its built-in radio serves Home Assistant as a Zigbee or Thread radio (ZHA with Ziggurat, or the OpenThread Border Router app), off by default (dot-v1.0.117)"
    ]
   },
   {
@@ -5272,17 +5273,17 @@
    ],
    "bluetooth-in": [
     "Partly",
-    "Show, Spot, Skylight, ThinkSmart View, the Dots and Echo gen 2 (Dot gen 4 with or without a clock and the 2019 Dot gen 3 since dot-v1.0.114; not yet the Echo gen 4); a phone's song shows its title, artist and album, and the time into it when the phone gives a length (v1.6.56); the Panel app leaves Bluetooth audio to Android",
+    "Show, Spot, Skylight, ThinkSmart View, the Dots and Echo gen 2 (Dot gen 4 with or without a clock and the 2019 Dot gen 3 since dot-v1.0.114, the Echo gen 4 since dot-v1.0.117); a phone's song shows its title, artist and album, and the time into it when the phone gives a length (v1.6.56); the Panel app leaves Bluetooth audio to Android",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.88/docs/panel.md#L70-L72"
    ],
    "bluetooth-out": [
     "Yes",
-    "Echos, the Skylight and the ThinkSmart View (Dot gen 4 with or without a clock since dot-v1.0.114; not yet the Echo gen 4); not the Panel app, which leaves Bluetooth audio to Android; the Echo's volume sets the speaker's own (AVRCP absolute volume) and the speaker's buttons set the Echo's (v1.6.40); the speaker's own Play/Pause and volume buttons control the device on the 4.9 Shows, the ThinkSmart View and the Dots whose kernel has uinput (v1.6.86, #1128), and the Show 5 gen 2 on Linux 6.18 (v1.6.87); a speaker that sends only Play can pause too (v1.6.87)",
+    "Echos, the Skylight and the ThinkSmart View (Dot gen 4 with or without a clock since dot-v1.0.114; the Echo gen 4 since dot-v1.0.117, not tried there yet); not the Panel app, which leaves Bluetooth audio to Android; the Echo's volume sets the speaker's own (AVRCP absolute volume) and the speaker's buttons set the Echo's (v1.6.40); the speaker's own Play/Pause and volume buttons control the device on the 4.9 Shows, the ThinkSmart View and the Dots whose kernel has uinput (v1.6.86, #1128), and the Show 5 gen 2 on Linux 6.18 (v1.6.87); a speaker that sends only Play can pause too (v1.6.87)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.88/docs/panel.md#L70-L72"
    ],
    "line-out": [
     "Partly",
-    "on the devices that have a jack: the Show 5 gen 1 and Show 8 gen 1 (speaker and jack at once too), Spot, Dot, Dot gen 3, Echo gen 2 (mono) and the Echo Input, whose line out is its only output; the Dot gen 4 with or without a clock (dot-v1.0.114)",
+    "on the devices that have a jack: the Show 5 gen 1 and Show 8 gen 1 (speaker and jack at once too), Spot, Dot, Dot gen 3, Echo gen 2 (mono) and the Echo Input, whose line out is its only output; the Dot gen 4 with or without a clock (dot-v1.0.114); the Echo gen 4 (dot-v1.0.117)",
     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.35/README.md#L195"
    ],
    "airplay": [
@@ -8147,7 +8148,7 @@
     ],
     "echo-4": [
      "yes",
-     "TECHO5 Dot since dot-v1.0.113: tools/install-laser.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; wake word, speaker, microphones, LED ring and Wi-Fi work; Assist, Music Assistant, Spotify Connect and AirPlay tried on one; no Bluetooth or 3.5 mm output yet; two units",
+     "TECHO5 Dot since dot-v1.0.113: tools/install-laser.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; wake word, speaker, microphones, LED ring and Wi-Fi work; Assist, Music Assistant, Spotify Connect and AirPlay tried on one; Bluetooth from a phone, the 3.5 mm jack with a line in, and a Zigbee and Thread radio for Home Assistant since dot-v1.0.117, each tried on one; three units",
      "https://github.com/HuskerMinion/techo5-dot/blob/3af90f7/README.md#echo-4th-gen"
     ],
     "smart-clock": [
@@ -8723,8 +8724,8 @@
      "devs": [
       "echo-4"
      ],
-     "a": "No",
-     "n": "Bluetooth speaker mode is not yet supported on Echo 4th gen."
+     "a": "Yes",
+     "n": "A Bluetooth A2DP speaker for phones since dot-v1.0.117; tried on one unit."
     },
     {
      "devs": [
@@ -8787,8 +8788,8 @@
      "devs": [
       "echo-4"
      ],
-     "a": "No",
-     "n": "Bluetooth speaker output is not yet supported on Echo 4th gen."
+     "a": "Partly",
+     "n": "The Echo Dot 4th gen's Bluetooth code since dot-v1.0.117; playing to a Bluetooth speaker not tried on the Echo 4th gen yet."
     },
     {
      "devs": [
@@ -8843,8 +8844,8 @@
      "devs": [
       "echo-4"
      ],
-     "a": "No",
-     "n": "3.5 mm line-out jack is not yet supported on Echo 4th gen."
+     "a": "Yes",
+     "n": "The 3.5 mm jack works for headphones since dot-v1.0.117, and as a line in when you choose it; tried on one unit."
     },
     {
      "devs": [
@@ -9015,8 +9016,8 @@
      "devs": [
       "echo-4"
      ],
-     "a": "No",
-     "n": "Not yet on the Echo 4th gen."
+     "a": "Partly",
+     "n": "The Echo Dot 4th gen's proxy code since dot-v1.0.117; not tried on the Echo 4th gen yet."
     },
     {
      "devs": [

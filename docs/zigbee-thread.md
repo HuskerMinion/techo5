@@ -39,11 +39,11 @@ happens once.
 >
 > - Zigbee, with Ziggurat and the library ZHA uses: it joined, answered all 160 times I asked for its state, and
 >   switched on and off six times.
-> - Thread, with the OpenThread Border Router app and the Shelly's beta Thread firmware: it joined and answered 59
->   of 60 pings. A test Matter server added it, read its state 50 of 50 times, and switched it on and off.
+> - Thread, with the OpenThread Border Router app and the Shelly's beta Thread firmware: it joined and answered 80
+>   of 80 pings, and switched on and off. A test Matter server added it and read its state 50 of 50 times.
 >
-> These tests reached the radio over SSH. Port 6638 has only run against a simulated radio. I didn't click
-> through every screen in Home Assistant either, so a label may be a little different.
+> The Thread test ran through port 6638, as yours will. The Zigbee and Matter tests reached the radio over SSH.
+> I didn't click through every screen in Home Assistant, so a label may be a little different.
 
 The steps are for Home Assistant OS. Pick one of the three. Only one app can use the radio, so stop one before
 you start another.
