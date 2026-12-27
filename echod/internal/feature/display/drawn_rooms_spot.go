@@ -240,15 +240,18 @@ func (r *paint) roomPage(v dashboard.Drawn, rv roomsView, adj dashAdjusting, cx,
 		shown.listN = r.roomList(v.Rooms, i, rv.listTop, cx, cy, k, pal, &shown.zones)
 	}
 
-	// The pill: the device's menu, or the list closed.
-	pill := image.Rect(cx-px(52), at(0, 440).Y, cx+px(52), at(0, 472).Y)
-	r.roundFill(pill, float64(pill.Dy())/2, pal.sub, pal.sub)
-	icon := "chevron-up"
-	if rv.list && len(v.Rooms) > 1 {
-		icon = "close"
+	// The pill: the device's menu, unless it is turned off (#1286), or the list closed.
+	list := rv.list && len(v.Rooms) > 1
+	if list || dashboard.RoomsMenu() {
+		pill := image.Rect(cx-px(52), at(0, 440).Y, cx+px(52), at(0, 472).Y)
+		r.roundFill(pill, float64(pill.Dy())/2, pal.sub, pal.sub)
+		icon := "chevron-up"
+		if list {
+			icon = "close"
+		}
+		r.roomIcon(icon, image.Pt(pill.Min.X+pill.Dx()/2, pill.Min.Y+pill.Dy()/2), px(24), pal.bg)
+		shown.zones = append(shown.zones, roomZone{part: roomPill, r: pill.Inset(-px(8))})
 	}
-	r.roomIcon(icon, image.Pt(pill.Min.X+pill.Dx()/2, pill.Min.Y+pill.Dy()/2), px(24), pal.bg)
-	shown.zones = append(shown.zones, roomZone{part: roomPill, r: pill.Inset(-px(8))})
 
 	r.setRooms(shown)
 }

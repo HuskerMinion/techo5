@@ -469,8 +469,9 @@ turns the scene on, as in Home Assistant.
 
 The page opens on the room whose heading is the name of the device's own area in Home Assistant
 (ignoring case, spaces and punctuation), or on the first room. When the dashboard is put away, it
-opens there again next time. The pill at the foot opens the ring menu, as a long press does. A
-dashboard without any section with a heading is drawn as cards.
+opens there again next time. The pill at the foot opens the ring menu, as a long press does. To hide it, turn off
+**Show menu button on the Rooms page**, on the device's **Configuration** card or the setup page's
+**Screen** tab. A dashboard without any section with a heading is drawn as cards.
 
 ```yaml
 type: sections

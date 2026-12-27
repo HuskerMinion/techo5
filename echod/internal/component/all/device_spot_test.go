@@ -21,7 +21,7 @@ var notOnThisDevice = append(ringOnly, "cast", "cast_state", "calendar_popup_all
 // as on the Show and the Dot; and the On-device dashboard layout, Cards or Rooms, which only the Spot
 // offers for now (dashboard.HasRooms); and Clock shows the next alarm, which only some Shows have too
 // (feature/display night_alarm_spot.go).
-var deviceSpecific = []string{"screen_dashboard_drawn_layout", "screen_night_alarm", "audio_output", "speaker_gain", "screen_mute_ring_subtle", "screen_microphone_off", "screen_camera_dot", "screen_idle_ring", "video", "dlna_video", "video_state", "video_title", "video_error", "airplay", "airplay_sets_volume", "spotify_connect", "headphone_jack_sleep"}
+var deviceSpecific = []string{"screen_dashboard_drawn_layout", "screen_dashboard_rooms_menu", "screen_night_alarm", "audio_output", "speaker_gain", "screen_mute_ring_subtle", "screen_microphone_off", "screen_camera_dot", "screen_idle_ring", "video", "dlna_video", "video_state", "video_title", "video_error", "airplay", "airplay_sets_volume", "spotify_connect", "headphone_jack_sleep"}
 
 // actionsNotOnThisDevice: the Spot offers every action the shared code has.
 var actionsNotOnThisDevice = map[string]string{}

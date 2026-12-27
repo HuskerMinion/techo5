@@ -36,4 +36,17 @@ func TestTheDrawnLayoutIsOnTheSpotsPageAlone(t *testing.T) {
 	if got := config.Get().Dashboard.AsRooms(); got != dashboard.HasRooms() {
 		t.Errorf("Rooms saved: %v, on a screen with Rooms: %v", got, dashboard.HasRooms())
 	}
+	// The form above had no box for the menu button, and left it on; one with the box clear turns it off.
+	if !dashboard.RoomsMenu() {
+		t.Error("a form without the menu button's box turned it off")
+	}
+	form.Set("has_rooms_menu", "yes")
+	r = httptest.NewRequest(http.MethodPost, "/setup/save", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if p := saveDashboardPanel(r); p != "" {
+		t.Fatalf("saving: %q", p)
+	}
+	if off := !dashboard.RoomsMenu(); off != dashboard.HasRooms() {
+		t.Errorf("the menu button off: %v, on a screen with Rooms: %v", off, dashboard.HasRooms())
+	}
 }

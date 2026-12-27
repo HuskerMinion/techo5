@@ -133,6 +133,8 @@ func dashboardPanelSection(w http.ResponseWriter, token string) {
 			fmt.Fprintf(&rooms, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == dashboard.DrawnLayout()), html.EscapeString(opt(l)))
 		}
 		fmt.Fprintf(&rooms, `</select><p class="note">%s</p>`, tr("web_dashboard_drawn_layout_note"))
+		fmt.Fprintf(&rooms, `<p><label><input type="checkbox" name="rooms_menu" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="has_rooms_menu" value="yes"></p>`,
+			checked(dashboard.RoomsMenu()), tr("web_dashboard_rooms_menu"))
 	}
 	fmt.Fprintf(w, `</select>
 	 <p><label><input type="checkbox" name="idle" value="yes" style="width:auto"%s> %s</label></p>
@@ -201,6 +203,14 @@ func saveDashboardPanel(r *http.Request) string {
 		}
 		if err := f.ChooseDrawnLayout(posted[0]); err != nil {
 			return trf("web_dashboard_could_not_save_s", err.Error())
+		}
+	}
+	// A box left clear sends nothing: has_rooms_menu says that the form had one.
+	if dashboard.HasRooms() && r.PostFormValue("has_rooms_menu") != "" {
+		if on := r.PostFormValue("rooms_menu") == "yes"; on != dashboard.RoomsMenu() {
+			if err := f.ChooseRoomsMenu(on); err != nil {
+				return trf("web_dashboard_could_not_save_s", err.Error())
+			}
 		}
 	}
 	if dashboard.HasTiles() {
