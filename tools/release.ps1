@@ -391,7 +391,7 @@ foreach ($b6 in $show618) {
     if ($names -notcontains 'usr/share/licenses/wireless-regdb/LICENSE' -and -not ($names | Where-Object { $_ -match '^usr/share/licenses/wireless-regdb/.' } | Select-Object -First 1)) {
         throw "$rootfs6 carries the regulatory database without its license (usr/share/licenses/wireless-regdb)"
     }
-    # The mic FPGA program (i2s_to_spi_4ch_v*.bin) is cut from each unit's own 4.9 kernel and never
+    # The mic FPGA program (i2s_to_spi_*.bin) is cut from each unit's own 4.9 kernel and never
     # shipped (install-fpga-fw.sh): refuse its name, and any file of its size or its hash, in the rootfs.
     $fpgaNames = @($names | Where-Object { $_ -match '(?i)i2s_to_spi|(^|/)fpga[^/]*\.bin$|(^|/)lib/firmware/[^/]*fpga' })
     if ($fpgaNames) { throw "$rootfs6 carries the mic FPGA program ($($fpgaNames -join ', ')): it is extracted from each unit's own 4.9 kernel and never shipped" }
@@ -819,7 +819,7 @@ try {
     }
     foreach ($b6 in $show618) {
         $dev6, $boot6 = $b6.Dev, $b6.Boot
-        # The release image of the Show 5 on 6.18: the release init (--system), against the hardening baseline of
+        # The release image of a Show on 6.18: the release init (--system), against the hardening baseline of
         # the compiler it was built with.
         $kdir = Join-Path $PSScriptRoot 'linux/mt8163/kernel'
         foreach ($bl in "hardening-baseline-$dev6-llvm.json", "hardening-baseline-$dev6.json") {

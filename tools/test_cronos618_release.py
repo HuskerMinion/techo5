@@ -62,7 +62,8 @@ class ReleaseScript(unittest.TestCase):
     def test_every_list_of_rootfs_has_all_three(self):
         # A list that misses one would skip its checks (the vendor tree, the FPGA program, the Tailscale pin).
         code = [l for l in RELEASE.splitlines() if not l.lstrip().startswith('#')]
-        lists = [l for l in code if '@(' in l and '$Checkers618Rootfs' in l and 'pscustomobject' not in l]
+        lists = [l for l in code if '@(' in l and 'pscustomobject' not in l
+                 and re.search(r'\$(Cronos|Checkers|Crown)618Rootfs', l)]
         self.assertGreaterEqual(len(lists), 6)
         for line in lists:
             self.assertIn('$Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs)', line)
