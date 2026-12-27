@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/spinel"
 )
 
 // programPath is the root filesystem's (techo5-dot, tools/linux/rootfs-laser): "check" says whether this unit
@@ -158,16 +159,18 @@ type ending struct {
 	ran     time.Duration // how long the program ran before anything ended
 	problem string        // what the program's exit says is wrong, if it does
 	detail  string        // for the log
+	thread  spinel.Stats  // what was done for a Thread network
 	reaped  chan struct{} // closed once the program is gone; nil if it never started
 	stuck   bool          // it was not gone when relay gave up waiting
 }
 
-// relay runs the program for conn and copies bytes both ways, unchanged and unread, until the client or
-// the program ends or ctx does. Then both are ended: the connection and the program's standard input are
-// closed, which a sound program ends on; one that does not is asked to stop, and then killed. The process
+// relay runs the program for conn and copies both ways, through lib/spinel for what Thread needs of the radio
+// and it lacks, until the client or the program ends or ctx does. Then both are ended: the connection and the
+// program's standard input are closed, which a sound program ends on; one that does not is asked to stop, and
+// then killed. The process
 // started is the program itself all along (techo5-rcp becomes ot-rcp), so that is the one to signal. conn is
 // closed when it returns.
-func relay(ctx context.Context, conn net.Conn, path string) ending {
+func relay(ctx context.Context, conn net.Conn, path string, used *spinel.Counters) (e ending) {
 	defer conn.Close()
 	cmd, said := command(path, "run")
 	in, err := cmd.StdinPipe()
@@ -185,17 +188,32 @@ func relay(ctx context.Context, conn net.Conn, path string) ending {
 
 	// Each way says who ended it: the program, or the client.
 	toProgram, toClient := make(chan bool, 1), make(chan bool, 1)
-	asked, answered := newMark(in), newMark(conn)
+	bridge := spinel.New(used, conn, in)
+	asked, answered := newMark(bridge.FromHost()), newMark(bridge.FromRadio())
+	var both sync.WaitGroup
+	both.Add(2)
 	go func() {
-		_, err := io.Copy(asked, conn)
+		defer both.Done()
+		err := pump(asked, conn)
 		toProgram <- errors.Is(err, syscall.EPIPE)
 	}()
 	go func() {
-		_, err := io.Copy(answered, out)
+		defer both.Done()
+		err := pump(answered, out)
 		toClient <- err == nil // the program closed its output; any error is the client's end
 	}()
 
-	var e ending
+	over := make(chan spinel.Stats, 1)
+	go func() {
+		both.Wait()
+		over <- bridge.Close() // and the keys are gone, however long the program takes to go
+	}()
+	defer func() {
+		if !e.stuck {
+			e.thread = <-over // both ways have ended with the program and the connection
+		}
+	}()
+
 	select {
 	case e.program = <-toClient:
 	case e.program = <-toProgram:
@@ -251,6 +269,29 @@ func relay(ctx context.Context, conn net.Conn, path string) ending {
 		}
 	}
 	return e.told(cmd, <-waited, said)
+}
+
+// pump copies until src ends or dst takes no more. Unlike io.Copy it leaves nothing behind in its buffer: a
+// Thread network's keys go by here.
+func pump(dst io.Writer, src io.Reader) error {
+	buf := make([]byte, 16<<10)
+	defer clear(buf)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			_, werr := dst.Write(buf[:n])
+			clear(buf[:n])
+			if werr != nil {
+				return werr
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // mark is a writer that knows whether anything was written, and when that began. What it was is not kept.

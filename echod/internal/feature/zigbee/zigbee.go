@@ -3,7 +3,8 @@
 // (Spinel, in HDLC frames, on its standard input and output), and what makes a Zigbee or a Thread network
 // of it runs beside Home Assistant (Zigbee2MQTT, an OpenThread border router). While the switch is on, this
 // listens on Port, starts that program (techo5-rcp, the root filesystem's) for one client at a time, and
-// copies bytes both ways. It never looks at them, and never logs them.
+// copies bytes both ways. lib/spinel stands in between, for what a Thread host asks of the radio and it can't
+// do; a Zigbee host gets the bytes as they are. None of it is ever logged.
 //
 // Neither the connection nor what goes over it has a login or encryption, so who may connect is the whole
 // of the protection:

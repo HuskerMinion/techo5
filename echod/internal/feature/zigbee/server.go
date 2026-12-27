@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hapeers"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/spinel"
 )
 
 // Who gets the radio. One client has it at a time: two programs talking to one radio would undo each other's
@@ -33,6 +34,8 @@ var (
 )
 
 type server struct {
+	used *spinel.Counters // which frame counters Thread's keys have been used with, over all clients
+
 	path string
 
 	// allowed is whether an address may use the radio, and away whether a connection came over the
@@ -68,7 +71,7 @@ type session struct {
 
 func newServer(path string) *server {
 	return &server{
-		path: path, alive: alive, watch: watch,
+		path: path, alive: alive, watch: watch, used: spinel.NewCounters(),
 		allowed: func(netip.Addr) bool { return false }, away: func(string, string) bool { return false },
 		changed:  func() {},
 		refusals: budget{most: 3, window: 10 * time.Minute},
@@ -214,7 +217,7 @@ func (s *server) start(ctx context.Context, wg *sync.WaitGroup, c *net.TCPConn, 
 		if ok, held := s.visits.take(); ok {
 			slog.Info("zigbee: a client has the radio", "from", from, "not_logged_before", held)
 		}
-		s.ended(n, relay(ctx, c, s.path))
+		s.ended(n, relay(ctx, c, s.path, s.used))
 	})
 }
 
@@ -241,6 +244,9 @@ func (s *server) ended(n *session, e ending) {
 		if e.ran >= quickly && !e.silent {
 			s.quick = 0
 		}
+	}
+	if t := e.thread; t.Secured+t.Refused > 0 { // how many frames, and nothing of them
+		args = append(args, "frames_secured", t.Secured, "renumbered", t.Renewed, "refused", t.Refused, "had_a_send_time", t.Timed)
 	}
 	if e.program {
 		log = slog.Warn
