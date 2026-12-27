@@ -64,8 +64,8 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 
 | Setting | Where it lives today | Setup page tab | Status |
 | --- | --- | --- | --- |
-| Bass and treble | Screen (Sound & Voice -> Bass, Treble); Home Assistant (`bass`, `treble`) | Sound | To do |
-| Speaker EQ | Home Assistant (`speaker_eq`) | Sound | To do |
+| Bass and treble | Screen (Sound & Voice -> Bass, Treble); Home Assistant (`bass`, `treble`) | Sound | Done |
+| Speaker EQ | Home Assistant (`speaker_eq`) | Sound | Done |
 | Home Assistant sounds | Screen (Sound & Voice -> Home Assistant sounds); Home Assistant (`home_assistant_sounds`) | Sound | To do |
 | Clearer speech | Home Assistant (`clearer_speech`) | Sound | To do |
 | Media duck level and duck on near miss | Home Assistant (`media_duck_level`, `duck_on_near_miss`) | Sound | To do |
