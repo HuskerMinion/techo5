@@ -4409,7 +4409,7 @@
    "voice-command-library": [
     "Partly",
     "five blueprints: voice alarms, voice calls, calendar, music and to-do (2026.11.24)",
-    "https://github.com/jxlarrea/kiosk-satellite/tree/2026.10.38/blueprints/script"
+    "https://github.com/jxlarrea/kiosk-satellite/tree/2026.12.40/blueprints/script"
    ],
    "music-by-voice": [
     "Yes",
@@ -8165,13 +8165,13 @@
     ],
     "echo-pop": [
      "yes",
-     "TECHO5 Dot since dot-v1.0.110, on TECHO5's own Linux 6.18 kernel; no rooting first: tools/install-churro.py backs the unit up read-only, writes slot B and fills both system slots; tried on one factory 2023 unit, and by three people on units Fire OS has updated, which need the installer's --flash-boot (on main since 2026-12-25) and have slot B written before the backup; not on a Macronix flash chip",
-     "https://github.com/HuskerMinion/techo5-dot/blob/3af90f7/README.md#echo-pop"
+     "TECHO5 Dot since dot-v1.0.110, on TECHO5's own Linux 6.18 kernel; no rooting first: tools/install-churro.py backs the unit up read-only, writes slot B and fills both system slots; tried on one factory 2023 unit, and by three people on units Fire OS has updated, which need the installer's --flash-boot (since dot-v1.0.117) and have slot B written before the backup; not on a Macronix flash chip",
+     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.117/README.md#echo-pop"
     ],
     "echo-4": [
      "yes",
      "TECHO5 Dot since dot-v1.0.113: tools/install-laser.py from stock Fire OS, USB wires on the pads once, Fire OS kept in slot A; wake word, speaker, microphones, LED ring and Wi-Fi work; Assist, Music Assistant, Spotify Connect and AirPlay tried on one; Bluetooth from a phone, the 3.5 mm jack with a line in, and a Zigbee and Thread radio for Home Assistant since dot-v1.0.117, each tried on one; three units",
-     "https://github.com/HuskerMinion/techo5-dot/blob/3af90f7/README.md#echo-4th-gen"
+     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.117/README.md#echo-4th-gen"
     ],
     "smart-clock": [
      "yes",
