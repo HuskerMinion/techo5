@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -132,12 +133,18 @@ func TestFramesThatAreNotForThis(t *testing.T) {
 		}
 	}
 	for what, f := range map[string][]byte{
-		"an address of a kind there is none": change(1, 0x94),
-		"level 0":                            change(9, 0x08),
-		"a header IE past the end":           append(append([]byte{0x69, 0x9a}, good[2:15]...), 0x7f, 0, 0, 0, 0, 0, 0, 0),
-		"cut in the counter":                 good[:13],
-		"cut in the MIC":                     good[:19],
-		"cut in the addresses":               good[:6],
+		"an address of a kind there is none":              change(1, 0x94),
+		"no frame counter in it":                          change(9, 0x2d),
+		"a nonce of another kind":                         change(9, 0x4d),
+		"version 2003, which has no such security header": change(1, 0x88),
+		"version 3, which there is not":                   change(1, 0xb8),
+		"type 4, whose header is not known":               change(0, 0x6c),
+		"a payload IE among the header IEs":               append(append([]byte{0x69, 0xaa, 0}, good[3:15]...), 0x01, 0x80, 1, 0, 0, 0, 0, 0, 0),
+		"level 0":                                         change(9, 0x08),
+		"a header IE past the end":                        append(append([]byte{0x69, 0x9a}, good[2:15]...), 0x7f, 0, 0, 0, 0, 0, 0, 0),
+		"cut in the counter":                              good[:13],
+		"cut in the MIC":                                  good[:19],
+		"cut in the addresses":                            good[:6],
 	} {
 		if _, is := findSecurity(f); is != broken {
 			t.Errorf("%s: %v", what, is)
@@ -161,5 +168,16 @@ func BenchmarkSecure(b *testing.B) {
 				s.radioGot.Reset()
 			}
 		})
+	}
+}
+
+// Both terminations end the header IEs: after the first (0x7e) are payload IEs, and those are encrypted.
+func TestTheEndOfTheHeaderIEs(t *testing.T) {
+	head := unhex(t, "49aa21cefa010002000d0000000000")
+	for name, ies := range map[string]string{"HT1": "003f", "HT2": "803f", "one before HT1": "040d210c350c003f"} {
+		f := slices.Concat(head, unhex(t, ies), []byte{0xff, 0xff, 0xff}, make([]byte, 6))
+		if at, is := findSecurity(f); is != ours || at.payload != len(head)+len(ies)/2 {
+			t.Errorf("%s: %v, payload at %d, want %d", name, is, at.payload, len(head)+len(ies)/2)
+		}
 	}
 }

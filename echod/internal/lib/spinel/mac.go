@@ -30,7 +30,8 @@ const (
 	fcfNoSequence    = 1 << 8
 	fcfHeaderIEs     = 1 << 9
 
-	typeCommand = 3
+	typeCommand      = 3
+	typeMultipurpose = 5
 )
 
 // findSecurity takes a frame's header apart, by the tables of 802.15.4-2015 and with OpenThread's reading of
@@ -42,10 +43,14 @@ func findSecurity(f []byte) (s security, is found) {
 	}
 	fcf := binary.LittleEndian.Uint16(f)
 	kind := fcf & 7
-	if kind > typeCommand || fcf&fcfSecurity == 0 {
-		return s, notOurs // above are kinds with headers of their own, which the host secures
+	if kind == typeMultipurpose || fcf&fcfSecurity == 0 {
+		return s, notOurs // the one has a header of its own, and OpenThread's host secures it
 	}
-	newer := fcf>>12&3 == 2 // 802.15.4-2015
+	version := fcf >> 12 & 3
+	if kind > typeCommand || version == 0 || version == 3 {
+		return s, broken // 802.15.4-2003 has another security header, and there is no version 3
+	}
+	newer := version == 2 // 802.15.4-2015
 	dst, src := fcf>>10&3, fcf>>14&3
 	compressed := fcf&fcfPanCompressed != 0
 	if dst == 1 || src == 1 {
@@ -86,7 +91,7 @@ func findSecurity(f []byte) (s security, is found) {
 		return s, notOurs
 	}
 	s.level = f[i] & 7
-	if s.level == 0 {
+	if s.level == 0 || f[i]&0x60 != 0 { // in 2015 the two bits are: no counter in the frame, another nonce
 		return s, broken
 	}
 	mic := [4]int{0, 4, 8, 16}[s.level&3]
@@ -101,11 +106,16 @@ func findSecurity(f []byte) (s security, is found) {
 				return s, broken
 			}
 			ie := binary.LittleEndian.Uint16(f[i:])
+			if ie&0x8000 != 0 {
+				return s, broken // a payload IE, where there can be none
+			}
 			i += 2 + int(ie&0x7f)
 			if i > s.mic {
 				return s, broken
 			}
-			if ie>>7&0xff == 0x7f || i == s.mic { // the end of the IEs, or of the frame
+			// The end of the header IEs, with payload IEs after it (0x7e) or without (0x7f), or of the frame.
+			// Payload IEs are encrypted, as the payload is.
+			if id := ie >> 7 & 0xff; id == 0x7e || id == 0x7f || i == s.mic {
 				break
 			}
 		}

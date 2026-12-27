@@ -72,13 +72,19 @@ type Stats struct {
 type Bridge struct {
 	toHost, toRadio io.Writer
 
-	up, down lane
+	// The locks are taken in this order, any of them left out: hostMu, mu, pendMu. Only hostMu is ever held
+	// while writing.
+	hostMu sync.Mutex // held to write to the host, and for down
+	mu     sync.Mutex // everything from tx on
+	pendMu sync.Mutex // pending
 
-	hostMu  sync.Mutex // held to write to the host
-	pendMu  sync.Mutex
+	up      lane   // the host's writer has it alone
+	refused []byte // so has it this: what the host is to be told once its write is through
+	down    lane
+
 	pending []byte // whole frames of our own for the host, to go between two of the radio's
+	closed  bool   // set with all three locks held, so that any one is enough to read it
 
-	mu    sync.Mutex // everything below; never held while writing
 	tx    transmitter
 	stats Stats
 	caps  uint32 // the abilities added to the radio's
@@ -86,8 +92,11 @@ type Bridge struct {
 	asked bool   // the host has sent the radio a reset, and it has not been answered
 	boot  []byte // the radio's first message, kept back until bootTimer
 	timer *time.Timer
-	done  bool
 }
+
+// pendingMost is how much may wait for the host. It has at most fifteen frames on their way at a time, with an
+// answer of a dozen bytes for each: more is a host that does not read, and what is past it is left out.
+const pendingMost = 1 << 10
 
 // bootWait is how long the radio's first message is kept back when it may be the answer to the host's reset.
 // The host's reset is waiting for the radio by then, so an answer of its own is quick to follow. Not longer:
@@ -106,11 +115,16 @@ func (b *Bridge) FromHost() io.Writer { return hostSide{b} }
 // FromRadio takes what the radio sends.
 func (b *Bridge) FromRadio() io.Writer { return radioSide{b} }
 
-// Close wipes the keys, once nothing is written any more.
+// Close ends the session: nothing is written to either side any more, and the keys are wiped. It is for when both
+// writers are done with; what is still to be said to the host by then is not.
 func (b *Bridge) Close() Stats {
+	b.hostMu.Lock()
+	defer b.hostMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.done = true
+	b.pendMu.Lock()
+	defer b.pendMu.Unlock()
+	b.closed, b.pending, b.boot = true, nil, nil
 	if b.timer != nil {
 		b.timer.Stop()
 	}
@@ -123,12 +137,20 @@ func (b *Bridge) Close() Stats {
 type hostSide struct{ b *Bridge }
 
 func (s hostSide) Write(p []byte) (int, error) {
-	out := s.b.up.feed(p, fromHost, s.b.host)
+	b := s.b
+	if b.over() {
+		return 0, io.ErrClosedPipe
+	}
+	out := b.up.feed(p, fromHost, b.host)
 	defer clear(out)
 	if len(out) > 0 {
-		if _, err := s.b.toRadio.Write(out); err != nil {
+		if _, err := b.toRadio.Write(out); err != nil {
 			return 0, err
 		}
+	}
+	if len(b.refused) > 0 {
+		b.say(b.refused)
+		b.refused = b.refused[:0]
 	}
 	return len(p), nil
 }
@@ -136,45 +158,63 @@ func (s hostSide) Write(p []byte) (int, error) {
 type radioSide struct{ b *Bridge }
 
 func (s radioSide) Write(p []byte) (int, error) {
-	b := s.b
-	b.hostMu.Lock()
-	out := b.down.feed(p, fromRadio, b.radio)
-	defer clear(out)
-	var err error
-	if len(out) > 0 {
-		_, err = b.toHost.Write(out)
-	}
-	b.hostMu.Unlock()
-	if err != nil {
+	if err := s.write(p); err != nil {
 		return 0, err
 	}
-	b.flush()
+	s.b.flush()
 	return len(p), nil
 }
 
-// say sends the host a frame of our own, as soon as it does not land inside one of the radio's. It never waits
-// for the host: whoever is writing to it takes the frame along.
+func (s radioSide) write(p []byte) (err error) {
+	b := s.b
+	b.hostMu.Lock()
+	defer b.hostMu.Unlock()
+	if b.closed {
+		return io.ErrClosedPipe
+	}
+	out := b.down.feed(p, fromRadio, b.radio)
+	defer clear(out)
+	if len(out) > 0 {
+		_, err = b.toHost.Write(out)
+	}
+	return err
+}
+
+func (b *Bridge) over() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+// say sends the host frames of our own, as soon as they do not land inside one of the radio's. While somebody
+// else is writing to the host it does not wait: they take it along.
 func (b *Bridge) say(raw []byte) {
-	b.pendMu.Lock()
-	b.pending = append(b.pending, raw...)
-	b.pendMu.Unlock()
+	b.add(raw)
 	b.flush()
 }
 
+func (b *Bridge) add(raw []byte) {
+	b.pendMu.Lock()
+	defer b.pendMu.Unlock()
+	if !b.closed && len(b.pending)+len(raw) <= pendingMost {
+		b.pending = append(b.pending, raw...)
+	}
+}
+
+// flush writes what is pending. Whoever finds hostMu taken leaves it to the one that has it, who looks again
+// after letting it go.
 func (b *Bridge) flush() {
 	for b.waiting() && b.hostMu.TryLock() {
-		between := !b.down.inside()
-		if between {
-			b.pendMu.Lock()
-			raw := b.pending
-			b.pending = nil
-			b.pendMu.Unlock()
-			_, _ = b.toHost.Write(raw) // a host that has gone is noticed by the session
+		if b.closed || b.down.inside() {
+			b.hostMu.Unlock()
+			return // for good, or until the radio's next write comes by here again
 		}
+		b.pendMu.Lock()
+		raw := b.pending
+		b.pending = nil
+		b.pendMu.Unlock()
+		_, _ = b.toHost.Write(raw) // a host that has gone is noticed by the session
 		b.hostMu.Unlock()
-		if !between {
-			return // the radio's next write comes by here again
-		}
 	}
 }
 
@@ -186,18 +226,27 @@ func (b *Bridge) waiting() bool {
 
 // message is a Spinel frame taken apart as far as its property.
 type message struct {
-	tid  byte
-	cmd  uint32
-	prop uint32
-	at   int // where the value starts
+	header byte // as an answer to it has it
+	tid    byte
+	other  bool // it is for another interface than the first
+	cmd    uint32
+	prop   uint32
+	at     int // where the value starts
 }
 
-// parse answers false for anything that is not a command with a property, on the first interface.
+const (
+	headerSpinel = 0x80 // the one bit OpenThread's radio program looks at to know a Spinel frame
+	headerOther  = 0x30 // the interface
+)
+
+// parse answers false for anything that is not a command with a property. It reads a frame as OpenThread's
+// radio program does (ncp_base.cpp, HandleReceive and HandleCommand), however oddly it is written: what that
+// takes for a frame to send must be one here. holds has to agree with it.
 func parse(f []byte) (m message, ok bool) {
-	if len(f) < 2 || f[0]&0xf0 != 0x80 {
+	if len(f) < 2 || f[0]&headerSpinel == 0 {
 		return m, false
 	}
-	m.tid = f[0] & 0x0f
+	m.header, m.tid, m.other = headerSpinel|f[0]&0x3f, f[0]&0x0f, f[0]&headerOther != 0
 	cmd, n := uint7(f[1:])
 	if n == 0 {
 		return m, false
@@ -224,15 +273,24 @@ func fromRadio(begun []byte) (hold, known bool) {
 }
 
 func holds(f []byte, cmd, one, other uint32) (hold, known bool) {
-	if len(f) > 0 && f[0]&0xf0 != 0x80 || len(f) > 1 && uint32(f[1]) != cmd {
-		return false, true
-	}
-	if len(f) < 3 {
+	if len(f) == 0 {
 		return false, false
 	}
-	prop, n := uint7(f[2:])
+	if f[0]&headerSpinel == 0 {
+		return false, true
+	}
+	f = f[1:]
+	is, n := uint7(f)
 	if n == 0 {
-		return false, len(f) >= 2+5
+		return false, len(f) >= uint7Most // not a number, or not all there yet
+	}
+	if is != cmd {
+		return false, true
+	}
+	f = f[n:]
+	prop, n := uint7(f)
+	if n == 0 {
+		return false, len(f) >= uint7Most
 	}
 	return prop == one || prop == other, true
 }
@@ -253,9 +311,12 @@ func (b *Bridge) host(f []byte) (v verdict) {
 	defer b.mu.Unlock()
 	value := f[m.at:]
 	switch {
-	case m.cmd == cmdReset:
+	case m.cmd == cmdSet && m.prop == propStreamRaw:
+		return b.send(f, m)
+	case m.cmd == cmdReset: // the radio starts again as a whole, whichever interface it was said to
 		b.tx.reset()
 		b.asked = true
+	case m.other: // with keys and counters of its own, and no abilities claimed
 	case m.cmd != cmdSet:
 	case m.prop == propLongAddr:
 		b.tx.setAddress(value)
@@ -263,8 +324,6 @@ func (b *Bridge) host(f []byte) (v verdict) {
 		b.tx.setKeys(value)
 	case m.prop == propFrameCounter:
 		b.tx.setCounter(value)
-	case m.prop == propStreamRaw:
-		return b.send(f, m)
 	}
 	return v
 }
@@ -279,7 +338,13 @@ func (b *Bridge) send(f []byte, m message) (v verdict) {
 		changed = true
 	}
 	if b.caps&capTxSecurity != 0 {
-		switch b.tx.secure(m.tid, value) {
+		done := refused
+		if !m.other {
+			done = b.tx.secure(m.tid, value)
+		} else if !unsecured(value) {
+			done = untouched
+		}
+		switch done {
 		case secured:
 			b.stats.Secured++
 			changed = true
@@ -291,8 +356,8 @@ func (b *Bridge) send(f []byte, m message) (v verdict) {
 			// Sent as it is, it would be on the air in the clear.
 			b.stats.Refused++
 			if m.tid != 0 {
-				answer := append([]byte{f[0], cmdIs, propLastStatus}, putUint7(statusAbort)...)
-				go b.say(encode(append(answer, 0, 0))) // b.mu is held here, and say may write
+				answer := append([]byte{m.header, cmdIs, propLastStatus}, putUint7(statusAbort)...)
+				b.refused = append(b.refused, encode(append(answer, 0, 0))...)
 			}
 			return verdict{drop: true}
 		}
@@ -307,7 +372,7 @@ func (b *Bridge) send(f []byte, m message) (v verdict) {
 func (b *Bridge) radio(f []byte) (v verdict) {
 	m, ok := parse(f)
 	first := !b.seen()
-	if !ok || m.cmd != cmdIs {
+	if !ok || m.other || m.cmd != cmdIs {
 		return v
 	}
 	value := f[m.at:]
@@ -370,16 +435,16 @@ func (b *Bridge) restarted(f []byte, first bool) (v verdict) {
 	if b.asked {
 		b.boot = encode(f)
 		b.timer = time.AfterFunc(bootWait, func() {
+			// Nothing of the radio's can come between looking and queuing: a second start that is here by
+			// now has taken this one away, and one still to come goes after it.
+			b.hostMu.Lock()
 			b.mu.Lock()
 			raw := b.boot
 			b.boot = nil
-			if b.done {
-				raw = nil
-			}
 			b.mu.Unlock()
-			if raw != nil {
-				b.say(raw)
-			}
+			b.add(raw)
+			b.hostMu.Unlock()
+			b.flush()
 		})
 	}
 	return verdict{drop: true}

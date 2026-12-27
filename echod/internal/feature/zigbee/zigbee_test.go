@@ -527,6 +527,30 @@ func TestAStuckProgram(t *testing.T) {
 	has(t, dial(t, addr, ""), "again")
 }
 
+// A program that takes nothing in does not hold up the end of a turn, with a client that never stops sending.
+func TestAProgramThatDoesNotRead(t *testing.T) {
+	quickTimes(t)
+	path, dir := program(t, "", "echo $$ >> $DIR/pids\necho up\nexec sleep 300")
+	_, addr, stop := serving(t, path, nil)
+	c := dial(t, addr, "")
+	if _, err := io.ReadFull(c, make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for b := make([]byte, 64<<10); ; {
+			if _, err := c.Write(b); err != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	began := time.Now()
+	stop()
+	if took := time.Since(began); took > 5*time.Second || running(pids(dir)[0]) {
+		t.Errorf("the end took %v; the program running: %v", took, running(pids(dir)[0]))
+	}
+}
+
 // feature is a Feature with settings of its own, running, its port on loopback.
 func feature(t *testing.T, path string) (f *Feature, addr func() string) {
 	t.Helper()

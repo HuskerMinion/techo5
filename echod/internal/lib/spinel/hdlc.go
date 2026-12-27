@@ -5,7 +5,7 @@ const (
 	escape = 0x7d
 
 	// frameMost is the most a frame may hold, more than OpenThread's programs take (1300 bytes). What is longer
-	// goes by unread.
+	// goes by unread, but for one that has to be looked at: that is dropped.
 	frameMost = 2048
 )
 
@@ -19,6 +19,7 @@ type lane struct {
 	escaped bool // the last byte was an escape
 	passing bool // the frame being read goes on as it comes
 	settled bool // whether to hold the frame being read is known
+	dropped bool // the frame being read is one that has to be looked at and is too long to be: none of it goes on
 }
 
 // inside is whether part of a frame has gone on and the rest is still to come.
@@ -51,6 +52,7 @@ func (l *lane) feed(p []byte, hold func([]byte) (hold, known bool), whole func([
 			case c == escape && !l.escaped:
 				l.escaped = true
 			case len(l.dec) == frameMost:
+				l.dropped = l.settled && !l.passing
 				l.synced, l.escaped, l.passing = false, false, true
 			default:
 				if l.escaped {
@@ -64,7 +66,10 @@ func (l *lane) feed(p []byte, hold func([]byte) (hold, known bool), whole func([
 					l.passing = l.settled && !held
 				}
 			}
-			if l.passing {
+			if l.dropped {
+				clear(l.raw)
+				l.raw = l.raw[:0]
+			} else if l.passing {
 				pass()
 			}
 			continue
@@ -89,7 +94,7 @@ func (l *lane) feed(p []byte, hold func([]byte) (hold, known bool), whole func([
 		clear(l.raw)
 		clear(l.dec)
 		l.raw, l.dec = l.raw[:0], l.dec[:0]
-		l.synced, l.passing, l.settled = true, false, false
+		l.synced, l.passing, l.settled, l.dropped = true, false, false, false
 	}
 	return out
 }
@@ -141,10 +146,14 @@ func encode(f []byte) []byte {
 	return append(out, flag)
 }
 
-// uint7 reads a packed number, seven bits a byte, and how long it was: 0 for none, or one too large.
+// uint7Most is the longest a packed number may be.
+const uint7Most = 5
+
+// uint7 reads a packed number, seven bits a byte, and how long it was: 0 for one that is too long or not all
+// there. As OpenThread's (spinel_packed_uint_decode), it takes needless bytes, and loses what is past 32 bits.
 func uint7(p []byte) (v uint32, n int) {
 	for i, b := range p {
-		if i == 4 && b > 0x0f || i > 4 {
+		if i == uint7Most {
 			return 0, 0
 		}
 		v |= uint32(b&0x7f) << (7 * i)

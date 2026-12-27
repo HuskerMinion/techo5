@@ -250,6 +250,16 @@ const (
 	refused
 )
 
+// unsecured is whether a frame is one to secure that the host has not.
+func unsecured(value []byte) bool {
+	frame, meta, ok := split(value)
+	if !ok {
+		return false
+	}
+	_, is := findSecurity(frame)
+	return is != notOurs && (len(meta) <= metaSecured || meta[metaSecured] != 1)
+}
+
 // secure does for a frame what OpenThread's radio program does (sub_mac.cpp, ProcessTransmitSecurity), in place.
 //
 // It differs in one thing. The program takes a key index and counter the host has put in on trust. Here they
@@ -265,20 +275,19 @@ func (t *transmitter) secure(tid byte, value []byte) outcome {
 	if is == notOurs {
 		return untouched
 	}
-	if is == broken || len(meta) <= metaSecured || meta[metaNumbered] > 1 || meta[metaSecured] > 1 {
-		return refused
-	}
-	index, counter := at.keyIndex(frame), at.counter(frame)
-	if meta[metaSecured] == 1 {
+	if len(meta) > metaSecured && meta[metaSecured] == 1 {
 		// The host did it. Its counter is used up all the same.
-		if k, ok := t.byIndex(*index); ok {
-			t.used.used(k.mark, binary.LittleEndian.Uint32(counter))
+		if is == ours {
+			if k, ok := t.byIndex(*at.keyIndex(frame)); ok {
+				t.used.used(k.mark, binary.LittleEndian.Uint32(at.counter(frame)))
+			}
 		}
 		return untouched
 	}
-	if !t.keyed || !t.addressed {
+	if is == broken || len(meta) <= metaSecured || meta[metaNumbered] > 1 || meta[metaSecured] > 1 || !t.keyed || !t.addressed {
 		return refused
 	}
+	index, counter := at.keyIndex(frame), at.counter(frame)
 	// What tells one frame from another: all of it but where the MIC and the radio's own check go.
 	looks := func() mark { return t.used.mark(t.address[:], []byte{byte(len(frame))}, frame[:at.mic]) }
 	var look mark

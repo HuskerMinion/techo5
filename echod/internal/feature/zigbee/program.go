@@ -170,7 +170,7 @@ type ending struct {
 // then killed. The process
 // started is the program itself all along (techo5-rcp becomes ot-rcp), so that is the one to signal. conn is
 // closed when it returns.
-func relay(ctx context.Context, conn net.Conn, path string, used *spinel.Counters) (e ending) {
+func relay(ctx context.Context, conn net.Conn, path string, used *spinel.Counters) ending {
 	defer conn.Close()
 	cmd, said := command(path, "run")
 	in, err := cmd.StdinPipe()
@@ -190,30 +190,18 @@ func relay(ctx context.Context, conn net.Conn, path string, used *spinel.Counter
 	toProgram, toClient := make(chan bool, 1), make(chan bool, 1)
 	bridge := spinel.New(used, conn, in)
 	asked, answered := newMark(bridge.FromHost()), newMark(bridge.FromRadio())
-	var both sync.WaitGroup
-	both.Add(2)
+	noMore := make(chan struct{})
 	go func() {
-		defer both.Done()
+		defer close(noMore)
 		err := pump(asked, conn)
 		toProgram <- errors.Is(err, syscall.EPIPE)
 	}()
 	go func() {
-		defer both.Done()
 		err := pump(answered, out)
 		toClient <- err == nil // the program closed its output; any error is the client's end
 	}()
 
-	over := make(chan spinel.Stats, 1)
-	go func() {
-		both.Wait()
-		over <- bridge.Close() // and the keys are gone, however long the program takes to go
-	}()
-	defer func() {
-		if !e.stuck {
-			e.thread = <-over // both ways have ended with the program and the connection
-		}
-	}()
-
+	var e ending
 	select {
 	case e.program = <-toClient:
 	case e.program = <-toProgram:
@@ -235,6 +223,10 @@ func relay(ctx context.Context, conn net.Conn, path string, used *spinel.Counter
 	e.silent = !answered.is()
 	_ = conn.Close()
 	_ = in.Close()
+	// Both of which end the client's way in at once. The keys are gone from here on, however long the program
+	// takes to go: anything it still says is not passed on.
+	<-noMore
+	e.thread = bridge.Close()
 
 	// Wait closes the program's output, read to its end or not. When the program ended this it has been read
 	// (or has had drainWithin). When the client did, nobody wants the rest; and something the program left

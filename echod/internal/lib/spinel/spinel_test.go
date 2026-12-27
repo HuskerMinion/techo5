@@ -172,6 +172,156 @@ func (s *session) want(got airFrame, index byte, counter uint32) {
 	}
 }
 
+// spellings are the ways a number may be written that OpenThread's decoder (spinel_packed_uint_decode) reads as
+// the same one: with needless bytes, and with bits past the 32nd in a fifth, which it loses.
+func spellings(v byte) [][]byte {
+	return [][]byte{{v}, {v | 0x80, 0}, {v | 0x80, 0x80, 0}, {v | 0x80, 0x80, 0x80, 0x80, 0}, {v | 0x80, 0x80, 0x80, 0x80, 0x70}}
+}
+
+// However the host writes "send this frame", it does not reach the radio unsecured.
+func TestEveryWayToWriteASendIsSecured(t *testing.T) {
+	for _, header := range []byte{0x85, 0xc5} { // the radio does not look at the second bit
+		for _, cmd := range spellings(cmdSet) {
+			for _, prop := range spellings(propStreamRaw) {
+				s := newSession(t, NewCounters())
+				s.keys(3)
+				f := s.txFrame(60, 1)
+				written := slices.Concat([]byte{header}, cmd, prop, f[3:])
+				for p := range slices.Chunk(encode(written), 1) { // the worst pieces
+					s.write(s.FromHost(), p)
+				}
+				got := frames(t, s.radioGot.take())
+				if len(got) != 1 {
+					t.Errorf("% x: %d frames went on", written[:len(written)-len(f)+3], len(got))
+					continue
+				}
+				head := len(written) - len(f) + 3
+				if !bytes.Equal(got[0][:head], written[:head]) {
+					t.Errorf("% x became % x", written[:head], got[0][:head])
+				}
+				s.fromRadio([]byte{0x81, 6, 0, 0}) // no one's result
+				s.radioGot.b.Write(encode(append(bytes.Clone(f[:3]), got[0][head:]...)))
+				if bytes.Contains(got[0], f[txAt+15:txAt+54]) {
+					t.Fatalf("% x: in the clear", written[:head])
+				}
+				s.sentOut(f)
+			}
+		}
+	}
+	// Another interface told to reset is the radio reset.
+	s := newSession(t, NewCounters())
+	s.keys(3)
+	s.fromHost([]byte{0x90, 1, 2})
+	s.radioGot.Reset()
+	s.fromHost(s.txFrame(60, 1))
+	if got := frames(t, s.radioGot.take()); len(got) != 0 {
+		t.Error("still secured with the keys from before a reset")
+	}
+	// The other interfaces of a radio that has several have keys of their own, which are not kept here.
+	for _, header := range []byte{0x95, 0xa5, 0xb5, 0xf5} {
+		s := newSession(t, NewCounters())
+		s.keys(3)
+		f := s.txFrame(60, 1)
+		f[0] = header
+		s.fromHost(f)
+		if got := frames(t, s.radioGot.take()); len(got) != 0 {
+			t.Errorf("interface of % x: went on in the clear", header)
+		}
+		f[txAt+60+metaSecured] = 1
+		s.fromHost(f)
+		if got := s.onlyRadio(); !bytes.Equal(got, f) {
+			t.Errorf("interface of % x: one the host secured was changed", header)
+		}
+	}
+}
+
+// A frame too long to be looked at does not go on if it is one that has to be.
+func TestALongSendIsDropped(t *testing.T) {
+	s := newSession(t, NewCounters())
+	s.keys(3)
+	long := append(s.txFrame(60, 1), make([]byte, 2*frameMost)...)
+	for p := range slices.Chunk(encode(long), 100) {
+		s.write(s.FromHost(), p)
+	}
+	if got := s.radioGot.take(); len(bytes.Trim(got, "\x7e")) != 0 {
+		t.Errorf("%d bytes of it went on", len(got))
+	}
+	s.want(s.send(s.txFrame(60, 2)), 3, 0) // the next is read again
+	other := encode(append([]byte{0x81, 3, 0x20}, make([]byte, 2*frameMost)...))
+	s.write(s.FromHost(), other)
+	if got := s.radioGot.take(); !bytes.Equal(got, other) {
+		t.Errorf("a long frame of another kind: %d bytes of %d", len(got), len(other))
+	}
+}
+
+// Refusals are answered in their order, and by the time the write returns.
+func TestRefusalsAreAnsweredInOrder(t *testing.T) {
+	for range 200 {
+		s := newSession(t, NewCounters())
+		var all, want []byte
+		for tid := byte(1); tid < 16; tid++ {
+			f := s.txFrame(60, 1) // no key
+			f[0] = 0x80 | tid
+			all = append(all, encode(f)...)
+			want = append(want, encode([]byte{0x80 | tid, 6, 0, 0x8b, 0x80, 1, 0, 0})...)
+		}
+		s.write(s.FromHost(), all)
+		if got := s.hostGot.take(); !bytes.Equal(got, want) {
+			t.Fatalf("got % x\nwant % x", got, want)
+		}
+	}
+}
+
+// Nothing is written once a session is closed, whatever was still to be said.
+func TestNothingAfterClose(t *testing.T) {
+	was := bootWait
+	defer func() { bootWait = was }()
+	for i := range 300 {
+		bootWait = time.Duration(i) * time.Microsecond
+		s := newSession(t, NewCounters())
+		s.first = false
+		s.fromHost([]byte{0x80, 1, 2})
+		s.fromRadio([]byte{0x80, 6, 0, 112}) // kept back: the timer has it
+		s.fromHost(s.txFrame(60, 1))         // refused
+		s.Close()
+		n := len(s.hostGot.take())
+		time.Sleep(200 * time.Microsecond)
+		s.say([]byte{flag, 1, flag})
+		if late := s.hostGot.take(); len(late) != 0 {
+			t.Fatalf("%d bytes, and % x after the end", n, late)
+		}
+		if _, err := s.FromRadio().Write([]byte{flag}); err == nil {
+			t.Fatal("a write after the end went through")
+		}
+	}
+}
+
+// stuckWriter is a host that does not read.
+type stuckWriter struct{ in, out chan struct{} }
+
+func (w stuckWriter) Write(p []byte) (int, error) { w.in <- struct{}{}; <-w.out; return len(p), nil }
+
+func TestAHostThatDoesNotReadCostsNoMemory(t *testing.T) {
+	s := newSession(t, NewCounters())
+	w := stuckWriter{make(chan struct{}, 9), make(chan struct{})}
+	s.toHost = w
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = s.FromRadio().Write(encode([]byte{0x80, 6, 0x20, 1})) }()
+	<-w.in
+	for range 20000 {
+		s.fromHost(s.txFrame(60, 1)) // refused
+	}
+	s.pendMu.Lock()
+	n := len(s.pending)
+	s.pendMu.Unlock()
+	if n == 0 || n > 4096 {
+		t.Errorf("%d bytes are waiting for the host", n)
+	}
+	close(w.out)
+	<-done
+	s.Close()
+}
+
 // Everything else is the same bytes, in pieces of any size, good frames, bad ones and noise alike.
 func TestTheRestIsUntouched(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
@@ -184,13 +334,14 @@ func TestTheRestIsUntouched(t *testing.T) {
 	bad := encode([]byte{0x81, 6, 0x8b, 0x24, 0x1f})
 	bad[4] ^= 1
 	streams := map[string][]byte{
-		"text":                 bytes.Repeat([]byte("this is not Spinel at all\n"), 1000),
-		"random":               random,
-		"flags and beginnings": mostlyFlags,
-		"a broken answer":      bad,
-		"a very long frame":    append(append(encode([]byte{0x81, 3, 0x71})[:4], make([]byte, 50000)...), flag),
-		"another interface":    encode([]byte{0x91, 6, 0x8b, 0x24, 0x1f}),
-		"escapes nobody needs": {flag, 0x81, escape, 0x22, 0x01, 0x1f, flag, flag, escape, flag, 1, 2, flag},
+		"text":                  bytes.Repeat([]byte("this is not Spinel at all\n"), 1000),
+		"random":                random,
+		"flags and beginnings":  mostlyFlags,
+		"a broken answer":       bad,
+		"a very long frame":     append(append(encode([]byte{0x81, 3, 0x20})[:4], make([]byte, 50000)...), flag),
+		"another interface":     encode([]byte{0x91, 6, 0x8b, 0x24, 0x1f}),
+		"spelled out at length": slices.Concat(encode([]byte{0x81, 0x83, 0, 0x20, 1}), encode([]byte{0x81, 0x86, 0x80, 0, 0x20, 1})),
+		"escapes nobody needs":  {flag, 0x81, escape, 0x22, 0x01, 0x1f, flag, flag, escape, flag, 1, 2, flag},
 		"a frame to send, and nobody asked for the abilities": encode((&session{}).txFrame(60, 1)),
 		"no start":               {0x81, 6, 0x8b, 0x24, 0x1f, 1, 1},
 		"an empty RADIO_CAPS":    encode([]byte{0x81, 6, 0x8b, 0x24}),
@@ -631,5 +782,39 @@ func FuzzBridge(f *testing.F) {
 			}
 		}
 		s.Close()
+	})
+}
+
+// What parse takes for a frame that has to be seen whole, holds has held back by then, however it is written and
+// wherever the stream is cut: else it would go on before it is looked at.
+func FuzzHoldsAndParseAgree(f *testing.F) {
+	for _, cmd := range [][][]byte{spellings(cmdSet), spellings(cmdIs)} {
+		for _, c := range cmd {
+			for _, prop := range [][]byte{{0x71}, {0xf1, 0}, {0x8b, 0x24}, {0x8b, 0xa4, 0x80, 0x80, 0x70}, {0}, {0x80, 0}} {
+				f.Add(slices.Concat([]byte{0x85}, c, prop, []byte{1, 2, 3, 4}))
+				f.Add(slices.Concat([]byte{0xf5}, c, prop))
+			}
+		}
+	}
+	f.Fuzz(func(t *testing.T, frame []byte) {
+		for _, side := range []struct {
+			hold  func([]byte) (bool, bool)
+			cmd   uint32
+			props []uint32
+		}{{fromHost, cmdSet, []uint32{propStreamRaw}}, {fromRadio, cmdIs, []uint32{propRadioCaps, propLastStatus}}} {
+			m, ok := parse(frame)
+			whole := ok && m.cmd == side.cmd && slices.Contains(side.props, m.prop)
+			held, known := false, false
+			sent := binary.LittleEndian.AppendUint16(bytes.Clone(frame), ^fcs(frame)) // as it is on the line
+			for n := 1; n <= len(sent) && !known; n++ {
+				held, known = side.hold(sent[:n])
+			}
+			if whole && known && !held {
+				t.Fatalf("% x goes on unseen", frame)
+			}
+			if ok && !whole && held {
+				t.Fatalf("% x is held for nothing", frame)
+			}
+		}
 	})
 }
