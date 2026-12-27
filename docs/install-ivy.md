@@ -1,17 +1,21 @@
 # Putting TECHO5 on a Lenovo Smart Display 7
 
+> **This installer has not been tried on a display with Lenovo's retail firmware yet**, and that is what a
+> display from a shop has. It has installed TECHO5 and brought Lenovo's system back on one real display, which
+> has the factory firmware. With the retail firmware that has only run on a computer, on a simulated display. If
+> yours has it, you would be the first: keep the backup the installer makes, and please say how it went in
+> [#1241](https://github.com/HuskerMinion/techo5/issues/1241).
+
 This page is for the Lenovo Smart Display 7, model **CD-17302F**, also called `ivy`. TECHO5 replaces its
 Android Things system with TECHO5's own Linux, which talks to Home Assistant. Lenovo's own kernel stays.
 
-**This installer has been run on one real display, with Lenovo's factory firmware.** The install and the way
-back both worked there, and the display started by itself each time. What nobody has tried:
+What is known about the retail firmware, and what isn't:
 
-- This installer on a display that came with the **retail** firmware, which is what a display from a shop has.
-  TECHO5 has run with that firmware's kernel, drivers and sound tables, put on the tested display for a short
-  test: the screen, microphones, speaker, Bluetooth and camera all worked. Your display could still have a touch
-  screen of another make.
-- A display that runs from slot b, as one with the retail firmware can. If it doesn't start slot a after the
-  install, [one more command](#if-it-stops-in-fastboot) does it.
+- TECHO5 itself has run with that firmware's kernel, drivers and sound tables, put by hand on the tested display
+  for a short test. The screen, microphones, speaker, Bluetooth and camera all worked.
+- A display with the retail firmware can run from slot b, which nobody has tried. If it doesn't start slot a after
+  the install, [one more command](#if-it-stops-in-fastboot) does it.
+- Your display could have a touch screen of another make.
 
 So use a display you can afford to lose, and don't unplug anything while it writes. It erases Android's system
 and your data. The installer makes a backup first, and stops if anything isn't as it expects.
