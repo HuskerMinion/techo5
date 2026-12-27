@@ -1570,7 +1570,7 @@ class WifiGuard(unittest.TestCase):
                 if os.path.exists(os.path.join(LINUX, b, 'overlay', 'etc', 'techo5', 'device.conf'))
                 and re.search(r'^WIFI_GUARD=1$', open(os.path.join(LINUX, b, 'overlay', 'etc', 'techo5', 'device.conf'),
                                                       encoding='utf-8').read(), re.M)]
-        self.assertEqual(have, ['crown618'])  # another only once its released kernel has patch 0080
+        self.assertEqual(have, ['checkers618', 'cronos618', 'crown618'])  # another only once its released kernel has patch 0080
 
     def guard(self, setup, beat='echo 1000 > /run/techo5/keeper-beat'):
         return self.run_it(r"""
