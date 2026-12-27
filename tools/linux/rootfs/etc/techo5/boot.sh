@@ -297,7 +297,10 @@ if [ "${BOOT_SPLASH:-0}" = 1 ]; then
 		[ -e /dev/fb0 ] || { log "screen: no framebuffer for the boot mark"; exit 0; }
 		# A stop between the start and p=$! is kept until p is known. The wait is for the screen to be let go of.
 		stop=; trap 'stop=1' TERM
-		/usr/local/bin/techo5 tools boot-splash >/run/boot-splash.out 2>&1 &
+		# Under a name of its own, which t5_daemon_pid leaves out: stuck in the display driver of a bad kernel,
+		# it must not pass for a daemon that settled.
+		ln -sf /usr/local/bin/techo5 /run/techo5/boot-mark
+		/run/techo5/boot-mark tools boot-splash >/run/boot-splash.out 2>&1 &
 		p=$!
 		trap 'kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0' TERM
 		[ -z "$stop" ] || { kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0; }
@@ -660,6 +663,16 @@ trial_security() {
 	t5_has_security_gate || return 0
 	t5_security_ok
 }
+# t5_daemon_pid: the running daemon's pid, or nothing. Never the boot mark's program (above), which is the same
+# file: busybox's pidof finds a process by its file as well as by its name.
+t5_daemon_pid() {
+	for _t5_dp in $(pidof techo5); do
+		[ "$(cat "/proc/$_t5_dp/comm" 2>/dev/null)" = boot-mark ] && continue
+		echo "$_t5_dp"
+		return 0
+	done
+	return 1
+}
 # on_trial <slot>: whether the slot still has to commit.
 on_trial() {
 	case "$(cat /store/slots/$1.state 2>/dev/null)" in trial*) return 0;; esac
@@ -673,7 +686,7 @@ on_trial() {
 	while true; do
 		sleep 15
 		now=$(cut -d. -f1 /proc/uptime)
-		pid=$(pidof techo5 | cut -d' ' -f1)
+		pid=$(t5_daemon_pid)
 		if [ -n "$pid" ]; then
 			started=$(awk '{print int($22/100)}' /proc/$pid/stat 2>/dev/null)
 			if [ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] && trial_network && trial_security; then
@@ -943,7 +956,7 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 			now=$(cut -d. -f1 /proc/uptime)
 			ip route show default 2>/dev/null | grep -q default && routed=1
 			up=
-			pid=$(pidof techo5 | cut -d' ' -f1)
+			pid=$(t5_daemon_pid)
 			if [ -n "$pid" ]; then
 				started=$(awk '{print int($22/100)}' /proc/$pid/stat 2>/dev/null)
 				# The slot trial above commits at this same moment: wait for the slot to be good.
