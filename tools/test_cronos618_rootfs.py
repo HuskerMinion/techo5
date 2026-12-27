@@ -340,12 +340,13 @@ class BootSplash(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             tool = d / "techo5"
-            tool.write_text("#!/bin/sh\necho $$ > %s/pid\n%s\n" % (d, program))
+            tool.write_text("#!/bin/sh\necho $$ > %s/pid\ncat /proc/$$/comm > %s/comm\n%s\n" % (d, d, program))
             tool.chmod(0o755)
             if fb:
                 (d / "fb0").touch()
             text = (start + middle + "\n" + stop).replace("/dev/fb0", str(d / "fb0"))
             text = text.replace("/usr/local/bin/techo5", str(tool)).replace("/run/boot-splash.out", str(d / "out"))
+            text = text.replace("/run/techo5/boot-mark", str(d / "boot-mark"))
             script = 'log() { echo "$*" >> %s/log; }\nBOOT_SPLASH=1\n%s' % (d, text)
             began = time.monotonic()
             subprocess.run(["sh", "-c", script], check=True, timeout=30)
@@ -353,7 +354,34 @@ class BootSplash(unittest.TestCase):
             pid = (d / "pid").read_text().strip() if (d / "pid").exists() else ""
             alive = bool(pid) and Path("/proc/%s" % pid).exists()
             log = (d / "log").read_text() if (d / "log").exists() else ""
+            if pid:  # the name t5_daemon_pid leaves out
+                self.assertEqual((d / "comm").read_text().strip(), "boot-mark")
             return took, pid, alive, log
+
+    def test_a_stuck_program_never_counts_as_the_daemon(self):
+        boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
+        self.assertEqual(boot.count("pid=$(t5_daemon_pid)"), 2)  # the slot's trial and the kernel's
+        func = re.search(r"^t5_daemon_pid\(\) \{\n.*?^\}\n", boot, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            procs = []
+            try:
+                for name in ("boot-mark", "techo5"):
+                    p = Path(d) / name
+                    p.write_text("#!/bin/sh\nsleep 20 & trap 'kill $!; exit' TERM; echo up; wait\n")
+                    p.chmod(0o755)
+                    procs.append(subprocess.Popen([str(p)], stdout=subprocess.PIPE))
+                    procs[-1].stdout.readline()
+                mark, daemon = (p.pid for p in procs)
+                for pids, want in (("%d" % mark, ""), ("%d %d" % (mark, daemon), str(daemon)),
+                                   ("%d %d" % (daemon, mark), str(daemon)), ("", "")):
+                    r = subprocess.run(["sh", "-c", 'pidof() { echo "%s"; }\n%st5_daemon_pid' % (pids, func)],
+                                       capture_output=True, text=True, timeout=10)
+                    self.assertEqual(r.stdout.strip(), want, pids)
+            finally:
+                for p in procs:
+                    p.terminate()
+                    p.wait()
+                    p.stdout.close()
 
     def test_a_running_program_is_killed_at_the_end(self):
         took, pid, alive, log = self.run_blocks("exec sleep 20", "sleep 1")
