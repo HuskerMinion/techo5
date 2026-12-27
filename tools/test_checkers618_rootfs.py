@@ -674,9 +674,12 @@ class CrownHold(HeldStart):
 
 
 class SharedBootScript(unittest.TestCase):
-    """boot.sh's three settings for a Show 5 on a mainline kernel run on both, and on no other board."""
+    """boot.sh's three settings for a Show 5 on a mainline kernel run on both; the 1st gen Show 8 has the cpufreq
+    one alone (its RCU stall panic is on the command line, pack.py), and no other board has any."""
 
-    BOARDS = {"cronos": True, "checkers": True, "rook": False, "crown": False, "athena": False, "biscuit": False}
+    ALL, NONE = (True, "10000", True, "1"), (False, "1000", False, "")
+    BOARDS = {"cronos": ALL, "checkers": ALL, "crown": (False, "10000", False, ""),
+              "rook": NONE, "athena": NONE, "biscuit": NONE}
 
     def run_blocks(self, board, cmdline="console=tty0 fps=6000", stalls=0):
         boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
@@ -708,10 +711,9 @@ class SharedBootScript(unittest.TestCase):
                     count.read_text().strip() if count.exists() else "")
 
     def test_each_board(self):
-        for board, is_show5 in self.BOARDS.items():
+        for board, want in self.BOARDS.items():
             with self.subTest(board):
-                self.assertEqual(self.run_blocks(board),
-                                 (True, "10000", True, "1") if is_show5 else (False, "1000", False, ""))
+                self.assertEqual(self.run_blocks(board), want)
 
     def test_the_stall_restart_stops_after_two_and_a_good_boot_clears_it(self):
         for board in ("cronos", "checkers"):

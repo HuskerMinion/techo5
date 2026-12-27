@@ -233,8 +233,9 @@ mkdir -p /dev/graphics
 # and kept sugov:0 at 13-15% of a core; at 10 ms, about 400-600 and 1.5-2.5%. The wake word's
 # per-frame time got shorter, and the camera stream kept its rate at 4 and 20 ms. Amazon's kernel has
 # neither the driver nor the governor. All measured on the 2nd gen; the 1st gen (checkers) has the same
-# SoC, driver and regulator, and has not been measured.
-if grep -qE 'amazon,(cronos|checkers)' /proc/device-tree/compatible 2>/dev/null &&
+# SoC, driver and regulator, and has not been measured. So has the 1st gen Show 8 (crown): at 1 ms, idle, about
+# 1 750 I2C interrupts a second and 5% of a core for sugov:0.
+if grep -qE 'amazon,(cronos|checkers|crown)' /proc/device-tree/compatible 2>/dev/null &&
 	[ "$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver 2>/dev/null)" = mtk-cpufreq ] &&
 	[ -w /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us ]; then
 	echo 10000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us ||
