@@ -55,13 +55,15 @@ func (s source) next(from time.Time) (time.Time, bool) {
 	if !s.once.IsZero() {
 		return s.once, !s.once.Before(from) && !s.skipped(s.once)
 	}
-	day := time.Date(from.Year(), from.Month(), from.Day(), s.hour, s.min, 0, 0, from.Location())
 	for d, days := 0, min(weekPerMark*(len(s.skips)+1)+1, nextDays); d <= days; d++ {
-		at := day.AddDate(0, 0, d)
+		// Each day from its own date: on the day the clocks go forward the time may not exist, and what
+		// time.Date makes of it there must not carry over to the days after. It can even be on the day
+		// before, so the weekday is the date's, not at's.
+		at := time.Date(from.Year(), from.Month(), from.Day()+d, s.hour, s.min, 0, 0, from.Location())
 		if at.Before(from) {
 			continue
 		}
-		if s.days != config.DaysOnce && s.days&(1<<at.Weekday()) == 0 {
+		if s.days != config.DaysOnce && s.days&(1<<((int(from.Weekday())+d)%7)) == 0 {
 			continue
 		}
 		if s.skipped(at) {

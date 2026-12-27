@@ -48,7 +48,7 @@ Every bigger change from September to December 2026, newest first. Each [release
   spot-v1.4.86, dot-v1.0.113). TECHO5 runs on the Echo 4th gen
   ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md)) and on the Echo Dot
   4th gen with clock ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md)),
-  both thanks to A-x-0. The 1st gen Lenovo Smart Clock has an installer, thanks to jegoforth
+  both thanks to A-x-0. The 1st gen Lenovo Smart Clock has an installer, thanks to SwayneManor
   ([guide](install-sparrow.md)). An add-on you allow can play WAV files you upload
   ([#962](https://github.com/HuskerMinion/techo5/issues/962), thanks Noursme). The Now Playing star shows and changes your Music Assistant favorites
   ([#1120](https://github.com/HuskerMinion/techo5/issues/1120), thanks jokerigno). With your own text-to-speech server, a reply starts playing while the rest is

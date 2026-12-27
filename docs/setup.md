@@ -1722,6 +1722,7 @@ timers keep their own **Ring volume**. The Spotify app's volume slider moves dow
 night volume turns it down, and during quiet hours it cannot turn the device up past the night volume.
 The Music Assistant volume slider cannot turn the device up past the night volume during quiet hours
 either, but it does not move when night volume turns the device down.
+A DLNA app cannot turn the device up past the night volume during quiet hours either.
 
 ### Voice volume and call volume
 

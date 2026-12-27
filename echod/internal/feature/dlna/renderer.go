@@ -870,7 +870,8 @@ func (r *renderer) positionLocked() time.Duration {
 	return max(p, 0)
 }
 
-// renderingControl is the volume: UPnP's 0 to 100 on the device's own steps.
+// renderingControl is the volume: UPnP's 0 to 100 on the device's own steps. A raise stops where night
+// volume says (media.CapRaise), and GetVolume says where that was.
 func renderingControl(name string, args map[string]string) ([]kv, error) {
 	switch name {
 	case "GetVolume":
@@ -880,7 +881,10 @@ func renderingControl(name string, args map[string]string) ([]kv, error) {
 		if err != nil || v < 0 || v > 100 {
 			return nil, errInvalidArgs
 		}
-		media.Get().Set((v*config.VolumeSteps + 50) / 100)
+		p := media.Get()
+		if step := p.CapRaise((v*config.VolumeSteps + 50) / 100); step != p.Volume() {
+			p.Set(step)
+		}
 		return nil, nil
 	case "GetMute":
 		return []kv{{"CurrentMute", "0"}}, nil
