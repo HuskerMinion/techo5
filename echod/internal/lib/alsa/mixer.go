@@ -322,6 +322,15 @@ func (m *Mixer) SetEnum(name, item string) error {
 	if err != nil {
 		return err
 	}
+	if c.Type == TypeBoolean {
+		switch strings.ToLower(strings.TrimSpace(item)) {
+		case "on", "1", "true":
+			return m.Set(c, 1)
+		case "off", "0", "false":
+			return m.Set(c, 0)
+		}
+		return fmt.Errorf("alsa: %q is boolean, not an enum", name)
+	}
 	if c.Type != TypeEnumerated {
 		return fmt.Errorf("alsa: %q is not an enumerated control", name)
 	}
