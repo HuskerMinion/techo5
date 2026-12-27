@@ -42,7 +42,9 @@ func newCommandMic() *commandMic {
 		return nil
 	}
 	c.who = "command"
-	return &commandMic{cancel: c, denoiser: denoise.NewStream(Rate), leveler: newLeveler(),
+	l := newLeveler()
+	l.second = true
+	return &commandMic{cancel: c, denoiser: denoise.NewStream(Rate), leveler: l,
 		listeners: map[int]*listener{}}
 }
 

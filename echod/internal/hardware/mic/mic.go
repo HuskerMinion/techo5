@@ -699,6 +699,13 @@ func (s *Source) DroppedBy(name string) uint64 {
 			n += l.dropped
 		}
 	}
+	if s.command != nil {
+		for _, l := range s.command.listeners {
+			if l.name == name {
+				n += l.dropped
+			}
+		}
+	}
 	return n
 }
 
