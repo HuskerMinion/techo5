@@ -294,6 +294,7 @@ store_ro() { sync; mount -o remount,ro / 2>/dev/null || crumb "store: remount ro
 if [ -n "$PENDING" ] && [ $MODE = store ]; then
 	if store_rw; then
 		if mkdir -p /lenovo/modules && cp $PENDING/modules/*.ko /lenovo/modules/ &&
+			{ [ ! -s $PENDING/modules/bt-set ] || cp $PENDING/modules/bt-set /lenovo/modules/; } &&
 			{ [ ! -s $PENDING/mic_init.bin ] || cp $PENDING/mic_init.bin /lenovo/; } &&
 			{ [ ! -s $PENDING/amp_init.bin ] || cp $PENDING/amp_hiz.bin $PENDING/amp_init.bin /lenovo/; } && sync; then
 			crumb "install: the unit's own files copied into /lenovo"

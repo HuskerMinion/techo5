@@ -6,8 +6,10 @@ controller, two microphones behind a TLV320 converter, a speaker behind a TAS580
 keys, a microphone switch and a camera. TECHO5 runs on it with the Show build (`layout.Ivy`) on Lenovo's
 own stock 4.4.95 kernel, which stays in `boot_a`.
 
-Status: brought up on one unit, by hand. There is no installer, and no release carries an image or a
-root filesystem for it, so it is not updated by itself.
+Status: runs on one unit with Lenovo's factory firmware. The installer
+([docs/install-ivy.md](../../../docs/install-ivy.md)) has put it there, brought Lenovo's system back and put it
+there again. The retail firmware has only been tried as copies on a computer, never on a display. No release
+carries an image or a root filesystem for it, so it is not updated by itself.
 
 Works: screen, touch, Wi-Fi, speaker, both microphones, wake words and echo cancellation, volume keys,
 microphone switch, camera with its shutter (Home Assistant's picture and the network stream), Bluetooth with a
@@ -29,22 +31,22 @@ A/B record and rescue, and all of that holds here with `board=ivy`. What differs
 
 ## The unit's own files
 
-`unit-files.sh <stock system_a> <outdir>` takes them from the unit's own partition as read before
-anything is written. They are Lenovo's: never in this repository, and never in a release.
+`unit-files.sh <stock system_a> <outdir> [<stock oem_a>]` takes them from the unit's own partitions as read
+before anything is written. They are Lenovo's: never in this repository, and never in a release.
 
 | File | From |
 | --- | --- |
 | `modules/wlan_drv_gen4_mt7668.ko` | the Wi-Fi driver, in stock `system_a` |
 | `modules/btmtksdio.ko` | its Bluetooth half, optional: without it there is no Bluetooth |
-| `mic_init.bin` | the factory test app in the same `system_a`, through `factory-tables.py` (43 register writes) |
-| `amp_hiz.bin`, `amp_init.bin` | the same app and script (28 and 1667 register writes) |
+| `mic_init.bin` | factory firmware: the factory test app in the same `system_a`, through `factory-tables.py` (43 register writes). Retail firmware: the OEM app on `oem_a`, through `oem-tables.py` (46) |
+| `amp_hiz.bin`, `amp_init.bin` | the same app and script (28 and 1667 register writes in both) |
+
+The two firmwares set the microphones' converter up differently: the factory one for 16-bit DSP frames, the
+retail one for 32-bit I2S, as on the Smart Clock. echod reads which from the table (`ivyMicBits` in
+`mic/ivy.go`). Only the factory one has been heard on a display. Each firmware's Wi-Fi and Bluetooth drivers fit
+only its own kernel.
 
 The Smart Clock's amplifier is wired differently, so its tables must not be used here.
-
-This is for a display with Lenovo's factory firmware, as the one it was brought up on has. The retail firmware
-has no factory test app: `unit-files.sh` stops and says so. Its tables are in another app, on `oem_a`, and set
-the microphones' converter to 32-bit samples, where TECHO5 so far opens the capture with 16
-(`mic/ivy.go`). Until both are handled, a retail display cannot be set up with these tools.
 
 The Wi-Fi firmware and `mixer_paths_0.xml` stay on `vendor_a`, mounted read-only as they are.
 
@@ -53,9 +55,15 @@ The Wi-Fi firmware and `mixer_paths_0.xml` stay on `vendor_a`, mounted read-only
 Lenovo's kernel has no Bluetooth stack, so it comes as modules, as on the Smart Clock, but built for this
 kernel: the clock's do not fit. `build-bt-modules.sh` builds `bluetooth.ko`, `hci_vhci.ko` and `rfcomm.ko` from
 CIP's 4.4 Bluetooth code, and fails unless every symbol has the version the unit's own kernel has.
-The retail firmware's kernel lacks a fix that the factory one has (CVE-2018-17182), which changed two structures
-and with them most symbols' versions, so each needs modules of its own and refuses the other's. This builds the
-factory one's, and fails for the other.
+
+The factory and the retail firmware have different kernels, with other versions for most symbols. Each needs a
+set of modules of its own and refuses the other's. Lenovo's published source is the factory kernel's. The
+retail one was built without the fix for CVE-2018-17182, so for it the script puts the one field that fix
+changed back. The script reads which kernel it builds for from the `boot_a` it is given, and puts the set in
+`build/ivy-bt-modules/factory` or `retail`. An image holds every set there is. The installer finds the one
+that fits, by the versions, and writes its name to `/lenovo/modules/bt-set`, which `device.conf` reads. The
+factory set runs on a display; the retail one has only been checked against the retail kernel's versions, and
+has never been loaded.
 
 ```
 build-bt-modules.sh <Kernel_image.tar.gz> <stock boot_a> unit
