@@ -2,14 +2,17 @@ package home
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -280,66 +283,244 @@ func immichPhotos(ctx context.Context, srv config.Immich, source string, fl immi
 	return photos, err
 }
 
-// immichPhotosWithDates is immichPhotos plus the taken date each listing entry carried, keyed by
-// photo id, so memories work for Immich without opening photos.
-func immichPhotosWithDates(ctx context.Context, srv config.Immich, source string, fl immichFilter, max int) ([]hass.Media, map[string]photoDate, error) {
+// immichQuery is a search for the photos of a source, ImmichAll or an album, as narrowed by fl.
+func immichQuery(ctx context.Context, srv config.Immich, source string, fl immichFilter) (map[string]any, error) {
 	// Timeline only, so archived photos stay out: Immich's search asks for no visibility of its own,
 	// and with none it answers with the archive as well as the timeline (what it leaves out is only
 	// what is locked).
 	query := map[string]any{"type": "IMAGE", "size": immichPage, "visibility": "timeline"}
 	if id, ok := strings.CutPrefix(source, ImmichAlbumPrefix); ok {
 		if !immichID.MatchString(id) {
-			return nil, nil, errors.New("immich: that is not an album")
+			return nil, errors.New("immich: that is not an album")
 		}
 		query["albumIds"] = []string{id}
 	} else if source != ImmichAll {
-		return nil, nil, errors.New("immich: that is not an Immich source")
+		return nil, errors.New("immich: that is not an Immich source")
 	}
 	if err := fl.ask(ctx, srv, query); err != nil {
+		return nil, err
+	}
+	return query, nil
+}
+
+// immichSearch asks for one page of a search, newest first, and is whether there is another.
+func immichSearch(ctx context.Context, srv config.Immich, query map[string]any) ([]immichAsset, bool, error) {
+	b, err := immichDo(ctx, srv, http.MethodPost, "/api/search/metadata", query, immichListMax)
+	if errors.Is(err, errImmichGone) {
+		return nil, false, fmt.Errorf("%w (an album since deleted?)", err)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var r struct {
+		Assets struct {
+			Items    []immichAsset `json:"items"`
+			NextPage *string       `json:"nextPage"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, false, errors.New("immich: the photo list was not what Immich sends")
+	}
+	return r.Assets.Items, r.Assets.NextPage != nil && *r.Assets.NextPage != "", nil
+}
+
+// immichList gathers photos for the slideshow, with the taken date each listing entry carried, keyed by
+// photo id, so memories work for Immich without opening photos.
+type immichList struct {
+	photos []hass.Media
+	dates  map[string]photoDate
+}
+
+func (l *immichList) add(a immichAsset) {
+	if a.Type != "IMAGE" || !immichID.MatchString(a.ID) {
+		return
+	}
+	id := immichAssetPrefix + a.ID
+	l.photos = append(l.photos, hass.Media{ID: id, Kind: "image/jpeg", CanPlay: true})
+	if d := a.takenDate(); d.HasDay() {
+		if l.dates == nil {
+			l.dates = map[string]photoDate{}
+		}
+		l.dates[id] = d
+	}
+}
+
+// immichPhotosWithDates is immichPhotos plus the taken dates (immichList).
+func immichPhotosWithDates(ctx context.Context, srv config.Immich, source string, fl immichFilter, max int) ([]hass.Media, map[string]photoDate, error) {
+	query, err := immichQuery(ctx, srv, source, fl)
+	if err != nil {
 		return nil, nil, err
 	}
-	var out []hass.Media
-	var dates map[string]photoDate
+	return immichListed(ctx, srv, query, max)
+}
+
+// immichListed is the photos a search (immichQuery) finds, newest first, up to max.
+func immichListed(ctx context.Context, srv config.Immich, search map[string]any, max int) ([]hass.Media, map[string]photoDate, error) {
+	query := maps.Clone(search)
+	var l immichList
 	// A page that adds nothing ends it, and so do pages enough for max and a few over: a server that
 	// kept saying there was another page of nothing would otherwise be asked until the gathering's time
 	// ran out.
 	pages := max/immichPage + 5
-	for page := 1; len(out) < max && page <= pages; page++ {
+	for page := 1; len(l.photos) < max && page <= pages; page++ {
 		query["page"] = page
-		b, err := immichDo(ctx, srv, http.MethodPost, "/api/search/metadata", query, immichListMax)
-		if errors.Is(err, errImmichGone) {
-			return nil, nil, fmt.Errorf("%w (an album since deleted?)", err)
-		}
+		items, more, err := immichSearch(ctx, srv, query)
 		if err != nil {
 			return nil, nil, err
 		}
-		var r struct {
-			Assets struct {
-				Items    []immichAsset `json:"items"`
-				NextPage *string       `json:"nextPage"`
-			} `json:"assets"`
-		}
-		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, nil, errors.New("immich: the photo list was not what Immich sends")
-		}
-		before := len(out)
-		for _, a := range r.Assets.Items {
-			if a.Type == "IMAGE" && immichID.MatchString(a.ID) && len(out) < max {
-				id := immichAssetPrefix + a.ID
-				out = append(out, hass.Media{ID: id, Kind: "image/jpeg", CanPlay: true})
-				if d := a.takenDate(); d.HasDay() {
-					if dates == nil {
-						dates = map[string]photoDate{}
-					}
-					dates[id] = d
-				}
+		before := len(l.photos)
+		for _, a := range items {
+			if len(l.photos) < max {
+				l.add(a)
 			}
 		}
-		if r.Assets.NextPage == nil || *r.Assets.NextPage == "" || len(r.Assets.Items) == 0 || len(out) == before {
+		if !more || len(l.photos) == before {
 			break
 		}
 	}
-	return out, dates, nil
+	return l.photos, l.dates, nil
+}
+
+// immichMoreThan is whether a search finds more than max photos: whether there is one after the first max.
+func immichMoreThan(ctx context.Context, srv config.Immich, search map[string]any, max int) (bool, error) {
+	query := maps.Clone(search)
+	query["size"], query["page"] = 1, max+1
+	items, _, err := immichSearch(ctx, srv, query)
+	return len(items) > 0, err
+}
+
+// immichRandom is up to max photos picked by Immich from the whole library, newest first as a listing is.
+// Listing it instead would stop at the newest max and never reach the older years (#1285). The picks of two
+// requests can overlap, so it is somewhat fewer than max. Only for a search of ImmichAll: older servers' random
+// search knows no albums, and would pick from everything.
+func immichRandom(ctx context.Context, srv config.Immich, search map[string]any, max int) ([]hass.Media, map[string]photoDate, error) {
+	query := maps.Clone(search)
+	var l immichList
+	for asked := 0; asked < max; asked += immichPage {
+		query["size"] = min(immichPage, max-asked)
+		b, err := immichDo(ctx, srv, http.MethodPost, "/api/search/random", query, immichListMax)
+		if err != nil {
+			return nil, nil, err
+		}
+		var items []immichAsset
+		if err := json.Unmarshal(b, &items); err != nil {
+			return nil, nil, errors.New("immich: the random photos were not what Immich sends")
+		}
+		if len(items) == 0 {
+			break
+		}
+		for _, a := range items {
+			l.add(a)
+		}
+	}
+	// Sorted twice rather than kept apart by a map of its own, to save the memory: some screens have 512 MB.
+	slices.SortFunc(l.photos, func(a, b hass.Media) int { return cmp.Compare(a.ID, b.ID) })
+	l.photos = slices.CompactFunc(l.photos, func(a, b hass.Media) bool { return a.ID == b.ID })
+	slices.SortStableFunc(l.photos, func(a, b hass.Media) int {
+		d, e := l.dates[a.ID], l.dates[b.ID]
+		return cmp.Or(cmp.Compare(e.Year, d.Year), cmp.Compare(e.Month, d.Month), cmp.Compare(e.Day, d.Day))
+	})
+	return l.photos, l.dates, nil
+}
+
+const (
+	// immichYears bounds how many earlier years one look asks for, and immichYearPages how many pages of
+	// one year's days.
+	immichYears     = 100
+	immichYearPages = 3
+	// immichYearMost is how many photos of one year's days are kept, the ones nearest the day. It is a year's
+	// and not a total, so that a holiday with thousands of photos never costs the years before it.
+	immichYearMost = 60
+)
+
+// immichOnThisDay lists the photos a search finds around today's date in earlier years, a year at a time: for a
+// library larger than the slideshow's list, which holds only some of them. selectMemories picks the days; a
+// day more is asked for at each end, since a photo's own clock can be a day away from this device's.
+//
+// Immich's own memories (/api/memories) would need another permission on the key, and know neither the
+// slideshow's filter nor the days around today.
+func immichOnThisDay(ctx context.Context, srv config.Immich, search map[string]any, today time.Time) ([]hass.Media, map[string]photoDate, error) {
+	// The filter's own days, which a year's are kept within: moments in one format, so they sort as text.
+	after, _ := search["takenAfter"].(string)
+	before, _ := search["takenBefore"].(string)
+	query := maps.Clone(search)
+	var l immichList
+	year := today.Year() - 1
+	for range immichYears {
+		day := time.Date(year, today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
+		from := day.AddDate(0, 0, -memoryWindowDays-1).UTC().Format(immichTime)
+		to := day.AddDate(0, 0, memoryWindowDays+2).UTC().Format(immichTime)
+		if after != "" && to < after {
+			break
+		}
+		// until is where to look for the next older photo when this year has none.
+		until := from
+		had := len(l.photos)
+		if before != "" && before < from {
+			until = before // the filter ends before this year's days
+		} else {
+			near, err := immichDays(ctx, srv, query, day, max(from, after), min(to, cmp.Or(before, to)))
+			if err != nil {
+				return l.photos, l.dates, err
+			}
+			for _, a := range near {
+				l.add(a)
+			}
+		}
+		year--
+		if len(l.photos) > had {
+			continue
+		}
+		// Nothing that year: the newest photo before it says which year to look at next, or that there is none.
+		if after != "" && until < after {
+			break
+		}
+		delete(query, "takenAfter")
+		if after != "" {
+			query["takenAfter"] = after
+		}
+		query["takenBefore"], query["size"], query["page"] = until, 1, 1
+		items, _, err := immichSearch(ctx, srv, query)
+		if err != nil {
+			return l.photos, l.dates, err
+		}
+		if len(items) == 0 {
+			break
+		}
+		// A year later than the photo's: days at the turn of the year belong to the year they are near.
+		if d := items[0].takenDate(); d.HasDay() {
+			year = min(year, d.Year+1)
+		}
+	}
+	return l.photos, l.dates, nil
+}
+
+// immichDays is the photos query finds from from to to, the immichYearMost taken nearest day.
+func immichDays(ctx context.Context, srv config.Immich, query map[string]any, day time.Time, from, to string) ([]immichAsset, error) {
+	query["takenAfter"], query["takenBefore"], query["size"] = from, to, immichPage
+	away := func(a immichAsset) time.Duration {
+		d := a.takenDate()
+		return time.Date(d.Year, time.Month(d.Month), d.Day, 0, 0, 0, 0, day.Location()).Sub(day).Abs()
+	}
+	var near []immichAsset
+	for page := 1; page <= immichYearPages; page++ {
+		query["page"] = page
+		items, more, err := immichSearch(ctx, srv, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range items {
+			if a.takenDate().HasDay() {
+				near = append(near, a)
+			}
+		}
+		slices.SortStableFunc(near, func(a, b immichAsset) int { return cmp.Compare(away(a), away(b)) })
+		near = slices.Clip(near[:min(len(near), immichYearMost)])
+		if !more || len(items) == 0 {
+			break
+		}
+	}
+	return near, nil
 }
 
 // immichTaken is when and where a photo was taken, as Immich has it: when as the clock there said it,

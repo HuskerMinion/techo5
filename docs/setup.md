@@ -377,6 +377,10 @@ new list is ready. Otherwise the device reads the list again every hour. Larger 
 20,000 photos) are sampled uniformly across all configured sources so every part of the library
 shows up.
 
+For **The whole library** on an Immich server with more than 20,000 photos, Immich picks the photos at
+random, a new pick every hour. An album that large shows its newest 20,000. **On this day** asks Immich
+for these days in every earlier year, so it finds them all in both.
+
 ## 3. Weather
 
 With access set up (step 1), the clock shows Home Assistant's own forecast for your home with no
