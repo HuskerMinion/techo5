@@ -527,6 +527,37 @@ adb shell "sync; echo 3 > /proc/sys/vm/drop_caches; sha256sum /tmp/boot.img /dev
 The two sums must be the same. If they are not, don't restart: run the last two commands again. Then go on
 with step 4 above.
 
+## The 1st gen Show 8 on Linux 6.18
+
+A 1st gen Show 8 (`crown`) running TECHO5 on 4.9 can move to TECHO5's own Linux 6.18 kernel with
+`tools/install-crown618.py`. It's optional, and it comes with v1.6.90 or later. The 4.9 system stays on the
+Show beside 6.18, so you can go back.
+
+Turn on SSH first, with your key. Send your key from Home Assistant with the
+[ssh_keys action](actions.md#set-the-ssh-authorized-keys) and turn on the SSH switch. The installer's own
+`--ssh-key` takes the private key.
+
+Do a dry run first. It checks the Show and writes nothing:
+
+```
+python3 tools/install-crown618.py --host <address> --ssh-key ~/.ssh/<your key> --dry-run
+```
+
+Then run it without `--dry-run`. It keeps the Show's own 4.9 boot image on your computer, in
+`backups/<serial>/`, and on the Show. Keep that folder.
+
+6.18 has run on one 1st gen Show 8. These Shows don't all have the same screen glass and board revision, so the
+dry run may say **Built, not tested** for yours. That means 6.18 has what the part needs, but nobody has run it.
+To go on, type `UNTESTED` when the installer asks, or pass `--untested-parts` in a script.
+[If your hardware isn't supported yet](#if-your-hardware-isnt-supported-yet) explains the results. If you try
+one, please tell us how it went.
+
+| To go | Do this |
+| --- | --- |
+| Back to 4.9, from 6.18 | On the Show: `techo5 tools kernel restore --to-4.9` |
+| To 6.18 again | Run the installer again. `restore --to-6.18` is for the 2nd gen Show 5 only. The installer asks you to type `CHOOSE-6.18`, or takes `--choose-618` in a script. If it prints a `--finish-choice` command, run that once the Show is on 6.18. |
+| Back during the install, while 4.9 still answers | `python3 tools/install-crown618.py --host <address> --ssh-key ~/.ssh/<your key> --abort` |
+
 <a id="crown-618-rescue"></a>
 ### If 6.18 does not start on a 1st gen Show 8 (rescue)
 
