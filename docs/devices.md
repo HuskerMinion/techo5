@@ -59,7 +59,7 @@ All Linux Echo, Skylight, and ThinkSmart builds run a 32-bit ARM (`GOARCH=arm GO
 
 Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not confirmed in sources. Where behavior varies inside a column, the exception is noted in the cell. In the Smart Clock column, the screen, voice, wake words, echo cancellation, Wi-Fi and a phone playing over Bluetooth have been tried on units; the other `✓` cells are what its build (the Show's) includes.
 
-The Echo 4th gen (`laser`) has no column of its own. It runs the Dot 4's build, with these differences: a phone playing over Bluetooth, the 3.5 mm jack and an AUX line in work since dot-v1.0.117 (tried on one unit); playing to a Bluetooth speaker and the Bluetooth proxy are untried; no wake word direction; and it alone has the [Zigbee and Thread radio](zigbee-thread.md), off by default.
+The Echo 4th gen (`laser`) has no column of its own. Its own build is based on the Dot 4's, with these differences: a phone playing over Bluetooth, the 3.5 mm jack and an AUX line in work since dot-v1.0.117 (tried on one unit); playing to a Bluetooth speaker and the Bluetooth proxy are untried; no wake word direction; and it alone has the [Zigbee and Thread radio](zigbee-thread.md), off by default.
 
 | Feature | Show 5 (1st/2nd) & Show 8 1st | Show 8 2nd (`athena`) | Skylight 15 (`skylight`) | ThinkSmart View (`thinksmart`) | Smart Clock (`sparrow`) | Echo Spot (`rook`) | Dot 2 / Echo 2 (`biscuit`, `radar`) | Dot 3 / Input (`donut`, `cupcake`) | Dot 4 / Dot 5 (`brownie`, `cannoli`) | Panel (`panel`) | Code gate |
 |---|---|---|---|---|---|---|---|---|---|---|---|
