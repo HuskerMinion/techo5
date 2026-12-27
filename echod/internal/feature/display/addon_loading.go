@@ -35,7 +35,7 @@ func showLoading(show func(*image.RGBA) error, size image.Point) {
 	for began := time.Now(); ; {
 		at := time.Now()
 		frame(at.Sub(began))
-		if show(dst) != nil || !loadingMoves || at.Sub(began) >= loadingFor {
+		if show(dst) != nil || at.Sub(began) >= loadingFor {
 			return
 		}
 		time.Sleep(max(loadingEvery-time.Since(at), loadingEvery/4))
