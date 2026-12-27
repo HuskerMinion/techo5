@@ -656,7 +656,8 @@ class Crown(CheckersBuild):
             mine, theirs = ((LINUX / b / f).read_text() for b in ("crown618", "checkers618"))
             self.assertNotIn("checkers", mine)
             code = lambda s: [ln for ln in s.splitlines() if ln and not ln.startswith("#")]
-            self.assertEqual(code(mine), [ln.replace("checkers", "crown").replace("Show 5 1st gen", "Show 8 1st gen")
+            # The Wi-Fi guard is the Show 8's alone: its kernel has patch 0080 (test_boot_layer.py, WifiGuard).
+            self.assertEqual([ln for ln in code(mine) if ln != "WIFI_GUARD=1"], [ln.replace("checkers", "crown").replace("Show 5 1st gen", "Show 8 1st gen")
                                           for ln in code(theirs)])
         self.assertTrue(os.access(LINUX / "crown618/build-rootfs.sh", os.X_OK))
         self.assertIn("SL_ROOTFS_KEY=arm-crown618", (LINUX / "mt8163/kernel/sysinit/sysinit-lib.sh").read_text())

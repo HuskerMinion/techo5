@@ -411,7 +411,7 @@ t5_busy() {
 	grep -qxE 'ring|soon' /run/techo5/busy
 }
 
-# --- Wi-Fi guard: the keeper's 15 minutes, kept apart from it (boards t5_wifi_reset runs on). A chip
+# --- Wi-Fi guard: the keeper's 15 minutes, kept apart from it (WIFI_GUARD, device.conf). A chip
 # reset can stick in the kernel, where nothing ends the process that waits, and the keeper's own restart is
 # in that process's loop. So the keeper (and the boot's own join below) leaves the uptime in keeper-beat,
 # and this restarts a unit whose beat is 15 minutes old, under the keeper's rules. It reads files in /run,

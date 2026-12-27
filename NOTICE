@@ -407,6 +407,14 @@ Linux kernel for the Echo Show 5 1st gen on 6.18, tools/linux/mt8163/kernel
   The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
   shipped: each unit's own are used.
 
+Linux kernel for the Echo Show 8 1st gen on 6.18, tools/linux/mt8163/kernel
+  The same patches, device trees and configuration as the Show 5 2nd gen's above, built for this board
+  (BOARD=crown), under the same licenses, with the same mt76x8_wlan.ko Wi-Fi driver. A release that
+  carries it ships the kernel as techo5-boot-crown618-<version>.img and in the 6.18 root filesystem
+  (usr/share/techo5/kernel/boot-crown.img), and publishes its source and the Wi-Fi module's with it.
+  The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
+  shipped: each unit's own are used.
+
 Bluetooth modules for the Lenovo Smart Clock, tools/linux/sparrow/bt-modules
   compat-4.4.95.h is taken word for word from the CIP 4.4 kernel, and vmacache-seqnum-64bit.patch changes
   Linux: both GPL-2.0. stock-symvers.txt lists the symbols of the clock's own kernel. No release ships the

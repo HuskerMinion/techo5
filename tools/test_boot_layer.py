@@ -13,6 +13,7 @@ The A/B record is checked here with Python's own decoding (struct, zlib.crc32), 
 """
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -1485,7 +1486,7 @@ class WifiGuard(unittest.TestCase):
         printf 'network={\n}\n' > /t/wpa_supplicant.conf
         mkfifo /t/drv/unbind; : > /t/drv/bind
         LOGDIR=/t; T5_RUN=/run/techo5
-        WIFI_SDIO_HOST=/t/drv/11250000.mmc; WIFI_MODULE=/t/mt76x8_wlan.ko
+        WIFI_GUARD=1; WIFI_SDIO_HOST=/t/drv/11250000.mmc; WIFI_MODULE=/t/mt76x8_wlan.ko
         . /src/techo5-lib.sh
         log() { echo "$*" >> /t/log; }
         reboot() { echo "reboot $* at $(now)" >> /t/reboots; exit 0; }
@@ -1537,6 +1538,13 @@ class WifiGuard(unittest.TestCase):
         """)
         self.assertEqual(out, 'reboot -n -f at 1900\nrecovery\n')
 
+    def test_only_a_kernel_whose_watchdog_ends_a_hung_restart(self):
+        have = [b for b in sorted(os.listdir(LINUX))
+                if os.path.exists(os.path.join(LINUX, b, 'overlay', 'etc', 'techo5', 'device.conf'))
+                and re.search(r'^WIFI_GUARD=1$', open(os.path.join(LINUX, b, 'overlay', 'etc', 'techo5', 'device.conf'),
+                                                      encoding='utf-8').read(), re.M)]
+        self.assertEqual(have, ['crown618'])  # another only once its released kernel has patch 0080
+
     def guard(self, setup, beat='echo 1000 > /run/techo5/keeper-beat'):
         return self.run_it(r"""
             %s
@@ -1585,7 +1593,7 @@ class WifiGuard(unittest.TestCase):
             self.assertEqual(self.guard(':', beat=beat + ' > /run/techo5/keeper-beat'), '', beat)
         self.assertEqual(self.guard('sleep() { t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
                                     'echo "$t.0 0.0" > /t/proc/uptime; echo $t > /run/techo5/keeper-beat; }'), '')
-        for other in ('WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin'):
+        for other in ('WIFI_GUARD=', 'WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin'):
             self.assertEqual(self.guard(other), '', other)
 
     def test_the_boots_own_join_is_covered(self):
