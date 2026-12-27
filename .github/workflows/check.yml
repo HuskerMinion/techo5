@@ -76,3 +76,6 @@ jobs:
 
       - name: Lenovo Smart Display 7 store tools tests
         run: python3 tools/test_ivy.py
+
+      - name: Lenovo Smart Display 8 installer tests
+        run: python3 tools/test_install_amber.py
