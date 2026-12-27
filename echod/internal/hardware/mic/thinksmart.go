@@ -45,7 +45,10 @@ var thinkSmartKernel = athenaKernel{
 }
 
 func init() {
-	if layout.ThinkSmart() {
+	switch {
+	case layout.Amber():
+		boardKernel = &amberMainlineKernel
+	case layout.ThinkSmartKernel():
 		boardKernel = &thinkSmartKernel
 	}
 }
