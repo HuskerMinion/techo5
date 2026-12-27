@@ -191,14 +191,16 @@ func (d *Device) Waiting() func(*image.RGBA) error {
 			}
 			d.pageOnShow()
 		}
-		if err := d.present(img); err != nil {
-			return errors.Join(ErrPanelTaken, err)
-		}
-		if d.pages <= 1 && d.f != nil { // present does not pan a single page, and only a pan is refused
+		err := d.present(img)
+		if err == nil && d.pages <= 1 && d.f != nil {
+			// Some boards' present does not pan a single page, and only a pan is refused.
 			v := d.v
-			if err := ioctl(d.f.Fd(), fbioPanDisplay, unsafe.Pointer(&v)); err != nil {
-				return errors.Join(ErrPanelTaken, err)
-			}
+			v.Xoffset, v.Yoffset = 0, 0
+			err = ioctl(d.f.Fd(), fbioPanDisplay, unsafe.Pointer(&v))
+		}
+		if err != nil {
+			d.shadow = nil // the pages' copies are megabytes the add-on can use; Reclaim starts afresh
+			return errors.Join(ErrPanelTaken, err)
 		}
 		return nil
 	}
@@ -386,6 +388,7 @@ func (d *Device) SuspendForVideo() error {
 		return err
 	}
 	d.videoSuspended = true
+	d.yields++ // no frame of Waiting's after this, however soon the add-on is back
 	slog.Info("screen: suspended add-on panel for hardware video")
 	return nil
 }

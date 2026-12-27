@@ -7,7 +7,10 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // yieldTo gives a fresh in-memory panel to an add-on, with a DRM panel or a framebuffer alone.
@@ -91,5 +94,36 @@ func TestWaiting(t *testing.T) {
 	}
 	if d.Waiting() != nil {
 		t.Error("a waiting picture with no add-on on the panel")
+	}
+}
+
+// TECHO5 can go away while an add-on is starting up: Close waits for the frame under way, and none after it
+// touches the memory it let go of.
+func TestWaitingWhileClosing(t *testing.T) {
+	for range 20 {
+		d := yieldTo(t, true)
+		mem, err := unix.Mmap(-1, 0, len(d.mem), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED|unix.MAP_ANON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.mem = mem
+		show, img := d.Waiting(), gray(d.canvas.Rect.Size())
+		started := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			first := sync.OnceFunc(func() { close(started) })
+			for show(img) == nil {
+				first()
+			}
+			first()
+		})
+		<-started
+		if err := d.Close(); err != nil {
+			t.Error(err)
+		}
+		wg.Wait()
+		if err := show(img); !errors.Is(err, ErrPanelTaken) {
+			t.Errorf("a frame after Close: %v", err)
+		}
 	}
 }
