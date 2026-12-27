@@ -520,6 +520,10 @@ is optional: the build stops if a helper, a module or the wake word models are m
 `release.ps1` as `-Checkers618Rootfs`, `-Checkers618Boot`, `-Checkers618Source` and `-Checkers618WifiSource`. They get the
 same checks as the 2nd gen's and the same names, with `checkers618` for `cronos618`.
 
+The Show 8 1st gen on Linux 6.18 (crown) is the same again: `BOARD=crown`, `boot-crown.img`,
+`rootfs-modules-crown.tar.gz` and `tools/linux/crown618/build-rootfs.sh`, with update key `arm-crown618`. Its four files are
+`-Crown618Rootfs`, `-Crown618Boot`, `-Crown618Source` and `-Crown618WifiSource`.
+
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each
 goes on the same release under its own name, `-Boot` for the 2nd gen Show 5, `-CheckersBoot` for the

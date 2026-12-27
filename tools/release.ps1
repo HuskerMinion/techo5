@@ -75,6 +75,13 @@ param(
     [string]$Checkers618Boot = '',
     [string]$Checkers618Source = '',
     [string]$Checkers618WifiSource = '',
+    # And for the Echo Show 8 1st gen (crown) on 6.18: tools/linux/crown618/build-rootfs.sh's tarball (T5_BOARD=crown618,
+    # keyed arm-crown618, carrying boot-crown.img), and boot-crown.img, the kernel source and
+    # mt76x8_wlan-crown-source.tar.xz of one build.sh run with BOARD=crown.
+    [string]$Crown618Rootfs = '',
+    [string]$Crown618Boot = '',
+    [string]$Crown618Source = '',
+    [string]$Crown618WifiSource = '',
     # The Skylight Calendar 15 rootfs tarball: deploy-rootfs.sh --out with
     # DEVICE_OVERLAY=tools/linux/skylight/overlay EXTRA_PACKAGES=busybox-extras KERNEL_IMAGE=<-SkylightBoot>.
     # The Show's binary on a rootfs of its own, keyed arm-skylight in the manifest and published as
@@ -189,7 +196,7 @@ if (($PrebuiltArm -and -not $PrebuiltArmDot) -or ($PrebuiltArmDot -and -not $Pre
 if (($AthenaImage -and -not $AthenaBoot) -or ($AthenaBoot -and -not $AthenaImage)) {
     throw "AthenaImage and AthenaBoot must be given together: install-athena.py needs both from one release"
 }
-# A Show 5 on 6.18 ships whole or not at all: its rootfs carries the boot image's kernel and modules, and a kernel
+# A Show on 6.18 ships whole or not at all: its rootfs carries the boot image's kernel and modules, and a kernel
 # is published only with its source (the GPL). Fpga is the mic program each unit's own 4.9 kernel holds, which no
 # release may carry (tools/linux/mt8163/kernel/extract_fpga.py KNOWN).
 $show618 = @(
@@ -198,7 +205,10 @@ $show618 = @(
         Fpga = 'i2s_to_spi_4ch_v208.bin'; FpgaSize = 30962; FpgaSha = '0c07cb13b0656a326edc8023511903c7a7111ca013c94e9594057081afd6408b' },
     [pscustomobject]@{ Dev = 'checkers'; Opt = 'Checkers618'; Rootfs = $Checkers618Rootfs; Boot = $Checkers618Boot
         Source = $Checkers618Source; WifiSource = $Checkers618WifiSource; SourceName = ''; RootfsNamed = ''
-        Fpga = 'i2s_to_spi_4ch_v193.bin'; FpgaSize = 30961; FpgaSha = 'd0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145' }
+        Fpga = 'i2s_to_spi_4ch_v193.bin'; FpgaSize = 30961; FpgaSha = 'd0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145' },
+    [pscustomobject]@{ Dev = 'crown'; Opt = 'Crown618'; Rootfs = $Crown618Rootfs; Boot = $Crown618Boot
+        Source = $Crown618Source; WifiSource = $Crown618WifiSource; SourceName = ''; RootfsNamed = ''
+        Fpga = 'i2s_to_spi_6ch_v183.bin'; FpgaSize = 30964; FpgaSha = '58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8' }
 )
 foreach ($b6 in $show618) {
     if (@(@($b6.Rootfs, $b6.Boot, $b6.Source, $b6.WifiSource) | Where-Object { $_ }).Count -notin 0, 4) {
@@ -208,12 +218,12 @@ foreach ($b6 in $show618) {
 $show618 = @($show618 | Where-Object { $_.Rootfs })
 # A root filesystem must not carry LineageOS's vendor tree: it is Amazon's and the chip makers', not ours to
 # publish. Each unit mounts its own (tools/linux/rootfs/etc/techo5/boot.sh).
-foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) {
+foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ }) {
     if (& tar -tzf $t | Where-Object { $_ -match '^(\./)?vendor/.' } | Select-Object -First 1) { throw "$t carries a vendor tree; build it without VENDOR_TGZ" }
     # Nor a development kernel's modules and firmware (mkrootfs.sh's inputs/kernel.tar.gz): a released
     # rootfs has no lib/modules, and lib/firmware holds only wireless-regdb's regulatory database, which
     # the mainline kernels read from there.
-    if ($t -in @($Cronos618Rootfs, $Checkers618Rootfs)) {
+    if ($t -in @($Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs)) {
         # Its kernel's modules are its own (checked below against the boot image's build); lib/firmware is held to
         # the regulatory database as everywhere else.
         if (& tar -tzf $t | Where-Object { $_ -match '^(\./)?lib/firmware/.' -and $_ -notmatch '^(\./)?lib/firmware/regulatory\.db(\.p7s)?$' } | Select-Object -First 1) { throw "$t carries firmware besides the regulatory database" }
@@ -226,14 +236,14 @@ foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cr
 # kernel update (usr/share/techo5/kernel/), would be offered to all of them.
 if ($Rootfs) {
     $board = @(& tar -xzOf $Rootfs ./etc/techo5/device.conf 2>$null) -match '^T5_BOARD=' | Select-Object -Last 1
-    if ($board) { throw "$Rootfs is a board's own rootfs (device.conf: '$board'), not the Shows': pass it as -AthenaRootfs, -SkylightRootfs, -ThinkSmartRootfs, -Cronos618Rootfs or -Checkers618Rootfs" }
+    if ($board) { throw "$Rootfs is a board's own rootfs (device.conf: '$board'), not the Shows': pass it as -AthenaRootfs, -SkylightRootfs, -ThinkSmartRootfs, -Cronos618Rootfs, -Checkers618Rootfs or -Crown618Rootfs" }
     if (& tar -tzf $Rootfs | Where-Object { $_ -match '^(\./)?usr/share/techo5/kernel/.' } | Select-Object -First 1) {
         throw "$Rootfs carries a kernel (usr/share/techo5/kernel/), which the Shows' rootfs never does: build it without KERNEL_IMAGE"
     }
 }
 # The Skylight and the ThinkSmart View run the Shows' binary: their rootfs must carry the same one as the
 # Shows' in this release.
-foreach ($own in @($SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ -and $Rootfs }) {
+foreach ($own in @($SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ -and $Rootfs }) {
     $cmp = Join-Path ([System.IO.Path]::GetTempPath()) "techo5-release-$PID"
     try {
         $sums = foreach ($t in @($Rootfs, $own)) {
@@ -272,7 +282,7 @@ if ($ffWants.Count) {
             $ff32[$t] = (Get-FileHash -Algorithm SHA256 (Join-Path $d 'usr/local/bin/techo5-ffmpeg')).Hash
             $has64 = $names -contains 'usr/local/bin/techo5-ffmpeg64'
             if ($want64 -and -not $has64) { throw "$t has no usr/local/bin/techo5-ffmpeg64: build bin/techo5-ffmpeg-arm64 (tools/linux/build-ffmpeg-arm64.sh) before deploy-rootfs.sh" }
-            if (-not $want64 -and $has64) { throw "$t carries usr/local/bin/techo5-ffmpeg64, which only the rootfs of athena, the Skylight, the ThinkSmart View and the Show 5 on 6.18 do" }
+            if (-not $want64 -and $has64) { throw "$t carries usr/local/bin/techo5-ffmpeg64, which only the rootfs of athena, the Skylight, the ThinkSmart View and the Shows on 6.18 do" }
             if (-not $want64) { continue }
             & tar -xzf $t -C $d ./usr/local/bin/techo5-ffmpeg64
             if ($LASTEXITCODE -ne 0) { throw "${t}: usr/local/bin/techo5-ffmpeg64 could not be read" }
@@ -337,7 +347,7 @@ if ($AthenaRootfs) {
         throw "$AthenaRootfs carries the JPEG decoder without libjpeg-turbo's licenses (usr/share/licenses/libjpeg-turbo)"
     }
 }
-# Each Show 5 on 6.18 (tools/linux/cronos618, checkers618): its own board, key and kernel, with athena's GPU helper
+# Each Show on 6.18 (tools/linux/cronos618, checkers618, crown618): its own board, key and kernel, with athena's GPU helper
 # over plain Mesa (panfrost) and the 64-bit ffmpeg, but no JPEG decoder; and never the mic FPGA program.
 foreach ($b6 in $show618) {
     $dev6, $opt6 = $b6.Dev, $b6.Opt
@@ -409,7 +419,8 @@ $gpuRootfs = @(
     [pscustomobject]@{ Path = $AthenaRootfs; Kbase = $false },
     [pscustomobject]@{ Path = $SkylightRootfs; Kbase = $false },
     [pscustomobject]@{ Path = $Cronos618Rootfs; Kbase = $false },
-    [pscustomobject]@{ Path = $Checkers618Rootfs; Kbase = $false }
+    [pscustomobject]@{ Path = $Checkers618Rootfs; Kbase = $false },
+    [pscustomobject]@{ Path = $Crown618Rootfs; Kbase = $false }
 ) | Where-Object { $_.Path }
 foreach ($pair in $gpuRootfs) {
     $t, $wantKbase = $pair.Path, $pair.Kbase
@@ -446,7 +457,7 @@ if ($AthenaKernelSource -and -not $AthenaBoot) { throw "-AthenaKernelSource goes
 foreach ($b6 in $show618) {
     $dev6, $opt6 = $b6.Dev, $b6.Opt
     $rootfs6, $boot6, $source6, $wifi6 = $b6.Rootfs, $b6.Boot, $b6.Source, $b6.WifiSource
-    # The Show 5's 6.18 kernel is build.sh's BOARD=cronos or checkers: its hardening baseline is the LLVM one or the GCC one.
+    # A Show's 6.18 kernel is build.sh's BOARD=cronos, checkers or crown: its hardening baseline is the LLVM one or the GCC one.
     $kdir = Join-Path $PSScriptRoot 'linux/mt8163/kernel'
     $chk = @((Join-Path $kdir 'check-source.py'))
     $cfg = Join-Path (Split-Path -Parent (Resolve-Path $boot6)) 'kernel.config'
@@ -529,7 +540,7 @@ foreach ($b6 in $show618) { Test-Image $b6.Rootfs -NoFile @($b6.Fpga) }
 # Every Show rootfs carries the echo canceller and Spotify Connect: deploy-rootfs.sh copies them only when
 # bin/ has them, so a worktree without the prebuilts copied in would ship without either. And Tailscale,
 # which deploy-rootfs.sh requires, checked here too with its license; and AirPlay 2 (its receiver and nqptp).
-foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) {
+foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ }) {
     $names = @(& tar -tzf $t) -replace '^\./', ''
     foreach ($b in 'techo5-aec', 'techo5-librespot', 'techo5-shairport-sync', 'techo5-nqptp') {
         if ($names -notcontains "usr/local/bin/$b") { throw "$t has no usr/local/bin/${b}: copy bin/$b-arm into bin/ before building" }
@@ -550,10 +561,10 @@ function Test-TailscalePin([string[]]$Binary = @()) {
     python -I @a | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) { throw 'the Tailscale in this release is behind, or could not be checked (check-tailscale-pin.py): bump tools/linux/build-tailscaled.sh and rebuild, or pass -AllowStaleTailscale' }
 }
-if (@($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) { Test-TailscalePin }
+if (@($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ }) { Test-TailscalePin }
 # And the same build of each of these in every image, as with ffmpeg64.
 foreach ($b in 'tailscaled', 'techo5-shairport-sync', 'techo5-nqptp') {
-    $sums = @(foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs) | Where-Object { $_ }) {
+    $sums = @(foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ }) {
         $d = Join-Path ([System.IO.Path]::GetTempPath()) ("techo5-bin-" + [guid]::NewGuid())
         New-Item -ItemType Directory $d | Out-Null
         try {
