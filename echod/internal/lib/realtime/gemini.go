@@ -151,11 +151,20 @@ func (g *gemini) note(text string) []any {
 
 // hear keeps a piece of what was heard. Gemini sends the words as they are made out, a few letters at a
 // time ("Ho", "w", " are"), and can go on after its answer has begun: they are said as one Heard at the
-// end of the turn (flush), so nothing takes a piece for the whole question.
+// end of the turn (flush), so nothing takes a piece for the whole question. Until then the answer's audio
+// brings what there is of them (soFar).
 func (g *gemini) hear(s string) {
 	if g.heard != nil {
 		g.heard.WriteString(s)
 	}
+}
+
+// soFar is what was heard so far.
+func (g *gemini) soFar() string {
+	if g.heard == nil {
+		return ""
+	}
+	return strings.TrimSpace(g.heard.String())
 }
 
 // flush says what was heard so far, if anything, as one Heard.
@@ -219,7 +228,7 @@ func (g *gemini) read(msg []byte, emit func(Event)) {
 				}
 				if pcm := pcmFrom(p.InlineData.Data); len(pcm) > 0 {
 					g.called = false
-					emit(Event{Kind: Audio, PCM: pcm, Rate: rateOf(p.InlineData.MimeType)})
+					emit(Event{Kind: Audio, Text: g.soFar(), PCM: pcm, Rate: rateOf(p.InlineData.MimeType)})
 				}
 			}
 		}

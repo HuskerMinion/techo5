@@ -59,7 +59,7 @@ const (
 	Heard     = "heard"     // what was heard, transcribed (Text)
 	Saying    = "saying"    // a piece of the answer's words (Text)
 	Said      = "said"      // the answer's words, whole (Text)
-	Audio     = "audio"     // a piece of the answer's speech (PCM, Rate)
+	Audio     = "audio"     // a piece of the answer's speech (PCM, Rate), with what was heard so far (Text) where Heard is yet to come
 	Call      = "call"      // the model calls a function (CallID, Name, Args)
 	Calls     = "calls"     // the model's calls so far are all made: their results go back, then Continue
 	Done      = "done"      // the answer is finished
