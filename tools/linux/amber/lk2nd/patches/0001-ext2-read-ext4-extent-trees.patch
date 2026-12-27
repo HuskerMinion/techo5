@@ -1,0 +1,140 @@
+lib/fs/ext2: read ext4's extent trees, so lk2nd finds extlinux.conf on an ext4 store
+
+The TECHO5 store on system_a is ext4 (made by mke2fs with extents, without 64bit or metadata_csum, as
+the stock 4.9 kernel needs). LK's ext2 reader followed only block pointers and refused any ro_compat
+feature it did not know. Files whose inode has EXT4_EXTENTS_FL are now found through the extent tree
+(read only, low 32 bits of block numbers, uninitialized extents as holes); ro_compat features are
+ignored, being safe for a reader, and only 64bit, whose larger group descriptors this reader does not
+handle, is refused.
+
+diff --git a/lib/fs/ext2/ext2.c b/lib/fs/ext2/ext2.c
+index 14f1355..dc53cec 100644
+--- a/lib/fs/ext2/ext2.c
++++ b/lib/fs/ext2/ext2.c
+@@ -150,7 +150,13 @@ status_t ext2_mount(bdev_t *dev, fscookie **cookie)
+     }
+ 
+     /* make sure it doesn't have any ro features we don't support */
+-    if (ext2->sb.s_feature_ro_compat & ~(EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER|EXT2_FEATURE_RO_COMPAT_LARGE_FILE)) {
++    /*
++     * ro_compat features are by definition safe to ignore for a reader, and lk2nd only reads:
++     * ext4's huge_file, dir_nlink, extra_isize, gdt_csum and the like do not change how files
++     * are found. Of the incompat ones only extents matter here (io.c), and 64bit, which would
++     * make the group descriptors bigger than this driver reads, is refused.
++     */
++    if (ext2->sb.s_feature_incompat & 0x80 /* 64bit */) {
+         err = -3;
+         return err;
+     }
+diff --git a/lib/fs/ext2/io.c b/lib/fs/ext2/io.c
+index d511031..9772730 100644
+--- a/lib/fs/ext2/io.c
++++ b/lib/fs/ext2/io.c
+@@ -141,12 +141,107 @@ error:
+     return err;
+ }
+ 
++/*
++ * ext4 extent trees, read only: an inode with EXT4_EXTENTS_FL keeps a tree of extents in i_block
++ * instead of block pointers. Each node starts with a 12 byte header; an inner node's entries point
++ * to the next level's block, a leaf's map a run of file blocks to disk blocks. Only the low 32 bits
++ * of block numbers are used (no 64bit feature). An uninitialized extent reads as a hole.
++ */
++#define EXT4_EXTENTS_FL 0x00080000
++#define EXT4_EXT_MAGIC 0xf30a
++
++struct ext4_extent_header {
++    uint16_t eh_magic;
++    uint16_t eh_entries;
++    uint16_t eh_max;
++    uint16_t eh_depth;
++    uint32_t eh_generation;
++};
++
++struct ext4_extent_idx {
++    uint32_t ei_block;
++    uint32_t ei_leaf_lo;
++    uint16_t ei_leaf_hi;
++    uint16_t ei_unused;
++};
++
++struct ext4_extent {
++    uint32_t ee_block;
++    uint16_t ee_len;
++    uint16_t ee_start_hi;
++    uint32_t ee_start_lo;
++};
++
++static blocknum_t extent_file_block_to_fs_block(ext2_t *ext2, struct ext2_inode *inode, uint fileblock)
++{
++    const uint8_t *node = (const uint8_t *)inode->i_block;
++    blocknum_t held = 0;
++    void *ptr;
++    int depth_left = 8;
++
++    for (;;) {
++        const struct ext4_extent_header *eh = (const struct ext4_extent_header *)node;
++        uint16_t entries = LE16(eh->eh_entries);
++        blocknum_t result = 0;
++        int i;
++
++        if (LE16(eh->eh_magic) != EXT4_EXT_MAGIC || depth_left-- == 0)
++            goto out;
++
++        if (LE16(eh->eh_depth) == 0) {
++            const struct ext4_extent *ex = (const struct ext4_extent *)(eh + 1);
++            for (i = 0; i < entries; i++) {
++                uint32_t first = LE32(ex[i].ee_block);
++                uint16_t len = LE16(ex[i].ee_len);
++                if (len > 32768)
++                    continue; /* uninitialized: a hole */
++                if (fileblock >= first && fileblock - first < len) {
++                    result = LE32(ex[i].ee_start_lo) + (fileblock - first);
++                    break;
++                }
++            }
++            if (held)
++                ext2_put_block(ext2, held);
++            return result;
++        }
++
++        /* inner node: the last index whose first block is at or before ours */
++        const struct ext4_extent_idx *ix = (const struct ext4_extent_idx *)(eh + 1);
++        int pick = -1;
++        for (i = 0; i < entries; i++) {
++            if (LE32(ix[i].ei_block) <= fileblock)
++                pick = i;
++            else
++                break;
++        }
++        if (pick < 0)
++            goto out;
++
++        blocknum_t next = LE32(ix[pick].ei_leaf_lo);
++        if (held)
++            ext2_put_block(ext2, held);
++        held = 0;
++        if (ext2_get_block(ext2, &ptr, next) < 0)
++            return 0;
++        held = next;
++        node = ptr;
++    }
++
++out:
++    if (held)
++        ext2_put_block(ext2, held);
++    return 0;
++}
++
+ /* translate a file block to a physical block */
+ static blocknum_t file_block_to_fs_block(ext2_t *ext2, struct ext2_inode *inode, uint fileblock)
+ {
+     int err;
+     blocknum_t block;
+ 
++    if (LE32(inode->i_flags) & EXT4_EXTENTS_FL)
++        return extent_file_block_to_fs_block(ext2, inode, fileblock);
++
+     LTRACEF("inode %p, fileblock %u\n", inode, fileblock);
+ 
+     uint32_t pos[4];

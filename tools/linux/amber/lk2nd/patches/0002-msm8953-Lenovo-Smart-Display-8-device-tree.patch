@@ -1,0 +1,64 @@
+lk2nd: msm8953: the Lenovo Smart Display 8 (SD-8501F, amber)
+
+Picked by the stock bootloader by msm-id and board-id (0x1010020, its own kernel's); keys as on the
+ThinkSmart View: Volume Up on TLMM 85, Volume Down on the PMIC's resin.
+
+diff --git a/lk2nd/device/dts/msm8953/apq8053-lenovo-amber.dts b/lk2nd/device/dts/msm8953/apq8053-lenovo-amber.dts
+new file mode 100644
+index 0000000..57a23e5
+--- /dev/null
++++ b/lk2nd/device/dts/msm8953/apq8053-lenovo-amber.dts
+@@ -0,0 +1,41 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++/dts-v1/;
++
++#include <skeleton64.dtsi>
++#include <lk2nd.dtsi>
++
++/*
++ * Lenovo Smart Display 8 (SD-8501F, "amber"), Android Things. Its stock
++ * bootloader picks an appended DTB (no QCDT) by msm-id and board-id; the
++ * board-id is the one its own kernel DT carries. Buttons as on the
++ * ThinkSmart View: Volume Up on TLMM 85 (active low), Volume Down on the
++ * PMIC's resin. The stock bootloader names no panel on the command line
++ * (mdss_mdp.panel=0), so no panel is described here.
++ */
++
++/ {
++	qcom,msm-id = <QCOM_ID_APQ8053 0>;
++	qcom,board-id = <0x1010020 0>;
++};
++
++&lk2nd {
++	model = "Lenovo Smart Display 8";
++	compatible = "lenovo,sd-8501f";
++
++	lk2nd,menu-key-strings = "Volume Down", "Volume Up";
++
++	gpio-keys {
++		compatible = "gpio-keys";
++
++		volume-up-unmap {
++			lk2nd,code = <KEY_VOLUMEUP>;
++			gpios = <&pmic_pon 0 0>;
++		};
++
++		volume-up {
++			lk2nd,code = <KEY_POWER>;
++			gpios = <&tlmm 85 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
++		};
++	};
++};
+diff --git a/lk2nd/device/dts/msm8953/rules.mk b/lk2nd/device/dts/msm8953/rules.mk
+index 4f30960..317861f 100644
+--- a/lk2nd/device/dts/msm8953/rules.mk
++++ b/lk2nd/device/dts/msm8953/rules.mk
+@@ -3,6 +3,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
+ 
+ ADTBS += \
+ 	$(LOCAL_DIR)/apq8053-lenovo-cd-18781y.dtb \
++	$(LOCAL_DIR)/apq8053-lenovo-amber.dtb \
+ 	$(LOCAL_DIR)/msm8953-asus-zenfone3.dtb \
+ 	$(LOCAL_DIR)/msm8953-flipkart-rimob.dtb \
+ 	$(LOCAL_DIR)/msm8953-huawei-cannes.dtb \

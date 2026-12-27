@@ -1,0 +1,90 @@
+lk2nd: hand the running panel over to the kernel on the Smart Display 8
+
+The stock bootloader leaves the display off and says so (mdss_mdp.panel=0). lk2nd turns it on and
+leaves it on (continuous splash, into the stock DT's cont_splash_mem at 0x90001000), and tells the
+stock 4.9 kernel which panel runs, as a Qualcomm bootloader that lit it would. Built with
+LK2ND_AMBER_NOSPLASH=1 the panel is turned off before the kernel instead.
+
+diff --git a/lk2nd/device/device.c b/lk2nd/device/device.c
+index 9e30948..2aa38b8 100644
+--- a/lk2nd/device/device.c
++++ b/lk2nd/device/device.c
+@@ -4,6 +4,7 @@
+ #include <debug.h>
+ #include <dev_tree.h>
+ #include <fastboot.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #include <libfdt.h>
+@@ -199,6 +200,39 @@ static unsigned char *concat_cmdline(const char *a, const char *b)
+ 	return r;
+ }
+ 
++#if LK2ND_AMBER_LOGO
++#include <target.h>
++/*
++ * amber: the first bootloader (aboot) passes mdss_mdp.panel=0 since it leaves the display off.
++ * lk2nd has turned the panel on and keeps it on (continuous splash), so tell the kernel which
++ * panel is running instead, as a stock Qualcomm bootloader would.
++ */
++static char *amber_panel_cmdline(const char *orig)
++{
++	char panel[256] = "";
++	char *out, *args, *arg, *saveptr;
++
++	if (!target_cont_splash_screen() || !target_display_panel_node(panel, sizeof(panel)) || !panel[0])
++		return NULL;
++
++	out = malloc(strlen(orig) + strlen(panel) + 2);
++	args = strdup(orig);
++	ASSERT(out && args);
++	out[0] = '\0';
++	for (arg = strtok_r(args, " ", &saveptr); arg; arg = strtok_r(NULL, " ", &saveptr)) {
++		if (!strncmp(arg, "mdss_mdp.panel=", 15))
++			continue;
++		if (out[0])
++			strcat(out, " ");
++		strcat(out, arg);
++	}
++	strcat(out, panel);	/* starts with " mdss_mdp.panel=" */
++	free(args);
++	dprintf(INFO, "amber: panel handed over:%s\n", panel);
++	return out;
++}
++#endif
++
+ unsigned char *lk2nd_device_update_cmdline(const char *cmdline, enum boot_type boot_type)
+ {
+ #ifdef LK2ND_COMPATIBLE
+@@ -211,6 +245,13 @@ unsigned char *lk2nd_device_update_cmdline(const char *cmdline, enum boot_type b
+ 		cmdline = "lk2nd.compatible=" LK2ND_COMPATIBLE;
+ #endif
+ #if WITH_LK2ND_DEVICE_2ND
++#if LK2ND_AMBER_LOGO
++	if (lk2nd_dev.cmdline && !(boot_type & BOOT_LK2ND)) {
++		char *amber = amber_panel_cmdline(lk2nd_dev.cmdline);
++		if (amber)
++			return concat_cmdline(cmdline, amber);
++	}
++#endif
+ 	if (lk2nd_dev.cmdline)
+ 		return concat_cmdline(cmdline, lk2nd_dev.cmdline);
+ #endif
+diff --git a/target/msm8953/init.c b/target/msm8953/init.c
+index d379538..5f035f5 100644
+--- a/target/msm8953/init.c
++++ b/target/msm8953/init.c
+@@ -856,7 +856,12 @@ int target_cont_splash_screen(void)
+ 			splash_screen = 1;
+ 			break;
+ 		default:
++#if LK2ND_AMBER_LOGO && !LK2ND_AMBER_NOSPLASH
++			/* amber: keep the panel on for the kernel (stock DT reserves cont_splash_mem at 0x90001000) */
++			splash_screen = 1;
++#else
+ 			splash_screen = 0;
++#endif
+ 			break;
+ 		}
+ 		dprintf(SPEW, "Target_cont_splash=%d\n", splash_screen);

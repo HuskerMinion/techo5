@@ -1,0 +1,329 @@
+lk2nd: msm8953: the Smart Display 8's Boyi HX83100A panel and its power
+
+The panel, from the stock kernel's device tree (video mode, 4 lanes, the 14 nm PHY's settings), with
+the power that board needs where msm8953's reference board has other lines: PM8953 L10 at 3.3 V (the
+HX83100A is a touch-and-display driver: without L10 no picture) in place of L17, PMI8950 MPP3 as a
+digital output high from VIN1 (without it the backlight stays dark), the WLED's external PFET, the
+panel's AVDD on GPIO 100, and no backlight-enable GPIO: GPIO 95 is the WSA speaker's line there, and
+high it turns the backlight off.
+
+This changes msm8953's target display code for this board alone: an lk2nd built with these patches is
+for the Smart Display 8 only.
+
+diff --git a/lk2nd/display/panel/generated/lk_panel_boyi_hx83100a_800p_video.h b/lk2nd/display/panel/generated/lk_panel_boyi_hx83100a_800p_video.h
+new file mode 100644
+index 0000000..3a5d27a
+--- /dev/null
++++ b/lk2nd/display/panel/generated/lk_panel_boyi_hx83100a_800p_video.h
+@@ -0,0 +1,149 @@
++// SPDX-License-Identifier: GPL-2.0-only
++// Lenovo Smart Display 8 (amber): Boyi HX83100A 800x1280 video mode panel.
++// Written by hand in the layout of linux-mdss-dsi-panel-driver-generator's LK output, from the
++// stock amber device tree (node qcom,mdss_dsi_boyi_hx83100a_800p_video). msm8953 uses the 14nm
++// ("thulium") DSI PHY, so the timings are the 40 bytes of qcom,mdss-dsi-panel-timings-phy-v2.
++
++#ifndef _PANEL_BOYI_HX83100A_800P_VIDEO_H_
++#define _PANEL_BOYI_HX83100A_800P_VIDEO_H_
++
++#include <mipi_dsi.h>
++#include <panel_display.h>
++#include <panel.h>
++#include <string.h>
++
++static struct panel_config boyi_hx83100a_800p_video_panel_data = {
++	.panel_node_id = "qcom,mdss_dsi_boyi_hx83100a_800p_video",
++	.panel_controller = "dsi:0:",
++	.panel_compatible = "qcom,mdss-dsi-panel",
++	.panel_type = 0,
++	.panel_destination = "DISPLAY_1",
++	.panel_framerate = 60,
++	.panel_lp11_init = 1,
++	.panel_init_delay = 0,
++	/* qcom,ext-vdd-gpio (GPIO 100, panel AVDD) is driven as the "enable" GPIO */
++	.panel_with_enable_gpio = 1,
++};
++
++static struct panel_resolution boyi_hx83100a_800p_video_panel_res = {
++	.panel_width = 800,
++	.panel_height = 1280,
++	.hfront_porch = 40,
++	.hback_porch = 40,
++	.hpulse_width = 40,
++	.hsync_skew = 0,
++	.vfront_porch = 412,
++	.vback_porch = 8,
++	.vpulse_width = 4,
++};
++
++static struct color_info boyi_hx83100a_800p_video_color = {
++	.color_format = 24,
++	.color_order = DSI_RGB_SWAP_RGB,
++	.underflow_color = 0xff,
++};
++
++static char boyi_hx83100a_800p_video_on_cmd_0[] = {
++	0x11, 0x00, 0x05, 0x80
++};
++static char boyi_hx83100a_800p_video_on_cmd_1[] = {
++	0x29, 0x00, 0x05, 0x80
++};
++
++static struct mipi_dsi_cmd boyi_hx83100a_800p_video_on_command[] = {
++	{ sizeof(boyi_hx83100a_800p_video_on_cmd_0), boyi_hx83100a_800p_video_on_cmd_0, 120 },
++	{ sizeof(boyi_hx83100a_800p_video_on_cmd_1), boyi_hx83100a_800p_video_on_cmd_1, 20 },
++};
++
++static char boyi_hx83100a_800p_video_off_cmd_0[] = {
++	0x28, 0x00, 0x05, 0x80
++};
++static char boyi_hx83100a_800p_video_off_cmd_1[] = {
++	0x10, 0x00, 0x05, 0x80
++};
++
++static struct mipi_dsi_cmd boyi_hx83100a_800p_video_off_command[] = {
++	{ sizeof(boyi_hx83100a_800p_video_off_cmd_0), boyi_hx83100a_800p_video_off_cmd_0, 150 },
++	{ sizeof(boyi_hx83100a_800p_video_off_cmd_1), boyi_hx83100a_800p_video_off_cmd_1, 0 },
++};
++
++static struct command_state boyi_hx83100a_800p_video_state = {
++	.oncommand_state = 1,
++	.offcommand_state = 1,
++};
++
++static struct commandpanel_info boyi_hx83100a_800p_video_command_panel = {
++	/* Unused, this is a video mode panel */
++};
++
++static struct videopanel_info boyi_hx83100a_800p_video_video_panel = {
++	.hsync_pulse = 1,
++	.hfp_power_mode = 0,
++	.hbp_power_mode = 0,
++	.hsa_power_mode = 0,
++	.bllp_eof_power_mode = 1,
++	.bllp_power_mode = 1,
++	.traffic_mode = 2,
++	.bllp_eof_power = 1 << 3 | 1 << 0,
++};
++
++static struct lane_configuration boyi_hx83100a_800p_video_lane_config = {
++	.dsi_lanes = 4,
++	.dsi_lanemap = 0,
++	.lane0_state = 1,
++	.lane1_state = 1,
++	.lane2_state = 1,
++	.lane3_state = 1,
++	.force_clk_lane_hs = 0,
++};
++
++static const uint32_t boyi_hx83100a_800p_video_timings[] = {
++	0x1f, 0x1c, 0x05, 0x06, 0x03, 0x03, 0x04, 0xa0,
++	0x1f, 0x1c, 0x05, 0x06, 0x03, 0x03, 0x04, 0xa0,
++	0x1f, 0x1c, 0x05, 0x06, 0x03, 0x03, 0x04, 0xa0,
++	0x1f, 0x1c, 0x05, 0x06, 0x03, 0x03, 0x04, 0xa0,
++	0x1f, 0x10, 0x05, 0x06, 0x03, 0x03, 0x04, 0xa0,
++};
++
++static struct panel_timing boyi_hx83100a_800p_video_timing_info = {
++	.tclk_post = 0x04,
++	.tclk_pre = 0x1f,
++};
++
++/* qcom,mdss-dsi-reset-sequence = <1 10>, <0 5>, <1 50> */
++static struct panel_reset_sequence boyi_hx83100a_800p_video_reset_seq = {
++	.pin_state = { 1, 0, 1 },
++	.sleep = { 10, 5, 50 },
++	.pin_direction = 2,
++};
++
++static struct backlight boyi_hx83100a_800p_video_backlight = {
++	.bl_interface_type = BL_WLED,
++	.bl_min_level = 2,
++	.bl_max_level = 4095,
++};
++
++static inline void panel_boyi_hx83100a_800p_video_select(struct panel_struct *panel,
++							 struct msm_panel_info *pinfo,
++							 struct mdss_dsi_phy_ctrl *phy_db)
++{
++	panel->paneldata = &boyi_hx83100a_800p_video_panel_data;
++	panel->panelres = &boyi_hx83100a_800p_video_panel_res;
++	panel->color = &boyi_hx83100a_800p_video_color;
++	panel->videopanel = &boyi_hx83100a_800p_video_video_panel;
++	panel->commandpanel = &boyi_hx83100a_800p_video_command_panel;
++	panel->state = &boyi_hx83100a_800p_video_state;
++	panel->laneconfig = &boyi_hx83100a_800p_video_lane_config;
++	panel->paneltiminginfo = &boyi_hx83100a_800p_video_timing_info;
++	panel->panelresetseq = &boyi_hx83100a_800p_video_reset_seq;
++	panel->backlightinfo = &boyi_hx83100a_800p_video_backlight;
++	pinfo->mipi.panel_on_cmds = boyi_hx83100a_800p_video_on_command;
++	pinfo->mipi.panel_off_cmds = boyi_hx83100a_800p_video_off_command;
++	pinfo->mipi.num_of_panel_on_cmds = ARRAY_SIZE(boyi_hx83100a_800p_video_on_command);
++	pinfo->mipi.num_of_panel_off_cmds = ARRAY_SIZE(boyi_hx83100a_800p_video_off_command);
++	memcpy(phy_db->timing, boyi_hx83100a_800p_video_timings,
++	       MAX_TIMING_CONFIG * sizeof(uint32_t));
++	phy_db->pll_type = DSI_PLL_TYPE_THULIUM;
++}
++
++#endif /* _PANEL_BOYI_HX83100A_800P_VIDEO_H_ */
+diff --git a/lk2nd/display/panel/generated/panels.h b/lk2nd/display/panel/generated/panels.h
+index 4912762..06213d1 100644
+--- a/lk2nd/display/panel/generated/panels.h
++++ b/lk2nd/display/panel/generated/panels.h
+@@ -4,6 +4,7 @@
+ #define _LK2ND_GENERATED_PANELS_H_
+ 
+ #include "lk_panel_boent35523_800p_video.h"
++#include "lk_panel_boyi_hx83100a_800p_video.h"
+ #include "lk_panel_boent35523b_800p_video.h"
+ #include "lk_panel_boe_otm8019a_5p0_fwvga_video.h"
+ #include "lk_panel_boehx8389c_qhd_video.h"
+diff --git a/platform/msm_shared/include/regulator.h b/platform/msm_shared/include/regulator.h
+index fa68fff..6f79227 100644
+--- a/platform/msm_shared/include/regulator.h
++++ b/platform/msm_shared/include/regulator.h
+@@ -69,6 +69,7 @@
+ #define REG_LDO2	BIT(1)
+ #define REG_LDO5	BIT(4)
+ #define REG_LDO6	BIT(5)
++#define REG_LDO10	BIT(9)
+ #define REG_LDO11	BIT(10)
+ #define REG_LDO12	BIT(11)
+ #define REG_LDO13	BIT(12)
+diff --git a/target/msm8953/regulator.c b/target/msm8953/regulator.c
+index ccdce0b..fd673c5 100755
+--- a/target/msm8953/regulator.c
++++ b/target/msm8953/regulator.c
+@@ -103,8 +103,29 @@ static uint32_t ldo17[][11]=
+ 	},
+ };
+ 
++/* amber: L10 3.3 V feeds the HX83100A touch-and-display driver (on under the stock kernel) */
++static uint32_t ldo10[][11]=
++{
++	{
++		LDOA_RES_TYPE, 10,
++		KEY_SOFTWARE_ENABLE, 4, GENERIC_DISABLE,
++		KEY_MICRO_VOLT, 4, 0,
++		KEY_CURRENT, 4, 0,
++	},
++
++	{
++		LDOA_RES_TYPE, 10,
++		KEY_SOFTWARE_ENABLE, 4, GENERIC_ENABLE,
++		KEY_MICRO_VOLT, 4, 3300000,
++		KEY_CURRENT, 4, 100,
++	},
++};
++
+ void regulator_enable(uint32_t enable)
+ {
++	if (enable & REG_LDO10)
++		rpm_send_data(&ldo10[GENERIC_ENABLE][0], 36, RPM_REQUEST_TYPE);
++
+ 	if (enable & REG_LDO3)
+ 		rpm_send_data(&ldo3[GENERIC_ENABLE][0], 36, RPM_REQUEST_TYPE);
+ 
+@@ -120,6 +141,9 @@ void regulator_enable(uint32_t enable)
+ 
+ void regulator_disable(uint32_t enable)
+ {
++	if (enable & REG_LDO10)
++		rpm_send_data(&ldo10[GENERIC_DISABLE][0], 36, RPM_REQUEST_TYPE);
++
+ 	if (enable & REG_LDO3)
+ 		rpm_send_data(&ldo3[GENERIC_DISABLE][0], 36, RPM_REQUEST_TYPE);
+ 
+diff --git a/target/msm8953/target_display.c b/target/msm8953/target_display.c
+index 771fb4f..881dbd4 100644
+--- a/target/msm8953/target_display.c
++++ b/target/msm8953/target_display.c
+@@ -36,6 +36,7 @@
+ #include <mipi_dsi.h>
+ #include <pm8x41.h>
+ #include <pm8x41_wled.h>
++#include <pm8x41_hw.h>
+ #include <qpnp_wled.h>
+ #include <qpnp_lcdb.h>
+ #include <board.h>
+@@ -69,12 +70,13 @@ static struct gpio_pin reset_gpio = {
+   "msmgpio", 61, 3, 1, 0, 1
+ };
+ 
++/* amber (Lenovo Smart Display 8): stock DT qcom,platform-bklight-en-gpio = 95, qcom,ext-vdd-gpio = 100 */
+ static struct gpio_pin bkl_gpio = {
+-  "msmgpio", 59, 3, 1, 0, 1
++  "msmgpio", 95, 3, 1, 0, 1
+ };
+ 
+ static struct gpio_pin enable_gpio = {
+-  "msmgpio", 12, 3, 1, 0, 1
++  "msmgpio", 100, 3, 1, 0, 1
+ };
+ 
+ 
+@@ -257,7 +259,11 @@ int target_panel_reset(uint8_t enable, struct panel_reset_sequence *resetseq,
+ 			gpio_set_dir(enable_gpio.pin_id, 2);
+ 		}
+ 
+-		if (hw_id != HW_PLATFORM_QRD) {
++		/*
++		 * amber: no backlight-enable GPIO. GPIO 95 (the reference board's bklight-en) is
++		 * wsa_io there, and driving it high turns the backlight off.
++		 */
++		if (0 && hw_id != HW_PLATFORM_QRD) {
+ 			gpio_tlmm_config(bkl_gpio.pin_id, 0,
+ 				bkl_gpio.pin_direction, bkl_gpio.pin_pull,
+ 				bkl_gpio.pin_strength, bkl_gpio.pin_state);
+@@ -381,18 +387,37 @@ int target_display_get_base_offset(uint32_t base)
+ 	return 0;
+ }
+ 
++/*
++ * amber (Lenovo Smart Display 8): board power the stock DT sets up as PMIC pin defaults.
++ * PMI8950 MPP3 (digital output, high, VIN1) powers the backlight: with it off the backlight
++ * stays dark. Register values are the ones the stock kernel leaves (SID 2, MPP3 at 0xa200).
++ */
++static void amber_board_power(void)
++{
++	REG_WRITE(0x2a241, 0x01);	/* DIG_VIN: VIN1 */
++	REG_WRITE(0x2a242, 0x03);	/* DIG_PULL: off */
++	REG_WRITE(0x2a240, 0x21);	/* MODE: digital output, high */
++	REG_WRITE(0x2a246, 0x80);	/* EN */
++}
++
++/* WLED with an external PFET, as the stock and mainline kernels set it (TEST1 = EXT_FET_DTEST2). */
++static void amber_wled_ext_pfet(void)
++{
++	REG_WRITE(0x3d8d0, 0xa5);	/* SEC_ACCESS */
++	REG_WRITE(0x3d8e2, 0x09);	/* TEST1 */
++}
++
+ int target_ldo_ctrl(uint8_t enable, struct msm_panel_info *pinfo)
+ {
+-	uint32_t ldo_num = REG_LDO6 | REG_LDO3 | REG_SMPS3;
+-	uint32_t hw_id = board_hardware_id();
++	/* amber: L10 (3.3 V) instead of the reference board's L17, as the stock kernel has it */
++	uint32_t ldo_num = REG_LDO6 | REG_LDO3 | REG_SMPS3 | REG_LDO10;
+ 
+ 	if (enable) {
+-		if (hw_id != HW_PLATFORM_QRD)
+-			ldo_num |= REG_LDO17;
+-
+ 		regulator_enable(ldo_num);
+ 		mdelay(10);
++		amber_board_power();
+ 		wled_init(pinfo);
++		amber_wled_ext_pfet();
+ 		if (target_get_pmic() == PMIC_IS_PMI632)
+ 			qpnp_lcdb_enable(true);
+ 		else
+@@ -403,8 +428,7 @@ int target_ldo_ctrl(uint8_t enable, struct msm_panel_info *pinfo)
+ 		 * LDO6, LDO3 and SMPS3 are shared with other subsystems.
+ 		 * Do not disable them.
+ 		 */
+-		if (hw_id != HW_PLATFORM_QRD)
+-			regulator_disable(REG_LDO17);
++		/* amber: L10 stays on for the touch controller, like the stock kernel */
+ 	}
+ 
+ 	return NO_ERROR;

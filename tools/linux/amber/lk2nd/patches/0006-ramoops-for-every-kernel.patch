@@ -1,0 +1,28 @@
+lk2nd: a ramoops area for every kernel on the Smart Display 8
+
+Also for the stock 4.9 kernel, whose device tree has none (mem_size 0): what a crashed kernel left is
+read afterwards from lk2nd's fastboot (fastboot oem ramoops).
+
+diff --git a/lk2nd/ramoops/ramoops.c b/lk2nd/ramoops/ramoops.c
+index 39cee71..15b5bae 100644
+--- a/lk2nd/ramoops/ramoops.c
++++ b/lk2nd/ramoops/ramoops.c
+@@ -59,11 +59,18 @@ static int lk2nd_ramoops_dt_update(void *dtb, const char *cmdline, enum boot_typ
+ 	struct ramoops_region region;
+ 	char tmp[32], args[16];
+ 
++#if LK2ND_AMBER_LOGO
++	/* amber: always give the kernel (also the stock 4.9 one) a ramoops area, readable with "oem ramoops" */
++	args[0] = '\0';
++	if (boot_type & BOOT_LK2ND)
++		return 0;
++#else
+ 	if (boot_type & (BOOT_DOWNSTREAM | BOOT_LK2ND))
+ 		return 0;
+ 
+ 	if (!lk2nd_cmdline_scan_arg(cmdline, "lk2nd.pass-ramoops", args, sizeof(args)))
+ 		return 0;
++#endif
+ 
+ 	get_ramoops_region(&region);
+ 
