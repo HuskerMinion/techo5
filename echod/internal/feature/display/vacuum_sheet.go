@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
-	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
 	"golang.org/x/image/font"
 )
 
@@ -343,19 +342,23 @@ func vacuumWord(key string) string {
 	return string(unicode.ToUpper(r)) + key[n:]
 }
 
-// vacuumState and vacuumCall are how the sheet reads the vacuum, from the tile that shows it, and how
-// a key reaches Home Assistant, as the device's own action, as a tap on a tile does; variables so
-// that a test can see what they ask for.
+// vacuumState and vacuumCall are how the sheet reads the vacuum and how a key reaches Home Assistant,
+// by the dashboard whose sheet it is (sheets); variables so that a test can see what they ask for.
 var (
 	vacuumState = func(entity string) (vacuumNow, bool) {
-		state, a, ok := tessera.Entity(entity)
-		if !ok || tesseraDomain(entity) != "vacuum" {
+		state, a, ok := sheets().VacuumState(entity)
+		if !ok || !strings.HasPrefix(entity, "vacuum.") {
 			return vacuumNow{}, false
 		}
 		return vacuumOf(entity, state, a), true
 	}
-	vacuumCall = func(entity, service string, data map[string]any) { tessera.Call(entity, service, data) }
+	vacuumCall = func(entity, service string, data map[string]any) {
+		sheets().Tap(dashboard.Action{Entity: entity, Service: service, Data: data})
+	}
 )
+
+// vacuumPress is a tap on a vacuum's tile whose card sets no tap of its own: its sheet.
+func (d *Display) vacuumPress(t *dashTile) { d.openVacuum(t.entity) }
 
 // openVacuum puts the vacuum sheet up for entity: not for one that is unavailable, which has nothing
 // to ask.
@@ -363,7 +366,7 @@ func (d *Display) openVacuum(entity string) bool {
 	if now, ok := vacuumState(entity); !ok || !now.live() {
 		return false
 	}
-	slog.Info("tessera vacuum sheet", "entity", entity)
+	slog.Info("dashboard vacuum sheet", "entity", entity)
 	d.mu.Lock()
 	d.dashVacuum = &vacuumSheet{entity: entity}
 	d.mu.Unlock()

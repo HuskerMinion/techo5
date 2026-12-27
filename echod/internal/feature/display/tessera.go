@@ -96,6 +96,7 @@ type sheetSource interface {
 	SetPresetMode(entity, preset string)
 	AlarmNow(entity string) (dashboard.AlarmNow, bool)
 	Alarm(entity, service, code string)
+	VacuumState(entity string) (string, map[string]any, bool)
 }
 
 // sheets is the source of the dashboard shown: the sheets go with the page they open over (#931).
@@ -128,6 +129,14 @@ func (tessSheets) AlarmNow(entity string) (dashboard.AlarmNow, bool) {
 		return dashboard.AlarmNow{}, false
 	}
 	return dashboard.AlarmOf(entity, state, a), true
+}
+
+func (tessSheets) VacuumState(entity string) (string, map[string]any, bool) {
+	state, a, ok := tessera.Entity(entity)
+	if !ok || tesseraDomain(entity) != "vacuum" {
+		return "", nil, false
+	}
+	return state, a, true
 }
 
 // Alarm sends an alarm panel's service with the code, when there is one, by a call that is logged

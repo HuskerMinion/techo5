@@ -664,3 +664,57 @@ func TestTheVacuumRunKeyDoesWhatItShowed(t *testing.T) {
 		t.Errorf("a tap on Pause while it cleans called %v, want vacuum.pause", calls)
 	}
 }
+
+// On a drawn dashboard, a vacuum tile with no custom tap action is hit-tested by zone() and opens
+// the vacuum sheet on tap or long press; a vacuum tile with a custom tap action keeps its own tap
+// and opens no sheet.
+func TestTapAndLongPressOnADrawnVacuumTile(t *testing.T) {
+	old := vacuumState
+	t.Cleanup(func() { vacuumState = old })
+	vacuumState = func(entity string) (vacuumNow, bool) {
+		return vacuumNow{Entity: entity, Name: "Robot", State: "docked", Features: vacuumStart | vacuumReturnHome | vacuumPause}, true
+	}
+	page := dashboard.Drawn{Sections: []dashboard.Section{{Blocks: []dashboard.Block{
+		{Heading: "Cleaning"},
+		{Tiles: []dashboard.Tile{
+			{Entity: "vacuum.robot", Name: "Robot", Icon: "robot-vacuum", Value: "Docked"},
+			{Entity: "vacuum.custom", Name: "Custom", Icon: "robot-vacuum", Value: "Docked",
+				Tap: &dashboard.Action{Entity: "script.clean_kitchen", Service: "script.turn_on"}},
+		}},
+	}}}}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: page})
+	d := &Display{r: r, on: true, poke: make(chan struct{}, 1)}
+
+	tiles, _ := r.dash()
+	var seenRobot, seenCustom bool
+	for _, tl := range tiles {
+		pt := image.Pt((tl.r.Min.X+tl.r.Max.X)/2, (tl.r.Min.Y+tl.r.Max.Y)/2)
+		d.dashVacuum = nil
+		d.drawnTap(pt.X, pt.Y)
+		switch tl.entity {
+		case "vacuum.robot":
+			seenRobot = true
+			if d.dashVacuum == nil || d.dashVacuum.entity != "vacuum.robot" {
+				t.Fatalf("tap on default vacuum tile did not open vacuum sheet: %+v", d.dashVacuum)
+			}
+			d.dashVacuum = nil
+			d.longPress(&tl)
+			if d.dashVacuum == nil || d.dashVacuum.entity != "vacuum.robot" {
+				t.Fatalf("long press on default vacuum tile did not open vacuum sheet: %+v", d.dashVacuum)
+			}
+		case "vacuum.custom":
+			seenCustom = true
+			if d.dashVacuum != nil {
+				t.Errorf("tap on custom-action vacuum tile opened vacuum sheet: %+v", d.dashVacuum)
+			}
+			d.longPress(&tl)
+			if d.dashVacuum != nil {
+				t.Errorf("long press on custom-action vacuum tile opened vacuum sheet: %+v", d.dashVacuum)
+			}
+		}
+	}
+	if !seenRobot || !seenCustom {
+		t.Fatalf("expected both vacuum tiles in drawn hit zones (robot=%v, custom=%v)", seenRobot, seenCustom)
+	}
+}

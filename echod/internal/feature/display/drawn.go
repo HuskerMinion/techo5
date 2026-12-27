@@ -232,6 +232,9 @@ func (d *Display) tileTap(t *dashTile, x int) {
 	case strings.HasPrefix(t.entity, "alarm_control_panel."):
 		// An alarm panel whose card sets no tap of its own (more-info): its buttons and keypad.
 		d.alarmPress(t)
+	case strings.HasPrefix(t.entity, "vacuum."):
+		// A vacuum whose card sets no tap of its own (more-info): its controls (vacuumPress).
+		d.vacuumPress(t)
 	}
 }
 
