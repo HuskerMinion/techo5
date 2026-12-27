@@ -295,12 +295,12 @@ if [ "${BOOT_SPLASH:-0}" = 1 ]; then
 		trap 'exit 0' TERM
 		n=0; while [ $n -lt 5 ] && [ ! -e /dev/fb0 ]; do sleep 1; n=$((n+1)); done
 		[ -e /dev/fb0 ] || { log "screen: no framebuffer for the boot mark"; exit 0; }
-		# A stop between the start and p=$! is kept until p is known.
+		# A stop between the start and p=$! is kept until p is known. The wait is for the screen to be let go of.
 		stop=; trap 'stop=1' TERM
 		/usr/local/bin/techo5 tools boot-splash >/run/boot-splash.out 2>&1 &
 		p=$!
-		trap 'kill -9 $p 2>/dev/null; exit 0' TERM
-		[ -z "$stop" ] || { kill -9 $p 2>/dev/null; exit 0; }
+		trap 'kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0' TERM
+		[ -z "$stop" ] || { kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0; }
 		n=0; while [ $n -lt 10 ] && kill -0 $p 2>/dev/null; do sleep 1; n=$((n+1)); done
 		kill -9 $p 2>/dev/null
 		if wait $p; then
