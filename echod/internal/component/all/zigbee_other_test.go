@@ -9,9 +9,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 )
 
-// zigbeeRadio is empty off the Echo 4th gen, the one device with the radio.
-func zigbeeRadio() []string { return nil }
-
 // No other device has the component, or an entity of its.
 func TestNoZigbeeRadioHere(t *testing.T) {
 	for _, c := range component.Default().All() {

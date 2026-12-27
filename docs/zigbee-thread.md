@@ -37,13 +37,13 @@ happens once.
 
 > **What I've tried.** One Echo and one device, a Shelly 1PM Mini Gen4, in short runs.
 >
-> - Zigbee, with Ziggurat and the library ZHA uses: it joined, answered all 160 times I asked for its state, and
->   switched on and off six times.
+> - Zigbee, with Ziggurat and the library ZHA uses: it joined, answered all 200 times I asked for its state, and
+>   switched on and off eight times.
 > - Thread, with the OpenThread Border Router app and the Shelly's beta Thread firmware: it joined and answered 80
 >   of 80 pings, and switched on and off. A test Matter server added it and read its state 50 of 50 times.
 >
-> The Thread test ran through port 6638, as yours will. The Zigbee and Matter tests reached the radio over SSH.
-> I didn't click through every screen in Home Assistant, so a label may be a little different.
+> Both ran through port 6638, as yours will. The Matter test reached the radio over SSH. I didn't click through
+> every screen in Home Assistant, so a label may be a little different.
 
 The steps are for Home Assistant OS. Pick one of the three. Only one app can use the radio, so stop one before
 you start another.
