@@ -359,3 +359,22 @@ func TestAmpGateState(t *testing.T) {
 		t.Error("a wake that failed counts as awake")
 	}
 }
+
+// An amplifier that only plays with the speaker's clock is not woken for the jack, whose sound would wait
+// for a wake that cannot succeed; back on the speaker it is.
+func TestAmpWakeLeavesAnOwnStateAloneOnTheJack(t *testing.T) {
+	writesWork(t, true)
+	st := &ownState{}
+	p := &Player{gate: &ampGate{state: st}, out: OutputHeadphone}
+	p.idle.settled(ampWaking)
+	p.ampWake()
+	if len(st.asked) != 0 || !p.idle.is(ampAwake) {
+		t.Errorf("on the jack: wrote %v, awake %v", st.asked, p.idle.is(ampAwake))
+	}
+	p.out = OutputSpeaker
+	p.idle.settled(ampWaking)
+	p.ampWake()
+	if len(st.asked) != 1 || !st.asked[0] || !p.idle.is(ampAwake) {
+		t.Errorf("on the speaker: wrote %v, awake %v", st.asked, p.idle.is(ampAwake))
+	}
+}

@@ -4,8 +4,6 @@ package speaker
 
 import (
 	"math"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -123,10 +121,6 @@ func speakerGainControls(int) []kctl { return nil }
 // jackPoll is how often the headphone jack switch is sampled.
 const jackPoll = 500 * time.Millisecond
 
-// jackState is the 4.9 kernel's jack switch, 1 while something is plugged in: an attribute of Amazon's
-// accdet driver (accdet_amzn.c), since that kernel has no /sys/class/switch/h2w.
-var jackState = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged"
-
 // detectJackSwitch is whether something is in the jack: SW_HEADPHONE_INSERT of mainline's gpio-keys, or
 // jackState on 4.9. Tests replace it.
 var detectJackSwitch = byKernel(jackSwitch618, jackSwitch49)
@@ -138,11 +132,6 @@ func jackSwitch618() (bool, error) {
 	}
 	defer dev.Close()
 	return dev.Switch(swHeadphoneInsert)
-}
-
-func jackSwitch49() (bool, error) {
-	b, err := os.ReadFile(jackState)
-	return err == nil && strings.TrimSpace(string(b)) == "1", err
 }
 
 // DetectOutput picks the output to use. A switch that cannot be read means no jack detection, so assume

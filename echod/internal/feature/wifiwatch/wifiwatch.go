@@ -197,9 +197,9 @@ func heardLately(at, now time.Time) bool {
 // home's Receiver). A phone over Bluetooth (media.BluetoothPrefix) and a video's sound (feature/video)
 // are received tracks too, but say nothing about the Wi-Fi: a phone playing over Bluetooth for hours kept
 // the watchers off for as long. Nor does an add-on's track (media.AddonPrefix), which is a receiver's to
-// the screen but need not come over the network.
+// the screen but need not come over the network, or the jack's line in.
 func overNetwork(name string) bool {
-	return home.Receiver(name) && !strings.HasPrefix(name, media.AddonPrefix)
+	return home.Receiver(name) && name != media.LineInName && !strings.HasPrefix(name, media.AddonPrefix)
 }
 
 // record puts the link's evidence in the log, which is what a diagnostics download carries: enough

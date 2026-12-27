@@ -85,6 +85,8 @@ const (
 	// OutputModeBoth plays the speaker and, when plugged in, the headphones too, where the board can
 	// (HasBoth); elsewhere it is OutputModeAuto.
 	OutputModeBoth
+	// OutputModeLineIn is the speaker, with the jack an input (HasLineIn, linein.go).
+	OutputModeLineIn
 )
 
 // Player owns the speaker: one playback stream held open for the life of the process, with the
@@ -152,6 +154,13 @@ type Player struct {
 	jack         Output
 	outputMode   OutputMode
 	outputModeMu sync.Mutex
+	// lineInMode is outputMode being OutputModeLineIn, for LineInWanted. lineIn is the path of the open
+	// LineIn, guarded by pathMu, and lineInUp whether the jack is still its input (linein.go).
+	lineInMode atomic.Bool
+	lineInUp   atomic.Bool
+	lineIn     *lineInPath
+	// reforming is the write loop opening the stream again for another output (reformat).
+	reforming atomic.Bool
 
 	voiceMu    sync.Mutex
 	voice      Resampler
@@ -685,7 +694,7 @@ func (p *Player) route() {
 	// The codec keeps its registers across a restart of the daemon, so the jack a previous run opened
 	// is still open: the speaker closes it, as setOutput does.
 	if p.out == OutputSpeaker {
-		p.apply(headphoneOff)
+		p.jackOff()
 	}
 	p.apply(p.path(p.out))
 	p.jackAwake()
@@ -697,6 +706,9 @@ func (p *Player) route() {
 // pathMu held, which is what guards gainDB where gainOnPath is set (setPathGain).
 func (p *Player) path(out Output) []kctl {
 	if !gainOnPath {
+		if out == OutputSpeaker {
+			return p.lineInPathOr(pathSequence[out])
+		}
 		return pathSequence[out]
 	}
 	return withSpeakerGain(pathSequence[out], out, p.gainDB)
@@ -826,6 +838,7 @@ func (p *Player) setOutput(out Output) {
 	// The tuning's history is of what went out the old way: Headphone to Both starts it again, and
 	// it should not start from audio it never processed.
 	p.stale.Store(true)
+	p.lineInOver()
 	p.apply(ampOff())
 	if out == OutputHeadphone && p.sink.Load() == nil {
 		if _, mixer := p.device(); mixer != nil {
@@ -858,7 +871,7 @@ func (p *Player) setOutput(out Output) {
 // desiredOutput resolves the selected mode to the output the codec should use.
 func (p *Player) desiredOutput(detected Output) Output {
 	switch p.outputMode {
-	case OutputModeSpeaker:
+	case OutputModeSpeaker, OutputModeLineIn:
 		return OutputSpeaker
 	case OutputModeHeadphone:
 		if detected == OutputHeadphone {
@@ -875,12 +888,14 @@ func (p *Player) desiredOutput(detected Output) Output {
 	}
 }
 
-// SetOutputMode selects automatic jack detection, the speaker, or headphones when plugged in.
+// SetOutputMode selects automatic jack detection, the speaker, headphones when plugged in, or the speaker
+// with the jack an input.
 func (p *Player) SetOutputMode(mode OutputMode) {
 	p.outputModeMu.Lock()
 	defer p.outputModeMu.Unlock()
 
 	p.outputMode = mode
+	p.lineInMode.Store(mode == OutputModeLineIn)
 	p.setOutput(p.desiredOutput(DetectOutput()))
 }
 
@@ -909,7 +924,7 @@ func (p *Player) Reopen() {
 			}
 		}
 	}
-	p.apply(headphoneOff)
+	p.jackOff()
 	p.apply(p.path(OutputSpeaker))
 	p.jackAwake()
 	p.pathMu.Unlock()
@@ -1274,6 +1289,8 @@ func (p *Player) Run(ctx context.Context) error {
 // in the format of the output it then has. The format's routes can change what the output's path set
 // (the jack's mutes the amplifier), so the path is written again once the stream is open.
 func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (playback, error) {
+	p.reforming.Store(true)
+	defer p.reforming.Store(false) // once the path is written again too
 	_, mixer := p.device()
 	_ = pb.Close()
 	// Nothing holds a stream until the new one opens, so a Close meanwhile (a shutdown during a wait
@@ -2403,6 +2420,10 @@ func (p *Player) Volume() float32 { return math.Float32frombits(p.volume.Load())
 // Start can take it again, which is how a restart works.
 func (p *Player) Close() error {
 	p.initializeMixer()
+	// The jack's input is muted and its power taken off while there is a mixer to do it with.
+	p.pathMu.Lock()
+	p.lineInOver()
+	p.pathMu.Unlock()
 
 	p.devMu.Lock()
 	pb, mixer, hold := p.pb, p.mixer, p.hold
