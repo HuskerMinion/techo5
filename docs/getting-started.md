@@ -30,6 +30,7 @@ buy second-hand, go by that label. The listing, the box and the serial number ca
 | Echo Dot, 5th gen (2022) | C2N6L4 | `cannoli` | [Echo Dot 5th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md) | Harder: you wire up USB |
 | Echo Pop, 1st gen (2023) | C2H4R9 | `churro` | [Echo Pop](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md) | Harder, and only some units |
 | Lenovo ThinkSmart View | CD-18781Y | | [ThinkSmart View](install-thinksmart.md) | Easier: no unlock |
+| Lenovo Smart Display 8 | SD-8501F | `amber` | [Smart Display 8](install-amber.md) | Harder: you build the image |
 | Lenovo Smart Clock, 1st gen | CD-24501F | `sparrow` | [Smart Clock](install-sparrow.md) | Harder: you unlock it and build the image |
 | Skylight Calendar 15 | 150-CAL | `skylight` | [Skylight Calendar](install-skylight.md) | Easier: no unlock |
 | Meta Portal and Android tablets | | | [TECHO5 Panel](panel.md) | Easier: it's an app |
