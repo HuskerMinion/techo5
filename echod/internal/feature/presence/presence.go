@@ -28,7 +28,7 @@ import (
 )
 
 func init() {
-	if camera.Available() {
+	if Available() {
 		component.Register(component.Device, Get(), component.Order(83))
 	}
 }
@@ -123,6 +123,9 @@ func Get() *Feature {
 func (f *Feature) Name() string { return "presence" }
 
 func (f *Feature) Entities() []esphome.Entity {
+	if !camera.Available() {
+		return []esphome.Entity{f.sw, f.offNum, f.sensor} // a proximity sensor: no gestures, no sensitivity
+	}
 	return []esphome.Entity{f.sw, f.offNum, f.sensNum, f.gestSw, f.sensor}
 }
 
@@ -136,8 +139,7 @@ func (f *Feature) Restore(c config.Config) {
 
 // On is whether the camera watches the room at all: for somebody near, or for gestures.
 func On() bool {
-	p := config.Get().Presence
-	return (p.On || p.Gestures) && camera.Available()
+	return on(config.Get().Presence)
 }
 
 // GestureEvent is the event a gesture puts on Home Assistant's bus, with the gesture's name and the
@@ -288,6 +290,10 @@ func (f *Feature) Run(ctx context.Context) error {
 // watch reads the camera until the switch goes off or the camera is taken away (the mute, the
 // shutter), and asks again after a while in the second case.
 func (f *Feature) watch(ctx context.Context) {
+	if byNear() {
+		f.watchNear(ctx, nil)
+		return
+	}
 	saidOff := false
 	for On() && ctx.Err() == nil {
 		// Listening from before the ask: a mute button held between a refusal and the listening
@@ -312,6 +318,12 @@ func (f *Feature) watch(ctx context.Context) {
 				continue
 			}
 			stop()
+			if openNear != nil && nearWanted() && camera.Blocked() {
+				// The privacy switch or the lens cover: the proximity sensor watches until they let go,
+				// for somebody near only (Gestures alone keep asking the camera).
+				f.watchNear(ctx, func() bool { return !camera.Blocked() })
+				continue
+			}
 			if errCameraOff != nil && errors.Is(err, errCameraOff) && !saidOff {
 				// Said once until the camera comes: the retry below asks again every few seconds.
 				slog.Info("presence: the panel's camera is off; motion, person and turning the screen on for somebody near need Camera streaming switched on in Home Assistant")
