@@ -1109,9 +1109,7 @@ func (s *Source) SetCanceling(on bool) {
 		s.cancel.resetStats()
 	}
 	if !on && s.command != nil {
-		s.command.cancel.active.Store(false)
-		s.command.cancel.hold = 0
-		s.command.cancel.resetStats()
+		s.command.rest()
 	}
 }
 

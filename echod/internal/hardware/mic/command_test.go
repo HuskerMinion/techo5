@@ -13,12 +13,9 @@ import (
 	"time"
 )
 
-// trialSource is a source with the trial in mode t, and the beam as its mix.
-func trialSource(t *testing.T, mode CommandTrial) *Source {
+// beamSource is a source with the beam as its mix.
+func beamSource(t *testing.T) *Source {
 	t.Helper()
-	was := readTrial
-	readTrial = func() CommandTrial { return mode }
-	defer func() { readTrial = was }()
 	s := New()
 	s.SetMixing("superdirective")
 	if _, ok := s.mixer.(*steered); !ok {
@@ -27,9 +24,9 @@ func trialSource(t *testing.T, mode CommandTrial) *Source {
 	return s
 }
 
-// trialFrame is one interleaved frame with a different tone on each microphone, and one on the loopback while
+// tonesFrame is one interleaved frame with a different tone on each microphone, and one on the loopback while
 // playing.
-func trialFrame(f int, playing bool) []byte {
+func tonesFrame(f int, playing bool) []byte {
 	raw := make([]byte, FrameSamples*Channels*Bits/8)
 	put := func(at, ch int, v float64) {
 		x := int32(v * (1 << 23))
@@ -50,52 +47,53 @@ func trialFrame(f int, playing bool) []byte {
 	return raw
 }
 
-func TestCommandTrialOffChangesNothing(t *testing.T) {
-	s := trialSource(t, TrialOff)
-	if s.command != nil || s.CommandTrial() != TrialOff {
-		t.Fatal("a second stream with the trial off")
-	}
-	frames, _, stop := s.ListenCommandHistory("turn", time.Second)
-	defer stop()
-	s.broadcastWithCut(trialFrame(0, false), false)
-	if len(<-frames) != FrameSamples || len(s.listeners) != 1 {
-		t.Fatal("a turn did not get the main stream")
-	}
-}
-
-// The main stream, wake words' and everything else's, is the same bytes with the trial as without it.
-func TestCommandTrialLeavesTheMainStreamAlone(t *testing.T) {
-	off, on := trialSource(t, TrialOff), trialSource(t, TrialShadow)
+// The main stream, wake words' and everything else's, is the same bytes with the second stream as without
+// it, and a turn does not get it.
+func TestCommandStreamLeavesTheMainStreamAlone(t *testing.T) {
+	off, on := beamSource(t), beamSource(t)
+	off.command = nil // as on a board without one
 	a, stopA := off.Listen("a")
 	defer stopA()
 	b, stopB := on.Listen("b")
 	defer stopB()
-	c, stopC := on.ListenBoth("wake")
+	c, _, stopC := on.ListenCommandHistory("turn", 0)
 	defer stopC()
 	differs := false
 	for f := range 200 {
-		off.broadcastWithCut(trialFrame(f, f > 50), false)
-		on.broadcastWithCut(trialFrame(f, f > 50), false)
+		off.broadcastWithCut(tonesFrame(f, f > 50), false)
+		on.broadcastWithCut(tonesFrame(f, f > 50), false)
 		x, y, z := <-a, <-b, <-c
-		if !slices.Equal(x, y) || !slices.Equal(x, z.Beam) {
+		if !slices.Equal(x, y) {
 			t.Fatalf("frame %d: the main stream changed", f)
 		}
-		differs = differs || !slices.Equal(z.Beam, z.Command)
+		differs = differs || !slices.Equal(y, z)
 	}
 	if !differs {
 		t.Fatal("the command stream is the main one")
 	}
 }
 
+// A board without the second stream gives a turn the main one.
+func TestNoCommandStream(t *testing.T) {
+	s := beamSource(t)
+	s.command = nil
+	frames, _, stop := s.ListenCommandHistory("turn", time.Second)
+	defer stop()
+	s.broadcastWithCut(tonesFrame(0, false), false)
+	if len(<-frames) != FrameSamples || len(s.listeners) != 1 {
+		t.Fatal("a turn did not get the main stream")
+	}
+}
+
 // What a turn gets is the replay's: the center microphone through a canceller and leveler of its own.
 func TestCommandStreamIsTheCenterMicrophones(t *testing.T) {
-	s := trialSource(t, TrialCommand)
+	s := beamSource(t)
 	s.SetDenoising(false)
 	s.SetLeveling(true)
 	s.SetCanceling(true)
 	var raw []byte
 	for f := range 150 {
-		b := trialFrame(f, f > 50)
+		b := tonesFrame(f, f > 50)
 		raw = append(raw, b...)
 		s.broadcastWithCut(b, false)
 	}
@@ -119,15 +117,15 @@ func TestCommandStreamIsCutWithTheMicrophones(t *testing.T) {
 
 func commandStreamIsCut(t *testing.T, denoising bool) {
 	t.Helper()
-	s := trialSource(t, TrialCommand)
+	s := beamSource(t)
 	s.SetDenoising(denoising)
 	for f := range 60 {
-		s.broadcastWithCut(trialFrame(f, true), false)
+		s.broadcastWithCut(tonesFrame(f, true), false)
 	}
 	frames, _, stop := s.ListenCommandHistory("turn", 0)
 	defer stop()
 	for f := range 100 {
-		s.broadcastWithCut(trialFrame(f, true), true)
+		s.broadcastWithCut(tonesFrame(f, true), true)
 		if y := <-frames; slices.ContainsFunc(y, func(v int16) bool { return v != 0 }) {
 			t.Fatalf("noise reduction %v, frame %d: sound from a muted microphone", denoising, f)
 		}
@@ -135,10 +133,9 @@ func commandStreamIsCut(t *testing.T, denoising bool) {
 }
 
 // A listener of the second stream that falls behind is said out loud, once for each frame it lost.
-func TestCommandTrialReportsItsDrops(t *testing.T) {
-	s := trialSource(t, TrialEither)
-	_, stopBoth := s.ListenBoth("wake")
-	_, _, stopTurn := s.ListenCommandHistory("turn", 0)
+func TestCommandStreamReportsItsDrops(t *testing.T) {
+	s := beamSource(t)
+	_, _, stop := s.ListenCommandHistory("turn", 0)
 
 	var out bytes.Buffer
 	was := slog.Default()
@@ -146,15 +143,13 @@ func TestCommandTrialReportsItsDrops(t *testing.T) {
 	defer slog.SetDefault(was)
 	said := func(when string, frames int) {
 		t.Helper()
-		for _, want := range []string{"who=wake stream=both", "who=turn stream=command"} {
-			if n := strings.Count(out.String(), fmt.Sprintf("%s frames=%d ", want, frames)); n != 1 {
-				t.Errorf("%s: %d lines of %q with %d frames in:\n%s", when, n, want, frames, out.String())
-			}
+		if n := strings.Count(out.String(), fmt.Sprintf("who=turn stream=command frames=%d ", frames)); n != 1 {
+			t.Errorf("%s: %d lines with %d frames in:\n%s", when, n, frames, out.String())
 		}
 		out.Reset()
 	}
-	for f := range 11 { // the channels hold 8
-		s.broadcastWithCut(trialFrame(f, false), false)
+	for f := range 11 { // the channel holds 8
+		s.broadcastWithCut(tonesFrame(f, false), false)
 	}
 	s.reportDrops()
 	said("report", 3)
@@ -164,39 +159,56 @@ func TestCommandTrialReportsItsDrops(t *testing.T) {
 	}
 	out.Reset()
 	for f := range 2 {
-		s.broadcastWithCut(trialFrame(f, false), false)
+		s.broadcastWithCut(tonesFrame(f, false), false)
 	}
-	stopBoth()
-	stopTurn()
+	stop()
 	said("unlisten", 2)
 }
 
-// Another mix is what a turn hears too, at the same positions.
+// Another mix is what a turn hears too, at the same positions, and the beam brings the second stream back.
 func TestCommandStreamFollowsAnotherMix(t *testing.T) {
-	s := trialSource(t, TrialEither)
-	both, stop := s.ListenBoth("wake")
+	s := beamSource(t)
+	s.SetCanceling(true)
+	wake, stop := s.Listen("wake")
 	defer stop()
-	s.broadcastWithCut(trialFrame(0, false), false)
-	<-both
+	turn, _, stopTurn := s.ListenCommandHistory("turn", 0)
+	defer stopTurn()
+	at := 0
+	same := func(frames int) bool {
+		t.Helper()
+		all := true
+		for range frames {
+			s.broadcastWithCut(tonesFrame(at, true), false)
+			at++
+			all = slices.Equal(<-wake, <-turn) && all
+		}
+		if s.command.history.totalSamples() != s.TotalSamples() {
+			t.Fatal("the two histories are out of step")
+		}
+		return all
+	}
+	if same(50) || !s.command.cancel.active.Load() {
+		t.Fatal("no second stream with the beam")
+	}
 	s.SetMixing("all")
 	if _, ok := s.mixer.(Average); !ok {
-		t.Skipf("no such mix: %T", s.mixer)
+		t.Fatalf("no such mix: %T", s.mixer)
 	}
-	s.broadcastWithCut(trialFrame(1, false), false)
-	if z := <-both; !slices.Equal(z.Beam, z.Command) {
-		t.Fatal("a turn hears another mix than the one chosen")
+	if !same(50) || s.command.cancel.active.Load() {
+		t.Fatal("a turn hears another mix than the one chosen, or the second canceller still counts as running")
 	}
-	if s.command.history.totalSamples() != s.TotalSamples() {
-		t.Fatal("the two histories are out of step")
+	s.SetMixing("superdirective")
+	if same(50) || !s.command.cancel.active.Load() {
+		t.Fatal("the second stream did not come back with the beam")
 	}
 }
 
 // The wake word a turn sends along is the main stream's, and the rest of its history the command
 // microphone's, whichever way it is asked for.
 func TestWakeHistoryIsWhatTheWakeWordWasHeardIn(t *testing.T) {
-	s := trialSource(t, TrialCommand)
+	s := beamSource(t)
 	for f := range 200 {
-		s.broadcastWithCut(trialFrame(f, f > 50), false)
+		s.broadcastWithCut(tonesFrame(f, f > 50), false)
 	}
 	const d = 2600 * time.Millisecond
 	n := int(d/time.Millisecond) * Rate / 1000
@@ -218,7 +230,7 @@ func TestWakeHistoryIsWhatTheWakeWordWasHeardIn(t *testing.T) {
 			t.Errorf("%d ms: what follows the wake word is not as it should be", after)
 		}
 		for f := range 2 {
-			s.broadcastWithCut(trialFrame(200+f, true), false)
+			s.broadcastWithCut(tonesFrame(200+f, true), false)
 			got, m, c := <-frames, s.Recent(20*time.Millisecond), s.command.history.recent(20*time.Millisecond)
 			if want := over && f == 0; want && !slices.Equal(got, crossed(m, c)) || !want && !slices.Equal(got, c) {
 				t.Errorf("%d ms, live frame %d: wrong stream", after, f)
@@ -231,9 +243,9 @@ func TestWakeHistoryIsWhatTheWakeWordWasHeardIn(t *testing.T) {
 
 // A wake word that ended before the history begins leaves all of it to the command microphone.
 func TestWakeHistoryWithNoWakeWordInIt(t *testing.T) {
-	s := trialSource(t, TrialCommand)
+	s := beamSource(t)
 	for f := range 100 {
-		s.broadcastWithCut(trialFrame(f, false), false)
+		s.broadcastWithCut(tonesFrame(f, false), false)
 	}
 	_, pre, _, _, stop := s.ListenWakeFromSample("turn", 16000, 15000)
 	defer stop()

@@ -461,11 +461,10 @@ func (f *Freq) step() {
 	f.fft() // its inverse, read backwards below
 	s := 1 / float64(n)
 	f.T[0] = complex(real(f.T[0])*s, 0)
-	for i := 1; i <= h; i++ {
-		u, v := real(f.T[i])*s, real(f.T[n-i])*s
-		f.T[i], f.T[n-i] = complex(v, 0), complex(u, 0)
+	for i := 1; i < h; i++ {
+		f.T[i] = complex(real(f.T[n-i])*s, 0)
 	}
-	clear(f.T[b:])
+	clear(f.T[b:]) // b is h: the second half is past the filter's length
 	f.fft()
 	copy(W, f.T)
 }

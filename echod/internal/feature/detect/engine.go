@@ -150,10 +150,6 @@ type Engine struct {
 	lostSeen   uint64
 	lostPrimed bool
 	lostSaid   time.Time
-
-	// second scores the wake words on the command microphone's stream too, nil unless its trial asks for
-	// it (both.go). Set as Run starts.
-	second *second
 }
 
 // slot is one wake word and how its scores are being read. The tracking is per slot: two wake words
@@ -252,7 +248,6 @@ func (e *Engine) reset() {
 		b.close()
 		delete(e.backends, k)
 	}
-	e.second.forget()
 	for i := range e.slots {
 		e.slots[i] = slot{}
 	}
@@ -492,20 +487,8 @@ func (e *Engine) Listening() bool {
 // Run scores frames until ctx is canceled. The microphones going away is reported rather than
 // returned quietly: detection stopping is the device going deaf, which should not be silent.
 func (e *Engine) Run(ctx context.Context) error {
-	var frames <-chan []int16
-	var both <-chan mic.BothFrame
-	var unlisten func()
-	x := newSecond(e.source.CommandTrial())
-	if x == nil {
-		frames, unlisten = e.source.Listen("wake")
-	} else {
-		both, unlisten = e.source.ListenBoth("wake")
-	}
+	frames, unlisten := e.source.Listen("wake")
 	defer unlisten()
-	e.mu.Lock()
-	e.second.forget()
-	e.second = x
-	e.mu.Unlock()
 
 	// The microphones produce fifty frames a second. Counting what arrives against what scoring costs
 	// says whether frames are being lost because this loop is slow or because it never sees them.
@@ -531,48 +514,44 @@ func (e *Engine) Run(ctx context.Context) error {
 	}()
 
 	for {
-		var frame, command []int16
-		ok := true
 		select {
 		case <-ctx.Done():
 			return nil
-		case frame, ok = <-frames:
-		case f, more := <-both:
-			frame, command, ok = f.Beam, f.Command, more
-		}
-		if !ok {
-			return errors.New("wake: the microphones stopped")
-		}
-
-		began := time.Now()
-		e.scoreBoth(frame, command, e.source)
-		spent := time.Since(began)
-
-		got++
-		took += spent
-		worst = max(worst, spent)
-
-		if elapsed := time.Since(since); elapsed >= framesEvery {
-			e.mu.Lock()
-			by := make(map[wake.Kind]time.Duration, len(e.spent))
-			for k, d := range e.spent {
-				by[k] = d
-				e.spent[k] = 0
+		case frame, ok := <-frames:
+			if !ok {
+				return errors.New("wake: the microphones stopped")
 			}
-			e.mu.Unlock()
 
-			f := Frames{PerSecond: float64(got) / elapsed.Seconds(), Busy: int(100 * took.Seconds() / elapsed.Seconds()),
-				Worst: worst}
-			if e.OnFrames != nil {
-				safe.Go("wake frames", func() { e.OnFrames(f) })
+			began := time.Now()
+			e.score(frame, e.source)
+			spent := time.Since(began)
+
+			got++
+			took += spent
+			worst = max(worst, spent)
+
+			if elapsed := time.Since(since); elapsed >= framesEvery {
+				e.mu.Lock()
+				by := make(map[wake.Kind]time.Duration, len(e.spent))
+				for k, d := range e.spent {
+					by[k] = d
+					e.spent[k] = 0
+				}
+				e.mu.Unlock()
+
+				f := Frames{PerSecond: float64(got) / elapsed.Seconds(), Busy: int(100 * took.Seconds() / elapsed.Seconds()),
+					Worst: worst}
+				if e.OnFrames != nil {
+					safe.Go("wake frames", func() { e.OnFrames(f) })
+				}
+				now := time.Now()
+				logged.add(got, took, worst, by)
+				if first || logged.due(now) {
+					slog.Info("wake frames", logged.attrs(now)...)
+					logged, first = newFrameTally(now), false
+				}
+				took, worst, got, since = 0, 0, 0, now
 			}
-			now := time.Now()
-			logged.add(got, took, worst, by)
-			if first || logged.due(now) {
-				slog.Info("wake frames", logged.attrs(now)...)
-				logged, first = newFrameTally(now), false
-			}
-			took, worst, got, since = 0, 0, 0, now
 		}
 	}
 }
@@ -638,10 +617,7 @@ type Frames struct {
 // score feeds one frame and acts on what came back. The lock is held across the whole of it: an
 // engine is shared with whatever Use installs next, and it is not safe to swap a wake word out from
 // under an inference.
-func (e *Engine) score(frame []int16, source *mic.Source) { e.scoreBoth(frame, nil, source) }
-
-// scoreBoth is score with the command microphone's frame of the same moment, nil when there is none.
-func (e *Engine) scoreBoth(frame, command []int16, source *mic.Source) {
+func (e *Engine) score(frame []int16, source *mic.Source) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -678,10 +654,6 @@ func (e *Engine) scoreBoth(frame, command []int16, source *mic.Source) {
 		}
 	}
 	e.dropFailed()
-	var other map[string]float64
-	if e.second != nil && command != nil {
-		other = e.second.feed(command, e.slots)
-	}
 
 	now := time.Now()
 	for i := range e.slots {
@@ -700,16 +672,6 @@ func (e *Engine) scoreBoth(frame, command []int16, source *mic.Source) {
 			if e.OnReady != nil {
 				n := i
 				safe.Go("wake word ready", func() { e.OnReady(n) })
-			}
-		}
-		if o, ok := other[s.model.ID]; ok && isWakeSlot(i) && s.model.Kind == wake.KindMicroWakeWord {
-			cutoff := config.DefaultThreshold
-			if e.Threshold != nil {
-				cutoff = e.Threshold(i)
-			}
-			e.second.note(i, s.model.ID, score, o, cutoff, now)
-			if e.second.acts {
-				score = max(score, o)
 			}
 		}
 		e.judge(i, s, score, now, source)
@@ -990,7 +952,6 @@ func (e *Engine) Quiet(on bool) {
 			b.close()
 			delete(e.backends, k)
 		}
-		e.second.forget()
 		// The new backend will be cold. Keep the choice of model, but none of
 		// the old backend's readiness, utterance, or refractory state.
 		for i, s := range e.slots {
