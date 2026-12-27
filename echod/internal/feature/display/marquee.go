@@ -13,6 +13,9 @@ import (
 
 // A line of the playing page too long for its room (a stream's title, often) is not cut short: after a
 // rest at its start it slides left until its end shows, rests there, and slides back, over and over.
+// Two such lines (a song and its artist) slide together: they start at the same moment, at the same
+// speed, the shorter waits at its end for the longer, and both start back together, so they never
+// drift apart.
 const (
 	marqueeRest  = 2500 * time.Millisecond // at either end
 	marqueeSpeed = 40                      // Show 5 pixels a second (scaled, r.s)
@@ -37,6 +40,11 @@ type marquees struct {
 	// them (marqueeAgain); settled is the frame having ended with nothing drawn over them since.
 	kept    []marqueeLine
 	settled bool
+	// pace and paceSince are the last frame's sliding lines together: the most any of them is over its
+	// room, which sets the length of the one cycle they all keep, and the latest any of them was first
+	// shown, when that cycle started (a line that changes starts them all again).
+	pace      int
+	paceSince time.Time
 }
 
 // On the clock page the music strip's line slid at 25 frames a second, each the whole page drawn again
@@ -55,6 +63,7 @@ type marqueeLine struct {
 	x, baseline, over int
 	fade              int
 	c                 color.Color
+	pace              int
 	since             time.Time
 	buf               *image.RGBA
 }
@@ -68,30 +77,45 @@ func (m *marquees) begin() {
 		}
 	}
 	clear(m.drawn)
+	m.pace, m.paceSince = 0, time.Time{}
+	for _, l := range m.kept {
+		m.pace = max(m.pace, l.over)
+		if l.since.After(m.paceSince) {
+			m.paceSince = l.since
+		}
+	}
 	m.next = 0
 	m.now, m.still = time.Time{}, false
 	m.kept, m.settled = m.kept[:0], false
 }
 
 // marqueeAt is how far left (pixels) a line over pixels wider than its room is slid t after it was
-// first shown, and how long until it next moves.
-func marqueeAt(over int, t time.Duration, speed int) (int, time.Duration) {
+// first shown, and how long until it next moves. pace is the most any line sliding with it is over
+// (itself, when alone): the cycle is that line's, and a shorter one waits at either end for it.
+func marqueeAt(over, pace int, t time.Duration, speed int) (int, time.Duration) {
 	if over <= 0 || speed <= 0 {
 		return 0, 0
 	}
-	slide := time.Duration(over) * time.Second / time.Duration(speed)
+	pace = max(pace, over)
+	slide := time.Duration(pace) * time.Second / time.Duration(speed)
 	cycle := 2 * (marqueeRest + slide)
 	t %= cycle
+	moved := func(d time.Duration) int { return int(int64(d) * int64(speed) / int64(time.Second)) }
 	switch {
 	case t < marqueeRest:
 		return 0, marqueeRest - t
 	case t < marqueeRest+slide:
-		return int(int64(t-marqueeRest) * int64(speed) / int64(time.Second)), marqueeFrame
+		if off := moved(t - marqueeRest); off < over {
+			return off, marqueeFrame
+		}
+		return over, 2*marqueeRest + slide - t
 	case t < 2*marqueeRest+slide:
 		return over, 2*marqueeRest + slide - t
 	default:
-		back := t - 2*marqueeRest - slide
-		return over - int(int64(back)*int64(speed)/int64(time.Second)), marqueeFrame
+		if back := moved(t - 2*marqueeRest - slide); back < over {
+			return over - back, marqueeFrame
+		}
+		return 0, cycle - t + marqueeRest
 	}
 }
 
@@ -119,13 +143,19 @@ func (r *renderer) marqueeText(face font.Face, s string, x, baseline, w int, c c
 		m.since[s] = since
 	}
 	m.drawn[s] = true
+	// The cycle the lines on the page keep together (marquees.pace): from the last frame's lines, as this
+	// one's are not all drawn yet. A line new to the page starts at its start with the rest anyway.
+	pace := max(over, m.pace)
+	if m.paceSince.After(since) && !m.paceSince.After(now) {
+		since = m.paceSince
+	}
 	if r.over.record || m.still {
 		// What is over the photo is being measured (the scrim goes by the text's room), or the page is
 		// under something: the line is shown cut, and stays put.
 		r.text(face, r.clipTo(face, s, w), x, baseline, c)
 		return
 	}
-	off, next := marqueeAt(over, now.Sub(since), r.s(marqueeSpeed))
+	off, next := marqueeAt(over, pace, now.Sub(since), r.s(marqueeSpeed))
 	if next > 0 && (m.next == 0 || next < m.next) {
 		m.next = next
 	}
@@ -150,7 +180,7 @@ func (r *renderer) marqueeText(face font.Face, s string, x, baseline, w int, c c
 	under := pixelsIn(full, room)
 	draw.Draw(full, room, m.buf, room.Min, draw.Over)
 	m.kept = append(m.kept, marqueeLine{room: room, under: under, face: face, s: s,
-		x: x, baseline: baseline, over: over, fade: fade, c: c, since: since})
+		x: x, baseline: baseline, over: over, pace: pace, fade: fade, c: c, since: since})
 }
 
 // pixelsIn is a copy of img's pixels in b, a row after another.
@@ -231,7 +261,7 @@ func (r *renderer) marqueeLines(now time.Time) {
 	m.next = 0
 	for i := range m.kept {
 		l := &m.kept[i]
-		off, next := marqueeAt(l.over, now.Sub(l.since), r.s(marqueeSpeed))
+		off, next := marqueeAt(l.over, l.pace, now.Sub(l.since), r.s(marqueeSpeed))
 		if next > 0 && (m.next == 0 || next < m.next) {
 			m.next = next
 		}

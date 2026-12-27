@@ -25,13 +25,82 @@ func TestMarqueeAtRestsSlidesAndComesBack(t *testing.T) {
 		{2*marqueeRest + 2*time.Second + time.Second, 50, marqueeFrame},
 		{2 * (marqueeRest + 2*time.Second), 0, marqueeRest}, // round again
 	} {
-		off, next := marqueeAt(over, c.at, speed)
+		off, next := marqueeAt(over, over, c.at, speed)
 		if off != c.off || next <= 0 || next > c.nextOver {
 			t.Errorf("at %v: off %d next %v, want off %d next in (0, %v]", c.at, off, next, c.off, c.nextOver)
 		}
 	}
-	if off, next := marqueeAt(0, time.Hour, speed); off != 0 || next != 0 {
+	if off, next := marqueeAt(0, 0, time.Hour, speed); off != 0 || next != 0 {
 		t.Errorf("a line that fits: off %d next %v, want 0 0", off, next)
+	}
+}
+
+// A line sliding with a longer one keeps the longer one's cycle: they start together, the shorter waits
+// at its end, they start back together and the shorter waits at its start, so after any number of
+// rounds they are where they were in the first.
+func TestMarqueeAtKeepsTheLongerLinesPace(t *testing.T) {
+	const short, long, speed = 50, 150, 50 // one second and three seconds to slide
+	slide := 3 * time.Second
+	cycle := 2 * (marqueeRest + slide)
+	for _, round := range []time.Duration{0, 7 * cycle} {
+		for _, c := range []struct {
+			at        time.Duration
+			off, offL int
+		}{
+			{marqueeRest / 2, 0, 0},
+			{marqueeRest + 500*time.Millisecond, 25, 25},
+			{marqueeRest + 2*time.Second, short, 100}, // the short one waits at its end
+			{2*marqueeRest + slide - time.Millisecond, short, long},
+			{2*marqueeRest + slide + 500*time.Millisecond, short - 25, long - 25}, // back together
+			{2*marqueeRest + slide + 2*time.Second, 0, 50},                        // the short one home
+			{cycle + marqueeRest/2, 0, 0},
+		} {
+			off, next := marqueeAt(short, long, round+c.at, speed)
+			offL, _ := marqueeAt(long, long, round+c.at, speed)
+			if off != c.off || offL != c.offL || next <= 0 {
+				t.Errorf("at %v: short %d long %d (next %v), want %d %d", round+c.at, off, offL, next, c.off, c.offL)
+			}
+		}
+	}
+}
+
+// The music strip's two long lines (the song, the station) of different lengths keep one cycle as frames
+// go by, and a line that changes starts them both again.
+func TestTheStripsTwoLongLinesStayTogether(t *testing.T) {
+	at := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+	s := scene{now: at, phase: "idle", strip: true, playing: true,
+		radio: home.Radio{Playing: true, Now: "Radio Nowy Świat, the Station With a Name Long Enough to Slide in the Strip",
+			Title: "Xmas in February (Live at the Somewhere Hall, 1989, the whole of it)", Artist: "Lou Reed", Music: true}}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	together := func(when string) {
+		t.Helper()
+		if len(r.marq.kept) != 2 {
+			t.Fatalf("%s: %d sliding lines, want 2", when, len(r.marq.kept))
+		}
+		a, b := r.marq.kept[0], r.marq.kept[1]
+		if a.over == b.over {
+			t.Fatalf("%s: the lines are over by the same %d: no test", when, a.over)
+		}
+		if !a.since.Equal(b.since) || a.pace != b.pace || a.pace != max(a.over, b.over) {
+			t.Fatalf("%s: since %v / %v, pace %d / %d (over %d, %d): not one cycle", when, a.since, b.since, a.pace, b.pace, a.over, b.over)
+		}
+	}
+	for i := range 40 {
+		s.now = at.Add(time.Duration(i) * 1700 * time.Millisecond)
+		r.draw(s)
+		if i > 0 {
+			together("frame " + time.Duration(i*1700*int(time.Millisecond)).String())
+		}
+	}
+	s.radio.Artist = "Lou Reed and the Band"
+	changed := s.now.Add(time.Second)
+	for i := range 3 {
+		s.now = changed.Add(time.Duration(i) * time.Second)
+		r.draw(s)
+	}
+	together("after the artist changed")
+	if !r.marq.kept[0].since.Equal(changed) {
+		t.Fatalf("after the artist changed the cycle started at %v, want %v", r.marq.kept[0].since, changed)
 	}
 }
 
