@@ -272,6 +272,10 @@ type Player struct {
 	// underruns is the card running out while we were away. Write blocks against the whole ring, so
 	// each one means the loop was starved for as long as the ring is deep.
 	underruns atomic.Uint64
+	// storm watches them for a run that only opening the stream again may end. The write loop's own.
+	storm storm
+	// stormReset is whether such a run gets the stream opened again on this board (stormReset).
+	stormReset bool
 
 	// deaf counts what was thrown away for want of a device.
 	deaf atomic.Uint64
@@ -670,6 +674,7 @@ func (p *Player) open() error {
 
 	p.devMu.Lock()
 	p.pb, p.mixer, p.hold, p.pbFormat = pb, m, hold, f
+	p.stormReset = stormReset(hold != nil)
 	p.mainline = mainline
 	p.devMu.Unlock()
 	return nil
@@ -1244,7 +1249,18 @@ func (p *Player) Run(ctx context.Context) error {
 			wide = widenS16(to, wide[:0])
 			to = wide
 		}
-		if err := p.send(ctx, pb, to); err != nil {
+		err := p.send(ctx, pb, to)
+		for errors.Is(err, errStorm) {
+			slog.Warn("speaker: nothing but underruns, opening playback again", "times", p.underruns.Load())
+			np, rerr := p.reopen(ctx, pb, cur, false)
+			if rerr != nil {
+				err = rerr
+				break
+			}
+			pb = np
+			err = p.send(ctx, pb, to)
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -1289,6 +1305,13 @@ func (p *Player) Run(ctx context.Context) error {
 // in the format of the output it then has. The format's routes can change what the output's path set
 // (the jack's mutes the amplifier), so the path is written again once the stream is open.
 func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (playback, error) {
+	return p.reopen(ctx, pb, want, true)
+}
+
+// reopen is reformat, writing the output's path again only with route. A stream opened again as it was
+// (errStorm) leaves the mixer alone: the path would let go of the mute in front of an amplifier the idle gate
+// has put to sleep, behind the gate's back.
+func (p *Player) reopen(ctx context.Context, pb playback, want cardFormat, route bool) (playback, error) {
 	p.reforming.Store(true)
 	defer p.reforming.Store(false) // once the path is written again too
 	_, mixer := p.device()
@@ -1306,7 +1329,9 @@ func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (pl
 			p.devMu.Lock()
 			p.pb, p.pbFormat = np, want
 			p.devMu.Unlock()
-			p.route()
+			if route {
+				p.route()
+			}
 			slog.Info("playback opened again for the output", "output", p.Output(), "rate", want.rate, "bits", want.bits)
 			return np, nil
 		}
@@ -1369,6 +1394,9 @@ func (p *Player) send(ctx context.Context, to io.Writer, buf []byte) error {
 		}
 		if n := p.underruns.Add(1); n == 1 || n%100 == 0 {
 			slog.Warn("playback underrun", "times", n)
+		}
+		if p.stormReset && p.storm.underrun(time.Now()) {
+			return errStorm
 		}
 		if err := ctx.Err(); err != nil {
 			return err
