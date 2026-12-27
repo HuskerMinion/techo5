@@ -472,10 +472,19 @@ func newDetect() *Detect {
 	// What decides is whether the device cut the microphones (CutHere), and the engines' own state says
 	// whether they are coming back.
 	addonWasMuted, _ := mute.Get().Muted()
+	if addonWasMuted && mute.Get().CutHere() {
+		mic.Get().HoldLevel()
+	}
 	mute.Get().Changed.Listen(func(muted bool) {
 		cut := muted && mute.Get().CutHere()
 		was := e.Quieted()
 		d.quietFor(cut)
+		// The gain speech had is kept over the cut and the moment the microphones come back (techo5-dot#182).
+		if cut {
+			mic.Get().HoldLevel()
+		} else if was || (addonWasMuted && !muted) {
+			mic.Get().ReleaseLevel(unmuteSettle())
+		}
 		// The stop word is spared while an alarm or timer rings: it has to stop when told, and the sound
 		// could otherwise hold it for as long as ten seconds. With nothing ringing it settles too, or
 		// the unmute sound could be heard as "stop" and cut itself short, and music with it.

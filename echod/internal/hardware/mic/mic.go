@@ -106,6 +106,10 @@ type Source struct {
 	wasLeveling bool
 	leveling    atomic.Bool
 
+	// levelHeld is until when the leveler's gain is held (HoldLevel), in Unix nanoseconds; the reader
+	// compares it on every frame.
+	levelHeld atomic.Int64
+
 	// The same shape for the noise estimator, which also has state to throw away when it is turned off.
 	denoiser *denoise.Stream
 	// denoised is the denoiser's last frame before it was rounded, for the leveler (#662).
@@ -605,10 +609,12 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Turning leveling off throws away what it learned, so a room it has adapted badly to is
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
+	held := time.Now().UnixNano() < s.levelHeld.Load()
 	if s.leveler.echoing && !echoing && on {
-		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()))
+		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()),
+			"speech_gain_db", fmt.Sprintf("%.1f", s.leveler.speechGainDB()), "held", held)
 	}
-	s.leveler.echoing = echoing
+	s.leveler.echoing, s.leveler.held = echoing, held
 	switch {
 	case on:
 		s.leveler.applyFrom(frame, exact)
