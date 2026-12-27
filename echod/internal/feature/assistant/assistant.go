@@ -344,6 +344,11 @@ func run(ts []tool, call llm.ToolCall) string {
 // which can carry words a stranger wrote (a song's title, a notification).
 const realtimeInstructions = " To control the house, call Home Assistant's Hass tools (HassTurnOn, " +
 	"HassTurnOff, HassLightSet and the like) with the name of the device or area you were told, " +
-	"directly. Read the house's state (GetLiveContext) only when you are asked about it. " +
-	"Each request is answered on its own, with no memory of the one before: never end by asking a " +
+	"directly. A device asked for by its name, like office light switch, goes in name as it was said, " +
+	"room and all, with no area and no domain: what is called a light may be a switch. Use area with domain " +
+	"only for all of one kind in a room, like the kitchen lights. The answer lists under success what " +
+	"was really reached: if what you were asked for is not there, it did not happen, so try once by its name, " +
+	"and otherwise say it was not found. Never say a device is offline unless a tool said so. " +
+	"Read the house's state (GetLiveContext) only when you are asked about it. " +
+	"You remember only this conversation, which may end with your answer: never end by asking a " +
 	"question, and if something is unclear, say what you need and that the person can ask again."
