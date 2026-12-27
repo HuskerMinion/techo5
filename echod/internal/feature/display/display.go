@@ -2219,12 +2219,12 @@ func (d *Display) gesture(g touch.Gesture) {
 			// The strip: its buttons do what they say, the X ends the music, and the song brings the
 			// full page back for a while. Anywhere else on the strip is nothing, so a thumb that
 			// misses a button does not start a turn under it.
-			back, play, next, _ := d.r.stripButtons()
+			back, play, next, _ := d.r.stripButtons(libraryWord != "")
 			at := image.Pt(g.X, g.Y)
 			switch {
 			case at.In(d.r.stripCloseHit()):
 				go d.endMusic()
-			case at.In(d.r.stripVolume(libraryWord != "")):
+			case at.In(d.r.stripVolume()):
 				d.openVolumeSlider()
 			case libraryWord != "" && at.In(d.r.stripLibrary()):
 				d.reopenLibrary(false)
@@ -2238,7 +2238,7 @@ func (d *Display) gesture(g touch.Gesture) {
 				d.toggleMusic()
 			case at.In(next):
 				d.skipMusic(+1)
-			case at.In(d.r.stripSong()):
+			case at.In(d.r.stripSong(libraryWord != "")):
 				d.mu.Lock()
 				d.stripFullUntil = time.Now().Add(stripFull)
 				d.away, d.awayTrack, d.awayStation, d.awayPlaying = false, "", "", false
