@@ -63,16 +63,24 @@ class Base(show5.Base):
                              replace=replace, **kw)
 
     def inst(self, board=CROWN, **kw):
-        kw.setdefault('untested_parts', True)  # no part of this board is called tested yet
+        kw.setdefault('untested_parts', True)  # LCM's glass is not one a real unit has shown on 6.18
         return super().inst(board=board, **kw)
 
 
 class Parts(Base):
-    def test_nothing_is_called_tested(self):
-        for p in CROWN.hardware:
-            self.assertEqual(set(p.table.values()), {inst.BUILT}, p.key)
-        self.refused('--untested-parts', untested_parts=False)
+    def test_only_what_ran_on_a_real_unit_is_called_tested(self):
+        tested = {p.key: [w for w, r in p.table.items() if r == inst.TESTED] for p in CROWN.hardware}
+        self.assertEqual(tested, {
+            'panel': ['ili9881c_wxga_dsi_vdo_crown_boe'], 'revision': ['pvt'], 'cpu': ['die 1 rev 12'], 'amp': ['rt5616'],
+            'mic': ['tlv320aic3101 + tlv320aic3101'], 'light': ['alsps'], 'touch': ['fts'], 'camera': ['ov9734']})
+        self.assertEqual({r for p in CROWN.hardware for r in p.table.values()}, {inst.TESTED, inst.BUILT})
+        self.refused('--untested-parts', untested_parts=False)      # another glass still asks
         self.no_unit_writes()
+
+    def test_a_unit_of_tested_parts_is_not_asked(self):
+        self.unit.lcm = 'lcm=1-ili9881c_wxga_dsi_vdo_crown_boe'
+        self.go(untested_parts=False)
+        self.assertEqual(self.unit.head_sha(len(base.IMG618)), sha(base.IMG618))
 
     def test_the_table_has_every_revision_and_glass_of_the_6_18_kernel(self):
         t = {p.key: p.table for p in CROWN.hardware}

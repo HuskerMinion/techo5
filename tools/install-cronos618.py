@@ -506,24 +506,23 @@ def crown_mics(facts):
 
 
 # The 1st gen Show 8. Its releases, 4.9 installer, partitions, Wi-Fi chip and the parts of its root filesystem are the
-# 1st gen Show 5's. No part has run 6.18 on one yet, so every one is built and none is tested: a part becomes TESTED
-# only once it has worked on a unit. A panel the kernel cannot name would be driven as another glass, so only the
-# names the kernel has are here.
+# 1st gen Show 5's. TESTED is what has worked on 6.18 on a real unit: a pvt with the ili9881c boe glass. A panel the
+# kernel cannot name would be driven as another glass, so only the names the kernel has are here.
 CROWN_HARDWARE = (
     Part('panel', 'screen', lcm_name, dict(
         {'jd936x_wxga_dsi_vdo_crown_st_' + g: BUILT for g in ('inx', 'boe', 'kd_inx', 'kd_hsd', 'proto_inx', 'proto_kd_inx',
                                                               'proto_kd_hsd')},
-        **{'ili9881c_wxga_dsi_vdo_crown_' + g: BUILT for g in ('hsd', 'boe')}), 'panel'),
+        ili9881c_wxga_dsi_vdo_crown_hsd=BUILT, ili9881c_wxga_dsi_vdo_crown_boe=TESTED), 'panel'),
     Part('revision', 'board revision', board_revision,
-         {r: BUILT for r in ('proto', 'evt', 'evt_1_1', 'dvt', 'pvt')}, 'revision'),
-    Part('cpu', 'CPU supply (SYM827)', cpu_supply, {'die 1 rev 12': BUILT}, 'cpu'),
-    Part('amp', 'speaker codec', i2c_chips('2-001b'), {'rt5616': BUILT}, 'chip'),
+         {'pvt': TESTED, 'dvt': BUILT, 'evt_1_1': BUILT, 'evt': BUILT, 'proto': BUILT}, 'revision'),
+    Part('cpu', 'CPU supply (SYM827)', cpu_supply, {'die 1 rev 12': TESTED}, 'cpu'),
+    Part('amp', 'speaker codec', i2c_chips('2-001b'), {'rt5616': TESTED}, 'chip'),
     # Four microphones on two converters: a unit that lists only one of them is not supported.
-    Part('mic', 'microphone ADCs', crown_mics, {'tlv320aic3101 + tlv320aic3101': BUILT}, 'chip'),
-    Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': BUILT}, 'chip'),
-    Part('touch', 'touch (FocalTech)', i2c_chips('2-0038'), {'fts': BUILT}, 'chip'),
+    Part('mic', 'microphone ADCs', crown_mics, {'tlv320aic3101 + tlv320aic3101': TESTED}, 'chip'),
+    Part('light', 'light sensor (JSA1214)', i2c_chips('0-0044'), {'alsps': TESTED}, 'chip'),
+    Part('touch', 'touch (FocalTech)', i2c_chips('2-0038'), {'fts': TESTED}, 'chip'),
     # Amazon's code has one sensor; 4.9 lists it only by its place, seen at 0-002e on a real unit.
-    Part('camera', 'camera', lambda facts: 'ov9734' if '0-002e' in facts['i2c'] else None, {'ov9734': BUILT}, 'chip'),
+    Part('camera', 'camera', lambda facts: 'ov9734' if '0-002e' in facts['i2c'] else None, {'ov9734': TESTED}, 'chip'),
 )
 
 CROWN = Board(
