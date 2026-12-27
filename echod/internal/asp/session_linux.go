@@ -46,7 +46,12 @@ func (p *pinnedLaunch) close() {
 // their ownership and permissions vary by device and are not a trust boundary.
 // The root-owned, mode 0700 private directories and pinned executable are verified.
 // The root/UID arguments are private, enabling trusted-root offline tests only.
-func openPinned(root *os.File, owner uint32) (_ *pinnedLaunch, err error) {
+func openPinned(root *os.File, owner uint32) (*pinnedLaunch, error) {
+	return openPinnedNamed(root, owner, components[len(components)-1])
+}
+
+// openPinnedNamed is openPinned for another executable of the same private directory.
+func openPinnedNamed(root *os.File, owner uint32, file string) (_ *pinnedLaunch, err error) {
 	if root == nil {
 		return nil, errors.New("nil secure authority root")
 	}
@@ -86,11 +91,11 @@ func openPinned(root *os.File, owner uint32) (_ *pinnedLaunch, err error) {
 			held = nil
 		}
 	}
-	fd, e := syscall.Openat(int(current.Fd()), components[4], syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+	fd, e := syscall.Openat(int(current.Fd()), file, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, fmt.Errorf("open executable: %w", e)
 	}
-	executable = os.NewFile(uintptr(fd), "external-asp")
+	executable = os.NewFile(uintptr(fd), file)
 	if e = verifyPinned(executable, owner, 4); e != nil {
 		return nil, fmt.Errorf("verify executable: %w", e)
 	}

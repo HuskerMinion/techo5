@@ -1854,6 +1854,10 @@ To retry manually, change **Microphone ASP selected** to Built-in, then back to 
 
 See [External microphone ASP](external-asp.md) for the helper interface, requirements and limitations.
 
+On a device whose audio DSP does this work, the helper takes over the microphones instead, and there is a
+gap of a few seconds when it starts or stops. See
+[Capture providers](external-asp.md#capture-providers).
+
 ### The Echo Dot 5th gen's microphones
 
 The Echo Dot 5th gen has three microphones in an L, 22.5 mm a side, under the top. Their places were
