@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
@@ -88,6 +90,16 @@ func speakerSection(w http.ResponseWriter, token string) {
 	 <input id="callvol" name="callvol" type="number" min="-%d" max="%d" value="%d"><input type="hidden" name="was_callvol" value="%d">`,
 		tr("web_speaker_voice_volume"), media.VolumeSteps, media.VolumeSteps, voiceOff, voiceOff,
 		tr("web_speaker_call_volume"), media.VolumeSteps, media.VolumeSteps, callOff, callOff)
+	for _, t := range toneFields(c.Speaker) {
+		fmt.Fprintf(w, `<label for="%s">%s</label>
+	 <input id="%s" name="%s" type="number" min="-%d" max="%d" value="%d"><input type="hidden" name="was_%s" value="%d">`,
+			t.name, tr(t.name)+", dB", t.name, t.name, toneMost, toneMost, t.db, t.name, t.db)
+	}
+	eq := p.SpeakerEQ()
+	if !eq {
+		fmt.Fprintf(w, `<p>%s</p>`, html.EscapeString(tr("ui_needs_speaker_eq_which_is_off")))
+	}
+	fmt.Fprintf(w, `<p><label><input type="checkbox" name="eq" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_eq" value="%t"></p>`, checkedIf(eq), tr("web_speaker_eq"), eq)
 	if speaker.HasJack {
 		choiceField(w, "output", tr("web_speaker_audio_output"), media.OutputChoices(), p.Output())
 	}
@@ -101,6 +113,21 @@ func speakerSection(w http.ResponseWriter, token string) {
 	alsoOnRow(w, token, "speaker")
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
+}
+
+// toneMost is the most bass and treble go up or down, in dB.
+const toneMost = int(asp.ToneRange)
+
+// toneField is bass or treble: its name, which is the words' key too, and what it is now.
+type toneField struct {
+	name string
+	db   int
+	set  func(float64)
+}
+
+func toneFields(c config.Speaker) []toneField {
+	p := media.Get()
+	return []toneField{{"bass", int(math.Round(c.Bass)), p.SetBass}, {"treble", int(math.Round(c.Treble)), p.SetTreble}}
 }
 
 // speakerSummary is the speaker's line on its shut card: the volume, quiet hours when there are any,
@@ -157,13 +184,18 @@ func level(r *http.Request, name, bad string) (n int, ok bool, problem string) {
 
 // offset reads a -VolumeSteps..VolumeSteps field that changed, as level does for a level.
 func offset(r *http.Request, name, bad string) (n int, ok bool, problem string) {
+	return within(r, name, bad, media.VolumeSteps)
+}
+
+// within reads a -most..most field that changed.
+func within(r *http.Request, name, bad string, most int) (n int, ok bool, problem string) {
 	v, ok := changed(r, name)
 	if !ok {
 		return 0, false, ""
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil || n < -media.VolumeSteps || n > media.VolumeSteps {
-		return 0, false, trf(bad, media.VolumeSteps, media.VolumeSteps)
+	if err != nil || n < -most || n > most {
+		return 0, false, trf(bad, most, most)
 	}
 	return n, true, ""
 }
@@ -191,6 +223,13 @@ func saveSpeaker(r *http.Request) string {
 	gain, gainChanged, problem := gainLevel(r, p.SpeakerGainAvailable())
 	if problem != "" {
 		return problem
+	}
+	tones := toneFields(config.Get().Speaker)
+	toneChanged := make([]bool, len(tones))
+	for i := range tones {
+		if tones[i].db, toneChanged[i], problem = within(r, tones[i].name, "web_speaker_bad_tone_d_d", toneMost); problem != "" {
+			return problem
+		}
 	}
 	if gainChanged {
 		if err := p.SetSpeakerGain(gain); err != nil {
@@ -228,6 +267,11 @@ func saveSpeaker(r *http.Request) string {
 	if callChanged {
 		p.SetCallOffset(callOff)
 	}
+	for i, t := range tones {
+		if toneChanged[i] {
+			t.set(float64(t.db))
+		}
+	}
 	if v, ok := changed(r, "output"); ok && speaker.HasJack {
 		if !oneOf(v, media.OutputChoices()) {
 			return tr("web_speaker_unknown_output")
@@ -238,6 +282,11 @@ func saveSpeaker(r *http.Request) string {
 	if was := r.PostFormValue("was_stereo"); was != "" && speaker.Get().CanStereo() {
 		if on := r.PostFormValue("stereo") == "yes"; strconv.FormatBool(on) != was {
 			p.SetStereo(on)
+		}
+	}
+	if was := r.PostFormValue("was_eq"); was != "" {
+		if on := r.PostFormValue("eq") == "yes"; strconv.FormatBool(on) != was {
+			p.SetSpeakerEQ(on)
 		}
 	}
 	if was := r.PostFormValue("was_top"); was != "" && p.LouderTopAvailable() {
