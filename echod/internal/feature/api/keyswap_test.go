@@ -1,9 +1,14 @@
 package api
 
 import (
+	"net"
+	"net/netip"
 	"testing"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hapeers"
 )
 
 func TestKeyKind(t *testing.T) {
@@ -98,14 +103,28 @@ func TestAKeyChangedAfterAPushIsServedOnANewServer(t *testing.T) {
 	}
 }
 
-// A device that has a key and is given another by a Home Assistant that holds it: no reconnect is
-// needed (the server that took it serves with it), but every later server has it too.
+// A device that has a key and is given another by a Home Assistant that holds it: the answer goes back first,
+// and then everybody who came with the old key is let go and forgotten. The same key again changes nothing.
 func TestAKeyPushedOverAKeyIsKept(t *testing.T) {
 	mine := adoptFiles(t)
 	a := newTestAPI()
 	a.mu.Lock()
 	a.useKey(&mine)
 	a.mu.Unlock()
+	wasPeers, wasAfter := peers, keySetAfter
+	peers, keySetAfter = &hapeers.Set{}, 200*time.Millisecond
+	t.Cleanup(func() { peers, keySetAfter = wasPeers, wasAfter })
+	peers.Joined(&net.TCPAddr{IP: net.ParseIP("198.51.100.7")})
+	old := netip.MustParseAddr("198.51.100.7")
+
+	if err := a.keySet(mine); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-a.reconnect:
+		t.Fatal("the same key again reconnected")
+	case <-time.After(3 * keySetAfter):
+	}
 
 	var theirs esphome.PSK
 	theirs[8] = 1
@@ -117,7 +136,15 @@ func TestAKeyPushedOverAKeyIsKept(t *testing.T) {
 		t.Error("a key pushed over a key reconnected at once")
 	default:
 	}
+	select {
+	case <-a.reconnect:
+	case <-time.After(5 * time.Second):
+		t.Fatal("whoever holds the old key is never let go")
+	}
 	if s := a.nextServer(); s.PSK == nil || *s.PSK != theirs {
 		t.Errorf("the next server has %v, want the pushed key", s.PSK)
+	}
+	if peers.Known(old, time.Hour) {
+		t.Error("the old key's address is still Home Assistant's")
 	}
 }

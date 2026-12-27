@@ -43,7 +43,7 @@ var notOnThisDevice = append([]string{
 // louder_top_volume is put up where a tuning set has a lift for it (hardware/speaker/louder_top.go):
 // the Dot 2nd gen's, not the Dot 3rd gen's (donut), which plays untuned.
 var deviceSpecific = slices.Concat(actionButton(), []string{"airplay", "airplay_sets_volume", "spotify_connect"},
-	speakerGain(), louderTop(), jackSleep(), audioOutput(), presence(), timerStyle(), boardTemp(), clockDisplay)
+	speakerGain(), louderTop(), jackSleep(), audioOutput(), presence(), timerStyle(), boardTemp(), clockDisplay, zigbeeRadio())
 
 // clockDisplay is the Echo Dot 4th gen with clock's readout (feature/clockdisplay): on, brightness,
 // adaptive brightness, and its 12 or 24 hours, the screen's setting, which the Dot has no

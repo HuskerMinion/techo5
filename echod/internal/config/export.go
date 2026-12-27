@@ -480,6 +480,9 @@ func KeepOwn(c *Config, from Config) {
 	c.Microphone.ClapSense = from.Microphone.ClapSense
 	c.CamStream = from.CamStream
 	c.Remote.On = from.Remote.On
+	// The Zigbee and Thread radio is a port with no login of its own, and the address it lets in is one on
+	// this device's network.
+	c.Zigbee = from.Zigbee
 	// Being on a tailnet is this device's: a restore never turns Tailscale or the old NetBird on or off.
 	c.Tailscale = from.Tailscale
 	c.Netbird = from.Netbird

@@ -34,6 +34,10 @@ var (
 	adoptPath = filepath.Join(filepath.Dir(layout.KeyPath), "adopt-until")
 )
 
+// keySetAfter is how long the answer to a Home Assistant that set the key has to reach it before every
+// connection is closed. A variable, for tests.
+var keySetAfter = 2 * time.Second
+
 // OpenAdoption opens the window, and says when it shuts.
 func (a *API) OpenAdoption() (time.Time, error) {
 	until, err := writeAdoptUntil(adoptWindow)
@@ -132,8 +136,10 @@ func shutAdoption() (*esphome.PSK, error) {
 
 // keySet is a Home Assistant setting the device's key. It is kept, and is the key in force from now
 // on: the server that took it serves with it, and so does every server after (Run makes a new one each
-// time it listens). A device that was serving with no key is reconnected onto it: without that, the
-// zero key would go on letting anybody in until the next restart.
+// time it listens). Everybody connected is let go for it: with no key before, the zero key would go on
+// letting anybody in until the next restart; with another key before, whoever came with that one would
+// stay, and its address stay Home Assistant's to the features that go by it (lib/hapeers, which
+// nextServer empties). The same key again changes nothing.
 func (a *API) keySet(k esphome.PSK) error {
 	a.mu.Lock()
 	if err := writePSK(keyFile, k); err != nil {
@@ -143,16 +149,20 @@ func (a *API) keySet(k esphome.PSK) error {
 	_ = os.Remove(adoptPath)
 	// A key queued by the window's timer a moment ago is not the one kept now: this one is.
 	a.nextPSK = nil
-	unkeyed := a.unkeyed
+	unkeyed, another := a.unkeyed, a.key == nil || *a.key != k
 	a.useKey(&k)
 	a.mu.Unlock()
 	if unkeyed {
 		slog.Info("api: a Home Assistant added this device and set its key")
+	} else if another {
+		slog.Info("api: a Home Assistant gave this device another key")
+	}
+	if another {
 		// After the answer has gone back: the reconnect closes the connection it is going out on. It
-		// serves the key in force when it runs, not this one: a second key set in the two seconds
+		// serves the key in force when it runs, not this one: a second key set in the time
 		// between is the one saved, and serving this one would leave the device serving one key and
 		// keeping another.
-		time.AfterFunc(2*time.Second, func() {
+		time.AfterFunc(keySetAfter, func() {
 			a.mu.Lock()
 			now := a.key
 			a.mu.Unlock()

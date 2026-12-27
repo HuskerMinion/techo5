@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hapeers"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
@@ -46,16 +47,65 @@ type countConn struct {
 	// the setup page's guess at Home Assistant's address is not any host on the network that connected.
 	sent atomic.Int64
 	saw  sync.Once
+
+	// keyed is a link with a key of the device's own (keyedListener): once sawAfter has gone out on one,
+	// the client has proven it holds the key, and its address is Home Assistant's until it goes
+	// (lib/hapeers). peerMu guards ended and left: the write that proves it and the read that finds the
+	// connection gone are on different goroutines.
+	keyed  bool
+	peerMu sync.Mutex
+	ended  bool
+	left   func()
+}
+
+// keyedListener marks the connections of a link served with a key of the device's own.
+type keyedListener struct{ countListener }
+
+func (l keyedListener) Accept() (net.Conn, error) {
+	c, err := l.countListener.Accept()
+	if cc, ok := c.(*countConn); ok {
+		cc.keyed = true
+	}
+	return c, err
 }
 
 // sawAfter is how much a connection must have been sent before its address is taken as Home
-// Assistant's: well over a hello and a handshake, well under any device's entity list.
+// Assistant's: well over a hello and a handshake, well under any device's entity list. On a link with a
+// key nothing past the handshake is sent before the client has sent something sealed with that key, and a
+// failed handshake ends the connection, so on one this much sent is also proof of the key.
 const sawAfter = 4 << 10
 
 // sawAddr is hass.Saw unless a test listens.
 var sawAddr = hass.Saw
 
-func (c *countConn) gone() { c.once.Do(func() { c.n.Add(-1) }) }
+// peers is hapeers.Default unless a test has its own.
+var peers = hapeers.Default
+
+func (c *countConn) gone() {
+	c.once.Do(func() {
+		c.n.Add(-1)
+		c.peerMu.Lock()
+		c.ended = true
+		left := c.left
+		c.peerMu.Unlock()
+		if left != nil {
+			left()
+		}
+	})
+}
+
+// proven is a client that has shown it is Home Assistant (sawAfter).
+func (c *countConn) proven() {
+	sawAddr(c.RemoteAddr()) // for the setup page to suggest Home Assistant's address
+	if !c.keyed {
+		return
+	}
+	c.peerMu.Lock()
+	defer c.peerMu.Unlock()
+	if !c.ended {
+		c.left = peers.Joined(c.RemoteAddr())
+	}
+}
 
 func (c *countConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
@@ -71,7 +121,7 @@ func (c *countConn) Write(p []byte) (int, error) {
 		c.gone()
 	}
 	if c.sent.Add(int64(n)) >= sawAfter {
-		c.saw.Do(func() { sawAddr(c.RemoteAddr()) }) // for the setup page to suggest Home Assistant's address
+		c.saw.Do(c.proven)
 	}
 	return n, err
 }
