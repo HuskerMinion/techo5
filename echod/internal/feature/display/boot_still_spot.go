@@ -57,7 +57,7 @@ func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	r := &paint{dst: dst, w: dst.Rect.Dx(), h: dst.Rect.Dy()}
 	k := spotArcs * 1.25
 	at := dst.Rect.Size().Sub(image.Pt(side, side)).Div(2)
-	s := &splash{k: spotArcs, cx: float64(at.X+spotMark.Min.X) + (arcCenterX-19)*k, cy: float64(at.Y+spotMark.Min.Y) + (arcCenterY-13)*k}
+	s := arcCenter{k: spotArcs, cx: float64(at.X+spotMark.Min.X) + (arcCenterX-19)*k, cy: float64(at.Y+spotMark.Min.Y) + (arcCenterY-13)*k}
 	return func(elapsed time.Duration) {
 		draw.Draw(dst, dst.Rect, image.NewUniform(color.Black), image.Point{}, draw.Src)
 		r.arcs(s, elapsed)

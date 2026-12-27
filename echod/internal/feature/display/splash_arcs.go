@@ -3,7 +3,6 @@
 package display
 
 import (
-	"image"
 	"image/color"
 	"math"
 	"time"
@@ -27,18 +26,15 @@ const (
 
 var teal = color.RGBA{20, 147, 180, 255}
 
-// splash is the mark, scaled once, and where its arcs are centered on the canvas.
-type splash struct {
-	img    *image.RGBA
-	at     image.Point // top-left on the canvas
-	cx, cy float64     // arc center on the canvas
-	k      float64     // how much larger than at logoScale the mark is drawn: the arcs grow with it
-	ground color.RGBA  // what the mark stands on
+// arcCenter is where the arcs come from and how large they are.
+type arcCenter struct {
+	cx, cy float64 // on the canvas
+	k      float64 // how much larger than at logoScale the mark is drawn: the arcs grow with it
 }
 
 // arcs draws arcCount rings expanding from the mark to both sides, each fading as it travels.
 // Only the band the arcs can reach is scanned, and only pixels near a ring are touched.
-func (r *paint) arcs(s *splash, elapsed time.Duration) {
+func (r *paint) arcs(s arcCenter, elapsed time.Duration) {
 	phase := math.Mod(elapsed.Seconds()/arcPeriod.Seconds(), 1)
 	var radii [arcCount]float64
 	var fades [arcCount]float64

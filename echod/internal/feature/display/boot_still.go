@@ -29,7 +29,7 @@ func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	r := &paint{dst: dst, w: w, h: h}
 	return func(elapsed time.Duration) {
 		fillCanvas(dst, s.ground)
-		r.arcs(s, elapsed)
+		r.arcs(s.arcCenter, elapsed)
 		draw.Draw(dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
 	}
 }

@@ -132,6 +132,14 @@ func splashScale(w int) float64 {
 	return logoScale
 }
 
+// splash is the mark, scaled once, and where its arcs are centered on the canvas.
+type splash struct {
+	arcCenter
+	img    *image.RGBA
+	at     image.Point // top-left on the canvas
+	ground color.RGBA  // what the mark stands on
+}
+
 func newSplash(w, h int) *splash {
 	file, scale, ground := logoPNG, splashScale(w), navy
 	if splashSmall() {
@@ -154,10 +162,12 @@ func newSplash(w, h int) *splash {
 	}
 	at := image.Pt((w-sw)/2, (h-sh)/2)
 	return &splash{
-		img: img, at: at,
-		cx: float64(at.X) + arcCenterX*scale,
-		cy: float64(at.Y) + arcCenterY*scale,
-		k:  scale / logoScale, ground: ground,
+		arcCenter: arcCenter{
+			cx: float64(at.X) + arcCenterX*scale,
+			cy: float64(at.Y) + arcCenterY*scale,
+			k:  scale / logoScale,
+		},
+		img: img, at: at, ground: ground,
 	}
 }
 
@@ -169,7 +179,7 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 		return
 	}
 	fillCanvas(r.dst, s.ground)
-	r.arcs(s, elapsed)
+	r.arcs(s.arcCenter, elapsed)
 	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
 	if elapsed >= waitingAfter {
 		r.splashWaiting(s)
