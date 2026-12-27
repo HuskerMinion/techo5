@@ -22,8 +22,8 @@ import (
 // factory one has the converter send each channel as 16 bits, one right behind the other: S16_LE. In a
 // 32-bit slot both land in the first channel, the second microphone cut to its top byte, and the second
 // channel reads zero (measured on a unit 2026-12-24; in S16_LE both channels are live and level with each
-// other). The retail one's setup is the Smart Clock's but for two gain registers: 32-bit I2S, S32_LE. That
-// one has not been tried on a display yet.
+// other). The retail one's setup is the Smart Clock's but for two gain registers: 32-bit I2S, S32_LE. In
+// that one both channels are live too, and level with each other (measured with the retail kernel, 2026-12-27).
 //
 // No boost: a quiet room read about -69 dBFS and claps beside the display peaked at -4, so any gain here
 // would clip a loud sound. The leveler makes up the rest.

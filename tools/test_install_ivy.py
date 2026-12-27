@@ -329,10 +329,25 @@ class Install(unittest.TestCase):
         self.firmware('retail')
         out = self.run_install('--name', 'Kitchen')
         self.assertIn("Lenovo's retail firmware: 32-bit microphones", out)
-        self.assertIn('not been tried', out)
+        self.assertIn('this installer has not been', out)
         got = self.archive()
         self.assertEqual(got['lenovo/mic_init.bin'], bytes(sum(RETAIL['MIC_ADC_INIT'], [])))
         self.assertEqual(got['lenovo/amp_init.bin'], bytes(sum(RETAIL['AMP_INIT'], [])))
+        self.assertIn(b' root=/dev/dm-0 techo5.board=ivy ', self.part('vbmeta_a'))
+
+    def test_a_linear_vbmeta_has_to_name_the_board(self):
+        with tempfile.TemporaryDirectory() as t:
+            src = os.path.join(t, 'vbmeta_a.bin')
+            for word in (b' techo5.board=ivy', b''):
+                line = b'dm="1 vroot none rw 1,0 1031864 linear PARTUUID=x 0" root=/dev/dm-0' + word
+                with open(src, 'wb') as f:
+                    f.write(line.ljust(200))
+                if word:
+                    self.assertEqual(base.linear_vbmeta(t, t), (src, 1031864))
+                    continue
+                with self.assertRaises(tis.techo5lib.Fail) as e:
+                    base.linear_vbmeta(t, t)
+                self.assertIn('take it for another device', str(e.exception))
 
     def test_a_dry_run_writes_nothing(self):
         h = hashlib.sha256(tis.rd(self.emmc)).hexdigest()

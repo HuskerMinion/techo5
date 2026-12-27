@@ -6,10 +6,10 @@ Android Things system with TECHO5's own Linux, which talks to Home Assistant. Le
 **This installer has been run on one real display, with Lenovo's factory firmware.** The install and the way
 back both worked there, and the display started by itself each time. What nobody has tried:
 
-- Any display with the **retail** firmware, which is what a display from a shop has. Its microphones send
-  another sample format than the tested display's. TECHO5 reads the format from the display's own setup table,
-  and the Smart Clock uses the same one, but whether you are heard is unproven. The touch screen could be
-  another make too.
+- This installer on a display that came with the **retail** firmware, which is what a display from a shop has.
+  TECHO5 has run with that firmware's kernel, drivers and sound tables, put on the tested display for a short
+  test: the screen, microphones, speaker, Bluetooth and camera all worked. Your display could still have a touch
+  screen of another make.
 - A display that runs from slot b, as one with the retail firmware can. If it doesn't start slot a after the
   install, [one more command](#if-it-stops-in-fastboot) does it.
 

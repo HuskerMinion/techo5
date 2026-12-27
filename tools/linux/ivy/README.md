@@ -8,8 +8,9 @@ own stock 4.4.95 kernel, which stays in `boot_a`.
 
 Status: runs on one unit with Lenovo's factory firmware. The installer
 ([docs/install-ivy.md](../../../docs/install-ivy.md)) has put it there, brought Lenovo's system back and put it
-there again. The retail firmware has only been tried as copies on a computer, never on a display. No release
-carries an image or a root filesystem for it, so it is not updated by itself.
+there again. The retail firmware's kernel, vendor image, drivers and tables ran on that unit too, for a short
+test (2026-12-27); they were put there by hand and taken off again. The installer has not been run on a unit
+that came with them. No release carries an image or a root filesystem for it, so it is not updated by itself.
 
 Works: screen, touch, Wi-Fi, speaker, both microphones, wake words and echo cancellation, volume keys,
 microphone switch, camera with its shutter (Home Assistant's picture and the network stream), Bluetooth with a
@@ -62,8 +63,7 @@ retail one was built without the fix for CVE-2018-17182, so for it the script pu
 changed back. The script reads which kernel it builds for from the `boot_a` it is given, and puts the set in
 `build/ivy-bt-modules/factory` or `retail`. An image holds every set there is. The installer finds the one
 that fits, by the versions, and writes its name to `/lenovo/modules/bt-set`, which `device.conf` reads. The
-factory set runs on a display; the retail one has only been checked against the retail kernel's versions, and
-has never been loaded.
+factory set runs on a display, and the retail one played a phone's music there on the retail kernel (2026-12-27).
 
 ```
 build-bt-modules.sh <Kernel_image.tar.gz> <stock boot_a> unit

@@ -660,7 +660,8 @@ def unit_files(folder, work):
         base.fail('the microphone table sets a sample format TECHO5 does not know. Nothing was written.')
     base.note("Lenovo's %s firmware: %d-bit microphones" % (firmware, bits))
     if firmware == 'retail':
-        base.note('TECHO5 has not been tried on a display with the retail firmware yet: the microphones may need work')
+        base.note("TECHO5 has run with this firmware's kernel and tables on one display, but this installer has not been\n"
+                  '   tried on one that came with it')
     return files
 
 
@@ -1061,8 +1062,19 @@ def ask_name(*args):
     return name
 
 
+def linear_vbmeta(folder, work):
+    """The clock's, which takes a vbmeta_a that is linear already as it is. Here it also has to name the board:
+    without that TECHO5 takes the display for a Smart Clock, whose kernel gives the same compatible string."""
+    out, sectors = clock_linear_vbmeta(folder, work)
+    if b' techo5.board=ivy' not in base.read_file(out):
+        base.fail("the backup's vbmeta_a has a linear table already, without the name of this board (techo5.board=ivy).\n"
+             "   TECHO5 would take it for another device. Use a backup made before that table was put\n"
+                  "   on (--backup). Nothing was written.")
+    return out, sectors
+
+
 clock_ask_name, clock_ask_wifi, clock_confirm, clock_note = base.ask_name, base.ask_wifi, base.confirm, base.note
-clock_backup_verified = base.backup_verified
+clock_backup_verified, clock_linear_vbmeta = base.backup_verified, base.linear_vbmeta
 clock_build_store, clock_check_store_image = base.build_store, base.check_store_image
 base.__doc__ = __doc__
 base.BOARD, base.BOARD_DIR, base.Parser, base.Mtk = 'ivy', IVY, Parser, Mtk
@@ -1070,7 +1082,7 @@ base.BOARD_NAME, base.DEFAULT_NAME = 'Lenovo Smart Display 7 (CD-17302F)', 'Smar
 base.XDA = 'docs/install-ivy.md, "Before you start"'
 base.BACKUP_PARTS = ('misc', 'seccfg', 'lk_a', 'tee_a', 'boot_a', 'vbmeta_a', 'system_a', 'vendor_a', 'oem_a')
 for _f in (ask_name, check_layout, first_reads, check_unit, unit_files, restore_misc, restore_text, build_store,
-           backup_verified, check_store_image, confirm_avb, confirm, note):
+           backup_verified, linear_vbmeta, check_store_image, confirm_avb, confirm, note):
     setattr(base, _f.__name__, _f)
 for _n in ('note', 'step', 'fail', 'action', 'confirm', 'print'):
     setattr(base, _n, about_the_display(getattr(base, _n, print)))
