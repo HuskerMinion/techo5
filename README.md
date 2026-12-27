@@ -152,6 +152,8 @@ the night settings.
 Want to talk to Claude, ChatGPT, Gemini or a model of your own? See
 [Talking to an AI on your Echo](docs/ai-quick-start.md).
 
+To ask for music by voice, see [Playing music by voice with Music Assistant](docs/music-assistant.md).
+
 ## What's new
 
 **v1.6.89** (with spot-v1.4.89 and dot-v1.0.117):

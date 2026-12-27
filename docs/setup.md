@@ -654,7 +654,8 @@ HTTP.
 ## 5. Music
 
 - **Music Assistant.** Each device is a Sendspin player, on from the first boot. Music Assistant
-  finds it on the network with nothing to set up. Several devices can play in sync as a group.
+  finds it on the network with nothing to set up. To play music by voice through Home
+  Assistant, follow [the Music Assistant guide](music-assistant.md). Several devices can play in sync as a group.
   Read [what this trusts](getting-started.md#after-installing-every-device) first if your Wi-Fi has
   guests on it. **Music Assistant player** under Settings → Sound turns it off.
   **Playback delay** (Settings → Sound, Home Assistant's **Sendspin delay**, and the setup page's
