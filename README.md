@@ -154,16 +154,17 @@ Want to talk to Claude, ChatGPT, Gemini or a model of your own? See
 
 ## What's new
 
-**v1.6.88** (with spot-v1.4.88 and dot-v1.0.115):
+**v1.6.89** (with spot-v1.4.89 and dot-v1.0.117):
 
-- The 1st gen Echo Show 5 can move to TECHO5's own Linux 6.18. It's a choice, and your 4.9 system stays on
-  the Show. ([guide](docs/install.md#the-1st-gen-show-5-on-linux-618))
-- Add-ons you allow can open a camera on your screen, give the assistant commands of their own, and keep
-  listening after an answer.
-- A device can update from a folder on your own network, without internet.
-- Updates need less room on the Echo Dot 4th and 5th gen.
-- A timer that comes back after a power cut rings again.
-- The Echo Spot's clock shows your next alarm.
+- "Stop" is heard much better while a device talks or plays music.
+- The Echo 4th gen plays music from your phone over Bluetooth, and its 3.5 mm jack works for headphones or as a
+  line in.
+- The Echo 4th gen can be a Zigbee and Thread radio for Home Assistant. It's off until you turn it on.
+  ([guide](docs/zigbee-thread.md))
+- The Echo Dot 5th gen understands requests over music better.
+- The Echo Spot's night clock can be brighter.
+- The Echo Pop pairs with a phone, has a Wi-Fi address of its own, and installs on units Fire OS has updated.
+- Music no longer stays silent until the next restart.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.
