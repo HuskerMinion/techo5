@@ -113,7 +113,7 @@ func (s *Sensor) Start(context.Context) error {
 	if layout.AthenaMainline() {
 		return s.startIIO()
 	}
-	if layout.ThinkSmart() {
+	if layout.ThinkSmartKernel() {
 		return s.startVCNL4200()
 	}
 	if layout.Sparrow() {
