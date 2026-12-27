@@ -777,13 +777,23 @@ func TestTheKeysAreWiped(t *testing.T) {
 	}
 }
 
-// Both ways at once, for the race detector.
+// Both ways at once, for the race detector. The host here waits for its answers as a real one does, which has at
+// most fifteen frames on their way: without that, a box that stalls the reader fills pendingMost, and what is
+// past it is left out by design.
 func TestBothWaysAtOnce(t *testing.T) {
 	s := newSession(t, NewCounters())
 	s.keys(1)
 	var wg sync.WaitGroup
 	wg.Go(func() {
+		behind := func() bool {
+			s.pendMu.Lock()
+			defer s.pendMu.Unlock()
+			return len(s.pending) > pendingMost/2
+		}
 		for i := range 2000 {
+			for behind() {
+				time.Sleep(50 * time.Microsecond)
+			}
 			f := s.txFrame(60, byte(i))
 			if i%10 == 0 {
 				f[txAt+9] = 0x08 // refused
