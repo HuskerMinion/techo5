@@ -476,12 +476,22 @@ func (s *Source) SetLeveling(on bool) {
 
 // HoldLevel keeps the leveler's gain where speech left it while the microphones are cut, and ReleaseLevel for
 // settle more once they are back: an unmute reads near full scale for a moment (kept).
-func (s *Source) HoldLevel() { s.levelHeld.Store(math.MaxInt64) }
+func (s *Source) HoldLevel() { s.levelHeld.Store(heldWhileCut) }
 
-// ReleaseLevel ends HoldLevel in settle.
+// ReleaseLevel ends HoldLevel in settle. Without one it does nothing, so asking twice moves no end.
 func (s *Source) ReleaseLevel(settle time.Duration) {
-	s.levelHeld.Store(time.Now().Add(settle).UnixNano())
+	s.levelHeld.CompareAndSwap(heldWhileCut, int64(time.Since(levelEpoch)+settle))
 }
+
+// LevelHeld is whether HoldLevel, or the settle after it, is on now.
+func (s *Source) LevelHeld() bool { return int64(time.Since(levelEpoch)) < s.levelHeld.Load() }
+
+// heldWhileCut is levelHeld with no end yet.
+const heldWhileCut = math.MaxInt64
+
+// levelEpoch is what levelHeld counts from: a span from it carries the monotonic clock, so the clock being
+// set (NTP, after a start) neither cuts the settle short nor holds the level on.
+var levelEpoch = time.Now()
 
 // SetDenoising turns the noise estimator on or off. It takes effect on the next frame.
 func (s *Source) SetDenoising(on bool) {

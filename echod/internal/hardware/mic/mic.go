@@ -106,8 +106,8 @@ type Source struct {
 	wasLeveling bool
 	leveling    atomic.Bool
 
-	// levelHeld is until when the leveler's gain is held (HoldLevel), in Unix nanoseconds; the reader
-	// compares it on every frame.
+	// levelHeld is until when the leveler's gain is held (HoldLevel), in nanoseconds after levelEpoch; the
+	// reader compares it on every frame.
 	levelHeld atomic.Int64
 
 	// The same shape for the noise estimator, which also has state to throw away when it is turned off.
@@ -609,7 +609,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Turning leveling off throws away what it learned, so a room it has adapted badly to is
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
-	held := time.Now().UnixNano() < s.levelHeld.Load()
+	held := s.LevelHeld()
 	if s.leveler.echoing && !echoing && on {
 		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()),
 			"speech_gain_db", fmt.Sprintf("%.1f", s.leveler.speechGainDB()), "held", held)

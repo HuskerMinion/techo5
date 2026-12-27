@@ -594,23 +594,33 @@ func TestForgetDropsTheKeptGain(t *testing.T) {
 	}
 }
 
-// The switch from outside: held for as long as the microphones are cut, and for the settle after.
+// The switch from outside: held for as long as the microphones are cut, and for the settle after. A release
+// asked for again, as every load of the wake words does, neither starts a hold nor moves the end of one.
 func TestTheLevelIsHeldOverAMute(t *testing.T) {
 	s := New()
-	held := func() bool { return time.Now().UnixNano() < s.levelHeld.Load() }
-	if held() {
+	if s.LevelHeld() {
 		t.Fatal("held from the start")
 	}
+	s.ReleaseLevel(time.Minute)
+	if s.LevelHeld() {
+		t.Fatal("held by a release with nothing to release")
+	}
 	s.HoldLevel()
-	if !held() {
+	if !s.LevelHeld() {
 		t.Fatal("not held while cut")
 	}
 	s.ReleaseLevel(time.Minute)
-	if !held() {
+	if !s.LevelHeld() {
 		t.Fatal("not held just after")
 	}
+	end := s.levelHeld.Load()
+	s.ReleaseLevel(-time.Minute)
+	if s.levelHeld.Load() != end {
+		t.Fatal("a second release moved the end of the settle")
+	}
+	s.HoldLevel()
 	s.ReleaseLevel(-time.Millisecond)
-	if held() {
+	if s.LevelHeld() {
 		t.Fatal("still held once the settle is over")
 	}
 }
