@@ -3,9 +3,8 @@
 The round Echo 4th gen has a radio inside for Zigbee and Thread. Amazon used it for Alexa. TECHO5 can hand
 it to your Home Assistant, so you don't need a separate USB stick.
 
-This is new. So far one Echo has run one Zigbee relay, for a short test. On Thread it ran a border router's
-network, but no device has joined yet. Don't move a Zigbee or Thread network you depend on over to it. Try it
-with a bulb or a plug you can spare.
+This is new. So far one Echo has run one relay, first on Zigbee and then on Thread, for a short test each.
+Don't move a Zigbee or Thread network you depend on over to it. Try it with a bulb or a plug you can spare.
 
 Only the Echo 4th gen has this. No other device shows the switch.
 
@@ -36,12 +35,15 @@ First, give the Echo a fixed address in your router, so it doesn't move. The ste
 The very first connection takes longer, maybe half a minute. The Echo is copying the radio's files, and that
 happens once.
 
-> **What I've tried.** On a real Echo, Ziggurat and the Zigbee library ZHA uses ran a Shelly 1PM Mini Gen4
-> with its Zigbee firmware. It joined, answered all 160 times I asked for its state, and switched on and off six
-> times. On Thread, the Echo's radio found a HomePod mini's network, and the OpenThread Border Router app ran a
-> network of its own with it. No device has joined that one yet. These tests reached the radio over SSH. Port
-> 6638 has only run against a simulated radio. I didn't click through every screen in Home Assistant either, so
-> a label may be a little different.
+> **What I've tried.** One Echo and one device, a Shelly 1PM Mini Gen4, in short runs.
+>
+> - Zigbee, with Ziggurat and the library ZHA uses: it joined, answered all 160 times I asked for its state, and
+>   switched on and off six times.
+> - Thread, with the OpenThread Border Router app and the Shelly's beta Thread firmware: it joined and answered 59
+>   of 60 pings. A test Matter server added it, read its state 50 of 50 times, and switched it on and off.
+>
+> These tests reached the radio over SSH. Port 6638 has only run against a simulated radio. I didn't click
+> through every screen in Home Assistant either, so a label may be a little different.
 
 The steps are for Home Assistant OS. Pick one of the three. Only one app can use the radio, so stop one before
 you start another.
@@ -50,7 +52,7 @@ you start another.
 | --- | --- | --- |
 | Zigbee | ZHA with Ziggurat, which is marked experimental. Start with this one | Plugs, relays and bulbs. Battery devices mostly won't join |
 | Zigbee in Zigbee2MQTT | Zigbee2MQTT | The same, but some devices join and leave again |
-| Thread, for Matter devices | OpenThread Border Router | Plugs, bulbs and most sensors. No device has joined through an Echo yet |
+| Thread, for Matter devices | OpenThread Border Router | Plugs, bulbs and most sensors. Only one relay tried on an Echo so far |
 
 ### Zigbee with ZHA
 
@@ -103,7 +105,8 @@ serial:
 
 ### Thread
 
-The border router runs on a real Echo, but devices have only joined it with a simulated radio so far.
+On a real Echo, this has run one Shelly relay, once and for a short time. Pings took 49 ms on average, and reading
+its state over Matter usually took about 83 ms.
 
 1. Already have a Thread network, from a HomePod for example? Join that one, so your devices share it. In the
    Home Assistant app on your phone, go to **Settings > Connectivity > Thread** and choose **Send credentials
@@ -123,7 +126,9 @@ The border router runs on a real Echo, but devices have only joined it with a si
    time it loses the Echo, and Watchdog is what starts it again.
 6. Choose **Start**. Your border router shows up under **Settings > Connectivity > Thread**.
 
-Then add your Matter devices from your phone, the usual way.
+Then add your Matter devices from your phone, the usual way. I haven't tried that part. I gave my Shelly the
+Thread network's details over Wi-Fi instead, through the API behind its settings page. Adding it over Bluetooth
+from a computer failed, because the signal was weak.
 
 Some battery devices only listen at set moments. Thread calls them synchronized sleepy devices. The Echo
 can't hit those moments over Wi-Fi, so messages to them come late or get lost. In my simulated test, pings to
