@@ -243,7 +243,11 @@ func gzipUnpackedSize(path string) int64 {
 // of its names is inside dir: a slot built by a delta update (delta.go) shares the inodes of its files
 // under /usr, /lib, /bin and /sbin with the slot it was built beside, and emptying one of the two frees
 // none of them.
-func dirSize(dir string) int64 {
+func dirSize(dir string) int64 { return dirSizeWithout(dir, "") }
+
+// dirSizeWithout is dirSize(dir) as it would be with gone emptied first: a file whose other names are all
+// in gone is dir's alone then. gone "" is dir as it is.
+func dirSizeWithout(dir, gone string) int64 {
 	var n int64
 	type inode struct{ dev, ino uint64 }
 	type names struct {
@@ -267,6 +271,20 @@ func dirSize(dir string) int64 {
 		}
 		return nil
 	})
+	if gone != "" && len(shared) > 0 {
+		filepath.WalkDir(gone, func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				if fi, e := d.Info(); e == nil {
+					if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+						if f := shared[inode{uint64(st.Dev), uint64(st.Ino)}]; f != nil {
+							f.seen++
+						}
+					}
+				}
+			}
+			return nil
+		})
+	}
 	for _, f := range shared {
 		if f.seen >= f.nlink {
 			n += f.size
