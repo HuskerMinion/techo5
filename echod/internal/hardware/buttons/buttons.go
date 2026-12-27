@@ -543,7 +543,13 @@ func (c *Controller) isSpent(name Name) bool {
 	return c.spent[name]
 }
 
+// On the Pop the volume-up key can be held with mute for phone pairing.
+var suppressVolumeStep func(*Controller) bool
+
 func (c *Controller) emit(name Name, kind Kind) {
+	if name == VolumeUp && (kind == Repeat || kind == Tap) && suppressVolumeStep != nil && suppressVolumeStep(c) {
+		return
+	}
 	if (kind == Repeat || kind == Hold || kind == LongHold) && c.isSpent(name) {
 		return
 	}

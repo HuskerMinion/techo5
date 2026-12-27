@@ -438,10 +438,10 @@ func TestOpenWhileStoodDownLeavesTheSlotAlone(t *testing.T) {
 }
 
 // The room is corrected against a Sendspin clock from its first round until three rounds are missed,
-// whatever CheckQuality says: it reads lost 5 s after every round, with rounds 10 s apart, and for good
-// over a slow link (#943). A clock with no fed record (Snapcast's) still goes by CheckQuality.
+// whatever Quality says: it reads lost 5 s after every round, with rounds 10 s apart, and for good
+// over a slow link (#943). A clock with no fed record (Snapcast's) still goes by Quality.
 func TestCorrectionFollowsTheFedRounds(t *testing.T) {
-	clock := ssync.NewClockSync()
+	clock := NewClock()
 	var f fed
 	o := newOut(nil)
 	o.use(clock, &f)
@@ -449,8 +449,8 @@ func TestCorrectionFollowsTheFedRounds(t *testing.T) {
 	if o.synced() {
 		t.Error("corrected against a clock that has had no round")
 	}
-	f.mark(time.Now().Add(-syncEvery + time.Second)) // between two rounds: CheckQuality reads lost
-	if clock.CheckQuality() != ssync.QualityLost {
+	f.mark(time.Now().Add(-syncEvery + time.Second)) // between two rounds: Quality reads lost
+	if clock.Quality() != ssync.QualityLost {
 		t.Fatal("an unfed clock should read lost, or this test proves nothing")
 	}
 	if !o.synced() {

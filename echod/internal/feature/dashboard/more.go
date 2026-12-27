@@ -244,6 +244,22 @@ func (f *Feature) ChooseDrawnLayout(label string) error {
 	return nil
 }
 
+// RoomsMenu is whether the Rooms page shows its menu button.
+func RoomsMenu() bool { return !config.Get().Dashboard.HideRoomsMenu }
+
+// ChooseRoomsMenu shows the Rooms page's menu button or leaves it off (#1286), from Home Assistant or the
+// setup page.
+func (f *Feature) ChooseRoomsMenu(on bool) error {
+	if err := config.Set().Dashboard().HideRoomsMenu(!on); err != nil {
+		slog.Error("saving the Rooms menu button setting failed", "err", err)
+		f.roomsMenu.Set(RoomsMenu())
+		return err
+	}
+	f.roomsMenu.Set(on)
+	f.Changed.Emit(struct{}{})
+	return nil
+}
+
 // Handle is whether the dashboard's edge handle is shown.
 func Handle() bool { return !config.Get().Dashboard.HideHandle }
 

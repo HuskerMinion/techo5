@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
-
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
@@ -19,7 +17,7 @@ type Output struct{ o *out }
 func NewOutput() *Output { return &Output{o: newOut(speaker.Get())} }
 
 // Use points the output at the clock the server's timestamps are in.
-func (x *Output) Use(clock *ssync.ClockSync) { x.o.use(clock, nil) }
+func (x *Output) Use(clock *Clock) { x.o.use(clock, nil) }
 
 // Open attaches the output to the speaker, or refuses a format the speaker cannot play.
 func (x *Output) Open(sampleRate, channels, bitDepth int) error {

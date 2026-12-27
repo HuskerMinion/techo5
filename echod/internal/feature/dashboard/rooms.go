@@ -212,6 +212,10 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 	case "lock":
 		t.Value = stateWord(e, domain, class, ha)
 		t.On = e.State != "locked"
+	case "vacuum":
+		// A tap opens the vacuum sheet rather than starting or docking the robot directly.
+		t.Value = stateWord(e, domain, class, ha)
+		t.On = e.State == "cleaning"
 	case "binary_sensor":
 		// Home Assistant's words for the class or the integration's key ("Not charging", "OK"), then the
 		// device's own for the classes it knows.

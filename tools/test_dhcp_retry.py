@@ -11,7 +11,7 @@ RETRY = os.path.join(ROOTFS, 'usr', 'local', 'sbin', 'techo5-dhcp-retry')
 HOOK = '[ -r /usr/local/sbin/techo5-dhcp-retry ] && sh /usr/local/sbin/techo5-dhcp-retry $PPID'
 
 SERVER = r'''
-import socket, struct, sys
+import os, socket, struct, sys
 answers, log = sys.argv[1], open(sys.argv[2], 'a', buffering=1)
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -29,7 +29,10 @@ while True:
         if o[i] == 12: host = o[i + 2:i + 2 + o[i + 1]]
         i += 2 + o[i + 1]
     log.write('%s %d %s\n' % ({1: 'discover', 3: 'request', 7: 'release'}.get(kind, kind), bcast, host.decode()))
-    if kind not in (1, 3) or answers == 'none' or answers == 'plain' and bcast or answers == 'broadcast' and not bcast:
+    if answers == 'lost' and not bcast:
+        os.system('ip link set far0 down')  # here, so that no answer can come before it
+        continue
+    if kind not in (1, 3) or answers in ('none', 'lost') or answers == 'plain' and bcast or answers == 'broadcast' and not bcast:
         continue
     r = struct.pack('!BBBB4sHH4s4s4s4s16s192s', 2, 1, 6, 0, p[4:8], 0, 0x8000 * bcast, bytes(4),
                     socket.inet_aton('198.51.100.7'), me, bytes(4), p[28:44], bytes(192))
@@ -119,8 +122,8 @@ CASES = {
     'restarted at the change': dict(answers='plain', midway=GONE + """
         b=-B; [ -e "$T5_DHCP_UNICAST" ] && b=; echo "restart$b" > "$T/restart"
         pidof udhcpc > /dev/null || udhcpc -i wlan0 $b -b -R -t 2 -T 1 -A 4 -p /run/udhcpc.pid -s "$T/hook.sh" -x hostname:kitchen -F kitchen -O ntpsrv > /dev/null 2>&1"""),
-    'link lost at the question': dict(answers='plain', wait=5, midway="""
-        for i in $(seq 100); do grep -q '^discover 0' "$T/server.log" && break; sleep 0.05; done; ip link set far0 down"""),
+    'link lost at the question': dict(answers='lost', wait=5, midway="""
+        for i in $(seq 200); do grep -q '^discover 0' "$T/server.log" && break; sleep 0.05; done"""),
 }
 
 
@@ -190,6 +193,7 @@ class Retry(unittest.TestCase):
 
     def test_a_link_lost_at_the_question_changes_nothing(self):
         r = self.r['link lost at the question']
+        self.assertIn('discover 0 kitchen', r['asked'], r)
         self.assertEqual((r['rc'], r['address'], r['kept']), (0, '', False), r)
         self.assertIn(' -B ', r['cmdline'], r)
 

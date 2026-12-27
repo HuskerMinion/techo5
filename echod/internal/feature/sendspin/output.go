@@ -60,9 +60,9 @@ const (
 // was meant to go. The server's timestamps say, so they decide.
 type out struct {
 	p     *speaker.Player
-	clock *ssync.ClockSync
+	clock *Clock
 	// fed says when clock last had a round, for a session that keeps it (Sendspin's); nil for one that
-	// does not (Snapcast's, whose rounds are a second apart and keep CheckQuality honest).
+	// does not (Snapcast's, whose rounds are a second apart and keep Quality honest).
 	fed *fed
 
 	mu    sync.Mutex
@@ -129,7 +129,7 @@ const duckFrames = speaker.Rate * 60 / 1000
 
 // use points the renderer at this session's clock, and fed at when its rounds went in (nil if the
 // session does not keep that). One server at a time, so it changes only between sessions.
-func (o *out) use(clock *ssync.ClockSync, fed *fed) {
+func (o *out) use(clock *Clock, fed *fed) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.clock, o.fed = clock, fed
@@ -171,13 +171,13 @@ func (f *fed) fresh(now time.Time) bool {
 }
 
 // synced is whether the clock can be corrected against: it has had a round, and not so long ago it
-// has gone stale. Without a fed record (Snapcast), CheckQuality says, its rounds being a second apart.
+// has gone stale. Without a fed record (Snapcast), Quality says, its rounds being a second apart.
 // Wants mu.
 func (o *out) synced() bool {
 	if o.fed != nil {
 		return o.fed.fresh(time.Now())
 	}
-	return o.clock.CheckQuality() != ssync.QualityLost
+	return o.clock.Quality() != ssync.QualityLost
 }
 
 // open refuses anything the speaker cannot play, rather than playing it at the wrong speed.
@@ -270,7 +270,7 @@ func (o *out) frameFor(at int64) uint64 {
 	// early by the difference, 150 ms against at most a 64 ms ring. The frame and its latency come
 	// from one reading of the card (position), so they always belong together.
 	written, latency := o.position()
-	ahead := time.Until(o.clock.ServerToLocalTime(at)) - latency
+	ahead := o.clock.Until(at) - latency
 	o.frame = written + uint64(max(0, ahead.Seconds()*speaker.Rate))
 	o.at = at
 	o.anchored = true
@@ -280,8 +280,8 @@ func (o *out) frameFor(at int64) uint64 {
 	// server's frame, and correct() holds the room to the second. They should agree.
 	slog.Info("sendspin anchored", "frame", o.frame, "ahead_ms", ahead.Milliseconds(),
 		"latency_ms", latency.Milliseconds(),
-		"lead_ms", (at-o.clock.ServerMicrosNow())/1000, "written", written,
-		"quality", o.clock.CheckQuality())
+		"lead_ms", (at-o.clock.Server())/1000, "written", written,
+		"quality", o.clock.Quality())
 	return o.frame
 }
 
@@ -347,12 +347,12 @@ func (o *out) correct(from uint64) {
 		// Without a sync the clock reads the server's timestamps as local ones, decades out, and every
 		// period would re-anchor against an answer it does not have. Hold what is queued: the anchor is
 		// wrong until a sync lands, and the first correction after one puts it right in a single step.
-		// Not CheckQuality for Sendspin: it reads lost 5 s after every round, with rounds 10 s apart,
+		// Not Quality for Sendspin: it reads lost 5 s after every round, with rounds 10 s apart,
 		// so the room went uncorrected half the time, and all the time over a slow link (#943).
 		if !o.synced() {
 			return
 		}
-		now = o.clock.ServerMicrosNow
+		now = o.clock.Server
 	}
 
 	// The frame the server clock says should be heard now, against the one that is: the frame being

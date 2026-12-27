@@ -80,11 +80,14 @@ func newBackend(k wake.Kind) (backend, error) {
 // A model that names its front end in its own file (mww_feature_frontend, which wakesmith writes) runs
 // on that one, whatever it is and wherever it came from: "tflm" is the exact one, "zserge" the
 // approximate one, where a model tuned there has its cutoffs (frontEndOf).
+//
+// The built-in stop word runs on the exact one everywhere, its score put on the approximate one's scale
+// where the other words run on that (stopfront.go).
 func exactFor(m wake.Model, exact bool) bool {
 	if e, tagged := frontEndOf(m.Path); tagged {
 		return e
 	}
-	return exact || m.Uploaded || m.FromHomeAssistant
+	return exact || m.Uploaded || m.FromHomeAssistant || onStopScale(m, exact)
 }
 
 // frontEndTag is the metadata entry a model names its feature front end in.
@@ -158,9 +161,10 @@ type microBackend struct {
 	step   map[string]frontKey // each model's front end
 	fronts map[frontKey]*microFront
 	scores map[string]float64
-	gone   []string       // dropped by feed, for failed
-	fails  map[string]int // inferences each model has failed in a row
-	exact  bool           // mwwfront rather than zserge's audiofrontend for every model; see ExactFrontEnd
+	scaled map[string]bool // the models whose score goes through stopScale
+	gone   []string        // dropped by feed, for failed
+	fails  map[string]int  // inferences each model has failed in a row
+	exact  bool            // mwwfront rather than zserge's audiofrontend for every model; see ExactFrontEnd
 }
 
 // microDetector is what the backend asks of a loaded model: microwakeword.Detector, or a stand-in in
@@ -192,6 +196,7 @@ func newMicroBackend(exact bool) *microBackend {
 		step:   map[string]frontKey{},
 		fronts: map[frontKey]*microFront{},
 		scores: map[string]float64{},
+		scaled: map[string]bool{},
 		exact:  exact,
 	}
 }
@@ -260,6 +265,9 @@ func (b *microBackend) load(m wake.Model) (err error) {
 		b.unload(m.ID) // a reload may change the step
 	}
 	b.dets[m.ID], b.step[m.ID] = det, key
+	if onStopScale(m, b.exact) {
+		b.scaled[m.ID] = true
+	}
 	b.front(key)
 	return nil
 }
@@ -303,6 +311,7 @@ func (b *microBackend) unload(id string) {
 	delete(b.dets, id)
 	delete(b.step, id)
 	delete(b.scores, id)
+	delete(b.scaled, id)
 	for _, s := range b.step {
 		if s == step {
 			return
@@ -329,6 +338,9 @@ func (b *microBackend) feed(frame []int16) (map[string]float64, bool) {
 	}
 	for id, det := range b.dets {
 		b.scores[id] = det.SlidingAverage()
+		if b.scaled[id] {
+			b.scores[id] = stopScale(b.scores[id])
+		}
 	}
 	return b.scores, true
 }
@@ -344,6 +356,7 @@ func (b *microBackend) close() {
 	clear(b.dets)
 	clear(b.step)
 	clear(b.fronts)
+	clear(b.scaled)
 }
 
 // owwBackend is openWakeWord: one mel and embedding chain, and a small classifier per wake word

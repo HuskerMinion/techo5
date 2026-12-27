@@ -2,6 +2,18 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 📻 **"Stop" heard better, and Bluetooth, the jack and a Zigbee radio on the Echo 4th gen** (v1.6.89,
+  spot-v1.4.89, dot-v1.0.117). "Stop" is heard much better while a device talks or plays music
+  ([#1261](https://github.com/HuskerMinion/techo5/issues/1261), thanks Binaryman1979). The Echo 4th gen plays music from your phone over Bluetooth. Its 3.5 mm
+  jack works for headphones or as a line in. It can also be a Zigbee and Thread radio for Home Assistant, off
+  until you turn it on ([guide](zigbee-thread.md)). The Echo Dot 5th gen understands requests over music better.
+  The Echo Dot 4th gen with clock shows the temperature outside after a weather question ([#1269](https://github.com/HuskerMinion/techo5/issues/1269), thanks
+  dev-z). The Echo Spot's night clock can be brighter ([#840](https://github.com/HuskerMinion/techo5/issues/840), thanks Mentai87). The TECHO5 logo shows early
+  on the Echo Show 5 and Echo Spot with Linux 6.18 ([#1264](https://github.com/HuskerMinion/techo5/issues/1264), thanks Mentai87). The Echo Pop installs on units
+  Fire OS has updated ([techo5-dot#143](https://github.com/HuskerMinion/techo5-dot/issues/143), thanks rqffael), pairs with a phone ([#1257](https://github.com/HuskerMinion/techo5/issues/1257), thanks anasyd) and has a Wi-Fi
+  address of its own ([techo5-dot#197](https://github.com/HuskerMinion/techo5-dot/issues/197), thanks dev-z). Music no longer stays silent until the next restart
+  ([techo5-dot#199](https://github.com/HuskerMinion/techo5-dot/issues/199), thanks dev-z). Reactor is a new wake effect ([#1260](https://github.com/HuskerMinion/techo5/issues/1260), thanks LoganSample680). Every add-on has
+  a switch in Home Assistant ([#1262](https://github.com/HuskerMinion/techo5/issues/1262), thanks gitze).
 - 📷 **The 1st gen Echo Show 5 on Linux 6.18, cameras and voice commands for add-ons, updates without
   internet** (v1.6.88, spot-v1.4.88, dot-v1.0.115). The 1st gen Echo Show 5 can move to TECHO5's own Linux
   6.18, and its 4.9 system stays on it ([guide](install.md#the-1st-gen-show-5-on-linux-618)). An add-on you

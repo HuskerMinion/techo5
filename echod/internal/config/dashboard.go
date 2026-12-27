@@ -51,6 +51,10 @@ type Dashboard struct {
 	// sensors and its modes from the heading and its badges, a big tile from the section's own tiles
 	// and a row of small ones from its grid.
 	DrawnLayout string `json:"drawn_layout,omitempty"`
+
+	// HideRoomsMenu leaves the menu's pill off the foot of the Rooms page (#1286); a long press opens the
+	// ring menu either way. Kept inverted, as HideHandle is.
+	HideRoomsMenu bool `json:"hide_rooms_menu,omitempty"`
 }
 
 // DrawnRooms is the DrawnLayout that draws a dashboard a room at a time.
@@ -143,6 +147,11 @@ func (w DashboardWriter) Layout(v string) error {
 // DrawnLayout sets how a drawn dashboard is laid out: "" for its cards, or DrawnRooms.
 func (w DashboardWriter) DrawnLayout(v string) error {
 	return w.st.Update(func(c *Config) { c.Dashboard.DrawnLayout = v })
+}
+
+// HideRoomsMenu leaves the menu button off the Rooms page, or shows it.
+func (w DashboardWriter) HideRoomsMenu(v bool) error {
+	return w.st.Update(func(c *Config) { c.Dashboard.HideRoomsMenu = v })
 }
 
 // Return is how long a dashboard opened by hand stays up untouched; ok is false when it

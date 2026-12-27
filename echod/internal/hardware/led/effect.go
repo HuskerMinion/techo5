@@ -41,6 +41,9 @@ const (
 	// same moment looks different depending on the room. So reversing one means nothing, and starting
 	// one again does not give back what it showed the first time.
 	KindRoom
+
+	// KindTurn is a part of a voice turn, played by LookFor and never offered.
+	KindTurn
 )
 
 // Has reports whether an effect may be used for a kind.
@@ -113,6 +116,8 @@ const (
 	EffectTwinkle      = "Twinkle"
 	// EffectTalker points at whoever is talking, where the microphones can tell (SetTalker).
 	EffectTalker = "Toward Talker"
+	// EffectReactor plays each phase of a turn its own way, and moves with the words of the reply.
+	EffectReactor = "Reactor"
 
 	// Ambient, in their own.
 	EffectCrimsonHeartbeat = "Crimson Heartbeat"
@@ -188,6 +193,7 @@ var catalogue = []struct {
 	{KindLight, motionEffects},
 	{KindLight, alertEffects},
 	{KindRoom, roomEffects},
+	{KindTurn, reactorPhases},
 }
 
 func init() {

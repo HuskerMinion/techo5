@@ -120,7 +120,7 @@ func (fakeDecoder) decode([]byte) ([]int16, error) { return nil, nil }
 func (fakeDecoder) close() error                   { return nil }
 
 // stateSent is the first client/state a session sends when act runs, read off a real socket.
-func stateSent(t *testing.T, clock *ssync.ClockSync, act func(*session)) (payload map[string]any, raw []byte) {
+func stateSent(t *testing.T, clock *Clock, act func(*session)) (payload map[string]any, raw []byte) {
 	t.Helper()
 	got := make(chan []byte, 1)
 	up := websocket.Upgrader{}
@@ -165,12 +165,12 @@ func stateSent(t *testing.T, clock *ssync.ClockSync, act func(*session)) (payloa
 }
 
 // converged is a clock filter that has had a few good rounds, as the clock loop leaves it.
-func converged() *ssync.ClockSync {
-	c := ssync.NewClockSync()
+func converged() *Clock {
+	c := NewClock()
 	now := time.Now().UnixMicro()
 	for i := range int64(8) {
 		t1 := now + i*1000
-		c.ProcessSyncResponse(t1, t1+500, t1+600, t1+1100)
+		c.Round(t1, t1+500, t1+600, t1+1100)
 	}
 	return c
 }
@@ -195,7 +195,7 @@ func TestStateSaysMutedAndVolumeEvenWhenOff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	payload, b := stateSent(t, ssync.NewClockSync(), sampled(time.Millisecond))
+	payload, b := stateSent(t, NewClock(), sampled(time.Millisecond))
 	p, _ := payload["player"].(map[string]any)
 	if m, ok := p["muted"]; !ok || m != false {
 		t.Errorf("muted = %v (present %v), want false: %s", m, ok, b)
@@ -278,12 +278,12 @@ func telling(t *testing.T, s *session) {
 func TestNotAvailableUntilTheClockHasASample(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 
-	payload, b := stateSent(t, ssync.NewClockSync(), (*session).reported)
+	payload, b := stateSent(t, NewClock(), (*session).reported)
 	if payload["available"] != false {
 		t.Errorf("available = %v before any clock round, want false: %s", payload["available"], b)
 	}
 
-	payload, b = stateSent(t, ssync.NewClockSync(), sampled(time.Millisecond))
+	payload, b = stateSent(t, NewClock(), sampled(time.Millisecond))
 	if payload["available"] != true {
 		t.Errorf("available = %v after the first clock round, want true: %s", payload["available"], b)
 	}
@@ -299,15 +299,15 @@ func TestNoteClockWaitsForAFedRound(t *testing.T) {
 	}
 }
 
-// A server over a VPN at 270 ms: the filter's error starts at half that, far over the 5 ms CheckQuality
+// A server over a VPN at 270 ms: the filter's error starts at half that, far over the 5 ms Quality
 // calls lost, and took about two hours of rounds to come under it, while Music Assistant sent nothing to
 // a player not available (#943). The first round is enough.
 func TestAvailableAfterOneSlowRound(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 
-	clock := ssync.NewClockSync()
+	clock := NewClock()
 	payload, b := stateSent(t, clock, sampled(270*time.Millisecond))
-	if clock.CheckQuality() != ssync.QualityLost {
+	if clock.Quality() != ssync.QualityLost {
 		t.Fatal("a 270 ms round should leave the clock reading lost, or this test proves nothing")
 	}
 	if payload["available"] != true {
@@ -315,13 +315,13 @@ func TestAvailableAfterOneSlowRound(t *testing.T) {
 	}
 }
 
-// Once said, available stays: CheckQuality reads lost again 5 s after a round, and rounds are further
+// Once said, available stays: Quality reads lost again 5 s after a round, and rounds are further
 // apart than that, so a player following it would drop out of the group between rounds.
 func TestAvailableLatchesOnceSampled(t *testing.T) {
-	s := &session{clock: ssync.NewClockSync()}
+	s := &session{clock: NewClock()}
 	s.clocked.Store(true) // as noteClock leaves it after the first round
 	s.fed.mark(time.Now().Add(-time.Minute))
-	if s.clock.CheckQuality() != ssync.QualityLost {
+	if s.clock.Quality() != ssync.QualityLost {
 		t.Fatal("a fresh clock should read lost")
 	}
 	s.noteClock() // a lost reading between rounds: nothing to say, and no client needed

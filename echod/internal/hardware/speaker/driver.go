@@ -353,6 +353,21 @@ func (d *Driver) Silence() {
 	d.settle()
 }
 
+// End silences one claim, if it is the one holding the speaker: whatever has taken the speaker since, or
+// plays with nothing claimed, is left alone.
+func (d *Driver) End(c *Claim) {
+	d.mu.Lock()
+	if c == nil || d.now != c {
+		d.mu.Unlock()
+		return
+	}
+	d.now = nil
+	d.mu.Unlock()
+
+	c.stop(d.p)
+	d.settle()
+}
+
 // Busy reports whether anything holds the speaker.
 func (d *Driver) Busy() bool {
 	d.mu.Lock()

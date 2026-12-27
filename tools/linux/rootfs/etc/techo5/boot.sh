@@ -284,6 +284,37 @@ fi
 hostname -F /etc/hostname
 log "slot $(cat /run/techo5/slot 2>/dev/null || echo '?'): $(cat /etc/techo5-release 2>/dev/null)"
 
+# --- The TECHO5 mark until the daemon draws (BOOT_SPLASH=1, device.conf: the MT8163 boards on 6.18). Their
+# display driver takes the bootloader's logo away as it starts, seconds into the boot, and the daemon opens
+# the screen some 20 s later: the screen was black in between (#1264). In the background and bounded, so
+# nothing waits for it. It is stopped at the end of this script at the latest: the daemon and this must
+# never draw at the same time.
+SPLASH_PID=
+if [ "${BOOT_SPLASH:-0}" = 1 ]; then
+	(
+		trap 'exit 0' TERM
+		n=0; while [ $n -lt 5 ] && [ ! -e /dev/fb0 ]; do sleep 1; n=$((n+1)); done
+		[ -e /dev/fb0 ] || { log "screen: no framebuffer for the boot mark"; exit 0; }
+		# A stop between the start and p=$! is kept until p is known. The wait is for the screen to be let go of.
+		stop=; trap 'stop=1' TERM
+		/usr/local/bin/techo5 tools boot-splash >/run/boot-splash.out 2>&1 &
+		p=$!
+		trap 'kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0' TERM
+		[ -z "$stop" ] || { kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0; }
+		n=0; while [ $n -lt 10 ] && kill -0 $p 2>/dev/null; do sleep 1; n=$((n+1)); done
+		kill -9 $p 2>/dev/null
+		wait $p; rc=$?
+		if [ $rc = 0 ]; then
+			log "screen: the boot mark is up, seen at $(cut -d' ' -f1 /proc/uptime) s"
+		elif [ $rc = 137 ]; then
+			log "screen: the boot mark's program was stopped after $n s: $(tail -n 1 /run/boot-splash.out 2>/dev/null)"
+		else
+			log "screen: the boot mark could not be shown: $(tail -n 1 /run/boot-splash.out 2>/dev/null)"
+		fi
+	) &
+	SPLASH_PID=$!
+fi
+
 # --- Vendor tree: the Wi-Fi and Bluetooth drivers, firmware and audio tuning from the unit's own
 # LineageOS. Images don't carry it (it isn't ours to publish): it is kept once in the store, taken
 # from wherever this unit already has it (the installer puts it there; a unit coming from an image
@@ -332,7 +363,7 @@ if [ "${VENDOR_VDEC_STORE:-0}" = 1 ]; then
 	modprobe mtk-vcodec-legacy 2>/dev/null || log "vendor vdec: mtk-vcodec-legacy did not load; video decodes in software"
 fi
 
-# --- Screen: the daemon paints it (feature/display); the bootloader's logo stays until then.
+# --- Screen: the daemon paints it (feature/display); the bootloader's logo, or the mark above, stays until then.
 # `fbprobe -hold 1m` is still there for a bare-panel check from the console.
 
 # --- Root shell on USB serial (techo5-console attaches to it), and RNDIS where USB_RNDIS is set.
@@ -1009,6 +1040,14 @@ if [ -x $LOGDIR/rc.local ]; then
 	mv -f $LOGDIR/rc.local.log $LOGDIR/rc.local.log.1 2>/dev/null
 	($LOGDIR/rc.local > $LOGDIR/rc.local.log 2>&1) &
 	log "rc.local started"
+fi
+
+# The daemon starts next and opens the screen: the boot mark's program must be gone by then. Bounded, since
+# a process stuck in the display driver must not hold up the start.
+if [ -n "$SPLASH_PID" ]; then
+	kill $SPLASH_PID 2>/dev/null
+	n=0; while [ $n -lt 3 ] && kill -0 $SPLASH_PID 2>/dev/null; do sleep 1; n=$((n+1)); done
+	if kill -0 $SPLASH_PID 2>/dev/null; then log "screen: the boot mark's program did not stop"; fi
 fi
 
 cp /run/boot.log $LOGDIR/boot.log 2>/dev/null

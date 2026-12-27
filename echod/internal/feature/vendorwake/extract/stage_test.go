@@ -472,6 +472,71 @@ func TestStageEndToEndFromContainers(t *testing.T) {
 	})
 }
 
+func TestStageTakesLibraryFromVendorLib(t *testing.T) {
+	fsys := makeValidStageMemFS()
+	fsys.addFile("lib/libm.so", stageTestBuildARM32ELF([]string{"libvendor.so"}, 0))
+	fsys.addFile("vendor/lib/libvendor.so", stageTestBuildARM32ELF([]string{"libc.so"}, 64))
+	fsys.addFile("vendor/lib/libc.so", []byte("lib/ has this one, so it is not read"))
+	dst := t.TempDir()
+
+	if _, err := Stage(fsys, dst, nil, DefaultStageLimits()); err != nil {
+		t.Fatalf("Stage failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "lib", "libvendor.so"))
+	if err != nil {
+		t.Fatalf("library from vendor/lib was not staged in lib/: %v", err)
+	}
+	if !bytes.Equal(got, stageTestBuildARM32ELF([]string{"libc.so"}, 64)) {
+		t.Error("staged libvendor.so differs from the one in vendor/lib")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "vendor")); !os.IsNotExist(err) {
+		t.Errorf("vendor/ was created in the staging directory (err %v)", err)
+	}
+}
+
+func TestStageReportsAnUnreadableVendorLib(t *testing.T) {
+	fsys := makeValidStageMemFS()
+	fsys.addFile("lib/libm.so", stageTestBuildARM32ELF([]string{"libvendor.so"}, 0))
+	fsys.addSymlink("vendor/lib/libvendor.so", "libvendor_a.so")
+	fsys.addSymlink("vendor/lib/libvendor_a.so", "libvendor.so")
+
+	if _, err := Stage(fsys, t.TempDir(), nil, DefaultStageLimits()); !errors.Is(err, ErrLimit) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("symlink loop in vendor/lib: err = %v, want ErrLimit", err)
+	}
+}
+
+func TestStageBlockOTATakesLibraryFromVendorLib(t *testing.T) {
+	vendorLib := stageTestBuildARM32ELF([]string{"libdeep.so"}, 128)
+	raw := stageTestBuildExt4Image(t, []stageTestExt4File{
+		{path: "build.prop", data: []byte("ro.product.device=laser\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")},
+		{path: "bin/linker", data: stageTestBuildARM32ELF(nil, 256)},
+		{path: "lib/libpryon.so", data: stageTestBuildARM32ELF([]string{"libvendor.so"}, 128)},
+		{path: "lib/libdeep.so", data: stageTestBuildARM32ELF(nil, 128)},
+		{path: "vendor/lib/libvendor.so", data: vendorLib},
+		{path: "local/models/keyword/en-US/ALEXA/pryon.manifest", data: []byte("en-US manifest")},
+	})
+	zdata := stageTestBuildAscendingBlockOTAZip(t, raw)
+	fsys, info, err := OpenSystem(bytes.NewReader(zdata), int64(len(zdata)), DefaultLimits(), nil)
+	if err != nil {
+		t.Fatalf("OpenSystem: %v", err)
+	}
+	if info.Kind != SourceBlockOTA {
+		t.Fatalf("info.Kind = %q, want %q", info.Kind, SourceBlockOTA)
+	}
+	dst := t.TempDir()
+	staged, err := Stage(fsys, dst, nil, DefaultStageLimits())
+	if err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if staged.Libs != 3 {
+		t.Errorf("staged.Libs = %d, want 3", staged.Libs)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "lib", "libvendor.so"))
+	if err != nil || !bytes.Equal(got, vendorLib) {
+		t.Errorf("lib/libvendor.so is not the one from vendor/lib (err %v)", err)
+	}
+}
+
 func TestStageMissingDependencyAndRequiredFiles(t *testing.T) {
 	t.Run("closure missing lib", func(t *testing.T) {
 		fsys := makeValidStageMemFS()

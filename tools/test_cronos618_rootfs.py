@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -326,6 +327,65 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertRegex(d.group(1), r'^\t\[ -e "\$V" \] \|\| \{ echo "[^"]*is missing[^"]*" >&2; exit 1; \}')
         self.assertRegex(dep, r'elif \[ "\$board" = cronos618 \]; then\n(?:\t\t#.*\n)*\t\techo "[^"]*are missing[^"]*" >&2\n\t\texit 1')
         self.assertNotIn("techo5-vdec", "".join(l for l in dep.splitlines() if "athena" in l and "board" in l))
+
+
+class BootSplash(unittest.TestCase):
+    """The boot mark's program is stopped before boot.sh ends, whatever it is doing: the daemon draws next."""
+
+    def run_blocks(self, program, middle, fb=True):
+        boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
+        start = re.search(r"^SPLASH_PID=\n.*?^fi\n", boot, re.S | re.M).group(0)
+        stop = re.search(r'^if \[ -n "\$SPLASH_PID" \]; then\n.*?^fi\n', boot, re.S | re.M).group(0)
+        self.assertLess(boot.index(stop), boot.index('log "boot script done"'))
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tool = d / "techo5"
+            tool.write_text("#!/bin/sh\necho $$ > %s/pid\n%s\n" % (d, program))
+            tool.chmod(0o755)
+            if fb:
+                (d / "fb0").touch()
+            text = (start + middle + "\n" + stop).replace("/dev/fb0", str(d / "fb0"))
+            text = text.replace("/usr/local/bin/techo5", str(tool)).replace("/run/boot-splash.out", str(d / "out"))
+            script = 'log() { echo "$*" >> %s/log; }\nBOOT_SPLASH=1\n%s' % (d, text)
+            began = time.monotonic()
+            subprocess.run(["sh", "-c", script], check=True, timeout=30)
+            took = time.monotonic() - began
+            pid = (d / "pid").read_text().strip() if (d / "pid").exists() else ""
+            alive = bool(pid) and Path("/proc/%s" % pid).exists()
+            log = (d / "log").read_text() if (d / "log").exists() else ""
+            return took, pid, alive, log
+
+    def test_a_running_program_is_killed_at_the_end(self):
+        took, pid, alive, log = self.run_blocks("exec sleep 20", "sleep 1")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 6)
+
+    def test_waiting_for_the_framebuffer_is_stopped_too(self):
+        took, pid, _, log = self.run_blocks("exit 0", "sleep 1", fb=False)
+        self.assertEqual(pid, "")
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 5)
+
+    def test_a_program_that_is_done_is_left_alone(self):
+        _, pid, alive, log = self.run_blocks("exit 0", "sleep 3")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertIn("the boot mark is up", log)
+        self.assertNotIn("did not stop", log)
+
+    def test_a_program_that_hangs_is_stopped_and_logged(self):
+        took, pid, alive, log = self.run_blocks("echo opening the screen; exec sleep 40", "sleep 13")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertIn("was stopped after 10 s: opening the screen", log)
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 20)
+
+    def test_a_failure_says_why(self):
+        _, _, _, log = self.run_blocks("echo no screen >&2; exit 1", "sleep 3")
+        self.assertIn("could not be shown: no screen", log)
 
 
 if __name__ == "__main__":

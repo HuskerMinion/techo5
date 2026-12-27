@@ -423,8 +423,9 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 // zone remembers where a tile or a row is, for a tap or a slide to find it.
 func (r *paint) zone(tiles *[]dashTile, box image.Rectangle, t dashboard.Tile) {
 	// A media player is something to press on even with nothing to tap: its sheet (media_sheet.go);
-	// so is a thermostat (climate_sheet.go), off or keeping a range with no one level to slide.
-	if t.Tap != nil || t.Adjust != nil || strings.HasPrefix(t.Entity, "media_player.") || strings.HasPrefix(t.Entity, "climate.") {
+	// so are a thermostat (climate_sheet.go), off or keeping a range with no one level to slide,
+	// and a vacuum (vacuum_sheet.go).
+	if t.Tap != nil || t.Adjust != nil || strings.HasPrefix(t.Entity, "media_player.") || strings.HasPrefix(t.Entity, "climate.") || strings.HasPrefix(t.Entity, "vacuum.") {
 		*tiles = append(*tiles, dashTile{r: box, action: t.Tap, adjust: t.Adjust, entity: t.Entity, name: t.Name})
 	}
 }

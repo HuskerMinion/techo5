@@ -88,6 +88,9 @@ with it again and the next Music Assistant it meets sees a new player; delete th
 [Music](setup.md#5-music).)
 Alarms, radio stations, Wi-Fi and its other settings stay.
 
+On an Echo 4th gen, it also turns off the Zigbee and Thread radio, and forgets the extra address you allowed
+to use it.
+
 A device that was given access to your Home Assistant with an administrator's token deletes its own
 ESPHome entry there first. Otherwise, delete the device from **Settings → Devices & services → ESPHome**
 in your Home Assistant afterward.

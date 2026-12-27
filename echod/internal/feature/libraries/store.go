@@ -254,13 +254,16 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		return View{}, errors.New("libraries: library not found")
 	}
 	m.libs[lib.ID] = lib
+	m.mu.Unlock()
+	// Only after the new settings are in: a connection dialed with the old ones in between is
+	// dropped here, not pooled.
+	failed := m.pool.drop(lib.ID)
+	// Only after the drop: a failure recorded before it has no look waiting any more.
+	m.mu.Lock()
 	prevState := m.states[lib.ID]
 	m.states[lib.ID] = addonapi.LibraryOK
 	view := m.viewLocked(lib)
 	m.mu.Unlock()
-	// Only after the new settings are in: a connection dialed with the old ones in between is
-	// dropped here, not pooled.
-	m.pool.drop(lib.ID)
 	if moved {
 		// Kept files and their view links came from the old place: a narrower folder must not
 		// leave files from outside it readable. Before the save, so no open in between finds them.
@@ -270,14 +273,22 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	if err := m.saveConfig(); err != nil {
 		m.mu.Lock()
 		m.libs[lib.ID] = old
-		m.states[lib.ID] = prevState
 		m.mu.Unlock()
 		m.pool.drop(lib.ID) // nothing dialed with the settings that did not stay
+		m.mu.Lock()
+		away := prevState != addonapi.LibraryOK || m.states[lib.ID] != addonapi.LibraryOK
+		if away {
+			m.states[lib.ID] = addonapi.LibraryUnreachable
+		}
+		m.mu.Unlock()
+		if away {
+			m.pool.unreachable(lib.ID, failed) // drop stopped the looks; a refused sign-in stays refused
+		}
 		return View{}, err
 	}
-	if moved {
+	if moved || prevState != addonapi.LibraryOK {
 		// The add-ons using it close what they opened under the old settings (serve re-checks
-		// UseFolder).
+		// UseFolder), and hear that it is back when it was unreachable (a new password).
 		m.notifyLibraryUsers(lib.ID)
 	}
 	slog.Info("libraries: updated", "id", lib.ID)

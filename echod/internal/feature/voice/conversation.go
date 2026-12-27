@@ -1636,7 +1636,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	begin := func() error { return nil }
 	if !n.continued {
 		asked := phrase
-		if n.afterWatch && slot == 0 {
+		if slot == 0 && (n.afterWatch || n.unspoken()) {
 			asked = ""
 		}
 		if rt, ok := be.(*rtBackend); ok {
@@ -1702,7 +1702,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 						fromSample = cr.endSample - beforeSamples
 					}
 					var startSample, endSample uint64
-					frames, pre, startSample, endSample, unlisten = c.listenSample("turn", fromSample)
+					frames, pre, startSample, endSample, unlisten = c.listenWakeSample("turn", fromSample,
+						cr.endSample+uint64(samplesIn(tail)))
 					switch {
 					case cr.endSample <= startSample:
 						got = 0
@@ -1714,7 +1715,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 					afterSamples = len(pre) - got
 				} else {
 					reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
-					frames, pre, unlisten = c.listenHistory("turn", reqDur)
+					frames, pre, unlisten = c.listenWake("turn", reqDur, max(after.Truncate(time.Millisecond)-tail, 0))
 					afterSamples = int(after/time.Millisecond) * mic.Rate / 1000
 					got = max(len(pre)-afterSamples, 0)
 				}
@@ -1887,6 +1888,14 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 	return true
 }
+
+// unspoken is a turn nobody said a wake word for: a tap, a button, or Home Assistant asking. Home Assistant
+// refuses a phrase it was sent within the last 2 s, by this device or another, as a second device hearing
+// the same word, so a tap soon after any turn ended as answered elsewhere (#1242). The first slot's turn
+// reports no phrase instead, which runs the first pipeline. A hold for the second assistant still has to
+// report its phrase, the only way to reach that pipeline, and a follow-up reports the one that chose the
+// assistant it goes on with.
+func (n nextTurn) unspoken() bool { return !n.woke && !n.followUp }
 
 // trigger is what opened the turn, for the event it ends with. A run Home Assistant's engine heard the
 // word in is a wake word as much as one the device heard.
@@ -2146,6 +2155,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		c.runTail = true
 	}
 	c.enter(phaseIdle)
+	c.leds.ReactorDown(c.claim.Showing().Effect, c.ring.Base())
 	c.claim.Clear()
 	c.player.Sounding(false)
 	// Every way out of replying comes through here, so a reply that had audio is told as ended
@@ -2623,7 +2633,7 @@ func (c *conversation) listenHistory(name string, d time.Duration) (<-chan []int
 	if c.listen != nil {
 		return c.listen(name, d)
 	}
-	return c.source.ListenHistory(name, d)
+	return c.source.ListenCommandHistory(name, d)
 }
 
 // listenSample reads microphone history starting at monotonic sample position fromSample and
@@ -2632,7 +2642,24 @@ func (c *conversation) listenSample(name string, fromSample uint64) (<-chan []in
 	if c.listenFromSample != nil {
 		return c.listenFromSample(name, fromSample)
 	}
-	return c.source.ListenFromSample(name, fromSample)
+	return c.source.ListenCommandFromSample(name, fromSample)
+}
+
+// listenWake is listenHistory for a turn that sends its wake word along, which all but the last command
+// of the history belongs to.
+func (c *conversation) listenWake(name string, d, command time.Duration) (<-chan []int16, []int16, func()) {
+	if c.listen != nil {
+		return c.listen(name, d)
+	}
+	return c.source.ListenWakeHistory(name, d, command)
+}
+
+// listenWakeSample is listenSample for such a turn, the wake word ending at the sample wakeEnd.
+func (c *conversation) listenWakeSample(name string, fromSample, wakeEnd uint64) (<-chan []int16, []int16, uint64, uint64, func()) {
+	if c.listenFromSample != nil {
+		return c.listenFromSample(name, fromSample)
+	}
+	return c.source.ListenWakeFromSample(name, fromSample, wakeEnd)
 }
 
 // setBusyAt records the latest time the microphones were seen busy on both the loop's busyAt and

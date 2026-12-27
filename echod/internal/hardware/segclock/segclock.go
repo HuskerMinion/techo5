@@ -77,7 +77,8 @@ const (
 	segG
 )
 
-// font is each character the readout can show: the standard seven-segment digits, a dark digit, and '-'.
+// font is each character the readout can show: the standard seven-segment digits, a dark digit, '-',
+// and '°', the upper four segments as a ring, for a temperature.
 var font = map[rune]uint8{
 	'0': segA | segB | segC | segD | segE | segF,
 	'1': segB | segC,
@@ -90,6 +91,7 @@ var font = map[rune]uint8{
 	'8': segA | segB | segC | segD | segE | segF | segG,
 	'9': segA | segB | segC | segD | segF | segG,
 	'-': segG,
+	'°': segA | segB | segF | segG,
 	' ': 0,
 }
 
@@ -105,7 +107,7 @@ func (f Frame) String() string {
 
 // Face is what the readout shows: a character in each digit, the colon, and the two dots.
 type Face struct {
-	// Text is the characters left to right: digits, '-' and ' ', which is a dark digit. Fewer than four
+	// Text is the characters left to right: digits, '-', '°' and ' ', which is a dark digit. Fewer than four
 	// are put to the right, with dark digits before them.
 	Text  string
 	Colon bool
@@ -145,7 +147,8 @@ func (f Face) Frame(level byte) Frame {
 	return out
 }
 
-// Check reports whether the readout can show text: four characters at most, each a digit, '-' or ' '.
+// Check reports whether the readout can show text: four characters at most, each a digit, '-', '°' or
+// ' '.
 func Check(text string) error {
 	if n := len([]rune(text)); n > Digits {
 		return fmt.Errorf("segclock: %q is %d characters; the clock has %d", text, n, Digits)

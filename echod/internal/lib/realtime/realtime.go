@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -81,6 +82,8 @@ type Event struct {
 
 // codec is one provider's way of saying things.
 type codec interface {
+	// model is the model asked for: the one chosen, or the provider's own.
+	model(c Config) string
 	address(c Config) (string, http.Header, error)
 	setup(c Config) []any
 	startOfSpeech() []any
@@ -125,7 +128,59 @@ const (
 // ErrNoKey is a provider asked for with no key and no endpoint of its own.
 var ErrNoKey = errors.New("realtime: no key")
 
-// Dial opens a session and sends its setup.
+// Refused is a provider refusing the model a session was to have: it has been retired, say, or its quota is
+// used up. Another of its models may still answer. Nothing else is one: not a key it does not take, not a
+// connection that failed or was lost, not an error of the provider's own.
+type Refused struct{ Err error }
+
+func (r *Refused) Error() string { return r.Err.Error() }
+func (r *Refused) Unwrap() error { return r.Err }
+
+// refusals are the words a model is refused in, in lower case. The words have to tell, since the codes do
+// not: Gemini closes with 1011 both for a quota used up and for an error of its own. A close has room for 123
+// bytes and Gemini's are cut off there, so each is from the front of what is said.
+var refusals = []string{
+	"exceeded your current quota",  // Gemini (close 1011) and OpenAI
+	"resource has been exhausted",  // Gemini
+	"is not found for api version", // Gemini (close 1008), as is the next
+	"is not supported for bidigeneratecontent",
+	"is not supported in the live api", // Gemini (close 1007), for a model that is no Live one
+	"insufficient_quota",               // OpenAI's codes, in an error or a close
+	"model_not_found",
+}
+
+// refusal is err as a Refused when what the provider said with it refuses the model, or else err as it is.
+func refusal(err error, said string) error {
+	said = strings.ToLower(said)
+	for _, w := range refusals {
+		if strings.Contains(said, w) {
+			return &Refused{Err: err}
+		}
+	}
+	return err
+}
+
+// closeWords is what the provider gave as its reason for closing the session, or nothing when err is no such
+// close.
+func closeWords(err error) string {
+	var ce *websocket.CloseError
+	if errors.As(err, &ce) {
+		return ce.Text
+	}
+	return ""
+}
+
+// DefaultModel is the model a provider's session has when none is chosen, or "" for what is no provider.
+func DefaultModel(provider string) string {
+	cd, err := codecFor(provider)
+	if err != nil {
+		return ""
+	}
+	return cd.model(Config{})
+}
+
+// Dial opens a session and sends its setup. A model refused meanwhile is a Refused; a provider can also refuse
+// it once the session is open, which comes as a Failed event with one.
 func Dial(ctx context.Context, c Config) (*Session, error) {
 	cd, err := codecFor(c.Provider)
 	if err != nil {
@@ -141,7 +196,13 @@ func Dial(ctx context.Context, c Config) (*Session, error) {
 	conn, resp, err := d.DialContext(ctx, addr, header)
 	if err != nil {
 		if resp != nil {
-			return nil, fmt.Errorf("realtime: %s answered %s", c.Provider, resp.Status)
+			err := fmt.Errorf("realtime: %s answered %s", c.Provider, resp.Status)
+			// The key's fault, or the provider's own, whatever it says with it.
+			if s := resp.StatusCode; s == http.StatusUnauthorized || s == http.StatusForbidden || s >= 500 {
+				return nil, err
+			}
+			said, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+			return nil, refusal(err, string(said))
 		}
 		return nil, fmt.Errorf("realtime: %s: %w", c.Provider, scrub(err, c.Key))
 	}
@@ -159,7 +220,7 @@ func Dial(ctx context.Context, c Config) (*Session, error) {
 			_, msg, err := conn.ReadMessage()
 			if err != nil {
 				_ = conn.Close()
-				return nil, fmt.Errorf("realtime: %s did not finish setting up: %w", c.Provider, scrub(err, c.Key))
+				return nil, refusal(fmt.Errorf("realtime: %s did not finish setting up: %w", c.Provider, scrub(err, c.Key)), closeWords(err))
 			}
 			if cd.ready(msg) {
 				break
@@ -339,7 +400,7 @@ func (s *Session) readLoop() {
 			select {
 			case <-s.closed:
 			default:
-				emit(Event{Kind: Failed, Err: err})
+				emit(Event{Kind: Failed, Err: refusal(err, closeWords(err))})
 			}
 			return
 		}

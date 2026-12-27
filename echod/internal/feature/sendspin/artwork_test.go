@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Sendspin/sendspin-go/pkg/protocol"
-	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
 )
 
 // Which messages are the player's. Music Assistant ends its artwork stream with stream/end naming only
@@ -175,8 +174,8 @@ func TestAssemblyMismatches(t *testing.T) {
 // A picture for later waits for its time, and a cancel drops it, as the server asks for one it no
 // longer wants shown (a skip, or the queue changed under it). The unencrypted wire is as before.
 func TestPicturedSchedulesAndCancels(t *testing.T) {
-	s := &session{clock: ssync.NewClockSync(), encrypted: true}
-	later := s.clock.ServerMicrosNow() + (10 * time.Second).Microseconds()
+	s := &session{clock: NewClock(), encrypted: true}
+	later := s.clock.Server() + (10 * time.Second).Microseconds()
 	image := picture(20)
 	for _, m := range append([][]byte{wireAnnounce(later, uint32(len(image)))}, wireParts(image)...) {
 		s.pictured(protocol.ArtworkChunk{Channel: 0, Data: throughLibrary(m)})
@@ -202,7 +201,7 @@ func TestPicturedSchedulesAndCancels(t *testing.T) {
 		t.Error("a new announce left the last picture waiting")
 	}
 
-	plain := &session{clock: ssync.NewClockSync()}
+	plain := &session{clock: NewClock()}
 	plain.pictured(protocol.ArtworkChunk{Channel: 0, Timestamp: later, Data: image})
 	if plain.pending == nil {
 		t.Error("unencrypted: a picture for 10 s from now is not waiting for its time")

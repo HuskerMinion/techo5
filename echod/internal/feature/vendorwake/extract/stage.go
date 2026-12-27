@@ -232,6 +232,7 @@ func (s *streamStageTarget) copyFile(fsys FS, srcResolved string, ent Entry, dst
 //   - build.prop
 //   - bin/linker
 //   - lib/libpryon*.so, lib/libPryonDetector.so, and their recursive DT_NEEDED closure from lib/
+//     or vendor/lib/, all staged in lib/
 //   - local/models/keyword/<loc>/ALEXA/** for en-US (required) plus requested extra locales
 //
 // Symlinks are resolved inside fsys only and never created in dst: a symlinked library is copied
@@ -436,7 +437,7 @@ func stageCore(fsys FS, target stageTarget, req stageModelRequest, lim StageLimi
 				return Staged{}, fmt.Errorf("%w: invalid library name %q", ErrFormat, name)
 			}
 			relLib := path.Join("lib", name)
-			srcLib, libEnt, err := resolveInFS(fsys, relLib, lim.MaxDepth, lim.MaxSymlinks)
+			srcLib, libEnt, err := resolveLibInFS(fsys, name, lim)
 			if err != nil {
 				if errors.Is(err, ErrNotFound) {
 					if parent := neededBy[name]; parent != "" {
@@ -750,7 +751,7 @@ func stageCoreMultiPass(fsys FS, mpFS *multiPassFS, mpPrefix string, target stag
 				return Staged{}, fmt.Errorf("%w: invalid library name %q", ErrFormat, name)
 			}
 			relLib := path.Join("lib", name)
-			srcLib, libEnt, err := resolveInFS(fsys, relLib, lim.MaxDepth, lim.MaxSymlinks)
+			srcLib, libEnt, err := resolveLibInFS(fsys, name, lim)
 			if err != nil {
 				if errors.Is(err, ErrNotFound) {
 					if parent := neededBy[name]; parent != "" {
@@ -1213,6 +1214,19 @@ func walkStageModelDir(
 	}
 
 	return files, dirs, nil
+}
+
+// resolveLibInFS finds a library in lib/ or vendor/lib/, as vendorwake.Adopt does. When neither has
+// it, the error is the one for lib/.
+func resolveLibInFS(fsys FS, name string, lim StageLimits) (string, Entry, error) {
+	src, ent, err := resolveInFS(fsys, path.Join("lib", name), lim.MaxDepth, lim.MaxSymlinks)
+	if errors.Is(err, ErrNotFound) {
+		vendorSrc, vendorEnt, vendorErr := resolveInFS(fsys, path.Join("vendor", "lib", name), lim.MaxDepth, lim.MaxSymlinks)
+		if !errors.Is(vendorErr, ErrNotFound) {
+			return vendorSrc, vendorEnt, vendorErr
+		}
+	}
+	return src, ent, err
 }
 
 // resolveInFS walks relPath component-by-component using only Lstat and Readlink, resolving

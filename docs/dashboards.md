@@ -201,6 +201,9 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.
+- **Tap a vacuum** whose card sets no tap of its own: on the Show (a long press too), for a sheet
+  with start or pause, return to dock, spot clean, locate, and its suction speeds when it has them. A
+  vacuum tile whose card sets a tap of its own keeps it and opens no sheet.
 - **Long press** (Show only; on the Spot a long press is the ring menu):
   - on a light that has whites or colors, for a sheet of them. The light follows your finger.
   - on a fan, for a sheet with an on/off switch, its speed (a slider, in the steps the fan takes), its
@@ -469,8 +472,9 @@ turns the scene on, as in Home Assistant.
 
 The page opens on the room whose heading is the name of the device's own area in Home Assistant
 (ignoring case, spaces and punctuation), or on the first room. When the dashboard is put away, it
-opens there again next time. The pill at the foot opens the ring menu, as a long press does. A
-dashboard without any section with a heading is drawn as cards.
+opens there again next time. The pill at the foot opens the ring menu, as a long press does. To hide it, turn off
+**Show menu button on the Rooms page**, on the device's **Configuration** card or the setup page's
+**Screen** tab. A dashboard without any section with a heading is drawn as cards.
 
 ```yaml
 type: sections

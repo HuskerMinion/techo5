@@ -96,6 +96,10 @@ type Model struct {
 	// unit with no copy of that engine and nothing of its own to copy it from.
 	NotSetUp bool
 
+	// BuiltInStop is whether it is the daemon's own stop word, embedded in it, rather than one from the
+	// library. It has a front end and a scale of its own (detect's stopScale).
+	BuiltInStop bool
+
 	// Addon is the add-on id that registered this wake word when Kind is KindAddon.
 	Addon string
 

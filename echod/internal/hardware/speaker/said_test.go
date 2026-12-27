@@ -80,3 +80,22 @@ func TestSaidIsWhatTheQueuePlayed(t *testing.T) {
 		t.Errorf("%v kept, more than %v", d, SaidLength)
 	}
 }
+
+// The level is of what is being heard, not of the newest: it follows `ago` back into the reply, rises
+// with the voice, and is nothing in silence or with no reply.
+func TestSaidLevelIsOfWhatIsHeard(t *testing.T) {
+	var s said
+	if got := s.level(0); got != 0 {
+		t.Fatalf("no reply reads %v", got)
+	}
+	const n = 4 // periods of each, longer than levelSpan on every board
+	for _, v := range []int16{800, 6000, 0} {
+		for range n {
+			s.note(saidChunk(v, period), true)
+		}
+	}
+	silent, loud, soft := s.level(0), s.level(n*period), s.level(2*n*period)
+	if silent != 0 || soft <= 0 || loud <= soft || loud > 1 {
+		t.Errorf("soft %v, loud %v, silent %v", soft, loud, silent)
+	}
+}

@@ -27,6 +27,9 @@ type PCMSource interface {
 // name (feature/btaudio), so whoever names what plays can tell it from the other received tracks.
 const BluetoothPrefix = "Bluetooth: "
 
+// LineInName is the name the jack's line in is played under (feature/linein).
+const LineInName = "Line in"
+
 // logged is what the log says of the received track named item: the receivers' and the video's names
 // as they are, and only "Bluetooth" for a phone's, whose name (often its owner's: "Sam's iPhone") is
 // not for the log or a diagnostics download.
@@ -218,7 +221,9 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 	// again as it plays. Left in the pipe, it played first on the resume, and the receiver, counting it
 	// as audio still to be heard, laid less of its own silent lead in front of the sender's first frame.
 	// Held up any other way (a reply over music) the track waits unread, as before.
-	readOn := func() bool { return phone || m.pausedWithSender(t) }
+	//
+	// Line in is as live as a phone: nothing can ask what is on the cable to wait.
+	readOn := func() bool { return phone || t.item == LineInName || m.pausedWithSender(t) }
 	for {
 		if err := m.waitUnless(ctx, readOn); err != nil {
 			return err

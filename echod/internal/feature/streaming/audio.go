@@ -18,6 +18,7 @@ import (
 const (
 	audioRate     = 44100
 	audioChannels = 2
+	audioFrame    = audioChannels * 2 // bytes: one sample for each side
 )
 
 // setAside is how long a receiver must be quiet, after something else took the speaker from it, before
@@ -99,11 +100,10 @@ func (l *level) gain() float64 {
 // takes the speaker. r stays open across tracks and across the program's restarts. lv, when there is
 // one, scales every sample (Spotify's, which undoes librespot's own volume); nil leaves them as sent.
 // starts, when there is one, counts the times the sender starts to play (AirPlay's).
-func pump(ctx context.Context, name string, r *os.File, lv *level, starts *startCount) {
+func pump(ctx context.Context, name string, r *pipe, lv *level, starts *startCount) {
 	buf := make([]byte, 16384)
 	for ctx.Err() == nil {
-		_ = r.SetReadDeadline(time.Time{})
-		n, err := r.Read(buf)
+		n, into, err := r.take(buf, time.Time{})
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("streaming: reading a receiver's audio failed", "from", name, "err", err)
@@ -112,10 +112,14 @@ func pump(ctx context.Context, name string, r *os.File, lv *level, starts *start
 		}
 		lv.fromPipe(n)
 		received(n)
-		if n == 0 {
+		// The rest of a frame whose start went with what was set aside goes too: a track that began
+		// inside one would have every sample after it out of step, which is loud static (techo5-dot#120).
+		skip := min((audioFrame-into)%audioFrame, n)
+		lv.passed(skip)
+		if n == skip {
 			continue
 		}
-		src := &pipeSource{f: r, pending: append([]byte(nil), buf[:n]...), lv: lv, done: make(chan struct{})}
+		src := &pipeSource{f: r, pending: append([]byte(nil), buf[skip:n]...), lv: lv, done: make(chan struct{})}
 		slog.Info("streaming: audio arrived", "from", name)
 		play(name, src, audioRate, audioChannels)
 		select {
@@ -136,6 +140,107 @@ func pump(ctx context.Context, name string, r *os.File, lv *level, starts *start
 			drain(ctx, r, buf, lv, func() bool { return starts.count() != at })
 		}
 	}
+}
+
+// pipe is a receiver's pipe, counting what is read from it by whoever reads: a track, the pump, or the
+// setting aside. A receiver writes whole frames, but its pipe may hand them on split anywhere: librespot's
+// output is a line writer, which sends the audio up to the last byte in it that happens to be a newline.
+type pipe struct {
+	*os.File
+	mu   sync.Mutex
+	into int          // bytes read of a frame not yet read whole
+	read atomic.Int64 // bytes read in all
+
+	endsMu sync.Mutex
+	ends   []int64 // where each program that stopped left off (restarted), as read counts, until read past
+}
+
+// take reads into b until deadline, none if zero, and says how far into a frame what it read begins.
+func (p *pipe) take(b []byte, deadline time.Time) (n, into int, err error) {
+	return p.readIf(b, func() bool { _ = p.SetReadDeadline(deadline); return true })
+}
+
+// readIf is take for whoever sets its own deadline in may, which says whether to read at all; not
+// reading is os.ErrClosed. One reader at a time, held through the read: a track's last one, let go as the
+// track closed, is over and counted before the pump's next, which could otherwise put the deadline that
+// lets it go back off and leave it waiting, to take the start of the next track with it.
+func (p *pipe) readIf(b []byte, may func() bool) (n, into int, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !may() {
+		return 0, p.into, os.ErrClosed
+	}
+	at := p.read.Load()
+	n, err = p.File.Read(p.room(b, at))
+	if n > 0 {
+		p.read.Add(int64(n))
+		n = p.fill(b, n, at)
+	}
+	into = p.into
+	p.into = (into + max(n, 0)) % audioFrame
+	return n, into, err
+}
+
+// room is how much of b a read at the place at may use: up to where the next program left off, so that no
+// read passes two such places, and with room kept for the silence one takes (fill). A buffer smaller than
+// a frame has none to keep.
+func (p *pipe) room(b []byte, at int64) []byte {
+	if len(b) < audioFrame {
+		return b
+	}
+	b = b[:len(b)-(audioFrame-1)]
+	p.endsMu.Lock()
+	defer p.endsMu.Unlock()
+	for _, end := range p.ends {
+		if end > at {
+			return b[:min(end-at, int64(len(b)))]
+		}
+	}
+	return b
+}
+
+// restarted is told as a receiver's program is about to be started, the last one gone: what comes from
+// now on begins a frame, whatever the last one left unfinished. The rest of that frame is filled in with
+// silence as the place is read past, so a track that plays on through it stays in step too.
+func (p *pipe) restarted() {
+	var end int64
+	// A read holds the pipe while it waits. With nothing in the pipe, and what is read not moving, it is
+	// waiting for the program about to start; otherwise it is on its way out.
+	for still := 0; still < 5; time.Sleep(5 * time.Millisecond) {
+		if p.mu.TryLock() {
+			end = p.read.Load() + int64(queued(p.File))
+			p.mu.Unlock()
+			break
+		}
+		if at := p.read.Load(); queued(p.File) == 0 && at == end {
+			still++
+		} else {
+			end, still = at, 0
+		}
+	}
+	p.endsMu.Lock()
+	defer p.endsMu.Unlock()
+	if n := len(p.ends); n == 0 || p.ends[n-1] != end { // one that says nothing before it stops leaves no mark
+		p.ends = append(p.ends, end)
+	}
+}
+
+// fill puts in the silence that finishes each frame a program left unfinished, in the n bytes of b read
+// from the pipe at the place at, and says how many there are then. b has room for it (room).
+func (p *pipe) fill(b []byte, n int, at int64) int {
+	p.endsMu.Lock()
+	defer p.endsMu.Unlock()
+	added := 0
+	for len(p.ends) > 0 && p.ends[0] < at+int64(n) {
+		off := int(max(p.ends[0]-at, 0)) + added
+		p.ends = p.ends[1:]
+		if rest := (audioFrame - (p.into+off)%audioFrame) % audioFrame; rest > 0 && len(b) >= n+added+rest {
+			copy(b[off+rest:], b[off:n+added])
+			clear(b[off : off+rest])
+			added += rest
+		}
+	}
+	return n + added
 }
 
 // startCount counts the times a receiver's sender has started to play: a session beginning, or
@@ -159,7 +264,7 @@ func (c *startCount) start() {
 // started to play again. It reads no faster than the audio would play: librespot writes as fast as it
 // is read, and drained flat out it would race through the listener's queue while the speaker plays
 // something else.
-func drain(ctx context.Context, r *os.File, buf []byte, lv *level, anew func() bool) {
+func drain(ctx context.Context, r *pipe, buf []byte, lv *level, anew func() bool) {
 	const bytesPerSecond = audioRate * audioChannels * 2
 	start, read := time.Now(), int64(0)
 	for ctx.Err() == nil && !anew() {
@@ -174,8 +279,7 @@ func drain(ctx context.Context, r *os.File, buf []byte, lv *level, anew func() b
 			// Behind (the sender stalled): paced from now, rather than read flat out to catch up.
 			start, read = time.Now(), 0
 		}
-		_ = r.SetReadDeadline(time.Now().Add(setAside))
-		n, err := r.Read(buf)
+		n, _, err := r.take(buf, time.Now().Add(setAside))
 		read += int64(n)
 		lv.fromPipe(n)
 		lv.passed(n) // thrown away
@@ -192,11 +296,12 @@ func drain(ctx context.Context, r *os.File, buf []byte, lv *level, anew func() b
 // pipeSource is one track's view of a receiver's pipe: what was read before it started, then the pipe
 // itself. Closing it ends the track's reads without closing the pipe, which the next track reads on.
 type pipeSource struct {
-	f       *os.File
+	f       *pipe
 	mu      sync.Mutex
 	pending []byte
 	closed  bool
-	quiet   bool // the track's last read found the receiver quiet; a paused track reads on after one
+	until   time.Time // the deadline for its reads
+	quiet   bool      // the track's last read found the receiver quiet; a paused track reads on after one
 	lv      *level
 	once    sync.Once
 	done    chan struct{}
@@ -227,7 +332,15 @@ func (s *pipeSource) Read(p []byte) (int, error) {
 		p[0], s.pending, lead = s.pending[0], nil, 1
 	}
 	s.mu.Unlock()
-	n, err := s.f.Read(p[lead:])
+	n, _, err := s.f.readIf(p[lead:], func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed {
+			return false
+		}
+		_ = s.f.SetReadDeadline(s.until)
+		return true
+	})
 	s.lv.fromPipe(n)
 	received(n)
 	s.mu.Lock()
@@ -275,7 +388,14 @@ func (s *pipeSource) wentQuiet() bool {
 	return s.quiet
 }
 
-func (s *pipeSource) SetReadDeadline(t time.Time) error { return s.f.SetReadDeadline(t) }
+// SetReadDeadline is for the reads that follow: the pipe is given it as each begins, so a track that is
+// over cannot set it for whatever reads the pipe next.
+func (s *pipeSource) SetReadDeadline(t time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.until = t
+	return nil
+}
 
 func (s *pipeSource) Close() error {
 	s.once.Do(func() {
@@ -284,9 +404,9 @@ func (s *pipeSource) Close() error {
 		// What was read for this track and never played is gone with it.
 		s.lv.passed(len(s.pending))
 		s.pending = nil
-		s.mu.Unlock()
 		// A read waiting on the pipe is let go now, rather than whenever the receiver next writes.
 		_ = s.f.SetReadDeadline(time.Now())
+		s.mu.Unlock()
 		close(s.done)
 	})
 	return nil

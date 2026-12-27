@@ -54,6 +54,7 @@ const (
 	outputSpeaker   = "Internal speaker"
 	outputHeadphone = "Headphones / AUX"
 	outputBoth      = "Speaker and headphones"
+	outputLineIn    = "Internal speaker, jack is line in"
 )
 
 type Player struct {
@@ -119,6 +120,8 @@ type Player struct {
 	// speaking is set while a reply or an announcement is sounding, which Home Assistant is told is
 	// playing: its mapper has no case for announcing and raises on it.
 	speaking atomic.Bool
+	// announced is the last announcement sent to the media player (announce), for a stop meant for it alone.
+	announced atomic.Pointer[speaker.Claim]
 
 	// over is the sound playing over the music rather than instead of it — a camera's own stream — the
 	// requests waiting for one, and what became of the last few of them. See overlay.go.
@@ -478,6 +481,11 @@ func build() *Player {
 				return
 			}
 			mode = config.OutputModeBoth
+		case outputLineIn:
+			if !speaker.HasLineIn {
+				return
+			}
+			mode = config.OutputModeLineIn
 		default:
 			return
 		}
@@ -508,14 +516,7 @@ func build() *Player {
 	// is saved is what was asked, not what it managed — a device that cannot tune today may be able to
 	// tomorrow, when its coefficients arrive or a release learns its tuning, and writing the settled
 	// false back would leave it untuned forever with nobody having chosen that.
-	p.asp.OnCommand = func(want bool) {
-		settled := speaker.Get().SetASP(want)
-		p.asp.Set(settled)
-		if err := config.Set().Speaker().ASP(want); err != nil {
-			slog.Error("saving a setting failed", "setting", p.asp.ObjectID, "err", err)
-		}
-		slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
-	}
+	p.asp.OnCommand = p.SetSpeakerEQ
 
 	p.stereo.OnCommand = p.SetStereo
 
@@ -736,6 +737,9 @@ func OutputChoices() []string {
 	if speaker.HasBoth {
 		choices = append(choices, outputBoth)
 	}
+	if speaker.HasLineIn {
+		choices = append(choices, outputLineIn)
+	}
 	return choices
 }
 func (p *Player) Output() string          { return p.output.Get() }
@@ -780,6 +784,15 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeBoth)
 		p.output.Set(outputBoth)
+
+	case config.OutputModeLineIn:
+		if !speaker.HasLineIn {
+			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
+			p.output.Set(outputAutomatic)
+			return
+		}
+		speaker.Get().SetOutputMode(speaker.OutputModeLineIn)
+		p.output.Set(outputLineIn)
 
 	default:
 		speaker.Get().SetOutputMode(speaker.OutputModeAuto)
@@ -852,6 +865,19 @@ func (p *Player) Restore(c config.Config) {
 	p.treble.Set(float32(c.Speaker.Treble))
 	p.applyTone()
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
+}
+
+// SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
+func (p *Player) SpeakerEQ() bool { return config.Get().Speaker.ASPWanted() }
+
+// SetSpeakerEQ turns Speaker EQ on or off, from Home Assistant's switch or the setup page.
+func (p *Player) SetSpeakerEQ(want bool) {
+	settled := speaker.Get().SetASP(want)
+	p.asp.Set(settled)
+	if err := config.Set().Speaker().ASP(want); err != nil {
+		slog.Error("saving a setting failed", "setting", p.asp.ObjectID, "err", err)
+	}
+	slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
 }
 
 // SetBass sets the bass in dB, from Home Assistant's number or the screen's row, and both show it.
@@ -962,6 +988,13 @@ func (p *Player) command(c esphome.MediaCommand) {
 	case esphome.MediaPlayerUnmute:
 		p.Mute(false)
 	case esphome.MediaPlayerStop:
+		// One sent as an announcement ends the announcement, if one is playing, and not the music under it,
+		// as ESPHome's own player has it. Home Assistant's media_stop never says so; openHAB does after each
+		// reply, which left the music it was given over silent (techo5-dot#120).
+		if c.Announcement {
+			speaker.Sound().End(p.announced.Load())
+			break
+		}
 		// A remote's track (Music Assistant over Sendspin), or one already held for it, is paused rather
 		// than dropped so the server keeps its queue and play picks it up again. Everything else - a
 		// station, a stream Home Assistant sent with play_media, or a received track - ends back to idle,
@@ -971,6 +1004,8 @@ func (p *Player) command(c esphome.MediaCommand) {
 		// playing, as an automation stopping every speaker does, is not somebody stopping the music a page
 		// is waiting for.
 		if p.somethingToStop() {
+			// Said, because nothing else tells it from the music ending on its own (techo5-dot#120).
+			slog.Info("media player: stopped by the home automation it is connected to")
 			p.stops.Add(1)
 		}
 		if _, _, _, held := p.Held(); p.remoteIsTheTrack() || held {
@@ -1001,6 +1036,7 @@ func (p *Player) announce(url string) {
 	claim := speaker.Sound().ClaimSpeech("announce", func(ctx context.Context, spk *speaker.Player) error {
 		return PlaySpeech(ctx, url, &SpeechStream{Buffer: AnnounceBuffer}, spk)
 	})
+	p.announced.Store(claim)
 
 	// The claim ends once the audio has been heard, not once it has been queued, so this is where
 	// the player stops saying it is playing.
