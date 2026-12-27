@@ -87,6 +87,37 @@ BOARD_NAME = 'Lenovo Smart Clock (1st gen, CD-24501F)'
 DEFAULT_NAME = 'Smart Clock'
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPARROW = os.path.join(HERE, 'linux', 'sparrow')
+# What install-ivy.py changes for its board, besides the partition lists below, check_layout, first_reads,
+# check_unit, unit_files, restore_misc and restore_text: the names of the files and folders, the board's own scripts,
+# and what the person at the clock is told to do.
+BOARD = 'sparrow'
+BOARD_DIR = SPARROW
+Parser = argparse.ArgumentParser
+CATCH = ("Connect the clock:",
+         "1. Unplug the clock's power adapter.",
+         "2. Plug the USB cable from this computer into the clock.",
+         "3. Hold Vol+ and plug the power adapter back in. Keep holding.",
+         "If this does not say \"found the clock\" within 20 seconds, you missed it. Nothing",
+         "was written: unplug the power, wait 10 seconds and do step 3 again. (On Windows a",
+         "missed clock shows in Device Manager as \"Android Bootloader Interface\".)")
+UNPLUG_AGAIN = ("The clock did not answer. Catch it again:",
+                "1. Unplug the clock's power adapter now. Leave the USB cable in.")
+CATCH_AGAIN = ("3. Now hold Vol+ and plug the power adapter back in. Keep holding.",
+               "If this does not say \"connected\" within 20 seconds, you missed it. Nothing",
+               "was written: unplug the power, wait 10 seconds and do step 3 again. (On Windows a",
+               "missed clock shows in Device Manager as \"Android Bootloader Interface\".)")
+START = ('Start the clock:',
+         '1. Unplug the USB cable from the clock first. Never leave it in while the clock runs: the',
+         "   clock's port powers the cable too.",
+         "2. Unplug the clock's power adapter, then plug it back in (without Vol+). The first start",
+         '   formats userdata and takes a minute or two. Do not unplug it until the clock face shows:',
+         '   a power cut in that time means running this installer again.')
+START_RESTORED = ('Start the clock:',
+                  '1. Unplug the USB cable from the clock first.',
+                  "2. Unplug the clock's power adapter, then plug it back in (without Vol+).",
+                  'Android formats userdata and sets itself up as a new clock. On an unlocked clock it may stay',
+                  "on Google's coloured dots: Android has started, but the Cast app that draws the setup screen",
+                  'stops on an unlocked bootloader.')
 
 SECTOR = 512
 # The partitions the install reads or writes, and the stock layout's (29 entries, userdata last).
@@ -218,7 +249,7 @@ DONE_OP = re.compile(r'(?:Wrote|Dumped offset .* as) (\S+?)(?: to offset|\.?\r?$
 
 def friendly(name):
     """What a batch's file is, for the progress line."""
-    n = re.sub(r'^sparrow-(?:[wr]-)?', '', name)
+    n = re.sub(r'^%s-(?:[wr]-)?' % BOARD, '', name)
     n = re.sub(r'(?:-rb)?(?:\.bin)?(?:\.img)?(?:\.partial)?$', '', n)
     if n.startswith('techo5-system') or n == 'system':
         return 'the TECHO5 image'
@@ -276,7 +307,7 @@ class Mtk:
         threading.Thread(target=pump, daemon=True).start()
         log = open(os.path.join(folder, 'mtkclient.log'), 'a', encoding='utf-8')
         log.write('\n==== %s  mtk multi %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), cmds))
-        text, connected, started, done, shown = '', False, time.time(), 0, ''
+        text, connected, started, shown = '', False, time.time(), ''
         try:
             while True:
                 try:
@@ -335,27 +366,7 @@ class Mtk:
                     p.stdout.close()
                     return None
                 if connected and not self.verbose and ops:
-                    done = min(len(DONE_OP.findall(text)), len(ops))
-                    tail = text[-400:].replace('\r', '\n')
-                    m = list(PROGRESS.finditer(tail))
-                    part = float(m[-1].group(1)) / 100 if m and done < len(ops) else 0.0
-                    total = sum(op[2] for op in ops) or 1
-                    got = sum(op[2] for op in ops[:done]) + (ops[done][2] * part if done < len(ops) else 0)
-                    pct = 100.0 * got / total
-                    if done < len(ops):
-                        kind, name = ops[done][0], ops[done][3]
-                        what = ('writing ' if kind == 'wo' else 'checking ' if name.endswith('-rb.bin')
-                                else 'reading ') + friendly(name)
-                    else:
-                        what = 'done'
-                    spent = time.time() - since
-                    left = ' about %d min left' % max(1, round(spent * (100 - pct) / pct / 60)) \
-                        if 3 < pct < 100 and spent > 20 else ''
-                    line = '   [%-20s] %3d%%  %s%s' % ('#' * int(pct / 5), pct, what, left)
-                    if line != shown:
-                        sys.stdout.write('\r' + line.ljust(78))
-                        sys.stdout.flush()
-                        shown = line
+                    shown = self.progress(text, ops, since, shown)
             p.stdout.close()
             p.wait()
             if shown:
@@ -366,6 +377,30 @@ class Mtk:
         finally:
             log.close()
             mask_cid(log.name)
+
+    def progress(self, text, ops, since, shown):
+        """The one line that says what is being done and how far along it is; shown is what it says now."""
+        done = min(len(DONE_OP.findall(text)), len(ops))
+        tail = text[-400:].replace('\r', '\n')
+        m = list(PROGRESS.finditer(tail))
+        part = float(m[-1].group(1)) / 100 if m and done < len(ops) else 0.0
+        total = sum(op[2] for op in ops) or 1
+        got = sum(op[2] for op in ops[:done]) + (ops[done][2] * part if done < len(ops) else 0)
+        pct = 100.0 * got / total
+        if done < len(ops):
+            kind, name = ops[done][0], ops[done][3]
+            what = ('writing ' if kind == 'wo' else 'checking ' if name.endswith('-rb.bin')
+                    else 'reading ') + friendly(name)
+        else:
+            what = 'done'
+        spent = time.time() - since
+        left = ' about %d min left' % max(1, round(spent * (100 - pct) / pct / 60)) \
+            if 3 < pct < 100 and spent > 20 else ''
+        line = '   [%-20s] %3d%%  %s%s' % ('#' * int(pct / 5), pct, what, left)
+        if line != shown:
+            sys.stdout.write('\r' + line.ljust(78))
+            sys.stdout.flush()
+        return line
 
     def batch(self, folder, ops, what, gates=None):
         """ops: ('ro', offset, length, name) or ('wo', offset, length, name), name a file in folder (whose
@@ -382,27 +417,17 @@ class Mtk:
             note('connecting to the clock again (it is still connected: leave both cables in)')
             got = self.run(folder, cmds, conf, ops, self.RECONNECT)
             if got is None:
-                action("The clock did not answer. Catch it again:",
-                       "1. Unplug the clock's power adapter now. Leave the USB cable in.",
+                action(*UNPLUG_AGAIN,
                        *(["2. Press Enter here once it is unplugged."] if interactive() else
                          ["2. Wait: this goes on in %d seconds." % self.replug_wait]))
                 if interactive():
                     input('')
                 else:
                     time.sleep(self.replug_wait)
-                action("3. Now hold Vol+ and plug the power adapter back in. Keep holding.",
-                       "If this does not say \"connected\" within 20 seconds, you missed it. Nothing",
-                       "was written: unplug the power, wait 10 seconds and do step 3 again. (On Windows a",
-                       "missed clock shows in Device Manager as \"Android Bootloader Interface\".)")
+                action(*CATCH_AGAIN)
                 got = self.run(folder, cmds, conf, ops, 0)
         else:
-            action("Connect the clock:",
-                   "1. Unplug the clock's power adapter.",
-                   "2. Plug the USB cable from this computer into the clock.",
-                   "3. Hold Vol+ and plug the power adapter back in. Keep holding.",
-                   "If this does not say \"found the clock\" within 20 seconds, you missed it. Nothing",
-                   "was written: unplug the power, wait 10 seconds and do step 3 again. (On Windows a",
-                   "missed clock shows in Device Manager as \"Android Bootloader Interface\".)")
+            action(*CATCH)
             note('waiting for the clock ...')
             got = self.run(folder, cmds, conf, ops, 0)
         self.batches += 1
@@ -540,6 +565,12 @@ def disk_guid(gpt):
     return gpt[SECTOR + 56:SECTOR + 72]
 
 
+def restore_misc(misc):
+    """misc for --restore: only slot a is written back, so it must start that one, whichever slot the
+    backup's record had active. None when the record is not one this knows."""
+    return ab_active_a(misc)
+
+
 def backup_verified(folder, parts, cid, gpt_head, by_hand=False):
     """'' when folder holds a verified backup of this unit (its CID, and every part the size the
     partition table says), else why not. by_hand takes a folder of <partition>.bin files made some other
@@ -648,6 +679,16 @@ def stock_system(path):
 
 # ------------------------------------------------------------------------------------------ unit files
 
+def first_reads(a, work):
+    """More to read in the first connection, as batch() takes it, for check_unit. Nothing for the clock."""
+    return []
+
+
+def check_unit(mtk, by, folder, work, system, fresh):
+    """What else has to hold before anything is written, with the backup read (fresh: just now, else in an
+    earlier run; folder is None in a dry run that has no backup yet). Nothing for the clock."""
+
+
 def silence_wav():
     buf = io.BytesIO()
     w = wave.open(buf, 'wb')
@@ -673,7 +714,7 @@ def unit_files(folder, work):
         files['modules/btmtksdio.ko'] = bt
     else:
         note("the stock system has no Bluetooth driver for its kernel: the clock will run without Bluetooth")
-    out = os.path.join(work, 'sparrow-tables')
+    out = os.path.join(work, BOARD + '-tables')
     os.makedirs(out, exist_ok=True)
     write_bytes(os.path.join(out, 'oem.apk'), apk)
     r = subprocess.run([sys.executable, '-I', os.path.join(SPARROW, 'oem-tables.py'), os.path.join(out, 'oem.apk'), out],
@@ -696,8 +737,8 @@ def linear_vbmeta(folder, work):
     if re.search(rb'dm="1 vroot none rw 1,0 \d+ linear ', data):
         out = src
     else:
-        out = os.path.join(work, 'sparrow-vbmeta_a.img')
-        r = subprocess.run([sys.executable, '-I', os.path.join(SPARROW, 'vbmeta-linear.py'), src, out],
+        out = os.path.join(work, BOARD + '-vbmeta_a.img')
+        r = subprocess.run([sys.executable, '-I', os.path.join(BOARD_DIR, 'vbmeta-linear.py'), src, out],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             fail('vbmeta_a cannot be given the linear table:\n   %s' % r.stdout.decode('utf-8', 'replace').strip())
@@ -759,7 +800,7 @@ def check_store_image(path, dm_sectors):
             marker = e.read('/.techo5-store')
         except Ext4Error as err:
             fail('%s is not a store image: %s' % (path, err))
-        if b'board=sparrow' not in marker:
+        if ('board=%s' % BOARD).encode() not in marker:
             fail('%s is a store for another board' % path)
         try:
             e.read('/lenovo/modules/wlan_drv_gen4_mt7668.ko')
@@ -825,13 +866,13 @@ def build_store(rel, work, inputs):
            'bash', os.path.join(SPARROW, 'build-inputs.sh'), '-i', inputs, '-w', os.path.join(work, 'sparrow-inputs'))
     src = rel.rootfs('arm')
     note('root filesystem %s checked against the signed manifest' % os.path.basename(src))
-    rootfs = os.path.join(work, 'sparrow-rootfs-%s.tar.gz' % rel.version)
+    rootfs = os.path.join(work, BOARD + '-rootfs-%s.tar.gz' % rel.version)
     sh("making it the clock's (linux/sparrow/rootfs-from-release.sh)",
-       'bash', os.path.join(SPARROW, 'rootfs-from-release.sh'), src, rootfs, '-i', inputs)
-    img = os.path.join(work, 'techo5-system-sparrow-%s.img' % rel.version)
+       'bash', os.path.join(BOARD_DIR, 'rootfs-from-release.sh'), src, rootfs, '-i', inputs)
+    img = os.path.join(work, 'techo5-system-%s-%s.img' % (BOARD, rel.version))
     sh('building the store image (linux/sparrow/mkstore.sh -u none -k none)',
-       'bash', os.path.join(SPARROW, 'mkstore.sh'), '-r', rootfs, '-u', 'none', '-k', 'none', '-o', img,
-       '-i', inputs, '-w', os.path.join(work, 'sparrow-store'))
+       'bash', os.path.join(BOARD_DIR, 'mkstore.sh'), '-r', rootfs, '-u', 'none', '-k', 'none', '-o', img,
+       '-i', inputs, '-w', os.path.join(work, BOARD + '-store'))
     return img
 
 
@@ -934,7 +975,7 @@ def restore(a, mtk, parts, gpt_head, work):
     blanked after it."""
     step('restore')
     by = {p.name: p for p in parts}
-    folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + unit_id(mtk.cid)))
+    folder = os.path.abspath(a.backup or os.path.join(a.backups, BOARD + '-' + unit_id(mtk.cid)))
     why = backup_verified(folder, parts, mtk.cid, gpt_head, by_hand=bool(a.backup))
     if why:
         fail('%s. Nothing was written.' % why)
@@ -948,17 +989,16 @@ def restore(a, mtk, parts, gpt_head, work):
         stock_system(os.path.join(folder, 'system_a.bin'))
     except (Ext4Error, OSError) as e:
         fail("the backup's system_a is not stock Android (%s). Nothing was written." % e)
-    # Only slot a is written back, so misc must start it, whichever slot the backup's record had active.
-    misc = ab_active_a(read_file(os.path.join(folder, 'misc.bin')))
+    misc = restore_misc(read_file(os.path.join(folder, 'misc.bin')))
     if misc is None:
         fail("the backup's misc has no A/B record this knows, so slot a cannot be made the one that\n"
              'starts. Nothing was written.')
     # misc before userdata is blanked: a cut after it leaves Android pointed at and whole, with a
     # userdata it formats anyway when it does not recognise it.
-    plan = [(by['system_a'].offset, 'sparrow-r-system_a.bin', 'system_a', 'system_a.bin'),
-            (by['vbmeta_a'].offset, 'sparrow-r-vbmeta_a.bin', 'vbmeta_a', 'vbmeta_a.bin'),
-            (by['misc'].offset, 'sparrow-r-misc.bin', 'misc', 'misc.bin'),
-            (by['userdata'].offset, 'sparrow-r-userdata.bin', 'the start of userdata, blanked', None)]
+    plan = [(by['system_a'].offset, BOARD + '-r-system_a.bin', 'system_a', 'system_a.bin'),
+            (by['vbmeta_a'].offset, BOARD + '-r-vbmeta_a.bin', 'vbmeta_a', 'vbmeta_a.bin'),
+            (by['misc'].offset, BOARD + '-r-misc.bin', 'misc', 'misc.bin'),
+            (by['userdata'].offset, BOARD + '-r-userdata.bin', 'the start of userdata, blanked', None)]
     if a.dry_run:
         print('\nDry run: every check passed. A real run would then do this (after the confirm):')
         for off, n, label, src in plan:
@@ -979,7 +1019,7 @@ def restore(a, mtk, parts, gpt_head, work):
         note('writing system_a (%d MiB), vbmeta_a, misc and the start of userdata, and reading each back whole,\n'
              '   in one go (about %d minutes)' % (by['system_a'].size >> 20,
                                                    max(1, 2 * by['system_a'].size // (600 << 10) // 60)))
-        write_checked(mtk, work, [x[:3] for x in plan], 'restoring', 'sparrow-r-misc.bin')
+        write_checked(mtk, work, [x[:3] for x in plan], 'restoring', BOARD + '-r-misc.bin')
     finally:
         for _, n, _, _ in plan:
             try:
@@ -988,18 +1028,13 @@ def restore(a, mtk, parts, gpt_head, work):
                 pass
     step('start')
     print('\nDONE: the backup is back on the clock.')
-    action('Start the clock:',
-           '1. Unplug the USB cable from the clock first.',
-           "2. Unplug the clock's power adapter, then plug it back in (without Vol+).",
-           'Android formats userdata and sets itself up as a new clock. On an unlocked clock it may stay',
-           "on Google's coloured dots: Android has started, but the Cast app that draws the setup screen",
-           'stops on an unlocked bootloader.')
+    action(*START_RESTORED)
 
 
 # ------------------------------------------------------------------------------------------ main
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--release', default='latest', help='a release tag, or latest, whose Show root filesystem the '
                     'image is built from')
     ap.add_argument('--system', help='a store image you built (--build-only, or tools/linux/sparrow/mkstore.sh -u none -k none), .img or .img.gz')
@@ -1079,8 +1114,8 @@ def main(argv=None):
     work = os.path.abspath(a.work)
     # The start of the eMMC, in one go: the partition table, and on the Smart Clock misc and seccfg too
     # (both within the first 16 MiB); read again after the table if a layout puts them further out.
-    mtk.batch(work, [('ro', 0, HEAD_BYTES, 'sparrow-head.bin')], 'reading the partition table')
-    head = read_file(os.path.join(work, 'sparrow-head.bin'))
+    mtk.batch(work, [('ro', 0, HEAD_BYTES, BOARD + '-head.bin')] + first_reads(a, work), 'reading the partition table')
+    head = read_file(os.path.join(work, BOARD + '-head.bin'))
     gpt_head = head[:34 * SECTOR]
     try:
         parts = read_gpt(gpt_head)
@@ -1098,10 +1133,10 @@ def main(argv=None):
     note('clock: eMMC %d MiB, %d partitions; backups under the id %s' % (
         (parts[-1].last + 34) >> 11, len(parts), uid))
     if by['seccfg'].offset + SECTOR > HEAD_BYTES or by['misc'].offset + 4096 > HEAD_BYTES:
-        mtk.batch(work, [('ro', by['seccfg'].offset, SECTOR, 'sparrow-seccfg.bin'),
-                         ('ro', by['misc'].offset, 4096, 'sparrow-misc-now.bin')], 'reading seccfg and misc')
-        seccfg_data = read_file(os.path.join(work, 'sparrow-seccfg.bin'))
-        misc_now = read_file(os.path.join(work, 'sparrow-misc-now.bin'))
+        mtk.batch(work, [('ro', by['seccfg'].offset, SECTOR, BOARD + '-seccfg.bin'),
+                         ('ro', by['misc'].offset, 4096, BOARD + '-misc-now.bin')], 'reading seccfg and misc')
+        seccfg_data = read_file(os.path.join(work, BOARD + '-seccfg.bin'))
+        misc_now = read_file(os.path.join(work, BOARD + '-misc-now.bin'))
     else:
         seccfg_data = head[by['seccfg'].offset:by['seccfg'].offset + SECTOR]
         misc_now = head[by['misc'].offset:by['misc'].offset + 4096]
@@ -1117,7 +1152,7 @@ def main(argv=None):
     note('bootloader unlocked (seccfg)')
     if not a.avb_unlocked and not a.dry_run:
         confirm_avb()
-    folder = os.path.abspath(a.backup or os.path.join(a.backups, 'sparrow-' + uid))
+    folder = os.path.abspath(a.backup or os.path.join(a.backups, BOARD + '-' + uid))
     key_file = a.key_file or os.path.join(folder, 'home-assistant.key')
     wifi = None
     if a.wifi:
@@ -1152,6 +1187,7 @@ def main(argv=None):
     # ------------------------------------------------------------------------------------ 3. backup
     step('backup')
     why = backup_verified(folder, parts, mtk.cid, gpt_head, by_hand=bool(a.backup))
+    fresh = bool(why)
     if not why and a.backup and not os.path.exists(os.path.join(folder, 'verified')):
         note('--backup: %s was not made by this installer; its partitions are the right sizes, but nothing\n'
              '   in it says it is this clock\'s. Its unit files go onto this clock.' % folder)
@@ -1187,6 +1223,7 @@ def main(argv=None):
 
     # ------------------------------------------------------------------------------------ 4. unit files
     step("the clock's own files")
+    check_unit(mtk, by, folder, work, system, fresh)
     if folder:
         lenovo = unit_files(folder, a.work)
         vbmeta, dm = linear_vbmeta(folder, a.work)
@@ -1246,28 +1283,28 @@ def main(argv=None):
     else:
         note('Home Assistant key: the one in %s' % key_file)
     # Every write and its read back in one connection; checked once it is done.
-    files = {'sparrow-w-vbmeta.bin': read_file(vbmeta),
-             'sparrow-w-archive.bin': archive(settings_files(gift, a.name or '', psk or '', wifi, let_add, pub), lenovo),
-             'sparrow-w-misc.bin': misc_new[:4096]}
+    files = {BOARD + '-w-vbmeta.bin': read_file(vbmeta),
+             BOARD + '-w-archive.bin': archive(settings_files(gift, a.name or '', psk or '', wifi, let_add, pub), lenovo),
+             BOARD + '-w-misc.bin': misc_new[:4096]}
     for n, data in list(files.items()):
         write_private(os.path.join(work, n), data)
     sys_name = os.path.basename(system)
     if os.path.dirname(os.path.abspath(system)) != work or not re.match(r'^[A-Za-z0-9_.-]+$', sys_name):
-        sys_name = 'sparrow-w-system.img'
+        sys_name = BOARD + '-w-system.img'
         shutil.copyfile(system, os.path.join(work, sys_name))
         files[sys_name] = None
     sys_path = os.path.join(work, sys_name)
     # system_a before vbmeta_a, as the review asked: the short vbmeta_a write then comes right before
     # the archive and misc, so the time with a new vbmeta_a over an unfinished system_a is none.
     plan = [(sa.offset, sys_name, 'the store image'),
-            (vb.offset, 'sparrow-w-vbmeta.bin', 'vbmeta_a'),
-            (ud.offset, 'sparrow-w-archive.bin', 'the archive at the start of userdata'),
-            (mi.offset, 'sparrow-w-misc.bin', 'the A/B record in misc')]
+            (vb.offset, BOARD + '-w-vbmeta.bin', 'vbmeta_a'),
+            (ud.offset, BOARD + '-w-archive.bin', 'the archive at the start of userdata'),
+            (mi.offset, BOARD + '-w-misc.bin', 'the A/B record in misc')]
     note('writing the store image (%d MiB), vbmeta_a, the archive and misc, and reading each back whole, in\n'
          '   one go (about %d minutes); misc is written only once the others read back as written'
          % (os.path.getsize(sys_path) >> 20, max(1, 2 * os.path.getsize(sys_path) // (600 << 10) // 60)))
     try:
-        write_checked(mtk, work, plan, 'writing', 'sparrow-w-misc.bin')
+        write_checked(mtk, work, plan, 'writing', BOARD + '-w-misc.bin')
     finally:
         for n in files:
             try:
@@ -1279,12 +1316,7 @@ def main(argv=None):
     # ------------------------------------------------------------------------------------ 7. start
     step('start')
     print('\nDONE: TECHO5 is installed.')
-    action('Start the clock:',
-           '1. Unplug the USB cable from the clock first. Never leave it in while the clock runs: the',
-           "   clock's port powers the cable too.",
-           "2. Unplug the clock's power adapter, then plug it back in (without Vol+). The first start",
-           '   formats userdata and takes a minute or two. Do not unplug it until the clock face shows:',
-           '   a power cut in that time means running this installer again.')
+    action(*START)
     if gift:
         print("This clock starts its own setup; its owner's Home Assistant can add it with nothing typed.")
     elif let_add:
