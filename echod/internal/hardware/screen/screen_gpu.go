@@ -47,7 +47,8 @@ type gpuState struct {
 // can. Where the root filesystem carries a helper the canvas is the shared one even when the helper
 // does not answer now, so a later retry can take the panel with it.
 func (d *Device) useGPU() {
-	if !gpu.Installed() {
+	// The helper does not turn a panel over (turnedOver): such a panel is drawn on the cores.
+	if !gpu.Installed() || turnedOver {
 		return
 	}
 	w, h := d.canvas.Rect.Dx(), d.canvas.Rect.Dy()
