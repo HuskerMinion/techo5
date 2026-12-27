@@ -167,6 +167,52 @@ func TestBytesGoThroughUnchanged(t *testing.T) {
 	}
 }
 
+// Home Assistant's border router asks the radio for its time as soon as it is up, and Amazon's program ends
+// itself on that. This one does too, on the bytes as they come. The client is to get an answer and keep the radio.
+func TestAskingForTheTimeDoesNotEndTheProgram(t *testing.T) {
+	const asEnv = "TECHO5_TEST_RADIO"
+	if os.Getenv(asEnv) != "" {
+		var f []byte
+		for b := make([]byte, 1); ; {
+			if _, err := os.Stdin.Read(b); err != nil {
+				os.Exit(0)
+			}
+			if f = append(f, b[0]); b[0] != 0x7e {
+				continue
+			}
+			if bytes.HasPrefix(f[min(1, len(f)):], []byte{2, 0x82, 0x10}) {
+				os.Exit(255)
+			}
+			_, _ = os.Stdout.Write(f)
+			f = nil
+		}
+	}
+	quickTimes(t)
+	path, _ := program(t, "", asEnv+"=1 exec '"+os.Args[0]+"' -test.run='^"+t.Name()+"$'")
+	s, addr, _ := serving(t, path, nil)
+	c := dial(t, addr, "")
+	has(t, c, "~hello~")
+	if _, err := io.WriteString(c, "\x83\x02\x82\x10\x00\x00\x00\x00\x00\x00\x00\x00\xfe\xe7~"); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "~\x83\x06\x82\x10" {
+		t.Fatalf("got % x, %v", got, err)
+	}
+	for b := got[:1]; ; { // the rest of it
+		if _, err := io.ReadFull(c, b); err != nil {
+			t.Fatal(err)
+		}
+		if b[0] == '~' {
+			break
+		}
+	}
+	has(t, c, "still there~")
+	if busy, problem := s.status(); !busy || problem != "" {
+		t.Errorf("busy %v, problem %q", busy, problem)
+	}
+}
+
 // An address that may not connect is closed at once and starts nothing, nor does one from away.
 func TestOnlyAllowedAddressesGetIn(t *testing.T) {
 	quickTimes(t)

@@ -3,9 +3,9 @@
 The round Echo 4th gen has a radio inside for Zigbee and Thread. Amazon used it for Alexa. TECHO5 can hand
 it to your Home Assistant, so you don't need a separate USB stick.
 
-This is new. So far one Echo has run one Zigbee relay, for a short test. Thread hasn't been tried on an Echo
-yet. Don't move a Zigbee or Thread network you depend on over to it. Try it with a bulb or a plug you can
-spare.
+This is new. So far one Echo has run one Zigbee relay, for a short test. On Thread it ran a border router's
+network, but no device has joined yet. Don't move a Zigbee or Thread network you depend on over to it. Try it
+with a bulb or a plug you can spare.
 
 Only the Echo 4th gen has this. No other device shows the switch.
 
@@ -38,9 +38,10 @@ happens once.
 
 > **What I've tried.** On a real Echo, Ziggurat and the Zigbee library ZHA uses ran a Shelly 1PM Mini Gen4
 > with its Zigbee firmware. It joined, answered all 160 times I asked for its state, and switched on and off six
-> times. That test reached the radio over SSH, not through port 6638. The port and Thread have only run against
-> a simulated radio. I didn't click through every screen in Home Assistant either, so a label may be a little
-> different.
+> times. On Thread, the Echo's radio found a HomePod mini's network, and the OpenThread Border Router app ran a
+> network of its own with it. No device has joined that one yet. These tests reached the radio over SSH. Port
+> 6638 has only run against a simulated radio. I didn't click through every screen in Home Assistant either, so
+> a label may be a little different.
 
 The steps are for Home Assistant OS. Pick one of the three. Only one app can use the radio, so stop one before
 you start another.
@@ -49,7 +50,7 @@ you start another.
 | --- | --- | --- |
 | Zigbee | ZHA with Ziggurat, which is marked experimental. Start with this one | Plugs, relays and bulbs. Battery devices mostly won't join |
 | Zigbee in Zigbee2MQTT | Zigbee2MQTT | The same, but some devices join and leave again |
-| Thread, for Matter devices | OpenThread Border Router | Plugs, bulbs and most sensors. Not tried on an Echo yet |
+| Thread, for Matter devices | OpenThread Border Router | Plugs, bulbs and most sensors. No device has joined through an Echo yet |
 
 ### Zigbee with ZHA
 
@@ -102,12 +103,12 @@ serial:
 
 ### Thread
 
-I've only run this against a simulated radio, not on an Echo yet.
+The border router runs on a real Echo, but devices have only joined it with a simulated radio so far.
 
 1. Already have a Thread network, from a HomePod for example? Join that one, so your devices share it. In the
    Home Assistant app on your phone, go to **Settings > Connectivity > Thread** and choose **Send credentials
    to Home Assistant**. Reload the page, and choose **Make preferred network** on it. Do this before you start
-   the app in step 6. I haven't tried it with a HomePod. No Thread at home yet? Skip this step.
+   the app in step 6. I haven't tried joining a HomePod's network. No Thread at home yet? Skip this step.
 2. Go to **Settings > Apps > Install app** and install **OpenThread Border Router**. Don't start it yet.
 3. On the **Configuration** tab, turn on **Show unused optional configuration options**.
 4. Set these, and save:

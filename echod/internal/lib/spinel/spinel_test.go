@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -14,8 +15,29 @@ import (
 // session is a Bridge with a radio that has the GP712's abilities, asked for them already.
 type session struct {
 	*Bridge
-	t                 testing.TB
-	hostGot, radioGot *lockedBuffer
+	t        testing.TB
+	hostGot  *lockedBuffer
+	radioGot *fakeRadio
+}
+
+// fakeRadio takes what is written to the radio, and ends itself where Amazon's program does: when it is asked for
+// its time, however that is written and whichever interface it is for. Nothing can be written to it after that.
+type fakeRadio struct {
+	lockedBuffer
+	in   lane
+	dead bool
+}
+
+func (r *fakeRadio) Write(p []byte) (int, error) {
+	r.in.feed(p, func([]byte) (bool, bool) { return false, true }, func(f []byte) verdict {
+		m, ok := parse(f)
+		r.dead = r.dead || ok && m.cmd == cmdGet && m.prop == propTimestamp
+		return verdict{}
+	})
+	if r.dead {
+		return 0, syscall.EPIPE
+	}
+	return r.lockedBuffer.Write(p)
 }
 
 type lockedBuffer struct {
@@ -38,7 +60,7 @@ func (l *lockedBuffer) take() []byte {
 }
 
 func quiet(t testing.TB, used *Counters) *session {
-	s := &session{t: t, hostGot: &lockedBuffer{}, radioGot: &lockedBuffer{}}
+	s := &session{t: t, hostGot: &lockedBuffer{}, radioGot: &fakeRadio{}}
 	s.Bridge = New(used, s.hostGot, s.radioGot)
 	return s
 }
@@ -70,7 +92,7 @@ func frames(t testing.TB, raw []byte) (out [][]byte) {
 	return out
 }
 
-func (s *session) onlyRadio() []byte { s.t.Helper(); return s.only(s.radioGot) }
+func (s *session) onlyRadio() []byte { s.t.Helper(); return s.only(&s.radioGot.lockedBuffer) }
 func (s *session) onlyHost() []byte  { s.t.Helper(); return s.only(s.hostGot) }
 func (s *session) only(b *lockedBuffer) []byte {
 	s.t.Helper()
@@ -596,6 +618,60 @@ func TestAnAnswerWaitsForTheEndOfAFrame(t *testing.T) {
 	}
 }
 
+// The host's question for the radio's time is answered here, and the radio, which would end itself, never has it.
+func TestTheRadiosTime(t *testing.T) {
+	was := radioNow
+	defer func() { radioNow = was }()
+	radioNow = func() uint64 { return 0x7e7d11f8 }       // every byte of it escaped
+	real := unhex(t, "7e830282100000000000000000fee77e") // Home Assistant's border router's, off the line
+	before, after := encode([]byte{0x81, 2, 0x20}), encode([]byte{0x82, 2, 0x21})
+	for name, c := range map[string]struct {
+		ask    []byte
+		header byte
+	}{
+		"as it was":         {real, 0x83},
+		"no payload":        {encode([]byte{0x83, 2, 0x82, 0x10}), 0x83},
+		"another interface": {encode([]byte{0xb5, 2, 0x82, 0x10}), 0xb5},
+		"no transaction":    {encode([]byte{0x80, 2, 0x82, 0x10}), 0x80},
+		"spelled at length": {encode([]byte{0x8f, 0x82, 0x80, 0, 0x82, 0x90, 0x80, 0}), 0x8f},
+	} {
+		want := encode([]byte{c.header, 6, 0x82, 0x10, 0xf8, 0x11, 0x7d, 0x7e, 0, 0, 0, 0})
+		stream := slices.Concat(before, c.ask, after)
+		for size := 1; size <= len(stream); size++ {
+			s := newSession(t, NewCounters())
+			for p := range slices.Chunk(stream, size) {
+				s.write(s.FromHost(), p)
+			}
+			if got := s.hostGot.take(); !bytes.Equal(got, want) {
+				t.Fatalf("%s, by %d: the host got % x, want % x", name, size, got, want)
+			}
+			if got, want := frames(t, s.radioGot.take()), frames(t, slices.Concat(before, after)); !slices.EqualFunc(got, want, bytes.Equal) {
+				t.Fatalf("%s, by %d: the radio got % x", name, size, got)
+			}
+		}
+	}
+
+	// Asked in the middle of a frame of the radio's: after that one, and before the next.
+	s := newSession(t, NewCounters())
+	rx, next := encode([]byte{0x80, 6, 0x71, 5, 0, 1, 2, 3, 4, 5}), encode([]byte{0x80, 6, 0x20, 1})
+	s.write(s.FromRadio(), rx[:6])
+	s.write(s.FromHost(), real)
+	s.write(s.FromRadio(), rx[6:])
+	s.write(s.FromRadio(), next)
+	want := slices.Concat(rx, encode([]byte{0x83, 6, 0x82, 0x10, 0xf8, 0x11, 0x7d, 0x7e, 0, 0, 0, 0}), next)
+	if got := s.hostGot.take(); !bytes.Equal(got, want) {
+		t.Errorf("the host got % x, want % x", got, want)
+	}
+}
+
+func TestTheClock(t *testing.T) {
+	a := radioNow()
+	time.Sleep(20 * time.Millisecond)
+	if d := uint32(radioNow() - a); d < 20000 || d > 5e6 {
+		t.Errorf("%d microseconds went by in 20 ms", d)
+	}
+}
+
 func TestSendTime(t *testing.T) {
 	s := newSession(t, NewCounters())
 	s.keys(1)
@@ -712,6 +788,9 @@ func TestBothWaysAtOnce(t *testing.T) {
 			if i%10 == 0 {
 				f[txAt+9] = 0x08 // refused
 			}
+			if i%10 == 5 {
+				_, _ = s.FromHost().Write(encode([]byte{0x83, 2, 0x82, 0x10}))
+			}
 			_, _ = s.FromHost().Write(encode(f))
 		}
 	})
@@ -729,8 +808,8 @@ func TestBothWaysAtOnce(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if n := len(frames(t, s.hostGot.take())); n != 4200 {
-		t.Errorf("the host got %d whole frames, want 4200", n)
+	if n := len(frames(t, s.hostGot.take())); n != 4400 {
+		t.Errorf("the host got %d whole frames, want 4400", n)
 	}
 	if n := len(frames(t, s.radioGot.take())); n != 1800 {
 		t.Errorf("the radio got %d whole frames, want 1800", n)
@@ -749,6 +828,8 @@ func FuzzBridge(f *testing.F) {
 	f.Add(encode(s.txFrame(60, 1)), encode([]byte{0x85, 6, 0, 0, 1, 0}), uint8(7), true)
 	f.Add(encode(key), encode([]byte{0x80, 6, 0x71, 5, 0, 1, 2, 3, 4, 5, 0xd8, 0x80, 0x20, 0, 0, 0, 0, 0, 5, 0, 1, 2, 3, 4, 5}), uint8(3), true)
 	f.Add([]byte{0x85, 3, 0x71, 9, 0, 9, 0x20, 0x0d}, []byte{0x81, 6, 0x8b, 0x24, 0x1f}, uint8(1), false)
+	f.Add(unhex(f, "7e830282100000000000000000fee77e"), []byte{}, uint8(5), true)
+	f.Add([]byte{0xb3, 0x82, 0, 0x82, 0x90, 0}, []byte{0x80, 6, 0x20, 1}, uint8(2), false)
 	f.Fuzz(func(t *testing.T, host, radio []byte, piece uint8, framed bool) {
 		s := newSession(t, NewCounters())
 		s.keys(1)
@@ -766,6 +847,9 @@ func FuzzBridge(f *testing.F) {
 		_, _ = s.FromRadio().Write([]byte{flag})
 		if len(s.up.raw) != 0 || len(s.down.raw) != 0 {
 			t.Error("something is held after the end of a frame")
+		}
+		if s.radioGot.dead {
+			t.Fatal("the radio was asked for its time")
 		}
 		for _, f := range frames(t, s.radioGot.take()) {
 			m, ok := parse(f)
@@ -788,9 +872,9 @@ func FuzzBridge(f *testing.F) {
 // What parse takes for a frame that has to be seen whole, holds has held back by then, however it is written and
 // wherever the stream is cut: else it would go on before it is looked at.
 func FuzzHoldsAndParseAgree(f *testing.F) {
-	for _, cmd := range [][][]byte{spellings(cmdSet), spellings(cmdIs)} {
+	for _, cmd := range [][][]byte{spellings(cmdGet), spellings(cmdSet), spellings(cmdIs)} {
 		for _, c := range cmd {
-			for _, prop := range [][]byte{{0x71}, {0xf1, 0}, {0x8b, 0x24}, {0x8b, 0xa4, 0x80, 0x80, 0x70}, {0}, {0x80, 0}} {
+			for _, prop := range [][]byte{{0x71}, {0xf1, 0}, {0x82, 0x10}, {0x82, 0x90, 0}, {0x8b, 0x24}, {0x8b, 0xa4, 0x80, 0x80, 0x70}, {0}, {0x80, 0}} {
 				f.Add(slices.Concat([]byte{0x85}, c, prop, []byte{1, 2, 3, 4}))
 				f.Add(slices.Concat([]byte{0xf5}, c, prop))
 			}
@@ -799,11 +883,13 @@ func FuzzHoldsAndParseAgree(f *testing.F) {
 	f.Fuzz(func(t *testing.T, frame []byte) {
 		for _, side := range []struct {
 			hold  func([]byte) (bool, bool)
-			cmd   uint32
-			props []uint32
-		}{{fromHost, cmdSet, []uint32{propStreamRaw}}, {fromRadio, cmdIs, []uint32{propRadioCaps, propLastStatus}}} {
+			whole [][2]uint32
+		}{
+			{fromHost, [][2]uint32{{cmdSet, propStreamRaw}, {cmdGet, propTimestamp}}},
+			{fromRadio, [][2]uint32{{cmdIs, propRadioCaps}, {cmdIs, propLastStatus}}},
+		} {
 			m, ok := parse(frame)
-			whole := ok && m.cmd == side.cmd && slices.Contains(side.props, m.prop)
+			whole := ok && slices.Contains(side.whole, [2]uint32{m.cmd, m.prop})
 			held, known := false, false
 			sent := binary.LittleEndian.AppendUint16(bytes.Clone(frame), ^fcs(frame)) // as it is on the line
 			for n := 1; n <= len(sent) && !known; n++ {

@@ -10,6 +10,7 @@
 //   - A frame the host leaves for the radio to secure gets its key index, frame counter, encryption and MIC
 //     (transmit.go), and goes on marked as done, which the radio's program then takes as it is.
 //   - The result of sending such a frame has the key index and counter in it, should the radio leave them out.
+//   - The host's question for the radio's time is answered here (radioNow).
 //   - The radio's "I have started" at the start of a session is kept from the host (boot).
 //
 // # Send time
@@ -30,13 +31,17 @@
 package spinel
 
 import (
+	"encoding/binary"
 	"io"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
 	cmdReset = 1
+	cmdGet   = 2
 	cmdSet   = 3
 	cmdIs    = 6
 
@@ -45,6 +50,7 @@ const (
 	propStreamRaw    = 0x71
 	propMACKey       = 0x800
 	propFrameCounter = 0x801
+	propTimestamp    = 0x802
 	propRadioCaps    = 0x120b
 
 	capTxSecurity = 1 << 5
@@ -79,7 +85,7 @@ type Bridge struct {
 	pendMu sync.Mutex // pending
 
 	up      lane   // the host's writer has it alone
-	refused []byte // so has it this: what the host is to be told once its write is through
+	answers []byte // so has it this: what the host is to be told once its write is through
 	down    lane
 
 	pending []byte // whole frames of our own for the host, to go between two of the radio's
@@ -103,6 +109,18 @@ const pendingMost = 1 << 10
 // OpenThread's host gives up on a reset after two seconds, and the radio's program has taken some of them to
 // start. A variable, for tests.
 var bootWait = 300 * time.Millisecond
+
+// radioNow is the radio's clock, in microseconds, for a host that asks (RCP_TIMESTAMP). Amazon's radio program
+// ends itself when it is asked, and OpenThread's host asks as soon as its interface is up and every minute after,
+// so the question must never get there. The times the radio puts on the frames it receives are the kernel's time
+// since the start, cut to 32 bits, as far as they show (Echo 4th gen, 2026-12-27), so this is the same. The host
+// works out send times from the two; those are taken out (see "Send time"), so nothing hangs on it being exact.
+// A variable, for tests.
+var radioNow = func() uint64 {
+	var t unix.Timespec
+	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &t) // it never fails
+	return uint64(t.Nano()/1000) & 0xffffffff
+}
 
 // New is a session between the two. used outlives it: see Counters.
 func New(used *Counters, toHost, toRadio io.Writer) *Bridge {
@@ -148,9 +166,9 @@ func (s hostSide) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	if len(b.refused) > 0 {
-		b.say(b.refused)
-		b.refused = b.refused[:0]
+	if len(b.answers) > 0 {
+		b.say(b.answers)
+		b.answers = b.answers[:0]
 	}
 	return len(p), nil
 }
@@ -267,7 +285,10 @@ func parse(f []byte) (m message, ok bool) {
 // fromHost and fromRadio are which frames have to be seen whole before any of them goes on. begun is the start
 // of a frame; the answer is not known yet while it is too short to tell.
 func fromHost(begun []byte) (hold, known bool) {
-	return holds(begun, cmdSet, propStreamRaw, propStreamRaw)
+	if hold, known = holds(begun, cmdSet, propStreamRaw, propStreamRaw); hold || !known {
+		return hold, known
+	}
+	return holds(begun, cmdGet, propTimestamp, propTimestamp)
 }
 
 func fromRadio(begun []byte) (hold, known bool) {
@@ -315,6 +336,10 @@ func (b *Bridge) host(f []byte) (v verdict) {
 	switch {
 	case m.cmd == cmdSet && m.prop == propStreamRaw:
 		return b.send(f, m)
+	case m.cmd == cmdGet && m.prop == propTimestamp:
+		answer := append([]byte{m.header, cmdIs}, putUint7(propTimestamp)...)
+		b.answers = append(b.answers, encode(binary.LittleEndian.AppendUint64(answer, radioNow()))...)
+		return verdict{drop: true}
 	case m.cmd == cmdReset: // the radio starts again as a whole, whichever interface it was said to
 		b.tx.reset()
 		b.asked = true
@@ -359,7 +384,7 @@ func (b *Bridge) send(f []byte, m message) (v verdict) {
 			b.stats.Refused++
 			if m.tid != 0 {
 				answer := append([]byte{m.header, cmdIs, propLastStatus}, putUint7(statusAbort)...)
-				b.refused = append(b.refused, encode(append(answer, 0, 0))...)
+				b.answers = append(b.answers, encode(append(answer, 0, 0))...)
 			}
 			return verdict{drop: true}
 		}
