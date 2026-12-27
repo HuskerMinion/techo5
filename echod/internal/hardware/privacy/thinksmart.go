@@ -57,7 +57,7 @@ func (m thinkSmartMute) Toggle() (bool, error) {
 }
 
 func init() {
-	if layout.ThinkSmart() {
+	if layout.ThinkSmartKernel() {
 		boardMute = thinkSmartMute{}
 	}
 }
